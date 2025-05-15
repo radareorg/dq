@@ -1,0 +1,14 @@
+PLUGDIR=$(shell r2pm -H R2PM_PLUGDIR)
+
+all:
+	r2pm -r r2frida-compile -o plugin.r2.js src/main.ts
+
+test:
+	$(MAKE) -C test
+
+user-install:
+	mkdir -p "$(PLUGDIR)"
+	cp -f plugin.r2.js "$(PLUGDIR)"
+
+user-uninstall:
+	rm -f "$(PLUGDIR)"/plugin.r2.js
