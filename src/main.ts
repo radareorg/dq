@@ -1,119 +1,81 @@
-import { R2Pipe } from "./r2pipe.js";
-import { EsilParser } from "./esil.js";
+// src/main.ts
+// Plugin entry point integrating with radare2 via r2plugin
 
-declare let r2: R2Pipe;
-declare let r2plugin: any;
-/// ========== main =========== ///
+import r2pipe from 'r2pipe';
+import plugin from 'r2plugin';
+import { Radare2Client } from './r2/Radare2Client';
+import { IRBuilder } from './analysis/IRBuilder';
+import { Structurer } from './analysis/Structurer';
+import { TypePropagator } from './analysis/TypePropagator';
+import { CCodeGenerator } from './codegen/CCodeGenerator';
+import { R2Exporter } from './export/r2export';
+import { Logger } from './utils/Logger';
 
-const ep = new EsilParser(r2);
+const log = new Logger('main');
 
-function testLoop() {
-    ep.parse("rax,rbx,:=,1,GOTO");
+/**
+ * Orchestrates the decompilation pipeline for a given function address or file.
+ * @param target  If empty, uses the current radare2 seek; otherwise a file path or address.
+ */
+async function runDecompiler(target: string) {
+  // 1. Open binary or use current file
+  const r2 = new Radare2Client();
+  if (target) {
+    await r2.openBinary(target);
+  } else {
+    const currentFile = await new Promise<string>(res => r2pipe.open('', (err, r2p) => r2p.cmd('o?', res)));
+    await r2.openBinary(currentFile);
+  }
+
+  // 2. Perform analysis in radare2
+  await r2.analyzeAll();
+
+  // 3. Build IR for all functions
+  const irBuilder = new IRBuilder(r2);
+  const irFunctions = await irBuilder.buildProgramIR();
+
+  for (const irFn of irFunctions) {
+    log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
+
+    // 4. Structure IR -> AST
+    const structurer = new Structurer();
+    const astFn = structurer.structure(irFn);
+
+    // 5. Type inference
+    const typer = new TypePropagator();
+    typer.propagate(astFn);
+
+    // 6. Code generation (C backend)
+    const gen = new CCodeGenerator();
+    const code = gen.generateFunction(astFn);
+
+    // 7. Print code to console
+    console.log(code);
+
+    // 8. Export names/types/comments back to radare2
+    const exporter = new R2Exporter(r2);
+    await exporter.exportFunction(astFn);
+  }
 }
 
-function testBasic() {
-    ep.parse("1,rax,=");
-    ep.parse("1,3,+,rax,:=");
-    ep.parse("1,3,+,!,rax,:=");
-}
-function testComplex() {
-    ep.parse("1,rax,=,1,3,+,rax,:=,1,3,+,!,rax,:=");
-    ep.parse("cf,!,zf,|,?{,x16,}{,xzr,},x16,=");
-}
-function testConditional() {
-    ep.parse("1,?{,x0,}{,x1,},:=");
-    ep.parse("zf,!,nf,vf,^,!,&,?{,4294982284,pc,:=,}");
-}
-
-async function pdq(arg: string) {
-    r2.cmd("e cfg.json.num=string");
-    switch (arg[0]) {
-        case " ":
-            parseAmount(+arg);
-            break;
-        case "i":
-            parseAmount(1);
-            break;
-        case "f":
-        case undefined:
-        case "":
-            {
-                const oaddr = (r2.cmd("?v $$")).trim();
-                const bbs = r2.cmdj("afbj");
-                for (const bb of bbs) {
-                    console.log("bb_" + bb.addr + ":");
-                    r2.cmd(`s ${bb.addr}`);
-                    parseAmount(bb.ninstr);
-                }
-                r2.cmd(`s ${oaddr}`);
-            }
-            break;
-        case "e":
-            ep.reset();
-            ep.parse(arg.slice(1).trim(), r2.cmd("?v $$"));
-            console.log(ep.toString());
-            break;
-        case "t":
-            testComplex();
-            testBasic();
-            testConditional();
-            testLoop();
-            console.log(ep.toString());
-            console.log("---");
-            console.log(ep.toEsil());
-            break;
-        case "?":
-            console.log("Usage: pdq[ef?] [ninstr] - quick decompiler plugin");
-            console.log("pdq           - decompile current function");
-            console.log("pdq 100       - decompile 100 instructions");
-            console.log("pdqe 1,rax,:= - decompile given esil expressoin");
-            console.log("pdqi          - decompile one instruction");
-            console.log("pdqt          - run tests");
-            break;
-    }
+/**
+ * Callback for radare2 plugin commands.
+ * Supports `pdc [target]` to decompile.
+ */
+function onCommand(cmd: string): boolean {
+  if (!cmd.startsWith('pdc')) {
+    return false;
+  }
+  const arg = cmd.slice(3).trim();
+  runDecompiler(arg).catch(err => log.error(err.stack || err));
+  return true;
 }
 
-async function parseAmount(n: number): Promise<void> {
-    // console.log("PDQ "+n);
-    const pies = r2.cmd("pie " + n + " @e:scr.color=0");
-    const lines = pies.trim().split("\n");
-    for (const line of lines) {
-        if (line.length === 0) {
-            console.log("Empty");
-            continue;
-        }
-        // console.log("parse", r2.cmd("?v:$$"));
-        const kv = line.split(" ");
-        if (kv.length > 1) {
-            // line != "") {
-            // console.log("// @ " + kv[0]);
-            ep.reset();
-            r2.cmd(`s ${kv[0]}`);
-            ep.parse(kv[1], kv[0]);
-            ep.optimize("flags,labels");
-            console.log(ep.toString());
-        }
-    }
-    // console.log(ep.toString());
-}
+// Register plugin with radare2
+plugin.unload('core', 'mydecomp');
+plugin.plugin('core', () => ({
+  name: 'mydecomp',
+  desc: 'TypeScript-based C decompiler plugin',
+  call: onCommand,
+}));
 
-r2.unload("core", "pdq");
-r2.plugin("core", function () {
-    function coreCall(cmd: string) {
-        if (cmd.startsWith("pdq")) {
-            try {
-                pdq(cmd.slice(3));
-            } catch (e: any) {
-                console.error(e);
-                e.printStackTrace();
-            }
-            return true;
-        }
-        return false;
-    }
-    return {
-        name: "pdq",
-        desc: "quick decompiler",
-        call: coreCall
-    };
-});

@@ -1,0 +1,334 @@
+// src/ir/IR.ts
+// -----------------------------------------------------------------------------
+//  INTERMEDIATE REPRESENTATION (IR) LAYER
+// -----------------------------------------------------------------------------
+//  Defines the core IR data structures: operands, expressions, instructions,
+//  basic blocks, functions, and utilities (pretty-printing, visitor, (de)serialization).
+// -----------------------------------------------------------------------------
+
+/** Address type (in bytes) */
+export type Addr = number;
+/** Bit-size type (8,16,32,64, etc.) */
+export type BitSize = number;
+
+/** Coarse opcode enumeration for IR instructions */
+export enum IROpcode {
+  Nop     = 'nop',
+  Assign  = 'assign',
+  Add     = 'add',
+  Sub     = 'sub',
+  Mul     = 'mul',
+  Div     = 'div',
+  Mod     = 'mod',
+  And     = 'and',
+  Or      = 'or',
+  Xor     = 'xor',
+  Shl     = 'shl',
+  Shr     = 'shr',
+  Cmp     = 'cmp',
+  Jmp     = 'jmp',
+  CJmp    = 'cjmp',
+  Call    = 'call',
+  Ret     = 'ret',
+  Invalid = 'invalid',
+}
+
+// -----------------------------------------------------------------------------
+//  TYPE INFORMATION
+// -----------------------------------------------------------------------------
+/** Rich type metadata for variables, expressions, and operands */
+export class TypeInfo {
+  constructor(
+    public name: string,
+    public size: BitSize,
+    public isPointer = false,
+    public isArray = false,
+    public arraySize?: number,
+    public underlyingType?: TypeInfo,
+  ) {}
+
+  /** Create a pointer type pointing to `to` */
+  static pointer(to: TypeInfo): TypeInfo {
+    return new TypeInfo(to.name + '*', to.size, true, false, undefined, to);
+  }
+
+  /** Create an integer type (signed/unsigned) */
+  static integer(bits: BitSize, signed = true): TypeInfo {
+    return new TypeInfo((signed ? 'int' : 'uint') + bits + '_t', bits);
+  }
+
+  toString(): string {
+    if (this.isArray) {
+      return `${this.underlyingType?.toString() || this.name}[${this.arraySize ?? ''}]`;
+    }
+    return this.name;
+  }
+}
+
+// -----------------------------------------------------------------------------
+//  OPERANDS
+// -----------------------------------------------------------------------------
+/** Operand base interface */
+export interface IROperand { readonly typeInfo?: TypeInfo; toString(): string; }
+
+/** Register operand */
+export class IRRegister implements IROperand {
+  constructor(
+    public name: string,
+    public size: BitSize,
+    public typeInfo?: TypeInfo,
+  ) {}
+  toString(): string { return this.name; }
+}
+
+/** Constant operand */
+export class IRConstant implements IROperand {
+  constructor(
+    public value: number | bigint,
+    public size: BitSize,
+    public typeInfo?: TypeInfo,
+  ) {}
+  toString(): string {
+    return typeof this.value === 'bigint'
+      ? `0x${this.value.toString(16)}`
+      : this.value.toString();
+  }
+}
+
+/** Memory reference operand (base + index*scale + offset) */
+export class IRMemoryRef implements IROperand {
+  constructor(
+    public base?: IRRegister,
+    public offset = 0,
+    public index?: IRRegister,
+    public scale = 1,
+    public size?: BitSize,
+    public typeInfo?: TypeInfo,
+  ) {}
+  toString(): string {
+    const parts: string[] = [];
+    if (this.base) parts.push(this.base.toString());
+    if (this.index) parts.push(`${this.index.toString()}*${this.scale}`);
+    let expr = parts.join(' + ');
+    if (this.offset) {
+      const off = '0x' + this.offset.toString(16);
+      expr = expr ? `${expr} + ${off}` : off;
+    }
+    return expr ? `*(${expr})` : '*()';
+  }
+}
+
+// -----------------------------------------------------------------------------
+//  EXPRESSIONS
+// -----------------------------------------------------------------------------
+/** Base class for IR expressions (from ESIL or derived) */
+export abstract class IRExpression {
+  abstract toString(): string;
+}
+
+/** Constant expression */
+export class ConstantExpression extends IRExpression {
+  constructor(public constant: IRConstant) { super(); }
+  toString(): string { return this.constant.toString(); }
+}
+
+/** Register expression */
+export class RegisterExpression extends IRExpression {
+  constructor(public register: IRRegister) { super(); }
+  toString(): string { return this.register.toString(); }
+}
+
+/** Memory load expression */
+export class MemoryExpression extends IRExpression {
+  constructor(public memref: IRMemoryRef) { super(); }
+  toString(): string { return this.memref.toString(); }
+}
+
+/** Unary operation expression */
+export class UnaryOpExpression extends IRExpression {
+  constructor(
+    public op: string,
+    public operand: IRExpression
+  ) { super(); }
+  toString(): string { return `(${this.op}${this.operand.toString()})`; }
+}
+
+/** Binary operation expression */
+export class BinaryOpExpression extends IRExpression {
+  constructor(
+    public op: string,
+    public left: IRExpression,
+    public right: IRExpression
+  ) { super(); }
+  toString(): string { return `(${this.left.toString()} ${this.op} ${this.right.toString()})`; }
+}
+
+/** Assignment expression (dst = src) */
+export class AssignExpression extends IRExpression {
+  constructor(
+    public dst: IROperand | IRExpression,
+    public src: IRExpression
+  ) { super(); }
+  toString(): string {
+    const d = (this.dst as any).toString();
+    return `${d} = ${this.src.toString()}`;
+  }
+}
+
+// -----------------------------------------------------------------------------
+//  INSTRUCTIONS
+// -----------------------------------------------------------------------------
+export class IRInstruction {
+  readonly id: string;
+  constructor(
+    public addr: Addr,
+    public endAddr: Addr,
+    public opcode: IROpcode,
+    public operands: IROperand[] = [],
+    public expr?: IRExpression,
+    public annotation?: string
+  ) {
+    this.id = `${addr.toString(16)}:${opcode}`;
+  }
+  isReturn(): boolean { return this.opcode === IROpcode.Ret; }
+  isCall(): boolean   { return this.opcode === IROpcode.Call; }
+  isJump(): boolean   { return this.opcode === IROpcode.Jmp || this.opcode === IROpcode.CJmp; }
+  toString(): string {
+    const ops = this.operands.map(o => o.toString()).join(', ');
+    const ex  = this.expr ? ` ; ${this.expr.toString()}` : '';
+    const cm  = this.annotation ? ` ; ${this.annotation}` : '';
+    return `${this.addr.toString(16)}: ${this.opcode} ${ops}${ex}${cm}`.trim();
+  }
+}
+
+// -----------------------------------------------------------------------------
+//  BASIC BLOCKS & FUNCTION
+// -----------------------------------------------------------------------------
+export class IRBasicBlock {
+  instructions: IRInstruction[] = [];
+  successors: Set<IRBasicBlock> = new Set();
+  predecessors: Set<IRBasicBlock> = new Set();
+  endAddr: Addr;
+  constructor(public addr: Addr) { this.endAddr = addr; }
+  addInstruction(inst: IRInstruction): void {
+    this.instructions.push(inst);
+    this.endAddr = inst.endAddr;
+  }
+  addSuccessor(bb: IRBasicBlock): void {
+    if (bb !== this) {
+      this.successors.add(bb);
+      bb.predecessors.add(this);
+    }
+  }
+  toString(): string {
+    const body = this.instructions.map(i => '    ' + i.toString()).join('\n');
+    return `Block(0x${this.addr.toString(16)}->0x${this.endAddr.toString(16)}):\n${body}`;
+  }
+}
+
+export class IRFunction {
+  basicBlocks: Map<Addr, IRBasicBlock> = new Map();
+  entryBlock!: IRBasicBlock;
+  exitBlocks: Set<IRBasicBlock> = new Set();
+  locals: Array<{ name: string; type: TypeInfo; addr?: Addr }> = [];
+  args: Array<{ name: string; type: TypeInfo }> = [];
+  constructor(
+    public name: string,
+    public addr: Addr,
+    public returnType?: TypeInfo
+  ) {}
+  createBlock(addr: Addr): IRBasicBlock {
+    let bb = this.basicBlocks.get(addr);
+    if (!bb) {
+      bb = new IRBasicBlock(addr);
+      this.basicBlocks.set(addr, bb);
+      if (!this.entryBlock) this.entryBlock = bb;
+    }
+    return bb;
+  }
+  addInstruction(inst: IRInstruction, blockAddr: Addr): void {
+    const bb = this.createBlock(blockAddr);
+    bb.addInstruction(inst);
+    if (inst.isReturn()) this.exitBlocks.add(bb);
+  }
+  addEdge(from: Addr, to: Addr): void {
+    const f = this.createBlock(from);
+    const t = this.createBlock(to);
+    f.addSuccessor(t);
+  }
+  toString(): string {
+    const hdr = `Function ${this.name} @ 0x${this.addr.toString(16)}`;
+    const bbs = Array.from(this.basicBlocks.values())
+      .sort((a, b) => a.addr - b.addr)
+      .map(b => b.toString()).join('\n\n');
+    return `${hdr}\n${bbs}`;
+  }
+}
+
+// -----------------------------------------------------------------------------
+//  VISITOR & WALKER
+// -----------------------------------------------------------------------------
+export interface IRVisitor {
+  visitFunction?(fn: IRFunction): void;
+  visitBlock?(bb: IRBasicBlock): void;
+  visitInstruction?(inst: IRInstruction): void;
+  visitExpression?(expr: IRExpression): void;
+}
+export function walkIR(fn: IRFunction, visitor: IRVisitor): void {
+  visitor.visitFunction?.(fn);
+  for (const bb of fn.basicBlocks.values()) {
+    visitor.visitBlock?.(bb);
+    for (const inst of bb.instructions) {
+      visitor.visitInstruction?.(inst);
+      if (inst.expr) walkExpr(inst.expr, visitor);
+    }
+  }
+}
+function walkExpr(expr: IRExpression, v: IRVisitor): void {
+  v.visitExpression?.(expr);
+  if (expr instanceof UnaryOpExpression) {
+    walkExpr(expr.operand, v);
+  } else if (expr instanceof BinaryOpExpression) {
+    walkExpr(expr.left, v);
+    walkExpr(expr.right, v);
+  } else if (expr instanceof AssignExpression) {
+    // dst may be operand or expression
+    if (expr.dst instanceof IRExpression) walkExpr(expr.dst, v);
+    walkExpr(expr.src, v);
+  } else if (expr instanceof MemoryExpression) {
+    // nothing further
+  } else if (expr instanceof ConstantExpression || expr instanceof RegisterExpression) {
+    // leaf nodes
+  }
+}
+
+// -----------------------------------------------------------------------------
+//  SERIALIZATION HELPERS
+// -----------------------------------------------------------------------------
+export namespace IRSerializer {
+  /** Serialize an IRFunction to JSON for caching. */
+  export function serialize(fn: IRFunction): string {
+    return JSON.stringify(fn, (_key, val) => {
+      if (val instanceof Map) return { __map: Array.from(val.entries()) };
+      if (val instanceof Set) return { __set: Array.from(val) };
+      return val;
+    });
+  }
+  /** Deserialize JSON back into an IRFunction instance. */
+  export function deserialize(json: string): IRFunction {
+    interface PlainFn { name: string; addr: number; returnType?: any; basicBlocks: any; entryBlock: { addr: number }; }
+    const plain: PlainFn = JSON.parse(json, (_k, v) => {
+      if (v && v.__map) return new Map(v.__map);
+      if (v && v.__set) return new Set(v.__set);
+      return v;
+    });
+    const fn = new IRFunction(plain.name, plain.addr, plain.returnType);
+    // Reconstruct blocks and instructions...
+    // (omitted for brevity; implement as needed)
+    return fn;
+  }
+}
+
+// -----------------------------------------------------------------------------
+//  END OF IR.ts
+// -----------------------------------------------------------------------------

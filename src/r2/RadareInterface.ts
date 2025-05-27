@@ -1,0 +1,106 @@
+// src/r2/Radare2Interface.ts
+// -----------------------------------------------------------------------------
+// Defines the Radare2Interface and related data structures for radare2 analysis
+// commands exposed via r2pipe. All methods return Promises and work with JSON
+// outputs from radare2 commands such as aflj, agfj, drpj, afvj, izj, CCj, etc.
+// -----------------------------------------------------------------------------
+
+/**
+ * Information about a function as returned by `aflj`.
+ */
+export interface FunctionInfo {
+  /** Function name (e.g. "sym.main") */
+  name: string;
+  /** Function start address */
+  addr: number;
+  /** Function size in bytes */
+  size: number;
+  /** Calling convention identifier */
+  callconv: string;
+}
+
+/**
+ * Information about a single instruction in a basic block.
+ */
+export interface InstructionInfo {
+  /** Instruction address */
+  addr: number;
+  /** Address immediately after this instruction */
+  endAddr: number;
+  /** Opcode mnemonic (e.g. "mov", "add") */
+  opcode: string;
+  /** Operand strings (e.g. registers, immediates) */
+  operands?: string[];
+  /** ESIL string for this instruction, if available */
+  esil?: string;
+}
+
+/**
+ * A basic block in a function CFG as returned by `agfj`.
+ */
+export interface BasicBlockInfo {
+  /** Start address of the block */
+  addr: number;
+  /** List of instructions in the block */
+  ops: InstructionInfo[];
+  /** Successor block start addresses */
+  succs: number[];
+}
+
+/**
+ * Control-flow graph of a function.
+ */
+export interface FunctionCFG {
+  /** Array of basic block descriptors */
+  blocks: BasicBlockInfo[];
+}
+
+/**
+ * Generic interface for interacting with radare2 via r2pipe.
+ * Each method corresponds to a radare2 analysis or query command.
+ */
+export interface Radare2Interface {
+  /**
+   * Open a binary file in radare2 for analysis.
+   * @param path Filesystem path to the binary.
+   */
+  openBinary(path: string): Promise<void>;
+
+  /**
+   * Run global analysis (`aaa`) to populate functions, symbols, crossrefs, etc.
+   */
+  analyzeAll(): Promise<void>;
+
+  /**
+   * List all functions in the binary (`aflj`).
+   */
+  getFunctions(): Promise<FunctionInfo[]>;
+
+  /**
+   * Fetch the control-flow graph of a function (`agfj @ addr`).
+   * @param addr Function start address.
+   */
+  getFunctionCFG(addr: number): Promise<FunctionCFG>;
+
+  /**
+   * Retrieve the register profile (`drpj`).
+   * Contains alias_info and reg_info arrays.
+   */
+  getRegisterProfile(): Promise<any>;
+
+  /**
+   * Fetch function-local variables and types (`afvj @ addr`).
+   * @param addr Function start address.
+   */
+  getFunctionVars(addr: number): Promise<any>;
+
+  /**
+   * List all strings found in the binary (`izj`).
+   */
+  getStrings(): Promise<{ vaddr: number; string: string }[]>;
+
+  /**
+   * Retrieve comments (`CCj`).
+   */
+  getComments(): Promise<{ addr: number; comment: string }[]>;
+}

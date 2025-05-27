@@ -1,0 +1,232 @@
+// src/ir/IRTypes.ts
+// -----------------------------------------------------------------------------
+//  SHARED TYPES AND CONSTANTS
+// -----------------------------------------------------------------------------
+//  Defines enums and type descriptors used across IR, AST, analysis, and codegen.
+//  Supports rich type system (primitives, pointers, arrays, structs, enums,
+//  function signatures, references) and common constants (endianness,
+//  operand kinds, operators, memory widths, register roles/infos,
+//  calling conventions, ESIL token mappings).
+// -----------------------------------------------------------------------------
+
+import type { BitSize } from './IR';
+
+// -----------------------------------------------------------------------------
+//  ENDIANNESS
+// -----------------------------------------------------------------------------
+export enum Endianness {
+  Little = 'le',
+  Big    = 'be',
+}
+
+// -----------------------------------------------------------------------------
+//  OPERAND KINDS
+// -----------------------------------------------------------------------------
+export enum OperandKind {
+  Register = 'reg',
+  Constant = 'const',
+  Memory   = 'mem',
+}
+
+// -----------------------------------------------------------------------------
+//  UNARY / BINARY OPERATORS
+// -----------------------------------------------------------------------------
+export enum UnaryOperator {
+  Neg        = '-',  // arithmetic negation
+  BitwiseNot = '~',  // bitwise not
+  LogicalNot = '!',  // logical not
+}
+
+export enum BinaryOperator {
+  // arithmetic
+  Add = '+', Sub = '-', Mul = '*', Div = '/', Mod = '%',
+  // bitwise
+  And = '&', Or = '|', Xor = '^', Shl = '<<', Shr = '>>',
+  // logical
+  LogAnd = '&&', LogOr = '||',
+  // comparison
+  Eq = '==', Ne = '!=', Lt = '<', Le = '<=', Gt = '>', Ge = '>=',
+}
+
+/** true if op is commutative */
+export function isCommutative(op: BinaryOperator): boolean {
+  switch (op) {
+    case BinaryOperator.Add:
+    case BinaryOperator.Mul:
+    case BinaryOperator.And:
+    case BinaryOperator.Or:
+    case BinaryOperator.Xor:
+    case BinaryOperator.LogAnd:
+    case BinaryOperator.LogOr:
+    case BinaryOperator.Eq:
+    case BinaryOperator.Ne:
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** flip relational direction (< -> >, <= -> >=, etc.) */
+export function flipRelation(op: BinaryOperator): BinaryOperator {
+  switch (op) {
+    case BinaryOperator.Lt: return BinaryOperator.Gt;
+    case BinaryOperator.Le: return BinaryOperator.Ge;
+    case BinaryOperator.Gt: return BinaryOperator.Lt;
+    case BinaryOperator.Ge: return BinaryOperator.Le;
+    default: return op;
+  }
+}
+
+// ESIL token mappings
+export const ESIL_TO_UNARY: Record<string, UnaryOperator> = {
+  '!':  UnaryOperator.LogicalNot,
+  '~':  UnaryOperator.BitwiseNot,
+  'neg': UnaryOperator.Neg,
+};
+export const ESIL_TO_BINARY: Record<string, BinaryOperator> = {
+  '+': BinaryOperator.Add,    '-': BinaryOperator.Sub,
+  '*': BinaryOperator.Mul,    '/': BinaryOperator.Div,
+  '%': BinaryOperator.Mod,    '&': BinaryOperator.And,
+  '|': BinaryOperator.Or,     '^': BinaryOperator.Xor,
+  '<<': BinaryOperator.Shl,   '>>': BinaryOperator.Shr,
+  '==': BinaryOperator.Eq,    '!=': BinaryOperator.Ne,
+  '<':  BinaryOperator.Lt,    '<=': BinaryOperator.Le,
+  '>':  BinaryOperator.Gt,    '>=': BinaryOperator.Ge,
+  '&&': BinaryOperator.LogAnd,'||': BinaryOperator.LogOr,
+};
+
+/** parse ESIL unary token */
+export function parseUnary(token: string): UnaryOperator | undefined {
+  return ESIL_TO_UNARY[token];
+}
+/** parse ESIL binary token */
+export function parseBinary(token: string): BinaryOperator | undefined {
+  return ESIL_TO_BINARY[token];
+}
+
+// -----------------------------------------------------------------------------
+//  MEMORY WIDTHS (bits)
+// -----------------------------------------------------------------------------
+export enum MemWidth {
+  Byte  = 8,
+  HWord = 16,
+  Word  = 32,
+  DWord = 64,
+  QWord = 128,
+}
+
+// -----------------------------------------------------------------------------
+//  REGISTER ROLES & INFO
+// -----------------------------------------------------------------------------
+export enum RegisterRole {
+  General      = 'general',
+  Argument     = 'arg',
+  ReturnValue  = 'ret',
+  StackPointer = 'sp',
+  BasePointer  = 'bp',
+  LinkRegister = 'lr',
+  Flags        = 'flags',
+}
+
+export interface RegisterInfo {
+  name: string;       // canonical name, e.g. "rax"
+  size: BitSize;      // bits
+  role: RegisterRole;
+  offset: number;     // bit-offset in parent register
+  parent?: string;    // super-register, e.g. "rax" for "eax"
+  aliases?: string[]; // overlapping registers, e.g. ["ax","al","ah"]
+}
+
+// -----------------------------------------------------------------------------
+//  CALLING CONVENTIONS
+// -----------------------------------------------------------------------------
+export interface CallingConvention {
+  name: string;
+  retRegs: string[];       // registers used for return values
+  argRegs: string[];       // registers for arguments
+  stackAlignment: number;  // alignment in bytes
+  callerSaved: string[];   // volatile regs
+  calleeSaved: string[];   // preserved across calls
+}
+
+// -----------------------------------------------------------------------------
+//  HIGH-LEVEL TYPE DESCRIPTORS
+// -----------------------------------------------------------------------------
+/** Kinds of high-level types in the decompiler */
+export enum TypeKind {
+  Primitive = 'Primitive',
+  Pointer   = 'Pointer',
+  Array     = 'Array',
+  Struct    = 'Struct',
+  Enum      = 'Enum',
+  Function  = 'Function',
+  Reference = 'Reference',
+}
+
+/** Base interface for a type descriptor */
+export interface TypeDescriptor {
+  kind: TypeKind;
+  name: string;
+}
+
+/** Primitive type (intXX, floatXX, etc.) */
+export interface PrimitiveType extends TypeDescriptor {
+  kind: TypeKind.Primitive;
+  size: BitSize;
+  signed: boolean;
+}
+
+/** Pointer type */
+export interface PointerType extends TypeDescriptor {
+  kind: TypeKind.Pointer;
+  to: TypeDescriptor;
+}
+
+/** Array type */
+export interface ArrayType extends TypeDescriptor {
+  kind: TypeKind.Array;
+  elementType: TypeDescriptor;
+  length?: number;  // undefined for dynamic/unknown length
+}
+
+/** Struct field descriptor */
+export interface StructField {
+  name: string;
+  type: TypeDescriptor;
+  offset: number;    // byte offset in struct
+}
+/** Struct type */
+export interface StructType extends TypeDescriptor {
+  kind: TypeKind.Struct;
+  fields: StructField[];
+}
+
+/** Enum value descriptor */
+export interface EnumValue {
+  name: string;
+  value: number;
+}
+/** Enum type */
+export interface EnumType extends TypeDescriptor {
+  kind: TypeKind.Enum;
+  underlying: PrimitiveType;
+  values: EnumValue[];
+}
+
+/** Function signature type */
+export interface FunctionType extends TypeDescriptor {
+  kind: TypeKind.Function;
+  returnType: TypeDescriptor;
+  parameters: Array<{ name: string; type: TypeDescriptor }>;
+  callConv?: CallingConvention;
+}
+
+/** Reference type (alias or &ref) */
+export interface ReferenceType extends TypeDescriptor {
+  kind: TypeKind.Reference;
+  to: TypeDescriptor;
+}
+
+// -----------------------------------------------------------------------------
+//  END OF IRTypes.ts
+// -----------------------------------------------------------------------------

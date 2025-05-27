@@ -1,0 +1,412 @@
+// src/ast/HighLevelAst.ts
+// -----------------------------------------------------------------------------
+//  HIGH-LEVEL ABSTRACT SYNTAX TREE (AST)
+// -----------------------------------------------------------------------------
+//  Represents structured, typed code constructs for output (C, Rust, etc.).
+//  Nodes carry address ranges, type descriptors, and annotations for comments.
+// -----------------------------------------------------------------------------
+
+import { Addr } from '../ir/IR';
+import {
+  TypeDescriptor,
+  PrimitiveType,
+  PointerType,
+  ArrayType,
+  StructType,
+  EnumType,
+  FunctionType,
+  ReferenceType,
+} from '../ir/IRTypes';
+
+// Inclusive-exclusive address range: [start, end)
+export type AddrRange = [Addr, Addr];
+
+export enum AstKind {
+  Program,
+  Function,
+  Block,
+  VariableDecl,
+  Return,
+  Break,
+  Continue,
+  ExprStmt,
+  Assignment,
+  If,
+  Loop,
+  Switch,
+  SwitchCase,
+  // Expressions
+  Const,
+  VarRef,
+  MemberAccess,
+  ArrayAccess,
+  Unary,
+  Binary,
+  Call,
+  Cast,
+}
+
+/** Visitor pattern for AST traversal */
+export interface AstVisitor {
+  visitProgram?(n: ProgramNode): any;
+  visitFunction?(n: FunctionNode): any;
+  visitBlock?(n: BlockNode): any;
+  visitVariableDecl?(n: VariableDeclNode): any;
+  visitReturn?(n: ReturnNode): any;
+  visitBreak?(n: BreakNode): any;
+  visitContinue?(n: ContinueNode): any;
+  visitExprStmt?(n: ExprStmtNode): any;
+  visitAssignment?(n: AssignmentNode): any;
+  visitIf?(n: IfNode): any;
+  visitLoop?(n: LoopNode): any;
+  visitSwitch?(n: SwitchNode): any;
+  visitSwitchCase?(n: SwitchCase): any;
+  visitConst?(n: ConstExpr): any;
+  visitVarRef?(n: VarRefExpr): any;
+  visitMemberAccess?(n: MemberAccessExpr): any;
+  visitArrayAccess?(n: ArrayAccessExpr): any;
+  visitUnary?(n: UnaryExpr): any;
+  visitBinary?(n: BinaryExpr): any;
+  visitCall?(n: CallExpr): any;
+  visitCast?(n: CastExpr): any;
+}
+
+/** Base AST node */
+export abstract class AstNode {
+  abstract readonly kind: AstKind;
+  constructor(
+    public addrRange: AddrRange,
+    public typeInfo?: TypeDescriptor,
+    public annotation?: string,
+  ) {}
+  abstract toString(indent?: number): string;
+  accept<V extends AstVisitor>(visitor: V): any {
+    const fn = visitor[this._visitorKey() as keyof AstVisitor];
+    return fn ? (fn as any)(this) : undefined;
+  }
+  private _visitorKey(): string {
+    switch (this.kind) {
+      case AstKind.Program: return 'visitProgram';
+      case AstKind.Function: return 'visitFunction';
+      case AstKind.Block: return 'visitBlock';
+      case AstKind.VariableDecl: return 'visitVariableDecl';
+      case AstKind.Return: return 'visitReturn';
+      case AstKind.Break: return 'visitBreak';
+      case AstKind.Continue: return 'visitContinue';
+      case AstKind.ExprStmt: return 'visitExprStmt';
+      case AstKind.Assignment: return 'visitAssignment';
+      case AstKind.If: return 'visitIf';
+      case AstKind.Loop: return 'visitLoop';
+      case AstKind.Switch: return 'visitSwitch';
+      case AstKind.SwitchCase: return 'visitSwitchCase';
+      case AstKind.Const: return 'visitConst';
+      case AstKind.VarRef: return 'visitVarRef';
+      case AstKind.MemberAccess: return 'visitMemberAccess';
+      case AstKind.ArrayAccess: return 'visitArrayAccess';
+      case AstKind.Unary: return 'visitUnary';
+      case AstKind.Binary: return 'visitBinary';
+      case AstKind.Call: return 'visitCall';
+      case AstKind.Cast: return 'visitCast';
+    }
+    return '';
+  }
+}
+
+// -----------------------------------------------------------------------------
+//  PROGRAM & FUNCTION NODES
+// -----------------------------------------------------------------------------
+export class ProgramNode extends AstNode {
+  readonly kind = AstKind.Program;
+  constructor(
+    addrRange: AddrRange,
+    public functions: FunctionNode[] = [],
+    public globals: VariableDeclNode[] = [],
+  ) { super(addrRange); }
+  toString(): string {
+    return this.functions.map(f => f.toString()).join('\n\n');
+  }
+}
+
+export class FunctionNode extends AstNode {
+  readonly kind = AstKind.Function;
+  constructor(
+    addrRange: AddrRange,
+    public name: string,
+    public signature: FunctionType,
+    public body: BlockNode,
+    annotation?: string,
+  ) { super(addrRange, signature, annotation); }
+  toString(indent=0): string {
+    const pad = ' '.repeat(indent);
+    const params = this.signature.parameters
+      .map(p => p.type.name + ' ' + p.name).join(', ');
+    const hdr = `${pad}${this.signature.returnType.name} ${this.name}(${params})`;
+    return hdr + ' ' + this.body.toString(indent);
+  }
+}
+
+// -----------------------------------------------------------------------------
+//  BLOCK & STATEMENTS
+// -----------------------------------------------------------------------------
+export class BlockNode extends AstNode {
+  readonly kind = AstKind.Block;
+  constructor(
+    addrRange: AddrRange,
+    public statements: AstNode[] = [],
+  ) { super(addrRange); }
+  toString(indent=0): string {
+    const pad = ' '.repeat(indent);
+    const inner = this.statements
+      .map(s => s.toString(indent+2)).join('\n');
+    return `${pad}{\n${inner}\n${pad}}`;
+  }
+}
+
+export class VariableDeclNode extends AstNode {
+  readonly kind = AstKind.VariableDecl;
+  constructor(
+    addrRange: AddrRange,
+    public name: string,
+    public typeDesc: TypeDescriptor,
+    public initializer?: AstNode,
+    annotation?: string,
+  ) { super(addrRange, typeDesc, annotation); }
+  toString(indent=0): string {
+    const pad = ' '.repeat(indent);
+    const init = this.initializer ? ' = ' + this.initializer.toString() : '';
+    return `${pad}${this.typeDesc.name} ${this.name}${init};`;
+  }
+}
+
+export class ReturnNode extends AstNode {
+  readonly kind = AstKind.Return;
+  constructor(addrRange: AddrRange, public expr?: AstNode) {
+    super(addrRange);
+  }
+  toString(indent=0): string {
+    const pad = ' '.repeat(indent);
+    return exprToString(this.expr, pad + 'return');
+  }
+}
+
+export class BreakNode extends AstNode {
+  readonly kind = AstKind.Break;
+  toString(i=0): string { return ' '.repeat(i) + 'break;'; }
+}
+
+export class ContinueNode extends AstNode {
+  readonly kind = AstKind.Continue;
+  toString(i=0): string { return ' '.repeat(i) + 'continue;'; }
+}
+
+export class ExprStmtNode extends AstNode {
+  readonly kind = AstKind.ExprStmt;
+  constructor(addrRange: AddrRange, public expr: AstNode) {
+    super(addrRange, expr.typeInfo);
+  }
+  toString(indent=0): string {
+    const pad = ' '.repeat(indent);
+    return `${pad}${this.expr.toString()};`;
+  }
+}
+
+export class AssignmentNode extends AstNode {
+  readonly kind = AstKind.Assignment;
+  constructor(
+    addrRange: AddrRange,
+    public target: AstNode,
+    public value: AstNode
+  ) { super(addrRange, value.typeInfo); }
+  toString(indent=0): string {
+    const pad = ' '.repeat(indent);
+    return `${pad}${this.target.toString()} = ${this.value.toString()};`;
+  }
+}
+
+// -----------------------------------------------------------------------------
+//  CONTROL FLOW: IF, LOOP, SWITCH
+// -----------------------------------------------------------------------------
+export class IfNode extends AstNode {
+  readonly kind = AstKind.If;
+  constructor(
+    addrRange: AddrRange,
+    public condition: AstNode,
+    public thenBlock: BlockNode,
+    public elseBlock?: BlockNode,
+  ) { super(addrRange); }
+  toString(indent=0): string {
+    const pad = ' '.repeat(indent);
+    const cond = this.condition.toString();
+    const thenStr = this.thenBlock.toString(indent);
+    const elseStr = this.elseBlock ? ' else ' + this.elseBlock.toString(indent) : '';
+    return `${pad}if (${cond}) ${thenStr}${elseStr}`;
+  }
+}
+
+export enum LoopType { While, DoWhile, For }
+export class LoopNode extends AstNode {
+  readonly kind = AstKind.Loop;
+  constructor(
+    addrRange: AddrRange,
+    public loopType: LoopType,
+    public init?: AstNode,
+    public condition?: AstNode,
+    public iter?: AstNode,
+    public body: BlockNode = new BlockNode(addrRange)
+  ) { super(addrRange); }
+  toString(indent=0): string {
+    const pad = ' '.repeat(indent);
+    switch (this.loopType) {
+      case LoopType.While:
+        return `${pad}while (${this.condition?.toString()}) ${this.body.toString(indent)}`;
+      case LoopType.DoWhile:
+        return `${pad}do ${this.body.toString(indent)} while (${this.condition?.toString()});`;
+      case LoopType.For:
+        const initStr = this.init?.toString(0).replace(/;$/, '') || '';
+        const condStr = this.condition?.toString() || '';
+        const iterStr = this.iter?.toString(0).replace(/;$/, '') || '';
+        return `${pad}for (${initStr}; ${condStr}; ${iterStr}) ${this.body.toString(indent)}`;
+    }
+  }
+}
+
+export class SwitchCase extends AstNode {
+  readonly kind = AstKind.SwitchCase;
+  constructor(
+    addrRange: AddrRange,
+    public label: number | string,
+    public body: BlockNode
+  ) { super(addrRange); }
+  toString(indent=0): string {
+    const pad = ' '.repeat(indent);
+    const lab = this.label === 'default' ? 'default' : `case ${this.label}`;
+    return `${pad}${lab}: ${this.body.toString(indent)}`;
+  }
+}
+
+export class SwitchNode extends AstNode {
+  readonly kind = AstKind.Switch;
+  constructor(
+    addrRange: AddrRange,
+    public expr: AstNode,
+    public cases: SwitchCase[]
+  ) { super(addrRange); }
+  toString(indent=0): string {
+    const pad = ' '.repeat(indent);
+    const exprStr = this.expr.toString();
+    const casesStr = this.cases.map(c => c.toString(indent+2)).join('\n');
+    return `${pad}switch (${exprStr}) {\n${casesStr}\n${pad}}`;
+  }
+}
+
+// -----------------------------------------------------------------------------
+//  EXPRESSIONS
+// -----------------------------------------------------------------------------
+export abstract class ExprNode extends AstNode {
+  abstract readonly kind: AstKind;
+  accept<V extends AstVisitor>(v: V): any { return super.accept(v); }
+}
+
+export class ConstExpr extends ExprNode {
+  readonly kind = AstKind.Const;
+  constructor(
+    addrRange: AddrRange,
+    public value: number | string,
+    typeInfo?: TypeDescriptor
+  ) { super(addrRange, typeInfo); }
+  toString(): string { return `${this.value}`; }
+}
+
+export class VarRefExpr extends ExprNode {
+  readonly kind = AstKind.VarRef;
+  constructor(
+    addrRange: AddrRange,
+    public name: string,
+    typeInfo?: TypeDescriptor
+  ) { super(addrRange, typeInfo); }
+  toString(): string { return this.name; }
+}
+
+export class MemberAccessExpr extends ExprNode {
+  readonly kind = AstKind.MemberAccess;
+  constructor(
+    addrRange: AddrRange,
+    public object: ExprNode,
+    public member: string,
+    typeInfo?: TypeDescriptor
+  ) { super(addrRange, typeInfo); }
+  toString(): string { return `${this.object.toString()}.${this.member}`; }
+}
+
+export class ArrayAccessExpr extends ExprNode {
+  readonly kind = AstKind.ArrayAccess;
+  constructor(
+    addrRange: AddrRange,
+    public array: ExprNode,
+    public index: ExprNode,
+    typeInfo?: TypeDescriptor
+  ) { super(addrRange, typeInfo); }
+  toString(): string { return `${this.array.toString()}[${this.index.toString()}]`; }
+}
+
+export class UnaryExpr extends ExprNode {
+  readonly kind = AstKind.Unary;
+  constructor(
+    addrRange: AddrRange,
+    public op: UnaryOperator,
+    public operand: ExprNode,
+    typeInfo?: TypeDescriptor
+  ) { super(addrRange, typeInfo); }
+  toString(): string { return `(${this.op}${this.operand.toString()})`; }
+}
+
+export class BinaryExpr extends ExprNode {
+  readonly kind = AstKind.Binary;
+  constructor(
+    addrRange: AddrRange,
+    public op: BinaryOperator,
+    public left: ExprNode,
+    public right: ExprNode,
+    typeInfo?: TypeDescriptor
+  ) { super(addrRange, typeInfo); }
+  toString(): string { return `(${this.left.toString()} ${this.op} ${this.right.toString()})`; }
+}
+
+export class CallExpr extends ExprNode {
+  readonly kind = AstKind.Call;
+  constructor(
+    addrRange: AddrRange,
+    public func: string,
+    public args: ExprNode[],
+    typeInfo?: TypeDescriptor
+  ) { super(addrRange, typeInfo); }
+  toString(): string {
+    const as = this.args.map(a => a.toString()).join(', ');
+    return `${this.func}(${as})`;
+  }
+}
+
+export class CastExpr extends ExprNode {
+  readonly kind = AstKind.Cast;
+  constructor(
+    addrRange: AddrRange,
+    public toType: TypeDescriptor,
+    public expr: ExprNode
+  ) { super(addrRange, toType); }
+  toString(): string {
+    return `(${this.toType.name})${this.expr.toString()}`;
+  }
+}
+
+// -----------------------------------------------------------------------------
+//  UTILITIES
+// -----------------------------------------------------------------------------
+/** Helper for ReturnNode to format optional expr */
+function exprToString(expr: AstNode | undefined, prefix: string): string {
+  if (expr) return `${prefix} ${expr.toString()};`;
+  return `${prefix};`;
+}
+
+// -----------------------------------------------------------------------------
+//  END OF HighLevelAst.ts
+// -----------------------------------------------------------------------------

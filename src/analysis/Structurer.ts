@@ -1,0 +1,136 @@
+// src/analysis/Structurer.ts
+// -----------------------------------------------------------------------------
+// Converts unstructured IR (CFG, instructions) into a high-level AST with
+// structured control flow (flattened for now; future work: identify loops, ifs,
+// switches). Maps IRExpressions to AST nodes and wraps IRInstructions into
+// AST statements.
+// -----------------------------------------------------------------------------
+
+import {
+  IRFunction,
+  IROpcode,
+  IRBasicBlock,
+  IRInstruction,
+  IRExpression,
+  IRRegister,
+  IRConstant,
+  IRMemoryRef,
+  UnaryOpExpression,
+  BinaryOpExpression,
+  AssignExpression,
+  MemoryExpression,
+  ConstantExpression,
+  RegisterExpression,
+} from '../ir/IR';
+import {
+  ProgramNode,
+  FunctionNode,
+  BlockNode,
+  ExprStmtNode,
+  AssignmentNode,
+  ReturnNode,
+  CallExpr,
+  VarRefExpr,
+  ConstExpr,
+  UnaryExpr,
+  BinaryExpr,
+  MemExpr,
+} from '../ast/HighLevelAst';
+import { VariableInfo, TypeInfo } from '../ir/IR';
+
+export class Structurer {
+  /**
+   * Entry: build a high-level AST FunctionNode from IRFunction.
+   */
+  structure(irf: IRFunction): FunctionNode {
+    // Build signature: return type and args
+    const sig = {
+      retType: irf.returnType ?? TypeInfo.integer(32),
+      args: irf.args.map(a => new VariableInfo(a.name, a.type, 'register')),
+      callConv: 'unknown',
+    };
+    // Determine function body addrRange
+    const blocks = Array.from(irf.basicBlocks.values());
+    const start = irf.addr;
+    const end = blocks.reduce((e, b) => Math.max(e, b.endAddr), start);
+    const fnNode = new FunctionNode([start, end], irf.name, sig, new BlockNode([start, end]));
+
+    // Flatten each basic block in address order
+    const sorted = blocks.sort((a, b) => a.addr - b.addr);
+    for (const bb of sorted) {
+      for (const inst of bb.instructions) {
+        const stmt = this.mapInstruction(inst);
+        if (stmt) fnNode.body.statements.push(stmt);
+      }
+    }
+    return fnNode;
+  }
+
+  /** Map a single IRInstruction to an AST statement. */
+  private mapInstruction(inst: IRInstruction): ExprStmtNode | AssignmentNode | ReturnNode | undefined {
+    const range = [inst.addr, inst.endAddr] as const;
+    // Return
+    if (inst.isReturn()) {
+      const expr = inst.expr ? this.mapExpr(inst.expr) : undefined;
+      return new ReturnNode(range, expr);
+    }
+    // Assignment (including memory store via AssignExpression)
+    if (inst.expr instanceof AssignExpression) {
+      const dst = this.mapExpr((inst.expr as AssignExpression).dst as IRExpression);
+      const src = this.mapExpr(inst.expr.src);
+      return new AssignmentNode(range, dst, src);
+    }
+    // Call
+    if (inst.opcode === IROpcode.Call) {
+      // operands[0] is function target
+      const fnName = inst.operands[0].toString();
+      const args = inst.operands.slice(1).map(o => this.mapOperand(o));
+      return new ExprStmtNode(range, new CallExpr(range, fnName, args));
+    }
+    // Fallback: wrap expression as statement
+    if (inst.expr) {
+      const expr = this.mapExpr(inst.expr);
+      return new ExprStmtNode(range, expr);
+    }
+    return undefined;
+  }
+
+  /** Map IRExpression to AST ExprNode. */
+  private mapExpr(expr: IRExpression): any {
+    const range = [0, 0] as const;
+    if (expr instanceof ConstantExpression) {
+      return new ConstExpr(range, expr.constant.value, expr.constant.typeInfo);
+    }
+    if (expr instanceof RegisterExpression) {
+      return new VarRefExpr(range, expr.register.name, expr.register.typeInfo);
+    }
+    if (expr instanceof MemoryExpression) {
+      // underlying IRMemoryRef serialized in toString, but AST expects MemExpr
+      const inner = this.mapExpr((expr.memref.base as unknown) as IRExpression);
+      return new MemExpr(range, inner, expr.memref.typeInfo);
+    }
+    if (expr instanceof UnaryOpExpression) {
+      const operand = this.mapExpr(expr.operand);
+      return new UnaryExpr(range, expr.op, operand);
+    }
+    if (expr instanceof BinaryOpExpression) {
+      const left = this.mapExpr(expr.left);
+      const right = this.mapExpr(expr.right);
+      return new BinaryExpr(range, expr.op, left, right);
+    }
+    return new ConstExpr(range, expr.toString());
+  }
+
+  /** Map IROperand to AST ExprNode if possible. */
+  private mapOperand(op: any): any {
+    if (op instanceof IRRegister) {
+      return new VarRefExpr([0,0], op.name, op.typeInfo);
+    }
+    if (op instanceof IRConstant) {
+      return new ConstExpr([0,0], op.value, op.typeInfo);
+    }
+    // fallback to expression mapping
+    return this.mapExpr(op);
+  }
+}
+
