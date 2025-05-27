@@ -1,209 +1,184 @@
-# TypeScript Radare2/ESIL Decompiler — Design & Architecture
+# TypeScript Radare2/ESIL Decompiler — Comprehensive Design
 
-A fully-featured, extensible decompiler plugin for Radare2 built in TypeScript.  It leverages Radare2’s ESIL intermediate language, lifts it into a rich IR, structures control flow, infers types, and emits high-level pseudocode (C by default) — while allowing plug-ins for new languages, analyses, or optimizations.
+An end-to-end decompiler plugin for Radare2, written in TypeScript.  It lifts Radare2 ESIL to a rich IR, recovers control flow and types, and emits high-level pseudocode (C by default), while offering a modular architecture for plugins and new backends.
 
 ---
 
 ## Table of Contents
 
-1. [Requirements](#requirements)  
-2. [High-Level Architecture](#high-level-architecture)  
-3. [Directory Layout](#directory-layout)  
-4. [Core Components](#core-components)  
-   - [Plugin Interface (`main.ts`)](#plugin-interface-maints)  
-   - [Radare2 Integration (`src/r2`)](#radare2-integration-srr2)  
-   - [Intermediate Representation (`src/ir`)](#intermediate-representation-srcir)  
-   - [High-Level AST (`src/ast`)](#high-level-ast-srcast)  
-   - [Analysis & Structuring (`src/analysis`)](#analysis--structuring-srcanalysis)  
-   - [Optimization Passes (`src/passes`)](#optimization-passes-srcpasses)  
-   - [Code Generation (`src/codegen`)](#code-generation-srccodegen)  
-   - [Radare2 Exporter (`src/export`)](#radare2-exporter-srcexport)  
-   - [Utilities (`src/utils`)](#utilities-srcutils)  
-5. [Extension & Plugin Model](#extension--plugin-model)  
-   - [Adding a New Backend (Language)](#adding-a-new-backend-language)  
-   - [Adding an Analysis/Optimization Pass](#adding-an-analysisoptimization-pass)  
-6. [Usage & Commands](#usage--commands)  
-7. [Conclusion](#conclusion)  
+1. [Overview](#overview)
+2. [Requirements](#requirements)
+3. [High-Level Architecture](#high-level-architecture)
+4. [Directory Layout](#directory-layout)
+5. [Core Components](#core-components)
+   - [Plugin Interface (`main.ts`)](#plugin-interface)
+   - [Radare2 Integration (`src/r2`)](#radare2-integration)
+   - [Intermediate Representation (`src/ir`)](#intermediate-representation)
+   - [High-Level AST (`src/ast`)](#high-level-ast)
+   - [Analysis & Structuring (`src/analysis`)](#analysis--structuring)
+   - [Optimization Passes (`src/passes`)](#optimization-passes)
+   - [Code Generation (`src/codegen`)](#code-generation)
+   - [Radare2 Exporter (`src/export`)](#radare2-exporter)
+   - [Utilities (`src/utils`)](#utilities)
+6. [Extensibility & Plugins](#extensibility--plugins)
+   - [Adding a New Codegen Backend](#adding-a-new-codegen-backend)
+   - [Adding an Optimization Pass](#adding-an-optimization-pass)
+7. [Usage](#usage)
+8. [Conclusion](#conclusion)
 
 ---
+
+## Overview
+
+This decompiler transforms raw binary code into readable, typed pseudocode inside the Radare2 environment.  It:
+
+- Uses Radare2’s **ESIL** as a universal IL for all architectures.  
+- Builds a **CFG** and lifts ESIL to a structured **IR**.  
+- Recovers high-level **AST** constructs (`if`/`else`, loops, switches).  
+- Infers **types** (integers, pointers, arrays, structs, enums).  
+- Emits **C** code via a pluggable backend (others supported).  
+- **Exports** names/types/comments back to Radare2 (`afn`, `afvt`, `CCu`).
 
 ## Requirements
 
-1. **Architecture-agnostic** via ESIL → support any CPU Radare2 already supports.  
-2. **Structured output**: `if`/`else`, `while`/`for`, `switch` instead of raw jumps.  
-3. **Type recovery**: infer integers, pointers, arrays, and structs → annotated pseudocode.  
-4. **Pluggable backends**: generate C by default; allow other languages (Rust, Python…).  
-5. **Round-trip integration**: export names/types/comments back into Radare2 (`afn`, `afvt`, `CCu`).  
-6. **Extensible analysis pipeline**: support additional passes (constant propagation, dead code elimination…).  
-7. **Interactive plugin**: invoked via `pdc` command in Radare2 shell.  
-
----
+1. **Architecture-agnostic** via ESIL → supports any ISA in Radare2.  
+2. **Structured control flow** (no raw jumps) in AST.  
+3. **Type recovery** for variables, pointers, arrays, structs, enums.  
+4. **Pluggable codegen**: C by default, but support for Rust, Python, etc.  
+5. **Round-trip** export of metadata into Radare2.  
+6. **Extensible pipeline**: allows adding analysis/optimization passes.  
+7. **Interactive plugin**: installed in Radare2, invoked via `pdc` command.
 
 ## High-Level Architecture
 
-```text
-┌─────────────┐     ESIL      ┌───────────┐     IR      ┌────────────┐   AST & CFG   ┌───────────┐    Typed AST    ┌────────────┐    C Code     ┌───────────┐
-│ Radare2     │ ─────────────>│ EsilParser│ ──────────> │ IR Layer   │ ───────────> │ Structurer│ ─────────────>│ TypeProp   │ ───────────────>│ CGenerator│
-│ (r2pipe)    │                └───────────┘            └────────────┘              └───────────┘                └────────────┘                 └───────────┘
-│             │                                                                                                                         ↑
-│             │                                                                                                                         │
-│             │                                                                                                                ┌────────┴────────┐
-│             │                                                                                                                │ R2Exporter      │
-│             │                                                                                                                └─────────────────┘
-└─────────────┘
-
-All components communicate via in-memory data structures (IR and AST nodes), facilitating an end-to-end flow from raw disassembly to high-level pseudocode.
-
-
-Core Components
-
-Plugin Interface (main.ts)
-	•	Registers as a Radare2 core plugin under name mydecomp.
-	•	Defines pdc [path|address] command → invokes runDecompiler().
-	•	Orchestrates pipeline:
-	1.	Open target binary.
-	2.	Analyze (aaa).
-	3.	Build IR (IRBuilder).
-	4.	Structure into AST (Structurer).
-	5.	Type-propagate (TypePropagator).
-	6.	Generate code (CCodeGenerator by default).
-	7.	Export metadata (R2Exporter).
-
-Radare2 Integration (src/r2)
-	•	Radare2Interface: abstracts commands like aflj, agfj, drpj, afvj, izj, CCj.
-	•	Radare2Client: wrapper around r2pipe, implements Radare2Interface.
-	•	RegisterProfile: parses drpj JSON into RegisterInfo entries (name, size, role, offset, aliases).
-	•	esil.ts: full ESIL → expression tree parser mirroring radare2’s esil_ops.c.
-
-Intermediate Representation (src/ir)
-	•	IRTypes.ts: shared enums & type descriptors (endianness, operators, type system with primitives, pointers, arrays, structs, enums, functions).
-	•	IR.ts: core IR classes:
-	•	IRExpression subclasses: ConstantExpression, RegisterExpression, BinaryOpExpression, etc.
-	•	IRInstruction: holds opcode, operands, optional expr: IRExpression, annotation.
-	•	IRBasicBlock & IRFunction: store CFG nodes/edges, locals, args, types.
-	•	Visitor & serializer utilities.
-
-High-Level AST (src/ast)
-
-Defines structured code nodes:
-	•	ProgramNode, FunctionNode (with FunctionType signature)
-	•	BlockNode, VariableDeclNode, ReturnNode, BreakNode, ContinueNode, ExprStmtNode, AssignmentNode
-	•	IfNode, LoopNode (while/do-while/for), SwitchNode & SwitchCase
-	•	ExprNode subclasses: ConstExpr, VarRefExpr, MemberAccessExpr, ArrayAccessExpr, UnaryExpr, BinaryExpr, CallExpr, CastExpr
-	•	Visitor pattern for traversal and transformations.
-
-Analysis & Structuring (src/analysis)
-	1.	DisassemblyParser: parses pdrj JSON → IRInstruction (maps mnemonics → IROpcode, tokens → IRRegister/IRConstant).
-	2.	IRBuilder:
-	•	Loads register profile.
-	•	Fetches aflj (functions) & agfj (CFG).
-	•	Builds IRFunction & IRBasicBlock structures.
-	•	Parses ESIL (esil.parse) into IRInstruction.expr.
-	•	Attaches comments and variable metadata (afvj).
-	3.	Structurer:
-	•	Walks each IRFunction’s blocks in address order.
-	•	Maps IRInstruction → AST statements (returns, assignments, calls, expressions).
-	•	Maps IRExpression → corresponding ExprNode types.
-	•	Produces a flat FunctionNode body; future work: detect nested loops, if/else, switch.
-	4.	TypePropagator:
-	•	Initializes variable types from signature & locals.
-	•	Infers types for constants, variables, memory/array access, unary/binary ops, calls, casts.
-	•	Propagates types into AST nodes.
-	•	Unifies return types from ReturnNodes.
-	•	Annotates typeInfo on every AST node.
-
-Optimization Passes (src/passes)
-	•	OptimizationPass interface: name: string, apply(fn: IRFunction): void.
-	•	ConstPropPass:
-	•	Constant Folding: reduce BinaryOpExpression / UnaryOpExpression on constants.
-	•	Constant Propagation: track single-register assignments (r = CONST) and replace later register uses with the constant.
-	•	Fixed-point iteration until no further changes.
-
-You can add passes like Dead-Code Elimination, Common Subexpression Elimination, or SSA-based optimizations by implementing OptimizationPass and registering them in your pipeline.
-
-Code Generation (src/codegen)
-	•	CodeGenerator interface with:
-	•	configure(config: CodeGenConfig): optional formatting parameters.
-	•	generateProgram(program: ProgramNode): for multi-function outputs.
-	•	generateFunction(fn: FunctionNode): mandatory.
-	•	Optional generateBlock, generateStatement, generateExpression for fine-grained control.
-	•	CCodeGenerator: default C-style backend, implements full generateStatement/generateExpression logic:
-	•	Indentation, braces, semicolons.
-	•	Handles all AST node kinds: declarations, returns, if/else, loops, switch/case, expressions, casts.
-	•	Respects operator precedence and parentheses.
-
-Future backends (e.g. Rust, Python, Go) simply implement CodeGenerator, reusing the same AST.
-
-Radare2 Exporter (src/export)
-	•	R2Exporter:
-	1.	Rename function (afn).
-	2.	Set signature (afs).
-	3.	Rename & retype locals/args (afvn, afvt).
-	4.	Inject comments (CCu) for any annotation on AST nodes.
-	•	Traverses AST to collect VariableDeclNodes and annotation fields, generating the appropriate Radare2 commands.
-
-Utilities (src/utils)
-	•	Logger: simple console logger with timestamp, level (INFO/WARN/ERROR), and scope prefix.
-
-⸻
-
-Extension & Plugin Model
-
-1. Adding a New Backend (Language)
-	1.	Implement src/codegen/<Lang>CodeGenerator.ts:
-	•	Import the AST node types.
-	•	Implement generateFunction(fn: FunctionNode): string.
-	•	Optionally implement configure, generateBlock, generateStatement, generateExpression for full control.
-	2.	Register in main.ts:
-
-```ts
-import { RustCodeGenerator } from './codegen/RustCodeGenerator';
-// In runDecompiler:
-const gen = new RustCodeGenerator();
-const code = gen.generateFunction(astFn);
+```console
+Radare2 (r2pipe)
+    │
+    ▼
+  ESIL Parser         IRBuilder     Structurer     TypePropagator     CCodeGenerator
+    │                   │              │                │                   │
+    ▼                   ▼              ▼                ▼                   ▼
+  ESIL Tokens ──> IR Expressions ─> IR CFG ─> Structured AST ─> Typed AST ─> C Code
+    ▲                                                               └─> R2Exporter
+    │
+    └───────────────────────────────────────────────────────────────────────────────
 ```
 
-	3.	Invoke via command alias:
+All modules communicate via in-memory IR and AST data structures, enabling extensibility and reuse.
 
-```ts
-if (cmd.startsWith('pdrust')) { use RustCodeGenerator; }
+## Directory Layout
+
+```
+src/
+├── main.ts                # Plugin entrypoint (pdc command)
+├── r2/                    # Radare2 glue: r2pipe client, ESIL parser, register profiles
+├── ir/                    # IRTypes & IR CFG/expressions
+├── ast/                   # High-level AST node definitions
+├── analysis/              # Disassembly → IRBuilder, Structurer, TypePropagator
+├── passes/                # OptimizationPass interface + built-in passes (ConstProp)
+├── codegen/               # CodeGenerator interface + C backend
+├── export/                # R2Exporter: afn, afvt, afs, CCu
+└── utils/                 # Logger, helpers
 ```
 
+## Core Components
 
-2. Adding an Analysis/Optimization Pass
-1.	Implement the OptimizationPass interface:
+### Plugin Interface (`main.ts`)
 
-```ts
-export class DeadCodeElimPass implements OptimizationPass {
-  name = 'DeadCodeElim';
-  apply(fn: IRFunction) { /* remove unreachable instructions */ }
-}
+- Registers plugin under name `mydecomp`.  
+- Defines `pdc [path|addr]`.  
+- Orchestrates: open binary → `aaa` → IR build → structuring → type propagation → codegen → export.
+
+### Radare2 Integration (`src/r2`)
+
+- **`Radare2Interface`**: abstract methods for `aflj`, `agfj`, `drpj`, `afvj`, `izj`, `CCj`.  
+- **`Radare2Client`**: implements interface via r2pipe.  
+- **`RegisterProfile`**: parses `drpj` JSON into register metadata.  
+- **`esil.ts`**: full ESIL → expression tree parser matching `esil_ops.c` semantics.
+
+### Intermediate Representation (`src/ir`)
+
+- **`IRTypes.ts`**: enums for opcodes, operators, type descriptors (Primitive, Pointer, Array, Struct, Enum, Function).  
+- **`IR.ts`**:
+  - `IRExpression` subclasses: `ConstantExpression`, `RegisterExpression`, `BinaryOpExpression`, etc.  
+  - `IRInstruction`: holds opcode, operands, optional `expr`, annotation.  
+  - `IRBasicBlock` & `IRFunction`: store CFG, locals, args, entry/exit blocks.  
+  - Visitor & Serializer helpers.
+
+### High-Level AST (`src/ast`)
+
+- Node hierarchy for statements (`IfNode`, `LoopNode`, `SwitchNode`, `AssignmentNode`, `ReturnNode`, etc.) and expressions (`ConstExpr`, `VarRefExpr`, `UnaryExpr`, `BinaryExpr`, `CallExpr`, `CastExpr`).  
+- Each node carries an **address range**, **type descriptor**, and optional **annotation**.
+- Visitor pattern for traversal.
+
+### Analysis & Structuring (`src/analysis`)
+
+1. **`DisassemblyParser`**: parse `pdrj` JSON → `IRInstruction` (mnemonic → `IROpcode`, operands → `IRRegister`/`IRConstant`).  
+2. **`IRBuilder`**:
+   - Loads register profile.  
+   - Fetches functions & CFG (`aflj`, `agfj`).  
+   - Builds `IRFunction` & `IRBasicBlock` structures.  
+   - Parses ESIL → `IRInstruction.expr`.  
+   - Attaches comments & variables (`afvj`, `izj`, `CCj`).  
+3. **`Structurer`**:
+   - Flattens IR into a `FunctionNode`: maps instructions → AST statements.  
+   - Maps IR expressions → AST expressions.  
+   - (Future) control-flow structuring for nested if/loops/switch.  
+4. **`TypePropagator`**:
+   - Seeds types from function signature & local declarations.  
+   - Infers expression types (constants, var refs, memory, arrays, structs, ops, calls).  
+   - Propagates types across assignments.  
+   - Unifies return types from `ReturnNode`s.
+
+### Optimization Passes (`src/passes`)
+
+- **`OptimizationPass`**: interface with `name` & `apply(fn: IRFunction)`.  
+- **`ConstPropPass`**: constant folding & propagation over the IR.
+
+### Code Generation (`src/codegen`)
+
+- **`CodeGenerator`**: interface with `configure`, `generateProgram`, `generateFunction`, `generateBlock`, `generateStatement`, `generateExpression`.  
+- **`CCodeGenerator`**: implements full formatting of AST into C pseudocode (indentation, braces, semicolons, parentheses).
+
+### Radare2 Exporter (`src/export`)
+
+- **`R2Exporter`**:
+  1. Rename function (`afn`).  
+  2. Set signature (`afs`).  
+  3. Rename & retype variables (`afvn`, `afvt`).  
+  4. Inject comments (`CCu`) from AST annotations.
+
+### Utilities (`src/utils`)
+
+- **`Logger`**: timestamped, leveled console logging.
+
+## Extensibility & Plugins
+
+### Adding a New Codegen Backend
+
+1. Create `src/codegen/MyLangCodeGenerator.ts` implementing `CodeGenerator`.  
+2. Optionally override all methods for full control.  
+3. Register in `main.ts` under new command (e.g. `pdmy`).
+
+### Adding an Optimization Pass
+
+1. Implement `OptimizationPass` in `src/passes`.  
+2. Insert into pipeline in `runDecompiler()` before structuring or codegen:
+   ```ts
+   const passes: OptimizationPass[] = [ new ConstPropPass(), new MyPass() ];
+   passes.forEach(p => p.apply(irFn));
+   ```
+
+## Usage
+
+```sh
+# in Radare2 shell:
+[0x1000]> pdc          # decompile current function to C pseudocode
+[0x1000]> pdc 0x100010  # decompile function at 0x100010
 ```
 
-	2.	Inject into the pipeline after IR build, before structuring:
+AST and types/comments are exported back to Radare2 for a seamless analysis experience.
 
-    ```ts
-    const passes: OptimizationPass[] = [
-  new ConstPropPass(),
-  new DeadCodeElimPass(),
-];
-for (const pass of passes) {
-  pass.apply(irFn);
-}
-```
+## Conclusion
 
-3.	Observe improved AST/codes output.
-
-Usage & Commands
-	1.	Build & bundle plugin (e.g. with Rollup or tsc).
-	2.	Copy compiled JS into Radare2’s plugin folder or load manually:
-
-    Conclusion
-
-This TypeScript-based decompiler leverages Radare2’s ESIL to support any architecture, lifts that into a rich IR, structures control flow, infers types, and emits clean, annotated pseudocode.  Its modular design — from IRBuilder to TypePropagator, from codegen plugins to optimization passes — allows you to extend and customize every stage:
-	•	New languages: write a CodeGenerator.
-	•	New analyses: implement an OptimizationPass.
-	•	Enhanced structuring: refine Structurer to detect more patterns.
-	•	User interaction: add new plugin commands in main.ts.
-
-Copy-paste this document as your reference for both implementing and extending the decompiler. Enjoy building powerful reverse-engineering workflows with TypeScript and Radare2!
+This decompiler leverages ESIL for universal architecture support, and a modular pipeline (IR → AST → types → codegen) for extensibility.  Add new backends, passes, or structuring algorithms easily within the TypeScript codebase.
