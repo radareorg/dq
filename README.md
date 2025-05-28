@@ -1,4 +1,4 @@
-# REFLOW
+# R~FLOW~~~~
 
 The ESIL-based decompiler for radare2
 
@@ -16,6 +16,9 @@ can just build it and run the `user-install` target like this:
 $ make
 $ make user-install
 ```
+
+Note that you need frida-compile or r2frida-compile to build the final `.r2.js`
+script.
 
 ## Usage
 

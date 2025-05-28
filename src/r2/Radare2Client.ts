@@ -11,7 +11,9 @@
 //  • CCj       – comments (JSON)
 // -----------------------------------------------------------------------------
 
-import * as r2pipe from "../r2pipe.js";
+import { R2Pipe } from "../r2pipe.js";
+declare var r2: R2Pipe;
+// import * as r2pipe from "../r2pipe.js";
 import { Logger } from "../utils/Logger.js";
 import {
   FunctionCFG,
@@ -26,7 +28,12 @@ export class Radare2Client implements Radare2Interface {
   /** Open a binary (file path) in radare2. */
   openBinary(path: string): void {
     this.log.info(`Opening binary: ${path}`);
-    this.r2 = r2pipe.r2;
+    this.r2 = r2;
+    console.log("OPENING");
+    console.log(this.r2.cmd("x"));
+  }
+  constructor() {
+    this.r2 = r2;
   }
 
   /** Run full analysis (`aaa`). */
@@ -86,13 +93,14 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Fetch comments (`CCj` JSON). */
-  getComments(): { addr: number; comment: string }[] {
+  getComments(): { // addr: number; comment: string }[] {
     this.log.info("Fetching comments: CCj");
     return this.cmdJson("CCj");
   }
 
   /** Execute a radare2 command, returning raw string output. */
   private cmd(cmd: string): string {
+    this.r2 = r2;
     return this.r2.cmd(cmd);
   }
 
