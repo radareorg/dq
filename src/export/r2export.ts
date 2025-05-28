@@ -4,13 +4,13 @@
 // Commands used: afn, afs, afvn, afvt, CCu
 // -----------------------------------------------------------------------------
 
-import { Radare2Interface } from '../r2/RadareInterface.js';
-import { FunctionNode, VariableDeclNode } from '../ast/HighLevelAST.js';
-import { FunctionType } from '../ir/IRTypes.js';
-import { Logger } from '../utils/Logger.js';
+import { Radare2Interface } from "../r2/RadareInterface.js";
+import { FunctionNode, VariableDeclNode } from "../ast/HighLevelAST.js";
+import { FunctionType } from "../ir/IRTypes.js";
+import { Logger } from "../utils/Logger.js";
 
 export class R2Exporter {
-  private log = new Logger('R2Export');
+  private log = new Logger("R2Export");
   constructor(private r2: Radare2Interface) {}
 
   /**
@@ -53,17 +53,19 @@ export class R2Exporter {
   private exec(cmd: string): void {
     // @ts-ignore: casting to access raw cmd
     const runcmd = (this.r2 as any).cmd as (c: string) => string;
-    if (typeof runcmd === 'function') {
+    if (typeof runcmd === "function") {
       runcmd.call(this.r2, cmd);
     } else {
-      this.log.error('Underlying Radare2Interface has no cmd method');
+      this.log.error("Underlying Radare2Interface has no cmd method");
     }
   }
 
   /** Format FunctionType into radare2 signature string */
   private formatSignature(sig: FunctionType): string {
     const ret = sig.returnType.name;
-    const args = sig.parameters.map(a => `${a.type.name} ${a.name}`).join(', ');
+    const args = sig.parameters.map((a) => `${a.type.name} ${a.name}`).join(
+      ", ",
+    );
     return `${ret} ${sig.name}(${args})`;
   }
 
@@ -74,21 +76,28 @@ export class R2Exporter {
     }
     for (const key of Object.keys(node)) {
       const val = node[key];
-      if (Array.isArray(val)) val.forEach(v => this.collectVariables(v, out));
-      else if (typeof val === 'object' && val !== null && 'kind' in val) this.collectVariables(val, out);
+      if (Array.isArray(val)) val.forEach((v) => this.collectVariables(v, out));
+      else if (typeof val === "object" && val !== null && "kind" in val) {
+        this.collectVariables(val, out);
+      }
     }
   }
 
   /** Recursively collect annotations and invoke callback(text, addrRange) */
-  private collectAnnotations(node: any, cb: (text: string, range: [number, number]) => void): void {
+  private collectAnnotations(
+    node: any,
+    cb: (text: string, range: [number, number]) => void,
+  ): void {
     if (node.annotation) {
       cb(node.annotation, node.addrRange);
     }
     for (const key of Object.keys(node)) {
       const val = node[key];
-      if (Array.isArray(val)) val.forEach(v => this.collectAnnotations(v, cb));
-      else if (typeof val === 'object' && val !== null && 'kind' in val) this.collectAnnotations(val, cb);
+      if (Array.isArray(val)) {
+        val.forEach((v) => this.collectAnnotations(v, cb));
+      } else if (typeof val === "object" && val !== null && "kind" in val) {
+        this.collectAnnotations(val, cb);
+      }
     }
   }
 }
-

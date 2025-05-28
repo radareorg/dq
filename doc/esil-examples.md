@@ -1,6 +1,7 @@
 # ESIL examples
 
-Here there are some examples to understand how ESIL works, which constructions are made to find out relationships between disassembly, esil and C code.
+Here there are some examples to understand how ESIL works, which constructions
+are made to find out relationships between disassembly, esil and C code.
 
 ## Example 1: Hello World
 
@@ -57,5 +58,3 @@ int main (int argc, char **argv) {
  0x100003f84 | }
 $
 ```
-
-

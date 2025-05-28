@@ -1,23 +1,24 @@
 {
-    "compilerOptions": {
-        "baseUrl": ".",
-        "target": "es2020",
-        "lib": ["es2020"],
-        "module": "esnext",
-        "allowJs": false,
-        "esModuleInterop": true,
-        "rootDir": "src",
-        "declaration": true,
-        "strict": true,
-        "skipLibCheck": true,
-        "outDir": "./dist"
-    },
+  "compilerOptions": {
+    "baseUrl": ".",
+    "target": "es2020",
+    "type": "module",
+    "lib": ["es2020"],
+    "module": "esnext",
+    "allowJs": false,
+    "esModuleInterop": true,
+    "rootDir": "src",
+    "declaration": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "outDir": "./dist"
+  },
   "include": [
     "src/**/*.ts",
     "src/**/*.d.ts"
   ],
-    "exclude": [
-        "Attic",
-        "Attic/**/*"
-    ]
+  "exclude": [
+    "Attic",
+    "Attic/**/*"
+  ]
 }

@@ -5,40 +5,61 @@
 // splitting operands, and creating IRRegister/IRConstant operands.
 // -----------------------------------------------------------------------------
 
-import { IROpcode, IRInstruction, IRRegister, IRConstant } from '../ir/IR.js';
+import { IRConstant, IRInstruction, IROpcode, IRRegister } from "../ir/IR.js";
 
 /** Mapping from instruction mnemonic to our coarse IR opcodes. */
 const OPCODE_MAP: Record<string, IROpcode> = {
   // Data movement
-  mov: IROpcode.Assign,  ldr: IROpcode.Assign,  ldrb: IROpcode.Assign,
-  ldrh: IROpcode.Assign, ldrsw: IROpcode.Assign, ldrd: IROpcode.Assign,
-  str: IROpcode.Assign,  strb: IROpcode.Assign, strh: IROpcode.Assign,
+  mov: IROpcode.Assign,
+  ldr: IROpcode.Assign,
+  ldrb: IROpcode.Assign,
+  ldrh: IROpcode.Assign,
+  ldrsw: IROpcode.Assign,
+  ldrd: IROpcode.Assign,
+  str: IROpcode.Assign,
+  strb: IROpcode.Assign,
+  strh: IROpcode.Assign,
   strd: IROpcode.Assign,
 
   // Arithmetic
-  add: IROpcode.Add,     sub: IROpcode.Sub,
-  mul: IROpcode.Mul,     smull: IROpcode.Mul,
-  umull: IROpcode.Mul,   sdiv: IROpcode.Div,
-  udiv: IROpcode.Div,    mod: IROpcode.Mod,
+  add: IROpcode.Add,
+  sub: IROpcode.Sub,
+  mul: IROpcode.Mul,
+  smull: IROpcode.Mul,
+  umull: IROpcode.Mul,
+  sdiv: IROpcode.Div,
+  udiv: IROpcode.Div,
+  mod: IROpcode.Mod,
 
   // Bitwise
-  and: IROpcode.And,     orr: IROpcode.Or,
-  eor: IROpcode.Xor,     bic: IROpcode.And,
-  lsl: IROpcode.Shl,     lsr: IROpcode.Shr,
+  and: IROpcode.And,
+  orr: IROpcode.Or,
+  eor: IROpcode.Xor,
+  bic: IROpcode.And,
+  lsl: IROpcode.Shl,
+  lsr: IROpcode.Shr,
   asr: IROpcode.Shr,
 
   // Comparison
-  cmp: IROpcode.Cmp,     cmn: IROpcode.Cmp,
-  tst: IROpcode.Cmp,     teq: IROpcode.Cmp,
+  cmp: IROpcode.Cmp,
+  cmn: IROpcode.Cmp,
+  tst: IROpcode.Cmp,
+  teq: IROpcode.Cmp,
 
   // Control flow
-  b: IROpcode.Jmp,       bl: IROpcode.Call,
+  b: IROpcode.Jmp,
+  bl: IROpcode.Call,
   ret: IROpcode.Ret,
-  beq: IROpcode.CJmp,    bne: IROpcode.CJmp,
-  bhs: IROpcode.CJmp,    bhi: IROpcode.CJmp,
-  bls: IROpcode.CJmp,    blo: IROpcode.CJmp,
-  bgt: IROpcode.CJmp,    bge: IROpcode.CJmp,
-  blt: IROpcode.CJmp,    ble: IROpcode.CJmp,
+  beq: IROpcode.CJmp,
+  bne: IROpcode.CJmp,
+  bhs: IROpcode.CJmp,
+  bhi: IROpcode.CJmp,
+  bls: IROpcode.CJmp,
+  blo: IROpcode.CJmp,
+  bgt: IROpcode.CJmp,
+  bge: IROpcode.CJmp,
+  blt: IROpcode.CJmp,
+  ble: IROpcode.CJmp,
 };
 
 /**
@@ -56,12 +77,12 @@ export class DisassemblyParser {
     const endAddr = addr + size;
 
     // Extract mnemonic and operand text from 'disasm'
-    const disasm: string = opJson.disasm || opJson.opcode || '';
+    const disasm: string = opJson.disasm || opJson.opcode || "";
     const [mnemonicRaw, ...restParts] = disasm.trim().split(/\s+/);
-    const mnemonic = mnemonicRaw.replace('.', '').toLowerCase();
+    const mnemonic = mnemonicRaw.replace(".", "").toLowerCase();
 
     const irOp = OPCODE_MAP[mnemonic] ?? IROpcode.Invalid;
-    const operandText = restParts.join(' ');
+    const operandText = restParts.join(" ");
     const operands = this.parseOperands(operandText);
 
     const inst = new IRInstruction(addr, endAddr, irOp, operands);
@@ -77,13 +98,15 @@ export class DisassemblyParser {
   /** Split operand string by commas and map to IRRegister/IRConstant. */
   private parseOperands(text: string): (IRRegister | IRConstant)[] {
     if (!text) return [];
-    return text.split(',')
-      .map(tok => tok.trim())
-      .filter(tok => tok.length > 0)
-      .map(tok => {
+    return text.split(",")
+      .map((tok) => tok.trim())
+      .filter((tok) => tok.length > 0)
+      .map((tok) => {
         // Hex or decimal constant?
         if (/^0x[0-9a-f]+$/i.test(tok) || /^-?\d+$/.test(tok)) {
-          const val = tok.startsWith('0x') ? parseInt(tok, 16) : parseInt(tok, 10);
+          const val = tok.startsWith("0x")
+            ? parseInt(tok, 16)
+            : parseInt(tok, 10);
           return new IRConstant(val, 64);
         }
         // Register (e.g., x0, w1, eax, rax)

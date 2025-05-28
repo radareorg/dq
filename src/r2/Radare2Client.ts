@@ -11,17 +11,17 @@
 //  • CCj       – comments (JSON)
 // -----------------------------------------------------------------------------
 
-import * as r2pipe from '../r2pipe.js';
-import { Logger } from '../utils/Logger.js';
+import * as r2pipe from "../r2pipe.js";
+import { Logger } from "../utils/Logger.js";
 import {
-  Radare2Interface,
+  FunctionCFG,
   FunctionInfo,
-  FunctionCFG
-} from './RadareInterface.js';
+  Radare2Interface,
+} from "./RadareInterface.js";
 
 export class Radare2Client implements Radare2Interface {
   private r2!: any;
-  private log = new Logger('r2');
+  private log = new Logger("r2");
 
   /** Open a binary (file path) in radare2. */
   openBinary(path: string): void {
@@ -31,19 +31,19 @@ export class Radare2Client implements Radare2Interface {
 
   /** Run full analysis (`aaa`). */
   analyzeAll(): void {
-    this.log.info('Running analysis: aaa');
-    this.cmd('aaa');
+    this.log.info("Running analysis: aaa");
+    this.cmd("aaa");
   }
 
   /** List all functions via `aflj` (JSON). */
   getFunctions(): FunctionInfo[] {
-    this.log.info('Fetching functions: aflj');
-    const list = this.cmdJson('aflj') || [];
+    this.log.info("Fetching functions: aflj");
+    const list = this.cmdJson("aflj") || [];
     return list.map((f: any) => ({
       name: f.name,
       addr: f.addr,
       size: f.size,
-      callconv: f.callconv || f.callconv_name || 'unknown'
+      callconv: f.callconv || f.callconv_name || "unknown",
     }));
   }
 
@@ -62,15 +62,15 @@ export class Radare2Client implements Radare2Interface {
       blocks: (func.blocks || []).map((b: any) => ({
         addr: b.addr,
         ops: b.ops,
-        succs: b.succs
-      }))
+        succs: b.succs,
+      })),
     };
   }
 
   /** Fetch register profile (`drpj` JSON). */
   getRegisterProfile(): any {
-    this.log.info('Fetching register profile: drpj');
-    return this.cmdJson('drpj');
+    this.log.info("Fetching register profile: drpj");
+    return this.cmdJson("drpj");
   }
 
   /** Fetch function variables & types (`afvj @ addr` JSON). */
@@ -81,14 +81,14 @@ export class Radare2Client implements Radare2Interface {
 
   /** Fetch all strings (`izj` JSON). */
   getStrings(): { vaddr: number; string: string }[] {
-    this.log.info('Fetching strings: izj');
-    return this.cmdJson('izj');
+    this.log.info("Fetching strings: izj");
+    return this.cmdJson("izj");
   }
 
   /** Fetch comments (`CCj` JSON). */
   getComments(): { addr: number; comment: string }[] {
-    this.log.info('Fetching comments: CCj');
-    return this.cmdJson('CCj');
+    this.log.info("Fetching comments: CCj");
+    return this.cmdJson("CCj");
   }
 
   /** Execute a radare2 command, returning raw string output. */

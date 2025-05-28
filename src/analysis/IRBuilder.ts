@@ -5,15 +5,15 @@
 // and comments. Produces IRFunction instances ready for structuring and analysis.
 // -----------------------------------------------------------------------------
 
-import { Radare2Interface } from '../r2/RadareInterface.js';
-import { RegisterProfile } from '../r2/RegisterProfile.js';
-import { DisassemblyParser } from './DisassemblyParser.js';
-import { EsilParser } from '../r2/esil.js';
-import { IRFunction, IRBasicBlock, IRInstruction, TypeInfo } from '../ir/IR.js';
-import { Logger } from '../utils/Logger.js';
+import { Radare2Interface } from "../r2/RadareInterface.js";
+import { RegisterProfile } from "../r2/RegisterProfile.js";
+import { DisassemblyParser } from "./DisassemblyParser.js";
+import { EsilParser } from "../r2/esil.js";
+import { IRBasicBlock, IRFunction, IRInstruction, TypeInfo } from "../ir/IR.js";
+import { Logger } from "../utils/Logger.js";
 
 export class IRBuilder {
-  private log = new Logger('IRBuilder');
+  private log = new Logger("IRBuilder");
   private regProfile!: RegisterProfile;
   private disasm = new DisassemblyParser();
   private esil = new EsilParser();
@@ -24,7 +24,11 @@ export class IRBuilder {
   private init(): void {
     const rpj = this.r2.getRegisterProfile();
     this.regProfile = RegisterProfile.fromJson(rpj);
-    this.log.info('Loaded register profile with', this.regProfile.list().length, 'registers');
+    this.log.info(
+      "Loaded register profile with",
+      this.regProfile.list().length,
+      "registers",
+    );
   }
 
   /**
@@ -37,7 +41,9 @@ export class IRBuilder {
     const funcsMeta = this.r2.getFunctions();
     const irFuncs: IRFunction[] = [];
     for (const f of funcsMeta) {
-      this.log.info(`Building IR for function ${f.name} @ 0x${f.addr.toString(16)}`);
+      this.log.info(
+        `Building IR for function ${f.name} @ 0x${f.addr.toString(16)}`,
+      );
       const irf = this.buildFunction(f.name, f.addr, f.callconv);
       irFuncs.push(irf);
     }
@@ -51,7 +57,7 @@ export class IRBuilder {
   private buildFunction(
     name: string,
     addr: number,
-    callconv: string
+    callconv: string,
   ): IRFunction {
     // Create IRFunction with default return type 'int32'
     const fn = new IRFunction(name, addr, TypeInfo.integer(32));
@@ -61,7 +67,7 @@ export class IRBuilder {
 
     // 2) Fetch comments
     const comments = this.r2.getComments();
-    const commentMap = new Map<number,string>();
+    const commentMap = new Map<number, string>();
     for (const c of comments) {
       commentMap.set(c.addr, c.comment);
     }
@@ -96,14 +102,16 @@ export class IRBuilder {
     for (const v of vars) {
       // Infer type (default int32 if none)
       const t = v.type ? new TypeInfo(v.type, 32) : TypeInfo.integer(32);
-      if (v.kind === 'arg') {
+      if (v.kind === "arg") {
         fn.args.push({ name: v.name, type: t });
       } else {
         fn.locals.push({ name: v.name, type: t, addr });
       }
     }
 
-    this.log.info(`Function ${name}: ${fn.basicBlocks.size} basic blocks, ${fn.args.length} args, ${fn.locals.length} locals`);
+    this.log.info(
+      `Function ${name}: ${fn.basicBlocks.size} basic blocks, ${fn.args.length} args, ${fn.locals.length} locals`,
+    );
     return fn;
   }
 }

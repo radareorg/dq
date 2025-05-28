@@ -7,6 +7,9 @@ all:
 old:
 	r2pm -r r2frida-compile -o plugin.r2.js Attic/main.ts
 
+fmt indent:
+	deno fmt
+
 test:
 	$(MAKE) -C test
 

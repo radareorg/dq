@@ -5,43 +5,43 @@
 // -----------------------------------------------------------------------------
 
 import {
-  AstVisitor,
-  FunctionNode,
-  BlockNode,
-  VariableDeclNode,
-  ReturnNode,
-  ExprStmtNode,
-  AssignmentNode,
-  IfNode,
-  LoopNode,
-  SwitchNode,
-  SwitchCase,
-  ConstExpr,
-  VarRefExpr,
-  MemberAccessExpr,
   ArrayAccessExpr,
-  UnaryExpr,
+  AssignmentNode,
+  AstVisitor,
   BinaryExpr,
+  BlockNode,
   CallExpr,
   CastExpr,
-} from '../ast/HighLevelAST.js';
+  ConstExpr,
+  ExprStmtNode,
+  FunctionNode,
+  IfNode,
+  LoopNode,
+  MemberAccessExpr,
+  ReturnNode,
+  SwitchCase,
+  SwitchNode,
+  UnaryExpr,
+  VariableDeclNode,
+  VarRefExpr,
+} from "../ast/HighLevelAST.js";
 import {
-  TypeKind,
-  TypeDescriptor,
-  PrimitiveType,
-  PointerType,
   ArrayType,
-  StructType,
   EnumType,
   FunctionType,
-  ReferenceType,
   isCommutative,
-} from '../ir/IRTypes.js';
-import { TypeInfo } from '../ir/IR.js';
-import { Logger } from '../utils/Logger.js';
+  PointerType,
+  PrimitiveType,
+  ReferenceType,
+  StructType,
+  TypeDescriptor,
+  TypeKind,
+} from "../ir/IRTypes.js";
+import { TypeInfo } from "../ir/IR.js";
+import { Logger } from "../utils/Logger.js";
 
 export class TypePropagator {
-  private log = new Logger('TypePropagator');
+  private log = new Logger("TypePropagator");
   // variable types may be TypeDescriptor or TypeInfo; use any
   private varTypes = new Map<string, any>();
   private fnType?: FunctionType;
@@ -54,13 +54,13 @@ export class TypePropagator {
       this.varTypes.set(param.name, param.type);
     }
     // Initialize from local declarations
-    this.collectVarDecls(fn.body).forEach(v => {
+    this.collectVarDecls(fn.body).forEach((v) => {
       this.varTypes.set(v.name, v.typeDesc);
     });
-    
+
     // Traverse AST and infer types
     this.inferBlock(fn.body);
-    
+
     // Set return type from Return nodes if possible
     this.inferReturnType(fn);
   }
@@ -98,7 +98,7 @@ export class TypePropagator {
       this.inferBlock(node.body);
     } else if (node instanceof SwitchNode) {
       this.inferExpr(node.expr);
-      node.cases.forEach(c => this.inferStmt(c));
+      node.cases.forEach((c) => this.inferStmt(c));
     } else if (node instanceof SwitchCase) {
       this.inferBlock(node.body);
     } // VariableDeclNode, Break, Continue no inference needed
@@ -120,7 +120,7 @@ export class TypePropagator {
       const objT = this.inferExpr(expr.object);
       if (objT.kind === TypeKind.Struct) {
         const st = objT as StructType;
-        const field = st.fields.find(f => f.name === expr.member);
+        const field = st.fields.find((f) => f.name === expr.member);
         if (field) {
           expr.typeInfo = field.type;
           return field.type;
@@ -131,7 +131,7 @@ export class TypePropagator {
         const pt = objT as PointerType;
         if (pt.to.kind === TypeKind.Struct) {
           const st = pt.to as StructType;
-          const fld = st.fields.find(f => f.name === expr.member);
+          const fld = st.fields.find((f) => f.name === expr.member);
           if (fld) {
             expr.typeInfo = fld.type;
             return fld.type;
@@ -166,7 +166,9 @@ export class TypePropagator {
       let res: TypeDescriptor;
       if (lt.kind === TypeKind.Pointer && rt.kind === TypeKind.Primitive) {
         res = lt;
-      } else if (rt.kind === TypeKind.Pointer && lt.kind === TypeKind.Primitive) {
+      } else if (
+        rt.kind === TypeKind.Pointer && lt.kind === TypeKind.Primitive
+      ) {
         res = rt;
       } else if (lt.kind === rt.kind) {
         res = lt;
@@ -183,7 +185,7 @@ export class TypePropagator {
     if (expr instanceof CallExpr) {
       // if function signature known
       const sig = this.fnType;
-      if (sig && sig.parameters.find(p => p.name === expr.func)) {
+      if (sig && sig.parameters.find((p) => p.name === expr.func)) {
         expr.typeInfo = sig.returnType;
         return sig.returnType;
       }
@@ -202,7 +204,7 @@ export class TypePropagator {
   }
 
   private inferConstType(val: number | string): any {
-    if (typeof val === 'number') {
+    if (typeof val === "number") {
       return TypeInfo.integer(32);
     }
     return {/* unknown */} as TypeDescriptor;
@@ -212,9 +214,9 @@ export class TypePropagator {
     // gather all ReturnNode types
     const types: TypeDescriptor[] = [];
     const visitor: AstVisitor = {
-      visitReturn: n => {
+      visitReturn: (n) => {
         if (n.typeInfo) types.push(n.typeInfo);
-      }
+      },
     };
     fn.accept(visitor);
     if (types.length > 0) {
@@ -229,10 +231,9 @@ export class TypePropagator {
   private collectVarDecls(node: any): VariableDeclNode[] {
     const out: VariableDeclNode[] = [];
     const visitor: AstVisitor = {
-      visitVariableDecl: n => out.push(n)
+      visitVariableDecl: (n) => out.push(n),
     };
     node.accept(visitor);
     return out;
   }
 }
-

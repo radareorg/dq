@@ -7,22 +7,22 @@
 
 import {
   BinaryOperator,
-  UnaryOperator,
   ESIL_TO_BINARY,
   ESIL_TO_UNARY,
-} from '../ir/IRTypes.js';
+  UnaryOperator,
+} from "../ir/IRTypes.js";
 import {
-  IRExpression,
-  IRConstant,
-  IRRegister,
-  IRMemoryRef,
-  ConstantExpression,
-  RegisterExpression,
-  MemoryExpression,
-  UnaryOpExpression,
-  BinaryOpExpression,
   AssignExpression,
-} from '../ir/IR.js';
+  BinaryOpExpression,
+  ConstantExpression,
+  IRConstant,
+  IRExpression,
+  IRMemoryRef,
+  IRRegister,
+  MemoryExpression,
+  RegisterExpression,
+  UnaryOpExpression,
+} from "../ir/IR.js";
 
 // Helper predicates
 function isHex(token: string): boolean {
@@ -33,9 +33,9 @@ function isDec(token: string): boolean {
 }
 function isReg(token: string): boolean {
   // simple register/variable matcher: letters, digits, underscore, not an ESIL op
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(token)
-    && !(token in ESIL_TO_BINARY)
-    && !(token in ESIL_TO_UNARY);
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(token) &&
+    !(token in ESIL_TO_BINARY) &&
+    !(token in ESIL_TO_UNARY);
 }
 
 export class EsilParser {
@@ -54,7 +54,7 @@ export class EsilParser {
   /** Split ESIL string into meaningful tokens. */
   private tokenize(esil: string): string[] {
     // ESIL tokens are comma-separated; brackets and ?{ :} are standalone
-    const raw = esil.split(',');
+    const raw = esil.split(",");
     const toks: string[] = [];
     for (let tk of raw) {
       tk = tk.trim();
@@ -71,17 +71,19 @@ export class EsilParser {
       const tk = tokens[i];
 
       // Conditional block start: ?{ ... }
-      if (tk === '?{') {
+      if (tk === "?{") {
         // Pop condition
         const cond = stack.pop();
-        if (!cond) throw new Error('ESIL parse error: missing condition for ?{');
+        if (!cond) {
+          throw new Error("ESIL parse error: missing condition for ?{");
+        }
         // Find matching '}'
         let depth = 1;
         const blockTokens: string[] = [];
         i++;
         while (i < tokens.length && depth > 0) {
-          if (tokens[i] === '?{') depth++;
-          else if (tokens[i] === '}') depth--;
+          if (tokens[i] === "?{") depth++;
+          else if (tokens[i] === "}") depth--;
           if (depth > 0) blockTokens.push(tokens[i]);
           i++;
         }
@@ -99,7 +101,7 @@ export class EsilParser {
       }
 
       // End of block
-      if (tk === '}') {
+      if (tk === "}") {
         i++;
         continue;
       }
@@ -110,7 +112,11 @@ export class EsilParser {
         const size = parseInt(mstore[1], 10);
         const val = stack.pop();
         const addr = stack.pop();
-        if (!addr || !val) throw new Error('ESIL parse error: missing operands for memory store');
+        if (!addr || !val) {
+          throw new Error(
+            "ESIL parse error: missing operands for memory store",
+          );
+        }
         // Represent as assignment: [addr] = val
         const memref = new IRMemoryRef(undefined, 0, undefined, 1, size);
         stack.push(new AssignExpression(memref, val));
@@ -122,7 +128,9 @@ export class EsilParser {
       if (mload) {
         const size = parseInt(mload[1], 10);
         const addr = stack.pop();
-        if (!addr) throw new Error('ESIL parse error: missing operand for memory load');
+        if (!addr) {
+          throw new Error("ESIL parse error: missing operand for memory load");
+        }
         const memref = new IRMemoryRef(undefined, 0, undefined, 1, size);
         stack.push(new MemoryExpression(memref));
         i++;
@@ -130,88 +138,118 @@ export class EsilParser {
       }
 
       // Assignment ops
-      if (tk === '=') {
+      if (tk === "=") {
         const val = stack.pop();
         const dst = stack.pop();
-        if (!dst || !val) throw new Error('ESIL parse error: = requires 2 operands');
-        stack.push(new AssignExpression((dst as any) /* IROperand */, val));
-        i++; continue;
+        if (!dst || !val) {
+          throw new Error("ESIL parse error: = requires 2 operands");
+        }
+        stack.push(new AssignExpression(dst as any, /* IROperand */ val));
+        i++;
+        continue;
       }
 
       // Binary assignment (e.g. "+=", "-=")
       const binAssignMap: Record<string, BinaryOperator> = {
-        '+=': BinaryOperator.Add,
-        '-=': BinaryOperator.Sub,
-        '*=': BinaryOperator.Mul,
-        '/=': BinaryOperator.Div,
-        '%=': BinaryOperator.Mod,
-        '&=': BinaryOperator.And,
-        '|=': BinaryOperator.Or,
-        '^=': BinaryOperator.Xor,
+        "+=": BinaryOperator.Add,
+        "-=": BinaryOperator.Sub,
+        "*=": BinaryOperator.Mul,
+        "/=": BinaryOperator.Div,
+        "%=": BinaryOperator.Mod,
+        "&=": BinaryOperator.And,
+        "|=": BinaryOperator.Or,
+        "^=": BinaryOperator.Xor,
       };
       if (tk in binAssignMap) {
         const op = binAssignMap[tk];
         const val = stack.pop();
         const dst = stack.pop();
-        if (!dst || !val) throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
+        if (!dst || !val) {
+          throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
+        }
         const binExpr = new BinaryOpExpression(op, dst as IRExpression, val);
-        stack.push(new AssignExpression((dst as any), binExpr));
-        i++; continue;
+        stack.push(new AssignExpression(dst as any, binExpr));
+        i++;
+        continue;
       }
 
       // Special ops: GOTO, BREAK (ignore or push placeholder)
-      if (tk.toUpperCase() === 'GOTO' || tk.toUpperCase() === 'BREAK') {
+      if (tk.toUpperCase() === "GOTO" || tk.toUpperCase() === "BREAK") {
         // no-op placeholder
-        i++; continue;
+        i++;
+        continue;
       }
 
       // Flag ops ($z, $s, $o, $c, $p)
       if (/^\$[zsocp]$/.test(tk)) {
         const arg = stack.pop();
-        if (!arg) throw new Error(`ESIL parse error: flag ${tk} missing operand`);
+        if (!arg) {
+          throw new Error(`ESIL parse error: flag ${tk} missing operand`);
+        }
         let expr: IRExpression;
         switch (tk) {
-          case '$z': // zero flag: arg == 0
-            expr = new BinaryOpExpression(BinaryOperator.Eq, arg, new ConstantExpression({value:0,size:1} as any));
+          case "$z": // zero flag: arg == 0
+            expr = new BinaryOpExpression(
+              BinaryOperator.Eq,
+              arg,
+              new ConstantExpression({ value: 0, size: 1 } as any),
+            );
             break;
-          case '$s': // sign flag: arg < 0
-            expr = new BinaryOpExpression(BinaryOperator.Lt, arg, new ConstantExpression({value:0,size:1} as any));
+          case "$s": // sign flag: arg < 0
+            expr = new BinaryOpExpression(
+              BinaryOperator.Lt,
+              arg,
+              new ConstantExpression({ value: 0, size: 1 } as any),
+            );
             break;
           default:
             expr = arg;
         }
         stack.push(expr);
-        i++; continue;
+        i++;
+        continue;
       }
 
       // Numeric constant
       if (isHex(tk) || isDec(tk)) {
-        const val = parseInt(tk, tk.startsWith('0x') ? 16 : 10);
-        stack.push(new ConstantExpression({value: val, size: 64} as IRConstant));
-        i++; continue;
+        const val = parseInt(tk, tk.startsWith("0x") ? 16 : 10);
+        stack.push(
+          new ConstantExpression({ value: val, size: 64 } as IRConstant),
+        );
+        i++;
+        continue;
       }
 
       // Register or variable
       if (isReg(tk)) {
-        stack.push(new RegisterExpression({name: tk, size: 64} as IRRegister));
-        i++; continue;
+        stack.push(
+          new RegisterExpression({ name: tk, size: 64 } as IRRegister),
+        );
+        i++;
+        continue;
       }
 
       // Binary operator
       if (tk in ESIL_TO_BINARY) {
         const right = stack.pop();
-        const left  = stack.pop();
-        if (!left || !right) throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
+        const left = stack.pop();
+        if (!left || !right) {
+          throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
+        }
         stack.push(new BinaryOpExpression(ESIL_TO_BINARY[tk], left, right));
-        i++; continue;
+        i++;
+        continue;
       }
 
       // Unary operator
       if (tk in ESIL_TO_UNARY) {
         const opnd = stack.pop();
-        if (!opnd) throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
+        if (!opnd) {
+          throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
+        }
         stack.push(new UnaryOpExpression(ESIL_TO_UNARY[tk], opnd));
-        i++; continue;
+        i++;
+        continue;
       }
 
       // Unrecognized token: skip
@@ -219,4 +257,3 @@ export class EsilParser {
     }
   }
 }
-

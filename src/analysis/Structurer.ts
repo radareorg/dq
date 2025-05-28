@@ -7,38 +7,38 @@
 // -----------------------------------------------------------------------------
 
 import {
-  IRFunction,
-  IROpcode,
-  IRBasicBlock,
-  IRInstruction,
-  IRExpression,
-  IRRegister,
-  IRConstant,
-  IRMemoryRef,
-  UnaryOpExpression,
-  BinaryOpExpression,
   AssignExpression,
-  MemoryExpression,
+  BinaryOpExpression,
   ConstantExpression,
+  IRBasicBlock,
+  IRConstant,
+  IRExpression,
+  IRFunction,
+  IRInstruction,
+  IRMemoryRef,
+  IROpcode,
+  IRRegister,
+  MemoryExpression,
   RegisterExpression,
-} from '../ir/IR.js';
+  UnaryOpExpression,
+} from "../ir/IR.js";
 import {
-  ProgramNode,
-  FunctionNode,
-  BlockNode,
-  ExprStmtNode,
-  AssignmentNode,
-  ReturnNode,
-  CallExpr,
-  VarRefExpr,
-  ConstExpr,
-  UnaryExpr,
-  BinaryExpr,
-  MemExpr,
   AddrRange,
-} from '../ast/HighLevelAST.js';
-import { TypeInfo } from '../ir/IR.js';
-import { FunctionType, TypeKind } from '../ir/IRTypes.js';
+  AssignmentNode,
+  BinaryExpr,
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+  FunctionNode,
+  MemExpr,
+  ProgramNode,
+  ReturnNode,
+  UnaryExpr,
+  VarRefExpr,
+} from "../ast/HighLevelAST.js";
+import { TypeInfo } from "../ir/IR.js";
+import { FunctionType, TypeKind } from "../ir/IRTypes.js";
 
 export class Structurer {
   /**
@@ -52,13 +52,18 @@ export class Structurer {
       name: irf.name,
       // Cast types to satisfy TypeDescriptor interface
       returnType: (irf.returnType ?? TypeInfo.integer(32)) as any,
-      parameters: irf.args.map(a => ({ name: a.name, type: a.type as any })),
+      parameters: irf.args.map((a) => ({ name: a.name, type: a.type as any })),
     };
     // Determine function body addrRange
     const blocks = Array.from(irf.basicBlocks.values());
     const start = irf.addr;
     const end = blocks.reduce((e, b) => Math.max(e, b.endAddr), start);
-    const fnNode = new FunctionNode([start, end], irf.name, sig, new BlockNode([start, end]));
+    const fnNode = new FunctionNode(
+      [start, end],
+      irf.name,
+      sig,
+      new BlockNode([start, end]),
+    );
 
     // Flatten each basic block in address order
     const sorted = blocks.sort((a, b) => a.addr - b.addr);
@@ -72,7 +77,9 @@ export class Structurer {
   }
 
   /** Map a single IRInstruction to an AST statement. */
-  private mapInstruction(inst: IRInstruction): ExprStmtNode | AssignmentNode | ReturnNode | undefined {
+  private mapInstruction(
+    inst: IRInstruction,
+  ): ExprStmtNode | AssignmentNode | ReturnNode | undefined {
     const range: AddrRange = [inst.addr, inst.endAddr];
     // Return
     if (inst.isReturn()) {
@@ -81,7 +88,9 @@ export class Structurer {
     }
     // Assignment (including memory store via AssignExpression)
     if (inst.expr instanceof AssignExpression) {
-      const dst = this.mapExpr((inst.expr as AssignExpression).dst as IRExpression);
+      const dst = this.mapExpr(
+        (inst.expr as AssignExpression).dst as IRExpression,
+      );
       const src = this.mapExpr(inst.expr.src);
       return new AssignmentNode(range, dst, src);
     }
@@ -89,7 +98,7 @@ export class Structurer {
     if (inst.opcode === IROpcode.Call) {
       // operands[0] is function target
       const fnName = inst.operands[0].toString();
-      const args = inst.operands.slice(1).map(o => this.mapOperand(o));
+      const args = inst.operands.slice(1).map((o) => this.mapOperand(o));
       return new ExprStmtNode(range, new CallExpr(range, fnName, args));
     }
     // Fallback: wrap expression as statement
@@ -105,7 +114,11 @@ export class Structurer {
     const range: AddrRange = [0, 0];
     if (expr instanceof ConstantExpression) {
       // expr.constant.value may be bigint; cast to allow number|string
-      return new ConstExpr(range, expr.constant.value as any, expr.constant.typeInfo);
+      return new ConstExpr(
+        range,
+        expr.constant.value as any,
+        expr.constant.typeInfo,
+      );
     }
     if (expr instanceof RegisterExpression) {
       return new VarRefExpr(range, expr.register.name, expr.register.typeInfo);
@@ -142,4 +155,3 @@ export class Structurer {
     return this.mapExpr(op);
   }
 }
-

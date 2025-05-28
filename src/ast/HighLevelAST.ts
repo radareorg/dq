@@ -6,19 +6,19 @@
 //  Nodes carry address ranges, type descriptors, and annotations for comments.
 // -----------------------------------------------------------------------------
 
-import { Addr } from '../ir/IR.js';
+import { Addr } from "../ir/IR.js";
 import {
-  TypeDescriptor,
-  PrimitiveType,
-  PointerType,
   ArrayType,
-  StructType,
+  BinaryOperator,
   EnumType,
   FunctionType,
+  PointerType,
+  PrimitiveType,
   ReferenceType,
+  StructType,
+  TypeDescriptor,
   UnaryOperator,
-  BinaryOperator,
-} from '../ir/IRTypes.js';
+} from "../ir/IRTypes.js";
 
 // Inclusive-exclusive address range: [start, end)
 export type AddrRange = [Addr, Addr];
@@ -92,29 +92,50 @@ export abstract class AstNode {
   }
   private _visitorKey(): string {
     switch (this.kind) {
-      case AstKind.Program: return 'visitProgram';
-      case AstKind.Function: return 'visitFunction';
-      case AstKind.Block: return 'visitBlock';
-      case AstKind.VariableDecl: return 'visitVariableDecl';
-      case AstKind.Return: return 'visitReturn';
-      case AstKind.Break: return 'visitBreak';
-      case AstKind.Continue: return 'visitContinue';
-      case AstKind.ExprStmt: return 'visitExprStmt';
-      case AstKind.Assignment: return 'visitAssignment';
-      case AstKind.If: return 'visitIf';
-      case AstKind.Loop: return 'visitLoop';
-      case AstKind.Switch: return 'visitSwitch';
-      case AstKind.SwitchCase: return 'visitSwitchCase';
-      case AstKind.Const: return 'visitConst';
-      case AstKind.VarRef: return 'visitVarRef';
-      case AstKind.MemberAccess: return 'visitMemberAccess';
-      case AstKind.ArrayAccess: return 'visitArrayAccess';
-      case AstKind.Unary: return 'visitUnary';
-      case AstKind.Binary: return 'visitBinary';
-      case AstKind.Call: return 'visitCall';
-      case AstKind.Cast: return 'visitCast';
+      case AstKind.Program:
+        return "visitProgram";
+      case AstKind.Function:
+        return "visitFunction";
+      case AstKind.Block:
+        return "visitBlock";
+      case AstKind.VariableDecl:
+        return "visitVariableDecl";
+      case AstKind.Return:
+        return "visitReturn";
+      case AstKind.Break:
+        return "visitBreak";
+      case AstKind.Continue:
+        return "visitContinue";
+      case AstKind.ExprStmt:
+        return "visitExprStmt";
+      case AstKind.Assignment:
+        return "visitAssignment";
+      case AstKind.If:
+        return "visitIf";
+      case AstKind.Loop:
+        return "visitLoop";
+      case AstKind.Switch:
+        return "visitSwitch";
+      case AstKind.SwitchCase:
+        return "visitSwitchCase";
+      case AstKind.Const:
+        return "visitConst";
+      case AstKind.VarRef:
+        return "visitVarRef";
+      case AstKind.MemberAccess:
+        return "visitMemberAccess";
+      case AstKind.ArrayAccess:
+        return "visitArrayAccess";
+      case AstKind.Unary:
+        return "visitUnary";
+      case AstKind.Binary:
+        return "visitBinary";
+      case AstKind.Call:
+        return "visitCall";
+      case AstKind.Cast:
+        return "visitCast";
     }
-    return '';
+    return "";
   }
 }
 
@@ -127,9 +148,11 @@ export class ProgramNode extends AstNode {
     addrRange: AddrRange,
     public functions: FunctionNode[] = [],
     public globals: VariableDeclNode[] = [],
-  ) { super(addrRange); }
+  ) {
+    super(addrRange);
+  }
   toString(): string {
-    return this.functions.map(f => f.toString()).join('\n\n');
+    return this.functions.map((f) => f.toString()).join("\n\n");
   }
 }
 
@@ -141,13 +164,16 @@ export class FunctionNode extends AstNode {
     public signature: FunctionType,
     public body: BlockNode,
     annotation?: string,
-  ) { super(addrRange, signature, annotation); }
-  toString(indent=0): string {
-    const pad = ' '.repeat(indent);
+  ) {
+    super(addrRange, signature, annotation);
+  }
+  toString(indent = 0): string {
+    const pad = " ".repeat(indent);
     const params = this.signature.parameters
-      .map(p => p.type.name + ' ' + p.name).join(', ');
-    const hdr = `${pad}${this.signature.returnType.name} ${this.name}(${params})`;
-    return hdr + ' ' + this.body.toString(indent);
+      .map((p) => p.type.name + " " + p.name).join(", ");
+    const hdr =
+      `${pad}${this.signature.returnType.name} ${this.name}(${params})`;
+    return hdr + " " + this.body.toString(indent);
   }
 }
 
@@ -159,11 +185,13 @@ export class BlockNode extends AstNode {
   constructor(
     addrRange: AddrRange,
     public statements: AstNode[] = [],
-  ) { super(addrRange); }
-  toString(indent=0): string {
-    const pad = ' '.repeat(indent);
+  ) {
+    super(addrRange);
+  }
+  toString(indent = 0): string {
+    const pad = " ".repeat(indent);
     const inner = this.statements
-      .map(s => s.toString(indent+2)).join('\n');
+      .map((s) => s.toString(indent + 2)).join("\n");
     return `${pad}{\n${inner}\n${pad}}`;
   }
 }
@@ -176,10 +204,12 @@ export class VariableDeclNode extends AstNode {
     public typeDesc: TypeDescriptor,
     public initializer?: AstNode,
     annotation?: string,
-  ) { super(addrRange, typeDesc, annotation); }
-  toString(indent=0): string {
-    const pad = ' '.repeat(indent);
-    const init = this.initializer ? ' = ' + this.initializer.toString() : '';
+  ) {
+    super(addrRange, typeDesc, annotation);
+  }
+  toString(indent = 0): string {
+    const pad = " ".repeat(indent);
+    const init = this.initializer ? " = " + this.initializer.toString() : "";
     return `${pad}${this.typeDesc.name} ${this.name}${init};`;
   }
 }
@@ -189,20 +219,24 @@ export class ReturnNode extends AstNode {
   constructor(addrRange: AddrRange, public expr?: AstNode) {
     super(addrRange);
   }
-  toString(indent=0): string {
-    const pad = ' '.repeat(indent);
-    return exprToString(this.expr, pad + 'return');
+  toString(indent = 0): string {
+    const pad = " ".repeat(indent);
+    return exprToString(this.expr, pad + "return");
   }
 }
 
 export class BreakNode extends AstNode {
   readonly kind = AstKind.Break;
-  toString(i=0): string { return ' '.repeat(i) + 'break;'; }
+  toString(i = 0): string {
+    return " ".repeat(i) + "break;";
+  }
 }
 
 export class ContinueNode extends AstNode {
   readonly kind = AstKind.Continue;
-  toString(i=0): string { return ' '.repeat(i) + 'continue;'; }
+  toString(i = 0): string {
+    return " ".repeat(i) + "continue;";
+  }
 }
 
 export class ExprStmtNode extends AstNode {
@@ -210,8 +244,8 @@ export class ExprStmtNode extends AstNode {
   constructor(addrRange: AddrRange, public expr: AstNode) {
     super(addrRange, expr.typeInfo);
   }
-  toString(indent=0): string {
-    const pad = ' '.repeat(indent);
+  toString(indent = 0): string {
+    const pad = " ".repeat(indent);
     return `${pad}${this.expr.toString()};`;
   }
 }
@@ -221,10 +255,12 @@ export class AssignmentNode extends AstNode {
   constructor(
     addrRange: AddrRange,
     public target: AstNode,
-    public value: AstNode
-  ) { super(addrRange, value.typeInfo); }
-  toString(indent=0): string {
-    const pad = ' '.repeat(indent);
+    public value: AstNode,
+  ) {
+    super(addrRange, value.typeInfo);
+  }
+  toString(indent = 0): string {
+    const pad = " ".repeat(indent);
     return `${pad}${this.target.toString()} = ${this.value.toString()};`;
   }
 }
@@ -239,17 +275,25 @@ export class IfNode extends AstNode {
     public condition: AstNode,
     public thenBlock: BlockNode,
     public elseBlock?: BlockNode,
-  ) { super(addrRange); }
-  toString(indent=0): string {
-    const pad = ' '.repeat(indent);
+  ) {
+    super(addrRange);
+  }
+  toString(indent = 0): string {
+    const pad = " ".repeat(indent);
     const cond = this.condition.toString();
     const thenStr = this.thenBlock.toString(indent);
-    const elseStr = this.elseBlock ? ' else ' + this.elseBlock.toString(indent) : '';
+    const elseStr = this.elseBlock
+      ? " else " + this.elseBlock.toString(indent)
+      : "";
     return `${pad}if (${cond}) ${thenStr}${elseStr}`;
   }
 }
 
-export enum LoopType { While, DoWhile, For }
+export enum LoopType {
+  While,
+  DoWhile,
+  For,
+}
 export class LoopNode extends AstNode {
   readonly kind = AstKind.Loop;
   constructor(
@@ -258,20 +302,28 @@ export class LoopNode extends AstNode {
     public init?: AstNode,
     public condition?: AstNode,
     public iter?: AstNode,
-    public body: BlockNode = new BlockNode(addrRange)
-  ) { super(addrRange); }
-  toString(indent=0): string {
-    const pad = ' '.repeat(indent);
+    public body: BlockNode = new BlockNode(addrRange),
+  ) {
+    super(addrRange);
+  }
+  toString(indent = 0): string {
+    const pad = " ".repeat(indent);
     switch (this.loopType) {
       case LoopType.While:
-        return `${pad}while (${this.condition?.toString()}) ${this.body.toString(indent)}`;
+        return `${pad}while (${this.condition?.toString()}) ${
+          this.body.toString(indent)
+        }`;
       case LoopType.DoWhile:
-        return `${pad}do ${this.body.toString(indent)} while (${this.condition?.toString()});`;
+        return `${pad}do ${
+          this.body.toString(indent)
+        } while (${this.condition?.toString()});`;
       case LoopType.For:
-        const initStr = this.init?.toString(0).replace(/;$/, '') || '';
-        const condStr = this.condition?.toString() || '';
-        const iterStr = this.iter?.toString(0).replace(/;$/, '') || '';
-        return `${pad}for (${initStr}; ${condStr}; ${iterStr}) ${this.body.toString(indent)}`;
+        const initStr = this.init?.toString(0).replace(/;$/, "") || "";
+        const condStr = this.condition?.toString() || "";
+        const iterStr = this.iter?.toString(0).replace(/;$/, "") || "";
+        return `${pad}for (${initStr}; ${condStr}; ${iterStr}) ${
+          this.body.toString(indent)
+        }`;
     }
   }
 }
@@ -281,11 +333,13 @@ export class SwitchCase extends AstNode {
   constructor(
     addrRange: AddrRange,
     public label: number | string,
-    public body: BlockNode
-  ) { super(addrRange); }
-  toString(indent=0): string {
-    const pad = ' '.repeat(indent);
-    const lab = this.label === 'default' ? 'default' : `case ${this.label}`;
+    public body: BlockNode,
+  ) {
+    super(addrRange);
+  }
+  toString(indent = 0): string {
+    const pad = " ".repeat(indent);
+    const lab = this.label === "default" ? "default" : `case ${this.label}`;
     return `${pad}${lab}: ${this.body.toString(indent)}`;
   }
 }
@@ -295,12 +349,14 @@ export class SwitchNode extends AstNode {
   constructor(
     addrRange: AddrRange,
     public expr: AstNode,
-    public cases: SwitchCase[]
-  ) { super(addrRange); }
-  toString(indent=0): string {
-    const pad = ' '.repeat(indent);
+    public cases: SwitchCase[],
+  ) {
+    super(addrRange);
+  }
+  toString(indent = 0): string {
+    const pad = " ".repeat(indent);
     const exprStr = this.expr.toString();
-    const casesStr = this.cases.map(c => c.toString(indent+2)).join('\n');
+    const casesStr = this.cases.map((c) => c.toString(indent + 2)).join("\n");
     return `${pad}switch (${exprStr}) {\n${casesStr}\n${pad}}`;
   }
 }
@@ -310,7 +366,9 @@ export class SwitchNode extends AstNode {
 // -----------------------------------------------------------------------------
 export abstract class ExprNode extends AstNode {
   abstract readonly kind: AstKind;
-  accept<V extends AstVisitor>(v: V): any { return super.accept(v); }
+  accept<V extends AstVisitor>(v: V): any {
+    return super.accept(v);
+  }
 }
 
 export class ConstExpr extends ExprNode {
@@ -318,9 +376,13 @@ export class ConstExpr extends ExprNode {
   constructor(
     addrRange: AddrRange,
     public value: number | string,
-    typeInfo?: any
-  ) { super(addrRange, typeInfo); }
-  toString(): string { return `${this.value}`; }
+    typeInfo?: any,
+  ) {
+    super(addrRange, typeInfo);
+  }
+  toString(): string {
+    return `${this.value}`;
+  }
 }
 
 export class VarRefExpr extends ExprNode {
@@ -328,9 +390,13 @@ export class VarRefExpr extends ExprNode {
   constructor(
     addrRange: AddrRange,
     public name: string,
-    typeInfo?: any
-  ) { super(addrRange, typeInfo); }
-  toString(): string { return this.name; }
+    typeInfo?: any,
+  ) {
+    super(addrRange, typeInfo);
+  }
+  toString(): string {
+    return this.name;
+  }
 }
 
 export class MemberAccessExpr extends ExprNode {
@@ -339,9 +405,13 @@ export class MemberAccessExpr extends ExprNode {
     addrRange: AddrRange,
     public object: ExprNode,
     public member: string,
-    typeInfo?: any
-  ) { super(addrRange, typeInfo); }
-  toString(): string { return `${this.object.toString()}.${this.member}`; }
+    typeInfo?: any,
+  ) {
+    super(addrRange, typeInfo);
+  }
+  toString(): string {
+    return `${this.object.toString()}.${this.member}`;
+  }
 }
 
 export class ArrayAccessExpr extends ExprNode {
@@ -350,9 +420,13 @@ export class ArrayAccessExpr extends ExprNode {
     addrRange: AddrRange,
     public array: ExprNode,
     public index: ExprNode,
-    typeInfo?: any
-  ) { super(addrRange, typeInfo); }
-  toString(): string { return `${this.array.toString()}[${this.index.toString()}]`; }
+    typeInfo?: any,
+  ) {
+    super(addrRange, typeInfo);
+  }
+  toString(): string {
+    return `${this.array.toString()}[${this.index.toString()}]`;
+  }
 }
 
 export class UnaryExpr extends ExprNode {
@@ -361,9 +435,13 @@ export class UnaryExpr extends ExprNode {
     addrRange: AddrRange,
     public op: UnaryOperator,
     public operand: ExprNode,
-    typeInfo?: any
-  ) { super(addrRange, typeInfo); }
-  toString(): string { return `(${this.op}${this.operand.toString()})`; }
+    typeInfo?: any,
+  ) {
+    super(addrRange, typeInfo);
+  }
+  toString(): string {
+    return `(${this.op}${this.operand.toString()})`;
+  }
 }
 
 export class BinaryExpr extends ExprNode {
@@ -373,9 +451,13 @@ export class BinaryExpr extends ExprNode {
     public op: BinaryOperator,
     public left: ExprNode,
     public right: ExprNode,
-    typeInfo?: any
-  ) { super(addrRange, typeInfo); }
-  toString(): string { return `(${this.left.toString()} ${this.op} ${this.right.toString()})`; }
+    typeInfo?: any,
+  ) {
+    super(addrRange, typeInfo);
+  }
+  toString(): string {
+    return `(${this.left.toString()} ${this.op} ${this.right.toString()})`;
+  }
 }
 
 export class CallExpr extends ExprNode {
@@ -384,10 +466,12 @@ export class CallExpr extends ExprNode {
     addrRange: AddrRange,
     public func: string,
     public args: ExprNode[],
-    typeInfo?: any
-  ) { super(addrRange, typeInfo); }
+    typeInfo?: any,
+  ) {
+    super(addrRange, typeInfo);
+  }
   toString(): string {
-    const as = this.args.map(a => a.toString()).join(', ');
+    const as = this.args.map((a) => a.toString()).join(", ");
     return `${this.func}(${as})`;
   }
 }
@@ -397,8 +481,10 @@ export class CastExpr extends ExprNode {
   constructor(
     addrRange: AddrRange,
     public toType: TypeDescriptor,
-    public expr: ExprNode
-  ) { super(addrRange, toType); }
+    public expr: ExprNode,
+  ) {
+    super(addrRange, toType);
+  }
   toString(): string {
     return `(${this.toType.name})${this.expr.toString()}`;
   }
@@ -409,9 +495,13 @@ export class MemExpr extends ExprNode {
   constructor(
     addrRange: AddrRange,
     public expr: ExprNode,
-    typeInfo?: any
-  ) { super(addrRange, typeInfo); }
-  toString(): string { return `*${this.expr.toString()}`; }
+    typeInfo?: any,
+  ) {
+    super(addrRange, typeInfo);
+  }
+  toString(): string {
+    return `*${this.expr.toString()}`;
+  }
 }
 
 // -----------------------------------------------------------------------------

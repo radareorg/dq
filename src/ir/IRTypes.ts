@@ -9,43 +9,57 @@
 //  calling conventions, ESIL token mappings).
 // -----------------------------------------------------------------------------
 
-import type { BitSize } from './IR.js';
+import type { BitSize } from "./IR.js";
 
 // -----------------------------------------------------------------------------
 //  ENDIANNESS
 // -----------------------------------------------------------------------------
 export enum Endianness {
-  Little = 'le',
-  Big    = 'be',
+  Little = "le",
+  Big = "be",
 }
 
 // -----------------------------------------------------------------------------
 //  OPERAND KINDS
 // -----------------------------------------------------------------------------
 export enum OperandKind {
-  Register = 'reg',
-  Constant = 'const',
-  Memory   = 'mem',
+  Register = "reg",
+  Constant = "const",
+  Memory = "mem",
 }
 
 // -----------------------------------------------------------------------------
 //  UNARY / BINARY OPERATORS
 // -----------------------------------------------------------------------------
 export enum UnaryOperator {
-  Neg        = '-',  // arithmetic negation
-  BitwiseNot = '~',  // bitwise not
-  LogicalNot = '!',  // logical not
+  Neg = "-", // arithmetic negation
+  BitwiseNot = "~", // bitwise not
+  LogicalNot = "!", // logical not
 }
 
 export enum BinaryOperator {
   // arithmetic
-  Add = '+', Sub = '-', Mul = '*', Div = '/', Mod = '%',
+  Add = "+",
+  Sub = "-",
+  Mul = "*",
+  Div = "/",
+  Mod = "%",
   // bitwise
-  And = '&', Or = '|', Xor = '^', Shl = '<<', Shr = '>>',
+  And = "&",
+  Or = "|",
+  Xor = "^",
+  Shl = "<<",
+  Shr = ">>",
   // logical
-  LogAnd = '&&', LogOr = '||',
+  LogAnd = "&&",
+  LogOr = "||",
   // comparison
-  Eq = '==', Ne = '!=', Lt = '<', Le = '<=', Gt = '>', Ge = '>=',
+  Eq = "==",
+  Ne = "!=",
+  Lt = "<",
+  Le = "<=",
+  Gt = ">",
+  Ge = ">=",
 }
 
 /** true if op is commutative */
@@ -69,30 +83,44 @@ export function isCommutative(op: BinaryOperator): boolean {
 /** flip relational direction (< -> >, <= -> >=, etc.) */
 export function flipRelation(op: BinaryOperator): BinaryOperator {
   switch (op) {
-    case BinaryOperator.Lt: return BinaryOperator.Gt;
-    case BinaryOperator.Le: return BinaryOperator.Ge;
-    case BinaryOperator.Gt: return BinaryOperator.Lt;
-    case BinaryOperator.Ge: return BinaryOperator.Le;
-    default: return op;
+    case BinaryOperator.Lt:
+      return BinaryOperator.Gt;
+    case BinaryOperator.Le:
+      return BinaryOperator.Ge;
+    case BinaryOperator.Gt:
+      return BinaryOperator.Lt;
+    case BinaryOperator.Ge:
+      return BinaryOperator.Le;
+    default:
+      return op;
   }
 }
 
 // ESIL token mappings
 export const ESIL_TO_UNARY: Record<string, UnaryOperator> = {
-  '!':  UnaryOperator.LogicalNot,
-  '~':  UnaryOperator.BitwiseNot,
-  'neg': UnaryOperator.Neg,
+  "!": UnaryOperator.LogicalNot,
+  "~": UnaryOperator.BitwiseNot,
+  "neg": UnaryOperator.Neg,
 };
 export const ESIL_TO_BINARY: Record<string, BinaryOperator> = {
-  '+': BinaryOperator.Add,    '-': BinaryOperator.Sub,
-  '*': BinaryOperator.Mul,    '/': BinaryOperator.Div,
-  '%': BinaryOperator.Mod,    '&': BinaryOperator.And,
-  '|': BinaryOperator.Or,     '^': BinaryOperator.Xor,
-  '<<': BinaryOperator.Shl,   '>>': BinaryOperator.Shr,
-  '==': BinaryOperator.Eq,    '!=': BinaryOperator.Ne,
-  '<':  BinaryOperator.Lt,    '<=': BinaryOperator.Le,
-  '>':  BinaryOperator.Gt,    '>=': BinaryOperator.Ge,
-  '&&': BinaryOperator.LogAnd,'||': BinaryOperator.LogOr,
+  "+": BinaryOperator.Add,
+  "-": BinaryOperator.Sub,
+  "*": BinaryOperator.Mul,
+  "/": BinaryOperator.Div,
+  "%": BinaryOperator.Mod,
+  "&": BinaryOperator.And,
+  "|": BinaryOperator.Or,
+  "^": BinaryOperator.Xor,
+  "<<": BinaryOperator.Shl,
+  ">>": BinaryOperator.Shr,
+  "==": BinaryOperator.Eq,
+  "!=": BinaryOperator.Ne,
+  "<": BinaryOperator.Lt,
+  "<=": BinaryOperator.Le,
+  ">": BinaryOperator.Gt,
+  ">=": BinaryOperator.Ge,
+  "&&": BinaryOperator.LogAnd,
+  "||": BinaryOperator.LogOr,
 };
 
 /** parse ESIL unary token */
@@ -108,9 +136,9 @@ export function parseBinary(token: string): BinaryOperator | undefined {
 //  MEMORY WIDTHS (bits)
 // -----------------------------------------------------------------------------
 export enum MemWidth {
-  Byte  = 8,
+  Byte = 8,
   HWord = 16,
-  Word  = 32,
+  Word = 32,
   DWord = 64,
   QWord = 128,
 }
@@ -119,21 +147,21 @@ export enum MemWidth {
 //  REGISTER ROLES & INFO
 // -----------------------------------------------------------------------------
 export enum RegisterRole {
-  General      = 'general',
-  Argument     = 'arg',
-  ReturnValue  = 'ret',
-  StackPointer = 'sp',
-  BasePointer  = 'bp',
-  LinkRegister = 'lr',
-  Flags        = 'flags',
+  General = "general",
+  Argument = "arg",
+  ReturnValue = "ret",
+  StackPointer = "sp",
+  BasePointer = "bp",
+  LinkRegister = "lr",
+  Flags = "flags",
 }
 
 export interface RegisterInfo {
-  name: string;       // canonical name, e.g. "rax"
-  size: BitSize;      // bits
+  name: string; // canonical name, e.g. "rax"
+  size: BitSize; // bits
   role: RegisterRole;
-  offset: number;     // bit-offset in parent register
-  parent?: string;    // super-register, e.g. "rax" for "eax"
+  offset: number; // bit-offset in parent register
+  parent?: string; // super-register, e.g. "rax" for "eax"
   aliases?: string[]; // overlapping registers, e.g. ["ax","al","ah"]
 }
 
@@ -142,11 +170,11 @@ export interface RegisterInfo {
 // -----------------------------------------------------------------------------
 export interface CallingConvention {
   name: string;
-  retRegs: string[];       // registers used for return values
-  argRegs: string[];       // registers for arguments
-  stackAlignment: number;  // alignment in bytes
-  callerSaved: string[];   // volatile regs
-  calleeSaved: string[];   // preserved across calls
+  retRegs: string[]; // registers used for return values
+  argRegs: string[]; // registers for arguments
+  stackAlignment: number; // alignment in bytes
+  callerSaved: string[]; // volatile regs
+  calleeSaved: string[]; // preserved across calls
 }
 
 // -----------------------------------------------------------------------------
@@ -154,13 +182,13 @@ export interface CallingConvention {
 // -----------------------------------------------------------------------------
 /** Kinds of high-level types in the decompiler */
 export enum TypeKind {
-  Primitive = 'Primitive',
-  Pointer   = 'Pointer',
-  Array     = 'Array',
-  Struct    = 'Struct',
-  Enum      = 'Enum',
-  Function  = 'Function',
-  Reference = 'Reference',
+  Primitive = "Primitive",
+  Pointer = "Pointer",
+  Array = "Array",
+  Struct = "Struct",
+  Enum = "Enum",
+  Function = "Function",
+  Reference = "Reference",
 }
 
 /** Base interface for a type descriptor */
@@ -186,14 +214,14 @@ export interface PointerType extends TypeDescriptor {
 export interface ArrayType extends TypeDescriptor {
   kind: TypeKind.Array;
   elementType: TypeDescriptor;
-  length?: number;  // undefined for dynamic/unknown length
+  length?: number; // undefined for dynamic/unknown length
 }
 
 /** Struct field descriptor */
 export interface StructField {
   name: string;
   type: TypeDescriptor;
-  offset: number;    // byte offset in struct
+  offset: number; // byte offset in struct
 }
 /** Struct type */
 export interface StructType extends TypeDescriptor {

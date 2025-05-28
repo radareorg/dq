@@ -1,10 +1,14 @@
 ## ESIL Basics
 
-ESIL is a stack-based intermediate language designed to represent CPU instructions in a way that's easy to evaluate and analyze. Each CPU instruction gets translated into an ESIL expression that describes its effects on registers and memory.
+ESIL is a stack-based intermediate language designed to represent CPU
+instructions in a way that's easy to evaluate and analyze. Each CPU instruction
+gets translated into an ESIL expression that describes its effects on registers
+and memory.
 
 ## Basic ESIL Syntax
 
-ESIL expressions consist of operations and values separated by commas. Operations are executed from left to right, and values are pushed onto a stack.
+ESIL expressions consist of operations and values separated by commas.
+Operations are executed from left to right, and values are pushed onto a stack.
 
 Basic example:
 
@@ -14,6 +18,7 @@ mov eax, 42
 ```
 
 This translates to:
+
 1. Push 42 onto the stack
 2. Push "eax" reference onto the stack
 3. Execute assignment operation (=)
@@ -21,6 +26,7 @@ This translates to:
 ## Common ESIL Operators
 
 ### Arithmetic Operators
+
 - `+`: Addition
 - `-`: Subtraction
 - `*`: Multiplication
@@ -32,6 +38,7 @@ This translates to:
 - `>>`: Right shift
 
 ### Assignment Operators
+
 - `=`: Simple assignment
 - `+=`: Add and assign
 - `-=`: Subtract and assign
@@ -39,6 +46,7 @@ This translates to:
 - `/=`: Divide and assign
 
 ### Comparison Operators
+
 - `==`: Equal
 - `<`: Less than
 - `>`: Greater than
@@ -48,12 +56,14 @@ This translates to:
 ## Complex Examples
 
 ### Example 1: Addition
+
 ```
 add eax, ebx
 # ESIL: ebx,eax,+=
 ```
 
 AST representation:
+
 ```
 BinaryOp(
   AssignAdd,
@@ -63,11 +73,13 @@ BinaryOp(
 ```
 
 Decompiled output:
+
 ```c
 eax += ebx;
 ```
 
 ### Example 2: Conditional Jump
+
 ```
 cmp eax, ebx
 jle target
@@ -75,6 +87,7 @@ jle target
 ```
 
 AST representation:
+
 ```
 Condition(
   BinaryOp(
@@ -90,6 +103,7 @@ Condition(
 ```
 
 Decompiled output:
+
 ```c
 if (eax <= ebx) {
     goto target;
@@ -97,12 +111,14 @@ if (eax <= ebx) {
 ```
 
 ### Example 3: Memory Operations
+
 ```
 mov eax, [ebx + 8]
 # ESIL: 8,ebx,+,[4],eax,=
 ```
 
 This breaks down as:
+
 1. Push 8
 2. Push ebx value
 3. Add them
@@ -110,6 +126,7 @@ This breaks down as:
 5. Assign to eax
 
 AST representation:
+
 ```
 Assignment(
   Register(eax),
@@ -125,6 +142,7 @@ Assignment(
 ```
 
 Decompiled output:
+
 ```c
 eax = *(uint32_t*)(ebx + 8);
 ```
@@ -141,6 +159,7 @@ add eax, 5
 ```
 
 Stack operations:
+
 1. `0,eax,^`:
    - Push 0
    - Push eax
@@ -155,6 +174,7 @@ Stack operations:
    - Add and assign
 
 Final AST:
+
 ```
 Sequence(
   Assignment(
@@ -192,6 +212,7 @@ sub eax, ebx
 ```
 
 The `SETF` operation updates CPU flags based on the result:
+
 - ZF (Zero Flag)
 - SF (Sign Flag)
 - CF (Carry Flag)
@@ -217,6 +238,7 @@ Condition(
 ```
 
 Decompiled output:
+
 ```c
 if (zf) {
     goto target;
@@ -267,5 +289,7 @@ if (ebx == 0) {
 eax += ebx;
 ```
 
-This explanation covers the basics of ESIL and how it facilitates the analysis and decompilation of assembly code. The intermediate representation allows for easier analysis, optimization, and transformation of low-level code into higher-level representations.
-
+This explanation covers the basics of ESIL and how it facilitates the analysis
+and decompilation of assembly code. The intermediate representation allows for
+easier analysis, optimization, and transformation of low-level code into
+higher-level representations.

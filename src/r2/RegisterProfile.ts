@@ -5,7 +5,7 @@
 // bit-offset within parent register, optional parent and alias names.
 // -----------------------------------------------------------------------------
 
-import { RegisterInfo, RegisterRole } from '../ir/IRTypes.js';
+import { RegisterInfo, RegisterRole } from "../ir/IRTypes.js";
 
 interface DrpjAlias {
   role: number;
@@ -17,8 +17,8 @@ interface DrpjReg {
   type: number;
   type_str: string;
   name: string;
-  size: number;    // bits
-  offset: number;  // bit offset in parent register
+  size: number; // bits
+  offset: number; // bit offset in parent register
   parent?: string;
   aliases?: string[];
 }
@@ -75,14 +75,28 @@ export class RegisterProfile {
 /** Translate role_str from drpj to our RegisterRole enum. */
 function parseRole(roleStr: string): RegisterRole {
   switch (roleStr) {
-    case 'SP': return RegisterRole.StackPointer;
-    case 'BP': return RegisterRole.BasePointer;
-    case 'A0': case 'A1': case 'A2': case 'A3':
-    case 'A4': case 'A5': case 'A6': case 'A7':
+    case "SP":
+      return RegisterRole.StackPointer;
+    case "BP":
+      return RegisterRole.BasePointer;
+    case "A0":
+    case "A1":
+    case "A2":
+    case "A3":
+    case "A4":
+    case "A5":
+    case "A6":
+    case "A7":
       return RegisterRole.Argument;
-    case 'R0': case 'R1': case 'R2': case 'R3':
+    case "R0":
+    case "R1":
+    case "R2":
+    case "R3":
       return RegisterRole.ReturnValue;
-    case 'ZF': case 'SF': case 'CF': case 'OF':
+    case "ZF":
+    case "SF":
+    case "CF":
+    case "OF":
       return RegisterRole.Flags;
     default:
       return RegisterRole.General;

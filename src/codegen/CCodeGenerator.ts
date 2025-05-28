@@ -5,36 +5,33 @@
 // (indentation, braces, semicolons), handling all statement and expression kinds.
 // -----------------------------------------------------------------------------
 
-import { CodeGenerator } from './codegen.js';
+import { CodeGenerator } from "./codegen.js";
 import {
-  FunctionNode,
+  ArrayAccessExpr,
+  AssignmentNode,
+  AstKind,
+  AstNode,
+  BinaryExpr,
   BlockNode,
-  VariableDeclNode,
-  ReturnNode,
   BreakNode,
+  CallExpr,
+  CastExpr,
+  ConstExpr,
   ContinueNode,
   ExprStmtNode,
-  AssignmentNode,
+  FunctionNode,
   IfNode,
   LoopNode,
   LoopType,
-  SwitchNode,
-  SwitchCase,
-  ConstExpr,
-  VarRefExpr,
   MemberAccessExpr,
-  ArrayAccessExpr,
+  ReturnNode,
+  SwitchCase,
+  SwitchNode,
   UnaryExpr,
-  BinaryExpr,
-  CallExpr,
-  CastExpr,
-  AstNode,
-  AstKind,
-} from '../ast/HighLevelAST.js';
-import {
-  TypeDescriptor,
-  FunctionType,
-} from '../ir/IRTypes.js';
+  VariableDeclNode,
+  VarRefExpr,
+} from "../ast/HighLevelAST.js";
+import { FunctionType, TypeDescriptor } from "../ir/IRTypes.js";
 
 export class CCodeGenerator implements CodeGenerator {
   private indentSize = 4;
@@ -44,8 +41,8 @@ export class CCodeGenerator implements CodeGenerator {
     const sig = fn.signature as FunctionType;
     const retType = sig.returnType.name;
     const params = sig.parameters
-      .map(p => `${p.type.name} ${p.name}`)
-      .join(', ');
+      .map((p) => `${p.type.name} ${p.name}`)
+      .join(", ");
     let out = `${retType} ${fn.name}(${params}) {\n`;
 
     // Body
@@ -57,29 +54,29 @@ export class CCodeGenerator implements CodeGenerator {
 
   /** Generate code for a block of statements at given indent level. */
   public generateBlock(block: BlockNode, indentLevel: number): string {
-    let out = '';
+    let out = "";
     for (const stmt of block.statements) {
-      out += this.generateStatement(stmt, indentLevel) + '\n';
+      out += this.generateStatement(stmt, indentLevel) + "\n";
     }
     return out;
   }
 
   /** Generate code for a single statement at given indent level. */
   public generateStatement(node: AstNode, indentLevel: number): string {
-    const pad = ' '.repeat(indentLevel * this.indentSize);
+    const pad = " ".repeat(indentLevel * this.indentSize);
     switch (node.kind) {
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
         const init = n.initializer
           ? ` = ${this.generateExpression(n.initializer, indentLevel)}`
-          : '';
+          : "";
         return `${pad}${n.typeDesc.name} ${n.name}${init};`;
       }
       case AstKind.Return: {
         const n = node as ReturnNode;
         const expr = n.expr
-          ? ' ' + this.generateExpression(n.expr, indentLevel)
-          : '';
+          ? " " + this.generateExpression(n.expr, indentLevel)
+          : "";
         return `${pad}return${expr};`;
       }
       case AstKind.Break:
@@ -92,11 +89,15 @@ export class CCodeGenerator implements CodeGenerator {
       }
       case AstKind.Assignment: {
         const n = node as AssignmentNode;
-        return `${pad}${this.generateExpression(n.target, indentLevel)} = ${this.generateExpression(n.value, indentLevel)};`;
+        return `${pad}${this.generateExpression(n.target, indentLevel)} = ${
+          this.generateExpression(n.value, indentLevel)
+        };`;
       }
       case AstKind.If: {
         const n = node as IfNode;
-        let str = `${pad}if (${this.generateExpression(n.condition, indentLevel)}) `;
+        let str = `${pad}if (${
+          this.generateExpression(n.condition, indentLevel)
+        }) `;
         str += this.wrapBlockOrStmt(n.thenBlock, indentLevel);
         if (n.elseBlock) {
           str += ` else ${this.wrapBlockOrStmt(n.elseBlock, indentLevel)}`;
@@ -107,44 +108,51 @@ export class CCodeGenerator implements CodeGenerator {
         const n = node as LoopNode;
         switch (n.loopType) {
           case LoopType.While:
-            return `${pad}while (${this.generateExpression(n.condition!, indentLevel)}) ${this.wrapBlockOrStmt(n.body, indentLevel)}`;
+            return `${pad}while (${
+              this.generateExpression(n.condition!, indentLevel)
+            }) ${this.wrapBlockOrStmt(n.body, indentLevel)}`;
           case LoopType.DoWhile:
-            return `${pad}do ${this.wrapBlockOrStmt(n.body, indentLevel)} while (${this.generateExpression(n.condition!, indentLevel)});`;
+            return `${pad}do ${
+              this.wrapBlockOrStmt(n.body, indentLevel)
+            } while (${this.generateExpression(n.condition!, indentLevel)});`;
           case LoopType.For: {
             const init = n.init
               ? this.stripTrailingSemicolon(
-                  this.generateStatement(n.init, 0)
-                )
-              : '';
+                this.generateStatement(n.init, 0),
+              )
+              : "";
             const cond = n.condition
               ? this.generateExpression(n.condition, indentLevel)
-              : '';
+              : "";
             const iter = n.iter
               ? this.stripTrailingSemicolon(
-                  this.generateStatement(n.iter, 0)
-                )
-              : '';
-            return `${pad}for (${init}; ${cond}; ${iter}) ${this.wrapBlockOrStmt(n.body, indentLevel)}`;
+                this.generateStatement(n.iter, 0),
+              )
+              : "";
+            return `${pad}for (${init}; ${cond}; ${iter}) ${
+              this.wrapBlockOrStmt(n.body, indentLevel)
+            }`;
           }
         }
         break;
       }
       case AstKind.Switch: {
         const n = node as SwitchNode;
-        let str = `${pad}switch (${this.generateExpression(n.expr, indentLevel)}) {\n`;
+        let str = `${pad}switch (${
+          this.generateExpression(n.expr, indentLevel)
+        }) {\n`;
         for (const c of n.cases) {
-          str += this.generateStatement(c, indentLevel + 1) + '\n';
+          str += this.generateStatement(c, indentLevel + 1) + "\n";
         }
         str += `${pad}}`;
         return str;
       }
       case AstKind.SwitchCase: {
         const c = node as SwitchCase;
-        const label =
-          c.label === 'default' ? 'default' : `case ${c.label}`;
+        const label = c.label === "default" ? "default" : `case ${c.label}`;
         let str = `${pad}${label}:`;
         if (c.body.statements.length > 0) {
-          str += '\n' + this.generateBlock(c.body, indentLevel + 1);
+          str += "\n" + this.generateBlock(c.body, indentLevel + 1);
         }
         return str;
       }
@@ -158,12 +166,14 @@ export class CCodeGenerator implements CodeGenerator {
       return node.toString(indentLevel);
     } else {
       // single statement
-      return `{\n${this.generateStatement(node, indentLevel + 1)}\n${' '.repeat(indentLevel * this.indentSize)}}`;
+      return `{\n${this.generateStatement(node, indentLevel + 1)}\n${
+        " ".repeat(indentLevel * this.indentSize)
+      }}`;
     }
   }
 
   private stripTrailingSemicolon(s: string): string {
-    return s.endsWith(';') ? s.slice(0, -1) : s;
+    return s.endsWith(";") ? s.slice(0, -1) : s;
   }
 
   /** Generate code for an expression at given indent level. */
@@ -171,9 +181,7 @@ export class CCodeGenerator implements CodeGenerator {
     switch (node.kind) {
       case AstKind.Const: {
         const n = node as ConstExpr;
-        return typeof n.value === 'string'
-          ? `"${n.value}"`
-          : `${n.value}`;
+        return typeof n.value === "string" ? `"${n.value}"` : `${n.value}`;
       }
       case AstKind.VarRef: {
         const n = node as VarRefExpr;
@@ -185,10 +193,12 @@ export class CCodeGenerator implements CodeGenerator {
       }
       case AstKind.ArrayAccess: {
         const n = node as ArrayAccessExpr;
-        return `${this.generateExpression(n.array, indentLevel)}[${this.generateExpression(
-          n.index,
-          indentLevel
-        )}]`;
+        return `${this.generateExpression(n.array, indentLevel)}[${
+          this.generateExpression(
+            n.index,
+            indentLevel,
+          )
+        }]`;
       }
       case AstKind.Unary: {
         const n = node as UnaryExpr;
@@ -196,24 +206,28 @@ export class CCodeGenerator implements CodeGenerator {
       }
       case AstKind.Binary: {
         const n = node as BinaryExpr;
-        return `(${this.generateExpression(n.left, indentLevel)} ${n.op} ${this.generateExpression(
-          n.right,
-          indentLevel
-        )})`;
+        return `(${this.generateExpression(n.left, indentLevel)} ${n.op} ${
+          this.generateExpression(
+            n.right,
+            indentLevel,
+          )
+        })`;
       }
       case AstKind.Call: {
         const n = node as CallExpr;
         const args = n.args
-          .map(a => this.generateExpression(a, indentLevel))
-          .join(', ');
+          .map((a) => this.generateExpression(a, indentLevel))
+          .join(", ");
         return `${n.func}(${args})`;
       }
       case AstKind.Cast: {
         const n = node as CastExpr;
-        return `(${n.toType.name})${this.generateExpression(n.expr, indentLevel)}`;
+        return `(${n.toType.name})${
+          this.generateExpression(n.expr, indentLevel)
+        }`;
       }
       default:
-        return '/* unsupported expr */';
+        return "/* unsupported expr */";
     }
   }
 }

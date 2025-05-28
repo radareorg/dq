@@ -6,15 +6,20 @@
 // formatting, indentation, and language-specific syntax.
 // -----------------------------------------------------------------------------
 
-import { ProgramNode, FunctionNode, AstNode, ExprNode } from '../ast/HighLevelAST.js';
+import {
+  AstNode,
+  ExprNode,
+  FunctionNode,
+  ProgramNode,
+} from "../ast/HighLevelAST.js";
 
 /**
  * Code generation context (optional settings for formatting)
  */
 export interface CodeGenConfig {
-  indentSize?: number;       // number of spaces per indent level
-  maxLineLength?: number;    // soft wrap limit
-  newline?: string;          // newline character(s)
+  indentSize?: number; // number of spaces per indent level
+  maxLineLength?: number; // soft wrap limit
+  newline?: string; // newline character(s)
 }
 
 /**
@@ -52,4 +57,3 @@ export interface CodeGenerator {
    */
   generateExpression(expr: ExprNode, indentLevel: number): string;
 }
-

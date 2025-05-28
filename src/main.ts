@@ -1,17 +1,17 @@
 // src/main.ts
 // Plugin entry point integrating with radare2 via r2plugin
 
-import * as r2pipe from './r2pipe.js';
-import plugin from './r2plugin.js';
-import { Radare2Client } from './r2/Radare2Client.js';
-import { IRBuilder } from './analysis/IRBuilder.js';
-import { Structurer } from './analysis/Structurer.js';
-import { TypePropagator } from './analysis/TypePropagator.js';
-import { CCodeGenerator } from './codegen/CCodeGenerator.js';
-import { R2Exporter } from './export/r2export.js';
-import { Logger } from './utils/Logger.js';
+import * as r2pipe from "./r2pipe.js";
+import plugin from "./r2plugin.js";
+import { Radare2Client } from "./r2/Radare2Client.js";
+import { IRBuilder } from "./analysis/IRBuilder.js";
+import { Structurer } from "./analysis/Structurer.js";
+import { TypePropagator } from "./analysis/TypePropagator.js";
+import { CCodeGenerator } from "./codegen/CCodeGenerator.js";
+import { R2Exporter } from "./export/r2export.js";
+import { Logger } from "./utils/Logger.js";
 
-const log = new Logger('main');
+const log = new Logger("main");
 
 /**
  * Orchestrates the decompilation pipeline for a given function address or file.
@@ -65,23 +65,66 @@ function runDecompiler(target: string): void {
  * Supports `pdc [target]` to decompile.
  */
 function onCommand(cmd: string): boolean {
-  if (!cmd.startsWith('pdk')) {
+  if (!cmd.startsWith("pdk")) {
     return false;
   }
-  const arg = cmd.slice(3).trim();
-  try {
-    runDecompiler(arg);
-  } catch (err: any) {
-    log.error(err.stack || err);
+  return pdq(cmd.slice(3).trim());
+}
+function pdq(arg: string): boolean {
+  //r2.cmd("e cfg.json.num=string");
+  switch (arg[0]) {
+    case " ":
+      //parseAmount(+arg);
+      console.error("TODO");
+      break;
+    case "i":
+      console.error("TODO");
+      //parseAmount(1);
+      break;
+    case "f":
+    case undefined:
+    case "":
+      try {
+        runDecompiler(arg);
+      } catch (err: any) {
+        log.error(err.stack || err);
+      }
+      break;
+    case "e":
+      /*
+            ep.reset();
+            ep.parse(arg.slice(1).trim(), r2.cmd("?v $$"));
+            console.log(ep.toString());
+	   */
+      break;
+    case "t":
+      /*
+            testComplex();
+            testBasic();
+            testConditional();
+            testLoop();
+            console.log(ep.toString());
+            console.log("---");
+            console.log(ep.toEsil());
+	   */
+      break;
+    case "?":
+      console.log(
+        "Usage: pdc[?] - reflow, the esil based decompiler for radare2",
+      );
+      console.log("pdk            : decompile current function");
+      console.log("pdki 100       : decompile 100 instructions");
+      console.log("pdke 1,rax,:=  : decompile given esil expressoin");
+      console.log("pdk            : decompile one instruction");
+      break;
   }
   return true;
 }
 
 // Register plugin with radare2
-plugin.unload('core', 'pdk');
-plugin.register('core', () => ({
-  name: 'pdk',
-  desc: 'TypeScript-based C decompiler plugin',
+plugin.unload("core", "pdk");
+plugin.register("core", () => ({
+  name: "pdk",
+  desc: "TypeScript-based C decompiler plugin",
   call: onCommand,
 }));
-

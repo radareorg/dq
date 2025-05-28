@@ -6,24 +6,24 @@
 // Implements the OptimizationPass interface.
 // -----------------------------------------------------------------------------
 
-import { OptimizationPass } from './OptimizationPass.js';
+import { OptimizationPass } from "./OptimizationPass.js";
 import {
-  IRFunction,
-  IRExpression,
-  ConstantExpression,
-  RegisterExpression,
-  BinaryOpExpression,
-  UnaryOpExpression,
   AssignExpression,
+  BinaryOpExpression,
+  ConstantExpression,
   IRConstant,
+  IRExpression,
+  IRFunction,
   IRRegister,
-} from '../ir/IR.js';
-import { BinaryOperator, IROpcode } from '../ir/IRTypes.js';
-import { Logger } from '../utils/Logger.js';
+  RegisterExpression,
+  UnaryOpExpression,
+} from "../ir/IR.js";
+import { BinaryOperator, IROpcode } from "../ir/IRTypes.js";
+import { Logger } from "../utils/Logger.js";
 
 export class ConstPropPass implements OptimizationPass {
-  name = 'ConstProp';
-  private log = new Logger('ConstPropPass');
+  name = "ConstProp";
+  private log = new Logger("ConstPropPass");
 
   apply(fn: IRFunction): void {
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
@@ -41,9 +41,11 @@ export class ConstPropPass implements OptimizationPass {
           }
 
           // 2) If instruction is simple assign of constant to register, record it
-          if (inst.opcode === IROpcode.Assign
-              && inst.operands.length === 1
-              && inst.expr instanceof ConstantExpression) {
+          if (
+            inst.opcode === IROpcode.Assign &&
+            inst.operands.length === 1 &&
+            inst.expr instanceof ConstantExpression
+          ) {
             const dstOp = inst.operands[0];
             if (dstOp instanceof IRRegister) {
               const reg = dstOp.name;
@@ -72,24 +74,50 @@ export class ConstPropPass implements OptimizationPass {
     if (expr instanceof BinaryOpExpression) {
       expr.left = this.foldExpression(expr.left)!;
       expr.right = this.foldExpression(expr.right)!;
-      if (expr.left instanceof ConstantExpression && expr.right instanceof ConstantExpression) {
+      if (
+        expr.left instanceof ConstantExpression &&
+        expr.right instanceof ConstantExpression
+      ) {
         const l = expr.left.constant.value as number;
         const r = expr.right.constant.value as number;
         let result: number;
         switch (expr.op as BinaryOperator) {
-          case BinaryOperator.Add: result = l + r; break;
-          case BinaryOperator.Sub: result = l - r; break;
-          case BinaryOperator.Mul: result = l * r; break;
-          case BinaryOperator.Div: result = Math.trunc(l / r); break;
-          case BinaryOperator.Mod: result = l % r; break;
-          case BinaryOperator.And: result = l & r; break;
-          case BinaryOperator.Or:  result = l | r; break;
-          case BinaryOperator.Xor: result = l ^ r; break;
-          case BinaryOperator.Shl: result = l << r; break;
-          case BinaryOperator.Shr: result = l >>> r; break;
-          default: return expr;
+          case BinaryOperator.Add:
+            result = l + r;
+            break;
+          case BinaryOperator.Sub:
+            result = l - r;
+            break;
+          case BinaryOperator.Mul:
+            result = l * r;
+            break;
+          case BinaryOperator.Div:
+            result = Math.trunc(l / r);
+            break;
+          case BinaryOperator.Mod:
+            result = l % r;
+            break;
+          case BinaryOperator.And:
+            result = l & r;
+            break;
+          case BinaryOperator.Or:
+            result = l | r;
+            break;
+          case BinaryOperator.Xor:
+            result = l ^ r;
+            break;
+          case BinaryOperator.Shl:
+            result = l << r;
+            break;
+          case BinaryOperator.Shr:
+            result = l >>> r;
+            break;
+          default:
+            return expr;
         }
-        return new ConstantExpression(new IRConstant(result, expr.left.constant.size));
+        return new ConstantExpression(
+          new IRConstant(result, expr.left.constant.size),
+        );
       }
       return expr;
     }
@@ -99,12 +127,21 @@ export class ConstPropPass implements OptimizationPass {
         const v = expr.operand.constant.value as number;
         let result: number;
         switch (expr.op) {
-          case '-': result = -v; break;
-          case '~': result = ~v; break;
-          case '!': result = v === 0 ? 1 : 0; break;
-          default: return expr;
+          case "-":
+            result = -v;
+            break;
+          case "~":
+            result = ~v;
+            break;
+          case "!":
+            result = v === 0 ? 1 : 0;
+            break;
+          default:
+            return expr;
         }
-        return new ConstantExpression(new IRConstant(result, expr.operand.constant.size));
+        return new ConstantExpression(
+          new IRConstant(result, expr.operand.constant.size),
+        );
       }
       return expr;
     }
@@ -116,7 +153,10 @@ export class ConstPropPass implements OptimizationPass {
   }
 
   /** Recursively replace RegisterExpressions with known constants */
-  private propagateConstants(expr?: IRExpression, map = new Map<string,number>()): IRExpression | undefined {
+  private propagateConstants(
+    expr?: IRExpression,
+    map = new Map<string, number>(),
+  ): IRExpression | undefined {
     if (!expr) return expr;
     if (expr instanceof RegisterExpression) {
       const val = map.get(expr.register.name);
@@ -142,4 +182,3 @@ export class ConstPropPass implements OptimizationPass {
     return expr;
   }
 }
-
