@@ -5,7 +5,7 @@
 // (indentation, braces, semicolons), handling all statement and expression kinds.
 // -----------------------------------------------------------------------------
 
-import { CodeGenerator } from './codegen';
+import { CodeGenerator } from './codegen.js';
 import {
   FunctionNode,
   BlockNode,
@@ -30,11 +30,11 @@ import {
   CastExpr,
   AstNode,
   AstKind,
-} from '../ast/HighLevelAST';
+} from '../ast/HighLevelAST.js';
 import {
   TypeDescriptor,
   FunctionType,
-} from '../ir/IRTypes';
+} from '../ir/IRTypes.js';
 
 export class CCodeGenerator implements CodeGenerator {
   private indentSize = 4;

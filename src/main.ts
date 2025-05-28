@@ -3,13 +3,13 @@
 
 import * as r2pipe from './r2pipe.js';
 import plugin from './r2plugin.js';
-import { Radare2Client } from './r2/Radare2Client';
-import { IRBuilder } from './analysis/IRBuilder';
-import { Structurer } from './analysis/Structurer';
-import { TypePropagator } from './analysis/TypePropagator';
-import { CCodeGenerator } from './codegen/CCodeGenerator';
-import { R2Exporter } from './export/r2export';
-import { Logger } from './utils/Logger';
+import { Radare2Client } from './r2/Radare2Client.js';
+import { IRBuilder } from './analysis/IRBuilder.js';
+import { Structurer } from './analysis/Structurer.js';
+import { TypePropagator } from './analysis/TypePropagator.js';
+import { CCodeGenerator } from './codegen/CCodeGenerator.js';
+import { R2Exporter } from './export/r2export.js';
+import { Logger } from './utils/Logger.js';
 
 const log = new Logger('main');
 
@@ -17,24 +17,22 @@ const log = new Logger('main');
  * Orchestrates the decompilation pipeline for a given function address or file.
  * @param target  If empty, uses the current radare2 seek; otherwise a file path or address.
  */
-async function runDecompiler(target: string) {
+function runDecompiler(target: string): void {
   // 1. Open binary or use current file
   const r2 = new Radare2Client();
   if (target) {
-    await r2.openBinary(target);
+    r2.openBinary(target);
   } else {
-    const currentFile = await new Promise<string>(res =>
-      r2pipe.r2 // open('', (err: any, r2p: any) => r2p.cmd('o?', res))
-    );
-    await r2.openBinary(currentFile);
+    const currentFile = r2pipe.r2.cmd('o?');
+    r2.openBinary(currentFile);
   }
 
   // 2. Perform analysis in radare2
-  await r2.analyzeAll();
+  r2.analyzeAll();
 
   // 3. Build IR for all functions
   const irBuilder = new IRBuilder(r2);
-  const irFunctions = await irBuilder.buildProgramIR();
+  const irFunctions = irBuilder.buildProgramIR();
 
   for (const irFn of irFunctions) {
     log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
@@ -56,7 +54,7 @@ async function runDecompiler(target: string) {
 
     // 8. Export names/types/comments back to radare2
     const exporter = new R2Exporter(r2);
-    await exporter.exportFunction(astFn);
+    exporter.exportFunction(astFn);
   }
 }
 
@@ -69,7 +67,11 @@ function onCommand(cmd: string): boolean {
     return false;
   }
   const arg = cmd.slice(3).trim();
-  runDecompiler(arg).catch((err: any) => log.error(err.stack || err));
+  try {
+    runDecompiler(arg);
+  } catch (err: any) {
+    log.error(err.stack || err);
+  }
   return true;
 }
 

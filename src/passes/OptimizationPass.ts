@@ -5,7 +5,7 @@
 // Passes can be composed in a pipeline to perform successive optimizations.
 // -----------------------------------------------------------------------------
 
-import { IRFunction } from '../ir/IR';
+import { IRFunction } from '../ir/IR.js';
 
 /**
  * An optimization or analysis pass that can be applied to an IRFunction.

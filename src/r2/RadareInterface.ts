@@ -64,43 +64,43 @@ export interface Radare2Interface {
    * Open a binary file in radare2 for analysis.
    * @param path Filesystem path to the binary.
    */
-  openBinary(path: string): Promise<void>;
+  openBinary(path: string): void;
 
   /**
    * Run global analysis (`aaa`) to populate functions, symbols, crossrefs, etc.
    */
-  analyzeAll(): Promise<void>;
+  analyzeAll(): void;
 
   /**
    * List all functions in the binary (`aflj`).
    */
-  getFunctions(): Promise<FunctionInfo[]>;
+  getFunctions(): FunctionInfo[];
 
   /**
    * Fetch the control-flow graph of a function (`agfj @ addr`).
    * @param addr Function start address.
    */
-  getFunctionCFG(addr: number): Promise<FunctionCFG>;
+  getFunctionCFG(addr: number): FunctionCFG;
 
   /**
    * Retrieve the register profile (`drpj`).
    * Contains alias_info and reg_info arrays.
    */
-  getRegisterProfile(): Promise<any>;
+  getRegisterProfile(): any;
 
   /**
    * Fetch function-local variables and types (`afvj @ addr`).
    * @param addr Function start address.
    */
-  getFunctionVars(addr: number): Promise<any>;
+  getFunctionVars(addr: number): any;
 
   /**
    * List all strings found in the binary (`izj`).
    */
-  getStrings(): Promise<{ vaddr: number; string: string }[]>;
+  getStrings(): { vaddr: number; string: string }[];
 
   /**
    * Retrieve comments (`CCj`).
    */
-  getComments(): Promise<{ addr: number; comment: string }[]>;
+  getComments(): { addr: number; comment: string }[];
 }

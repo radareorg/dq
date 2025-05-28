@@ -9,7 +9,7 @@
 //  calling conventions, ESIL token mappings).
 // -----------------------------------------------------------------------------
 
-import type { BitSize } from './IR';
+import type { BitSize } from './IR.js';
 
 // -----------------------------------------------------------------------------
 //  ENDIANNESS

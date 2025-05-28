@@ -1,10 +1,10 @@
 import {
   BinaryOperator, UnaryOperator, ESIL_TO_BINARY, ESIL_TO_UNARY
-} from '../ir/IRTypes';
+} from '../ir/IRTypes.js';
 import {
   ExprNode, ConstExpr, VarRefExpr,
   BinaryExpr, UnaryExpr, MemExpr, AssignmentNode, AstKind, AddrRange
-} from '../ast/HighLevelAst';
+} from '../ast/HighLevelAst.js';
 
 // Helper to check if a string is a number or register
 function isHex(t: string)    { return /^0x[0-9a-f]+$/i.test(t); }

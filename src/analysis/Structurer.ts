@@ -21,7 +21,7 @@ import {
   MemoryExpression,
   ConstantExpression,
   RegisterExpression,
-} from '../ir/IR';
+} from '../ir/IR.js';
 import {
   ProgramNode,
   FunctionNode,
@@ -36,9 +36,9 @@ import {
   BinaryExpr,
   MemExpr,
   AddrRange,
-} from '../ast/HighLevelAST';
-import { TypeInfo } from '../ir/IR';
-import { FunctionType, TypeKind } from '../ir/IRTypes';
+} from '../ast/HighLevelAST.js';
+import { TypeInfo } from '../ir/IR.js';
+import { FunctionType, TypeKind } from '../ir/IRTypes.js';
 
 export class Structurer {
   /**

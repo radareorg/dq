@@ -24,7 +24,7 @@ import {
   BinaryExpr,
   CallExpr,
   CastExpr,
-} from '../ast/HighLevelAST';
+} from '../ast/HighLevelAST.js';
 import {
   TypeKind,
   TypeDescriptor,
@@ -36,9 +36,9 @@ import {
   FunctionType,
   ReferenceType,
   isCommutative,
-} from '../ir/IRTypes';
-import { TypeInfo } from '../ir/IR';
-import { Logger } from '../utils/Logger';
+} from '../ir/IRTypes.js';
+import { TypeInfo } from '../ir/IR.js';
+import { Logger } from '../utils/Logger.js';
 
 export class TypePropagator {
   private log = new Logger('TypePropagator');

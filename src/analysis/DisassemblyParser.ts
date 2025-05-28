@@ -5,8 +5,7 @@
 // splitting operands, and creating IRRegister/IRConstant operands.
 // -----------------------------------------------------------------------------
 
-import { IRInstruction, IRRegister, IRConstant } from '../ir/IR';
-import { IROpcode } from '../ir/IR';
+import { IROpcode, IRInstruction, IRRegister, IRConstant } from '../ir/IR.js';
 
 /** Mapping from instruction mnemonic to our coarse IR opcodes. */
 const OPCODE_MAP: Record<string, IROpcode> = {

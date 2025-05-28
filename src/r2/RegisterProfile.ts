@@ -5,7 +5,7 @@
 // bit-offset within parent register, optional parent and alias names.
 // -----------------------------------------------------------------------------
 
-import { RegisterInfo, RegisterRole } from '../ir/IRTypes';
+import { RegisterInfo, RegisterRole } from '../ir/IRTypes.js';
 
 interface DrpjAlias {
   role: number;

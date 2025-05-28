@@ -5,12 +5,12 @@
 // and comments. Produces IRFunction instances ready for structuring and analysis.
 // -----------------------------------------------------------------------------
 
-import { Radare2Interface } from '../r2/RadareInterface';
-import { RegisterProfile } from '../r2/RegisterProfile';
-import { DisassemblyParser } from './DisassemblyParser';
-import { EsilParser } from '../r2/esil';
-import { IRFunction, IRBasicBlock, IRInstruction, TypeInfo } from '../ir/IR';
-import { Logger } from '../utils/Logger';
+import { Radare2Interface } from '../r2/RadareInterface.js';
+import { RegisterProfile } from '../r2/RegisterProfile.js';
+import { DisassemblyParser } from './DisassemblyParser.js';
+import { EsilParser } from '../r2/esil.js';
+import { IRFunction, IRBasicBlock, IRInstruction, TypeInfo } from '../ir/IR.js';
+import { Logger } from '../utils/Logger.js';
 
 export class IRBuilder {
   private log = new Logger('IRBuilder');
@@ -21,8 +21,8 @@ export class IRBuilder {
   constructor(private r2: Radare2Interface) {}
 
   /** Initialize register profile from radare2 once. */
-  private async init(): Promise<void> {
-    const rpj = await this.r2.getRegisterProfile();
+  private init(): void {
+    const rpj = this.r2.getRegisterProfile();
     this.regProfile = RegisterProfile.fromJson(rpj);
     this.log.info('Loaded register profile with', this.regProfile.list().length, 'registers');
   }
@@ -31,14 +31,14 @@ export class IRBuilder {
    * Build IR for every function in the binary.
    * Runs global analysis, enumerates functions, then builds each one.
    */
-  async buildProgramIR(): Promise<IRFunction[]> {
-    await this.init();
-    await this.r2.analyzeAll();
-    const funcsMeta = await this.r2.getFunctions();
+  buildProgramIR(): IRFunction[] {
+    this.init();
+    this.r2.analyzeAll();
+    const funcsMeta = this.r2.getFunctions();
     const irFuncs: IRFunction[] = [];
     for (const f of funcsMeta) {
       this.log.info(`Building IR for function ${f.name} @ 0x${f.addr.toString(16)}`);
-      const irf = await this.buildFunction(f.name, f.addr, f.callconv);
+      const irf = this.buildFunction(f.name, f.addr, f.callconv);
       irFuncs.push(irf);
     }
     return irFuncs;
@@ -48,19 +48,19 @@ export class IRBuilder {
    * Build IRFunction for one function: parse its CFG, instructions, ESIL,
    * attach expressions, variables, and comments.
    */
-  private async buildFunction(
+  private buildFunction(
     name: string,
     addr: number,
     callconv: string
-  ): Promise<IRFunction> {
+  ): IRFunction {
     // Create IRFunction with default return type 'int32'
     const fn = new IRFunction(name, addr, TypeInfo.integer(32));
 
     // 1) Fetch CFG
-    const cfg = await this.r2.getFunctionCFG(addr);
+    const cfg = this.r2.getFunctionCFG(addr);
 
     // 2) Fetch comments
-    const comments = await this.r2.getComments();
+    const comments = this.r2.getComments();
     const commentMap = new Map<number,string>();
     for (const c of comments) {
       commentMap.set(c.addr, c.comment);
@@ -92,7 +92,7 @@ export class IRBuilder {
     }
 
     // 5) Fetch function variables (arguments & locals)
-    const vars = await this.r2.getFunctionVars(addr);
+    const vars = this.r2.getFunctionVars(addr);
     for (const v of vars) {
       // Infer type (default int32 if none)
       const t = v.type ? new TypeInfo(v.type, 32) : TypeInfo.integer(32);

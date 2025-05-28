@@ -10,7 +10,7 @@ import {
   UnaryOperator,
   ESIL_TO_BINARY,
   ESIL_TO_UNARY,
-} from '../ir/IRTypes';
+} from '../ir/IRTypes.js';
 import {
   IRExpression,
   IRConstant,
@@ -22,7 +22,7 @@ import {
   UnaryOpExpression,
   BinaryOpExpression,
   AssignExpression,
-} from '../ir/IR';
+} from '../ir/IR.js';
 
 // Helper predicates
 function isHex(token: string): boolean {

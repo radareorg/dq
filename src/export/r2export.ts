@@ -4,10 +4,10 @@
 // Commands used: afn, afs, afvn, afvt, CCu
 // -----------------------------------------------------------------------------
 
-import { Radare2Interface } from '../r2/RadareInterface';
-import { FunctionNode, VariableDeclNode } from '../ast/HighLevelAST';
-import { FunctionType } from '../ir/IRTypes';
-import { Logger } from '../utils/Logger';
+import { Radare2Interface } from '../r2/RadareInterface.js';
+import { FunctionNode, VariableDeclNode } from '../ast/HighLevelAST.js';
+import { FunctionType } from '../ir/IRTypes.js';
+import { Logger } from '../utils/Logger.js';
 
 export class R2Exporter {
   private log = new Logger('R2Export');
@@ -16,18 +16,18 @@ export class R2Exporter {
   /**
    * Export all metadata for a function: rename, signature, variables, comments
    */
-  async exportFunction(fn: FunctionNode): Promise<void> {
+  exportFunction(fn: FunctionNode): void {
     const entry = fn.addrRange[0];
     const addrHex = `0x${entry.toString(16)}`;
 
     // 1. Rename function
     this.log.info(`Renaming function at ${addrHex} -> ${fn.name}`);
-    await this.exec(`afn ${fn.name} ${addrHex}`);
+    this.exec(`afn ${fn.name} ${addrHex}`);
 
     // 2. Set function signature
     const sig = this.formatSignature(fn.signature as FunctionType);
     this.log.info(`Setting signature at ${addrHex}: ${sig}`);
-    await this.exec(`afs ${addrHex} ${sig}`);
+    this.exec(`afs ${addrHex} ${sig}`);
 
     // 3. Variables: find all VariableDeclNode in function body
     const varDecls: VariableDeclNode[] = [];
@@ -36,25 +36,25 @@ export class R2Exporter {
       const vaddr = vd.addrRange[0];
       const vhex = `0x${vaddr.toString(16)}`;
       this.log.info(`Renaming var at ${vhex} -> ${vd.name}`);
-      await this.exec(`afvn ${vd.name} ${vhex}`);
+      this.exec(`afvn ${vd.name} ${vhex}`);
       this.log.info(`Setting var type at ${vhex}: ${vd.typeDesc.name}`);
-      await this.exec(`afvt ${vd.name} ${vd.typeDesc.name}`);
+      this.exec(`afvt ${vd.name} ${vd.typeDesc.name}`);
     }
 
     // 4. Annotations/comments: traverse AST and emit CCu
-    this.collectAnnotations(fn, async (text, [start]) => {
+    this.collectAnnotations(fn, (text, [start]) => {
       const hex = `0x${start.toString(16)}`;
       this.log.info(`Comment at ${hex}: ${text}`);
-      await this.exec(`CCu ${JSON.stringify(text)} @ ${hex}`);
+      this.exec(`CCu ${JSON.stringify(text)} @ ${hex}`);
     });
   }
 
   /** Execute a radare2 command via underlying interface */
-  private async exec(cmd: string): Promise<void> {
+  private exec(cmd: string): void {
     // @ts-ignore: casting to access raw cmd
-    const runcmd = (this.r2 as any).cmd as (c: string) => Promise<string>;
+    const runcmd = (this.r2 as any).cmd as (c: string) => string;
     if (typeof runcmd === 'function') {
-      await runcmd.call(this.r2, cmd);
+      runcmd.call(this.r2, cmd);
     } else {
       this.log.error('Underlying Radare2Interface has no cmd method');
     }
@@ -80,7 +80,7 @@ export class R2Exporter {
   }
 
   /** Recursively collect annotations and invoke callback(text, addrRange) */
-  private collectAnnotations(node: any, cb: (text: string, range: [number, number]) => Promise<void>): void {
+  private collectAnnotations(node: any, cb: (text: string, range: [number, number]) => void): void {
     if (node.annotation) {
       cb(node.annotation, node.addrRange);
     }
