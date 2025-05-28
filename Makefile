@@ -1,8 +1,8 @@
 PLUGDIR=$(shell r2pm -H R2PM_PLUGDIR)
 
 all:
-	frida-compile -o plugin.r2.js src/main.ts
-#	r2pm -r r2frida-compile -o plugin.r2.js src/main.ts
+#	frida-compile -o plugin.r2.js src/main.ts
+	r2pm -r r2frida-compile -o plugin.r2.js src/main.ts
 
 old:
 	r2pm -r r2frida-compile -o plugin.r2.js Attic/main.ts

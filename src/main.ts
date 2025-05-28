@@ -20,6 +20,7 @@ const log = new Logger('main');
 function runDecompiler(target: string): void {
   // 1. Open binary or use current file
   const r2 = new Radare2Client();
+  /*
   if (target) {
     r2.openBinary(target);
   } else {
@@ -29,6 +30,7 @@ function runDecompiler(target: string): void {
 
   // 2. Perform analysis in radare2
   r2.analyzeAll();
+ */
 
   // 3. Build IR for all functions
   const irBuilder = new IRBuilder(r2);
@@ -77,7 +79,7 @@ function onCommand(cmd: string): boolean {
 
 // Register plugin with radare2
 plugin.unload('core', 'pdk');
-plugin.plugin('core', () => ({
+plugin.register('core', () => ({
   name: 'pdk',
   desc: 'TypeScript-based C decompiler plugin',
   call: onCommand,
