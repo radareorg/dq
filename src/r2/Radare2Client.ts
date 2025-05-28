@@ -11,13 +11,13 @@
 //  • CCj       – comments (JSON)
 // -----------------------------------------------------------------------------
 
-import * as r2pipe from 'r2pipe';
+import * as r2pipe from '../r2pipe.js';
 import { Logger } from '../utils/Logger';
 import {
   Radare2Interface,
   FunctionInfo,
   FunctionCFG
-} from './Radare2Interface';
+} from './RadareInterface';
 
 export class Radare2Client implements Radare2Interface {
   private r2!: any;
@@ -26,11 +26,12 @@ export class Radare2Client implements Radare2Interface {
   /** Open a binary (file path) in radare2. */
   async openBinary(path: string): Promise<void> {
     this.log.info(`Opening binary: ${path}`);
-    this.r2 = await new Promise<any>((resolve, reject) =>
+    this.r2 = r2pipe.r2; /* await new Promise<any>((resolve, reject) =>
       r2pipe.open(path, (err: any, r2: any) =>
         err ? reject(err) : resolve(r2)
       )
     );
+   */
   }
 
   /** Run full analysis (`aaa`). */

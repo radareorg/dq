@@ -30,7 +30,7 @@ import {
   CastExpr,
   AstNode,
   AstKind,
-} from '../ast/HighLevelAst';
+} from '../ast/HighLevelAST';
 import {
   TypeDescriptor,
   FunctionType,
@@ -55,7 +55,8 @@ export class CCodeGenerator implements CodeGenerator {
     return out;
   }
 
-  private generateBlock(block: BlockNode, indentLevel: number): string {
+  /** Generate code for a block of statements at given indent level. */
+  public generateBlock(block: BlockNode, indentLevel: number): string {
     let out = '';
     for (const stmt of block.statements) {
       out += this.generateStatement(stmt, indentLevel) + '\n';
@@ -63,7 +64,8 @@ export class CCodeGenerator implements CodeGenerator {
     return out;
   }
 
-  private generateStatement(node: AstNode, indentLevel: number): string {
+  /** Generate code for a single statement at given indent level. */
+  public generateStatement(node: AstNode, indentLevel: number): string {
     const pad = ' '.repeat(indentLevel * this.indentSize);
     switch (node.kind) {
       case AstKind.VariableDecl: {
@@ -164,7 +166,8 @@ export class CCodeGenerator implements CodeGenerator {
     return s.endsWith(';') ? s.slice(0, -1) : s;
   }
 
-  private generateExpression(node: AstNode, indentLevel: number): string {
+  /** Generate code for an expression at given indent level. */
+  public generateExpression(node: AstNode, indentLevel: number): string {
     switch (node.kind) {
       case AstKind.Const: {
         const n = node as ConstExpr;

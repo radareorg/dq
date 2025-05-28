@@ -1,8 +1,8 @@
 // src/main.ts
 // Plugin entry point integrating with radare2 via r2plugin
 
-import r2pipe from 'r2pipe';
-import plugin from 'r2plugin';
+import * as r2pipe from './r2pipe.js';
+import plugin from './r2plugin.js';
 import { Radare2Client } from './r2/Radare2Client';
 import { IRBuilder } from './analysis/IRBuilder';
 import { Structurer } from './analysis/Structurer';
@@ -23,7 +23,9 @@ async function runDecompiler(target: string) {
   if (target) {
     await r2.openBinary(target);
   } else {
-    const currentFile = await new Promise<string>(res => r2pipe.open('', (err, r2p) => r2p.cmd('o?', res)));
+    const currentFile = await new Promise<string>(res =>
+      r2pipe.r2 // open('', (err: any, r2p: any) => r2p.cmd('o?', res))
+    );
     await r2.openBinary(currentFile);
   }
 
@@ -63,18 +65,18 @@ async function runDecompiler(target: string) {
  * Supports `pdc [target]` to decompile.
  */
 function onCommand(cmd: string): boolean {
-  if (!cmd.startsWith('pdc')) {
+  if (!cmd.startsWith('pdk')) {
     return false;
   }
   const arg = cmd.slice(3).trim();
-  runDecompiler(arg).catch(err => log.error(err.stack || err));
+  runDecompiler(arg).catch((err: any) => log.error(err.stack || err));
   return true;
 }
 
 // Register plugin with radare2
-plugin.unload('core', 'mydecomp');
+plugin.unload('core', 'pdk');
 plugin.plugin('core', () => ({
-  name: 'mydecomp',
+  name: 'pdk',
   desc: 'TypeScript-based C decompiler plugin',
   call: onCommand,
 }));

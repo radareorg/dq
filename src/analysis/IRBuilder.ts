@@ -5,7 +5,7 @@
 // and comments. Produces IRFunction instances ready for structuring and analysis.
 // -----------------------------------------------------------------------------
 
-import { Radare2Interface } from '../r2/Radare2Interface';
+import { Radare2Interface } from '../r2/RadareInterface';
 import { RegisterProfile } from '../r2/RegisterProfile';
 import { DisassemblyParser } from './DisassemblyParser';
 import { EsilParser } from '../r2/esil';
@@ -71,7 +71,7 @@ export class IRBuilder {
       const bb = fn.createBlock(bbInfo.addr);
       for (const insInfo of bbInfo.ops) {
         // Disassemble into IRInstruction
-        const inst = this.disasm.parse(insInfo);
+        const inst = this.disasm.parseOp(insInfo);
         // Attach ESIL-based expression if available
         if (insInfo.esil) {
           inst.expr = this.esil.parse(insInfo.esil);

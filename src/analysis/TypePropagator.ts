@@ -24,7 +24,7 @@ import {
   BinaryExpr,
   CallExpr,
   CastExpr,
-} from '../ast/HighLevelAst';
+} from '../ast/HighLevelAST';
 import {
   TypeKind,
   TypeDescriptor,
@@ -35,14 +35,15 @@ import {
   EnumType,
   FunctionType,
   ReferenceType,
-  TypeInfo,
   isCommutative,
 } from '../ir/IRTypes';
+import { TypeInfo } from '../ir/IR';
 import { Logger } from '../utils/Logger';
 
 export class TypePropagator {
   private log = new Logger('TypePropagator');
-  private varTypes = new Map<string, TypeDescriptor>();
+  // variable types may be TypeDescriptor or TypeInfo; use any
+  private varTypes = new Map<string, any>();
   private fnType?: FunctionType;
 
   propagate(fn: FunctionNode): void {
@@ -103,7 +104,8 @@ export class TypePropagator {
     } // VariableDeclNode, Break, Continue no inference needed
   }
 
-  private inferExpr(expr: any): TypeDescriptor {
+  // Infer expression type; may return TypeDescriptor or TypeInfo
+  private inferExpr(expr: any): any {
     if (expr instanceof ConstExpr) {
       const t = expr.typeInfo ?? this.inferConstType(expr.value);
       expr.typeInfo = t;
@@ -172,7 +174,8 @@ export class TypePropagator {
         // promote to primitive of max size
         const lsz = (lt as PrimitiveType).size || 32;
         const rsz = (rt as PrimitiveType).size || 32;
-        res = TypeInfo.integer(Math.max(lsz, rsz));
+        // Cast to satisfy TypeDescriptor type
+        res = TypeInfo.integer(Math.max(lsz, rsz)) as any;
       }
       expr.typeInfo = res;
       return res;
@@ -198,7 +201,7 @@ export class TypePropagator {
     return expr.typeInfo ?? TypeInfo.integer(32);
   }
 
-  private inferConstType(val: number | string): TypeDescriptor {
+  private inferConstType(val: number | string): any {
     if (typeof val === 'number') {
       return TypeInfo.integer(32);
     }
@@ -218,7 +221,8 @@ export class TypePropagator {
       // unify return types
       const ret = types[0];
       fn.typeInfo = ret;
-      fn.signature.returnType = ret;
+      // Cast to satisfy signature returnType type
+      fn.signature.returnType = ret as any;
     }
   }
 

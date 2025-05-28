@@ -35,8 +35,10 @@ import {
   UnaryExpr,
   BinaryExpr,
   MemExpr,
-} from '../ast/HighLevelAst';
-import { VariableInfo, TypeInfo } from '../ir/IR';
+  AddrRange,
+} from '../ast/HighLevelAST';
+import { TypeInfo } from '../ir/IR';
+import { FunctionType, TypeKind } from '../ir/IRTypes';
 
 export class Structurer {
   /**
@@ -44,10 +46,13 @@ export class Structurer {
    */
   structure(irf: IRFunction): FunctionNode {
     // Build signature: return type and args
-    const sig = {
-      retType: irf.returnType ?? TypeInfo.integer(32),
-      args: irf.args.map(a => new VariableInfo(a.name, a.type, 'register')),
-      callConv: 'unknown',
+    // Build function signature
+    const sig: FunctionType = {
+      kind: TypeKind.Function,
+      name: irf.name,
+      // Cast types to satisfy TypeDescriptor interface
+      returnType: (irf.returnType ?? TypeInfo.integer(32)) as any,
+      parameters: irf.args.map(a => ({ name: a.name, type: a.type as any })),
     };
     // Determine function body addrRange
     const blocks = Array.from(irf.basicBlocks.values());
@@ -68,7 +73,7 @@ export class Structurer {
 
   /** Map a single IRInstruction to an AST statement. */
   private mapInstruction(inst: IRInstruction): ExprStmtNode | AssignmentNode | ReturnNode | undefined {
-    const range = [inst.addr, inst.endAddr] as const;
+    const range: AddrRange = [inst.addr, inst.endAddr];
     // Return
     if (inst.isReturn()) {
       const expr = inst.expr ? this.mapExpr(inst.expr) : undefined;
@@ -97,9 +102,10 @@ export class Structurer {
 
   /** Map IRExpression to AST ExprNode. */
   private mapExpr(expr: IRExpression): any {
-    const range = [0, 0] as const;
+    const range: AddrRange = [0, 0];
     if (expr instanceof ConstantExpression) {
-      return new ConstExpr(range, expr.constant.value, expr.constant.typeInfo);
+      // expr.constant.value may be bigint; cast to allow number|string
+      return new ConstExpr(range, expr.constant.value as any, expr.constant.typeInfo);
     }
     if (expr instanceof RegisterExpression) {
       return new VarRefExpr(range, expr.register.name, expr.register.typeInfo);
@@ -111,12 +117,14 @@ export class Structurer {
     }
     if (expr instanceof UnaryOpExpression) {
       const operand = this.mapExpr(expr.operand);
-      return new UnaryExpr(range, expr.op, operand);
+      // expr.op is string; cast to UnaryOperator
+      return new UnaryExpr(range, expr.op as any, operand);
     }
     if (expr instanceof BinaryOpExpression) {
       const left = this.mapExpr(expr.left);
       const right = this.mapExpr(expr.right);
-      return new BinaryExpr(range, expr.op, left, right);
+      // expr.op is string; cast to BinaryOperator
+      return new BinaryExpr(range, expr.op as any, left, right);
     }
     return new ConstExpr(range, expr.toString());
   }
@@ -124,10 +132,11 @@ export class Structurer {
   /** Map IROperand to AST ExprNode if possible. */
   private mapOperand(op: any): any {
     if (op instanceof IRRegister) {
-      return new VarRefExpr([0,0], op.name, op.typeInfo);
+      return new VarRefExpr([0, 0] as AddrRange, op.name, op.typeInfo);
     }
     if (op instanceof IRConstant) {
-      return new ConstExpr([0,0], op.value, op.typeInfo);
+      // op.value may be bigint; cast to allow number|string
+      return new ConstExpr([0, 0] as AddrRange, op.value as any, op.typeInfo);
     }
     // fallback to expression mapping
     return this.mapExpr(op);

@@ -6,7 +6,7 @@
 // -----------------------------------------------------------------------------
 
 import { IRInstruction, IRRegister, IRConstant } from '../ir/IR';
-import { IROpcode } from '../ir/IRTypes';
+import { IROpcode } from '../ir/IR';
 
 /** Mapping from instruction mnemonic to our coarse IR opcodes. */
 const OPCODE_MAP: Record<string, IROpcode> = {

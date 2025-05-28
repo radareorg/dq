@@ -16,6 +16,8 @@ import {
   EnumType,
   FunctionType,
   ReferenceType,
+  UnaryOperator,
+  BinaryOperator,
 } from '../ir/IRTypes';
 
 // Inclusive-exclusive address range: [start, end)
@@ -44,6 +46,8 @@ export enum AstKind {
   Binary,
   Call,
   Cast,
+  /** Memory dereference */
+  Deref,
 }
 
 /** Visitor pattern for AST traversal */
@@ -69,6 +73,8 @@ export interface AstVisitor {
   visitBinary?(n: BinaryExpr): any;
   visitCall?(n: CallExpr): any;
   visitCast?(n: CastExpr): any;
+  /** Visit memory dereference */
+  visitMem?(n: MemExpr): any;
 }
 
 /** Base AST node */
@@ -76,7 +82,7 @@ export abstract class AstNode {
   abstract readonly kind: AstKind;
   constructor(
     public addrRange: AddrRange,
-    public typeInfo?: TypeDescriptor,
+    public typeInfo?: any,
     public annotation?: string,
   ) {}
   abstract toString(indent?: number): string;
@@ -312,7 +318,7 @@ export class ConstExpr extends ExprNode {
   constructor(
     addrRange: AddrRange,
     public value: number | string,
-    typeInfo?: TypeDescriptor
+    typeInfo?: any
   ) { super(addrRange, typeInfo); }
   toString(): string { return `${this.value}`; }
 }
@@ -322,7 +328,7 @@ export class VarRefExpr extends ExprNode {
   constructor(
     addrRange: AddrRange,
     public name: string,
-    typeInfo?: TypeDescriptor
+    typeInfo?: any
   ) { super(addrRange, typeInfo); }
   toString(): string { return this.name; }
 }
@@ -333,7 +339,7 @@ export class MemberAccessExpr extends ExprNode {
     addrRange: AddrRange,
     public object: ExprNode,
     public member: string,
-    typeInfo?: TypeDescriptor
+    typeInfo?: any
   ) { super(addrRange, typeInfo); }
   toString(): string { return `${this.object.toString()}.${this.member}`; }
 }
@@ -344,7 +350,7 @@ export class ArrayAccessExpr extends ExprNode {
     addrRange: AddrRange,
     public array: ExprNode,
     public index: ExprNode,
-    typeInfo?: TypeDescriptor
+    typeInfo?: any
   ) { super(addrRange, typeInfo); }
   toString(): string { return `${this.array.toString()}[${this.index.toString()}]`; }
 }
@@ -355,7 +361,7 @@ export class UnaryExpr extends ExprNode {
     addrRange: AddrRange,
     public op: UnaryOperator,
     public operand: ExprNode,
-    typeInfo?: TypeDescriptor
+    typeInfo?: any
   ) { super(addrRange, typeInfo); }
   toString(): string { return `(${this.op}${this.operand.toString()})`; }
 }
@@ -367,7 +373,7 @@ export class BinaryExpr extends ExprNode {
     public op: BinaryOperator,
     public left: ExprNode,
     public right: ExprNode,
-    typeInfo?: TypeDescriptor
+    typeInfo?: any
   ) { super(addrRange, typeInfo); }
   toString(): string { return `(${this.left.toString()} ${this.op} ${this.right.toString()})`; }
 }
@@ -378,7 +384,7 @@ export class CallExpr extends ExprNode {
     addrRange: AddrRange,
     public func: string,
     public args: ExprNode[],
-    typeInfo?: TypeDescriptor
+    typeInfo?: any
   ) { super(addrRange, typeInfo); }
   toString(): string {
     const as = this.args.map(a => a.toString()).join(', ');
@@ -396,6 +402,16 @@ export class CastExpr extends ExprNode {
   toString(): string {
     return `(${this.toType.name})${this.expr.toString()}`;
   }
+}
+/** Memory dereference expression (`*expr`) */
+export class MemExpr extends ExprNode {
+  readonly kind = AstKind.Deref;
+  constructor(
+    addrRange: AddrRange,
+    public expr: ExprNode,
+    typeInfo?: any
+  ) { super(addrRange, typeInfo); }
+  toString(): string { return `*${this.expr.toString()}`; }
 }
 
 // -----------------------------------------------------------------------------

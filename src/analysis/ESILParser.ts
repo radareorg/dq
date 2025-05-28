@@ -2,7 +2,7 @@ import {
   BinaryOperator, UnaryOperator, ESIL_TO_BINARY, ESIL_TO_UNARY
 } from '../ir/IRTypes';
 import {
-  ExprNode, ConstantExpr, RegisterExpr,
+  ExprNode, ConstExpr, VarRefExpr,
   BinaryExpr, UnaryExpr, MemExpr, AssignmentNode, AstKind, AddrRange
 } from '../ast/HighLevelAst';
 
@@ -31,7 +31,7 @@ export class ESILParser {
    */
   parse(esil: string, addrRange: AddrRange = [0,0]): ExprNode | AssignmentNode | undefined {
     if (!esil) return undefined;
-    const stack: Stack<ExprNode> = [];
+    const stack: ExprNode[] = [];
     const ops = esil.split(',').map(s => s.trim()).filter(Boolean);
 
     let i = 0;
@@ -55,7 +55,7 @@ export class ESILParser {
 
       // Numeric constant
       if (isHex(t) || isDec(t)) {
-        stack.push(new ConstantExpr(addrRange, {
+        stack.push(new ConstExpr(addrRange, {
           value: parseNum(t),
           size: 64,
           toString() { return t; }
@@ -64,7 +64,7 @@ export class ESILParser {
       }
       // Register
       if (isReg(t)) {
-        stack.push(new RegisterExpr(addrRange, {
+        stack.push(new VarRefExpr(addrRange, {
           name: t,
           size: 64, // improved if reg profile passed
           toString() { return t; }
@@ -167,9 +167,9 @@ export class ESILParser {
   private handleFlag(flag: string, arg: ExprNode, addrRange: AddrRange): ExprNode {
     // $z: zero flag (arg == 0), $s: sign flag, $o: overflow, $c: carry, $p: parity
     switch (flag) {
-      case '$z': return new BinaryExpr(addrRange, BinaryOperator.Eq, arg, new ConstantExpr(addrRange, { value: 0, size: 64 } as any));
+      case '$z': return new BinaryExpr(addrRange, BinaryOperator.Eq, arg, new ConstExpr(addrRange, { value: 0, size: 64 } as any));
       case '$s': // sign: MSB set
-        return new BinaryExpr(addrRange, BinaryOperator.Lt, arg, new ConstantExpr(addrRange, { value: 0, size: 64 } as any));
+        return new BinaryExpr(addrRange, BinaryOperator.Lt, arg, new ConstExpr(addrRange, { value: 0, size: 64 } as any));
       // You can extend for $o, $c, $p with custom logic as needed.
       default: return new UnaryExpr(addrRange, UnaryOperator.LogicalNot, arg);
     }

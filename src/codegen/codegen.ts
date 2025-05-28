@@ -6,7 +6,7 @@
 // formatting, indentation, and language-specific syntax.
 // -----------------------------------------------------------------------------
 
-import { ProgramNode, FunctionNode, AstNode, ExprNode } from '../ast/HighLevelAst';
+import { ProgramNode, FunctionNode, AstNode, ExprNode } from '../ast/HighLevelAST';
 
 /**
  * Code generation context (optional settings for formatting)

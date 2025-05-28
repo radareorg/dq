@@ -4,8 +4,8 @@
 // Commands used: afn, afs, afvn, afvt, CCu
 // -----------------------------------------------------------------------------
 
-import { Radare2Interface } from '../r2/Radare2Interface';
-import { FunctionNode, VariableDeclNode } from '../ast/HighLevelAst';
+import { Radare2Interface } from '../r2/RadareInterface';
+import { FunctionNode, VariableDeclNode } from '../ast/HighLevelAST';
 import { FunctionType } from '../ir/IRTypes';
 import { Logger } from '../utils/Logger';
 
