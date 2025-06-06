@@ -93,9 +93,13 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Fetch comments (`CCj` JSON). */
-  getComments(): { // addr: number; comment: string }[] {
+  getComments(): { addr: number; comment: string }[] {
     this.log.info("Fetching comments: CCj");
-    return this.cmdJson("CCj");
+    const result = this.cmdJson("CCj");
+    if (!result || !Array.isArray(result)) {
+      return [];
+    }
+    return result;
   }
 
   /** Execute a radare2 command, returning raw string output. */

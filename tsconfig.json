@@ -1,8 +1,8 @@
 {
+  "type": "module",
   "compilerOptions": {
     "baseUrl": ".",
     "target": "es2020",
-    "type": "module",
     "lib": ["es2020"],
     "module": "esnext",
     "allowJs": false,
