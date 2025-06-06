@@ -1,7 +1,6 @@
 // src/main.ts
 // Plugin entry point integrating with radare2 via r2plugin
 
-import * as r2pipe from "./r2pipe.js";
 import plugin from "./r2plugin.js";
 import { Radare2Client } from "./r2/Radare2Client.js";
 import { IRBuilder } from "./analysis/IRBuilder.js";
