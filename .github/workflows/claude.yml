@@ -19,6 +19,10 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
       - uses: anthropics/claude-code-action@beta
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: us-east-1
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           model: us.anthropic.claude-3-7-sonnet-20250219-v1:0
@@ -29,10 +33,7 @@ jobs:
           # Optional: add assignee trigger for issues
           # assignee_trigger: "claude"
           # Optional: add custom environment variables (YAML format)
-          claude_env: |
-            AWS_ACCESS_KEY_ID: "${{ secrets.AWS_ACCESS_KEY_ID }}"
-            AWS_SECRET_ACCESS_KEY: "${{ secrets.AWS_SECRET_ACCESS_KEY }}"
-            AWS_REGION: "us-east-1"
+
           #   NODE_ENV: test
           #   DEBUG: true
           #   API_URL: https://api.example.com
