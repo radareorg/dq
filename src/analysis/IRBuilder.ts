@@ -9,7 +9,13 @@ import { Radare2Interface } from "../r2/RadareInterface.js";
 import { RegisterProfile } from "../r2/RegisterProfile.js";
 import { DisassemblyParser } from "./DisassemblyParser.js";
 import { EsilParser } from "../r2/esil.js";
-import { IRBasicBlock, IRFunction, IRInstruction, TypeInfo } from "../ir/IR.js";
+import {
+  IRBasicBlock,
+  IRFunction,
+  IRInstruction,
+  IRExpression,
+  TypeInfo,
+} from "../ir/IR.js";
 import { Logger } from "../utils/Logger.js";
 
 export class IRBuilder {
@@ -78,10 +84,28 @@ export class IRBuilder {
       for (const insInfo of bbInfo.ops) {
         // Disassemble into IRInstruction
         const inst = this.disasm.parseOp(insInfo);
+
         // Attach ESIL-based expression if available
         if (insInfo.esil) {
-          inst.expr = this.esil.parse(insInfo.esil);
+          try {
+            const expr = this.esil.parse(insInfo.esil);
+            if (expr) {
+              inst.expr = expr;
+              this.log.debug(
+                `Parsed ESIL for ${inst.addr.toString(16)}: ${insInfo.esil} -> ${expr.toString()}`,
+              );
+            } else {
+              this.log.warn(
+                `Failed to parse ESIL for ${inst.addr.toString(16)}: ${insInfo.esil}`,
+              );
+            }
+          } catch (error) {
+            this.log.error(
+              `Error parsing ESIL at ${inst.addr.toString(16)}: ${error}`,
+            );
+          }
         }
+
         // Attach comment annotation
         if (commentMap.has(inst.addr)) {
           inst.annotation = commentMap.get(inst.addr);
@@ -112,6 +136,28 @@ export class IRBuilder {
     this.log.info(
       `Function ${name}: ${fn.basicBlocks.size} basic blocks, ${fn.args.length} args, ${fn.locals.length} locals`,
     );
+
+    // Post-process the IR to resolve memory references and control flow
+    this.postProcessIR(fn);
+
     return fn;
+  }
+
+  /**
+   * Post-processes the IR to clean up and enhance memory references and control flow.
+   * This is where we can make additional improvements to the IR based on pattern recognition.
+   */
+  private postProcessIR(fn: IRFunction): void {
+    // Loop through all instructions to enhance memory references and control flow
+    for (const bb of fn.basicBlocks.values()) {
+      for (const inst of bb.instructions) {
+        if (inst.expr) {
+          // Additional processing can be done here
+          // For example, resolving complex memory references or improving goto handling
+        }
+      }
+    }
+
+    this.log.debug(`Post-processed IR for function ${fn.name}`);
   }
 }

@@ -23,6 +23,7 @@ import {
   RegisterExpression,
   UnaryOpExpression,
 } from "../ir/IR.js";
+import { Logger } from "../utils/Logger.js";
 
 // Helper predicates
 function isHex(token: string): boolean {
@@ -33,12 +34,16 @@ function isDec(token: string): boolean {
 }
 function isReg(token: string): boolean {
   // simple register/variable matcher: letters, digits, underscore, not an ESIL op
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(token) &&
+  return (
+    /^[A-Za-z_][A-Za-z0-9_]*$/.test(token) &&
     !(token in ESIL_TO_BINARY) &&
-    !(token in ESIL_TO_UNARY);
+    !(token in ESIL_TO_UNARY)
+  );
 }
 
 export class EsilParser {
+  private log = new Logger("EsilParser");
+
   /**
    * Parse a comma-separated ESIL string into an IRExpression tree.
    * Returns the top of the stack, or undefined if empty.
@@ -77,6 +82,7 @@ export class EsilParser {
         if (!cond) {
           throw new Error("ESIL parse error: missing condition for ?{");
         }
+
         // Find matching '}'
         let depth = 1;
         const blockTokens: string[] = [];
@@ -87,21 +93,53 @@ export class EsilParser {
           if (depth > 0) blockTokens.push(tokens[i]);
           i++;
         }
-        // Recursively parse block tokens to AST; result is side-effect nodes
-        const blockStack: IRExpression[] = [];
-        this.parseTokens(blockTokens, blockStack);
-        // Emulate 'if cond then do blockStack ops'
-        // For simplicity, represent as conditional expression: cond ? lastExpr : undefined
-        const thenExpr = blockStack.pop()!;
-        // Use ternary-like: (cond ? thenExpr : <no-op>) represented as Assign? But here push a binary op
-        // Instead, push a specialized expression or ignore
-        // For now, push thenExpr (conditional execution) but actual structuring happens later
-        stack.push(thenExpr);
+
+        // Check for 'else' block (represented as '}{')
+        let elseBlockTokens: string[] = [];
+        if (i < tokens.length && tokens[i] === "}{") {
+          // Skip the '}{' token
+          i++;
+
+          // Parse until closing '}'
+          depth = 1;
+          while (i < tokens.length && depth > 0) {
+            if (tokens[i] === "?{") depth++;
+            else if (tokens[i] === "}") depth--;
+            if (depth > 0) elseBlockTokens.push(tokens[i]);
+            i++;
+          }
+        }
+
+        // Recursively parse block tokens to AST
+        const thenStack: IRExpression[] = [];
+        this.parseTokens(blockTokens, thenStack);
+        const thenExpr =
+          thenStack.length > 0 ? thenStack[thenStack.length - 1] : undefined;
+
+        // Parse else block if present
+        let elseExpr: IRExpression | undefined;
+        if (elseBlockTokens.length > 0) {
+          const elseStack: IRExpression[] = [];
+          this.parseTokens(elseBlockTokens, elseStack);
+          elseExpr =
+            elseStack.length > 0 ? elseStack[elseStack.length - 1] : undefined;
+        }
+
+        // Create a conditional expression and push it to the stack
+        // For now, we'll just push the then expression - proper handling will be in the structurer
+        if (thenExpr) {
+          this.log.debug(
+            `Conditional expression: if (${cond}) then ${thenExpr} else ${elseExpr || "undefined"}`,
+          );
+          stack.push(thenExpr);
+        }
+
         continue;
       }
 
-      // End of block
-      if (tk === "}") {
+      // End of block or else marker
+      if (tk === "}" || tk === "}{") {
+        // These are handled in the ?{ section
         i++;
         continue;
       }
@@ -117,8 +155,9 @@ export class EsilParser {
             "ESIL parse error: missing operands for memory store",
           );
         }
-        // Represent as assignment: [addr] = val
-        const memref = new IRMemoryRef(undefined, 0, undefined, 1, size);
+
+        // Create a proper memory reference using the address expression
+        const memref = this.createMemoryReference(addr, size);
         stack.push(new AssignExpression(memref, val));
         i++;
         continue;
@@ -131,7 +170,9 @@ export class EsilParser {
         if (!addr) {
           throw new Error("ESIL parse error: missing operand for memory load");
         }
-        const memref = new IRMemoryRef(undefined, 0, undefined, 1, size);
+
+        // Create a proper memory reference using the address expression
+        const memref = this.createMemoryReference(addr, size);
         stack.push(new MemoryExpression(memref));
         i++;
         continue;
@@ -173,9 +214,28 @@ export class EsilParser {
         continue;
       }
 
-      // Special ops: GOTO, BREAK (ignore or push placeholder)
-      if (tk.toUpperCase() === "GOTO" || tk.toUpperCase() === "BREAK") {
-        // no-op placeholder
+      // Special ops: GOTO, BREAK
+      if (tk.toUpperCase() === "GOTO") {
+        // GOTO requires a target address on the stack
+        const target = stack.pop();
+        if (!target) {
+          throw new Error("ESIL parse error: missing target for GOTO");
+        }
+
+        // We'll represent GOTOs as a special expression that can be handled later
+        // by the structurer. For now, we keep the target address.
+        this.log.debug(`GOTO operation to target: ${target}`);
+
+        // Push the target back to the stack for now
+        stack.push(target);
+        i++;
+        continue;
+      }
+
+      if (tk.toUpperCase() === "BREAK") {
+        // BREAK is typically used to terminate loops or blocks
+        this.log.debug("BREAK operation encountered");
+        // For now, just continue parsing
         i++;
         continue;
       }
@@ -253,7 +313,89 @@ export class EsilParser {
       }
 
       // Unrecognized token: skip
+      this.log.warn(`Skipping unrecognized ESIL token: ${tk}`);
       i++;
     }
+  }
+
+  /**
+   * Creates a proper memory reference from an address expression.
+   * Handles different types of address expressions.
+   */
+  private createMemoryReference(
+    addrExpr: IRExpression,
+    size: number,
+  ): IRMemoryRef {
+    // Simple case: direct register (e.g., [rsp])
+    if (addrExpr instanceof RegisterExpression) {
+      return new IRMemoryRef(addrExpr.register, 0, undefined, 1, size);
+    }
+
+    // Simple case: constant (e.g., [0x1000])
+    if (addrExpr instanceof ConstantExpression) {
+      return new IRMemoryRef(
+        undefined,
+        Number(addrExpr.constant.value),
+        undefined,
+        1,
+        size,
+      );
+    }
+
+    // Complex case: binary operation (e.g., [rsp+8])
+    if (
+      addrExpr instanceof BinaryOpExpression &&
+      addrExpr.op === BinaryOperator.Add
+    ) {
+      let base: IRRegister | undefined;
+      let offset = 0;
+      let index: IRRegister | undefined;
+      let scale = 1;
+
+      // Process left side
+      if (addrExpr.left instanceof RegisterExpression) {
+        base = addrExpr.left.register;
+      } else if (addrExpr.left instanceof ConstantExpression) {
+        offset = Number(addrExpr.left.constant.value);
+      } else if (
+        addrExpr.left instanceof BinaryOpExpression &&
+        addrExpr.left.op === BinaryOperator.Mul
+      ) {
+        // Handle scaled index: [base + index*scale]
+        if (addrExpr.left.left instanceof RegisterExpression) {
+          index = addrExpr.left.left.register;
+        }
+        if (addrExpr.left.right instanceof ConstantExpression) {
+          scale = Number(addrExpr.left.right.constant.value);
+        }
+      }
+
+      // Process right side
+      if (addrExpr.right instanceof RegisterExpression) {
+        if (!base) base = addrExpr.right.register;
+        else index = addrExpr.right.register;
+      } else if (addrExpr.right instanceof ConstantExpression) {
+        offset = Number(addrExpr.right.constant.value);
+      } else if (
+        addrExpr.right instanceof BinaryOpExpression &&
+        addrExpr.right.op === BinaryOperator.Mul
+      ) {
+        // Handle scaled index: [base + index*scale]
+        if (addrExpr.right.left instanceof RegisterExpression) {
+          index = addrExpr.right.left.register;
+        }
+        if (addrExpr.right.right instanceof ConstantExpression) {
+          scale = Number(addrExpr.right.right.constant.value);
+        }
+      }
+
+      return new IRMemoryRef(base, offset, index, scale, size);
+    }
+
+    // Default case: create a memory reference with just the size
+    this.log.warn(
+      `Creating generic memory reference for complex expression: ${addrExpr}`,
+    );
+    return new IRMemoryRef(undefined, 0, undefined, 1, size);
   }
 }
