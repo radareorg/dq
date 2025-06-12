@@ -30,9 +30,9 @@ jobs:
           # assignee_trigger: "claude"
           # Optional: add custom environment variables (YAML format)
           claude_env: |
-            AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-            AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-            AWS_REGION: us-east-1
+            AWS_ACCESS_KEY_ID: "${{ secrets.AWS_ACCESS_KEY_ID }}"
+            AWS_SECRET_ACCESS_KEY: "${{ secrets.AWS_SECRET_ACCESS_KEY }}"
+            AWS_REGION: "us-east-1"
           #   NODE_ENV: test
           #   DEBUG: true
           #   API_URL: https://api.example.com
