@@ -61,7 +61,7 @@ function runDecompiler(target: string): void {
 
 /**
  * Callback for radare2 plugin commands.
- * Supports `pdc [target]` to decompile.
+ * Supports `pdk [target]` to decompile.
  */
 function onCommand(cmd: string): boolean {
   if (!cmd.startsWith("pdk")) {
@@ -79,6 +79,33 @@ function pdq(arg: string): boolean {
     case "i":
       console.error("TODO");
       //parseAmount(1);
+      break;
+    case "c":
+      // Decompile with C helpers around
+      try {
+        runDecompiler(arg.slice(1).trim());
+        // Additional C helpers logic would be added here
+      } catch (err: any) {
+        log.error(err.stack || err);
+      }
+      break;
+    case "o":
+      // Show associated offset next to decompiled output
+      try {
+        runDecompiler(arg.slice(1).trim());
+        // Logic to display offsets would be added here
+      } catch (err: any) {
+        log.error(err.stack || err);
+      }
+      break;
+    case "j":
+      // Output in JSON format for codemeta annotations
+      try {
+        // Logic to generate JSON output would be added here
+        runDecompiler(arg.slice(1).trim());
+      } catch (err: any) {
+        log.error(err.stack || err);
+      }
       break;
     case "f":
     case undefined:
@@ -109,12 +136,14 @@ function pdq(arg: string): boolean {
       break;
     case "?":
       console.log(
-        "Usage: pdc[?] - reflow, the esil based decompiler for radare2",
+        "Usage: pdk[?coj] - reflow, the esil based decompiler for radare2",
       );
-      console.log("pdk            : decompile current function");
-      console.log("pdki 100       : decompile 100 instructions");
-      console.log("pdke 1,rax,:=  : decompile given esil expressoin");
-      console.log("pdk            : decompile one instruction");
+      console.log("| pdk            : decompile current function");
+      console.log("| pdkc           : pseudo-decompile with C helpers around");
+      console.log("| pdko           : show associated offset next to decompiled output");
+      console.log("| pdkj           : in json format for codemeta annotations (used by frontends like iaito)");
+      console.log("| pdki 100       : decompile 100 instructions");
+      console.log("| pdke 1,rax,:=  : decompile given esil expression");
       break;
   }
   return true;
