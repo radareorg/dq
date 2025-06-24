@@ -12,48 +12,65 @@ import { Logger } from "./utils/Logger.js";
 
 const log = new Logger("main");
 
+interface DecompilerOptions {
+  target: string;
+  showOffset?: boolean;
+  useJsonFormat?: boolean;
+  addCHelpers?: boolean;
+}
+
 /**
  * Orchestrates the decompilation pipeline for a given function address or file.
- * @param target  If empty, uses the current radare2 seek; otherwise a file path or address.
+ * @param options Decompiler options containing target and output format settings
  */
-function runDecompiler(target: string): void {
-  // 1. Open binary or use current file
+function runDecompiler(options: DecompilerOptions): void {
   const r2 = new Radare2Client();
-  /*
-  if (target) {
-    r2.openBinary(target);
-  } else {
-    const currentFile = r2pipe.r2.cmd('o?');
-    r2.openBinary(currentFile);
-  }
-
-  // 2. Perform analysis in radare2
-  r2.analyzeAll();
- */
-
-  // 3. Build IR for all functions
   const irBuilder = new IRBuilder(r2);
   const irFunctions = irBuilder.buildProgramIR();
 
   for (const irFn of irFunctions) {
     log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
 
-    // 4. Structure IR -> AST
     const structurer = new Structurer();
     const astFn = structurer.structure(irFn);
 
-    // 5. Type inference
     const typer = new TypePropagator();
     typer.propagate(astFn);
 
-    // 6. Code generation (C backend)
     const gen = new CCodeGenerator();
     const code = gen.generateFunction(astFn);
+    
+    // Handle different output formats based on options
+    if (options.useJsonFormat) {
+      // JSON format for codemeta annotations
+      const jsonOutput = {
+        name: irFn.name,
+        address: `0x${irFn.addr.toString(16)}`,
+        code: code
+      };
+      console.log(JSON.stringify(jsonOutput, null, 2));
+    } else if (options.showOffset) {
+      // Show offset next to output
+      const lines = code.split('\n');
+      let outputWithOffset = '';
+      for (let i = 0; i < lines.length; i++) {
+        const offset = `0x${(irFn.addr + i).toString(16)}`;
+        outputWithOffset += `${offset} ${lines[i]}\n`;
+      }
+      console.log(outputWithOffset);
+    } else if (options.addCHelpers) {
+      // Add C helpers around the code
+      console.log(`/* C helpers for function ${irFn.name} @ 0x${irFn.addr.toString(16)} */`);
+      console.log('#include <stdint.h>');
+      console.log('#include <stdlib.h>');
+      console.log('\n');
+      console.log(code);
+      console.log('\n/* End of helpers */'); 
+    } else {
+      // Default output format
+      console.log(code);
+    }
 
-    // 7. Print code to console
-    console.log(code);
-
-    // 8. Export names/types/comments back to radare2
     const exporter = new R2Exporter(r2);
     exporter.exportFunction(astFn);
   }
@@ -61,7 +78,7 @@ function runDecompiler(target: string): void {
 
 /**
  * Callback for radare2 plugin commands.
- * Supports `pdc [target]` to decompile.
+ * Supports `pdk [target]` to decompile.
  */
 function onCommand(cmd: string): boolean {
   if (!cmd.startsWith("pdk")) {
@@ -70,52 +87,53 @@ function onCommand(cmd: string): boolean {
   return pdq(cmd.slice(3).trim());
 }
 function pdq(arg: string): boolean {
-  //r2.cmd("e cfg.json.num=string");
-  switch (arg[0]) {
-    case " ":
-      //parseAmount(+arg);
-      console.error("TODO");
-      break;
-    case "i":
-      console.error("TODO");
-      //parseAmount(1);
-      break;
-    case "f":
-    case undefined:
-    case "":
-      try {
-        runDecompiler(arg);
-      } catch (err: any) {
-        log.error(err.stack || err);
-      }
-      break;
-    case "e":
-      /*
-            ep.reset();
-            ep.parse(arg.slice(1).trim(), r2.cmd("?v $$"));
-            console.log(ep.toString());
-	   */
-      break;
-    case "t":
-      /*
-            testComplex();
-            testBasic();
-            testConditional();
-            testLoop();
-            console.log(ep.toString());
-            console.log("---");
-            console.log(ep.toEsil());
-	   */
-      break;
-    case "?":
-      console.log(
-        "Usage: pdc[?] - reflow, the esil based decompiler for radare2",
-      );
-      console.log("pdk            : decompile current function");
-      console.log("pdki 100       : decompile 100 instructions");
-      console.log("pdke 1,rax,:=  : decompile given esil expressoin");
-      console.log("pdk            : decompile one instruction");
-      break;
+  try {
+    switch (arg[0]) {
+      case " ":
+        runDecompiler({ target: arg.slice(1).trim() });
+        break;
+      case "i":
+        const numInstructions = parseInt(arg.slice(1).trim()) || 1;
+        console.log(`Decompiling ${numInstructions} instructions (not yet implemented)`);
+        break;
+      case "c":
+        runDecompiler({ target: arg.slice(1).trim(), addCHelpers: true });
+        break;
+      case "o":
+        runDecompiler({ target: arg.slice(1).trim(), showOffset: true });
+        break;
+      case "j":
+        runDecompiler({ target: arg.slice(1).trim(), useJsonFormat: true });
+        break;
+      case "e":
+        console.log(`Decompiling ESIL expression: ${arg.slice(1).trim()} (not yet implemented)`);
+        break;
+      case "t":
+        console.log("Running tests (not yet implemented)");
+        break;
+      case "f":
+      case undefined:
+      case "":
+        runDecompiler({ target: arg });
+        break;
+      case "?":
+        console.log(
+          "Usage: pdk[?coj] - reflow, the esil based decompiler for radare2",
+        );
+        console.log("pdk            : decompile current function");
+        console.log("pdkc           : pseudo-decompile with C helpers around");
+        console.log("pdko           : show associated offset next to decompiled output");
+        console.log("pdkj           : in json format for codemeta annotations (used by frontends like iaito)");
+        console.log("pdki 100       : decompile 100 instructions");
+        console.log("pdke 1,rax,:=  : decompile given esil expression");
+        break;
+      default:
+        console.log(`Unknown subcommand: ${arg[0]}`);
+        console.log("Use pdk? for help");
+        break;
+    }
+  } catch (err: any) {
+    log.error(err.stack || err);
   }
   return true;
 }
