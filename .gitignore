@@ -1,0 +1,83 @@
+# General
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
+*.tmp
+*.temp
+*.orig
+
+# Node / JavaScript
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnp/
+.pnp.js
+node_repl_history
+
+# Build output
+dist/
+build/
+out/
+lib/
+es/
+cjs/
+
+# TypeScript
+*.tsbuildinfo
+*.d.ts.map
+
+# Maps and generated JS source maps (ignore generated maps, but be careful if tracked)
+*.js.map
+
+# Logs
+logs/
+*.log
+*.log.*
+
+# Coverage
+coverage/
+.nyc_output/
+
+# Caches
+.cache/
+.cache-loader/
+.parcel-cache/
+
+# Yarn (Berry)
+.yarn/
+!.yarn/releases
+!.yarn/plugins
+!.yarn/sdks
+!.yarn/patches
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Editor / IDE
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# Debug / pid files
+pids/
+*.pid
+*.seed
+*.pid.lock
+
+# Misc
+*.pem
+*.key
+.eslintcache
+.tern-port
+
+# Test artifacts
+coverage/
+
+# Keep original aider ignores
+.aider*
