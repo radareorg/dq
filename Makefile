@@ -19,3 +19,5 @@ user-install:
 
 user-uninstall:
 	rm -f "$(PLUGDIR)"/plugin.r2.js
+
+.PHONY: test old all user-install user-uninstall fmt indent

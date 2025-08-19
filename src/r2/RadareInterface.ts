@@ -100,6 +100,11 @@ export interface Radare2Interface {
   getStrings(): { vaddr: number; string: string }[];
 
   /**
+   * Get the string at a specific address (if any), returning JSON similar to `psj`.
+   */
+  getStringAt?(addr: number): { string: string; offset?: number } | null;
+
+  /**
    * Retrieve comments (`CCj`).
    */
   getComments(): { addr: number; comment: string }[];

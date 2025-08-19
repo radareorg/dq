@@ -31,7 +31,7 @@ function runDecompiler(options: DecompilerOptions): void {
   for (const irFn of irFunctions) {
     log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
 
-    const structurer = new Structurer();
+    const structurer = new Structurer(r2);
     const astFn = structurer.structure(irFn);
 
     const typer = new TypePropagator();

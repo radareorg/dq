@@ -100,7 +100,39 @@ export class Radare2Client implements Radare2Interface {
   /** Fetch all strings (`izj` JSON). */
   getStrings(): { vaddr: number; string: string }[] {
     this.log.info("Fetching strings: izj");
-    return this.cmdJson("izj");
+    return this.cmdJson("izj") || [];
+  }
+
+  /** Get the string at a specific address (psj @ addr) or from cached strings. */
+  getStringAt(addr: number): { string: string; offset?: number } | null {
+    // simple cache
+    if (!(this as any)._stringCache) (this as any)._stringCache = new Map<number, any>();
+    const cache: Map<number, any> = (this as any)._stringCache;
+    if (cache.has(addr)) return cache.get(addr);
+
+    this.log.info(`Querying string at 0x${addr.toString(16)}: psj`);
+    // Try direct psj command
+    try {
+      const out = this.cmdJson(`psj @ 0x${addr.toString(16)}`);
+      if (out && out.string) {
+        cache.set(addr, { string: out.string, offset: out.offset });
+        return cache.get(addr);
+      }
+    } catch (e) {
+      this.log.debug(`psj failed: ${e}`);
+    }
+
+    // Fallback: search iz strings
+    const iz = this.getStrings();
+    for (const s of iz) {
+      if (s.vaddr === addr) {
+        cache.set(addr, { string: s.string });
+        return cache.get(addr);
+      }
+    }
+
+    cache.set(addr, null);
+    return null;
   }
 
   /** Fetch comments (`CCj` JSON). */

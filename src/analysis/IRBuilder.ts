@@ -78,7 +78,25 @@ export class IRBuilder {
       commentMap.set(c.addr, c.comment);
     }
 
-    // 3) Build basic blocks and instructions
+    // 3) Fetch function variables early so we can resolve operand memory refs
+    const vars = this.r2.getFunctionVars(addr) || [];
+    const varRefMap = new Map<string, any>();
+    for (const v of vars) {
+      const t = v.type ? new TypeInfo(v.type, 32) : TypeInfo.integer(32);
+      if (v.kind === 'arg') {
+        fn.args.push({ name: v.name, type: t });
+      } else {
+        fn.locals.push({ name: v.name, type: t, addr });
+      }
+      // v.ref may contain base and offset (for sp-based locals)
+      if ((v as any).ref && (v as any).name) {
+        varRefMap.set((v as any).name, (v as any).ref);
+      } else if ((v as any).name && (v as any).ref) {
+        varRefMap.set((v as any).name, (v as any).ref);
+      }
+    }
+
+    // 4) Build basic blocks and instructions
     for (const bbInfo of cfg.blocks) {
       const bb = fn.createBlock(bbInfo.addr);
       for (const insInfo of bbInfo.ops) {
@@ -106,6 +124,23 @@ export class IRBuilder {
           }
         }
 
+        // Resolve operands that reference local variables like 'var_8h' into IRMemoryRef
+        if (inst.operands && inst.operands.length > 0) {
+          for (let i = 0; i < inst.operands.length; i++) {
+            const o = inst.operands[i] as any;
+            if (o && typeof o.name === 'string') {
+              const key = o.name.replace(/\[|\]/g, '');
+              const ref = varRefMap.get(key);
+              if (ref && ref.base && typeof ref.offset === 'number') {
+                // Create a memory ref using base register
+                const { IRRegister, IRMemoryRef } = require('../ir/IR.js');
+                const baseReg = new IRRegister(ref.base, 64);
+                inst.operands[i] = new IRMemoryRef(baseReg, ref.offset, undefined, 1, 0);
+              }
+            }
+          }
+        }
+
         // Attach comment annotation
         if (commentMap.has(inst.addr)) {
           inst.annotation = commentMap.get(inst.addr);
@@ -114,22 +149,10 @@ export class IRBuilder {
       }
     }
 
-    // 4) Link CFG edges
+    // 5) Link CFG edges
     for (const bbInfo of cfg.blocks) {
       for (const succ of bbInfo.succs) {
         fn.addEdge(bbInfo.addr, succ);
-      }
-    }
-
-    // 5) Fetch function variables (arguments & locals)
-    const vars = this.r2.getFunctionVars(addr);
-    for (const v of vars) {
-      // Infer type (default int32 if none)
-      const t = v.type ? new TypeInfo(v.type, 32) : TypeInfo.integer(32);
-      if (v.kind === "arg") {
-        fn.args.push({ name: v.name, type: t });
-      } else {
-        fn.locals.push({ name: v.name, type: t, addr });
       }
     }
 
@@ -148,12 +171,205 @@ export class IRBuilder {
    * This is where we can make additional improvements to the IR based on pattern recognition.
    */
   private postProcessIR(fn: IRFunction): void {
+    // Helper: convert an IROperand (IRRegister/IRConstant) into an IRExpression
+    const operandToExpr = (op: any): IRExpression | undefined => {
+      if (!op) return undefined;
+      const { RegisterExpression, ConstantExpression, IRRegister, IRConstant } = require('../ir/IR.js');
+      if (op instanceof IRRegister) return new RegisterExpression(op);
+      if (op instanceof IRConstant) return new ConstantExpression(op);
+      return undefined;
+    };
+
+    // Small evaluator to fold constant IRExpressions into ConstantExpression
+    const { ConstantExpression, IRConstant, UnaryOpExpression, BinaryOpExpression, RegisterExpression, AssignExpression, MemoryExpression, IRMemoryRef } = require('../ir/IR.js');
+    const { BinaryOperator, UnaryOperator } = require('../ir/IRTypes.js');
+
+    const evalExpr = (e: any): number | undefined => {
+      if (e instanceof ConstantExpression) return Number(e.constant.value);
+      if (e instanceof IRConstant) return Number(e.value);
+      if (e instanceof UnaryOpExpression) {
+        const v = evalExpr(e.operand);
+        if (v === undefined) return undefined;
+        switch (e.op) {
+          case UnaryOperator.Neg:
+            return -v;
+          default:
+            return undefined;
+        }
+      }
+      if (e instanceof BinaryOpExpression) {
+        const l = evalExpr(e.left);
+        const r = evalExpr(e.right);
+        if (l === undefined || r === undefined) return undefined;
+        switch (e.op) {
+          case BinaryOperator.Add:
+            return l + r;
+          case BinaryOperator.Sub:
+            return l - r;
+          case BinaryOperator.Mul:
+            return l * r;
+          case BinaryOperator.Div:
+            return Math.trunc(l / r);
+          case BinaryOperator.Shl:
+            return l << r;
+          case BinaryOperator.Shr:
+            return l >>> r;
+          case BinaryOperator.And:
+            return l & r;
+          case BinaryOperator.Or:
+            return l | r;
+          case BinaryOperator.Xor:
+            return l ^ r;
+          default:
+            return undefined;
+        }
+      }
+      return undefined;
+    };
+
+    // Recursively transform expressions, folding constants and resolving address->string when possible
+    const transformExpr = (expr: any): any => {
+      if (!expr) return expr;
+      try {
+        if (expr instanceof UnaryOpExpression) {
+          const opnd = transformExpr(expr.operand);
+          const folded = evalExpr(new UnaryOpExpression(expr.op, opnd));
+          if (folded !== undefined) {
+            const c = new IRConstant(folded, 64);
+            // try resolving as string
+            const s = (this.r2 as any).getStringAt?.(Number(folded));
+            if (s && s.string) c.resolvedString = s.string;
+            return new ConstantExpression(c);
+          }
+          return new UnaryOpExpression(expr.op, opnd);
+        }
+        if (expr instanceof BinaryOpExpression) {
+          const left = transformExpr(expr.left);
+          const right = transformExpr(expr.right);
+          const folded = evalExpr(new BinaryOpExpression(expr.op, left, right));
+          if (folded !== undefined) {
+            const c = new IRConstant(folded, 64);
+            const s = (this.r2 as any).getStringAt?.(Number(folded));
+            if (s && s.string) c.resolvedString = s.string;
+            return new ConstantExpression(c);
+          }
+          return new BinaryOpExpression(expr.op, left, right);
+        }
+        if (expr instanceof ConstantExpression) {
+          // maybe resolve to string if numeric
+          const val = Number(expr.constant.value);
+          if (!isNaN(val) && Number.isFinite(val)) {
+            const s = (this.r2 as any).getStringAt?.(val);
+            if (s && s.string) {
+              expr.constant.resolvedString = s.string;
+            }
+          }
+          return expr;
+        }
+        if (expr instanceof MemoryExpression) {
+          // check for direct absolute address memory ref with offset only
+          const mr = expr.memref;
+          if (!mr.base && !mr.index && typeof mr.offset === 'number' && mr.offset !== 0) {
+            const s = (this.r2 as any).getStringAt?.(mr.offset);
+            if (s && s.string) {
+              // annotate memref for downstream handling
+              (mr as any).resolvedString = s.string;
+            }
+          }
+          return expr;
+        }
+      } catch (e) {
+        // ignore failures
+      }
+      return expr;
+    };
+
     // Loop through all instructions to enhance memory references and control flow
     for (const bb of fn.basicBlocks.values()) {
+      // track last constant assignments to registers within this block
+      const lastConstAssign = new Map<string, number>();
       for (const inst of bb.instructions) {
-        if (inst.expr) {
-          // Additional processing can be done here
-          // For example, resolving complex memory references or improving goto handling
+        if (!inst.expr) continue;
+        try {
+          // Fold constants inside the instruction expression tree
+          inst.expr = transformExpr(inst.expr);
+
+          // Temporal folding: reg = const followed by reg = reg + const -> fold second into a single const
+          if (inst.expr instanceof AssignExpression) {
+            const aexpr = inst.expr as any;
+            if (aexpr.dst instanceof RegisterExpression) {
+              const rname = aexpr.dst.register.name;
+              // If assignment is reg = CONST, record it
+              if ((aexpr.src as any)?.constant !== undefined) {
+                const v = Number((aexpr.src as any).constant.value);
+                if (!isNaN(v)) lastConstAssign.set(rname, v);
+              }
+              // If assignment is reg = reg + CONST and we have previous const, fold
+              if ((aexpr.src as any)?.op !== undefined && (aexpr.src as any)?.left !== undefined && (aexpr.src as any)?.right !== undefined) {
+                const bin = aexpr.src as any;
+                if (bin.op === BinaryOperator.Add) {
+                  // match reg + const OR const + reg
+                  let otherConst: number | undefined;
+                  let otherRegName: string | undefined;
+                  if (bin.left && bin.left.register && bin.right && bin.right.constant !== undefined) {
+                    otherRegName = bin.left.register.name;
+                    otherConst = Number(bin.right.constant.value);
+                  } else if (bin.right && bin.right.register && bin.left && bin.left.constant !== undefined) {
+                    otherRegName = bin.right.register.name;
+                    otherConst = Number(bin.left.constant.value);
+                  }
+                  if (otherRegName && otherConst !== undefined && lastConstAssign.has(otherRegName)) {
+                    const base = lastConstAssign.get(otherRegName)!;
+                    const total = base + otherConst;
+                    const c = new IRConstant(total, 64);
+                    const s = (this.r2 as any).getStringAt?.(total);
+                    if (s && s.string) c.resolvedString = s.string;
+                    aexpr.src = new ConstantExpression(c);
+                    // update lastConstAssign for this register
+                    lastConstAssign.set(rname, total);
+                  }
+                }
+              }
+            }
+
+            // Normalize memory stores: prefer disassembly operands as the store value
+            if (aexpr.dst instanceof IRMemoryRef && inst.operands && inst.operands.length > 0) {
+              // Debug: log operands and current dst
+              try {
+                const opsStr = inst.operands.map((o: any) => (o && typeof o.toString === 'function') ? o.toString() : String(o)).join(', ');
+                const opsTypes = inst.operands.map((o: any) => (o && o.constructor) ? o.constructor.name : typeof o).join(', ');
+                this.log.info(`postProcessIR: inst @${inst.addr.toString(16)} operands: ${opsStr} (types: ${opsTypes}), dst=${aexpr.dst.toString()}`);
+              } catch (e) {}
+
+              // If disassembly provides a memory operand as second operand, prefer it as dst
+              if (inst.operands.length > 1) {
+                const maybeDst = inst.operands[1];
+                if (maybeDst && maybeDst.constructor && maybeDst.constructor.name === 'IRMemoryRef') {
+                  aexpr.dst = maybeDst;
+                }
+              }
+              const srcOp = inst.operands[0];
+              const newSrc = operandToExpr(srcOp);
+              if (newSrc) aexpr.src = newSrc;
+            }
+
+            // Normalize subtraction patterns: reg = (const - reg) -> reg = reg - const
+            if (aexpr.dst instanceof RegisterExpression && aexpr.src instanceof BinaryOpExpression) {
+              const bin = aexpr.src as any;
+              if (bin.op === BinaryOperator.Sub) {
+                if (bin.left instanceof ConstantExpression && bin.right instanceof RegisterExpression) {
+                  const rd = (aexpr.dst as any).register?.name || (aexpr.dst as any).name;
+                  const rn = (bin.right as any).register?.name || (bin.right as any).name;
+                  if (rd && rn && rd === rn) {
+                    // swap operands to make (reg - const)
+                    aexpr.src = new BinaryOpExpression(bin.op, bin.right, bin.left);
+                  }
+                }
+              }
+            }
+          }
+        } catch (e) {
+          this.log.warn('postProcessIR error', e);
         }
       }
     }

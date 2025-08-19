@@ -95,7 +95,10 @@ export class IRConstant implements IROperand {
     public size: BitSize,
     public typeInfo?: TypeInfo,
   ) {}
+  // Optional resolved string metadata (when constant represents an address to data)
+  public resolvedString?: string;
   toString(): string {
+    if (this.resolvedString) return `"${this.resolvedString}"`;
     return typeof this.value === "bigint"
       ? `0x${this.value.toString(16)}`
       : this.value.toString();

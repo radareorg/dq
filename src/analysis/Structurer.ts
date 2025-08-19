@@ -22,6 +22,7 @@ import {
   RegisterExpression,
   UnaryOpExpression,
 } from "../ir/IR.js";
+import { Radare2Interface } from "../r2/RadareInterface.js";
 import {
   AddrRange,
   AssignmentNode,
@@ -41,6 +42,10 @@ import { TypeInfo } from "../ir/IR.js";
 import { FunctionType, TypeKind, BinaryOperator } from "../ir/IRTypes.js";
 
 export class Structurer {
+  private r2?: Radare2Interface;
+  constructor(r2?: Radare2Interface) {
+    this.r2 = r2;
+  }
   /**
    * Entry: build a high-level AST FunctionNode from IRFunction.
    */
@@ -68,8 +73,9 @@ export class Structurer {
     // Flatten each basic block in address order
     const sorted = blocks.sort((a, b) => a.addr - b.addr);
     for (const bb of sorted) {
-      for (const inst of bb.instructions) {
-        const stmt = this.mapInstruction(inst);
+      for (let i = 0; i < bb.instructions.length; i++) {
+        const inst = bb.instructions[i];
+        const stmt = this.mapInstruction(inst, bb, i);
         if (stmt) fnNode.body.statements.push(stmt);
       }
     }
@@ -79,12 +85,32 @@ export class Structurer {
   /** Map a single IRInstruction to an AST statement. */
   private mapInstruction(
     inst: IRInstruction,
+    bb?: IRBasicBlock,
+    idx?: number,
   ): ExprStmtNode | AssignmentNode | ReturnNode | undefined {
     const range: AddrRange = [inst.addr, inst.endAddr];
     // Return
     if (inst.isReturn()) {
-      const expr = inst.expr ? this.mapExpr(inst.expr) : undefined;
-      return new ReturnNode(range, expr);
+      // Try to infer return expression from prior assignment to x0/w0
+      let retExpr: any = undefined;
+      if (bb && typeof idx === 'number') {
+        for (let j = idx - 1; j >= 0; j--) {
+          const prev = bb.instructions[j];
+          if (prev.expr instanceof AssignExpression) {
+            const dst = (prev.expr as AssignExpression).dst;
+            const src = (prev.expr as AssignExpression).src;
+            if (dst instanceof RegisterExpression) {
+              const rname = dst.register.name;
+              if (rname === 'x0' || rname === 'w0' || rname === 'r0') {
+                retExpr = this.mapExpr(src);
+                break;
+              }
+            }
+          }
+        }
+      }
+      if (!retExpr && inst.expr) retExpr = this.mapExpr(inst.expr);
+      return new ReturnNode(range, retExpr);
     }
     // Assignment (including memory store via AssignExpression)
     if (inst.expr instanceof AssignExpression) {
@@ -98,7 +124,25 @@ export class Structurer {
     if (inst.opcode === IROpcode.Call) {
       // operands[0] is function target
       const fnName = inst.operands[0].toString();
-      const args = inst.operands.slice(1).map((o) => this.mapOperand(o));
+      let args = inst.operands.slice(1).map((o) => this.mapOperand(o));
+      // If no explicit args, attempt to recover from prior assignments to argument registers (x0/w0)
+      if ((args.length === 0 || args.every(a => a == null)) && bb && typeof idx === 'number') {
+        // search backwards in the block for last assignment to x0 or w0
+        for (let j = idx - 1; j >= 0; j--) {
+          const prev = bb.instructions[j];
+          if (prev.expr instanceof AssignExpression) {
+            const dst = (prev.expr as AssignExpression).dst;
+            const src = (prev.expr as AssignExpression).src;
+            if (dst instanceof RegisterExpression) {
+              const rname = dst.register.name;
+              if (rname === 'x0' || rname === 'w0' || rname === 'r0') {
+                args = [this.mapExpr(src)];
+                break;
+              }
+            }
+          }
+        }
+      }
       return new ExprStmtNode(range, new CallExpr(range, fnName, args));
     }
     // Fallback: wrap expression as statement
@@ -113,6 +157,10 @@ export class Structurer {
   private mapExpr(expr: IRExpression): any {
     const range: AddrRange = [0, 0];
     if (expr instanceof ConstantExpression) {
+      // Prefer resolved string metadata if available
+      if ((expr.constant as any).resolvedString) {
+        return new ConstExpr(range, (expr.constant as any).resolvedString as any, expr.constant.typeInfo);
+      }
       // expr.constant.value may be bigint; cast to allow number|string
       return new ConstExpr(
         range,
