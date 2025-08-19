@@ -15,7 +15,7 @@ OUTDIR := .out
 all: test
 
 test: check-r2 bins \
-      test-hello-world test-hello-param test-loop-for summarize
+      test-hello-world test-hello-world-python test-hello-param test-loop-for summarize
 
 ## Build sample binaries (no-op if already built)
 bins:
@@ -43,6 +43,24 @@ test-hello-world:
 	  echo PASS > $(OUTDIR)/hello-world.ok; rm -f $(OUTDIR)/hello-world.fail; echo "PASS hello-world"; \
 	else \
 	  echo FAIL > $(OUTDIR)/hello-world.fail; rm -f $(OUTDIR)/hello-world.ok; echo "FAIL hello-world"; \
+	fi; exit 0
+
+## Test: hello-world (Python backend)
+test-hello-world-python:
+	@mkdir -p $(OUTDIR)
+	@echo "==== decompiler output for hello-world (python) ===="
+	@$(R2) -i $(PLUGIN) -q -s main -c 'pdqe reflow.lang=python' -c af -c pdq $(BINDIR)/hello-world/hello \
+	  > $(OUTDIR)/hello-world-python.out 2>$(OUTDIR)/hello-world-python.err || true
+	@cat $(OUTDIR)/hello-world-python.out
+	@echo "==== assertions (hello-world-python) ===="
+	@rc=0; \
+	grep -q "def main(" $(OUTDIR)/hello-world-python.out || { echo "Missing python def main"; rc=1; }; \
+	grep -q "Hello World" $(OUTDIR)/hello-world-python.out || { echo "Missing 'Hello World' literal"; rc=1; }; \
+	grep -q "print(" $(OUTDIR)/hello-world-python.out || { echo "Missing print call"; rc=1; }; \
+	if [ $$rc -eq 0 ]; then \
+	  echo PASS > $(OUTDIR)/hello-world-python.ok; rm -f $(OUTDIR)/hello-world-python.fail; echo "PASS hello-world-python"; \
+	else \
+	  echo FAIL > $(OUTDIR)/hello-world-python.fail; rm -f $(OUTDIR)/hello-world-python.ok; echo "FAIL hello-world-python"; \
 	fi; exit 0
 
 ## Test: hello-param
