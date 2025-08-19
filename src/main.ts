@@ -26,6 +26,27 @@ interface DecompilerOptions {
  */
 function runDecompiler(options: DecompilerOptions): void {
   const r2 = new Radare2Client();
+  // Preload radare2 type information (functions, structs, enums) so the decompiler
+  // can use it when building IR and structuring.
+  try {
+    const ftypes = r2.getFunctionTypesJson?.();
+    if (ftypes) log.info(`Loaded ${Array.isArray(ftypes)?ftypes.length:Object.keys(ftypes).length} function types`);
+    const ftypesC = r2.getFunctionTypesC?.();
+    if (ftypesC) log.debug(`Function types (C) length: ${ftypesC.length}`);
+  } catch (e) { log.debug('Failed to load function types: ' + e); }
+  try {
+    const structs = r2.getStructsJson?.();
+    if (structs) log.info(`Loaded struct metadata`);
+    const structsC = r2.getStructsC?.();
+    if (structsC) log.debug(`Structs (C) length: ${structsC.length}`);
+  } catch (e) { log.debug('Failed to load structs: ' + e); }
+  try {
+    const enums = r2.getEnumsJson?.();
+    if (enums) log.info(`Loaded enums metadata`);
+    const enumsC = r2.getEnumsC?.();
+    if (enumsC) log.debug(`Enums (C) length: ${enumsC.length}`);
+  } catch (e) { log.debug('Failed to load enums: ' + e); }
+
   const irBuilder = new IRBuilder(r2);
   const irFunctions = irBuilder.buildProgramIR();
 

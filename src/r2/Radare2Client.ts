@@ -200,15 +200,68 @@ export class Radare2Client implements Radare2Interface {
     return null;
   }
 
-  /** Fetch comments (`CCj` JSON). */
-  getComments(): { addr: number; comment: string }[] {
-    this.log.info("Fetching comments: CCj");
-    const result = this.cmdJson("CCj");
-    if (!result || !Array.isArray(result)) {
-      return [];
-    }
-    return result;
-  }
+   /** Fetch comments (`CCj` JSON). */
+   getComments(): { addr: number; comment: string }[] {
+     this.log.info("Fetching comments: CCj");
+     const result = this.cmdJson("CCj");
+     if (!result || !Array.isArray(result)) {
+       return [];
+     }
+     return result;
+   }
+
+   /** Fetch function type metadata via 'tfj' (JSON). */
+   getFunctionTypesJson(): any {
+     if ((this as any)._functionTypes) return (this as any)._functionTypes;
+     this.log.info('Fetching function types: tfj');
+     const out = this.cmdJson('tfj');
+     let res: any = null;
+     if (!out) res = null;
+     else if (Array.isArray(out)) res = out;
+     else if (out.types) res = out.types;
+     else res = out;
+     (this as any)._functionTypes = res;
+     return res;
+   }
+
+   /** Fetch C declarations for function types via 'tfc'. */
+   getFunctionTypesC(): string {
+     if ((this as any)._functionTypesC) return (this as any)._functionTypesC;
+     this.log.info('Fetching function types as C: tfc');
+     try { const s = this.cmd('tfc'); (this as any)._functionTypesC = s; return s; } catch (e) { this.log.debug('tfc failed: ' + e); return ''; }
+   }
+
+   /** Fetch struct metadata via 'tsj' (JSON). */
+   getStructsJson(): any {
+     if ((this as any)._structs) return (this as any)._structs;
+     this.log.info('Fetching structs: tsj');
+     const out = this.cmdJson('tsj');
+     (this as any)._structs = out;
+     return out;
+   }
+
+   /** Fetch struct declarations as C via 'tsc'. */
+   getStructsC(): string {
+     if ((this as any)._structsC) return (this as any)._structsC;
+     this.log.info('Fetching structs as C: tsc');
+     try { const s = this.cmd('tsc'); (this as any)._structsC = s; return s; } catch (e) { this.log.debug('tsc failed: ' + e); return ''; }
+   }
+
+   /** Fetch enum metadata via 'tej' (JSON). */
+   getEnumsJson(): any {
+     if ((this as any)._enums) return (this as any)._enums;
+     this.log.info('Fetching enums: tej');
+     const out = this.cmdJson('tej');
+     (this as any)._enums = out;
+     return out;
+   }
+
+   /** Fetch enum declarations as C via 'tec'. */
+   getEnumsC(): string {
+     if ((this as any)._enumsC) return (this as any)._enumsC;
+     this.log.info('Fetching enums as C: tec');
+     try { const s = this.cmd('tec'); (this as any)._enumsC = s; return s; } catch (e) { this.log.debug('tec failed: ' + e); return ''; }
+   }
 
   /** Execute a radare2 command, returning raw string output. */
   private cmd(cmd: string): string {

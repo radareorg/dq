@@ -112,5 +112,23 @@ export interface Radare2Interface {
   /**
    * Retrieve comments (`CCj`).
    */
-  getComments(): { addr: number; comment: string }[];
-}
+   getComments(): { addr: number; comment: string }[];
+
+   /**
+    * Fetch function type metadata via 'tfj' (JSON) or raw C via 'tfc'.
+    */
+   getFunctionTypesJson(): any;
+   getFunctionTypesC(): string;
+
+   /**
+    * Fetch struct definitions via 'tsj' (JSON) or 'tsc' (C declarations).
+    */
+   getStructsJson(): any;
+   getStructsC(): string;
+
+   /**
+    * Fetch enum definitions via 'tej' (JSON) or 'tec' (C declarations).
+    */
+   getEnumsJson(): any;
+   getEnumsC(): string;
+ }
