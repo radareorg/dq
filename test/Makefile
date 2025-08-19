@@ -1,7 +1,13 @@
 # esiltest
 all:
 #	$(MAKE) hello_world
-	$(MAKE) hello_param
+#	$(MAKE) hello_param
+	$(MAKE) loop_for
+
+loop_for:
+	@echo "==== decompiler output for hello-world ===="
+	r2 -i ../plugin.r2.js -q -s main -c af -c pdq bin/loop-for/loop-for
+	@echo ""
 
 hello_world:
 #	r2 -q -s main -c af -c pdc bin/hello
