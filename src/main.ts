@@ -7,10 +7,13 @@ import { IRBuilder } from "./analysis/IRBuilder.js";
 import { Structurer } from "./analysis/Structurer.js";
 import { TypePropagator } from "./analysis/TypePropagator.js";
 import { CCodeGenerator } from "./codegen/CCodeGenerator.js";
+import { PythonCodeGenerator } from "./codegen/PythonCodeGenerator.js";
 import { R2Exporter } from "./export/r2export.js";
 import { Logger } from "./utils/Logger.js";
+import { GlobalConfig } from "./utils/Config.js";
 import { ReachingDefsPass } from "./passes/ReachingDefsPass.js";
 import { LoopRecoveryPass } from "./passes/LoopRecoveryPass.js";
+import { ConstPropPass } from "./passes/ConstPropPass.js";
 
 const log = new Logger("main");
 
@@ -27,6 +30,9 @@ interface DecompilerOptions {
  */
 function runDecompiler(options: DecompilerOptions): void {
   const r2 = new Radare2Client();
+  // Set logger level from config
+  const dbg = GlobalConfig.getString('reflow.debug') || 'info';
+  Logger.setLevel(dbg);
   // Preload radare2 type information (functions, structs, enums) so the decompiler
   // can use it when building IR and structuring.
   try {
@@ -53,27 +59,64 @@ function runDecompiler(options: DecompilerOptions): void {
 
   for (const irFn of irFunctions) {
     log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
+    // Apply optimization passes selected by config
+    const passNames = GlobalConfig.getList('reflow.passes');
+    for (const p of passNames) {
+      switch (p.toLowerCase()) {
+        case 'constprop': {
+          try { new ConstPropPass().apply(irFn); } catch (e) { log.warn('ConstProp pass failed: ' + e); }
+          break;
+        }
+        case '':
+          break;
+        default:
+          log.warn(`Unknown pass '${p}', skipping`);
+          break;
+      }
+    }
 
-    // Run argument recovery pass to compute snapshots used for call-arg recovery
-    const rdPass = new ReachingDefsPass();
-    const snapshots = rdPass.analyze(irFn);
-    log.info('ReachingDefsPass produced ' + String(snapshots.size) + ' snapshots for ' + irFn.name);
-
-    // Run loop recovery pass for diagnostics
-    const lp = new LoopRecoveryPass();
-    const loops = lp.analyze(irFn);
-    try { log.info('loops: ' + JSON.stringify((loops || []).map((l:any)=>({header:l.header,tail:l.tail,hasInit:!!l.initInst,hasCond:!!l.condInst,hasIter:!!l.iterInst}))) ); } catch(e) {}
+    // Conditionally run analysis passes based on config
+    const useRD = GlobalConfig.getBoolean('reflow.analysis.reachingdefs') !== false;
+    const useLoops = GlobalConfig.getBoolean('reflow.analysis.loops') !== false;
+    let snapshots: any = new Map();
+    if (useRD) {
+      const rdPass = new ReachingDefsPass();
+      snapshots = rdPass.analyze(irFn);
+      log.info('ReachingDefsPass produced ' + String(snapshots.size) + ' snapshots for ' + irFn.name);
+    } else {
+      log.debug('Skipping ReachingDefs analysis');
+    }
+    let loops: any[] = [];
+    if (useLoops) {
+      const lp = new LoopRecoveryPass();
+      loops = lp.analyze(irFn) || [];
+      try { log.info('loops: ' + JSON.stringify((loops || []).map((l:any)=>({header:l.header,tail:l.tail,hasInit:!!l.initInst,hasCond:!!l.condInst,hasIter:!!l.iterInst}))) ); } catch(e) {}
+    } else {
+      log.debug('Skipping LoopRecovery analysis');
+    }
 
     const structurer = new Structurer(r2);
     // pass snapshots and loops into structurer.structure as optional parameters
     const astFn = structurer.structure(irFn, snapshots, loops);
 
-
     const typer = new TypePropagator();
     typer.propagate(astFn);
 
-    const gen = new CCodeGenerator();
-    const code = gen.generateFunction(astFn);
+    const lang = (GlobalConfig.getString('reflow.lang') || 'C').toLowerCase();
+    let codegen: any;
+    switch (lang) {
+      case 'c':
+        codegen = new CCodeGenerator();
+        break;
+      case 'python':
+        codegen = new PythonCodeGenerator();
+        break;
+      default:
+        log.warn(`Unknown language '${lang}', falling back to C`);
+        codegen = new CCodeGenerator();
+        break;
+    }
+    const code = codegen.generateFunction(astFn);
     
     // Handle different output formats based on options
     if (options.useJsonFormat) {
@@ -106,8 +149,12 @@ function runDecompiler(options: DecompilerOptions): void {
       console.log(code);
     }
 
-    const exporter = new R2Exporter(r2);
-    exporter.exportFunction(astFn);
+    if (GlobalConfig.getBoolean('reflow.export') !== false) {
+      const exporter = new R2Exporter(r2);
+      exporter.exportFunction(astFn);
+    } else {
+      log.debug('Export to r2 disabled by config');
+    }
   }
 }
 
@@ -141,7 +188,7 @@ function pdq(arg: string): boolean {
         runDecompiler({ target: arg.slice(1).trim(), useJsonFormat: true });
         break;
       case "e":
-        console.log(`Decompiling ESIL expression: ${arg.slice(1).trim()} (not yet implemented)`);
+        handleConfigCommand(arg.slice(1).trim());
         break;
       case "t":
         console.log("Running tests (not yet implemented)");
@@ -160,7 +207,10 @@ function pdq(arg: string): boolean {
         console.log("pdqo           : show associated offset next to decompiled output");
         console.log("pdqj           : in json format for codemeta annotations (used by frontends like iaito)");
         console.log("pdqi 100       : decompile 100 instructions");
-        console.log("pdqe 1,rax,:=  : decompile given esil expression");
+        console.log("pdqe            : list config variables");
+        console.log("pdqe key        : show value for key");
+        console.log("pdqe key=value  : set value for key");
+        console.log("Keys: reflow.debug=[debug|info|warn|error], reflow.lang=[C|python], reflow.passes=ConstProp,...");
         break;
       default:
         console.log(`Unknown subcommand: ${arg[0]}`);
@@ -171,6 +221,37 @@ function pdq(arg: string): boolean {
     log.error(err.stack || err);
   }
   return true;
+}
+
+function handleConfigCommand(expr: string): void {
+  const s = expr.trim();
+  // No args: list all
+  if (!s) {
+    console.log(GlobalConfig.toListing());
+    return;
+  }
+  // Query value: key or key?
+  if (!s.includes('=')) {
+    const key = s.endsWith('?') ? s.slice(0, -1) : s;
+    if (!GlobalConfig.has(key)) {
+      console.log(`Unknown key: ${key}`);
+      return;
+    }
+    console.log(`${key} = ${GlobalConfig.getString(key)}`);
+    return;
+  }
+  // Set key=value
+  const res = GlobalConfig.setFromString(s);
+  if (!res) {
+    console.log('Invalid format. Use: pdqe key=value');
+    return;
+  }
+  // Side-effects for key changes
+  if (res.key === 'reflow.debug' || res.key === 'debug' || res.key === 'debug.level') {
+    const level = String(res.value).toUpperCase();
+    Logger.setLevel(level);
+  }
+  console.log(`${res.key} = ${GlobalConfig.getString(res.key)}`);
 }
 
 // Register plugin with radare2

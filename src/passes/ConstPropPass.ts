@@ -18,7 +18,8 @@ import {
   RegisterExpression,
   UnaryOpExpression,
 } from "../ir/IR.js";
-import { BinaryOperator, IROpcode } from "../ir/IRTypes.js";
+import { BinaryOperator } from "../ir/IRTypes.js";
+import { IROpcode } from "../ir/IR.js";
 import { Logger } from "../utils/Logger.js";
 
 export class ConstPropPass implements OptimizationPass {

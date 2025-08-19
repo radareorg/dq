@@ -5,10 +5,19 @@
 
 export class Logger {
   constructor(private scope: string = "core") {}
-  debugMode: boolean = false;
 
-  logLevel(level: "DEBUG" | "INFO" | "WARN" | "ERROR") {
-    this.debugMode = level === "DEBUG";
+  // Global log level control
+  static level: "DEBUG" | "INFO" | "WARN" | "ERROR" = "INFO";
+  static setLevel(level: string) {
+    const up = level.toUpperCase();
+    if (up === "DEBUG" || up === "INFO" || up === "WARN" || up === "ERROR") {
+      Logger.level = up as any;
+    }
+  }
+
+  private shouldLog(level: "DEBUG" | "INFO" | "WARN" | "ERROR"): boolean {
+    const order = { DEBUG: 10, INFO: 20, WARN: 30, ERROR: 40 } as const;
+    return order[level] >= order[Logger.level];
   }
 
   private stamp(
@@ -16,6 +25,7 @@ export class Logger {
     msg: string,
     ...args: any[]
   ): void {
+    if (!this.shouldLog(level)) return;
     const ts = new Date().toISOString();
     const output = `[${ts}] ${level} [${this.scope}] ${msg}`;
     if (level === "ERROR") {
@@ -23,10 +33,7 @@ export class Logger {
     } else if (level === "WARN") {
       console.error(output, ...args);
     } else if (level === "DEBUG") {
-      // Only log debug messages when debug is enabled
-      if (this.debugMode) {
-        console.log(`\x1b[90m${output}\x1b[0m`, ...args); // Gray color
-      }
+      console.log(`\x1b[90m${output}\x1b[0m`, ...args); // Gray color
     } else {
       console.log(output, ...args);
     }
