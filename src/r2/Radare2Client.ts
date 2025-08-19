@@ -68,8 +68,8 @@ export class Radare2Client implements Radare2Interface {
     return {
       blocks: (func.blocks || []).map((b: any) => ({
         addr: b.addr,
-        ops: b.ops,
-        succs: b.succs,
+        ops: b.ops || [],
+        succs: b.succs || [],
       })),
     };
   }
@@ -81,9 +81,20 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Fetch function variables & types (`afvj @ addr` JSON). */
-  getFunctionVars(addr: number): any {
+  getFunctionVars(addr: number): any[] {
     this.log.info(`Fetching vars for function @0x${addr.toString(16)}: afvj`);
-    return this.cmdJson(`afvj @ 0x${addr.toString(16)}`);
+    const v = this.cmdJson(`afvj @ 0x${addr.toString(16)}`);
+    if (!v) return [];
+    if (Array.isArray(v)) return v;
+    const out: any[] = [];
+    const add = (arr?: any[]) => {
+      if (!arr) return;
+      for (const it of arr) out.push(it);
+    };
+    add(v.reg);
+    add(v.sp);
+    add(v.bp);
+    return out;
   }
 
   /** Fetch all strings (`izj` JSON). */

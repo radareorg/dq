@@ -178,17 +178,36 @@ export class EsilParser {
         continue;
       }
 
-      // Assignment ops
-      if (tk === "=") {
-        const val = stack.pop();
-        const dst = stack.pop();
-        if (!dst || !val) {
-          throw new Error("ESIL parse error: = requires 2 operands");
+       // Assignment ops
+        if (tk === "=" || tk === ":=") {
+          // Robust handling: operands may be in either order; detect which is dst (register)
+          if (stack.length < 2) {
+            throw new Error("ESIL parse error: = requires 2 operands");
+          }
+          const a = stack.pop() as IRExpression | undefined;
+          const b = stack.pop() as IRExpression | undefined;
+          if (!a || !b) {
+            throw new Error("ESIL parse error: = requires 2 operands");
+          }
+          let dst: IRExpression | undefined;
+          let val: IRExpression | undefined;
+          if (a instanceof RegisterExpression) {
+            dst = a;
+            val = b;
+          } else {
+            dst = b;
+            val = a;
+          }
+          // If tmp assignment (e.g., tmp temporary used by ESIL), consume it silently
+          if (dst instanceof RegisterExpression && dst.register.name.startsWith("tmp")) {
+            // do not push anything; temporaries are internal artifacts
+            i++;
+            continue;
+          }
+          stack.push(new AssignExpression(dst as any, /* IROperand */ val as any));
+          i++;
+          continue;
         }
-        stack.push(new AssignExpression(dst as any, /* IROperand */ val));
-        i++;
-        continue;
-      }
 
       // Binary assignment (e.g. "+=", "-=")
       const binAssignMap: Record<string, BinaryOperator> = {
@@ -252,14 +271,14 @@ export class EsilParser {
             expr = new BinaryOpExpression(
               BinaryOperator.Eq,
               arg,
-              new ConstantExpression({ value: 0, size: 1 } as any),
+              new ConstantExpression(new IRConstant(0, 1)),
             );
             break;
           case "$s": // sign flag: arg < 0
             expr = new BinaryOpExpression(
               BinaryOperator.Lt,
               arg,
-              new ConstantExpression({ value: 0, size: 1 } as any),
+              new ConstantExpression(new IRConstant(0, 1)),
             );
             break;
           default:
@@ -274,20 +293,36 @@ export class EsilParser {
       if (isHex(tk) || isDec(tk)) {
         const val = parseInt(tk, tk.startsWith("0x") ? 16 : 10);
         stack.push(
-          new ConstantExpression({ value: val, size: 64 } as IRConstant),
+          new ConstantExpression(new IRConstant(val, 64)),
         );
         i++;
         continue;
       }
 
-      // Register or variable
-      if (isReg(tk)) {
-        stack.push(
-          new RegisterExpression({ name: tk, size: 64 } as IRRegister),
-        );
-        i++;
-        continue;
-      }
+       // Special token: DUP (duplicate top of stack)
+       if (tk === "DUP") {
+         const top = stack[stack.length - 1];
+         if (top) stack.push(top);
+         i++;
+         continue;
+       }
+
+       // Special token: DUP (duplicate top of stack)
+       if (tk === "DUP") {
+         const top = stack[stack.length - 1];
+         if (top) stack.push(top);
+         i++;
+         continue;
+       }
+
+       // Register or variable
+       if (isReg(tk)) {
+         stack.push(
+           new RegisterExpression(new IRRegister(tk, 64)),
+         );
+         i++;
+         continue;
+       }
 
       // Binary operator
       if (tk in ESIL_TO_BINARY) {
@@ -345,22 +380,24 @@ export class EsilParser {
     // Complex case: binary operation (e.g., [rsp+8])
     if (
       addrExpr instanceof BinaryOpExpression &&
-      addrExpr.op === BinaryOperator.Add
+      (addrExpr.op === BinaryOperator.Add || addrExpr.op === BinaryOperator.Sub)
     ) {
+      const isSub = addrExpr.op === BinaryOperator.Sub;
       let base: IRRegister | undefined;
       let offset = 0;
       let index: IRRegister | undefined;
       let scale = 1;
 
+
       // Process left side
-      if (addrExpr.left instanceof RegisterExpression) {
-        base = addrExpr.left.register;
-      } else if (addrExpr.left instanceof ConstantExpression) {
-        offset = Number(addrExpr.left.constant.value);
-      } else if (
-        addrExpr.left instanceof BinaryOpExpression &&
-        addrExpr.left.op === BinaryOperator.Mul
-      ) {
+       if (addrExpr.left instanceof RegisterExpression) {
+         base = addrExpr.left.register;
+       } else if (addrExpr.left instanceof ConstantExpression) {
+         offset = Number(addrExpr.left.constant.value) * (isSub ? -1 : 1);
+       } else if (
+         addrExpr.left instanceof BinaryOpExpression &&
+         addrExpr.left.op === BinaryOperator.Mul
+       ) {
         // Handle scaled index: [base + index*scale]
         if (addrExpr.left.left instanceof RegisterExpression) {
           index = addrExpr.left.left.register;
@@ -371,15 +408,15 @@ export class EsilParser {
       }
 
       // Process right side
-      if (addrExpr.right instanceof RegisterExpression) {
-        if (!base) base = addrExpr.right.register;
-        else index = addrExpr.right.register;
-      } else if (addrExpr.right instanceof ConstantExpression) {
-        offset = Number(addrExpr.right.constant.value);
-      } else if (
-        addrExpr.right instanceof BinaryOpExpression &&
-        addrExpr.right.op === BinaryOperator.Mul
-      ) {
+       if (addrExpr.right instanceof RegisterExpression) {
+         if (!base) base = addrExpr.right.register;
+         else index = addrExpr.right.register;
+       } else if (addrExpr.right instanceof ConstantExpression) {
+         offset = Number(addrExpr.right.constant.value) * (isSub ? -1 : 1);
+       } else if (
+         addrExpr.right instanceof BinaryOpExpression &&
+         addrExpr.right.op === BinaryOperator.Mul
+       ) {
         // Handle scaled index: [base + index*scale]
         if (addrExpr.right.left instanceof RegisterExpression) {
           index = addrExpr.right.left.register;

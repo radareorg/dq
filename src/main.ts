@@ -81,7 +81,7 @@ function runDecompiler(options: DecompilerOptions): void {
  * Supports `pdk [target]` to decompile.
  */
 function onCommand(cmd: string): boolean {
-  if (!cmd.startsWith("pdk")) {
+  if (!cmd.startsWith("pdq")) {
     return false;
   }
   return pdq(cmd.slice(3).trim());
@@ -139,9 +139,9 @@ function pdq(arg: string): boolean {
 }
 
 // Register plugin with radare2
-plugin.unload("core", "pdk");
+plugin.unload("core", "pdq");
 plugin.register("core", () => ({
-  name: "pdk",
+  name: "pdq",
   desc: "TypeScript-based C decompiler plugin",
   call: onCommand,
 }));

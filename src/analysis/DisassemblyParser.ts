@@ -72,7 +72,7 @@ export class DisassemblyParser {
    * @param opJson JSON object with fields: offset, size, disasm, esil, jump/fail (optional)
    */
   parseOp(opJson: any): IRInstruction {
-    const addr = opJson.offset as number;
+    const addr = (opJson.offset ?? opJson.addr) as number;
     const size = opJson.size as number;
     const endAddr = addr + size;
 

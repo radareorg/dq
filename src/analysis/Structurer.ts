@@ -38,7 +38,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.js";
 import { TypeInfo } from "../ir/IR.js";
-import { FunctionType, TypeKind } from "../ir/IRTypes.js";
+import { FunctionType, TypeKind, BinaryOperator } from "../ir/IRTypes.js";
 
 export class Structurer {
   /**
@@ -124,9 +124,29 @@ export class Structurer {
       return new VarRefExpr(range, expr.register.name, expr.register.typeInfo);
     }
     if (expr instanceof MemoryExpression) {
-      // underlying IRMemoryRef serialized in toString, but AST expects MemExpr
-      const inner = this.mapExpr((expr.memref.base as unknown) as IRExpression);
-      return new MemExpr(range, inner, expr.memref.typeInfo);
+      // Build an address expression from IRMemoryRef {base, index, scale, offset}
+      const mr = expr.memref;
+      let inner: any | undefined;
+      if (mr.base) {
+        inner = this.mapOperand(mr.base);
+      }
+      if (mr.index) {
+        const idx = this.mapOperand(mr.index);
+        const scaled = mr.scale && mr.scale !== 1
+          ? new BinaryExpr(range, BinaryOperator.Mul, idx, new ConstExpr(range, mr.scale as any))
+          : idx;
+        inner = inner
+          ? new BinaryExpr(range, BinaryOperator.Add, inner, scaled)
+          : scaled;
+      }
+      if (mr.offset) {
+        const off = new ConstExpr(range, mr.offset as any);
+        inner = inner
+          ? new BinaryExpr(range, BinaryOperator.Add, inner, off)
+          : off;
+      }
+      if (!inner) inner = new ConstExpr(range, 0 as any);
+      return new MemExpr(range, inner, mr.typeInfo);
     }
     if (expr instanceof UnaryOpExpression) {
       const operand = this.mapExpr(expr.operand);
