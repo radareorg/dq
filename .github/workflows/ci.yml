@@ -1,0 +1,51 @@
+name: CI
+
+env:
+  R2V: 5.9.8
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-linux:
+    name: Linux tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install radare2
+        run: |
+          wget "https://github.com/radareorg/radare2/releases/download/${R2V}/radare2_${R2V}_amd64.deb"
+          wget "https://github.com/radareorg/radare2/releases/download/${R2V}/radare2-dev_${R2V}_amd64.deb"
+          sudo dpkg -i "radare2_${R2V}_amd64.deb"
+          sudo dpkg -i "radare2-dev_${R2V}_amd64.deb"
+          r2 -V
+
+      - name: Build plugin
+        run: make all
+
+      - name: Run tests
+        run: make test
+
+  test-macos:
+    name: macOS tests
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install radare2
+        run: |
+          brew update
+          brew install radare2
+          r2 -V
+
+      - name: Build plugin
+        run: make all
+
+      - name: Run tests
+        run: make test
+

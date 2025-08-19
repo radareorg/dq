@@ -1,31 +1,103 @@
-# esiltest
-all:
-	$(MAKE) hello_world
-#	$(MAKE) hello_param
-#	$(MAKE) loop_for
+## Simple test harness for decompiler validation
+## Runs all sample binaries, checks output for behavior-consistent strings,
+## and reports a summary without stopping at first failure.
 
-loop_for:
+.PHONY: all test bins clean \
+        test-hello-world test-hello-param test-loop-for \
+        summarize check-r2 esiltest
+
+# Tools and paths
+R2 ?= r2
+PLUGIN ?= ../plugin.r2.js
+BINDIR := bin
+OUTDIR := .out
+
+all: test
+
+test: check-r2 bins \
+      test-hello-world test-hello-param test-loop-for summarize
+
+## Build sample binaries (no-op if already built)
+bins:
+	@$(MAKE) -C $(BINDIR)/hello-world >/dev/null
+	@$(MAKE) -C $(BINDIR)/hello-param >/dev/null
+	@$(MAKE) -C $(BINDIR)/loop-for >/dev/null
+
+## Ensure r2 and plugin exist
+check-r2:
+	@command -v $(R2) >/dev/null || { echo "ERROR: '$(R2)' not found in PATH"; exit 1; }
+	@[ -f $(PLUGIN) ] || { echo "ERROR: plugin '$(PLUGIN)' not found"; exit 1; }
+
+## Test: hello-world
+test-hello-world:
+	@mkdir -p $(OUTDIR)
 	@echo "==== decompiler output for hello-world ===="
-	r2 -i ../plugin.r2.js -q -s main -c af -c pdq bin/loop-for/loop-for
-	@echo ""
+	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/hello-world/hello \
+	  > $(OUTDIR)/hello-world.out 2>$(OUTDIR)/hello-world.err || true
+	@cat $(OUTDIR)/hello-world.out
+	@echo "==== assertions (hello-world) ===="
+	@rc=0; \
+	grep -q "Hello World" $(OUTDIR)/hello-world.out || { echo "Missing 'Hello World' literal"; rc=1; }; \
+	grep -q "printf" $(OUTDIR)/hello-world.out || { echo "Missing printf call"; rc=1; }; \
+	if [ $$rc -eq 0 ]; then \
+	  echo PASS > $(OUTDIR)/hello-world.ok; rm -f $(OUTDIR)/hello-world.fail; echo "PASS hello-world"; \
+	else \
+	  echo FAIL > $(OUTDIR)/hello-world.fail; rm -f $(OUTDIR)/hello-world.ok; echo "FAIL hello-world"; \
+	fi; exit 0
 
-hello_world:
-#	r2 -q -s main -c af -c pdc bin/hello
-	@echo "==== decompiler output for hello-world ===="
-	r2 -i ../plugin.r2.js -q -s main -c af -c pdq bin/hello-world/hello
-	@echo ""
-
-hello_param:
+## Test: hello-param
+test-hello-param:
+	@mkdir -p $(OUTDIR)
 	@echo "==== original C source for hello-param ===="
-	@sed -n '1,200p' bin/hello-param/hello.c
-	@echo ""
+	@sed -n '1,200p' $(BINDIR)/hello-param/hello.c
 	@echo "==== decompiler output for hello-param ===="
-	@r2 -i ../plugin.r2.js -q -s main -c af -c pdq bin/hello-param/hello > /tmp/hello_param.out || true
-	@cat /tmp/hello_param.out
-	@echo "==== assertions ===="
-	@grep -q "arg = ((argc > 1) ? argv\[1\] : \"World\")" /tmp/hello_param.out || (echo "Missing arg ternary initializer" && exit 1)
-	@grep -q "Hello %s" /tmp/hello_param.out || (echo "Missing printf format string" && exit 1)
-	@grep -q ", arg" /tmp/hello_param.out || (echo "Missing printf call with arg" && exit 1)
+	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/hello-param/hello \
+	  > $(OUTDIR)/hello-param.out 2>$(OUTDIR)/hello-param.err || true
+	@cat $(OUTDIR)/hello-param.out
+	@echo "==== assertions (hello-param) ===="
+	@rc=0; \
+	grep -q "arg = ((argc > 1) ? argv\[1\] : \"World\")" $(OUTDIR)/hello-param.out || { echo "Missing arg ternary initializer"; rc=1; }; \
+	grep -q "Hello %s" $(OUTDIR)/hello-param.out || { echo "Missing printf format string"; rc=1; }; \
+	grep -q ", arg" $(OUTDIR)/hello-param.out || { echo "Missing printf call with arg"; rc=1; }; \
+	if [ $$rc -eq 0 ]; then \
+	  echo PASS > $(OUTDIR)/hello-param.ok; rm -f $(OUTDIR)/hello-param.fail; echo "PASS hello-param"; \
+	else \
+	  echo FAIL > $(OUTDIR)/hello-param.fail; rm -f $(OUTDIR)/hello-param.ok; echo "FAIL hello-param"; \
+	fi; exit 0
 
+## Test: loop-for
+test-loop-for:
+	@mkdir -p $(OUTDIR)
+	@echo "==== original C source for loop-for ===="
+	@sed -n '1,200p' $(BINDIR)/loop-for/loop-for.c
+	@echo "==== decompiler output for loop-for ===="
+	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/loop-for/loop-for \
+	  > $(OUTDIR)/loop-for.out 2>$(OUTDIR)/loop-for.err || true
+	@cat $(OUTDIR)/loop-for.out
+	@echo "==== assertions (loop-for) ===="
+	@rc=0; \
+	grep -q "Count %d" $(OUTDIR)/loop-for.out || { echo "Missing loop printf format string"; rc=1; }; \
+	grep -q ", i" $(OUTDIR)/loop-for.out || { echo "Missing printf call with loop index"; rc=1; }; \
+	grep -Eq "i[[:space:]]*=[[:space:]]*0" $(OUTDIR)/loop-for.out || { echo "Missing loop initializer 'i = 0'"; rc=1; }; \
+	grep -Eq "<[^\n]*3|<=\s*2" $(OUTDIR)/loop-for.out || { echo "Missing loop bound check (3 iterations)"; rc=1; }; \
+	grep -q "return i" $(OUTDIR)/loop-for.out || { echo "Missing 'return i'"; rc=1; }; \
+	if [ $$rc -eq 0 ]; then \
+	  echo PASS > $(OUTDIR)/loop-for.ok; rm -f $(OUTDIR)/loop-for.fail; echo "PASS loop-for"; \
+	else \
+	  echo FAIL > $(OUTDIR)/loop-for.fail; rm -f $(OUTDIR)/loop-for.ok; echo "FAIL loop-for"; \
+	fi; exit 0
+
+## Summary and final status
+summarize:
+	@ok=$$(ls $(OUTDIR)/*.ok 2>/dev/null | wc -l | tr -d ' '); \
+	fail=$$(ls $(OUTDIR)/*.fail 2>/dev/null | wc -l | tr -d ' '); \
+	echo "==== summary ===="; \
+	echo "PASS: $$ok"; echo "FAIL: $$fail"; \
+	[ $$fail -eq 0 ] || { echo "Some tests FAILED"; exit 1; }
+
+## Keep existing esil parser test available (not part of default)
 esiltest:
 	cd .. && node --loader ts-node/esm test/esil-parser-test.ts
+
+clean:
+	rm -rf $(OUTDIR)
