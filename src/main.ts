@@ -78,7 +78,7 @@ function runDecompiler(options: DecompilerOptions): void {
 
 /**
  * Callback for radare2 plugin commands.
- * Supports `pdk [target]` to decompile.
+ * Supports `pdq [target]` to decompile.
  */
 function onCommand(cmd: string): boolean {
   if (!cmd.startsWith("pdq")) {
@@ -118,18 +118,18 @@ function pdq(arg: string): boolean {
         break;
       case "?":
         console.log(
-          "Usage: pdk[?coj] - reflow, the esil based decompiler for radare2",
+          "Usage: pdq[?coj] - reflow, the esil based decompiler for radare2",
         );
-        console.log("pdk            : decompile current function");
-        console.log("pdkc           : pseudo-decompile with C helpers around");
-        console.log("pdko           : show associated offset next to decompiled output");
-        console.log("pdkj           : in json format for codemeta annotations (used by frontends like iaito)");
-        console.log("pdki 100       : decompile 100 instructions");
-        console.log("pdke 1,rax,:=  : decompile given esil expression");
+        console.log("pdq            : decompile current function");
+        console.log("pdqc           : pseudo-decompile with C helpers around");
+        console.log("pdqo           : show associated offset next to decompiled output");
+        console.log("pdqj           : in json format for codemeta annotations (used by frontends like iaito)");
+        console.log("pdqi 100       : decompile 100 instructions");
+        console.log("pdqe 1,rax,:=  : decompile given esil expression");
         break;
       default:
         console.log(`Unknown subcommand: ${arg[0]}`);
-        console.log("Use pdk? for help");
+        console.log("Use pdq? for help");
         break;
     }
   } catch (err: any) {
