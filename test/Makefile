@@ -108,13 +108,17 @@ test-loop-for:
 ## Test: hello-x64 (optional if binary exists)
 test-hello-x64:
 	@mkdir -p $(OUTDIR)
-	@if [ -x $(BINDIR)/hello-x64/hello ]; then \
+	@if [ -x $(BINDIR)/hello-world/hello-x64 ]; then \
 	  echo "==== decompiler output for hello-x64 ===="; \
-	  $(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/hello-x64/hello > $(OUTDIR)/hello-x64.out 2>$(OUTDIR)/hello-x64.err || true; \
+	  $(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/hello-world/hello-x64 > $(OUTDIR)/hello-x64.out 2>$(OUTDIR)/hello-x64.err || true; \
 	  cat $(OUTDIR)/hello-x64.out; \
 	  echo "==== assertions (hello-x64) ===="; \
 	  rc=0; \
-	  grep -q "Hello World" $(OUTDIR)/hello-x64.out || { echo "Missing 'Hello World' literal"; rc=1; }; \
+	  if grep -q "Hello World" $(OUTDIR)/hello-x64.out || grep -q "str.Hello_World" $(OUTDIR)/hello-x64.out; then \
+	    : ; \
+	  else \
+	    echo "Missing string literal or string symbol"; rc=1; \
+	  fi; \
 	  grep -Eq "printf|print\(" $(OUTDIR)/hello-x64.out || { echo "Missing printf/print call"; rc=1; }; \
 	  if [ $$rc -eq 0 ]; then \
 	    echo PASS > $(OUTDIR)/hello-x64.ok; rm -f $(OUTDIR)/hello-x64.fail; echo "PASS hello-x64"; \

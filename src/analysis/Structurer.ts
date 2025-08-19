@@ -53,6 +53,7 @@ export class Structurer {
   private r2?: Radare2Interface;
   private log = new Logger('Structurer');
   private cachedArgRegs: string[] | null = null;
+  private strNameCache: Map<string,string> | null = null;
   // flattened instruction list for the function being processed
   private currentInsts: IRInstruction[] = [];
   constructor(r2?: Radare2Interface) {
@@ -608,6 +609,38 @@ export class Structurer {
       if (!retExpr && inst.expr) retExpr = this.mapExpr(inst.expr);
       return new ReturnNode(range, retExpr);
     }
+    // Direct call handling first to avoid misclassifying as PC-assign calls
+    if (inst.opcode === IROpcode.Call) {
+      // operands[0] is function target (symbol or address)
+      const fnName = inst.operands.length > 0 ? inst.operands[0].toString() : '<unknown>';
+      let args = inst.operands.slice(1).map((o) => this.mapOperand(o));
+      // If no explicit args, attempt to recover from prior assignments to argument registers
+      if (args.length === 0 || args.every((a) => a == null)) {
+        const recovered = this.recoverCallArgs(inst);
+        if (recovered && recovered.length > 0) args = recovered;
+      }
+      const callNode = new CallExpr(range, fnName, args);
+      // annotate with signature from r2 if available
+      try {
+        const ftype = this.r2?.getFunctionType ? this.r2.getFunctionType(fnName) : null;
+        if (ftype && typeof ftype === 'object') {
+          if (ftype.name) callNode.func = ftype.name;
+          if (Array.isArray(ftype.args) && args && args.length > 0) {
+            for (let k = 0; k < Math.min(args.length, ftype.args.length); k++) {
+              const at = parseCType(ftype.args[k].type);
+              const aexpr = args[k];
+              try {
+                if (aexpr && aexpr.kind === AstKind.VarRef) (aexpr as any).typeInfo = at;
+                else if (aexpr && aexpr.kind === AstKind.Const) (aexpr as any).typeInfo = at;
+              } catch (e) {}
+            }
+          }
+        }
+      } catch (e) {}
+      this.log.info(`direct-call at 0x${inst.addr.toString(16)} -> ${fnName} args=${args.length}`);
+      return new ExprStmtNode(range, callNode);
+    }
+
     // Assignment that might be a PC assignment representing a call
     if (inst.expr instanceof AssignExpression) {
       const dstExpr = (inst.expr as AssignExpression).dst as IRExpression;
@@ -623,7 +656,7 @@ export class Structurer {
             const isSrcRegOrMem = srcExpr instanceof RegisterExpression || srcExpr instanceof MemoryExpression;
             const mnemonic = (inst as any).mnemonic as string | undefined;
             const isCallByMnemonic = typeof mnemonic === 'string' && /^(bl|blr|call|jal|jalr|jsr)$/i.test(mnemonic);
-            const isCallInsn = inst.opcode === IROpcode.Call || isCallByMnemonic;
+            const isCallInsn = inst.isCall() || isCallByMnemonic;
             if (!isCallInsn && !isSrcRegOrMem) {
               // Not a call; fall through to regular assignment handling below
             } else {
@@ -634,6 +667,14 @@ export class Structurer {
               }
               // Recover function name via r2 if available
               let fnName = targetAddr ? (this.r2?.getNameAt ? this.r2.getNameAt(targetAddr) : null) : null;
+              // Fallback: if operands carry a symbolic target (e.g., 'sym.imp.printf'), prefer it
+              if (!fnName && inst.operands && inst.operands.length > 0) {
+                try {
+                  const o0 = inst.operands[0];
+                  const o0s = o0 && (o0 as any).toString ? (o0 as any).toString() : String(o0);
+                  if (o0s && !/^0x[0-9a-f]+$/i.test(o0s)) fnName = o0s;
+                } catch (e) {}
+              }
               if (!fnName && targetAddr) fnName = `sub_0x${targetAddr.toString(16)}`;
 
               // Recover arguments (x0,x1,...) by scanning backwards across function
@@ -692,7 +733,7 @@ export class Structurer {
     }
 
     // Call
-    if (inst.opcode === IROpcode.Call) {
+    if (inst.isCall()) {
       // operands[0] is function target
       const fnName = inst.operands[0].toString();
       let args = inst.operands.slice(1).map((o) => this.mapOperand(o));
@@ -780,7 +821,12 @@ export class Structurer {
         if (dst instanceof RegisterExpression) {
           const rname = dst.register.name;
           if (regsToFind.includes(rname) && !found.has(rname)) {
-            found.set(rname, this.mapExpr(src));
+            // Special-case x86-64 'lea rdi, str.X': prefer operand symbol over ESIL arithmetic
+            if ((prev as any).mnemonic === 'lea' && prev.operands && prev.operands.length >= 2) {
+              found.set(rname, this.mapOperand(prev.operands[1]));
+            } else {
+              found.set(rname, this.mapExpr(src));
+            }
             // early exit if we found first two args
             if (this.haveAtLeastNArgs(found, argRegNames, 2)) break;
           }
@@ -1060,6 +1106,13 @@ export class Structurer {
   /** Map IROperand to AST ExprNode if possible. */
   private mapOperand(op: any): any {
     if (op instanceof IRRegister) {
+      // If operand resembles a string symbol (e.g., 'str.Hello_World_n'), resolve to literal
+      try {
+        if (/^str\./.test(op.name) && this.r2 && (this.r2 as any).getStrings && (this.r2 as any).getNameAt) {
+          const s = this.resolveStringByName(op.name);
+          if (s !== undefined) return new ConstExpr([0,0] as AddrRange, s as any);
+        }
+      } catch (e) {}
       return new VarRefExpr([0, 0] as AddrRange, op.name, op.typeInfo);
     }
     if (op instanceof IRConstant) {
@@ -1068,5 +1121,23 @@ export class Structurer {
     }
     // fallback to expression mapping
     return this.mapExpr(op);
+  }
+
+  // Resolve a string literal by its symbol name using r2 string table and names
+  private resolveStringByName(sym: string): string | undefined {
+    if (!this.r2) return undefined;
+    if (!this.strNameCache) {
+      this.strNameCache = new Map<string,string>();
+      try {
+        const arr = (this.r2 as any).getStrings?.() || [];
+        for (const it of arr) {
+          try {
+            const nm = (this.r2 as any).getNameAt?.(it.vaddr);
+            if (nm) this.strNameCache.set(nm, it.string);
+          } catch (e) {}
+        }
+      } catch (e) {}
+    }
+    return this.strNameCache.get(sym);
   }
 }
