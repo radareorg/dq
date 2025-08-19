@@ -52,6 +52,7 @@ import { Logger } from "../utils/Logger.js";
 export class Structurer {
   private r2?: Radare2Interface;
   private log = new Logger('Structurer');
+  private cachedArgRegs: string[] | null = null;
   // flattened instruction list for the function being processed
   private currentInsts: IRInstruction[] = [];
   constructor(r2?: Radare2Interface) {
@@ -731,6 +732,7 @@ export class Structurer {
 
   /** Recover call arguments by scanning backward through the flattened instruction list. */
   private recoverCallArgs(callInst: IRInstruction): any[] {
+    const argRegNames = this.getArgRegisters();
     // First, consult argSnapshots if available (fast and more precise)
     const argSnapshots: Map<number, any> | undefined = (this as any).argSnapshots;
     if (argSnapshots) {
@@ -742,12 +744,13 @@ export class Structurer {
           if (snap && snap.regs instanceof Map) {
             const regsMap = snap.regs as Map<string, any>;
             const args: any[] = [];
-            for (let idx = 0; idx < 4; idx++) {
-              const x = `x${idx}`;
-              const w = `w${idx}`;
-              if (regsMap.has(x)) args.push(this.mapExpr(regsMap.get(x)));
-              else if (regsMap.has(w)) args.push(this.mapExpr(regsMap.get(w)));
-              else break;
+            for (const r of argRegNames) {
+              if (regsMap.has(r)) args.push(this.mapExpr(regsMap.get(r)));
+              else {
+                const alt = this.altWidthReg(r);
+                if (alt && regsMap.has(alt)) args.push(this.mapExpr(regsMap.get(alt)));
+                else break;
+              }
             }
             if (args.length > 0) {
               this.log.debug(`Recovered ${args.length} args for call @0x${callInst.addr.toString(16)} from snapshots`);
@@ -767,7 +770,7 @@ export class Structurer {
     if (idx < 0) return [];
     // search backwards up to a limit
     const limit = 500;
-    const regsToFind = ['x0','w0','x1','w1','x2','w2','x3','w3'];
+    const regsToFind = [...argRegNames, ...argRegNames.map(r => this.altWidthReg(r)).filter(Boolean) as string[]];
     const found = new Map<string, any>();
     for (let j = idx - 1; j >= 0 && j >= idx - limit; j--) {
       const prev = this.currentInsts[j];
@@ -779,7 +782,7 @@ export class Structurer {
           if (regsToFind.includes(rname) && !found.has(rname)) {
             found.set(rname, this.mapExpr(src));
             // early exit if we found first two args
-            if (found.has('x0') && found.has('x1')) break;
+            if (this.haveAtLeastNArgs(found, argRegNames, 2)) break;
           }
         }
         // reg = mem (register assigned from memory)
@@ -787,7 +790,7 @@ export class Structurer {
           const rname = dst.register.name;
           if (regsToFind.includes(rname) && !found.has(rname)) {
             found.set(rname, this.mapExpr(src));
-            if (found.has('x0') && found.has('x1')) break;
+            if (this.haveAtLeastNArgs(found, argRegNames, 2)) break;
           }
         }
         // mem = reg -> store; try to see if later loaded into arg regs (we'll catch when loaded)
@@ -803,19 +806,20 @@ export class Structurer {
             // map operand to AST node
             const mapped = this.mapOperand(srcOp);
             found.set((dstOp as any).name, mapped);
-            if (found.has('x0') && found.has('x1')) break;
+            if (this.haveAtLeastNArgs(found, argRegNames, 2)) break;
           }
         }
       }
     }
     // build args in order x0,x1,x2... prefer xN then wN if xN not found
     const args: any[] = [];
-    for (let i = 0; i < 4; i++) {
-      const x = `x${i}`;
-      const w = `w${i}`;
-      if (found.has(x)) args.push(found.get(x));
-      else if (found.has(w)) args.push(found.get(w));
-      else break; // stop at first missing arg
+    for (const r of argRegNames) {
+      if (found.has(r)) args.push(found.get(r));
+      else {
+        const alt = this.altWidthReg(r);
+        if (alt && found.has(alt)) args.push(found.get(alt));
+        else break;
+      }
     }
     // If we have only the format string but no 2nd arg, try to recover from locals stored on stack
     if (args.length > 0 && args.length < 2) {
@@ -932,6 +936,43 @@ export class Structurer {
       }
     }
     return args;
+  }
+
+  private haveAtLeastNArgs(found: Map<string, any>, order: string[], n: number): boolean {
+    let count = 0;
+    for (const r of order) {
+      if (found.has(r) || (this.altWidthReg(r) && found.has(this.altWidthReg(r)!))) count++;
+      else break;
+      if (count >= n) return true;
+    }
+    return false;
+  }
+
+  private getArgRegisters(): string[] {
+    if (this.cachedArgRegs) return this.cachedArgRegs;
+    try {
+      const prof = (this.r2 as any)?.getRegisterProfile?.();
+      const alias = prof?.alias_info as Array<{ role_str: string; reg: string }>;
+      if (Array.isArray(alias)) {
+        const args = alias
+          .filter(a => /^A(\d+)$/.test(a.role_str))
+          .map(a => ({ idx: parseInt(a.role_str.slice(1), 10), reg: a.reg }))
+          .sort((a,b)=>a.idx-b.idx)
+          .map(a => a.reg);
+        if (args.length > 0) {
+          this.cachedArgRegs = args;
+          return args;
+        }
+      }
+    } catch (e) {}
+    this.cachedArgRegs = ['x0','x1','x2','x3','x4','x5','rdi','rsi','rdx','rcx','r8','r9'];
+    return this.cachedArgRegs;
+  }
+
+  private altWidthReg(reg: string): string | undefined {
+    if (/^x\d+$/.test(reg)) return 'w' + reg.slice(1);
+    const map: Record<string,string> = { rdi:'edi', rsi:'esi', rdx:'edx', rcx:'ecx', r8:'r8d', r9:'r9d', r10:'r10d', r11:'r11d', r12:'r12d', r13:'r13d', r14:'r14d', r15:'r15d', rax:'eax' };
+    return map[reg];
   }
 
   /** Map IRExpression to AST ExprNode. */

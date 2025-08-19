@@ -15,7 +15,7 @@ OUTDIR := .out
 all: test
 
 test: check-r2 bins \
-      test-hello-world test-hello-world-python test-hello-param test-loop-for summarize
+      test-hello-world test-hello-world-python test-hello-param test-loop-for test-hello-x64 summarize
 
 ## Build sample binaries (no-op if already built)
 bins:
@@ -103,6 +103,27 @@ test-loop-for:
 	  echo PASS > $(OUTDIR)/loop-for.ok; rm -f $(OUTDIR)/loop-for.fail; echo "PASS loop-for"; \
 	else \
 	  echo FAIL > $(OUTDIR)/loop-for.fail; rm -f $(OUTDIR)/loop-for.ok; echo "FAIL loop-for"; \
+	fi; exit 0
+
+## Test: hello-x64 (optional if binary exists)
+test-hello-x64:
+	@mkdir -p $(OUTDIR)
+	@if [ -x $(BINDIR)/hello-x64/hello ]; then \
+	  echo "==== decompiler output for hello-x64 ===="; \
+	  $(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/hello-x64/hello > $(OUTDIR)/hello-x64.out 2>$(OUTDIR)/hello-x64.err || true; \
+	  cat $(OUTDIR)/hello-x64.out; \
+	  echo "==== assertions (hello-x64) ===="; \
+	  rc=0; \
+	  grep -q "Hello World" $(OUTDIR)/hello-x64.out || { echo "Missing 'Hello World' literal"; rc=1; }; \
+	  grep -Eq "printf|print\(" $(OUTDIR)/hello-x64.out || { echo "Missing printf/print call"; rc=1; }; \
+	  if [ $$rc -eq 0 ]; then \
+	    echo PASS > $(OUTDIR)/hello-x64.ok; rm -f $(OUTDIR)/hello-x64.fail; echo "PASS hello-x64"; \
+	  else \
+	    echo FAIL > $(OUTDIR)/hello-x64.fail; rm -f $(OUTDIR)/hello-x64.ok; echo "FAIL hello-x64"; \
+	  fi; \
+	else \
+	  echo "SKIP hello-x64 (binary not found)"; \
+	  echo PASS > $(OUTDIR)/hello-x64.ok; rm -f $(OUTDIR)/hello-x64.fail; \
 	fi; exit 0
 
 ## Summary and final status

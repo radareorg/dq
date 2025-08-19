@@ -11,6 +11,8 @@ import { IRConstant, IRInstruction, IROpcode, IRRegister } from "../ir/IR.js";
 const OPCODE_MAP: Record<string, IROpcode> = {
   // Data movement
   mov: IROpcode.Assign,
+  movabs: IROpcode.Assign,
+  lea: IROpcode.Assign,
   ldr: IROpcode.Assign,
   ldrb: IROpcode.Assign,
   ldrh: IROpcode.Assign,
@@ -48,6 +50,7 @@ const OPCODE_MAP: Record<string, IROpcode> = {
 
   // Control flow
   b: IROpcode.Jmp,
+  jmp: IROpcode.Jmp,
   bl: IROpcode.Call,
   blr: IROpcode.Call,
   call: IROpcode.Call,
@@ -66,6 +69,19 @@ const OPCODE_MAP: Record<string, IROpcode> = {
   bge: IROpcode.CJmp,
   blt: IROpcode.CJmp,
   ble: IROpcode.CJmp,
+  // x86 conditional jumps
+  je: IROpcode.CJmp,
+  jne: IROpcode.CJmp,
+  jz: IROpcode.CJmp,
+  jnz: IROpcode.CJmp,
+  ja: IROpcode.CJmp,
+  jae: IROpcode.CJmp,
+  jb: IROpcode.CJmp,
+  jbe: IROpcode.CJmp,
+  jg: IROpcode.CJmp,
+  jge: IROpcode.CJmp,
+  jl: IROpcode.CJmp,
+  jle: IROpcode.CJmp,
 };
 
 /**
@@ -87,7 +103,9 @@ export class DisassemblyParser {
     const [mnemonicRaw, ...restParts] = disasm.trim().split(/\s+/);
     const mnemonic = mnemonicRaw.replace(".", "").toLowerCase();
 
-    const irOp = OPCODE_MAP[mnemonic] ?? IROpcode.Invalid;
+    let irOp = OPCODE_MAP[mnemonic] ?? IROpcode.Invalid;
+    // Fallback heuristics: treat any mnemonic starting with 'mov' as Assign
+    if (irOp === IROpcode.Invalid && mnemonic.startsWith('mov')) irOp = IROpcode.Assign;
     const operandText = restParts.join(" ");
     const operands = this.parseOperands(operandText);
 
