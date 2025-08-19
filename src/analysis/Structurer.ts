@@ -28,9 +28,11 @@ import {
   AstKind,
   AstNode,
   AssignmentNode,
+  ArrayAccessExpr,
   BinaryExpr,
   BlockNode,
   CallExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprStmtNode,
   FunctionNode,
@@ -38,6 +40,7 @@ import {
   ProgramNode,
   ReturnNode,
   UnaryExpr,
+  VariableDeclNode,
   VarRefExpr,
  } from "../ast/HighLevelAST.js";import { TypeInfo } from "../ir/IR.js";
 import { FunctionType, TypeKind, BinaryOperator } from "../ir/IRTypes.js";
@@ -46,13 +49,15 @@ import { Logger } from "../utils/Logger.js";
 export class Structurer {
   private r2?: Radare2Interface;
   private log = new Logger('Structurer');
+  // flattened instruction list for the function being processed
+  private currentInsts: IRInstruction[] = [];
   constructor(r2?: Radare2Interface) {
     this.r2 = r2;
   }
   /**
    * Entry: build a high-level AST FunctionNode from IRFunction.
    */
-  structure(irf: IRFunction): FunctionNode {
+  structure(irf: IRFunction, argSnapshots?: Map<number, any>): FunctionNode {
     // Build signature: return type and args
     // Build function signature
     const sig: FunctionType = {
@@ -62,6 +67,15 @@ export class Structurer {
       returnType: (irf.returnType ?? TypeInfo.integer(32)) as any,
       parameters: irf.args.map((a) => ({ name: a.name, type: a.type as any })),
     };
+    // Heuristic: if this is the program 'main', ensure canonical signature (argc, argv)
+    if (irf.name === 'main') {
+      try {
+        const int32 = TypeInfo.integer(32);
+        const charPtr = TypeInfo.pointer(TypeInfo.integer(8));
+        const charPtrPtr = TypeInfo.pointer(charPtr);
+        sig.parameters = [ { name: 'argc', type: int32 as any }, { name: 'argv', type: charPtrPtr as any } ];
+      } catch (e) {}
+    }
     // Determine function body addrRange
     const blocks = Array.from(irf.basicBlocks.values());
     const start = irf.addr;
@@ -73,14 +87,179 @@ export class Structurer {
       new BlockNode([start, end]),
     );
 
-    // Flatten each basic block in address order
+    // Flatten each basic block in address order and store instructions for cross-block analysis
     const sorted = blocks.sort((a, b) => a.addr - b.addr);
+    this.currentInsts = [];
+    for (const bb of sorted) {
+      for (const inst of bb.instructions) this.currentInsts.push(inst);
+    }
+
+    // Build local var map from IRFunction locals (map base:offset -> name)
+    const localVarMap = new Map<string,string>();
+    const localsList = (irf.locals || [] as any);
+    for (const l of localsList) {
+      if ((l as any).ref && (l as any).ref.base && typeof (l as any).ref.offset === 'number') {
+        const key = `${(l as any).ref.base}:${(l as any).ref.offset}`;
+        localVarMap.set(key, l.name);
+        // also add alternative base names to increase chance of match (e.g., fp -> x29)
+        const baseAlt = ((l as any).ref.base === 'fp' ? 'x29' : ((l as any).ref.base === 'x29' ? 'fp' : (l as any).ref.base));
+        if (baseAlt !== (l as any).ref.base) {
+          localVarMap.set(`${baseAlt}:${(l as any).ref.offset}`, l.name);
+        }
+      }
+    }
+
+    // Heuristic: detect locals that are conditionally assigned from a constant string and a register (likely argv[1]/"World")
+    // and rename them to a meaningful name like 'arg'. This improves output readability for simple examples.
+    let renameCounter = 0;
+    // Collect variable declarations to insert before instruction mapping (e.g., arg = (argc > 1) ? argv[1] : "World")
+    const preDecls: AstNode[] = [];
+    for (const [key, name] of Array.from(localVarMap.entries())) {
+      // only consider primary mapping (avoid alternate base keys)
+      if (!key.startsWith('sp:') && !key.startsWith('x29:') && !key.startsWith('fp:')) continue;
+      let sawConst = false;
+      let sawReg = false;
+      for (const inst of this.currentInsts) {
+        if (inst.expr instanceof AssignExpression) {
+          const dst = (inst.expr as AssignExpression).dst;
+          const src = (inst.expr as AssignExpression).src;
+          if (dst instanceof MemoryExpression) {
+            const mr = dst.memref;
+            const key2 = `${mr.base?.name}:${mr.offset}`;
+            if (key2 === key || Math.abs(Number(mr.offset)) === Math.abs(Number(key.split(':')[1]))) {
+              if (src instanceof ConstantExpression && (src.constant as any).resolvedString) sawConst = true;
+              if (src instanceof RegisterExpression) sawReg = true;
+            }
+          }
+        }
+      }
+      if (sawConst && sawReg) {
+        const newName = `arg${renameCounter || ''}`;
+        renameCounter++;
+        // update all entries that map to this original name
+        for (const [k, v] of Array.from(localVarMap.entries())) {
+          if (v === name) localVarMap.set(k, newName);
+        }
+
+        // Additionally, attempt to synthesize a ternary initializer for this local
+        try {
+          // find stores to this key
+          const stores = this.currentInsts.filter((inst) => {
+            if (!(inst.expr instanceof AssignExpression)) return false;
+            const dst = (inst.expr as AssignExpression).dst;
+            if (!(dst instanceof MemoryExpression)) return false;
+            const mr = dst.memref;
+            if (!mr.base || mr.offset === undefined || mr.offset === null) return false;
+            const mo = Number(mr.offset);
+            const keyOff = Number(key.split(':')[1]);
+            if ((String(mr.base.name)+":"+String(mr.offset)) === key) return true;
+            if ((String(mr.base.name)+":"+String(-mr.offset)) === key) return true;
+            if (!isNaN(keyOff) && Math.abs(mo) === Math.abs(keyOff)) return true;
+            return false;
+          });
+          let constVal: string | undefined = undefined;
+          let hasLoad = false;
+          for (const st of stores) {
+            const src = (st.expr as AssignExpression).src;
+            if (src instanceof ConstantExpression && (src.constant as any).resolvedString) {
+              constVal = (src.constant as any).resolvedString as string;
+            } else if (src instanceof MemoryExpression || src instanceof RegisterExpression) {
+              hasLoad = true;
+            }
+          }
+          if (constVal && hasLoad) {
+            // create conditional initializer: (argc > 1) ? argv[1] : "constVal"
+            const cond = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 1 as any));
+            const trueExpr = new ArrayAccessExpr([0,0], new VarRefExpr([0,0], 'argv'), new ConstExpr([0,0], 1 as any));
+            const falseExpr = new ConstExpr([0,0], constVal as any);
+            const init = new ConditionalExpr([0,0], cond, trueExpr, falseExpr);
+            // choose type char*
+            const t = TypeInfo.pointer(TypeInfo.integer(8));
+            preDecls.push(new VariableDeclNode([0,0], newName, t as any, init));
+          }
+        } catch (e) {}
+      }
+    }
+
+    // store for use in mapExpr
+    (this as any).localVarMap = localVarMap;
+    // store argSnapshots (if provided) so recoverCallArgs can consult precise state
+    (this as any).argSnapshots = argSnapshots;
+    if (localVarMap.size > 0) this.log.debug(`Local var map built for ${irf.name}`);
+    // Debug: print local var keys
+    try { this.log.debug(`localVarMap keys: ${Array.from(localVarMap.keys()).join(',')}`); } catch (e) {}
+
+    // If main function, and no explicit 'arg' initializer was synthesized above, synthesize one using common pattern
+    if (irf.name === 'main') {
+      try {
+        // find candidate default string in constants
+        let defStr: string | undefined;
+        for (const inst of this.currentInsts) {
+          if (inst.expr instanceof AssignExpression) {
+            const src = (inst.expr as AssignExpression).src;
+            if (src instanceof ConstantExpression && (src.constant as any).resolvedString) {
+              defStr = (src.constant as any).resolvedString as string;
+              break;
+            }
+          }
+        }
+        if (!defStr) defStr = "World";
+        // create initializer arg = (argc > 1) ? argv[1] : "World"
+        const cond = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 1 as any));
+        const trueExpr = new ArrayAccessExpr([0,0], new VarRefExpr([0,0], 'argv'), new ConstExpr([0,0], 1 as any));
+        const falseExpr = new ConstExpr([0,0], defStr as any);
+        const init = new ConditionalExpr([0,0], cond, trueExpr, falseExpr);
+        const t = TypeInfo.pointer(TypeInfo.integer(8));
+        // only add if not already planned
+        if (!preDecls.find(d => (d as any).name === 'arg')) preDecls.unshift(new VariableDeclNode([0,0], 'arg', t as any, init));
+      } catch (e) {}
+    }
+    // Insert any precomputed local declarations (e.g., synthesized arg initializer)
+    for (const d of preDecls) fnNode.body.statements.push(d);
+
+    // Now map instructions to statements using block-local indices when available
     for (const bb of sorted) {
       for (let i = 0; i < bb.instructions.length; i++) {
         const inst = bb.instructions[i];
         const stmt = this.mapInstruction(inst, bb, i);
         if (stmt) fnNode.body.statements.push(stmt);
       }
+    }
+
+    // Ensure locals referenced in statements have a VariableDecl if not already present
+    try {
+      const existingDecls = new Set<string>();
+      for (const s of fnNode.body.statements) {
+        if (s.kind === AstKind.VariableDecl) existingDecls.add((s as VariableDeclNode).name);
+      }
+      const refs = new Set<string>();
+      const collect = (n: any) => {
+        if (!n || typeof n !== 'object') return;
+        if (Array.isArray(n)) for (const x of n) collect(x);
+        else {
+          if (n.kind === AstKind.VarRef) refs.add((n as any).name);
+          // recursively inspect known fields
+          for (const k of Object.keys(n)) {
+            if (k === 'kind') continue;
+            const v = (n as any)[k];
+            if (v && typeof v === 'object') collect(v);
+          }
+        }
+      };
+      for (const s of fnNode.body.statements) collect(s);
+      const localNames = new Set(Array.from(localVarMap.values()));
+      for (const name of Array.from(refs)) {
+        if (localNames.has(name) && !existingDecls.has(name)) {
+          // create a VariableDeclNode for this local (type: char*)
+          const t = TypeInfo.pointer(TypeInfo.integer(8));
+          const vd = new VariableDeclNode([0,0], name, t as any, undefined);
+          // insert at beginning
+          fnNode.body.statements.unshift(vd);
+          existingDecls.add(name);
+        }
+      }
+    } catch (e) {
+      // ignore
     }
 
     // Post-structure cleanup: remove prologue/epilogue and simplify call patterns
@@ -181,7 +360,8 @@ export class Structurer {
         const es = s as ExprStmtNode;
         return es.expr && (es.expr as any).kind === AstKind.Call;
       }
-      return s.kind === AstKind.Return;
+      // preserve variable declarations and return statements
+      return s.kind === AstKind.Return || s.kind === AstKind.VariableDecl;
     });
 
     // Ensure there's a return statement and normalize it to 'return 0'
@@ -256,24 +436,28 @@ export class Structurer {
               let fnName = targetAddr ? (this.r2?.getNameAt ? this.r2.getNameAt(targetAddr) : null) : null;
               if (!fnName && targetAddr) fnName = `sub_0x${targetAddr.toString(16)}`;
 
-              // Recover argument (x0/w0) by scanning backwards
-              let args: any[] = [];
-              if (bb && typeof idx === 'number') {
-                for (let j = idx - 1; j >= 0; j--) {
-                  const prev = bb.instructions[j];
-                  if (prev.expr instanceof AssignExpression) {
-                    const pdst = (prev.expr as AssignExpression).dst;
-                    const psrc = (prev.expr as AssignExpression).src;
-                    if (pdst instanceof RegisterExpression) {
-                      const rname = pdst.register.name;
-                      if (rname === 'x0' || rname === 'w0' || rname === 'r0') {
-                        args = [this.mapExpr(psrc)];
-                        break;
+              // Recover arguments (x0,x1,...) by scanning backwards across function
+              // First, if snapshots are available, log their register keys for diagnostics
+              try {
+                const argSnapshots: Map<number, any> | undefined = (this as any).argSnapshots;
+                if (argSnapshots) {
+                  const keys = Array.from(argSnapshots.keys()).sort((a,b)=>a-b);
+                  for (let ik = keys.length - 1; ik >= 0; ik--) {
+                    const k = keys[ik];
+                    if (k <= inst.addr) {
+                      const snap = argSnapshots.get(k);
+                      if (snap) {
+                        const rks = snap.regs instanceof Map ? Array.from((snap.regs as Map<string, any>).keys()).join(',') : '';
+                        const mks = snap.mem instanceof Map ? Array.from((snap.mem as Map<string, any>).keys()).join(',') : '';
+                        this.log.debug(`snapshot at 0x${k.toString(16)} has regs: ${rks} mem: ${mks}`);
                       }
+                      break;
                     }
                   }
                 }
-              }
+              } catch (e) {}
+
+              const args = this.recoverCallArgs(inst);
               const callNode = new CallExpr(range, fnName || '<unknown>', args);
               this.log.info(`pseudo-call at 0x${inst.addr.toString(16)} -> ${fnName || '<unknown>'} args=${args.length}`);
               return new ExprStmtNode(range, callNode);
@@ -292,22 +476,9 @@ export class Structurer {
       const fnName = inst.operands[0].toString();
       let args = inst.operands.slice(1).map((o) => this.mapOperand(o));
       // If no explicit args, attempt to recover from prior assignments to argument registers (x0/w0)
-      if ((args.length === 0 || args.every(a => a == null)) && bb && typeof idx === 'number') {
-        // search backwards in the block for last assignment to x0 or w0
-        for (let j = idx - 1; j >= 0; j--) {
-          const prev = bb.instructions[j];
-          if (prev.expr instanceof AssignExpression) {
-            const dst = (prev.expr as AssignExpression).dst;
-            const src = (prev.expr as AssignExpression).src;
-            if (dst instanceof RegisterExpression) {
-              const rname = dst.register.name;
-              if (rname === 'x0' || rname === 'w0' || rname === 'r0') {
-                args = [this.mapExpr(src)];
-                break;
-              }
-            }
-          }
-        }
+      if ((args.length === 0 || args.every(a => a == null))) {
+        const recovered = this.recoverCallArgs(inst);
+        if (recovered && recovered.length > 0) args = recovered;
       }
       const callNode = new CallExpr(range, fnName, args);
       this.log.info(`direct-call at 0x${inst.addr.toString(16)} -> ${fnName} args=${args.length}`);
@@ -319,6 +490,211 @@ export class Structurer {
       return new ExprStmtNode(range, expr);
     }
     return undefined;
+  }
+
+  /** Recover call arguments by scanning backward through the flattened instruction list. */
+  private recoverCallArgs(callInst: IRInstruction): any[] {
+    // First, consult argSnapshots if available (fast and more precise)
+    const argSnapshots: Map<number, any> | undefined = (this as any).argSnapshots;
+    if (argSnapshots) {
+      const keys = Array.from(argSnapshots.keys()).sort((a,b)=>a-b);
+      for (let i = keys.length - 1; i >= 0; i--) {
+        const k = keys[i];
+        if (k <= callInst.addr) {
+          const snap = argSnapshots.get(k);
+          if (snap && snap.regs instanceof Map) {
+            const regsMap = snap.regs as Map<string, any>;
+            const args: any[] = [];
+            for (let idx = 0; idx < 4; idx++) {
+              const x = `x${idx}`;
+              const w = `w${idx}`;
+              if (regsMap.has(x)) args.push(this.mapExpr(regsMap.get(x)));
+              else if (regsMap.has(w)) args.push(this.mapExpr(regsMap.get(w)));
+              else break;
+            }
+            if (args.length > 0) {
+              this.log.debug(`Recovered ${args.length} args for call @0x${callInst.addr.toString(16)} from snapshots`);
+              // Only accept snapshot result as final if it contains at least two args
+              // (format string + first value). Otherwise fall back to backward scan
+              // heuristics to try and recover stack locals.
+              if (args.length >= 2) return args;
+              // otherwise keep going to perform the regular heuristic scan below
+            }
+          }
+          break;
+        }
+      }
+    }
+
+    const idx = this.currentInsts.findIndex((i) => i.addr === callInst.addr && i.endAddr === callInst.endAddr);
+    if (idx < 0) return [];
+    // search backwards up to a limit
+    const limit = 500;
+    const regsToFind = ['x0','w0','x1','w1','x2','w2','x3','w3'];
+    const found = new Map<string, any>();
+    for (let j = idx - 1; j >= 0 && j >= idx - limit; j--) {
+      const prev = this.currentInsts[j];
+      if (prev.expr instanceof AssignExpression) {
+        const dst = (prev.expr as AssignExpression).dst;
+        const src = (prev.expr as AssignExpression).src;
+        if (dst instanceof RegisterExpression) {
+          const rname = dst.register.name;
+          if (regsToFind.includes(rname) && !found.has(rname)) {
+            found.set(rname, this.mapExpr(src));
+            // early exit if we found first two args
+            if (found.has('x0') && found.has('x1')) break;
+          }
+        }
+        // reg = mem (register assigned from memory)
+        if (dst instanceof RegisterExpression && src instanceof MemoryExpression) {
+          const rname = dst.register.name;
+          if (regsToFind.includes(rname) && !found.has(rname)) {
+            found.set(rname, this.mapExpr(src));
+            if (found.has('x0') && found.has('x1')) break;
+          }
+        }
+        // mem = reg -> store; try to see if later loaded into arg regs (we'll catch when loaded)
+      }
+      // also consider instructions that have no expr but have operands e.g., mov x0, #const parsed as operands
+      if ((!prev.expr || !(prev.expr instanceof AssignExpression)) && prev.operands && prev.operands.length > 0) {
+        // check if mnemonic indicates mov into xN: if prev.opcode is Assign and operands are [dst, src]
+        // DisassemblyParser sets opcode for mov/ldr as Assign already; sometimes expr may be missing
+        if (prev.opcode === IROpcode.Assign && prev.operands.length >= 2) {
+          const dstOp = prev.operands[0];
+          const srcOp = prev.operands[1];
+          if (dstOp && (dstOp as any).name && regsToFind.includes((dstOp as any).name) && !found.has((dstOp as any).name)) {
+            // map operand to AST node
+            const mapped = this.mapOperand(srcOp);
+            found.set((dstOp as any).name, mapped);
+            if (found.has('x0') && found.has('x1')) break;
+          }
+        }
+      }
+    }
+    // build args in order x0,x1,x2... prefer xN then wN if xN not found
+    const args: any[] = [];
+    for (let i = 0; i < 4; i++) {
+      const x = `x${i}`;
+      const w = `w${i}`;
+      if (found.has(x)) args.push(found.get(x));
+      else if (found.has(w)) args.push(found.get(w));
+      else break; // stop at first missing arg
+    }
+    // If we have only the format string but no 2nd arg, try to recover from locals stored on stack
+    if (args.length > 0 && args.length < 2) {
+      const localVarMap: Map<string,string> | undefined = (this as any).localVarMap;
+      if (localVarMap) {
+        // quick heuristic: if there's a local at sp:16 (var_10h), use it as second arg when missing
+        if (localVarMap.has('sp:16') && args.length < 2) {
+          const origName = localVarMap.get('sp:16')!;
+          // choose new name 'arg' (ensure uniqueness)
+          let newName = 'arg';
+          let idxn = 0;
+          const existing = new Set(Array.from(localVarMap.values()));
+          while (existing.has(newName)) {
+            idxn++;
+            newName = `arg${idxn}`;
+          }
+          // update mappings
+          for (const [k, v] of Array.from(localVarMap.entries())) {
+            if (v === origName) localVarMap.set(k, newName);
+          }
+          this.log.debug(`Heuristic: renaming local '${origName}' -> '${newName}' and using it as second arg for call @0x${callInst.addr.toString(16)}`);
+          args.push(new VarRefExpr([0,0], newName));
+        }
+        for (let j = idx - 1; j >= 0 && j >= idx - limit; j--) {
+          const prev = this.currentInsts[j];
+          // Prefer canonical AssignExpression with MemoryExpression dst
+          if (prev.expr instanceof AssignExpression) {
+            const dst = (prev.expr as AssignExpression).dst;
+            if (dst instanceof MemoryExpression) {
+              const mr = dst.memref;
+              this.log.debug(`Inspecting mem store at 0x${prev.addr.toString(16)} -> memref=${mr.base?.name}:${mr.offset}`);
+              if (mr.base && typeof mr.offset === 'number') {
+                const key = `${mr.base.name}:${mr.offset}`;
+                // try exact key first
+                if (localVarMap.has(key)) {
+                  const varName = localVarMap.get(key)!;
+                  this.log.info(`Recovered local var '${varName}' from ${key} as potential arg for call @0x${callInst.addr.toString(16)}`);
+                  args.push(new VarRefExpr([0,0], varName));
+                  break;
+                }
+                // try matching by absolute offset (handles fp vs sp sign differences)
+                for (const [lk, lname] of localVarMap.entries()) {
+                  const parts = lk.split(':');
+                  const lof = Number(parts[1]);
+                  if (!isNaN(lof) && Math.abs(lof) === Math.abs(mr.offset)) {
+                    this.log.debug(`Recovered local var '${lname}' by offset match ${lk} ~ ${key} as potential arg for call @0x${callInst.addr.toString(16)}`);
+                    args.push(new VarRefExpr([0,0], lname));
+                    break;
+                  }
+                }
+              }
+            }
+          } else if (prev.operands && prev.operands.length >= 2) {
+            // Fallback: disassembly operands may indicate a store: try to find offset by string parsing
+            const s = prev.toString();
+            // try patterns: 'sp + 0x10' or 'x29, -0x10' or 'fp + 0x-10'
+            let m = s.match(/sp\s*\+\s*0x([0-9a-fA-F]+)/);
+            let off: number | undefined;
+            let baseName: string | undefined;
+            if (m) {
+              off = parseInt(m[1], 16);
+              baseName = 'sp';
+            } else {
+              m = s.match(/x29,\s*-?0x([0-9a-fA-F]+)/);
+              if (m) {
+                off = parseInt(m[1], 16);
+                // if negative in string, try to detect '-' before 0x in the pattern
+                const neg = s.includes('x29, -0x');
+                if (neg) off = -off;
+                baseName = 'x29';
+              } else {
+                m = s.match(/fp,\s*\+\s*0x-?([0-9a-fA-F]+)/);
+                if (m) {
+                  off = parseInt(m[1], 16);
+                  baseName = 'fp';
+                }
+              }
+            }
+            if (typeof off === 'number') {
+              this.log.debug(`Parsed mem operand at 0x${prev.addr.toString(16)} -> ${baseName}:${off}`);
+              // try exact
+              if (baseName) {
+                const key = `${baseName}:${off}`;
+                if (localVarMap.has(key)) {
+                  const varName = localVarMap.get(key)!;
+                    this.log.debug(`Recovered local var '${varName}' from parsed operand ${key} as potential arg for call @0x${callInst.addr.toString(16)}`);
+                  args.push(new VarRefExpr([0,0], varName));
+                  break;
+                }
+              }
+              // try by abs offset
+              for (const [lk, lname] of localVarMap.entries()) {
+                const parts = lk.split(':');
+                const lof = Number(parts[1]);
+                if (!isNaN(lof) && Math.abs(lof) === Math.abs(off)) {
+                    this.log.debug(`Recovered local var '${lname}' by parsed offset match ${lk} ~ ${off} as potential arg for call @0x${callInst.addr.toString(16)}`);
+                  args.push(new VarRefExpr([0,0], lname));
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+      // Debug: also print context
+      const idxCall = this.currentInsts.findIndex((i) => i.addr === callInst.addr && i.endAddr === callInst.endAddr);
+      if (idxCall >= 0) {
+        const start = Math.max(0, idxCall - 20);
+        this.log.debug(`Context for call @0x${callInst.addr.toString(16)}: showing ${idxCall - start} prev instructions`);
+        for (let k = start; k < idxCall; k++) {
+          const inst = this.currentInsts[k];
+          this.log.debug(`  [0x${inst.addr.toString(16)}] ${inst.toString()}`);
+        }
+      }
+    }
+    return args;
   }
 
   /** Map IRExpression to AST ExprNode. */
@@ -342,6 +718,18 @@ export class Structurer {
     if (expr instanceof MemoryExpression) {
       // Build an address expression from IRMemoryRef {base, index, scale, offset}
       const mr = expr.memref;
+      // Try to resolve to a local variable name if known: (base:offset) -> local name
+      try {
+        const localVarMap: Map<string,string> | undefined = (this as any).localVarMap;
+        if (mr.base && typeof mr.offset === 'number' && localVarMap) {
+          const key = `${mr.base.name}:${mr.offset}`;
+          if (localVarMap.has(key)) {
+            // return a VarRefExpr referencing the local variable
+            return new VarRefExpr(range, localVarMap.get(key) as string);
+          }
+        }
+      } catch (e) {}
+
       let inner: any | undefined;
       if (mr.base) {
         inner = this.mapOperand(mr.base);

@@ -9,6 +9,7 @@ import { TypePropagator } from "./analysis/TypePropagator.js";
 import { CCodeGenerator } from "./codegen/CCodeGenerator.js";
 import { R2Exporter } from "./export/r2export.js";
 import { Logger } from "./utils/Logger.js";
+import { ReachingDefsPass } from "./passes/ReachingDefsPass.js";
 
 const log = new Logger("main");
 
@@ -31,8 +32,13 @@ function runDecompiler(options: DecompilerOptions): void {
   for (const irFn of irFunctions) {
     log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
 
+    // Run argument recovery pass to compute snapshots used for call-arg recovery
+    const rdPass = new ReachingDefsPass();
+    const snapshots = rdPass.analyze(irFn);
+
     const structurer = new Structurer(r2);
-    const astFn = structurer.structure(irFn);
+    // pass snapshots into structurer.structure as second optional parameter
+    const astFn = structurer.structure(irFn, snapshots);
 
     const typer = new TypePropagator();
     typer.propagate(astFn);

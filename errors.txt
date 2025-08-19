@@ -1,0 +1,2 @@
+src/r2/Radare2Client.ts:14:20 - error TS5097: An import path can only end with a '.ts' extension when 'allowImportingTsExtensions' is enabled.
+compilation failed

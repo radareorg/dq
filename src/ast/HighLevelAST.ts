@@ -38,18 +38,19 @@ export enum AstKind {
   Switch,
   SwitchCase,
   // Expressions
-  Const,
-  VarRef,
-  MemberAccess,
-  ArrayAccess,
-  Unary,
-  Binary,
-  Call,
-  Cast,
-  /** Memory dereference */
-  Deref,
-}
-
+   Const,
+   VarRef,
+   MemberAccess,
+   ArrayAccess,
+   Unary,
+   Binary,
+   Call,
+   Cast,
+   /** Memory dereference */
+   Deref,
+   /** Conditional ternary expression */
+   Conditional,
+ }
 /** Visitor pattern for AST traversal */
 export interface AstVisitor {
   visitProgram?(n: ProgramNode): any;
@@ -490,19 +491,35 @@ export class CastExpr extends ExprNode {
   }
 }
 /** Memory dereference expression (`*expr`) */
-export class MemExpr extends ExprNode {
-  readonly kind = AstKind.Deref;
-  constructor(
-    addrRange: AddrRange,
-    public expr: ExprNode,
-    typeInfo?: any,
-  ) {
-    super(addrRange, typeInfo);
-  }
-  toString(): string {
-    return `*${this.expr.toString()}`;
-  }
-}
+ export class MemExpr extends ExprNode {
+   readonly kind = AstKind.Deref;
+   constructor(
+     addrRange: AddrRange,
+     public expr: ExprNode,
+     typeInfo?: any,
+   ) {
+     super(addrRange, typeInfo);
+   }
+   toString(): string {
+     return `*${this.expr.toString()}`;
+   }
+ }
+
+ export class ConditionalExpr extends ExprNode {
+   readonly kind = AstKind.Conditional;
+   constructor(
+     addrRange: AddrRange,
+     public condition: ExprNode,
+     public whenTrue: ExprNode,
+     public whenFalse: ExprNode,
+     typeInfo?: any,
+   ) {
+     super(addrRange, typeInfo);
+   }
+   toString(): string {
+     return `(${this.condition.toString()} ? ${this.whenTrue.toString()} : ${this.whenFalse.toString()})`;
+   }
+ }
 
 // -----------------------------------------------------------------------------
 //  UTILITIES

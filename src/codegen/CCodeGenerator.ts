@@ -18,6 +18,7 @@ import {
   CastExpr,
   ConstExpr,
   ContinueNode,
+  ConditionalExpr,
   ExprStmtNode,
   FunctionNode,
   IfNode,
@@ -205,6 +206,10 @@ ${" ".repeat(indentLevel * this.indentSize)}}`;
           n.right,
           indentLevel,
         )})`;
+      }
+      case AstKind.Conditional: {
+        const n = node as ConditionalExpr;
+        return `(${this.generateExpression(n.condition, indentLevel)} ? ${this.generateExpression(n.whenTrue, indentLevel)} : ${this.generateExpression(n.whenFalse, indentLevel)})`;
       }
       case AstKind.Call: {
         const n = node as CallExpr;

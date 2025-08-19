@@ -1,0 +1,204 @@
+<h1 id="typescript-radare2esil-decompiler-design-architecture">
+  TypeScript Radare2/ESIL Decompiler — Design &amp; Architecture
+</h1>
+<p>
+  A fully-featured, extensible decompiler plugin for Radare2 built in
+  TypeScript. It leverages Radare2’s ESIL intermediate language, lifts it into a
+  rich IR, structures control flow, infers types, and emits high-level
+  pseudocode (C by default) — while allowing plug-ins for new languages,
+  analyses, or optimizations.
+</p>
+<hr />
+<h2 id="table-of-contents">Table of Contents</h2>
+<ol type="1">
+  <li>
+    <a href="#requirements">Requirements</a>
+    <br />
+  </li>
+  <li>
+    <a href="#high-level-architecture">High-Level Architecture</a>
+    <br />
+  </li>
+  <li>
+    <a href="#directory-layout">Directory Layout</a>
+    <br />
+  </li>
+  <li>
+    <a href="#core-components">Core Components</a>
+    <ul>
+      <li>
+        <a href="#plugin-interface-maints"
+        >Plugin Interface (<code>main.ts</code>)</a>
+        <br />
+      </li>
+      <li>
+        <a href="#radare2-integration-srr2"
+        >Radare2 Integration (<code>src/r2</code>)</a>
+        <br />
+      </li>
+      <li>
+        <a href="#intermediate-representation-srcir"
+        >Intermediate Representation (<code>src/ir</code>)</a>
+        <br />
+      </li>
+      <li>
+        <a href="#high-level-ast-srcast"
+        >High-Level AST (<code>src/ast</code>)</a>
+        <br />
+      </li>
+      <li>
+        <a href="#analysis--structuring-srcanalysis"
+        >Analysis &amp; Structuring (<code>src/analysis</code>)</a>
+        <br />
+      </li>
+      <li>
+        <a href="#optimization-passes-srcpasses"
+        >Optimization Passes (<code>src/passes</code>)</a>
+        <br />
+      </li>
+      <li>
+        <a href="#code-generation-srccodegen"
+        >Code Generation (<code>src/codegen</code>)</a>
+        <br />
+      </li>
+      <li>
+        <a href="#radare2-exporter-srcexport"
+        >Radare2 Exporter (<code>src/export</code>)</a>
+        <br />
+      </li>
+      <li>
+        <a href="#utilities-srcutils">Utilities (<code>src/utils</code>)</a>
+        <br />
+      </li>
+    </ul>
+  </li>
+  <li>
+    <a href="#extension--plugin-model">Extension &amp; Plugin Model</a>
+    <ul>
+      <li>
+        <a href="#adding-a-new-backend-language"
+        >Adding a New Backend (Language)</a>
+        <br />
+      </li>
+      <li>
+        <a href="#adding-an-analysisoptimization-pass"
+        >Adding an Analysis/Optimization Pass</a>
+        <br />
+      </li>
+    </ul>
+  </li>
+  <li>
+    <a href="#usage--commands">Usage &amp; Commands</a>
+    <br />
+  </li>
+  <li><a href="#conclusion">Conclusion</a></li>
+</ol>
+<hr />
+<h2 id="requirements">Requirements</h2>
+<ol type="1">
+  <li>
+    <strong>Architecture-agnostic</strong> via ESIL → support any CPU Radare2
+    already supports.<br />
+  </li>
+  <li>
+    <strong>Structured output</strong>: `if`/`else`, `while`/`for`, `switch`
+    instead of raw jumps.<br />
+  </li>
+  <li>
+    <strong>Type recovery</strong>: infer integers, pointers, arrays, and
+    structs → annotated pseudocode.<br />
+  </li>
+  <li>
+    <strong>Pluggable backends</strong>: generate C by default; allow other
+    languages (Rust, Python…).<br />
+  </li>
+  <li>
+    <strong>Round-trip integration</strong>: export names/types/comments back
+    into Radare2 (`afn`, `afvt`, `CCu`).<br />
+  </li>
+  <li>
+    <strong>Extensible analysis pipeline</strong>: support additional passes
+    (constant propagation, dead code elimination…).<br />
+  </li>
+  <li>
+    <strong>Interactive plugin</strong>: invoked via `pdc` command in Radare2
+    shell.
+  </li>
+</ol>
+<hr />
+<h2 id="high-level-architecture">High-Level Architecture</h2>
+<p>
+  ```text ┌─────────────┐ ESIL ┌───────────┐ IR ┌────────────┐ AST &amp; CFG
+  ┌───────────┐ Typed AST ┌────────────┐ C Code ┌───────────┐ │ Radare2 │
+  ─────────────&gt;│ EsilParser│ ──────────&gt; │ IR Layer │ ───────────&gt; │
+  Structurer│ ─────────────&gt;│ TypeProp │ ───────────────&gt;│ CGenerator│ │
+  (r2pipe) │ └───────────┘ └────────────┘ └───────────┘ └────────────┘
+  └───────────┘ │ │ ↑ │ │ │ │ │ ┌────────┴────────┐ │ │ │ R2Exporter │ │ │
+  └─────────────────┘ └─────────────┘ ```
+</p>
+<p>
+  All components communicate via in-memory data structures (IR and AST nodes),
+  facilitating an end-to-end flow from raw disassembly to high-level pseudocode.
+</p>
+<hr />
+<h2 id="directory-layout">Directory Layout</h2>
+<p>
+  ``` src/ ├── main.ts # Plugin entrypoint (“pdc” command) ├── r2/ # Radare2
+  integration │ ├── Radare2Interface.ts │ ├── Radare2Client.ts │ ├──
+  RegisterProfile.ts │ └── esil.ts ├── ir/ # Intermediate Representation │ ├──
+  IRTypes.ts │ └── IR.ts ├── ast/ # High-Level AST definitions │ └──
+  HighLevelAst.ts ├── analysis/ # Analysis &amp; structuring passes │ ├──
+  DisassemblyParser.ts │ ├── IRBuilder.ts │ ├── Structurer.ts │ └──
+  TypePropagator.ts ├── passes/ # Optional optimization passes │ ├──
+  OptimizationPass.ts │ └── ConstPropPass.ts ├── codegen/ # Code generation
+  backends │ ├── codegen.ts │ └── CCodeGenerator.ts ├── export/ # Export results
+  back to Radare2 │ └── r2export.ts └── utils/ # Utilities (logging, etc.) └──
+  Logger.ts ```
+</p>
+<hr />
+<h2 id="core-components">Core Components</h2>
+<h3 id="plugin-interface-main.ts">Plugin Interface (`main.ts`)</h3>
+<ul>
+  <li>
+    Registers as a Radare2 <strong>core</strong> plugin under name
+    `mydecomp`.<br />
+  </li>
+  <li>
+    Defines `pdc [path|address]` command → invokes `runDecompiler()`.<br />
+  </li>
+  <li>
+    Orchestrates pipeline:
+    <ol type="1">
+      <li><strong>Open</strong> target binary.</li>
+      <li><strong>Analyze</strong> (`aaa`).</li>
+      <li><strong>Build IR</strong> (`IRBuilder`).</li>
+      <li><strong>Structure</strong> into AST (`Structurer`).</li>
+      <li><strong>Type-propagate</strong> (`TypePropagator`).</li>
+      <li><strong>Generate</strong> code (`CCodeGenerator` by default).</li>
+      <li><strong>Export</strong> metadata (`R2Exporter`).</li>
+    </ol>
+  </li>
+</ul>
+<h3 id="radare2-integration-srcr2">Radare2 Integration (`src/r2`)</h3>
+<ul>
+  <li>
+    <strong>`Radare2Interface`</strong>: abstracts commands like `aflj`, `agfj`,
+    `drpj`, `afvj`, `izj`, `CCj`.<br />
+  </li>
+  <li>
+    <strong>`Radare2Client`</strong>: wrapper around r2pipe, implements
+    `Radare2Interface`.<br />
+  </li>
+  <li>
+    <strong>`RegisterProfile`</strong>: parses `drpj` JSON into `RegisterInfo`
+    entries (name, size, role, offset, aliases).<br />
+  </li>
+  <li>
+    <strong>`esil.ts`</strong>: full ESIL → expression tree parser mirroring
+    radare2’s `esil_ops.c`.
+  </li>
+</ul>
+<h3 id="intermediate-representation-srcir">
+  Intermediate Representation (`src/ir`)
+</h3>
+<p>… (the rest of the document continues exactly as above)</p>

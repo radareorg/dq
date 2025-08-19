@@ -86,7 +86,10 @@ export class IRBuilder {
       if (v.kind === 'arg') {
         fn.args.push({ name: v.name, type: t });
       } else {
-        fn.locals.push({ name: v.name, type: t, addr });
+        // include ref info (base/offset) if present so downstream passes can map locals to memrefs
+        const local: any = { name: v.name, type: t, addr };
+        if ((v as any).ref) local.ref = (v as any).ref;
+        fn.locals.push(local);
       }
       // v.ref may contain base and offset (for sp-based locals)
       if ((v as any).ref && (v as any).name) {

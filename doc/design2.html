@@ -1,0 +1,413 @@
+<meta charset="utf-8">
+<h1 id="typescript-radare2esil-decompiler-comprehensive-design">
+  TypeScript Radare2/ESIL Decompiler — Comprehensive Design
+</h1>
+<p>
+  An end-to-end decompiler plugin for Radare2, written in TypeScript. It lifts
+  Radare2 ESIL to a rich IR, recovers control flow and types, and emits
+  high-level pseudocode (C by default), while offering a modular architecture
+  for plugins and new backends.
+</p>
+<hr />
+<h2 id="table-of-contents">Table of Contents</h2>
+<ol type="1">
+  <li><a href="#overview">Overview</a></li>
+  <li><a href="#requirements">Requirements</a></li>
+  <li><a href="#high-level-architecture">High-Level Architecture</a></li>
+  <li><a href="#directory-layout">Directory Layout</a></li>
+  <li>
+    <a href="#core-components">Core Components</a>
+    <ul>
+      <li>
+        <a href="#plugin-interface">Plugin Interface (<code>main.ts</code>)</a>
+      </li>
+      <li>
+        <a href="#radare2-integration"
+        >Radare2 Integration (<code>src/r2</code>)</a>
+      </li>
+      <li>
+        <a href="#intermediate-representation"
+        >Intermediate Representation (<code>src/ir</code>)</a>
+      </li>
+      <li>
+        <a href="#high-level-ast">High-Level AST (<code>src/ast</code>)</a>
+      </li>
+      <li>
+        <a href="#analysis--structuring"
+        >Analysis &amp; Structuring (<code>src/analysis</code>)</a>
+      </li>
+      <li>
+        <a href="#optimization-passes"
+        >Optimization Passes (<code>src/passes</code>)</a>
+      </li>
+      <li>
+        <a href="#code-generation"
+        >Code Generation (<code>src/codegen</code>)</a>
+      </li>
+      <li>
+        <a href="#radare2-exporter"
+        >Radare2 Exporter (<code>src/export</code>)</a>
+      </li>
+      <li><a href="#utilities">Utilities (<code>src/utils</code>)</a></li>
+    </ul>
+  </li>
+  <li>
+    <a href="#extensibility--plugins">Extensibility &amp; Plugins</a>
+    <ul>
+      <li>
+        <a href="#adding-a-new-codegen-backend">Adding a New Codegen Backend</a>
+      </li>
+      <li>
+        <a href="#adding-an-optimization-pass">Adding an Optimization Pass</a>
+      </li>
+    </ul>
+  </li>
+  <li><a href="#usage">Usage</a></li>
+  <li><a href="#conclusion">Conclusion</a></li>
+</ol>
+<hr />
+<h2 id="overview">Overview</h2>
+<p>
+  This decompiler transforms raw binary code into readable, typed pseudocode
+  inside the Radare2 environment. It:
+</p>
+<ul>
+  <li>
+    Uses Radare2’s <strong>ESIL</strong> as a universal IL for all
+    architectures.<br />
+  </li>
+  <li>
+    Builds a <strong>CFG</strong> and lifts ESIL to a structured
+    <strong>IR</strong>.<br />
+  </li>
+  <li>
+    Recovers high-level <strong>AST</strong> constructs (<code>if</code>/<code
+    >else</code>, loops, switches).<br />
+  </li>
+  <li>
+    Infers <strong>types</strong> (integers, pointers, arrays, structs,
+    enums).<br />
+  </li>
+  <li>
+    Emits <strong>C</strong> code via a pluggable backend (others supported).<br
+    />
+  </li>
+  <li>
+    <strong>Exports</strong> names/types/comments back to Radare2 (<code
+    >afn</code>, <code>afvt</code>, <code>CCu</code>).
+  </li>
+</ul>
+<h2 id="requirements">Requirements</h2>
+<ol type="1">
+  <li>
+    <strong>Architecture-agnostic</strong> via ESIL → supports any ISA in
+    Radare2.<br />
+  </li>
+  <li>
+    <strong>Structured control flow</strong> (no raw jumps) in AST.<br />
+  </li>
+  <li>
+    <strong>Type recovery</strong> for variables, pointers, arrays, structs,
+    enums.<br />
+  </li>
+  <li>
+    <strong>Pluggable codegen</strong>: C by default, but support for Rust,
+    Python, etc.<br />
+  </li>
+  <li>
+    <strong>Round-trip</strong> export of metadata into Radare2.<br />
+  </li>
+  <li>
+    <strong>Extensible pipeline</strong>: allows adding analysis/optimization
+    passes.<br />
+  </li>
+  <li>
+    <strong>Interactive plugin</strong>: installed in Radare2, invoked via <code
+    >pdc</code> command.
+  </li>
+</ol>
+<h2 id="high-level-architecture">High-Level Architecture</h2>
+<pre class="console">
+<code>Radare2 (r2pipe)
+    │
+    ▼
+  ESIL Parser         IRBuilder     Structurer     TypePropagator     CCodeGenerator
+    │                   │              │                │                   │
+    ▼                   ▼              ▼                ▼                   ▼
+  ESIL Tokens ──&gt; IR Expressions ─&gt; IR CFG ─&gt; Structured AST ─&gt; Typed AST ─&gt; C Code
+    ▲                                                               └─&gt; R2Exporter
+    │
+    └───────────────────────────────────────────────────────────────────────────────</code></pre>
+<p>
+  All modules communicate via in-memory IR and AST data structures, enabling
+  extensibility and reuse.
+</p>
+<h2 id="directory-layout">Directory Layout</h2>
+<pre
+>
+<code>src/
+├── main.ts                # Plugin entrypoint (pdc command)
+├── r2/                    # Radare2 glue: r2pipe client, ESIL parser, register profiles
+├── ir/                    # IRTypes &amp; IR CFG/expressions
+├── ast/                   # High-level AST node definitions
+├── analysis/              # Disassembly → IRBuilder, Structurer, TypePropagator
+├── passes/                # OptimizationPass interface + built-in passes (ConstProp)
+├── codegen/               # CodeGenerator interface + C backend
+├── export/                # R2Exporter: afn, afvt, afs, CCu
+└── utils/                 # Logger, helpers</code></pre>
+<h2 id="core-components">Core Components</h2>
+<h3 id="plugin-interface-main.ts">
+  Plugin Interface (<code>main.ts</code>)
+</h3>
+<ul>
+  <li>
+    Registers plugin under name <code>mydecomp</code>.<br />
+  </li>
+  <li>
+    Defines <code>pdc [path|addr]</code>.<br />
+  </li>
+  <li>
+    Orchestrates: open binary → <code>aaa</code> → IR build → structuring → type
+    propagation → codegen → export.
+  </li>
+</ul>
+<h3 id="radare2-integration-srcr2">
+  Radare2 Integration (<code>src/r2</code>)
+</h3>
+<ul>
+  <li>
+    <strong><code>Radare2Interface</code></strong>: abstract methods for
+    <code>aflj</code>, <code>agfj</code>, <code>drpj</code>,
+    <code>afvj</code>, <code>izj</code>, <code>CCj</code>.<br />
+  </li>
+  <li>
+    <strong><code>Radare2Client</code></strong>: implements interface via
+    r2pipe.<br />
+  </li>
+  <li>
+    <strong><code>RegisterProfile</code></strong>: parses
+    <code>drpj</code> JSON into register metadata.<br />
+  </li>
+  <li>
+    <strong><code>esil.ts</code></strong>: full ESIL → expression tree parser
+    matching <code>esil_ops.c</code> semantics.
+  </li>
+</ul>
+<h3 id="intermediate-representation-srcir">
+  Intermediate Representation (<code>src/ir</code>)
+</h3>
+<ul>
+  <li>
+    <strong><code>IRTypes.ts</code></strong>: enums for opcodes, operators, type
+    descriptors (Primitive, Pointer, Array, Struct, Enum, Function).<br />
+  </li>
+  <li>
+    <strong><code>IR.ts</code></strong>:
+    <ul>
+      <li>
+        <code>IRExpression</code> subclasses:
+        <code>ConstantExpression</code>, <code>RegisterExpression</code>,
+        <code>BinaryOpExpression</code>, etc.<br />
+      </li>
+      <li>
+        <code>IRInstruction</code>: holds opcode, operands, optional
+        <code>expr</code>, annotation.<br />
+      </li>
+      <li>
+        <code>IRBasicBlock</code> &amp; <code>IRFunction</code>: store CFG,
+        locals, args, entry/exit blocks.<br />
+      </li>
+      <li>Visitor &amp; Serializer helpers.</li>
+    </ul>
+  </li>
+</ul>
+<h3 id="high-level-ast-srcast">
+  High-Level AST (<code>src/ast</code>)
+</h3>
+<ul>
+  <li>
+    Node hierarchy for statements (<code>IfNode</code>,
+    <code>LoopNode</code>, <code>SwitchNode</code>,
+    <code>AssignmentNode</code>, <code>ReturnNode</code>, etc.) and expressions
+    (<code>ConstExpr</code>, <code>VarRefExpr</code>,
+    <code>UnaryExpr</code>, <code>BinaryExpr</code>, <code>CallExpr</code>,
+    <code>CastExpr</code>).<br />
+  </li>
+  <li>
+    Each node carries an <strong>address range</strong>, <strong>type
+      descriptor</strong>, and optional <strong>annotation</strong>.
+  </li>
+  <li>Visitor pattern for traversal.</li>
+</ul>
+<h3 id="analysis-structuring-srcanalysis">
+  Analysis &amp; Structuring (<code>src/analysis</code>)
+</h3>
+<ol type="1">
+  <li>
+    <strong><code>DisassemblyParser</code></strong>: parse
+    <code>pdrj</code> JSON → <code>IRInstruction</code> (mnemonic →
+    <code>IROpcode</code>, operands →
+    <code>IRRegister</code>/<code>IRConstant</code>).<br />
+  </li>
+  <li>
+    <strong><code>IRBuilder</code></strong>:
+    <ul>
+      <li>
+        Loads register profile.<br />
+      </li>
+      <li>
+        Fetches functions &amp; CFG (<code>aflj</code>,
+        <code>agfj</code>).<br />
+      </li>
+      <li>
+        Builds <code>IRFunction</code> &amp; <code>IRBasicBlock</code>
+        structures.<br />
+      </li>
+      <li>
+        Parses ESIL → <code>IRInstruction.expr</code>.<br />
+      </li>
+      <li>
+        Attaches comments &amp; variables (<code>afvj</code>,
+        <code>izj</code>, <code>CCj</code>).<br />
+      </li>
+    </ul>
+  </li>
+  <li>
+    <strong><code>Structurer</code></strong>:
+    <ul>
+      <li>
+        Flattens IR into a <code>FunctionNode</code>: maps instructions → AST
+        statements.<br />
+      </li>
+      <li>
+        Maps IR expressions → AST expressions.<br />
+      </li>
+      <li>
+        (Future) control-flow structuring for nested if/loops/switch.<br />
+      </li>
+    </ul>
+  </li>
+  <li>
+    <strong><code>TypePropagator</code></strong>:
+    <ul>
+      <li>
+        Seeds types from function signature &amp; local declarations.<br />
+      </li>
+      <li>
+        Infers expression types (constants, var refs, memory, arrays, structs,
+        ops, calls).<br />
+      </li>
+      <li>
+        Propagates types across assignments.<br />
+      </li>
+      <li>Unifies return types from <code>ReturnNode</code>s.</li>
+    </ul>
+  </li>
+</ol>
+<h3 id="optimization-passes-srcpasses">
+  Optimization Passes (<code>src/passes</code>)
+</h3>
+<ul>
+  <li>
+    <strong><code>OptimizationPass</code></strong>: interface with
+    <code>name</code> &amp; <code>apply(fn: IRFunction)</code>.<br />
+  </li>
+  <li>
+    <strong><code>ConstPropPass</code></strong>: constant folding &amp;
+    propagation over the IR.
+  </li>
+</ul>
+<h3 id="code-generation-srccodegen">
+  Code Generation (<code>src/codegen</code>)
+</h3>
+<ul>
+  <li>
+    <strong><code>CodeGenerator</code></strong>: interface with
+    <code>configure</code>, <code>generateProgram</code>,
+    <code>generateFunction</code>, <code>generateBlock</code>,
+    <code>generateStatement</code>, <code>generateExpression</code>.<br />
+  </li>
+  <li>
+    <strong><code>CCodeGenerator</code></strong>: implements full formatting of
+    AST into C pseudocode (indentation, braces, semicolons, parentheses).
+  </li>
+</ul>
+<h3 id="radare2-exporter-srcexport">
+  Radare2 Exporter (<code>src/export</code>)
+</h3>
+<ul>
+  <li>
+    <strong><code>R2Exporter</code></strong>:
+    <ol type="1">
+      <li>
+        Rename function (<code>afn</code>).<br />
+      </li>
+      <li>
+        Set signature (<code>afs</code>).<br />
+      </li>
+      <li>
+        Rename &amp; retype variables (<code>afvn</code>,
+        <code>afvt</code>).<br />
+      </li>
+      <li>Inject comments (<code>CCu</code>) from AST annotations.</li>
+    </ol>
+  </li>
+</ul>
+<h3 id="utilities-srcutils">Utilities (<code>src/utils</code>)</h3>
+<ul>
+  <li>
+    <strong><code>Logger</code></strong>: timestamped, leveled console logging.
+  </li>
+</ul>
+<h2 id="extensibility-plugins">Extensibility &amp; Plugins</h2>
+<h3 id="adding-a-new-codegen-backend">Adding a New Codegen Backend</h3>
+<ol type="1">
+  <li>
+    Create <code>src/codegen/MyLangCodeGenerator.ts</code> implementing
+    <code>CodeGenerator</code>.<br />
+  </li>
+  <li>
+    Optionally override all methods for full control.<br />
+  </li>
+  <li>
+    Register in <code>main.ts</code> under new command (e.g. <code>pdmy</code>).
+  </li>
+</ol>
+<h3 id="adding-an-optimization-pass">Adding an Optimization Pass</h3>
+<ol type="1">
+  <li>
+    <p>
+      Implement <code>OptimizationPass</code> in
+      <code>src/passes</code>.<br />
+    </p>
+  </li>
+  <li>
+    <p>
+      Insert into pipeline in <code>runDecompiler()</code> before structuring or
+      codegen:
+    </p>
+    <div class="sourceCode" id="cb3">
+      <pre class="sourceCode ts">
+<code class="sourceCode typescript"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">const</span> passes<span class="op">:</span> OptimizationPass[] <span class="op">=</span> [ <span class="kw">new</span> <span class="fu">ConstPropPass</span>()<span class="op">,</span> <span class="kw">new</span> <span class="fu">MyPass</span>() ]<span class="op">;</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>passes<span class="op">.</span><span class="fu">forEach</span>(p <span class="kw">=&gt;</span> p<span class="op">.</span><span class="fu">apply</span>(irFn))<span class="op">;</span></span></code></pre>
+    </div>
+  </li>
+</ol>
+<h2 id="usage">Usage</h2>
+<div class="sourceCode" id="cb4">
+  <pre class="sourceCode sh">
+<code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co"># in Radare2 shell:</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="ex">[0x1000]</span><span class="op">&gt;</span> pdc          <span class="co"># decompile current function to C pseudocode</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="ex">[0x1000]</span><span class="op">&gt;</span> pdc 0x100010  <span class="co"># decompile function at 0x100010</span></span></code></pre>
+</div>
+<p>
+  AST and types/comments are exported back to Radare2 for a seamless analysis
+  experience.
+</p>
+<h2 id="conclusion">Conclusion</h2>
+<p>
+  This decompiler leverages ESIL for universal architecture support, and a
+  modular pipeline (IR → AST → types → codegen) for extensibility. Add new
+  backends, passes, or structuring algorithms easily within the TypeScript
+  codebase.
+</p>
