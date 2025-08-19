@@ -50,6 +50,8 @@ export enum AstKind {
    Deref,
    /** Conditional ternary expression */
    Conditional,
+   /** Enum constant */
+   EnumConst,
  }
 /** Visitor pattern for AST traversal */
 export interface AstVisitor {
@@ -372,19 +374,34 @@ export abstract class ExprNode extends AstNode {
   }
 }
 
-export class ConstExpr extends ExprNode {
-  readonly kind = AstKind.Const;
-  constructor(
-    addrRange: AddrRange,
-    public value: number | string,
-    typeInfo?: any,
-  ) {
-    super(addrRange, typeInfo);
-  }
-  toString(): string {
-    return `${this.value}`;
-  }
-}
+ export class ConstExpr extends ExprNode {
+   readonly kind = AstKind.Const;
+   constructor(
+     addrRange: AddrRange,
+     public value: number | string,
+     typeInfo?: any,
+   ) {
+     super(addrRange, typeInfo);
+   }
+   toString(): string {
+     return `${this.value}`;
+   }
+ }
+
+ export class EnumConstExpr extends ExprNode {
+   readonly kind = AstKind.EnumConst;
+   constructor(
+     addrRange: AddrRange,
+     public name: string,
+     public enumName?: string,
+     typeInfo?: any,
+   ) {
+     super(addrRange, typeInfo);
+   }
+   toString(): string {
+     return this.enumName ? `${this.enumName}::${this.name}` : `${this.name}`;
+   }
+ }
 
 export class VarRefExpr extends ExprNode {
   readonly kind = AstKind.VarRef;

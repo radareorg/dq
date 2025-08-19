@@ -35,6 +35,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   ExprStmtNode,
+  EnumConstExpr,
   FunctionNode,
   MemExpr,
   ProgramNode,
@@ -385,6 +386,26 @@ export class Structurer {
     idx?: number,
   ): ExprStmtNode | AssignmentNode | ReturnNode | undefined {
     const range: AddrRange = [inst.addr, inst.endAddr];
+    // helper: parse simple C type strings into TypeInfo
+    const parseCType = (ts: string | undefined) : TypeInfo | undefined => {
+      if (!ts || typeof ts !== 'string') return undefined;
+      const s = ts.trim();
+      // pointers
+      if (s.endsWith('*')) {
+        const inner = s.replace(/\s*\*+$/,'').trim();
+        const base = parseCType(inner) || TypeInfo.integer(8);
+        return TypeInfo.pointer(base);
+      }
+      // common ints
+      if (s === 'int' || s === 'signed int') return TypeInfo.integer(32);
+      if (s === 'unsigned int' || s === 'uint32_t') return TypeInfo.integer(32, false);
+      if (s === 'long' || s === 'long int' || s === 'size_t') return TypeInfo.integer(64);
+      if (s === 'char' || s === 'const char') return TypeInfo.integer(8);
+      if (s === 'void') return TypeInfo.integer(8);
+      // fallback
+      return TypeInfo.integer(32);
+    };
+
     // Return
     if (inst.isReturn()) {
       // Try to infer return expression from prior assignment to x0/w0
@@ -459,6 +480,27 @@ export class Structurer {
 
               const args = this.recoverCallArgs(inst);
               const callNode = new CallExpr(range, fnName || '<unknown>', args);
+              // annotate call using r2 type info if available
+              try {
+                const ftype = this.r2?.getFunctionType ? this.r2.getFunctionType(fnName || '') : null;
+                if (ftype && typeof ftype === 'object') {
+                  if (ftype.name) callNode.func = ftype.name;
+                  // annotate args with types if present
+                  if (Array.isArray(ftype.args) && args && args.length > 0) {
+                    for (let k = 0; k < Math.min(args.length, ftype.args.length); k++) {
+                      const at = parseCType(ftype.args[k].type);
+                      const aexpr = args[k];
+                      try {
+                        if (aexpr && aexpr.kind === AstKind.VarRef) {
+                          (aexpr as any).typeInfo = at;
+                        } else if (aexpr && aexpr.kind === AstKind.Const) {
+                          (aexpr as any).typeInfo = at;
+                        }
+                      } catch (e) {}
+                    }
+                  }
+                }
+              } catch (e) {}
               this.log.info(`pseudo-call at 0x${inst.addr.toString(16)} -> ${fnName || '<unknown>'} args=${args.length}`);
               return new ExprStmtNode(range, callNode);
             }
@@ -481,6 +523,23 @@ export class Structurer {
         if (recovered && recovered.length > 0) args = recovered;
       }
       const callNode = new CallExpr(range, fnName, args);
+      // annotate with signature from r2 if available
+      try {
+        const ftype = this.r2?.getFunctionType ? this.r2.getFunctionType(fnName) : null;
+        if (ftype && typeof ftype === 'object') {
+          if (ftype.name) callNode.func = ftype.name;
+          if (Array.isArray(ftype.args) && args && args.length > 0) {
+            for (let k = 0; k < Math.min(args.length, ftype.args.length); k++) {
+              const at = parseCType(ftype.args[k].type);
+              const aexpr = args[k];
+              try {
+                if (aexpr && aexpr.kind === AstKind.VarRef) (aexpr as any).typeInfo = at;
+                else if (aexpr && aexpr.kind === AstKind.Const) (aexpr as any).typeInfo = at;
+              } catch (e) {}
+            }
+          }
+        }
+      } catch (e) {}
       this.log.info(`direct-call at 0x${inst.addr.toString(16)} -> ${fnName} args=${args.length}`);
       return new ExprStmtNode(range, callNode);
     }
@@ -704,6 +763,19 @@ export class Structurer {
       // Prefer resolved string metadata if available
       if ((expr.constant as any).resolvedString) {
         return new ConstExpr(range, (expr.constant as any).resolvedString as any, expr.constant.typeInfo);
+      }
+      // Try mapping numeric constants to enums
+      const val = expr.constant.value as any;
+      if (typeof val === 'number' || typeof val === 'bigint') {
+        try {
+          const en = this.r2?.getEnumNameForValue ? this.r2.getEnumNameForValue(val) : undefined;
+          if (en) {
+            // split into enum::member
+            const parts = en.split('::');
+            if (parts.length === 2) return new EnumConstExpr(range, parts[1], parts[0], expr.constant.typeInfo);
+            return new EnumConstExpr(range, en, undefined, expr.constant.typeInfo);
+          }
+        } catch (e) {}
       }
       // expr.constant.value may be bigint; cast to allow number|string
       return new ConstExpr(

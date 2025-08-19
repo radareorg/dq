@@ -20,6 +20,7 @@ import {
   ContinueNode,
   ConditionalExpr,
   ExprStmtNode,
+  EnumConstExpr,
   FunctionNode,
   IfNode,
   LoopNode,
@@ -180,6 +181,10 @@ ${" ".repeat(indentLevel * this.indentSize)}}`;
           return `"${esc}"`;
         }
         return `${n.value}`;
+      }
+      case AstKind.EnumConst: {
+        const n = node as EnumConstExpr;
+        return n.toString();
       }
       case AstKind.VarRef: {
         const n = node as VarRefExpr;

@@ -221,6 +221,20 @@ export class Radare2Client implements Radare2Interface {
      else if (out.types) res = out.types;
      else res = out;
      (this as any)._functionTypes = res;
+     // build lookup map by name for convenience
+     try {
+       const m = new Map<string, any>();
+       if (res) {
+         if (Array.isArray(res)) {
+           for (const t of res) if (t && t.name) m.set(String(t.name), t);
+         } else if (typeof res === 'object') {
+           for (const k of Object.keys(res)) {
+             const t = res[k]; if (t && t.name) m.set(String(t.name), t);
+           }
+         }
+       }
+       (this as any)._functionTypeMap = m;
+     } catch (e) {}
      return res;
    }
 
@@ -229,6 +243,31 @@ export class Radare2Client implements Radare2Interface {
      if ((this as any)._functionTypesC) return (this as any)._functionTypesC;
      this.log.info('Fetching function types as C: tfc');
      try { const s = this.cmd('tfc'); (this as any)._functionTypesC = s; return s; } catch (e) { this.log.debug('tfc failed: ' + e); return ''; }
+   }
+
+   /** Lookup a function type by name (using loaded tfj). */
+   getFunctionType(name: string | number): any {
+     // ensure tfj loaded
+     this.getFunctionTypesJson();
+     const m: Map<string, any> = (this as any)._functionTypeMap || new Map();
+     if (typeof name === 'number') {
+       // try to resolve name from address
+       const nm = this.getNameAt?.(name);
+       if (nm && m.has(nm)) return m.get(nm);
+       const short = nm ? nm.replace(/^sym\.imp\./,'').replace(/^sym\./,'') : undefined;
+       if (short && m.has(short)) return m.get(short);
+       return null;
+     }
+     let s = String(name);
+     if (m.has(s)) return m.get(s);
+     // try stripping common prefixes
+     s = s.replace(/^sym\.imp\./, '').replace(/^sym\./, '');
+     if (m.has(s)) return m.get(s);
+     // try by contains
+     for (const [k,v] of m.entries()) {
+       if (k && s && k.indexOf(s) >= 0) return v;
+     }
+     return null;
    }
 
    /** Fetch struct metadata via 'tsj' (JSON). */
@@ -253,6 +292,23 @@ export class Radare2Client implements Radare2Interface {
      this.log.info('Fetching enums: tej');
      const out = this.cmdJson('tej');
      (this as any)._enums = out;
+     // build reverse mapping value->name
+     try {
+       const rev = new Map<number|string,string>();
+       if (out && typeof out === 'object') {
+         for (const ename of Object.keys(out)) {
+           const members = out[ename];
+           if (!members || typeof members !== 'object') continue;
+           for (const mname of Object.keys(members)) {
+             const val = members[mname];
+             if (typeof val === 'number' || (typeof val === 'string' && !isNaN(Number(val)))) {
+               rev.set(Number(val), `${ename}::${mname}`);
+             }
+           }
+         }
+       }
+       (this as any)._enumReverse = rev;
+     } catch (e) {}
      return out;
    }
 
@@ -261,6 +317,15 @@ export class Radare2Client implements Radare2Interface {
      if ((this as any)._enumsC) return (this as any)._enumsC;
      this.log.info('Fetching enums as C: tec');
      try { const s = this.cmd('tec'); (this as any)._enumsC = s; return s; } catch (e) { this.log.debug('tec failed: ' + e); return ''; }
+   }
+
+   /** Lookup enum member name for a numeric value if available. */
+   getEnumNameForValue(value: number | bigint): string | undefined {
+     this.getEnumsJson();
+     const rev: Map<number|string,string> = (this as any)._enumReverse;
+     if (!rev) return undefined;
+     const v = Number(value);
+     return rev.get(v) || undefined;
    }
 
   /** Execute a radare2 command, returning raw string output. */
