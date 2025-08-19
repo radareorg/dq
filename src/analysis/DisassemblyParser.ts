@@ -49,6 +49,12 @@ const OPCODE_MAP: Record<string, IROpcode> = {
   // Control flow
   b: IROpcode.Jmp,
   bl: IROpcode.Call,
+  blr: IROpcode.Call,
+  call: IROpcode.Call,
+  jal: IROpcode.Call,
+  jalr: IROpcode.Call,
+  jsr: IROpcode.Call,
+  br: IROpcode.Jmp,
   ret: IROpcode.Ret,
   beq: IROpcode.CJmp,
   bne: IROpcode.CJmp,
@@ -85,7 +91,7 @@ export class DisassemblyParser {
     const operandText = restParts.join(" ");
     const operands = this.parseOperands(operandText);
 
-    const inst = new IRInstruction(addr, endAddr, irOp, operands);
+    const inst = new IRInstruction(addr, endAddr, irOp, operands, undefined, undefined, mnemonic);
 
     // Attach ESIL expression if present
     if (opJson.esil) {

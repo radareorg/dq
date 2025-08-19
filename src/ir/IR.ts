@@ -212,6 +212,8 @@ export class AssignExpression extends IRExpression {
 // -----------------------------------------------------------------------------
 export class IRInstruction {
   readonly id: string;
+  // optional original mnemonic string from disassembly (lowercased)
+  public mnemonic?: string;
   constructor(
     public addr: Addr,
     public endAddr: Addr,
@@ -219,8 +221,10 @@ export class IRInstruction {
     public operands: IROperand[] = [],
     public expr?: IRExpression,
     public annotation?: string,
+    mnemonic?: string,
   ) {
     this.id = `${addr.toString(16)}:${opcode}`;
+    this.mnemonic = mnemonic;
   }
   isReturn(): boolean {
     return this.opcode === IROpcode.Ret;
@@ -235,7 +239,8 @@ export class IRInstruction {
     const ops = this.operands.map((o) => o.toString()).join(", ");
     const ex = this.expr ? ` ; ${this.expr.toString()}` : "";
     const cm = this.annotation ? ` ; ${this.annotation}` : "";
-    return `${this.addr.toString(16)}: ${this.opcode} ${ops}${ex}${cm}`.trim();
+    const mn = this.mnemonic ? ` (${this.mnemonic})` : "";
+    return `${this.addr.toString(16)}: ${this.opcode} ${ops}${mn}${ex}${cm}`.trim();
   }
 }
 

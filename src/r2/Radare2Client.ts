@@ -39,7 +39,7 @@ export class Radare2Client implements Radare2Interface {
   /** Run full analysis (`aaa`). */
   analyzeAll(): void {
     this.log.info("Running analysis: aaa");
-    this.cmd("aaa");
+    this.cmd("aaa 2> /dev/null");
   }
 
   /** List all functions via `aflj` (JSON). */

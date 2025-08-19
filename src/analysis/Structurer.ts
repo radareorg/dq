@@ -42,8 +42,10 @@ import {
  } from "../ast/HighLevelAST.js";import { TypeInfo } from "../ir/IR.js";
 import { FunctionType, TypeKind, BinaryOperator } from "../ir/IRTypes.js";
 
+import { Logger } from "../utils/Logger.js";
 export class Structurer {
   private r2?: Radare2Interface;
+  private log = new Logger('Structurer');
   constructor(r2?: Radare2Interface) {
     this.r2 = r2;
   }
@@ -231,40 +233,53 @@ export class Structurer {
       const dstExpr = (inst.expr as AssignExpression).dst as IRExpression;
       const srcExpr = (inst.expr as AssignExpression).src as IRExpression;
       // Detect pseudo-call: assignment to program counter registers (pc/rip/eip)
-      if (dstExpr instanceof RegisterExpression) {
-        const dname = dstExpr.register.name;
-        if (dname === 'pc' || dname === 'rip' || dname === 'eip' || dname === 'r15') {
-          // Try to resolve target address
-          let targetAddr: number | undefined;
-          if (srcExpr instanceof ConstantExpression) {
-            targetAddr = Number((srcExpr as ConstantExpression).constant.value as any);
-          }
-          // Recover function name via r2 if available
-          let fnName = targetAddr ? (this.r2?.getNameAt ? this.r2.getNameAt(targetAddr) : null) : null;
-          if (!fnName && targetAddr) fnName = `sub_0x${targetAddr.toString(16)}`;
+        if (dstExpr instanceof RegisterExpression) {
+          const dname = dstExpr.register.name;
+          if (dname === 'pc' || dname === 'rip' || dname === 'eip' || dname === 'r15') {
+            // Only treat assignment to PC as a call in these cases:
+            //  - the instruction was already classified as a Call (e.g., 'bl')
+            //  - or the source is a register or memory expression (indirect call via register/mem)
+            // For unconditional branches (pc = CONST) we should treat them as jumps, not calls.
+            const isSrcRegOrMem = srcExpr instanceof RegisterExpression || srcExpr instanceof MemoryExpression;
+            const mnemonic = (inst as any).mnemonic as string | undefined;
+            const isCallByMnemonic = typeof mnemonic === 'string' && /^(bl|blr|call|jal|jalr|jsr)$/i.test(mnemonic);
+            const isCallInsn = inst.opcode === IROpcode.Call || isCallByMnemonic;
+            if (!isCallInsn && !isSrcRegOrMem) {
+              // Not a call; fall through to regular assignment handling below
+            } else {
+              // Try to resolve target address
+              let targetAddr: number | undefined;
+              if (srcExpr instanceof ConstantExpression) {
+                targetAddr = Number((srcExpr as ConstantExpression).constant.value as any);
+              }
+              // Recover function name via r2 if available
+              let fnName = targetAddr ? (this.r2?.getNameAt ? this.r2.getNameAt(targetAddr) : null) : null;
+              if (!fnName && targetAddr) fnName = `sub_0x${targetAddr.toString(16)}`;
 
-          // Recover argument (x0/w0) by scanning backwards
-          let args: any[] = [];
-          if (bb && typeof idx === 'number') {
-            for (let j = idx - 1; j >= 0; j--) {
-              const prev = bb.instructions[j];
-              if (prev.expr instanceof AssignExpression) {
-                const pdst = (prev.expr as AssignExpression).dst;
-                const psrc = (prev.expr as AssignExpression).src;
-                if (pdst instanceof RegisterExpression) {
-                  const rname = pdst.register.name;
-                  if (rname === 'x0' || rname === 'w0' || rname === 'r0') {
-                    args = [this.mapExpr(psrc)];
-                    break;
+              // Recover argument (x0/w0) by scanning backwards
+              let args: any[] = [];
+              if (bb && typeof idx === 'number') {
+                for (let j = idx - 1; j >= 0; j--) {
+                  const prev = bb.instructions[j];
+                  if (prev.expr instanceof AssignExpression) {
+                    const pdst = (prev.expr as AssignExpression).dst;
+                    const psrc = (prev.expr as AssignExpression).src;
+                    if (pdst instanceof RegisterExpression) {
+                      const rname = pdst.register.name;
+                      if (rname === 'x0' || rname === 'w0' || rname === 'r0') {
+                        args = [this.mapExpr(psrc)];
+                        break;
+                      }
+                    }
                   }
                 }
               }
+              const callNode = new CallExpr(range, fnName || '<unknown>', args);
+              this.log.info(`pseudo-call at 0x${inst.addr.toString(16)} -> ${fnName || '<unknown>'} args=${args.length}`);
+              return new ExprStmtNode(range, callNode);
             }
           }
-          return new ExprStmtNode(range, new CallExpr(range, fnName || '<unknown>', args));
         }
-      }
-
       // Fallback: regular assignment (including memory store via AssignExpression)
       const dst = this.mapExpr((inst.expr as AssignExpression).dst as IRExpression);
       const src = this.mapExpr(inst.expr.src);
@@ -294,7 +309,9 @@ export class Structurer {
           }
         }
       }
-      return new ExprStmtNode(range, new CallExpr(range, fnName, args));
+      const callNode = new CallExpr(range, fnName, args);
+      this.log.info(`direct-call at 0x${inst.addr.toString(16)} -> ${fnName} args=${args.length}`);
+      return new ExprStmtNode(range, callNode);
     }
     // Fallback: wrap expression as statement
     if (inst.expr) {
