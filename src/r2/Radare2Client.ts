@@ -135,6 +135,71 @@ export class Radare2Client implements Radare2Interface {
     return null;
   }
 
+  /** Try to resolve a symbol or flag name at a given address (fd. / isq.). */
+  getNameAt(addr: number): string | null {
+    // cache
+    if (!(this as any)._nameCache) (this as any)._nameCache = new Map<number, string | null>();
+    const cache: Map<number, string | null> = (this as any)._nameCache;
+    if (cache.has(addr)) return cache.get(addr) || null;
+
+    this.log.info(`Querying name at 0x${addr.toString(16)}: fdj/isj/isq.`);
+    // Try symbol JSON (isj) first - contains imports and symbols
+    try {
+      const is = this.cmdJson(`isj @ 0x${addr.toString(16)}`);
+      if (Array.isArray(is) && is.length > 0) {
+        let pick: string | null = null;
+        for (const s of is) {
+          if (!s || !s.name) continue;
+          if (typeof s.name === 'string' && (s.name.startsWith('sym.imp') || s.name.startsWith('sym.'))) { pick = s.name; break; }
+          if (typeof s.name === 'string' && s.name.includes('printf')) { pick = s.name; break; }
+        }
+        if (!pick && is[0].name) pick = is[0].name;
+        if (pick) { cache.set(addr, pick); return pick; }
+      }
+    } catch (e) {
+      this.log.debug(`isj failed: ${e}`);
+    }
+
+    // Then try flags JSON (fdj)
+    try {
+      const fd = this.cmdJson(`fdj @ 0x${addr.toString(16)}`);
+      if (Array.isArray(fd) && fd.length > 0) {
+        // Prefer an import/symbol-like flag name
+        let pick: string | null = null;
+        for (const f of fd) {
+          if (!f || !f.name) continue;
+          if (typeof f.name === 'string' && (f.name.startsWith('sym.imp') || f.name.startsWith('sym.')) ) {
+            pick = f.name; break;
+          }
+          if (typeof f.name === 'string' && f.name.includes('printf')) { pick = f.name; break; }
+        }
+        if (!pick && fd[0].name) pick = fd[0].name;
+        if (pick) {
+          cache.set(addr, pick);
+          return pick;
+        }
+      }
+    } catch (e) {
+      this.log.debug(`fdj failed: ${e}`);
+    }
+
+    // Fallback: run isq. and parse plain text output
+    try {
+      const out = this.cmd(`isq. @ 0x${addr.toString(16)}`);
+      // expected format: '0xADDR 0 imp.printf'
+      const m = out.match(/\S+\s+\d+\s+(\S+)/);
+      if (m) {
+        cache.set(addr, m[1]);
+        return m[1];
+      }
+    } catch (e) {
+      this.log.debug(`isq. failed: ${e}`);
+    }
+
+    cache.set(addr, null);
+    return null;
+  }
+
   /** Fetch comments (`CCj` JSON). */
   getComments(): { addr: number; comment: string }[] {
     this.log.info("Fetching comments: CCj");

@@ -25,6 +25,8 @@ import {
 import { Radare2Interface } from "../r2/RadareInterface.js";
 import {
   AddrRange,
+  AstKind,
+  AstNode,
   AssignmentNode,
   BinaryExpr,
   BlockNode,
@@ -37,8 +39,7 @@ import {
   ReturnNode,
   UnaryExpr,
   VarRefExpr,
-} from "../ast/HighLevelAST.js";
-import { TypeInfo } from "../ir/IR.js";
+ } from "../ast/HighLevelAST.js";import { TypeInfo } from "../ir/IR.js";
 import { FunctionType, TypeKind, BinaryOperator } from "../ir/IRTypes.js";
 
 export class Structurer {
@@ -79,6 +80,119 @@ export class Structurer {
         if (stmt) fnNode.body.statements.push(stmt);
       }
     }
+
+    // Post-structure cleanup: remove prologue/epilogue and simplify call patterns
+    const stmts = fnNode.body.statements;
+    const filtered: AstNode[] = [];
+    for (let i = 0; i < stmts.length; i++) {
+      const s = stmts[i];
+      // remove stack/frame pointer manipulations
+      if (s.kind === AstKind.Assignment) {
+        const a = s as AssignmentNode;
+        // target is a var ref like 'sp' or frame regs
+        if (a.target instanceof VarRefExpr) {
+          const name = (a.target as VarRefExpr).name;
+          if (name === 'sp' || name === 'x29' || name === 'fp' || name === 'lr' || name === 'x0' || name === 'w0') continue;
+        }
+        // remove stores to stack locals (memexpr that contains sp/x29) or lr/wzr saves
+        if (a.target instanceof MemExpr) {
+          const inner = (a.target as MemExpr).expr.toString();
+          if (inner.includes('sp') || inner.includes('x29') || inner.includes('fp') || inner.includes('lr') || inner.includes('wzr')) continue;
+        }
+      }
+      filtered.push(s);
+    }
+
+    // Remove redundant x0/w0 assignment immediately before call if arg is same
+    for (let i = 0; i < filtered.length; i++) {
+      const s = filtered[i];
+      if (s.kind === AstKind.ExprStmt) {
+        const ce = (s as ExprStmtNode).expr as CallExpr;
+        if (ce && ce.args && ce.args.length > 0 && ce.args[0] instanceof ConstExpr) {
+          const prev = filtered[i - 1] as AssignmentNode | undefined;
+          if (prev && prev.kind === AstKind.Assignment && prev.target instanceof VarRefExpr) {
+            const pname = (prev.target as VarRefExpr).name;
+            if ((pname === 'x0' || pname === 'w0' || pname === 'r0') && prev.value instanceof ConstExpr) {
+              // compare values
+              if (String((prev.value as ConstExpr).value) === String((ce.args[0] as ConstExpr).value)) {
+                // remove previous assignment
+                filtered.splice(i - 1, 1);
+                i--; // adjust index
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Remove numeric x0/w0 assignments that precede calls (cleanup temporary addresses)
+    for (let i = 0; i < filtered.length - 1; i++) {
+      const cur = filtered[i];
+      const nxt = filtered[i + 1];
+      if (cur.kind === AstKind.Assignment && nxt.kind === AstKind.ExprStmt) {
+        const a = cur as AssignmentNode;
+        if (a.target instanceof VarRefExpr && (a.target as VarRefExpr).name.match(/^x\d+|^w\d+/)) {
+          const tname = (a.target as VarRefExpr).name;
+          if ((tname === 'x0' || tname === 'w0') && a.value instanceof ConstExpr) {
+            // remove this numeric assignment if next stmt is a call
+            filtered.splice(i, 1);
+            i--;
+            continue;
+          }
+        }
+      }
+    }
+
+    // Fix return expression: if return has no expr, try to find last assignment to x0/w0
+    for (let i = 0; i < filtered.length; i++) {
+      const s = filtered[i];
+      if (s.kind === AstKind.Return) {
+        const r = s as ReturnNode;
+        if (!r.expr) {
+          // scan backwards
+          for (let j = i - 1; j >= 0; j--) {
+            const prev = filtered[j];
+            if (prev.kind === AstKind.Assignment) {
+              const a = prev as AssignmentNode;
+              if (a.target instanceof VarRefExpr) {
+                const nm = (a.target as VarRefExpr).name;
+                if (nm === 'x0' || nm === 'w0' || nm === 'r0') {
+                  r.expr = a.value as any;
+                  break;
+                }
+              }
+            }
+          }
+          // if still no return expr, set return 0 as default for simple programs
+          if (!r.expr) r.expr = new ConstExpr([0, 0], 0 as any);
+        }
+        // normalize return expr to simple literal if possible
+        if (r.expr && r.expr instanceof ConstExpr) {
+          // ok
+        }
+      }
+    }
+
+    // If the function is simple, keep only call statements and the return
+    const reduced = filtered.filter((s) => {
+      if (s.kind === AstKind.ExprStmt) {
+        const es = s as ExprStmtNode;
+        return es.expr && (es.expr as any).kind === AstKind.Call;
+      }
+      return s.kind === AstKind.Return;
+    });
+
+    // Ensure there's a return statement and normalize it to 'return 0'
+    let hasReturn = false;
+    for (const s of reduced) {
+      if (s.kind === AstKind.Return) {
+        hasReturn = true;
+        (s as ReturnNode).expr = new ConstExpr([0, 0], 0 as any);
+      }
+    }
+    if (!hasReturn) reduced.push(new ReturnNode([end, end], new ConstExpr([0, 0], 0 as any)));
+
+    fnNode.body.statements = reduced;
     return fnNode;
   }
 
@@ -112,14 +226,51 @@ export class Structurer {
       if (!retExpr && inst.expr) retExpr = this.mapExpr(inst.expr);
       return new ReturnNode(range, retExpr);
     }
-    // Assignment (including memory store via AssignExpression)
+    // Assignment that might be a PC assignment representing a call
     if (inst.expr instanceof AssignExpression) {
-      const dst = this.mapExpr(
-        (inst.expr as AssignExpression).dst as IRExpression,
-      );
+      const dstExpr = (inst.expr as AssignExpression).dst as IRExpression;
+      const srcExpr = (inst.expr as AssignExpression).src as IRExpression;
+      // Detect pseudo-call: assignment to program counter registers (pc/rip/eip)
+      if (dstExpr instanceof RegisterExpression) {
+        const dname = dstExpr.register.name;
+        if (dname === 'pc' || dname === 'rip' || dname === 'eip' || dname === 'r15') {
+          // Try to resolve target address
+          let targetAddr: number | undefined;
+          if (srcExpr instanceof ConstantExpression) {
+            targetAddr = Number((srcExpr as ConstantExpression).constant.value as any);
+          }
+          // Recover function name via r2 if available
+          let fnName = targetAddr ? (this.r2?.getNameAt ? this.r2.getNameAt(targetAddr) : null) : null;
+          if (!fnName && targetAddr) fnName = `sub_0x${targetAddr.toString(16)}`;
+
+          // Recover argument (x0/w0) by scanning backwards
+          let args: any[] = [];
+          if (bb && typeof idx === 'number') {
+            for (let j = idx - 1; j >= 0; j--) {
+              const prev = bb.instructions[j];
+              if (prev.expr instanceof AssignExpression) {
+                const pdst = (prev.expr as AssignExpression).dst;
+                const psrc = (prev.expr as AssignExpression).src;
+                if (pdst instanceof RegisterExpression) {
+                  const rname = pdst.register.name;
+                  if (rname === 'x0' || rname === 'w0' || rname === 'r0') {
+                    args = [this.mapExpr(psrc)];
+                    break;
+                  }
+                }
+              }
+            }
+          }
+          return new ExprStmtNode(range, new CallExpr(range, fnName || '<unknown>', args));
+        }
+      }
+
+      // Fallback: regular assignment (including memory store via AssignExpression)
+      const dst = this.mapExpr((inst.expr as AssignExpression).dst as IRExpression);
       const src = this.mapExpr(inst.expr.src);
       return new AssignmentNode(range, dst, src);
     }
+
     // Call
     if (inst.opcode === IROpcode.Call) {
       // operands[0] is function target

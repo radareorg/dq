@@ -105,6 +105,11 @@ export interface Radare2Interface {
   getStringAt?(addr: number): { string: string; offset?: number } | null;
 
   /**
+   * Try to resolve a symbol/flag name at an address (fd. / isq.).
+   */
+  getNameAt?(addr: number): string | null;
+
+  /**
    * Retrieve comments (`CCj`).
    */
   getComments(): { addr: number; comment: string }[];
