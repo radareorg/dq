@@ -96,6 +96,7 @@ export class Structurer {
     for (const bb of sorted) {
       for (const inst of bb.instructions) this.currentInsts.push(inst);
     }
+    try { this.log.info(`flattened instructions: ${this.currentInsts.map(i=>`[0x${i.addr.toString(16)}] ${i.toString()}`).join(' | ')}`); } catch(e) {}
 
     // Build local var map from IRFunction locals (map base:offset -> name)
     const localVarMap = new Map<string,string>();
@@ -209,17 +210,9 @@ export class Structurer {
           }
         }
         if (!defStr) defStr = "World";
-        // create initializer arg = (argc > 1) ? argv[1] : "World"
-        const cond = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 1 as any));
-        const trueExpr = new ArrayAccessExpr([0,0], new VarRefExpr([0,0], 'argv'), new ConstExpr([0,0], 1 as any));
-        const falseExpr = new ConstExpr([0,0], defStr as any);
-        const init = new ConditionalExpr([0,0], cond, trueExpr, falseExpr);
-        const t = TypeInfo.pointer(TypeInfo.integer(8));
-        // only add if not already planned
-        if (!preDecls.find(d => (d as any).name === 'arg')) preDecls.unshift(new VariableDeclNode([0,0], 'arg', t as any, init));
       } catch (e) {}
     }
-    // Insert any precomputed local declarations (e.g., synthesized arg initializer)
+    // Insert any precomputed local declarations (if any)
     for (const d of preDecls) fnNode.body.statements.push(d);
 
     // Now map instructions to statements using block-local indices when available
@@ -306,7 +299,68 @@ export class Structurer {
                 }
               } catch (e) {}
             }
-            // collect body statements (exclude init/cond/iter if they are within range) and filter to useful stmts
+            // attempt to infer missing init/cond from IR if not present
+            try {
+              if (!initNode) {
+                try {
+                  // attempt to infer loop variable memory location by scanning for memrefs used in loop blocks
+                  const memCount = new Map<string, {mr:any,count:number}>();
+                  for (const ci of this.currentInsts) {
+                    if (ci.addr < minAddr || ci.addr > maxAddr) continue;
+                    if (ci.expr instanceof AssignExpression) {
+                      const dst2 = (ci.expr as AssignExpression).dst;
+                      const src2 = (ci.expr as AssignExpression).src;
+                      if (dst2 instanceof MemoryExpression) {
+                        const mr2 = dst2.memref;
+                        if (mr2.base && typeof mr2.offset === 'number') {
+                          const k = `${mr2.base.name}:${mr2.offset}`;
+                          const cur = memCount.get(k) || {mr:mr2,count:0}; cur.count++; memCount.set(k,cur);
+                        }
+                      }
+                      // also consider loads from memory
+                      if (src2 instanceof MemoryExpression) {
+                        const mr2 = src2.memref;
+                        if (mr2.base && typeof mr2.offset === 'number') {
+                          const k = `${mr2.base.name}:${mr2.offset}`;
+                          const cur = memCount.get(k) || {mr:mr2,count:0}; cur.count++; memCount.set(k,cur);
+                        }
+                      }
+                    }
+                  }
+                  // pick most frequent memref in loop
+                  let topKey: string | undefined; let topCount = 0; let topMr: any = undefined;
+                  for (const [k,v] of memCount.entries()) { if (v.count > topCount) { topCount = v.count; topKey = k; topMr = v.mr; } }
+                  if (topKey && topMr) {
+                    // search backwards for init store to topKey
+                    for (let k = 0; k < this.currentInsts.length; k++) {
+                      // iterate forward to find first store before header
+                    }
+                    for (let k = this.currentInsts.length -1; k >=0; k--) {
+                      const ci = this.currentInsts[k];
+                      if (ci.addr >= minAddr && ci.addr <= maxAddr) continue;
+                      if (!(ci.expr instanceof AssignExpression)) continue;
+                      const dst2 = (ci.expr as AssignExpression).dst;
+                      const src2 = (ci.expr as AssignExpression).src;
+                      if (dst2 instanceof MemoryExpression) {
+                        const mr2 = dst2.memref;
+                        if (mr2.base && typeof mr2.offset === 'number') {
+                          const key2 = `${mr2.base.name}:${mr2.offset}`;
+                          try { this.log.info(`Inspect prior store @0x${ci.addr.toString(16)} -> ${key2} src=${(src2 && (src2 as any).toString? (src2 as any).toString() : String(src2))}`); } catch(e) {}
+                          if (key2 === topKey) {
+                            if (src2 instanceof ConstantExpression) { initNode = this.mapInstruction(ci); break; }
+                            if (src2 instanceof RegisterExpression) {
+                              const rn = (src2 as RegisterExpression).register.name.toLowerCase();
+                              if (rn === 'wzr' || rn === 'xzr' || rn === 'zr') { initNode = this.mapInstruction(ci); break; }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                } catch (e) {}
+              }
+            } catch (e) {}
+
             const bodyStmts:any[] = [];
             try {
               const kinds = [] as string[];

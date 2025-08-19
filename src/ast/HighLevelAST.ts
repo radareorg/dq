@@ -383,10 +383,12 @@ export abstract class ExprNode extends AstNode {
    ) {
      super(addrRange, typeInfo);
    }
-   toString(): string {
-     return `${this.value}`;
-   }
- }
+    toString(): string {
+      if (typeof this.value === 'string') {
+        try { return JSON.stringify(this.value); } catch (e) { return '"' + String(this.value).replace(/"/g,'\"') + '"'; }
+      }
+      return `${this.value}`;
+    } }
 
  export class EnumConstExpr extends ExprNode {
    readonly kind = AstKind.EnumConst;

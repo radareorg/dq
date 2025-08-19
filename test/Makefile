@@ -1,8 +1,8 @@
 # esiltest
 all:
-#	$(MAKE) hello_world
+	$(MAKE) hello_world
 #	$(MAKE) hello_param
-	$(MAKE) loop_for
+#	$(MAKE) loop_for
 
 loop_for:
 	@echo "==== decompiler output for hello-world ===="

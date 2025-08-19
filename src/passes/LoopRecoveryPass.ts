@@ -45,70 +45,96 @@ export class LoopRecoveryPass {
       const loopBlocks = new Set<number>();
       for (const b of blocks) if (b.addr >= header && b.addr <= tail) loopBlocks.add(b.addr);
 
-      // find iterInst in any loop block: last assignment where dst is mem or reg and src is binary op
-      let iterInst: IRInstruction | undefined;
-      let iterKey: string | undefined;
-      for (const b of blocks) {
-        if (b.addr < header || b.addr > tail) continue;
-        for (let i = b.instructions.length - 1; i >= 0; i--) {
-          const inst = b.instructions[i];
-          if (inst.expr instanceof AssignExpression) {
-            const dst = inst.expr.dst;
-            const src = inst.expr.src;
-            if ((dst instanceof MemoryExpression) || (dst instanceof RegisterExpression && String((dst as RegisterExpression).register.name).toLowerCase() !== 'pc')) {
-              iterInst = inst;
-              if (dst instanceof MemoryExpression) {
-                const mr = dst.memref;
-                iterKey = `${mr.base?.name}:${String(mr.offset)}`;
-              } else if (dst instanceof RegisterExpression) iterKey = dst.register.name;
-              break;
-            }
-          }
-        }
-        if (iterInst) break;
-      }
+       // find iterInst in any loop block: last assignment where dst is mem or reg and src is binary op
+       let iterInst: IRInstruction | undefined;
+       let iterKey: string | undefined;
+       for (const b of blocks) {
+         if (b.addr < header || b.addr > tail) continue;
+         for (let i = b.instructions.length - 1; i >= 0; i--) {
+           const inst = b.instructions[i];
+           if (inst.expr instanceof AssignExpression) {
+             const dst = inst.expr.dst;
+             const src = inst.expr.src;
+             if ((dst instanceof MemoryExpression) || (dst instanceof RegisterExpression && String((dst as RegisterExpression).register.name).toLowerCase() !== 'pc')) {
+               iterInst = inst;
+               if (dst instanceof MemoryExpression) {
+                 const mr = dst.memref;
+                 iterKey = `${mr.base?.name}:${String(mr.offset)}`;
+               } else if (dst instanceof RegisterExpression) iterKey = dst.register.name;
+               break;
+             }
+           }
+         }
+         if (iterInst) break;
+       }
+       // If iter is in a register, try to find a later store to memory within the loop that stores this register
+       if (iterInst && iterKey && !(iterKey.indexOf(':') >= 0)) {
+         const rname = iterKey;
+         for (const b of blocks) {
+           if (b.addr < header || b.addr > tail) continue;
+           for (const inst of b.instructions) {
+             if (inst.expr instanceof AssignExpression) {
+               const dst2 = inst.expr.dst;
+               const src2 = inst.expr.src;
+               if (dst2 instanceof MemoryExpression && src2 instanceof RegisterExpression && src2.register.name === rname) {
+                 const mr = dst2.memref;
+                 iterKey = `${mr.base?.name}:${String(mr.offset)}`;
+                 break;
+               }
+             }
+           }
+           if (iterKey.indexOf(':') >= 0) break;
+         }
+       }
 
-      // find initInst before header in flattened instruction list
-      let initInst: IRInstruction | undefined;
-      let condInst: IRInstruction | undefined;
-      if (iterKey) {
-        // flatten instrs
-        const allInsts: IRInstruction[] = [];
-        for (const b of blocks) for (const i of b.instructions) allInsts.push(i);
-        const idxHeader = allInsts.findIndex(i => i.addr === header);
-        if (idxHeader >= 0) {
-          for (let j = idxHeader - 1; j >= 0; j--) {
-            const inst = allInsts[j];
-            if (inst.expr instanceof AssignExpression) {
-              const dst = inst.expr.dst;
-              if (dst instanceof MemoryExpression) {
-                const mr = dst.memref;
-                const key = `${mr.base?.name}:${String(mr.offset)}`;
-                if (key === iterKey) { initInst = inst; break; }
-              } else if (dst instanceof RegisterExpression) {
-                if (dst.register.name === iterKey) { initInst = inst; break; }
-              }
-            }
-          }
-        }
-        // condInst: look in header block for cjmp/cmp or assign with binary expression using var
-        const headerBb = bbByAddr.get(header);
-        if (headerBb) {
-          for (const inst of headerBb.instructions) {
-            if (inst.opcode === IROpcode.CJmp || inst.opcode === IROpcode.Cmp) { condInst = inst; break; }
-            if (inst.expr instanceof AssignExpression) {
-              const src = inst.expr.src;
-              if (src instanceof BinaryOpExpression) {
-                // crude check: string contains var key
-                const s = src.toString(); if (s.indexOf(iterKey) >= 0) { condInst = inst; break; }
-              }
-            }
-          }
-        }
-      }
+       // find initInst before header in flattened instruction list
+       let initInst: IRInstruction | undefined;
+       let condInst: IRInstruction | undefined;
+       if (iterKey) {
+         // flatten instrs
+         const allInsts: IRInstruction[] = [];
+         for (const b of blocks) for (const i of b.instructions) allInsts.push(i);
+         // find first instruction at or after header to serve as header index
+         const idxHeader = allInsts.findIndex(i => i.addr >= header && i.addr <= tail);
+         if (idxHeader >= 0) {
+           // debug: print few instructions before header
+           try {
+             const start = Math.max(0, idxHeader - 10);
+             const ctx = allInsts.slice(start, Math.min(allInsts.length, idxHeader + 5)).map(i => `0x${i.addr.toString(16)}:${i.toString()}`);
+             (require('../utils/Logger.js') as any).default?.info?.(`LoopRecovery: context insts around header 0x${header.toString(16)} -> ${ctx.join(' | ')}`);
+           } catch(e) {}
+           for (let j = idxHeader - 1; j >= 0; j--) {
+             const inst = allInsts[j];
+             if (inst.expr instanceof AssignExpression) {
+               const dst = inst.expr.dst;
+               if (dst instanceof MemoryExpression) {
+                 const mr = dst.memref;
+                 const key = `${mr.base?.name}:${mr.offset}`;
+                 if (key === iterKey) { initInst = inst; break; }
+               } else if (dst instanceof RegisterExpression) {
+                 if (dst.register.name === iterKey) { initInst = inst; break; }
+               }
+             }
+           }
+         }
 
-      loops.push({header, tail, blocks: loopBlocks, initInst, condInst, iterInst});
-    }
+         // condInst: look in header block for cjmp/cmp or assign with binary expression using var
+         const headerBb = bbByAddr.get(header);
+         if (headerBb) {
+           for (const inst of headerBb.instructions) {
+             if (inst.opcode === IROpcode.CJmp || inst.opcode === IROpcode.Cmp) { condInst = inst; break; }
+             if (inst.expr instanceof AssignExpression) {
+               const src = inst.expr.src;
+               if (src instanceof BinaryOpExpression) {
+                 // crude check: string contains var key
+                 const s = src.toString(); if (s.indexOf(iterKey) >= 0) { condInst = inst; break; }
+               }
+             }
+           }
+         }
+       }
+
+       loops.push({header, tail, blocks: loopBlocks, initInst, condInst, iterInst});    }
 
     return loops;
   }
