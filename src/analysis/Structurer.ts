@@ -37,6 +37,8 @@ import {
   ExprStmtNode,
   EnumConstExpr,
   FunctionNode,
+  LoopNode,
+  LoopType,
   MemExpr,
   ProgramNode,
   ReturnNode,
@@ -58,7 +60,7 @@ export class Structurer {
   /**
    * Entry: build a high-level AST FunctionNode from IRFunction.
    */
-  structure(irf: IRFunction, argSnapshots?: Map<number, any>): FunctionNode {
+  structure(irf: IRFunction, argSnapshots?: Map<number, any>, loops?: any[]): FunctionNode {
     // Build signature: return type and args
     // Build function signature
     const sig: FunctionType = {
@@ -186,6 +188,8 @@ export class Structurer {
     (this as any).localVarMap = localVarMap;
     // store argSnapshots (if provided) so recoverCallArgs can consult precise state
     (this as any).argSnapshots = argSnapshots;
+    // store loops if provided
+    (this as any).loops = loops || [];
     if (localVarMap.size > 0) this.log.debug(`Local var map built for ${irf.name}`);
     // Debug: print local var keys
     try { this.log.debug(`localVarMap keys: ${Array.from(localVarMap.keys()).join(',')}`); } catch (e) {}
@@ -226,6 +230,126 @@ export class Structurer {
         if (stmt) fnNode.body.statements.push(stmt);
       }
     }
+
+    // If loop recovery information is available, try to synthesize LoopNode AST entries
+    try {
+      const loopsList = loops || (this as any).loops || [];
+      if (loopsList && loopsList.length > 0) {
+        for (const loop of loopsList) {
+          try {
+            if (!loop || !loop.blocks) continue;
+            const lb = loop.blocks instanceof Set ? Array.from(loop.blocks) : (loop.blocks || []);
+            if (lb.length === 0) continue;
+            const minAddr = Math.min(...lb);
+            const maxAddr = Math.max(...lb);
+            // find statement indices in fnNode.body.statements that fall into the loop range
+            const stmtAddrs = fnNode.body.statements.map((s:any) => (s && s.addrRange ? s.addrRange[0] : undefined));
+            let firstIdx = -1, lastIdx = -1;
+            for (let si = 0; si < stmtAddrs.length; si++) {
+              const a = stmtAddrs[si];
+              if (typeof a === 'number' && a >= minAddr && a <= maxAddr) {
+                if (firstIdx === -1) firstIdx = si;
+                lastIdx = si;
+              }
+            }
+            if (firstIdx === -1 || lastIdx === -1) continue;
+            // build loop components
+            let initNode:any = undefined;
+            let condNode:any = undefined;
+            let iterNode:any = undefined;
+            if (loop.initInst) {
+              // find corresponding stmt by addr
+              const idx = fnNode.body.statements.findIndex((s:any)=> s && s.addrRange && s.addrRange[0] === loop.initInst.addr);
+              if (idx >= 0) initNode = fnNode.body.statements[idx];
+              else initNode = this.mapInstruction(loop.initInst);
+            }
+            if (loop.condInst) {
+              // prefer mapping the expr src if assign
+              try { if ((loop.condInst as any).expr && (loop.condInst as any).expr.src) condNode = this.mapExpr((loop.condInst as any).expr.src); else condNode = this.mapInstruction(loop.condInst); } catch(e) { condNode = this.mapInstruction(loop.condInst); }
+            } else {
+              // try to find a cmp/cjmp inside the loop range
+              try {
+                const cmpInst = this.currentInsts.find((ci) => ci.addr >= minAddr && ci.addr <= maxAddr && (ci.opcode === IROpcode.CJmp || ci.opcode === IROpcode.Cmp));
+                if (cmpInst) {
+                  if (cmpInst.expr) {
+                    try { condNode = this.mapExpr((cmpInst.expr as any).src || cmpInst.expr); } catch (e) { condNode = this.mapInstruction(cmpInst); }
+                  } else {
+                    condNode = this.mapInstruction(cmpInst);
+                  }
+                }
+              } catch (e) {}
+            }
+            if (loop.iterInst) {
+              const idx = fnNode.body.statements.findIndex((s:any)=> s && s.addrRange && s.addrRange[0] === loop.iterInst.addr);
+              if (idx >= 0) iterNode = fnNode.body.statements[idx];
+              else iterNode = this.mapInstruction(loop.iterInst);
+            }
+            // attempt to synthesize initNode if missing by finding prior store to same memref
+            if (!initNode && loop.iterInst && (loop.iterInst as any).expr instanceof AssignExpression) {
+              try {
+                const dst = (loop.iterInst as any).expr.dst;
+                if (dst instanceof MemoryExpression) {
+                  const mr = (dst as MemoryExpression).memref;
+                  if (mr.base && typeof mr.offset === 'number') {
+                    const key = `${mr.base.name}:${mr.offset}`;
+                    const prior = this.currentInsts.slice().reverse().find((ci) => {
+                      if (ci.addr >= (loop.header || minAddr)) return false;
+                      if (!(ci.expr instanceof AssignExpression)) return false;
+                      const dst2 = (ci.expr as AssignExpression).dst;
+                      if (!(dst2 instanceof MemoryExpression)) return false;
+                      const mr2 = (dst2 as MemoryExpression).memref;
+                      if (!mr2.base || typeof mr2.offset !== 'number') return false;
+                      return `${mr2.base.name}:${mr2.offset}` === key;
+                    });
+                    if (prior) initNode = this.mapInstruction(prior);
+                  }
+                }
+              } catch (e) {}
+            }
+            // collect body statements (exclude init/cond/iter if they are within range) and filter to useful stmts
+            const bodyStmts:any[] = [];
+            try {
+              const kinds = [] as string[];
+              for (let si = firstIdx; si <= lastIdx; si++) {
+                const s = fnNode.body.statements[si];
+                const sa = s && s.addrRange ? s.addrRange[0] : undefined;
+                kinds.push(`${si}:kind=${(s && (s.kind !== undefined) ? s.kind : 'unknown')} addr=${sa ? '0x'+sa.toString(16) : 'na'}`);
+              }
+              this.log.info(`Loop candidate stmts: ${kinds.join('; ')}`);
+            } catch (e) {}
+            for (let si = firstIdx; si <= lastIdx; si++) {
+              const s = fnNode.body.statements[si];
+              const sa = s && s.addrRange ? s.addrRange[0] : undefined;
+              if (loop.initInst && sa === loop.initInst.addr) continue;
+              if (loop.condInst && sa === loop.condInst.addr) continue;
+              if (loop.iterInst && sa === loop.iterInst.addr) continue;
+              // Filter: keep calls, assignments to locals, variable declarations, returns
+              try {
+                if (s.kind === AstKind.ExprStmt) {
+                  const es = s as ExprStmtNode;
+                  if ((es.expr as any).kind === AstKind.Call) bodyStmts.push(s);
+                } else if (s.kind === AstKind.Assignment) {
+                  const an = s as AssignmentNode;
+                  if (an.target instanceof VarRefExpr) {
+                    const localNamesSet = new Set(Array.from(localVarMap.values()));
+                    if (localNamesSet.has((an.target as VarRefExpr).name)) bodyStmts.push(s);
+                  }
+                } else if (s.kind === AstKind.VariableDecl || s.kind === AstKind.Return) {
+                  bodyStmts.push(s);
+                }
+              } catch (e) {}
+            }
+            try { this.log.info(`Loop selected body stmts: ${bodyStmts.map((s:any)=> (s && s.addrRange ? '0x'+s.addrRange[0].toString(16):'na')+'['+s.kind+']').join(', ')}`); } catch(e) {}
+            try { this.log.info(`Loop init=${initNode ? (initNode.toString?initNode.toString():String(initNode)) : 'none'} cond=${condNode ? (condNode.toString?condNode.toString():String(condNode)) : 'none'} iter=${iterNode ? (iterNode.toString?iterNode.toString():String(iterNode)) : 'none'}`); } catch(e) {}
+            const addrRange:any = [loop.header || minAddr, loop.tail || maxAddr];
+            const bodyNode = new BlockNode(addrRange, bodyStmts);
+            const lnode = new LoopNode(addrRange, LoopType.For, initNode, condNode, iterNode, bodyNode);
+            // replace statements in fnNode.body.statements with the loop node
+            fnNode.body.statements.splice(firstIdx, lastIdx - firstIdx + 1, lnode);
+          } catch (e) { }
+        }
+      }
+    } catch (e) {}
 
     // Ensure locals referenced in statements have a VariableDecl if not already present
     try {
@@ -355,14 +479,14 @@ export class Structurer {
       }
     }
 
-    // If the function is simple, keep only call statements and the return
+    // If the function is simple, keep only call statements, loops and the return
     const reduced = filtered.filter((s) => {
       if (s.kind === AstKind.ExprStmt) {
         const es = s as ExprStmtNode;
         return es.expr && (es.expr as any).kind === AstKind.Call;
       }
-      // preserve variable declarations and return statements
-      return s.kind === AstKind.Return || s.kind === AstKind.VariableDecl;
+      // preserve variable declarations, return statements and loops
+      return s.kind === AstKind.Return || s.kind === AstKind.VariableDecl || s.kind === AstKind.Loop;
     });
 
     // Ensure there's a return statement and normalize it to 'return 0'

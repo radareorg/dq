@@ -10,6 +10,7 @@ import { CCodeGenerator } from "./codegen/CCodeGenerator.js";
 import { R2Exporter } from "./export/r2export.js";
 import { Logger } from "./utils/Logger.js";
 import { ReachingDefsPass } from "./passes/ReachingDefsPass.js";
+import { LoopRecoveryPass } from "./passes/LoopRecoveryPass.js";
 
 const log = new Logger("main");
 
@@ -56,10 +57,17 @@ function runDecompiler(options: DecompilerOptions): void {
     // Run argument recovery pass to compute snapshots used for call-arg recovery
     const rdPass = new ReachingDefsPass();
     const snapshots = rdPass.analyze(irFn);
+    log.info('ReachingDefsPass produced ' + String(snapshots.size) + ' snapshots for ' + irFn.name);
+
+    // Run loop recovery pass for diagnostics
+    const lp = new LoopRecoveryPass();
+    const loops = lp.analyze(irFn);
+    try { log.info('loops: ' + JSON.stringify((loops || []).map((l:any)=>({header:l.header,tail:l.tail,hasInit:!!l.initInst,hasCond:!!l.condInst,hasIter:!!l.iterInst}))) ); } catch(e) {}
 
     const structurer = new Structurer(r2);
-    // pass snapshots into structurer.structure as second optional parameter
-    const astFn = structurer.structure(irFn, snapshots);
+    // pass snapshots and loops into structurer.structure as optional parameters
+    const astFn = structurer.structure(irFn, snapshots, loops);
+
 
     const typer = new TypePropagator();
     typer.propagate(astFn);
