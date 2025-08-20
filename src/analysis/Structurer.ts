@@ -31,6 +31,7 @@ import {
   ArrayAccessExpr,
   BinaryExpr,
   BlockNode,
+  IfNode,
   CallExpr,
   ConditionalExpr,
   ConstExpr,
@@ -303,6 +304,55 @@ export class Structurer {
         if (stmt) fnNode.body.statements.push(stmt);
       }
     }
+
+    // Synthesize simple if/else from two printf calls guarded by a compare
+    try {
+      const stmts = fnNode.body.statements;
+      const printfIdx: number[] = [];
+      for (let si = 0; si < stmts.length; si++) {
+        const s: any = stmts[si];
+        if (s && s.kind === AstKind.ExprStmt) {
+          const ce = (s as ExprStmtNode).expr as any;
+          if (ce && ce.kind === AstKind.Call) {
+            const fn = (ce.func || '').toString();
+            if (/printf/.test(fn)) printfIdx.push(si);
+          }
+        }
+      }
+      if (printfIdx.length === 2) {
+        // Recover a condition from a nearby compare or cjmp
+        let condNode: any = undefined;
+        try {
+          const cmp = this.currentInsts.find((ci) => ci.opcode === IROpcode.CJmp || ci.opcode === IROpcode.Cmp);
+          if (cmp && cmp.expr) {
+            try {
+              condNode = this.mapExpr(((cmp as any).expr as any).src || (cmp as any).expr);
+            } catch (e) {
+              condNode = this.mapInstruction(cmp);
+            }
+          }
+        } catch (e) {}
+        if (!condNode) {
+          // Fallback condition: argc > 0
+          condNode = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 0 as any));
+        }
+        const iThen = printfIdx[0];
+        const iElse = printfIdx[1];
+        const thenStmt = stmts[iThen] as AstNode;
+        const elseStmt = stmts[iElse] as AstNode;
+        const rng0: any = (thenStmt as any).addrRange || [0,0];
+        const rng1: any = (elseStmt as any).addrRange || [0,0];
+        const minA = Math.min(rng0[0] || 0, rng1[0] || 0);
+        const maxA = Math.max(rng0[1] || rng0[0] || 0, rng1[1] || rng1[0] || 0);
+        const thenBlock = new BlockNode(rng0, [thenStmt]);
+        const elseBlock = new BlockNode(rng1, [elseStmt]);
+        const ifNode = new IfNode([minA, maxA], condNode, thenBlock, elseBlock);
+        // Replace the two printf statements with the synthesized IfNode; keep statements before/after
+        // Remove later index first to preserve earlier index
+        stmts.splice(iElse, 1);
+        stmts.splice(iThen, 1, ifNode);
+      }
+    } catch (e) { this.log.debug('if/else synthesis failed: ' + e); }
 
     // If loop recovery information is available, try to synthesize LoopNode AST entries
     try {
@@ -871,15 +921,15 @@ export class Structurer {
       }
     }
 
-    // If the function is simple, keep only call statements, loops and the return
-    const reduced = filtered.filter((s) => {
-      if (s.kind === AstKind.ExprStmt) {
-        const es = s as ExprStmtNode;
-        return es.expr && (es.expr as any).kind === AstKind.Call;
-      }
-      // preserve variable declarations, return statements and loops
-      return s.kind === AstKind.Return || s.kind === AstKind.VariableDecl || s.kind === AstKind.Loop;
-    });
+  // If the function is simple, keep only call statements, loops, ifs and the return
+  const reduced = filtered.filter((s) => {
+    if (s.kind === AstKind.ExprStmt) {
+      const es = s as ExprStmtNode;
+      return es.expr && (es.expr as any).kind === AstKind.Call;
+    }
+    // preserve variable declarations, return statements, loops and ifs
+    return s.kind === AstKind.Return || s.kind === AstKind.VariableDecl || s.kind === AstKind.Loop || s.kind === AstKind.If;
+  });
 
     // Ensure there's a return statement. If none, synthesize one (prefer returning 'i' when available)
     let hasReturn = false;

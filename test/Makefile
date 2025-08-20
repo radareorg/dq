@@ -3,7 +3,7 @@
 ## and reports a summary without stopping at first failure.
 
 .PHONY: all test bins clean \
-        test-hello-world test-hello-param test-loop-for \
+        test-hello-world test-hello-param test-loop-for test-ifelse \
         summarize check-r2 esiltest
 
 # Tools and paths
@@ -15,13 +15,36 @@ OUTDIR := .out
 all: test
 
 test: check-r2 bins \
-      test-hello-world test-hello-world-python test-hello-param test-loop-for test-hello-x64 summarize
+      test-hello-world test-hello-world-python test-hello-param test-loop-for test-ifelse test-hello-x64 summarize
 
 ## Build sample binaries (no-op if already built)
 bins:
 	@$(MAKE) -C $(BINDIR)/hello-world >/dev/null
 	@$(MAKE) -C $(BINDIR)/hello-param >/dev/null
 	@$(MAKE) -C $(BINDIR)/loop-for >/dev/null
+	@$(MAKE) -C $(BINDIR)/ifelse >/dev/null
+
+## Test: if/else
+test-ifelse:
+	@mkdir -p $(OUTDIR)
+	@echo "==== original C source for ifelse ===="
+	@sed -n '1,200p' $(BINDIR)/ifelse/ifelse.c
+	@echo "==== decompiler output for ifelse ===="
+	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/ifelse/ifelse \
+	  > $(OUTDIR)/ifelse.out 2>$(OUTDIR)/ifelse.err || true
+	@cat $(OUTDIR)/ifelse.out
+	@echo "==== assertions (ifelse) ===="
+	@rc=0; \
+	grep -Eq "\\bif \\(" $(OUTDIR)/ifelse.out || { echo "Missing 'if ('"; rc=1; }; \
+	grep -q "else" $(OUTDIR)/ifelse.out || { echo "Missing 'else'"; rc=1; }; \
+	grep -q "One" $(OUTDIR)/ifelse.out || { echo "Missing 'One' literal"; rc=1; }; \
+	grep -q "Two" $(OUTDIR)/ifelse.out || { echo "Missing 'Two' literal"; rc=1; }; \
+	grep -Eq "printf|print\\(" $(OUTDIR)/ifelse.out || { echo "Missing printf/print call(s)"; rc=1; }; \
+	if [ $$rc -eq 0 ]; then \
+	  echo PASS > $(OUTDIR)/ifelse.ok; rm -f $(OUTDIR)/ifelse.fail; echo "PASS ifelse"; \
+	else \
+	  echo FAIL > $(OUTDIR)/ifelse.fail; rm -f $(OUTDIR)/ifelse.ok; echo "FAIL ifelse"; \
+	fi; exit 0
 
 ## Ensure r2 and plugin exist
 check-r2:
