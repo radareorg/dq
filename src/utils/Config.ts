@@ -25,7 +25,7 @@ export class Config {
 
   private store = new Map<string, ConfigValue>();
   private defaults: Record<string, ConfigValue> = {
-    'reflow.debug': 'info',
+    'reflow.debug': 'error', // info for debug tests
     'reflow.passes': 'ConstProp',
     'reflow.lang': 'C',
     'reflow.analysis.reachingdefs': true,

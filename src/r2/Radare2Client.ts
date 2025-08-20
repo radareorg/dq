@@ -25,6 +25,21 @@ export class Radare2Client implements Radare2Interface {
   private r2!: any;
   private log = new Logger("r2");
 
+  /**
+   * Read a radare2 variable/value using the `%` command, e.g. `%ENVNAME`.
+   * Returns the trimmed string or undefined if unavailable.
+   */
+  getVar(name: string): string | undefined {
+    try {
+      this.r2 = r2;
+      const out = this.r2.cmd('%' + String(name));
+      const s = (out || '').trim();
+      return s.length ? s : undefined;
+    } catch (_e) {
+      return undefined;
+    }
+  }
+
   /** Open a binary (file path) in radare2. */
   openBinary(path: string): void {
     this.log.info(`Opening binary: ${path}`);

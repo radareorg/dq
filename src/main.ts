@@ -30,7 +30,20 @@ interface DecompilerOptions {
  */
 function runDecompiler(options: DecompilerOptions): void {
   const r2 = new Radare2Client();
-  // Set logger level from config
+  // Honor REFLOW_DEBUG environment via r2 "%" helper
+  // If set to 1/true/debug, enable debug logs; if set to a level, use it
+  try {
+    const envDbg = r2.getVar?.('REFLOW_DEBUG');
+    if (envDbg) {
+      const val = String(envDbg).trim().toLowerCase();
+      let level = 'debug';
+      if (val === '1' || val === 'true' || val === 'yes' || val === 'on') level = 'debug';
+      else if (val === '0' || val === 'false' || val === 'no' || val === 'off') level = 'info';
+      else if (val === 'debug' || val === 'info' || val === 'warn' || val === 'error') level = val;
+      GlobalConfig.set('reflow.debug', level);
+    }
+  } catch {}
+  // Set logger level from config (default silences debug unless explicitly enabled)
   const dbg = GlobalConfig.getString('reflow.debug') || 'info';
   Logger.setLevel(dbg);
   // Preload radare2 type information (functions, structs, enums) so the decompiler
