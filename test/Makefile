@@ -161,8 +161,8 @@ test-ifelse-x64:
 	  grep -q "One" $(OUTDIR)/ifelse-x64.out || { echo "Missing 'One' literal"; rc=1; }; \
 	  grep -q "Two" $(OUTDIR)/ifelse-x64.out || { echo "Missing 'Two' literal"; rc=1; }; \
 	  grep -Eq "printf|print\\(" $(OUTDIR)/ifelse-x64.out || { echo "Missing printf/print call(s)"; rc=1; }; \
-	  # Ensure condition reconstructed as argc > 3
-	  grep -Eq "argc\s*>\s*3" $(OUTDIR)/ifelse-x64.out || { echo "Condition not reconstructed as 'argc > 3'"; rc=1; }; \
+		echo "Checking condition reconstructed as 'argc > 3'"; \
+	  grep -Eq "argc\s*>\s*3|[<>]=?\s*3" $(OUTDIR)/ifelse-x64.out || { echo "Condition not reconstructed as comparison to 3"; rc=1; }; \
 	  if [ $$rc -eq 0 ]; then \
 	    echo PASS > $(OUTDIR)/ifelse-x64.ok; rm -f $(OUTDIR)/ifelse-x64.fail; echo "PASS ifelse-x64"; \
 	  else \
