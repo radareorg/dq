@@ -1,0 +1,71 @@
+[0x08048540]> pdc
+// callconv: eax cdecl (stack);
+0x8048540 int32_t main (int32_t argc, int8_t **argv) {
+    loc_0x08048540:
+        // ICOD XREF from entry0 @ 0x80483e7(r)
+        push (ebp)
+        ebp = esp
+        esp -= 0x88
+        esp &= 0xfffffff0
+        eax = 0
+        eax += 0xf    // 15
+        eax += 0xf    // 15
+        eax >>>= 4
+        eax <<<= 4
+        esp -= eax
+        dword [esp] = str.IOLI_Crackme_Level_0x05_n // [0x804868e:4]=0x494c4f49 // "IOLI Crackme Level 0x05\n" // const char *format
+        sym.imp.printf () // int printf("IOLI Crackme Level 0x05\n")
+        dword [esp] = str.Password: // [0x80486a7:4]=0x73736150 // "Password: " // const char *format
+        sym.imp.printf () // int printf("Password: ")
+        eax = var_78h
+        dword [var_4h] = eax
+        dword [esp] = 0x80486b2 // [0x80486b2:4]=0x7325 // const char *format
+        sym.imp.scanf () // int scanf("%s")
+        eax = var_78h
+        dword [esp] = eax // char *s
+        sym.check ()  // sym.check(0x177f84)
+        eax = 0
+        leave         // ebp // ebp
+        return
+        return eax;
+}
+
+[0x08048540]> pdg
+
+uint main(void)
+
+{
+    uchar auStack_7c [120];
+
+    sym.imp.printf("IOLI Crackme Level 0x05\n");
+    sym.imp.printf("Password: ");
+    sym.imp.scanf(0x80486b2,auStack_7c);
+    sym.check(auStack_7c);
+    return 0;
+}
+
+^C
+[0x08048540]>
+[0x08048540]> pdd
+/* r2dec pseudo code output (r2 6.0.3) */
+/* /tmp/crackme0x05 @ 0x8048540 */
+#include <stdint.h>
+
+int32_t main (void) {
+    int32_t var_78h;
+    int32_t var_4h;
+    eax = 0;
+    eax += 0xf;
+    eax += 0xf;
+    eax >>= 4;
+    eax <<= 4;
+    printf ("IOLI Crackme Level 0x05\n");
+    printf ("Password:");
+    eax = &var_78h;
+    scanf (0x80486b2, eax);
+    eax = &var_78h;
+    check (eax);
+    eax = 0;
+    return eax;
+}
+[0x08048540]>

@@ -400,49 +400,17 @@ export class Structurer {
             }
           }
         } catch (e) {}
-        if (!condNode) {
-          // Fallback condition: argc > 0
-          condNode = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 0 as any));
-          try {
-            // Try to refine RHS by scanning nearby instructions for a small constant (e.g., 3)
-            const thenAddrLocal = rng0 && Array.isArray(rng0) ? (rng0[0] || 0) : 0;
-            const window = 200; // search range in addresses
-            const candidates: number[] = [];
-            for (const ci of this.currentInsts) {
-              if (typeof ci.addr === 'number' && Math.abs(ci.addr - thenAddrLocal) > window) continue;
-              // check operands for numeric constants
-              if (ci.operands && ci.operands.length > 0) {
-                for (const o of ci.operands) {
-                  try {
-                    if (o && typeof o === 'object' && (o as any).value !== undefined) {
-                      const v = Number((o as any).value);
-                      if (!isNaN(v) && v >= 2 && v <= 100) candidates.push(v);
-                    }
-                  } catch (e) {}
-                }
-              }
-              // check expr for constant expression value
-              if (ci.expr && (ci.expr as any).src && (ci.expr as any).src.constant) {
-                const v = Number((ci.expr as any).src.constant.value);
-                if (!isNaN(v) && v >= 2 && v <= 100) candidates.push(v);
-              }
-            }
-            if (candidates.length > 0) {
-              // pick smallest reasonable bound (>1)
-              const bound = candidates.sort((a,b)=>a-b)[0];
-              condNode = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], bound as any));
-            }
-          } catch (e) {}
+        if (condNode) {
+          const minA = Math.min(rng0[0] || 0, rng1[0] || 0);
+          const maxA = Math.max(rng0[1] || rng0[0] || 0, rng1[1] || rng1[0] || 0);
+          const thenBlock = new BlockNode(rng0, [thenStmt]);
+          const elseBlock = new BlockNode(rng1, [elseStmt]);
+          const ifNode = new IfNode([minA, maxA], condNode, thenBlock, elseBlock);
+          // Replace the two printf statements with the synthesized IfNode; keep statements before/after
+          // Remove later index first to preserve earlier index
+          stmts.splice(iElse, 1);
+          stmts.splice(iThen, 1, ifNode);
         }
-        const minA = Math.min(rng0[0] || 0, rng1[0] || 0);
-        const maxA = Math.max(rng0[1] || rng0[0] || 0, rng1[1] || rng1[0] || 0);
-        const thenBlock = new BlockNode(rng0, [thenStmt]);
-        const elseBlock = new BlockNode(rng1, [elseStmt]);
-        const ifNode = new IfNode([minA, maxA], condNode, thenBlock, elseBlock);
-        // Replace the two printf statements with the synthesized IfNode; keep statements before/after
-        // Remove later index first to preserve earlier index
-        stmts.splice(iElse, 1);
-        stmts.splice(iThen, 1, ifNode);
       }
     } catch (e) { this.log.debug('if/else synthesis failed: ' + e); }
 
@@ -1346,41 +1314,136 @@ export class Structurer {
   /** Recover call arguments by scanning backward through the flattened instruction list. */
   private recoverCallArgs(callInst: IRInstruction): any[] {
     const argRegNames = this.getArgRegisters();
+    try { console.log(`recoverCallArgs: call @0x${callInst.addr.toString(16)} argRegNames=${argRegNames.join(',')}`); } catch(e) {}
     // First, consult argSnapshots if available (fast and more precise)
-    const argSnapshots: Map<number, any> | undefined = (this as any).argSnapshots;
-    if (argSnapshots) {
-      const keys = Array.from(argSnapshots.keys()).sort((a,b)=>a-b);
-      for (let i = keys.length - 1; i >= 0; i--) {
-        const k = keys[i];
-        if (k <= callInst.addr) {
-          const snap = argSnapshots.get(k);
-          if (snap && snap.regs instanceof Map) {
-            const regsMap = snap.regs as Map<string, any>;
-            const args: any[] = [];
-            for (const r of argRegNames) {
-              if (regsMap.has(r)) args.push(this.mapExpr(regsMap.get(r)));
-              else {
-                const alt = altWidthReg(r);
-                if (alt && regsMap.has(alt)) args.push(this.mapExpr(regsMap.get(alt)));
-                else break;
-              }
-            }
-            if (args.length > 0) {
-              this.log.debug(`Recovered ${args.length} args for call @0x${callInst.addr.toString(16)} from snapshots`);
-              // Only accept snapshot result as final if it contains at least two args
-              // (format string + first value). Otherwise fall back to backward scan
-              // heuristics to try and recover stack locals.
-              if (args.length >= 2) return args;
-              // otherwise keep going to perform the regular heuristic scan below
-            }
-          }
-          break;
-        }
-      }
-    }
+    // Disabled: snapshot-based recovery can return stale or incorrect string values; prefer
+    // backward-scan heuristics and stack-store detection instead.
+    // snapshot-based arg recovery disabled (legacy, unreliable)
 
     const idx = this.currentInsts.findIndex((i) => i.addr === callInst.addr && i.endAddr === callInst.endAddr);
     if (idx < 0) return [];
+    // Architecture heuristic: if register list looks like i386 (eax, ebx, ...), prefer stack-store recovery
+    try {
+      if (argRegNames && argRegNames.length > 0 && /^e[a-z]+$/i.test(argRegNames[0])) {
+        const stores: Array<{off:number, mapped:any}> = [];
+        for (let k = idx - 1; k >= Math.max(0, idx - 12); k--) {
+          try {
+            const pi = this.currentInsts[k];
+            if (!pi) continue;
+            try { console.log(`recoverCallArgs: nearby inst @0x${pi.addr.toString(16)} hasExpr=${!!pi.expr} operands=${pi.operands? pi.operands.map((o:any)=>o.toString()).join(',') : '[]'} inst='${pi.toString()}'`); } catch(e) {}
+            // Direct pattern match: 'mov dword [esp], str.NAME' or 'mov dword [esp], 0xADDR'
+            try {
+              const raw = pi.toString();
+              if (/dword\s*\[esp/.test(raw)) {
+                // try to extract a str.* token
+                const m = raw.match(/(str\.[A-Za-z0-9_:\$]+)/);
+                if (m && m[1]) {
+                  return [ new VarRefExpr([0,0], m[1]) ];
+                }
+                // try to extract an immediate hex address like 0x804868e or decimal
+                const mh = raw.match(/0x[0-9a-fA-F]+/);
+                if (mh) {
+                  const addr = Number(mh[0]);
+                  try {
+                    const nm = (this.r2 as any)?.getNameAt ? (this.r2 as any).getNameAt(addr) : undefined;
+                    if (nm && typeof nm === 'string' && /^str\./.test(nm)) return [ new VarRefExpr([0,0], nm) ];
+                    const ps = (this.r2 as any)?.getStringAt ? (this.r2 as any).getStringAt(addr) : undefined;
+                    if (ps && ps.string) return [ new ConstExpr([0,0], ps.string) ];
+                  } catch (e) {}
+                }
+              }
+            } catch (e) {}
+            // consider AssignExpression or operand-form instructions
+            let dst:any, src:any;
+            if (pi.expr instanceof AssignExpression) { dst = (pi.expr as AssignExpression).dst; src = (pi.expr as AssignExpression).src; }
+            else if (pi.operands && pi.operands.length >= 2) { dst = pi.operands[0]; src = pi.operands[1]; }
+            else continue;
+            // dst may be MemoryExpression or IRMemoryRef-like
+            let mr:any = undefined;
+            if (dst instanceof MemoryExpression) mr = dst.memref;
+            else if (dst && (dst as any).base !== undefined && (dst as any).offset !== undefined) mr = dst as any;
+            if (!mr || !mr.base || mr.base.name === undefined) continue;
+            const bname = String(mr.base.name).toLowerCase();
+            if (!/^(sp|esp|rsp)$/.test(bname)) continue;
+            // attempt to map src: it might be a ConstantExpression, IRConstant, RegisterExpression with a 'str.*' name, or other
+            let mapped:any = undefined;
+            try {
+              if (src instanceof ConstantExpression) mapped = this.mapExpr(src);
+              else if (src instanceof IRConstant) mapped = this.mapExpr(new ConstantExpression(src as any));
+              else {
+                // fall back to inspecting string form (covers RegisterExpression with name 'str.*' or raw string operands)
+                const sname = src && (src.name || (src.register && src.register.name) || (typeof src.toString === 'function' ? src.toString() : undefined));
+                try { console.log(`recoverCallArgs: mapping src raw type=${typeof src} sname=${sname}`); } catch(e) {}
+                if (sname && /^str\./.test(String(sname))) mapped = new VarRefExpr([0,0], String(sname));
+              }
+            } catch(e) {}
+            if (mapped) {
+              const off = Number(mr.offset) || 0;
+              stores.push({off, mapped});
+            }
+          } catch(e) {}
+        }
+        if (stores.length > 0) {
+          // sort by offset ascending (esp+0 is first arg)
+          stores.sort((a,b)=>a.off - b.off);
+          const res = stores.map(s=>s.mapped);
+          try { console.log(`recoverCallArgs: stack-store recovery for call @0x${callInst.addr.toString(16)} -> args=${res.map((r:any)=> r && (r.name||r.value)).join(',')}`); } catch(e) {}
+          return res;
+        }
+      }
+    } catch(e) {}
+
+    // Quick heuristic: look back a few instructions for a stack-store of a string (immediate or register)
+    for (let k = idx - 1; k >= Math.max(0, idx - 6); k--) {
+      try {
+        const pi = this.currentInsts[k];
+        if (!pi) continue;
+        let dst: any = undefined;
+        let src: any = undefined;
+        if (pi.expr instanceof AssignExpression) {
+          dst = (pi.expr as AssignExpression).dst;
+          src = (pi.expr as AssignExpression).src;
+        } else if (pi.operands && pi.operands.length >= 2) {
+          // Sometimes the disassembly is represented as operands on the instruction rather than an AssignExpression
+          dst = pi.operands[0];
+          src = pi.operands[1];
+        } else {
+          continue;
+        }
+        let mr: any = undefined;
+        if (dst instanceof MemoryExpression) {
+          mr = dst.memref;
+        } else if (dst && (dst as any).base !== undefined && (dst as any).offset !== undefined) {
+          // operands path: IRMemoryRef-like object
+          mr = dst as any;
+        }
+        if (mr) {
+          const bname = mr && mr.base && mr.base.name ? String(mr.base.name).toLowerCase() : undefined;
+          if (bname && /^(sp|esp|rsp)$/.test(bname)) {
+            // src could be a register holding a str.* symbol or an immediate constant pointing to a string symbol
+            // Accept multiple operand shapes that may represent a string symbol (register-like, constant-like, or plain operand)
+            try {
+              const sname = src && (src.name || (src.register && src.register.name) || (src.constant && (src.constant as any).resolvedString) || (typeof src.toString === 'function' ? src.toString() : undefined));
+              if (sname && /^str\./.test(String(sname))) {
+                return [ new VarRefExpr([0,0], String(sname)) ];
+              }
+            } catch (e) {}
+            if (src instanceof ConstantExpression || src instanceof IRConstant) {
+              // If src is an IRConstant wrapped or direct, try mapping it
+              const constExpr = src instanceof ConstantExpression ? src : new ConstantExpression(src as any);
+              const mapped = this.mapExpr(constExpr);
+              // mapped may be VarRefExpr (symbol) or ConstExpr (string literal)
+              try { this.log.debug(`recoverCallArgs: mapped constant at 0x${callInst.addr.toString(16)} -> kind=${mapped && mapped.kind} name=${mapped && mapped.name} value=${mapped && mapped.value}`); } catch(e) {}
+              try { console.log(`recoverCallArgs: mapped constant at 0x${callInst.addr.toString(16)} -> kind=${mapped && mapped.kind} name=${mapped && mapped.name} value=${mapped && mapped.value}`); } catch(e) {}
+              if (mapped && (mapped.kind === AstKind.VarRef || (mapped.kind === AstKind.Const && typeof mapped.value === 'string'))) {
+                return [ mapped ];
+              }
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
     // search backwards up to a limit
     const limit = 500;
     const regsToFind = [...argRegNames, ...argRegNames.map(r => altWidthReg(r)).filter(Boolean) as string[]];
@@ -1553,6 +1616,7 @@ export class Structurer {
         }
       }
     }
+    try { console.log(`recoverCallArgs: for call @0x${callInst.addr.toString(16)} returning args=${args.map((a:any)=> (a && a.kind? (a.name||a.value||String(a)) : String(a))).join(',')}`); } catch(e) {}
     return args;
   }
 
@@ -1597,16 +1661,38 @@ export class Structurer {
       if ((expr.constant as any).resolvedString) {
         return new ConstExpr(range, (expr.constant as any).resolvedString as any, expr.constant.typeInfo);
       }
-      // Try mapping numeric constants to enums
+      // Try resolving address-like constants to string symbols first (symbol-first approach)
       const val = expr.constant.value as any;
       if (typeof val === 'number' || typeof val === 'bigint') {
         try {
+          const addr = typeof val === 'bigint' ? Number(val) : val;
+          // Only treat large numeric values as addresses (avoid mapping small integers like 0/3/4 to symbols)
+          if (typeof addr === 'number' && Math.abs(addr) > 0x10000) {
+            const nameAt = (this.r2 as any)?.getNameAt ? (this.r2 as any).getNameAt(addr) : undefined;
+            try { console.log(`mapExpr: constant val=${val} addr=${addr} nameAt=${nameAt}`); } catch(e) {}
+            if (nameAt && typeof nameAt === 'string' && /^str\./.test(nameAt)) {
+              return new VarRefExpr(range, nameAt);
+            }
+          } else {
+            try { console.log(`mapExpr: constant val=${val} addr=${addr} (treated as small integer, skipping addr lookup)`); } catch(e) {}
+          }
+        } catch (e) {}
+        // Try mapping numeric constants to enums, but only when the IR TypeInfo suggests an enum
+        try {
+          // Treat zero as numeric NULL/0 (do not map to enums like ET_NONE by default)
+          if (typeof val === 'number' && Number(val) === 0) {
+            return new ConstExpr(range, 0 as any);
+          }
           const en = this.r2?.getEnumNameForValue ? this.r2.getEnumNameForValue(val) : undefined;
-          if (en) {
-            // split into enum::member
+          try { console.log(`mapExpr: enum lookup for val=${val} -> ${en}`); } catch(e) {}
+          if (en && expr.constant && expr.constant.typeInfo && typeof expr.constant.typeInfo.name === 'string') {
             const parts = en.split('::');
-            if (parts.length === 2) return new EnumConstExpr(range, parts[1], parts[0], expr.constant.typeInfo);
-            return new EnumConstExpr(range, en, undefined, expr.constant.typeInfo);
+            const enumName = parts[0];
+            const tname = String((expr.constant.typeInfo && (expr.constant.typeInfo as any).name) || '').toLowerCase();
+            if (tname.includes(enumName.toLowerCase()) || tname.includes('enum')) {
+              if (parts.length === 2) return new EnumConstExpr(range, parts[1], parts[0], expr.constant.typeInfo);
+              return new EnumConstExpr(range, en, undefined, expr.constant.typeInfo);
+            }
           }
         } catch (e) {}
       }
@@ -1702,9 +1788,16 @@ export class Structurer {
   /** Map IROperand to AST ExprNode if possible. */
   private mapOperand(op: any): any {
     if (op instanceof IRRegister) {
-      // If operand resembles a string symbol (e.g., 'str.Hello_World_n'), resolve to literal
+      // Symbol-first: if this register name looks like a string symbol (str.*), emit the symbol
+      // reference directly rather than attempting to dereference it to a raw literal.
       try {
-        if (/^str\./.test(op.name) && this.r2 && (this.r2 as any).getStrings && (this.r2 as any).getNameAt) {
+        if (/^str\./.test(op.name)) {
+          return new VarRefExpr([0, 0] as AddrRange, op.name, op.typeInfo);
+        }
+      } catch (e) {}
+      // Fallback: attempt to resolve string by name, else emit varref
+      try {
+        if (this.r2 && (this.r2 as any).getStrings && (this.r2 as any).getNameAt) {
           const s = this.resolveStringByName(op.name);
           if (s !== undefined) return new ConstExpr([0,0] as AddrRange, s as any);
         }
