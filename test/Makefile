@@ -98,6 +98,7 @@ test-loop-for:
 	grep -q ", i" $(OUTDIR)/loop-for.out || { echo "Missing printf call with loop index"; rc=1; }; \
 	grep -Eq "i[[:space:]]*=[[:space:]]*0" $(OUTDIR)/loop-for.out || { echo "Missing loop initializer 'i = 0'"; rc=1; }; \
 	grep -Eq "<[^\n]*3|<=\s*2" $(OUTDIR)/loop-for.out || { echo "Missing loop bound check (3 iterations)"; rc=1; }; \
+	grep -Eq "for \([^\)]*;[^\)]*;[^\)]*(i\+\+|i[[:space:]]*=[[:space:]]*i[[:space:]]*\+[[:space:]]*1)\)" $(OUTDIR)/loop-for.out || { echo "Missing loop increment 'i++' or 'i = i + 1'"; rc=1; }; \
 	grep -q "return i" $(OUTDIR)/loop-for.out || { echo "Missing 'return i'"; rc=1; }; \
 	if [ $$rc -eq 0 ]; then \
 	  echo PASS > $(OUTDIR)/loop-for.ok; rm -f $(OUTDIR)/loop-for.fail; echo "PASS loop-for"; \

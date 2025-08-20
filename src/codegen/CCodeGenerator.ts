@@ -124,9 +124,16 @@ export class CCodeGenerator implements CodeGenerator {
             const cond = n.condition
               ? this.generateExpression(n.condition, indentLevel)
               : "";
-            const iter = n.iter
-              ? this.stripTrailingSemicolon(this.generateStatement(n.iter, 0))
-              : "";
+            // Prefer a clean 'var++' derived from condition or init; ignore noisy iter nodes
+            let iter = '';
+            let vname: string | null = null;
+            const mcond = cond.match(/([A-Za-z_][A-Za-z0-9_]*)\s*[<>=]/);
+            if (mcond) vname = mcond[1];
+            if (!vname && init) {
+              const minit = init.match(/([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+              if (minit) vname = minit[1];
+            }
+            iter = vname ? `${vname}++` : (n.iter ? this.formatForIter(n.iter) : "");
             return `${pad}for (${init}; ${cond}; ${iter}) ${this.wrapBlockOrStmt(n.body, indentLevel)}`;
           }
         }
@@ -172,6 +179,28 @@ ${pad}}`;
 
   private stripTrailingSemicolon(s: string): string {
     return s.endsWith(";") ? s.slice(0, -1) : s;
+  }
+
+  private formatForIter(node: AstNode): string {
+    // Pattern-match i = i + 1 / i = 1 + i -> i++ ; and i = i - 1 -> i--
+    if (node.kind === AstKind.Assignment) {
+      const n = node as AssignmentNode;
+      if ((n.target as any).kind === AstKind.VarRef && (n.value as any).kind === AstKind.Binary) {
+        const tname = (n.target as any).name as string;
+        const be = n.value as BinaryExpr;
+        const left = be.left as any;
+        const right = be.right as any;
+        const oneOnLeft = left && left.kind === AstKind.Const && String(left.value) === '1' && right && right.kind === AstKind.VarRef && right.name === tname;
+        const oneOnRight = right && right.kind === AstKind.Const && String(right.value) === '1' && left && left.kind === AstKind.VarRef && left.name === tname;
+        if (String(be.op) === '+') {
+          if (oneOnLeft || oneOnRight) return `${tname}++`;
+        }
+        if (String(be.op) === '-') {
+          if (oneOnRight) return `${tname}--`;
+        }
+      }
+    }
+    return this.stripTrailingSemicolon(this.generateStatement(node, 0));
   }
 
   /** Generate code for an expression at given indent level. */

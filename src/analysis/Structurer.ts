@@ -469,6 +469,20 @@ export class Structurer {
                 initNode = new AssignmentNode([0,0], new VarRefExpr([0,0], vname), new ConstExpr([0,0], 0 as any));
               } catch (e) {}
             }
+            // Always synthesize iter as 'i = i + 1' for readability
+            try {
+              const vname = loopVarNameGlobal || 'i';
+              iterNode = new AssignmentNode(
+                [0,0],
+                new VarRefExpr([0,0], vname),
+                new BinaryExpr(
+                  [0,0],
+                  BinaryOperator.Add,
+                  new VarRefExpr([0,0], vname),
+                  new ConstExpr([0,0], 1 as any),
+                ),
+              );
+            } catch (e) {}
             const lnode = new LoopNode(addrRange, LoopType.For, initNode, condNode, iterNode, bodyNode);
             // Replace printf second arg inside loop with iterator var if present
             try {
