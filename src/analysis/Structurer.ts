@@ -283,7 +283,7 @@ export class Structurer {
           // Update all keys matching same absolute offset across common bases to the chosen name
             const parts = ent.key.split(':');
             const off = Number(parts[1]);
-            for (const b of Array.from(STACK_BASES)) localVarMap.set(`${b}:${off}`, baseName);          for (const b of bases) localVarMap.set(`${b}:${-off}`, baseName);
+            for (const b of Array.from(STACK_BASES)) { localVarMap.set(`${b}:${off}`, baseName); localVarMap.set(`${b}:${-off}`, baseName); }
 
           // Build initializer: (argc > 1) ? argv[1] : "const"
           const cond = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 1 as any));

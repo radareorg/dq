@@ -18,7 +18,8 @@ import { ConstPropPass } from "./passes/ConstPropPass.js";
 const log = new Logger("main");
 
 interface DecompilerOptions {
-  target: string;
+  target?: string;
+  targetAddr?: number;
   showOffset?: boolean;
   useJsonFormat?: boolean;
   addCHelpers?: boolean;
@@ -68,6 +69,116 @@ function runDecompiler(options: DecompilerOptions): void {
   } catch (e) { log.debug('Failed to load enums: ' + e); }
 
   const irBuilder = new IRBuilder(r2);
+  // If a specific target address was provided, build and decompile only that function
+  if (options.targetAddr !== undefined && options.targetAddr !== null) {
+    const irFn = irBuilder.buildIRForFunctionAt(options.targetAddr);
+    if (!irFn) {
+      log.error(`No function found containing address 0x${options.targetAddr.toString(16)}`);
+      return;
+    }
+    const fns = [irFn];
+    for (const irFnSingle of fns) {
+      log.info(`Decompiling function ${irFnSingle.name} @ 0x${irFnSingle.addr.toString(16)}`);
+      // Apply optimization passes selected by config
+      const passNames = GlobalConfig.getList('reflow.passes');
+      for (const p of passNames) {
+        switch (p.toLowerCase()) {
+          case 'constprop': {
+            try { new ConstPropPass().apply(irFnSingle); } catch (e) { log.warn('ConstProp pass failed: ' + e); }
+            break;
+          }
+          case '':
+            break;
+          default:
+            log.warn(`Unknown pass '${p}', skipping`);
+            break;
+        }
+      }
+
+      // Conditionally run analysis passes based on config
+      const useRD = GlobalConfig.getBoolean('reflow.analysis.reachingdefs') !== false;
+      const useLoops = GlobalConfig.getBoolean('reflow.analysis.loops') !== false;
+      let snapshots: any = new Map();
+      if (useRD) {
+        const rdPass = new ReachingDefsPass();
+        snapshots = rdPass.analyze(irFnSingle);
+        log.info('ReachingDefsPass produced ' + String(snapshots.size) + ' snapshots for ' + irFnSingle.name);
+      } else {
+        log.debug('Skipping ReachingDefs analysis');
+      }
+      let loops: any[] = [];
+      if (useLoops) {
+        const lp = new LoopRecoveryPass();
+        loops = lp.analyze(irFnSingle) || [];
+        try { log.info('loops: ' + JSON.stringify((loops || []).map((l:any)=>({header:l.header,tail:l.tail,hasInit:!!l.initInst,hasCond:!!l.condInst,hasIter:!!l.iterInst}))) ); } catch(e) {}
+      } else {
+        log.debug('Skipping LoopRecovery analysis');
+      }
+
+      const structurer = new Structurer(r2);
+      // pass snapshots and loops into structurer.structure as optional parameters
+      const astFn = structurer.structure(irFnSingle, snapshots, loops);
+
+      const typer = new TypePropagator();
+      typer.propagate(astFn);
+
+      const lang = (GlobalConfig.getString('reflow.lang') || 'C').toLowerCase();
+      let codegen: any;
+      switch (lang) {
+        case 'c':
+          codegen = new CCodeGenerator();
+          break;
+        case 'python':
+          codegen = new PythonCodeGenerator();
+          break;
+        default:
+          log.warn(`Unknown language '${lang}', falling back to C`);
+          codegen = new CCodeGenerator();
+          break;
+      }
+      const code = codegen.generateFunction(astFn);
+      
+      // Handle different output formats based on options
+      if (options.useJsonFormat) {
+        // JSON format for codemeta annotations
+        const jsonOutput = {
+          name: irFnSingle.name,
+          address: `0x${irFnSingle.addr.toString(16)}`,
+          code: code
+        };
+        console.log(JSON.stringify(jsonOutput, null, 2));
+      } else if (options.showOffset) {
+        // Show offset next to output
+        const lines = code.split('\n');
+        let outputWithOffset = '';
+        for (let i = 0; i < lines.length; i++) {
+          const offset = `0x${(irFnSingle.addr + i).toString(16)}`;
+          outputWithOffset += `${offset} ${lines[i]}\n`;
+        }
+        console.log(outputWithOffset);
+      } else if (options.addCHelpers) {
+        // Add C helpers around the code
+        console.log(`/* C helpers for function ${irFnSingle.name} @ 0x${irFnSingle.addr.toString(16)} */`);
+        console.log('#include <stdint.h>');
+        console.log('#include <stdlib.h>');
+        console.log('\n');
+        console.log(code);
+        console.log('\n/* End of helpers */'); 
+      } else {
+        // Default output format
+        console.log(code);
+      }
+
+      if (GlobalConfig.getBoolean('reflow.export') !== false) {
+        const exporter = new R2Exporter(r2);
+        exporter.exportFunction(astFn);
+      } else {
+        log.debug('Export to r2 disabled by config');
+      }
+    }
+    return;
+  }
+
   const irFunctions = irBuilder.buildProgramIR();
 
   for (const irFn of irFunctions) {
@@ -205,6 +316,17 @@ function pdq(arg: string): boolean {
         break;
       case "t":
         console.log("Running tests (not yet implemented)");
+        break;
+      case ".":
+        try {
+          const r2c = new Radare2Client();
+          const cur = r2c.getCurrentOffset?.();
+          if (cur === null || cur === undefined) {
+            console.log('Unable to determine current offset');
+          } else {
+            runDecompiler({ targetAddr: cur });
+          }
+        } catch (e) { console.log('Error determining current offset: ' + e); }
         break;
       case "f":
       case undefined:

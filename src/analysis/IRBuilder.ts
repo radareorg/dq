@@ -37,24 +37,45 @@ export class IRBuilder {
     );
   }
 
-  /**
-   * Build IR for every function in the binary.
-   * Runs global analysis, enumerates functions, then builds each one.
-   */
-  buildProgramIR(): IRFunction[] {
-    this.init();
-    this.r2.analyzeAll();
-    const funcsMeta = this.r2.getFunctions();
-    const irFuncs: IRFunction[] = [];
-    for (const f of funcsMeta) {
-      this.log.info(
-        `Building IR for function ${f.name} @ 0x${f.addr.toString(16)}`,
-      );
-      const irf = this.buildFunction(f.name, f.addr, f.callconv);
-      irFuncs.push(irf);
-    }
-    return irFuncs;
-  }
+   /**
+    * Build IR for every function in the binary.
+    * Runs global analysis, enumerates functions, then builds each one.
+    */
+   buildProgramIR(): IRFunction[] {
+     this.init();
+     this.r2.analyzeAll();
+     const funcsMeta = this.r2.getFunctions();
+     const irFuncs: IRFunction[] = [];
+     for (const f of funcsMeta) {
+       this.log.info(
+         `Building IR for function ${f.name} @ 0x${f.addr.toString(16)}`,
+       );
+       const irf = this.buildFunction(f.name, f.addr, f.callconv);
+       irFuncs.push(irf);
+     }
+     return irFuncs;
+   }
+
+   /**
+    * Build IR for the function that contains the given address (if any).
+    * Useful for decompiling only the function at the current seek.
+    */
+   buildIRForFunctionAt(address: number): IRFunction | null {
+     this.init();
+     this.r2.analyzeAll();
+     const funcsMeta = this.r2.getFunctions();
+     // Find function whose range includes address
+     for (const f of funcsMeta) {
+       if (address >= f.addr && address < f.addr + (f.size || 0)) {
+         this.log.info(`Building IR for function ${f.name} @ 0x${f.addr.toString(16)} (containing 0x${address.toString(16)})`);
+         return this.buildFunction(f.name, f.addr, f.callconv);
+       }
+     }
+     // If no containing function found, try matching exact addr
+     const exact = funcsMeta.find((ff:any)=> ff.addr === address);
+     if (exact) return this.buildFunction(exact.name, exact.addr, exact.callconv);
+     return null;
+   }
 
   /**
    * Build IRFunction for one function: parse its CFG, instructions, ESIL,

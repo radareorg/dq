@@ -359,4 +359,21 @@ export class Radare2Client implements Radare2Interface {
       return null;
     }
   }
+
+  /** Return current seek/offset as number (or null on failure). */
+  getCurrentOffset(): number | null {
+    try {
+      const out = this.cmd('s');
+      if (!out) return null;
+      // Look for hex pattern
+      const m = out.match(/0x[0-9a-fA-F]+/);
+      if (m) return Number(m[0]);
+      const n = Number(out.trim());
+      if (!isNaN(n)) return n;
+      return null;
+    } catch (e) {
+      this.log.debug('getCurrentOffset failed: ' + e);
+      return null;
+    }
+  }
 }

@@ -120,11 +120,14 @@ export interface Radare2Interface {
    getFunctionTypesJson(): any;
    getFunctionTypesC(): string;
 
-   /** Lookup a function type by name (using loaded tfj). */
-   getFunctionType?(name: string | number): any;
+    /** Lookup a function type by name (using loaded tfj). */
+    getFunctionType?(name: string | number): any;
 
-   /** Lookup an enum name for a numeric value, if known. */
-   getEnumNameForValue?(value: number | bigint): string | undefined;
+    /** Lookup an enum name for a numeric value, if known. */
+    getEnumNameForValue?(value: number | bigint): string | undefined;
+
+    /** Return current seek/offset as a number if available. */
+    getCurrentOffset?(): number | null;
 
    /**
     * Fetch struct definitions via 'tsj' (JSON) or 'tsc' (C declarations).
