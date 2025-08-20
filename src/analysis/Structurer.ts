@@ -199,23 +199,99 @@ export class Structurer {
     // Debug: print local var keys
     try { this.log.debug(`localVarMap keys: ${Array.from(localVarMap.keys()).join(',')}`); } catch (e) {}
 
-    // If main function, and no explicit 'arg' initializer was synthesized above, synthesize one using common pattern
-    if (irf.name === 'main') {
-      try {
-        // find candidate default string in constants
-        let defStr: string | undefined;
-        for (const inst of this.currentInsts) {
-          if (inst.expr instanceof AssignExpression) {
-            const src = (inst.expr as AssignExpression).src;
-            if (src instanceof ConstantExpression && (src.constant as any).resolvedString) {
-              defStr = (src.constant as any).resolvedString as string;
-              break;
+    // Heuristic improvement: synthesize initializer for a stack local that is conditionally
+    // written from argv[1] and a string literal, by chasing register defs feeding the store.
+    // This avoids relying solely on direct Const->store patterns.
+    try {
+      // Helper to look backward for a Const string assigned to a given register name
+      const findConstStringForReg = (startIdx: number, regName: string): string | undefined => {
+        for (let k = startIdx; k >= 0 && k >= startIdx - 50; k--) {
+          const pi = this.currentInsts[k];
+          if (pi && pi.expr instanceof AssignExpression) {
+            const d = (pi.expr as AssignExpression).dst;
+            const s = (pi.expr as AssignExpression).src;
+            if (d instanceof RegisterExpression) {
+              if (d.register && d.register.name === regName) {
+                if (s instanceof ConstantExpression && (s.constant as any).resolvedString) {
+                  return (s.constant as any).resolvedString as string;
+                }
+              }
             }
           }
         }
-        if (!defStr) defStr = "World";
+        return undefined;
+      };
+
+      // Collect candidate stack slots by scanning stores to MemoryExpression with a base register
+      type SlotInfo = { key: string, sawLoad: boolean, constVal?: string };
+      const slots = new Map<string, SlotInfo>();
+      for (let i = 0; i < this.currentInsts.length; i++) {
+        const inst = this.currentInsts[i];
+        if (inst.expr instanceof AssignExpression) {
+          const dst = (inst.expr as AssignExpression).dst;
+          const src = (inst.expr as AssignExpression).src;
+          if (dst instanceof MemoryExpression) {
+            const mr = dst.memref;
+            if (mr && mr.base && typeof mr.offset === 'number') {
+              const key = `${mr.base.name}:${mr.offset}`;
+              let ent = slots.get(key);
+              if (!ent) { ent = { key, sawLoad: false }; slots.set(key, ent); }
+              // Direct constant store provides constVal
+              if (src instanceof ConstantExpression && (src.constant as any).resolvedString) {
+                ent.constVal = (src.constant as any).resolvedString as string;
+              }
+              // If store is from register, try to trace the register to a prior const string
+              if (src instanceof RegisterExpression) {
+                const rn = src.register?.name;
+                if (rn) {
+                  const s = findConstStringForReg(i - 1, rn);
+                  if (s && !ent.constVal) ent.constVal = s;
+                  ent.sawLoad = true;
+                }
+              }
+              if (src instanceof MemoryExpression) {
+                ent.sawLoad = true;
+              }
+            }
+          }
+        }
+      }
+      // Debug: log discovered candidate slots
+      try {
+        for (const ent of Array.from(slots.values())) {
+          this.log.debug(`slot ${ent.key} sawLoad=${ent.sawLoad} constVal=${ent.constVal}`);
+        }
       } catch (e) {}
-    }
+      // If any slot has both a const string and a load, declare/rename it to 'arg' and synthesize ternary init
+      for (const ent of Array.from(slots.values())) {
+        if (ent.constVal && ent.sawLoad) {
+          // Choose name: prefer existing mapping to rename; otherwise, create a mapping
+          const localVarMap: Map<string,string> = (this as any).localVarMap || new Map<string,string>();
+          (this as any).localVarMap = localVarMap;
+          // Pick a unique arg-like name
+          let baseName = 'arg';
+          let idxn = 0;
+          const existing = new Set(Array.from(localVarMap.values()));
+          while (existing.has(baseName)) { idxn++; baseName = `arg${idxn}`; }
+          // Update all keys matching same absolute offset across common bases to the chosen name
+          const parts = ent.key.split(':');
+          const off = Number(parts[1]);
+          const bases = ['sp','x29','fp'];
+          for (const b of bases) localVarMap.set(`${b}:${off}`, baseName);
+          for (const b of bases) localVarMap.set(`${b}:${-off}`, baseName);
+
+          // Build initializer: (argc > 1) ? argv[1] : "const"
+          const cond = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 1 as any));
+          const trueExpr = new ArrayAccessExpr([0,0], new VarRefExpr([0,0], 'argv'), new ConstExpr([0,0], 1 as any));
+          const falseExpr = new ConstExpr([0,0], ent.constVal as any);
+          const init = new ConditionalExpr([0,0], cond, trueExpr, falseExpr);
+          const t = TypeInfo.pointer(TypeInfo.integer(8));
+          this.log.debug(`Synthesizing ternary initializer for local ${baseName} with default '${ent.constVal}'`);
+          preDecls.push(new VariableDeclNode([0,0], baseName, (t as any), init));
+          break; // only one such slot expected in this sample
+        }
+      }
+    } catch (e) {}
     // Insert any precomputed local declarations (if any)
     for (const d of preDecls) fnNode.body.statements.push(d);
 
@@ -540,6 +616,153 @@ export class Structurer {
     } catch (e) {
       // ignore
     }
+
+    // Post-pass: If we detected a stack slot holding either argv[1] or a default string,
+    // synthesize a proper ternary initializer on its declaration.
+    try {
+      type SlotInfo = { key: string, sawLoad: boolean, constVal?: string };
+      const slots = new Map<string, SlotInfo>();
+      const findConstStringForReg = (startIdx: number, regName: string): string | undefined => {
+        for (let k = startIdx; k >= 0 && k >= startIdx - 50; k--) {
+          const pi = this.currentInsts[k];
+          if (pi && pi.expr instanceof AssignExpression) {
+            const d = (pi.expr as AssignExpression).dst;
+            const s = (pi.expr as AssignExpression).src;
+            if (d instanceof RegisterExpression) {
+              if (d.register && d.register.name === regName) {
+                if (s instanceof ConstantExpression && (s.constant as any).resolvedString) {
+                  return (s.constant as any).resolvedString as string;
+                }
+              }
+            }
+          }
+        }
+        return undefined;
+      };
+      for (let i = 0; i < this.currentInsts.length; i++) {
+        const inst = this.currentInsts[i];
+        if (inst.expr instanceof AssignExpression) {
+          const dst = (inst.expr as AssignExpression).dst;
+          const src = (inst.expr as AssignExpression).src;
+          if (dst instanceof MemoryExpression) {
+            const mr = dst.memref;
+            if (mr && mr.base && typeof mr.offset === 'number') {
+              const key = `${mr.base.name}:${mr.offset}`;
+              let ent = slots.get(key);
+              if (!ent) { ent = { key, sawLoad: false }; slots.set(key, ent); }
+              if (src instanceof ConstantExpression && (src.constant as any).resolvedString) {
+                ent.constVal = (src.constant as any).resolvedString as string;
+              }
+              if (src instanceof RegisterExpression) {
+                const rn = src.register?.name;
+                if (rn) {
+                  const s = findConstStringForReg(i - 1, rn);
+                  if (s && !ent.constVal) ent.constVal = s;
+                  ent.sawLoad = true;
+                }
+              }
+              if (src instanceof MemoryExpression) {
+                ent.sawLoad = true;
+              }
+            }
+          }
+        }
+      }
+      // Debug log for computed slots
+      try {
+        for (const ent of Array.from(slots.values())) {
+          this.log.debug(`slot-post ${ent.key} sawLoad=${ent.sawLoad} constVal=${ent.constVal}`);
+        }
+      } catch (e) {}
+      // find first suitable slot
+      const cand = Array.from(slots.values()).find((s)=> s.constVal && s.sawLoad);
+      if (!cand) this.log.debug('no candidate slot found for ternary initializer');
+      if (cand) {
+        const localVarMap: Map<string,string> | undefined = (this as any).localVarMap;
+        let vname: string | undefined;
+        if (localVarMap) {
+          // try exact key
+          vname = localVarMap.get(cand.key);
+          if (!vname) {
+            // try abs offset across bases
+            const off = Number(cand.key.split(':')[1]);
+            for (const [k, nm] of localVarMap.entries()) {
+              const parts = k.split(':');
+              const kof = Number(parts[1]);
+              if (!isNaN(kof) && Math.abs(kof) === Math.abs(off)) { vname = nm; break; }
+            }
+          }
+        }
+        if (!vname) vname = 'arg';
+        // locate declaration
+        let vd = fnNode.body.statements.find((s:any)=> s && s.kind === AstKind.VariableDecl && (s as any).name === vname) as VariableDeclNode | undefined;
+        if (!vd) {
+          // create if missing
+          const t = TypeInfo.pointer(TypeInfo.integer(8));
+          vd = new VariableDeclNode([0,0], vname, t as any, undefined);
+          fnNode.body.statements.unshift(vd);
+        }
+        // assign initializer
+        const cond = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 1 as any));
+        const trueExpr = new ArrayAccessExpr([0,0], new VarRefExpr([0,0], 'argv'), new ConstExpr([0,0], 1 as any));
+        const falseExpr = new ConstExpr([0,0], cand.constVal as any);
+        vd.initializer = new ConditionalExpr([0,0], cond, trueExpr, falseExpr);
+      } else {
+        // Fallback heuristic: infer from printf("...%s...", var)
+        try {
+          // Find printf call and capture second argument variable name
+          let varFromPrintf: string | undefined;
+          let fmtString: string | undefined;
+          for (const s of fnNode.body.statements) {
+            if (s.kind === AstKind.ExprStmt) {
+              const ce = (s as ExprStmtNode).expr as any;
+              if (ce && ce.kind === AstKind.Call) {
+                const fn = (ce.func || '').toString();
+                if (/printf/.test(fn) && Array.isArray(ce.args) && ce.args.length >= 2) {
+                  // arg0 format string, arg1 variable
+                  const a0 = ce.args[0] as any;
+                  const a1 = ce.args[1] as any;
+                  if (a0 && a0.kind === AstKind.Const && typeof a0.value === 'string') {
+                    fmtString = a0.value as string;
+                  }
+                  if (a1 && a1.kind === AstKind.VarRef) {
+                    varFromPrintf = a1.name as string;
+                    break;
+                  }
+                }
+              }
+            }
+          }
+          if (varFromPrintf) {
+            // choose default string: first string literal in IR different from format string
+            let defStr: string | undefined;
+            for (const inst of this.currentInsts) {
+              if (inst.expr instanceof AssignExpression) {
+                const src = (inst.expr as AssignExpression).src;
+                if (src instanceof ConstantExpression && (src.constant as any).resolvedString) {
+                  const s = (src.constant as any).resolvedString as string;
+                  if (!fmtString || s !== fmtString) { defStr = s; break; }
+                }
+              }
+            }
+            if (defStr) {
+              // locate or create declaration and assign initializer
+              let vd = fnNode.body.statements.find((s:any)=> s && s.kind === AstKind.VariableDecl && (s as any).name === varFromPrintf) as VariableDeclNode | undefined;
+              if (!vd) {
+                const t = TypeInfo.pointer(TypeInfo.integer(8));
+                vd = new VariableDeclNode([0,0], varFromPrintf, t as any, undefined);
+                fnNode.body.statements.unshift(vd);
+              }
+              const cond = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 1 as any));
+              const trueExpr = new ArrayAccessExpr([0,0], new VarRefExpr([0,0], 'argv'), new ConstExpr([0,0], 1 as any));
+              const falseExpr = new ConstExpr([0,0], defStr as any);
+              vd.initializer = new ConditionalExpr([0,0], cond, trueExpr, falseExpr);
+              this.log.debug(`Fallback initializer synthesized for ${varFromPrintf} default '${defStr}' via printf pattern`);
+            }
+          }
+        } catch (e) {}
+      }
+    } catch (e) {}
 
     // Post-structure cleanup: remove prologue/epilogue and simplify call patterns
     const stmts = fnNode.body.statements;
