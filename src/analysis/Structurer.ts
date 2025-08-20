@@ -82,6 +82,8 @@ export class Structurer {
         sig.parameters = [ { name: 'argc', type: int32 as any }, { name: 'argv', type: charPtrPtr as any } ];
       } catch (e) {}
     }
+    // expose current function parameters to other methods (used to map stack slots to args)
+    (this as any).currentFunctionParams = sig.parameters;
     // Determine function body addrRange
     const blocks = Array.from(irf.basicBlocks.values());
     const start = irf.addr;
@@ -109,7 +111,12 @@ export class Structurer {
         const key = `${(l as any).ref.base}:${(l as any).ref.offset}`;
         localVarMap.set(key, l.name);
         // also add alternative base names to increase chance of match (e.g., fp -> x29)
-        const baseAlt = ((l as any).ref.base === 'fp' ? 'x29' : ((l as any).ref.base === 'x29' ? 'fp' : (l as any).ref.base));
+        // Add alternative base names to increase chance of match (e.g., fp -> x29, rbp -> bp)
+        let baseAlt = (l as any).ref.base;
+        if (baseAlt === 'fp') baseAlt = 'x29';
+        else if (baseAlt === 'x29') baseAlt = 'fp';
+        else if (baseAlt === 'rbp') baseAlt = 'bp';
+        else if (baseAlt === 'bp') baseAlt = 'rbp';
         if (baseAlt !== (l as any).ref.base) {
           localVarMap.set(`${baseAlt}:${(l as any).ref.offset}`, l.name);
         }
@@ -125,7 +132,8 @@ export class Structurer {
     let loopVarNameGlobal: string | undefined;
     for (const [key, name] of Array.from(localVarMap.entries())) {
       // only consider primary mapping (avoid alternate base keys)
-      if (!key.startsWith('sp:') && !key.startsWith('x29:') && !key.startsWith('fp:')) continue;
+      // include common frame pointer names for ARM/x86: sp, x29/fp, rbp/bp
+      if (!key.startsWith('sp:') && !key.startsWith('x29:') && !key.startsWith('fp:') && !key.startsWith('rbp:') && !key.startsWith('bp:')) continue;
       let sawConst = false;
       let sawReg = false;
       for (const inst of this.currentInsts) {
@@ -277,8 +285,7 @@ export class Structurer {
           // Update all keys matching same absolute offset across common bases to the chosen name
           const parts = ent.key.split(':');
           const off = Number(parts[1]);
-          const bases = ['sp','x29','fp'];
-          for (const b of bases) localVarMap.set(`${b}:${off}`, baseName);
+            const bases = ['sp','x29','fp','rbp','bp'];          for (const b of bases) localVarMap.set(`${b}:${off}`, baseName);
           for (const b of bases) localVarMap.set(`${b}:${-off}`, baseName);
 
           // Build initializer: (argc > 1) ? argv[1] : "const"
@@ -1633,6 +1640,34 @@ export class Structurer {
             // return a VarRefExpr referencing the local variable
             return new VarRefExpr(range, localVarMap.get(key) as string);
           }
+          // If no direct local mapping, try to map this stack slot to a function parameter
+          try {
+            const params = (this as any).currentFunctionParams as Array<{name:string}> | undefined;
+            const argRegs = this.getArgRegisters();
+            // Look backwards in currentInsts for a store to this memref from an argument register
+            for (let k = 0; k < this.currentInsts.length; k++) {
+              const ci = this.currentInsts[k];
+              if (!(ci.expr instanceof AssignExpression)) continue;
+              const dst = (ci.expr as AssignExpression).dst;
+              const src = (ci.expr as AssignExpression).src;
+              if (dst instanceof MemoryExpression) {
+                const mr2 = dst.memref;
+                if (!mr2.base || typeof mr2.offset !== 'number') continue;
+                if (mr2.base.name === mr.base.name && mr2.offset === mr.offset) {
+                  if (src instanceof RegisterExpression) {
+                    const rname = src.register.name;
+                    // find argument index for this register
+                    const idx = argRegs.indexOf(rname) !== -1 ? argRegs.indexOf(rname) : argRegs.indexOf(this.altWidthReg(rname) || '');
+                    const paramName = (params && params[idx] && params[idx].name) ? params[idx].name : (idx === 0 ? 'argc' : (idx === 1 ? 'argv' : undefined));
+                    if (paramName) {
+                      localVarMap.set(key, paramName);
+                      return new VarRefExpr(range, paramName);
+                    }
+                  }
+                }
+              }
+            }
+          } catch (e) {}
         }
       } catch (e) {}
 
