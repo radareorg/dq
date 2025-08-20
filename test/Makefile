@@ -2,9 +2,9 @@
 ## Runs all sample binaries, checks output for behavior-consistent strings,
 ## and reports a summary without stopping at first failure.
 
-.PHONY: all test bins clean \
-        test-hello-world test-hello-param test-loop-for test-ifelse \
-        summarize check-r2 esiltest
+ .PHONY: all test bins clean \
+         test-hello-world test-hello-param test-loop-for test-ifelse test-loop-while \
+         summarize check-r2 esiltest
 
 # Tools and paths
 R2 ?= r2
@@ -15,7 +15,7 @@ OUTDIR := .out
 all: test
 
 test: check-r2 bins \
-      test-hello-world test-hello-world-python test-hello-param test-loop-for test-ifelse test-hello-x64 summarize
+      test-hello-world test-hello-world-python test-hello-param test-loop-for test-ifelse test-loop-while test-hello-x64 summarize
 
 ## Build sample binaries (no-op if already built)
 bins:
@@ -23,6 +23,7 @@ bins:
 	@$(MAKE) -C $(BINDIR)/hello-param >/dev/null
 	@$(MAKE) -C $(BINDIR)/loop-for >/dev/null
 	@$(MAKE) -C $(BINDIR)/ifelse >/dev/null
+	@$(MAKE) -C $(BINDIR)/loop-while >/dev/null
 
 ## Test: if/else
 test-ifelse:
@@ -127,6 +128,23 @@ test-loop-for:
 	  echo PASS > $(OUTDIR)/loop-for.ok; rm -f $(OUTDIR)/loop-for.fail; echo "PASS loop-for"; \
 	else \
 	  echo FAIL > $(OUTDIR)/loop-for.fail; rm -f $(OUTDIR)/loop-for.ok; echo "FAIL loop-for"; \
+	fi; exit 0
+
+## Test: loop-while
+test-loop-while:
+	@mkdir -p $(OUTDIR)
+	@echo "==== original C source for loop-while ===="
+	@sed -n '1,200p' $(BINDIR)/loop-while/loop-while.c
+	@echo "==== decompiler output for loop-while ===="
+	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/loop-while/loop-while \
+	  > $(OUTDIR)/loop-while.out 2>$(OUTDIR)/loop-while.err || true
+	@cat $(OUTDIR)/loop-while.out
+	@echo "==== assertions (loop-while) ===="
+	@awk 'BEGIN{f=0;p=0;r=0} /for \(|while \(/ {if(!f) f=NR} /printf/ {if(!p) p=NR} /return i/ {if(!r) r=NR} END{ if(f && p && r && p>f && p<r) exit 0; else exit 1 }' $(OUTDIR)/loop-while.out; \
+	if [ $$? -eq 0 ]; then \
+	  echo PASS > $(OUTDIR)/loop-while.ok; rm -f $(OUTDIR)/loop-while.fail; echo "PASS loop-while"; \
+	else \
+	  echo FAIL > $(OUTDIR)/loop-while.fail; rm -f $(OUTDIR)/loop-while.ok; echo "FAIL loop-while"; \
 	fi; exit 0
 
 ## Test: hello-x64 (optional if binary exists)

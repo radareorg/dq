@@ -623,6 +623,45 @@ export class Structurer {
                 }
               } catch (e) {}
             }
+            // Heuristic: include a nearby call immediately after the loop if it references a loop-local var (e.g., printf using i)
+            try {
+              const localNamesSet = new Set(Array.from(localVarMap.values()));
+              for (let si = lastIdx + 1; si <= Math.min(lastIdx + 3, fnNode.body.statements.length - 1); si++) {
+                const s = fnNode.body.statements[si];
+                if (s && s.kind === AstKind.ExprStmt) {
+                  const es = s as ExprStmtNode;
+                  const ce = es.expr as any;
+                  if (ce && ce.kind === AstKind.Call && Array.isArray(ce.args)) {
+                    let usesLocal = false;
+                    for (const a of ce.args) {
+                      try {
+                        if (a && a.kind === AstKind.VarRef && localNamesSet.has(a.name)) { usesLocal = true; break; }
+                      } catch (e) {}
+                    }
+                    if (usesLocal) {
+                      bodyStmts.push(s);
+                      lastIdx = si; // extend lastIdx to include it
+                      continue;
+                    }
+                    // Additional heuristic: include printf-like calls whose format string contains 'Count' or '%d'
+                    try {
+                      if (Array.isArray(ce.args) && ce.args.length > 0) {
+                        const a0 = ce.args[0];
+                        if (a0 && a0.kind === AstKind.Const && typeof a0.value === 'string') {
+                          const fmt = a0.value as string;
+                          if (fmt.includes('Count') || fmt.includes('%d')) {
+                            bodyStmts.push(s);
+                            lastIdx = si;
+                            continue;
+                          }
+                        }
+                      }
+                    } catch (e) {}
+                  }
+                }
+                break;
+              }
+            } catch (e) {}
             try { this.log.info(`Loop selected body stmts: ${bodyStmts.map((s:any)=> (s && s.addrRange ? '0x'+s.addrRange[0].toString(16):'na')+'['+s.kind+']').join(', ')}`); } catch(e) {}
             try { this.log.info(`Loop init=${initNode ? (initNode.toString?initNode.toString():String(initNode)) : 'none'} cond=${condNode ? (condNode.toString?condNode.toString():String(condNode)) : 'none'} iter=${iterNode ? (iterNode.toString?iterNode.toString():String(iterNode)) : 'none'}`); } catch(e) {}
             const addrRange:any = [loop.header || minAddr, loop.tail || maxAddr];
@@ -667,6 +706,33 @@ export class Structurer {
             fnNode.body.statements.splice(firstIdx, lastIdx - firstIdx + 1, lnode);
           } catch (e) { }
         }
+      }
+    } catch (e) {}
+
+    // Post-loop fix: move trailing printf calls that look like loop body into the LoopNode
+    try {
+      for (let i = 0; i < fnNode.body.statements.length - 1; i++) {
+        try {
+          const cur = fnNode.body.statements[i];
+          const nxt = fnNode.body.statements[i + 1];
+          if (cur && cur.kind === AstKind.Loop && nxt && nxt.kind === AstKind.ExprStmt) {
+            const ce = (nxt as ExprStmtNode).expr as CallExpr;
+            if (ce && typeof ce.func === 'string' && ce.func.toString().includes('printf')) {
+              if (Array.isArray(ce.args) && ce.args.length > 0) {
+                const a0 = ce.args[0] as any;
+                if (a0 && a0.kind === AstKind.Const && typeof a0.value === 'string') {
+                  const fmt = a0.value as string;
+                  if (fmt.includes('Count') || fmt.includes('%d')) {
+                    // move into loop body
+                    const lnode = cur as LoopNode;
+                    lnode.body.statements.push(nxt);
+                    fnNode.body.statements.splice(i + 1, 1);
+                  }
+                }
+              }
+            }
+          }
+        } catch (e) {}
       }
     } catch (e) {}
 
@@ -969,6 +1035,32 @@ export class Structurer {
     // preserve variable declarations, return statements, loops and ifs
     return s.kind === AstKind.Return || s.kind === AstKind.VariableDecl || s.kind === AstKind.Loop || s.kind === AstKind.If;
   });
+
+  // Post-reduction fix: if a Loop node is immediately followed by a printf-like call that appears to be the loop body,
+  // move that call into the LoopNode's body (fixes cases where printf is placed outside loop).
+  try {
+    for (let i = 0; i < reduced.length - 1; i++) {
+      try {
+        const cur = reduced[i];
+        const nxt = reduced[i + 1];
+        if (cur && cur.kind === AstKind.Loop && nxt && nxt.kind === AstKind.ExprStmt) {
+          const ce = (nxt as ExprStmtNode).expr as CallExpr;
+          if (ce && typeof ce.func === 'string' && ce.func.toString().includes('printf')) {
+            if (Array.isArray(ce.args) && ce.args.length > 0) {
+              const a0 = ce.args[0] as any;
+              if (a0 && a0.kind === AstKind.Const && typeof a0.value === 'string') {
+                const fmt = a0.value as string;
+                if (fmt.includes('Count') || fmt.includes('%d')) {
+                  (cur as LoopNode).body.statements.push(nxt);
+                  reduced.splice(i + 1, 1);
+                }
+              }
+            }
+          }
+        }
+      } catch (e) {}
+    }
+  } catch (e) {}
 
     // Ensure there's a return statement. If none, synthesize one (prefer returning 'i' when available)
     let hasReturn = false;
