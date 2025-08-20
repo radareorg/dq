@@ -6,6 +6,7 @@
 // -----------------------------------------------------------------------------
 
 import { IRConstant, IRInstruction, IROpcode, IRRegister } from "../ir/IR.js";
+import { registerSizeFromName } from "../arch/ArchUtils.js";
 
 /** Mapping from instruction mnemonic to our coarse IR opcodes. */
 const OPCODE_MAP: Record<string, IROpcode> = {
@@ -134,37 +135,12 @@ export class DisassemblyParser {
           return new IRConstant(val, 64);
         }
         // Register (e.g., x0, w1, eax, rax)
-        // Infer register size from name when possible (rax/eax/ax/al, r8/r9, etc.)
-        // Default to 64-bit for typical x86-64 registers unless name indicates smaller width
+        // Use centralized heuristic for register size
         let regSize = 64;
         try {
-          if (/^r[0-9]+$/i.test(tok)) {
-            // r8, r9, etc.: 64-bit
-            regSize = 64;
-          } else if (/^r[A-Za-z]+$/i.test(tok)) {
-            // rax, rdi, rsp, rbp, etc.: 64-bit
-            regSize = 64;
-          } else if (/^e[A-Za-z]+$/i.test(tok)) {
-            // eax, edi, esi, etc.: 32-bit
-            regSize = 32;
-          } else if (/^[A-Za-z]x$/.test(tok)) {
-            // ax, bx, cx, dx: 16-bit
-            regSize = 16;
-          } else if (tok.endsWith('l') || tok.endsWith('h')) {
-            // al, ah, bl, bh, etc.: 8-bit
-            regSize = 8;
-          } else {
-            // Fallback: keep 64-bit
-            regSize = 64;
-          }
+          regSize = registerSizeFromName(tok || '');
         } catch (e) { regSize = 64; }
         return new IRRegister(tok, regSize);
-        // Fallback: constant address (e.g., labels)
-        if (/^[0-9]+$/.test(tok)) {
-          return new IRConstant(parseInt(tok, 10), 64);
-        }
-        // Unknown operand: treat as register
-        return new IRRegister(tok, 64);
       });
   }
 }

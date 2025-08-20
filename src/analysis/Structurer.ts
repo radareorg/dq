@@ -50,6 +50,7 @@ import {
 import { FunctionType, TypeKind, BinaryOperator } from "../ir/IRTypes.js";
 
 import { Logger } from "../utils/Logger.js";
+import { isStackBase, getFrameAliases, STACK_BASES, altWidthReg, getDefaultArgRegisters, isProgramCounterReg, isReturnReg, isPrologueOrSpecialReg } from "../arch/ArchUtils.js";
 export class Structurer {
   private r2?: Radare2Interface;
   private log = new Logger('Structurer');
@@ -110,15 +111,11 @@ export class Structurer {
       if ((l as any).ref && (l as any).ref.base && typeof (l as any).ref.offset === 'number') {
         const key = `${(l as any).ref.base}:${(l as any).ref.offset}`;
         localVarMap.set(key, l.name);
-        // also add alternative base names to increase chance of match (e.g., fp -> x29)
-        // Add alternative base names to increase chance of match (e.g., fp -> x29, rbp -> bp)
-        let baseAlt = (l as any).ref.base;
-        if (baseAlt === 'fp') baseAlt = 'x29';
-        else if (baseAlt === 'x29') baseAlt = 'fp';
-        else if (baseAlt === 'rbp') baseAlt = 'bp';
-        else if (baseAlt === 'bp') baseAlt = 'rbp';
-        if (baseAlt !== (l as any).ref.base) {
-          localVarMap.set(`${baseAlt}:${(l as any).ref.offset}`, l.name);
+        // also add alternative base names to increase chance of match (e.g., fp <-> x29, rbp <-> bp)
+        const baseOrig = (l as any).ref.base;
+        const aliases = getFrameAliases(baseOrig);
+        for (const a of aliases) {
+          if (a !== baseOrig) localVarMap.set(`${a}:${(l as any).ref.offset}`, l.name);
         }
       }
     }
@@ -133,7 +130,8 @@ export class Structurer {
     for (const [key, name] of Array.from(localVarMap.entries())) {
       // only consider primary mapping (avoid alternate base keys)
       // include common frame pointer names for ARM/x86: sp, x29/fp, rbp/bp
-      if (!key.startsWith('sp:') && !key.startsWith('x29:') && !key.startsWith('fp:') && !key.startsWith('rbp:') && !key.startsWith('bp:')) continue;
+      const base = String(key).split(':')[0];
+      if (!isStackBase(base)) continue;
       let sawConst = false;
       let sawReg = false;
       for (const inst of this.currentInsts) {
@@ -283,10 +281,9 @@ export class Structurer {
           const existing = new Set(Array.from(localVarMap.values()));
           while (existing.has(baseName)) { idxn++; baseName = `arg${idxn}`; }
           // Update all keys matching same absolute offset across common bases to the chosen name
-          const parts = ent.key.split(':');
-          const off = Number(parts[1]);
-            const bases = ['sp','x29','fp','rbp','bp'];          for (const b of bases) localVarMap.set(`${b}:${off}`, baseName);
-          for (const b of bases) localVarMap.set(`${b}:${-off}`, baseName);
+            const parts = ent.key.split(':');
+            const off = Number(parts[1]);
+            for (const b of Array.from(STACK_BASES)) localVarMap.set(`${b}:${off}`, baseName);          for (const b of bases) localVarMap.set(`${b}:${-off}`, baseName);
 
           // Build initializer: (argc > 1) ? argv[1] : "const"
           const cond = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 1 as any));
@@ -984,16 +981,16 @@ export class Structurer {
       if (s.kind === AstKind.Assignment) {
         const a = s as AssignmentNode;
         // target is a var ref like 'sp' or frame regs
-        if (a.target instanceof VarRefExpr) {
-          const name = (a.target as VarRefExpr).name;
-          if (name === 'sp' || name === 'x29' || name === 'fp' || name === 'lr' || name === 'x0' || name === 'w0') continue;
-        }
-        // remove stores to stack locals (memexpr that contains sp/x29) or lr/wzr saves
-        if (a.target instanceof MemExpr) {
-          const inner = (a.target as MemExpr).expr.toString();
-          if (inner.includes('sp') || inner.includes('x29') || inner.includes('fp') || inner.includes('lr') || inner.includes('wzr')) continue;
-        }
-      }
+          if (a.target instanceof VarRefExpr) {
+            const name = (a.target as VarRefExpr).name;
+            if (isPrologueOrSpecialReg(name)) continue;
+          }
+          // remove stores to stack locals (memexpr that contains stack base names) or lr/wzr saves
+          if (a.target instanceof MemExpr) {
+            const inner = (a.target as MemExpr).expr.toString();
+            const hasStackBase = Array.from(STACK_BASES).some((b) => inner.includes(b));
+            if (hasStackBase || inner.includes('lr') || inner.includes('wzr')) continue;
+          }      }
       filtered.push(s);
     }
 
@@ -1006,7 +1003,7 @@ export class Structurer {
           const prev = filtered[i - 1] as AssignmentNode | undefined;
           if (prev && prev.kind === AstKind.Assignment && prev.target instanceof VarRefExpr) {
             const pname = (prev.target as VarRefExpr).name;
-            if ((pname === 'x0' || pname === 'w0' || pname === 'r0') && prev.value instanceof ConstExpr) {
+            if (isReturnReg(pname) && prev.value instanceof ConstExpr) {
               // compare values
               if (String((prev.value as ConstExpr).value) === String((ce.args[0] as ConstExpr).value)) {
                 // remove previous assignment
@@ -1042,8 +1039,7 @@ export class Structurer {
         const a = cur as AssignmentNode;
         if (a.target instanceof VarRefExpr && (a.target as VarRefExpr).name.match(/^x\d+|^w\d+/)) {
           const tname = (a.target as VarRefExpr).name;
-          if ((tname === 'x0' || tname === 'w0') && a.value instanceof ConstExpr) {
-            // remove this numeric assignment if next stmt is a call
+            if (isReturnReg(tname) && a.value instanceof ConstExpr) {            // remove this numeric assignment if next stmt is a call
             filtered.splice(i, 1);
             i--;
             continue;
@@ -1364,7 +1360,7 @@ export class Structurer {
             for (const r of argRegNames) {
               if (regsMap.has(r)) args.push(this.mapExpr(regsMap.get(r)));
               else {
-                const alt = this.altWidthReg(r);
+                const alt = altWidthReg(r);
                 if (alt && regsMap.has(alt)) args.push(this.mapExpr(regsMap.get(alt)));
                 else break;
               }
@@ -1387,7 +1383,7 @@ export class Structurer {
     if (idx < 0) return [];
     // search backwards up to a limit
     const limit = 500;
-    const regsToFind = [...argRegNames, ...argRegNames.map(r => this.altWidthReg(r)).filter(Boolean) as string[]];
+    const regsToFind = [...argRegNames, ...argRegNames.map(r => altWidthReg(r)).filter(Boolean) as string[]];
     const found = new Map<string, any>();
     for (let j = idx - 1; j >= 0 && j >= idx - limit; j--) {
       const prev = this.currentInsts[j];
@@ -1438,7 +1434,7 @@ export class Structurer {
     for (const r of argRegNames) {
       if (found.has(r)) args.push(found.get(r));
       else {
-        const alt = this.altWidthReg(r);
+        const alt = altWidthReg(r);
         if (alt && found.has(alt)) args.push(found.get(alt));
         else break;
       }
@@ -1563,7 +1559,8 @@ export class Structurer {
   private haveAtLeastNArgs(found: Map<string, any>, order: string[], n: number): boolean {
     let count = 0;
     for (const r of order) {
-      if (found.has(r) || (this.altWidthReg(r) && found.has(this.altWidthReg(r)!))) count++;
+      const altR = altWidthReg(r);
+      if (found.has(r) || (altR && found.has(altR))) count++;
       else break;
       if (count >= n) return true;
     }
@@ -1587,15 +1584,10 @@ export class Structurer {
         }
       }
     } catch (e) {}
-    this.cachedArgRegs = ['x0','x1','x2','x3','x4','x5','rdi','rsi','rdx','rcx','r8','r9'];
+    this.cachedArgRegs = getDefaultArgRegisters();
     return this.cachedArgRegs;
   }
 
-  private altWidthReg(reg: string): string | undefined {
-    if (/^x\d+$/.test(reg)) return 'w' + reg.slice(1);
-    const map: Record<string,string> = { rdi:'edi', rsi:'esi', rdx:'edx', rcx:'ecx', r8:'r8d', r9:'r9d', r10:'r10d', r11:'r11d', r12:'r12d', r13:'r13d', r14:'r14d', r15:'r15d', rax:'eax' };
-    return map[reg];
-  }
 
   /** Map IRExpression to AST ExprNode. */
   private mapExpr(expr: IRExpression): any {
@@ -1657,7 +1649,7 @@ export class Structurer {
                   if (src instanceof RegisterExpression) {
                     const rname = src.register.name;
                     // find argument index for this register
-                    const idx = argRegs.indexOf(rname) !== -1 ? argRegs.indexOf(rname) : argRegs.indexOf(this.altWidthReg(rname) || '');
+                    const idx = argRegs.indexOf(rname) !== -1 ? argRegs.indexOf(rname) : argRegs.indexOf(altWidthReg(rname) || '');
                     const paramName = (params && params[idx] && params[idx].name) ? params[idx].name : (idx === 0 ? 'argc' : (idx === 1 ? 'argv' : undefined));
                     if (paramName) {
                       localVarMap.set(key, paramName);
