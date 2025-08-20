@@ -24,6 +24,9 @@ jobs:
           sudo dpkg -i "radare2-dev_${R2V}_amd64.deb"
           r2 -V
 
+      - name: Install r2frida
+        run: r2pm -Uci r2frida
+
       - name: Build plugin
         run: make all
 
@@ -42,6 +45,9 @@ jobs:
           brew update
           brew install radare2
           r2 -V
+
+      - name: Install r2frida
+        run: r2pm -Uci r2frida
 
       - name: Build plugin
         run: make all
