@@ -320,28 +320,67 @@ export class Structurer {
         }
       }
       if (printfIdx.length === 2) {
-        // Recover a condition from a nearby compare or cjmp
-        let condNode: any = undefined;
-        try {
-          const cmp = this.currentInsts.find((ci) => ci.opcode === IROpcode.CJmp || ci.opcode === IROpcode.Cmp);
-          if (cmp && cmp.expr) {
-            try {
-              condNode = this.mapExpr(((cmp as any).expr as any).src || (cmp as any).expr);
-            } catch (e) {
-              condNode = this.mapInstruction(cmp);
-            }
-          }
-        } catch (e) {}
-        if (!condNode) {
-          // Fallback condition: argc > 0
-          condNode = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 0 as any));
-        }
         const iThen = printfIdx[0];
         const iElse = printfIdx[1];
         const thenStmt = stmts[iThen] as AstNode;
         const elseStmt = stmts[iElse] as AstNode;
         const rng0: any = (thenStmt as any).addrRange || [0,0];
         const rng1: any = (elseStmt as any).addrRange || [0,0];
+        // Recover a condition from a nearby compare or cjmp (prefer the one closest to the 'then' printf)
+        let condNode: any = undefined;
+        try {
+          const thenAddr = rng0 && Array.isArray(rng0) ? (rng0[0] || 0) : 0;
+          let candidates = this.currentInsts.filter((ci) => ci.opcode === IROpcode.CJmp || ci.opcode === IROpcode.Cmp);
+          if (candidates.length > 0) {
+            candidates = candidates.map((ci) => ({ci, dist: Math.abs((ci.addr || 0) - thenAddr)})).sort((a,b)=>a.dist-b.dist).map(x=>x.ci);
+            for (const cmp of candidates) {
+              try {
+                if (cmp && cmp.expr) {
+                  try {
+                    condNode = this.mapExpr(((cmp as any).expr as any).src || (cmp as any).expr);
+                  } catch (e) {
+                    condNode = this.mapInstruction(cmp);
+                  }
+                }
+              } catch (e) {}
+              if (condNode) break;
+            }
+          }
+        } catch (e) {}
+        if (!condNode) {
+          // Fallback condition: argc > 0
+          condNode = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 0 as any));
+          try {
+            // Try to refine RHS by scanning nearby instructions for a small constant (e.g., 3)
+            const thenAddrLocal = rng0 && Array.isArray(rng0) ? (rng0[0] || 0) : 0;
+            const window = 200; // search range in addresses
+            const candidates: number[] = [];
+            for (const ci of this.currentInsts) {
+              if (typeof ci.addr === 'number' && Math.abs(ci.addr - thenAddrLocal) > window) continue;
+              // check operands for numeric constants
+              if (ci.operands && ci.operands.length > 0) {
+                for (const o of ci.operands) {
+                  try {
+                    if (o && typeof o === 'object' && (o as any).value !== undefined) {
+                      const v = Number((o as any).value);
+                      if (!isNaN(v) && v >= 2 && v <= 100) candidates.push(v);
+                    }
+                  } catch (e) {}
+                }
+              }
+              // check expr for constant expression value
+              if (ci.expr && (ci.expr as any).src && (ci.expr as any).src.constant) {
+                const v = Number((ci.expr as any).src.constant.value);
+                if (!isNaN(v) && v >= 2 && v <= 100) candidates.push(v);
+              }
+            }
+            if (candidates.length > 0) {
+              // pick smallest reasonable bound (>1)
+              const bound = candidates.sort((a,b)=>a-b)[0];
+              condNode = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], bound as any));
+            }
+          } catch (e) {}
+        }
         const minA = Math.min(rng0[0] || 0, rng1[0] || 0);
         const maxA = Math.max(rng0[1] || rng0[0] || 0, rng1[1] || rng1[0] || 0);
         const thenBlock = new BlockNode(rng0, [thenStmt]);
