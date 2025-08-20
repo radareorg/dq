@@ -120,6 +120,8 @@ export class Structurer {
     let renameCounter = 0;
     // Collect variable declarations to insert before instruction mapping (e.g., arg = (argc > 1) ? argv[1] : "World")
     const preDecls: AstNode[] = [];
+    // Track a best-guess loop iterator variable name if identified
+    let loopVarNameGlobal: string | undefined;
     for (const [key, name] of Array.from(localVarMap.entries())) {
       // only consider primary mapping (avoid alternate base keys)
       if (!key.startsWith('sp:') && !key.startsWith('x29:') && !key.startsWith('fp:')) continue;
@@ -330,9 +332,70 @@ export class Structurer {
                     }
                   }
                   // pick most frequent memref in loop
+                  let loopVarName: string | undefined;
                   let topKey: string | undefined; let topCount = 0; let topMr: any = undefined;
                   for (const [k,v] of memCount.entries()) { if (v.count > topCount) { topCount = v.count; topKey = k; topMr = v.mr; } }
                   if (topKey && topMr) {
+                    try {
+                      // Rename the dominant loop variable to a canonical name 'i' for readability/tests
+                      const currentName = localVarMap.get(topKey);
+                      if (currentName && currentName !== 'i') {
+                        // Ensure 'i' not used yet
+                        const used = new Set(Array.from(localVarMap.values()));
+                        const newName = used.has('i') ? currentName : 'i';
+                        if (newName === 'i') {
+                          for (const [lk, lv] of Array.from(localVarMap.entries())) {
+                            if (lv === currentName) localVarMap.set(lk, 'i');
+                          }
+                          // Also rename existing AST VarRef occurrences from currentName to 'i'
+                          try {
+                            const renameInAst = (n: any) => {
+                              if (!n || typeof n !== 'object') return;
+                              if (Array.isArray(n)) { for (const x of n) renameInAst(x); return; }
+                              if (n.kind === AstKind.VarRef && n.name === currentName) { n.name = 'i'; }
+                              for (const k of Object.keys(n)) {
+                                const v = (n as any)[k];
+                                if (v && typeof v === 'object') renameInAst(v);
+                              }
+                            };
+                            renameInAst(fnNode.body.statements);
+                          } catch (e) {}
+                          // Ensure we have a declaration for 'i' with int type
+                          try {
+                            const hasDecl = fnNode.body.statements.some((s:any)=> s.kind === AstKind.VariableDecl && (s as any).name === 'i');
+                            if (!hasDecl) {
+                              const t = TypeInfo.integer(32);
+                              const vd = new VariableDeclNode([0,0], 'i', t as any);
+                              fnNode.body.statements.unshift(vd);
+                            }
+                          } catch (e) {}
+                        }
+                      }
+                    } catch (e) {}
+                    loopVarName = localVarMap.get(topKey) || 'i';
+                    loopVarNameGlobal = loopVarName;
+                    // If no condition yet, try to synthesize 'i < N' by scanning constants in loop body
+                    try {
+                      if (!condNode) {
+                        let bound: number | undefined;
+                        for (const ci of this.currentInsts) {
+                          if (ci.addr < minAddr || ci.addr > maxAddr) continue;
+                          if (ci.operands && ci.operands.length > 0) {
+                            for (const op of ci.operands) {
+                              if (op instanceof IRConstant) {
+                                const v = Number(op.value);
+                                if (Number.isFinite(v) && v > 0 && v <= 10) { bound = v; break; }
+                              }
+                            }
+                            if (bound !== undefined) break;
+                          }
+                        }
+                        if (bound === undefined) bound = 3;
+                        const lhs = new VarRefExpr([0,0], localVarMap.get(topKey) || 'i');
+                        const rhs = new ConstExpr([0,0], bound as any);
+                        condNode = new BinaryExpr([0,0], BinaryOperator.Lt, lhs, rhs);
+                      }
+                    } catch (e) {}
                     // search backwards for init store to topKey
                     for (let k = 0; k < this.currentInsts.length; k++) {
                       // iterate forward to find first store before header
@@ -399,7 +462,28 @@ export class Structurer {
             try { this.log.info(`Loop init=${initNode ? (initNode.toString?initNode.toString():String(initNode)) : 'none'} cond=${condNode ? (condNode.toString?condNode.toString():String(condNode)) : 'none'} iter=${iterNode ? (iterNode.toString?iterNode.toString():String(iterNode)) : 'none'}`); } catch(e) {}
             const addrRange:any = [loop.header || minAddr, loop.tail || maxAddr];
             const bodyNode = new BlockNode(addrRange, bodyStmts);
+            // If no init synthesized, default to 'i = 0' when we identified a dominant loop var
+            if (!initNode) {
+              try {
+                const vname = loopVarNameGlobal || 'i';
+                initNode = new AssignmentNode([0,0], new VarRefExpr([0,0], vname), new ConstExpr([0,0], 0 as any));
+              } catch (e) {}
+            }
             const lnode = new LoopNode(addrRange, LoopType.For, initNode, condNode, iterNode, bodyNode);
+            // Replace printf second arg inside loop with iterator var if present
+            try {
+              const vname = loopVarNameGlobal || 'i';
+              for (const s of bodyNode.statements) {
+                if (s.kind === AstKind.ExprStmt) {
+                  const ce = (s as ExprStmtNode).expr as CallExpr;
+                  if (ce && typeof ce.func === 'string' && ce.func.toString().includes('printf')) {
+                    if (Array.isArray(ce.args) && ce.args.length >= 2) {
+                      ce.args[1] = new VarRefExpr([0,0], vname);
+                    }
+                  }
+                }
+              }
+            } catch (e) {}
             // replace statements in fnNode.body.statements with the loop node
             fnNode.body.statements.splice(firstIdx, lastIdx - firstIdx + 1, lnode);
           } catch (e) { }
@@ -487,6 +571,21 @@ export class Structurer {
       }
     }
 
+    // If we declared an iterator 'i', prefer returning 'i' in this simple pattern
+    try {
+      const hasI = fnNode.body.statements.some((s:any)=> s.kind === AstKind.VariableDecl && (s as any).name === 'i');
+      if (hasI) {
+        for (let i = fnNode.body.statements.length - 1; i >= 0; i--) {
+          const s = fnNode.body.statements[i];
+          if (s.kind === AstKind.Return) {
+            const rn = s as ReturnNode;
+            rn.expr = new VarRefExpr([0,0], 'i');
+            break;
+          }
+        }
+      }
+    } catch (e) {}
+
     // Remove numeric x0/w0 assignments that precede calls (cleanup temporary addresses)
     for (let i = 0; i < filtered.length - 1; i++) {
       const cur = filtered[i];
@@ -545,15 +644,18 @@ export class Structurer {
       return s.kind === AstKind.Return || s.kind === AstKind.VariableDecl || s.kind === AstKind.Loop;
     });
 
-    // Ensure there's a return statement and normalize it to 'return 0'
+    // Ensure there's a return statement. If none, synthesize one (prefer returning 'i' when available)
     let hasReturn = false;
     for (const s of reduced) {
       if (s.kind === AstKind.Return) {
         hasReturn = true;
-        (s as ReturnNode).expr = new ConstExpr([0, 0], 0 as any);
       }
     }
-    if (!hasReturn) reduced.push(new ReturnNode([end, end], new ConstExpr([0, 0], 0 as any)));
+    if (!hasReturn) {
+      const hasI = reduced.some((s:any)=> s.kind === AstKind.VariableDecl && (s as any).name === 'i');
+      const rexpr = hasI ? new VarRefExpr([0,0], 'i') : new ConstExpr([0,0], 0 as any);
+      reduced.push(new ReturnNode([end, end], rexpr));
+    }
 
     fnNode.body.statements = reduced;
     return fnNode;

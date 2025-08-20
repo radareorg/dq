@@ -157,14 +157,17 @@ export class CCodeGenerator implements CodeGenerator {
   }
 
   private wrapBlockOrStmt(node: AstNode, indentLevel: number): string {
+    const pad = " ".repeat(indentLevel * this.indentSize);
     if (node.kind === AstKind.Block) {
-      return node.toString(indentLevel);
-    } else {
-      // single statement
+      const inner = this.generateBlock(node as BlockNode, indentLevel + 1);
       return `{
-${this.generateStatement(node, indentLevel + 1)}
-${" ".repeat(indentLevel * this.indentSize)}}`;
+${inner}${pad}}`;
     }
+    // single statement wrapped in braces
+    const inner = this.generateStatement(node, indentLevel + 1);
+    return `{
+${inner}
+${pad}}`;
   }
 
   private stripTrailingSemicolon(s: string): string {
