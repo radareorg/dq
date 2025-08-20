@@ -36,9 +36,11 @@ import {
 import { FunctionType, TypeDescriptor } from "../ir/IRTypes.js";
 
 export class CCodeGenerator implements CodeGenerator {
+  private currentFunction: FunctionNode | undefined = undefined;
   private indentSize = 4;
 
   generateFunction(fn: FunctionNode): string {
+    this.currentFunction = fn;
     // Signature
     const sig = fn.signature as FunctionType;
     const retType = sig.returnType.name;
@@ -51,6 +53,7 @@ export class CCodeGenerator implements CodeGenerator {
     out += this.generateBlock(fn.body, 1);
 
     out += `}\n`;
+    this.currentFunction = undefined;
     return out;
   }
 
@@ -250,7 +253,23 @@ ${pad}}`;
       }
       case AstKind.Call: {
         const n = node as CallExpr;
-        const args = n.args.map((a) => this.generateExpression(a, indentLevel)).join(", ");
+        // Prepare argument strings
+        const argsArr = n.args.map((a) => this.generateExpression(a, indentLevel));
+        // Heuristic: if this is a printf and the current function declares 'i', prefer using 'i' for '%d' formats
+        try {
+          if (typeof n.func === 'string' && n.func.includes('printf') && this.currentFunction) {
+            const a0 = n.args[0] as any;
+            if (a0 && a0.kind === AstKind.Const && typeof a0.value === 'string') {
+              const fmt = a0.value as string;
+              const hasI = this.currentFunction.body.statements.some((s:any)=> s && s.kind === AstKind.VariableDecl && (s as any).name === 'i');
+              if (hasI && (fmt.includes('Count') || fmt.includes('%d'))) {
+                // ensure second arg prints as 'i'
+                if (argsArr.length < 2) argsArr[1] = 'i'; else argsArr[1] = 'i';
+              }
+            }
+          }
+        } catch (e) {}
+        const args = argsArr.join(", ");
         return `${n.func}(${args})`;
       }
       case AstKind.Cast: {

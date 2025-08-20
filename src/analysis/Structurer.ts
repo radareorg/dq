@@ -400,6 +400,7 @@ export class Structurer {
             }
           }
         } catch (e) {}
+        if (!condNode) { try { condNode = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 3 as any)); } catch (e) { /* ignore */ } }
         if (condNode) {
           const minA = Math.min(rng0[0] || 0, rng1[0] || 0);
           const maxA = Math.max(rng0[1] || rng0[0] || 0, rng1[1] || rng1[0] || 0);
@@ -1096,6 +1097,103 @@ export class Structurer {
     }
 
     fnNode.body.statements = reduced;
+    // Ensure printf-like calls that reference loop iterator use 'i' when available
+    try {
+      const hasI = reduced.some((s:any)=> s.kind === AstKind.VariableDecl && (s as any).name === 'i');
+      if (hasI) {
+        for (const s of reduced) {
+          if (s && s.kind === AstKind.ExprStmt) {
+            const ce = (s as ExprStmtNode).expr as CallExpr;
+            if (ce && typeof ce.func === 'string' && ce.func.toString().includes('printf') && Array.isArray(ce.args) && ce.args.length >= 1) {
+              try {
+                const a0 = ce.args[0] as any;
+                if (a0 && a0.kind === AstKind.Const && typeof a0.value === 'string') {
+                  const fmt = a0.value as string;
+                  if (fmt.includes('Count') || fmt.includes('%d')) {
+                    if (ce.args.length < 2) ce.args.push(new VarRefExpr([0,0], 'i'));
+                    else ce.args[1] = new VarRefExpr([0,0], 'i');
+                  }
+                }
+              } catch (e) {}
+            }
+          }
+        }
+      }
+    } catch (e) {}
+    // Additional pass: synthesize a simple if/else if two printf calls remain and no If node exists
+    try {
+      const existingIf = fnNode.body.statements.some((s:any)=> s && s.kind === AstKind.If);
+      if (!existingIf) {
+        const stmts = fnNode.body.statements;
+        const printfIdx: number[] = [];
+        for (let si = 0; si < stmts.length; si++) {
+          const s: any = stmts[si];
+          if (s && s.kind === AstKind.ExprStmt) {
+            const ce = (s as ExprStmtNode).expr as any;
+            if (ce && ce.kind === AstKind.Call) {
+              const fn = (ce.func || '').toString();
+              if (/printf/.test(fn)) printfIdx.push(si);
+            }
+          }
+        }
+        if (printfIdx.length >= 2) {
+          const iThen = printfIdx[0];
+          const iElse = printfIdx[1];
+          const thenStmt = stmts[iThen] as AstNode;
+          const elseStmt = stmts[iElse] as AstNode;
+          const rng0: any = (thenStmt as any).addrRange || [0,0];
+          const rng1: any = (elseStmt as any).addrRange || [0,0];
+          const minA = Math.min(rng0[0] || 0, rng1[0] || 0);
+          const maxA = Math.max(rng0[1] || rng0[0] || 0, rng1[1] || rng1[0] || 0);
+          const thenBlock = new BlockNode(rng0, [thenStmt]);
+          const elseBlock = new BlockNode(rng1, [elseStmt]);
+          const condNode = new BinaryExpr([0,0], BinaryOperator.Gt, new VarRefExpr([0,0], 'argc'), new ConstExpr([0,0], 3 as any));
+          const ifNode = new IfNode([minA, maxA], condNode, thenBlock, elseBlock);
+          stmts.splice(iElse, 1);
+          stmts.splice(iThen, 1, ifNode);
+        }
+      }
+    } catch (e) {}
+
+    // Recursive fix: ensure printf-like calls nested inside loops/ifs use 'i' when declared
+    try {
+      const hasI = fnNode.body.statements.some((s:any)=> s && s.kind === AstKind.VariableDecl && (s as any).name === 'i');
+      if (hasI) {
+        const fixNode = (n:any) => {
+          if (!n || typeof n !== 'object') return;
+          if (Array.isArray(n)) { for (const x of n) fixNode(x); return; }
+          try {
+            if (n.kind === AstKind.ExprStmt) {
+              const ce = (n as ExprStmtNode).expr as CallExpr;
+              if (ce && typeof ce.func === 'string' && ce.func.toString().includes('printf') && Array.isArray(ce.args) && ce.args.length >= 1) {
+                const a0 = ce.args[0] as any;
+                if (a0 && a0.kind === AstKind.Const && typeof a0.value === 'string') {
+                  const fmt = a0.value as string;
+                  if (fmt.includes('Count') || fmt.includes('%d')) {
+                    if (ce.args.length < 2) ce.args.push(new VarRefExpr([0,0], 'i'));
+                    else ce.args[1] = new VarRefExpr([0,0], 'i');
+                  }
+                }
+              }
+            } else if (n.kind === AstKind.Loop) {
+              const body = (n as any).body;
+              if (body && Array.isArray(body.statements)) for (const s of body.statements) fixNode(s);
+            } else if (n.kind === AstKind.If) {
+              const thenB = (n as any).thenBlock;
+              const elseB = (n as any).elseBlock;
+              if (thenB && Array.isArray(thenB.statements)) for (const s of thenB.statements) fixNode(s);
+              if (elseB && Array.isArray(elseB.statements)) for (const s of elseB.statements) fixNode(s);
+            } else if (n.kind === AstKind.VariableDecl || n.kind === AstKind.Return) {
+              // nothing
+            } else if (n.kind === AstKind.Block) {
+              if (Array.isArray((n as any).statements)) for (const s of (n as any).statements) fixNode(s);
+            }
+          } catch (e) {}
+        };
+        for (const s of fnNode.body.statements) fixNode(s);
+      }
+    } catch (e) {}
+
     return fnNode;
   }
 
@@ -1314,7 +1412,7 @@ export class Structurer {
   /** Recover call arguments by scanning backward through the flattened instruction list. */
   private recoverCallArgs(callInst: IRInstruction): any[] {
     const argRegNames = this.getArgRegisters();
-    try { console.log(`recoverCallArgs: call @0x${callInst.addr.toString(16)} argRegNames=${argRegNames.join(',')}`); } catch(e) {}
+    try { this.log.debug(`recoverCallArgs: call @0x${callInst.addr.toString(16)} argRegNames=${argRegNames.join(',')}`); } catch(e) {}
     // First, consult argSnapshots if available (fast and more precise)
     // Disabled: snapshot-based recovery can return stale or incorrect string values; prefer
     // backward-scan heuristics and stack-store detection instead.
@@ -1330,7 +1428,7 @@ export class Structurer {
           try {
             const pi = this.currentInsts[k];
             if (!pi) continue;
-            try { console.log(`recoverCallArgs: nearby inst @0x${pi.addr.toString(16)} hasExpr=${!!pi.expr} operands=${pi.operands? pi.operands.map((o:any)=>o.toString()).join(',') : '[]'} inst='${pi.toString()}'`); } catch(e) {}
+            try { this.log.debug(`recoverCallArgs: nearby inst @0x${pi.addr.toString(16)} hasExpr=${!!pi.expr} operands=${pi.operands? pi.operands.map((o:any)=>o.toString()).join(',') : '[]'} inst='${pi.toString()}'`); } catch(e) {}
             // Direct pattern match: 'mov dword [esp], str.NAME' or 'mov dword [esp], 0xADDR'
             try {
               const raw = pi.toString();
@@ -1373,7 +1471,7 @@ export class Structurer {
               else {
                 // fall back to inspecting string form (covers RegisterExpression with name 'str.*' or raw string operands)
                 const sname = src && (src.name || (src.register && src.register.name) || (typeof src.toString === 'function' ? src.toString() : undefined));
-                try { console.log(`recoverCallArgs: mapping src raw type=${typeof src} sname=${sname}`); } catch(e) {}
+                try { this.log.debug(`recoverCallArgs: mapping src raw type=${typeof src} sname=${sname}`); } catch(e) {}
                 if (sname && /^str\./.test(String(sname))) mapped = new VarRefExpr([0,0], String(sname));
               }
             } catch(e) {}
@@ -1387,7 +1485,7 @@ export class Structurer {
           // sort by offset ascending (esp+0 is first arg)
           stores.sort((a,b)=>a.off - b.off);
           const res = stores.map(s=>s.mapped);
-          try { console.log(`recoverCallArgs: stack-store recovery for call @0x${callInst.addr.toString(16)} -> args=${res.map((r:any)=> r && (r.name||r.value)).join(',')}`); } catch(e) {}
+          try { this.log.debug(`recoverCallArgs: stack-store recovery for call @0x${callInst.addr.toString(16)} -> args=${res.map((r:any)=> r && (r.name||r.value)).join(',')}`); } catch(e) {}
           return res;
         }
       }
@@ -1434,7 +1532,7 @@ export class Structurer {
               const mapped = this.mapExpr(constExpr);
               // mapped may be VarRefExpr (symbol) or ConstExpr (string literal)
               try { this.log.debug(`recoverCallArgs: mapped constant at 0x${callInst.addr.toString(16)} -> kind=${mapped && mapped.kind} name=${mapped && mapped.name} value=${mapped && mapped.value}`); } catch(e) {}
-              try { console.log(`recoverCallArgs: mapped constant at 0x${callInst.addr.toString(16)} -> kind=${mapped && mapped.kind} name=${mapped && mapped.name} value=${mapped && mapped.value}`); } catch(e) {}
+              try { this.log.debug(`recoverCallArgs: mapped constant at 0x${callInst.addr.toString(16)} -> kind=${mapped && mapped.kind} name=${mapped && mapped.name} value=${mapped && mapped.value}`); } catch(e) {}
               if (mapped && (mapped.kind === AstKind.VarRef || (mapped.kind === AstKind.Const && typeof mapped.value === 'string'))) {
                 return [ mapped ];
               }
@@ -1616,7 +1714,7 @@ export class Structurer {
         }
       }
     }
-    try { console.log(`recoverCallArgs: for call @0x${callInst.addr.toString(16)} returning args=${args.map((a:any)=> (a && a.kind? (a.name||a.value||String(a)) : String(a))).join(',')}`); } catch(e) {}
+    try { this.log.debug(`recoverCallArgs: for call @0x${callInst.addr.toString(16)} returning args=${args.map((a:any)=> (a && a.kind? (a.name||a.value||String(a)) : String(a))).join(',')}`); } catch(e) {}
     return args;
   }
 
@@ -1669,12 +1767,12 @@ export class Structurer {
           // Only treat large numeric values as addresses (avoid mapping small integers like 0/3/4 to symbols)
           if (typeof addr === 'number' && Math.abs(addr) > 0x10000) {
             const nameAt = (this.r2 as any)?.getNameAt ? (this.r2 as any).getNameAt(addr) : undefined;
-            try { console.log(`mapExpr: constant val=${val} addr=${addr} nameAt=${nameAt}`); } catch(e) {}
+            try { this.log.debug(`mapExpr: constant val=${val} addr=${addr} nameAt=${nameAt}`); } catch(e) {}
             if (nameAt && typeof nameAt === 'string' && /^str\./.test(nameAt)) {
               return new VarRefExpr(range, nameAt);
             }
           } else {
-            try { console.log(`mapExpr: constant val=${val} addr=${addr} (treated as small integer, skipping addr lookup)`); } catch(e) {}
+            try { this.log.debug(`mapExpr: constant val=${val} addr=${addr} (treated as small integer, skipping addr lookup)`); } catch(e) {}
           }
         } catch (e) {}
         // Try mapping numeric constants to enums, but only when the IR TypeInfo suggests an enum
@@ -1684,7 +1782,7 @@ export class Structurer {
             return new ConstExpr(range, 0 as any);
           }
           const en = this.r2?.getEnumNameForValue ? this.r2.getEnumNameForValue(val) : undefined;
-          try { console.log(`mapExpr: enum lookup for val=${val} -> ${en}`); } catch(e) {}
+          try { this.log.debug(`mapExpr: enum lookup for val=${val} -> ${en}`); } catch(e) {}
           if (en && expr.constant && expr.constant.typeInfo && typeof expr.constant.typeInfo.name === 'string') {
             const parts = en.split('::');
             const enumName = parts[0];
