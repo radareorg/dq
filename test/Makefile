@@ -15,7 +15,7 @@ OUTDIR := .out
 all: test
 
 test: check-r2 bins \
-      test-hello-world test-hello-world-python test-hello-param test-loop-for test-ifelse test-loop-while test-hello-x64 summarize
+      test-hello-world test-hello-world-python test-hello-param test-loop-for test-ifelse test-loop-while test-hello-x64 test-ifelse-x64 summarize
 
 ## Build sample binaries (no-op if already built)
 bins:
@@ -145,6 +145,32 @@ test-loop-while:
 	  echo PASS > $(OUTDIR)/loop-while.ok; rm -f $(OUTDIR)/loop-while.fail; echo "PASS loop-while"; \
 	else \
 	  echo FAIL > $(OUTDIR)/loop-while.fail; rm -f $(OUTDIR)/loop-while.ok; echo "FAIL loop-while"; \
+	fi; exit 0
+
+## Test: ifelse-x64 (optional if binary exists)
+test-ifelse-x64:
+	@mkdir -p $(OUTDIR)
+	@if [ -x $(BINDIR)/ifelse/ifelse-x64 ]; then \
+	  echo "==== decompiler output for ifelse-x64 ===="; \
+	  $(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/ifelse/ifelse-x64 > $(OUTDIR)/ifelse-x64.out 2>$(OUTDIR)/ifelse-x64.err || true; \
+	  cat $(OUTDIR)/ifelse-x64.out; \
+	  echo "==== assertions (ifelse-x64) ===="; \
+	  rc=0; \
+	  grep -Eq "\\bif \\(" $(OUTDIR)/ifelse-x64.out || { echo "Missing 'if ('"; rc=1; }; \
+	  grep -q "else" $(OUTDIR)/ifelse-x64.out || { echo "Missing 'else'"; rc=1; }; \
+	  grep -q "One" $(OUTDIR)/ifelse-x64.out || { echo "Missing 'One' literal"; rc=1; }; \
+	  grep -q "Two" $(OUTDIR)/ifelse-x64.out || { echo "Missing 'Two' literal"; rc=1; }; \
+	  grep -Eq "printf|print\\(" $(OUTDIR)/ifelse-x64.out || { echo "Missing printf/print call(s)"; rc=1; }; \
+	  # Ensure condition reconstructed as argc > 3
+	  grep -Eq "argc\s*>\s*3" $(OUTDIR)/ifelse-x64.out || { echo "Condition not reconstructed as 'argc > 3'"; rc=1; }; \
+	  if [ $$rc -eq 0 ]; then \
+	    echo PASS > $(OUTDIR)/ifelse-x64.ok; rm -f $(OUTDIR)/ifelse-x64.fail; echo "PASS ifelse-x64"; \
+	  else \
+	    echo FAIL > $(OUTDIR)/ifelse-x64.fail; rm -f $(OUTDIR)/ifelse-x64.ok; echo "FAIL ifelse-x64"; \
+	  fi; \
+	else \
+	  echo "SKIP ifelse-x64 (binary not found)"; \
+	  echo PASS > $(OUTDIR)/ifelse-x64.ok; rm -f $(OUTDIR)/ifelse-x64.fail; \
 	fi; exit 0
 
 ## Test: hello-x64 (optional if binary exists)

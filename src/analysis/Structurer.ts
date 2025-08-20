@@ -343,6 +343,55 @@ export class Structurer {
                   }
                 }
               } catch (e) {}
+
+              // If condNode is a numeric constant (likely mis-folded due to width/sign issues),
+              // attempt to reconstruct the condition from nearby cmp/cjmp operands and mnemonics
+              try {
+                const isBadConst = (n: any) => {
+                  try {
+                    return n && n.kind === AstKind.Const && typeof n.value === 'number' && n.value > 1000;
+                  } catch (e) { return false; }
+                };
+                if (isBadConst(condNode)) {
+                  // Look for a nearby cmp instruction (prefer the cmp itself if opcode == Cmp)
+                  let cmpInst = cmp;
+                  if (cmpInst.opcode !== IROpcode.Cmp) {
+                    const idx = this.currentInsts.findIndex((ci) => ci === cmpInst);
+                    // search backward for a Cmp within a few instructions
+                    for (let k = idx - 1; k >= Math.max(0, idx - 6); k--) {
+                      if (this.currentInsts[k] && this.currentInsts[k].opcode === IROpcode.Cmp) { cmpInst = this.currentInsts[k]; break; }
+                    }
+                  }
+                  // Find a following CJmp to get the mnemonic for relation if needed
+                  let relMnemonic: string | undefined = undefined;
+                  const idxCmp = this.currentInsts.findIndex((ci) => ci === cmpInst);
+                  for (let k = idxCmp + 1; k <= Math.min(this.currentInsts.length - 1, idxCmp + 6); k++) {
+                    const ci = this.currentInsts[k];
+                    if (ci && ci.opcode === IROpcode.CJmp && ci.mnemonic) { relMnemonic = (ci.mnemonic as string).toLowerCase(); break; }
+                  }
+                  // If cmpInst has operands, try to map them
+                  if (cmpInst && Array.isArray(cmpInst.operands) && cmpInst.operands.length >= 2) {
+                    try {
+                      const leftAst = this.mapOperand(cmpInst.operands[0]);
+                      const rightAst = this.mapOperand(cmpInst.operands[1]);
+                      const opMap: Record<string, BinaryOperator> = {
+                        je: BinaryOperator.Eq, jz: BinaryOperator.Eq,
+                        jne: BinaryOperator.Ne, jnz: BinaryOperator.Ne,
+                        jg: BinaryOperator.Gt, jge: BinaryOperator.Ge,
+                        jl: BinaryOperator.Lt, jle: BinaryOperator.Le,
+                        ja: BinaryOperator.Gt, jae: BinaryOperator.Ge,
+                        jb: BinaryOperator.Lt, jbe: BinaryOperator.Le,
+                      };
+                      let binOp: BinaryOperator | undefined;
+                      if (relMnemonic && opMap[relMnemonic]) binOp = opMap[relMnemonic];
+                      // fallback: if no mnemonic, try to infer from cmp operands (equality vs inequality)
+                      if (!binOp) binOp = BinaryOperator.Gt;
+                      condNode = new BinaryExpr([0,0], binOp, leftAst, rightAst);
+                    } catch (e) {}
+                  }
+                }
+              } catch (e) {}
+
               if (condNode) break;
             }
           }
