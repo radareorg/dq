@@ -1,2 +1,2 @@
 all:
-	$(CC) -o loop-for loop-for.c
+	$(CC) -O0 -o loop-for loop-for.c

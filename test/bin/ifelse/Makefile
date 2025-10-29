@@ -1,2 +1,2 @@
 all:
-	$(CC) -o ifelse ifelse.c
+	$(CC) -O0 -o ifelse ifelse.c

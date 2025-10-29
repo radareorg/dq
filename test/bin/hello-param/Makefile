@@ -1,2 +1,2 @@
 all:
-	$(CC) -o hello hello.c
+	$(CC) -O0 -o hello hello.c
