@@ -7,6 +7,9 @@ all:
 old:
 	r2pm -r r2frida-compile -o plugin.r2.js Attic/main.ts
 
+clean:
+	rm -f plugin.r2.js
+
 fmt indent:
 	deno fmt
 
@@ -20,4 +23,4 @@ user-install:
 user-uninstall:
 	rm -f "$(PLUGDIR)"/plugin.r2.js
 
-.PHONY: test old all user-install user-uninstall fmt indent
+.PHONY: test old all user-install user-uninstall fmt indent clean
