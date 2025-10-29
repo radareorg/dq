@@ -38,6 +38,10 @@ export class TestRunner {
       "-q",
       "-s",
       "main",
+      /*
+      "-c",
+      "pdqe reflow.debug=debug",
+     */
       "-c",
       "af",
       "-c",
@@ -53,6 +57,8 @@ export class TestRunner {
         "-q",
         "-s",
         "main",
+        "-c",
+        "pdqe reflow.debug=debug",
         "-c",
         `pdqe reflow.lang=${test.lang}`,
         "-c",

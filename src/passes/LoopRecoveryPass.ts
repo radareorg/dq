@@ -131,19 +131,6 @@ export class LoopRecoveryPass {
           i.addr >= header && i.addr <= tail
         );
         if (idxHeader >= 0) {
-          // debug: print few instructions before header
-          try {
-            const start = Math.max(0, idxHeader - 10);
-            const ctx = allInsts.slice(
-              start,
-              Math.min(allInsts.length, idxHeader + 5),
-            ).map((i) => `0x${i.addr.toString(16)}:${i.toString()}`);
-            (require("../utils/Logger.js") as any).default?.info?.(
-              `LoopRecovery: context insts around header 0x${
-                header.toString(16)
-              } -> ${ctx.join(" | ")}`,
-            );
-          } catch (e) {}
           for (let j = idxHeader - 1; j >= 0; j--) {
             const inst = allInsts[j];
             if (inst.expr instanceof AssignExpression) {

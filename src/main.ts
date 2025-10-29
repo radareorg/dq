@@ -445,13 +445,29 @@ function pdq(arg: string): boolean {
       case "f":
       case undefined:
       case "":
-        runDecompiler({ target: arg });
+        // Decompile current function
+        try {
+          const r2c = new Radare2Client();
+          const cur = r2c.getCurrentOffset?.();
+          if (cur === null || cur === undefined) {
+            console.log("Unable to determine current offset");
+          } else {
+            runDecompiler({ targetAddr: cur });
+          }
+        } catch (e) {
+          console.log("Error determining current offset: " + e);
+        }
+        break;
+      case "a":
+        // Decompile all functions
+        runDecompiler({ target: arg.slice(1).trim() });
         break;
       case "?":
         console.log(
-          "Usage: pdq[?coj] - reflow, the esil based decompiler for radare2",
+          "Usage: pdq[?acoje] - reflow, the esil based decompiler for radare2",
         );
         console.log("pdq            : decompile current function");
+        console.log("pdqa           : decompile all functions");
         console.log("pdqc           : pseudo-decompile with C helpers around");
         console.log(
           "pdqo           : show associated offset next to decompiled output",

@@ -24,6 +24,8 @@ languages like C and Python.
 
 - Use TypeScript for all new code; follow existing patterns in `src/`.
 - Run `make fmt` before commits to ensure consistent formatting.
+- Never recompile the binaries from the testsuite, and if you do to confirm a
+  theory do not overwrite the existing ones
 - Test changes with `make test` to avoid regressions.
 - Use `src/utils/Logger.ts` for logging.
 - Integrate with radare2 via `src/r2/` modules.
