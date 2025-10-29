@@ -49,6 +49,13 @@ const OPCODE_MAP: Record<string, IROpcode> = {
   tst: IROpcode.Cmp,
   teq: IROpcode.Cmp,
 
+  // Conditional move
+  csel: IROpcode.Cmov,
+  cset: IROpcode.Cmov,
+  cinc: IROpcode.Cmov,
+  cinv: IROpcode.Cmov,
+  cneg: IROpcode.Cmov,
+
   // Control flow
   b: IROpcode.Jmp,
   jmp: IROpcode.Jmp,

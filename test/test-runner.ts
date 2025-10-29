@@ -3,10 +3,11 @@
 // Main test runner script
 // Defines test cases and runs them using the test framework
 
-import { TestRunner, TestCase } from "./test-framework.ts";
+import { TestCase, TestRunner } from "./test-framework.ts";
 
 // Determine platform
-const platform = Deno.env.get("PLATFORM") || `${Deno.build.os}-${Deno.build.arch}`;
+const platform = Deno.env.get("PLATFORM") ||
+  `${Deno.build.os}-${Deno.build.arch}`;
 
 // Define test cases
 const tests: TestCase[] = [
@@ -14,8 +15,12 @@ const tests: TestCase[] = [
     name: "hello-world",
     binary: `bin/hello-world/hello-${platform}`,
     assertions: [
-      { type: 'contains', pattern: 'Hello World', description: 'Contains "Hello World"' },
-      { type: 'regex', pattern: 'printf', description: 'Contains printf call' },
+      {
+        type: "contains",
+        pattern: "Hello World",
+        description: 'Contains "Hello World"',
+      },
+      { type: "regex", pattern: "printf", description: "Contains printf call" },
     ],
   },
   {
@@ -23,9 +28,17 @@ const tests: TestCase[] = [
     binary: `bin/hello-world/hello-${platform}`,
     lang: "python",
     assertions: [
-      { type: 'regex', pattern: 'def main', description: 'Contains Python def main' },
-      { type: 'contains', pattern: 'Hello World', description: 'Contains "Hello World"' },
-      { type: 'regex', pattern: 'print', description: 'Contains print call' },
+      {
+        type: "regex",
+        pattern: "def main",
+        description: "Contains Python def main",
+      },
+      {
+        type: "contains",
+        pattern: "Hello World",
+        description: 'Contains "Hello World"',
+      },
+      { type: "regex", pattern: "print", description: "Contains print call" },
     ],
   },
   // Add more test cases here...

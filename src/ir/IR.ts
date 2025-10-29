@@ -30,6 +30,7 @@ export enum IROpcode {
   CJmp = "cjmp",
   Call = "call",
   Ret = "ret",
+  Cmov = "cmov",
   Invalid = "invalid",
 }
 
@@ -196,14 +197,29 @@ export class BinaryOpExpression extends IRExpression {
 /** Assignment expression (dst = src) */
 export class AssignExpression extends IRExpression {
   constructor(
-    public dst: IROperand | IRExpression,
+    public dst: IRExpression,
     public src: IRExpression,
   ) {
     super();
   }
+
   toString(): string {
     const d = (this.dst as any).toString();
     return `${d} = ${this.src.toString()}`;
+  }
+}
+
+export class ConditionalExpression extends IRExpression {
+  constructor(
+    public condition: IRExpression,
+    public whenTrue: IRExpression,
+    public whenFalse: IRExpression,
+  ) {
+    super();
+  }
+
+  toString(): string {
+    return `(${this.condition.toString()} ? ${this.whenTrue.toString()} : ${this.whenFalse.toString()})`;
   }
 }
 

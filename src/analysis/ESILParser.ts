@@ -9,6 +9,7 @@ import {
   AssignmentNode,
   AstKind,
   BinaryExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprNode,
   MemExpr,
@@ -62,15 +63,16 @@ export class ESILParser {
 
       // Block/conditional: ?{ ... }
       if (t === "?{") {
-        // Condition on stack, parse block until '}'
         const cond = stack.pop()!;
-        const [body, newI] = this.parseBlock(ops, i + 1);
-        i = newI;
-        // Convert to ternary/if-else form
-        // This is a limitation: ESIL can express more, but for decompiler
-        // we prefer 'if' as an AST node, here as: if (cond) { body }
-        // You may wrap as IfNode or a ternary in your AST.
-        stack.push(this.wrapIf(cond, body));
+        const [trueExpr, i1] = this.parseBlock(ops, i + 1);
+        if (i1 < ops.length && ops[i1] === "}{") {
+          const [falseExpr, i2] = this.parseBlock(ops, i1 + 1);
+          stack.push(new ConditionalExpr([0, 0], cond, trueExpr, falseExpr));
+          i = i2;
+        } else {
+          stack.push(this.wrapIf(cond, trueExpr));
+          i = i1;
+        }
         continue;
       }
       if (t === "}") break;
@@ -191,7 +193,7 @@ export class ESILParser {
     const block: ExprNode[] = [];
     let i = start;
     while (i < ops.length) {
-      if (ops[i] === "}") break;
+      if (ops[i] === "}" || ops[i] === "}{") break;
       const stmt = this.parse(ops.slice(i).join(","), [0, 0]);
       if (stmt) block.push(stmt);
       i++; // naive: move one by one (could be smarter if nested)

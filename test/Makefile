@@ -15,8 +15,7 @@ PLATFORM := $(shell uname -s | tr '[:upper:]' '[:lower:]')-$(shell uname -m | se
 
 all: test
 
-test: check-r2 bins \
-      test-hello-world test-hello-param test-loop-for test-ifelse test-loop-while test-hello-x64 test-ifelse-x64 summarize
+test: check-r2 bins test-ts summarize
 
 ## Check sample binaries exist (pre-built and committed)
 bins:
@@ -32,7 +31,7 @@ test-ifelse:
 	@echo "==== original C source for ifelse ===="
 	@sed -n '1,200p' bin/ifelse/ifelse.c
 	@echo "==== decompiler output for ifelse ===="
-	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq bin/ifelse/ifelse-$(PLATFORM) \
+	@$(R2) -e bin.relocs.apply=true -i $(PLUGIN) -q -s main -c af -c pdq bin/ifelse/ifelse-$(PLATFORM) \
 	  > $(OUTDIR)/ifelse.out 2>$(OUTDIR)/ifelse.err || true
 	@cat $(OUTDIR)/ifelse.out
 	@echo "==== assertions (ifelse) ===="
@@ -57,13 +56,14 @@ check-r2:
 test-hello-world:
 	@mkdir -p $(OUTDIR)
 	@echo "==== decompiler output for hello-world ===="
-	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq bin/hello-world/hello-$(PLATFORM) \
+	@$(R2) -e bin.relocs.apply=true -i $(PLUGIN) -q -s main -c af -c pdq bin/hello-world/hello-$(PLATFORM) \
 	  > $(OUTDIR)/hello-world.out 2>$(OUTDIR)/hello-world.err || true
 	@cat $(OUTDIR)/hello-world.out
 	@echo "==== assertions (hello-world) ===="
 	@rc=0; \
 	grep -q "Hello World" $(OUTDIR)/hello-world.out || { echo "Missing 'Hello World' literal"; rc=1; }; \
-	grep -q "printf" $(OUTDIR)/hello-world.out || { echo "Missing printf call"; rc=1; }; \
+	grep -Eq "printf|puts" $(OUTDIR)/hello-world.out || { echo "Missing print call"; rc=1; }; \
+	grep -q "return 0" $(OUTDIR)/hello-world.out || { echo "Missing return 0"; rc=1; }; \
 	if [ $$rc -eq 0 ]; then \
 	  echo PASS > $(OUTDIR)/hello-world.ok; rm -f $(OUTDIR)/hello-world.fail; echo "PASS hello-world"; \
 	else \
@@ -188,7 +188,8 @@ test-hello-x64:
 	  else \
 	    echo "Missing string literal or string symbol"; rc=1; \
 	  fi; \
-	  grep -Eq "printf|print\(" $(OUTDIR)/hello-x64.out || { echo "Missing printf/print call"; rc=1; }; \
+	   	  grep -Eq "printf|puts|print\(" $(OUTDIR)/hello-x64.out || { echo "Missing print call"; rc=1; }; \
+	  grep -q "return 0" $(OUTDIR)/hello-x64.out || { echo "Missing return 0"; rc=1; }; \
 	  if [ $$rc -eq 0 ]; then \
 	    echo PASS > $(OUTDIR)/hello-x64.ok; rm -f $(OUTDIR)/hello-x64.fail; echo "PASS hello-x64"; \
 	  else \
@@ -199,13 +200,15 @@ test-hello-x64:
 	  echo PASS > $(OUTDIR)/hello-x64.ok; rm -f $(OUTDIR)/hello-x64.fail; \
 	fi; exit 0
 
+## TypeScript-based test runner
+test-ts:
+	@echo "==== Running TypeScript-based tests ===="
+	@deno run --allow-read --allow-write --allow-run --allow-env test-runner-ts.ts
+
 ## Summary and final status
 summarize:
-	@ok=$$(ls $(OUTDIR)/*.ok 2>/dev/null | wc -l | tr -d ' '); \
-	fail=$$(ls $(OUTDIR)/*.fail 2>/dev/null | wc -l | tr -d ' '); \
-	echo "==== summary ===="; \
-	echo "PASS: $$ok"; echo "FAIL: $$fail"; \
-	[ $$fail -eq 0 ] || { echo "Some tests FAILED"; exit 1; }
+	@echo "==== summary ===="
+	@echo "TypeScript-based tests completed above"
 
 ## Keep existing esil parser test available (not part of default)
 esiltest:

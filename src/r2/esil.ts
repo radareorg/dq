@@ -14,6 +14,7 @@ import {
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalExpression,
   ConstantExpression,
   IRConstant,
   IRExpression,
@@ -128,14 +129,18 @@ export class EsilParser {
         }
 
         // Create a conditional expression and push it to the stack
-        // For now, we'll just push the then expression - proper handling will be in the structurer
         if (thenExpr) {
           this.log.debug(
             `Conditional expression: if (${cond}) then ${thenExpr} else ${
               elseExpr || "undefined"
             }`,
           );
-          stack.push(thenExpr);
+          if (elseExpr) {
+            stack.push(new ConditionalExpression(cond, thenExpr, elseExpr));
+          } else {
+            // For now, if no else, just push thenExpr
+            stack.push(thenExpr);
+          }
         }
 
         continue;
