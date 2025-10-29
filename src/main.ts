@@ -14,6 +14,8 @@ import { GlobalConfig } from "./utils/Config.js";
 import { ReachingDefsPass } from "./passes/ReachingDefsPass.js";
 import { LoopRecoveryPass } from "./passes/LoopRecoveryPass.js";
 import { ConstPropPass } from "./passes/ConstPropPass.js";
+import { MemoryLiftingPass } from "./passes/MemoryLiftingPass.js";
+import { DeadCodeElimPass } from "./passes/DeadCodeElimPass.js";
 
 const log = new Logger("main");
 
@@ -85,6 +87,14 @@ function runDecompiler(options: DecompilerOptions): void {
         switch (p.toLowerCase()) {
           case 'constprop': {
             try { new ConstPropPass().apply(irFnSingle); } catch (e) { log.warn('ConstProp pass failed: ' + e); }
+            break;
+          }
+          case 'memlift': {
+            try { new MemoryLiftingPass().apply(irFnSingle); } catch (e) { log.warn('MemoryLifting pass failed: ' + e); }
+            break;
+          }
+          case 'dce': {
+            try { new DeadCodeElimPass().apply(irFnSingle); } catch (e) { log.warn('DeadCodeElim pass failed: ' + e); }
             break;
           }
           case '':
@@ -191,6 +201,14 @@ function runDecompiler(options: DecompilerOptions): void {
           try { new ConstPropPass().apply(irFn); } catch (e) { log.warn('ConstProp pass failed: ' + e); }
           break;
         }
+          case 'memlift': {
+            try { new MemoryLiftingPass().apply(irFn); } catch (e) { log.warn('MemoryLifting pass failed: ' + e); }
+            break;
+          }
+          case 'dce': {
+            try { new DeadCodeElimPass().apply(irFn); } catch (e) { log.warn('DeadCodeElim pass failed: ' + e); }
+            break;
+          }
         case '':
           break;
         default:
@@ -345,7 +363,7 @@ function pdq(arg: string): boolean {
         console.log("pdqe            : list config variables");
         console.log("pdqe key        : show value for key");
         console.log("pdqe key=value  : set value for key");
-        console.log("Keys: reflow.debug=[debug|info|warn|error], reflow.lang=[C|python], reflow.passes=ConstProp,...");
+         console.log("Keys: reflow.debug=[debug|info|warn|error], reflow.lang=[C|python], reflow.passes=ConstProp,MemLift,DCE,...");
         break;
       default:
         console.log(`Unknown subcommand: ${arg[0]}`);
