@@ -17,13 +17,14 @@ all: test
 test: check-r2 bins \
       test-hello-world test-hello-world-python test-hello-param test-loop-for test-ifelse test-loop-while test-hello-x64 test-ifelse-x64 summarize
 
-## Build sample binaries (no-op if already built)
+## Check sample binaries exist (pre-built and committed)
+PLATFORM := $(shell uname -s | tr '[:upper:]' '[:lower:]')-$(shell uname -m)
 bins:
-	@$(MAKE) -C $(BINDIR)/hello-world >/dev/null
-	@$(MAKE) -C $(BINDIR)/hello-param >/dev/null
-	@$(MAKE) -C $(BINDIR)/loop-for >/dev/null
-	@$(MAKE) -C $(BINDIR)/ifelse >/dev/null
-	@$(MAKE) -C $(BINDIR)/loop-while >/dev/null
+	@test -x $(BINDIR)/$(PLATFORM)/hello-world || { echo "ERROR: $(BINDIR)/$(PLATFORM)/hello-world not found"; exit 1; }
+	@test -x $(BINDIR)/$(PLATFORM)/hello-param || { echo "ERROR: $(BINDIR)/$(PLATFORM)/hello-param not found"; exit 1; }
+	@test -x $(BINDIR)/$(PLATFORM)/loop-for || { echo "ERROR: $(BINDIR)/$(PLATFORM)/loop-for not found"; exit 1; }
+	@test -x $(BINDIR)/$(PLATFORM)/ifelse || { echo "ERROR: $(BINDIR)/$(PLATFORM)/ifelse not found"; exit 1; }
+	@test -x $(BINDIR)/$(PLATFORM)/loop-while || { echo "ERROR: $(BINDIR)/$(PLATFORM)/loop-while not found"; exit 1; }
 
 ## Test: if/else
 test-ifelse:
@@ -31,7 +32,7 @@ test-ifelse:
 	@echo "==== original C source for ifelse ===="
 	@sed -n '1,200p' $(BINDIR)/ifelse/ifelse.c
 	@echo "==== decompiler output for ifelse ===="
-	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/ifelse/ifelse \
+	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/$(PLATFORM)/ifelse/ifelse \
 	  > $(OUTDIR)/ifelse.out 2>$(OUTDIR)/ifelse.err || true
 	@cat $(OUTDIR)/ifelse.out
 	@echo "==== assertions (ifelse) ===="
@@ -56,7 +57,7 @@ check-r2:
 test-hello-world:
 	@mkdir -p $(OUTDIR)
 	@echo "==== decompiler output for hello-world ===="
-	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/hello-world/hello \
+	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/$(PLATFORM)/hello-world/hello-world \
 	  > $(OUTDIR)/hello-world.out 2>$(OUTDIR)/hello-world.err || true
 	@cat $(OUTDIR)/hello-world.out
 	@echo "==== assertions (hello-world) ===="
@@ -73,7 +74,7 @@ test-hello-world:
 test-hello-world-python:
 	@mkdir -p $(OUTDIR)
 	@echo "==== decompiler output for hello-world (python) ===="
-	@$(R2) -i $(PLUGIN) -q -s main -c 'pdqe reflow.lang=python' -c af -c pdq $(BINDIR)/hello-world/hello \
+	@$(R2) -i $(PLUGIN) -q -s main -c 'pdqe reflow.lang=python' -c af -c pdq $(BINDIR)/$(PLATFORM)/hello-world/hello-world \
 	  > $(OUTDIR)/hello-world-python.out 2>$(OUTDIR)/hello-world-python.err || true
 	@cat $(OUTDIR)/hello-world-python.out
 	@echo "==== assertions (hello-world-python) ===="
@@ -93,7 +94,7 @@ test-hello-param:
 	@echo "==== original C source for hello-param ===="
 	@sed -n '1,200p' $(BINDIR)/hello-param/hello.c
 	@echo "==== decompiler output for hello-param ===="
-	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/hello-param/hello \
+	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/$(PLATFORM)/hello-param/hello-param \
 	  > $(OUTDIR)/hello-param.out 2>$(OUTDIR)/hello-param.err || true
 	@cat $(OUTDIR)/hello-param.out
 	@echo "==== assertions (hello-param) ===="
@@ -113,7 +114,7 @@ test-loop-for:
 	@echo "==== original C source for loop-for ===="
 	@sed -n '1,200p' $(BINDIR)/loop-for/loop-for.c
 	@echo "==== decompiler output for loop-for ===="
-	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/loop-for/loop-for \
+	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/$(PLATFORM)/loop-for/loop-for \
 	  > $(OUTDIR)/loop-for.out 2>$(OUTDIR)/loop-for.err || true
 	@cat $(OUTDIR)/loop-for.out
 	@echo "==== assertions (loop-for) ===="
@@ -136,7 +137,7 @@ test-loop-while:
 	@echo "==== original C source for loop-while ===="
 	@sed -n '1,200p' $(BINDIR)/loop-while/loop-while.c
 	@echo "==== decompiler output for loop-while ===="
-	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/loop-while/loop-while \
+	@$(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/$(PLATFORM)/loop-while/loop-while \
 	  > $(OUTDIR)/loop-while.out 2>$(OUTDIR)/loop-while.err || true
 	@cat $(OUTDIR)/loop-while.out
 	@echo "==== assertions (loop-while) ===="
@@ -150,9 +151,9 @@ test-loop-while:
 ## Test: ifelse-x64 (optional if binary exists)
 test-ifelse-x64:
 	@mkdir -p $(OUTDIR)
-	@if [ -x $(BINDIR)/ifelse/ifelse-x64 ]; then \
+	@if [ -x $(BINDIR)/$(PLATFORM)/ifelse/ifelse-x64 ]; then \
 	  echo "==== decompiler output for ifelse-x64 ===="; \
-	  $(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/ifelse/ifelse-x64 > $(OUTDIR)/ifelse-x64.out 2>$(OUTDIR)/ifelse-x64.err || true; \
+	  $(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/$(PLATFORM)/ifelse/ifelse-x64 > $(OUTDIR)/ifelse-x64.out 2>$(OUTDIR)/ifelse-x64.err || true; \
 	  cat $(OUTDIR)/ifelse-x64.out; \
 	  echo "==== assertions (ifelse-x64) ===="; \
 	  rc=0; \
@@ -176,9 +177,9 @@ test-ifelse-x64:
 ## Test: hello-x64 (optional if binary exists)
 test-hello-x64:
 	@mkdir -p $(OUTDIR)
-	@if [ -x $(BINDIR)/hello-world/hello-x64 ]; then \
+	@if [ -x $(BINDIR)/$(PLATFORM)/hello-world/hello-x64 ]; then \
 	  echo "==== decompiler output for hello-x64 ===="; \
-	  $(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/hello-world/hello-x64 > $(OUTDIR)/hello-x64.out 2>$(OUTDIR)/hello-x64.err || true; \
+	  $(R2) -i $(PLUGIN) -q -s main -c af -c pdq $(BINDIR)/$(PLATFORM)/hello-world/hello-x64 > $(OUTDIR)/hello-x64.out 2>$(OUTDIR)/hello-x64.err || true; \
 	  cat $(OUTDIR)/hello-x64.out; \
 	  echo "==== assertions (hello-x64) ===="; \
 	  rc=0; \
