@@ -4,16 +4,16 @@
 // instruction address representing the incoming values (register->IRExpression, mem->IRExpression)
 
 import {
-  IRFunction,
-  IRBasicBlock,
-  IRInstruction,
-  IRExpression,
   AssignExpression,
-  RegisterExpression,
-  MemoryExpression,
+  IRBasicBlock,
+  IRExpression,
+  IRFunction,
+  IRInstruction,
   IRMemoryRef,
   IRRegister,
-} from '../ir/IR.js';
+  MemoryExpression,
+  RegisterExpression,
+} from "../ir/IR.js";
 
 export type Snapshot = {
   regs: Map<string, IRExpression | null>;
@@ -23,11 +23,25 @@ export type Snapshot = {
 export class ReachingDefsPass {
   analyze(fn: IRFunction): Map<number, Snapshot> {
     // Build block list in address order
-    const blocks = Array.from(fn.basicBlocks.values()).sort((a,b)=>a.addr-b.addr);
+    const blocks = Array.from(fn.basicBlocks.values()).sort((a, b) =>
+      a.addr - b.addr
+    );
 
     // IN and OUT maps per block: reg->IRExpression|null, mem->IRExpression|null
-    const inMap = new Map<number, { regs: Map<string, IRExpression | null>, mem: Map<string, IRExpression | null> }>();
-    const outMap = new Map<number, { regs: Map<string, IRExpression | null>, mem: Map<string, IRExpression | null> }>();
+    const inMap = new Map<
+      number,
+      {
+        regs: Map<string, IRExpression | null>;
+        mem: Map<string, IRExpression | null>;
+      }
+    >();
+    const outMap = new Map<
+      number,
+      {
+        regs: Map<string, IRExpression | null>;
+        mem: Map<string, IRExpression | null>;
+      }
+    >();
 
     // init maps to empty
     for (const bb of blocks) {
@@ -35,17 +49,24 @@ export class ReachingDefsPass {
       outMap.set(bb.addr, { regs: new Map(), mem: new Map() });
     }
 
-    const eqExpr = (a: IRExpression | null | undefined, b: IRExpression | null | undefined): boolean => {
+    const eqExpr = (
+      a: IRExpression | null | undefined,
+      b: IRExpression | null | undefined,
+    ): boolean => {
       if (a === undefined && b === undefined) return true;
       if (a === null && b === null) return true;
       if (a === null || b === null) return false;
       if (a === undefined || b === undefined) return false;
       try {
         return a.toString() === b.toString();
-      } catch (e) { return false; }
+      } catch (e) {
+        return false;
+      }
     };
 
-    const mergeMaps = (maps: Array<Map<string, IRExpression | null>>): Map<string, IRExpression | null> => {
+    const mergeMaps = (
+      maps: Array<Map<string, IRExpression | null>>,
+    ): Map<string, IRExpression | null> => {
       const res = new Map<string, IRExpression | null>();
       const keys = new Set<string>();
       for (const m of maps) for (const k of m.keys()) keys.add(k);
@@ -54,9 +75,14 @@ export class ReachingDefsPass {
         let first = true;
         for (const m of maps) {
           const v = m.get(k);
-          if (first) { val = v; first = false; }
-          else {
-            if (!eqExpr(val, v)) { val = null; break; }
+          if (first) {
+            val = v;
+            first = false;
+          } else {
+            if (!eqExpr(val, v)) {
+              val = null;
+              break;
+            }
           }
         }
         res.set(k, val === undefined ? null : val);
@@ -72,11 +98,12 @@ export class ReachingDefsPass {
       changed = false;
       for (const bb of blocks) {
         // predecessors' OUTs merged form IN
-        const preds = Array.from(bb.predecessors).map(p=>p.addr);
+        const preds = Array.from(bb.predecessors).map((p) => p.addr);
         const predMapsRegs: Array<Map<string, IRExpression | null>> = [];
         const predMapsMem: Array<Map<string, IRExpression | null>> = [];
         if (preds.length === 0) {
-          predMapsRegs.push(new Map()); predMapsMem.push(new Map());
+          predMapsRegs.push(new Map());
+          predMapsMem.push(new Map());
         } else {
           for (const paddr of preds) {
             const om = outMap.get(paddr)!;
@@ -92,13 +119,26 @@ export class ReachingDefsPass {
         let inChanged = false;
         if (prevIn.regs.size !== inRegs.size) inChanged = true;
         else {
-          for (const [k,v] of inRegs) if (!eqExpr(prevIn.regs.get(k), v)) { inChanged = true; break; }
+          for (const [k, v] of inRegs) {
+            if (!eqExpr(prevIn.regs.get(k), v)) {
+              inChanged = true;
+              break;
+            }
+          }
         }
         if (prevIn.mem.size !== inMem.size) inChanged = true;
         else {
-          for (const [k,v] of inMem) if (!eqExpr(prevIn.mem.get(k), v)) { inChanged = true; break; }
+          for (const [k, v] of inMem) {
+            if (!eqExpr(prevIn.mem.get(k), v)) {
+              inChanged = true;
+              break;
+            }
+          }
         }
-        if (inChanged) { inMap.set(bb.addr, { regs: inRegs, mem: inMem }); changed = true; }
+        if (inChanged) {
+          inMap.set(bb.addr, { regs: inRegs, mem: inMem });
+          changed = true;
+        }
 
         // simulate block sequentially to compute OUT
         const regs = new Map<string, IRExpression | null>(inRegs);
@@ -118,21 +158,36 @@ export class ReachingDefsPass {
             }
           } else {
             // handle Assign-like via operands if present
-            if (inst.opcode && inst.opcode.toString() === 'assign' && inst.operands && inst.operands.length >= 2) {
+            if (
+              inst.opcode && inst.opcode.toString() === "assign" &&
+              inst.operands && inst.operands.length >= 2
+            ) {
               const dstOp = inst.operands[0];
               const srcOp = inst.operands[1];
               try {
-                if ((dstOp as any).name && typeof (dstOp as any).name === 'string') {
+                if (
+                  (dstOp as any).name && typeof (dstOp as any).name === "string"
+                ) {
                   const dname = (dstOp as any).name as string;
                   if (dname.match(/^x\d+$|^w\d+$/)) {
                     // represent srcOp as best-effort: if it's IRRegister/IRMemoryRef wrap accordingly
-                    if (srcOp instanceof IRRegister) regs.set(dname, new RegisterExpression(srcOp as any) as any);
-                    else if (srcOp instanceof IRMemoryRef) regs.set(dname, new MemoryExpression(srcOp as any) as any);
-                    else regs.set(dname, srcOp as any as IRExpression);
+                    if (srcOp instanceof IRRegister) {
+                      regs.set(
+                        dname,
+                        new RegisterExpression(srcOp as any) as any,
+                      );
+                    } else if (srcOp instanceof IRMemoryRef) {
+                      regs.set(
+                        dname,
+                        new MemoryExpression(srcOp as any) as any,
+                      );
+                    } else regs.set(dname, srcOp as any as IRExpression);
                   }
                 } else if (dstOp instanceof IRMemoryRef) {
                   const mr = dstOp as IRMemoryRef;
-                  if (mr.base && mr.offset !== undefined && mr.offset !== null) {
+                  if (
+                    mr.base && mr.offset !== undefined && mr.offset !== null
+                  ) {
                     const key = `${mr.base.name}:${String(mr.offset)}`;
                     mem.set(key, srcOp as any as IRExpression);
                   }
@@ -147,13 +202,26 @@ export class ReachingDefsPass {
         let outChanged = false;
         if (prevOut.regs.size !== regs.size) outChanged = true;
         else {
-          for (const [k,v] of regs) if (!eqExpr(prevOut.regs.get(k), v)) { outChanged = true; break; }
+          for (const [k, v] of regs) {
+            if (!eqExpr(prevOut.regs.get(k), v)) {
+              outChanged = true;
+              break;
+            }
+          }
         }
         if (prevOut.mem.size !== mem.size) outChanged = true;
         else {
-          for (const [k,v] of mem) if (!eqExpr(prevOut.mem.get(k), v)) { outChanged = true; break; }
+          for (const [k, v] of mem) {
+            if (!eqExpr(prevOut.mem.get(k), v)) {
+              outChanged = true;
+              break;
+            }
+          }
         }
-        if (outChanged) { outMap.set(bb.addr, { regs: regs, mem: mem }); changed = true; }
+        if (outChanged) {
+          outMap.set(bb.addr, { regs: regs, mem: mem });
+          changed = true;
+        }
       }
     }
 
@@ -168,24 +236,32 @@ export class ReachingDefsPass {
         if (inst.expr instanceof AssignExpression) {
           const dst = inst.expr.dst;
           const src = inst.expr.src;
-          if (dst instanceof RegisterExpression) regs.set(dst.register.name, src);
-          else if (dst instanceof MemoryExpression) {
+          if (dst instanceof RegisterExpression) {
+            regs.set(dst.register.name, src);
+          } else if (dst instanceof MemoryExpression) {
             const mr = dst.memref;
             if (mr.base && mr.offset !== undefined && mr.offset !== null) {
               const key = `${mr.base.name}:${String(mr.offset)}`;
               mem.set(key, src);
             }
           }
-        } else if (inst.opcode && inst.opcode.toString() === 'assign' && inst.operands && inst.operands.length >= 2) {
+        } else if (
+          inst.opcode && inst.opcode.toString() === "assign" && inst.operands &&
+          inst.operands.length >= 2
+        ) {
           const dstOp = inst.operands[0];
           const srcOp = inst.operands[1];
           try {
-            if ((dstOp as any).name && typeof (dstOp as any).name === 'string') {
+            if (
+              (dstOp as any).name && typeof (dstOp as any).name === "string"
+            ) {
               const dname = (dstOp as any).name as string;
               if (dname.match(/^x\d+$|^w\d+$/)) {
-                if (srcOp instanceof IRRegister) regs.set(dname, new RegisterExpression(srcOp as any) as any);
-                else if (srcOp instanceof IRMemoryRef) regs.set(dname, new MemoryExpression(srcOp as any) as any);
-                else regs.set(dname, srcOp as any as IRExpression);
+                if (srcOp instanceof IRRegister) {
+                  regs.set(dname, new RegisterExpression(srcOp as any) as any);
+                } else if (srcOp instanceof IRMemoryRef) {
+                  regs.set(dname, new MemoryExpression(srcOp as any) as any);
+                } else regs.set(dname, srcOp as any as IRExpression);
               }
             } else if (dstOp instanceof IRMemoryRef) {
               const mr = dstOp as IRMemoryRef;

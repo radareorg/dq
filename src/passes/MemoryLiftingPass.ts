@@ -8,16 +8,16 @@
 
 import { OptimizationPass } from "./OptimizationPass.js";
 import {
-  IRFunction,
-  IRBasicBlock,
-  IRInstruction,
   AssignExpression,
-  MemoryExpression,
-  RegisterExpression,
+  IRBasicBlock,
+  IRConstant,
+  IRExpression,
+  IRFunction,
+  IRInstruction,
   IRMemoryRef,
   IRRegister,
-  IRExpression,
-  IRConstant,
+  MemoryExpression,
+  RegisterExpression,
 } from "../ir/IR.js";
 import { Logger } from "../utils/Logger.js";
 
@@ -74,7 +74,11 @@ export class MemoryLiftingPass implements OptimizationPass {
 
   /** Get a key for memory reference, only for stack slots */
   private getMemoryKey(memref: IRMemoryRef): string | null {
-    if (memref.base && (memref.base.name === 'rsp' || memref.base.name === 'rbp' || memref.base.name === 'esp' || memref.base.name === 'ebp')) {
+    if (
+      memref.base &&
+      (memref.base.name === "rsp" || memref.base.name === "rbp" ||
+        memref.base.name === "esp" || memref.base.name === "ebp")
+    ) {
       return `${memref.base.name}:${memref.offset}`;
     }
     return null;

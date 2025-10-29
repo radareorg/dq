@@ -89,8 +89,8 @@
     enums).<br />
   </li>
   <li>
-    Emits <strong>C</strong> code via a pluggable backend (others supported).<br
-    />
+    Emits <strong>C</strong> code via a pluggable backend (others
+    supported).<br />
   </li>
   <li>
     <strong>Exports</strong> names/types/comments back to Radare2 (<code
@@ -127,7 +127,9 @@
   </li>
 </ol>
 <h2 id="high-level-architecture">High-Level Architecture</h2>
-<pre class="console">
+<pre
+  class="console"
+>
 <code>Radare2 (r2pipe)
     │
     ▼
@@ -143,8 +145,7 @@
   extensibility and reuse.
 </p>
 <h2 id="directory-layout">Directory Layout</h2>
-<pre
->
+<pre>
 <code>src/
 ├── main.ts                # Plugin entrypoint (pdc command)
 ├── r2/                    # Radare2 glue: r2pipe client, ESIL parser, register profiles
@@ -387,7 +388,9 @@
       codegen:
     </p>
     <div class="sourceCode" id="cb3">
-      <pre class="sourceCode ts">
+      <pre
+        class="sourceCode ts"
+      >
 <code class="sourceCode typescript"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="kw">const</span> passes<span class="op">:</span> OptimizationPass[] <span class="op">=</span> [ <span class="kw">new</span> <span class="fu">ConstPropPass</span>()<span class="op">,</span> <span class="kw">new</span> <span class="fu">MyPass</span>() ]<span class="op">;</span></span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>passes<span class="op">.</span><span class="fu">forEach</span>(p <span class="kw">=&gt;</span> p<span class="op">.</span><span class="fu">apply</span>(irFn))<span class="op">;</span></span></code></pre>
     </div>
@@ -395,7 +398,9 @@
 </ol>
 <h2 id="usage">Usage</h2>
 <div class="sourceCode" id="cb4">
-  <pre class="sourceCode sh">
+  <pre
+    class="sourceCode sh"
+  >
 <code class="sourceCode bash"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co"># in Radare2 shell:</span></span>
 <span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="ex">[0x1000]</span><span class="op">&gt;</span> pdc          <span class="co"># decompile current function to C pseudocode</span></span>
 <span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="ex">[0x1000]</span><span class="op">&gt;</span> pdc 0x100010  <span class="co"># decompile function at 0x100010</span></span></code></pre>

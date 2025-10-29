@@ -16,11 +16,11 @@ import {
   BreakNode,
   CallExpr,
   CastExpr,
+  ConditionalExpr,
   ConstExpr,
   ContinueNode,
-  ConditionalExpr,
-  ExprStmtNode,
   EnumConstExpr,
+  ExprStmtNode,
   FunctionNode,
   IfNode,
   LoopNode,
@@ -100,7 +100,9 @@ export class CCodeGenerator implements CodeGenerator {
       }
       case AstKind.If: {
         const n = node as IfNode;
-        let str = `${pad}if (${this.generateExpression(n.condition, indentLevel)}) `;
+        let str = `${pad}if (${
+          this.generateExpression(n.condition, indentLevel)
+        }) `;
         str += this.wrapBlockOrStmt(n.thenBlock, indentLevel);
         if (n.elseBlock) {
           str += ` else ${this.wrapBlockOrStmt(n.elseBlock, indentLevel)}`;
@@ -111,15 +113,23 @@ export class CCodeGenerator implements CodeGenerator {
         const n = node as LoopNode;
         switch (n.loopType) {
           case LoopType.While:
-            return `${pad}while (${this.generateExpression(n.condition!, indentLevel)}) ${this.wrapBlockOrStmt(
-              n.body,
-              indentLevel,
-            )}`;
+            return `${pad}while (${
+              this.generateExpression(n.condition!, indentLevel)
+            }) ${
+              this.wrapBlockOrStmt(
+                n.body,
+                indentLevel,
+              )
+            }`;
           case LoopType.DoWhile:
-            return `${pad}do ${this.wrapBlockOrStmt(n.body, indentLevel)} while (${this.generateExpression(
-              n.condition!,
-              indentLevel,
-            )});`;
+            return `${pad}do ${
+              this.wrapBlockOrStmt(n.body, indentLevel)
+            } while (${
+              this.generateExpression(
+                n.condition!,
+                indentLevel,
+              )
+            });`;
           case LoopType.For: {
             const init = n.init
               ? this.stripTrailingSemicolon(this.generateStatement(n.init, 0))
@@ -128,7 +138,7 @@ export class CCodeGenerator implements CodeGenerator {
               ? this.generateExpression(n.condition, indentLevel)
               : "";
             // Prefer a clean 'var++' derived from condition or init; ignore noisy iter nodes
-            let iter = '';
+            let iter = "";
             let vname: string | null = null;
             const mcond = cond.match(/([A-Za-z_][A-Za-z0-9_]*)\s*[<>=]/);
             if (mcond) vname = mcond[1];
@@ -136,15 +146,21 @@ export class CCodeGenerator implements CodeGenerator {
               const minit = init.match(/([A-Za-z_][A-Za-z0-9_]*)\s*=/);
               if (minit) vname = minit[1];
             }
-            iter = vname ? `${vname}++` : (n.iter ? this.formatForIter(n.iter) : "");
-            return `${pad}for (${init}; ${cond}; ${iter}) ${this.wrapBlockOrStmt(n.body, indentLevel)}`;
+            iter = vname
+              ? `${vname}++`
+              : (n.iter ? this.formatForIter(n.iter) : "");
+            return `${pad}for (${init}; ${cond}; ${iter}) ${
+              this.wrapBlockOrStmt(n.body, indentLevel)
+            }`;
           }
         }
         break;
       }
       case AstKind.Switch: {
         const n = node as SwitchNode;
-        let str = `${pad}switch (${this.generateExpression(n.expr, indentLevel)}) {\n`;
+        let str = `${pad}switch (${
+          this.generateExpression(n.expr, indentLevel)
+        }) {\n`;
         for (const c of n.cases) {
           str += this.generateStatement(c, indentLevel + 1) + "\n";
         }
@@ -188,17 +204,24 @@ ${pad}}`;
     // Pattern-match i = i + 1 / i = 1 + i -> i++ ; and i = i - 1 -> i--
     if (node.kind === AstKind.Assignment) {
       const n = node as AssignmentNode;
-      if ((n.target as any).kind === AstKind.VarRef && (n.value as any).kind === AstKind.Binary) {
+      if (
+        (n.target as any).kind === AstKind.VarRef &&
+        (n.value as any).kind === AstKind.Binary
+      ) {
         const tname = (n.target as any).name as string;
         const be = n.value as BinaryExpr;
         const left = be.left as any;
         const right = be.right as any;
-        const oneOnLeft = left && left.kind === AstKind.Const && String(left.value) === '1' && right && right.kind === AstKind.VarRef && right.name === tname;
-        const oneOnRight = right && right.kind === AstKind.Const && String(right.value) === '1' && left && left.kind === AstKind.VarRef && left.name === tname;
-        if (String(be.op) === '+') {
+        const oneOnLeft = left && left.kind === AstKind.Const &&
+          String(left.value) === "1" && right &&
+          right.kind === AstKind.VarRef && right.name === tname;
+        const oneOnRight = right && right.kind === AstKind.Const &&
+          String(right.value) === "1" && left && left.kind === AstKind.VarRef &&
+          left.name === tname;
+        if (String(be.op) === "+") {
           if (oneOnLeft || oneOnRight) return `${tname}++`;
         }
-        if (String(be.op) === '-') {
+        if (String(be.op) === "-") {
           if (oneOnRight) return `${tname}--`;
         }
       }
@@ -231,10 +254,12 @@ ${pad}}`;
       }
       case AstKind.ArrayAccess: {
         const n = node as ArrayAccessExpr;
-        return `${this.generateExpression(n.array, indentLevel)}[${this.generateExpression(
-          n.index,
-          indentLevel,
-        )}]`;
+        return `${this.generateExpression(n.array, indentLevel)}[${
+          this.generateExpression(
+            n.index,
+            indentLevel,
+          )
+        }]`;
       }
       case AstKind.Unary: {
         const n = node as UnaryExpr;
@@ -242,29 +267,43 @@ ${pad}}`;
       }
       case AstKind.Binary: {
         const n = node as BinaryExpr;
-        return `(${this.generateExpression(n.left, indentLevel)} ${n.op} ${this.generateExpression(
-          n.right,
-          indentLevel,
-        )})`;
+        return `(${this.generateExpression(n.left, indentLevel)} ${n.op} ${
+          this.generateExpression(
+            n.right,
+            indentLevel,
+          )
+        })`;
       }
       case AstKind.Conditional: {
         const n = node as ConditionalExpr;
-        return `(${this.generateExpression(n.condition, indentLevel)} ? ${this.generateExpression(n.whenTrue, indentLevel)} : ${this.generateExpression(n.whenFalse, indentLevel)})`;
+        return `(${this.generateExpression(n.condition, indentLevel)} ? ${
+          this.generateExpression(n.whenTrue, indentLevel)
+        } : ${this.generateExpression(n.whenFalse, indentLevel)})`;
       }
       case AstKind.Call: {
         const n = node as CallExpr;
         // Prepare argument strings
-        const argsArr = n.args.map((a) => this.generateExpression(a, indentLevel));
+        const argsArr = n.args.map((a) =>
+          this.generateExpression(a, indentLevel)
+        );
         // Heuristic: if this is a printf and the current function declares 'i', prefer using 'i' for '%d' formats
         try {
-          if (typeof n.func === 'string' && n.func.includes('printf') && this.currentFunction) {
+          if (
+            typeof n.func === "string" && n.func.includes("printf") &&
+            this.currentFunction
+          ) {
             const a0 = n.args[0] as any;
-            if (a0 && a0.kind === AstKind.Const && typeof a0.value === 'string') {
+            if (
+              a0 && a0.kind === AstKind.Const && typeof a0.value === "string"
+            ) {
               const fmt = a0.value as string;
-              const hasI = this.currentFunction.body.statements.some((s:any)=> s && s.kind === AstKind.VariableDecl && (s as any).name === 'i');
-              if (hasI && (fmt.includes('Count') || fmt.includes('%d'))) {
+              const hasI = this.currentFunction.body.statements.some((s: any) =>
+                s && s.kind === AstKind.VariableDecl && (s as any).name === "i"
+              );
+              if (hasI && (fmt.includes("Count") || fmt.includes("%d"))) {
                 // ensure second arg prints as 'i'
-                if (argsArr.length < 2) argsArr[1] = 'i'; else argsArr[1] = 'i';
+                if (argsArr.length < 2) argsArr[1] = "i";
+                else argsArr[1] = "i";
               }
             }
           }
@@ -274,7 +313,9 @@ ${pad}}`;
       }
       case AstKind.Cast: {
         const n = node as CastExpr;
-        return `(${n.toType.name})${this.generateExpression(n.expr, indentLevel)}`;
+        return `(${n.toType.name})${
+          this.generateExpression(n.expr, indentLevel)
+        }`;
       }
       default:
         return "/* unsupported expr */";

@@ -1,13 +1,19 @@
-Q> analyze the project in this directory, read the .ts and .md files and create a plan for the required upcoming work to be done
+Q> analyze the project in this directory, read the .ts and .md files and create
+a plan for the required upcoming work to be done
 
 # Project Summary
 
-**R~FLOW~~~~** is an experimental TypeScript-based decompiler plugin for radare2. It uses ESIL (Evaluable Strings Intermediate Language) as its foundation to translate assembly instructions into higher-level code constructs. The project is in an experimental state according to the README.
+**R~FLOW~~~~** is an experimental TypeScript-based decompiler plugin for
+radare2. It uses ESIL (Evaluable Strings Intermediate Language) as its
+foundation to translate assembly instructions into higher-level code constructs.
+The project is in an experimental state according to the README.
 
 ### Project Structure:
+
 - **src/**: Main source code directory
-  - **analysis/**: Contains components for analyzing code (ESIL parser, IR builder, etc.)
-  - **ast/**: Abstract Syntax Tree representation 
+  - **analysis/**: Contains components for analyzing code (ESIL parser, IR
+    builder, etc.)
+  - **ast/**: Abstract Syntax Tree representation
   - **codegen/**: Code generation for C output
   - **export/**: Export functionality to integrate with radare2
   - **ir/**: Intermediate representation structures
@@ -19,6 +25,7 @@ Q> analyze the project in this directory, read the .ts and .md files and create 
   - **r2plugin.ts**: r2 plugin integration
 
 ### Key Components:
+
 1. **IRBuilder**: Builds intermediate representation from radare2 disassembly
 2. **Structurer**: Converts IR to high-level AST
 3. **TypePropagator**: Infers types in the code
@@ -113,4 +120,6 @@ Based on the codebase analysis, here's a plan for the required upcoming work:
 7. Optimize performance
 8. Add additional features
 
-This plan provides a roadmap for continuing the development of the R~FLOW~~~~ decompiler plugin, addressing the current limitations and moving it from an experimental state to a more robust and usable tool.
+This plan provides a roadmap for continuing the development of the R~FLOW~~~~
+decompiler plugin, addressing the current limitations and moving it from an
+experimental state to a more robust and usable tool.

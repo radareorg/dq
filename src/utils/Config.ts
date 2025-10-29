@@ -4,15 +4,15 @@
 export type ConfigValue = string | number | boolean;
 
 function toStringValue(v: ConfigValue): string {
-  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  if (typeof v === "boolean") return v ? "true" : "false";
   return String(v);
 }
 
 function parseValue(s: string): ConfigValue {
   const t = s.trim();
-  if (t === 'true') return true;
-  if (t === 'false') return false;
-  if (!Number.isNaN(Number(t)) && t !== '') return Number(t);
+  if (t === "true") return true;
+  if (t === "false") return false;
+  if (!Number.isNaN(Number(t)) && t !== "") return Number(t);
   return t;
 }
 
@@ -25,13 +25,13 @@ export class Config {
 
   private store = new Map<string, ConfigValue>();
   private defaults: Record<string, ConfigValue> = {
-    'reflow.debug': 'error', // info for debug tests
-    'reflow.passes': 'ConstProp',
-    'reflow.lang': 'C',
-    'reflow.analysis.reachingdefs': true,
-    'reflow.analysis.loops': true,
-    'reflow.export': true,
-    'reflow.output.format': 'plain', // plain|json|offset|chelpers
+    "reflow.debug": "error", // info for debug tests
+    "reflow.passes": "ConstProp",
+    "reflow.lang": "C",
+    "reflow.analysis.reachingdefs": true,
+    "reflow.analysis.loops": true,
+    "reflow.export": true,
+    "reflow.output.format": "plain", // plain|json|offset|chelpers
   };
   private listeners: Array<(key: string, value: ConfigValue) => void> = [];
 
@@ -45,12 +45,15 @@ export class Config {
 
   private notify(key: string, value: ConfigValue) {
     for (const cb of this.listeners) {
-      try { cb(key, value); } catch { /* ignore */ }
+      try {
+        cb(key, value);
+      } catch { /* ignore */ }
     }
   }
 
   has(key: string): boolean {
-    return this.store.has(key) || Object.prototype.hasOwnProperty.call(this.defaults, key);
+    return this.store.has(key) ||
+      Object.prototype.hasOwnProperty.call(this.defaults, key);
   }
 
   get(key: string): ConfigValue | undefined {
@@ -66,16 +69,16 @@ export class Config {
 
   getBoolean(key: string): boolean | undefined {
     const v = this.get(key);
-    if (typeof v === 'boolean') return v;
-    if (typeof v === 'string') return v.toLowerCase() === 'true' || v === '1';
-    if (typeof v === 'number') return v !== 0;
+    if (typeof v === "boolean") return v;
+    if (typeof v === "string") return v.toLowerCase() === "true" || v === "1";
+    if (typeof v === "number") return v !== 0;
     return undefined;
   }
 
   getList(key: string): string[] {
-    const v = this.getString(key) || '';
+    const v = this.getString(key) || "";
     if (!v) return [];
-    return v.split(/[\,\s]+/).map(s => s.trim()).filter(Boolean);
+    return v.split(/[\,\s]+/).map((s) => s.trim()).filter(Boolean);
   }
 
   set(key: string, value: ConfigValue): void {
@@ -84,7 +87,7 @@ export class Config {
   }
 
   setFromString(kv: string): { key: string; value: ConfigValue } | null {
-    const eq = kv.indexOf('=');
+    const eq = kv.indexOf("=");
     if (eq === -1) return null;
     const key = kv.slice(0, eq).trim();
     const value = parseValue(kv.slice(eq + 1));
@@ -93,12 +96,17 @@ export class Config {
   }
 
   entries(): Array<[string, ConfigValue]> {
-    const keys = new Set<string>([...Object.keys(this.defaults), ...this.store.keys()]);
-    return Array.from(keys).sort().map(k => [k, this.get(k)!]);
+    const keys = new Set<string>([
+      ...Object.keys(this.defaults),
+      ...this.store.keys(),
+    ]);
+    return Array.from(keys).sort().map((k) => [k, this.get(k)!]);
   }
 
   toListing(): string {
-    return this.entries().map(([k, v]) => `${k} = ${toStringValue(v)}`).join('\n');
+    return this.entries().map(([k, v]) => `${k} = ${toStringValue(v)}`).join(
+      "\n",
+    );
   }
 }
 

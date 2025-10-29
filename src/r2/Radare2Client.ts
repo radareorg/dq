@@ -32,8 +32,8 @@ export class Radare2Client implements Radare2Interface {
   getVar(name: string): string | undefined {
     try {
       this.r2 = r2;
-      const out = this.r2.cmd('%' + String(name));
-      const s = (out || '').trim();
+      const out = this.r2.cmd("%" + String(name));
+      const s = (out || "").trim();
       return s.length ? s : undefined;
     } catch (_e) {
       return undefined;
@@ -121,7 +121,9 @@ export class Radare2Client implements Radare2Interface {
   /** Get the string at a specific address (psj @ addr) or from cached strings. */
   getStringAt(addr: number): { string: string; offset?: number } | null {
     // simple cache
-    if (!(this as any)._stringCache) (this as any)._stringCache = new Map<number, any>();
+    if (!(this as any)._stringCache) {
+      (this as any)._stringCache = new Map<number, any>();
+    }
     const cache: Map<number, any> = (this as any)._stringCache;
     if (cache.has(addr)) return cache.get(addr);
 
@@ -153,7 +155,9 @@ export class Radare2Client implements Radare2Interface {
   /** Try to resolve a symbol or flag name at a given address (fd. / isq.). */
   getNameAt(addr: number): string | null {
     // cache
-    if (!(this as any)._nameCache) (this as any)._nameCache = new Map<number, string | null>();
+    if (!(this as any)._nameCache) {
+      (this as any)._nameCache = new Map<number, string | null>();
+    }
     const cache: Map<number, string | null> = (this as any)._nameCache;
     if (cache.has(addr)) return cache.get(addr) || null;
 
@@ -165,11 +169,23 @@ export class Radare2Client implements Radare2Interface {
         let pick: string | null = null;
         for (const s of is) {
           if (!s || !s.name) continue;
-          if (typeof s.name === 'string' && (s.name.startsWith('sym.imp') || s.name.startsWith('sym.'))) { pick = s.name; break; }
-          if (typeof s.name === 'string' && s.name.includes('printf')) { pick = s.name; break; }
+          if (
+            typeof s.name === "string" &&
+            (s.name.startsWith("sym.imp") || s.name.startsWith("sym."))
+          ) {
+            pick = s.name;
+            break;
+          }
+          if (typeof s.name === "string" && s.name.includes("printf")) {
+            pick = s.name;
+            break;
+          }
         }
         if (!pick && is[0].name) pick = is[0].name;
-        if (pick) { cache.set(addr, pick); return pick; }
+        if (pick) {
+          cache.set(addr, pick);
+          return pick;
+        }
       }
     } catch (e) {
       this.log.debug(`isj failed: ${e}`);
@@ -183,10 +199,17 @@ export class Radare2Client implements Radare2Interface {
         let pick: string | null = null;
         for (const f of fd) {
           if (!f || !f.name) continue;
-          if (typeof f.name === 'string' && (f.name.startsWith('sym.imp') || f.name.startsWith('sym.')) ) {
-            pick = f.name; break;
+          if (
+            typeof f.name === "string" &&
+            (f.name.startsWith("sym.imp") || f.name.startsWith("sym."))
+          ) {
+            pick = f.name;
+            break;
           }
-          if (typeof f.name === 'string' && f.name.includes('printf')) { pick = f.name; break; }
+          if (typeof f.name === "string" && f.name.includes("printf")) {
+            pick = f.name;
+            break;
+          }
         }
         if (!pick && fd[0].name) pick = fd[0].name;
         if (pick) {
@@ -215,133 +238,160 @@ export class Radare2Client implements Radare2Interface {
     return null;
   }
 
-   /** Fetch comments (`CCj` JSON). */
-   getComments(): { addr: number; comment: string }[] {
-     this.log.info("Fetching comments: CCj");
-     const result = this.cmdJson("CCj");
-     if (!result || !Array.isArray(result)) {
-       return [];
-     }
-     return result;
-   }
+  /** Fetch comments (`CCj` JSON). */
+  getComments(): { addr: number; comment: string }[] {
+    this.log.info("Fetching comments: CCj");
+    const result = this.cmdJson("CCj");
+    if (!result || !Array.isArray(result)) {
+      return [];
+    }
+    return result;
+  }
 
-   /** Fetch function type metadata via 'tfj' (JSON). */
-   getFunctionTypesJson(): any {
-     if ((this as any)._functionTypes) return (this as any)._functionTypes;
-     this.log.info('Fetching function types: tfj');
-     const out = this.cmdJson('tfj');
-     let res: any = null;
-     if (!out) res = null;
-     else if (Array.isArray(out)) res = out;
-     else if (out.types) res = out.types;
-     else res = out;
-     (this as any)._functionTypes = res;
-     // build lookup map by name for convenience
-     try {
-       const m = new Map<string, any>();
-       if (res) {
-         if (Array.isArray(res)) {
-           for (const t of res) if (t && t.name) m.set(String(t.name), t);
-         } else if (typeof res === 'object') {
-           for (const k of Object.keys(res)) {
-             const t = res[k]; if (t && t.name) m.set(String(t.name), t);
-           }
-         }
-       }
-       (this as any)._functionTypeMap = m;
-     } catch (e) {}
-     return res;
-   }
+  /** Fetch function type metadata via 'tfj' (JSON). */
+  getFunctionTypesJson(): any {
+    if ((this as any)._functionTypes) return (this as any)._functionTypes;
+    this.log.info("Fetching function types: tfj");
+    const out = this.cmdJson("tfj");
+    let res: any = null;
+    if (!out) res = null;
+    else if (Array.isArray(out)) res = out;
+    else if (out.types) res = out.types;
+    else res = out;
+    (this as any)._functionTypes = res;
+    // build lookup map by name for convenience
+    try {
+      const m = new Map<string, any>();
+      if (res) {
+        if (Array.isArray(res)) {
+          for (const t of res) if (t && t.name) m.set(String(t.name), t);
+        } else if (typeof res === "object") {
+          for (const k of Object.keys(res)) {
+            const t = res[k];
+            if (t && t.name) m.set(String(t.name), t);
+          }
+        }
+      }
+      (this as any)._functionTypeMap = m;
+    } catch (e) {}
+    return res;
+  }
 
-   /** Fetch C declarations for function types via 'tfc'. */
-   getFunctionTypesC(): string {
-     if ((this as any)._functionTypesC) return (this as any)._functionTypesC;
-     this.log.info('Fetching function types as C: tfc');
-     try { const s = this.cmd('tfc'); (this as any)._functionTypesC = s; return s; } catch (e) { this.log.debug('tfc failed: ' + e); return ''; }
-   }
+  /** Fetch C declarations for function types via 'tfc'. */
+  getFunctionTypesC(): string {
+    if ((this as any)._functionTypesC) return (this as any)._functionTypesC;
+    this.log.info("Fetching function types as C: tfc");
+    try {
+      const s = this.cmd("tfc");
+      (this as any)._functionTypesC = s;
+      return s;
+    } catch (e) {
+      this.log.debug("tfc failed: " + e);
+      return "";
+    }
+  }
 
-   /** Lookup a function type by name (using loaded tfj). */
-   getFunctionType(name: string | number): any {
-     // ensure tfj loaded
-     this.getFunctionTypesJson();
-     const m: Map<string, any> = (this as any)._functionTypeMap || new Map();
-     if (typeof name === 'number') {
-       // try to resolve name from address
-       const nm = this.getNameAt?.(name);
-       if (nm && m.has(nm)) return m.get(nm);
-       const short = nm ? nm.replace(/^sym\.imp\./,'').replace(/^sym\./,'') : undefined;
-       if (short && m.has(short)) return m.get(short);
-       return null;
-     }
-     let s = String(name);
-     if (m.has(s)) return m.get(s);
-     // try stripping common prefixes
-     s = s.replace(/^sym\.imp\./, '').replace(/^sym\./, '');
-     if (m.has(s)) return m.get(s);
-     // try by contains
-     for (const [k,v] of m.entries()) {
-       if (k && s && k.indexOf(s) >= 0) return v;
-     }
-     return null;
-   }
+  /** Lookup a function type by name (using loaded tfj). */
+  getFunctionType(name: string | number): any {
+    // ensure tfj loaded
+    this.getFunctionTypesJson();
+    const m: Map<string, any> = (this as any)._functionTypeMap || new Map();
+    if (typeof name === "number") {
+      // try to resolve name from address
+      const nm = this.getNameAt?.(name);
+      if (nm && m.has(nm)) return m.get(nm);
+      const short = nm
+        ? nm.replace(/^sym\.imp\./, "").replace(/^sym\./, "")
+        : undefined;
+      if (short && m.has(short)) return m.get(short);
+      return null;
+    }
+    let s = String(name);
+    if (m.has(s)) return m.get(s);
+    // try stripping common prefixes
+    s = s.replace(/^sym\.imp\./, "").replace(/^sym\./, "");
+    if (m.has(s)) return m.get(s);
+    // try by contains
+    for (const [k, v] of m.entries()) {
+      if (k && s && k.indexOf(s) >= 0) return v;
+    }
+    return null;
+  }
 
-   /** Fetch struct metadata via 'tsj' (JSON). */
-   getStructsJson(): any {
-     if ((this as any)._structs) return (this as any)._structs;
-     this.log.info('Fetching structs: tsj');
-     const out = this.cmdJson('tsj');
-     (this as any)._structs = out;
-     return out;
-   }
+  /** Fetch struct metadata via 'tsj' (JSON). */
+  getStructsJson(): any {
+    if ((this as any)._structs) return (this as any)._structs;
+    this.log.info("Fetching structs: tsj");
+    const out = this.cmdJson("tsj");
+    (this as any)._structs = out;
+    return out;
+  }
 
-   /** Fetch struct declarations as C via 'tsc'. */
-   getStructsC(): string {
-     if ((this as any)._structsC) return (this as any)._structsC;
-     this.log.info('Fetching structs as C: tsc');
-     try { const s = this.cmd('tsc'); (this as any)._structsC = s; return s; } catch (e) { this.log.debug('tsc failed: ' + e); return ''; }
-   }
+  /** Fetch struct declarations as C via 'tsc'. */
+  getStructsC(): string {
+    if ((this as any)._structsC) return (this as any)._structsC;
+    this.log.info("Fetching structs as C: tsc");
+    try {
+      const s = this.cmd("tsc");
+      (this as any)._structsC = s;
+      return s;
+    } catch (e) {
+      this.log.debug("tsc failed: " + e);
+      return "";
+    }
+  }
 
-   /** Fetch enum metadata via 'tej' (JSON). */
-   getEnumsJson(): any {
-     if ((this as any)._enums) return (this as any)._enums;
-     this.log.info('Fetching enums: tej');
-     const out = this.cmdJson('tej');
-     (this as any)._enums = out;
-     // build reverse mapping value->name
-     try {
-       const rev = new Map<number|string,string>();
-       if (out && typeof out === 'object') {
-         for (const ename of Object.keys(out)) {
-           const members = out[ename];
-           if (!members || typeof members !== 'object') continue;
-           for (const mname of Object.keys(members)) {
-             const val = members[mname];
-             if (typeof val === 'number' || (typeof val === 'string' && !isNaN(Number(val)))) {
-               rev.set(Number(val), `${ename}::${mname}`);
-             }
-           }
-         }
-       }
-       (this as any)._enumReverse = rev;
-     } catch (e) {}
-     return out;
-   }
+  /** Fetch enum metadata via 'tej' (JSON). */
+  getEnumsJson(): any {
+    if ((this as any)._enums) return (this as any)._enums;
+    this.log.info("Fetching enums: tej");
+    const out = this.cmdJson("tej");
+    (this as any)._enums = out;
+    // build reverse mapping value->name
+    try {
+      const rev = new Map<number | string, string>();
+      if (out && typeof out === "object") {
+        for (const ename of Object.keys(out)) {
+          const members = out[ename];
+          if (!members || typeof members !== "object") continue;
+          for (const mname of Object.keys(members)) {
+            const val = members[mname];
+            if (
+              typeof val === "number" ||
+              (typeof val === "string" && !isNaN(Number(val)))
+            ) {
+              rev.set(Number(val), `${ename}::${mname}`);
+            }
+          }
+        }
+      }
+      (this as any)._enumReverse = rev;
+    } catch (e) {}
+    return out;
+  }
 
-   /** Fetch enum declarations as C via 'tec'. */
-   getEnumsC(): string {
-     if ((this as any)._enumsC) return (this as any)._enumsC;
-     this.log.info('Fetching enums as C: tec');
-     try { const s = this.cmd('tec'); (this as any)._enumsC = s; return s; } catch (e) { this.log.debug('tec failed: ' + e); return ''; }
-   }
+  /** Fetch enum declarations as C via 'tec'. */
+  getEnumsC(): string {
+    if ((this as any)._enumsC) return (this as any)._enumsC;
+    this.log.info("Fetching enums as C: tec");
+    try {
+      const s = this.cmd("tec");
+      (this as any)._enumsC = s;
+      return s;
+    } catch (e) {
+      this.log.debug("tec failed: " + e);
+      return "";
+    }
+  }
 
-   /** Lookup enum member name for a numeric value if available. */
-   getEnumNameForValue(value: number | bigint): string | undefined {
-     this.getEnumsJson();
-     const rev: Map<number|string,string> = (this as any)._enumReverse;
-     if (!rev) return undefined;
-     const v = Number(value);
-     return rev.get(v) || undefined;
-   }
+  /** Lookup enum member name for a numeric value if available. */
+  getEnumNameForValue(value: number | bigint): string | undefined {
+    this.getEnumsJson();
+    const rev: Map<number | string, string> = (this as any)._enumReverse;
+    if (!rev) return undefined;
+    const v = Number(value);
+    return rev.get(v) || undefined;
+  }
 
   /** Execute a radare2 command, returning raw string output. */
   private cmd(cmd: string): string {
@@ -363,7 +413,7 @@ export class Radare2Client implements Radare2Interface {
   /** Return current seek/offset as number (or null on failure). */
   getCurrentOffset(): number | null {
     try {
-      const out = this.cmd('s');
+      const out = this.cmd("s");
       if (!out) return null;
       // Look for hex pattern
       const m = out.match(/0x[0-9a-fA-F]+/);
@@ -372,7 +422,7 @@ export class Radare2Client implements Radare2Interface {
       if (!isNaN(n)) return n;
       return null;
     } catch (e) {
-      this.log.debug('getCurrentOffset failed: ' + e);
+      this.log.debug("getCurrentOffset failed: " + e);
       return null;
     }
   }

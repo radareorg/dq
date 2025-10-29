@@ -38,21 +38,21 @@ export enum AstKind {
   Switch,
   SwitchCase,
   // Expressions
-   Const,
-   VarRef,
-   MemberAccess,
-   ArrayAccess,
-   Unary,
-   Binary,
-   Call,
-   Cast,
-   /** Memory dereference */
-   Deref,
-   /** Conditional ternary expression */
-   Conditional,
-   /** Enum constant */
-   EnumConst,
- }
+  Const,
+  VarRef,
+  MemberAccess,
+  ArrayAccess,
+  Unary,
+  Binary,
+  Call,
+  Cast,
+  /** Memory dereference */
+  Deref,
+  /** Conditional ternary expression */
+  Conditional,
+  /** Enum constant */
+  EnumConst,
+}
 /** Visitor pattern for AST traversal */
 export interface AstVisitor {
   visitProgram?(n: ProgramNode): any;
@@ -374,36 +374,41 @@ export abstract class ExprNode extends AstNode {
   }
 }
 
- export class ConstExpr extends ExprNode {
-   readonly kind = AstKind.Const;
-   constructor(
-     addrRange: AddrRange,
-     public value: number | string,
-     typeInfo?: any,
-   ) {
-     super(addrRange, typeInfo);
-   }
-    toString(): string {
-      if (typeof this.value === 'string') {
-        try { return JSON.stringify(this.value); } catch (e) { return '"' + String(this.value).replace(/"/g,'\"') + '"'; }
+export class ConstExpr extends ExprNode {
+  readonly kind = AstKind.Const;
+  constructor(
+    addrRange: AddrRange,
+    public value: number | string,
+    typeInfo?: any,
+  ) {
+    super(addrRange, typeInfo);
+  }
+  toString(): string {
+    if (typeof this.value === "string") {
+      try {
+        return JSON.stringify(this.value);
+      } catch (e) {
+        return '"' + String(this.value).replace(/"/g, '"') + '"';
       }
-      return `${this.value}`;
-    } }
+    }
+    return `${this.value}`;
+  }
+}
 
- export class EnumConstExpr extends ExprNode {
-   readonly kind = AstKind.EnumConst;
-   constructor(
-     addrRange: AddrRange,
-     public name: string,
-     public enumName?: string,
-     typeInfo?: any,
-   ) {
-     super(addrRange, typeInfo);
-   }
-   toString(): string {
-     return this.enumName ? `${this.enumName}::${this.name}` : `${this.name}`;
-   }
- }
+export class EnumConstExpr extends ExprNode {
+  readonly kind = AstKind.EnumConst;
+  constructor(
+    addrRange: AddrRange,
+    public name: string,
+    public enumName?: string,
+    typeInfo?: any,
+  ) {
+    super(addrRange, typeInfo);
+  }
+  toString(): string {
+    return this.enumName ? `${this.enumName}::${this.name}` : `${this.name}`;
+  }
+}
 
 export class VarRefExpr extends ExprNode {
   readonly kind = AstKind.VarRef;
@@ -510,35 +515,35 @@ export class CastExpr extends ExprNode {
   }
 }
 /** Memory dereference expression (`*expr`) */
- export class MemExpr extends ExprNode {
-   readonly kind = AstKind.Deref;
-   constructor(
-     addrRange: AddrRange,
-     public expr: ExprNode,
-     typeInfo?: any,
-   ) {
-     super(addrRange, typeInfo);
-   }
-   toString(): string {
-     return `*${this.expr.toString()}`;
-   }
- }
+export class MemExpr extends ExprNode {
+  readonly kind = AstKind.Deref;
+  constructor(
+    addrRange: AddrRange,
+    public expr: ExprNode,
+    typeInfo?: any,
+  ) {
+    super(addrRange, typeInfo);
+  }
+  toString(): string {
+    return `*${this.expr.toString()}`;
+  }
+}
 
- export class ConditionalExpr extends ExprNode {
-   readonly kind = AstKind.Conditional;
-   constructor(
-     addrRange: AddrRange,
-     public condition: ExprNode,
-     public whenTrue: ExprNode,
-     public whenFalse: ExprNode,
-     typeInfo?: any,
-   ) {
-     super(addrRange, typeInfo);
-   }
-   toString(): string {
-     return `(${this.condition.toString()} ? ${this.whenTrue.toString()} : ${this.whenFalse.toString()})`;
-   }
- }
+export class ConditionalExpr extends ExprNode {
+  readonly kind = AstKind.Conditional;
+  constructor(
+    addrRange: AddrRange,
+    public condition: ExprNode,
+    public whenTrue: ExprNode,
+    public whenFalse: ExprNode,
+    typeInfo?: any,
+  ) {
+    super(addrRange, typeInfo);
+  }
+  toString(): string {
+    return `(${this.condition.toString()} ? ${this.whenTrue.toString()} : ${this.whenFalse.toString()})`;
+  }
+}
 
 // -----------------------------------------------------------------------------
 //  UTILITIES

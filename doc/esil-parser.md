@@ -1,10 +1,15 @@
 # ESIL Parser Implementation
 
-This document describes the implementation of the ESIL (Evaluable Strings Intermediate Language) parser in the R~FLOW~~~~ decompiler.
+This document describes the implementation of the ESIL (Evaluable Strings
+Intermediate Language) parser in the R~FLOW~~~~ decompiler.
 
 ## Overview
 
-The ESIL parser is responsible for transforming radare2's ESIL strings into IR (Intermediate Representation) expression trees. These expressions represent the semantic effects of assembly instructions on CPU state (registers, memory, flags) in a way that's easier to analyze and transform into higher-level constructs.
+The ESIL parser is responsible for transforming radare2's ESIL strings into IR
+(Intermediate Representation) expression trees. These expressions represent the
+semantic effects of assembly instructions on CPU state (registers, memory,
+flags) in a way that's easier to analyze and transform into higher-level
+constructs.
 
 ## ESIL Syntax
 
@@ -18,7 +23,8 @@ This translates to `eax = 42` in a higher-level language.
 
 ## Parser Implementation
 
-The parser is implemented in `src/r2/esil.ts` as the `EsilParser` class. It processes ESIL strings in these steps:
+The parser is implemented in `src/r2/esil.ts` as the `EsilParser` class. It
+processes ESIL strings in these steps:
 
 1. Tokenize the ESIL string by splitting on commas
 2. Process tokens sequentially, maintaining an expression stack
@@ -29,7 +35,8 @@ The parser is implemented in `src/r2/esil.ts` as the `EsilParser` class. It proc
 
 ### Memory Operations
 
-Memory operations in ESIL use the syntax `[n]` for loads and `=[n]` for stores, where `n` is the byte size:
+Memory operations in ESIL use the syntax `[n]` for loads and `=[n]` for stores,
+where `n` is the byte size:
 
 ```
 // Memory load: Read 4 bytes from address in rax
@@ -39,17 +46,21 @@ Memory operations in ESIL use the syntax `[n]` for loads and `=[n]` for stores, 
 "42,rax,=[4]"
 ```
 
-The parser creates proper `IRMemoryRef` objects that represent memory addressing modes:
+The parser creates proper `IRMemoryRef` objects that represent memory addressing
+modes:
+
 - Base register
 - Index register with scale
 - Constant offset
 - Size (in bytes)
 
-For complex address expressions, the parser analyzes the structure to create accurate memory references.
+For complex address expressions, the parser analyzes the structure to create
+accurate memory references.
 
 ### Control Flow
 
-ESIL represents control flow with conditional blocks using the syntax `?{` and `}`:
+ESIL represents control flow with conditional blocks using the syntax `?{` and
+`}`:
 
 ```
 // if (zf) goto 0x1000
@@ -57,6 +68,7 @@ ESIL represents control flow with conditional blocks using the syntax `?{` and `
 ```
 
 The parser handles these structures by:
+
 1. Popping the condition expression
 2. Parsing the block tokens recursively
 3. Returning a structured representation of the conditional
@@ -71,6 +83,7 @@ Additionally, the parser can handle else blocks represented by `}{`:
 ### Goto Operations
 
 ESIL uses `GOTO` operations for jumps. The parser properly processes these by:
+
 1. Identifying the target address on the stack
 2. Creating an appropriate representation that can be used by the structurer
 
@@ -88,6 +101,7 @@ The parser builds a tree of IR expressions:
 ## Error Handling
 
 The parser includes robust error handling for:
+
 - Stack underflow conditions
 - Missing operands for operations
 - Unrecognized tokens
@@ -105,6 +119,7 @@ const expr = parser.parse(esilString);
 ## Integration with IR Builder
 
 The ESIL parser is integrated with the `IRBuilder` which:
+
 1. Fetches disassembly and ESIL from radare2
 2. Parses the ESIL into IR expressions
 3. Attaches those expressions to IR instructions
@@ -118,7 +133,8 @@ To enable debug output from the ESIL parser, set the environment variable:
 export REFLOW_DEBUG=1
 ```
 
-This will show detailed information about the parsing process, helping to diagnose issues.
+This will show detailed information about the parsing process, helping to
+diagnose issues.
 
 ## Future Improvements
 

@@ -106,11 +106,21 @@ export class DisassemblyParser {
 
     let irOp = OPCODE_MAP[mnemonic] ?? IROpcode.Invalid;
     // Fallback heuristics: treat any mnemonic starting with 'mov' as Assign
-    if (irOp === IROpcode.Invalid && mnemonic.startsWith('mov')) irOp = IROpcode.Assign;
+    if (irOp === IROpcode.Invalid && mnemonic.startsWith("mov")) {
+      irOp = IROpcode.Assign;
+    }
     const operandText = restParts.join(" ");
     const operands = this.parseOperands(operandText);
 
-    const inst = new IRInstruction(addr, endAddr, irOp, operands, undefined, undefined, mnemonic);
+    const inst = new IRInstruction(
+      addr,
+      endAddr,
+      irOp,
+      operands,
+      undefined,
+      undefined,
+      mnemonic,
+    );
 
     // Attach ESIL expression if present
     if (opJson.esil) {
@@ -138,8 +148,10 @@ export class DisassemblyParser {
         // Use centralized heuristic for register size
         let regSize = 64;
         try {
-          regSize = registerSizeFromName(tok || '');
-        } catch (e) { regSize = 64; }
+          regSize = registerSizeFromName(tok || "");
+        } catch (e) {
+          regSize = 64;
+        }
         return new IRRegister(tok, regSize);
       });
   }

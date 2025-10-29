@@ -13,11 +13,11 @@ import {
   BreakNode,
   CallExpr,
   CastExpr,
+  ConditionalExpr,
   ConstExpr,
   ContinueNode,
-  ConditionalExpr,
-  ExprNode,
   EnumConstExpr,
+  ExprNode,
   FunctionNode,
   IfNode,
   LoopNode,
@@ -84,16 +84,19 @@ export class PythonCodeGenerator implements CodeGenerator {
       }
       case AstKind.Assignment: {
         const n = node as AssignmentNode;
-        return `${pad}${this.generateExpression(n.target as ExprNode, indentLevel)} = ${
-          this.generateExpression(n.value as ExprNode, indentLevel)
-        }`;
+        return `${pad}${
+          this.generateExpression(n.target as ExprNode, indentLevel)
+        } = ${this.generateExpression(n.value as ExprNode, indentLevel)}`;
       }
       case AstKind.If: {
         const n = node as IfNode;
-        let str = `${pad}if ${this.generateExpression(n.condition as ExprNode, indentLevel)}:`;
+        let str = `${pad}if ${
+          this.generateExpression(n.condition as ExprNode, indentLevel)
+        }:`;
         str += "\n" + this.generateBlock(n.thenBlock, indentLevel + 1);
         if (n.elseBlock) {
-          str += `${pad}else:\n` + this.generateBlock(n.elseBlock, indentLevel + 1);
+          str += `${pad}else:\n` +
+            this.generateBlock(n.elseBlock, indentLevel + 1);
         }
         return str.replace(/\n$/, "");
       }
@@ -101,15 +104,31 @@ export class PythonCodeGenerator implements CodeGenerator {
         const n = node as LoopNode;
         switch (n.loopType) {
           case LoopType.While:
-            return `${pad}while ${this.generateExpression(n.condition as ExprNode, indentLevel)}:\n${this.generateBlock(n.body, indentLevel + 1)}`.replace(/\n$/, "");
+            return `${pad}while ${
+              this.generateExpression(n.condition as ExprNode, indentLevel)
+            }:\n${this.generateBlock(n.body, indentLevel + 1)}`.replace(
+              /\n$/,
+              "",
+            );
           case LoopType.DoWhile:
             // emulate do-while with while True + break
-            return `${pad}while True:\n${this.generateBlock(n.body, indentLevel + 1)}${" ".repeat((indentLevel + 1) * this.indent)}if not (${this.generateExpression(n.condition as ExprNode, indentLevel)}):\n${" ".repeat((indentLevel + 2) * this.indent)}break`;
+            return `${pad}while True:\n${
+              this.generateBlock(n.body, indentLevel + 1)
+            }${" ".repeat((indentLevel + 1) * this.indent)}if not (${
+              this.generateExpression(n.condition as ExprNode, indentLevel)
+            }):\n${" ".repeat((indentLevel + 2) * this.indent)}break`;
           case LoopType.For: {
             // naive translation to while, if initializer/iter present
-            const init = n.init ? this.generateStatement(n.init as AstNode, indentLevel) + "\n" : "";
-            const cond = n.condition ? this.generateExpression(n.condition as ExprNode, indentLevel) : "True";
-            const iter = n.iter ? this.generateStatement(n.iter as AstNode, indentLevel + 1) + "\n" : "";
+            const init = n.init
+              ? this.generateStatement(n.init as AstNode, indentLevel) + "\n"
+              : "";
+            const cond = n.condition
+              ? this.generateExpression(n.condition as ExprNode, indentLevel)
+              : "True";
+            const iter = n.iter
+              ? this.generateStatement(n.iter as AstNode, indentLevel + 1) +
+                "\n"
+              : "";
             const body = this.generateBlock(n.body, indentLevel + 1) + iter;
             return `${init}${pad}while ${cond}:\n${body}`.replace(/\n$/, "");
           }
@@ -119,7 +138,9 @@ export class PythonCodeGenerator implements CodeGenerator {
       case AstKind.Switch: {
         // No direct switch in Python, approximate with if-elif chain comments
         const n = node as SwitchNode;
-        const header = `${pad}# switch ${this.generateExpression(n.expr as ExprNode, indentLevel)}`;
+        const header = `${pad}# switch ${
+          this.generateExpression(n.expr as ExprNode, indentLevel)
+        }`;
         return header;
       }
       case AstKind.SwitchCase: {
@@ -137,7 +158,11 @@ export class PythonCodeGenerator implements CodeGenerator {
         const n = node as ConstExpr;
         if (typeof n.value === "string") {
           // Use Python string literal via JSON string for simplicity
-          try { return JSON.stringify(n.value); } catch { return `'${String(n.value).replace(/'/g, "\\'")}'`; }
+          try {
+            return JSON.stringify(n.value);
+          } catch {
+            return `'${String(n.value).replace(/'/g, "\\'")}'`;
+          }
         }
         return `${n.value}`;
       }
@@ -155,24 +180,35 @@ export class PythonCodeGenerator implements CodeGenerator {
       }
       case AstKind.ArrayAccess: {
         const n = node as ArrayAccessExpr;
-        return `${this.generateExpression(n.array, indentLevel)}[${this.generateExpression(n.index, indentLevel)}]`;
+        return `${this.generateExpression(n.array, indentLevel)}[${
+          this.generateExpression(n.index, indentLevel)
+        }]`;
       }
       case AstKind.Unary: {
         const n = node as UnaryExpr;
-        return `(${n.op}${this.generateExpression(n.operand as ExprNode, indentLevel)})`;
+        return `(${n.op}${
+          this.generateExpression(n.operand as ExprNode, indentLevel)
+        })`;
       }
       case AstKind.Binary: {
         const n = node as BinaryExpr;
-        return `(${this.generateExpression(n.left as ExprNode, indentLevel)} ${n.op} ${this.generateExpression(n.right as ExprNode, indentLevel)})`;
+        return `(${
+          this.generateExpression(n.left as ExprNode, indentLevel)
+        } ${n.op} ${
+          this.generateExpression(n.right as ExprNode, indentLevel)
+        })`;
       }
       case AstKind.Call: {
         const n = node as CallExpr;
         if (n.func === "printf") {
           // Map C printf to Python print
-          const args = n.args.map((a) => this.generateExpression(a, indentLevel)).join(", ");
+          const args = n.args.map((a) =>
+            this.generateExpression(a, indentLevel)
+          ).join(", ");
           return `print(${args})`;
         }
-        const args = n.args.map((a) => this.generateExpression(a, indentLevel)).join(", ");
+        const args = n.args.map((a) => this.generateExpression(a, indentLevel))
+          .join(", ");
         return `${n.func}(${args})`;
       }
       case AstKind.Cast: {

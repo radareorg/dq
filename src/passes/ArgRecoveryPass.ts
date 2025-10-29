@@ -5,16 +5,16 @@
 // instruction address.
 
 import {
+  AssignExpression,
+  ConstantExpression,
+  IRExpression,
   IRFunction,
   IRInstruction,
-  IRRegister,
   IRMemoryRef,
-  IRExpression,
-  AssignExpression,
-  RegisterExpression,
-  MemoryExpression,
-  ConstantExpression,
   IROpcode,
+  IRRegister,
+  MemoryExpression,
+  RegisterExpression,
 } from "../ir/IR.js";
 
 export type Snapshot = {
@@ -26,7 +26,11 @@ export class ArgRecoveryPass {
   /** Analyze an IRFunction and return a map addr -> Snapshot (state before instruction) */
   analyze(fn: IRFunction): Map<number, Snapshot> {
     const insts: IRInstruction[] = [];
-    for (const bb of Array.from(fn.basicBlocks.values()).sort((a,b)=>a.addr-b.addr)) {
+    for (
+      const bb of Array.from(fn.basicBlocks.values()).sort((a, b) =>
+        a.addr - b.addr
+      )
+    ) {
       for (const i of bb.instructions) insts.push(i);
     }
 
@@ -56,7 +60,10 @@ export class ArgRecoveryPass {
             mem.set(key, src);
           }
         }
-      } else if (inst.opcode === IROpcode.Assign && inst.operands && inst.operands.length >= 2) {
+      } else if (
+        inst.opcode === IROpcode.Assign && inst.operands &&
+        inst.operands.length >= 2
+      ) {
         // Some disassembly patterns populate operands instead of expr. Try to extract dst/src from operands
         const dstOp = inst.operands[0];
         const srcOp = inst.operands[1];
@@ -69,7 +76,9 @@ export class ArgRecoveryPass {
               // store the srcOp as the value for that memory slot
               mem.set(key, srcOp as any as IRExpression);
             }
-          } else if ((dstOp as any).name && typeof (dstOp as any).name === 'string') {
+          } else if (
+            (dstOp as any).name && typeof (dstOp as any).name === "string"
+          ) {
             const dname = (dstOp as any).name as string;
             // if dst looks like xN/wN register, record mapping
             if (dname.match(/^x\d+$|^w\d+$/)) {

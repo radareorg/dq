@@ -240,7 +240,8 @@ export class IRInstruction {
     const ex = this.expr ? ` ; ${this.expr.toString()}` : "";
     const cm = this.annotation ? ` ; ${this.annotation}` : "";
     const mn = this.mnemonic ? ` (${this.mnemonic})` : "";
-    return `${this.addr.toString(16)}: ${this.opcode} ${ops}${mn}${ex}${cm}`.trim();
+    return `${this.addr.toString(16)}: ${this.opcode} ${ops}${mn}${ex}${cm}`
+      .trim();
   }
 }
 

@@ -112,32 +112,32 @@ export interface Radare2Interface {
   /**
    * Retrieve comments (`CCj`).
    */
-   getComments(): { addr: number; comment: string }[];
+  getComments(): { addr: number; comment: string }[];
 
-   /**
-    * Fetch function type metadata via 'tfj' (JSON) or raw C via 'tfc'.
-    */
-   getFunctionTypesJson(): any;
-   getFunctionTypesC(): string;
+  /**
+   * Fetch function type metadata via 'tfj' (JSON) or raw C via 'tfc'.
+   */
+  getFunctionTypesJson(): any;
+  getFunctionTypesC(): string;
 
-    /** Lookup a function type by name (using loaded tfj). */
-    getFunctionType?(name: string | number): any;
+  /** Lookup a function type by name (using loaded tfj). */
+  getFunctionType?(name: string | number): any;
 
-    /** Lookup an enum name for a numeric value, if known. */
-    getEnumNameForValue?(value: number | bigint): string | undefined;
+  /** Lookup an enum name for a numeric value, if known. */
+  getEnumNameForValue?(value: number | bigint): string | undefined;
 
-    /** Return current seek/offset as a number if available. */
-    getCurrentOffset?(): number | null;
+  /** Return current seek/offset as a number if available. */
+  getCurrentOffset?(): number | null;
 
-   /**
-    * Fetch struct definitions via 'tsj' (JSON) or 'tsc' (C declarations).
-    */
-   getStructsJson(): any;
-   getStructsC(): string;
+  /**
+   * Fetch struct definitions via 'tsj' (JSON) or 'tsc' (C declarations).
+   */
+  getStructsJson(): any;
+  getStructsC(): string;
 
-   /**
-    * Fetch enum definitions via 'tej' (JSON) or 'tec' (C declarations).
-    */
-   getEnumsJson(): any;
-   getEnumsC(): string;
- }
+  /**
+   * Fetch enum definitions via 'tej' (JSON) or 'tec' (C declarations).
+   */
+  getEnumsJson(): any;
+  getEnumsC(): string;
+}

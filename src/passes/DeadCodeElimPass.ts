@@ -7,12 +7,12 @@
 
 import { OptimizationPass } from "./OptimizationPass.js";
 import {
-  IRFunction,
-  IRBasicBlock,
-  IRInstruction,
   AssignExpression,
-  RegisterExpression,
+  IRBasicBlock,
   IRExpression,
+  IRFunction,
+  IRInstruction,
+  RegisterExpression,
 } from "../ir/IR.js";
 import { Logger } from "../utils/Logger.js";
 
@@ -41,7 +41,9 @@ export class DeadCodeElimPass implements OptimizationPass {
             newInsts.push(inst);
           } else {
             changed = true;
-            this.log.debug(`Removed dead instruction at ${inst.addr.toString(16)}`);
+            this.log.debug(
+              `Removed dead instruction at ${inst.addr.toString(16)}`,
+            );
           }
         }
         block.instructions = newInsts;
@@ -49,7 +51,10 @@ export class DeadCodeElimPass implements OptimizationPass {
     }
   }
 
-  private collectUses(expr: IRExpression | undefined, useCount: Map<string, number>): void {
+  private collectUses(
+    expr: IRExpression | undefined,
+    useCount: Map<string, number>,
+  ): void {
     if (!expr) return;
     if (expr instanceof RegisterExpression) {
       const key = expr.register.name;
@@ -62,7 +67,10 @@ export class DeadCodeElimPass implements OptimizationPass {
   }
 
   private isUsed(inst: IRInstruction, useCount: Map<string, number>): boolean {
-    if (inst.opcode === 'ret' || inst.opcode === 'jmp' || inst.opcode === 'cjmp' || inst.opcode === 'call') {
+    if (
+      inst.opcode === "ret" || inst.opcode === "jmp" ||
+      inst.opcode === "cjmp" || inst.opcode === "call"
+    ) {
       return true; // Control flow
     }
     if (inst.expr instanceof AssignExpression) {

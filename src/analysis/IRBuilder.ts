@@ -11,9 +11,10 @@ import { DisassemblyParser } from "./DisassemblyParser.js";
 import { EsilParser } from "../r2/esil.js";
 import {
   IRBasicBlock,
+  IRExpression,
   IRFunction,
   IRInstruction,
-  IRExpression,
+  IROpcode,
   TypeInfo,
 } from "../ir/IR.js";
 import { Logger } from "../utils/Logger.js";
@@ -37,45 +38,51 @@ export class IRBuilder {
     );
   }
 
-   /**
-    * Build IR for every function in the binary.
-    * Runs global analysis, enumerates functions, then builds each one.
-    */
-   buildProgramIR(): IRFunction[] {
-     this.init();
-     this.r2.analyzeAll();
-     const funcsMeta = this.r2.getFunctions();
-     const irFuncs: IRFunction[] = [];
-     for (const f of funcsMeta) {
-       this.log.info(
-         `Building IR for function ${f.name} @ 0x${f.addr.toString(16)}`,
-       );
-       const irf = this.buildFunction(f.name, f.addr, f.callconv);
-       irFuncs.push(irf);
-     }
-     return irFuncs;
-   }
+  /**
+   * Build IR for every function in the binary.
+   * Runs global analysis, enumerates functions, then builds each one.
+   */
+  buildProgramIR(): IRFunction[] {
+    this.init();
+    this.r2.analyzeAll();
+    const funcsMeta = this.r2.getFunctions();
+    const irFuncs: IRFunction[] = [];
+    for (const f of funcsMeta) {
+      this.log.info(
+        `Building IR for function ${f.name} @ 0x${f.addr.toString(16)}`,
+      );
+      const irf = this.buildFunction(f.name, f.addr, f.callconv);
+      irFuncs.push(irf);
+    }
+    return irFuncs;
+  }
 
-   /**
-    * Build IR for the function that contains the given address (if any).
-    * Useful for decompiling only the function at the current seek.
-    */
-   buildIRForFunctionAt(address: number): IRFunction | null {
-     this.init();
-     this.r2.analyzeAll();
-     const funcsMeta = this.r2.getFunctions();
-     // Find function whose range includes address
-     for (const f of funcsMeta) {
-       if (address >= f.addr && address < f.addr + (f.size || 0)) {
-         this.log.info(`Building IR for function ${f.name} @ 0x${f.addr.toString(16)} (containing 0x${address.toString(16)})`);
-         return this.buildFunction(f.name, f.addr, f.callconv);
-       }
-     }
-     // If no containing function found, try matching exact addr
-     const exact = funcsMeta.find((ff:any)=> ff.addr === address);
-     if (exact) return this.buildFunction(exact.name, exact.addr, exact.callconv);
-     return null;
-   }
+  /**
+   * Build IR for the function that contains the given address (if any).
+   * Useful for decompiling only the function at the current seek.
+   */
+  buildIRForFunctionAt(address: number): IRFunction | null {
+    this.init();
+    this.r2.analyzeAll();
+    const funcsMeta = this.r2.getFunctions();
+    // Find function whose range includes address
+    for (const f of funcsMeta) {
+      if (address >= f.addr && address < f.addr + (f.size || 0)) {
+        this.log.info(
+          `Building IR for function ${f.name} @ 0x${
+            f.addr.toString(16)
+          } (containing 0x${address.toString(16)})`,
+        );
+        return this.buildFunction(f.name, f.addr, f.callconv);
+      }
+    }
+    // If no containing function found, try matching exact addr
+    const exact = funcsMeta.find((ff: any) => ff.addr === address);
+    if (exact) {
+      return this.buildFunction(exact.name, exact.addr, exact.callconv);
+    }
+    return null;
+  }
 
   /**
    * Build IRFunction for one function: parse its CFG, instructions, ESIL,
@@ -104,7 +111,7 @@ export class IRBuilder {
     const varRefMap = new Map<string, any>();
     for (const v of vars) {
       const t = v.type ? new TypeInfo(v.type, 32) : TypeInfo.integer(32);
-      if (v.kind === 'arg') {
+      if (v.kind === "arg") {
         fn.args.push({ name: v.name, type: t });
       } else {
         // include ref info (base/offset) if present so downstream passes can map locals to memrefs
@@ -127,18 +134,22 @@ export class IRBuilder {
         // Disassemble into IRInstruction
         const inst = this.disasm.parseOp(insInfo);
 
-        // Attach ESIL-based expression if available
-        if (insInfo.esil) {
+        // Attach ESIL-based expression if available (skip for return instructions)
+        if (insInfo.esil && inst.opcode !== IROpcode.Ret) {
           try {
             const expr = this.esil.parse(insInfo.esil);
             if (expr) {
               inst.expr = expr;
               this.log.debug(
-                `Parsed ESIL for ${inst.addr.toString(16)}: ${insInfo.esil} -> ${expr.toString()}`,
+                `Parsed ESIL for ${
+                  inst.addr.toString(16)
+                }: ${insInfo.esil} -> ${expr.toString()}`,
               );
             } else {
               this.log.warn(
-                `Failed to parse ESIL for ${inst.addr.toString(16)}: ${insInfo.esil}`,
+                `Failed to parse ESIL for ${
+                  inst.addr.toString(16)
+                }: ${insInfo.esil}`,
               );
             }
           } catch (error) {
@@ -152,14 +163,20 @@ export class IRBuilder {
         if (inst.operands && inst.operands.length > 0) {
           for (let i = 0; i < inst.operands.length; i++) {
             const o = inst.operands[i] as any;
-            if (o && typeof o.name === 'string') {
-              const key = o.name.replace(/\[|\]/g, '');
+            if (o && typeof o.name === "string") {
+              const key = o.name.replace(/\[|\]/g, "");
               const ref = varRefMap.get(key);
-              if (ref && ref.base && typeof ref.offset === 'number') {
+              if (ref && ref.base && typeof ref.offset === "number") {
                 // Create a memory ref using base register
-                const { IRRegister, IRMemoryRef } = require('../ir/IR.js');
+                const { IRRegister, IRMemoryRef } = require("../ir/IR.js");
                 const baseReg = new IRRegister(ref.base, 64);
-                inst.operands[i] = new IRMemoryRef(baseReg, ref.offset, undefined, 1, 0);
+                inst.operands[i] = new IRMemoryRef(
+                  baseReg,
+                  ref.offset,
+                  undefined,
+                  1,
+                  0,
+                );
               }
             }
           }
@@ -198,15 +215,25 @@ export class IRBuilder {
     // Helper: convert an IROperand (IRRegister/IRConstant) into an IRExpression
     const operandToExpr = (op: any): IRExpression | undefined => {
       if (!op) return undefined;
-      const { RegisterExpression, ConstantExpression, IRRegister, IRConstant } = require('../ir/IR.js');
+      const { RegisterExpression, ConstantExpression, IRRegister, IRConstant } =
+        require("../ir/IR.js");
       if (op instanceof IRRegister) return new RegisterExpression(op);
       if (op instanceof IRConstant) return new ConstantExpression(op);
       return undefined;
     };
 
     // Small evaluator to fold constant IRExpressions into ConstantExpression
-    const { ConstantExpression, IRConstant, UnaryOpExpression, BinaryOpExpression, RegisterExpression, AssignExpression, MemoryExpression, IRMemoryRef } = require('../ir/IR.js');
-    const { BinaryOperator, UnaryOperator } = require('../ir/IRTypes.js');
+    const {
+      ConstantExpression,
+      IRConstant,
+      UnaryOpExpression,
+      BinaryOpExpression,
+      RegisterExpression,
+      AssignExpression,
+      MemoryExpression,
+      IRMemoryRef,
+    } = require("../ir/IR.js");
+    const { BinaryOperator, UnaryOperator } = require("../ir/IRTypes.js");
 
     const evalExpr = (e: any): number | undefined => {
       if (e instanceof ConstantExpression) return Number(e.constant.value);
@@ -293,7 +320,10 @@ export class IRBuilder {
         if (expr instanceof MemoryExpression) {
           // check for direct absolute address memory ref with offset only
           const mr = expr.memref;
-          if (!mr.base && !mr.index && typeof mr.offset === 'number' && mr.offset !== 0) {
+          if (
+            !mr.base && !mr.index && typeof mr.offset === "number" &&
+            mr.offset !== 0
+          ) {
             const s = (this.r2 as any).getStringAt?.(mr.offset);
             if (s && s.string) {
               // annotate memref for downstream handling
@@ -329,20 +359,33 @@ export class IRBuilder {
                 if (!isNaN(v)) lastConstAssign.set(rname, v);
               }
               // If assignment is reg = reg + CONST and we have previous const, fold
-              if ((aexpr.src as any)?.op !== undefined && (aexpr.src as any)?.left !== undefined && (aexpr.src as any)?.right !== undefined) {
+              if (
+                (aexpr.src as any)?.op !== undefined &&
+                (aexpr.src as any)?.left !== undefined &&
+                (aexpr.src as any)?.right !== undefined
+              ) {
                 const bin = aexpr.src as any;
                 if (bin.op === BinaryOperator.Add) {
                   // match reg + const OR const + reg
                   let otherConst: number | undefined;
                   let otherRegName: string | undefined;
-                  if (bin.left && bin.left.register && bin.right && bin.right.constant !== undefined) {
+                  if (
+                    bin.left && bin.left.register && bin.right &&
+                    bin.right.constant !== undefined
+                  ) {
                     otherRegName = bin.left.register.name;
                     otherConst = Number(bin.right.constant.value);
-                  } else if (bin.right && bin.right.register && bin.left && bin.left.constant !== undefined) {
+                  } else if (
+                    bin.right && bin.right.register && bin.left &&
+                    bin.left.constant !== undefined
+                  ) {
                     otherRegName = bin.right.register.name;
                     otherConst = Number(bin.left.constant.value);
                   }
-                  if (otherRegName && otherConst !== undefined && lastConstAssign.has(otherRegName)) {
+                  if (
+                    otherRegName && otherConst !== undefined &&
+                    lastConstAssign.has(otherRegName)
+                  ) {
                     const base = lastConstAssign.get(otherRegName)!;
                     const total = base + otherConst;
                     const c = new IRConstant(total, 64);
@@ -357,18 +400,34 @@ export class IRBuilder {
             }
 
             // Normalize memory stores: prefer disassembly operands as the store value
-            if (aexpr.dst instanceof IRMemoryRef && inst.operands && inst.operands.length > 0) {
+            if (
+              aexpr.dst instanceof IRMemoryRef && inst.operands &&
+              inst.operands.length > 0
+            ) {
               // Debug: log operands and current dst
               try {
-                const opsStr = inst.operands.map((o: any) => (o && typeof o.toString === 'function') ? o.toString() : String(o)).join(', ');
-                const opsTypes = inst.operands.map((o: any) => (o && o.constructor) ? o.constructor.name : typeof o).join(', ');
-                this.log.info(`postProcessIR: inst @${inst.addr.toString(16)} operands: ${opsStr} (types: ${opsTypes}), dst=${aexpr.dst.toString()}`);
+                const opsStr = inst.operands.map((o: any) =>
+                  (o && typeof o.toString === "function")
+                    ? o.toString()
+                    : String(o)
+                ).join(", ");
+                const opsTypes = inst.operands.map((o: any) =>
+                  (o && o.constructor) ? o.constructor.name : typeof o
+                ).join(", ");
+                this.log.info(
+                  `postProcessIR: inst @${
+                    inst.addr.toString(16)
+                  } operands: ${opsStr} (types: ${opsTypes}), dst=${aexpr.dst.toString()}`,
+                );
               } catch (e) {}
 
               // If disassembly provides a memory operand as second operand, prefer it as dst
               if (inst.operands.length > 1) {
                 const maybeDst = inst.operands[1];
-                if (maybeDst && maybeDst.constructor && maybeDst.constructor.name === 'IRMemoryRef') {
+                if (
+                  maybeDst && maybeDst.constructor &&
+                  maybeDst.constructor.name === "IRMemoryRef"
+                ) {
                   aexpr.dst = maybeDst;
                 }
               }
@@ -378,22 +437,34 @@ export class IRBuilder {
             }
 
             // Normalize subtraction patterns: reg = (const - reg) -> reg = reg - const
-            if (aexpr.dst instanceof RegisterExpression && aexpr.src instanceof BinaryOpExpression) {
+            if (
+              aexpr.dst instanceof RegisterExpression &&
+              aexpr.src instanceof BinaryOpExpression
+            ) {
               const bin = aexpr.src as any;
               if (bin.op === BinaryOperator.Sub) {
-                if (bin.left instanceof ConstantExpression && bin.right instanceof RegisterExpression) {
-                  const rd = (aexpr.dst as any).register?.name || (aexpr.dst as any).name;
-                  const rn = (bin.right as any).register?.name || (bin.right as any).name;
+                if (
+                  bin.left instanceof ConstantExpression &&
+                  bin.right instanceof RegisterExpression
+                ) {
+                  const rd = (aexpr.dst as any).register?.name ||
+                    (aexpr.dst as any).name;
+                  const rn = (bin.right as any).register?.name ||
+                    (bin.right as any).name;
                   if (rd && rn && rd === rn) {
                     // swap operands to make (reg - const)
-                    aexpr.src = new BinaryOpExpression(bin.op, bin.right, bin.left);
+                    aexpr.src = new BinaryOpExpression(
+                      bin.op,
+                      bin.right,
+                      bin.left,
+                    );
                   }
                 }
               }
             }
           }
         } catch (e) {
-          this.log.warn('postProcessIR error', e);
+          this.log.warn("postProcessIR error", e);
         }
       }
     }

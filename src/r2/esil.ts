@@ -113,23 +113,27 @@ export class EsilParser {
         // Recursively parse block tokens to AST
         const thenStack: IRExpression[] = [];
         this.parseTokens(blockTokens, thenStack);
-        const thenExpr =
-          thenStack.length > 0 ? thenStack[thenStack.length - 1] : undefined;
+        const thenExpr = thenStack.length > 0
+          ? thenStack[thenStack.length - 1]
+          : undefined;
 
         // Parse else block if present
         let elseExpr: IRExpression | undefined;
         if (elseBlockTokens.length > 0) {
           const elseStack: IRExpression[] = [];
           this.parseTokens(elseBlockTokens, elseStack);
-          elseExpr =
-            elseStack.length > 0 ? elseStack[elseStack.length - 1] : undefined;
+          elseExpr = elseStack.length > 0
+            ? elseStack[elseStack.length - 1]
+            : undefined;
         }
 
         // Create a conditional expression and push it to the stack
         // For now, we'll just push the then expression - proper handling will be in the structurer
         if (thenExpr) {
           this.log.debug(
-            `Conditional expression: if (${cond}) then ${thenExpr} else ${elseExpr || "undefined"}`,
+            `Conditional expression: if (${cond}) then ${thenExpr} else ${
+              elseExpr || "undefined"
+            }`,
           );
           stack.push(thenExpr);
         }
@@ -178,36 +182,41 @@ export class EsilParser {
         continue;
       }
 
-       // Assignment ops
-        if (tk === "=" || tk === ":=") {
-          // Robust handling: operands may be in either order; detect which is dst (register)
-          if (stack.length < 2) {
-            throw new Error("ESIL parse error: = requires 2 operands");
-          }
-          const a = stack.pop() as IRExpression | undefined;
-          const b = stack.pop() as IRExpression | undefined;
-          if (!a || !b) {
-            throw new Error("ESIL parse error: = requires 2 operands");
-          }
-          let dst: IRExpression | undefined;
-          let val: IRExpression | undefined;
-          if (a instanceof RegisterExpression) {
-            dst = a;
-            val = b;
-          } else {
-            dst = b;
-            val = a;
-          }
-          // If tmp assignment (e.g., tmp temporary used by ESIL), consume it silently
-          if (dst instanceof RegisterExpression && dst.register.name.startsWith("tmp")) {
-            // do not push anything; temporaries are internal artifacts
-            i++;
-            continue;
-          }
-          stack.push(new AssignExpression(dst as any, /* IROperand */ val as any));
+      // Assignment ops
+      if (tk === "=" || tk === ":=") {
+        // Robust handling: operands may be in either order; detect which is dst (register)
+        if (stack.length < 2) {
+          throw new Error("ESIL parse error: = requires 2 operands");
+        }
+        const a = stack.pop() as IRExpression | undefined;
+        const b = stack.pop() as IRExpression | undefined;
+        if (!a || !b) {
+          throw new Error("ESIL parse error: = requires 2 operands");
+        }
+        let dst: IRExpression | undefined;
+        let val: IRExpression | undefined;
+        if (a instanceof RegisterExpression) {
+          dst = a;
+          val = b;
+        } else {
+          dst = b;
+          val = a;
+        }
+        // If tmp assignment (e.g., tmp temporary used by ESIL), consume it silently
+        if (
+          dst instanceof RegisterExpression &&
+          dst.register.name.startsWith("tmp")
+        ) {
+          // do not push anything; temporaries are internal artifacts
           i++;
           continue;
         }
+        stack.push(
+          new AssignExpression(dst as any, /* IROperand */ val as any),
+        );
+        i++;
+        continue;
+      }
 
       // Binary assignment (e.g. "+=", "-=")
       const binAssignMap: Record<string, BinaryOperator> = {
@@ -299,30 +308,30 @@ export class EsilParser {
         continue;
       }
 
-       // Special token: DUP (duplicate top of stack)
-       if (tk === "DUP") {
-         const top = stack[stack.length - 1];
-         if (top) stack.push(top);
-         i++;
-         continue;
-       }
+      // Special token: DUP (duplicate top of stack)
+      if (tk === "DUP") {
+        const top = stack[stack.length - 1];
+        if (top) stack.push(top);
+        i++;
+        continue;
+      }
 
-       // Special token: DUP (duplicate top of stack)
-       if (tk === "DUP") {
-         const top = stack[stack.length - 1];
-         if (top) stack.push(top);
-         i++;
-         continue;
-       }
+      // Special token: DUP (duplicate top of stack)
+      if (tk === "DUP") {
+        const top = stack[stack.length - 1];
+        if (top) stack.push(top);
+        i++;
+        continue;
+      }
 
-       // Register or variable
-       if (isReg(tk)) {
-         stack.push(
-           new RegisterExpression(new IRRegister(tk, 64)),
-         );
-         i++;
-         continue;
-       }
+      // Register or variable
+      if (isReg(tk)) {
+        stack.push(
+          new RegisterExpression(new IRRegister(tk, 64)),
+        );
+        i++;
+        continue;
+      }
 
       // Binary operator
       if (tk in ESIL_TO_BINARY) {
@@ -388,16 +397,15 @@ export class EsilParser {
       let index: IRRegister | undefined;
       let scale = 1;
 
-
       // Process left side
-       if (addrExpr.left instanceof RegisterExpression) {
-         base = addrExpr.left.register;
-       } else if (addrExpr.left instanceof ConstantExpression) {
-         offset = Number(addrExpr.left.constant.value) * (isSub ? -1 : 1);
-       } else if (
-         addrExpr.left instanceof BinaryOpExpression &&
-         addrExpr.left.op === BinaryOperator.Mul
-       ) {
+      if (addrExpr.left instanceof RegisterExpression) {
+        base = addrExpr.left.register;
+      } else if (addrExpr.left instanceof ConstantExpression) {
+        offset = Number(addrExpr.left.constant.value) * (isSub ? -1 : 1);
+      } else if (
+        addrExpr.left instanceof BinaryOpExpression &&
+        addrExpr.left.op === BinaryOperator.Mul
+      ) {
         // Handle scaled index: [base + index*scale]
         if (addrExpr.left.left instanceof RegisterExpression) {
           index = addrExpr.left.left.register;
@@ -408,15 +416,15 @@ export class EsilParser {
       }
 
       // Process right side
-       if (addrExpr.right instanceof RegisterExpression) {
-         if (!base) base = addrExpr.right.register;
-         else index = addrExpr.right.register;
-       } else if (addrExpr.right instanceof ConstantExpression) {
-         offset = Number(addrExpr.right.constant.value) * (isSub ? -1 : 1);
-       } else if (
-         addrExpr.right instanceof BinaryOpExpression &&
-         addrExpr.right.op === BinaryOperator.Mul
-       ) {
+      if (addrExpr.right instanceof RegisterExpression) {
+        if (!base) base = addrExpr.right.register;
+        else index = addrExpr.right.register;
+      } else if (addrExpr.right instanceof ConstantExpression) {
+        offset = Number(addrExpr.right.constant.value) * (isSub ? -1 : 1);
+      } else if (
+        addrExpr.right instanceof BinaryOpExpression &&
+        addrExpr.right.op === BinaryOperator.Mul
+      ) {
         // Handle scaled index: [base + index*scale]
         if (addrExpr.right.left instanceof RegisterExpression) {
           index = addrExpr.right.left.register;

@@ -5,12 +5,12 @@
 
 import { EsilParser } from "../src/r2/esil.js";
 import {
+  AssignExpression,
   BinaryOpExpression,
   ConstantExpression,
-  RegisterExpression,
-  AssignExpression,
   MemoryExpression,
-  UnaryOpExpression
+  RegisterExpression,
+  UnaryOpExpression,
 } from "../src/ir/IR.js";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.js";
 
@@ -35,7 +35,9 @@ function assertExpr(expr: any, expected: any): boolean {
   }
 
   if (expr.constructor.name !== expected.constructor.name) {
-    console.error(`  Expected ${expected.constructor.name} but got ${expr.constructor.name}`);
+    console.error(
+      `  Expected ${expected.constructor.name} but got ${expr.constructor.name}`,
+    );
     return false;
   }
 
@@ -46,8 +48,8 @@ function assertExpr(expr: any, expected: any): boolean {
     return expr.register.name === expected.register.name;
   } else if (expr instanceof BinaryOpExpression) {
     return expr.op === expected.op &&
-           assertExpr(expr.left, expected.left) &&
-           assertExpr(expr.right, expected.right);
+      assertExpr(expr.left, expected.left) &&
+      assertExpr(expr.right, expected.right);
   } else if (expr instanceof AssignExpression) {
     return assertExpr(expr.src, expected.src);
   } else if (expr instanceof MemoryExpression) {
@@ -55,7 +57,7 @@ function assertExpr(expr: any, expected: any): boolean {
     return true;
   } else if (expr instanceof UnaryOpExpression) {
     return expr.op === expected.op &&
-           assertExpr(expr.operand, expected.operand);
+      assertExpr(expr.operand, expected.operand);
   }
 
   return true;
@@ -70,20 +72,26 @@ function runTests(): void {
   // Simple assignment test
   test("Simple assignment", () => {
     const expr = parser.parse("42,rax,=");
-    return assertExpr(expr, new AssignExpression(
-      new RegisterExpression({ name: "rax", size: 64 }),
-      new ConstantExpression({ value: 42, size: 64 })
-    ));
+    return assertExpr(
+      expr,
+      new AssignExpression(
+        new RegisterExpression({ name: "rax", size: 64 }),
+        new ConstantExpression({ value: 42, size: 64 }),
+      ),
+    );
   });
 
   // Binary operation test
   test("Binary operation", () => {
     const expr = parser.parse("rax,rbx,+");
-    return assertExpr(expr, new BinaryOpExpression(
-      BinaryOperator.Add,
-      new RegisterExpression({ name: "rax", size: 64 }),
-      new RegisterExpression({ name: "rbx", size: 64 })
-    ));
+    return assertExpr(
+      expr,
+      new BinaryOpExpression(
+        BinaryOperator.Add,
+        new RegisterExpression({ name: "rax", size: 64 }),
+        new RegisterExpression({ name: "rbx", size: 64 }),
+      ),
+    );
   });
 
   // Memory load test
@@ -96,7 +104,7 @@ function runTests(): void {
   test("Memory store", () => {
     const expr = parser.parse("42,rax,=[8]");
     return expr instanceof AssignExpression &&
-           expr.dst instanceof MemoryExpression;
+      expr.dst instanceof MemoryExpression;
   });
 
   // Complex memory addressing test
@@ -108,10 +116,13 @@ function runTests(): void {
   // Unary operation test
   test("Unary operation", () => {
     const expr = parser.parse("rax,!");
-    return assertExpr(expr, new UnaryOpExpression(
-      UnaryOperator.LogicalNot,
-      new RegisterExpression({ name: "rax", size: 64 })
-    ));
+    return assertExpr(
+      expr,
+      new UnaryOpExpression(
+        UnaryOperator.LogicalNot,
+        new RegisterExpression({ name: "rax", size: 64 }),
+      ),
+    );
   });
 
   // Conditional block test
@@ -124,8 +135,8 @@ function runTests(): void {
   test("Nested expressions", () => {
     const expr = parser.parse("1,rax,+,rbx,*");
     return expr instanceof BinaryOpExpression &&
-           expr.op === BinaryOperator.Mul &&
-           expr.left instanceof BinaryOpExpression;
+      expr.op === BinaryOperator.Mul &&
+      expr.left instanceof BinaryOpExpression;
   });
 
   // Multiple operations test
