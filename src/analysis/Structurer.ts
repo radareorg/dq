@@ -281,18 +281,20 @@ export class Structurer {
       (op: any) => this.exprMapper.mapOperand(op),
     );
 
-    // Also check for csel instructions
+    // Also check for csel instructions - csel results should override simple register copies
     for (let j = idx - 1; j >= Math.max(0, idx - 100); j--) {
+      const inst = this.currentInsts[j];
       const csel = this.cfSynthesizer.extractConditionalFromCsel(
-        this.currentInsts[j],
+        inst,
         j,
         this.currentInsts,
         (expr: any) => this.exprMapper.mapExpr(expr),
         (op: any) => this.exprMapper.mapOperand(op),
       );
-      if (csel && argRegNames.includes(csel.dst) && !found.has(csel.dst)) {
+      if (csel && argRegNames.includes(csel.dst)) {
+        // csel is more accurate than simple reg copy - always use it
         found.set(csel.dst, csel.expr);
-        if (this.callArgRecovery.haveAtLeastNArgs(found, argRegNames, 1)) break;
+        break; // Found what we need
       }
     }
 
