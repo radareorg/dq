@@ -32,21 +32,8 @@ jobs:
         with:
           deno-version: v1.x
 
-      - name: Install Zig
-        uses: mlugg/setup-zig@v1
-        with:
-          version: 0.15.2
-
       - name: Build plugin
         run: make all
-
-      - name: Build test binaries
-        run: |
-          make -C test/bin/hello-world
-          make -C test/bin/hello-param
-          make -C test/bin/loop-for
-          make -C test/bin/ifelse
-          make -C test/bin/loop-while
 
       - name: Run tests
         run: make test
@@ -72,21 +59,8 @@ jobs:
         with:
           deno-version: v1.x
 
-      - name: Install Zig
-        uses: mlugg/setup-zig@v1
-        with:
-          version: 0.15.2
-
       - name: Build plugin
         run: make all
-
-      - name: Build test binaries
-        run: |
-          make -C test/bin/hello-world
-          make -C test/bin/hello-param
-          make -C test/bin/loop-for
-          make -C test/bin/ifelse
-          make -C test/bin/loop-while
 
       - name: Run tests
         run: make test
