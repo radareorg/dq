@@ -62,15 +62,33 @@ import {
   registerSizeFromName,
   STACK_BASES,
 } from "../arch/ArchUtils.js";
+
+// Import extracted helper modules
+import {
+  CallArgRecovery,
+  ControlFlowSynthesizer,
+  LocalVarMapper,
+  PrologueEpilogueFilter,
+  SlotAnalyzer,
+} from "../structurer/index.js";
+
 export class Structurer {
+  // Helper modules for cleaner separation of concerns
+  private cfSynthesizer = new ControlFlowSynthesizer();
+  private slotAnalyzer = new SlotAnalyzer();
+  private prologueFilter = new PrologueEpilogueFilter();
+  private localVarMapper = new LocalVarMapper();
+  private callArgRecovery: CallArgRecovery;
+
   private r2?: Radare2Interface;
   private log = new Logger("Structurer");
-  private cachedArgRegs: string[] | null = null;
   private strNameCache: Map<string, string> | null = null;
   // flattened instruction list for the function being processed
   private currentInsts: IRInstruction[] = [];
+
   constructor(r2?: Radare2Interface) {
     this.r2 = r2;
+    this.callArgRecovery = new CallArgRecovery(r2);
   }
   /**
    * Entry: build a high-level AST FunctionNode from IRFunction.
@@ -130,51 +148,14 @@ export class Structurer {
       );
     } catch (e) {}
 
-    // Build local var map from IRFunction locals (map base:offset -> name)
-    const localVarMap = new Map<string, string>();
-    const localsList = irf.locals || [] as any;
-    for (const l of localsList) {
-      if (
-        (l as any).ref && (l as any).ref.base &&
-        typeof (l as any).ref.offset === "number"
-      ) {
-        const key = `${(l as any).ref.base}:${(l as any).ref.offset}`;
-        localVarMap.set(key, l.name);
-        // also add alternative base names to increase chance of match (e.g., fp <-> x29, rbp <-> bp)
-        const baseOrig = (l as any).ref.base;
-        const aliases = getFrameAliases(baseOrig);
-        for (const a of aliases) {
-          if (a !== baseOrig) {
-            localVarMap.set(`${a}:${(l as any).ref.offset}`, l.name);
-          }
-        }
-      }
-    }
-
-    // Also add function arguments to localVarMap (for x86-32, args are at positive offsets from ebp)
-    for (const arg of irf.args) {
-      if (
-        (arg as any).ref && (arg as any).ref.base &&
-        typeof (arg as any).ref.offset === "number"
-      ) {
-        const key = `${(arg as any).ref.base}:${(arg as any).ref.offset}`;
-        localVarMap.set(key, arg.name);
-        const baseOrig = (arg as any).ref.base;
-        const aliases = getFrameAliases(baseOrig);
-        for (const a of aliases) {
-          if (a !== baseOrig) {
-            localVarMap.set(`${a}:${(arg as any).ref.offset}`, arg.name);
-          }
-        }
-      }
-    }
+    // Build local var map using helper module
+    const localVarMap = this.localVarMapper.buildLocalVarMap(irf);
 
     // Heuristic: detect locals that are conditionally assigned from a constant string and a register (likely argv[1]/"World")
     // and rename them to a meaningful name like 'arg'. This improves output readability for simple examples.
     // ONLY apply if there's actual conditional control flow (csel/cmov)
-    const hasCondFlow = this.currentInsts.some((ci) =>
-      ci.opcode === IROpcode.Cmov || ci.opcode === IROpcode.CJmp ||
-      (ci.mnemonic && /csel|cmov/i.test(ci.mnemonic))
+    const hasCondFlow = this.cfSynthesizer.hasConditionalFlow(
+      this.currentInsts,
     );
     let renameCounter = 0;
     // Collect variable declarations to insert before instruction mapping (e.g., arg = (argc > 1) ? argv[1] : "World")
@@ -307,73 +288,10 @@ export class Structurer {
 
     // Heuristic improvement: synthesize initializer for a stack local that is conditionally
     // written from argv[1] and a string literal, by chasing register defs feeding the store.
-    // This avoids relying solely on direct Const->store patterns.
     try {
-      // Helper to look backward for a Const string assigned to a given register name
-      const findConstStringForReg = (
-        startIdx: number,
-        regName: string,
-      ): string | undefined => {
-        for (let k = startIdx; k >= 0 && k >= startIdx - 50; k--) {
-          const pi = this.currentInsts[k];
-          if (pi && pi.expr instanceof AssignExpression) {
-            const d = (pi.expr as AssignExpression).dst;
-            const s = (pi.expr as AssignExpression).src;
-            if (d instanceof RegisterExpression) {
-              if (d.register && d.register.name === regName) {
-                if (
-                  s instanceof ConstantExpression &&
-                  (s.constant as any).resolvedString
-                ) {
-                  return (s.constant as any).resolvedString as string;
-                }
-              }
-            }
-          }
-        }
-        return undefined;
-      };
+      // Collect candidate stack slots using helper module
+      const slots = this.slotAnalyzer.collectSlots(this.currentInsts);
 
-      // Collect candidate stack slots by scanning stores to MemoryExpression with a base register
-      type SlotInfo = { key: string; sawLoad: boolean; constVal?: string };
-      const slots = new Map<string, SlotInfo>();
-      for (let i = 0; i < this.currentInsts.length; i++) {
-        const inst = this.currentInsts[i];
-        if (inst.expr instanceof AssignExpression) {
-          const dst = (inst.expr as AssignExpression).dst;
-          const src = (inst.expr as AssignExpression).src;
-          if (dst instanceof MemoryExpression) {
-            const mr = dst.memref;
-            if (mr && mr.base && typeof mr.offset === "number") {
-              const key = `${mr.base.name}:${mr.offset}`;
-              let ent = slots.get(key);
-              if (!ent) {
-                ent = { key, sawLoad: false };
-                slots.set(key, ent);
-              }
-              // Direct constant store provides constVal
-              if (
-                src instanceof ConstantExpression &&
-                (src.constant as any).resolvedString
-              ) {
-                ent.constVal = (src.constant as any).resolvedString as string;
-              }
-              // If store is from register, try to trace the register to a prior const string
-              if (src instanceof RegisterExpression) {
-                const rn = src.register?.name;
-                if (rn) {
-                  const s = findConstStringForReg(i - 1, rn);
-                  if (s && !ent.constVal) ent.constVal = s;
-                  ent.sawLoad = true;
-                }
-              }
-              if (src instanceof MemoryExpression) {
-                ent.sawLoad = true;
-              }
-            }
-          }
-        }
-      }
       // Debug: log discovered candidate slots
       try {
         for (const ent of Array.from(slots.values())) {
@@ -384,57 +302,47 @@ export class Structurer {
       } catch (e) {}
       // If any slot has both a const string and a load, AND there's a conditional select (csel/cmov),
       // declare/rename it to 'arg' and synthesize ternary init
-      const hasCselOrCjmp = this.currentInsts.some((ci) =>
-        ci.opcode === IROpcode.Cmov || ci.opcode === IROpcode.CJmp ||
-        (ci.mnemonic && /csel|cmov/i.test(ci.mnemonic))
+      const hasCselOrCjmp = this.cfSynthesizer.hasConditionalFlow(
+        this.currentInsts,
       );
       if (hasCselOrCjmp) {
-        for (const ent of Array.from(slots.values())) {
-          if (ent.constVal && ent.sawLoad) {
-            // Choose name: prefer existing mapping to rename; otherwise, create a mapping
-            const localVarMap: Map<string, string> =
-              (this as any).localVarMap ||
-              new Map<string, string>();
-            (this as any).localVarMap = localVarMap;
-            // Pick a unique arg-like name
-            let baseName = "arg";
-            let idxn = 0;
-            const existing = new Set(Array.from(localVarMap.values()));
-            while (existing.has(baseName)) {
-              idxn++;
-              baseName = `arg${idxn}`;
-            }
-            // Update all keys matching same absolute offset across common bases to the chosen name
-            const parts = ent.key.split(":");
-            const off = Number(parts[1]);
-            for (const b of Array.from(STACK_BASES)) {
-              localVarMap.set(`${b}:${off}`, baseName);
-              localVarMap.set(`${b}:${-off}`, baseName);
-            }
+        const candidate = this.slotAnalyzer.findTernaryCandidate(slots);
+        if (candidate) {
+          // Pick a unique arg-like name
+          const baseName = this.localVarMapper.generateUniqueName(
+            localVarMap,
+            "arg",
+          );
 
-            // Build initializer: (argc > 1) ? argv[1] : "const"
-            const cond = new BinaryExpr(
-              [0, 0],
-              BinaryOperator.Gt,
-              new VarRefExpr([0, 0], "argc"),
-              new ConstExpr([0, 0], 1 as any),
-            );
-            const trueExpr = new ArrayAccessExpr(
-              [0, 0],
-              new VarRefExpr([0, 0], "argv"),
-              new ConstExpr([0, 0], 1 as any),
-            );
-            const falseExpr = new ConstExpr([0, 0], ent.constVal as any);
-            const init = new ConditionalExpr([0, 0], cond, trueExpr, falseExpr);
-            const t = TypeInfo.pointer(TypeInfo.integer(8));
-            this.log.debug(
-              `Synthesizing ternary initializer for local ${baseName} with default '${ent.constVal}'`,
-            );
-            preDecls.push(
-              new VariableDeclNode([0, 0], baseName, t as any, init),
-            );
-            break; // only one such slot expected in this sample
+          // Update all keys matching same absolute offset across common bases to the chosen name
+          const parts = candidate.key.split(":");
+          const off = Number(parts[1]);
+          for (const b of Array.from(STACK_BASES)) {
+            localVarMap.set(`${b}:${off}`, baseName);
+            localVarMap.set(`${b}:${-off}`, baseName);
           }
+
+          // Build initializer: (argc > 1) ? argv[1] : "const"
+          const cond = new BinaryExpr(
+            [0, 0],
+            BinaryOperator.Gt,
+            new VarRefExpr([0, 0], "argc"),
+            new ConstExpr([0, 0], 1 as any),
+          );
+          const trueExpr = new ArrayAccessExpr(
+            [0, 0],
+            new VarRefExpr([0, 0], "argv"),
+            new ConstExpr([0, 0], 1 as any),
+          );
+          const falseExpr = new ConstExpr([0, 0], candidate.constVal as any);
+          const init = new ConditionalExpr([0, 0], cond, trueExpr, falseExpr);
+          const t = TypeInfo.pointer(TypeInfo.integer(8));
+          this.log.debug(
+            `Synthesizing ternary initializer for local ${baseName} with default '${candidate.constVal}'`,
+          );
+          preDecls.push(
+            new VariableDeclNode([0, 0], baseName, t as any, init),
+          );
         }
       } // end hasCselOrCjmp check
     } catch (e) {}
@@ -1206,72 +1114,14 @@ export class Structurer {
     // Post-pass: If we detected a stack slot holding either argv[1] or a default string,
     // synthesize a proper ternary initializer on its declaration.
     // ONLY apply if there's actual conditional control flow (csel/cmov/cjmp)
-    const hasCondFlowPost = this.currentInsts.some((ci) =>
-      ci.opcode === IROpcode.Cmov || ci.opcode === IROpcode.CJmp ||
-      (ci.mnemonic && /csel|cmov/i.test(ci.mnemonic))
+    const hasCondFlowPost = this.cfSynthesizer.hasConditionalFlow(
+      this.currentInsts,
     );
     if (hasCondFlowPost) {
       try {
-        type SlotInfo = { key: string; sawLoad: boolean; constVal?: string };
-        const slots = new Map<string, SlotInfo>();
-        const findConstStringForReg = (
-          startIdx: number,
-          regName: string,
-        ): string | undefined => {
-          for (let k = startIdx; k >= 0 && k >= startIdx - 50; k--) {
-            const pi = this.currentInsts[k];
-            if (pi && pi.expr instanceof AssignExpression) {
-              const d = (pi.expr as AssignExpression).dst;
-              const s = (pi.expr as AssignExpression).src;
-              if (d instanceof RegisterExpression) {
-                if (d.register && d.register.name === regName) {
-                  if (
-                    s instanceof ConstantExpression &&
-                    (s.constant as any).resolvedString
-                  ) {
-                    return (s.constant as any).resolvedString as string;
-                  }
-                }
-              }
-            }
-          }
-          return undefined;
-        };
-        for (let i = 0; i < this.currentInsts.length; i++) {
-          const inst = this.currentInsts[i];
-          if (inst.expr instanceof AssignExpression) {
-            const dst = (inst.expr as AssignExpression).dst;
-            const src = (inst.expr as AssignExpression).src;
-            if (dst instanceof MemoryExpression) {
-              const mr = dst.memref;
-              if (mr && mr.base && typeof mr.offset === "number") {
-                const key = `${mr.base.name}:${mr.offset}`;
-                let ent = slots.get(key);
-                if (!ent) {
-                  ent = { key, sawLoad: false };
-                  slots.set(key, ent);
-                }
-                if (
-                  src instanceof ConstantExpression &&
-                  (src.constant as any).resolvedString
-                ) {
-                  ent.constVal = (src.constant as any).resolvedString as string;
-                }
-                if (src instanceof RegisterExpression) {
-                  const rn = src.register?.name;
-                  if (rn) {
-                    const s = findConstStringForReg(i - 1, rn);
-                    if (s && !ent.constVal) ent.constVal = s;
-                    ent.sawLoad = true;
-                  }
-                }
-                if (src instanceof MemoryExpression) {
-                  ent.sawLoad = true;
-                }
-              }
-            }
-          }
-        }
+        // Reuse slot analysis from helper module
+        const slots = this.slotAnalyzer.collectSlots(this.currentInsts);
+
         // Debug log for computed slots
         try {
           for (const ent of Array.from(slots.values())) {
@@ -1281,23 +1131,21 @@ export class Structurer {
           }
         } catch (e) {}
         // find first suitable slot
-        const cand = Array.from(slots.values()).find((s) =>
-          s.constVal && s.sawLoad
-        );
+        const cand = this.slotAnalyzer.findTernaryCandidate(slots);
         if (!cand) {
           this.log.debug("no candidate slot found for ternary initializer");
         }
         if (cand) {
-          const localVarMap: Map<string, string> | undefined =
+          const localVarMapRef: Map<string, string> | undefined =
             (this as any).localVarMap;
           let vname: string | undefined;
-          if (localVarMap) {
+          if (localVarMapRef) {
             // try exact key
-            vname = localVarMap.get(cand.key);
+            vname = localVarMapRef.get(cand.key);
             if (!vname) {
               // try abs offset across bases
               const off = Number(cand.key.split(":")[1]);
-              for (const [k, nm] of localVarMap.entries()) {
+              for (const [k, nm] of localVarMapRef.entries()) {
                 const parts = k.split(":");
                 const kof = Number(parts[1]);
                 if (!isNaN(kof) && Math.abs(kof) === Math.abs(off)) {
@@ -1431,62 +1279,9 @@ export class Structurer {
       } catch (e) {}
     } // end hasCondFlowPost
 
-    // Post-structure cleanup: remove prologue/epilogue and simplify call patterns
-    const stmts = fnNode.body.statements;
-    const filtered: AstNode[] = [];
-    for (let i = 0; i < stmts.length; i++) {
-      const s = stmts[i];
-      // remove stack/frame pointer manipulations
-      if (s.kind === AstKind.Assignment) {
-        const a = s as AssignmentNode;
-        // target is a var ref like 'sp' or frame regs
-        if (a.target instanceof VarRefExpr) {
-          const name = (a.target as VarRefExpr).name;
-          if (isPrologueOrSpecialReg(name)) continue;
-        }
-        // remove stores to stack locals (memexpr that contains stack base names) or lr/wzr saves
-        if (a.target instanceof MemExpr) {
-          const inner = (a.target as MemExpr).expr.toString();
-          const hasStackBase = Array.from(STACK_BASES).some((b) =>
-            inner.includes(b)
-          );
-          if (hasStackBase || inner.includes("lr") || inner.includes("wzr")) {
-            continue;
-          }
-        }
-      }
-      filtered.push(s);
-    }
-
-    // Remove redundant x0/w0 assignment immediately before call if arg is same
-    for (let i = 0; i < filtered.length; i++) {
-      const s = filtered[i];
-      if (s.kind === AstKind.ExprStmt) {
-        const ce = (s as ExprStmtNode).expr as CallExpr;
-        if (
-          ce && ce.args && ce.args.length > 0 && ce.args[0] instanceof ConstExpr
-        ) {
-          const prev = filtered[i - 1] as AssignmentNode | undefined;
-          if (
-            prev && prev.kind === AstKind.Assignment &&
-            prev.target instanceof VarRefExpr
-          ) {
-            const pname = (prev.target as VarRefExpr).name;
-            if (isReturnReg(pname) && prev.value instanceof ConstExpr) {
-              // compare values
-              if (
-                String((prev.value as ConstExpr).value) ===
-                  String((ce.args[0] as ConstExpr).value)
-              ) {
-                // remove previous assignment
-                filtered.splice(i - 1, 1);
-                i--; // adjust index
-              }
-            }
-          }
-        }
-      }
-    }
+    // Post-structure cleanup: remove prologue/epilogue and simplify call patterns using helper
+    let filtered = this.prologueFilter.filter(fnNode.body.statements);
+    this.prologueFilter.removeRedundantArgAssignments(filtered);
 
     // If we declared an iterator 'i', prefer returning 'i' in this simple pattern
     try {
@@ -1506,100 +1301,16 @@ export class Structurer {
     } catch (e) {}
 
     // Remove numeric x0/w0 assignments that precede calls (cleanup temporary addresses)
-    for (let i = 0; i < filtered.length - 1; i++) {
-      const cur = filtered[i];
-      const nxt = filtered[i + 1];
-      if (cur.kind === AstKind.Assignment && nxt.kind === AstKind.ExprStmt) {
-        const a = cur as AssignmentNode;
-        if (
-          a.target instanceof VarRefExpr &&
-          (a.target as VarRefExpr).name.match(/^x\d+|^w\d+/)
-        ) {
-          const tname = (a.target as VarRefExpr).name;
-          if (isReturnReg(tname) && a.value instanceof ConstExpr) { // remove this numeric assignment if next stmt is a call
-            filtered.splice(i, 1);
-            i--;
-            continue;
-          }
-        }
-      }
-    }
+    this.prologueFilter.removeNumericArgAssignments(filtered);
 
     // Fix return expression: if return has no expr, try to find last assignment to x0/w0
-    for (let i = 0; i < filtered.length; i++) {
-      const s = filtered[i];
-      if (s.kind === AstKind.Return) {
-        const r = s as ReturnNode;
-        if (!r.expr) {
-          // scan backwards
-          for (let j = i - 1; j >= 0; j--) {
-            const prev = filtered[j];
-            if (prev.kind === AstKind.Assignment) {
-              const a = prev as AssignmentNode;
-              if (a.target instanceof VarRefExpr) {
-                const nm = (a.target as VarRefExpr).name;
-                if (nm === "x0" || nm === "w0" || nm === "r0") {
-                  r.expr = a.value as any;
-                  break;
-                }
-              }
-            }
-          }
-          // if still no return expr, set return 0 as default for simple programs
-          if (!r.expr) r.expr = new ConstExpr([0, 0], 0 as any);
-        }
-        // normalize return expr to simple literal if possible
-        if (r.expr && r.expr instanceof ConstExpr) {
-          // ok
-        }
-      }
-    }
+    this.prologueFilter.fixReturnExpression(filtered);
 
     // If the function is simple, keep only call statements, loops, ifs and the return
-    const reduced = filtered.filter((s) => {
-      if (s.kind === AstKind.ExprStmt) {
-        const es = s as ExprStmtNode;
-        return es.expr && (es.expr as any).kind === AstKind.Call;
-      }
-      // preserve variable declarations, return statements, loops and ifs
-      return s.kind === AstKind.Return || s.kind === AstKind.VariableDecl ||
-        s.kind === AstKind.Loop || s.kind === AstKind.If;
-    });
+    const reduced = this.prologueFilter.reduceToMeaningful(filtered);
 
-    // Post-reduction fix: if a Loop node is immediately followed by a printf-like call that appears to be the loop body,
-    // move that call into the LoopNode's body (fixes cases where printf is placed outside loop).
-    try {
-      for (let i = 0; i < reduced.length - 1; i++) {
-        try {
-          const cur = reduced[i];
-          const nxt = reduced[i + 1];
-          if (
-            cur && cur.kind === AstKind.Loop && nxt &&
-            nxt.kind === AstKind.ExprStmt
-          ) {
-            const ce = (nxt as ExprStmtNode).expr as CallExpr;
-            if (
-              ce && typeof ce.func === "string" &&
-              ce.func.toString().includes("printf")
-            ) {
-              if (Array.isArray(ce.args) && ce.args.length > 0) {
-                const a0 = ce.args[0] as any;
-                if (
-                  a0 && a0.kind === AstKind.Const &&
-                  typeof a0.value === "string"
-                ) {
-                  const fmt = a0.value as string;
-                  if (fmt.includes("Count") || fmt.includes("%d")) {
-                    (cur as LoopNode).body.statements.push(nxt);
-                    reduced.splice(i + 1, 1);
-                  }
-                }
-              }
-            }
-          }
-        } catch (e) {}
-      }
-    } catch (e) {}
+    // Post-reduction fix: move trailing printf into loop body using helper
+    this.cfSynthesizer.moveTrailingPrintfIntoLoop(reduced);
 
     // Ensure there's a return statement. If none, synthesize one (prefer returning 'i' when available)
     let hasReturn = false;
@@ -1619,39 +1330,17 @@ export class Structurer {
     }
 
     fnNode.body.statements = reduced;
+
     // Ensure printf-like calls that reference loop iterator use 'i' when available
     try {
       const hasI = reduced.some((s: any) =>
         s.kind === AstKind.VariableDecl && (s as any).name === "i"
       );
       if (hasI) {
-        for (const s of reduced) {
-          if (s && s.kind === AstKind.ExprStmt) {
-            const ce = (s as ExprStmtNode).expr as CallExpr;
-            if (
-              ce && typeof ce.func === "string" &&
-              ce.func.toString().includes("printf") && Array.isArray(ce.args) &&
-              ce.args.length >= 1
-            ) {
-              try {
-                const a0 = ce.args[0] as any;
-                if (
-                  a0 && a0.kind === AstKind.Const &&
-                  typeof a0.value === "string"
-                ) {
-                  const fmt = a0.value as string;
-                  if (fmt.includes("Count") || fmt.includes("%d")) {
-                    if (ce.args.length < 2) {
-                      ce.args.push(new VarRefExpr([0, 0], "i"));
-                    } else ce.args[1] = new VarRefExpr([0, 0], "i");
-                  }
-                }
-              } catch (e) {}
-            }
-          }
-        }
+        this.cfSynthesizer.fixPrintfIteratorArgs(reduced, "i");
       }
     } catch (e) {}
+
     // Additional pass: synthesize a simple if/else if exactly two printf calls remain,
     // no If node exists, AND there's a conditional branch between them
     try {
@@ -1659,9 +1348,7 @@ export class Structurer {
         s && s.kind === AstKind.If
       );
       // Only proceed if there's actual conditional control flow (cjmp instructions)
-      const hasCjmp = this.currentInsts.some((ci) =>
-        ci.opcode === IROpcode.CJmp
-      );
+      const hasCjmp = this.cfSynthesizer.hasCJmp(this.currentInsts);
       if (!existingIf && hasCjmp) {
         const stmts = fnNode.body.statements;
         const printfIdx: number[] = [];
@@ -2608,14 +2295,8 @@ export class Structurer {
     order: string[],
     n: number,
   ): boolean {
-    let count = 0;
-    for (const r of order) {
-      const altR = altWidthReg(r);
-      if (found.has(r) || (altR && found.has(altR))) count++;
-      else break;
-      if (count >= n) return true;
-    }
-    return false;
+    // Delegate to helper class
+    return this.callArgRecovery.haveAtLeastNArgs(found, order, n);
   }
 
   private extractConditionalFromCsel(
@@ -2793,26 +2474,8 @@ export class Structurer {
   }
 
   private getArgRegisters(): string[] {
-    if (this.cachedArgRegs) return this.cachedArgRegs;
-    try {
-      const prof = (this.r2 as any)?.getRegisterProfile?.();
-      const alias = prof?.alias_info as Array<
-        { role_str: string; reg: string }
-      >;
-      if (Array.isArray(alias)) {
-        const args = alias
-          .filter((a) => /^A(\d+)$/.test(a.role_str))
-          .map((a) => ({ idx: parseInt(a.role_str.slice(1), 10), reg: a.reg }))
-          .sort((a, b) => a.idx - b.idx)
-          .map((a) => a.reg);
-        if (args.length > 0) {
-          this.cachedArgRegs = args;
-          return args;
-        }
-      }
-    } catch (e) {}
-    this.cachedArgRegs = getDefaultArgRegisters();
-    return this.cachedArgRegs;
+    // Delegate to the helper class which handles caching
+    return this.callArgRecovery.getArgRegisters();
   }
 
   /** Map IRExpression to AST ExprNode. */
