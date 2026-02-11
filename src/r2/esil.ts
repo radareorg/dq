@@ -305,10 +305,27 @@ export class EsilParser {
 
       // Numeric constant
       if (isHex(tk) || isDec(tk)) {
-        const val = parseInt(tk, tk.startsWith("0x") ? 16 : 10);
-        stack.push(
-          new ConstantExpression(new IRConstant(val, 64)),
-        );
+        let val: number | bigint;
+        if (tk.startsWith("0x")) {
+          const bigVal = BigInt(tk);
+          // For 64-bit -1 (0xffffffffffffffff), return -1 as number
+          if (bigVal === BigInt("0xffffffffffffffff")) {
+            val = -1;
+          } else if (bigVal > BigInt("0x7fffffffffffffff")) {
+            // Interpret as signed 64-bit
+            const signed = bigVal - BigInt("0x10000000000000000");
+            val = signed >= BigInt(Number.MIN_SAFE_INTEGER)
+              ? Number(signed)
+              : signed;
+          } else if (bigVal <= BigInt(Number.MAX_SAFE_INTEGER)) {
+            val = Number(bigVal);
+          } else {
+            val = bigVal;
+          }
+        } else {
+          val = parseInt(tk, 10);
+        }
+        stack.push(new ConstantExpression(new IRConstant(val, 64)));
         i++;
         continue;
       }

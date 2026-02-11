@@ -122,7 +122,9 @@ export class TestRunner {
   }
 
   private checkFunction(output: string, assertion: Assertion): boolean {
-    const mainMatch = output.match(/int32_t main\([^)]*\)\s*\{([\s\S]*?)\n\}/);
+    const mainMatch = output.match(
+      /int32_t (?:dbg\.)?main\([^)]*\)\s*\{([\s\S]*?)\n\}/,
+    );
     if (!mainMatch) return false;
 
     const functionBody = mainMatch[1];
@@ -148,7 +150,9 @@ export class TestRunner {
   }
 
   private checkControlFlow(output: string, assertion: Assertion): boolean {
-    const mainMatch = output.match(/int32_t main\([^)]*\)\s*\{([\s\S]*?)\n\}/);
+    const mainMatch = output.match(
+      /int32_t (?:dbg\.)?main\([^)]*\)\s*\{([\s\S]*?)\n\}/,
+    );
     if (!mainMatch) return false;
 
     const functionBody = mainMatch[1];

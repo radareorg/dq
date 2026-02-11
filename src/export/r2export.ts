@@ -34,9 +34,15 @@ export class R2Exporter {
     this.collectVariables(fn.body, varDecls);
     for (const vd of varDecls) {
       const vaddr = vd.addrRange[0];
+      // Skip variables with invalid addresses (not properly tracked during structuring)
+      if (vaddr === 0) {
+        this.log.debug(`Skipping var ${vd.name} with invalid address`);
+        continue;
+      }
       const vhex = `0x${vaddr.toString(16)}`;
       this.log.info(`Renaming var at ${vhex} -> ${vd.name}`);
-      this.exec(`afvn ${vd.name} ${vhex}`);
+      // afvn expects: afvn new_name @ addr (seek to addr where var is used)
+      this.exec(`afvn ${vd.name} @ ${vhex}`);
       this.log.info(`Setting var type at ${vhex}: ${vd.typeDesc.name}`);
       this.exec(`afvt ${vd.name} ${vd.typeDesc.name}`);
     }

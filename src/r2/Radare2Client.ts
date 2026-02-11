@@ -154,6 +154,18 @@ export class Radare2Client implements Radare2Interface {
 
   /** Try to resolve a symbol or flag name at a given address (fd. / isq.). */
   getNameAt(addr: number): string | null {
+    // Validate address: must be a finite positive number within 64-bit range
+    // Skip invalid addresses like NaN, Infinity, negative, or > 2^48 (typical max user address)
+    if (
+      !Number.isFinite(addr) ||
+      addr < 0 ||
+      addr > 0xFFFFFFFFFFFF // 48-bit max reasonable address
+    ) {
+      this.log.debug(
+        `getNameAt: skipping invalid address 0x${addr.toString(16)}`,
+      );
+      return null;
+    }
     // cache
     if (!(this as any)._nameCache) {
       (this as any)._nameCache = new Map<number, string | null>();

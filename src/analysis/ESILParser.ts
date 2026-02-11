@@ -28,8 +28,32 @@ function isReg(t: string) {
   return /^[a-z_][a-z0-9_]*$/i.test(t) && !ESIL_TO_BINARY[t] &&
     !ESIL_TO_UNARY[t];
 }
-function parseNum(s: string) {
-  return s.startsWith("0x") ? parseInt(s, 16) : parseInt(s, 10);
+function parseNum(s: string): number | bigint {
+  if (s.startsWith("0x")) {
+    // For hex values that might exceed safe integer range, use BigInt
+    const val = BigInt(s);
+    // If it fits in safe integer range, return as number
+    if (
+      val <= BigInt(Number.MAX_SAFE_INTEGER) &&
+      val >= BigInt(Number.MIN_SAFE_INTEGER)
+    ) {
+      return Number(val);
+    }
+    // For 64-bit -1 (0xffffffffffffffff), return -1 as number
+    if (val === BigInt("0xffffffffffffffff")) {
+      return -1;
+    }
+    // For values that look like sign-extended negatives (high bit set), convert to signed
+    if (val > BigInt("0x7fffffffffffffff")) {
+      // Interpret as signed 64-bit
+      const signed = val - BigInt("0x10000000000000000");
+      if (signed >= BigInt(Number.MIN_SAFE_INTEGER)) {
+        return Number(signed);
+      }
+    }
+    return val;
+  }
+  return parseInt(s, 10);
 }
 
 type ESILContext = {

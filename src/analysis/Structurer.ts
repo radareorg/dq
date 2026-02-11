@@ -2494,9 +2494,25 @@ export class Structurer {
       const val = expr.constant.value as any;
       if (typeof val === "number" || typeof val === "bigint") {
         try {
-          const addr = typeof val === "bigint" ? Number(val) : val;
+          let addr: number;
+          if (typeof val === "bigint") {
+            // Check if bigint is too large for safe Number conversion
+            // Values > 2^53 lose precision; values close to 2^64 are likely signed -1 etc
+            if (val > BigInt(Number.MAX_SAFE_INTEGER) || val < BigInt(0)) {
+              // Skip address lookup for very large or negative bigints
+              addr = NaN;
+            } else {
+              addr = Number(val);
+            }
+          } else {
+            addr = val;
+          }
           // Only treat large numeric values as addresses (avoid mapping small integers like 0/3/4 to symbols)
-          if (typeof addr === "number" && Math.abs(addr) > 0x10000) {
+          if (
+            Number.isFinite(addr) &&
+            typeof addr === "number" &&
+            Math.abs(addr) > 0x10000
+          ) {
             const nameAt = (this.r2 as any)?.getNameAt
               ? (this.r2 as any).getNameAt(addr)
               : undefined;
