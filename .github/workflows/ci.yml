@@ -27,6 +27,11 @@ jobs:
       - name: Install r2frida
         run: r2pm -Uci r2frida
 
+      - name: Install Deno
+        uses: denoland/setup-deno@v1
+        with:
+          deno-version: v1.x
+
       - name: Build plugin
         run: make all
 
@@ -56,6 +61,11 @@ jobs:
 
       - name: Install r2frida
         run: r2pm -Uci r2frida
+
+      - name: Install Deno
+        uses: denoland/setup-deno@v1
+        with:
+          deno-version: v1.x
 
       - name: Build plugin
         run: make all
