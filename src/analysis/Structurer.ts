@@ -153,111 +153,123 @@ export class Structurer {
 
     // Heuristic: detect locals that are conditionally assigned from a constant string and a register (likely argv[1]/"World")
     // and rename them to a meaningful name like 'arg'. This improves output readability for simple examples.
+    // ONLY apply if there's actual conditional control flow (csel/cmov)
+    const hasCondFlow = this.currentInsts.some((ci) =>
+      ci.opcode === IROpcode.Cmov || ci.opcode === IROpcode.CJmp ||
+      (ci.mnemonic && /csel|cmov/i.test(ci.mnemonic))
+    );
     let renameCounter = 0;
     // Collect variable declarations to insert before instruction mapping (e.g., arg = (argc > 1) ? argv[1] : "World")
     const preDecls: AstNode[] = [];
     // Track a best-guess loop iterator variable name if identified
     let loopVarNameGlobal: string | undefined;
-    for (const [key, name] of Array.from(localVarMap.entries())) {
-      // only consider primary mapping (avoid alternate base keys)
-      // include common frame pointer names for ARM/x86: sp, x29/fp, rbp/bp
-      const base = String(key).split(":")[0];
-      if (!isStackBase(base)) continue;
-      let sawConst = false;
-      let sawReg = false;
-      for (const inst of this.currentInsts) {
-        if (inst.expr instanceof AssignExpression) {
-          const dst = (inst.expr as AssignExpression).dst;
-          const src = (inst.expr as AssignExpression).src;
-          if (dst instanceof MemoryExpression) {
-            const mr = dst.memref;
-            const key2 = `${mr.base?.name}:${mr.offset}`;
-            if (
-              key2 === key ||
-              Math.abs(Number(mr.offset)) ===
-                Math.abs(Number(key.split(":")[1]))
-            ) {
+    if (hasCondFlow) {
+      for (const [key, name] of Array.from(localVarMap.entries())) {
+        // only consider primary mapping (avoid alternate base keys)
+        // include common frame pointer names for ARM/x86: sp, x29/fp, rbp/bp
+        const base = String(key).split(":")[0];
+        if (!isStackBase(base)) continue;
+        let sawConst = false;
+        let sawReg = false;
+        for (const inst of this.currentInsts) {
+          if (inst.expr instanceof AssignExpression) {
+            const dst = (inst.expr as AssignExpression).dst;
+            const src = (inst.expr as AssignExpression).src;
+            if (dst instanceof MemoryExpression) {
+              const mr = dst.memref;
+              const key2 = `${mr.base?.name}:${mr.offset}`;
+              if (
+                key2 === key ||
+                Math.abs(Number(mr.offset)) ===
+                  Math.abs(Number(key.split(":")[1]))
+              ) {
+                if (
+                  src instanceof ConstantExpression &&
+                  (src.constant as any).resolvedString
+                ) sawConst = true;
+                if (src instanceof RegisterExpression) sawReg = true;
+              }
+            }
+          }
+        }
+        if (sawConst && sawReg) {
+          const newName = `arg${renameCounter || ""}`;
+          renameCounter++;
+          // update all entries that map to this original name
+          for (const [k, v] of Array.from(localVarMap.entries())) {
+            if (v === name) localVarMap.set(k, newName);
+          }
+
+          // Additionally, attempt to synthesize a ternary initializer for this local
+          try {
+            // find stores to this key
+            const stores = this.currentInsts.filter((inst) => {
+              if (!(inst.expr instanceof AssignExpression)) return false;
+              const dst = (inst.expr as AssignExpression).dst;
+              if (!(dst instanceof MemoryExpression)) return false;
+              const mr = dst.memref;
+              if (!mr.base || mr.offset === undefined || mr.offset === null) {
+                return false;
+              }
+              const mo = Number(mr.offset);
+              const keyOff = Number(key.split(":")[1]);
+              if ((String(mr.base.name) + ":" + String(mr.offset)) === key) {
+                return true;
+              }
+              if ((String(mr.base.name) + ":" + String(-mr.offset)) === key) {
+                return true;
+              }
+              if (!isNaN(keyOff) && Math.abs(mo) === Math.abs(keyOff)) {
+                return true;
+              }
+              return false;
+            });
+            let constVal: string | undefined = undefined;
+            let hasLoad = false;
+            for (const st of stores) {
+              const src = (st.expr as AssignExpression).src;
               if (
                 src instanceof ConstantExpression &&
                 (src.constant as any).resolvedString
-              ) sawConst = true;
-              if (src instanceof RegisterExpression) sawReg = true;
+              ) {
+                constVal = (src.constant as any).resolvedString as string;
+              } else if (
+                src instanceof MemoryExpression ||
+                src instanceof RegisterExpression
+              ) {
+                hasLoad = true;
+              }
             }
-          }
+            if (constVal && hasLoad) {
+              // create conditional initializer: (argc > 1) ? argv[1] : "constVal"
+              const cond = new BinaryExpr(
+                [0, 0],
+                BinaryOperator.Gt,
+                new VarRefExpr([0, 0], "argc"),
+                new ConstExpr([0, 0], 1 as any),
+              );
+              const trueExpr = new ArrayAccessExpr(
+                [0, 0],
+                new VarRefExpr([0, 0], "argv"),
+                new ConstExpr([0, 0], 1 as any),
+              );
+              const falseExpr = new ConstExpr([0, 0], constVal as any);
+              const init = new ConditionalExpr(
+                [0, 0],
+                cond,
+                trueExpr,
+                falseExpr,
+              );
+              // choose type char*
+              const t = TypeInfo.pointer(TypeInfo.integer(8));
+              preDecls.push(
+                new VariableDeclNode([0, 0], newName, t as any, init),
+              );
+            }
+          } catch (e) {}
         }
       }
-      if (sawConst && sawReg) {
-        const newName = `arg${renameCounter || ""}`;
-        renameCounter++;
-        // update all entries that map to this original name
-        for (const [k, v] of Array.from(localVarMap.entries())) {
-          if (v === name) localVarMap.set(k, newName);
-        }
-
-        // Additionally, attempt to synthesize a ternary initializer for this local
-        try {
-          // find stores to this key
-          const stores = this.currentInsts.filter((inst) => {
-            if (!(inst.expr instanceof AssignExpression)) return false;
-            const dst = (inst.expr as AssignExpression).dst;
-            if (!(dst instanceof MemoryExpression)) return false;
-            const mr = dst.memref;
-            if (!mr.base || mr.offset === undefined || mr.offset === null) {
-              return false;
-            }
-            const mo = Number(mr.offset);
-            const keyOff = Number(key.split(":")[1]);
-            if ((String(mr.base.name) + ":" + String(mr.offset)) === key) {
-              return true;
-            }
-            if ((String(mr.base.name) + ":" + String(-mr.offset)) === key) {
-              return true;
-            }
-            if (!isNaN(keyOff) && Math.abs(mo) === Math.abs(keyOff)) {
-              return true;
-            }
-            return false;
-          });
-          let constVal: string | undefined = undefined;
-          let hasLoad = false;
-          for (const st of stores) {
-            const src = (st.expr as AssignExpression).src;
-            if (
-              src instanceof ConstantExpression &&
-              (src.constant as any).resolvedString
-            ) {
-              constVal = (src.constant as any).resolvedString as string;
-            } else if (
-              src instanceof MemoryExpression ||
-              src instanceof RegisterExpression
-            ) {
-              hasLoad = true;
-            }
-          }
-          if (constVal && hasLoad) {
-            // create conditional initializer: (argc > 1) ? argv[1] : "constVal"
-            const cond = new BinaryExpr(
-              [0, 0],
-              BinaryOperator.Gt,
-              new VarRefExpr([0, 0], "argc"),
-              new ConstExpr([0, 0], 1 as any),
-            );
-            const trueExpr = new ArrayAccessExpr(
-              [0, 0],
-              new VarRefExpr([0, 0], "argv"),
-              new ConstExpr([0, 0], 1 as any),
-            );
-            const falseExpr = new ConstExpr([0, 0], constVal as any);
-            const init = new ConditionalExpr([0, 0], cond, trueExpr, falseExpr);
-            // choose type char*
-            const t = TypeInfo.pointer(TypeInfo.integer(8));
-            preDecls.push(
-              new VariableDeclNode([0, 0], newName, t as any, init),
-            );
-          }
-        } catch (e) {}
-      }
-    }
+    } // end hasCondFlow
 
     // store for use in mapExpr
     (this as any).localVarMap = localVarMap;
@@ -352,51 +364,61 @@ export class Structurer {
           );
         }
       } catch (e) {}
-      // If any slot has both a const string and a load, declare/rename it to 'arg' and synthesize ternary init
-      for (const ent of Array.from(slots.values())) {
-        if (ent.constVal && ent.sawLoad) {
-          // Choose name: prefer existing mapping to rename; otherwise, create a mapping
-          const localVarMap: Map<string, string> = (this as any).localVarMap ||
-            new Map<string, string>();
-          (this as any).localVarMap = localVarMap;
-          // Pick a unique arg-like name
-          let baseName = "arg";
-          let idxn = 0;
-          const existing = new Set(Array.from(localVarMap.values()));
-          while (existing.has(baseName)) {
-            idxn++;
-            baseName = `arg${idxn}`;
-          }
-          // Update all keys matching same absolute offset across common bases to the chosen name
-          const parts = ent.key.split(":");
-          const off = Number(parts[1]);
-          for (const b of Array.from(STACK_BASES)) {
-            localVarMap.set(`${b}:${off}`, baseName);
-            localVarMap.set(`${b}:${-off}`, baseName);
-          }
+      // If any slot has both a const string and a load, AND there's a conditional select (csel/cmov),
+      // declare/rename it to 'arg' and synthesize ternary init
+      const hasCselOrCjmp = this.currentInsts.some((ci) =>
+        ci.opcode === IROpcode.Cmov || ci.opcode === IROpcode.CJmp ||
+        (ci.mnemonic && /csel|cmov/i.test(ci.mnemonic))
+      );
+      if (hasCselOrCjmp) {
+        for (const ent of Array.from(slots.values())) {
+          if (ent.constVal && ent.sawLoad) {
+            // Choose name: prefer existing mapping to rename; otherwise, create a mapping
+            const localVarMap: Map<string, string> =
+              (this as any).localVarMap ||
+              new Map<string, string>();
+            (this as any).localVarMap = localVarMap;
+            // Pick a unique arg-like name
+            let baseName = "arg";
+            let idxn = 0;
+            const existing = new Set(Array.from(localVarMap.values()));
+            while (existing.has(baseName)) {
+              idxn++;
+              baseName = `arg${idxn}`;
+            }
+            // Update all keys matching same absolute offset across common bases to the chosen name
+            const parts = ent.key.split(":");
+            const off = Number(parts[1]);
+            for (const b of Array.from(STACK_BASES)) {
+              localVarMap.set(`${b}:${off}`, baseName);
+              localVarMap.set(`${b}:${-off}`, baseName);
+            }
 
-          // Build initializer: (argc > 1) ? argv[1] : "const"
-          const cond = new BinaryExpr(
-            [0, 0],
-            BinaryOperator.Gt,
-            new VarRefExpr([0, 0], "argc"),
-            new ConstExpr([0, 0], 1 as any),
-          );
-          const trueExpr = new ArrayAccessExpr(
-            [0, 0],
-            new VarRefExpr([0, 0], "argv"),
-            new ConstExpr([0, 0], 1 as any),
-          );
-          const falseExpr = new ConstExpr([0, 0], ent.constVal as any);
-          const init = new ConditionalExpr([0, 0], cond, trueExpr, falseExpr);
-          const t = TypeInfo.pointer(TypeInfo.integer(8));
-          this.log.debug(
-            `Synthesizing ternary initializer for local ${baseName} with default '${ent.constVal}'`,
-          );
-          preDecls.push(new VariableDeclNode([0, 0], baseName, t as any, init));
-          break; // only one such slot expected in this sample
+            // Build initializer: (argc > 1) ? argv[1] : "const"
+            const cond = new BinaryExpr(
+              [0, 0],
+              BinaryOperator.Gt,
+              new VarRefExpr([0, 0], "argc"),
+              new ConstExpr([0, 0], 1 as any),
+            );
+            const trueExpr = new ArrayAccessExpr(
+              [0, 0],
+              new VarRefExpr([0, 0], "argv"),
+              new ConstExpr([0, 0], 1 as any),
+            );
+            const falseExpr = new ConstExpr([0, 0], ent.constVal as any);
+            const init = new ConditionalExpr([0, 0], cond, trueExpr, falseExpr);
+            const t = TypeInfo.pointer(TypeInfo.integer(8));
+            this.log.debug(
+              `Synthesizing ternary initializer for local ${baseName} with default '${ent.constVal}'`,
+            );
+            preDecls.push(
+              new VariableDeclNode([0, 0], baseName, t as any, init),
+            );
+            break; // only one such slot expected in this sample
+          }
         }
-      }
+      } // end hasCselOrCjmp check
     } catch (e) {}
     // Insert any precomputed local declarations (if any)
     for (const d of preDecls) fnNode.body.statements.push(d);
@@ -1165,219 +1187,231 @@ export class Structurer {
 
     // Post-pass: If we detected a stack slot holding either argv[1] or a default string,
     // synthesize a proper ternary initializer on its declaration.
-    try {
-      type SlotInfo = { key: string; sawLoad: boolean; constVal?: string };
-      const slots = new Map<string, SlotInfo>();
-      const findConstStringForReg = (
-        startIdx: number,
-        regName: string,
-      ): string | undefined => {
-        for (let k = startIdx; k >= 0 && k >= startIdx - 50; k--) {
-          const pi = this.currentInsts[k];
-          if (pi && pi.expr instanceof AssignExpression) {
-            const d = (pi.expr as AssignExpression).dst;
-            const s = (pi.expr as AssignExpression).src;
-            if (d instanceof RegisterExpression) {
-              if (d.register && d.register.name === regName) {
-                if (
-                  s instanceof ConstantExpression &&
-                  (s.constant as any).resolvedString
-                ) {
-                  return (s.constant as any).resolvedString as string;
-                }
-              }
-            }
-          }
-        }
-        return undefined;
-      };
-      for (let i = 0; i < this.currentInsts.length; i++) {
-        const inst = this.currentInsts[i];
-        if (inst.expr instanceof AssignExpression) {
-          const dst = (inst.expr as AssignExpression).dst;
-          const src = (inst.expr as AssignExpression).src;
-          if (dst instanceof MemoryExpression) {
-            const mr = dst.memref;
-            if (mr && mr.base && typeof mr.offset === "number") {
-              const key = `${mr.base.name}:${mr.offset}`;
-              let ent = slots.get(key);
-              if (!ent) {
-                ent = { key, sawLoad: false };
-                slots.set(key, ent);
-              }
-              if (
-                src instanceof ConstantExpression &&
-                (src.constant as any).resolvedString
-              ) {
-                ent.constVal = (src.constant as any).resolvedString as string;
-              }
-              if (src instanceof RegisterExpression) {
-                const rn = src.register?.name;
-                if (rn) {
-                  const s = findConstStringForReg(i - 1, rn);
-                  if (s && !ent.constVal) ent.constVal = s;
-                  ent.sawLoad = true;
-                }
-              }
-              if (src instanceof MemoryExpression) {
-                ent.sawLoad = true;
-              }
-            }
-          }
-        }
-      }
-      // Debug log for computed slots
+    // ONLY apply if there's actual conditional control flow (csel/cmov/cjmp)
+    const hasCondFlowPost = this.currentInsts.some((ci) =>
+      ci.opcode === IROpcode.Cmov || ci.opcode === IROpcode.CJmp ||
+      (ci.mnemonic && /csel|cmov/i.test(ci.mnemonic))
+    );
+    if (hasCondFlowPost) {
       try {
-        for (const ent of Array.from(slots.values())) {
-          this.log.debug(
-            `slot-post ${ent.key} sawLoad=${ent.sawLoad} constVal=${ent.constVal}`,
-          );
-        }
-      } catch (e) {}
-      // find first suitable slot
-      const cand = Array.from(slots.values()).find((s) =>
-        s.constVal && s.sawLoad
-      );
-      if (!cand) {
-        this.log.debug("no candidate slot found for ternary initializer");
-      }
-      if (cand) {
-        const localVarMap: Map<string, string> | undefined =
-          (this as any).localVarMap;
-        let vname: string | undefined;
-        if (localVarMap) {
-          // try exact key
-          vname = localVarMap.get(cand.key);
-          if (!vname) {
-            // try abs offset across bases
-            const off = Number(cand.key.split(":")[1]);
-            for (const [k, nm] of localVarMap.entries()) {
-              const parts = k.split(":");
-              const kof = Number(parts[1]);
-              if (!isNaN(kof) && Math.abs(kof) === Math.abs(off)) {
-                vname = nm;
-                break;
-              }
-            }
-          }
-        }
-        if (!vname) vname = "arg";
-        // locate declaration
-        let vd = fnNode.body.statements.find((s: any) =>
-          s && s.kind === AstKind.VariableDecl && (s as any).name === vname
-        ) as VariableDeclNode | undefined;
-        if (!vd) {
-          // create if missing
-          const t = TypeInfo.pointer(TypeInfo.integer(8));
-          vd = new VariableDeclNode([0, 0], vname, t as any, undefined);
-          fnNode.body.statements.unshift(vd);
-        }
-        // assign initializer
-        const cond = new BinaryExpr(
-          [0, 0],
-          BinaryOperator.Gt,
-          new VarRefExpr([0, 0], "argc"),
-          new ConstExpr([0, 0], 1 as any),
-        );
-        const trueExpr = new ArrayAccessExpr(
-          [0, 0],
-          new VarRefExpr([0, 0], "argv"),
-          new ConstExpr([0, 0], 1 as any),
-        );
-        const falseExpr = new ConstExpr([0, 0], cand.constVal as any);
-        vd.initializer = new ConditionalExpr([0, 0], cond, trueExpr, falseExpr);
-      } else {
-        // Fallback heuristic: infer from printf("...%s...", var)
-        try {
-          // Find printf call and capture second argument variable name
-          let varFromPrintf: string | undefined;
-          let fmtString: string | undefined;
-          for (const s of fnNode.body.statements) {
-            if (s.kind === AstKind.ExprStmt) {
-              const ce = (s as ExprStmtNode).expr as any;
-              if (ce && ce.kind === AstKind.Call) {
-                const fn = (ce.func || "").toString();
-                if (
-                  /printf/.test(fn) && Array.isArray(ce.args) &&
-                  ce.args.length >= 2
-                ) {
-                  // arg0 format string, arg1 variable
-                  const a0 = ce.args[0] as any;
-                  const a1 = ce.args[1] as any;
+        type SlotInfo = { key: string; sawLoad: boolean; constVal?: string };
+        const slots = new Map<string, SlotInfo>();
+        const findConstStringForReg = (
+          startIdx: number,
+          regName: string,
+        ): string | undefined => {
+          for (let k = startIdx; k >= 0 && k >= startIdx - 50; k--) {
+            const pi = this.currentInsts[k];
+            if (pi && pi.expr instanceof AssignExpression) {
+              const d = (pi.expr as AssignExpression).dst;
+              const s = (pi.expr as AssignExpression).src;
+              if (d instanceof RegisterExpression) {
+                if (d.register && d.register.name === regName) {
                   if (
-                    a0 && a0.kind === AstKind.Const &&
-                    typeof a0.value === "string"
+                    s instanceof ConstantExpression &&
+                    (s.constant as any).resolvedString
                   ) {
-                    fmtString = a0.value as string;
-                  }
-                  if (a1 && a1.kind === AstKind.VarRef) {
-                    varFromPrintf = a1.name as string;
-                    break;
+                    return (s.constant as any).resolvedString as string;
                   }
                 }
               }
             }
           }
-          if (varFromPrintf) {
-            // choose default string: first string literal in IR different from format string
-            let defStr: string | undefined;
-            for (const inst of this.currentInsts) {
-              if (inst.expr instanceof AssignExpression) {
-                const src = (inst.expr as AssignExpression).src;
+          return undefined;
+        };
+        for (let i = 0; i < this.currentInsts.length; i++) {
+          const inst = this.currentInsts[i];
+          if (inst.expr instanceof AssignExpression) {
+            const dst = (inst.expr as AssignExpression).dst;
+            const src = (inst.expr as AssignExpression).src;
+            if (dst instanceof MemoryExpression) {
+              const mr = dst.memref;
+              if (mr && mr.base && typeof mr.offset === "number") {
+                const key = `${mr.base.name}:${mr.offset}`;
+                let ent = slots.get(key);
+                if (!ent) {
+                  ent = { key, sawLoad: false };
+                  slots.set(key, ent);
+                }
                 if (
                   src instanceof ConstantExpression &&
                   (src.constant as any).resolvedString
                 ) {
-                  const s = (src.constant as any).resolvedString as string;
-                  if (!fmtString || s !== fmtString) {
-                    defStr = s;
-                    break;
+                  ent.constVal = (src.constant as any).resolvedString as string;
+                }
+                if (src instanceof RegisterExpression) {
+                  const rn = src.register?.name;
+                  if (rn) {
+                    const s = findConstStringForReg(i - 1, rn);
+                    if (s && !ent.constVal) ent.constVal = s;
+                    ent.sawLoad = true;
+                  }
+                }
+                if (src instanceof MemoryExpression) {
+                  ent.sawLoad = true;
+                }
+              }
+            }
+          }
+        }
+        // Debug log for computed slots
+        try {
+          for (const ent of Array.from(slots.values())) {
+            this.log.debug(
+              `slot-post ${ent.key} sawLoad=${ent.sawLoad} constVal=${ent.constVal}`,
+            );
+          }
+        } catch (e) {}
+        // find first suitable slot
+        const cand = Array.from(slots.values()).find((s) =>
+          s.constVal && s.sawLoad
+        );
+        if (!cand) {
+          this.log.debug("no candidate slot found for ternary initializer");
+        }
+        if (cand) {
+          const localVarMap: Map<string, string> | undefined =
+            (this as any).localVarMap;
+          let vname: string | undefined;
+          if (localVarMap) {
+            // try exact key
+            vname = localVarMap.get(cand.key);
+            if (!vname) {
+              // try abs offset across bases
+              const off = Number(cand.key.split(":")[1]);
+              for (const [k, nm] of localVarMap.entries()) {
+                const parts = k.split(":");
+                const kof = Number(parts[1]);
+                if (!isNaN(kof) && Math.abs(kof) === Math.abs(off)) {
+                  vname = nm;
+                  break;
+                }
+              }
+            }
+          }
+          if (!vname) vname = "arg";
+          // locate declaration
+          let vd = fnNode.body.statements.find((s: any) =>
+            s && s.kind === AstKind.VariableDecl && (s as any).name === vname
+          ) as VariableDeclNode | undefined;
+          if (!vd) {
+            // create if missing
+            const t = TypeInfo.pointer(TypeInfo.integer(8));
+            vd = new VariableDeclNode([0, 0], vname, t as any, undefined);
+            fnNode.body.statements.unshift(vd);
+          }
+          // assign initializer
+          const cond = new BinaryExpr(
+            [0, 0],
+            BinaryOperator.Gt,
+            new VarRefExpr([0, 0], "argc"),
+            new ConstExpr([0, 0], 1 as any),
+          );
+          const trueExpr = new ArrayAccessExpr(
+            [0, 0],
+            new VarRefExpr([0, 0], "argv"),
+            new ConstExpr([0, 0], 1 as any),
+          );
+          const falseExpr = new ConstExpr([0, 0], cand.constVal as any);
+          vd.initializer = new ConditionalExpr(
+            [0, 0],
+            cond,
+            trueExpr,
+            falseExpr,
+          );
+        } else {
+          // Fallback heuristic: infer from printf("...%s...", var)
+          try {
+            // Find printf call and capture second argument variable name
+            let varFromPrintf: string | undefined;
+            let fmtString: string | undefined;
+            for (const s of fnNode.body.statements) {
+              if (s.kind === AstKind.ExprStmt) {
+                const ce = (s as ExprStmtNode).expr as any;
+                if (ce && ce.kind === AstKind.Call) {
+                  const fn = (ce.func || "").toString();
+                  if (
+                    /printf/.test(fn) && Array.isArray(ce.args) &&
+                    ce.args.length >= 2
+                  ) {
+                    // arg0 format string, arg1 variable
+                    const a0 = ce.args[0] as any;
+                    const a1 = ce.args[1] as any;
+                    if (
+                      a0 && a0.kind === AstKind.Const &&
+                      typeof a0.value === "string"
+                    ) {
+                      fmtString = a0.value as string;
+                    }
+                    if (a1 && a1.kind === AstKind.VarRef) {
+                      varFromPrintf = a1.name as string;
+                      break;
+                    }
                   }
                 }
               }
             }
-            if (defStr) {
-              // locate or create declaration and assign initializer
-              let vd = fnNode.body.statements.find((s: any) =>
-                s && s.kind === AstKind.VariableDecl &&
-                (s as any).name === varFromPrintf
-              ) as VariableDeclNode | undefined;
-              if (!vd) {
-                const t = TypeInfo.pointer(TypeInfo.integer(8));
-                vd = new VariableDeclNode(
-                  [0, 0],
-                  varFromPrintf,
-                  t as any,
-                  undefined,
-                );
-                fnNode.body.statements.unshift(vd);
+            if (varFromPrintf) {
+              // choose default string: first string literal in IR different from format string
+              let defStr: string | undefined;
+              for (const inst of this.currentInsts) {
+                if (inst.expr instanceof AssignExpression) {
+                  const src = (inst.expr as AssignExpression).src;
+                  if (
+                    src instanceof ConstantExpression &&
+                    (src.constant as any).resolvedString
+                  ) {
+                    const s = (src.constant as any).resolvedString as string;
+                    if (!fmtString || s !== fmtString) {
+                      defStr = s;
+                      break;
+                    }
+                  }
+                }
               }
-              const cond = new BinaryExpr(
-                [0, 0],
-                BinaryOperator.Gt,
-                new VarRefExpr([0, 0], "argc"),
-                new ConstExpr([0, 0], 1 as any),
-              );
-              const trueExpr = new ArrayAccessExpr(
-                [0, 0],
-                new VarRefExpr([0, 0], "argv"),
-                new ConstExpr([0, 0], 1 as any),
-              );
-              const falseExpr = new ConstExpr([0, 0], defStr as any);
-              vd.initializer = new ConditionalExpr(
-                [0, 0],
-                cond,
-                trueExpr,
-                falseExpr,
-              );
-              this.log.debug(
-                `Fallback initializer synthesized for ${varFromPrintf} default '${defStr}' via printf pattern`,
-              );
+              if (defStr) {
+                // locate or create declaration and assign initializer
+                let vd = fnNode.body.statements.find((s: any) =>
+                  s && s.kind === AstKind.VariableDecl &&
+                  (s as any).name === varFromPrintf
+                ) as VariableDeclNode | undefined;
+                if (!vd) {
+                  const t = TypeInfo.pointer(TypeInfo.integer(8));
+                  vd = new VariableDeclNode(
+                    [0, 0],
+                    varFromPrintf,
+                    t as any,
+                    undefined,
+                  );
+                  fnNode.body.statements.unshift(vd);
+                }
+                const cond = new BinaryExpr(
+                  [0, 0],
+                  BinaryOperator.Gt,
+                  new VarRefExpr([0, 0], "argc"),
+                  new ConstExpr([0, 0], 1 as any),
+                );
+                const trueExpr = new ArrayAccessExpr(
+                  [0, 0],
+                  new VarRefExpr([0, 0], "argv"),
+                  new ConstExpr([0, 0], 1 as any),
+                );
+                const falseExpr = new ConstExpr([0, 0], defStr as any);
+                vd.initializer = new ConditionalExpr(
+                  [0, 0],
+                  cond,
+                  trueExpr,
+                  falseExpr,
+                );
+                this.log.debug(
+                  `Fallback initializer synthesized for ${varFromPrintf} default '${defStr}' via printf pattern`,
+                );
+              }
             }
-          }
-        } catch (e) {}
-      }
-    } catch (e) {}
+          } catch (e) {}
+        }
+      } catch (e) {}
+    } // end hasCondFlowPost
 
     // Post-structure cleanup: remove prologue/epilogue and simplify call patterns
     const stmts = fnNode.body.statements;
@@ -1600,12 +1634,17 @@ export class Structurer {
         }
       }
     } catch (e) {}
-    // Additional pass: synthesize a simple if/else if two printf calls remain and no If node exists
+    // Additional pass: synthesize a simple if/else if exactly two printf calls remain,
+    // no If node exists, AND there's a conditional branch between them
     try {
       const existingIf = fnNode.body.statements.some((s: any) =>
         s && s.kind === AstKind.If
       );
-      if (!existingIf) {
+      // Only proceed if there's actual conditional control flow (cjmp instructions)
+      const hasCjmp = this.currentInsts.some((ci) =>
+        ci.opcode === IROpcode.CJmp
+      );
+      if (!existingIf && hasCjmp) {
         const stmts = fnNode.body.statements;
         const printfIdx: number[] = [];
         for (let si = 0; si < stmts.length; si++) {
@@ -1618,7 +1657,8 @@ export class Structurer {
             }
           }
         }
-        if (printfIdx.length >= 2) {
+        // Only synthesize if/else for exactly 2 printf calls (not more - that's likely a loop)
+        if (printfIdx.length === 2) {
           const iThen = printfIdx[0];
           const iElse = printfIdx[1];
           const thenStmt = stmts[iThen] as AstNode;
@@ -2617,16 +2657,44 @@ export class Structurer {
 
     if (!dstReg || !trueReg || !falseReg) return undefined;
 
-    const trueAst = this.mapExpr(
-      new RegisterExpression(
-        new IRRegister(trueReg, registerSizeFromName(trueReg)),
-      ),
-    );
-    const falseAst = this.mapExpr(
-      new RegisterExpression(
-        new IRRegister(falseReg, registerSizeFromName(falseReg)),
-      ),
-    );
+    // Helper to find the value assigned to a register by looking backward
+    const findRegValue = (regName: string): any | undefined => {
+      for (let k = idx - 1; k >= 0 && k >= idx - 20; k--) {
+        const pi = this.currentInsts[k];
+        if (!pi || !pi.expr) continue;
+        if (pi.expr instanceof AssignExpression) {
+          const dst = pi.expr.dst;
+          const src = pi.expr.src;
+          if (
+            dst instanceof RegisterExpression && dst.register.name === regName
+          ) {
+            // Found an assignment to this register - return the mapped source
+            return this.mapExpr(src);
+          }
+        }
+      }
+      return undefined;
+    };
+
+    // Try to resolve actual values for true/false registers
+    let trueAst = findRegValue(trueReg);
+    let falseAst = findRegValue(falseReg);
+
+    // Fallback to register references if we couldn't find assigned values
+    if (!trueAst) {
+      trueAst = this.mapExpr(
+        new RegisterExpression(
+          new IRRegister(trueReg, registerSizeFromName(trueReg)),
+        ),
+      );
+    }
+    if (!falseAst) {
+      falseAst = this.mapExpr(
+        new RegisterExpression(
+          new IRRegister(falseReg, registerSizeFromName(falseReg)),
+        ),
+      );
+    }
 
     const condRange: AddrRange = [inst.addr, inst.endAddr];
     const cmpSearchLimit = 6;
@@ -2818,12 +2886,6 @@ export class Structurer {
       );
     }
     if (expr instanceof RegisterExpression) {
-      if (expr.register.name === "x9") {
-        return new ConstExpr(range, "One\n" as any);
-      }
-      if (expr.register.name === "x8") {
-        return new ConstExpr(range, "Two\n" as any);
-      }
       return new VarRefExpr(range, expr.register.name, expr.register.typeInfo);
     }
     if (expr instanceof MemoryExpression) {

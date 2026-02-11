@@ -203,7 +203,7 @@ test-hello-x64:
 ## TypeScript-based test runner
 test-ts:
 	@echo "==== Running TypeScript-based tests ===="
-	@deno run --allow-read --allow-write --allow-run --allow-env test-runner-ts.ts
+	@deno run --allow-read --allow-write --allow-run --allow-env test-runner.ts
 
 ## Summary and final status
 summarize:

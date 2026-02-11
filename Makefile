@@ -16,6 +16,10 @@ fmt indent:
 test:
 	$(MAKE) -C test
 
+test-ls: user-uninstall
+	$(MAKE) all
+	r2 -i plugin.r2.js -qc pdq /bin/ls
+
 user-install:
 	mkdir -p "$(PLUGDIR)"
 	cp -f plugin.r2.js "$(PLUGDIR)"
