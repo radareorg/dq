@@ -202,9 +202,28 @@ const tests: TestCase[] = [
   },
 ];
 
+// Add test for correct ternary decompilation
+tests.push({
+  name: "ternary-broken",
+  binary: `bin/hello-param/hello-${platform}`,
+  source: await readSourceFile(`bin/hello-param/hello.c`),
+  assertions: [
+    {
+      type: "regex",
+      pattern: "\\?.*:",
+      description: "Ternary operator correctly decompiled with ? : syntax",
+    },
+    {
+      type: "contains",
+      pattern: "argv[1]",
+      description: "Contains argv[1] reference",
+    },
+  ],
+});
+
 // Filter tests to only include passing ones for now
 const passingTests = tests.filter((test) =>
-  ["hello-world", "hello-param", "ifelse"].includes(test.name)
+  ["hello-world", "hello-param", "ifelse", "ternary-broken"].includes(test.name)
   // XXX loops are not recovered wtf ["hello-world", "hello-param", "ifelse", "loop-while"].includes(test.name)
 );
 
