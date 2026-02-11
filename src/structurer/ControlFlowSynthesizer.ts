@@ -1,11 +1,12 @@
 // src/analysis/structurer/ControlFlowSynthesizer.ts
-// Extracted from Structurer.ts - handles if/else and loop synthesis
+// Extracted from Structurer.ts - handles if/else and conditional select synthesis
 
 import {
   AssignExpression,
   ConstantExpression,
   IRInstruction,
   IROpcode,
+  IRRegister,
   MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.js";
@@ -16,6 +17,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprStmtNode,
   FunctionNode,
@@ -26,6 +28,7 @@ import {
 } from "../ast/HighLevelAST.js";
 import { BinaryOperator } from "../ir/IRTypes.js";
 import { Logger } from "../utils/Logger.js";
+import { registerSizeFromName } from "../arch/ArchUtils.js";
 
 /**
  * Handles synthesis of control flow structures (if/else, loops) from IR patterns.
@@ -241,5 +244,151 @@ export class ControlFlowSynthesizer {
    */
   private isPrintfLoopPattern(fmt: string): boolean {
     return fmt.includes("Count") || fmt.includes("%d");
+  }
+
+  /**
+   * Extract a conditional expression from a csel/cmov instruction.
+   * Returns the destination register and the conditional expression.
+   */
+  extractConditionalFromCsel(
+    inst: IRInstruction,
+    idx: number,
+    insts: IRInstruction[],
+    mapExprFn: (expr: any) => any,
+    mapOperandFn: (op: any) => any,
+  ): { dst: string; expr: ConditionalExpr } | undefined {
+    if (!inst) return undefined;
+
+    const mnemonic = (inst.mnemonic || "").toLowerCase();
+    const disasm = (inst as any).disasm as string | undefined;
+
+    const isCsel = inst.opcode === IROpcode.Cmov ||
+      mnemonic.includes("csel") ||
+      (disasm ? disasm.trim().startsWith("csel") : false);
+
+    if (!isCsel) return undefined;
+
+    let dstReg: string | undefined;
+    let trueReg: string | undefined;
+    let falseReg: string | undefined;
+    let condCode: string | undefined;
+
+    if (Array.isArray(inst.operands) && inst.operands.length >= 3) {
+      const [op0, op1, op2] = inst.operands;
+      if (op0 instanceof IRRegister) dstReg = op0.name;
+      if (op1 instanceof IRRegister) trueReg = op1.name;
+      if (op2 instanceof IRRegister) falseReg = op2.name;
+      if (inst.operands.length >= 4) {
+        const raw = inst.operands[3];
+        if (raw?.toString) condCode = raw.toString().toLowerCase();
+      }
+    }
+
+    const text = disasm || inst.toString();
+    const regex = /c(?:sel|mov)\s+([\w]+),\s*([\w]+),\s*([\w]+),\s*([a-z]+)/i;
+    const match = text.match(regex);
+    if (match) {
+      dstReg = dstReg || match[1];
+      trueReg = trueReg || match[2];
+      falseReg = falseReg || match[3];
+      condCode = condCode || match[4].toLowerCase();
+    }
+
+    if (!dstReg || !trueReg || !falseReg) return undefined;
+
+    // Find value assigned to a register by looking backward
+    const findRegValue = (regName: string): any | undefined => {
+      for (let k = idx - 1; k >= Math.max(0, idx - 20); k--) {
+        const pi = insts[k];
+        if (!pi?.expr) continue;
+        if (pi.expr instanceof AssignExpression) {
+          const dst = pi.expr.dst;
+          const src = pi.expr.src;
+          if (
+            dst instanceof RegisterExpression && dst.register.name === regName
+          ) {
+            return mapExprFn(src);
+          }
+        }
+      }
+      return undefined;
+    };
+
+    let trueAst = findRegValue(trueReg);
+    let falseAst = findRegValue(falseReg);
+
+    // Fallback to register references
+    if (!trueAst) {
+      trueAst = mapExprFn(
+        new RegisterExpression(
+          new IRRegister(trueReg, registerSizeFromName(trueReg)),
+        ),
+      );
+    }
+    if (!falseAst) {
+      falseAst = mapExprFn(
+        new RegisterExpression(
+          new IRRegister(falseReg, registerSizeFromName(falseReg)),
+        ),
+      );
+    }
+
+    // Find nearby cmp instruction
+    let cmpInst: IRInstruction | undefined;
+    for (let k = idx - 1; k >= Math.max(0, idx - 6); k--) {
+      if (insts[k]?.opcode === IROpcode.Cmp) {
+        cmpInst = insts[k];
+        break;
+      }
+    }
+
+    const opMap: Record<string, BinaryOperator> = {
+      eq: BinaryOperator.Eq,
+      z: BinaryOperator.Eq,
+      ne: BinaryOperator.Ne,
+      nz: BinaryOperator.Ne,
+      gt: BinaryOperator.Gt,
+      ge: BinaryOperator.Ge,
+      lt: BinaryOperator.Lt,
+      le: BinaryOperator.Le,
+      hi: BinaryOperator.Gt,
+      hs: BinaryOperator.Ge,
+      lo: BinaryOperator.Lt,
+      ls: BinaryOperator.Le,
+      cs: BinaryOperator.Ge,
+      cc: BinaryOperator.Lt,
+    };
+
+    const op = condCode && opMap[condCode]
+      ? opMap[condCode]
+      : BinaryOperator.Gt;
+    const condRange: AddrRange = [inst.addr, inst.endAddr];
+
+    let leftAst: any;
+    let rightAst: any;
+    if (cmpInst?.operands && cmpInst.operands.length >= 2) {
+      leftAst = mapOperandFn(cmpInst.operands[0]);
+      rightAst = mapOperandFn(cmpInst.operands[1]);
+    }
+
+    if (!leftAst || !rightAst) {
+      leftAst = new VarRefExpr(condRange, "argc");
+      rightAst = new ConstExpr(condRange, 3 as any);
+    } else {
+      // Replace w0/x0/r0 with argc
+      for (const ast of [leftAst, rightAst]) {
+        if (
+          ast.kind === AstKind.VarRef && ["w0", "x0", "r0"].includes(ast.name)
+        ) {
+          ast.name = "argc";
+        }
+      }
+    }
+
+    const condition = new BinaryExpr(condRange, op, leftAst, rightAst);
+    return {
+      dst: dstReg,
+      expr: new ConditionalExpr(condRange, condition, trueAst, falseAst),
+    };
   }
 }

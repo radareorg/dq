@@ -1,0 +1,323 @@
+// src/structurer/ExprMapper.ts
+// Extracted from Structurer.ts - handles mapping IR expressions to AST expressions
+
+import {
+  AssignExpression,
+  BinaryOpExpression,
+  ConstantExpression,
+  IRConstant,
+  IRExpression,
+  IRInstruction,
+  IRRegister,
+  MemoryExpression,
+  RegisterExpression,
+  UnaryOpExpression,
+} from "../ir/IR.js";
+import {
+  AddrRange,
+  BinaryExpr,
+  ConstExpr,
+  EnumConstExpr,
+  MemExpr,
+  UnaryExpr,
+  VarRefExpr,
+} from "../ast/HighLevelAST.js";
+import { TypeInfo } from "../ir/IR.js";
+import { BinaryOperator } from "../ir/IRTypes.js";
+import { Radare2Interface } from "../r2/RadareInterface.js";
+import { Logger } from "../utils/Logger.js";
+import { altWidthReg } from "../arch/ArchUtils.js";
+
+/**
+ * Context needed for expression mapping
+ */
+export interface ExprMapperContext {
+  r2?: Radare2Interface;
+  currentInsts: IRInstruction[];
+  localVarMap: Map<string, string>;
+  currentFunctionParams?: Array<{ name: string }>;
+  getArgRegisters: () => string[];
+}
+
+/**
+ * Maps IR expressions to AST expression nodes.
+ */
+export class ExprMapper {
+  private log = new Logger("ExprMapper");
+  private strNameCache: Map<string, string> | null = null;
+  private ctx: ExprMapperContext;
+
+  constructor(ctx: ExprMapperContext) {
+    this.ctx = ctx;
+  }
+
+  /**
+   * Update the context (called when processing a new function)
+   */
+  updateContext(ctx: Partial<ExprMapperContext>): void {
+    Object.assign(this.ctx, ctx);
+  }
+
+  /** Map IRExpression to AST ExprNode. */
+  mapExpr(expr: IRExpression): any {
+    const range: AddrRange = [0, 0];
+    if (expr instanceof ConstantExpression) {
+      // Prefer resolved string metadata if available
+      if ((expr.constant as any).resolvedString) {
+        return new ConstExpr(
+          range,
+          (expr.constant as any).resolvedString as any,
+          expr.constant.typeInfo,
+        );
+      }
+      // Try resolving address-like constants to string symbols first (symbol-first approach)
+      const val = expr.constant.value as any;
+      if (typeof val === "number" || typeof val === "bigint") {
+        try {
+          let addr: number;
+          if (typeof val === "bigint") {
+            // Check if bigint is too large for safe Number conversion
+            // Values > 2^53 lose precision; values close to 2^64 are likely signed -1 etc
+            if (val > BigInt(Number.MAX_SAFE_INTEGER) || val < BigInt(0)) {
+              // Skip address lookup for very large or negative bigints
+              addr = NaN;
+            } else {
+              addr = Number(val);
+            }
+          } else {
+            addr = val;
+          }
+          // Only treat large numeric values as addresses (avoid mapping small integers like 0/3/4 to symbols)
+          if (
+            Number.isFinite(addr) &&
+            typeof addr === "number" &&
+            Math.abs(addr) > 0x10000
+          ) {
+            const nameAt = (this.ctx.r2 as any)?.getNameAt
+              ? (this.ctx.r2 as any).getNameAt(addr)
+              : undefined;
+            try {
+              this.log.debug(
+                `mapExpr: constant val=${val} addr=${addr} nameAt=${nameAt}`,
+              );
+            } catch (e) {}
+            if (nameAt && typeof nameAt === "string" && /^str\./.test(nameAt)) {
+              return new VarRefExpr(range, nameAt);
+            }
+          } else {
+            try {
+              this.log.debug(
+                `mapExpr: constant val=${val} addr=${addr} (treated as small integer, skipping addr lookup)`,
+              );
+            } catch (e) {}
+          }
+        } catch (e) {}
+        // Try mapping numeric constants to enums, but only when the IR TypeInfo suggests an enum
+        try {
+          // Treat zero as numeric NULL/0 (do not map to enums like ET_NONE by default)
+          if (typeof val === "number" && Number(val) === 0) {
+            return new ConstExpr(range, 0 as any);
+          }
+          const en = this.ctx.r2?.getEnumNameForValue
+            ? this.ctx.r2.getEnumNameForValue(val)
+            : undefined;
+          try {
+            this.log.debug(`mapExpr: enum lookup for val=${val} -> ${en}`);
+          } catch (e) {}
+          if (
+            en && expr.constant && expr.constant.typeInfo &&
+            typeof expr.constant.typeInfo.name === "string"
+          ) {
+            const parts = en.split("::");
+            const enumName = parts[0];
+            const tname = String(
+              (expr.constant.typeInfo &&
+                (expr.constant.typeInfo as any).name) || "",
+            ).toLowerCase();
+            if (
+              tname.includes(enumName.toLowerCase()) || tname.includes("enum")
+            ) {
+              if (parts.length === 2) {
+                return new EnumConstExpr(
+                  range,
+                  parts[1],
+                  parts[0],
+                  expr.constant.typeInfo,
+                );
+              }
+              return new EnumConstExpr(
+                range,
+                en,
+                undefined,
+                expr.constant.typeInfo,
+              );
+            }
+          }
+        } catch (e) {}
+      }
+      // expr.constant.value may be bigint; cast to allow number|string
+      return new ConstExpr(
+        range,
+        expr.constant.value as any,
+        expr.constant.typeInfo,
+      );
+    }
+    if (expr instanceof RegisterExpression) {
+      return new VarRefExpr(range, expr.register.name, expr.register.typeInfo);
+    }
+    if (expr instanceof MemoryExpression) {
+      // Build an address expression from IRMemoryRef {base, index, scale, offset}
+      const mr = expr.memref;
+      // Try to resolve to a local variable name if known: (base:offset) -> local name
+      try {
+        const localVarMap = this.ctx.localVarMap;
+        if (mr.base && typeof mr.offset === "number" && localVarMap) {
+          const key = `${mr.base.name}:${mr.offset}`;
+          const cached = localVarMap.get(key);
+          if (cached) {
+            return new VarRefExpr(range, cached);
+          }
+          // If no direct local mapping, try to map this stack slot to
+          // a function parameter so we can surface a meaningful name.
+          try {
+            const params = this.ctx.currentFunctionParams;
+            const argRegs = this.ctx.getArgRegisters();
+            for (const inst of this.ctx.currentInsts) {
+              if (!(inst.expr instanceof AssignExpression)) continue;
+              const dst = (inst.expr as AssignExpression).dst;
+              const src = (inst.expr as AssignExpression).src;
+              if (!(dst instanceof MemoryExpression)) continue;
+              const dstRef = dst.memref;
+              if (!dstRef.base || typeof dstRef.offset !== "number") continue;
+              if (
+                dstRef.base.name !== mr.base.name ||
+                dstRef.offset !== mr.offset
+              ) {
+                continue;
+              }
+              if (!(src instanceof RegisterExpression)) {
+                continue;
+              }
+              const regName = src.register.name;
+              let argIndex = argRegs.indexOf(regName);
+              if (argIndex === -1) {
+                const alt = altWidthReg(regName);
+                if (alt) {
+                  argIndex = argRegs.indexOf(alt);
+                }
+              }
+              if (argIndex < 0) {
+                continue;
+              }
+              let paramName: string | undefined;
+              if (params && params[argIndex] && params[argIndex].name) {
+                paramName = params[argIndex].name;
+              } else if (argIndex === 0) {
+                paramName = "argc";
+              } else if (argIndex === 1) {
+                paramName = "argv";
+              }
+              if (paramName) {
+                localVarMap.set(key, paramName);
+                return new VarRefExpr(range, paramName);
+              }
+            }
+          } catch (e) {}
+        }
+      } catch (e) {}
+
+      let inner: any | undefined;
+      if (mr.base) {
+        inner = this.mapOperand(mr.base);
+      }
+      if (mr.index) {
+        const idx = this.mapOperand(mr.index);
+        const scaled = mr.scale && mr.scale !== 1
+          ? new BinaryExpr(
+            range,
+            BinaryOperator.Mul,
+            idx,
+            new ConstExpr(range, mr.scale as any),
+          )
+          : idx;
+        inner = inner
+          ? new BinaryExpr(range, BinaryOperator.Add, inner, scaled)
+          : scaled;
+      }
+      if (mr.offset) {
+        const off = new ConstExpr(range, mr.offset as any);
+        inner = inner
+          ? new BinaryExpr(range, BinaryOperator.Add, inner, off)
+          : off;
+      }
+      if (!inner) inner = new ConstExpr(range, 0 as any);
+      return new MemExpr(range, inner, mr.typeInfo);
+    }
+    if (expr instanceof UnaryOpExpression) {
+      const operand = this.mapExpr(expr.operand);
+      // expr.op is string; cast to UnaryOperator
+      return new UnaryExpr(range, expr.op as any, operand);
+    }
+    if (expr instanceof BinaryOpExpression) {
+      const left = this.mapExpr(expr.left);
+      const right = this.mapExpr(expr.right);
+      // expr.op is string; cast to BinaryOperator
+      return new BinaryExpr(range, expr.op as any, left, right);
+    }
+    if (expr instanceof AssignExpression) {
+      // For expressions, assignment might represent a value; return the src
+      return this.mapExpr(expr.src);
+    }
+    return new ConstExpr(range, expr.toString());
+  }
+
+  /** Map IROperand to AST ExprNode if possible. */
+  mapOperand(op: any): any {
+    if (op instanceof IRRegister) {
+      // Symbol-first: if this register name looks like a string symbol (str.*), emit the symbol
+      // reference directly rather than attempting to dereference it to a raw literal.
+      try {
+        if (/^str\./.test(op.name)) {
+          return new VarRefExpr([0, 0] as AddrRange, op.name, op.typeInfo);
+        }
+      } catch (e) {}
+      // Fallback: attempt to resolve string by name, else emit varref
+      try {
+        if (
+          this.ctx.r2 && (this.ctx.r2 as any).getStrings &&
+          (this.ctx.r2 as any).getNameAt
+        ) {
+          const s = this.resolveStringByName(op.name);
+          if (s !== undefined) {
+            return new ConstExpr([0, 0] as AddrRange, s as any);
+          }
+        }
+      } catch (e) {}
+      return new VarRefExpr([0, 0] as AddrRange, op.name, op.typeInfo);
+    }
+    if (op instanceof IRConstant) {
+      // op.value may be bigint; cast to allow number|string
+      return new ConstExpr([0, 0] as AddrRange, op.value as any, op.typeInfo);
+    }
+    // fallback to expression mapping
+    return this.mapExpr(op);
+  }
+
+  // Resolve a string literal by its symbol name using r2 string table and names
+  private resolveStringByName(sym: string): string | undefined {
+    if (!this.ctx.r2) return undefined;
+    if (!this.strNameCache) {
+      this.strNameCache = new Map<string, string>();
+      try {
+        const arr = (this.ctx.r2 as any).getStrings?.() || [];
+        for (const it of arr) {
+          try {
+            const nm = (this.ctx.r2 as any).getNameAt?.(it.vaddr);
+            if (nm) this.strNameCache.set(nm, it.string);
+          } catch (e) {}
+        }
+      } catch (e) {}
+    }
+    return this.strNameCache.get(sym);
+  }
+}
