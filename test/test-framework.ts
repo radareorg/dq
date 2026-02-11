@@ -5,6 +5,7 @@ export interface TestCase {
   binary: string;
   source?: string;
   lang?: string;
+  function?: string; // Function to decompile (default: main)
   assertions: Assertion[];
 }
 
@@ -29,6 +30,7 @@ export class TestRunner {
 
     console.log(`==== Decompiler output for ${test.name} ====`);
 
+    const seekTarget = test.function || "main";
     let cmd = [
       this.r2,
       "-e",
@@ -36,8 +38,10 @@ export class TestRunner {
       "-i",
       this.plugin,
       "-q",
-      "-s",
-      "main",
+      "-c",
+      "aaa",
+      "-c",
+      `s ${seekTarget}`,
       /*
       "-c",
       "pdqe reflow.debug=debug",
@@ -55,8 +59,10 @@ export class TestRunner {
         "-i",
         this.plugin,
         "-q",
-        "-s",
-        "main",
+        "-c",
+        "aaa",
+        "-c",
+        `s ${seekTarget}`,
         "-c",
         "pdqe reflow.debug=debug",
         "-c",

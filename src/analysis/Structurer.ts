@@ -151,6 +151,24 @@ export class Structurer {
       }
     }
 
+    // Also add function arguments to localVarMap (for x86-32, args are at positive offsets from ebp)
+    for (const arg of irf.args) {
+      if (
+        (arg as any).ref && (arg as any).ref.base &&
+        typeof (arg as any).ref.offset === "number"
+      ) {
+        const key = `${(arg as any).ref.base}:${(arg as any).ref.offset}`;
+        localVarMap.set(key, arg.name);
+        const baseOrig = (arg as any).ref.base;
+        const aliases = getFrameAliases(baseOrig);
+        for (const a of aliases) {
+          if (a !== baseOrig) {
+            localVarMap.set(`${a}:${(arg as any).ref.offset}`, arg.name);
+          }
+        }
+      }
+    }
+
     // Heuristic: detect locals that are conditionally assigned from a constant string and a register (likely argv[1]/"World")
     // and rename them to a meaningful name like 'arg'. This improves output readability for simple examples.
     // ONLY apply if there's actual conditional control flow (csel/cmov)

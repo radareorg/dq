@@ -26,6 +26,7 @@ import {
   LoopNode,
   LoopType,
   MemberAccessExpr,
+  MemExpr,
   ReturnNode,
   SwitchCase,
   SwitchNode,
@@ -316,6 +317,10 @@ ${pad}}`;
         return `(${n.toType.name})${
           this.generateExpression(n.expr, indentLevel)
         }`;
+      }
+      case AstKind.Deref: {
+        const n = node as MemExpr;
+        return `*(${this.generateExpression(n.expr, indentLevel)})`;
       }
       default:
         return "/* unsupported expr */";

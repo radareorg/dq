@@ -221,10 +221,44 @@ tests.push({
   ],
 });
 
+// Add test for crackme loop decompilation (x86-32 binary with real loops)
+tests.push({
+  name: "crackme-loop",
+  binary: "bin/crackme5/crackme0x05",
+  function: "sym.check",
+  assertions: [
+    {
+      type: "regex",
+      pattern: "(for|while)\\s*\\(",
+      description: "Contains loop construct (for or while)",
+    },
+    {
+      type: "regex",
+      pattern: "strlen",
+      description: "Contains strlen call",
+    },
+    {
+      type: "regex",
+      pattern: "sscanf",
+      description: "Contains sscanf call",
+    },
+    {
+      type: "contains",
+      pattern: "parell",
+      description: "Contains call to parell function",
+    },
+    {
+      type: "regex",
+      pattern: "(Password.Incorrect|str\\.Password)",
+      description: "Contains password incorrect message or string reference",
+    },
+  ],
+});
+
 // Filter tests to only include passing ones for now
 const passingTests = tests.filter((test) =>
-  ["hello-world", "hello-param", "ifelse", "ternary-broken"].includes(test.name)
-  // XXX loops are not recovered wtf ["hello-world", "hello-param", "ifelse", "loop-while"].includes(test.name)
+  ["hello-world", "hello-param", "ifelse", "ternary-broken", "crackme-loop"]
+    .includes(test.name)
 );
 
 // Run the tests

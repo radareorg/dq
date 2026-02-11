@@ -112,7 +112,10 @@ export class IRBuilder {
     for (const v of vars) {
       const t = v.type ? new TypeInfo(v.type, 32) : TypeInfo.integer(32);
       if (v.kind === "arg") {
-        fn.args.push({ name: v.name, type: t });
+        // Include ref info for args so downstream passes can map arg memrefs (e.g., ebp+8 -> s)
+        const arg: any = { name: v.name, type: t };
+        if ((v as any).ref) arg.ref = (v as any).ref;
+        fn.args.push(arg);
       } else {
         // include ref info (base/offset) if present so downstream passes can map locals to memrefs
         const local: any = { name: v.name, type: t, addr };
