@@ -1,4 +1,4 @@
-// src/analysis/structurer/index.ts
+// src/structurer/index.ts
 // Re-exports for the structurer module
 
 export { ControlFlowSynthesizer } from "./ControlFlowSynthesizer.js";
@@ -12,3 +12,10 @@ export {
   LoopSynthContext,
   LoopSynthesizer,
 } from "./LoopSynthesizer.js";
+export { TernarySynthesizer } from "./TernarySynthesizer.js";
+export {
+  InstructionMapper,
+  InstructionMapperContext,
+} from "./InstructionMapper.js";
+export { AstFixup } from "./AstFixup.js";
+export { IfElseSynthesizer } from "./IfElseSynthesizer.js";
