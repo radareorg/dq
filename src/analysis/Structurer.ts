@@ -10,12 +10,14 @@ import {
   IRBasicBlock,
   IRFunction,
   IRInstruction,
+  IROpcode,
   MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.js";
 import { Radare2Interface } from "../r2/RadareInterface.js";
 import {
   BlockNode,
+  CallExpr,
   ConditionalExpr,
   FunctionNode,
   VarRefExpr,
@@ -187,6 +189,8 @@ export class Structurer {
     this.astFixup.fixReturnIterator(filtered);
     this.prologueFilter.removeNumericArgAssignments(filtered);
     this.prologueFilter.fixReturnExpression(filtered);
+    this.prologueFilter.foldReturnRegisterUses(filtered);
+    this.prologueFilter.removeCallsConsumedByReturn(filtered);
 
     // Reduce to meaningful statements
     const reduced = this.prologueFilter.reduceToMeaningful(filtered);
@@ -297,6 +301,8 @@ export class Structurer {
       (op: any) => this.exprMapper.mapOperand(op),
     );
 
+    this.recoverCallResultArgument(found, idx, argRegNames);
+
     const hasRecoveredArg = (reg: string): boolean => {
       const alt = altWidthReg(reg);
       return found.has(reg) || (alt !== undefined && found.has(alt));
@@ -323,7 +329,10 @@ export class Structurer {
     const args = this.callArgRecovery.buildArgList(found);
 
     // If we have only one arg, try to recover a second from local variables
-    if (args.length > 0 && args.length < 2) {
+    if (
+      args.length > 0 && args.length < 2 && !(args[0] instanceof CallExpr) &&
+      this.isPrintfLikeCall(callInst)
+    ) {
       const secondArg = this.recoverSecondArgFromLocals(idx);
       if (secondArg) args.push(secondArg);
     }
@@ -334,6 +343,64 @@ export class Structurer {
       }`,
     );
     return args;
+  }
+
+  private isPrintfLikeCall(callInst: IRInstruction): boolean {
+    const name = callInst.operands.length > 0
+      ? callInst.operands[0].toString()
+      : "";
+    return /(?:^|[._])(?:printf|fprintf|sprintf|snprintf|scanf|sscanf)$/.test(
+      name,
+    );
+  }
+
+  private recoverCallResultArgument(
+    found: Map<string, any>,
+    callIdx: number,
+    argRegNames: string[],
+  ): void {
+    const retReg = argRegNames.find((reg) =>
+      ["x0", "w0", "r0", "eax", "rax"].includes(reg)
+    );
+    if (!retReg || found.has(retReg)) return;
+
+    const alt = altWidthReg(retReg);
+    if (alt && found.has(alt)) return;
+
+    const prevCall = this.findPreviousCallResult(callIdx, retReg);
+    if (!prevCall) return;
+
+    const fnName = prevCall.operands.length > 0
+      ? prevCall.operands[0].toString()
+      : "<unknown>";
+    found.set(
+      retReg,
+      new CallExpr([prevCall.addr, prevCall.endAddr], fnName, []),
+    );
+  }
+
+  private findPreviousCallResult(
+    callIdx: number,
+    retReg: string,
+  ): IRInstruction | undefined {
+    const names = new Set([retReg]);
+    const alt = altWidthReg(retReg);
+    if (alt) names.add(alt);
+
+    for (let j = callIdx - 1; j >= Math.max(0, callIdx - 20); j--) {
+      const inst = this.currentInsts[j];
+      if (inst.opcode === IROpcode.Call || inst.isCall()) {
+        return inst;
+      }
+
+      if (!(inst.expr instanceof AssignExpression)) continue;
+      const dst = inst.expr.dst;
+      if (dst instanceof RegisterExpression && names.has(dst.register.name)) {
+        return undefined;
+      }
+    }
+
+    return undefined;
   }
 
   /** Try to recover a second argument from local variable stores */

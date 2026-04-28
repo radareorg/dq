@@ -147,6 +147,103 @@ export class PrologueEpilogueFilter {
     }
   }
 
+  foldReturnRegisterUses(stmts: AstNode[]): void {
+    for (let i = 0; i < stmts.length; i++) {
+      const s = stmts[i];
+      if (s.kind !== AstKind.Return) continue;
+
+      const r = s as ReturnNode;
+      const producer = this.findPriorCall(stmts, i);
+      if (!producer) continue;
+
+      r.expr = this.replaceReturnRegsWithCall(r.expr, producer) as any;
+    }
+  }
+
+  private findPriorCall(stmts: AstNode[], idx: number): CallExpr | undefined {
+    for (let j = idx - 1; j >= 0; j--) {
+      const prev = stmts[j];
+      if (prev.kind === AstKind.ExprStmt) {
+        const expr = (prev as ExprStmtNode).expr;
+        if (expr?.kind === AstKind.Call) return expr as CallExpr;
+      }
+      if (prev.kind === AstKind.Return) break;
+    }
+    return undefined;
+  }
+
+  private replaceReturnRegsWithCall(
+    expr: AstNode | undefined,
+    call: CallExpr,
+  ): AstNode | undefined {
+    if (!expr || typeof expr !== "object" || expr === call) return expr;
+
+    if (
+      expr.kind === AstKind.VarRef && isReturnReg((expr as VarRefExpr).name)
+    ) {
+      return call;
+    }
+
+    for (const [key, value] of Object.entries(expr as any)) {
+      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
+        continue;
+      }
+      if (Array.isArray(value)) {
+        (expr as any)[key] = value.map((item) =>
+          item && typeof item === "object"
+            ? this.replaceReturnRegsWithCall(item as AstNode, call)
+            : item
+        );
+      } else if (value && typeof value === "object") {
+        (expr as any)[key] = this.replaceReturnRegsWithCall(
+          value as AstNode,
+          call,
+        );
+      }
+    }
+
+    return expr;
+  }
+
+  removeCallsConsumedByReturn(stmts: AstNode[]): void {
+    for (let i = stmts.length - 1; i >= 0; i--) {
+      const s = stmts[i];
+      if (s.kind !== AstKind.ExprStmt) continue;
+
+      const expr = (s as ExprStmtNode).expr;
+      if (!expr || expr.kind !== AstKind.Call) continue;
+
+      const call = expr as CallExpr;
+      const consumed = stmts.some((candidate, idx) =>
+        idx > i && candidate.kind === AstKind.Return &&
+        this.exprContainsCallRange((candidate as ReturnNode).expr, call)
+      );
+      if (consumed) stmts.splice(i, 1);
+    }
+  }
+
+  private exprContainsCallRange(expr: AstNode | undefined, call: CallExpr) {
+    if (!expr || typeof expr !== "object") return false;
+    if (
+      expr.kind === AstKind.Call &&
+      expr.addrRange[0] === call.addrRange[0] &&
+      expr.addrRange[1] === call.addrRange[1]
+    ) {
+      return true;
+    }
+
+    for (const value of Object.values(expr as any)) {
+      if (Array.isArray(value)) {
+        if (value.some((item) => this.exprContainsCallRange(item, call))) {
+          return true;
+        }
+      } else if (value && typeof value === "object") {
+        if (this.exprContainsCallRange(value as AstNode, call)) return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Reduce statements to only meaningful ones (calls, loops, ifs, returns, declarations)
    */

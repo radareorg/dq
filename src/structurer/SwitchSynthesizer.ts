@@ -1,4 +1,13 @@
-import { IRBasicBlock, IRFunction, IRInstruction, IROpcode } from "../ir/IR.js";
+import {
+  AssignExpression,
+  ConstantExpression,
+  IRBasicBlock,
+  IRConstant,
+  IRFunction,
+  IRInstruction,
+  IROpcode,
+  RegisterExpression,
+} from "../ir/IR.js";
 import {
   AddrRange,
   AstKind,
@@ -44,7 +53,7 @@ export class SwitchSynthesizer {
         continue;
       }
 
-      const join = this.findCommonJoin(caseBlocks);
+      const join = this.findCommonJoin(caseBlocks, blocks);
       if (!join) {
         this.log.debug("switch skipped: no common join");
         continue;
@@ -120,16 +129,53 @@ export class SwitchSynthesizer {
     return false;
   }
 
-  private findCommonJoin(caseBlocks: IRBasicBlock[]): IRBasicBlock | undefined {
+  private findCommonJoin(
+    caseBlocks: IRBasicBlock[],
+    blocks: IRBasicBlock[],
+  ): IRBasicBlock | undefined {
     const counts = new Map<IRBasicBlock, number>();
+    const byAddr = new Map(blocks.map((b) => [b.addr, b]));
+
     for (const bb of caseBlocks) {
       for (const succ of bb.successors) {
         counts.set(succ, (counts.get(succ) || 0) + 1);
+      }
+      const jumpTarget = this.terminalJumpTarget(bb);
+      const jumpBlock = jumpTarget !== undefined
+        ? byAddr.get(jumpTarget)
+        : undefined;
+      if (jumpBlock) {
+        counts.set(jumpBlock, (counts.get(jumpBlock) || 0) + 1);
       }
     }
     return Array.from(counts.entries())
       .filter(([, count]) => count >= 2)
       .sort((a, b) => b[1] - a[1] || a[0].addr - b[0].addr)[0]?.[0];
+  }
+
+  private terminalJumpTarget(bb: IRBasicBlock): number | undefined {
+    const lastJump = [...bb.instructions].reverse().find((inst) =>
+      inst.opcode === IROpcode.Jmp
+    );
+    if (!lastJump) return undefined;
+
+    const operand = lastJump.operands?.[0];
+    if (operand instanceof IRConstant) return Number(operand.value);
+
+    const expr = lastJump.expr;
+    if (expr instanceof AssignExpression) {
+      const dst = expr.dst;
+      const src = expr.src;
+      if (
+        dst instanceof RegisterExpression &&
+        ["pc", "rip", "eip"].includes(dst.register.name) &&
+        src instanceof ConstantExpression
+      ) {
+        return Number(src.constant.value);
+      }
+    }
+
+    return undefined;
   }
 
   private resolveDefaultAddr(

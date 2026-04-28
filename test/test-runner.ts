@@ -21,7 +21,7 @@ async function readSourceFile(path: string): Promise<string> {
   }
 }
 
-function compiledSwitchTest(
+function compiledCTest(
   name: string,
   sourcePath: string,
   optFlag: string,
@@ -30,7 +30,7 @@ function compiledSwitchTest(
   return {
     name,
     binary: `/tmp/reflow-${name}`,
-    source: switchSources[sourcePath] || "",
+    source: fixtureSources[sourcePath] || "",
     compile: {
       source: sourcePath,
       flags: ["-std=c99", optFlag],
@@ -39,7 +39,7 @@ function compiledSwitchTest(
   };
 }
 
-const switchSources: Record<string, string> = {
+const fixtureSources: Record<string, string> = {
   "bin/switches/switch-calls.c": await readSourceFile(
     "bin/switches/switch-calls.c",
   ),
@@ -48,6 +48,15 @@ const switchSources: Record<string, string> = {
   ),
   "bin/switches/switch-sparse.c": await readSourceFile(
     "bin/switches/switch-sparse.c",
+  ),
+  "bin/returns/return-direct.c": await readSourceFile(
+    "bin/returns/return-direct.c",
+  ),
+  "bin/returns/return-chain.c": await readSourceFile(
+    "bin/returns/return-chain.c",
+  ),
+  "bin/returns/return-local.c": await readSourceFile(
+    "bin/returns/return-local.c",
   ),
 };
 
@@ -322,7 +331,7 @@ tests.push({
   ],
 });
 
-tests.push(compiledSwitchTest(
+tests.push(compiledCTest(
   "switch-calls-O2",
   "bin/switches/switch-calls.c",
   "-O2",
@@ -343,7 +352,7 @@ tests.push(compiledSwitchTest(
   ],
 ));
 
-tests.push(compiledSwitchTest(
+tests.push(compiledCTest(
   "switch-calls-Oz",
   "bin/switches/switch-calls.c",
   "-Oz",
@@ -374,7 +383,7 @@ tests.push(compiledSwitchTest(
   ],
 ));
 
-tests.push(compiledSwitchTest(
+tests.push(compiledCTest(
   "switch-offset-Oz",
   "bin/switches/switch-offset.c",
   "-Oz",
@@ -405,7 +414,7 @@ tests.push(compiledSwitchTest(
   ],
 ));
 
-tests.push(compiledSwitchTest(
+tests.push(compiledCTest(
   "switch-sparse-O2",
   "bin/switches/switch-sparse.c",
   "-O2",
@@ -423,6 +432,63 @@ tests.push(compiledSwitchTest(
   ],
 ));
 
+tests.push(compiledCTest(
+  "return-direct-Oz",
+  "bin/returns/return-direct.c",
+  "-Oz",
+  [
+    {
+      type: "regex",
+      pattern: "return\\s+sym\\._add_one\\s*\\(",
+      description: "Tail call return is emitted as returning the callee value",
+    },
+    {
+      type: "not-contains",
+      pattern: "return 0;",
+      description: "Tail call return is not replaced by a synthetic return 0",
+    },
+  ],
+));
+
+tests.push(compiledCTest(
+  "return-chain-Oz",
+  "bin/returns/return-chain.c",
+  "-Oz",
+  [
+    {
+      type: "regex",
+      pattern: "return\\s+sym\\._double_value\\s*\\(\\s*sym\\._add_one\\s*\\(",
+      description: "Nested return value is passed into the tail-called callee",
+    },
+    {
+      type: "not-regex",
+      pattern: "^\\s*sym\\._add_one\\s*\\(",
+      description: "Consumed return-value call is not also emitted standalone",
+      options: {
+        flags: "gm",
+      },
+    },
+  ],
+));
+
+tests.push(compiledCTest(
+  "return-local-Oz",
+  "bin/returns/return-local.c",
+  "-Oz",
+  [
+    {
+      type: "regex",
+      pattern: "return\\s*\\(7 \\+ sym\\._add_one\\s*\\(",
+      description: "Return expression uses the function call result",
+    },
+    {
+      type: "not-contains",
+      pattern: "return (7 + w0);",
+      description: "Return expression does not expose the raw return register",
+    },
+  ],
+));
+
 // Filter tests to only include passing ones for now
 const passingTests = tests.filter((test) =>
   [
@@ -436,6 +502,9 @@ const passingTests = tests.filter((test) =>
     "switch-calls-Oz",
     "switch-offset-Oz",
     "switch-sparse-O2",
+    "return-direct-Oz",
+    "return-chain-Oz",
+    "return-local-Oz",
   ]
     .includes(test.name)
 );

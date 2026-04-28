@@ -102,6 +102,9 @@ export class InstructionMapper {
 
     for (let j = idx - 1; j >= 0; j--) {
       const prev = bb.instructions[j];
+      if (prev.opcode === IROpcode.Call || prev.isCall()) {
+        return this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
+      }
       if (!(prev.expr instanceof AssignExpression)) continue;
       const dst = prev.expr.dst;
       if (!(dst instanceof RegisterExpression)) continue;
@@ -117,6 +120,10 @@ export class InstructionMapper {
     inst: IRInstruction,
     range: AddrRange,
   ): ExprStmtNode {
+    return new ExprStmtNode(range, this.mapCallExpr(inst, range));
+  }
+
+  private mapCallExpr(inst: IRInstruction, range: AddrRange): CallExpr {
     const fnName = inst.operands.length > 0
       ? inst.operands[0].toString()
       : "<unknown>";
@@ -138,7 +145,7 @@ export class InstructionMapper {
         inst.addr.toString(16)
       } -> ${fnName} args=${args.length}`,
     );
-    return new ExprStmtNode(range, callNode);
+    return callNode;
   }
 
   private mapConditionalMove(
@@ -195,7 +202,7 @@ export class InstructionMapper {
   private mapAssignment(
     inst: IRInstruction,
     range: AddrRange,
-  ): ExprStmtNode | AssignmentNode {
+  ): ExprStmtNode | AssignmentNode | ReturnNode {
     const expr = inst.expr as AssignExpression;
     const dstExpr = expr.dst;
     const srcExpr = expr.src;
@@ -204,6 +211,9 @@ export class InstructionMapper {
     if (dstExpr instanceof RegisterExpression) {
       const dname = dstExpr.register.name;
       if (this.isProgramCounter(dname)) {
+        const tailCall = this.tryMapTailCall(inst, range);
+        if (tailCall) return tailCall;
+
         const callResult = this.tryMapPseudoCall(inst, srcExpr, range);
         if (callResult) return callResult;
       }
@@ -213,6 +223,32 @@ export class InstructionMapper {
     const dst = this.ctx.exprMapper.mapExpr(dstExpr);
     const src = this.ctx.exprMapper.mapExpr(srcExpr);
     return new AssignmentNode(range, dst, src);
+  }
+
+  private tryMapTailCall(
+    inst: IRInstruction,
+    range: AddrRange,
+  ): ReturnNode | undefined {
+    if (inst.opcode !== IROpcode.Jmp) return undefined;
+
+    const fnName = this.functionNameFromOperand(inst);
+    if (!fnName || !this.looksLikeFunctionName(fnName)) return undefined;
+
+    const args = this.ctx.recoverCallArgs(inst);
+    const callNode = new CallExpr(range, fnName, args);
+    this.annotateCallWithType(callNode, fnName, args);
+    return new ReturnNode(range, callNode);
+  }
+
+  private functionNameFromOperand(inst: IRInstruction): string | undefined {
+    if (!inst.operands?.length) return undefined;
+    const name = inst.operands[0]?.toString?.() ?? String(inst.operands[0]);
+    return name || undefined;
+  }
+
+  private looksLikeFunctionName(name: string): boolean {
+    return /^(?:sym\.|fcn\.|sub\.)/.test(name) &&
+      !/^sym\.func\.[0-9a-f]+$/i.test(name);
   }
 
   private isProgramCounter(name: string): boolean {

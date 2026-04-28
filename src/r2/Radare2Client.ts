@@ -143,11 +143,23 @@ export class Radare2Client implements Radare2Interface {
     const existing = new Set(out.map((b: any) => b.addr));
 
     for (const block of out) {
-      if (block.switch_op || block.switchop || !Array.isArray(block.ops)) {
+      if (!Array.isArray(block.ops)) {
         continue;
       }
-      const detected = this.detectArm64ByteJumpTable(block, out);
-      if (!detected) continue;
+      const detected = this.detectArm64SignedOffsetJumpTable(block, out) ||
+        this.detectArm64ByteJumpTable(block, out);
+      if (!detected) {
+        const existingSwitch = block.switch_op || block.switchop;
+        if (existingSwitch?.cases?.length) {
+          this.materializeSwitchCases(
+            block,
+            out,
+            existing,
+            existingSwitch.cases,
+          );
+        }
+        continue;
+      }
 
       const brEnd = detected.branch.addr + (detected.branch.size || 4);
       block.ops = block.ops.filter((op: any) => op.addr < brEnd);
@@ -164,23 +176,64 @@ export class Radare2Client implements Radare2Interface {
       };
 
       for (const target of new Set(detected.cases.map((c) => c.jump))) {
-        if (existing.has(target)) continue;
-        const ops = this.cmdJson(`aoj 2 @ 0x${target.toString(16)}`) || [];
-        if (!Array.isArray(ops) || ops.length === 0) continue;
-        const last = ops[ops.length - 1];
-        const end = (last.addr || target) + (last.size || 4);
-        out.push({
-          addr: target,
-          size: end - target,
-          jump: typeof last.jump === "number" ? last.jump : undefined,
-          fail: typeof last.fail === "number" ? last.fail : undefined,
-          ops,
-        });
-        existing.add(target);
+        this.materializeBlockAt(target, out, existing, detected.cases);
       }
     }
 
     return out.sort((a: any, b: any) => a.addr - b.addr);
+  }
+
+  private materializeSwitchCases(
+    block: any,
+    out: any[],
+    existing: Set<number>,
+    cases: Array<{ value: number; jump: number }>,
+  ): void {
+    const branch = [...(block.ops || [])].reverse().find((op: any) =>
+      String(op.mnemonic || op.opcode || "").split(/\s+/)[0] === "br"
+    );
+    if (branch) {
+      const brEnd = branch.addr + (branch.size || 4);
+      block.ops = block.ops.filter((op: any) => op.addr < brEnd);
+      block.size = brEnd - block.addr;
+    }
+    block.succs = cases.map((c) => c.jump);
+
+    for (const target of new Set(cases.map((c) => c.jump))) {
+      this.materializeBlockAt(target, out, existing, cases);
+    }
+  }
+
+  private materializeBlockAt(
+    target: number,
+    out: any[],
+    existing: Set<number>,
+    cases: Array<{ value: number; jump: number }>,
+  ): void {
+    if (existing.has(target)) return;
+    const allTargets = Array.from(new Set(cases.map((c) => c.jump))).sort((
+      a,
+      b,
+    ) => a - b);
+    const nextTarget = allTargets.find((addr) => addr > target);
+    const rawOps = this.cmdJson(`aoj 16 @ 0x${target.toString(16)}`) || [];
+    if (!Array.isArray(rawOps) || rawOps.length === 0) return;
+    const ops = rawOps.filter((op: any) =>
+      typeof op.addr !== "number" || nextTarget === undefined ||
+      op.addr < nextTarget
+    );
+    if (ops.length === 0) return;
+
+    const last = ops[ops.length - 1];
+    const end = (last.addr || target) + (last.size || 4);
+    out.push({
+      addr: target,
+      size: end - target,
+      jump: typeof last.jump === "number" ? last.jump : undefined,
+      fail: typeof last.fail === "number" ? last.fail : undefined,
+      ops,
+    });
+    existing.add(target);
   }
 
   private detectArm64ByteJumpTable(
@@ -257,6 +310,95 @@ export class Radare2Client implements Radare2Interface {
         jump: baseOp.ptr + index * scale,
       });
     }
+    return {
+      branch,
+      minVal: 0,
+      maxVal,
+      defaultAddr: typeof defaultAddr === "number" ? defaultAddr : undefined,
+      cases,
+    };
+  }
+
+  private detectArm64SignedOffsetJumpTable(
+    block: any,
+    blocks: any[],
+  ): {
+    branch: any;
+    minVal: number;
+    maxVal: number;
+    defaultAddr?: number;
+    cases: Array<{ addr: number; value: number; jump: number }>;
+  } | undefined {
+    const ops = block.ops || [];
+    const branch = [...ops].reverse().find((op: any) =>
+      String(op.mnemonic || op.opcode || "").split(/\s+/)[0] === "br"
+    );
+    if (!branch) return undefined;
+
+    const branchReg = String(branch.opcode || branch.disasm || "").match(
+      /^br\s+([wx]\d+)/,
+    )?.[1];
+    if (typeof branchReg !== "string") return undefined;
+
+    const tableLoad = [...ops].reverse().find((op: any) => {
+      const text = String(op.opcode || op.disasm || "");
+      return text.startsWith("ldrsw ") &&
+        text.includes(branchReg) &&
+        text.includes("lsl 2") &&
+        Array.isArray(op.refs);
+    });
+    const tableRef = tableLoad?.refs?.find((ref: any) =>
+      typeof ref.addr === "number" &&
+      String(ref.type || "").toUpperCase() === "DATA"
+    );
+    if (!tableRef) return undefined;
+
+    const baseOp = [...ops].reverse().find((op: any) => {
+      const text = String(op.opcode || op.disasm || "");
+      return text.startsWith("adr ") && typeof op.ptr === "number";
+    });
+    if (!baseOp) return undefined;
+
+    const pred = blocks.find((b: any) =>
+      b.jump === block.addr || b.fail === block.addr
+    );
+    const defaultAddr = pred?.jump === block.addr ? pred?.fail : pred?.jump;
+
+    const cmp = [...ops, ...(pred?.ops || [])].reverse().find((op: any) =>
+      String(op.type || "").toLowerCase() === "cmp" &&
+      typeof op.val === "number"
+    );
+    const maxVal = cmp?.val;
+    if (typeof maxVal !== "number" || maxVal < 1 || maxVal > 4096) {
+      return undefined;
+    }
+
+    const count = maxVal + 1;
+    const tableHex = this.cmd(
+      `p8 ${count * 4} @ 0x${tableRef.addr.toString(16)}`,
+    ).trim();
+    if (!/^[0-9a-fA-F]+$/.test(tableHex) || tableHex.length < count * 8) {
+      return undefined;
+    }
+
+    const cases = [];
+    for (let value = 0; value < count; value++) {
+      const off = value * 8;
+      const unsigned = parseInt(
+        tableHex.slice(off + 6, off + 8) +
+          tableHex.slice(off + 4, off + 6) +
+          tableHex.slice(off + 2, off + 4) +
+          tableHex.slice(off, off + 2),
+        16,
+      );
+      const signed = unsigned > 0x7fffffff ? unsigned - 0x100000000 : unsigned;
+      cases.push({
+        addr: branch.addr,
+        value,
+        jump: baseOp.ptr + signed,
+      });
+    }
+
     return {
       branch,
       minVal: 0,
