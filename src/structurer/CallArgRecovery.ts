@@ -193,6 +193,7 @@ export class CallArgRecovery {
 
     for (let j = callIdx - 1; j >= 0 && j >= callIdx - limit; j--) {
       const prev = insts[j];
+      if (prev.opcode === IROpcode.Cmov) continue;
 
       if (prev.expr instanceof AssignExpression) {
         const dst = (prev.expr as AssignExpression).dst;

@@ -31,10 +31,17 @@ export class LoopRecoveryPass {
     for (const b of blocks) bbByAddr.set(b.addr, b);
 
     const backEdges: Array<{ header: number; tail: number }> = [];
+    const seenBackEdges = new Set<string>();
+    const addBackEdge = (header: number, tail: number): void => {
+      const key = `${header}:${tail}`;
+      if (seenBackEdges.has(key)) return;
+      seenBackEdges.add(key);
+      backEdges.push({ header, tail });
+    };
     for (const b of blocks) {
       // check CFG successors for back-edge
       for (const s of b.successors) {
-        if (s.addr <= b.addr) backEdges.push({ header: s.addr, tail: b.addr });
+        if (s.addr <= b.addr) addBackEdge(s.addr, b.addr);
       }
       // also scan instructions for backward jumps (jmp to lower address)
       for (const inst of b.instructions) {
@@ -49,7 +56,7 @@ export class LoopRecoveryPass {
             if (
               op0 && op0.value !== undefined && Number(op0.value) < inst.addr
             ) {
-              backEdges.push({ header: Number(op0.value), tail: b.addr });
+              addBackEdge(Number(op0.value), b.addr);
             }
           } catch (e) {}
         }

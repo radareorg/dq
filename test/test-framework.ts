@@ -17,7 +17,7 @@ export interface Assertion {
 }
 
 export class TestRunner {
-  private plugin = "../plugin.r2.js";
+  private plugin = Deno.env.get("PLUGIN") || "../reflow.r2.js";
   private r2 = "r2";
 
   async runTest(test: TestCase): Promise<boolean> {

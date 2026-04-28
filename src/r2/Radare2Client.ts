@@ -80,12 +80,36 @@ export class Radare2Client implements Radare2Interface {
       throw new Error(`No CFG data for function at 0x${addr.toString(16)}`);
     }
     const func = arr[0];
+    const blocks = func.blocks || [];
+    const blockAddrs = new Set(blocks.map((b: any) => b.addr));
     return {
-      blocks: (func.blocks || []).map((b: any) => ({
-        addr: b.addr,
-        ops: b.ops || [],
-        succs: b.succs || [],
-      })),
+      blocks: blocks.map((b: any) => {
+        const succs = Array.isArray(b.succs)
+          ? b.succs.filter((addr: number) => blockAddrs.has(addr))
+          : [];
+        const lastOp = b.ops?.[b.ops.length - 1];
+        const lastType = String(lastOp?.type || "").toLowerCase();
+        const lastMnemonic = String(lastOp?.opcode || lastOp?.disasm || "")
+          .split(/\s+/)[0]
+          .toLowerCase();
+        const endsInBranch = lastType === "jmp" || lastType === "cjmp" ||
+          /^(b|b\.[a-z]+|j[a-z]+)$/.test(lastMnemonic);
+        if (endsInBranch) {
+          for (const target of [b.jump, b.fail]) {
+            if (
+              typeof target === "number" && blockAddrs.has(target) &&
+              !succs.includes(target)
+            ) {
+              succs.push(target);
+            }
+          }
+        }
+        return {
+          addr: b.addr,
+          ops: b.ops || [],
+          succs,
+        };
+      }),
     };
   }
 

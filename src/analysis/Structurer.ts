@@ -131,12 +131,21 @@ export class Structurer {
     // Post-processing passes
     this.astFixup.liftConditionalCallsToIfElse(fnNode.body.statements);
 
-    this.ifElseSynthesizer.synthesizeFromPrintfPair(
+    const recoveredIfElse = this.ifElseSynthesizer.synthesizeFromCfgDiamonds(
       fnNode.body.statements,
+      irf,
       this.currentInsts,
       (expr) => this.exprMapper.mapExpr(expr),
       (inst) => this.instMapper.mapInstruction(inst),
     );
+    if (!recoveredIfElse) {
+      this.ifElseSynthesizer.synthesizeFromPrintfPair(
+        fnNode.body.statements,
+        this.currentInsts,
+        (expr) => this.exprMapper.mapExpr(expr),
+        (inst) => this.instMapper.mapInstruction(inst),
+      );
+    }
 
     // Synthesize loops
     const loopsList = loops || [];

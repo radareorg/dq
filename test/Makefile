@@ -8,7 +8,7 @@
 
 # Tools and paths
 R2 ?= r2
-PLUGIN ?= ../plugin.r2.js
+PLUGIN ?= ../reflow.r2.js
 BINDIR := bin
 OUTDIR := .out
 PLATFORM := $(shell uname -s | tr '[:upper:]' '[:lower:]')-$(shell uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')
