@@ -6,11 +6,26 @@ export interface TestCase {
   source?: string;
   lang?: string;
   function?: string; // Function to decompile (default: main)
+  compile?: CompileStep;
+  skipIfMissing?: boolean;
   assertions: Assertion[];
 }
 
+export interface CompileStep {
+  source: string;
+  flags: string[];
+  compiler?: string;
+}
+
 export interface Assertion {
-  type: "contains" | "regex" | "structure" | "function" | "control-flow";
+  type:
+    | "contains"
+    | "not-contains"
+    | "regex"
+    | "not-regex"
+    | "structure"
+    | "function"
+    | "control-flow";
   pattern: string;
   description: string;
   options?: any;
@@ -22,6 +37,19 @@ export class TestRunner {
 
   async runTest(test: TestCase): Promise<boolean> {
     console.log(`==== Running test: ${test.name} ====`);
+
+    if (test.compile) {
+      if (!await this.compileTestBinary(test)) {
+        return false;
+      }
+    } else if (test.skipIfMissing) {
+      try {
+        await Deno.stat(test.binary);
+      } catch {
+        console.log(`SKIP ${test.name}: ${test.binary} not found`);
+        return true;
+      }
+    }
 
     if (test.source) {
       console.log(`==== Original C source for ${test.name} ====`);
@@ -99,12 +127,43 @@ export class TestRunner {
     return true;
   }
 
+  private async compileTestBinary(test: TestCase): Promise<boolean> {
+    const compile = test.compile;
+    if (!compile) return true;
+
+    const compiler = compile.compiler || Deno.env.get("CC") || "cc";
+    const cmd = [
+      compiler,
+      ...compile.flags,
+      compile.source,
+      "-o",
+      test.binary,
+    ];
+    const process = Deno.run({ cmd, stdout: "piped", stderr: "piped" });
+    const output = new TextDecoder().decode(await process.output());
+    const error = new TextDecoder().decode(await process.stderrOutput());
+    const status = await process.status();
+
+    if (!status.success) {
+      console.error(`Failed to compile ${compile.source}:`);
+      if (output.trim()) console.error(output);
+      if (error.trim()) console.error(error);
+      return false;
+    }
+
+    return true;
+  }
+
   private checkAssertion(output: string, assertion: Assertion): boolean {
     switch (assertion.type) {
       case "contains":
         return output.includes(assertion.pattern);
+      case "not-contains":
+        return !output.includes(assertion.pattern);
       case "regex":
-        return new RegExp(assertion.pattern).test(output);
+        return this.checkRegex(output, assertion);
+      case "not-regex":
+        return !this.checkRegex(output, assertion);
       case "structure":
         return this.checkStructure(output, assertion);
       case "function":
@@ -114,6 +173,19 @@ export class TestRunner {
       default:
         return false;
     }
+  }
+
+  private checkRegex(output: string, assertion: Assertion): boolean {
+    const flags = assertion.options?.flags || "g";
+    const regex = new RegExp(assertion.pattern, flags);
+    const minMatches = assertion.options?.minMatches;
+
+    if (typeof minMatches === "number") {
+      const matches = output.match(regex);
+      return (matches?.length || 0) >= minMatches;
+    }
+
+    return regex.test(output);
   }
 
   private checkStructure(output: string, assertion: Assertion): boolean {

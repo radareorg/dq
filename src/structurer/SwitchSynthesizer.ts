@@ -227,9 +227,26 @@ export class SwitchSynthesizer {
       const prior = this.findPriorRegisterAssignment(bb, indexReg);
       if (prior?.operands?.[1]) {
         const mapped = ctx.mapOperandFn(prior.operands[1]);
-        if (mapped) return this.normalizeArgcVar(mapped);
+        if (mapped && !this.isMalformedSwitchExpr(mapped)) {
+          return this.normalizeArgcVar(mapped);
+        }
       }
       return new VarRefExpr([bb.addr, bb.endAddr], this.normalizeReg(indexReg));
+    }
+
+    const tableIndexReg = this.findTableIndexRegister(bb);
+    if (tableIndexReg) {
+      const prior = this.findPriorRegisterAssignment(bb, tableIndexReg);
+      if (prior?.operands?.[1]) {
+        const mapped = ctx.mapOperandFn(prior.operands[1]);
+        if (mapped && !this.isMalformedSwitchExpr(mapped)) {
+          return this.normalizeArgcVar(mapped);
+        }
+      }
+      return new VarRefExpr(
+        [bb.addr, bb.endAddr],
+        this.normalizeReg(tableIndexReg),
+      );
     }
 
     for (const inst of bb.instructions) {
@@ -237,7 +254,9 @@ export class SwitchSynthesizer {
       const src = inst.operands[1];
       if (!src) continue;
       const mapped = ctx.mapOperandFn(src);
-      return this.normalizeArgcVar(mapped);
+      if (mapped && !this.isMalformedSwitchExpr(mapped)) {
+        return this.normalizeArgcVar(mapped);
+      }
     }
     return new VarRefExpr([bb.addr, bb.endAddr], "argc");
   }
@@ -246,6 +265,33 @@ export class SwitchSynthesizer {
     const cmp = bb.instructions.find((inst) => inst.opcode === IROpcode.Cmp);
     const reg = cmp?.operands?.find((op: any) => typeof op?.name === "string");
     return (reg as any)?.name;
+  }
+
+  private findTableIndexRegister(bb: IRBasicBlock): string | undefined {
+    for (const inst of bb.instructions) {
+      if (!inst.mnemonic?.startsWith("ldr")) continue;
+      const names = inst.operands
+        .map((op: any) => typeof op?.name === "string" ? op.name : "")
+        .filter(Boolean);
+      const openIdx = names.findIndex((name) => name.includes("["));
+      if (openIdx < 0) continue;
+
+      for (let i = openIdx + 1; i < names.length; i++) {
+        const name = this.cleanRegisterToken(names[i]);
+        if (this.isGeneralRegister(name)) return name;
+      }
+    }
+    return undefined;
+  }
+
+  private cleanRegisterToken(name: string): string {
+    return name.replace(/[\[\],]/g, "");
+  }
+
+  private isGeneralRegister(name: string): boolean {
+    return /^(?:[wx]\d+|[er]?[abcd]x|[er]?[sd]i|[er]?[sb]p|r\d+d?)$/.test(
+      name,
+    );
   }
 
   private findPriorRegisterAssignment(
@@ -279,6 +325,14 @@ export class SwitchSynthesizer {
       }
     }
     return expr;
+  }
+
+  private isMalformedSwitchExpr(expr: any): boolean {
+    if (expr?.kind === AstKind.VarRef) {
+      return (expr as VarRefExpr).name.includes("[") ||
+        (expr as VarRefExpr).name.includes("]");
+    }
+    return false;
   }
 
   private normalizeReg(regName: string): string {

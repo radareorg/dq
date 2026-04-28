@@ -21,6 +21,36 @@ async function readSourceFile(path: string): Promise<string> {
   }
 }
 
+function compiledSwitchTest(
+  name: string,
+  sourcePath: string,
+  optFlag: string,
+  assertions: TestCase["assertions"],
+): TestCase {
+  return {
+    name,
+    binary: `/tmp/reflow-${name}`,
+    source: switchSources[sourcePath] || "",
+    compile: {
+      source: sourcePath,
+      flags: ["-std=c99", optFlag],
+    },
+    assertions,
+  };
+}
+
+const switchSources: Record<string, string> = {
+  "bin/switches/switch-calls.c": await readSourceFile(
+    "bin/switches/switch-calls.c",
+  ),
+  "bin/switches/switch-offset.c": await readSourceFile(
+    "bin/switches/switch-offset.c",
+  ),
+  "bin/switches/switch-sparse.c": await readSourceFile(
+    "bin/switches/switch-sparse.c",
+  ),
+};
+
 // Define test cases with TypeScript assertions
 const tests: TestCase[] = [
   {
@@ -255,9 +285,158 @@ tests.push({
   ],
 });
 
+tests.push({
+  name: "bin-ls-switch",
+  binary: "/bin/ls",
+  skipIfMissing: true,
+  assertions: [
+    {
+      type: "regex",
+      pattern: "\\bgetopt_long\\s*\\(",
+      description: "Contains getopt_long option parser call",
+    },
+    {
+      type: "regex",
+      pattern: "\\bswitch\\s*\\(",
+      description: "Contains recovered switch statement",
+    },
+    {
+      type: "not-contains",
+      pattern: "switch ([",
+      description:
+        "Recovered switch expression is not a malformed memory token",
+    },
+    {
+      type: "regex",
+      pattern: "\\bcase\\s+[-]?[0-9]+\\s*:",
+      description: "Contains many switch cases",
+      options: {
+        minMatches: 10,
+      },
+    },
+    {
+      type: "contains",
+      pattern: "default:",
+      description: "Contains switch default case",
+    },
+  ],
+});
+
+tests.push(compiledSwitchTest(
+  "switch-calls-O2",
+  "bin/switches/switch-calls.c",
+  "-O2",
+  [
+    {
+      type: "regex",
+      pattern: "sym\\._case[0-6]",
+      description: "Optimized dense source switch decompiles case calls",
+      options: {
+        minMatches: 5,
+      },
+    },
+    {
+      type: "regex",
+      pattern: "return",
+      description: "Optimized dense source switch decompiles return paths",
+    },
+  ],
+));
+
+tests.push(compiledSwitchTest(
+  "switch-calls-Oz",
+  "bin/switches/switch-calls.c",
+  "-Oz",
+  [
+    {
+      type: "regex",
+      pattern: "\\bswitch\\s*\\(",
+      description: "Size-optimized dense call switch is recovered as switch",
+    },
+    {
+      type: "not-contains",
+      pattern: "switch ([",
+      description: "Dense call switch expression is valid C syntax",
+    },
+    {
+      type: "regex",
+      pattern: "\\bcase\\s+[-]?[0-9]+\\s*:",
+      description: "Size-optimized dense call switch has multiple cases",
+      options: {
+        minMatches: 5,
+      },
+    },
+    {
+      type: "contains",
+      pattern: "default:",
+      description: "Size-optimized dense call switch has default case",
+    },
+  ],
+));
+
+tests.push(compiledSwitchTest(
+  "switch-offset-Oz",
+  "bin/switches/switch-offset.c",
+  "-Oz",
+  [
+    {
+      type: "regex",
+      pattern: "\\bswitch\\s*\\(",
+      description: "Offset switch is recovered as switch",
+    },
+    {
+      type: "not-contains",
+      pattern: "switch ([",
+      description: "Offset switch expression is valid C syntax",
+    },
+    {
+      type: "regex",
+      pattern: "\\bcase\\s+[-]?[0-9]+\\s*:",
+      description: "Offset switch has multiple cases",
+      options: {
+        minMatches: 5,
+      },
+    },
+    {
+      type: "contains",
+      pattern: "default:",
+      description: "Offset switch has default case",
+    },
+  ],
+));
+
+tests.push(compiledSwitchTest(
+  "switch-sparse-O2",
+  "bin/switches/switch-sparse.c",
+  "-O2",
+  [
+    {
+      type: "regex",
+      pattern: "sparse-(17|119|255|1024|default)",
+      description: "Sparse switch fixture decompiles case payload",
+    },
+    {
+      type: "regex",
+      pattern: "return",
+      description: "Sparse switch fixture decompiles a return path",
+    },
+  ],
+));
+
 // Filter tests to only include passing ones for now
 const passingTests = tests.filter((test) =>
-  ["hello-world", "hello-param", "ifelse", "ternary-broken", "crackme-loop"]
+  [
+    "hello-world",
+    "hello-param",
+    "ifelse",
+    "ternary-broken",
+    "crackme-loop",
+    "bin-ls-switch",
+    "switch-calls-O2",
+    "switch-calls-Oz",
+    "switch-offset-Oz",
+    "switch-sparse-O2",
+  ]
     .includes(test.name)
 );
 
