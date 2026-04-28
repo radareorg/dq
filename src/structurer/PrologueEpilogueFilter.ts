@@ -160,7 +160,8 @@ export class PrologueEpilogueFilter {
         s.kind === AstKind.Return ||
         s.kind === AstKind.VariableDecl ||
         s.kind === AstKind.Loop ||
-        s.kind === AstKind.If
+        s.kind === AstKind.If ||
+        s.kind === AstKind.Switch
       );
     });
   }

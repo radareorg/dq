@@ -37,6 +37,7 @@ import {
   LocalVarMapper,
   LoopSynthesizer,
   PrologueEpilogueFilter,
+  SwitchSynthesizer,
   TernarySynthesizer,
 } from "../structurer/index.js";
 
@@ -46,6 +47,7 @@ export class Structurer {
   private prologueFilter = new PrologueEpilogueFilter();
   private localVarMapper = new LocalVarMapper();
   private loopSynthesizer = new LoopSynthesizer();
+  private switchSynthesizer = new SwitchSynthesizer();
   private ternarySynthesizer = new TernarySynthesizer();
   private ifElseSynthesizer = new IfElseSynthesizer();
   private astFixup = new AstFixup();
@@ -129,6 +131,10 @@ export class Structurer {
     }
 
     // Post-processing passes
+    this.switchSynthesizer.synthesizeSwitches(fnNode.body.statements, irf, {
+      mapOperandFn: (op) => this.exprMapper.mapOperand(op),
+    });
+
     this.astFixup.liftConditionalCallsToIfElse(fnNode.body.statements);
 
     const recoveredIfElse = this.ifElseSynthesizer.synthesizeFromCfgDiamonds(

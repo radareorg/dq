@@ -13,6 +13,7 @@ export {
   LoopSynthesizer,
 } from "./LoopSynthesizer.js";
 export { TernarySynthesizer } from "./TernarySynthesizer.js";
+export { SwitchSynthContext, SwitchSynthesizer } from "./SwitchSynthesizer.js";
 export {
   InstructionMapper,
   InstructionMapperContext,

@@ -268,6 +268,7 @@ export class IRBasicBlock {
   instructions: IRInstruction[] = [];
   successors: Set<IRBasicBlock> = new Set();
   predecessors: Set<IRBasicBlock> = new Set();
+  switchOp?: IRSwitchInfo;
   endAddr: Addr;
   constructor(public addr: Addr) {
     this.endAddr = addr;
@@ -288,6 +289,20 @@ export class IRBasicBlock {
       this.endAddr.toString(16)
     }):\n${body}`;
   }
+}
+
+export interface IRSwitchCaseInfo {
+  addr: Addr;
+  value: number;
+  jump: Addr;
+}
+
+export interface IRSwitchInfo {
+  addr: Addr;
+  minVal: number;
+  maxVal: number;
+  defaultAddr?: Addr;
+  cases: IRSwitchCaseInfo[];
 }
 
 export class IRFunction {

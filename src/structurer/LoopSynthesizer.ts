@@ -95,6 +95,10 @@ export class LoopSynthesizer {
         maxAddr,
       );
       if (firstIdx === -1 || lastIdx === -1) return undefined;
+      if (this.rangeContainsSwitch(stmts, firstIdx, lastIdx)) {
+        this.log.debug("Skipping loop synthesis over recovered switch");
+        return undefined;
+      }
 
       // Build loop components
       let initNode = this.buildInitNode(stmts, loop, ctx, minAddr);
@@ -466,7 +470,13 @@ export class LoopSynthesizer {
             bodyStmts.push(s);
           }
         }
-      } else if (s.kind === AstKind.VariableDecl || s.kind === AstKind.Return) {
+      } else if (
+        s.kind === AstKind.VariableDecl ||
+        s.kind === AstKind.Return ||
+        s.kind === AstKind.If ||
+        s.kind === AstKind.Loop ||
+        s.kind === AstKind.Switch
+      ) {
         bodyStmts.push(s);
       }
     }
@@ -507,6 +517,17 @@ export class LoopSynthesizer {
     }
 
     return bodyStmts;
+  }
+
+  private rangeContainsSwitch(
+    stmts: AstNode[],
+    firstIdx: number,
+    lastIdx: number,
+  ): boolean {
+    for (let i = firstIdx; i <= lastIdx; i++) {
+      if (stmts[i]?.kind === AstKind.Switch) return true;
+    }
+    return false;
   }
 
   private fixPrintfInBody(stmts: AstNode[], varName: string): void {

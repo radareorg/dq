@@ -133,6 +133,9 @@ export class IRBuilder {
     // 4) Build basic blocks and instructions
     for (const bbInfo of cfg.blocks) {
       const bb = fn.createBlock(bbInfo.addr);
+      if (bbInfo.switchOp) {
+        bb.switchOp = bbInfo.switchOp;
+      }
       for (const insInfo of bbInfo.ops) {
         // Disassemble into IRInstruction
         const inst = this.disasm.parseOp(insInfo);

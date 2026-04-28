@@ -80,7 +80,7 @@ export class Radare2Client implements Radare2Interface {
       throw new Error(`No CFG data for function at 0x${addr.toString(16)}`);
     }
     const func = arr[0];
-    const blocks = func.blocks || [];
+    const blocks = this.augmentSwitchBlocks(func.blocks || []);
     const blockAddrs = new Set(blocks.map((b: any) => b.addr));
     return {
       blocks: blocks.map((b: any) => {
@@ -104,12 +104,165 @@ export class Radare2Client implements Radare2Interface {
             }
           }
         }
+        const sw = b.switch_op || b.switchop;
+        const defaultAddr = sw?.def_val ?? sw?.defval;
+        const switchOp = sw
+          ? {
+            addr: sw.addr,
+            minVal: sw.min_val ?? sw.minval ?? 0,
+            maxVal: sw.max_val ?? sw.maxval ?? 0,
+            defaultAddr: typeof defaultAddr === "number" &&
+                Number.isSafeInteger(defaultAddr) && defaultAddr >= 0
+              ? defaultAddr
+              : undefined,
+            cases: Array.isArray(sw.cases)
+              ? sw.cases
+                .filter((c: any) =>
+                  typeof c.value === "number" && typeof c.jump === "number"
+                )
+                .map((c: any) => ({
+                  addr: typeof c.addr === "number" ? c.addr : c.jump,
+                  value: c.value,
+                  jump: c.jump,
+                }))
+              : [],
+          }
+          : undefined;
         return {
           addr: b.addr,
           ops: b.ops || [],
           succs,
+          switchOp,
         };
       }),
+    };
+  }
+
+  private augmentSwitchBlocks(blocks: any[]): any[] {
+    const out = blocks.map((b: any) => ({ ...b, ops: [...(b.ops || [])] }));
+    const existing = new Set(out.map((b: any) => b.addr));
+
+    for (const block of out) {
+      if (block.switch_op || block.switchop || !Array.isArray(block.ops)) {
+        continue;
+      }
+      const detected = this.detectArm64ByteJumpTable(block, out);
+      if (!detected) continue;
+
+      const brEnd = detected.branch.addr + (detected.branch.size || 4);
+      block.ops = block.ops.filter((op: any) => op.addr < brEnd);
+      block.size = brEnd - block.addr;
+      block.jump = undefined;
+      block.fail = undefined;
+      block.succs = detected.cases.map((c) => c.jump);
+      block.switchop = {
+        addr: detected.branch.addr,
+        minval: detected.minVal,
+        maxval: detected.maxVal,
+        defval: detected.defaultAddr,
+        cases: detected.cases,
+      };
+
+      for (const target of new Set(detected.cases.map((c) => c.jump))) {
+        if (existing.has(target)) continue;
+        const ops = this.cmdJson(`aoj 2 @ 0x${target.toString(16)}`) || [];
+        if (!Array.isArray(ops) || ops.length === 0) continue;
+        const last = ops[ops.length - 1];
+        const end = (last.addr || target) + (last.size || 4);
+        out.push({
+          addr: target,
+          size: end - target,
+          jump: typeof last.jump === "number" ? last.jump : undefined,
+          fail: typeof last.fail === "number" ? last.fail : undefined,
+          ops,
+        });
+        existing.add(target);
+      }
+    }
+
+    return out.sort((a: any, b: any) => a.addr - b.addr);
+  }
+
+  private detectArm64ByteJumpTable(
+    block: any,
+    blocks: any[],
+  ): {
+    branch: any;
+    minVal: number;
+    maxVal: number;
+    defaultAddr?: number;
+    cases: Array<{ addr: number; value: number; jump: number }>;
+  } | undefined {
+    const ops = block.ops || [];
+    const branch = [...ops].reverse().find((op: any) =>
+      String(op.mnemonic || op.opcode || "").split(/\s+/)[0] === "br"
+    );
+    if (!branch) return undefined;
+    const branchReg = branch.reg ||
+      String(branch.opcode || branch.disasm || "").match(/^br\s+([wx]\d+)/)
+        ?.[1];
+    if (typeof branchReg !== "string") return undefined;
+
+    const pred = blocks.find((b: any) =>
+      b.jump === block.addr || b.fail === block.addr
+    );
+    const defaultAddr = pred?.jump === block.addr ? pred?.fail : pred?.jump;
+    const cmp = [...(pred?.ops || [])].reverse().find((op: any) =>
+      String(op.type || "").toLowerCase() === "cmp" &&
+      typeof op.val === "number"
+    );
+    const maxVal = cmp?.val;
+    if (typeof maxVal !== "number" || maxVal < 1 || maxVal > 4096) {
+      return undefined;
+    }
+
+    const baseOp = ops.find((op: any) =>
+      String(op.mnemonic || op.opcode || "").split(/\s+/)[0] === "adr" &&
+      String(op.opcode || op.disasm || "").includes(branchReg) &&
+      typeof op.ptr === "number"
+    );
+    const tableOp = ops.find((op: any) =>
+      String(op.mnemonic || op.opcode || "").split(/\s+/)[0] === "ldrb" &&
+      Array.isArray(op.refs)
+    );
+    const tableRef = tableOp?.refs?.find((ref: any) =>
+      typeof ref.addr === "number" &&
+      String(ref.type || "").toUpperCase() === "DATA"
+    );
+    const scaledAdd = ops.find((op: any) =>
+      String(op.mnemonic || op.opcode || "").split(/\s+/)[0] === "add" &&
+      String(op.opcode || op.disasm || "").includes(branchReg) &&
+      String(op.opcode || op.disasm || "").includes("lsl")
+    );
+    const shift = Number(
+      String(scaledAdd?.opcode || scaledAdd?.disasm || "").match(/lsl\s+(\d+)/)
+        ?.[1] || 0,
+    );
+    if (!baseOp || !tableRef || shift < 1 || shift > 4) return undefined;
+
+    const count = maxVal + 1;
+    const tableHex = this.cmd(`p8 ${count} @ 0x${tableRef.addr.toString(16)}`)
+      .trim();
+    if (!/^[0-9a-fA-F]+$/.test(tableHex) || tableHex.length < count * 2) {
+      return undefined;
+    }
+
+    const scale = 1 << shift;
+    const cases = [];
+    for (let value = 0; value < count; value++) {
+      const index = parseInt(tableHex.slice(value * 2, value * 2 + 2), 16);
+      cases.push({
+        addr: branch.addr,
+        value,
+        jump: baseOp.ptr + index * scale,
+      });
+    }
+    return {
+      branch,
+      minVal: 0,
+      maxVal,
+      defaultAddr: typeof defaultAddr === "number" ? defaultAddr : undefined,
+      cases,
     };
   }
 

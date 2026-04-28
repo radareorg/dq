@@ -45,6 +45,22 @@ export interface BasicBlockInfo {
   ops: InstructionInfo[];
   /** Successor block start addresses */
   succs: number[];
+  /** Switch/jump-table metadata from radare2, if available */
+  switchOp?: SwitchInfo;
+}
+
+export interface SwitchCaseInfo {
+  addr: number;
+  value: number;
+  jump: number;
+}
+
+export interface SwitchInfo {
+  addr: number;
+  minVal: number;
+  maxVal: number;
+  defaultAddr?: number;
+  cases: SwitchCaseInfo[];
 }
 
 /**
