@@ -22,6 +22,7 @@ import {
 } from "../ast/HighLevelAST.js";
 import { TypeInfo } from "../ir/IR.js";
 import { FunctionType, TypeKind } from "../ir/IRTypes.js";
+import { altWidthReg } from "../arch/ArchUtils.js";
 
 import { Logger } from "../utils/Logger.js";
 
@@ -281,7 +282,12 @@ export class Structurer {
       (op: any) => this.exprMapper.mapOperand(op),
     );
 
-    // Also check for csel instructions - csel results should override simple register copies
+    const hasRecoveredArg = (reg: string): boolean => {
+      const alt = altWidthReg(reg);
+      return found.has(reg) || (alt !== undefined && found.has(alt));
+    };
+
+    // Also check for csel instructions when no nearer write was recovered
     for (let j = idx - 1; j >= Math.max(0, idx - 100); j--) {
       const inst = this.currentInsts[j];
       const csel = this.cfSynthesizer.extractConditionalFromCsel(
@@ -292,9 +298,10 @@ export class Structurer {
         (op: any) => this.exprMapper.mapOperand(op),
       );
       if (csel && argRegNames.includes(csel.dst)) {
-        // csel is more accurate than simple reg copy - always use it
-        found.set(csel.dst, csel.expr);
-        break; // Found what we need
+        if (!hasRecoveredArg(csel.dst)) {
+          found.set(csel.dst, csel.expr);
+        }
+        break;
       }
     }
 
