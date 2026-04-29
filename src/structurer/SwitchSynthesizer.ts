@@ -38,10 +38,20 @@ export class SwitchSynthesizer {
 
     for (const bb of blocks) {
       if (!bb.switchOp || bb.switchOp.cases.length < 2) continue;
+      if (bb.switchOp.confidence !== "high") {
+        this.log.debug(
+          `switch skipped @0x${bb.addr.toString(16)}: confidence=${
+            bb.switchOp.confidence || "unknown"
+          }`,
+        );
+        continue;
+      }
       this.log.debug(
         `switch candidate @0x${
           bb.addr.toString(16)
-        } cases=${bb.switchOp.cases.length}`,
+        } cases=${bb.switchOp.cases.length} provenance=${
+          (bb.switchOp.provenance || []).join(",") || "unknown"
+        }`,
       );
       const sw = bb.switchOp;
       const caseTargets = new Set(sw.cases.map((c) => c.jump));

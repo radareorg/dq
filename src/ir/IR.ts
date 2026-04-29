@@ -303,6 +303,8 @@ export interface IRSwitchInfo {
   maxVal: number;
   defaultAddr?: Addr;
   cases: IRSwitchCaseInfo[];
+  confidence?: "high" | "medium" | "low";
+  provenance?: string[];
 }
 
 export interface IRStackVariableStorage {

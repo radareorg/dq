@@ -1,0 +1,136 @@
+// test/switch-recovery-test.ts
+// Focused tests for CFG-level switch recovery provenance.
+
+import { SwitchRecoveryPass } from "../src/passes/SwitchRecoveryPass.ts";
+import { FunctionCFG } from "../src/r2/RadareInterface.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+const r2SwitchCfg: FunctionCFG = {
+  blocks: [{
+    addr: 0x100,
+    size: 8,
+    ops: [
+      { addr: 0x100, size: 4, mnemonic: "nop" },
+      { addr: 0x104, size: 4, mnemonic: "br", opcode: "br x8" },
+    ],
+    succs: [],
+    rawSwitchOp: {
+      addr: 0x104,
+      minval: 0,
+      maxval: 1,
+      cases: [
+        { value: 0, jump: 0x120 },
+        { value: 1, jump: 0x130 },
+      ],
+    },
+    provenance: ["r2-agfj"],
+  }],
+};
+
+const r2Switch = new SwitchRecoveryPass({
+  getOpsAt: (addr: number) => [{
+    addr,
+    size: 4,
+    type: "ret",
+    mnemonic: "ret",
+  }],
+}).recover(r2SwitchCfg);
+const r2SwitchBlock = r2Switch.blocks.find((block) => block.addr === 0x100)!;
+const r2CaseBlock = r2Switch.blocks.find((block) => block.addr === 0x120)!;
+
+assert(
+  "r2 switch op becomes high-confidence switch",
+  r2SwitchBlock.switchOp?.confidence === "high",
+);
+assert(
+  "r2 switch op records provenance",
+  r2SwitchBlock.switchOp?.provenance?.includes("r2-switch-op") === true,
+);
+assert(
+  "r2 switch cases materialize blocks with provenance",
+  r2CaseBlock.provenance?.includes("r2-switch-op") === true,
+);
+
+const arm64Cfg: FunctionCFG = {
+  blocks: [
+    {
+      addr: 0x100,
+      size: 8,
+      jump: 0x110,
+      fail: 0x200,
+      ops: [
+        { addr: 0x100, size: 4, type: "cmp", mnemonic: "cmp", val: 2 },
+        { addr: 0x104, size: 4, type: "cjmp", mnemonic: "b.hi" },
+      ],
+      succs: [],
+      provenance: ["r2-agfj"],
+    },
+    {
+      addr: 0x110,
+      size: 16,
+      ops: [
+        {
+          addr: 0x110,
+          size: 4,
+          mnemonic: "adr",
+          opcode: "adr x8, 0x300",
+          ptr: 0x300,
+        },
+        {
+          addr: 0x114,
+          size: 4,
+          mnemonic: "ldrb",
+          opcode: "ldrb w9, [x10]",
+          refs: [{ addr: 0x500, type: "DATA" }],
+        },
+        {
+          addr: 0x118,
+          size: 4,
+          mnemonic: "add",
+          opcode: "add x8, x8, w9, lsl 2",
+        },
+        { addr: 0x11c, size: 4, mnemonic: "br", opcode: "br x8" },
+      ],
+      succs: [],
+      provenance: ["r2-agfj"],
+    },
+    {
+      addr: 0x200,
+      size: 4,
+      ops: [{ addr: 0x200, size: 4, type: "ret", mnemonic: "ret" }],
+      succs: [],
+      provenance: ["r2-agfj"],
+    },
+  ],
+};
+
+const arm64Switch = new SwitchRecoveryPass({
+  readHex: (addr: number, size: number) =>
+    addr === 0x500 && size === 3 ? "000102" : "",
+  getOpsAt: (addr: number) => [{
+    addr,
+    size: 4,
+    type: "ret",
+    mnemonic: "ret",
+  }],
+}).recover(arm64Cfg);
+const arm64SwitchBlock = arm64Switch.blocks.find((block) =>
+  block.addr === 0x110
+)!;
+
+assert(
+  "arm64 byte jump table becomes switch",
+  arm64SwitchBlock.switchOp?.cases.length === 3,
+);
+assert(
+  "arm64 jump table records provenance",
+  arm64SwitchBlock.switchOp?.provenance?.includes("arm64-jump-table") === true,
+);
+assert(
+  "arm64 jump table carries default address",
+  arm64SwitchBlock.switchOp?.defaultAddr === 0x200,
+);

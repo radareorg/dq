@@ -1,0 +1,348 @@
+import {
+  BasicBlockInfo,
+  CFGProvenance,
+  FunctionCFG,
+  SwitchCaseInfo,
+  SwitchInfo,
+} from "../r2/RadareInterface.js";
+
+export interface SwitchRecoverySource {
+  getOpsAt?(addr: number, count: number): any[];
+  readHex?(addr: number, size: number): string;
+}
+
+interface DetectedSwitch {
+  branch: any;
+  minVal: number;
+  maxVal: number;
+  defaultAddr?: number;
+  cases: SwitchCaseInfo[];
+  provenance: CFGProvenance;
+}
+
+export class SwitchRecoveryPass {
+  constructor(private source?: SwitchRecoverySource) {}
+
+  recover(cfg: FunctionCFG): FunctionCFG {
+    const blocks = cfg.blocks.map((block) => this.cloneBlock(block));
+    const existing = new Set(blocks.map((block) => block.addr));
+
+    for (const block of blocks) {
+      const rawSwitch = block.rawSwitchOp || block.switchOp;
+      if (rawSwitch?.cases?.length) {
+        const detected = this.fromR2Switch(block, rawSwitch);
+        if (detected.cases.length) {
+          this.applySwitch(block, blocks, existing, detected);
+        }
+        continue;
+      }
+
+      const detected = this.detectArm64SignedOffsetJumpTable(block, blocks) ||
+        this.detectArm64ByteJumpTable(block, blocks);
+      if (detected) {
+        this.applySwitch(block, blocks, existing, detected);
+      }
+    }
+
+    return { blocks: blocks.sort((a, b) => a.addr - b.addr) };
+  }
+
+  private applySwitch(
+    block: BasicBlockInfo,
+    blocks: BasicBlockInfo[],
+    existing: Set<number>,
+    detected: DetectedSwitch,
+  ): void {
+    const brEnd = detected.branch?.addr
+      ? detected.branch.addr + (detected.branch.size || 4)
+      : undefined;
+    if (brEnd !== undefined) {
+      block.ops = block.ops.filter((op: any) => op.addr < brEnd);
+      block.size = brEnd - block.addr;
+    }
+    block.jump = undefined;
+    block.fail = undefined;
+    block.succs = detected.cases.map((c) => c.jump);
+    block.switchOp = {
+      addr: detected.branch?.addr ?? block.addr,
+      minVal: detected.minVal,
+      maxVal: detected.maxVal,
+      defaultAddr: detected.defaultAddr,
+      cases: detected.cases,
+      confidence: "high",
+      provenance: [detected.provenance],
+    };
+    block.provenance = this.mergeProvenance(block.provenance, [
+      detected.provenance,
+    ]);
+    block.edgeProvenance = detected.cases.map((c) => ({
+      target: c.jump,
+      confidence: "high",
+      provenance: [detected.provenance],
+    }));
+
+    for (const target of new Set(detected.cases.map((c) => c.jump))) {
+      this.materializeBlockAt(
+        target,
+        blocks,
+        existing,
+        detected.cases,
+        detected.provenance,
+      );
+    }
+  }
+
+  private fromR2Switch(block: BasicBlockInfo, sw: any): DetectedSwitch {
+    const defaultAddr = sw.def_val ?? sw.defval ?? sw.defaultAddr;
+    return {
+      branch: this.findBranchOp(block) || { addr: sw.addr ?? block.addr },
+      minVal: sw.min_val ?? sw.minval ?? sw.minVal ?? 0,
+      maxVal: sw.max_val ?? sw.maxval ?? sw.maxVal ?? 0,
+      defaultAddr: typeof defaultAddr === "number" &&
+          Number.isSafeInteger(defaultAddr) && defaultAddr >= 0
+        ? defaultAddr
+        : undefined,
+      cases: Array.isArray(sw.cases)
+        ? sw.cases
+          .filter((c: any) =>
+            typeof c.value === "number" && typeof c.jump === "number"
+          )
+          .map((c: any) => ({
+            addr: typeof c.addr === "number" ? c.addr : c.jump,
+            value: c.value,
+            jump: c.jump,
+          }))
+        : [],
+      provenance: "r2-switch-op",
+    };
+  }
+
+  private materializeBlockAt(
+    target: number,
+    blocks: BasicBlockInfo[],
+    existing: Set<number>,
+    cases: SwitchCaseInfo[],
+    provenance: CFGProvenance,
+  ): void {
+    if (existing.has(target)) return;
+    const allTargets = Array.from(new Set(cases.map((c) => c.jump))).sort((
+      a,
+      b,
+    ) => a - b);
+    const nextTarget = allTargets.find((addr) => addr > target);
+    const rawOps = this.source?.getOpsAt?.(target, 16) || [];
+    if (!Array.isArray(rawOps) || rawOps.length === 0) return;
+    const ops = rawOps.filter((op: any) =>
+      typeof op.addr !== "number" || nextTarget === undefined ||
+      op.addr < nextTarget
+    );
+    if (ops.length === 0) return;
+
+    const last = ops[ops.length - 1];
+    const end = (last.addr || target) + (last.size || 4);
+    blocks.push({
+      addr: target,
+      size: end - target,
+      jump: typeof last.jump === "number" ? last.jump : undefined,
+      fail: typeof last.fail === "number" ? last.fail : undefined,
+      ops,
+      succs: [],
+      provenance: [provenance],
+    });
+    existing.add(target);
+  }
+
+  private detectArm64ByteJumpTable(
+    block: BasicBlockInfo,
+    blocks: BasicBlockInfo[],
+  ): DetectedSwitch | undefined {
+    const ops = block.ops || [];
+    const branch = this.findBranchOp(block);
+    if (!branch) return undefined;
+    const branchReg = branch.reg ||
+      String(branch.opcode || branch.disasm || "").match(/^br\s+([wx]\d+)/)
+        ?.[1];
+    if (typeof branchReg !== "string") return undefined;
+
+    const pred = blocks.find((b) =>
+      b.jump === block.addr || b.fail === block.addr
+    );
+    const defaultAddr = pred?.jump === block.addr ? pred?.fail : pred?.jump;
+    const cmp = [...(pred?.ops || [])].reverse().find((op: any) =>
+      String(op.type || "").toLowerCase() === "cmp" &&
+      typeof op.val === "number"
+    );
+    const maxVal = cmp?.val;
+    if (typeof maxVal !== "number" || maxVal < 1 || maxVal > 4096) {
+      return undefined;
+    }
+
+    const baseOp = ops.find((op: any) =>
+      this.mnemonic(op) === "adr" &&
+      String(op.opcode || op.disasm || "").includes(branchReg) &&
+      typeof op.ptr === "number"
+    );
+    const tableOp = ops.find((op: any) =>
+      this.mnemonic(op) === "ldrb" && Array.isArray(op.refs)
+    );
+    const tableRef = tableOp?.refs?.find((ref: any) =>
+      typeof ref.addr === "number" &&
+      String(ref.type || "").toUpperCase() === "DATA"
+    );
+    const scaledAdd = ops.find((op: any) =>
+      this.mnemonic(op) === "add" &&
+      String(op.opcode || op.disasm || "").includes(branchReg) &&
+      String(op.opcode || op.disasm || "").includes("lsl")
+    );
+    const shift = Number(
+      String(scaledAdd?.opcode || scaledAdd?.disasm || "").match(/lsl\s+(\d+)/)
+        ?.[1] || 0,
+    );
+    if (!baseOp || !tableRef || shift < 1 || shift > 4) return undefined;
+
+    const count = maxVal + 1;
+    const tableHex = this.source?.readHex?.(tableRef.addr, count)?.trim() || "";
+    if (!/^[0-9a-fA-F]+$/.test(tableHex) || tableHex.length < count * 2) {
+      return undefined;
+    }
+
+    const scale = 1 << shift;
+    const cases = [];
+    for (let value = 0; value < count; value++) {
+      const index = parseInt(tableHex.slice(value * 2, value * 2 + 2), 16);
+      cases.push({
+        addr: branch.addr,
+        value,
+        jump: baseOp.ptr + index * scale,
+      });
+    }
+    return {
+      branch,
+      minVal: 0,
+      maxVal,
+      defaultAddr: typeof defaultAddr === "number" ? defaultAddr : undefined,
+      cases,
+      provenance: "arm64-jump-table",
+    };
+  }
+
+  private detectArm64SignedOffsetJumpTable(
+    block: BasicBlockInfo,
+    blocks: BasicBlockInfo[],
+  ): DetectedSwitch | undefined {
+    const ops = block.ops || [];
+    const branch = this.findBranchOp(block);
+    if (!branch) return undefined;
+
+    const branchReg = String(branch.opcode || branch.disasm || "").match(
+      /^br\s+([wx]\d+)/,
+    )?.[1];
+    if (typeof branchReg !== "string") return undefined;
+
+    const tableLoad = [...ops].reverse().find((op: any) => {
+      const text = String(op.opcode || op.disasm || "");
+      return text.startsWith("ldrsw ") &&
+        text.includes(branchReg) &&
+        text.includes("lsl 2") &&
+        Array.isArray(op.refs);
+    });
+    const tableRef = tableLoad?.refs?.find((ref: any) =>
+      typeof ref.addr === "number" &&
+      String(ref.type || "").toUpperCase() === "DATA"
+    );
+    if (!tableRef) return undefined;
+
+    const baseOp = [...ops].reverse().find((op: any) => {
+      const text = String(op.opcode || op.disasm || "");
+      return text.startsWith("adr ") && typeof op.ptr === "number";
+    });
+    if (!baseOp) return undefined;
+
+    const pred = blocks.find((b) =>
+      b.jump === block.addr || b.fail === block.addr
+    );
+    const defaultAddr = pred?.jump === block.addr ? pred?.fail : pred?.jump;
+
+    const cmp = [...ops, ...(pred?.ops || [])].reverse().find((op: any) =>
+      String(op.type || "").toLowerCase() === "cmp" &&
+      typeof op.val === "number"
+    );
+    const maxVal = cmp?.val;
+    if (typeof maxVal !== "number" || maxVal < 1 || maxVal > 4096) {
+      return undefined;
+    }
+
+    const count = maxVal + 1;
+    const tableHex = this.source?.readHex?.(tableRef.addr, count * 4)?.trim() ||
+      "";
+    if (!/^[0-9a-fA-F]+$/.test(tableHex) || tableHex.length < count * 8) {
+      return undefined;
+    }
+
+    const cases = [];
+    for (let value = 0; value < count; value++) {
+      const off = value * 8;
+      const unsigned = parseInt(
+        tableHex.slice(off + 6, off + 8) +
+          tableHex.slice(off + 4, off + 6) +
+          tableHex.slice(off + 2, off + 4) +
+          tableHex.slice(off, off + 2),
+        16,
+      );
+      const signed = unsigned > 0x7fffffff ? unsigned - 0x100000000 : unsigned;
+      cases.push({
+        addr: branch.addr,
+        value,
+        jump: baseOp.ptr + signed,
+      });
+    }
+
+    return {
+      branch,
+      minVal: 0,
+      maxVal,
+      defaultAddr: typeof defaultAddr === "number" ? defaultAddr : undefined,
+      cases,
+      provenance: "arm64-jump-table",
+    };
+  }
+
+  private findBranchOp(block: BasicBlockInfo): any | undefined {
+    return [...(block.ops || [])].reverse().find((op: any) =>
+      this.mnemonic(op) === "br"
+    );
+  }
+
+  private mnemonic(op: any): string {
+    return String(op?.mnemonic || op?.opcode || op?.disasm || "")
+      .split(/\s+/)[0]
+      .toLowerCase();
+  }
+
+  private cloneBlock(block: BasicBlockInfo): BasicBlockInfo {
+    return {
+      ...block,
+      ops: [...(block.ops || [])],
+      succs: [...(block.succs || [])],
+      switchOp: block.switchOp
+        ? {
+          ...block.switchOp,
+          cases: [...block.switchOp.cases],
+          provenance: [...(block.switchOp.provenance || [])],
+        }
+        : undefined,
+      provenance: [...(block.provenance || [])],
+      edgeProvenance: (block.edgeProvenance || []).map((edge) => ({
+        ...edge,
+        provenance: [...edge.provenance],
+      })),
+    };
+  }
+
+  private mergeProvenance(
+    current: CFGProvenance[] | undefined,
+    added: CFGProvenance[],
+  ): CFGProvenance[] {
+    return Array.from(new Set([...(current || []), ...added]));
+  }
+}

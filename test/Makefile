@@ -211,6 +211,8 @@ test-ts:
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read prologue-filter-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read callsite-analyzer-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read condition-recovery-test.ts
+	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read cfg-normalizer-test.ts
+	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read switch-recovery-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read loop-recovery-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read esil-parser-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read function-facts-test.ts

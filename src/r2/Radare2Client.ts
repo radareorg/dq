@@ -80,66 +80,36 @@ export class Radare2Client implements Radare2Interface {
       throw new Error(`No CFG data for function at 0x${addr.toString(16)}`);
     }
     const func = arr[0];
-    const blocks = this.augmentMissingNearBranchTargets(
-      this.augmentSwitchBlocks(
-        this.enrichOpsWithStructuredOperands(func.blocks || [], addr),
-      ),
+    const blocks = this.enrichOpsWithStructuredOperands(
+      func.blocks || [],
+      addr,
     );
-    const blockAddrs = new Set(blocks.map((b: any) => b.addr));
     return {
       blocks: blocks.map((b: any) => {
         const succs = Array.isArray(b.succs)
-          ? b.succs.filter((addr: number) => blockAddrs.has(addr))
+          ? b.succs.filter((addr: unknown) => typeof addr === "number")
           : [];
-        const lastOp = b.ops?.[b.ops.length - 1];
-        const lastType = String(lastOp?.type || "").toLowerCase();
-        const lastMnemonic = String(lastOp?.opcode || lastOp?.disasm || "")
-          .split(/\s+/)[0]
-          .toLowerCase();
-        const endsInBranch = lastType === "jmp" || lastType === "cjmp" ||
-          /^(b|b\.[a-z]+|j[a-z]+)$/.test(lastMnemonic);
-        if (endsInBranch) {
-          for (const target of [b.jump, b.fail]) {
-            if (
-              typeof target === "number" && blockAddrs.has(target) &&
-              !succs.includes(target)
-            ) {
-              succs.push(target);
-            }
-          }
-        }
-        const sw = b.switch_op || b.switchop;
-        const defaultAddr = sw?.def_val ?? sw?.defval;
-        const switchOp = sw
-          ? {
-            addr: sw.addr,
-            minVal: sw.min_val ?? sw.minval ?? 0,
-            maxVal: sw.max_val ?? sw.maxval ?? 0,
-            defaultAddr: typeof defaultAddr === "number" &&
-                Number.isSafeInteger(defaultAddr) && defaultAddr >= 0
-              ? defaultAddr
-              : undefined,
-            cases: Array.isArray(sw.cases)
-              ? sw.cases
-                .filter((c: any) =>
-                  typeof c.value === "number" && typeof c.jump === "number"
-                )
-                .map((c: any) => ({
-                  addr: typeof c.addr === "number" ? c.addr : c.jump,
-                  value: c.value,
-                  jump: c.jump,
-                }))
-              : [],
-          }
-          : undefined;
         return {
           addr: b.addr,
+          size: b.size,
+          jump: typeof b.jump === "number" ? b.jump : undefined,
+          fail: typeof b.fail === "number" ? b.fail : undefined,
           ops: b.ops || [],
           succs,
-          switchOp,
+          rawSwitchOp: b.switch_op || b.switchop,
+          provenance: ["r2-agfj"],
         };
       }),
     };
+  }
+
+  getOpsAt(addr: number, count: number): any[] {
+    const ops = this.cmdJson(`aoj ${count} @ 0x${addr.toString(16)}`);
+    return Array.isArray(ops) ? ops : [];
+  }
+
+  readHex(addr: number, size: number): string {
+    return this.cmd(`p8 ${size} @ 0x${addr.toString(16)}`).trim();
   }
 
   private enrichOpsWithStructuredOperands(blocks: any[], addr: number): any[] {
@@ -187,353 +157,6 @@ export class Radare2Client implements Radare2Interface {
       type: op.type ?? match.type,
       cond: op.cond ?? match.cond,
       opex: op.opex ?? match.opex,
-    };
-  }
-
-  private augmentSwitchBlocks(blocks: any[]): any[] {
-    const out = blocks.map((b: any) => ({ ...b, ops: [...(b.ops || [])] }));
-    const existing = new Set(out.map((b: any) => b.addr));
-
-    for (const block of out) {
-      if (!Array.isArray(block.ops)) {
-        continue;
-      }
-      const detected = this.detectArm64SignedOffsetJumpTable(block, out) ||
-        this.detectArm64ByteJumpTable(block, out);
-      if (!detected) {
-        const existingSwitch = block.switch_op || block.switchop;
-        if (existingSwitch?.cases?.length) {
-          this.materializeSwitchCases(
-            block,
-            out,
-            existing,
-            existingSwitch.cases,
-          );
-        }
-        continue;
-      }
-
-      const brEnd = detected.branch.addr + (detected.branch.size || 4);
-      block.ops = block.ops.filter((op: any) => op.addr < brEnd);
-      block.size = brEnd - block.addr;
-      block.jump = undefined;
-      block.fail = undefined;
-      block.succs = detected.cases.map((c) => c.jump);
-      block.switchop = {
-        addr: detected.branch.addr,
-        minval: detected.minVal,
-        maxval: detected.maxVal,
-        defval: detected.defaultAddr,
-        cases: detected.cases,
-      };
-
-      for (const target of new Set(detected.cases.map((c) => c.jump))) {
-        this.materializeBlockAt(target, out, existing, detected.cases);
-      }
-    }
-
-    return out.sort((a: any, b: any) => a.addr - b.addr);
-  }
-
-  private materializeSwitchCases(
-    block: any,
-    out: any[],
-    existing: Set<number>,
-    cases: Array<{ value: number; jump: number }>,
-  ): void {
-    const branch = [...(block.ops || [])].reverse().find((op: any) =>
-      String(op.mnemonic || op.opcode || "").split(/\s+/)[0] === "br"
-    );
-    if (branch) {
-      const brEnd = branch.addr + (branch.size || 4);
-      block.ops = block.ops.filter((op: any) => op.addr < brEnd);
-      block.size = brEnd - block.addr;
-    }
-    block.succs = cases.map((c) => c.jump);
-
-    for (const target of new Set(cases.map((c) => c.jump))) {
-      this.materializeBlockAt(target, out, existing, cases);
-    }
-  }
-
-  private augmentMissingNearBranchTargets(blocks: any[]): any[] {
-    const out = blocks;
-    const existing = new Set(out.map((b: any) => b.addr));
-    const minAddr = out.reduce(
-      (min: number, b: any) => Math.min(min, b.addr || min),
-      Number.POSITIVE_INFINITY,
-    );
-    const maxEnd = out.reduce(
-      (max: number, b: any) => Math.max(max, (b.addr || 0) + (b.size || 0)),
-      0,
-    );
-
-    for (const block of [...out]) {
-      for (const target of [block.jump, block.fail]) {
-        if (
-          typeof target !== "number" ||
-          existing.has(target) ||
-          target < minAddr ||
-          target > maxEnd + 0x80
-        ) {
-          continue;
-        }
-        this.materializeLinearBlockAt(target, out, existing, maxEnd + 0x80);
-      }
-    }
-
-    return out.sort((a: any, b: any) => a.addr - b.addr);
-  }
-
-  private materializeLinearBlockAt(
-    target: number,
-    out: any[],
-    existing: Set<number>,
-    maxAddr: number,
-  ): void {
-    if (existing.has(target)) return;
-    const rawOps = this.cmdJson(`aoj 32 @ 0x${target.toString(16)}`) || [];
-    if (!Array.isArray(rawOps) || rawOps.length === 0) return;
-
-    const ops = [];
-    for (const op of rawOps) {
-      if (
-        typeof op.addr === "number" && (op.addr < target || op.addr > maxAddr)
-      ) {
-        break;
-      }
-      const type = String(op.type || "").toLowerCase();
-      const mnemonic = String(op.mnemonic || op.opcode || "")
-        .split(/\s+/)[0]
-        .toLowerCase();
-      if (type === "ill" || type === "invalid" || mnemonic === "int3") {
-        break;
-      }
-      ops.push(op);
-      if (
-        type === "ret" ||
-        type === "jmp" ||
-        type === "cjmp" ||
-        /^(ret|b|b\.[a-z]+|j[a-z]+)$/.test(mnemonic)
-      ) {
-        break;
-      }
-    }
-    if (ops.length === 0) return;
-
-    const last = ops[ops.length - 1];
-    const end = (last.addr || target) + (last.size || 1);
-    out.push({
-      addr: target,
-      size: end - target,
-      jump: typeof last.jump === "number" ? last.jump : undefined,
-      fail: typeof last.fail === "number" ? last.fail : undefined,
-      ops,
-    });
-    existing.add(target);
-  }
-
-  private materializeBlockAt(
-    target: number,
-    out: any[],
-    existing: Set<number>,
-    cases: Array<{ value: number; jump: number }>,
-  ): void {
-    if (existing.has(target)) return;
-    const allTargets = Array.from(new Set(cases.map((c) => c.jump))).sort((
-      a,
-      b,
-    ) => a - b);
-    const nextTarget = allTargets.find((addr) => addr > target);
-    const rawOps = this.cmdJson(`aoj 16 @ 0x${target.toString(16)}`) || [];
-    if (!Array.isArray(rawOps) || rawOps.length === 0) return;
-    const ops = rawOps.filter((op: any) =>
-      typeof op.addr !== "number" || nextTarget === undefined ||
-      op.addr < nextTarget
-    );
-    if (ops.length === 0) return;
-
-    const last = ops[ops.length - 1];
-    const end = (last.addr || target) + (last.size || 4);
-    out.push({
-      addr: target,
-      size: end - target,
-      jump: typeof last.jump === "number" ? last.jump : undefined,
-      fail: typeof last.fail === "number" ? last.fail : undefined,
-      ops,
-    });
-    existing.add(target);
-  }
-
-  private detectArm64ByteJumpTable(
-    block: any,
-    blocks: any[],
-  ): {
-    branch: any;
-    minVal: number;
-    maxVal: number;
-    defaultAddr?: number;
-    cases: Array<{ addr: number; value: number; jump: number }>;
-  } | undefined {
-    const ops = block.ops || [];
-    const branch = [...ops].reverse().find((op: any) =>
-      String(op.mnemonic || op.opcode || "").split(/\s+/)[0] === "br"
-    );
-    if (!branch) return undefined;
-    const branchReg = branch.reg ||
-      String(branch.opcode || branch.disasm || "").match(/^br\s+([wx]\d+)/)
-        ?.[1];
-    if (typeof branchReg !== "string") return undefined;
-
-    const pred = blocks.find((b: any) =>
-      b.jump === block.addr || b.fail === block.addr
-    );
-    const defaultAddr = pred?.jump === block.addr ? pred?.fail : pred?.jump;
-    const cmp = [...(pred?.ops || [])].reverse().find((op: any) =>
-      String(op.type || "").toLowerCase() === "cmp" &&
-      typeof op.val === "number"
-    );
-    const maxVal = cmp?.val;
-    if (typeof maxVal !== "number" || maxVal < 1 || maxVal > 4096) {
-      return undefined;
-    }
-
-    const baseOp = ops.find((op: any) =>
-      String(op.mnemonic || op.opcode || "").split(/\s+/)[0] === "adr" &&
-      String(op.opcode || op.disasm || "").includes(branchReg) &&
-      typeof op.ptr === "number"
-    );
-    const tableOp = ops.find((op: any) =>
-      String(op.mnemonic || op.opcode || "").split(/\s+/)[0] === "ldrb" &&
-      Array.isArray(op.refs)
-    );
-    const tableRef = tableOp?.refs?.find((ref: any) =>
-      typeof ref.addr === "number" &&
-      String(ref.type || "").toUpperCase() === "DATA"
-    );
-    const scaledAdd = ops.find((op: any) =>
-      String(op.mnemonic || op.opcode || "").split(/\s+/)[0] === "add" &&
-      String(op.opcode || op.disasm || "").includes(branchReg) &&
-      String(op.opcode || op.disasm || "").includes("lsl")
-    );
-    const shift = Number(
-      String(scaledAdd?.opcode || scaledAdd?.disasm || "").match(/lsl\s+(\d+)/)
-        ?.[1] || 0,
-    );
-    if (!baseOp || !tableRef || shift < 1 || shift > 4) return undefined;
-
-    const count = maxVal + 1;
-    const tableHex = this.cmd(`p8 ${count} @ 0x${tableRef.addr.toString(16)}`)
-      .trim();
-    if (!/^[0-9a-fA-F]+$/.test(tableHex) || tableHex.length < count * 2) {
-      return undefined;
-    }
-
-    const scale = 1 << shift;
-    const cases = [];
-    for (let value = 0; value < count; value++) {
-      const index = parseInt(tableHex.slice(value * 2, value * 2 + 2), 16);
-      cases.push({
-        addr: branch.addr,
-        value,
-        jump: baseOp.ptr + index * scale,
-      });
-    }
-    return {
-      branch,
-      minVal: 0,
-      maxVal,
-      defaultAddr: typeof defaultAddr === "number" ? defaultAddr : undefined,
-      cases,
-    };
-  }
-
-  private detectArm64SignedOffsetJumpTable(
-    block: any,
-    blocks: any[],
-  ): {
-    branch: any;
-    minVal: number;
-    maxVal: number;
-    defaultAddr?: number;
-    cases: Array<{ addr: number; value: number; jump: number }>;
-  } | undefined {
-    const ops = block.ops || [];
-    const branch = [...ops].reverse().find((op: any) =>
-      String(op.mnemonic || op.opcode || "").split(/\s+/)[0] === "br"
-    );
-    if (!branch) return undefined;
-
-    const branchReg = String(branch.opcode || branch.disasm || "").match(
-      /^br\s+([wx]\d+)/,
-    )?.[1];
-    if (typeof branchReg !== "string") return undefined;
-
-    const tableLoad = [...ops].reverse().find((op: any) => {
-      const text = String(op.opcode || op.disasm || "");
-      return text.startsWith("ldrsw ") &&
-        text.includes(branchReg) &&
-        text.includes("lsl 2") &&
-        Array.isArray(op.refs);
-    });
-    const tableRef = tableLoad?.refs?.find((ref: any) =>
-      typeof ref.addr === "number" &&
-      String(ref.type || "").toUpperCase() === "DATA"
-    );
-    if (!tableRef) return undefined;
-
-    const baseOp = [...ops].reverse().find((op: any) => {
-      const text = String(op.opcode || op.disasm || "");
-      return text.startsWith("adr ") && typeof op.ptr === "number";
-    });
-    if (!baseOp) return undefined;
-
-    const pred = blocks.find((b: any) =>
-      b.jump === block.addr || b.fail === block.addr
-    );
-    const defaultAddr = pred?.jump === block.addr ? pred?.fail : pred?.jump;
-
-    const cmp = [...ops, ...(pred?.ops || [])].reverse().find((op: any) =>
-      String(op.type || "").toLowerCase() === "cmp" &&
-      typeof op.val === "number"
-    );
-    const maxVal = cmp?.val;
-    if (typeof maxVal !== "number" || maxVal < 1 || maxVal > 4096) {
-      return undefined;
-    }
-
-    const count = maxVal + 1;
-    const tableHex = this.cmd(
-      `p8 ${count * 4} @ 0x${tableRef.addr.toString(16)}`,
-    ).trim();
-    if (!/^[0-9a-fA-F]+$/.test(tableHex) || tableHex.length < count * 8) {
-      return undefined;
-    }
-
-    const cases = [];
-    for (let value = 0; value < count; value++) {
-      const off = value * 8;
-      const unsigned = parseInt(
-        tableHex.slice(off + 6, off + 8) +
-          tableHex.slice(off + 4, off + 6) +
-          tableHex.slice(off + 2, off + 4) +
-          tableHex.slice(off, off + 2),
-        16,
-      );
-      const signed = unsigned > 0x7fffffff ? unsigned - 0x100000000 : unsigned;
-      cases.push({
-        addr: branch.addr,
-        value,
-        jump: baseOp.ptr + signed,
-      });
-    }
-
-    return {
-      branch,
-      minVal: 0,
-      maxVal,
-      defaultAddr: typeof defaultAddr === "number" ? defaultAddr : undefined,
-      cases,
     };
   }
 

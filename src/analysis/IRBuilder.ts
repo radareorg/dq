@@ -7,6 +7,8 @@
 
 import { Radare2Interface } from "../r2/RadareInterface.js";
 import { RegisterProfile } from "../r2/RegisterProfile.js";
+import { SwitchRecoveryPass } from "../passes/SwitchRecoveryPass.js";
+import { CFGNormalizer } from "./CFGNormalizer.js";
 import { DisassemblyParser } from "./DisassemblyParser.js";
 import { EsilParser } from "../r2/esil.js";
 import { buildLocalVarFacts, typeInfoFromR2 } from "./FunctionFacts.js";
@@ -98,7 +100,9 @@ export class IRBuilder {
     const fn = new IRFunction(name, addr, TypeInfo.integer(32));
 
     // 1) Fetch CFG
-    const cfg = this.r2.getFunctionCFG(addr);
+    const rawCfg = this.r2.getFunctionCFG(addr);
+    const switchCfg = new SwitchRecoveryPass(this.r2).recover(rawCfg);
+    const cfg = new CFGNormalizer(this.r2).normalize(switchCfg);
 
     // 2) Fetch comments
     const comments = this.r2.getComments();

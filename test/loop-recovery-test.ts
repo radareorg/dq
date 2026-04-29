@@ -1,0 +1,202 @@
+// test/loop-recovery-test.ts
+// Focused tests for conservative loop recovery and synthesis.
+
+import { LoopRecoveryPass } from "../src/passes/LoopRecoveryPass.ts";
+import { LoopSynthesizer } from "../src/structurer/LoopSynthesizer.ts";
+import {
+  AssignmentNode,
+  AstKind,
+  BinaryExpr,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+  LoopNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import {
+  AssignExpression,
+  BinaryOpExpression,
+  ConstantExpression,
+  IRBasicBlock,
+  IRConstant,
+  IRFunction,
+  IRInstruction,
+  IROpcode,
+  IRRegister,
+  RegisterExpression,
+} from "../src/ir/IR.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+function reg(name: string): IRRegister {
+  return new IRRegister(name, 32);
+}
+
+function regExpr(name: string): RegisterExpression {
+  return new RegisterExpression(reg(name));
+}
+
+function numExpr(value: number): ConstantExpression {
+  return new ConstantExpression(new IRConstant(value, 32));
+}
+
+function assign(
+  addr: number,
+  dst: RegisterExpression,
+  src: any,
+): IRInstruction {
+  return new IRInstruction(
+    addr,
+    addr + 4,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(dst, src),
+  );
+}
+
+function cjmp(
+  addr: number,
+  condCode: string,
+  jump: number,
+  fail: number,
+): IRInstruction {
+  const inst = new IRInstruction(addr, addr + 4, IROpcode.CJmp, [
+    new IRConstant(jump, 64),
+  ]);
+  (inst as any).condCode = condCode;
+  (inst as any).jump = jump;
+  (inst as any).fail = fail;
+  return inst;
+}
+
+function jmp(addr: number, target: number): IRInstruction {
+  return new IRInstruction(addr, addr + 4, IROpcode.Jmp, [
+    new IRConstant(target, 64),
+  ]);
+}
+
+function addBlock(fn: IRFunction, bb: IRBasicBlock): void {
+  fn.basicBlocks.set(bb.addr, bb);
+  if (!fn.entryBlock) fn.entryBlock = bb;
+}
+
+const fn = new IRFunction("loop", 0x100);
+const pre = new IRBasicBlock(0x100);
+const header = new IRBasicBlock(0x110);
+const body = new IRBasicBlock(0x120);
+const tail = new IRBasicBlock(0x130);
+const exit = new IRBasicBlock(0x140);
+
+const initInst = assign(0x100, regExpr("i"), numExpr(0));
+const cmpInst = new IRInstruction(0x110, 0x114, IROpcode.Cmp, [
+  reg("i"),
+  new IRConstant(10, 32),
+]);
+const branchInst = cjmp(0x114, "lt", 0x120, 0x140);
+const iterInst = assign(
+  0x130,
+  regExpr("i"),
+  new BinaryOpExpression("+", regExpr("i"), numExpr(1)),
+);
+
+pre.addInstruction(initInst);
+header.addInstruction(cmpInst);
+header.addInstruction(branchInst);
+body.addInstruction(new IRInstruction(0x120, 0x124, IROpcode.Call, []));
+tail.addInstruction(iterInst);
+tail.addInstruction(jmp(0x134, 0x110));
+pre.addSuccessor(header);
+header.addSuccessor(body);
+header.addSuccessor(exit);
+body.addSuccessor(tail);
+tail.addSuccessor(header);
+
+for (const bb of [pre, header, body, tail, exit]) addBlock(fn, bb);
+
+const recovered = new LoopRecoveryPass().analyze(fn);
+assert("recovers one natural loop", recovered.length === 1);
+assert("loop has high confidence facts", recovered[0].confidence === "high");
+assert("loop init fact is recovered", recovered[0].initInst === initInst);
+assert(
+  "loop condition branch is recovered",
+  recovered[0].condInst === branchInst,
+);
+assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
+
+const incompleteLoop = {
+  ...recovered[0],
+  initInst: undefined,
+  confidence: "low" as const,
+};
+const incompleteStmts: any[] = [
+  new ExprStmtNode(
+    [0x120, 0x124],
+    new CallExpr([0x120, 0x124], "printf", [new ConstExpr([0, 0], "Count %d")]),
+  ),
+];
+new LoopSynthesizer().synthesizeLoops(incompleteStmts, [incompleteLoop], {
+  currentInsts: [cmpInst, branchInst],
+  localVarMap: new StackSlotNameMap(),
+  mapExprFn: (expr) => expr,
+  mapOperandFn: (op: any) =>
+    op instanceof IRRegister
+      ? new VarRefExpr([0, 0], op.name)
+      : new ConstExpr([0, 0], op.value),
+  mapInstructionFn: () => undefined,
+});
+assert(
+  "synthesizer does not invent loop with missing facts",
+  incompleteStmts.every((stmt) => stmt.kind !== AstKind.Loop),
+);
+
+const initNode = new AssignmentNode(
+  [0x100, 0x104],
+  new VarRefExpr([0, 0], "i"),
+  new ConstExpr([0, 0], 0),
+);
+const printfNode = new ExprStmtNode(
+  [0x120, 0x124],
+  new CallExpr([0x120, 0x124], "printf", [
+    new ConstExpr([0, 0], "Count %d"),
+    new ConstExpr([0, 0], 123),
+  ]),
+);
+const iterNode = new AssignmentNode(
+  [0x130, 0x134],
+  new VarRefExpr([0, 0], "i"),
+  new BinaryExpr(
+    [0, 0],
+    BinaryOperator.Add,
+    new VarRefExpr([0, 0], "i"),
+    new ConstExpr([0, 0], 1),
+  ),
+);
+const stmts: any[] = [initNode, printfNode, iterNode];
+new LoopSynthesizer().synthesizeLoops(stmts, recovered, {
+  currentInsts: [cmpInst, branchInst],
+  localVarMap: new StackSlotNameMap(),
+  mapExprFn: (expr) => expr,
+  mapOperandFn: (op: any) =>
+    op instanceof IRRegister
+      ? new VarRefExpr([0, 0], op.name)
+      : new ConstExpr([0, 0], op.value),
+  mapInstructionFn: (inst) => {
+    if (inst === initInst) return initNode;
+    if (inst === iterInst) return iterNode;
+    return undefined;
+  },
+});
+
+assert("complete facts synthesize one loop", stmts.length === 1);
+assert("synthesized statement is a loop", stmts[0].kind === AstKind.Loop);
+const loop = stmts[0] as unknown as LoopNode;
+const call = (loop.body.statements[0] as ExprStmtNode).expr as CallExpr;
+assert(
+  "loop synthesis does not rewrite printf arguments",
+  (call.args[1] as ConstExpr).value === 123,
+);

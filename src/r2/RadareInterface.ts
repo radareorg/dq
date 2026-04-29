@@ -26,13 +26,30 @@ export interface InstructionInfo {
   /** Instruction address */
   addr: number;
   /** Address immediately after this instruction */
-  endAddr: number;
+  endAddr?: number;
   /** Opcode mnemonic (e.g. "mov", "add") */
-  opcode: string;
+  opcode?: string;
   /** Operand strings (e.g. registers, immediates) */
   operands?: string[];
   /** ESIL string for this instruction, if available */
   esil?: string;
+  /** Preserve radare2 JSON fields used by downstream analysis. */
+  [key: string]: any;
+}
+
+export type CFGConfidence = "high" | "medium" | "low";
+
+export type CFGProvenance =
+  | "r2-agfj"
+  | "r2-switch-op"
+  | "arm64-jump-table"
+  | "linear-materialized"
+  | "near-branch-repair";
+
+export interface CFGEdgeInfo {
+  target: number;
+  confidence: CFGConfidence;
+  provenance: CFGProvenance[];
 }
 
 /**
@@ -41,12 +58,24 @@ export interface InstructionInfo {
 export interface BasicBlockInfo {
   /** Start address of the block */
   addr: number;
+  /** Block size in bytes, when known. */
+  size?: number;
   /** List of instructions in the block */
   ops: InstructionInfo[];
   /** Successor block start addresses */
   succs: number[];
+  /** Raw jump target from radare2, if present. */
+  jump?: number;
+  /** Raw fail/fallthrough target from radare2, if present. */
+  fail?: number;
   /** Switch/jump-table metadata from radare2, if available */
   switchOp?: SwitchInfo;
+  /** Raw radare2 switch metadata before switch recovery normalizes it. */
+  rawSwitchOp?: any;
+  /** Where this block/fact came from. */
+  provenance?: CFGProvenance[];
+  /** Confidence/provenance for synthesized or repaired CFG edges. */
+  edgeProvenance?: CFGEdgeInfo[];
 }
 
 export interface SwitchCaseInfo {
@@ -61,6 +90,8 @@ export interface SwitchInfo {
   maxVal: number;
   defaultAddr?: number;
   cases: SwitchCaseInfo[];
+  confidence?: CFGConfidence;
+  provenance?: CFGProvenance[];
 }
 
 /**
@@ -97,6 +128,16 @@ export interface Radare2Interface {
    * @param addr Function start address.
    */
   getFunctionCFG(addr: number): FunctionCFG;
+
+  /**
+   * Fetch raw analyzed instructions at an address (`aoj count @ addr`).
+   */
+  getOpsAt?(addr: number, count: number): any[];
+
+  /**
+   * Fetch bytes as a hexadecimal string (`p8 size @ addr`).
+   */
+  readHex?(addr: number, size: number): string;
 
   /**
    * Retrieve the register profile (`drpj`).
