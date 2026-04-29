@@ -47,8 +47,14 @@ assert(
 
 const fallback = ArchModel.fromRegisterProfile();
 assert(
-  "fallback keeps conservative arg register list",
-  fallback.argumentIndex("rdi") >= 0,
+  "unknown arch has no argument registers",
+  fallback.getArgumentRegisters().length === 0,
+);
+assert(
+  "unknown arch records diagnostic",
+  fallback.getDiagnostics().some((msg) =>
+    msg.includes("argument registers disabled")
+  ),
 );
 assert("fallback recognizes x86 stack pointer", fallback.isStackPointer("rsp"));
 assert(

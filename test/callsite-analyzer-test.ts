@@ -60,11 +60,33 @@ function call(addr: number, target: string): IRInstruction {
   ]);
 }
 
+const arm64R2 = {
+  getRegisterProfile: () => ({
+    alias_info: [
+      { role_str: "A0", reg: "x0" },
+      { role_str: "A1", reg: "x1" },
+      { role_str: "R0", reg: "x0" },
+      { role_str: "SP", reg: "sp" },
+      { role_str: "BP", reg: "fp" },
+      { role_str: "PC", reg: "pc" },
+    ],
+    reg_info: [
+      { name: "x0", size: 64, aliases: ["w0"] },
+      { name: "w0", size: 32, parent: "x0" },
+      { name: "x1", size: 64, aliases: ["w1"] },
+      { name: "w1", size: 32, parent: "x1" },
+      { name: "sp", size: 64 },
+      { name: "fp", size: 64, aliases: ["x29"] },
+      { name: "pc", size: 64 },
+    ],
+  }),
+};
+
 function analyzer(
   insts: IRInstruction[],
   snapshots?: Map<number, CallSiteSnapshot>,
 ) {
-  const callArgRecovery = new CallArgRecovery();
+  const callArgRecovery = new CallArgRecovery(arm64R2 as any);
   const exprMapper = new ExprMapper({
     currentInsts: insts,
     localVarMap: new StackSlotNameMap(),

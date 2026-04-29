@@ -76,24 +76,6 @@ export function altWidthReg(reg: string): string | undefined {
   return undefined;
 }
 
-export function getDefaultArgRegisters(): string[] {
-  // Combined conservative default supporting ARM64 and x86-64 order
-  return [
-    "x0",
-    "x1",
-    "x2",
-    "x3",
-    "x4",
-    "x5",
-    "rdi",
-    "rsi",
-    "rdx",
-    "rcx",
-    "r8",
-    "r9",
-  ];
-}
-
 export class ArchModel {
   private argRegs: string[] = [];
   private returnRegs = new Set<string>();
@@ -104,19 +86,22 @@ export class ArchModel {
   private canonicalByAlias = new Map<string, string>();
   private registerSizes = new Map<string, number>();
   private hasRegisterProfile = false;
+  private diagnostics: string[] = [];
 
   static fromRadare2(r2?: unknown): ArchModel {
     try {
       const profile = (r2 as any)?.getRegisterProfile?.();
       return ArchModel.fromRegisterProfile(profile);
     } catch (_e) {
-      return new ArchModel();
+      return ArchModel.unknown("missing register profile");
     }
   }
 
   static fromRegisterProfile(profile?: any): ArchModel {
     const model = new ArchModel();
-    if (!profile || typeof profile !== "object") return model;
+    if (!profile || typeof profile !== "object") {
+      return ArchModel.unknown("missing register profile");
+    }
     model.hasRegisterProfile = true;
 
     const aliases = Array.isArray(profile.alias_info) ? profile.alias_info : [];
@@ -172,15 +157,27 @@ export class ArchModel {
     return model;
   }
 
+  private static unknown(reason: string): ArchModel {
+    const model = new ArchModel();
+    model.diagnostics.push(`${reason}; argument registers disabled`);
+    return model;
+  }
+
   canonicalRegister(name: string | undefined): string | undefined {
     if (!name) return undefined;
     return this.canonicalByAlias.get(name) || this.preferredAlias(name);
   }
 
   getArgumentRegisters(): string[] {
-    return this.argRegs.length > 0
-      ? [...this.argRegs]
-      : getDefaultArgRegisters();
+    return [...this.argRegs];
+  }
+
+  getDiagnostics(): string[] {
+    return [...this.diagnostics];
+  }
+
+  hasArgumentRegisterFacts(): boolean {
+    return this.argRegs.length > 0;
   }
 
   argumentIndex(regName: string): number {

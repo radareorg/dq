@@ -29,6 +29,7 @@ export class CallArgRecovery {
   private cachedArgRegs: string[] | null = null;
   private r2?: Radare2Interface;
   private arch: ArchModel;
+  private loggedArchDiagnostics = false;
 
   constructor(r2?: Radare2Interface) {
     this.r2 = r2;
@@ -41,6 +42,7 @@ export class CallArgRecovery {
   getArgRegisters(): string[] {
     if (this.cachedArgRegs) return this.cachedArgRegs;
     this.cachedArgRegs = this.arch.getArgumentRegisters();
+    this.logArchDiagnostics();
     return this.cachedArgRegs;
   }
 
@@ -275,5 +277,14 @@ export class CallArgRecovery {
 
   private isArgumentRegister(regName: string): boolean {
     return this.arch.argumentIndex(regName) >= 0;
+  }
+
+  private logArchDiagnostics(): void {
+    if (this.loggedArchDiagnostics) return;
+    this.loggedArchDiagnostics = true;
+
+    for (const diagnostic of this.arch.getDiagnostics()) {
+      this.log.warn(diagnostic);
+    }
   }
 }
