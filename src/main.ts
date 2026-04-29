@@ -172,6 +172,8 @@ function runDecompiler(options: DecompilerOptions): void {
                   hasInit: !!l.initInst,
                   hasCond: !!l.condInst,
                   hasIter: !!l.iterInst,
+                  iterLocationKey: l.iterLocationKey,
+                  missingFacts: l.missingFacts,
                 })),
               ),
           );

@@ -135,18 +135,7 @@ export class CCodeGenerator implements CodeGenerator {
             const cond = n.condition
               ? this.generateExpression(n.condition, indentLevel)
               : "";
-            // Prefer a clean 'var++' derived from condition or init; ignore noisy iter nodes
-            let iter = "";
-            let vname: string | null = null;
-            const mcond = cond.match(/([A-Za-z_][A-Za-z0-9_]*)\s*[<>=]/);
-            if (mcond) vname = mcond[1];
-            if (!vname && init) {
-              const minit = init.match(/([A-Za-z_][A-Za-z0-9_]*)\s*=/);
-              if (minit) vname = minit[1];
-            }
-            iter = vname
-              ? `${vname}++`
-              : (n.iter ? this.formatForIter(n.iter) : "");
+            const iter = n.iter ? this.formatForIter(n.iter) : "";
             return `${pad}for (${init}; ${cond}; ${iter}) ${
               this.wrapBlockOrStmt(n.body, indentLevel)
             }`;

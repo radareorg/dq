@@ -5,7 +5,13 @@
 // IRInstructions into AST statements.
 // -----------------------------------------------------------------------------
 
-import { IRBasicBlock, IRFunction, IRInstruction } from "../ir/IR.js";
+import {
+  IRBasicBlock,
+  IRFunction,
+  IRInstruction,
+  IRMemoryRef,
+  MemoryExpression,
+} from "../ir/IR.js";
 import { Radare2Interface } from "../r2/RadareInterface.js";
 import { BlockNode, FunctionNode, VarRefExpr } from "../ast/HighLevelAST.js";
 import { TypeInfo } from "../ir/IR.js";
@@ -166,11 +172,10 @@ export class Structurer {
         currentInsts: this.currentInsts,
         localVarMap: this.localVarMap,
         mapExprFn: (expr) => this.exprMapper.mapExpr(expr),
+        mapOperandFn: (op) => this.mapConditionOperand(op),
         mapInstructionFn: (inst) => this.instMapper.mapInstruction(inst),
       },
     );
-
-    this.loopSynthesizer.moveTrailingPrintfIntoLoop(fnNode.body.statements);
 
     // Ensure local declarations exist
     this.astFixup.ensureLocalDeclarations(
@@ -201,7 +206,6 @@ export class Structurer {
 
     // Reduce to meaningful statements
     const reduced = this.prologueFilter.reduceToMeaningful(filtered);
-    this.cfSynthesizer.moveTrailingPrintfIntoLoop(reduced);
 
     // Ensure return statement
     this.astFixup.ensureReturn(reduced, end);
@@ -316,6 +320,9 @@ export class Structurer {
   }
 
   private mapConditionOperand(op: any): any {
+    if (op instanceof IRMemoryRef) {
+      return this.exprMapper.mapExpr(new MemoryExpression(op));
+    }
     const mapped = this.exprMapper.mapOperand(op);
     if (mapped instanceof VarRefExpr) {
       const argIndex = this.callArgRecovery.getArgumentIndex(mapped.name);
