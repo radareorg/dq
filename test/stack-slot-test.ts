@@ -62,11 +62,12 @@ const strInst = new IRInstruction(
   undefined,
   "str",
 );
+(strInst as any).opType = "store";
 const recovered = stackStoreSlotFromInstruction(strInst);
 assert("arm str recovers memory operand slot", recovered?.base === "sp");
 assert("arm str recovers memory operand offset", recovered?.offset === 0);
 
-const bracketedStrInst = new IRInstruction(
+const displayOnlyStrInst = new IRInstruction(
   0x1004,
   0x1008,
   IROpcode.Assign,
@@ -78,9 +79,8 @@ const bracketedStrInst = new IRInstruction(
   undefined,
   "str",
 );
-const bracketed = stackStoreSlotFromInstruction(bracketedStrInst);
-assert("arm str recovers bracketed stack register", bracketed?.base === "sp");
+const displayOnly = stackStoreSlotFromInstruction(displayOnlyStrInst);
 assert(
-  "arm str bracketed stack offset defaults to zero",
-  bracketed?.offset === 0,
+  "display-only bracketed stack operand is ignored",
+  displayOnly === undefined,
 );

@@ -8,7 +8,6 @@ import {
   IRInstruction,
   IRMemoryRef,
   IROpcode,
-  IRRegister,
   MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.js";
@@ -93,72 +92,15 @@ export class CallArgRecovery {
         const pi = insts[k];
         if (!pi) continue;
 
-        // Direct pattern match: 'mov dword [esp], str.NAME'
-        try {
-          const raw = pi.toString();
-          if (/dword\s*\[esp/.test(raw)) {
-            const m = raw.match(/(str\.[A-Za-z0-9_:\$]+)/);
-            if (m && m[1]) {
-              return [new VarRefExpr([0, 0], m[1])];
-            }
-            const mh = raw.match(/0x[0-9a-fA-F]+/);
-            if (mh) {
-              const addr = Number(mh[0]);
-              try {
-                const nm = (this.r2 as any)?.getNameAt?.(addr);
-                if (nm && typeof nm === "string" && /^str\./.test(nm)) {
-                  return [new VarRefExpr([0, 0], nm)];
-                }
-                const ps = (this.r2 as any)?.getStringAt?.(addr);
-                if (ps && ps.string) {
-                  return [new ConstExpr([0, 0], ps.string)];
-                }
-              } catch (e) {}
-            }
-          }
-        } catch (e) {}
+        const store = this.stackStoreOperands(pi);
+        if (!store) continue;
 
-        let dst: any, src: any;
-        if (pi.expr instanceof AssignExpression) {
-          dst = (pi.expr as AssignExpression).dst;
-          src = (pi.expr as AssignExpression).src;
-        } else if (pi.operands && pi.operands.length >= 2) {
-          dst = pi.operands[0];
-          src = pi.operands[1];
-        } else continue;
-
-        let mr: any = undefined;
-        if (dst instanceof MemoryExpression) mr = dst.memref;
-        else if (
-          dst &&
-          (dst as any).base !== undefined &&
-          (dst as any).offset !== undefined
-        ) {
-          mr = dst as any;
-        }
-        if (!mr || !mr.base || mr.base.name === undefined) continue;
-
+        const { memref: mr, src } = store;
+        if (!mr.base || mr.base.name === undefined) continue;
         const bname = String(mr.base.name).toLowerCase();
-        if (!/^(sp|esp|rsp)$/.test(bname)) continue;
+        if (!this.isStackArgumentBase(bname)) continue;
 
-        let mapped: any = undefined;
-        try {
-          if (src instanceof ConstantExpression) mapped = mapExprFn(src);
-          else if (src instanceof IRConstant) {
-            mapped = mapExprFn(new ConstantExpression(src as any));
-          } else {
-            const sname = src &&
-              (src.name ||
-                (src.register && src.register.name) ||
-                (typeof src.toString === "function"
-                  ? src.toString()
-                  : undefined));
-            if (sname && /^str\./.test(String(sname))) {
-              mapped = new VarRefExpr([0, 0], String(sname));
-            }
-          }
-        } catch (e) {}
-
+        const mapped = this.mapStackStoreSource(src, mapExprFn);
         if (mapped) {
           const off = Number(mr.offset) || 0;
           stores.push({ off, mapped });
@@ -171,6 +113,65 @@ export class CallArgRecovery {
       return stores.map((s) => s.mapped);
     }
     return [];
+  }
+
+  private stackStoreOperands(
+    inst: IRInstruction,
+  ): { memref: IRMemoryRef; src: any } | undefined {
+    if (inst.expr instanceof AssignExpression) {
+      const dst = inst.expr.dst;
+      if (dst instanceof MemoryExpression) {
+        return { memref: dst.memref, src: inst.expr.src };
+      }
+    }
+
+    const operands = inst.operands || [];
+    if ((inst as any).opType !== "store" || operands.length < 2) {
+      return undefined;
+    }
+
+    const memIndex = operands.findIndex((op) => op instanceof IRMemoryRef);
+    if (memIndex < 0) return undefined;
+    return {
+      memref: operands[memIndex] as IRMemoryRef,
+      src: operands[memIndex === 0 ? 1 : 0],
+    };
+  }
+
+  private isStackArgumentBase(base: string): boolean {
+    return base === "sp" || base === "esp" || base === "rsp";
+  }
+
+  private mapStackStoreSource(src: any, mapExprFn: (expr: any) => any): any {
+    try {
+      if (src instanceof ConstantExpression) return mapExprFn(src);
+      if (src instanceof IRConstant) {
+        const resolved = this.mapConstantAddress(src);
+        if (resolved) return resolved;
+        return mapExprFn(new ConstantExpression(src));
+      }
+
+      const name = src?.name || src?.register?.name;
+      if (typeof name === "string" && name.startsWith("str.")) {
+        return new VarRefExpr([0, 0], name);
+      }
+    } catch (e) {}
+    return undefined;
+  }
+
+  private mapConstantAddress(src: IRConstant): any {
+    const value = Number(src.value);
+    if (!Number.isFinite(value)) return undefined;
+
+    const name = (this.r2 as any)?.getNameAt?.(value);
+    if (typeof name === "string" && name.startsWith("str.")) {
+      return new VarRefExpr([0, 0], name);
+    }
+
+    const stringAt = (this.r2 as any)?.getStringAt?.(value);
+    return typeof stringAt?.string === "string"
+      ? new ConstExpr([0, 0], stringAt.string)
+      : undefined;
   }
 
   /**

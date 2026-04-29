@@ -5,7 +5,6 @@ import {
   AssignExpression,
   IRInstruction,
   IRMemoryRef,
-  IRRegister,
   MemoryExpression,
 } from "../ir/IR.js";
 import { getFrameAliases, isStackBase } from "../arch/ArchUtils.js";
@@ -98,26 +97,14 @@ export function stackStoreSlotFromInstruction(
     }
   }
 
-  const mnemonic = (inst.mnemonic || "").toLowerCase();
-  const operands = inst.operands || [];
-  if (/^st/.test(mnemonic)) {
-    const memorySlot = operands
-      .filter((op): op is IRMemoryRef => op instanceof IRMemoryRef)
-      .map((op) => stackSlotFromMemoryRef(op))
-      .find((slot): slot is StackSlotId => !!slot);
-    if (memorySlot) return memorySlot;
-
-    return operands
-      .filter((op): op is IRRegister => op instanceof IRRegister)
-      .map((op) => stackSlotFromBracketedRegister(op))
-      .find((slot): slot is StackSlotId => !!slot);
+  if ((inst as any).opType !== "store") {
+    return undefined;
   }
 
-  if (/^mov/.test(mnemonic) && operands[0] instanceof IRMemoryRef) {
-    return stackSlotFromMemoryRef(operands[0]);
-  }
-
-  return undefined;
+  return (inst.operands || [])
+    .filter((op): op is IRMemoryRef => op instanceof IRMemoryRef)
+    .map((op) => stackSlotFromMemoryRef(op))
+    .find((slot): slot is StackSlotId => !!slot);
 }
 
 export function stackSlotFromBaseOffset(
@@ -158,14 +145,4 @@ function canonicalStackBase(base: string): string {
 
 function stackSlotBaseRole(base: string): StackSlotBaseRole {
   return FRAME_BASES.has(base) ? "frame" : "stack";
-}
-
-function stackSlotFromBracketedRegister(
-  reg: IRRegister,
-): StackSlotId | undefined {
-  const match = reg.name.match(/^\[([a-z][a-z0-9]*)(?:,\s*#?(-?\d+))?\]$/i);
-  if (!match) return undefined;
-  const offset = match[2] ? Number(match[2]) : 0;
-  if (!Number.isFinite(offset)) return undefined;
-  return stackSlotFromBaseOffset(match[1], offset, reg.size);
 }

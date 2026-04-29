@@ -3,11 +3,9 @@
 
 import {
   AssignExpression,
-  ConstantExpression,
   IRInstruction,
   IROpcode,
   IRRegister,
-  MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.js";
 import {
@@ -18,7 +16,6 @@ import {
   BlockNode,
   CallExpr,
   ConditionalExpr,
-  ConstExpr,
   ExprStmtNode,
   FunctionNode,
   IfNode,
@@ -40,10 +37,7 @@ export class ControlFlowSynthesizer {
    */
   hasConditionalFlow(insts: IRInstruction[]): boolean {
     return insts.some(
-      (ci) =>
-        ci.opcode === IROpcode.Cmov ||
-        ci.opcode === IROpcode.CJmp ||
-        (ci.mnemonic && /csel|cmov/i.test(ci.mnemonic)),
+      (ci) => ci.opcode === IROpcode.Cmov || ci.opcode === IROpcode.CJmp,
     );
   }
 
@@ -192,42 +186,14 @@ export class ControlFlowSynthesizer {
     mapExprFn: (expr: any) => any,
     mapOperandFn: (op: any) => any,
   ): { dst: string; expr: ConditionalExpr } | undefined {
-    if (!inst) return undefined;
-
-    const mnemonic = (inst.mnemonic || "").toLowerCase();
-    const disasm = (inst as any).disasm as string | undefined;
-
-    const isCsel = inst.opcode === IROpcode.Cmov ||
-      mnemonic.includes("csel") ||
-      (disasm ? disasm.trim().startsWith("csel") : false);
-
-    if (!isCsel) return undefined;
-
-    let dstReg: string | undefined;
-    let trueReg: string | undefined;
-    let falseReg: string | undefined;
-    let condCode: string | undefined;
-
-    if (Array.isArray(inst.operands) && inst.operands.length >= 3) {
-      const [op0, op1, op2] = inst.operands;
-      if (op0 instanceof IRRegister) dstReg = op0.name;
-      if (op1 instanceof IRRegister) trueReg = op1.name;
-      if (op2 instanceof IRRegister) falseReg = op2.name;
-      if (inst.operands.length >= 4) {
-        const raw = inst.operands[3];
-        if (raw?.toString) condCode = raw.toString().toLowerCase();
-      }
+    if (inst?.opcode !== IROpcode.Cmov || inst.operands.length < 3) {
+      return undefined;
     }
 
-    const text = disasm || inst.toString();
-    const regex = /c(?:sel|mov)\s+([\w]+),\s*([\w]+),\s*([\w]+),\s*([a-z]+)/i;
-    const match = text.match(regex);
-    if (match) {
-      dstReg = dstReg || match[1];
-      trueReg = trueReg || match[2];
-      falseReg = falseReg || match[3];
-      condCode = condCode || match[4].toLowerCase();
-    }
+    const dstReg = this.registerName(inst.operands[0]);
+    const trueReg = this.registerName(inst.operands[1]);
+    const falseReg = this.registerName(inst.operands[2]);
+    const condCode = this.conditionCode(inst);
 
     if (!dstReg || !trueReg || !falseReg) return undefined;
 
@@ -312,5 +278,16 @@ export class ControlFlowSynthesizer {
       dst: dstReg,
       expr: new ConditionalExpr(condRange, condition, trueAst, falseAst),
     };
+  }
+
+  private registerName(operand: unknown): string | undefined {
+    return operand instanceof IRRegister ? operand.name : undefined;
+  }
+
+  private conditionCode(inst: IRInstruction): string | undefined {
+    const raw = (inst as any).condCode;
+    return typeof raw === "string" && raw.length > 0
+      ? raw.toLowerCase()
+      : undefined;
   }
 }

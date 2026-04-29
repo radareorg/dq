@@ -81,7 +81,9 @@ export class Radare2Client implements Radare2Interface {
     }
     const func = arr[0];
     const blocks = this.augmentMissingNearBranchTargets(
-      this.augmentSwitchBlocks(func.blocks || []),
+      this.augmentSwitchBlocks(
+        this.enrichOpsWithStructuredOperands(func.blocks || [], addr),
+      ),
     );
     const blockAddrs = new Set(blocks.map((b: any) => b.addr));
     return {
@@ -137,6 +139,54 @@ export class Radare2Client implements Radare2Interface {
           switchOp,
         };
       }),
+    };
+  }
+
+  private enrichOpsWithStructuredOperands(blocks: any[], addr: number): any[] {
+    const opCount = blocks.reduce(
+      (count, block) =>
+        count + (Array.isArray(block.ops) ? block.ops.length : 0),
+      0,
+    );
+    if (opCount === 0) return blocks;
+
+    const structured = this.structuredOpsByAddress(addr, opCount + 32);
+    if (structured.size === 0) return blocks;
+
+    return blocks.map((block) => ({
+      ...block,
+      ops: (block.ops || []).map((op: any) =>
+        this.mergeStructuredOp(op, structured)
+      ),
+    }));
+  }
+
+  private structuredOpsByAddress(
+    addr: number,
+    count: number,
+  ): Map<number, any> {
+    const ops = this.cmdJson(`aoj ${count} @ 0x${addr.toString(16)}`);
+    const byAddress = new Map<number, any>();
+    if (!Array.isArray(ops)) return byAddress;
+    for (const op of ops) {
+      const opAddr = op?.addr ?? op?.offset;
+      if (typeof opAddr === "number") byAddress.set(opAddr, op);
+    }
+    return byAddress;
+  }
+
+  private mergeStructuredOp(op: any, structured: Map<number, any>): any {
+    const opAddr = op?.addr ?? op?.offset;
+    const match = typeof opAddr === "number"
+      ? structured.get(opAddr)
+      : undefined;
+    if (!match) return op;
+    return {
+      ...op,
+      mnemonic: op.mnemonic ?? match.mnemonic,
+      type: op.type ?? match.type,
+      cond: op.cond ?? match.cond,
+      opex: op.opex ?? match.opex,
     };
   }
 
