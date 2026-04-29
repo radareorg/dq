@@ -160,7 +160,9 @@ export class CCodeGenerator implements CodeGenerator {
           this.generateExpression(n.expr, indentLevel)
         }) {\n`;
         for (const c of n.cases) {
-          str += this.generateStatement(c, indentLevel + 1) + "\n";
+          str +=
+            this.generateStatement(c, indentLevel + 1).replace(/\n+$/, "") +
+            "\n";
         }
         str += `${pad}}`;
         return str;
