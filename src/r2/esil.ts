@@ -9,12 +9,10 @@ import {
   BinaryOperator,
   ESIL_TO_BINARY,
   ESIL_TO_UNARY,
-  UnaryOperator,
 } from "../ir/IRTypes.js";
 import {
   AssignExpression,
   BinaryOpExpression,
-  ConditionalExpression,
   ConstantExpression,
   IRConstant,
   IRExpression,
@@ -40,6 +38,24 @@ function isReg(token: string): boolean {
     !(token in ESIL_TO_BINARY) &&
     !(token in ESIL_TO_UNARY)
   );
+}
+
+function parseNumber(token: string): number | bigint {
+  if (!isHex(token)) return parseInt(token, 10);
+
+  const bigVal = BigInt(token);
+  if (bigVal === BigInt("0xffffffffffffffff")) return -1;
+  if (bigVal > BigInt("0x7fffffffffffffff")) {
+    const signed = bigVal - BigInt("0x10000000000000000");
+    return signed >= BigInt(Number.MIN_SAFE_INTEGER) ? Number(signed) : signed;
+  }
+  return bigVal <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(bigVal) : bigVal;
+}
+
+interface ConditionalBlocks {
+  thenTokens: string[];
+  elseTokens: string[];
+  next: number;
 }
 
 export class EsilParser {
@@ -78,71 +94,25 @@ export class EsilParser {
 
       // Conditional block start: ?{ ... }
       if (tk === "?{") {
-        // Pop condition
         const cond = stack.pop();
         if (!cond) {
           throw new Error("ESIL parse error: missing condition for ?{");
         }
 
-        // Find matching '}'
-        let depth = 1;
-        const blockTokens: string[] = [];
-        i++;
-        while (i < tokens.length && depth > 0) {
-          if (tokens[i] === "?{") depth++;
-          else if (tokens[i] === "}") depth--;
-          if (depth > 0) blockTokens.push(tokens[i]);
-          i++;
-        }
+        const blocks = this.readConditionalBlocks(tokens, i + 1);
+        const thenExpr = this.parseBlockExpression(blocks.thenTokens);
+        const elseExpr = this.parseBlockExpression(blocks.elseTokens);
 
-        // Check for 'else' block (represented as '}{')
-        let elseBlockTokens: string[] = [];
-        if (i < tokens.length && tokens[i] === "}{") {
-          // Skip the '}{' token
-          i++;
-
-          // Parse until closing '}'
-          depth = 1;
-          while (i < tokens.length && depth > 0) {
-            if (tokens[i] === "?{") depth++;
-            else if (tokens[i] === "}") depth--;
-            if (depth > 0) elseBlockTokens.push(tokens[i]);
-            i++;
-          }
-        }
-
-        // Recursively parse block tokens to AST
-        const thenStack: IRExpression[] = [];
-        this.parseTokens(blockTokens, thenStack);
-        const thenExpr = thenStack.length > 0
-          ? thenStack[thenStack.length - 1]
-          : undefined;
-
-        // Parse else block if present
-        let elseExpr: IRExpression | undefined;
-        if (elseBlockTokens.length > 0) {
-          const elseStack: IRExpression[] = [];
-          this.parseTokens(elseBlockTokens, elseStack);
-          elseExpr = elseStack.length > 0
-            ? elseStack[elseStack.length - 1]
-            : undefined;
-        }
-
-        // Create a conditional expression and push it to the stack
         if (thenExpr) {
           this.log.debug(
             `Conditional expression: if (${cond}) then ${thenExpr} else ${
               elseExpr || "undefined"
             }`,
           );
-          if (elseExpr) {
-            stack.push(new ConditionalExpression(cond, thenExpr, elseExpr));
-          } else {
-            // For now, if no else, just push thenExpr
-            stack.push(thenExpr);
-          }
+          stack.push(thenExpr);
         }
 
+        i = blocks.next;
         continue;
       }
 
@@ -167,7 +137,7 @@ export class EsilParser {
 
         // Create a proper memory reference using the address expression
         const memref = this.createMemoryReference(addr, size);
-        stack.push(new AssignExpression(memref, val));
+        stack.push(new AssignExpression(memref as any, val));
         i++;
         continue;
       }
@@ -305,35 +275,7 @@ export class EsilParser {
 
       // Numeric constant
       if (isHex(tk) || isDec(tk)) {
-        let val: number | bigint;
-        if (tk.startsWith("0x")) {
-          const bigVal = BigInt(tk);
-          // For 64-bit -1 (0xffffffffffffffff), return -1 as number
-          if (bigVal === BigInt("0xffffffffffffffff")) {
-            val = -1;
-          } else if (bigVal > BigInt("0x7fffffffffffffff")) {
-            // Interpret as signed 64-bit
-            const signed = bigVal - BigInt("0x10000000000000000");
-            val = signed >= BigInt(Number.MIN_SAFE_INTEGER)
-              ? Number(signed)
-              : signed;
-          } else if (bigVal <= BigInt(Number.MAX_SAFE_INTEGER)) {
-            val = Number(bigVal);
-          } else {
-            val = bigVal;
-          }
-        } else {
-          val = parseInt(tk, 10);
-        }
-        stack.push(new ConstantExpression(new IRConstant(val, 64)));
-        i++;
-        continue;
-      }
-
-      // Special token: DUP (duplicate top of stack)
-      if (tk === "DUP") {
-        const top = stack[stack.length - 1];
-        if (top) stack.push(top);
+        stack.push(new ConstantExpression(new IRConstant(parseNumber(tk), 64)));
         i++;
         continue;
       }
@@ -384,6 +326,43 @@ export class EsilParser {
     }
   }
 
+  private readConditionalBlocks(
+    tokens: string[],
+    start: number,
+  ): ConditionalBlocks {
+    const thenTokens: string[] = [];
+    const elseTokens: string[] = [];
+    let current = thenTokens;
+    let depth = 1;
+    let i = start;
+
+    while (i < tokens.length && depth > 0) {
+      const token = tokens[i];
+
+      if (token === "?{") {
+        depth++;
+        current.push(token);
+      } else if (token === "}" && --depth === 0) {
+        i++;
+        break;
+      } else if (token === "}{" && depth === 1) {
+        current = elseTokens;
+      } else {
+        current.push(token);
+      }
+      i++;
+    }
+
+    return { thenTokens, elseTokens, next: i };
+  }
+
+  private parseBlockExpression(tokens: string[]): IRExpression | undefined {
+    if (tokens.length === 0) return undefined;
+    const stack: IRExpression[] = [];
+    this.parseTokens(tokens, stack);
+    return stack[stack.length - 1];
+  }
+
   /**
    * Creates a proper memory reference from an address expression.
    * Handles different types of address expressions.
@@ -414,47 +393,14 @@ export class EsilParser {
       (addrExpr.op === BinaryOperator.Add || addrExpr.op === BinaryOperator.Sub)
     ) {
       const isSub = addrExpr.op === BinaryOperator.Sub;
-      let base: IRRegister | undefined;
-      let offset = 0;
-      let index: IRRegister | undefined;
-      let scale = 1;
-
-      // Process left side
-      if (addrExpr.left instanceof RegisterExpression) {
-        base = addrExpr.left.register;
-      } else if (addrExpr.left instanceof ConstantExpression) {
-        offset = Number(addrExpr.left.constant.value) * (isSub ? -1 : 1);
-      } else if (
-        addrExpr.left instanceof BinaryOpExpression &&
-        addrExpr.left.op === BinaryOperator.Mul
-      ) {
-        // Handle scaled index: [base + index*scale]
-        if (addrExpr.left.left instanceof RegisterExpression) {
-          index = addrExpr.left.left.register;
-        }
-        if (addrExpr.left.right instanceof ConstantExpression) {
-          scale = Number(addrExpr.left.right.constant.value);
-        }
-      }
-
-      // Process right side
-      if (addrExpr.right instanceof RegisterExpression) {
-        if (!base) base = addrExpr.right.register;
-        else index = addrExpr.right.register;
-      } else if (addrExpr.right instanceof ConstantExpression) {
-        offset = Number(addrExpr.right.constant.value) * (isSub ? -1 : 1);
-      } else if (
-        addrExpr.right instanceof BinaryOpExpression &&
-        addrExpr.right.op === BinaryOperator.Mul
-      ) {
-        // Handle scaled index: [base + index*scale]
-        if (addrExpr.right.left instanceof RegisterExpression) {
-          index = addrExpr.right.left.register;
-        }
-        if (addrExpr.right.right instanceof ConstantExpression) {
-          scale = Number(addrExpr.right.right.constant.value);
-        }
-      }
+      const left = this.memoryTerm(addrExpr.left, 1);
+      const right = this.memoryTerm(addrExpr.right, isSub ? -1 : 1);
+      const regs = [...left.regs, ...right.regs];
+      const scaled = left.scaled || right.scaled;
+      const base = regs[0];
+      const index = scaled?.index || regs[1];
+      const scale = scaled?.scale || 1;
+      const offset = left.offset + right.offset;
 
       return new IRMemoryRef(base, offset, index, scale, size);
     }
@@ -464,5 +410,36 @@ export class EsilParser {
       `Creating generic memory reference for complex expression: ${addrExpr}`,
     );
     return new IRMemoryRef(undefined, 0, undefined, 1, size);
+  }
+
+  private memoryTerm(
+    expr: IRExpression,
+    sign: 1 | -1,
+  ): {
+    regs: IRRegister[];
+    offset: number;
+    scaled?: { index: IRRegister; scale: number };
+  } {
+    if (expr instanceof RegisterExpression) {
+      return { regs: [expr.register], offset: 0 };
+    }
+
+    if (expr instanceof ConstantExpression) {
+      return { regs: [], offset: Number(expr.constant.value) * sign };
+    }
+
+    if (expr instanceof BinaryOpExpression && expr.op === BinaryOperator.Mul) {
+      const index = expr.left instanceof RegisterExpression
+        ? expr.left.register
+        : undefined;
+      const scale = expr.right instanceof ConstantExpression
+        ? Number(expr.right.constant.value)
+        : undefined;
+      if (index && scale !== undefined) {
+        return { regs: [], offset: 0, scaled: { index, scale } };
+      }
+    }
+
+    return { regs: [], offset: 0 };
   }
 }

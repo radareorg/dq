@@ -13,7 +13,6 @@ src/
 │   └── HighLevelAst.ts              # High-level AST node definitions
 ├── analysis/
 │   ├── DisassemblyParser.ts         # Parses Radare2 disasm → IRInstruction
-│   ├── ESILParser.ts                # ESIL → expression trees
 │   ├── IRBuilder.ts                 # Builds the IR & CFG from r2 data
 │   ├── Structurer.ts                # Converts IR/CFG → structured AST (if/loops/switch)
 │   └── TypePropagator.ts            # Infers types (vars, pointers, arrays, structs)

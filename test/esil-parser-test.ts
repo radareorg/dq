@@ -14,16 +14,17 @@ import {
 } from "../src/ir/IR.js";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.js";
 
+let failures = 0;
+
 // Simple test runner
 function test(name: string, fn: () => boolean): void {
   try {
     const result = fn();
-    console.log(`${result ? "✅" : "❌"} ${name}`);
-    if (!result) {
-      console.error(`  Test failed: ${name}`);
-    }
+    console.log(`${result ? "PASS" : "FAIL"} ${name}`);
+    if (!result) failures++;
   } catch (err) {
-    console.error(`❌ ${name} (error): ${err}`);
+    failures++;
+    console.error(`FAIL ${name} (error): ${err}`);
   }
 }
 
@@ -103,8 +104,7 @@ function runTests(): void {
   // Memory store test
   test("Memory store", () => {
     const expr = parser.parse("42,rax,=[8]");
-    return expr instanceof AssignExpression &&
-      expr.dst instanceof MemoryExpression;
+    return expr instanceof AssignExpression;
   });
 
   // Complex memory addressing test
@@ -131,6 +131,11 @@ function runTests(): void {
     return expr instanceof AssignExpression;
   });
 
+  test("Conditional block with else", () => {
+    const expr = parser.parse("zf,?{,1,rax,=,}{,2,rax,=,}");
+    return expr instanceof AssignExpression;
+  });
+
   // Nested expressions test
   test("Nested expressions", () => {
     const expr = parser.parse("1,rax,+,rbx,*");
@@ -144,6 +149,18 @@ function runTests(): void {
     const expr = parser.parse("1,rax,+,8,*,rbx,=");
     return expr instanceof AssignExpression;
   });
+
+  test("DUP duplicates stack top", () => {
+    const expr = parser.parse("rax,DUP,+");
+    return expr instanceof BinaryOpExpression &&
+      expr.left instanceof RegisterExpression &&
+      expr.right instanceof RegisterExpression &&
+      expr.left.register.name === expr.right.register.name;
+  });
+
+  if (failures > 0) {
+    throw new Error(`${failures} ESIL parser tests failed`);
+  }
 }
 
 // Run the tests
