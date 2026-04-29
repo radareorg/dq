@@ -52,6 +52,14 @@ export class CallArgRecovery {
     return this.arch.isReturnRegister(regName);
   }
 
+  isStackPointer(regName: string | undefined): boolean {
+    return this.arch.isStackPointer(regName);
+  }
+
+  pointerSizeForRegister(regName: string | undefined): number {
+    return this.arch.pointerSizeForRegister(regName);
+  }
+
   sameRegister(left: string | undefined, right: string | undefined): boolean {
     return this.arch.sameRegister(left, right);
   }
@@ -139,7 +147,7 @@ export class CallArgRecovery {
   }
 
   private isStackArgumentBase(base: string): boolean {
-    return base === "sp" || base === "esp" || base === "rsp";
+    return this.arch.isStackPointer(base);
   }
 
   private mapStackStoreSource(src: any, mapExprFn: (expr: any) => any): any {

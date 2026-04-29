@@ -304,6 +304,8 @@ export class Structurer {
       getArgumentIndex: (regName: string) =>
         this.callArgRecovery.getArgumentIndex(regName),
       getArgumentName: (index: number) => params?.[index]?.name,
+      pointerSizeForRegister: (regName: string) =>
+        this.callArgRecovery.pointerSizeForRegister(regName),
     };
   }
 

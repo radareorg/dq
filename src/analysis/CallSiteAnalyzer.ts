@@ -256,11 +256,7 @@ export class CallSiteAnalyzer {
 
   private stackArgSlot(key: string): number | undefined {
     const [base, offsetText] = key.split(":");
-    const normalizedBase = base?.toLowerCase();
-    if (
-      normalizedBase !== "sp" && normalizedBase !== "esp" &&
-      normalizedBase !== "rsp"
-    ) {
+    if (!this.ctx.callArgRecovery.isStackPointer(base?.toLowerCase())) {
       return undefined;
     }
 

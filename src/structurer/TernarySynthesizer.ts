@@ -37,6 +37,7 @@ export interface TernarySynthesisContext {
   mapOperandFn: (op: any) => any;
   getArgumentIndex?: (regName: string) => number;
   getArgumentName?: (index: number) => string | undefined;
+  pointerSizeForRegister?: (regName: string) => number;
 }
 
 interface RecoveredInitializer {
@@ -375,7 +376,8 @@ export class TernarySynthesizer {
     const baseName = base?.name;
     if (!baseName || ctx.getArgumentIndex?.(baseName) !== 1) return undefined;
 
-    const wordSize = this.pointerSize(base);
+    const wordSize = ctx.pointerSizeForRegister?.(base.name) ??
+      this.pointerSize(base);
     if (ref.offset <= 0 || ref.offset % wordSize !== 0) return undefined;
 
     return new ArrayAccessExpr(

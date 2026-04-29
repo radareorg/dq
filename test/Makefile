@@ -203,6 +203,7 @@ test-hello-x64:
 ## TypeScript-based test runner
 test-ts:
 	@echo "==== Running TypeScript-based tests ===="
+	@deno run --sloppy-imports --allow-read arch-model-test.ts
 	@deno run --sloppy-imports --allow-read disassembly-parser-structured-test.ts
 	@deno run --sloppy-imports --allow-read stack-slot-test.ts
 	@deno run --sloppy-imports --allow-read prologue-filter-test.ts

@@ -101,6 +101,8 @@ export class ArchModel {
   private baseRegs = new Set<string>();
   private pcRegs = new Set<string>();
   private aliasGroups = new Map<string, Set<string>>();
+  private canonicalByAlias = new Map<string, string>();
+  private registerSizes = new Map<string, number>();
   private hasRegisterProfile = false;
 
   static fromRadare2(r2?: unknown): ArchModel {
@@ -138,7 +140,12 @@ export class ArchModel {
     const regs = Array.isArray(profile.reg_info) ? profile.reg_info : [];
     for (const reg of regs) {
       const names = new Set<string>();
-      if (typeof reg?.name === "string") names.add(reg.name);
+      if (typeof reg?.name === "string") {
+        names.add(reg.name);
+        if (typeof reg?.size === "number") {
+          model.registerSizes.set(reg.name, reg.size);
+        }
+      }
       if (typeof reg?.parent === "string") names.add(reg.parent);
       if (Array.isArray(reg?.aliases)) {
         for (const alias of reg.aliases) {
@@ -146,14 +153,28 @@ export class ArchModel {
         }
       }
       model.addAliasGroup(names);
+      if (typeof reg?.name === "string") {
+        const canonical = typeof reg?.parent === "string"
+          ? reg.parent
+          : reg.name;
+        for (const name of names) model.canonicalByAlias.set(name, canonical);
+      }
     }
 
     for (const reg of [...model.argRegs, ...model.returnRegs]) {
       const alt = altWidthReg(reg);
-      if (alt) model.addAliasGroup(new Set([reg, alt]));
+      if (alt) {
+        model.addAliasGroup(new Set([reg, alt]));
+        model.canonicalByAlias.set(alt, model.canonicalRegister(reg) ?? reg);
+      }
     }
 
     return model;
+  }
+
+  canonicalRegister(name: string | undefined): string | undefined {
+    if (!name) return undefined;
+    return this.canonicalByAlias.get(name) || this.preferredAlias(name);
   }
 
   getArgumentRegisters(): string[] {
@@ -203,14 +224,35 @@ export class ArchModel {
   }
 
   isStackBase(name: string | undefined): boolean {
+    return this.isStackPointer(name) || this.isFramePointer(name);
+  }
+
+  isStackPointer(name: string | undefined): boolean {
     if (!name) return false;
-    return this.stackRegs.has(name) || this.baseRegs.has(name) ||
-      isStackBase(name);
+    for (const reg of this.stackRegs) {
+      if (this.sameRegister(reg, name)) return true;
+    }
+    return ["sp", "rsp", "esp"].includes(name);
+  }
+
+  isFramePointer(name: string | undefined): boolean {
+    if (!name) return false;
+    for (const reg of this.baseRegs) {
+      if (this.sameRegister(reg, name)) return true;
+    }
+    return ["fp", "x29", "rbp", "ebp", "bp"].includes(name);
   }
 
   isProgramCounter(name: string | undefined): boolean {
     if (!name) return false;
     return this.pcRegs.has(name) || isProgramCounterReg(name);
+  }
+
+  pointerSizeForRegister(name: string | undefined): number {
+    const canonical = this.canonicalRegister(name);
+    const known = canonical ? this.registerSizes.get(canonical) : undefined;
+    const bits = known ?? registerSizeFromName(name || "");
+    return Math.max(1, Math.ceil(bits / 8));
   }
 
   private addAliasGroup(names: Set<string>): void {
@@ -223,6 +265,13 @@ export class ArchModel {
       }
     }
     for (const name of merged) this.aliasGroups.set(name, merged);
+  }
+
+  private preferredAlias(name: string): string {
+    if (/^w\d+$/.test(name)) return "x" + name.slice(1);
+    if (/^e([abcd]x|[sd]i|[sb]p)$/i.test(name)) return "r" + name.slice(1);
+    if (/^r\d+d$/i.test(name)) return name.slice(0, -1);
+    return name;
   }
 }
 
