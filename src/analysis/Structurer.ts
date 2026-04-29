@@ -5,22 +5,9 @@
 // IRInstructions into AST statements.
 // -----------------------------------------------------------------------------
 
-import {
-  AssignExpression,
-  IRBasicBlock,
-  IRFunction,
-  IRInstruction,
-  IROpcode,
-  RegisterExpression,
-} from "../ir/IR.js";
+import { IRBasicBlock, IRFunction, IRInstruction } from "../ir/IR.js";
 import { Radare2Interface } from "../r2/RadareInterface.js";
-import {
-  BlockNode,
-  CallExpr,
-  ConditionalExpr,
-  FunctionNode,
-  VarRefExpr,
-} from "../ast/HighLevelAST.js";
+import { BlockNode, FunctionNode, VarRefExpr } from "../ast/HighLevelAST.js";
 import { TypeInfo } from "../ir/IR.js";
 import { FunctionType, TypeKind } from "../ir/IRTypes.js";
 
@@ -42,7 +29,7 @@ import {
   SwitchSynthesizer,
   TernarySynthesizer,
 } from "../structurer/index.js";
-import { stackStoreSlotFromInstruction } from "../structurer/StackSlot.js";
+import { CallSiteAnalyzer } from "./CallSiteAnalyzer.js";
 
 export class Structurer {
   // Helper modules for cleaner separation of concerns
@@ -287,151 +274,21 @@ export class Structurer {
   }
 
   private buildCallSiteFacts(): Map<number, CallSiteFact> {
-    this.callSiteFacts = new Map();
-
-    for (const inst of this.currentInsts) {
-      if (!this.isCallSiteCandidate(inst)) continue;
-
-      const recovered = this.recoverCallArgsForInstruction(inst);
-      const fact: CallSiteFact = {
-        addr: inst.addr,
-        target: this.callTargetName(inst) || "<unknown>",
-        args: recovered.args,
-        confidence: recovered.args.length > 0 ? "medium" : "low",
-        provenance: recovered.provenance,
-      };
-      this.callSiteFacts.set(inst.addr, fact);
-      (inst as any).callSiteFact = fact;
-    }
-
+    this.callSiteFacts = new CallSiteAnalyzer({
+      currentInsts: this.currentInsts,
+      localVarMap: this.localVarMap,
+      exprMapper: this.exprMapper,
+      callArgRecovery: this.callArgRecovery,
+      cfSynthesizer: this.cfSynthesizer,
+      currentFunctionParams: (this as any).currentFunctionParams,
+    }).analyze();
     return this.callSiteFacts;
-  }
-
-  private isCallSiteCandidate(inst: IRInstruction): boolean {
-    if (inst.opcode === IROpcode.Call || inst.isCall()) return true;
-    return inst.opcode === IROpcode.Jmp &&
-      this.looksLikeFunctionName(this.callTargetName(inst));
-  }
-
-  private callTargetName(inst: IRInstruction): string | undefined {
-    const displayOperands = (inst as any).displayOperands;
-    const operand = Array.isArray(displayOperands) && displayOperands.length > 0
-      ? displayOperands[0]
-      : inst.operands?.[0];
-    if (!operand) return undefined;
-    const name = operand.toString?.() ?? String(operand);
-    return name || undefined;
-  }
-
-  private looksLikeFunctionName(name: string | undefined): boolean {
-    return !!name &&
-      /^(?:sym\.|fcn\.|sub\.)/.test(name) &&
-      !/^sym\.func\.[0-9a-f]+$/i.test(name);
   }
 
   /** Recover call arguments from precomputed callsite facts. */
   private recoverCallArgs(callInst: IRInstruction): any[] {
     const fact = this.callSiteFacts.get(callInst.addr);
-    if (fact) return fact.args;
-    return this.recoverCallArgsForInstruction(callInst).args;
-  }
-
-  /** Recover call arguments by scanning backward through the flattened instruction list. */
-  private recoverCallArgsForInstruction(
-    callInst: IRInstruction,
-  ): { args: any[]; provenance: string[] } {
-    const argRegNames = this.callArgRecovery.getArgRegisters();
-    const provenance: string[] = [];
-    this.log.debug(
-      `recoverCallArgs: call @0x${callInst.addr.toString(16)} argRegNames=${
-        argRegNames.join(",")
-      }`,
-    );
-
-    const idx = this.currentInsts.findIndex(
-      (i) => i.addr === callInst.addr && i.endAddr === callInst.endAddr,
-    );
-    if (idx < 0) return { args: [], provenance };
-
-    // For stack-argument ABIs, recover arguments from reaching stack stores.
-    if (this.callArgRecovery.usesStackArguments()) {
-      const stackArgs = this.callArgRecovery.recoverStackStoreArgs(
-        this.currentInsts,
-        idx,
-        (expr: any) => this.exprMapper.mapExpr(expr),
-      );
-      if (stackArgs.length > 0) {
-        provenance.push("stack-stores");
-        return { args: stackArgs, provenance };
-      }
-    }
-
-    // Use register-based recovery for other architectures
-    const found = this.callArgRecovery.recoverRegisterArgs(
-      this.currentInsts,
-      idx,
-      (expr: any) => this.exprMapper.mapExpr(expr),
-      (op: any) => this.exprMapper.mapOperand(op),
-    );
-    if (found.size > 0) provenance.push("register-defs");
-
-    this.recoverCallResultArgument(found, idx, argRegNames);
-
-    const hasRecoveredArg = (reg: string): boolean => {
-      for (const candidate of found.keys()) {
-        if (this.callArgRecovery.sameRegister(candidate, reg)) return true;
-      }
-      return false;
-    };
-
-    // Also check for csel instructions when no nearer write was recovered
-    for (let j = idx - 1; j >= Math.max(0, idx - 100); j--) {
-      const inst = this.currentInsts[j];
-      const csel = this.cfSynthesizer.extractConditionalFromCsel(
-        inst,
-        j,
-        this.currentInsts,
-        (expr: any) => this.exprMapper.mapExpr(expr),
-        (op: any) => this.mapConditionOperand(op),
-      );
-      if (csel && argRegNames.includes(csel.dst)) {
-        if (!hasRecoveredArg(csel.dst)) {
-          found.set(csel.dst, csel.expr);
-          provenance.push("conditional-move");
-        }
-        break;
-      }
-    }
-
-    const args = this.callArgRecovery.buildArgList(found);
-
-    // If we have only one arg, try to recover a second from local variables
-    if (
-      args.length > 0 && args.length < 2 && !(args[0] instanceof CallExpr) &&
-      this.isPrintfLikeCall(callInst)
-    ) {
-      const secondArg = this.recoverSecondArgFromLocals(idx);
-      if (secondArg) {
-        args.push(secondArg);
-        provenance.push("local-store");
-      }
-    }
-
-    this.log.debug(
-      `recoverCallArgs: returning args=${
-        args.map((a: any) => a?.name || a?.value || String(a)).join(",")
-      }`,
-    );
-    return { args, provenance };
-  }
-
-  private isPrintfLikeCall(callInst: IRInstruction): boolean {
-    const name = callInst.operands.length > 0
-      ? callInst.operands[0].toString()
-      : "";
-    return /(?:^|[._])(?:printf|fprintf|sprintf|snprintf|scanf|sscanf)$/.test(
-      name,
-    );
+    return fact?.args || [];
   }
 
   private mapConditionOperand(op: any): any {
@@ -447,75 +304,5 @@ export class Structurer {
       }
     }
     return mapped;
-  }
-
-  private recoverCallResultArgument(
-    found: Map<string, any>,
-    callIdx: number,
-    argRegNames: string[],
-  ): void {
-    const retReg = argRegNames.find((reg) =>
-      this.callArgRecovery.isReturnRegister(reg)
-    );
-    if (!retReg || found.has(retReg)) return;
-
-    for (const candidate of found.keys()) {
-      if (this.callArgRecovery.sameRegister(candidate, retReg)) return;
-    }
-
-    const prevCall = this.findPreviousCallResult(callIdx, retReg);
-    if (!prevCall) return;
-
-    const fnName = this.callTargetName(prevCall) || "<unknown>";
-    found.set(
-      retReg,
-      new CallExpr([prevCall.addr, prevCall.endAddr], fnName, []),
-    );
-  }
-
-  private findPreviousCallResult(
-    callIdx: number,
-    retReg: string,
-  ): IRInstruction | undefined {
-    const names = new Set([retReg]);
-
-    for (let j = callIdx - 1; j >= Math.max(0, callIdx - 20); j--) {
-      const inst = this.currentInsts[j];
-      if (inst.opcode === IROpcode.Call || inst.isCall()) {
-        return inst;
-      }
-
-      if (!(inst.expr instanceof AssignExpression)) continue;
-      const dst = inst.expr.dst;
-      if (
-        dst instanceof RegisterExpression &&
-        Array.from(names).some((name) =>
-          this.callArgRecovery.sameRegister(name, dst.register.name)
-        )
-      ) {
-        return undefined;
-      }
-    }
-
-    return undefined;
-  }
-
-  /** Try to recover a second argument from local variable stores */
-  private recoverSecondArgFromLocals(callIdx: number): any {
-    if (!this.localVarMap) return undefined;
-
-    // Scan backward for memory stores to known locals
-    for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
-      const prev = this.currentInsts[j];
-      if (!(prev.expr instanceof AssignExpression)) continue;
-
-      const slot = stackStoreSlotFromInstruction(prev);
-      if (!slot) continue;
-
-      const name = this.localVarMap.getSlot(slot);
-      if (name) return new VarRefExpr([0, 0], name);
-    }
-
-    return undefined;
   }
 }
