@@ -105,6 +105,10 @@ assert(
   "stale snapshot records scan fallback provenance",
   staleSnapshotFact.provenance.includes("scan-fallback"),
 );
+assert(
+  "stale snapshot fallback has medium confidence",
+  staleSnapshotFact.confidence === "medium",
+);
 
 const strongSnapshotCall = call(0x2004, "getenv");
 const strongSnapshotInsts = [
@@ -130,4 +134,8 @@ assert(
 assert(
   "strong snapshot records reaching-def provenance",
   strongSnapshotFact.provenance.includes("reaching-def-register"),
+);
+assert(
+  "strong snapshot has high confidence",
+  strongSnapshotFact.confidence === "high",
 );

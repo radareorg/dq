@@ -10,13 +10,17 @@ import {
 } from "../ir/IR.js";
 import { CallExpr, ConstExpr, VarRefExpr } from "../ast/HighLevelAST.js";
 import {
-  CallArgRecovery,
-  CallSiteFact,
-  ControlFlowSynthesizer,
-  ExprMapper,
+  type CallSiteConfidence,
+  type CallSiteFact,
+  type CallSiteProvenance,
+} from "../structurer/CallSiteFact.js";
+import { CallArgRecovery } from "../structurer/CallArgRecovery.js";
+import { ControlFlowSynthesizer } from "../structurer/ControlFlowSynthesizer.js";
+import { ExprMapper } from "../structurer/ExprMapper.js";
+import {
   StackSlotNameMap,
-} from "../structurer/index.js";
-import { stackStoreSlotFromInstruction } from "../structurer/StackSlot.js";
+  stackStoreSlotFromInstruction,
+} from "../structurer/StackSlot.js";
 import { Logger } from "../utils/Logger.js";
 
 export interface CallSiteAnalyzerContext {
@@ -36,7 +40,8 @@ export interface CallSiteSnapshot {
 
 interface RecoveredArgs {
   args: any[];
-  provenance: string[];
+  confidence: CallSiteConfidence;
+  provenance: CallSiteProvenance[];
 }
 
 export class CallSiteAnalyzer {
@@ -55,7 +60,7 @@ export class CallSiteAnalyzer {
         addr: inst.addr,
         target: this.callTargetName(inst) || "<unknown>",
         args: recovered.args,
-        confidence: recovered.args.length > 0 ? "medium" : "low",
+        confidence: recovered.confidence,
         provenance: recovered.provenance,
       };
       facts.set(inst.addr, fact);
@@ -76,7 +81,7 @@ export class CallSiteAnalyzer {
     const idx = this.ctx.currentInsts.findIndex(
       (i) => i.addr === callInst.addr && i.endAddr === callInst.endAddr,
     );
-    if (idx < 0) return { args: [], provenance: [] };
+    if (idx < 0) return this.emptyRecovery();
 
     const snapshotArgs = this.recoverSnapshotArgs(callInst, idx, argRegNames);
     const scannedArgs = this.recoverScannedArgs(callInst, idx, argRegNames);
@@ -88,7 +93,7 @@ export class CallSiteAnalyzer {
     callIdx: number,
     argRegNames: string[],
   ): RecoveredArgs {
-    const provenance: string[] = [];
+    const provenance: CallSiteProvenance[] = [];
 
     if (this.ctx.callArgRecovery.usesStackArguments()) {
       const stackArgs = this.ctx.callArgRecovery.recoverStackStoreArgs(
@@ -99,6 +104,7 @@ export class CallSiteAnalyzer {
       if (stackArgs.length > 0) {
         return {
           args: stackArgs,
+          confidence: "medium",
           provenance: ["scan-fallback", "stack-stores"],
         };
       }
@@ -113,18 +119,27 @@ export class CallSiteAnalyzer {
     );
     if (found.size > 0) provenance.push("register-defs");
 
-    this.recoverCallResultArgument(found, callIdx, argRegNames);
+    this.recoverCallResultArgument(found, callIdx, argRegNames, provenance);
     this.recoverConditionalArg(found, callIdx, argRegNames, provenance);
 
     const args = this.ctx.callArgRecovery.buildArgList(found);
-    this.completePrintfArgs(callInst, callIdx, { args, provenance });
+    const recovered: RecoveredArgs = {
+      args,
+      confidence: "low",
+      provenance,
+    };
+    this.completePrintfArgs(callInst, callIdx, recovered);
 
     this.log.debug(
       `recoverCallArgs: returning args=${
         args.map((a: any) => a?.name || a?.value || String(a)).join(",")
       }`,
     );
-    return { args, provenance };
+    return {
+      args,
+      confidence: this.confidenceForProvenance(args, provenance),
+      provenance,
+    };
   }
 
   private chooseRecoveredArgs(
@@ -184,7 +199,7 @@ export class CallSiteAnalyzer {
     argRegNames: string[],
   ): RecoveredArgs {
     const snapshot = this.ctx.argSnapshots?.get(callInst.addr);
-    if (!snapshot) return { args: [], provenance: [] };
+    if (!snapshot) return this.emptyRecovery();
 
     const recovered = this.ctx.callArgRecovery.usesStackArguments()
       ? this.recoverSnapshotStackArgs(snapshot)
@@ -219,8 +234,8 @@ export class CallSiteAnalyzer {
     }
 
     return args.length > 0
-      ? { args, provenance: ["reaching-def-register"] }
-      : { args: [], provenance: [] };
+      ? { args, confidence: "high", provenance: ["reaching-def-register"] }
+      : this.emptyRecovery();
   }
 
   private snapshotRegisterValue(
@@ -250,8 +265,8 @@ export class CallSiteAnalyzer {
       .filter((arg) => arg !== undefined);
 
     return args.length > 0
-      ? { args, provenance: ["reaching-def-stack"] }
-      : { args: [], provenance: [] };
+      ? { args, confidence: "high", provenance: ["reaching-def-stack"] }
+      : this.emptyRecovery();
   }
 
   private stackArgSlot(key: string): number | undefined {
@@ -317,7 +332,7 @@ export class CallSiteAnalyzer {
     found: Map<string, any>,
     callIdx: number,
     argRegNames: string[],
-    provenance: string[],
+    provenance: CallSiteProvenance[],
   ): void {
     const hasRecoveredArg = (reg: string): boolean => {
       for (const candidate of found.keys()) {
@@ -363,6 +378,7 @@ export class CallSiteAnalyzer {
     found: Map<string, any>,
     callIdx: number,
     argRegNames: string[],
+    provenance: CallSiteProvenance[],
   ): void {
     const retReg = argRegNames.find((reg) =>
       this.ctx.callArgRecovery.isReturnRegister(reg)
@@ -381,6 +397,7 @@ export class CallSiteAnalyzer {
       retReg,
       new CallExpr([prevCall.addr, prevCall.endAddr], fnName, []),
     );
+    provenance.push("call-result");
   }
 
   private findPreviousCallResult(
@@ -423,5 +440,31 @@ export class CallSiteAnalyzer {
     }
 
     return undefined;
+  }
+
+  private emptyRecovery(): RecoveredArgs {
+    return { args: [], confidence: "low", provenance: [] };
+  }
+
+  private confidenceForProvenance(
+    args: any[],
+    provenance: CallSiteProvenance[],
+  ): CallSiteConfidence {
+    if (!args.length) return "low";
+    if (
+      provenance.includes("reaching-def-register") ||
+      provenance.includes("reaching-def-stack")
+    ) {
+      return "high";
+    }
+    if (
+      provenance.includes("conditional-move") ||
+      provenance.includes("stack-stores") ||
+      provenance.includes("register-defs") ||
+      provenance.includes("call-result")
+    ) {
+      return "medium";
+    }
+    return "low";
   }
 }

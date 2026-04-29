@@ -210,6 +210,7 @@ test-ts:
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read stack-slot-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read prologue-filter-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read callsite-analyzer-test.ts
+	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read instruction-mapper-call-facts-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read condition-recovery-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read cfg-normalizer-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read switch-recovery-test.ts

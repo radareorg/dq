@@ -11,7 +11,11 @@ export {
 export { PrologueEpilogueFilter } from "./PrologueEpilogueFilter.js";
 export { LocalVarMapper } from "./LocalVarMapper.js";
 export { CallArgRecovery } from "./CallArgRecovery.js";
-export { type CallSiteConfidence, type CallSiteFact } from "./CallSiteFact.js";
+export {
+  type CallSiteConfidence,
+  type CallSiteFact,
+  type CallSiteProvenance,
+} from "./CallSiteFact.js";
 export { ExprMapper, ExprMapperContext } from "./ExprMapper.js";
 export {
   LoopInfo,

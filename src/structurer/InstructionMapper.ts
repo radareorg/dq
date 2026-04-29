@@ -40,7 +40,6 @@ export interface InstructionMapperContext {
   currentInsts: IRInstruction[];
   exprMapper: ExprMapper;
   callArgRecovery: CallArgRecovery;
-  recoverCallArgs: (inst: IRInstruction) => any[];
   callSiteFacts?: Map<number, CallSiteFact>;
 }
 
@@ -166,15 +165,9 @@ export class InstructionMapper {
     const fnName = fact?.target || this.functionNameFromOperand(inst) ||
       "<unknown>";
 
-    let args = fact
+    const args = fact
       ? [...fact.args]
       : inst.operands.slice(1).map((o) => this.ctx.exprMapper.mapOperand(o));
-
-    if (!fact && (args.length === 0 || args.every((a) => a == null))) {
-      const recovered = this.ctx.recoverCallArgs(inst);
-      if (recovered?.length > 0) args = recovered;
-    }
-    if (!fact) args = this.recoverConditionalCallArgs(inst, args);
 
     const callNode = new CallExpr(range, fnName, args);
     this.annotateCallWithType(callNode, fnName, args);
@@ -200,37 +193,6 @@ export class InstructionMapper {
     return parsed
       ? new AssignmentNode(range, parsed.target, parsed.value)
       : undefined;
-  }
-
-  private recoverConditionalCallArgs(
-    callInst: IRInstruction,
-    args: any[],
-  ): any[] {
-    let callIdx = this.ctx.currentInsts.indexOf(callInst);
-    if (callIdx < 0) {
-      callIdx = this.ctx.currentInsts.findIndex((inst) =>
-        inst.addr === callInst.addr
-      );
-    }
-    if (callIdx < 0) return args;
-
-    const out = [...args];
-    for (let i = callIdx - 1; i >= Math.max(0, callIdx - 4); i--) {
-      const inst = this.ctx.currentInsts[i];
-      const parsed = this.parseX86ConditionalMove(inst, [
-        inst.addr,
-        inst.endAddr,
-      ]);
-      if (!parsed) continue;
-
-      const dstName = parsed.target.name;
-      const argIndex = this.registerArgIndex(dstName);
-      if (argIndex < 0) continue;
-
-      while (out.length <= argIndex) out.push(undefined);
-      out[argIndex] = parsed.value;
-    }
-    return out;
   }
 
   private parseX86ConditionalMove(
@@ -424,10 +386,6 @@ export class InstructionMapper {
     return typeof resolved?.string === "string" ? resolved.string : undefined;
   }
 
-  private registerArgIndex(regName: string): number {
-    return this.ctx.callArgRecovery.getArgumentIndex(regName);
-  }
-
   private mapAssignment(
     inst: IRInstruction,
     range: AddrRange,
@@ -465,7 +423,7 @@ export class InstructionMapper {
     if (this.jumpTargetsCurrentFunction(inst, fnName)) return undefined;
 
     const fact = this.callSiteFact(inst);
-    const args = fact ? [...fact.args] : this.ctx.recoverCallArgs(inst);
+    const args = fact ? [...fact.args] : [];
     const callNode = new CallExpr(range, fnName, args);
     this.annotateCallWithType(callNode, fnName, args);
     return new ReturnNode(range, callNode);
@@ -549,7 +507,7 @@ export class InstructionMapper {
     }
 
     const fact = this.callSiteFact(inst);
-    const args = fact ? [...fact.args] : this.ctx.recoverCallArgs(inst);
+    const args = fact ? [...fact.args] : [];
     const callNode = new CallExpr(range, fnName || "<unknown>", args);
     this.annotateCallWithType(callNode, fnName || "", args);
 
@@ -568,14 +526,9 @@ export class InstructionMapper {
     const fact = this.callSiteFact(inst);
     const fnName = fact?.target || this.functionNameFromOperand(inst) ||
       "<unknown>";
-    let args = fact
+    const args = fact
       ? [...fact.args]
       : inst.operands.slice(1).map((o) => this.ctx.exprMapper.mapOperand(o));
-
-    if (!fact && (args.length === 0 || args.every((a) => a == null))) {
-      const recovered = this.ctx.recoverCallArgs(inst);
-      if (recovered?.length > 0) args = recovered;
-    }
 
     const callNode = new CallExpr(range, fnName, args);
     this.annotateCallWithType(callNode, fnName, args);

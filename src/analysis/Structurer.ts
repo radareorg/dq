@@ -36,7 +36,7 @@ import {
   SwitchSynthesizer,
   TernarySynthesizer,
 } from "../structurer/index.js";
-import { CallSiteAnalyzer } from "./CallSiteAnalyzer.js";
+import { CallRecoveryPass } from "./CallRecoveryPass.js";
 
 export class Structurer {
   // Helper modules for cleaner separation of concerns
@@ -74,7 +74,6 @@ export class Structurer {
       currentInsts: this.currentInsts,
       exprMapper: this.exprMapper,
       callArgRecovery: this.callArgRecovery,
-      recoverCallArgs: (inst) => this.recoverCallArgs(inst),
     });
   }
   /**
@@ -286,7 +285,7 @@ export class Structurer {
   }
 
   private buildCallSiteFacts(): Map<number, CallSiteFact> {
-    this.callSiteFacts = new CallSiteAnalyzer({
+    this.callSiteFacts = new CallRecoveryPass().analyze({
       currentInsts: this.currentInsts,
       localVarMap: this.localVarMap,
       exprMapper: this.exprMapper,
@@ -294,7 +293,7 @@ export class Structurer {
       cfSynthesizer: this.cfSynthesizer,
       argSnapshots: this.argSnapshots,
       currentFunctionParams: (this as any).currentFunctionParams,
-    }).analyze();
+    });
     return this.callSiteFacts;
   }
 
@@ -311,12 +310,6 @@ export class Structurer {
       pointerSizeForRegister: (regName: string) =>
         this.callArgRecovery.pointerSizeForRegister(regName),
     };
-  }
-
-  /** Recover call arguments from precomputed callsite facts. */
-  private recoverCallArgs(callInst: IRInstruction): any[] {
-    const fact = this.callSiteFacts.get(callInst.addr);
-    return fact?.args || [];
   }
 
   private mapConditionOperand(op: any): any {

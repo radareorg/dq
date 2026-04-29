@@ -4,6 +4,15 @@
 import { CallExpr } from "../ast/HighLevelAST.js";
 
 export type CallSiteConfidence = "high" | "medium" | "low";
+export type CallSiteProvenance =
+  | "reaching-def-register"
+  | "reaching-def-stack"
+  | "conditional-move"
+  | "scan-fallback"
+  | "register-defs"
+  | "stack-stores"
+  | "call-result"
+  | "local-store";
 
 export interface CallSiteFact {
   addr: number;
@@ -11,5 +20,5 @@ export interface CallSiteFact {
   args: any[];
   returnValue?: CallExpr;
   confidence: CallSiteConfidence;
-  provenance: string[];
+  provenance: CallSiteProvenance[];
 }
