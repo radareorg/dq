@@ -212,6 +212,7 @@ test-ts:
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read prologue-filter-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read callsite-analyzer-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read instruction-mapper-call-facts-test.ts
+	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read expr-mapper-global-address-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read goto-labeler-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read condition-recovery-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read ifelse-synthesizer-test.ts

@@ -9,8 +9,11 @@ import {
   CallExpr,
   ConstExpr,
   ExprStmtNode,
+  IfNode,
+  LoopNode,
   MemExpr,
   ReturnNode,
+  SwitchNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.js";
@@ -566,6 +569,7 @@ export class PrologueEpilogueFilter {
 
     for (let i = stmts.length - 1; i >= 0; i--) {
       const stmt = stmts[i];
+      this.removeDeadAddressBaseAssignmentsInNested(stmt);
 
       if (stmt.kind === AstKind.Assignment) {
         const assignment = stmt as AssignmentNode;
@@ -583,6 +587,75 @@ export class PrologueEpilogueFilter {
     }
 
     return out.reverse();
+  }
+
+  private removeDeadAddressBaseAssignmentsInNested(stmt: AstNode): void {
+    if (stmt.kind === AstKind.If) {
+      const node = stmt as IfNode;
+      this.removeDeadAddressBaseAssignments(node.thenBlock.statements);
+      if (node.elseBlock) {
+        this.removeDeadAddressBaseAssignments(node.elseBlock.statements);
+      }
+      return;
+    }
+
+    if (stmt.kind === AstKind.Loop) {
+      const node = stmt as LoopNode;
+      this.removeDeadAddressBaseAssignments(node.body.statements);
+      return;
+    }
+
+    if (stmt.kind === AstKind.Switch) {
+      const node = stmt as SwitchNode;
+      for (const caseNode of node.cases) {
+        this.removeDeadAddressBaseAssignments(caseNode.body.statements);
+      }
+    }
+  }
+
+  private removeDeadAddressBaseAssignments(stmts: AstNode[]): void {
+    for (let i = 0; i < stmts.length; i++) {
+      this.removeDeadAddressBaseAssignmentsInNested(stmts[i]);
+      const stmt = stmts[i];
+      if (stmt.kind !== AstKind.Assignment) continue;
+      const assignment = stmt as AssignmentNode;
+      const targetName = this.assignmentTargetName(assignment);
+      if (!targetName || !this.isRegisterName(targetName)) continue;
+      if (!(assignment.value instanceof ConstExpr)) continue;
+      const value = assignment.value.value;
+      if (typeof value !== "number" || Math.abs(value) <= 0x10000) continue;
+      if (this.isReadBeforeOverwrite(stmts, i + 1, targetName)) continue;
+      stmts.splice(i, 1);
+      i--;
+    }
+  }
+
+  private isReadBeforeOverwrite(
+    stmts: AstNode[],
+    start: number,
+    name: string,
+  ): boolean {
+    for (let i = start; i < stmts.length; i++) {
+      const stmt = stmts[i];
+      if (
+        stmt.kind === AstKind.Assignment &&
+        this.assignmentTargetName(stmt as AssignmentNode) === name
+      ) {
+        return false;
+      }
+      const reads = new Set<string>();
+      this.collectReadNames(stmt, reads);
+      if (reads.has(name)) return true;
+      if (
+        stmt.kind === AstKind.Goto ||
+        stmt.kind === AstKind.Return ||
+        stmt.kind === AstKind.Break ||
+        stmt.kind === AstKind.Continue
+      ) {
+        return false;
+      }
+    }
+    return false;
   }
 
   private shouldKeepAssignment(
@@ -614,6 +687,10 @@ export class PrologueEpilogueFilter {
       : undefined;
   }
 
+  private isRegisterName(name: string): boolean {
+    return /^([wx]\d+|r\d+d?|[er]?[abcd]x|[er]?[sd]i|[er]?[sb]p)$/.test(name);
+  }
+
   private isMeaningfulStatement(stmt: AstNode): boolean {
     if (stmt.kind === AstKind.ExprStmt) {
       const expr = (stmt as ExprStmtNode).expr;
@@ -621,6 +698,8 @@ export class PrologueEpilogueFilter {
     }
     return (
       stmt.kind === AstKind.Return ||
+      stmt.kind === AstKind.Break ||
+      stmt.kind === AstKind.Continue ||
       stmt.kind === AstKind.VariableDecl ||
       stmt.kind === AstKind.Loop ||
       stmt.kind === AstKind.If ||

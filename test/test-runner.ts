@@ -347,6 +347,12 @@ tests.push({
       description: "Contains switch default case",
     },
     {
+      type: "not-regex",
+      pattern: "\\*\\(\\(x\\d+ \\+ (?:212|0xd4)\\)\\)",
+      description:
+        "Global stores fold constant base registers before rendering memory refs",
+    },
+    {
       type: "regex",
       pattern:
         '\\b(?:char \\*|int8_t\\*)\\s+env_columns\\d*\\s*=\\s*getenv\\s*\\(\\s*"COLUMNS"\\s*\\)',

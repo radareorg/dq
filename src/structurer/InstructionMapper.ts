@@ -76,6 +76,7 @@ export class InstructionMapper {
     | GotoNode
     | IfNode
     | undefined {
+    this.ctx.exprMapper.updateContext({ currentInstruction: inst });
     const range: AddrRange = [inst.addr, inst.endAddr];
 
     // Return instruction

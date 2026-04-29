@@ -8,6 +8,7 @@ import {
   IRConstant,
   IRExpression,
   IRInstruction,
+  IRMemoryRef,
   IRRegister,
   MemoryExpression,
   RegisterExpression,
@@ -35,6 +36,7 @@ import { StackSlotNameMap } from "./StackSlot.js";
 export interface ExprMapperContext {
   r2?: Radare2Interface;
   currentInsts: IRInstruction[];
+  currentInstruction?: IRInstruction;
   localVarMap: StackSlotNameMap;
   currentFunctionParams?: Array<{ name: string }>;
   getArgRegisters: () => string[];
@@ -226,6 +228,15 @@ export class ExprMapper {
         }
       } catch (e) {}
 
+      const absolute = this.absoluteAddressForMemoryRef(mr);
+      if (absolute !== undefined) {
+        const named = this.nameForAddress(absolute);
+        const addrExpr = named
+          ? new VarRefExpr(range, named)
+          : new VarRefExpr(range, `0x${absolute.toString(16)}`);
+        return new MemExpr(range, addrExpr, mr.typeInfo);
+      }
+
       let inner: any | undefined;
       if (mr.base) {
         inner = this.mapOperand(mr.base);
@@ -313,6 +324,62 @@ export class ExprMapper {
       } catch (e) {}
     }
     return this.strNameCache.get(sym);
+  }
+
+  private absoluteAddressForMemoryRef(mr: IRMemoryRef): number | undefined {
+    if (!mr.base || mr.index) return undefined;
+    const base = this.constantRegisterValueBefore(mr.base.name);
+    if (base === undefined) return undefined;
+    const absolute = base + (mr.offset || 0);
+    if (!Number.isSafeInteger(absolute) || absolute < 0) return undefined;
+    return absolute;
+  }
+
+  private constantRegisterValueBefore(regName: string): number | undefined {
+    const before = this.ctx.currentInstruction;
+    const insts = this.ctx.currentInsts;
+    const start = before ? insts.indexOf(before) - 1 : insts.length - 1;
+    if (start < 0) return undefined;
+
+    for (let i = start; i >= 0; i--) {
+      const inst = insts[i];
+      if (!(inst.expr instanceof AssignExpression)) continue;
+      const dst = inst.expr.dst;
+      if (!(dst instanceof RegisterExpression)) continue;
+      if (dst.register.name !== regName) continue;
+      const src = inst.expr.src;
+      if (!(src instanceof ConstantExpression)) return undefined;
+      const value = src.constant.value;
+      if (typeof value === "bigint") {
+        if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) {
+          return undefined;
+        }
+        return Number(value);
+      }
+      return Number.isSafeInteger(value) ? value : undefined;
+    }
+    return undefined;
+  }
+
+  private nameForAddress(addr: number): string | undefined {
+    const fd = this.formattedFlagAt(addr);
+    if (fd) return fd;
+
+    const name = this.ctx.r2?.getNameAt?.(addr);
+    return typeof name === "string" && name.length > 0 ? name : undefined;
+  }
+
+  private formattedFlagAt(addr: number): string | undefined {
+    const cmd = (this.ctx.r2 as any)?.cmd;
+    if (typeof cmd !== "function") return undefined;
+    try {
+      const out = String(cmd.call(this.ctx.r2, `fd @ 0x${addr.toString(16)}`))
+        .trim();
+      if (!out || /^0x[0-9a-f]+$/i.test(out)) return undefined;
+      return out.replace(/\s+/g, " ");
+    } catch (e) {
+      return undefined;
+    }
   }
 
   private stringSymbolFor(value: string): string {

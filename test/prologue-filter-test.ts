@@ -4,9 +4,13 @@
 import {
   AssignmentNode,
   AstKind,
+  BlockNode,
   ConstExpr,
+  ContinueNode,
   MemExpr,
   ReturnNode,
+  SwitchCase,
+  SwitchNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
@@ -66,3 +70,35 @@ const prologueReduced = filter.filter([
   new ReturnNode([1, 2], new ConstExpr([0, 0], 0)),
 ]);
 assert("filters 32-bit frame pointer setup", prologueReduced.length === 1);
+
+const switchNode = new SwitchNode([0, 10], new VarRefExpr([0, 0], "x16"), [
+  new SwitchCase(
+    [1, 9],
+    72,
+    new BlockNode([1, 9], [
+      new AssignmentNode(
+        [1, 2],
+        new VarRefExpr([0, 0], "w8"),
+        new ConstExpr([0, 0], 1),
+      ),
+      new AssignmentNode(
+        [2, 3],
+        new VarRefExpr([0, 0], "x9"),
+        new ConstExpr([0, 0], 4295016448),
+      ),
+      new AssignmentNode(
+        [3, 4],
+        new MemExpr([0, 0], new VarRefExpr([0, 0], "0x10000c0d4")),
+        new VarRefExpr([0, 0], "w8"),
+      ),
+      new ContinueNode([4, 5]),
+    ]),
+  ),
+]);
+filter.reduceToMeaningful([switchNode]);
+assert(
+  "reduces dead base-register assignments inside switch cases",
+  switchNode.cases[0].body.statements.length === 3 &&
+    (switchNode.cases[0].body.statements[1] as AssignmentNode).target instanceof
+      MemExpr,
+);
