@@ -24,7 +24,6 @@ import {
   IfNode,
   LoopNode,
   LoopType,
-  VarRefExpr,
 } from "../ast/HighLevelAST.js";
 import { BinaryOperator } from "../ir/IRTypes.js";
 import { Logger } from "../utils/Logger.js";
@@ -173,64 +172,6 @@ export class ControlFlowSynthesizer {
         }
       } catch (e) {}
     }
-  }
-
-  /**
-   * Fix printf-like calls to use iterator variable 'i' when appropriate
-   */
-  fixPrintfIteratorArgs(stmts: AstNode[], iterVarName: string = "i"): void {
-    const fixNode = (n: any) => {
-      if (!n || typeof n !== "object") return;
-      if (Array.isArray(n)) {
-        for (const x of n) fixNode(x);
-        return;
-      }
-      try {
-        if (n.kind === AstKind.ExprStmt) {
-          const ce = (n as ExprStmtNode).expr as CallExpr;
-          if (
-            ce &&
-            typeof ce.func === "string" &&
-            ce.func.toString().includes("printf") &&
-            Array.isArray(ce.args) &&
-            ce.args.length >= 1
-          ) {
-            const a0 = ce.args[0] as any;
-            if (
-              a0 &&
-              a0.kind === AstKind.Const &&
-              typeof a0.value === "string"
-            ) {
-              const fmt = a0.value as string;
-              if (this.isPrintfLoopPattern(fmt)) {
-                if (ce.args.length < 2) {
-                  ce.args.push(new VarRefExpr([0, 0], iterVarName));
-                } else {
-                  ce.args[1] = new VarRefExpr([0, 0], iterVarName);
-                }
-              }
-            }
-          }
-        } else if (n.kind === AstKind.Loop) {
-          if (n.body && Array.isArray(n.body.statements)) {
-            for (const s of n.body.statements) fixNode(s);
-          }
-        } else if (n.kind === AstKind.If) {
-          if (n.thenBlock && Array.isArray(n.thenBlock.statements)) {
-            for (const s of n.thenBlock.statements) fixNode(s);
-          }
-          if (n.elseBlock && Array.isArray(n.elseBlock.statements)) {
-            for (const s of n.elseBlock.statements) fixNode(s);
-          }
-        } else if (n.kind === AstKind.Block) {
-          if (Array.isArray(n.statements)) {
-            for (const s of n.statements) fixNode(s);
-          }
-        }
-      } catch (e) {}
-    };
-
-    for (const s of stmts) fixNode(s);
   }
 
   /**

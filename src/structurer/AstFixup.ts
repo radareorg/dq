@@ -9,12 +9,9 @@ import {
   CallExpr,
   ConstExpr,
   ExprStmtNode,
-  FunctionNode,
   IfNode,
-  LoopNode,
   ReturnNode,
   VariableDeclNode,
-  VarRefExpr,
 } from "../ast/HighLevelAST.js";
 import { Logger } from "../utils/Logger.js";
 
@@ -78,102 +75,7 @@ export class AstFixup {
     const hasReturn = stmts.some((s) => s.kind === AstKind.Return);
     if (hasReturn) return;
 
-    const hasI = stmts.some(
-      (s) =>
-        s.kind === AstKind.VariableDecl && (s as VariableDeclNode).name === "i",
-    );
-
-    const retExpr = hasI
-      ? new VarRefExpr([0, 0], "i")
-      : new ConstExpr([0, 0], 0 as any);
-
-    stmts.push(new ReturnNode([endAddr, endAddr], retExpr));
-  }
-
-  /**
-   * Fix return expression to use iterator variable when appropriate
-   */
-  fixReturnIterator(stmts: AstNode[]): void {
-    const hasI = stmts.some(
-      (s) =>
-        s.kind === AstKind.VariableDecl && (s as VariableDeclNode).name === "i",
-    );
-    if (!hasI) return;
-
-    for (let i = stmts.length - 1; i >= 0; i--) {
-      if (stmts[i].kind === AstKind.Return) {
-        (stmts[i] as ReturnNode).expr = new VarRefExpr([0, 0], "i");
-        break;
-      }
-    }
-  }
-
-  /**
-   * Fix printf-like calls to use iterator variable 'i' when appropriate.
-   * Recursively processes nested blocks.
-   */
-  fixPrintfIteratorArgs(stmts: AstNode[], iterVarName: string = "i"): void {
-    const hasI = stmts.some(
-      (s) =>
-        s.kind === AstKind.VariableDecl &&
-        (s as VariableDeclNode).name === iterVarName,
-    );
-    if (!hasI) return;
-
-    for (const s of stmts) {
-      this.fixPrintfInNode(s, iterVarName);
-    }
-  }
-
-  private fixPrintfInNode(n: any, iterVarName: string): void {
-    if (!n || typeof n !== "object") return;
-    if (Array.isArray(n)) {
-      for (const x of n) this.fixPrintfInNode(x, iterVarName);
-      return;
-    }
-
-    if (n.kind === AstKind.ExprStmt) {
-      const ce = n.expr as CallExpr;
-      if (this.isPrintfCall(ce) && this.hasLoopFormatArg(ce)) {
-        this.fixPrintfArgs(ce, iterVarName);
-      }
-    } else if (n.kind === AstKind.Loop) {
-      this.fixPrintfInStatements(n.body?.statements, iterVarName);
-    } else if (n.kind === AstKind.If) {
-      this.fixPrintfInStatements(n.thenBlock?.statements, iterVarName);
-      this.fixPrintfInStatements(n.elseBlock?.statements, iterVarName);
-    } else if (n.kind === AstKind.Block) {
-      this.fixPrintfInStatements(n.statements, iterVarName);
-    }
-  }
-
-  private fixPrintfInStatements(
-    stmts: AstNode[] | undefined,
-    iterVarName: string,
-  ): void {
-    if (!Array.isArray(stmts)) return;
-    for (const s of stmts) this.fixPrintfInNode(s, iterVarName);
-  }
-
-  private isPrintfCall(ce: CallExpr | undefined): boolean {
-    return !!(ce && typeof ce.func === "string" && ce.func.includes("printf"));
-  }
-
-  private hasLoopFormatArg(ce: CallExpr): boolean {
-    if (!Array.isArray(ce.args) || ce.args.length < 1) return false;
-    const a0 = ce.args[0] as any;
-    if (a0?.kind !== AstKind.Const || typeof a0.value !== "string") {
-      return false;
-    }
-    return a0.value.includes("Count") || a0.value.includes("%d");
-  }
-
-  private fixPrintfArgs(ce: CallExpr, iterVarName: string): void {
-    if (ce.args.length < 2) {
-      ce.args.push(new VarRefExpr([0, 0], iterVarName));
-    } else {
-      ce.args[1] = new VarRefExpr([0, 0], iterVarName);
-    }
+    stmts.push(new ReturnNode([endAddr, endAddr], new ConstExpr([0, 0], 0)));
   }
 
   /**

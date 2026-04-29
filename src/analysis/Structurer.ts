@@ -192,7 +192,6 @@ export class Structurer {
     // Filter prologue/epilogue and cleanup
     let filtered = this.prologueFilter.filter(fnNode.body.statements);
     this.prologueFilter.removeRedundantArgAssignments(filtered);
-    this.astFixup.fixReturnIterator(filtered);
     this.prologueFilter.removeNumericArgAssignments(filtered);
     this.prologueFilter.fixReturnExpression(filtered);
     this.prologueFilter.foldReturnRegisterUses(filtered);
@@ -206,9 +205,6 @@ export class Structurer {
     this.astFixup.ensureReturn(reduced, end);
 
     fnNode.body.statements = reduced;
-
-    // Fix printf iterator args
-    this.astFixup.fixPrintfIteratorArgs(reduced);
 
     // Additional if/else synthesis pass
     this.ifElseSynthesizer.synthesizeAdditionalIfElse(
