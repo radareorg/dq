@@ -150,23 +150,12 @@ export class Structurer {
       },
     );
 
-    const recoveredIfElse = this.ifElseSynthesizer.synthesizeFromCfgDiamonds(
+    this.ifElseSynthesizer.synthesizeFromCfgDiamonds(
       fnNode.body.statements,
       irf,
       this.currentInsts,
-      (expr) => this.exprMapper.mapExpr(expr),
       (op) => this.mapConditionOperand(op),
-      (inst) => this.instMapper.mapInstruction(inst),
     );
-    if (!recoveredIfElse) {
-      this.ifElseSynthesizer.synthesizeFromPrintfPair(
-        fnNode.body.statements,
-        this.currentInsts,
-        (expr) => this.exprMapper.mapExpr(expr),
-        (op) => this.mapConditionOperand(op),
-        (inst) => this.instMapper.mapInstruction(inst),
-      );
-    }
 
     // Synthesize loops
     const loopsList = functionFacts.loops;
@@ -216,12 +205,6 @@ export class Structurer {
     this.astFixup.ensureReturn(reduced, end);
 
     fnNode.body.statements = reduced;
-
-    // Additional if/else synthesis pass
-    this.ifElseSynthesizer.synthesizeAdditionalIfElse(
-      reduced,
-      this.currentInsts,
-    );
 
     return fnNode;
   }

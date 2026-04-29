@@ -2,26 +2,11 @@
 // Extracted from Structurer.ts - handles if/else synthesis from IR patterns
 
 import { IRBasicBlock, IRFunction, IRInstruction, IROpcode } from "../ir/IR.js";
-import {
-  AddrRange,
-  AstKind,
-  AstNode,
-  BlockNode,
-  CallExpr,
-  ConstExpr,
-  ExprStmtNode,
-  IfNode,
-  VarRefExpr,
-} from "../ast/HighLevelAST.js";
+import { AddrRange, AstNode, BlockNode, IfNode } from "../ast/HighLevelAST.js";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.js";
-import { Logger } from "../utils/Logger.js";
 
-/**
- * Synthesizes if/else structures from printf pairs and conditional branches.
- */
+/** Synthesizes if/else structures from CFG diamonds with condition facts. */
 export class IfElseSynthesizer {
-  private log = new Logger("IfElseSynthesizer");
-
   /**
    * Synthesize if/else nodes from simple CFG diamonds:
    *
@@ -29,15 +14,13 @@ export class IfElseSynthesizer {
    *          \> else -/
    *
    * This is intentionally narrow. If the branch region is not cleanly mapped
-   * to contiguous AST statements, leave the older heuristics to handle it.
+   * to contiguous AST statements, leave the statements unstructured.
    */
   synthesizeFromCfgDiamonds(
     stmts: AstNode[],
     irf: IRFunction,
     insts: IRInstruction[],
-    mapExprFn: (expr: any) => any,
     mapOperandFn: (op: any) => any,
-    mapInstructionFn: (inst: IRInstruction) => any,
   ): boolean {
     const blocks = Array.from(irf.basicBlocks.values()).sort((a, b) =>
       a.addr - b.addr
@@ -67,9 +50,7 @@ export class IfElseSynthesizer {
       const condNode = this.recoverCondition(
         insts,
         bb.addr,
-        mapExprFn,
         mapOperandFn,
-        mapInstructionFn,
       );
       if (!condNode) continue;
       const thenBlock = new BlockNode(region.thenRange, region.thenStmts);
@@ -270,74 +251,10 @@ export class IfElseSynthesizer {
     return start === Number.MAX_SAFE_INTEGER ? [0, 0] : [start, end];
   }
 
-  /**
-   * Synthesize if/else from two printf-like calls when there's a conditional branch.
-   * Returns true if synthesis was performed.
-   */
-  synthesizeFromPrintfPair(
-    stmts: AstNode[],
-    insts: IRInstruction[],
-    mapExprFn: (expr: any) => any,
-    mapOperandFn: (op: any) => any,
-    mapInstructionFn: (inst: IRInstruction) => any,
-  ): boolean {
-    const printfIdx = this.findPrintfIndices(stmts);
-    if (printfIdx.length !== 2) return false;
-
-    const [iThen, iElse] = printfIdx;
-    const thenStmt = stmts[iThen];
-    const elseStmt = stmts[iElse];
-    const rng0 = (thenStmt as any).addrRange || [0, 0];
-    const rng1 = (elseStmt as any).addrRange || [0, 0];
-
-    const condNode = this.recoverCondition(
-      insts,
-      rng0[0] || 0,
-      mapExprFn,
-      mapOperandFn,
-      mapInstructionFn,
-    );
-    if (!condNode) return false;
-
-    const ifNode = this.buildIfNode(thenStmt, elseStmt, rng0, rng1, condNode);
-
-    // Replace the two printf statements
-    stmts.splice(iElse, 1);
-    stmts.splice(iThen, 1, ifNode);
-
-    return true;
-  }
-
-  /**
-   * Additional synthesis pass for exactly 2 printf calls with cjmp present
-   */
-  synthesizeAdditionalIfElse(
-    stmts: AstNode[],
-    insts: IRInstruction[],
-  ): boolean {
-    return false;
-  }
-
-  private findPrintfIndices(stmts: AstNode[]): number[] {
-    const printfIdx: number[] = [];
-    for (let i = 0; i < stmts.length; i++) {
-      const s = stmts[i];
-      if (s?.kind !== AstKind.ExprStmt) continue;
-      const ce = (s as ExprStmtNode).expr as any;
-      if (ce?.kind !== AstKind.Call) continue;
-      if (/printf/.test((ce.func || "").toString())) {
-        printfIdx.push(i);
-      }
-    }
-    return printfIdx;
-  }
-
   private recoverCondition(
     insts: IRInstruction[],
     targetAddr: number,
-    mapExprFn: (expr: any) => any,
     mapOperandFn: (op: any) => any,
-    mapInstructionFn: (inst: IRInstruction) => any,
   ): any | undefined {
     const candidates = insts
       .filter((ci) => ci.opcode === IROpcode.CJmp || ci.opcode === IROpcode.Cmp)
@@ -346,32 +263,11 @@ export class IfElseSynthesizer {
       .map((x) => x.ci);
 
     for (const cmp of candidates) {
-      // Prefer explicit compare operands plus branch relation over expression
-      // fallback, because operands can be normalized through ABI metadata.
       const reconstructed = this.reconstructCondition(cmp, insts, mapOperandFn);
       if (reconstructed) return reconstructed;
-
-      let condNode: any;
-      try {
-        condNode = mapExprFn((cmp.expr as any)?.src || cmp.expr);
-      } catch {
-        try {
-          condNode = mapInstructionFn(cmp);
-        } catch {}
-      }
-
-      if (condNode && !this.isBadConstant(condNode)) {
-        return condNode;
-      }
     }
 
     return undefined;
-  }
-
-  private isBadConstant(n: any): boolean {
-    return n?.kind === AstKind.Const &&
-      typeof n.value === "number" &&
-      n.value > 1000;
   }
 
   private reconstructCondition(
@@ -395,21 +291,5 @@ export class IfElseSynthesizer {
     } catch {
       return undefined;
     }
-  }
-
-  private buildIfNode(
-    thenStmt: AstNode,
-    elseStmt: AstNode,
-    rng0: AddrRange,
-    rng1: AddrRange,
-    condNode: any,
-  ): IfNode {
-    const minA = Math.min(rng0[0] || 0, rng1[0] || 0);
-    const maxA = Math.max(rng0[1] || rng0[0] || 0, rng1[1] || rng1[0] || 0);
-
-    const thenBlock = new BlockNode(rng0, [thenStmt]);
-    const elseBlock = new BlockNode(rng1, [elseStmt]);
-
-    return new IfNode([minA, maxA], condNode, thenBlock, elseBlock);
   }
 }

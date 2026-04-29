@@ -9,28 +9,22 @@ import {
   RegisterExpression,
 } from "../ir/IR.js";
 import {
-  AddrRange,
   AstKind,
   AstNode,
-  BlockNode,
   CallExpr,
   ConditionalExpr,
   ExprStmtNode,
   FunctionNode,
-  IfNode,
   LoopNode,
   LoopType,
 } from "../ast/HighLevelAST.js";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.js";
-import { Logger } from "../utils/Logger.js";
 import { registerSizeFromName } from "../arch/ArchUtils.js";
 
 /**
  * Handles synthesis of control flow structures (if/else, loops) from IR patterns.
  */
 export class ControlFlowSynthesizer {
-  private log = new Logger("ControlFlowSynthesizer");
-
   /**
    * Check if the instruction list contains actual conditional control flow
    */
@@ -45,86 +39,6 @@ export class ControlFlowSynthesizer {
    */
   hasCJmp(insts: IRInstruction[]): boolean {
     return insts.some((ci) => ci.opcode === IROpcode.CJmp);
-  }
-
-  /**
-   * Synthesize if/else from two printf-like calls when there's a conditional branch.
-   * Returns true if synthesis was performed.
-   */
-  synthesizeIfElseFromPrintfPair(
-    stmts: AstNode[],
-    insts: IRInstruction[],
-    mapExprFn: (expr: any) => any,
-    mapInstructionFn: (inst: IRInstruction) => any,
-  ): boolean {
-    const printfIdx: number[] = [];
-    for (let si = 0; si < stmts.length; si++) {
-      const s: any = stmts[si];
-      if (s && s.kind === AstKind.ExprStmt) {
-        const ce = (s as ExprStmtNode).expr as any;
-        if (ce && ce.kind === AstKind.Call) {
-          const fn = (ce.func || "").toString();
-          if (/printf/.test(fn)) printfIdx.push(si);
-        }
-      }
-    }
-
-    if (printfIdx.length !== 2) return false;
-
-    const iThen = printfIdx[0];
-    const iElse = printfIdx[1];
-    const thenStmt = stmts[iThen] as AstNode;
-    const elseStmt = stmts[iElse] as AstNode;
-    const rng0: AddrRange = (thenStmt as any).addrRange || [0, 0];
-    const rng1: AddrRange = (elseStmt as any).addrRange || [0, 0];
-
-    // Recover condition from nearby compare or cjmp
-    let condNode: any = undefined;
-    try {
-      const thenAddr = rng0[0] || 0;
-      let candidates = insts.filter(
-        (ci) => ci.opcode === IROpcode.CJmp || ci.opcode === IROpcode.Cmp,
-      );
-
-      if (candidates.length > 0) {
-        candidates = candidates
-          .map((ci) => ({
-            ci,
-            dist: Math.abs((ci.addr || 0) - thenAddr),
-          }))
-          .sort((a, b) => a.dist - b.dist)
-          .map((x) => x.ci);
-
-        for (const cmp of candidates) {
-          if (cmp && cmp.expr) {
-            try {
-              condNode = mapExprFn((cmp.expr as any).src || cmp.expr);
-            } catch (e) {
-              condNode = mapInstructionFn(cmp);
-            }
-          }
-          if (condNode) break;
-        }
-      }
-    } catch (e) {
-      this.log.debug("Condition recovery failed: " + e);
-    }
-
-    if (!condNode) {
-      return false;
-    }
-
-    const minA = Math.min(rng0[0] || 0, rng1[0] || 0);
-    const maxA = Math.max(rng0[1] || rng0[0] || 0, rng1[1] || rng1[0] || 0);
-    const thenBlock = new BlockNode(rng0, [thenStmt]);
-    const elseBlock = new BlockNode(rng1, [elseStmt]);
-    const ifNode = new IfNode([minA, maxA], condNode, thenBlock, elseBlock);
-
-    // Replace the two printf statements with the IfNode
-    stmts.splice(iElse, 1);
-    stmts.splice(iThen, 1, ifNode);
-
-    return true;
   }
 
   /**

@@ -1,0 +1,51 @@
+// test/ifelse-synthesizer-test.ts
+// Focused tests for fact-gated if/else synthesis.
+
+import { IfElseSynthesizer } from "../src/structurer/IfElseSynthesizer.ts";
+import {
+  AstKind,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+} from "../src/ast/HighLevelAST.ts";
+import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+const fn = new IRFunction("no_branch", 0x1000, TypeInfo.integer(32));
+const block = fn.createBlock(0x1000);
+block.endAddr = 0x1010;
+
+const stmts = [
+  new ExprStmtNode(
+    [0x1000, 0x1004],
+    new CallExpr([0x1000, 0x1004], "printf", [
+      new ConstExpr([0, 0], "One\n"),
+    ]),
+  ),
+  new ExprStmtNode(
+    [0x1008, 0x100c],
+    new CallExpr([0x1008, 0x100c], "printf", [
+      new ConstExpr([0, 0], "Two\n"),
+    ]),
+  ),
+];
+
+const synthesized = new IfElseSynthesizer().synthesizeFromCfgDiamonds(
+  stmts,
+  fn,
+  [],
+  () => undefined,
+);
+
+assert(
+  "two printf calls without CFG branch do not synthesize if",
+  !synthesized,
+);
+assert(
+  "printf statements are preserved without branch evidence",
+  stmts.length === 2 && stmts.every((stmt) => stmt.kind === AstKind.ExprStmt),
+);
