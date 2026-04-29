@@ -188,6 +188,9 @@ export class Structurer {
     );
 
     this.prologueFilter.foldCallResultsIntoAssignments(fnNode.body.statements);
+    this.prologueFilter.removeCallsConsumedByLaterExpressions(
+      fnNode.body.statements,
+    );
     this.prologueFilter.materializeStandaloneCallResults(
       fnNode.body.statements,
     );

@@ -65,8 +65,30 @@ assert(
   (cmp.operands[1] as IRConstant).value === 2,
 );
 
-const store = parser.parseOp({
+const cbnz = parser.parseOp({
   addr: 0x1008,
+  size: 4,
+  disasm: "cbnz w0, 0x1010",
+  mnemonic: "cbnz",
+  cond: "al",
+  jump: 0x1010,
+  fail: 0x100c,
+});
+
+assert("cbnz maps to conditional jump", cbnz.opcode === IROpcode.CJmp);
+assert("cbnz condition is preserved", (cbnz as any).condCode === "cbnz");
+assert(
+  "cbnz register operand is parsed",
+  cbnz.operands[0] instanceof IRRegister &&
+    (cbnz.operands[0] as IRRegister).name === "w0",
+);
+assert(
+  "cbnz explicit target is preserved",
+  (cbnz as any).jump === 0x1010 && (cbnz as any).fail === 0x100c,
+);
+
+const store = parser.parseOp({
+  addr: 0x1010,
   size: 4,
   disasm: "str x8, [sp]",
   mnemonic: "str",

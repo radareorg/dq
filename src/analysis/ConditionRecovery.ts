@@ -22,6 +22,19 @@ export class ConditionRecovery {
     const branch = this.insts[branchIdx];
     if (branch?.opcode !== IROpcode.CJmp) return undefined;
 
+    const directCondition = this.directBranchCondition(branch);
+    if (directCondition) {
+      return {
+        branch,
+        branchIdx,
+        cmp: branch,
+        cmpIdx: branchIdx,
+        condition: directCondition,
+        trueTarget: this.branchTarget(branch),
+        falseTarget: this.fallthroughTarget(branch, this.insts[branchIdx + 1]),
+      };
+    }
+
     const cmp = this.nearestCompareBefore(branchIdx);
     if (!cmp) return undefined;
 
@@ -132,7 +145,9 @@ export class ConditionRecovery {
   }
 
   conditionCode(inst: IRInstruction): string | undefined {
-    const raw = (inst as any).condCode ?? this.mnemonicCondition(inst.mnemonic);
+    const mnemonic = this.mnemonicCondition(inst.mnemonic);
+    if (mnemonic && this.isDirectBranchCondition(mnemonic)) return mnemonic;
+    const raw = (inst as any).condCode ?? mnemonic;
     return typeof raw === "string" && raw.length > 0
       ? raw.toLowerCase()
       : undefined;
@@ -184,7 +199,59 @@ export class ConditionRecovery {
   private mnemonicCondition(mnemonic?: string): string | undefined {
     if (!mnemonic) return undefined;
     const normalized = mnemonic.split(".").join("").toLowerCase();
+    if (this.isDirectBranchCondition(normalized)) return normalized;
     return this.conditionOperator(normalized) ? normalized : undefined;
+  }
+
+  private directBranchCondition(branch: IRInstruction): BinaryExpr | undefined {
+    const code = this.conditionCode(branch);
+    if (!code) return undefined;
+    const normalized = code.split(".").join("").toLowerCase();
+    if (normalized === "cbz" || normalized === "cbnz") {
+      const reg = branch.operands?.[0];
+      if (!reg) return undefined;
+      return new BinaryExpr(
+        [branch.addr, branch.endAddr],
+        normalized === "cbz" ? BinaryOperator.Eq : BinaryOperator.Ne,
+        this.mapOperandFn(reg),
+        new ConstExpr([branch.addr, branch.endAddr], 0),
+      );
+    }
+    if (normalized === "tbz" || normalized === "tbnz") {
+      const reg = branch.operands?.[0];
+      const bit = this.operandNumber(branch.operands?.[1]);
+      if (!reg || bit === undefined || bit < 0 || bit > 52) {
+        return undefined;
+      }
+      const range: [number, number] = [branch.addr, branch.endAddr];
+      const masked = new BinaryExpr(
+        range,
+        BinaryOperator.And,
+        this.mapOperandFn(reg),
+        new ConstExpr(range, Math.pow(2, bit)),
+      );
+      return new BinaryExpr(
+        range,
+        normalized === "tbz" ? BinaryOperator.Eq : BinaryOperator.Ne,
+        masked,
+        new ConstExpr(range, 0),
+      );
+    }
+    return undefined;
+  }
+
+  private isDirectBranchCondition(code: string): boolean {
+    return code === "cbz" || code === "cbnz" || code === "tbz" ||
+      code === "tbnz";
+  }
+
+  private operandNumber(op: unknown): number | undefined {
+    if (op instanceof IRConstant) return Number(op.value);
+    if (typeof (op as any)?.value === "number") return (op as any).value;
+    if (typeof (op as any)?.constant?.value === "number") {
+      return (op as any).constant.value;
+    }
+    return undefined;
   }
 
   private invertedOperatorAndRight(

@@ -538,6 +538,22 @@ export class PrologueEpilogueFilter {
     }
   }
 
+  removeCallsConsumedByLaterExpressions(stmts: AstNode[]): void {
+    for (let i = stmts.length - 1; i >= 0; i--) {
+      const s = stmts[i];
+      if (s.kind !== AstKind.ExprStmt) continue;
+
+      const expr = (s as ExprStmtNode).expr;
+      if (!expr || expr.kind !== AstKind.Call) continue;
+
+      const call = expr as CallExpr;
+      const consumed = stmts.some((candidate, idx) =>
+        idx > i && this.exprContainsCallRange(candidate, call)
+      );
+      if (consumed) stmts.splice(i, 1);
+    }
+  }
+
   private exprContainsCallRange(expr: AstNode | undefined, call: CallExpr) {
     if (!expr || typeof expr !== "object") return false;
     if (

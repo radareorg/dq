@@ -58,3 +58,37 @@ assert(
   "inverted less-than condition is normalized for integer bounds",
   inverted?.toString() === "(argc > 1)",
 );
+
+const cbnz = new IRInstruction(
+  0x2000,
+  0x2004,
+  IROpcode.CJmp,
+  [
+    reg("w0"),
+    new IRConstant(0x2010, 64),
+  ],
+  undefined,
+  undefined,
+  "cbnz",
+);
+(cbnz as any).condCode = "al";
+(cbnz as any).jump = 0x2010;
+(cbnz as any).fail = 0x2004;
+
+const cbnzRecovery = new ConditionRecovery([cbnz], (op: any) => {
+  if (op instanceof IRRegister && op.name === "w0") {
+    return new VarRefExpr([0, 0], "w0");
+  }
+  if (op instanceof IRConstant) return new ConstExpr([0, 0], op.value);
+  return new VarRefExpr([0, 0], String(op.name || op));
+});
+const cbnzFact = cbnzRecovery.branchFactAt(0);
+assert("cbnz branch fact is recovered", cbnzFact !== undefined);
+assert(
+  "cbnz condition tests the branch register against zero",
+  cbnzFact?.condition.toString() === "(w0 != 0)",
+);
+assert(
+  "cbnz preserves taken and fallthrough targets",
+  cbnzFact?.trueTarget === 0x2010 && cbnzFact?.falseTarget === 0x2004,
+);

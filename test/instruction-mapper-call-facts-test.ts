@@ -8,6 +8,7 @@ import {
   ConstExpr,
   ExprStmtNode,
   GotoNode,
+  IfNode,
 } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
@@ -62,6 +63,16 @@ assert(
 );
 
 const mapperWithFacts = new InstructionMapper({
+  r2: {
+    getFunctionType: (name: string) =>
+      name === "getenv"
+        ? {
+          name: "getenv",
+          ret: "char *",
+          args: [{ type: "const char *", name: "name" }],
+        }
+        : null,
+  } as any,
   currentInsts,
   exprMapper,
   callArgRecovery,
@@ -83,6 +94,15 @@ assert(
   withFactCall.args[0] instanceof ConstExpr &&
     withFactCall.args[0].value === "COLUMNS",
 );
+assert(
+  "instruction mapper annotates call return type from function facts",
+  withFactCall.typeInfo?.name === "int8_t*" && withFactCall.typeInfo?.isPointer,
+);
+assert(
+  "instruction mapper annotates call argument type from function facts",
+  withFactCall.args[0].typeInfo?.name === "int8_t*" &&
+    withFactCall.args[0].typeInfo?.isPointer,
+);
 
 const pcJump = new IRInstruction(
   0x1008,
@@ -100,4 +120,79 @@ assert(
   mappedJump.kind === AstKind.Goto &&
     mappedJump.target === 0x1200 &&
     mappedJump.label === "label_1200",
+);
+
+const cbnzPc = new IRInstruction(
+  0x100c,
+  0x1010,
+  IROpcode.CJmp,
+  [new IRRegister("w0", 32), new IRConstant(0x1300, 64)],
+  new AssignExpression(
+    new RegisterExpression(new IRRegister("pc", 64)),
+    new ConstantExpression(new IRConstant(0x1300, 64)),
+  ),
+);
+(cbnzPc as any).condCode = "cbnz";
+(cbnzPc as any).jump = 0x1300;
+(cbnzPc as any).fail = 0x1010;
+
+const cbnzExprMapper = new ExprMapper({
+  currentInsts: [cbnzPc],
+  localVarMap: new StackSlotNameMap(),
+  getArgRegisters: () => callArgRecovery.getArgRegisters(),
+});
+const cbnzMapper = new InstructionMapper({
+  currentInsts: [cbnzPc],
+  exprMapper: cbnzExprMapper,
+  callArgRecovery,
+});
+const mappedCbnz = cbnzMapper.mapInstruction(cbnzPc) as IfNode;
+assert(
+  "cbnz program-counter write maps to conditional goto",
+  mappedCbnz.kind === AstKind.If &&
+    mappedCbnz.condition.toString() === "(w0 != 0)",
+);
+
+const isattyCall = new IRInstruction(0x2000, 0x2004, IROpcode.Call, [
+  { toString: () => "isatty" } as any,
+]);
+const isattyBranch = new IRInstruction(
+  0x2004,
+  0x2008,
+  IROpcode.CJmp,
+  [new IRRegister("w0", 32), new IRConstant(0x2100, 64)],
+  new AssignExpression(
+    new RegisterExpression(new IRRegister("pc", 64)),
+    new ConstantExpression(new IRConstant(0x2100, 64)),
+  ),
+);
+(isattyBranch as any).condCode = "cbnz";
+(isattyBranch as any).jump = 0x2100;
+(isattyBranch as any).fail = 0x2008;
+
+const isattyExprMapper = new ExprMapper({
+  currentInsts: [isattyCall, isattyBranch],
+  localVarMap: new StackSlotNameMap(),
+  getArgRegisters: () => callArgRecovery.getArgRegisters(),
+});
+const isattyMapper = new InstructionMapper({
+  currentInsts: [isattyCall, isattyBranch],
+  exprMapper: isattyExprMapper,
+  callArgRecovery,
+  callSiteFacts: new Map([[
+    isattyCall.addr,
+    {
+      addr: isattyCall.addr,
+      target: "isatty",
+      args: [new ConstExpr([0, 0], 1)],
+      confidence: "high",
+      provenance: ["reaching-def-register"],
+    },
+  ]]),
+});
+const mappedIsattyBranch = isattyMapper.mapInstruction(isattyBranch) as IfNode;
+assert(
+  "cbnz over a call return register uses the call result",
+  mappedIsattyBranch.kind === AstKind.If &&
+    mappedIsattyBranch.condition.toString() === "(isatty(1) != 0)",
 );

@@ -84,6 +84,10 @@ const OPCODE_MAP: Record<string, IROpcode> = {
   bge: IROpcode.CJmp,
   blt: IROpcode.CJmp,
   ble: IROpcode.CJmp,
+  cbz: IROpcode.CJmp,
+  cbnz: IROpcode.CJmp,
+  tbz: IROpcode.CJmp,
+  tbnz: IROpcode.CJmp,
   // x86 conditional jumps
   je: IROpcode.CJmp,
   jne: IROpcode.CJmp,
@@ -153,7 +157,8 @@ export class DisassemblyParser {
     if (opJson.opex) {
       (inst as any).opex = opJson.opex;
     }
-    const condCode = this.conditionCode(opJson);
+    const condCode = this.directBranchConditionCode(mnemonic) ||
+      this.conditionCode(opJson);
     if (condCode) {
       (inst as any).condCode = condCode;
     }
@@ -189,6 +194,12 @@ export class DisassemblyParser {
     const raw = opJson.cond ?? opJson.opex?.cc;
     return typeof raw === "string" && raw.length > 0
       ? raw.toLowerCase()
+      : undefined;
+  }
+
+  private directBranchConditionCode(mnemonic: string): string | undefined {
+    return ["cbz", "cbnz", "tbz", "tbnz"].includes(mnemonic)
+      ? mnemonic
       : undefined;
   }
 

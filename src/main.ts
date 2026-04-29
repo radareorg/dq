@@ -186,7 +186,9 @@ function runDecompiler(options: DecompilerOptions): void {
       // pass snapshots and loops into structurer.structure as optional parameters
       const astFn = structurer.structure(irFnSingle, snapshots, loops);
 
-      const typer = new TypePropagator();
+      const typer = new TypePropagator({
+        getFunctionType: (name) => r2.getFunctionType?.(name),
+      });
       typer.propagate(astFn);
 
       const lang = (GlobalConfig.getString("reflow.lang") || "C").toLowerCase();
@@ -331,7 +333,9 @@ function runDecompiler(options: DecompilerOptions): void {
     // pass snapshots and loops into structurer.structure as optional parameters
     const astFn = structurer.structure(irFn, snapshots, loops);
 
-    const typer = new TypePropagator();
+    const typer = new TypePropagator({
+      getFunctionType: (name) => r2.getFunctionType?.(name),
+    });
     typer.propagate(astFn);
 
     const lang = (GlobalConfig.getString("reflow.lang") || "C").toLowerCase();

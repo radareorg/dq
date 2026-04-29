@@ -5,7 +5,7 @@ import {
   CallSiteAnalyzer,
   CallSiteSnapshot,
 } from "../src/analysis/CallSiteAnalyzer.ts";
-import { ConstExpr } from "../src/ast/HighLevelAST.ts";
+import { CallExpr, ConstExpr } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
   ConstantExpression,
@@ -160,4 +160,23 @@ assert(
 assert(
   "strong snapshot has high confidence",
   strongSnapshotFact.confidence === "high",
+);
+
+const chainedFirstCall = call(0x3004, "getenv");
+const chainedSecondCall = call(0x3008, "puts");
+const chainedFacts = analyzer([
+  assignReg(0x3000, "x0", stringConst("TERM")),
+  chainedFirstCall,
+  chainedSecondCall,
+]).analyze();
+const chainedSecondFact = chainedFacts.get(chainedSecondCall.addr)!;
+const chainedArg = chainedSecondFact.args[0] as CallExpr;
+assert(
+  "call-result argument keeps previous callee name",
+  chainedArg instanceof CallExpr && chainedArg.func === "getenv",
+);
+assert(
+  "call-result argument keeps previous recovered args",
+  chainedArg.args[0] instanceof ConstExpr &&
+    chainedArg.args[0].value === "TERM",
 );

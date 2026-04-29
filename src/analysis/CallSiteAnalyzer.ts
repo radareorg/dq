@@ -63,6 +63,11 @@ export class CallSiteAnalyzer {
         confidence: recovered.confidence,
         provenance: recovered.provenance,
       };
+      fact.returnValue = new CallExpr(
+        [inst.addr, inst.endAddr],
+        fact.target,
+        [...fact.args],
+      );
       facts.set(inst.addr, fact);
       (inst as any).callSiteFact = fact;
     }
@@ -383,20 +388,23 @@ export class CallSiteAnalyzer {
     const retReg = argRegNames.find((reg) =>
       this.ctx.callArgRecovery.isReturnRegister(reg)
     );
-    if (!retReg || found.has(retReg)) return;
-
-    for (const candidate of found.keys()) {
-      if (this.ctx.callArgRecovery.sameRegister(candidate, retReg)) return;
-    }
+    if (!retReg) return;
 
     const prevCall = this.findPreviousCallResult(callIdx, retReg);
     if (!prevCall) return;
 
-    const fnName = this.callTargetName(prevCall) || "<unknown>";
-    found.set(
-      retReg,
-      new CallExpr([prevCall.addr, prevCall.endAddr], fnName, []),
-    );
+    const prevFact = (prevCall as any).callSiteFact as
+      | CallSiteFact
+      | undefined;
+    const fnName = prevFact?.target || this.callTargetName(prevCall) ||
+      "<unknown>";
+    const call = prevFact?.returnValue ||
+      new CallExpr(
+        [prevCall.addr, prevCall.endAddr],
+        fnName,
+        prevFact ? [...prevFact.args] : [],
+      );
+    found.set(retReg, call);
     provenance.push("call-result");
   }
 

@@ -14,6 +14,7 @@ import {
 } from "../ir/IR.js";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.js";
 import { stackSlotFactFromRef } from "../structurer/StackSlot.js";
+import { typeInfoFromCType } from "../types/CTypeParser.js";
 
 export interface RecoveryDiagnostic {
   phase: string;
@@ -425,16 +426,7 @@ function aliasWidth(regName: string): string {
 }
 
 export function typeInfoFromR2(typeText: unknown): TypeInfo | undefined {
-  if (typeof typeText !== "string" || typeText.trim().length === 0) {
-    return undefined;
-  }
-
-  const text = typeText.trim().replace(/\s+/g, " ");
-  const pointerDepth = (text.match(/\*/g) || []).length;
-  const baseText = text.replace(/\*/g, "").trim();
-  let type = scalarTypeInfo(baseText);
-  for (let i = 0; i < pointerDepth; i++) type = TypeInfo.pointer(type);
-  return type;
+  return typeInfoFromCType(typeText);
 }
 
 function variableKind(v: any): "arg" | "local" {
@@ -469,45 +461,4 @@ function storageFromR2Ref(
     offset: fact.id.offset,
     width: fact.id.width,
   };
-}
-
-function scalarTypeInfo(text: string): TypeInfo {
-  switch (text) {
-    case "char":
-    case "signed char":
-    case "int8_t":
-      return TypeInfo.integer(8);
-    case "unsigned char":
-    case "uint8_t":
-      return TypeInfo.integer(8, false);
-    case "short":
-    case "short int":
-    case "int16_t":
-      return TypeInfo.integer(16);
-    case "unsigned short":
-    case "unsigned short int":
-    case "uint16_t":
-      return TypeInfo.integer(16, false);
-    case "int":
-    case "signed int":
-    case "int32_t":
-      return TypeInfo.integer(32);
-    case "unsigned int":
-    case "uint32_t":
-      return TypeInfo.integer(32, false);
-    case "long":
-    case "long int":
-    case "long long":
-    case "long long int":
-    case "int64_t":
-      return TypeInfo.integer(64);
-    case "unsigned long":
-    case "unsigned long int":
-    case "unsigned long long":
-    case "unsigned long long int":
-    case "uint64_t":
-      return TypeInfo.integer(64, false);
-    default:
-      return new TypeInfo(text, 32);
-  }
 }

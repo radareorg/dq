@@ -23,6 +23,7 @@ import {
   CallExpr,
   ConditionalExpr,
   ConstExpr,
+  ExprNode,
   ExprStmtNode,
   GotoNode,
   IfNode,
@@ -30,6 +31,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.js";
 import { BinaryOperator } from "../ir/IRTypes.js";
+import { typeInfoFromCType } from "../types/CTypeParser.js";
 import { Logger } from "../utils/Logger.js";
 import { ExprMapper } from "./ExprMapper.js";
 import { CallArgRecovery } from "./CallArgRecovery.js";
@@ -180,8 +182,11 @@ export class InstructionMapper {
       ? [...fact.args]
       : inst.operands.slice(1).map((o) => this.ctx.exprMapper.mapOperand(o));
 
-    const callNode = new CallExpr(range, fnName, args);
+    const callNode = fact?.returnValue || new CallExpr(range, fnName, args);
+    callNode.func = fnName;
+    callNode.args = args;
     this.annotateCallWithType(callNode, fnName, args);
+    if (fact) fact.returnValue = callNode;
     this.applyKnownCallArity(callNode);
 
     this.log.info(
@@ -449,8 +454,11 @@ export class InstructionMapper {
 
     const fact = this.callSiteFact(inst);
     const args = fact ? [...fact.args] : [];
-    const callNode = new CallExpr(range, fnName, args);
+    const callNode = fact?.returnValue || new CallExpr(range, fnName, args);
+    callNode.func = fnName;
+    callNode.args = args;
     this.annotateCallWithType(callNode, fnName, args);
+    if (fact) fact.returnValue = callNode;
     return new ReturnNode(range, callNode);
   }
 
@@ -471,7 +479,7 @@ export class InstructionMapper {
 
     const recovery = new ConditionRecovery(
       this.ctx.currentInsts,
-      (op: any) => this.ctx.exprMapper.mapOperand(op),
+      (op: any) => this.mapConditionOperand(inst, op),
     );
     const fact = recovery.branchFactAt(idx);
     if (!fact) return undefined;
@@ -482,6 +490,31 @@ export class InstructionMapper {
       fact.condition,
       new BlockNode(range, [gotoNode]),
     );
+  }
+
+  private mapConditionOperand(branch: IRInstruction, op: any): ExprNode {
+    const regName = this.operandName(op);
+    if (!regName || !this.ctx.callArgRecovery.isReturnRegister(regName)) {
+      return this.ctx.exprMapper.mapOperand(op);
+    }
+
+    const idx = this.ctx.currentInsts.indexOf(branch);
+    if (idx < 0) return this.ctx.exprMapper.mapOperand(op);
+
+    for (let i = idx - 1; i >= 0; i--) {
+      const prev = this.ctx.currentInsts[i];
+      if (this.assignsRegister(prev, regName)) break;
+      if (prev.opcode === IROpcode.Call || prev.isCall()) {
+        return this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
+      }
+    }
+    return this.ctx.exprMapper.mapOperand(op);
+  }
+
+  private assignsRegister(inst: IRInstruction, regName: string): boolean {
+    if (!(inst.expr instanceof AssignExpression)) return false;
+    const dst = inst.expr.dst;
+    return dst instanceof RegisterExpression && dst.register.name === regName;
   }
 
   private functionNameFromOperand(inst: IRInstruction): string | undefined {
@@ -563,8 +596,12 @@ export class InstructionMapper {
 
     const fact = this.callSiteFact(inst);
     const args = fact ? [...fact.args] : [];
-    const callNode = new CallExpr(range, fnName || "<unknown>", args);
+    const callNode = fact?.returnValue ||
+      new CallExpr(range, fnName || "<unknown>", args);
+    callNode.func = fnName || "<unknown>";
+    callNode.args = args;
     this.annotateCallWithType(callNode, fnName || "", args);
+    if (fact) fact.returnValue = callNode;
 
     this.log.info(
       `pseudo-call at 0x${inst.addr.toString(16)} -> ${
@@ -585,8 +622,11 @@ export class InstructionMapper {
       ? [...fact.args]
       : inst.operands.slice(1).map((o) => this.ctx.exprMapper.mapOperand(o));
 
-    const callNode = new CallExpr(range, fnName, args);
+    const callNode = fact?.returnValue || new CallExpr(range, fnName, args);
+    callNode.func = fnName;
+    callNode.args = args;
     this.annotateCallWithType(callNode, fnName, args);
+    if (fact) fact.returnValue = callNode;
     this.applyKnownCallArity(callNode);
 
     this.log.info(
@@ -607,6 +647,8 @@ export class InstructionMapper {
       if (!ftype || typeof ftype !== "object") return;
 
       if (ftype.name) callNode.func = ftype.name;
+      const retType = this.parseCType(ftype.ret ?? ftype.returnType);
+      if (retType) callNode.typeInfo = retType;
 
       if (Array.isArray(ftype.args) && args?.length > 0) {
         for (let k = 0; k < Math.min(args.length, ftype.args.length); k++) {
@@ -632,25 +674,6 @@ export class InstructionMapper {
   }
 
   private parseCType(ts: string | undefined): TypeInfo | undefined {
-    if (!ts || typeof ts !== "string") return undefined;
-    const s = ts.trim();
-
-    if (s.endsWith("*")) {
-      const inner = s.replace(/\s*\*+$/, "").trim();
-      const base = this.parseCType(inner) || TypeInfo.integer(8);
-      return TypeInfo.pointer(base);
-    }
-
-    if (s === "int" || s === "signed int") return TypeInfo.integer(32);
-    if (s === "unsigned int" || s === "uint32_t") {
-      return TypeInfo.integer(32, false);
-    }
-    if (s === "long" || s === "long int" || s === "size_t") {
-      return TypeInfo.integer(64);
-    }
-    if (s === "char" || s === "const char") return TypeInfo.integer(8);
-    if (s === "void") return TypeInfo.integer(8);
-
-    return TypeInfo.integer(32);
+    return typeInfoFromCType(ts);
   }
 }

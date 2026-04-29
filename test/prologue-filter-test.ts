@@ -5,8 +5,10 @@ import {
   AssignmentNode,
   AstKind,
   BlockNode,
+  CallExpr,
   ConstExpr,
   ContinueNode,
+  ExprStmtNode,
   MemExpr,
   ReturnNode,
   SwitchCase,
@@ -101,4 +103,18 @@ assert(
   switchNode.cases[0].body.statements.length === 3 &&
     (switchNode.cases[0].body.statements[1] as AssignmentNode).target instanceof
       MemExpr,
+);
+
+const consumedCall = new CallExpr([0x100, 0x104], "getenv", [
+  new ConstExpr([0, 0], "TERM"),
+]);
+const consumingCall = new CallExpr([0x104, 0x108], "puts", [consumedCall]);
+const consumedStmts = [
+  new ExprStmtNode([0x100, 0x104], consumedCall),
+  new ExprStmtNode([0x104, 0x108], consumingCall),
+];
+filter.removeCallsConsumedByLaterExpressions(consumedStmts);
+assert(
+  "removes standalone call consumed by later expression",
+  consumedStmts.length === 1 && consumedStmts[0].addrRange[0] === 0x104,
 );
