@@ -17,21 +17,7 @@ import { BinaryOperator } from "../ir/IRTypes.js";
 import { Logger } from "../utils/Logger.js";
 import { stackSlotFromBaseOffset, StackSlotNameMap } from "./StackSlot.js";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.js";
-
-export interface LoopInfo {
-  blocks?: Set<number> | number[];
-  blockRanges?: Array<{ addr: number; endAddr: number }>;
-  header?: number;
-  tail?: number;
-  initInst?: IRInstruction;
-  condInst?: IRInstruction;
-  conditionInverted?: boolean;
-  iterInst?: IRInstruction;
-  initLocationKey?: string;
-  iterLocationKey?: string;
-  confidence?: "high" | "medium" | "low";
-  missingFacts?: string[];
-}
+import type { LoopFact } from "../analysis/FunctionFacts.js";
 
 export interface LoopSynthContext {
   currentInsts: IRInstruction[];
@@ -53,7 +39,7 @@ export class LoopSynthesizer {
    */
   synthesizeLoops(
     stmts: AstNode[],
-    loops: LoopInfo[],
+    loops: LoopFact[],
     ctx: LoopSynthContext,
   ): string | undefined {
     if (!loops || loops.length === 0) return undefined;
@@ -70,27 +56,12 @@ export class LoopSynthesizer {
 
   private synthesizeLoop(
     stmts: AstNode[],
-    loop: LoopInfo,
+    loop: LoopFact,
     ctx: LoopSynthContext,
   ): { loopVarName?: string } | undefined {
     try {
-      if (!loop || !loop.blocks) return undefined;
-      if (!this.hasCompleteLoopFacts(loop)) {
-        this.log.debug(
-          `Skipping loop synthesis @0x${
-            (loop.header || 0).toString(16)
-          }: missing ${loop.missingFacts?.join(",") || "facts"}`,
-        );
-        return undefined;
-      }
-
-      const lb = loop.blocks instanceof Set
-        ? Array.from(loop.blocks)
-        : (loop.blocks || []);
+      const lb = Array.from(loop.blocks);
       if (lb.length === 0) return undefined;
-
-      const minAddr = Math.min(...lb);
-      const maxAddr = Math.max(...lb);
 
       const region = this.findLoopStatementRegion(
         stmts,
@@ -104,13 +75,13 @@ export class LoopSynthesizer {
       }
 
       // Build loop components
-      let initNode = this.buildInitNode(stmts, loop, ctx, minAddr);
-      let condNode = this.buildCondNode(loop, ctx, minAddr, maxAddr);
+      let initNode = this.buildInitNode(stmts, loop, ctx);
+      let condNode = this.buildCondNode(loop, ctx);
       let iterNode = this.buildIterNode(stmts, loop, ctx);
       if (!initNode || !condNode || !iterNode) {
         this.log.debug(
           `Skipping loop synthesis @0x${
-            (loop.header || minAddr).toString(16)
+            loop.header.toString(16)
           }: fact mapping failed`,
         );
         return undefined;
@@ -124,8 +95,8 @@ export class LoopSynthesizer {
       );
 
       const addrRange: [number, number] = [
-        loop.header || minAddr,
-        loop.tail || maxAddr,
+        loop.header,
+        loop.tail,
       ];
       const bodyNode = new BlockNode(addrRange, bodyStmts);
 
@@ -151,16 +122,9 @@ export class LoopSynthesizer {
     }
   }
 
-  private hasCompleteLoopFacts(loop: LoopInfo): boolean {
-    return loop.confidence === "high" &&
-      !!loop.initInst &&
-      !!loop.condInst &&
-      !!loop.iterInst;
-  }
-
   private findLoopStatementRegion(
     stmts: AstNode[],
-    loop: LoopInfo,
+    loop: LoopFact,
   ): { firstIdx: number; lastIdx: number; indices: number[] } | undefined {
     const ranges = loop.blockRanges || [];
     if (ranges.length === 0) return undefined;
@@ -189,12 +153,9 @@ export class LoopSynthesizer {
 
   private buildInitNode(
     stmts: AstNode[],
-    loop: LoopInfo,
+    loop: LoopFact,
     ctx: LoopSynthContext,
-    _minAddr: number,
   ): AstNode | undefined {
-    if (!loop.initInst) return undefined;
-
     const idx = stmts.findIndex(
       (s: any) => s && s.addrRange && s.addrRange[0] === loop.initInst!.addr,
     );
@@ -205,10 +166,9 @@ export class LoopSynthesizer {
   }
 
   private buildInitNodeFromFact(
-    loop: LoopInfo,
+    loop: LoopFact,
     ctx: LoopSynthContext,
   ): AstNode | undefined {
-    if (!loop.initInst) return undefined;
     const target = this.varForLocationKey(loop.initLocationKey, ctx);
     const value = loop.initInst.operands?.[1];
     if (!target || value === undefined) return undefined;
@@ -220,33 +180,26 @@ export class LoopSynthesizer {
   }
 
   private buildCondNode(
-    loop: LoopInfo,
+    loop: LoopFact,
     ctx: LoopSynthContext,
-    minAddr: number,
-    maxAddr: number,
   ): AstNode | undefined {
     const branchCond = this.buildBranchCondNode(loop, ctx);
     if (branchCond) return branchCond;
 
-    if (loop.condInst) {
-      try {
-        if ((loop.condInst as any).expr && (loop.condInst as any).expr.src) {
-          return ctx.mapExprFn((loop.condInst as any).expr.src);
-        }
-        return ctx.mapInstructionFn(loop.condInst);
-      } catch (e) {
-        return ctx.mapInstructionFn(loop.condInst);
+    try {
+      if ((loop.condInst as any).expr && (loop.condInst as any).expr.src) {
+        return ctx.mapExprFn((loop.condInst as any).expr.src);
       }
+      return ctx.mapInstructionFn(loop.condInst);
+    } catch (e) {
+      return ctx.mapInstructionFn(loop.condInst);
     }
-
-    return undefined;
   }
 
   private buildBranchCondNode(
-    loop: LoopInfo,
+    loop: LoopFact,
     ctx: LoopSynthContext,
   ): AstNode | undefined {
-    if (!loop.condInst) return undefined;
     const idx = ctx.currentInsts.findIndex((inst) => inst === loop.condInst);
     if (idx < 0) return undefined;
 
@@ -263,10 +216,9 @@ export class LoopSynthesizer {
 
   private buildIterNode(
     stmts: AstNode[],
-    loop: LoopInfo,
+    loop: LoopFact,
     ctx: LoopSynthContext,
   ): AstNode | undefined {
-    if (!loop.iterInst) return undefined;
     const fromFact = this.buildIterNodeFromFact(loop, ctx);
     if (fromFact) return fromFact;
 
@@ -281,11 +233,11 @@ export class LoopSynthesizer {
   }
 
   private buildIterNodeFromFact(
-    loop: LoopInfo,
+    loop: LoopFact,
     ctx: LoopSynthContext,
   ): AstNode | undefined {
     const target = this.varForLocationKey(loop.iterLocationKey, ctx);
-    if (!target || !loop.iterInst) return undefined;
+    if (!target) return undefined;
 
     const mnemonic = String((loop.iterInst as any).mnemonic || "")
       .toLowerCase();
@@ -320,7 +272,7 @@ export class LoopSynthesizer {
   private buildLoopBody(
     stmts: AstNode[],
     indices: number[],
-    loop: LoopInfo,
+    loop: LoopFact,
   ): AstNode[] {
     const bodyStmts: AstNode[] = [];
 
@@ -331,9 +283,9 @@ export class LoopSynthesizer {
         : undefined;
 
       // Skip loop control instructions
-      if (loop.initInst && sa === loop.initInst.addr) continue;
-      if (loop.condInst && sa === loop.condInst.addr) continue;
-      if (loop.iterInst && sa === loop.iterInst.addr) continue;
+      if (sa === loop.initInst.addr) continue;
+      if (sa === loop.condInst.addr) continue;
+      if (sa === loop.iterInst.addr) continue;
 
       bodyStmts.push(s);
     }

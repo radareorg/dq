@@ -17,11 +17,8 @@ export {
   type CallSiteProvenance,
 } from "./CallSiteFact.js";
 export { ExprMapper, ExprMapperContext } from "./ExprMapper.js";
-export {
-  LoopInfo,
-  LoopSynthContext,
-  LoopSynthesizer,
-} from "./LoopSynthesizer.js";
+export { LoopSynthesizer } from "./LoopSynthesizer.js";
+export type { LoopSynthContext } from "./LoopSynthesizer.js";
 export { TernarySynthesizer } from "./TernarySynthesizer.js";
 export { SwitchSynthContext, SwitchSynthesizer } from "./SwitchSynthesizer.js";
 export {

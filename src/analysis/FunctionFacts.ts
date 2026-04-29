@@ -12,6 +12,7 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../ir/IR.js";
+import type { LoopInfo } from "../passes/LoopRecoveryPass.js";
 import { stackSlotFactFromRef } from "../structurer/StackSlot.js";
 
 export interface RecoveryDiagnostic {
@@ -41,22 +42,82 @@ export interface SwitchFact {
 
 export interface FunctionFacts {
   localVars: IRVariableFact[];
-  loops: any[];
+  loops: LoopFact[];
   switches: SwitchFact[];
   diagnostics: RecoveryDiagnostic[];
 }
 
+export interface LoopFact {
+  source: LoopInfo;
+  header: number;
+  tail: number;
+  blocks: Set<number>;
+  blockRanges: Array<{ addr: number; endAddr: number }>;
+  initInst: IRInstruction;
+  condInst: IRInstruction;
+  conditionInverted?: boolean;
+  iterInst: IRInstruction;
+  initLocationKey?: string;
+  iterLocationKey?: string;
+  confidence: "high";
+  missingFacts: [];
+  provenance: string[];
+}
+
 export function buildFunctionFacts(
   irf: IRFunction,
-  loops: any[] = [],
+  loops: LoopInfo[] = [],
 ): FunctionFacts {
   const diagnostics: RecoveryDiagnostic[] = [];
   return {
     localVars: irf.localVarFacts || [],
-    loops,
+    loops: buildLoopFacts(loops, diagnostics),
     switches: buildSwitchFacts(irf, diagnostics),
     diagnostics,
   };
+}
+
+export function buildLoopFacts(
+  loops: LoopInfo[] = [],
+  diagnostics: RecoveryDiagnostic[] = [],
+): LoopFact[] {
+  const facts: LoopFact[] = [];
+  for (const loop of loops) {
+    if (loop.confidence !== "high") {
+      diagnostics.push({
+        phase: "loop-facts",
+        addr: loop.header,
+        message: `skipped loop with confidence ${loop.confidence}`,
+      });
+      continue;
+    }
+    const missing = mandatoryLoopFactsMissing(loop);
+    if (missing.length > 0) {
+      diagnostics.push({
+        phase: "loop-facts",
+        addr: loop.header,
+        message: `skipped loop missing ${missing.join(",")}`,
+      });
+      continue;
+    }
+    facts.push({
+      source: loop,
+      header: loop.header,
+      tail: loop.tail,
+      blocks: new Set(loop.blocks),
+      blockRanges: [...loop.blockRanges],
+      initInst: loop.initInst!,
+      condInst: loop.condInst!,
+      conditionInverted: loop.conditionInverted,
+      iterInst: loop.iterInst!,
+      initLocationKey: loop.initLocationKey,
+      iterLocationKey: loop.iterLocationKey,
+      confidence: "high",
+      missingFacts: [],
+      provenance: ["loop-recovery"],
+    });
+  }
+  return facts;
 }
 
 export function buildSwitchFacts(
@@ -168,6 +229,18 @@ export function localVarFactFromR2(v: any): IRVariableFact | undefined {
     source: "afvj",
     confidence: storage.kind === "unknown" ? "low" : "high",
   };
+}
+
+function mandatoryLoopFactsMissing(loop: LoopInfo): string[] {
+  const missing = [];
+  if (!loop.initInst) missing.push("init");
+  if (!loop.condInst) missing.push("condition");
+  if (!loop.iterInst) missing.push("iteration");
+  if (!loop.blocks || loop.blocks.size === 0) missing.push("blocks");
+  if (!loop.blockRanges || loop.blockRanges.length === 0) {
+    missing.push("block-ranges");
+  }
+  return missing;
 }
 
 function findCommonSwitchJoin(

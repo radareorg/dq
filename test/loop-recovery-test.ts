@@ -3,6 +3,7 @@
 
 import { LoopRecoveryPass } from "../src/passes/LoopRecoveryPass.ts";
 import { LoopSynthesizer } from "../src/structurer/LoopSynthesizer.ts";
+import { buildFunctionFacts } from "../src/analysis/FunctionFacts.ts";
 import {
   AssignmentNode,
   AstKind,
@@ -133,13 +134,22 @@ const incompleteLoop = {
   initInst: undefined,
   confidence: "low" as const,
 };
+const incompleteFacts = buildFunctionFacts(fn, [incompleteLoop]);
+assert(
+  "low confidence loop is diagnosed before synthesis",
+  incompleteFacts.diagnostics.some((diag) =>
+    diag.phase === "loop-facts" &&
+    diag.addr === recovered[0].header &&
+    diag.message.includes("confidence low")
+  ),
+);
 const incompleteStmts: any[] = [
   new ExprStmtNode(
     [0x120, 0x124],
     new CallExpr([0x120, 0x124], "printf", [new ConstExpr([0, 0], "Count %d")]),
   ),
 ];
-new LoopSynthesizer().synthesizeLoops(incompleteStmts, [incompleteLoop], {
+new LoopSynthesizer().synthesizeLoops(incompleteStmts, incompleteFacts.loops, {
   currentInsts: [cmpInst, branchInst],
   localVarMap: new StackSlotNameMap(),
   mapExprFn: (expr) => expr,
@@ -177,7 +187,16 @@ const iterNode = new AssignmentNode(
   ),
 );
 const stmts: any[] = [initNode, printfNode, iterNode];
-new LoopSynthesizer().synthesizeLoops(stmts, recovered, {
+const functionFacts = buildFunctionFacts(fn, recovered);
+assert(
+  "function facts keep one complete loop fact",
+  functionFacts.loops.length === 1,
+);
+assert(
+  "loop fact preserves loop recovery provenance",
+  functionFacts.loops[0].provenance.includes("loop-recovery"),
+);
+new LoopSynthesizer().synthesizeLoops(stmts, functionFacts.loops, {
   currentInsts: [cmpInst, branchInst],
   localVarMap: new StackSlotNameMap(),
   mapExprFn: (expr) => expr,

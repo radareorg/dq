@@ -16,6 +16,7 @@ import { Radare2Interface } from "../r2/RadareInterface.js";
 import { BlockNode, FunctionNode, VarRefExpr } from "../ast/HighLevelAST.js";
 import { TypeInfo } from "../ir/IR.js";
 import { FunctionType, TypeKind } from "../ir/IRTypes.js";
+import type { LoopInfo } from "../passes/LoopRecoveryPass.js";
 import type { Snapshot } from "../passes/ReachingDefsPass.js";
 
 import { Logger } from "../utils/Logger.js";
@@ -83,7 +84,7 @@ export class Structurer {
   structure(
     irf: IRFunction,
     argSnapshots?: Map<number, Snapshot>,
-    loops?: any[],
+    loops?: LoopInfo[],
   ): FunctionNode {
     // Build function signature
     const sig = this.buildFunctionSignature(irf);
@@ -266,7 +267,7 @@ export class Structurer {
   private updateHelperContexts(
     irf: IRFunction,
     argSnapshots?: Map<number, Snapshot>,
-    loops?: any[],
+    loops?: LoopInfo[],
   ): void {
     this.exprMapper.updateContext({
       currentInsts: this.currentInsts,
