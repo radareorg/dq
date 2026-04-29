@@ -27,7 +27,11 @@ import {
 import { TypeInfo } from "../ir/IR.js";
 import { BinaryOperator } from "../ir/IRTypes.js";
 import { Logger } from "../utils/Logger.js";
-import { STACK_BASES } from "../arch/ArchUtils.js";
+import {
+  stackSlotFromMemoryRef,
+  stackSlotKey,
+  StackSlotNameMap,
+} from "./StackSlot.js";
 
 export interface LoopInfo {
   blocks?: Set<number> | number[];
@@ -40,7 +44,7 @@ export interface LoopInfo {
 
 export interface LoopSynthContext {
   currentInsts: IRInstruction[];
-  localVarMap: Map<string, string>;
+  localVarMap: StackSlotNameMap;
   mapExprFn: (expr: any) => any;
   mapInstructionFn: (inst: IRInstruction) => any;
 }
@@ -291,9 +295,10 @@ export class LoopSynthesizer {
     if (!(dst instanceof MemoryExpression)) return undefined;
 
     const mr = dst.memref;
-    if (!mr.base || typeof mr.offset !== "number") return undefined;
+    const iterSlot = stackSlotFromMemoryRef(mr);
+    if (!iterSlot) return undefined;
 
-    const key = `${mr.base.name}:${mr.offset}`;
+    const key = stackSlotKey(iterSlot);
     const prior = ctx.currentInsts
       .slice()
       .reverse()
@@ -302,9 +307,8 @@ export class LoopSynthesizer {
         if (!(ci.expr instanceof AssignExpression)) return false;
         const dst2 = (ci.expr as AssignExpression).dst;
         if (!(dst2 instanceof MemoryExpression)) return false;
-        const mr2 = dst2.memref;
-        if (!mr2.base || typeof mr2.offset !== "number") return false;
-        return `${mr2.base.name}:${mr2.offset}` === key;
+        const priorSlot = stackSlotFromMemoryRef(dst2.memref);
+        return !!priorSlot && stackSlotKey(priorSlot) === key;
       });
 
     if (prior) return ctx.mapInstructionFn(prior);
@@ -334,8 +338,9 @@ export class LoopSynthesizer {
       for (const expr of [dst, src]) {
         if (expr instanceof MemoryExpression) {
           const mr = expr.memref;
-          if (mr.base && typeof mr.offset === "number") {
-            const k = `${mr.base.name}:${mr.offset}`;
+          const slot = stackSlotFromMemoryRef(mr);
+          if (slot) {
+            const k = stackSlotKey(slot);
             const cur = memCount.get(k) || { mr, count: 0 };
             cur.count++;
             memCount.set(k, cur);
@@ -363,9 +368,7 @@ export class LoopSynthesizer {
     const varName = used.has("i") ? (currentName || "i") : "i";
 
     if (currentName && varName === "i" && currentName !== "i") {
-      for (const [lk, lv] of Array.from(ctx.localVarMap.entries())) {
-        if (lv === currentName) ctx.localVarMap.set(lk, "i");
-      }
+      ctx.localVarMap.renameValue(currentName, "i");
       this.renameInAst(stmts, currentName, "i");
 
       // Ensure declaration exists
@@ -417,9 +420,8 @@ export class LoopSynthesizer {
       const src = (ci.expr as AssignExpression).src;
       if (!(dst instanceof MemoryExpression)) continue;
 
-      const mr = dst.memref;
-      if (!mr.base || typeof mr.offset !== "number") continue;
-      if (`${mr.base.name}:${mr.offset}` !== topKey) continue;
+      const initSlot = stackSlotFromMemoryRef(dst.memref);
+      if (!initSlot || stackSlotKey(initSlot) !== topKey) continue;
 
       if (src instanceof ConstantExpression) {
         initNode = ctx.mapInstructionFn(ci);

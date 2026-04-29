@@ -9,8 +9,14 @@ import {
   MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.js";
-import { getFrameAliases, isStackBase } from "../arch/ArchUtils.js";
 import { Logger } from "../utils/Logger.js";
+import {
+  parseStackSlotKey,
+  stackSlotFactFromRef,
+  stackSlotFromMemoryRef,
+  stackSlotKey,
+  StackSlotNameMap,
+} from "./StackSlot.js";
 
 /**
  * Builds and manages local variable name mappings.
@@ -20,50 +26,26 @@ export class LocalVarMapper {
 
   /**
    * Build a local variable map from IRFunction locals and args.
-   * Maps base:offset keys to variable names.
+   * Maps typed stack slot identities to variable names.
    */
-  buildLocalVarMap(irf: IRFunction): Map<string, string> {
-    const localVarMap = new Map<string, string>();
+  buildLocalVarMap(irf: IRFunction): StackSlotNameMap {
+    const localVarMap = new StackSlotNameMap();
 
     // Process locals
     const localsList = irf.locals || ([] as any);
     for (const l of localsList) {
-      if (
-        (l as any).ref &&
-        (l as any).ref.base &&
-        typeof (l as any).ref.offset === "number"
-      ) {
-        const key = `${(l as any).ref.base}:${(l as any).ref.offset}`;
-        localVarMap.set(key, l.name);
-
-        // Add alternative base names to increase chance of match
-        const baseOrig = (l as any).ref.base;
-        const aliases = getFrameAliases(baseOrig);
-        for (const a of aliases) {
-          if (a !== baseOrig) {
-            localVarMap.set(`${a}:${(l as any).ref.offset}`, l.name);
-          }
-        }
-      }
+      const fact = stackSlotFactFromRef(
+        (l as any).ref,
+        "r2-local",
+        l.name,
+      );
+      if (fact) localVarMap.setFact(fact);
     }
 
     // Process function arguments (for x86-32, args are at positive offsets from ebp)
     for (const arg of irf.args) {
-      if (
-        (arg as any).ref &&
-        (arg as any).ref.base &&
-        typeof (arg as any).ref.offset === "number"
-      ) {
-        const key = `${(arg as any).ref.base}:${(arg as any).ref.offset}`;
-        localVarMap.set(key, arg.name);
-        const baseOrig = (arg as any).ref.base;
-        const aliases = getFrameAliases(baseOrig);
-        for (const a of aliases) {
-          if (a !== baseOrig) {
-            localVarMap.set(`${a}:${(arg as any).ref.offset}`, arg.name);
-          }
-        }
-      }
+      const fact = stackSlotFactFromRef((arg as any).ref, "r2-arg", arg.name);
+      if (fact) localVarMap.setFact(fact);
     }
 
     if (localVarMap.size > 0) {
@@ -77,15 +59,11 @@ export class LocalVarMapper {
    * Rename a variable across all mappings
    */
   renameVariable(
-    localVarMap: Map<string, string>,
+    localVarMap: StackSlotNameMap,
     oldName: string,
     newName: string,
   ): void {
-    for (const [k, v] of Array.from(localVarMap.entries())) {
-      if (v === oldName) {
-        localVarMap.set(k, newName);
-      }
-    }
+    localVarMap.renameValue(oldName, newName);
   }
 
   /**
@@ -112,14 +90,14 @@ export class LocalVarMapper {
    * These are candidates for ternary initialization (e.g., argv[1] vs "default").
    */
   findConditionalAssignmentCandidates(
-    localVarMap: Map<string, string>,
+    localVarMap: StackSlotNameMap,
     insts: IRInstruction[],
   ): string[] {
     const candidates: string[] = [];
 
     for (const [key, name] of Array.from(localVarMap.entries())) {
-      const base = String(key).split(":")[0];
-      if (!isStackBase(base)) continue;
+      const slot = parseStackSlotKey(key);
+      if (!slot) continue;
 
       let sawConst = false;
       let sawReg = false;
@@ -129,13 +107,8 @@ export class LocalVarMapper {
           const dst = (inst.expr as AssignExpression).dst;
           const src = (inst.expr as AssignExpression).src;
           if (dst instanceof MemoryExpression) {
-            const mr = dst.memref;
-            const key2 = `${mr.base?.name}:${mr.offset}`;
-            if (
-              key2 === key ||
-              Math.abs(Number(mr.offset)) ===
-                Math.abs(Number(key.split(":")[1]))
-            ) {
+            const dstSlot = stackSlotFromMemoryRef(dst.memref);
+            if (dstSlot && stackSlotKey(dstSlot) === stackSlotKey(slot)) {
               if (
                 src instanceof ConstantExpression &&
                 (src.constant as any).resolvedString

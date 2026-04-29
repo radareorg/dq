@@ -11,7 +11,6 @@ import {
   IRFunction,
   IRInstruction,
   IROpcode,
-  MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.js";
 import { Radare2Interface } from "../r2/RadareInterface.js";
@@ -38,9 +37,11 @@ import {
   LocalVarMapper,
   LoopSynthesizer,
   PrologueEpilogueFilter,
+  StackSlotNameMap,
   SwitchSynthesizer,
   TernarySynthesizer,
 } from "../structurer/index.js";
+import { stackStoreSlotFromInstruction } from "../structurer/StackSlot.js";
 
 export class Structurer {
   // Helper modules for cleaner separation of concerns
@@ -60,7 +61,7 @@ export class Structurer {
   private log = new Logger("Structurer");
   // flattened instruction list for the function being processed
   private currentInsts: IRInstruction[] = [];
-  private localVarMap = new Map<string, string>();
+  private localVarMap = new StackSlotNameMap();
 
   constructor(r2?: Radare2Interface) {
     this.r2 = r2;
@@ -68,7 +69,7 @@ export class Structurer {
     this.exprMapper = new ExprMapper({
       r2,
       currentInsts: this.currentInsts,
-      localVarMap: new Map(),
+      localVarMap: new StackSlotNameMap(),
       getArgRegisters: () => this.callArgRecovery.getArgRegisters(),
     });
     this.instMapper = new InstructionMapper({
@@ -438,43 +439,16 @@ export class Structurer {
   private recoverSecondArgFromLocals(callIdx: number): any {
     if (!this.localVarMap) return undefined;
 
-    // Quick heuristic: use sp:16 (var_10h) if available
-    if (this.localVarMap.has("sp:16")) {
-      const name = this.localVarMapper.generateUniqueName(
-        this.localVarMap,
-        "arg",
-      );
-      this.localVarMapper.renameVariable(
-        this.localVarMap,
-        this.localVarMap.get("sp:16")!,
-        name,
-      );
-      return new VarRefExpr([0, 0], name);
-    }
-
     // Scan backward for memory stores to known locals
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
       const prev = this.currentInsts[j];
       if (!(prev.expr instanceof AssignExpression)) continue;
 
-      const dst = (prev.expr as AssignExpression).dst;
-      if (!(dst instanceof MemoryExpression)) continue;
+      const slot = stackStoreSlotFromInstruction(prev);
+      if (!slot) continue;
 
-      const mr = dst.memref;
-      if (!mr.base || typeof mr.offset !== "number") continue;
-
-      const key = `${mr.base.name}:${mr.offset}`;
-      if (this.localVarMap.has(key)) {
-        return new VarRefExpr([0, 0], this.localVarMap.get(key)!);
-      }
-
-      // Try matching by absolute offset
-      for (const [lk, lname] of this.localVarMap.entries()) {
-        const lof = Number(lk.split(":")[1]);
-        if (!isNaN(lof) && Math.abs(lof) === Math.abs(mr.offset)) {
-          return new VarRefExpr([0, 0], lname);
-        }
-      }
+      const name = this.localVarMap.getSlot(slot);
+      if (name) return new VarRefExpr([0, 0], name);
     }
 
     return undefined;

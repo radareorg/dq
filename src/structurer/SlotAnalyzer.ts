@@ -9,12 +9,18 @@ import {
   RegisterExpression,
 } from "../ir/IR.js";
 import { Logger } from "../utils/Logger.js";
+import {
+  StackSlotFact,
+  stackSlotKey,
+  stackStoreSlotFromInstruction,
+} from "./StackSlot.js";
 
 /**
  * Information about a stack slot being analyzed
  */
 export interface SlotInfo {
   key: string;
+  fact: StackSlotFact;
   sawLoad: boolean;
   constVal?: string;
 }
@@ -62,39 +68,40 @@ export class SlotAnalyzer {
     for (let i = 0; i < insts.length; i++) {
       const inst = insts[i];
       if (inst.expr instanceof AssignExpression) {
-        const dst = (inst.expr as AssignExpression).dst;
         const src = (inst.expr as AssignExpression).src;
-        if (dst instanceof MemoryExpression) {
-          const mr = dst.memref;
-          if (mr && mr.base && typeof mr.offset === "number") {
-            const key = `${mr.base.name}:${mr.offset}`;
-            let ent = slots.get(key);
-            if (!ent) {
-              ent = { key, sawLoad: false };
-              slots.set(key, ent);
-            }
+        const id = stackStoreSlotFromInstruction(inst);
+        if (id) {
+          const key = stackSlotKey(id);
+          let ent = slots.get(key);
+          if (!ent) {
+            ent = {
+              key,
+              fact: { id, provenance: "memory-store" },
+              sawLoad: false,
+            };
+            slots.set(key, ent);
+          }
 
-            // Direct constant store provides constVal
-            if (
-              src instanceof ConstantExpression &&
-              (src.constant as any).resolvedString
-            ) {
-              ent.constVal = (src.constant as any).resolvedString as string;
-            }
+          // Direct constant store provides constVal
+          if (
+            src instanceof ConstantExpression &&
+            (src.constant as any).resolvedString
+          ) {
+            ent.constVal = (src.constant as any).resolvedString as string;
+          }
 
-            // If store is from register, try to trace the register to a prior const string
-            if (src instanceof RegisterExpression) {
-              const rn = src.register?.name;
-              if (rn) {
-                const s = this.findConstStringForReg(insts, i - 1, rn);
-                if (s && !ent.constVal) ent.constVal = s;
-                ent.sawLoad = true;
-              }
-            }
-
-            if (src instanceof MemoryExpression) {
+          // If store is from register, try to trace the register to a prior const string
+          if (src instanceof RegisterExpression) {
+            const rn = src.register?.name;
+            if (rn) {
+              const s = this.findConstStringForReg(insts, i - 1, rn);
+              if (s && !ent.constVal) ent.constVal = s;
               ent.sawLoad = true;
             }
+          }
+
+          if (src instanceof MemoryExpression) {
+            ent.sawLoad = true;
           }
         }
       }

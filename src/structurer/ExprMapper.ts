@@ -27,6 +27,7 @@ import { BinaryOperator } from "../ir/IRTypes.js";
 import { Radare2Interface } from "../r2/RadareInterface.js";
 import { Logger } from "../utils/Logger.js";
 import { altWidthReg } from "../arch/ArchUtils.js";
+import { StackSlotNameMap } from "./StackSlot.js";
 
 /**
  * Context needed for expression mapping
@@ -34,7 +35,7 @@ import { altWidthReg } from "../arch/ArchUtils.js";
 export interface ExprMapperContext {
   r2?: Radare2Interface;
   currentInsts: IRInstruction[];
-  localVarMap: Map<string, string>;
+  localVarMap: StackSlotNameMap;
   currentFunctionParams?: Array<{ name: string }>;
   getArgRegisters: () => string[];
 }
@@ -172,8 +173,7 @@ export class ExprMapper {
       try {
         const localVarMap = this.ctx.localVarMap;
         if (mr.base && typeof mr.offset === "number" && localVarMap) {
-          const key = `${mr.base.name}:${mr.offset}`;
-          const cached = localVarMap.get(key);
+          const cached = localVarMap.getMemoryRef(mr);
           if (cached) {
             return new VarRefExpr(range, cached);
           }
@@ -218,7 +218,7 @@ export class ExprMapper {
                 paramName = "argv";
               }
               if (paramName) {
-                localVarMap.set(key, paramName);
+                localVarMap.setMemoryRef(mr, paramName);
                 return new VarRefExpr(range, paramName);
               }
             }

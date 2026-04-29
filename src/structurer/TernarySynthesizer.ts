@@ -15,11 +15,11 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.js";
 import { BinaryOperator } from "../ir/IRTypes.js";
-import { STACK_BASES } from "../arch/ArchUtils.js";
 import { Logger } from "../utils/Logger.js";
 import { SlotAnalyzer, SlotInfo } from "./SlotAnalyzer.js";
 import { LocalVarMapper } from "./LocalVarMapper.js";
 import { ControlFlowSynthesizer } from "./ControlFlowSynthesizer.js";
+import { StackSlotNameMap } from "./StackSlot.js";
 
 /**
  * Synthesizes ternary initializers for variables that are conditionally
@@ -66,7 +66,7 @@ export class TernarySynthesizer {
    */
   synthesizeFromSlots(
     insts: IRInstruction[],
-    localVarMap: Map<string, string>,
+    localVarMap: StackSlotNameMap,
   ): VariableDeclNode[] {
     const decls: VariableDeclNode[] = [];
 
@@ -83,13 +83,7 @@ export class TernarySynthesizer {
         "arg",
       );
 
-      // Update all keys matching same absolute offset across common bases
-      const parts = candidate.key.split(":");
-      const off = Number(parts[1]);
-      for (const b of Array.from(STACK_BASES)) {
-        localVarMap.set(`${b}:${off}`, baseName);
-        localVarMap.set(`${b}:${-off}`, baseName);
-      }
+      localVarMap.setFact(candidate.fact, baseName);
 
       this.log.debug(
         `Synthesizing ternary initializer for local ${baseName} with default '${candidate.constVal}'`,
@@ -107,7 +101,7 @@ export class TernarySynthesizer {
   updateDeclWithTernary(
     stmts: AstNode[],
     insts: IRInstruction[],
-    localVarMap: Map<string, string>,
+    localVarMap: StackSlotNameMap,
   ): void {
     if (!this.cfSynthesizer.hasConditionalFlow(insts)) {
       return;
@@ -128,20 +122,9 @@ export class TernarySynthesizer {
 
   private resolveVarName(
     cand: SlotInfo,
-    localVarMap: Map<string, string>,
+    localVarMap: StackSlotNameMap,
   ): string {
-    let vname = localVarMap.get(cand.key);
-    if (!vname) {
-      const off = Number(cand.key.split(":")[1]);
-      for (const [k, nm] of localVarMap.entries()) {
-        const kof = Number(k.split(":")[1]);
-        if (!isNaN(kof) && Math.abs(kof) === Math.abs(off)) {
-          vname = nm;
-          break;
-        }
-      }
-    }
-    return vname || "arg";
+    return localVarMap.getSlot(cand.fact.id) || "arg";
   }
 
   private ensureTernaryDecl(
