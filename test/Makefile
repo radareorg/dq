@@ -206,6 +206,7 @@ test-ts:
 	@deno run --sloppy-imports --allow-read disassembly-parser-structured-test.ts
 	@deno run --sloppy-imports --allow-read stack-slot-test.ts
 	@deno run --sloppy-imports --allow-read prologue-filter-test.ts
+	@deno run --sloppy-imports --allow-read callsite-analyzer-test.ts
 	@deno run --allow-read --allow-write --allow-run --allow-env test-runner.ts
 
 ## Summary and final status

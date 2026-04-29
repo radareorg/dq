@@ -10,6 +10,7 @@ import { Radare2Interface } from "../r2/RadareInterface.js";
 import { BlockNode, FunctionNode, VarRefExpr } from "../ast/HighLevelAST.js";
 import { TypeInfo } from "../ir/IR.js";
 import { FunctionType, TypeKind } from "../ir/IRTypes.js";
+import type { Snapshot } from "../passes/ReachingDefsPass.js";
 
 import { Logger } from "../utils/Logger.js";
 
@@ -51,6 +52,7 @@ export class Structurer {
   private currentInsts: IRInstruction[] = [];
   private localVarMap = new StackSlotNameMap();
   private callSiteFacts = new Map<number, CallSiteFact>();
+  private argSnapshots?: Map<number, Snapshot>;
 
   constructor(r2?: Radare2Interface) {
     this.r2 = r2;
@@ -74,7 +76,7 @@ export class Structurer {
    */
   structure(
     irf: IRFunction,
-    argSnapshots?: Map<number, any>,
+    argSnapshots?: Map<number, Snapshot>,
     loops?: any[],
   ): FunctionNode {
     // Build function signature
@@ -249,7 +251,7 @@ export class Structurer {
 
   private updateHelperContexts(
     irf: IRFunction,
-    argSnapshots?: Map<number, any>,
+    argSnapshots?: Map<number, Snapshot>,
     loops?: any[],
   ): void {
     this.exprMapper.updateContext({
@@ -262,7 +264,7 @@ export class Structurer {
       currentInsts: this.currentInsts,
     });
 
-    (this as any).argSnapshots = argSnapshots;
+    this.argSnapshots = argSnapshots;
     (this as any).loops = loops || [];
 
     if (this.localVarMap.size > 0) {
@@ -280,6 +282,7 @@ export class Structurer {
       exprMapper: this.exprMapper,
       callArgRecovery: this.callArgRecovery,
       cfSynthesizer: this.cfSynthesizer,
+      argSnapshots: this.argSnapshots,
       currentFunctionParams: (this as any).currentFunctionParams,
     }).analyze();
     return this.callSiteFacts;

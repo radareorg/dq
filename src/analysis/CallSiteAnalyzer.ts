@@ -3,11 +3,12 @@
 
 import {
   AssignExpression,
+  IRExpression,
   IRInstruction,
   IROpcode,
   RegisterExpression,
 } from "../ir/IR.js";
-import { CallExpr, VarRefExpr } from "../ast/HighLevelAST.js";
+import { CallExpr, ConstExpr, VarRefExpr } from "../ast/HighLevelAST.js";
 import {
   CallArgRecovery,
   CallSiteFact,
@@ -24,7 +25,13 @@ export interface CallSiteAnalyzerContext {
   exprMapper: ExprMapper;
   callArgRecovery: CallArgRecovery;
   cfSynthesizer: ControlFlowSynthesizer;
+  argSnapshots?: Map<number, CallSiteSnapshot>;
   currentFunctionParams?: Array<{ name: string }>;
+}
+
+export interface CallSiteSnapshot {
+  regs: Map<string, IRExpression | null>;
+  mem: Map<string, IRExpression | null>;
 }
 
 interface RecoveredArgs {
@@ -60,7 +67,6 @@ export class CallSiteAnalyzer {
 
   recoverCallArgs(callInst: IRInstruction): RecoveredArgs {
     const argRegNames = this.ctx.callArgRecovery.getArgRegisters();
-    const provenance: string[] = [];
     this.log.debug(
       `recoverCallArgs: call @0x${callInst.addr.toString(16)} argRegNames=${
         argRegNames.join(",")
@@ -70,41 +76,48 @@ export class CallSiteAnalyzer {
     const idx = this.ctx.currentInsts.findIndex(
       (i) => i.addr === callInst.addr && i.endAddr === callInst.endAddr,
     );
-    if (idx < 0) return { args: [], provenance };
+    if (idx < 0) return { args: [], provenance: [] };
+
+    const snapshotArgs = this.recoverSnapshotArgs(callInst, idx, argRegNames);
+    const scannedArgs = this.recoverScannedArgs(callInst, idx, argRegNames);
+    return this.chooseRecoveredArgs(callInst, snapshotArgs, scannedArgs);
+  }
+
+  private recoverScannedArgs(
+    callInst: IRInstruction,
+    callIdx: number,
+    argRegNames: string[],
+  ): RecoveredArgs {
+    const provenance: string[] = [];
 
     if (this.ctx.callArgRecovery.usesStackArguments()) {
       const stackArgs = this.ctx.callArgRecovery.recoverStackStoreArgs(
         this.ctx.currentInsts,
-        idx,
+        callIdx,
         (expr: any) => this.ctx.exprMapper.mapExpr(expr),
       );
       if (stackArgs.length > 0) {
-        return { args: stackArgs, provenance: ["stack-stores"] };
+        return {
+          args: stackArgs,
+          provenance: ["scan-fallback", "stack-stores"],
+        };
       }
     }
 
+    provenance.push("scan-fallback");
     const found = this.ctx.callArgRecovery.recoverRegisterArgs(
       this.ctx.currentInsts,
-      idx,
+      callIdx,
       (expr: any) => this.ctx.exprMapper.mapExpr(expr),
       (op: any) => this.ctx.exprMapper.mapOperand(op),
     );
     if (found.size > 0) provenance.push("register-defs");
 
-    this.recoverCallResultArgument(found, idx, argRegNames);
-    this.recoverConditionalArg(found, idx, argRegNames, provenance);
+    this.recoverCallResultArgument(found, callIdx, argRegNames);
+    this.recoverConditionalArg(found, callIdx, argRegNames, provenance);
 
     const args = this.ctx.callArgRecovery.buildArgList(found);
-    if (
-      args.length > 0 && args.length < 2 && !(args[0] instanceof CallExpr) &&
-      this.isPrintfLikeCall(callInst)
-    ) {
-      const secondArg = this.recoverSecondArgFromLocals(idx);
-      if (secondArg) {
-        args.push(secondArg);
-        provenance.push("local-store");
-      }
-    }
+    this.completePrintfArgs(callInst, callIdx, { args, provenance });
 
     this.log.debug(
       `recoverCallArgs: returning args=${
@@ -112,6 +125,167 @@ export class CallSiteAnalyzer {
       }`,
     );
     return { args, provenance };
+  }
+
+  private chooseRecoveredArgs(
+    callInst: IRInstruction,
+    snapshotArgs: RecoveredArgs,
+    scannedArgs: RecoveredArgs,
+  ): RecoveredArgs {
+    if (snapshotArgs.args.length === 0) return scannedArgs;
+    if (scannedArgs.args.length === 0) return snapshotArgs;
+
+    const snapshotScore = this.recoveryScore(callInst, snapshotArgs);
+    const scannedScore = this.recoveryScore(callInst, scannedArgs);
+    return scannedScore > snapshotScore ? scannedArgs : snapshotArgs;
+  }
+
+  private recoveryScore(
+    callInst: IRInstruction,
+    recovered: RecoveredArgs,
+  ): number {
+    const snapshot = this.ctx.argSnapshots?.get(callInst.addr);
+    let score = recovered.args.length;
+
+    for (const arg of recovered.args) {
+      if (arg instanceof ConstExpr) {
+        score += typeof arg.value === "string" ? 4 : 1;
+      } else if (arg instanceof CallExpr) {
+        score += 3;
+      } else if (arg instanceof VarRefExpr) {
+        score += this.varRefScore(arg, snapshot);
+      } else {
+        score += 2;
+      }
+    }
+
+    return score;
+  }
+
+  private varRefScore(
+    arg: VarRefExpr,
+    snapshot: CallSiteSnapshot | undefined,
+  ): number {
+    if (
+      this.ctx.currentFunctionParams?.some((param) => param.name === arg.name)
+    ) {
+      return 3;
+    }
+    for (const name of this.ctx.localVarMap.values()) {
+      if (name === arg.name) return 3;
+    }
+    if (arg.name.startsWith("str.")) return 4;
+    return snapshot?.regs.has(arg.name) ? -2 : 2;
+  }
+
+  private recoverSnapshotArgs(
+    callInst: IRInstruction,
+    callIdx: number,
+    argRegNames: string[],
+  ): RecoveredArgs {
+    const snapshot = this.ctx.argSnapshots?.get(callInst.addr);
+    if (!snapshot) return { args: [], provenance: [] };
+
+    const recovered = this.ctx.callArgRecovery.usesStackArguments()
+      ? this.recoverSnapshotStackArgs(snapshot)
+      : this.recoverSnapshotRegisterArgs(snapshot, argRegNames);
+    this.completePrintfArgs(callInst, callIdx, recovered);
+
+    if (recovered.args.length > 0) {
+      this.log.debug(
+        `recoverCallArgs: snapshot args=${
+          recovered.args.map((a: any) => a?.name || a?.value || String(a)).join(
+            ",",
+          )
+        }`,
+      );
+    }
+    return recovered;
+  }
+
+  private recoverSnapshotRegisterArgs(
+    snapshot: CallSiteSnapshot,
+    argRegNames: string[],
+  ): RecoveredArgs {
+    const args: any[] = [];
+
+    for (const reg of argRegNames) {
+      const expr = this.snapshotRegisterValue(snapshot.regs, reg);
+      if (!expr) break;
+
+      const mapped = this.ctx.exprMapper.mapExpr(expr);
+      if (mapped === undefined) break;
+      args.push(mapped);
+    }
+
+    return args.length > 0
+      ? { args, provenance: ["reaching-def-register"] }
+      : { args: [], provenance: [] };
+  }
+
+  private snapshotRegisterValue(
+    regs: Map<string, IRExpression | null>,
+    wanted: string,
+  ): IRExpression | undefined {
+    for (const [reg, expr] of regs.entries()) {
+      if (expr && this.ctx.callArgRecovery.sameRegister(reg, wanted)) {
+        return expr;
+      }
+    }
+    return undefined;
+  }
+
+  private recoverSnapshotStackArgs(
+    snapshot: CallSiteSnapshot,
+  ): RecoveredArgs {
+    const stores = Array.from(snapshot.mem.entries())
+      .map(([key, expr]) => ({ slot: this.stackArgSlot(key), expr }))
+      .filter((store): store is { slot: number; expr: IRExpression } =>
+        store.slot !== undefined && !!store.expr
+      )
+      .sort((a, b) => a.slot - b.slot);
+
+    const args = stores
+      .map((store) => this.ctx.exprMapper.mapExpr(store.expr))
+      .filter((arg) => arg !== undefined);
+
+    return args.length > 0
+      ? { args, provenance: ["reaching-def-stack"] }
+      : { args: [], provenance: [] };
+  }
+
+  private stackArgSlot(key: string): number | undefined {
+    const [base, offsetText] = key.split(":");
+    const normalizedBase = base?.toLowerCase();
+    if (
+      normalizedBase !== "sp" && normalizedBase !== "esp" &&
+      normalizedBase !== "rsp"
+    ) {
+      return undefined;
+    }
+
+    const offset = Number(offsetText);
+    return Number.isFinite(offset) ? offset : undefined;
+  }
+
+  private completePrintfArgs(
+    callInst: IRInstruction,
+    callIdx: number,
+    recovered: RecoveredArgs,
+  ): void {
+    const args = recovered.args;
+    if (
+      args.length === 0 || args.length >= 2 || args[0] instanceof CallExpr ||
+      !this.isPrintfLikeCall(callInst)
+    ) {
+      return;
+    }
+
+    const secondArg = this.recoverSecondArgFromLocals(callIdx);
+    if (secondArg) {
+      args.push(secondArg);
+      recovered.provenance.push("local-store");
+    }
   }
 
   private isCallSiteCandidate(inst: IRInstruction): boolean {
