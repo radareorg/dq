@@ -5,10 +5,20 @@ export const FRAME_ALIASES: Record<string, string[]> = {
   fp: ["x29", "fp"],
   x29: ["x29", "fp"],
   rbp: ["rbp", "bp"],
+  ebp: ["ebp", "bp"],
   bp: ["rbp", "bp"],
 };
 
-export const STACK_BASES = new Set(["sp", "x29", "fp", "rbp", "bp", "rsp"]);
+export const STACK_BASES = new Set([
+  "sp",
+  "x29",
+  "fp",
+  "rbp",
+  "ebp",
+  "bp",
+  "rsp",
+  "esp",
+]);
 export const LINK_REGS = new Set(["lr"]);
 
 export function isStackBase(name: string | undefined): boolean {

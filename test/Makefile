@@ -204,6 +204,7 @@ test-hello-x64:
 test-ts:
 	@echo "==== Running TypeScript-based tests ===="
 	@deno run --sloppy-imports --allow-read stack-slot-test.ts
+	@deno run --sloppy-imports --allow-read prologue-filter-test.ts
 	@deno run --allow-read --allow-write --allow-run --allow-env test-runner.ts
 
 ## Summary and final status

@@ -549,25 +549,104 @@ export class PrologueEpilogueFilter {
   }
 
   /**
-   * Reduce statements to only meaningful ones (calls, loops, ifs, returns, declarations)
+   * Reduce statements without dropping assignments that feed later statements.
    */
   reduceToMeaningful(stmts: AstNode[]): AstNode[] {
-    return stmts.filter((s) => {
-      if (s.kind === AstKind.ExprStmt) {
-        const es = s as ExprStmtNode;
-        return es.expr && (es.expr as any).kind === AstKind.Call;
+    const live = new Set<string>();
+    const out: AstNode[] = [];
+
+    for (let i = stmts.length - 1; i >= 0; i--) {
+      const stmt = stmts[i];
+
+      if (stmt.kind === AstKind.Assignment) {
+        const assignment = stmt as AssignmentNode;
+        if (this.shouldKeepAssignment(assignment, live)) {
+          this.recordAssignmentLiveness(assignment, live);
+          out.push(stmt);
+        }
+        continue;
       }
-      if (s.kind === AstKind.Assignment) {
-        return this.exprContainsCall((s as AssignmentNode).value);
+
+      if (this.isMeaningfulStatement(stmt)) {
+        this.collectReadNames(stmt, live);
+        out.push(stmt);
       }
-      return (
-        s.kind === AstKind.Return ||
-        s.kind === AstKind.VariableDecl ||
-        s.kind === AstKind.Loop ||
-        s.kind === AstKind.If ||
-        s.kind === AstKind.Switch
-      );
-    });
+    }
+
+    return out.reverse();
+  }
+
+  private shouldKeepAssignment(
+    assignment: AssignmentNode,
+    live: Set<string>,
+  ): boolean {
+    if (this.exprContainsCall(assignment.value)) return true;
+    if (assignment.target.kind === AstKind.Deref) return true;
+    const targetName = this.assignmentTargetName(assignment);
+    return !!targetName && live.has(targetName);
+  }
+
+  private recordAssignmentLiveness(
+    assignment: AssignmentNode,
+    live: Set<string>,
+  ): void {
+    const targetName = this.assignmentTargetName(assignment);
+    if (targetName) live.delete(targetName);
+
+    if (assignment.target.kind === AstKind.Deref) {
+      this.collectReadNames(assignment.target, live);
+    }
+    this.collectReadNames(assignment.value, live);
+  }
+
+  private assignmentTargetName(assignment: AssignmentNode): string | undefined {
+    return assignment.target instanceof VarRefExpr
+      ? assignment.target.name
+      : undefined;
+  }
+
+  private isMeaningfulStatement(stmt: AstNode): boolean {
+    if (stmt.kind === AstKind.ExprStmt) {
+      const expr = (stmt as ExprStmtNode).expr;
+      return !!expr && expr.kind === AstKind.Call;
+    }
+    return (
+      stmt.kind === AstKind.Return ||
+      stmt.kind === AstKind.VariableDecl ||
+      stmt.kind === AstKind.Loop ||
+      stmt.kind === AstKind.If ||
+      stmt.kind === AstKind.Switch
+    );
+  }
+
+  private collectReadNames(node: AstNode | undefined, out: Set<string>): void {
+    if (!node || typeof node !== "object") return;
+    if (node.kind === AstKind.VarRef) {
+      out.add((node as VarRefExpr).name);
+      return;
+    }
+    if (node.kind === AstKind.Assignment) {
+      const assignment = node as AssignmentNode;
+      if (assignment.target.kind === AstKind.Deref) {
+        this.collectReadNames(assignment.target, out);
+      }
+      this.collectReadNames(assignment.value, out);
+      return;
+    }
+    if (node.kind === AstKind.VariableDecl) {
+      this.collectReadNames((node as VariableDeclNode).initializer, out);
+      return;
+    }
+    for (const [key, value] of Object.entries(node as any)) {
+      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
+        continue;
+      }
+      if (Array.isArray(value)) {
+        for (const item of value) this.collectReadNames(item as AstNode, out);
+      } else if (value && typeof value === "object") {
+        this.collectReadNames(value as AstNode, out);
+      }
+    }
   }
 
   private exprContainsCall(expr: AstNode | undefined): boolean {
