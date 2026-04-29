@@ -18,13 +18,27 @@ export interface InstructionInfo {
   /** Instruction address */
   addr: number;
   /** Address immediately after this instruction */
-  endAddr: number;
+  endAddr?: number;
   /** Opcode mnemonic (e.g. "mov", "add") */
-  opcode: string;
+  opcode?: string;
   /** Operand strings (e.g. registers, immediates) */
   operands?: string[];
   /** ESIL string for this instruction, if available */
   esil?: string;
+  /** Preserve radare2 JSON fields used by downstream analysis. */
+  [key: string]: any;
+}
+export type CFGConfidence = "high" | "medium" | "low";
+export type CFGProvenance =
+  | "r2-agfj"
+  | "r2-switch-op"
+  | "arm64-jump-table"
+  | "linear-materialized"
+  | "near-branch-repair";
+export interface CFGEdgeInfo {
+  target: number;
+  confidence: CFGConfidence;
+  provenance: CFGProvenance[];
 }
 /**
  * A basic block in a function CFG as returned by `agfj`.
@@ -32,10 +46,38 @@ export interface InstructionInfo {
 export interface BasicBlockInfo {
   /** Start address of the block */
   addr: number;
+  /** Block size in bytes, when known. */
+  size?: number;
   /** List of instructions in the block */
   ops: InstructionInfo[];
   /** Successor block start addresses */
   succs: number[];
+  /** Raw jump target from radare2, if present. */
+  jump?: number;
+  /** Raw fail/fallthrough target from radare2, if present. */
+  fail?: number;
+  /** Switch/jump-table metadata from radare2, if available */
+  switchOp?: SwitchInfo;
+  /** Raw radare2 switch metadata before switch recovery normalizes it. */
+  rawSwitchOp?: any;
+  /** Where this block/fact came from. */
+  provenance?: CFGProvenance[];
+  /** Confidence/provenance for synthesized or repaired CFG edges. */
+  edgeProvenance?: CFGEdgeInfo[];
+}
+export interface SwitchCaseInfo {
+  addr: number;
+  value: number;
+  jump: number;
+}
+export interface SwitchInfo {
+  addr: number;
+  minVal: number;
+  maxVal: number;
+  defaultAddr?: number;
+  cases: SwitchCaseInfo[];
+  confidence?: CFGConfidence;
+  provenance?: CFGProvenance[];
 }
 /**
  * Control-flow graph of a function.
@@ -68,6 +110,14 @@ export interface Radare2Interface {
    */
   getFunctionCFG(addr: number): FunctionCFG;
   /**
+   * Fetch raw analyzed instructions at an address (`aoj count @ addr`).
+   */
+  getOpsAt?(addr: number, count: number): any[];
+  /**
+   * Fetch bytes as a hexadecimal string (`p8 size @ addr`).
+   */
+  readHex?(addr: number, size: number): string;
+  /**
    * Retrieve the register profile (`drpj`).
    * Contains alias_info and reg_info arrays.
    */
@@ -82,7 +132,36 @@ export interface Radare2Interface {
    */
   getStrings(): { vaddr: number; string: string }[];
   /**
+   * Get the string at a specific address (if any), returning JSON similar to `psj`.
+   */
+  getStringAt?(addr: number): { string: string; offset?: number } | null;
+  /**
+   * Try to resolve a symbol/flag name at an address (fd. / isq.).
+   */
+  getNameAt?(addr: number): string | null;
+  /**
    * Retrieve comments (`CCj`).
    */
   getComments(): { addr: number; comment: string }[];
+  /**
+   * Fetch function type metadata via 'tfj' (JSON) or raw C via 'tfc'.
+   */
+  getFunctionTypesJson(): any;
+  getFunctionTypesC(): string;
+  /** Lookup a function type by name (using loaded tfj). */
+  getFunctionType?(name: string | number): any;
+  /** Lookup an enum name for a numeric value, if known. */
+  getEnumNameForValue?(value: number | bigint): string | undefined;
+  /** Return current seek/offset as a number if available. */
+  getCurrentOffset?(): number | null;
+  /**
+   * Fetch struct definitions via 'tsj' (JSON) or 'tsc' (C declarations).
+   */
+  getStructsJson(): any;
+  getStructsC(): string;
+  /**
+   * Fetch enum definitions via 'tej' (JSON) or 'tec' (C declarations).
+   */
+  getEnumsJson(): any;
+  getEnumsC(): string;
 }

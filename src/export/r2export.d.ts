@@ -1,5 +1,5 @@
-import { Radare2Interface } from "../r2/Radare2Interface";
-import { FunctionNode } from "../ast/HighLevelAst";
+import { Radare2Interface } from "../r2/RadareInterface";
+import { FunctionNode } from "../ast/HighLevelAST";
 export declare class R2Exporter {
   private r2;
   private log;
