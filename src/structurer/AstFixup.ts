@@ -1,15 +1,15 @@
 // src/structurer/AstFixup.ts
 // Extracted from Structurer.ts - handles AST post-processing and fixups
 
-import { TypeInfo } from "../ir/IR.js";
+import { TypeInfo } from "../ir/IR.ts";
 import {
   AstKind,
   AstNode,
   ConstExpr,
   ReturnNode,
   VariableDeclNode,
-} from "../ast/HighLevelAST.js";
-import { Logger } from "../utils/Logger.js";
+} from "../ast/HighLevelAST.ts";
+import { Logger } from "../utils/Logger.ts";
 
 /**
  * Handles post-processing fixups on the AST.

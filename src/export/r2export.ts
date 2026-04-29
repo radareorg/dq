@@ -4,10 +4,10 @@
 // Commands used: afn, afs, afvn, afvt, CCu
 // -----------------------------------------------------------------------------
 
-import { Radare2Interface } from "../r2/RadareInterface.js";
-import { FunctionNode, VariableDeclNode } from "../ast/HighLevelAST.js";
-import { FunctionType } from "../ir/IRTypes.js";
-import { Logger } from "../utils/Logger.js";
+import { Radare2Interface } from "../r2/RadareInterface.ts";
+import { FunctionNode, VariableDeclNode } from "../ast/HighLevelAST.ts";
+import { FunctionType } from "../ir/IRTypes.ts";
+import { Logger } from "../utils/Logger.ts";
 
 export class R2Exporter {
   private log = new Logger("R2Export");

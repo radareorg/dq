@@ -1,6 +1,6 @@
 // Stub wrapper for external r2plugin module
 // This file re-exports the native r2plugin for TS resolution
-import { R2Pipe } from "./r2pipe.js";
+import { R2Pipe } from "./r2pipe.ts";
 declare var r2: R2Pipe;
 
 export default {

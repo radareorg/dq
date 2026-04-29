@@ -11,15 +11,15 @@ import {
   IRInstruction,
   IRMemoryRef,
   MemoryExpression,
-} from "../ir/IR.js";
-import { Radare2Interface } from "../r2/RadareInterface.js";
-import { BlockNode, FunctionNode, VarRefExpr } from "../ast/HighLevelAST.js";
-import { TypeInfo } from "../ir/IR.js";
-import { FunctionType, TypeKind } from "../ir/IRTypes.js";
-import type { LoopInfo } from "../passes/LoopRecoveryPass.js";
-import type { Snapshot } from "../passes/ReachingDefsPass.js";
+} from "../ir/IR.ts";
+import { Radare2Interface } from "../r2/RadareInterface.ts";
+import { BlockNode, FunctionNode, VarRefExpr } from "../ast/HighLevelAST.ts";
+import { TypeInfo } from "../ir/IR.ts";
+import { FunctionType, TypeKind } from "../ir/IRTypes.ts";
+import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
+import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 
-import { Logger } from "../utils/Logger.js";
+import { Logger } from "../utils/Logger.ts";
 
 // Import extracted helper modules
 import {
@@ -37,9 +37,9 @@ import {
   StackSlotNameMap,
   SwitchSynthesizer,
   TernarySynthesizer,
-} from "../structurer/index.js";
-import { CallRecoveryPass } from "./CallRecoveryPass.js";
-import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.js";
+} from "../structurer/index.ts";
+import { CallRecoveryPass } from "./CallRecoveryPass.ts";
+import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.ts";
 
 export class Structurer {
   // Helper modules for cleaner separation of concerns

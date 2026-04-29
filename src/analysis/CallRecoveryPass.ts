@@ -1,8 +1,8 @@
 import {
   CallSiteAnalyzer,
   type CallSiteAnalyzerContext,
-} from "./CallSiteAnalyzer.js";
-import type { CallSiteFact } from "../structurer/CallSiteFact.js";
+} from "./CallSiteAnalyzer.ts";
+import type { CallSiteFact } from "../structurer/CallSiteFact.ts";
 
 export class CallRecoveryPass {
   analyze(ctx: CallSiteAnalyzerContext): Map<number, CallSiteFact> {

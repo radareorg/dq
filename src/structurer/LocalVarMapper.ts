@@ -9,15 +9,15 @@ import {
   IRVariableFact,
   MemoryExpression,
   RegisterExpression,
-} from "../ir/IR.js";
-import { Logger } from "../utils/Logger.js";
+} from "../ir/IR.ts";
+import { Logger } from "../utils/Logger.ts";
 import {
   parseStackSlotKey,
   stackSlotFactFromRef,
   stackSlotFromMemoryRef,
   stackSlotKey,
   StackSlotNameMap,
-} from "./StackSlot.js";
+} from "./StackSlot.ts";
 
 /**
  * Builds and manages local variable name mappings.

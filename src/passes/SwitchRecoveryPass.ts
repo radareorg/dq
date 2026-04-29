@@ -4,7 +4,7 @@ import {
   FunctionCFG,
   SwitchCaseInfo,
   SwitchInfo,
-} from "../r2/RadareInterface.js";
+} from "../r2/RadareInterface.ts";
 
 export interface SwitchRecoverySource {
   getOpsAt?(addr: number, count: number): any[];

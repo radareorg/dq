@@ -15,7 +15,7 @@ import {
   IRRegister,
   MemoryExpression,
   RegisterExpression,
-} from "../ir/IR.js";
+} from "../ir/IR.ts";
 
 export type Snapshot = {
   regs: Map<string, IRExpression>;

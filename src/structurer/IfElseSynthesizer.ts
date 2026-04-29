@@ -1,9 +1,9 @@
 // src/structurer/IfElseSynthesizer.ts
 // Extracted from Structurer.ts - handles if/else synthesis from IR patterns
 
-import { IRBasicBlock, IRFunction, IRInstruction, IROpcode } from "../ir/IR.js";
-import { AddrRange, AstNode, BlockNode, IfNode } from "../ast/HighLevelAST.js";
-import { ConditionRecovery } from "../analysis/ConditionRecovery.js";
+import { IRBasicBlock, IRFunction, IRInstruction, IROpcode } from "../ir/IR.ts";
+import { AddrRange, AstNode, BlockNode, IfNode } from "../ast/HighLevelAST.ts";
+import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 
 /** Synthesizes if/else structures from CFG diamonds with condition facts. */
 export class IfElseSynthesizer {

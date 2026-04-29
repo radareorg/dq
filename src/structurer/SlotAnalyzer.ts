@@ -7,13 +7,13 @@ import {
   IRInstruction,
   MemoryExpression,
   RegisterExpression,
-} from "../ir/IR.js";
-import { Logger } from "../utils/Logger.js";
+} from "../ir/IR.ts";
+import { Logger } from "../utils/Logger.ts";
 import {
   StackSlotFact,
   stackSlotKey,
   stackStoreSlotFromInstruction,
-} from "./StackSlot.js";
+} from "./StackSlot.ts";
 
 /**
  * Information about a stack slot being analyzed

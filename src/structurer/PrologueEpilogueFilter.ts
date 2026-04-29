@@ -16,14 +16,14 @@ import {
   SwitchNode,
   VariableDeclNode,
   VarRefExpr,
-} from "../ast/HighLevelAST.js";
-import { TypeInfo } from "../ir/IR.js";
+} from "../ast/HighLevelAST.ts";
+import { TypeInfo } from "../ir/IR.ts";
 import {
   altWidthReg,
   isPrologueOrSpecialReg,
   isReturnReg,
   STACK_BASES,
-} from "../arch/ArchUtils.js";
+} from "../arch/ArchUtils.ts";
 
 /**
  * Filters out prologue and epilogue instructions from the AST.

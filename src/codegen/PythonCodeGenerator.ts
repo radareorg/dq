@@ -2,7 +2,7 @@
 // Minimal Python backend stub implementing CodeGenerator.
 // Outputs a simple Python function signature and a placeholder body.
 
-import { CodeGenerator } from "./codegen.js";
+import { CodeGenerator } from "./codegen.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -31,7 +31,7 @@ import {
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
-} from "../ast/HighLevelAST.js";
+} from "../ast/HighLevelAST.ts";
 
 export class PythonCodeGenerator implements CodeGenerator {
   private indent = 4;

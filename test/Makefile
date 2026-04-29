@@ -13,7 +13,6 @@ PLUGIN ?= ../reflow.r2.js
 BINDIR := bin
 OUTDIR := .out
 PLATFORM := $(shell uname -s | tr '[:upper:]' '[:lower:]')-$(shell uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')
-DENO_SLOPPY_IMPORTS := $(shell $(DENO) run --help=unstable 2>/dev/null | grep -q -- '--unstable-sloppy-imports' && printf '%s' '--unstable-sloppy-imports' || printf '%s' '--sloppy-imports')
 
 all: test
 
@@ -205,24 +204,24 @@ test-hello-x64:
 ## TypeScript-based test runner
 test-ts:
 	@echo "==== Running TypeScript-based tests ===="
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read arch-model-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read disassembly-parser-structured-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read stack-slot-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read ast-fixup-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read prologue-filter-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read callsite-analyzer-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read instruction-mapper-call-facts-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read type-propagator-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read expr-mapper-global-address-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read goto-labeler-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read condition-recovery-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read ifelse-synthesizer-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read cfg-normalizer-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read switch-recovery-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read loop-recovery-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read esil-parser-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read function-facts-test.ts
-	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read ternary-synthesizer-test.ts
+	@$(DENO) run --allow-read arch-model-test.ts
+	@$(DENO) run --allow-read disassembly-parser-structured-test.ts
+	@$(DENO) run --allow-read stack-slot-test.ts
+	@$(DENO) run --allow-read ast-fixup-test.ts
+	@$(DENO) run --allow-read prologue-filter-test.ts
+	@$(DENO) run --allow-read callsite-analyzer-test.ts
+	@$(DENO) run --allow-read instruction-mapper-call-facts-test.ts
+	@$(DENO) run --allow-read type-propagator-test.ts
+	@$(DENO) run --allow-read expr-mapper-global-address-test.ts
+	@$(DENO) run --allow-read goto-labeler-test.ts
+	@$(DENO) run --allow-read condition-recovery-test.ts
+	@$(DENO) run --allow-read ifelse-synthesizer-test.ts
+	@$(DENO) run --allow-read cfg-normalizer-test.ts
+	@$(DENO) run --allow-read switch-recovery-test.ts
+	@$(DENO) run --allow-read loop-recovery-test.ts
+	@$(DENO) run --allow-read esil-parser-test.ts
+	@$(DENO) run --allow-read function-facts-test.ts
+	@$(DENO) run --allow-read ternary-synthesizer-test.ts
 	@$(DENO) run --allow-read --allow-write --allow-run --allow-env test-runner.ts
 
 ## Summary and final status

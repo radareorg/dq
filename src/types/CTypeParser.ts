@@ -1,4 +1,4 @@
-import { TypeInfo } from "../ir/IR.js";
+import { TypeInfo } from "../ir/IR.ts";
 
 export function typeInfoFromCType(typeText: unknown): TypeInfo | undefined {
   if (typeof typeText !== "string") return undefined;

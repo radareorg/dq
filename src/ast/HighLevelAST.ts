@@ -6,7 +6,7 @@
 //  Nodes carry address ranges, type descriptors, and annotations for comments.
 // -----------------------------------------------------------------------------
 
-import { Addr } from "../ir/IR.js";
+import { Addr } from "../ir/IR.ts";
 import {
   ArrayType,
   BinaryOperator,
@@ -18,7 +18,7 @@ import {
   StructType,
   TypeDescriptor,
   UnaryOperator,
-} from "../ir/IRTypes.js";
+} from "../ir/IRTypes.ts";
 
 // Inclusive-exclusive address range: [start, end)
 export type AddrRange = [Addr, Addr];

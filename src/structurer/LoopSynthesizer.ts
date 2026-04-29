@@ -1,7 +1,7 @@
 // src/structurer/LoopSynthesizer.ts
 // Extracted from Structurer.ts - handles loop synthesis from IR patterns
 
-import { IRInstruction } from "../ir/IR.js";
+import { IRInstruction } from "../ir/IR.ts";
 import {
   AssignmentNode,
   AstKind,
@@ -17,12 +17,12 @@ import {
   SwitchCase,
   SwitchNode,
   VarRefExpr,
-} from "../ast/HighLevelAST.js";
-import { BinaryOperator } from "../ir/IRTypes.js";
-import { Logger } from "../utils/Logger.js";
-import { stackSlotFromBaseOffset, StackSlotNameMap } from "./StackSlot.js";
-import { ConditionRecovery } from "../analysis/ConditionRecovery.js";
-import type { LoopFact } from "../analysis/FunctionFacts.js";
+} from "../ast/HighLevelAST.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
+import { Logger } from "../utils/Logger.ts";
+import { stackSlotFromBaseOffset, StackSlotNameMap } from "./StackSlot.ts";
+import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
+import type { LoopFact } from "../analysis/FunctionFacts.ts";
 
 export interface LoopSynthContext {
   currentInsts: IRInstruction[];

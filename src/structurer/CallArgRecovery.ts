@@ -10,16 +10,16 @@ import {
   IROpcode,
   MemoryExpression,
   RegisterExpression,
-} from "../ir/IR.js";
+} from "../ir/IR.ts";
 import {
   AddrRange,
   AstKind,
   ConstExpr,
   VarRefExpr,
-} from "../ast/HighLevelAST.js";
-import { altWidthReg, ArchModel } from "../arch/ArchUtils.js";
-import { Radare2Interface } from "../r2/RadareInterface.js";
-import { Logger } from "../utils/Logger.js";
+} from "../ast/HighLevelAST.ts";
+import { altWidthReg, ArchModel } from "../arch/ArchUtils.ts";
+import { Radare2Interface } from "../r2/RadareInterface.ts";
+import { Logger } from "../utils/Logger.ts";
 
 /**
  * Handles recovery of function call arguments by analyzing register and stack assignments.

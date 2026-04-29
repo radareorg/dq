@@ -6,8 +6,8 @@ import {
   IRInstruction,
   IRMemoryRef,
   MemoryExpression,
-} from "../ir/IR.js";
-import { getFrameAliases, isStackBase } from "../arch/ArchUtils.js";
+} from "../ir/IR.ts";
+import { getFrameAliases, isStackBase } from "../arch/ArchUtils.ts";
 
 export type StackSlotBaseRole = "stack" | "frame";
 

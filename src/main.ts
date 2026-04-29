@@ -1,21 +1,21 @@
 // src/main.ts
 // Plugin entry point integrating with radare2 via r2plugin
 
-import plugin from "./r2plugin.js";
-import { Radare2Client } from "./r2/Radare2Client.js";
-import { IRBuilder } from "./analysis/IRBuilder.js";
-import { Structurer } from "./analysis/Structurer.js";
-import { TypePropagator } from "./analysis/TypePropagator.js";
-import { CCodeGenerator } from "./codegen/CCodeGenerator.js";
-import { PythonCodeGenerator } from "./codegen/PythonCodeGenerator.js";
-import { R2Exporter } from "./export/r2export.js";
-import { Logger } from "./utils/Logger.js";
-import { GlobalConfig } from "./utils/Config.js";
-import { ReachingDefsPass } from "./passes/ReachingDefsPass.js";
-import { LoopRecoveryPass } from "./passes/LoopRecoveryPass.js";
-import { ConstPropPass } from "./passes/ConstPropPass.js";
-import { MemoryLiftingPass } from "./passes/MemoryLiftingPass.js";
-import { DeadCodeElimPass } from "./passes/DeadCodeElimPass.js";
+import plugin from "./r2plugin.ts";
+import { Radare2Client } from "./r2/Radare2Client.ts";
+import { IRBuilder } from "./analysis/IRBuilder.ts";
+import { Structurer } from "./analysis/Structurer.ts";
+import { TypePropagator } from "./analysis/TypePropagator.ts";
+import { CCodeGenerator } from "./codegen/CCodeGenerator.ts";
+import { PythonCodeGenerator } from "./codegen/PythonCodeGenerator.ts";
+import { R2Exporter } from "./export/r2export.ts";
+import { Logger } from "./utils/Logger.ts";
+import { GlobalConfig } from "./utils/Config.ts";
+import { ReachingDefsPass } from "./passes/ReachingDefsPass.ts";
+import { LoopRecoveryPass } from "./passes/LoopRecoveryPass.ts";
+import { ConstPropPass } from "./passes/ConstPropPass.ts";
+import { MemoryLiftingPass } from "./passes/MemoryLiftingPass.ts";
+import { DeadCodeElimPass } from "./passes/DeadCodeElimPass.ts";
 
 const log = new Logger("main");
 

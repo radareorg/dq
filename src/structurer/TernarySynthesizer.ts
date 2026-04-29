@@ -11,7 +11,7 @@ import {
   MemoryExpression,
   RegisterExpression,
   TypeInfo,
-} from "../ir/IR.js";
+} from "../ir/IR.ts";
 import {
   ArrayAccessExpr,
   AstNode,
@@ -20,17 +20,17 @@ import {
   ExprNode,
   VariableDeclNode,
   VarRefExpr,
-} from "../ast/HighLevelAST.js";
-import { Logger } from "../utils/Logger.js";
-import { ConditionRecovery } from "../analysis/ConditionRecovery.js";
-import { SlotAnalyzer, SlotInfo } from "./SlotAnalyzer.js";
-import { LocalVarMapper } from "./LocalVarMapper.js";
-import { ControlFlowSynthesizer } from "./ControlFlowSynthesizer.js";
+} from "../ast/HighLevelAST.ts";
+import { Logger } from "../utils/Logger.ts";
+import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
+import { SlotAnalyzer, SlotInfo } from "./SlotAnalyzer.ts";
+import { LocalVarMapper } from "./LocalVarMapper.ts";
+import { ControlFlowSynthesizer } from "./ControlFlowSynthesizer.ts";
 import {
   stackSlotKey,
   StackSlotNameMap,
   stackStoreSlotFromInstruction,
-} from "./StackSlot.js";
+} from "./StackSlot.ts";
 
 export interface TernarySynthesisContext {
   mapExprFn: (expr: any) => any;

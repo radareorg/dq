@@ -7,7 +7,7 @@ import {
   IROpcode,
   IRRegister,
   RegisterExpression,
-} from "../ir/IR.js";
+} from "../ir/IR.ts";
 import {
   AstKind,
   AstNode,
@@ -17,9 +17,9 @@ import {
   FunctionNode,
   LoopNode,
   LoopType,
-} from "../ast/HighLevelAST.js";
-import { ConditionRecovery } from "../analysis/ConditionRecovery.js";
-import { registerSizeFromName } from "../arch/ArchUtils.js";
+} from "../ast/HighLevelAST.ts";
+import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
+import { registerSizeFromName } from "../arch/ArchUtils.ts";
 
 /**
  * Handles synthesis of control flow structures (if/else, loops) from IR patterns.

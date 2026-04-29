@@ -1,7 +1,7 @@
 // src/structurer/CallSiteFact.ts
 // Typed callsite facts recovered before AST instruction mapping.
 
-import { CallExpr } from "../ast/HighLevelAST.js";
+import { CallExpr } from "../ast/HighLevelAST.ts";
 
 export type CallSiteConfidence = "high" | "medium" | "low";
 export type CallSiteProvenance =

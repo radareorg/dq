@@ -23,7 +23,7 @@ import {
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
-} from "../ast/HighLevelAST.js";
+} from "../ast/HighLevelAST.ts";
 import {
   ArrayType,
   EnumType,
@@ -35,10 +35,10 @@ import {
   StructType,
   TypeDescriptor,
   TypeKind,
-} from "../ir/IRTypes.js";
-import { TypeInfo } from "../ir/IR.js";
-import { typeInfoFromCType } from "../types/CTypeParser.js";
-import { Logger } from "../utils/Logger.js";
+} from "../ir/IRTypes.ts";
+import { TypeInfo } from "../ir/IR.ts";
+import { typeInfoFromCType } from "../types/CTypeParser.ts";
+import { Logger } from "../utils/Logger.ts";
 
 export interface TypePropagatorOptions {
   getFunctionType?: (name: string) => any;

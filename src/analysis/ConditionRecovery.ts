@@ -1,6 +1,6 @@
-import { BinaryExpr, ConstExpr, ExprNode } from "../ast/HighLevelAST.js";
-import { IRConstant, IRInstruction, IROpcode } from "../ir/IR.js";
-import { BinaryOperator } from "../ir/IRTypes.js";
+import { BinaryExpr, ConstExpr, ExprNode } from "../ast/HighLevelAST.ts";
+import { IRConstant, IRInstruction, IROpcode } from "../ir/IR.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 
 export interface BranchConditionFact {
   branch: IRInstruction;

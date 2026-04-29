@@ -11,7 +11,7 @@ import {
   ExprNode,
   FunctionNode,
   ProgramNode,
-} from "../ast/HighLevelAST.js";
+} from "../ast/HighLevelAST.ts";
 
 /**
  * Code generation context (optional settings for formatting)

@@ -11,10 +11,10 @@ import {
   type IRVariableFact,
   RegisterExpression,
   TypeInfo,
-} from "../ir/IR.js";
-import type { LoopInfo } from "../passes/LoopRecoveryPass.js";
-import { stackSlotFactFromRef } from "../structurer/StackSlot.js";
-import { typeInfoFromCType } from "../types/CTypeParser.js";
+} from "../ir/IR.ts";
+import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
+import { stackSlotFactFromRef } from "../structurer/StackSlot.ts";
+import { typeInfoFromCType } from "../types/CTypeParser.ts";
 
 export interface RecoveryDiagnostic {
   phase: string;

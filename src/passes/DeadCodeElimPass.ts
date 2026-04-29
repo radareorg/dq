@@ -5,7 +5,7 @@
 // Based on SSA concepts for efficient analysis.
 // -----------------------------------------------------------------------------
 
-import { OptimizationPass } from "./OptimizationPass.js";
+import { OptimizationPass } from "./OptimizationPass.ts";
 import {
   AssignExpression,
   IRBasicBlock,
@@ -13,8 +13,8 @@ import {
   IRFunction,
   IRInstruction,
   RegisterExpression,
-} from "../ir/IR.js";
-import { Logger } from "../utils/Logger.js";
+} from "../ir/IR.ts";
+import { Logger } from "../utils/Logger.ts";
 
 export class DeadCodeElimPass implements OptimizationPass {
   name = "DeadCodeElim";

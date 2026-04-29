@@ -9,7 +9,7 @@ import {
   BinaryOperator,
   ESIL_TO_BINARY,
   ESIL_TO_UNARY,
-} from "../ir/IRTypes.js";
+} from "../ir/IRTypes.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -21,8 +21,8 @@ import {
   MemoryExpression,
   RegisterExpression,
   UnaryOpExpression,
-} from "../ir/IR.js";
-import { Logger } from "../utils/Logger.js";
+} from "../ir/IR.ts";
+import { Logger } from "../utils/Logger.ts";
 
 // Helper predicates
 function isHex(token: string): boolean {

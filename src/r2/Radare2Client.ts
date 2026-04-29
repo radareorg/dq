@@ -11,15 +11,15 @@
 //  • CCj       – comments (JSON)
 // -----------------------------------------------------------------------------
 
-import { R2Pipe } from "../r2pipe.js";
+import { R2Pipe } from "../r2pipe.ts";
 declare var r2: R2Pipe;
-// import * as r2pipe from "../r2pipe.js";
-import { Logger } from "../utils/Logger.js";
+// import * as r2pipe from "../r2pipe.ts";
+import { Logger } from "../utils/Logger.ts";
 import {
   FunctionCFG,
   FunctionInfo,
   Radare2Interface,
-} from "./RadareInterface.js";
+} from "./RadareInterface.ts";
 
 export class Radare2Client implements Radare2Interface {
   private r2!: any;

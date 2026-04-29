@@ -6,7 +6,7 @@
 // Implements the OptimizationPass interface.
 // -----------------------------------------------------------------------------
 
-import { OptimizationPass } from "./OptimizationPass.js";
+import { OptimizationPass } from "./OptimizationPass.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -17,10 +17,10 @@ import {
   IRRegister,
   RegisterExpression,
   UnaryOpExpression,
-} from "../ir/IR.js";
-import { BinaryOperator } from "../ir/IRTypes.js";
-import { IROpcode } from "../ir/IR.js";
-import { Logger } from "../utils/Logger.js";
+} from "../ir/IR.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
+import { IROpcode } from "../ir/IR.ts";
+import { Logger } from "../utils/Logger.ts";
 
 export class ConstPropPass implements OptimizationPass {
   name = "ConstProp";

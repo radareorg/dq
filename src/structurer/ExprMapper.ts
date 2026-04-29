@@ -13,7 +13,7 @@ import {
   MemoryExpression,
   RegisterExpression,
   UnaryOpExpression,
-} from "../ir/IR.js";
+} from "../ir/IR.ts";
 import {
   AddrRange,
   BinaryExpr,
@@ -22,13 +22,13 @@ import {
   MemExpr,
   UnaryExpr,
   VarRefExpr,
-} from "../ast/HighLevelAST.js";
-import { TypeInfo } from "../ir/IR.js";
-import { BinaryOperator } from "../ir/IRTypes.js";
-import { Radare2Interface } from "../r2/RadareInterface.js";
-import { Logger } from "../utils/Logger.js";
-import { altWidthReg } from "../arch/ArchUtils.js";
-import { StackSlotNameMap } from "./StackSlot.js";
+} from "../ast/HighLevelAST.ts";
+import { TypeInfo } from "../ir/IR.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
+import { Radare2Interface } from "../r2/RadareInterface.ts";
+import { Logger } from "../utils/Logger.ts";
+import { altWidthReg } from "../arch/ArchUtils.ts";
+import { StackSlotNameMap } from "./StackSlot.ts";
 
 /**
  * Context needed for expression mapping

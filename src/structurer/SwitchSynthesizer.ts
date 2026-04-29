@@ -1,4 +1,4 @@
-import { IRBasicBlock } from "../ir/IR.js";
+import { IRBasicBlock } from "../ir/IR.ts";
 import {
   AddrRange,
   AstKind,
@@ -14,12 +14,12 @@ import {
   SwitchCase,
   SwitchNode,
   VarRefExpr,
-} from "../ast/HighLevelAST.js";
-import { Logger } from "../utils/Logger.js";
+} from "../ast/HighLevelAST.ts";
+import { Logger } from "../utils/Logger.ts";
 import type {
   SwitchExpressionFact,
   SwitchFact,
-} from "../analysis/FunctionFacts.js";
+} from "../analysis/FunctionFacts.ts";
 
 export interface SwitchSynthContext {
   mapOperandFn: (op: any) => any;

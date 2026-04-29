@@ -7,21 +7,21 @@ import {
   IRInstruction,
   IROpcode,
   RegisterExpression,
-} from "../ir/IR.js";
-import { CallExpr, ConstExpr, VarRefExpr } from "../ast/HighLevelAST.js";
+} from "../ir/IR.ts";
+import { CallExpr, ConstExpr, VarRefExpr } from "../ast/HighLevelAST.ts";
 import {
   type CallSiteConfidence,
   type CallSiteFact,
   type CallSiteProvenance,
-} from "../structurer/CallSiteFact.js";
-import { CallArgRecovery } from "../structurer/CallArgRecovery.js";
-import { ControlFlowSynthesizer } from "../structurer/ControlFlowSynthesizer.js";
-import { ExprMapper } from "../structurer/ExprMapper.js";
+} from "../structurer/CallSiteFact.ts";
+import { CallArgRecovery } from "../structurer/CallArgRecovery.ts";
+import { ControlFlowSynthesizer } from "../structurer/ControlFlowSynthesizer.ts";
+import { ExprMapper } from "../structurer/ExprMapper.ts";
 import {
   StackSlotNameMap,
   stackStoreSlotFromInstruction,
-} from "../structurer/StackSlot.js";
-import { Logger } from "../utils/Logger.js";
+} from "../structurer/StackSlot.ts";
+import { Logger } from "../utils/Logger.ts";
 
 export interface CallSiteAnalyzerContext {
   currentInsts: IRInstruction[];

@@ -4,7 +4,7 @@ import {
   CFGEdgeInfo,
   CFGProvenance,
   FunctionCFG,
-} from "../r2/RadareInterface.js";
+} from "../r2/RadareInterface.ts";
 
 export interface CFGInstructionSource {
   getOpsAt?(addr: number, count: number): any[];

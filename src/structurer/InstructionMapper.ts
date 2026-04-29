@@ -11,9 +11,9 @@ import {
   IROpcode,
   MemoryExpression,
   RegisterExpression,
-} from "../ir/IR.js";
-import { TypeInfo } from "../ir/IR.js";
-import { Radare2Interface } from "../r2/RadareInterface.js";
+} from "../ir/IR.ts";
+import { TypeInfo } from "../ir/IR.ts";
+import { Radare2Interface } from "../r2/RadareInterface.ts";
 import {
   AddrRange,
   AssignmentNode,
@@ -29,14 +29,14 @@ import {
   IfNode,
   ReturnNode,
   VarRefExpr,
-} from "../ast/HighLevelAST.js";
-import { BinaryOperator } from "../ir/IRTypes.js";
-import { typeInfoFromCType } from "../types/CTypeParser.js";
-import { Logger } from "../utils/Logger.js";
-import { ExprMapper } from "./ExprMapper.js";
-import { CallArgRecovery } from "./CallArgRecovery.js";
-import { CallSiteFact } from "./CallSiteFact.js";
-import { ConditionRecovery } from "../analysis/ConditionRecovery.js";
+} from "../ast/HighLevelAST.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
+import { typeInfoFromCType } from "../types/CTypeParser.ts";
+import { Logger } from "../utils/Logger.ts";
+import { ExprMapper } from "./ExprMapper.ts";
+import { CallArgRecovery } from "./CallArgRecovery.ts";
+import { CallSiteFact } from "./CallSiteFact.ts";
+import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 
 /**
  * Context for instruction mapping

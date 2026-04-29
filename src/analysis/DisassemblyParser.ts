@@ -12,8 +12,8 @@ import {
   IROpcode,
   IROperand,
   IRRegister,
-} from "../ir/IR.js";
-import { registerSizeFromName } from "../arch/ArchUtils.js";
+} from "../ir/IR.ts";
+import { registerSizeFromName } from "../arch/ArchUtils.ts";
 
 /** Mapping from instruction mnemonic to our coarse IR opcodes. */
 const OPCODE_MAP: Record<string, IROpcode> = {

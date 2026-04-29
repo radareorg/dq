@@ -3,7 +3,7 @@
 // Tests for the ESIL parser implementation
 // -----------------------------------------------------------------------------
 
-import { EsilParser } from "../src/r2/esil.js";
+import { EsilParser } from "../src/r2/esil.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -11,8 +11,8 @@ import {
   MemoryExpression,
   RegisterExpression,
   UnaryOpExpression,
-} from "../src/ir/IR.js";
-import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.js";
+} from "../src/ir/IR.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 
 let failures = 0;
 

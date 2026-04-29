@@ -5,22 +5,32 @@
 // and comments. Produces IRFunction instances ready for structuring and analysis.
 // -----------------------------------------------------------------------------
 
-import { Radare2Interface } from "../r2/RadareInterface.js";
-import { RegisterProfile } from "../r2/RegisterProfile.js";
-import { SwitchRecoveryPass } from "../passes/SwitchRecoveryPass.js";
-import { CFGNormalizer } from "./CFGNormalizer.js";
-import { DisassemblyParser } from "./DisassemblyParser.js";
-import { EsilParser } from "../r2/esil.js";
-import { buildLocalVarFacts, typeInfoFromR2 } from "./FunctionFacts.js";
+import { Radare2Interface } from "../r2/RadareInterface.ts";
+import { RegisterProfile } from "../r2/RegisterProfile.ts";
+import { SwitchRecoveryPass } from "../passes/SwitchRecoveryPass.ts";
+import { CFGNormalizer } from "./CFGNormalizer.ts";
+import { DisassemblyParser } from "./DisassemblyParser.ts";
+import { EsilParser } from "../r2/esil.ts";
+import { buildLocalVarFacts, typeInfoFromR2 } from "./FunctionFacts.ts";
 import {
+  AssignExpression,
+  BinaryOpExpression,
+  ConstantExpression,
   IRBasicBlock,
+  IRConstant,
   IRExpression,
   IRFunction,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
+  IRRegister,
+  MemoryExpression,
+  RegisterExpression,
   TypeInfo,
-} from "../ir/IR.js";
-import { Logger } from "../utils/Logger.js";
+  UnaryOpExpression,
+} from "../ir/IR.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import { Logger } from "../utils/Logger.ts";
 
 export class IRBuilder {
   private log = new Logger("IRBuilder");
@@ -184,7 +194,6 @@ export class IRBuilder {
               const ref = varRefMap.get(key);
               if (ref && ref.base && typeof ref.offset === "number") {
                 // Create a memory ref using base register
-                const { IRRegister, IRMemoryRef } = require("../ir/IR.js");
                 const baseReg = new IRRegister(ref.base, 64);
                 inst.operands[i] = new IRMemoryRef(
                   baseReg,
@@ -231,26 +240,12 @@ export class IRBuilder {
     // Helper: convert an IROperand (IRRegister/IRConstant) into an IRExpression
     const operandToExpr = (op: any): IRExpression | undefined => {
       if (!op) return undefined;
-      const { RegisterExpression, ConstantExpression, IRRegister, IRConstant } =
-        require("../ir/IR.js");
       if (op instanceof IRRegister) return new RegisterExpression(op);
       if (op instanceof IRConstant) return new ConstantExpression(op);
       return undefined;
     };
 
     // Small evaluator to fold constant IRExpressions into ConstantExpression
-    const {
-      ConstantExpression,
-      IRConstant,
-      UnaryOpExpression,
-      BinaryOpExpression,
-      RegisterExpression,
-      AssignExpression,
-      MemoryExpression,
-      IRMemoryRef,
-    } = require("../ir/IR.js");
-    const { BinaryOperator, UnaryOperator } = require("../ir/IRTypes.js");
-
     const evalExpr = (e: any): number | undefined => {
       if (e instanceof ConstantExpression) return Number(e.constant.value);
       if (e instanceof IRConstant) return Number(e.value);
@@ -441,10 +436,7 @@ export class IRBuilder {
               // If disassembly provides a memory operand as second operand, prefer it as dst
               if (inst.operands.length > 1) {
                 const maybeDst = inst.operands[1];
-                if (
-                  maybeDst && maybeDst.constructor &&
-                  maybeDst.constructor.name === "IRMemoryRef"
-                ) {
+                if (maybeDst instanceof IRMemoryRef) {
                   aexpr.dst = new MemoryExpression(maybeDst);
                 }
               }

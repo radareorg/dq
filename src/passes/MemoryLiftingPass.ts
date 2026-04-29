@@ -6,7 +6,7 @@
 // Inspired by SSA optimization passes.
 // -----------------------------------------------------------------------------
 
-import { OptimizationPass } from "./OptimizationPass.js";
+import { OptimizationPass } from "./OptimizationPass.ts";
 import {
   AssignExpression,
   IRBasicBlock,
@@ -18,8 +18,8 @@ import {
   IRRegister,
   MemoryExpression,
   RegisterExpression,
-} from "../ir/IR.js";
-import { Logger } from "../utils/Logger.js";
+} from "../ir/IR.ts";
+import { Logger } from "../utils/Logger.ts";
 
 export class MemoryLiftingPass implements OptimizationPass {
   name = "MemoryLifting";

@@ -1,30 +1,30 @@
 // src/structurer/index.ts
 // Re-exports for the structurer module
 
-export { ControlFlowSynthesizer } from "./ControlFlowSynthesizer.js";
-export { SlotAnalyzer, SlotInfo } from "./SlotAnalyzer.js";
+export { ControlFlowSynthesizer } from "./ControlFlowSynthesizer.ts";
+export { SlotAnalyzer, SlotInfo } from "./SlotAnalyzer.ts";
 export {
   type StackSlotFact,
   type StackSlotId,
   StackSlotNameMap,
-} from "./StackSlot.js";
-export { PrologueEpilogueFilter } from "./PrologueEpilogueFilter.js";
-export { LocalVarMapper } from "./LocalVarMapper.js";
-export { CallArgRecovery } from "./CallArgRecovery.js";
+} from "./StackSlot.ts";
+export { PrologueEpilogueFilter } from "./PrologueEpilogueFilter.ts";
+export { LocalVarMapper } from "./LocalVarMapper.ts";
+export { CallArgRecovery } from "./CallArgRecovery.ts";
 export {
   type CallSiteConfidence,
   type CallSiteFact,
   type CallSiteProvenance,
-} from "./CallSiteFact.js";
-export { ExprMapper, ExprMapperContext } from "./ExprMapper.js";
-export { LoopSynthesizer } from "./LoopSynthesizer.js";
-export type { LoopSynthContext } from "./LoopSynthesizer.js";
-export { TernarySynthesizer } from "./TernarySynthesizer.js";
-export { SwitchSynthContext, SwitchSynthesizer } from "./SwitchSynthesizer.js";
+} from "./CallSiteFact.ts";
+export { ExprMapper, ExprMapperContext } from "./ExprMapper.ts";
+export { LoopSynthesizer } from "./LoopSynthesizer.ts";
+export type { LoopSynthContext } from "./LoopSynthesizer.ts";
+export { TernarySynthesizer } from "./TernarySynthesizer.ts";
+export { SwitchSynthContext, SwitchSynthesizer } from "./SwitchSynthesizer.ts";
 export {
   InstructionMapper,
   InstructionMapperContext,
-} from "./InstructionMapper.js";
-export { AstFixup } from "./AstFixup.js";
-export { IfElseSynthesizer } from "./IfElseSynthesizer.js";
-export { GotoLabeler } from "./GotoLabeler.js";
+} from "./InstructionMapper.ts";
+export { AstFixup } from "./AstFixup.ts";
+export { IfElseSynthesizer } from "./IfElseSynthesizer.ts";
+export { GotoLabeler } from "./GotoLabeler.ts";

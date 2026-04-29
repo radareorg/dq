@@ -9,7 +9,7 @@ import {
   LoopNode,
   SwitchCase,
   SwitchNode,
-} from "../ast/HighLevelAST.js";
+} from "../ast/HighLevelAST.ts";
 
 /**
  * Materializes labels for unresolved intra-function jumps.
