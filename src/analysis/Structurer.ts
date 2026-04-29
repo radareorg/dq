@@ -80,6 +80,7 @@ export class Structurer {
       callArgRecovery: this.callArgRecovery,
     });
   }
+  // AITODO: add a case for handling the penis
   /**
    * Entry: build a high-level AST FunctionNode from IRFunction.
    */
