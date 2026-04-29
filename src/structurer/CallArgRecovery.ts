@@ -18,7 +18,7 @@ import {
   ConstExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.js";
-import { altWidthReg, getDefaultArgRegisters } from "../arch/ArchUtils.js";
+import { altWidthReg, ArchModel } from "../arch/ArchUtils.js";
 import { Radare2Interface } from "../r2/RadareInterface.js";
 import { Logger } from "../utils/Logger.js";
 
@@ -29,9 +29,11 @@ export class CallArgRecovery {
   private log = new Logger("CallArgRecovery");
   private cachedArgRegs: string[] | null = null;
   private r2?: Radare2Interface;
+  private arch: ArchModel;
 
   constructor(r2?: Radare2Interface) {
     this.r2 = r2;
+    this.arch = ArchModel.fromRadare2(r2);
   }
 
   /**
@@ -39,26 +41,24 @@ export class CallArgRecovery {
    */
   getArgRegisters(): string[] {
     if (this.cachedArgRegs) return this.cachedArgRegs;
-    try {
-      const prof = (this.r2 as any)?.getRegisterProfile?.();
-      const alias = prof?.alias_info as Array<{
-        role_str: string;
-        reg: string;
-      }>;
-      if (Array.isArray(alias)) {
-        const args = alias
-          .filter((a) => /^A(\d+)$/.test(a.role_str))
-          .map((a) => ({ idx: parseInt(a.role_str.slice(1), 10), reg: a.reg }))
-          .sort((a, b) => a.idx - b.idx)
-          .map((a) => a.reg);
-        if (args.length > 0) {
-          this.cachedArgRegs = args;
-          return args;
-        }
-      }
-    } catch (e) {}
-    this.cachedArgRegs = getDefaultArgRegisters();
+    this.cachedArgRegs = this.arch.getArgumentRegisters();
     return this.cachedArgRegs;
+  }
+
+  getArgumentIndex(regName: string): number {
+    return this.arch.argumentIndex(regName);
+  }
+
+  isReturnRegister(regName: string | undefined): boolean {
+    return this.arch.isReturnRegister(regName);
+  }
+
+  sameRegister(left: string | undefined, right: string | undefined): boolean {
+    return this.arch.sameRegister(left, right);
+  }
+
+  usesStackArguments(): boolean {
+    return this.arch.usesStackArguments();
   }
 
   /**
@@ -71,8 +71,7 @@ export class CallArgRecovery {
   ): boolean {
     let count = 0;
     for (const r of order) {
-      const altR = altWidthReg(r);
-      if (found.has(r) || (altR && found.has(altR))) count++;
+      if (this.getFoundRegister(found, r) !== undefined) count++;
       else break;
       if (count >= n) return true;
     }
@@ -185,10 +184,6 @@ export class CallArgRecovery {
   ): Map<string, any> {
     const argRegNames = this.getArgRegisters();
     const limit = 500;
-    const regsToFind = [
-      ...argRegNames,
-      ...(argRegNames.map((r) => altWidthReg(r)).filter(Boolean) as string[]),
-    ];
     const found = new Map<string, any>();
 
     for (let j = callIdx - 1; j >= 0 && j >= callIdx - limit; j--) {
@@ -200,7 +195,10 @@ export class CallArgRecovery {
         const src = (prev.expr as AssignExpression).src;
         if (dst instanceof RegisterExpression) {
           const rname = dst.register.name;
-          if (regsToFind.includes(rname) && !found.has(rname)) {
+          if (
+            this.isArgumentRegister(rname) &&
+            this.getFoundRegister(found, rname) === undefined
+          ) {
             // Special-case x86-64 'lea rdi, str.X'
             if (
               (prev as any).mnemonic === "lea" &&
@@ -228,8 +226,8 @@ export class CallArgRecovery {
         if (
           dstOp &&
           (dstOp as any).name &&
-          regsToFind.includes((dstOp as any).name) &&
-          !found.has((dstOp as any).name)
+          this.isArgumentRegister((dstOp as any).name) &&
+          this.getFoundRegister(found, (dstOp as any).name) === undefined
         ) {
           found.set((dstOp as any).name, mapOperandFn(srcOp));
           if (this.haveAtLeastNArgs(found, argRegNames, 2)) break;
@@ -248,14 +246,25 @@ export class CallArgRecovery {
     const args: any[] = [];
 
     for (const r of argRegNames) {
-      if (found.has(r)) args.push(found.get(r));
-      else {
-        const alt = altWidthReg(r);
-        if (alt && found.has(alt)) args.push(found.get(alt));
-        else break;
-      }
+      const value = this.getFoundRegister(found, r);
+      if (value === undefined) break;
+      args.push(value);
     }
 
     return args;
+  }
+
+  private getFoundRegister(found: Map<string, any>, regName: string): any {
+    if (found.has(regName)) return found.get(regName);
+    for (const [candidate, value] of found.entries()) {
+      if (this.arch.sameRegister(candidate, regName)) return value;
+    }
+    const alt = altWidthReg(regName);
+    if (alt && found.has(alt)) return found.get(alt);
+    return undefined;
+  }
+
+  private isArgumentRegister(regName: string): boolean {
+    return this.arch.argumentIndex(regName) >= 0;
   }
 }

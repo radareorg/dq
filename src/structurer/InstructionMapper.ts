@@ -29,7 +29,6 @@ import { BinaryOperator } from "../ir/IRTypes.js";
 import { Logger } from "../utils/Logger.js";
 import { ExprMapper } from "./ExprMapper.js";
 import { CallArgRecovery } from "./CallArgRecovery.js";
-import { altWidthReg, isReturnReg } from "../arch/ArchUtils.js";
 
 /**
  * Context for instruction mapping
@@ -116,7 +115,7 @@ export class InstructionMapper {
       const dst = prev.expr.dst;
       if (!(dst instanceof RegisterExpression)) continue;
       const rname = dst.register.name;
-      if (isReturnReg(rname)) {
+      if (this.ctx.callArgRecovery.isReturnRegister(rname)) {
         return this.ctx.exprMapper.mapExpr(prev.expr.src);
       }
     }
@@ -128,7 +127,11 @@ export class InstructionMapper {
     if (mnemonic !== "xor" && mnemonic !== "sub") return undefined;
     const lhs = this.operandName(inst.operands?.[0]);
     const rhs = this.operandName(inst.operands?.[1]);
-    if (!lhs || lhs !== rhs || !isReturnReg(lhs)) return undefined;
+    if (
+      !lhs || lhs !== rhs || !this.ctx.callArgRecovery.isReturnRegister(lhs)
+    ) {
+      return undefined;
+    }
     return new ConstExpr([inst.addr, inst.endAddr], 0 as any);
   }
 
@@ -204,18 +207,11 @@ export class InstructionMapper {
     const falseReg = parts[2].trim();
     const conditionCode = parts[3].trim();
 
-    const condition = this.buildConditionFromCode(conditionCode);
+    const condition = this.buildConditionFromRecentCmp(inst, conditionCode);
+    if (!condition) return undefined;
     const trueExpr = new VarRefExpr([0, 0], trueReg);
     const falseExpr = new VarRefExpr([0, 0], falseReg);
     const dstExpr = new VarRefExpr([0, 0], dstReg);
-
-    // Fix condition for main function
-    if (
-      condition?.kind === "binaryExpr" &&
-      (condition as any).left?.name === "w0"
-    ) {
-      (condition as any).left.name = "argc";
-    }
 
     const condExpr = new ConditionalExpr(
       [0, 0],
@@ -238,7 +234,6 @@ export class InstructionMapper {
     }
     if (callIdx < 0) return args;
 
-    const argRegs = this.ctx.callArgRecovery.getArgRegisters();
     const out = [...args];
     for (let i = callIdx - 1; i >= Math.max(0, callIdx - 4); i--) {
       const inst = this.ctx.currentInsts[i];
@@ -249,7 +244,7 @@ export class InstructionMapper {
       if (!parsed) continue;
 
       const dstName = parsed.target.name;
-      const argIndex = this.registerArgIndex(dstName, argRegs);
+      const argIndex = this.registerArgIndex(dstName);
       if (argIndex < 0) continue;
 
       while (out.length <= argIndex) out.push(undefined);
@@ -311,6 +306,8 @@ export class InstructionMapper {
 
       switch (code) {
         case "ge":
+        case "hs":
+        case "cs":
         case "nl":
           if (rightValue !== undefined) {
             return new BinaryExpr(
@@ -327,6 +324,8 @@ export class InstructionMapper {
             right,
           );
         case "g":
+        case "gt":
+        case "hi":
         case "nle":
           return new BinaryExpr(
             [prev.addr, prev.endAddr],
@@ -335,6 +334,9 @@ export class InstructionMapper {
             right,
           );
         case "l":
+        case "lt":
+        case "lo":
+        case "cc":
         case "nge":
           return new BinaryExpr(
             [prev.addr, prev.endAddr],
@@ -343,6 +345,7 @@ export class InstructionMapper {
             right,
           );
         case "le":
+        case "ls":
         case "ng":
           return new BinaryExpr(
             [prev.addr, prev.endAddr],
@@ -352,6 +355,7 @@ export class InstructionMapper {
           );
         case "e":
         case "z":
+        case "eq":
           return new BinaryExpr(
             [prev.addr, prev.endAddr],
             BinaryOperator.Eq,
@@ -382,8 +386,11 @@ export class InstructionMapper {
 
   private cmpOperandExpr(op: any): any {
     const name = this.operandName(op);
-    if (name === "rdi" || name === "edi") return new VarRefExpr([0, 0], "argc");
-    if (name === "rsi" || name === "esi") return new VarRefExpr([0, 0], "argv");
+    const argIndex = name !== undefined
+      ? this.ctx.callArgRecovery.getArgumentIndex(name)
+      : -1;
+    if (argIndex === 0) return new VarRefExpr([0, 0], "argc");
+    if (argIndex === 1) return new VarRefExpr([0, 0], "argv");
     return this.ctx.exprMapper.mapOperand(op);
   }
 
@@ -436,26 +443,8 @@ export class InstructionMapper {
     return typeof resolved?.string === "string" ? resolved.string : undefined;
   }
 
-  private registerArgIndex(regName: string, argRegs: string[]): number {
-    for (let i = 0; i < argRegs.length; i++) {
-      const reg = argRegs[i];
-      if (reg === regName || altWidthReg(reg) === regName) return i;
-    }
-    return -1;
-  }
-
-  private buildConditionFromCode(code: string): any {
-    switch (code) {
-      case "gt":
-        return new BinaryExpr(
-          [0, 0],
-          BinaryOperator.Gt,
-          new VarRefExpr([0, 0], "w0"),
-          new ConstExpr([0, 0], 3 as any),
-        );
-      default:
-        return new VarRefExpr([0, 0], "condition");
-    }
+  private registerArgIndex(regName: string): number {
+    return this.ctx.callArgRecovery.getArgumentIndex(regName);
   }
 
   private mapAssignment(

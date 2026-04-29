@@ -84,6 +84,138 @@ export function getDefaultArgRegisters(): string[] {
   ];
 }
 
+export class ArchModel {
+  private argRegs: string[] = [];
+  private returnRegs = new Set<string>();
+  private stackRegs = new Set<string>();
+  private baseRegs = new Set<string>();
+  private pcRegs = new Set<string>();
+  private aliasGroups = new Map<string, Set<string>>();
+  private hasRegisterProfile = false;
+
+  static fromRadare2(r2?: unknown): ArchModel {
+    try {
+      const profile = (r2 as any)?.getRegisterProfile?.();
+      return ArchModel.fromRegisterProfile(profile);
+    } catch (_e) {
+      return new ArchModel();
+    }
+  }
+
+  static fromRegisterProfile(profile?: any): ArchModel {
+    const model = new ArchModel();
+    if (!profile || typeof profile !== "object") return model;
+    model.hasRegisterProfile = true;
+
+    const aliases = Array.isArray(profile.alias_info) ? profile.alias_info : [];
+    const args: Array<{ idx: number; reg: string }> = [];
+    for (const entry of aliases) {
+      const role = String(entry?.role_str || "");
+      const reg = typeof entry?.reg === "string" ? entry.reg : undefined;
+      if (!reg) continue;
+      const arg = role.match(/^A(\d+)$/);
+      if (arg) {
+        args.push({ idx: Number(arg[1]), reg });
+        continue;
+      }
+      if (/^R\d+$/.test(role)) model.returnRegs.add(reg);
+      else if (role === "SP") model.stackRegs.add(reg);
+      else if (role === "BP") model.baseRegs.add(reg);
+      else if (role === "PC") model.pcRegs.add(reg);
+    }
+    model.argRegs = args.sort((a, b) => a.idx - b.idx).map((a) => a.reg);
+
+    const regs = Array.isArray(profile.reg_info) ? profile.reg_info : [];
+    for (const reg of regs) {
+      const names = new Set<string>();
+      if (typeof reg?.name === "string") names.add(reg.name);
+      if (typeof reg?.parent === "string") names.add(reg.parent);
+      if (Array.isArray(reg?.aliases)) {
+        for (const alias of reg.aliases) {
+          if (typeof alias === "string") names.add(alias);
+        }
+      }
+      model.addAliasGroup(names);
+    }
+
+    for (const reg of [...model.argRegs, ...model.returnRegs]) {
+      const alt = altWidthReg(reg);
+      if (alt) model.addAliasGroup(new Set([reg, alt]));
+    }
+
+    return model;
+  }
+
+  getArgumentRegisters(): string[] {
+    return this.argRegs.length > 0
+      ? [...this.argRegs]
+      : getDefaultArgRegisters();
+  }
+
+  argumentIndex(regName: string): number {
+    const args = this.getArgumentRegisters();
+    for (let i = 0; i < args.length; i++) {
+      if (this.sameRegister(args[i], regName)) return i;
+    }
+    return -1;
+  }
+
+  usesStackArguments(): boolean {
+    if (!this.hasRegisterProfile) return false;
+    if (this.argRegs.length === 0) return true;
+    const firstArg = this.argRegs[0];
+    return /^e[a-z]+$/i.test(firstArg);
+  }
+
+  sameRegister(a: string | undefined, b: string | undefined): boolean {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const aliases = this.aliasesOf(a);
+    return aliases.has(b);
+  }
+
+  aliasesOf(regName: string): Set<string> {
+    const known = this.aliasGroups.get(regName);
+    if (known) return new Set(known);
+    const out = new Set([regName]);
+    const alt = altWidthReg(regName);
+    if (alt) out.add(alt);
+    return out;
+  }
+
+  isReturnRegister(name: string | undefined): boolean {
+    if (!name) return false;
+    if (this.returnRegs.size === 0) return isReturnReg(name);
+    for (const reg of this.returnRegs) {
+      if (this.sameRegister(reg, name)) return true;
+    }
+    return false;
+  }
+
+  isStackBase(name: string | undefined): boolean {
+    if (!name) return false;
+    return this.stackRegs.has(name) || this.baseRegs.has(name) ||
+      isStackBase(name);
+  }
+
+  isProgramCounter(name: string | undefined): boolean {
+    if (!name) return false;
+    return this.pcRegs.has(name) || isProgramCounterReg(name);
+  }
+
+  private addAliasGroup(names: Set<string>): void {
+    if (names.size === 0) return;
+    const merged = new Set<string>(names);
+    for (const name of names) {
+      const existing = this.aliasGroups.get(name);
+      if (existing) {
+        for (const alias of existing) merged.add(alias);
+      }
+    }
+    for (const name of merged) this.aliasGroups.set(name, merged);
+  }
+}
+
 export function isProgramCounterReg(name: string | undefined): boolean {
   if (!name) return false;
   const pc = ["pc", "rip", "eip", "r15"];

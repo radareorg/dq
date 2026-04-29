@@ -24,7 +24,6 @@ import {
 } from "../ast/HighLevelAST.js";
 import { TypeInfo } from "../ir/IR.js";
 import { FunctionType, TypeKind } from "../ir/IRTypes.js";
-import { altWidthReg } from "../arch/ArchUtils.js";
 
 import { Logger } from "../utils/Logger.js";
 
@@ -144,6 +143,7 @@ export class Structurer {
       irf,
       this.currentInsts,
       (expr) => this.exprMapper.mapExpr(expr),
+      (op) => this.mapConditionOperand(op),
       (inst) => this.instMapper.mapInstruction(inst),
     );
     if (!recoveredIfElse) {
@@ -151,6 +151,7 @@ export class Structurer {
         fnNode.body.statements,
         this.currentInsts,
         (expr) => this.exprMapper.mapExpr(expr),
+        (op) => this.mapConditionOperand(op),
         (inst) => this.instMapper.mapInstruction(inst),
       );
     }
@@ -296,8 +297,8 @@ export class Structurer {
     );
     if (idx < 0) return [];
 
-    // For i386 architecture, use stack-store recovery
-    if (argRegNames.length > 0 && /^e[a-z]+$/i.test(argRegNames[0])) {
+    // For stack-argument ABIs, recover arguments from reaching stack stores.
+    if (this.callArgRecovery.usesStackArguments()) {
       const stackArgs = this.callArgRecovery.recoverStackStoreArgs(
         this.currentInsts,
         idx,
@@ -317,8 +318,10 @@ export class Structurer {
     this.recoverCallResultArgument(found, idx, argRegNames);
 
     const hasRecoveredArg = (reg: string): boolean => {
-      const alt = altWidthReg(reg);
-      return found.has(reg) || (alt !== undefined && found.has(alt));
+      for (const candidate of found.keys()) {
+        if (this.callArgRecovery.sameRegister(candidate, reg)) return true;
+      }
+      return false;
     };
 
     // Also check for csel instructions when no nearer write was recovered
@@ -329,7 +332,7 @@ export class Structurer {
         j,
         this.currentInsts,
         (expr: any) => this.exprMapper.mapExpr(expr),
-        (op: any) => this.exprMapper.mapOperand(op),
+        (op: any) => this.mapConditionOperand(op),
       );
       if (csel && argRegNames.includes(csel.dst)) {
         if (!hasRecoveredArg(csel.dst)) {
@@ -367,18 +370,34 @@ export class Structurer {
     );
   }
 
+  private mapConditionOperand(op: any): any {
+    const mapped = this.exprMapper.mapOperand(op);
+    if (mapped instanceof VarRefExpr) {
+      const argIndex = this.callArgRecovery.getArgumentIndex(mapped.name);
+      const params = (this as any).currentFunctionParams as
+        | Array<{ name: string }>
+        | undefined;
+      const paramName = argIndex >= 0 ? params?.[argIndex]?.name : undefined;
+      if (paramName) {
+        return new VarRefExpr(mapped.addrRange, paramName, mapped.typeInfo);
+      }
+    }
+    return mapped;
+  }
+
   private recoverCallResultArgument(
     found: Map<string, any>,
     callIdx: number,
     argRegNames: string[],
   ): void {
     const retReg = argRegNames.find((reg) =>
-      ["x0", "w0", "r0", "eax", "rax"].includes(reg)
+      this.callArgRecovery.isReturnRegister(reg)
     );
     if (!retReg || found.has(retReg)) return;
 
-    const alt = altWidthReg(retReg);
-    if (alt && found.has(alt)) return;
+    for (const candidate of found.keys()) {
+      if (this.callArgRecovery.sameRegister(candidate, retReg)) return;
+    }
 
     const prevCall = this.findPreviousCallResult(callIdx, retReg);
     if (!prevCall) return;
@@ -397,8 +416,6 @@ export class Structurer {
     retReg: string,
   ): IRInstruction | undefined {
     const names = new Set([retReg]);
-    const alt = altWidthReg(retReg);
-    if (alt) names.add(alt);
 
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 20); j--) {
       const inst = this.currentInsts[j];
@@ -408,7 +425,12 @@ export class Structurer {
 
       if (!(inst.expr instanceof AssignExpression)) continue;
       const dst = inst.expr.dst;
-      if (dst instanceof RegisterExpression && names.has(dst.register.name)) {
+      if (
+        dst instanceof RegisterExpression &&
+        Array.from(names).some((name) =>
+          this.callArgRecovery.sameRegister(name, dst.register.name)
+        )
+      ) {
         return undefined;
       }
     }

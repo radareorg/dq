@@ -118,14 +118,8 @@ export class ControlFlowSynthesizer {
       this.log.debug("Condition recovery failed: " + e);
     }
 
-    // Fallback condition
     if (!condNode) {
-      condNode = new BinaryExpr(
-        [0, 0],
-        BinaryOperator.Gt,
-        new VarRefExpr([0, 0], "argc"),
-        new ConstExpr([0, 0], 3 as any),
-      );
+      return false;
     }
 
     const minA = Math.min(rng0[0] || 0, rng1[0] || 0);
@@ -359,9 +353,8 @@ export class ControlFlowSynthesizer {
       cc: BinaryOperator.Lt,
     };
 
-    const op = condCode && opMap[condCode]
-      ? opMap[condCode]
-      : BinaryOperator.Gt;
+    if (!condCode || !opMap[condCode]) return undefined;
+    const op = opMap[condCode];
     const condRange: AddrRange = [inst.addr, inst.endAddr];
 
     let leftAst: any;
@@ -371,19 +364,7 @@ export class ControlFlowSynthesizer {
       rightAst = mapOperandFn(cmpInst.operands[1]);
     }
 
-    if (!leftAst || !rightAst) {
-      leftAst = new VarRefExpr(condRange, "argc");
-      rightAst = new ConstExpr(condRange, 3 as any);
-    } else {
-      // Replace w0/x0/r0 with argc
-      for (const ast of [leftAst, rightAst]) {
-        if (
-          ast.kind === AstKind.VarRef && ["w0", "x0", "r0"].includes(ast.name)
-        ) {
-          ast.name = "argc";
-        }
-      }
-    }
+    if (!leftAst || !rightAst) return undefined;
 
     const condition = new BinaryExpr(condRange, op, leftAst, rightAst);
     return {

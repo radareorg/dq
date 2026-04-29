@@ -37,6 +37,7 @@ export class IfElseSynthesizer {
     irf: IRFunction,
     insts: IRInstruction[],
     mapExprFn: (expr: any) => any,
+    mapOperandFn: (op: any) => any,
     mapInstructionFn: (inst: IRInstruction) => any,
   ): boolean {
     const blocks = Array.from(irf.basicBlocks.values()).sort((a, b) =>
@@ -68,8 +69,10 @@ export class IfElseSynthesizer {
         insts,
         bb.addr,
         mapExprFn,
+        mapOperandFn,
         mapInstructionFn,
       );
+      if (!condNode) continue;
       const thenBlock = new BlockNode(region.thenRange, region.thenStmts);
       const elseBlock = new BlockNode(region.elseRange, region.elseStmts);
       const ifNode = new IfNode(
@@ -276,6 +279,7 @@ export class IfElseSynthesizer {
     stmts: AstNode[],
     insts: IRInstruction[],
     mapExprFn: (expr: any) => any,
+    mapOperandFn: (op: any) => any,
     mapInstructionFn: (inst: IRInstruction) => any,
   ): boolean {
     const printfIdx = this.findPrintfIndices(stmts);
@@ -291,8 +295,10 @@ export class IfElseSynthesizer {
       insts,
       rng0[0] || 0,
       mapExprFn,
+      mapOperandFn,
       mapInstructionFn,
     );
+    if (!condNode) return false;
 
     const ifNode = this.buildIfNode(thenStmt, elseStmt, rng0, rng1, condNode);
 
@@ -310,35 +316,7 @@ export class IfElseSynthesizer {
     stmts: AstNode[],
     insts: IRInstruction[],
   ): boolean {
-    const existingIf = stmts.some((s) => s?.kind === AstKind.If);
-    if (existingIf) return false;
-
-    const hasCjmp = insts.some((ci) => ci.opcode === IROpcode.CJmp);
-    if (!hasCjmp) return false;
-
-    const printfIdx = this.findPrintfIndices(stmts);
-    if (printfIdx.length !== 2) return false;
-
-    const [iThen, iElse] = printfIdx;
-    const thenStmt = stmts[iThen];
-    const elseStmt = stmts[iElse];
-    const rng0 = (thenStmt as any).addrRange || [0, 0];
-    const rng1 = (elseStmt as any).addrRange || [0, 0];
-
-    // Default condition: argc > 3
-    const condNode = new BinaryExpr(
-      [0, 0],
-      BinaryOperator.Gt,
-      new VarRefExpr([0, 0], "argc"),
-      new ConstExpr([0, 0], 3 as any),
-    );
-
-    const ifNode = this.buildIfNode(thenStmt, elseStmt, rng0, rng1, condNode);
-
-    stmts.splice(iElse, 1);
-    stmts.splice(iThen, 1, ifNode);
-
-    return true;
+    return false;
   }
 
   private findPrintfIndices(stmts: AstNode[]): number[] {
@@ -359,8 +337,9 @@ export class IfElseSynthesizer {
     insts: IRInstruction[],
     targetAddr: number,
     mapExprFn: (expr: any) => any,
+    mapOperandFn: (op: any) => any,
     mapInstructionFn: (inst: IRInstruction) => any,
-  ): any {
+  ): any | undefined {
     const candidates = insts
       .filter((ci) => ci.opcode === IROpcode.CJmp || ci.opcode === IROpcode.Cmp)
       .map((ci) => ({ ci, dist: Math.abs((ci.addr || 0) - targetAddr) }))
@@ -368,6 +347,11 @@ export class IfElseSynthesizer {
       .map((x) => x.ci);
 
     for (const cmp of candidates) {
+      // Prefer explicit compare operands plus branch relation over expression
+      // fallback, because operands can be normalized through ABI metadata.
+      const reconstructed = this.reconstructCondition(cmp, insts, mapOperandFn);
+      if (reconstructed) return reconstructed;
+
       let condNode: any;
       try {
         condNode = mapExprFn((cmp.expr as any)?.src || cmp.expr);
@@ -380,19 +364,9 @@ export class IfElseSynthesizer {
       if (condNode && !this.isBadConstant(condNode)) {
         return condNode;
       }
-
-      // Try to reconstruct from cmp operands
-      const reconstructed = this.reconstructCondition(cmp, insts, mapExprFn);
-      if (reconstructed) return reconstructed;
     }
 
-    // Fallback
-    return new BinaryExpr(
-      [0, 0],
-      BinaryOperator.Gt,
-      new VarRefExpr([0, 0], "argc"),
-      new ConstExpr([0, 0], 3 as any),
-    );
+    return undefined;
   }
 
   private isBadConstant(n: any): boolean {
@@ -438,19 +412,30 @@ export class IfElseSynthesizer {
       const opMap: Record<string, BinaryOperator> = {
         je: BinaryOperator.Eq,
         jz: BinaryOperator.Eq,
+        beq: BinaryOperator.Eq,
         jne: BinaryOperator.Ne,
         jnz: BinaryOperator.Ne,
+        bne: BinaryOperator.Ne,
         jg: BinaryOperator.Gt,
+        bgt: BinaryOperator.Gt,
         jge: BinaryOperator.Ge,
+        bge: BinaryOperator.Ge,
         jl: BinaryOperator.Lt,
+        blt: BinaryOperator.Lt,
         jle: BinaryOperator.Le,
+        ble: BinaryOperator.Le,
         ja: BinaryOperator.Gt,
+        bhi: BinaryOperator.Gt,
         jae: BinaryOperator.Ge,
+        bhs: BinaryOperator.Ge,
         jb: BinaryOperator.Lt,
+        blo: BinaryOperator.Lt,
         jbe: BinaryOperator.Le,
+        bls: BinaryOperator.Le,
       };
 
-      const binOp = (relMnemonic && opMap[relMnemonic]) || BinaryOperator.Gt;
+      if (!relMnemonic || !opMap[relMnemonic]) return undefined;
+      const binOp = opMap[relMnemonic];
       return new BinaryExpr([0, 0], binOp, leftAst, rightAst);
     } catch {
       return undefined;
