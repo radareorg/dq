@@ -12,7 +12,6 @@ import {
   AddrRange,
   AstKind,
   AstNode,
-  BinaryExpr,
   BlockNode,
   CallExpr,
   ConditionalExpr,
@@ -22,7 +21,7 @@ import {
   LoopNode,
   LoopType,
 } from "../ast/HighLevelAST.js";
-import { BinaryOperator } from "../ir/IRTypes.js";
+import { ConditionRecovery } from "../analysis/ConditionRecovery.js";
 import { Logger } from "../utils/Logger.js";
 import { registerSizeFromName } from "../arch/ArchUtils.js";
 
@@ -193,7 +192,6 @@ export class ControlFlowSynthesizer {
     const dstReg = this.registerName(inst.operands[0]);
     const trueReg = this.registerName(inst.operands[1]);
     const falseReg = this.registerName(inst.operands[2]);
-    const condCode = this.conditionCode(inst);
 
     if (!dstReg || !trueReg || !falseReg) return undefined;
 
@@ -234,60 +232,22 @@ export class ControlFlowSynthesizer {
       );
     }
 
-    // Find nearby cmp instruction
-    let cmpInst: IRInstruction | undefined;
-    for (let k = idx - 1; k >= Math.max(0, idx - 6); k--) {
-      if (insts[k]?.opcode === IROpcode.Cmp) {
-        cmpInst = insts[k];
-        break;
-      }
-    }
+    const condition = new ConditionRecovery(insts, (op) => mapOperandFn(op))
+      .conditionForConsumer(idx, 6);
+    if (!condition) return undefined;
 
-    const opMap: Record<string, BinaryOperator> = {
-      eq: BinaryOperator.Eq,
-      z: BinaryOperator.Eq,
-      ne: BinaryOperator.Ne,
-      nz: BinaryOperator.Ne,
-      gt: BinaryOperator.Gt,
-      ge: BinaryOperator.Ge,
-      lt: BinaryOperator.Lt,
-      le: BinaryOperator.Le,
-      hi: BinaryOperator.Gt,
-      hs: BinaryOperator.Ge,
-      lo: BinaryOperator.Lt,
-      ls: BinaryOperator.Le,
-      cs: BinaryOperator.Ge,
-      cc: BinaryOperator.Lt,
-    };
-
-    if (!condCode || !opMap[condCode]) return undefined;
-    const op = opMap[condCode];
-    const condRange: AddrRange = [inst.addr, inst.endAddr];
-
-    let leftAst: any;
-    let rightAst: any;
-    if (cmpInst?.operands && cmpInst.operands.length >= 2) {
-      leftAst = mapOperandFn(cmpInst.operands[0]);
-      rightAst = mapOperandFn(cmpInst.operands[1]);
-    }
-
-    if (!leftAst || !rightAst) return undefined;
-
-    const condition = new BinaryExpr(condRange, op, leftAst, rightAst);
     return {
       dst: dstReg,
-      expr: new ConditionalExpr(condRange, condition, trueAst, falseAst),
+      expr: new ConditionalExpr(
+        condition.addrRange,
+        condition,
+        trueAst,
+        falseAst,
+      ),
     };
   }
 
   private registerName(operand: unknown): string | undefined {
     return operand instanceof IRRegister ? operand.name : undefined;
-  }
-
-  private conditionCode(inst: IRInstruction): string | undefined {
-    const raw = (inst as any).condCode;
-    return typeof raw === "string" && raw.length > 0
-      ? raw.toLowerCase()
-      : undefined;
   }
 }

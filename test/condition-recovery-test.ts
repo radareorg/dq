@@ -1,0 +1,60 @@
+// test/condition-recovery-test.ts
+// Focused tests for normalized condition facts.
+
+import { ConditionRecovery } from "../src/analysis/ConditionRecovery.ts";
+import { ConstExpr, VarRefExpr } from "../src/ast/HighLevelAST.ts";
+import {
+  IRConstant,
+  IRInstruction,
+  IROpcode,
+  IRRegister,
+} from "../src/ir/IR.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+function reg(name: string): IRRegister {
+  return new IRRegister(name, 64);
+}
+
+const cmp = new IRInstruction(0x1000, 0x1004, IROpcode.Cmp, [
+  reg("x0"),
+  new IRConstant(2, 64),
+]);
+const branch = new IRInstruction(0x1004, 0x1008, IROpcode.CJmp, [
+  new IRConstant(0x1010, 64),
+]);
+(branch as any).condCode = "lt";
+(branch as any).jump = 0x1010;
+(branch as any).fail = 0x1008;
+
+const recovery = new ConditionRecovery([cmp, branch], (op: any) => {
+  if (op instanceof IRRegister && op.name === "x0") {
+    return new VarRefExpr([0, 0], "argc");
+  }
+  if (op instanceof IRConstant) return new ConstExpr([0, 0], op.value);
+  return new VarRefExpr([0, 0], String(op.name || op));
+});
+
+const fact = recovery.branchFactAt(1);
+assert("branch fact is recovered", fact !== undefined);
+assert(
+  "branch fact preserves taken target",
+  fact?.trueTarget === 0x1010,
+);
+assert(
+  "branch fact preserves fallthrough target",
+  fact?.falseTarget === 0x1008,
+);
+assert(
+  "branch condition uses compare operands and branch code",
+  fact?.condition.toString() === "(argc < 2)",
+);
+
+const inverted = fact ? recovery.invertCondition(fact.condition) : undefined;
+assert(
+  "inverted less-than condition is normalized for integer bounds",
+  inverted?.toString() === "(argc > 1)",
+);

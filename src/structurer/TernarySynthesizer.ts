@@ -4,7 +4,6 @@
 import {
   AssignExpression,
   ConstantExpression,
-  IRConstant,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
@@ -16,15 +15,14 @@ import {
 import {
   ArrayAccessExpr,
   AstNode,
-  BinaryExpr,
   ConditionalExpr,
   ConstExpr,
   ExprNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.js";
-import { BinaryOperator } from "../ir/IRTypes.js";
 import { Logger } from "../utils/Logger.js";
+import { ConditionRecovery } from "../analysis/ConditionRecovery.js";
 import { SlotAnalyzer, SlotInfo } from "./SlotAnalyzer.js";
 import { LocalVarMapper } from "./LocalVarMapper.js";
 import { ControlFlowSynthesizer } from "./ControlFlowSynthesizer.js";
@@ -249,12 +247,19 @@ export class TernarySynthesizer {
     insts: IRInstruction[],
     ctx: TernarySynthesisContext,
   ): RecoveredInitializer | undefined {
-    const branch = this.findNearestConditionalBranch(storeIdx, insts);
+    const branch = this.findNearestConditionalBranch(storeIdx, insts, ctx);
     if (!branch) return undefined;
 
-    const jumpIdx = this.indexAtAddress(insts, branch.jumpAddr);
-    const failIdx = this.indexAtAddress(insts, branch.failAddr) ?? branch.idx +
-        1;
+    const conditions = new ConditionRecovery(
+      insts,
+      (op) => ctx.mapOperandFn(op),
+    );
+    const jumpIdx = branch.trueTarget === undefined
+      ? undefined
+      : conditions.indexAtAddress(branch.trueTarget);
+    const failIdx = branch.falseTarget === undefined
+      ? branch.branchIdx + 1
+      : conditions.indexAtAddress(branch.falseTarget) ?? branch.branchIdx + 1;
     if (jumpIdx === undefined || failIdx >= storeIdx) return undefined;
 
     const taken = this.lastRegisterDefinitionInPath(
@@ -275,15 +280,12 @@ export class TernarySynthesizer {
     );
     if (!taken || !fallthrough) return undefined;
 
-    const takenCond = this.branchCondition(branch.inst, branch.idx, insts, ctx);
-    const fallthroughCond = takenCond
-      ? this.invertCondition(takenCond)
-      : undefined;
+    const fallthroughCond = conditions.invertCondition(branch.condition);
     if (!fallthroughCond) return undefined;
 
     return {
       expr: new ConditionalExpr(
-        [branch.inst.addr, insts[storeIdx]?.endAddr ?? branch.inst.endAddr],
+        [branch.branch.addr, insts[storeIdx]?.endAddr ?? branch.branch.endAddr],
         fallthroughCond,
         fallthrough.value,
         taken.value,
@@ -298,18 +300,10 @@ export class TernarySynthesizer {
   private findNearestConditionalBranch(
     beforeIdx: number,
     insts: IRInstruction[],
-  ):
-    | { inst: IRInstruction; idx: number; jumpAddr: number; failAddr: number }
-    | undefined {
-    for (let i = beforeIdx - 1; i >= Math.max(0, beforeIdx - 64); i--) {
-      const inst = insts[i];
-      if (inst?.opcode !== IROpcode.CJmp) continue;
-      const jumpAddr = this.branchTarget(inst);
-      const failAddr = this.fallthroughTarget(inst, insts[i + 1]);
-      if (jumpAddr === undefined || failAddr === undefined) continue;
-      return { inst, idx: i, jumpAddr, failAddr };
-    }
-    return undefined;
+    ctx: TernarySynthesisContext,
+  ) {
+    return new ConditionRecovery(insts, (op) => ctx.mapOperandFn(op))
+      .nearestBranchFactBefore(beforeIdx);
   }
 
   private lastRegisterDefinitionInPath(
@@ -354,138 +348,6 @@ export class TernarySynthesizer {
       }
     }
     return naturalEnd;
-  }
-
-  private branchCondition(
-    branch: IRInstruction,
-    branchIdx: number,
-    insts: IRInstruction[],
-    ctx: TernarySynthesisContext,
-  ): BinaryExpr | undefined {
-    const condCode = this.conditionCode(branch);
-    const op = condCode ? this.conditionOperator(condCode) : undefined;
-    if (!op) return undefined;
-
-    const cmp = this.nearestCompare(branchIdx, insts);
-    if (!cmp?.operands || cmp.operands.length < 2) return undefined;
-
-    return new BinaryExpr(
-      [branch.addr, branch.endAddr],
-      op,
-      ctx.mapOperandFn(cmp.operands[0]),
-      ctx.mapOperandFn(cmp.operands[1]),
-    );
-  }
-
-  private nearestCompare(
-    beforeIdx: number,
-    insts: IRInstruction[],
-  ): IRInstruction | undefined {
-    for (let i = beforeIdx - 1; i >= Math.max(0, beforeIdx - 8); i--) {
-      if (insts[i]?.opcode === IROpcode.Cmp) return insts[i];
-    }
-    return undefined;
-  }
-
-  private invertCondition(condition: BinaryExpr): BinaryExpr | undefined {
-    const adjusted = this.invertedOperatorAndRight(condition);
-    if (!adjusted) return undefined;
-    return new BinaryExpr(
-      condition.addrRange,
-      adjusted.op,
-      condition.left,
-      adjusted.right,
-      condition.typeInfo,
-    );
-  }
-
-  private invertedOperatorAndRight(
-    condition: BinaryExpr,
-  ): { op: BinaryOperator; right: ExprNode } | undefined {
-    switch (condition.op) {
-      case BinaryOperator.Eq:
-        return { op: BinaryOperator.Ne, right: condition.right };
-      case BinaryOperator.Ne:
-        return { op: BinaryOperator.Eq, right: condition.right };
-      case BinaryOperator.Le:
-        return { op: BinaryOperator.Gt, right: condition.right };
-      case BinaryOperator.Gt:
-        return { op: BinaryOperator.Le, right: condition.right };
-      case BinaryOperator.Ge:
-        return { op: BinaryOperator.Lt, right: condition.right };
-      case BinaryOperator.Lt: {
-        const lowered = this.decrementConst(condition.right);
-        return {
-          op: lowered ? BinaryOperator.Gt : BinaryOperator.Ge,
-          right: lowered ?? condition.right,
-        };
-      }
-      default:
-        return undefined;
-    }
-  }
-
-  private decrementConst(expr: ExprNode): ConstExpr | undefined {
-    if (!(expr instanceof ConstExpr) || typeof expr.value !== "number") {
-      return undefined;
-    }
-    return new ConstExpr(expr.addrRange, expr.value - 1, expr.typeInfo);
-  }
-
-  private branchTarget(inst: IRInstruction): number | undefined {
-    const explicit = (inst as any).jump;
-    if (typeof explicit === "number" && Number.isFinite(explicit)) {
-      return explicit;
-    }
-    const op = inst.operands?.[0];
-    if (op instanceof IRConstant) return Number(op.value);
-    return undefined;
-  }
-
-  private fallthroughTarget(
-    inst: IRInstruction,
-    next: IRInstruction | undefined,
-  ): number | undefined {
-    const explicit = (inst as any).fail;
-    if (typeof explicit === "number" && Number.isFinite(explicit)) {
-      return explicit;
-    }
-    return next?.addr;
-  }
-
-  private indexAtAddress(
-    insts: IRInstruction[],
-    addr: number,
-  ): number | undefined {
-    const idx = insts.findIndex((inst) => inst.addr === addr);
-    return idx >= 0 ? idx : undefined;
-  }
-
-  private conditionCode(inst: IRInstruction): string | undefined {
-    const raw = (inst as any).condCode;
-    return typeof raw === "string" && raw.length > 0
-      ? raw.toLowerCase()
-      : undefined;
-  }
-
-  private conditionOperator(code: string): BinaryOperator | undefined {
-    const opMap: Record<string, BinaryOperator> = {
-      eq: BinaryOperator.Eq,
-      z: BinaryOperator.Eq,
-      ne: BinaryOperator.Ne,
-      nz: BinaryOperator.Ne,
-      gt: BinaryOperator.Gt,
-      ge: BinaryOperator.Ge,
-      lt: BinaryOperator.Lt,
-      le: BinaryOperator.Le,
-      hi: BinaryOperator.Gt,
-      hs: BinaryOperator.Ge,
-      lo: BinaryOperator.Lt,
-      ls: BinaryOperator.Le,
-      cs: BinaryOperator.Ge,
-      cc: BinaryOperator.Lt,
-    };
-    return opMap[code];
   }
 
   private mapValueExpr(

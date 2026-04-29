@@ -6,7 +6,6 @@ import {
   AddrRange,
   AstKind,
   AstNode,
-  BinaryExpr,
   BlockNode,
   CallExpr,
   ConstExpr,
@@ -14,7 +13,7 @@ import {
   IfNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.js";
-import { BinaryOperator } from "../ir/IRTypes.js";
+import { ConditionRecovery } from "../analysis/ConditionRecovery.js";
 import { Logger } from "../utils/Logger.js";
 
 /**
@@ -380,63 +379,19 @@ export class IfElseSynthesizer {
     insts: IRInstruction[],
     mapOperandFn: (op: any) => any,
   ): any {
-    // Find actual cmp if this is a cjmp
-    let cmp = cmpInst;
-    if (cmp.opcode !== IROpcode.Cmp) {
-      const idx = insts.findIndex((ci) => ci === cmp);
-      for (let k = idx - 1; k >= Math.max(0, idx - 6); k--) {
-        if (insts[k]?.opcode === IROpcode.Cmp) {
-          cmp = insts[k];
-          break;
+    try {
+      const conditions = new ConditionRecovery(insts, (op) => mapOperandFn(op));
+      const idx = insts.findIndex((ci) => ci === cmpInst);
+      if (idx < 0) return undefined;
+      if (cmpInst.opcode === IROpcode.CJmp) {
+        return conditions.branchFactAt(idx)?.condition;
+      }
+      for (let k = idx + 1; k <= Math.min(insts.length - 1, idx + 6); k++) {
+        if (insts[k]?.opcode === IROpcode.CJmp) {
+          return conditions.branchFactAt(k)?.condition;
         }
       }
-    }
-
-    // Find following CJmp for relation
-    let relMnemonic: string | undefined;
-    const idxCmp = insts.findIndex((ci) => ci === cmp);
-    for (let k = idxCmp + 1; k <= Math.min(insts.length - 1, idxCmp + 6); k++) {
-      const ci = insts[k];
-      if (ci?.opcode === IROpcode.CJmp && ci.mnemonic) {
-        relMnemonic = ci.mnemonic.toLowerCase();
-        break;
-      }
-    }
-
-    if (!cmp?.operands || cmp.operands.length < 2) return undefined;
-
-    try {
-      const leftAst = mapOperandFn(cmp.operands[0]);
-      const rightAst = mapOperandFn(cmp.operands[1]);
-
-      const opMap: Record<string, BinaryOperator> = {
-        je: BinaryOperator.Eq,
-        jz: BinaryOperator.Eq,
-        beq: BinaryOperator.Eq,
-        jne: BinaryOperator.Ne,
-        jnz: BinaryOperator.Ne,
-        bne: BinaryOperator.Ne,
-        jg: BinaryOperator.Gt,
-        bgt: BinaryOperator.Gt,
-        jge: BinaryOperator.Ge,
-        bge: BinaryOperator.Ge,
-        jl: BinaryOperator.Lt,
-        blt: BinaryOperator.Lt,
-        jle: BinaryOperator.Le,
-        ble: BinaryOperator.Le,
-        ja: BinaryOperator.Gt,
-        bhi: BinaryOperator.Gt,
-        jae: BinaryOperator.Ge,
-        bhs: BinaryOperator.Ge,
-        jb: BinaryOperator.Lt,
-        blo: BinaryOperator.Lt,
-        jbe: BinaryOperator.Le,
-        bls: BinaryOperator.Le,
-      };
-
-      if (!relMnemonic || !opMap[relMnemonic]) return undefined;
-      const binOp = opMap[relMnemonic];
-      return new BinaryExpr([0, 0], binOp, leftAst, rightAst);
+      return undefined;
     } catch {
       return undefined;
     }
