@@ -9,6 +9,7 @@ import { Radare2Interface } from "../r2/RadareInterface.js";
 import { RegisterProfile } from "../r2/RegisterProfile.js";
 import { DisassemblyParser } from "./DisassemblyParser.js";
 import { EsilParser } from "../r2/esil.js";
+import { buildLocalVarFacts, typeInfoFromR2 } from "./FunctionFacts.js";
 import {
   IRBasicBlock,
   IRExpression,
@@ -108,11 +109,16 @@ export class IRBuilder {
 
     // 3) Fetch function variables early so we can resolve operand memory refs
     const vars = this.r2.getFunctionVars(addr) || [];
+    fn.localVarFacts = buildLocalVarFacts(vars);
     const varRefMap = new Map<string, any>();
     for (const v of vars) {
-      const t = v.type ? new TypeInfo(v.type, 32) : TypeInfo.integer(32);
+      const t = typeInfoFromR2(v.type) ?? TypeInfo.integer(32);
       if (v.kind === "arg") {
         // Include ref info for args so downstream passes can map arg memrefs (e.g., ebp+8 -> s)
+        const arg: any = { name: v.name, type: t };
+        if ((v as any).ref) arg.ref = (v as any).ref;
+        fn.args.push(arg);
+      } else if (v.kind === "reg") {
         const arg: any = { name: v.name, type: t };
         if ((v as any).ref) arg.ref = (v as any).ref;
         fn.args.push(arg);

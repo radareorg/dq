@@ -6,6 +6,7 @@ import {
   ConstantExpression,
   IRFunction,
   IRInstruction,
+  IRVariableFact,
   MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.js";
@@ -31,6 +32,10 @@ export class LocalVarMapper {
   buildLocalVarMap(irf: IRFunction): StackSlotNameMap {
     const localVarMap = new StackSlotNameMap();
 
+    for (const fact of irf.localVarFacts || []) {
+      this.addVarFact(localVarMap, fact);
+    }
+
     // Process locals
     const localsList = irf.locals || ([] as any);
     for (const l of localsList) {
@@ -53,6 +58,23 @@ export class LocalVarMapper {
     }
 
     return localVarMap;
+  }
+
+  private addVarFact(
+    localVarMap: StackSlotNameMap,
+    fact: IRVariableFact,
+  ): void {
+    if (fact.storage.kind !== "stack") return;
+    localVarMap.setFact({
+      id: {
+        base: fact.storage.base,
+        baseRole: fact.storage.baseRole,
+        offset: fact.storage.offset,
+        width: fact.storage.width,
+      },
+      sourceName: fact.name,
+      provenance: fact.kind === "arg" ? "r2-arg" : "r2-local",
+    });
   }
 
   /**

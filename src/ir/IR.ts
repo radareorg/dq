@@ -305,12 +305,44 @@ export interface IRSwitchInfo {
   cases: IRSwitchCaseInfo[];
 }
 
+export interface IRStackVariableStorage {
+  kind: "stack";
+  base: string;
+  baseRole: "stack" | "frame";
+  offset: number;
+  width?: number;
+}
+
+export interface IRRegisterVariableStorage {
+  kind: "register";
+  register: string;
+}
+
+export interface IRUnknownVariableStorage {
+  kind: "unknown";
+}
+
+export type IRVariableStorage =
+  | IRStackVariableStorage
+  | IRRegisterVariableStorage
+  | IRUnknownVariableStorage;
+
+export interface IRVariableFact {
+  name: string;
+  kind: "arg" | "local";
+  type?: TypeInfo;
+  storage: IRVariableStorage;
+  source: "afvj";
+  confidence: "high" | "medium" | "low";
+}
+
 export class IRFunction {
   basicBlocks: Map<Addr, IRBasicBlock> = new Map();
   entryBlock!: IRBasicBlock;
   exitBlocks: Set<IRBasicBlock> = new Set();
   locals: Array<{ name: string; type: TypeInfo; addr?: Addr }> = [];
   args: Array<{ name: string; type: TypeInfo }> = [];
+  localVarFacts: IRVariableFact[] = [];
   constructor(
     public name: string,
     public addr: Addr,
