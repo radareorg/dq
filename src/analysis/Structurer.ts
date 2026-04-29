@@ -37,6 +37,7 @@ import {
   TernarySynthesizer,
 } from "../structurer/index.js";
 import { CallRecoveryPass } from "./CallRecoveryPass.js";
+import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.js";
 
 export class Structurer {
   // Helper modules for cleaner separation of concerns
@@ -109,6 +110,8 @@ export class Structurer {
 
     // Build local var map
     this.localVarMap = this.localVarMapper.buildLocalVarMap(irf);
+    const functionFacts = buildFunctionFacts(irf, loops || []);
+    this.logFunctionFactDiagnostics(functionFacts);
 
     // Update context for helper modules
     this.updateHelperContexts(irf, argSnapshots, loops);
@@ -138,9 +141,13 @@ export class Structurer {
     }
 
     // Post-processing passes
-    this.switchSynthesizer.synthesizeSwitches(fnNode.body.statements, irf, {
-      mapOperandFn: (op) => this.exprMapper.mapOperand(op),
-    });
+    this.switchSynthesizer.synthesizeSwitches(
+      fnNode.body.statements,
+      functionFacts.switches,
+      {
+        mapOperandFn: (op) => this.exprMapper.mapOperand(op),
+      },
+    );
 
     const recoveredIfElse = this.ifElseSynthesizer.synthesizeFromCfgDiamonds(
       fnNode.body.statements,
@@ -161,7 +168,7 @@ export class Structurer {
     }
 
     // Synthesize loops
-    const loopsList = loops || [];
+    const loopsList = functionFacts.loops;
     this.loopSynthesizer.synthesizeLoops(
       fnNode.body.statements,
       loopsList,
@@ -293,6 +300,17 @@ export class Structurer {
       currentFunctionParams: (this as any).currentFunctionParams,
     });
     return this.callSiteFacts;
+  }
+
+  private logFunctionFactDiagnostics(facts: FunctionFacts): void {
+    for (const diagnostic of facts.diagnostics) {
+      const addr = diagnostic.addr !== undefined
+        ? ` @0x${diagnostic.addr.toString(16)}`
+        : "";
+      this.log.debug(
+        `${diagnostic.phase}${addr}: ${diagnostic.message}`,
+      );
+    }
   }
 
   private ternaryContext() {
