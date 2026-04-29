@@ -5,6 +5,12 @@ import {
   AstNode,
   BlockNode,
   BreakNode,
+  ConstExpr,
+  ContinueNode,
+  GotoNode,
+  IfNode,
+  LoopNode,
+  LoopType,
   SwitchCase,
   SwitchNode,
   VarRefExpr,
@@ -65,6 +71,7 @@ export class SwitchSynthesizer {
             c.jump,
             fact.joinBlock.addr,
           );
+          this.normalizeCaseTerminator(body, fact.joinBlock.addr);
           this.addBreakIfNeeded(body, fact.joinBlock.addr);
           return new SwitchCase(
             this.rangeForStatements(body, c.jump),
@@ -82,6 +89,7 @@ export class SwitchSynthesizer {
           fact.joinBlock.addr,
         );
         if (body.length > 0) {
+          this.normalizeCaseTerminator(body, fact.joinBlock.addr);
           this.addBreakIfNeeded(body, fact.joinBlock.addr);
           cases.push(
             new SwitchCase(
@@ -103,6 +111,7 @@ export class SwitchSynthesizer {
         stmtRegion.endIdx - stmtRegion.startIdx + 1,
         switchNode,
       );
+      this.wrapDispatchLoopIfNeeded(stmts, stmtRegion.startIdx, switchNode);
       this.log.debug(
         `switch synthesized @0x${bb.addr.toString(16)} cases=${cases.length}`,
       );
@@ -164,11 +173,114 @@ export class SwitchSynthesizer {
     if (
       last && (last.kind === AstKind.Break ||
         last.kind === AstKind.Continue ||
+        last.kind === AstKind.Goto ||
         last.kind === AstKind.Return)
     ) {
       return;
     }
     stmts.push(new BreakNode([joinAddr, joinAddr]));
+  }
+
+  private normalizeCaseTerminator(stmts: AstNode[], joinAddr: number): void {
+    const last = stmts[stmts.length - 1];
+    if (last?.kind !== AstKind.Goto) return;
+
+    const gotoNode = last as GotoNode;
+    if (gotoNode.target === joinAddr && joinAddr > last.addrRange[0]) {
+      stmts[stmts.length - 1] = new BreakNode(last.addrRange);
+    }
+  }
+
+  private wrapDispatchLoopIfNeeded(
+    stmts: AstNode[],
+    switchIdx: number,
+    switchNode: SwitchNode,
+  ): void {
+    const target = this.dominantGotoTarget(switchNode);
+    if (target === undefined) return;
+
+    const headerIdx = this.findHeaderIndex(stmts, switchIdx, target);
+    if (headerIdx < 0 || headerIdx > switchIdx) return;
+
+    const body = stmts.slice(headerIdx, switchIdx + 1);
+    this.replaceGotosToContinue(body, target);
+    const loopNode = new LoopNode(
+      [target, switchNode.addrRange[1]],
+      LoopType.While,
+      undefined,
+      new ConstExpr([target, target], 1),
+      undefined,
+      new BlockNode([target, switchNode.addrRange[1]], body),
+    );
+    stmts.splice(headerIdx, switchIdx - headerIdx + 1, loopNode);
+  }
+
+  private dominantGotoTarget(switchNode: SwitchNode): number | undefined {
+    const counts = new Map<number, number>();
+    this.collectGotoTargets(switchNode, counts);
+    return Array.from(counts.entries())
+      .filter(([, count]) => count >= 8)
+      .sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0];
+  }
+
+  private collectGotoTargets(node: AstNode, counts: Map<number, number>): void {
+    if (node.kind === AstKind.Goto) {
+      const target = (node as GotoNode).target;
+      counts.set(target, (counts.get(target) || 0) + 1);
+      return;
+    }
+    for (const child of this.childStatementLists(node)) {
+      for (const stmt of child) this.collectGotoTargets(stmt, counts);
+    }
+  }
+
+  private findHeaderIndex(
+    stmts: AstNode[],
+    switchIdx: number,
+    target: number,
+  ): number {
+    for (let i = switchIdx; i >= 0; i--) {
+      const stmt = stmts[i];
+      if (stmt.addrRange[0] <= target && target <= stmt.addrRange[1]) return i;
+    }
+    for (let i = 0; i <= switchIdx; i++) {
+      if (stmts[i].addrRange[0] > target) return i;
+    }
+    return -1;
+  }
+
+  private replaceGotosToContinue(stmts: AstNode[], target: number): void {
+    for (let i = 0; i < stmts.length; i++) {
+      const stmt = stmts[i];
+      if (stmt.kind === AstKind.Goto && (stmt as GotoNode).target === target) {
+        stmts[i] = new ContinueNode(stmt.addrRange);
+        continue;
+      }
+      for (const child of this.childStatementLists(stmt)) {
+        this.replaceGotosToContinue(child, target);
+      }
+    }
+  }
+
+  private childStatementLists(node: AstNode): AstNode[][] {
+    switch (node.kind) {
+      case AstKind.Block:
+        return [(node as BlockNode).statements];
+      case AstKind.If: {
+        const n = node as IfNode;
+        return n.elseBlock
+          ? [n.thenBlock.statements, n.elseBlock.statements]
+          : [n.thenBlock.statements];
+      }
+      case AstKind.Loop:
+        return [(node as LoopNode).body.statements];
+      case AstKind.Switch:
+        return (node as SwitchNode).cases.map((c) => c.body.statements);
+      case AstKind.SwitchCase:
+        return [(node as SwitchCase).body.statements];
+      default:
+        return [];
+    }
   }
 
   private findContainingBlockAddr(

@@ -313,6 +313,21 @@ tests.push({
       description: "Contains recovered switch statement",
     },
     {
+      type: "contains",
+      pattern: "while (1)",
+      description: "Option parser switch is wrapped in dispatch loop",
+    },
+    {
+      type: "contains",
+      pattern: "continue;",
+      description: "Switch backedges become loop continues",
+    },
+    {
+      type: "not-regex",
+      pattern: "\\b(?:pc|rip|eip)\\s*=",
+      description: "Control-flow recovery does not emit raw PC assignments",
+    },
+    {
       type: "not-contains",
       pattern: "switch ([",
       description:

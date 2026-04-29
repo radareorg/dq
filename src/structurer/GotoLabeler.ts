@@ -1,0 +1,160 @@
+import {
+  AstKind,
+  AstNode,
+  BlockNode,
+  GotoNode,
+  IfNode,
+  labelNameForAddr,
+  LabelNode,
+  LoopNode,
+  SwitchCase,
+  SwitchNode,
+} from "../ast/HighLevelAST.js";
+
+/**
+ * Materializes labels for unresolved intra-function jumps.
+ */
+export class GotoLabeler {
+  labelGotos(root: BlockNode): void {
+    const targets = this.collectGotoTargets(root.statements);
+    const placed = new Set<string>();
+    for (const target of Array.from(targets).sort((a, b) => a - b)) {
+      this.insertLabel(root.statements, target, placed);
+    }
+    this.removeFallthroughGotos(root.statements);
+  }
+
+  private collectGotoTargets(stmts: AstNode[]): Set<number> {
+    const targets = new Set<number>();
+    const visit = (node: AstNode | undefined) => {
+      if (!node) return;
+      if (node.kind === AstKind.Goto) {
+        targets.add((node as GotoNode).target);
+        return;
+      }
+      for (const child of this.childStatementLists(node)) {
+        for (const stmt of child) visit(stmt);
+      }
+    };
+    for (const stmt of stmts) visit(stmt);
+    return targets;
+  }
+
+  private insertLabel(
+    stmts: AstNode[],
+    target: number,
+    placed: Set<string>,
+  ): boolean {
+    const name = labelNameForAddr(target);
+    if (placed.has(name) || stmts.some((s) => this.isLabel(s, name))) {
+      placed.add(name);
+      return true;
+    }
+
+    const exactIdx = stmts.findIndex((stmt) => stmt.addrRange[0] === target);
+    if (exactIdx >= 0) {
+      this.insertAt(stmts, exactIdx, target, name);
+      placed.add(name);
+      return true;
+    }
+
+    for (let i = 0; i < stmts.length; i++) {
+      const stmt = stmts[i];
+      if (!this.rangeContains(stmt, target)) continue;
+      for (const child of this.childStatementLists(stmt)) {
+        if (this.listContainsTarget(child, target)) {
+          if (this.insertLabel(child, target, placed)) return true;
+        }
+      }
+      this.insertAt(stmts, i, target, name);
+      placed.add(name);
+      return true;
+    }
+
+    const nextIdx = stmts.findIndex((stmt) => stmt.addrRange[0] > target);
+    this.insertAt(stmts, nextIdx >= 0 ? nextIdx : stmts.length, target, name);
+    placed.add(name);
+    return true;
+  }
+
+  private insertAt(
+    stmts: AstNode[],
+    idx: number,
+    target: number,
+    name: string,
+  ): void {
+    const prev = stmts[idx - 1];
+    if (prev && this.isLabel(prev, name)) return;
+    stmts.splice(idx, 0, new LabelNode([target, target], name));
+  }
+
+  private childStatementLists(node: AstNode): AstNode[][] {
+    switch (node.kind) {
+      case AstKind.Block:
+        return [(node as BlockNode).statements];
+      case AstKind.If: {
+        const n = node as IfNode;
+        return n.elseBlock
+          ? [n.thenBlock.statements, n.elseBlock.statements]
+          : [n.thenBlock.statements];
+      }
+      case AstKind.Loop:
+        return [(node as LoopNode).body.statements];
+      case AstKind.Switch:
+        return (node as SwitchNode).cases.map((c) => c.body.statements);
+      case AstKind.SwitchCase:
+        return [(node as SwitchCase).body.statements];
+      default:
+        return [];
+    }
+  }
+
+  private rangeContains(node: AstNode, target: number): boolean {
+    return node.addrRange[0] <= target && target <= node.addrRange[1];
+  }
+
+  private listContainsTarget(stmts: AstNode[], target: number): boolean {
+    return stmts.some((stmt) =>
+      stmt.addrRange[0] === target || this.rangeContains(stmt, target)
+    );
+  }
+
+  private isLabel(node: AstNode, name: string): boolean {
+    return node.kind === AstKind.Label && (node as LabelNode).name === name;
+  }
+
+  private removeFallthroughGotos(stmts: AstNode[]): void {
+    for (let i = 0; i < stmts.length; i++) {
+      const stmt = stmts[i];
+      for (const child of this.childStatementLists(stmt)) {
+        this.removeFallthroughGotos(child);
+      }
+
+      const next = stmts[i + 1];
+      if (
+        stmt.kind === AstKind.Goto &&
+        next &&
+        this.isLabel(next, (stmt as GotoNode).label)
+      ) {
+        stmts.splice(i, 1);
+        i--;
+        continue;
+      }
+
+      if (!this.isNoOpConditionalGoto(stmt, next)) continue;
+      stmts.splice(i, 1);
+      i--;
+    }
+  }
+
+  private isNoOpConditionalGoto(stmt: AstNode, next: AstNode | undefined) {
+    if (stmt.kind !== AstKind.If || !next) return false;
+    const ifNode = stmt as IfNode;
+    if (ifNode.elseBlock || ifNode.thenBlock.statements.length !== 1) {
+      return false;
+    }
+    const onlyStmt = ifNode.thenBlock.statements[0];
+    return onlyStmt.kind === AstKind.Goto &&
+      this.isLabel(next, (onlyStmt as GotoNode).label);
+  }
+}

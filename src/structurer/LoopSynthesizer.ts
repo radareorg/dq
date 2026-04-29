@@ -9,8 +9,13 @@ import {
   BinaryExpr,
   BlockNode,
   ConstExpr,
+  ContinueNode,
+  GotoNode,
+  IfNode,
   LoopNode,
   LoopType,
+  SwitchCase,
+  SwitchNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.js";
 import { BinaryOperator } from "../ir/IRTypes.js";
@@ -68,9 +73,13 @@ export class LoopSynthesizer {
         loop,
       );
       if (!region) return undefined;
-      const { firstIdx, lastIdx, indices } = region;
-      if (this.rangeContainsSwitch(stmts, firstIdx, lastIdx)) {
-        this.log.debug("Skipping loop synthesis over recovered switch");
+      const { firstIdx, indices } = region;
+      if (indices.some((idx) => stmts[idx]?.kind === AstKind.Loop)) {
+        this.log.debug("Skipping counted loop over existing loop");
+        return undefined;
+      }
+      if (this.rangeContainsSwitch(stmts, firstIdx, Math.max(...indices))) {
+        this.log.debug("Skipping counted loop synthesis over recovered switch");
         return undefined;
       }
 
@@ -93,6 +102,7 @@ export class LoopSynthesizer {
         indices,
         loop,
       );
+      this.normalizeLoopContinues(bodyStmts, loop.header);
 
       const addrRange: [number, number] = [
         loop.header,
@@ -293,13 +303,62 @@ export class LoopSynthesizer {
     return bodyStmts;
   }
 
+  private normalizeLoopContinues(stmts: AstNode[], loopHeader: number): void {
+    for (let i = 0; i < stmts.length; i++) {
+      const stmt = stmts[i];
+      if (stmt.kind === AstKind.Goto) {
+        const jump = stmt as GotoNode;
+        if (jump.target === loopHeader) {
+          stmts[i] = new ContinueNode(stmt.addrRange);
+        }
+        continue;
+      }
+      for (const child of this.childStatementLists(stmt)) {
+        this.normalizeLoopContinues(child, loopHeader);
+      }
+    }
+  }
+
+  private childStatementLists(node: AstNode): AstNode[][] {
+    switch (node.kind) {
+      case AstKind.Block:
+        return [(node as BlockNode).statements];
+      case AstKind.If: {
+        const n = node as IfNode;
+        return n.elseBlock
+          ? [n.thenBlock.statements, n.elseBlock.statements]
+          : [n.thenBlock.statements];
+      }
+      case AstKind.Loop:
+        return [(node as LoopNode).body.statements];
+      case AstKind.Switch:
+        return (node as SwitchNode).cases.map((c) => c.body.statements);
+      case AstKind.SwitchCase:
+        return [(node as SwitchCase).body.statements];
+      default:
+        return [];
+    }
+  }
+
   private rangeContainsSwitch(
     stmts: AstNode[],
     firstIdx: number,
     lastIdx: number,
   ): boolean {
     for (let i = firstIdx; i <= lastIdx; i++) {
-      if (stmts[i]?.kind === AstKind.Switch) return true;
+      if (this.nodeContainsKind(stmts[i], AstKind.Switch)) return true;
+    }
+    return false;
+  }
+
+  private nodeContainsKind(
+    node: AstNode | undefined,
+    kind: AstKind,
+  ): boolean {
+    if (!node) return false;
+    if (node.kind === kind) return true;
+    for (const child of this.childStatementLists(node)) {
+      if (child.some((stmt) => this.nodeContainsKind(stmt, kind))) return true;
     }
     return false;
   }

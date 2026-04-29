@@ -31,6 +31,8 @@ export enum AstKind {
   Return,
   Break,
   Continue,
+  Label,
+  Goto,
   ExprStmt,
   Assignment,
   If,
@@ -62,6 +64,8 @@ export interface AstVisitor {
   visitReturn?(n: ReturnNode): any;
   visitBreak?(n: BreakNode): any;
   visitContinue?(n: ContinueNode): any;
+  visitLabel?(n: LabelNode): any;
+  visitGoto?(n: GotoNode): any;
   visitExprStmt?(n: ExprStmtNode): any;
   visitAssignment?(n: AssignmentNode): any;
   visitIf?(n: IfNode): any;
@@ -109,6 +113,10 @@ export abstract class AstNode {
         return "visitBreak";
       case AstKind.Continue:
         return "visitContinue";
+      case AstKind.Label:
+        return "visitLabel";
+      case AstKind.Goto:
+        return "visitGoto";
       case AstKind.ExprStmt:
         return "visitExprStmt";
       case AstKind.Assignment:
@@ -242,6 +250,30 @@ export class ContinueNode extends AstNode {
   }
 }
 
+export class LabelNode extends AstNode {
+  readonly kind = AstKind.Label;
+  constructor(addrRange: AddrRange, public name: string) {
+    super(addrRange);
+  }
+  toString(i = 0): string {
+    return " ".repeat(i) + `${this.name}:`;
+  }
+}
+
+export class GotoNode extends AstNode {
+  readonly kind = AstKind.Goto;
+  constructor(
+    addrRange: AddrRange,
+    public target: number,
+    public label: string = labelNameForAddr(target),
+  ) {
+    super(addrRange);
+  }
+  toString(i = 0): string {
+    return " ".repeat(i) + `goto ${this.label};`;
+  }
+}
+
 export class ExprStmtNode extends AstNode {
   readonly kind = AstKind.ExprStmt;
   constructor(addrRange: AddrRange, public expr: AstNode) {
@@ -362,6 +394,10 @@ export class SwitchNode extends AstNode {
     const casesStr = this.cases.map((c) => c.toString(indent + 2)).join("\n");
     return `${pad}switch (${exprStr}) {\n${casesStr}\n${pad}}`;
   }
+}
+
+export function labelNameForAddr(addr: number): string {
+  return `label_${addr.toString(16)}`;
 }
 
 // -----------------------------------------------------------------------------

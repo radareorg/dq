@@ -2,7 +2,13 @@
 // Calls are rendered from callsite facts; InstructionMapper does not recover
 // arguments by scanning previous instructions.
 
-import { CallExpr, ConstExpr, ExprStmtNode } from "../src/ast/HighLevelAST.ts";
+import {
+  AstKind,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+  GotoNode,
+} from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
   ConstantExpression,
@@ -76,4 +82,22 @@ assert(
   "instruction mapper renders call args from facts",
   withFactCall.args[0] instanceof ConstExpr &&
     withFactCall.args[0].value === "COLUMNS",
+);
+
+const pcJump = new IRInstruction(
+  0x1008,
+  0x100c,
+  IROpcode.Jmp,
+  [],
+  new AssignExpression(
+    new RegisterExpression(new IRRegister("pc", 64)),
+    new ConstantExpression(new IRConstant(0x1200, 64)),
+  ),
+);
+const mappedJump = mapperWithoutFacts.mapInstruction(pcJump) as GotoNode;
+assert(
+  "constant program-counter write maps to goto",
+  mappedJump.kind === AstKind.Goto &&
+    mappedJump.target === 0x1200 &&
+    mappedJump.label === "label_1200",
 );

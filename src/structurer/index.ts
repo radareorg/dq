@@ -27,3 +27,4 @@ export {
 } from "./InstructionMapper.js";
 export { AstFixup } from "./AstFixup.js";
 export { IfElseSynthesizer } from "./IfElseSynthesizer.js";
+export { GotoLabeler } from "./GotoLabeler.js";

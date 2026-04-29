@@ -197,7 +197,9 @@ export class PrologueEpilogueFilter {
           next.kind === AstKind.Return ||
           next.kind === AstKind.If ||
           next.kind === AstKind.Loop ||
-          next.kind === AstKind.Switch
+          next.kind === AstKind.Switch ||
+          next.kind === AstKind.Goto ||
+          next.kind === AstKind.Label
         ) {
           break;
         }
@@ -622,7 +624,9 @@ export class PrologueEpilogueFilter {
       stmt.kind === AstKind.VariableDecl ||
       stmt.kind === AstKind.Loop ||
       stmt.kind === AstKind.If ||
-      stmt.kind === AstKind.Switch
+      stmt.kind === AstKind.Switch ||
+      stmt.kind === AstKind.Goto ||
+      stmt.kind === AstKind.Label
     );
   }
 

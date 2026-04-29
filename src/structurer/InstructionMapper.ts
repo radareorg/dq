@@ -19,10 +19,13 @@ import {
   AssignmentNode,
   AstKind,
   BinaryExpr,
+  BlockNode,
   CallExpr,
   ConditionalExpr,
   ConstExpr,
   ExprStmtNode,
+  GotoNode,
+  IfNode,
   ReturnNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.js";
@@ -31,6 +34,7 @@ import { Logger } from "../utils/Logger.js";
 import { ExprMapper } from "./ExprMapper.js";
 import { CallArgRecovery } from "./CallArgRecovery.js";
 import { CallSiteFact } from "./CallSiteFact.js";
+import { ConditionRecovery } from "../analysis/ConditionRecovery.js";
 
 /**
  * Context for instruction mapping
@@ -65,7 +69,13 @@ export class InstructionMapper {
     inst: IRInstruction,
     bb?: IRBasicBlock,
     idx?: number,
-  ): ExprStmtNode | AssignmentNode | ReturnNode | undefined {
+  ):
+    | ExprStmtNode
+    | AssignmentNode
+    | ReturnNode
+    | GotoNode
+    | IfNode
+    | undefined {
     const range: AddrRange = [inst.addr, inst.endAddr];
 
     // Return instruction
@@ -389,7 +399,7 @@ export class InstructionMapper {
   private mapAssignment(
     inst: IRInstruction,
     range: AddrRange,
-  ): ExprStmtNode | AssignmentNode | ReturnNode {
+  ): ExprStmtNode | AssignmentNode | ReturnNode | GotoNode | IfNode {
     const expr = inst.expr as AssignExpression;
     const dstExpr = expr.dst;
     const srcExpr = expr.src;
@@ -403,6 +413,20 @@ export class InstructionMapper {
 
         const callResult = this.tryMapPseudoCall(inst, srcExpr, range);
         if (callResult) return callResult;
+
+        const target = this.constantJumpTarget(srcExpr);
+        if (target !== undefined) {
+          if (inst.opcode === IROpcode.CJmp) {
+            const conditionalGoto = this.mapConditionalGoto(
+              inst,
+              range,
+              target,
+            );
+            if (conditionalGoto) return conditionalGoto;
+          } else {
+            return new GotoNode(range, target);
+          }
+        }
       }
     }
 
@@ -427,6 +451,36 @@ export class InstructionMapper {
     const callNode = new CallExpr(range, fnName, args);
     this.annotateCallWithType(callNode, fnName, args);
     return new ReturnNode(range, callNode);
+  }
+
+  private constantJumpTarget(expr: IRExpression): number | undefined {
+    if (expr instanceof ConstantExpression) {
+      return Number(expr.constant.value);
+    }
+    return undefined;
+  }
+
+  private mapConditionalGoto(
+    inst: IRInstruction,
+    range: AddrRange,
+    target: number,
+  ): IfNode | undefined {
+    const idx = this.ctx.currentInsts.indexOf(inst);
+    if (idx < 0) return undefined;
+
+    const recovery = new ConditionRecovery(
+      this.ctx.currentInsts,
+      (op: any) => this.ctx.exprMapper.mapOperand(op),
+    );
+    const fact = recovery.branchFactAt(idx);
+    if (!fact) return undefined;
+
+    const gotoNode = new GotoNode(range, target);
+    return new IfNode(
+      range,
+      fact.condition,
+      new BlockNode(range, [gotoNode]),
+    );
   }
 
   private functionNameFromOperand(inst: IRInstruction): string | undefined {

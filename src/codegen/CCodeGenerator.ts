@@ -22,7 +22,9 @@ import {
   EnumConstExpr,
   ExprStmtNode,
   FunctionNode,
+  GotoNode,
   IfNode,
+  LabelNode,
   LoopNode,
   LoopType,
   MemberAccessExpr,
@@ -86,6 +88,14 @@ export class CCodeGenerator implements CodeGenerator {
         return `${pad}break;`;
       case AstKind.Continue:
         return `${pad}continue;`;
+      case AstKind.Label: {
+        const n = node as LabelNode;
+        return `${pad}${n.name}:`;
+      }
+      case AstKind.Goto: {
+        const n = node as GotoNode;
+        return `${pad}goto ${n.label};`;
+      }
       case AstKind.ExprStmt: {
         const n = node as ExprStmtNode;
         return `${pad}${this.generateExpression(n.expr, indentLevel)};`;

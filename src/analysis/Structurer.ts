@@ -28,6 +28,7 @@ import {
   CallSiteFact,
   ControlFlowSynthesizer,
   ExprMapper,
+  GotoLabeler,
   IfElseSynthesizer,
   InstructionMapper,
   LocalVarMapper,
@@ -49,6 +50,7 @@ export class Structurer {
   private switchSynthesizer = new SwitchSynthesizer();
   private ternarySynthesizer = new TernarySynthesizer();
   private ifElseSynthesizer = new IfElseSynthesizer();
+  private gotoLabeler = new GotoLabeler();
   private astFixup = new AstFixup();
   private callArgRecovery: CallArgRecovery;
   private exprMapper: ExprMapper;
@@ -170,7 +172,6 @@ export class Structurer {
         mapInstructionFn: (inst) => this.instMapper.mapInstruction(inst),
       },
     );
-
     // Ensure local declarations exist
     this.astFixup.ensureLocalDeclarations(
       fnNode.body.statements,
@@ -200,6 +201,7 @@ export class Structurer {
 
     // Reduce to meaningful statements
     const reduced = this.prologueFilter.reduceToMeaningful(filtered);
+    this.gotoLabeler.labelGotos(new BlockNode(fnNode.body.addrRange, reduced));
 
     // Ensure return statement
     this.astFixup.ensureReturn(reduced, end);
