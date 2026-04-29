@@ -112,8 +112,11 @@ export class Structurer {
     const preDecls = this.ternarySynthesizer.synthesizeFromSlots(
       this.currentInsts,
       this.localVarMap,
+      this.ternaryContext(),
     );
     for (const d of preDecls) fnNode.body.statements.push(d);
+    const ternaryConsumedAddrs = this.ternarySynthesizer
+      .consumedInstructionAddrs();
 
     this.instMapper.updateContext({
       callSiteFacts: this.buildCallSiteFacts(),
@@ -122,7 +125,9 @@ export class Structurer {
     // Map instructions to statements
     for (const bb of sorted) {
       for (let i = 0; i < bb.instructions.length; i++) {
-        const stmt = this.instMapper.mapInstruction(bb.instructions[i], bb, i);
+        const inst = bb.instructions[i];
+        if (ternaryConsumedAddrs.has(inst.addr)) continue;
+        const stmt = this.instMapper.mapInstruction(inst, bb, i);
         if (stmt) fnNode.body.statements.push(stmt);
       }
     }
@@ -178,6 +183,7 @@ export class Structurer {
       fnNode.body.statements,
       this.currentInsts,
       this.localVarMap,
+      this.ternaryContext(),
     );
 
     this.prologueFilter.foldCallResultsIntoAssignments(fnNode.body.statements);
@@ -286,6 +292,19 @@ export class Structurer {
       currentFunctionParams: (this as any).currentFunctionParams,
     }).analyze();
     return this.callSiteFacts;
+  }
+
+  private ternaryContext() {
+    const params = (this as any).currentFunctionParams as
+      | Array<{ name: string }>
+      | undefined;
+    return {
+      mapExprFn: (expr: any) => this.exprMapper.mapExpr(expr),
+      mapOperandFn: (op: any) => this.mapConditionOperand(op),
+      getArgumentIndex: (regName: string) =>
+        this.callArgRecovery.getArgumentIndex(regName),
+      getArgumentName: (index: number) => params?.[index]?.name,
+    };
   }
 
   /** Recover call arguments from precomputed callsite facts. */

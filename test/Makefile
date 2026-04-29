@@ -208,6 +208,7 @@ test-ts:
 	@deno run --sloppy-imports --allow-read prologue-filter-test.ts
 	@deno run --sloppy-imports --allow-read callsite-analyzer-test.ts
 	@deno run --sloppy-imports --allow-read esil-parser-test.ts
+	@deno run --sloppy-imports --allow-read ternary-synthesizer-test.ts
 	@deno run --allow-read --allow-write --allow-run --allow-env test-runner.ts
 
 ## Summary and final status
