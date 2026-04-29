@@ -30,6 +30,7 @@ import { BinaryOperator } from "../ir/IRTypes.js";
 import { Logger } from "../utils/Logger.js";
 import { ExprMapper } from "./ExprMapper.js";
 import { CallArgRecovery } from "./CallArgRecovery.js";
+import { CallSiteFact } from "./CallSiteFact.js";
 
 /**
  * Context for instruction mapping
@@ -40,6 +41,7 @@ export interface InstructionMapperContext {
   exprMapper: ExprMapper;
   callArgRecovery: CallArgRecovery;
   recoverCallArgs: (inst: IRInstruction) => any[];
+  callSiteFacts?: Map<number, CallSiteFact>;
 }
 
 /**
@@ -160,17 +162,19 @@ export class InstructionMapper {
   }
 
   private mapCallExpr(inst: IRInstruction, range: AddrRange): CallExpr {
-    const fnName = this.functionNameFromOperand(inst) || "<unknown>";
+    const fact = this.callSiteFact(inst);
+    const fnName = fact?.target || this.functionNameFromOperand(inst) ||
+      "<unknown>";
 
-    let args = inst.operands.slice(1).map((o) =>
-      this.ctx.exprMapper.mapOperand(o)
-    );
+    let args = fact
+      ? [...fact.args]
+      : inst.operands.slice(1).map((o) => this.ctx.exprMapper.mapOperand(o));
 
-    if (args.length === 0 || args.every((a) => a == null)) {
+    if (!fact && (args.length === 0 || args.every((a) => a == null))) {
       const recovered = this.ctx.recoverCallArgs(inst);
       if (recovered?.length > 0) args = recovered;
     }
-    args = this.recoverConditionalCallArgs(inst, args);
+    if (!fact) args = this.recoverConditionalCallArgs(inst, args);
 
     const callNode = new CallExpr(range, fnName, args);
     this.annotateCallWithType(callNode, fnName, args);
@@ -182,6 +186,10 @@ export class InstructionMapper {
       } -> ${fnName} args=${args.length}`,
     );
     return callNode;
+  }
+
+  private callSiteFact(inst: IRInstruction): CallSiteFact | undefined {
+    return this.ctx.callSiteFacts?.get(inst.addr);
   }
 
   private mapConditionalMove(
@@ -456,7 +464,8 @@ export class InstructionMapper {
     if (!fnName || !this.looksLikeFunctionName(fnName)) return undefined;
     if (this.jumpTargetsCurrentFunction(inst, fnName)) return undefined;
 
-    const args = this.ctx.recoverCallArgs(inst);
+    const fact = this.callSiteFact(inst);
+    const args = fact ? [...fact.args] : this.ctx.recoverCallArgs(inst);
     const callNode = new CallExpr(range, fnName, args);
     this.annotateCallWithType(callNode, fnName, args);
     return new ReturnNode(range, callNode);
@@ -539,7 +548,8 @@ export class InstructionMapper {
       fnName = `sub_0x${targetAddr.toString(16)}`;
     }
 
-    const args = this.ctx.recoverCallArgs(inst);
+    const fact = this.callSiteFact(inst);
+    const args = fact ? [...fact.args] : this.ctx.recoverCallArgs(inst);
     const callNode = new CallExpr(range, fnName || "<unknown>", args);
     this.annotateCallWithType(callNode, fnName || "", args);
 
@@ -555,12 +565,14 @@ export class InstructionMapper {
     inst: IRInstruction,
     range: AddrRange,
   ): ExprStmtNode {
-    const fnName = this.functionNameFromOperand(inst) || "<unknown>";
-    let args = inst.operands.slice(1).map((o) =>
-      this.ctx.exprMapper.mapOperand(o)
-    );
+    const fact = this.callSiteFact(inst);
+    const fnName = fact?.target || this.functionNameFromOperand(inst) ||
+      "<unknown>";
+    let args = fact
+      ? [...fact.args]
+      : inst.operands.slice(1).map((o) => this.ctx.exprMapper.mapOperand(o));
 
-    if (args.length === 0 || args.every((a) => a == null)) {
+    if (!fact && (args.length === 0 || args.every((a) => a == null))) {
       const recovered = this.ctx.recoverCallArgs(inst);
       if (recovered?.length > 0) args = recovered;
     }

@@ -30,6 +30,7 @@ import { Logger } from "../utils/Logger.js";
 import {
   AstFixup,
   CallArgRecovery,
+  CallSiteFact,
   ControlFlowSynthesizer,
   ExprMapper,
   IfElseSynthesizer,
@@ -62,6 +63,7 @@ export class Structurer {
   // flattened instruction list for the function being processed
   private currentInsts: IRInstruction[] = [];
   private localVarMap = new StackSlotNameMap();
+  private callSiteFacts = new Map<number, CallSiteFact>();
 
   constructor(r2?: Radare2Interface) {
     this.r2 = r2;
@@ -123,6 +125,10 @@ export class Structurer {
       this.localVarMap,
     );
     for (const d of preDecls) fnNode.body.statements.push(d);
+
+    this.instMapper.updateContext({
+      callSiteFacts: this.buildCallSiteFacts(),
+    });
 
     // Map instructions to statements
     for (const bb of sorted) {
@@ -280,9 +286,62 @@ export class Structurer {
     }
   }
 
-  /** Recover call arguments by scanning backward through the flattened instruction list. */
+  private buildCallSiteFacts(): Map<number, CallSiteFact> {
+    this.callSiteFacts = new Map();
+
+    for (const inst of this.currentInsts) {
+      if (!this.isCallSiteCandidate(inst)) continue;
+
+      const recovered = this.recoverCallArgsForInstruction(inst);
+      const fact: CallSiteFact = {
+        addr: inst.addr,
+        target: this.callTargetName(inst) || "<unknown>",
+        args: recovered.args,
+        confidence: recovered.args.length > 0 ? "medium" : "low",
+        provenance: recovered.provenance,
+      };
+      this.callSiteFacts.set(inst.addr, fact);
+      (inst as any).callSiteFact = fact;
+    }
+
+    return this.callSiteFacts;
+  }
+
+  private isCallSiteCandidate(inst: IRInstruction): boolean {
+    if (inst.opcode === IROpcode.Call || inst.isCall()) return true;
+    return inst.opcode === IROpcode.Jmp &&
+      this.looksLikeFunctionName(this.callTargetName(inst));
+  }
+
+  private callTargetName(inst: IRInstruction): string | undefined {
+    const displayOperands = (inst as any).displayOperands;
+    const operand = Array.isArray(displayOperands) && displayOperands.length > 0
+      ? displayOperands[0]
+      : inst.operands?.[0];
+    if (!operand) return undefined;
+    const name = operand.toString?.() ?? String(operand);
+    return name || undefined;
+  }
+
+  private looksLikeFunctionName(name: string | undefined): boolean {
+    return !!name &&
+      /^(?:sym\.|fcn\.|sub\.)/.test(name) &&
+      !/^sym\.func\.[0-9a-f]+$/i.test(name);
+  }
+
+  /** Recover call arguments from precomputed callsite facts. */
   private recoverCallArgs(callInst: IRInstruction): any[] {
+    const fact = this.callSiteFacts.get(callInst.addr);
+    if (fact) return fact.args;
+    return this.recoverCallArgsForInstruction(callInst).args;
+  }
+
+  /** Recover call arguments by scanning backward through the flattened instruction list. */
+  private recoverCallArgsForInstruction(
+    callInst: IRInstruction,
+  ): { args: any[]; provenance: string[] } {
     const argRegNames = this.callArgRecovery.getArgRegisters();
+    const provenance: string[] = [];
     this.log.debug(
       `recoverCallArgs: call @0x${callInst.addr.toString(16)} argRegNames=${
         argRegNames.join(",")
@@ -292,7 +351,7 @@ export class Structurer {
     const idx = this.currentInsts.findIndex(
       (i) => i.addr === callInst.addr && i.endAddr === callInst.endAddr,
     );
-    if (idx < 0) return [];
+    if (idx < 0) return { args: [], provenance };
 
     // For stack-argument ABIs, recover arguments from reaching stack stores.
     if (this.callArgRecovery.usesStackArguments()) {
@@ -301,7 +360,10 @@ export class Structurer {
         idx,
         (expr: any) => this.exprMapper.mapExpr(expr),
       );
-      if (stackArgs.length > 0) return stackArgs;
+      if (stackArgs.length > 0) {
+        provenance.push("stack-stores");
+        return { args: stackArgs, provenance };
+      }
     }
 
     // Use register-based recovery for other architectures
@@ -311,6 +373,7 @@ export class Structurer {
       (expr: any) => this.exprMapper.mapExpr(expr),
       (op: any) => this.exprMapper.mapOperand(op),
     );
+    if (found.size > 0) provenance.push("register-defs");
 
     this.recoverCallResultArgument(found, idx, argRegNames);
 
@@ -334,6 +397,7 @@ export class Structurer {
       if (csel && argRegNames.includes(csel.dst)) {
         if (!hasRecoveredArg(csel.dst)) {
           found.set(csel.dst, csel.expr);
+          provenance.push("conditional-move");
         }
         break;
       }
@@ -347,7 +411,10 @@ export class Structurer {
       this.isPrintfLikeCall(callInst)
     ) {
       const secondArg = this.recoverSecondArgFromLocals(idx);
-      if (secondArg) args.push(secondArg);
+      if (secondArg) {
+        args.push(secondArg);
+        provenance.push("local-store");
+      }
     }
 
     this.log.debug(
@@ -355,7 +422,7 @@ export class Structurer {
         args.map((a: any) => a?.name || a?.value || String(a)).join(",")
       }`,
     );
-    return args;
+    return { args, provenance };
   }
 
   private isPrintfLikeCall(callInst: IRInstruction): boolean {
@@ -399,9 +466,7 @@ export class Structurer {
     const prevCall = this.findPreviousCallResult(callIdx, retReg);
     if (!prevCall) return;
 
-    const fnName = prevCall.operands.length > 0
-      ? prevCall.operands[0].toString()
-      : "<unknown>";
+    const fnName = this.callTargetName(prevCall) || "<unknown>";
     found.set(
       retReg,
       new CallExpr([prevCall.addr, prevCall.endAddr], fnName, []),
