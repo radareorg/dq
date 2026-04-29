@@ -58,6 +58,9 @@ const fixtureSources: Record<string, string> = {
   "bin/returns/return-local.c": await readSourceFile(
     "bin/returns/return-local.c",
   ),
+  "bin/returns/return-assign.c": await readSourceFile(
+    "bin/returns/return-assign.c",
+  ),
 };
 
 // Define test cases with TypeScript assertions
@@ -328,6 +331,25 @@ tests.push({
       pattern: "default:",
       description: "Contains switch default case",
     },
+    {
+      type: "regex",
+      pattern:
+        '\\b(?:char \\*|int8_t\\*)\\s+env_columns\\d*\\s*=\\s*getenv\\s*\\(\\s*"COLUMNS"\\s*\\)',
+      description: "Materializes getenv return value as a local initializer",
+    },
+    {
+      type: "not-regex",
+      pattern: "^\\s*getenv\\s*\\(",
+      description: "getenv return values are not emitted as standalone calls",
+      options: {
+        flags: "gm",
+      },
+    },
+    {
+      type: "not-regex",
+      pattern: "\\*\\(\\s*getenv\\s*\\(",
+      description: "getenv return values are not hidden inside dereferences",
+    },
   ],
 });
 
@@ -489,6 +511,37 @@ tests.push(compiledCTest(
   ],
 ));
 
+tests.push(compiledCTest(
+  "return-assign-O0",
+  "bin/returns/return-assign.c",
+  "-O0",
+  [
+    {
+      type: "regex",
+      pattern:
+        "^\\s*[A-Za-z_][A-Za-z0-9_]*\\s*=\\s*(?:sym\\.imp\\.)?strlen\\s*\\(",
+      description: "Function return value is folded into an assignment",
+      options: {
+        flags: "gm",
+      },
+    },
+    {
+      type: "not-regex",
+      pattern: "^\\s*(?:sym\\.imp\\.)?strlen\\s*\\(",
+      description: "Consumed return-value call is not emitted standalone",
+      options: {
+        flags: "gm",
+      },
+    },
+    {
+      type: "not-contains",
+      pattern: '"*(',
+      description:
+        "Return-value assignment target is not a quoted memory token",
+    },
+  ],
+));
+
 // Filter tests to only include passing ones for now
 const passingTests = tests.filter((test) =>
   [
@@ -505,6 +558,7 @@ const passingTests = tests.filter((test) =>
     "return-direct-Oz",
     "return-chain-Oz",
     "return-local-Oz",
+    "return-assign-O0",
   ]
     .includes(test.name)
 );

@@ -407,8 +407,9 @@ export class IRBuilder {
 
             // Normalize memory stores: prefer disassembly operands as the store value
             if (
-              aexpr.dst instanceof IRMemoryRef && inst.operands &&
-              inst.operands.length > 0
+              (aexpr.dst instanceof IRMemoryRef ||
+                aexpr.dst instanceof MemoryExpression) &&
+              inst.operands && inst.operands.length > 0
             ) {
               // Debug: log operands and current dst
               try {
@@ -420,7 +421,7 @@ export class IRBuilder {
                 const opsTypes = inst.operands.map((o: any) =>
                   (o && o.constructor) ? o.constructor.name : typeof o
                 ).join(", ");
-                this.log.info(
+                this.log.debug(
                   `postProcessIR: inst @${
                     inst.addr.toString(16)
                   } operands: ${opsStr} (types: ${opsTypes}), dst=${aexpr.dst.toString()}`,
@@ -434,7 +435,7 @@ export class IRBuilder {
                   maybeDst && maybeDst.constructor &&
                   maybeDst.constructor.name === "IRMemoryRef"
                 ) {
-                  aexpr.dst = maybeDst;
+                  aexpr.dst = new MemoryExpression(maybeDst);
                 }
               }
               const srcOp = inst.operands[0];

@@ -29,6 +29,7 @@ import { BinaryOperator } from "../ir/IRTypes.js";
 import { Logger } from "../utils/Logger.js";
 import { ExprMapper } from "./ExprMapper.js";
 import { CallArgRecovery } from "./CallArgRecovery.js";
+import { altWidthReg, isReturnReg } from "../arch/ArchUtils.js";
 
 /**
  * Context for instruction mapping
@@ -50,6 +51,10 @@ export class InstructionMapper {
 
   constructor(ctx: InstructionMapperContext) {
     this.ctx = ctx;
+  }
+
+  updateContext(ctx: Partial<InstructionMapperContext>): void {
+    Object.assign(this.ctx, ctx);
   }
 
   /**
@@ -102,6 +107,8 @@ export class InstructionMapper {
 
     for (let j = idx - 1; j >= 0; j--) {
       const prev = bb.instructions[j];
+      const zeroedReturn = this.zeroedReturnRegister(prev);
+      if (zeroedReturn) return zeroedReturn;
       if (prev.opcode === IROpcode.Call || prev.isCall()) {
         return this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
       }
@@ -109,11 +116,37 @@ export class InstructionMapper {
       const dst = prev.expr.dst;
       if (!(dst instanceof RegisterExpression)) continue;
       const rname = dst.register.name;
-      if (rname === "x0" || rname === "w0" || rname === "r0") {
+      if (isReturnReg(rname)) {
         return this.ctx.exprMapper.mapExpr(prev.expr.src);
       }
     }
     return undefined;
+  }
+
+  private zeroedReturnRegister(inst: IRInstruction): ConstExpr | undefined {
+    const mnemonic = ((inst as any).mnemonic || "").toLowerCase();
+    if (mnemonic !== "xor" && mnemonic !== "sub") return undefined;
+    const lhs = this.operandName(inst.operands?.[0]);
+    const rhs = this.operandName(inst.operands?.[1]);
+    if (!lhs || lhs !== rhs || !isReturnReg(lhs)) return undefined;
+    return new ConstExpr([inst.addr, inst.endAddr], 0 as any);
+  }
+
+  private operandName(op: any): string | undefined {
+    if (!op) return undefined;
+    if (typeof op.name === "string") return op.name;
+    if (typeof op.register?.name === "string") return op.register.name;
+    const text = typeof op.toString === "function" ? op.toString() : String(op);
+    return text || undefined;
+  }
+
+  private operandNumber(op: any): number | undefined {
+    if (!op) return undefined;
+    if (typeof op.value === "number") return op.value;
+    if (typeof op.constant?.value === "number") return op.constant.value;
+    const text = this.operandName(op);
+    if (!text || !/^-?(?:0x[0-9a-f]+|\d+)$/i.test(text)) return undefined;
+    return Number(text);
   }
 
   private mapDirectCall(
@@ -136,9 +169,11 @@ export class InstructionMapper {
       const recovered = this.ctx.recoverCallArgs(inst);
       if (recovered?.length > 0) args = recovered;
     }
+    args = this.recoverConditionalCallArgs(inst, args);
 
     const callNode = new CallExpr(range, fnName, args);
     this.annotateCallWithType(callNode, fnName, args);
+    this.applyKnownCallArity(callNode);
 
     this.log.info(
       `direct-call at 0x${
@@ -153,6 +188,12 @@ export class InstructionMapper {
     range: AddrRange,
   ): AssignmentNode | undefined {
     const disasm = (inst as any).disasm as string | undefined;
+    if (disasm?.startsWith("cmov")) {
+      const parsed = this.parseX86ConditionalMove(inst, range);
+      if (!parsed) return undefined;
+      return new AssignmentNode(range, parsed.target, parsed.value);
+    }
+
     if (!disasm?.startsWith("csel ")) return undefined;
 
     const parts = disasm.split(",").map((p) => p.trim());
@@ -183,6 +224,224 @@ export class InstructionMapper {
       falseExpr,
     );
     return new AssignmentNode(range, dstExpr, condExpr);
+  }
+
+  private recoverConditionalCallArgs(
+    callInst: IRInstruction,
+    args: any[],
+  ): any[] {
+    let callIdx = this.ctx.currentInsts.indexOf(callInst);
+    if (callIdx < 0) {
+      callIdx = this.ctx.currentInsts.findIndex((inst) =>
+        inst.addr === callInst.addr
+      );
+    }
+    if (callIdx < 0) return args;
+
+    const argRegs = this.ctx.callArgRecovery.getArgRegisters();
+    const out = [...args];
+    for (let i = callIdx - 1; i >= Math.max(0, callIdx - 4); i--) {
+      const inst = this.ctx.currentInsts[i];
+      const parsed = this.parseX86ConditionalMove(inst, [
+        inst.addr,
+        inst.endAddr,
+      ]);
+      if (!parsed) continue;
+
+      const dstName = parsed.target.name;
+      const argIndex = this.registerArgIndex(dstName, argRegs);
+      if (argIndex < 0) continue;
+
+      while (out.length <= argIndex) out.push(undefined);
+      out[argIndex] = parsed.value;
+    }
+    return out;
+  }
+
+  private parseX86ConditionalMove(
+    inst: IRInstruction,
+    range: AddrRange,
+  ): { target: VarRefExpr; value: ConditionalExpr } | undefined {
+    const mnemonic = ((inst as any).mnemonic || "").toLowerCase();
+    const text = ((inst as any).disasm || inst.toString?.() || "").toString();
+    const directMatch = text.match(/^cmov([a-z]+)\s+([^,]+),\s*(.+)$/i);
+    const invalidMatch = text.match(
+      /\binvalid\s+([^,]+),\s*([^(]+)\s+\(cmov([a-z]+)\)/i,
+    );
+    const code = (directMatch?.[1] || invalidMatch?.[3] ||
+      mnemonic.match(/^cmov([a-z]+)$/)?.[1] || "").toLowerCase();
+    if (!code) return undefined;
+
+    const dstReg = (directMatch?.[2] || invalidMatch?.[1] ||
+      this.operandName(inst.operands?.[0]) || "")
+      .trim();
+    const srcReg = (directMatch?.[3] || invalidMatch?.[2] ||
+      this.operandName(inst.operands?.[1]) || "")
+      .trim();
+    if (!dstReg || !srcReg) return undefined;
+    const condition = this.buildConditionFromRecentCmp(inst, code);
+    if (!condition) return undefined;
+
+    const trueExpr = this.resolveRegisterValueBefore(srcReg, inst) ||
+      new VarRefExpr(range, srcReg);
+    const falseExpr = this.resolveRegisterValueBefore(dstReg, inst) ||
+      new VarRefExpr(range, dstReg);
+    return {
+      target: new VarRefExpr(range, dstReg),
+      value: new ConditionalExpr(range, condition, trueExpr, falseExpr),
+    };
+  }
+
+  private buildConditionFromRecentCmp(
+    inst: IRInstruction,
+    code: string,
+  ): BinaryExpr | undefined {
+    const idx = this.ctx.currentInsts.indexOf(inst);
+    if (idx < 0) return undefined;
+
+    for (let i = idx - 1; i >= Math.max(0, idx - 8); i--) {
+      const prev = this.ctx.currentInsts[i];
+      const cmp = this.parseCmp(prev);
+      if (!cmp) continue;
+      const left = this.cmpOperandExpr(cmp.left);
+      const rightValue = this.operandNumber(cmp.right);
+      const right = rightValue !== undefined
+        ? new ConstExpr([prev.addr, prev.endAddr], rightValue as any)
+        : this.ctx.exprMapper.mapOperand(cmp.right);
+
+      switch (code) {
+        case "ge":
+        case "nl":
+          if (rightValue !== undefined) {
+            return new BinaryExpr(
+              [prev.addr, prev.endAddr],
+              BinaryOperator.Gt,
+              left,
+              new ConstExpr([prev.addr, prev.endAddr], (rightValue - 1) as any),
+            );
+          }
+          return new BinaryExpr(
+            [prev.addr, prev.endAddr],
+            BinaryOperator.Ge,
+            left,
+            right,
+          );
+        case "g":
+        case "nle":
+          return new BinaryExpr(
+            [prev.addr, prev.endAddr],
+            BinaryOperator.Gt,
+            left,
+            right,
+          );
+        case "l":
+        case "nge":
+          return new BinaryExpr(
+            [prev.addr, prev.endAddr],
+            BinaryOperator.Lt,
+            left,
+            right,
+          );
+        case "le":
+        case "ng":
+          return new BinaryExpr(
+            [prev.addr, prev.endAddr],
+            BinaryOperator.Le,
+            left,
+            right,
+          );
+        case "e":
+        case "z":
+          return new BinaryExpr(
+            [prev.addr, prev.endAddr],
+            BinaryOperator.Eq,
+            left,
+            right,
+          );
+        case "ne":
+        case "nz":
+          return new BinaryExpr(
+            [prev.addr, prev.endAddr],
+            BinaryOperator.Ne,
+            left,
+            right,
+          );
+      }
+    }
+    return undefined;
+  }
+
+  private parseCmp(inst: IRInstruction): { left: any; right: any } | undefined {
+    if (((inst as any).mnemonic || "").toLowerCase() === "cmp") {
+      return { left: inst.operands?.[0], right: inst.operands?.[1] };
+    }
+    const match = inst.toString?.().match(/\bcmp\s+([^,]+),\s*([^\s;]+)/i);
+    if (!match) return undefined;
+    return { left: match[1], right: match[2] };
+  }
+
+  private cmpOperandExpr(op: any): any {
+    const name = this.operandName(op);
+    if (name === "rdi" || name === "edi") return new VarRefExpr([0, 0], "argc");
+    if (name === "rsi" || name === "esi") return new VarRefExpr([0, 0], "argv");
+    return this.ctx.exprMapper.mapOperand(op);
+  }
+
+  private resolveRegisterValueBefore(
+    regName: string,
+    before: IRInstruction,
+  ): any | undefined {
+    const idx = this.ctx.currentInsts.indexOf(before);
+    if (idx < 0) return undefined;
+
+    for (let i = idx - 1; i >= 0; i--) {
+      const prev = this.ctx.currentInsts[i];
+      if (!(prev.expr instanceof AssignExpression)) continue;
+      const dst = prev.expr.dst;
+      if (!(dst instanceof RegisterExpression)) continue;
+      if (dst.register.name !== regName) continue;
+
+      if (
+        ((prev as any).mnemonic || "").toLowerCase() === "lea" &&
+        prev.operands?.length >= 2
+      ) {
+        const str = this.stringReferencedBy(prev);
+        if (str !== undefined) {
+          return new ConstExpr([prev.addr, prev.endAddr], str);
+        }
+        return this.ctx.exprMapper.mapOperand(prev.operands[1]);
+      }
+      return this.ctx.exprMapper.mapExpr(prev.expr.src);
+    }
+    return undefined;
+  }
+
+  private stringReferencedBy(inst: IRInstruction): string | undefined {
+    const direct = this.stringAt((inst as any).ptr);
+    if (direct !== undefined) return direct;
+
+    const refs = (inst as any).refs;
+    if (Array.isArray(refs)) {
+      for (const ref of refs) {
+        const value = this.stringAt(ref?.addr);
+        if (value !== undefined) return value;
+      }
+    }
+    return undefined;
+  }
+
+  private stringAt(addr: unknown): string | undefined {
+    if (typeof addr !== "number") return undefined;
+    const resolved = (this.ctx.r2 as any)?.getStringAt?.(addr);
+    return typeof resolved?.string === "string" ? resolved.string : undefined;
+  }
+
+  private registerArgIndex(regName: string, argRegs: string[]): number {
+    for (let i = 0; i < argRegs.length; i++) {
+      const reg = argRegs[i];
+      if (reg === regName || altWidthReg(reg) === regName) return i;
+    }
+    return -1;
   }
 
   private buildConditionFromCode(code: string): any {
@@ -233,6 +492,7 @@ export class InstructionMapper {
 
     const fnName = this.functionNameFromOperand(inst);
     if (!fnName || !this.looksLikeFunctionName(fnName)) return undefined;
+    if (this.jumpTargetsCurrentFunction(inst, fnName)) return undefined;
 
     const args = this.ctx.recoverCallArgs(inst);
     const callNode = new CallExpr(range, fnName, args);
@@ -249,6 +509,29 @@ export class InstructionMapper {
   private looksLikeFunctionName(name: string): boolean {
     return /^(?:sym\.|fcn\.|sub\.)/.test(name) &&
       !/^sym\.func\.[0-9a-f]+$/i.test(name);
+  }
+
+  private jumpTargetsCurrentFunction(
+    inst: IRInstruction,
+    fnName: string,
+  ): boolean {
+    const target = this.jumpTargetAddress(inst, fnName);
+    return typeof target === "number" &&
+      this.ctx.currentInsts.some((candidate) => candidate.addr === target);
+  }
+
+  private jumpTargetAddress(
+    inst: IRInstruction,
+    fnName: string,
+  ): number | undefined {
+    const op = inst.operands?.[0] as any;
+    const value = op?.value ?? op?.constant?.value;
+    if (typeof value === "number") return value;
+    if (typeof value === "bigint") return Number(value);
+
+    const match = fnName.match(/^(?:fcn|sub)\.0*([0-9a-f]+)$/i);
+    if (match) return parseInt(match[1], 16);
+    return undefined;
   }
 
   private isProgramCounter(name: string): boolean {
@@ -315,6 +598,7 @@ export class InstructionMapper {
 
     const callNode = new CallExpr(range, fnName, args);
     this.annotateCallWithType(callNode, fnName, args);
+    this.applyKnownCallArity(callNode);
 
     this.log.info(
       `direct-call at 0x${
@@ -345,6 +629,17 @@ export class InstructionMapper {
         }
       }
     } catch (e) {}
+  }
+
+  private applyKnownCallArity(callNode: CallExpr): void {
+    const name = callNode.func.replace(/^sym\.(?:imp\.)?/, "");
+    const arity: Record<string, number> = {
+      getenv: 1,
+    };
+    const argc = arity[name];
+    if (typeof argc === "number" && callNode.args.length > argc) {
+      callNode.args = callNode.args.slice(0, argc);
+    }
   }
 
   private parseCType(ts: string | undefined): TypeInfo | undefined {

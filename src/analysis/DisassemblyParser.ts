@@ -134,6 +134,13 @@ export class DisassemblyParser {
       // Will be wired later by IRBuilder using EsilParser
       (inst as any).esil = opJson.esil;
     }
+    (inst as any).disasm = disasm;
+    if (typeof opJson.ptr === "number") {
+      (inst as any).ptr = opJson.ptr;
+    }
+    if (Array.isArray(opJson.refs)) {
+      (inst as any).refs = opJson.refs;
+    }
     return inst;
   }
 

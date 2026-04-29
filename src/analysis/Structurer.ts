@@ -183,6 +183,11 @@ export class Structurer {
       this.localVarMap,
     );
 
+    this.prologueFilter.foldCallResultsIntoAssignments(fnNode.body.statements);
+    this.prologueFilter.materializeStandaloneCallResults(
+      fnNode.body.statements,
+    );
+
     // Filter prologue/epilogue and cleanup
     let filtered = this.prologueFilter.filter(fnNode.body.statements);
     this.prologueFilter.removeRedundantArgAssignments(filtered);
@@ -222,7 +227,7 @@ export class Structurer {
     };
 
     // Canonical signature for main
-    if (irf.name === "main") {
+    if (this.isMainName(irf.name)) {
       const int32 = TypeInfo.integer(32);
       const charPtr = TypeInfo.pointer(TypeInfo.integer(8));
       const charPtrPtr = TypeInfo.pointer(charPtr);
@@ -233,6 +238,10 @@ export class Structurer {
     }
 
     return sig;
+  }
+
+  private isMainName(name: string): boolean {
+    return name === "main" || /^(?:sym\.|dbg\.)?main$/.test(name);
   }
 
   private logInstructions(): void {
@@ -255,7 +264,11 @@ export class Structurer {
     this.exprMapper.updateContext({
       currentInsts: this.currentInsts,
       localVarMap: this.localVarMap,
-      currentFunctionParams: irf.args as Array<{ name: string }>,
+      currentFunctionParams: (this as any).currentFunctionParams ||
+        (irf.args as Array<{ name: string }>),
+    });
+    this.instMapper.updateContext({
+      currentInsts: this.currentInsts,
     });
 
     (this as any).argSnapshots = argSnapshots;

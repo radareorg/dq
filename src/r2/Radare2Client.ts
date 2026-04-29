@@ -80,7 +80,9 @@ export class Radare2Client implements Radare2Interface {
       throw new Error(`No CFG data for function at 0x${addr.toString(16)}`);
     }
     const func = arr[0];
-    const blocks = this.augmentSwitchBlocks(func.blocks || []);
+    const blocks = this.augmentMissingNearBranchTargets(
+      this.augmentSwitchBlocks(func.blocks || []),
+    );
     const blockAddrs = new Set(blocks.map((b: any) => b.addr));
     return {
       blocks: blocks.map((b: any) => {
@@ -202,6 +204,83 @@ export class Radare2Client implements Radare2Interface {
     for (const target of new Set(cases.map((c) => c.jump))) {
       this.materializeBlockAt(target, out, existing, cases);
     }
+  }
+
+  private augmentMissingNearBranchTargets(blocks: any[]): any[] {
+    const out = blocks;
+    const existing = new Set(out.map((b: any) => b.addr));
+    const minAddr = out.reduce(
+      (min: number, b: any) => Math.min(min, b.addr || min),
+      Number.POSITIVE_INFINITY,
+    );
+    const maxEnd = out.reduce(
+      (max: number, b: any) => Math.max(max, (b.addr || 0) + (b.size || 0)),
+      0,
+    );
+
+    for (const block of [...out]) {
+      for (const target of [block.jump, block.fail]) {
+        if (
+          typeof target !== "number" ||
+          existing.has(target) ||
+          target < minAddr ||
+          target > maxEnd + 0x80
+        ) {
+          continue;
+        }
+        this.materializeLinearBlockAt(target, out, existing, maxEnd + 0x80);
+      }
+    }
+
+    return out.sort((a: any, b: any) => a.addr - b.addr);
+  }
+
+  private materializeLinearBlockAt(
+    target: number,
+    out: any[],
+    existing: Set<number>,
+    maxAddr: number,
+  ): void {
+    if (existing.has(target)) return;
+    const rawOps = this.cmdJson(`aoj 32 @ 0x${target.toString(16)}`) || [];
+    if (!Array.isArray(rawOps) || rawOps.length === 0) return;
+
+    const ops = [];
+    for (const op of rawOps) {
+      if (
+        typeof op.addr === "number" && (op.addr < target || op.addr > maxAddr)
+      ) {
+        break;
+      }
+      const type = String(op.type || "").toLowerCase();
+      const mnemonic = String(op.mnemonic || op.opcode || "")
+        .split(/\s+/)[0]
+        .toLowerCase();
+      if (type === "ill" || type === "invalid" || mnemonic === "int3") {
+        break;
+      }
+      ops.push(op);
+      if (
+        type === "ret" ||
+        type === "jmp" ||
+        type === "cjmp" ||
+        /^(ret|b|b\.[a-z]+|j[a-z]+)$/.test(mnemonic)
+      ) {
+        break;
+      }
+    }
+    if (ops.length === 0) return;
+
+    const last = ops[ops.length - 1];
+    const end = (last.addr || target) + (last.size || 1);
+    out.push({
+      addr: target,
+      size: end - target,
+      jump: typeof last.jump === "number" ? last.jump : undefined,
+      fail: typeof last.fail === "number" ? last.fail : undefined,
+      ops,
+    });
+    existing.add(target);
   }
 
   private materializeBlockAt(

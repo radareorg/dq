@@ -274,14 +274,7 @@ export class ExprMapper {
   /** Map IROperand to AST ExprNode if possible. */
   mapOperand(op: any): any {
     if (op instanceof IRRegister) {
-      // Symbol-first: if this register name looks like a string symbol (str.*), emit the symbol
-      // reference directly rather than attempting to dereference it to a raw literal.
-      try {
-        if (/^str\./.test(op.name)) {
-          return new VarRefExpr([0, 0] as AddrRange, op.name, op.typeInfo);
-        }
-      } catch (e) {}
-      // Fallback: attempt to resolve string by name, else emit varref
+      // Resolve string symbols to literals when r2 exposes the string table.
       try {
         if (
           this.ctx.r2 && (this.ctx.r2 as any).getStrings &&
@@ -314,10 +307,19 @@ export class ExprMapper {
           try {
             const nm = (this.ctx.r2 as any).getNameAt?.(it.vaddr);
             if (nm) this.strNameCache.set(nm, it.string);
+            this.strNameCache.set(this.stringSymbolFor(it.string), it.string);
           } catch (e) {}
         }
       } catch (e) {}
     }
     return this.strNameCache.get(sym);
+  }
+
+  private stringSymbolFor(value: string): string {
+    const escaped = value
+      .replace(/\n/g, "_n")
+      .replace(/\r/g, "_r")
+      .replace(/\t/g, "_t");
+    return "str." + escaped.replace(/[^A-Za-z0-9]/g, "_");
   }
 }

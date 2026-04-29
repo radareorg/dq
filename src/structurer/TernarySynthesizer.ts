@@ -169,13 +169,21 @@ export class TernarySynthesizer {
     stmts: AstNode[],
     insts: IRInstruction[],
   ): void {
-    const { varName, fmtString } = this.findPrintfVarArg(stmts);
+    const { varName, fmtString, defaultString, argNode } = this
+      .findPrintfVarArg(
+        stmts,
+      );
     if (!varName) return;
 
-    const defStr = this.findNonFormatStringLiteral(insts, fmtString);
+    const defStr = defaultString ||
+      this.findNonFormatStringLiteral(insts, fmtString);
     if (!defStr) return;
 
     this.ensureTernaryDecl(stmts, varName, defStr);
+    if (argNode) {
+      const { call, argIndex } = argNode;
+      call.args[argIndex] = new VarRefExpr([0, 0], varName);
+    }
     this.log.debug(
       `Fallback initializer synthesized for ${varName} default '${defStr}' via printf pattern`,
     );
@@ -183,7 +191,12 @@ export class TernarySynthesizer {
 
   private findPrintfVarArg(
     stmts: AstNode[],
-  ): { varName?: string; fmtString?: string } {
+  ): {
+    varName?: string;
+    fmtString?: string;
+    defaultString?: string;
+    argNode?: { call: any; argIndex: number };
+  } {
     for (const s of stmts) {
       if (s.kind !== AstKind.ExprStmt) continue;
       const ce = (s as any).expr;
@@ -201,6 +214,14 @@ export class TernarySynthesizer {
 
       if (a1?.kind === AstKind.VarRef) {
         return { varName: a1.name, fmtString };
+      }
+      if (a1?.kind === AstKind.Const && typeof a1.value === "string") {
+        return {
+          varName: "arg",
+          fmtString,
+          defaultString: a1.value,
+          argNode: { call: ce, argIndex: 1 },
+        };
       }
     }
     return {};
