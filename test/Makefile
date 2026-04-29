@@ -208,6 +208,7 @@ test-ts:
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read arch-model-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read disassembly-parser-structured-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read stack-slot-test.ts
+	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read ast-fixup-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read prologue-filter-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read callsite-analyzer-test.ts
 	@$(DENO) run $(DENO_SLOPPY_IMPORTS) --allow-read instruction-mapper-call-facts-test.ts

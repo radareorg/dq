@@ -142,8 +142,6 @@ export class Structurer {
       mapOperandFn: (op) => this.exprMapper.mapOperand(op),
     });
 
-    this.astFixup.liftConditionalCallsToIfElse(fnNode.body.statements);
-
     const recoveredIfElse = this.ifElseSynthesizer.synthesizeFromCfgDiamonds(
       fnNode.body.statements,
       irf,

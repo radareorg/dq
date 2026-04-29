@@ -147,11 +147,18 @@ export class PrologueEpilogueFilter {
               }
             }
           }
-          // default return 0
-          if (!r.expr) r.expr = new ConstExpr([0, 0], 0 as any);
+          if (!r.expr) this.markSyntheticReturnZero(r);
         }
       }
     }
+  }
+
+  private markSyntheticReturnZero(node: ReturnNode): void {
+    node.expr = new ConstExpr([0, 0], 0 as any);
+    node.annotation = "synthetic low-confidence default return";
+    (node as any).synthetic = true;
+    (node as any).confidence = "low";
+    (node as any).provenance = ["synthetic-default-return"];
   }
 
   foldReturnRegisterUses(stmts: AstNode[]): void {

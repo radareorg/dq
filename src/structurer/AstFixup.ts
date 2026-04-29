@@ -5,11 +5,7 @@ import { TypeInfo } from "../ir/IR.js";
 import {
   AstKind,
   AstNode,
-  BlockNode,
-  CallExpr,
   ConstExpr,
-  ExprStmtNode,
-  IfNode,
   ReturnNode,
   VariableDeclNode,
 } from "../ast/HighLevelAST.js";
@@ -75,37 +71,15 @@ export class AstFixup {
     const hasReturn = stmts.some((s) => s.kind === AstKind.Return);
     if (hasReturn) return;
 
-    stmts.push(new ReturnNode([endAddr, endAddr], new ConstExpr([0, 0], 0)));
+    stmts.push(this.syntheticReturnZero(endAddr));
   }
 
-  /**
-   * Lift conditional expressions in call arguments to if/else
-   */
-  liftConditionalCallsToIfElse(stmts: AstNode[]): void {
-    for (let i = 0; i < stmts.length; i++) {
-      const s = stmts[i];
-      if (s.kind !== AstKind.ExprStmt) continue;
-
-      const ce = (s as ExprStmtNode).expr as CallExpr;
-      if (
-        !ce?.args?.length || (ce.args[0] as any)?.kind !== "conditionalExpr"
-      ) continue;
-
-      const condExpr = ce.args[0] as any;
-      const cond = condExpr.condition;
-      const trueArg = condExpr.whenTrue;
-      const falseArg = condExpr.whenFalse;
-
-      const thenCall = new CallExpr(s.addrRange, ce.func, [trueArg]);
-      const elseCall = new CallExpr(s.addrRange, ce.func, [falseArg]);
-      const thenBlock = new BlockNode(s.addrRange, [
-        new ExprStmtNode(s.addrRange, thenCall),
-      ]);
-      const elseBlock = new BlockNode(s.addrRange, [
-        new ExprStmtNode(s.addrRange, elseCall),
-      ]);
-
-      stmts[i] = new IfNode(s.addrRange, cond, thenBlock, elseBlock);
-    }
+  syntheticReturnZero(endAddr: number): ReturnNode {
+    const node = new ReturnNode([endAddr, endAddr], new ConstExpr([0, 0], 0));
+    node.annotation = "synthetic low-confidence default return";
+    (node as any).synthetic = true;
+    (node as any).confidence = "low";
+    (node as any).provenance = ["synthetic-default-return"];
+    return node;
   }
 }
