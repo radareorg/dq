@@ -1,0 +1,9 @@
+# Real-world x86-32 ELF crackme: loop + strlen + sscanf in sym.check.
+binary: crackme0x05
+function: sym.check
+checks:
+  - matches: (for|while)\s*\(
+  - has: strlen
+  - has: sscanf
+  - has: parell               # calls the parell() helper
+  - matches: (Password.Incorrect|str\.Password)

@@ -1,0 +1,8 @@
+# argc/argv access with a ternary initializer: (argc > 1) ? argv[1] : "World"
+binary: hello-{platform}
+golden: true
+checks:
+  - has: "Hello %s"
+  - matches: argc\s*>\s*1
+  - has: "argv[1]"
+  - matches: \?.*:          # ternary survives as ? :

@@ -1,0 +1,99 @@
+# Reflow — next steps (updated 2026-08-17)
+
+Ordered plan. Each phase is independently landable and testable. Numbers in
+parentheses reference SMELL.md entries.
+
+## DONE — Phase 1: test harness (landed 2026-08-17)
+
+The old test-runner/test-framework/shell-Makefile harness is gone. Tests are
+now YAML contract specs in test/bin/<dir>/<name>.yaml run by test/harness/
+(see test/README.md): no allow-list, explicit `status: broken` XFAIL,
+golden-file mode via `make -C test update`, one-command scaffolding via
+`make -C test add NAME=foo`, compile-on-the-fly into test/.build, one
+aggregated unit-test entrypoint, r2 version guard, CI on r2 6.2.0 + deno v2.
+loop-for and loop-while now run and report XFAIL instead of being silently
+skipped — fixing them is the flagship open decompiler bug.
+
+## DONE — Phase 2: ESIL lifter correctness (landed 2026-08-17)
+
+Verified against radare2/libr/esil/esil_ops.c and live `aoej` output:
+- Operand pop order fixed for ALL non-commutative binary ops (`a,b,-` is
+  `b - a`; the lifter computed `a - b`), plus `+=`-family and `=[n]` stores.
+- `~` is binary SIGNEXT (with `~=`), rendered as C cast chains; `neg`, `==`
+  and `!=` corrected per real r2 semantics (`==` sets cur/old and pushes
+  nothing; `!=` is negate-assign).
+- Flag ops `$z/$p` pop nothing, `$s/$c/$b/$o` pop their bit index; all
+  synthesize from a tracked lastResult instead of corrupting the stack.
+- Added `~/ ~% ASR LSL LSR ROR ROL SWAP NUM CLEAR POP GOTO BREAK $$`;
+  unknown tokens are recorded in `unliftedTokens` and surfaced on
+  `IRInstruction.unlifted` instead of being silently dropped.
+- Register widths come from the register profile via the EsilParser
+  constructor instead of hardcoded 64.
+30 esil-parser tests pass; visible output fix: `(112 - fp)` → `(fp - 112)`.
+
+## Phase 3 — kill the wrong-name and wrong-arch heuristics
+
+11. Remove `r15` from PC detection; derive PC/SP/BP/LR/return-reg roles from
+    ArchModel everywhere (ArchUtils.ts:275, InstructionMapper.ts:558). (5)
+12. Delete `normalizeArgcVar`/`normalizeReg` in SwitchSynthesizer and the
+    argc/argv fabrication in ExprMapper.ts:217 and
+    InstructionMapper.ts:346 — only use names backed by afvj/afij facts. (6)
+13. Delete the `{ getenv: 1 }` arity table; arity comes from tfj/afcfj
+    prototypes only (InstructionMapper.ts:665). (8)
+14. Remove the `printf` substring bias in getNameAt and the substring
+    fallback in getFunctionType; resolve by exact flag/symbol at address,
+    then sym.imp., then give up. (10)
+15. Inject ArchModel into InstructionMapper, PrologueEpilogueFilter,
+    MemoryLiftingPass, StackSlot, FunctionFacts, ExprMapper; delete
+    registerSizeFromName, altWidthReg, and the static register name sets.
+    Delete the dead RegisterProfile parser and guard drpj==null. (15,16)
+
+## Phase 4 — consume modern r2 instead of re-deriving
+
+16. Prefer `opex.operands` for ALL opcodes in DisassemblyParser; comma-split
+    only as a marked low-confidence fallback. Drop the second `aoj`
+    enrichment fetch if agfj already carries the fields. (7,18)
+17. Function signatures and types from r2: seed return type and params from
+    `afij`/`afsj` (run `aft` when absent), variable types from `afvj`,
+    callsite prototypes from `afcfj @ callsite`, named types via `tj`.
+    Stop defaulting everything to int32 in TypePropagator/CTypeParser. (13)
+18. Per-function calling convention from `afcrj`/`afcl`/`tcc` instead of the
+    global drpj A0..A7 aliases; shrink CallArgRecovery's backward scan to a
+    fallback. (14)
+19. Replace the ARM64 jump-table text scraper with r2's structured switch
+    info (agfj/afbj switch fields, axtj for table targets, opex for
+    shift/regs); keep p8 reading only as provenance-marked fallback. (12)
+20. Replace postProcessIR's hand-rolled constant folder with r2 ESIL
+    emulation: `aeim` + `aesu` per block (or `aoeq` canonical ESIL as a
+    first step). (11)
+21. Error visibility: cmdJson distinguishes failure from empty; replace the
+    ~24 empty catch blocks with logged diagnostics; skip `aaa` when analysis
+    already ran and stop discarding its stderr; count unlifted instructions
+    and print the tally with the decompiled output. (19)
+
+## Phase 5 — structure and cleanup
+
+22. Extract `decompileOne()` from the two duplicated ~140-line branches in
+    main.ts; fix pdqo to emit real instruction addresses or drop it. (9)
+23. Delete dead code: ArgRecoveryPass, openBinary, printf-loop remnants in
+    ControlFlowSynthesizer/LoopSynthesizer, hasCJmp, Attic/, checked-in
+    .d.ts files, stale pdrj comments, esil.ts GOTO/BREAK no-op branches.
+    Deduplicate mnemonic extraction and call construction; name the 0x10000
+    threshold or replace it with section evidence. Remove the AITODO joke
+    comment in Structurer.ts:83. (dead-code section)
+24. Continue the SemanticAstBuilder direction: Structurer should stop
+    re-scanning currentInsts inside InstructionMapper/ExprMapper/
+    CallArgRecovery and consume precomputed FunctionFacts; remove the
+    `(this as any)` property bags. (SMELL.md summary)
+
+## Phase 6 — grow the corpus (after phases 1-2 land)
+
+25. Add test programs, one construct each, with goldens per arch:
+    nested loops, do-while, recursion, struct field access, array indexing,
+    int64/unsigned/signedness edge cases, globals, function pointers,
+    varargs, floats, string ops (strcmp/memcpy). Prioritize the ones that
+    exercise untested passes (ConstProp, MemoryLifting, DeadCodeElim,
+    CCodeGenerator). (24)
+26. Add unit tests for the untested structurer/passes modules as their code
+    is touched in phases 3-5; decide whether the Python backend is kept
+    (then test it) or deleted.

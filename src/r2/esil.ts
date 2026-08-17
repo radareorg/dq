@@ -1,14 +1,18 @@
 // src/r2/esil.ts
 // -----------------------------------------------------------------------------
 // ESIL Parser (lifter) - Transforms radare2 ESIL strings into IRExpression trees
-// Based on radare2's esil_ops.c semantics: full coverage of arithmetic, logic,
-// shifts, comparisons, memory load/store, flag ops, assignment, and conditionals.
+// Semantics verified against radare2 libr/esil/esil_ops.c: for every binary op
+// the FIRST pop is `dst` and the SECOND pop is `src`, and the result is
+// `dst OP src` (e.g. "src,dst,-" computes dst - src). Flag ops ($z/$s/$c/$b/
+// $o/$p) reference the internal cur/old state of the last flag-setting
+// operation; $s/$c/$b/$o additionally pop a bit-index constant.
 // -----------------------------------------------------------------------------
 
 import {
   BinaryOperator,
   ESIL_TO_BINARY,
   ESIL_TO_UNARY,
+  UnaryOperator,
 } from "../ir/IRTypes.ts";
 import {
   AssignExpression,
@@ -52,6 +56,21 @@ function parseNumber(token: string): number | bigint {
   return bigVal <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(bigVal) : bigVal;
 }
 
+// Common condition-flag register names (used when no register profile is
+// available to tell 1-bit flag registers apart from data registers).
+const FLAG_REG_NAMES = new Set([
+  "zf",
+  "cf",
+  "sf",
+  "of",
+  "pf",
+  "af",
+  "nf",
+  "vf",
+  "df",
+  "tf",
+]);
+
 interface ConditionalBlocks {
   thenTokens: string[];
   elseTokens: string[];
@@ -60,17 +79,32 @@ interface ConditionalBlocks {
 
 export class EsilParser {
   private log = new Logger("EsilParser");
+  /** Tokens of the last parse() that could not be lifted to IR. */
+  unliftedTokens: string[] = [];
+  /** Expression whose result set r2's cur/old flag state (==, =, op-assigns). */
+  private lastResult?: IRExpression;
+  /** Set by BREAK to stop evaluating the rest of the ESIL string. */
+  private stopped = false;
+  /** Address of the instruction being lifted; used for the $$ token. */
+  private insnAddr?: number;
+
+  constructor(private registerSizes?: Map<string, number>) {}
 
   /**
    * Parse a comma-separated ESIL string into an IRExpression tree.
-   * Returns the top of the stack, or undefined if empty.
+   * Returns the primary effect: the last assignment to a non-flag location,
+   * falling back to the top of the stack. Undefined if empty.
    */
-  parse(esil: string): IRExpression | undefined {
+  parse(esil: string, addr?: number): IRExpression | undefined {
     if (!esil) return;
+    this.unliftedTokens = [];
+    this.lastResult = undefined;
+    this.stopped = false;
+    this.insnAddr = addr;
     const tokens = this.tokenize(esil);
     const stack: IRExpression[] = [];
     this.parseTokens(tokens, stack);
-    return stack.pop();
+    return this.pickResult(stack);
   }
 
   /** Split ESIL string into meaningful tokens. */
@@ -86,10 +120,36 @@ export class EsilParser {
     return toks;
   }
 
+  private regWidth(name: string): number {
+    return this.registerSizes?.get(name) ?? 64;
+  }
+
+  private makeReg(name: string): RegisterExpression {
+    return new RegisterExpression(new IRRegister(name, this.regWidth(name)));
+  }
+
+  private isFlagDst(dst: IRExpression | undefined): boolean {
+    if (!(dst instanceof RegisterExpression)) return false;
+    const name = dst.register.name;
+    if (this.registerSizes) return this.registerSizes.get(name) === 1;
+    return FLAG_REG_NAMES.has(name);
+  }
+
+  /** Prefer the last assignment to a non-flag destination over flag updates. */
+  private pickResult(stack: IRExpression[]): IRExpression | undefined {
+    for (let i = stack.length - 1; i >= 0; i--) {
+      const e = stack[i];
+      if (e instanceof AssignExpression && !this.isFlagDst(e.dst)) {
+        return e;
+      }
+    }
+    return stack.pop();
+  }
+
   /** Process tokens in postfix manner, mutating stack. */
   private parseTokens(tokens: string[], stack: IRExpression[]): void {
     let i = 0;
-    while (i < tokens.length) {
+    while (i < tokens.length && !this.stopped) {
       const tk = tokens[i];
 
       // Conditional block start: ?{ ... }
@@ -123,12 +183,12 @@ export class EsilParser {
         continue;
       }
 
-      // Memory store: "=[n]"
+      // Memory store: "=[n]" -- pops address first, then value
       const mstore = tk.match(/^=\[(\d+)\]$/);
       if (mstore) {
         const size = parseInt(mstore[1], 10);
-        const val = stack.pop();
         const addr = stack.pop();
+        const val = stack.pop();
         if (!addr || !val) {
           throw new Error(
             "ESIL parse error: missing operands for memory store",
@@ -157,9 +217,22 @@ export class EsilParser {
         continue;
       }
 
-      // Assignment ops
+      // "==" (esil_cmp): pops dst then src, pushes NOTHING; only records
+      // old = dst, cur = dst - src for the flag ops that follow.
+      if (tk === "==") {
+        const dst = stack.pop();
+        const src = stack.pop();
+        if (!dst || !src) {
+          throw new Error("ESIL parse error: == requires 2 operands");
+        }
+        this.lastResult = new BinaryOpExpression(BinaryOperator.Sub, dst, src);
+        i++;
+        continue;
+      }
+
+      // Assignment ops: "=" sets cur/old (flags), ":=" is the weak variant
+      // that does not touch flag state. First pop is dst, second is src.
       if (tk === "=" || tk === ":=") {
-        // Robust handling: operands may be in either order; detect which is dst (register)
         if (stack.length < 2) {
           throw new Error("ESIL parse error: = requires 2 operands");
         }
@@ -168,14 +241,18 @@ export class EsilParser {
         if (!a || !b) {
           throw new Error("ESIL parse error: = requires 2 operands");
         }
-        let dst: IRExpression | undefined;
-        let val: IRExpression | undefined;
-        if (a instanceof RegisterExpression) {
-          dst = a;
-          val = b;
-        } else {
+        // r2 pops dst first; keep a register-preference fallback for
+        // robustness when the first pop is not a register expression.
+        let dst = a;
+        let val = b;
+        if (
+          !(a instanceof RegisterExpression) && b instanceof RegisterExpression
+        ) {
           dst = b;
           val = a;
+        }
+        if (tk === "=") {
+          this.lastResult = val;
         }
         // If tmp assignment (e.g., tmp temporary used by ESIL), consume it silently
         if (
@@ -193,7 +270,23 @@ export class EsilParser {
         continue;
       }
 
-      // Binary assignment (e.g. "+=", "-=")
+      // "!=" (esil_negeq): logical-negate a register in place; pops one.
+      if (tk === "!=") {
+        const dst = stack.pop();
+        if (!dst) {
+          throw new Error("ESIL parse error: != requires 1 operand");
+        }
+        stack.push(
+          new AssignExpression(
+            dst as any,
+            new UnaryOpExpression(UnaryOperator.LogicalNot, dst) as any,
+          ),
+        );
+        i++;
+        continue;
+      }
+
+      // Binary assignment (e.g. "+=", "-="): first pop is dst, second is src
       const binAssignMap: Record<string, BinaryOperator> = {
         "+=": BinaryOperator.Add,
         "-=": BinaryOperator.Sub,
@@ -203,72 +296,81 @@ export class EsilParser {
         "&=": BinaryOperator.And,
         "|=": BinaryOperator.Or,
         "^=": BinaryOperator.Xor,
+        "<<=": BinaryOperator.Shl,
+        ">>=": BinaryOperator.Shr,
       };
       if (tk in binAssignMap) {
         const op = binAssignMap[tk];
-        const val = stack.pop();
         const dst = stack.pop();
+        const val = stack.pop();
         if (!dst || !val) {
           throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
         }
         const binExpr = new BinaryOpExpression(op, dst as IRExpression, val);
+        this.lastResult = binExpr;
         stack.push(new AssignExpression(dst as any, binExpr));
         i++;
         continue;
       }
 
-      // Special ops: GOTO, BREAK
-      if (tk.toUpperCase() === "GOTO") {
-        // GOTO requires a target address on the stack
+      // "~" SIGNEXT (esil_signext): "width,value,~" pops value first, then
+      // the bit width, and pushes value sign-extended from that width.
+      if (tk === "~") {
+        const val = stack.pop();
+        const width = stack.pop();
+        if (!val || !width) {
+          throw new Error("ESIL parse error: ~ requires 2 operands");
+        }
+        stack.push(
+          new BinaryOpExpression(BinaryOperator.SignExt, val, width),
+        );
+        i++;
+        continue;
+      }
+
+      // "~=" SIGNEXT-assign (esil_signexteq): "width,reg,~=" sign-extends
+      // reg in place from the given bit width.
+      if (tk === "~=") {
+        const dst = stack.pop();
+        const width = stack.pop();
+        if (!dst || !width) {
+          throw new Error("ESIL parse error: ~= requires 2 operands");
+        }
+        stack.push(
+          new AssignExpression(
+            dst as any,
+            new BinaryOpExpression(BinaryOperator.SignExt, dst, width) as any,
+          ),
+        );
+        i++;
+        continue;
+      }
+
+      // GOTO: jumps to the Nth word of the ESIL string; we cannot model
+      // intra-ESIL control flow, so consume the target and mark unlifted.
+      if (tk === "GOTO") {
         const target = stack.pop();
         if (!target) {
           throw new Error("ESIL parse error: missing target for GOTO");
         }
-
-        // We'll represent GOTOs as a special expression that can be handled later
-        // by the structurer. For now, we keep the target address.
-        this.log.debug(`GOTO operation to target: ${target}`);
-
-        // Push the target back to the stack for now
-        stack.push(target);
+        this.log.warn(`Unlifted ESIL GOTO to word ${target}`);
+        this.unliftedTokens.push(tk);
         i++;
         continue;
       }
 
-      if (tk.toUpperCase() === "BREAK") {
-        // BREAK is typically used to terminate loops or blocks
-        this.log.debug("BREAK operation encountered");
-        // For now, just continue parsing
+      // BREAK: stop evaluating the rest of the ESIL string (esil_break)
+      if (tk === "BREAK") {
+        this.stopped = true;
         i++;
         continue;
       }
 
-      // Flag ops ($z, $s, $o, $c, $p)
-      if (/^\$[zsocp]$/.test(tk)) {
-        const arg = stack.pop();
-        if (!arg) {
-          throw new Error(`ESIL parse error: flag ${tk} missing operand`);
-        }
-        let expr: IRExpression;
-        switch (tk) {
-          case "$z": // zero flag: arg == 0
-            expr = new BinaryOpExpression(
-              BinaryOperator.Eq,
-              arg,
-              new ConstantExpression(new IRConstant(0, 1)),
-            );
-            break;
-          case "$s": // sign flag: arg < 0
-            expr = new BinaryOpExpression(
-              BinaryOperator.Lt,
-              arg,
-              new ConstantExpression(new IRConstant(0, 1)),
-            );
-            break;
-          default:
-            expr = arg;
-        }
-        stack.push(expr);
+      // Flag ops referencing cur/old of the last flag-setting operation.
+      // $z and $p pop nothing; $s, $c, $b, $o pop a bit-index constant.
+      // Suffixed forms ($c7, $b63) carry the bit index in the token itself.
+      if (/^\$([zpscbo]|[cb]\d+)$/.test(tk)) {
+        stack.push(this.liftFlagOp(tk, stack));
         i++;
         continue;
       }
@@ -276,6 +378,17 @@ export class EsilParser {
       // Numeric constant
       if (isHex(tk) || isDec(tk)) {
         stack.push(new ConstantExpression(new IRConstant(parseNumber(tk), 64)));
+        i++;
+        continue;
+      }
+
+      // $$: address of the current instruction
+      if (tk === "$$") {
+        if (this.insnAddr !== undefined) {
+          stack.push(new ConstantExpression(new IRConstant(this.insnAddr, 64)));
+        } else {
+          stack.push(this.makeReg("pc"));
+        }
         i++;
         continue;
       }
@@ -288,19 +401,53 @@ export class EsilParser {
         continue;
       }
 
-      // Register or variable
-      if (isReg(tk)) {
-        stack.push(
-          new RegisterExpression(new IRRegister(tk, 64)),
-        );
+      // SWAP: exchange the two topmost stack elements
+      if (tk === "SWAP") {
+        if (stack.length < 2) {
+          throw new Error("ESIL parse error: SWAP requires 2 operands");
+        }
+        const a = stack[stack.length - 1];
+        stack[stack.length - 1] = stack[stack.length - 2];
+        stack[stack.length - 2] = a;
         i++;
         continue;
       }
 
-      // Binary operator
+      // NUM: evaluate top of stack to a number; identity at IR level
+      if (tk === "NUM") {
+        if (stack.length < 1) {
+          throw new Error("ESIL parse error: NUM requires 1 operand");
+        }
+        i++;
+        continue;
+      }
+
+      // CLEAR: empty the stack
+      if (tk === "CLEAR") {
+        stack.length = 0;
+        i++;
+        continue;
+      }
+
+      // POP: drop the top of the stack
+      if (tk === "POP") {
+        stack.pop();
+        i++;
+        continue;
+      }
+
+      // Register or variable
+      if (isReg(tk)) {
+        stack.push(this.makeReg(tk));
+        i++;
+        continue;
+      }
+
+      // Binary operator: first pop is dst (left), second is src (right);
+      // the result is dst OP src, e.g. "src,dst,-" -> dst - src.
       if (tk in ESIL_TO_BINARY) {
-        const right = stack.pop();
         const left = stack.pop();
+        const right = stack.pop();
         if (!left || !right) {
           throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
         }
@@ -320,9 +467,69 @@ export class EsilParser {
         continue;
       }
 
-      // Unrecognized token: skip
+      // Unrecognized token: record it so callers can mark the instruction
+      // as (partially) unlifted, then skip.
       this.log.warn(`Skipping unrecognized ESIL token: ${tk}`);
+      this.unliftedTokens.push(tk);
       i++;
+    }
+  }
+
+  /**
+   * Synthesize an expression for a flag op from the last flag-setting
+   * operation. $s/$c/$b/$o pop their bit-index constant from the stack;
+   * suffixed forms ($c7/$b0) carry it in the token.
+   */
+  private liftFlagOp(tk: string, stack: IRExpression[]): IRExpression {
+    const kind = tk[1];
+    const zero = () => new ConstantExpression(new IRConstant(0, 1));
+    // pop the bit-index operand for the bare $s/$c/$b/$o forms
+    if (tk.length === 2 && kind !== "z" && kind !== "p") {
+      if (stack.length > 0) {
+        stack.pop();
+      } else {
+        this.log.warn(`ESIL flag ${tk}: missing bit-index operand`);
+      }
+    }
+    const last = this.lastResult;
+    switch (kind) {
+      case "z": // zero flag: last result == 0
+        if (
+          last instanceof BinaryOpExpression && last.op === BinaryOperator.Sub
+        ) {
+          return new BinaryOpExpression(
+            BinaryOperator.Eq,
+            last.left,
+            last.right,
+          );
+        }
+        if (last) {
+          return new BinaryOpExpression(BinaryOperator.Eq, last, zero());
+        }
+        return this.makeReg("zf");
+      case "s": // sign flag: sign bit of last result
+        if (last) {
+          return new BinaryOpExpression(BinaryOperator.Lt, last, zero());
+        }
+        return this.makeReg("sf");
+      case "b": // borrow: for a subtraction a - b this is (unsigned) a < b
+        if (
+          last instanceof BinaryOpExpression && last.op === BinaryOperator.Sub
+        ) {
+          return new BinaryOpExpression(
+            BinaryOperator.Lt,
+            last.left,
+            last.right,
+          );
+        }
+        return this.makeReg("borrow");
+      case "c": // carry out of the last operation; keep symbolic
+        return this.makeReg("carry");
+      case "o": // signed overflow of the last operation; keep symbolic
+        return this.makeReg("overflow");
+      case "p": // parity of the low byte of the last result; keep symbolic
+      default:
+        return this.makeReg("parity");
     }
   }
 

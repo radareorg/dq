@@ -1,0 +1,7 @@
+# Unoptimized call-result assignment: size_t n = strlen(argv[0]);
+program: return-assign.c
+cflags: [-O0]
+checks:
+  - matches: '^\s*\w+\s*=\s*(sym\.imp\.)?_?strlen\s*\('   # folded into assignment
+  - lacks-match: '^\s*(sym\.imp\.)?_?strlen\s*\('          # not a bare statement
+  - lacks: '"*('               # target is not a quoted memory token

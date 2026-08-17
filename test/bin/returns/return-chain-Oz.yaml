@@ -1,0 +1,6 @@
+# Nested call chain: return double_value(add_one(argc));
+program: return-chain.c
+cflags: [-Oz]
+checks:
+  - matches: return\s+\S*double_value\s*\(\s*\S*add_one\s*\(
+  - lacks-match: '^\s*(sym\.)?_?add_one\s*\('   # consumed call not also standalone

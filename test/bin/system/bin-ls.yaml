@@ -1,0 +1,15 @@
+# Real-world stress test: /bin/ls main() — getopt_long dispatch loop + big switch.
+binary: /bin/ls
+skip-if-missing: true
+checks:
+  - matches: \bgetopt_long\s*\(
+  - matches: \bswitch\s*\(
+  - has: "while (1)"           # option parser wrapped in dispatch loop
+  - has: "continue;"           # switch backedges become loop continues
+  - lacks-match: \b(pc|rip|eip)\s*=   # no raw PC assignments
+  - lacks: "switch (["         # switch expression is valid C
+  - count: {matches: '\bcase\s+-?[0-9]+\s*:', min: 10}
+  - has: "default:"
+  - matches: (char \*|int8_t\*)\s*\w+\s*=\s*getenv\s*\(\s*"COLUMNS"\s*\)
+  - lacks-match: '^\s*getenv\s*\('    # getenv results are consumed, not dropped
+  - lacks-match: \*\(\s*getenv\s*\(   # ...and not hidden inside dereferences

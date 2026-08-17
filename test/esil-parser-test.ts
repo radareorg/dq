@@ -82,15 +82,28 @@ function runTests(): void {
     );
   });
 
-  // Binary operation test
+  // Binary operation test: r2 pops dst first, so "rax,rbx,+" is rbx + rax
   test("Binary operation", () => {
     const expr = parser.parse("rax,rbx,+");
     return assertExpr(
       expr,
       new BinaryOpExpression(
         BinaryOperator.Add,
-        new RegisterExpression({ name: "rax", size: 64 }),
         new RegisterExpression({ name: "rbx", size: 64 }),
+        new RegisterExpression({ name: "rax", size: 64 }),
+      ),
+    );
+  });
+
+  // Non-commutative operand order: "src,dst,-" computes dst - src
+  test("Subtraction operand order", () => {
+    const expr = parser.parse("rax,rbx,-");
+    return assertExpr(
+      expr,
+      new BinaryOpExpression(
+        BinaryOperator.Sub,
+        new RegisterExpression({ name: "rbx", size: 64 }),
+        new RegisterExpression({ name: "rax", size: 64 }),
       ),
     );
   });
@@ -136,12 +149,13 @@ function runTests(): void {
     return expr instanceof AssignExpression;
   });
 
-  // Nested expressions test
+  // Nested expressions test: "1,rax,+,rbx,*" is rbx * (rax + 1)
   test("Nested expressions", () => {
     const expr = parser.parse("1,rax,+,rbx,*");
     return expr instanceof BinaryOpExpression &&
       expr.op === BinaryOperator.Mul &&
-      expr.left instanceof BinaryOpExpression;
+      expr.left instanceof RegisterExpression &&
+      expr.right instanceof BinaryOpExpression;
   });
 
   // Multiple operations test
@@ -156,6 +170,198 @@ function runTests(): void {
       expr.left instanceof RegisterExpression &&
       expr.right instanceof RegisterExpression &&
       expr.left.register.name === expr.right.register.name;
+  });
+
+  // Memory store operand order: "value,addr,=[n]" stores value at addr
+  test("Memory store operand order", () => {
+    const expr = parser.parse("42,rax,=[8]") as AssignExpression;
+    if (!(expr instanceof AssignExpression)) return false;
+    const dst = expr.dst as any;
+    return dst.base?.name === "rax" &&
+      assertExpr(expr.src, new ConstantExpression({ value: 42, size: 64 }));
+  });
+
+  // Sign-extend: real x86-64 `movsx rax, bl` -> "8,bl,~,rax,="
+  test("SIGNEXT ~ from movsx", () => {
+    const expr = parser.parse("8,bl,~,rax,=");
+    return expr instanceof AssignExpression &&
+      assertExpr(
+        expr.src,
+        new BinaryOpExpression(
+          BinaryOperator.SignExt,
+          new RegisterExpression({ name: "bl", size: 64 }),
+          new ConstantExpression({ value: 8, size: 64 }),
+        ),
+      );
+  });
+
+  // Sign-extend: real arm64 `ldrsw x0, [x1]` ESIL
+  test("SIGNEXT ~ from ldrsw", () => {
+    const expr = parser.parse("32,0,x1,+,DUP,tmp,=,[4],~,x0,=");
+    if (!(expr instanceof AssignExpression)) return false;
+    const src = expr.src as any;
+    return src instanceof BinaryOpExpression &&
+      src.op === BinaryOperator.SignExt &&
+      src.left instanceof MemoryExpression &&
+      src.right instanceof ConstantExpression &&
+      src.right.constant.value === 32;
+  });
+
+  // Flag ops must not corrupt the stack: real x86-64 `cmp eax, 3` ESIL.
+  // `==` pushes nothing; $z pops nothing; $s/$b/$o pop their bit index.
+  test("cmp flag ops keep stack shape", () => {
+    const expr = parser.parse(
+      "3,eax,==,$z,zf,:=,32,$b,cf,:=,$p,pf,:=,31,$s,sf,:=," +
+        "3,0x80000000,-,!,31,$o,^,of,:=,3,$b,af,:=",
+    );
+    return expr instanceof AssignExpression &&
+      parser.unliftedTokens.length === 0;
+  });
+
+  // $z after == synthesizes an equality from the compared operands
+  test("$z after == synthesizes equality", () => {
+    const expr = parser.parse("3,eax,==,$z,zf,:=") as AssignExpression;
+    return expr instanceof AssignExpression &&
+      assertExpr(
+        expr.src,
+        new BinaryOpExpression(
+          BinaryOperator.Eq,
+          new RegisterExpression({ name: "eax", size: 64 }),
+          new ConstantExpression({ value: 3, size: 64 }),
+        ),
+      );
+  });
+
+  // Real arm64 `cmp x0, x1` ESIL parses cleanly
+  test("arm64 cmp flag ops", () => {
+    const expr = parser.parse(
+      "x1,x0,==,$z,zf,:=,63,$s,nf,:=,64,$b,!,cf,:=," +
+        "63,x1,x0,^,x1,x0,-,x0,^,&,>>,vf,:=",
+    );
+    return expr instanceof AssignExpression &&
+      parser.unliftedTokens.length === 0;
+  });
+
+  // Suffixed flag forms parse without stack damage
+  test("suffixed $c7/$b0 forms", () => {
+    const expr = parser.parse("$c7,cf,:=,$b0,bf,:=");
+    return expr instanceof AssignExpression &&
+      parser.unliftedTokens.length === 0;
+  });
+
+  // Signed division: "rbx,rax,~/" computes (int64_t)rax / (int64_t)rbx
+  test("Signed division ~/", () => {
+    const expr = parser.parse("rbx,rax,~/");
+    return assertExpr(
+      expr,
+      new BinaryOpExpression(
+        BinaryOperator.SDiv,
+        new RegisterExpression({ name: "rax", size: 64 }),
+        new RegisterExpression({ name: "rbx", size: 64 }),
+      ),
+    );
+  });
+
+  // Signed modulo
+  test("Signed modulo ~%", () => {
+    const expr = parser.parse("rbx,rax,~%");
+    return expr instanceof BinaryOpExpression &&
+      expr.op === BinaryOperator.SMod;
+  });
+
+  // Arithmetic shift right: real x86 `sar` uses "5,eax,ASR"
+  test("ASR arithmetic shift", () => {
+    const expr = parser.parse("5,eax,ASR");
+    return assertExpr(
+      expr,
+      new BinaryOpExpression(
+        BinaryOperator.Sar,
+        new RegisterExpression({ name: "eax", size: 64 }),
+        new ConstantExpression({ value: 5, size: 64 }),
+      ),
+    );
+  });
+
+  // Rotate: real x86 `ror eax, 3` -> "3,eax,ROR,eax,="
+  test("ROR rotate", () => {
+    const expr = parser.parse("3,eax,ROR,eax,=") as AssignExpression;
+    return expr instanceof AssignExpression &&
+      assertExpr(
+        expr.src,
+        new BinaryOpExpression(
+          BinaryOperator.RotR,
+          new RegisterExpression({ name: "eax", size: 64 }),
+          new ConstantExpression({ value: 3, size: 64 }),
+        ),
+      );
+  });
+
+  // SWAP exchanges the top two stack entries: "1,2,SWAP,-" is 1 - 2
+  test("SWAP stack shape", () => {
+    const expr = parser.parse("1,2,SWAP,-");
+    return assertExpr(
+      expr,
+      new BinaryOpExpression(
+        BinaryOperator.Sub,
+        new ConstantExpression({ value: 1, size: 64 }),
+        new ConstantExpression({ value: 2, size: 64 }),
+      ),
+    );
+  });
+
+  // Binary op-assign order: "3,eax,-=" is eax = eax - 3
+  test("Op-assign operand order", () => {
+    const expr = parser.parse("3,eax,-=") as AssignExpression;
+    return expr instanceof AssignExpression &&
+      assertExpr(
+        expr.src,
+        new BinaryOpExpression(
+          BinaryOperator.Sub,
+          new RegisterExpression({ name: "eax", size: 64 }),
+          new ConstantExpression({ value: 3, size: 64 }),
+        ),
+      );
+  });
+
+  // "!=" is negate-in-place, not not-equal: "cf,!=" -> cf = !cf
+  test("!= negate-assign", () => {
+    const expr = parser.parse("cf,!=") as AssignExpression;
+    return expr instanceof AssignExpression &&
+      assertExpr(
+        expr.src,
+        new UnaryOpExpression(
+          UnaryOperator.LogicalNot,
+          new RegisterExpression({ name: "cf", size: 64 }),
+        ),
+      );
+  });
+
+  // NUM is an IR-level identity; CLEAR empties the stack
+  test("NUM and CLEAR", () => {
+    const num = parser.parse("7,NUM");
+    const cleared = parser.parse("1,2,3,CLEAR");
+    return num instanceof ConstantExpression && cleared === undefined;
+  });
+
+  // Register width lookup from the register profile
+  test("Register width lookup", () => {
+    const sized = new EsilParser(new Map([["eax", 32], ["rax", 64]]));
+    const expr = sized.parse("eax") as RegisterExpression;
+    return expr instanceof RegisterExpression && expr.register.size === 32;
+  });
+
+  // Unknown tokens are recorded instead of silently corrupting the parse
+  test("Unlifted token reporting", () => {
+    parser.parse("rax,[*]");
+    const found = parser.unliftedTokens.includes("[*]");
+    parser.parse("1,rax,=");
+    return found && parser.unliftedTokens.length === 0;
+  });
+
+  // GOTO consumes its target and is reported as unlifted
+  test("GOTO reported as unlifted", () => {
+    const expr = parser.parse("0,GOTO");
+    return expr === undefined && parser.unliftedTokens.includes("GOTO");
   });
 
   if (failures > 0) {

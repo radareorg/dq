@@ -1,0 +1,6 @@
+# Return folds a call result through a local: return add_one(argc) + 7;
+program: return-local.c
+cflags: [-Oz]
+checks:
+  - matches: return\s*\((7 \+ \S*add_one\s*\(|\S*add_one\s*\([^)]*\) \+ 7)
+  - lacks-match: return\s*\((7 \+ (w\d+|x\d+|e[a-z]{2}|r[a-z0-9]+)|(w\d+|x\d+|e[a-z]{2}|r[a-z0-9]+) \+ 7)\)   # no raw return register

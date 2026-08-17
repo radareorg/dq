@@ -32,6 +32,12 @@ export declare enum BinaryOperator {
   Le = "<=",
   Gt = ">",
   Ge = ">=",
+  SDiv = "~/",
+  SMod = "~%",
+  Sar = "asr",
+  RotL = "rol",
+  RotR = "ror",
+  SignExt = "signext",
 }
 /** true if op is commutative */
 export declare function isCommutative(op: BinaryOperator): boolean;

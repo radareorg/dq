@@ -1,0 +1,7 @@
+# Smallest possible program: one printf, return 0.
+binary: hello-{platform}
+golden: true
+checks:
+  - has: "Hello World"
+  - matches: (printf|puts)\s*\(
+  - has: "return 0"

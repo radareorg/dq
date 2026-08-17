@@ -36,7 +36,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { FunctionType, TypeDescriptor } from "../ir/IRTypes.ts";
+import { BinaryOperator, FunctionType, TypeDescriptor } from "../ir/IRTypes.ts";
 
 export class CCodeGenerator implements CodeGenerator {
   private indentSize = 4;
@@ -266,6 +266,8 @@ ${pad}}`;
       }
       case AstKind.Binary: {
         const n = node as BinaryExpr;
+        const special = this.generateSpecialBinary(n, indentLevel);
+        if (special !== undefined) return special;
         return `(${this.generateExpression(n.left, indentLevel)} ${n.op} ${
           this.generateExpression(
             n.right,
@@ -297,6 +299,47 @@ ${pad}}`;
       }
       default:
         return "/* unsupported expr */";
+    }
+  }
+
+  /**
+   * Render ESIL-derived operators (sign-extend, signed div/mod, arithmetic
+   * shift, rotates) as valid C instead of printing their raw op token.
+   * Returns undefined for regular infix operators.
+   */
+  private generateSpecialBinary(
+    n: BinaryExpr,
+    indentLevel: number,
+  ): string | undefined {
+    const op = String(n.op);
+    const left = () => this.generateExpression(n.left, indentLevel);
+    const right = () => this.generateExpression(n.right, indentLevel);
+    switch (op) {
+      case BinaryOperator.SignExt: {
+        // right operand is the source bit width
+        const r = n.right as any;
+        const w = r && r.kind === AstKind.Const && typeof r.value === "number"
+          ? r.value
+          : undefined;
+        if (w === 8) return `((int64_t)(int8_t)${left()})`;
+        if (w === 16) return `((int64_t)(int16_t)${left()})`;
+        if (w === 32) return `((int64_t)(int32_t)${left()})`;
+        if (w === 64) return `((int64_t)${left()})`;
+        // explicit shift-based sign extension for unusual widths
+        return `((int64_t)${left()} << (64 - ${right()}) >> (64 - ${right()}))`;
+      }
+      case BinaryOperator.SDiv:
+        return `((int64_t)${left()} / (int64_t)${right()})`;
+      case BinaryOperator.SMod:
+        return `((int64_t)${left()} % (int64_t)${right()})`;
+      case BinaryOperator.Sar:
+        return `((int64_t)${left()} >> ${right()})`;
+      case BinaryOperator.RotR:
+        return `((${left()} >> ${right()}) | (${left()} << (64 - ${right()})))`;
+      case BinaryOperator.RotL:
+        return `((${left()} << ${right()}) | (${left()} >> (64 - ${right()})))`;
+      default:
+        return undefined;
     }
   }
 

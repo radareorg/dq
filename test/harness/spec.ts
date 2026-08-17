@@ -1,0 +1,234 @@
+// Test spec loading and validation for reflow integration tests.
+// A spec is a YAML file living next to the test program: test/bin/<dir>/<name>.yaml
+// See test/README.md for the spec format.
+
+import { parseYaml, YamlValue } from "./yaml.ts";
+
+export type Check =
+  | { kind: "has"; text: string; on?: string }
+  | { kind: "lacks"; text: string; on?: string }
+  | { kind: "matches"; pattern: string; on?: string }
+  | { kind: "lacks-match"; pattern: string; on?: string }
+  | { kind: "count"; pattern: string; min: number; on?: string }
+  | { kind: "any"; checks: Check[]; on?: string }
+  | { kind: "all"; checks: Check[]; on?: string };
+
+export interface TestSpec {
+  name: string; // derived from file name
+  dir: string; // absolute directory of the spec
+  binary?: string; // prebuilt binary, {platform} substituted
+  program?: string; // C source to compile on the fly
+  cflags: string[];
+  function: string; // symbol to decompile
+  status: "ok" | "broken" | "skip";
+  skipReason?: string;
+  skipIfMissing: boolean; // for system binaries like /bin/ls
+  golden: boolean; // diff output against golden/<name>.<platform>.c
+  checks: Check[];
+}
+
+export function loadSpec(path: string): TestSpec {
+  const text = Deno.readTextFileSync(path);
+  let doc: YamlValue;
+  try {
+    doc = parseYaml(text);
+  } catch (e) {
+    throw new Error(`${path}: ${(e as Error).message}`);
+  }
+  if (typeof doc !== "object" || Array.isArray(doc) || doc === null) {
+    throw new Error(`${path}: spec must be a YAML map`);
+  }
+  const d = doc as { [key: string]: YamlValue };
+  const name = path.replace(/.*\//, "").replace(/\.yaml$/, "");
+  const dir = path.slice(0, path.lastIndexOf("/"));
+
+  const known = [
+    "binary",
+    "program",
+    "cflags",
+    "function",
+    "status",
+    "skip-if-missing",
+    "golden",
+    "checks",
+  ];
+  for (const key of Object.keys(d)) {
+    if (!known.includes(key)) {
+      throw new Error(
+        `${path}: unknown key "${key}" (known: ${known.join(", ")})`,
+      );
+    }
+  }
+
+  const spec: TestSpec = {
+    name,
+    dir,
+    binary: str(d.binary),
+    program: str(d.program),
+    cflags: strList(d.cflags, `${path}: cflags`),
+    function: str(d.function) || "main",
+    status: "ok",
+    skipIfMissing: d["skip-if-missing"] === true,
+    golden: d.golden === true,
+    checks: [],
+  };
+
+  if (d.status !== undefined) {
+    const s = String(d.status);
+    if (s === "ok" || s === "broken") {
+      spec.status = s;
+    } else if (s === "skip" || s.startsWith("skip:")) {
+      spec.status = "skip";
+      spec.skipReason = s.replace(/^skip:?\s*/, "") || "skipped";
+    } else {
+      throw new Error(`${path}: status must be ok, broken or "skip: reason"`);
+    }
+  }
+
+  if (!spec.binary && !spec.program) {
+    throw new Error(`${path}: spec needs either "binary:" or "program:"`);
+  }
+  if (spec.binary && spec.program) {
+    throw new Error(`${path}: "binary:" and "program:" are mutually exclusive`);
+  }
+
+  if (!Array.isArray(d.checks) || d.checks.length === 0) {
+    throw new Error(`${path}: spec needs a non-empty "checks:" list`);
+  }
+  spec.checks = (d.checks as YamlValue[]).map((c) => parseCheck(c, path));
+  return spec;
+}
+
+function parseCheck(value: YamlValue, path: string): Check {
+  if (typeof value !== "object" || Array.isArray(value) || value === null) {
+    throw new Error(`${path}: each check must be a map like "- has: text"`);
+  }
+  const c = value as { [key: string]: YamlValue };
+  const on = c.on !== undefined ? String(c.on) : undefined;
+  const kinds = Object.keys(c).filter((k) => k !== "on" && k !== "min");
+  if (kinds.length !== 1) {
+    throw new Error(
+      `${path}: check must have exactly one of has/lacks/matches/lacks-match/count/any/all, got: ${
+        Object.keys(c).join(", ")
+      }`,
+    );
+  }
+  const kind = kinds[0];
+  const v = c[kind];
+  switch (kind) {
+    case "has":
+    case "lacks":
+      return { kind, text: String(v), on };
+    case "matches":
+    case "lacks-match":
+      compileRegex(String(v), path);
+      return { kind, pattern: String(v), on };
+    case "count": {
+      if (typeof v !== "object" || Array.isArray(v) || v === null) {
+        throw new Error(`${path}: count check needs {matches: ..., min: N}`);
+      }
+      const cv = v as { [key: string]: YamlValue };
+      const pattern = String(cv.matches ?? "");
+      const min = Number(cv.min ?? 1);
+      if (!pattern || !Number.isFinite(min)) {
+        throw new Error(`${path}: count check needs {matches: ..., min: N}`);
+      }
+      compileRegex(pattern, path);
+      return { kind: "count", pattern, min, on };
+    }
+    case "any":
+    case "all": {
+      if (!Array.isArray(v) || v.length === 0) {
+        throw new Error(`${path}: ${kind} needs a non-empty list of checks`);
+      }
+      return { kind, checks: v.map((sub) => parseCheck(sub, path)), on };
+    }
+    default:
+      throw new Error(`${path}: unknown check kind "${kind}"`);
+  }
+}
+
+function compileRegex(pattern: string, path: string): void {
+  try {
+    new RegExp(pattern);
+  } catch {
+    throw new Error(`${path}: invalid regex: ${pattern}`);
+  }
+}
+
+function str(v: YamlValue | undefined): string | undefined {
+  return v === undefined ? undefined : String(v);
+}
+
+function strList(v: YamlValue | undefined, what: string): string[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new Error(`${what} must be a list`);
+  return v.map((x) => String(x));
+}
+
+/** Render a check back to a one-line human-readable form for reports. */
+export function describeCheck(check: Check): string {
+  switch (check.kind) {
+    case "has":
+      return `has: ${JSON.stringify(check.text)}`;
+    case "lacks":
+      return `lacks: ${JSON.stringify(check.text)}`;
+    case "matches":
+      return `matches: ${check.pattern}`;
+    case "lacks-match":
+      return `lacks-match: ${check.pattern}`;
+    case "count":
+      return `count: {matches: ${check.pattern}, min: ${check.min}}`;
+    case "any":
+      return `any of: [${check.checks.map(describeCheck).join(" | ")}]`;
+    case "all":
+      return `all of: [${check.checks.map(describeCheck).join(" & ")}]`;
+  }
+}
+
+/** Evaluate a check against decompiler output. Returns null on pass, else a failure message. */
+export function evalCheck(
+  check: Check,
+  output: string,
+  platform: string,
+): string | null {
+  if (check.on && !platform.includes(check.on)) return null; // not applicable here
+  switch (check.kind) {
+    case "has":
+      return output.includes(check.text)
+        ? null
+        : `missing ${JSON.stringify(check.text)}`;
+    case "lacks":
+      return output.includes(check.text)
+        ? `must not contain ${JSON.stringify(check.text)}`
+        : null;
+    case "matches":
+      return new RegExp(check.pattern, "m").test(output)
+        ? null
+        : `no match for /${check.pattern}/`;
+    case "lacks-match":
+      return new RegExp(check.pattern, "m").test(output)
+        ? `must not match /${check.pattern}/`
+        : null;
+    case "count": {
+      const n = (output.match(new RegExp(check.pattern, "gm")) || []).length;
+      return n >= check.min
+        ? null
+        : `only ${n} matches of /${check.pattern}/, need ${check.min}`;
+    }
+    case "any": {
+      const results = check.checks.map((sub) =>
+        evalCheck(sub, output, platform)
+      );
+      return results.some((r) => r === null)
+        ? null
+        : `none matched: ${results.filter(Boolean).join("; ")}`;
+    }
+    case "all": {
+      const failures = check.checks
+        .map((sub) => evalCheck(sub, output, platform))
+        .filter(Boolean);
+      return failures.length === 0 ? null : failures.join("; ");
+    }
+  }
+}

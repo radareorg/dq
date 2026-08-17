@@ -1,5 +1,6 @@
 # General
 test/.out
+test/.build
 plugin.r2.js
 reflow.r2.js
 .DS_Store

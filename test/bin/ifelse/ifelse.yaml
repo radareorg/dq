@@ -1,0 +1,13 @@
+# Plain if/else on argc > 3, one printf in each branch.
+binary: ifelse-{platform}
+golden: true
+checks:
+  - has: "One"
+  - has: "Two"
+  - matches: argc\s*>\s*3   # the real source condition
+  - matches: (printf|puts)\s*\(
+  - any:                    # branchy or ternary rendering both honor the source
+      - all:
+          - matches: \bif\s*\(
+          - matches: \belse\b
+      - matches: \?.*:

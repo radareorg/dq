@@ -44,6 +44,11 @@ export class IRBuilder {
   private init(): void {
     const rpj = this.r2.getRegisterProfile();
     this.regProfile = RegisterProfile.fromJson(rpj);
+    const sizes = new Map<string, number>();
+    for (const r of this.regProfile.list()) {
+      sizes.set(r.name, r.size);
+    }
+    this.esil = new EsilParser(sizes);
     this.log.info(
       "Loaded register profile with",
       this.regProfile.list().length,
@@ -163,7 +168,15 @@ export class IRBuilder {
         // Attach ESIL-based expression if available (skip for return instructions)
         if (insInfo.esil && inst.opcode !== IROpcode.Ret) {
           try {
-            const expr = this.esil.parse(insInfo.esil);
+            const expr = this.esil.parse(insInfo.esil, Number(inst.addr));
+            if (this.esil.unliftedTokens.length > 0) {
+              inst.unlifted = [...this.esil.unliftedTokens];
+              this.log.warn(
+                `Unlifted ESIL tokens at ${inst.addr.toString(16)}: ${
+                  inst.unlifted.join(",")
+                } in "${insInfo.esil}"`,
+              );
+            }
             if (expr) {
               inst.expr = expr;
               this.log.debug(

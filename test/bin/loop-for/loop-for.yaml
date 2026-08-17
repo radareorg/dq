@@ -1,0 +1,16 @@
+# for (i = 0; i < 3; i++) printf(...); return i;
+binary: loop-for-{platform}
+status: broken              # loop bound and body recovery still wrong
+checks:
+  - has: "Count %d"
+  - matches: i\s*=\s*0
+  - any:
+      - matches: \bfor\s*\(
+      - matches: \bwhile\s*\(
+  - any:
+      - matches: i\+\+
+      - matches: i\s*=\s*i\s*\+\s*1
+  - any:                    # 3 iterations, however the bound is rendered
+      - matches: '<\s*3'
+      - matches: '<=\s*2'
+  - matches: return\s+i\b

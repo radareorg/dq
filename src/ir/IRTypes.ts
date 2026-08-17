@@ -60,6 +60,13 @@ export enum BinaryOperator {
   Le = "<=",
   Gt = ">",
   Ge = ">=",
+  // extended ops lifted from ESIL; CCodeGenerator renders these specially
+  SDiv = "~/", // signed division
+  SMod = "~%", // signed modulo
+  Sar = "asr", // arithmetic (sign-preserving) shift right
+  RotL = "rol", // rotate left
+  RotR = "ror", // rotate right
+  SignExt = "signext", // sign-extend left operand from right-operand bit width
 }
 
 /** true if op is commutative */
@@ -96,11 +103,12 @@ export function flipRelation(op: BinaryOperator): BinaryOperator {
   }
 }
 
-// ESIL token mappings
+// ESIL token mappings (verified against radare2 libr/esil/esil_ops.c).
+// Note: `~` is SIGNEXT (binary, handled in EsilParser), NOT bitwise-not.
+// `==` (cmp) and `!=` (negate-assign) are NOT value-producing binary ops in
+// ESIL; they are handled specially by EsilParser and must not be listed here.
 export const ESIL_TO_UNARY: Record<string, UnaryOperator> = {
   "!": UnaryOperator.LogicalNot,
-  "~": UnaryOperator.BitwiseNot,
-  "neg": UnaryOperator.Neg,
 };
 export const ESIL_TO_BINARY: Record<string, BinaryOperator> = {
   "+": BinaryOperator.Add,
@@ -108,13 +116,18 @@ export const ESIL_TO_BINARY: Record<string, BinaryOperator> = {
   "*": BinaryOperator.Mul,
   "/": BinaryOperator.Div,
   "%": BinaryOperator.Mod,
+  "~/": BinaryOperator.SDiv,
+  "~%": BinaryOperator.SMod,
   "&": BinaryOperator.And,
   "|": BinaryOperator.Or,
   "^": BinaryOperator.Xor,
   "<<": BinaryOperator.Shl,
+  "LSL": BinaryOperator.Shl,
   ">>": BinaryOperator.Shr,
-  "==": BinaryOperator.Eq,
-  "!=": BinaryOperator.Ne,
+  "LSR": BinaryOperator.Shr,
+  "ASR": BinaryOperator.Sar,
+  "ROR": BinaryOperator.RotR,
+  "ROL": BinaryOperator.RotL,
   "<": BinaryOperator.Lt,
   "<=": BinaryOperator.Le,
   ">": BinaryOperator.Gt,

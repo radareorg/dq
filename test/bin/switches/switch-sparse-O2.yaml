@@ -1,0 +1,6 @@
+# Sparse case values (17, 119, 255, 1024) that cannot use a dense jump table.
+program: switch-sparse.c
+cflags: [-O2]
+checks:
+  - matches: sparse-(17|119|255|1024|default)
+  - matches: \breturn\b

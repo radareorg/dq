@@ -1,7 +1,8 @@
 name: CI
 
+# Keep R2V in sync with CI_R2V in test/Makefile
 env:
-  R2V: 6.0.4
+  R2V: 6.2.0
 
 on:
   push:
@@ -30,7 +31,7 @@ jobs:
       - name: Install Deno
         uses: denoland/setup-deno@v1
         with:
-          deno-version: v1.x
+          deno-version: v2.x
 
       - name: Build plugin
         run: make all
@@ -57,7 +58,7 @@ jobs:
       - name: Install Deno
         uses: denoland/setup-deno@v1
         with:
-          deno-version: v1.x
+          deno-version: v2.x
 
       - name: Build plugin
         run: make all

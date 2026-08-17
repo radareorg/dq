@@ -230,6 +230,8 @@ export class IRInstruction {
   readonly id: string;
   // optional original mnemonic string from disassembly (lowercased)
   public mnemonic?: string;
+  // ESIL tokens that could not be lifted; set when expr is incomplete
+  public unlifted?: string[];
   constructor(
     public addr: Addr,
     public endAddr: Addr,

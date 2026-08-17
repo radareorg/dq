@@ -1,0 +1,6 @@
+# Dense switch dispatching to noinline case functions, built with -O2.
+program: switch-calls.c
+cflags: [-O2]
+checks:
+  - count: {matches: 'case[0-6]\b', min: 5}   # case0..case6 callees survive (sym._case0 on darwin)
+  - matches: \breturn\b
