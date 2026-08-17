@@ -21,6 +21,32 @@ export const STACK_BASES = new Set([
 ]);
 export const LINK_REGS = new Set(["lr"]);
 
+// Condition-flag registers as they appear in ESIL across architectures.
+// Used as a fallback when the register profile does not tag flag registers.
+export const FLAG_REGS = new Set([
+  "nf",
+  "zf",
+  "cf",
+  "vf",
+  "pf",
+  "sf",
+  "of",
+  "af",
+  "df",
+  "tf",
+  "nzcv",
+  "pstate",
+  "cpsr",
+  "eflags",
+  "rflags",
+  "flags",
+]);
+
+export function isFlagReg(name: string | undefined): boolean {
+  if (!name) return false;
+  return FLAG_REGS.has(name.toLowerCase());
+}
+
 export function isStackBase(name: string | undefined): boolean {
   if (!name) return false;
   return STACK_BASES.has(name);
@@ -82,6 +108,7 @@ export class ArchModel {
   private stackRegs = new Set<string>();
   private baseRegs = new Set<string>();
   private pcRegs = new Set<string>();
+  private flagRegs = new Set<string>();
   private aliasGroups = new Map<string, Set<string>>();
   private canonicalByAlias = new Map<string, string>();
   private registerSizes = new Map<string, number>();
@@ -124,6 +151,12 @@ export class ArchModel {
 
     const regs = Array.isArray(profile.reg_info) ? profile.reg_info : [];
     for (const reg of regs) {
+      if (
+        typeof reg?.name === "string" &&
+        String(reg?.type_str || "") === "flg"
+      ) {
+        model.flagRegs.add(reg.name);
+      }
       const names = new Set<string>();
       if (typeof reg?.name === "string") {
         names.add(reg.name);
@@ -143,6 +176,30 @@ export class ArchModel {
           ? reg.parent
           : reg.name;
         for (const name of names) model.canonicalByAlias.set(name, canonical);
+      }
+    }
+
+    // Registers that share a profile offset are views of the same storage
+    // (e.g. arm64 w8/x8, x86 eax/rax); group them as aliases.
+    const byOffset = new Map<string, Array<{ name: string; size: number }>>();
+    for (const reg of regs) {
+      if (typeof reg?.name !== "string" || typeof reg?.offset !== "number") {
+        continue;
+      }
+      const key = `${String(reg?.type_str ?? reg?.type ?? "")}:${reg.offset}`;
+      const group = byOffset.get(key) || [];
+      group.push({ name: reg.name, size: Number(reg?.size) || 0 });
+      byOffset.set(key, group);
+    }
+    for (const group of byOffset.values()) {
+      if (group.length < 2) continue;
+      model.addAliasGroup(new Set(group.map((reg) => reg.name)));
+      const widest = group.reduce((a, b) => (b.size > a.size ? b : a)).name;
+      for (const reg of group) {
+        const current = model.canonicalByAlias.get(reg.name);
+        if (current === undefined || current === reg.name) {
+          model.canonicalByAlias.set(reg.name, widest);
+        }
       }
     }
 
@@ -238,6 +295,11 @@ export class ArchModel {
       if (this.sameRegister(reg, name)) return true;
     }
     return ["fp", "x29", "rbp", "ebp", "bp"].includes(name);
+  }
+
+  isFlagRegister(name: string | undefined): boolean {
+    if (!name) return false;
+    return this.flagRegs.has(name) || isFlagReg(name);
   }
 
   isProgramCounter(name: string | undefined): boolean {

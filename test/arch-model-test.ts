@@ -61,3 +61,41 @@ assert(
   "fallback pointer size comes from register name",
   fallback.pointerSizeForRegister("edi") === 4,
 );
+
+// --- flag registers and offset-based aliasing --------------------------------
+
+const flaggedProfile = {
+  alias_info: [
+    { role_str: "A0", reg: "x0" },
+    { role_str: "SP", reg: "sp" },
+  ],
+  reg_info: [
+    { type_str: "gpr", name: "x8", size: 64, offset: 512 },
+    { type_str: "gpr", name: "w8", size: 32, offset: 512 },
+    { type_str: "gpr", name: "x0", size: 64, offset: 0 },
+    { type_str: "gpr", name: "w0", size: 32, offset: 0 },
+    { type_str: "gpr", name: "sp", size: 64, offset: 1984 },
+    { type_str: "flg", name: "vf", size: 1, offset: 4096 },
+    { type_str: "flg", name: "zf", size: 1, offset: 4097 },
+  ],
+};
+
+const flagged = ArchModel.fromRegisterProfile(flaggedProfile);
+assert("flag registers come from profile", flagged.isFlagRegister("vf"));
+assert(
+  "fallback flag names work without profile tag",
+  ArchModel.fromRegisterProfile().isFlagRegister("nf"),
+);
+assert("gpr is not a flag register", !flagged.isFlagRegister("x8"));
+assert(
+  "registers sharing a profile offset alias each other",
+  flagged.sameRegister("x8", "w8"),
+);
+assert(
+  "offset aliasing does not join distinct registers",
+  !flagged.sameRegister("x8", "w0"),
+);
+assert(
+  "offset aliasing picks the widest register as canonical",
+  flagged.canonicalRegister("w8") === "x8",
+);

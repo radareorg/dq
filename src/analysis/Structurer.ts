@@ -131,7 +131,7 @@ export class Structurer {
       .consumedInstructionAddrs();
 
     this.instMapper.updateContext({
-      callSiteFacts: this.buildCallSiteFacts(),
+      callSiteFacts: this.buildCallSiteFacts(ternaryConsumedAddrs),
     });
 
     // Map instructions to statements
@@ -173,6 +173,21 @@ export class Structurer {
         mapInstructionFn: (inst) => this.instMapper.mapInstruction(inst),
       },
     );
+    // Drop argument setup and spill stores consumed by callsite facts, and
+    // dead flag writes left over from comparison instructions.
+    this.prologueFilter.removeCallConsumedArgAssignments(
+      fnNode.body.statements,
+      (name) => this.callArgRecovery.getArgumentIndex(name),
+    );
+    this.prologueFilter.removeConsumedCallsiteStores(
+      fnNode.body.statements,
+      this.factConsumedAddrs(),
+    );
+    this.prologueFilter.removeDeadFlagAssignments(
+      fnNode.body.statements,
+      (name) => this.callArgRecovery.isFlagRegister(name),
+    );
+
     // Ensure local declarations exist
     this.astFixup.ensureLocalDeclarations(
       fnNode.body.statements,
@@ -279,7 +294,9 @@ export class Structurer {
     }
   }
 
-  private buildCallSiteFacts(): Map<number, CallSiteFact> {
+  private buildCallSiteFacts(
+    consumedInstAddrs?: ReadonlySet<number>,
+  ): Map<number, CallSiteFact> {
     this.callSiteFacts = new CallRecoveryPass().analyze({
       currentInsts: this.currentInsts,
       localVarMap: this.localVarMap,
@@ -288,8 +305,17 @@ export class Structurer {
       cfSynthesizer: this.cfSynthesizer,
       argSnapshots: this.argSnapshots,
       currentFunctionParams: (this as any).currentFunctionParams,
+      consumedInstAddrs,
     });
     return this.callSiteFacts;
+  }
+
+  private factConsumedAddrs(): Set<number> {
+    const consumed = new Set<number>();
+    for (const fact of this.callSiteFacts.values()) {
+      for (const addr of fact.consumedAddrs || []) consumed.add(addr);
+    }
+    return consumed;
   }
 
   private logFunctionFactDiagnostics(facts: FunctionFacts): void {

@@ -44,7 +44,8 @@ export type CFGProvenance =
   | "r2-switch-op"
   | "arm64-jump-table"
   | "linear-materialized"
-  | "near-branch-repair";
+  | "near-branch-repair"
+  | "fallthrough";
 
 export interface CFGEdgeInfo {
   target: number;

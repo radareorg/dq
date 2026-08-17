@@ -58,6 +58,10 @@ export class CallArgRecovery {
     return this.arch.isStackPointer(regName);
   }
 
+  isFlagRegister(regName: string | undefined): boolean {
+    return this.arch.isFlagRegister(regName);
+  }
+
   pointerSizeForRegister(regName: string | undefined): number {
     return this.arch.pointerSizeForRegister(regName);
   }

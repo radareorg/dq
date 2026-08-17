@@ -280,10 +280,10 @@ export class IRBasicBlock {
     this.endAddr = inst.endAddr;
   }
   addSuccessor(bb: IRBasicBlock): void {
-    if (bb !== this) {
-      this.successors.add(bb);
-      bb.predecessors.add(this);
-    }
+    // Self-edges are real CFG edges (single-block loops) and matter for
+    // dataflow: without them a loop-carried value looks loop-invariant.
+    this.successors.add(bb);
+    bb.predecessors.add(this);
   }
   toString(): string {
     const body = this.instructions.map((i) => "    " + i.toString()).join("\n");

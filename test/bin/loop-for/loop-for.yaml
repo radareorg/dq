@@ -1,16 +1,19 @@
-# for (i = 0; i < 3; i++) printf(...); return i;
+# for (i = 0; i < 3; i++) printf("Count %d\n", i); return i;
+# Built with -O1 -fno-unroll-loops: real backedge, cmp/b.ne, no debug info,
+# so a register-named induction variable and "!= 3" are faithful renderings,
+# and the compiler folds the returned value to 3.
 binary: loop-for-{platform}
-status: broken              # loop bound and body recovery still wrong
 checks:
-  - has: "Count %d"
-  - matches: i\s*=\s*0
-  - any:
-      - matches: \bfor\s*\(
-      - matches: \bwhile\s*\(
-  - any:
-      - matches: i\+\+
-      - matches: i\s*=\s*i\s*\+\s*1
-  - any:                    # 3 iterations, however the bound is rendered
+  - has: "Count %d"                       # printf format resolves to the literal
+  - matches: (for|while)\s*\(
+  - matches: \b\w+\s*=\s*0                # induction var initialized
+  - any:                                  # induction step, any spelling
+      - matches: \+\+
+      - matches: \w+\s*=\s*\w+\s*\+\s*1
+  - any:                                  # 3 iterations, however the exit reads
       - matches: '<\s*3'
       - matches: '<=\s*2'
-  - matches: return\s+i\b
+      - matches: '!=\s*3'
+  - matches: return\s+(i\b|3)
+  - lacks-match: \b[nzcv]f\s*=            # no leaked flag computations
+  - lacks-match: ^\s*\w+\s*=\s*\w+;\s*$   # no leftover reg-to-reg shuffles

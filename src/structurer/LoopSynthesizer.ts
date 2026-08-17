@@ -119,11 +119,21 @@ export class LoopSynthesizer {
         bodyNode,
       );
 
-      // Replace statements with loop node
+      // Replace statements with loop node. Statements interleaved in the
+      // region that are not part of the loop (e.g. preheader setup between
+      // the hoisted init instruction and the loop header) must stay in front
+      // of the loop so their definitions keep dominating their uses.
+      const indexSet = new Set(indices);
+      let insertAt = firstIdx;
+      for (let si = firstIdx; si <= Math.max(...indices); si++) {
+        if (indexSet.has(si)) continue;
+        const start = stmts[si]?.addrRange?.[0];
+        if (typeof start === "number" && start < loop.header) insertAt++;
+      }
       for (const idx of [...indices].sort((a, b) => b - a)) {
         stmts.splice(idx, 1);
       }
-      stmts.splice(firstIdx, 0, lnode);
+      stmts.splice(insertAt, 0, lnode);
 
       return {};
     } catch (e) {

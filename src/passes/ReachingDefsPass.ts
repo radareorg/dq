@@ -10,6 +10,7 @@ import {
   IRFunction,
   IRInstruction,
   IRMemoryRef,
+  IROpcode,
   IRRegister,
   MemoryExpression,
   RegisterExpression,
@@ -91,6 +92,12 @@ export class ReachingDefsPass {
     };
 
     // iterate until fixed point
+    // Optimistic initialization: OUT maps of blocks that have not been
+    // simulated yet carry no information, so they must not participate in
+    // merges. Without this, a loop backedge's initially-empty OUT map would
+    // pessimistically invalidate loop-invariant values coming from the
+    // preheader.
+    const processed = new Set<number>();
     let changed = true;
     let iterations = 0;
     while (changed && iterations < 50) {
@@ -98,7 +105,9 @@ export class ReachingDefsPass {
       changed = false;
       for (const bb of blocks) {
         // predecessors' OUTs merged form IN
-        const preds = Array.from(bb.predecessors).map((p) => p.addr);
+        const preds = Array.from(bb.predecessors)
+          .map((p) => p.addr)
+          .filter((paddr) => processed.has(paddr));
         const predMapsRegs: Array<Map<string, IRExpression | null>> = [];
         const predMapsMem: Array<Map<string, IRExpression | null>> = [];
         if (preds.length === 0) {
@@ -144,6 +153,7 @@ export class ReachingDefsPass {
         const regs = new Map<string, IRExpression | null>(inRegs);
         const mem = new Map<string, IRExpression | null>(inMem);
         for (const inst of bb.instructions) {
+          if (this.killConditionalDef(inst, regs)) continue;
           if (inst.expr instanceof AssignExpression) {
             const dst = inst.expr.dst;
             const src = inst.expr.src;
@@ -222,6 +232,7 @@ export class ReachingDefsPass {
           outMap.set(bb.addr, { regs: regs, mem: mem });
           changed = true;
         }
+        processed.add(bb.addr);
       }
     }
 
@@ -233,6 +244,7 @@ export class ReachingDefsPass {
       const mem = new Map(inState.mem);
       for (const inst of bb.instructions) {
         snapshots.set(inst.addr, { regs: new Map(regs), mem: new Map(mem) });
+        if (this.killConditionalDef(inst, regs)) continue;
         if (inst.expr instanceof AssignExpression) {
           const dst = inst.expr.dst;
           const src = inst.expr.src;
@@ -276,5 +288,26 @@ export class ReachingDefsPass {
     }
 
     return snapshots;
+  }
+
+  /**
+   * Conditional moves (csel/cmov) define their target with a path-dependent
+   * value, so the previous value must be killed rather than replaced by the
+   * taken-side source expression.
+   */
+  private killConditionalDef(
+    inst: IRInstruction,
+    regs: Map<string, IRExpression | null>,
+  ): boolean {
+    if (inst.opcode !== IROpcode.Cmov) return false;
+    if (inst.expr instanceof AssignExpression) {
+      const dst = inst.expr.dst;
+      if (dst instanceof RegisterExpression) {
+        regs.set(dst.register.name, null);
+      }
+    }
+    const dstOp = inst.operands?.[0];
+    if (dstOp instanceof IRRegister) regs.set(dstOp.name, null);
+    return true;
   }
 }

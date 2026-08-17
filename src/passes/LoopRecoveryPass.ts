@@ -148,7 +148,12 @@ export class LoopRecoveryPass {
     tail: number,
   ): Set<number> {
     const out = new Set<number>([header, tail]);
-    const work = [bbByAddr.get(tail)].filter((b): b is IRBasicBlock => !!b);
+    // Never expand backwards from the header: for a self-loop (tail ===
+    // header) the loop is just the header block, and its other predecessors
+    // (e.g. the preheader) are outside the loop.
+    const work = tail !== header
+      ? [bbByAddr.get(tail)].filter((b): b is IRBasicBlock => !!b)
+      : [];
 
     while (work.length > 0) {
       const block = work.pop()!;

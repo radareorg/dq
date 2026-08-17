@@ -21,4 +21,6 @@ export interface CallSiteFact {
   returnValue?: CallExpr;
   confidence: CallSiteConfidence;
   provenance: CallSiteProvenance[];
+  /** Addresses of instructions whose value was folded into the arguments. */
+  consumedAddrs?: number[];
 }

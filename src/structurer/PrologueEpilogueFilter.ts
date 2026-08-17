@@ -577,6 +577,156 @@ export class PrologueEpilogueFilter {
   }
 
   /**
+   * Remove assignments to condition-flag registers that no remaining
+   * statement reads. Branch conditions are recovered from comparison facts,
+   * so leftover ESIL flag writes (nf/zf/cf/vf/...) are dead unless some
+   * condition still references the flag by name.
+   */
+  removeDeadFlagAssignments(
+    stmts: AstNode[],
+    isFlagRegister: (name: string) => boolean,
+  ): void {
+    for (let pass = 0; pass < 8; pass++) {
+      const reads = new Set<string>();
+      for (const stmt of stmts) this.collectReadNames(stmt, reads);
+
+      let removed = false;
+      this.forEachStatementList(stmts, (list) => {
+        for (let i = list.length - 1; i >= 0; i--) {
+          const stmt = list[i];
+          if (stmt.kind !== AstKind.Assignment) continue;
+          const assignment = stmt as AssignmentNode;
+          const name = this.assignmentTargetName(assignment);
+          if (!name || !isFlagRegister(name)) continue;
+          if (reads.has(name)) continue;
+          if (this.exprContainsCall(assignment.value)) continue;
+          list.splice(i, 1);
+          removed = true;
+        }
+      });
+      if (!removed) break;
+    }
+  }
+
+  /**
+   * Remove register argument setup that a recovered callsite fact already
+   * folded into the call (e.g. `x0 = x19` right before `printf("fmt", ...)`).
+   * Argument registers are clobbered by the call itself, so the assignment is
+   * dead once the call carries a recovered argument for that slot and no
+   * statement in between reads the register.
+   */
+  removeCallConsumedArgAssignments(
+    stmts: AstNode[],
+    argumentIndex: (name: string) => number,
+  ): void {
+    this.forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        if (stmt.kind !== AstKind.Assignment) continue;
+        const assignment = stmt as AssignmentNode;
+        if (assignment.target.kind === AstKind.Deref) continue;
+        const name = this.assignmentTargetName(assignment);
+        if (!name) continue;
+        const argIdx = argumentIndex(name);
+        if (argIdx < 0) continue;
+        if (this.exprContainsCall(assignment.value)) continue;
+        if (this.consumedByFollowingCall(list, i + 1, name, argIdx)) {
+          list.splice(i, 1);
+        }
+      }
+    });
+  }
+
+  private consumedByFollowingCall(
+    list: AstNode[],
+    start: number,
+    name: string,
+    argIdx: number,
+  ): boolean {
+    const aliases = new Set([name]);
+    const alt = altWidthReg(name);
+    if (alt) aliases.add(alt);
+
+    for (let j = start; j < list.length; j++) {
+      const stmt = list[j];
+      if (stmt.kind === AstKind.ExprStmt) {
+        const expr = (stmt as ExprStmtNode).expr;
+        if (!expr || expr.kind !== AstKind.Call) return false;
+        const call = expr as CallExpr;
+        const reads = new Set<string>();
+        this.collectReadNames(call, reads);
+        // If the call still spells the register in its args, it is the use.
+        if (Array.from(aliases).some((a) => reads.has(a))) return false;
+        // Only treat the setup as consumed when the fact recovered a value
+        // for this argument slot.
+        return call.args.length > argIdx;
+      }
+      if (stmt.kind === AstKind.Assignment) {
+        const reads = new Set<string>();
+        this.collectReadNames(stmt, reads);
+        if (Array.from(aliases).some((a) => reads.has(a))) return false;
+        const targetName = this.assignmentTargetName(stmt as AssignmentNode);
+        if (targetName && aliases.has(targetName)) return false;
+        continue;
+      }
+      // Control flow or anything else: stay conservative.
+      return false;
+    }
+    return false;
+  }
+
+  /**
+   * Remove spill stores whose value a callsite fact consumed as an argument
+   * (recorded via CallSiteFact.consumedAddrs), provided the stored-to
+   * variable has no remaining readers.
+   */
+  removeConsumedCallsiteStores(
+    stmts: AstNode[],
+    consumedAddrs: Set<number>,
+  ): void {
+    if (consumedAddrs.size === 0) return;
+
+    const reads = new Set<string>();
+    for (const stmt of stmts) this.collectReadNames(stmt, reads);
+
+    this.forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        if (stmt.kind !== AstKind.Assignment) continue;
+        const addr = stmt.addrRange?.[0];
+        if (typeof addr !== "number" || !consumedAddrs.has(addr)) continue;
+        const assignment = stmt as AssignmentNode;
+        if (this.exprContainsCall(assignment.value)) continue;
+        const name = this.assignmentTargetName(assignment);
+        if (name && reads.has(name)) continue;
+        list.splice(i, 1);
+      }
+    });
+  }
+
+  private forEachStatementList(
+    stmts: AstNode[],
+    fn: (list: AstNode[]) => void,
+  ): void {
+    fn(stmts);
+    for (const stmt of stmts) {
+      if (stmt.kind === AstKind.If) {
+        const node = stmt as IfNode;
+        this.forEachStatementList(node.thenBlock.statements, fn);
+        if (node.elseBlock) {
+          this.forEachStatementList(node.elseBlock.statements, fn);
+        }
+      } else if (stmt.kind === AstKind.Loop) {
+        this.forEachStatementList((stmt as LoopNode).body.statements, fn);
+      } else if (stmt.kind === AstKind.Switch) {
+        for (const caseNode of (stmt as SwitchNode).cases) {
+          this.forEachStatementList(caseNode.body.statements, fn);
+        }
+      }
+    }
+  }
+
+  /**
    * Reduce statements without dropping assignments that feed later statements.
    */
   reduceToMeaningful(stmts: AstNode[]): AstNode[] {

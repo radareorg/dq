@@ -1,16 +1,17 @@
-# int i = 0; while (i < 3) { printf(...); i++; } return i;
+# int i = 0; while (i < 3) { printf("Count %d\n", i); i++; } return i;
+# Built with -O1 -fno-unroll-loops; same rendering tolerances as loop-for.
 binary: loop-while-{platform}
-status: broken              # loop recovery emits wrong structure
 checks:
   - has: "Count %d"
-  - matches: i\s*=\s*0
+  - matches: (for|while)\s*\(
+  - matches: \b\w+\s*=\s*0
   - any:
-      - matches: \bwhile\s*\(
-      - matches: \bfor\s*\(
-  - any:
-      - matches: i\+\+
-      - matches: i\s*=\s*i\s*\+\s*1
+      - matches: \+\+
+      - matches: \w+\s*=\s*\w+\s*\+\s*1
   - any:
       - matches: '<\s*3'
       - matches: '<=\s*2'
-  - matches: return\s+i\b
+      - matches: '!=\s*3'
+  - matches: return\s+(i\b|3)
+  - lacks-match: \b[nzcv]f\s*=
+  - lacks-match: ^\s*\w+\s*=\s*\w+;\s*$

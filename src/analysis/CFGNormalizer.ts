@@ -67,20 +67,22 @@ export class CFGNormalizer {
         }
       }
 
-      if (this.endsInBranch(block)) {
-        for (const target of [block.jump, block.fail]) {
-          if (typeof target !== "number" || !blockAddrs.has(target)) {
-            continue;
-          }
-          if (!succs.has(target)) {
-            edgeFacts.set(target, {
-              target,
-              confidence: this.edgeConfidence(blocks, target),
-              provenance: ["near-branch-repair"],
-            });
-          }
-          succs.add(target);
+      // radare2's agfj carries edges as block-level jump/fail rather than a
+      // succs list: `jump` is also the continuation of fallthrough blocks
+      // (e.g. a loop preheader), so record the edges for every block.
+      const endsInBranch = this.endsInBranch(block);
+      for (const target of [block.jump, block.fail]) {
+        if (typeof target !== "number" || !blockAddrs.has(target)) {
+          continue;
         }
+        if (!succs.has(target)) {
+          edgeFacts.set(target, {
+            target,
+            confidence: this.edgeConfidence(blocks, target),
+            provenance: [endsInBranch ? "near-branch-repair" : "fallthrough"],
+          });
+        }
+        succs.add(target);
       }
 
       block.succs = Array.from(succs);

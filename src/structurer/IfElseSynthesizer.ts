@@ -237,7 +237,12 @@ export class IfElseSynthesizer {
   ): number | undefined {
     const addr = stmt.addrRange[0];
     if (addr === 0) return undefined;
-    const bb = blocks.find((b) => addr >= b.addr && addr <= b.endAddr);
+    // endAddr is exclusive (it is the end of the last instruction, i.e. the
+    // next block's start), so a `<=` test would claim the successor block's
+    // first statement for this block.
+    const bb = blocks.find((b) =>
+      addr === b.addr || (addr > b.addr && addr < b.endAddr)
+    );
     return bb?.addr;
   }
 

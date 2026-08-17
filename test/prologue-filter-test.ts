@@ -4,17 +4,22 @@
 import {
   AssignmentNode,
   AstKind,
+  BinaryExpr,
   BlockNode,
   CallExpr,
   ConstExpr,
   ContinueNode,
   ExprStmtNode,
+  LoopNode,
+  LoopType,
   MemExpr,
   ReturnNode,
   SwitchCase,
   SwitchNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { isFlagReg } from "../src/arch/ArchUtils.ts";
 import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -117,4 +122,171 @@ filter.removeCallsConsumedByLaterExpressions(consumedStmts);
 assert(
   "removes standalone call consumed by later expression",
   consumedStmts.length === 1 && consumedStmts[0].addrRange[0] === 0x104,
+);
+
+// --- flag-register write filtering ------------------------------------------
+
+const flagLoopBody = new BlockNode([0x10, 0x20], [
+  new ExprStmtNode(
+    [0x10, 0x14],
+    new CallExpr([0x10, 0x14], "printf", [new ConstExpr([0, 0], "%d")]),
+  ),
+  new AssignmentNode(
+    [0x14, 0x18],
+    new VarRefExpr([0, 0], "vf"),
+    new BinaryExpr(
+      [0, 0],
+      BinaryOperator.Shr,
+      new VarRefExpr([0, 0], "w20"),
+      new ConstExpr([0, 0], 31),
+    ),
+  ),
+]);
+const flagLoop = new LoopNode(
+  [0x10, 0x20],
+  LoopType.For,
+  undefined,
+  new BinaryExpr(
+    [0, 0],
+    BinaryOperator.Ne,
+    new VarRefExpr([0, 0], "w20"),
+    new ConstExpr([0, 0], 3),
+  ),
+  undefined,
+  flagLoopBody,
+);
+const flagStmts: import("../src/ast/HighLevelAST.ts").AstNode[] = [
+  flagLoop,
+  new ReturnNode([0x20, 0x24], new ConstExpr([0, 0], 3)),
+];
+filter.removeDeadFlagAssignments(flagStmts, isFlagReg);
+assert(
+  "removes dead flag write inside loop body",
+  flagLoopBody.statements.length === 1 &&
+    flagLoopBody.statements[0].kind === AstKind.ExprStmt,
+);
+
+const readFlagAssign = new AssignmentNode(
+  [0x30, 0x34],
+  new VarRefExpr([0, 0], "zf"),
+  new ConstExpr([0, 0], 1),
+);
+const readFlagStmts: import("../src/ast/HighLevelAST.ts").AstNode[] = [
+  readFlagAssign,
+  new ReturnNode([0x34, 0x38], new VarRefExpr([0, 0], "zf")),
+];
+filter.removeDeadFlagAssignments(readFlagStmts, isFlagReg);
+assert(
+  "keeps flag write that is still read",
+  readFlagStmts.length === 2 && readFlagStmts[0] === readFlagAssign,
+);
+
+// --- call-consumed argument setup -------------------------------------------
+
+const argIndexOf = (name: string): number => {
+  const match = name.match(/^[wx]([0-7])$/);
+  return match ? Number(match[1]) : -1;
+};
+
+const argSetupStmts: import("../src/ast/HighLevelAST.ts").AstNode[] = [
+  new AssignmentNode(
+    [0x40, 0x44],
+    new VarRefExpr([0, 0], "x0"),
+    new VarRefExpr([0, 0], "x19"),
+  ),
+  new ExprStmtNode(
+    [0x44, 0x48],
+    new CallExpr([0x44, 0x48], "printf", [new ConstExpr([0, 0], "fmt")]),
+  ),
+];
+filter.removeCallConsumedArgAssignments(argSetupStmts, argIndexOf);
+assert(
+  "removes arg-register setup folded into call fact",
+  argSetupStmts.length === 1 && argSetupStmts[0].kind === AstKind.ExprStmt,
+);
+
+const spelledArgStmts: import("../src/ast/HighLevelAST.ts").AstNode[] = [
+  new AssignmentNode(
+    [0x50, 0x54],
+    new VarRefExpr([0, 0], "x0"),
+    new VarRefExpr([0, 0], "x19"),
+  ),
+  new ExprStmtNode(
+    [0x54, 0x58],
+    new CallExpr([0x54, 0x58], "printf", [new VarRefExpr([0, 0], "x0")]),
+  ),
+];
+filter.removeCallConsumedArgAssignments(spelledArgStmts, argIndexOf);
+assert(
+  "keeps arg-register setup when call still spells the register",
+  spelledArgStmts.length === 2,
+);
+
+const unrecoveredArgStmts: import("../src/ast/HighLevelAST.ts").AstNode[] = [
+  new AssignmentNode(
+    [0x60, 0x64],
+    new VarRefExpr([0, 0], "x1"),
+    new VarRefExpr([0, 0], "x19"),
+  ),
+  new ExprStmtNode(
+    [0x64, 0x68],
+    new CallExpr([0x64, 0x68], "printf", [new ConstExpr([0, 0], "fmt")]),
+  ),
+];
+filter.removeCallConsumedArgAssignments(unrecoveredArgStmts, argIndexOf);
+assert(
+  "keeps arg-register setup when fact has no value for that slot",
+  unrecoveredArgStmts.length === 2,
+);
+
+// --- consumed callsite spill stores -----------------------------------------
+
+const spillBody = new BlockNode([0x70, 0x80], [
+  new AssignmentNode(
+    [0x70, 0x74],
+    new VarRefExpr([0, 0], "var_0h"),
+    new VarRefExpr([0, 0], "x20"),
+  ),
+  new ExprStmtNode(
+    [0x74, 0x78],
+    new CallExpr([0x74, 0x78], "printf", [
+      new ConstExpr([0, 0], "fmt"),
+      new VarRefExpr([0, 0], "x20"),
+    ]),
+  ),
+]);
+const spillLoop = new LoopNode(
+  [0x70, 0x80],
+  LoopType.For,
+  undefined,
+  undefined,
+  undefined,
+  spillBody,
+);
+filter.removeConsumedCallsiteStores([spillLoop], new Set([0x70]));
+assert(
+  "removes spill store consumed by callsite fact",
+  spillBody.statements.length === 1 &&
+    spillBody.statements[0].kind === AstKind.ExprStmt,
+);
+
+const namedSpill = new AssignmentNode(
+  [0x90, 0x94],
+  new VarRefExpr([0, 0], "arg"),
+  new VarRefExpr([0, 0], "x8"),
+);
+const namedSpillStmts: import("../src/ast/HighLevelAST.ts").AstNode[] = [
+  namedSpill,
+  new ExprStmtNode(
+    [0x94, 0x98],
+    new CallExpr([0x94, 0x98], "printf", [
+      new ConstExpr([0, 0], "fmt"),
+      new VarRefExpr([0, 0], "arg"),
+    ]),
+  ),
+];
+filter.removeConsumedCallsiteStores(namedSpillStmts, new Set([0x90]));
+assert(
+  "keeps store whose variable still has readers",
+  namedSpillStmts.length === 2 && namedSpillStmts[0] === namedSpill,
 );

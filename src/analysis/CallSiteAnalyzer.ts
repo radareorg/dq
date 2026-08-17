@@ -3,6 +3,7 @@
 
 import {
   AssignExpression,
+  ConstantExpression,
   IRExpression,
   IRInstruction,
   IROpcode,
@@ -31,6 +32,8 @@ export interface CallSiteAnalyzerContext {
   cfSynthesizer: ControlFlowSynthesizer;
   argSnapshots?: Map<number, CallSiteSnapshot>;
   currentFunctionParams?: Array<{ name: string }>;
+  /** Instruction addrs already materialized elsewhere (e.g. ternary decls). */
+  consumedInstAddrs?: ReadonlySet<number>;
 }
 
 export interface CallSiteSnapshot {
@@ -42,6 +45,7 @@ interface RecoveredArgs {
   args: any[];
   confidence: CallSiteConfidence;
   provenance: CallSiteProvenance[];
+  consumedAddrs?: number[];
 }
 
 export class CallSiteAnalyzer {
@@ -62,6 +66,7 @@ export class CallSiteAnalyzer {
         args: recovered.args,
         confidence: recovered.confidence,
         provenance: recovered.provenance,
+        consumedAddrs: recovered.consumedAddrs,
       };
       fact.returnValue = new CallExpr(
         [inst.addr, inst.endAddr],
@@ -233,7 +238,9 @@ export class CallSiteAnalyzer {
       const expr = this.snapshotRegisterValue(snapshot.regs, reg);
       if (!expr) break;
 
-      const mapped = this.ctx.exprMapper.mapExpr(expr);
+      const mapped = this.ctx.exprMapper.mapExpr(
+        this.chaseSnapshotValue(snapshot, expr),
+      );
       if (mapped === undefined) break;
       args.push(mapped);
     }
@@ -241,6 +248,32 @@ export class CallSiteAnalyzer {
     return args.length > 0
       ? { args, confidence: "high", provenance: ["reaching-def-register"] }
       : this.emptyRecovery();
+  }
+
+  /**
+   * Follow register-to-register copy chains through the snapshot until a
+   * constant definition is reached (e.g. x0 <- x19 <- &"fmt"). Returns the
+   * original expression when the chain does not end in a constant, so plain
+   * register copies keep their register spelling.
+   */
+  private chaseSnapshotValue(
+    snapshot: CallSiteSnapshot,
+    expr: IRExpression,
+  ): IRExpression {
+    const visited = new Set<string>();
+    let current: IRExpression = expr;
+
+    while (current instanceof RegisterExpression) {
+      const name = current.register.name;
+      if (visited.has(name)) break;
+      visited.add(name);
+
+      const next = this.snapshotRegisterValue(snapshot.regs, name);
+      if (!next) break;
+      current = next;
+    }
+
+    return current instanceof ConstantExpression ? current : expr;
   }
 
   private snapshotRegisterValue(
@@ -299,8 +332,14 @@ export class CallSiteAnalyzer {
 
     const secondArg = this.recoverSecondArgFromLocals(callIdx);
     if (secondArg) {
-      args.push(secondArg);
+      args.push(secondArg.arg);
       recovered.provenance.push("local-store");
+      if (secondArg.consumedAddr !== undefined) {
+        recovered.consumedAddrs = [
+          ...(recovered.consumedAddrs || []),
+          secondArg.consumedAddr,
+        ];
+      }
     }
   }
 
@@ -435,7 +474,9 @@ export class CallSiteAnalyzer {
     return undefined;
   }
 
-  private recoverSecondArgFromLocals(callIdx: number): any {
+  private recoverSecondArgFromLocals(
+    callIdx: number,
+  ): { arg: any; consumedAddr?: number } | undefined {
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
       const prev = this.ctx.currentInsts[j];
       if (!(prev.expr instanceof AssignExpression)) continue;
@@ -443,11 +484,86 @@ export class CallSiteAnalyzer {
       const slot = stackStoreSlotFromInstruction(prev);
       if (!slot) continue;
 
+      // When the store was already materialized as a named variable
+      // definition (e.g. a ternary initializer decl), reference the variable.
       const name = this.ctx.localVarMap.getSlot(slot);
-      if (name) return new VarRefExpr([0, 0], name);
+      if (name && this.ctx.consumedInstAddrs?.has(prev.addr)) {
+        return { arg: new VarRefExpr([0, 0], name) };
+      }
+
+      // Otherwise prefer the stored value itself (variadic args travel
+      // through stack slots), so the spill store can be folded away as
+      // consumed. Resolve the value through the reaching-defs snapshot when
+      // that yields a named local or constant instead of a raw register.
+      const src = prev.expr.src;
+      if (
+        src instanceof RegisterExpression || src instanceof ConstantExpression
+      ) {
+        const resolved = this.resolveStoredValue(prev, src);
+        if (resolved !== undefined) {
+          return { arg: resolved, consumedAddr: prev.addr };
+        }
+      }
+
+      // A stored register that is merely a scratch copy of some other value
+      // has no meaningful name of its own; reference the slot instead. When
+      // the register is the canonical home of a live value (no simpler
+      // reaching definition), its spelling is the honest rendering.
+      if (
+        name && src instanceof RegisterExpression &&
+        this.storedRegisterIsCopy(prev, src)
+      ) {
+        return { arg: new VarRefExpr([0, 0], name) };
+      }
+
+      if (
+        src instanceof RegisterExpression || src instanceof ConstantExpression
+      ) {
+        const mapped = this.ctx.exprMapper.mapExpr(src);
+        if (mapped !== undefined) {
+          return { arg: mapped, consumedAddr: prev.addr };
+        }
+      }
+
+      if (name) return { arg: new VarRefExpr([0, 0], name) };
     }
 
     return undefined;
+  }
+
+  private resolveStoredValue(
+    store: IRInstruction,
+    src: IRExpression,
+  ): any | undefined {
+    if (!(src instanceof RegisterExpression)) return undefined;
+
+    const snapshot = this.ctx.argSnapshots?.get(store.addr);
+    if (!snapshot) return undefined;
+
+    const value = this.snapshotRegisterValue(
+      snapshot.regs,
+      src.register.name,
+    );
+    if (!value || value instanceof RegisterExpression) return undefined;
+
+    const mapped = this.ctx.exprMapper.mapExpr(value);
+    if (mapped instanceof VarRefExpr || mapped instanceof ConstExpr) {
+      return mapped;
+    }
+    return undefined;
+  }
+
+  private storedRegisterIsCopy(
+    store: IRInstruction,
+    src: RegisterExpression,
+  ): boolean {
+    const snapshot = this.ctx.argSnapshots?.get(store.addr);
+    if (!snapshot) return false;
+    const value = this.snapshotRegisterValue(
+      snapshot.regs,
+      src.register.name,
+    );
+    return value instanceof RegisterExpression;
   }
 
   private emptyRecovery(): RecoveredArgs {
