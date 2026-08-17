@@ -1,0 +1,12 @@
+# do { printf; i++ } while (i < argc): body must run once even when argc == 0,
+# so a faithful rendering needs a post-test loop (do/while), not a pre-test for.
+program: do-while.c
+cflags: [-O1, -fno-unroll-loops]
+status: broken               # rendered as pre-test for-loop; *(8) artifact
+checks:
+  - has: "tick %d"
+  - matches: \bdo\b
+  - matches: \bwhile\s*\(
+  - matches: \breturn\b
+  - lacks-match: \b[nzcv]f\s*=
+  - lacks-match: \*\(\s*\d+\s*\)

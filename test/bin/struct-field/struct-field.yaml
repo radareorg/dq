@@ -1,0 +1,14 @@
+# struct point { int x; int y; } passed by pointer to a noinline reader.
+program: struct-field.c
+cflags: [-O1]
+function: sym.manhattan sym._manhattan   # p->x + p->y; linux / darwin names
+status: broken               # field loads misfold base reg: *(4) instead of *(p + 4)
+checks:
+  - any:                      # two-field read+add, struct-style or raw offsets
+      - matches: '->\s*\w+'
+      - matches: \*\(\s*\w+\s*\+\s*4\s*\)
+      - matches: \[\s*1\s*\]
+  - matches: \+
+  - matches: \breturn\b
+  - lacks-match: \b[nzcv]f\s*=
+  - lacks-match: \*\(\s*\d+\s*\)   # no derefs of literal small addresses

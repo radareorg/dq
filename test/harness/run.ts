@@ -76,6 +76,10 @@ async function decompile(
   binary: string,
 ): Promise<string | null> {
   const pluginPath = plugin.startsWith("/") ? plugin : `${testDir}/${plugin}`;
+  // "function" may list candidate symbol names (e.g. "sym.fib sym._fib" for
+  // linux/darwin mangling); seeking a missing flag keeps the offset, so
+  // seeking each candidate in turn lands on whichever exists.
+  const seeks = spec.function.split(/\s+/).flatMap((fn) => ["-c", `s ${fn}`]);
   const cmd = [
     Deno.env.get("R2") || "r2",
     "-e",
@@ -85,8 +89,7 @@ async function decompile(
     "-q",
     "-c",
     "aaa",
-    "-c",
-    `s ${spec.function}`,
+    ...seeks,
     "-c",
     "af",
     "-c",
