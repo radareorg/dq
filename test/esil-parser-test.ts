@@ -364,6 +364,63 @@ function runTests(): void {
     return expr === undefined && parser.unliftedTokens.includes("GOTO");
   });
 
+  // Real arm64 "ldp w8, w9, [x0]" ESIL carries TWO loads in one string;
+  // parseAll must expose both assignments in program order.
+  test("parseAll returns both ldp assignments", () => {
+    const all = parser.parseAll("0,x0,+,[4],w8,=,4,0,x0,+,+,[4],w9,=");
+    if (all.length !== 2) return false;
+    const [first, second] = all as AssignExpression[];
+    return first instanceof AssignExpression &&
+      second instanceof AssignExpression &&
+      (first.dst as RegisterExpression).register.name === "w8" &&
+      (second.dst as RegisterExpression).register.name === "w9";
+  });
+
+  // Nested additive address trees must keep the base register: the second
+  // ldp load address is ((0 + x0) + 4) -> base=x0, offset=4, not *(4).
+  test("ldp second load keeps base register", () => {
+    const all = parser.parseAll("0,x0,+,[4],w8,=,4,0,x0,+,+,[4],w9,=");
+    const second = all[1] as AssignExpression;
+    const mem = second.src as MemoryExpression;
+    return mem instanceof MemoryExpression &&
+      mem.memref.base?.name === "x0" &&
+      mem.memref.offset === 4;
+  });
+
+  // Real arm64 "stp x21, x22, [sp]" ESIL is two stores; both must
+  // survive with correct slot offsets (sp+0 and sp+8).
+  test("parseAll returns both stp stores", () => {
+    const all = parser.parseAll("x21,sp,0,+,=[8],x22,sp,0,+,8,+,=[8]");
+    if (all.length !== 2) return false;
+    const [first, second] = all as AssignExpression[];
+    const m0 = first.dst as any;
+    const m1 = second.dst as any;
+    return m0?.base?.name === "sp" && m0?.offset === 0 &&
+      (first.src as RegisterExpression).register.name === "x21" &&
+      m1?.base?.name === "sp" && m1?.offset === 8 &&
+      (second.src as RegisterExpression).register.name === "x22";
+  });
+
+  // Epilogue "ldp x29, x30, [var_30h]": address (8 + (48 + sp)) must
+  // fold to base=sp offset=56 rather than dropping the register.
+  test("nested add address folds regs and offsets", () => {
+    const all = parser.parseAll("8,48,sp,+,+,[8],lr,=");
+    const assign = all[0] as AssignExpression;
+    const mem = assign.src as MemoryExpression;
+    return mem instanceof MemoryExpression &&
+      mem.memref.base?.name === "sp" &&
+      mem.memref.offset === 56;
+  });
+
+  // parse() keeps its historical contract: the LAST non-flag assignment.
+  test("parse returns last assignment of multi-effect string", () => {
+    const expr = parser.parse(
+      "0,x0,+,[4],w8,=,4,0,x0,+,+,[4],w9,=",
+    ) as AssignExpression;
+    return expr instanceof AssignExpression &&
+      (expr.dst as RegisterExpression).register.name === "w9";
+  });
+
   if (failures > 0) {
     throw new Error(`${failures} ESIL parser tests failed`);
   }

@@ -2,7 +2,6 @@
 # so a faithful rendering needs a post-test loop (do/while), not a pre-test for.
 program: do-while.c
 cflags: [-O1, -fno-unroll-loops]
-status: broken               # rendered as pre-test for-loop; *(8) artifact
 checks:
   - has: "tick %d"
   - matches: \bdo\b

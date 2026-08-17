@@ -4,9 +4,12 @@
 import {
   AssignExpression,
   ConstantExpression,
+  instructionExprs,
   IRExpression,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
+  MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.ts";
 import { CallExpr, ConstExpr, VarRefExpr } from "../ast/HighLevelAST.ts";
@@ -19,6 +22,7 @@ import { CallArgRecovery } from "../structurer/CallArgRecovery.ts";
 import { ControlFlowSynthesizer } from "../structurer/ControlFlowSynthesizer.ts";
 import { ExprMapper } from "../structurer/ExprMapper.ts";
 import {
+  stackSlotFromMemoryRef,
   StackSlotNameMap,
   stackStoreSlotFromInstruction,
 } from "../structurer/StackSlot.ts";
@@ -330,6 +334,20 @@ export class CallSiteAnalyzer {
       return;
     }
 
+    // Variadic arguments travel through outgoing stack slots (sp+0, sp+8,
+    // ...); collect every spill store feeding this call, in slot order.
+    const spills = this.collectVarargSpills(callIdx);
+    if (spills.length > 0) {
+      const consumed = new Set(recovered.consumedAddrs || []);
+      for (const spill of spills) {
+        args.push(spill.arg);
+        if (spill.consumedAddr !== undefined) consumed.add(spill.consumedAddr);
+      }
+      recovered.provenance.push("local-store");
+      recovered.consumedAddrs = [...consumed];
+      return;
+    }
+
     const secondArg = this.recoverSecondArgFromLocals(callIdx);
     if (secondArg) {
       args.push(secondArg.arg);
@@ -341,6 +359,83 @@ export class CallSiteAnalyzer {
         ];
       }
     }
+  }
+
+  /**
+   * Stack-slot spill stores that feed a variadic call: scan back within the
+   * call's own block for stores to non-negative stack-pointer offsets and
+   * keep the contiguous run of argument slots starting at sp+0. Stops at
+   * control flow or another call so unrelated saves (e.g. prologue stp
+   * pairs) are not misread as arguments.
+   */
+  private collectVarargSpills(
+    callIdx: number,
+  ): Array<{ arg: any; consumedAddr?: number }> {
+    const found = new Map<number, { arg: any; consumedAddr?: number }>();
+    for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
+      const inst = this.ctx.currentInsts[j];
+      if (!inst) break;
+      if (
+        inst.opcode === IROpcode.Call || inst.isCall() ||
+        inst.opcode === IROpcode.CJmp || inst.opcode === IROpcode.Jmp
+      ) {
+        break;
+      }
+      for (const e of instructionExprs(inst)) {
+        if (!(e instanceof AssignExpression)) continue;
+        const dst = e.dst as any;
+        const mr = dst instanceof MemoryExpression
+          ? dst.memref
+          : (dst instanceof IRMemoryRef ? dst : undefined);
+        if (!mr?.base || typeof mr.offset !== "number" || mr.offset < 0) {
+          continue;
+        }
+        const base = mr.base.name?.toLowerCase();
+        if (!this.ctx.callArgRecovery.isStackPointer(base)) continue;
+        if (found.has(mr.offset)) continue;
+        const arg = this.varargSpillValue(inst, mr, e.src);
+        if (arg !== undefined) {
+          found.set(mr.offset, { arg, consumedAddr: inst.addr });
+        }
+      }
+    }
+
+    const slotSize = 8;
+    const run: Array<{ arg: any; consumedAddr?: number }> = [];
+    for (let off = 0; found.has(off); off += slotSize) {
+      run.push(found.get(off)!);
+    }
+    return run;
+  }
+
+  private varargSpillValue(
+    store: IRInstruction,
+    memref: IRMemoryRef,
+    src: IRExpression,
+  ): any | undefined {
+    const slot = stackSlotFromMemoryRef(memref);
+    const name = slot ? this.ctx.localVarMap.getSlot(slot) : undefined;
+    if (name && this.ctx.consumedInstAddrs?.has(store.addr)) {
+      return new VarRefExpr([0, 0], name);
+    }
+    if (
+      src instanceof RegisterExpression || src instanceof ConstantExpression
+    ) {
+      const resolved = this.resolveStoredValue(store, src);
+      if (resolved !== undefined) return resolved;
+    }
+    if (
+      name && src instanceof RegisterExpression &&
+      this.storedRegisterIsCopy(store, src)
+    ) {
+      return new VarRefExpr([0, 0], name);
+    }
+    if (
+      src instanceof RegisterExpression || src instanceof ConstantExpression
+    ) {
+      return this.ctx.exprMapper.mapExpr(src);
+    }
+    return name ? new VarRefExpr([0, 0], name) : undefined;
   }
 
   private isCallSiteCandidate(inst: IRInstruction): boolean {

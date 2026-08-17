@@ -110,7 +110,12 @@ export class GotoLabeler {
   }
 
   private rangeContains(node: AstNode, target: number): boolean {
-    return node.addrRange[0] <= target && target <= node.addrRange[1];
+    // addrRange[1] is the exclusive end (start of the next instruction),
+    // except for zero-length ranges.
+    if (node.addrRange[0] === node.addrRange[1]) {
+      return node.addrRange[0] === target;
+    }
+    return node.addrRange[0] <= target && target < node.addrRange[1];
   }
 
   private listContainsTarget(stmts: AstNode[], target: number): boolean {

@@ -1,7 +1,6 @@
 # Two nested counted loops; inner bound 4, outer bound argc.
 program: nested-loop.c
 cflags: [-O1, -fno-unroll-loops]
-status: broken               # inner/outer loops stay as gotos; printf loses an arg; *(8) artifact
 checks:
   - has: "cell %d %d"
   - count: {matches: '\b(for|while)\s*\(', min: 2}   # both loops recovered

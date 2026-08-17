@@ -295,11 +295,27 @@ ${pad}}`;
       }
       case AstKind.Deref: {
         const n = node as MemExpr;
-        return `*(${this.generateExpression(n.expr, indentLevel)})`;
+        const inner = this.generateExpression(n.expr, indentLevel);
+        // Drop redundant parentheses: "*((a + b))" -> "*(a + b)"
+        return `*(${this.stripOuterParens(inner)})`;
       }
       default:
         return "/* unsupported expr */";
     }
+  }
+
+  /** Remove one level of parentheses when they wrap the whole expression. */
+  private stripOuterParens(text: string): string {
+    if (!text.startsWith("(") || !text.endsWith(")")) return text;
+    let depth = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === "(") depth++;
+      else if (text[i] === ")") {
+        depth--;
+        if (depth === 0 && i !== text.length - 1) return text;
+      }
+    }
+    return text.slice(1, -1);
   }
 
   /**

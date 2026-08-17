@@ -44,6 +44,24 @@ export class AstFixup {
     }
   }
 
+  /**
+   * Drop declarations whose variable is no longer referenced by any other
+   * statement (their uses may have been filtered out after the declarations
+   * were created).
+   */
+  pruneUnusedDeclarations(stmts: AstNode[]): void {
+    for (let i = stmts.length - 1; i >= 0; i--) {
+      const s = stmts[i];
+      if (s.kind !== AstKind.VariableDecl) continue;
+      const decl = s as VariableDeclNode;
+      if (decl.initializer !== undefined) continue;
+      const others = stmts.filter((x) => x !== s);
+      if (!this.collectVarRefs(others).has(decl.name)) {
+        stmts.splice(i, 1);
+      }
+    }
+  }
+
   private collectVarRefs(node: any): Set<string> {
     const refs = new Set<string>();
     const collect = (n: any) => {

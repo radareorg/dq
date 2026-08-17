@@ -1,4 +1,5 @@
 # General
+/radare2
 test/.out
 test/.build
 plugin.r2.js

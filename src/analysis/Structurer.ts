@@ -139,8 +139,8 @@ export class Structurer {
       for (let i = 0; i < bb.instructions.length; i++) {
         const inst = bb.instructions[i];
         if (ternaryConsumedAddrs.has(inst.addr)) continue;
-        const stmt = this.instMapper.mapInstruction(inst, bb, i);
-        if (stmt) fnNode.body.statements.push(stmt);
+        const stmts = this.instMapper.mapInstructionStmts(inst, bb, i);
+        for (const stmt of stmts) fnNode.body.statements.push(stmt);
       }
     }
 
@@ -218,8 +218,17 @@ export class Structurer {
     this.prologueFilter.foldReturnRegisterUses(filtered);
     this.prologueFilter.removeCallsConsumedByReturn(filtered);
 
+    // Drop epilogue restores of callee-saved registers (their prologue
+    // saves were filtered, leaving loads from never-written slots).
+    const slotNames = new Set(this.localVarMap.values());
+    this.prologueFilter.removeUnpairedSlotRestores(
+      filtered,
+      (name) => slotNames.has(name),
+    );
+
     // Reduce to meaningful statements
     const reduced = this.prologueFilter.reduceToMeaningful(filtered);
+    this.astFixup.pruneUnusedDeclarations(reduced);
     this.gotoLabeler.labelGotos(new BlockNode(fnNode.body.addrRange, reduced));
 
     // Ensure return statement

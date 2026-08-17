@@ -81,6 +81,8 @@ export class EsilParser {
   private log = new Logger("EsilParser");
   /** Tokens of the last parse() that could not be lifted to IR. */
   unliftedTokens: string[] = [];
+  /** True when the last parse() wrote condition-flag registers. */
+  wroteFlags = false;
   /** Expression whose result set r2's cur/old flag state (==, =, op-assigns). */
   private lastResult?: IRExpression;
   /** Set by BREAK to stop evaluating the rest of the ESIL string. */
@@ -96,7 +98,20 @@ export class EsilParser {
    * falling back to the top of the stack. Undefined if empty.
    */
   parse(esil: string, addr?: number): IRExpression | undefined {
-    if (!esil) return;
+    const all = this.parseAll(esil, addr);
+    return all.length > 0 ? all[all.length - 1] : undefined;
+  }
+
+  /**
+   * Parse a comma-separated ESIL string and return ALL top-level effect
+   * expressions in program order: every assignment/store to a non-flag
+   * location. Multi-assignment instructions (e.g. arm64 ldp/stp) produce
+   * more than one entry. Falls back to the top of the stack when the
+   * string produced no non-flag assignment. Empty array if empty.
+   */
+  parseAll(esil: string, addr?: number): IRExpression[] {
+    this.wroteFlags = false;
+    if (!esil) return [];
     this.unliftedTokens = [];
     this.lastResult = undefined;
     this.stopped = false;
@@ -104,7 +119,15 @@ export class EsilParser {
     const tokens = this.tokenize(esil);
     const stack: IRExpression[] = [];
     this.parseTokens(tokens, stack);
-    return this.pickResult(stack);
+    this.wroteFlags = stack.some(
+      (e) => e instanceof AssignExpression && this.isFlagDst(e.dst),
+    );
+    const effects = stack.filter(
+      (e) => e instanceof AssignExpression && !this.isFlagDst(e.dst),
+    );
+    if (effects.length > 0) return effects;
+    const top = this.pickResult(stack);
+    return top ? [top] : [];
   }
 
   /** Split ESIL string into meaningful tokens. */
@@ -599,17 +622,12 @@ export class EsilParser {
       addrExpr instanceof BinaryOpExpression &&
       (addrExpr.op === BinaryOperator.Add || addrExpr.op === BinaryOperator.Sub)
     ) {
-      const isSub = addrExpr.op === BinaryOperator.Sub;
-      const left = this.memoryTerm(addrExpr.left, 1);
-      const right = this.memoryTerm(addrExpr.right, isSub ? -1 : 1);
-      const regs = [...left.regs, ...right.regs];
-      const scaled = left.scaled || right.scaled;
-      const base = regs[0];
-      const index = scaled?.index || regs[1];
-      const scale = scaled?.scale || 1;
-      const offset = left.offset + right.offset;
+      const t = this.memoryTerm(addrExpr, 1);
+      const base = t.regs[0];
+      const index = t.scaled?.index || t.regs[1];
+      const scale = t.scaled?.scale || 1;
 
-      return new IRMemoryRef(base, offset, index, scale, size);
+      return new IRMemoryRef(base, t.offset, index, scale, size);
     }
 
     // Default case: create a memory reference with just the size
@@ -635,6 +653,24 @@ export class EsilParser {
       return { regs: [], offset: Number(expr.constant.value) * sign };
     }
 
+    // Recurse into nested additive trees so addresses like
+    // ((0 + x0) + 4) keep both the base register and the offset.
+    if (
+      expr instanceof BinaryOpExpression &&
+      (expr.op === BinaryOperator.Add || expr.op === BinaryOperator.Sub)
+    ) {
+      const rightSign: 1 | -1 = expr.op === BinaryOperator.Sub
+        ? (sign === 1 ? -1 : 1)
+        : sign;
+      const left = this.memoryTerm(expr.left, sign);
+      const right = this.memoryTerm(expr.right, rightSign);
+      return {
+        regs: [...left.regs, ...right.regs],
+        offset: left.offset + right.offset,
+        scaled: left.scaled || right.scaled,
+      };
+    }
+
     if (expr instanceof BinaryOpExpression && expr.op === BinaryOperator.Mul) {
       const index = expr.left instanceof RegisterExpression
         ? expr.left.register
@@ -644,6 +680,20 @@ export class EsilParser {
         : undefined;
       if (index && scale !== undefined) {
         return { regs: [], offset: 0, scaled: { index, scale } };
+      }
+    }
+
+    // Shifted index registers (e.g. arm64 "ldr w8, [x9, w8, uxtw 2]"
+    // lifts to x9 + (w8 << 2)): treat as a scaled index.
+    if (expr instanceof BinaryOpExpression && expr.op === BinaryOperator.Shl) {
+      const index = expr.left instanceof RegisterExpression
+        ? expr.left.register
+        : undefined;
+      const shift = expr.right instanceof ConstantExpression
+        ? Number(expr.right.constant.value)
+        : undefined;
+      if (index && shift !== undefined && shift >= 0 && shift < 32) {
+        return { regs: [], offset: 0, scaled: { index, scale: 1 << shift } };
       }
     }
 

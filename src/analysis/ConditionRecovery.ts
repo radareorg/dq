@@ -1,5 +1,13 @@
 import { BinaryExpr, ConstExpr, ExprNode } from "../ast/HighLevelAST.ts";
-import { IRConstant, IRInstruction, IROpcode } from "../ir/IR.ts";
+import {
+  AssignExpression,
+  BinaryOpExpression,
+  ConstantExpression,
+  IRConstant,
+  IRInstruction,
+  IROpcode,
+  RegisterExpression,
+} from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 
 export interface BranchConditionFact {
@@ -80,7 +88,8 @@ export class ConditionRecovery {
     consumer: IRInstruction,
     cmp: IRInstruction,
   ): BinaryExpr | undefined {
-    if (!cmp?.operands || cmp.operands.length < 2) return undefined;
+    const operands = this.compareOperands(cmp);
+    if (!operands) return undefined;
 
     const code = this.conditionCode(consumer);
     const op = code ? this.conditionOperator(code) : undefined;
@@ -89,9 +98,41 @@ export class ConditionRecovery {
     return new BinaryExpr(
       [consumer.addr, consumer.endAddr],
       op,
-      this.mapOperandFn(cmp.operands[0]),
-      this.mapOperandFn(cmp.operands[1]),
+      this.mapOperandFn(operands[0]),
+      this.mapOperandFn(operands[1]),
     );
+  }
+
+  /**
+   * Operand pair whose subtraction set the flags: explicit cmp operands,
+   * or the subtrahend/minuend of flag-setting arithmetic (arm64 subs).
+   */
+  private compareOperands(cmp: IRInstruction): [any, any] | undefined {
+    if (cmp.opcode === IROpcode.Cmp) {
+      return cmp.operands && cmp.operands.length >= 2
+        ? [cmp.operands[0], cmp.operands[1]]
+        : undefined;
+    }
+    if (!cmp.setsFlags || !(cmp.expr instanceof AssignExpression)) {
+      return undefined;
+    }
+    const src = cmp.expr.src;
+    if (
+      !(src instanceof BinaryOpExpression) || src.op !== BinaryOperator.Sub
+    ) {
+      return undefined;
+    }
+    const left = this.exprAsOperand(src.left);
+    const right = this.exprAsOperand(src.right);
+    return left !== undefined && right !== undefined
+      ? [left, right]
+      : undefined;
+  }
+
+  private exprAsOperand(expr: unknown): any {
+    if (expr instanceof RegisterExpression) return expr.register;
+    if (expr instanceof ConstantExpression) return expr.constant;
+    return undefined;
   }
 
   nearestCompareBefore(
@@ -99,8 +140,12 @@ export class ConditionRecovery {
     scanLimit = 8,
   ): { inst: IRInstruction; idx: number } | undefined {
     for (let i = beforeIdx - 1; i >= Math.max(0, beforeIdx - scanLimit); i--) {
-      if (this.insts[i]?.opcode === IROpcode.Cmp) {
-        return { inst: this.insts[i], idx: i };
+      const inst = this.insts[i];
+      if (
+        inst?.opcode === IROpcode.Cmp ||
+        (inst && this.compareOperands(inst) !== undefined)
+      ) {
+        return { inst, idx: i };
       }
     }
     return undefined;

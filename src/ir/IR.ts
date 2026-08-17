@@ -232,6 +232,12 @@ export class IRInstruction {
   public mnemonic?: string;
   // ESIL tokens that could not be lifted; set when expr is incomplete
   public unlifted?: string[];
+  // All top-level effect expressions in program order for multi-assignment
+  // instructions (e.g. arm64 ldp/stp); when set, `expr` is the last entry.
+  public exprs?: IRExpression[];
+  // True when the instruction's ESIL wrote condition-flag registers
+  // (flag-setting arithmetic like arm64 subs/adds behaves as a compare).
+  public setsFlags?: boolean;
   constructor(
     public addr: Addr,
     public endAddr: Addr,
@@ -389,13 +395,18 @@ export interface IRVisitor {
   visitInstruction?(inst: IRInstruction): void;
   visitExpression?(expr: IRExpression): void;
 }
+/** All effect expressions of an instruction, in program order. */
+export function instructionExprs(inst: IRInstruction): IRExpression[] {
+  if (inst.exprs && inst.exprs.length > 0) return inst.exprs;
+  return inst.expr ? [inst.expr] : [];
+}
 export function walkIR(fn: IRFunction, visitor: IRVisitor): void {
   visitor.visitFunction?.(fn);
   for (const bb of fn.basicBlocks.values()) {
     visitor.visitBlock?.(bb);
     for (const inst of bb.instructions) {
       visitor.visitInstruction?.(inst);
-      if (inst.expr) walkExpr(inst.expr, visitor);
+      for (const e of instructionExprs(inst)) walkExpr(e, visitor);
     }
   }
 }

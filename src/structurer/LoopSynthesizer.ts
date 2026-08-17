@@ -19,6 +19,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+import { altWidthReg } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
 import { stackSlotFromBaseOffset, StackSlotNameMap } from "./StackSlot.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
@@ -51,12 +52,47 @@ export class LoopSynthesizer {
 
     let loopVarNameGlobal: string | undefined;
 
-    for (const loop of loops) {
-      const result = this.synthesizeLoop(stmts, loop, ctx);
+    // Structure innermost loops first so an outer loop can absorb the
+    // already-synthesized inner LoopNode into its body.
+    const ordered = [...loops].sort(
+      (a, b) => this.loopSpan(a) - this.loopSpan(b),
+    );
+
+    for (const loop of ordered) {
+      const result = this.synthesizeLoopInLists(stmts, loop, ctx);
       if (result?.loopVarName) loopVarNameGlobal = result.loopVarName;
     }
 
     return loopVarNameGlobal;
+  }
+
+  private loopSpan(loop: LoopFact): number {
+    const ranges = loop.blockRanges || [];
+    if (ranges.length === 0) return 0;
+    const start = Math.min(...ranges.map((r) => r.addr));
+    const end = Math.max(...ranges.map((r) => r.endAddr));
+    return end - start;
+  }
+
+  /**
+   * Try to synthesize the loop in the given statement list, then recurse
+   * into nested blocks (if/else arms, loop bodies, switch cases) — the
+   * loop's statements may live inside an already-structured region.
+   */
+  private synthesizeLoopInLists(
+    stmts: AstNode[],
+    loop: LoopFact,
+    ctx: LoopSynthContext,
+  ): { loopVarName?: string } | undefined {
+    const result = this.synthesizeLoop(stmts, loop, ctx);
+    if (result) return result;
+    for (const stmt of stmts) {
+      for (const child of this.childStatementLists(stmt)) {
+        const nested = this.synthesizeLoopInLists(child, loop, ctx);
+        if (nested) return nested;
+      }
+    }
+    return undefined;
   }
 
   private synthesizeLoop(
@@ -74,7 +110,28 @@ export class LoopSynthesizer {
       );
       if (!region) return undefined;
       const { firstIdx, indices } = region;
-      if (indices.some((idx) => stmts[idx]?.kind === AstKind.Loop)) {
+      // The region must anchor on this loop's own control instructions;
+      // otherwise the loop lives in some nested statement list.
+      const anchors = new Set(
+        [loop.condInst?.addr, loop.iterInst?.addr]
+          .filter((a): a is number => typeof a === "number"),
+      );
+      if (
+        anchors.size > 0 &&
+        !indices.some((idx) => anchors.has(stmts[idx]?.addrRange?.[0]))
+      ) {
+        return undefined;
+      }
+      // Already-structured loops inside the region are fine when they are
+      // strictly nested inner loops; anything else means this region was
+      // already consumed.
+      if (
+        indices.some((idx) => {
+          const s = stmts[idx];
+          return s?.kind === AstKind.Loop &&
+            !this.isNestedLoopNode(s as LoopNode, loop);
+        })
+      ) {
         this.log.debug("Skipping counted loop over existing loop");
         return undefined;
       }
@@ -108,16 +165,37 @@ export class LoopSynthesizer {
         loop.header,
         loop.tail,
       ];
-      const bodyNode = new BlockNode(addrRange, bodyStmts);
 
-      const lnode = new LoopNode(
-        addrRange,
-        LoopType.For,
-        initNode,
-        condNode,
-        iterNode,
-        bodyNode,
-      );
+      // A latch-tested loop with no entry guard runs its body at least
+      // once. Rendering it as a pre-test for-loop is only faithful when
+      // the condition provably holds on entry (constant init and bound);
+      // otherwise emit an honest do/while.
+      const doWhile = loop.source?.postTested === true &&
+        !this.preTestHoldsOnEntry(initNode, condNode);
+
+      let lnode: LoopNode;
+      if (doWhile) {
+        bodyStmts.push(iterNode);
+        const bodyNode = new BlockNode(addrRange, bodyStmts);
+        lnode = new LoopNode(
+          addrRange,
+          LoopType.DoWhile,
+          undefined,
+          condNode,
+          undefined,
+          bodyNode,
+        );
+      } else {
+        const bodyNode = new BlockNode(addrRange, bodyStmts);
+        lnode = new LoopNode(
+          addrRange,
+          LoopType.For,
+          initNode,
+          condNode,
+          iterNode,
+          bodyNode,
+        );
+      }
 
       // Replace statements with loop node. Statements interleaved in the
       // region that are not part of the loop (e.g. preheader setup between
@@ -133,13 +211,25 @@ export class LoopSynthesizer {
       for (const idx of [...indices].sort((a, b) => b - a)) {
         stmts.splice(idx, 1);
       }
-      stmts.splice(insertAt, 0, lnode);
+      // A do/while keeps its initializer as a plain statement in front.
+      if (doWhile) {
+        stmts.splice(insertAt, 0, initNode, lnode);
+      } else {
+        stmts.splice(insertAt, 0, lnode);
+      }
 
       return {};
     } catch (e) {
       this.log.debug("Loop synthesis failed: " + e);
       return undefined;
     }
+  }
+
+  /** True when the already-synthesized loop node is an inner loop of ours. */
+  private isNestedLoopNode(node: LoopNode, loop: LoopFact): boolean {
+    const header = node.addrRange?.[0];
+    return typeof header === "number" && header !== loop.header &&
+      loop.blocks.has(header);
   }
 
   private findLoopStatementRegion(
@@ -272,6 +362,69 @@ export class LoopSynthesizer {
         new ConstExpr([loop.iterInst.addr, loop.iterInst.endAddr], 1),
       ),
     );
+  }
+
+  /**
+   * True when the loop condition can be proven true for the initial value
+   * of the induction variable (e.g. init `i = 0`, condition `i != 3`), in
+   * which case a pre-test rendering is equivalent to the post-test loop.
+   */
+  private preTestHoldsOnEntry(
+    initNode: AstNode,
+    condNode: AstNode,
+  ): boolean {
+    if (
+      initNode.kind !== AstKind.Assignment ||
+      !(condNode instanceof BinaryExpr)
+    ) {
+      return false;
+    }
+    const init = initNode as AssignmentNode;
+    if (
+      !(init.target instanceof VarRefExpr) ||
+      !(init.value instanceof ConstExpr) ||
+      typeof init.value.value !== "number"
+    ) {
+      return false;
+    }
+    const name = init.target.name;
+    const initVal = init.value.value;
+
+    const sideValue = (side: AstNode): number | undefined => {
+      if (side instanceof ConstExpr && typeof side.value === "number") {
+        return side.value;
+      }
+      if (side instanceof VarRefExpr && this.sameVarName(side.name, name)) {
+        return initVal;
+      }
+      return undefined;
+    };
+    const left = sideValue(condNode.left);
+    const right = sideValue(condNode.right);
+    if (left === undefined || right === undefined) return false;
+
+    switch (condNode.op) {
+      case BinaryOperator.Ne:
+        return left !== right;
+      case BinaryOperator.Eq:
+        return left === right;
+      case BinaryOperator.Lt:
+        return left < right;
+      case BinaryOperator.Le:
+        return left <= right;
+      case BinaryOperator.Gt:
+        return left > right;
+      case BinaryOperator.Ge:
+        return left >= right;
+      default:
+        return false;
+    }
+  }
+
+  private sameVarName(a: string, b: string): boolean {
+    if (a === b) return true;
+    const alt = altWidthReg(a);
+    return alt !== undefined && alt === b;
   }
 
   private varForLocationKey(

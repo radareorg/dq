@@ -27,6 +27,13 @@ export type LoopInfo = {
   iterInst?: IRInstruction;
   initLocationKey?: string;
   iterLocationKey?: string;
+  /**
+   * True when the only conditional exit is at the latch and no guard branch
+   * before the loop skips it: the body always runs at least once, so a
+   * faithful rendering is a post-test (do/while) loop unless the pre-test
+   * can be proven to hold on entry.
+   */
+  postTested?: boolean;
   confidence: "high" | "medium" | "low";
   missingFacts: string[];
 };
@@ -123,6 +130,13 @@ export class LoopRecoveryPass {
         ? "medium"
         : "low";
 
+      const latchTested = !!condition?.inst &&
+        blocks.some(
+          (b) => b.addr === tail && b.instructions.includes(condition.inst),
+        );
+      const postTested = latchTested &&
+        !this.hasEntryGuard(blocks, loopBlocks, header, blockRanges);
+
       loops.push({
         header,
         tail,
@@ -134,12 +148,47 @@ export class LoopRecoveryPass {
         iterInst,
         initLocationKey: initKey,
         iterLocationKey: iterKey,
+        postTested,
         confidence,
         missingFacts,
       });
     }
 
     return loops;
+  }
+
+  /**
+   * True when a conditional branch before the loop entry can skip past the
+   * loop entirely (a rotated-loop guard): one edge lands beyond the loop's
+   * last block while the other leads into it.
+   */
+  private hasEntryGuard(
+    blocks: IRBasicBlock[],
+    loopBlocks: Set<number>,
+    header: number,
+    blockRanges: Array<{ addr: number; endAddr: number }>,
+  ): boolean {
+    const loopEnd = blockRanges.reduce(
+      (end, r) => Math.max(end, r.endAddr),
+      header,
+    );
+    for (const b of blocks) {
+      if (loopBlocks.has(b.addr) || b.addr >= header) continue;
+      for (const inst of b.instructions) {
+        if (inst.opcode !== IROpcode.CJmp) continue;
+        const taken = this.branchTarget(inst);
+        const fall = this.fallthroughTarget(b, inst);
+        if (taken === undefined || fall === undefined) continue;
+        const skips = (addr: number) => addr >= loopEnd;
+        const leadsIn = (addr: number) => addr <= header;
+        if (
+          (skips(taken) && leadsIn(fall)) || (skips(fall) && leadsIn(taken))
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private naturalLoopBlocks(

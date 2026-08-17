@@ -12,6 +12,7 @@ import {
   ConstExpr,
   ExprStmtNode,
   LoopNode,
+  LoopType,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import {
@@ -218,4 +219,142 @@ const call = (loop.body.statements[0] as ExprStmtNode).expr as CallExpr;
 assert(
   "loop synthesis does not rewrite printf arguments",
   (call.args[1] as ConstExpr).value === 123,
+);
+assert(
+  "header-tested loop stays a pre-test loop",
+  loop.loopType === LoopType.For,
+);
+
+// ---------------------------------------------------------------------------
+// Post-test loops: a self-loop whose only conditional exit is at the latch
+// and that has no entry guard runs its body at least once. It must render
+// as do/while unless the pre-test provably holds on entry.
+// ---------------------------------------------------------------------------
+
+function buildLatchTestedLoop(
+  bound: IRRegister | IRConstant,
+  guarded: boolean,
+): {
+  fn: IRFunction;
+  insts: IRInstruction[];
+  initInst: IRInstruction;
+  iterInst: IRInstruction;
+} {
+  const fn2 = new IRFunction("post", 0x200);
+  const pre2 = new IRBasicBlock(0x200);
+  const loop2 = new IRBasicBlock(0x210);
+  const exit2 = new IRBasicBlock(0x230);
+
+  const init2 = assign(0x200, regExpr("i"), numExpr(0));
+  pre2.addInstruction(init2);
+  if (guarded) pre2.addInstruction(cjmp(0x204, "lt", 0x230, 0x210));
+
+  const call2 = new IRInstruction(0x210, 0x214, IROpcode.Call, []);
+  const iter2 = assign(
+    0x214,
+    regExpr("i"),
+    new BinaryOpExpression("+", regExpr("i"), numExpr(1)),
+  );
+  const cmp2 = new IRInstruction(0x218, 0x21c, IROpcode.Cmp, [
+    reg("i"),
+    bound,
+  ]);
+  const branch2 = cjmp(0x21c, "ne", 0x210, 0x230);
+  for (const inst of [call2, iter2, cmp2, branch2]) {
+    loop2.addInstruction(inst);
+  }
+
+  pre2.addSuccessor(loop2);
+  loop2.addSuccessor(loop2);
+  loop2.addSuccessor(exit2);
+  if (guarded) pre2.addSuccessor(exit2);
+  for (const bb of [pre2, loop2, exit2]) addBlock(fn2, bb);
+
+  return {
+    fn: fn2,
+    insts: [init2, call2, iter2, cmp2, branch2],
+    initInst: init2,
+    iterInst: iter2,
+  };
+}
+
+function synthesizeLatchTestedLoop(
+  bound: IRRegister | IRConstant,
+): { stmts: any[]; postTested: boolean } {
+  const built = buildLatchTestedLoop(bound, false);
+  const loops = new LoopRecoveryPass().analyze(built.fn);
+  const facts = buildFunctionFacts(built.fn, loops);
+  const init = new AssignmentNode(
+    [0x200, 0x204],
+    new VarRefExpr([0, 0], "i"),
+    new ConstExpr([0, 0], 0),
+  );
+  const body = new ExprStmtNode(
+    [0x210, 0x214],
+    new CallExpr([0x210, 0x214], "printf", [
+      new ConstExpr([0, 0], "tick %d"),
+    ]),
+  );
+  const iter = new AssignmentNode(
+    [0x214, 0x218],
+    new VarRefExpr([0, 0], "i"),
+    new BinaryExpr(
+      [0, 0],
+      BinaryOperator.Add,
+      new VarRefExpr([0, 0], "i"),
+      new ConstExpr([0, 0], 1),
+    ),
+  );
+  const list: any[] = [init, body, iter];
+  new LoopSynthesizer().synthesizeLoops(list, facts.loops, {
+    currentInsts: built.insts,
+    localVarMap: new StackSlotNameMap(),
+    mapExprFn: (expr) => expr,
+    mapOperandFn: (op: any) =>
+      op instanceof IRRegister
+        ? new VarRefExpr([0, 0], op.name)
+        : new ConstExpr([0, 0], op.value),
+    mapInstructionFn: (inst) => {
+      if (inst === built.initInst) return init;
+      if (inst === built.iterInst) return iter;
+      return undefined;
+    },
+  });
+  return { stmts: list, postTested: loops[0]?.postTested === true };
+}
+
+const runtimeBound = synthesizeLatchTestedLoop(reg("n"));
+assert(
+  "latch-tested unguarded loop is recovered as post-tested",
+  runtimeBound.postTested,
+);
+assert(
+  "runtime-bound post-test loop keeps its initializer in front",
+  runtimeBound.stmts.length === 2 &&
+    runtimeBound.stmts[0].kind === AstKind.Assignment &&
+    runtimeBound.stmts[1].kind === AstKind.Loop,
+);
+const doWhileLoop = runtimeBound.stmts[1] as LoopNode;
+assert(
+  "runtime-bound post-test loop renders as do/while",
+  doWhileLoop.loopType === LoopType.DoWhile,
+);
+assert(
+  "do/while body ends with the induction update",
+  doWhileLoop.body.statements[doWhileLoop.body.statements.length - 1]
+    ?.kind === AstKind.Assignment,
+);
+
+const constBound = synthesizeLatchTestedLoop(new IRConstant(5, 32));
+assert(
+  "provable pre-test keeps the readable for-loop rendering",
+  constBound.stmts.length === 1 &&
+    (constBound.stmts[0] as LoopNode).loopType === LoopType.For,
+);
+
+const guarded = buildLatchTestedLoop(reg("n"), true);
+const guardedLoops = new LoopRecoveryPass().analyze(guarded.fn);
+assert(
+  "entry guard suppresses the post-test rendering",
+  guardedLoops.length === 1 && guardedLoops[0].postTested === false,
 );

@@ -1,7 +1,6 @@
 # Stack array filled in a loop, then indexed with argc & 7.
 program: array-index.c
 cflags: [-O1, -fno-unroll-loops]
-status: broken               # masked index (argc & 7) load vanishes; printf gets loop counter
 checks:
   - has: "pick %d"
   - matches: \b(for|while)\s*\(

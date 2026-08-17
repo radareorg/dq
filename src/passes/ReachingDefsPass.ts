@@ -5,6 +5,7 @@
 
 import {
   AssignExpression,
+  instructionExprs,
   IRBasicBlock,
   IRExpression,
   IRFunction,
@@ -155,17 +156,7 @@ export class ReachingDefsPass {
         for (const inst of bb.instructions) {
           if (this.killConditionalDef(inst, regs)) continue;
           if (inst.expr instanceof AssignExpression) {
-            const dst = inst.expr.dst;
-            const src = inst.expr.src;
-            if (dst instanceof RegisterExpression) {
-              regs.set(dst.register.name, src);
-            } else if (dst instanceof MemoryExpression) {
-              const mr = dst.memref;
-              if (mr.base && mr.offset !== undefined && mr.offset !== null) {
-                const key = `${mr.base.name}:${String(mr.offset)}`;
-                mem.set(key, src);
-              }
-            }
+            this.applyAssignEffects(inst, regs, mem);
           } else {
             // handle Assign-like via operands if present
             if (
@@ -246,17 +237,7 @@ export class ReachingDefsPass {
         snapshots.set(inst.addr, { regs: new Map(regs), mem: new Map(mem) });
         if (this.killConditionalDef(inst, regs)) continue;
         if (inst.expr instanceof AssignExpression) {
-          const dst = inst.expr.dst;
-          const src = inst.expr.src;
-          if (dst instanceof RegisterExpression) {
-            regs.set(dst.register.name, src);
-          } else if (dst instanceof MemoryExpression) {
-            const mr = dst.memref;
-            if (mr.base && mr.offset !== undefined && mr.offset !== null) {
-              const key = `${mr.base.name}:${String(mr.offset)}`;
-              mem.set(key, src);
-            }
-          }
+          this.applyAssignEffects(inst, regs, mem);
         } else if (
           inst.opcode && inst.opcode.toString() === "assign" && inst.operands &&
           inst.operands.length >= 2
@@ -288,6 +269,34 @@ export class ReachingDefsPass {
     }
 
     return snapshots;
+  }
+
+  /**
+   * Apply every effect expression of an instruction (multi-assignment
+   * instructions like arm64 ldp/stp carry several) to the state maps.
+   */
+  private applyAssignEffects(
+    inst: IRInstruction,
+    regs: Map<string, IRExpression | null>,
+    mem: Map<string, IRExpression | null>,
+  ): void {
+    for (const e of instructionExprs(inst)) {
+      if (!(e instanceof AssignExpression)) continue;
+      const dst = e.dst;
+      const src = e.src;
+      if (dst instanceof RegisterExpression) {
+        regs.set(dst.register.name, src);
+        continue;
+      }
+      // Stores carry either a MemoryExpression or a bare IRMemoryRef dst
+      const mr = dst instanceof MemoryExpression
+        ? dst.memref
+        : (dst instanceof IRMemoryRef ? dst : undefined);
+      if (mr && mr.base && mr.offset !== undefined && mr.offset !== null) {
+        const key = `${mr.base.name}:${String(mr.offset)}`;
+        mem.set(key, src);
+      }
+    }
   }
 
   /**

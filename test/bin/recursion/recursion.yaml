@@ -2,7 +2,6 @@
 program: recursion.c
 cflags: [-O1]
 function: sym.fib sym._fib   # linux / darwin symbol names
-status: broken               # base-case if and accumulator loop dropped from fib body
 checks:
   - count: {matches: 'fib\s*\(', min: 2}   # signature plus at least one self-call
   - any:                                   # base-case comparison

@@ -2,7 +2,6 @@
 program: struct-field.c
 cflags: [-O1]
 function: sym.manhattan sym._manhattan   # p->x + p->y; linux / darwin names
-status: broken               # field loads misfold base reg: *(4) instead of *(p + 4)
 checks:
   - any:                      # two-field read+add, struct-style or raw offsets
       - matches: '->\s*\w+'

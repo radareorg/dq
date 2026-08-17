@@ -609,6 +609,45 @@ export class PrologueEpilogueFilter {
   }
 
   /**
+   * Remove epilogue restores of callee-saved registers: assignments that
+   * load a register from a named stack slot which is never written anywhere
+   * in the function body (its only store was the prologue save, already
+   * filtered out). Keeping them would clobber live values right before the
+   * return with the caller's saved register contents.
+   */
+  removeUnpairedSlotRestores(
+    stmts: AstNode[],
+    isSlotName: (name: string) => boolean,
+  ): void {
+    const written = new Set<string>();
+    this.forEachStatementList(stmts, (list) => {
+      for (const stmt of list) {
+        if (stmt.kind === AstKind.Assignment) {
+          const name = this.assignmentTargetName(stmt as AssignmentNode);
+          if (name) written.add(name);
+        } else if (stmt.kind === AstKind.VariableDecl) {
+          const decl = stmt as VariableDeclNode;
+          if (decl.initializer) written.add(decl.name);
+        }
+      }
+    });
+
+    this.forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        if (stmt.kind !== AstKind.Assignment) continue;
+        const assignment = stmt as AssignmentNode;
+        const target = this.assignmentTargetName(assignment);
+        if (!target || !this.isRegisterName(target)) continue;
+        if (!(assignment.value instanceof VarRefExpr)) continue;
+        const source = assignment.value.name;
+        if (!isSlotName(source) || written.has(source)) continue;
+        list.splice(i, 1);
+      }
+    });
+  }
+
+  /**
    * Remove register argument setup that a recovered callsite fact already
    * folded into the call (e.g. `x0 = x19` right before `printf("fmt", ...)`).
    * Argument registers are clobbered by the call itself, so the assignment is
@@ -831,7 +870,12 @@ export class PrologueEpilogueFilter {
     if (this.exprContainsCall(assignment.value)) return true;
     if (assignment.target.kind === AstKind.Deref) return true;
     const targetName = this.assignmentTargetName(assignment);
-    return !!targetName && live.has(targetName);
+    if (!targetName) return false;
+    if (live.has(targetName)) return true;
+    // Width aliases of the same storage (e.g. w8/x8, eax/rax) keep the
+    // defining assignment live.
+    const alt = altWidthReg(targetName);
+    return !!alt && live.has(alt);
   }
 
   private recordAssignmentLiveness(
@@ -839,7 +883,11 @@ export class PrologueEpilogueFilter {
     live: Set<string>,
   ): void {
     const targetName = this.assignmentTargetName(assignment);
-    if (targetName) live.delete(targetName);
+    if (targetName) {
+      live.delete(targetName);
+      const alt = altWidthReg(targetName);
+      if (alt) live.delete(alt);
+    }
 
     if (assignment.target.kind === AstKind.Deref) {
       this.collectReadNames(assignment.target, live);

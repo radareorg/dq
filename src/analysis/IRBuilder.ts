@@ -168,7 +168,8 @@ export class IRBuilder {
         // Attach ESIL-based expression if available (skip for return instructions)
         if (insInfo.esil && inst.opcode !== IROpcode.Ret) {
           try {
-            const expr = this.esil.parse(insInfo.esil, Number(inst.addr));
+            const exprs = this.esil.parseAll(insInfo.esil, Number(inst.addr));
+            const expr = exprs.length > 0 ? exprs[exprs.length - 1] : undefined;
             if (this.esil.unliftedTokens.length > 0) {
               inst.unlifted = [...this.esil.unliftedTokens];
               this.log.warn(
@@ -179,6 +180,8 @@ export class IRBuilder {
             }
             if (expr) {
               inst.expr = expr;
+              if (exprs.length > 1) inst.exprs = exprs;
+              if (this.esil.wroteFlags) inst.setsFlags = true;
               this.log.debug(
                 `Parsed ESIL for ${
                   inst.addr.toString(16)
@@ -368,6 +371,16 @@ export class IRBuilder {
       const lastConstAssign = new Map<string, number>();
       for (const inst of bb.instructions) {
         if (!inst.expr) continue;
+
+        // Multi-assignment instructions (e.g. arm64 ldp/stp): fold each
+        // effect expression; the operand-based store normalization below
+        // assumes a single store per instruction, so skip it here.
+        if (inst.exprs && inst.exprs.length > 1) {
+          inst.exprs = inst.exprs.map(transformExpr);
+          inst.expr = inst.exprs[inst.exprs.length - 1];
+          continue;
+        }
+
         try {
           // Fold constants inside the instruction expression tree
           inst.expr = transformExpr(inst.expr);

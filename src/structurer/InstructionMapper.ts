@@ -67,6 +67,39 @@ export class InstructionMapper {
   /**
    * Map a single IRInstruction to an AST statement
    */
+  /**
+   * Map one IRInstruction to a list of AST statements. Multi-assignment
+   * instructions (e.g. arm64 ldp/stp carrying several effect expressions)
+   * yield one statement per assignment, in program order.
+   */
+  mapInstructionStmts(
+    inst: IRInstruction,
+    bb?: IRBasicBlock,
+    idx?: number,
+  ): Array<ExprStmtNode | AssignmentNode | ReturnNode | GotoNode | IfNode> {
+    const exprs = inst.exprs;
+    const isPlainMulti = exprs && exprs.length > 1 &&
+      !inst.isReturn() && !inst.isCall() && !inst.isJump() &&
+      inst.opcode !== IROpcode.Call && inst.opcode !== IROpcode.Cmov;
+    if (isPlainMulti) {
+      this.ctx.exprMapper.updateContext({ currentInstruction: inst });
+      const range: AddrRange = [inst.addr, inst.endAddr];
+      const out: Array<
+        ExprStmtNode | AssignmentNode | ReturnNode | GotoNode | IfNode
+      > = [];
+      for (const e of exprs) {
+        if (e instanceof AssignExpression) {
+          out.push(this.mapAssignment(inst, range, e));
+        } else {
+          out.push(new ExprStmtNode(range, this.ctx.exprMapper.mapExpr(e)));
+        }
+      }
+      if (out.length > 0) return out;
+    }
+    const stmt = this.mapInstruction(inst, bb, idx);
+    return stmt ? [stmt] : [];
+  }
+
   mapInstruction(
     inst: IRInstruction,
     bb?: IRBasicBlock,
@@ -405,8 +438,9 @@ export class InstructionMapper {
   private mapAssignment(
     inst: IRInstruction,
     range: AddrRange,
+    assign?: AssignExpression,
   ): ExprStmtNode | AssignmentNode | ReturnNode | GotoNode | IfNode {
-    const expr = inst.expr as AssignExpression;
+    const expr = assign ?? (inst.expr as AssignExpression);
     const dstExpr = expr.dst;
     const srcExpr = expr.src;
 
@@ -514,7 +548,8 @@ export class InstructionMapper {
   private assignsRegister(inst: IRInstruction, regName: string): boolean {
     if (!(inst.expr instanceof AssignExpression)) return false;
     const dst = inst.expr.dst;
-    return dst instanceof RegisterExpression && dst.register.name === regName;
+    return dst instanceof RegisterExpression &&
+      this.ctx.callArgRecovery.sameRegister(dst.register.name, regName);
   }
 
   private functionNameFromOperand(inst: IRInstruction): string | undefined {

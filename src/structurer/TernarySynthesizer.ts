@@ -284,6 +284,16 @@ export class TernarySynthesizer {
     const fallthroughCond = conditions.invertCondition(branch.condition);
     if (!fallthroughCond) return undefined;
 
+    // The whole diamond is folded into the conditional expression: the
+    // branch and the join jump have no residual effect, so consume them too.
+    const controlAddrs = new Set<number>([branch.branch.addr]);
+    for (let i = failIdx; i < storeIdx; i++) {
+      if (insts[i]?.opcode === IROpcode.Jmp) {
+        controlAddrs.add(insts[i].addr);
+        break;
+      }
+    }
+
     return {
       expr: new ConditionalExpr(
         [branch.branch.addr, insts[storeIdx]?.endAddr ?? branch.branch.endAddr],
@@ -294,6 +304,7 @@ export class TernarySynthesizer {
       consumedAddrs: new Set([
         ...taken.consumedAddrs,
         ...fallthrough.consumedAddrs,
+        ...controlAddrs,
       ]),
     };
   }
