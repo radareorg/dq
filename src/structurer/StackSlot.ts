@@ -7,7 +7,11 @@ import {
   IRMemoryRef,
   MemoryExpression,
 } from "../ir/IR.ts";
-import { getFrameAliases, isStackBase } from "../arch/ArchUtils.ts";
+import {
+  getFrameAliases,
+  isFrameBaseName,
+  isStackBase,
+} from "../arch/ArchUtils.ts";
 
 export type StackSlotBaseRole = "stack" | "frame";
 
@@ -28,8 +32,6 @@ export interface StackSlotFact {
   sourceName?: string;
   provenance: StackSlotProvenance;
 }
-
-const FRAME_BASES = new Set(["fp", "x29", "rbp", "bp"]);
 
 export class StackSlotNameMap extends Map<string, string> {
   setSlot(slot: StackSlotId, name: string): this {
@@ -144,5 +146,5 @@ function canonicalStackBase(base: string): string {
 }
 
 function stackSlotBaseRole(base: string): StackSlotBaseRole {
-  return FRAME_BASES.has(base) ? "frame" : "stack";
+  return isFrameBaseName(base) ? "frame" : "stack";
 }

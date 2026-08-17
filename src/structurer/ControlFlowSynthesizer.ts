@@ -19,12 +19,14 @@ import {
   LoopType,
 } from "../ast/HighLevelAST.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
-import { registerSizeFromName } from "../arch/ArchUtils.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 
 /**
  * Handles synthesis of control flow structures (if/else, loops) from IR patterns.
  */
 export class ControlFlowSynthesizer {
+  constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
+
   /**
    * Check if the instruction list contains actual conditional control flow
    */
@@ -134,14 +136,14 @@ export class ControlFlowSynthesizer {
     if (!trueAst) {
       trueAst = mapExprFn(
         new RegisterExpression(
-          new IRRegister(trueReg, registerSizeFromName(trueReg)),
+          new IRRegister(trueReg, this.arch.registerBitWidth(trueReg)),
         ),
       );
     }
     if (!falseAst) {
       falseAst = mapExprFn(
         new RegisterExpression(
-          new IRRegister(falseReg, registerSizeFromName(falseReg)),
+          new IRRegister(falseReg, this.arch.registerBitWidth(falseReg)),
         ),
       );
     }

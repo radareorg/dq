@@ -31,22 +31,24 @@ Verified against radare2/libr/esil/esil_ops.c and live `aoej` output:
   constructor instead of hardcoded 64.
 30 esil-parser tests pass; visible output fix: `(112 - fp)` → `(fp - 112)`.
 
-## Phase 3 — kill the wrong-name and wrong-arch heuristics
+## DONE — Phase 3: wrong-name/wrong-arch heuristics deleted (2026-08-17)
 
-11. Remove `r15` from PC detection; derive PC/SP/BP/LR/return-reg roles from
-    ArchModel everywhere (ArchUtils.ts:275, InstructionMapper.ts:558). (5)
-12. Delete `normalizeArgcVar`/`normalizeReg` in SwitchSynthesizer and the
-    argc/argv fabrication in ExprMapper.ts:217 and
-    InstructionMapper.ts:346 — only use names backed by afvj/afij facts. (6)
-13. Delete the `{ getenv: 1 }` arity table; arity comes from tfj/afcfj
-    prototypes only (InstructionMapper.ts:665). (8)
-14. Remove the `printf` substring bias in getNameAt and the substring
-    fallback in getFunctionType; resolve by exact flag/symbol at address,
-    then sym.imp., then give up. (10)
-15. Inject ArchModel into InstructionMapper, PrologueEpilogueFilter,
-    MemoryLiftingPass, StackSlot, FunctionFacts, ExprMapper; delete
-    registerSizeFromName, altWidthReg, and the static register name sets.
-    Delete the dead RegisterProfile parser and guard drpj==null. (15,16)
+All roles (PC/SP/BP/LR/return) come from drpj profile roles with name
+fallbacks only when no profile exists; r15 is never PC. The argc/argv and
+switch(argc) fabrications are gone — parameter names come only from
+afij/afvj facts (r2 itself names main's params, so main output is
+unchanged). The { getenv: 1 } arity table was replaced by tfj-prototype
+truncation (variadic-aware; /bin/ls now shows isatty(1)). The printf
+symbol bias and the fuzzy getFunctionType substring fallback were deleted
+outright. RegisterProfile.ts deleted; one ArchModel instance is threaded
+through all structurer/pass consumers, with static register knowledge
+surviving only as the explicit no-profile fallback inside ArchModel.
+Bonus: register display is width-canonicalized per alias group (the
+written width wins), removing the w19/x19 mixing.
+
+Remaining follow-up: StackSlot frame-base names are consolidated in
+ArchUtils but not yet instance/profile-derived (slot identity strings are
+shared across modules; needs a careful key migration).
 
 ## Phase 4 — consume modern r2 instead of re-deriving
 

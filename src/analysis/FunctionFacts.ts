@@ -14,6 +14,7 @@ import {
 } from "../ir/IR.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import { stackSlotFactFromRef } from "../structurer/StackSlot.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 
 export interface RecoveryDiagnostic {
@@ -68,12 +69,13 @@ export interface LoopFact {
 export function buildFunctionFacts(
   irf: IRFunction,
   loops: LoopInfo[] = [],
+  arch: ArchModel = ArchModel.fromRegisterProfile(),
 ): FunctionFacts {
   const diagnostics: RecoveryDiagnostic[] = [];
   return {
     localVars: irf.localVarFacts || [],
     loops: buildLoopFacts(loops, diagnostics),
-    switches: buildSwitchFacts(irf, diagnostics),
+    switches: buildSwitchFacts(irf, diagnostics, arch),
     diagnostics,
   };
 }
@@ -124,6 +126,7 @@ export function buildLoopFacts(
 export function buildSwitchFacts(
   irf: IRFunction,
   diagnostics: RecoveryDiagnostic[] = [],
+  arch: ArchModel = ArchModel.fromRegisterProfile(),
 ): SwitchFact[] {
   const blocks = Array.from(irf.basicBlocks.values()).sort((a, b) =>
     a.addr - b.addr
@@ -178,7 +181,7 @@ export function buildSwitchFacts(
       caseTargets,
       switchOp.defaultAddr,
     );
-    const expression = recoverSwitchExpressionFact(block);
+    const expression = recoverSwitchExpressionFact(block, arch);
     if (!expression) {
       diagnostics.push({
         phase: "switch-facts",
@@ -319,18 +322,20 @@ function resolveDefaultSwitchBlock(
 
 function recoverSwitchExpressionFact(
   block: IRBasicBlock,
+  arch: ArchModel,
 ): SwitchExpressionFact | undefined {
   const indexReg = findSwitchIndexRegister(block);
   if (indexReg) {
-    return expressionFromRegister(block, indexReg, "switch-cmp-register");
+    return expressionFromRegister(block, indexReg, "switch-cmp-register", arch);
   }
 
-  const tableIndexReg = findTableIndexRegister(block);
+  const tableIndexReg = findTableIndexRegister(block, arch);
   if (tableIndexReg) {
     return expressionFromRegister(
       block,
       tableIndexReg,
       "switch-table-index-register",
+      arch,
     );
   }
 
@@ -352,8 +357,9 @@ function expressionFromRegister(
   block: IRBasicBlock,
   regName: string,
   provenance: string,
+  arch: ArchModel,
 ): SwitchExpressionFact {
-  const prior = findPriorRegisterAssignment(block, regName);
+  const prior = findPriorRegisterAssignment(block, regName, arch);
   if (prior?.operands?.[1]) {
     return {
       operand: prior.operands[1],
@@ -375,7 +381,10 @@ function findSwitchIndexRegister(block: IRBasicBlock): string | undefined {
   return (reg as any)?.name;
 }
 
-function findTableIndexRegister(block: IRBasicBlock): string | undefined {
+function findTableIndexRegister(
+  block: IRBasicBlock,
+  arch: ArchModel,
+): string | undefined {
   for (const inst of block.instructions) {
     if (!inst.mnemonic?.startsWith("ldr")) continue;
     const names = inst.operands
@@ -386,7 +395,7 @@ function findTableIndexRegister(block: IRBasicBlock): string | undefined {
 
     for (let i = openIdx + 1; i < names.length; i++) {
       const name = cleanRegisterToken(names[i]);
-      if (isGeneralRegister(name)) return name;
+      if (arch.isGeneralPurposeRegister(name)) return name;
     }
   }
   return undefined;
@@ -396,17 +405,12 @@ function cleanRegisterToken(name: string): string {
   return name.replace(/[\[\],]/g, "");
 }
 
-function isGeneralRegister(name: string): boolean {
-  return /^(?:[wx]\d+|[er]?[abcd]x|[er]?[sd]i|[er]?[sb]p|r\d+d?)$/.test(
-    name,
-  );
-}
-
 function findPriorRegisterAssignment(
   block: IRBasicBlock,
   regName: string,
+  arch: ArchModel,
 ): IRInstruction | undefined {
-  const names = new Set([regName, aliasWidth(regName)]);
+  const names = arch.aliasesOf(regName);
   const candidates = Array.from(block.predecessors)
     .flatMap((pred) => pred.instructions)
     .filter((inst) => inst.addr < block.addr)
@@ -417,12 +421,6 @@ function findPriorRegisterAssignment(
     typeof inst.operands?.[0]?.name === "string" &&
     names.has(inst.operands[0].name)
   );
-}
-
-function aliasWidth(regName: string): string {
-  if (/^w\d+$/.test(regName)) return "x" + regName.slice(1);
-  if (/^x\d+$/.test(regName)) return "w" + regName.slice(1);
-  return regName;
 }
 
 export function typeInfoFromR2(typeText: unknown): TypeInfo | undefined {

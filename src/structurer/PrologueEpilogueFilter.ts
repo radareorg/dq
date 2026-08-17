@@ -18,17 +18,14 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
-import {
-  altWidthReg,
-  isPrologueOrSpecialReg,
-  isReturnReg,
-  STACK_BASES,
-} from "../arch/ArchUtils.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 
 /**
  * Filters out prologue and epilogue instructions from the AST.
  */
 export class PrologueEpilogueFilter {
+  constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
+
   /**
    * Filter statements to remove prologue/epilogue code (stack/frame manipulations)
    */
@@ -44,7 +41,7 @@ export class PrologueEpilogueFilter {
         // Remove stack/frame pointer manipulations
         if (a.target instanceof VarRefExpr) {
           const name = (a.target as VarRefExpr).name;
-          if (isPrologueOrSpecialReg(name)) continue;
+          if (this.arch.isPrologueOrSpecialRegister(name)) continue;
         }
 
         // Remove stores to stack locals or lr/wzr saves
@@ -54,7 +51,7 @@ export class PrologueEpilogueFilter {
             continue;
           }
           const inner = (a.target as MemExpr).expr.toString();
-          const hasStackBase = Array.from(STACK_BASES).some((b) =>
+          const hasStackBase = this.arch.stackBaseNames().some((b) =>
             inner.includes(b)
           );
           if (hasStackBase || inner.includes("lr") || inner.includes("wzr")) {
@@ -89,7 +86,10 @@ export class PrologueEpilogueFilter {
             prev.target instanceof VarRefExpr
           ) {
             const pname = (prev.target as VarRefExpr).name;
-            if (isReturnReg(pname) && prev.value instanceof ConstExpr) {
+            if (
+              this.arch.isReturnRegister(pname) &&
+              prev.value instanceof ConstExpr
+            ) {
               if (
                 String((prev.value as ConstExpr).value) ===
                   String((ce.args[0] as ConstExpr).value)
@@ -118,7 +118,9 @@ export class PrologueEpilogueFilter {
           (a.target as VarRefExpr).name.match(/^x\d+|^w\d+/)
         ) {
           const tname = (a.target as VarRefExpr).name;
-          if (isReturnReg(tname) && a.value instanceof ConstExpr) {
+          if (
+            this.arch.isReturnRegister(tname) && a.value instanceof ConstExpr
+          ) {
             stmts.splice(i, 1);
             i--;
           }
@@ -143,7 +145,7 @@ export class PrologueEpilogueFilter {
               const a = prev as AssignmentNode;
               if (a.target instanceof VarRefExpr) {
                 const nm = (a.target as VarRefExpr).name;
-                if (isReturnReg(nm)) {
+                if (this.arch.isReturnRegister(nm)) {
                   r.expr = a.value as any;
                   break;
                 }
@@ -187,7 +189,7 @@ export class PrologueEpilogueFilter {
 
       const call = expr as CallExpr;
       const aliases = new Set<string>();
-      for (const reg of ["x0", "w0", "r0", "eax", "rax"]) {
+      for (const reg of this.arch.returnRegisterAliases()) {
         this.addAlias(aliases, reg);
       }
       const removeIdx = new Set<number>([i]);
@@ -216,15 +218,13 @@ export class PrologueEpilogueFilter {
           ? assignment.value.name
           : undefined;
 
-        if (targetName && isReturnReg(targetName)) {
+        if (targetName && this.arch.isReturnRegister(targetName)) {
           break;
         }
 
         if (
           targetName && valueName && aliases.has(valueName) &&
-          /^([wx]\d+|[er]?[abcd]x|[er]?[sd]i|[er]?[sb]p|r\d+d?)$/.test(
-            targetName,
-          )
+          this.arch.isRegister(targetName)
         ) {
           this.addAlias(aliases, targetName);
           removeIdx.add(j);
@@ -410,9 +410,7 @@ export class PrologueEpilogueFilter {
   }
 
   private addAlias(aliases: Set<string>, name: string): void {
-    aliases.add(name);
-    const alt = altWidthReg(name);
-    if (alt) aliases.add(alt);
+    for (const alias of this.arch.aliasesOf(name)) aliases.add(alias);
   }
 
   private exprUsesAnyReturnAlias(
@@ -495,7 +493,8 @@ export class PrologueEpilogueFilter {
     if (!expr || typeof expr !== "object" || expr === call) return expr;
 
     if (
-      expr.kind === AstKind.VarRef && isReturnReg((expr as VarRefExpr).name)
+      expr.kind === AstKind.VarRef &&
+      this.arch.isReturnRegister((expr as VarRefExpr).name)
     ) {
       return call;
     }
@@ -682,9 +681,7 @@ export class PrologueEpilogueFilter {
     name: string,
     argIdx: number,
   ): boolean {
-    const aliases = new Set([name]);
-    const alt = altWidthReg(name);
-    if (alt) aliases.add(alt);
+    const aliases = this.arch.aliasesOf(name);
 
     for (let j = start; j < list.length; j++) {
       const stmt = list[j];
@@ -874,8 +871,9 @@ export class PrologueEpilogueFilter {
     if (live.has(targetName)) return true;
     // Width aliases of the same storage (e.g. w8/x8, eax/rax) keep the
     // defining assignment live.
-    const alt = altWidthReg(targetName);
-    return !!alt && live.has(alt);
+    return Array.from(this.arch.aliasesOf(targetName)).some((alias) =>
+      alias !== targetName && live.has(alias)
+    );
   }
 
   private recordAssignmentLiveness(
@@ -884,9 +882,7 @@ export class PrologueEpilogueFilter {
   ): void {
     const targetName = this.assignmentTargetName(assignment);
     if (targetName) {
-      live.delete(targetName);
-      const alt = altWidthReg(targetName);
-      if (alt) live.delete(alt);
+      for (const alias of this.arch.aliasesOf(targetName)) live.delete(alias);
     }
 
     if (assignment.target.kind === AstKind.Deref) {
@@ -902,7 +898,7 @@ export class PrologueEpilogueFilter {
   }
 
   private isRegisterName(name: string): boolean {
-    return /^([wx]\d+|r\d+d?|[er]?[abcd]x|[er]?[sd]i|[er]?[sb]p)$/.test(name);
+    return this.arch.isRegister(name);
   }
 
   private isMeaningfulStatement(stmt: AstNode): boolean {

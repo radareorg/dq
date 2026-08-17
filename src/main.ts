@@ -15,6 +15,7 @@ import { ReachingDefsPass } from "./passes/ReachingDefsPass.ts";
 import { LoopRecoveryPass } from "./passes/LoopRecoveryPass.ts";
 import { ConstPropPass } from "./passes/ConstPropPass.ts";
 import { MemoryLiftingPass } from "./passes/MemoryLiftingPass.ts";
+import { ArchModel } from "./arch/ArchUtils.ts";
 import { DeadCodeElimPass } from "./passes/DeadCodeElimPass.ts";
 
 const log = new Logger("main");
@@ -120,7 +121,9 @@ function runDecompiler(options: DecompilerOptions): void {
           }
           case "memlift": {
             try {
-              new MemoryLiftingPass().apply(irFnSingle);
+              new MemoryLiftingPass(ArchModel.fromRadare2(r2)).apply(
+                irFnSingle,
+              );
             } catch (e) {
               log.warn("MemoryLifting pass failed: " + e);
             }
@@ -270,7 +273,7 @@ function runDecompiler(options: DecompilerOptions): void {
         }
         case "memlift": {
           try {
-            new MemoryLiftingPass().apply(irFn);
+            new MemoryLiftingPass(ArchModel.fromRadare2(r2)).apply(irFn);
           } catch (e) {
             log.warn("MemoryLifting pass failed: " + e);
           }

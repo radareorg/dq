@@ -6,7 +6,7 @@
 // -----------------------------------------------------------------------------
 
 import { Radare2Interface } from "../r2/RadareInterface.ts";
-import { RegisterProfile } from "../r2/RegisterProfile.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 import { SwitchRecoveryPass } from "../passes/SwitchRecoveryPass.ts";
 import { CFGNormalizer } from "./CFGNormalizer.ts";
 import { DisassemblyParser } from "./DisassemblyParser.ts";
@@ -34,24 +34,27 @@ import { Logger } from "../utils/Logger.ts";
 
 export class IRBuilder {
   private log = new Logger("IRBuilder");
-  private regProfile!: RegisterProfile;
+  private arch = ArchModel.fromRegisterProfile();
   private disasm = new DisassemblyParser();
   private esil = new EsilParser();
 
   constructor(private r2: Radare2Interface) {}
 
-  /** Initialize register profile from radare2 once. */
+  /** Initialize the architecture model from radare2's drpj once. */
   private init(): void {
     const rpj = this.r2.getRegisterProfile();
-    this.regProfile = RegisterProfile.fromJson(rpj);
-    const sizes = new Map<string, number>();
-    for (const r of this.regProfile.list()) {
-      sizes.set(r.name, r.size);
+    if (!rpj) {
+      this.log.warn(
+        "no register profile (drpj); falling back to name-based register facts",
+      );
     }
+    this.arch = ArchModel.fromRegisterProfile(rpj ?? undefined);
+    const sizes = this.arch.getRegisterSizes();
     this.esil = new EsilParser(sizes);
+    this.disasm = new DisassemblyParser(this.arch);
     this.log.info(
       "Loaded register profile with",
-      this.regProfile.list().length,
+      sizes.size,
       "registers",
     );
   }

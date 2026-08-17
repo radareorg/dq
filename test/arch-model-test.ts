@@ -41,6 +41,10 @@ assert("stack pointer comes from profile", arm.isStackPointer("sp"));
 assert("frame pointer aliases come from profile", arm.isFramePointer("x29"));
 assert("program counter comes from profile", arm.isProgramCounter("pc"));
 assert(
+  "gpr r15 is not a program counter with a profile",
+  !arm.isProgramCounter("r15"),
+);
+assert(
   "pointer size uses canonical register width",
   arm.pointerSizeForRegister("w1") === 8,
 );
@@ -57,6 +61,15 @@ assert(
   ),
 );
 assert("fallback recognizes x86 stack pointer", fallback.isStackPointer("rsp"));
+assert("fallback recognizes rip as pc", fallback.isProgramCounter("rip"));
+assert(
+  "fallback never treats gpr r15 as pc",
+  !fallback.isProgramCounter("r15"),
+);
+assert(
+  "fallback recognizes lr as link register",
+  fallback.isLinkRegister("lr"),
+);
 assert(
   "fallback pointer size comes from register name",
   fallback.pointerSizeForRegister("edi") === 4,

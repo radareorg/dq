@@ -20,10 +20,13 @@ import {
   RegisterExpression,
 } from "../ir/IR.ts";
 import { Logger } from "../utils/Logger.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 
 export class MemoryLiftingPass implements OptimizationPass {
   name = "MemoryLifting";
   private log = new Logger("MemoryLiftingPass");
+
+  constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
 
   apply(fn: IRFunction): void {
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
@@ -74,11 +77,7 @@ export class MemoryLiftingPass implements OptimizationPass {
 
   /** Get a key for memory reference, only for stack slots */
   private getMemoryKey(memref: IRMemoryRef): string | null {
-    if (
-      memref.base &&
-      (memref.base.name === "rsp" || memref.base.name === "rbp" ||
-        memref.base.name === "esp" || memref.base.name === "ebp")
-    ) {
+    if (memref.base && this.arch.isStackBase(memref.base.name)) {
       return `${memref.base.name}:${memref.offset}`;
     }
     return null;

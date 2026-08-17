@@ -249,20 +249,16 @@ export class Radare2Client implements Radare2Interface {
     try {
       const is = this.cmdJson(`isj @ 0x${addr.toString(16)}`);
       if (Array.isArray(is) && is.length > 0) {
+        // Rank by symbol kind only, never by name content: imports first,
+        // then any other symbol at this address.
         let pick: string | null = null;
         for (const s of is) {
-          if (!s || !s.name) continue;
-          if (
-            typeof s.name === "string" &&
-            (s.name.startsWith("sym.imp") || s.name.startsWith("sym."))
-          ) {
+          if (!s || typeof s.name !== "string") continue;
+          if (s.name.startsWith("sym.imp.")) {
             pick = s.name;
             break;
           }
-          if (typeof s.name === "string" && s.name.includes("printf")) {
-            pick = s.name;
-            break;
-          }
+          if (!pick && s.name.startsWith("sym.")) pick = s.name;
         }
         if (!pick && is[0].name) pick = is[0].name;
         if (pick) {
@@ -278,21 +274,15 @@ export class Radare2Client implements Radare2Interface {
     try {
       const fd = this.cmdJson(`fdj @ 0x${addr.toString(16)}`);
       if (Array.isArray(fd) && fd.length > 0) {
-        // Prefer an import/symbol-like flag name
+        // Prefer an import/symbol-like flag name; never rank by name content.
         let pick: string | null = null;
         for (const f of fd) {
-          if (!f || !f.name) continue;
-          if (
-            typeof f.name === "string" &&
-            (f.name.startsWith("sym.imp") || f.name.startsWith("sym."))
-          ) {
+          if (!f || typeof f.name !== "string") continue;
+          if (f.name.startsWith("sym.imp.")) {
             pick = f.name;
             break;
           }
-          if (typeof f.name === "string" && f.name.includes("printf")) {
-            pick = f.name;
-            break;
-          }
+          if (!pick && f.name.startsWith("sym.")) pick = f.name;
         }
         if (!pick && fd[0].name) pick = fd[0].name;
         if (pick) {
@@ -382,22 +372,18 @@ export class Radare2Client implements Radare2Interface {
     if (typeof name === "number") {
       // try to resolve name from address
       const nm = this.getNameAt?.(name);
-      if (nm && m.has(nm)) return m.get(nm);
-      const short = nm
-        ? nm.replace(/^sym\.imp\./, "").replace(/^sym\./, "")
-        : undefined;
-      if (short && m.has(short)) return m.get(short);
-      return null;
+      return nm ? this.lookupFunctionTypeByName(m, nm) : null;
     }
-    let s = String(name);
-    if (m.has(s)) return m.get(s);
-    // try stripping common prefixes
-    s = s.replace(/^sym\.imp\./, "").replace(/^sym\./, "");
-    if (m.has(s)) return m.get(s);
-    // try by contains
-    for (const [k, v] of m.entries()) {
-      if (k && s && k.indexOf(s) >= 0) return v;
-    }
+    return this.lookupFunctionTypeByName(m, String(name));
+  }
+
+  /** Exact-name prototype lookup after normalizing symbol prefixes. */
+  private lookupFunctionTypeByName(m: Map<string, any>, name: string): any {
+    if (m.has(name)) return m.get(name);
+    const stripped = name.replace(/^sym\.imp\./, "").replace(/^sym\./, "");
+    if (m.has(stripped)) return m.get(stripped);
+    const unprefixed = stripped.replace(/^_+/, "");
+    if (m.has(unprefixed)) return m.get(unprefixed);
     return null;
   }
 

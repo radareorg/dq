@@ -13,7 +13,7 @@ import {
   IROperand,
   IRRegister,
 } from "../ir/IR.ts";
-import { registerSizeFromName } from "../arch/ArchUtils.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 
 /** Mapping from instruction mnemonic to our coarse IR opcodes. */
 const OPCODE_MAP: Record<string, IROpcode> = {
@@ -108,6 +108,8 @@ const OPCODE_MAP: Record<string, IROpcode> = {
  * Parses each 'op' JSON object from pdrj into an IRInstruction.
  */
 export class DisassemblyParser {
+  constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
+
   /**
    * Convert a single op JSON from pdrj into IRInstruction.
    * @param opJson JSON object with fields: offset, size, disasm, esil, jump/fail (optional)
@@ -270,13 +272,7 @@ export class DisassemblyParser {
 
   private registerOperand(value: unknown): IRRegister | undefined {
     if (typeof value !== "string" || value.length === 0) return undefined;
-    let regSize = 64;
-    try {
-      regSize = registerSizeFromName(value);
-    } catch (e) {
-      regSize = 64;
-    }
-    return new IRRegister(value, regSize);
+    return new IRRegister(value, this.arch.registerBitWidth(value));
   }
 
   private numericValue(value: unknown): number | undefined {

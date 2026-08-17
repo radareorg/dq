@@ -17,7 +17,7 @@ import {
   ConstExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { altWidthReg, ArchModel } from "../arch/ArchUtils.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
 
@@ -34,6 +34,11 @@ export class CallArgRecovery {
   constructor(r2?: Radare2Interface) {
     this.r2 = r2;
     this.arch = ArchModel.fromRadare2(r2);
+  }
+
+  /** The register-profile backed architecture model shared with helpers. */
+  archModel(): ArchModel {
+    return this.arch;
   }
 
   /**
@@ -56,6 +61,10 @@ export class CallArgRecovery {
 
   isStackPointer(regName: string | undefined): boolean {
     return this.arch.isStackPointer(regName);
+  }
+
+  isProgramCounter(regName: string | undefined): boolean {
+    return this.arch.isProgramCounter(regName);
   }
 
   isFlagRegister(regName: string | undefined): boolean {
@@ -274,8 +283,6 @@ export class CallArgRecovery {
     for (const [candidate, value] of found.entries()) {
       if (this.arch.sameRegister(candidate, regName)) return value;
     }
-    const alt = altWidthReg(regName);
-    if (alt && found.has(alt)) return found.get(alt);
     return undefined;
   }
 

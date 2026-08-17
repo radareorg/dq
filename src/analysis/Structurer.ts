@@ -43,10 +43,10 @@ import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.ts";
 
 export class Structurer {
   // Helper modules for cleaner separation of concerns
-  private cfSynthesizer = new ControlFlowSynthesizer();
-  private prologueFilter = new PrologueEpilogueFilter();
+  private cfSynthesizer: ControlFlowSynthesizer;
+  private prologueFilter: PrologueEpilogueFilter;
   private localVarMapper = new LocalVarMapper();
-  private loopSynthesizer = new LoopSynthesizer();
+  private loopSynthesizer: LoopSynthesizer;
   private switchSynthesizer = new SwitchSynthesizer();
   private ternarySynthesizer = new TernarySynthesizer();
   private ifElseSynthesizer = new IfElseSynthesizer();
@@ -67,11 +67,16 @@ export class Structurer {
   constructor(r2?: Radare2Interface) {
     this.r2 = r2;
     this.callArgRecovery = new CallArgRecovery(r2);
+    const arch = this.callArgRecovery.archModel();
+    this.cfSynthesizer = new ControlFlowSynthesizer(arch);
+    this.prologueFilter = new PrologueEpilogueFilter(arch);
+    this.loopSynthesizer = new LoopSynthesizer(arch);
     this.exprMapper = new ExprMapper({
       r2,
       currentInsts: this.currentInsts,
       localVarMap: new StackSlotNameMap(),
       getArgRegisters: () => this.callArgRecovery.getArgRegisters(),
+      arch,
     });
     this.instMapper = new InstructionMapper({
       r2,
@@ -114,7 +119,11 @@ export class Structurer {
 
     // Build local var map
     this.localVarMap = this.localVarMapper.buildLocalVarMap(irf);
-    const functionFacts = buildFunctionFacts(irf, loops || []);
+    const functionFacts = buildFunctionFacts(
+      irf,
+      loops || [],
+      this.callArgRecovery.archModel(),
+    );
     this.logFunctionFactDiagnostics(functionFacts);
 
     // Update context for helper modules
@@ -234,6 +243,12 @@ export class Structurer {
     // Ensure return statement
     this.astFixup.ensureReturn(reduced, end);
 
+    // Cosmetic: one display name per register storage (w19/x19 -> w19).
+    this.astFixup.canonicalizeRegisterWidths(
+      reduced,
+      this.callArgRecovery.archModel(),
+    );
+
     fnNode.body.statements = reduced;
 
     return fnNode;
@@ -290,6 +305,8 @@ export class Structurer {
     });
     this.instMapper.updateContext({
       currentInsts: this.currentInsts,
+      currentFunctionParams: (this as any).currentFunctionParams ||
+        (irf.args as Array<{ name: string }>),
     });
 
     this.argSnapshots = argSnapshots;

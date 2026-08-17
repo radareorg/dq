@@ -10,12 +10,76 @@ import {
   VariableDeclNode,
 } from "../ast/HighLevelAST.ts";
 import { Logger } from "../utils/Logger.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 
 /**
  * Handles post-processing fixups on the AST.
  */
 export class AstFixup {
   private log = new Logger("AstFixup");
+
+  /**
+   * Give width aliases of the same storage (e.g. arm64 w19/x19, x86 eax/rax)
+   * one consistent display name. Rule: prefer the width actually written in
+   * this function; when several widths are written, use the widest written
+   * one. Groups that are only read keep their spelled names.
+   */
+  canonicalizeRegisterWidths(stmts: AstNode[], arch: ArchModel): void {
+    const written = new Set<string>();
+    const collectWrites = (n: any) => {
+      if (!n || typeof n !== "object") return;
+      if (Array.isArray(n)) {
+        for (const x of n) collectWrites(x);
+        return;
+      }
+      if (n.kind === AstKind.Assignment) {
+        const target = n.target;
+        if (
+          target?.kind === AstKind.VarRef &&
+          typeof target.name === "string" && arch.isRegister(target.name)
+        ) {
+          written.add(target.name);
+        }
+      }
+      for (const k of Object.keys(n)) {
+        if (k === "kind" || k === "addrRange" || k === "typeInfo") continue;
+        const v = n[k];
+        if (v && typeof v === "object") collectWrites(v);
+      }
+    };
+    collectWrites(stmts);
+
+    const rename = new Map<string, string>();
+    for (const name of written) {
+      const aliases = arch.aliasesOf(name);
+      if (aliases.size < 2) continue;
+      const writtenAliases = Array.from(aliases).filter((a) => written.has(a));
+      const display = writtenAliases.sort(
+        (a, b) => arch.registerBitWidth(b) - arch.registerBitWidth(a),
+      )[0] ?? name;
+      for (const alias of aliases) {
+        if (alias !== display) rename.set(alias, display);
+      }
+    }
+    if (rename.size === 0) return;
+
+    const apply = (n: any) => {
+      if (!n || typeof n !== "object") return;
+      if (Array.isArray(n)) {
+        for (const x of n) apply(x);
+        return;
+      }
+      if (n.kind === AstKind.VarRef && rename.has(n.name)) {
+        n.name = rename.get(n.name);
+      }
+      for (const k of Object.keys(n)) {
+        if (k === "kind" || k === "addrRange" || k === "typeInfo") continue;
+        const v = n[k];
+        if (v && typeof v === "object") apply(v);
+      }
+    };
+    apply(stmts);
+  }
 
   /**
    * Ensure all referenced locals have a VariableDeclNode

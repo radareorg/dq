@@ -19,7 +19,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
-import { altWidthReg } from "../arch/ArchUtils.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
 import { stackSlotFromBaseOffset, StackSlotNameMap } from "./StackSlot.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
@@ -38,6 +38,8 @@ export interface LoopSynthContext {
  */
 export class LoopSynthesizer {
   private log = new Logger("LoopSynthesizer");
+
+  constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
 
   /**
    * Synthesize LoopNode AST entries from loop recovery information.
@@ -423,8 +425,7 @@ export class LoopSynthesizer {
 
   private sameVarName(a: string, b: string): boolean {
     if (a === b) return true;
-    const alt = altWidthReg(a);
-    return alt !== undefined && alt === b;
+    return this.arch.sameRegister(a, b);
   }
 
   private varForLocationKey(

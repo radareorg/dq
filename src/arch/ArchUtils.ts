@@ -56,50 +56,11 @@ export function getFrameAliases(base: string): string[] {
   return FRAME_ALIASES[base] || [base];
 }
 
-export function registerSizeFromName(tok: string): number {
-  if (!tok || typeof tok !== "string") return 64;
-  // x86 family
-  if (/^r[0-9]+$/i.test(tok)) return 64;
-  if (/^r[A-Za-z]+$/i.test(tok)) return 64; // rax, rdi, rsp, rbp
-  if (/^e[A-Za-z]+$/i.test(tok)) return 32; // eax, edi
-  if (/^[A-Za-z]x$/.test(tok)) return 16; // ax, bx
-  if (tok.length === 2 && (tok.endsWith("l") || tok.endsWith("h"))) return 8; // al, ah
+// Frame-pointer style bases; used for canonical stack-slot identity.
+const FRAME_BASES = new Set(["fp", "x29", "rbp", "bp"]);
 
-  // ARM family
-  if (/^x\d+$/i.test(tok)) return 64;
-  if (/^w\d+$/i.test(tok)) return 32;
-  if (/^(sp|lr|pc|fp|x29)$/i.test(tok)) return 64;
-  if (/^(r\d+|r[abcd]x|e[abcd]x)$/i.test(tok)) return 32;
-
-  // default fallback
-  return 64;
-}
-
-export function altWidthReg(reg: string): string | undefined {
-  if (!reg) return undefined;
-  if (/^x\d+$/.test(reg)) return "w" + reg.slice(1);
-  if (/^w\d+$/.test(reg)) return "x" + reg.slice(1);
-  const map: Record<string, string> = {
-    rdi: "edi",
-    rsi: "esi",
-    rdx: "edx",
-    rcx: "ecx",
-    r8: "r8d",
-    r9: "r9d",
-    r10: "r10d",
-    r11: "r11d",
-    r12: "r12d",
-    r13: "r13d",
-    r14: "r14d",
-    r15: "r15d",
-    rax: "eax",
-  };
-  if (map[reg]) return map[reg];
-  // reverse mapping for low registers
-  for (const k of Object.keys(map)) {
-    if (map[k] === reg) return k;
-  }
-  return undefined;
+export function isFrameBaseName(name: string): boolean {
+  return FRAME_BASES.has(name);
 }
 
 export class ArchModel {
@@ -108,6 +69,7 @@ export class ArchModel {
   private stackRegs = new Set<string>();
   private baseRegs = new Set<string>();
   private pcRegs = new Set<string>();
+  private linkRegs = new Set<string>();
   private flagRegs = new Set<string>();
   private aliasGroups = new Map<string, Set<string>>();
   private canonicalByAlias = new Map<string, string>();
@@ -146,6 +108,7 @@ export class ArchModel {
       else if (role === "SP") model.stackRegs.add(reg);
       else if (role === "BP") model.baseRegs.add(reg);
       else if (role === "PC") model.pcRegs.add(reg);
+      else if (role === "LR") model.linkRegs.add(reg);
     }
     model.argRegs = args.sort((a, b) => a.idx - b.idx).map((a) => a.reg);
 
@@ -204,7 +167,7 @@ export class ArchModel {
     }
 
     for (const reg of [...model.argRegs, ...model.returnRegs]) {
-      const alt = altWidthReg(reg);
+      const alt = ArchModel.fallbackAltWidthReg(reg);
       if (alt) {
         model.addAliasGroup(new Set([reg, alt]));
         model.canonicalByAlias.set(alt, model.canonicalRegister(reg) ?? reg);
@@ -218,6 +181,62 @@ export class ArchModel {
     const model = new ArchModel();
     model.diagnostics.push(`${reason}; argument registers disabled`);
     return model;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Static name-based fallbacks. This is the ONLY place register-name
+  // knowledge may live outside a drpj profile; it is consulted exclusively
+  // when no register profile is available.
+  // ---------------------------------------------------------------------------
+
+  private static fallbackRegisterSize(tok: string): number {
+    if (!tok || typeof tok !== "string") return 64;
+    // x86 family
+    if (/^r[0-9]+$/i.test(tok)) return 64;
+    if (/^r[A-Za-z]+$/i.test(tok)) return 64; // rax, rdi, rsp, rbp
+    if (/^e[A-Za-z]+$/i.test(tok)) return 32; // eax, edi
+    if (/^[A-Za-z]x$/.test(tok)) return 16; // ax, bx
+    if (tok.length === 2 && (tok.endsWith("l") || tok.endsWith("h"))) return 8; // al, ah
+
+    // ARM family
+    if (/^x\d+$/i.test(tok)) return 64;
+    if (/^w\d+$/i.test(tok)) return 32;
+    if (/^(sp|lr|pc|fp|x29)$/i.test(tok)) return 64;
+    if (/^(r\d+|r[abcd]x|e[abcd]x)$/i.test(tok)) return 32;
+
+    // default fallback
+    return 64;
+  }
+
+  private static fallbackAltWidthReg(reg: string): string | undefined {
+    if (!reg) return undefined;
+    if (/^x\d+$/.test(reg)) return "w" + reg.slice(1);
+    if (/^w\d+$/.test(reg)) return "x" + reg.slice(1);
+    const map: Record<string, string> = {
+      rdi: "edi",
+      rsi: "esi",
+      rdx: "edx",
+      rcx: "ecx",
+      r8: "r8d",
+      r9: "r9d",
+      r10: "r10d",
+      r11: "r11d",
+      r12: "r12d",
+      r13: "r13d",
+      r14: "r14d",
+      r15: "r15d",
+      rax: "eax",
+    };
+    if (map[reg]) return map[reg];
+    // reverse mapping for low registers
+    for (const k of Object.keys(map)) {
+      if (map[k] === reg) return k;
+    }
+    return undefined;
+  }
+
+  private static fallbackIsRegisterName(name: string): boolean {
+    return /^([wx]\d+|r\d+d?|[er]?[abcd]x|[er]?[sd]i|[er]?[sb]p)$/.test(name);
   }
 
   canonicalRegister(name: string | undefined): string | undefined {
@@ -263,9 +282,56 @@ export class ArchModel {
     const known = this.aliasGroups.get(regName);
     if (known) return new Set(known);
     const out = new Set([regName]);
-    const alt = altWidthReg(regName);
+    const alt = ArchModel.fallbackAltWidthReg(regName);
     if (alt) out.add(alt);
     return out;
+  }
+
+  isRegister(name: string | undefined): boolean {
+    if (!name) return false;
+    if (this.hasRegisterProfile) {
+      return this.registerSizes.has(name) || this.aliasGroups.has(name);
+    }
+    return ArchModel.fallbackIsRegisterName(name);
+  }
+
+  isGeneralPurposeRegister(name: string | undefined): boolean {
+    if (!name) return false;
+    if (!this.isRegister(name)) return false;
+    return !this.isStackBase(name) && !this.isProgramCounter(name) &&
+      !this.isLinkRegister(name) && !this.isFlagRegister(name);
+  }
+
+  registerBitWidth(name: string | undefined): number {
+    if (!name) return 64;
+    return this.registerSizes.get(name) ??
+      ArchModel.fallbackRegisterSize(name);
+  }
+
+  getRegisterSizes(): Map<string, number> {
+    return new Map(this.registerSizes);
+  }
+
+  stackBaseNames(): string[] {
+    if (this.stackRegs.size === 0 && this.baseRegs.size === 0) {
+      return Array.from(STACK_BASES);
+    }
+    const out = new Set<string>();
+    for (const reg of [...this.stackRegs, ...this.baseRegs]) {
+      for (const alias of this.aliasesOf(reg)) out.add(alias);
+    }
+    return Array.from(out);
+  }
+
+  returnRegisterAliases(): string[] {
+    if (this.returnRegs.size === 0) {
+      return ["x0", "w0", "r0", "eax", "rax"];
+    }
+    const out = new Set<string>();
+    for (const reg of this.returnRegs) {
+      for (const alias of this.aliasesOf(reg)) out.add(alias);
+    }
+    return Array.from(out);
   }
 
   isReturnRegister(name: string | undefined): boolean {
@@ -283,18 +349,31 @@ export class ArchModel {
 
   isStackPointer(name: string | undefined): boolean {
     if (!name) return false;
+    if (this.stackRegs.size === 0) return ["sp", "rsp", "esp"].includes(name);
     for (const reg of this.stackRegs) {
       if (this.sameRegister(reg, name)) return true;
     }
-    return ["sp", "rsp", "esp"].includes(name);
+    return false;
   }
 
   isFramePointer(name: string | undefined): boolean {
     if (!name) return false;
+    if (this.baseRegs.size === 0) {
+      return ["fp", "x29", "rbp", "ebp", "bp"].includes(name);
+    }
     for (const reg of this.baseRegs) {
       if (this.sameRegister(reg, name)) return true;
     }
-    return ["fp", "x29", "rbp", "ebp", "bp"].includes(name);
+    return false;
+  }
+
+  isLinkRegister(name: string | undefined): boolean {
+    if (!name) return false;
+    if (this.linkRegs.size === 0) return LINK_REGS.has(name);
+    for (const reg of this.linkRegs) {
+      if (this.sameRegister(reg, name)) return true;
+    }
+    return false;
   }
 
   isFlagRegister(name: string | undefined): boolean {
@@ -304,13 +383,23 @@ export class ArchModel {
 
   isProgramCounter(name: string | undefined): boolean {
     if (!name) return false;
-    return this.pcRegs.has(name) || isProgramCounterReg(name);
+    if (this.pcRegs.size === 0) return isProgramCounterReg(name);
+    for (const reg of this.pcRegs) {
+      if (this.sameRegister(reg, name)) return true;
+    }
+    return false;
+  }
+
+  isPrologueOrSpecialRegister(name: string | undefined): boolean {
+    if (!name) return false;
+    return this.isStackBase(name) || this.isLinkRegister(name) ||
+      this.isReturnRegister(name);
   }
 
   pointerSizeForRegister(name: string | undefined): number {
     const canonical = this.canonicalRegister(name);
     const known = canonical ? this.registerSizes.get(canonical) : undefined;
-    const bits = known ?? registerSizeFromName(name || "");
+    const bits = known ?? ArchModel.fallbackRegisterSize(name || "");
     return Math.max(1, Math.ceil(bits / 8));
   }
 
@@ -334,18 +423,15 @@ export class ArchModel {
   }
 }
 
+// Name fallback used only when no register profile is available. Never
+// include GPRs here (e.g. r15 is a general-purpose register on x86-64).
 export function isProgramCounterReg(name: string | undefined): boolean {
   if (!name) return false;
-  const pc = ["pc", "rip", "eip", "r15"];
+  const pc = ["pc", "rip", "eip"];
   return pc.includes(name);
 }
 
 export function isReturnReg(name: string | undefined): boolean {
   if (!name) return false;
   return ["x0", "w0", "r0", "eax", "rax"].includes(name);
-}
-
-export function isPrologueOrSpecialReg(name: string | undefined): boolean {
-  if (!name) return false;
-  return isStackBase(name) || LINK_REGS.has(name) || isReturnReg(name);
 }

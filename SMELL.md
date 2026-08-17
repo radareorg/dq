@@ -38,26 +38,12 @@ operands in the wrong order, so every non-commutative op (`- / % << >> < >`)
 computed `a OP b` where r2 ESIL means `b OP a`. See NEXT.todo Phase 2 and git
 history for details.
 
-### 5. `r15` hardcoded as program counter
-
-`src/arch/ArchUtils.ts:275-279` (`isProgramCounterReg`) and
-`src/structurer/InstructionMapper.ts:558-560` treat `r15` as PC. On x86-64
-`r15` is a general-purpose register; any use becomes a bogus
-goto/tail-call. The PC role is in the `drpj` alias info `ArchModel` already
-parses.
-
-### 6. `switch(argc)` and invented `argc`/`argv` names
-
-- `src/structurer/SwitchSynthesizer.ts:324-345` renames any switch expression
-  register `w0/x0/r0/eax` to `argc`. A switch on `getchar()`'s return renders
-  as `switch (argc)`.
-- `src/structurer/ExprMapper.ts:217-221` and
-  `src/structurer/InstructionMapper.ts:346-354` fabricate `argc`/`argv` from
-  argument index 0/1 for *any* function when no real name is known.
-
-Fix: only surface names that come from `afvj`/`afij` facts; otherwise emit
-the register or slot name. Wrong-but-plausible names are worse than raw
-registers.
+Items 5, 6 and (below) 8, 10, 15, 16 were FIXED on 2026-08-17 by the
+Phase 3 heuristic removal — register roles from drpj, fact-backed names
+only, prototype-driven arity, exact symbol/type resolution, one ArchModel
+everywhere, RegisterProfile deleted. See NEXT.todo Phase 3. Remaining
+follow-up: StackSlot frame-base names are centralized but not yet
+profile-derived.
 
 ### 7. Comma-split operand parsing for most opcodes
 
@@ -69,24 +55,11 @@ through `parseOperands()` which does `text.split(",")`. Memory operands like
 Fix: prefer `opex.operands` for all opcodes; comma-split only when `opex` is
 absent, and mark the result low-confidence.
 
-### 8. Hardcoded call arity table
-
-`src/structurer/InstructionMapper.ts:665-674` `applyKnownCallArity` hardcodes
-`{ getenv: 1 }` and truncates arguments. Arity must come from
-`tfj`/`afcfj` prototypes only.
-
 ### 9. `pdqo` offsets are fabricated
 
 `src/main.ts:219-227,366-374` computes each output line's address as
 `irFn.addr + lineIndex`. The offsets are meaningless. Carry real instruction
 address ranges on AST nodes, or drop the feature.
-
-### 10. Symbol resolution biased toward `printf`
-
-`src/r2/Radare2Client.ts:262,292` prefers any symbol/flag whose name contains
-the literal `"printf"`; `getFunctionType` (`:378-402`) falls back to substring
-containment over all type names, which can bind the wrong prototype. Rank by
-exact match / `sym.imp.` / xref evidence instead.
 
 ## Modern-r2 Alignment Smells
 
@@ -126,25 +99,6 @@ keep the byte-level scraper only as a provenance-marked fallback.
 alias_info. Wrong for non-default conventions, float/vector args, and
 varargs. Use `afcrj`/`afcfj @ addr` per function and `tcc` for CC
 definitions; this also obsoletes most of `CallArgRecovery`'s backward scan.
-
-### 15. ArchModel exists but is barely used
-
-Only `CallArgRecovery` consumes `ArchModel`. Static register name lists and
-regexes still drive: `InstructionMapper` (`isProgramCounter`),
-`PrologueEpilogueFilter.ts:60,190,706`, `MemoryLiftingPass.ts:79`
-(`rsp`/`rbp` only), `StackSlot.ts:32,142`, `FunctionFacts.ts:399,422-426`,
-`ArchUtils.registerSizeFromName:33-50` and `altWidthReg:52-77` (a static x86
-alias map used even inside `ArchModel.fromRegisterProfile:150`).
-
-Fix: inject `ArchModel` into all consumers; build aliases/sizes purely from
-`drpj` `parent`/`size`/roles; delete the static tables.
-
-### 16. Two register-profile parsers, one dead
-
-`src/r2/RegisterProfile.ts` and `ArchModel` both parse `drpj`.
-`RegisterProfile` is loaded in `IRBuilder.init` (`IRBuilder.ts:44-51`) only to
-log a count. Delete it; also add a null guard — `getRegisterProfile()` can
-return `null` and `RegisterProfile.fromJson(null)` throws opaquely.
 
 ### 17. Remaining text scraping of r2 output
 

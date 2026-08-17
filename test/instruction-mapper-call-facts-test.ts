@@ -104,6 +104,47 @@ assert(
     withFactCall.args[0].typeInfo?.isPointer,
 );
 
+// Over-recovered trailing args are dropped using the tfj prototype arity,
+// not a hardcoded per-function table.
+const overCall = new IRInstruction(0x1010, 0x1014, IROpcode.Call, [
+  { toString: () => "getenv" } as any,
+]);
+const overMapper = new InstructionMapper({
+  r2: {
+    getFunctionType: (name: string) =>
+      name === "getenv"
+        ? {
+          name: "getenv",
+          ret: "char *",
+          args: [{ type: "const char *", name: "name" }],
+        }
+        : null,
+  } as any,
+  currentInsts: [overCall],
+  exprMapper,
+  callArgRecovery,
+  callSiteFacts: new Map([[
+    overCall.addr,
+    {
+      addr: overCall.addr,
+      target: "getenv",
+      args: [
+        new ConstExpr([0, 0], "COLUMNS"),
+        new ConstExpr([0, 0], "stale"),
+      ],
+      confidence: "high",
+      provenance: ["reaching-def-register"],
+    },
+  ]]),
+});
+const overStmt = overMapper.mapInstruction(overCall) as ExprStmtNode;
+const overCallExpr = overStmt.expr as CallExpr;
+assert(
+  "prototype arity truncates over-recovered call args",
+  overCallExpr.args.length === 1 &&
+    (overCallExpr.args[0] as ConstExpr).value === "COLUMNS",
+);
+
 const pcJump = new IRInstruction(
   0x1008,
   0x100c,

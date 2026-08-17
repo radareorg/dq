@@ -47,6 +47,7 @@ export interface InstructionMapperContext {
   exprMapper: ExprMapper;
   callArgRecovery: CallArgRecovery;
   callSiteFacts?: Map<number, CallSiteFact>;
+  currentFunctionParams?: Array<{ name: string }>;
 }
 
 /**
@@ -220,7 +221,6 @@ export class InstructionMapper {
     callNode.args = args;
     this.annotateCallWithType(callNode, fnName, args);
     if (fact) fact.returnValue = callNode;
-    this.applyKnownCallArity(callNode);
 
     this.log.info(
       `direct-call at 0x${
@@ -381,8 +381,11 @@ export class InstructionMapper {
     const argIndex = name !== undefined
       ? this.ctx.callArgRecovery.getArgumentIndex(name)
       : -1;
-    if (argIndex === 0) return new VarRefExpr([0, 0], "argc");
-    if (argIndex === 1) return new VarRefExpr([0, 0], "argv");
+    // Only surface parameter names backed by function facts (afvj/afij).
+    const paramName = argIndex >= 0
+      ? this.ctx.currentFunctionParams?.[argIndex]?.name
+      : undefined;
+    if (paramName) return new VarRefExpr([0, 0], paramName);
     return this.ctx.exprMapper.mapOperand(op);
   }
 
@@ -591,7 +594,7 @@ export class InstructionMapper {
   }
 
   private isProgramCounter(name: string): boolean {
-    return name === "pc" || name === "rip" || name === "eip" || name === "r15";
+    return this.ctx.callArgRecovery.isProgramCounter(name);
   }
 
   private tryMapPseudoCall(
@@ -662,7 +665,6 @@ export class InstructionMapper {
     callNode.args = args;
     this.annotateCallWithType(callNode, fnName, args);
     if (fact) fact.returnValue = callNode;
-    this.applyKnownCallArity(callNode);
 
     this.log.info(
       `direct-call at 0x${
@@ -693,19 +695,14 @@ export class InstructionMapper {
             (aexpr as any).typeInfo = at;
           }
         }
+        // The recovered prototype fixes the arity for non-variadic
+        // functions; drop over-recovered trailing arguments.
+        const variadic = ftype.args.some((a: any) => a?.type === "...");
+        if (!variadic && callNode.args.length > ftype.args.length) {
+          callNode.args = callNode.args.slice(0, ftype.args.length);
+        }
       }
     } catch (e) {}
-  }
-
-  private applyKnownCallArity(callNode: CallExpr): void {
-    const name = callNode.func.replace(/^sym\.(?:imp\.)?/, "");
-    const arity: Record<string, number> = {
-      getenv: 1,
-    };
-    const argc = arity[name];
-    if (typeof argc === "number" && callNode.args.length > argc) {
-      callNode.args = callNode.args.slice(0, argc);
-    }
   }
 
   private parseCType(ts: string | undefined): TypeInfo | undefined {

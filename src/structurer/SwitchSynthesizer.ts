@@ -309,26 +309,13 @@ export class SwitchSynthesizer {
     if (fact.operand) {
       const mapped = ctx.mapOperandFn(fact.operand);
       if (mapped && !this.isMalformedSwitchExpr(mapped)) {
-        return this.normalizeArgcVar(mapped);
+        return mapped;
       }
     }
     if (fact.register) {
-      return new VarRefExpr(
-        [bb.addr, bb.endAddr],
-        this.normalizeReg(fact.register),
-      );
+      return new VarRefExpr([bb.addr, bb.endAddr], fact.register);
     }
     return undefined;
-  }
-
-  private normalizeArgcVar(expr: any): any {
-    if (expr?.kind === AstKind.VarRef) {
-      const name = (expr as VarRefExpr).name;
-      if (["w0", "x0", "r0", "eax"].includes(name)) {
-        return new VarRefExpr(expr.addrRange || [0, 0], "argc");
-      }
-    }
-    return expr;
   }
 
   private isMalformedSwitchExpr(expr: any): boolean {
@@ -337,11 +324,6 @@ export class SwitchSynthesizer {
         (expr as VarRefExpr).name.includes("]");
     }
     return false;
-  }
-
-  private normalizeReg(regName: string): string {
-    if (["w0", "x0", "r0", "eax"].includes(regName)) return "argc";
-    return regName;
   }
 
   private rangeForStatements(stmts: AstNode[], fallback: number): AddrRange {

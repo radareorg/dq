@@ -27,7 +27,7 @@ import { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
-import { altWidthReg } from "../arch/ArchUtils.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 import { StackSlotNameMap } from "./StackSlot.ts";
 
 /**
@@ -40,6 +40,7 @@ export interface ExprMapperContext {
   localVarMap: StackSlotNameMap;
   currentFunctionParams?: Array<{ name: string }>;
   getArgRegisters: () => string[];
+  arch?: ArchModel;
 }
 
 /**
@@ -49,6 +50,13 @@ export class ExprMapper {
   private log = new Logger("ExprMapper");
   private strNameCache: Map<string, string> | null = null;
   private ctx: ExprMapperContext;
+  private fallbackArch?: ArchModel;
+
+  private archModel(): ArchModel {
+    if (this.ctx.arch) return this.ctx.arch;
+    this.fallbackArch ??= ArchModel.fromRegisterProfile();
+    return this.fallbackArch;
+  }
 
   constructor(ctx: ExprMapperContext) {
     this.ctx = ctx;
@@ -201,24 +209,16 @@ export class ExprMapper {
                 continue;
               }
               const regName = src.register.name;
-              let argIndex = argRegs.indexOf(regName);
-              if (argIndex === -1) {
-                const alt = altWidthReg(regName);
-                if (alt) {
-                  argIndex = argRegs.indexOf(alt);
-                }
-              }
+              const arch = this.archModel();
+              const argIndex = argRegs.findIndex((reg) =>
+                reg === regName || arch.sameRegister(reg, regName)
+              );
               if (argIndex < 0) {
                 continue;
               }
-              let paramName: string | undefined;
-              if (params && params[argIndex] && params[argIndex].name) {
-                paramName = params[argIndex].name;
-              } else if (argIndex === 0) {
-                paramName = "argc";
-              } else if (argIndex === 1) {
-                paramName = "argv";
-              }
+              // Only surface names backed by function variable facts; a
+              // wrong-but-plausible name is worse than the raw slot.
+              const paramName = params?.[argIndex]?.name;
               if (paramName) {
                 localVarMap.setMemoryRef(mr, paramName);
                 return new VarRefExpr(range, paramName);
