@@ -114,6 +114,7 @@ export class CallArgRecovery {
   ): { args: any[]; consumedAddrs: number[] } {
     const stores = new Map<number, { mapped: any; addr: number }>();
     let stackBase: string | undefined;
+    const paramTypes = this.calleeParamTypes(insts[callIdx]);
 
     for (let k = callIdx - 1; k >= Math.max(0, callIdx - 100); k--) {
       try {
@@ -137,12 +138,15 @@ export class CallArgRecovery {
         const off = Number(mr.offset) || 0;
         if (off < 0 || stores.has(off)) continue;
 
+        const slot = this.pointerSizeForRegister(bname);
+        const argIdx = Math.floor(off / slot);
         const mapped = this.mapStackStoreSource(
           src,
           insts,
           k,
           mapExprFn,
           mapOperandFn,
+          this.paramMayBePointer(paramTypes, argIdx),
         );
         if (mapped !== undefined) {
           stores.set(off, { mapped, addr: pi.addr });
@@ -194,13 +198,19 @@ export class CallArgRecovery {
     storeIdx: number,
     mapExprFn: (expr: any) => any,
     mapOperandFn: (op: any) => any,
+    mayBePointer = true,
   ): any {
     try {
       if (src instanceof ConstantExpression) {
-        return this.mapConstantAddress(src.constant) ?? mapExprFn(src);
+        const resolved = mayBePointer
+          ? this.mapConstantAddress(src.constant)
+          : undefined;
+        return resolved ?? mapExprFn(src);
       }
       if (src instanceof IRConstant) {
-        const resolved = this.mapConstantAddress(src);
+        const resolved = mayBePointer
+          ? this.mapConstantAddress(src)
+          : undefined;
         if (resolved) return resolved;
         return mapExprFn(new ConstantExpression(src));
       }
@@ -288,9 +298,64 @@ export class CallArgRecovery {
     }
 
     const stringAt = (this.r2 as any)?.getStringAt?.(value);
-    return typeof stringAt?.string === "string"
+    return typeof stringAt?.string === "string" &&
+        this.looksLikeRealString(stringAt.string)
       ? new ConstExpr([0, 0], stringAt.string)
       : undefined;
+  }
+
+  /**
+   * r2 reads of unmapped addresses come back as 0xff filler, which psj
+   * happily reports as a "string". Only trust reads that look like text:
+   * printable, with at most a small share of non-ASCII (UTF-8) characters.
+   */
+  private looksLikeRealString(s: string): boolean {
+    if (s.length === 0) return false;
+    let nonAscii = 0;
+    for (const ch of s) {
+      const c = ch.codePointAt(0)!;
+      if (c < 0x20 && c !== 0x09 && c !== 0x0a && c !== 0x0d) return false;
+      if (c === 0x7f) return false;
+      if (c > 0x7e) nonAscii++;
+    }
+    return nonAscii * 5 <= s.length;
+  }
+
+  /** Parameter types of the called function (`afcfj`), when known. */
+  private calleeParamTypes(
+    callInst: IRInstruction | undefined,
+  ): (string | undefined)[] | undefined {
+    if (!callInst) return undefined;
+    const displayOperands = (callInst as any).displayOperands;
+    const operand = Array.isArray(displayOperands) && displayOperands.length > 0
+      ? displayOperands[0]
+      : callInst.operands?.[0];
+    if (!operand) return undefined;
+    const name = operand.toString?.() ?? String(operand);
+    if (!name) return undefined;
+    const sig = (this.r2 as any)?.getCallableSignature?.(name);
+    if (!sig || !Array.isArray(sig.args) || sig.args.length === 0) {
+      return undefined;
+    }
+    return sig.args.map((a: any) =>
+      typeof a?.type === "string" ? a.type : undefined
+    );
+  }
+
+  /**
+   * Whether the parameter at the given index may hold a pointer. Unknown
+   * signatures, unknown types and varargs slots stay permissive; a scalar
+   * type like `int` forbids rendering the argument as a string address.
+   */
+  private paramMayBePointer(
+    types: (string | undefined)[] | undefined,
+    idx: number,
+  ): boolean {
+    if (!types) return true;
+    const t = idx < types.length ? types[idx] : types[types.length - 1];
+    if (t === undefined || t === "" || t === "...") return true;
+    if (t.includes("*") || t.includes("[")) return true;
+    return false;
   }
 
   /**
