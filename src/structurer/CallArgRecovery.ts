@@ -113,6 +113,7 @@ export class CallArgRecovery {
     mapOperandFn: (op: any) => any,
   ): { args: any[]; consumedAddrs: number[] } {
     const stores = new Map<number, { mapped: any; addr: number }>();
+    let stackBase: string | undefined;
 
     for (let k = callIdx - 1; k >= Math.max(0, callIdx - 100); k--) {
       try {
@@ -132,6 +133,7 @@ export class CallArgRecovery {
         if (!mr.base || mr.base.name === undefined) continue;
         const bname = String(mr.base.name).toLowerCase();
         if (!this.isStackArgumentBase(bname)) continue;
+        stackBase ??= mr.base.name;
         const off = Number(mr.offset) || 0;
         if (off < 0 || stores.has(off)) continue;
 
@@ -150,7 +152,7 @@ export class CallArgRecovery {
 
     const args: any[] = [];
     const consumedAddrs: number[] = [];
-    const slotSize = this.pointerSizeForRegister("sp");
+    const slotSize = this.pointerSizeForRegister(stackBase);
     for (let off = 0; stores.has(off); off += slotSize) {
       const store = stores.get(off)!;
       args.push(store.mapped);

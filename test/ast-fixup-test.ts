@@ -72,6 +72,23 @@ assert(
     call.args[1] instanceof VarRefExpr,
 );
 
+const parameterRef = new ExprStmtNode(
+  [0, 1],
+  new CallExpr([0, 1], "puts", [new VarRefExpr([0, 0], "s")]),
+);
+const parameterLocals = new Map([["frame:rbp:8", "s"]]);
+const parameterStmts: any[] = [parameterRef];
+fixup.ensureLocalDeclarations(
+  parameterStmts,
+  parameterLocals,
+  undefined,
+  new Set(["s"]),
+);
+assert(
+  "local declarations never duplicate function parameters",
+  parameterStmts.length === 1 && parameterStmts[0] === parameterRef,
+);
+
 const registerStmts: any[] = [
   new AssignmentNode(
     [0x500, 0x504],

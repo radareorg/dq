@@ -2,8 +2,17 @@
 binary: crackme0x05
 function: sym.check
 checks:
-  - matches: (for|while)\s*\(
-  - has: strlen
-  - has: sscanf
-  - has: parell               # calls the parell() helper
-  - matches: (Password.Incorrect|str\.Password)
+  - matches: ^int\s+check\(char\s*\*\s*s\)
+  - matches: for\s*\(var_ch\s*=\s*0;\s*\(var_ch\s*<\s*strlen\(s\)\)
+  - matches: var_dh\s*=\s*s\[var_ch\]
+  - matches: sscanf\(&var_dh,\s*"%d",\s*&var_4h\)
+  - matches: var_8h\s*=\s*\(var_8h\s*\+\s*var_4h\)
+  - matches: if\s*\(\(var_8h\s*==\s*16\)\)
+  - matches: parell\(s\)
+  - has: "Password Incorrect!"
+  - lacks: arg2
+  - lacks: '"*('
+  - lacks: "goto "
+  - lacks: "label_"
+  - lacks-match: \b(eax|ebx|ecx|edx|esi|edi|ebp|esp)\b
+  - lacks-match: \b134514(280|297)\b

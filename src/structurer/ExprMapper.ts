@@ -16,6 +16,7 @@ import {
 } from "../ir/IR.ts";
 import {
   AddrRange,
+  ArrayAccessExpr,
   BinaryExpr,
   ConstExpr,
   EnumConstExpr,
@@ -38,7 +39,7 @@ export interface ExprMapperContext {
   currentInsts: IRInstruction[];
   currentInstruction?: IRInstruction;
   localVarMap: StackSlotNameMap;
-  currentFunctionParams?: Array<{ name: string }>;
+  currentFunctionParams?: Array<{ name: string; type?: TypeInfo }>;
   getArgRegisters: () => string[];
   arch?: ArchModel;
 }
@@ -195,7 +196,10 @@ export class ExprMapper {
         if (mr.base && typeof mr.offset === "number" && localVarMap) {
           const cached = localVarMap.getMemoryRef(mr);
           if (cached) {
-            return new VarRefExpr(range, cached);
+            const param = this.ctx.currentFunctionParams?.find((candidate) =>
+              candidate.name === cached
+            );
+            return new VarRefExpr(range, cached, param?.type);
           }
           // If no direct local mapping, try to map this stack slot to
           // a function parameter so we can surface a meaningful name.

@@ -496,7 +496,9 @@ export class LoopSynthesizer {
     const callAddrs = new Set<number>();
     const collect = (node: any): void => {
       if (!node || typeof node !== "object") return;
-      if (node.kind === AstKind.Call && typeof node.addrRange?.[0] === "number") {
+      if (
+        node.kind === AstKind.Call && typeof node.addrRange?.[0] === "number"
+      ) {
         callAddrs.add(node.addrRange[0]);
       }
       for (const [key, value] of Object.entries(node)) {

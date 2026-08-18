@@ -418,11 +418,13 @@ function runTests(): void {
     const all = parser.parseAll("x21,sp,0,+,=[8],x22,sp,0,+,8,+,=[8]");
     if (all.length !== 2) return false;
     const [first, second] = all as AssignExpression[];
-    const m0 = first.dst as any;
-    const m1 = second.dst as any;
-    return m0?.base?.name === "sp" && m0?.offset === 0 &&
+    const m0 = first.dst as MemoryExpression;
+    const m1 = second.dst as MemoryExpression;
+    return m0 instanceof MemoryExpression &&
+      m0.memref.base?.name === "sp" && m0.memref.offset === 0 &&
       (first.src as RegisterExpression).register.name === "x21" &&
-      m1?.base?.name === "sp" && m1?.offset === 8 &&
+      m1 instanceof MemoryExpression &&
+      m1.memref.base?.name === "sp" && m1.memref.offset === 8 &&
       (second.src as RegisterExpression).register.name === "x22";
   });
 

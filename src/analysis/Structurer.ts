@@ -185,6 +185,11 @@ export class Structurer {
         mapInstructionFn: (inst) => this.instMapper.mapInstruction(inst),
       },
     );
+    // Structure loop-local forward skips while their latch marker is still
+    // present. Later temporary folding may legitimately remove that marker.
+    this.ifElseSynthesizer.synthesizeForwardBranchesInLoops(
+      fnNode.body.statements,
+    );
     // Drop argument setup and spill stores consumed by callsite facts, and
     // dead flag writes left over from comparison instructions.
     this.prologueFilter.removeCallConsumedArgAssignments(
@@ -204,8 +209,7 @@ export class Structurer {
     this.astFixup.ensureLocalDeclarations(
       fnNode.body.statements,
       this.localVarMap,
-      (name) =>
-        functionFacts.localVars.find((fact) => fact.name === name)?.type,
+      (name) => this.localType(name, functionFacts),
       new Set(sig.parameters.map((param) => param.name)),
     );
 
@@ -241,10 +245,16 @@ export class Structurer {
       (name) => slotNames.has(name),
     );
 
-    this.astFixup.propagateRegisterTemporaries(
-      filtered,
-      this.callArgRecovery.archModel(),
-    );
+    // Stack ABIs need instruction temporaries folded after outgoing argument
+    // stores disappear. Register ABIs already have reaching-def-backed value
+    // recovery; applying another forward substitution there can duplicate
+    // chained loads across structured branches.
+    if (this.callArgRecovery.usesStackArguments()) {
+      this.astFixup.propagateRegisterTemporaries(
+        filtered,
+        this.callArgRecovery.archModel(),
+      );
+    }
 
     // Reduce to meaningful statements
     const reduced = this.prologueFilter.reduceToMeaningful(filtered);
@@ -277,6 +287,25 @@ export class Structurer {
     fnNode.body.statements = reduced;
 
     return fnNode;
+  }
+
+  private localType(name: string, facts: FunctionFacts): TypeInfo | undefined {
+    const fact = facts.localVars.find((candidate) => candidate.name === name);
+    if (!fact) return undefined;
+    const storage = fact.storage;
+    if (
+      fact.type?.isPointer && storage.kind === "stack" &&
+      this.currentInsts.some((inst) => {
+        const dst = (inst.expr as any)?.dst;
+        if (!(dst instanceof MemoryExpression)) return false;
+        const mr = dst.memref;
+        return mr.size === 1 && mr.offset === storage.offset &&
+          this.callArgRecovery.sameRegister(mr.base?.name, storage.base);
+      })
+    ) {
+      return new TypeInfo("char", 8);
+    }
+    return fact.type;
   }
 
   private buildFunctionSignature(irf: IRFunction): FunctionType {

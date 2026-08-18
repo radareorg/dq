@@ -5,16 +5,24 @@ import {
   CallSiteAnalyzer,
   CallSiteSnapshot,
 } from "../src/analysis/CallSiteAnalyzer.ts";
-import { CallExpr, ConstExpr } from "../src/ast/HighLevelAST.ts";
+import {
+  CallExpr,
+  ConstExpr,
+  UnaryExpr,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
   ConstantExpression,
   IRConstant,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
   IRRegister,
+  MemoryExpression,
   RegisterExpression,
 } from "../src/ir/IR.ts";
+import { UnaryOperator } from "../src/ir/IRTypes.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { ControlFlowSynthesizer } from "../src/structurer/ControlFlowSynthesizer.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
@@ -179,4 +187,106 @@ assert(
   "call-result argument keeps previous recovered args",
   chainedArg.args[0] instanceof ConstExpr &&
     chainedArg.args[0].value === "TERM",
+);
+
+const i386R2 = {
+  getRegisterProfile: () => ({
+    alias_info: [
+      { role_str: "A0", reg: "eax" },
+      { role_str: "A1", reg: "ebx" },
+      { role_str: "R0", reg: "eax" },
+      { role_str: "SP", reg: "esp" },
+      { role_str: "BP", reg: "ebp" },
+      { role_str: "PC", reg: "eip" },
+    ],
+    reg_info: [
+      { name: "eax", size: 32 },
+      { name: "ebx", size: 32 },
+      { name: "esp", size: 32 },
+      { name: "ebp", size: 32 },
+      { name: "eip", size: 32 },
+    ],
+  }),
+  getNameAt: () => undefined,
+  getStringAt: (addr: number) => addr === 0x8048668 ? { string: "%d" } : null,
+};
+
+const eax = new IRRegister("eax", 32);
+const esp = new IRRegister("esp", 32);
+const ebp = new IRRegister("ebp", 32);
+const lea = (addr: number, offset: number): IRInstruction =>
+  new IRInstruction(
+    addr,
+    addr + 3,
+    IROpcode.Assign,
+    [eax, new IRMemoryRef(ebp, offset, undefined, 1, 4)],
+    new AssignExpression(
+      new RegisterExpression(eax),
+      new MemoryExpression(new IRMemoryRef(ebp, offset, undefined, 1, 4)),
+    ),
+    undefined,
+    "lea",
+  );
+const stackStore = (addr: number, offset: number, value: any): IRInstruction =>
+  new IRInstruction(
+    addr,
+    addr + 4,
+    IROpcode.Assign,
+    [new IRMemoryRef(esp, offset, undefined, 1, 4)],
+    new AssignExpression(
+      new MemoryExpression(new IRMemoryRef(esp, offset, undefined, 1, 4)),
+      value,
+    ),
+  );
+
+const cdeclInsts = [
+  lea(0x4000, -4),
+  stackStore(0x4003, 8, new RegisterExpression(eax)),
+  stackStore(
+    0x4007,
+    4,
+    new ConstantExpression(new IRConstant(0x8048668, 32)),
+  ),
+  lea(0x400b, -13),
+  stackStore(0x400e, 0, new RegisterExpression(eax)),
+  call(0x4012, "sscanf"),
+];
+const cdeclLocals = new StackSlotNameMap();
+cdeclLocals.setMemoryRef(new IRMemoryRef(ebp, -4, undefined, 1, 4), "value");
+cdeclLocals.setMemoryRef(new IRMemoryRef(ebp, -13, undefined, 1, 1), "digit");
+const cdeclRecovery = new CallArgRecovery(i386R2 as any);
+const cdeclMapper = new ExprMapper({
+  r2: i386R2 as any,
+  currentInsts: cdeclInsts,
+  localVarMap: cdeclLocals,
+  getArgRegisters: () => cdeclRecovery.getArgRegisters(),
+  arch: cdeclRecovery.archModel(),
+});
+const cdecl = cdeclRecovery.recoverStackStoreArgs(
+  cdeclInsts,
+  cdeclInsts.length - 1,
+  (expr) => cdeclMapper.mapExpr(expr),
+  (operand) => cdeclMapper.mapOperand(operand),
+);
+assert(
+  "cdecl stack recovery keeps three contiguous args",
+  cdecl.args.length === 3,
+);
+assert(
+  "cdecl LEA arguments become address-of locals",
+  cdecl.args[0] instanceof UnaryExpr &&
+    cdecl.args[0].op === UnaryOperator.AddressOf &&
+    cdecl.args[0].operand instanceof VarRefExpr &&
+    cdecl.args[0].operand.name === "digit" &&
+    cdecl.args[2] instanceof UnaryExpr &&
+    cdecl.args[2].operand instanceof VarRefExpr &&
+    cdecl.args[2].operand.name === "value",
+);
+assert(
+  "cdecl short format string resolves by address",
+  cdecl.args[1] instanceof ConstExpr && cdecl.args[1].value === "%d",
+);
+assert(
+  "cdecl recovery records consumed outgoing stores",
+  cdecl.consumedAddrs.length === 3,
 );

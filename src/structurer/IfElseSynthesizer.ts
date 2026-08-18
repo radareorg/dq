@@ -19,6 +19,23 @@ import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 
 /** Synthesizes if/else structures from CFG diamonds with condition facts. */
 export class IfElseSynthesizer {
+  /** Structure forward skips inside recovered loop bodies before latch cleanup. */
+  synthesizeForwardBranchesInLoops(stmts: AstNode[]): boolean {
+    let changed = false;
+    for (const stmt of stmts) {
+      if (stmt.kind === AstKind.Loop) {
+        changed = this.synthesizeForwardBranches(
+          (stmt as LoopNode).body.statements,
+        ) || changed;
+        continue;
+      }
+      for (const child of this.childStatementLists(stmt)) {
+        changed = this.synthesizeForwardBranchesInLoops(child) || changed;
+      }
+    }
+    return changed;
+  }
+
   /**
    * Structure a forward conditional skip:
    *

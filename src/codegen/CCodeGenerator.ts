@@ -48,7 +48,7 @@ export class CCodeGenerator implements CodeGenerator {
     const params = sig.parameters
       .map((p) => `${p.type.name} ${p.name}`)
       .join(", ");
-    let out = `${retType} ${fn.name}(${params}) {\n`;
+    let out = `${retType} ${this.cIdentifier(fn.name)}(${params}) {\n`;
 
     // Body
     out += this.generateBlock(fn.body, 1);
@@ -262,6 +262,9 @@ ${pad}}`;
       }
       case AstKind.Unary: {
         const n = node as UnaryExpr;
+        if (String(n.op) === "&") {
+          return `&${this.generateExpression(n.operand, indentLevel)}`;
+        }
         return `(${n.op}${this.generateExpression(n.operand, indentLevel)})`;
       }
       case AstKind.Binary: {
@@ -285,7 +288,7 @@ ${pad}}`;
         const n = node as CallExpr;
         const args = n.args.map((a) => this.generateExpression(a, indentLevel))
           .join(", ");
-        return `${n.func}(${args})`;
+        return `${this.cIdentifier(n.func)}(${args})`;
       }
       case AstKind.Cast: {
         const n = node as CastExpr;
@@ -316,6 +319,14 @@ ${pad}}`;
       }
     }
     return text.slice(1, -1);
+  }
+
+  private cIdentifier(name: string): string {
+    let result = name
+      .replace(/^(?:sym\.imp\.|sym\.|dbg\.|imp\.)/, "")
+      .replace(/[^A-Za-z0-9_]/g, "_");
+    if (!/^[A-Za-z_]/.test(result)) result = `_${result}`;
+    return result || "unnamed";
   }
 
   /**

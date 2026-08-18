@@ -3,9 +3,11 @@
 
 import { TypeInfo } from "../ir/IR.ts";
 import {
+  ArrayAccessExpr,
   AssignmentNode,
   AstKind,
   AstNode,
+  BinaryExpr,
   BlockNode,
   ConstExpr,
   IfNode,
@@ -34,13 +36,20 @@ export class AstFixup {
    * propagation region so values are never guessed across clobbers or paths.
    */
   propagateRegisterTemporaries(stmts: AstNode[], arch: ArchModel): void {
-    const processList = (list: AstNode[], incoming = new Map<string, any>()) => {
+    const processList = (
+      list: AstNode[],
+      incoming = new Map<string, any>(),
+    ) => {
       let values = new Map(incoming);
 
       for (const stmt of list) {
         if (stmt.kind === AstKind.Assignment) {
           const assignment = stmt as AssignmentNode;
-          assignment.value = this.substituteRegisters(assignment.value, values, arch);
+          assignment.value = this.substituteRegisters(
+            assignment.value,
+            values,
+            arch,
+          );
           if (assignment.target instanceof VarRefExpr) {
             const name = assignment.target.name;
             if (arch.isRegister(name)) {
@@ -61,7 +70,11 @@ export class AstFixup {
 
         if (stmt.kind === AstKind.If) {
           const node = stmt as IfNode;
-          node.condition = this.substituteRegisters(node.condition, values, arch);
+          node.condition = this.substituteRegisters(
+            node.condition,
+            values,
+            arch,
+          );
           processList(node.thenBlock.statements, values);
           if (node.elseBlock) processList(node.elseBlock.statements, values);
           values.clear();
@@ -71,7 +84,11 @@ export class AstFixup {
         if (stmt.kind === AstKind.Loop) {
           const node = stmt as LoopNode;
           if (node.condition) {
-            node.condition = this.substituteRegisters(node.condition, values, arch);
+            node.condition = this.substituteRegisters(
+              node.condition,
+              values,
+              arch,
+            );
           }
           processList(node.body.statements);
           values.clear();
@@ -141,6 +158,32 @@ export class AstFixup {
     ) {
       return node.expr.operand;
     }
+    if (
+      node.kind === AstKind.Deref && node instanceof MemExpr &&
+      node.expr instanceof BinaryExpr
+    ) {
+      const binary = node.expr;
+      const leftPointer = (binary.left.typeInfo as TypeInfo | undefined)
+        ?.isPointer;
+      const rightPointer = (binary.right.typeInfo as TypeInfo | undefined)
+        ?.isPointer;
+      if (leftPointer && !rightPointer) {
+        return new ArrayAccessExpr(
+          node.addrRange,
+          binary.left,
+          binary.right,
+          node.typeInfo,
+        );
+      }
+      if (rightPointer && !leftPointer) {
+        return new ArrayAccessExpr(
+          node.addrRange,
+          binary.right,
+          binary.left,
+          node.typeInfo,
+        );
+      }
+    }
     return node;
   }
 
@@ -163,7 +206,9 @@ export class AstFixup {
       if (!arch.isRegister(name) || this.containsCall(assignment.value)) {
         continue;
       }
-      const reads = this.collectVarRefs(stmts.filter((other) => other !== stmt));
+      const reads = this.collectReadVarRefs(
+        stmts.filter((other) => other !== stmt),
+      );
       if (
         !Array.from(arch.aliasesOf(name)).some((alias) => reads.has(alias))
       ) {
@@ -196,7 +241,9 @@ export class AstFixup {
       if (key === "typeInfo" || key === "annotation") continue;
       if (Array.isArray(value)) {
         if (value.some((item) => this.containsCall(item))) return true;
-      } else if (value && typeof value === "object" && this.containsCall(value)) {
+      } else if (
+        value && typeof value === "object" && this.containsCall(value)
+      ) {
         return true;
       }
     }
@@ -445,6 +492,44 @@ export class AstFixup {
           const v = n[k];
           if (v && typeof v === "object") collect(v);
         }
+      }
+    };
+    collect(node);
+    return refs;
+  }
+
+  private collectReadVarRefs(node: any): Set<string> {
+    const refs = new Set<string>();
+    const collect = (n: any) => {
+      if (!n || typeof n !== "object") return;
+      if (Array.isArray(n)) {
+        for (const item of n) collect(item);
+        return;
+      }
+      if (n.kind === AstKind.VarRef) {
+        refs.add((n as VarRefExpr).name);
+        return;
+      }
+      if (n.kind === AstKind.Assignment) {
+        const assignment = n as AssignmentNode;
+        if (assignment.target.kind === AstKind.Deref) {
+          collect(assignment.target);
+        }
+        collect(assignment.value);
+        return;
+      }
+      if (n.kind === AstKind.VariableDecl) {
+        collect((n as VariableDeclNode).initializer);
+        return;
+      }
+      for (const [key, value] of Object.entries(n)) {
+        if (
+          key === "kind" || key === "addrRange" || key === "typeInfo" ||
+          key === "annotation"
+        ) {
+          continue;
+        }
+        collect(value);
       }
     };
     collect(node);

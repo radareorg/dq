@@ -239,7 +239,9 @@ export class EsilParser {
             `ESIL parse error: ${tk} requires value and address`,
           );
         }
-        const dst = new MemoryExpression(this.createMemoryReference(addr, size));
+        const dst = new MemoryExpression(
+          this.createMemoryReference(addr, size),
+        );
         const result = new BinaryOpExpression(op, dst, val);
         this.lastResult = result;
         stack.push(new AssignExpression(dst, result));
@@ -255,7 +257,9 @@ export class EsilParser {
         if (!addr) {
           throw new Error(`ESIL parse error: ${tk} requires an address`);
         }
-        const dst = new MemoryExpression(this.createMemoryReference(addr, size));
+        const dst = new MemoryExpression(
+          this.createMemoryReference(addr, size),
+        );
         const result = new BinaryOpExpression(
           memoryIncAssign[1] === "++" ? BinaryOperator.Add : BinaryOperator.Sub,
           dst,

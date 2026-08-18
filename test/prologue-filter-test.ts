@@ -19,7 +19,7 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
-import { isFlagReg } from "../src/arch/ArchUtils.ts";
+import { ArchModel, isFlagReg } from "../src/arch/ArchUtils.ts";
 import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -77,6 +77,54 @@ const prologueReduced = filter.filter([
   new ReturnNode([1, 2], new ConstExpr([0, 0], 0)),
 ]);
 assert("filters 32-bit frame pointer setup", prologueReduced.length === 1);
+
+const x86Arch = ArchModel.fromRegisterProfile({
+  alias_info: [
+    { role_str: "A0", reg: "eax" },
+    { role_str: "R0", reg: "eax" },
+    { role_str: "SP", reg: "esp" },
+    { role_str: "BP", reg: "ebp" },
+    { role_str: "PC", reg: "eip" },
+  ],
+  reg_info: [
+    { name: "eax", size: 32 },
+    { name: "esp", size: 32 },
+    { name: "ebp", size: 32 },
+    { name: "eip", size: 32 },
+  ],
+});
+const returnRegisterAssignment = new AssignmentNode(
+  [2, 3],
+  new VarRefExpr([0, 0], "eax"),
+  new VarRefExpr([0, 0], "counter"),
+);
+assert(
+  "prologue filtering preserves return-register computations",
+  new PrologueEpilogueFilter(x86Arch).filter([returnRegisterAssignment])[0] ===
+    returnRegisterAssignment,
+);
+
+const localLoad = new AssignmentNode(
+  [3, 4],
+  new VarRefExpr([0, 0], "eax"),
+  new VarRefExpr([0, 0], "parsed"),
+);
+const localLoadLoop = new LoopNode(
+  [3, 8],
+  LoopType.For,
+  undefined,
+  undefined,
+  undefined,
+  new BlockNode([3, 8], [localLoad]),
+);
+new PrologueEpilogueFilter(x86Arch).removeUnpairedSlotRestores(
+  [localLoadLoop],
+  (name) => name === "parsed",
+);
+assert(
+  "local loads inside loops are not mistaken for epilogue restores",
+  localLoadLoop.body.statements[0] === localLoad,
+);
 
 const switchNode = new SwitchNode([0, 10], new VarRefExpr([0, 0], "x16"), [
   new SwitchCase(

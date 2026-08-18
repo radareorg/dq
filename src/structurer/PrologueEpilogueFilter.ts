@@ -41,7 +41,13 @@ export class PrologueEpilogueFilter {
         // Remove stack/frame pointer manipulations
         if (a.target instanceof VarRefExpr) {
           const name = (a.target as VarRefExpr).name;
-          if (this.arch.isPrologueOrSpecialRegister(name)) continue;
+          if (
+            this.arch.isPrologueOrSpecialRegister(name) &&
+            !(this.arch.usesStackArguments() &&
+              this.arch.isReturnRegister(name))
+          ) {
+            continue;
+          }
         }
 
         // Remove stores to stack locals or lr/wzr saves
