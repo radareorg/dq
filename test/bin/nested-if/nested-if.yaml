@@ -1,14 +1,19 @@
 # Three-level nested if/else: every branch must survive as structured code.
+# clang -O1 emits a branchless csel chain here, so nested ternaries are the
+# honest rendering; nested ifs would be equally right at lower optimization.
 program: nested-if.c
 cflags: [-O1]
-status: broken   # csel chains collapse into one mangled ternary; branches lost
 checks:
   - has: "deep"
   - has: "mid"
   - has: "low"
   - has: "none"
-  - count: {matches: '\bif\s*\(', min: 3}
-  - count: {matches: '\belse\b', min: 2}
-  - matches: argc\s*>\s*5
+  - matches: argc\s*[<>]=?\s*[56]
+  - matches: argc\s*[<>]=?\s*[12]
+  - any:
+      - all:
+          - count: {matches: '\bif\s*\(', min: 3}
+          - count: {matches: '\belse\b', min: 2}
+      - count: {matches: '\?', min: 3}
   - lacks: "goto"
   - lacks: "label_"

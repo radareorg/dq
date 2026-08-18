@@ -48,6 +48,13 @@ export class LoopRecoveryPass {
     const bbByAddr = new Map<number, IRBasicBlock>();
     for (const b of blocks) bbByAddr.set(b.addr, b);
 
+    // A back edge is an edge whose target dominates its source. Address
+    // order is NOT a valid test: rotated loops (clang -O1 jumps into the
+    // condition block at the bottom) have their real back edge pointing
+    // FORWARD, and treating every backward jump as a back edge picks a
+    // header that doesn't dominate the latch, which drags the function
+    // prologue into the loop body.
+    const dom = this.computeDominators(blocks);
     const backEdges: Array<{ header: number; tail: number }> = [];
     const seenBackEdges = new Set<string>();
     const addBackEdge = (header: number, tail: number): void => {
@@ -56,27 +63,36 @@ export class LoopRecoveryPass {
       seenBackEdges.add(key);
       backEdges.push({ header, tail });
     };
+    const candidates: Array<{ from: number; to: number }> = [];
     for (const b of blocks) {
-      // check CFG successors for back-edge
       for (const s of b.successors) {
-        if (s.addr <= b.addr) addBackEdge(s.addr, b.addr);
+        candidates.push({ from: b.addr, to: s.addr });
       }
-      // also scan instructions for backward jumps (jmp to lower address)
+      // also scan instructions for jumps the CFG may have missed
       for (const inst of b.instructions) {
-        // heuristic: Jmp/CJmp with constant target < current instruction addr
         if (
           (inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp) &&
           inst.operands && inst.operands.length > 0
         ) {
           const op0 = inst.operands[0] as any;
           try {
-            if (
-              op0 && op0.value !== undefined && Number(op0.value) < inst.addr
-            ) {
-              addBackEdge(Number(op0.value), b.addr);
+            if (op0 && op0.value !== undefined) {
+              const target = Number(op0.value);
+              if (bbByAddr.has(target)) {
+                candidates.push({ from: b.addr, to: target });
+              }
             }
           } catch (e) {}
         }
+      }
+    }
+    for (const edge of candidates) {
+      const sourceDoms = dom.get(edge.from);
+      if (sourceDoms?.has(edge.to)) {
+        addBackEdge(edge.to, edge.from);
+      } else if (!dom.size && edge.to <= edge.from) {
+        // No dominator info (no entry block found): old address heuristic.
+        addBackEdge(edge.to, edge.from);
       }
     }
 
@@ -102,9 +118,13 @@ export class LoopRecoveryPass {
         for (const b of blocks) {
           for (const i of b.instructions) allInsts.push(i);
         }
-        // find first instruction at or after header to serve as header index
+        // find the first instruction inside the loop region; in a rotated
+        // loop the latch sits at a LOWER address than the header, so use
+        // the block-range extent rather than [header, tail]
+        const loopStart = Math.min(...blockRanges.map((r) => r.addr));
+        const loopEnd = Math.max(...blockRanges.map((r) => r.endAddr));
         const idxHeader = allInsts.findIndex((i) =>
-          i.addr >= header && i.addr <= tail
+          i.addr >= loopStart && i.addr < loopEnd
         );
         if (idxHeader >= 0) {
           for (let j = idxHeader - 1; j >= 0; j--) {
@@ -190,6 +210,46 @@ export class LoopRecoveryPass {
       }
     }
     return false;
+  }
+
+  /**
+   * Iterative dominator sets keyed by block address. Entry is the
+   * lowest-address block (function entry). Empty map when there are no
+   * blocks.
+   */
+  private computeDominators(blocks: IRBasicBlock[]): Map<number, Set<number>> {
+    const dom = new Map<number, Set<number>>();
+    if (blocks.length === 0) return dom;
+    const entry = blocks[0].addr;
+    const all = new Set(blocks.map((b) => b.addr));
+    for (const b of blocks) {
+      dom.set(b.addr, b.addr === entry ? new Set([entry]) : new Set(all));
+    }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const b of blocks) {
+        if (b.addr === entry) continue;
+        let merged: Set<number> | undefined;
+        for (const pred of b.predecessors as Set<IRBasicBlock>) {
+          const pd = dom.get(pred.addr);
+          if (!pd) continue;
+          if (!merged) merged = new Set(pd);
+          else for (const d of merged) if (!pd.has(d)) merged.delete(d);
+        }
+        const next = merged ?? new Set<number>();
+        next.add(b.addr);
+        const current = dom.get(b.addr)!;
+        if (
+          next.size !== current.size ||
+          [...next].some((d) => !current.has(d))
+        ) {
+          dom.set(b.addr, next);
+          changed = true;
+        }
+      }
+    }
+    return dom;
   }
 
   private naturalLoopBlocks(

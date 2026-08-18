@@ -259,6 +259,7 @@ export class Structurer {
     // Reduce to meaningful statements
     const reduced = this.prologueFilter.reduceToMeaningful(filtered);
     this.ifElseSynthesizer.synthesizeForwardBranches(reduced);
+    this.loopSynthesizer.invertSingleStatementSkips(reduced);
     this.astFixup.pruneUnusedDeclarations(reduced);
     this.gotoLabeler.labelGotos(new BlockNode(fnNode.body.addrRange, reduced));
 

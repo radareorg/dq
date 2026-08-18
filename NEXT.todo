@@ -150,6 +150,32 @@ DONE 17 (2026-08-18): signatures from afsj (+one aft retry), params
     and IRBuilder bracket-strip (defensive against text-sourced operand
     names).
 
+## DONE — csel chains, ccmp conditions, dominance-correct loops (2026-08-19)
+
+Fixed three of the seven 25b XFAILs (suite: 28 PASS / 4 XFAIL):
+- ControlFlowSynthesizer.extractConditionalFromCsel recurses into csel
+  definitions, so clang's branchless nested if/else becomes nested
+  ternaries instead of dropping branches (nested-if).
+- ConditionRecovery lifts arm64 ccmp/ccmn: cmp A; ccmp B,C,#nzcv,cc1;
+  csel cc2 becomes (A cc1) && (B cc2 C) or !(A cc1) || (B cc2 C) by
+  evaluating the nzcv immediate against cc2 (if-and-or). The ccmp cc is
+  read from disasm text — r2 emits no structured cond for it.
+- Radare2Client.getStringAt falls back to pszj (section-gated) because
+  psj misreads <4-char strings as wide and returns "" (bin.minstr).
+- LoopRecoveryPass computes dominators; a back edge now requires that
+  its target dominate its source. Rotated -O1 loops previously picked a
+  non-dominating header, dragging the function prologue into the body.
+- LoopSynthesizer handles rotated layouts (latch below header), treats
+  both header and latch as continue targets, converts exit gotos to
+  break, sinks single-entry hoisted {…; break;} regions back into the
+  body, drops the redundant entry-goto into a rotated header, and
+  inverts `if (c) continue; STMT` into `if (!c) { STMT }` late in the
+  Structurer (loop-break-continue, crackme-check unchanged).
+Remaining XFAILs and their real causes are documented in the specs:
+switch-in-loop (conjunction loop condition split across two exits),
+if-chain (string-pointer table needs constant-table devirtualization),
+switch-case-body (compare-chain switch drops cases), nested-switch.
+
 ## Phase 6 — grow the corpus (after phases 1-2 land)
 
 25. Add test programs, one construct each, with goldens per arch:

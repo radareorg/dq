@@ -111,10 +111,28 @@ export class ControlFlowSynthesizer {
 
     if (!dstReg || !trueReg || !falseReg) return undefined;
 
-    // Find value assigned to a register by looking backward
+    // Find value assigned to a register by looking backward. A defining
+    // csel is expanded recursively so chained selects (clang's branchless
+    // nested if/else) become nested ternaries instead of dangling register
+    // references that skip a whole branch.
     const findRegValue = (regName: string): any | undefined => {
       for (let k = idx - 1; k >= Math.max(0, idx - 20); k--) {
         const pi = insts[k];
+        if (pi?.opcode === IROpcode.Cmov) {
+          const nestedDst = this.registerName(pi.operands?.[0]);
+          if (nestedDst === regName) {
+            const nested = this.extractConditionalFromCsel(
+              pi,
+              k,
+              insts,
+              mapExprFn,
+              mapOperandFn,
+            );
+            if (nested) return nested.expr;
+            return undefined;
+          }
+          continue;
+        }
         if (!pi?.expr) continue;
         if (pi.expr instanceof AssignExpression) {
           const dst = pi.expr.dst;

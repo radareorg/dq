@@ -242,9 +242,10 @@ InstructionMapper:618 fcn-name address recovery.
 
 Eight new programs cover nested ifs, else-if chains, `&&`/`||`, switch
 fallthrough, nested switch, switch-in-loop, if-inside-case, and loop
-break/continue. Only switch-fallthrough passes; the other seven are
-`status: broken` XFAILs documenting real structuring bugs (csel-chain
-mangling, dropped arms, goto/label leakage — see NEXT.todo 25b). A nested
+break/continue. As of 2026-08-19 four pass (switch-fallthrough, nested-if,
+if-and-or, loop-break-continue — csel chains, ccmp lifting and
+dominance-correct loop recovery fixed them; see NEXT.todo) and four remain
+`status: broken` XFAILs with root causes documented in the specs. A nested
 forward-skip unit test in ifelse-synthesizer-test PASSES, proving the
 AST-level synthesizer nests correctly and the bugs are upstream of it.
 Still open from the original note: `switch-sparse-O2.yaml` does not demand

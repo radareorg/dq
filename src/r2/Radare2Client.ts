@@ -291,6 +291,17 @@ export class Radare2Client implements Radare2Interface {
         cache.set(addr, { string: out.string, offset: out.offset });
         return cache.get(addr);
       }
+      // psj's type autodetection misreads short strings (< 4 chars) as
+      // wide and returns "". pszj reads a plain zero-terminated string;
+      // trust it only inside string-bearing sections.
+      const section = String(out?.section || "");
+      if (/string|rodata|const|rdata/i.test(section)) {
+        const z = this.cmdJson(`pszj @ 0x${addr.toString(16)}`);
+        if (z && z.string && z.type === "ascii") {
+          cache.set(addr, { string: z.string, offset: z.offset });
+          return cache.get(addr);
+        }
+      }
     } catch (e) {
       this.log.debug(`psj failed: ${e}`);
     }

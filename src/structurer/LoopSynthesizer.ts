@@ -8,6 +8,7 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   ConstExpr,
   ContinueNode,
   GotoNode,
@@ -163,15 +164,24 @@ export class LoopSynthesizer {
         loop,
       );
       this.removeCallsEmbeddedInCondition(bodyStmts, condNode);
-      this.normalizeLoopContinues(bodyStmts, loop.header);
+      // Jumps to the header restart the loop; in a rotated loop the
+      // continue edge instead targets the latch block that holds the
+      // increment, so both count.
+      const continueTargets = new Set([loop.header, loop.tail]);
+      this.normalizeLoopContinues(bodyStmts, continueTargets);
       if (bodyStmts.at(-1)?.kind === AstKind.Continue) {
         bodyStmts.pop();
       }
 
-      const addrRange: [number, number] = [
-        loop.header,
-        loop.tail,
-      ];
+      // In a rotated loop the latch has a lower address than the header,
+      // so span the block ranges instead of [header, tail].
+      const ranges = loop.blockRanges || [];
+      const addrRange: [number, number] = ranges.length
+        ? [
+          Math.min(...ranges.map((r) => r.addr)),
+          Math.max(...ranges.map((r) => r.endAddr)),
+        ]
+        : [loop.header, loop.tail];
 
       // A latch-tested loop with no entry guard runs its body at least
       // once. Rendering it as a pre-test for-loop is only faithful when
@@ -223,6 +233,19 @@ export class LoopSynthesizer {
         stmts.splice(insertAt, 0, initNode, lnode);
       } else {
         stmts.splice(insertAt, 0, lnode);
+      }
+
+      const loopPos = stmts.indexOf(lnode);
+      this.normalizeLoopBreaks(stmts, lnode, loopPos, addrRange, loop);
+      // A rotated loop is entered by jumping to its header (the condition
+      // block); a structured pre-test loop already starts there, so a goto
+      // directly in front of the loop node is redundant.
+      const before = stmts[loopPos - 1];
+      if (
+        before?.kind === AstKind.Goto &&
+        (before as GotoNode).target === loop.header
+      ) {
+        stmts.splice(loopPos - 1, 1);
       }
 
       return {};
@@ -473,18 +496,144 @@ export class LoopSynthesizer {
     return bodyStmts;
   }
 
-  private normalizeLoopContinues(stmts: AstNode[], loopHeader: number): void {
+  /**
+   * Turn body gotos that leave the loop into structured exits.
+   *
+   * A goto straight to the loop's normal continuation is a `break`. A goto
+   * to a single-entry region that sits directly after the loop and rejoins
+   * the normal continuation (the compiler hoisted a `{...; break;}` tail
+   * out of the body) sinks that region back into the body, so the normal
+   * exit no longer falls through code it must skip.
+   */
+  private normalizeLoopBreaks(
+    stmts: AstNode[],
+    lnode: LoopNode,
+    loopPos: number,
+    loopRange: [number, number],
+    loop: LoopFact,
+  ): void {
+    const normalExit = this.loopNormalExit(loop, loopRange);
+    if (normalExit === undefined) return;
+
+    const exitGotos: Array<{ list: AstNode[]; idx: number }> = [];
+    const collect = (list: AstNode[]): void => {
+      for (let i = 0; i < list.length; i++) {
+        const s = list[i];
+        if (s.kind === AstKind.Goto) {
+          const target = (s as GotoNode).target;
+          if (target < loopRange[0] || target >= loopRange[1]) {
+            exitGotos.push({ list, idx: i });
+          }
+          continue;
+        }
+        for (const child of this.childStatementLists(s)) collect(child);
+      }
+    };
+    collect(lnode.body.statements);
+
+    // Reverse order: sinking splices extra statements into a list, which
+    // would shift the indices of later sites in the same list.
+    for (const site of [...exitGotos].reverse()) {
+      const target = (site.list[site.idx] as GotoNode).target;
+      const range = site.list[site.idx].addrRange;
+      if (target === normalExit) {
+        site.list[site.idx] = new BreakNode(range);
+        continue;
+      }
+      // Sink candidate: the region [target, normalExit) laid out directly
+      // after the loop, jumped to only from this goto.
+      const sameTarget = exitGotos.filter(
+        (g) => (g.list[g.idx] as GotoNode).target === target,
+      );
+      if (sameTarget.length !== 1) continue;
+      const first = stmts[loopPos + 1];
+      if (!first || first.addrRange?.[0] !== target) continue;
+      let end = loopPos + 1;
+      while (
+        end < stmts.length &&
+        typeof stmts[end].addrRange?.[0] === "number" &&
+        stmts[end].addrRange[0] >= target &&
+        stmts[end].addrRange[0] < normalExit
+      ) {
+        end++;
+      }
+      const region = stmts.splice(loopPos + 1, end - (loopPos + 1));
+      if (region.length === 0) continue;
+      site.list.splice(site.idx, 1, ...region, new BreakNode(range));
+    }
+  }
+
+  /** Address execution continues at after the loop condition fails. */
+  private loopNormalExit(
+    loop: LoopFact,
+    loopRange: [number, number],
+  ): number | undefined {
+    const cond = loop.condInst as any;
+    if (!cond) return undefined;
+    for (const target of [cond.jump, cond.fail]) {
+      if (
+        typeof target === "number" &&
+        (target < loopRange[0] || target >= loopRange[1])
+      ) {
+        return target;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * `if (c) continue; STMT;` at the end of a loop body reads better as
+   * `if (!c) { STMT; }`. Only applied when exactly one statement is
+   * skipped; longer tails keep the continue form. Runs late (from the
+   * Structurer) because call statements materialize after loop synthesis.
+   */
+  invertSingleStatementSkips(stmts: AstNode[]): void {
+    const conditions = new ConditionRecovery([], (op) => op as any);
+    for (let i = 0; i < stmts.length; i++) {
+      const stmt = stmts[i];
+      if (stmt.kind === AstKind.If) {
+        const ifNode = stmt as IfNode;
+        const then = ifNode.thenBlock?.statements;
+        if (
+          !ifNode.elseBlock &&
+          then?.length === 1 &&
+          then[0].kind === AstKind.Continue &&
+          i === stmts.length - 2 &&
+          ifNode.condition instanceof BinaryExpr
+        ) {
+          const inverted = conditions.invertCondition(ifNode.condition);
+          if (inverted) {
+            const rest = stmts.splice(i + 1, 1);
+            stmts[i] = new IfNode(
+              ifNode.addrRange,
+              inverted,
+              new BlockNode(rest[0].addrRange, rest),
+            );
+          }
+        }
+        continue;
+      }
+      for (const child of this.childStatementLists(stmt)) {
+        this.invertSingleStatementSkips(child);
+      }
+    }
+  }
+
+  private normalizeLoopContinues(
+    stmts: AstNode[],
+    continueTargets: Set<number>,
+  ): void {
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
       if (stmt.kind === AstKind.Goto) {
         const jump = stmt as GotoNode;
-        if (jump.target === loopHeader) {
+        if (continueTargets.has(jump.target)) {
           stmts[i] = new ContinueNode(stmt.addrRange);
         }
         continue;
       }
       for (const child of this.childStatementLists(stmt)) {
-        this.normalizeLoopContinues(child, loopHeader);
+        this.normalizeLoopContinues(child, continueTargets);
       }
     }
   }

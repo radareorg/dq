@@ -1,7 +1,9 @@
 # Five-arm else-if ladder on one variable; a switch rendering is also honest.
 program: if-chain.c
 cflags: [-O1]
-status: broken   # only 2 of 5 arms survive; gotos leak
+status: broken   # clang emits a data table of string pointers indexed by
+                 # x&7; needs constant-table devirtualization to expand
+                 # table[x] loads with a bounded index into their values
 checks:
   - has: "arm-zero"
   - has: "arm-one"

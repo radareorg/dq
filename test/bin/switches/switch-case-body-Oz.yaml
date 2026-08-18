@@ -2,7 +2,8 @@
 # recurse inside cases.
 program: switch-case-body.c
 cflags: [-Oz]
-status: broken   # if/else inside case bodies lost; gotos leak
+status: broken   # compare-chain switch drops whole cases (only the loop
+                 # case survives) and its for-init folds a raw address
 checks:
   - has: "body-pos"
   - has: "body-neg"

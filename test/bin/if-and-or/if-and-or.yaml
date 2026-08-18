@@ -2,7 +2,6 @@
 # but flag registers must never leak into the output.
 program: if-and-or.c
 cflags: [-O1]
-status: broken   # else-if arms dropped; "either"/"neither" never printed
 checks:
   - has: "both"
   - has: "either"

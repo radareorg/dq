@@ -1,7 +1,6 @@
 # Mid-loop break and continue: the loop must survive with structured exits.
 program: loop-break-continue.c
 cflags: [-O1]
-status: broken   # break/continue rebuilt as label_/goto; prologue leaks into loop body
 checks:
   - has: "early-out"
   - has: "sum %d"

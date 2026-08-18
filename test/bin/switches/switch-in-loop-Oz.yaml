@@ -2,7 +2,9 @@
 # the switch must be recovered, nested.
 program: switch-in-loop.c
 cflags: [-Oz]
-status: broken   # loop recovered but case dispatch degenerates into gotos
+status: broken   # loop condition is a conjunction (i<argc && cmd[i]) split
+                 # across two exit branches; needs multi-exit condition
+                 # merging plus shared-tail case sinking
 checks:
   - has: "cmd-c"
   - has: "total %d"

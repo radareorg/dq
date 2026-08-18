@@ -93,6 +93,9 @@ export class ConditionRecovery {
     consumer: IRInstruction,
     cmp: IRInstruction,
   ): BinaryExpr | undefined {
+    if (this.isConditionalCompare(cmp)) {
+      return this.conditionFromConditionalCompare(consumer, cmp);
+    }
     const operands = this.compareOperands(cmp);
     if (!operands) return undefined;
 
@@ -106,6 +109,118 @@ export class ConditionRecovery {
       this.mapOperandFn(operands[0]),
       this.mapOperandFn(operands[1]),
     );
+  }
+
+  /** arm64 ccmp/ccmn: how clang encodes short-circuit && and ||. */
+  private isConditionalCompare(inst: IRInstruction): boolean {
+    const m = normalizeMnemonic(inst.mnemonic || "");
+    return m === "ccmp" || m === "ccmn";
+  }
+
+  /**
+   * `cmp A; ccmp B, C, #nzcv, cc1; <consumer cc2>` evaluates to
+   * `(A cc1) ? (B cc2 C) : (nzcv satisfies cc2)`, i.e. a short-circuit
+   * `(A cc1) && (B cc2 C)` when the immediate fails cc2 and
+   * `!(A cc1) || (B cc2 C)` when it satisfies it.
+   */
+  private conditionFromConditionalCompare(
+    consumer: IRInstruction,
+    ccmp: IRInstruction,
+  ): BinaryExpr | undefined {
+    const ops = ccmp.operands;
+    if (!ops || ops.length < 3) return undefined;
+    const cc1 = this.trailingConditionCode(ccmp);
+    const code2 = this.conditionCode(consumer);
+    const op1 = cc1 ? this.conditionOperator(cc1) : undefined;
+    const op2 = code2 ? this.conditionOperator(code2) : undefined;
+    if (!op1 || !op2 || !code2) return undefined;
+
+    const ccmpIdx = this.insts.indexOf(ccmp);
+    if (ccmpIdx < 0) return undefined;
+    const prev = this.nearestCompareBefore(ccmpIdx);
+    if (!prev) return undefined;
+    const prevOps = this.isConditionalCompare(prev.inst)
+      ? undefined
+      : this.compareOperands(prev.inst);
+    if (!prevOps) return undefined;
+
+    const nzcv = this.operandNumber(ops[2]);
+    if (nzcv === undefined) return undefined;
+    const immHolds = this.nzcvSatisfies(nzcv, code2);
+    if (immHolds === undefined) return undefined;
+
+    const range: [number, number] = [consumer.addr, consumer.endAddr];
+    const first = new BinaryExpr(
+      range,
+      op1,
+      this.mapOperandFn(prevOps[0]),
+      this.mapOperandFn(prevOps[1]),
+    );
+    const second = new BinaryExpr(
+      range,
+      op2,
+      this.mapOperandFn(ops[0]),
+      this.mapOperandFn(ops[1]),
+    );
+    if (!immHolds) {
+      return new BinaryExpr(range, BinaryOperator.LogAnd, first, second);
+    }
+    const notFirst = this.invertCondition(first);
+    if (!notFirst) return undefined;
+    return new BinaryExpr(range, BinaryOperator.LogOr, notFirst, second);
+  }
+
+  /**
+   * The ccmp condition is only present in disassembly text ("ccmp w0, 0,
+   * 8, ne"); r2 emits no structured cond field for it, so this text read
+   * is a documented fallback.
+   */
+  private trailingConditionCode(inst: IRInstruction): string | undefined {
+    const text = String((inst as any).disasm || (inst as any).opcode || "");
+    const last = text.split(",").pop()?.trim().toLowerCase();
+    return last && this.conditionOperator(last) ? last : undefined;
+  }
+
+  /** Evaluate a condition code against a literal NZCV immediate. */
+  private nzcvSatisfies(nzcv: number, code: string): boolean | undefined {
+    const n = !!(nzcv & 8);
+    const z = !!(nzcv & 4);
+    const c = !!(nzcv & 2);
+    const v = !!(nzcv & 1);
+    switch (normalizeMnemonic(code)) {
+      case "eq":
+        return z;
+      case "ne":
+        return !z;
+      case "hs":
+      case "cs":
+        return c;
+      case "lo":
+      case "cc":
+        return !c;
+      case "mi":
+        return n;
+      case "pl":
+        return !n;
+      case "vs":
+        return v;
+      case "vc":
+        return !v;
+      case "hi":
+        return c && !z;
+      case "ls":
+        return !c || z;
+      case "ge":
+        return n === v;
+      case "lt":
+        return n !== v;
+      case "gt":
+        return !z && n === v;
+      case "le":
+        return z || n !== v;
+      default:
+        return undefined;
+    }
   }
 
   /**
@@ -146,9 +261,11 @@ export class ConditionRecovery {
   ): { inst: IRInstruction; idx: number } | undefined {
     for (let i = beforeIdx - 1; i >= Math.max(0, beforeIdx - scanLimit); i--) {
       const inst = this.insts[i];
+      if (!inst) continue;
       if (
-        inst?.opcode === IROpcode.Cmp ||
-        (inst && this.compareOperands(inst) !== undefined)
+        inst.opcode === IROpcode.Cmp ||
+        this.isConditionalCompare(inst) ||
+        this.compareOperands(inst) !== undefined
       ) {
         return { inst, idx: i };
       }
