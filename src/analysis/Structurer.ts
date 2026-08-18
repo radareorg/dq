@@ -16,6 +16,7 @@ import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { BlockNode, FunctionNode, VarRefExpr } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { FunctionType, TypeKind } from "../ir/IRTypes.ts";
+import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 
@@ -201,6 +202,8 @@ export class Structurer {
     this.astFixup.ensureLocalDeclarations(
       fnNode.body.statements,
       this.localVarMap,
+      (name) =>
+        functionFacts.localVars.find((fact) => fact.name === name)?.type,
     );
 
     // Post-pass ternary updates
@@ -258,18 +261,18 @@ export class Structurer {
     const sig: FunctionType = {
       kind: TypeKind.Function,
       name: irf.name,
+      // int32 here is only the display default for functions r2 has no
+      // return type for; a real r2 type is never overwritten downstream.
       returnType: (irf.returnType ?? TypeInfo.integer(32)) as any,
       parameters: irf.args.map((a) => ({ name: a.name, type: a.type as any })),
     };
+    (sig as any).returnTypeSource = irf.returnType ? "r2" : "default";
 
     // Canonical signature for main
     if (this.isMainName(irf.name)) {
-      const int32 = TypeInfo.integer(32);
-      const charPtr = TypeInfo.pointer(TypeInfo.integer(8));
-      const charPtrPtr = TypeInfo.pointer(charPtr);
       sig.parameters = [
-        { name: "argc", type: int32 as any },
-        { name: "argv", type: charPtrPtr as any },
+        { name: "argc", type: typeInfoFromCType("int") as any },
+        { name: "argv", type: typeInfoFromCType("char **") as any },
       ];
     }
 

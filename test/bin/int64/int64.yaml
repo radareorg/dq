@@ -1,0 +1,15 @@
+# 64-bit unsigned shift plus signed division in a two-arg helper:
+# uint64_t mix(uint64_t a, int64_t b) { return (a >> 3) + (b / 5); }
+program: int64.c
+cflags: [-O1]
+function: sym.mix sym._mix   # linux / darwin symbol names
+checks:
+  - matches: '>>\s*3'         # the unsigned shift survives
+  - any:                      # signed division by 5: literal, or clang magic constant
+      - matches: '/\s*5'
+      - matches: 0x666666666666666[67]
+      - matches: '737869762948382064[67]'
+  - matches: \(\s*\w[^)]*,    # two parameters in the signature
+  - matches: \breturn\b
+  - lacks-match: \b[nzcv]f\s*=
+  - lacks-match: \*\(\s*\d+\s*\)

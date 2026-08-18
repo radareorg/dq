@@ -52,13 +52,20 @@ shared across modules; needs a careful key migration).
 
 ## Phase 4 — consume modern r2 instead of re-deriving
 
-16. Prefer `opex.operands` for ALL opcodes in DisassemblyParser; comma-split
-    only as a marked low-confidence fallback. Drop the second `aoj`
-    enrichment fetch if agfj already carries the fields. (7,18)
-17. Function signatures and types from r2: seed return type and params from
-    `afij`/`afsj` (run `aft` when absent), variable types from `afvj`,
-    callsite prototypes from `afcfj @ callsite`, named types via `tj`.
-    Stop defaulting everything to int32 in TypePropagator/CTypeParser. (13)
+DONE 16 (2026-08-18): opex.operands is the default for all opcodes with
+    text comma-split only as a tagged fallback (operandSource provenance);
+    ARM64 shifted-index and x86 size fields consumed. The second `aoj`
+    fetch stays: verified live that r2 6.2.1 agfj ops do NOT carry
+    opex/mnemonic/cond — documented at enrichOpsWithStructuredOperands
+    with the removal condition.
+DONE 17 (2026-08-18): signatures from afsj (+one aft retry), params
+    extended from aeafj read-before-write registers, var types from afvj
+    are authoritative (int32 is display-only, never recorded), callsite
+    prototypes fall back to afcfj, named types resolve via tj/tsj/tej and
+    unknowns stay opaque instead of int32. Goldens updated: main is now
+    `int main(int argc, char ** argv)`. Canaries globals and int64 are
+    hard passes (two typed params on mix, no frame regs as varargs,
+    return *(sym._counter) resolved).
 18. Per-function calling convention from `afcrj`/`afcl`/`tcc` instead of the
     global drpj A0..A7 aliases; shrink CallArgRecovery's backward scan to a
     fallback. (14)

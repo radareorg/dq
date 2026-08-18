@@ -110,3 +110,95 @@ assert(
   "store memory base is sp",
   (store.operands[1] as IRMemoryRef).base?.name === "sp",
 );
+
+// Structured operands must be used for ALL opcodes, not only cmp/cmov/store:
+// complex memory operands would be shredded by the text comma-split.
+
+const movSib = parser.parseOp({
+  addr: 0x1014,
+  size: 4,
+  disasm: "mov eax, dword [rbp + rcx*4 + 4]",
+  mnemonic: "mov",
+  type: "mov",
+  opex: {
+    operands: [
+      { size: 4, rw: 2, type: "reg", value: "eax" },
+      {
+        size: 4,
+        rw: 1,
+        type: "mem",
+        base: "rbp",
+        index: "rcx",
+        scale: 4,
+        disp: 4,
+      },
+    ],
+  },
+});
+
+assert("mov maps to assign", movSib.opcode === IROpcode.Assign);
+assert(
+  "mov operands come from opex",
+  (movSib as any).operandSource === "opex",
+);
+assert(
+  "mov SIB memory operand is structured",
+  movSib.operands[1] instanceof IRMemoryRef,
+);
+{
+  const mem = movSib.operands[1] as IRMemoryRef;
+  assert("mov SIB base is rbp", mem.base?.name === "rbp");
+  assert("mov SIB index is rcx", mem.index?.name === "rcx");
+  assert("mov SIB scale is 4", mem.scale === 4);
+  assert("mov SIB displacement is 4", mem.offset === 4);
+}
+
+const ldrShift = parser.parseOp({
+  addr: 0x1018,
+  size: 4,
+  disasm: "ldr x0, [x1, x12, lsl 3]",
+  mnemonic: "ldr",
+  type: "load",
+  opex: {
+    operands: [
+      { type: "reg", value: "x0" },
+      {
+        type: "mem",
+        base: "x1",
+        index: "x12",
+        disp: 0,
+        shift: { type: "lsl", value: 3 },
+      },
+    ],
+  },
+});
+
+assert("ldr maps to assign", ldrShift.opcode === IROpcode.Assign);
+assert(
+  "ldr shifted memory operand is structured",
+  ldrShift.operands[1] instanceof IRMemoryRef,
+);
+{
+  const mem = ldrShift.operands[1] as IRMemoryRef;
+  assert("ldr base is x1", mem.base?.name === "x1");
+  assert("ldr index is x12", mem.index?.name === "x12");
+  assert("ldr lsl 3 becomes scale 8", mem.scale === 8);
+}
+
+const addNoOpex = parser.parseOp({
+  addr: 0x101c,
+  size: 4,
+  disasm: "add w0, w9, w8",
+  mnemonic: "add",
+  type: "add",
+});
+
+assert(
+  "text fallback is tagged low-confidence",
+  (addNoOpex as any).operandSource === "text",
+);
+assert(
+  "text fallback still splits plain register operands",
+  addNoOpex.operands.length === 3 &&
+    (addNoOpex.operands[1] as IRRegister).name === "w9",
+);

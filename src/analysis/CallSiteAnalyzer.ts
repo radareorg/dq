@@ -393,6 +393,12 @@ export class CallSiteAnalyzer {
         const base = mr.base.name?.toLowerCase();
         if (!this.ctx.callArgRecovery.isStackPointer(base)) continue;
         if (found.has(mr.offset)) continue;
+        // Frame registers are never arguments: a store of fp/lr/sp is a
+        // callee-save (e.g. prologue "stp fp, lr, [sp, 0x20]"), not a spill.
+        if (this.isFrameRegisterValue(e.src)) continue;
+        // Likewise a register that is later reloaded from the same slot is
+        // being saved (callee-save pair), not passed as an argument.
+        if (this.isCalleeSavePair(j, mr, e.src)) continue;
         const arg = this.varargSpillValue(inst, mr, e.src);
         if (arg !== undefined) {
           found.set(mr.offset, { arg, consumedAddr: inst.addr });
@@ -406,6 +412,52 @@ export class CallSiteAnalyzer {
       run.push(found.get(off)!);
     }
     return run;
+  }
+
+  /**
+   * True when the register stored at [base+offset] is loaded back from the
+   * same slot later in the function: that is a callee-save/restore pair,
+   * never an outgoing argument.
+   */
+  private isCalleeSavePair(
+    storeIdx: number,
+    memref: IRMemoryRef,
+    src: IRExpression,
+  ): boolean {
+    if (!(src instanceof RegisterExpression)) return false;
+    const arch = this.ctx.callArgRecovery.archModel();
+    const regName = src.register.name;
+    const baseName = memref.base?.name;
+
+    for (let j = storeIdx + 1; j < this.ctx.currentInsts.length; j++) {
+      for (const e of instructionExprs(this.ctx.currentInsts[j])) {
+        if (!(e instanceof AssignExpression)) continue;
+        const dst = e.dst;
+        if (!(dst instanceof RegisterExpression)) continue;
+        if (!arch.sameRegister(dst.register.name, regName)) continue;
+        const loadSrc = e.src as any;
+        const mr = loadSrc instanceof MemoryExpression
+          ? loadSrc.memref
+          : (loadSrc instanceof IRMemoryRef ? loadSrc : undefined);
+        if (!mr) continue;
+        if (
+          arch.sameRegister(mr.base?.name, baseName) &&
+          mr.offset === memref.offset
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** True when the stored value is a frame register (SP/FP/LR/PC role). */
+  private isFrameRegisterValue(src: IRExpression): boolean {
+    if (!(src instanceof RegisterExpression)) return false;
+    const arch = this.ctx.callArgRecovery.archModel();
+    const name = src.register.name;
+    return arch.isStackBase(name) || arch.isLinkRegister(name) ||
+      arch.isProgramCounter(name);
   }
 
   private varargSpillValue(

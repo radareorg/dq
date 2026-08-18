@@ -134,10 +134,16 @@ export class DisassemblyParser {
 
     const displayOperands = this.parseOperands(fallbackParts.operands);
     const structuredOperands = this.parseStructuredOperands(opJson.opex);
-    const operands = this.shouldUseStructuredOperands(irOp, opJson) &&
-        structuredOperands.length > 0
-      ? structuredOperands
-      : displayOperands;
+    // Prefer r2's structured opex operands for every opcode; the comma-split
+    // of display text shreds memory operands like "[rbp + rcx*4]" and is only
+    // kept as a low-confidence fallback when opex is absent or malformed
+    // (an operand entry that fails to parse marks the whole list malformed).
+    const opexOperandCount = Array.isArray(opJson.opex?.operands)
+      ? opJson.opex.operands.length
+      : 0;
+    const useStructured = structuredOperands.length > 0 &&
+      structuredOperands.length === opexOperandCount;
+    const operands = useStructured ? structuredOperands : displayOperands;
 
     const inst = new IRInstruction(
       addr,
@@ -156,6 +162,9 @@ export class DisassemblyParser {
     }
     (inst as any).disasm = disasm;
     (inst as any).displayOperands = displayOperands;
+    // Provenance: "opex" operands are structured facts from r2; "text"
+    // operands came from the comma-split fallback and are low-confidence.
+    (inst as any).operandSource = useStructured ? "opex" : "text";
     if (opJson.opex) {
       (inst as any).opex = opJson.opex;
     }
@@ -233,12 +242,6 @@ export class DisassemblyParser {
     }
   }
 
-  private shouldUseStructuredOperands(irOp: IROpcode, opJson: any): boolean {
-    return irOp === IROpcode.Cmp ||
-      irOp === IROpcode.Cmov ||
-      this.operationType(opJson) === "store";
-  }
-
   private operationType(opJson: any): string | undefined {
     const rawType = typeof opJson.type === "string"
       ? opJson.type.toLowerCase()
@@ -264,8 +267,22 @@ export class DisassemblyParser {
     const base = this.registerOperand(operand.base);
     const index = this.registerOperand(operand.index);
     const offset = this.numericValue(operand.disp ?? operand.offset) ?? 0;
-    const scale = this.numericValue(operand.scale) ?? 1;
-    const size = this.numericValue(operand.ptrsize ?? operand.refptr);
+    let scale = this.numericValue(operand.scale) ?? 1;
+    // ARM64 spells the index scaling as a shift ("[x1, x12, lsl 3]"); a left
+    // shift by n multiplies the index by 2^n.
+    const shift = operand.shift;
+    if (
+      index && scale === 1 && shift && typeof shift === "object" &&
+      String(shift.type).toLowerCase() === "lsl"
+    ) {
+      const amount = this.numericValue(shift.value);
+      if (amount !== undefined && amount >= 0 && amount < 32) {
+        scale = 2 ** amount;
+      }
+    }
+    const size = this.numericValue(
+      operand.ptrsize ?? operand.refptr ?? operand.size,
+    );
     if (!base && !index && offset === 0) return undefined;
     return new IRMemoryRef(base, Number(offset), index, Number(scale), size);
   }

@@ -12,6 +12,7 @@ import { CFGNormalizer } from "./CFGNormalizer.ts";
 import { DisassemblyParser } from "./DisassemblyParser.ts";
 import { EsilParser } from "../r2/esil.ts";
 import { buildLocalVarFacts, typeInfoFromR2 } from "./FunctionFacts.ts";
+import { setNamedTypeSizes, typeInfoFromCType } from "../types/CTypeParser.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -52,11 +53,55 @@ export class IRBuilder {
     const sizes = this.arch.getRegisterSizes();
     this.esil = new EsilParser(sizes);
     this.disasm = new DisassemblyParser(this.arch);
+    this.seedNamedTypeSizes();
     this.log.info(
       "Loaded register profile with",
       sizes.size,
       "registers",
     );
+  }
+
+  /**
+   * Seed the C type parser with named-type sizes from the r2 type DB so
+   * unknown names resolve through r2 (`tj`/`tsj`/`tej`) instead of being
+   * guessed as 32-bit scalars.
+   */
+  private seedNamedTypeSizes(): void {
+    try {
+      const sizes = new Map<string, number>();
+      const base = (this.r2 as any).getBaseTypeSizes?.();
+      if (base instanceof Map) {
+        for (const [name, bits] of base) sizes.set(name, bits);
+      }
+      const structs = this.r2.getStructsJson();
+      if (Array.isArray(structs)) {
+        for (const st of structs) {
+          if (!st || typeof st.name !== "string" || !Array.isArray(st.fields)) {
+            continue;
+          }
+          let bytes = 0;
+          for (const field of st.fields) {
+            const end = Number(field?.offset ?? 0) + Number(field?.size ?? 0);
+            if (Number.isFinite(end)) bytes = Math.max(bytes, end);
+          }
+          if (bytes > 0) {
+            sizes.set(st.name, bytes * 8);
+            sizes.set(`struct ${st.name}`, bytes * 8);
+          }
+        }
+      }
+      const enums = this.r2.getEnumsJson();
+      if (enums && typeof enums === "object" && !Array.isArray(enums)) {
+        for (const name of Object.keys(enums)) {
+          sizes.set(name, 32);
+          sizes.set(`enum ${name}`, 32);
+        }
+      }
+      setNamedTypeSizes(sizes);
+    } catch (e) {
+      this.log.warn(`failed to seed type DB sizes: ${e}`);
+      setNamedTypeSizes(undefined);
+    }
   }
 
   /**
@@ -114,8 +159,12 @@ export class IRBuilder {
     addr: number,
     callconv: string,
   ): IRFunction {
-    // Create IRFunction with default return type 'int32'
-    const fn = new IRFunction(name, addr, TypeInfo.integer(32));
+    // Seed return type from r2's signature (afsj, with an aft fallback).
+    // r2 reports "void" both for genuinely-void and not-yet-typed functions,
+    // so "void" is treated as unknown; the structurer falls back to a display
+    // default and the type propagator may refine it from return statements.
+    const signature = this.r2.getFunctionSignature?.(addr) ?? null;
+    const fn = new IRFunction(name, addr, this.returnTypeFromR2(signature));
 
     // 1) Fetch CFG
     const rawCfg = this.r2.getFunctionCFG(addr);
@@ -157,6 +206,8 @@ export class IRBuilder {
         varRefMap.set((v as any).name, (v as any).ref);
       }
     }
+    this.mergeSignatureArgTypes(fn, signature);
+    this.extendArgsFromEsilInputs(fn, addr);
 
     // 4) Build basic blocks and instructions
     for (const bbInfo of cfg.blocks) {
@@ -249,6 +300,69 @@ export class IRBuilder {
     this.postProcessIR(fn);
 
     return fn;
+  }
+
+  /** Parse afsj's return type; "void" doubles as r2's unknown default. */
+  private returnTypeFromR2(signature: any): TypeInfo | undefined {
+    const ret = typeof signature?.ret === "string" ? signature.ret.trim() : "";
+    if (!ret || ret === "void") return undefined;
+    return typeInfoFromCType(ret);
+  }
+
+  /**
+   * Overlay afsj's typed parameters onto the afvj-derived argument list:
+   * afsj types win for matching names, and afsj-only parameters are appended
+   * in signature order.
+   */
+  private mergeSignatureArgTypes(fn: IRFunction, signature: any): void {
+    const sigArgs = Array.isArray(signature?.args) ? signature.args : [];
+    for (const sigArg of sigArgs) {
+      if (!sigArg || typeof sigArg.name !== "string" || !sigArg.name) continue;
+      const type = typeInfoFromCType(sigArg.type);
+      const existing = fn.args.find((a) => a.name === sigArg.name);
+      if (existing) {
+        if (type) existing.type = type;
+      } else {
+        const arg: any = {
+          name: sigArg.name,
+          type: type ?? TypeInfo.integer(32),
+        };
+        if (typeof sigArg.cc === "string" && sigArg.cc) arg.ref = sigArg.cc;
+        fn.args.push(arg);
+      }
+    }
+  }
+
+  /**
+   * r2's arg detection can miss parameters that are only read in untracked
+   * instructions (e.g. arm64 smulh). Its ESIL access facts (`aeafj`) list the
+   * registers a function reads before writing; the contiguous prefix of
+   * calling-convention argument registers among those inputs is the true
+   * minimum argument count, so append the missing ones.
+   */
+  private extendArgsFromEsilInputs(fn: IRFunction, addr: number): void {
+    const access = this.r2.getEsilFunctionAccess?.(addr);
+    const inputs: unknown[] = Array.isArray(access?.I) ? access.I : [];
+    if (inputs.length === 0) return;
+    const argRegs = this.arch.getArgumentRegisters();
+    if (argRegs.length === 0) return;
+
+    let used = 0;
+    for (const reg of argRegs) {
+      const isInput = inputs.some((input) =>
+        typeof input === "string" && this.arch.sameRegister(input, reg)
+      );
+      if (!isInput) break;
+      used++;
+    }
+    for (let i = fn.args.length; i < used; i++) {
+      const reg = argRegs[i];
+      fn.args.push({
+        name: `arg${i + 1}`,
+        type: TypeInfo.integer(this.arch.registerBitWidth(reg)),
+        ref: reg,
+      } as any);
+    }
   }
 
   /**

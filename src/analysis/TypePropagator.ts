@@ -48,6 +48,9 @@ export class TypePropagator {
   private log = new Logger("TypePropagator");
   // variable types may be TypeDescriptor or TypeInfo; use any
   private varTypes = new Map<string, any>();
+  // Names whose type is authoritative (r2 facts: signature params, afvj
+  // declarations). Assignments never overwrite these.
+  private declaredVars = new Set<string>();
   private fnType?: FunctionType;
 
   constructor(private options: TypePropagatorOptions = {}) {}
@@ -58,10 +61,12 @@ export class TypePropagator {
     this.fnType = fn.signature;
     for (const param of fn.signature.parameters) {
       this.varTypes.set(param.name, param.type);
+      this.declaredVars.add(param.name);
     }
     // Initialize from local declarations
     this.collectVarDecls(fn.body).forEach((v) => {
       this.varTypes.set(v.name, v.typeDesc);
+      this.declaredVars.add(v.name);
     });
 
     // Traverse AST and infer types
@@ -83,8 +88,12 @@ export class TypePropagator {
     } else if (node instanceof AssignmentNode) {
       const dst = this.inferExpr(node.target);
       const src = this.inferExpr(node.value);
-      // propagate type: dst variable gets src type if variable
-      if (node.target instanceof VarRefExpr) {
+      // propagate type: dst variable gets src type if variable, but a
+      // declared (r2-fact) type is authoritative and never overwritten.
+      if (
+        node.target instanceof VarRefExpr &&
+        !this.declaredVars.has(node.target.name)
+      ) {
         this.varTypes.set(node.target.name, src);
       }
       node.typeInfo = src;
@@ -124,7 +133,11 @@ export class TypePropagator {
       return t;
     }
     if (expr instanceof VarRefExpr) {
-      const t = this.varTypes.get(expr.name) ?? TypeInfo.integer(32);
+      // Known fact (declaration/param/assignment) wins, then any type the
+      // structurer already attached; int32 is only a display default and is
+      // never recorded in the variable-type map.
+      const t = this.varTypes.get(expr.name) ?? expr.typeInfo ??
+        TypeInfo.integer(32);
       expr.typeInfo = t;
       return t;
     }
@@ -256,6 +269,12 @@ export class TypePropagator {
       // unify return types
       const ret = types[0];
       fn.typeInfo = ret;
+      // Refine the rendered signature only when r2 had no return type; an
+      // afsj-provided type is authoritative.
+      const sig = fn.signature as any;
+      if (sig && sig.returnTypeSource !== "r2" && ret) {
+        sig.returnType = ret;
+      }
     }
   }
 

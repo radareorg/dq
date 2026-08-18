@@ -1,0 +1,131 @@
+// test/signature-facts-test.ts
+// Function signatures and named types come from r2 facts (afsj/aeafj/tj),
+// never from invented int32 defaults.
+
+import { IRBuilder } from "../src/analysis/IRBuilder.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
+import {
+  setNamedTypeSizes,
+  typeInfoFromCType,
+} from "../src/types/CTypeParser.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+// --- CTypeParser: r2 spellings survive, unknown names stay opaque ---------
+
+const intType = typeInfoFromCType("int")!;
+assert("int keeps r2 spelling", intType.name === "int" && intType.size === 32);
+
+const charPtr = typeInfoFromCType("const char *")!;
+assert(
+  "char pointer keeps r2 spelling",
+  charPtr.name === "char *" && charPtr.isPointer,
+);
+
+const charPtrPtr = typeInfoFromCType("char **")!;
+assert("double pointer spelling", charPtrPtr.name === "char **");
+
+setNamedTypeSizes(undefined);
+const opaque = typeInfoFromCType("FooBar")!;
+assert(
+  "unknown name stays opaque with unknown size",
+  opaque.name === "FooBar" && opaque.size === 0,
+);
+
+setNamedTypeSizes(new Map([["FooBar", 128]]));
+const resolved = typeInfoFromCType("FooBar")!;
+assert(
+  "unknown name resolves through the r2 type DB",
+  resolved.name === "FooBar" && resolved.size === 128,
+);
+setNamedTypeSizes(undefined);
+
+// --- IRBuilder: signature facts from afsj + aeafj -------------------------
+
+const arm64Profile = {
+  alias_info: [
+    { role_str: "A0", reg: "x0" },
+    { role_str: "A1", reg: "x1" },
+    { role_str: "A2", reg: "x2" },
+    { role_str: "R0", reg: "x0" },
+    { role_str: "SP", reg: "sp" },
+    { role_str: "BP", reg: "fp" },
+    { role_str: "LR", reg: "lr" },
+    { role_str: "PC", reg: "pc" },
+  ],
+  reg_info: [
+    { name: "x0", size: 64, offset: 0, aliases: ["w0"] },
+    { name: "w0", size: 32, offset: 0, parent: "x0" },
+    { name: "x1", size: 64, offset: 64, aliases: ["w1"] },
+    { name: "w1", size: 32, offset: 64, parent: "x1" },
+    { name: "x2", size: 64, offset: 128, aliases: ["w2"] },
+    { name: "w2", size: 32, offset: 128, parent: "x2" },
+    { name: "sp", size: 64, offset: 256 },
+    { name: "fp", size: 64, offset: 512, aliases: ["x29"] },
+    { name: "lr", size: 64, offset: 576 },
+    { name: "pc", size: 64, offset: 1024 },
+  ],
+};
+
+const esilInputsByAddr = new Map<number, string[]>([
+  // mix-like function: x0 and x1 are read before written, lr/sp are not args.
+  [0x1000, ["x1", "x0", "lr", "sp", "fp", "w0"]],
+]);
+
+const stubR2: any = {
+  getFunctionSignature: (_addr: number) => ({
+    name: "sym.mix",
+    ret: "void", // r2's default when it does not know
+    args: [{ name: "arg1", type: "int64_t", cc: "x0" }],
+  }),
+  getEsilFunctionAccess: (addr: number) => ({
+    I: esilInputsByAddr.get(addr) || [],
+  }),
+};
+
+const builder: any = new IRBuilder(stubR2);
+builder.arch = ArchModel.fromRegisterProfile(arm64Profile);
+
+assert(
+  "afsj ret=void is treated as unknown, not a type",
+  builder.returnTypeFromR2({ ret: "void" }) === undefined,
+);
+assert(
+  "afsj return type is parsed when known",
+  builder.returnTypeFromR2({ ret: "int" })?.name === "int",
+);
+assert(
+  "missing signature yields no return type",
+  builder.returnTypeFromR2(null) === undefined,
+);
+
+const fn = new IRFunction("sym.mix", 0x1000, undefined);
+fn.args.push({ name: "arg1", type: TypeInfo.integer(32) });
+builder.mergeSignatureArgTypes(fn, stubR2.getFunctionSignature(0x1000));
+assert(
+  "afsj arg type overrides the int32 placeholder",
+  fn.args[0].type?.name === "int64_t",
+);
+
+builder.extendArgsFromEsilInputs(fn, 0x1000);
+assert(
+  "aeafj input registers extend the parameter list",
+  fn.args.length === 2 && fn.args[1].name === "arg2",
+);
+assert(
+  "appended parameter is typed by register width",
+  fn.args[1].type?.size === 64,
+);
+
+// Frame registers among the inputs never become parameters.
+const leaf = new IRFunction("sym.leaf", 0x2000, undefined);
+esilInputsByAddr.set(0x2000, ["lr", "sp", "fp"]);
+builder.extendArgsFromEsilInputs(leaf, 0x2000);
+assert(
+  "frame-register inputs do not create parameters",
+  leaf.args.length === 0,
+);

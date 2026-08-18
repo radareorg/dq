@@ -1,0 +1,10 @@
+# Global int read+write and a global string pointer passed to printf.
+program: globals.c
+cflags: [-O1]
+checks:
+  - has: "%s %d"
+  - matches: counter          # the named global appears
+  - matches: \breturn\b
+  - lacks-match: \b(fp|lr|sp)\s*[,)]    # no frame registers as call arguments
+  - lacks-match: \b[nzcv]f\s*=
+  - lacks-match: \*\(\s*\d+\s*\)

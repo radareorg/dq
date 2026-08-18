@@ -45,15 +45,8 @@ everywhere, RegisterProfile deleted. See NEXT.todo Phase 3. Remaining
 follow-up: StackSlot frame-base names are centralized but not yet
 profile-derived.
 
-### 7. Comma-split operand parsing for most opcodes
-
-`src/analysis/DisassemblyParser.ts:234-238,298-311`: structured `opex`
-operands are only consumed for `Cmp`/`Cmov`/store; every other opcode goes
-through `parseOperands()` which does `text.split(",")`. Memory operands like
-`[rbp + rcx*4]` or `[x0, x1, lsl 3]` are shredded into garbage.
-
-Fix: prefer `opex.operands` for all opcodes; comma-split only when `opex` is
-absent, and mark the result low-confidence.
+Item 7 (comma-split operands) was FIXED on 2026-08-18: opex.operands is
+the default for all opcodes, text splitting is a tagged fallback.
 
 ### 9. `pdqo` offsets are fabricated
 
@@ -83,15 +76,9 @@ bytes via `p8`. Modern r2 exposes switch cases structurally in `agfj`/`afbj`
 blocks, table refs via `axtj`, and shift/regs via `opex.operands`. Use those;
 keep the byte-level scraper only as a provenance-marked fallback.
 
-### 13. Types invented instead of asked
-
-- `src/analysis/IRBuilder.ts:110` hardcodes every function's return type as
-  `int32`; the signature (`afij`/`afsj`, populated by `aft`) is never queried.
-- `src/analysis/TypePropagator.ts:127,196,208,218,241,248` defaults every
-  unknown var/binop/call result to `int32`, overwriting weaker-but-real
-  information.
-- `src/types/CTypeParser.ts:76` turns unknown type names into a guessed
-  32-bit scalar instead of resolving via the r2 type DB (`tj`, `tsj`, `tej`).
+Item 13 (invented types) was FIXED on 2026-08-18: afsj/aft signatures,
+afvj-authoritative variable types, afcfj prototype fallback, tj/tsj/tej
+name resolution; int32 is a display-only default now.
 
 ### 14. Calling convention from global aliases, not the function
 
@@ -114,11 +101,9 @@ definitions; this also obsoletes most of `CallArgRecovery`'s backward scan.
 - `src/structurer/InstructionMapper.ts:553` recovers addresses from flag
   names via `/^(?:fcn|sub)\.0*([0-9a-f]+)$/`.
 
-### 18. Redundant double-fetch of ops
-
-`src/r2/Radare2Client.ts:83,115-146`: `getFunctionCFG` runs `agfj`, then a
-second `aoj count+32` to "enrich" ops with fields `agfj` already carries in
-current r2. One fetch should suffice.
+Item 18 (double op fetch) was INVESTIGATED on 2026-08-18: r2 6.2.1 agfj
+ops lack opex/mnemonic/cond, so the aoj enrichment is required; the
+removal condition is documented in Radare2Client.
 
 ### 19. Silent failure everywhere
 

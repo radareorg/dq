@@ -87,6 +87,7 @@ export class AstFixup {
   ensureLocalDeclarations(
     stmts: AstNode[],
     localVarMap: Map<string, string>,
+    typeOf?: (name: string) => TypeInfo | undefined,
   ): void {
     const existingDecls = new Set<string>();
     for (const s of stmts) {
@@ -100,7 +101,9 @@ export class AstFixup {
 
     for (const name of refs) {
       if (localNames.has(name) && !existingDecls.has(name)) {
-        const t = TypeInfo.pointer(TypeInfo.integer(8));
+        // afvj-declared type wins; the byte-pointer is only a display
+        // default for slots r2 has no type for.
+        const t = typeOf?.(name) ?? TypeInfo.pointer(TypeInfo.integer(8));
         const vd = new VariableDeclNode([0, 0], name, t as any, undefined);
         stmts.unshift(vd);
         existingDecls.add(name);

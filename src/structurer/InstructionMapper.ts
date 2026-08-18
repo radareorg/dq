@@ -165,7 +165,13 @@ export class InstructionMapper {
       if (!(dst instanceof RegisterExpression)) continue;
       const rname = dst.register.name;
       if (this.ctx.callArgRecovery.isReturnRegister(rname)) {
-        return this.ctx.exprMapper.mapExpr(prev.expr.src);
+        // Map at the producer's program point: scanning back from the ret
+        // itself would see epilogue register restores (e.g. "ldp x20, x19")
+        // and lose constant bases such as adrp page addresses.
+        this.ctx.exprMapper.updateContext({ currentInstruction: prev });
+        const mapped = this.ctx.exprMapper.mapExpr(prev.expr.src);
+        this.ctx.exprMapper.updateContext({ currentInstruction: undefined });
+        return mapped;
       }
     }
     return undefined;

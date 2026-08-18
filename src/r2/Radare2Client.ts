@@ -112,6 +112,10 @@ export class Radare2Client implements Radare2Interface {
     return this.cmd(`p8 ${size} @ 0x${addr.toString(16)}`).trim();
   }
 
+  // Verified against r2 6.2.1: agfj block ops do NOT carry `opex`, `mnemonic`
+  // or `cond` (aoj does), so one extra `aoj` fetch per function is required to
+  // obtain structured operands. Drop this merge step once agfj grows those
+  // fields; do not add further per-op commands here.
   private enrichOpsWithStructuredOperands(blocks: any[], addr: number): any[] {
     const opCount = blocks.reduce(
       (count, block) =>
@@ -158,6 +162,83 @@ export class Radare2Client implements Radare2Interface {
       cond: op.cond ?? match.cond,
       opex: op.opex ?? match.opex,
     };
+  }
+
+  /**
+   * Fetch a function's signature via `afsj @ addr` (return type + typed args).
+   * When r2 reports no args at all, run its type-inference (`aft`) once and
+   * re-read before giving up.
+   */
+  getFunctionSignature(addr: number): any {
+    if (!(this as any)._signatureCache) {
+      (this as any)._signatureCache = new Map<number, any>();
+    }
+    const cache: Map<number, any> = (this as any)._signatureCache;
+    if (cache.has(addr)) return cache.get(addr);
+
+    this.log.info(`Fetching signature @0x${addr.toString(16)}: afsj`);
+    const at = `@ 0x${addr.toString(16)}`;
+    let sig = this.cmdJson(`afsj ${at}`);
+    if (!sig || typeof sig !== "object" || !Array.isArray(sig.args)) {
+      this.cmd(`aft ${at}`);
+      sig = this.cmdJson(`afsj ${at}`);
+    }
+    const result = sig && typeof sig === "object" ? sig : null;
+    cache.set(addr, result);
+    return result;
+  }
+
+  /**
+   * Fetch r2's static ESIL access facts for a function via `aeafj @ addr`.
+   * The `I` list holds registers read before being written (function inputs).
+   */
+  getEsilFunctionAccess(addr: number): any {
+    if (!(this as any)._esilAccessCache) {
+      (this as any)._esilAccessCache = new Map<number, any>();
+    }
+    const cache: Map<number, any> = (this as any)._esilAccessCache;
+    if (cache.has(addr)) return cache.get(addr);
+
+    this.log.info(`Fetching ESIL access facts @0x${addr.toString(16)}: aeafj`);
+    const out = this.cmdJson(`aeafj @ 0x${addr.toString(16)}`);
+    const result = out && typeof out === "object" ? out : null;
+    cache.set(addr, result);
+    return result;
+  }
+
+  /** Fetch a callee's prototype via `afcfj <name>` (calling-convention view). */
+  getCallableSignature(name: string): any {
+    if (!name) return null;
+    if (!(this as any)._callableSigCache) {
+      (this as any)._callableSigCache = new Map<string, any>();
+    }
+    const cache: Map<string, any> = (this as any)._callableSigCache;
+    if (cache.has(name)) return cache.get(name);
+
+    this.log.info(`Fetching callable signature: afcfj ${name}`);
+    const out = this.cmdJson(`afcfj ${name}`);
+    const result = Array.isArray(out) && out.length > 0 && out[0] &&
+        typeof out[0] === "object"
+      ? out[0]
+      : null;
+    cache.set(name, result);
+    return result;
+  }
+
+  /** Base-type table from the r2 type DB (`tj`): type name -> size in bits. */
+  getBaseTypeSizes(): Map<string, number> {
+    if ((this as any)._baseTypeSizes) return (this as any)._baseTypeSizes;
+    this.log.info("Fetching base types: tj");
+    const sizes = new Map<string, number>();
+    const out = this.cmdJson("tj");
+    const types = Array.isArray(out?.types) ? out.types : [];
+    for (const t of types) {
+      if (t && typeof t.type === "string" && typeof t.size === "number") {
+        if (t.size > 0) sizes.set(t.type, t.size);
+      }
+    }
+    (this as any)._baseTypeSizes = sizes;
+    return sizes;
   }
 
   /** Fetch register profile (`drpj` JSON). */
@@ -372,9 +453,25 @@ export class Radare2Client implements Radare2Interface {
     if (typeof name === "number") {
       // try to resolve name from address
       const nm = this.getNameAt?.(name);
-      return nm ? this.lookupFunctionTypeByName(m, nm) : null;
+      return nm ? this.resolveFunctionType(m, nm) : null;
     }
-    return this.lookupFunctionTypeByName(m, String(name));
+    return this.resolveFunctionType(m, String(name));
+  }
+
+  /** tfj prototype when present, else the afcfj calling-convention view. */
+  private resolveFunctionType(m: Map<string, any>, name: string): any {
+    const fromTypes = this.lookupFunctionTypeByName(m, name);
+    if (fromTypes) return fromTypes;
+    const callable = this.getCallableSignature(name);
+    if (!callable) return null;
+    // Normalize afcfj's shape ({return, args:[{name:"...",type:""}]}) to the
+    // tfj shape consumers expect ({ret, args with type "..." for varargs}).
+    const args = Array.isArray(callable.args)
+      ? callable.args.map((a: any) =>
+        a && a.name === "..." ? { ...a, type: "..." } : a
+      )
+      : [];
+    return { name: callable.name, ret: callable.return, args };
   }
 
   /** Exact-name prototype lookup after normalizing symbol prefixes. */
@@ -471,6 +568,11 @@ export class Radare2Client implements Radare2Interface {
   /** Execute a radare2 JSON command and parse the result. */
   private cmdJson(cmd: string): any {
     const out = this.cmd(cmd);
+    if (!out || !out.trim()) {
+      // Empty output means the command had no answer (e.g. afcfj on an
+      // indirect-call register target), not malformed JSON.
+      return null;
+    }
     try {
       return JSON.parse(out);
     } catch (e) {

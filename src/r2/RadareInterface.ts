@@ -141,6 +141,22 @@ export interface Radare2Interface {
   readHex?(addr: number, size: number): string;
 
   /**
+   * Fetch a function's signature (`afsj @ addr`, `aft` fallback when empty).
+   */
+  getFunctionSignature?(addr: number): any;
+
+  /**
+   * Fetch r2's static ESIL access facts for a function (`aeafj @ addr`).
+   */
+  getEsilFunctionAccess?(addr: number): any;
+
+  /** Fetch a callee's prototype via `afcfj <name>`. */
+  getCallableSignature?(name: string): any;
+
+  /** Base-type table from the r2 type DB (`tj`): name -> size in bits. */
+  getBaseTypeSizes?(): Map<string, number>;
+
+  /**
    * Retrieve the register profile (`drpj`).
    * Contains alias_info and reg_info arrays.
    */

@@ -174,7 +174,11 @@ export class ExprMapper {
       );
     }
     if (expr instanceof RegisterExpression) {
-      return new VarRefExpr(range, expr.register.name, expr.register.typeInfo);
+      return new VarRefExpr(
+        range,
+        expr.register.name,
+        expr.register.typeInfo ?? this.registerWidthType(expr.register),
+      );
     }
     if (expr instanceof MemoryExpression) {
       // Build an address expression from IRMemoryRef {base, index, scale, offset}
@@ -297,7 +301,11 @@ export class ExprMapper {
           }
         }
       } catch (e) {}
-      return new VarRefExpr([0, 0] as AddrRange, op.name, op.typeInfo);
+      return new VarRefExpr(
+        [0, 0] as AddrRange,
+        op.name,
+        op.typeInfo ?? this.registerWidthType(op),
+      );
     }
     if (op instanceof IRConstant) {
       // op.value may be bigint; cast to allow number|string
@@ -380,6 +388,14 @@ export class ExprMapper {
     } catch (e) {
       return undefined;
     }
+  }
+
+  /** Width-based display type for a raw register (profile fact, not a guess). */
+  private registerWidthType(reg: IRRegister): TypeInfo | undefined {
+    const bits = typeof reg.size === "number" && reg.size > 0
+      ? reg.size
+      : this.archModel().registerBitWidth(reg.name);
+    return bits > 0 ? TypeInfo.integer(bits) : undefined;
   }
 
   private stringSymbolFor(value: string): string {

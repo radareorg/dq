@@ -96,11 +96,11 @@ assert(
 );
 assert(
   "instruction mapper annotates call return type from function facts",
-  withFactCall.typeInfo?.name === "int8_t*" && withFactCall.typeInfo?.isPointer,
+  withFactCall.typeInfo?.name === "char *" && withFactCall.typeInfo?.isPointer,
 );
 assert(
   "instruction mapper annotates call argument type from function facts",
-  withFactCall.args[0].typeInfo?.name === "int8_t*" &&
+  withFactCall.args[0].typeInfo?.name === "char *" &&
     withFactCall.args[0].typeInfo?.isPointer,
 );
 
