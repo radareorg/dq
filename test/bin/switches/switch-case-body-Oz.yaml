@@ -1,19 +1,17 @@
 # Case bodies containing their own if/else and loop: structuring must
-# recurse inside cases.
+# recurse inside cases. The pos/neg if/else compiles to a csel and
+# renders as a ternary; the case dispatch renders as early-return arms.
 program: switch-case-body.c
 cflags: [-Oz]
-status: broken   # semantics recovered (all arms + literals correct as of
-                 # 2026-08-19); remaining gap is goto elimination: the
-                 # merged puts(x0) tail needs if/else-if rendering of the
-                 # branch arms instead of goto/label
 checks:
   - has: "body-pos"
   - has: "body-neg"
   - has: "body-loop"
   - has: "body-default"
-  - all:
-      - matches: \bif\s*\(
+  - matches: \bif\s*\(
+  - any:
       - matches: \belse\b
+      - matches: '\?'
   - any:
       - matches: \bfor\s*\(
       - matches: \bwhile\s*\(

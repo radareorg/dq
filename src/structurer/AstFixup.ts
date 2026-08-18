@@ -359,6 +359,15 @@ export class AstFixup {
         }
         return;
       }
+      if (node.kind === AstKind.VariableDecl) {
+        // A declaration with a register-named variable overwrites that
+        // register: later reads are NOT the ABI input anymore.
+        visit(node.initializer);
+        if (typeof node.name === "string" && arch.isRegister(node.name)) {
+          markOverwritten(node.name);
+        }
+        return;
+      }
       if (node.kind === AstKind.Call) {
         for (const arg of node.args || []) visit(arg);
         for (const reg of arch.returnRegisterAliases()) markOverwritten(reg);

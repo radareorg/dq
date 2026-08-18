@@ -19,6 +19,172 @@ import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 
 /** Synthesizes if/else structures from CFG diamonds with condition facts. */
 export class IfElseSynthesizer {
+  /**
+   * Replace gotos into a short straight-line region that ends in a return
+   * (the classic merged branch-arm tail: `goto L; ... L: B; return`) with
+   * the region's statements themselves. This is tail duplication, so it
+   * needs no single-entry proof; the fallthrough copy stays in place and
+   * any copy left unreachable is pruned afterwards. Turns the goto/label
+   * soup of merged call tails into plain structured arms.
+   */
+  inlineReturnRegions(stmts: AstNode[]): boolean {
+    let changed = false;
+    for (let pass = 0; pass < 8; pass++) {
+      const sites: Array<{ list: AstNode[]; idx: number }> = [];
+      this.collectGotoSites(stmts, sites);
+      // Resolve every region against the pristine list BEFORE splicing:
+      // inlined copies break the address ordering the lookup relies on.
+      const resolved = sites
+        .map((site) => ({
+          site,
+          region: this.returnRegionAt(
+            stmts,
+            (site.list[site.idx] as GotoNode).target,
+          ),
+        }))
+        .filter((entry): entry is typeof entry & { region: AstNode[] } =>
+          entry.region !== undefined &&
+          !entry.region.includes(entry.site.list[entry.site.idx])
+        );
+      let any = false;
+      // Reverse order: splicing extra statements shifts later indices in
+      // the same list.
+      for (const { site, region } of resolved.reverse()) {
+        site.list.splice(site.idx, 1, ...region);
+        any = true;
+        changed = true;
+      }
+      if (!any) break;
+    }
+    if (changed) this.pruneUnreachableTails(stmts);
+    return changed;
+  }
+
+  private collectGotoSites(
+    stmts: AstNode[],
+    out: Array<{ list: AstNode[]; idx: number }>,
+  ): void {
+    for (let i = 0; i < stmts.length; i++) {
+      const stmt = stmts[i];
+      if (stmt.kind === AstKind.Goto) {
+        out.push({ list: stmts, idx: i });
+        continue;
+      }
+      for (const child of this.childStatementLists(stmt)) {
+        this.collectGotoSites(child, out);
+      }
+    }
+  }
+
+  /**
+   * Contiguous run of simple statements starting at the top-level
+   * statement with the given address and ending in a return; undefined
+   * when the target is missing, the run hits control flow first, or the
+   * region is too long to duplicate readably.
+   */
+  private returnRegionAt(
+    stmts: AstNode[],
+    target: number,
+  ): AstNode[] | undefined {
+    // First statement at or after the target: the instruction at the
+    // exact address may have been folded away (e.g. an adrp half).
+    const start = stmts.findIndex((s) =>
+      typeof s.addrRange?.[0] === "number" && s.addrRange[0] >= target
+    );
+    if (start < 0) return undefined;
+    // The real target may live inside a nested block (a loop body, an if
+    // arm): if any nested statement is a closer match, this top-level
+    // statement is NOT where the goto lands — inlining it would run the
+    // wrong code.
+    const topAddr = stmts[start].addrRange[0];
+    if (this.nearestStatementAddr(stmts, target) !== topAddr) {
+      return undefined;
+    }
+    const out: AstNode[] = [];
+    for (let i = start; i < stmts.length && out.length < 5; i++) {
+      const s = stmts[i];
+      out.push(s);
+      if (s.kind === AstKind.Return) return out;
+      if (
+        s.kind !== AstKind.Assignment &&
+        s.kind !== AstKind.ExprStmt &&
+        s.kind !== AstKind.VariableDecl
+      ) {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+
+  /** Smallest statement start address >= target across ALL nesting. */
+  private nearestStatementAddr(
+    stmts: AstNode[],
+    target: number,
+  ): number | undefined {
+    let best: number | undefined;
+    const walk = (list: AstNode[]): void => {
+      for (const stmt of list) {
+        const addr = stmt.addrRange?.[0];
+        if (
+          typeof addr === "number" && addr >= target &&
+          (best === undefined || addr < best)
+        ) {
+          best = addr;
+        }
+        for (const child of this.childStatementLists(stmt)) walk(child);
+      }
+    };
+    walk(stmts);
+    return best;
+  }
+
+  /**
+   * Remove top-level statements that follow a return or goto and are not
+   * the target of any remaining goto: leftovers of inlined regions.
+   */
+  private pruneUnreachableTails(stmts: AstNode[]): void {
+    const targets = new Set<number>();
+    const collectTargets = (list: AstNode[]): void => {
+      for (const stmt of list) {
+        if (stmt.kind === AstKind.Goto) {
+          targets.add((stmt as GotoNode).target);
+          continue;
+        }
+        for (const child of this.childStatementLists(stmt)) {
+          collectTargets(child);
+        }
+      }
+    };
+    collectTargets(stmts);
+
+    // A goto lands on the FIRST statement at or after its target (exact
+    // addresses may belong to folded instructions), so mark entry
+    // statements by identity, not by address equality.
+    const entryStmts = new Set<AstNode>();
+    for (const target of targets) {
+      const entry = stmts.find((s) =>
+        typeof s.addrRange?.[0] === "number" && s.addrRange[0] >= target
+      );
+      if (entry) entryStmts.add(entry);
+    }
+
+    for (let i = 1; i < stmts.length; i++) {
+      const prev = stmts[i - 1];
+      if (prev.kind !== AstKind.Return && prev.kind !== AstKind.Goto) {
+        continue;
+      }
+      const stmt = stmts[i];
+      const addr = stmt.addrRange?.[0];
+      if (
+        typeof addr !== "number" || addr <= 0 || entryStmts.has(stmt)
+      ) {
+        continue;
+      }
+      stmts.splice(i, 1);
+      i--;
+    }
+  }
+
   /** Structure forward skips inside recovered loop bodies before latch cleanup. */
   synthesizeForwardBranchesInLoops(stmts: AstNode[]): boolean {
     let changed = false;

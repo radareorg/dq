@@ -203,10 +203,23 @@ the real bugs were elsewhere:
 - fixReturnExpression: the return takes ownership of the feeding
   assignment (the AST value node is shared and later mutated in place —
   keeping both duplicated `exit(0)` into a phantom decl).
-switch-case-body is now semantically correct end to end; its XFAIL
-tracks goto elimination only (merged-call tail wants if/else arms).
-Remaining XFAILs: switch-case-body (gotos), switch-in-loop (conjunction
-loop condition), if-chain (constant-table devirtualization).
+switch-case-body is now semantically correct end to end.
+
+DONE (2026-08-19, later): goto elimination via return-region inlining.
+IfElseSynthesizer.inlineReturnRegions replaces a goto whose target is a
+short top-level straight-line region ending in return with the region
+itself (tail duplication — no single-entry proof needed; the leftover
+unreachable copies are pruned). Guards learned the hard way: regions
+resolve against the pristine list before any splicing (copies break
+address order), a goto landing INSIDE a nested block must not match a
+later top-level statement, and renameInputRegisters now treats a
+register-named VariableDecl as overwriting the register (a puts(x0)
+after a `int64_t x0 = ...` decl was renamed to argc). switch-case-body
+flipped to PASS with zero gotos (suite: 30 PASS / 2 XFAIL).
+Remaining XFAILs: switch-in-loop (conjunction loop condition split
+across two exits, plus a case arm targeted by an in-loop goto that
+region inlining correctly refuses), if-chain (constant-table
+devirtualization).
 
 ## Phase 6 — grow the corpus (after phases 1-2 land)
 
