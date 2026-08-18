@@ -1,0 +1,13 @@
+# sym.parell calls exit(0): the int-typed parameter (afcfj signature) must
+# keep the constant numeric — never rendered as a "string" read from the
+# unmapped address 0 (which r2 reports as 0xff filler bytes).
+binary: crackme0x05
+function: sym.parell
+checks:
+  - matches: exit\(0\)
+  - lacks-match: exit\("
+  - lacks: "ÿ"
+  - has: "Password OK!"
+  - matches: sscanf\(s,\s*"%d",\s*&var_4h\)
+  - lacks: "goto "
+  - lacks-match: \b(eax|ebx|ecx|edx|esi|edi|ebp|esp)\b
