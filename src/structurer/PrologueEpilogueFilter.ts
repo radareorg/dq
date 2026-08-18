@@ -44,7 +44,9 @@ export class PrologueEpilogueFilter {
           if (
             this.arch.isPrologueOrSpecialRegister(name) &&
             !(this.arch.usesStackArguments() &&
-              this.arch.isReturnRegister(name))
+              this.arch.isReturnRegister(name)) &&
+            (this.exprContainsCall(a.value) ||
+              !this.registerReadBeforeRewrite(stmts, i + 1, name))
           ) {
             continue;
           }
@@ -131,6 +133,15 @@ export class PrologueEpilogueFilter {
           if (
             this.arch.isReturnRegister(tname) && a.value instanceof ConstExpr
           ) {
+            // When the call still spells the register in its arguments
+            // (path-dependent argument kept as a register), this
+            // assignment is its reaching definition — keep it.
+            const reads = new Set<string>();
+            this.collectReadNames(nxt, reads);
+            const aliases = this.arch.aliasesOf(tname);
+            if (Array.from(aliases).some((alias) => reads.has(alias))) {
+              continue;
+            }
             stmts.splice(i, 1);
             i--;
           }
@@ -157,6 +168,13 @@ export class PrologueEpilogueFilter {
                 const nm = (a.target as VarRefExpr).name;
                 if (this.arch.isReturnRegister(nm)) {
                   r.expr = a.value as any;
+                  // The return now owns the value (the AST node is
+                  // SHARED, and later passes mutate it in place); drop
+                  // the feeding assignment unless someone else reads it.
+                  if (!this.otherStatementReadsRegister(stmts, j, i, nm)) {
+                    stmts.splice(j, 1);
+                    i--;
+                  }
                   break;
                 }
               }
@@ -166,6 +184,23 @@ export class PrologueEpilogueFilter {
         }
       }
     }
+  }
+
+  /** Any statement other than the definition and the consumer reads nm? */
+  private otherStatementReadsRegister(
+    stmts: AstNode[],
+    defIdx: number,
+    consumerIdx: number,
+    nm: string,
+  ): boolean {
+    const aliases = this.arch.aliasesOf(nm);
+    for (let k = 0; k < stmts.length; k++) {
+      if (k === defIdx || k === consumerIdx) continue;
+      const reads = new Set<string>();
+      this.collectReadNames(stmts[k], reads);
+      if (Array.from(aliases).some((alias) => reads.has(alias))) return true;
+    }
+    return false;
   }
 
   private markSyntheticReturnZero(node: ReturnNode): void {
@@ -699,6 +734,54 @@ export class PrologueEpilogueFilter {
     });
   }
 
+  /**
+   * True when a later statement still reads the register before any
+   * rewrite: a call that kept a path-dependent argument as a raw register
+   * (e.g. `puts(x0)` after branch arms assigned x0) must keep its
+   * reaching assignments alive.
+   */
+  private registerReadBeforeRewrite(
+    stmts: AstNode[],
+    start: number,
+    name: string,
+  ): boolean {
+    const aliases = this.arch.aliasesOf(name);
+    const visited = new Set<number>();
+    for (let j = start; j < stmts.length; j++) {
+      if (visited.has(j)) return false;
+      visited.add(j);
+      const stmt = stmts[j];
+      // An unconditional goto transfers control: statements after it in
+      // layout belong to OTHER paths, so follow the jump instead of
+      // misreading a sibling arm's assignment as a rewrite.
+      if (stmt.kind === AstKind.Goto) {
+        const target = (stmt as any).target;
+        if (typeof target !== "number") return false;
+        const idx = stmts.findIndex(
+          (s) =>
+            typeof s.addrRange?.[0] === "number" && s.addrRange[0] >= target,
+        );
+        if (idx < 0) return false;
+        j = idx - 1;
+        continue;
+      }
+      // Only a call statement spelling the register counts: other reads
+      // (conditions, returns) have their own recovery and folding paths.
+      if (stmt.kind === AstKind.ExprStmt) {
+        const reads = new Set<string>();
+        this.collectReadNames(stmt, reads);
+        if (Array.from(aliases).some((alias) => reads.has(alias))) {
+          return true;
+        }
+      }
+      if (stmt.kind === AstKind.Assignment) {
+        const target = this.assignmentTargetName(stmt as AssignmentNode);
+        if (target && aliases.has(target)) return false;
+      }
+    }
+    return false;
+  }
+
   private consumedByFollowingCall(
     list: AstNode[],
     start: number,
@@ -791,6 +874,7 @@ export class PrologueEpilogueFilter {
    */
   reduceToMeaningful(stmts: AstNode[]): AstNode[] {
     const live = new Set<string>();
+    const readsBelow = new Set<string>();
     const out: AstNode[] = [];
 
     for (let i = stmts.length - 1; i >= 0; i--) {
@@ -803,13 +887,22 @@ export class PrologueEpilogueFilter {
           this.recordAssignmentLiveness(assignment, live);
           out.push(stmt);
         }
+        this.collectReadNames(stmt, readsBelow);
         continue;
       }
 
       if (this.isMeaningfulStatement(stmt)) {
+        // A control-flow statement is a branch/merge boundary: a kill
+        // performed by a later assignment only holds on ITS path, so
+        // registers read anywhere below may still be live on the paths
+        // joining here.
+        if (stmt.kind !== AstKind.ExprStmt) {
+          for (const name of readsBelow) live.add(name);
+        }
         this.collectReadNames(stmt, live);
         out.push(stmt);
       }
+      this.collectReadNames(stmt, readsBelow);
     }
 
     return out.reverse();

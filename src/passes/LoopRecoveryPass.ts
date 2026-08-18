@@ -129,6 +129,15 @@ export class LoopRecoveryPass {
         if (idxHeader >= 0) {
           for (let j = idxHeader - 1; j >= 0; j--) {
             const inst = allInsts[j];
+            // A branch is never an initializer, but its lifted expression
+            // is a pc-assign whose operand[0] matches the tested register
+            // (cbz/cbnz), which instructionDstKey would misread.
+            if (
+              inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
+              inst.opcode === IROpcode.Call || inst.opcode === IROpcode.Ret
+            ) {
+              continue;
+            }
             if (inst.expr instanceof AssignExpression) {
               const key = this.instructionDstKey(inst);
               if (key === iterKey || this.sameMemoryLocation(key, iterKey)) {

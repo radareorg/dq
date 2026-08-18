@@ -360,6 +360,31 @@ export class CallArgRecovery {
   }
 
   /**
+   * True when a jump originating BEFORE the definition lands strictly
+   * between the definition and the call: a second path reaches the call
+   * without passing the definition, so folding its value would pick one
+   * arm of a merged (phi) argument. Sources at or after the definition
+   * (loop back edges, in-span skips) don't count.
+   */
+  private defHasMergeBeforeCall(
+    insts: IRInstruction[],
+    defIdx: number,
+    callIdx: number,
+  ): boolean {
+    const defAddr = insts[defIdx].addr;
+    const callAddr = insts[callIdx].addr;
+    for (let k = 0; k < defIdx; k++) {
+      const target = (insts[k] as any).jump;
+      if (
+        typeof target === "number" && target > defAddr && target <= callAddr
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Recover call arguments by scanning backward for register assignments
    */
   recoverRegisterArgs(
@@ -385,8 +410,14 @@ export class CallArgRecovery {
             this.isArgumentRegister(rname) &&
             this.getFoundRegister(found, rname) === undefined
           ) {
-            // Special-case x86-64 'lea rdi, str.X'
-            if (
+            if (this.defHasMergeBeforeCall(insts, j, callIdx)) {
+              // Another path joins between this definition and the call
+              // (compiler merged the call of several branch arms), so the
+              // value is path-dependent: keep the register reference and
+              // let the per-path assignments carry the values.
+              found.set(rname, mapOperandFn(dst.register));
+            } else if (
+              // Special-case x86-64 'lea rdi, str.X'
               isLeaMnemonic((prev as any).mnemonic || "") &&
               prev.operands &&
               prev.operands.length >= 2

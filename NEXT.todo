@@ -176,6 +176,38 @@ switch-in-loop (conjunction loop condition split across two exits),
 if-chain (string-pointer table needs constant-table devirtualization),
 switch-case-body (compare-chain switch drops cases), nested-switch.
 
+## DONE — "compare-chain switch" investigation (2026-08-19)
+
+Suite: 29 PASS / 3 XFAIL. nested-switch flipped to PASS. The planned
+cmp/b.eq-chain switch detector turned out unnecessary for the corpus —
+the real bugs were elsewhere:
+- ConditionRecovery: flag-setting ALU ops (arm64 ands/adds/orrs, x86
+  and/test) now recover as (result == 0) conditions, rebuilding the
+  result from the source expression with one-step register resolution
+  (crackme-parell now shows the previously-DROPPED
+  `if ((var_4h & 1) == 0)` branch).
+- LoopRecoveryPass: the init-search skips branch instructions (a cbz's
+  lifted pc-assign matched the iter register and its TARGET ADDRESS
+  became the for-init constant).
+- LoopSynthesizer: iterator direction/step from the lifted expression
+  (sub rendered as ++ before); computing inits map their full expression;
+  a loop whose condition-exit target is not the next layout statement
+  emits an explicit goto (addressed just inside the loop span so region
+  structuring keeps it with the loop).
+- Phi arguments: when a jump from before a definition joins between it
+  and the call, CallArgRecovery keeps the register instead of folding
+  one arm's value; PrologueEpilogueFilter keeps the per-arm reaching
+  assignments (goto-following forward scan) and reduceToMeaningful
+  re-arms liveness at control-flow boundaries so a sibling arm's kill
+  doesn't delete the other arm.
+- fixReturnExpression: the return takes ownership of the feeding
+  assignment (the AST value node is shared and later mutated in place —
+  keeping both duplicated `exit(0)` into a phantom decl).
+switch-case-body is now semantically correct end to end; its XFAIL
+tracks goto elimination only (merged-call tail wants if/else arms).
+Remaining XFAILs: switch-case-body (gotos), switch-in-loop (conjunction
+loop condition), if-chain (constant-table devirtualization).
+
 ## Phase 6 — grow the corpus (after phases 1-2 land)
 
 25. Add test programs, one construct each, with goldens per arch:

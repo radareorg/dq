@@ -6,6 +6,7 @@ import {
   IRConstant,
   IRInstruction,
   IROpcode,
+  MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
@@ -96,19 +97,88 @@ export class ConditionRecovery {
     if (this.isConditionalCompare(cmp)) {
       return this.conditionFromConditionalCompare(consumer, cmp);
     }
-    const operands = this.compareOperands(cmp);
-    if (!operands) return undefined;
-
     const code = this.conditionCode(consumer);
     const op = code ? this.conditionOperator(code) : undefined;
     if (!op) return undefined;
 
+    const range: [number, number] = [consumer.addr, consumer.endAddr];
+    const aluResult = this.aluFlagExpression(cmp);
+    if (aluResult) {
+      return new BinaryExpr(range, op, aluResult, new ConstExpr(range, 0));
+    }
+
+    const operands = this.compareOperands(cmp);
+    if (!operands) return undefined;
+
     return new BinaryExpr(
-      [consumer.addr, consumer.endAddr],
+      range,
       op,
       this.mapOperandFn(operands[0]),
       this.mapOperandFn(operands[1]),
     );
+  }
+
+  /**
+   * Flag-setting ALU ops that are not subtractions (arm64 ands/adds/orrs,
+   * x86 and/or/test) compare their RESULT against zero. Rebuild that
+   * result from the source expression, resolving register reads one step
+   * through their reaching assignment so `mov eax, [var]; and eax, 1; je`
+   * renders as ((var & 1) == 0) instead of leaking the register.
+   */
+  private aluFlagExpression(cmp: IRInstruction): ExprNode | undefined {
+    if (cmp.opcode === IROpcode.Cmp) return undefined;
+    if (!cmp.setsFlags || !(cmp.expr instanceof AssignExpression)) {
+      return undefined;
+    }
+    const src = cmp.expr.src;
+    if (
+      !(src instanceof BinaryOpExpression) || src.op === BinaryOperator.Sub
+    ) {
+      return undefined;
+    }
+    const cmpIdx = this.insts.indexOf(cmp);
+    const left = this.resolvedSideExpr(src.left, cmpIdx);
+    const right = this.resolvedSideExpr(src.right, cmpIdx);
+    if (!left || !right) return undefined;
+    return new BinaryExpr(
+      [cmp.addr, cmp.endAddr],
+      src.op as BinaryOperator,
+      left,
+      right,
+    );
+  }
+
+  private resolvedSideExpr(
+    side: unknown,
+    cmpIdx: number,
+  ): ExprNode | undefined {
+    if (side instanceof ConstantExpression) {
+      return this.mapOperandFn(side.constant);
+    }
+    if (!(side instanceof RegisterExpression)) return undefined;
+    const reg = side.register;
+    // One-step reaching definition: a memory load or constant substitutes
+    // for the register name.
+    for (let j = cmpIdx - 1; j >= Math.max(0, cmpIdx - 8); j--) {
+      const inst = this.insts[j];
+      if (!(inst?.expr instanceof AssignExpression)) continue;
+      const dst = inst.expr.dst;
+      if (
+        !(dst instanceof RegisterExpression) ||
+        dst.register.name !== reg.name
+      ) {
+        continue;
+      }
+      const value = inst.expr.src;
+      if (value instanceof MemoryExpression) {
+        return this.mapOperandFn(value.memref);
+      }
+      if (value instanceof ConstantExpression) {
+        return this.mapOperandFn(value.constant);
+      }
+      break;
+    }
+    return this.mapOperandFn(reg);
   }
 
   /** arm64 ccmp/ccmn: how clang encodes short-circuit && and ||. */
@@ -237,16 +307,21 @@ export class ConditionRecovery {
       return undefined;
     }
     const src = cmp.expr.src;
-    if (
-      !(src instanceof BinaryOpExpression) || src.op !== BinaryOperator.Sub
-    ) {
-      return undefined;
+    if (!(src instanceof BinaryOpExpression)) return undefined;
+    if (src.op === BinaryOperator.Sub) {
+      const left = this.exprAsOperand(src.left);
+      const right = this.exprAsOperand(src.right);
+      return left !== undefined && right !== undefined
+        ? [left, right]
+        : undefined;
     }
-    const left = this.exprAsOperand(src.left);
-    const right = this.exprAsOperand(src.right);
-    return left !== undefined && right !== undefined
-      ? [left, right]
-      : undefined;
+    // Other flag-setting ALU ops (arm64 ands/adds/orrs, x86 and/or/test
+    // via ESIL) compare their RESULT against zero.
+    const dst = cmp.expr.dst;
+    if (dst instanceof RegisterExpression) {
+      return [dst.register, new IRConstant(0, dst.register.size || 64)];
+    }
+    return undefined;
   }
 
   private exprAsOperand(expr: unknown): any {

@@ -2,8 +2,10 @@
 # recurse inside cases.
 program: switch-case-body.c
 cflags: [-Oz]
-status: broken   # compare-chain switch drops whole cases (only the loop
-                 # case survives) and its for-init folds a raw address
+status: broken   # semantics recovered (all arms + literals correct as of
+                 # 2026-08-19); remaining gap is goto elimination: the
+                 # merged puts(x0) tail needs if/else-if rendering of the
+                 # branch arms instead of goto/label
 checks:
   - has: "body-pos"
   - has: "body-neg"

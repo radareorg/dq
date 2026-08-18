@@ -1,7 +1,13 @@
 // src/structurer/LoopSynthesizer.ts
 // Extracted from Structurer.ts - handles loop synthesis from IR patterns
 
-import { IRInstruction } from "../ir/IR.ts";
+import {
+  AssignExpression,
+  BinaryOpExpression,
+  ConstantExpression,
+  IRInstruction,
+  RegisterExpression,
+} from "../ir/IR.ts";
 import {
   AssignmentNode,
   AstKind,
@@ -237,6 +243,26 @@ export class LoopSynthesizer {
 
       const loopPos = stmts.indexOf(lnode);
       this.normalizeLoopBreaks(stmts, lnode, loopPos, addrRange, loop);
+      // When the condition-exit target is not the statement laid out
+      // after the loop, falling through would run another branch's code:
+      // make the exit explicit.
+      const normalExit = this.loopNormalExit(loop, addrRange);
+      const afterLoop = stmts[loopPos + 1];
+      if (
+        normalExit !== undefined &&
+        afterLoop?.addrRange?.[0] !== undefined &&
+        afterLoop.addrRange[0] !== normalExit &&
+        stmts.some((s) => s.addrRange?.[0] === normalExit)
+      ) {
+        // Address just inside the loop span: region-based structuring
+        // (forward-skip inversion) must keep this exit jump WITH the
+        // loop, not treat it as the join point after it.
+        stmts.splice(
+          loopPos + 1,
+          0,
+          new GotoNode([addrRange[1] - 1, addrRange[1] - 1], normalExit),
+        );
+      }
       // A rotated loop is entered by jumping to its header (the condition
       // block); a structured pre-test loop already starts there, so a goto
       // directly in front of the loop node is redundant.
@@ -310,12 +336,25 @@ export class LoopSynthesizer {
     ctx: LoopSynthContext,
   ): AstNode | undefined {
     const target = this.varForLocationKey(loop.initLocationKey, ctx);
+    if (!target) return undefined;
+    // A computing init like `bic w21, w8, w8, asr 31` (max(w8, 0)) must
+    // map its full expression; operand[1] alone would flatten it to w8.
+    // Plain register/constant inits keep the operand path.
+    const src = loop.initInst.expr instanceof AssignExpression
+      ? loop.initInst.expr.src
+      : undefined;
+    const complexSrc = src !== undefined &&
+      !(src instanceof RegisterExpression) &&
+      !(src instanceof ConstantExpression);
     const value = loop.initInst.operands?.[1];
-    if (!target || value === undefined) return undefined;
+    const mapped = complexSrc ? ctx.mapExprFn(src) : (value !== undefined
+      ? ctx.mapOperandFn(value)
+      : undefined);
+    if (mapped === undefined) return undefined;
     return new AssignmentNode(
       [loop.initInst.addr, loop.initInst.endAddr],
       target,
-      ctx.mapOperandFn(value),
+      mapped,
     );
   }
 
@@ -380,9 +419,31 @@ export class LoopSynthesizer {
     const target = this.varForLocationKey(loop.iterLocationKey, ctx);
     if (!target) return undefined;
 
+    // Direction and step come from the lifted expression; the mnemonic
+    // check is only the fallback when no expression was recovered.
     const mnemonic = String((loop.iterInst as any).mnemonic || "")
       .toLowerCase();
-    const op = mnemonic === "dec" ? BinaryOperator.Sub : BinaryOperator.Add;
+    let op = ["dec", "sub", "subs"].includes(mnemonic)
+      ? BinaryOperator.Sub
+      : BinaryOperator.Add;
+    let step = 1;
+    const src = loop.iterInst.expr instanceof AssignExpression
+      ? loop.iterInst.expr.src
+      : undefined;
+    if (
+      src instanceof BinaryOpExpression &&
+      (src.op === BinaryOperator.Add || src.op === BinaryOperator.Sub)
+    ) {
+      op = src.op;
+      const konst = src.right instanceof ConstantExpression
+        ? Number(src.right.constant.value)
+        : src.left instanceof ConstantExpression
+        ? Number(src.left.constant.value)
+        : undefined;
+      if (konst !== undefined && Number.isFinite(konst) && konst !== 0) {
+        step = konst;
+      }
+    }
     return new AssignmentNode(
       [loop.iterInst.addr, loop.iterInst.endAddr],
       target,
@@ -390,7 +451,7 @@ export class LoopSynthesizer {
         [loop.iterInst.addr, loop.iterInst.endAddr],
         op,
         target,
-        new ConstExpr([loop.iterInst.addr, loop.iterInst.endAddr], 1),
+        new ConstExpr([loop.iterInst.addr, loop.iterInst.endAddr], step),
       ),
     );
   }
