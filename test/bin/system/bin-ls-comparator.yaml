@@ -1,0 +1,22 @@
+# Regression for the optimized comparator containing 0x100000944 in the
+# arm64e /bin/ls shipped with macOS.
+binary: /bin/ls
+function: 0x100000944
+skip-if-missing: true
+checks:
+  - has: "x9 = *(arg1 + 96);"
+    on: darwin-arm64
+  - has: "x10 = *(arg2 + 96);"
+    on: darwin-arm64
+  - matches: 'if\s*\(\(x9 > x10\)\)\s*\{\s*return 1;'
+    on: darwin-arm64
+  - matches: 'if\s*\(\(x9 < x10\)\)\s*\{\s*return -1;'
+    on: darwin-arm64
+  - has: "return strcoll((arg2 + 104), (arg1 + 104));"
+    on: darwin-arm64
+  - lacks: "goto "
+    on: darwin-arm64
+  - lacks: "label_"
+    on: darwin-arm64
+  - lacks-match: '\b(x0|x1|x8)\b'
+    on: darwin-arm64

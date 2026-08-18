@@ -315,6 +315,22 @@ export class ExprMapper {
     return this.mapExpr(op);
   }
 
+  /**
+   * Map an assignment lvalue. Register destinations retain their ABI spelling
+   * so later call-setup/return-register filters can still recognize them;
+   * registers used inside memory destinations remain ordinary source reads.
+   */
+  mapAssignmentTarget(expr: IRExpression): any {
+    if (expr instanceof RegisterExpression) {
+      return new VarRefExpr(
+        [0, 0] as AddrRange,
+        expr.register.name,
+        expr.register.typeInfo ?? this.registerWidthType(expr.register),
+      );
+    }
+    return this.mapExpr(expr);
+  }
+
   // Resolve a string literal by its symbol name using r2 string table and names
   private resolveStringByName(sym: string): string | undefined {
     if (!this.ctx.r2) return undefined;

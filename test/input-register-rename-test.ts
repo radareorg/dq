@@ -1,0 +1,77 @@
+// ABI input registers become source-level parameters only while their entry
+// values are still live; x0/eax reads after calls remain return registers.
+
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import {
+  AssignmentNode,
+  BinaryExpr,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+  MemExpr,
+  ReturnNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { AstFixup } from "../src/structurer/AstFixup.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+const arch = ArchModel.fromRegisterProfile({
+  alias_info: [
+    { role_str: "A0", reg: "x0" },
+    { role_str: "A1", reg: "x1" },
+    { role_str: "R0", reg: "x0" },
+  ],
+  reg_info: [
+    { name: "x0", size: 64, offset: 0, aliases: ["w0"] },
+    { name: "w0", size: 32, offset: 0, parent: "x0" },
+    { name: "x1", size: 64, offset: 64 },
+    { name: "x9", size: 64, offset: 128 },
+  ],
+});
+
+const inputBase = new VarRefExpr([0, 0], "x0");
+const callResult = new VarRefExpr([0, 0], "x0");
+const stmts = [
+  new AssignmentNode(
+    [0x1000, 0x1004],
+    new VarRefExpr([0, 0], "x9"),
+    new MemExpr(
+      [0, 0],
+      new BinaryExpr(
+        [0, 0],
+        BinaryOperator.Add,
+        inputBase,
+        new ConstExpr([0, 0], 96),
+      ),
+    ),
+  ),
+  new ExprStmtNode(
+    [0x1004, 0x1008],
+    new CallExpr([0x1004, 0x1008], "callee", []),
+  ),
+  new ReturnNode([0x1008, 0x100c], callResult),
+];
+
+new AstFixup().renameInputRegisters(
+  stmts,
+  [{ name: "arg1" }, { name: "arg2" }],
+  arch,
+);
+
+assert(
+  "untouched argument-register reads use parameter names",
+  inputBase.name === "arg1",
+);
+assert(
+  "assignment destinations keep register names",
+  (stmts[0] as AssignmentNode).target.name === "x9",
+);
+assert(
+  "x0 reads after a call remain return-register uses",
+  callResult.name === "x0",
+);

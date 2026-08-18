@@ -2,11 +2,73 @@
 // Extracted from Structurer.ts - handles if/else synthesis from IR patterns
 
 import { IRBasicBlock, IRFunction, IRInstruction, IROpcode } from "../ir/IR.ts";
-import { AddrRange, AstNode, BlockNode, IfNode } from "../ast/HighLevelAST.ts";
+import {
+  AddrRange,
+  AstKind,
+  AstNode,
+  BinaryExpr,
+  BlockNode,
+  GotoNode,
+  IfNode,
+} from "../ast/HighLevelAST.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 
 /** Synthesizes if/else structures from CFG diamonds with condition facts. */
 export class IfElseSynthesizer {
+  /**
+   * Structure a forward conditional skip:
+   *
+   *   if (cond) goto join;      if (!cond) {
+   *   skipped statements;  ->      skipped statements;
+   *   join:                    }
+   *
+   * This also covers the common early-return shape emitted by optimized code.
+   * Only single-entry, top-level forward regions are changed.
+   */
+  synthesizeForwardBranches(stmts: AstNode[]): boolean {
+    let changed = false;
+
+    for (let i = 0; i < stmts.length; i++) {
+      const stmt = stmts[i];
+      const branch = this.singleGotoBranch(stmt);
+      if (!branch || branch.target <= stmt.addrRange[0]) continue;
+
+      const targetIdx = stmts.findIndex((candidate, idx) =>
+        idx > i && candidate.addrRange[0] >= branch.target
+      );
+      if (targetIdx <= i + 1) continue;
+
+      const firstBodyAddr = stmts[i + 1].addrRange[0];
+      if (
+        this.hasExternalEntry(
+          stmts,
+          i + 1,
+          targetIdx,
+          firstBodyAddr,
+          branch.target,
+        )
+      ) {
+        continue;
+      }
+
+      const condition = this.invertCondition((stmt as IfNode).condition);
+      if (!condition) continue;
+
+      const body = stmts.slice(i + 1, targetIdx);
+      const bodyRange = this.rangeForStatements(body);
+      const replacement = new IfNode(
+        [stmt.addrRange[0], bodyRange[1]],
+        condition,
+        new BlockNode(bodyRange, body),
+      );
+      stmts.splice(i, targetIdx - i, replacement);
+      changed = true;
+    }
+
+    return changed;
+  }
+
   /**
    * Synthesize if/else nodes from simple CFG diamonds:
    *
@@ -78,6 +140,87 @@ export class IfElseSynthesizer {
 
   private hasConditionalJump(bb: IRBasicBlock): boolean {
     return bb.instructions.some((inst) => inst.opcode === IROpcode.CJmp);
+  }
+
+  private singleGotoBranch(stmt: AstNode): GotoNode | undefined {
+    if (stmt.kind !== AstKind.If) return undefined;
+    const node = stmt as IfNode;
+    if (node.elseBlock || node.thenBlock.statements.length !== 1) {
+      return undefined;
+    }
+    const only = node.thenBlock.statements[0];
+    return only.kind === AstKind.Goto ? only as GotoNode : undefined;
+  }
+
+  private invertCondition(condition: AstNode): BinaryExpr | undefined {
+    if (!(condition instanceof BinaryExpr)) return undefined;
+    const inverse: Partial<Record<BinaryOperator, BinaryOperator>> = {
+      [BinaryOperator.Eq]: BinaryOperator.Ne,
+      [BinaryOperator.Ne]: BinaryOperator.Eq,
+      [BinaryOperator.Lt]: BinaryOperator.Ge,
+      [BinaryOperator.Le]: BinaryOperator.Gt,
+      [BinaryOperator.Gt]: BinaryOperator.Le,
+      [BinaryOperator.Ge]: BinaryOperator.Lt,
+    };
+    const op = inverse[condition.op];
+    return op
+      ? new BinaryExpr(
+        condition.addrRange,
+        op,
+        condition.left,
+        condition.right,
+        condition.typeInfo,
+      )
+      : undefined;
+  }
+
+  /** Reject regions targeted by another jump, which are not single-entry. */
+  private hasExternalEntry(
+    stmts: AstNode[],
+    bodyStartIdx: number,
+    bodyEndIdx: number,
+    bodyStartAddr: number,
+    bodyEndAddr: number,
+  ): boolean {
+    for (let i = 0; i < stmts.length; i++) {
+      if (i >= bodyStartIdx && i < bodyEndIdx) continue;
+      if (this.containsGotoInto(stmts[i], bodyStartAddr, bodyEndAddr)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private containsGotoInto(
+    node: AstNode,
+    startAddr: number,
+    endAddr: number,
+  ): boolean {
+    if (node.kind === AstKind.Goto) {
+      const target = (node as GotoNode).target;
+      return target >= startAddr && target < endAddr;
+    }
+    for (const [key, value] of Object.entries(node as any)) {
+      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
+        continue;
+      }
+      if (
+        Array.isArray(value) &&
+        value.some((item) =>
+          item && typeof item === "object" &&
+          this.containsGotoInto(item as AstNode, startAddr, endAddr)
+        )
+      ) {
+        return true;
+      }
+      if (
+        value && typeof value === "object" && !Array.isArray(value) &&
+        this.containsGotoInto(value as AstNode, startAddr, endAddr)
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private findNearestCommonJoin(

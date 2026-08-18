@@ -240,15 +240,29 @@ export class Structurer {
 
     // Reduce to meaningful statements
     const reduced = this.prologueFilter.reduceToMeaningful(filtered);
+    this.ifElseSynthesizer.synthesizeForwardBranches(reduced);
     this.astFixup.pruneUnusedDeclarations(reduced);
     this.gotoLabeler.labelGotos(new BlockNode(fnNode.body.addrRange, reduced));
 
     // Ensure return statement
     this.astFixup.ensureReturn(reduced, end);
 
+    // Only untouched ABI input reads are source-level parameters. This must
+    // run after call-result folding because x0/eax are also return registers.
+    this.astFixup.renameInputRegisters(
+      reduced,
+      sig.parameters,
+      this.callArgRecovery.archModel(),
+    );
+
     // Cosmetic: one display name per register storage (w19/x19 -> w19).
     this.astFixup.canonicalizeRegisterWidths(
       reduced,
+      this.callArgRecovery.archModel(),
+    );
+    this.astFixup.ensureRegisterDeclarations(
+      reduced,
+      new Set(sig.parameters.map((param) => param.name)),
       this.callArgRecovery.archModel(),
     );
 

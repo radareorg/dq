@@ -480,7 +480,7 @@ export class InstructionMapper {
     }
 
     // Regular assignment
-    const dst = this.ctx.exprMapper.mapExpr(dstExpr);
+    const dst = this.ctx.exprMapper.mapAssignmentTarget(dstExpr);
     const src = this.ctx.exprMapper.mapExpr(srcExpr);
     return new AssignmentNode(range, dst, src);
   }

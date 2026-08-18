@@ -5,6 +5,9 @@
 
 import {
   AssignExpression,
+  BinaryOpExpression,
+  ConditionalExpression,
+  ConstantExpression,
   instructionExprs,
   IRBasicBlock,
   IRExpression,
@@ -15,6 +18,7 @@ import {
   IRRegister,
   MemoryExpression,
   RegisterExpression,
+  UnaryOpExpression,
 } from "../ir/IR.ts";
 
 export type Snapshot = {
@@ -283,7 +287,10 @@ export class ReachingDefsPass {
     for (const e of instructionExprs(inst)) {
       if (!(e instanceof AssignExpression)) continue;
       const dst = e.dst;
-      const src = e.src;
+      // Freeze register values at the point of the assignment.  Keeping the
+      // raw source expression makes a later overwrite retroactively change
+      // the meaning of an earlier copy (x8=x0; x0=x1+N; x1=x8+N).
+      const src = this.resolveKnownRegisters(e.src, regs);
       if (dst instanceof RegisterExpression) {
         regs.set(dst.register.name, src);
         continue;
@@ -297,6 +304,69 @@ export class ReachingDefsPass {
         mem.set(key, src);
       }
     }
+  }
+
+  /**
+   * Substitute definitions already known on entry to the instruction.
+   * Values stored in `regs` are themselves frozen, so a substituted value is
+   * deliberately not chased again through the current map.
+   */
+  private resolveKnownRegisters(
+    expr: IRExpression,
+    regs: Map<string, IRExpression | null>,
+  ): IRExpression {
+    if (expr instanceof RegisterExpression) {
+      return regs.get(expr.register.name) ?? expr;
+    }
+    if (expr instanceof ConstantExpression) return expr;
+    if (expr instanceof UnaryOpExpression) {
+      return new UnaryOpExpression(
+        expr.op,
+        this.resolveKnownRegisters(expr.operand, regs),
+      );
+    }
+    if (expr instanceof BinaryOpExpression) {
+      return new BinaryOpExpression(
+        expr.op,
+        this.resolveKnownRegisters(expr.left, regs),
+        this.resolveKnownRegisters(expr.right, regs),
+      );
+    }
+    if (expr instanceof ConditionalExpression) {
+      return new ConditionalExpression(
+        this.resolveKnownRegisters(expr.condition, regs),
+        this.resolveKnownRegisters(expr.whenTrue, regs),
+        this.resolveKnownRegisters(expr.whenFalse, regs),
+      );
+    }
+    if (expr instanceof MemoryExpression) {
+      const mr = expr.memref;
+      const base = mr.base
+        ? this.resolvedRegisterOperand(mr.base, regs)
+        : undefined;
+      const index = mr.index
+        ? this.resolvedRegisterOperand(mr.index, regs)
+        : undefined;
+      return new MemoryExpression(
+        new IRMemoryRef(
+          base,
+          mr.offset,
+          index,
+          mr.scale,
+          mr.size,
+          mr.typeInfo,
+        ),
+      );
+    }
+    return expr;
+  }
+
+  private resolvedRegisterOperand(
+    reg: IRRegister,
+    regs: Map<string, IRExpression | null>,
+  ): IRRegister {
+    const known = regs.get(reg.name);
+    return known instanceof RegisterExpression ? known.register : reg;
   }
 
   /**

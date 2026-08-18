@@ -3,11 +3,13 @@
 
 import { TypeInfo } from "../ir/IR.ts";
 import {
+  AssignmentNode,
   AstKind,
   AstNode,
   ConstExpr,
   ReturnNode,
   VariableDeclNode,
+  VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
@@ -82,6 +84,67 @@ export class AstFixup {
   }
 
   /**
+   * Rename ABI argument-register reads that still denote untouched function
+   * inputs. Writes keep their register spelling, and calls clobber return
+   * registers before any later reads are considered.
+   */
+  renameInputRegisters(
+    stmts: AstNode[],
+    parameters: ReadonlyArray<{ name: string }>,
+    arch: ArchModel,
+  ): void {
+    const overwritten = new Set<string>();
+    const markOverwritten = (name: string) => {
+      for (const alias of arch.aliasesOf(name)) overwritten.add(alias);
+    };
+    const wasOverwritten = (name: string) =>
+      Array.from(arch.aliasesOf(name)).some((alias) => overwritten.has(alias));
+
+    const visit = (node: any, assignmentTarget = false) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node) visit(item);
+        return;
+      }
+      if (node.kind === AstKind.VarRef) {
+        const ref = node as VarRefExpr;
+        if (!assignmentTarget && !wasOverwritten(ref.name)) {
+          const index = arch.argumentIndex(ref.name);
+          const paramName = index >= 0 ? parameters[index]?.name : undefined;
+          if (paramName) ref.name = paramName;
+        }
+        return;
+      }
+      if (node.kind === AstKind.Assignment) {
+        const assignment = node as AssignmentNode;
+        // The right side is evaluated before the destination is overwritten.
+        visit(assignment.value);
+        if (assignment.target instanceof VarRefExpr) {
+          visit(assignment.target, true);
+          if (arch.isRegister(assignment.target.name)) {
+            markOverwritten(assignment.target.name);
+          }
+        } else {
+          visit(assignment.target);
+        }
+        return;
+      }
+      if (node.kind === AstKind.Call) {
+        for (const arg of node.args || []) visit(arg);
+        for (const reg of arch.returnRegisterAliases()) markOverwritten(reg);
+        return;
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "typeInfo" || key === "addrRange" || key === "annotation") {
+          continue;
+        }
+        visit(value);
+      }
+    };
+    visit(stmts);
+  }
+
+  /**
    * Ensure all referenced locals have a VariableDeclNode
    */
   ensureLocalDeclarations(
@@ -109,6 +172,58 @@ export class AstFixup {
         existingDecls.add(name);
       }
     }
+  }
+
+  /**
+   * Declare raw register temporaries that survive AST liveness reduction.
+   * ABI parameters have source-level names by this point and are excluded.
+   */
+  ensureRegisterDeclarations(
+    stmts: AstNode[],
+    parameterNames: ReadonlySet<string>,
+    arch: ArchModel,
+  ): void {
+    const existing = new Set<string>();
+    const assigned = new Map<string, TypeInfo>();
+
+    const visit = (node: any) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node) visit(item);
+        return;
+      }
+      if (node.kind === AstKind.VariableDecl) {
+        existing.add((node as VariableDeclNode).name);
+      } else if (node.kind === AstKind.Assignment) {
+        const target = (node as AssignmentNode).target;
+        if (
+          target instanceof VarRefExpr && arch.isRegister(target.name) &&
+          !assigned.has(target.name)
+        ) {
+          const bits = arch.registerBitWidth(target.name) || 64;
+          assigned.set(
+            target.name,
+            (target.typeInfo as TypeInfo | undefined) ?? TypeInfo.integer(bits),
+          );
+        }
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "typeInfo" || key === "addrRange" || key === "annotation") {
+          continue;
+        }
+        visit(value);
+      }
+    };
+    visit(stmts);
+
+    const declarations: VariableDeclNode[] = [];
+    for (const [name, type] of assigned) {
+      if (existing.has(name) || parameterNames.has(name)) continue;
+      declarations.push(
+        new VariableDeclNode([0, 0], name, type as any, undefined),
+      );
+    }
+    stmts.unshift(...declarations);
   }
 
   /**
