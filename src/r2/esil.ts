@@ -90,7 +90,10 @@ export class EsilParser {
   /** Address of the instruction being lifted; used for the $$ token. */
   private insnAddr?: number;
 
-  constructor(private registerSizes?: Map<string, number>) {}
+  constructor(
+    private registerSizes?: Map<string, number>,
+    private pcName = "pc",
+  ) {}
 
   /**
    * Parse a comma-separated ESIL string into an IRExpression tree.
@@ -456,7 +459,7 @@ export class EsilParser {
         if (this.insnAddr !== undefined) {
           stack.push(new ConstantExpression(new IRConstant(this.insnAddr, 64)));
         } else {
-          stack.push(this.makeReg("pc"));
+          stack.push(this.makeReg(this.pcName));
         }
         i++;
         continue;

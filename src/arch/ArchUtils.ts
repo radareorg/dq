@@ -63,6 +63,21 @@ export function isFrameBaseName(name: string): boolean {
   return FRAME_BASES.has(name);
 }
 
+/**
+ * Canonical name for a stack-base register so slot identities agree across
+ * modules regardless of which alias an instruction used.
+ */
+export function canonicalFrameBase(base: string): string {
+  const aliases = getFrameAliases(base);
+  if (aliases.includes("fp")) return "fp";
+  if (aliases.includes("rbp")) return "rbp";
+  return base;
+}
+
+// Hardwired zero registers. Register profiles do not tag them, so this is
+// static knowledge like the other no-profile fallbacks.
+const ZERO_REGS = new Set(["wzr", "xzr", "zero", "$zero"]);
+
 export class ArchModel {
   private argRegs: string[] = [];
   private returnRegs = new Set<string>();
@@ -388,6 +403,23 @@ export class ArchModel {
       if (this.sameRegister(reg, name)) return true;
     }
     return false;
+  }
+
+  /** Profile name of the program counter ("pc" when no profile). */
+  programCounterName(): string {
+    const pc = this.pcRegs.values().next().value as string | undefined;
+    return pc ?? "pc";
+  }
+
+  isZeroRegister(name: string | undefined): boolean {
+    if (!name) return false;
+    return ZERO_REGS.has(name.toLowerCase());
+  }
+
+  /** Size in bytes of one stack argument slot (pointer width of SP). */
+  stackSlotSize(): number {
+    const sp = this.stackRegs.values().next().value as string | undefined;
+    return this.pointerSizeForRegister(sp ?? "sp");
   }
 
   isPrologueOrSpecialRegister(name: string | undefined): boolean {

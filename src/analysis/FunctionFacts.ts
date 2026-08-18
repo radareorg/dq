@@ -14,7 +14,8 @@ import {
 } from "../ir/IR.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import { stackSlotFactFromRef } from "../structurer/StackSlot.ts";
-import { ArchModel } from "../arch/ArchUtils.ts";
+import { ArchModel, isProgramCounterReg } from "../arch/ArchUtils.ts";
+import { isLoadMnemonic } from "../arch/Instructions.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 
 export interface RecoveryDiagnostic {
@@ -287,7 +288,7 @@ function terminalJumpTarget(block: IRBasicBlock): number | undefined {
     const src = expr.src;
     if (
       dst instanceof RegisterExpression &&
-      ["pc", "rip", "eip"].includes(dst.register.name) &&
+      isProgramCounterReg(dst.register.name) &&
       src instanceof ConstantExpression
     ) {
       return Number(src.constant.value);
@@ -386,7 +387,7 @@ function findTableIndexRegister(
   arch: ArchModel,
 ): string | undefined {
   for (const inst of block.instructions) {
-    if (!inst.mnemonic?.startsWith("ldr")) continue;
+    if (!inst.mnemonic || !isLoadMnemonic(inst.mnemonic)) continue;
     const names = inst.operands
       .map((op: any) => typeof op?.name === "string" ? op.name : "")
       .filter(Boolean);

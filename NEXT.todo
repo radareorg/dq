@@ -79,11 +79,17 @@ DONE 17 (2026-08-18): signatures from afsj (+one aft retry), params
        switch-offset-Oz get agfj switchop from r2; switch-sparse-O2
        compiles to a compare chain (no table, correctly no switchop).
        Still to check on linux-x64 CI.
-    b. Upstream r2 patch: emit baddr/daddr/dsize/amount in the switchop
-       JSON (canal.c:1868 for agfj, cmd_anal.inc.c:3332 for afbj) — the
-       struct already carries them. Then consume them in fromR2Switch and
-       delete detectArm64SignedOffsetJumpTable/detectArm64ByteJumpTable
-       plus the p8/readHex path.
+    b. DONE (2026-08-18): r2 patch landed in ~/prg/radare2 as c90da12ec4
+       "Expose more switch details in the json output ##analysis":
+       agfj (canal.c) and afbj (cmd_anal.inc.c) now
+       emit daddr/baddr/dsize/amount from RAnalSwitchOp when set. Verified
+       live on switch-calls-Oz: daddr=0x1000005c0, dsize=1, amount=6.
+       Reflow consumes them in fromR2Switch as optional SwitchInfo
+       tableAddr/tableElemSize/tableBase/tableCount facts (absent on
+       unpatched r2, e.g. CI 6.2.0 — everything stays optional); the
+       arm64 fallback detectors fill the same fields. Deleting the
+       detectArm64* fallbacks is still pending: they cover the case where
+       r2 produced NO switchop at all, which the new fields don't fix.
     c. Until (b) lands, route the fallback's br/lsl/ldrsw matching through
        opex operands instead of disasm-text regexes
        (SwitchRecoveryPass.ts:163,198,237,244).
@@ -115,25 +121,34 @@ DONE 17 (2026-08-18): signatures from afsj (+one aft retry), params
     re-scanning currentInsts inside InstructionMapper/ExprMapper/
     CallArgRecovery and consume precomputed FunctionFacts; remove the
     `(this as any)` property bags. (SMELL.md summary)
-24b. Grow ArchModel an instruction API and move all mnemonic knowledge
-    into src/arch/. (25) New methods: mnemonicToIROpcode, isCall,
-    isBranch/isConditionalBranch/isCompareBranch/isTerminator, isLea,
-    isLoad/isStore, conditionCodeToOperator, isShiftMnemonic,
-    isZeroRegister. Seed from DisassemblyParser's OPCODE_MAP and
-    ConditionRecovery's opMap, then convert the call sites:
-    CFGNormalizer:144-158, ConditionRecovery:201-290, LoopRecovery:378,
-    CallArgRecovery:261/387, InstructionMapper:184/415/488/636,
-    FunctionFacts:389, SwitchRecoveryPass mnemonic checks.
-24c. Quick register-API wins that bypass ArchModel today. (26)
-    FunctionFacts:290 → isProgramCounter; PrologueEpilogueFilter:63 →
-    isLinkRegister + new isZeroRegister; CallSiteAnalyzer:319 →
-    stackSlotSize(); esil.ts:459 PC name from profile;
-    StackSlot:141-146 → canonicalStackBaseName; ReachingDefsPass
-    x\d+/w\d+ regexes → isRegister/registerBitWidth.
-24d. Kill the last two r2 text scrapes in Radare2Client (isq.→isj,
-    s→`?v $$`) and the remaining SMELL-17 disasm-text regexes
-    (opex-backed): FunctionFacts:405, IRBuilder:263, CFGNormalizer:163,
-    DisassemblyParser:192/314. (17, 27)
+24b. DONE (2026-08-18): src/arch/Instructions.ts is the new single home
+    for mnemonic knowledge: OPCODE_MAP + mnemonicToIROpcode (moved from
+    DisassemblyParser), conditionCodeToOperator (moved from
+    ConditionRecovery), normalizeMnemonic, extractMnemonic (dedups the
+    three copies), isCall/isBranch/isConditionalBranch/isCompareBranch/
+    isTerminator/isLea/isLoad/isStore/isShift/isBreakpoint/
+    zeroesWithSelfOperands. Converted: CFGNormalizer (branch regexes
+    gone; jal no longer misclassified as a branch), ConditionRecovery,
+    DisassemblyParser, LoopRecovery lea, CallArgRecovery lea x2,
+    InstructionMapper (zero idiom, lea x2, call regex), FunctionFacts
+    ldr check, SwitchRecoveryPass mnemonic helper. Still using bare
+    mnemonic compares inside the arm64 fallback detectors (19c scope).
+24c. DONE (2026-08-18): ArchModel gained isZeroRegister (wzr/xzr/zero),
+    stackSlotSize(), programCounterName(); ArchUtils gained
+    canonicalFrameBase. Converted: FunctionFacts:290 →
+    isProgramCounterReg, PrologueEpilogueFilter lr/wzr substring test →
+    tokenized isLinkRegister/isZeroRegister, CallSiteAnalyzer "sp"
+    literal → arch.stackSlotSize(), esil $$ fallback → profile PC name
+    (threaded via EsilParser constructor), StackSlot → canonicalFrameBase,
+    ReachingDefsPass x\d+/w\d+ regexes → arch.isGeneralPurposeRegister
+    (now tracks x86 registers too; suite unchanged).
+24d. DONE (2026-08-18): Radare2Client isq. scrape → isj. JSON, `s`
+    scrape → `?v $$`; ExprMapper `fd` text-cleaning → fdj + computed
+    delta. NOT converted (intentional, documented fallbacks):
+    DisassemblyParser:splitMnemonic/parseOperands (provenance-tagged
+    text fallback when opex is absent), FunctionFacts cleanRegisterToken
+    and IRBuilder bracket-strip (defensive against text-sourced operand
+    names).
 
 ## Phase 6 — grow the corpus (after phases 1-2 land)
 

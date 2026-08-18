@@ -379,17 +379,16 @@ export class Radare2Client implements Radare2Interface {
       this.log.debug(`fdj failed: ${e}`);
     }
 
-    // Fallback: run isq. and parse plain text output
+    // Fallback: symbol at the address via isj. (JSON)
     try {
-      const out = this.cmd(`isq. @ 0x${addr.toString(16)}`);
-      // expected format: '0xADDR 0 imp.printf'
-      const m = out.match(/\S+\s+\d+\s+(\S+)/);
-      if (m) {
-        cache.set(addr, m[1]);
-        return m[1];
+      const sym = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
+      const name = sym?.flagname || sym?.name;
+      if (typeof name === "string" && name.length > 0) {
+        cache.set(addr, name);
+        return name;
       }
     } catch (e) {
-      this.log.debug(`isq. failed: ${e}`);
+      this.log.debug(`isj. failed: ${e}`);
     }
 
     cache.set(addr, null);
@@ -588,14 +587,9 @@ export class Radare2Client implements Radare2Interface {
   /** Return current seek/offset as number (or null on failure). */
   getCurrentOffset(): number | null {
     try {
-      const out = this.cmd("s");
-      if (!out) return null;
-      // Look for hex pattern
-      const m = out.match(/0x[0-9a-fA-F]+/);
-      if (m) return Number(m[0]);
+      const out = this.cmd("?v $$");
       const n = Number(out.trim());
-      if (!isNaN(n)) return n;
-      return null;
+      return Number.isFinite(n) ? n : null;
     } catch (e) {
       this.log.debug("getCurrentOffset failed: " + e);
       return null;

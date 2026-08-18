@@ -5,6 +5,12 @@ import {
   CFGProvenance,
   FunctionCFG,
 } from "../r2/RadareInterface.ts";
+import {
+  extractMnemonic,
+  isBranchMnemonic,
+  isBreakpointMnemonic,
+  isTerminatorMnemonic,
+} from "../arch/Instructions.ts";
 
 export interface CFGInstructionSource {
   getOpsAt?(addr: number, count: number): any[];
@@ -140,28 +146,20 @@ export class CFGNormalizer {
   private endsInBranch(block: BasicBlockInfo): boolean {
     const lastOp = block.ops?.[block.ops.length - 1];
     const lastType = String(lastOp?.type || "").toLowerCase();
-    const mnemonic = this.mnemonic(lastOp);
     return lastType === "jmp" || lastType === "cjmp" ||
-      /^(b|b\.[a-z]+|j[a-z]+)$/.test(mnemonic);
+      isBranchMnemonic(extractMnemonic(lastOp));
   }
 
   private isInvalidOp(op: any): boolean {
     const type = String(op?.type || "").toLowerCase();
     return type === "ill" || type === "invalid" ||
-      this.mnemonic(op) === "int3";
+      isBreakpointMnemonic(extractMnemonic(op));
   }
 
   private isTerminalOp(op: any): boolean {
     const type = String(op?.type || "").toLowerCase();
-    const mnemonic = this.mnemonic(op);
     return type === "ret" || type === "jmp" || type === "cjmp" ||
-      /^(ret|b|b\.[a-z]+|j[a-z]+)$/.test(mnemonic);
-  }
-
-  private mnemonic(op: any): string {
-    return String(op?.mnemonic || op?.opcode || op?.disasm || "")
-      .split(/\s+/)[0]
-      .toLowerCase();
+      isTerminatorMnemonic(extractMnemonic(op));
   }
 
   private cloneBlock(block: BasicBlockInfo): BasicBlockInfo {

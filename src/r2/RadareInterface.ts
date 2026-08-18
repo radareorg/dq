@@ -93,6 +93,14 @@ export interface SwitchInfo {
   cases: SwitchCaseInfo[];
   confidence?: CFGConfidence;
   provenance?: CFGProvenance[];
+  /** Jump-table address (r2 switchop daddr, when the emitter provides it). */
+  tableAddr?: number;
+  /** Jump-table element size in bytes (r2 switchop dsize). */
+  tableElemSize?: number;
+  /** Element base value added to table entries (r2 switchop baddr). */
+  tableBase?: number;
+  /** Case count as analyzed by r2 (switchop amount). */
+  tableCount?: number;
 }
 
 /**

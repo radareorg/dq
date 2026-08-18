@@ -21,6 +21,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { UnaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
+import { isLeaMnemonic } from "../arch/Instructions.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
 
@@ -258,7 +259,7 @@ export class CallArgRecovery {
         continue;
       }
 
-      if (((inst as any).mnemonic || "").toLowerCase() === "lea") {
+      if (isLeaMnemonic((inst as any).mnemonic || "")) {
         const memory = inst.operands?.find((op) => op instanceof IRMemoryRef);
         if (memory instanceof IRMemoryRef) {
           const mapped = mapOperandFn(memory);
@@ -386,7 +387,7 @@ export class CallArgRecovery {
           ) {
             // Special-case x86-64 'lea rdi, str.X'
             if (
-              (prev as any).mnemonic === "lea" &&
+              isLeaMnemonic((prev as any).mnemonic || "") &&
               prev.operands &&
               prev.operands.length >= 2
             ) {

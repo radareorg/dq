@@ -413,10 +413,13 @@ export class ExprMapper {
     const cmd = (this.ctx.r2 as any)?.cmd;
     if (typeof cmd !== "function") return undefined;
     try {
-      const out = String(cmd.call(this.ctx.r2, `fd @ 0x${addr.toString(16)}`))
-        .trim();
-      if (!out || /^0x[0-9a-f]+$/i.test(out)) return undefined;
-      return out.replace(/\s+/g, " ");
+      const out = String(cmd.call(this.ctx.r2, `fdj @ 0x${addr.toString(16)}`));
+      const flag = JSON.parse(out);
+      if (typeof flag?.name !== "string" || flag.name.length === 0) {
+        return undefined;
+      }
+      const delta = typeof flag.addr === "number" ? addr - flag.addr : 0;
+      return delta > 0 ? `${flag.name} + ${delta}` : flag.name;
     } catch (e) {
       return undefined;
     }

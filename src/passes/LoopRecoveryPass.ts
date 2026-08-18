@@ -15,6 +15,7 @@ import {
   MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.ts";
+import { isLeaMnemonic } from "../arch/Instructions.ts";
 
 export type LoopInfo = {
   header: number;
@@ -375,8 +376,7 @@ export class LoopRecoveryPass {
   ): { base: string; offset: number } | undefined {
     for (let i = beforeIdx - 1; i >= 0; i--) {
       const inst = blockInsts[i];
-      const mnemonic = String((inst as any).mnemonic || "").toLowerCase();
-      if (mnemonic !== "lea") continue;
+      if (!isLeaMnemonic(String((inst as any).mnemonic || ""))) continue;
       const dst = inst.operands?.[0];
       const src = inst.operands?.[1];
       if (

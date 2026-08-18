@@ -82,11 +82,10 @@ Re-audited 2026-08-18. The structured path is already primary:
   First fix is upstream of the pass: make sure r2's jump-table analysis
   actually populated `switch_op` (anal.jmp.tbl* config, analysis level)
   before falling back.
-- r2 computes `baddr`/`daddr`/`dsize`/`amount` in `RAnalSwitchOp`
-  (`libr/include/r_anal/op.h:204-214`) but the JSON emitters
-  (`canal.c:1868`, `cmd_anal.inc.c:3332`) never print them. A small
-  upstream patch exposing them lets reflow delete the manual byte-decode
-  entirely instead of keeping it as fallback.
+- FIXED 2026-08-18: `baddr`/`daddr`/`dsize`/`amount` are now emitted by
+  both JSON emitters (patch in ~/prg/radare2, pending upstream commit)
+  and consumed as optional `SwitchInfo.table*` facts in fromR2Switch;
+  the arm64 fallback detectors fill the same fields.
 - The switch selector expression is re-derived heuristically
   (`FunctionFacts.ts:323+` scrapes the index register from the last jump);
   `switchop.addr` (dispatch address) is available and unused for anchoring.
@@ -183,7 +182,13 @@ stripping, internal keys), 2 scrape r2 text where JSON exists, ~14 parse
 disassembly text that `opex`/`aoj` fields replace, and ~25 are arch-specific
 register/mnemonic patterns that belong in `src/arch/`.
 
-### 25. ArchModel has no mnemonic/opcode API — instruction knowledge is scattered
+### 25. ArchModel has no mnemonic/opcode API — FIXED 2026-08-18
+
+src/arch/Instructions.ts now owns OPCODE_MAP, conditionCodeToOperator,
+normalizeMnemonic/extractMnemonic and the classification predicates; all
+sites listed below were converted (NEXT.todo 24b). Remaining: the arm64
+fallback detectors in SwitchRecoveryPass still compare bare mnemonics
+(br/adr/ldrb/add) — tracked as 19c. Original finding for reference:
 
 `ArchModel` centralizes registers only. Every instruction-level arch decision
 lives in the passes:
@@ -206,7 +211,12 @@ isCompareBranch/isTerminator`, `isLea/isLoad/isStore`,
 `conditionCodeToOperator`, `isShiftMnemonic`. Then move `OPCODE_MAP` and the
 condition table into `src/arch/` and route all sites above through it.
 
-### 26. Register spots that bypass existing ArchModel APIs (quick wins)
+### 26. Register spots that bypass existing ArchModel APIs — FIXED 2026-08-18
+
+All converted (NEXT.todo 24c); ArchModel gained isZeroRegister,
+stackSlotSize, programCounterName, and ArchUtils canonicalFrameBase.
+ArgRecoveryPass:84 untouched — the file is dead and slated for deletion
+(task 23). Original list:
 
 - `FunctionFacts.ts:290` `["pc","rip","eip"].includes(...)` — use
   `arch.isProgramCounter` (arch is already threaded there).
@@ -221,14 +231,12 @@ condition table into `src/arch/` and route all sites above through it.
 - `ReachingDefsPass.ts:177,256` and `ArgRecoveryPass.ts:84` (dead file) match
   `^x\d+$|^w\d+$` directly.
 
-### 27. Last two r2 text scrapes in Radare2Client
+### 27. Last two r2 text scrapes in Radare2Client — FIXED 2026-08-18
 
-- `Radare2Client.ts:382` regex-parses `isq.` plain text (fallback after
-  `fdj`) — use `isj`/`is.j`.
-- `Radare2Client.ts:590` scrapes `s` output for the current offset — use
-  `?v $$` or `sj`.
-These are the only remaining category-A scrapes in the tree; SMELL 17's
-ExprMapper/LoopRecoveryPass/InstructionMapper items are still open too.
+`isq.` → `isj.` JSON, `s` → `?v $$`, and ExprMapper's `fd` text-cleaning
+→ `fdj` with computed `name + delta` (NEXT.todo 24d). Still open from
+SMELL 17: LoopRecoveryPass lea/mem display-text regexes and
+InstructionMapper:618 fcn-name address recovery.
 
 ### 28. Nested control flow is untested — FIXED 2026-08-18 (corpus landed)
 

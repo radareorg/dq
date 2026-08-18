@@ -20,6 +20,7 @@ import {
   RegisterExpression,
   UnaryOpExpression,
 } from "../ir/IR.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 
 export type Snapshot = {
   regs: Map<string, IRExpression | null>;
@@ -27,6 +28,12 @@ export type Snapshot = {
 };
 
 export class ReachingDefsPass {
+  constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
+
+  private isTrackedRegister(name: string): boolean {
+    return this.arch.isGeneralPurposeRegister(name);
+  }
+
   analyze(fn: IRFunction): Map<number, Snapshot> {
     // Build block list in address order
     const blocks = Array.from(fn.basicBlocks.values()).sort((a, b) =>
@@ -174,7 +181,7 @@ export class ReachingDefsPass {
                   (dstOp as any).name && typeof (dstOp as any).name === "string"
                 ) {
                   const dname = (dstOp as any).name as string;
-                  if (dname.match(/^x\d+$|^w\d+$/)) {
+                  if (this.isTrackedRegister(dname)) {
                     // represent srcOp as best-effort: if it's IRRegister/IRMemoryRef wrap accordingly
                     if (srcOp instanceof IRRegister) {
                       regs.set(
@@ -253,7 +260,7 @@ export class ReachingDefsPass {
               (dstOp as any).name && typeof (dstOp as any).name === "string"
             ) {
               const dname = (dstOp as any).name as string;
-              if (dname.match(/^x\d+$|^w\d+$/)) {
+              if (this.isTrackedRegister(dname)) {
                 if (srcOp instanceof IRRegister) {
                   regs.set(dname, new RegisterExpression(srcOp as any) as any);
                 } else if (srcOp instanceof IRMemoryRef) {

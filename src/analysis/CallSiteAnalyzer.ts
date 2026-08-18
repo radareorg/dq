@@ -316,7 +316,7 @@ export class CallSiteAnalyzer {
       .sort((a, b) => a.slot - b.slot);
 
     const args: any[] = [];
-    const slotSize = this.ctx.callArgRecovery.pointerSizeForRegister("sp");
+    const slotSize = this.ctx.callArgRecovery.archModel().stackSlotSize();
     for (let slot = 0;; slot += slotSize) {
       const store = stores.find((candidate) => candidate.slot === slot);
       if (!store) break;

@@ -3,9 +3,9 @@ import {
   CFGProvenance,
   FunctionCFG,
   SwitchCaseInfo,
-  SwitchInfo,
 } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
+import { extractMnemonic } from "../arch/Instructions.ts";
 
 export interface SwitchRecoverySource {
   getOpsAt?(addr: number, count: number): any[];
@@ -19,6 +19,10 @@ interface DetectedSwitch {
   defaultAddr?: number;
   cases: SwitchCaseInfo[];
   provenance: CFGProvenance;
+  tableAddr?: number;
+  tableElemSize?: number;
+  tableBase?: number;
+  tableCount?: number;
 }
 
 export class SwitchRecoveryPass {
@@ -79,6 +83,10 @@ export class SwitchRecoveryPass {
       cases: detected.cases,
       confidence: "high",
       provenance: [detected.provenance],
+      tableAddr: detected.tableAddr,
+      tableElemSize: detected.tableElemSize,
+      tableBase: detected.tableBase,
+      tableCount: detected.tableCount,
     };
     block.provenance = this.mergeProvenance(block.provenance, [
       detected.provenance,
@@ -102,10 +110,20 @@ export class SwitchRecoveryPass {
 
   private fromR2Switch(block: BasicBlockInfo, sw: any): DetectedSwitch {
     const defaultAddr = sw.def_val ?? sw.defval ?? sw.defaultAddr;
+    const tableFact = (v: unknown): number | undefined =>
+      typeof v === "number" && Number.isSafeInteger(v) && v > 0
+        ? v
+        : undefined;
     return {
       branch: this.findBranchOp(block) || { addr: sw.addr ?? block.addr },
       minVal: sw.min_val ?? sw.minval ?? sw.minVal ?? 0,
       maxVal: sw.max_val ?? sw.maxval ?? sw.maxVal ?? 0,
+      // Jump-table facts emitted by patched r2 (daddr/dsize/baddr/amount);
+      // absent on older releases, so every field stays optional.
+      tableAddr: tableFact(sw.daddr ?? sw.tableAddr),
+      tableElemSize: tableFact(sw.dsize ?? sw.tableElemSize),
+      tableBase: tableFact(sw.baddr ?? sw.tableBase),
+      tableCount: tableFact(sw.amount ?? sw.tableCount),
       defaultAddr: typeof defaultAddr === "number" &&
           Number.isSafeInteger(defaultAddr) && defaultAddr >= 0
         ? defaultAddr
@@ -231,6 +249,10 @@ export class SwitchRecoveryPass {
       defaultAddr: typeof defaultAddr === "number" ? defaultAddr : undefined,
       cases,
       provenance: "arm64-jump-table",
+      tableAddr: tableRef.addr,
+      tableElemSize: 1,
+      tableBase: baseOp.ptr,
+      tableCount: count,
     };
   }
 
@@ -312,6 +334,10 @@ export class SwitchRecoveryPass {
       defaultAddr: typeof defaultAddr === "number" ? defaultAddr : undefined,
       cases,
       provenance: "arm64-jump-table",
+      tableAddr: tableRef.addr,
+      tableElemSize: 4,
+      tableBase: baseOp.ptr,
+      tableCount: count,
     };
   }
 
@@ -322,9 +348,7 @@ export class SwitchRecoveryPass {
   }
 
   private mnemonic(op: any): string {
-    return String(op?.mnemonic || op?.opcode || op?.disasm || "")
-      .split(/\s+/)[0]
-      .toLowerCase();
+    return extractMnemonic(op);
   }
 
   private cloneBlock(block: BasicBlockInfo): BasicBlockInfo {

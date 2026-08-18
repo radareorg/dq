@@ -9,99 +9,15 @@ import {
   IRConstant,
   IRInstruction,
   IRMemoryRef,
-  IROpcode,
   IROperand,
   IRRegister,
 } from "../ir/IR.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
-
-/** Mapping from instruction mnemonic to our coarse IR opcodes. */
-const OPCODE_MAP: Record<string, IROpcode> = {
-  // Data movement
-  mov: IROpcode.Assign,
-  movabs: IROpcode.Assign,
-  lea: IROpcode.Assign,
-  ldr: IROpcode.Assign,
-  ldrb: IROpcode.Assign,
-  ldrh: IROpcode.Assign,
-  ldrsw: IROpcode.Assign,
-  ldrd: IROpcode.Assign,
-  str: IROpcode.Assign,
-  strb: IROpcode.Assign,
-  strh: IROpcode.Assign,
-  strd: IROpcode.Assign,
-
-  // Arithmetic
-  add: IROpcode.Add,
-  sub: IROpcode.Sub,
-  mul: IROpcode.Mul,
-  smull: IROpcode.Mul,
-  umull: IROpcode.Mul,
-  sdiv: IROpcode.Div,
-  udiv: IROpcode.Div,
-  mod: IROpcode.Mod,
-
-  // Bitwise
-  and: IROpcode.And,
-  orr: IROpcode.Or,
-  eor: IROpcode.Xor,
-  bic: IROpcode.And,
-  lsl: IROpcode.Shl,
-  lsr: IROpcode.Shr,
-  asr: IROpcode.Shr,
-
-  // Comparison
-  cmp: IROpcode.Cmp,
-  cmn: IROpcode.Cmp,
-  tst: IROpcode.Cmp,
-  teq: IROpcode.Cmp,
-
-  // Conditional move
-  csel: IROpcode.Cmov,
-  cset: IROpcode.Cmov,
-  cinc: IROpcode.Cmov,
-  cinv: IROpcode.Cmov,
-  cneg: IROpcode.Cmov,
-
-  // Control flow
-  b: IROpcode.Jmp,
-  jmp: IROpcode.Jmp,
-  bl: IROpcode.Call,
-  blr: IROpcode.Call,
-  call: IROpcode.Call,
-  jal: IROpcode.Call,
-  jalr: IROpcode.Call,
-  jsr: IROpcode.Call,
-  br: IROpcode.Jmp,
-  ret: IROpcode.Ret,
-  beq: IROpcode.CJmp,
-  bne: IROpcode.CJmp,
-  bhs: IROpcode.CJmp,
-  bhi: IROpcode.CJmp,
-  bls: IROpcode.CJmp,
-  blo: IROpcode.CJmp,
-  bgt: IROpcode.CJmp,
-  bge: IROpcode.CJmp,
-  blt: IROpcode.CJmp,
-  ble: IROpcode.CJmp,
-  cbz: IROpcode.CJmp,
-  cbnz: IROpcode.CJmp,
-  tbz: IROpcode.CJmp,
-  tbnz: IROpcode.CJmp,
-  // x86 conditional jumps
-  je: IROpcode.CJmp,
-  jne: IROpcode.CJmp,
-  jz: IROpcode.CJmp,
-  jnz: IROpcode.CJmp,
-  ja: IROpcode.CJmp,
-  jae: IROpcode.CJmp,
-  jb: IROpcode.CJmp,
-  jbe: IROpcode.CJmp,
-  jg: IROpcode.CJmp,
-  jge: IROpcode.CJmp,
-  jl: IROpcode.CJmp,
-  jle: IROpcode.CJmp,
-};
+import {
+  isCompareBranchMnemonic,
+  mnemonicToIROpcode,
+  normalizeMnemonic,
+} from "../arch/Instructions.ts";
 
 /**
  * DisassemblyParser
@@ -122,15 +38,9 @@ export class DisassemblyParser {
     const disasm: string = opJson.disasm || opJson.opcode || "";
     const fallbackParts = this.splitMnemonic(disasm);
     const mnemonicRaw = String(opJson.mnemonic || fallbackParts.mnemonic || "");
-    const mnemonic = this.normalizeMnemonic(mnemonicRaw);
+    const mnemonic = normalizeMnemonic(mnemonicRaw);
 
-    let irOp = OPCODE_MAP[mnemonic] ?? IROpcode.Invalid;
-    if (irOp === IROpcode.Invalid && mnemonic.startsWith("cmov")) {
-      irOp = IROpcode.Cmov;
-    }
-    if (irOp === IROpcode.Invalid && mnemonic.startsWith("mov")) {
-      irOp = IROpcode.Assign;
-    }
+    const irOp = mnemonicToIROpcode(mnemonic);
 
     const displayOperands = this.parseOperands(fallbackParts.operands);
     const structuredOperands = this.parseStructuredOperands(opJson.opex);
@@ -197,10 +107,6 @@ export class DisassemblyParser {
     };
   }
 
-  private normalizeMnemonic(mnemonic: string): string {
-    return mnemonic.split(".").join("").toLowerCase();
-  }
-
   private conditionCode(opJson: any): string | undefined {
     const raw = opJson.cond ?? opJson.opex?.cc;
     return typeof raw === "string" && raw.length > 0
@@ -209,9 +115,7 @@ export class DisassemblyParser {
   }
 
   private directBranchConditionCode(mnemonic: string): string | undefined {
-    return ["cbz", "cbnz", "tbz", "tbnz"].includes(mnemonic)
-      ? mnemonic
-      : undefined;
+    return isCompareBranchMnemonic(mnemonic) ? mnemonic : undefined;
   }
 
   private parseStructuredOperands(opex: any): IROperand[] {

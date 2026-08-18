@@ -36,6 +36,11 @@ import {
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
+import {
+  isCallMnemonic,
+  isLeaMnemonic,
+  zeroesWithSelfOperands,
+} from "../arch/Instructions.ts";
 import { ExprMapper } from "./ExprMapper.ts";
 import { CallArgRecovery } from "./CallArgRecovery.ts";
 import { CallSiteFact } from "./CallSiteFact.ts";
@@ -182,7 +187,7 @@ export class InstructionMapper {
 
   private zeroedReturnRegister(inst: IRInstruction): ConstExpr | undefined {
     const mnemonic = ((inst as any).mnemonic || "").toLowerCase();
-    if (mnemonic !== "xor" && mnemonic !== "sub") return undefined;
+    if (!zeroesWithSelfOperands(mnemonic)) return undefined;
     const lhs = this.operandName(inst.operands?.[0]);
     const rhs = this.operandName(inst.operands?.[1]);
     if (
@@ -413,7 +418,7 @@ export class InstructionMapper {
       if (dst.register.name !== regName) continue;
 
       if (
-        ((prev as any).mnemonic || "").toLowerCase() === "lea" &&
+        isLeaMnemonic((prev as any).mnemonic || "") &&
         prev.operands?.length >= 2
       ) {
         return this.mapLeaSource(prev);
@@ -486,7 +491,7 @@ export class InstructionMapper {
 
   /** Map LEA as an address computation instead of a memory load. */
   mapLeaSource(inst: IRInstruction): ExprNode | undefined {
-    if (((inst as any).mnemonic || "").toLowerCase() !== "lea") {
+    if (!isLeaMnemonic((inst as any).mnemonic || "")) {
       return undefined;
     }
 
@@ -633,7 +638,7 @@ export class InstructionMapper {
       srcExpr instanceof MemoryExpression;
     const mnemonic = (inst as any).mnemonic as string | undefined;
     const isCallByMnemonic = typeof mnemonic === "string" &&
-      /^(bl|blr|call|jal|jalr|jsr)$/i.test(mnemonic);
+      isCallMnemonic(mnemonic);
     const isCallInsn = inst.isCall() || isCallByMnemonic;
 
     if (!isCallInsn && !isSrcRegOrMem) return undefined;

@@ -51,7 +51,7 @@ export class IRBuilder {
     }
     this.arch = ArchModel.fromRegisterProfile(rpj ?? undefined);
     const sizes = this.arch.getRegisterSizes();
-    this.esil = new EsilParser(sizes);
+    this.esil = new EsilParser(sizes, this.arch.programCounterName());
     this.disasm = new DisassemblyParser(this.arch);
     this.seedNamedTypeSizes();
     this.log.info(

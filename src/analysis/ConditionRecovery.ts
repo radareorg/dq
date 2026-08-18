@@ -9,6 +9,11 @@ import {
   RegisterExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+import {
+  conditionCodeToOperator,
+  isCompareBranchMnemonic,
+  normalizeMnemonic,
+} from "../arch/Instructions.ts";
 
 export interface BranchConditionFact {
   branch: IRInstruction;
@@ -199,51 +204,12 @@ export class ConditionRecovery {
   }
 
   conditionOperator(code: string): BinaryOperator | undefined {
-    const normalized = code.split(".").join("").toLowerCase();
-    const opMap: Record<string, BinaryOperator> = {
-      eq: BinaryOperator.Eq,
-      z: BinaryOperator.Eq,
-      je: BinaryOperator.Eq,
-      jz: BinaryOperator.Eq,
-      beq: BinaryOperator.Eq,
-      ne: BinaryOperator.Ne,
-      nz: BinaryOperator.Ne,
-      jne: BinaryOperator.Ne,
-      jnz: BinaryOperator.Ne,
-      bne: BinaryOperator.Ne,
-      gt: BinaryOperator.Gt,
-      jg: BinaryOperator.Gt,
-      bgt: BinaryOperator.Gt,
-      hi: BinaryOperator.Gt,
-      ja: BinaryOperator.Gt,
-      bhi: BinaryOperator.Gt,
-      ge: BinaryOperator.Ge,
-      jge: BinaryOperator.Ge,
-      bge: BinaryOperator.Ge,
-      hs: BinaryOperator.Ge,
-      cs: BinaryOperator.Ge,
-      jae: BinaryOperator.Ge,
-      bhs: BinaryOperator.Ge,
-      lt: BinaryOperator.Lt,
-      jl: BinaryOperator.Lt,
-      blt: BinaryOperator.Lt,
-      lo: BinaryOperator.Lt,
-      cc: BinaryOperator.Lt,
-      jb: BinaryOperator.Lt,
-      blo: BinaryOperator.Lt,
-      le: BinaryOperator.Le,
-      jle: BinaryOperator.Le,
-      ble: BinaryOperator.Le,
-      ls: BinaryOperator.Le,
-      jbe: BinaryOperator.Le,
-      bls: BinaryOperator.Le,
-    };
-    return opMap[normalized];
+    return conditionCodeToOperator(code);
   }
 
   private mnemonicCondition(mnemonic?: string): string | undefined {
     if (!mnemonic) return undefined;
-    const normalized = mnemonic.split(".").join("").toLowerCase();
+    const normalized = normalizeMnemonic(mnemonic);
     if (this.isDirectBranchCondition(normalized)) return normalized;
     return this.conditionOperator(normalized) ? normalized : undefined;
   }
@@ -251,7 +217,7 @@ export class ConditionRecovery {
   private directBranchCondition(branch: IRInstruction): BinaryExpr | undefined {
     const code = this.conditionCode(branch);
     if (!code) return undefined;
-    const normalized = code.split(".").join("").toLowerCase();
+    const normalized = normalizeMnemonic(code);
     if (normalized === "cbz" || normalized === "cbnz") {
       const reg = branch.operands?.[0];
       if (!reg) return undefined;
@@ -286,8 +252,7 @@ export class ConditionRecovery {
   }
 
   private isDirectBranchCondition(code: string): boolean {
-    return code === "cbz" || code === "cbnz" || code === "tbz" ||
-      code === "tbnz";
+    return isCompareBranchMnemonic(code);
   }
 
   private operandNumber(op: unknown): number | undefined {

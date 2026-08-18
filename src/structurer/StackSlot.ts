@@ -8,7 +8,7 @@ import {
   MemoryExpression,
 } from "../ir/IR.ts";
 import {
-  getFrameAliases,
+  canonicalFrameBase,
   isFrameBaseName,
   isStackBase,
 } from "../arch/ArchUtils.ts";
@@ -139,10 +139,7 @@ export function parseStackSlotKey(key: string): StackSlotId | undefined {
 }
 
 function canonicalStackBase(base: string): string {
-  const aliases = getFrameAliases(base);
-  if (aliases.includes("fp")) return "fp";
-  if (aliases.includes("rbp")) return "rbp";
-  return base;
+  return canonicalFrameBase(base);
 }
 
 function stackSlotBaseRole(base: string): StackSlotBaseRole {

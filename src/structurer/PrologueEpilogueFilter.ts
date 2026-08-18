@@ -60,7 +60,11 @@ export class PrologueEpilogueFilter {
           const hasStackBase = this.arch.stackBaseNames().some((b) =>
             inner.includes(b)
           );
-          if (hasStackBase || inner.includes("lr") || inner.includes("wzr")) {
+          const tokens = inner.split(/[^A-Za-z0-9_$]+/);
+          const savesSpecial = tokens.some((t) =>
+            this.arch.isLinkRegister(t) || this.arch.isZeroRegister(t)
+          );
+          if (hasStackBase || savesSpecial) {
             continue;
           }
         }
