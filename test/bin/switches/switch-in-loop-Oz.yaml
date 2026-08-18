@@ -1,0 +1,17 @@
+# A switch dispatching per character inside a for loop: both the loop and
+# the switch must be recovered, nested.
+program: switch-in-loop.c
+cflags: [-Oz]
+status: broken   # loop recovered but case dispatch degenerates into gotos
+checks:
+  - has: "cmd-c"
+  - has: "total %d"
+  - any:
+      - matches: \bfor\s*\(
+      - matches: \bwhile\s*\(
+  - any:
+      - all:
+          - matches: \bswitch\s*\(
+          - count: {matches: '\bcase\b', min: 3}
+      - count: {matches: '\bif\s*\(', min: 3}
+  - lacks: "goto"

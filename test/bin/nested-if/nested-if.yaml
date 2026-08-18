@@ -1,0 +1,14 @@
+# Three-level nested if/else: every branch must survive as structured code.
+program: nested-if.c
+cflags: [-O1]
+status: broken   # csel chains collapse into one mangled ternary; branches lost
+checks:
+  - has: "deep"
+  - has: "mid"
+  - has: "low"
+  - has: "none"
+  - count: {matches: '\bif\s*\(', min: 3}
+  - count: {matches: '\belse\b', min: 2}
+  - matches: argc\s*>\s*5
+  - lacks: "goto"
+  - lacks: "label_"

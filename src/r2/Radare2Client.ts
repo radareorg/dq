@@ -54,6 +54,10 @@ export class Radare2Client implements Radare2Interface {
   /** Run full analysis (`aaa`). */
   analyzeAll(): void {
     this.log.info("Running analysis: aaa");
+    // Jump-table recovery must populate switchop in agfj/afbj; a user rc
+    // file may have turned it off, and SwitchRecoveryPass's arch-specific
+    // fallback only exists for when this analysis fails.
+    this.cmd("e anal.jmptbl=true");
     this.cmd("aaa 2> /dev/null");
   }
 

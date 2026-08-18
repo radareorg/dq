@@ -70,11 +70,30 @@ delete this code; it also fixes smells 1-4 as a side effect for folded values.
 
 ### 12. ARM64 jump-table recovery scrapes disassembly text
 
-`src/passes/SwitchRecoveryPass.ts:155-270` matches `/^br\s+([wx]\d+)/`,
-`.includes("lsl")`, `.startsWith("ldrsw ")` on disasm text and re-reads table
-bytes via `p8`. Modern r2 exposes switch cases structurally in `agfj`/`afbj`
-blocks, table refs via `axtj`, and shift/regs via `opex.operands`. Use those;
-keep the byte-level scraper only as a provenance-marked fallback.
+Re-audited 2026-08-18. The structured path is already primary:
+`SwitchRecoveryPass.ts:31-38,95-118` consumes r2's `switchop` (agfj) /
+`switch_op` (afbj) with min/max/def and full case tables, and the
+`detectArm64SignedOffsetJumpTable`/`detectArm64ByteJumpTable` heuristics
+(`:155-308`) only fire when r2 left `switch_op` empty. Remaining smells:
+
+- The heuristics text-scrape disasm (`/^br\s+([wx]\d+)/` at `:163,237`,
+  `lsl` at `:198`, `ldrsw` at `:244`) and re-decode table bytes via `p8`
+  (`:204,:276`) — duplicating r2's `libr/arch/arch_switch.c` analysis.
+  First fix is upstream of the pass: make sure r2's jump-table analysis
+  actually populated `switch_op` (anal.jmp.tbl* config, analysis level)
+  before falling back.
+- r2 computes `baddr`/`daddr`/`dsize`/`amount` in `RAnalSwitchOp`
+  (`libr/include/r_anal/op.h:204-214`) but the JSON emitters
+  (`canal.c:1868`, `cmd_anal.inc.c:3332`) never print them. A small
+  upstream patch exposing them lets reflow delete the manual byte-decode
+  entirely instead of keeping it as fallback.
+- The switch selector expression is re-derived heuristically
+  (`FunctionFacts.ts:323+` scrapes the index register from the last jump);
+  `switchop.addr` (dispatch address) is available and unused for anchoring.
+- `axtj` carries no switch structure (cases are plain CODE xrefs) — it is
+  NOT a switch source; drop that idea from earlier notes.
+- Only the byte-table heuristic has a unit test; the `ldrsw` signed-offset
+  path has none, and there is no x86 jump-table test at all.
 
 Item 13 (invented types) was FIXED on 2026-08-18: afsj/aft signatures,
 afvj-authoritative variable types, afcfj prototype fallback, tj/tsj/tej
@@ -155,3 +174,70 @@ untested.
   `PrologueEpilogueFilter.ts:642`; should be section/xref evidence anyway.
 - `esil.ts` dead branches: `GOTO` pops and re-pushes unchanged (`:221-236`),
   `BREAK` does nothing, `:=` and `!=`/`&&`/`||`/`%` map tokens r2 never emits.
+
+## 2026-08-18 Full-Source Audit Additions
+
+Full regex + arch-logic sweep of `src/`. Headline numbers: ~99 regexes total,
+of which ~58 are benign (ESIL tokenizer, C/Python escaping, r2 name-prefix
+stripping, internal keys), 2 scrape r2 text where JSON exists, ~14 parse
+disassembly text that `opex`/`aoj` fields replace, and ~25 are arch-specific
+register/mnemonic patterns that belong in `src/arch/`.
+
+### 25. ArchModel has no mnemonic/opcode API — instruction knowledge is scattered
+
+`ArchModel` centralizes registers only. Every instruction-level arch decision
+lives in the passes:
+
+- `DisassemblyParser.ts:19-104` `OPCODE_MAP` — the master mnemonic→IROpcode
+  table mixing x86/ARM64/MIPS, plus `cmov*`/`mov*` prefix fallbacks
+  (`:128-133`). This is the natural seed for the new API.
+- `CFGNormalizer.ts:144-158` branch/terminator regexes
+  (`^(b|b\.[a-z]+|j[a-z]+)$`), `int3` check at `:151`.
+- `ConditionRecovery.ts:201-241` condition-code→operator table (x86 `je/ja/…`
+  + ARM `eq/hi/…`); `:255-290` ARM64-only `cbz/cbnz/tbz/tbnz` synthesis.
+- `lea` special-cases in `LoopRecoveryPass.ts:378-389`,
+  `CallArgRecovery.ts:261,387-393`, `InstructionMapper.ts:415-420,488-489`.
+- `InstructionMapper.ts:184-193` x86 xor/sub self-zero idiom;
+  `:636` call-mnemonic regex `^(bl|blr|call|jal|jalr|jsr)$`.
+- `FunctionFacts.ts:389` `startsWith("ldr")` load check.
+
+Add to ArchModel: `mnemonicToIROpcode`, `isCall/isBranch/isConditionalBranch/
+isCompareBranch/isTerminator`, `isLea/isLoad/isStore`,
+`conditionCodeToOperator`, `isShiftMnemonic`. Then move `OPCODE_MAP` and the
+condition table into `src/arch/` and route all sites above through it.
+
+### 26. Register spots that bypass existing ArchModel APIs (quick wins)
+
+- `FunctionFacts.ts:290` `["pc","rip","eip"].includes(...)` — use
+  `arch.isProgramCounter` (arch is already threaded there).
+- `PrologueEpilogueFilter.ts:63` `includes("lr")` — use `arch.isLinkRegister`;
+  `includes("wzr")` needs a new `arch.isZeroRegister` (wzr/xzr have no API).
+- `CallSiteAnalyzer.ts:319` `pointerSizeForRegister("sp")` — hardcoded stack
+  pointer name; add an `arch.stackSlotSize()` accessor.
+- `esil.ts:459` `makeReg("pc")` fallback for `$$` — take the PC name from the
+  profile.
+- `StackSlot.ts:141-146` hardcodes the fp-vs-rbp canonical preference after
+  already asking `getFrameAliases`; add `arch.canonicalStackBaseName`.
+- `ReachingDefsPass.ts:177,256` and `ArgRecoveryPass.ts:84` (dead file) match
+  `^x\d+$|^w\d+$` directly.
+
+### 27. Last two r2 text scrapes in Radare2Client
+
+- `Radare2Client.ts:382` regex-parses `isq.` plain text (fallback after
+  `fdj`) — use `isj`/`is.j`.
+- `Radare2Client.ts:590` scrapes `s` output for the current offset — use
+  `?v $$` or `sj`.
+These are the only remaining category-A scrapes in the tree; SMELL 17's
+ExprMapper/LoopRecoveryPass/InstructionMapper items are still open too.
+
+### 28. Nested control flow is untested — FIXED 2026-08-18 (corpus landed)
+
+Eight new programs cover nested ifs, else-if chains, `&&`/`||`, switch
+fallthrough, nested switch, switch-in-loop, if-inside-case, and loop
+break/continue. Only switch-fallthrough passes; the other seven are
+`status: broken` XFAILs documenting real structuring bugs (csel-chain
+mangling, dropped arms, goto/label leakage — see NEXT.todo 25b). A nested
+forward-skip unit test in ifelse-synthesizer-test PASSES, proving the
+AST-level synthesizer nests correctly and the bugs are upstream of it.
+Still open from the original note: `switch-sparse-O2.yaml` does not demand
+an `if`/`switch` shape (tracked as NEXT.todo 19e).

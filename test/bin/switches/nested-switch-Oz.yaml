@@ -1,0 +1,15 @@
+# A switch on y nested inside case 0 of a switch on x, both with defaults.
+program: nested-switch.c
+cflags: [-Oz]
+status: broken   # inner switch arms dropped ("inner-one"/"inner-rest" missing)
+checks:
+  - has: "inner-zero"
+  - has: "inner-one"
+  - has: "inner-rest"
+  - has: "outer-one"
+  - has: "outer-rest"
+  - any:
+      - count: {matches: '\bswitch\s*\(', min: 2}
+      - count: {matches: '\bif\s*\(', min: 4}
+  - lacks: "switch (["
+  - lacks: "goto"

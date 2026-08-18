@@ -69,9 +69,30 @@ DONE 17 (2026-08-18): signatures from afsj (+one aft retry), params
 18. Per-function calling convention from `afcrj`/`afcl`/`tcc` instead of the
     global drpj A0..A7 aliases; shrink CallArgRecovery's backward scan to a
     fallback. (14)
-19. Replace the ARM64 jump-table text scraper with r2's structured switch
-    info (agfj/afbj switch fields, axtj for table targets, opex for
-    shift/regs); keep p8 reading only as provenance-marked fallback. (12)
+19. Switch tables: finish moving onto r2's structured switch info. (12)
+    Audited 2026-08-18: the switchop path is already primary; the arm64
+    text/p8 heuristics only fire when r2 left switch_op empty. Steps:
+    a. DONE (2026-08-18): r2 6.2.x has anal.jmptbl (default true, maxcases
+       512); analyzeAll now pins it before aaa, and SwitchRecoveryPass
+       warns whenever the disasm-scraping fallback fires so a missing
+       switchop is visible. Verified on darwin-arm64: switch-calls-Oz and
+       switch-offset-Oz get agfj switchop from r2; switch-sparse-O2
+       compiles to a compare chain (no table, correctly no switchop).
+       Still to check on linux-x64 CI.
+    b. Upstream r2 patch: emit baddr/daddr/dsize/amount in the switchop
+       JSON (canal.c:1868 for agfj, cmd_anal.inc.c:3332 for afbj) — the
+       struct already carries them. Then consume them in fromR2Switch and
+       delete detectArm64SignedOffsetJumpTable/detectArm64ByteJumpTable
+       plus the p8/readHex path.
+    c. Until (b) lands, route the fallback's br/lsl/ldrsw matching through
+       opex operands instead of disasm-text regexes
+       (SwitchRecoveryPass.ts:163,198,237,244).
+    d. Anchor selector-expression recovery on switchop.addr instead of
+       scraping the last jump operand (FunctionFacts.ts:323+).
+    e. Tests: unit test for the signed-offset (ldrsw) fallback, an x86
+       jump-table integration spec, and make switch-sparse-O2.yaml demand
+       a real if-chain/switch shape instead of just surviving labels.
+       (Note: axtj is NOT a switch source — cases are plain CODE xrefs.)
 20. Replace postProcessIR's hand-rolled constant folder with r2 ESIL
     emulation: `aeim` + `aesu` per block (or `aoeq` canonical ESIL as a
     first step). (11)
@@ -94,6 +115,25 @@ DONE 17 (2026-08-18): signatures from afsj (+one aft retry), params
     re-scanning currentInsts inside InstructionMapper/ExprMapper/
     CallArgRecovery and consume precomputed FunctionFacts; remove the
     `(this as any)` property bags. (SMELL.md summary)
+24b. Grow ArchModel an instruction API and move all mnemonic knowledge
+    into src/arch/. (25) New methods: mnemonicToIROpcode, isCall,
+    isBranch/isConditionalBranch/isCompareBranch/isTerminator, isLea,
+    isLoad/isStore, conditionCodeToOperator, isShiftMnemonic,
+    isZeroRegister. Seed from DisassemblyParser's OPCODE_MAP and
+    ConditionRecovery's opMap, then convert the call sites:
+    CFGNormalizer:144-158, ConditionRecovery:201-290, LoopRecovery:378,
+    CallArgRecovery:261/387, InstructionMapper:184/415/488/636,
+    FunctionFacts:389, SwitchRecoveryPass mnemonic checks.
+24c. Quick register-API wins that bypass ArchModel today. (26)
+    FunctionFacts:290 → isProgramCounter; PrologueEpilogueFilter:63 →
+    isLinkRegister + new isZeroRegister; CallSiteAnalyzer:319 →
+    stackSlotSize(); esil.ts:459 PC name from profile;
+    StackSlot:141-146 → canonicalStackBaseName; ReachingDefsPass
+    x\d+/w\d+ regexes → isRegister/registerBitWidth.
+24d. Kill the last two r2 text scrapes in Radare2Client (isq.→isj,
+    s→`?v $$`) and the remaining SMELL-17 disasm-text regexes
+    (opex-backed): FunctionFacts:405, IRBuilder:263, CFGNormalizer:163,
+    DisassemblyParser:192/314. (17, 27)
 
 ## Phase 6 — grow the corpus (after phases 1-2 land)
 
@@ -103,6 +143,32 @@ DONE 17 (2026-08-18): signatures from afsj (+one aft retry), params
     varargs, floats, string ops (strcmp/memcpy). Prioritize the ones that
     exercise untested passes (ConstProp, MemoryLifting, DeadCodeElim,
     CCodeGenerator). (24)
+25b. DONE (2026-08-18): nested control-flow corpus landed. Eight programs;
+    only switch-fallthrough-Oz passes, the other seven are `status: broken`
+    XFAILs (suite: 25 PASS / 7 XFAIL). The ifelse-synthesizer unit test now
+    covers doubly-nested forward skips and PASSES — the AST-level
+    synthesizer nests correctly, so the seven failures are upstream of it
+    (condition recovery / CFG structuring / csel handling). Failure modes
+    seen in .out/: csel chains collapsed into one mangled ternary with a
+    raw address (nested-if, if-and-or), dropped arms (if-chain,
+    nested-switch), goto/label leakage (switch-in-loop, switch-case-body,
+    loop-break-continue), prologue spills inside loop bodies
+    (loop-break-continue). Original program list: (28)
+    - nested-if: 3-level if nesting with both else arms; contract counts
+      >=3 `if (`, both `else`, no goto/label_.
+    - if-chain: 5-arm else-if ladder on one variable; allow a switch
+      rendering via `any:`.
+    - if-and-or: short-circuit `&&`/`||` conditions; lacks-match on
+      leaked flag registers.
+    - switch-fallthrough: cases without break sharing a body (-Oz).
+    - switch-in-loop: for loop over a command string dispatching per char.
+    - nested-switch: switch(y) inside a case of switch(x), both with
+      default.
+    - switch-case-body: an if/else and a small loop inside case bodies.
+    - loop-break-continue: mid-loop exit and continue (nothing tests
+      these today).
+    Unit side: add a doubly-nested diamond CFG case to
+    ifelse-synthesizer-test asserting an IfNode inside a thenBlock.
 26. Add unit tests for the untested structurer/passes modules as their code
     is touched in phases 3-5; decide whether the Python backend is kept
     (then test it) or deleted.

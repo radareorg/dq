@@ -1,0 +1,14 @@
+# Short-circuit && and || conditions; nested-if rendering is also honest,
+# but flag registers must never leak into the output.
+program: if-and-or.c
+cflags: [-O1]
+status: broken   # else-if arms dropped; "either"/"neither" never printed
+checks:
+  - has: "both"
+  - has: "either"
+  - has: "neither"
+  - any:
+      - matches: '&&'
+      - count: {matches: '\bif\s*\(', min: 2}
+  - lacks-match: \b[nzcv]f\s*=
+  - lacks: "goto"

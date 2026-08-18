@@ -83,3 +83,64 @@ assert(
     (earlyReturn.condition as BinaryExpr).op === BinaryOperator.Gt &&
     earlyReturn.thenBlock.statements[0].kind === AstKind.Return,
 );
+
+// Doubly-nested forward skips:
+//   if (a <= b) goto 0x3020;        if (a > b) {
+//   if (c <= d) goto 0x3018;            if (c > d) {
+//   printf("deep");             ->          printf("deep");
+//   printf("outer");                    }
+//   0x3020: return 0                    printf("outer");
+//                                   }
+//                                   return 0;
+const skipIf = (
+  addr: number,
+  target: number,
+  lhs: string,
+  rhs: string,
+): IfNode =>
+  new IfNode(
+    [addr, addr + 4],
+    new BinaryExpr(
+      [addr, addr + 4],
+      BinaryOperator.Le,
+      new VarRefExpr([0, 0], lhs),
+      new VarRefExpr([0, 0], rhs),
+    ),
+    new BlockNode([addr, addr + 4], [new GotoNode([addr, addr + 4], target)]),
+  );
+const printfStmt = (addr: number, text: string): ExprStmtNode =>
+  new ExprStmtNode(
+    [addr, addr + 4],
+    new CallExpr([addr, addr + 4], "printf", [new ConstExpr([0, 0], text)]),
+  );
+const nested = [
+  skipIf(0x3000, 0x3020, "a", "b"),
+  skipIf(0x3004, 0x3018, "c", "d"),
+  printfStmt(0x3008, "deep\n"),
+  printfStmt(0x3018, "outer\n"),
+  new ReturnNode([0x3020, 0x3024], new ConstExpr([0, 0], 0)),
+];
+const nestedSynth = new IfElseSynthesizer();
+while (nestedSynth.synthesizeForwardBranches(nested)) {
+  // fixpoint, as the structurer driver iterates
+}
+const outerIf = nested[0] as IfNode;
+assert(
+  "nested forward skips structure the outer if",
+  nested.length === 2 && outerIf.kind === AstKind.If &&
+    (outerIf.condition as BinaryExpr).op === BinaryOperator.Gt &&
+    nested[1].kind === AstKind.Return,
+);
+const innerIf = outerIf.thenBlock.statements[0] as IfNode;
+assert(
+  "inner skip becomes an if nested inside the outer then-block",
+  outerIf.thenBlock.statements.length === 2 &&
+    innerIf.kind === AstKind.If &&
+    (innerIf.condition as BinaryExpr).op === BinaryOperator.Gt &&
+    innerIf.thenBlock.statements.length === 1 &&
+    innerIf.thenBlock.statements[0].kind === AstKind.ExprStmt,
+);
+assert(
+  "inner join statement stays in the outer body after the inner if",
+  outerIf.thenBlock.statements[1].kind === AstKind.ExprStmt,
+);

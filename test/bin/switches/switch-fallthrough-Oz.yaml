@@ -1,0 +1,14 @@
+# Case 0 falls through into case 1: the shared tail must not be duplicated
+# behind a spurious break, and all case literals must survive.
+program: switch-fallthrough.c
+cflags: [-Oz]
+checks:
+  - has: "fall-two"
+  - has: "fall-default"
+  - has: "acc %d"
+  - any:
+      - all:
+          - matches: \bswitch\s*\(
+          - count: {matches: '\bcase\s+-?[0-9]+\s*:', min: 3}
+      - count: {matches: '\bif\s*\(', min: 2}
+  - lacks: "switch (["

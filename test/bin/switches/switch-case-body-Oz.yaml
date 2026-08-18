@@ -1,0 +1,17 @@
+# Case bodies containing their own if/else and loop: structuring must
+# recurse inside cases.
+program: switch-case-body.c
+cflags: [-Oz]
+status: broken   # if/else inside case bodies lost; gotos leak
+checks:
+  - has: "body-pos"
+  - has: "body-neg"
+  - has: "body-loop"
+  - has: "body-default"
+  - all:
+      - matches: \bif\s*\(
+      - matches: \belse\b
+  - any:
+      - matches: \bfor\s*\(
+      - matches: \bwhile\s*\(
+  - lacks: "goto"

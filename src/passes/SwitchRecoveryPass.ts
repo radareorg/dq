@@ -5,6 +5,7 @@ import {
   SwitchCaseInfo,
   SwitchInfo,
 } from "../r2/RadareInterface.ts";
+import { Logger } from "../utils/Logger.ts";
 
 export interface SwitchRecoverySource {
   getOpsAt?(addr: number, count: number): any[];
@@ -21,6 +22,7 @@ interface DetectedSwitch {
 }
 
 export class SwitchRecoveryPass {
+  private log = new Logger("switch");
   constructor(private source?: SwitchRecoverySource) {}
 
   recover(cfg: FunctionCFG): FunctionCFG {
@@ -40,6 +42,12 @@ export class SwitchRecoveryPass {
       const detected = this.detectArm64SignedOffsetJumpTable(block, blocks) ||
         this.detectArm64ByteJumpTable(block, blocks);
       if (detected) {
+        // r2's jump-table analysis (anal.jmptbl) should have filled
+        // switchop; reaching this scraper means it did not.
+        this.log.warn(
+          `switchop missing at 0x${block.addr.toString(16)}; ` +
+            `recovered ${detected.cases.length} cases by disasm scraping (${detected.provenance})`,
+        );
         this.applySwitch(block, blocks, existing, detected);
       }
     }
