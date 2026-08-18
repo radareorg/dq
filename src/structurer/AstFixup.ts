@@ -478,6 +478,61 @@ export class AstFixup {
     }
   }
 
+  /**
+   * Merge `type v;` declarations with the first assignment to `v` in the
+   * same block, yielding `type v = expr;`. The declaration moves down to
+   * the assignment site, which is only safe when no statement in between
+   * references the variable — references are lexical, so an empty gap
+   * guarantees identical semantics. Applied recursively to nested blocks.
+   */
+  mergeDeclarationsWithFirstAssignment(stmts: AstNode[]): void {
+    this.mergeDeclsInBlock(stmts);
+    const visit = (node: any) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node) visit(item);
+        return;
+      }
+      if (node.kind === AstKind.Block) {
+        this.mergeDeclsInBlock((node as BlockNode).statements);
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "typeInfo" || key === "addrRange" || key === "annotation") {
+          continue;
+        }
+        visit(value);
+      }
+    };
+    visit(stmts);
+  }
+
+  private mergeDeclsInBlock(stmts: AstNode[]): void {
+    for (let i = 0; i < stmts.length; i++) {
+      const s = stmts[i];
+      if (s.kind !== AstKind.VariableDecl) continue;
+      const decl = s as VariableDeclNode;
+      if (decl.initializer !== undefined) continue;
+      for (let j = i + 1; j < stmts.length; j++) {
+        const t = stmts[j];
+        if (
+          t.kind === AstKind.Assignment &&
+          (t as AssignmentNode).target instanceof VarRefExpr &&
+          ((t as AssignmentNode).target as VarRefExpr).name === decl.name
+        ) {
+          const assign = t as AssignmentNode;
+          if (this.collectVarRefs(assign.value).has(decl.name)) break;
+          decl.initializer = assign.value;
+          decl.addrRange = assign.addrRange;
+          stmts[j] = decl;
+          stmts.splice(i, 1);
+          i--;
+          break;
+        }
+        if (this.collectVarRefs(t).has(decl.name)) break;
+      }
+    }
+  }
+
   private collectVarRefs(node: any): Set<string> {
     const refs = new Set<string>();
     const collect = (n: any) => {

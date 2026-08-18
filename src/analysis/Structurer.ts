@@ -284,6 +284,10 @@ export class Structurer {
       this.callArgRecovery.archModel(),
     );
 
+    // Cosmetic: `type v; ... v = x;` becomes `type v = x;` when the gap
+    // has no reference to v.
+    this.astFixup.mergeDeclarationsWithFirstAssignment(reduced);
+
     fnNode.body.statements = reduced;
 
     return fnNode;
