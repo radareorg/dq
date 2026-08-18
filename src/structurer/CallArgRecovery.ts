@@ -15,8 +15,11 @@ import {
   AddrRange,
   AstKind,
   ConstExpr,
+  MemExpr,
+  UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { UnaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -107,13 +110,20 @@ export class CallArgRecovery {
     insts: IRInstruction[],
     callIdx: number,
     mapExprFn: (expr: any) => any,
-  ): any[] {
-    const stores: Array<{ off: number; mapped: any }> = [];
+    mapOperandFn: (op: any) => any,
+  ): { args: any[]; consumedAddrs: number[] } {
+    const stores = new Map<number, { mapped: any; addr: number }>();
 
-    for (let k = callIdx - 1; k >= Math.max(0, callIdx - 12); k--) {
+    for (let k = callIdx - 1; k >= Math.max(0, callIdx - 100); k--) {
       try {
         const pi = insts[k];
-        if (!pi) continue;
+        if (!pi) break;
+        if (
+          pi.opcode === IROpcode.Call || pi.isCall() ||
+          pi.opcode === IROpcode.CJmp || pi.opcode === IROpcode.Jmp
+        ) {
+          break;
+        }
 
         const store = this.stackStoreOperands(pi);
         if (!store) continue;
@@ -122,20 +132,31 @@ export class CallArgRecovery {
         if (!mr.base || mr.base.name === undefined) continue;
         const bname = String(mr.base.name).toLowerCase();
         if (!this.isStackArgumentBase(bname)) continue;
+        const off = Number(mr.offset) || 0;
+        if (off < 0 || stores.has(off)) continue;
 
-        const mapped = this.mapStackStoreSource(src, mapExprFn);
-        if (mapped) {
-          const off = Number(mr.offset) || 0;
-          stores.push({ off, mapped });
+        const mapped = this.mapStackStoreSource(
+          src,
+          insts,
+          k,
+          mapExprFn,
+          mapOperandFn,
+        );
+        if (mapped !== undefined) {
+          stores.set(off, { mapped, addr: pi.addr });
         }
       } catch (e) {}
     }
 
-    if (stores.length > 0) {
-      stores.sort((a, b) => a.off - b.off);
-      return stores.map((s) => s.mapped);
+    const args: any[] = [];
+    const consumedAddrs: number[] = [];
+    const slotSize = this.pointerSizeForRegister("sp");
+    for (let off = 0; stores.has(off); off += slotSize) {
+      const store = stores.get(off)!;
+      args.push(store.mapped);
+      consumedAddrs.push(store.addr);
     }
-    return [];
+    return { args, consumedAddrs };
   }
 
   private stackStoreOperands(
@@ -165,9 +186,17 @@ export class CallArgRecovery {
     return this.arch.isStackPointer(base);
   }
 
-  private mapStackStoreSource(src: any, mapExprFn: (expr: any) => any): any {
+  private mapStackStoreSource(
+    src: any,
+    insts: IRInstruction[],
+    storeIdx: number,
+    mapExprFn: (expr: any) => any,
+    mapOperandFn: (op: any) => any,
+  ): any {
     try {
-      if (src instanceof ConstantExpression) return mapExprFn(src);
+      if (src instanceof ConstantExpression) {
+        return this.mapConstantAddress(src.constant) ?? mapExprFn(src);
+      }
       if (src instanceof IRConstant) {
         const resolved = this.mapConstantAddress(src);
         if (resolved) return resolved;
@@ -178,7 +207,72 @@ export class CallArgRecovery {
       if (typeof name === "string" && name.startsWith("str.")) {
         return new VarRefExpr([0, 0], name);
       }
+      if (typeof name === "string") {
+        const resolved = this.resolveRegisterStoreSource(
+          name,
+          insts,
+          storeIdx,
+          mapExprFn,
+          mapOperandFn,
+        );
+        if (resolved !== undefined) return resolved;
+      }
+      if (src instanceof RegisterExpression) return mapExprFn(src);
     } catch (e) {}
+    return undefined;
+  }
+
+  private resolveRegisterStoreSource(
+    regName: string,
+    insts: IRInstruction[],
+    beforeIdx: number,
+    mapExprFn: (expr: any) => any,
+    mapOperandFn: (op: any) => any,
+  ): any | undefined {
+    for (let k = beforeIdx - 1; k >= Math.max(0, beforeIdx - 100); k--) {
+      const inst = insts[k];
+      if (
+        inst.opcode === IROpcode.Call || inst.isCall() ||
+        inst.opcode === IROpcode.CJmp || inst.opcode === IROpcode.Jmp
+      ) {
+        break;
+      }
+      if (!(inst.expr instanceof AssignExpression)) continue;
+      const dst = inst.expr.dst;
+      if (
+        !(dst instanceof RegisterExpression) ||
+        !this.sameRegister(dst.register.name, regName)
+      ) {
+        continue;
+      }
+
+      if (((inst as any).mnemonic || "").toLowerCase() === "lea") {
+        const memory = inst.operands?.find((op) => op instanceof IRMemoryRef);
+        if (memory instanceof IRMemoryRef) {
+          const mapped = mapOperandFn(memory);
+          if (mapped instanceof MemExpr) return mapped.expr;
+          return new UnaryExpr(
+            [inst.addr, inst.endAddr],
+            UnaryOperator.AddressOf,
+            mapped,
+          );
+        }
+      }
+
+      if (inst.expr.src instanceof RegisterExpression) {
+        const next = inst.expr.src.register.name;
+        if (!this.sameRegister(next, regName)) {
+          return this.resolveRegisterStoreSource(
+            next,
+            insts,
+            k,
+            mapExprFn,
+            mapOperandFn,
+          );
+        }
+      }
+      return mapExprFn(inst.expr.src);
+    }
     return undefined;
   }
 

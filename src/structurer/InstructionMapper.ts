@@ -8,6 +8,7 @@ import {
   IRConstant,
   IRExpression,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
   MemoryExpression,
   RegisterExpression,
@@ -27,10 +28,12 @@ import {
   ExprStmtNode,
   GotoNode,
   IfNode,
+  MemExpr,
   ReturnNode,
+  UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ExprMapper } from "./ExprMapper.ts";
@@ -413,11 +416,7 @@ export class InstructionMapper {
         ((prev as any).mnemonic || "").toLowerCase() === "lea" &&
         prev.operands?.length >= 2
       ) {
-        const str = this.stringReferencedBy(prev);
-        if (str !== undefined) {
-          return new ConstExpr([prev.addr, prev.endAddr], str);
-        }
-        return this.ctx.exprMapper.mapOperand(prev.operands[1]);
+        return this.mapLeaSource(prev);
       }
       return this.ctx.exprMapper.mapExpr(prev.expr.src);
     }
@@ -481,8 +480,30 @@ export class InstructionMapper {
 
     // Regular assignment
     const dst = this.ctx.exprMapper.mapAssignmentTarget(dstExpr);
-    const src = this.ctx.exprMapper.mapExpr(srcExpr);
+    const src = this.mapLeaSource(inst) ?? this.ctx.exprMapper.mapExpr(srcExpr);
     return new AssignmentNode(range, dst, src);
+  }
+
+  /** Map LEA as an address computation instead of a memory load. */
+  mapLeaSource(inst: IRInstruction): ExprNode | undefined {
+    if (((inst as any).mnemonic || "").toLowerCase() !== "lea") {
+      return undefined;
+    }
+
+    const str = this.stringReferencedBy(inst);
+    if (str !== undefined) {
+      return new ConstExpr([inst.addr, inst.endAddr], str);
+    }
+
+    const memory = inst.operands?.find((op) => op instanceof IRMemoryRef);
+    if (!(memory instanceof IRMemoryRef)) return undefined;
+    const mapped = this.ctx.exprMapper.mapOperand(memory) as ExprNode;
+    if (mapped instanceof MemExpr) return mapped.expr;
+    return new UnaryExpr(
+      [inst.addr, inst.endAddr],
+      UnaryOperator.AddressOf,
+      mapped,
+    );
   }
 
   private tryMapTailCall(
@@ -535,7 +556,7 @@ export class InstructionMapper {
     );
   }
 
-  private mapConditionOperand(branch: IRInstruction, op: any): ExprNode {
+  mapConditionOperand(branch: IRInstruction, op: any): ExprNode {
     const regName = this.operandName(op);
     if (!regName || !this.ctx.callArgRecovery.isReturnRegister(regName)) {
       return this.ctx.exprMapper.mapOperand(op);

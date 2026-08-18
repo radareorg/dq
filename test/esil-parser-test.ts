@@ -177,8 +177,33 @@ function runTests(): void {
     const expr = parser.parse("42,rax,=[8]") as AssignExpression;
     if (!(expr instanceof AssignExpression)) return false;
     const dst = expr.dst as any;
-    return dst.base?.name === "rax" &&
+    return dst instanceof MemoryExpression &&
+      dst.memref.base?.name === "rax" &&
       assertExpr(expr.src, new ConstantExpression({ value: 42, size: 64 }));
+  });
+
+  test("Memory compound assignment", () => {
+    const expr = parser.parse("edx,eax,+=[4]") as AssignExpression;
+    if (!(expr instanceof AssignExpression)) return false;
+    return expr.dst instanceof MemoryExpression &&
+      expr.dst.memref.base?.name === "eax" &&
+      expr.src instanceof BinaryOpExpression &&
+      expr.src.op === BinaryOperator.Add &&
+      expr.src.left instanceof MemoryExpression &&
+      expr.src.right instanceof RegisterExpression &&
+      expr.src.right.register.name === "edx" &&
+      parser.unliftedTokens.length === 0;
+  });
+
+  test("Memory increment assignment", () => {
+    const expr = parser.parse("eax,++=[4]") as AssignExpression;
+    if (!(expr instanceof AssignExpression)) return false;
+    return expr.dst instanceof MemoryExpression &&
+      expr.src instanceof BinaryOpExpression &&
+      expr.src.op === BinaryOperator.Add &&
+      expr.src.right instanceof ConstantExpression &&
+      expr.src.right.constant.value === 1 &&
+      parser.unliftedTokens.length === 0;
   });
 
   // Sign-extend: real x86-64 `movsx rax, bl` -> "8,bl,~,rax,="

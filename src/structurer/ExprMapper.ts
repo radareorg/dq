@@ -72,6 +72,12 @@ export class ExprMapper {
   /** Map IRExpression to AST ExprNode. */
   mapExpr(expr: IRExpression): any {
     const range: AddrRange = [0, 0];
+    // Be defensive around IR produced by older/custom lifters: memory
+    // operands used directly as expressions are dereferences, never string
+    // constants containing their debug representation.
+    if (expr instanceof IRMemoryRef) {
+      return this.mapExpr(new MemoryExpression(expr));
+    }
     if (expr instanceof ConstantExpression) {
       // Prefer resolved string metadata if available
       if ((expr.constant as any).resolvedString) {
@@ -196,6 +202,9 @@ export class ExprMapper {
           try {
             const params = this.ctx.currentFunctionParams;
             const argRegs = this.ctx.getArgRegisters();
+            if (this.archModel().usesStackArguments()) {
+              throw new Error("stack ABI parameters are not register-backed");
+            }
             for (const inst of this.ctx.currentInsts) {
               if (!(inst.expr instanceof AssignExpression)) continue;
               const dst = (inst.expr as AssignExpression).dst;
@@ -288,6 +297,9 @@ export class ExprMapper {
 
   /** Map IROperand to AST ExprNode if possible. */
   mapOperand(op: any): any {
+    if (op instanceof IRMemoryRef) {
+      return this.mapExpr(new MemoryExpression(op));
+    }
     if (op instanceof IRRegister) {
       // Resolve string symbols to literals when r2 exposes the string table.
       try {

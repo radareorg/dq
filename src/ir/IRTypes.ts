@@ -35,6 +35,7 @@ export enum UnaryOperator {
   Neg = "-", // arithmetic negation
   BitwiseNot = "~", // bitwise not
   LogicalNot = "!", // logical not
+  AddressOf = "&", // address of an lvalue
 }
 
 export enum BinaryOperator {

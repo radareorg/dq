@@ -341,6 +341,12 @@ export class IRBuilder {
    * minimum argument count, so append the missing ones.
    */
   private extendArgsFromEsilInputs(fn: IRFunction, addr: number): void {
+    // Stack ABIs (notably i386 cdecl) expose general-purpose registers in the
+    // A0/A1 profile roles even though parameters live on the stack.  Treating
+    // those register reads as missing parameters invents arguments such as
+    // `arg2` from ordinary eax/ebx temporaries.
+    if (this.arch.usesStackArguments()) return;
+
     const access = this.r2.getEsilFunctionAccess?.(addr);
     const inputs: unknown[] = Array.isArray(access?.I) ? access.I : [];
     if (inputs.length === 0) return;
@@ -370,14 +376,6 @@ export class IRBuilder {
    * This is where we can make additional improvements to the IR based on pattern recognition.
    */
   private postProcessIR(fn: IRFunction): void {
-    // Helper: convert an IROperand (IRRegister/IRConstant) into an IRExpression
-    const operandToExpr = (op: any): IRExpression | undefined => {
-      if (!op) return undefined;
-      if (op instanceof IRRegister) return new RegisterExpression(op);
-      if (op instanceof IRConstant) return new ConstantExpression(op);
-      return undefined;
-    };
-
     // Small evaluator to fold constant IRExpressions into ConstantExpression
     const evalExpr = (e: any): number | undefined => {
       if (e instanceof ConstantExpression) return Number(e.constant.value);
@@ -553,7 +551,12 @@ export class IRBuilder {
               }
             }
 
-            // Normalize memory stores: prefer disassembly operands as the store value
+            // ESIL stores historically used a bare IRMemoryRef as their
+            // assignment destination.  Normalize it to a MemoryExpression so
+            // downstream lvalue mapping recognizes a real dereference/local.
+            // Keep the ESIL source expression: for compound stores (`+=[4]`)
+            // the disassembly source operand alone would lose the read/modify/
+            // write operation.
             if (
               (aexpr.dst instanceof IRMemoryRef ||
                 aexpr.dst instanceof MemoryExpression) &&
@@ -576,16 +579,9 @@ export class IRBuilder {
                 );
               } catch (e) {}
 
-              // If disassembly provides a memory operand as second operand, prefer it as dst
-              if (inst.operands.length > 1) {
-                const maybeDst = inst.operands[1];
-                if (maybeDst instanceof IRMemoryRef) {
-                  aexpr.dst = new MemoryExpression(maybeDst);
-                }
+              if (aexpr.dst instanceof IRMemoryRef) {
+                aexpr.dst = new MemoryExpression(aexpr.dst);
               }
-              const srcOp = inst.operands[0];
-              const newSrc = operandToExpr(srcOp);
-              if (newSrc) aexpr.src = newSrc;
             }
 
             // Normalize subtraction patterns: reg = (const - reg) -> reg = reg - const

@@ -30,6 +30,7 @@ export interface LoopSynthContext {
   localVarMap: StackSlotNameMap;
   mapExprFn: (expr: any) => any;
   mapOperandFn: (op: any) => any;
+  mapConditionOperandFn?: (branch: IRInstruction, op: any) => any;
   mapInstructionFn: (inst: IRInstruction) => any;
 }
 
@@ -161,7 +162,11 @@ export class LoopSynthesizer {
         indices,
         loop,
       );
+      this.removeCallsEmbeddedInCondition(bodyStmts, condNode);
       this.normalizeLoopContinues(bodyStmts, loop.header);
+      if (bodyStmts.at(-1)?.kind === AstKind.Continue) {
+        bodyStmts.pop();
+      }
 
       const addrRange: [number, number] = [
         loop.header,
@@ -317,7 +322,8 @@ export class LoopSynthesizer {
 
     const recovery = new ConditionRecovery(
       ctx.currentInsts,
-      (op: any) => ctx.mapOperandFn(op),
+      (op: any) =>
+        ctx.mapConditionOperandFn?.(loop.condInst, op) ?? ctx.mapOperandFn(op),
     );
     const fact = recovery.branchFactAt(idx);
     if (!fact) return undefined;
@@ -479,6 +485,39 @@ export class LoopSynthesizer {
       }
       for (const child of this.childStatementLists(stmt)) {
         this.normalizeLoopContinues(child, loopHeader);
+      }
+    }
+  }
+
+  private removeCallsEmbeddedInCondition(
+    stmts: AstNode[],
+    condition: AstNode,
+  ): void {
+    const callAddrs = new Set<number>();
+    const collect = (node: any): void => {
+      if (!node || typeof node !== "object") return;
+      if (node.kind === AstKind.Call && typeof node.addrRange?.[0] === "number") {
+        callAddrs.add(node.addrRange[0]);
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "typeInfo" || key === "annotation") continue;
+        if (Array.isArray(value)) {
+          for (const item of value) collect(item);
+        } else if (value && typeof value === "object") {
+          collect(value);
+        }
+      }
+    };
+    collect(condition);
+    if (callAddrs.size === 0) return;
+
+    for (let i = stmts.length - 1; i >= 0; i--) {
+      const stmt: any = stmts[i];
+      if (
+        stmt.kind === AstKind.ExprStmt && stmt.expr?.kind === AstKind.Call &&
+        callAddrs.has(stmt.expr.addrRange?.[0])
+      ) {
+        stmts.splice(i, 1);
       }
     }
   }

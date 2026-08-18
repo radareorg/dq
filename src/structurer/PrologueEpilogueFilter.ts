@@ -635,6 +635,20 @@ export class PrologueEpilogueFilter {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
         if (stmt.kind !== AstKind.Assignment) continue;
+        const suffix = list.slice(i + 1);
+        // A load in the middle of a loop/body is an ordinary use of a local,
+        // even when the local is populated indirectly (for example through
+        // `sscanf(&local, ...)`). Only consider the trailing assignment run
+        // immediately before a return as an epilogue restore.
+        if (
+          !suffix.some((candidate) => candidate.kind === AstKind.Return) ||
+          suffix.some((candidate) =>
+            candidate.kind !== AstKind.Assignment &&
+            candidate.kind !== AstKind.Return
+          )
+        ) {
+          continue;
+        }
         const assignment = stmt as AssignmentNode;
         const target = this.assignmentTargetName(assignment);
         if (!target || !this.isRegisterName(target)) continue;

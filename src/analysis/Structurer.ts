@@ -180,6 +180,8 @@ export class Structurer {
         localVarMap: this.localVarMap,
         mapExprFn: (expr) => this.exprMapper.mapExpr(expr),
         mapOperandFn: (op) => this.mapConditionOperand(op),
+        mapConditionOperandFn: (branch, op) =>
+          this.instMapper.mapConditionOperand(branch, op),
         mapInstructionFn: (inst) => this.instMapper.mapInstruction(inst),
       },
     );
@@ -204,6 +206,7 @@ export class Structurer {
       this.localVarMap,
       (name) =>
         functionFacts.localVars.find((fact) => fact.name === name)?.type,
+      new Set(sig.parameters.map((param) => param.name)),
     );
 
     // Post-pass ternary updates
@@ -236,6 +239,11 @@ export class Structurer {
     this.prologueFilter.removeUnpairedSlotRestores(
       filtered,
       (name) => slotNames.has(name),
+    );
+
+    this.astFixup.propagateRegisterTemporaries(
+      filtered,
+      this.callArgRecovery.archModel(),
     );
 
     // Reduce to meaningful statements

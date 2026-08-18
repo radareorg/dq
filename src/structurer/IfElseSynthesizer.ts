@@ -10,6 +10,9 @@ import {
   BlockNode,
   GotoNode,
   IfNode,
+  LoopNode,
+  SwitchCase,
+  SwitchNode,
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
@@ -28,6 +31,12 @@ export class IfElseSynthesizer {
    */
   synthesizeForwardBranches(stmts: AstNode[]): boolean {
     let changed = false;
+
+    for (const stmt of stmts) {
+      for (const child of this.childStatementLists(stmt)) {
+        changed = this.synthesizeForwardBranches(child) || changed;
+      }
+    }
 
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
@@ -67,6 +76,27 @@ export class IfElseSynthesizer {
     }
 
     return changed;
+  }
+
+  private childStatementLists(node: AstNode): AstNode[][] {
+    switch (node.kind) {
+      case AstKind.Block:
+        return [(node as BlockNode).statements];
+      case AstKind.If: {
+        const n = node as IfNode;
+        return n.elseBlock
+          ? [n.thenBlock.statements, n.elseBlock.statements]
+          : [n.thenBlock.statements];
+      }
+      case AstKind.Loop:
+        return [(node as LoopNode).body.statements];
+      case AstKind.Switch:
+        return (node as SwitchNode).cases.map((c) => c.body.statements);
+      case AstKind.SwitchCase:
+        return [(node as SwitchCase).body.statements];
+      default:
+        return [];
+    }
   }
 
   /**

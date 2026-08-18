@@ -393,7 +393,7 @@ export class ArchModel {
   isPrologueOrSpecialRegister(name: string | undefined): boolean {
     if (!name) return false;
     return this.isStackBase(name) || this.isLinkRegister(name) ||
-      this.isReturnRegister(name);
+      this.isProgramCounter(name);
   }
 
   pointerSizeForRegister(name: string | undefined): number {

@@ -6,19 +6,202 @@ import {
   AssignmentNode,
   AstKind,
   AstNode,
+  BlockNode,
   ConstExpr,
+  IfNode,
+  LoopNode,
+  MemExpr,
   ReturnNode,
+  SwitchNode,
+  UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
+import { UnaryOperator } from "../ir/IRTypes.ts";
 
 /**
  * Handles post-processing fixups on the AST.
  */
 export class AstFixup {
   private log = new Logger("AstFixup");
+
+  /**
+   * Fold straight-line register temporaries into their uses. This turns
+   * instruction-shaped sequences such as `eax = &local; *(eax) = ...` into
+   * source-level local assignments. Calls and control-flow joins terminate a
+   * propagation region so values are never guessed across clobbers or paths.
+   */
+  propagateRegisterTemporaries(stmts: AstNode[], arch: ArchModel): void {
+    const processList = (list: AstNode[], incoming = new Map<string, any>()) => {
+      let values = new Map(incoming);
+
+      for (const stmt of list) {
+        if (stmt.kind === AstKind.Assignment) {
+          const assignment = stmt as AssignmentNode;
+          assignment.value = this.substituteRegisters(assignment.value, values, arch);
+          if (assignment.target instanceof VarRefExpr) {
+            const name = assignment.target.name;
+            if (arch.isRegister(name)) {
+              for (const alias of arch.aliasesOf(name)) {
+                values.set(alias, assignment.value);
+              }
+            }
+          } else {
+            assignment.target = this.substituteRegisters(
+              assignment.target,
+              values,
+              arch,
+            );
+          }
+          if (this.containsCall(assignment.value)) values.clear();
+          continue;
+        }
+
+        if (stmt.kind === AstKind.If) {
+          const node = stmt as IfNode;
+          node.condition = this.substituteRegisters(node.condition, values, arch);
+          processList(node.thenBlock.statements, values);
+          if (node.elseBlock) processList(node.elseBlock.statements, values);
+          values.clear();
+          continue;
+        }
+
+        if (stmt.kind === AstKind.Loop) {
+          const node = stmt as LoopNode;
+          if (node.condition) {
+            node.condition = this.substituteRegisters(node.condition, values, arch);
+          }
+          processList(node.body.statements);
+          values.clear();
+          continue;
+        }
+
+        if (stmt.kind === AstKind.Switch) {
+          const node = stmt as SwitchNode;
+          node.expr = this.substituteRegisters(node.expr, values, arch);
+          for (const caseNode of node.cases) {
+            processList(caseNode.body.statements, values);
+          }
+          values.clear();
+          continue;
+        }
+
+        this.substituteRegisters(stmt, values, arch);
+        if (this.containsCall(stmt) || stmt.kind === AstKind.Goto) {
+          values.clear();
+        }
+      }
+    };
+
+    processList(stmts);
+    this.removeUnreadRegisterAssignments(stmts, arch);
+  }
+
+  private substituteRegisters(
+    node: any,
+    values: Map<string, any>,
+    arch: ArchModel,
+  ): any {
+    if (!node || typeof node !== "object") return node;
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        node[i] = this.substituteRegisters(node[i], values, arch);
+      }
+      return node;
+    }
+    if (node.kind === AstKind.VarRef) {
+      const ref = node as VarRefExpr;
+      if (arch.isRegister(ref.name)) {
+        for (const alias of arch.aliasesOf(ref.name)) {
+          const replacement = values.get(alias);
+          if (replacement !== undefined) return replacement;
+        }
+      }
+      return node;
+    }
+
+    for (const [key, value] of Object.entries(node)) {
+      if (
+        key === "kind" || key === "addrRange" || key === "typeInfo" ||
+        key === "annotation"
+      ) {
+        continue;
+      }
+      if (value && typeof value === "object") {
+        (node as any)[key] = this.substituteRegisters(value, values, arch);
+      }
+    }
+
+    if (
+      node.kind === AstKind.Deref && node instanceof MemExpr &&
+      node.expr instanceof UnaryExpr &&
+      node.expr.op === UnaryOperator.AddressOf
+    ) {
+      return node.expr.operand;
+    }
+    return node;
+  }
+
+  private removeUnreadRegisterAssignments(
+    stmts: AstNode[],
+    arch: ArchModel,
+  ): void {
+    for (const stmt of stmts) {
+      for (const child of this.childStatementLists(stmt)) {
+        this.removeUnreadRegisterAssignments(child, arch);
+      }
+    }
+
+    for (let i = stmts.length - 1; i >= 0; i--) {
+      const stmt = stmts[i];
+      if (stmt.kind !== AstKind.Assignment) continue;
+      const assignment = stmt as AssignmentNode;
+      if (!(assignment.target instanceof VarRefExpr)) continue;
+      const name = assignment.target.name;
+      if (!arch.isRegister(name) || this.containsCall(assignment.value)) {
+        continue;
+      }
+      const reads = this.collectVarRefs(stmts.filter((other) => other !== stmt));
+      if (
+        !Array.from(arch.aliasesOf(name)).some((alias) => reads.has(alias))
+      ) {
+        stmts.splice(i, 1);
+      }
+    }
+  }
+
+  private childStatementLists(node: AstNode): AstNode[][] {
+    if (node.kind === AstKind.Block) return [(node as BlockNode).statements];
+    if (node.kind === AstKind.If) {
+      const n = node as IfNode;
+      return n.elseBlock
+        ? [n.thenBlock.statements, n.elseBlock.statements]
+        : [n.thenBlock.statements];
+    }
+    if (node.kind === AstKind.Loop) {
+      return [(node as LoopNode).body.statements];
+    }
+    if (node.kind === AstKind.Switch) {
+      return (node as SwitchNode).cases.map((item) => item.body.statements);
+    }
+    return [];
+  }
+
+  private containsCall(node: any): boolean {
+    if (!node || typeof node !== "object") return false;
+    if (node.kind === AstKind.Call) return true;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "typeInfo" || key === "annotation") continue;
+      if (Array.isArray(value)) {
+        if (value.some((item) => this.containsCall(item))) return true;
+      } else if (value && typeof value === "object" && this.containsCall(value)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   /**
    * Give width aliases of the same storage (e.g. arm64 w19/x19, x86 eax/rax)
@@ -151,6 +334,7 @@ export class AstFixup {
     stmts: AstNode[],
     localVarMap: Map<string, string>,
     typeOf?: (name: string) => TypeInfo | undefined,
+    excludedNames: ReadonlySet<string> = new Set(),
   ): void {
     const existingDecls = new Set<string>();
     for (const s of stmts) {
@@ -163,7 +347,10 @@ export class AstFixup {
     const localNames = new Set(Array.from(localVarMap.values()));
 
     for (const name of refs) {
-      if (localNames.has(name) && !existingDecls.has(name)) {
+      if (
+        localNames.has(name) && !existingDecls.has(name) &&
+        !excludedNames.has(name)
+      ) {
         // afvj-declared type wins; the byte-pointer is only a display
         // default for slots r2 has no type for.
         const t = typeOf?.(name) ?? TypeInfo.pointer(TypeInfo.integer(8));

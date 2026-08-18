@@ -114,12 +114,14 @@ export class CallSiteAnalyzer {
         this.ctx.currentInsts,
         callIdx,
         (expr: any) => this.ctx.exprMapper.mapExpr(expr),
+        (op: any) => this.ctx.exprMapper.mapOperand(op),
       );
-      if (stackArgs.length > 0) {
+      if (stackArgs.args.length > 0) {
         return {
-          args: stackArgs,
+          args: stackArgs.args,
           confidence: "medium",
           provenance: ["scan-fallback", "stack-stores"],
+          consumedAddrs: stackArgs.consumedAddrs,
         };
       }
     }
@@ -163,6 +165,17 @@ export class CallSiteAnalyzer {
   ): RecoveredArgs {
     if (snapshotArgs.args.length === 0) return scannedArgs;
     if (scannedArgs.args.length === 0) return snapshotArgs;
+
+    // Reaching-def memory snapshots retain old outgoing stack slots across
+    // calls. A contiguous set of stores immediately before an i386/cdecl call
+    // is the authoritative argument list and also identifies setup stores to
+    // remove from the emitted body.
+    if (
+      this.ctx.callArgRecovery.usesStackArguments() &&
+      scannedArgs.provenance.includes("stack-stores")
+    ) {
+      return scannedArgs;
+    }
 
     const snapshotScore = this.recoveryScore(callInst, snapshotArgs);
     const scannedScore = this.recoveryScore(callInst, scannedArgs);
@@ -298,13 +311,19 @@ export class CallSiteAnalyzer {
     const stores = Array.from(snapshot.mem.entries())
       .map(([key, expr]) => ({ slot: this.stackArgSlot(key), expr }))
       .filter((store): store is { slot: number; expr: IRExpression } =>
-        store.slot !== undefined && !!store.expr
+        store.slot !== undefined && store.slot >= 0 && !!store.expr
       )
       .sort((a, b) => a.slot - b.slot);
 
-    const args = stores
-      .map((store) => this.ctx.exprMapper.mapExpr(store.expr))
-      .filter((arg) => arg !== undefined);
+    const args: any[] = [];
+    const slotSize = this.ctx.callArgRecovery.pointerSizeForRegister("sp");
+    for (let slot = 0;; slot += slotSize) {
+      const store = stores.find((candidate) => candidate.slot === slot);
+      if (!store) break;
+      const mapped = this.ctx.exprMapper.mapExpr(store.expr);
+      if (mapped === undefined) break;
+      args.push(mapped);
+    }
 
     return args.length > 0
       ? { args, confidence: "high", provenance: ["reaching-def-stack"] }

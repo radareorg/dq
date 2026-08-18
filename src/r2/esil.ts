@@ -220,7 +220,49 @@ export class EsilParser {
 
         // Create a proper memory reference using the address expression
         const memref = this.createMemoryReference(addr, size);
-        stack.push(new AssignExpression(memref as any, val));
+        stack.push(new AssignExpression(new MemoryExpression(memref), val));
+        i++;
+        continue;
+      }
+
+      // Memory read/modify/write: `value,address,+=[n]` and friends.
+      const memoryBinAssign = tk.match(
+        /^(\+|-|\*|\/|%|&|\||\^|<<|>>)=\[(\d+)\]$/,
+      );
+      if (memoryBinAssign) {
+        const op = ESIL_TO_BINARY[memoryBinAssign[1]];
+        const size = parseInt(memoryBinAssign[2], 10);
+        const addr = stack.pop();
+        const val = stack.pop();
+        if (!op || !addr || !val) {
+          throw new Error(
+            `ESIL parse error: ${tk} requires value and address`,
+          );
+        }
+        const dst = new MemoryExpression(this.createMemoryReference(addr, size));
+        const result = new BinaryOpExpression(op, dst, val);
+        this.lastResult = result;
+        stack.push(new AssignExpression(dst, result));
+        i++;
+        continue;
+      }
+
+      // In-place memory increment/decrement: `address,++=[n]`.
+      const memoryIncAssign = tk.match(/^(\+\+|--)=\[(\d+)\]$/);
+      if (memoryIncAssign) {
+        const size = parseInt(memoryIncAssign[2], 10);
+        const addr = stack.pop();
+        if (!addr) {
+          throw new Error(`ESIL parse error: ${tk} requires an address`);
+        }
+        const dst = new MemoryExpression(this.createMemoryReference(addr, size));
+        const result = new BinaryOpExpression(
+          memoryIncAssign[1] === "++" ? BinaryOperator.Add : BinaryOperator.Sub,
+          dst,
+          new ConstantExpression(new IRConstant(1, 64)),
+        );
+        this.lastResult = result;
+        stack.push(new AssignExpression(dst, result));
         i++;
         continue;
       }
