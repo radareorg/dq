@@ -1,308 +1,59 @@
-# Reflow — next steps (updated 2026-08-17)
+# Reflow — next steps (updated 2026-08-19)
 
-Ordered plan. Each phase is independently landable and testable. Numbers in
-parentheses reference SMELL.md entries.
+Ordered plan; numbers in parentheses reference SMELL.md entries. The
+2026-08-17..19 history (test harness, ESIL lifter fixes, heuristic
+removal, arch centralization, switch/loop/csel structuring, the
+nested-control-flow corpus, dead-code sweep) lives in git log — suite
+state after all of it: 32 PASS / 0 FAIL / 0 XFAIL.
 
-## DONE — Phase 1: test harness (landed 2026-08-17)
+## Housekeeping
 
-The old test-runner/test-framework/shell-Makefile harness is gone. Tests are
-now YAML contract specs in test/bin/<dir>/<name>.yaml run by test/harness/
-(see test/README.md): no allow-list, explicit `status: broken` XFAIL,
-golden-file mode via `make -C test update`, one-command scaffolding via
-`make -C test add NAME=foo`, compile-on-the-fly into test/.build, one
-aggregated unit-test entrypoint, r2 version guard, CI on r2 6.2.0 + deno v2.
-loop-for and loop-while now run and report XFAIL instead of being silently
-skipped — fixing them is the flagship open decompiler bug.
+H1. CI runs r2 6.2.0, which predates two local r2 commits reflow can
+    benefit from: c90da12ec4 (switchop emits daddr/baddr/dsize/amount —
+    reflow's SwitchInfo.table* facts stay empty without it) and the
+    arm64 zero-extend ESIL work incl. the cmp/cmn/tst clobber fix
+    (still UNCOMMITTED in ~/prg/radare2 plugin_cs.c — commit it).
+    Reflow tolerates both absences, but CI exercises a meaningfully
+    different r2 than local: bump R2V/CI_R2V (ci.yml + test/Makefile)
+    once a release carries them, and re-verify 19a's switchop coverage
+    on linux-x64 at that point.
 
-## DONE — Phase 2: ESIL lifter correctness (landed 2026-08-17)
+## Switch leftovers (12)
 
-Verified against radare2/libr/esil/esil_ops.c and live `aoej` output:
-- Operand pop order fixed for ALL non-commutative binary ops (`a,b,-` is
-  `b - a`; the lifter computed `a - b`), plus `+=`-family and `=[n]` stores.
-- `~` is binary SIGNEXT (with `~=`), rendered as C cast chains; `neg`, `==`
-  and `!=` corrected per real r2 semantics (`==` sets cur/old and pushes
-  nothing; `!=` is negate-assign).
-- Flag ops `$z/$p` pop nothing, `$s/$c/$b/$o` pop their bit index; all
-  synthesize from a tracked lastResult instead of corrupting the stack.
-- Added `~/ ~% ASR LSL LSR ROR ROL SWAP NUM CLEAR POP GOTO BREAK $$`;
-  unknown tokens are recorded in `unliftedTokens` and surfaced on
-  `IRInstruction.unlifted` instead of being silently dropped.
-- Register widths come from the register profile via the EsilParser
-  constructor instead of hardcoded 64.
-30 esil-parser tests pass; visible output fix: `(112 - fp)` → `(fp - 112)`.
+19c. Route the arm64 fallback detectors' br/lsl/ldrsw matching through
+    opex operands instead of disasm-text regexes (SwitchRecoveryPass).
+    The detectors only fire when r2 produced no switchop at all; delete
+    them outright if that never happens in practice once CI runs a
+    patched r2.
+19d. Anchor selector-expression recovery on switchop.addr instead of
+    scraping the last jump operand (FunctionFacts recoverSwitchExpr).
+19e. Tests: unit test for the signed-offset (ldrsw) fallback, an x86
+    jump-table integration spec, and make switch-sparse-O2.yaml demand
+    a real if-chain/switch shape instead of just surviving labels.
+    (Note: axtj is NOT a switch source — cases are plain CODE xrefs.)
 
-## DONE — Phase 3: wrong-name/wrong-arch heuristics deleted (2026-08-17)
+## Structure
 
-All roles (PC/SP/BP/LR/return) come from drpj profile roles with name
-fallbacks only when no profile exists; r15 is never PC. The argc/argv and
-switch(argc) fabrications are gone — parameter names come only from
-afij/afvj facts (r2 itself names main's params, so main output is
-unchanged). The { getenv: 1 } arity table was replaced by tfj-prototype
-truncation (variadic-aware; /bin/ls now shows isatty(1)). The printf
-symbol bias and the fuzzy getFunctionType substring fallback were deleted
-outright. RegisterProfile.ts deleted; one ArchModel instance is threaded
-through all structurer/pass consumers, with static register knowledge
-surviving only as the explicit no-profile fallback inside ArchModel.
-Bonus: register display is width-canonicalized per alias group (the
-written width wins), removing the w19/x19 mixing.
-
-Remaining follow-up: StackSlot frame-base names are consolidated in
-ArchUtils but not yet instance/profile-derived (slot identity strings are
-shared across modules; needs a careful key migration).
-
-## Phase 4 — consume modern r2 instead of re-deriving
-
-DONE 16 (2026-08-18): opex.operands is the default for all opcodes with
-    text comma-split only as a tagged fallback (operandSource provenance);
-    ARM64 shifted-index and x86 size fields consumed. The second `aoj`
-    fetch stays: verified live that r2 6.2.1 agfj ops do NOT carry
-    opex/mnemonic/cond — documented at enrichOpsWithStructuredOperands
-    with the removal condition.
-DONE 17 (2026-08-18): signatures from afsj (+one aft retry), params
-    extended from aeafj read-before-write registers, var types from afvj
-    are authoritative (int32 is display-only, never recorded), callsite
-    prototypes fall back to afcfj, named types resolve via tj/tsj/tej and
-    unknowns stay opaque instead of int32. Goldens updated: main is now
-    `int main(int argc, char ** argv)`. Canaries globals and int64 are
-    hard passes (two typed params on mix, no frame regs as varargs,
-    return *(sym._counter) resolved).
-DONE 18 (2026-08-19): per-function calling convention. Radare2Client
-    .getCallConventionRegs fetches afcrj per function (cached);
-    ArchModel.applyCallingConvention overrides the arg/return registers
-    with width aliases; applied in IRBuilder.buildFunction and
-    Structurer.structure before any consumer reads them. Conventions
-    with no register args (x86-32 cdecl) keep the stack-args fallback
-    untouched. drpj A0..A7 remains only as the no-afcrj fallback. (14)
-19. Switch tables: finish moving onto r2's structured switch info. (12)
-    Audited 2026-08-18: the switchop path is already primary; the arm64
-    text/p8 heuristics only fire when r2 left switch_op empty. Steps:
-    a. DONE (2026-08-18): r2 6.2.x has anal.jmptbl (default true, maxcases
-       512); analyzeAll now pins it before aaa, and SwitchRecoveryPass
-       warns whenever the disasm-scraping fallback fires so a missing
-       switchop is visible. Verified on darwin-arm64: switch-calls-Oz and
-       switch-offset-Oz get agfj switchop from r2; switch-sparse-O2
-       compiles to a compare chain (no table, correctly no switchop).
-       Still to check on linux-x64 CI.
-    b. DONE (2026-08-18): r2 patch landed in ~/prg/radare2 as c90da12ec4
-       "Expose more switch details in the json output ##analysis":
-       agfj (canal.c) and afbj (cmd_anal.inc.c) now
-       emit daddr/baddr/dsize/amount from RAnalSwitchOp when set. Verified
-       live on switch-calls-Oz: daddr=0x1000005c0, dsize=1, amount=6.
-       Reflow consumes them in fromR2Switch as optional SwitchInfo
-       tableAddr/tableElemSize/tableBase/tableCount facts (absent on
-       unpatched r2, e.g. CI 6.2.0 — everything stays optional); the
-       arm64 fallback detectors fill the same fields. Deleting the
-       detectArm64* fallbacks is still pending: they cover the case where
-       r2 produced NO switchop at all, which the new fields don't fix.
-    c. Until (b) lands, route the fallback's br/lsl/ldrsw matching through
-       opex operands instead of disasm-text regexes
-       (SwitchRecoveryPass.ts:163,198,237,244).
-    d. Anchor selector-expression recovery on switchop.addr instead of
-       scraping the last jump operand (FunctionFacts.ts:323+).
-    e. Tests: unit test for the signed-offset (ldrsw) fallback, an x86
-       jump-table integration spec, and make switch-sparse-O2.yaml demand
-       a real if-chain/switch shape instead of just surviving labels.
-       (Note: axtj is NOT a switch source — cases are plain CODE xrefs.)
-RESOLVED 20 (2026-08-19), with a different outcome than planned: the
-    fold CANNOT be replaced by r2 emulation facts. aae refs record an
-    address even when the base register held an arbitrary emulated value
-    (the /bin/ls comparator's `arg1 + 104` gets a bogus absolute ref —
-    the suite caught the attempt), and driving aeim/aesu from TS has the
-    same flaw: the VM cannot distinguish known constants from garbage
-    initial state. postProcessIR's block-local known-constant gate is
-    what makes the fold sound, so it stays — rewritten smaller
-    (foldKnownConstantAdd) and hardened: non-constant reassignment now
-    invalidates the tracked value (the old code kept stale constants).
-    (11)
-DONE 21 (2026-08-19): cmdJson keeps null-for-empty (documented) but logs
-    parse failures at ERROR; all 23 empty catch blocks now log.debug the
-    suppressed error (module loggers added to ControlFlowSynthesizer,
-    LoopRecoveryPass, ReachingDefsPass); analyzeAll skips `aaa` when aflc
-    reports functions and no longer discards stderr; functions with
-    unlifted ESIL tokens print a loud /* reflow: N instructions... */
-    banner before their output. (19)
-
-## Phase 5 — structure and cleanup
-
-DONE 22 (2026-08-19): main.ts's two ~140-line branches collapsed into one
-    decompileOne(); pdqo prints REAL top-level statement addresses via
-    CCodeGenerator.generateFunctionWithLineAddrs (synthetic lines get
-    padding, non-C backends anchor on the function address). (9)
-DONE 23 (2026-08-19): dead-code sweep. Deleted ArgRecoveryPass,
-    openBinary (impl + interface), printf-loop remnants + hasCJmp,
-    Attic/, the 17 checked-in .d.ts build outputs (types/global.d.ts is
-    a real ambient declaration and stays), the AITODO joke; fixed the
-    stale pdrj comments; call construction deduplicated into
-    InstructionMapper.buildCallNode (mapCallInstruction delegates to
-    mapCallExpr); the 0x10000 threshold is now MIN_MAPPED_ADDR in
-    ArchUtils. esil.ts GOTO/BREAK turned out already functional since
-    Phase 2 — nothing to delete there.
-    Bonus, same session: r2's fresh arm64 zero-extend ESIL commit
-    (798d9cfef1) appended the `wN,xN,=` tail to cmp/cmn/tst too
-    (capstone marks their first operand as written), clobbering xN on
-    every compare and breaking 16 reflow specs. Fixed in ~/prg/radare2
-    plugin_cs.c (UNCOMMITTED there): the tail is only appended when the
-    generated ESIL really assigns the w register. Reflow also drops
-    width-alias copy effects at lift time (IRBuilder
-    .dropWidthAliasCopies) so `x0 = w0` tails cannot masquerade as the
-    consumer of a preceding call.
 24. Continue the SemanticAstBuilder direction: Structurer should stop
     re-scanning currentInsts inside InstructionMapper/ExprMapper/
     CallArgRecovery and consume precomputed FunctionFacts; remove the
-    `(this as any)` property bags. (SMELL.md summary)
-24b. DONE (2026-08-18): src/arch/Instructions.ts is the new single home
-    for mnemonic knowledge: OPCODE_MAP + mnemonicToIROpcode (moved from
-    DisassemblyParser), conditionCodeToOperator (moved from
-    ConditionRecovery), normalizeMnemonic, extractMnemonic (dedups the
-    three copies), isCall/isBranch/isConditionalBranch/isCompareBranch/
-    isTerminator/isLea/isLoad/isStore/isShift/isBreakpoint/
-    zeroesWithSelfOperands. Converted: CFGNormalizer (branch regexes
-    gone; jal no longer misclassified as a branch), ConditionRecovery,
-    DisassemblyParser, LoopRecovery lea, CallArgRecovery lea x2,
-    InstructionMapper (zero idiom, lea x2, call regex), FunctionFacts
-    ldr check, SwitchRecoveryPass mnemonic helper. Still using bare
-    mnemonic compares inside the arm64 fallback detectors (19c scope).
-24c. DONE (2026-08-18): ArchModel gained isZeroRegister (wzr/xzr/zero),
-    stackSlotSize(), programCounterName(); ArchUtils gained
-    canonicalFrameBase. Converted: FunctionFacts:290 →
-    isProgramCounterReg, PrologueEpilogueFilter lr/wzr substring test →
-    tokenized isLinkRegister/isZeroRegister, CallSiteAnalyzer "sp"
-    literal → arch.stackSlotSize(), esil $$ fallback → profile PC name
-    (threaded via EsilParser constructor), StackSlot → canonicalFrameBase,
-    ReachingDefsPass x\d+/w\d+ regexes → arch.isGeneralPurposeRegister
-    (now tracks x86 registers too; suite unchanged).
-24d. DONE (2026-08-18): Radare2Client isq. scrape → isj. JSON, `s`
-    scrape → `?v $$`; ExprMapper `fd` text-cleaning → fdj + computed
-    delta. NOT converted (intentional, documented fallbacks):
-    DisassemblyParser:splitMnemonic/parseOperands (provenance-tagged
-    text fallback when opex is absent), FunctionFacts cleanRegisterToken
-    and IRBuilder bracket-strip (defensive against text-sourced operand
-    names).
+    `(this as any)` property bags. Most of this week's subtle bugs
+    (phi-arg folding, csel chains, return-expr grabs) lived in exactly
+    those ad-hoc backward scans. Grow the corpus (25) first so the
+    refactor has a safety net.
+27. StackSlot frame-base names are centralized (canonicalFrameBase) but
+    not yet instance/profile-derived; slot identity strings are shared
+    across modules and need a careful key migration. (Phase 3 leftover)
 
-## DONE — csel chains, ccmp conditions, dominance-correct loops (2026-08-19)
-
-Fixed three of the seven 25b XFAILs (suite: 28 PASS / 4 XFAIL):
-- ControlFlowSynthesizer.extractConditionalFromCsel recurses into csel
-  definitions, so clang's branchless nested if/else becomes nested
-  ternaries instead of dropping branches (nested-if).
-- ConditionRecovery lifts arm64 ccmp/ccmn: cmp A; ccmp B,C,#nzcv,cc1;
-  csel cc2 becomes (A cc1) && (B cc2 C) or !(A cc1) || (B cc2 C) by
-  evaluating the nzcv immediate against cc2 (if-and-or). The ccmp cc is
-  read from disasm text — r2 emits no structured cond for it.
-- Radare2Client.getStringAt falls back to pszj (section-gated) because
-  psj misreads <4-char strings as wide and returns "" (bin.minstr).
-- LoopRecoveryPass computes dominators; a back edge now requires that
-  its target dominate its source. Rotated -O1 loops previously picked a
-  non-dominating header, dragging the function prologue into the body.
-- LoopSynthesizer handles rotated layouts (latch below header), treats
-  both header and latch as continue targets, converts exit gotos to
-  break, sinks single-entry hoisted {…; break;} regions back into the
-  body, drops the redundant entry-goto into a rotated header, and
-  inverts `if (c) continue; STMT` into `if (!c) { STMT }` late in the
-  Structurer (loop-break-continue, crackme-check unchanged).
-Remaining XFAILs and their real causes are documented in the specs:
-switch-in-loop (conjunction loop condition split across two exits),
-if-chain (string-pointer table needs constant-table devirtualization),
-switch-case-body (compare-chain switch drops cases), nested-switch.
-
-## DONE — "compare-chain switch" investigation (2026-08-19)
-
-Suite: 29 PASS / 3 XFAIL. nested-switch flipped to PASS. The planned
-cmp/b.eq-chain switch detector turned out unnecessary for the corpus —
-the real bugs were elsewhere:
-- ConditionRecovery: flag-setting ALU ops (arm64 ands/adds/orrs, x86
-  and/test) now recover as (result == 0) conditions, rebuilding the
-  result from the source expression with one-step register resolution
-  (crackme-parell now shows the previously-DROPPED
-  `if ((var_4h & 1) == 0)` branch).
-- LoopRecoveryPass: the init-search skips branch instructions (a cbz's
-  lifted pc-assign matched the iter register and its TARGET ADDRESS
-  became the for-init constant).
-- LoopSynthesizer: iterator direction/step from the lifted expression
-  (sub rendered as ++ before); computing inits map their full expression;
-  a loop whose condition-exit target is not the next layout statement
-  emits an explicit goto (addressed just inside the loop span so region
-  structuring keeps it with the loop).
-- Phi arguments: when a jump from before a definition joins between it
-  and the call, CallArgRecovery keeps the register instead of folding
-  one arm's value; PrologueEpilogueFilter keeps the per-arm reaching
-  assignments (goto-following forward scan) and reduceToMeaningful
-  re-arms liveness at control-flow boundaries so a sibling arm's kill
-  doesn't delete the other arm.
-- fixReturnExpression: the return takes ownership of the feeding
-  assignment (the AST value node is shared and later mutated in place —
-  keeping both duplicated `exit(0)` into a phantom decl).
-switch-case-body is now semantically correct end to end.
-
-DONE (2026-08-19, later): goto elimination via return-region inlining.
-IfElseSynthesizer.inlineReturnRegions replaces a goto whose target is a
-short top-level straight-line region ending in return with the region
-itself (tail duplication — no single-entry proof needed; the leftover
-unreachable copies are pruned). Guards learned the hard way: regions
-resolve against the pristine list before any splicing (copies break
-address order), a goto landing INSIDE a nested block must not match a
-later top-level statement, and renameInputRegisters now treats a
-register-named VariableDecl as overwriting the register (a puts(x0)
-after a `int64_t x0 = ...` decl was renamed to argc). switch-case-body
-flipped to PASS with zero gotos (suite: 30 PASS / 2 XFAIL).
-DONE (2026-08-19, later still): multi-exit loop conditions.
-LoopRecoveryPass collects extra exit branches that leave to the SAME
-target as the primary condition and are provably evaluated before any
-side effect (latch-block test with pure updates before it, or a header
-test with no call/store at a lower loop address); LoopSynthesizer
-conjoins their stay-in-loop conditions with &&. Companion fixes:
-per-iteration latch updates beyond the chosen iterator (x22--, x21++)
-move into the for-iter clause as a comma sequence (register self-update
-test keeps spills/flags/arg setup in the body — pulling everything
-regressed loop-for with `vf = ...` in the iter), and
-IfElseSynthesizer.inlineLoopContinueRegions inlines gotos into a loop
-body's own simple tail as arm + continue. switch-in-loop flipped to
-PASS with zero gotos: `for (x21 = *(argv); ((w8 != 0) && (x22 != 0));
-x22--, x21++)` with a structured char dispatch.
-DONE (2026-08-19, evening): constant-table devirtualization + the last
-corpus fixes. ExprMapper.devirtualizeConstantTable expands table[idx]
-over a constant pointer table whose consecutive entries all resolve to
-strings (pv4j/pv8j read, >=2 entries, run's natural end bounds it) into
-a ternary select. Companion fix: synthesizeFromCfgDiamonds now consumes
-the raw dispatch `if (c) goto` when it builds the diamond — leaving it
-made the forward-skip pass wrap the region in a contradictory if that
-LOST the arm-rest path. if-chain flipped to PASS.
-THE WHOLE CORPUS IS GREEN: 32 PASS / 0 FAIL / 0 XFAIL.
-
-## Phase 6 — grow the corpus (after phases 1-2 land)
+## Phase 6 — grow the corpus
 
 25. Add test programs, one construct each, with goldens per arch:
-    nested loops, do-while, recursion, struct field access, array indexing,
-    int64/unsigned/signedness edge cases, globals, function pointers,
-    varargs, floats, string ops (strcmp/memcpy). Prioritize the ones that
-    exercise untested passes (ConstProp, MemoryLifting, DeadCodeElim,
-    CCodeGenerator). (24)
-25b. DONE (2026-08-18): nested control-flow corpus landed. Eight programs;
-    only switch-fallthrough-Oz passes, the other seven are `status: broken`
-    XFAILs (suite: 25 PASS / 7 XFAIL). The ifelse-synthesizer unit test now
-    covers doubly-nested forward skips and PASSES — the AST-level
-    synthesizer nests correctly, so the seven failures are upstream of it
-    (condition recovery / CFG structuring / csel handling). Failure modes
-    seen in .out/: csel chains collapsed into one mangled ternary with a
-    raw address (nested-if, if-and-or), dropped arms (if-chain,
-    nested-switch), goto/label leakage (switch-in-loop, switch-case-body,
-    loop-break-continue), prologue spills inside loop bodies
-    (loop-break-continue). Original program list: (28)
-    - nested-if: 3-level if nesting with both else arms; contract counts
-      >=3 `if (`, both `else`, no goto/label_.
-    - if-chain: 5-arm else-if ladder on one variable; allow a switch
-      rendering via `any:`.
-    - if-and-or: short-circuit `&&`/`||` conditions; lacks-match on
-      leaked flag registers.
-    - switch-fallthrough: cases without break sharing a body (-Oz).
-    - switch-in-loop: for loop over a command string dispatching per char.
-    - nested-switch: switch(y) inside a case of switch(x), both with
-      default.
-    - switch-case-body: an if/else and a small loop inside case bodies.
-    - loop-break-continue: mid-loop exit and continue (nothing tests
-      these today).
-    Unit side: add a doubly-nested diamond CFG case to
-    ifelse-synthesizer-test asserting an IfNode inside a thenBlock.
-26. Add unit tests for the untested structurer/passes modules as their code
-    is touched in phases 3-5; decide whether the Python backend is kept
-    (then test it) or deleted.
+    struct field access beyond one field, unions, enums, arrays with
+    computed indices, int64/unsigned/signedness edge cases, function
+    pointers, varargs, floats, string ops (strcmp/memcpy). Prioritize
+    the ones that exercise untested passes (ConstProp, MemoryLifting,
+    DeadCodeElim, CCodeGenerator). With zero XFAILs, every new program
+    either passes or documents the next real bug.
+26. Add unit tests for the untested structurer/passes modules as their
+    code is touched; decide whether the Python backend is kept (then
+    test it) or deleted.
