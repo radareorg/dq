@@ -200,6 +200,12 @@ ${pad}}`;
   }
 
   private formatForIter(node: AstNode): string {
+    // A sequence of per-iteration updates renders comma-joined.
+    if (node.kind === AstKind.Block) {
+      return (node as BlockNode).statements
+        .map((stmt) => this.formatForIter(stmt))
+        .join(", ");
+    }
     // Pattern-match i = i + 1 / i = 1 + i -> i++ ; and i = i - 1 -> i--
     if (node.kind === AstKind.Assignment) {
       const n = node as AssignmentNode;

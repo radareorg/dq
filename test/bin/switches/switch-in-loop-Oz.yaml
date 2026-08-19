@@ -1,10 +1,9 @@
 # A switch dispatching per character inside a for loop: both the loop and
-# the switch must be recovered, nested.
+# the switch must be recovered, nested. The conjunction condition
+# (i<argc && cmd[i]) is split across two exit branches and the case
+# dispatch renders as an if chain.
 program: switch-in-loop.c
 cflags: [-Oz]
-status: broken   # loop condition is a conjunction (i<argc && cmd[i]) split
-                 # across two exit branches; needs multi-exit condition
-                 # merging plus shared-tail case sinking
 checks:
   - has: "cmd-c"
   - has: "total %d"

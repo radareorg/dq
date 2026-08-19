@@ -260,6 +260,7 @@ export class Structurer {
     const reduced = this.prologueFilter.reduceToMeaningful(filtered);
     this.ifElseSynthesizer.synthesizeForwardBranches(reduced);
     this.ifElseSynthesizer.inlineReturnRegions(reduced);
+    this.ifElseSynthesizer.inlineLoopContinueRegions(reduced);
     this.loopSynthesizer.invertSingleStatementSkips(reduced);
     this.astFixup.pruneUnusedDeclarations(reduced);
     this.gotoLabeler.labelGotos(new BlockNode(fnNode.body.addrRange, reduced));

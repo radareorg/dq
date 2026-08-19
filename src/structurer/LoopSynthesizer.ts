@@ -179,6 +179,17 @@ export class LoopSynthesizer {
         bodyStmts.pop();
       }
 
+      // The latch block may hold MORE updates than the chosen iterator
+      // (e.g. `x22--; x21++` for a two-variable loop). They must live in
+      // the for-iter clause: body placement would be skipped by continue.
+      const latchExtras = this.extractLatchIterStatements(bodyStmts, loop);
+      if (latchExtras.length > 0) {
+        const seq = [...latchExtras, iterNode].sort(
+          (a, b) => (a.addrRange?.[0] ?? 0) - (b.addrRange?.[0] ?? 0),
+        );
+        iterNode = new BlockNode(iterNode.addrRange, seq);
+      }
+
       // In a rotated loop the latch has a lower address than the header,
       // so span the block ranges instead of [header, tail].
       const ranges = loop.blockRanges || [];
@@ -198,7 +209,12 @@ export class LoopSynthesizer {
 
       let lnode: LoopNode;
       if (doWhile) {
-        bodyStmts.push(iterNode);
+        // A sequence iter goes back into the body as plain statements.
+        if (iterNode instanceof BlockNode) {
+          bodyStmts.push(...iterNode.statements);
+        } else {
+          bodyStmts.push(iterNode);
+        }
         const bodyNode = new BlockNode(addrRange, bodyStmts);
         lnode = new LoopNode(
           addrRange,
@@ -379,17 +395,46 @@ export class LoopSynthesizer {
     loop: LoopFact,
     ctx: LoopSynthContext,
   ): AstNode | undefined {
-    const idx = ctx.currentInsts.findIndex((inst) => inst === loop.condInst);
+    const primary = this.branchStayCondition(
+      loop.condInst,
+      loop.conditionInverted === true,
+      ctx,
+    );
+    if (!primary) return undefined;
+
+    // Multi-exit conditions (`i < argc && cmd[i]`): conjoin the extra
+    // exit tests recovered by the loop pass.
+    let condition: AstNode = primary;
+    for (const extra of loop.source?.extraCondInsts ?? []) {
+      const clause = this.branchStayCondition(extra.inst, extra.inverted, ctx);
+      if (!clause) continue;
+      condition = new BinaryExpr(
+        condition.addrRange,
+        BinaryOperator.LogAnd,
+        condition as BinaryExpr,
+        clause as BinaryExpr,
+      );
+    }
+    return condition;
+  }
+
+  /** Stay-in-loop condition of one exit branch. */
+  private branchStayCondition(
+    branch: IRInstruction,
+    inverted: boolean,
+    ctx: LoopSynthContext,
+  ): AstNode | undefined {
+    const idx = ctx.currentInsts.findIndex((inst) => inst === branch);
     if (idx < 0) return undefined;
 
     const recovery = new ConditionRecovery(
       ctx.currentInsts,
       (op: any) =>
-        ctx.mapConditionOperandFn?.(loop.condInst, op) ?? ctx.mapOperandFn(op),
+        ctx.mapConditionOperandFn?.(branch, op) ?? ctx.mapOperandFn(op),
     );
     const fact = recovery.branchFactAt(idx);
     if (!fact) return undefined;
-    return loop.conditionInverted
+    return inverted
       ? recovery.invertCondition(fact.condition)
       : fact.condition;
   }
@@ -540,6 +585,9 @@ export class LoopSynthesizer {
   ): AstNode[] {
     const bodyStmts: AstNode[] = [];
 
+    const extraCondAddrs = new Set(
+      (loop.source?.extraCondInsts ?? []).map((extra) => extra.inst.addr),
+    );
     for (const si of indices) {
       const s = stmts[si];
       const sa = s && (s as any).addrRange
@@ -550,6 +598,7 @@ export class LoopSynthesizer {
       if (sa === loop.initInst.addr) continue;
       if (sa === loop.condInst.addr) continue;
       if (sa === loop.iterInst.addr) continue;
+      if (extraCondAddrs.has(sa)) continue;
 
       bodyStmts.push(s);
     }
@@ -640,6 +689,65 @@ export class LoopSynthesizer {
       }
     }
     return undefined;
+  }
+
+  /**
+   * Simple register assignments living in the latch block (between the
+   * latch start and its branch) are per-iteration updates: move them out
+   * of the body so they join the for-iter sequence.
+   */
+  private extractLatchIterStatements(
+    bodyStmts: AstNode[],
+    loop: LoopFact,
+  ): AstNode[] {
+    const latchRange = (loop.blockRanges || []).find(
+      (r) => r.addr === loop.tail,
+    );
+    if (!latchRange) return [];
+    const out: AstNode[] = [];
+    for (let i = bodyStmts.length - 1; i >= 0; i--) {
+      const stmt = bodyStmts[i];
+      const addr = stmt.addrRange?.[0];
+      if (
+        stmt.kind === AstKind.Assignment &&
+        typeof addr === "number" &&
+        addr >= latchRange.addr && addr < latchRange.endAddr &&
+        this.isRegisterSelfUpdate(stmt as AssignmentNode)
+      ) {
+        out.unshift(stmt);
+        bodyStmts.splice(i, 1);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * `reg = f(reg, ...)` on a non-flag register: a genuine per-iteration
+   * update. Spills, argument setup and flag recomputations stay in the
+   * body for the later cleanup passes.
+   */
+  private isRegisterSelfUpdate(stmt: AssignmentNode): boolean {
+    const target = stmt.target;
+    if (!(target instanceof VarRefExpr)) return false;
+    const name = target.name;
+    if (!this.arch.isRegister(name) || this.arch.isFlagRegister(name)) {
+      return false;
+    }
+    const aliases = this.arch.aliasesOf(name);
+    let readsSelf = false;
+    const walk = (node: any): void => {
+      if (!node || typeof node !== "object" || readsSelf) return;
+      if (node instanceof VarRefExpr && aliases.has(node.name)) {
+        readsSelf = true;
+        return;
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "typeInfo" || key === "addrRange") continue;
+        if (value && typeof value === "object") walk(value);
+      }
+    };
+    walk(stmt.value);
+    return readsSelf;
   }
 
   /**

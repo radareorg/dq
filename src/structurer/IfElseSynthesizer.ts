@@ -8,6 +8,7 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  ContinueNode,
   GotoNode,
   IfNode,
   LoopNode,
@@ -57,6 +58,69 @@ export class IfElseSynthesizer {
       if (!any) break;
     }
     if (changed) this.pruneUnreachableTails(stmts);
+    return changed;
+  }
+
+  /**
+   * Loop-body counterpart of inlineReturnRegions: a goto into the tail of
+   * its own loop body (statements that run and then fall into the latch)
+   * is a branch arm ending in an implicit continue. Inline the tail plus
+   * an explicit continue, then prune the copy left unreachable.
+   */
+  inlineLoopContinueRegions(stmts: AstNode[]): boolean {
+    let changed = false;
+    for (const stmt of stmts) {
+      if (stmt.kind === AstKind.Loop) {
+        const body = (stmt as LoopNode).body.statements;
+        changed = this.inlineContinueRegionsInBody(body) || changed;
+        changed = this.inlineLoopContinueRegions(body) || changed;
+        continue;
+      }
+      for (const child of this.childStatementLists(stmt)) {
+        changed = this.inlineLoopContinueRegions(child) || changed;
+      }
+    }
+    return changed;
+  }
+
+  private inlineContinueRegionsInBody(body: AstNode[]): boolean {
+    const sites: Array<{ list: AstNode[]; idx: number }> = [];
+    this.collectGotoSites(body, sites);
+    let changed = false;
+    for (const site of sites.reverse()) {
+      const jump = site.list[site.idx] as GotoNode;
+      const start = body.findIndex((s) =>
+        typeof s.addrRange?.[0] === "number" && s.addrRange[0] >= jump.target
+      );
+      if (start < 0) continue;
+      // The landing statement must be the globally nearest match (the
+      // real target may be nested deeper) and not the goto's own list.
+      if (
+        this.nearestStatementAddr(body, jump.target) !==
+          body[start].addrRange[0]
+      ) {
+        continue;
+      }
+      const region = body.slice(start);
+      if (region.length === 0 || region.includes(jump)) continue;
+      if (
+        region.length > 4 ||
+        region.some((s) =>
+          s.kind !== AstKind.Assignment && s.kind !== AstKind.ExprStmt &&
+          s.kind !== AstKind.VariableDecl
+        )
+      ) {
+        continue;
+      }
+      site.list.splice(
+        site.idx,
+        1,
+        ...region,
+        new ContinueNode(jump.addrRange),
+      );
+      changed = true;
+    }
+    if (changed) this.pruneUnreachableTails(body);
     return changed;
   }
 
@@ -170,7 +234,10 @@ export class IfElseSynthesizer {
 
     for (let i = 1; i < stmts.length; i++) {
       const prev = stmts[i - 1];
-      if (prev.kind !== AstKind.Return && prev.kind !== AstKind.Goto) {
+      if (
+        prev.kind !== AstKind.Return && prev.kind !== AstKind.Goto &&
+        prev.kind !== AstKind.Continue && prev.kind !== AstKind.Break
+      ) {
         continue;
       }
       const stmt = stmts[i];

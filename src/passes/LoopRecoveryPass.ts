@@ -35,6 +35,14 @@ export type LoopInfo = {
    * can be proven to hold on entry.
    */
   postTested?: boolean;
+  /**
+   * Additional exit branches that are part of the loop condition: they
+   * leave to the SAME exit target as condInst and no call or store runs
+   * before them, so `cond1 && cond2` is a faithful conjunction (e.g.
+   * `i < argc && cmd[i]` compiled as a latch counter test plus a header
+   * byte test).
+   */
+  extraCondInsts?: Array<{ inst: IRInstruction; inverted: boolean }>;
   confidence: "high" | "medium" | "low";
   missingFacts: string[];
 };
@@ -167,6 +175,13 @@ export class LoopRecoveryPass {
       const postTested = latchTested &&
         !this.hasEntryGuard(blocks, loopBlocks, header, blockRanges);
 
+      const extraCondInsts = this.findConjoinedExitConditions(
+        blocks,
+        loopBlocks,
+        tail,
+        condition,
+      );
+
       loops.push({
         header,
         tail,
@@ -179,12 +194,90 @@ export class LoopRecoveryPass {
         initLocationKey: initKey,
         iterLocationKey: iterKey,
         postTested,
+        extraCondInsts: extraCondInsts.length ? extraCondInsts : undefined,
         confidence,
         missingFacts,
       });
     }
 
     return loops;
+  }
+
+  /**
+   * Further single-exit branches that belong to the loop condition. A
+   * branch qualifies when it leaves to the SAME target as the primary
+   * condition and is provably evaluated before any side effect: either it
+   * sits in the latch block with only pure updates before it (the rotated
+   * main test), or no call/store exists at a lower address in the loop
+   * (a header-region test like `cmd[i] == 0`). Their stay-in-loop
+   * conditions conjoin with the primary as `&&`.
+   */
+  private findConjoinedExitConditions(
+    blocks: IRBasicBlock[],
+    loopBlocks: Set<number>,
+    tail: number,
+    primary: { inst: IRInstruction; inverted: boolean } | undefined,
+  ): Array<{ inst: IRInstruction; inverted: boolean }> {
+    if (!primary) return [];
+    const primaryExit = this.exitTargetOf(primary.inst, blocks, loopBlocks);
+    if (primaryExit === undefined) return [];
+
+    const impureAddrs: number[] = [];
+    for (const block of blocks) {
+      if (!loopBlocks.has(block.addr)) continue;
+      for (const inst of block.instructions) {
+        if (
+          inst.opcode === IROpcode.Call ||
+          (inst as any).opType === "store" ||
+          (inst.expr instanceof AssignExpression &&
+            inst.expr.dst instanceof MemoryExpression)
+        ) {
+          impureAddrs.push(inst.addr);
+        }
+      }
+    }
+
+    const out: Array<{ inst: IRInstruction; inverted: boolean }> = [];
+    for (const block of blocks) {
+      if (!loopBlocks.has(block.addr)) continue;
+      for (const inst of block.instructions) {
+        if (inst.opcode !== IROpcode.CJmp || inst === primary.inst) continue;
+        const trueTarget = this.branchTarget(inst);
+        const falseTarget = this.fallthroughTarget(block, inst);
+        const trueInLoop = trueTarget !== undefined &&
+          this.targetInLoop(trueTarget, loopBlocks);
+        const falseInLoop = falseTarget !== undefined &&
+          this.targetInLoop(falseTarget, loopBlocks);
+        if (trueInLoop === falseInLoop) continue;
+        const exitTarget = trueInLoop ? falseTarget : trueTarget;
+        if (exitTarget !== primaryExit) continue;
+
+        const pure = block.addr === tail
+          ? !impureAddrs.some((a) => a >= block.addr && a < inst.addr)
+          : !impureAddrs.some((a) => a < inst.addr);
+        if (!pure) continue;
+
+        out.push({ inst, inverted: !trueInLoop && falseInLoop });
+      }
+    }
+    return out;
+  }
+
+  private exitTargetOf(
+    inst: IRInstruction,
+    blocks: IRBasicBlock[],
+    loopBlocks: Set<number>,
+  ): number | undefined {
+    const block = blocks.find((b) => b.instructions.includes(inst));
+    if (!block) return undefined;
+    const trueTarget = this.branchTarget(inst);
+    const falseTarget = this.fallthroughTarget(block, inst);
+    for (const target of [trueTarget, falseTarget]) {
+      if (target !== undefined && !this.targetInLoop(target, loopBlocks)) {
+        return target;
+      }
+    }
+    return undefined;
   }
 
   /**
