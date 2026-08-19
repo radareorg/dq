@@ -166,6 +166,11 @@ export class IRBuilder {
     const signature = this.r2.getFunctionSignature?.(addr) ?? null;
     const fn = new IRFunction(name, addr, this.returnTypeFromR2(signature));
 
+    // Argument/return registers of THIS function's calling convention
+    // (afcrj), not the drpj default-convention aliases.
+    const cc = (this.r2 as any).getCallConventionRegs?.(addr);
+    if (cc?.args?.length) this.arch.applyCallingConvention(cc.args, cc.ret);
+
     // 1) Fetch CFG
     const rawCfg = this.r2.getFunctionCFG(addr);
     const switchCfg = new SwitchRecoveryPass(this.r2).recover(rawCfg);
@@ -375,6 +380,44 @@ export class IRBuilder {
    * Post-processes the IR to clean up and enhance memory references and control flow.
    * This is where we can make additional improvements to the IR based on pattern recognition.
    */
+  /**
+   * Fold `reg2 = reg1 + const` when reg1 holds a block-locally KNOWN
+   * constant (the aarch64 adrp/add page+lo12 idiom). NOTE: r2's aae refs
+   * cannot replace this — emulation records a ref even when the base
+   * register held an arbitrary emulated value (e.g. `arg1 + 104` in the
+   * /bin/ls comparator gets a bogus absolute ref), so the known-constant
+   * gate is what keeps the fold sound.
+   */
+  private foldKnownConstantAdd(
+    src: any,
+    constRegs: Map<string, number>,
+  ): number | undefined {
+    if (!(src instanceof BinaryOpExpression)) return undefined;
+    if (src.op !== BinaryOperator.Add) return undefined;
+    let regName: string | undefined;
+    let constVal: number | undefined;
+    if (
+      src.left instanceof RegisterExpression &&
+      src.right instanceof ConstantExpression
+    ) {
+      regName = src.left.register.name;
+      constVal = Number(src.right.constant.value);
+    } else if (
+      src.right instanceof RegisterExpression &&
+      src.left instanceof ConstantExpression
+    ) {
+      regName = src.right.register.name;
+      constVal = Number(src.left.constant.value);
+    }
+    if (
+      regName === undefined || constVal === undefined ||
+      !Number.isFinite(constVal) || !constRegs.has(regName)
+    ) {
+      return undefined;
+    }
+    return constRegs.get(regName)! + constVal;
+  }
+
   private postProcessIR(fn: IRFunction): void {
     // Small evaluator to fold constant IRExpressions into ConstantExpression
     const evalExpr = (e: any): number | undefined => {
@@ -482,8 +525,8 @@ export class IRBuilder {
 
     // Loop through all instructions to enhance memory references and control flow
     for (const bb of fn.basicBlocks.values()) {
-      // track last constant assignments to registers within this block
-      const lastConstAssign = new Map<string, number>();
+      // registers holding known constants within this block
+      const constRegs = new Map<string, number>();
       for (const inst of bb.instructions) {
         if (!inst.expr) continue;
 
@@ -500,54 +543,27 @@ export class IRBuilder {
           // Fold constants inside the instruction expression tree
           inst.expr = transformExpr(inst.expr);
 
-          // Temporal folding: reg = const followed by reg = reg + const -> fold second into a single const
+          // Temporal folding: reg = const; reg2 = reg + const collapses
+          // into a single constant (adrp/add address materialization).
           if (inst.expr instanceof AssignExpression) {
             const aexpr = inst.expr as any;
             if (aexpr.dst instanceof RegisterExpression) {
               const rname = aexpr.dst.register.name;
-              // If assignment is reg = CONST, record it
-              if ((aexpr.src as any)?.constant !== undefined) {
-                const v = Number((aexpr.src as any).constant.value);
-                if (!isNaN(v)) lastConstAssign.set(rname, v);
+              const folded = this.foldKnownConstantAdd(aexpr.src, constRegs);
+              if (folded !== undefined) {
+                const c = new IRConstant(folded, 64);
+                const s = (this.r2 as any).getStringAt?.(folded);
+                if (s && s.string) c.resolvedString = s.string;
+                aexpr.src = new ConstantExpression(c);
               }
-              // If assignment is reg = reg + CONST and we have previous const, fold
-              if (
-                (aexpr.src as any)?.op !== undefined &&
-                (aexpr.src as any)?.left !== undefined &&
-                (aexpr.src as any)?.right !== undefined
-              ) {
-                const bin = aexpr.src as any;
-                if (bin.op === BinaryOperator.Add) {
-                  // match reg + const OR const + reg
-                  let otherConst: number | undefined;
-                  let otherRegName: string | undefined;
-                  if (
-                    bin.left && bin.left.register && bin.right &&
-                    bin.right.constant !== undefined
-                  ) {
-                    otherRegName = bin.left.register.name;
-                    otherConst = Number(bin.right.constant.value);
-                  } else if (
-                    bin.right && bin.right.register && bin.left &&
-                    bin.left.constant !== undefined
-                  ) {
-                    otherRegName = bin.right.register.name;
-                    otherConst = Number(bin.left.constant.value);
-                  }
-                  if (
-                    otherRegName && otherConst !== undefined &&
-                    lastConstAssign.has(otherRegName)
-                  ) {
-                    const base = lastConstAssign.get(otherRegName)!;
-                    const total = base + otherConst;
-                    const c = new IRConstant(total, 64);
-                    const s = (this.r2 as any).getStringAt?.(total);
-                    if (s && s.string) c.resolvedString = s.string;
-                    aexpr.src = new ConstantExpression(c);
-                    // update lastConstAssign for this register
-                    lastConstAssign.set(rname, total);
-                  }
-                }
+              // Record or invalidate this register's known value.
+              const v = (aexpr.src as any)?.constant !== undefined
+                ? Number((aexpr.src as any).constant.value)
+                : undefined;
+              if (v !== undefined && Number.isFinite(v)) {
+                constRegs.set(rname, v);
+              } else {
+                constRegs.delete(rname);
               }
             }
 

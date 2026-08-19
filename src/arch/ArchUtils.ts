@@ -254,6 +254,25 @@ export class ArchModel {
     return /^([wx]\d+|r\d+d?|[er]?[abcd]x|[er]?[sd]i|[er]?[sb]p)$/.test(name);
   }
 
+  /**
+   * Override the argument/return registers with a function's actual
+   * calling convention (afcrj). The drpj A0..A7 aliases describe only the
+   * DEFAULT convention; per-function conventions differ.
+   */
+  applyCallingConvention(args: string[], ret?: string): void {
+    if (args.length > 0) {
+      this.argRegs = [...args];
+    }
+    if (ret) this.returnRegs.add(ret);
+    for (const reg of [...args, ...(ret ? [ret] : [])]) {
+      const alt = ArchModel.fallbackAltWidthReg(reg);
+      if (alt) {
+        this.addAliasGroup(new Set([reg, alt]));
+        this.canonicalByAlias.set(alt, this.canonicalRegister(reg) ?? reg);
+      }
+    }
+  }
+
   canonicalRegister(name: string | undefined): string | undefined {
     if (!name) return undefined;
     return this.canonicalByAlias.get(name) || this.preferredAlias(name);

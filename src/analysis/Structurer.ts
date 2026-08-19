@@ -95,6 +95,16 @@ export class Structurer {
     argSnapshots?: Map<number, Snapshot>,
     loops?: LoopInfo[],
   ): FunctionNode {
+    // Argument/return registers of THIS function's calling convention
+    // (afcrj), not the drpj default-convention aliases.
+    const cc = (this.r2 as any)?.getCallConventionRegs?.(irf.addr);
+    if (cc?.args?.length) {
+      this.callArgRecovery.archModel().applyCallingConvention(
+        cc.args,
+        cc.ret,
+      );
+    }
+
     // Build function signature
     const sig = this.buildFunctionSignature(irf);
     (this as any).currentFunctionParams = sig.parameters;

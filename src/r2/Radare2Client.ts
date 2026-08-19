@@ -202,6 +202,31 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /**
+   * Per-function calling-convention registers via `afcrj @ addr`: the
+   * return register and argument registers of the convention r2 assigned
+   * to THIS function (not the global drpj A0..A7 aliases).
+   */
+  getCallConventionRegs(
+    addr: number,
+  ): { ret?: string; args: string[] } | null {
+    if (!(this as any)._ccRegsCache) {
+      (this as any)._ccRegsCache = new Map<number, any>();
+    }
+    const cache: Map<number, any> = (this as any)._ccRegsCache;
+    if (cache.has(addr)) return cache.get(addr);
+
+    const cc = this.cmdJson(`afcrj @ 0x${addr.toString(16)}`);
+    const result = cc && Array.isArray(cc.args)
+      ? {
+        ret: typeof cc.ret === "string" ? cc.ret : undefined,
+        args: cc.args.filter((a: unknown) => typeof a === "string"),
+      }
+      : null;
+    cache.set(addr, result);
+    return result;
+  }
+
+  /**
    * Fetch r2's static ESIL access facts for a function via `aeafj @ addr`.
    * The `I` list holds registers read before being written (function inputs).
    */

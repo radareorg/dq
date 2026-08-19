@@ -65,7 +65,14 @@ code should use but currently never issues: `aoeq`, `aeim`/`aes`/`aesu`/
 `aerj`, `afij`, `afsj`, `afbj`, `afcfj`, `afcrj`, `afcl`, `tcc`, `aft`, `tp`,
 `tj`, `axtj`.
 
-### 11. Hand-rolled constant folding instead of the ESIL VM
+### 11. Hand-rolled constant folding instead of the ESIL VM — RESOLVED 2026-08-19 (kept, on purpose)
+
+Investigated and rejected: aae refs and aeim/aesu both lack a
+known-constant discrimination (emulation records values for garbage
+initial register state — the /bin/ls comparator regressed immediately
+when tried). The block-local known-constant gate is what makes the fold
+sound; it was rewritten smaller and hardened (reassignment invalidates).
+See NEXT.todo 20. Original finding:
 
 `src/analysis/IRBuilder.ts:249-411` (`postProcessIR`) is a full constant
 evaluator plus address-to-string folder that duplicates r2 ESIL emulation.
@@ -102,7 +109,11 @@ Item 13 (invented types) was FIXED on 2026-08-18: afsj/aft signatures,
 afvj-authoritative variable types, afcfj prototype fallback, tj/tsj/tej
 name resolution; int32 is a display-only default now.
 
-### 14. Calling convention from global aliases, not the function
+### 14. Calling convention from global aliases, not the function — FIXED 2026-08-19
+
+afcrj is fetched per function and applied to ArchModel before consumers
+read argument registers; drpj aliases remain only as the fallback. See
+NEXT.todo 18. Original finding:
 
 `src/arch/ArchUtils.ts:107-123` reads `A0..A7` from the global `drpj`
 alias_info. Wrong for non-default conventions, float/vector args, and

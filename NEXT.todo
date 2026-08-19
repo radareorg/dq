@@ -66,9 +66,13 @@ DONE 17 (2026-08-18): signatures from afsj (+one aft retry), params
     `int main(int argc, char ** argv)`. Canaries globals and int64 are
     hard passes (two typed params on mix, no frame regs as varargs,
     return *(sym._counter) resolved).
-18. Per-function calling convention from `afcrj`/`afcl`/`tcc` instead of the
-    global drpj A0..A7 aliases; shrink CallArgRecovery's backward scan to a
-    fallback. (14)
+DONE 18 (2026-08-19): per-function calling convention. Radare2Client
+    .getCallConventionRegs fetches afcrj per function (cached);
+    ArchModel.applyCallingConvention overrides the arg/return registers
+    with width aliases; applied in IRBuilder.buildFunction and
+    Structurer.structure before any consumer reads them. Conventions
+    with no register args (x86-32 cdecl) keep the stack-args fallback
+    untouched. drpj A0..A7 remains only as the no-afcrj fallback. (14)
 19. Switch tables: finish moving onto r2's structured switch info. (12)
     Audited 2026-08-18: the switchop path is already primary; the arm64
     text/p8 heuristics only fire when r2 left switch_op empty. Steps:
@@ -99,9 +103,17 @@ DONE 17 (2026-08-18): signatures from afsj (+one aft retry), params
        jump-table integration spec, and make switch-sparse-O2.yaml demand
        a real if-chain/switch shape instead of just surviving labels.
        (Note: axtj is NOT a switch source — cases are plain CODE xrefs.)
-20. Replace postProcessIR's hand-rolled constant folder with r2 ESIL
-    emulation: `aeim` + `aesu` per block (or `aoeq` canonical ESIL as a
-    first step). (11)
+RESOLVED 20 (2026-08-19), with a different outcome than planned: the
+    fold CANNOT be replaced by r2 emulation facts. aae refs record an
+    address even when the base register held an arbitrary emulated value
+    (the /bin/ls comparator's `arg1 + 104` gets a bogus absolute ref —
+    the suite caught the attempt), and driving aeim/aesu from TS has the
+    same flaw: the VM cannot distinguish known constants from garbage
+    initial state. postProcessIR's block-local known-constant gate is
+    what makes the fold sound, so it stays — rewritten smaller
+    (foldKnownConstantAdd) and hardened: non-constant reassignment now
+    invalidates the tracked value (the old code kept stale constants).
+    (11)
 DONE 21 (2026-08-19): cmdJson keeps null-for-empty (documented) but logs
     parse failures at ERROR; all 23 empty catch blocks now log.debug the
     suppressed error (module loggers added to ControlFlowSynthesizer,
