@@ -41,6 +41,8 @@ import { BinaryOperator, FunctionType, TypeDescriptor } from "../ir/IRTypes.ts";
 
 export class CCodeGenerator implements CodeGenerator {
   private indentSize = 4;
+  /** When true, clean demangled Swift/C++ names; else strip + sanitize. */
+  constructor(private humanizeSymbols = false) {}
 
   generateFunction(fn: FunctionNode): string {
     // Signature
@@ -376,7 +378,13 @@ ${pad}}`;
   }
 
   private cIdentifier(name: string): string {
-    return symbolToCIdentifier(name);
+    if (this.humanizeSymbols) return symbolToCIdentifier(name);
+    // Plain form: strip r2 flag prefixes and fold to a valid identifier.
+    let result = name
+      .replace(/^(?:sym\.imp\.|sym\.|dbg\.|imp\.)/, "")
+      .replace(/[^A-Za-z0-9_]/g, "_");
+    if (!/^[A-Za-z_]/.test(result)) result = `_${result}`;
+    return result || "unnamed";
   }
 
   /**

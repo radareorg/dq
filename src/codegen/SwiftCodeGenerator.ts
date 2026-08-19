@@ -57,6 +57,13 @@ export class SwiftCodeGenerator implements CodeGenerator {
   /** Label continues must target inside a lowered for-loop body. */
   private continueLabel: string | undefined;
 
+  /** When true (default), clean demangled Swift symbol names. */
+  constructor(private humanizeSymbols = true) {}
+
+  private symbolName(name: string): string {
+    return this.humanizeSymbols ? humanizeSymbolName(name) : name;
+  }
+
   generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
     const params = sig.parameters
@@ -64,7 +71,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       .join(", ");
     const ret = this.swiftType(sig.returnType.name);
     const retSuffix = ret === "Void" ? "" : ` -> ${ret}`;
-    let out = `func ${humanizeSymbolName(fn.name)}(${params})${retSuffix} {\n`;
+    let out = `func ${this.symbolName(fn.name)}(${params})${retSuffix} {\n`;
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;
     return out;
@@ -340,7 +347,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
         const args = n.args
           .map((a) => this.generateExpression(a))
           .join(", ");
-        return `${humanizeSymbolName(n.func)}(${args})`;
+        return `${this.symbolName(n.func)}(${args})`;
       }
       case AstKind.Cast: {
         const n = node as CastExpr;

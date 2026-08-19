@@ -134,7 +134,9 @@ S9. DONE (2026-08-19): Swift/C++ symbol readability. analyzeAll enables
     X)/arg-lists/return-types, maps r2 abbreviated tails (_...g_ ->
     .getter, _...s_ -> .setter), collapses doubled dots, shortens
     400-char closure thunks to `<mod>.thunk`, and renders LLVM coverage
-    counters as `profc_<sym>`. Wired into both renderers (C folds to
+    counters as `profc_<sym>`. Gated by the pdqe var reflow.humanize
+    (unset -> default ON for the swift renderer, OFF elsewhere; set
+    true/false to force). Wired into both renderers (C folds to
     underscores via symbolToCIdentifier, Swift keeps dots).
     PrologueEpilogueFilter.removeRuntimeNoiseCalls now also elides
     __profc/__covrec instrumentation RMW. Unit-tested (symbol-name-test).

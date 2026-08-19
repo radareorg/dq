@@ -212,20 +212,26 @@ function decompileOne(
   }).propagate(astFn);
 
   const lang = (GlobalConfig.getString("reflow.lang") || "C").toLowerCase();
+  // Symbol humanization (demangled-name cleanup) is on by default for the
+  // Swift renderer and off elsewhere; reflow.humanize overrides either way.
+  const humanizeConfig = GlobalConfig.getBoolean("reflow.humanize");
+  const humanize = humanizeConfig !== undefined
+    ? humanizeConfig
+    : lang === "swift";
   let codegen: any;
   switch (lang) {
     case "c":
-      codegen = new CCodeGenerator();
+      codegen = new CCodeGenerator(humanize);
       break;
     case "python":
       codegen = new PythonCodeGenerator();
       break;
     case "swift":
-      codegen = new SwiftCodeGenerator();
+      codegen = new SwiftCodeGenerator(humanize);
       break;
     default:
       log.warn(`Unknown language '${lang}', falling back to C`);
-      codegen = new CCodeGenerator();
+      codegen = new CCodeGenerator(humanize);
       break;
   }
 
@@ -384,7 +390,7 @@ function pdq(arg: string): boolean {
         console.log("pdqe key        : show value for key");
         console.log("pdqe key=value  : set value for key");
         console.log(
-          "Keys: reflow.debug=[debug|info|warn|error], reflow.lang=[C|python|swift], reflow.passes=ConstProp,MemLift,DCE,...",
+          "Keys: reflow.debug=[debug|info|warn|error], reflow.lang=[C|python|swift], reflow.humanize=[true|false] (demangled-name cleanup; default on for swift), reflow.passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:
