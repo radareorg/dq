@@ -92,6 +92,12 @@ export class PrologueEpilogueFilter {
       "swift_unknownObjectRelease",
       "swift_beginAccess",
       "swift_endAccess",
+      // Type-metadata / witness-table materialization: runtime plumbing the
+      // source never wrote. Only elided when standalone (an assignment form
+      // whose result is consumed stays).
+      "swift_instantiateConcreteTypeFromMangledName",
+      "swift_getWitnessTable",
+      "swift_getGenericMetadata",
       "objc_retain",
       "objc_release",
       "objc_autorelease",
