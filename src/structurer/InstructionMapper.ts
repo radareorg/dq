@@ -221,6 +221,25 @@ export class InstructionMapper {
     return new ExprStmtNode(range, this.mapCallExpr(inst, range));
   }
 
+  /**
+   * Build (or reuse the fact's) CallExpr for a callsite: name and args
+   * are pinned, the call is type-annotated and recorded back on the fact
+   * so later consumers share one node.
+   */
+  private buildCallNode(
+    range: AddrRange,
+    fnName: string,
+    fact: CallSiteFact | undefined,
+    args: any[],
+  ): CallExpr {
+    const callNode = fact?.returnValue || new CallExpr(range, fnName, args);
+    callNode.func = fnName;
+    callNode.args = args;
+    this.annotateCallWithType(callNode, fnName, args);
+    if (fact) fact.returnValue = callNode;
+    return callNode;
+  }
+
   private mapCallExpr(inst: IRInstruction, range: AddrRange): CallExpr {
     const fact = this.callSiteFact(inst);
     const fnName = fact?.target || this.functionNameFromOperand(inst) ||
@@ -230,11 +249,7 @@ export class InstructionMapper {
       ? [...fact.args]
       : inst.operands.slice(1).map((o) => this.ctx.exprMapper.mapOperand(o));
 
-    const callNode = fact?.returnValue || new CallExpr(range, fnName, args);
-    callNode.func = fnName;
-    callNode.args = args;
-    this.annotateCallWithType(callNode, fnName, args);
-    if (fact) fact.returnValue = callNode;
+    const callNode = this.buildCallNode(range, fnName, fact, args);
 
     this.log.info(
       `direct-call at 0x${
@@ -523,12 +538,10 @@ export class InstructionMapper {
 
     const fact = this.callSiteFact(inst);
     const args = fact ? [...fact.args] : [];
-    const callNode = fact?.returnValue || new CallExpr(range, fnName, args);
-    callNode.func = fnName;
-    callNode.args = args;
-    this.annotateCallWithType(callNode, fnName, args);
-    if (fact) fact.returnValue = callNode;
-    return new ReturnNode(range, callNode);
+    return new ReturnNode(
+      range,
+      this.buildCallNode(range, fnName, fact, args),
+    );
   }
 
   private constantJumpTarget(expr: IRExpression): number | undefined {
@@ -666,12 +679,12 @@ export class InstructionMapper {
 
     const fact = this.callSiteFact(inst);
     const args = fact ? [...fact.args] : [];
-    const callNode = fact?.returnValue ||
-      new CallExpr(range, fnName || "<unknown>", args);
-    callNode.func = fnName || "<unknown>";
-    callNode.args = args;
-    this.annotateCallWithType(callNode, fnName || "", args);
-    if (fact) fact.returnValue = callNode;
+    const callNode = this.buildCallNode(
+      range,
+      fnName || "<unknown>",
+      fact,
+      args,
+    );
 
     this.log.info(
       `pseudo-call at 0x${inst.addr.toString(16)} -> ${
@@ -685,25 +698,7 @@ export class InstructionMapper {
     inst: IRInstruction,
     range: AddrRange,
   ): ExprStmtNode {
-    const fact = this.callSiteFact(inst);
-    const fnName = fact?.target || this.functionNameFromOperand(inst) ||
-      "<unknown>";
-    const args = fact
-      ? [...fact.args]
-      : inst.operands.slice(1).map((o) => this.ctx.exprMapper.mapOperand(o));
-
-    const callNode = fact?.returnValue || new CallExpr(range, fnName, args);
-    callNode.func = fnName;
-    callNode.args = args;
-    this.annotateCallWithType(callNode, fnName, args);
-    if (fact) fact.returnValue = callNode;
-
-    this.log.info(
-      `direct-call at 0x${
-        inst.addr.toString(16)
-      } -> ${fnName} args=${args.length}`,
-    );
-    return new ExprStmtNode(range, callNode);
+    return new ExprStmtNode(range, this.mapCallExpr(inst, range));
   }
 
   private annotateCallWithType(

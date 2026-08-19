@@ -886,5 +886,4 @@ export class LoopSynthesizer {
     return false;
   }
 
-  moveTrailingPrintfIntoLoop(_stmts: AstNode[]): void {}
 }

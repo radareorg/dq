@@ -40,13 +40,6 @@ export class Radare2Client implements Radare2Interface {
     }
   }
 
-  /** Open a binary (file path) in radare2. */
-  openBinary(path: string): void {
-    this.log.info(`Opening binary: ${path}`);
-    this.r2 = r2;
-    console.log("OPENING");
-    console.log(this.r2.cmd("x"));
-  }
   constructor() {
     this.r2 = r2;
   }

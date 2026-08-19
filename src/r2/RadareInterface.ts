@@ -117,12 +117,6 @@ export interface FunctionCFG {
  */
 export interface Radare2Interface {
   /**
-   * Open a binary file in radare2 for analysis.
-   * @param path Filesystem path to the binary.
-   */
-  openBinary(path: string): void;
-
-  /**
    * Run global analysis (`aaa`) to populate functions, symbols, crossrefs, etc.
    */
   analyzeAll(): void;

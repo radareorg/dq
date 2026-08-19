@@ -227,7 +227,9 @@ export class IRBuilder {
         // Attach ESIL-based expression if available (skip for return instructions)
         if (insInfo.esil && inst.opcode !== IROpcode.Ret) {
           try {
-            const exprs = this.esil.parseAll(insInfo.esil, Number(inst.addr));
+            const exprs = this.dropWidthAliasCopies(
+              this.esil.parseAll(insInfo.esil, Number(inst.addr)),
+            );
             const expr = exprs.length > 0 ? exprs[exprs.length - 1] : undefined;
             if (this.esil.unliftedTokens.length > 0) {
               inst.unlifted = [...this.esil.unliftedTokens];
@@ -380,6 +382,30 @@ export class IRBuilder {
    * Post-processes the IR to clean up and enhance memory references and control flow.
    * This is where we can make additional improvements to the IR based on pattern recognition.
    */
+  /**
+   * arm64 ESIL spells zero-extension of 32-bit writes as a trailing
+   * `wN,xN,=` effect ("0x0,w0,=,w0,x0,="). Reflow models wN/xN as one
+   * width-canonicalized storage, so the alias copy carries no information
+   * and only confuses downstream folding (a call preceding `x0 = w0`
+   * looks like its consumer). Drop such copies when another effect
+   * remains.
+   */
+  private dropWidthAliasCopies(exprs: IRExpression[]): IRExpression[] {
+    if (exprs.length < 2) return exprs;
+    const out = exprs.filter((e) => {
+      if (!(e instanceof AssignExpression)) return true;
+      const dst = e.dst;
+      const src = e.src;
+      return !(
+        dst instanceof RegisterExpression &&
+        src instanceof RegisterExpression &&
+        dst.register.name !== src.register.name &&
+        this.arch.sameRegister(dst.register.name, src.register.name)
+      );
+    });
+    return out.length > 0 ? out : exprs;
+  }
+
   /**
    * Fold `reg2 = reg1 + const` when reg1 holds a block-locally KNOWN
    * constant (the aarch64 adrp/add page+lo12 idiom). NOTE: r2's aae refs

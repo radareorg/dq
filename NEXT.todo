@@ -128,12 +128,24 @@ DONE 22 (2026-08-19): main.ts's two ~140-line branches collapsed into one
     decompileOne(); pdqo prints REAL top-level statement addresses via
     CCodeGenerator.generateFunctionWithLineAddrs (synthetic lines get
     padding, non-C backends anchor on the function address). (9)
-23. Delete dead code: ArgRecoveryPass, openBinary, printf-loop remnants in
-    ControlFlowSynthesizer/LoopSynthesizer, hasCJmp, Attic/, checked-in
-    .d.ts files, stale pdrj comments, esil.ts GOTO/BREAK no-op branches.
-    Deduplicate mnemonic extraction and call construction; name the 0x10000
-    threshold or replace it with section evidence. Remove the AITODO joke
-    comment in Structurer.ts:83. (dead-code section)
+DONE 23 (2026-08-19): dead-code sweep. Deleted ArgRecoveryPass,
+    openBinary (impl + interface), printf-loop remnants + hasCJmp,
+    Attic/, the 17 checked-in .d.ts build outputs (types/global.d.ts is
+    a real ambient declaration and stays), the AITODO joke; fixed the
+    stale pdrj comments; call construction deduplicated into
+    InstructionMapper.buildCallNode (mapCallInstruction delegates to
+    mapCallExpr); the 0x10000 threshold is now MIN_MAPPED_ADDR in
+    ArchUtils. esil.ts GOTO/BREAK turned out already functional since
+    Phase 2 — nothing to delete there.
+    Bonus, same session: r2's fresh arm64 zero-extend ESIL commit
+    (798d9cfef1) appended the `wN,xN,=` tail to cmp/cmn/tst too
+    (capstone marks their first operand as written), clobbering xN on
+    every compare and breaking 16 reflow specs. Fixed in ~/prg/radare2
+    plugin_cs.c (UNCOMMITTED there): the tail is only appended when the
+    generated ESIL really assigns the w register. Reflow also drops
+    width-alias copy effects at lift time (IRBuilder
+    .dropWidthAliasCopies) so `x0 = w0` tails cannot masquerade as the
+    consumer of a preceding call.
 24. Continue the SemanticAstBuilder direction: Structurer should stop
     re-scanning currentInsts inside InstructionMapper/ExprMapper/
     CallArgRecovery and consume precomputed FunctionFacts; remove the

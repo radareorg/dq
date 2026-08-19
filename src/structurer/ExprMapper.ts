@@ -29,7 +29,7 @@ import { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
-import { ArchModel } from "../arch/ArchUtils.ts";
+import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { StackSlotNameMap } from "./StackSlot.ts";
 
 /**
@@ -110,7 +110,7 @@ export class ExprMapper {
           if (
             Number.isFinite(addr) &&
             typeof addr === "number" &&
-            Math.abs(addr) > 0x10000
+            Math.abs(addr) > MIN_MAPPED_ADDR
           ) {
             const nameAt = (this.ctx.r2 as any)?.getNameAt
               ? (this.ctx.r2 as any).getNameAt(addr)
@@ -386,7 +386,7 @@ export class ExprMapper {
     const base = this.constantRegisterValueBefore(mr.base.name);
     if (base === undefined) return undefined;
     const tableAddr = base + (mr.offset || 0);
-    if (!Number.isSafeInteger(tableAddr) || tableAddr <= 0x10000) {
+    if (!Number.isSafeInteger(tableAddr) || tableAddr <= MIN_MAPPED_ADDR) {
       return undefined;
     }
 
@@ -411,7 +411,7 @@ export class ExprMapper {
     const strings: string[] = [];
     for (const entry of entries) {
       const ptr = Number(entry?.value);
-      if (!Number.isSafeInteger(ptr) || ptr <= 0x10000) break;
+      if (!Number.isSafeInteger(ptr) || ptr <= MIN_MAPPED_ADDR) break;
       const s = getStringAt(ptr);
       if (!s?.string) break;
       strings.push(s.string);

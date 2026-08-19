@@ -1,6 +1,6 @@
 // src/analysis/DisassemblyParser.ts
 // -----------------------------------------------------------------------------
-// Parses radare2 basic-block JSON (e.g. pdrj output) into IRInstruction instances.
+// Parses radare2 basic-block op JSON (agfj/aoj) into IRInstruction instances.
 // Handles ARM64, x86, and other architectures by mapping mnemonics to IROpcode,
 // splitting operands, and creating IRRegister/IRConstant operands.
 // -----------------------------------------------------------------------------
@@ -21,13 +21,13 @@ import {
 
 /**
  * DisassemblyParser
- * Parses each 'op' JSON object from pdrj into an IRInstruction.
+ * Parses each op JSON object (agfj/aoj) into an IRInstruction.
  */
 export class DisassemblyParser {
   constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
 
   /**
-   * Convert a single op JSON from pdrj into IRInstruction.
+   * Convert a single op JSON into an IRInstruction.
    * @param opJson JSON object with fields: offset, size, disasm, esil, jump/fail (optional)
    */
   parseOp(opJson: any): IRInstruction {

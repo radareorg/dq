@@ -78,6 +78,14 @@ export function canonicalFrameBase(base: string): string {
 // static knowledge like the other no-profile fallbacks.
 const ZERO_REGS = new Set(["wzr", "xzr", "zero", "$zero"]);
 
+/**
+ * Smallest value treated as a plausible mapped address when deciding
+ * whether a constant may name a symbol/string. Below it, constants are
+ * ordinary small integers. A heuristic — section evidence would be
+ * better — but at least it lives in one place.
+ */
+export const MIN_MAPPED_ADDR = 0x10000;
+
 export class ArchModel {
   private argRegs: string[] = [];
   private returnRegs = new Set<string>();

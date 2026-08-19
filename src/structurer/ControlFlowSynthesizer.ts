@@ -8,21 +8,9 @@ import {
   IRRegister,
   RegisterExpression,
 } from "../ir/IR.ts";
-import {
-  AstKind,
-  AstNode,
-  CallExpr,
-  ConditionalExpr,
-  ExprStmtNode,
-  FunctionNode,
-  LoopNode,
-  LoopType,
-} from "../ast/HighLevelAST.ts";
+import { ConditionalExpr } from "../ast/HighLevelAST.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
-import { Logger } from "../utils/Logger.ts";
-
-const log = new Logger("ControlFlowSynthesizer");
 
 /**
  * Handles synthesis of control flow structures (if/else, loops) from IR patterns.
@@ -37,60 +25,6 @@ export class ControlFlowSynthesizer {
     return insts.some(
       (ci) => ci.opcode === IROpcode.Cmov || ci.opcode === IROpcode.CJmp,
     );
-  }
-
-  /**
-   * Check if there's a conditional jump instruction
-   */
-  hasCJmp(insts: IRInstruction[]): boolean {
-    return insts.some((ci) => ci.opcode === IROpcode.CJmp);
-  }
-
-  /**
-   * Move trailing printf calls that look like loop body into a LoopNode
-   */
-  moveTrailingPrintfIntoLoop(stmts: AstNode[]): void {
-    for (let i = 0; i < stmts.length - 1; i++) {
-      try {
-        const cur = stmts[i];
-        const nxt = stmts[i + 1];
-        if (
-          cur &&
-          cur.kind === AstKind.Loop &&
-          nxt &&
-          nxt.kind === AstKind.ExprStmt
-        ) {
-          const ce = (nxt as ExprStmtNode).expr as CallExpr;
-          if (
-            ce &&
-            typeof ce.func === "string" &&
-            ce.func.toString().includes("printf")
-          ) {
-            if (Array.isArray(ce.args) && ce.args.length > 0) {
-              const a0 = ce.args[0] as any;
-              if (
-                a0 &&
-                a0.kind === AstKind.Const &&
-                typeof a0.value === "string"
-              ) {
-                const fmt = a0.value as string;
-                if (this.isPrintfLoopPattern(fmt)) {
-                  (cur as LoopNode).body.statements.push(nxt);
-                  stmts.splice(i + 1, 1);
-                }
-              }
-            }
-          }
-        }
-      } catch (e) { log.debug("suppressed: " + e); }
-    }
-  }
-
-  /**
-   * Check if a printf format string matches loop output patterns
-   */
-  private isPrintfLoopPattern(fmt: string): boolean {
-    return fmt.includes("Count") || fmt.includes("%d");
   }
 
   /**

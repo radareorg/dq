@@ -18,7 +18,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
-import { ArchModel } from "../arch/ArchUtils.ts";
+import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 
 /**
  * Filters out prologue and epilogue instructions from the AST.
@@ -942,7 +942,7 @@ export class PrologueEpilogueFilter {
       if (!targetName || !this.isRegisterName(targetName)) continue;
       if (!(assignment.value instanceof ConstExpr)) continue;
       const value = assignment.value.value;
-      if (typeof value !== "number" || Math.abs(value) <= 0x10000) continue;
+      if (typeof value !== "number" || Math.abs(value) <= MIN_MAPPED_ADDR) continue;
       if (this.isReadBeforeOverwrite(stmts, i + 1, targetName)) continue;
       stmts.splice(i, 1);
       i--;
