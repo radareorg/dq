@@ -36,6 +36,7 @@ import {
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
+import { swiftNameFromMangled } from "../utils/SymbolName.ts";
 import {
   isCallMnemonic,
   isLeaMnemonic,
@@ -687,6 +688,15 @@ export class InstructionMapper {
     }
 
     let fnName = targetAddr ? this.ctx.r2?.getNameAt?.(targetAddr) : null;
+
+    // r2 front-truncates long Swift call targets to `...VyAE...`, which read as
+    // closure.thunk(); recover the entity path from the mangled name instead.
+    if (targetAddr && (!fnName || fnName.includes("...") || fnName.length > 80)) {
+      const swiftName = swiftNameFromMangled(
+        this.ctx.r2?.getMangledName?.(targetAddr),
+      );
+      if (swiftName) fnName = swiftName;
+    }
 
     // Fallback: use operand if available
     if (!fnName) {

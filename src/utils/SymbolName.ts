@@ -4,6 +4,66 @@
 // surface verbatim: full generic signatures, closure thunk chains, argument
 // lists, return types, accessor mangling tails and instrumentation counters.
 
+/**
+ * Recover a readable name from a raw Swift 5 mangled symbol (`_$s...`).
+ * r2's demangler front-truncates long SwiftUI symbols to `...VyAE...`, losing
+ * the useful entity path, which then collapses to `closure.thunk`. The
+ * mangling itself carries the path as leading length-prefixed identifiers
+ * (`13PasswordCheck 11ContentView V 4body`), so parse those directly and add
+ * an accessor/closure suffix (from the tail) to keep sibling closures apart.
+ * Returns undefined for non-Swift or unparseable symbols.
+ */
+export function swiftNameFromMangled(mangled: string | undefined): string | undefined {
+  if (!mangled) return undefined;
+  const m = mangled.trim().match(/^_?\$s(.+)$/);
+  if (!m) return undefined;
+  const body = m[1];
+
+  // Leading identifiers: <len><chars>, separated by single uppercase nominal
+  // markers (V struct / C class / O enum) that precede another <len> run.
+  const parts: string[] = [];
+  let i = 0;
+  while (i < body.length) {
+    if (/[0-9]/.test(body[i])) {
+      let n = 0;
+      while (i < body.length && /[0-9]/.test(body[i])) {
+        n = n * 10 + Number(body[i]);
+        i++;
+      }
+      if (n <= 0 || i + n > body.length) break;
+      parts.push(body.slice(i, i + n));
+      i += n;
+      continue;
+    }
+    // Skip a single nominal-kind marker only when another identifier follows.
+    if (/[A-Z]/.test(body[i]) && i + 1 < body.length && /[0-9]/.test(body[i + 1])) {
+      i++;
+      continue;
+    }
+    break;
+  }
+  if (parts.length < 2) return undefined; // need at least module.entity
+  let name = parts.join(".");
+
+  // Accessor / closure suffix from the tail. `vg`/`vs` = property get/set;
+  // `fU<n>_` markers = (possibly nested) closures — concatenate their indices
+  // so siblings under one property get distinct names.
+  // Closure disambiguators: `U_` is index 0, `U0_` is 1, `U1_` is 2, ... so an
+  // empty index maps to 0 and a numbered one to n+1; concatenating the chain
+  // keeps nested/sibling closures distinct.
+  const closures = [...body.matchAll(/f[Uu](\d*)_/g)].map((c) =>
+    c[1] === "" ? "0" : String(Number(c[1]) + 1)
+  );
+  if (closures.length > 0) {
+    name += ".closure" + closures.join("");
+  } else if (/vg\b|Qrvg|SivgTW?$|vgTW?$/.test(body)) {
+    name += ".getter";
+  } else if (/vs\b|vsTW?$/.test(body)) {
+    name += ".setter";
+  }
+  return name;
+}
+
 /** True for LLVM coverage / profiling instrumentation symbols. */
 export function isInstrumentationSymbol(name: string): boolean {
   const bare = stripFlagPrefix(name);
@@ -47,6 +107,13 @@ export function humanizeSymbolName(raw: string): string {
   // trailing mangling tail markers it leaves ("_...FZ_", "_...g_").
   const accessor = name.match(/_\.\.\.([gs])_?$/);
   name = name.replace(/_\.\.\.[A-Za-z0-9]*_?$/, "");
+  // r2 also abbreviates mid-symbol (`stringCompareWithSmolCheck..._9expecting…`);
+  // the readable name is the head before the first `...`. An empty head means
+  // the symbol was FRONT-truncated (`...VyAE…`) — leave it for the fallback.
+  if (!accessor && name.includes("...")) {
+    const head = name.split("...")[0].replace(/[._]+$/, "");
+    if (/^[A-Za-z_][A-Za-z0-9_.]{2,60}$/.test(head)) name = head;
+  }
   name = name.replace(/\.\.+/g, ".");
   name = name.replace(/\.+$/, "");
   if (accessor) name += accessor[1] === "g" ? ".getter" : ".setter";

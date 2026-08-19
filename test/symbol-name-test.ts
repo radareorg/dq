@@ -4,6 +4,7 @@
 import {
   humanizeSymbolName,
   isInstrumentationSymbol,
+  swiftNameFromMangled,
   symbolToCIdentifier,
 } from "../src/utils/SymbolName.ts";
 
@@ -74,6 +75,52 @@ assertEq(
   "SwiftUI_App_main",
 );
 
+// An r2 mid-symbol abbreviation keeps the readable head before the `...`.
+assertEq(
+  "mid-abbreviation keeps head",
+  humanizeSymbolName(
+    "sym.imp._stringCompareWithSmolCheck..._9expectingSbs11_StringGutsV_ADs01_G16ComparisonResultOtF",
+  ),
+  "stringCompareWithSmolCheck",
+);
+
 // Ordinary C names pass through unharmed.
 assertEq("plain name", humanizeSymbolName("sym.imp.strcoll"), "strcoll");
 assertEq("plain c ident", symbolToCIdentifier("sym.imp.printf"), "printf");
+
+// Swift entity path recovered from the raw mangled name (r2 front-truncates
+// these long SwiftUI symbols, so they'd otherwise collapse to closure.thunk).
+assertEq(
+  "simple function",
+  swiftNameFromMangled("_$s4main10isPasswordySbSSF")!,
+  "main.isPassword",
+);
+assertEq(
+  "property getter",
+  swiftNameFromMangled("_$s13PasswordCheck11ContentViewV4bodyQrvg")!,
+  "PasswordCheck.ContentView.body.getter",
+);
+// Sibling closures under one property get distinct names from the U-chain.
+assertEq(
+  "closure U_",
+  swiftNameFromMangled("_$s13PasswordCheck11ContentViewV4bodyQrvg…GyXEfU_")!,
+  "PasswordCheck.ContentView.body.closure0",
+);
+assertEq(
+  "nested closure U_ U_",
+  swiftNameFromMangled("_$s13PasswordCheck11ContentViewV4bodyQrvg…yXEfU_yycfU_")!,
+  "PasswordCheck.ContentView.body.closure00",
+);
+assertEq(
+  "closure U0_ is index 1",
+  swiftNameFromMangled("_$s13PasswordCheck11ContentViewV4bodyQrvg…yXEfU_A24_yXEfU0_")!,
+  "PasswordCheck.ContentView.body.closure01",
+);
+assert(
+  "non-Swift symbol yields nothing",
+  swiftNameFromMangled("sym.imp.strlen") === undefined,
+);
+assert(
+  "single-component mangling yields nothing",
+  swiftNameFromMangled("_$s4mainySbF") === undefined,
+);

@@ -31,6 +31,7 @@ import {
   UnaryOpExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import { swiftNameFromMangled } from "../utils/SymbolName.ts";
 import { Logger } from "../utils/Logger.ts";
 
 export class IRBuilder {
@@ -154,6 +155,19 @@ export class IRBuilder {
    * Build IRFunction for one function: parse its CFG, instructions, ESIL,
    * attach expressions, variables, and comments.
    */
+  /**
+   * True when r2's function name is a truncated/mangled/auto-generated
+   * placeholder rather than a readable symbol, so a parsed Swift name is
+   * preferable.
+   */
+  private isUnhelpfulName(name: string): boolean {
+    if (!name) return true;
+    if (name.includes("...")) return true; // r2 front-truncation
+    if (name.length > 80) return true; // wall of mangling
+    if (/(?:^|\.)(?:func|fcn)\.[0-9a-fx]+$/i.test(name)) return true; // auto
+    return false;
+  }
+
   private buildFunction(
     name: string,
     addr: number,
@@ -164,7 +178,15 @@ export class IRBuilder {
     // so "void" is treated as unknown; the structurer falls back to a display
     // default and the type propagator may refine it from return statements.
     const signature = this.r2.getFunctionSignature?.(addr) ?? null;
-    const fn = new IRFunction(name, addr, this.returnTypeFromR2(signature));
+    // r2 front-truncates long Swift symbols (`...VyAE...`), which then read as
+    // `closure.thunk`; the mangled name carries the real entity path. Prefer
+    // it when r2's name looks truncated/mangled and the parse succeeds.
+    const mangled = this.r2.getMangledName?.(addr);
+    const swiftName = swiftNameFromMangled(mangled);
+    const displayName = swiftName && this.isUnhelpfulName(name)
+      ? swiftName
+      : name;
+    const fn = new IRFunction(displayName, addr, this.returnTypeFromR2(signature));
 
     // Argument/return registers of THIS function's calling convention
     // (afcrj), not the drpj default-convention aliases.
