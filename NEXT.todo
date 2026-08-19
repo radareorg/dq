@@ -193,7 +193,7 @@ S10. DONE (2026-08-19): AST dead-code elimination for the Swift/noise
      loads, self-updates) via isRemovableDeadValue — a computation over
      OTHER live inputs (`x = argc & 7`) is preserved so a mis-recovered
      real result is never silently dropped (this guard is what keeps
-     array-index green). PasswordCheck's body went from ~30 lines of
+     array-index green). Gated by reflow.deadcode (default on; false to see raw statements). PasswordCheck body went from ~30 lines of
      spills + counter churn to a legible password compare. Suite 34/1.
      Remaining polish: the spill-restore pair `var x20 = var_20h_2`
      (undefined slot restored into a live reg) still shows — needs

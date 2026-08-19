@@ -390,7 +390,7 @@ function pdq(arg: string): boolean {
         console.log("pdqe key        : show value for key");
         console.log("pdqe key=value  : set value for key");
         console.log(
-          "Keys: reflow.debug=[debug|info|warn|error], reflow.lang=[C|python|swift], reflow.humanize=[true|false] (demangled-name cleanup; default on for swift), reflow.passes=ConstProp,MemLift,DCE,...",
+          "Keys: reflow.debug=[debug|info|warn|error], reflow.lang=[C|python|swift], reflow.humanize=[true|false] (demangled-name cleanup; default on for swift), reflow.deadcode=[true|false] (dead-store/counter elimination; default on), reflow.elide.arc=[true|false] (drop ARC/exclusivity calls; default on), reflow.passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:
