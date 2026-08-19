@@ -58,6 +58,11 @@ export class TypeInfo {
     return new TypeInfo((signed ? "int" : "uint") + bits + "_t", bits);
   }
 
+  /** The boolean result type of a comparison or logical operator. */
+  static boolean(): TypeInfo {
+    return new TypeInfo("bool", 8);
+  }
+
   toString(): string {
     if (this.isArray) {
       return `${this.underlyingType?.toString() || this.name}[${

@@ -84,3 +84,53 @@ assert(
   "afvj-declared type is not overwritten by the int32 default",
   nRet.typeInfo?.name === "uint64_t" && nRet.typeInfo?.size === 64,
 );
+
+// A comparison result is boolean, and a function returning one is typed Bool.
+import { BinaryExpr, UnaryExpr } from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
+
+const cmp = new BinaryExpr(
+  [0x300, 0x304],
+  BinaryOperator.Eq,
+  new VarRefExpr([0, 0], "a"),
+  new VarRefExpr([0, 0], "b"),
+);
+const fn3 = new FunctionNode(
+  [0x300, 0x310],
+  "is_equal",
+  {
+    kind: TypeKind.Function,
+    name: "is_equal",
+    returnType: int32,
+    parameters: [],
+  },
+  new BlockNode([0x300, 0x310], [new ReturnNode([0x304, 0x308], cmp)]),
+);
+new TypePropagator({}).propagate(fn3);
+assert("comparison expression is boolean", cmp.typeInfo?.name === "bool");
+assert(
+  "function returning a comparison is typed bool",
+  (fn3.signature as any).returnType?.name === "bool",
+);
+
+// Bitwise `&` stays integer; logical `!` is boolean.
+const bitAnd = new BinaryExpr(
+  [0, 0],
+  BinaryOperator.And,
+  new VarRefExpr([0, 0], "x"),
+  new VarRefExpr([0, 0], "y"),
+);
+const notExpr = new UnaryExpr([0, 0], UnaryOperator.LogicalNot, cmp);
+new TypePropagator({}).propagate(
+  new FunctionNode(
+    [0, 4],
+    "t",
+    { kind: TypeKind.Function, name: "t", returnType: int32, parameters: [] },
+    new BlockNode([0, 4], [
+      new AssignmentNode([0, 4], new VarRefExpr([0, 0], "z"), bitAnd),
+      new AssignmentNode([0, 4], new VarRefExpr([0, 0], "n"), notExpr),
+    ]),
+  ),
+);
+assert("bitwise and is not boolean", bitAnd.typeInfo?.name !== "bool");
+assert("logical not is boolean", notExpr.typeInfo?.name === "bool");

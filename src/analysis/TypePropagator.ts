@@ -44,6 +44,19 @@ export interface TypePropagatorOptions {
   getFunctionType?: (name: string) => any;
 }
 
+// Operators whose result is a boolean: equality/relational comparisons and
+// the logical connectives. `&`/`|` are bitwise and stay integer-typed.
+const BOOLEAN_OPERATORS = new Set([
+  "==",
+  "!=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "&&",
+  "||",
+]);
+
 export class TypePropagator {
   private log = new Logger("TypePropagator");
   // variable types may be TypeDescriptor or TypeInfo; use any
@@ -186,12 +199,20 @@ export class TypePropagator {
     }
     if (expr instanceof UnaryExpr) {
       const ot = this.inferExpr(expr.operand);
+      // Logical negation yields a boolean regardless of its operand's type.
+      if (String(expr.op) === "!") {
+        return expr.typeInfo = TypeInfo.boolean() as any;
+      }
       expr.typeInfo = ot;
       return ot;
     }
     if (expr instanceof BinaryExpr) {
       const lt = this.inferExpr(expr.left);
       const rt = this.inferExpr(expr.right);
+      // Comparisons and logical connectives are boolean-valued.
+      if (BOOLEAN_OPERATORS.has(String(expr.op))) {
+        return expr.typeInfo = TypeInfo.boolean() as any;
+      }
       let res: any;
       if (this.isPointerType(lt) && this.isPrimitiveLike(rt)) {
         res = lt;

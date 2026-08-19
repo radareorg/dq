@@ -156,6 +156,26 @@ assert(
   scalarIf.includes("if (n != 0) {"),
 );
 
+// A boolean-typed local (e.g. from a comparison) renders as Swift `Bool`.
+{
+  const decl = g.generateStatement(
+    {
+      kind: AstKind.VariableDecl,
+      addrRange: r,
+      name: "ok",
+      typeDesc: { name: "bool" },
+      initializer: new BinaryExpr(
+        r,
+        BinaryOperator.Eq,
+        new VarRefExpr(r, "a"),
+        new VarRefExpr(r, "b"),
+      ),
+    } as any,
+    0,
+  );
+  assert("boolean local renders as Bool", decl.includes("var ok: Bool"));
+}
+
 // Swift runtime type-metadata plumbing is dropped when standalone, but kept
 // when its result is consumed by an assignment.
 {
