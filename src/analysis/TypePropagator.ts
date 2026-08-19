@@ -76,10 +76,12 @@ export class TypePropagator {
       this.varTypes.set(param.name, param.type);
       this.declaredVars.add(param.name);
     }
-    // Initialize from local declarations
+    // Initialize from local declarations. A weak (register-width / fallback)
+    // type is a display default, not a recovered fact, so it is seeded but
+    // NOT marked authoritative — inference may refine it.
     this.collectVarDecls(fn.body).forEach((v) => {
       this.varTypes.set(v.name, v.typeDesc);
-      this.declaredVars.add(v.name);
+      if (!(v as any).weakType) this.declaredVars.add(v.name);
     });
 
     // Traverse AST and infer types
@@ -133,6 +135,14 @@ export class TypePropagator {
       if (node.initializer) {
         const initType = this.inferExpr(node.initializer);
         node.initializer.typeInfo = initType;
+        // Refine a weak (register-width) declaration from its initializer: a
+        // local initialized with a comparison is a Bool, not an int64_t.
+        if ((node as any).weakType && this.isBooleanType(initType)) {
+          node.typeDesc = initType;
+          this.varTypes.set(node.name, initType);
+          this.declaredVars.add(node.name);
+          return;
+        }
       }
       this.varTypes.set(node.name, node.typeDesc);
     }
@@ -256,6 +266,10 @@ export class TypePropagator {
     const ftype = this.options.getFunctionType?.(name);
     if (!ftype || typeof ftype !== "object") return undefined;
     return typeInfoFromCType(ftype.ret ?? ftype.returnType);
+  }
+
+  private isBooleanType(t: any): boolean {
+    return t?.name === "bool" || t?.name === "Bool" || t?.name === "int1_t";
   }
 
   private isPointerType(t: any): boolean {

@@ -134,3 +134,47 @@ new TypePropagator({}).propagate(
 );
 assert("bitwise and is not boolean", bitAnd.typeInfo?.name !== "bool");
 assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
+
+// A weak (register-width) declaration initialized with a comparison is
+// refined to bool; an authoritative afvj type is never refined.
+{
+  const weakDecl = new VariableDeclNode(
+    [0, 0],
+    "flag",
+    TypeInfo.integer(64) as any,
+    new BinaryExpr(
+      [0, 0],
+      BinaryOperator.Lt,
+      new VarRefExpr([0, 0], "a"),
+      new VarRefExpr([0, 0], "b"),
+    ),
+  );
+  (weakDecl as any).weakType = true;
+  const strongDecl = new VariableDeclNode(
+    [0, 0],
+    "kept",
+    TypeInfo.integer(64) as any,
+    new BinaryExpr(
+      [0, 0],
+      BinaryOperator.Lt,
+      new VarRefExpr([0, 0], "c"),
+      new VarRefExpr([0, 0], "d"),
+    ),
+  );
+  new TypePropagator({}).propagate(
+    new FunctionNode(
+      [0, 4],
+      "flags",
+      { kind: TypeKind.Function, name: "flags", returnType: int32, parameters: [] },
+      new BlockNode([0, 4], [weakDecl, strongDecl]),
+    ),
+  );
+  assert(
+    "weak int decl initialized with a comparison becomes bool",
+    weakDecl.typeDesc?.name === "bool",
+  );
+  assert(
+    "authoritative int decl is not refined to bool",
+    strongDecl.typeDesc?.name === "int64_t",
+  );
+}

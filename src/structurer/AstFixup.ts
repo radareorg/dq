@@ -558,8 +558,12 @@ export class AstFixup {
       ) {
         // afvj-declared type wins; the byte-pointer is only a display
         // default for slots r2 has no type for.
-        const t = typeOf?.(name) ?? TypeInfo.pointer(TypeInfo.integer(8));
+        const fact = typeOf?.(name);
+        const t = fact ?? TypeInfo.pointer(TypeInfo.integer(8));
         const vd = new VariableDeclNode([0, 0], name, t as any, undefined);
+        // Only an afvj-backed type is authoritative; the fallback pointer is
+        // a display default that inference may refine.
+        if (!fact) (vd as any).weakType = true;
         stmts.unshift(vd);
         existingDecls.add(name);
       }
@@ -611,9 +615,12 @@ export class AstFixup {
     const declarations: VariableDeclNode[] = [];
     for (const [name, type] of assigned) {
       if (existing.has(name) || parameterNames.has(name)) continue;
-      declarations.push(
-        new VariableDeclNode([0, 0], name, type as any, undefined),
-      );
+      const vd = new VariableDeclNode([0, 0], name, type as any, undefined);
+      // Register-width types are a display default, not a recovered fact:
+      // mark them so later type inference may refine them (e.g. a comparison
+      // result to Bool) instead of treating the width as authoritative.
+      (vd as any).weakType = true;
+      declarations.push(vd);
     }
     stmts.unshift(...declarations);
   }
