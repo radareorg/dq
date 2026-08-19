@@ -20,17 +20,18 @@ H1. CI runs r2 6.2.0, which predates two local r2 commits reflow can
 
 ## Switch leftovers (12)
 
-19c. Route the arm64 fallback detectors' br/lsl/ldrsw matching through
-    opex operands instead of disasm-text regexes (SwitchRecoveryPass).
-    The detectors only fire when r2 produced no switchop at all; delete
-    them outright if that never happens in practice once CI runs a
-    patched r2.
-19d. Anchor selector-expression recovery on switchop.addr instead of
-    scraping the last jump operand (FunctionFacts recoverSwitchExpr).
-19e. Tests: unit test for the signed-offset (ldrsw) fallback, an x86
-    jump-table integration spec, and make switch-sparse-O2.yaml demand
-    a real if-chain/switch shape instead of just surviving labels.
-    (Note: axtj is NOT a switch source — cases are plain CODE xrefs.)
+DONE 19c-e (2026-08-19): fallback detectors read branch register, dst
+    register and lsl shift from opex operands (text regexes remain only
+    as the no-opex fallback); selector recovery anchors on switchop.addr
+    (nearest evidence at or before the dispatch); new opex-only unit
+    test for the signed-offset ldrsw variant; new x86-64 jump-table spec
+    (prebuilt switch-jmptab-x64 Mach-O — r2 switchop drives recovery on
+    x86 too); switch-sparse-O2 now demands every case value compared and
+    a real if-tree/switch shape. Suite: 33 PASS / 0 XFAIL. Still open:
+    delete the detectors outright once CI proves r2 always emits
+    switchop (H1); x86 switch quality items — the selector renders as a
+    memory token and tail-call pushes leak rsp stores (documented in
+    the spec).
 
 ## Structure
 

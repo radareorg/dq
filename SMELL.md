@@ -11,13 +11,14 @@ state: 32 PASS / 0 FAIL / 0 XFAIL.
 
 ## Open findings
 
-### 12r. arm64 jump-table fallback still scrapes disasm text
+### 12r. arm64 jump-table fallback — opex-routed 2026-08-19
 
-`SwitchRecoveryPass`'s `detectArm64*` fallbacks (only reached when r2
-produced no `switchop` at all) still match `br`/`lsl`/`ldrsw` on disasm
-text and decode table bytes via `p8`. Route through opex or delete once
-CI proves r2 always provides `switchop`. Tracked as NEXT.todo 19c-e,
-together with anchoring selector recovery on `switchop.addr`.
+The `detectArm64*` fallbacks now read registers and shifts from opex
+operands (text matching only when opex is absent) and selector recovery
+anchors on `switchop.addr`. Remaining: delete the fallbacks once CI
+proves r2 always emits `switchop` (NEXT.todo H1), and the x86 switch
+quality items noted in switch-jmptab-x64.yaml (memory-token selector,
+rsp stores from tail-call pushes).
 
 ### 17r. Remaining display-text parsing
 

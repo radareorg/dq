@@ -1,0 +1,14 @@
+# x86-64 jump-table dispatch (prebuilt Mach-O x86_64 from switch-calls.c
+# at -Oz): r2's switchop must drive switch recovery on x86 too, not just
+# arm64. Known open quality items not asserted here: the selector renders
+# as a memory token and the tail-call push pattern leaks rsp stores.
+binary: switch-jmptab-x64
+checks:
+  - matches: \bswitch\s*\(
+  - count: {matches: '\bcase\s+-?[0-9]+\s*:', min: 5}
+  - has: "default:"
+  - has: "case0"
+  - has: "case3"
+  - has: "case6"
+  - has: "case_default"
+  - lacks: "goto"

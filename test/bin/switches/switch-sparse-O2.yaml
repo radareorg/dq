@@ -1,6 +1,21 @@
-# Sparse case values (17, 119, 255, 1024) that cannot use a dense jump table.
+# Sparse case values (17, 119, 255, 1024) that cannot use a dense jump
+# table: the compiler emits a compare tree, which must decompile into
+# real conditionals testing every case value, with all arms alive.
 program: switch-sparse.c
 cflags: [-O2]
 checks:
-  - matches: sparse-(17|119|255|1024|default)
+  - has: "sparse-17"
+  - has: "sparse-119"
+  - has: "sparse-255"
+  - has: "sparse-1024"
+  - has: "sparse-default"
+  - matches: '[=!]=\s*17\b'
+  - matches: '[=!]=\s*119\b'
+  - matches: '[=!]=\s*255\b'
+  - matches: '[=!]=\s*1024\b'
+  - any:
+      - count: {matches: '\bif\s*\(', min: 3}
+      - all:
+          - matches: \bswitch\s*\(
+          - count: {matches: '\bcase\b', min: 4}
   - matches: \breturn\b

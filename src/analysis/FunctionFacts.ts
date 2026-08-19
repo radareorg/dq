@@ -325,12 +325,16 @@ function recoverSwitchExpressionFact(
   block: IRBasicBlock,
   arch: ArchModel,
 ): SwitchExpressionFact | undefined {
-  const indexReg = findSwitchIndexRegister(block);
+  // r2's switchop carries the dispatch address: evidence must come from
+  // AT or BEFORE the dispatch, nearest first — a first-match scan over
+  // the whole block can grab an unrelated compare in merged blocks.
+  const anchor = (block as any).switchOp?.addr as number | undefined;
+  const indexReg = findSwitchIndexRegister(block, anchor);
   if (indexReg) {
     return expressionFromRegister(block, indexReg, "switch-cmp-register", arch);
   }
 
-  const tableIndexReg = findTableIndexRegister(block, arch);
+  const tableIndexReg = findTableIndexRegister(block, arch, anchor);
   if (tableIndexReg) {
     return expressionFromRegister(
       block,
@@ -376,8 +380,24 @@ function expressionFromRegister(
   };
 }
 
-function findSwitchIndexRegister(block: IRBasicBlock): string | undefined {
-  const cmp = block.instructions.find((inst) => inst.opcode === IROpcode.Cmp);
+/** Instructions at or before the dispatch address, nearest first. */
+function instructionsBeforeDispatch(
+  block: IRBasicBlock,
+  anchor: number | undefined,
+): IRInstruction[] {
+  const insts = anchor === undefined
+    ? block.instructions
+    : block.instructions.filter((inst) => inst.addr <= anchor);
+  return [...insts].reverse();
+}
+
+function findSwitchIndexRegister(
+  block: IRBasicBlock,
+  anchor: number | undefined,
+): string | undefined {
+  const cmp = instructionsBeforeDispatch(block, anchor).find(
+    (inst) => inst.opcode === IROpcode.Cmp,
+  );
   const reg = cmp?.operands?.find((op: any) => typeof op?.name === "string");
   return (reg as any)?.name;
 }
@@ -385,8 +405,9 @@ function findSwitchIndexRegister(block: IRBasicBlock): string | undefined {
 function findTableIndexRegister(
   block: IRBasicBlock,
   arch: ArchModel,
+  anchor: number | undefined,
 ): string | undefined {
-  for (const inst of block.instructions) {
+  for (const inst of instructionsBeforeDispatch(block, anchor)) {
     if (!inst.mnemonic || !isLoadMnemonic(inst.mnemonic)) continue;
     const names = inst.operands
       .map((op: any) => typeof op?.name === "string" ? op.name : "")

@@ -185,9 +185,7 @@ export class SwitchRecoveryPass {
     const ops = block.ops || [];
     const branch = this.findBranchOp(block);
     if (!branch) return undefined;
-    const branchReg = branch.reg ||
-      String(branch.opcode || branch.disasm || "").match(/^br\s+([wx]\d+)/)
-        ?.[1];
+    const branchReg = this.branchRegister(branch);
     if (typeof branchReg !== "string") return undefined;
 
     const pred = blocks.find((b) =>
@@ -205,7 +203,7 @@ export class SwitchRecoveryPass {
 
     const baseOp = ops.find((op: any) =>
       this.mnemonic(op) === "adr" &&
-      String(op.opcode || op.disasm || "").includes(branchReg) &&
+      this.writesRegister(op, branchReg) &&
       typeof op.ptr === "number"
     );
     const tableOp = ops.find((op: any) =>
@@ -217,13 +215,10 @@ export class SwitchRecoveryPass {
     );
     const scaledAdd = ops.find((op: any) =>
       this.mnemonic(op) === "add" &&
-      String(op.opcode || op.disasm || "").includes(branchReg) &&
-      String(op.opcode || op.disasm || "").includes("lsl")
+      this.writesRegister(op, branchReg) &&
+      this.shiftAmount(op) !== undefined
     );
-    const shift = Number(
-      String(scaledAdd?.opcode || scaledAdd?.disasm || "").match(/lsl\s+(\d+)/)
-        ?.[1] || 0,
-    );
+    const shift = scaledAdd ? this.shiftAmount(scaledAdd) ?? 0 : 0;
     if (!baseOp || !tableRef || shift < 1 || shift > 4) return undefined;
 
     const count = maxVal + 1;
@@ -264,28 +259,24 @@ export class SwitchRecoveryPass {
     const branch = this.findBranchOp(block);
     if (!branch) return undefined;
 
-    const branchReg = String(branch.opcode || branch.disasm || "").match(
-      /^br\s+([wx]\d+)/,
-    )?.[1];
+    const branchReg = this.branchRegister(branch);
     if (typeof branchReg !== "string") return undefined;
 
-    const tableLoad = [...ops].reverse().find((op: any) => {
-      const text = String(op.opcode || op.disasm || "");
-      return text.startsWith("ldrsw ") &&
-        text.includes(branchReg) &&
-        text.includes("lsl 2") &&
-        Array.isArray(op.refs);
-    });
+    const tableLoad = [...ops].reverse().find((op: any) =>
+      this.mnemonic(op) === "ldrsw" &&
+      this.writesRegister(op, branchReg) &&
+      this.shiftAmount(op) === 2 &&
+      Array.isArray(op.refs)
+    );
     const tableRef = tableLoad?.refs?.find((ref: any) =>
       typeof ref.addr === "number" &&
       String(ref.type || "").toUpperCase() === "DATA"
     );
     if (!tableRef) return undefined;
 
-    const baseOp = [...ops].reverse().find((op: any) => {
-      const text = String(op.opcode || op.disasm || "");
-      return text.startsWith("adr ") && typeof op.ptr === "number";
-    });
+    const baseOp = [...ops].reverse().find((op: any) =>
+      this.mnemonic(op) === "adr" && typeof op.ptr === "number"
+    );
     if (!baseOp) return undefined;
 
     const pred = blocks.find((b) =>
@@ -345,6 +336,43 @@ export class SwitchRecoveryPass {
     return [...(block.ops || [])].reverse().find((op: any) =>
       this.mnemonic(op) === "br"
     );
+  }
+
+  private opexOperand(op: any, idx: number): any {
+    const operands = op?.opex?.operands;
+    return Array.isArray(operands) ? operands[idx] : undefined;
+  }
+
+  /** The register an indirect branch jumps through (opex, then text). */
+  private branchRegister(branch: any): string | undefined {
+    const o0 = this.opexOperand(branch, 0);
+    if (o0?.type === "reg" && typeof o0.value === "string") return o0.value;
+    if (typeof branch.reg === "string") return branch.reg;
+    return String(branch.opcode || branch.disasm || "").match(
+      /^br\s+([wx]\d+)/,
+    )?.[1];
+  }
+
+  /** Whether the op's destination operand is the given register. */
+  private writesRegister(op: any, reg: string): boolean {
+    const o0 = this.opexOperand(op, 0);
+    if (o0?.type === "reg" && typeof o0.value === "string") {
+      return o0.value === reg;
+    }
+    return String(op.opcode || op.disasm || "").includes(reg);
+  }
+
+  /** lsl amount of any shifted operand (opex, then text). */
+  private shiftAmount(op: any): number | undefined {
+    for (const operand of op?.opex?.operands || []) {
+      const shift = operand?.shift;
+      if (shift && String(shift.type).toLowerCase() === "lsl") {
+        const value = Number(shift.value);
+        if (Number.isFinite(value)) return value;
+      }
+    }
+    const m = String(op.opcode || op.disasm || "").match(/lsl\s+(\d+)/);
+    return m ? Number(m[1]) : undefined;
   }
 
   private mnemonic(op: any): string {

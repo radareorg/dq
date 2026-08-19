@@ -134,3 +134,81 @@ assert(
   "arm64 jump table carries default address",
   arm64SwitchBlock.switchOp?.defaultAddr === 0x200,
 );
+
+// Signed-offset variant (adr base + ldrsw scaled table load + br). All ops
+// carry ONLY structured opex operands — no opcode text — proving the
+// detector no longer needs its disasm-text regexes.
+const signedOffsetCfg: FunctionCFG = {
+  blocks: [{
+    addr: 0x400,
+    size: 16,
+    ops: [
+      { addr: 0x400, size: 4, type: "cmp", mnemonic: "cmp", val: 2 },
+      {
+        addr: 0x404,
+        size: 4,
+        mnemonic: "adr",
+        ptr: 0x300,
+        opex: {
+          operands: [{ type: "reg", value: "x1" }, {
+            type: "imm",
+            value: 0x300,
+          }],
+        },
+      },
+      {
+        addr: 0x408,
+        size: 4,
+        mnemonic: "ldrsw",
+        refs: [{ addr: 0x600, type: "DATA" }],
+        opex: {
+          operands: [{ type: "reg", value: "x1" }, {
+            type: "mem",
+            base: "x9",
+            index: "w1",
+            shift: { type: "lsl", value: 2 },
+          }],
+        },
+      },
+      {
+        addr: 0x40c,
+        size: 4,
+        mnemonic: "br",
+        opex: { operands: [{ type: "reg", value: "x1" }] },
+      },
+    ],
+    succs: [],
+    provenance: ["r2-agfj"],
+  }],
+};
+
+const signedOffsetSwitch = new SwitchRecoveryPass({
+  // 3 little-endian signed 32-bit table entries: +0x10, +0x20, -0x8
+  readHex: (addr: number, size: number) =>
+    addr === 0x600 && size === 12 ? "1000000020000000f8ffffff" : "",
+  getOpsAt: (addr: number) => [{
+    addr,
+    size: 4,
+    type: "ret",
+    mnemonic: "ret",
+  }],
+}).recover(signedOffsetCfg);
+const signedOffsetBlock = signedOffsetSwitch.blocks.find((block) =>
+  block.addr === 0x400
+)!;
+
+assert(
+  "signed-offset jump table becomes switch from opex operands only",
+  signedOffsetBlock.switchOp?.cases.length === 3,
+);
+assert(
+  "signed-offset entries apply the adr base with their sign",
+  signedOffsetBlock.switchOp?.cases[0].jump === 0x310 &&
+    signedOffsetBlock.switchOp?.cases[1].jump === 0x320 &&
+    signedOffsetBlock.switchOp?.cases[2].jump === 0x2f8,
+);
+assert(
+  "signed-offset table facts are recorded",
+  signedOffsetBlock.switchOp?.tableAddr === 0x600 &&
+    signedOffsetBlock.switchOp?.tableElemSize === 4,
+);
