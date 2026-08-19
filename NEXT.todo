@@ -77,14 +77,15 @@ swift-codegen-test). Real swiftc -O binaries (test/bin/swift, source
 committed) expose what decompiling Swift actually needs — evidence per
 item, roughly in dependency order:
 
-S1. PARTIAL (2026-08-19): r2 does NOT auto-assign the swift cc (afc
-    says arm64), but k anal/cc/swift.self=x20 exists. reflow now
-    detects swift class methods (bin.lang=swift + icj method address),
-    reads cc.swift.self, appends it to the argument registers and
-    renames its reads to `self` (renameInputRegisters). Remaining:
-    error register x21, and verifying against methods whose bodies
-    actually keep self in x20 (increment's resilient accessor call
-    obscures it today).
+S1. DONE (2026-08-19): per-function swift self/error registers. Two
+    bugs fixed: the sdb key is `cc.swift.self` (namespace anal/cc), NOT
+    `swift.self` (was reading empty), and getters/setters have no afcrj
+    args so the `cc.args.length` guard skipped applying self-only
+    conventions — now applied when args OR self is present. cc.swift.
+    error (x21) is read too. Verified: Counter.count getter decompiles
+    to `return self.count`, setter to `swift_beginAccess((self + 16),
+    ...)`. (increment stays messy — resilient vtable dispatch, a
+    separate recovery gap.)
 S2. DONE (2026-08-19): CFGNormalizer.dropTrapGuards removes
     conditional branches whose doomed edge lands on a brk-only block
     (Swift/Rust overflow checks) and prunes the orphaned trap blocks
@@ -125,9 +126,14 @@ S3. Packed values: DONE for scalars AND small-string halves
     returns so classify() renders as a string select and the compare
     becomes `input == "password123"`. Needs multi-register value
     tracking (overlaps task 24 / S7).
-S4. Packed struct args: Point(x,y) travels as one register; demangled
-    signatures give the layout for field extraction
-    (swift-norm1.yaml XFAIL).
+S4. BLOCKED (2026-08-19): naming Point.norm1's packed halves x/y needs
+    the struct field LAYOUT, which r2's icj reports as offset 0x0 for
+    struct (non-class) fields — only class fields get real offsets via
+    the objc-lang duplicate. The demangled signature gives field NAMES
+    (x, y) but not their bit positions. Would need Swift field-
+    descriptor metadata parsing; deferred. norm1 already decompiles
+    correctly (swift-norm1 PASSES), just with arg1/(arg1>>32) instead
+    of self.x/self.y.
 S5. DONE (2026-08-19): PrologueEpilogueFilter.removeRuntimeNoiseCalls
     drops standalone ARC/exclusivity runtime calls (swift_retain/
     release/bridgeObject*/beginAccess/endAccess/objc_*); enabled by
@@ -152,7 +158,12 @@ S9. DONE (2026-08-19): Swift/C++ symbol readability. analyzeAll enables
     elided but the bump isn't DCE'd), and one aav-named counter escapes
     the regex — cosmetic, a DCE pass would finish it.
 
-S6. Class facts: DONE foundation — Radare2Client.getClassFacts()
+S6. DONE (2026-08-19): self.field naming for class methods.
+    ExprMapper.selfFieldAccess renders `*(self + off)` as `self.field`
+    using getClassFacts offsets (from the objc-lang icj duplicate);
+    Structurer threads the current method's class fields into the
+    mapper context via selfClassFieldsFor. Counter.count getter -> 
+    `return self.count`. Original foundation note: — Radare2Client.getClassFacts()
     merges `icj` entries (swift entries carry field names+types,
     the objc duplicates carry OFFSETS: Counter.count @0x10,
     name @0x18). Consumers to build: name `*(self + 0x10)` as
@@ -195,9 +206,16 @@ S10. DONE (2026-08-19): AST dead-code elimination for the Swift/noise
      real result is never silently dropped (this guard is what keeps
      array-index green). Gated by reflow.deadcode (default on; false to see raw statements). PasswordCheck body went from ~30 lines of
      spills + counter churn to a legible password compare. Suite 34/1.
-     Remaining polish: the spill-restore pair `var x20 = var_20h_2`
-     (undefined slot restored into a live reg) still shows — needs
-     spill/restore pairing to elide.
+     DONE follow-up (2026-08-19): collapseSpillRestores copy-propagates
+     a slot written once from a register and read only to restore a
+     register (`slot = R1; R2 = slot` -> `R2 = R1`, spill dropped,
+     identity removed), so `var_20h = self; x20 = var_20h` collapses and
+     x20 keeps flowing as self (the setter is now one clean line). A
+     bare initializer-less decl no longer counts as a write (that was
+     inflating the slot's write count to 2 and blocking the collapse).
+     Residual: PasswordCheck's `var x20 = var_20h_2` restores a slot
+     whose spill store was already DCE'd (0 writes), a different pattern
+     not matched by the single-def collapse.
 
 ## Phase 6 — grow the corpus
 

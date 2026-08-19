@@ -98,9 +98,9 @@ export class Structurer {
     // Argument/return registers of THIS function's calling convention
     // (afcrj), not the drpj default-convention aliases.
     const cc = (this.r2 as any)?.getCallConventionRegs?.(irf.addr);
-    if (cc?.args?.length) {
+    if (cc && (cc.args?.length || cc.self)) {
       this.callArgRecovery.archModel().applyCallingConvention(
-        cc.args,
+        cc.args || [],
         cc.ret,
         cc.self,
       );
@@ -375,6 +375,24 @@ export class Structurer {
     } catch (e) { this.log.debug("suppressed: " + e); }
   }
 
+  /** Fields (name + offset) of the class whose method is at `addr`. */
+  private selfClassFieldsFor(
+    addr: number,
+  ): Array<{ name: string; offset: number }> | undefined {
+    const facts = (this.r2 as any)?.getClassFacts?.();
+    if (!Array.isArray(facts)) return undefined;
+    const cls = facts.find((c: any) =>
+      c.methods?.some((m: any) => m.addr === addr)
+    );
+    const fields = cls?.fields
+      ?.filter((f: any) =>
+        typeof f.name === "string" && typeof f.offset === "number" &&
+        f.offset > 0
+      )
+      .map((f: any) => ({ name: f.name, offset: f.offset }));
+    return fields?.length ? fields : undefined;
+  }
+
   private updateHelperContexts(
     irf: IRFunction,
     argSnapshots?: Map<number, Snapshot>,
@@ -385,6 +403,7 @@ export class Structurer {
       localVarMap: this.localVarMap,
       currentFunctionParams: (this as any).currentFunctionParams ||
         (irf.args as Array<{ name: string }>),
+      selfClassFields: this.selfClassFieldsFor(irf.addr),
     });
     this.instMapper.updateContext({
       currentInsts: this.currentInsts,

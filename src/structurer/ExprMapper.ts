@@ -22,6 +22,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   EnumConstExpr,
+  MemberAccessExpr,
   MemExpr,
   UnaryExpr,
   VarRefExpr,
@@ -44,6 +45,8 @@ export interface ExprMapperContext {
   currentFunctionParams?: Array<{ name: string; type?: TypeInfo }>;
   getArgRegisters: () => string[];
   arch?: ArchModel;
+  /** Fields of the class whose method is being decompiled (for self.field). */
+  selfClassFields?: Array<{ name: string; offset: number }>;
 }
 
 /**
@@ -205,6 +208,8 @@ export class ExprMapper {
       const mr = expr.memref;
       const devirtualized = this.devirtualizeConstantTable(mr, range);
       if (devirtualized) return devirtualized;
+      const fieldAccess = this.selfFieldAccess(mr, range);
+      if (fieldAccess) return fieldAccess;
       // Try to resolve to a local variable name if known: (base:offset) -> local name
       try {
         const localVarMap = this.ctx.localVarMap;
@@ -446,6 +451,29 @@ export class ExprMapper {
       );
     }
     return selected;
+  }
+
+  /**
+   * `*(self + off)` on a class method whose class layout is known renders
+   * as `self.field`. The base keeps its register name here (renamed to
+   * `self` by renameInputRegisters later); only offsets that hit a field
+   * exactly and non-indexed refs qualify.
+   */
+  private selfFieldAccess(
+    mr: IRMemoryRef,
+    range: AddrRange,
+  ): MemberAccessExpr | undefined {
+    const fields = this.ctx.selfClassFields;
+    const selfReg = this.archModel().selfRegisterName();
+    if (!fields?.length || !selfReg || !mr.base || mr.index) return undefined;
+    if (!this.archModel().sameRegister(mr.base.name, selfReg)) return undefined;
+    const field = fields.find((f) => f.offset === (mr.offset || 0));
+    if (!field) return undefined;
+    return new MemberAccessExpr(
+      range,
+      new VarRefExpr(range, mr.base.name),
+      field.name,
+    );
   }
 
   private absoluteAddressForMemoryRef(mr: IRMemoryRef): number | undefined {

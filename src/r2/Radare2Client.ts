@@ -273,10 +273,14 @@ export class Radare2Client implements Radare2Interface {
       : null;
     // r2 does not auto-assign the swift convention: for methods of a
     // swift binary's classes, self travels in cc.swift.self (x20 on
-    // arm64) in ADDITION to the normal argument registers.
+    // arm64) in ADDITION to the normal argument registers, and the
+    // typed-throws error pointer in cc.swift.error (x21). The sdb key is
+    // `cc.swift.self` inside the anal/cc namespace, not `swift.self`.
     if (result && this.isSwiftMethod(addr)) {
-      const self = this.cmd("k anal/cc/swift.self").trim();
+      const self = this.cmd("k anal/cc/cc.swift.self").trim();
       if (self) result.self = self;
+      const error = this.cmd("k anal/cc/cc.swift.error").trim();
+      if (error) result.error = error;
     }
     cache.set(addr, result);
     return result;

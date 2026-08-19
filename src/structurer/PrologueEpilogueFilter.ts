@@ -1130,6 +1130,7 @@ export class PrologueEpilogueFilter {
    * fixpoint since removing one dead store can make its inputs dead.
    */
   eliminateDeadCode(stmts: AstNode[]): void {
+    this.collapseSpillRestores(stmts);
     this.dropCounterTriples(stmts);
     for (let pass = 0; pass < 8; pass++) {
       if (!this.removeWriteOnly(stmts, this.genuineReads(stmts))) break;
@@ -1182,6 +1183,91 @@ export class PrologueEpilogueFilter {
       return;
     }
     this.collectReadNames(node, out);
+  }
+
+  /**
+   * Collapse callee-saved spill/restore temporaries: a slot written ONCE
+   * from a register (`slot = R1`) and read ONLY to restore a register
+   * (`R2 = slot`) becomes a direct `R2 = R1`, with the spill dropped, and
+   * an identity (`x = x`) is removed. Flattens `var_20h = self; x20 =
+   * var_20h` prologue/epilogue noise so the register keeps its value.
+   */
+  private collapseSpillRestores(stmts: AstNode[]): void {
+    const reads = new Map<string, number>();
+    const writes = new Map<string, number>();
+    const bump = (m: Map<string, number>, k: string) =>
+      m.set(k, (m.get(k) || 0) + 1);
+    this.forEachStatementList(stmts, (list) => {
+      for (const stmt of list) {
+        const rd = new Set<string>();
+        this.collectReadNames(stmt, rd);
+        for (const n of rd) bump(reads, n);
+        // A bare (initializer-less) declaration is not a definition.
+        if (
+          stmt.kind === AstKind.VariableDecl &&
+          !(stmt as VariableDeclNode).initializer
+        ) {
+          continue;
+        }
+        const t = this.declOrAssignTarget(stmt);
+        if (t) bump(writes, t);
+      }
+    });
+
+    this.forEachStatementList(stmts, (list) => {
+      for (let i = 0; i < list.length; i++) {
+        const src = this.simpleCopySource(list[i]);
+        if (!src) continue;
+        const slot = this.declOrAssignTarget(list[i]);
+        if (!slot || writes.get(slot) !== 1 || (reads.get(slot) || 0) !== 1) {
+          continue;
+        }
+        for (let j = i + 1; j < list.length; j++) {
+          if (this.simpleCopySource(list[j]) !== slot) continue;
+          const dst = this.declOrAssignTarget(list[j]);
+          if (!dst) break;
+          if (dst === src) {
+            list.splice(j, 1); // identity restore
+          } else {
+            this.retargetCopySource(list[j], src);
+          }
+          list.splice(i, 1);
+          i--;
+          break;
+        }
+      }
+    });
+  }
+
+  private declOrAssignTarget(stmt: AstNode): string | undefined {
+    if (stmt.kind === AstKind.VariableDecl) {
+      return (stmt as VariableDeclNode).name;
+    }
+    if (stmt.kind === AstKind.Assignment) {
+      return this.assignmentTargetName(stmt as AssignmentNode);
+    }
+    return undefined;
+  }
+
+  /** The source variable name of a plain `x = y` copy (decl or assign). */
+  private simpleCopySource(stmt: AstNode): string | undefined {
+    const value = stmt.kind === AstKind.VariableDecl
+      ? (stmt as VariableDeclNode).initializer
+      : stmt.kind === AstKind.Assignment
+      ? (stmt as AssignmentNode).value
+      : undefined;
+    return value && value.kind === AstKind.VarRef
+      ? (value as VarRefExpr).name
+      : undefined;
+  }
+
+  private retargetCopySource(stmt: AstNode, name: string): void {
+    const ref = new VarRefExpr([0, 0], name);
+    if (stmt.kind === AstKind.VariableDecl) {
+      (stmt as VariableDeclNode).initializer = ref;
+    } else if (stmt.kind === AstKind.Assignment) {
+      (stmt as AssignmentNode).value = ref;
+    }
   }
 
   /**
