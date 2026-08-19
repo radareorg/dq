@@ -1136,10 +1136,73 @@ export class PrologueEpilogueFilter {
    * fixpoint since removing one dead store can make its inputs dead.
    */
   eliminateDeadCode(stmts: AstNode[]): void {
+    this.removeDeadHoistedInitializers(stmts);
     this.collapseSpillRestores(stmts);
     this.dropCounterTriples(stmts);
     for (let pass = 0; pass < 8; pass++) {
       if (!this.removeWriteOnly(stmts, this.genuineReads(stmts))) break;
+    }
+  }
+
+  /**
+   * Drop dead statements that read a register before it is defined. A
+   * conditional-select or spill hoisted to the function top (e.g.
+   * `arg = (x21 & 1) ? *(x19+40) : *(x19+24)` emitted above `x21 = ...`)
+   * reads callee-saved registers that still hold incoming, meaningless
+   * values. When the assigned variable is never read AND the initializer has
+   * no call, a use of a not-yet-defined register marks it a mis-recovered
+   * artifact rather than a real result, so it is safe to remove — unlike a
+   * dead computation over already-defined values, which is kept as evidence.
+   * Scoped to the top-level statement list, where such hoisting occurs.
+   */
+  private removeDeadHoistedInitializers(stmts: AstNode[]): void {
+    const reads = this.genuineReads(stmts);
+    const defined = new Set<string>();
+    for (const argReg of this.arch.getArgumentRegisters()) {
+      for (const alias of this.arch.aliasesOf(argReg)) defined.add(alias);
+    }
+    for (let i = 0; i < stmts.length; i++) {
+      const stmt = stmts[i];
+      const isDecl = stmt.kind === AstKind.VariableDecl;
+      const isAssign = stmt.kind === AstKind.Assignment;
+      const target = this.declOrAssignTarget(stmt);
+      const value = isDecl
+        ? (stmt as VariableDeclNode).initializer
+        : isAssign
+        ? (stmt as AssignmentNode).value
+        : undefined;
+      const markDefined = () => {
+        if (!target) return;
+        for (const alias of this.isRegisterName(target)
+          ? this.arch.aliasesOf(target)
+          : [target]) {
+          defined.add(alias);
+        }
+      };
+
+      const storeThroughPointer = isAssign &&
+        (stmt as AssignmentNode).target.kind !== AstKind.VarRef;
+      if (
+        !target || !value || storeThroughPointer ||
+        this.isReadUnderAnyAlias(target, reads) || this.exprContainsCall(value)
+      ) {
+        if (value !== undefined) markDefined();
+        continue;
+      }
+
+      const rnames = new Set<string>();
+      this.collectReadNames(value, rnames);
+      rnames.delete(target);
+      const usesUndefinedRegister = Array.from(rnames).some((n) =>
+        this.isRegisterName(n) && !defined.has(n) &&
+        !this.arch.isPrologueOrSpecialRegister(n)
+      );
+      if (usesUndefinedRegister) {
+        stmts.splice(i, 1);
+        i--;
+        continue;
+      }
+      markDefined();
     }
   }
 

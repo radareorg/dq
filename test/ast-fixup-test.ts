@@ -108,3 +108,94 @@ assert(
     registerStmts[0].name === "x9" &&
     registerStmts[0].typeDesc.name === "int64_t",
 );
+
+// -- use-before-def elimination ----------------------------------------------
+{
+  const r: [number, number] = [0, 0];
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "A0", reg: "x0" }, { role_str: "SP", reg: "sp" }],
+    reg_info: [
+      { name: "x0", size: 64 },
+      { name: "x19", size: 64 },
+      { name: "x20", size: 64 },
+      { name: "x21", size: 64 },
+      { name: "sp", size: 64 },
+    ],
+  });
+  const filter = new PrologueEpilogueFilter(arch);
+  const remove = (stmts: any[]) =>
+    (filter as any).removeDeadHoistedInitializers(stmts);
+
+  // A dead csel hoisted above its inputs' definitions: `arg` is never read and
+  // reads x21/x19 before they are defined -> a mis-recovered artifact.
+  const deadHoisted = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "arg"),
+    new ConditionalExpr(
+      r,
+      new BinaryExpr(
+        r,
+        BinaryOperator.And,
+        new VarRefExpr(r, "x21"),
+        new ConstExpr(r, 1),
+      ) as any,
+      new VarRefExpr(r, "x19"),
+      new VarRefExpr(r, "x19"),
+    ),
+  );
+  const defineX21 = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "x21"),
+    new ConstExpr(r, 123),
+  );
+  const useX21 = new ReturnNode(r, new VarRefExpr(r, "x21"));
+  {
+    const stmts: any[] = [deadHoisted, defineX21, useX21];
+    remove(stmts);
+    assert(
+      "dead statement reading an undefined register is dropped",
+      stmts.length === 2 && stmts[0] === defineX21,
+    );
+  }
+
+  // A dead copy of an argument register is NOT use-before-def (args are live
+  // on entry), so this pass leaves it for the ordinary dead-store sweep.
+  {
+    const argCopy = new AssignmentNode(
+      r,
+      new VarRefExpr(r, "keep"),
+      new VarRefExpr(r, "x0"),
+    );
+    const stmts: any[] = [argCopy];
+    remove(stmts);
+    assert(
+      "dead copy of an argument register is preserved here",
+      stmts.length === 1,
+    );
+  }
+
+  // A dead computation over an already-defined register stays as evidence.
+  {
+    const defX20 = new AssignmentNode(
+      r,
+      new VarRefExpr(r, "x20"),
+      new ConstExpr(r, 5),
+    );
+    const deadOverDefined = new AssignmentNode(
+      r,
+      new VarRefExpr(r, "dead"),
+      new BinaryExpr(
+        r,
+        BinaryOperator.And,
+        new VarRefExpr(r, "x20"),
+        new ConstExpr(r, 1),
+      ) as any,
+    );
+    const stmts: any[] = [defX20, deadOverDefined];
+    remove(stmts);
+    assert(
+      "dead computation over a defined register is kept",
+      stmts.length === 2,
+    );
+  }
+}
