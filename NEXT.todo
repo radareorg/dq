@@ -217,6 +217,32 @@ S10. DONE (2026-08-19): AST dead-code elimination for the Swift/noise
      whose spill store was already DCE'd (0 writes), a different pattern
      not matched by the single-def collapse.
 
+## DONE — Phase 6 corpus round 1 (2026-08-19)
+
+Eight C programs, one construct each (test/bin/{struct-multi,union-tag,
+enum-switch,array-2d,varargs,float-math,func-ptr,unsigned-cmp}). Two
+PASS, six landed as documented XFAILs each pinning a distinct real bug:
+- struct-multi: PASS (compiler SROAs the struct; scalar sum/return
+  recover cleanly).
+- float-math: PASS after a fix — FP ESIL ops (F+/F-/F*/F/ and the
+  conversions I2D/D2I/D2F/F2D) now lift (was unlifted; F/ operand order
+  matched to r2's dst/src), FP-register constants decode to their double
+  value in a comment (2.0/1.5/3.0). New esil-parser unit tests cover it.
+- union-tag XFAIL: the *100 constant is dropped in the multiply fold
+  (first printf arg becomes argc * undefined-w8).
+- enum-switch XFAIL: string-pointer table (puts(table[c])) not
+  devirtualized, case literals lost (same class as if-chain/S3).
+- array-2d XFAIL: nested loops recover, but modulo-by-constant shows the
+  multiply-high magic instead of `% 3`, and stack-canary epilogue leaks.
+- varargs XFAIL: the variadic call loses all its arguments.
+- func-ptr XFAIL: indirect call through a register renders as `x2(...)`
+  with wrong/lost args and no callee identity.
+- unsigned-cmp XFAIL: unsigned `> 100` recovers, but the signed `< 0`
+  branch tests an undefined w19 (the second condition's input is lost).
+Suite: 36 PASS / 7 XFAIL. Each XFAIL is a concrete next target; the
+recovery bugs (union constant fold, varargs args, indirect-call args,
+unsigned-cmp phi) are the same class task 24 would harden.
+
 ## Phase 6 — grow the corpus
 
 25. Add test programs, one construct each, with goldens per arch:

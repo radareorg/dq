@@ -1,0 +1,9 @@
+# Multi-field struct; -O1 SROAs it into scalars, so the sum (6*argc) and
+# return (3*argc = z) must survive with the printf literal.
+program: struct-multi.c
+cflags: [-O1]
+checks:
+  - has: "sum %d"
+  - matches: \breturn\b
+  - matches: (printf|puts)\s*\(
+  - lacks: "goto"

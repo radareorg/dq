@@ -1,0 +1,11 @@
+# Nested loops over a 3x3 array, indexed with argc % 3. The nested loops
+# ARE recovered. BROKEN: modulo-by-constant renders as the multiply-high
+# magic (1431655766) instead of `% 3`, and stack-canary epilogue leaks.
+program: array-2d.c
+cflags: [-O1]
+status: broken
+checks:
+  - has: "total %d"
+  - count: {matches: '(for|while)\s*\(', min: 2}
+  - matches: '%\s*3\b'
+  - lacks: "stack_chk"

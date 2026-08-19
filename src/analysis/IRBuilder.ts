@@ -514,6 +514,28 @@ export class IRBuilder {
     return out.length >= 2 ? out : undefined;
   }
 
+  /** arm64/x86 floating-point register names (d0/s0/v0/q0/xmm0). */
+  private isFloatRegister(name: string): boolean {
+    return /^(?:[dsvq]\d+|xmm\d+|ymm\d+)$/i.test(name);
+  }
+
+  /** A double constant's readable value from its 64-bit pattern. */
+  private decodeDoubleBits(bits: number | bigint): string | undefined {
+    const u = (typeof bits === "bigint" ? bits : BigInt(bits)) &
+      ((1n << 64n) - 1n);
+    // Skip small integers that are not really floats (0, tiny counts).
+    if (u < 0x10000n) return undefined;
+    const buf = new ArrayBuffer(8);
+    const view = new DataView(buf);
+    view.setBigUint64(0, u, true);
+    const d = view.getFloat64(0, true);
+    if (!Number.isFinite(d) || d === 0) return undefined;
+    // Only annotate "clean" values (short decimal) to avoid noise on
+    // integers that merely look like doubles.
+    const str = Number.isInteger(d) ? `${d}.0` : `${d}`;
+    return str.length <= 12 ? str : undefined;
+  }
+
   private postProcessIR(fn: IRFunction): void {
     // Small evaluator to fold constant IRExpressions into ConstantExpression
     const evalExpr = (e: any): number | undefined => {
@@ -655,7 +677,10 @@ export class IRBuilder {
                   ? (this.r2 as any).getStringAt?.(value)
                   : undefined;
                 if (s && s.string) c.resolvedString = s.string;
-                else {
+                else if (this.isFloatRegister(rname)) {
+                  const dbl = this.decodeDoubleBits(folded);
+                  if (dbl !== undefined) (c as any).floatComment = dbl;
+                } else {
                   const ascii = this.packedAsciiString(folded);
                   if (ascii) (c as any).asciiString = ascii;
                 }
@@ -669,6 +694,20 @@ export class IRBuilder {
                   constRegs.set(rname, BigInt(Math.trunc(raw)) & ((1n << 64n) - 1n));
                 } else {
                   constRegs.delete(rname);
+                }
+              }
+              // A constant loaded directly into an FP register (fmov /
+              // movi) is a float literal — decode its bits for display.
+              if (
+                this.isFloatRegister(rname) &&
+                aexpr.src instanceof ConstantExpression &&
+                (aexpr.src.constant as any).floatComment === undefined
+              ) {
+                const dbl = this.decodeDoubleBits(
+                  aexpr.src.constant.value as any,
+                );
+                if (dbl !== undefined) {
+                  (aexpr.src.constant as any).floatComment = dbl;
                 }
               }
             }

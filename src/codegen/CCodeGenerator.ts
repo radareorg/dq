@@ -293,6 +293,11 @@ ${pad}}`;
         if (typeof ascii === "string") {
           return `${n.value} /* "${ascii}" */`;
         }
+        // A double constant loaded into an FP register: show its value.
+        const flt = (n as any).floatComment;
+        if (typeof flt === "string") {
+          return `${n.value} /* ${flt} */`;
+        }
         return `${n.value}`;
       }
       case AstKind.EnumConst: {

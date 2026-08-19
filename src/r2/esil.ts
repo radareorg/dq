@@ -35,12 +35,24 @@ function isHex(token: string): boolean {
 function isDec(token: string): boolean {
   return /^-?[0-9]+$/.test(token);
 }
+// Floating-point conversion tokens that look like identifiers but are ops.
+const FP_CONV_TOKENS = new Set([
+  "I2D",
+  "D2I",
+  "I2F",
+  "F2I",
+  "D2F",
+  "F2D",
+  "D2D",
+]);
+
 function isReg(token: string): boolean {
   // simple register/variable matcher: letters, digits, underscore, not an ESIL op
   return (
     /^[A-Za-z_][A-Za-z0-9_]*$/.test(token) &&
     !(token in ESIL_TO_BINARY) &&
-    !(token in ESIL_TO_UNARY)
+    !(token in ESIL_TO_UNARY) &&
+    !FP_CONV_TOKENS.has(token)
   );
 }
 
@@ -546,12 +558,67 @@ export class EsilParser {
         continue;
       }
 
+      // Floating-point ops (arm64 scvtf/fcvt/fadd/fmul, x86 sse). r2
+      // spells conversions with a size operand for the wide ones.
+      if (this.liftFloatOp(tk, stack)) {
+        i++;
+        continue;
+      }
+
       // Unrecognized token: record it so callers can mark the instruction
       // as (partially) unlifted, then skip.
       this.log.warn(`Skipping unrecognized ESIL token: ${tk}`);
       this.unliftedTokens.push(tk);
       i++;
     }
+  }
+
+  /**
+   * Lift a floating-point ESIL op. Binary FP arithmetic (F+, F-, F*, F/)
+   * maps to the arithmetic operators; comparisons (F==, F<, F<=) to
+   * comparison operators. Conversions (I2D/D2I/I2F/F2I and the
+   * size-carrying D2F/F2D) pass the numeric value through — reflow does
+   * not model FP width, so the cast is implicit in the C output. Returns
+   * false for tokens that are not FP ops.
+   */
+  private liftFloatOp(tk: string, stack: IRExpression[]): boolean {
+    const fpBinary: Record<string, BinaryOperator> = {
+      "F+": BinaryOperator.Add,
+      "F-": BinaryOperator.Sub,
+      "F*": BinaryOperator.Mul,
+      "F/": BinaryOperator.Div,
+      "F==": BinaryOperator.Eq,
+      "F!=": BinaryOperator.Ne,
+      "F<": BinaryOperator.Lt,
+      "F<=": BinaryOperator.Le,
+      "F>": BinaryOperator.Gt,
+      "F>=": BinaryOperator.Ge,
+    };
+    if (tk in fpBinary) {
+      // Same order as integer binary ops: first pop is the left operand
+      // (dst), second is the right (src). r2 float ops compute dst OP src.
+      const left = stack.pop();
+      const right = stack.pop();
+      if (!left || !right) return false;
+      stack.push(new BinaryOpExpression(fpBinary[tk], left, right));
+      return true;
+    }
+    // Size-carrying conversions pop (value, size); pass the value.
+    if (tk === "D2F" || tk === "F2D") {
+      const value = stack.pop();
+      stack.pop(); // size operand
+      if (!value) return false;
+      stack.push(value);
+      return true;
+    }
+    // Single-operand conversions pass the value through.
+    if (["I2D", "D2I", "I2F", "F2I", "F2I", "D2D"].includes(tk)) {
+      const value = stack.pop();
+      if (!value) return false;
+      stack.push(value);
+      return true;
+    }
+    return false;
   }
 
   /**

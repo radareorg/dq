@@ -104,6 +104,17 @@ export class ExprMapper {
         (out as any).asciiComment = (expr.constant as any).asciiString;
         return out;
       }
+      // A decoded double constant: keep the numeric value, carry the
+      // readable float as a comment.
+      if ((expr.constant as any).floatComment) {
+        const out = new ConstExpr(
+          range,
+          expr.constant.value as any,
+          expr.constant.typeInfo,
+        );
+        (out as any).floatComment = (expr.constant as any).floatComment;
+        return out;
+      }
       // Try resolving address-like constants to string symbols first (symbol-first approach)
       const val = expr.constant.value as any;
       if (typeof val === "number" || typeof val === "bigint") {

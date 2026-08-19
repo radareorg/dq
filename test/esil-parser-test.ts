@@ -108,6 +108,45 @@ function runTests(): void {
     );
   });
 
+  // Floating-point arithmetic: "d1,d0,F/" computes d0 / d1 (dst / src).
+  test("Float division operand order", () => {
+    const expr = parser.parse("d1,d0,F/");
+    return assertExpr(
+      expr,
+      new BinaryOpExpression(
+        BinaryOperator.Div,
+        new RegisterExpression({ name: "d0", size: 64 }),
+        new RegisterExpression({ name: "d1", size: 64 }),
+      ),
+    );
+  });
+
+  // Float multiply lifts to Mul.
+  test("Float multiply", () => {
+    const expr = parser.parse("d2,d0,F*");
+    return assertExpr(
+      expr,
+      new BinaryOpExpression(
+        BinaryOperator.Mul,
+        new RegisterExpression({ name: "d0", size: 64 }),
+        new RegisterExpression({ name: "d2", size: 64 }),
+      ),
+    );
+  });
+
+  // Size-carrying conversion F2D passes the value through, dropping size.
+  test("Float conversion passes value through", () => {
+    const expr = parser.parse("64,d0,F2D");
+    return expr instanceof RegisterExpression &&
+      (expr as RegisterExpression).register.name === "d0";
+  });
+
+  // The whole float chain lifts with no unlifted tokens.
+  test("Float chain has no unlifted tokens", () => {
+    parser.parse("64,d0,F2D,64,d2,F2D,F*,D2F,d0,=");
+    return parser.unliftedTokens.length === 0;
+  });
+
   // Memory load test
   test("Memory load", () => {
     const expr = parser.parse("rax,[8]");

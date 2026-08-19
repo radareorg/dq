@@ -314,6 +314,10 @@ export class SwiftCodeGenerator implements CodeGenerator {
         if (typeof ascii === "string") {
           return `${n.value} /* "${ascii}" */`;
         }
+        const flt = (n as any).floatComment;
+        if (typeof flt === "string") {
+          return `${n.value} /* ${flt} */`;
+        }
         return `${n.value}`;
       }
       case AstKind.EnumConst:

@@ -1,0 +1,12 @@
+# Enum switch returning puts(literal). -O1 lowers it to a string-pointer
+# table indexed by (argc & 3). BROKEN: the table is not devirtualized, so
+# the case literals (red/green/blue/white) never appear.
+program: enum-switch.c
+cflags: [-O1]
+status: broken
+checks:
+  - has: "red"
+  - has: "green"
+  - has: "blue"
+  - has: "white"
+  - lacks: "goto"

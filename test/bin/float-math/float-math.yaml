@@ -1,0 +1,13 @@
+# Double arithmetic (x*1.5 + 2.0, then /3.0) with printf %f. FP conversion
+# and arithmetic ESIL ops lift to plain operators, and double constants
+# are decoded to their readable value in a comment.
+program: float-math.c
+cflags: [-O1]
+checks:
+  - has: "result %f"
+  - lacks: "D2F"
+  - lacks: "D2I"
+  - lacks-match: unlifted
+  - matches: '/\*\s*1\.5\s*\*/'
+  - matches: '/\*\s*2\.0\s*\*/'
+  - matches: '/\*\s*3\.0\s*\*/'
