@@ -757,6 +757,70 @@ export class IRBuilder {
       }
     }
 
+    this.coalesceSmallStringHalves(fn);
     this.log.debug(`Post-processed IR for function ${fn.name}`);
+  }
+
+  /**
+   * Swift/Rust small strings longer than 8 bytes are materialized as two
+   * 64-bit immediates: a low half of 8 payload bytes and a high half whose
+   * top byte is the discriminator (0xE0|len). Each half is decoded on its own
+   * to `/* "password" *​/` and `/* "123" *​/`, which hides that together they
+   * spell one literal. Pair a high half (carrying the total length) with its
+   * nearest low-half sibling and rewrite BOTH comments to the full string, so
+   * a `cmp/ccmp` against the two halves reads as one `== "password123"`.
+   */
+  private coalesceSmallStringHalves(fn: IRFunction): void {
+    type Half = { c: any; value: bigint; addr: number };
+    const halves: Half[] = [];
+    const mask64 = (1n << 64n) - 1n;
+    for (const bb of fn.basicBlocks.values()) {
+      for (const inst of bb.instructions) {
+        const exprs = inst.exprs && inst.exprs.length
+          ? inst.exprs
+          : (inst.expr ? [inst.expr] : []);
+        for (const e of exprs) {
+          if (!(e instanceof AssignExpression)) continue;
+          const src = (e as any).src;
+          if (!(src instanceof ConstantExpression)) continue;
+          const c = src.constant as any;
+          if (typeof c.asciiString !== "string") continue;
+          const raw = typeof c.value === "bigint"
+            ? c.value
+            : BigInt(Math.trunc(Number(c.value)));
+          halves.push({ c, value: raw & mask64, addr: inst.addr });
+        }
+      }
+    }
+    if (halves.length < 2) return;
+
+    for (const hi of halves) {
+      const msb = (hi.value >> 56n) & 0xffn;
+      if (msb < 0xe0n || msb > 0xefn) continue; // not a high half
+      const len = Number(msb & 0x0fn);
+      if (len <= 8 || len > 15) continue; // fits in one word, or invalid
+      const hiPayload = this.packedAsciiString(hi.value);
+      if (hiPayload === undefined || hiPayload.length !== len - 8) continue;
+
+      // Nearest low half: exactly 8 printable payload bytes, no discriminator.
+      let best: Half | undefined;
+      let bestDist = 128; // sibling immediates are only a few insts apart
+      for (const lo of halves) {
+        if (lo === hi) continue;
+        const loMsb = (lo.value >> 56n) & 0xffn;
+        if (loMsb >= 0xe0n && loMsb <= 0xefn) continue;
+        const loPayload = this.packedAsciiString(lo.value);
+        if (loPayload === undefined || loPayload.length !== 8) continue;
+        const dist = Math.abs(lo.addr - hi.addr);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = lo;
+        }
+      }
+      if (!best) continue;
+      const full = this.packedAsciiString(best.value)! + hiPayload;
+      hi.c.asciiString = full;
+      best.c.asciiString = full;
+    }
   }
 }
