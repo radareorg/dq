@@ -18,6 +18,7 @@ import { TypeInfo } from "../ir/IR.ts";
 import { FunctionType, TypeKind } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import { decodeFunctionSignature } from "../types/SwiftMangling.ts";
+import { swiftTypeNameFromMangled } from "../utils/SymbolName.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 
@@ -411,16 +412,31 @@ export class Structurer {
   ): Array<{ name: string; offset: number }> | undefined {
     const facts = (this.r2 as any)?.getClassFacts?.();
     if (!Array.isArray(facts)) return undefined;
-    const cls = facts.find((c: any) =>
+    // Prefer an explicit method-address match; Swift closures/methods are not
+    // in the class method list, so fall back to the enclosing type parsed from
+    // the mangled name (PasswordCheck.ContentView.body... -> ContentView).
+    let cls = facts.find((c: any) =>
       c.methods?.some((m: any) => m.addr === addr)
     );
-    const fields = cls?.fields
-      ?.filter((f: any) =>
-        typeof f.name === "string" && typeof f.offset === "number" &&
-        f.offset > 0
-      )
-      .map((f: any) => ({ name: f.name, offset: f.offset }));
-    return fields?.length ? fields : undefined;
+    if (!cls) {
+      const typeName = swiftTypeNameFromMangled(
+        (this.r2 as any)?.getMangledName?.(addr),
+      );
+      if (typeName) {
+        cls = facts.find((c: any) =>
+          (c.classname || c.name) === typeName
+        );
+      }
+    }
+    if (!cls?.fields) return undefined;
+    // r2 omits a zero offset in JSON; the first field with no offset sits at 0.
+    const fields = cls.fields
+      .filter((f: any) => typeof f.name === "string")
+      .map((f: any) => ({
+        name: f.name,
+        offset: typeof f.offset === "number" ? f.offset : 0,
+      }));
+    return fields.length ? fields : undefined;
   }
 
   private updateHelperContexts(

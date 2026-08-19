@@ -64,6 +64,44 @@ export function swiftNameFromMangled(mangled: string | undefined): string | unde
   return name;
 }
 
+/**
+ * The enclosing nominal type of a Swift mangled symbol, e.g.
+ * `_$s13PasswordCheck11ContentViewV4bodyQrvg...` -> `PasswordCheck.ContentView`.
+ * The type name is the run of leading identifiers up to the first nominal-kind
+ * marker (V struct / C class / O enum) that separates the type from its
+ * members. Returns undefined for free functions (no such marker) or non-Swift
+ * symbols.
+ */
+export function swiftTypeNameFromMangled(
+  mangled: string | undefined,
+): string | undefined {
+  if (!mangled) return undefined;
+  const m = mangled.trim().match(/^_?\$s(.+)$/);
+  if (!m) return undefined;
+  const body = m[1];
+  const parts: string[] = [];
+  let i = 0;
+  while (i < body.length) {
+    if (/[0-9]/.test(body[i])) {
+      let n = 0;
+      while (i < body.length && /[0-9]/.test(body[i])) {
+        n = n * 10 + Number(body[i]);
+        i++;
+      }
+      if (n <= 0 || i + n > body.length) return undefined;
+      parts.push(body.slice(i, i + n));
+      i += n;
+      continue;
+    }
+    // A nominal-kind marker followed by another identifier ends the type name.
+    if (/[VCO]/.test(body[i]) && i + 1 < body.length && /[0-9]/.test(body[i + 1])) {
+      return parts.length ? parts.join(".") : undefined;
+    }
+    break;
+  }
+  return undefined;
+}
+
 /** True for LLVM coverage / profiling instrumentation symbols. */
 export function isInstrumentationSymbol(name: string): boolean {
   const bare = stripFlagPrefix(name);

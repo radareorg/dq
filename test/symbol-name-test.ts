@@ -5,6 +5,7 @@ import {
   humanizeSymbolName,
   isInstrumentationSymbol,
   swiftNameFromMangled,
+  swiftTypeNameFromMangled,
   symbolToCIdentifier,
 } from "../src/utils/SymbolName.ts";
 
@@ -123,4 +124,15 @@ assert(
 assert(
   "single-component mangling yields nothing",
   swiftNameFromMangled("_$s4mainySbF") === undefined,
+);
+
+// Enclosing type name (for linking a method/closure to its class fields).
+assertEq(
+  "type of a member closure",
+  swiftTypeNameFromMangled("_$s13PasswordCheck11ContentViewV4bodyQrvg…yycfU_")!,
+  "PasswordCheck.ContentView",
+);
+assert(
+  "free function has no enclosing type",
+  swiftTypeNameFromMangled("_$s4main10isPasswordySbSSF") === undefined,
 );

@@ -512,16 +512,50 @@ export class ExprMapper {
     range: AddrRange,
   ): MemberAccessExpr | undefined {
     const fields = this.ctx.selfClassFields;
-    const selfReg = this.archModel().selfRegisterName();
-    if (!fields?.length || !selfReg || !mr.base || mr.index) return undefined;
-    if (!this.archModel().sameRegister(mr.base.name, selfReg)) return undefined;
+    if (!fields?.length || !mr.base || mr.index) return undefined;
+    if (!this.isSelfBase(mr.base.name)) return undefined;
     const field = fields.find((f) => f.offset === (mr.offset || 0));
     if (!field) return undefined;
     return new MemberAccessExpr(
       range,
-      new VarRefExpr(range, mr.base.name),
+      new VarRefExpr(range, "self"),
       field.name,
     );
+  }
+
+  /**
+   * True when `regName` names the instance `self`: the ABI self register, or
+   * (for a class-associated function whose self is passed as the context
+   * argument) the first argument register or a callee-saved copy of it
+   * (`mov x19, x0`).
+   */
+  private isSelfBase(regName: string): boolean {
+    const arch = this.archModel();
+    const selfReg = arch.selfRegisterName();
+    if (selfReg && arch.sameRegister(regName, selfReg)) return true;
+    if (!this.ctx.selfClassFields?.length) return false;
+    const arg1 = this.ctx.getArgRegisters()[0];
+    if (!arg1) return false;
+    if (arch.sameRegister(regName, arg1)) return true;
+    return this.isRegisterCopyOf(regName, arg1);
+  }
+
+  /** A straight `regName = srcReg` copy exists in the current function. */
+  private isRegisterCopyOf(regName: string, srcReg: string): boolean {
+    const arch = this.archModel();
+    for (const inst of this.ctx.currentInsts) {
+      if (!(inst.expr instanceof AssignExpression)) continue;
+      const dst = inst.expr.dst;
+      const src = inst.expr.src;
+      if (
+        dst instanceof RegisterExpression && src instanceof RegisterExpression &&
+        arch.sameRegister(dst.register.name, regName) &&
+        arch.sameRegister(src.register.name, srcReg)
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private absoluteAddressForMemoryRef(mr: IRMemoryRef): number | undefined {
