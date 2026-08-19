@@ -621,10 +621,30 @@ export class ExprMapper {
         return undefined;
       }
       const delta = typeof flag.addr === "number" ? addr - flag.addr : 0;
+      const synthetic = this.syntheticGlobalName(flag.name, delta);
+      if (synthetic) return synthetic;
       return delta > 0 ? `${flag.name} + ${delta}` : flag.name;
     } catch (e) {
       return undefined;
     }
+  }
+
+  /**
+   * A generic section/segment flag (`section.9.__DATA.__common`,
+   * `segment.__DATA`) marks an anonymous global that r2 could not name; the
+   * raw `flag + delta` form is noisy. Synthesize a stable per-offset name from
+   * the section basename so `*(section.9.__DATA.__common + 60)` reads as
+   * `*(global.common60)`. Real symbols (anything else) are left untouched.
+   */
+  private syntheticGlobalName(
+    flagName: string,
+    delta: number,
+  ): string | undefined {
+    const section = flagName.match(/^section\.\d+\.[^.]+\.(_*)([A-Za-z0-9_]+)$/);
+    if (section) return `global.${section[2]}${delta}`;
+    const segment = flagName.match(/^segment\.(_*)([A-Za-z0-9_]+)$/);
+    if (segment) return `global.${segment[2]}${delta}`;
+    return undefined;
   }
 
   /** Width-based display type for a raw register (profile fact, not a guess). */

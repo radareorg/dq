@@ -86,3 +86,35 @@ assert(
   "named folded address renders as symbol",
   namedStore === "*(obj.ls_options_H) = w8;",
 );
+
+// A generic section flag (r2 could not name the global) becomes a stable
+// per-offset global name instead of the noisy `flag + delta` form.
+const sectionStore = mappedStore({
+  cmd(command: string) {
+    if (command.startsWith("fdj")) {
+      return JSON.stringify({
+        name: "section.9.__DATA.__common",
+        addr: 0x10000c000,
+      });
+    }
+    return "";
+  },
+});
+assert(
+  "section-flag global renders as global.<name><offset>",
+  sectionStore === "*(global.common212) = w8;",
+);
+
+// A real symbol flag is left untouched (only section/segment flags rewrite).
+const symbolStore = mappedStore({
+  cmd(command: string) {
+    if (command.startsWith("fdj")) {
+      return JSON.stringify({ name: "obj.optind", addr: 0x10000c0d4 });
+    }
+    return "";
+  },
+});
+assert(
+  "named symbol flag is not rewritten",
+  symbolStore === "*(obj.optind) = w8;",
+);
