@@ -33,6 +33,21 @@ export class Config {
     "reflow.export": true,
     "reflow.output.format": "plain", // plain|json|offset|chelpers
   };
+  // Possible values per key, shown by `pdqe key=?` (r2 `e` semantics).
+  // Keys listed here are queryable even without a default (e.g. tri-state
+  // booleans like reflow.humanize where unset means "auto").
+  private options: Record<string, string[]> = {
+    "reflow.debug": ["debug", "info", "warn", "error"],
+    "reflow.lang": ["C", "python", "swift"],
+    "reflow.passes": ["ConstProp", "MemLift", "DCE"],
+    "reflow.humanize": ["true", "false"],
+    "reflow.deadcode": ["true", "false"],
+    "reflow.elide.arc": ["true", "false"],
+    "reflow.analysis.reachingdefs": ["true", "false"],
+    "reflow.analysis.loops": ["true", "false"],
+    "reflow.export": ["true", "false"],
+    "reflow.output.format": ["plain", "json", "offset", "chelpers"],
+  };
   private listeners: Array<(key: string, value: ConfigValue) => void> = [];
 
   onChange(cb: (key: string, value: ConfigValue) => void): () => void {
@@ -53,7 +68,12 @@ export class Config {
 
   has(key: string): boolean {
     return this.store.has(key) ||
-      Object.prototype.hasOwnProperty.call(this.defaults, key);
+      Object.prototype.hasOwnProperty.call(this.defaults, key) ||
+      Object.prototype.hasOwnProperty.call(this.options, key);
+  }
+
+  getOptions(key: string): string[] | undefined {
+    return this.options[key];
   }
 
   get(key: string): ConfigValue | undefined {

@@ -389,6 +389,7 @@ function pdq(arg: string): boolean {
         console.log("pdqe            : list config variables");
         console.log("pdqe key        : show value for key");
         console.log("pdqe key=value  : set value for key");
+        console.log("pdqe key=?      : show possible values for key");
         console.log(
           "Keys: reflow.debug=[debug|info|warn|error], reflow.lang=[C|python|swift], reflow.humanize=[true|false] (demangled-name cleanup; default on for swift), reflow.deadcode=[true|false] (dead-store/counter elimination; default on), reflow.elide.arc=[true|false] (drop ARC/exclusivity calls; default on), reflow.passes=ConstProp,MemLift,DCE,...",
         );
@@ -404,6 +405,17 @@ function pdq(arg: string): boolean {
   return true;
 }
 
+function printConfigOptions(key: string): void {
+  const opts = GlobalConfig.getOptions(key);
+  if (!opts) {
+    console.log(`No known values for ${key}`);
+    return;
+  }
+  for (const o of opts) {
+    console.log(o);
+  }
+}
+
 function handleConfigCommand(expr: string): void {
   const s = expr.trim();
   // No args: list all
@@ -411,14 +423,40 @@ function handleConfigCommand(expr: string): void {
     console.log(GlobalConfig.toListing());
     return;
   }
+  // pdqe? : show help
+  if (s === "?") {
+    console.log("Usage: pdqe [key][=value] - reflow configuration variables");
+    console.log("pdqe            : list config variables");
+    console.log("pdqe key        : show value for key");
+    console.log("pdqe key?       : show possible values for key");
+    console.log("pdqe key=value  : set value for key");
+    console.log("pdqe key=?      : show possible values for key");
+    return;
+  }
+  const eq = s.indexOf("=");
   // Query value: key or key?
-  if (!s.includes("=")) {
-    const key = s.endsWith("?") ? s.slice(0, -1) : s;
+  if (eq === -1) {
+    const wantsOptions = s.endsWith("?");
+    const key = wantsOptions ? s.slice(0, -1) : s;
     if (!GlobalConfig.has(key)) {
       console.log(`Unknown key: ${key}`);
       return;
     }
-    console.log(`${key} = ${GlobalConfig.getString(key)}`);
+    if (wantsOptions) {
+      printConfigOptions(key);
+      return;
+    }
+    console.log(`${key} = ${GlobalConfig.getString(key) ?? ""}`);
+    return;
+  }
+  // key=? : list possible values instead of setting
+  const qkey = s.slice(0, eq).trim();
+  if (s.slice(eq + 1).trim() === "?") {
+    if (!GlobalConfig.has(qkey)) {
+      console.log(`Unknown key: ${qkey}`);
+      return;
+    }
+    printConfigOptions(qkey);
     return;
   }
   // Set key=value
