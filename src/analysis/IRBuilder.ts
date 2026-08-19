@@ -418,8 +418,8 @@ export class IRBuilder {
    */
   private foldWithKnownRegisters(
     src: any,
-    constRegs: Map<string, number>,
-  ): number | undefined {
+    constRegs: Map<string, bigint>,
+  ): bigint | undefined {
     const MASK64 = (1n << 64n) - 1n;
     const evalBig = (e: any): bigint | undefined => {
       if (e instanceof ConstantExpression) {
@@ -430,9 +430,7 @@ export class IRBuilder {
       }
       if (e instanceof RegisterExpression) {
         const known = constRegs.get(e.register.name);
-        return known === undefined
-          ? undefined
-          : BigInt(Math.trunc(known)) & MASK64;
+        return known === undefined ? undefined : known & MASK64;
       }
       if (e instanceof BinaryOpExpression) {
         const l = evalBig(e.left);
@@ -470,21 +468,35 @@ export class IRBuilder {
     // A plain register copy carries no new information; only fold real
     // computations.
     if (src instanceof RegisterExpression) return undefined;
-    const folded = evalBig(src);
-    if (folded === undefined) return undefined;
-    const asNumber = Number(folded);
-    return Number.isSafeInteger(asNumber) ? asNumber : undefined;
+    return evalBig(src);
+  }
+
+  /** Fit a folded 64-bit value into a JS number when it stays exact. */
+  private foldedConstantValue(folded: bigint): number | bigint {
+    // Sign-extend 64-bit so negative constants keep their C reading.
+    const signed = folded >= (1n << 63n) ? folded - (1n << 64n) : folded;
+    const asNumber = Number(signed);
+    return Number.isSafeInteger(asNumber) ? asNumber : folded;
   }
 
   /**
    * Decode a register constant whose little-endian bytes spell a short
    * printable ASCII run (Swift/Rust build short strings from packed
-   * immediates). Returns undefined unless every byte up to the first NUL
-   * is printable and everything after is zero.
+   * immediates). Printable bytes up to the first NUL become the string;
+   * after that only zero padding is allowed, except a single Swift
+   * small-string discriminator byte (0xE0|len, len 0..15) in the most
+   * significant position — that byte marks a String's high half (e.g.
+   * "123" + 0xEB for the tail of "password123").
    */
-  private packedAsciiString(value: number): string | undefined {
-    if (!Number.isSafeInteger(value) || value <= 0) return undefined;
-    let big = BigInt(value);
+  private packedAsciiString(value: number | bigint): string | undefined {
+    const full = (typeof value === "bigint" ? value : BigInt(value)) &
+      ((1n << 64n) - 1n);
+    if (full <= 0n) return undefined;
+    // A Swift small-string high half carries the discriminator (0xE0|len)
+    // in the top byte; strip it before decoding so the payload is read.
+    const msb = (full >> 56n) & 0xffn;
+    const hasDiscriminator = msb >= 0xe0n && msb <= 0xefn;
+    let big = hasDiscriminator ? full & ((1n << 56n) - 1n) : full;
     let out = "";
     while (big > 0n) {
       const byte = Number(big & 0xffn);
@@ -493,7 +505,7 @@ export class IRBuilder {
       if (byte < 0x20 || byte > 0x7e) return undefined;
       out += String.fromCharCode(byte);
     }
-    // Everything after the first NUL must be zero padding.
+    // After the first NUL, only zero padding may remain.
     if (big !== 0n) return undefined;
     return out.length >= 2 ? out : undefined;
   }
@@ -606,7 +618,7 @@ export class IRBuilder {
     // Loop through all instructions to enhance memory references and control flow
     for (const bb of fn.basicBlocks.values()) {
       // registers holding known constants within this block
-      const constRegs = new Map<string, number>();
+      const constRegs = new Map<string, bigint>();
       for (const inst of bb.instructions) {
         if (!inst.expr) continue;
 
@@ -632,23 +644,28 @@ export class IRBuilder {
               const rname = aexpr.dst.register.name;
               const folded = this.foldWithKnownRegisters(aexpr.src, constRegs);
               if (folded !== undefined) {
-                const c = new IRConstant(folded, 64);
-                const s = (this.r2 as any).getStringAt?.(folded);
+                constRegs.set(rname, folded);
+                const value = this.foldedConstantValue(folded);
+                const c = new IRConstant(value, 64);
+                const s = typeof value === "number"
+                  ? (this.r2 as any).getStringAt?.(value)
+                  : undefined;
                 if (s && s.string) c.resolvedString = s.string;
                 else {
                   const ascii = this.packedAsciiString(folded);
                   if (ascii) (c as any).asciiString = ascii;
                 }
                 aexpr.src = new ConstantExpression(c);
-              }
-              // Record or invalidate this register's known value.
-              const v = (aexpr.src as any)?.constant !== undefined
-                ? Number((aexpr.src as any).constant.value)
-                : undefined;
-              if (v !== undefined && Number.isFinite(v)) {
-                constRegs.set(rname, v);
               } else {
-                constRegs.delete(rname);
+                // A non-constant assignment invalidates the tracked value.
+                const raw = (aexpr.src as any)?.constant?.value;
+                if (typeof raw === "bigint") {
+                  constRegs.set(rname, raw & ((1n << 64n) - 1n));
+                } else if (typeof raw === "number" && Number.isFinite(raw)) {
+                  constRegs.set(rname, BigInt(Math.trunc(raw)) & ((1n << 64n) - 1n));
+                } else {
+                  constRegs.delete(rname);
+                }
               }
             }
 

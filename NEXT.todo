@@ -111,15 +111,20 @@ S2. DONE (2026-08-19): CFGNormalizer.dropTrapGuards removes
     exact (x >> bit) & 1 form, and a new dropFallthroughGotos pass
     removes if-arm gotos that target the directly following statement.
     Point.norm1 decompiles semantically exactly; swift-norm1 PASSES.
-S3. Packed values: DONE for the scalar case — postProcessIR now folds
-    mov/movk chains through the block-constant tracker (BigInt eval)
-    and annotates printable packed immediates: `465674792307 /*
-    "small" */`. Remaining: Swift Strings are TWO-register values
-    (payload + discriminator) selected by csel PAIRS and returned in
-    x0/x1 — needs multi-register value tracking to render classify()
-    as a string select (swift-classify.yaml XFAIL). r2's `/azj` finds
-    the construction sites too but merges adjacent runs ("bigsmall");
-    the decompiler-side fold is more precise.
+S3. Packed values: DONE for scalars AND small-string halves
+    (2026-08-19). postProcessIR folds mov/movk chains through a BigInt
+    block-constant tracker (values stored as bigint end to end, so
+    64-bit discriminated halves keep full precision) and annotates
+    printable packed immediates. packedAsciiString recognizes the Swift
+    small-string discriminator (top byte 0xE0|len) and strips it so both
+    halves decode: PasswordCheck's compare reads `wrappedValue.getter()
+    == /* "password" */ && x20 == /* "123" */` — the "password123" check
+    is legible. Remaining (hard half, still swift-classify XFAIL): (a)
+    COMBINE the two annotated halves into one "password123" literal and
+    (b) track two-register String VALUES through csel PAIRS and x0/x1
+    returns so classify() renders as a string select and the compare
+    becomes `input == "password123"`. Needs multi-register value
+    tracking (overlaps task 24 / S7).
 S4. Packed struct args: Point(x,y) travels as one register; demangled
     signatures give the layout for field extraction
     (swift-norm1.yaml XFAIL).
