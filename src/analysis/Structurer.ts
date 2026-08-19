@@ -246,6 +246,13 @@ export class Structurer {
       this.prologueFilter.removeRuntimeNoiseCalls(fnNode.body.statements);
     }
     let filtered = this.prologueFilter.filter(fnNode.body.statements);
+    // Forward a parameter stashed in a callee-saved register (mov x19, x0)
+    // into its uses before dead-code removal drops the now-unread copy.
+    this.astFixup.propagateParameterCopies(
+      filtered,
+      this.callArgRecovery.archModel(),
+      sig.parameters,
+    );
     this.prologueFilter.removeRedundantArgAssignments(filtered);
     this.prologueFilter.removeNumericArgAssignments(filtered);
     this.prologueFilter.fixReturnExpression(filtered);

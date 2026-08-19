@@ -116,6 +116,150 @@ export class AstFixup {
     this.removeUnreadRegisterAssignments(stmts, arch);
   }
 
+  /**
+   * Propagate a parameter stashed in a callee-saved register into its uses.
+   * At -O1 the compiler keeps an argument alive across calls by copying it
+   * into a callee-saved register (`mov x19, x0`) and later reading a possibly
+   * narrower alias (`cmp w19, 4`). The copy is pure — its value is a function
+   * parameter, which never changes — so it may be forwarded across calls and
+   * branches, unlike the general straight-line folding above. Substituting the
+   * parameter name here lets the now-dead copy fall to later dead-code removal
+   * and turns `if (w19 <= 4)` into `if (argc <= 4)`.
+   */
+  propagateParameterCopies(
+    stmts: AstNode[],
+    arch: ArchModel,
+    parameters: ReadonlyArray<{ name: string }>,
+  ): void {
+    // Replacement value for each register alias: a VarRef spelling the source
+    // parameter. Only pure parameter references are tracked, so entries stay
+    // valid across calls and control flow (parameters are immutable).
+    const values = new Map<string, VarRefExpr>();
+
+    const paramNameFor = (regName: string): string | undefined => {
+      const index = arch.argumentIndex(regName);
+      return index >= 0 ? parameters[index]?.name : undefined;
+    };
+
+    const kill = (regName: string) => {
+      for (const alias of arch.aliasesOf(regName)) values.delete(alias);
+    };
+
+    const substitute = (node: any): any => {
+      if (!node || typeof node !== "object") return node;
+      if (Array.isArray(node)) {
+        for (let i = 0; i < node.length; i++) node[i] = substitute(node[i]);
+        return node;
+      }
+      if (node.kind === AstKind.VarRef) {
+        const ref = node as VarRefExpr;
+        if (arch.isRegister(ref.name)) {
+          for (const alias of arch.aliasesOf(ref.name)) {
+            const replacement = values.get(alias);
+            if (replacement) {
+              return new VarRefExpr(ref.addrRange, replacement.name, ref.typeInfo);
+            }
+          }
+        }
+        return node;
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (
+          key === "kind" || key === "addrRange" || key === "typeInfo" ||
+          key === "annotation"
+        ) {
+          continue;
+        }
+        if (value && typeof value === "object") node[key] = substitute(value);
+      }
+      return node;
+    };
+
+    // Registers assigned anywhere within a subtree; used to invalidate copies
+    // a branch may overwrite before merging control back.
+    const assignedRegisters = (node: any, out: Set<string>): void => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node) assignedRegisters(item, out);
+        return;
+      }
+      if (node.kind === AstKind.Assignment) {
+        const target = (node as AssignmentNode).target;
+        if (target instanceof VarRefExpr && arch.isRegister(target.name)) {
+          for (const alias of arch.aliasesOf(target.name)) out.add(alias);
+        }
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "addrRange" || key === "typeInfo") continue;
+        if (value && typeof value === "object") assignedRegisters(value, out);
+      }
+    };
+
+    const killSubtree = (node: any) => {
+      const assigned = new Set<string>();
+      assignedRegisters(node, assigned);
+      for (const alias of assigned) values.delete(alias);
+    };
+
+    const walk = (list: AstNode[]) => {
+      for (const stmt of list) {
+        if (stmt.kind === AstKind.Assignment) {
+          const assignment = stmt as AssignmentNode;
+          assignment.value = substitute(assignment.value);
+          const target = assignment.target;
+          if (target instanceof VarRefExpr && arch.isRegister(target.name)) {
+            // A pure parameter reference (directly, or an argument register
+            // that resolves to one) is stable; anything else clobbers.
+            let paramName: string | undefined;
+            if (assignment.value instanceof VarRefExpr) {
+              const v = assignment.value.name;
+              paramName = parameters.some((p) => p.name === v)
+                ? v
+                : paramNameFor(v);
+            }
+            kill(target.name);
+            if (paramName) {
+              const rep = new VarRefExpr(assignment.value.addrRange, paramName);
+              for (const alias of arch.aliasesOf(target.name)) {
+                values.set(alias, rep);
+              }
+            }
+          } else {
+            assignment.target = substitute(assignment.target);
+          }
+          continue;
+        }
+
+        if (stmt.kind === AstKind.If) {
+          const node = stmt as IfNode;
+          node.condition = substitute(node.condition);
+          killSubtree(node.thenBlock);
+          if (node.elseBlock) killSubtree(node.elseBlock);
+          walk(node.thenBlock.statements);
+          if (node.elseBlock) walk(node.elseBlock.statements);
+          continue;
+        }
+        if (stmt.kind === AstKind.Loop) {
+          const node = stmt as LoopNode;
+          if (node.condition) node.condition = substitute(node.condition);
+          killSubtree(node.body);
+          walk(node.body.statements);
+          continue;
+        }
+        if (stmt.kind === AstKind.Switch) {
+          const node = stmt as SwitchNode;
+          node.expr = substitute(node.expr);
+          for (const c of node.cases) killSubtree(c.body);
+          for (const c of node.cases) walk(c.body.statements);
+          continue;
+        }
+        substitute(stmt);
+      }
+    };
+
+    walk(stmts);
+  }
+
   private substituteRegisters(
     node: any,
     values: Map<string, any>,

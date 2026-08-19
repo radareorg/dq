@@ -55,6 +55,8 @@ export interface ExprMapperContext {
 export class ExprMapper {
   private log = new Logger("ExprMapper");
   private strNameCache: Map<string, string> | null = null;
+  /** Devirtualized string tables, keyed by the memref's structural id. */
+  private tableStringCache = new Map<string, string[]>();
   private ctx: ExprMapperContext;
   private fallbackArch?: ArchModel;
 
@@ -72,6 +74,10 @@ export class ExprMapper {
    * Update the context (called when processing a new function)
    */
   updateContext(ctx: Partial<ExprMapperContext>): void {
+    // A new function's instruction list invalidates per-function caches.
+    if (ctx.currentInsts && ctx.currentInsts !== this.ctx.currentInsts) {
+      this.tableStringCache.clear();
+    }
     Object.assign(this.ctx, ctx);
   }
 
@@ -411,8 +417,19 @@ export class ExprMapper {
     if (!mr.base || !mr.index) return undefined;
     const scale = Number(mr.scale);
     if (scale !== 4 && scale !== 8) return undefined;
-    const base = this.constantRegisterValueBefore(mr.base.name);
-    if (base === undefined) return undefined;
+    // The same table access is mapped several times (arg recovery,
+    // snapshots, final output) and the base register only resolves to a
+    // constant when a program point is set. Cache the resolved strings by
+    // the access's structural identity so every mapping devirtualizes.
+    const key = `${mr.base.name}:${(mr.index as any)?.name}:${scale}:${
+      mr.offset || 0
+    }`;
+    const cached = this.tableStringCache.get(key);
+    const base = this.constantRegisterValueBefore(mr.base.name) ??
+      this.lastConstantRegisterValue(mr.base.name);
+    if (base === undefined) {
+      return cached ? this.buildTableSelect(cached, mr, range) : undefined;
+    }
     const tableAddr = base + (mr.offset || 0);
     if (!Number.isSafeInteger(tableAddr) || tableAddr <= MIN_MAPPED_ADDR) {
       return undefined;
@@ -436,16 +453,36 @@ export class ExprMapper {
     }
     if (!Array.isArray(entries)) return undefined;
 
+    // Two table shapes: entries are string POINTERS (getStringAt of the
+    // entry value), or the entries ARE inline short strings stored in the
+    // table itself (getStringAt of the entry's ADDRESS). Try both.
     const strings: string[] = [];
-    for (const entry of entries) {
-      const ptr = Number(entry?.value);
-      if (!Number.isSafeInteger(ptr) || ptr <= MIN_MAPPED_ADDR) break;
-      const s = getStringAt(ptr);
-      if (!s?.string) break;
-      strings.push(s.string);
+    for (let i = 0; i < entries.length; i++) {
+      const ptr = Number(entries[i]?.value);
+      let str: string | undefined;
+      if (Number.isSafeInteger(ptr) && ptr > MIN_MAPPED_ADDR) {
+        str = getStringAt(ptr)?.string || undefined;
+      }
+      if (!str) {
+        const inline = getStringAt(tableAddr + i * scale);
+        if (inline?.string && inline.offset === tableAddr + i * scale) {
+          str = inline.string;
+        }
+      }
+      if (!str) break;
+      strings.push(str);
     }
     if (strings.length < 2) return undefined;
+    this.tableStringCache.set(key, strings);
+    return this.buildTableSelect(strings, mr, range);
+  }
 
+  /** Nested ternary selecting a string literal by the table index. */
+  private buildTableSelect(
+    strings: string[],
+    mr: IRMemoryRef,
+    range: AddrRange,
+  ): ConditionalExpr {
     const idx = this.mapOperand(mr.index);
     let selected: any = new ConstExpr(range, strings[strings.length - 1]);
     for (let i = strings.length - 2; i >= 0; i--) {
@@ -494,6 +531,37 @@ export class ExprMapper {
     const absolute = base + (mr.offset || 0);
     if (!Number.isSafeInteger(absolute) || absolute < 0) return undefined;
     return absolute;
+  }
+
+  /**
+   * The value of the LAST constant assignment to a register in program
+   * order, when the register is NEVER assigned a non-constant. Sound
+   * flow-insensitively for a table base set once (adrp+add folds to a
+   * single constant here; the adrp's intermediate constant is superseded
+   * by the folded result). Used when no program point is available.
+   */
+  private lastConstantRegisterValue(regName: string): number | undefined {
+    let value: number | undefined;
+    let bestAddr = -1;
+    for (const inst of this.ctx.currentInsts) {
+      if (!(inst.expr instanceof AssignExpression)) continue;
+      const dst = inst.expr.dst;
+      if (
+        !(dst instanceof RegisterExpression) || dst.register.name !== regName
+      ) {
+        continue;
+      }
+      const src = inst.expr.src;
+      if (!(src instanceof ConstantExpression)) return undefined; // ambiguous
+      const raw = src.constant.value;
+      const num = typeof raw === "bigint" ? Number(raw) : Number(raw);
+      if (!Number.isSafeInteger(num)) return undefined;
+      if (inst.addr > bestAddr) {
+        bestAddr = inst.addr;
+        value = num;
+      }
+    }
+    return value;
   }
 
   private constantRegisterValueBefore(regName: string): number | undefined {

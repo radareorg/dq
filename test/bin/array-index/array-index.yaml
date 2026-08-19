@@ -11,5 +11,6 @@ checks:
       - matches: \w+\s*\[
       - matches: \*\(\s*\w+
   - matches: \breturn\b
+  - matches: '=\s*\*\([^)]*\*\s*4'   # the scaled a[i] load feeds printf, not the raw index
   - lacks-match: \b[nzcv]f\s*=
   - lacks-match: \*\(\s*\d+\s*\)   # no derefs of literal small addresses

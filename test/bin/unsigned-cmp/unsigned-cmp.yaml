@@ -1,10 +1,11 @@
 # Unsigned vs signed comparison of (argc - 5). The unsigned `u > 100`
-# branch recovers as `>= 101`. BROKEN: the signed `s < 0` branch tests an
-# undefined w19 instead of (argc - 5), losing the second condition.
+# branch recovers as `>= 101`. The signed `s < 0` branch is compiled as a
+# test of argc stashed in a callee-saved register (mov x19, x0); the
+# parameter-copy propagation recovers it as `argc <= 4`.
 program: unsigned-cmp.c
 cflags: [-O1]
-status: broken
 checks:
   - has: "u big"
   - has: "s negative"
   - lacks-match: '\bw19\b'
+  - has: "argc <= 4"

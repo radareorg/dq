@@ -1344,7 +1344,9 @@ export class PrologueEpilogueFilter {
         const name = isDecl
           ? (stmt as VariableDeclNode).name
           : this.assignmentTargetName(stmt as AssignmentNode);
-        if (!name || reads.has(name)) continue;
+        // Read-liveness is width-agnostic: a narrow def (ldr w8, ...) is live
+        // when a wider alias is read (printf(x8)) — same physical register.
+        if (!name || this.isReadUnderAnyAlias(name, reads)) continue;
         // A store THROUGH a pointer (deref/index target) has an effect.
         if (isAssign && (stmt as AssignmentNode).target.kind !== AstKind.VarRef) {
           continue;
@@ -1365,6 +1367,19 @@ export class PrologueEpilogueFilter {
       }
     });
     return changed;
+  }
+
+  /**
+   * True when `name` or any width alias of it (w8/x8) appears in `reads`.
+   * Non-register names have no aliases and fall back to a direct lookup.
+   */
+  private isReadUnderAnyAlias(name: string, reads: Set<string>): boolean {
+    if (reads.has(name)) return true;
+    if (!this.isRegisterName(name)) return false;
+    for (const alias of this.arch.aliasesOf(name)) {
+      if (reads.has(alias)) return true;
+    }
+    return false;
   }
 
   private collectReadNames(node: AstNode | undefined, out: Set<string>): void {

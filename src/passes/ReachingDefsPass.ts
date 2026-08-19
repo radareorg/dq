@@ -37,6 +37,13 @@ export class ReachingDefsPass {
     return this.arch.isGeneralPurposeRegister(name);
   }
 
+  // Key registers by their widest canonical alias so a 64-bit definition
+  // (mov x19, x0) reaches a 32-bit use of the same physical register
+  // (cmp w19, 4). Sound on arm64 where a W-write zero-extends into X.
+  private rk(name: string): string {
+    return this.arch.canonicalRegister(name) ?? name;
+  }
+
   analyze(fn: IRFunction): Map<number, Snapshot> {
     // Build block list in address order
     const blocks = Array.from(fn.basicBlocks.values()).sort((a, b) =>
@@ -187,16 +194,14 @@ export class ReachingDefsPass {
                   if (this.isTrackedRegister(dname)) {
                     // represent srcOp as best-effort: if it's IRRegister/IRMemoryRef wrap accordingly
                     if (srcOp instanceof IRRegister) {
-                      regs.set(
-                        dname,
+                      regs.set(this.rk(dname),
                         new RegisterExpression(srcOp as any) as any,
                       );
                     } else if (srcOp instanceof IRMemoryRef) {
-                      regs.set(
-                        dname,
+                      regs.set(this.rk(dname),
                         new MemoryExpression(srcOp as any) as any,
                       );
-                    } else regs.set(dname, srcOp as any as IRExpression);
+                    } else regs.set(this.rk(dname), srcOp as any as IRExpression);
                   }
                 } else if (dstOp instanceof IRMemoryRef) {
                   const mr = dstOp as IRMemoryRef;
@@ -265,10 +270,10 @@ export class ReachingDefsPass {
               const dname = (dstOp as any).name as string;
               if (this.isTrackedRegister(dname)) {
                 if (srcOp instanceof IRRegister) {
-                  regs.set(dname, new RegisterExpression(srcOp as any) as any);
+                  regs.set(this.rk(dname), new RegisterExpression(srcOp as any) as any);
                 } else if (srcOp instanceof IRMemoryRef) {
-                  regs.set(dname, new MemoryExpression(srcOp as any) as any);
-                } else regs.set(dname, srcOp as any as IRExpression);
+                  regs.set(this.rk(dname), new MemoryExpression(srcOp as any) as any);
+                } else regs.set(this.rk(dname), srcOp as any as IRExpression);
               }
             } else if (dstOp instanceof IRMemoryRef) {
               const mr = dstOp as IRMemoryRef;
@@ -302,7 +307,7 @@ export class ReachingDefsPass {
       // the meaning of an earlier copy (x8=x0; x0=x1+N; x1=x8+N).
       const src = this.resolveKnownRegisters(e.src, regs);
       if (dst instanceof RegisterExpression) {
-        regs.set(dst.register.name, src);
+        regs.set(this.rk(dst.register.name), src);
         continue;
       }
       // Stores carry either a MemoryExpression or a bare IRMemoryRef dst
@@ -326,7 +331,7 @@ export class ReachingDefsPass {
     regs: Map<string, IRExpression | null>,
   ): IRExpression {
     if (expr instanceof RegisterExpression) {
-      return regs.get(expr.register.name) ?? expr;
+      return regs.get(this.rk(expr.register.name)) ?? expr;
     }
     if (expr instanceof ConstantExpression) return expr;
     if (expr instanceof UnaryOpExpression) {
@@ -375,7 +380,7 @@ export class ReachingDefsPass {
     reg: IRRegister,
     regs: Map<string, IRExpression | null>,
   ): IRRegister {
-    const known = regs.get(reg.name);
+    const known = regs.get(this.rk(reg.name));
     return known instanceof RegisterExpression ? known.register : reg;
   }
 
@@ -392,11 +397,11 @@ export class ReachingDefsPass {
     if (inst.expr instanceof AssignExpression) {
       const dst = inst.expr.dst;
       if (dst instanceof RegisterExpression) {
-        regs.set(dst.register.name, null);
+        regs.set(this.rk(dst.register.name), null);
       }
     }
     const dstOp = inst.operands?.[0];
-    if (dstOp instanceof IRRegister) regs.set(dstOp.name, null);
+    if (dstOp instanceof IRRegister) regs.set(this.rk(dstOp.name), null);
     return true;
   }
 }
