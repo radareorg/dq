@@ -734,7 +734,7 @@ export class InstructionMapper {
           callNode.args = callNode.args.slice(0, ftype.args.length);
         }
       }
-    } catch (e) {}
+    } catch (e) { this.log.debug("suppressed: " + e); }
   }
 
   private parseCType(ts: string | undefined): TypeInfo | undefined {

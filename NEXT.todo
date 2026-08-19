@@ -102,15 +102,20 @@ DONE 17 (2026-08-18): signatures from afsj (+one aft retry), params
 20. Replace postProcessIR's hand-rolled constant folder with r2 ESIL
     emulation: `aeim` + `aesu` per block (or `aoeq` canonical ESIL as a
     first step). (11)
-21. Error visibility: cmdJson distinguishes failure from empty; replace the
-    ~24 empty catch blocks with logged diagnostics; skip `aaa` when analysis
-    already ran and stop discarding its stderr; count unlifted instructions
-    and print the tally with the decompiled output. (19)
+DONE 21 (2026-08-19): cmdJson keeps null-for-empty (documented) but logs
+    parse failures at ERROR; all 23 empty catch blocks now log.debug the
+    suppressed error (module loggers added to ControlFlowSynthesizer,
+    LoopRecoveryPass, ReachingDefsPass); analyzeAll skips `aaa` when aflc
+    reports functions and no longer discards stderr; functions with
+    unlifted ESIL tokens print a loud /* reflow: N instructions... */
+    banner before their output. (19)
 
 ## Phase 5 — structure and cleanup
 
-22. Extract `decompileOne()` from the two duplicated ~140-line branches in
-    main.ts; fix pdqo to emit real instruction addresses or drop it. (9)
+DONE 22 (2026-08-19): main.ts's two ~140-line branches collapsed into one
+    decompileOne(); pdqo prints REAL top-level statement addresses via
+    CCodeGenerator.generateFunctionWithLineAddrs (synthetic lines get
+    padding, non-C backends anchor on the function address). (9)
 23. Delete dead code: ArgRecoveryPass, openBinary, printf-loop remnants in
     ControlFlowSynthesizer/LoopSynthesizer, hasCJmp, Attic/, checked-in
     .d.ts files, stale pdrj comments, esil.ts GOTO/BREAK no-op branches.
@@ -230,7 +235,15 @@ IfElseSynthesizer.inlineLoopContinueRegions inlines gotos into a loop
 body's own simple tail as arm + continue. switch-in-loop flipped to
 PASS with zero gotos: `for (x21 = *(argv); ((w8 != 0) && (x22 != 0));
 x22--, x21++)` with a structured char dispatch.
-Remaining XFAIL: if-chain (constant-table devirtualization).
+DONE (2026-08-19, evening): constant-table devirtualization + the last
+corpus fixes. ExprMapper.devirtualizeConstantTable expands table[idx]
+over a constant pointer table whose consecutive entries all resolve to
+strings (pv4j/pv8j read, >=2 entries, run's natural end bounds it) into
+a ternary select. Companion fix: synthesizeFromCfgDiamonds now consumes
+the raw dispatch `if (c) goto` when it builds the diamond — leaving it
+made the forward-skip pass wrap the region in a contradictory if that
+LOST the arm-rest path. if-chain flipped to PASS.
+THE WHOLE CORPUS IS GREEN: 32 PASS / 0 FAIL / 0 XFAIL.
 
 ## Phase 6 — grow the corpus (after phases 1-2 land)
 

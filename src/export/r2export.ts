@@ -29,7 +29,11 @@ export class R2Exporter {
     this.log.info(`Setting signature at ${addrHex}: ${sig}`);
     this.exec(`afs ${addrHex} ${sig}`);
 
-    // 3. Variables: find all VariableDeclNode in function body
+    // 3. Variables: find all VariableDeclNode in function body. Only the
+    // declarations backed by a variable r2 tracks (afvj names) can be
+    // exported; synthesized register declarations (w22, x8, ...) have no
+    // r2 counterpart and afvn/afvt on them just print errors.
+    const r2VarNames = this.functionVarNames(addrHex);
     const varDecls: VariableDeclNode[] = [];
     this.collectVariables(fn.body, varDecls);
     for (const vd of varDecls) {
@@ -39,12 +43,12 @@ export class R2Exporter {
         this.log.debug(`Skipping var ${vd.name} with invalid address`);
         continue;
       }
-      const vhex = `0x${vaddr.toString(16)}`;
-      this.log.info(`Renaming var at ${vhex} -> ${vd.name}`);
-      // afvn expects: afvn new_name @ addr (seek to addr where var is used)
-      this.exec(`afvn ${vd.name} @ ${vhex}`);
-      this.log.info(`Setting var type at ${vhex}: ${vd.typeDesc.name}`);
-      this.exec(`afvt ${vd.name} ${vd.typeDesc.name}`);
+      if (!r2VarNames.has(vd.name)) {
+        this.log.debug(`Skipping ${vd.name}: not an r2 function variable`);
+        continue;
+      }
+      this.log.info(`Setting var type of ${vd.name}: ${vd.typeDesc.name}`);
+      this.exec(`afvt ${vd.name} ${vd.typeDesc.name} @ ${addrHex}`);
     }
 
     // 4. Annotations/comments: traverse AST and emit CCu
@@ -53,6 +57,24 @@ export class R2Exporter {
       this.log.info(`Comment at ${hex}: ${text}`);
       this.exec(`CCu ${JSON.stringify(text)} @ ${hex}`);
     });
+  }
+
+  /** Names of the function's variables as r2 knows them (afvj). */
+  private functionVarNames(addrHex: string): Set<string> {
+    const names = new Set<string>();
+    try {
+      const runcmd = (this.r2 as any).cmd as (c: string) => string;
+      if (typeof runcmd !== "function") return names;
+      const vars = JSON.parse(runcmd.call(this.r2, `afvj @ ${addrHex}`));
+      for (const kind of ["bp", "sp", "reg", "stack"]) {
+        for (const v of vars?.[kind] ?? []) {
+          if (typeof v?.name === "string") names.add(v.name);
+        }
+      }
+    } catch (e) {
+      this.log.debug("afvj failed: " + e);
+    }
+    return names;
   }
 
   /** Execute a radare2 command via underlying interface */

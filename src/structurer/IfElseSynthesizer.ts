@@ -412,6 +412,22 @@ export class IfElseSynthesizer {
         region.endIdx - region.startIdx + 1,
         ifNode,
       );
+      // The dispatch branch lives in the predecessor block, outside the
+      // then/else regions: consume its raw `if (c) goto` statement or the
+      // later forward-skip pass wraps the diamond in a contradictory if.
+      const branchInst = bb.instructions.find(
+        (inst) => inst.opcode === IROpcode.CJmp,
+      );
+      if (branchInst) {
+        const branchIdx = stmts.findIndex(
+          (s) =>
+            s !== ifNode &&
+            s.addrRange?.[0] === branchInst.addr &&
+            (this.singleGotoBranch(s) !== undefined ||
+              s.kind === AstKind.Goto),
+        );
+        if (branchIdx >= 0) stmts.splice(branchIdx, 1);
+      }
       return true;
     }
 

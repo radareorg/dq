@@ -20,6 +20,9 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
+import { Logger } from "../utils/Logger.ts";
+
+const log = new Logger("ControlFlowSynthesizer");
 
 /**
  * Handles synthesis of control flow structures (if/else, loops) from IR patterns.
@@ -79,7 +82,7 @@ export class ControlFlowSynthesizer {
             }
           }
         }
-      } catch (e) {}
+      } catch (e) { log.debug("suppressed: " + e); }
     }
   }
 

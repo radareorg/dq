@@ -57,6 +57,39 @@ export class CCodeGenerator implements CodeGenerator {
     return out;
   }
 
+  /**
+   * Like generateFunction, but also returns one REAL address per output
+   * line: the start address of the top-level statement the line belongs
+   * to (nested lines inherit their statement's start), the function
+   * address for the signature and closing brace. Synthetic nodes with no
+   * address yield undefined.
+   */
+  generateFunctionWithLineAddrs(
+    fn: FunctionNode,
+  ): { code: string; addrs: Array<number | undefined> } {
+    const sig = fn.signature as FunctionType;
+    const retType = sig.returnType.name;
+    const params = sig.parameters
+      .map((p) => `${p.type.name} ${p.name}`)
+      .join(", ");
+    const lines: string[] = [];
+    const addrs: Array<number | undefined> = [];
+    const fnAddr = fn.addrRange?.[0] || undefined;
+
+    lines.push(`${retType} ${this.cIdentifier(fn.name)}(${params}) {`);
+    addrs.push(fnAddr);
+    for (const stmt of fn.body.statements) {
+      const addr = stmt.addrRange?.[0] || undefined;
+      for (const line of this.generateStatement(stmt, 1).split("\n")) {
+        lines.push(line);
+        addrs.push(addr);
+      }
+    }
+    lines.push(`}`);
+    addrs.push(fnAddr);
+    return { code: lines.join("\n") + "\n", addrs };
+  }
+
   /** Generate code for a block of statements at given indent level. */
   public generateBlock(block: BlockNode, indentLevel: number): string {
     let out = "";

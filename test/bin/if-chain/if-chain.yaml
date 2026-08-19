@@ -1,9 +1,8 @@
-# Five-arm else-if ladder on one variable; a switch rendering is also honest.
+# Five-arm else-if ladder on one variable; a switch rendering is also
+# honest. clang emits a guarded data table of string pointers, which
+# devirtualizes into a select over the known values — ternary chain.
 program: if-chain.c
 cflags: [-O1]
-status: broken   # clang emits a data table of string pointers indexed by
-                 # x&7; needs constant-table devirtualization to expand
-                 # table[x] loads with a bounded index into their values
 checks:
   - has: "arm-zero"
   - has: "arm-one"
@@ -15,4 +14,5 @@ checks:
       - all:
           - matches: \bswitch\s*\(
           - count: {matches: '\bcase\s+-?[0-9]+\s*:', min: 4}
+      - count: {matches: '\?', min: 3}
   - lacks: "goto"

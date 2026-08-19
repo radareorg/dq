@@ -152,7 +152,7 @@ export class CallArgRecovery {
         if (mapped !== undefined) {
           stores.set(off, { mapped, addr: pi.addr });
         }
-      } catch (e) {}
+      } catch (e) { this.log.debug("suppressed: " + e); }
     }
 
     const args: any[] = [];
@@ -231,7 +231,7 @@ export class CallArgRecovery {
         if (resolved !== undefined) return resolved;
       }
       if (src instanceof RegisterExpression) return mapExprFn(src);
-    } catch (e) {}
+    } catch (e) { this.log.debug("suppressed: " + e); }
     return undefined;
   }
 

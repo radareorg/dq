@@ -51,14 +51,23 @@ export class Radare2Client implements Radare2Interface {
     this.r2 = r2;
   }
 
-  /** Run full analysis (`aaa`). */
+  /** Run full analysis (`aaa`), skipped when functions already exist. */
   analyzeAll(): void {
+    // Re-running aaa on an analyzed session wastes seconds and can churn
+    // flag names; the function count says whether analysis happened.
+    const fnCount = Number(this.cmd("aflc").trim());
+    if (Number.isFinite(fnCount) && fnCount > 0) {
+      this.log.debug(
+        `Analysis already present (${fnCount} functions); skipping aaa`,
+      );
+      return;
+    }
     this.log.info("Running analysis: aaa");
     // Jump-table recovery must populate switchop in agfj/afbj; a user rc
     // file may have turned it off, and SwitchRecoveryPass's arch-specific
     // fallback only exists for when this analysis fails.
     this.cmd("e anal.jmptbl=true");
-    this.cmd("aaa 2> /dev/null");
+    this.cmd("aaa");
   }
 
   /** List all functions via `aflj` (JSON). */
@@ -441,7 +450,7 @@ export class Radare2Client implements Radare2Interface {
         }
       }
       (this as any)._functionTypeMap = m;
-    } catch (e) {}
+    } catch (e) { this.log.debug("suppressed: " + e); }
     return res;
   }
 
@@ -546,7 +555,7 @@ export class Radare2Client implements Radare2Interface {
         }
       }
       (this as any)._enumReverse = rev;
-    } catch (e) {}
+    } catch (e) { this.log.debug("suppressed: " + e); }
     return out;
   }
 

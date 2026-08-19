@@ -18,6 +18,7 @@ import {
   AddrRange,
   ArrayAccessExpr,
   BinaryExpr,
+  ConditionalExpr,
   ConstExpr,
   EnumConstExpr,
   MemExpr,
@@ -118,7 +119,7 @@ export class ExprMapper {
               this.log.debug(
                 `mapExpr: constant val=${val} addr=${addr} nameAt=${nameAt}`,
               );
-            } catch (e) {}
+            } catch (e) { this.log.debug("suppressed: " + e); }
             if (nameAt && typeof nameAt === "string" && /^str\./.test(nameAt)) {
               return new VarRefExpr(range, nameAt);
             }
@@ -127,9 +128,9 @@ export class ExprMapper {
               this.log.debug(
                 `mapExpr: constant val=${val} addr=${addr} (treated as small integer, skipping addr lookup)`,
               );
-            } catch (e) {}
+            } catch (e) { this.log.debug("suppressed: " + e); }
           }
-        } catch (e) {}
+        } catch (e) { this.log.debug("suppressed: " + e); }
         // Try mapping numeric constants to enums, but only when the IR TypeInfo suggests an enum
         try {
           // Treat zero as numeric NULL/0 (do not map to enums like ET_NONE by default)
@@ -141,7 +142,7 @@ export class ExprMapper {
             : undefined;
           try {
             this.log.debug(`mapExpr: enum lookup for val=${val} -> ${en}`);
-          } catch (e) {}
+          } catch (e) { this.log.debug("suppressed: " + e); }
           if (
             en && expr.constant && expr.constant.typeInfo &&
             typeof expr.constant.typeInfo.name === "string"
@@ -171,7 +172,7 @@ export class ExprMapper {
               );
             }
           }
-        } catch (e) {}
+        } catch (e) { this.log.debug("suppressed: " + e); }
       }
       // expr.constant.value may be bigint; cast to allow number|string
       return new ConstExpr(
@@ -190,6 +191,8 @@ export class ExprMapper {
     if (expr instanceof MemoryExpression) {
       // Build an address expression from IRMemoryRef {base, index, scale, offset}
       const mr = expr.memref;
+      const devirtualized = this.devirtualizeConstantTable(mr, range);
+      if (devirtualized) return devirtualized;
       // Try to resolve to a local variable name if known: (base:offset) -> local name
       try {
         const localVarMap = this.ctx.localVarMap;
@@ -241,9 +244,9 @@ export class ExprMapper {
                 return new VarRefExpr(range, paramName);
               }
             }
-          } catch (e) {}
+          } catch (e) { this.log.debug("suppressed: " + e); }
         }
-      } catch (e) {}
+      } catch (e) { this.log.debug("suppressed: " + e); }
 
       const absolute = this.absoluteAddressForMemoryRef(mr);
       if (absolute !== undefined) {
@@ -316,7 +319,7 @@ export class ExprMapper {
             return new ConstExpr([0, 0] as AddrRange, s as any);
           }
         }
-      } catch (e) {}
+      } catch (e) { this.log.debug("suppressed: " + e); }
       return new VarRefExpr(
         [0, 0] as AddrRange,
         op.name,
@@ -359,11 +362,78 @@ export class ExprMapper {
             const nm = (this.ctx.r2 as any).getNameAt?.(it.vaddr);
             if (nm) this.strNameCache.set(nm, it.string);
             this.strNameCache.set(this.stringSymbolFor(it.string), it.string);
-          } catch (e) {}
+          } catch (e) { this.log.debug("suppressed: " + e); }
         }
-      } catch (e) {}
+      } catch (e) { this.log.debug("suppressed: " + e); }
     }
     return this.strNameCache.get(sym);
+  }
+
+  /**
+   * `table[idx]` over a CONSTANT pointer table whose consecutive entries
+   * all point at strings expands into a select over the known values —
+   * the data-table form clang gives an else-if ladder of string picks.
+   * Conservative gates: constant base, pointer-sized scale, and at least
+   * two consecutive string entries (the run's natural end bounds it).
+   */
+  private devirtualizeConstantTable(
+    mr: IRMemoryRef,
+    range: AddrRange,
+  ): ConditionalExpr | undefined {
+    if (!mr.base || !mr.index) return undefined;
+    const scale = Number(mr.scale);
+    if (scale !== 4 && scale !== 8) return undefined;
+    const base = this.constantRegisterValueBefore(mr.base.name);
+    if (base === undefined) return undefined;
+    const tableAddr = base + (mr.offset || 0);
+    if (!Number.isSafeInteger(tableAddr) || tableAddr <= 0x10000) {
+      return undefined;
+    }
+
+    const cmd = (this.ctx.r2 as any)?.cmd;
+    const getStringAt = (this.ctx.r2 as any)?.getStringAt?.bind(this.ctx.r2);
+    if (typeof cmd !== "function" || typeof getStringAt !== "function") {
+      return undefined;
+    }
+
+    const maxEntries = 8;
+    let entries: Array<{ value: number }>;
+    try {
+      entries = JSON.parse(String(cmd.call(
+        this.ctx.r2,
+        `pv${scale}j ${maxEntries} @ 0x${tableAddr.toString(16)}`,
+      )));
+    } catch (e) {
+      return undefined;
+    }
+    if (!Array.isArray(entries)) return undefined;
+
+    const strings: string[] = [];
+    for (const entry of entries) {
+      const ptr = Number(entry?.value);
+      if (!Number.isSafeInteger(ptr) || ptr <= 0x10000) break;
+      const s = getStringAt(ptr);
+      if (!s?.string) break;
+      strings.push(s.string);
+    }
+    if (strings.length < 2) return undefined;
+
+    const idx = this.mapOperand(mr.index);
+    let selected: any = new ConstExpr(range, strings[strings.length - 1]);
+    for (let i = strings.length - 2; i >= 0; i--) {
+      selected = new ConditionalExpr(
+        range,
+        new BinaryExpr(
+          range,
+          BinaryOperator.Eq,
+          idx,
+          new ConstExpr(range, i as any),
+        ),
+        new ConstExpr(range, strings[i]),
+        selected,
+      );
+    }
+    return selected;
   }
 
   private absoluteAddressForMemoryRef(mr: IRMemoryRef): number | undefined {

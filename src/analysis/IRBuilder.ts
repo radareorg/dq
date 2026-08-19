@@ -577,7 +577,7 @@ export class IRBuilder {
                     inst.addr.toString(16)
                   } operands: ${opsStr} (types: ${opsTypes}), dst=${aexpr.dst.toString()}`,
                 );
-              } catch (e) {}
+              } catch (e) { this.log.debug("suppressed: " + e); }
 
               if (aexpr.dst instanceof IRMemoryRef) {
                 aexpr.dst = new MemoryExpression(aexpr.dst);

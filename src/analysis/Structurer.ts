@@ -350,7 +350,7 @@ export class Structurer {
             .join(" | ")
         }`,
       );
-    } catch (e) {}
+    } catch (e) { this.log.debug("suppressed: " + e); }
   }
 
   private updateHelperContexts(

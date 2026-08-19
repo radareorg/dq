@@ -16,6 +16,9 @@ import {
   RegisterExpression,
 } from "../ir/IR.ts";
 import { isLeaMnemonic } from "../arch/Instructions.ts";
+import { Logger } from "../utils/Logger.ts";
+
+const log = new Logger("LoopRecovery");
 
 export type LoopInfo = {
   header: number;
@@ -90,7 +93,7 @@ export class LoopRecoveryPass {
                 candidates.push({ from: b.addr, to: target });
               }
             }
-          } catch (e) {}
+          } catch (e) { log.debug("suppressed: " + e); }
         }
       }
     }

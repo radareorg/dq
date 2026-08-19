@@ -21,6 +21,9 @@ import {
   UnaryOpExpression,
 } from "../ir/IR.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
+import { Logger } from "../utils/Logger.ts";
+
+const log = new Logger("ReachingDefs");
 
 export type Snapshot = {
   regs: Map<string, IRExpression | null>;
@@ -204,7 +207,7 @@ export class ReachingDefsPass {
                     mem.set(key, srcOp as any as IRExpression);
                   }
                 }
-              } catch (e) {}
+              } catch (e) { log.debug("suppressed: " + e); }
             }
           }
         }
@@ -274,7 +277,7 @@ export class ReachingDefsPass {
                 mem.set(key, srcOp as any as IRExpression);
               }
             }
-          } catch (e) {}
+          } catch (e) { log.debug("suppressed: " + e); }
         }
       }
     }

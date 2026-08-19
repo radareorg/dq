@@ -48,7 +48,11 @@ profile-derived.
 Item 7 (comma-split operands) was FIXED on 2026-08-18: opex.operands is
 the default for all opcodes, text splitting is a tagged fallback.
 
-### 9. `pdqo` offsets are fabricated
+### 9. `pdqo` offsets are fabricated — FIXED 2026-08-19
+
+pdqo now prints the real start address of each top-level statement (from
+AST addrRanges via generateFunctionWithLineAddrs); synthetic lines show
+padding instead of an invented offset. Original finding:
 
 `src/main.ts:219-227,366-374` computes each output line's address as
 `irFn.addr + lineIndex`. The offsets are meaningless. Carry real instruction

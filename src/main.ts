@@ -51,7 +51,9 @@ function runDecompiler(options: DecompilerOptions): void {
       ) level = val;
       GlobalConfig.set("reflow.debug", level);
     }
-  } catch {}
+  } catch (e) {
+    // Logger level not configured yet; env probing is best-effort.
+  }
   // Set logger level from config (default silences debug unless explicitly enabled)
   const dbg = GlobalConfig.getString("reflow.debug") || "info";
   Logger.setLevel(dbg);
@@ -100,304 +102,193 @@ function runDecompiler(options: DecompilerOptions): void {
       );
       return;
     }
-    const fns = [irFn];
-    for (const irFnSingle of fns) {
-      log.info(
-        `Decompiling function ${irFnSingle.name} @ 0x${
-          irFnSingle.addr.toString(16)
-        }`,
-      );
-      // Apply optimization passes selected by config
-      const passNames = GlobalConfig.getList("reflow.passes");
-      for (const p of passNames) {
-        switch (p.toLowerCase()) {
-          case "constprop": {
-            try {
-              new ConstPropPass().apply(irFnSingle);
-            } catch (e) {
-              log.warn("ConstProp pass failed: " + e);
-            }
-            break;
-          }
-          case "memlift": {
-            try {
-              new MemoryLiftingPass(ArchModel.fromRadare2(r2)).apply(
-                irFnSingle,
-              );
-            } catch (e) {
-              log.warn("MemoryLifting pass failed: " + e);
-            }
-            break;
-          }
-          case "dce": {
-            try {
-              new DeadCodeElimPass().apply(irFnSingle);
-            } catch (e) {
-              log.warn("DeadCodeElim pass failed: " + e);
-            }
-            break;
-          }
-          case "":
-            break;
-          default:
-            log.warn(`Unknown pass '${p}', skipping`);
-            break;
-        }
-      }
-
-      // Conditionally run analysis passes based on config
-      const useRD =
-        GlobalConfig.getBoolean("reflow.analysis.reachingdefs") !== false;
-      const useLoops =
-        GlobalConfig.getBoolean("reflow.analysis.loops") !== false;
-      let snapshots: any = new Map();
-      if (useRD) {
-        const rdPass = new ReachingDefsPass();
-        snapshots = rdPass.analyze(irFnSingle);
-        log.info(
-          "ReachingDefsPass produced " + String(snapshots.size) +
-            " snapshots for " + irFnSingle.name,
-        );
-      } else {
-        log.debug("Skipping ReachingDefs analysis");
-      }
-      let loops: any[] = [];
-      if (useLoops) {
-        const lp = new LoopRecoveryPass();
-        loops = lp.analyze(irFnSingle) || [];
-        try {
-          log.info(
-            "loops: " +
-              JSON.stringify(
-                (loops || []).map((l: any) => ({
-                  header: l.header,
-                  tail: l.tail,
-                  hasInit: !!l.initInst,
-                  hasCond: !!l.condInst,
-                  hasIter: !!l.iterInst,
-                  iterLocationKey: l.iterLocationKey,
-                  missingFacts: l.missingFacts,
-                })),
-              ),
-          );
-        } catch (e) {}
-      } else {
-        log.debug("Skipping LoopRecovery analysis");
-      }
-
-      const structurer = new Structurer(r2);
-      // pass snapshots and loops into structurer.structure as optional parameters
-      const astFn = structurer.structure(irFnSingle, snapshots, loops);
-
-      const typer = new TypePropagator({
-        getFunctionType: (name) => r2.getFunctionType?.(name),
-      });
-      typer.propagate(astFn);
-
-      const lang = (GlobalConfig.getString("reflow.lang") || "C").toLowerCase();
-      let codegen: any;
-      switch (lang) {
-        case "c":
-          codegen = new CCodeGenerator();
-          break;
-        case "python":
-          codegen = new PythonCodeGenerator();
-          break;
-        default:
-          log.warn(`Unknown language '${lang}', falling back to C`);
-          codegen = new CCodeGenerator();
-          break;
-      }
-      const code = codegen.generateFunction(astFn);
-
-      // Handle different output formats based on options
-      if (options.useJsonFormat) {
-        // JSON format for codemeta annotations
-        const jsonOutput = {
-          name: irFnSingle.name,
-          address: `0x${irFnSingle.addr.toString(16)}`,
-          code: code,
-        };
-        console.log(JSON.stringify(jsonOutput, null, 2));
-      } else if (options.showOffset) {
-        // Show offset next to output
-        const lines = code.split("\n");
-        let outputWithOffset = "";
-        for (let i = 0; i < lines.length; i++) {
-          const offset = `0x${(irFnSingle.addr + i).toString(16)}`;
-          outputWithOffset += `${offset} ${lines[i]}\n`;
-        }
-        console.log(outputWithOffset);
-      } else if (options.addCHelpers) {
-        // Add C helpers around the code
-        console.log(
-          `/* C helpers for function ${irFnSingle.name} @ 0x${
-            irFnSingle.addr.toString(16)
-          } */`,
-        );
-        console.log("#include <stdint.h>");
-        console.log("#include <stdlib.h>");
-        console.log("\n");
-        console.log(code);
-        console.log("\n/* End of helpers */");
-      } else {
-        // Default output format
-        console.log(code);
-      }
-
-      if (GlobalConfig.getBoolean("reflow.export") !== false) {
-        const exporter = new R2Exporter(r2);
-        exporter.exportFunction(astFn);
-      } else {
-        log.debug("Export to r2 disabled by config");
-      }
-    }
+    decompileOne(irFn, r2, options);
     return;
   }
 
-  const irFunctions = irBuilder.buildProgramIR();
+  for (const irFn of irBuilder.buildProgramIR()) {
+    decompileOne(irFn, r2, options);
+  }
+}
 
-  for (const irFn of irFunctions) {
-    log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
-    // Apply optimization passes selected by config
-    const passNames = GlobalConfig.getList("reflow.passes");
-    for (const p of passNames) {
-      switch (p.toLowerCase()) {
-        case "constprop": {
-          try {
-            new ConstPropPass().apply(irFn);
-          } catch (e) {
-            log.warn("ConstProp pass failed: " + e);
-          }
-          break;
+/** Run passes, structure, generate and print one function. */
+function decompileOne(
+  irFn: any,
+  r2: Radare2Client,
+  options: DecompilerOptions,
+): void {
+  log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
+
+  // Apply optimization passes selected by config
+  for (const p of GlobalConfig.getList("reflow.passes")) {
+    switch (p.toLowerCase()) {
+      case "constprop": {
+        try {
+          new ConstPropPass().apply(irFn);
+        } catch (e) {
+          log.warn("ConstProp pass failed: " + e);
         }
-        case "memlift": {
-          try {
-            new MemoryLiftingPass(ArchModel.fromRadare2(r2)).apply(irFn);
-          } catch (e) {
-            log.warn("MemoryLifting pass failed: " + e);
-          }
-          break;
-        }
-        case "dce": {
-          try {
-            new DeadCodeElimPass().apply(irFn);
-          } catch (e) {
-            log.warn("DeadCodeElim pass failed: " + e);
-          }
-          break;
-        }
-        case "":
-          break;
-        default:
-          log.warn(`Unknown pass '${p}', skipping`);
-          break;
-      }
-    }
-
-    // Conditionally run analysis passes based on config
-    const useRD =
-      GlobalConfig.getBoolean("reflow.analysis.reachingdefs") !== false;
-    const useLoops = GlobalConfig.getBoolean("reflow.analysis.loops") !== false;
-    let snapshots: any = new Map();
-    if (useRD) {
-      const rdPass = new ReachingDefsPass();
-      snapshots = rdPass.analyze(irFn);
-      log.info(
-        "ReachingDefsPass produced " + String(snapshots.size) +
-          " snapshots for " + irFn.name,
-      );
-    } else {
-      log.debug("Skipping ReachingDefs analysis");
-    }
-    let loops: any[] = [];
-    if (useLoops) {
-      const lp = new LoopRecoveryPass();
-      loops = lp.analyze(irFn) || [];
-      try {
-        log.info(
-          "loops: " +
-            JSON.stringify(
-              (loops || []).map((l: any) => ({
-                header: l.header,
-                tail: l.tail,
-                hasInit: !!l.initInst,
-                hasCond: !!l.condInst,
-                hasIter: !!l.iterInst,
-              })),
-            ),
-        );
-      } catch (e) {}
-    } else {
-      log.debug("Skipping LoopRecovery analysis");
-    }
-
-    const structurer = new Structurer(r2);
-    // pass snapshots and loops into structurer.structure as optional parameters
-    const astFn = structurer.structure(irFn, snapshots, loops);
-
-    const typer = new TypePropagator({
-      getFunctionType: (name) => r2.getFunctionType?.(name),
-    });
-    typer.propagate(astFn);
-
-    const lang = (GlobalConfig.getString("reflow.lang") || "C").toLowerCase();
-    let codegen: any;
-    switch (lang) {
-      case "c":
-        codegen = new CCodeGenerator();
         break;
-      case "python":
-        codegen = new PythonCodeGenerator();
+      }
+      case "memlift": {
+        try {
+          new MemoryLiftingPass(ArchModel.fromRadare2(r2)).apply(irFn);
+        } catch (e) {
+          log.warn("MemoryLifting pass failed: " + e);
+        }
+        break;
+      }
+      case "dce": {
+        try {
+          new DeadCodeElimPass().apply(irFn);
+        } catch (e) {
+          log.warn("DeadCodeElim pass failed: " + e);
+        }
+        break;
+      }
+      case "":
         break;
       default:
-        log.warn(`Unknown language '${lang}', falling back to C`);
-        codegen = new CCodeGenerator();
+        log.warn(`Unknown pass '${p}', skipping`);
         break;
     }
-    const code = codegen.generateFunction(astFn);
+  }
 
-    // Handle different output formats based on options
-    if (options.useJsonFormat) {
-      // JSON format for codemeta annotations
-      const jsonOutput = {
+  // Conditionally run analysis passes based on config
+  let snapshots: any = new Map();
+  if (GlobalConfig.getBoolean("reflow.analysis.reachingdefs") !== false) {
+    snapshots = new ReachingDefsPass().analyze(irFn);
+    log.info(
+      "ReachingDefsPass produced " + String(snapshots.size) +
+        " snapshots for " + irFn.name,
+    );
+  } else {
+    log.debug("Skipping ReachingDefs analysis");
+  }
+  let loops: any[] = [];
+  if (GlobalConfig.getBoolean("reflow.analysis.loops") !== false) {
+    loops = new LoopRecoveryPass().analyze(irFn) || [];
+    try {
+      log.info(
+        "loops: " +
+          JSON.stringify(
+            loops.map((l: any) => ({
+              header: l.header,
+              tail: l.tail,
+              hasInit: !!l.initInst,
+              hasCond: !!l.condInst,
+              hasIter: !!l.iterInst,
+              iterLocationKey: l.iterLocationKey,
+              missingFacts: l.missingFacts,
+            })),
+          ),
+      );
+    } catch (e) { log.debug("suppressed: " + e); }
+  } else {
+    log.debug("Skipping LoopRecovery analysis");
+  }
+
+  // Lifter coverage: instructions whose ESIL had tokens the lifter does
+  // not understand decompile from partial semantics — say so loudly.
+  let unlifted = 0;
+  for (const bb of irFn.basicBlocks.values()) {
+    for (const inst of bb.instructions) {
+      if ((inst as any).unlifted) unlifted++;
+    }
+  }
+  if (unlifted > 0) {
+    console.log(
+      `/* reflow: ${unlifted} instruction${
+        unlifted === 1 ? "" : "s"
+      } with unlifted ESIL tokens; output may be incomplete */`,
+    );
+  }
+
+  const astFn = new Structurer(r2).structure(irFn, snapshots, loops);
+
+  new TypePropagator({
+    getFunctionType: (name) => r2.getFunctionType?.(name),
+  }).propagate(astFn);
+
+  const lang = (GlobalConfig.getString("reflow.lang") || "C").toLowerCase();
+  let codegen: any;
+  switch (lang) {
+    case "c":
+      codegen = new CCodeGenerator();
+      break;
+    case "python":
+      codegen = new PythonCodeGenerator();
+      break;
+    default:
+      log.warn(`Unknown language '${lang}', falling back to C`);
+      codegen = new CCodeGenerator();
+      break;
+  }
+
+  if (options.showOffset && codegen instanceof CCodeGenerator) {
+    // Real statement addresses (top-level granularity); synthetic lines
+    // show padding instead of an invented offset.
+    const { code, addrs } = codegen.generateFunctionWithLineAddrs(astFn);
+    const lines = code.replace(/\n$/, "").split("\n");
+    const out = lines
+      .map((line: string, i: number) => {
+        const addr = addrs[i];
+        const prefix = addr !== undefined
+          ? `0x${addr.toString(16)}`
+          : "".padEnd(2 + irFn.addr.toString(16).length);
+        return `${prefix} ${line}`;
+      })
+      .join("\n");
+    console.log(out);
+    exportIfEnabled(astFn, r2);
+    return;
+  }
+
+  const code = codegen.generateFunction(astFn);
+  if (options.useJsonFormat) {
+    // JSON format for codemeta annotations
+    console.log(JSON.stringify(
+      {
         name: irFn.name,
         address: `0x${irFn.addr.toString(16)}`,
         code: code,
-      };
-      console.log(JSON.stringify(jsonOutput, null, 2));
-    } else if (options.showOffset) {
-      // Show offset next to output
-      const lines = code.split("\n");
-      let outputWithOffset = "";
-      for (let i = 0; i < lines.length; i++) {
-        const offset = `0x${(irFn.addr + i).toString(16)}`;
-        outputWithOffset += `${offset} ${lines[i]}\n`;
-      }
-      console.log(outputWithOffset);
-    } else if (options.addCHelpers) {
-      // Add C helpers around the code
-      console.log(
-        `/* C helpers for function ${irFn.name} @ 0x${
-          irFn.addr.toString(16)
-        } */`,
-      );
-      console.log("#include <stdint.h>");
-      console.log("#include <stdlib.h>");
-      console.log("\n");
-      console.log(code);
-      console.log("\n/* End of helpers */");
-    } else {
-      // Default output format
-      console.log(code);
-    }
+      },
+      null,
+      2,
+    ));
+  } else if (options.showOffset) {
+    // Non-C backends carry no line addresses: anchor on the function.
+    console.log(
+      code
+        .replace(/\n$/, "")
+        .split("\n")
+        .map((line: string) => `0x${irFn.addr.toString(16)} ${line}`)
+        .join("\n"),
+    );
+  } else if (options.addCHelpers) {
+    // Add C helpers around the code
+    console.log(
+      `/* C helpers for function ${irFn.name} @ 0x${
+        irFn.addr.toString(16)
+      } */`,
+    );
+    console.log("#include <stdint.h>");
+    console.log("#include <stdlib.h>");
+    console.log("\n");
+    console.log(code);
+    console.log("\n/* End of helpers */");
+  } else {
+    // Default output format
+    console.log(code);
+  }
+  exportIfEnabled(astFn, r2);
+}
 
-    if (GlobalConfig.getBoolean("reflow.export") !== false) {
-      const exporter = new R2Exporter(r2);
-      exporter.exportFunction(astFn);
-    } else {
-      log.debug("Export to r2 disabled by config");
-    }
+function exportIfEnabled(astFn: any, r2: Radare2Client): void {
+  if (GlobalConfig.getBoolean("reflow.export") !== false) {
+    new R2Exporter(r2).exportFunction(astFn);
+  } else {
+    log.debug("Export to r2 disabled by config");
   }
 }
 
