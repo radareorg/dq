@@ -101,6 +101,13 @@ export class PrologueEpilogueFilter {
     this.forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
+        // LLVM coverage counter RMW: `x = *profc; x = x + 1; *profc = x`
+        // and any assignment touching a __profc/__covrec global are pure
+        // instrumentation the source never wrote.
+        if (this.touchesInstrumentation(stmt)) {
+          list.splice(i, 1);
+          continue;
+        }
         if (stmt.kind !== AstKind.ExprStmt) continue;
         const expr = (stmt as ExprStmtNode).expr as CallExpr;
         if (!expr || expr.kind !== AstKind.Call) continue;
@@ -110,6 +117,27 @@ export class PrologueEpilogueFilter {
         if (NOISE.has(name)) list.splice(i, 1);
       }
     });
+  }
+
+  /** True when a statement reads or writes an LLVM profiling counter. */
+  private touchesInstrumentation(stmt: AstNode): boolean {
+    if (stmt.kind !== AstKind.Assignment && stmt.kind !== AstKind.ExprStmt) {
+      return false;
+    }
+    const names = new Set<string>();
+    this.collectReadNames(stmt, names);
+    if (stmt.kind === AstKind.Assignment) {
+      const t = this.assignmentTargetName(stmt as AssignmentNode);
+      if (t) names.add(t);
+      const target = (stmt as AssignmentNode).target;
+      if (target && target.kind === AstKind.Deref) {
+        this.collectReadNames((target as any).expr, names);
+      }
+    }
+    for (const n of names) {
+      if (/(?:__|\b)(?:profc|profd|covrec|covmap|covfun)/.test(n)) return true;
+    }
+    return false;
   }
 
   /**
@@ -810,8 +838,31 @@ export class PrologueEpilogueFilter {
         }
       }
       if (stmt.kind === AstKind.Assignment) {
+        // A self-update (reg = reg + v, e.g. an accumulator seeded by
+        // this assignment) READS the value before rewriting it. Prologue
+        // registers (sp/bp adjustments) are exempt — those genuinely are
+        // dead setup being removed here.
+        if (!this.arch.isPrologueOrSpecialRegister(name)) {
+          const valueReads = new Set<string>();
+          this.collectReadNames((stmt as AssignmentNode).value, valueReads);
+          if (Array.from(aliases).some((alias) => valueReads.has(alias))) {
+            return true;
+          }
+        }
         const target = this.assignmentTargetName(stmt as AssignmentNode);
         if (target && aliases.has(target)) return false;
+      }
+      // A control-flow statement (if/loop/switch) may read on any of its
+      // paths; conservatively keep the definition alive.
+      if (
+        stmt.kind === AstKind.If || stmt.kind === AstKind.Loop ||
+        stmt.kind === AstKind.Switch
+      ) {
+        const reads = new Set<string>();
+        this.collectReadNames(stmt, reads);
+        if (Array.from(aliases).some((alias) => reads.has(alias))) {
+          return true;
+        }
       }
     }
     return false;

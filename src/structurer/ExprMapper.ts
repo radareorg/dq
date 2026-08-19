@@ -9,6 +9,7 @@ import {
   IRExpression,
   IRInstruction,
   IRMemoryRef,
+  IROpcode,
   IRRegister,
   MemoryExpression,
   RegisterExpression,
@@ -459,11 +460,24 @@ export class ExprMapper {
   private constantRegisterValueBefore(regName: string): number | undefined {
     const before = this.ctx.currentInstruction;
     const insts = this.ctx.currentInsts;
-    const start = before ? insts.indexOf(before) - 1 : insts.length - 1;
+    // Without a program point, a backward scan from the end grabs a def
+    // from an arbitrary later path (e.g. mapping a loop-init expression
+    // resolved x0=arg1 to a spurious reloc constant). Only resolve when
+    // the current instruction is known.
+    if (!before) return undefined;
+    const start = insts.indexOf(before) - 1;
     if (start < 0) return undefined;
 
     for (let i = start; i >= 0; i--) {
       const inst = insts[i];
+      // Stop at control flow: a constant def past a branch/label may
+      // belong to a different path than this use.
+      if (
+        inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
+        inst.opcode === IROpcode.Ret
+      ) {
+        return undefined;
+      }
       if (!(inst.expr instanceof AssignExpression)) continue;
       const dst = inst.expr.dst;
       if (!(dst instanceof RegisterExpression)) continue;

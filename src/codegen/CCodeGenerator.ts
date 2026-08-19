@@ -6,6 +6,7 @@
 // -----------------------------------------------------------------------------
 
 import { CodeGenerator } from "./codegen.ts";
+import { symbolToCIdentifier } from "../utils/SymbolName.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -375,11 +376,7 @@ ${pad}}`;
   }
 
   private cIdentifier(name: string): string {
-    let result = name
-      .replace(/^(?:sym\.imp\.|sym\.|dbg\.|imp\.)/, "")
-      .replace(/[^A-Za-z0-9_]/g, "_");
-    if (!/^[A-Za-z_]/.test(result)) result = `_${result}`;
-    return result || "unnamed";
+    return symbolToCIdentifier(name);
   }
 
   /**

@@ -87,6 +87,8 @@ export class EsilParser {
   private lastResult?: IRExpression;
   /** Set by BREAK to stop evaluating the rest of the ESIL string. */
   private stopped = false;
+  /** ESIL-internal temporaries (tmp) captured during the current parse. */
+  private esilTemps = new Map<string, IRExpression>();
   /** Address of the instruction being lifted; used for the $$ token. */
   private insnAddr?: number;
 
@@ -118,6 +120,7 @@ export class EsilParser {
     this.unliftedTokens = [];
     this.lastResult = undefined;
     this.stopped = false;
+    this.esilTemps.clear();
     this.insnAddr = addr;
     const tokens = this.tokenize(esil);
     const stack: IRExpression[] = [];
@@ -326,12 +329,15 @@ export class EsilParser {
         if (tk === "=") {
           this.lastResult = val;
         }
-        // If tmp assignment (e.g., tmp temporary used by ESIL), consume it silently
+        // ESIL-internal temporaries (arm64 loads: "…,DUP,tmp,=,[8],x9,="
+        // and the post-index writeback "tmp,8,+,x8,="): record the value
+        // so later reads substitute the real expression instead of
+        // leaking a fake `tmp` register into output.
         if (
           dst instanceof RegisterExpression &&
           dst.register.name.startsWith("tmp")
         ) {
-          // do not push anything; temporaries are internal artifacts
+          this.esilTemps.set(dst.register.name, val);
           i++;
           continue;
         }
@@ -510,7 +516,8 @@ export class EsilParser {
 
       // Register or variable
       if (isReg(tk)) {
-        stack.push(this.makeReg(tk));
+        const temp = this.esilTemps.get(tk);
+        stack.push(temp ?? this.makeReg(tk));
         i++;
         continue;
       }

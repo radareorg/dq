@@ -60,6 +60,10 @@ export class Radare2Client implements Radare2Interface {
     // file may have turned it off, and SwitchRecoveryPass's arch-specific
     // fallback only exists for when this analysis fails.
     this.cmd("e anal.jmptbl=true");
+    // Prefer the real (library/tool) demangler over r2's abbreviated
+    // internal one so Swift/C++ names come back complete instead of
+    // truncated (SwiftUI.App..main_...FZ_).
+    this.cmd("e bin.demangle.trylib=true");
     this.cmd("aaa");
   }
 

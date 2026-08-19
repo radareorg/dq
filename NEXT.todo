@@ -9,9 +9,17 @@ state after all of it: 32 PASS / 0 FAIL / 0 XFAIL.
 ## Up next (priority order)
 
 P1. DONE — tbz/tbnz sign-test conditions (see S2).
-P2. The S8 sumArray trio: reloc mis-fold on the count load,
-    post-index writeback `tmp` leak, dropped accumulator init causing
-    arg1 rename. Ordinary decompiler bugs, help C output too.
+P2. DONE (2026-08-19): sumArray trio fixed. (a) constantRegisterValue
+    Before now bails without a program point and stops at control flow
+    (it was resolving x0=arg1 to a spurious reloc during loop-init
+    mapping); (b) ESIL tmp temporaries are captured and substituted so
+    post-index loads no longer leak a bare `tmp`; (c) registerRead
+    BeforeRewrite treats a non-prologue self-update (acc = acc + v) and
+    any control-flow read as a use, keeping the accumulator init alive
+    instead of renaming later reads to arg1. Suite unchanged (34/1).
+    Residual polish: the count load still hoists into the for-init and
+    `x8 = (8 + (x8 + 0))` is not simplified — const-fold + loop-region
+    cleanup, minor.
 P3. S6 consumer: render `*(self + off)` as self.field using
     getClassFacts offsets for known methods.
 P4. S3 second half: two-register value tracking (Swift String
@@ -119,6 +127,24 @@ S5. DONE (2026-08-19): PrologueEpilogueFilter.removeRuntimeNoiseCalls
     drops standalone ARC/exclusivity runtime calls (swift_retain/
     release/bridgeObject*/beginAccess/endAccess/objc_*); enabled by
     default, keep them with reflow.elide.arc=false.
+S9. DONE (2026-08-19): Swift/C++ symbol readability. analyzeAll enables
+    bin.demangle.trylib so r2 returns full demangles (SwiftUI.App.main()
+    -> ()) instead of its truncated internal form. New
+    utils/SymbolName.ts humanizeSymbolName strips static/(extension in
+    X)/arg-lists/return-types, maps r2 abbreviated tails (_...g_ ->
+    .getter, _...s_ -> .setter), collapses doubled dots, shortens
+    400-char closure thunks to `<mod>.thunk`, and renders LLVM coverage
+    counters as `profc_<sym>`. Wired into both renderers (C folds to
+    underscores via symbolToCIdentifier, Swift keeps dots).
+    PrologueEpilogueFilter.removeRuntimeNoiseCalls now also elides
+    __profc/__covrec instrumentation RMW. Unit-tested (symbol-name-test).
+    The PasswordCheck ContentView.body function went from a 400-char
+    mangled name + counter walls to `func closure.thunk` with readable
+    SwiftUI.State.wrappedValue.getter/setter calls. Residual: orphaned
+    `x9 = x9 + 1` counter increments survive (their profc load/store
+    elided but the bump isn't DCE'd), and one aav-named counter escapes
+    the regex — cosmetic, a DCE pass would finish it.
+
 S6. Class facts: DONE foundation — Radare2Client.getClassFacts()
     merges `icj` entries (swift entries carry field names+types,
     the objc duplicates carry OFFSETS: Counter.count @0x10,

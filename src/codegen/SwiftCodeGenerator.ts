@@ -32,6 +32,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
+import { humanizeSymbolName } from "../utils/SymbolName.ts";
 
 const SWIFT_TYPES: Record<string, string> = {
   void: "Void",
@@ -63,7 +64,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       .join(", ");
     const ret = this.swiftType(sig.returnType.name);
     const retSuffix = ret === "Void" ? "" : ` -> ${ret}`;
-    let out = `func ${fn.name}(${params})${retSuffix} {\n`;
+    let out = `func ${humanizeSymbolName(fn.name)}(${params})${retSuffix} {\n`;
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;
     return out;
@@ -339,7 +340,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
         const args = n.args
           .map((a) => this.generateExpression(a))
           .join(", ");
-        return `${n.func}(${args})`;
+        return `${humanizeSymbolName(n.func)}(${args})`;
       }
       case AstKind.Cast: {
         const n = node as CastExpr;
