@@ -202,7 +202,7 @@ export class CCodeGenerator implements CodeGenerator {
       case AstKind.SwitchCase: {
         const c = node as SwitchCase;
         const label = c.label === "default" ? "default" : `case ${c.label}`;
-        let str = `${pad}${label}:`;
+        let str = `${pad}${label}:${this.printableCharComment(c.label)}`;
         if (c.body.statements.length > 0) {
           str += "\n" + this.generateBlock(c.body, indentLevel + 1);
         }
@@ -212,6 +212,14 @@ export class CCodeGenerator implements CodeGenerator {
         return `${pad}// [unsupported statement: ${AstKind[node.kind]}]`;
     }
     return "";
+  }
+
+  /** ` // 'A'` when a case value is a printable ASCII character. */
+  private printableCharComment(label: number | string): string {
+    const value = Number(label);
+    if (!Number.isInteger(value) || value < 0x20 || value > 0x7e) return "";
+    const ch = String.fromCharCode(value);
+    return ` // '${ch === "'" || ch === "\\" ? "\\" + ch : ch}'`;
   }
 
   private wrapBlockOrStmt(node: AstNode, indentLevel: number): string {
