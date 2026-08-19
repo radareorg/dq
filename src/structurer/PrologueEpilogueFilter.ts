@@ -1122,6 +1122,165 @@ export class PrologueEpilogueFilter {
     );
   }
 
+  /**
+   * Remove instrumentation-counter read-modify-write triples and then any
+   * local that is only ever WRITTEN (never read anywhere in the function)
+   * whose value has no call side effect: callee-saved register spills,
+   * dead constant loads, orphaned counter increments. Iterates to a
+   * fixpoint since removing one dead store can make its inputs dead.
+   */
+  eliminateDeadCode(stmts: AstNode[]): void {
+    this.dropCounterTriples(stmts);
+    for (let pass = 0; pass < 8; pass++) {
+      if (!this.removeWriteOnly(stmts, this.genuineReads(stmts))) break;
+    }
+  }
+
+  /**
+   * Names read somewhere OTHER than a self-update of themselves. A pure
+   * self-increment chain (`x = x + 1` with no external reader) counts as
+   * write-only and can be removed; a real accumulator read elsewhere
+   * (`return x`) stays live.
+   */
+  private genuineReads(stmts: AstNode[]): Set<string> {
+    const reads = new Set<string>();
+    this.forEachStatementList(stmts, (list) => {
+      for (const stmt of list) {
+        if (stmt.kind === AstKind.Assignment) {
+          const a = stmt as AssignmentNode;
+          const self = a.target.kind === AstKind.VarRef
+            ? (a.target as VarRefExpr).name
+            : undefined;
+          const here = new Set<string>();
+          this.collectReadNames(a.value, here);
+          if (a.target.kind === AstKind.Deref) {
+            this.collectReadNames(a.target, here);
+          }
+          for (const n of here) if (n !== self) reads.add(n);
+          continue;
+        }
+        // Non-assignment statement reads count fully (but do not recurse
+        // into nested lists here — forEachStatementList already does).
+        const here = new Set<string>();
+        this.collectShallowReads(stmt, here);
+        for (const n of here) reads.add(n);
+      }
+    });
+    return reads;
+  }
+
+  /** Reads of a statement, not descending into nested statement lists. */
+  private collectShallowReads(node: AstNode, out: Set<string>): void {
+    if (
+      node.kind === AstKind.If || node.kind === AstKind.Loop ||
+      node.kind === AstKind.Switch
+    ) {
+      // Only the condition/header reads belong to this level; bodies are
+      // visited by forEachStatementList.
+      const cond = (node as any).condition;
+      if (cond) this.collectReadNames(cond, out);
+      return;
+    }
+    this.collectReadNames(node, out);
+  }
+
+  /**
+   * `t = *(G); t = t + 1; *(G) = t` where G is a global address touched
+   * only by this triple is an LLVM coverage counter bump. Remove all
+   * three statements wherever the shape appears.
+   */
+  private dropCounterTriples(stmts: AstNode[]): void {
+    this.forEachStatementList(stmts, (list) => {
+      for (let i = 0; i + 2 < list.length; i++) {
+        const load = list[i];
+        const inc = list[i + 1];
+        const store = list[i + 2];
+        if (
+          load.kind !== AstKind.Assignment ||
+          inc.kind !== AstKind.Assignment ||
+          store.kind !== AstKind.Assignment
+        ) {
+          continue;
+        }
+        const t = this.assignmentTargetName(load as AssignmentNode);
+        if (!t) continue;
+        const loadSrc = (load as AssignmentNode).value;
+        const storeTgt = (store as AssignmentNode).target;
+        // load reads a deref, store writes the same deref, inc is t = t+1.
+        if (
+          loadSrc?.kind !== AstKind.Deref ||
+          storeTgt?.kind !== AstKind.Deref
+        ) {
+          continue;
+        }
+        const g1 = (loadSrc as any).expr?.toString?.();
+        const g2 = (storeTgt as any).expr?.toString?.();
+        if (!g1 || g1 !== g2) continue;
+        if (this.assignmentTargetName(inc as AssignmentNode) !== t) continue;
+        const incReads = new Set<string>();
+        this.collectReadNames((inc as AssignmentNode).value, incReads);
+        if (!incReads.has(t)) continue;
+        // A profiling counter global is a bare address token.
+        if (!/(?:profc|profd|covrec|aav\.|reloc\.|0x)/.test(g1)) continue;
+        list.splice(i, 3);
+        i--;
+      }
+    });
+  }
+
+  /**
+   * A dead value safe to delete: a constant, a plain register/var copy, a
+   * dead memory load, or a self-update whose only variable read is the
+   * target itself. Anything reading OTHER variables is preserved.
+   */
+  private isRemovableDeadValue(value: AstNode, target: string): boolean {
+    if (value.kind === AstKind.Const || value.kind === AstKind.EnumConst) {
+      return true;
+    }
+    if (value.kind === AstKind.VarRef || value.kind === AstKind.Deref) {
+      return true;
+    }
+    const reads = new Set<string>();
+    this.collectReadNames(value, reads);
+    reads.delete(target);
+    // Self-update (x = x + 1) or a constant expression: nothing external.
+    return reads.size === 0;
+  }
+
+  private removeWriteOnly(stmts: AstNode[], reads: Set<string>): boolean {
+    let changed = false;
+    this.forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        const isDecl = stmt.kind === AstKind.VariableDecl;
+        const isAssign = stmt.kind === AstKind.Assignment;
+        if (!isDecl && !isAssign) continue;
+        const name = isDecl
+          ? (stmt as VariableDeclNode).name
+          : this.assignmentTargetName(stmt as AssignmentNode);
+        if (!name || reads.has(name)) continue;
+        // A store THROUGH a pointer (deref/index target) has an effect.
+        if (isAssign && (stmt as AssignmentNode).target.kind !== AstKind.VarRef) {
+          continue;
+        }
+        const value = isDecl
+          ? (stmt as VariableDeclNode).initializer
+          : (stmt as AssignmentNode).value;
+        // Keep calls: they may have side effects even if the result dies.
+        if (value && this.exprContainsCall(value)) continue;
+        // Only remove clearly-redundant dead writes: bare decls,
+        // constants, register copies, dead loads, and self-updates
+        // (`x = x + 1`). A computation over OTHER live inputs
+        // (`x = argc & 7`) may be a mis-recovered real result — keep it
+        // so the evidence survives.
+        if (value && !this.isRemovableDeadValue(value, name)) continue;
+        list.splice(i, 1);
+        changed = true;
+      }
+    });
+    return changed;
+  }
+
   private collectReadNames(node: AstNode | undefined, out: Set<string>): void {
     if (!node || typeof node !== "object") return;
     if (node.kind === AstKind.VarRef) {

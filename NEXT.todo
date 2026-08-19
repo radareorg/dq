@@ -181,6 +181,24 @@ S7. Inlined-construct resynthesis (the redesign item): swiftc -O
     as a lambda block needs cross-function AST embedding, which the
     current one-function-at-a-time Structurer cannot express yet.
 
+S10. DONE (2026-08-19): AST dead-code elimination for the Swift/noise
+     case. PrologueEpilogueFilter.eliminateDeadCode (run late in the
+     Structurer) does two things: (a) dropCounterTriples removes
+     `t = *G; t = t+1; *G = t` LLVM-coverage RMW triples over a global
+     address token, and (b) removeWriteOnly iteratively deletes locals
+     never read anywhere in the function (genuineReads excludes a
+     variable's own self-updates, so orphaned counter increments and
+     callee-saved register spills go). Removal is restricted to
+     clearly-redundant value shapes (constants, register copies, dead
+     loads, self-updates) via isRemovableDeadValue — a computation over
+     OTHER live inputs (`x = argc & 7`) is preserved so a mis-recovered
+     real result is never silently dropped (this guard is what keeps
+     array-index green). PasswordCheck's body went from ~30 lines of
+     spills + counter churn to a legible password compare. Suite 34/1.
+     Remaining polish: the spill-restore pair `var x20 = var_20h_2`
+     (undefined slot restored into a live reg) still shows — needs
+     spill/restore pairing to elide.
+
 ## Phase 6 — grow the corpus
 
 25. Add test programs, one construct each, with goldens per arch:

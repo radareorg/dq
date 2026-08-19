@@ -278,6 +278,9 @@ export class Structurer {
     this.ifElseSynthesizer.inlineLoopContinueRegions(reduced);
     this.ifElseSynthesizer.dropFallthroughGotos(reduced);
     this.loopSynthesizer.invertSingleStatementSkips(reduced);
+    // Drop instrumentation-counter RMW and write-only locals (callee-saved
+    // spills, dead constant loads) that survived structuring.
+    this.prologueFilter.eliminateDeadCode(reduced);
     this.astFixup.pruneUnusedDeclarations(reduced);
     this.gotoLabeler.labelGotos(new BlockNode(fnNode.body.addrRange, reduced));
 
