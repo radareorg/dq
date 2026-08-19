@@ -685,32 +685,11 @@ export class IRBuilder {
               }
             }
 
-            // Normalize subtraction patterns: reg = (const - reg) -> reg = reg - const
-            if (
-              aexpr.dst instanceof RegisterExpression &&
-              aexpr.src instanceof BinaryOpExpression
-            ) {
-              const bin = aexpr.src as any;
-              if (bin.op === BinaryOperator.Sub) {
-                if (
-                  bin.left instanceof ConstantExpression &&
-                  bin.right instanceof RegisterExpression
-                ) {
-                  const rd = (aexpr.dst as any).register?.name ||
-                    (aexpr.dst as any).name;
-                  const rn = (bin.right as any).register?.name ||
-                    (bin.right as any).name;
-                  if (rd && rn && rd === rn) {
-                    // swap operands to make (reg - const)
-                    aexpr.src = new BinaryOpExpression(
-                      bin.op,
-                      bin.right,
-                      bin.left,
-                    );
-                  }
-                }
-              }
-            }
+            // NOTE: an old "normalization" here swapped (const - reg)
+            // into (reg - const). That was a compensation for the
+            // pre-Phase-2 lifter's wrong pop order; with the lifter
+            // fixed, the swap CORRUPTED genuine negations (arm64 negs:
+            // 0 - w9 became w9 - 0). Deleted.
           }
         } catch (e) {
           this.log.warn("postProcessIR error", e);

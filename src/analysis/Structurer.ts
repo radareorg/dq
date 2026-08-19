@@ -241,6 +241,7 @@ export class Structurer {
     );
 
     // Filter prologue/epilogue and cleanup
+
     if (GlobalConfig.getBoolean("reflow.elide.arc") !== false) {
       this.prologueFilter.removeRuntimeNoiseCalls(fnNode.body.statements);
     }

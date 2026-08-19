@@ -582,8 +582,14 @@ export class IfElseSynthesizer {
   private getBranchTarget(bb: IRBasicBlock): number | undefined {
     for (let i = bb.instructions.length - 1; i >= 0; i--) {
       const inst = bb.instructions[i];
-      if (inst.opcode !== IROpcode.CJmp || !inst.operands.length) continue;
-      const target = (inst.operands[0] as any)?.value;
+      if (inst.opcode !== IROpcode.CJmp) continue;
+      // The structured jump field is authoritative; operands[0] is the
+      // TESTED REGISTER for cbz/cbnz/tbz/tbnz, not the target.
+      const jump = (inst as any).jump;
+      if (typeof jump === "number" && Number.isFinite(jump)) {
+        return jump;
+      }
+      const target = (inst.operands?.[0] as any)?.value;
       if (target !== undefined && Number.isFinite(Number(target))) {
         return Number(target);
       }

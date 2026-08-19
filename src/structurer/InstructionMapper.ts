@@ -161,8 +161,33 @@ export class InstructionMapper {
   private findReturnExpr(bb?: IRBasicBlock, idx?: number): any {
     if (!bb || typeof idx !== "number") return undefined;
 
-    for (let j = idx - 1; j >= 0; j--) {
-      const prev = bb.instructions[j];
+    const local = this.returnExprFromScan(bb.instructions, idx);
+    if (local !== undefined) return local;
+
+    // The block-local scan misses producers when the ret sits alone in
+    // its block (e.g. after trap-guard elision split adds from ret).
+    // Fall back to the flattened list, but stop at any control flow —
+    // beyond a branch the producer may belong to a different path.
+    const ret = bb.instructions[idx];
+    const flatIdx = this.ctx.currentInsts.indexOf(ret);
+    if (flatIdx < 0) return undefined;
+    return this.returnExprFromScan(this.ctx.currentInsts, flatIdx, true);
+  }
+
+  private returnExprFromScan(
+    insts: IRInstruction[],
+    idx: number,
+    stopAtControlFlow = false,
+  ): any {
+    for (let j = idx - 1; j >= Math.max(0, idx - 24); j--) {
+      const prev = insts[j];
+      if (
+        stopAtControlFlow &&
+        (prev.opcode === IROpcode.Jmp || prev.opcode === IROpcode.CJmp ||
+          prev.opcode === IROpcode.Ret)
+      ) {
+        return undefined;
+      }
       const zeroedReturn = this.zeroedReturnRegister(prev);
       if (zeroedReturn) return zeroedReturn;
       if (prev.opcode === IROpcode.Call || prev.isCall()) {

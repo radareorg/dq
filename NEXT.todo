@@ -67,9 +67,20 @@ S2. DONE (2026-08-19): CFGNormalizer.dropTrapGuards removes
     conditional branches whose doomed edge lands on a brk-only block
     (Swift/Rust overflow checks) and prunes the orphaned trap blocks
     (provenance trap-guard-elided). Point.norm1 structures into
-    if/else now instead of goto soup; C corpus unaffected. Remaining
-    polish: norm1's second (high-half) abs still drops and the diamond
-    arms look swapped — investigate with S4.
+    if/else now instead of goto soup; C corpus unaffected. Follow-up
+    fixes landed the same day: diamond arm ordering now uses the
+    branch's structured jump field (operands[0] is the TESTED REGISTER
+    for cbz/tbz, so the old lookup silently swapped arms), the return
+    scan falls back to the flattened instruction list bounded by
+    control flow (trap elision can leave ret alone in its block), and
+    postProcessIR's (const - reg) -> (reg - const) swap was DELETED —
+    a pre-Phase-2 compensation hack that corrupted every genuine
+    negation (negs rendered 0-w9 as w9-0). norm1 now shows correct
+    arms, correct negations and `return (x8 + x9)`. Remaining: tbz's
+    lifted expression flattens to a bare pc-assign losing its
+    condition (the y-half negate renders unconditionally) — the
+    conditional-goto mapping must rebuild the condition from condCode
+    when the ESIL conditional was flattened.
 S3. Packed values: DONE for the scalar case — postProcessIR now folds
     mov/movk chains through the block-constant tracker (BigInt eval)
     and annotates printable packed immediates: `465674792307 /*
