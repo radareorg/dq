@@ -339,6 +339,11 @@ export class AstFixup {
       if (node.kind === AstKind.VarRef) {
         const ref = node as VarRefExpr;
         if (!assignmentTarget && !wasOverwritten(ref.name)) {
+          const selfReg = arch.selfRegisterName?.();
+          if (selfReg && arch.sameRegister(ref.name, selfReg)) {
+            ref.name = "self";
+            return;
+          }
           const index = arch.argumentIndex(ref.name);
           const paramName = index >= 0 ? parameters[index]?.name : undefined;
           if (paramName) ref.name = paramName;

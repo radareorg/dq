@@ -169,7 +169,7 @@ export class IRBuilder {
     // Argument/return registers of THIS function's calling convention
     // (afcrj), not the drpj default-convention aliases.
     const cc = (this.r2 as any).getCallConventionRegs?.(addr);
-    if (cc?.args?.length) this.arch.applyCallingConvention(cc.args, cc.ret);
+    if (cc?.args?.length) this.arch.applyCallingConvention(cc.args, cc.ret, cc.self);
 
     // 1) Fetch CFG
     const rawCfg = this.r2.getFunctionCFG(addr);

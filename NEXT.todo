@@ -55,14 +55,21 @@ swift-codegen-test). Real swiftc -O binaries (test/bin/swift, source
 committed) expose what decompiling Swift actually needs — evidence per
 item, roughly in dependency order:
 
-S1. swiftcc: self arrives in x20 (Counter.increment reads fields off
-    x20 while reflow only models x0..x7), errors in x21. afcrj should
-    already describe swiftcc — verify and fix the cc assignment r2
-    gives these functions.
-S2. Overflow-guard elision: Swift arithmetic compiles to adds/subs/
-    negs + b.vs -> brk pairs (Point.norm1 is unreadable because every
-    op carries a trap edge). Recognize the pattern, render the plain
-    op, drop the trap blocks.
+S1. PARTIAL (2026-08-19): r2 does NOT auto-assign the swift cc (afc
+    says arm64), but k anal/cc/swift.self=x20 exists. reflow now
+    detects swift class methods (bin.lang=swift + icj method address),
+    reads cc.swift.self, appends it to the argument registers and
+    renames its reads to `self` (renameInputRegisters). Remaining:
+    error register x21, and verifying against methods whose bodies
+    actually keep self in x20 (increment's resilient accessor call
+    obscures it today).
+S2. DONE (2026-08-19): CFGNormalizer.dropTrapGuards removes
+    conditional branches whose doomed edge lands on a brk-only block
+    (Swift/Rust overflow checks) and prunes the orphaned trap blocks
+    (provenance trap-guard-elided). Point.norm1 structures into
+    if/else now instead of goto soup; C corpus unaffected. Remaining
+    polish: norm1's second (high-half) abs still drops and the diamond
+    arms look swapped — investigate with S4.
 S3. Packed values: DONE for the scalar case — postProcessIR now folds
     mov/movk chains through the block-constant tracker (BigInt eval)
     and annotates printable packed immediates: `465674792307 /*
@@ -75,15 +82,32 @@ S3. Packed values: DONE for the scalar case — postProcessIR now folds
 S4. Packed struct args: Point(x,y) travels as one register; demangled
     signatures give the layout for field extraction
     (swift-norm1.yaml XFAIL).
-S5. ARC/exclusivity elision: swift_retain/release/bridgeObject*/
-    beginAccess/endAccess dominate main()'s output; elide behind a
-    config flag.
+S5. DONE (2026-08-19): PrologueEpilogueFilter.removeRuntimeNoiseCalls
+    drops standalone ARC/exclusivity runtime calls (swift_retain/
+    release/bridgeObject*/beginAccess/endAccess/objc_*); enabled by
+    default, keep them with reflow.elide.arc=false.
 S6. Class facts: DONE foundation — Radare2Client.getClassFacts()
     merges `icj` entries (swift entries carry field names+types,
     the objc duplicates carry OFFSETS: Counter.count @0x10,
     name @0x18). Consumers to build: name `*(self + 0x10)` as
     field access, attach demangled Class.method names + self to
     signatures, group methods per class in pdqa output.
+S8. loops.swift findings (test/bin/swift, 2026-08-19):
+    - for-in over Array: count loads from [arr+0x10], elements from
+      arr+0x20 — sumArray structures as a for loop with continue, but
+      (a) the count load mis-folds into an unrelated reloc ref, (b)
+      post-indexed `ldr x10, [x8], 8` leaks a raw `tmp` into output,
+      (c) the accumulator `mov x0, 0` init is dropped and later x0
+      reads get renamed to arg1 — renameInputRegisters needs
+      path-aware overwrite tracking.
+    - chained calls (s.uppercased().trimmingCharacters(...).count)
+      appear as a readable call SEQUENCE; re-chaining them needs the
+      two-register String value tracking from S3 plus call-result
+      threading.
+    - dictionaries (wordLengths) and closures devolve into runtime
+      calls + metadata churn; blocked on S7.
+    - sumRange/guarded were fully inlined into main: per-function
+      decompilation cannot show them at -O, another S7 motivation.
 S7. Inlined-construct resynthesis (the redesign item): swiftc -O
     inlines constructors (allocObject + metadata + field stores should
     render as `Counter(name: "main")`) and passes closures as

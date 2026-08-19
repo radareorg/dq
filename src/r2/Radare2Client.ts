@@ -261,14 +261,31 @@ export class Radare2Client implements Radare2Interface {
     if (cache.has(addr)) return cache.get(addr);
 
     const cc = this.cmdJson(`afcrj @ 0x${addr.toString(16)}`);
-    const result = cc && Array.isArray(cc.args)
+    const result: any = cc && Array.isArray(cc.args)
       ? {
         ret: typeof cc.ret === "string" ? cc.ret : undefined,
         args: cc.args.filter((a: unknown) => typeof a === "string"),
       }
       : null;
+    // r2 does not auto-assign the swift convention: for methods of a
+    // swift binary's classes, self travels in cc.swift.self (x20 on
+    // arm64) in ADDITION to the normal argument registers.
+    if (result && this.isSwiftMethod(addr)) {
+      const self = this.cmd("k anal/cc/swift.self").trim();
+      if (self) result.self = self;
+    }
     cache.set(addr, result);
     return result;
+  }
+
+  private isSwiftMethod(addr: number): boolean {
+    if ((this as any)._binLang === undefined) {
+      (this as any)._binLang = String(this.cmdJson("ij")?.bin?.lang || "");
+    }
+    if ((this as any)._binLang !== "swift") return false;
+    return this.getClassFacts().some((cls) =>
+      cls.methods.some((m) => m.addr === addr)
+    );
   }
 
   /**

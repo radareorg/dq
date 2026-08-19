@@ -21,6 +21,7 @@ import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 
 import { Logger } from "../utils/Logger.ts";
+import { GlobalConfig } from "../utils/Config.ts";
 
 // Import extracted helper modules
 import {
@@ -101,6 +102,7 @@ export class Structurer {
       this.callArgRecovery.archModel().applyCallingConvention(
         cc.args,
         cc.ret,
+        cc.self,
       );
     }
 
@@ -239,6 +241,9 @@ export class Structurer {
     );
 
     // Filter prologue/epilogue and cleanup
+    if (GlobalConfig.getBoolean("reflow.elide.arc") !== false) {
+      this.prologueFilter.removeRuntimeNoiseCalls(fnNode.body.statements);
+    }
     let filtered = this.prologueFilter.filter(fnNode.body.statements);
     this.prologueFilter.removeRedundantArgAssignments(filtered);
     this.prologueFilter.removeNumericArgAssignments(filtered);

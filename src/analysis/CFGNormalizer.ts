@@ -9,6 +9,7 @@ import {
   extractMnemonic,
   isBranchMnemonic,
   isBreakpointMnemonic,
+  isConditionalBranchMnemonic,
   isTerminatorMnemonic,
 } from "../arch/Instructions.ts";
 
@@ -21,9 +22,62 @@ export class CFGNormalizer {
 
   normalize(cfg: FunctionCFG): FunctionCFG {
     const blocks = cfg.blocks.map((block) => this.cloneBlock(block));
+    this.dropTrapGuards(blocks);
     this.materializeMissingNearBranchTargets(blocks);
     this.repairBranchSuccessors(blocks);
     return { blocks: blocks.sort((a, b) => a.addr - b.addr) };
+  }
+
+  /**
+   * Compiler-inserted trap guards (Swift/Rust overflow checks: adds/subs
+   * followed by a b.vs/b.vc whose doomed edge lands on a brk-only block)
+   * carry no source-level control flow and shred the structurer's output.
+   * Remove the conditional branch, keep the surviving edge, and drop the
+   * trap blocks nobody else references.
+   */
+  private dropTrapGuards(blocks: BasicBlockInfo[]): void {
+    const trapAddrs = new Set(
+      blocks
+        .filter((b) =>
+          (b.ops?.length || 0) > 0 &&
+          b.ops.every((op: any) => isBreakpointMnemonic(extractMnemonic(op)))
+        )
+        .map((b) => b.addr),
+    );
+    if (trapAddrs.size === 0) return;
+
+    for (const block of blocks) {
+      const last = block.ops?.[block.ops.length - 1];
+      if (!last) continue;
+      const lastType = String(last.type || "").toLowerCase();
+      const conditional = lastType === "cjmp" ||
+        isConditionalBranchMnemonic(extractMnemonic(last));
+      if (!conditional) continue;
+      const jumpTrap = typeof block.jump === "number" &&
+        trapAddrs.has(block.jump);
+      const failTrap = typeof block.fail === "number" &&
+        trapAddrs.has(block.fail);
+      if (jumpTrap === failTrap) continue;
+      const survivor = jumpTrap ? block.fail : block.jump;
+      block.ops = block.ops.slice(0, -1);
+      block.jump = typeof survivor === "number" ? survivor : undefined;
+      block.fail = undefined;
+      block.succs = typeof survivor === "number" ? [survivor] : [];
+      block.provenance = [...(block.provenance || []), "trap-guard-elided"];
+    }
+
+    // Trap blocks that lost all their guards are dead weight.
+    const referenced = new Set<number>();
+    for (const block of blocks) {
+      if (typeof block.jump === "number") referenced.add(block.jump);
+      if (typeof block.fail === "number") referenced.add(block.fail);
+      for (const s of block.succs || []) referenced.add(s);
+    }
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      if (trapAddrs.has(blocks[i].addr) && !referenced.has(blocks[i].addr)) {
+        blocks.splice(i, 1);
+      }
+    }
   }
 
   private materializeMissingNearBranchTargets(blocks: BasicBlockInfo[]): void {

@@ -78,6 +78,41 @@ export class PrologueEpilogueFilter {
   }
 
   /**
+   * Remove standalone reference-counting and exclusivity runtime calls
+   * (Swift ARC, ObjC retain/release): memory management the source never
+   * spelled. Skipped when reflow.elide.arc=false.
+   */
+  removeRuntimeNoiseCalls(stmts: AstNode[]): void {
+    const NOISE = new Set([
+      "swift_retain",
+      "swift_release",
+      "swift_bridgeObjectRetain",
+      "swift_bridgeObjectRelease",
+      "swift_unknownObjectRetain",
+      "swift_unknownObjectRelease",
+      "swift_beginAccess",
+      "swift_endAccess",
+      "objc_retain",
+      "objc_release",
+      "objc_autorelease",
+      "objc_autoreleaseReturnValue",
+      "objc_retainAutoreleasedReturnValue",
+    ]);
+    this.forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        if (stmt.kind !== AstKind.ExprStmt) continue;
+        const expr = (stmt as ExprStmtNode).expr as CallExpr;
+        if (!expr || expr.kind !== AstKind.Call) continue;
+        const name = String(expr.func || "")
+          .replace(/^sym\.(?:imp\.)?/, "")
+          .replace(/^_+/, "");
+        if (NOISE.has(name)) list.splice(i, 1);
+      }
+    });
+  }
+
+  /**
    * Remove redundant x0/w0 assignment immediately before call if arg is same
    */
   removeRedundantArgAssignments(stmts: AstNode[]): void {

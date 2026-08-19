@@ -97,6 +97,7 @@ export class ArchModel {
   private aliasGroups = new Map<string, Set<string>>();
   private canonicalByAlias = new Map<string, string>();
   private registerSizes = new Map<string, number>();
+  private selfReg: string | undefined;
   private hasRegisterProfile = false;
   private diagnostics: string[] = [];
 
@@ -267,18 +268,29 @@ export class ArchModel {
    * calling convention (afcrj). The drpj A0..A7 aliases describe only the
    * DEFAULT convention; per-function conventions differ.
    */
-  applyCallingConvention(args: string[], ret?: string): void {
+  applyCallingConvention(args: string[], ret?: string, self?: string): void {
     if (args.length > 0) {
       this.argRegs = [...args];
     }
     if (ret) this.returnRegs.add(ret);
-    for (const reg of [...args, ...(ret ? [ret] : [])]) {
+    // Swift methods receive self in a dedicated register (x20) beyond
+    // the plain argument registers; append so argument recovery sees it.
+    this.selfReg = self;
+    if (self && !this.argRegs.includes(self)) {
+      this.argRegs.push(self);
+    }
+    for (const reg of [...args, ...(self ? [self] : []), ...(ret ? [ret] : [])]) {
       const alt = ArchModel.fallbackAltWidthReg(reg);
       if (alt) {
         this.addAliasGroup(new Set([reg, alt]));
         this.canonicalByAlias.set(alt, this.canonicalRegister(reg) ?? reg);
       }
     }
+  }
+
+  /** Register carrying `self` in the current calling convention. */
+  selfRegisterName(): string | undefined {
+    return this.selfReg;
   }
 
   canonicalRegister(name: string | undefined): string | undefined {
