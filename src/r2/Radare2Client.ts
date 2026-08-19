@@ -314,17 +314,27 @@ export class Radare2Client implements Radare2Interface {
     // Try direct psj command
     try {
       const out = this.cmdJson(`psj @ 0x${addr.toString(16)}`);
-      if (out && out.string) {
+      const section = String(out?.section || "");
+      // psj decodes whatever bytes it finds, so an address inside a code
+      // section (a function pointer, a branch target) comes back as a
+      // garbage "string" of instruction bytes. Never treat code as text.
+      if (/__text$|stubs|\.plt\b|\.init\b|\.fini\b/i.test(section)) {
+        cache.set(addr, null);
+        return null;
+      }
+      if (out && out.string && Radare2Client.looksLikeText(out.string)) {
         cache.set(addr, { string: out.string, offset: out.offset });
         return cache.get(addr);
       }
       // psj's type autodetection misreads short strings (< 4 chars) as
       // wide and returns "". pszj reads a plain zero-terminated string;
       // trust it only inside string-bearing sections.
-      const section = String(out?.section || "");
       if (/string|rodata|const|rdata/i.test(section)) {
         const z = this.cmdJson(`pszj @ 0x${addr.toString(16)}`);
-        if (z && z.string && z.type === "ascii") {
+        if (
+          z && z.string && z.type === "ascii" &&
+          Radare2Client.looksLikeText(z.string)
+        ) {
           cache.set(addr, { string: z.string, offset: z.offset });
           return cache.get(addr);
         }
@@ -344,6 +354,23 @@ export class Radare2Client implements Radare2Interface {
 
     cache.set(addr, null);
     return null;
+  }
+
+  /**
+   * Raw memory decoded by psj — unmapped 0xff filler, instruction bytes,
+   * pointer tables — is only a string when it reads like one: printable,
+   * with at most a small share of non-ASCII (UTF-8) characters.
+   */
+  static looksLikeText(s: string): boolean {
+    if (s.length === 0) return false;
+    let nonAscii = 0;
+    for (const ch of s) {
+      const c = ch.codePointAt(0)!;
+      if (c < 0x20 && c !== 0x09 && c !== 0x0a && c !== 0x0d) return false;
+      if (c === 0x7f) return false;
+      if (c > 0x7e) nonAscii++;
+    }
+    return nonAscii * 5 <= s.length;
   }
 
   /** Try to resolve a symbol or flag name at a given address (fd. / isq.). */

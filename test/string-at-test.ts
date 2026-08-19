@@ -1,0 +1,108 @@
+// test/string-at-test.ts
+// getStringAt must never report code bytes or binary garbage as strings:
+// psj decodes whatever bytes it finds, so a function pointer into __text
+// used to come back as a "string" of instruction encodings.
+
+export {};
+
+const responses = new Map<string, string>();
+(globalThis as any).r2 = {
+  cmd: (c: string) => responses.get(c.trim()) ?? "",
+};
+
+const { Radare2Client } = await import("../src/r2/Radare2Client.ts");
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+// -- looksLikeText -----------------------------------------------------------
+
+// arm64 `paciasp` + prologue bytes rendered as latin-1, as psj returns them.
+const codeBytes = "#Õüoº©úg©";
+assert("rejects instruction bytes", !Radare2Client.looksLikeText(codeBytes));
+assert("rejects 0xff filler", !Radare2Client.looksLikeText("ÿÿÿ"));
+assert("rejects empty", !Radare2Client.looksLikeText(""));
+assert("accepts plain ascii", Radare2Client.looksLikeText("COLUMNS"));
+assert(
+  "accepts text with newlines and sparse utf8",
+  Radare2Client.looksLikeText("usage: ls [-@ABC]\nétape"),
+);
+
+// -- getStringAt -------------------------------------------------------------
+
+responses.set("izj", "[]");
+
+// A function address: psj happily decodes the prologue, but the section
+// says it is code, so no string may be reported.
+responses.set(
+  "psj @ 0x100000a74",
+  JSON.stringify({
+    string: "ls -la",
+    offset: 0x100000a74,
+    section: "0.__TEXT.__text",
+    type: "ascii",
+  }),
+);
+assert(
+  "code section is never a string",
+  new Radare2Client().getStringAt(0x100000a74) === null,
+);
+
+// Garbage bytes in a data section fail the printability gate.
+responses.set(
+  "psj @ 0x100008000",
+  JSON.stringify({
+    string: codeBytes,
+    offset: 0x100008000,
+    section: "9.__DATA.__const",
+    type: "ascii",
+  }),
+);
+assert(
+  "unprintable data is not a string",
+  new Radare2Client().getStringAt(0x100008000) === null,
+);
+
+// A genuine cstring passes through untouched.
+responses.set(
+  "psj @ 0x100004a00",
+  JSON.stringify({
+    string: "COLUMNS",
+    offset: 0x100004a00,
+    section: "3.__TEXT.__cstring",
+    type: "ascii",
+  }),
+);
+assert(
+  "real cstring survives",
+  new Radare2Client().getStringAt(0x100004a00)?.string === "COLUMNS",
+);
+
+// Short strings that psj misreads as wide ("") still resolve via pszj,
+// but only when they read like text.
+responses.set(
+  "psj @ 0x100004b00",
+  JSON.stringify({ string: "", section: "3.__TEXT.__cstring" }),
+);
+responses.set(
+  "pszj @ 0x100004b00",
+  JSON.stringify({ string: "AB", offset: 0x100004b00, type: "ascii" }),
+);
+assert(
+  "short string via pszj survives",
+  new Radare2Client().getStringAt(0x100004b00)?.string === "AB",
+);
+responses.set(
+  "psj @ 0x100004c00",
+  JSON.stringify({ string: "", section: "3.__TEXT.__cstring" }),
+);
+responses.set(
+  "pszj @ 0x100004c00",
+  JSON.stringify({ string: "", offset: 0x100004c00, type: "ascii" }),
+);
+assert(
+  "unprintable pszj result is not a string",
+  new Radare2Client().getStringAt(0x100004c00) === null,
+);

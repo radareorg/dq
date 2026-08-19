@@ -298,28 +298,11 @@ export class CallArgRecovery {
       return new VarRefExpr([0, 0], name);
     }
 
+    // getStringAt validates printability and section itself.
     const stringAt = (this.r2 as any)?.getStringAt?.(value);
-    return typeof stringAt?.string === "string" &&
-        this.looksLikeRealString(stringAt.string)
+    return typeof stringAt?.string === "string"
       ? new ConstExpr([0, 0], stringAt.string)
       : undefined;
-  }
-
-  /**
-   * r2 reads of unmapped addresses come back as 0xff filler, which psj
-   * happily reports as a "string". Only trust reads that look like text:
-   * printable, with at most a small share of non-ASCII (UTF-8) characters.
-   */
-  private looksLikeRealString(s: string): boolean {
-    if (s.length === 0) return false;
-    let nonAscii = 0;
-    for (const ch of s) {
-      const c = ch.codePointAt(0)!;
-      if (c < 0x20 && c !== 0x09 && c !== 0x0a && c !== 0x0d) return false;
-      if (c === 0x7f) return false;
-      if (c > 0x7e) nonAscii++;
-    }
-    return nonAscii * 5 <= s.length;
   }
 
   /** Parameter types of the called function (`afcfj`), when known. */
