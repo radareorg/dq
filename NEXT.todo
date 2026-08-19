@@ -6,6 +6,20 @@ removal, arch centralization, switch/loop/csel structuring, the
 nested-control-flow corpus, dead-code sweep) lives in git log — suite
 state after all of it: 32 PASS / 0 FAIL / 0 XFAIL.
 
+## Up next (priority order)
+
+P1. DONE — tbz/tbnz sign-test conditions (see S2).
+P2. The S8 sumArray trio: reloc mis-fold on the count load,
+    post-index writeback `tmp` leak, dropped accumulator init causing
+    arg1 rename. Ordinary decompiler bugs, help C output too.
+P3. S6 consumer: render `*(self + off)` as self.field using
+    getClassFacts offsets for known methods.
+P4. S3 second half: two-register value tracking (Swift String
+    payload+discriminator pairs, x0/x1 returns) — unlocks classify,
+    call chaining, String signatures.
+P5. H1: commit the pending r2 plugin_cs.c zero-extend fix; bump the
+    CI pin when a release carries it.
+
 ## Housekeeping
 
 H1. CI runs r2 6.2.0, which predates two local r2 commits reflow can
@@ -81,6 +95,14 @@ S2. DONE (2026-08-19): CFGNormalizer.dropTrapGuards removes
     condition (the y-half negate renders unconditionally) — the
     conditional-goto mapping must rebuild the condition from condCode
     when the ESIL conditional was flattened.
+    DONE (2026-08-19, late): the tbz condition was not "flattened" —
+    directBranchCondition REJECTED bit 63 (its 2^bit guard stopped at
+    52), so branchFactAt failed and the branch fell through to a bare
+    pc-assign that the prologue filter ate. Top-bit tests now render
+    as sign comparisons (tbnz x,63 -> x < 0), bits 53..62 use the
+    exact (x >> bit) & 1 form, and a new dropFallthroughGotos pass
+    removes if-arm gotos that target the directly following statement.
+    Point.norm1 decompiles semantically exactly; swift-norm1 PASSES.
 S3. Packed values: DONE for the scalar case — postProcessIR now folds
     mov/movk chains through the block-constant tracker (BigInt eval)
     and annotates printable packed immediates: `465674792307 /*

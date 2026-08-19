@@ -423,20 +423,47 @@ export class ConditionRecovery {
     if (normalized === "tbz" || normalized === "tbnz") {
       const reg = branch.operands?.[0];
       const bit = this.operandNumber(branch.operands?.[1]);
-      if (!reg || bit === undefined || bit < 0 || bit > 52) {
+      if (!reg || bit === undefined || bit < 0 || bit > 63) {
         return undefined;
       }
       const range: [number, number] = [branch.addr, branch.endAddr];
-      const masked = new BinaryExpr(
-        range,
-        BinaryOperator.And,
-        this.mapOperandFn(reg),
-        new ConstExpr(range, Math.pow(2, bit)),
-      );
+      const width = typeof (reg as any).size === "number" &&
+          (reg as any).size > 0
+        ? (reg as any).size
+        : 64;
+      // Testing the top bit is a sign test: render it as one.
+      if (bit === width - 1) {
+        return new BinaryExpr(
+          range,
+          normalized === "tbz" ? BinaryOperator.Ge : BinaryOperator.Lt,
+          this.mapOperandFn(reg),
+          new ConstExpr(range, 0),
+        );
+      }
+      // 2^bit is only exact as a Number up to bit 52; use the shift form
+      // beyond that.
+      const tested = bit <= 52
+        ? new BinaryExpr(
+          range,
+          BinaryOperator.And,
+          this.mapOperandFn(reg),
+          new ConstExpr(range, Math.pow(2, bit)),
+        )
+        : new BinaryExpr(
+          range,
+          BinaryOperator.And,
+          new BinaryExpr(
+            range,
+            BinaryOperator.Shr,
+            this.mapOperandFn(reg),
+            new ConstExpr(range, bit),
+          ),
+          new ConstExpr(range, 1),
+        );
       return new BinaryExpr(
         range,
         normalized === "tbz" ? BinaryOperator.Eq : BinaryOperator.Ne,
-        masked,
+        tested,
         new ConstExpr(range, 0),
       );
     }

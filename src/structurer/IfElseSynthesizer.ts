@@ -124,6 +124,37 @@ export class IfElseSynthesizer {
     return changed;
   }
 
+  /**
+   * A goto at the tail of an if-arm that targets the statement directly
+   * following the if is plain fallthrough: drop it.
+   */
+  dropFallthroughGotos(stmts: AstNode[]): boolean {
+    let changed = false;
+    for (let i = 0; i < stmts.length; i++) {
+      const stmt = stmts[i];
+      if (stmt.kind === AstKind.If) {
+        const nextAddr = stmts[i + 1]?.addrRange?.[0];
+        const node = stmt as IfNode;
+        for (const arm of [node.thenBlock, node.elseBlock]) {
+          const list = arm?.statements;
+          const last = list?.[list.length - 1];
+          if (
+            last?.kind === AstKind.Goto &&
+            typeof nextAddr === "number" &&
+            (last as GotoNode).target === nextAddr
+          ) {
+            list!.pop();
+            changed = true;
+          }
+        }
+      }
+      for (const child of this.childStatementLists(stmt)) {
+        changed = this.dropFallthroughGotos(child) || changed;
+      }
+    }
+    return changed;
+  }
+
   private collectGotoSites(
     stmts: AstNode[],
     out: Array<{ list: AstNode[]; idx: number }>,

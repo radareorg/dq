@@ -1,12 +1,10 @@
 # Swift overflow-checked abs: Point.norm1 packs (x, y) Int32 fields in
-# one register and guards every negs/adds with b.vs -> brk traps.
-# Desired output elides the overflow guards and renders the two abs
-# computations plus the sum. Needs: overflow-guard elision (arith +
-# b.vs to brk), packed-struct field extraction from the demangled
-# signature, swiftcc argument naming.
+# one register and guards every negs/adds with b.vs -> brk traps. Trap
+# guards elide, top-bit tests render as sign comparisons, and both abs
+# computations plus the sum survive. Remaining polish (S4): name the
+# packed halves as fields x/y from the demangled signature.
 binary: swift-basics-darwin-arm64
 function: 0x100000c70
-status: broken
 checks:
   - any:
       - count: {matches: '\?', min: 2}
