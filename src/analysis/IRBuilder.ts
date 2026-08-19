@@ -407,41 +407,95 @@ export class IRBuilder {
   }
 
   /**
-   * Fold `reg2 = reg1 + const` when reg1 holds a block-locally KNOWN
-   * constant (the aarch64 adrp/add page+lo12 idiom). NOTE: r2's aae refs
-   * cannot replace this — emulation records a ref even when the base
-   * register held an arbitrary emulated value (e.g. `arg1 + 104` in the
-   * /bin/ls comparator gets a bogus absolute ref), so the known-constant
-   * gate is what keeps the fold sound.
+   * Fold an expression whose register reads ALL hold block-locally KNOWN
+   * constants (the aarch64 adrp/add page+lo12 idiom and mov/movk packed
+   * immediate chains). Evaluation runs in BigInt: movk masks are 64-bit
+   * and JS number bitwise ops truncate to 32. NOTE: r2's aae refs cannot
+   * replace this — emulation records a ref even when the base register
+   * held an arbitrary emulated value (e.g. `arg1 + 104` in the /bin/ls
+   * comparator gets a bogus absolute ref), so the known-constant gate is
+   * what keeps the fold sound.
    */
-  private foldKnownConstantAdd(
+  private foldWithKnownRegisters(
     src: any,
     constRegs: Map<string, number>,
   ): number | undefined {
-    if (!(src instanceof BinaryOpExpression)) return undefined;
-    if (src.op !== BinaryOperator.Add) return undefined;
-    let regName: string | undefined;
-    let constVal: number | undefined;
+    const MASK64 = (1n << 64n) - 1n;
+    const evalBig = (e: any): bigint | undefined => {
+      if (e instanceof ConstantExpression) {
+        const v = e.constant.value;
+        if (typeof v === "bigint") return v & MASK64;
+        const n = Number(v);
+        return Number.isFinite(n) ? BigInt(Math.trunc(n)) & MASK64 : undefined;
+      }
+      if (e instanceof RegisterExpression) {
+        const known = constRegs.get(e.register.name);
+        return known === undefined
+          ? undefined
+          : BigInt(Math.trunc(known)) & MASK64;
+      }
+      if (e instanceof BinaryOpExpression) {
+        const l = evalBig(e.left);
+        const r = evalBig(e.right);
+        if (l === undefined || r === undefined) return undefined;
+        switch (e.op) {
+          case BinaryOperator.Add:
+            return (l + r) & MASK64;
+          case BinaryOperator.Sub:
+            return (l - r) & MASK64;
+          case BinaryOperator.Mul:
+            return (l * r) & MASK64;
+          case BinaryOperator.And:
+            return l & r;
+          case BinaryOperator.Or:
+            return l | r;
+          case BinaryOperator.Xor:
+            return l ^ r;
+          case BinaryOperator.Shl:
+            return (l << (r & 63n)) & MASK64;
+          case BinaryOperator.Shr:
+            return l >> (r & 63n);
+          default:
+            return undefined;
+        }
+      }
+      return undefined;
+    };
     if (
-      src.left instanceof RegisterExpression &&
-      src.right instanceof ConstantExpression
-    ) {
-      regName = src.left.register.name;
-      constVal = Number(src.right.constant.value);
-    } else if (
-      src.right instanceof RegisterExpression &&
-      src.left instanceof ConstantExpression
-    ) {
-      regName = src.right.register.name;
-      constVal = Number(src.left.constant.value);
-    }
-    if (
-      regName === undefined || constVal === undefined ||
-      !Number.isFinite(constVal) || !constRegs.has(regName)
+      !(src instanceof BinaryOpExpression) &&
+      !(src instanceof RegisterExpression)
     ) {
       return undefined;
     }
-    return constRegs.get(regName)! + constVal;
+    // A plain register copy carries no new information; only fold real
+    // computations.
+    if (src instanceof RegisterExpression) return undefined;
+    const folded = evalBig(src);
+    if (folded === undefined) return undefined;
+    const asNumber = Number(folded);
+    return Number.isSafeInteger(asNumber) ? asNumber : undefined;
+  }
+
+  /**
+   * Decode a register constant whose little-endian bytes spell a short
+   * printable ASCII run (Swift/Rust build short strings from packed
+   * immediates). Returns undefined unless every byte up to the first NUL
+   * is printable and everything after is zero.
+   */
+  private packedAsciiString(value: number): string | undefined {
+    if (!Number.isSafeInteger(value) || value <= 0) return undefined;
+    let big = BigInt(value);
+    let out = "";
+    while (big > 0n) {
+      const byte = Number(big & 0xffn);
+      big >>= 8n;
+      if (byte === 0) break;
+      if (byte < 0x20 || byte > 0x7e) return undefined;
+      out += String.fromCharCode(byte);
+    }
+    // Everything after the first NUL must be zero padding.
+    if (big !== 0n) return undefined;
+    return out.length >= 2 ? out : undefined;
   }
 
   private postProcessIR(fn: IRFunction): void {
@@ -569,17 +623,22 @@ export class IRBuilder {
           // Fold constants inside the instruction expression tree
           inst.expr = transformExpr(inst.expr);
 
-          // Temporal folding: reg = const; reg2 = reg + const collapses
-          // into a single constant (adrp/add address materialization).
+          // Temporal folding: expressions over block-locally known
+          // register constants collapse (adrp/add address
+          // materialization, mov/movk packed immediates).
           if (inst.expr instanceof AssignExpression) {
             const aexpr = inst.expr as any;
             if (aexpr.dst instanceof RegisterExpression) {
               const rname = aexpr.dst.register.name;
-              const folded = this.foldKnownConstantAdd(aexpr.src, constRegs);
+              const folded = this.foldWithKnownRegisters(aexpr.src, constRegs);
               if (folded !== undefined) {
                 const c = new IRConstant(folded, 64);
                 const s = (this.r2 as any).getStringAt?.(folded);
                 if (s && s.string) c.resolvedString = s.string;
+                else {
+                  const ascii = this.packedAsciiString(folded);
+                  if (ascii) (c as any).asciiString = ascii;
+                }
                 aexpr.src = new ConstantExpression(c);
               }
               // Record or invalidate this register's known value.

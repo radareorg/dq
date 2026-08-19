@@ -1,0 +1,376 @@
+// src/codegen/SwiftCodeGenerator.ts
+// Swift backend: renders the high-level AST as Swift-flavored pseudocode.
+// Control flow maps well (repeat/while, switch without fallthrough, guard-
+// less breaks); pointers and gotos have no Swift spelling and render as
+// `.pointee` accesses and comments respectively.
+
+import { CodeGenerator } from "./codegen.ts";
+import {
+  ArrayAccessExpr,
+  AssignmentNode,
+  AstKind,
+  AstNode,
+  BinaryExpr,
+  BlockNode,
+  CallExpr,
+  CastExpr,
+  ConditionalExpr,
+  ConstExpr,
+  ExprNode,
+  FunctionNode,
+  GotoNode,
+  IfNode,
+  LabelNode,
+  LoopNode,
+  LoopType,
+  MemberAccessExpr,
+  ReturnNode,
+  SwitchCase,
+  SwitchNode,
+  UnaryExpr,
+  VariableDeclNode,
+  VarRefExpr,
+} from "../ast/HighLevelAST.ts";
+import { FunctionType } from "../ir/IRTypes.ts";
+
+const SWIFT_TYPES: Record<string, string> = {
+  void: "Void",
+  bool: "Bool",
+  int1_t: "Bool",
+  char: "CChar",
+  int8_t: "Int8",
+  uint8_t: "UInt8",
+  int16_t: "Int16",
+  uint16_t: "UInt16",
+  int: "Int32",
+  int32_t: "Int32",
+  uint32_t: "UInt32",
+  long: "Int",
+  int64_t: "Int64",
+  uint64_t: "UInt64",
+  size_t: "UInt",
+};
+
+export class SwiftCodeGenerator implements CodeGenerator {
+  private indentSize = 4;
+  /** Label continues must target inside a lowered for-loop body. */
+  private continueLabel: string | undefined;
+
+  generateFunction(fn: FunctionNode): string {
+    const sig = fn.signature as FunctionType;
+    const params = sig.parameters
+      .map((p) => `_ ${p.name}: ${this.swiftType(p.type.name)}`)
+      .join(", ");
+    const ret = this.swiftType(sig.returnType.name);
+    const retSuffix = ret === "Void" ? "" : ` -> ${ret}`;
+    let out = `func ${fn.name}(${params})${retSuffix} {\n`;
+    out += this.generateBlock(fn.body, 1);
+    out += `}\n`;
+    return out;
+  }
+
+  public generateBlock(block: BlockNode, indentLevel: number): string {
+    let out = "";
+    for (const stmt of block.statements) {
+      out += this.generateStatement(stmt, indentLevel) + "\n";
+    }
+    return out;
+  }
+
+  public generateStatement(node: AstNode, indentLevel: number): string {
+    const pad = " ".repeat(indentLevel * this.indentSize);
+    switch (node.kind) {
+      case AstKind.VariableDecl: {
+        const n = node as VariableDeclNode;
+        const type = this.swiftType(n.typeDesc?.name);
+        const init = n.initializer
+          ? ` = ${this.generateExpression(n.initializer as ExprNode)}`
+          : "";
+        return `${pad}var ${n.name}: ${type}${init}`;
+      }
+      case AstKind.Return: {
+        const n = node as ReturnNode;
+        const expr = n.expr
+          ? " " + this.generateExpression(n.expr as ExprNode)
+          : "";
+        return `${pad}return${expr}`;
+      }
+      case AstKind.Break:
+        return `${pad}break`;
+      case AstKind.Continue:
+        // Inside a lowered for-loop body, continue must still run the
+        // iteration statements: exit the labeled do block instead.
+        return this.continueLabel
+          ? `${pad}break ${this.continueLabel}`
+          : `${pad}continue`;
+      case AstKind.Label: {
+        const n = node as LabelNode;
+        return `${pad}// ${n.name}: (no goto in Swift)`;
+      }
+      case AstKind.Goto: {
+        const n = node as GotoNode;
+        return `${pad}// goto ${n.label}`;
+      }
+      case AstKind.ExprStmt: {
+        const expr = (node as any).expr as ExprNode;
+        return `${pad}${this.generateExpression(expr)}`;
+      }
+      case AstKind.Assignment: {
+        const n = node as AssignmentNode;
+        return `${pad}${this.generateExpression(n.target as ExprNode)} = ${
+          this.generateExpression(n.value as ExprNode)
+        }`;
+      }
+      case AstKind.If: {
+        const n = node as IfNode;
+        let str = `${pad}if ${
+          this.condition(n.condition as ExprNode)
+        } {\n${this.generateBlock(n.thenBlock, indentLevel + 1)}${pad}}`;
+        if (n.elseBlock) {
+          str += ` else {\n${
+            this.generateBlock(n.elseBlock, indentLevel + 1)
+          }${pad}}`;
+        }
+        return str;
+      }
+      case AstKind.Loop:
+        return this.generateLoop(node as LoopNode, indentLevel);
+      case AstKind.Switch:
+        return this.generateSwitch(node as SwitchNode, indentLevel);
+      default:
+        return `${pad}// [unsupported statement: ${AstKind[node.kind]}]`;
+    }
+  }
+
+  private generateLoop(n: LoopNode, indentLevel: number): string {
+    const pad = " ".repeat(indentLevel * this.indentSize);
+    const outerLabel = this.continueLabel;
+    this.continueLabel = undefined;
+    try {
+      switch (n.loopType) {
+        case LoopType.DoWhile:
+          return `${pad}repeat {\n${
+            this.generateBlock(n.body, indentLevel + 1)
+          }${pad}} while ${this.condition(n.condition as ExprNode)}`;
+        case LoopType.While:
+          return `${pad}while ${this.condition(n.condition as ExprNode)} {\n${
+            this.generateBlock(n.body, indentLevel + 1)
+          }${pad}}`;
+        case LoopType.For:
+          return this.generateForLoop(n, indentLevel);
+      }
+      return `${pad}// [unsupported loop]`;
+    } finally {
+      this.continueLabel = outerLabel;
+    }
+  }
+
+  /**
+   * Swift has no C-style for: hoist the initializer and run the
+   * iteration sequence at the end of a while body. When the body
+   * continues, a plain `continue` would SKIP the iteration statements,
+   * so the body wraps in a labeled do block and continues become
+   * `break iteration`.
+   */
+  private generateForLoop(n: LoopNode, indentLevel: number): string {
+    const pad = " ".repeat(indentLevel * this.indentSize);
+    const iters = this.iterStatements(n.iter);
+    const parts: string[] = [];
+    if (n.init) parts.push(this.generateStatement(n.init, indentLevel));
+    const cond = n.condition
+      ? this.condition(n.condition as ExprNode)
+      : "true";
+
+    const needsLabel = iters.length > 0 && this.containsContinue(n.body);
+    let body: string;
+    let bodyLevel = indentLevel + 1;
+    if (needsLabel) {
+      this.continueLabel = "iteration";
+      const innerPad = " ".repeat(bodyLevel * this.indentSize);
+      body = `${innerPad}iteration: do {\n${
+        this.generateBlock(n.body, bodyLevel + 1)
+      }${innerPad}}\n`;
+      this.continueLabel = undefined;
+    } else {
+      body = this.generateBlock(n.body, bodyLevel);
+    }
+    for (const iter of iters) {
+      body += this.generateStatement(iter, bodyLevel) + "\n";
+    }
+    parts.push(`${pad}while ${cond} {\n${body}${pad}}`);
+    return parts.join("\n");
+  }
+
+  /** Continue statements belonging to THIS loop (not nested ones). */
+  private containsContinue(node: AstNode): boolean {
+    if (node.kind === AstKind.Continue) return true;
+    if (node.kind === AstKind.Loop) return false;
+    for (const value of Object.values(node as any)) {
+      if (Array.isArray(value)) {
+        if (value.some((v) => v?.kind !== undefined && this.containsContinue(v))) {
+          return true;
+        }
+      } else if (
+        value && typeof value === "object" && (value as any).kind !== undefined
+      ) {
+        if (this.containsContinue(value as AstNode)) return true;
+      }
+    }
+    return false;
+  }
+
+  private iterStatements(iter: AstNode | undefined): AstNode[] {
+    if (!iter) return [];
+    if (iter.kind === AstKind.Block) return (iter as BlockNode).statements;
+    return [iter];
+  }
+
+  private generateSwitch(n: SwitchNode, indentLevel: number): string {
+    const pad = " ".repeat(indentLevel * this.indentSize);
+    let str = `${pad}switch ${
+      this.generateExpression(n.expr as ExprNode)
+    } {\n`;
+    let sawDefault = false;
+    for (const c of n.cases) {
+      sawDefault = sawDefault || c.label === "default";
+      str += this.generateCase(c, indentLevel);
+    }
+    if (!sawDefault) {
+      // Swift switches must be exhaustive.
+      str += `${pad}default:\n${
+        " ".repeat((indentLevel + 1) * this.indentSize)
+      }break\n`;
+    }
+    str += `${pad}}`;
+    return str;
+  }
+
+  private generateCase(c: SwitchCase, indentLevel: number): string {
+    const pad = " ".repeat(indentLevel * this.indentSize);
+    const label = c.label === "default"
+      ? "default"
+      : `case ${c.label}${this.printableCharComment(c.label)}`;
+    let out = `${pad}${label}:\n`;
+
+    // A trailing break is implicit in Swift; a case that does NOT end in
+    // a terminator falls through in C and needs an explicit keyword.
+    const stmts = [...c.body.statements];
+    const last = stmts[stmts.length - 1];
+    const endsInBreak = last?.kind === AstKind.Break;
+    if (endsInBreak) stmts.pop();
+    for (const stmt of stmts) {
+      out += this.generateStatement(stmt, indentLevel + 1) + "\n";
+    }
+    const terminated = endsInBreak ||
+      (last && (last.kind === AstKind.Return ||
+        last.kind === AstKind.Continue || last.kind === AstKind.Goto));
+    const inner = " ".repeat((indentLevel + 1) * this.indentSize);
+    if (!terminated) {
+      out += `${inner}fallthrough\n`;
+    } else if (stmts.length === 0) {
+      // Swift cases cannot be empty.
+      out += `${inner}break\n`;
+    }
+    return out;
+  }
+
+  /** ` // 'A'` when a case value is a printable ASCII character. */
+  private printableCharComment(label: number | string): string {
+    const value = Number(label);
+    if (!Number.isInteger(value) || value < 0x20 || value > 0x7e) return "";
+    const ch = String.fromCharCode(value);
+    return ` /* '${ch === "'" ? "\\'" : ch}' */`;
+  }
+
+  /** Conditions must be Bool in Swift; scalars compare against zero. */
+  private condition(expr: ExprNode): string {
+    const text = this.generateExpression(expr);
+    if (expr.kind === AstKind.Binary) {
+      const op = String((expr as BinaryExpr).op);
+      if (["==", "!=", "<", "<=", ">", ">=", "&&", "||"].includes(op)) {
+        return text;
+      }
+    }
+    if (expr.kind === AstKind.Unary && String((expr as UnaryExpr).op) === "!") {
+      return text;
+    }
+    return `(${text} != 0)`;
+  }
+
+  public generateExpression(node: ExprNode): string {
+    switch (node.kind) {
+      case AstKind.Const: {
+        const n = node as ConstExpr;
+        if (typeof n.value === "string") return JSON.stringify(n.value);
+        const ascii = (n as any).asciiComment;
+        if (typeof ascii === "string") {
+          return `${n.value} /* "${ascii}" */`;
+        }
+        return `${n.value}`;
+      }
+      case AstKind.EnumConst:
+        return node.toString();
+      case AstKind.VarRef:
+        return (node as VarRefExpr).name;
+      case AstKind.MemberAccess: {
+        const n = node as MemberAccessExpr;
+        return `${this.generateExpression(n.object)}.${n.member}`;
+      }
+      case AstKind.ArrayAccess: {
+        const n = node as ArrayAccessExpr;
+        return `${this.generateExpression(n.array)}[${
+          this.generateExpression(n.index)
+        }]`;
+      }
+      case AstKind.Unary: {
+        const n = node as UnaryExpr;
+        const inner = this.generateExpression(n.operand as ExprNode);
+        if (String(n.op) === "*") return `(${inner}).pointee`;
+        return `(${n.op}${inner})`;
+      }
+      case AstKind.Binary: {
+        const n = node as BinaryExpr;
+        return `(${this.generateExpression(n.left as ExprNode)} ${n.op} ${
+          this.generateExpression(n.right as ExprNode)
+        })`;
+      }
+      case AstKind.Call: {
+        const n = node as CallExpr;
+        const args = n.args
+          .map((a) => this.generateExpression(a))
+          .join(", ");
+        return `${n.func}(${args})`;
+      }
+      case AstKind.Cast: {
+        const n = node as CastExpr;
+        const inner = this.generateExpression(n.expr as ExprNode);
+        const type = this.swiftType((n as any).typeDesc?.name);
+        return type === "Void" || !type ? inner : `${type}(${inner})`;
+      }
+      case AstKind.Deref: {
+        const obj = (node as any).expr as ExprNode;
+        return `(${this.generateExpression(obj)}).pointee`;
+      }
+      case AstKind.Conditional: {
+        const n = node as ConditionalExpr;
+        return `(${this.condition(n.condition)} ? ${
+          this.generateExpression(n.whenTrue)
+        } : ${this.generateExpression(n.whenFalse)})`;
+      }
+      default:
+        return node.toString();
+    }
+  }
+
+  private swiftType(name: string | undefined): string {
+    if (!name) return "Int64";
+    const trimmed = name.trim();
+    const stars = (trimmed.match(/\*/g) || []).length;
+    const base = trimmed.replace(/\*/g, "").replace(/\bconst\b/g, "").trim();
+    let swift = SWIFT_TYPES[base] ?? base;
+    for (let i = 0; i < stars; i++) {
+      swift = `UnsafeMutablePointer<${swift}>`;
+    }
+    return swift;
+  }
+}

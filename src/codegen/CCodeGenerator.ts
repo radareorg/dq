@@ -284,6 +284,12 @@ ${pad}}`;
           const esc = this.escapeStringLiteralRaw(n.value);
           return `"${esc}"`;
         }
+        // Packed-immediate ASCII (Swift/Rust short strings): the value
+        // IS the bytes, so show the decoded text alongside.
+        const ascii = (n as any).asciiComment;
+        if (typeof ascii === "string") {
+          return `${n.value} /* "${ascii}" */`;
+        }
         return `${n.value}`;
       }
       case AstKind.EnumConst: {

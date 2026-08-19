@@ -1,0 +1,156 @@
+// test/swift-codegen-test.ts
+// Focused tests for the Swift rendering backend.
+
+import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
+import {
+  AssignmentNode,
+  BinaryExpr,
+  BlockNode,
+  BreakNode,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+  FunctionNode,
+  LoopNode,
+  LoopType,
+  ReturnNode,
+  SwitchCase,
+  SwitchNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+const g = new SwiftCodeGenerator();
+const r: [number, number] = [0, 0];
+
+// Signature and types
+const sig = {
+  name: "main",
+  returnType: { name: "int" },
+  parameters: [
+    { name: "argc", type: { name: "int" } },
+    { name: "argv", type: { name: "char **" } },
+  ],
+} as any;
+const fn = new FunctionNode(r, "main", sig, new BlockNode(r, [
+  new ReturnNode(r, new ConstExpr(r, 0 as any)),
+]));
+const rendered = g.generateFunction(fn);
+assert(
+  "signature maps C types to Swift",
+  rendered.includes("func main(_ argc: Int32") &&
+    rendered.includes("-> Int32") &&
+    rendered.includes("UnsafeMutablePointer<UnsafeMutablePointer<CChar>>"),
+);
+assert("return renders", rendered.includes("return 0"));
+
+// For loop becomes init + while with the iter at the body end
+const loop = new LoopNode(
+  r,
+  LoopType.For,
+  new AssignmentNode(r, new VarRefExpr(r, "i"), new ConstExpr(r, 0 as any)),
+  new BinaryExpr(
+    r,
+    BinaryOperator.Lt,
+    new VarRefExpr(r, "i"),
+    new ConstExpr(r, 3 as any),
+  ),
+  new AssignmentNode(
+    r,
+    new VarRefExpr(r, "i"),
+    new BinaryExpr(
+      r,
+      BinaryOperator.Add,
+      new VarRefExpr(r, "i"),
+      new ConstExpr(r, 1 as any),
+    ),
+  ),
+  new BlockNode(r, [
+    new ExprStmtNode(
+      r,
+      new CallExpr(r, "puts", [new ConstExpr(r, "tick" as any)]),
+    ),
+  ]),
+);
+const loopText = g.generateStatement(loop, 0);
+assert(
+  "for renders as init + while with trailing iter",
+  loopText.includes("while (i < 3) {") &&
+    loopText.indexOf("puts") < loopText.indexOf("i = (i + 1)"),
+);
+
+// do/while becomes repeat/while
+const doWhile = new LoopNode(
+  r,
+  LoopType.DoWhile,
+  undefined,
+  new BinaryExpr(
+    r,
+    BinaryOperator.Ne,
+    new VarRefExpr(r, "n"),
+    new ConstExpr(r, 0 as any),
+  ),
+  undefined,
+  new BlockNode(r, [
+    new ExprStmtNode(r, new CallExpr(r, "step", [])),
+  ]),
+);
+assert(
+  "do/while renders as repeat/while",
+  g.generateStatement(doWhile, 0).startsWith("repeat {"),
+);
+
+// Switch: trailing breaks disappear, missing breaks become fallthrough,
+// a default is synthesized, printable values are annotated.
+const sw = new SwitchNode(r, new VarRefExpr(r, "c"), [
+  new SwitchCase(
+    r,
+    97,
+    new BlockNode(r, [
+      new ExprStmtNode(r, new CallExpr(r, "one", [])),
+      new BreakNode(r),
+    ]),
+  ),
+  new SwitchCase(
+    r,
+    98,
+    new BlockNode(r, [
+      new ExprStmtNode(r, new CallExpr(r, "two", [])),
+    ]),
+  ),
+]);
+const swText = g.generateStatement(sw, 0);
+assert(
+  "trailing break is implicit in Swift cases",
+  swText.includes("case 97") && !swText.includes("break\nfallthrough") &&
+    !/one\(\)\n\s*break/.test(swText),
+);
+assert(
+  "missing break renders as explicit fallthrough",
+  /two\(\)\n\s*fallthrough/.test(swText),
+);
+assert("missing default is synthesized", swText.includes("default:"));
+assert(
+  "printable case values are annotated",
+  swText.includes("case 97 /* 'a' */"),
+);
+
+// Scalar conditions wrap into Bool comparisons
+const scalarIf = g.generateStatement(
+  {
+    kind: 11, // AstKind.If
+    addrRange: r,
+    condition: new VarRefExpr(r, "n"),
+    thenBlock: new BlockNode(r, [new BreakNode(r)]),
+  } as any,
+  0,
+);
+assert(
+  "scalar condition becomes a Bool comparison",
+  scalarIf.includes("if (n != 0) {"),
+);

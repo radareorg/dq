@@ -195,6 +195,58 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /**
+   * Class facts from the binary's runtime metadata via `icj` (Swift,
+   * ObjC, C++). Entries for the same class are merged: language entries
+   * carry field NAMES and TYPES (e.g. swift "count: Swift.Int"), while
+   * the objc-lang duplicate carries field OFFSETS — together they name
+   * `*(self + 0x10)` as a field access. Methods map name -> address.
+   */
+  getClassFacts(): Array<{
+    name: string;
+    lang?: string;
+    fields: Array<{ name: string; type?: string; offset?: number }>;
+    methods: Array<{ name: string; addr: number }>;
+  }> {
+    if ((this as any)._classFacts) return (this as any)._classFacts;
+    const raw = this.cmdJson("icj");
+    const byName = new Map<string, any>();
+    for (const cls of Array.isArray(raw) ? raw : []) {
+      const rawName = String(cls?.classname || "");
+      if (!rawName) continue;
+      // "basics.Counter" and the objc duplicate "Counter" are one class.
+      const key = rawName.split(".").pop()!;
+      const fact = byName.get(key) ||
+        { name: rawName, lang: cls?.lang, fields: [], methods: [] };
+      if (rawName.includes(".")) fact.name = rawName;
+      if (cls?.lang && cls.lang !== "objc") fact.lang = cls.lang;
+      for (const f of cls?.fields || []) {
+        if (typeof f?.name !== "string" || f.name === "isa") continue;
+        const existing = fact.fields.find((x: any) => x.name === f.name);
+        const entry = existing ?? { name: f.name };
+        if (!existing) fact.fields.push(entry);
+        if (typeof f.type === "string" && f.type !== "?") {
+          entry.type = entry.type ?? f.type;
+        }
+        if (typeof f.offset === "number" && f.offset > 0) {
+          entry.offset = entry.offset ?? f.offset;
+        }
+      }
+      for (const m of cls?.methods || []) {
+        if (typeof m?.name !== "string" || typeof m?.addr !== "number") {
+          continue;
+        }
+        if (!fact.methods.some((x: any) => x.addr === m.addr)) {
+          fact.methods.push({ name: m.name, addr: m.addr });
+        }
+      }
+      byName.set(key, fact);
+    }
+    const facts = [...byName.values()];
+    (this as any)._classFacts = facts;
+    return facts;
+  }
+
+  /**
    * Per-function calling-convention registers via `afcrj @ addr`: the
    * return register and argument registers of the convention r2 assigned
    * to THIS function (not the global drpj A0..A7 aliases).

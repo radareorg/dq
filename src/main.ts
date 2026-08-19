@@ -8,6 +8,7 @@ import { Structurer } from "./analysis/Structurer.ts";
 import { TypePropagator } from "./analysis/TypePropagator.ts";
 import { CCodeGenerator } from "./codegen/CCodeGenerator.ts";
 import { PythonCodeGenerator } from "./codegen/PythonCodeGenerator.ts";
+import { SwiftCodeGenerator } from "./codegen/SwiftCodeGenerator.ts";
 import { R2Exporter } from "./export/r2export.ts";
 import { Logger } from "./utils/Logger.ts";
 import { GlobalConfig } from "./utils/Config.ts";
@@ -219,6 +220,9 @@ function decompileOne(
     case "python":
       codegen = new PythonCodeGenerator();
       break;
+    case "swift":
+      codegen = new SwiftCodeGenerator();
+      break;
     default:
       log.warn(`Unknown language '${lang}', falling back to C`);
       codegen = new CCodeGenerator();
@@ -380,7 +384,7 @@ function pdq(arg: string): boolean {
         console.log("pdqe key        : show value for key");
         console.log("pdqe key=value  : set value for key");
         console.log(
-          "Keys: reflow.debug=[debug|info|warn|error], reflow.lang=[C|python], reflow.passes=ConstProp,MemLift,DCE,...",
+          "Keys: reflow.debug=[debug|info|warn|error], reflow.lang=[C|python|swift], reflow.passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:

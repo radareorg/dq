@@ -89,6 +89,17 @@ export class ExprMapper {
           expr.constant.typeInfo,
         );
       }
+      // Packed-immediate ASCII (Swift/Rust short strings): keep the
+      // numeric value but carry the decoded text as a comment.
+      if ((expr.constant as any).asciiString) {
+        const out = new ConstExpr(
+          range,
+          expr.constant.value as any,
+          expr.constant.typeInfo,
+        );
+        (out as any).asciiComment = (expr.constant as any).asciiString;
+        return out;
+      }
       // Try resolving address-like constants to string symbols first (symbol-first approach)
       const val = expr.constant.value as any;
       if (typeof val === "number" || typeof val === "bigint") {

@@ -46,6 +46,51 @@ DONE 19c-e (2026-08-19): fallback detectors read branch register, dst
     not yet instance/profile-derived; slot identity strings are shared
     across modules and need a careful key migration. (Phase 3 leftover)
 
+## Swift target (2026-08-19)
+
+The Swift renderer exists (reflow.lang=swift: repeat/while, switch
+without breaks + explicit fallthrough, labeled-do continue lowering for
+for-loops, .pointee derefs, goto as comments; unit-tested in
+swift-codegen-test). Real swiftc -O binaries (test/bin/swift, source
+committed) expose what decompiling Swift actually needs — evidence per
+item, roughly in dependency order:
+
+S1. swiftcc: self arrives in x20 (Counter.increment reads fields off
+    x20 while reflow only models x0..x7), errors in x21. afcrj should
+    already describe swiftcc — verify and fix the cc assignment r2
+    gives these functions.
+S2. Overflow-guard elision: Swift arithmetic compiles to adds/subs/
+    negs + b.vs -> brk pairs (Point.norm1 is unreadable because every
+    op carries a trap edge). Recognize the pattern, render the plain
+    op, drop the trap blocks.
+S3. Packed values: DONE for the scalar case — postProcessIR now folds
+    mov/movk chains through the block-constant tracker (BigInt eval)
+    and annotates printable packed immediates: `465674792307 /*
+    "small" */`. Remaining: Swift Strings are TWO-register values
+    (payload + discriminator) selected by csel PAIRS and returned in
+    x0/x1 — needs multi-register value tracking to render classify()
+    as a string select (swift-classify.yaml XFAIL). r2's `/azj` finds
+    the construction sites too but merges adjacent runs ("bigsmall");
+    the decompiler-side fold is more precise.
+S4. Packed struct args: Point(x,y) travels as one register; demangled
+    signatures give the layout for field extraction
+    (swift-norm1.yaml XFAIL).
+S5. ARC/exclusivity elision: swift_retain/release/bridgeObject*/
+    beginAccess/endAccess dominate main()'s output; elide behind a
+    config flag.
+S6. Class facts: DONE foundation — Radare2Client.getClassFacts()
+    merges `icj` entries (swift entries carry field names+types,
+    the objc duplicates carry OFFSETS: Counter.count @0x10,
+    name @0x18). Consumers to build: name `*(self + 0x10)` as
+    field access, attach demangled Class.method names + self to
+    signatures, group methods per class in pdqa output.
+S7. Inlined-construct resynthesis (the redesign item): swiftc -O
+    inlines constructors (allocObject + metadata + field stores should
+    render as `Counter(name: "main")`) and passes closures as
+    (function, context) pairs — rendering the referenced thunk inline
+    as a lambda block needs cross-function AST embedding, which the
+    current one-function-at-a-time Structurer cannot express yet.
+
 ## Phase 6 — grow the corpus
 
 25. Add test programs, one construct each, with goldens per arch:
