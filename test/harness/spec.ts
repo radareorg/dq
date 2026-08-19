@@ -20,6 +20,7 @@ export interface TestSpec {
   program?: string; // C source to compile on the fly
   cflags: string[];
   function: string; // symbol to decompile
+  lang?: string; // reflow.lang for this spec (e.g. "swift"); default C
   status: "ok" | "broken" | "skip";
   skipReason?: string;
   skipIfMissing: boolean; // for system binaries like /bin/ls
@@ -47,6 +48,7 @@ export function loadSpec(path: string): TestSpec {
     "program",
     "cflags",
     "function",
+    "lang",
     "status",
     "skip-if-missing",
     "golden",
@@ -67,6 +69,7 @@ export function loadSpec(path: string): TestSpec {
     program: str(d.program),
     cflags: strList(d.cflags, `${path}: cflags`),
     function: str(d.function) || "main",
+    lang: str(d.lang) || undefined,
     status: "ok",
     skipIfMissing: d["skip-if-missing"] === true,
     golden: d.golden === true,

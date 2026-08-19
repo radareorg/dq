@@ -1,0 +1,14 @@
+# isPassword(_ s: String) -> Bool { return s == "password123" }
+# r2's afsj loses the real Swift types (reports a bogus main-like int
+# signature); the mangled name `_$s4main10isPasswordySbSSF` carries them.
+# The mangled-signature decoder recovers `-> Bool`, and `return 1` renders
+# as `return true`. The String parameter spans two registers (x0,x1) so the
+# arity mismatch leaves the params as-is for now.
+binary: swift-isvalid-darwin-arm64
+function: 0x100002b08
+lang: swift
+checks:
+  - matches: '->\s*Bool'          # return type recovered from the mangled name
+  - has: "return true"            # 0/1 returns render as Bool literals
+  - has: '"password123"'          # small-string literal coalesced
+  - lacks: "-> Int32"             # the register-width guess is replaced

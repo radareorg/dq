@@ -148,6 +148,9 @@ export interface Radare2Interface {
    */
   getFunctionSignature?(addr: number): any;
 
+  /** Raw (mangled) symbol name at an address, e.g. `_$s4main...F`. */
+  getMangledName?(addr: number): string | undefined;
+
   /**
    * Fetch r2's static ESIL access facts for a function (`aeafj @ addr`).
    */

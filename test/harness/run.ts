@@ -80,6 +80,7 @@ async function decompile(
   // linux/darwin mangling); seeking a missing flag keeps the offset, so
   // seeking each candidate in turn lands on whichever exists.
   const seeks = spec.function.split(/\s+/).flatMap((fn) => ["-c", `s ${fn}`]);
+  const langCmd = spec.lang ? ["-c", `pdqe reflow.lang=${spec.lang}`] : [];
   const cmd = [
     Deno.env.get("R2") || "r2",
     "-e",
@@ -87,6 +88,7 @@ async function decompile(
     "-i",
     pluginPath,
     "-q",
+    ...langCmd,
     "-c",
     "aaa",
     ...seeks,

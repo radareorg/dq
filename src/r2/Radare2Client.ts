@@ -80,6 +80,29 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /**
+   * Raw (mangled) symbol name at an address. r2's flag/function names are
+   * demangled and flag-sanitized (`sym.main.isPassword_...SbSSF_`), losing the
+   * type tokens; `isj` preserves the original `_$s...` mangling needed to
+   * recover Swift types. Cached as a vaddr->name map over Swift symbols.
+   */
+  getMangledName(addr: number): string | undefined {
+    if (!(this as any)._mangledMap) {
+      const map = new Map<number, string>();
+      const syms = this.cmdJson("isj") || [];
+      if (Array.isArray(syms)) {
+        for (const s of syms) {
+          const name = typeof s?.name === "string" ? s.name : "";
+          if (/^_?\$s/.test(name) && typeof s.vaddr === "number") {
+            if (!map.has(s.vaddr)) map.set(s.vaddr, name);
+          }
+        }
+      }
+      (this as any)._mangledMap = map;
+    }
+    return (this as any)._mangledMap.get(addr);
+  }
+
+  /**
    * Get a function's CFG via `agfj @ addr` (JSON).
    * Returns basic blocks with their ops and successors.
    */

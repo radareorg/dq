@@ -17,6 +17,7 @@ import { BlockNode, FunctionNode, VarRefExpr } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { FunctionType, TypeKind } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
+import { decodeFunctionSignature } from "../types/SwiftMangling.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 
@@ -354,6 +355,28 @@ export class Structurer {
       parameters: irf.args.map((a) => ({ name: a.name, type: a.type as any })),
     };
     (sig as any).returnTypeSource = irf.returnType ? "r2" : "default";
+
+    // Swift symbols encode real types in the mangled name that r2's demangler
+    // drops (`...SbSSF`). Recover the return type — a single register, so it
+    // maps cleanly — and parameter types when the decoded arity matches the
+    // recovered args (a Swift String spans two registers, so a mismatch is
+    // left alone rather than rendered wrong). Only for the Swift backend.
+    const lang = (GlobalConfig.getString("reflow.lang") || "C").toLowerCase();
+    if (lang === "swift") {
+      const mangled = this.r2?.getMangledName?.(irf.addr);
+      const decoded = decodeFunctionSignature(mangled);
+      if (decoded) {
+        sig.returnType = decoded.ret as any;
+        (sig as any).returnTypeSource = "swift-mangled";
+        const params = sig.parameters ?? [];
+        if (decoded.params.length === params.length) {
+          sig.parameters = params.map((p, i) => ({
+            ...p,
+            type: decoded.params[i] as any,
+          }));
+        }
+      }
+    }
 
     // Canonical signature for main
     if (this.isMainName(irf.name)) {

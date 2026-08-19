@@ -307,7 +307,10 @@ export class TypePropagator {
       // Refine the rendered signature only when r2 had no return type; an
       // afsj-provided type is authoritative.
       const sig = fn.signature as any;
-      if (sig && sig.returnTypeSource !== "r2" && ret) {
+      // Only a display default may be refined from return statements; r2 and
+      // Swift-mangled return types are authoritative.
+      const source = sig?.returnTypeSource;
+      if (sig && (source === "default" || source === undefined) && ret) {
         sig.returnType = ret;
       }
     }

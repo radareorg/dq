@@ -56,6 +56,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
   private indentSize = 4;
   /** Label continues must target inside a lowered for-loop body. */
   private continueLabel: string | undefined;
+  /** True while rendering a function whose return type is Bool. */
+  private returnIsBool = false;
 
   /** When true (default), clean demangled Swift symbol names. */
   constructor(private humanizeSymbols = true) {}
@@ -70,6 +72,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       .map((p) => `_ ${p.name}: ${this.swiftType(p.type.name)}`)
       .join(", ");
     const ret = this.swiftType(sig.returnType.name);
+    this.returnIsBool = ret === "Bool";
     const retSuffix = ret === "Void" ? "" : ` -> ${ret}`;
     let out = `func ${this.symbolName(fn.name)}(${params})${retSuffix} {\n`;
     out += this.generateBlock(fn.body, 1);
@@ -98,6 +101,11 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.Return: {
         const n = node as ReturnNode;
+        // A Bool-returning function's `return 0/1` reads as false/true.
+        if (this.returnIsBool && n.expr && n.expr.kind === AstKind.Const) {
+          const v = (n.expr as ConstExpr).value;
+          if (v === 0 || v === 1) return `${pad}return ${v === 1}`;
+        }
         const expr = n.expr
           ? " " + this.generateExpression(n.expr as ExprNode)
           : "";
