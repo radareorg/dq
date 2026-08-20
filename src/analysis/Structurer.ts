@@ -347,6 +347,8 @@ export class Structurer {
     // Cosmetic: `type v; ... v = x;` becomes `type v = x;` when the gap
     // has no reference to v.
     this.astFixup.mergeDeclarationsWithFirstAssignment(reduced);
+    // `int w8 = 100; w8 = argc * w8` -> `int w8 = argc * 100`.
+    this.astFixup.foldConstantSelfUpdates(reduced);
 
     fnNode.body.statements = reduced;
 

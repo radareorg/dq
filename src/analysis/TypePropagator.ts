@@ -38,6 +38,7 @@ import {
 } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
+import { GlobalConfig } from "../utils/Config.ts";
 import { Logger } from "../utils/Logger.ts";
 
 export interface TypePropagatorOptions {
@@ -156,10 +157,14 @@ export class TypePropagator {
   private inferExpr(expr: any): any {
     if (expr instanceof ConstExpr) {
       // A decoded small-string constant renders as a string literal, so it is
-      // a String regardless of the raw numeric half it was folded from.
+      // a Swift String. Swift-only: in C a string constant is a char*, which
+      // the codegen already handles, so leaving the width type there is fine.
+      const swift =
+        (GlobalConfig.getString("reflow.lang") || "C").toLowerCase() === "swift";
       if (
-        typeof (expr as any).asciiComment === "string" ||
-        typeof expr.value === "string"
+        swift &&
+        (typeof (expr as any).asciiComment === "string" ||
+          typeof expr.value === "string")
       ) {
         return expr.typeInfo = new TypeInfo("String", 128) as any;
       }

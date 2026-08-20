@@ -39,8 +39,14 @@ const fn = new FunctionNode(
 
 new R2Exporter(r2).exportFunction(fn);
 const afs = cmds.find((c) => c.startsWith("afs ")) ?? "";
+const afn = cmds.find((c) => c.startsWith("afn ")) ?? "";
 
 assert("afs command was emitted", afs.length > 0);
+assert(
+  "afn renames to a C identifier (dots break r2's func.<name> type keys)",
+  afn.includes("PasswordCheck_ContentView_body_closure00") &&
+    !afn.includes("PasswordCheck.ContentView"),
+);
 assert(
   "dotted Swift name is sanitized to a C identifier",
   afs.includes("PasswordCheck_ContentView_body_closure00") &&

@@ -1,9 +1,8 @@
 # Union reinterpret: v.i = argc*100 read back as int and as c[0] (low byte).
-# BROKEN: the *100 constant is dropped (first printf arg becomes argc * w8
-# with an undefined w8) — a constant-recovery bug in the multiply fold.
+# The constant materialized in a register and multiplied in place
+# (`w8 = 100; w8 = argc * w8`) folds to `argc * 100`.
 program: union-tag.c
 cflags: [-O1]
-status: broken
 checks:
   - has: "as int %d"
   - matches: '\*\s*100\b'

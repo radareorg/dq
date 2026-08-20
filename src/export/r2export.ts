@@ -52,9 +52,13 @@ export class R2Exporter {
     const entry = fn.addrRange[0];
     const addrHex = `0x${entry.toString(16)}`;
 
-    // 1. Rename function
-    this.log.info(`Renaming function at ${addrHex} -> ${fn.name}`);
-    this.exec(`afn ${fn.name} ${addrHex}`);
+    // 1. Rename function. Use a C identifier: r2 keys the function's type by
+    // its name (`func.<name>.args`), and dots in a Swift entity name split
+    // that key so r2's type parser rejects it. The pdq text is generated
+    // before export, so it keeps the readable dotted name.
+    const cName = symbolToCIdentifier(fn.name);
+    this.log.info(`Renaming function at ${addrHex} -> ${cName}`);
+    this.exec(`afn ${cName} ${addrHex}`);
 
     // 2. Set function signature
     const sig = this.formatSignature(fn.signature as FunctionType);

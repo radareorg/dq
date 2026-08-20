@@ -443,6 +443,69 @@ export class AstFixup {
     visit(stmts);
   }
 
+  /**
+   * Fold a constant into an immediately-following self-update: `int w8 = 100;
+   * w8 = argc * w8` becomes `int w8 = argc * 100`. The compiler materializes a
+   * constant in a register and then overwrites it in place (multiply-by-const,
+   * mask-by-const); the intermediate constant is noise. Only the adjacent case
+   * (nothing reads the register in between) is folded.
+   */
+  foldConstantSelfUpdates(stmts: AstNode[]): void {
+    const substitute = (node: any, name: string, value: AstNode): any => {
+      if (!node || typeof node !== "object") return node;
+      if (node.kind === AstKind.VarRef && (node as VarRefExpr).name === name) {
+        return value;
+      }
+      for (const [key, v] of Object.entries(node)) {
+        if (key === "addrRange" || key === "typeInfo") continue;
+        if (Array.isArray(v)) {
+          for (let i = 0; i < v.length; i++) {
+            v[i] = substitute(v[i], name, value);
+          }
+        } else if (v && typeof v === "object") {
+          (node as any)[key] = substitute(v, name, value);
+        }
+      }
+      return node;
+    };
+    const walk = (list: AstNode[]) => {
+      for (let i = 0; i < list.length - 1; i++) {
+        const decl = list[i];
+        const next = list[i + 1];
+        // `<type> x = <const>` (decl) or `x = <const>` (assign) ...
+        const name = decl.kind === AstKind.VariableDecl
+          ? (decl as VariableDeclNode).name
+          : undefined;
+        const value = name
+          ? (decl as VariableDeclNode).initializer
+          : undefined;
+        if (
+          name && value?.kind === AstKind.Const &&
+          next.kind === AstKind.Assignment &&
+          (next as AssignmentNode).target.kind === AstKind.VarRef &&
+          ((next as AssignmentNode).target as VarRefExpr).name === name
+        ) {
+          const update = (next as AssignmentNode).value;
+          // ... where the update reads x itself (a genuine self-update).
+          const reads = this.collectVarRefs(update);
+          if (reads.has(name)) {
+            (decl as VariableDeclNode).initializer = substitute(
+              update,
+              name,
+              value,
+            );
+            list.splice(i + 1, 1);
+            i--;
+          }
+        }
+      }
+      for (const stmt of list) {
+        for (const child of this.childStatementLists(stmt)) walk(child);
+      }
+    };
+    walk(stmts);
+  }
+
   private childStatementLists(node: AstNode): AstNode[][] {
     if (node.kind === AstKind.Block) return [(node as BlockNode).statements];
     if (node.kind === AstKind.If) {

@@ -308,3 +308,35 @@ assert(
   new AstFixup().foldSwiftSmallStringArgs([new ExprStmtNode(r, plain)]);
   assert("non-string args are untouched", plain.args.length === 2);
 }
+
+// -- constant self-update folding --------------------------------------------
+{
+  const r: [number, number] = [0, 0];
+  // int w8 = 100; w8 = (argc * w8)  ->  int w8 = (argc * 100)
+  const decl = new VariableDeclNode(
+    r,
+    "w8",
+    { name: "int32_t" } as any,
+    new ConstExpr(r, 100),
+  );
+  const update = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "w8"),
+    new BinaryExpr(r, BinaryOperator.Mul, new VarRefExpr(r, "argc"), new VarRefExpr(r, "w8")),
+  );
+  const stmts: any[] = [decl, update];
+  new AstFixup().foldConstantSelfUpdates(stmts);
+  assert("self-update collapses to one decl", stmts.length === 1);
+  const init = (stmts[0] as VariableDeclNode).initializer as BinaryExpr;
+  assert(
+    "the constant is folded into the update",
+    init?.kind === AstKind.Binary && (init.right as ConstExpr).value === 100,
+  );
+
+  // A non-self-update (does not read w8) is left as two statements.
+  const decl2 = new VariableDeclNode(r, "w8", { name: "int32_t" } as any, new ConstExpr(r, 100));
+  const plain = new AssignmentNode(r, new VarRefExpr(r, "w8"), new VarRefExpr(r, "argc"));
+  const stmts2: any[] = [decl2, plain];
+  new AstFixup().foldConstantSelfUpdates(stmts2);
+  assert("non-self-update is not folded", stmts2.length === 2);
+}

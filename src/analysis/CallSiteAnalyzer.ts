@@ -85,7 +85,18 @@ export class CallSiteAnalyzer {
   }
 
   recoverCallArgs(callInst: IRInstruction): RecoveredArgs {
-    const argRegNames = this.ctx.callArgRecovery.getArgRegisters();
+    let argRegNames = this.ctx.callArgRecovery.getArgRegisters();
+    // An indirect call `blr xN` uses xN as the callee, not an argument. When
+    // the target is a low argument register, arguments occupy the registers
+    // BEFORE it (args are contiguous from x0), so truncate the scan there —
+    // otherwise the loaded function pointer is mis-recovered as an extra arg.
+    const target = this.callTargetName(callInst);
+    if (target && this.ctx.callArgRecovery.archModel().isRegister(target)) {
+      const ti = argRegNames.findIndex((r) =>
+        this.ctx.callArgRecovery.sameRegister(r, target)
+      );
+      if (ti >= 0) argRegNames = argRegNames.slice(0, ti);
+    }
     this.log.debug(
       `recoverCallArgs: call @0x${callInst.addr.toString(16)} argRegNames=${
         argRegNames.join(",")
