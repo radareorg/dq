@@ -58,6 +58,7 @@ import {
 } from "../structurer/index.ts";
 import { CallRecoveryPass } from "./CallRecoveryPass.ts";
 import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.ts";
+import { SimdLaneFold } from "../structurer/SimdLaneFold.ts";
 
 export class Structurer {
   // Helper modules for cleaner separation of concerns
@@ -69,6 +70,7 @@ export class Structurer {
   private ternarySynthesizer = new TernarySynthesizer();
   private ifElseSynthesizer = new IfElseSynthesizer();
   private gotoLabeler = new GotoLabeler();
+  private simdLaneFold = new SimdLaneFold();
   private astFixup = new AstFixup();
   private callArgRecovery: CallArgRecovery;
   private exprMapper: ExprMapper;
@@ -181,6 +183,11 @@ export class Structurer {
       }
     }
 
+
+    // Collapse per-byte NEON lane reconstruction into single bitwise ops
+    // before loop synthesis, so the folded statement is not hoisted into a
+    // for-loop iterator clause as eight separate lane writes.
+    this.simdLaneFold.fold(fnNode.body.statements);
 
     // Post-processing passes
     this.switchSynthesizer.synthesizeSwitches(
