@@ -204,3 +204,24 @@ assert(
   "an unflagged large constant is left as a raw number",
   !rawConst.includes("&") && /4294967294|0xfffffffe/i.test(rawConst),
 );
+
+// A negative constant is a sign-extended bitmask (`x & ~0xff0000`), never an
+// address: it must NOT build an `fdj @ 0x-ff0001` query and must stay raw.
+let sawInvalidQuery = false;
+const negConst = mappedConst(-0xff0001, {
+  cmd(command: string) {
+    if (/0x-/.test(command)) sawInvalidQuery = true;
+    return "";
+  },
+  getNameAt() {
+    return undefined;
+  },
+});
+assert(
+  "a negative bitmask constant never issues a malformed address query",
+  !sawInvalidQuery,
+);
+assert(
+  "a negative bitmask constant is left as a raw number, not address-of",
+  !negConst.includes("&"),
+);

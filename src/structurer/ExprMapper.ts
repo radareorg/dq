@@ -138,11 +138,14 @@ export class ExprMapper {
           } else {
             addr = val;
           }
-          // Only treat large numeric values as addresses (avoid mapping small integers like 0/3/4 to symbols)
+          // Only treat large POSITIVE numeric values as addresses. Negative
+          // constants are sign-extended bitmasks (`x & ~0xff0000` lifts to a
+          // negative immediate), never addresses; abs() would smuggle them
+          // into an `fdj @ 0x-ff0001` query. Small integers (0/3/4) stay ints.
           if (
             Number.isFinite(addr) &&
             typeof addr === "number" &&
-            Math.abs(addr) > MIN_MAPPED_ADDR
+            addr > MIN_MAPPED_ADDR
           ) {
             const nameAt = (this.ctx.r2 as any)?.getNameAt
               ? (this.ctx.r2 as any).getNameAt(addr)
@@ -696,6 +699,9 @@ export class ExprMapper {
   private formattedFlagAt(addr: number): string | undefined {
     const cmd = (this.ctx.r2 as any)?.cmd;
     if (typeof cmd !== "function") return undefined;
+    // Never build a query for a non-positive or unsafe address: `0x-ff0001`
+    // is not a valid r2 seek.
+    if (!Number.isSafeInteger(addr) || addr <= 0) return undefined;
     try {
       const out = String(cmd.call(this.ctx.r2, `fdj @ 0x${addr.toString(16)}`));
       const flag = JSON.parse(out);
