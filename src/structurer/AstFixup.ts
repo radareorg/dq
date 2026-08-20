@@ -12,6 +12,7 @@ import {
   ConstExpr,
   IfNode,
   LoopNode,
+  MemberAccessExpr,
   MemExpr,
   ReturnNode,
   SwitchNode,
@@ -136,9 +137,20 @@ export class AstFixup {
     // valid across calls and control flow (parameters are immutable).
     const values = new Map<string, VarRefExpr>();
 
+    // Argument registers hold their incoming parameter only until a call
+    // clobbers them (they are caller-saved). `paramLive` tracks which still do,
+    // so `x21 = x0` AFTER a call is NOT recorded as a parameter copy.
+    const argAliases = new Set<string>();
+    for (const reg of arch.getArgumentRegisters()) {
+      for (const alias of arch.aliasesOf(reg)) argAliases.add(alias);
+    }
+    const paramLive = new Set(argAliases);
+
     const paramNameFor = (regName: string): string | undefined => {
       const index = arch.argumentIndex(regName);
-      return index >= 0 ? parameters[index]?.name : undefined;
+      return index >= 0 && paramLive.has(regName)
+        ? parameters[index]?.name
+        : undefined;
     };
 
     const kill = (regName: string) => {
@@ -207,6 +219,11 @@ export class AstFixup {
 
     const walk = (list: AstNode[]) => {
       for (const stmt of list) {
+        // A call clobbers the argument registers (caller-saved): they no longer
+        // carry the incoming parameters after it.
+        if (this.containsCall(stmt)) {
+          for (const alias of argAliases) paramLive.delete(alias);
+        }
         if (stmt.kind === AstKind.Assignment) {
           const assignment = stmt as AssignmentNode;
           assignment.value = substitute(assignment.value);
@@ -380,6 +397,92 @@ export class AstFixup {
       return (node as SwitchNode).cases.map((item) => item.body.statements);
     }
     return [];
+  }
+
+  /**
+   * Connect Swift property-wrapper accessors to the field they act on. At
+   * -O the SwiftUI `@State` getter/setter is inlined as: copy `self._field`
+   * into a temp, then call `State.wrappedValue.getter/setter` on it. reflow
+   * recovers the field copy as `self._field` but leaves the call opaque
+   * (`SwiftUI.State.wrappedValue.getter()`). Rewrite a getter call to the
+   * field access it reads (`self._password`) — the projected value, so the
+   * backing `_` is dropped. The nearest preceding, unconsumed `self._field`
+   * source in the same statement list feeds the call; ambiguity (two sources,
+   * or a wrapper-selecting csel) leaves the call untouched.
+   */
+  resolveSwiftPropertyAccessors(stmts: AstNode[]): void {
+    const isGetter = (n: any): boolean =>
+      n?.kind === AstKind.Call && /wrappedValue.*g_?$/.test(String(n.func));
+    // A `<target> = self._field` source: its value is a bare self member.
+    const fieldSourceOf = (stmt: AstNode): MemberAccessExpr | undefined => {
+      const value = stmt.kind === AstKind.Assignment
+        ? (stmt as AssignmentNode).value
+        : stmt.kind === AstKind.VariableDecl
+        ? (stmt as VariableDeclNode).initializer
+        : undefined;
+      if (
+        value instanceof MemberAccessExpr &&
+        value.object instanceof VarRefExpr && value.object.name === "self"
+      ) {
+        return value;
+      }
+      return undefined;
+    };
+    const projected = (field: MemberAccessExpr): MemberAccessExpr =>
+      new MemberAccessExpr(
+        field.addrRange,
+        new VarRefExpr(field.addrRange, "self"),
+        field.member.replace(/^_/, ""),
+        field.typeInfo,
+      );
+    // Replace getter calls inside an expression tree (not descending into
+    // nested statement lists) with `replacement`; returns how many fired.
+    const substitute = (node: any, replacement: MemberAccessExpr): number => {
+      if (!node || typeof node !== "object") return 0;
+      let count = 0;
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "typeInfo" || key === "addrRange" || key === "annotation") {
+          continue;
+        }
+        if (Array.isArray(value)) {
+          for (let i = 0; i < value.length; i++) {
+            if (isGetter(value[i])) {
+              value[i] = projected(replacement);
+              count++;
+            } else {
+              count += substitute(value[i], replacement);
+            }
+          }
+        } else if (value && typeof value === "object") {
+          if (isGetter(value)) {
+            (node as any)[key] = projected(replacement);
+            count++;
+          } else {
+            count += substitute(value, replacement);
+          }
+        }
+      }
+      return count;
+    };
+
+    const walk = (list: AstNode[]) => {
+      let pending: MemberAccessExpr | undefined;
+      let ambiguous = false;
+      for (const stmt of list) {
+        // Substitute using the field source seen earlier in THIS list, before
+        // recording this statement's own source.
+        if (pending && !ambiguous && substitute(stmt, pending) > 0) {
+          pending = undefined;
+        }
+        for (const child of this.childStatementLists(stmt)) walk(child);
+        const src = fieldSourceOf(stmt);
+        if (src) {
+          ambiguous = pending !== undefined; // a second unconsumed source
+          pending = src;
+        }
+      }
+    };
+    walk(stmts);
   }
 
   private containsCall(node: any): boolean {

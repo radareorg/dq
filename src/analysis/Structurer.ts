@@ -6,14 +6,28 @@
 // -----------------------------------------------------------------------------
 
 import {
+  AssignExpression,
+  ConstantExpression,
   IRBasicBlock,
   IRFunction,
   IRInstruction,
   IRMemoryRef,
   MemoryExpression,
+  RegisterExpression,
 } from "../ir/IR.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
-import { BlockNode, FunctionNode, VarRefExpr } from "../ast/HighLevelAST.ts";
+import {
+  AssignmentNode,
+  AstKind,
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+  FunctionNode,
+  MemberAccessExpr,
+  ReturnNode,
+  VarRefExpr,
+} from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { FunctionType, TypeKind } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
@@ -167,6 +181,7 @@ export class Structurer {
       }
     }
 
+
     // Post-processing passes
     this.switchSynthesizer.synthesizeSwitches(
       fnNode.body.statements,
@@ -282,11 +297,19 @@ export class Structurer {
 
     // Reduce to meaningful statements
     const reduced = this.prologueFilter.reduceToMeaningful(filtered);
+    // Connect Swift @State getter calls to the field they read before the now
+    // unread field copies are dropped by dead-code elimination.
+    this.astFixup.resolveSwiftPropertyAccessors(reduced);
     this.ifElseSynthesizer.synthesizeForwardBranches(reduced);
     this.ifElseSynthesizer.inlineReturnRegions(reduced);
     this.ifElseSynthesizer.inlineLoopContinueRegions(reduced);
     this.ifElseSynthesizer.dropFallthroughGotos(reduced);
     this.loopSynthesizer.invertSingleStatementSkips(reduced);
+    // Rewrite inlined Swift @State setters to `self.field = value` from the IR,
+    // after control-flow structuring so returns/gotos are already resolved.
+    if (this.selfClassFieldsFor(irf.addr)) {
+      this.resolveSwiftStateSetters(reduced);
+    }
     // Drop instrumentation-counter RMW and write-only locals (callee-saved
     // spills, dead constant loads) that survived structuring. On by
     // default; disable with reflow.deadcode=false to see raw statements.
@@ -376,6 +399,10 @@ export class Structurer {
             type: decoded.params[i] as any,
           }));
         }
+      } else if (mangled && /yycfU\d*_$/.test(mangled)) {
+        // A thin `() -> ()` closure returns Void, not the w0-width default.
+        sig.returnType = new TypeInfo("Void", 0) as any;
+        (sig as any).returnTypeSource = "swift-mangled";
       }
     }
 
@@ -437,6 +464,136 @@ export class Structurer {
         offset: typeof f.offset === "number" ? f.offset : 0,
       }));
     return fields.length ? fields : undefined;
+  }
+
+  /**
+   * Rewrite inlined SwiftUI `@State` setters to `self.field = value`. The
+   * getter connection (resolveSwiftPropertyAccessors) works from the AST, but
+   * the setter's field copy and value store are consumed by structuring, so
+   * recover them from the IR near the call: the last `q = *(self + off)` field
+   * load and the last byte store of 0/1 before the call site. Bails (leaving
+   * the opaque call) when either is missing, so it never guesses.
+   */
+  private resolveSwiftStateSetters(stmts: any[]): void {
+    const isSetterName = (f: string) => /wrappedValue.*s_?$/.test(f);
+    const setterCall = (stmt: any): CallExpr | undefined => {
+      const e = stmt?.kind === AstKind.ExprStmt
+        ? (stmt as ExprStmtNode).expr
+        : stmt?.kind === AstKind.Return
+        ? (stmt as ReturnNode).expr
+        : undefined;
+      return e instanceof CallExpr && isSetterName(String(e.func))
+        ? e
+        : undefined;
+    };
+    const walk = (list: any[]) => {
+      for (let i = 0; i < list.length; i++) {
+        const stmt = list[i];
+        const call = setterCall(stmt);
+        if (call) {
+          const repl = this.recoverStateSetter(call.addrRange?.[0]);
+          if (repl) {
+            // `return setter()` keeps its return (the closure's void result) so
+            // the recovered structure is not disturbed; `setter()` becomes the
+            // plain assignment.
+            if (stmt.kind === AstKind.Return) {
+              list.splice(i, 1, repl, new ReturnNode(stmt.addrRange));
+              i++;
+            } else {
+              list[i] = repl;
+            }
+          }
+          continue;
+        }
+        for (const child of this.childStatementLists(stmt)) walk(child);
+      }
+    };
+    walk(stmts);
+  }
+
+  private childStatementLists(node: any): any[][] {
+    if (node?.kind === AstKind.If) {
+      const n = node as any;
+      return n.elseBlock
+        ? [n.thenBlock.statements, n.elseBlock.statements]
+        : [n.thenBlock.statements];
+    }
+    if (node?.kind === AstKind.Loop) return [node.body.statements];
+    if (node?.kind === AstKind.Switch) {
+      return node.cases.map((c: any) => c.body.statements);
+    }
+    if (node?.kind === AstKind.Block) return [node.statements];
+    return [];
+  }
+
+  /** Build `self.field = value` from the IR just before a setter call. */
+  private recoverStateSetter(callAddr?: number): AssignmentNode | undefined {
+    if (typeof callAddr !== "number") return undefined;
+    const WINDOW = 0x40;
+    let field: string | undefined;
+    let value: any;
+    for (const inst of this.currentInsts) {
+      if (inst.addr >= callAddr || inst.addr < callAddr - WINDOW) continue;
+      const expr = inst.expr;
+      if (!(expr instanceof AssignExpression)) continue;
+      // Field load: `reg = *(self + off)`.
+      if (
+        expr.dst instanceof RegisterExpression &&
+        expr.src instanceof MemoryExpression
+      ) {
+        const name = this.exprMapper.selfFieldMemberFor(expr.src.memref);
+        if (name) field = name;
+      }
+      // Value store: a BYTE store `*(slot) = 0/1` (`strb`) — the Bool being
+      // written. Skip the wide field copy (`str q0`) by size.
+      if (expr.dst instanceof MemoryExpression) {
+        const sz = expr.dst.memref.size;
+        if (sz === 8 || sz === 1) {
+          const v = this.constByteValue(expr.src, callAddr);
+          if (v === 0 || v === 1) value = v;
+        }
+      }
+    }
+    if (!field || value === undefined) return undefined;
+    return new AssignmentNode(
+      [callAddr, callAddr],
+      new MemberAccessExpr(
+        [callAddr, callAddr],
+        new VarRefExpr([callAddr, callAddr], "self"),
+        field.replace(/^_/, ""),
+      ),
+      new ConstExpr([callAddr, callAddr], value, TypeInfo.boolean()),
+    );
+  }
+
+  /**
+   * Resolve a stored value to 0/1: a constant, the zero register, or a
+   * register whose last preceding definition is `reg = const` (e.g.
+   * `mov w8, 1`).
+   */
+  private constByteValue(src: any, before: number): number | undefined {
+    if (src instanceof ConstantExpression) return Number(src.constant.value);
+    if (src instanceof RegisterExpression) {
+      const name = src.register.name;
+      if (/^[wx]zr$/i.test(name) || name === "zr") return 0;
+      let val: number | undefined;
+      let best = -1;
+      for (const inst of this.currentInsts) {
+        if (inst.addr >= before) continue;
+        const e = inst.expr;
+        if (!(e instanceof AssignExpression)) continue;
+        if (
+          e.dst instanceof RegisterExpression &&
+          e.dst.register.name === name && e.src instanceof ConstantExpression &&
+          inst.addr > best
+        ) {
+          best = inst.addr;
+          val = Number(e.src.constant.value);
+        }
+      }
+      return val;
+    }
+    return undefined;
   }
 
   private updateHelperContexts(

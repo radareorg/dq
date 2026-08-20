@@ -28,11 +28,44 @@ export function parseYaml(source: string): YamlValue {
     }
     lines.push({ indent, text: noComment.trim(), lineNo: idx + 1 });
   });
-  const [value, next] = parseBlock(lines, 0, 0);
-  if (next !== lines.length) {
-    throw new Error(`yaml:${lines[next].lineNo}: unexpected content`);
+  const joined = joinFlowContinuations(lines);
+  const [value, next] = parseBlock(joined, 0, 0);
+  if (next !== joined.length) {
+    throw new Error(`yaml:${joined[next].lineNo}: unexpected content`);
   }
   return value;
+}
+
+// Net open braces/brackets outside quotes: >0 means a flow map/list spills
+// onto the following line(s). Escaped brackets (`\[`, `\{` in unquoted regex
+// patterns) are not flow indicators and are ignored.
+function flowDepth(text: string): number {
+  let depth = 0, inSingle = false, inDouble = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "'" && !inDouble) inSingle = !inSingle;
+    else if (ch === '"' && !inSingle) inDouble = !inDouble;
+    else if (!inSingle && !inDouble && text[i - 1] !== "\\") {
+      if (ch === "{" || ch === "[") depth++;
+      else if (ch === "}" || ch === "]") depth--;
+    }
+  }
+  return depth;
+}
+
+// A fmt tool may wrap flow maps/lists (`count: {\n matches: ...\n}`) across
+// several lines; the block parser is line-oriented, so merge continuations
+// back into their opening line before parsing.
+function joinFlowContinuations(lines: Line[]): Line[] {
+  const out: Line[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    let { indent, text, lineNo } = lines[i];
+    while (flowDepth(text) > 0 && i + 1 < lines.length) {
+      text += " " + lines[++i].text;
+    }
+    out.push({ indent, text, lineNo });
+  }
+  return out;
 }
 
 function stripComment(line: string): string {
@@ -155,6 +188,7 @@ function parseScalar(text: string, lineNo: number): YamlValue {
     const map: { [key: string]: YamlValue } = {};
     if (inner === "") return map;
     for (const part of splitInline(inner, lineNo)) {
+      if (part.trim() === "") continue; // tolerate trailing commas
       const m = part.match(/^([^:]+):(.*)$/);
       if (!m) {
         throw new Error(`yaml:${lineNo}: expected "key: value" in inline map`);

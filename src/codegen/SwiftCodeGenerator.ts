@@ -315,10 +315,17 @@ export class SwiftCodeGenerator implements CodeGenerator {
     switch (node.kind) {
       case AstKind.Const: {
         const n = node as ConstExpr;
+        // A boolean-typed 0/1 reads as false/true.
+        const tn = (n.typeInfo as any)?.name;
+        if ((tn === "bool" || tn === "Bool") && (n.value === 0 || n.value === 1)) {
+          return `${n.value === 1}`;
+        }
         if (typeof n.value === "string") return JSON.stringify(n.value);
+        // A decoded small-string half: the numeric value is noise, show the
+        // reconstructed literal directly.
         const ascii = (n as any).asciiComment;
         if (typeof ascii === "string") {
-          return `${n.value} /* "${ascii}" */`;
+          return JSON.stringify(ascii);
         }
         const flt = (n as any).floatComment;
         if (typeof flt === "string") {

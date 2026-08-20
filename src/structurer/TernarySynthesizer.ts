@@ -263,6 +263,14 @@ export class TernarySynthesizer {
       : conditions.indexAtAddress(branch.falseTarget) ?? branch.branchIdx + 1;
     if (jumpIdx === undefined || failIdx >= storeIdx) return undefined;
 
+    // A branch whose arms contain calls is genuine control flow (each arm has
+    // side effects), not a pure conditional-value select. Folding it into a
+    // ternary would strip the CJmp and flatten the if/else the calls belong
+    // to, so leave the branch for the CFG structurer.
+    for (let i = branch.branchIdx; i <= storeIdx && i < insts.length; i++) {
+      if (insts[i]?.opcode === IROpcode.Call) return undefined;
+    }
+
     const taken = this.lastRegisterDefinitionInPath(
       regName,
       jumpIdx,

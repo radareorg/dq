@@ -183,3 +183,28 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     strongDecl.typeDesc?.name === "int64_t",
   );
 }
+
+// A weak decl initialized with a decoded small-string constant becomes String.
+{
+  const lit = new ConstExpr([0, 0], 7237970109966541168, TypeInfo.integer(64));
+  (lit as any).asciiComment = "password123";
+  const decl = new VariableDeclNode(
+    [0, 0],
+    "x21",
+    TypeInfo.integer(64) as any,
+    lit,
+  );
+  (decl as any).weakType = true;
+  new TypePropagator({}).propagate(
+    new FunctionNode(
+      [0, 4],
+      "s",
+      { kind: TypeKind.Function, name: "s", returnType: int32, parameters: [] },
+      new BlockNode([0, 4], [decl]),
+    ),
+  );
+  assert(
+    "weak int decl initialized with a string literal becomes String",
+    decl.typeDesc?.name === "String",
+  );
+}

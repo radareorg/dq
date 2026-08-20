@@ -527,6 +527,11 @@ export class ExprMapper {
    * `self` by renameInputRegisters later); only offsets that hit a field
    * exactly and non-indexed refs qualify.
    */
+  /** Backing field name (`_isAuthenticated`) if `mr` is a `self._field` ref. */
+  selfFieldMemberFor(mr: IRMemoryRef): string | undefined {
+    return this.selfFieldAccess(mr, [0, 0])?.member;
+  }
+
   private selfFieldAccess(
     mr: IRMemoryRef,
     range: AddrRange,

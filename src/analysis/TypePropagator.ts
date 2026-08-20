@@ -136,8 +136,12 @@ export class TypePropagator {
         const initType = this.inferExpr(node.initializer);
         node.initializer.typeInfo = initType;
         // Refine a weak (register-width) declaration from its initializer: a
-        // local initialized with a comparison is a Bool, not an int64_t.
-        if ((node as any).weakType && this.isBooleanType(initType)) {
+        // local initialized with a comparison is a Bool, and one initialized
+        // with a decoded string literal is a String, not an int64_t.
+        if (
+          (node as any).weakType &&
+          (this.isBooleanType(initType) || initType?.name === "String")
+        ) {
           node.typeDesc = initType;
           this.varTypes.set(node.name, initType);
           this.declaredVars.add(node.name);
@@ -151,6 +155,14 @@ export class TypePropagator {
   // Infer expression type; may return TypeDescriptor or TypeInfo
   private inferExpr(expr: any): any {
     if (expr instanceof ConstExpr) {
+      // A decoded small-string constant renders as a string literal, so it is
+      // a String regardless of the raw numeric half it was folded from.
+      if (
+        typeof (expr as any).asciiComment === "string" ||
+        typeof expr.value === "string"
+      ) {
+        return expr.typeInfo = new TypeInfo("String", 128) as any;
+      }
       const t = expr.typeInfo ?? this.inferConstType(expr.value);
       expr.typeInfo = t;
       return t;

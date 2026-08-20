@@ -5,11 +5,15 @@ import {
   AssignmentNode,
   AstKind,
   BinaryExpr,
+  BlockNode,
   CallExpr,
   ConditionalExpr,
   ConstExpr,
   ExprStmtNode,
+  IfNode,
+  MemberAccessExpr,
   ReturnNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
@@ -198,4 +202,80 @@ assert(
       stmts.length === 2,
     );
   }
+}
+
+// -- Swift @State accessor connection ----------------------------------------
+{
+  const r: [number, number] = [0, 0];
+  const selfField = () =>
+    new MemberAccessExpr(r, new VarRefExpr(r, "self"), "_password");
+  const getter = () =>
+    new CallExpr(r, "sym.imp.SwiftUI.State.wrappedValue_...g_", []);
+
+  // `q0 = self._password` then `if (getter() == x)` -> `if (self.password == x)`
+  const cond = new BinaryExpr(
+    r,
+    BinaryOperator.Eq,
+    getter() as any,
+    new VarRefExpr(r, "x22"),
+  );
+  const stmts: any[] = [
+    new VariableDeclNode(r, "q0", { name: "int128_t" } as any, selfField()),
+    new IfNode(r, cond, new BlockNode(r, [])),
+  ];
+  new AstFixup().resolveSwiftPropertyAccessors(stmts);
+  assert(
+    "getter connects to the preceding self.field (underscore dropped)",
+    cond.left instanceof MemberAccessExpr &&
+      (cond.left as MemberAccessExpr).member === "password" &&
+      ((cond.left as MemberAccessExpr).object as VarRefExpr).name === "self",
+  );
+
+  // With no preceding self.field source, the getter is left untouched.
+  const lone = new BinaryExpr(
+    r,
+    BinaryOperator.Eq,
+    getter() as any,
+    new VarRefExpr(r, "x"),
+  );
+  const stmts2: any[] = [new IfNode(r, lone, new BlockNode(r, []))];
+  new AstFixup().resolveSwiftPropertyAccessors(stmts2);
+  assert(
+    "getter with no field source stays a call",
+    lone.left.kind === AstKind.Call,
+  );
+}
+
+// -- parameter-copy propagation stops at call clobbers -----------------------
+{
+  const r: [number, number] = [0, 0];
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "A0", reg: "x0" }],
+    reg_info: [
+      { name: "x0", size: 64 },
+      { name: "x19", size: 64 },
+      { name: "x21", size: 64 },
+    ],
+  });
+  // x19 = x0 (entry: x0 holds the parameter)  -> a use of x19 becomes `p0`.
+  // foo()                                     -> clobbers x0 (caller-saved).
+  // x21 = x0 (post-call: x0 is foo's result)  -> a use of x21 stays `x21`.
+  const useX19 = new ReturnNode(r, new VarRefExpr(r, "x19"));
+  const useX21 = new ReturnNode(r, new VarRefExpr(r, "x21"));
+  const stmts: any[] = [
+    new AssignmentNode(r, new VarRefExpr(r, "x19"), new VarRefExpr(r, "x0")),
+    useX19,
+    new ExprStmtNode(r, new CallExpr(r, "foo", [])),
+    new AssignmentNode(r, new VarRefExpr(r, "x21"), new VarRefExpr(r, "x0")),
+    useX21,
+  ];
+  new AstFixup().propagateParameterCopies(stmts, arch, [{ name: "p0" }]);
+  assert(
+    "callee-saved copy before any call resolves to the parameter",
+    (useX19.expr as VarRefExpr).name === "p0",
+  );
+  assert(
+    "arg-register copy after a call is NOT the parameter (x0 was clobbered)",
+    (useX21.expr as VarRefExpr).name === "x21",
+  );
 }
