@@ -722,6 +722,76 @@ export class PrologueEpilogueFilter {
   }
 
   /**
+   * Remove a pure flag store whose value is overwritten before it is ever read.
+   * Scanning FORWARD in the same straight-line statement list, if the first
+   * statement that mentions the flag at all is an unconditional top-level
+   * redefinition (`f = ...` with f not on the right), the store is dead. Any
+   * other first mention — a read, or a conditional/nested reference — leaves it
+   * in place, as does a flag with no forward redefinition (possibly live-out).
+   *
+   * This is sound (local, forward, conservative) and complements
+   * removeDeadFlagAssignments: a single genuine flag use elsewhere in a large
+   * function no longer keeps every intermediate flag store alive.
+   */
+  removeOverwrittenFlagStores(
+    stmts: AstNode[],
+    isFlagRegister: (name: string) => boolean,
+  ): void {
+    this.forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        if (stmt.kind !== AstKind.Assignment) continue;
+        const assignment = stmt as AssignmentNode;
+        const name = this.assignmentTargetName(assignment);
+        if (!name || !isFlagRegister(name)) continue;
+        if (this.exprContainsCall(assignment.value)) continue;
+        // A self-referential store (`f = f | x`) reads the flag: keep it.
+        const selfReads = new Set<string>();
+        this.collectReadNames(assignment.value, selfReads);
+        if (selfReads.has(name)) continue;
+
+        let dead = false;
+        for (let j = i + 1; j < list.length; j++) {
+          const nxt = list[j];
+          const reads = new Set<string>();
+          this.collectReadNames(nxt, reads);
+          const topLevelWrite = nxt.kind === AstKind.Assignment &&
+            this.assignmentTargetName(nxt as AssignmentNode) === name;
+          if (topLevelWrite && !reads.has(name)) {
+            dead = true;
+            break;
+          }
+          // Any other mention of the flag (a read, or a nested/conditional
+          // write) means we cannot prove the store dead: stop and keep it.
+          if (this.nodeMentionsName(nxt, name)) break;
+        }
+        if (dead) list.splice(i, 1);
+      }
+    });
+  }
+
+  /** True when `name` appears as a VarRef anywhere in the subtree. */
+  private nodeMentionsName(node: AstNode | undefined, name: string): boolean {
+    if (!node || typeof node !== "object") return false;
+    if (node.kind === AstKind.VarRef) {
+      return (node as VarRefExpr).name === name;
+    }
+    for (const [key, value] of Object.entries(node as any)) {
+      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
+        continue;
+      }
+      if (Array.isArray(value)) {
+        if (value.some((item) => this.nodeMentionsName(item as AstNode, name))) {
+          return true;
+        }
+      } else if (value && typeof value === "object") {
+        if (this.nodeMentionsName(value as AstNode, name)) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Remove epilogue restores of callee-saved registers: assignments that
    * load a register from a named stack slot which is never written anywhere
    * in the function body (its only store was the prologue save, already

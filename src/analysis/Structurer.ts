@@ -318,11 +318,11 @@ export class Structurer {
     // default; disable with reflow.deadcode=false to see raw statements.
     if (GlobalConfig.getBoolean("reflow.deadcode") !== false) {
       this.prologueFilter.eliminateDeadCode(reduced);
-      // Re-run flag-store elimination now that branch conditions have been
-      // recovered from comparison facts: the early pass ran while the flags
-      // were still "read" by not-yet-structured branches, so the now-dead
-      // ESIL flag writes (vf/nf/zf/cf ...) only become removable here.
-      this.prologueFilter.removeDeadFlagAssignments(
+      // Drop ESIL flag writes (vf/nf/zf/cf ...) whose value is overwritten
+      // before any read. Runs after structuring so the surviving flag stores
+      // reflect recovered control flow; sound and local, so an unfolded flag
+      // comparison elsewhere no longer keeps every intermediate store alive.
+      this.prologueFilter.removeOverwrittenFlagStores(
         reduced,
         (name) => this.callArgRecovery.isFlagRegister(name),
       );

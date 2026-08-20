@@ -10,6 +10,7 @@ import {
   ConstExpr,
   ContinueNode,
   ExprStmtNode,
+  IfNode,
   LoopNode,
   LoopType,
   MemExpr,
@@ -338,3 +339,61 @@ assert(
   "keeps store whose variable still has readers",
   namedSpillStmts.length === 2 && namedSpillStmts[0] === namedSpill,
 );
+
+// removeOverwrittenFlagStores: a pure flag store whose value is overwritten
+// before any read is dead; a read (even one, elsewhere) no longer keeps every
+// intermediate store alive.
+const flag = (name: string, v: number) =>
+  new AssignmentNode([0, 1], new VarRefExpr([0, 0], name), new ConstExpr([0, 0], v));
+{
+  const vfDead = flag("vf", 1);
+  const vfRedef = flag("vf", 3);
+  const list: any[] = [
+    vfDead,
+    new AssignmentNode([1, 2], new VarRefExpr([0, 0], "x8"), new ConstExpr([0, 0], 2)),
+    vfRedef,
+    new ReturnNode([3, 4], new VarRefExpr([0, 0], "x8")),
+  ];
+  filter.removeOverwrittenFlagStores(list, isFlagReg);
+  assert(
+    "removes a flag store overwritten before any read",
+    !list.includes(vfDead) && list.includes(vfRedef),
+  );
+}
+{
+  const vfLive = flag("vf", 1);
+  const read = new AssignmentNode(
+    [1, 2],
+    new VarRefExpr([0, 0], "nf"),
+    new BinaryExpr([0, 0], BinaryOperator.Or, new VarRefExpr([0, 0], "vf"), new ConstExpr([0, 0], 0)),
+  );
+  const list: any[] = [vfLive, read, new ReturnNode([2, 3], new VarRefExpr([0, 0], "nf"))];
+  filter.removeOverwrittenFlagStores(list, isFlagReg);
+  assert("keeps a flag store read before its redefinition", list.includes(vfLive));
+}
+{
+  const vfSelf = new AssignmentNode(
+    [0, 1],
+    new VarRefExpr([0, 0], "vf"),
+    new BinaryExpr([0, 0], BinaryOperator.Or, new VarRefExpr([0, 0], "vf"), new ConstExpr([0, 0], 1)),
+  );
+  const list: any[] = [vfSelf, flag("vf", 2)];
+  filter.removeOverwrittenFlagStores(list, isFlagReg);
+  assert("keeps a self-referential flag store", list.includes(vfSelf));
+}
+{
+  const vfCond = flag("vf", 1);
+  const ifNode = new IfNode(
+    [1, 2],
+    new VarRefExpr([0, 0], "c"),
+    new BlockNode([1, 2], [
+      new AssignmentNode([1, 2], new VarRefExpr([0, 0], "y"), new VarRefExpr([0, 0], "vf")),
+    ]),
+  );
+  const list: any[] = [vfCond, ifNode, flag("vf", 2)];
+  filter.removeOverwrittenFlagStores(list, isFlagReg);
+  assert(
+    "keeps a flag store read inside a following conditional",
+    list.includes(vfCond),
+  );
+}
