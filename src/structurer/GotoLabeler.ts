@@ -61,8 +61,13 @@ export class GotoLabeler {
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
       if (!this.rangeContains(stmt, target)) continue;
+      // Recurse into whichever child list's address span covers the target,
+      // even when no direct child starts exactly at it: a folded instruction
+      // (e.g. an `adrp`/`add` pair consumed into a store operand) can leave the
+      // target address in a gap between statements. The recursive call's
+      // fallback then places the label before the first later statement.
       for (const child of this.childStatementLists(stmt)) {
-        if (this.listContainsTarget(child, target)) {
+        if (this.listSpansTarget(child, target)) {
           if (this.insertLabel(child, target, placed)) return true;
         }
       }
@@ -118,10 +123,20 @@ export class GotoLabeler {
     return node.addrRange[0] <= target && target < node.addrRange[1];
   }
 
-  private listContainsTarget(stmts: AstNode[], target: number): boolean {
-    return stmts.some((stmt) =>
-      stmt.addrRange[0] === target || this.rangeContains(stmt, target)
-    );
+  /**
+   * True when `target` falls within the combined address span of a child
+   * statement list — the label belongs somewhere inside it even if no single
+   * statement starts at (or textually spans) the target address.
+   */
+  private listSpansTarget(stmts: AstNode[], target: number): boolean {
+    if (stmts.length === 0) return false;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const stmt of stmts) {
+      lo = Math.min(lo, stmt.addrRange[0]);
+      hi = Math.max(hi, stmt.addrRange[1], stmt.addrRange[0] + 1);
+    }
+    return target >= lo && target < hi;
   }
 
   private isLabel(node: AstNode, name: string): boolean {

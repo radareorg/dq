@@ -354,6 +354,9 @@ export class IfElseSynthesizer {
       );
       stmts.splice(i, targetIdx - i, replacement);
       changed = true;
+      // The body just moved into a fresh block; forward skips nested inside it
+      // (guard clauses that were siblings a moment ago) still need structuring.
+      this.synthesizeForwardBranches(replacement.thenBlock.statements);
     }
 
     return changed;

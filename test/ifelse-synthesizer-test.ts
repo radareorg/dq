@@ -144,3 +144,24 @@ assert(
   "inner join statement stays in the outer body after the inner if",
   outerIf.thenBlock.statements[1].kind === AstKind.ExprStmt,
 );
+
+// The production structurer calls synthesizeForwardBranches exactly once (not
+// to an external fixpoint). Forming the outer if moves the inner skips into a
+// fresh then-block; a single call must recurse into that block and structure
+// them too, otherwise nested guard clauses survive as gotos.
+const singlePass = [
+  skipIf(0x4000, 0x4020, "a", "b"),
+  skipIf(0x4004, 0x4018, "c", "d"),
+  printfStmt(0x4008, "deep\n"),
+  printfStmt(0x4018, "outer\n"),
+  new ReturnNode([0x4020, 0x4024], new ConstExpr([0, 0], 0)),
+];
+new IfElseSynthesizer().synthesizeForwardBranches(singlePass);
+const singleOuter = singlePass[0] as IfNode;
+assert(
+  "a single forward-branch pass structures nested skips (no leftover goto)",
+  singlePass.length === 2 && singleOuter.kind === AstKind.If &&
+    singleOuter.thenBlock.statements[0].kind === AstKind.If &&
+    (singleOuter.thenBlock.statements[0] as IfNode).thenBlock.statements[0]
+        .kind === AstKind.ExprStmt,
+);

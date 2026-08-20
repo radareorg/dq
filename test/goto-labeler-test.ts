@@ -2,14 +2,20 @@
 // Unstructured intra-function jumps get explicit labels.
 
 import {
+  AssignmentNode,
   AstKind,
+  BinaryExpr,
   BlockNode,
   BreakNode,
+  ConstExpr,
   GotoNode,
+  IfNode,
+  LabelNode,
   SwitchCase,
   SwitchNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { GotoLabeler } from "../src/structurer/GotoLabeler.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -52,4 +58,51 @@ assert(
   (root.statements[0] as any).name === "label_1000" &&
     ((switchNode.cases[0].body.statements[0] as GotoNode).label ===
       "label_1000"),
+);
+
+// A jump target that lands in an address gap inside a nested block — no
+// statement starts exactly there because a folded instruction (e.g. the
+// adrp/add pair of a store operand) left the address unrepresented — must
+// still place its label inside that block, not hoist it to the enclosing
+// scope where it would fabricate a backward jump.
+const assign = (addr: number): AssignmentNode =>
+  new AssignmentNode(
+    [addr, addr + 4],
+    new VarRefExpr([0, 0], "x"),
+    new ConstExpr([0, 0], addr),
+  );
+const gapThen = new BlockNode([0x104, 0x154], [
+  assign(0x104),
+  new GotoNode([0x108, 0x10c], 0x140),
+  assign(0x110),
+  assign(0x150), // label_140 belongs immediately before this (0x140 < 0x150)
+]);
+const gapRoot = new BlockNode([0x100, 0x160], [
+  assign(0x100),
+  new IfNode(
+    [0x104, 0x154],
+    new BinaryExpr(
+      [0, 0],
+      BinaryOperator.Ne,
+      new VarRefExpr([0, 0], "x"),
+      new ConstExpr([0, 0], 0),
+    ),
+    gapThen,
+  ),
+]);
+
+new GotoLabeler().labelGotos(gapRoot);
+
+assert(
+  "gap-target label is not hoisted above the enclosing if",
+  gapRoot.statements.length === 2 &&
+    gapRoot.statements.every((s) => s.kind !== AstKind.Label),
+);
+const gapLabelIdx = gapThen.statements.findIndex((s) =>
+  s.kind === AstKind.Label && (s as LabelNode).name === "label_140"
+);
+assert(
+  "gap-target label is placed inside the block, before the next statement",
+  gapLabelIdx >= 0 &&
+    gapThen.statements[gapLabelIdx + 1]?.addrRange[0] === 0x150,
 );
