@@ -403,7 +403,9 @@ export class Structurer {
             .join(" | ")
         }`,
       );
-    } catch (e) { this.log.debug("suppressed: " + e); }
+    } catch (e) {
+      this.log.debug("suppressed: " + e);
+    }
   }
 
   /** Fields (name + offset) of the class whose method is at `addr`. */
@@ -423,9 +425,7 @@ export class Structurer {
         (this.r2 as any)?.getMangledName?.(addr),
       );
       if (typeName) {
-        cls = facts.find((c: any) =>
-          (c.classname || c.name) === typeName
-        );
+        cls = facts.find((c: any) => (c.classname || c.name) === typeName);
       }
     }
     if (!cls?.fields) return undefined;

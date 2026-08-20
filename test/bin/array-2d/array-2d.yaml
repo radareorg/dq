@@ -6,6 +6,6 @@ cflags: [-O1]
 status: broken
 checks:
   - has: "total %d"
-  - count: {matches: '(for|while)\s*\(', min: 2}
+  - count: { matches: '(for|while)\s*\(', min: 2 }
   - matches: '%\s*3\b'
   - lacks: "stack_chk"

@@ -10,9 +10,9 @@ checks:
   - has: "arm-three"
   - has: "arm-rest"
   - any:
-      - count: {matches: '\bif\s*\(', min: 4}
+      - count: { matches: '\bif\s*\(', min: 4 }
       - all:
           - matches: \bswitch\s*\(
-          - count: {matches: '\bcase\s+-?[0-9]+\s*:', min: 4}
-      - count: {matches: '\?', min: 3}
+          - count: { matches: '\bcase\s+-?[0-9]+\s*:', min: 4 }
+      - count: { matches: '\?', min: 3 }
   - lacks: "goto"

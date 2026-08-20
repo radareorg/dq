@@ -13,7 +13,9 @@
  * an accessor/closure suffix (from the tail) to keep sibling closures apart.
  * Returns undefined for non-Swift or unparseable symbols.
  */
-export function swiftNameFromMangled(mangled: string | undefined): string | undefined {
+export function swiftNameFromMangled(
+  mangled: string | undefined,
+): string | undefined {
   if (!mangled) return undefined;
   const m = mangled.trim().match(/^_?\$s(.+)$/);
   if (!m) return undefined;
@@ -36,7 +38,9 @@ export function swiftNameFromMangled(mangled: string | undefined): string | unde
       continue;
     }
     // Skip a single nominal-kind marker only when another identifier follows.
-    if (/[A-Z]/.test(body[i]) && i + 1 < body.length && /[0-9]/.test(body[i + 1])) {
+    if (
+      /[A-Z]/.test(body[i]) && i + 1 < body.length && /[0-9]/.test(body[i + 1])
+    ) {
       i++;
       continue;
     }
@@ -94,7 +98,9 @@ export function swiftTypeNameFromMangled(
       continue;
     }
     // A nominal-kind marker followed by another identifier ends the type name.
-    if (/[VCO]/.test(body[i]) && i + 1 < body.length && /[0-9]/.test(body[i + 1])) {
+    if (
+      /[VCO]/.test(body[i]) && i + 1 < body.length && /[0-9]/.test(body[i + 1])
+    ) {
       return parts.length ? parts.join(".") : undefined;
     }
     break;

@@ -4,16 +4,16 @@
 # and the compiler folds the returned value to 3.
 binary: loop-for-{platform}
 checks:
-  - has: "Count %d"                       # printf format resolves to the literal
+  - has: "Count %d" # printf format resolves to the literal
   - matches: (for|while)\s*\(
-  - matches: \b\w+\s*=\s*0                # induction var initialized
-  - any:                                  # induction step, any spelling
+  - matches: \b\w+\s*=\s*0 # induction var initialized
+  - any: # induction step, any spelling
       - matches: \+\+
       - matches: \w+\s*=\s*\w+\s*\+\s*1
-  - any:                                  # 3 iterations, however the exit reads
+  - any: # 3 iterations, however the exit reads
       - matches: '<\s*3'
       - matches: '<=\s*2'
       - matches: '!=\s*3'
   - matches: return\s+(i\b|3)
-  - lacks-match: \b[nzcv]f\s*=            # no leaked flag computations
-  - lacks-match: ^\s*\w+\s*=\s*\w+;\s*$   # no leftover reg-to-reg shuffles
+  - lacks-match: \b[nzcv]f\s*= # no leaked flag computations
+  - lacks-match: ^\s*\w+\s*=\s*\w+;\s*$ # no leftover reg-to-reg shuffles

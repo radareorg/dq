@@ -279,7 +279,9 @@ export class ArchModel {
     if (self && !this.argRegs.includes(self)) {
       this.argRegs.push(self);
     }
-    for (const reg of [...args, ...(self ? [self] : []), ...(ret ? [ret] : [])]) {
+    for (
+      const reg of [...args, ...(self ? [self] : []), ...(ret ? [ret] : [])]
+    ) {
       const alt = ArchModel.fallbackAltWidthReg(reg);
       if (alt) {
         this.addAliasGroup(new Set([reg, alt]));

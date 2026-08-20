@@ -63,8 +63,14 @@ const LOW = 0x6472_6f77_7373_6170n; // "password"
   const hi = halfInst(0x1000, "x21", HIGH, "123");
   const lo = halfInst(0x1008, "x22", LOW, "password");
   coalesce(makeFn(hi, lo));
-  assert("high half becomes full string", hi.constant.asciiString === "password123");
-  assert("low half becomes full string", lo.constant.asciiString === "password123");
+  assert(
+    "high half becomes full string",
+    hi.constant.asciiString === "password123",
+  );
+  assert(
+    "low half becomes full string",
+    lo.constant.asciiString === "password123",
+  );
 }
 
 // -- order-independent (low before high) -------------------------------------
@@ -72,7 +78,10 @@ const LOW = 0x6472_6f77_7373_6170n; // "password"
   const lo = halfInst(0x1000, "x22", LOW, "password");
   const hi = halfInst(0x1008, "x21", HIGH, "123");
   coalesce(makeFn(lo, hi));
-  assert("pairs regardless of emission order", hi.constant.asciiString === "password123");
+  assert(
+    "pairs regardless of emission order",
+    hi.constant.asciiString === "password123",
+  );
 }
 
 // -- length mismatch is not paired -------------------------------------------
@@ -81,7 +90,10 @@ const LOW = 0x6472_6f77_7373_6170n; // "password"
   const badHi = halfInst(0x1000, "x21", 0xeb00000000003231n, "12");
   const lo = halfInst(0x1008, "x22", LOW, "password");
   coalesce(makeFn(badHi, lo));
-  assert("mismatched tail length is left alone", badHi.constant.asciiString === "12");
+  assert(
+    "mismatched tail length is left alone",
+    badHi.constant.asciiString === "12",
+  );
   assert("its sibling is left alone", lo.constant.asciiString === "password");
 }
 

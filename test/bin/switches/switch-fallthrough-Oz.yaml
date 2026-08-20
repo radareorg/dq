@@ -9,6 +9,6 @@ checks:
   - any:
       - all:
           - matches: \bswitch\s*\(
-          - count: {matches: '\bcase\s+-?[0-9]+\s*:', min: 3}
-      - count: {matches: '\bif\s*\(', min: 2}
+          - count: { matches: '\bcase\s+-?[0-9]+\s*:', min: 3 }
+      - count: { matches: '\bif\s*\(', min: 2 }
   - lacks: "switch (["

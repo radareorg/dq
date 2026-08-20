@@ -10,7 +10,9 @@ import {
 } from "../src/utils/SymbolName.ts";
 
 function assertEq(name: string, got: string, want: string): void {
-  if (got !== want) throw new Error(`FAIL ${name}: got "${got}" want "${want}"`);
+  if (got !== want) {
+    throw new Error(`FAIL ${name}: got "${got}" want "${want}"`);
+  }
   console.log(`PASS ${name}`);
 }
 function assert(name: string, ok: boolean): void {
@@ -109,12 +111,16 @@ assertEq(
 );
 assertEq(
   "nested closure U_ U_",
-  swiftNameFromMangled("_$s13PasswordCheck11ContentViewV4bodyQrvg…yXEfU_yycfU_")!,
+  swiftNameFromMangled(
+    "_$s13PasswordCheck11ContentViewV4bodyQrvg…yXEfU_yycfU_",
+  )!,
   "PasswordCheck.ContentView.body.closure00",
 );
 assertEq(
   "closure U0_ is index 1",
-  swiftNameFromMangled("_$s13PasswordCheck11ContentViewV4bodyQrvg…yXEfU_A24_yXEfU0_")!,
+  swiftNameFromMangled(
+    "_$s13PasswordCheck11ContentViewV4bodyQrvg…yXEfU_A24_yXEfU0_",
+  )!,
   "PasswordCheck.ContentView.body.closure01",
 );
 assert(

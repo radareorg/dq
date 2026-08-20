@@ -3,6 +3,6 @@ program: switch-calls.c
 cflags: [-Oz]
 checks:
   - matches: \bswitch\s*\(
-  - lacks: "switch (["         # expression is valid C, not a memory token
-  - count: {matches: '\bcase\s+-?[0-9]+\s*:', min: 5}
+  - lacks: "switch ([" # expression is valid C, not a memory token
+  - count: { matches: '\bcase\s+-?[0-9]+\s*:', min: 5 }
   - has: "default:"

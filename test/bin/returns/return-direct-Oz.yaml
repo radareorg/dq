@@ -3,4 +3,4 @@ program: return-direct.c
 cflags: [-Oz]
 checks:
   - matches: return\s+\S*add_one\s*\(
-  - lacks: "return 0;"         # no synthetic return replacing the tail call
+  - lacks: "return 0;" # no synthetic return replacing the tail call

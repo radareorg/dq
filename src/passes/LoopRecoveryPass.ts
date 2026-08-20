@@ -93,7 +93,9 @@ export class LoopRecoveryPass {
                 candidates.push({ from: b.addr, to: target });
               }
             }
-          } catch (e) { log.debug("suppressed: " + e); }
+          } catch (e) {
+            log.debug("suppressed: " + e);
+          }
         }
       }
     }

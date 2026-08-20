@@ -4,9 +4,9 @@ golden: true
 checks:
   - has: "One"
   - has: "Two"
-  - matches: argc\s*>\s*3   # the real source condition
+  - matches: argc\s*>\s*3 # the real source condition
   - matches: (printf|puts)\s*\(
-  - any:                    # branchy or ternary rendering both honor the source
+  - any: # branchy or ternary rendering both honor the source
       - all:
           - matches: \bif\s*\(
           - matches: \belse\b

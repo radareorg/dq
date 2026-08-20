@@ -111,9 +111,7 @@ export class SwitchRecoveryPass {
   private fromR2Switch(block: BasicBlockInfo, sw: any): DetectedSwitch {
     const defaultAddr = sw.def_val ?? sw.defval ?? sw.defaultAddr;
     const tableFact = (v: unknown): number | undefined =>
-      typeof v === "number" && Number.isSafeInteger(v) && v > 0
-        ? v
-        : undefined;
+      typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined;
     return {
       branch: this.findBranchOp(block) || { addr: sw.addr ?? block.addr },
       minVal: sw.min_val ?? sw.minval ?? sw.minVal ?? 0,

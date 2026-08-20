@@ -38,9 +38,14 @@ const sig = {
     { name: "argv", type: { name: "char **" } },
   ],
 } as any;
-const fn = new FunctionNode(r, "main", sig, new BlockNode(r, [
-  new ReturnNode(r, new ConstExpr(r, 0 as any)),
-]));
+const fn = new FunctionNode(
+  r,
+  "main",
+  sig,
+  new BlockNode(r, [
+    new ReturnNode(r, new ConstExpr(r, 0 as any)),
+  ]),
+);
 const rendered = g.generateFunction(fn);
 assert(
   "signature maps C types to Swift",
@@ -185,7 +190,11 @@ assert(
   const stmts: any[] = [
     new ExprStmtNode(
       r,
-      new CallExpr(r, "sym.imp.___swift_instantiateConcreteTypeFromMangledName", []),
+      new CallExpr(
+        r,
+        "sym.imp.___swift_instantiateConcreteTypeFromMangledName",
+        [],
+      ),
     ),
     new AssignmentNode(
       r,
@@ -209,7 +218,11 @@ assert(
       String((s.value as any).func).includes("getWitnessTable")
     ),
   );
-  assert("unrelated call survives", stmts.some((s) =>
-    s.kind === AstKind.ExprStmt && String((s.expr as any).func).includes("puts")
-  ));
+  assert(
+    "unrelated call survives",
+    stmts.some((s) =>
+      s.kind === AstKind.ExprStmt &&
+      String((s.expr as any).func).includes("puts")
+    ),
+  );
 }

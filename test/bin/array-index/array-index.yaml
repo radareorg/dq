@@ -4,13 +4,13 @@ cflags: [-O1, -fno-unroll-loops]
 checks:
   - has: "pick %d"
   - matches: \b(for|while)\s*\(
-  - any:                       # the masked index survives somewhere
+  - any: # the masked index survives somewhere
       - matches: '&\s*7'
       - matches: '%\s*8'
-  - any:                       # array element access, typed or raw
+  - any: # array element access, typed or raw
       - matches: \w+\s*\[
       - matches: \*\(\s*\w+
   - matches: \breturn\b
-  - matches: '=\s*\*\([^)]*\*\s*4'   # the scaled a[i] load feeds printf, not the raw index
+  - matches: '=\s*\*\([^)]*\*\s*4' # the scaled a[i] load feeds printf, not the raw index
   - lacks-match: \b[nzcv]f\s*=
-  - lacks-match: \*\(\s*\d+\s*\)   # no derefs of literal small addresses
+  - lacks-match: \*\(\s*\d+\s*\) # no derefs of literal small addresses

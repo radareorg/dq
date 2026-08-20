@@ -165,7 +165,12 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     new FunctionNode(
       [0, 4],
       "flags",
-      { kind: TypeKind.Function, name: "flags", returnType: int32, parameters: [] },
+      {
+        kind: TypeKind.Function,
+        name: "flags",
+        returnType: int32,
+        parameters: [],
+      },
       new BlockNode([0, 4], [weakDecl, strongDecl]),
     ),
   );

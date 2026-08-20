@@ -139,9 +139,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.If: {
         const n = node as IfNode;
-        let str = `${pad}if ${
-          this.condition(n.condition as ExprNode)
-        } {\n${this.generateBlock(n.thenBlock, indentLevel + 1)}${pad}}`;
+        let str = `${pad}if ${this.condition(n.condition as ExprNode)} {\n${
+          this.generateBlock(n.thenBlock, indentLevel + 1)
+        }${pad}}`;
         if (n.elseBlock) {
           str += ` else {\n${
             this.generateBlock(n.elseBlock, indentLevel + 1)
@@ -193,9 +193,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
     const iters = this.iterStatements(n.iter);
     const parts: string[] = [];
     if (n.init) parts.push(this.generateStatement(n.init, indentLevel));
-    const cond = n.condition
-      ? this.condition(n.condition as ExprNode)
-      : "true";
+    const cond = n.condition ? this.condition(n.condition as ExprNode) : "true";
 
     const needsLabel = iters.length > 0 && this.containsContinue(n.body);
     let body: string;
@@ -223,7 +221,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
     if (node.kind === AstKind.Loop) return false;
     for (const value of Object.values(node as any)) {
       if (Array.isArray(value)) {
-        if (value.some((v) => v?.kind !== undefined && this.containsContinue(v))) {
+        if (
+          value.some((v) => v?.kind !== undefined && this.containsContinue(v))
+        ) {
           return true;
         }
       } else if (
@@ -243,9 +243,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
 
   private generateSwitch(n: SwitchNode, indentLevel: number): string {
     const pad = " ".repeat(indentLevel * this.indentSize);
-    let str = `${pad}switch ${
-      this.generateExpression(n.expr as ExprNode)
-    } {\n`;
+    let str = `${pad}switch ${this.generateExpression(n.expr as ExprNode)} {\n`;
     let sawDefault = false;
     for (const c of n.cases) {
       sawDefault = sawDefault || c.label === "default";

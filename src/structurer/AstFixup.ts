@@ -157,7 +157,11 @@ export class AstFixup {
           for (const alias of arch.aliasesOf(ref.name)) {
             const replacement = values.get(alias);
             if (replacement) {
-              return new VarRefExpr(ref.addrRange, replacement.name, ref.typeInfo);
+              return new VarRefExpr(
+                ref.addrRange,
+                replacement.name,
+                ref.typeInfo,
+              );
             }
           }
         }

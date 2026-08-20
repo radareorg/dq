@@ -194,14 +194,19 @@ export class ReachingDefsPass {
                   if (this.isTrackedRegister(dname)) {
                     // represent srcOp as best-effort: if it's IRRegister/IRMemoryRef wrap accordingly
                     if (srcOp instanceof IRRegister) {
-                      regs.set(this.rk(dname),
+                      regs.set(
+                        this.rk(dname),
                         new RegisterExpression(srcOp as any) as any,
                       );
                     } else if (srcOp instanceof IRMemoryRef) {
-                      regs.set(this.rk(dname),
+                      regs.set(
+                        this.rk(dname),
                         new MemoryExpression(srcOp as any) as any,
                       );
-                    } else regs.set(this.rk(dname), srcOp as any as IRExpression);
+                    } else {regs.set(
+                        this.rk(dname),
+                        srcOp as any as IRExpression,
+                      );}
                   }
                 } else if (dstOp instanceof IRMemoryRef) {
                   const mr = dstOp as IRMemoryRef;
@@ -212,7 +217,9 @@ export class ReachingDefsPass {
                     mem.set(key, srcOp as any as IRExpression);
                   }
                 }
-              } catch (e) { log.debug("suppressed: " + e); }
+              } catch (e) {
+                log.debug("suppressed: " + e);
+              }
             }
           }
         }
@@ -270,9 +277,15 @@ export class ReachingDefsPass {
               const dname = (dstOp as any).name as string;
               if (this.isTrackedRegister(dname)) {
                 if (srcOp instanceof IRRegister) {
-                  regs.set(this.rk(dname), new RegisterExpression(srcOp as any) as any);
+                  regs.set(
+                    this.rk(dname),
+                    new RegisterExpression(srcOp as any) as any,
+                  );
                 } else if (srcOp instanceof IRMemoryRef) {
-                  regs.set(this.rk(dname), new MemoryExpression(srcOp as any) as any);
+                  regs.set(
+                    this.rk(dname),
+                    new MemoryExpression(srcOp as any) as any,
+                  );
                 } else regs.set(this.rk(dname), srcOp as any as IRExpression);
               }
             } else if (dstOp instanceof IRMemoryRef) {
@@ -282,7 +295,9 @@ export class ReachingDefsPass {
                 mem.set(key, srcOp as any as IRExpression);
               }
             }
-          } catch (e) { log.debug("suppressed: " + e); }
+          } catch (e) {
+            log.debug("suppressed: " + e);
+          }
         }
       }
     }

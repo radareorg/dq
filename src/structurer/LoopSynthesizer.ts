@@ -363,9 +363,9 @@ export class LoopSynthesizer {
       !(src instanceof RegisterExpression) &&
       !(src instanceof ConstantExpression);
     const value = loop.initInst.operands?.[1];
-    const mapped = complexSrc ? ctx.mapExprFn(src) : (value !== undefined
-      ? ctx.mapOperandFn(value)
-      : undefined);
+    const mapped = complexSrc
+      ? ctx.mapExprFn(src)
+      : (value !== undefined ? ctx.mapOperandFn(value) : undefined);
     if (mapped === undefined) return undefined;
     return new AssignmentNode(
       [loop.initInst.addr, loop.initInst.endAddr],
@@ -434,9 +434,7 @@ export class LoopSynthesizer {
     );
     const fact = recovery.branchFactAt(idx);
     if (!fact) return undefined;
-    return inverted
-      ? recovery.invertCondition(fact.condition)
-      : fact.condition;
+    return inverted ? recovery.invertCondition(fact.condition) : fact.condition;
   }
 
   private buildIterNode(
@@ -885,5 +883,4 @@ export class LoopSynthesizer {
     }
     return false;
   }
-
 }

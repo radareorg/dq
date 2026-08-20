@@ -10,5 +10,5 @@ checks:
   - has: "white"
   - lacks: "goto"
   - any:
-      - count: {matches: '\?', min: 3}
+      - count: { matches: '\?', min: 3 }
       - matches: \bswitch\s*\(

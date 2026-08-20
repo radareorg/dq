@@ -5,7 +5,7 @@
 binary: switch-jmptab-x64
 checks:
   - matches: \bswitch\s*\(
-  - count: {matches: '\bcase\s+-?[0-9]+\s*:', min: 5}
+  - count: { matches: '\bcase\s+-?[0-9]+\s*:', min: 5 }
   - has: "default:"
   - has: "case0"
   - has: "case3"

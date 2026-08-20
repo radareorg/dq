@@ -3,4 +3,4 @@ program: return-chain.c
 cflags: [-Oz]
 checks:
   - matches: return\s+\S*double_value\s*\(\s*\S*add_one\s*\(
-  - lacks-match: '^\s*(sym\.)?_?add_one\s*\('   # consumed call not also standalone
+  - lacks-match: '^\s*(sym\.)?_?add_one\s*\(' # consumed call not also standalone

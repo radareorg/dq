@@ -10,8 +10,8 @@ checks:
   - has: "outer-one"
   - has: "outer-rest"
   - any:
-      - count: {matches: '\bswitch\s*\(', min: 2}
-      - count: {matches: '\bif\s*\(', min: 4}
-      - count: {matches: '\?', min: 4}
+      - count: { matches: '\bswitch\s*\(', min: 2 }
+      - count: { matches: '\bif\s*\(', min: 4 }
+      - count: { matches: '\?', min: 4 }
   - lacks: "switch (["
   - lacks: "goto"

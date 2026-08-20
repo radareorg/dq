@@ -595,7 +595,9 @@ export class Radare2Client implements Radare2Interface {
         }
       }
       (this as any)._functionTypeMap = m;
-    } catch (e) { this.log.debug("suppressed: " + e); }
+    } catch (e) {
+      this.log.debug("suppressed: " + e);
+    }
     return res;
   }
 
@@ -700,7 +702,9 @@ export class Radare2Client implements Radare2Interface {
         }
       }
       (this as any)._enumReverse = rev;
-    } catch (e) { this.log.debug("suppressed: " + e); }
+    } catch (e) {
+      this.log.debug("suppressed: " + e);
+    }
     return out;
   }
 

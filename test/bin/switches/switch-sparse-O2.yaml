@@ -14,8 +14,8 @@ checks:
   - matches: '[=!]=\s*255\b'
   - matches: '[=!]=\s*1024\b'
   - any:
-      - count: {matches: '\bif\s*\(', min: 3}
+      - count: { matches: '\bif\s*\(', min: 3 }
       - all:
           - matches: \bswitch\s*\(
-          - count: {matches: '\bcase\b', min: 4}
+          - count: { matches: '\bcase\b', min: 4 }
   - matches: \breturn\b

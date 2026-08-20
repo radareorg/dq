@@ -7,7 +7,7 @@ checks:
   - has: "either"
   - has: "neither"
   - any:
-      - matches: '&&'
-      - count: {matches: '\bif\s*\(', min: 2}
+      - matches: "&&"
+      - count: { matches: '\bif\s*\(', min: 2 }
   - lacks-match: \b[nzcv]f\s*=
   - lacks: "goto"

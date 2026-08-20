@@ -691,7 +691,9 @@ export class InstructionMapper {
 
     // r2 front-truncates long Swift call targets to `...VyAE...`, which read as
     // closure.thunk(); recover the entity path from the mangled name instead.
-    if (targetAddr && (!fnName || fnName.includes("...") || fnName.length > 80)) {
+    if (
+      targetAddr && (!fnName || fnName.includes("...") || fnName.length > 80)
+    ) {
       const swiftName = swiftNameFromMangled(
         this.ctx.r2?.getMangledName?.(targetAddr),
       );
@@ -764,7 +766,9 @@ export class InstructionMapper {
           callNode.args = callNode.args.slice(0, ftype.args.length);
         }
       }
-    } catch (e) { this.log.debug("suppressed: " + e); }
+    } catch (e) {
+      this.log.debug("suppressed: " + e);
+    }
   }
 
   private parseCType(ts: string | undefined): TypeInfo | undefined {

@@ -3,11 +3,11 @@ program: nested-loop.c
 cflags: [-O1, -fno-unroll-loops]
 checks:
   - has: "cell %d %d"
-  - count: {matches: '\b(for|while)\s*\(', min: 2}   # both loops recovered
+  - count: { matches: '\b(for|while)\s*\(', min: 2 } # both loops recovered
   - any:
       - matches: '<\s*4'
       - matches: '<=\s*3'
       - matches: '!=\s*4'
   - matches: \breturn\b
   - lacks-match: \b[nzcv]f\s*=
-  - lacks-match: \*\(\s*\d+\s*\)   # no derefs of literal small addresses
+  - lacks-match: \*\(\s*\d+\s*\) # no derefs of literal small addresses

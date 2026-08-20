@@ -7,7 +7,7 @@ binary: swift-basics-darwin-arm64
 function: 0x100000c70
 checks:
   - any:
-      - count: {matches: '\?', min: 2}
-      - count: {matches: '\bif\s*\(', min: 2}
+      - count: { matches: '\?', min: 2 }
+      - count: { matches: '\bif\s*\(', min: 2 }
   - lacks: "goto"
-  - lacks-match: 'return 0$'
+  - lacks-match: "return 0$"

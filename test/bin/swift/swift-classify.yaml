@@ -11,7 +11,7 @@ checks:
   - has: "small"
   - has: "big"
   - any:
-      - count: {matches: '\?', min: 2}
-      - count: {matches: '\bif\s*\(', min: 2}
+      - count: { matches: '\?', min: 2 }
+      - count: { matches: '\bif\s*\(', min: 2 }
       - matches: \bswitch\s*\(
   - lacks: "goto"

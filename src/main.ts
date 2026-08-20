@@ -2,6 +2,7 @@
 // Plugin entry point integrating with radare2 via r2plugin
 
 import plugin from "./r2plugin.ts";
+import type { R2Pipe } from "./r2pipe.ts";
 import { Radare2Client } from "./r2/Radare2Client.ts";
 import { IRBuilder } from "./analysis/IRBuilder.ts";
 import { Structurer } from "./analysis/Structurer.ts";
@@ -20,6 +21,7 @@ import { ArchModel } from "./arch/ArchUtils.ts";
 import { DeadCodeElimPass } from "./passes/DeadCodeElimPass.ts";
 
 const log = new Logger("main");
+declare var r2: R2Pipe;
 
 interface DecompilerOptions {
   target?: string;
@@ -115,7 +117,7 @@ function runDecompiler(options: DecompilerOptions): void {
 /** Run passes, structure, generate and print one function. */
 function decompileOne(
   irFn: any,
-  r2: Radare2Client,
+  r2Client: Radare2Client,
   options: DecompilerOptions,
 ): void {
   log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
@@ -133,7 +135,7 @@ function decompileOne(
       }
       case "memlift": {
         try {
-          new MemoryLiftingPass(ArchModel.fromRadare2(r2)).apply(irFn);
+          new MemoryLiftingPass(ArchModel.fromRadare2(r2Client)).apply(irFn);
         } catch (e) {
           log.warn("MemoryLifting pass failed: " + e);
         }
@@ -184,7 +186,9 @@ function decompileOne(
             })),
           ),
       );
-    } catch (e) { log.debug("suppressed: " + e); }
+    } catch (e) {
+      log.debug("suppressed: " + e);
+    }
   } else {
     log.debug("Skipping LoopRecovery analysis");
   }
@@ -198,17 +202,17 @@ function decompileOne(
     }
   }
   if (unlifted > 0) {
-    console.log(
+    r2.log(
       `/* reflow: ${unlifted} instruction${
         unlifted === 1 ? "" : "s"
       } with unlifted ESIL tokens; output may be incomplete */`,
     );
   }
 
-  const astFn = new Structurer(r2).structure(irFn, snapshots, loops);
+  const astFn = new Structurer(r2Client).structure(irFn, snapshots, loops);
 
   new TypePropagator({
-    getFunctionType: (name) => r2.getFunctionType?.(name),
+    getFunctionType: (name) => r2Client.getFunctionType?.(name),
   }).propagate(astFn);
 
   const lang = (GlobalConfig.getString("reflow.lang") || "C").toLowerCase();
@@ -249,15 +253,15 @@ function decompileOne(
         return `${prefix} ${line}`;
       })
       .join("\n");
-    console.log(out);
-    exportIfEnabled(astFn, r2);
+    r2.log(out);
+    exportIfEnabled(astFn, r2Client);
     return;
   }
 
   const code = codegen.generateFunction(astFn);
   if (options.useJsonFormat) {
     // JSON format for codemeta annotations
-    console.log(JSON.stringify(
+    r2.log(JSON.stringify(
       {
         name: irFn.name,
         address: `0x${irFn.addr.toString(16)}`,
@@ -268,7 +272,7 @@ function decompileOne(
     ));
   } else if (options.showOffset) {
     // Non-C backends carry no line addresses: anchor on the function.
-    console.log(
+    r2.log(
       code
         .replace(/\n$/, "")
         .split("\n")
@@ -277,21 +281,19 @@ function decompileOne(
     );
   } else if (options.addCHelpers) {
     // Add C helpers around the code
-    console.log(
-      `/* C helpers for function ${irFn.name} @ 0x${
-        irFn.addr.toString(16)
-      } */`,
+    r2.log(
+      `/* C helpers for function ${irFn.name} @ 0x${irFn.addr.toString(16)} */`,
     );
-    console.log("#include <stdint.h>");
-    console.log("#include <stdlib.h>");
-    console.log("\n");
-    console.log(code);
-    console.log("\n/* End of helpers */");
+    r2.log("#include <stdint.h>");
+    r2.log("#include <stdlib.h>");
+    r2.log("\n");
+    r2.log(code);
+    r2.log("\n/* End of helpers */");
   } else {
     // Default output format
-    console.log(code);
+    r2.log(code);
   }
-  exportIfEnabled(astFn, r2);
+  exportIfEnabled(astFn, r2Client);
 }
 
 function exportIfEnabled(astFn: any, r2: Radare2Client): void {
@@ -320,7 +322,7 @@ function pdq(arg: string): boolean {
         break;
       case "i":
         const numInstructions = parseInt(arg.slice(1).trim()) || 1;
-        console.log(
+        r2.log(
           `Decompiling ${numInstructions} instructions (not yet implemented)`,
         );
         break;
@@ -337,19 +339,19 @@ function pdq(arg: string): boolean {
         handleConfigCommand(arg.slice(1).trim());
         break;
       case "t":
-        console.log("Running tests (not yet implemented)");
+        r2.log("Running tests (not yet implemented)");
         break;
       case ".":
         try {
           const r2c = new Radare2Client();
           const cur = r2c.getCurrentOffset?.();
           if (cur === null || cur === undefined) {
-            console.log("Unable to determine current offset");
+            r2.log("Unable to determine current offset");
           } else {
             runDecompiler({ targetAddr: cur });
           }
         } catch (e) {
-          console.log("Error determining current offset: " + e);
+          r2.log("Error determining current offset: " + e);
         }
         break;
       case "f":
@@ -360,12 +362,12 @@ function pdq(arg: string): boolean {
           const r2c = new Radare2Client();
           const cur = r2c.getCurrentOffset?.();
           if (cur === null || cur === undefined) {
-            console.log("Unable to determine current offset");
+            r2.log("Unable to determine current offset");
           } else {
             runDecompiler({ targetAddr: cur });
           }
         } catch (e) {
-          console.log("Error determining current offset: " + e);
+          r2.log("Error determining current offset: " + e);
         }
         break;
       case "a":
@@ -373,30 +375,30 @@ function pdq(arg: string): boolean {
         runDecompiler({ target: arg.slice(1).trim() });
         break;
       case "?":
-        console.log(
+        r2.log(
           "Usage: pdq[?acoje] - reflow, the esil based decompiler for radare2",
         );
-        console.log("pdq            : decompile current function");
-        console.log("pdqa           : decompile all functions");
-        console.log("pdqc           : pseudo-decompile with C helpers around");
-        console.log(
+        r2.log("pdq            : decompile current function");
+        r2.log("pdqa           : decompile all functions");
+        r2.log("pdqc           : pseudo-decompile with C helpers around");
+        r2.log(
           "pdqo           : show associated offset next to decompiled output",
         );
-        console.log(
+        r2.log(
           "pdqj           : in json format for codemeta annotations (used by frontends like iaito)",
         );
-        console.log("pdqi 100       : decompile 100 instructions");
-        console.log("pdqe            : list config variables");
-        console.log("pdqe key        : show value for key");
-        console.log("pdqe key=value  : set value for key");
-        console.log("pdqe key=?      : show possible values for key");
-        console.log(
+        r2.log("pdqi 100       : decompile 100 instructions");
+        r2.log("pdqe            : list config variables");
+        r2.log("pdqe key        : show value for key");
+        r2.log("pdqe key=value  : set value for key");
+        r2.log("pdqe key=?      : show possible values for key");
+        r2.log(
           "Keys: reflow.debug=[debug|info|warn|error], reflow.lang=[C|python|swift], reflow.humanize=[true|false] (demangled-name cleanup; default on for swift), reflow.deadcode=[true|false] (dead-store/counter elimination; default on), reflow.elide.arc=[true|false] (drop ARC/exclusivity calls; default on), reflow.passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:
-        console.log(`Unknown subcommand: ${arg[0]}`);
-        console.log("Use pdq? for help");
+        r2.log(`Unknown subcommand: ${arg[0]}`);
+        r2.log("Use pdq? for help");
         break;
     }
   } catch (err: any) {
@@ -408,11 +410,11 @@ function pdq(arg: string): boolean {
 function printConfigOptions(key: string): void {
   const opts = GlobalConfig.getOptions(key);
   if (!opts) {
-    console.log(`No known values for ${key}`);
+    r2.log(`No known values for ${key}`);
     return;
   }
   for (const o of opts) {
-    console.log(o);
+    r2.log(o);
   }
 }
 
@@ -420,17 +422,17 @@ function handleConfigCommand(expr: string): void {
   const s = expr.trim();
   // No args: list all
   if (!s) {
-    console.log(GlobalConfig.toListing());
+    r2.log(GlobalConfig.toListing());
     return;
   }
   // pdqe? : show help
   if (s === "?") {
-    console.log("Usage: pdqe [key][=value] - reflow configuration variables");
-    console.log("pdqe            : list config variables");
-    console.log("pdqe key        : show value for key");
-    console.log("pdqe key?       : show possible values for key");
-    console.log("pdqe key=value  : set value for key");
-    console.log("pdqe key=?      : show possible values for key");
+    r2.log("Usage: pdqe [key][=value] - reflow configuration variables");
+    r2.log("pdqe            : list config variables");
+    r2.log("pdqe key        : show value for key");
+    r2.log("pdqe key?       : show possible values for key");
+    r2.log("pdqe key=value  : set value for key");
+    r2.log("pdqe key=?      : show possible values for key");
     return;
   }
   const eq = s.indexOf("=");
@@ -439,21 +441,21 @@ function handleConfigCommand(expr: string): void {
     const wantsOptions = s.endsWith("?");
     const key = wantsOptions ? s.slice(0, -1) : s;
     if (!GlobalConfig.has(key)) {
-      console.log(`Unknown key: ${key}`);
+      r2.log(`Unknown key: ${key}`);
       return;
     }
     if (wantsOptions) {
       printConfigOptions(key);
       return;
     }
-    console.log(`${key} = ${GlobalConfig.getString(key) ?? ""}`);
+    r2.log(`${key} = ${GlobalConfig.getString(key) ?? ""}`);
     return;
   }
   // key=? : list possible values instead of setting
   const qkey = s.slice(0, eq).trim();
   if (s.slice(eq + 1).trim() === "?") {
     if (!GlobalConfig.has(qkey)) {
-      console.log(`Unknown key: ${qkey}`);
+      r2.log(`Unknown key: ${qkey}`);
       return;
     }
     printConfigOptions(qkey);
@@ -462,7 +464,7 @@ function handleConfigCommand(expr: string): void {
   // Set key=value
   const res = GlobalConfig.setFromString(s);
   if (!res) {
-    console.log("Invalid format. Use: pdqe key=value");
+    r2.log("Invalid format. Use: pdqe key=value");
     return;
   }
   // Side-effects for key changes
@@ -473,7 +475,7 @@ function handleConfigCommand(expr: string): void {
     const level = String(res.value).toUpperCase();
     Logger.setLevel(level);
   }
-  console.log(`${res.key} = ${GlobalConfig.getString(res.key)}`);
+  r2.log(`${res.key} = ${GlobalConfig.getString(res.key)}`);
 }
 
 // Register plugin with radare2

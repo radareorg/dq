@@ -5,4 +5,4 @@ checks:
   - has: "Hello %s"
   - matches: argc\s*>\s*1
   - has: "argv[1]"
-  - matches: \?.*:          # ternary survives as ? :
+  - matches: \?.*: # ternary survives as ? :

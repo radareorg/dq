@@ -5,8 +5,8 @@ Two layers:
 - **Unit tests**: `test/*-test.ts`, pure TypeScript, no radare2. Run with
   `make unit`. Each file is standalone; it passes when it exits 0.
 - **Integration tests**: YAML specs in `test/bin/<dir>/<name>.yaml`. Each spec
-  decompiles one function of one binary with `pdq` and checks the output
-  against a human-readable contract. Run with `make integration`.
+  decompiles one function of one binary with `pdq` and checks the output against
+  a human-readable contract. Run with `make integration`.
 
 ## Adding a test program
 
@@ -25,48 +25,48 @@ override) into `test/.build/`. Decompiler output for every run is saved to
 
 ```yaml
 # One-line comment saying what this exercises.
-program: loop.c            # compile this source on the fly...
-cflags: [-O1]              # ...with these flags (default none beyond -std=c99)
+program: loop.c # compile this source on the fly...
+cflags: [-O1] # ...with these flags (default none beyond -std=c99)
 # OR, instead of program:
-binary: loop-{platform}    # use a prebuilt binary ({platform} = darwin-arm64 etc.)
-function: main             # symbol to decompile (default: main); may list
-                           # candidates: "sym.fib sym._fib" (linux/darwin)
-status: broken             # ok (default) | broken (XFAIL: run, report, don't fail CI)
-skip-if-missing: true      # skip when the binary doesn't exist (system binaries)
-golden: true               # also diff output against golden/<name>.<platform>.c
+binary: loop-{platform} # use a prebuilt binary ({platform} = darwin-arm64 etc.)
+function: main # symbol to decompile (default: main); may list
+# candidates: "sym.fib sym._fib" (linux/darwin)
+status: broken # ok (default) | broken (XFAIL: run, report, don't fail CI)
+skip-if-missing: true # skip when the binary doesn't exist (system binaries)
+golden: true # also diff output against golden/<name>.<platform>.c
 checks:
-  - has: "Count %d"        # substring must appear
-  - lacks: "goto"          # substring must NOT appear
-  - matches: i\s*=\s*0     # regex must match (multiline)
-  - lacks-match: \bw\d+\b  # regex must NOT match
-  - count: {matches: '\bcase\b', min: 5}
-  - any:                   # tolerate equivalent constructions: one must hold
+  - has: "Count %d" # substring must appear
+  - lacks: "goto" # substring must NOT appear
+  - matches: i\s*=\s*0 # regex must match (multiline)
+  - lacks-match: \bw\d+\b # regex must NOT match
+  - count: { matches: '\bcase\b', min: 5 }
+  - any: # tolerate equivalent constructions: one must hold
       - matches: \bfor\s*\(
       - matches: \bwhile\s*\(
-  - all:                   # group that must hold together (useful inside any)
+  - all: # group that must hold together (useful inside any)
       - matches: \bif\s*\(
       - matches: \belse\b
-  - has: "w0"              # a check can be arch-scoped with "on":
-    on: arm64              # only evaluated when the platform contains "arm64"
+  - has: "w0" # a check can be arch-scoped with "on":
+    on: arm64 # only evaluated when the platform contains "arm64"
 ```
 
 Design intent: checks state the **contract** — what must survive decompilation
 (literals, calls, conditions, structure) and what must never appear (raw
-registers, gotos, malformed tokens). Use `any:` to tolerate legitimate
-variation in construction; keep exact-output pinning to `golden:` files, which
-are easy to regenerate with `make update` when an improvement changes output.
+registers, gotos, malformed tokens). Use `any:` to tolerate legitimate variation
+in construction; keep exact-output pinning to `golden:` files, which are easy to
+regenerate with `make update` when an improvement changes output.
 
 When the decompiler cannot handle a program yet, commit the spec anyway with
 `status: broken`: it runs on every CI pass, reports XFAIL, and flips to a loud
 XPASS message the day it starts working.
 
-The YAML dialect is the small subset implemented in `harness/yaml.ts`
-(2-space indent, inline `[a, b]` / `{k: v}`, quoted strings, comments). It
-errors loudly on anything it does not understand.
+The YAML dialect is the small subset implemented in `harness/yaml.ts` (2-space
+indent, inline `[a, b]` / `{k: v}`, quoted strings, comments). It errors loudly
+on anything it does not understand.
 
 ## Golden files
 
-`golden: true` diffs normalized output (trailing whitespace stripped, blank
-runs collapsed) against `bin/<dir>/golden/<name>.<platform>.c`. Only enable it
-for programs whose output should be stable; contract checks are the primary
-gate. Regenerate with `make update` and review the diff in git.
+`golden: true` diffs normalized output (trailing whitespace stripped, blank runs
+collapsed) against `bin/<dir>/golden/<name>.<platform>.c`. Only enable it for
+programs whose output should be stable; contract checks are the primary gate.
+Regenerate with `make update` and review the diff in git.

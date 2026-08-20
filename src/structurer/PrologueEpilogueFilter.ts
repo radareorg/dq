@@ -1034,7 +1034,9 @@ export class PrologueEpilogueFilter {
       if (!targetName || !this.isRegisterName(targetName)) continue;
       if (!(assignment.value instanceof ConstExpr)) continue;
       const value = assignment.value.value;
-      if (typeof value !== "number" || Math.abs(value) <= MIN_MAPPED_ADDR) continue;
+      if (typeof value !== "number" || Math.abs(value) <= MIN_MAPPED_ADDR) {
+        continue;
+      }
       if (this.isReadBeforeOverwrite(stmts, i + 1, targetName)) continue;
       stmts.splice(i, 1);
       i--;
@@ -1173,9 +1175,11 @@ export class PrologueEpilogueFilter {
         : undefined;
       const markDefined = () => {
         if (!target) return;
-        for (const alias of this.isRegisterName(target)
-          ? this.arch.aliasesOf(target)
-          : [target]) {
+        for (
+          const alias of this.isRegisterName(target)
+            ? this.arch.aliasesOf(target)
+            : [target]
+        ) {
           defined.add(alias);
         }
       };
@@ -1417,7 +1421,9 @@ export class PrologueEpilogueFilter {
         // when a wider alias is read (printf(x8)) — same physical register.
         if (!name || this.isReadUnderAnyAlias(name, reads)) continue;
         // A store THROUGH a pointer (deref/index target) has an effect.
-        if (isAssign && (stmt as AssignmentNode).target.kind !== AstKind.VarRef) {
+        if (
+          isAssign && (stmt as AssignmentNode).target.kind !== AstKind.VarRef
+        ) {
           continue;
         }
         const value = isDecl

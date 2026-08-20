@@ -4,5 +4,5 @@ cflags: [-Oz]
 checks:
   - matches: \bswitch\s*\(
   - lacks: "switch (["
-  - count: {matches: '\bcase\s+-?[0-9]+\s*:', min: 5}
+  - count: { matches: '\bcase\s+-?[0-9]+\s*:', min: 5 }
   - has: "default:"

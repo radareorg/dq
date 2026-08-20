@@ -186,7 +186,11 @@ export class IRBuilder {
     const displayName = swiftName && this.isUnhelpfulName(name)
       ? swiftName
       : name;
-    const fn = new IRFunction(displayName, addr, this.returnTypeFromR2(signature));
+    const fn = new IRFunction(
+      displayName,
+      addr,
+      this.returnTypeFromR2(signature),
+    );
 
     // Argument/return registers of THIS function's calling convention
     // (afcrj), not the drpj default-convention aliases.
@@ -713,7 +717,10 @@ export class IRBuilder {
                 if (typeof raw === "bigint") {
                   constRegs.set(rname, raw & ((1n << 64n) - 1n));
                 } else if (typeof raw === "number" && Number.isFinite(raw)) {
-                  constRegs.set(rname, BigInt(Math.trunc(raw)) & ((1n << 64n) - 1n));
+                  constRegs.set(
+                    rname,
+                    BigInt(Math.trunc(raw)) & ((1n << 64n) - 1n),
+                  );
                 } else {
                   constRegs.delete(rname);
                 }
@@ -760,7 +767,9 @@ export class IRBuilder {
                     inst.addr.toString(16)
                   } operands: ${opsStr} (types: ${opsTypes}), dst=${aexpr.dst.toString()}`,
                 );
-              } catch (e) { this.log.debug("suppressed: " + e); }
+              } catch (e) {
+                this.log.debug("suppressed: " + e);
+              }
 
               if (aexpr.dst instanceof IRMemoryRef) {
                 aexpr.dst = new MemoryExpression(aexpr.dst);

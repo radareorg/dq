@@ -8,7 +8,7 @@ binary: swift-isvalid-darwin-arm64
 function: 0x100002b08
 lang: swift
 checks:
-  - matches: '->\s*Bool'          # return type recovered from the mangled name
-  - has: "return true"            # 0/1 returns render as Bool literals
-  - has: '"password123"'          # small-string literal coalesced
-  - lacks: "-> Int32"             # the register-width guess is replaced
+  - matches: '->\s*Bool' # return type recovered from the mangled name
+  - has: "return true" # 0/1 returns render as Bool literals
+  - has: '"password123"' # small-string literal coalesced
+  - lacks: "-> Int32" # the register-width guess is replaced

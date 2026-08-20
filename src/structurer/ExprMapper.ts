@@ -151,7 +151,9 @@ export class ExprMapper {
               this.log.debug(
                 `mapExpr: constant val=${val} addr=${addr} nameAt=${nameAt}`,
               );
-            } catch (e) { this.log.debug("suppressed: " + e); }
+            } catch (e) {
+              this.log.debug("suppressed: " + e);
+            }
             if (nameAt && typeof nameAt === "string" && /^str\./.test(nameAt)) {
               return new VarRefExpr(range, nameAt);
             }
@@ -160,9 +162,13 @@ export class ExprMapper {
               this.log.debug(
                 `mapExpr: constant val=${val} addr=${addr} (treated as small integer, skipping addr lookup)`,
               );
-            } catch (e) { this.log.debug("suppressed: " + e); }
+            } catch (e) {
+              this.log.debug("suppressed: " + e);
+            }
           }
-        } catch (e) { this.log.debug("suppressed: " + e); }
+        } catch (e) {
+          this.log.debug("suppressed: " + e);
+        }
         // Try mapping numeric constants to enums, but only when the IR TypeInfo suggests an enum
         try {
           // Treat zero as numeric NULL/0 (do not map to enums like ET_NONE by default)
@@ -174,7 +180,9 @@ export class ExprMapper {
             : undefined;
           try {
             this.log.debug(`mapExpr: enum lookup for val=${val} -> ${en}`);
-          } catch (e) { this.log.debug("suppressed: " + e); }
+          } catch (e) {
+            this.log.debug("suppressed: " + e);
+          }
           if (
             en && expr.constant && expr.constant.typeInfo &&
             typeof expr.constant.typeInfo.name === "string"
@@ -204,7 +212,9 @@ export class ExprMapper {
               );
             }
           }
-        } catch (e) { this.log.debug("suppressed: " + e); }
+        } catch (e) {
+          this.log.debug("suppressed: " + e);
+        }
       }
       // expr.constant.value may be bigint; cast to allow number|string
       return new ConstExpr(
@@ -278,9 +288,13 @@ export class ExprMapper {
                 return new VarRefExpr(range, paramName);
               }
             }
-          } catch (e) { this.log.debug("suppressed: " + e); }
+          } catch (e) {
+            this.log.debug("suppressed: " + e);
+          }
         }
-      } catch (e) { this.log.debug("suppressed: " + e); }
+      } catch (e) {
+        this.log.debug("suppressed: " + e);
+      }
 
       const absolute = this.absoluteAddressForMemoryRef(mr);
       if (absolute !== undefined) {
@@ -353,7 +367,9 @@ export class ExprMapper {
             return new ConstExpr([0, 0] as AddrRange, s as any);
           }
         }
-      } catch (e) { this.log.debug("suppressed: " + e); }
+      } catch (e) {
+        this.log.debug("suppressed: " + e);
+      }
       return new VarRefExpr(
         [0, 0] as AddrRange,
         op.name,
@@ -396,9 +412,13 @@ export class ExprMapper {
             const nm = (this.ctx.r2 as any).getNameAt?.(it.vaddr);
             if (nm) this.strNameCache.set(nm, it.string);
             this.strNameCache.set(this.stringSymbolFor(it.string), it.string);
-          } catch (e) { this.log.debug("suppressed: " + e); }
+          } catch (e) {
+            this.log.debug("suppressed: " + e);
+          }
         }
-      } catch (e) { this.log.debug("suppressed: " + e); }
+      } catch (e) {
+        this.log.debug("suppressed: " + e);
+      }
     }
     return this.strNameCache.get(sym);
   }
@@ -548,7 +568,8 @@ export class ExprMapper {
       const dst = inst.expr.dst;
       const src = inst.expr.src;
       if (
-        dst instanceof RegisterExpression && src instanceof RegisterExpression &&
+        dst instanceof RegisterExpression &&
+        src instanceof RegisterExpression &&
         arch.sameRegister(dst.register.name, regName) &&
         arch.sameRegister(src.register.name, srcReg)
       ) {
@@ -674,7 +695,9 @@ export class ExprMapper {
     flagName: string,
     delta: number,
   ): string | undefined {
-    const section = flagName.match(/^section\.\d+\.[^.]+\.(_*)([A-Za-z0-9_]+)$/);
+    const section = flagName.match(
+      /^section\.\d+\.[^.]+\.(_*)([A-Za-z0-9_]+)$/,
+    );
     if (section) return `global.${section[2]}${delta}`;
     const segment = flagName.match(/^segment\.(_*)([A-Za-z0-9_]+)$/);
     if (segment) return `global.${segment[2]}${delta}`;
