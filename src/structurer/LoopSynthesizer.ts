@@ -154,7 +154,14 @@ export class LoopSynthesizer {
       let initNode = this.buildInitNode(stmts, loop, ctx);
       let condNode = this.buildCondNode(loop, ctx);
       let iterNode = this.buildIterNode(stmts, loop, ctx);
-      if (!initNode || !condNode || !iterNode) {
+      // A latch-tested loop with no recovered counter is a faithful do/while:
+      // the body runs before the test. Counted loops (init AND iter present)
+      // keep their for/do-while decision below and are unaffected.
+      const bareLatchDoWhile = loop.source?.latchTested === true && !!condNode &&
+        (!initNode || !iterNode);
+      if (
+        !condNode || (!bareLatchDoWhile && (!initNode || !iterNode))
+      ) {
         this.log.debug(
           `Skipping loop synthesis @0x${
             loop.header.toString(16)
@@ -182,8 +189,10 @@ export class LoopSynthesizer {
       // The latch block may hold MORE updates than the chosen iterator
       // (e.g. `x22--; x21++` for a two-variable loop). They must live in
       // the for-iter clause: body placement would be skipped by continue.
-      const latchExtras = this.extractLatchIterStatements(bodyStmts, loop);
-      if (latchExtras.length > 0) {
+      const latchExtras = iterNode
+        ? this.extractLatchIterStatements(bodyStmts, loop)
+        : [];
+      if (iterNode && latchExtras.length > 0) {
         const seq = [...latchExtras, iterNode].sort(
           (a, b) => (a.addrRange?.[0] ?? 0) - (b.addrRange?.[0] ?? 0),
         );
@@ -200,19 +209,21 @@ export class LoopSynthesizer {
         ]
         : [loop.header, loop.tail];
 
-      // A latch-tested loop with no entry guard runs its body at least
-      // once. Rendering it as a pre-test for-loop is only faithful when
-      // the condition provably holds on entry (constant init and bound);
-      // otherwise emit an honest do/while.
-      const doWhile = loop.source?.postTested === true &&
-        !this.preTestHoldsOnEntry(initNode, condNode);
+      // A latch-tested loop runs its body at least once. Rendering it as a
+      // pre-test for-loop is only faithful when the condition provably holds
+      // on entry (constant init and bound); otherwise emit an honest do/while.
+      // A bare latch loop (no counter) is always a do/while.
+      const doWhile = bareLatchDoWhile ||
+        (loop.source?.postTested === true &&
+          !this.preTestHoldsOnEntry(initNode, condNode));
 
       let lnode: LoopNode;
       if (doWhile) {
-        // A sequence iter goes back into the body as plain statements.
+        // A sequence iter goes back into the body as plain statements; a bare
+        // pointer/edge walk has no recovered iterator at all.
         if (iterNode instanceof BlockNode) {
           bodyStmts.push(...iterNode.statements);
-        } else {
+        } else if (iterNode) {
           bodyStmts.push(iterNode);
         }
         const bodyNode = new BlockNode(addrRange, bodyStmts);
@@ -250,8 +261,8 @@ export class LoopSynthesizer {
       for (const idx of [...indices].sort((a, b) => b - a)) {
         stmts.splice(idx, 1);
       }
-      // A do/while keeps its initializer as a plain statement in front.
-      if (doWhile) {
+      // A do/while keeps its initializer (if any) as a plain statement in front.
+      if (doWhile && initNode) {
         stmts.splice(insertAt, 0, initNode, lnode);
       } else {
         stmts.splice(insertAt, 0, lnode);
@@ -338,6 +349,7 @@ export class LoopSynthesizer {
     loop: LoopFact,
     ctx: LoopSynthContext,
   ): AstNode | undefined {
+    if (!loop.initInst) return undefined;
     const idx = stmts.findIndex(
       (s: any) => s && s.addrRange && s.addrRange[0] === loop.initInst!.addr,
     );
@@ -351,6 +363,7 @@ export class LoopSynthesizer {
     loop: LoopFact,
     ctx: LoopSynthContext,
   ): AstNode | undefined {
+    if (!loop.initInst) return undefined;
     const target = this.varForLocationKey(loop.initLocationKey, ctx);
     if (!target) return undefined;
     // A computing init like `bic w21, w8, w8, asr 31` (max(w8, 0)) must
@@ -442,6 +455,7 @@ export class LoopSynthesizer {
     loop: LoopFact,
     ctx: LoopSynthContext,
   ): AstNode | undefined {
+    if (!loop.iterInst) return undefined;
     const fromFact = this.buildIterNodeFromFact(loop, ctx);
     if (fromFact) return fromFact;
 
@@ -459,6 +473,7 @@ export class LoopSynthesizer {
     loop: LoopFact,
     ctx: LoopSynthContext,
   ): AstNode | undefined {
+    if (!loop.iterInst) return undefined;
     const target = this.varForLocationKey(loop.iterLocationKey, ctx);
     if (!target) return undefined;
 
@@ -505,11 +520,11 @@ export class LoopSynthesizer {
    * which case a pre-test rendering is equivalent to the post-test loop.
    */
   private preTestHoldsOnEntry(
-    initNode: AstNode,
+    initNode: AstNode | undefined,
     condNode: AstNode,
   ): boolean {
     if (
-      initNode.kind !== AstKind.Assignment ||
+      !initNode || initNode.kind !== AstKind.Assignment ||
       !(condNode instanceof BinaryExpr)
     ) {
       return false;
@@ -593,9 +608,9 @@ export class LoopSynthesizer {
         : undefined;
 
       // Skip loop control instructions
-      if (sa === loop.initInst.addr) continue;
+      if (loop.initInst && sa === loop.initInst.addr) continue;
       if (sa === loop.condInst.addr) continue;
-      if (sa === loop.iterInst.addr) continue;
+      if (loop.iterInst && sa === loop.iterInst.addr) continue;
       if (extraCondAddrs.has(sa)) continue;
 
       bodyStmts.push(s);

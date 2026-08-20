@@ -39,6 +39,15 @@ export type LoopInfo = {
    */
   postTested?: boolean;
   /**
+   * True when the loop's exit test lives in the latch (tail) block, so the
+   * body runs before the test on entry — a faithful post-test (do/while) shape.
+   * Unlike `postTested` this does NOT require the absence of an entry guard: a
+   * guard is a pre-header branch that gates whether the loop is reached, which
+   * a preserved `if`/goto in front of the loop already expresses. Rotated loops
+   * carry the test in the header, so `latchTested` is false for them.
+   */
+  latchTested?: boolean;
+  /**
    * Additional exit branches that are part of the loop condition: they
    * leave to the SAME exit target as condInst and no call or store runs
    * before them, so `cond1 && cond2` is a faithful conjunction (e.g.
@@ -117,10 +126,17 @@ export class LoopRecoveryPass {
         .filter((b: IRBasicBlock) => loopBlocks.has(b.addr))
         .map((b: IRBasicBlock) => ({ addr: b.addr, endAddr: b.endAddr }));
 
-      const condition = this.findLoopCondition(blocks, loopBlocks);
+      const conditionExit = this.findLoopCondition(blocks, loopBlocks);
+      const latchCondition = this.findLatchCondition(blocks, header, tail);
       const iter = this.findIterator(blocks, loopBlocks, tail);
       const iterInst = iter?.inst;
       const iterKey = iter?.key;
+      // A loop with no recovered induction variable is a bare do/while: its
+      // exit test is the backedge (continue) condition at the latch, not the
+      // first side-exit `break` that findLoopCondition would surface.
+      const condition = (!iterInst && latchCondition)
+        ? latchCondition
+        : conditionExit;
 
       // find initInst before header in flattened instruction list
       let initInst: IRInstruction | undefined;
@@ -199,6 +215,7 @@ export class LoopRecoveryPass {
         initLocationKey: initKey,
         iterLocationKey: iterKey,
         postTested,
+        latchTested,
         extraCondInsts: extraCondInsts.length ? extraCondInsts : undefined,
         confidence,
         missingFacts,
@@ -403,6 +420,31 @@ export class LoopRecoveryPass {
         if (trueInLoop === falseInLoop) continue;
         return { inst, inverted: !trueInLoop && falseInLoop };
       }
+    }
+    return undefined;
+  }
+
+  /**
+   * The backedge (continue) test in the latch block: the conditional jump whose
+   * taken/fall edge re-enters the loop header. A do/while loops WHILE this
+   * condition holds, so its inst is the faithful exit test for a bare loop —
+   * distinct from findLoopCondition, which returns the first side-exit break.
+   */
+  private findLatchCondition(
+    blocks: IRBasicBlock[],
+    header: number,
+    tail: number,
+  ): { inst: IRInstruction; inverted: boolean } | undefined {
+    const tailBlock = blocks.find((b) => b.addr === tail);
+    if (!tailBlock) return undefined;
+    for (const inst of tailBlock.instructions) {
+      if (inst.opcode !== IROpcode.CJmp) continue;
+      const trueTarget = this.branchTarget(inst);
+      const falseTarget = this.fallthroughTarget(tailBlock, inst);
+      // `inverted: false` means the condition as written is the continue
+      // condition (branch back to the header when true).
+      if (trueTarget === header) return { inst, inverted: false };
+      if (falseTarget === header) return { inst, inverted: true };
     }
     return undefined;
   }

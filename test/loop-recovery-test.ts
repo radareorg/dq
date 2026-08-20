@@ -11,6 +11,7 @@ import {
   CallExpr,
   ConstExpr,
   ExprStmtNode,
+  GotoNode,
   LoopNode,
   LoopType,
   VarRefExpr,
@@ -358,3 +359,94 @@ assert(
   "entry guard suppresses the post-test rendering",
   guardedLoops.length === 1 && guardedLoops[0].postTested === false,
 );
+
+// ---------------------------------------------------------------------------
+// Bare guarded do/while: a multi-exit pointer walk with an entry guard and no
+// induction variable. The exit test is the backedge in the latch (not the
+// first side-exit break), so it is latch-tested and recovers as do/while even
+// though postTested is false (a guard is present) and there is no counter.
+// ---------------------------------------------------------------------------
+{
+  const fnB = new IRFunction("bare", 0x300);
+  const preB = new IRBasicBlock(0x300);
+  const bodyB = new IRBasicBlock(0x310); // header
+  const midB = new IRBasicBlock(0x320);
+  const latchB = new IRBasicBlock(0x330);
+  const exitB = new IRBasicBlock(0x340);
+
+  preB.addInstruction(assign(0x300, regExpr("p"), regExpr("arg")));
+  preB.addInstruction(cjmp(0x304, "ne", 0x310, 0x340)); // guard: enter iff p != 0
+
+  bodyB.addInstruction(new IRInstruction(0x310, 0x314, IROpcode.Call, []));
+  const sideExit = cjmp(0x314, "eq", 0x340, 0x320); // break out of the loop
+  bodyB.addInstruction(sideExit);
+  midB.addInstruction(assign(0x320, regExpr("p"), regExpr("q"))); // reload, not a counter
+  const cmpP = new IRInstruction(0x330, 0x334, IROpcode.Cmp, [
+    reg("p"),
+    new IRConstant(0, 32),
+  ]);
+  latchB.addInstruction(cmpP);
+  const backedge = cjmp(0x334, "ne", 0x310, 0x340); // continue while p != 0
+  latchB.addInstruction(backedge);
+
+  preB.addSuccessor(bodyB);
+  preB.addSuccessor(exitB);
+  bodyB.addSuccessor(exitB);
+  bodyB.addSuccessor(midB);
+  midB.addSuccessor(latchB);
+  latchB.addSuccessor(bodyB);
+  latchB.addSuccessor(exitB);
+  for (const bb of [preB, bodyB, midB, latchB, exitB]) addBlock(fnB, bb);
+
+  const bareLoops = new LoopRecoveryPass().analyze(fnB);
+  assert("bare guarded loop is detected", bareLoops.length === 1);
+  assert(
+    "bare loop is latch-tested via the backedge condition",
+    bareLoops[0].latchTested === true && bareLoops[0].condInst === backedge,
+  );
+  assert(
+    "bare loop condition is the backedge, not the side-exit break",
+    bareLoops[0].condInst !== sideExit,
+  );
+  assert(
+    "bare guarded loop is still not marked postTested",
+    bareLoops[0].postTested === false,
+  );
+
+  const bareFacts = buildFunctionFacts(fnB, bareLoops);
+  assert(
+    "a latch-tested bare loop survives fact building despite missing init/iter",
+    bareFacts.loops.length === 1,
+  );
+
+  const bodyCall = new ExprStmtNode(
+    [0x310, 0x314],
+    new CallExpr([0x310, 0x314], "handle", []),
+  );
+  const reload = new AssignmentNode(
+    [0x320, 0x324],
+    new VarRefExpr([0, 0], "p"),
+    new VarRefExpr([0, 0], "q"),
+  );
+  // Before loop synthesis the backedge is a goto at the latch address; it
+  // anchors the loop region and is consumed by the do/while condition.
+  const backedgeGoto = new GotoNode([0x334, 0x338], 0x310);
+  const list: any[] = [bodyCall, reload, backedgeGoto];
+  new LoopSynthesizer().synthesizeLoops(list, bareFacts.loops, {
+    currentInsts: [cmpP, backedge],
+    localVarMap: new StackSlotNameMap(),
+    mapExprFn: (expr) => expr,
+    mapOperandFn: (op: any) =>
+      op instanceof IRRegister
+        ? new VarRefExpr([0, 0], op.name)
+        : new ConstExpr([0, 0], op.value),
+    mapInstructionFn: () => undefined,
+  });
+  const bareLoopNode = list.find((s) => s.kind === AstKind.Loop) as
+    | LoopNode
+    | undefined;
+  assert(
+    "bare guarded loop synthesizes as do/while",
+    !!bareLoopNode && bareLoopNode.loopType === LoopType.DoWhile,
+  );
+}

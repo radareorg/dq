@@ -56,14 +56,16 @@ export interface LoopFact {
   tail: number;
   blocks: Set<number>;
   blockRanges: Array<{ addr: number; endAddr: number }>;
-  initInst: IRInstruction;
+  // init/iter are absent for latch-tested do/while loops with no induction
+  // variable (pointer and edge walks); condInst is always present.
+  initInst?: IRInstruction;
   condInst: IRInstruction;
   conditionInverted?: boolean;
-  iterInst: IRInstruction;
+  iterInst?: IRInstruction;
   initLocationKey?: string;
   iterLocationKey?: string;
-  confidence: "high";
-  missingFacts: [];
+  confidence: "high" | "low";
+  missingFacts: string[];
   provenance: string[];
 }
 
@@ -87,7 +89,15 @@ export function buildLoopFacts(
 ): LoopFact[] {
   const facts: LoopFact[] = [];
   for (const loop of loops) {
-    if (loop.confidence !== "high") {
+    // A latch-tested loop with a recovered exit condition is a faithful
+    // do/while even without an induction variable — the body runs before the
+    // test, so no init/iter is required (pointer and edge walks, and loops
+    // gated by an entry guard that a preserved `if`/goto already expresses).
+    // Counted for-loops still need full-confidence init/cond/iter.
+    const bareDoWhile = loop.latchTested === true && !!loop.condInst &&
+      !!loop.blocks && loop.blocks.size > 0 && !!loop.blockRanges &&
+      loop.blockRanges.length > 0;
+    if (loop.confidence !== "high" && !bareDoWhile) {
       diagnostics.push({
         phase: "loop-facts",
         addr: loop.header,
@@ -96,7 +106,7 @@ export function buildLoopFacts(
       continue;
     }
     const missing = mandatoryLoopFactsMissing(loop);
-    if (missing.length > 0) {
+    if (missing.length > 0 && !bareDoWhile) {
       diagnostics.push({
         phase: "loop-facts",
         addr: loop.header,
@@ -110,14 +120,14 @@ export function buildLoopFacts(
       tail: loop.tail,
       blocks: new Set(loop.blocks),
       blockRanges: [...loop.blockRanges],
-      initInst: loop.initInst!,
+      initInst: loop.initInst,
       condInst: loop.condInst!,
       conditionInverted: loop.conditionInverted,
-      iterInst: loop.iterInst!,
+      iterInst: loop.iterInst,
       initLocationKey: loop.initLocationKey,
       iterLocationKey: loop.iterLocationKey,
-      confidence: "high",
-      missingFacts: [],
+      confidence: loop.confidence === "high" ? "high" : "low",
+      missingFacts: missing,
       provenance: ["loop-recovery"],
     });
   }
