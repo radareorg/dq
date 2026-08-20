@@ -6,7 +6,7 @@
 // -----------------------------------------------------------------------------
 
 import { CodeGenerator } from "./codegen.ts";
-import { symbolToCIdentifier } from "../utils/SymbolName.ts";
+import { isRegisterCallTarget, symbolToCIdentifier } from "../utils/SymbolName.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -349,6 +349,8 @@ ${pad}}`;
         const n = node as CallExpr;
         const args = n.args.map((a) => this.generateExpression(a, indentLevel))
           .join(", ");
+        // Indirect dispatch through a loaded function pointer (`blr x8`).
+        if (isRegisterCallTarget(n.func)) return `(*${n.func})(${args})`;
         return `${this.cIdentifier(n.func)}(${args})`;
       }
       case AstKind.Cast: {

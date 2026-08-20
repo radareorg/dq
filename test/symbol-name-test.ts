@@ -6,6 +6,7 @@ import {
   isInstrumentationSymbol,
   swiftNameFromMangled,
   swiftTypeNameFromMangled,
+  isRegisterCallTarget,
   symbolToCIdentifier,
 } from "../src/utils/SymbolName.ts";
 
@@ -163,3 +164,10 @@ assertEq(
   ),
   "SwiftUI.ModifiedContent.witnessTable",
 );
+
+// Register call targets (indirect dispatch through a loaded pointer).
+assert("x8 is a register call target", isRegisterCallTarget("x8"));
+assert("w21 is a register call target", isRegisterCallTarget("w21"));
+assert("rax is a register call target", isRegisterCallTarget("rax"));
+assert("a named symbol is not", !isRegisterCallTarget("SwiftUI.Text.Storage"));
+assert("strlen is not a register", !isRegisterCallTarget("strlen"));

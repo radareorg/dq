@@ -108,6 +108,16 @@ export function swiftTypeNameFromMangled(
   return undefined;
 }
 
+/**
+ * A call target that is a bare register name (`x8`, `w9`, `rax`) is an
+ * indirect dispatch through a loaded function pointer, not a named callee.
+ */
+export function isRegisterCallTarget(name: string): boolean {
+  return /^(?:[wx]\d+|r\d+d?|[er][abcd]x|[er][sd]i|[er][sb]p|sp|lr|fp)$/.test(
+    name,
+  );
+}
+
 /** True for LLVM coverage / profiling instrumentation symbols. */
 export function isInstrumentationSymbol(name: string): boolean {
   const bare = stripFlagPrefix(name);

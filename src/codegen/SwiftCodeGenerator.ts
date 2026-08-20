@@ -32,7 +32,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
-import { humanizeSymbolName } from "../utils/SymbolName.ts";
+import { humanizeSymbolName, isRegisterCallTarget } from "../utils/SymbolName.ts";
 
 const SWIFT_TYPES: Record<string, string> = {
   void: "Void",
@@ -370,6 +370,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
         const args = n.args
           .map((a) => this.generateExpression(a))
           .join(", ");
+        // A register call target is an indirect dispatch through a loaded
+        // function pointer; mark it as a call through the pointer.
+        if (isRegisterCallTarget(n.func)) return `(*${n.func})(${args})`;
         return `${this.symbolName(n.func)}(${args})`;
       }
       case AstKind.Cast: {
