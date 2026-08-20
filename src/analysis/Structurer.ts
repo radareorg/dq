@@ -318,6 +318,14 @@ export class Structurer {
     // default; disable with reflow.deadcode=false to see raw statements.
     if (GlobalConfig.getBoolean("reflow.deadcode") !== false) {
       this.prologueFilter.eliminateDeadCode(reduced);
+      // Re-run flag-store elimination now that branch conditions have been
+      // recovered from comparison facts: the early pass ran while the flags
+      // were still "read" by not-yet-structured branches, so the now-dead
+      // ESIL flag writes (vf/nf/zf/cf ...) only become removable here.
+      this.prologueFilter.removeDeadFlagAssignments(
+        reduced,
+        (name) => this.callArgRecovery.isFlagRegister(name),
+      );
     }
     this.astFixup.pruneUnusedDeclarations(reduced);
     this.gotoLabeler.labelGotos(new BlockNode(fnNode.body.addrRange, reduced));
