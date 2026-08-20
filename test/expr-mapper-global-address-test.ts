@@ -118,3 +118,89 @@ assert(
   "named symbol flag is not rewritten",
   symbolStore === "*(obj.optind) = w8;",
 );
+
+// A plain register <- address constant (an adrp/add materializing a pointer)
+// renders as the address OF the named entity, not a raw number.
+function mappedConst(value: number, r2?: any): string {
+  const x9 = new IRRegister("x9", 64);
+  const base = new IRInstruction(
+    0x1000,
+    0x1004,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new RegisterExpression(x9),
+      new ConstantExpression(new IRConstant(value, 64)),
+    ),
+  );
+  const currentInsts = [base];
+  const callArgRecovery = new CallArgRecovery();
+  const exprMapper = new ExprMapper({
+    r2,
+    currentInsts,
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => callArgRecovery.getArgRegisters(),
+  });
+  const mapper = new InstructionMapper({
+    r2,
+    currentInsts,
+    exprMapper,
+    callArgRecovery,
+  });
+  const stmt = mapper.mapInstruction(base)!;
+  return new CCodeGenerator().generateStatement(stmt, 0);
+}
+
+const sectionConst = mappedConst(0x10000c000, {
+  cmd(command: string) {
+    if (command.startsWith("fdj")) {
+      return JSON.stringify({
+        name: "section.9.__DATA.__common",
+        addr: 0x10000c000,
+      });
+    }
+    return "";
+  },
+});
+assert(
+  "address constant of a section global renders as &global.<name><offset>",
+  sectionConst.includes("&global.common0") && !sectionConst.includes("0x10000"),
+);
+
+const symbolConst = mappedConst(0x10000c0d4, {
+  cmd(command: string) {
+    if (command.startsWith("fdj")) {
+      return JSON.stringify({ name: "reloc.fixup.bs", addr: 0x10000c0d4 });
+    }
+    return "";
+  },
+});
+assert(
+  "address constant of a named symbol renders as &symbol",
+  symbolConst.includes("&reloc.fixup.bs"),
+);
+
+// A string address stays a direct char* reference (no address-of).
+const strConst = mappedConst(0x10000c200, {
+  getNameAt() {
+    return "str.hello";
+  },
+});
+assert(
+  "string address renders as a direct reference, not address-of",
+  strConst.includes("str.hello") && !strConst.includes("&str"),
+);
+
+// A value with no flag at its address (e.g. a bitmask like ~1) stays numeric.
+const rawConst = mappedConst(0xfffffffe, {
+  cmd() {
+    return "";
+  },
+  getNameAt() {
+    return undefined;
+  },
+});
+assert(
+  "an unflagged large constant is left as a raw number",
+  !rawConst.includes("&") && /4294967294|0xfffffffe/i.test(rawConst),
+);

@@ -28,7 +28,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
@@ -156,6 +156,19 @@ export class ExprMapper {
             }
             if (nameAt && typeof nameAt === "string" && /^str\./.test(nameAt)) {
               return new VarRefExpr(range, nameAt);
+            }
+            // A non-string address that resolves to a named global, reloc, or
+            // symbol is the ADDRESS of that entity — an adrp/add pair
+            // materializing `&sym` (or a synthesized `&global.commonN` for the
+            // anonymous __common globals). Render it as an address-of so the
+            // raw pointer constant reads as the thing it points at.
+            const symName = this.nameForAddress(addr);
+            if (symName && this.isCleanSymbolName(symName)) {
+              return new UnaryExpr(
+                range,
+                UnaryOperator.AddressOf,
+                new VarRefExpr(range, symName),
+              );
             }
           } else {
             try {
@@ -661,6 +674,15 @@ export class ExprMapper {
       return Number.isSafeInteger(value) ? value : undefined;
     }
     return undefined;
+  }
+
+  /**
+   * A name safe to emit as `&name`: a plain dotted identifier (global.common0,
+   * reloc.fixup.bs, sym.foo). Rejects `flag + delta` forms and anything with an
+   * offset or whitespace, whose address-of would be malformed or misleading.
+   */
+  private isCleanSymbolName(name: string): boolean {
+    return /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name);
   }
 
   private nameForAddress(addr: number): string | undefined {
