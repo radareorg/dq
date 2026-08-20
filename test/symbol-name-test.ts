@@ -142,3 +142,24 @@ assert(
   "free function has no enclosing type",
   swiftTypeNameFromMangled("_$s4main10isPasswordySbSSF") === undefined,
 );
+
+// Swift runtime metadata / witness-table globals collapse to a compact form.
+assertEq(
+  "type-metadata global keeps the type head and a .metadata marker",
+  humanizeSymbolName(
+    "sym.SwiftUI.ModifiedContent...VyAA4TextVAA14_PaddingLayoutVG_Qo_tMD",
+  ),
+  "SwiftUI.ModifiedContent.metadata",
+);
+assertEq(
+  "metadata accessor is marked",
+  humanizeSymbolName("sym.imp.SwiftUI.Alert.Button...VMa"),
+  "SwiftUI.Alert.Button.metadata",
+);
+assertEq(
+  "witness-table global is marked",
+  humanizeSymbolName(
+    "sym.SwiftUI.ModifiedContent...VyACyAA4TextVGAA4ViewA2aPRzlWL",
+  ),
+  "SwiftUI.ModifiedContent.witnessTable",
+);

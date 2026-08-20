@@ -138,6 +138,18 @@ export function humanizeSymbolName(raw: string): string {
     return `profc_${sym ?? "counter"}`;
   }
 
+  // Swift runtime accessor globals: type metadata (`…Ma`/`MD`/`Mn`/`Mf`) and
+  // protocol witness tables (`…WL`/`Wl`/`Wa`/`WV`). r2 leaves the generic guts
+  // mangled, so keep the readable type head and mark the accessor kind instead
+  // of surfacing the wall of mangling.
+  let swiftMeta: string | undefined;
+  if (name.includes("...") || name.length > 40) {
+    if (/(?:Ma|MD|Mn|Mf|MF)$/.test(name)) swiftMeta = "metadata";
+    else if (/(?:WL|Wl|Wa|WV|Wb|WOr|WOc|WOh|WOs)$/.test(name)) {
+      swiftMeta = "witnessTable";
+    }
+  }
+
   // Real-demangler output: "static (extension in M):M.T.f(a) -> R".
   name = name.replace(/^static\s+/, "");
   name = name.replace(/\(extension in [^)]*\):/g, "");
@@ -169,10 +181,10 @@ export function humanizeSymbolName(raw: string): string {
   // useful head; keep the module + a marker rather than a wall of text.
   if (name.length > 80) {
     const head = name.split(".").slice(0, 3).join(".");
-    return (head.length > 2 && head.length < 60 ? head : "closure") +
-      ".thunk";
+    name = (head.length > 2 && head.length < 60 ? head : "closure") + ".thunk";
   }
 
+  if (swiftMeta) name = (name || "type") + "." + swiftMeta;
   return name || "fn";
 }
 

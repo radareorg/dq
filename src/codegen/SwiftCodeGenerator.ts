@@ -335,8 +335,14 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.EnumConst:
         return node.toString();
-      case AstKind.VarRef:
-        return (node as VarRefExpr).name;
+      case AstKind.VarRef: {
+        const name = (node as VarRefExpr).name;
+        // A flag-prefixed symbol used as a value (e.g. a type-metadata global)
+        // gets the same demangling cleanup as call targets.
+        return /^(?:sym|reloc|imp|loc)\./.test(name)
+          ? this.symbolName(name)
+          : name;
+      }
       case AstKind.MemberAccess: {
         const n = node as MemberAccessExpr;
         return `${this.generateExpression(n.object)}.${n.member}`;

@@ -382,6 +382,67 @@ export class AstFixup {
     }
   }
 
+  /**
+   * Fold a Swift small-string argument pair `(payload, discriminator)` in call
+   * sites into a single string literal: `Text.Storage(19279, -2161…)` becomes
+   * `Text.Storage("OK")`. The discriminator's top byte is `0xE0|len`; the
+   * preceding payload constant decodes to that many printable bytes.
+   */
+  foldSwiftSmallStringArgs(stmts: AstNode[]): void {
+    const mask64 = (1n << 64n) - 1n;
+    const toU64 = (v: any): bigint | undefined =>
+      typeof v === "number" && Number.isFinite(v)
+        ? BigInt(Math.trunc(v)) & mask64
+        : typeof v === "bigint"
+        ? v & mask64
+        : undefined;
+    const decode = (u: bigint): string | undefined => {
+      let big = u;
+      let out = "";
+      while (big > 0n) {
+        const b = Number(big & 0xffn);
+        big >>= 8n;
+        if (b === 0) break;
+        if (b < 0x20 || b > 0x7e) return undefined;
+        out += String.fromCharCode(b);
+      }
+      return big === 0n && out.length >= 1 ? out : undefined;
+    };
+    const visit = (node: any): void => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node) visit(item);
+        return;
+      }
+      if (node.kind === AstKind.Call && Array.isArray(node.args)) {
+        const args: any[] = node.args;
+        for (let i = 0; i + 1 < args.length; i++) {
+          const disc = toU64((args[i + 1] as any)?.value);
+          const payload = toU64((args[i] as any)?.value);
+          if (
+            disc === undefined || payload === undefined ||
+            args[i].kind !== AstKind.Const || args[i + 1].kind !== AstKind.Const
+          ) {
+            continue;
+          }
+          const top = (disc >> 56n) & 0xffn;
+          if (top < 0xe0n || top > 0xefn) continue; // not a discriminator
+          const len = Number(top & 0x0fn);
+          const text = decode(payload);
+          if (!text || text.length !== len || len > 8) continue;
+          (args[i] as ConstExpr).value = payload as any; // keep for provenance
+          (args[i] as any).asciiComment = text;
+          args.splice(i + 1, 1); // drop the discriminator half
+        }
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "addrRange" || key === "typeInfo") continue;
+        visit(value);
+      }
+    };
+    visit(stmts);
+  }
+
   private childStatementLists(node: AstNode): AstNode[][] {
     if (node.kind === AstKind.Block) return [(node as BlockNode).statements];
     if (node.kind === AstKind.If) {

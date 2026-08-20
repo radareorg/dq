@@ -310,6 +310,9 @@ export class Structurer {
     if (this.selfClassFieldsFor(irf.addr)) {
       this.resolveSwiftStateSetters(reduced);
     }
+    if ((GlobalConfig.getString("reflow.lang") || "C").toLowerCase() === "swift") {
+      this.astFixup.foldSwiftSmallStringArgs(reduced);
+    }
     // Drop instrumentation-counter RMW and write-only locals (callee-saved
     // spills, dead constant loads) that survived structuring. On by
     // default; disable with reflow.deadcode=false to see raw statements.

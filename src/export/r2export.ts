@@ -8,6 +8,38 @@ import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { FunctionNode, VariableDeclNode } from "../ast/HighLevelAST.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
 import { Logger } from "../utils/Logger.ts";
+import { symbolToCIdentifier } from "../utils/SymbolName.ts";
+
+// Swift/display type names mapped to C types r2's `afs`/`afvt` parser accepts.
+const C_TYPES: Record<string, string> = {
+  Void: "void",
+  Bool: "bool",
+  Int: "int64_t",
+  Int64: "int64_t",
+  Int32: "int32_t",
+  Int16: "int16_t",
+  Int8: "int8_t",
+  UInt: "uint64_t",
+  UInt64: "uint64_t",
+  UInt32: "uint32_t",
+  UInt16: "uint16_t",
+  UInt8: "uint8_t",
+  Float: "float",
+  Double: "double",
+  String: "char *",
+  CChar: "char",
+};
+
+/** A C type r2's parser accepts; exotic/Swift/generic types become void*. */
+function cType(name: string | undefined): string {
+  const n = (name ?? "").trim();
+  if (!n) return "void *";
+  if (C_TYPES[n]) return C_TYPES[n];
+  // Plain C-ish types (int64_t, char *, unsigned int, ...) pass through; names
+  // with dots, angle brackets or non-standard widths (int128_t) do not.
+  if (/^[A-Za-z_][A-Za-z0-9_ *]*\**$/.test(n) && !/int128|__/.test(n)) return n;
+  return "void *";
+}
 
 export class R2Exporter {
   private log = new Logger("R2Export");
@@ -47,8 +79,9 @@ export class R2Exporter {
         this.log.debug(`Skipping ${vd.name}: not an r2 function variable`);
         continue;
       }
-      this.log.info(`Setting var type of ${vd.name}: ${vd.typeDesc.name}`);
-      this.exec(`afvt ${vd.name} ${vd.typeDesc.name} @ ${addrHex}`);
+      const vtype = cType(vd.typeDesc?.name);
+      this.log.info(`Setting var type of ${vd.name}: ${vtype}`);
+      this.exec(`afvt ${vd.name} ${vtype} @ ${addrHex}`);
     }
 
     // 4. Annotations/comments: traverse AST and emit CCu
@@ -88,13 +121,18 @@ export class R2Exporter {
     }
   }
 
-  /** Format FunctionType into radare2 signature string */
+  /**
+   * Format FunctionType into a radare2 `afs` signature. The name must be a C
+   * identifier (Swift entity names carry dots) and every type must be a C type
+   * r2 understands (Void/String/Int64/... are Swift display names).
+   */
   private formatSignature(sig: FunctionType): string {
-    const ret = sig.returnType.name;
-    const args = sig.parameters.map((a) => `${a.type.name} ${a.name}`).join(
-      ", ",
-    );
-    return `${ret} ${sig.name}(${args})`;
+    const ret = cType(sig.returnType?.name);
+    const name = symbolToCIdentifier(sig.name);
+    const args = (sig.parameters ?? [])
+      .map((a) => `${cType(a.type?.name)} ${a.name}`)
+      .join(", ");
+    return `${ret} ${name}(${args})`;
   }
 
   /** Recursively collect VariableDeclNode from AST */

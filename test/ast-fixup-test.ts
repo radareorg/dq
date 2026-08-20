@@ -279,3 +279,32 @@ assert(
     (useX21.expr as VarRefExpr).name === "x21",
   );
 }
+
+// -- Swift small-string call argument folding --------------------------------
+{
+  const r: [number, number] = [0, 0];
+  // Text.Storage(19279 /* "OK" */, <0xE2 discriminator>) -> Text.Storage("OK")
+  const disc = -2161727821137838080; // 0xE200000000000000 as signed
+  const call = new CallExpr(r, "SwiftUI.Text.Storage", [
+    new ConstExpr(r, 19279),
+    new ConstExpr(r, disc),
+  ]);
+  const stmts: any[] = [new ExprStmtNode(r, call)];
+  new AstFixup().foldSwiftSmallStringArgs(stmts);
+  assert(
+    "small-string (payload, discriminator) pair folds to one arg",
+    call.args.length === 1,
+  );
+  assert(
+    "the folded arg carries the decoded string",
+    (call.args[0] as any).asciiComment === "OK",
+  );
+
+  // A plain two-int call is left untouched (no discriminator).
+  const plain = new CallExpr(r, "foo", [
+    new ConstExpr(r, 1),
+    new ConstExpr(r, 2),
+  ]);
+  new AstFixup().foldSwiftSmallStringArgs([new ExprStmtNode(r, plain)]);
+  assert("non-string args are untouched", plain.args.length === 2);
+}
