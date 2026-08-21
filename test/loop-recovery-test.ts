@@ -450,3 +450,100 @@ assert(
     !!bareLoopNode && bareLoopNode.loopType === LoopType.DoWhile,
   );
 }
+
+// ---------------------------------------------------------------------------
+// Bare pre-test while: a header-tested pointer walk with a condition-only
+// header and an unconditional backedge. The test precedes the body, so it
+// recovers as a while (not do/while), and only when the header carries no
+// value-defining work (which would belong to the condition).
+// ---------------------------------------------------------------------------
+{
+  const fnW = new IRFunction("while", 0x400);
+  const preW = new IRBasicBlock(0x400);
+  const headerW = new IRBasicBlock(0x410);
+  const bodyW = new IRBasicBlock(0x420);
+  const latchW = new IRBasicBlock(0x430);
+  const exitW = new IRBasicBlock(0x440);
+
+  preW.addInstruction(assign(0x400, regExpr("p"), regExpr("arg")));
+  const cmpW = new IRInstruction(0x410, 0x414, IROpcode.Cmp, [
+    reg("p"),
+    new IRConstant(0, 32),
+  ]);
+  headerW.addInstruction(cmpW);
+  const headBranch = cjmp(0x414, "eq", 0x440, 0x420); // exit when p == 0
+  headerW.addInstruction(headBranch);
+  bodyW.addInstruction(new IRInstruction(0x420, 0x424, IROpcode.Call, []));
+  latchW.addInstruction(jmp(0x430, 0x410)); // unconditional backedge
+
+  preW.addSuccessor(headerW);
+  headerW.addSuccessor(exitW);
+  headerW.addSuccessor(bodyW);
+  bodyW.addSuccessor(latchW);
+  latchW.addSuccessor(headerW);
+  for (const bb of [preW, headerW, bodyW, latchW, exitW]) addBlock(fnW, bb);
+
+  const whileLoops = new LoopRecoveryPass().analyze(fnW);
+  assert("pre-test loop is detected", whileLoops.length === 1);
+  assert(
+    "condition-only header is marked header-tested, not latch-tested",
+    whileLoops[0].headerTested === true &&
+      whileLoops[0].latchTested !== true,
+  );
+
+  const whileFacts = buildFunctionFacts(fnW, whileLoops);
+  // The header's conditional branch anchors the loop region and is consumed by
+  // the while condition.
+  const headerBranchStmt = new GotoNode([0x414, 0x418], 0x440);
+  const whileBody = new ExprStmtNode(
+    [0x420, 0x424],
+    new CallExpr([0x420, 0x424], "step", []),
+  );
+  const wlist: any[] = [
+    headerBranchStmt,
+    whileBody,
+    new GotoNode([0x430, 0x434], 0x410),
+  ];
+  new LoopSynthesizer().synthesizeLoops(wlist, whileFacts.loops, {
+    currentInsts: [cmpW, headBranch],
+    localVarMap: new StackSlotNameMap(),
+    mapExprFn: (expr) => expr,
+    mapOperandFn: (op: any) =>
+      op instanceof IRRegister
+        ? new VarRefExpr([0, 0], op.name)
+        : new ConstExpr([0, 0], op.value),
+    mapInstructionFn: () => undefined,
+  });
+  const whileNode = wlist.find((s) => s.kind === AstKind.Loop) as
+    | LoopNode
+    | undefined;
+  assert(
+    "bare header-tested loop synthesizes as while",
+    !!whileNode && whileNode.loopType === LoopType.While,
+  );
+
+  // A header with value-defining work is NOT recovered as a bare while: the
+  // computation would be mis-placed after the condition.
+  const fnW2 = new IRFunction("whileImpure", 0x500);
+  const pre2 = new IRBasicBlock(0x500);
+  const header2 = new IRBasicBlock(0x510);
+  const body2 = new IRBasicBlock(0x520);
+  const latch2 = new IRBasicBlock(0x530);
+  const exit2 = new IRBasicBlock(0x540);
+  pre2.addInstruction(assign(0x500, regExpr("p"), regExpr("arg")));
+  header2.addInstruction(assign(0x510, regExpr("p"), regExpr("q"))); // work in header
+  header2.addInstruction(cjmp(0x514, "eq", 0x540, 0x520));
+  body2.addInstruction(new IRInstruction(0x520, 0x524, IROpcode.Call, []));
+  latch2.addInstruction(jmp(0x530, 0x510));
+  pre2.addSuccessor(header2);
+  header2.addSuccessor(exit2);
+  header2.addSuccessor(body2);
+  body2.addSuccessor(latch2);
+  latch2.addSuccessor(header2);
+  for (const bb of [pre2, header2, body2, latch2, exit2]) addBlock(fnW2, bb);
+  const impure = new LoopRecoveryPass().analyze(fnW2);
+  assert(
+    "a header with value-defining work is not header-tested",
+    impure.length === 1 && impure[0].headerTested !== true,
+  );
+}

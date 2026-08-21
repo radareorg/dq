@@ -89,15 +89,17 @@ export function buildLoopFacts(
 ): LoopFact[] {
   const facts: LoopFact[] = [];
   for (const loop of loops) {
-    // A latch-tested loop with a recovered exit condition is a faithful
-    // do/while even without an induction variable — the body runs before the
-    // test, so no init/iter is required (pointer and edge walks, and loops
-    // gated by an entry guard that a preserved `if`/goto already expresses).
+    // A latch- or header-tested loop with a recovered exit condition is a
+    // faithful do/while or while even without an induction variable — the
+    // test position (bottom vs top) fixes which, and no init/iter is required
+    // (pointer and edge walks, loops gated by a preserved entry guard).
     // Counted for-loops still need full-confidence init/cond/iter.
-    const bareDoWhile = loop.latchTested === true && !!loop.condInst &&
-      !!loop.blocks && loop.blocks.size > 0 && !!loop.blockRanges &&
-      loop.blockRanges.length > 0;
-    if (loop.confidence !== "high" && !bareDoWhile) {
+    const bareTestedLoop =
+      (loop.latchTested === true || loop.headerTested === true) &&
+      !!loop.condInst && !loop.initInst && !loop.iterInst &&
+      !!loop.blocks && loop.blocks.size > 0 &&
+      !!loop.blockRanges && loop.blockRanges.length > 0;
+    if (loop.confidence !== "high" && !bareTestedLoop) {
       diagnostics.push({
         phase: "loop-facts",
         addr: loop.header,
@@ -106,7 +108,7 @@ export function buildLoopFacts(
       continue;
     }
     const missing = mandatoryLoopFactsMissing(loop);
-    if (missing.length > 0 && !bareDoWhile) {
+    if (missing.length > 0 && !bareTestedLoop) {
       diagnostics.push({
         phase: "loop-facts",
         addr: loop.header,

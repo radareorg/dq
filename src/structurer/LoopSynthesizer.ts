@@ -154,13 +154,15 @@ export class LoopSynthesizer {
       let initNode = this.buildInitNode(stmts, loop, ctx);
       let condNode = this.buildCondNode(loop, ctx);
       let iterNode = this.buildIterNode(stmts, loop, ctx);
-      // A latch-tested loop with no recovered counter is a faithful do/while:
-      // the body runs before the test. Counted loops (init AND iter present)
-      // keep their for/do-while decision below and are unaffected.
-      const bareLatchDoWhile = loop.source?.latchTested === true && !!condNode &&
-        (!initNode || !iterNode);
+      // A latch- or header-tested loop with no recovered counter is a faithful
+      // do/while or while: the test position (bottom vs top) picks which.
+      // Counted loops (init AND iter present) keep their for/do-while decision
+      // below and are unaffected.
+      const bareTested = (loop.source?.latchTested === true ||
+        loop.source?.headerTested === true) && !!condNode &&
+        !initNode && !iterNode;
       if (
-        !condNode || (!bareLatchDoWhile && (!initNode || !iterNode))
+        !condNode || (!bareTested && (!initNode || !iterNode))
       ) {
         this.log.debug(
           `Skipping loop synthesis @0x${
@@ -209,16 +211,31 @@ export class LoopSynthesizer {
         ]
         : [loop.header, loop.tail];
 
-      // A latch-tested loop runs its body at least once. Rendering it as a
-      // pre-test for-loop is only faithful when the condition provably holds
-      // on entry (constant init and bound); otherwise emit an honest do/while.
-      // A bare latch loop (no counter) is always a do/while.
-      const doWhile = bareLatchDoWhile ||
+      // The test position picks the shape. A bare latch-tested loop is a
+      // do/while (body before test); a bare header-tested loop is a while
+      // (test before body). A counted latch loop with no provable pre-test
+      // is also an honest do/while; everything else stays a for-loop.
+      const bareLatch = bareTested && loop.source?.latchTested === true;
+      const doWhile = bareLatch ||
         (loop.source?.postTested === true &&
           !this.preTestHoldsOnEntry(initNode, condNode));
+      const bareWhile = bareTested && !doWhile &&
+        loop.source?.headerTested === true;
 
       let lnode: LoopNode;
-      if (doWhile) {
+      if (bareWhile) {
+        // A pre-test while: the condition is evaluated before the body; any
+        // reload stayed in the body, so there is no separate init/iter.
+        const bodyNode = new BlockNode(addrRange, bodyStmts);
+        lnode = new LoopNode(
+          addrRange,
+          LoopType.While,
+          undefined,
+          condNode,
+          undefined,
+          bodyNode,
+        );
+      } else if (doWhile) {
         // A sequence iter goes back into the body as plain statements; a bare
         // pointer/edge walk has no recovered iterator at all.
         if (iterNode instanceof BlockNode) {

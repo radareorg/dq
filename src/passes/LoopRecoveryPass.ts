@@ -48,6 +48,13 @@ export type LoopInfo = {
    */
   latchTested?: boolean;
   /**
+   * True when the loop's exit test lives in the header block, so the condition
+   * is evaluated before the body on every iteration (including the first) — a
+   * faithful pre-test (while) shape. The backedge is then an unconditional jump
+   * to the header.
+   */
+  headerTested?: boolean;
+  /**
    * Additional exit branches that are part of the loop condition: they
    * leave to the SAME exit target as condInst and no call or store runs
    * before them, so `cond1 && cond2` is a faithful conjunction (e.g.
@@ -193,6 +200,12 @@ export class LoopRecoveryPass {
         blocks.some(
           (b) => b.addr === tail && b.instructions.includes(condition.inst),
         );
+      // Header-tested only counts when the header block is JUST the exit test:
+      // any value-defining instruction there (`x = *p; if (!x) ...`) belongs to
+      // the condition and would be wrongly placed after it in a while body, so
+      // such loops are left unrecovered rather than mis-rendered.
+      const headerTested = !!condition?.inst &&
+        this.isConditionOnlyBlock(blocks, header, condition.inst);
       const postTested = latchTested &&
         !this.hasEntryGuard(blocks, loopBlocks, header, blockRanges);
 
@@ -216,6 +229,7 @@ export class LoopRecoveryPass {
         iterLocationKey: iterKey,
         postTested,
         latchTested,
+        headerTested,
         extraCondInsts: extraCondInsts.length ? extraCondInsts : undefined,
         confidence,
         missingFacts,
@@ -447,6 +461,27 @@ export class LoopRecoveryPass {
       if (falseTarget === header) return { inst, inverted: true };
     }
     return undefined;
+  }
+
+  /**
+   * True when `block` holds nothing but the exit test: the conditional branch,
+   * its compare, and no-ops. A value-defining instruction (load, arithmetic,
+   * call, store) means the test depends on work that must run each iteration
+   * before the condition — not a clean pre-test header.
+   */
+  private isConditionOnlyBlock(
+    blocks: IRBasicBlock[],
+    addr: number,
+    condInst: IRInstruction,
+  ): boolean {
+    const block = blocks.find((b) => b.addr === addr);
+    if (!block || !block.instructions.includes(condInst)) return false;
+    for (const inst of block.instructions) {
+      if (inst === condInst) continue;
+      if (inst.opcode === IROpcode.Cmp || inst.opcode === IROpcode.Nop) continue;
+      return false;
+    }
+    return true;
   }
 
   private findIterator(
