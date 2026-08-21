@@ -57,17 +57,32 @@ assert(
   g.generateExpression(new ConstExpr(r, 30 as any)) === "15 /* smi 0x1e */",
 );
 
-// Genuine Smi arithmetic on value registers decodes the literal.
+// A Smi literal in a comparison decodes to its logical value: the tagged
+// operand `arg1 <= 0x6` reads as `arg1 <= 3`.
 assert(
-  "Smi arithmetic decodes the addend",
+  "Smi decodes in a comparison operand",
+  g.generateExpression(
+    new BinaryExpr(
+      r,
+      BinaryOperator.Le,
+      new VarRefExpr(r, "arg1"),
+      new ConstExpr(r, 6 as any),
+    ),
+  ) === "(arg1 <= 3 /* smi 0x6 */)",
+);
+
+// Arithmetic operands are ambiguous (byte offsets, pointer math), so their
+// constants stay raw rather than being misreported as Smi.
+assert(
+  "arithmetic addend stays raw",
   g.generateExpression(
     new BinaryExpr(
       r,
       BinaryOperator.Add,
       new VarRefExpr(r, "x0"),
-      new ConstExpr(r, 2 as any),
+      new ConstExpr(r, 8 as any),
     ),
-  ) === "(x0 + 1 /* smi 0x2 */)",
+  ) === "(x0 + 8)",
 );
 
 // A shift amount is a bit count, never a Smi: it must stay raw.

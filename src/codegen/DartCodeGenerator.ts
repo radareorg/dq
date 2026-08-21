@@ -375,27 +375,6 @@ export class DartCodeGenerator implements CodeGenerator {
     "x29": "fp", "w29": "fp", "x30": "lr", "w30": "lr",
   };
 
-  // Dedicated arm64 registers that hold pointers/bases in Dart AOT: the stack
-  // and frame pointers, thread (THR), object pool (PP) and heap-base registers.
-  private static readonly POINTER_BASE_REGS = new Set([
-    "sp", "fp", "lr", "pp", "thr", "heap", "null", "x15", "x18", "x22", "x25",
-    "x26", "x27", "x28", "x29", "x30", "x31",
-  ]);
-
-  /** True when an expression is a pointer base (base register or a load). */
-  private isPointerBase(expr: ExprNode): boolean {
-    if (expr.kind === AstKind.Deref) return true;
-    if (expr.kind === AstKind.Unary) {
-      return String((expr as UnaryExpr).op) === "*";
-    }
-    if (expr.kind === AstKind.VarRef) {
-      return DartCodeGenerator.POINTER_BASE_REGS.has(
-        (expr as VarRefExpr).name.toLowerCase(),
-      );
-    }
-    return false;
-  }
-
   /** Render an expression treating integer constants as raw (no Smi decode). */
   private rawExpr(expr: ExprNode): string {
     this.rawIntDepth++;
@@ -417,21 +396,16 @@ export class DartCodeGenerator implements CodeGenerator {
 
   private generateBinary(n: BinaryExpr): string {
     const op = String(n.op);
-    // A shift/rotate count is a bit width, never a tagged Smi.
-    const isShift = op === "<<" || op === ">>" || op === "asr" ||
-      op === "rol" || op === "ror";
-    // Pointer arithmetic on a base register or a loaded pointer uses byte
-    // offsets, not Smi literals; suppress decoding for the constant side.
-    const isAddr = (op === "+" || op === "-") &&
-      (this.isPointerBase(n.left as ExprNode) ||
-        this.isPointerBase(n.right as ExprNode));
-    const rawBoth = isShift || isAddr;
-    const left = rawBoth
-      ? this.rawExpr(n.left as ExprNode)
-      : this.generateExpression(n.left as ExprNode);
-    const right = rawBoth
-      ? this.rawExpr(n.right as ExprNode)
-      : this.generateExpression(n.right as ExprNode);
+    // Only comparisons and logical connectives operate on Dart values, where an
+    // integer constant is a genuine Smi literal. Every arithmetic, bitwise and
+    // shift operand is ambiguous (byte offsets, pointer math, shift counts), so
+    // its constants render raw to avoid misreporting an offset as a Smi.
+    const isValueOp = op === "==" || op === "!=" || op === "<" || op === "<=" ||
+      op === ">" || op === ">=" || op === "&&" || op === "||";
+    const render = (e: ExprNode): string =>
+      isValueOp ? this.generateExpression(e) : this.rawExpr(e);
+    const left = render(n.left as ExprNode);
+    const right = render(n.right as ExprNode);
     switch (op) {
       case "asr": // arithmetic shift right: Dart `>>` on int is arithmetic
         return `(${left} >> ${right})`;
