@@ -422,6 +422,17 @@ ${pad}}`;
     const op = String(n.op);
     const left = () => this.generateExpression(n.left, indentLevel);
     const right = () => this.generateExpression(n.right, indentLevel);
+    // `x + -8` reads better as `x - 8` (common for stack slots at fp - N).
+    if (op === "+" || op === "-") {
+      const r = n.right as any;
+      if (
+        r && r.kind === AstKind.Const && typeof r.value === "number" &&
+        r.value < 0
+      ) {
+        const flipped = op === "+" ? "-" : "+";
+        return `(${left()} ${flipped} ${-r.value})`;
+      }
+    }
     switch (op) {
       case BinaryOperator.SignExt: {
         // right operand is the source bit width

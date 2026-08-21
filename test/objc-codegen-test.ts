@@ -2,12 +2,14 @@
 
 import { ObjectiveCCodeGenerator } from "../src/codegen/ObjectiveCCodeGenerator.ts";
 import {
+  BinaryExpr,
   CallExpr,
   ConstExpr,
   ExprStmtNode,
   MemExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { Config } from "../src/utils/Config.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -144,6 +146,23 @@ assert(
   render(
     new CallExpr(r, "objc_msgSend", [inner, new ConstExpr(r, "run")]),
   ) === "[[factory make] run];",
+);
+
+// A stack slot at a negative offset reads as subtraction, not `fp + -N`.
+assert(
+  "negative addend renders as subtraction",
+  g.generateExpression(
+    new MemExpr(
+      r,
+      new BinaryExpr(
+        r,
+        BinaryOperator.Add,
+        new VarRefExpr(r, "fp"),
+        new ConstExpr(r, -24 as any),
+      ),
+    ),
+    0,
+  ) === "*(fp - 24)",
 );
 
 assert(
