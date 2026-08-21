@@ -22,6 +22,7 @@ import {
   BlockNode,
   CallExpr,
   ConstExpr,
+  ExprNode,
   ExprStmtNode,
   FunctionNode,
   MemberAccessExpr,
@@ -64,6 +65,18 @@ import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.ts";
 import { SimdLaneFold } from "../structurer/SimdLaneFold.ts";
 import { isAbiWidthFallbackParameter } from "./TypeProvenance.ts";
 
+export interface MultiRegisterReturnSemantics {
+  wordCount: (
+    type: { name: string; size: number },
+    wordBits: number,
+  ) => number | undefined;
+  combine: (parts: readonly ExprNode[]) => ExprNode | undefined;
+}
+
+export interface StructurerOptions {
+  multiRegisterReturn?: MultiRegisterReturnSemantics;
+}
+
 export class Structurer {
   // Helper modules for cleaner separation of concerns
   private cfSynthesizer: ControlFlowSynthesizer;
@@ -89,7 +102,10 @@ export class Structurer {
   private callSiteFacts = new Map<number, CallSiteFact>();
   private argSnapshots?: Map<number, Snapshot>;
 
-  constructor(r2?: Radare2Interface) {
+  constructor(
+    r2?: Radare2Interface,
+    private options: StructurerOptions = {},
+  ) {
     this.r2 = r2;
     this.callArgRecovery = new CallArgRecovery(r2);
     const arch = this.callArgRecovery.archModel();
@@ -156,6 +172,20 @@ export class Structurer {
     // Build function signature
     const sig = this.buildFunctionSignature(irf);
     (this as any).currentFunctionParams = sig.parameters;
+    const resultSemantics = this.options.multiRegisterReturn;
+    const resultWordCount = resultSemantics?.wordCount(
+      sig.returnType as any,
+      this.pointerBitWidth(),
+    );
+    this.instMapper.updateContext({
+      multiRegisterReturn:
+        resultSemantics && resultWordCount !== undefined && resultWordCount > 1
+          ? {
+            registerCount: resultWordCount,
+            combine: resultSemantics.combine,
+          }
+          : undefined,
+    });
 
     // Setup function node
     const blocks = Array.from(irf.basicBlocks.values());

@@ -1,4 +1,4 @@
-# Reflow — next steps (updated 2026-08-19)
+# Reflow — next steps (updated 2026-08-21)
 
 Ordered plan; numbers in parentheses reference SMELL.md entries. The
 2026-08-17..19 history (test harness, ESIL lifter fixes, heuristic
@@ -22,9 +22,10 @@ P2. DONE (2026-08-19): sumArray trio fixed. (a) constantRegisterValue
     cleanup, minor.
 P3. S6 consumer: render `*(self + off)` as self.field using
     getClassFacts offsets for known methods.
-P4. S3 second half: two-register value tracking (Swift String
-    payload+discriminator pairs, x0/x1 returns) — unlocks classify,
-    call chaining, String signatures.
+P4. DONE (2026-08-21): direct two-register Swift String returns
+    (payload+discriminator in x0/x1) are composed through paired csel
+    trees, unlocking classify and String signatures. Cross-call result
+    threading remains under S8/S7 before call chaining can be rebuilt.
 P5. H1: commit the pending r2 plugin_cs.c zero-extend fix; bump the
     CI pin when a release carries it.
 
@@ -120,12 +121,13 @@ S3. Packed values: DONE for scalars AND small-string halves
     small-string discriminator (top byte 0xE0|len) and strips it so both
     halves decode: PasswordCheck's compare reads `wrappedValue.getter()
     == /* "password" */ && x20 == /* "123" */` — the "password123" check
-    is legible. Remaining (hard half, still swift-classify XFAIL): (a)
-    COMBINE the two annotated halves into one "password123" literal and
-    (b) track two-register String VALUES through csel PAIRS and x0/x1
-    returns so classify() renders as a string select and the compare
-    becomes `input == "password123"`. Needs multi-register value
-    tracking (overlaps task 24 / S7).
+    is legible. DONE follow-up (2026-08-21): SwiftABI composes direct
+    two-register String returns from x0/x1, zips matching csel trees and
+    decodes their (payload, discriminator) leaves. classify() now renders
+    the "zero"/"small"/"big" String select and swift-classify PASSES.
+    Remaining: thread multi-register String values across call results so
+    chained calls can be reconstructed (S8/S7), and collapse PasswordCheck's
+    paired input comparisons into one `input == "password123"` expression.
 S4. BLOCKED (2026-08-19): naming Point.norm1's packed halves x/y needs
     the struct field LAYOUT, which r2's icj reports as offset 0x0 for
     struct (non-class) fields — only class fields get real offsets via
@@ -179,8 +181,8 @@ S8. loops.swift findings (test/bin/swift, 2026-08-19):
       path-aware overwrite tracking.
     - chained calls (s.uppercased().trimmingCharacters(...).count)
       appear as a readable call SEQUENCE; re-chaining them needs the
-      two-register String value tracking from S3 plus call-result
-      threading.
+      multi-register call-result threading from S7 before their values
+      can be re-chained.
     - dictionaries (wordLengths) and closures devolve into runtime
       calls + metadata churn; blocked on S7.
     - sumRange/guarded were fully inlined into main: per-function

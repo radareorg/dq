@@ -14,6 +14,10 @@ import {
   resolveCoreFoundationTypeJoin,
 } from "./semantics/CoreFoundation.ts";
 import { inferSwiftLiteralType } from "./semantics/SwiftTypes.ts";
+import {
+  combineSwiftSmallStringReturn,
+  swiftABIReturnWordCount,
+} from "./semantics/SwiftABI.ts";
 import { CCodeGenerator } from "./codegen/CCodeGenerator.ts";
 import { ObjectiveCCodeGenerator } from "./codegen/ObjectiveCCodeGenerator.ts";
 import { PythonCodeGenerator } from "./codegen/PythonCodeGenerator.ts";
@@ -129,6 +133,7 @@ function decompileOne(
   options: DecompilerOptions,
 ): void {
   log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
+  const lang = (GlobalConfig.getString("lang") || "C").toLowerCase();
 
   // Apply optimization passes selected by config
   for (const p of GlobalConfig.getList("passes")) {
@@ -217,10 +222,19 @@ function decompileOne(
     );
   }
 
-  const structurer = new Structurer(r2Client);
+  const structurer = new Structurer(
+    r2Client,
+    lang === "swift"
+      ? {
+        multiRegisterReturn: {
+          wordCount: swiftABIReturnWordCount,
+          combine: combineSwiftSmallStringReturn,
+        },
+      }
+      : undefined,
+  );
   const astFn = structurer.structure(irFn, snapshots, loops);
   const pointerBits = structurer.pointerBitWidth();
-  const lang = (GlobalConfig.getString("lang") || "C").toLowerCase();
 
   new TypePropagator({
     getFunctionType: (name) =>

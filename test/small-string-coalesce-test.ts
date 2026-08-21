@@ -13,11 +13,13 @@ const {
   IRInstruction,
   IRConstant,
   IRRegister,
+  BinaryOpExpression,
   ConstantExpression,
   RegisterExpression,
   AssignExpression,
   IROpcode,
 } = await import("../src/ir/IR.ts");
+const { BinaryOperator } = await import("../src/ir/IRTypes.ts");
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -53,6 +55,56 @@ function makeFn(...insts: any[]): any {
 
 const coalesce = (fn: any) =>
   (new IRBuilder({} as any) as any).coalesceSmallStringHalves(fn);
+const postProcess = (fn: any) =>
+  (new IRBuilder({} as any) as any).postProcessIR(fn);
+
+// movk is generic AArch64 constant materialization, not a Swift ABI rule.
+// Exercise the live IR post-processing path that feeds small-string recovery.
+{
+  const w8 = () => new RegisterExpression(new IRRegister("w8", 32));
+  const initial = {
+    inst: new IRInstruction(
+      0x0ff0,
+      0x0ff4,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        w8(),
+        new ConstantExpression(new IRConstant(0x6962, 32)),
+      ),
+    ),
+  };
+  const insertLane = {
+    inst: new IRInstruction(
+      0x0ff4,
+      0x0ff8,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        w8(),
+        new BinaryOpExpression(
+          BinaryOperator.Or,
+          new BinaryOpExpression(
+            BinaryOperator.And,
+            w8(),
+            new ConstantExpression(
+              new IRConstant(0xffff_ffff_0000_ffffn, 64),
+            ),
+          ),
+          new ConstantExpression(new IRConstant(0x67_0000, 64)),
+        ),
+      ),
+    ),
+  };
+  postProcess(makeFn(initial, insertLane));
+  const folded = (insertLane.inst.expr as any).src;
+  assert(
+    "live IR folding reconstructs an AArch64 mov/movk constant",
+    folded instanceof ConstantExpression &&
+      BigInt(folded.constant.value) === 0x676962n &&
+      folded.constant.asciiString === "big",
+  );
+}
 
 // "password123" (11 chars): low = "password", high = "123" + 0xEB (0xE0|11).
 const HIGH = 0xeb00000000333231n; // "123" tail with discriminator

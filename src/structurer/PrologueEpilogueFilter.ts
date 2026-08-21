@@ -221,7 +221,7 @@ export class PrologueEpilogueFilter {
               const a = prev as AssignmentNode;
               if (a.target instanceof VarRefExpr) {
                 const nm = (a.target as VarRefExpr).name;
-                if (this.arch.isReturnRegister(nm)) {
+                if (this.arch.isPrimaryReturnRegister(nm)) {
                   r.expr = a.value as any;
                   // The return now owns the value (the AST node is
                   // SHARED, and later passes mutate it in place); drop

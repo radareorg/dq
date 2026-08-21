@@ -89,6 +89,7 @@ export const MIN_MAPPED_ADDR = 0x10000;
 export class ArchModel {
   private argRegs: string[] = [];
   private returnRegs = new Set<string>();
+  private returnRegsByIndex = new Map<number, string>();
   private primaryReturnRegs = new Set<string>();
   private stackRegs = new Set<string>();
   private baseRegs = new Set<string>();
@@ -129,9 +130,12 @@ export class ArchModel {
         args.push({ idx: Number(arg[1]), reg });
         continue;
       }
-      if (/^R\d+$/.test(role)) {
+      const result = role.match(/^R(\d+)$/);
+      if (result) {
         model.returnRegs.add(reg);
-        if (role === "R0") model.primaryReturnRegs.add(reg);
+        const index = Number(result[1]);
+        model.returnRegsByIndex.set(index, reg);
+        if (index === 0) model.primaryReturnRegs.add(reg);
       } else if (role === "SP") model.stackRegs.add(reg);
       else if (role === "BP") model.baseRegs.add(reg);
       else if (role === "PC") model.pcRegs.add(reg);
@@ -277,6 +281,7 @@ export class ArchModel {
     }
     if (ret) {
       this.returnRegs.add(ret);
+      this.returnRegsByIndex.set(0, ret);
       this.primaryReturnRegs.clear();
       this.primaryReturnRegs.add(ret);
     }
@@ -341,6 +346,28 @@ export class ArchModel {
     return aliases.has(b);
   }
 
+  /**
+   * Whether a write supplies the complete value subsequently read through
+   * another register view. Alias equality alone is insufficient: `al` and
+   * `rax` share storage, but an `al` write leaves most of `rax` unchanged.
+   * ARM64 W-register and x86 32-bit GPR writes are the useful exception: the
+   * ISA defines them as zero-extending writes to the corresponding 64-bit
+   * register.
+   */
+  registerWriteDefines(
+    written: string | undefined,
+    read: string | undefined,
+  ): boolean {
+    if (!written || !read) return false;
+    if (written === read) return true;
+    if (!this.sameRegister(written, read)) return false;
+    const writtenBits = this.registerBitWidth(written);
+    const readBits = this.registerBitWidth(read);
+    if (writtenBits === readBits) return true;
+    return writtenBits === 32 && readBits === 64 &&
+      ArchModel.isZeroExtending32BitView(written, read);
+  }
+
   aliasesOf(regName: string): Set<string> {
     const known = this.aliasGroups.get(regName);
     if (known) return new Set(known);
@@ -395,6 +422,17 @@ export class ArchModel {
       for (const alias of this.aliasesOf(reg)) out.add(alias);
     }
     return Array.from(out);
+  }
+
+  /** Ordered ABI result slots (`R0`, `R1`, ...) without width aliases. */
+  returnValueRegisters(): string[] {
+    const out: string[] = [];
+    for (let index = 0;; index++) {
+      const register = this.returnRegsByIndex.get(index);
+      if (!register) break;
+      out.push(register);
+    }
+    return out;
   }
 
   /** Aliases of the scalar/first return register (`R0`). */
@@ -502,6 +540,29 @@ export class ArchModel {
     const known = canonical ? this.registerSizes.get(canonical) : undefined;
     const bits = known ?? ArchModel.fallbackRegisterSize(name || "");
     return Math.max(1, Math.ceil(bits / 8));
+  }
+
+  private static isZeroExtending32BitView(
+    written: string,
+    read: string,
+  ): boolean {
+    const arm = written.match(/^w(\d+)$/i);
+    if (arm && read.toLowerCase() === `x${arm[1]}`) return true;
+    const numberedX86 = written.match(/^r(\d+)d$/i);
+    if (numberedX86 && read.toLowerCase() === `r${numberedX86[1]}`) {
+      return true;
+    }
+    const legacyX86: Record<string, string> = {
+      eax: "rax",
+      ebx: "rbx",
+      ecx: "rcx",
+      edx: "rdx",
+      edi: "rdi",
+      esi: "rsi",
+      ebp: "rbp",
+      esp: "rsp",
+    };
+    return legacyX86[written.toLowerCase()] === read.toLowerCase();
   }
 
   private addAliasGroup(names: Set<string>): void {

@@ -62,6 +62,11 @@ export interface InstructionMapperContext {
   callArgRecovery: CallArgRecovery;
   callSiteFacts?: Map<number, CallSiteFact>;
   currentFunctionParams?: Array<{ name: string }>;
+  /** Optional language ABI combiner for values returned across registers. */
+  multiRegisterReturn?: {
+    registerCount: number;
+    combine: (parts: readonly ExprNode[]) => ExprNode | undefined;
+  };
 }
 
 /**
@@ -185,6 +190,61 @@ export class InstructionMapper {
     idx: number,
     stopAtControlFlow = false,
   ): any {
+    const resultRegisters = this.ctx.callArgRecovery.returnValueRegisters();
+    const multi = this.ctx.multiRegisterReturn;
+    if (multi && resultRegisters.length >= multi.registerCount) {
+      const parts = resultRegisters.slice(0, multi.registerCount).map((reg) =>
+        this.returnRegisterExprFromScan(reg, insts, idx, stopAtControlFlow)
+      );
+      if (parts.every((part) => part !== undefined)) {
+        const combined = multi.combine(parts as ExprNode[]);
+        if (combined) return combined;
+      }
+    }
+
+    const primary = resultRegisters[0];
+    return primary
+      ? this.returnRegisterExprFromScan(
+        primary,
+        insts,
+        idx,
+        stopAtControlFlow,
+        true,
+      )
+      : this.returnExprMatchingRegister(
+        (register) =>
+          this.ctx.callArgRecovery.isPrimaryReturnRegister(register),
+        insts,
+        idx,
+        stopAtControlFlow,
+        true,
+      );
+  }
+
+  private returnRegisterExprFromScan(
+    register: string,
+    insts: IRInstruction[],
+    idx: number,
+    stopAtControlFlow = false,
+    allowCallResult = false,
+  ): ExprNode | undefined {
+    return this.returnExprMatchingRegister(
+      (candidate) =>
+        this.ctx.callArgRecovery.registerWriteDefines(candidate, register),
+      insts,
+      idx,
+      stopAtControlFlow,
+      allowCallResult,
+    );
+  }
+
+  private returnExprMatchingRegister(
+    matches: (register: string | undefined) => boolean,
+    insts: IRInstruction[],
+    idx: number,
+    stopAtControlFlow = false,
+    allowCallResult = false,
+  ): ExprNode | undefined {
     for (let j = idx - 1; j >= Math.max(0, idx - 24); j--) {
       const prev = insts[j];
       if (
@@ -194,16 +254,28 @@ export class InstructionMapper {
       ) {
         return undefined;
       }
-      const zeroedReturn = this.zeroedReturnRegister(prev);
+      const zeroedReturn = this.zeroedRegister(prev, matches);
       if (zeroedReturn) return zeroedReturn;
       if (prev.opcode === IROpcode.Call || prev.isCall()) {
-        return this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
+        return allowCallResult
+          ? this.mapCallExpr(prev, [prev.addr, prev.endAddr])
+          : undefined;
+      }
+      if (prev.opcode === IROpcode.Cmov) {
+        const target = this.operandName(prev.operands?.[0]);
+        if (!matches(target)) continue;
+        const parsed = this.parseConditionalMove(
+          prev,
+          [prev.addr, prev.endAddr],
+        );
+        if (parsed) return parsed.value;
+        return undefined;
       }
       if (!(prev.expr instanceof AssignExpression)) continue;
       const dst = prev.expr.dst;
       if (!(dst instanceof RegisterExpression)) continue;
       const rname = dst.register.name;
-      if (this.ctx.callArgRecovery.isReturnRegister(rname)) {
+      if (matches(rname)) {
         // Map at the producer's program point: scanning back from the ret
         // itself would see epilogue register restores (e.g. "ldp x20, x19")
         // and lose constant bases such as adrp page addresses.
@@ -216,13 +288,16 @@ export class InstructionMapper {
     return undefined;
   }
 
-  private zeroedReturnRegister(inst: IRInstruction): ConstExpr | undefined {
+  private zeroedRegister(
+    inst: IRInstruction,
+    matches: (register: string | undefined) => boolean,
+  ): ConstExpr | undefined {
     const mnemonic = ((inst as any).mnemonic || "").toLowerCase();
     if (!zeroesWithSelfOperands(mnemonic)) return undefined;
     const lhs = this.operandName(inst.operands?.[0]);
     const rhs = this.operandName(inst.operands?.[1]);
     if (
-      !lhs || lhs !== rhs || !this.ctx.callArgRecovery.isReturnRegister(lhs)
+      !lhs || lhs !== rhs || !matches(lhs)
     ) {
       return undefined;
     }
@@ -298,13 +373,13 @@ export class InstructionMapper {
     inst: IRInstruction,
     range: AddrRange,
   ): AssignmentNode | undefined {
-    const parsed = this.parseX86ConditionalMove(inst, range);
+    const parsed = this.parseConditionalMove(inst, range);
     return parsed
       ? new AssignmentNode(range, parsed.target, parsed.value)
       : undefined;
   }
 
-  private parseX86ConditionalMove(
+  private parseConditionalMove(
     inst: IRInstruction,
     range: AddrRange,
   ): { target: VarRefExpr; value: ConditionalExpr } | undefined {
@@ -357,11 +432,34 @@ export class InstructionMapper {
       const right = rightValue !== undefined
         ? new ConstExpr([prev.addr, prev.endAddr], rightValue as any)
         : this.ctx.exprMapper.mapOperand(cmp.right);
+      const zero = new ConstExpr([prev.addr, prev.endAddr], 0 as any);
+      const unsigned = (
+        signedSide: BinaryOperator,
+        ordinarySide: BinaryOperator,
+      ): BinaryExpr | undefined => {
+        if (rightValue === undefined || rightValue < 0) return undefined;
+        return new BinaryExpr(
+          [prev.addr, prev.endAddr],
+          signedSide === BinaryOperator.Ge
+            ? BinaryOperator.LogAnd
+            : BinaryOperator.LogOr,
+          new BinaryExpr(
+            [prev.addr, prev.endAddr],
+            signedSide,
+            left,
+            zero,
+          ),
+          new BinaryExpr(
+            [prev.addr, prev.endAddr],
+            ordinarySide,
+            left,
+            right,
+          ),
+        );
+      };
 
       switch (code) {
         case "ge":
-        case "hs":
-        case "cs":
         case "nl":
           if (rightValue !== undefined) {
             return new BinaryExpr(
@@ -379,7 +477,6 @@ export class InstructionMapper {
           );
         case "g":
         case "gt":
-        case "hi":
         case "nle":
           return new BinaryExpr(
             [prev.addr, prev.endAddr],
@@ -389,8 +486,6 @@ export class InstructionMapper {
           );
         case "l":
         case "lt":
-        case "lo":
-        case "cc":
         case "nge":
           return new BinaryExpr(
             [prev.addr, prev.endAddr],
@@ -399,7 +494,6 @@ export class InstructionMapper {
             right,
           );
         case "le":
-        case "ls":
         case "ng":
           return new BinaryExpr(
             [prev.addr, prev.endAddr],
@@ -407,6 +501,42 @@ export class InstructionMapper {
             left,
             right,
           );
+        case "lo":
+        case "cc":
+          // Unsigned x < small-positive c is exactly
+          // `(x >= 0 && x < c)` when x is displayed as a signed integer.
+          return unsigned(BinaryOperator.Ge, BinaryOperator.Lt) ??
+            new BinaryExpr(
+              [prev.addr, prev.endAddr],
+              BinaryOperator.Lt,
+              left,
+              right,
+            );
+        case "hs":
+        case "cs":
+          return unsigned(BinaryOperator.Lt, BinaryOperator.Ge) ??
+            new BinaryExpr(
+              [prev.addr, prev.endAddr],
+              BinaryOperator.Ge,
+              left,
+              right,
+            );
+        case "hi":
+          return unsigned(BinaryOperator.Lt, BinaryOperator.Gt) ??
+            new BinaryExpr(
+              [prev.addr, prev.endAddr],
+              BinaryOperator.Gt,
+              left,
+              right,
+            );
+        case "ls":
+          return unsigned(BinaryOperator.Ge, BinaryOperator.Le) ??
+            new BinaryExpr(
+              [prev.addr, prev.endAddr],
+              BinaryOperator.Le,
+              left,
+              right,
+            );
         case "e":
         case "z":
         case "eq":
@@ -458,10 +588,29 @@ export class InstructionMapper {
 
     for (let i = idx - 1; i >= 0; i--) {
       const prev = this.ctx.currentInsts[i];
+      if (prev.opcode === IROpcode.Cmov) {
+        const target = this.operandName(prev.operands?.[0]);
+        if (!this.ctx.callArgRecovery.registerWriteDefines(target, regName)) {
+          continue;
+        }
+        const parsed = this.parseConditionalMove(
+          prev,
+          [prev.addr, prev.endAddr],
+        );
+        if (parsed) return parsed.value;
+        return undefined;
+      }
       if (!(prev.expr instanceof AssignExpression)) continue;
       const dst = prev.expr.dst;
       if (!(dst instanceof RegisterExpression)) continue;
-      if (dst.register.name !== regName) continue;
+      if (
+        !this.ctx.callArgRecovery.registerWriteDefines(
+          dst.register.name,
+          regName,
+        )
+      ) {
+        continue;
+      }
 
       if (
         isLeaMnemonic((prev as any).mnemonic || "") &&

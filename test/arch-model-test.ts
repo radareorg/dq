@@ -42,6 +42,10 @@ assert(
   arm.isReturnRegister("w1"),
 );
 assert(
+  "return value slots preserve profile order",
+  arm.returnValueRegisters().join(",") === "x0,x1",
+);
+assert(
   "scalar call results use only the primary return register",
   arm.isPrimaryReturnRegister("w0") && !arm.isPrimaryReturnRegister("w1"),
 );
@@ -63,6 +67,10 @@ assert(
   "per-function calling convention overrides the primary return register",
   arm.isPrimaryReturnRegister("x20") && !arm.isPrimaryReturnRegister("x0"),
 );
+assert(
+  "calling-convention overrides retain secondary result slots",
+  arm.returnValueRegisters().join(",") === "x20,x1",
+);
 
 const fallback = ArchModel.fromRegisterProfile();
 assert(
@@ -74,6 +82,24 @@ assert(
   fallback.getDiagnostics().some((msg) =>
     msg.includes("argument registers disabled")
   ),
+);
+assert(
+  "unknown arch does not invent ordered multi-result slots",
+  fallback.returnValueRegisters().length === 0,
+);
+const gappedResults = ArchModel.fromRegisterProfile({
+  alias_info: [
+    { role_str: "R0", reg: "x0" },
+    { role_str: "R2", reg: "x2" },
+  ],
+  reg_info: [
+    { name: "x0", size: 64, offset: 0 },
+    { name: "x2", size: 64, offset: 128 },
+  ],
+});
+assert(
+  "ordered result slots stop at the first profile gap",
+  gappedResults.returnValueRegisters().join(",") === "x0",
 );
 assert("fallback recognizes x86 stack pointer", fallback.isStackPointer("rsp"));
 assert("fallback recognizes rip as pc", fallback.isProgramCounter("rip"));
@@ -120,10 +146,32 @@ assert(
   flagged.sameRegister("x8", "w8"),
 );
 assert(
+  "an ARM64 W-register write defines its X-register view",
+  flagged.registerWriteDefines("w8", "x8"),
+);
+assert(
   "offset aliasing does not join distinct registers",
   !flagged.sameRegister("x8", "w0"),
 );
 assert(
   "offset aliasing picks the widest register as canonical",
   flagged.canonicalRegister("w8") === "x8",
+);
+
+const x86Views = ArchModel.fromRegisterProfile({
+  alias_info: [{ role_str: "R0", reg: "rax" }],
+  reg_info: [
+    { name: "rax", size: 64, offset: 0 },
+    { name: "eax", size: 32, offset: 0, parent: "rax" },
+    { name: "ax", size: 16, offset: 0, parent: "rax" },
+    { name: "al", size: 8, offset: 0, parent: "rax" },
+  ],
+});
+assert(
+  "an x86 E-register write defines its R-register view",
+  x86Views.registerWriteDefines("eax", "rax"),
+);
+assert(
+  "an x86 byte write does not define the full register",
+  !x86Views.registerWriteDefines("al", "rax"),
 );

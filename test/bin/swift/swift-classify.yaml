@@ -1,17 +1,19 @@
-# Swift small-string select: classify(_:) builds "zero"/"small"/"big" as
-# mov/movk packed immediates and returns a (data, discriminator) String
-# register PAIR chosen by csel pairs. Desired output decodes the string
-# constants and renders the range switch. Needs: movk immediate folding,
-# csel-pair (two-register value) selection, multi-register returns.
+# Swift small-string select: classify(_:) builds "zero"/"small"/"big" with
+# mov/movk and returns a two-register (data, discriminator) String selected by
+# paired csel trees. The ABI combiner must recover one source-level value and
+# preserve the unsigned comparison used to implement the 1...9 range.
 binary: swift-basics-darwin-arm64
 function: 0x100000c2c
-status: broken
+lang: swift
 checks:
+  - matches: '->\s*String'
   - has: "zero"
   - has: "small"
   - has: "big"
+  - matches: 'arg1\s*>=\s*0'
   - any:
       - count: { matches: '\?', min: 2 }
       - count: { matches: '\bif\s*\(', min: 2 }
       - matches: \bswitch\s*\(
+  - lacks: "-2017612633061982208"
   - lacks: "goto"

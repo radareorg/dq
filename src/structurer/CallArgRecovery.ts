@@ -77,6 +77,10 @@ export class CallArgRecovery {
     return this.arch.isPrimaryReturnRegister(regName);
   }
 
+  returnValueRegisters(): string[] {
+    return this.arch.returnValueRegisters();
+  }
+
   isStackPointer(regName: string | undefined): boolean {
     return this.arch.isStackPointer(regName);
   }
@@ -95,6 +99,13 @@ export class CallArgRecovery {
 
   sameRegister(left: string | undefined, right: string | undefined): boolean {
     return this.arch.sameRegister(left, right);
+  }
+
+  registerWriteDefines(
+    written: string | undefined,
+    read: string | undefined,
+  ): boolean {
+    return this.arch.registerWriteDefines(written, read);
   }
 
   usesStackArguments(): boolean {
