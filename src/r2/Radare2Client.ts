@@ -495,7 +495,32 @@ export class Radare2Client implements Radare2Interface {
     if (cache.has(addr)) return cache.get(addr) || null;
 
     this.log.info(`Querying name at 0x${addr.toString(16)}: fdj/isj/isq.`);
-    // Try symbol JSON (isj) first - contains imports and symbols
+    // `fdj @ addr` is an exact-address query.  Prefer it over `isj @ addr`:
+    // some r2 backends return the entire symbol table for the latter, which
+    // makes the first section symbol look like the callee of a register call.
+    try {
+      const rawFlags = this.cmdJson(`fdj @ 0x${addr.toString(16)}`);
+      const flags = Array.isArray(rawFlags) ? rawFlags : [rawFlags];
+      let pick: string | null = null;
+      for (const f of flags) {
+        if (!f || typeof f.name !== "string") continue;
+        if (f.name.startsWith("sym.imp.")) {
+          pick = f.name;
+          break;
+        }
+        if (!pick && f.name.startsWith("sym.")) pick = f.name;
+        if (!pick) pick = f.name;
+      }
+      if (pick) {
+        cache.set(addr, pick);
+        return pick;
+      }
+    } catch (e) {
+      this.log.debug(`fdj failed: ${e}`);
+    }
+
+    // Symbol JSON remains a useful fallback on backends that do not expose
+    // flags for imports or local functions.
     try {
       const is = this.cmdJson(`isj @ 0x${addr.toString(16)}`);
       if (Array.isArray(is) && is.length > 0) {
@@ -518,30 +543,6 @@ export class Radare2Client implements Radare2Interface {
       }
     } catch (e) {
       this.log.debug(`isj failed: ${e}`);
-    }
-
-    // Then try flags JSON (fdj)
-    try {
-      const fd = this.cmdJson(`fdj @ 0x${addr.toString(16)}`);
-      if (Array.isArray(fd) && fd.length > 0) {
-        // Prefer an import/symbol-like flag name; never rank by name content.
-        let pick: string | null = null;
-        for (const f of fd) {
-          if (!f || typeof f.name !== "string") continue;
-          if (f.name.startsWith("sym.imp.")) {
-            pick = f.name;
-            break;
-          }
-          if (!pick && f.name.startsWith("sym.")) pick = f.name;
-        }
-        if (!pick && fd[0].name) pick = fd[0].name;
-        if (pick) {
-          cache.set(addr, pick);
-          return pick;
-        }
-      }
-    } catch (e) {
-      this.log.debug(`fdj failed: ${e}`);
     }
 
     // Fallback: symbol at the address via isj. (JSON)

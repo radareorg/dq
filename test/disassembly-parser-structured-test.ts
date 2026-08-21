@@ -13,6 +13,19 @@ function assert(name: string, ok: boolean): void {
 
 const parser = new DisassemblyParser();
 
+const nds32RegisterCall = parser.parseOp({
+  addr: 0x1000,
+  size: 4,
+  disasm: "jral lp, ta",
+  mnemonic: "jral",
+  type: "rcall",
+});
+
+assert(
+  "r2 register-call operation maps to call",
+  nds32RegisterCall.opcode === IROpcode.Call,
+);
+
 const csel = parser.parseOp({
   addr: 0x1000,
   size: 4,

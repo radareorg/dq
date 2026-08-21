@@ -9,6 +9,7 @@ import {
   IRConstant,
   IRInstruction,
   IRMemoryRef,
+  IROpcode,
   IROperand,
   IRRegister,
 } from "../ir/IR.ts";
@@ -40,7 +41,13 @@ export class DisassemblyParser {
     const mnemonicRaw = String(opJson.mnemonic || fallbackParts.mnemonic || "");
     const mnemonic = normalizeMnemonic(mnemonicRaw);
 
-    const irOp = mnemonicToIROpcode(mnemonic);
+    // Prefer radare2's operation class where it carries more information than
+    // a mnemonic table.  Some architectures have several call mnemonics: for
+    // example, NDS32 `jral lp, ta` is classified as `rcall`, not `call`.
+    // Keeping it as a Call also prevents its ESIL link-register write from
+    // being emitted as a bogus indirect call.
+    const irOp = this.opcodeFromOperationType(opJson) ??
+      mnemonicToIROpcode(mnemonic);
 
     const displayOperands = this.parseOperands(fallbackParts.operands);
     const structuredOperands = this.parseStructuredOperands(opJson.opex);
@@ -161,6 +168,29 @@ export class DisassemblyParser {
       return "store";
     }
     return rawType;
+  }
+
+  private opcodeFromOperationType(opJson: any): IROpcode | undefined {
+    const type = typeof opJson.type === "string"
+      ? opJson.type.toLowerCase()
+      : "";
+    switch (type) {
+      case "call":
+      case "rcall":
+      case "ucall":
+      case "ccall":
+        return IROpcode.Call;
+      case "ret":
+        return IROpcode.Ret;
+      case "jmp":
+      case "rjmp":
+      case "ujmp":
+        return IROpcode.Jmp;
+      case "cjmp":
+        return IROpcode.CJmp;
+      default:
+        return undefined;
+    }
   }
 
   private structuredOperandJson(opJson: any): any[] {

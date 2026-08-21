@@ -254,6 +254,22 @@ export class IRBuilder {
         // Disassemble into IRInstruction
         const inst = this.disasm.parseOp(insInfo);
 
+        // A register-call instruction often has no symbolic operand: NDS32
+        // `jral lp, ta`, for example, names only the link and target
+        // registers.  radare2 still provides the authoritative CALL xref, so
+        // preserve its resolved callee separately from the display operands.
+        if (inst.opcode === IROpcode.Call && Array.isArray(insInfo.refs)) {
+          const callRef = insInfo.refs.find((ref: any) =>
+            String(ref?.type || "").toUpperCase() === "CALL" &&
+            typeof ref?.addr === "number"
+          );
+          if (callRef) {
+            const target = this.r2.getNameAt?.(callRef.addr);
+            if (target) (inst as any).callTarget = target;
+            (inst as any).callTargetAddr = callRef.addr;
+          }
+        }
+
         // Attach ESIL-based expression if available (skip for return instructions)
         if (insInfo.esil && inst.opcode !== IROpcode.Ret) {
           try {

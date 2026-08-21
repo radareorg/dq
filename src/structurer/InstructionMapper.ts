@@ -627,6 +627,8 @@ export class InstructionMapper {
   }
 
   private functionNameFromOperand(inst: IRInstruction): string | undefined {
+    const resolved = (inst as any).callTarget;
+    if (typeof resolved === "string" && resolved) return resolved;
     const displayOperands = (inst as any).displayOperands;
     const operand = Array.isArray(displayOperands) && displayOperands.length > 0
       ? displayOperands[0]
