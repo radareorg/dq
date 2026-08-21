@@ -1,0 +1,9 @@
+# CoreFoundation ownership helpers are absent from radare2's default type
+# database for this Mach-O.  The semantic catalog must still recover their
+# fixed argument list instead of emitting an empty call.
+binary: BatteryLife-darwin-arm64
+function: sym.func.1000c5338
+lang: objc
+checks:
+  - matches: 'CFRetain\s*\(\s*[^,()]+\s*\)'
+  - lacks-match: 'CFRetain\s*\(\s*\)'

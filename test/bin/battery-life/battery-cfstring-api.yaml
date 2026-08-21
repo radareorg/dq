@@ -4,8 +4,13 @@ binary: BatteryLife-darwin-arm64
 function: sym.func.100010ffc
 lang: objc
 checks:
+  - matches: '^const\s+char\s*\*\s*func_100010ffc\s*\(\s*CFStringRef\s+arg1\s*,\s*uint8_t\s*\*\s*arg2\s*\)'
+  - matches: '\bvar_clob_8h\s*=\s*CFStringGetCStringPtr\s*\('
   - matches: 'CFStringGetCStringPtr\s*\(\s*[^,()]+\s*,\s*kCFStringEncodingUTF8\s*\)'
   - matches: 'CFStringGetMaximumSizeForEncoding\s*\(\s*CFStringGetLength\s*\(\s*[^)]+\s*\)\s*,\s*kCFStringEncodingUTF8\s*\)'
   - matches: 'CFStringGetCString\s*\(\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*kCFStringEncodingUTF8\s*\)'
   - lacks-match: 'CFString(?:GetCStringPtr|GetLength|GetMaximumSizeForEncoding|GetCString)\s*\(\s*\)'
   - lacks-match: '^\s*CFStringGetLength\s*\('
+  - lacks-match: '^\s*CFStringGetCStringPtr\s*\('
+  - lacks-match: '^int64_t\s+func_100010ffc'
+  - lacks-match: '\barg1\s*=\s*x8\b'

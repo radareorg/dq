@@ -5,6 +5,7 @@ import {
   AssignExpression,
   BinaryOpExpression,
   ConstantExpression,
+  instructionExprs,
   IRConstant,
   IRExpression,
   IRInstruction,
@@ -273,46 +274,10 @@ export class ExprMapper {
           }
           // If no direct local mapping, try to map this stack slot to
           // a function parameter so we can surface a meaningful name.
-          try {
-            const params = this.ctx.currentFunctionParams;
-            const argRegs = this.ctx.getArgRegisters();
-            if (this.archModel().usesStackArguments()) {
-              throw new Error("stack ABI parameters are not register-backed");
-            }
-            for (const inst of this.ctx.currentInsts) {
-              if (!(inst.expr instanceof AssignExpression)) continue;
-              const dst = (inst.expr as AssignExpression).dst;
-              const src = (inst.expr as AssignExpression).src;
-              if (!(dst instanceof MemoryExpression)) continue;
-              const dstRef = dst.memref;
-              if (!dstRef.base || typeof dstRef.offset !== "number") continue;
-              if (
-                dstRef.base.name !== mr.base.name ||
-                dstRef.offset !== mr.offset
-              ) {
-                continue;
-              }
-              if (!(src instanceof RegisterExpression)) {
-                continue;
-              }
-              const regName = src.register.name;
-              const arch = this.archModel();
-              const argIndex = argRegs.findIndex((reg) =>
-                reg === regName || arch.sameRegister(reg, regName)
-              );
-              if (argIndex < 0) {
-                continue;
-              }
-              // Only surface names backed by function variable facts; a
-              // wrong-but-plausible name is worse than the raw slot.
-              const paramName = params?.[argIndex]?.name;
-              if (paramName) {
-                localVarMap.setMemoryRef(mr, paramName);
-                return new VarRefExpr(range, paramName);
-              }
-            }
-          } catch (e) {
-            this.log.debug("suppressed: " + e);
+          const param = this.entryParameterSpilledTo(mr);
+          if (param) {
+            localVarMap.setMemoryRef(mr, param.name);
+            return new VarRefExpr(range, param.name, param.type);
           }
         }
       } catch (e) {
@@ -328,7 +293,7 @@ export class ExprMapper {
         const addrExpr = named
           ? new VarRefExpr(range, named)
           : new VarRefExpr(range, `0x${absolute.toString(16)}`);
-        return new MemExpr(range, addrExpr, mr.typeInfo);
+        return new MemExpr(range, addrExpr, this.memoryValueType(mr));
       }
 
       let inner: any | undefined;
@@ -356,7 +321,7 @@ export class ExprMapper {
           : off;
       }
       if (!inner) inner = new ConstExpr(range, 0 as any);
-      return new MemExpr(range, inner, mr.typeInfo);
+      return new MemExpr(range, inner, this.memoryValueType(mr));
     }
     if (expr instanceof UnaryOpExpression) {
       const operand = this.mapExpr(expr.operand);
@@ -434,6 +399,52 @@ export class ExprMapper {
   }
 
   /**
+   * Find a prologue spill of an untouched register argument into `mr`.
+   * Argument registers stop denoting function inputs after a call or an
+   * assignment to the register (including one of its width aliases).
+   */
+  private entryParameterSpilledTo(
+    mr: IRMemoryRef,
+  ): { name: string; type?: TypeInfo } | undefined {
+    const params = this.ctx.currentFunctionParams;
+    const argRegs = this.ctx.getArgRegisters();
+    const arch = this.archModel();
+    if (!params?.length || argRegs.length === 0 || arch.usesStackArguments()) {
+      return undefined;
+    }
+
+    const argumentIndex = (name: string): number =>
+      argRegs.findIndex((reg) => arch.sameRegister(reg, name));
+    const clobbered = new Set<number>();
+
+    for (const inst of this.ctx.currentInsts) {
+      if (inst.isCall()) return undefined;
+      for (const effect of instructionExprs(inst)) {
+        if (!(effect instanceof AssignExpression)) continue;
+        const dst = effect.dst;
+        if (dst instanceof MemoryExpression) {
+          const dstRef = dst.memref;
+          if (
+            dstRef.base?.name !== mr.base?.name ||
+            dstRef.offset !== mr.offset ||
+            !(effect.src instanceof RegisterExpression)
+          ) {
+            continue;
+          }
+          const index = argumentIndex(effect.src.register.name);
+          if (index >= 0 && !clobbered.has(index)) return params[index];
+          continue;
+        }
+        if (dst instanceof RegisterExpression) {
+          const index = argumentIndex(dst.register.name);
+          if (index >= 0) clobbered.add(index);
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /**
    * Map an assignment lvalue. Register destinations retain their ABI spelling
    * so later call-setup/return-register filters can still recognize them;
    * registers used inside memory destinations remain ordinary source reads.
@@ -447,6 +458,14 @@ export class ExprMapper {
       );
     }
     return this.mapExpr(expr);
+  }
+
+  /** Preserve the accessed width so dereference use can constrain pointers. */
+  private memoryValueType(memref: IRMemoryRef): TypeInfo | undefined {
+    if (memref.typeInfo) return memref.typeInfo;
+    if (typeof memref.size !== "number" || memref.size <= 0) return undefined;
+    const bits = memref.sizeUnit === "bytes" ? memref.size * 8 : memref.size;
+    return TypeInfo.integer(bits, false);
   }
 
   // Resolve a string literal by its symbol name using r2 string table and names

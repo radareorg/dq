@@ -90,6 +90,44 @@ assert(
 );
 assert("return renders", rendered.includes("return 0"));
 
+const constPointerFn = new FunctionNode(
+  r,
+  "borrowedCString",
+  {
+    name: "borrowedCString",
+    returnType: { name: "const char *" },
+    parameters: [{ name: "text", type: { name: "const char *" } }],
+  } as any,
+  new BlockNode(r, [new ReturnNode(r, new VarRefExpr(r, "text"))]),
+);
+const constPointerText = g.generateFunction(constPointerFn);
+assert(
+  "const C pointers render as Swift UnsafePointer",
+  constPointerText.includes("UnsafePointer<CChar>") &&
+    !constPointerText.includes("UnsafeMutablePointer<CChar>"),
+);
+
+const cfTypeFn = new FunctionNode(
+  r,
+  "usesCoreFoundation",
+  {
+    name: "usesCoreFoundation",
+    returnType: { name: "CFStringRef" },
+    parameters: [
+      { name: "text", type: { name: "CFStringRef" } },
+      { name: "items", type: { name: "CFArrayRef" } },
+    ],
+  } as any,
+  new BlockNode(r, [new ReturnNode(r, new VarRefExpr(r, "text"))]),
+);
+const cfTypeText = g.generateFunction(cfTypeFn);
+assert(
+  "CoreFoundation reference typedefs use their Swift API names",
+  cfTypeText.includes("text: CFString") &&
+    cfTypeText.includes("items: CFArray") &&
+    cfTypeText.includes("-> CFString"),
+);
+
 // For loop becomes init + while with the iter at the body end
 const loop = new LoopNode(
   r,

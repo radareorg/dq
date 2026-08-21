@@ -89,6 +89,7 @@ export const MIN_MAPPED_ADDR = 0x10000;
 export class ArchModel {
   private argRegs: string[] = [];
   private returnRegs = new Set<string>();
+  private primaryReturnRegs = new Set<string>();
   private stackRegs = new Set<string>();
   private baseRegs = new Set<string>();
   private pcRegs = new Set<string>();
@@ -128,8 +129,10 @@ export class ArchModel {
         args.push({ idx: Number(arg[1]), reg });
         continue;
       }
-      if (/^R\d+$/.test(role)) model.returnRegs.add(reg);
-      else if (role === "SP") model.stackRegs.add(reg);
+      if (/^R\d+$/.test(role)) {
+        model.returnRegs.add(reg);
+        if (role === "R0") model.primaryReturnRegs.add(reg);
+      } else if (role === "SP") model.stackRegs.add(reg);
       else if (role === "BP") model.baseRegs.add(reg);
       else if (role === "PC") model.pcRegs.add(reg);
       else if (role === "LR") model.linkRegs.add(reg);
@@ -272,7 +275,11 @@ export class ArchModel {
     if (args.length > 0) {
       this.argRegs = [...args];
     }
-    if (ret) this.returnRegs.add(ret);
+    if (ret) {
+      this.returnRegs.add(ret);
+      this.primaryReturnRegs.clear();
+      this.primaryReturnRegs.add(ret);
+    }
     // Swift methods receive self in a dedicated register (x20) beyond
     // the plain argument registers; append so argument recovery sees it.
     this.selfReg = self;
@@ -388,6 +395,27 @@ export class ArchModel {
       for (const alias of this.aliasesOf(reg)) out.add(alias);
     }
     return Array.from(out);
+  }
+
+  /** Aliases of the scalar/first return register (`R0`). */
+  primaryReturnRegisterAliases(): string[] {
+    if (this.primaryReturnRegs.size === 0) {
+      return ["x0", "w0", "r0", "eax", "rax"];
+    }
+    const out = new Set<string>();
+    for (const reg of this.primaryReturnRegs) {
+      for (const alias of this.aliasesOf(reg)) out.add(alias);
+    }
+    return Array.from(out);
+  }
+
+  isPrimaryReturnRegister(name: string | undefined): boolean {
+    if (!name) return false;
+    if (this.primaryReturnRegs.size === 0) return isReturnReg(name);
+    for (const reg of this.primaryReturnRegs) {
+      if (this.sameRegister(reg, name)) return true;
+    }
+    return false;
   }
 
   isReturnRegister(name: string | undefined): boolean {

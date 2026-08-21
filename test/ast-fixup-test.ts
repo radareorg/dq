@@ -93,6 +93,34 @@ assert(
   parameterStmts.length === 1 && parameterStmts[0] === parameterRef,
 );
 
+const autoLocalStmts: any[] = [
+  new ReturnNode([0, 1], new VarRefExpr([0, 0], "var_18h")),
+];
+fixup.ensureLocalDeclarations(
+  autoLocalStmts,
+  new Map([["frame:fp:-24", "var_18h"]]),
+  () => TypeInfo.integer(64),
+);
+assert(
+  "auto-named afvj width locals retain weak type provenance",
+  autoLocalStmts[0] instanceof VariableDeclNode &&
+    (autoLocalStmts[0] as any).weakType === true,
+);
+
+const namedLocalStmts: any[] = [
+  new ReturnNode([0, 1], new VarRefExpr([0, 0], "count")),
+];
+fixup.ensureLocalDeclarations(
+  namedLocalStmts,
+  new Map([["frame:fp:-32", "count"]]),
+  () => TypeInfo.integer(64),
+);
+assert(
+  "named afvj width locals remain authoritative",
+  namedLocalStmts[0] instanceof VariableDeclNode &&
+    !(namedLocalStmts[0] as any).weakType,
+);
+
 const registerStmts: any[] = [
   new AssignmentNode(
     [0x500, 0x504],

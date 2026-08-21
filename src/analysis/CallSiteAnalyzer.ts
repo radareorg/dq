@@ -32,12 +32,12 @@ import {
   isObjectiveCMessageSend,
   objectiveCMessageProbeArgumentCount,
   objectiveCMessageSendInfo,
-} from "../objc/ObjectiveCMessage.ts";
+} from "../semantics/ObjectiveCMessage.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import {
   coreFoundationArgumentConstantName,
   coreFoundationCallInfo,
-} from "../corefoundation/CoreFoundation.ts";
+} from "../semantics/CoreFoundation.ts";
 
 export interface CallSiteAnalyzerContext {
   r2?: Radare2Interface;

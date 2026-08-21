@@ -218,7 +218,15 @@ export class DisassemblyParser {
       operand.ptrsize ?? operand.refptr ?? operand.size,
     );
     if (!base && !index && offset === 0) return undefined;
-    return new IRMemoryRef(base, Number(offset), index, Number(scale), size);
+    return new IRMemoryRef(
+      base,
+      Number(offset),
+      index,
+      Number(scale),
+      size,
+      undefined,
+      "bytes",
+    );
   }
 
   private registerOperand(value: unknown): IRRegister | undefined {

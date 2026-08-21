@@ -790,9 +790,13 @@ export class AstFixup {
         const fact = typeOf?.(name);
         const t = fact ?? TypeInfo.pointer(TypeInfo.integer(8));
         const vd = new VariableDeclNode([0, 0], name, t as any, undefined);
-        // Only an afvj-backed type is authoritative; the fallback pointer is
-        // a display default that inference may refine.
-        if (!fact) (vd as any).weakType = true;
+        // r2 also reports auto-named stack/clobber slots as register-width
+        // integers. Those are ABI display guesses, even though they came from
+        // afvj; named/debug locals remain authoritative.
+        const autoWidthFact = !!fact &&
+          /^(?:var|var_clob)_[0-9a-f]+h$/i.test(name) &&
+          /^u?int(?:8|16|32|64|128)_t$/.test(fact.name);
+        if (!fact || autoWidthFact) (vd as any).weakType = true;
         stmts.unshift(vd);
         existingDecls.add(name);
       }

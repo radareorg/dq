@@ -1,9 +1,8 @@
 # Classic objc_msgSend loaded from the GOT, with its selector loaded through
 # __objc_selrefs. Both indirect-call and selector metadata must be recovered.
-binary: objc-msgsend-{platform}
+binary: objc-msgsend-darwin-arm64
 function: sym._render_classic_message sym.render_classic_message
 lang: objc
-skip-if-missing: true
 checks:
   - matches: '\[[^\]]+ combine:[^\]]+ with:[^\]]+\]'
   - has: "combine:"

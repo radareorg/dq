@@ -6,7 +6,7 @@ import {
   decodeObjectiveCMessage,
   objectiveCClassName,
   type ObjectiveCMessage,
-} from "../objc/ObjectiveCMessage.ts";
+} from "../semantics/ObjectiveCMessage.ts";
 import { CCodeGenerator } from "./CCodeGenerator.ts";
 
 export class ObjectiveCCodeGenerator extends CCodeGenerator {

@@ -181,7 +181,7 @@ assert(
 );
 assert(
   "CFComparisonResult uses its CFIndex-sized return type",
-  cfCompareExpr.typeInfo?.name === "long" &&
+  cfCompareExpr.typeInfo?.name === "CFComparisonResult" &&
     cfCompareExpr.typeInfo?.size === 64,
 );
 

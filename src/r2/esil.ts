@@ -726,7 +726,15 @@ export class EsilParser {
   ): IRMemoryRef {
     // Simple case: direct register (e.g., [rsp])
     if (addrExpr instanceof RegisterExpression) {
-      return new IRMemoryRef(addrExpr.register, 0, undefined, 1, size);
+      return new IRMemoryRef(
+        addrExpr.register,
+        0,
+        undefined,
+        1,
+        size,
+        undefined,
+        "bytes",
+      );
     }
 
     // Simple case: constant (e.g., [0x1000])
@@ -737,6 +745,8 @@ export class EsilParser {
         undefined,
         1,
         size,
+        undefined,
+        "bytes",
       );
     }
 
@@ -750,14 +760,30 @@ export class EsilParser {
       const index = t.scaled?.index || t.regs[1];
       const scale = t.scaled?.scale || 1;
 
-      return new IRMemoryRef(base, t.offset, index, scale, size);
+      return new IRMemoryRef(
+        base,
+        t.offset,
+        index,
+        scale,
+        size,
+        undefined,
+        "bytes",
+      );
     }
 
     // Default case: create a memory reference with just the size
     this.log.warn(
       `Creating generic memory reference for complex expression: ${addrExpr}`,
     );
-    return new IRMemoryRef(undefined, 0, undefined, 1, size);
+    return new IRMemoryRef(
+      undefined,
+      0,
+      undefined,
+      1,
+      size,
+      undefined,
+      "bytes",
+    );
   }
 
   private memoryTerm(

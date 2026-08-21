@@ -1,9 +1,8 @@
 # Native Mach-O fixture for Apple's selector-specialized objc_msgSend stub.
-# Other platforms skip when the native binary is absent.
-binary: objc-msgsend-{platform}
+# radare2 analyzes this committed binary on every CI host.
+binary: objc-msgsend-darwin-arm64
 function: sym._render_message sym.render_message
 lang: objc
-skip-if-missing: true
 checks:
   - matches: '\[[^\]]+ combine:[^\]]+ with:[^\]]+\]'
   - has: "combine:"

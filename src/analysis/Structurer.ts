@@ -59,6 +59,7 @@ import {
 import { CallRecoveryPass } from "./CallRecoveryPass.ts";
 import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.ts";
 import { SimdLaneFold } from "../structurer/SimdLaneFold.ts";
+import { isAbiWidthFallbackParameter } from "./TypeProvenance.ts";
 
 export class Structurer {
   // Helper modules for cleaner separation of concerns
@@ -106,6 +107,30 @@ export class Structurer {
       callArgRecovery: this.callArgRecovery,
     });
   }
+
+  /** Target ABI pointer width used by later semantic type propagation. */
+  pointerBitWidth(): number {
+    return this.callArgRecovery.archModel().stackSlotSize() * 8;
+  }
+
+  /** Register-profile-aware return register check for later AST passes. */
+  isReturnRegister(name: string): boolean {
+    return this.callArgRecovery.isPrimaryReturnRegister(name);
+  }
+
+  /** Register-profile-aware raw register check for later AST passes. */
+  isRegister(name: string): boolean {
+    return this.callArgRecovery.archModel().isRegister(name);
+  }
+
+  sameRegister(left: string, right: string): boolean {
+    return this.callArgRecovery.sameRegister(left, right);
+  }
+
+  registerBitWidth(name: string): number {
+    return this.callArgRecovery.archModel().registerBitWidth(name);
+  }
+
   /**
    * Entry: build a high-level AST FunctionNode from IRFunction.
    */
@@ -316,6 +341,9 @@ export class Structurer {
     this.ifElseSynthesizer.inlineLoopContinueRegions(reduced);
     this.ifElseSynthesizer.dropFallthroughGotos(reduced);
     this.loopSynthesizer.invertSingleStatementSkips(reduced);
+    // Some producer/consumer pairs only become neighbors after CFG regions
+    // are nested above. Preserve the typed call result at that final shape.
+    this.prologueFilter.foldCallResultsIntoAssignments(reduced);
     // Rewrite inlined Swift @State setters to `self.field = value` from the IR,
     // after control-flow structuring so returns/gotos are already resolved.
     if (this.selfClassFieldsFor(irf.addr)) {
@@ -402,7 +430,11 @@ export class Structurer {
       // int32 here is only the display default for functions r2 has no
       // return type for; a real r2 type is never overwritten downstream.
       returnType: (irf.returnType ?? TypeInfo.integer(32)) as any,
-      parameters: irf.args.map((a) => ({ name: a.name, type: a.type as any })),
+      parameters: irf.args.map((arg) => ({
+        name: arg.name,
+        type: arg.type as any,
+        weakType: this.isAbiWidthParameter(arg),
+      })),
     };
     (sig as any).returnTypeSource = irf.returnType ? "r2" : "default";
 
@@ -423,6 +455,7 @@ export class Structurer {
           sig.parameters = params.map((p, i) => ({
             ...p,
             type: decoded.params[i] as any,
+            weakType: false,
           }));
         }
       } else if (mangled && /yycfU\d*_$/.test(mangled)) {
@@ -441,6 +474,14 @@ export class Structurer {
     }
 
     return sig;
+  }
+
+  /** r2's `argN: int{register-width}_t` is an ABI display guess, not a fact. */
+  private isAbiWidthParameter(arg: { name: string; type: TypeInfo }): boolean {
+    return isAbiWidthFallbackParameter(
+      arg as any,
+      (name) => this.callArgRecovery.archModel().registerBitWidth(name),
+    );
   }
 
   private isMainName(name: string): boolean {

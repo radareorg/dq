@@ -281,6 +281,21 @@ export class PrologueEpilogueFilter {
   }
 
   foldReturnRegisterUses(stmts: AstNode[]): void {
+    for (const stmt of stmts) {
+      if (stmt instanceof IfNode) {
+        this.foldReturnRegisterUses(stmt.thenBlock.statements);
+        if (stmt.elseBlock) {
+          this.foldReturnRegisterUses(stmt.elseBlock.statements);
+        }
+      } else if (stmt instanceof LoopNode) {
+        this.foldReturnRegisterUses(stmt.body.statements);
+      } else if (stmt instanceof SwitchNode) {
+        for (const switchCase of stmt.cases) {
+          this.foldReturnRegisterUses(switchCase.body.statements);
+        }
+      }
+    }
+
     for (let i = 0; i < stmts.length; i++) {
       const s = stmts[i];
       if (s.kind !== AstKind.Return) continue;
@@ -288,12 +303,44 @@ export class PrologueEpilogueFilter {
       const r = s as ReturnNode;
       const producer = this.findPriorCall(stmts, i);
       if (!producer) continue;
-
-      r.expr = this.replaceReturnRegsWithCall(r.expr, producer) as any;
+      if (
+        String(producer.call.typeInfo?.name || "").toLowerCase() === "void"
+      ) {
+        continue;
+      }
+      const aliases = new Set(this.arch.primaryReturnRegisterAliases());
+      const uses = this.countAliasReads(r.expr, aliases);
+      if (uses > 1) {
+        this.anchorCallResult(stmts, producer.index, producer.call);
+      } else if (uses === 1) {
+        r.expr = this.replaceReturnAliasesWithCall(
+          r.expr,
+          aliases,
+          producer.call,
+        ) as any;
+      }
     }
   }
 
   foldCallResultsIntoAssignments(stmts: AstNode[]): void {
+    // Structuring moves straight-line instruction runs into nested blocks.
+    // Fold each block independently so a typed call result is not lost just
+    // because the call lives inside an if/loop/switch.
+    for (const stmt of stmts) {
+      if (stmt instanceof IfNode) {
+        this.foldCallResultsIntoAssignments(stmt.thenBlock.statements);
+        if (stmt.elseBlock) {
+          this.foldCallResultsIntoAssignments(stmt.elseBlock.statements);
+        }
+      } else if (stmt instanceof LoopNode) {
+        this.foldCallResultsIntoAssignments(stmt.body.statements);
+      } else if (stmt instanceof SwitchNode) {
+        for (const switchCase of stmt.cases) {
+          this.foldCallResultsIntoAssignments(switchCase.body.statements);
+        }
+      }
+    }
+
     for (let i = 0; i < stmts.length; i++) {
       const s = stmts[i];
       if (s.kind !== AstKind.ExprStmt) continue;
@@ -302,14 +349,15 @@ export class PrologueEpilogueFilter {
       if (!expr || expr.kind !== AstKind.Call) continue;
 
       const call = expr as CallExpr;
+      if (String(call.typeInfo?.name || "").toLowerCase() === "void") continue;
       const aliases = new Set<string>();
-      for (const reg of this.arch.returnRegisterAliases()) {
+      for (const reg of this.arch.primaryReturnRegisterAliases()) {
         this.addAlias(aliases, reg);
       }
       const removeIdx = new Set<number>([i]);
       let folded = false;
 
-      for (let j = i + 1; j < Math.min(stmts.length, i + 8); j++) {
+      for (let j = i + 1; j < stmts.length; j++) {
         const next = stmts[j];
         if (
           next.kind === AstKind.ExprStmt ||
@@ -322,38 +370,68 @@ export class PrologueEpilogueFilter {
         ) {
           break;
         }
-        if (next.kind !== AstKind.Assignment) continue;
+        if (this.exprContainsCall(next)) break;
+        const assignment = next instanceof AssignmentNode ? next : undefined;
+        const declaration = next instanceof VariableDeclNode ? next : undefined;
+        if (!assignment && !declaration) break;
 
-        const assignment = next as AssignmentNode;
-        const targetName = assignment.target instanceof VarRefExpr
+        const targetName = assignment?.target instanceof VarRefExpr
           ? assignment.target.name
-          : undefined;
-        const valueName = assignment.value instanceof VarRefExpr
-          ? assignment.value.name
-          : undefined;
+          : declaration?.name;
+        const value = assignment?.value ?? declaration?.initializer;
+        const valueName = value instanceof VarRefExpr ? value.name : undefined;
 
-        if (targetName && this.arch.isReturnRegister(targetName)) {
+        if (
+          targetName &&
+          Array.from(aliases).some((alias) =>
+            this.arch.sameRegister(alias, targetName)
+          )
+        ) {
+          break;
+        }
+
+        if (declaration && valueName && aliases.has(valueName)) {
+          if (this.aliasReadCount(stmts, j, aliases) > 1) {
+            this.anchorCallResult(stmts, i, call);
+            break;
+          }
+          declaration.initializer = call;
+          folded = true;
           break;
         }
 
         if (
-          targetName && valueName && aliases.has(valueName) &&
+          assignment && targetName && valueName && aliases.has(valueName) &&
           this.arch.isRegister(targetName)
         ) {
+          if (this.readCountBeforeOverwrite(stmts, j + 1, targetName) > 1) {
+            assignment.value = call;
+            folded = true;
+            break;
+          }
           this.addAlias(aliases, targetName);
           removeIdx.add(j);
           continue;
         }
 
-        if (valueName && aliases.has(valueName)) {
+        if (assignment && valueName && aliases.has(valueName)) {
+          if (this.aliasReadCount(stmts, j, aliases) > 1) {
+            this.anchorCallResult(stmts, i, call);
+            break;
+          }
           assignment.value = call;
           folded = true;
           break;
         }
 
         if (
-          targetName && this.exprUsesAnyReturnAlias(assignment.value, aliases)
+          assignment && targetName &&
+          this.exprUsesAnyReturnAlias(assignment.value, aliases)
         ) {
+          if (this.aliasReadCount(stmts, j, aliases) > 1) {
+            this.anchorCallResult(stmts, i, call);
+            break;
+          }
           assignment.value = this.replaceReturnAliasesWithCall(
             assignment.value,
             aliases,
@@ -361,6 +439,32 @@ export class PrologueEpilogueFilter {
           ) as any;
           folded = true;
           break;
+        }
+
+        if (
+          declaration?.initializer &&
+          this.exprUsesAnyReturnAlias(declaration.initializer, aliases)
+        ) {
+          if (this.aliasReadCount(stmts, j, aliases) > 1) {
+            this.anchorCallResult(stmts, i, call);
+            break;
+          }
+          declaration.initializer = this.replaceReturnAliasesWithCall(
+            declaration.initializer,
+            aliases,
+            call,
+          ) as any;
+          folded = true;
+          break;
+        }
+
+        // A non-copy write kills that register's old call-result alias. Keep
+        // other aliases alive: x8 may be overwritten while x0 still carries
+        // the result.
+        if (targetName && this.arch.isRegister(targetName)) {
+          for (const alias of this.arch.aliasesOf(targetName)) {
+            aliases.delete(alias);
+          }
         }
       }
 
@@ -371,6 +475,19 @@ export class PrologueEpilogueFilter {
         if (idx <= i) i--;
       }
     }
+  }
+
+  private anchorCallResult(
+    stmts: AstNode[],
+    index: number,
+    call: CallExpr,
+  ): void {
+    const register = this.arch.primaryReturnRegisterAliases()[0] ?? "x0";
+    stmts[index] = new AssignmentNode(
+      call.addrRange,
+      new VarRefExpr(call.addrRange, register, call.typeInfo),
+      call,
+    );
   }
 
   materializeStandaloneCallResults(stmts: AstNode[]): void {
@@ -527,6 +644,113 @@ export class PrologueEpilogueFilter {
     for (const alias of this.arch.aliasesOf(name)) aliases.add(alias);
   }
 
+  private readCountBeforeOverwrite(
+    stmts: AstNode[],
+    start: number,
+    name: string,
+  ): number {
+    const aliases = this.arch.aliasesOf(name);
+    let reads = 0;
+    for (let index = start; index < stmts.length; index++) {
+      const stmt = stmts[index];
+      if (this.exprContainsCall(stmt) || this.isControlBoundary(stmt)) break;
+      reads += this.countAliasReads(stmt, aliases);
+      const target = stmt instanceof AssignmentNode &&
+          stmt.target instanceof VarRefExpr
+        ? stmt.target.name
+        : stmt instanceof VariableDeclNode
+        ? stmt.name
+        : undefined;
+      if (
+        target &&
+        Array.from(aliases).some((alias) =>
+          this.arch.sameRegister(alias, target)
+        )
+      ) {
+        break;
+      }
+    }
+    return reads;
+  }
+
+  private countAliasReads(
+    node: AstNode | undefined,
+    aliases: Set<string>,
+  ): number {
+    if (!node || typeof node !== "object") return 0;
+    if (node.kind === AstKind.VarRef) {
+      return aliases.has((node as VarRefExpr).name) ? 1 : 0;
+    }
+    if (node.kind === AstKind.Assignment) {
+      const assignment = node as AssignmentNode;
+      const targetReads = assignment.target.kind === AstKind.Deref
+        ? this.countAliasReads(assignment.target, aliases)
+        : 0;
+      return targetReads + this.countAliasReads(assignment.value, aliases);
+    }
+    if (node.kind === AstKind.VariableDecl) {
+      return this.countAliasReads(
+        (node as VariableDeclNode).initializer,
+        aliases,
+      );
+    }
+
+    let count = 0;
+    for (const [key, value] of Object.entries(node as any)) {
+      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
+        continue;
+      }
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          count += this.countAliasReads(item as AstNode, aliases);
+        }
+      } else if (value && typeof value === "object") {
+        count += this.countAliasReads(value as AstNode, aliases);
+      }
+    }
+    return count;
+  }
+
+  private aliasReadCount(
+    stmts: AstNode[],
+    start: number,
+    aliases: Set<string>,
+  ): number {
+    let reads = 0;
+    for (let index = start; index < stmts.length; index++) {
+      const stmt = stmts[index];
+      if (
+        index > start &&
+        (this.exprContainsCall(stmt) || this.isControlBoundary(stmt))
+      ) {
+        break;
+      }
+      reads += this.countAliasReads(stmt, aliases);
+      const target = stmt instanceof AssignmentNode &&
+          stmt.target instanceof VarRefExpr
+        ? stmt.target.name
+        : stmt instanceof VariableDeclNode
+        ? stmt.name
+        : undefined;
+      if (
+        target &&
+        Array.from(aliases).some((alias) =>
+          this.arch.sameRegister(alias, target)
+        )
+      ) {
+        break;
+      }
+    }
+    return reads;
+  }
+
+  private isControlBoundary(node: AstNode): boolean {
+    return node.kind === AstKind.ExprStmt || node.kind === AstKind.Return ||
+      node.kind === AstKind.If || node.kind === AstKind.Loop ||
+      node.kind === AstKind.Switch || node.kind === AstKind.Goto ||
+      node.kind === AstKind.Label;
+  }
+
   private exprUsesAnyReturnAlias(
     expr: AstNode | undefined,
     aliases: Set<string>,
@@ -588,53 +812,54 @@ export class PrologueEpilogueFilter {
     return expr;
   }
 
-  private findPriorCall(stmts: AstNode[], idx: number): CallExpr | undefined {
+  private findPriorCall(
+    stmts: AstNode[],
+    idx: number,
+  ): { call: CallExpr; index: number } | undefined {
     for (let j = idx - 1; j >= 0; j--) {
       const prev = stmts[j];
       if (prev.kind === AstKind.ExprStmt) {
         const expr = (prev as ExprStmtNode).expr;
-        if (expr?.kind === AstKind.Call) return expr as CallExpr;
+        if (expr?.kind === AstKind.Call) {
+          return { call: expr as CallExpr, index: j };
+        }
       }
-      if (prev.kind === AstKind.Return) break;
+
+      // Calls define the primary return register.  Once that register has
+      // been redefined, an older call can no longer be the producer of the
+      // value used by this return.
+      const target = this.declOrAssignTarget(prev);
+      if (target && this.arch.isPrimaryReturnRegister(target)) break;
+
+      // Do not associate a return with a call from another side-effect or
+      // control-flow region.  A standalone call above is handled before this
+      // boundary check and is therefore always the nearest producer.
+      if (
+        this.exprContainsCall(prev) || this.isControlBoundary(prev) ||
+        prev.kind === AstKind.Break || prev.kind === AstKind.Continue
+      ) {
+        break;
+      }
     }
     return undefined;
   }
 
-  private replaceReturnRegsWithCall(
-    expr: AstNode | undefined,
-    call: CallExpr,
-  ): AstNode | undefined {
-    if (!expr || typeof expr !== "object" || expr === call) return expr;
-
-    if (
-      expr.kind === AstKind.VarRef &&
-      this.arch.isReturnRegister((expr as VarRefExpr).name)
-    ) {
-      return call;
-    }
-
-    for (const [key, value] of Object.entries(expr as any)) {
-      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
-        continue;
-      }
-      if (Array.isArray(value)) {
-        (expr as any)[key] = value.map((item) =>
-          item && typeof item === "object"
-            ? this.replaceReturnRegsWithCall(item as AstNode, call)
-            : item
-        );
-      } else if (value && typeof value === "object") {
-        (expr as any)[key] = this.replaceReturnRegsWithCall(
-          value as AstNode,
-          call,
-        );
-      }
-    }
-
-    return expr;
-  }
-
   removeCallsConsumedByReturn(stmts: AstNode[]): void {
+    for (const stmt of stmts) {
+      if (stmt instanceof IfNode) {
+        this.removeCallsConsumedByReturn(stmt.thenBlock.statements);
+        if (stmt.elseBlock) {
+          this.removeCallsConsumedByReturn(stmt.elseBlock.statements);
+        }
+      } else if (stmt instanceof LoopNode) {
+        this.removeCallsConsumedByReturn(stmt.body.statements);
+      } else if (stmt instanceof SwitchNode) {
+        for (const switchCase of stmt.cases) {
+          this.removeCallsConsumedByReturn(switchCase.body.statements);
+        }
+      }
+    }
+
     for (let i = stmts.length - 1; i >= 0; i--) {
       const s = stmts[i];
       if (s.kind !== AstKind.ExprStmt) continue;

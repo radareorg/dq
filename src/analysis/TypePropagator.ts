@@ -9,14 +9,21 @@ import {
   AssignmentNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   CastExpr,
+  ConditionalExpr,
   ConstExpr,
+  ContinueNode,
   ExprStmtNode,
   FunctionNode,
+  GotoNode,
   IfNode,
+  LabelNode,
   LoopNode,
+  LoopType,
   MemberAccessExpr,
+  MemExpr,
   ReturnNode,
   SwitchCase,
   SwitchNode,
@@ -26,12 +33,8 @@ import {
 } from "../ast/HighLevelAST.ts";
 import {
   ArrayType,
-  EnumType,
   FunctionType,
-  isCommutative,
   PointerType,
-  PrimitiveType,
-  ReferenceType,
   StructType,
   TypeDescriptor,
   TypeKind,
@@ -40,9 +43,43 @@ import { TypeInfo } from "../ir/IR.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import { Logger } from "../utils/Logger.ts";
+import { isReturnReg } from "../arch/ArchUtils.ts";
 
 export interface TypePropagatorOptions {
   getFunctionType?: (name: string) => any;
+  /** Parse semantic typedefs while preserving their public spelling. */
+  parseType?: (type: unknown) => any;
+  /** Target pointer width in bits (defaults to the common 64-bit ABI). */
+  pointerBits?: number;
+  /** Register-profile-aware return-register predicate. */
+  isReturnRegister?: (name: string) => boolean;
+  /** Register-profile-aware raw-register predicate. */
+  isRegister?: (name: string) => boolean;
+  /** Optional domain-specific resolver for compatible named type facts. */
+  resolveTypeConstraints?: (types: readonly any[]) => any;
+  /** Optional domain-specific least-upper-bound resolver for value flow. */
+  joinSemanticTypes?: (types: readonly any[]) => any;
+  /** Register-profile-aware storage alias predicate (for example x0/w0). */
+  sameRegister?: (left: string, right: string) => boolean;
+  /** Register view width used for directional zero propagation. */
+  registerBitWidth?: (name: string) => number;
+}
+
+interface ResolvedCallType {
+  returnType?: any;
+  parameterTypes: any[];
+}
+
+interface TypeFacts {
+  valueFacts: Map<string, any>;
+  memoryFacts: Map<string, any>;
+  constantFacts: Map<string, number>;
+}
+
+interface TypeFlowState extends TypeFacts {
+  reachable: boolean;
+  breakFacts: TypeFacts[];
+  continueFacts: TypeFacts[];
 }
 
 // Operators whose result is a boolean: equality/relational comparisons and
@@ -58,6 +95,10 @@ const BOOLEAN_OPERATORS = new Set([
   "||",
 ]);
 
+/** Null is the bottom element for pointer-valued memory flow. */
+const NULL_POINTER_FACT = Symbol("null-pointer-fact");
+const NO_ORIGINAL_TYPE = Symbol("no-original-type");
+
 export class TypePropagator {
   private log = new Logger("TypePropagator");
   // variable types may be TypeDescriptor or TypeInfo; use any
@@ -65,37 +106,773 @@ export class TypePropagator {
   // Names whose type is authoritative (r2 facts: signature params, afvj
   // declarations). Assignments never overwrite these.
   private declaredVars = new Set<string>();
-  private fnType?: FunctionType;
+  /** Types that are only ABI/display fallbacks and may be refined by use. */
+  private weakVars = new Set<string>();
+  private stableVars = new Set<string>();
+  private parameters = new Map<string, FunctionType["parameters"][number]>();
+  private declarations = new Map<string, VariableDeclNode>();
+  private callTypes = new Map<string, ResolvedCallType | null>();
+  private varConstants = new Map<string, number>();
+  private variableConstraints = new Map<string, Map<string, any>>();
+  private currentValueFacts = new Map<string, any>();
+  private currentMemoryFacts = new Map<string, any>();
+  private labelSeedFacts = new Map<string, TypeFacts>();
+  private nextLabelFacts = new Map<string, TypeFacts[]>();
+  private originalMemoryTypes = new WeakMap<MemExpr, any>();
 
   constructor(private options: TypePropagatorOptions = {}) {}
 
   propagate(fn: FunctionNode): void {
     this.log.info(`Propagating types for function ${fn.name}`);
+    this.varTypes.clear();
+    this.declaredVars.clear();
+    this.weakVars.clear();
+    this.stableVars.clear();
+    this.parameters.clear();
+    this.declarations.clear();
+    this.callTypes.clear();
+    this.varConstants.clear();
+    this.variableConstraints.clear();
+    this.currentValueFacts.clear();
+    this.currentMemoryFacts.clear();
+    this.labelSeedFacts.clear();
+    this.nextLabelFacts.clear();
+    this.originalMemoryTypes = new WeakMap();
+
     // Initialize variable types from signature
-    this.fnType = fn.signature;
     for (const param of fn.signature.parameters) {
       this.varTypes.set(param.name, param.type);
-      this.declaredVars.add(param.name);
+      this.parameters.set(param.name, param);
+      this.stableVars.add(param.name);
+      if (param.weakType) this.weakVars.add(param.name);
+      else this.declaredVars.add(param.name);
     }
     // Initialize from local declarations. A weak (register-width / fallback)
     // type is a display default, not a recovered fact, so it is seeded but
     // NOT marked authoritative — inference may refine it.
     this.collectVarDecls(fn.body).forEach((v) => {
       this.varTypes.set(v.name, v.typeDesc);
-      if (!(v as any).weakType) this.declaredVars.add(v.name);
+      this.declarations.set(v.name, v);
+      if (!this.isRegister(v.name)) this.stableVars.add(v.name);
+      if ((v as any).weakType) this.weakVars.add(v.name);
+      else {
+        this.declaredVars.add(v.name);
+      }
     });
 
-    // Traverse AST and infer types
-    this.inferBlock(fn.body);
+    // API prototypes and dereference widths constrain their producers. Run
+    // to a small fixed point before forward inference so uses that appear
+    // before the constraining call receive the refined type as well.
+    // Bound convergence by the number of storages rather than an arbitrary
+    // copy-chain depth; a storage may promote from width -> void* -> T*.
+    const maxConstraintPasses = Math.max(1, this.varTypes.size * 2 + 1);
+    for (let pass = 0; pass < maxConstraintPasses; pass++) {
+      if (!this.collectBlockConstraints(fn.body)) break;
+    }
+
+    // Traverse the AST to a small data-flow fixed point. Forward gotos are
+    // available in the same pass; backward gotos seed the next pass.
+    const flowNodes = this.countFlowNodes(fn.body);
+    // Label facts form a finite-height lattice. The square covers propagation
+    // across a chain of back edges while every tracked storage is promoted
+    // from unknown to concrete to conflicting.
+    const maxFlowPasses = Math.max(8, (flowNodes + 1) ** 2 * 3);
+    let flowConverged = false;
+    for (let pass = 0; pass < maxFlowPasses; pass++) {
+      this.currentValueFacts.clear();
+      this.currentMemoryFacts.clear();
+      this.varConstants.clear();
+      this.nextLabelFacts.clear();
+      this.inferBlock(fn.body);
+
+      const nextSeeds = new Map<string, TypeFacts>();
+      const labels = new Set([
+        ...this.labelSeedFacts.keys(),
+        ...this.nextLabelFacts.keys(),
+      ]);
+      for (const label of labels) {
+        const arrivals = [...(this.nextLabelFacts.get(label) ?? [])];
+        const previous = this.labelSeedFacts.get(label);
+        if (previous) arrivals.push(previous);
+        if (arrivals.length > 0) {
+          nextSeeds.set(label, this.mergeFacts(arrivals));
+        }
+      }
+      const converged = this.factMapsEqual(this.labelSeedFacts, nextSeeds);
+      this.labelSeedFacts = nextSeeds;
+      if (converged) {
+        flowConverged = true;
+        break;
+      }
+    }
+    if (!flowConverged) {
+      throw new Error(
+        `type flow did not converge after ${maxFlowPasses} passes`,
+      );
+    }
 
     // Set return type from Return nodes if possible
     this.inferReturnType(fn);
   }
 
-  private inferBlock(block: BlockNode): void {
-    for (const stmt of block.statements) {
-      this.inferStmt(stmt);
+  private collectBlockConstraints(block: BlockNode): boolean {
+    let changed = false;
+    for (let index = 0; index < block.statements.length; index++) {
+      changed = this.collectStatementConstraints(
+        block.statements[index],
+        block,
+        index,
+      ) || changed;
     }
+    return changed;
+  }
+
+  private collectStatementConstraints(
+    node: any,
+    block: BlockNode,
+    index: number,
+  ): boolean {
+    let changed = false;
+    if (node instanceof ExprStmtNode) {
+      return this.collectExpressionConstraints(node.expr, block, index);
+    }
+    if (node instanceof AssignmentNode) {
+      changed = this.collectExpressionConstraints(node.value, block, index) ||
+        changed;
+      changed = this.collectExpressionConstraints(node.target, block, index) ||
+        changed;
+
+      if (node.target instanceof VarRefExpr) {
+        const sourceType = this.knownExpressionTypeAtUse(
+          node.value,
+          block,
+          index,
+        );
+        if (this.stableVars.has(node.target.name) && sourceType) {
+          changed = this.refineVariable(node.target.name, sourceType) ||
+            changed;
+        }
+        const targetType = this.varTypes.get(node.target.name);
+        if (targetType && node.value instanceof VarRefExpr) {
+          changed = this.constrainValueAtUse(
+            node.value,
+            targetType,
+            block,
+            index,
+          ) || changed;
+        }
+      } else if (node.target instanceof MemExpr) {
+        const pointee = this.memoryValueType(node.target) ??
+          this.knownExpressionTypeAtUse(node.value, block, index);
+        if (pointee) {
+          changed = this.constrainValueAtUse(
+            node.target.expr,
+            this.pointerTo(pointee),
+            block,
+            index,
+          ) || changed;
+        }
+      }
+      return changed;
+    }
+    if (node instanceof VariableDeclNode) {
+      if (!node.initializer) return false;
+      changed = this.collectExpressionConstraints(
+        node.initializer,
+        block,
+        index,
+      ) || changed;
+      const initType = this.knownExpressionTypeAtUse(
+        node.initializer,
+        block,
+        index,
+      );
+      if (initType && this.stableVars.has(node.name)) {
+        changed = this.refineVariable(node.name, initType) || changed;
+      }
+      const declaredType = this.varTypes.get(node.name);
+      if (declaredType && node.initializer instanceof VarRefExpr) {
+        changed = this.constrainValueAtUse(
+          node.initializer,
+          declaredType,
+          block,
+          index,
+        ) || changed;
+      }
+      return changed;
+    }
+    if (node instanceof ReturnNode) {
+      return node.expr
+        ? this.collectExpressionConstraints(node.expr, block, index)
+        : false;
+    }
+    if (node instanceof IfNode) {
+      changed =
+        this.collectExpressionConstraints(node.condition, block, index) ||
+        changed;
+      changed = this.collectBlockConstraints(node.thenBlock) || changed;
+      if (node.elseBlock) {
+        changed = this.collectBlockConstraints(node.elseBlock) || changed;
+      }
+      return changed;
+    }
+    if (node instanceof LoopNode) {
+      if (node.init) {
+        changed = this.collectStatementConstraints(node.init, block, index) ||
+          changed;
+      }
+      if (node.condition) {
+        changed = this.collectExpressionConstraints(
+          node.condition,
+          block,
+          index,
+        ) || changed;
+      }
+      if (node.iter) {
+        changed = this.collectStatementConstraints(node.iter, block, index) ||
+          changed;
+      }
+      return this.collectBlockConstraints(node.body) || changed;
+    }
+    if (node instanceof SwitchNode) {
+      changed = this.collectExpressionConstraints(node.expr, block, index) ||
+        changed;
+      for (const switchCase of node.cases) {
+        changed = this.collectBlockConstraints(switchCase.body) || changed;
+      }
+    }
+    return changed;
+  }
+
+  private collectExpressionConstraints(
+    expr: any,
+    block: BlockNode,
+    index: number,
+  ): boolean {
+    if (!expr) return false;
+    let changed = false;
+    if (expr instanceof CallExpr) {
+      const signature = this.lookupCallType(expr.func);
+      for (let argIndex = 0; argIndex < expr.args.length; argIndex++) {
+        const arg = expr.args[argIndex];
+        changed = this.collectExpressionConstraints(arg, block, index) ||
+          changed;
+        const expected = signature?.parameterTypes[argIndex];
+        if (expected) {
+          changed = this.constrainValueAtUse(
+            arg,
+            expected,
+            block,
+            index,
+          ) || changed;
+        }
+      }
+      return changed;
+    }
+    if (expr instanceof BinaryExpr) {
+      changed = this.collectExpressionConstraints(expr.left, block, index) ||
+        changed;
+      return this.collectExpressionConstraints(expr.right, block, index) ||
+        changed;
+    }
+    if (expr instanceof UnaryExpr || expr instanceof CastExpr) {
+      return this.collectExpressionConstraints(
+        expr instanceof UnaryExpr ? expr.operand : expr.expr,
+        block,
+        index,
+      );
+    }
+    if (expr instanceof ConditionalExpr) {
+      changed = this.collectExpressionConstraints(
+        expr.condition,
+        block,
+        index,
+      ) || changed;
+      changed = this.collectExpressionConstraints(
+        expr.whenTrue,
+        block,
+        index,
+      ) || changed;
+      return this.collectExpressionConstraints(
+        expr.whenFalse,
+        block,
+        index,
+      ) || changed;
+    }
+    if (expr instanceof MemberAccessExpr) {
+      return this.collectExpressionConstraints(expr.object, block, index);
+    }
+    if (expr instanceof ArrayAccessExpr) {
+      changed = this.collectExpressionConstraints(expr.array, block, index) ||
+        changed;
+      return this.collectExpressionConstraints(expr.index, block, index) ||
+        changed;
+    }
+    if (expr instanceof MemExpr) {
+      const pointee = this.memoryValueType(expr);
+      return pointee
+        ? this.constrainValueAtUse(
+          expr.expr,
+          this.pointerTo(pointee),
+          block,
+          index,
+        )
+        : this.collectExpressionConstraints(expr.expr, block, index);
+    }
+    return false;
+  }
+
+  /** Constrain the source-level storage that reaches this particular use. */
+  private constrainValueAtUse(
+    expr: any,
+    expected: any,
+    block: BlockNode,
+    index: number,
+    seen = new Set<string>(),
+  ): boolean {
+    if (expr instanceof CastExpr) return false; // an explicit cast is a boundary
+    if (!(expr instanceof VarRefExpr)) return false;
+    if (seen.has(expr.name)) return false;
+    seen.add(expr.name);
+
+    if (this.stableVars.has(expr.name)) {
+      const wasWeak = this.weakVars.has(expr.name);
+      let changed = this.refineVariable(expr.name, expected);
+      if (!wasWeak) return changed;
+      const reaching = this.reachingValue(block, index, expr.name);
+      if (reaching) {
+        changed = this.constrainValueAtUse(
+          reaching.value,
+          expected,
+          block,
+          reaching.index,
+          seen,
+        ) || changed;
+      }
+      return changed;
+    }
+
+    const reaching = this.reachingValue(block, index, expr.name);
+    if (reaching) {
+      return this.constrainValueAtUse(
+        reaching.value,
+        expected,
+        block,
+        reaching.index,
+        seen,
+      );
+    }
+    return false;
+  }
+
+  /** Last same-block assignment is a safe, path-local reaching definition. */
+  private reachingValue(
+    block: BlockNode,
+    before: number,
+    name: string,
+  ): { value: any; index: number } | undefined {
+    for (let index = before - 1; index >= 0; index--) {
+      const stmt = block.statements[index];
+      if (
+        stmt instanceof AssignmentNode &&
+        stmt.target instanceof VarRefExpr &&
+        this.sameRegister(stmt.target.name, name)
+      ) {
+        if (
+          stmt.value instanceof VarRefExpr &&
+          this.sameRegister(stmt.value.name, name)
+        ) {
+          return undefined;
+        }
+        return { value: stmt.value, index };
+      }
+      if (
+        stmt instanceof VariableDeclNode && this.sameRegister(stmt.name, name)
+      ) {
+        return stmt.initializer
+          ? { value: stmt.initializer, index }
+          : undefined;
+      }
+      if (
+        stmt instanceof IfNode || stmt instanceof LoopNode ||
+        stmt instanceof SwitchNode || stmt instanceof GotoNode ||
+        stmt instanceof LabelNode || stmt instanceof ReturnNode ||
+        stmt instanceof BreakNode || stmt instanceof ContinueNode
+      ) {
+        // A flattened backward scan cannot prove which definition leaves a
+        // preceding control-flow region or crosses a control-flow boundary.
+        // Stop rather than inventing a reaching definition.
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+
+  private knownExpressionType(expr: any): any {
+    if (!expr) return undefined;
+    if (expr instanceof VarRefExpr) {
+      return this.varTypes.get(expr.name) ?? expr.typeInfo;
+    }
+    if (expr instanceof CallExpr) {
+      return expr.typeInfo ?? this.lookupCallType(expr.func)?.returnType;
+    }
+    if (expr instanceof CastExpr) return expr.toType;
+    if (expr instanceof MemExpr) return this.memoryValueType(expr);
+    if (expr instanceof ConstExpr) {
+      return expr.typeInfo ?? this.inferConstType(expr.value);
+    }
+    return expr.typeInfo;
+  }
+
+  private knownExpressionTypeAtUse(
+    expr: any,
+    block: BlockNode,
+    index: number,
+  ): any {
+    if (!(expr instanceof VarRefExpr) || this.stableVars.has(expr.name)) {
+      return this.knownExpressionType(expr);
+    }
+    for (let cursor = index - 1; cursor >= 0; cursor--) {
+      const stmt = block.statements[cursor];
+      if (
+        stmt instanceof AssignmentNode &&
+        stmt.target instanceof VarRefExpr &&
+        this.sameRegister(stmt.target.name, expr.name)
+      ) {
+        return this.knownExpressionTypeAtUse(stmt.value, block, cursor);
+      }
+      if (
+        this.isReturnRegister(expr.name) && stmt instanceof ExprStmtNode &&
+        stmt.expr instanceof CallExpr
+      ) {
+        return this.lookupCallType(stmt.expr.func)?.returnType;
+      }
+      if (
+        stmt instanceof IfNode || stmt instanceof LoopNode ||
+        stmt instanceof SwitchNode
+      ) {
+        return this.knownExpressionType(expr);
+      }
+    }
+    return this.knownExpressionType(expr);
+  }
+
+  private memoryValueType(expr: MemExpr): any {
+    // MemExpr.typeInfo describes the value loaded from/stored through the
+    // address, not the address itself. A pointer-valued load must therefore
+    // remain a pointer (for example, loading `char *` from `char **`).
+    if (!this.originalMemoryTypes.has(expr)) {
+      this.originalMemoryTypes.set(
+        expr,
+        expr.typeInfo ?? NO_ORIGINAL_TYPE,
+      );
+    }
+    const original = this.originalMemoryTypes.get(expr);
+    return original === NO_ORIGINAL_TYPE ? undefined : original;
+  }
+
+  private pointerTo(type: any): TypeInfo {
+    const pointee = type instanceof TypeInfo
+      ? type
+      : new TypeInfo(type?.name || "void", this.typeSize(type));
+    return new TypeInfo(
+      `${pointee.name} *`,
+      this.pointerBits(),
+      true,
+      false,
+      undefined,
+      pointee,
+    );
+  }
+
+  private refineVariable(name: string, expected: any): boolean {
+    if (!expected?.name) return false;
+    const current = this.varTypes.get(name);
+    let replacement = expected;
+    let addedConstraint = false;
+    if (this.weakVars.has(name)) {
+      if (this.isAbiWidthType(expected)) return false;
+      let constraints = this.variableConstraints.get(name);
+      if (!constraints) {
+        constraints = new Map();
+        this.variableConstraints.set(name, constraints);
+      }
+      const key = `${expected.name}|${this.isPointerType(expected)}`;
+      addedConstraint = !constraints.has(key);
+      constraints.set(key, expected);
+      replacement = this.resolveVariableConstraints(constraints);
+    } else if (current?.name) {
+      // Explicit/debug declarations are authoritative boundaries.
+      return false;
+    }
+
+    const changed = !this.sameType(current, replacement);
+    if (!changed) return addedConstraint;
+    this.varTypes.set(name, replacement);
+    const parameter = this.parameters.get(name);
+    if (parameter) parameter.type = replacement;
+    const declaration = this.declarations.get(name);
+    if (declaration) declaration.typeDesc = replacement;
+    this.declaredVars.add(name);
+    this.stableVars.add(name);
+    return true;
+  }
+
+  private resolveVariableConstraints(constraints: Map<string, any>): any {
+    const values = Array.from(constraints.values()).sort((left, right) =>
+      String(left.name).localeCompare(String(right.name))
+    );
+    return this.mergeTypes(values, this.options.resolveTypeConstraints);
+  }
+
+  private sameType(left: any, right: any): boolean {
+    return left?.name === right?.name &&
+      !!left?.isPointer === !!right?.isPointer &&
+      left?.kind === right?.kind;
+  }
+
+  private isAbiWidthType(type: any): boolean {
+    return /^u?int(?:8|16|32|64|128)_t$/.test(type?.name || "");
+  }
+
+  private isVoidPointer(type: any): boolean {
+    return this.isPointerType(type) && /^void\s*\*/.test(type?.name || "");
+  }
+
+  private voidPointer(): TypeInfo {
+    return new TypeInfo(
+      "void *",
+      this.pointerBits(),
+      true,
+      false,
+      undefined,
+      new TypeInfo("void", 0),
+    );
+  }
+
+  private conflictingPointer(): TypeInfo {
+    const type = this.voidPointer();
+    (type as any).conflictingPointerTypes = true;
+    return type;
+  }
+
+  private isConflictingPointer(type: any): boolean {
+    return !!type?.conflictingPointerTypes;
+  }
+
+  private inferBlock(
+    block: BlockNode,
+    incoming: TypeFacts = {
+      valueFacts: new Map<string, any>(),
+      memoryFacts: new Map<string, any>(),
+      constantFacts: new Map<string, number>(),
+    },
+    initiallyReachable = true,
+  ): TypeFlowState {
+    const previousValueFacts = this.currentValueFacts;
+    const previousMemoryFacts = this.currentMemoryFacts;
+    const previousConstantFacts = this.varConstants;
+    let facts = this.cloneFacts(incoming);
+    let reachable = initiallyReachable;
+    // Structuring may leave sibling returns in a flattened list after a
+    // return. Preserve those historical alternatives, but not statements
+    // made unreachable by an explicit transfer such as goto/break/continue.
+    let explicitlyUnreachable = !initiallyReachable;
+    const breakFacts: TypeFacts[] = [];
+    const continueFacts: TypeFacts[] = [];
+
+    for (const node of block.statements) {
+      if (node instanceof LabelNode) {
+        const arrivals = [...(this.nextLabelFacts.get(node.name) ?? [])];
+        const seed = this.labelSeedFacts.get(node.name);
+        if (seed) arrivals.push(seed);
+        if (reachable) arrivals.push(facts);
+        if (arrivals.length > 0) {
+          facts = this.mergeFacts(arrivals);
+          reachable = true;
+          explicitlyUnreachable = false;
+        }
+        continue;
+      }
+      if (!reachable) {
+        // Multiple returns may appear linearly after structuring even though
+        // each belongs to a distinct native path. Type all of them without
+        // reviving the terminated flow.
+        if (node instanceof ReturnNode && !explicitlyUnreachable) {
+          this.setCurrentFacts(facts);
+          this.inferStmt(node);
+        } else if (node instanceof ReturnNode) {
+          (node as any).flowUnreachable = true;
+        }
+        continue;
+      }
+
+      this.setCurrentFacts(facts);
+      if (node instanceof IfNode) {
+        this.inferExpr(node.condition);
+        const staticCondition = this.staticConditionTruth(node.condition);
+        let thenFlow: TypeFlowState;
+        let elseFlow: TypeFlowState;
+        if (staticCondition === true) {
+          thenFlow = this.inferBlock(node.thenBlock, facts);
+          if (node.elseBlock) this.markReturnsUnreachable(node.elseBlock);
+          elseFlow = this.unreachableFlow(facts);
+        } else if (staticCondition === false) {
+          this.markReturnsUnreachable(node.thenBlock);
+          thenFlow = this.unreachableFlow(facts);
+          elseFlow = node.elseBlock
+            ? this.inferBlock(node.elseBlock, facts)
+            : this.flowFromFacts(facts);
+        } else {
+          thenFlow = this.inferBlock(node.thenBlock, facts);
+          elseFlow = node.elseBlock
+            ? this.inferBlock(node.elseBlock, facts)
+            : this.flowFromFacts(facts);
+        }
+        breakFacts.push(...thenFlow.breakFacts, ...elseFlow.breakFacts);
+        continueFacts.push(
+          ...thenFlow.continueFacts,
+          ...elseFlow.continueFacts,
+        );
+        const outgoing = [thenFlow, elseFlow].filter((flow) => flow.reachable);
+        reachable = outgoing.length > 0;
+        if (reachable) {
+          facts = this.mergeFacts(
+            outgoing.map((flow) => this.factsFromFlow(flow)),
+          );
+        }
+        continue;
+      }
+      if (node instanceof LoopNode) {
+        if (node.init) this.inferStmt(node.init);
+        facts = this.currentFacts();
+        const entryFacts = this.cloneFacts(facts);
+        const staticCondition = this.staticConditionTruth(node.condition);
+        if (
+          node.loopType !== LoopType.DoWhile && staticCondition === false
+        ) {
+          if (node.condition) this.inferExpr(node.condition);
+          facts = entryFacts;
+          continue;
+        }
+        const headerInputs: TypeFacts[] = [entryFacts];
+        const exits: TypeFacts[] = node.loopType === LoopType.DoWhile ||
+            staticCondition === true
+          ? []
+          : [entryFacts];
+        const loopNodes = this.countFlowNodes(node.body) + 1;
+        const maxLoopPasses = Math.max(8, (loopNodes + 1) ** 2 * 3);
+        let loopConverged = false;
+        for (let pass = 0; pass < maxLoopPasses; pass++) {
+          const headerFacts = this.mergeFacts(headerInputs);
+          this.setCurrentFacts(headerFacts);
+          if (node.condition) this.inferExpr(node.condition);
+          const bodyFlow = this.inferBlock(node.body, headerFacts);
+          exits.push(...bodyFlow.breakFacts);
+
+          const iterInputs: TypeFacts[] = [...bodyFlow.continueFacts];
+          if (bodyFlow.reachable) {
+            iterInputs.push(this.factsFromFlow(bodyFlow));
+          }
+          if (iterInputs.length === 0) {
+            loopConverged = true;
+            break;
+          }
+
+          let iteratedFacts = this.mergeFacts(iterInputs);
+          this.setCurrentFacts(iteratedFacts);
+          if (node.iter) {
+            this.inferStmt(node.iter);
+            iteratedFacts = this.currentFacts();
+          }
+          // A literal-true loop has no condition-false edge. Its only
+          // reachable successor is an explicit break. Conversely, a
+          // literal-false do/while exits after its first iteration.
+          if (staticCondition !== true) exits.push(iteratedFacts);
+          if (staticCondition === false) {
+            loopConverged = true;
+            break;
+          }
+          headerInputs.push(iteratedFacts);
+          const nextHeader = this.mergeFacts(headerInputs);
+          if (this.factsEqual(headerFacts, nextHeader)) {
+            loopConverged = true;
+            break;
+          }
+        }
+        if (!loopConverged) {
+          throw new Error(
+            `loop type flow did not converge after ${maxLoopPasses} passes`,
+          );
+        }
+        reachable = exits.length > 0;
+        if (reachable) facts = this.mergeFacts(exits);
+        else if (staticCondition === true) explicitlyUnreachable = true;
+        continue;
+      }
+      if (node instanceof SwitchNode) {
+        this.inferExpr(node.expr);
+        const entryFacts = this.cloneFacts(facts);
+        const outgoing: TypeFacts[] = node.cases.some((switchCase) =>
+            switchCase.label === "default"
+          )
+          ? []
+          : [entryFacts];
+        let fallthrough: TypeFacts | undefined;
+        for (const switchCase of node.cases) {
+          const caseInput = fallthrough
+            ? this.mergeFacts([entryFacts, fallthrough])
+            : entryFacts;
+          const caseFlow = this.inferBlock(switchCase.body, caseInput);
+          outgoing.push(...caseFlow.breakFacts);
+          continueFacts.push(...caseFlow.continueFacts);
+          fallthrough = caseFlow.reachable
+            ? this.factsFromFlow(caseFlow)
+            : undefined;
+        }
+        if (fallthrough) outgoing.push(fallthrough);
+        reachable = outgoing.length > 0;
+        if (reachable) facts = this.mergeFacts(outgoing);
+        continue;
+      }
+      if (node instanceof GotoNode) {
+        const arrivals = this.nextLabelFacts.get(node.label) ?? [];
+        arrivals.push(this.cloneFacts(facts));
+        this.nextLabelFacts.set(node.label, arrivals);
+        reachable = false;
+        explicitlyUnreachable = true;
+        continue;
+      }
+      if (node instanceof BreakNode) {
+        breakFacts.push(this.cloneFacts(facts));
+        reachable = false;
+        explicitlyUnreachable = true;
+        continue;
+      }
+      if (node instanceof ContinueNode) {
+        continueFacts.push(this.cloneFacts(facts));
+        reachable = false;
+        explicitlyUnreachable = true;
+        continue;
+      }
+
+      this.inferStmt(node);
+      facts = this.currentFacts();
+      if (node instanceof ReturnNode) {
+        reachable = false;
+        explicitlyUnreachable = false;
+      }
+    }
+
+    this.currentValueFacts = previousValueFacts;
+    this.currentMemoryFacts = previousMemoryFacts;
+    this.varConstants = previousConstantFacts;
+    return {
+      ...facts,
+      reachable,
+      breakFacts,
+      continueFacts,
+    };
   }
 
   private inferStmt(node: any): void {
@@ -104,38 +881,50 @@ export class TypePropagator {
     } else if (node instanceof AssignmentNode) {
       const dst = this.inferExpr(node.target);
       const src = this.inferExpr(node.value);
-      // propagate type: dst variable gets src type if variable, but a
-      // declared (r2-fact) type is authoritative and never overwritten.
-      if (
-        node.target instanceof VarRefExpr &&
-        !this.declaredVars.has(node.target.name)
-      ) {
-        this.varTypes.set(node.target.name, src);
+      if (node.target instanceof VarRefExpr) {
+        const constant = this.constantValue(node.value);
+        this.invalidateValueFacts(node.target.name);
+        if (constant === undefined) this.varConstants.delete(node.target.name);
+        else this.varConstants.set(node.target.name, constant);
+        this.recordValueFact(
+          node.target.name,
+          src,
+          constant === 0,
+        );
+      }
+      if (node.target instanceof MemExpr && src) {
+        const key = this.memoryKey(node.target);
+        if (key) {
+          if (this.constantValue(node.value) === 0) {
+            const previous = this.currentMemoryFacts.get(key);
+            this.currentMemoryFacts.set(
+              key,
+              this.isPointerType(previous) ? previous : NULL_POINTER_FACT,
+            );
+          } else {
+            this.currentMemoryFacts.set(key, src);
+          }
+        }
       }
       node.typeInfo = src;
     } else if (node instanceof ReturnNode) {
       if (node.expr) {
         const t = this.inferExpr(node.expr);
         node.typeInfo = t;
+        (node as any).flowNull = this.constantValue(node.expr) === 0;
       }
-    } else if (node instanceof IfNode) {
-      this.inferExpr(node.condition);
-      this.inferBlock(node.thenBlock);
-      if (node.elseBlock) this.inferBlock(node.elseBlock);
-    } else if (node instanceof LoopNode) {
-      if (node.init) this.inferStmt(node.init);
-      if (node.condition) this.inferExpr(node.condition);
-      if (node.iter) this.inferStmt(node.iter);
-      this.inferBlock(node.body);
-    } else if (node instanceof SwitchNode) {
-      this.inferExpr(node.expr);
-      node.cases.forEach((c) => this.inferStmt(c));
-    } else if (node instanceof SwitchCase) {
-      this.inferBlock(node.body);
+      (node as any).flowUnreachable = false;
     } else if (node instanceof VariableDeclNode) {
+      let initType: any;
+      let constant: number | undefined;
       if (node.initializer) {
-        const initType = this.inferExpr(node.initializer);
+        initType = this.inferExpr(node.initializer);
         node.initializer.typeInfo = initType;
+        constant = this.constantValue(node.initializer);
+      }
+      this.invalidateValueFacts(node.name);
+      if (constant !== undefined) this.varConstants.set(node.name, constant);
+      if (node.initializer) {
         // Refine a weak (register-width) declaration from its initializer: a
         // local initialized with a comparison is a Bool, and one initialized
         // with a decoded string literal is a String, not an int64_t.
@@ -146,10 +935,20 @@ export class TypePropagator {
           node.typeDesc = initType;
           this.varTypes.set(node.name, initType);
           this.declaredVars.add(node.name);
+          this.recordValueFact(
+            node.name,
+            initType,
+            constant === 0,
+          );
           return;
         }
       }
       this.varTypes.set(node.name, node.typeDesc);
+      this.recordValueFact(
+        node.name,
+        initType,
+        constant === 0,
+      );
     }
   }
 
@@ -176,8 +975,16 @@ export class TypePropagator {
       // Known fact (declaration/param/assignment) wins, then any type the
       // structurer already attached; int32 is only a display default and is
       // never recorded in the variable-type map.
-      const t = this.varTypes.get(expr.name) ?? expr.typeInfo ??
-        TypeInfo.integer(32);
+      const declared = this.varTypes.get(expr.name);
+      const evidence = this.valueFactForName(expr.name);
+      const acceptsFlowFact = this.weakVars.has(expr.name) ||
+        !this.declaredVars.has(expr.name) || this.isVoidPointer(declared);
+      const usableEvidence = acceptsFlowFact && evidence &&
+        evidence !== NULL_POINTER_FACT &&
+        (!this.isVoidPointer(declared) || this.isPointerType(evidence));
+      const t = usableEvidence
+        ? evidence
+        : declared ?? expr.typeInfo ?? TypeInfo.integer(32);
       expr.typeInfo = t;
       return t;
     }
@@ -224,6 +1031,19 @@ export class TypePropagator {
       }
       return expr.typeInfo = arrT;
     }
+    if (expr instanceof MemExpr) {
+      const pointerType = this.inferExpr(expr.expr);
+      const key = this.memoryKey(expr);
+      const fact = key ? this.currentMemoryFacts.get(key) : undefined;
+      const pointee = (fact === NULL_POINTER_FACT ? undefined : fact) ||
+        this.memoryValueType(expr) ||
+        (this.isTypeInfoPointer(pointerType)
+          ? pointerType.underlyingType
+          : pointerType?.kind === TypeKind.Pointer
+          ? (pointerType as PointerType).to
+          : undefined);
+      return expr.typeInfo = pointee ?? TypeInfo.integer(32);
+    }
     if (expr instanceof UnaryExpr) {
       const ot = this.inferExpr(expr.operand);
       // Logical negation yields a boolean regardless of its operand's type.
@@ -259,9 +1079,28 @@ export class TypePropagator {
       expr.typeInfo = res;
       return res;
     }
+    if (expr instanceof ConditionalExpr) {
+      this.inferExpr(expr.condition);
+      const whenTrue = this.inferExpr(expr.whenTrue);
+      const whenFalse = this.inferExpr(expr.whenFalse);
+      const staticCondition = this.staticConditionTruth(expr.condition);
+      const trueIsNull = this.constantValue(expr.whenTrue) === 0;
+      const falseIsNull = this.constantValue(expr.whenFalse) === 0;
+      const result = staticCondition === true
+        ? whenTrue
+        : staticCondition === false
+        ? whenFalse
+        : trueIsNull
+        ? whenFalse
+        : falseIsNull
+        ? whenTrue
+        : this.joinTypes(whenTrue, whenFalse) ?? whenTrue ?? whenFalse;
+      expr.typeInfo = result;
+      return result;
+    }
     if (expr instanceof CallExpr) {
       for (const arg of expr.args) this.inferExpr(arg);
-      const known = expr.typeInfo || this.lookupCallReturnType(expr.func);
+      const known = expr.typeInfo || this.lookupCallType(expr.func)?.returnType;
       if (known) {
         expr.typeInfo = known;
         return known;
@@ -279,14 +1118,36 @@ export class TypePropagator {
     return expr.typeInfo ?? TypeInfo.integer(32);
   }
 
-  private lookupCallReturnType(name: string): any {
+  private lookupCallType(name: string): ResolvedCallType | undefined {
+    const cached = this.callTypes.get(name);
+    if (cached !== undefined) return cached ?? undefined;
     const ftype = this.options.getFunctionType?.(name);
-    if (!ftype || typeof ftype !== "object") return undefined;
-    return typeInfoFromCType(ftype.ret ?? ftype.returnType);
+    if (!ftype || typeof ftype !== "object") {
+      this.callTypes.set(name, null);
+      return undefined;
+    }
+    const returnType = this.parseType(ftype.ret ?? ftype.returnType);
+    const args = Array.isArray(ftype.args)
+      ? ftype.args
+      : Array.isArray(ftype.parameters)
+      ? ftype.parameters
+      : [];
+    const parameterTypes = args.map((arg: any) =>
+      this.parseType(arg?.type ?? arg)
+    );
+    const resolved = { returnType, parameterTypes };
+    this.callTypes.set(name, resolved);
+    return resolved;
+  }
+
+  private parseType(type: unknown): any {
+    if (type && typeof type === "object") return type;
+    return this.options.parseType?.(type) ?? typeInfoFromCType(type);
   }
 
   private isBooleanType(t: any): boolean {
-    return t?.name === "bool" || t?.name === "Bool" || t?.name === "int1_t";
+    return t?.name === "bool" || t?.name === "Bool" ||
+      t?.name === "Boolean" || t?.name === "int1_t";
   }
 
   private isPointerType(t: any): boolean {
@@ -306,6 +1167,287 @@ export class TypePropagator {
     return typeof t?.size === "number" && t.size > 0 ? t.size : 32;
   }
 
+  private pointerBits(): number {
+    const bits = Number(this.options.pointerBits);
+    return Number.isFinite(bits) && bits > 0 ? bits : 64;
+  }
+
+  private isReturnRegister(name: string): boolean {
+    return this.options.isReturnRegister?.(name) ?? isReturnReg(name);
+  }
+
+  private isRegister(name: string): boolean {
+    if (this.options.isRegister) return this.options.isRegister(name);
+    return /^(?:[wxvqdsbh]\d+|r\d+[dwb]?|[re]?(?:ax|bx|cx|dx|si|di|bp|sp)|lr|pc)$/i
+      .test(name);
+  }
+
+  private sameRegister(left: string, right: string): boolean {
+    if (this.options.sameRegister) {
+      return this.options.sameRegister(left, right);
+    }
+    if (left === right) return true;
+    const canonical = (name: string): string => {
+      if (/^w\d+$/.test(name)) return `x${name.slice(1)}`;
+      const aliases: Record<string, string> = {
+        eax: "rax",
+        ebx: "rbx",
+        ecx: "rcx",
+        edx: "rdx",
+        esi: "rsi",
+        edi: "rdi",
+        esp: "rsp",
+        ebp: "rbp",
+      };
+      return aliases[name.toLowerCase()] ?? name.toLowerCase();
+    };
+    return canonical(left) === canonical(right);
+  }
+
+  private recordValueFact(
+    name: string,
+    valueType: any,
+    isNull: boolean,
+  ): void {
+    const declared = this.varTypes.get(name);
+    const acceptsFlowFact = this.weakVars.has(name) ||
+      !this.declaredVars.has(name) || this.isVoidPointer(declared);
+    if (!acceptsFlowFact) return;
+    const fact = isNull
+      ? NULL_POINTER_FACT
+      : this.isVoidPointer(declared)
+      ? this.isPointerType(valueType) ? valueType : declared
+      : valueType;
+    if (fact) this.currentValueFacts.set(name, fact);
+  }
+
+  private invalidateValueFacts(name: string): void {
+    for (const existing of this.currentValueFacts.keys()) {
+      if (this.sameRegister(existing, name)) {
+        this.currentValueFacts.delete(existing);
+      }
+    }
+    for (const existing of this.varConstants.keys()) {
+      if (this.sameRegister(existing, name)) this.varConstants.delete(existing);
+    }
+  }
+
+  private valueFactForName(name: string): any {
+    return this.currentValueFacts.get(name);
+  }
+
+  private currentFacts(): TypeFacts {
+    return {
+      valueFacts: new Map(this.currentValueFacts),
+      memoryFacts: new Map(this.currentMemoryFacts),
+      constantFacts: new Map(this.varConstants),
+    };
+  }
+
+  private setCurrentFacts(facts: TypeFacts): void {
+    this.currentValueFacts = new Map(facts.valueFacts);
+    this.currentMemoryFacts = new Map(facts.memoryFacts);
+    this.varConstants = new Map(facts.constantFacts);
+  }
+
+  private cloneFacts(facts: TypeFacts): TypeFacts {
+    return {
+      valueFacts: new Map(facts.valueFacts),
+      memoryFacts: new Map(facts.memoryFacts),
+      constantFacts: new Map(facts.constantFacts),
+    };
+  }
+
+  private factsFromFlow(flow: TypeFlowState): TypeFacts {
+    return {
+      valueFacts: flow.valueFacts,
+      memoryFacts: flow.memoryFacts,
+      constantFacts: flow.constantFacts,
+    };
+  }
+
+  private flowFromFacts(facts: TypeFacts): TypeFlowState {
+    return {
+      ...this.cloneFacts(facts),
+      reachable: true,
+      breakFacts: [],
+      continueFacts: [],
+    };
+  }
+
+  private unreachableFlow(facts: TypeFacts): TypeFlowState {
+    return {
+      ...this.cloneFacts(facts),
+      reachable: false,
+      breakFacts: [],
+      continueFacts: [],
+    };
+  }
+
+  private mergeFacts(states: readonly TypeFacts[]): TypeFacts {
+    return {
+      valueFacts: this.mergeValueFacts(
+        states.map((state) => state.valueFacts),
+      ),
+      memoryFacts: this.mergeMemoryFacts(
+        states.map((state) => state.memoryFacts),
+      ),
+      constantFacts: this.mergeConstantFacts(
+        states.map((state) => state.constantFacts),
+      ),
+    };
+  }
+
+  private mergeValueFacts(
+    states: readonly Map<string, any>[],
+  ): Map<string, any> {
+    const names = new Set<string>();
+    for (const state of states) {
+      for (const name of state.keys()) names.add(name);
+    }
+    const merged = new Map<string, any>();
+    for (const name of names) {
+      const fallback = this.varTypes.get(name);
+      const candidates = states.map((state) => {
+        if (state.has(name)) return state.get(name);
+        // Null is preserved by every common width view of a register. Do not
+        // forward concrete pointer types this way: reading w0 is not the same
+        // typed value as reading x0.
+        for (const [otherName, fact] of state) {
+          if (
+            fact === NULL_POINTER_FACT &&
+            this.zeroWriteDefinesRead(otherName, name)
+          ) {
+            return fact;
+          }
+        }
+        return fallback;
+      });
+      const values = candidates.filter((type) => type !== NULL_POINTER_FACT);
+      const type = values.length > 0 ? this.mergeTypes(values) : candidates[0];
+      if (type) merged.set(name, type);
+    }
+    return merged;
+  }
+
+  private mergeMemoryFacts(
+    states: readonly Map<string, any>[],
+  ): Map<string, any> {
+    if (states.length === 0) return new Map();
+    const merged = new Map<string, any>();
+    for (const [key, first] of states[0]) {
+      if (!states.every((state) => state.has(key))) continue;
+      const candidates = states.map((state) => state.get(key));
+      const values = candidates.filter((type) => type !== NULL_POINTER_FACT);
+      merged.set(
+        key,
+        values.length > 0 ? this.mergeTypes(values) : first,
+      );
+    }
+    return merged;
+  }
+
+  private mergeConstantFacts(
+    states: readonly Map<string, number>[],
+  ): Map<string, number> {
+    if (states.length === 0) return new Map();
+    const merged = new Map<string, number>();
+    const names = new Set<string>();
+    for (const state of states) {
+      for (const name of state.keys()) names.add(name);
+    }
+    for (const name of names) {
+      const values = states.map((state) => {
+        if (state.has(name)) return state.get(name);
+        // Zero survives truncation/zero-extension between common register
+        // views. Other constants need directional architecture semantics.
+        for (const [otherName, value] of state) {
+          if (
+            value === 0 && this.zeroWriteDefinesRead(otherName, name)
+          ) {
+            return 0;
+          }
+        }
+        return undefined;
+      });
+      const value = values[0];
+      if (
+        value !== undefined &&
+        values.every((candidate) => candidate === value)
+      ) {
+        merged.set(name, value);
+      }
+    }
+    return merged;
+  }
+
+  private factMapsEqual(
+    left: ReadonlyMap<string, TypeFacts>,
+    right: ReadonlyMap<string, TypeFacts>,
+  ): boolean {
+    if (left.size !== right.size) return false;
+    for (const [label, facts] of left) {
+      const other = right.get(label);
+      if (!other || !this.factsEqual(facts, other)) return false;
+    }
+    return true;
+  }
+
+  private factsEqual(left: TypeFacts, right: TypeFacts): boolean {
+    return this.valueMapsEqual(left.valueFacts, right.valueFacts) &&
+      this.valueMapsEqual(left.memoryFacts, right.memoryFacts) &&
+      this.valueMapsEqual(left.constantFacts, right.constantFacts);
+  }
+
+  private valueMapsEqual(
+    left: ReadonlyMap<string, any>,
+    right: ReadonlyMap<string, any>,
+  ): boolean {
+    if (left.size !== right.size) return false;
+    for (const [key, value] of left) {
+      if (!right.has(key)) return false;
+      const other = right.get(key);
+      if (value === other) continue;
+      if (
+        !value || !other || typeof value !== "object" ||
+        typeof other !== "object"
+      ) {
+        return false;
+      }
+      if (
+        value?.name !== other?.name || value?.size !== other?.size ||
+        !!value?.isPointer !== !!other?.isPointer ||
+        !!value?.conflictingPointerTypes !==
+          !!other?.conflictingPointerTypes
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Cache memory value flow only for addresses whose spelling denotes stable
+   * storage. A reused raw register such as x0 is not a memory identity.
+   */
+  private memoryKey(expr: MemExpr): string | undefined {
+    return this.isStableMemoryAddress(expr.expr) ? expr.toString() : undefined;
+  }
+
+  private isStableMemoryAddress(expr: any): boolean {
+    if (expr instanceof ConstExpr) return typeof expr.value === "number";
+    if (expr instanceof VarRefExpr) {
+      return /^(?:fp|bp|ebp|rbp|0x[0-9a-f]+)$/i.test(expr.name) ||
+        /^(?:global|obj|reloc|section|str|sym)\b/i.test(expr.name);
+    }
+    if (expr instanceof BinaryExpr) {
+      return this.isStableMemoryAddress(expr.left) &&
+        this.isStableMemoryAddress(expr.right);
+    }
+    if (expr instanceof CastExpr) return this.isStableMemoryAddress(expr.expr);
+    return false;
+  }
+
   private inferConstType(val: number | string): any {
     if (typeof val === "number") {
       return TypeInfo.integer(32);
@@ -313,13 +1455,82 @@ export class TypePropagator {
     return {/* unknown */} as TypeDescriptor;
   }
 
+  private constantValue(expr: any): number | undefined {
+    if (expr instanceof ConstExpr && typeof expr.value === "number") {
+      return expr.value;
+    }
+    if (expr instanceof VarRefExpr) {
+      const exact = this.varConstants.get(expr.name);
+      if (exact !== undefined) return exact;
+      for (const [name, value] of this.varConstants) {
+        if (value === 0 && this.zeroWriteDefinesRead(name, expr.name)) return 0;
+      }
+      return undefined;
+    }
+    if (expr instanceof CastExpr) return this.constantValue(expr.expr);
+    return undefined;
+  }
+
+  /**
+   * A zero written through a wider register is visible through narrower
+   * aliases. The reverse is only valid for architectural zero-extending
+   * 32-bit views (AArch64 wN and x86-64 e*), never for partial views such as
+   * al/ax.
+   */
+  private zeroWriteDefinesRead(written: string, read: string): boolean {
+    if (written === read) return true;
+    if (!this.sameRegister(written, read)) return false;
+    const writtenBits = this.registerBitWidth(written);
+    const readBits = this.registerBitWidth(read);
+    if (writtenBits >= readBits) return true;
+    if (writtenBits !== 32 || readBits !== 64) return false;
+    return (/^w\d+$/i.test(written) && /^x\d+$/i.test(read)) ||
+      (/^e(?:ax|bx|cx|dx|si|di|bp|sp)$/i.test(written) &&
+        /^r(?:ax|bx|cx|dx|si|di|bp|sp)$/i.test(read));
+  }
+
+  private registerBitWidth(name: string): number {
+    const configured = this.options.registerBitWidth?.(name);
+    if (configured && configured > 0) return configured;
+    if (/^(?:[abcd][lh]|[sd]il|bpl|spl)$/i.test(name)) return 8;
+    if (/^(?:[abcd]x|si|di|bp|sp)$/i.test(name)) return 16;
+    if (/^(?:w\d+|e(?:ax|bx|cx|dx|si|di|bp|sp))$/i.test(name)) return 32;
+    if (/^(?:x\d+|r(?:ax|bx|cx|dx|si|di|bp|sp))$/i.test(name)) return 64;
+    return this.pointerBits();
+  }
+
+  /**
+   * Only fold conditions whose truth is intrinsic to the expression. A
+   * variable that happens to be constant on loop entry may be redefined by
+   * the body, so it cannot remove a loop edge safely.
+   */
+  private staticConditionTruth(expr: any): boolean | undefined {
+    if (expr === undefined) return true;
+    if (expr instanceof CastExpr) return this.staticConditionTruth(expr.expr);
+    if (expr instanceof ConstExpr && typeof expr.value === "number") {
+      return expr.value !== 0;
+    }
+    return undefined;
+  }
+
+  private markReturnsUnreachable(node: any): void {
+    const returns: ReturnNode[] = [];
+    this.collectReturns(node, returns);
+    for (const returned of returns) (returned as any).flowUnreachable = true;
+  }
+
   private inferReturnType(fn: FunctionNode): void {
-    // gather all ReturnNode types
-    const types: TypeDescriptor[] = [];
-    this.collectReturnTypes(fn.body, types);
-    if (types.length > 0) {
-      // unify return types
-      const ret = types[0];
+    const returns: ReturnNode[] = [];
+    this.collectReturns(fn.body, returns);
+    const reachable = returns.filter((node) => !(node as any).flowUnreachable);
+    const meaningful = reachable.filter((node) => !(node as any).synthetic);
+    const candidates = meaningful.length > 0 ? meaningful : reachable;
+    const ret = this.mergeTypes(
+      candidates
+        .filter((node) => node.typeInfo && !this.isNullReturn(node))
+        .map((node) => node.typeInfo),
+    );
+    if (ret) {
       fn.typeInfo = ret;
       // Refine the rendered signature only when r2 had no return type; an
       // afsj-provided type is authoritative.
@@ -333,37 +1544,117 @@ export class TypePropagator {
     }
   }
 
+  /** Conservative, order-independent join for return/conditional values. */
+  private joinTypes(left: any, right: any): any {
+    return this.mergeTypes([left, right]);
+  }
+
+  private mergeTypes(
+    types: readonly any[],
+    semanticResolver = this.options.joinSemanticTypes,
+  ): any {
+    const values = types.filter((type) => type !== undefined && type !== null);
+    if (values.length === 0) return undefined;
+    if (values.some((type) => this.isConflictingPointer(type))) {
+      return this.conflictingPointer();
+    }
+
+    const pointers = values.filter((type) => this.isPointerType(type));
+    if (pointers.length > 0) {
+      if (pointers.length !== values.length) return this.conflictingPointer();
+      const concrete = pointers.filter((type) => !this.isVoidPointer(type));
+      if (concrete.length === 0) return pointers[0];
+
+      const unique = new Map<string, any>();
+      for (const type of concrete) {
+        unique.set(
+          `${type.name}|${type.kind ?? ""}|${!!type.isPointer}`,
+          type,
+        );
+      }
+      if (unique.size === 1) return unique.values().next().value;
+      const semantic = semanticResolver?.(Array.from(unique.values()));
+      return semantic ?? this.conflictingPointer();
+    }
+
+    if (values.every((type) => this.isBooleanType(type))) {
+      return TypeInfo.boolean();
+    }
+    return [...values].sort((left, right) =>
+      this.typeSize(right) - this.typeSize(left) ||
+      String(left.name || "").localeCompare(String(right.name || ""))
+    )[0];
+  }
+
+  private isNullReturn(node: ReturnNode): boolean {
+    return (node as any).flowNull === true ||
+      (!!node.expr && this.isNullExpression(node.expr));
+  }
+
+  private isNullExpression(expr: any): boolean {
+    if (!(expr instanceof ConstExpr)) return false;
+    const value: unknown = expr.value;
+    return (typeof value === "number" && value === 0) ||
+      (typeof value === "bigint" && value === 0n);
+  }
+
   private collectVarDecls(node: any): VariableDeclNode[] {
     const out: VariableDeclNode[] = [];
     this.collectVarDeclNodes(node, out);
     return out;
   }
 
-  private collectReturnTypes(node: any, out: TypeDescriptor[]): void {
+  private countFlowNodes(node: any): number {
+    if (!node || typeof node !== "object") return 0;
+    if (node instanceof BlockNode) {
+      return 1 + node.statements.reduce(
+        (count, statement) => count + this.countFlowNodes(statement),
+        0,
+      );
+    }
+    if (node instanceof IfNode) {
+      return 1 + this.countFlowNodes(node.thenBlock) +
+        this.countFlowNodes(node.elseBlock);
+    }
+    if (node instanceof LoopNode) {
+      return 1 + this.countFlowNodes(node.init) +
+        this.countFlowNodes(node.iter) + this.countFlowNodes(node.body);
+    }
+    if (node instanceof SwitchNode) {
+      return 1 + node.cases.reduce(
+        (count, switchCase) => count + this.countFlowNodes(switchCase),
+        0,
+      );
+    }
+    if (node instanceof SwitchCase) return 1 + this.countFlowNodes(node.body);
+    return 1;
+  }
+
+  private collectReturns(node: any, out: ReturnNode[]): void {
     if (!node || typeof node !== "object") return;
     if (node instanceof ReturnNode) {
-      if (node.typeInfo) out.push(node.typeInfo);
+      out.push(node);
       return;
     }
     if (node instanceof BlockNode) {
-      node.statements.forEach((stmt) => this.collectReturnTypes(stmt, out));
+      node.statements.forEach((stmt) => this.collectReturns(stmt, out));
       return;
     }
     if (node instanceof IfNode) {
-      this.collectReturnTypes(node.thenBlock, out);
-      this.collectReturnTypes(node.elseBlock, out);
+      this.collectReturns(node.thenBlock, out);
+      this.collectReturns(node.elseBlock, out);
       return;
     }
     if (node instanceof LoopNode) {
-      this.collectReturnTypes(node.body, out);
+      this.collectReturns(node.body, out);
       return;
     }
     if (node instanceof SwitchNode) {
-      node.cases.forEach((c) => this.collectReturnTypes(c, out));
+      node.cases.forEach((c) => this.collectReturns(c, out));
       return;
     }
     if (node instanceof SwitchCase) {
-      this.collectReturnTypes(node.body, out);
+      this.collectReturns(node.body, out);
     }
   }
 

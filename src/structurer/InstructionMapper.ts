@@ -46,8 +46,11 @@ import { ExprMapper } from "./ExprMapper.ts";
 import { CallArgRecovery } from "./CallArgRecovery.ts";
 import { CallSiteFact } from "./CallSiteFact.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
-import { isObjectiveCMessageSend } from "../objc/ObjectiveCMessage.ts";
-import { coreFoundationCallInfo } from "../corefoundation/CoreFoundation.ts";
+import { isObjectiveCMessageSend } from "../semantics/ObjectiveCMessage.ts";
+import {
+  coreFoundationCallInfo,
+  coreFoundationTypeInfo,
+} from "../semantics/CoreFoundation.ts";
 
 /**
  * Context for instruction mapping
@@ -750,8 +753,25 @@ export class InstructionMapper {
     try {
       const coreFoundation = coreFoundationCallInfo(fnName);
       if (coreFoundation) {
-        const retType = this.parseCType(coreFoundation.returnType);
+        const pointerBits = this.ctx.callArgRecovery.archModel()
+          .stackSlotSize() * 8;
+        const retType = coreFoundationTypeInfo(
+          coreFoundation.returnType,
+          pointerBits,
+        );
         if (retType) callNode.typeInfo = retType;
+        for (
+          let index = 0;
+          index <
+            Math.min(callNode.args.length, coreFoundation.parameters.length);
+          index++
+        ) {
+          const argType = coreFoundationTypeInfo(
+            coreFoundation.parameters[index].type,
+            pointerBits,
+          );
+          if (argType) callNode.args[index].typeInfo = argType;
+        }
         if (
           !coreFoundation.variadic &&
           callNode.args.length > coreFoundation.argumentCount

@@ -112,6 +112,8 @@ export class IRConstant implements IROperand {
 }
 
 /** Memory reference operand (base + index*scale + offset) */
+export type MemorySizeUnit = "bits" | "bytes";
+
 export class IRMemoryRef implements IROperand {
   constructor(
     public base?: IRRegister,
@@ -120,6 +122,8 @@ export class IRMemoryRef implements IROperand {
     public scale = 1,
     public size?: BitSize,
     public typeInfo?: TypeInfo,
+    /** Unit of `size`; raw ESIL/opex widths are byte counts. */
+    public sizeUnit: MemorySizeUnit = "bits",
   ) {}
   toString(): string {
     const parts: string[] = [];

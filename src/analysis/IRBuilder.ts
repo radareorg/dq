@@ -324,6 +324,8 @@ export class IRBuilder {
                   undefined,
                   1,
                   0,
+                  undefined,
+                  "bytes",
                 );
               }
             }

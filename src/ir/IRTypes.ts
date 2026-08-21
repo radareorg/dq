@@ -256,10 +256,17 @@ export interface EnumType extends TypeDescriptor {
 }
 
 /** Function signature type */
+export interface FunctionParameter {
+  name: string;
+  type: TypeDescriptor;
+  /** ABI-width display fallback; semantic use may refine this type. */
+  weakType?: boolean;
+}
+
 export interface FunctionType extends TypeDescriptor {
   kind: TypeKind.Function;
   returnType: TypeDescriptor;
-  parameters: Array<{ name: string; type: TypeDescriptor }>;
+  parameters: FunctionParameter[];
   callConv?: CallingConvention;
 }
 

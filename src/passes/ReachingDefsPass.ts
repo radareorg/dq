@@ -385,6 +385,7 @@ export class ReachingDefsPass {
           mr.scale,
           mr.size,
           mr.typeInfo,
+          mr.sizeUnit,
         ),
       );
     }

@@ -17,9 +17,11 @@ import {
   ReturnNode,
   SwitchCase,
   SwitchNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { TypeInfo } from "../src/ir/IR.ts";
 import { ArchModel, isFlagReg } from "../src/arch/ArchUtils.ts";
 import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
 
@@ -94,6 +96,42 @@ const x86Arch = ArchModel.fromRegisterProfile({
     { name: "eip", size: 32 },
   ],
 });
+
+const multiReturnArch = ArchModel.fromRegisterProfile({
+  alias_info: [
+    { role_str: "R0", reg: "x0" },
+    { role_str: "R1", reg: "x1" },
+  ],
+  reg_info: [
+    { name: "x0", size: 64, offset: 0, aliases: ["w0"] },
+    { name: "w0", size: 32, offset: 0, parent: "x0" },
+    { name: "x1", size: 64, offset: 64, aliases: ["w1"] },
+    { name: "w1", size: 32, offset: 64, parent: "x1" },
+  ],
+});
+const primaryCall = new CallExpr([0, 4], "scalar_result", []);
+const primaryConsumer = new AssignmentNode(
+  [8, 12],
+  new VarRefExpr([0, 0], "saved"),
+  new VarRefExpr([0, 0], "x0"),
+);
+const primaryStatements = [
+  new ExprStmtNode([0, 4], primaryCall),
+  new AssignmentNode(
+    [4, 8],
+    new VarRefExpr([0, 0], "w1"),
+    new ConstExpr([0, 0], 0),
+  ),
+  primaryConsumer,
+];
+new PrologueEpilogueFilter(multiReturnArch).foldCallResultsIntoAssignments(
+  primaryStatements,
+);
+assert(
+  "secondary return-slot writes do not clobber a scalar R0 result",
+  primaryStatements.length === 2 && primaryConsumer.value === primaryCall,
+);
+
 const returnRegisterAssignment = new AssignmentNode(
   [2, 3],
   new VarRefExpr([0, 0], "eax"),
@@ -374,6 +412,284 @@ assert(
   consumedCallBody.statements.length === 1 &&
     consumedCallBody.statements[0].addrRange[0] === 0xa4,
 );
+
+// A structured block must retain the same call-result folding as the outer
+// statement list. This is the common shape after an early null check.
+{
+  const typedCall = new CallExpr(
+    [0xb0, 0xb4],
+    "CFStringGetCStringPtr",
+    [new VarRefExpr([0, 0], "source")],
+  );
+  const resultAssignment = new AssignmentNode(
+    [0xb4, 0xb8],
+    new VarRefExpr([0, 0], "result"),
+    new VarRefExpr([0, 0], "x0"),
+  );
+  const thenBlock = new BlockNode([0xb0, 0xb8], [
+    new ExprStmtNode([0xb0, 0xb4], typedCall),
+    ...Array.from(
+      { length: 8 },
+      (_, index) =>
+        new AssignmentNode(
+          [0xb1 + index, 0xb2 + index],
+          new VarRefExpr([0, 0], `scratch_${index}`),
+          new ConstExpr([0, 0], index),
+        ),
+    ),
+    resultAssignment,
+  ]);
+  const nested = new IfNode(
+    [0xb0, 0xbc],
+    new VarRefExpr([0, 0], "source"),
+    thenBlock,
+  );
+  filter.foldCallResultsIntoAssignments([nested]);
+  assert(
+    "folds a call result into an assignment inside an if block",
+    thenBlock.statements.length === 9 && resultAssignment.value === typedCall,
+  );
+}
+
+{
+  const oldCall = new CallExpr([0xc0, 0xc4], "old_value", []);
+  const finalAssignment = new AssignmentNode(
+    [0xcc, 0xd0],
+    new VarRefExpr([0, 0], "result"),
+    new VarRefExpr([0, 0], "x8"),
+  );
+  const statements = [
+    new ExprStmtNode([0xc0, 0xc4], oldCall),
+    new AssignmentNode(
+      [0xc4, 0xc8],
+      new VarRefExpr([0, 0], "x8"),
+      new VarRefExpr([0, 0], "x0"),
+    ),
+    new AssignmentNode(
+      [0xc8, 0xcc],
+      new VarRefExpr([0, 0], "x8"),
+      new ConstExpr([0, 0], 7),
+    ),
+    finalAssignment,
+  ];
+  filter.foldCallResultsIntoAssignments(statements);
+  assert(
+    "does not fold through an overwritten call-result alias",
+    finalAssignment.value instanceof VarRefExpr &&
+      finalAssignment.value.name === "x8",
+  );
+}
+
+{
+  const call = new CallExpr([0xd0, 0xd4], "shared_value", []);
+  const alias = new AssignmentNode(
+    [0xd4, 0xd8],
+    new VarRefExpr([0, 0], "x8"),
+    new VarRefExpr([0, 0], "x0"),
+  );
+  const first = new AssignmentNode(
+    [0xd8, 0xdc],
+    new VarRefExpr([0, 0], "first"),
+    new VarRefExpr([0, 0], "x8"),
+  );
+  const second = new AssignmentNode(
+    [0xdc, 0xe0],
+    new VarRefExpr([0, 0], "second"),
+    new VarRefExpr([0, 0], "x8"),
+  );
+  const statements = [
+    new ExprStmtNode([0xd0, 0xd4], call),
+    alias,
+    first,
+    second,
+  ];
+  filter.foldCallResultsIntoAssignments(statements);
+  assert(
+    "anchors a multiply-consumed call result at its alias definition",
+    statements.length === 3 && alias.value === call &&
+      first.value instanceof VarRefExpr && second.value instanceof VarRefExpr,
+  );
+}
+
+{
+  const call = new CallExpr([0xe0, 0xe4], "make_value", []);
+  const declaration = new VariableDeclNode(
+    [0xd4, 0xd8],
+    "result",
+    TypeInfo.integer(64) as any,
+    new VarRefExpr([0, 0], "x0"),
+  );
+  const statements = [new ExprStmtNode([0xd0, 0xd4], call), declaration];
+  filter.foldCallResultsIntoAssignments(statements);
+  assert(
+    "folds a call result consumed by a variable declaration",
+    statements.length === 1 && declaration.initializer === call,
+  );
+}
+
+{
+  const voidCall = new CallExpr(
+    [0xf0, 0xf4],
+    "append_value",
+    [],
+    new TypeInfo("void", 0),
+  );
+  const consumer = new AssignmentNode(
+    [0xf4, 0xf8],
+    new VarRefExpr([0, 0], "saved"),
+    new VarRefExpr([0, 0], "x0"),
+  );
+  const statements = [new ExprStmtNode([0xf0, 0xf4], voidCall), consumer];
+  filter.foldCallResultsIntoAssignments(statements);
+  assert(
+    "does not invent a value for a void-returning call",
+    statements.length === 2 && consumer.value instanceof VarRefExpr,
+  );
+}
+
+{
+  const call = new CallExpr([0x100, 0x104], "shared_declaration", []);
+  const first = new VariableDeclNode(
+    [0x104, 0x108],
+    "first",
+    TypeInfo.integer(64) as any,
+    new VarRefExpr([0, 0], "x0"),
+  );
+  const second = new VariableDeclNode(
+    [0x108, 0x10c],
+    "second",
+    TypeInfo.integer(64) as any,
+    new VarRefExpr([0, 0], "x0"),
+  );
+  const statements = [new ExprStmtNode([0x100, 0x104], call), first, second];
+  filter.foldCallResultsIntoAssignments(statements);
+  assert(
+    "anchors a multiply-consumed declaration result in the return register",
+    statements.length === 3 && statements[0] instanceof AssignmentNode &&
+      statements[0].target instanceof VarRefExpr &&
+      statements[0].target.name === "x0" && statements[0].value === call &&
+      first.initializer instanceof VarRefExpr &&
+      second.initializer instanceof VarRefExpr,
+  );
+}
+
+{
+  const voidCall = new CallExpr(
+    [0x110, 0x114],
+    "swift_void",
+    [],
+    new TypeInfo("Void", 0),
+  );
+  const consumer = new AssignmentNode(
+    [0x114, 0x118],
+    new VarRefExpr([0, 0], "saved"),
+    new VarRefExpr([0, 0], "x0"),
+  );
+  const statements = [new ExprStmtNode([0x110, 0x114], voidCall), consumer];
+  filter.foldCallResultsIntoAssignments(statements);
+  assert(
+    "does not invent a value for a Swift Void call",
+    statements.length === 2 && statements[0] instanceof ExprStmtNode &&
+      consumer.value instanceof VarRefExpr,
+  );
+}
+
+{
+  const call = new CallExpr([0x120, 0x124], "side_effect", []);
+  const sum = new AssignmentNode(
+    [0x124, 0x128],
+    new VarRefExpr([0, 0], "sum"),
+    new BinaryExpr(
+      [0, 0],
+      BinaryOperator.Add,
+      new VarRefExpr([0, 0], "x0"),
+      new VarRefExpr([0, 0], "x0"),
+    ),
+  );
+  const statements = [new ExprStmtNode([0x120, 0x124], call), sum];
+  filter.foldCallResultsIntoAssignments(statements);
+  assert(
+    "does not duplicate a call used twice by one expression",
+    statements.length === 2 && statements[0] instanceof AssignmentNode &&
+      statements[0].value === call && sum.value instanceof BinaryExpr &&
+      sum.value.left instanceof VarRefExpr &&
+      sum.value.right instanceof VarRefExpr,
+  );
+}
+
+{
+  const call = new CallExpr([0x130, 0x134], "return_side_effect", []);
+  const returned = new ReturnNode(
+    [0x134, 0x138],
+    new BinaryExpr(
+      [0, 0],
+      BinaryOperator.Add,
+      new VarRefExpr([0, 0], "x0"),
+      new VarRefExpr([0, 0], "x0"),
+    ),
+  );
+  const statements = [new ExprStmtNode([0x130, 0x134], call), returned];
+  filter.foldReturnRegisterUses(statements);
+  filter.removeCallsConsumedByReturn(statements);
+  assert(
+    "does not duplicate a call used twice by a return expression",
+    statements.length === 2 && statements[0] instanceof AssignmentNode &&
+      statements[0].value === call && returned.expr instanceof BinaryExpr &&
+      returned.expr.left instanceof VarRefExpr &&
+      returned.expr.right instanceof VarRefExpr,
+  );
+}
+
+{
+  const call = new CallExpr([0x140, 0x144], "foo", []);
+  const overwrite = new AssignmentNode(
+    [0x144, 0x148],
+    new VarRefExpr([0, 0], "x0"),
+    new ConstExpr([0, 0], 7),
+  );
+  const returnValue = new VarRefExpr([0, 0], "x0");
+  const returned = new ReturnNode([0x148, 0x14c], returnValue);
+  const statements = [
+    new ExprStmtNode([0x140, 0x144], call),
+    overwrite,
+    returned,
+  ];
+  new PrologueEpilogueFilter(multiReturnArch).foldReturnRegisterUses(
+    statements,
+  );
+  assert(
+    "does not fold a call across a primary return-register definition",
+    statements.length === 3 && statements[1] === overwrite &&
+      returned.expr === returnValue,
+  );
+}
+
+{
+  const call = new CallExpr([0x150, 0x154], "nested_result", []);
+  const returned = new ReturnNode(
+    [0x154, 0x158],
+    new VarRefExpr([0, 0], "x0"),
+  );
+  const thenBlock = new BlockNode([0x150, 0x158], [
+    new ExprStmtNode([0x150, 0x154], call),
+    returned,
+  ]);
+  const statements = [
+    new IfNode(
+      [0x150, 0x15c],
+      new VarRefExpr([0, 0], "condition"),
+      thenBlock,
+    ),
+  ];
+  const nestedFilter = new PrologueEpilogueFilter(multiReturnArch);
+  nestedFilter.foldReturnRegisterUses(statements);
+  nestedFilter.removeCallsConsumedByReturn(statements);
+  assert(
+    "folds and removes a call consumed by a return in a nested block",
+    thenBlock.statements.length === 1 && thenBlock.statements[0] === returned &&
+      returned.expr === call,
+  );
+}
 
 // removeOverwrittenFlagStores: a pure flag store whose value is overwritten
 // before any read is dead; a read (even one, elsewhere) no longer keeps every

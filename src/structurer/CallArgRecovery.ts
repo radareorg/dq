@@ -73,6 +73,10 @@ export class CallArgRecovery {
     return this.arch.isReturnRegister(regName);
   }
 
+  isPrimaryReturnRegister(regName: string | undefined): boolean {
+    return this.arch.isPrimaryReturnRegister(regName);
+  }
+
   isStackPointer(regName: string | undefined): boolean {
     return this.arch.isStackPointer(regName);
   }

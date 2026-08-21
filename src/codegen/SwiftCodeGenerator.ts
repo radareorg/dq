@@ -36,7 +36,7 @@ import {
   decodeObjectiveCMessage,
   objectiveCClassName,
   type ObjectiveCMessage,
-} from "../objc/ObjectiveCMessage.ts";
+} from "../semantics/ObjectiveCMessage.ts";
 import {
   humanizeSymbolName,
   isRegisterCallTarget,
@@ -58,6 +58,11 @@ const SWIFT_TYPES: Record<string, string> = {
   int64_t: "Int64",
   uint64_t: "UInt64",
   size_t: "UInt",
+  CFAllocatorRef: "CFAllocator",
+  CFArrayRef: "CFArray",
+  CFDictionaryRef: "CFDictionary",
+  CFMutableStringRef: "CFMutableString",
+  CFStringRef: "CFString",
 };
 
 export class SwiftCodeGenerator implements CodeGenerator {
@@ -427,10 +432,13 @@ export class SwiftCodeGenerator implements CodeGenerator {
     if (!name) return "Int64";
     const trimmed = name.trim();
     const stars = (trimmed.match(/\*/g) || []).length;
+    const constPointee = /\bconst\b/.test(trimmed.split("*", 1)[0]);
     const base = trimmed.replace(/\*/g, "").replace(/\bconst\b/g, "").trim();
     let swift = SWIFT_TYPES[base] ?? base;
     for (let i = 0; i < stars; i++) {
-      swift = `UnsafeMutablePointer<${swift}>`;
+      swift = i === 0 && constPointee
+        ? `UnsafePointer<${swift}>`
+        : `UnsafeMutablePointer<${swift}>`;
     }
     return swift;
   }

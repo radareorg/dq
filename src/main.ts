@@ -7,6 +7,12 @@ import { Radare2Client } from "./r2/Radare2Client.ts";
 import { IRBuilder } from "./analysis/IRBuilder.ts";
 import { Structurer } from "./analysis/Structurer.ts";
 import { TypePropagator } from "./analysis/TypePropagator.ts";
+import {
+  coreFoundationPrototype,
+  coreFoundationTypeInfo,
+  resolveCoreFoundationTypeConstraints,
+  resolveCoreFoundationTypeJoin,
+} from "./semantics/CoreFoundation.ts";
 import { CCodeGenerator } from "./codegen/CCodeGenerator.ts";
 import { ObjectiveCCodeGenerator } from "./codegen/ObjectiveCCodeGenerator.ts";
 import { PythonCodeGenerator } from "./codegen/PythonCodeGenerator.ts";
@@ -210,10 +216,23 @@ function decompileOne(
     );
   }
 
-  const astFn = new Structurer(r2Client).structure(irFn, snapshots, loops);
+  const structurer = new Structurer(r2Client);
+  const astFn = structurer.structure(irFn, snapshots, loops);
+  const pointerBits = structurer.pointerBitWidth();
 
   new TypePropagator({
-    getFunctionType: (name) => r2Client.getFunctionType?.(name),
+    getFunctionType: (name) =>
+      coreFoundationPrototype(name) ?? r2Client.getFunctionType?.(name),
+    parseType: (type) => coreFoundationTypeInfo(type, pointerBits),
+    pointerBits,
+    isReturnRegister: (name) => structurer.isReturnRegister(name),
+    isRegister: (name) => structurer.isRegister(name),
+    sameRegister: (left, right) => structurer.sameRegister(left, right),
+    registerBitWidth: (name) => structurer.registerBitWidth(name),
+    resolveTypeConstraints: (types) =>
+      resolveCoreFoundationTypeConstraints(types, pointerBits),
+    joinSemanticTypes: (types) =>
+      resolveCoreFoundationTypeJoin(types, pointerBits),
   }).propagate(astFn);
 
   const lang = (GlobalConfig.getString("lang") || "C").toLowerCase();

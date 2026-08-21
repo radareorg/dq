@@ -13,6 +13,7 @@ const arm64Profile = {
     { role_str: "A0", reg: "x0" },
     { role_str: "A1", reg: "x1" },
     { role_str: "R0", reg: "x0" },
+    { role_str: "R1", reg: "x1" },
     { role_str: "SP", reg: "sp" },
     { role_str: "BP", reg: "fp" },
     { role_str: "PC", reg: "pc" },
@@ -36,6 +37,14 @@ assert(
 );
 assert("argument aliases resolve by profile", arm.argumentIndex("w1") === 1);
 assert("return aliases resolve by profile", arm.isReturnRegister("w0"));
+assert(
+  "secondary return slots remain return registers",
+  arm.isReturnRegister("w1"),
+);
+assert(
+  "scalar call results use only the primary return register",
+  arm.isPrimaryReturnRegister("w0") && !arm.isPrimaryReturnRegister("w1"),
+);
 assert("canonical register uses parent", arm.canonicalRegister("w1") === "x1");
 assert("stack pointer comes from profile", arm.isStackPointer("sp"));
 assert("frame pointer aliases come from profile", arm.isFramePointer("x29"));
@@ -47,6 +56,12 @@ assert(
 assert(
   "pointer size uses canonical register width",
   arm.pointerSizeForRegister("w1") === 8,
+);
+
+arm.applyCallingConvention([], "x20");
+assert(
+  "per-function calling convention overrides the primary return register",
+  arm.isPrimaryReturnRegister("x20") && !arm.isPrimaryReturnRegister("x0"),
 );
 
 const fallback = ArchModel.fromRegisterProfile();
