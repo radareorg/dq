@@ -85,6 +85,24 @@ assert(
   ) === "(x0 + 8)",
 );
 
+// Compressed-pointer decompression `x + (heap << 32)` renders as decompress().
+assert(
+  "compressed pointer decompression is recognized",
+  g.generateExpression(
+    new BinaryExpr(
+      r,
+      BinaryOperator.Add,
+      new VarRefExpr(r, "x1"),
+      new BinaryExpr(
+        r,
+        BinaryOperator.Shl,
+        new VarRefExpr(r, "x28"),
+        new ConstExpr(r, 32 as any),
+      ),
+    ),
+  ) === "decompress(x1)",
+);
+
 // A stack slot at a negative offset reads as subtraction, not `+ -N`.
 assert(
   "negative addend renders as subtraction",

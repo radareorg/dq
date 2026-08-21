@@ -394,8 +394,33 @@ export class DartCodeGenerator implements CodeGenerator {
     return `'${escaped}'`;
   }
 
+  /**
+   * True for `heap << 32` — the constant part of Dart's compressed-pointer
+   * decompression, where the heap-base register (R28) supplies the high 32
+   * bits of a 4GB-aligned heap.
+   */
+  private isHeapShift(e: ExprNode): boolean {
+    if (e.kind !== AstKind.Binary) return false;
+    const b = e as BinaryExpr;
+    if (String(b.op) !== "<<") return false;
+    const base = b.left as ExprNode;
+    const amt = b.right as ExprNode;
+    const isHeap = base.kind === AstKind.VarRef &&
+      /^[wx]28$/.test((base as VarRefExpr).name.toLowerCase());
+    const is32 = amt.kind === AstKind.Const && (amt as ConstExpr).value === 32;
+    return isHeap && is32;
+  }
+
   private generateBinary(n: BinaryExpr): string {
     const op = String(n.op);
+    // Dart compressed-pointer decompression: `x + (heap << 32)` reconstructs a
+    // 64-bit heap pointer from a 32-bit compressed value.
+    if (op === "+") {
+      const l = n.left as ExprNode;
+      const rgt = n.right as ExprNode;
+      if (this.isHeapShift(rgt)) return `decompress(${this.rawExpr(l)})`;
+      if (this.isHeapShift(l)) return `decompress(${this.rawExpr(rgt)})`;
+    }
     // Only comparisons and logical connectives operate on Dart values, where an
     // integer constant is a genuine Smi literal. Every arithmetic, bitwise and
     // shift operand is ambiguous (byte offsets, pointer math, shift counts), so
