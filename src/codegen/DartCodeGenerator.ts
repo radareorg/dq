@@ -405,7 +405,13 @@ export class DartCodeGenerator implements CodeGenerator {
     const render = (e: ExprNode): string =>
       isValueOp ? this.generateExpression(e) : this.rawExpr(e);
     const left = render(n.left as ExprNode);
-    const right = render(n.right as ExprNode);
+    // `x + -8` reads better as `x - 8`.
+    const rn = n.right as ExprNode;
+    const rv = rn.kind === AstKind.Const ? (rn as ConstExpr).value : undefined;
+    if (op === "+" && typeof rv === "number" && rv < 0) {
+      return `(${left} - ${-rv})`;
+    }
+    const right = render(rn);
     switch (op) {
       case "asr": // arithmetic shift right: Dart `>>` on int is arithmetic
         return `(${left} >> ${right})`;

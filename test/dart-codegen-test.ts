@@ -85,6 +85,22 @@ assert(
   ) === "(x0 + 8)",
 );
 
+// A stack slot at a negative offset reads as subtraction, not `+ -N`.
+assert(
+  "negative addend renders as subtraction",
+  g.generateExpression(
+    new MemExpr(
+      r,
+      new BinaryExpr(
+        r,
+        BinaryOperator.Add,
+        new VarRefExpr(r, "fp"),
+        new ConstExpr(r, -32 as any),
+      ),
+    ),
+  ) === "load((fp - 32))",
+);
+
 // A shift amount is a bit count, never a Smi: it must stay raw.
 assert(
   "shift count is not Smi-decoded",
