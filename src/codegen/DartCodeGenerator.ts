@@ -1,0 +1,434 @@
+// src/codegen/DartCodeGenerator.ts
+// Dart backend: renders the high-level AST as Dart-flavored pseudocode for
+// AOT-compiled Flutter snapshots.
+//
+// Two Dart-specific behaviors set this apart from the C backend:
+//   * Small integers (Smi) are stored tagged as `value << 1`; integer
+//     constants are decoded to their logical value (see decodeSmi) so the
+//     source reads in Dart terms rather than machine terms.
+//   * Recovered C types are lowered to Dart spellings (int/double/bool/String)
+//     and register-indirect dispatch is rendered as a call through the loaded
+//     closure/function pointer.
+//
+// A raw memory read that could not be resolved to a field access is spelled
+// `load(addr)`; it denotes reading a tagged word at `addr`.
+
+import { CodeGenerator } from "./codegen.ts";
+import {
+  ArrayAccessExpr,
+  AssignmentNode,
+  AstKind,
+  AstNode,
+  BinaryExpr,
+  BlockNode,
+  CallExpr,
+  CastExpr,
+  ConditionalExpr,
+  ConstExpr,
+  ExprNode,
+  FunctionNode,
+  GotoNode,
+  IfNode,
+  LabelNode,
+  LoopNode,
+  LoopType,
+  MemberAccessExpr,
+  ReturnNode,
+  SwitchCase,
+  SwitchNode,
+  UnaryExpr,
+  VariableDeclNode,
+  VarRefExpr,
+} from "../ast/HighLevelAST.ts";
+import { FunctionType } from "../ir/IRTypes.ts";
+import { dartSourceType, decodeSmi } from "../semantics/DartTypes.ts";
+import { GlobalConfig } from "../utils/Config.ts";
+import {
+  humanizeSymbolName,
+  isRegisterCallTarget,
+} from "../utils/SymbolName.ts";
+
+export class DartCodeGenerator implements CodeGenerator {
+  private indentSize = 2;
+  /** True while rendering a function whose return type is bool. */
+  private returnIsBool = false;
+  /** Whether to decode Smi constants (pdqe.dart.smi, default on). */
+  private readonly decodeSmiConstants: boolean;
+  /**
+   * Depth counter: while > 0 we are inside an address computation or a shift
+   * amount, where an integer constant is a byte offset / shift count rather
+   * than a tagged Smi literal, so Smi decoding is suppressed.
+   */
+  private rawIntDepth = 0;
+
+  constructor(private humanizeSymbols = true) {
+    this.decodeSmiConstants = GlobalConfig.getBoolean("dart.smi") !== false;
+  }
+
+  private symbolName(name: string): string {
+    return this.humanizeSymbols ? humanizeSymbolName(name) : name;
+  }
+
+  generateFunction(fn: FunctionNode): string {
+    const sig = fn.signature as FunctionType;
+    const params = sig.parameters
+      .map((p) => `${dartSourceType(p.type.name)} ${p.name}`)
+      .join(", ");
+    const ret = dartSourceType(sig.returnType.name);
+    this.returnIsBool = ret === "bool";
+    let out = "";
+    if (fn.annotation) out += `// ${fn.annotation}\n`;
+    out += `${ret} ${this.symbolName(fn.name)}(${params}) {\n`;
+    out += this.generateBlock(fn.body, 1);
+    out += `}\n`;
+    return out;
+  }
+
+  public generateBlock(block: BlockNode, indentLevel: number): string {
+    let out = "";
+    for (const stmt of block.statements) {
+      out += this.generateStatement(stmt, indentLevel) + "\n";
+    }
+    return out;
+  }
+
+  public generateStatement(node: AstNode, indentLevel: number): string {
+    const pad = " ".repeat(indentLevel * this.indentSize);
+    switch (node.kind) {
+      case AstKind.VariableDecl: {
+        const n = node as VariableDeclNode;
+        const type = dartSourceType(n.typeDesc?.name);
+        const decl = type === "dynamic" ? "var" : type;
+        const init = n.initializer
+          ? ` = ${this.generateExpression(n.initializer as ExprNode)}`
+          : "";
+        return `${pad}${decl} ${n.name}${init};`;
+      }
+      case AstKind.Return: {
+        const n = node as ReturnNode;
+        if (this.returnIsBool && n.expr && n.expr.kind === AstKind.Const) {
+          const v = (n.expr as ConstExpr).value;
+          if (v === 0 || v === 1) return `${pad}return ${v === 1};`;
+        }
+        const expr = n.expr
+          ? " " + this.generateExpression(n.expr as ExprNode)
+          : "";
+        return `${pad}return${expr};`;
+      }
+      case AstKind.Break:
+        return `${pad}break;`;
+      case AstKind.Continue:
+        return `${pad}continue;`;
+      case AstKind.Label: {
+        const n = node as LabelNode;
+        return `${pad}${n.name}:`;
+      }
+      case AstKind.Goto: {
+        const n = node as GotoNode;
+        // Dart has no goto; keep the target visible as a comment.
+        return `${pad}// goto ${n.label};`;
+      }
+      case AstKind.ExprStmt: {
+        const expr = (node as any).expr as ExprNode;
+        return `${pad}${this.generateExpression(expr)};`;
+      }
+      case AstKind.Assignment: {
+        const n = node as AssignmentNode;
+        const value = this.generateExpression(n.value as ExprNode);
+        // A store through a dereferenced pointer has no lvalue spelling in
+        // Dart; render it as an explicit memory write.
+        const addr = this.storeAddress(n.target as ExprNode);
+        if (addr !== undefined) return `${pad}store(${addr}, ${value});`;
+        return `${pad}${
+          this.generateExpression(n.target as ExprNode)
+        } = ${value};`;
+      }
+      case AstKind.If: {
+        const n = node as IfNode;
+        let str = `${pad}if (${this.condition(n.condition as ExprNode)}) {\n${
+          this.generateBlock(n.thenBlock, indentLevel + 1)
+        }${pad}}`;
+        if (n.elseBlock) {
+          str += ` else {\n${
+            this.generateBlock(n.elseBlock, indentLevel + 1)
+          }${pad}}`;
+        }
+        return str;
+      }
+      case AstKind.Loop:
+        return this.generateLoop(node as LoopNode, indentLevel);
+      case AstKind.Switch:
+        return this.generateSwitch(node as SwitchNode, indentLevel);
+      default:
+        return `${pad}// [unsupported statement: ${AstKind[node.kind]}]`;
+    }
+  }
+
+  private generateLoop(n: LoopNode, indentLevel: number): string {
+    const pad = " ".repeat(indentLevel * this.indentSize);
+    switch (n.loopType) {
+      case LoopType.DoWhile:
+        return `${pad}do {\n${
+          this.generateBlock(n.body, indentLevel + 1)
+        }${pad}} while (${this.condition(n.condition as ExprNode)});`;
+      case LoopType.While:
+        return `${pad}while (${this.condition(n.condition as ExprNode)}) {\n${
+          this.generateBlock(n.body, indentLevel + 1)
+        }${pad}}`;
+      case LoopType.For: {
+        const init = n.init
+          ? this.generateStatement(n.init, 0).trim().replace(/;$/, "")
+          : "";
+        const cond = n.condition
+          ? this.condition(n.condition as ExprNode)
+          : "";
+        const iter = this.iterExpr(n.iter);
+        return `${pad}for (${init}; ${cond}; ${iter}) {\n${
+          this.generateBlock(n.body, indentLevel + 1)
+        }${pad}}`;
+      }
+    }
+    return `${pad}// [unsupported loop]`;
+  }
+
+  private iterExpr(iter: AstNode | undefined): string {
+    if (!iter) return "";
+    const stmts = iter.kind === AstKind.Block
+      ? (iter as BlockNode).statements
+      : [iter];
+    return stmts
+      .map((s) => this.generateStatement(s, 0).trim().replace(/;$/, ""))
+      .join(", ");
+  }
+
+  private generateSwitch(n: SwitchNode, indentLevel: number): string {
+    const pad = " ".repeat(indentLevel * this.indentSize);
+    let str = `${pad}switch (${this.generateExpression(n.expr as ExprNode)}) {\n`;
+    for (const c of n.cases) str += this.generateCase(c, indentLevel + 1);
+    str += `${pad}}`;
+    return str;
+  }
+
+  private generateCase(c: SwitchCase, indentLevel: number): string {
+    const pad = " ".repeat(indentLevel * this.indentSize);
+    const label = c.label === "default"
+      ? "default:"
+      : `case ${c.label}:${this.printableCharComment(c.label)}`;
+    let out = `${pad}${label}\n`;
+    const stmts = [...c.body.statements];
+    const last = stmts[stmts.length - 1];
+    const terminated = last &&
+      (last.kind === AstKind.Break || last.kind === AstKind.Return ||
+        last.kind === AstKind.Continue || last.kind === AstKind.Goto);
+    for (const stmt of stmts) {
+      out += this.generateStatement(stmt, indentLevel + 1) + "\n";
+    }
+    // Dart forbids implicit fall-through out of a non-empty case.
+    if (stmts.length > 0 && !terminated) {
+      out += `${" ".repeat((indentLevel + 1) * this.indentSize)}break;\n`;
+    }
+    return out;
+  }
+
+  /** ` // 'A'` when a case value is a printable ASCII character. */
+  private printableCharComment(label: number | string): string {
+    const value = Number(label);
+    if (!Number.isInteger(value) || value < 0x20 || value > 0x7e) return "";
+    const ch = String.fromCharCode(value);
+    return ` // '${ch === "'" ? "\\'" : ch}'`;
+  }
+
+  /** Conditions must be bool in Dart; scalars compare against zero. */
+  private condition(expr: ExprNode): string {
+    const text = this.generateExpression(expr);
+    if (expr.kind === AstKind.Binary) {
+      const op = String((expr as BinaryExpr).op);
+      if (["==", "!=", "<", "<=", ">", ">=", "&&", "||"].includes(op)) {
+        return text;
+      }
+    }
+    if (expr.kind === AstKind.Unary && String((expr as UnaryExpr).op) === "!") {
+      return text;
+    }
+    // A comparison already reads as bool; a lone value is truthy-tested.
+    return `${text} != 0`;
+  }
+
+  public generateExpression(node: ExprNode): string {
+    switch (node.kind) {
+      case AstKind.Const:
+        return this.generateConst(node as ConstExpr);
+      case AstKind.EnumConst:
+        return node.toString();
+      case AstKind.VarRef: {
+        const name = (node as VarRefExpr).name;
+        return /^(?:sym|reloc|imp|loc|method|fcn)\./.test(name)
+          ? this.symbolName(name)
+          : name;
+      }
+      case AstKind.MemberAccess: {
+        const n = node as MemberAccessExpr;
+        return `${this.generateExpression(n.object)}.${n.member}`;
+      }
+      case AstKind.ArrayAccess: {
+        const n = node as ArrayAccessExpr;
+        return `${this.generateExpression(n.array)}[${
+          this.generateExpression(n.index)
+        }]`;
+      }
+      case AstKind.Unary: {
+        const n = node as UnaryExpr;
+        if (String(n.op) === "*") {
+          return `load(${this.rawExpr(n.operand as ExprNode)})`;
+        }
+        return `(${n.op}${this.generateExpression(n.operand as ExprNode)})`;
+      }
+      case AstKind.Binary:
+        return this.generateBinary(node as BinaryExpr);
+      case AstKind.Call: {
+        const n = node as CallExpr;
+        const args = n.args.map((a) => this.generateExpression(a)).join(", ");
+        if (isRegisterCallTarget(n.func)) {
+          // Indirect dispatch through a loaded closure/function pointer.
+          return `(${n.func})(${args})`;
+        }
+        return `${this.symbolName(n.func)}(${args})`;
+      }
+      case AstKind.Cast: {
+        const n = node as CastExpr;
+        const inner = this.generateExpression(n.expr as ExprNode);
+        const type = dartSourceType(n.toType?.name);
+        return type === "void" || type === "dynamic"
+          ? inner
+          : `(${inner} as ${type})`;
+      }
+      case AstKind.Deref: {
+        const obj = (node as any).expr as ExprNode;
+        return `load(${this.rawExpr(obj)})`;
+      }
+      case AstKind.Conditional: {
+        const n = node as ConditionalExpr;
+        return `(${this.condition(n.condition)} ? ${
+          this.generateExpression(n.whenTrue)
+        } : ${this.generateExpression(n.whenFalse)})`;
+      }
+      default:
+        return node.toString();
+    }
+  }
+
+  private generateConst(n: ConstExpr): string {
+    const tn = (n.typeInfo as any)?.name;
+    if ((tn === "bool" || tn === "int1_t") && (n.value === 0 || n.value === 1)) {
+      return `${n.value === 1}`;
+    }
+    if (typeof n.value === "string") return this.dartString(n.value);
+    const ascii = (n as any).asciiComment;
+    if (typeof ascii === "string") return this.dartString(ascii);
+
+    if (typeof n.value === "number") {
+      const flt = (n as any).floatComment;
+      if (typeof flt === "string") return `${n.value} /* ${flt} */`;
+      // Small-integer decoding: a tagged Smi is `value << 1`; show the logical
+      // value with the raw machine constant kept in a comment so the mapping
+      // back to disassembly stays visible.
+      if (
+        this.decodeSmiConstants && this.rawIntDepth === 0 && n.value !== 0
+      ) {
+        const smi = decodeSmi(n.value);
+        if (smi !== undefined && Math.abs(n.value) <= 0x40000000) {
+          return `${smi} /* smi 0x${(n.value >>> 0).toString(16)} */`;
+        }
+      }
+      return `${n.value}`;
+    }
+    return `${n.value}`;
+  }
+
+  /** The address expression of a pointer-store target, else undefined. */
+  private storeAddress(target: ExprNode): string | undefined {
+    if (target.kind === AstKind.Deref) {
+      return this.rawExpr((target as any).expr as ExprNode);
+    }
+    if (
+      target.kind === AstKind.Unary &&
+      String((target as UnaryExpr).op) === "*"
+    ) {
+      return this.rawExpr((target as UnaryExpr).operand as ExprNode);
+    }
+    return undefined;
+  }
+
+  // Dedicated arm64 registers that hold pointers/bases in Dart AOT: the stack
+  // and frame pointers, thread (THR), object pool (PP) and heap-base registers.
+  private static readonly POINTER_BASE_REGS = new Set([
+    "sp", "fp", "lr", "pp", "thr", "x15", "x18", "x22", "x25", "x26", "x27",
+    "x28", "x29", "x30", "x31",
+  ]);
+
+  /** True when an expression is a pointer base (base register or a load). */
+  private isPointerBase(expr: ExprNode): boolean {
+    if (expr.kind === AstKind.Deref) return true;
+    if (expr.kind === AstKind.Unary) {
+      return String((expr as UnaryExpr).op) === "*";
+    }
+    if (expr.kind === AstKind.VarRef) {
+      return DartCodeGenerator.POINTER_BASE_REGS.has(
+        (expr as VarRefExpr).name.toLowerCase(),
+      );
+    }
+    return false;
+  }
+
+  /** Render an expression treating integer constants as raw (no Smi decode). */
+  private rawExpr(expr: ExprNode): string {
+    this.rawIntDepth++;
+    try {
+      return this.generateExpression(expr);
+    } finally {
+      this.rawIntDepth--;
+    }
+  }
+
+  private dartString(s: string): string {
+    const escaped = s
+      .replace(/\\/g, "\\\\")
+      .replace(/'/g, "\\'")
+      .replace(/\n/g, "\\n")
+      .replace(/\$/g, "\\$");
+    return `'${escaped}'`;
+  }
+
+  private generateBinary(n: BinaryExpr): string {
+    const op = String(n.op);
+    // A shift/rotate count is a bit width, never a tagged Smi.
+    const isShift = op === "<<" || op === ">>" || op === "asr" ||
+      op === "rol" || op === "ror";
+    // Pointer arithmetic on a base register or a loaded pointer uses byte
+    // offsets, not Smi literals; suppress decoding for the constant side.
+    const isAddr = (op === "+" || op === "-") &&
+      (this.isPointerBase(n.left as ExprNode) ||
+        this.isPointerBase(n.right as ExprNode));
+    const rawBoth = isShift || isAddr;
+    const left = rawBoth
+      ? this.rawExpr(n.left as ExprNode)
+      : this.generateExpression(n.left as ExprNode);
+    const right = rawBoth
+      ? this.rawExpr(n.right as ExprNode)
+      : this.generateExpression(n.right as ExprNode);
+    switch (op) {
+      case "asr": // arithmetic shift right: Dart `>>` on int is arithmetic
+        return `(${left} >> ${right})`;
+      case "~%": // ESIL signed modulo
+        return `(${left}.remainder(${right}))`;
+      case "rol":
+        return `_rotl(${left}, ${right})`;
+      case "ror":
+        return `_rotr(${left}, ${right})`;
+      case "signext":
+        return left;
+      default:
+        return `(${left} ${op} ${right})`;
+    }
+  }
+}

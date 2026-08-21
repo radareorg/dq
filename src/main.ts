@@ -23,6 +23,8 @@ import { CCodeGenerator } from "./codegen/CCodeGenerator.ts";
 import { ObjectiveCCodeGenerator } from "./codegen/ObjectiveCCodeGenerator.ts";
 import { PythonCodeGenerator } from "./codegen/PythonCodeGenerator.ts";
 import { SwiftCodeGenerator } from "./codegen/SwiftCodeGenerator.ts";
+import { DartCodeGenerator } from "./codegen/DartCodeGenerator.ts";
+import { inferDartLiteralType } from "./semantics/DartTypes.ts";
 import { R2Exporter } from "./export/r2export.ts";
 import { Logger } from "./utils/Logger.ts";
 import { GlobalConfig } from "./utils/Config.ts";
@@ -254,15 +256,19 @@ function decompileOne(
       resolveCoreFoundationTypeConstraints(types, pointerBits),
     joinSemanticTypes: (types) =>
       resolveCoreFoundationTypeJoin(types, pointerBits),
-    inferLiteralType: lang === "swift" ? inferSwiftLiteralType : undefined,
+    inferLiteralType: lang === "swift"
+      ? inferSwiftLiteralType
+      : lang === "dart"
+      ? inferDartLiteralType
+      : undefined,
   }).propagate(astFn);
 
   // Symbol humanization (demangled-name cleanup) is on by default for the
-  // Swift renderer and off elsewhere; humanize overrides either way.
+  // Swift and Dart renderers and off elsewhere; humanize overrides either way.
   const humanizeConfig = GlobalConfig.getBoolean("humanize");
   const humanize = humanizeConfig !== undefined
     ? humanizeConfig
-    : lang === "swift";
+    : lang === "swift" || lang === "dart";
   let codegen: any;
   switch (lang) {
     case "c":
@@ -277,6 +283,9 @@ function decompileOne(
       break;
     case "swift":
       codegen = new SwiftCodeGenerator(humanize);
+      break;
+    case "dart":
+      codegen = new DartCodeGenerator(humanize);
       break;
     default:
       log.warn(`Unknown language '${lang}', falling back to C`);
@@ -438,7 +447,7 @@ function pdq(arg: string): boolean {
         r2.log("pdqe.key=value  : set value for key");
         r2.log("pdqe.key=?      : show possible values for key");
         r2.log(
-          "Keys: debug=[debug|info|warn|error], lang=[C|objc|python|swift], humanize=[true|false] (demangled-name cleanup; default on for swift), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), passes=ConstProp,MemLift,DCE,...",
+          "Keys: debug=[debug|info|warn|error], lang=[C|objc|python|swift|dart], humanize=[true|false] (demangled-name cleanup; default on for swift/dart), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:

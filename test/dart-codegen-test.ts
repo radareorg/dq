@@ -1,0 +1,171 @@
+// test/dart-codegen-test.ts
+// Focused tests for the Dart rendering backend (pdqe.lang=dart), covering the
+// two behaviors specific to AOT Flutter snapshots: Small-integer (Smi)
+// decoding and Dart type/spelling lowering.
+
+import { DartCodeGenerator } from "../src/codegen/DartCodeGenerator.ts";
+import {
+  AssignmentNode,
+  BinaryExpr,
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+  FunctionNode,
+  MemExpr,
+  ReturnNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+const g = new DartCodeGenerator();
+const r: [number, number] = [0, 0];
+
+// Signature: C types lower to Dart spellings; a char** becomes an opaque
+// object reference, a plain int stays int.
+{
+  const fn = new FunctionNode(
+    r,
+    "main",
+    {
+      name: "main",
+      returnType: { name: "int" },
+      parameters: [
+        { name: "argc", type: { name: "int" } },
+        { name: "argv", type: { name: "char **" } },
+      ],
+    } as any,
+    new BlockNode(r, [new ReturnNode(r, new ConstExpr(r, 0 as any))]),
+  );
+  const text = g.generateFunction(fn);
+  assert(
+    "signature lowers C types to Dart",
+    text.includes("int main(int argc, Object? argv) {"),
+  );
+  assert("return renders with semicolon", text.includes("return 0;"));
+}
+
+// Smi decoding: a standalone tagged integer shows its logical value with the
+// raw machine constant preserved in a comment.
+assert(
+  "standalone Smi constant is decoded",
+  g.generateExpression(new ConstExpr(r, 30 as any)) === "15 /* smi 0x1e */",
+);
+
+// Genuine Smi arithmetic on value registers decodes the literal.
+assert(
+  "Smi arithmetic decodes the addend",
+  g.generateExpression(
+    new BinaryExpr(
+      r,
+      BinaryOperator.Add,
+      new VarRefExpr(r, "x0"),
+      new ConstExpr(r, 2 as any),
+    ),
+  ) === "(x0 + 1 /* smi 0x2 */)",
+);
+
+// A shift amount is a bit count, never a Smi: it must stay raw.
+assert(
+  "shift count is not Smi-decoded",
+  g.generateExpression(
+    new BinaryExpr(
+      r,
+      BinaryOperator.Shl,
+      new VarRefExpr(r, "x1"),
+      new ConstExpr(r, 4 as any),
+    ),
+  ) === "(x1 << 4)",
+);
+
+// A field offset inside a load address is a byte offset, not a Smi.
+assert(
+  "memory offset is not Smi-decoded",
+  g.generateExpression(
+    new MemExpr(
+      r,
+      new BinaryExpr(
+        r,
+        BinaryOperator.Add,
+        new VarRefExpr(r, "x2"),
+        new ConstExpr(r, 24 as any),
+      ),
+    ),
+  ) === "load((x2 + 24))",
+);
+
+// Pointer arithmetic on a frame/base register keeps offsets raw even outside a
+// load (e.g. computing a field address).
+assert(
+  "base-register offset stays raw",
+  g.generateExpression(
+    new BinaryExpr(
+      r,
+      BinaryOperator.Add,
+      new VarRefExpr(r, "fp"),
+      new ConstExpr(r, 16 as any),
+    ),
+  ) === "(fp + 16)",
+);
+
+// A store through a dereferenced pointer has no Dart lvalue; it renders as an
+// explicit memory write.
+{
+  const store = g.generateStatement(
+    new AssignmentNode(
+      r,
+      new MemExpr(r, new VarRefExpr(r, "x3")),
+      new VarRefExpr(r, "x0"),
+    ),
+    0,
+  );
+  assert("pointer store renders as store()", store.trim() === "store(x3, x0);");
+}
+
+// A raw pointer dereference renders as load().
+assert(
+  "deref renders as load()",
+  g.generateExpression(new MemExpr(r, new VarRefExpr(r, "x4"))) === "load(x4)",
+);
+
+// Recovered string arguments render as Dart string literals.
+assert(
+  "string literal uses Dart single-quote spelling",
+  g.generateExpression(new ConstExpr(r, "ph0wn" as any)) === "'ph0wn'",
+);
+
+// Indirect dispatch through a loaded closure/function pointer.
+{
+  const indirect = g.generateStatement(
+    new ExprStmtNode(r, new CallExpr(r, "x8", [new ConstExpr(r, 0 as any)])),
+    0,
+  );
+  assert(
+    "register call target renders as (reg)(...)",
+    indirect.includes("(x8)(0);"),
+  );
+  const named = g.generateStatement(
+    new ExprStmtNode(r, new CallExpr(r, "method.fn_10", [])),
+    0,
+  );
+  assert("named call renders with args", named.includes("("));
+}
+
+// A bool-returning function turns `return 1` into `return true`.
+{
+  const fn = new FunctionNode(
+    r,
+    "isReady",
+    { name: "isReady", returnType: { name: "bool" }, parameters: [] } as any,
+    new BlockNode(r, [new ReturnNode(r, new ConstExpr(r, 1 as any))]),
+  );
+  assert(
+    "bool return decodes 1 as true",
+    g.generateFunction(fn).includes("return true;"),
+  );
+}

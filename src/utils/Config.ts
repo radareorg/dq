@@ -38,9 +38,10 @@ export class Config {
   // booleans like humanize where unset means "auto").
   private options: Record<string, string[]> = {
     "debug": ["debug", "info", "warn", "error"],
-    "lang": ["C", "objc", "python", "swift"],
+    "lang": ["C", "objc", "python", "swift", "dart"],
     "passes": ["ConstProp", "MemLift", "DCE"],
     "humanize": ["true", "false"],
+    "dart.smi": ["true", "false"],
     "deadcode": ["true", "false"],
     "elide.arc": ["true", "false"],
     "analysis.reachingdefs": ["true", "false"],
