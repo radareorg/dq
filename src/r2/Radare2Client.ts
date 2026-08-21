@@ -28,6 +28,13 @@ import {
   Radare2Interface,
 } from "./RadareInterface.ts";
 
+/** A resolved Dart AOT ObjectPool slot (see resolveDartPoolRef). */
+export interface DartPoolRef {
+  kind: string;
+  name: string;
+  cid?: number;
+}
+
 export class Radare2Client implements Radare2Interface {
   private r2!: any;
   private log = new Logger("r2");
@@ -1303,6 +1310,42 @@ export class Radare2Client implements Radare2Interface {
       this.log.error(`Failed to parse JSON from '${cmd}': ${e}`);
       return null;
     }
+  }
+
+  private _dartPoolCache = new Map<number, DartPoolRef | null>();
+
+  /**
+   * Resolve a Dart AOT ObjectPool slot referenced as `[PP + offset]` to its
+   * decoded value via the r2flutter plugin (`r2flutter -jO pp+<offset>`).
+   * Returns the slot's resolved kind ("string", "function", "code",
+   * "type_arguments", ...) and, when present, its name/string value. Returns
+   * undefined when the plugin is absent or the slot does not resolve. Cached
+   * per offset for the lifetime of the client.
+   */
+  resolveDartPoolRef(offset: number): DartPoolRef | undefined {
+    if (this._dartPoolCache.has(offset)) {
+      return this._dartPoolCache.get(offset) ?? undefined;
+    }
+    let result: DartPoolRef | null = null;
+    try {
+      const j = this.cmdJson(`r2flutter -jO pp+${offset}`);
+      const slot = j?.pp_slot;
+      if (slot && slot.resolved_kind) {
+        result = {
+          kind: String(slot.resolved_kind),
+          name: typeof slot.resolved_name === "string"
+            ? slot.resolved_name
+            : "",
+          cid: typeof slot.resolved_cid === "number"
+            ? slot.resolved_cid
+            : undefined,
+        };
+      }
+    } catch {
+      result = null;
+    }
+    this._dartPoolCache.set(offset, result);
+    return result ?? undefined;
   }
 
   /** Return current seek/offset as number (or null on failure). */

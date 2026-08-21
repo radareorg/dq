@@ -285,7 +285,10 @@ function decompileOne(
       codegen = new SwiftCodeGenerator(humanize);
       break;
     case "dart":
-      codegen = new DartCodeGenerator(humanize);
+      codegen = new DartCodeGenerator(
+        humanize,
+        (off: number) => r2Client.resolveDartPoolRef(off),
+      );
       break;
     default:
       log.warn(`Unknown language '${lang}', falling back to C`);

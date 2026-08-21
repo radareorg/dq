@@ -42,11 +42,15 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
 import { dartSourceType, decodeSmi } from "../semantics/DartTypes.ts";
+import type { DartPoolRef } from "../r2/Radare2Client.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import {
   humanizeSymbolName,
   isRegisterCallTarget,
 } from "../utils/SymbolName.ts";
+
+/** Resolves a Dart ObjectPool byte offset to its decoded slot value. */
+export type PoolResolver = (offset: number) => DartPoolRef | undefined;
 
 export class DartCodeGenerator implements CodeGenerator {
   private indentSize = 2;
@@ -60,13 +64,25 @@ export class DartCodeGenerator implements CodeGenerator {
    * than a tagged Smi literal, so Smi decoding is suppressed.
    */
   private rawIntDepth = 0;
+  /**
+   * Straight-line tracking of registers loaded with a pool base (`reg = pp +
+   * base`) so the second half of a two-step large-pool access (`load(reg +
+   * off)`) resolves. Reset at control-flow boundaries to stay sound.
+   */
+  private poolBaseRegs = new Map<string, number>();
 
-  constructor(private humanizeSymbols = true) {
+  constructor(
+    private humanizeSymbols = true,
+    private poolResolver?: PoolResolver,
+  ) {
     this.decodeSmiConstants = GlobalConfig.getBoolean("dart.smi") !== false;
   }
 
   private symbolName(name: string): string {
-    return this.humanizeSymbols ? humanizeSymbolName(name) : name;
+    const humanized = this.humanizeSymbols ? humanizeSymbolName(name) : name;
+    // Dart AOT names carry a `method.` flag prefix; drop it so a call reads as
+    // `Class.method(...)`. Other prefixes (stub., field.) stay as-is.
+    return humanized.replace(/^method\./, "");
   }
 
   generateFunction(fn: FunctionNode): string {
@@ -79,6 +95,7 @@ export class DartCodeGenerator implements CodeGenerator {
     let out = "";
     if (fn.annotation) out += `// ${fn.annotation}\n`;
     out += `${ret} ${this.symbolName(fn.name)}(${params}) {\n`;
+    this.poolBaseRegs.clear();
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;
     return out;
@@ -102,6 +119,7 @@ export class DartCodeGenerator implements CodeGenerator {
         const init = n.initializer
           ? ` = ${this.generateExpression(n.initializer as ExprNode)}`
           : "";
+        this.notePoolBase(n.name, n.initializer as ExprNode | undefined);
         return `${pad}${decl} ${n.name}${init};`;
       }
       case AstKind.Return: {
@@ -116,15 +134,19 @@ export class DartCodeGenerator implements CodeGenerator {
         return `${pad}return${expr};`;
       }
       case AstKind.Break:
+        this.poolBaseRegs.clear();
         return `${pad}break;`;
       case AstKind.Continue:
+        this.poolBaseRegs.clear();
         return `${pad}continue;`;
       case AstKind.Label: {
         const n = node as LabelNode;
+        this.poolBaseRegs.clear();
         return `${pad}${n.name}:`;
       }
       case AstKind.Goto: {
         const n = node as GotoNode;
+        this.poolBaseRegs.clear();
         // Dart has no goto; keep the target visible as a comment.
         return `${pad}// goto ${n.label};`;
       }
@@ -135,6 +157,12 @@ export class DartCodeGenerator implements CodeGenerator {
       case AstKind.Assignment: {
         const n = node as AssignmentNode;
         const value = this.generateExpression(n.value as ExprNode);
+        if ((n.target as ExprNode).kind === AstKind.VarRef) {
+          this.notePoolBase(
+            (n.target as VarRefExpr).name,
+            n.value as ExprNode,
+          );
+        }
         // A store through a dereferenced pointer has no lvalue spelling in
         // Dart; render it as an explicit memory write.
         const addr = this.storeAddress(n.target as ExprNode);
@@ -145,6 +173,7 @@ export class DartCodeGenerator implements CodeGenerator {
       }
       case AstKind.If: {
         const n = node as IfNode;
+        this.poolBaseRegs.clear();
         let str = `${pad}if (${this.condition(n.condition as ExprNode)}) {\n${
           this.generateBlock(n.thenBlock, indentLevel + 1)
         }${pad}}`;
@@ -153,12 +182,21 @@ export class DartCodeGenerator implements CodeGenerator {
             this.generateBlock(n.elseBlock, indentLevel + 1)
           }${pad}}`;
         }
+        this.poolBaseRegs.clear();
         return str;
       }
-      case AstKind.Loop:
-        return this.generateLoop(node as LoopNode, indentLevel);
-      case AstKind.Switch:
-        return this.generateSwitch(node as SwitchNode, indentLevel);
+      case AstKind.Loop: {
+        this.poolBaseRegs.clear();
+        const out = this.generateLoop(node as LoopNode, indentLevel);
+        this.poolBaseRegs.clear();
+        return out;
+      }
+      case AstKind.Switch: {
+        this.poolBaseRegs.clear();
+        const out = this.generateSwitch(node as SwitchNode, indentLevel);
+        this.poolBaseRegs.clear();
+        return out;
+      }
       default:
         return `${pad}// [unsupported statement: ${AstKind[node.kind]}]`;
     }
@@ -281,7 +319,7 @@ export class DartCodeGenerator implements CodeGenerator {
       case AstKind.Unary: {
         const n = node as UnaryExpr;
         if (String(n.op) === "*") {
-          return `load(${this.rawExpr(n.operand as ExprNode)})`;
+          return this.renderLoad(n.operand as ExprNode);
         }
         return `(${n.op}${this.generateExpression(n.operand as ExprNode)})`;
       }
@@ -306,7 +344,7 @@ export class DartCodeGenerator implements CodeGenerator {
       }
       case AstKind.Deref: {
         const obj = (node as any).expr as ExprNode;
-        return `load(${this.rawExpr(obj)})`;
+        return this.renderLoad(obj);
       }
       case AstKind.Conditional: {
         const n = node as ConditionalExpr;
@@ -392,6 +430,101 @@ export class DartCodeGenerator implements CodeGenerator {
       .replace(/\n/g, "\\n")
       .replace(/\$/g, "\\$");
     return `'${escaped}'`;
+  }
+
+  /**
+   * Render a memory read. A read from the object pool (`[PP + off]`) is
+   * resolved to the decoded slot value — a string literal, a method/closure
+   * name, or a typed object reference — so the reader sees the Dart constant
+   * rather than a raw pool offset. Every other address renders as `load(addr)`.
+   */
+  private renderLoad(addr: ExprNode): string {
+    const off = this.poolOffset(addr);
+    if (off !== undefined) {
+      const resolved = this.renderPoolRef(off);
+      if (resolved !== undefined) return resolved;
+    }
+    return `load(${this.rawExpr(addr)})`;
+  }
+
+  /**
+   * The object-pool byte offset of a `[PP + off]` address, else undefined. PP
+   * is the Dart AOT object-pool register (R27 on arm64).
+   */
+  private poolOffset(addr: ExprNode): number | undefined {
+    if (addr.kind === AstKind.VarRef) {
+      const name = (addr as VarRefExpr).name.toLowerCase();
+      if (/^[wx]27$/.test(name)) return 0;
+      // A register that was loaded with `pp + base` (the first half of a
+      // two-step large-pool access) carries that base.
+      const tracked = this.poolBaseRegs.get(name);
+      if (tracked !== undefined) return tracked;
+    }
+    // A large pool is addressed in two steps (`add xN, pp, #base` then
+    // `ldr [xN, #off]`); when folded this nests as `((pp + base) + off)`, so
+    // accumulate a pool-relative base with a constant offset recursively.
+    if (addr.kind === AstKind.Binary) {
+      const b = addr as BinaryExpr;
+      if (String(b.op) !== "+") return undefined;
+      const l = b.left as ExprNode;
+      const rt = b.right as ExprNode;
+      const lv = l.kind === AstKind.Const ? (l as ConstExpr).value : undefined;
+      const rv = rt.kind === AstKind.Const ? (rt as ConstExpr).value : undefined;
+      if (typeof rv === "number" && rv >= 0) {
+        const base = this.poolOffset(l);
+        if (base !== undefined) return base + rv;
+      }
+      if (typeof lv === "number" && lv >= 0) {
+        const base = this.poolOffset(rt);
+        if (base !== undefined) return base + lv;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Record whether a register now holds a pool base. `reg = pp + base` (or a
+   * copy/adjustment of another pool-base register) makes `reg` a pool base;
+   * any other assignment clears it. A memory load value is not an address, so
+   * `reg = load(...)` correctly clears the tracking.
+   */
+  private notePoolBase(name: string, value: ExprNode | undefined): void {
+    const reg = name.toLowerCase();
+    const off = value && value.kind !== AstKind.Deref
+      ? this.poolOffset(value)
+      : undefined;
+    if (off !== undefined) this.poolBaseRegs.set(reg, off);
+    else this.poolBaseRegs.delete(reg);
+  }
+
+  /** Render a resolved pool slot, or undefined to fall back to load(). */
+  private renderPoolRef(offset: number): string | undefined {
+    if (!this.poolResolver) return undefined;
+    const ref = this.poolResolver(offset);
+    if (!ref) return undefined;
+    switch (ref.kind) {
+      case "string":
+      case "one_byte_string":
+      case "two_byte_string":
+        return this.dartString(ref.name);
+      case "function":
+      case "code":
+      case "closure":
+      case "native_function":
+        // A loaded function/closure object: show its tear-off name.
+        return ref.name ? this.symbolName(ref.name) : undefined;
+      case "mint":
+      case "immediate":
+        // An integer boxed in the pool.
+        return ref.name || undefined;
+      default:
+        // Types and other objects (type_arguments, instance, array,
+        // canonical_set, base_object, ...): show the name when the pool
+        // carries one, tagged with its kind; otherwise fall back to load().
+        return ref.name
+          ? `${this.symbolName(ref.name)} /* ${ref.kind} */`
+          : undefined;
+    }
   }
 
   /**

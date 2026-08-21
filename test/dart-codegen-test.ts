@@ -182,6 +182,45 @@ assert(
   g.generateExpression(new MemExpr(r, new VarRefExpr(r, "x4"))) === "load(x4)",
 );
 
+// Object-pool loads (`[PP + off]`) resolve to their decoded slot value.
+{
+  const pool: Record<number, { kind: string; name: string }> = {
+    88: { kind: "string", name: "assets/allowed_guesses.txt" },
+    1240: { kind: "function", name: "method.WordService.getWordToFind" },
+    2640: { kind: "type_arguments", name: "" },
+  };
+  const gp = new DartCodeGenerator(true, (off) => pool[off]);
+  const load = (off: number) =>
+    gp.generateExpression(
+      new MemExpr(
+        r,
+        new BinaryExpr(
+          r,
+          BinaryOperator.Add,
+          new VarRefExpr(r, "x27"),
+          new ConstExpr(r, off as any),
+        ),
+      ),
+    );
+  assert(
+    "pool string slot resolves to a literal",
+    load(88) === "'assets/allowed_guesses.txt'",
+  );
+  assert(
+    "pool function slot resolves to the method name",
+    load(1240) === "WordService.getWordToFind",
+  );
+  assert(
+    "nameless pool slot falls back to load()",
+    load(2640) === "load((pp + 2640))",
+  );
+  assert(
+    "non-pool load is unaffected",
+    gp.generateExpression(new MemExpr(r, new VarRefExpr(r, "x4"))) ===
+      "load(x4)",
+  );
+}
+
 // Recovered string arguments render as Dart string literals.
 assert(
   "string literal uses Dart single-quote spelling",
