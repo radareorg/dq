@@ -1,0 +1,9 @@
+binary: image-processing-util-android-arm64.so
+function: sym.Java_androidx_camera_core_ImageProcessingUtil_nativeShiftPixel
+checks:
+  - has: "JNIEnv * env"
+  - count: { matches: 'GetDirectBufferAddress\s*\(', min: 3 }
+  - lacks: "(*x8)"
+  - lacks: "*(env + 1840)"
+  - lacks: "memmove(env,"
+  - matches: '\breturn\s+0\b'

@@ -51,6 +51,11 @@ import {
   coreFoundationCallInfo,
   coreFoundationTypeInfo,
 } from "../semantics/CoreFoundation.ts";
+import { jniDispatchCallInfo, jniTypeInfo } from "../semantics/JNI.ts";
+import {
+  functionParameterForRegister,
+  type LocatedFunctionParameter,
+} from "../analysis/FunctionParameterStorage.ts";
 
 /**
  * Context for instruction mapping
@@ -61,7 +66,9 @@ export interface InstructionMapperContext {
   exprMapper: ExprMapper;
   callArgRecovery: CallArgRecovery;
   callSiteFacts?: Map<number, CallSiteFact>;
-  currentFunctionParams?: Array<{ name: string }>;
+  currentFunctionParams?: Array<LocatedFunctionParameter<TypeInfo>>;
+  /** ABI storage carrying this function's scalar return value. */
+  currentFunctionReturnStorage?: string;
   /** Optional language ABI combiner for values returned across registers. */
   multiRegisterReturn?: {
     registerCount: number;
@@ -202,7 +209,7 @@ export class InstructionMapper {
       }
     }
 
-    const primary = resultRegisters[0];
+    const primary = this.ctx.currentFunctionReturnStorage ?? resultRegisters[0];
     return primary
       ? this.returnRegisterExprFromScan(
         primary,
@@ -257,9 +264,13 @@ export class InstructionMapper {
       const zeroedReturn = this.zeroedRegister(prev, matches);
       if (zeroedReturn) return zeroedReturn;
       if (prev.opcode === IROpcode.Call || prev.isCall()) {
-        return allowCallResult
-          ? this.mapCallExpr(prev, [prev.addr, prev.endAddr])
-          : undefined;
+        if (!allowCallResult) return undefined;
+        const call = this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
+        const storage = call.returnStorage ??
+          this.ctx.callArgRecovery.archModel().returnStorageForType(
+            call.typeInfo,
+          );
+        return storage && matches(storage) ? call : undefined;
       }
       if (prev.opcode === IROpcode.Cmov) {
         const target = this.operandName(prev.operands?.[0]);
@@ -568,14 +579,15 @@ export class InstructionMapper {
 
   private cmpOperandExpr(op: any): any {
     const name = this.operandName(op);
-    const argIndex = name !== undefined
-      ? this.ctx.callArgRecovery.getArgumentIndex(name)
-      : -1;
     // Only surface parameter names backed by function facts (afvj/afij).
-    const paramName = argIndex >= 0
-      ? this.ctx.currentFunctionParams?.[argIndex]?.name
-      : undefined;
-    if (paramName) return new VarRefExpr([0, 0], paramName);
+    const parameter = functionParameterForRegister(
+      this.ctx.currentFunctionParams,
+      name,
+      this.ctx.callArgRecovery.archModel(),
+    );
+    if (parameter) {
+      return new VarRefExpr([0, 0], parameter.name, parameter.type);
+    }
     return this.ctx.exprMapper.mapOperand(op);
   }
 
@@ -908,7 +920,7 @@ export class InstructionMapper {
           coreFoundation.returnType,
           pointerBits,
         );
-        if (retType) callNode.typeInfo = retType;
+        if (retType) this.setCallReturnType(callNode, retType);
         for (
           let index = 0;
           index <
@@ -930,13 +942,36 @@ export class InstructionMapper {
         return;
       }
 
+      const jni = jniDispatchCallInfo(fnName);
+      if (jni) {
+        const pointerBits = this.ctx.callArgRecovery.archModel()
+          .stackSlotSize() * 8;
+        const retType = jniTypeInfo(jni.returnType, pointerBits);
+        if (retType) this.setCallReturnType(callNode, retType);
+        for (
+          let index = 0;
+          index < Math.min(callNode.args.length, jni.parameters.length);
+          index++
+        ) {
+          const argType = jniTypeInfo(
+            jni.parameters[index].type,
+            pointerBits,
+          );
+          if (argType) callNode.args[index].typeInfo = argType;
+        }
+        if (!jni.variadic && callNode.args.length > jni.argumentCount) {
+          callNode.args = callNode.args.slice(0, jni.argumentCount);
+        }
+        return;
+      }
+
       const ftype = this.ctx.r2?.getFunctionType?.(fnName);
       if (!ftype || typeof ftype !== "object") return;
       const isObjCMessage = isObjectiveCMessageSend(fnName);
 
       if (ftype.name) callNode.func = ftype.name;
       const retType = this.parseCType(ftype.ret ?? ftype.returnType);
-      if (retType) callNode.typeInfo = retType;
+      if (retType) this.setCallReturnType(callNode, retType);
 
       if (Array.isArray(ftype.args) && args?.length > 0) {
         for (let k = 0; k < Math.min(args.length, ftype.args.length); k++) {
@@ -963,5 +998,11 @@ export class InstructionMapper {
 
   private parseCType(ts: string | undefined): TypeInfo | undefined {
     return typeInfoFromCType(ts);
+  }
+
+  private setCallReturnType(call: CallExpr, type: TypeInfo): void {
+    call.typeInfo = type;
+    call.returnStorage = this.ctx.callArgRecovery.archModel()
+      .returnStorageForType(type);
   }
 }

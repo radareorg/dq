@@ -38,6 +38,15 @@ import {
   coreFoundationArgumentConstantName,
   coreFoundationCallInfo,
 } from "../semantics/CoreFoundation.ts";
+import {
+  jniArgumentConstantName,
+  jniDispatchCallInfo,
+} from "../semantics/JNI.ts";
+import { JNICallResolver } from "./JNICallResolver.ts";
+import {
+  functionParameterForRegister,
+  type LocatedFunctionParameter,
+} from "./FunctionParameterStorage.ts";
 
 export interface CallSiteAnalyzerContext {
   r2?: Radare2Interface;
@@ -47,7 +56,8 @@ export interface CallSiteAnalyzerContext {
   callArgRecovery: CallArgRecovery;
   cfSynthesizer: ControlFlowSynthesizer;
   argSnapshots?: Map<number, CallSiteSnapshot>;
-  currentFunctionParams?: Array<{ name: string }>;
+  currentFunctionName?: string;
+  currentFunctionParams?: Array<LocatedFunctionParameter<any>>;
   /** Basic-block identity for each flattened instruction address. */
   instructionBlocks?: ReadonlyMap<number, number>;
   /** Instruction addrs already materialized elsewhere (e.g. ternary decls). */
@@ -68,7 +78,7 @@ interface RecoveredArgs {
 
 export class CallSiteAnalyzer {
   private log = new Logger("CallSiteAnalyzer");
-  private indirectObjectiveCTargetProbes = new WeakSet<IRInstruction>();
+  private indirectTargetProbes = new WeakSet<IRInstruction>();
 
   constructor(private ctx: CallSiteAnalyzerContext) {}
 
@@ -138,7 +148,10 @@ export class CallSiteAnalyzer {
       scannedArgs,
     );
     this.completeCoreFoundationVarargs(callInst, idx, target, recovered);
-    return this.decorateCoreFoundationArgs(target, recovered);
+    return this.decorateJNIArgs(
+      target,
+      this.decorateCoreFoundationArgs(target, recovered),
+    );
   }
 
   private recoverScannedArgs(
@@ -170,12 +183,15 @@ export class CallSiteAnalyzer {
     const messageInfo = objectiveCMessageSendInfo(target);
     const isObjCMessage = messageInfo !== undefined;
     const coreFoundation = coreFoundationCallInfo(target);
+    const jni = jniDispatchCallInfo(target);
     const probeArgs = messageInfo?.embeddedSelector
       ? argRegNames.length
       : isObjCMessage
       ? objectiveCMessageProbeArgumentCount(target)
       : coreFoundation
       ? coreFoundation.argumentCount
+      : jni
+      ? jni.argumentCount
       : 2;
     let found = this.ctx.callArgRecovery.recoverRegisterArgs(
       this.ctx.currentInsts,
@@ -184,14 +200,24 @@ export class CallSiteAnalyzer {
       (op: any) => this.ctx.exprMapper.mapOperand(op),
       {
         minimumArgs: probeArgs,
-        stopAtCall: isObjCMessage || coreFoundation !== undefined,
+        stopAtCall: isObjCMessage || coreFoundation !== undefined || !!jni,
         requiredRegisters: isObjCMessage
           ? argRegNames
           : coreFoundation
           ? argRegNames.slice(0, coreFoundation.argumentCount)
+          : jni
+          ? argRegNames.slice(0, jni.argumentCount)
           : undefined,
       },
     );
+    if (jni) {
+      this.seedUntouchedEntryArguments(
+        found,
+        callIdx,
+        argRegNames.slice(0, jni.argumentCount),
+        provenance,
+      );
+    }
     if (found.size > 0) provenance.push("register-defs");
 
     const consumedAddrs = new Set<number>();
@@ -297,6 +323,83 @@ export class CallSiteAnalyzer {
       );
     }
     return recovered;
+  }
+
+  private decorateJNIArgs(
+    target: string | undefined,
+    recovered: RecoveredArgs,
+  ): RecoveredArgs {
+    if (!target) return recovered;
+    const info = jniDispatchCallInfo(target);
+    if (!info) return recovered;
+
+    if (!info.variadic) {
+      recovered.args = recovered.args.slice(0, info.argumentCount);
+    }
+    recovered.args = recovered.args.map((arg, index) => {
+      if (!(arg instanceof ConstExpr) || typeof arg.value !== "number") {
+        return arg;
+      }
+      const name = jniArgumentConstantName(target, index, arg.value);
+      return name ? new VarRefExpr(arg.addrRange, name, arg.typeInfo) : arg;
+    });
+    return recovered;
+  }
+
+  /**
+   * A call near function entry may use an ABI input without first assigning
+   * it. Reaching-def snapshots represent that as unknown, so seed the source
+   * parameter only while the register has not been written or call-clobbered.
+   */
+  private seedUntouchedEntryArguments(
+    found: Map<string, any>,
+    callIdx: number,
+    requiredRegisters: string[],
+    provenance: CallSiteProvenance[],
+  ): void {
+    let seeded = false;
+    for (const register of requiredRegisters) {
+      const alreadyFound = Array.from(found.keys()).some((candidate) =>
+        this.ctx.callArgRecovery.sameRegister(candidate, register)
+      );
+      if (alreadyFound || !this.entryRegisterReaches(register, callIdx)) {
+        continue;
+      }
+      const parameter = functionParameterForRegister(
+        this.ctx.currentFunctionParams,
+        register,
+        this.ctx.callArgRecovery.archModel(),
+      );
+      if (!parameter) continue;
+      found.set(
+        register,
+        new VarRefExpr([0, 0], parameter.name, parameter.type),
+      );
+      seeded = true;
+    }
+    if (seeded && !provenance.includes("entry-parameter")) {
+      provenance.push("entry-parameter");
+    }
+  }
+
+  private entryRegisterReaches(register: string, callIdx: number): boolean {
+    for (let index = 0; index < callIdx; index++) {
+      const inst = this.ctx.currentInsts[index];
+      if (inst.opcode === IROpcode.Call || inst.isCall()) return false;
+      for (const effect of instructionExprs(inst)) {
+        if (!(effect instanceof AssignExpression)) continue;
+        if (
+          effect.dst instanceof RegisterExpression &&
+          this.ctx.callArgRecovery.sameRegister(
+            effect.dst.register.name,
+            register,
+          )
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   private completeCoreFoundationVarargs(
@@ -739,10 +842,15 @@ export class CallSiteAnalyzer {
     const name = operand.toString?.() ?? String(operand);
     if (
       this.ctx.callArgRecovery.archModel().isRegister(name) &&
-      !this.indirectObjectiveCTargetProbes.has(inst)
+      !this.indirectTargetProbes.has(inst)
     ) {
-      this.indirectObjectiveCTargetProbes.add(inst);
-      const target = this.resolveIndirectObjectiveCTarget(inst, name);
+      this.indirectTargetProbes.add(inst);
+      const target = new JNICallResolver({
+        currentInsts: this.ctx.currentInsts,
+        callArgRecovery: this.ctx.callArgRecovery,
+        currentFunctionName: this.ctx.currentFunctionName,
+        currentFunctionParams: this.ctx.currentFunctionParams,
+      }).resolve(inst) ?? this.resolveIndirectObjectiveCTarget(inst, name);
       if (target) {
         (inst as any).callTarget = target;
         return target;
@@ -985,12 +1093,17 @@ export class CallSiteAnalyzer {
   private mapConditionOperand(op: any): any {
     const mapped = this.ctx.exprMapper.mapOperand(op);
     if (mapped instanceof VarRefExpr) {
-      const argIndex = this.ctx.callArgRecovery.getArgumentIndex(mapped.name);
-      const paramName = argIndex >= 0
-        ? this.ctx.currentFunctionParams?.[argIndex]?.name
-        : undefined;
-      if (paramName) {
-        return new VarRefExpr(mapped.addrRange, paramName, mapped.typeInfo);
+      const parameter = functionParameterForRegister(
+        this.ctx.currentFunctionParams,
+        mapped.name,
+        this.ctx.callArgRecovery.archModel(),
+      );
+      if (parameter) {
+        return new VarRefExpr(
+          mapped.addrRange,
+          parameter.name,
+          parameter.type ?? mapped.typeInfo,
+        );
       }
     }
     return mapped;

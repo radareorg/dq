@@ -111,6 +111,56 @@ assert(
   fn.args[0].type?.name === "int64_t",
 );
 
+const jniFn = new IRFunction("jni.overloaded", 0x1764, undefined);
+jniFn.args.push(
+  { name: "arg1", type: TypeInfo.integer(64), ref: "w3" } as any,
+  { name: "env", type: TypeInfo.integer(64), ref: "x0" } as any,
+  { name: "recovered_receiver", type: TypeInfo.integer(64), ref: "x1" } as any,
+  { name: "arg0", type: TypeInfo.integer(64), ref: "w2" } as any,
+  { name: "stale_alias", type: TypeInfo.integer(64), ref: "x3" } as any,
+  { name: "observed_extra", type: TypeInfo.integer(64), ref: "x4" } as any,
+);
+builder.mergeSignatureArgTypes(jniFn, {
+  reflowExactSignature: true,
+  args: [
+    { name: "env", type: "JNIEnv *", cc: "x0" },
+    { name: "receiver", type: "jobject", cc: "x1" },
+    { name: "arg0", type: "jintArray", cc: "x2" },
+    { name: "arg1", type: "jstring", cc: "x3" },
+  ],
+});
+assert(
+  "signature merge restores authoritative ABI argument order",
+  jniFn.args.slice(0, 4).map((arg) => arg.name).join(",") ===
+    "env,receiver,arg0,arg1",
+);
+assert(
+  "signature merge matches width aliases by register storage",
+  (jniFn.args[2] as any).ref === "x2" &&
+    (jniFn.args[3] as any).ref === "x3",
+);
+assert(
+  "exact signature drops afvj guesses beyond authoritative arguments",
+  jniFn.args.length === 4,
+);
+assert(
+  "JNI references remain pointer-like at target pointer width",
+  jniFn.args.slice(0, 4).every((arg) => arg.type?.isPointer) &&
+    jniFn.args.slice(0, 4).every((arg) => arg.type?.size === 64),
+);
+assert(
+  "JNI return references remain pointer-like",
+  builder.returnTypeFromR2({ ret: "jstring" })?.isPointer === true &&
+    builder.returnTypeFromR2({ ret: "jstring" })?.size === 64,
+);
+assert(
+  "authoritative void return is preserved",
+  builder.returnTypeFromR2({
+    ret: "void",
+    reflowExactSignature: true,
+  })?.name === "void",
+);
+
 builder.extendArgsFromEsilInputs(fn, 0x1000);
 assert(
   "aeafj input registers extend the parameter list",

@@ -2,7 +2,7 @@
 // spill of an untouched ABI argument register.
 
 import { ArchModel } from "../src/arch/ArchUtils.ts";
-import { MemExpr, VarRefExpr } from "../src/ast/HighLevelAST.ts";
+import { ConstExpr, MemExpr, VarRefExpr } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
   ConstantExpression,
@@ -27,6 +27,10 @@ const arch = ArchModel.fromRegisterProfile({
   alias_info: [
     { role_str: "A0", reg: "x0" },
     { role_str: "A1", reg: "x1" },
+    { role_str: "A2", reg: "x2" },
+    { role_str: "A3", reg: "x3" },
+    { role_str: "A4", reg: "x4" },
+    { role_str: "A5", reg: "x5" },
     { role_str: "SP", reg: "sp" },
   ],
   reg_info: [
@@ -34,7 +38,16 @@ const arch = ArchModel.fromRegisterProfile({
     { name: "w0", size: 32, offset: 0, parent: "x0" },
     { name: "x1", size: 64, offset: 64, aliases: ["w1"] },
     { name: "w1", size: 32, offset: 64, parent: "x1" },
-    { name: "sp", size: 64, offset: 128 },
+    { name: "x2", size: 64, offset: 128, aliases: ["w2"] },
+    { name: "w2", size: 32, offset: 128, parent: "x2" },
+    { name: "x3", size: 64, offset: 192, aliases: ["w3"] },
+    { name: "w3", size: 32, offset: 192, parent: "x3" },
+    { name: "x4", size: 64, offset: 256, aliases: ["w4"] },
+    { name: "w4", size: 32, offset: 256, parent: "x4" },
+    { name: "x5", size: 64, offset: 320, aliases: ["w5"] },
+    { name: "w5", size: 32, offset: 320, parent: "x5" },
+    { name: "s0", size: 32, offset: 384 },
+    { name: "sp", size: 64, offset: 448 },
   ],
 });
 
@@ -42,6 +55,7 @@ const sp = new IRRegister("sp", 64);
 const x0 = new IRRegister("x0", 64);
 const w0 = new IRRegister("w0", 32);
 const x1 = new IRRegister("x1", 64);
+const w5 = new IRRegister("w5", 32);
 const arg1Type = TypeInfo.pointer(new TypeInfo("char", 8));
 
 function assignRegister(
@@ -137,6 +151,30 @@ assert(
   otherArgument instanceof VarRefExpr && otherArgument.name === "arg2",
 );
 
+const mixedParams = [
+  { name: "env", storage: "x0" },
+  { name: "receiver", storage: "x1" },
+  { name: "wide1", storage: "x2" },
+  { name: "wide2", storage: "x3" },
+  { name: "count", storage: "x4" },
+  { name: "ratio", storage: "s0" },
+  { name: "enabled", storage: "x5" },
+];
+const mixedMapper = new ExprMapper({
+  currentInsts: [spill(0x6000, w5, 32)],
+  localVarMap: new StackSlotNameMap(),
+  currentFunctionParams: mixedParams,
+  getArgRegisters: () => ["x0", "x1", "x2", "x3", "x4", "x5"],
+  arch,
+});
+const mixedSpill = mixedMapper.mapExpr(
+  new MemoryExpression(new IRMemoryRef(sp, 32, undefined, 1, 32)),
+);
+assert(
+  "mixed-ABI spill uses explicit x5 storage after an s0 parameter",
+  mixedSpill instanceof VarRefExpr && mixedSpill.name === "enabled",
+);
+
 const widthMapper = new ExprMapper({
   currentInsts: [],
   localVarMap: new StackSlotNameMap(),
@@ -158,4 +196,12 @@ assert(
 assert(
   "legacy bit-sized memory operands remain unambiguous",
   legacyBitLoad instanceof MemExpr && legacyBitLoad.typeInfo?.size === 64,
+);
+
+const zero = widthMapper.mapExpr(
+  new RegisterExpression(new IRRegister("wzr", 32)),
+);
+assert(
+  "architectural zero registers map to integer zero",
+  zero instanceof ConstExpr && zero.value === 0 && zero.typeInfo?.size === 32,
 );

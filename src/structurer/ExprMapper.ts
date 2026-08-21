@@ -34,6 +34,10 @@ import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { StackSlotNameMap } from "./StackSlot.ts";
+import {
+  functionParameterIndexForRegister,
+  type LocatedFunctionParameter,
+} from "../analysis/FunctionParameterStorage.ts";
 
 /**
  * Context needed for expression mapping
@@ -43,7 +47,7 @@ export interface ExprMapperContext {
   currentInsts: IRInstruction[];
   currentInstruction?: IRInstruction;
   localVarMap: StackSlotNameMap;
-  currentFunctionParams?: Array<{ name: string; type?: TypeInfo }>;
+  currentFunctionParams?: Array<LocatedFunctionParameter<TypeInfo>>;
   getArgRegisters: () => string[];
   arch?: ArchModel;
   /** Fields of the class whose method is being decompiled (for self.field). */
@@ -393,12 +397,18 @@ export class ExprMapper {
     const params = this.ctx.currentFunctionParams;
     const argRegs = this.ctx.getArgRegisters();
     const arch = this.archModel();
-    if (!params?.length || argRegs.length === 0 || arch.usesStackArguments()) {
+    const hasExplicitStorage = params?.some((parameter) =>
+      parameter.storage || parameter.ref
+    );
+    if (
+      !params?.length || (!hasExplicitStorage && argRegs.length === 0) ||
+      arch.usesStackArguments()
+    ) {
       return undefined;
     }
 
     const argumentIndex = (name: string): number =>
-      argRegs.findIndex((reg) => arch.sameRegister(reg, name));
+      functionParameterIndexForRegister(params, name, arch, argRegs);
     const clobbered = new Set<number>();
 
     for (const inst of this.ctx.currentInsts) {
@@ -480,6 +490,13 @@ export class ExprMapper {
     reg: IRRegister,
     range: AddrRange,
   ): ConstExpr | VarRefExpr {
+    if (this.archModel().isZeroRegister(reg.name)) {
+      return new ConstExpr(
+        range,
+        0,
+        reg.typeInfo ?? this.registerWidthType(reg),
+      );
+    }
     // r2 uses pseudo-register operands such as `str.message` for immediate
     // string addresses. They can reach us either as a raw operand or wrapped
     // in RegisterExpression, so resolve both forms consistently.

@@ -9,6 +9,7 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  CallExpr,
   ConstExpr,
   IfNode,
   LoopNode,
@@ -130,7 +131,7 @@ export class AstFixup {
   propagateParameterCopies(
     stmts: AstNode[],
     arch: ArchModel,
-    parameters: ReadonlyArray<{ name: string }>,
+    parameters: ReadonlyArray<{ name: string; storage?: string }>,
   ): void {
     // Replacement value for each register alias: a VarRef spelling the source
     // parameter. Only pure parameter references are tracked, so entries stay
@@ -144,9 +145,19 @@ export class AstFixup {
     for (const reg of arch.getArgumentRegisters()) {
       for (const alias of arch.aliasesOf(reg)) argAliases.add(alias);
     }
+    for (const parameter of parameters) {
+      if (!parameter.storage) continue;
+      for (const alias of arch.aliasesOf(parameter.storage)) {
+        argAliases.add(alias);
+      }
+    }
     const paramLive = new Set(argAliases);
 
     const paramNameFor = (regName: string): string | undefined => {
+      const stored = parameters.find((parameter) =>
+        parameter.storage && arch.sameRegister(parameter.storage, regName)
+      );
+      if (stored && paramLive.has(regName)) return stored.name;
       const index = arch.argumentIndex(regName);
       return index >= 0 && paramLive.has(regName)
         ? parameters[index]?.name
@@ -219,11 +230,17 @@ export class AstFixup {
 
     const walk = (list: AstNode[]) => {
       for (const stmt of list) {
-        // A call clobbers the argument registers (caller-saved): they no longer
-        // carry the incoming parameters after it.
-        if (this.containsCall(stmt)) {
-          for (const alias of argAliases) paramLive.delete(alias);
-        }
+        const clobbersArguments = this.containsCall(stmt);
+        const finishStatement = () => {
+          if (!clobbersArguments) return;
+          // Call arguments still read their setup values. Once the statement
+          // has been rewritten, the call clobbers those caller-saved
+          // registers, so none of their parameter aliases may escape it.
+          for (const alias of argAliases) {
+            paramLive.delete(alias);
+            values.delete(alias);
+          }
+        };
         if (stmt.kind === AstKind.Assignment) {
           const assignment = stmt as AssignmentNode;
           assignment.value = substitute(assignment.value);
@@ -248,6 +265,7 @@ export class AstFixup {
           } else {
             assignment.target = substitute(assignment.target);
           }
+          finishStatement();
           continue;
         }
 
@@ -258,6 +276,7 @@ export class AstFixup {
           if (node.elseBlock) killSubtree(node.elseBlock);
           walk(node.thenBlock.statements);
           if (node.elseBlock) walk(node.elseBlock.statements);
+          finishStatement();
           continue;
         }
         if (stmt.kind === AstKind.Loop) {
@@ -265,6 +284,7 @@ export class AstFixup {
           if (node.condition) node.condition = substitute(node.condition);
           killSubtree(node.body);
           walk(node.body.statements);
+          finishStatement();
           continue;
         }
         if (stmt.kind === AstKind.Switch) {
@@ -272,9 +292,11 @@ export class AstFixup {
           node.expr = substitute(node.expr);
           for (const c of node.cases) killSubtree(c.body);
           for (const c of node.cases) walk(c.body.statements);
+          finishStatement();
           continue;
         }
         substitute(stmt);
+        finishStatement();
       }
     };
 
@@ -693,7 +715,7 @@ export class AstFixup {
    */
   renameInputRegisters(
     stmts: AstNode[],
-    parameters: ReadonlyArray<{ name: string }>,
+    parameters: ReadonlyArray<{ name: string; storage?: string }>,
     arch: ArchModel,
   ): void {
     const overwritten = new Set<string>();
@@ -717,8 +739,12 @@ export class AstFixup {
             ref.name = "self";
             return;
           }
+          const stored = parameters.find((parameter) =>
+            parameter.storage && arch.sameRegister(parameter.storage, ref.name)
+          );
           const index = arch.argumentIndex(ref.name);
-          const paramName = index >= 0 ? parameters[index]?.name : undefined;
+          const paramName = stored?.name ??
+            (index >= 0 ? parameters[index]?.name : undefined);
           if (paramName) ref.name = paramName;
         }
         return;
@@ -749,6 +775,10 @@ export class AstFixup {
       if (node.kind === AstKind.Call) {
         for (const arg of node.args || []) visit(arg);
         for (const reg of arch.returnRegisterAliases()) markOverwritten(reg);
+        const call = node as CallExpr;
+        const resultStorage = call.returnStorage ??
+          arch.returnStorageForType(call.typeInfo);
+        if (resultStorage) markOverwritten(resultStorage);
         return;
       }
       for (const [key, value] of Object.entries(node)) {
@@ -992,11 +1022,28 @@ export class AstFixup {
   /**
    * Ensure there's a return statement at the end
    */
-  ensureReturn(stmts: AstNode[], endAddr: number): void {
+  ensureReturn(
+    stmts: AstNode[],
+    endAddr: number,
+    returnType?: { name: string },
+  ): void {
     const hasReturn = stmts.some((s) => s.kind === AstKind.Return);
     if (hasReturn) return;
 
-    stmts.push(this.syntheticReturnZero(endAddr));
+    stmts.push(
+      returnType?.name.trim().toLowerCase() === "void"
+        ? this.syntheticVoidReturn(endAddr)
+        : this.syntheticReturnZero(endAddr),
+    );
+  }
+
+  private syntheticVoidReturn(endAddr: number): ReturnNode {
+    const node = new ReturnNode([endAddr, endAddr]);
+    node.annotation = "synthetic low-confidence void return";
+    (node as any).synthetic = true;
+    (node as any).confidence = "low";
+    (node as any).provenance = ["synthetic-void-return"];
+    return node;
   }
 
   syntheticReturnZero(endAddr: number): ReturnNode {

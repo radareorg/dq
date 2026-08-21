@@ -64,6 +64,11 @@ import { CallRecoveryPass } from "./CallRecoveryPass.ts";
 import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.ts";
 import { SimdLaneFold } from "../structurer/SimdLaneFold.ts";
 import { isAbiWidthFallbackParameter } from "./TypeProvenance.ts";
+import {
+  functionParameterForRegister,
+  functionParameterIndexForRegister,
+  type LocatedFunctionParameter,
+} from "./FunctionParameterStorage.ts";
 
 export interface MultiRegisterReturnSemantics {
   wordCount: (
@@ -101,6 +106,7 @@ export class Structurer {
   private localVarMap = new StackSlotNameMap();
   private callSiteFacts = new Map<number, CallSiteFact>();
   private argSnapshots?: Map<number, Snapshot>;
+  private currentFunctionReturnStorage?: string;
 
   constructor(
     r2?: Radare2Interface,
@@ -134,7 +140,12 @@ export class Structurer {
 
   /** Register-profile-aware return register check for later AST passes. */
   isReturnRegister(name: string): boolean {
-    return this.callArgRecovery.isPrimaryReturnRegister(name);
+    return this.currentFunctionReturnStorage
+      ? this.callArgRecovery.sameRegister(
+        this.currentFunctionReturnStorage,
+        name,
+      )
+      : this.callArgRecovery.isPrimaryReturnRegister(name);
   }
 
   /** Register-profile-aware raw register check for later AST passes. */
@@ -161,6 +172,7 @@ export class Structurer {
     // Argument/return registers of THIS function's calling convention
     // (afcrj), not the drpj default-convention aliases.
     const cc = (this.r2 as any)?.getCallConventionRegs?.(irf.addr);
+    this.currentFunctionReturnStorage = irf.returnRegister ?? cc?.ret;
     if (cc && (cc.args?.length || cc.self)) {
       this.callArgRecovery.archModel().applyCallingConvention(
         cc.args || [],
@@ -171,6 +183,7 @@ export class Structurer {
 
     // Build function signature
     const sig = this.buildFunctionSignature(irf);
+    (this as any).currentFunctionName = irf.name;
     (this as any).currentFunctionParams = sig.parameters;
     const resultSemantics = this.options.multiRegisterReturn;
     const resultWordCount = resultSemantics?.wordCount(
@@ -178,6 +191,7 @@ export class Structurer {
       this.pointerBitWidth(),
     );
     this.instMapper.updateContext({
+      currentFunctionReturnStorage: irf.returnRegister ?? cc?.ret,
       multiRegisterReturn:
         resultSemantics && resultWordCount !== undefined && resultWordCount > 1
           ? {
@@ -341,7 +355,11 @@ export class Structurer {
     );
     this.prologueFilter.removeRedundantArgAssignments(filtered);
     this.prologueFilter.removeNumericArgAssignments(filtered);
-    this.prologueFilter.fixReturnExpression(filtered);
+    this.prologueFilter.fixReturnExpression(
+      filtered,
+      sig.returnType,
+      this.currentFunctionReturnStorage,
+    );
     this.prologueFilter.foldReturnRegisterUses(filtered);
     this.prologueFilter.removeCallsConsumedByReturn(filtered);
 
@@ -405,7 +423,7 @@ export class Structurer {
     this.gotoLabeler.labelGotos(new BlockNode(fnNode.body.addrRange, reduced));
 
     // Ensure return statement
-    this.astFixup.ensureReturn(reduced, end);
+    this.astFixup.ensureReturn(reduced, end, sig.returnType);
 
     // Only untouched ABI input reads are source-level parameters. This must
     // run after call-result folding because x0/eax are also return registers.
@@ -466,6 +484,7 @@ export class Structurer {
       parameters: irf.args.map((arg) => ({
         name: arg.name,
         type: arg.type as any,
+        storage: arg.ref,
         weakType: this.isAbiWidthParameter(arg),
       })),
     };
@@ -736,6 +755,7 @@ export class Structurer {
       callArgRecovery: this.callArgRecovery,
       cfSynthesizer: this.cfSynthesizer,
       argSnapshots: this.argSnapshots,
+      currentFunctionName: (this as any).currentFunctionName,
       currentFunctionParams: (this as any).currentFunctionParams,
       instructionBlocks: this.currentInstructionBlocks,
       consumedInstAddrs,
@@ -764,13 +784,26 @@ export class Structurer {
 
   private ternaryContext() {
     const params = (this as any).currentFunctionParams as
-      | Array<{ name: string }>
+      | Array<LocatedFunctionParameter>
       | undefined;
+    const arch = this.callArgRecovery.archModel();
     return {
       mapExprFn: (expr: any) => this.exprMapper.mapExpr(expr),
       mapOperandFn: (op: any) => this.mapConditionOperand(op),
-      getArgumentIndex: (regName: string) =>
-        this.callArgRecovery.getArgumentIndex(regName),
+      getArgumentIndex: (regName: string) => {
+        const index = functionParameterIndexForRegister(
+          params || [],
+          regName,
+          arch,
+        );
+        if (index >= 0) return index;
+        const hasExplicitStorage = params?.some((parameter) =>
+          parameter.storage || parameter.ref
+        );
+        return hasExplicitStorage
+          ? -1
+          : this.callArgRecovery.getArgumentIndex(regName);
+      },
       getArgumentName: (index: number) => params?.[index]?.name,
       pointerSizeForRegister: (regName: string) =>
         this.callArgRecovery.pointerSizeForRegister(regName),
@@ -783,13 +816,20 @@ export class Structurer {
     }
     const mapped = this.exprMapper.mapOperand(op);
     if (mapped instanceof VarRefExpr) {
-      const argIndex = this.callArgRecovery.getArgumentIndex(mapped.name);
       const params = (this as any).currentFunctionParams as
-        | Array<{ name: string }>
+        | Array<LocatedFunctionParameter>
         | undefined;
-      const paramName = argIndex >= 0 ? params?.[argIndex]?.name : undefined;
-      if (paramName) {
-        return new VarRefExpr(mapped.addrRange, paramName, mapped.typeInfo);
+      const parameter = functionParameterForRegister(
+        params,
+        mapped.name,
+        this.callArgRecovery.archModel(),
+      );
+      if (parameter) {
+        return new VarRefExpr(
+          mapped.addrRange,
+          parameter.name,
+          parameter.type ?? mapped.typeInfo,
+        );
       }
     }
     return mapped;

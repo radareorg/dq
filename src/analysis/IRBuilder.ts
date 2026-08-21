@@ -32,6 +32,7 @@ import {
 } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
+import { jniTypeInfo } from "../semantics/JNI.ts";
 import { Logger } from "../utils/Logger.ts";
 
 export class IRBuilder {
@@ -195,10 +196,15 @@ export class IRBuilder {
     // Argument/return registers of THIS function's calling convention
     // (afcrj), not the drpj default-convention aliases.
     const cc = (this.r2 as any).getCallConventionRegs?.(addr);
+    fn.returnRegister = signature?.reflowReturnRegister ?? cc?.ret;
     // Apply for self-only conventions too (getters/setters take no afcrj
     // args but still receive self in x20).
     if (cc && (cc.args?.length || cc.self)) {
-      this.arch.applyCallingConvention(cc.args || [], cc.ret, cc.self);
+      this.arch.applyCallingConvention(
+        cc.args || [],
+        cc.ret,
+        cc.self,
+      );
     }
 
     // 1) Fetch CFG
@@ -242,7 +248,9 @@ export class IRBuilder {
       }
     }
     this.mergeSignatureArgTypes(fn, signature);
-    this.extendArgsFromEsilInputs(fn, addr);
+    if (signature?.reflowExactSignature !== true) {
+      this.extendArgsFromEsilInputs(fn, addr);
+    }
 
     // 4) Build basic blocks and instructions
     for (const bbInfo of cfg.blocks) {
@@ -360,32 +368,91 @@ export class IRBuilder {
   /** Parse afsj's return type; "void" doubles as r2's unknown default. */
   private returnTypeFromR2(signature: any): TypeInfo | undefined {
     const ret = typeof signature?.ret === "string" ? signature.ret.trim() : "";
-    if (!ret || ret === "void") return undefined;
-    return typeInfoFromCType(ret);
+    if (!ret) return undefined;
+    if (ret === "void" && signature?.reflowExactSignature !== true) {
+      return undefined;
+    }
+    return this.signatureTypeInfo(ret);
+  }
+
+  /** Preserve JNI typedef semantics before falling back to ordinary C types. */
+  private signatureTypeInfo(type: unknown): TypeInfo | undefined {
+    return jniTypeInfo(type, this.arch.stackSlotSize() * 8) ??
+      (typeof type === "string" ? typeInfoFromCType(type) : undefined);
   }
 
   /**
-   * Overlay afsj's typed parameters onto the afvj-derived argument list:
-   * afsj types win for matching names, and afsj-only parameters are appended
-   * in signature order.
+   * Overlay afsj's authoritative parameters onto the afvj-derived argument
+   * list.  Match register-backed arguments by calling-convention storage
+   * first (including width aliases), then by name or signature position.
+   * Rebuild the authoritative prefix in signature order and retain only
+   * genuinely additional afvj arguments.
    */
   private mergeSignatureArgTypes(fn: IRFunction, signature: any): void {
     const sigArgs = Array.isArray(signature?.args) ? signature.args : [];
-    for (const sigArg of sigArgs) {
+    if (sigArgs.length === 0) return;
+
+    const existing: any[] = [...fn.args];
+    const used = new Set<number>();
+    const merged: any[] = [];
+    const signatureNames = new Set<string>();
+    const signatureRegs: string[] = [];
+
+    const refRegister = (arg: any): string | undefined =>
+      typeof arg?.ref === "string" ? arg.ref : undefined;
+    const findUnused = (predicate: (arg: any) => boolean): number =>
+      existing.findIndex((arg, index) => !used.has(index) && predicate(arg));
+
+    for (let sigIndex = 0; sigIndex < sigArgs.length; sigIndex++) {
+      const sigArg = sigArgs[sigIndex];
       if (!sigArg || typeof sigArg.name !== "string" || !sigArg.name) continue;
-      const type = typeInfoFromCType(sigArg.type);
-      const existing = fn.args.find((a) => a.name === sigArg.name);
-      if (existing) {
-        if (type) existing.type = type;
-      } else {
-        const arg: any = {
-          name: sigArg.name,
-          type: type ?? TypeInfo.integer(32),
-        };
-        if (typeof sigArg.cc === "string" && sigArg.cc) arg.ref = sigArg.cc;
-        fn.args.push(arg);
+      const type = this.signatureTypeInfo(sigArg.type);
+      const cc = typeof sigArg.cc === "string" && sigArg.cc
+        ? sigArg.cc
+        : undefined;
+      signatureNames.add(sigArg.name);
+      if (cc) signatureRegs.push(cc);
+
+      let match = -1;
+      if (cc) {
+        match = findUnused((arg) =>
+          this.arch.sameRegister(refRegister(arg), cc)
+        );
+      }
+      if (match < 0) {
+        match = findUnused((arg) => {
+          if (arg?.name !== sigArg.name) return false;
+          const ref = refRegister(arg);
+          return !cc || !ref || this.arch.sameRegister(ref, cc);
+        });
+      }
+      if (match < 0 && !cc && sigIndex < existing.length) {
+        if (!used.has(sigIndex)) match = sigIndex;
+      }
+
+      const arg: any = match >= 0 ? existing[match] : {};
+      if (match >= 0) used.add(match);
+      arg.name = sigArg.name;
+      arg.type = type ?? arg.type ?? TypeInfo.integer(32);
+      if (cc) arg.ref = cc;
+      merged.push(arg);
+    }
+
+    if (signature?.reflowExactSignature !== true) {
+      for (let index = 0; index < existing.length; index++) {
+        if (used.has(index)) continue;
+        const arg = existing[index];
+        const ref = refRegister(arg);
+        if (
+          ref && signatureRegs.some((reg) => this.arch.sameRegister(ref, reg))
+        ) {
+          continue;
+        }
+        if (signatureNames.has(arg?.name)) continue;
+        merged.push(arg);
       }
     }
+    fn.args.splice(0, fn.args.length, ...merged);
   }
 
   /**

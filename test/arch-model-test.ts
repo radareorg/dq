@@ -14,6 +14,7 @@ const arm64Profile = {
     { role_str: "A1", reg: "x1" },
     { role_str: "R0", reg: "x0" },
     { role_str: "R1", reg: "x1" },
+    { role_str: "F0", reg: "d0" },
     { role_str: "SP", reg: "sp" },
     { role_str: "BP", reg: "fp" },
     { role_str: "PC", reg: "pc" },
@@ -23,6 +24,8 @@ const arm64Profile = {
     { name: "w0", size: 32, offset: 0, parent: "x0" },
     { name: "x1", size: 64, offset: 64, aliases: ["w1"] },
     { name: "w1", size: 32, offset: 64, parent: "x1" },
+    { type_str: "fpu", name: "s0", size: 32, offset: 0 },
+    { type_str: "fpu", name: "d0", size: 64, offset: 0 },
     { name: "sp", size: 64, offset: 256 },
     { name: "fp", size: 64, offset: 512, aliases: ["x29"] },
     { name: "x29", size: 64, offset: 512, parent: "fp" },
@@ -48,6 +51,26 @@ assert(
 assert(
   "scalar call results use only the primary return register",
   arm.isPrimaryReturnRegister("w0") && !arm.isPrimaryReturnRegister("w1"),
+);
+assert(
+  "AArch64 float call results use the 32-bit F0 view",
+  arm.returnStorageForType("jfloat") === "s0" &&
+    arm.returnStorageForType("float") === "s0",
+);
+assert(
+  "AArch64 double call results use the 64-bit F0 view",
+  arm.returnStorageForType("jdouble") === "d0" &&
+    arm.returnStorageForType("double") === "d0",
+);
+assert(
+  "ordinary scalar call results stay in the primary result bank",
+  arm.returnStorageForType("jint") === "x0" &&
+    arm.returnStorageForType("void") === undefined,
+);
+assert(
+  "floating result aliases do not mix incompatible widths",
+  arm.returnStorageAliases("s0").join(",") === "s0" &&
+    arm.returnStorageAliases("d0").join(",") === "d0",
 );
 assert("canonical register uses parent", arm.canonicalRegister("w1") === "x1");
 assert("stack pointer comes from profile", arm.isStackPointer("sp"));

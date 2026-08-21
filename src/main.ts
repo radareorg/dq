@@ -18,6 +18,7 @@ import {
   combineSwiftSmallStringReturn,
   swiftABIReturnWordCount,
 } from "./semantics/SwiftABI.ts";
+import { isJNIType, jniPrototype, jniTypeInfo } from "./semantics/JNI.ts";
 import { CCodeGenerator } from "./codegen/CCodeGenerator.ts";
 import { ObjectiveCCodeGenerator } from "./codegen/ObjectiveCCodeGenerator.ts";
 import { PythonCodeGenerator } from "./codegen/PythonCodeGenerator.ts";
@@ -238,8 +239,12 @@ function decompileOne(
 
   new TypePropagator({
     getFunctionType: (name) =>
-      coreFoundationPrototype(name) ?? r2Client.getFunctionType?.(name),
-    parseType: (type) => coreFoundationTypeInfo(type, pointerBits),
+      jniPrototype(name) ?? coreFoundationPrototype(name) ??
+        r2Client.getFunctionType?.(name),
+    parseType: (type) =>
+      isJNIType(type)
+        ? jniTypeInfo(type, pointerBits)
+        : coreFoundationTypeInfo(type, pointerBits),
     pointerBits,
     isReturnRegister: (name) => structurer.isReturnRegister(name),
     isRegister: (name) => structurer.isRegister(name),

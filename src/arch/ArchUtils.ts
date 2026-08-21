@@ -90,6 +90,7 @@ export class ArchModel {
   private argRegs: string[] = [];
   private returnRegs = new Set<string>();
   private returnRegsByIndex = new Map<number, string>();
+  private floatingReturnRegsByIndex = new Map<number, string>();
   private primaryReturnRegs = new Set<string>();
   private stackRegs = new Set<string>();
   private baseRegs = new Set<string>();
@@ -136,10 +137,15 @@ export class ArchModel {
         const index = Number(result[1]);
         model.returnRegsByIndex.set(index, reg);
         if (index === 0) model.primaryReturnRegs.add(reg);
-      } else if (role === "SP") model.stackRegs.add(reg);
-      else if (role === "BP") model.baseRegs.add(reg);
-      else if (role === "PC") model.pcRegs.add(reg);
-      else if (role === "LR") model.linkRegs.add(reg);
+      } else {
+        const floatingResult = role.match(/^F(\d+)$/);
+        if (floatingResult) {
+          model.floatingReturnRegsByIndex.set(Number(floatingResult[1]), reg);
+        } else if (role === "SP") model.stackRegs.add(reg);
+        else if (role === "BP") model.baseRegs.add(reg);
+        else if (role === "PC") model.pcRegs.add(reg);
+        else if (role === "LR") model.linkRegs.add(reg);
+      }
     }
     model.argRegs = args.sort((a, b) => a.idx - b.idx).map((a) => a.reg);
 
@@ -392,6 +398,41 @@ export class ArchModel {
       !this.isLinkRegister(name) && !this.isFlagRegister(name);
   }
 
+  /**
+   * Whether the platform ABI preserves this register across ordinary calls.
+   *
+   * radare2's register profile describes overlapping register storage and
+   * argument/result roles, but does not currently expose call-preservation
+   * roles. Keep the conservative architecture facts centralized here so
+   * data-flow clients never infer preservation merely because a register is
+   * not an argument or result register.
+   */
+  isCalleeSavedRegister(name: string | undefined): boolean {
+    if (!name) return false;
+    const canonical = (this.canonicalRegister(name) ?? name).toLowerCase();
+
+    // AArch64 AAPCS64: x19-x28 are the general-purpose callee-saved bank.
+    const arm64 = canonical.match(/^x(\d+)$/);
+    if (arm64) {
+      const index = Number(arm64[1]);
+      return index >= 19 && index <= 28;
+    }
+
+    // AAPCS32 and the common SysV x86-64 preserved GPRs. Frame pointers are
+    // excluded because they are structural stack bases, not value carriers.
+    const arm32 = canonical.match(/^r(\d+)$/);
+    if (arm32) {
+      const index = Number(arm32[1]);
+      return index >= 4 && index <= 11;
+    }
+    if (["rbx", "r12", "r13", "r14", "r15"].includes(canonical)) {
+      return true;
+    }
+
+    // RISC-V ABI preserved integer registers.
+    return /^s(?:[0-9]|1[01])$/.test(canonical);
+  }
+
   registerBitWidth(name: string | undefined): number {
     if (!name) return 64;
     return this.registerSizes.get(name) ??
@@ -445,6 +486,58 @@ export class ArchModel {
       for (const alias of this.aliasesOf(reg)) out.add(alias);
     }
     return Array.from(out);
+  }
+
+  /**
+   * ABI storage for a scalar call result of `type`. Floating-point results use
+   * the profile's F0 bank at the matching width; all other scalar results use
+   * the ordinary R0 bank. Void has no result storage.
+   */
+  returnStorageForType(
+    type:
+      | string
+      | { name?: string; size?: number; isPointer?: boolean }
+      | undefined,
+  ): string | undefined {
+    const name = typeof type === "string" ? type : type?.name;
+    const normalized = String(name || "").replace(/\b(?:const|volatile)\b/g, "")
+      .replace(/\s+/g, " ").trim().toLowerCase();
+    if (normalized === "void") return undefined;
+
+    const floatingBits = !type || (typeof type !== "string" && type.isPointer)
+      ? undefined
+      : /^(?:jfloat|float|float32_t|_float32)$/.test(normalized)
+      ? 32
+      : /^(?:jdouble|double|floating_point|float64_t|_float64)$/.test(
+          normalized,
+        )
+      ? 64
+      : undefined;
+    if (floatingBits !== undefined) {
+      const floating = this.floatingReturnRegsByIndex.get(0);
+      if (floating) {
+        const widthAlias = Array.from(this.aliasesOf(floating)).find((alias) =>
+          this.registerBitWidth(alias) === floatingBits
+        );
+        return widthAlias ?? floating;
+      }
+    }
+
+    return this.returnRegsByIndex.get(0) ??
+      this.primaryReturnRegs.values().next().value ??
+      "x0";
+  }
+
+  /** Exact-width spellings that can read a call result stored in `register`. */
+  returnStorageAliases(register: string): string[] {
+    const floating = this.floatingReturnRegsByIndex.get(0);
+    if (!floating || !this.sameRegister(floating, register)) {
+      return Array.from(this.aliasesOf(register));
+    }
+    const bits = this.registerBitWidth(register);
+    return Array.from(this.aliasesOf(register)).filter((alias) =>
+      this.registerBitWidth(alias) === bits
+    );
   }
 
   isPrimaryReturnRegister(name: string | undefined): boolean {

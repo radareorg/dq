@@ -73,6 +73,10 @@ export class CallArgRecovery {
     return this.arch.isReturnRegister(regName);
   }
 
+  isCalleeSavedRegister(regName: string | undefined): boolean {
+    return this.arch.isCalleeSavedRegister(regName);
+  }
+
   isPrimaryReturnRegister(regName: string | undefined): boolean {
     return this.arch.isPrimaryReturnRegister(regName);
   }

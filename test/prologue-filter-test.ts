@@ -159,6 +159,19 @@ const multiReturnArch = ArchModel.fromRegisterProfile({
     { name: "w1", size: 32, offset: 64, parent: "x1" },
   ],
 });
+const floatingReturnArch = ArchModel.fromRegisterProfile({
+  alias_info: [
+    { role_str: "R0", reg: "x0" },
+    { role_str: "F0", reg: "d0" },
+  ],
+  reg_info: [
+    { type_str: "gpr", name: "x0", size: 64, offset: 0 },
+    { type_str: "gpr", name: "w0", size: 32, offset: 0 },
+    { type_str: "fpu", name: "s0", size: 32, offset: 0 },
+    { type_str: "fpu", name: "d0", size: 64, offset: 0 },
+  ],
+});
+const floatingFilter = new PrologueEpilogueFilter(floatingReturnArch);
 const primaryCall = new CallExpr([0, 4], "scalar_result", []);
 const primaryConsumer = new AssignmentNode(
   [8, 12],
@@ -182,6 +195,118 @@ assert(
   primaryStatements.length === 2 && primaryConsumer.value === primaryCall,
 );
 
+{
+  const call = new CallExpr(
+    [0x10, 0x14],
+    "read_float",
+    [],
+    new TypeInfo("jfloat", 32),
+  );
+  call.returnStorage = "s0";
+  const integerNoise = new AssignmentNode(
+    [0x14, 0x18],
+    new VarRefExpr([0, 0], "x0"),
+    new ConstExpr([0, 0], 7),
+  );
+  const consumer = new AssignmentNode(
+    [0x18, 0x1c],
+    new VarRefExpr([0, 0], "result"),
+    new VarRefExpr([0, 0], "s0"),
+  );
+  const statements = [
+    new ExprStmtNode([0x10, 0x14], call),
+    integerNoise,
+    consumer,
+  ];
+  floatingFilter.foldCallResultsIntoAssignments(statements);
+  assert(
+    "folds an s0 call result without treating x0 as its storage",
+    statements.length === 2 && statements[0] === integerNoise &&
+      consumer.value === call,
+  );
+}
+
+{
+  const call = new CallExpr(
+    [0x20, 0x24],
+    "read_double",
+    [],
+    new TypeInfo("jdouble", 64),
+  );
+  call.returnStorage = "d0";
+  const nestedConsumer = new AssignmentNode(
+    [0x28, 0x2c],
+    new VarRefExpr([0, 0], "result"),
+    new VarRefExpr([0, 0], "d0"),
+  );
+  const conditional = new IfNode(
+    [0x24, 0x30],
+    new VarRefExpr([0, 0], "enabled"),
+    new BlockNode([0x28, 0x30], [nestedConsumer]),
+  );
+  const statements = [
+    new ExprStmtNode([0x20, 0x24], call),
+    conditional,
+  ];
+  floatingFilter.foldCallResultsIntoAssignments(statements);
+  const anchored = statements[0] as AssignmentNode;
+  assert(
+    "anchors a d0 result read inside following control flow",
+    anchored instanceof AssignmentNode &&
+      anchored.target instanceof VarRefExpr &&
+      anchored.target.name === "d0" && anchored.value === call &&
+      statements[1] === conditional,
+  );
+}
+
+{
+  const call = new CallExpr(
+    [0x30, 0x34],
+    "return_float",
+    [],
+    new TypeInfo("jfloat", 32),
+  );
+  call.returnStorage = "s0";
+  const returned = new ReturnNode(
+    [0x34, 0x38],
+    new VarRefExpr([0, 0], "s0"),
+  );
+  const statements = [new ExprStmtNode([0x30, 0x34], call), returned];
+  floatingFilter.foldReturnRegisterUses(statements);
+  floatingFilter.removeCallsConsumedByReturn(statements);
+  assert(
+    "folds an FP return-register use into return",
+    statements.length === 1 && returned.expr === call,
+  );
+}
+
+{
+  const call = new CallExpr(
+    [0x40, 0x44],
+    "stale_float",
+    [],
+    new TypeInfo("jfloat", 32),
+  );
+  call.returnStorage = "s0";
+  const overwrite = new AssignmentNode(
+    [0x44, 0x48],
+    new VarRefExpr([0, 0], "s0"),
+    new ConstExpr([0, 0], 1),
+  );
+  const returned = new ReturnNode(
+    [0x48, 0x4c],
+    new VarRefExpr([0, 0], "s0"),
+  );
+  const callStmt = new ExprStmtNode([0x40, 0x44], call);
+  const statements = [callStmt, overwrite, returned];
+  floatingFilter.foldReturnRegisterUses(statements);
+  assert(
+    "does not fold an FP call through a result-register overwrite",
+    statements[0] === callStmt && returned.expr instanceof VarRefExpr &&
+      returned.expr.name === "s0",
+  );
+}
+
 const returnRegisterAssignment = new AssignmentNode(
   [2, 3],
   new VarRefExpr([0, 0], "eax"),
@@ -191,6 +316,25 @@ assert(
   "prologue filtering preserves return-register computations",
   new PrologueEpilogueFilter(x86Arch).filter([returnRegisterAssignment])[0] ===
     returnRegisterAssignment,
+);
+
+const callArgumentSetup = new AssignmentNode(
+  [3, 4],
+  new VarRefExpr([0, 0], "x0"),
+  new VarRefExpr([0, 0], "saved_env"),
+);
+const foldedCallResult = new AssignmentNode(
+  [4, 8],
+  new VarRefExpr([0, 0], "x21"),
+  new CallExpr([4, 8], "virtual_call", [new VarRefExpr([0, 0], "x0")]),
+);
+const setupFiltered = new PrologueEpilogueFilter(multiReturnArch).filter([
+  callArgumentSetup,
+  foldedCallResult,
+]);
+assert(
+  "keeps return-register setup read by a folded call",
+  setupFiltered.length === 2 && setupFiltered[0] === callArgumentSetup,
 );
 
 const localLoad = new AssignmentNode(
@@ -525,7 +669,11 @@ assert(
   filter.foldCallResultsIntoAssignments(statements);
   assert(
     "does not fold through an overwritten call-result alias",
-    finalAssignment.value instanceof VarRefExpr &&
+    statements.length === 3 && statements[0] instanceof AssignmentNode &&
+      statements[0].target instanceof VarRefExpr &&
+      statements[0].target.name === "x8" && statements[0].value === oldCall &&
+      statements[1].value instanceof ConstExpr &&
+      finalAssignment.value instanceof VarRefExpr &&
       finalAssignment.value.name === "x8",
   );
 }
@@ -687,6 +835,130 @@ assert(
       statements[0].value === call && returned.expr instanceof BinaryExpr &&
       returned.expr.left instanceof VarRefExpr &&
       returned.expr.right instanceof VarRefExpr,
+  );
+}
+
+{
+  const call = new CallExpr(
+    [0x140, 0x144],
+    "make_buffer",
+    [],
+    new TypeInfo("void *", 64, true),
+  );
+  const tableReload = new AssignmentNode(
+    [0x144, 0x148],
+    new VarRefExpr([0, 0], "x8"),
+    new MemExpr([0, 0], new VarRefExpr([0, 0], "env")),
+  );
+  const savedResult = new AssignmentNode(
+    [0x148, 0x14c],
+    new VarRefExpr([0, 0], "x21"),
+    new VarRefExpr([0, 0], "x0"),
+  );
+  const nextCall = new ExprStmtNode(
+    [0x14c, 0x150],
+    new CallExpr([0x14c, 0x150], "next_call", []),
+  );
+  const use = new ReturnNode([0x150, 0x154], new VarRefExpr([0, 0], "x21"));
+  const statements = [
+    new ExprStmtNode([0x140, 0x144], call),
+    tableReload,
+    savedResult,
+    nextCall,
+    use,
+  ];
+  filter.foldCallResultsIntoAssignments(statements);
+  const anchored = statements[0] as AssignmentNode;
+  assert(
+    "anchors a deferred call result before the next call boundary",
+    statements.length === 4 && anchored instanceof AssignmentNode &&
+      anchored.target instanceof VarRefExpr && anchored.target.name === "x21" &&
+      anchored.value === call && statements[1] === tableReload &&
+      statements[2] === nextCall && statements[3] === use,
+  );
+}
+
+{
+  const call = new CallExpr(
+    [0x160, 0x164],
+    "make_conditional_buffer",
+    [],
+    new TypeInfo("void *", 64, true),
+  );
+  const tableReload = new AssignmentNode(
+    [0x164, 0x168],
+    new VarRefExpr([0, 0], "x8"),
+    new MemExpr([0, 0], new VarRefExpr([0, 0], "table")),
+  );
+  const savedResult = new AssignmentNode(
+    [0x16c, 0x170],
+    new VarRefExpr([0, 0], "x20"),
+    new VarRefExpr([0, 0], "x0"),
+  );
+  const conditional = new IfNode(
+    [0x168, 0x174],
+    new VarRefExpr([0, 0], "enabled"),
+    new BlockNode([0x16c, 0x174], [savedResult]),
+  );
+  const statements = [
+    new ExprStmtNode([0x160, 0x164], call),
+    tableReload,
+    conditional,
+  ];
+  filter.foldCallResultsIntoAssignments(statements);
+  const anchored = statements[0] as AssignmentNode;
+  assert(
+    "anchors a call whose result is read inside following control flow",
+    statements.length === 3 && anchored instanceof AssignmentNode &&
+      anchored.target instanceof VarRefExpr && anchored.target.name === "x0" &&
+      anchored.value === call && statements[1] === tableReload &&
+      statements[2] === conditional &&
+      savedResult.value instanceof VarRefExpr &&
+      savedResult.value.name === "x0",
+  );
+}
+
+{
+  const call = new CallExpr([0x180, 0x184], "make_shared_value", []);
+  const copyX8 = new AssignmentNode(
+    [0x184, 0x188],
+    new VarRefExpr([0, 0], "x8"),
+    new VarRefExpr([0, 0], "x0"),
+  );
+  const copyX9 = new AssignmentNode(
+    [0x188, 0x18c],
+    new VarRefExpr([0, 0], "x9"),
+    new VarRefExpr([0, 0], "x0"),
+  );
+  const conditional = new IfNode(
+    [0x18c, 0x198],
+    new VarRefExpr([0, 0], "enabled"),
+    new BlockNode([0x190, 0x198], [
+      new ReturnNode(
+        [0x190, 0x194],
+        new BinaryExpr(
+          [0, 0],
+          BinaryOperator.Add,
+          new VarRefExpr([0, 0], "x8"),
+          new VarRefExpr([0, 0], "x9"),
+        ),
+      ),
+    ]),
+  );
+  const statements = [
+    new ExprStmtNode([0x180, 0x184], call),
+    copyX8,
+    copyX9,
+    conditional,
+  ];
+  filter.foldCallResultsIntoAssignments(statements);
+  const anchored = statements[0] as AssignmentNode;
+  assert(
+    "keeps multiple aliases feeding a following control region",
+    statements.length === 4 && anchored instanceof AssignmentNode &&
+      anchored.target instanceof VarRefExpr && anchored.target.name === "x0" &&
+      anchored.value === call && statements[1] === copyX8 &&
+      statements[2] === copyX9 && statements[3] === conditional,
   );
 }
 

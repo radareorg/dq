@@ -112,6 +112,21 @@ export interface FunctionCFG {
   blocks: BasicBlockInfo[];
 }
 
+/** Descriptor-backed native method recovered from a JNINativeMethod table. */
+export interface JNINativeMethodFact {
+  tableIndex: number;
+  methodIndex: number;
+  tableAddr?: number;
+  recordAddr?: number;
+  functionAddr: number;
+  name: string;
+  descriptor: string;
+  definition?: string;
+  jniDefinition?: string;
+  receiverType?: string;
+  analysisName?: string;
+}
+
 /**
  * Generic interface for interacting with radare2 via r2pipe.
  * Each method corresponds to a radare2 analysis or query command.
@@ -147,6 +162,9 @@ export interface Radare2Interface {
    * Fetch a function's signature (`afsj @ addr`, `aft` fallback when empty).
    */
   getFunctionSignature?(addr: number): any;
+
+  /** Recover the descriptor-backed JNI method fact for a native address. */
+  getJNINativeMethodFact?(addr: number): JNINativeMethodFact | undefined;
 
   /** Raw (mangled) symbol name at an address, e.g. `_$s4main...F`. */
   getMangledName?(addr: number): string | undefined;

@@ -1,0 +1,10 @@
+binary: renderscript-android-arm64.so
+function: sym.JNI_OnLoad
+checks:
+  - matches: '\bjint\s+JNI_OnLoad\s*\(JavaVM \* vm, void \* reserved\)'
+  - has: "GetEnv"
+  - has: "FindClass"
+  - has: "RegisterNatives"
+  - has: '"android/support/v8/renderscript/RenderScript"'
+  - matches: 'RegisterNatives\s*\([^)]*,\s*93\)'
+  - lacks-match: '\(\*x[89]\)\s*\('

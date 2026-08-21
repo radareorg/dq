@@ -75,6 +75,8 @@ const arm64R2 = {
       { role_str: "A1", reg: "x1" },
       { role_str: "A2", reg: "x2" },
       { role_str: "A3", reg: "x3" },
+      { role_str: "A4", reg: "x4" },
+      { role_str: "A5", reg: "x5" },
       { role_str: "R0", reg: "x0" },
       { role_str: "SP", reg: "sp" },
       { role_str: "BP", reg: "fp" },
@@ -89,6 +91,11 @@ const arm64R2 = {
       { name: "w2", size: 32, parent: "x2" },
       { name: "x3", size: 64, aliases: ["w3"] },
       { name: "w3", size: 32, parent: "x3" },
+      { name: "x4", size: 64, aliases: ["w4"] },
+      { name: "w4", size: 32, parent: "x4" },
+      { name: "x5", size: 64, aliases: ["w5"] },
+      { name: "w5", size: 32, parent: "x5" },
+      { name: "s0", size: 32 },
       { name: "x8", size: 64, aliases: ["w8"] },
       { name: "w8", size: 32, parent: "x8" },
       { name: "x9", size: 64, aliases: ["w9"] },
@@ -105,6 +112,12 @@ function analyzer(
   snapshots?: Map<number, CallSiteSnapshot>,
   r2: any = arm64R2,
   instructionBlocks?: ReadonlyMap<number, number>,
+  currentFunctionParams?: Array<{
+    name: string;
+    type?: any;
+    storage?: string;
+    ref?: string;
+  }>,
 ) {
   const callArgRecovery = new CallArgRecovery(r2);
   const exprMapper = new ExprMapper({
@@ -122,8 +135,47 @@ function analyzer(
     cfSynthesizer: new ControlFlowSynthesizer(),
     argSnapshots: snapshots,
     instructionBlocks,
+    currentFunctionParams,
   });
 }
+
+const mixedParams = [
+  { name: "env", storage: "x0" },
+  { name: "receiver", storage: "x1" },
+  { name: "wide1", storage: "x2" },
+  { name: "wide2", storage: "x3" },
+  { name: "count", storage: "x4" },
+  { name: "ratio", storage: "s0" },
+  { name: "enabled", storage: "x5" },
+];
+const mixedAnalyzer = analyzer(
+  [],
+  undefined,
+  arm64R2,
+  undefined,
+  mixedParams,
+);
+const mixedFound = new Map<string, any>();
+const mixedProvenance: string[] = [];
+(mixedAnalyzer as any).seedUntouchedEntryArguments(
+  mixedFound,
+  0,
+  ["w5"],
+  mixedProvenance,
+);
+assert(
+  "entry argument seeding resolves x5 after an interleaved s0 parameter",
+  mixedFound.get("w5") instanceof VarRefExpr &&
+    mixedFound.get("w5").name === "enabled" &&
+    mixedProvenance.includes("entry-parameter"),
+);
+const mixedCondition = (mixedAnalyzer as any).mapConditionOperand(
+  new IRRegister("w5", 32),
+);
+assert(
+  "callsite conditions resolve mixed-ABI parameters by explicit storage",
+  mixedCondition instanceof VarRefExpr && mixedCondition.name === "enabled",
+);
 
 const staleSnapshotCall = call(0x1004, "getenv");
 const staleSnapshotInsts = [

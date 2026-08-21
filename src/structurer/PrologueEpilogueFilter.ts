@@ -52,8 +52,8 @@ export class PrologueEpilogueFilter {
             this.arch.isPrologueOrSpecialRegister(name) &&
             !(this.arch.usesStackArguments() &&
               this.arch.isReturnRegister(name)) &&
-            (this.exprContainsCall(a.value) ||
-              !this.registerReadBeforeRewrite(stmts, i + 1, name))
+            !this.exprContainsCall(a.value) &&
+            !this.registerReadBeforeRewrite(stmts, i + 1, name)
           ) {
             continue;
           }
@@ -206,14 +206,24 @@ export class PrologueEpilogueFilter {
   }
 
   /**
-   * Fix return expression: if return has no expr, find last assignment to x0/w0
+   * Fix a bare return from the enclosing function's ABI result storage.
+   * `returnStorage` is deliberately independent from the architecture's R0
+   * bank: a function returning in s0 may still make integer calls returning in
+   * x0.
    */
-  fixReturnExpression(stmts: AstNode[]): void {
+  fixReturnExpression(
+    stmts: AstNode[],
+    returnType?: { name: string; size?: number; isPointer?: boolean },
+    returnStorage?: string,
+  ): void {
+    const returnsVoid = returnType?.name.trim().toLowerCase() === "void";
+    const storage = returnStorage ?? this.arch.returnStorageForType(returnType);
     for (let i = 0; i < stmts.length; i++) {
       const s = stmts[i];
       if (s.kind === AstKind.Return) {
         const r = s as ReturnNode;
         if (!r.expr) {
+          if (returnsVoid) continue;
           // scan backwards
           for (let j = i - 1; j >= 0; j--) {
             const prev = stmts[j];
@@ -221,7 +231,10 @@ export class PrologueEpilogueFilter {
               const a = prev as AssignmentNode;
               if (a.target instanceof VarRefExpr) {
                 const nm = (a.target as VarRefExpr).name;
-                if (this.arch.isPrimaryReturnRegister(nm)) {
+                const definesReturn = storage
+                  ? this.arch.registerWriteDefines(nm, storage)
+                  : this.arch.isPrimaryReturnRegister(nm);
+                if (definesReturn) {
                   r.expr = a.value as any;
                   // The return now owns the value (the AST node is
                   // SHARED, and later passes mutate it in place); drop
@@ -294,7 +307,7 @@ export class PrologueEpilogueFilter {
       ) {
         continue;
       }
-      const aliases = new Set(this.arch.primaryReturnRegisterAliases());
+      const aliases = this.callResultAliases(producer.call);
       const uses = this.countAliasReads(r.expr, aliases);
       if (uses > 1) {
         this.anchorCallResult(stmts, producer.index, producer.call);
@@ -336,15 +349,27 @@ export class PrologueEpilogueFilter {
 
       const call = expr as CallExpr;
       if (String(call.typeInfo?.name || "").toLowerCase() === "void") continue;
-      const aliases = new Set<string>();
-      for (const reg of this.arch.primaryReturnRegisterAliases()) {
-        this.addAlias(aliases, reg);
-      }
+      const aliases = this.callResultAliases(call);
       const removeIdx = new Set<number>([i]);
+      const deferredAliasCopies: AssignmentNode[] = [];
       let folded = false;
 
       for (let j = i + 1; j < stmts.length; j++) {
         const next = stmts[j];
+        if (
+          (next.kind === AstKind.If || next.kind === AstKind.Loop ||
+            next.kind === AstKind.Switch) &&
+          this.countAliasReads(next, aliases) > 0
+        ) {
+          // The call executes before the structured region, while its result
+          // may only be consumed on one path inside it. Keep execution order
+          // explicit and give the subtree a real reaching definition.
+          this.anchorCallResult(stmts, i, call);
+          deferredAliasCopies.length = 0;
+          removeIdx.clear();
+          folded = true;
+          break;
+        }
         if (
           next.kind === AstKind.ExprStmt ||
           next.kind === AstKind.Return ||
@@ -397,6 +422,7 @@ export class PrologueEpilogueFilter {
           }
           this.addAlias(aliases, targetName);
           removeIdx.add(j);
+          deferredAliasCopies.push(assignment);
           continue;
         }
 
@@ -454,6 +480,28 @@ export class PrologueEpilogueFilter {
         }
       }
 
+      // A callee-saved copy may carry the result across another call or a
+      // control-flow boundary (`x21 = x0; call ...; use x21`).  The optimistic
+      // alias walk above cannot inline through that boundary, so preserve the
+      // last copy as the explicit result definition instead of leaving a raw
+      // post-call x0 read for later passes to misinterpret.
+      if (!folded && deferredAliasCopies.length === 1) {
+        stmts[i] = new AssignmentNode(
+          call.addrRange,
+          deferredAliasCopies[0].target,
+          call,
+        );
+        removeIdx.delete(i);
+        folded = true;
+      } else if (!folded && deferredAliasCopies.length > 1) {
+        // Several registers may independently preserve the same return value
+        // across the boundary. Keep every copy and define their shared source
+        // at the call site; choosing only the last copy would lose the others.
+        this.anchorCallResult(stmts, i, call);
+        removeIdx.clear();
+        folded = true;
+      }
+
       if (!folded) continue;
 
       for (const idx of Array.from(removeIdx).sort((a, b) => b - a)) {
@@ -468,7 +516,7 @@ export class PrologueEpilogueFilter {
     index: number,
     call: CallExpr,
   ): void {
-    const register = this.arch.primaryReturnRegisterAliases()[0] ?? "x0";
+    const register = this.callResultStorage(call);
     stmts[index] = new AssignmentNode(
       call.addrRange,
       new VarRefExpr(call.addrRange, register, call.typeInfo),
@@ -628,6 +676,19 @@ export class PrologueEpilogueFilter {
 
   private addAlias(aliases: Set<string>, name: string): void {
     for (const alias of this.arch.aliasesOf(name)) aliases.add(alias);
+  }
+
+  private callResultStorage(call: CallExpr): string {
+    return call.returnStorage ??
+      this.arch.returnStorageForType(call.typeInfo) ??
+      this.arch.primaryReturnRegisterAliases()[0] ??
+      "x0";
+  }
+
+  private callResultAliases(call: CallExpr): Set<string> {
+    return new Set(
+      this.arch.returnStorageAliases(this.callResultStorage(call)),
+    );
   }
 
   private readCountBeforeOverwrite(
@@ -807,15 +868,18 @@ export class PrologueEpilogueFilter {
       if (prev.kind === AstKind.ExprStmt) {
         const expr = (prev as ExprStmtNode).expr;
         if (expr?.kind === AstKind.Call) {
-          return { call: expr as CallExpr, index: j };
+          const call = expr as CallExpr;
+          const aliases = this.callResultAliases(call);
+          const overwritten = stmts.slice(j + 1, idx).some((candidate) => {
+            const target = this.declOrAssignTarget(candidate);
+            return !!target &&
+              Array.from(aliases).some((alias) =>
+                this.arch.sameRegister(alias, target)
+              );
+          });
+          return overwritten ? undefined : { call, index: j };
         }
       }
-
-      // Calls define the primary return register.  Once that register has
-      // been redefined, an older call can no longer be the producer of the
-      // value used by this return.
-      const target = this.declOrAssignTarget(prev);
-      if (target && this.arch.isPrimaryReturnRegister(target)) break;
 
       // Do not associate a return with a call from another side-effect or
       // control-flow region.  A standalone call above is handled before this
@@ -1117,9 +1181,9 @@ export class PrologueEpilogueFilter {
         j = idx - 1;
         continue;
       }
-      // Only a call statement spelling the register counts: other reads
-      // (conditions, returns) have their own recovery and folding paths.
-      if (stmt.kind === AstKind.ExprStmt) {
+      // A call spelling the register counts whether it is standalone or its
+      // result has already been folded into an assignment/declaration.
+      if (this.exprContainsCall(stmt)) {
         const reads = new Set<string>();
         this.collectReadNames(stmt, reads);
         if (Array.from(aliases).some((alias) => reads.has(alias))) {

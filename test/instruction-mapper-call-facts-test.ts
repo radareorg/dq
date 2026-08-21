@@ -9,6 +9,7 @@ import {
   ExprStmtNode,
   GotoNode,
   IfNode,
+  VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
@@ -184,6 +185,128 @@ assert(
   cfCompareExpr.typeInfo?.name === "CFComparisonResult" &&
     cfCompareExpr.typeInfo?.size === 64,
 );
+
+// Call prototypes select the result bank independently of the function being
+// decompiled. On AArch64 JNI and ordinary C floating returns use F0.
+{
+  const profile = {
+    alias_info: [
+      { role_str: "A0", reg: "x0" },
+      { role_str: "R0", reg: "x0" },
+      { role_str: "F0", reg: "d0" },
+    ],
+    reg_info: [
+      { type_str: "gpr", name: "x0", size: 64, offset: 0 },
+      { type_str: "gpr", name: "w0", size: 32, offset: 0 },
+      { type_str: "fpu", name: "s0", size: 32, offset: 0 },
+      { type_str: "fpu", name: "d0", size: 64, offset: 0 },
+    ],
+  };
+  const r2 = {
+    getRegisterProfile: () => profile,
+    getFunctionType: (name: string) =>
+      name === "read_temperature" ? { name, ret: "float", args: [] } : null,
+  } as any;
+  const recovery = new CallArgRecovery(r2);
+  const floatCall = new IRInstruction(0x1030, 0x1034, IROpcode.Call, []);
+  const doubleCall = new IRInstruction(0x1034, 0x1038, IROpcode.Call, []);
+  const cFloatCall = new IRInstruction(0x1038, 0x103c, IROpcode.Call, []);
+  const integerCall = new IRInstruction(0x103c, 0x1040, IROpcode.Call, []);
+  const insts = [floatCall, doubleCall, cFloatCall, integerCall];
+  const mapper = new InstructionMapper({
+    r2,
+    currentInsts: insts,
+    exprMapper: new ExprMapper({
+      r2,
+      currentInsts: insts,
+      localVarMap: new StackSlotNameMap(),
+      getArgRegisters: () => recovery.getArgRegisters(),
+      arch: recovery.archModel(),
+    }),
+    callArgRecovery: recovery,
+    // The enclosing native method itself returns jfloat in s0. This must not
+    // change the result bank selected for calls made by that method.
+    currentFunctionReturnStorage: "s0",
+    callSiteFacts: new Map([
+      [
+        floatCall.addr,
+        {
+          addr: floatCall.addr,
+          target: "JNIEnv.CallFloatMethod",
+          args: [
+            new VarRefExpr([0, 0], "env"),
+            new VarRefExpr([0, 0], "object"),
+            new VarRefExpr([0, 0], "method"),
+          ],
+          confidence: "high",
+          provenance: ["register-defs"],
+        },
+      ],
+      [
+        doubleCall.addr,
+        {
+          addr: doubleCall.addr,
+          target: "JNIEnv.CallDoubleMethod",
+          args: [
+            new VarRefExpr([0, 0], "env"),
+            new VarRefExpr([0, 0], "object"),
+            new VarRefExpr([0, 0], "method"),
+          ],
+          confidence: "high",
+          provenance: ["register-defs"],
+        },
+      ],
+      [
+        cFloatCall.addr,
+        {
+          addr: cFloatCall.addr,
+          target: "read_temperature",
+          args: [],
+          confidence: "high",
+          provenance: ["register-defs"],
+        },
+      ],
+      [
+        integerCall.addr,
+        {
+          addr: integerCall.addr,
+          target: "JNIEnv.GetVersion",
+          args: [new VarRefExpr([0, 0], "env")],
+          confidence: "high",
+          provenance: ["register-defs"],
+        },
+      ],
+    ] as any),
+  });
+  const mappedFloat = (mapper.mapInstruction(floatCall) as ExprStmtNode)
+    .expr as CallExpr;
+  const mappedDouble = (mapper.mapInstruction(doubleCall) as ExprStmtNode)
+    .expr as CallExpr;
+  const mappedCFloat = (mapper.mapInstruction(cFloatCall) as ExprStmtNode)
+    .expr as CallExpr;
+  const mappedInteger = (mapper.mapInstruction(integerCall) as ExprStmtNode)
+    .expr as CallExpr;
+  assert(
+    "JNI jfloat calls carry s0 result storage",
+    mappedFloat.typeInfo?.name === "jfloat" &&
+      mappedFloat.returnStorage === "s0",
+  );
+  assert(
+    "JNI jdouble calls carry d0 result storage",
+    mappedDouble.typeInfo?.name === "jdouble" &&
+      mappedDouble.returnStorage === "d0",
+  );
+  assert(
+    "ordinary float prototypes use the same architecture selector",
+    mappedCFloat.typeInfo?.name === "float" &&
+      mappedCFloat.returnStorage === "s0",
+  );
+  assert(
+    "integer JNI calls keep x0 inside an s0-returning native method",
+    mappedInteger.typeInfo?.name === "jint" &&
+      mappedInteger.returnStorage === "x0",
+  );
+}
 
 const pcJump = new IRInstruction(
   0x1008,

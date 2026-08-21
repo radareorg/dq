@@ -16,8 +16,15 @@ declare var r2: R2Pipe;
 // import * as r2pipe from "../r2pipe.ts";
 import { Logger } from "../utils/Logger.ts";
 import {
+  isJNIExportName,
+  jniNativeMethodPrototype,
+  jniPrototype,
+  normalizeJNIName,
+} from "../semantics/JNI.ts";
+import {
   FunctionCFG,
   FunctionInfo,
+  JNINativeMethodFact,
   Radare2Interface,
 } from "./RadareInterface.ts";
 
@@ -198,6 +205,96 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /**
+   * Descriptor-backed native method facts materialized by radare2's JNI
+   * analysis plugin.  radare2 does not expose this namespace as structured
+   * JSON yet, so read its complete key/value dump once and index by native
+   * function address.
+   */
+  getJNINativeMethodFact(addr: number): JNINativeMethodFact | undefined {
+    if (!(this as any)._jniNativeMethodsByAddress) {
+      (this as any)._jniNativeMethodsByAddress = this
+        .loadJNINativeMethodFacts();
+    }
+    const facts: Map<number, JNINativeMethodFact> =
+      (this as any)._jniNativeMethodsByAddress;
+    return facts.get(addr);
+  }
+
+  private loadJNINativeMethodFacts(): Map<number, JNINativeMethodFact> {
+    const result = new Map<number, JNINativeMethodFact>();
+    const tables = new Map<number, number>();
+    const methods = new Map<string, Record<string, string | number>>();
+    let dump = "";
+    try {
+      dump = this.cmd("k anal/jni/*");
+    } catch (e) {
+      this.log.debug(`JNI fact query failed: ${e}`);
+      return result;
+    }
+
+    for (const rawLine of dump.split(/\r?\n/)) {
+      const equal = rawLine.indexOf("=");
+      if (equal < 1) continue;
+      const key = rawLine.slice(0, equal).trim();
+      const value = rawLine.slice(equal + 1).trim();
+
+      const tableMatch = key.match(/^table\.(\d+)\.addr$/);
+      if (tableMatch) {
+        const parsed = Number(value);
+        if (Number.isFinite(parsed)) tables.set(Number(tableMatch[1]), parsed);
+        continue;
+      }
+
+      const methodMatch = key.match(
+        /^table\.(\d+)\.method\.(\d+)\.([a-z_]+)$/,
+      );
+      if (!methodMatch) continue;
+      const tableIndex = Number(methodMatch[1]);
+      const methodIndex = Number(methodMatch[2]);
+      const id = `${tableIndex}:${methodIndex}`;
+      const method = methods.get(id) ?? { tableIndex, methodIndex };
+      method[methodMatch[3]] = value;
+      methods.set(id, method);
+    }
+
+    for (const raw of methods.values()) {
+      const functionAddr = Number(raw.function);
+      const name = typeof raw.name === "string" ? raw.name : "";
+      const descriptor = typeof raw.descriptor === "string"
+        ? raw.descriptor
+        : "";
+      if (!Number.isFinite(functionAddr) || !name || !descriptor) continue;
+      const numberField = (field: string): number | undefined => {
+        const value = Number(raw[field]);
+        return Number.isFinite(value) ? value : undefined;
+      };
+      const stringField = (field: string): string | undefined => {
+        const value = raw[field];
+        return typeof value === "string" && value ? value : undefined;
+      };
+      const tableIndex = Number(raw.tableIndex);
+      const fact: JNINativeMethodFact = {
+        tableIndex,
+        methodIndex: Number(raw.methodIndex),
+        tableAddr: tables.get(tableIndex),
+        recordAddr: numberField("record"),
+        functionAddr,
+        name,
+        descriptor,
+        definition: stringField("definition"),
+        jniDefinition: stringField("jni_definition"),
+        receiverType: stringField("receiver_type"),
+        analysisName: stringField("analysis_name"),
+      };
+      // Several Java declarations may legitimately share one native body.
+      // Keep the first table-order fact: callers asking for one fact get a
+      // deterministic answer without silently replacing it with a later alias.
+      if (!result.has(functionAddr)) result.set(functionAddr, fact);
+    }
+    return result;
+  }
+
+  /**
    * Fetch a function's signature via `afsj @ addr` (return type + typed args).
    * When r2 reports no args at all, run its type-inference (`aft`) once and
    * re-read before giving up.
@@ -216,9 +313,269 @@ export class Radare2Client implements Radare2Interface {
       this.cmd(`aft ${at}`);
       sig = this.cmdJson(`afsj ${at}`);
     }
-    const result = sig && typeof sig === "object" ? sig : null;
+    const raw = sig && typeof sig === "object" ? sig : null;
+    const result = this.overlayJNIFunctionSignature(addr, raw);
     cache.set(addr, result);
     return result;
+  }
+
+  private overlayJNIFunctionSignature(addr: number, signature: any): any {
+    const fact = this.getJNINativeMethodFact(addr);
+    if (fact) {
+      const prototype = jniNativeMethodPrototype(
+        fact.analysisName || fact.name,
+        fact.descriptor,
+        { isStatic: fact.receiverType === "jclass" },
+      );
+      if (prototype) {
+        const args = prototype.args.map((arg, index) => ({
+          ...arg,
+          name: index === 1 ? "receiver" : arg.name,
+        }));
+        this.preserveKnownJNIReceiver(
+          args,
+          signature,
+          fact.receiverType,
+          addr,
+        );
+        return this.signatureFromJNIPrototype(
+          addr,
+          { ...prototype, args },
+          signature,
+          fact.analysisName,
+        );
+      }
+    }
+
+    const name = typeof signature?.name === "string" && signature.name
+      ? signature.name
+      : this.getNameAt(addr) || "";
+    const baseName = normalizeJNIName(name);
+    if (isJNIExportName(baseName)) {
+      return this.overlayJavaNativeBaseSignature(addr, signature, name);
+    }
+
+    const lifecycle = jniPrototype(baseName);
+    if (lifecycle) {
+      return this.signatureFromJNIPrototype(
+        addr,
+        lifecycle,
+        signature,
+        name || lifecycle.name,
+      );
+    }
+    return signature;
+  }
+
+  private signatureFromJNIPrototype(
+    addr: number,
+    prototype: { name: string; ret: string; args: any[] },
+    existing: any,
+    name?: string,
+  ): any {
+    const regs = this.getCallConventionRegs(addr)?.args || [];
+    const oldArgs = Array.isArray(existing?.args) ? existing.args : [];
+    const locations = this.jniArgumentLocations(prototype.args, regs);
+    const hasAuthoritativeAArch64Locations = regs[0]?.toLowerCase() === "x0";
+    const args = prototype.args.map((arg, index) => {
+      // Once either AArch64 register bank is exhausted the value is stack
+      // passed. r2 occasionally wraps its observed cc list back through x0,
+      // flags, and unrelated registers; never resurrect those guesses for an
+      // exact descriptor-backed prototype.
+      const cc = locations[index] ||
+        (!hasAuthoritativeAArch64Locations ? oldArgs[index]?.cc : undefined);
+      const existingArg = cc
+        ? oldArgs.find((candidate: any) =>
+          this.sameABIRegister(candidate?.cc, cc)
+        )
+        : oldArgs[index];
+      const existingName = String(existingArg?.name || "");
+      const name = existingName && !this.isAutoArgumentName(existingName)
+        ? existingName
+        : arg.name;
+      return cc ? { ...arg, name, cc } : { ...arg, name };
+    });
+    const returnRegister = this.jniReturnLocation(prototype.ret, regs);
+    return {
+      ...(existing || {}),
+      name: name || existing?.name || prototype.name,
+      ret: prototype.ret,
+      argc: args.length,
+      args,
+      // Descriptor-backed registrations and VM entry points are complete
+      // prototypes. Observed register reads must not grow them again later.
+      reflowExactSignature: true,
+      ...(returnRegister ? { reflowReturnRegister: returnRegister } : {}),
+    };
+  }
+
+  private preserveKnownJNIReceiver(
+    prototypeArgs: Array<{ name: string; type: string }>,
+    existing: any,
+    receiverType: string | undefined,
+    addr: number,
+  ): void {
+    if (!receiverType?.includes("|") || prototypeArgs.length < 2) return;
+    const receiverRegister = this.getCallConventionRegs(addr)?.args?.[1];
+    const oldArgs = Array.isArray(existing?.args) ? existing.args : [];
+    const oldReceiver = receiverRegister
+      ? oldArgs.find((arg: any) =>
+        this.sameABIRegister(arg?.cc, receiverRegister)
+      )
+      : oldArgs[1];
+    const oldType = String(oldReceiver?.type || "").replace(/\s/g, "");
+    if (!/(?:^|_)jclass\*?$/.test(oldType) && oldType !== "jclass") return;
+    prototypeArgs[1] = {
+      name: this.isAutoArgumentName(String(oldReceiver?.name || ""))
+        ? "clazz"
+        : String(oldReceiver.name),
+      type: "jclass",
+    };
+  }
+
+  private isAutoArgumentName(name: string): boolean {
+    return /^(?:arg(?:[0-9]+|_[0-9a-f]+h?)|a[0-9]+)$/i.test(name);
+  }
+
+  private jniReturnLocation(
+    returnType: string,
+    integerRegisters: string[],
+  ): string | undefined {
+    if (integerRegisters[0]?.toLowerCase() !== "x0") return undefined;
+    const type = returnType.replace(/\s/g, "");
+    if (type === "jfloat") return "s0";
+    if (type === "jdouble") return "d0";
+    return undefined;
+  }
+
+  /**
+   * JNI descriptors carry enough type information to place AArch64 scalar
+   * arguments correctly. Integer/reference and SIMD argument registers are
+   * independent banks: a jfloat uses s0 without consuming the next xN slot.
+   */
+  private jniArgumentLocations(
+    args: Array<{ type?: string }>,
+    integerRegisters: string[],
+  ): Array<string | undefined> {
+    if (integerRegisters[0]?.toLowerCase() !== "x0") {
+      return args.map((_arg, index) => integerRegisters[index]);
+    }
+
+    let integerIndex = 0;
+    let floatIndex = 0;
+    return args.map((arg) => {
+      const type = String(arg?.type || "").replace(/\s/g, "");
+      if (type === "jfloat") {
+        return floatIndex < 8 ? `s${floatIndex++}` : undefined;
+      }
+      if (type === "jdouble") {
+        return floatIndex < 8 ? `d${floatIndex++}` : undefined;
+      }
+      return integerRegisters[integerIndex++];
+    });
+  }
+
+  /**
+   * Exported Java_* names do not encode a complete return type or, without an
+   * overload suffix, all Java parameters.  Still restore the two mandatory
+   * native ABI arguments and keep every recovered trailing argument.
+   */
+  private overlayJavaNativeBaseSignature(
+    addr: number,
+    existing: any,
+    name: string,
+  ): any {
+    const oldArgs: any[] = Array.isArray(existing?.args) ? existing.args : [];
+    const regs = this.getCallConventionRegs(addr)?.args || [];
+    const mandatoryRegs = regs.slice(0, 2);
+    const existingReceiver = regs[1]
+      ? oldArgs.find((arg: any) => this.sameABIRegister(arg?.cc, regs[1]))
+      : oldArgs[1];
+    const existingReceiverType = String(existingReceiver?.type || "")
+      .replace(/\s/g, "");
+    const receiverType = /^(?:jclass|_jclass\*)$/.test(existingReceiverType)
+      ? "jclass"
+      : /^(?:jobject|_jobject\*)$/.test(existingReceiverType)
+      ? "jobject"
+      : "jobject";
+    const oldReceiverName = String(existingReceiver?.name || "");
+    const receiverName = oldReceiverName &&
+        !this.isAutoArgumentName(oldReceiverName)
+      ? oldReceiverName
+      : receiverType === "jclass"
+      ? "clazz"
+      : "receiver";
+    const trailing = oldArgs.filter((arg) => {
+      const name = String(arg?.name || "");
+      const type = String(arg?.type || "").replace(/\s/g, "");
+      if (
+        name === "env" || /^(?:receiver|thiz|clazz)$/.test(name) ||
+        type === "JNIEnv*"
+      ) {
+        return false;
+      }
+      return !mandatoryRegs.some((reg: string) =>
+        this.sameABIRegister(arg?.cc, reg)
+      );
+    });
+    const args: any[] = [
+      { name: "env", type: "JNIEnv *", ...(regs[0] ? { cc: regs[0] } : {}) },
+      {
+        name: receiverName,
+        type: receiverType,
+        ...(regs[1] ? { cc: regs[1] } : {}),
+      },
+    ];
+    for (const old of trailing) {
+      args.push({ ...old });
+    }
+
+    let ret = typeof existing?.ret === "string" ? existing.ret : "void";
+    // The legacy generic `jni_native` type claims void*, but an exported JNI
+    // name carries no return descriptor.  Keep it explicitly unknown instead
+    // of turning that placeholder into an authoritative pointer return.
+    if (ret.replace(/\s/g, "") === "void*") ret = "void";
+    return {
+      ...(existing || {}),
+      name,
+      ret,
+      argc: args.length,
+      args,
+    };
+  }
+
+  /** Compare common ABI width aliases without requiring a register profile. */
+  private sameABIRegister(left: unknown, right: unknown): boolean {
+    const key = (value: unknown): string => {
+      const name = typeof value === "string" ? value.toLowerCase() : "";
+      const arm = name.match(/^[xw](\d+)$/);
+      if (arm) return `arm:${arm[1]}`;
+      const x86: Record<string, string> = {
+        al: "rax",
+        ax: "rax",
+        eax: "rax",
+        dil: "rdi",
+        di: "rdi",
+        edi: "rdi",
+        sil: "rsi",
+        si: "rsi",
+        esi: "rsi",
+        dl: "rdx",
+        dx: "rdx",
+        edx: "rdx",
+        cl: "rcx",
+        cx: "rcx",
+        ecx: "rcx",
+        r8b: "r8",
+        r8w: "r8",
+        r8d: "r8",
+        r9b: "r9",
+        r9w: "r9",
+        r9d: "r9",
+      };
+      return x86[name] ?? name;
+    };
+    return key(left) !== "" && key(left) === key(right);
   }
 
   /**

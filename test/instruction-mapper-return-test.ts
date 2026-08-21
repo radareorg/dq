@@ -3,6 +3,7 @@
 // genuine multi-register value.
 
 import {
+  AssignmentNode,
   ConditionalExpr,
   ConstExpr,
   ReturnNode,
@@ -16,6 +17,7 @@ import {
   IROpcode,
   IRRegister,
   RegisterExpression,
+  TypeInfo,
 } from "../src/ir/IR.ts";
 import { combineSwiftSmallStringReturn } from "../src/semantics/SwiftABI.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
@@ -31,14 +33,30 @@ function assert(name: string, ok: boolean): void {
 const arm64Profile = {
   alias_info: [
     { role_str: "A0", reg: "x0" },
+    { role_str: "A1", reg: "x1" },
+    { role_str: "A2", reg: "x2" },
+    { role_str: "A3", reg: "x3" },
+    { role_str: "A4", reg: "x4" },
+    { role_str: "A5", reg: "x5" },
     { role_str: "R0", reg: "x0" },
     { role_str: "R1", reg: "x1" },
+    { role_str: "F0", reg: "d0" },
   ],
   reg_info: [
     { name: "x0", size: 64, offset: 0 },
     { name: "w0", size: 32, offset: 0, parent: "x0" },
     { name: "x1", size: 64, offset: 64 },
     { name: "w1", size: 32, offset: 64, parent: "x1" },
+    { name: "x2", size: 64, offset: 128 },
+    { name: "w2", size: 32, offset: 128, parent: "x2" },
+    { name: "x3", size: 64, offset: 192 },
+    { name: "w3", size: 32, offset: 192, parent: "x3" },
+    { name: "x4", size: 64, offset: 256 },
+    { name: "w4", size: 32, offset: 256, parent: "x4" },
+    { name: "x5", size: 64, offset: 320 },
+    { name: "w5", size: 32, offset: 320, parent: "x5" },
+    { type_str: "fpu", name: "s0", size: 32, offset: 384 },
+    { type_str: "fpu", name: "d0", size: 64, offset: 384 },
     { name: "x8", size: 64, offset: 512 },
     { name: "w8", size: 32, offset: 512, parent: "x8" },
     { name: "x9", size: 64, offset: 576 },
@@ -122,6 +140,13 @@ function mapperFor(
     registerCount: number;
     combine: typeof combineSwiftSmallStringReturn;
   },
+  parameters: Array<{
+    name: string;
+    type?: TypeInfo;
+    storage?: string;
+    ref?: string;
+  }> = [{ name: "arg1" }],
+  currentFunctionReturnStorage?: string,
 ): InstructionMapper {
   const callArgRecovery = new CallArgRecovery(r2);
   const exprMapper = new ExprMapper({
@@ -130,16 +155,42 @@ function mapperFor(
     localVarMap: new StackSlotNameMap(),
     getArgRegisters: () => callArgRecovery.getArgRegisters(),
     arch: callArgRecovery.archModel(),
-    currentFunctionParams: [{ name: "arg1" }],
+    currentFunctionParams: parameters,
   });
   return new InstructionMapper({
     r2,
     currentInsts: instructions,
     exprMapper,
     callArgRecovery,
-    currentFunctionParams: [{ name: "arg1" }],
+    currentFunctionParams: parameters,
     multiRegisterReturn,
+    currentFunctionReturnStorage,
   });
+}
+
+// Source-order parameter indexes diverge from GPR indexes once an AArch64
+// scalar FP parameter enters the independent SIMD bank. A later w5 compare
+// must still name the parameter explicitly stored in x5.
+{
+  const cmp = compare(0x1800, "w5", 1);
+  const csel = select(0x1804, "x8", "x9", "x10", "eq");
+  const parameters = [
+    { name: "env", storage: "x0" },
+    { name: "receiver", storage: "x1" },
+    { name: "wide1", storage: "x2" },
+    { name: "wide2", storage: "x3" },
+    { name: "count", storage: "x4" },
+    { name: "ratio", storage: "s0" },
+    { name: "enabled", storage: "x5" },
+  ];
+  const result = mapperFor([cmp, csel], undefined, parameters).mapInstruction(
+    csel,
+  ) as AssignmentNode;
+  assert(
+    "conditional moves resolve mixed-ABI parameters by explicit storage",
+    result.value instanceof ConditionalExpr &&
+      result.value.condition.toString() === "(enabled == 1)",
+  );
 }
 
 // A scalar function still has R1 in the architecture profile. The assignment
@@ -156,6 +207,25 @@ function mapperFor(
   ) as ReturnNode;
   assert(
     "scalar return recovery prefers R0 over nearer R1",
+    result.expr instanceof ConstExpr && result.expr.value === 7,
+  );
+}
+
+// The enclosing function's FP return storage is separate from the ordinary
+// scalar call-result bank. A nearer x0 value must not hide the s0 definition.
+{
+  const fpResult = assign(0x1080, "s0", 7);
+  const integerResult = assign(0x1084, "x0", 99);
+  const ret = new IRInstruction(0x1088, 0x108c, IROpcode.Ret);
+  const block = blockWith(fpResult, integerResult, ret);
+  const result = mapperFor(
+    block.instructions,
+    undefined,
+    [{ name: "arg1" }],
+    "s0",
+  ).mapInstruction(ret, block, 2) as ReturnNode;
+  assert(
+    "scalar return recovery honors the enclosing function's FP storage",
     result.expr instanceof ConstExpr && result.expr.value === 7,
   );
 }

@@ -1,0 +1,11 @@
+binary: jni-o0-android-arm64.so
+function: sym.Java_JNIFoo_apiTest
+checks:
+  - has: "JNIEnv * env"
+  - has: "jobject receiver"
+  - has: "NewStringUTF"
+  - has: '"test"'
+  - has: "GetVersion"
+  - matches: 'NewStringUTF[\s\S]*GetVersion[\s\S]*return'
+  - lacks-match: '\(\*x[12]\)\s*\('
+  - lacks: "*(env + 32)"

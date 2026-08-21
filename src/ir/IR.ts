@@ -360,7 +360,9 @@ export class IRFunction {
   entryBlock!: IRBasicBlock;
   exitBlocks: Set<IRBasicBlock> = new Set();
   locals: Array<{ name: string; type: TypeInfo; addr?: Addr }> = [];
-  args: Array<{ name: string; type: TypeInfo }> = [];
+  args: Array<{ name: string; type: TypeInfo; ref?: string }> = [];
+  /** ABI register carrying the first/scalar return value, when known. */
+  returnRegister?: string;
   localVarFacts: IRVariableFact[] = [];
   constructor(
     public name: string,

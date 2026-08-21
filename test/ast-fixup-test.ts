@@ -40,6 +40,14 @@ assert(
     (synthetic as any).provenance.includes("synthetic-default-return"),
 );
 
+const voidStmts: any[] = [];
+fixup.ensureReturn(voidStmts, 0x204, new TypeInfo("void", 0));
+const voidReturn = voidStmts[0] as ReturnNode;
+assert(
+  "ensureReturn does not invent a value for authoritative void",
+  voidReturn.kind === AstKind.Return && voidReturn.expr === undefined,
+);
+
 const bareReturn = new ReturnNode([0x300, 0x304]);
 new PrologueEpilogueFilter().fixReturnExpression([bareReturn]);
 assert(
@@ -47,6 +55,52 @@ assert(
   bareReturn.expr instanceof ConstExpr &&
     bareReturn.annotation === "synthetic low-confidence default return" &&
     (bareReturn as any).synthetic === true,
+);
+
+const authoritativeVoidReturn = new ReturnNode([0x304, 0x308]);
+new PrologueEpilogueFilter().fixReturnExpression(
+  [authoritativeVoidReturn],
+  new TypeInfo("void", 0),
+);
+assert(
+  "return fixup leaves authoritative void returns valueless",
+  authoritativeVoidReturn.expr === undefined,
+);
+
+const fpReturnArch = ArchModel.fromRegisterProfile({
+  alias_info: [
+    { role_str: "R0", reg: "x0" },
+    { role_str: "F0", reg: "d0" },
+  ],
+  reg_info: [
+    { type_str: "gpr", name: "x0", size: 64, offset: 0 },
+    { type_str: "gpr", name: "w0", size: 32, offset: 0 },
+    { type_str: "fpu", name: "s0", size: 32, offset: 0 },
+    { type_str: "fpu", name: "d0", size: 64, offset: 0 },
+  ],
+});
+const fpResult = new AssignmentNode(
+  [0x308, 0x30c],
+  new VarRefExpr([0, 0], "s0"),
+  new ConstExpr([0, 0], 7),
+);
+const integerCallResult = new AssignmentNode(
+  [0x30c, 0x310],
+  new VarRefExpr([0, 0], "x0"),
+  new ConstExpr([0, 0], 99),
+);
+const bareFloatReturn = new ReturnNode([0x310, 0x314]);
+const fpReturnStatements = [fpResult, integerCallResult, bareFloatReturn];
+new PrologueEpilogueFilter(fpReturnArch).fixReturnExpression(
+  fpReturnStatements,
+  new TypeInfo("jfloat", 32),
+  "s0",
+);
+assert(
+  "return fixup keeps function FP storage separate from integer call results",
+  bareFloatReturn.expr === fpResult.value &&
+    fpReturnStatements.length === 2 &&
+    fpReturnStatements[0] === integerCallResult,
 );
 
 const conditionalArg = new ConditionalExpr(
@@ -305,6 +359,56 @@ assert(
   assert(
     "arg-register copy after a call is NOT the parameter (x0 was clobbered)",
     (useX21.expr as VarRefExpr).name === "x21",
+  );
+
+  // A later call setup can reload x0 from the saved parameter. The call still
+  // clobbers that temporary mapping, so its result must not become `p0`.
+  const useReloadedResult = new ReturnNode(r, new VarRefExpr(r, "x21"));
+  const secondCall = new CallExpr(r, "second", [new VarRefExpr(r, "x0")]);
+  const reloaded: any[] = [
+    new AssignmentNode(r, new VarRefExpr(r, "x19"), new VarRefExpr(r, "x0")),
+    new ExprStmtNode(r, new CallExpr(r, "first", [])),
+    new AssignmentNode(r, new VarRefExpr(r, "x0"), new VarRefExpr(r, "x19")),
+    new ExprStmtNode(r, secondCall),
+    new AssignmentNode(r, new VarRefExpr(r, "x21"), new VarRefExpr(r, "x0")),
+    useReloadedResult,
+  ];
+  new AstFixup().propagateParameterCopies(reloaded, arch, [{ name: "p0" }]);
+  assert(
+    "a call kills a reloaded parameter mapping in its result register",
+    (secondCall.args[0] as VarRefExpr).name === "p0" &&
+      (useReloadedResult.expr as VarRefExpr).name === "x21",
+  );
+
+  const floatArch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "A0", reg: "x0" }],
+    reg_info: [
+      { name: "x0", size: 64 },
+      { name: "s0", size: 32 },
+    ],
+  });
+  const floatUse = new ReturnNode(r, new VarRefExpr(r, "s0"));
+  new AstFixup().renameInputRegisters(
+    [floatUse],
+    [{ name: "value", storage: "s0" }],
+    floatArch,
+  );
+  assert(
+    "explicit parameter storage maps FP-register inputs by name",
+    (floatUse.expr as VarRefExpr).name === "value",
+  );
+
+  const floatCall = new CallExpr(r, "produce_float", []);
+  floatCall.returnStorage = "s0";
+  const postCallFloatUse = new ReturnNode(r, new VarRefExpr(r, "s0"));
+  new AstFixup().renameInputRegisters(
+    [new ExprStmtNode(r, floatCall), postCallFloatUse],
+    [{ name: "value", storage: "s0" }],
+    floatArch,
+  );
+  assert(
+    "an FP call result is not renamed to the incoming FP parameter",
+    (postCallFloatUse.expr as VarRefExpr).name === "s0",
   );
 }
 

@@ -41,6 +41,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator, FunctionType, TypeDescriptor } from "../ir/IRTypes.ts";
+import { jniDispatchCallInfo } from "../semantics/JNI.ts";
 
 export class CCodeGenerator implements CodeGenerator {
   private indentSize = 4;
@@ -375,6 +376,11 @@ ${pad}}`;
   protected generateCallExpression(n: CallExpr, indentLevel: number): string {
     const args = n.args.map((a) => this.generateExpression(a, indentLevel))
       .join(", ");
+    const jni = jniDispatchCallInfo(n.func);
+    if (jni && n.args.length > 0) {
+      const receiver = this.generateExpression(n.args[0], indentLevel);
+      return `(*${receiver})->${jni.member}(${args})`;
+    }
     // Indirect dispatch through a loaded function pointer (`blr x8`).
     if (isRegisterCallTarget(n.func)) return `(*${n.func})(${args})`;
     return `${this.cIdentifier(n.func)}(${args})`;

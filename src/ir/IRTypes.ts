@@ -259,6 +259,8 @@ export interface EnumType extends TypeDescriptor {
 export interface FunctionParameter {
   name: string;
   type: TypeDescriptor;
+  /** Register/stack location that carries the parameter at function entry. */
+  storage?: string;
   /** ABI-width display fallback; semantic use may refine this type. */
   weakType?: boolean;
 }

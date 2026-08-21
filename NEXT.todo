@@ -28,6 +28,8 @@ P4. DONE (2026-08-21): direct two-register Swift String returns
     threading remains under S8/S7 before call chaining can be rebuilt.
 P5. H1: commit the pending r2 plugin_cs.c zero-extend fix; bump the
     CI pin when a release carries it.
+P6. JNI: land the upstream `aaa` signature-durability fix described in J1,
+    then consume r2's typed interface-slot facts as JNI-005..008 arrive.
 
 ## Housekeeping
 
@@ -40,6 +42,35 @@ H1. CI runs r2 6.2.0, which predates two local r2 commits reflow can
     different r2 than local: bump R2V/CI_R2V (ci.yml + test/Makefile)
     once a release carries them, and re-verify 19a's switchop coverage
     on linux-x64 at that point.
+
+## JNI target (2026-08-21)
+
+J1. BLOCKED UPSTREAM: radare2's new JNI-001..003 analysis discovers constant
+    JNINativeMethod tables and materializes descriptor-derived prototypes, but
+    `aaa` subsequently runs variable recovery after the JNI pre-analysis hook
+    and overwrites those exact signatures. `aa` keeps all implicit and Java
+    arguments; `aaa` can reduce the same function to one observed argument.
+    Raw `anal/jni` table/method metadata survives, so Reflow currently overlays
+    that descriptor as an authoritative signature. Fix the hook/recovery order
+    or preserve address-linked prototypes in radare2 and add an `aaa` command
+    regression before removing this compatibility overlay.
+J2. DONE: `semantics/JNI.ts` owns strict descriptor parsing, target-width JNI
+    typedefs, lifecycle/native prototypes, interface-slot facts, and contextual
+    constants. `JNICallResolver` recognizes the two-dereference JNIEnv/JavaVM
+    dispatch shape, disambiguates shared offsets by receiver/context, recovers
+    fixed arguments, and renders canonical C JNI calls. Compact NewStringUTF /
+    GetVersion, real JNI_OnLoad (GetEnv/FindClass/RegisterNatives), dynamic
+    registration, and CameraX GetDirectBufferAddress fixtures cover the slice.
+J3. UPSTREAM NEXT: radare2 JNI-005..008 should provide typed JNIEnv/JavaVM
+    tables, indirection, slot hints, and indirect-call prototypes. Prefer those
+    durable facts over Reflow's bounded structural resolver when available.
+    JNI-009/010 then supply exact exported Java_* argument descriptors; until
+    then Reflow restores only the mandatory env/receiver and retains observed
+    trailing arguments without inventing their Java types.
+J4. Reflow polish: thread JNI reference results through CFG joins/out-parameters
+    (notably FindClass -> RegisterNatives and GetEnv's `void **`), consume dead
+    table-load scaffolding after semantic dispatch recovery, and recover the
+    GetStringUTFChars/ReleaseStringUTFChars flow in RenderScript nLoadSO.
 
 ## Switch leftovers (12)
 

@@ -525,6 +525,8 @@ export class BinaryExpr extends ExprNode {
 
 export class CallExpr extends ExprNode {
   readonly kind = AstKind.Call;
+  /** ABI register that receives this call's scalar result, when known. */
+  returnStorage?: string;
   constructor(
     addrRange: AddrRange,
     public func: string,
