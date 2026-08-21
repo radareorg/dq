@@ -318,15 +318,17 @@ export class CallArgRecovery {
       return literal;
     }
 
-    const name = (this.r2 as any)?.getNameAt?.(value);
-    if (typeof name === "string" && name.startsWith("str.")) {
-      return new VarRefExpr([0, 0], name);
-    }
-
     // getStringAt validates printability and section itself.
     const stringAt = (this.r2 as any)?.getStringAt?.(value);
-    return typeof stringAt?.string === "string"
-      ? new ConstExpr([0, 0], stringAt.string)
+    if (typeof stringAt?.string === "string") {
+      return new ConstExpr([0, 0], stringAt.string);
+    }
+
+    // Preserve the flag when clients expose a named string address but do
+    // not provide readable contents.
+    const name = (this.r2 as any)?.getNameAt?.(value);
+    return typeof name === "string" && name.startsWith("str.")
+      ? new VarRefExpr([0, 0], name)
       : undefined;
   }
 

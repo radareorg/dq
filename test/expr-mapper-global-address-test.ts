@@ -2,6 +2,7 @@
 // Fold global-address base registers into absolute memory references.
 
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
+import { ConstExpr } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
   ConstantExpression,
@@ -189,6 +190,47 @@ const strConst = mappedConst(0x10000c200, {
 assert(
   "string address renders as a direct reference, not address-of",
   strConst.includes("str.hello") && !strConst.includes("&str"),
+);
+
+// r2 sometimes represents a string address as an IRRegister named `str.*`.
+// Call analysis wraps that operand in RegisterExpression, while direct
+// instruction mapping passes the bare register; both forms must become the
+// same literal.
+const stringSymbol = "str.Password_Incorrect__n";
+const stringValue = "Password Incorrect!\\n";
+const stringR2 = {
+  getStrings() {
+    return [{ vaddr: 0x8048679, string: stringValue }];
+  },
+  getNameAt(addr: number) {
+    return addr === 0x8048679 ? stringSymbol : undefined;
+  },
+};
+const stringMapper = new ExprMapper({
+  r2: stringR2 as any,
+  currentInsts: [],
+  localVarMap: new StackSlotNameMap(),
+  getArgRegisters: () => [],
+});
+const stringRegister = new IRRegister(stringSymbol, 32);
+const rawString = stringMapper.mapOperand(stringRegister);
+const wrappedString = stringMapper.mapExpr(
+  new RegisterExpression(stringRegister),
+);
+const constantString = stringMapper.mapExpr(
+  new ConstantExpression(new IRConstant(0x8048679, 32)),
+);
+assert(
+  "bare string-symbol register resolves to a literal",
+  rawString instanceof ConstExpr && rawString.value === stringValue,
+);
+assert(
+  "wrapped string-symbol register resolves to the same literal",
+  wrappedString instanceof ConstExpr && wrappedString.value === stringValue,
+);
+assert(
+  "constant string address resolves through its symbol to a literal",
+  constantString instanceof ConstExpr && constantString.value === stringValue,
 );
 
 // A value with no flag at its address (e.g. a bitmask like ~1) stays numeric.

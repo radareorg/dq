@@ -550,7 +550,7 @@ const i386R2 = {
       { name: "eip", size: 32 },
     ],
   }),
-  getNameAt: () => undefined,
+  getNameAt: (addr: number) => addr === 0x8048668 ? "str.percent_d" : undefined,
   getStringAt: (addr: number) => addr === 0x8048668 ? { string: "%d" } : null,
 };
 

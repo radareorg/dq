@@ -166,7 +166,13 @@ export class ExprMapper {
               this.log.debug("suppressed: " + e);
             }
             if (nameAt && typeof nameAt === "string" && /^str\./.test(nameAt)) {
-              return new VarRefExpr(range, nameAt);
+              // Prefer the literal when the string table can resolve this
+              // symbol. Keep the symbolic reference as a lossless fallback
+              // for clients that only expose flags.
+              const string = this.resolveStringByName(nameAt);
+              return string !== undefined
+                ? new ConstExpr(range, string)
+                : new VarRefExpr(range, nameAt);
             }
             // A non-string address that resolves to a named global, reloc, or
             // symbol is the ADDRESS of that entity — an adrp/add pair
@@ -248,11 +254,7 @@ export class ExprMapper {
       );
     }
     if (expr instanceof RegisterExpression) {
-      return new VarRefExpr(
-        range,
-        expr.register.name,
-        expr.register.typeInfo ?? this.registerWidthType(expr.register),
-      );
+      return this.mapRegister(expr.register, range);
     }
     if (expr instanceof MemoryExpression) {
       // Build an address expression from IRMemoryRef {base, index, scale, offset}
@@ -347,25 +349,7 @@ export class ExprMapper {
       return this.mapExpr(new MemoryExpression(op));
     }
     if (op instanceof IRRegister) {
-      // Resolve string symbols to literals when r2 exposes the string table.
-      try {
-        if (
-          this.ctx.r2 && (this.ctx.r2 as any).getStrings &&
-          (this.ctx.r2 as any).getNameAt
-        ) {
-          const s = this.resolveStringByName(op.name);
-          if (s !== undefined) {
-            return new ConstExpr([0, 0] as AddrRange, s as any);
-          }
-        }
-      } catch (e) {
-        this.log.debug("suppressed: " + e);
-      }
-      return new VarRefExpr(
-        [0, 0] as AddrRange,
-        op.name,
-        op.typeInfo ?? this.registerWidthType(op),
-      );
+      return this.mapRegister(op, [0, 0] as AddrRange);
     }
     if (op instanceof IRConstant) {
       const cfString = this.cfStringLiteral(op.value, op.typeInfo);
@@ -489,6 +473,32 @@ export class ExprMapper {
       }
     }
     return this.strNameCache.get(sym);
+  }
+
+  /** Map either representation of an IR register through the same symbols. */
+  private mapRegister(
+    reg: IRRegister,
+    range: AddrRange,
+  ): ConstExpr | VarRefExpr {
+    // r2 uses pseudo-register operands such as `str.message` for immediate
+    // string addresses. They can reach us either as a raw operand or wrapped
+    // in RegisterExpression, so resolve both forms consistently.
+    try {
+      if (
+        this.ctx.r2 && (this.ctx.r2 as any).getStrings &&
+        (this.ctx.r2 as any).getNameAt
+      ) {
+        const string = this.resolveStringByName(reg.name);
+        if (string !== undefined) return new ConstExpr(range, string);
+      }
+    } catch (e) {
+      this.log.debug("suppressed: " + e);
+    }
+    return new VarRefExpr(
+      range,
+      reg.name,
+      reg.typeInfo ?? this.registerWidthType(reg),
+    );
   }
 
   /**
