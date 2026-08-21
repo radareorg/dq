@@ -32,6 +32,56 @@ function assert(name: string, ok: boolean): void {
 
 const filter = new PrologueEpilogueFilter();
 
+// Runtime classifiers identify noise, while this filter owns the policy that
+// only standalone calls are elided. Calls whose return values are consumed
+// must remain in the AST.
+{
+  const swiftStandalone = new ExprStmtNode(
+    [0, 1],
+    new CallExpr(
+      [0, 1],
+      "sym.imp.___swift_instantiateConcreteTypeFromMangledName",
+      [],
+    ),
+  );
+  const objcStandalone = new ExprStmtNode(
+    [1, 2],
+    new CallExpr([1, 2], "sym.imp._objc_retain", []),
+  );
+  const swiftConsumed = new AssignmentNode(
+    [2, 3],
+    new VarRefExpr([2, 3], "metadata"),
+    new CallExpr([2, 3], "sym.imp._swift_getWitnessTable", []),
+  );
+  const objcConsumed = new AssignmentNode(
+    [3, 4],
+    new VarRefExpr([3, 4], "owned"),
+    new CallExpr([3, 4], "sym.imp._objc_retain", []),
+  );
+  const unrelated = new ExprStmtNode(
+    [4, 5],
+    new CallExpr([4, 5], "sym.imp.puts", []),
+  );
+  const statements: AstNode[] = [
+    swiftStandalone,
+    objcStandalone,
+    swiftConsumed,
+    objcConsumed,
+    unrelated,
+  ];
+  filter.removeRuntimeNoiseCalls(statements);
+  assert(
+    "elides standalone Swift and Objective-C runtime noise",
+    !statements.includes(swiftStandalone) &&
+      !statements.includes(objcStandalone),
+  );
+  assert(
+    "keeps consumed runtime calls and unrelated standalone calls",
+    statements.includes(swiftConsumed) && statements.includes(objcConsumed) &&
+      statements.includes(unrelated),
+  );
+}
+
 const liveAssignment = new AssignmentNode(
   [0, 1],
   new VarRefExpr([0, 0], "value"),

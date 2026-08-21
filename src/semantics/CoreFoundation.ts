@@ -4,6 +4,11 @@
 
 import { TypeInfo } from "../ir/IR.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
+import { normalizeRuntimeSymbolName } from "./RuntimeSymbol.ts";
+
+export {
+  normalizeRuntimeSymbolName as normalizeCoreFoundationName,
+} from "./RuntimeSymbol.ts";
 
 export interface CoreFoundationParameterInfo {
   name: string;
@@ -216,16 +221,10 @@ const STRING_ENCODINGS = new Map<number, string>([
   [0x08000100, "kCFStringEncodingUTF8"],
 ]);
 
-export function normalizeCoreFoundationName(name: string): string {
-  return String(name || "").trim()
-    .replace(/^(?:sym\.imp\.|sym\.|imp\.|reloc\.)/, "")
-    .replace(/^_+/, "");
-}
-
 export function coreFoundationCallInfo(
   name: string,
 ): CoreFoundationCallInfo | undefined {
-  return CALLS[normalizeCoreFoundationName(name)];
+  return CALLS[normalizeRuntimeSymbolName(name)];
 }
 
 /** Function-type shape used by radare2's `tfj`/`afcfj` consumers. */
@@ -242,7 +241,7 @@ export interface CoreFoundationPrototype {
 export function coreFoundationPrototype(
   name: string,
 ): CoreFoundationPrototype | undefined {
-  const normalized = normalizeCoreFoundationName(name);
+  const normalized = normalizeRuntimeSymbolName(name);
   const info = CALLS[normalized];
   if (!info) return undefined;
   const args = info.parameters.map((parameter) => ({ ...parameter }));

@@ -31,8 +31,11 @@ import {
 import { TypeInfo } from "../ir/IR.ts";
 import { FunctionType, TypeKind } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
-import { decodeFunctionSignature } from "../types/SwiftMangling.ts";
-import { swiftTypeNameFromMangled } from "../utils/SymbolName.ts";
+import {
+  decodeFunctionSignature,
+  isSwiftVoidClosureMangledName,
+  swiftTypeNameFromMangled,
+} from "../semantics/SwiftMangling.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 
@@ -458,7 +461,7 @@ export class Structurer {
             weakType: false,
           }));
         }
-      } else if (mangled && /yycfU\d*_$/.test(mangled)) {
+      } else if (isSwiftVoidClosureMangledName(mangled)) {
         // A thin `() -> ()` closure returns Void, not the w0-width default.
         sig.returnType = new TypeInfo("Void", 0) as any;
         (sig as any).returnTypeSource = "swift-mangled";

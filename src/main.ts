@@ -13,6 +13,7 @@ import {
   resolveCoreFoundationTypeConstraints,
   resolveCoreFoundationTypeJoin,
 } from "./semantics/CoreFoundation.ts";
+import { inferSwiftLiteralType } from "./semantics/SwiftTypes.ts";
 import { CCodeGenerator } from "./codegen/CCodeGenerator.ts";
 import { ObjectiveCCodeGenerator } from "./codegen/ObjectiveCCodeGenerator.ts";
 import { PythonCodeGenerator } from "./codegen/PythonCodeGenerator.ts";
@@ -219,6 +220,7 @@ function decompileOne(
   const structurer = new Structurer(r2Client);
   const astFn = structurer.structure(irFn, snapshots, loops);
   const pointerBits = structurer.pointerBitWidth();
+  const lang = (GlobalConfig.getString("lang") || "C").toLowerCase();
 
   new TypePropagator({
     getFunctionType: (name) =>
@@ -233,9 +235,9 @@ function decompileOne(
       resolveCoreFoundationTypeConstraints(types, pointerBits),
     joinSemanticTypes: (types) =>
       resolveCoreFoundationTypeJoin(types, pointerBits),
+    inferLiteralType: lang === "swift" ? inferSwiftLiteralType : undefined,
   }).propagate(astFn);
 
-  const lang = (GlobalConfig.getString("lang") || "C").toLowerCase();
   // Symbol humanization (demangled-name cleanup) is on by default for the
   // Swift renderer and off elsewhere; humanize overrides either way.
   const humanizeConfig = GlobalConfig.getBoolean("humanize");

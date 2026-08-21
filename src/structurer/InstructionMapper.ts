@@ -36,7 +36,7 @@ import {
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
-import { swiftNameFromMangled } from "../utils/SymbolName.ts";
+import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import {
   isCallMnemonic,
   isLeaMnemonic,

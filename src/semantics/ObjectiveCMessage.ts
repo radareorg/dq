@@ -12,6 +12,9 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { normalizeObjectiveCRuntimeName } from "./ObjectiveCRuntime.ts";
+
+export { normalizeObjectiveCRuntimeName } from "./ObjectiveCRuntime.ts";
 
 const MESSAGE_SEND_NAMES = new Set([
   "objc_msgSend",
@@ -49,18 +52,6 @@ export interface ObjectiveCMessageSendInfo {
   embeddedSelector?: string;
   isSuper: boolean;
   isStret: boolean;
-}
-
-/** Remove r2 flag prefixes and accept r2's dotted Objective-C spelling. */
-export function normalizeObjectiveCRuntimeName(name: string): string {
-  let normalized = String(name || "").trim();
-  normalized = normalized
-    .replace(/^(?:sym\.imp\.|sym\.|imp\.|reloc\.)/, "")
-    .replace(/^_+/, "");
-  if (normalized.startsWith("objc.")) {
-    normalized = normalized.replace(/\./g, "_");
-  }
-  return normalized;
 }
 
 export function isObjectiveCMessageSend(name: string): boolean {

@@ -5,10 +5,12 @@ import {
   humanizeSymbolName,
   isInstrumentationSymbol,
   isRegisterCallTarget,
-  swiftNameFromMangled,
-  swiftTypeNameFromMangled,
   symbolToCIdentifier,
 } from "../src/utils/SymbolName.ts";
+import {
+  swiftNameFromMangled,
+  swiftTypeNameFromMangled,
+} from "../src/semantics/SwiftMangling.ts";
 
 function assertEq(name: string, got: string, want: string): void {
   if (got !== want) {

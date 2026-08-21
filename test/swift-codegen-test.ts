@@ -254,52 +254,6 @@ assert(
   assert("boolean local renders as Bool", decl.includes("var ok: Bool"));
 }
 
-// Swift runtime type-metadata plumbing is dropped when standalone, but kept
-// when its result is consumed by an assignment.
-{
-  const { PrologueEpilogueFilter } = await import(
-    "../src/structurer/PrologueEpilogueFilter.ts"
-  );
-  const stmts: any[] = [
-    new ExprStmtNode(
-      r,
-      new CallExpr(
-        r,
-        "sym.imp.___swift_instantiateConcreteTypeFromMangledName",
-        [],
-      ),
-    ),
-    new AssignmentNode(
-      r,
-      new VarRefExpr(r, "x21"),
-      new CallExpr(r, "sym.imp._swift_getWitnessTable", []),
-    ),
-    new ExprStmtNode(r, new CallExpr(r, "sym.imp.puts", [])),
-  ];
-  new PrologueEpilogueFilter().removeRuntimeNoiseCalls(stmts);
-  assert(
-    "standalone type-metadata call is elided",
-    !stmts.some((s) =>
-      s.kind === AstKind.ExprStmt &&
-      String((s.expr as any).func).includes("instantiateConcrete")
-    ),
-  );
-  assert(
-    "metadata call feeding an assignment is kept",
-    stmts.some((s) =>
-      s.kind === AstKind.Assignment &&
-      String((s.value as any).func).includes("getWitnessTable")
-    ),
-  );
-  assert(
-    "unrelated call survives",
-    stmts.some((s) =>
-      s.kind === AstKind.ExprStmt &&
-      String((s.expr as any).func).includes("puts")
-    ),
-  );
-}
-
 // An indirect call through a register renders as a call through the pointer.
 {
   const indirect = g.generateStatement(

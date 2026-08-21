@@ -19,6 +19,13 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
+import { isObjectiveCARCNoiseCall } from "../semantics/ObjectiveCRuntime.ts";
+import { isSwiftRuntimeNoiseCall } from "../semantics/SwiftRuntime.ts";
+
+const RUNTIME_NOISE_CLASSIFIERS = [
+  isSwiftRuntimeNoiseCall,
+  isObjectiveCARCNoiseCall,
+] as const;
 
 /**
  * Filters out prologue and epilogue instructions from the AST.
@@ -83,27 +90,6 @@ export class PrologueEpilogueFilter {
    * spelled. Skipped when pdqe.elide.arc=false.
    */
   removeRuntimeNoiseCalls(stmts: AstNode[]): void {
-    const NOISE = new Set([
-      "swift_retain",
-      "swift_release",
-      "swift_bridgeObjectRetain",
-      "swift_bridgeObjectRelease",
-      "swift_unknownObjectRetain",
-      "swift_unknownObjectRelease",
-      "swift_beginAccess",
-      "swift_endAccess",
-      // Type-metadata / witness-table materialization: runtime plumbing the
-      // source never wrote. Only elided when standalone (an assignment form
-      // whose result is consumed stays).
-      "swift_instantiateConcreteTypeFromMangledName",
-      "swift_getWitnessTable",
-      "swift_getGenericMetadata",
-      "objc_retain",
-      "objc_release",
-      "objc_autorelease",
-      "objc_autoreleaseReturnValue",
-      "objc_retainAutoreleasedReturnValue",
-    ]);
     this.forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
@@ -117,10 +103,10 @@ export class PrologueEpilogueFilter {
         if (stmt.kind !== AstKind.ExprStmt) continue;
         const expr = (stmt as ExprStmtNode).expr as CallExpr;
         if (!expr || expr.kind !== AstKind.Call) continue;
-        const name = String(expr.func || "")
-          .replace(/^sym\.(?:imp\.)?/, "")
-          .replace(/^_+/, "");
-        if (NOISE.has(name)) list.splice(i, 1);
+        const name = String(expr.func || "");
+        if (RUNTIME_NOISE_CLASSIFIERS.some((classify) => classify(name))) {
+          list.splice(i, 1);
+        }
       }
     });
   }

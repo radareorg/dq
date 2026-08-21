@@ -33,8 +33,8 @@ import {
   coreFoundationTypeInfo,
   resolveCoreFoundationTypeConstraints,
 } from "../src/semantics/CoreFoundation.ts";
+import { inferSwiftLiteralType } from "../src/semantics/SwiftTypes.ts";
 import { typeInfoFromCType } from "../src/types/CTypeParser.ts";
-import { GlobalConfig } from "../src/utils/Config.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -233,9 +233,9 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
 }
 
 // A weak decl initialized with a decoded small-string constant becomes String
-// — but only for the Swift backend (a C string constant stays a char* / width).
+// only when the caller injects Swift literal semantics.
 {
-  const makeDecl = () => {
+  const makeDecl = (swift = false) => {
     const lit = new ConstExpr(
       [0, 0],
       7237970109966541168,
@@ -249,7 +249,9 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
       lit,
     );
     (decl as any).weakType = true;
-    new TypePropagator({}).propagate(
+    new TypePropagator({
+      inferLiteralType: swift ? inferSwiftLiteralType : undefined,
+    }).propagate(
       new FunctionNode(
         [0, 4],
         "s",
@@ -265,14 +267,12 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     return decl;
   };
 
-  GlobalConfig.set("lang", "swift");
   assert(
-    "swift: weak decl with a string literal becomes String",
-    makeDecl().typeDesc?.name === "String",
+    "injected Swift semantics refine a string literal to String",
+    makeDecl(true).typeDesc?.name === "String",
   );
-  GlobalConfig.set("lang", "C");
   assert(
-    "c: string literal does not become the Swift String type",
+    "the language-neutral propagator does not assume Swift literal types",
     makeDecl().typeDesc?.name !== "String",
   );
 }

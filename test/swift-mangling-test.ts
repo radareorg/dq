@@ -2,7 +2,10 @@
 // Verify the minimal Swift mangled-signature type decoder against real
 // symbols produced by swiftc (validated with `xcrun swift-demangle`).
 
-import { decodeFunctionSignature } from "../src/types/SwiftMangling.ts";
+import {
+  decodeFunctionSignature,
+  isSwiftVoidClosureMangledName,
+} from "../src/semantics/SwiftMangling.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -16,6 +19,7 @@ const names = (sig: any) => sig?.params.map((p: any) => p.name).join(",");
   const sig = decodeFunctionSignature("_$s4main1aySbSSF");
   assert("String->Bool return is Bool", sig?.ret.name === "Bool");
   assert("String->Bool param is String", names(sig) === "String");
+  assert("mangled Swift String is a value", !sig?.params[0].isPointer);
 }
 // b(Int) -> String
 {
@@ -60,6 +64,29 @@ assert(
 assert(
   "empty input bails",
   decodeFunctionSignature(undefined) === undefined,
+);
+
+assert(
+  "void closure suffix is recognized",
+  isSwiftVoidClosureMangledName(
+    "_$s13PasswordCheck11ContentViewV4bodyQrvg…yycfU_",
+  ),
+);
+assert(
+  "numbered void closure suffix is recognized",
+  isSwiftVoidClosureMangledName(
+    "$s13PasswordCheck11ContentViewV4bodyQrvg…yycfU12_",
+  ),
+);
+assert(
+  "non-Swift void-like suffix is rejected",
+  !isSwiftVoidClosureMangledName("plain_yycfU_"),
+);
+assert(
+  "non-void Swift closure is rejected",
+  !isSwiftVoidClosureMangledName(
+    "_$s13PasswordCheck11ContentViewV4bodyQrvg…ySbcfU_",
+  ),
 );
 
 console.log("swift-mangling: all assertions passed");

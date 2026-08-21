@@ -33,37 +33,14 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
 import {
-  decodeObjectiveCMessage,
-  objectiveCClassName,
-  type ObjectiveCMessage,
-} from "../semantics/ObjectiveCMessage.ts";
+  lowerObjectiveCMessageToSwift,
+  type SwiftMemberCall,
+} from "../semantics/SwiftInterop.ts";
+import { swiftSourceType } from "../semantics/SwiftTypes.ts";
 import {
   humanizeSymbolName,
   isRegisterCallTarget,
 } from "../utils/SymbolName.ts";
-
-const SWIFT_TYPES: Record<string, string> = {
-  void: "Void",
-  bool: "Bool",
-  int1_t: "Bool",
-  char: "CChar",
-  int8_t: "Int8",
-  uint8_t: "UInt8",
-  int16_t: "Int16",
-  uint16_t: "UInt16",
-  int: "Int32",
-  int32_t: "Int32",
-  uint32_t: "UInt32",
-  long: "Int",
-  int64_t: "Int64",
-  uint64_t: "UInt64",
-  size_t: "UInt",
-  CFAllocatorRef: "CFAllocator",
-  CFArrayRef: "CFArray",
-  CFDictionaryRef: "CFDictionary",
-  CFMutableStringRef: "CFMutableString",
-  CFStringRef: "CFString",
-};
 
 export class SwiftCodeGenerator implements CodeGenerator {
   private indentSize = 4;
@@ -82,9 +59,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
   generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
     const params = sig.parameters
-      .map((p) => `_ ${p.name}: ${this.swiftType(p.type.name)}`)
+      .map((p) => `_ ${p.name}: ${swiftSourceType(p.type.name)}`)
       .join(", ");
-    const ret = this.swiftType(sig.returnType.name);
+    const ret = swiftSourceType(sig.returnType.name);
     this.returnIsBool = ret === "Bool";
     const retSuffix = ret === "Void" ? "" : ` -> ${ret}`;
     let out = `func ${this.symbolName(fn.name)}(${params})${retSuffix} {\n`;
@@ -106,7 +83,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
     switch (node.kind) {
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
-        const type = this.swiftType(n.typeDesc?.name);
+        const type = swiftSourceType(n.typeDesc?.name);
         const init = n.initializer
           ? ` = ${this.generateExpression(n.initializer as ExprNode)}`
           : "";
@@ -382,8 +359,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.Call: {
         const n = node as CallExpr;
-        const message = decodeObjectiveCMessage(n);
-        if (message?.complete) return this.generateObjectiveCMessage(message);
+        const memberCall = lowerObjectiveCMessageToSwift(n);
+        if (memberCall) return this.generateMemberCall(memberCall);
         const args = n.args
           .map((a) => this.generateExpression(a))
           .join(", ");
@@ -395,7 +372,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       case AstKind.Cast: {
         const n = node as CastExpr;
         const inner = this.generateExpression(n.expr as ExprNode);
-        const type = this.swiftType((n as any).typeDesc?.name);
+        const type = swiftSourceType((n as any).typeDesc?.name);
         return type === "Void" || !type ? inner : `${type}(${inner})`;
       }
       case AstKind.Deref: {
@@ -413,33 +390,16 @@ export class SwiftCodeGenerator implements CodeGenerator {
     }
   }
 
-  private generateObjectiveCMessage(message: ObjectiveCMessage): string {
-    const receiver = message.isSuper
+  private generateMemberCall(call: SwiftMemberCall): string {
+    const receiver = call.receiver.kind === "expression"
+      ? this.generateExpression(call.receiver.value)
+      : call.receiver.kind === "super"
       ? "super"
-      : objectiveCClassName(message.receiver) ||
-        this.generateExpression(message.receiver);
-    const method = message.selectorParts[0];
-    if (message.args.length === 0) return `${receiver}.${method}()`;
-
-    const args = message.args.map((arg, index) => {
-      const value = this.generateExpression(arg);
-      return index === 0 ? value : `${message.selectorParts[index]}: ${value}`;
+      : call.receiver.name;
+    const args = call.arguments.map((argument) => {
+      const value = this.generateExpression(argument.value);
+      return argument.label ? `${argument.label}: ${value}` : value;
     });
-    return `${receiver}.${method}(${args.join(", ")})`;
-  }
-
-  private swiftType(name: string | undefined): string {
-    if (!name) return "Int64";
-    const trimmed = name.trim();
-    const stars = (trimmed.match(/\*/g) || []).length;
-    const constPointee = /\bconst\b/.test(trimmed.split("*", 1)[0]);
-    const base = trimmed.replace(/\*/g, "").replace(/\bconst\b/g, "").trim();
-    let swift = SWIFT_TYPES[base] ?? base;
-    for (let i = 0; i < stars; i++) {
-      swift = i === 0 && constPointee
-        ? `UnsafePointer<${swift}>`
-        : `UnsafeMutablePointer<${swift}>`;
-    }
-    return swift;
+    return `${receiver}.${call.member}(${args.join(", ")})`;
   }
 }

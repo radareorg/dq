@@ -31,7 +31,7 @@ import {
   UnaryOpExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
-import { swiftNameFromMangled } from "../utils/SymbolName.ts";
+import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import { Logger } from "../utils/Logger.ts";
 
 export class IRBuilder {

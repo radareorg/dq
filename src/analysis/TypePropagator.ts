@@ -41,7 +41,6 @@ import {
 } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
-import { GlobalConfig } from "../utils/Config.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isReturnReg } from "../arch/ArchUtils.ts";
 
@@ -63,6 +62,10 @@ export interface TypePropagatorOptions {
   sameRegister?: (left: string, right: string) => boolean;
   /** Register view width used for directional zero propagation. */
   registerBitWidth?: (name: string) => number;
+  /** Optional language-specific source-literal type inference. */
+  inferLiteralType?: (
+    literal: ConstExpr,
+  ) => TypeInfo | TypeDescriptor | undefined;
 }
 
 interface ResolvedCallType {
@@ -955,18 +958,8 @@ export class TypePropagator {
   // Infer expression type; may return TypeDescriptor or TypeInfo
   private inferExpr(expr: any): any {
     if (expr instanceof ConstExpr) {
-      // A decoded small-string constant renders as a string literal, so it is
-      // a Swift String. Swift-only: in C a string constant is a char*, which
-      // the codegen already handles, so leaving the width type there is fine.
-      const swift = (GlobalConfig.getString("lang") || "C").toLowerCase() ===
-        "swift";
-      if (
-        swift &&
-        (typeof (expr as any).asciiComment === "string" ||
-          typeof expr.value === "string")
-      ) {
-        return expr.typeInfo = new TypeInfo("String", 128) as any;
-      }
+      const literalType = this.options.inferLiteralType?.(expr);
+      if (literalType) return expr.typeInfo = literalType;
       const t = expr.typeInfo ?? this.inferConstType(expr.value);
       expr.typeInfo = t;
       return t;
