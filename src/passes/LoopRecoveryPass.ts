@@ -478,7 +478,9 @@ export class LoopRecoveryPass {
     if (!block || !block.instructions.includes(condInst)) return false;
     for (const inst of block.instructions) {
       if (inst === condInst) continue;
-      if (inst.opcode === IROpcode.Cmp || inst.opcode === IROpcode.Nop) continue;
+      if (inst.opcode === IROpcode.Cmp || inst.opcode === IROpcode.Nop) {
+        continue;
+      }
       return false;
     }
     return true;

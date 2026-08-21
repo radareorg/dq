@@ -6,7 +6,10 @@
 // -----------------------------------------------------------------------------
 
 import { CodeGenerator } from "./codegen.ts";
-import { isRegisterCallTarget, symbolToCIdentifier } from "../utils/SymbolName.ts";
+import {
+  isRegisterCallTarget,
+  symbolToCIdentifier,
+} from "../utils/SymbolName.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,

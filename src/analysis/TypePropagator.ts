@@ -159,8 +159,8 @@ export class TypePropagator {
       // A decoded small-string constant renders as a string literal, so it is
       // a Swift String. Swift-only: in C a string constant is a char*, which
       // the codegen already handles, so leaving the width type there is fine.
-      const swift =
-        (GlobalConfig.getString("reflow.lang") || "C").toLowerCase() === "swift";
+      const swift = (GlobalConfig.getString("lang") || "C").toLowerCase() ===
+        "swift";
       if (
         swift &&
         (typeof (expr as any).asciiComment === "string" ||

@@ -183,7 +183,6 @@ export class Structurer {
       }
     }
 
-
     // Collapse per-byte NEON lane reconstruction into single bitwise ops
     // before loop synthesis, so the folded statement is not hoisted into a
     // for-loop iterator clause as eight separate lane writes.
@@ -266,7 +265,7 @@ export class Structurer {
 
     // Filter prologue/epilogue and cleanup
 
-    if (GlobalConfig.getBoolean("reflow.elide.arc") !== false) {
+    if (GlobalConfig.getBoolean("elide.arc") !== false) {
       this.prologueFilter.removeRuntimeNoiseCalls(fnNode.body.statements);
     }
     let filtered = this.prologueFilter.filter(fnNode.body.statements);
@@ -317,13 +316,15 @@ export class Structurer {
     if (this.selfClassFieldsFor(irf.addr)) {
       this.resolveSwiftStateSetters(reduced);
     }
-    if ((GlobalConfig.getString("reflow.lang") || "C").toLowerCase() === "swift") {
+    if (
+      (GlobalConfig.getString("lang") || "C").toLowerCase() === "swift"
+    ) {
       this.astFixup.foldSwiftSmallStringArgs(reduced);
     }
     // Drop instrumentation-counter RMW and write-only locals (callee-saved
     // spills, dead constant loads) that survived structuring. On by
-    // default; disable with reflow.deadcode=false to see raw statements.
-    if (GlobalConfig.getBoolean("reflow.deadcode") !== false) {
+    // default; disable with pdqe.deadcode=false to see raw statements.
+    if (GlobalConfig.getBoolean("deadcode") !== false) {
       this.prologueFilter.eliminateDeadCode(reduced);
       // Drop ESIL flag writes (vf/nf/zf/cf ...) whose value is overwritten
       // before any read. Runs after structuring so the surviving flag stores
@@ -405,7 +406,7 @@ export class Structurer {
     // maps cleanly — and parameter types when the decoded arity matches the
     // recovered args (a Swift String spans two registers, so a mismatch is
     // left alone rather than rendered wrong). Only for the Swift backend.
-    const lang = (GlobalConfig.getString("reflow.lang") || "C").toLowerCase();
+    const lang = (GlobalConfig.getString("lang") || "C").toLowerCase();
     if (lang === "swift") {
       const mangled = this.r2?.getMangledName?.(irf.addr);
       const decoded = decodeFunctionSignature(mangled);

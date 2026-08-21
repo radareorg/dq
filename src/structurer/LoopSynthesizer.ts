@@ -159,7 +159,8 @@ export class LoopSynthesizer {
       // Counted loops (init AND iter present) keep their for/do-while decision
       // below and are unaffected.
       const bareTested = (loop.source?.latchTested === true ||
-        loop.source?.headerTested === true) && !!condNode &&
+        loop.source?.headerTested === true) &&
+        !!condNode &&
         !initNode && !iterNode;
       if (
         !condNode || (!bareTested && (!initNode || !iterNode))

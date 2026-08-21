@@ -233,7 +233,10 @@ assert(
     new ExprStmtNode(r, new CallExpr(r, "x8", [new ConstExpr(r, 0)])),
     0,
   );
-  assert("register call target renders as (*reg)(...)", indirect.includes("(*x8)(0)"));
+  assert(
+    "register call target renders as (*reg)(...)",
+    indirect.includes("(*x8)(0)"),
+  );
   const named = g.generateStatement(
     new ExprStmtNode(r, new CallExpr(r, "puts", [])),
     0,

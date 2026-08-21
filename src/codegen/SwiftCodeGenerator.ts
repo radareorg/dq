@@ -32,7 +32,10 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
-import { humanizeSymbolName, isRegisterCallTarget } from "../utils/SymbolName.ts";
+import {
+  humanizeSymbolName,
+  isRegisterCallTarget,
+} from "../utils/SymbolName.ts";
 
 const SWIFT_TYPES: Record<string, string> = {
   void: "Void",
@@ -317,7 +320,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
         const n = node as ConstExpr;
         // A boolean-typed 0/1 reads as false/true.
         const tn = (n.typeInfo as any)?.name;
-        if ((tn === "bool" || tn === "Bool") && (n.value === 0 || n.value === 1)) {
+        if (
+          (tn === "bool" || tn === "Bool") && (n.value === 0 || n.value === 1)
+        ) {
           return `${n.value === 1}`;
         }
         if (typeof n.value === "string") return JSON.stringify(n.value);

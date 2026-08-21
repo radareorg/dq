@@ -52,13 +52,13 @@ function runDecompiler(options: DecompilerOptions): void {
       else if (
         val === "debug" || val === "info" || val === "warn" || val === "error"
       ) level = val;
-      GlobalConfig.set("reflow.debug", level);
+      GlobalConfig.set("debug", level);
     }
   } catch (e) {
     // Logger level not configured yet; env probing is best-effort.
   }
   // Set logger level from config (default silences debug unless explicitly enabled)
-  const dbg = GlobalConfig.getString("reflow.debug") || "info";
+  const dbg = GlobalConfig.getString("debug") || "info";
   Logger.setLevel(dbg);
   // Preload radare2 type information (functions, structs, enums) so the decompiler
   // can use it when building IR and structuring.
@@ -123,7 +123,7 @@ function decompileOne(
   log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
 
   // Apply optimization passes selected by config
-  for (const p of GlobalConfig.getList("reflow.passes")) {
+  for (const p of GlobalConfig.getList("passes")) {
     switch (p.toLowerCase()) {
       case "constprop": {
         try {
@@ -159,7 +159,7 @@ function decompileOne(
 
   // Conditionally run analysis passes based on config
   let snapshots: any = new Map();
-  if (GlobalConfig.getBoolean("reflow.analysis.reachingdefs") !== false) {
+  if (GlobalConfig.getBoolean("analysis.reachingdefs") !== false) {
     snapshots = new ReachingDefsPass().analyze(irFn);
     log.info(
       "ReachingDefsPass produced " + String(snapshots.size) +
@@ -169,7 +169,7 @@ function decompileOne(
     log.debug("Skipping ReachingDefs analysis");
   }
   let loops: any[] = [];
-  if (GlobalConfig.getBoolean("reflow.analysis.loops") !== false) {
+  if (GlobalConfig.getBoolean("analysis.loops") !== false) {
     loops = new LoopRecoveryPass().analyze(irFn) || [];
     try {
       log.info(
@@ -215,10 +215,10 @@ function decompileOne(
     getFunctionType: (name) => r2Client.getFunctionType?.(name),
   }).propagate(astFn);
 
-  const lang = (GlobalConfig.getString("reflow.lang") || "C").toLowerCase();
+  const lang = (GlobalConfig.getString("lang") || "C").toLowerCase();
   // Symbol humanization (demangled-name cleanup) is on by default for the
-  // Swift renderer and off elsewhere; reflow.humanize overrides either way.
-  const humanizeConfig = GlobalConfig.getBoolean("reflow.humanize");
+  // Swift renderer and off elsewhere; humanize overrides either way.
+  const humanizeConfig = GlobalConfig.getBoolean("humanize");
   const humanize = humanizeConfig !== undefined
     ? humanizeConfig
     : lang === "swift";
@@ -297,7 +297,7 @@ function decompileOne(
 }
 
 function exportIfEnabled(astFn: any, r2: Radare2Client): void {
-  if (GlobalConfig.getBoolean("reflow.export") !== false) {
+  if (GlobalConfig.getBoolean("export") !== false) {
     new R2Exporter(r2).exportFunction(astFn);
   } else {
     log.debug("Export to r2 disabled by config");
@@ -389,11 +389,11 @@ function pdq(arg: string): boolean {
         );
         r2.log("pdqi 100       : decompile 100 instructions");
         r2.log("pdqe            : list config variables");
-        r2.log("pdqe key        : show value for key");
-        r2.log("pdqe key=value  : set value for key");
-        r2.log("pdqe key=?      : show possible values for key");
+        r2.log("pdqe.key        : show value for key");
+        r2.log("pdqe.key=value  : set value for key");
+        r2.log("pdqe.key=?      : show possible values for key");
         r2.log(
-          "Keys: reflow.debug=[debug|info|warn|error], reflow.lang=[C|python|swift], reflow.humanize=[true|false] (demangled-name cleanup; default on for swift), reflow.deadcode=[true|false] (dead-store/counter elimination; default on), reflow.elide.arc=[true|false] (drop ARC/exclusivity calls; default on), reflow.passes=ConstProp,MemLift,DCE,...",
+          "Keys: debug=[debug|info|warn|error], lang=[C|python|swift], humanize=[true|false] (demangled-name cleanup; default on for swift), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:
@@ -422,24 +422,36 @@ function handleConfigCommand(expr: string): void {
   const s = expr.trim();
   // No args: list all
   if (!s) {
-    r2.log(GlobalConfig.toListing());
+    r2.log(
+      GlobalConfig.entries().map(([key, value]) => `${key} = ${String(value)}`)
+        .join("\n"),
+    );
     return;
   }
   // pdqe? : show help
   if (s === "?") {
-    r2.log("Usage: pdqe [key][=value] - reflow configuration variables");
+    r2.log("Usage: pdqe.key[=value] - reflow configuration variables");
     r2.log("pdqe            : list config variables");
-    r2.log("pdqe key        : show value for key");
-    r2.log("pdqe key?       : show possible values for key");
-    r2.log("pdqe key=value  : set value for key");
-    r2.log("pdqe key=?      : show possible values for key");
+    r2.log("pdqe.lang       : show value for lang");
+    r2.log("pdqe.lang?      : show possible values for lang");
+    r2.log("pdqe.lang=swift : set lang");
+    r2.log("pdqe.lang=?     : show possible values for lang");
     return;
   }
-  const eq = s.indexOf("=");
+  if (!s.startsWith(".")) {
+    r2.log("Invalid syntax. Use: pdqe.<key>[=value]");
+    return;
+  }
+  const setting = s.slice(1).trim();
+  if (!setting) {
+    r2.log("Invalid syntax. Use: pdqe.<key>[=value]");
+    return;
+  }
+  const eq = setting.indexOf("=");
   // Query value: key or key?
   if (eq === -1) {
-    const wantsOptions = s.endsWith("?");
-    const key = wantsOptions ? s.slice(0, -1) : s;
+    const wantsOptions = setting.endsWith("?");
+    const key = wantsOptions ? setting.slice(0, -1) : setting;
     if (!GlobalConfig.has(key)) {
       r2.log(`Unknown key: ${key}`);
       return;
@@ -452,8 +464,8 @@ function handleConfigCommand(expr: string): void {
     return;
   }
   // key=? : list possible values instead of setting
-  const qkey = s.slice(0, eq).trim();
-  if (s.slice(eq + 1).trim() === "?") {
+  const qkey = setting.slice(0, eq).trim();
+  if (setting.slice(eq + 1).trim() === "?") {
     if (!GlobalConfig.has(qkey)) {
       r2.log(`Unknown key: ${qkey}`);
       return;
@@ -462,20 +474,27 @@ function handleConfigCommand(expr: string): void {
     return;
   }
   // Set key=value
-  const res = GlobalConfig.setFromString(s);
+  if (!GlobalConfig.has(qkey)) {
+    r2.log(`Unknown key: ${qkey}`);
+    return;
+  }
+  const res = GlobalConfig.setFromString(
+    `${qkey}=${setting.slice(eq + 1)}`,
+  );
   if (!res) {
-    r2.log("Invalid format. Use: pdqe key=value");
+    r2.log("Invalid format. Use: pdqe.lang=swift");
     return;
   }
   // Side-effects for key changes
   if (
-    res.key === "reflow.debug" || res.key === "debug" ||
-    res.key === "debug.level"
+    res.key === "debug" || res.key === "debug.level"
   ) {
     const level = String(res.value).toUpperCase();
     Logger.setLevel(level);
   }
-  r2.log(`${res.key} = ${GlobalConfig.getString(res.key)}`);
+  r2.log(
+    `${res.key} = ${GlobalConfig.getString(res.key)}`,
+  );
 }
 
 // Register plugin with radare2

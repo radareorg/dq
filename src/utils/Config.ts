@@ -25,28 +25,28 @@ export class Config {
 
   private store = new Map<string, ConfigValue>();
   private defaults: Record<string, ConfigValue> = {
-    "reflow.debug": "error", // info for debug tests
-    "reflow.passes": "ConstProp",
-    "reflow.lang": "C",
-    "reflow.analysis.reachingdefs": true,
-    "reflow.analysis.loops": true,
-    "reflow.export": true,
-    "reflow.output.format": "plain", // plain|json|offset|chelpers
+    "debug": "error", // info for debug tests
+    "passes": "ConstProp",
+    "lang": "C",
+    "analysis.reachingdefs": true,
+    "analysis.loops": true,
+    "export": true,
+    "output.format": "plain", // plain|json|offset|chelpers
   };
-  // Possible values per key, shown by `pdqe key=?` (r2 `e` semantics).
+  // Possible values per key, shown by `pdqe.key=?` (r2 `e` semantics).
   // Keys listed here are queryable even without a default (e.g. tri-state
-  // booleans like reflow.humanize where unset means "auto").
+  // booleans like humanize where unset means "auto").
   private options: Record<string, string[]> = {
-    "reflow.debug": ["debug", "info", "warn", "error"],
-    "reflow.lang": ["C", "python", "swift"],
-    "reflow.passes": ["ConstProp", "MemLift", "DCE"],
-    "reflow.humanize": ["true", "false"],
-    "reflow.deadcode": ["true", "false"],
-    "reflow.elide.arc": ["true", "false"],
-    "reflow.analysis.reachingdefs": ["true", "false"],
-    "reflow.analysis.loops": ["true", "false"],
-    "reflow.export": ["true", "false"],
-    "reflow.output.format": ["plain", "json", "offset", "chelpers"],
+    "debug": ["debug", "info", "warn", "error"],
+    "lang": ["C", "python", "swift"],
+    "passes": ["ConstProp", "MemLift", "DCE"],
+    "humanize": ["true", "false"],
+    "deadcode": ["true", "false"],
+    "elide.arc": ["true", "false"],
+    "analysis.reachingdefs": ["true", "false"],
+    "analysis.loops": ["true", "false"],
+    "export": ["true", "false"],
+    "output.format": ["plain", "json", "offset", "chelpers"],
   };
   private listeners: Array<(key: string, value: ConfigValue) => void> = [];
 
@@ -110,6 +110,7 @@ export class Config {
     const eq = kv.indexOf("=");
     if (eq === -1) return null;
     const key = kv.slice(0, eq).trim();
+    if (!this.has(key)) return null;
     const value = parseValue(kv.slice(eq + 1));
     this.set(key, value);
     return { key, value };

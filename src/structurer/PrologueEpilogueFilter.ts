@@ -80,7 +80,7 @@ export class PrologueEpilogueFilter {
   /**
    * Remove standalone reference-counting and exclusivity runtime calls
    * (Swift ARC, ObjC retain/release): memory management the source never
-   * spelled. Skipped when reflow.elide.arc=false.
+   * spelled. Skipped when pdqe.elide.arc=false.
    */
   removeRuntimeNoiseCalls(stmts: AstNode[]): void {
     const NOISE = new Set([
@@ -781,7 +781,9 @@ export class PrologueEpilogueFilter {
         continue;
       }
       if (Array.isArray(value)) {
-        if (value.some((item) => this.nodeMentionsName(item as AstNode, name))) {
+        if (
+          value.some((item) => this.nodeMentionsName(item as AstNode, name))
+        ) {
           return true;
         }
       } else if (value && typeof value === "object") {

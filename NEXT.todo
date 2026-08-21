@@ -70,7 +70,7 @@ DONE 19c-e (2026-08-19): fallback detectors read branch register, dst
 
 ## Swift target (2026-08-19)
 
-The Swift renderer exists (reflow.lang=swift: repeat/while, switch
+The Swift renderer exists (pdqe.lang=swift: repeat/while, switch
 without breaks + explicit fallthrough, labeled-do continue lowering for
 for-loops, .pointee derefs, goto as comments; unit-tested in
 swift-codegen-test). Real swiftc -O binaries (test/bin/swift, source
@@ -137,7 +137,7 @@ S4. BLOCKED (2026-08-19): naming Point.norm1's packed halves x/y needs
 S5. DONE (2026-08-19): PrologueEpilogueFilter.removeRuntimeNoiseCalls
     drops standalone ARC/exclusivity runtime calls (swift_retain/
     release/bridgeObject*/beginAccess/endAccess/objc_*); enabled by
-    default, keep them with reflow.elide.arc=false.
+    default, keep them with pdqe.elide.arc=false.
 S9. DONE (2026-08-19): Swift/C++ symbol readability. analyzeAll enables
     bin.demangle.trylib so r2 returns full demangles (SwiftUI.App.main()
     -> ()) instead of its truncated internal form. New
@@ -145,7 +145,7 @@ S9. DONE (2026-08-19): Swift/C++ symbol readability. analyzeAll enables
     X)/arg-lists/return-types, maps r2 abbreviated tails (_...g_ ->
     .getter, _...s_ -> .setter), collapses doubled dots, shortens
     400-char closure thunks to `<mod>.thunk`, and renders LLVM coverage
-    counters as `profc_<sym>`. Gated by the pdqe var reflow.humanize
+    counters as `profc_<sym>`. Gated by pdqe.humanize
     (unset -> default ON for the swift renderer, OFF elsewhere; set
     true/false to force). Wired into both renderers (C folds to
     underscores via symbolToCIdentifier, Swift keeps dots).
@@ -204,7 +204,7 @@ S10. DONE (2026-08-19): AST dead-code elimination for the Swift/noise
      loads, self-updates) via isRemovableDeadValue — a computation over
      OTHER live inputs (`x = argc & 7`) is preserved so a mis-recovered
      real result is never silently dropped (this guard is what keeps
-     array-index green). Gated by reflow.deadcode (default on; false to see raw statements). PasswordCheck body went from ~30 lines of
+     array-index green). Gated by pdqe.deadcode (default on; false to see raw statements). PasswordCheck body went from ~30 lines of
      spills + counter churn to a legible password compare. Suite 34/1.
      DONE follow-up (2026-08-19): collapseSpillRestores copy-propagates
      a slot written once from a register and read only to restore a

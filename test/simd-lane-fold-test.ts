@@ -33,13 +33,11 @@ function laneUpdate(
 ): AssignmentNode {
   const shift = 8 * k;
   const laneOf = (name: string) =>
-    k === 0
-      ? bin(BinaryOperator.And, v(name), c(0xff))
-      : bin(
-        BinaryOperator.And,
-        bin(BinaryOperator.Shr, v(name), c(shift)),
-        c(0xff),
-      );
+    k === 0 ? bin(BinaryOperator.And, v(name), c(0xff)) : bin(
+      BinaryOperator.And,
+      bin(BinaryOperator.Shr, v(name), c(shift)),
+      c(0xff),
+    );
   const comb = bin(op, laneOf(target), laneOf(source));
   const masked = bin(BinaryOperator.And, c(0xff), comb);
   const contrib = k === 0 ? masked : bin(BinaryOperator.Shl, masked, c(shift));
@@ -101,8 +99,11 @@ const lanes = (op: BinaryOperator, count = 8) =>
 {
   const stmts = lanes(BinaryOperator.Or);
   // Corrupt lane 3's mask so it no longer clears exactly byte 3.
-  ((stmts[3] as AssignmentNode).value as BinaryExpr).left =
-    bin(BinaryOperator.And, c(U64), v("q1"));
+  ((stmts[3] as AssignmentNode).value as BinaryExpr).left = bin(
+    BinaryOperator.And,
+    c(U64),
+    v("q1"),
+  );
   new SimdLaneFold().fold(stmts);
   assert("a run with a wrong lane mask does not fold", stmts.length === 8);
 }

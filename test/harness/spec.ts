@@ -20,7 +20,7 @@ export interface TestSpec {
   program?: string; // C source to compile on the fly
   cflags: string[];
   function: string; // symbol to decompile
-  lang?: string; // reflow.lang for this spec (e.g. "swift"); default C
+  lang?: string; // pdqe.lang for this spec (e.g. "swift"); default C
   status: "ok" | "broken" | "skip";
   skipReason?: string;
   skipIfMissing: boolean; // for system binaries like /bin/ls

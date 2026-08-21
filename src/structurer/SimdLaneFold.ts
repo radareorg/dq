@@ -98,10 +98,12 @@ export class SimdLaneFold {
     const orParts = this.binaryOperands(assign.value, BinaryOperator.Or);
     if (!orParts) return null;
 
-    for (const [maskPart, contribPart] of [
-      [orParts[0], orParts[1]],
-      [orParts[1], orParts[0]],
-    ] as const) {
+    for (
+      const [maskPart, contribPart] of [
+        [orParts[0], orParts[1]],
+        [orParts[1], orParts[0]],
+      ] as const
+    ) {
       const masked = this.andWithAnyConst(maskPart);
       if (!masked || this.varName(masked.other) !== target) continue;
       const contrib = this.parseContribution(contribPart, target);
@@ -127,7 +129,9 @@ export class SimdLaneFold {
     const shl = this.binaryOperands(node, BinaryOperator.Shl);
     if (shl) {
       const amount = this.constU64(shl[1]);
-      if (amount === null || amount % 8n !== 0n || amount < 8n || amount > 56n) {
+      if (
+        amount === null || amount % 8n !== 0n || amount < 8n || amount > 56n
+      ) {
         return null;
       }
       lane = Number(amount / 8n);
@@ -166,7 +170,9 @@ export class SimdLaneFold {
     node: AstNode | undefined,
     op: BinaryOperator,
   ): [AstNode, AstNode] | null {
-    if (node && node.kind === AstKind.Binary && (node as BinaryExpr).op === op) {
+    if (
+      node && node.kind === AstKind.Binary && (node as BinaryExpr).op === op
+    ) {
       const b = node as BinaryExpr;
       return [b.left, b.right];
     }

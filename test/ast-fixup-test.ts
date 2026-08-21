@@ -322,7 +322,12 @@ assert(
   const update = new AssignmentNode(
     r,
     new VarRefExpr(r, "w8"),
-    new BinaryExpr(r, BinaryOperator.Mul, new VarRefExpr(r, "argc"), new VarRefExpr(r, "w8")),
+    new BinaryExpr(
+      r,
+      BinaryOperator.Mul,
+      new VarRefExpr(r, "argc"),
+      new VarRefExpr(r, "w8"),
+    ),
   );
   const stmts: any[] = [decl, update];
   new AstFixup().foldConstantSelfUpdates(stmts);
@@ -334,8 +339,17 @@ assert(
   );
 
   // A non-self-update (does not read w8) is left as two statements.
-  const decl2 = new VariableDeclNode(r, "w8", { name: "int32_t" } as any, new ConstExpr(r, 100));
-  const plain = new AssignmentNode(r, new VarRefExpr(r, "w8"), new VarRefExpr(r, "argc"));
+  const decl2 = new VariableDeclNode(
+    r,
+    "w8",
+    { name: "int32_t" } as any,
+    new ConstExpr(r, 100),
+  );
+  const plain = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "w8"),
+    new VarRefExpr(r, "argc"),
+  );
   const stmts2: any[] = [decl2, plain];
   new AstFixup().foldConstantSelfUpdates(stmts2);
   assert("non-self-update is not folded", stmts2.length === 2);

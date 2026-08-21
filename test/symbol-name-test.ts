@@ -4,9 +4,9 @@
 import {
   humanizeSymbolName,
   isInstrumentationSymbol,
+  isRegisterCallTarget,
   swiftNameFromMangled,
   swiftTypeNameFromMangled,
-  isRegisterCallTarget,
   symbolToCIdentifier,
 } from "../src/utils/SymbolName.ts";
 

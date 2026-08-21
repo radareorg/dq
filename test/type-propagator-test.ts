@@ -189,7 +189,11 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
 import { GlobalConfig } from "../src/utils/Config.ts";
 {
   const makeDecl = () => {
-    const lit = new ConstExpr([0, 0], 7237970109966541168, TypeInfo.integer(64));
+    const lit = new ConstExpr(
+      [0, 0],
+      7237970109966541168,
+      TypeInfo.integer(64),
+    );
     (lit as any).asciiComment = "password123";
     const decl = new VariableDeclNode(
       [0, 0],
@@ -202,19 +206,24 @@ import { GlobalConfig } from "../src/utils/Config.ts";
       new FunctionNode(
         [0, 4],
         "s",
-        { kind: TypeKind.Function, name: "s", returnType: int32, parameters: [] },
+        {
+          kind: TypeKind.Function,
+          name: "s",
+          returnType: int32,
+          parameters: [],
+        },
         new BlockNode([0, 4], [decl]),
       ),
     );
     return decl;
   };
 
-  GlobalConfig.set("reflow.lang", "swift");
+  GlobalConfig.set("lang", "swift");
   assert(
     "swift: weak decl with a string literal becomes String",
     makeDecl().typeDesc?.name === "String",
   );
-  GlobalConfig.set("reflow.lang", "C");
+  GlobalConfig.set("lang", "C");
   assert(
     "c: string literal does not become the Swift String type",
     makeDecl().typeDesc?.name !== "String",

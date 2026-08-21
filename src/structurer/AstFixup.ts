@@ -476,9 +476,7 @@ export class AstFixup {
         const name = decl.kind === AstKind.VariableDecl
           ? (decl as VariableDeclNode).name
           : undefined;
-        const value = name
-          ? (decl as VariableDeclNode).initializer
-          : undefined;
+        const value = name ? (decl as VariableDeclNode).initializer : undefined;
         if (
           name && value?.kind === AstKind.Const &&
           next.kind === AstKind.Assignment &&

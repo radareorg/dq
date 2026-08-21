@@ -25,18 +25,32 @@ script.
 
 ## Usage
 
-When installed the resdec plugin will get the `pdq` command
+When installed, the plugin provides the `pdq` command:
 
 ```bash
 [0x00000000]> pdq?
-Usage: pdq[ef?] [ninstr] - quick decompiler plugin
-pdq           - decompile current function
-pdq 100       - decompile 100 instructions
-pdqe 1,rax,:= - decompile given esil expressoin
-pdqi          - decompile one instruction
-pdqt          - run tests
+pdq             # decompile the current function
+pdqa            # decompile all functions
+pdqc            # decompile with C helpers
+pdqo            # show source offsets
+pdqj            # emit JSON
 [0x00000000]>
 ```
+
+Decompiler settings live under `pdqe` and use dot syntax exclusively:
+
+```bash
+pdqe                 # list all settings
+pdqe.lang            # show the current output language
+pdqe.lang=swift      # set the output language
+pdqe.lang=?          # list valid output languages
+pdqe.deadcode=false  # preserve dead stores and counters
+pdqe.elide.arc=false # preserve ARC and exclusivity calls
+```
+
+Available keys include `debug`, `lang`, `passes`, `humanize`, `deadcode`,
+`elide.arc`, `analysis.reachingdefs`, `analysis.loops`, `export`, and
+`output.format`.
 
 ## Documentation
 
