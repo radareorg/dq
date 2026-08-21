@@ -332,6 +332,17 @@ export class Structurer {
       this.ternaryContext(),
     );
 
+    // Drop Swift/ARC runtime-noise calls BEFORE folding call results into
+    // assignments. Result folding now preserves a callee-saved copy of a
+    // bare call as an explicit `reg = call()` definition; if a noise call
+    // (e.g. swift_instantiateConcreteTypeFromMangledName) is folded that way
+    // first, removeRuntimeNoiseCalls — which only strips bare ExprStmt calls
+    // — can no longer see it, and the surviving dead result assignment
+    // corrupts downstream structuring (empty if-arms + duplicated tails).
+    if (GlobalConfig.getBoolean("elide.arc") !== false) {
+      this.prologueFilter.removeRuntimeNoiseCalls(fnNode.body.statements);
+    }
+
     this.prologueFilter.foldCallResultsIntoAssignments(fnNode.body.statements);
     this.prologueFilter.removeCallsConsumedByLaterExpressions(
       fnNode.body.statements,
@@ -342,9 +353,6 @@ export class Structurer {
 
     // Filter prologue/epilogue and cleanup
 
-    if (GlobalConfig.getBoolean("elide.arc") !== false) {
-      this.prologueFilter.removeRuntimeNoiseCalls(fnNode.body.statements);
-    }
     let filtered = this.prologueFilter.filter(fnNode.body.statements);
     // Forward a parameter stashed in a callee-saved register (mov x19, x0)
     // into its uses before dead-code removal drops the now-unread copy.

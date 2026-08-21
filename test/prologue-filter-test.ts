@@ -1099,3 +1099,75 @@ const flag = (name: string, v: number) =>
     list.includes(vfCond),
   );
 }
+
+// -- runtime-noise elision must run BEFORE call-result folding ----------------
+// Regression guard for the Swift PasswordCheck closure. Result folding now
+// preserves a callee-saved copy of a bare call (`noise(); x21 = x0`) as an
+// explicit `x21 = noise()` assignment. removeRuntimeNoiseCalls only strips
+// bare ExprStmt calls, so once a noise call has been folded into an
+// assignment it can no longer be seen — the dead result assignment survives
+// and corrupts downstream structuring (empty if-arms, duplicated tails).
+// The Structurer therefore elides runtime noise first; these tests pin that
+// ordering so it cannot silently regress again.
+{
+  const NOISE = "sym.imp.___swift_instantiateConcreteTypeFromMangledName";
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [
+      { role_str: "A0", reg: "x0" },
+      { role_str: "R0", reg: "x0" },
+      { role_str: "SP", reg: "sp" },
+    ],
+    reg_info: [
+      { name: "x0", size: 64 },
+      { name: "x21", size: 64 },
+      { name: "sp", size: 64 },
+    ],
+  });
+  const orderFilter = new PrologueEpilogueFilter(arch);
+
+  // `noise()` returns a metadata pointer into x0; `x21 = x0` is the
+  // callee-saved copy whose value is never read again (a dead store).
+  const scenario = (): import("../src/ast/HighLevelAST.ts").AstNode[] => [
+    new ExprStmtNode(
+      [0, 4],
+      new CallExpr([0, 4], NOISE, [], TypeInfo.integer(64)),
+    ),
+    new AssignmentNode(
+      [4, 8],
+      new VarRefExpr([4, 8], "x21"),
+      new VarRefExpr([4, 8], "x0"),
+    ),
+  ];
+
+  const containsCallTo = (node: any, name: string): boolean => {
+    if (!node || typeof node !== "object") return false;
+    if (node.kind === AstKind.Call && node.func === name) return true;
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) {
+        if (value.some((child) => containsCallTo(child, name))) return true;
+      } else if (value && typeof value === "object") {
+        if (containsCallTo(value, name)) return true;
+      }
+    }
+    return false;
+  };
+
+  // Correct order (as the Structurer runs it): elide noise, then fold.
+  const fixed = scenario();
+  orderFilter.removeRuntimeNoiseCalls(fixed);
+  orderFilter.foldCallResultsIntoAssignments(fixed);
+  assert(
+    "noise call is elided when noise removal runs before result folding",
+    !fixed.some((s) => containsCallTo(s, NOISE)),
+  );
+
+  // Wrong order: folding first hides the noise call inside an assignment,
+  // so removal can no longer reach it. This documents why the order matters.
+  const wrong = scenario();
+  orderFilter.foldCallResultsIntoAssignments(wrong);
+  orderFilter.removeRuntimeNoiseCalls(wrong);
+  assert(
+    "folding before noise removal strands the noise call (hazard)",
+    wrong.some((s) => containsCallTo(s, NOISE)),
+  );
+}
