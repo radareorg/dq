@@ -1348,6 +1348,31 @@ export class Radare2Client implements Radare2Interface {
     return result ?? undefined;
   }
 
+  private _dartSigs: Map<number, string> | null = null;
+
+  /**
+   * Return the recovered Dart signature string (`RET(T0,T1,...)`, T0 = receiver)
+   * for the function at `addr`, from r2flutter's `-fj` dump, or undefined. The
+   * whole dump is fetched once and cached — it is fast even for large snapshots.
+   */
+  getDartFunctionSignature(addr: number): string | undefined {
+    if (this._dartSigs === null) {
+      this._dartSigs = new Map();
+      try {
+        const arr = this.cmdJson("r2flutter -q -j -f");
+        if (Array.isArray(arr)) {
+          for (const f of arr) {
+            const a = typeof f?.addr === "number" ? f.addr : f?.offset;
+            if (typeof a === "number" && typeof f?.signature === "string") {
+              this._dartSigs.set(a, f.signature);
+            }
+          }
+        }
+      } catch { /* plugin absent or no signatures */ }
+    }
+    return this._dartSigs.get(addr);
+  }
+
   /** Return current seek/offset as number (or null on failure). */
   getCurrentOffset(): number | null {
     try {

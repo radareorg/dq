@@ -41,7 +41,12 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
-import { dartSourceType, decodeSmi } from "../semantics/DartTypes.ts";
+import {
+  cleanDartType,
+  dartSourceType,
+  decodeSmi,
+  parseDartSignature,
+} from "../semantics/DartTypes.ts";
 import type { DartPoolRef } from "../r2/Radare2Client.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import {
@@ -51,6 +56,9 @@ import {
 
 /** Resolves a Dart ObjectPool byte offset to its decoded slot value. */
 export type PoolResolver = (offset: number) => DartPoolRef | undefined;
+
+/** Resolves a function address to its recovered Dart signature string. */
+export type SignatureResolver = (addr: number) => string | undefined;
 
 export class DartCodeGenerator implements CodeGenerator {
   private indentSize = 2;
@@ -74,6 +82,7 @@ export class DartCodeGenerator implements CodeGenerator {
   constructor(
     private humanizeSymbols = true,
     private poolResolver?: PoolResolver,
+    private sigResolver?: SignatureResolver,
   ) {
     this.decodeSmiConstants = GlobalConfig.getBoolean("dart.smi") !== false;
   }
@@ -85,12 +94,35 @@ export class DartCodeGenerator implements CodeGenerator {
     return humanized.replace(/^method\./, "");
   }
 
+  /** The recovered Dart signature (cleaned types) for a function, if any. */
+  private dartSignature(
+    fn: FunctionNode,
+  ): { ret: string; args: string[] } | undefined {
+    const addr = fn.addrRange?.[0];
+    if (!this.sigResolver || typeof addr !== "number") return undefined;
+    const raw = this.sigResolver(addr);
+    if (!raw) return undefined;
+    const parsed = parseDartSignature(raw);
+    if (!parsed) return undefined;
+    return {
+      ret: cleanDartType(parsed.ret),
+      args: parsed.args.map(cleanDartType),
+    };
+  }
+
   generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
-    const params = sig.parameters
-      .map((p) => `${dartSourceType(p.type.name)} ${p.name}`)
-      .join(", ");
-    const ret = dartSourceType(sig.returnType.name);
+    // Prefer the Dart-recovered signature (receiver + return type) when
+    // available; it is more accurate than the register-derived one.
+    const dartSig = this.dartSignature(fn);
+    const params = dartSig
+      ? dartSig.args
+        .map((t, i) => `${t} ${i === 0 ? "this" : "arg" + i}`)
+        .join(", ")
+      : sig.parameters
+        .map((p) => `${dartSourceType(p.type.name)} ${p.name}`)
+        .join(", ");
+    const ret = dartSig ? dartSig.ret : dartSourceType(sig.returnType.name);
     this.returnIsBool = ret === "bool";
     let out = "";
     if (fn.annotation) out += `// ${fn.annotation}\n`;

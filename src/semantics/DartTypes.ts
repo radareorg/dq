@@ -39,12 +39,47 @@ export function dartSourceType(name?: string): string {
   const stars = (trimmed.match(/\*/g) || []).length;
   const base = trimmed.replace(/\*/g, "").replace(/\bconst\b/g, "").trim();
   if (stars > 0) {
-    // A pointer in a Dart snapshot is a tagged object reference; the one
-    // exception worth spelling out is a single-level byte string.
+    // A pointer in a Dart snapshot is a tagged object reference.
     if (base === "char" && stars === 1) return "String";
-    return "Object?";
+    // `void *` is an untyped tagged value; Dart spells that `dynamic`.
+    if (base === "void" || base === "") return "dynamic";
+    // A pointer to a primitive is a raw pointer, not a Dart value.
+    if (base in DART_SOURCE_TYPES) return "Object?";
+    // Otherwise the base is a recovered Dart class: use it as the type name
+    // (Dart references are implicitly nullable object handles).
+    return base;
   }
   return DART_SOURCE_TYPES[base] ?? (base || "dynamic");
+}
+
+/**
+ * Clean a recovered Dart type token for display: drop the serialization hash
+ * suffix (`Foo@9040228` -> `Foo`), normalize the empty/void/dynamic cases.
+ * Mixin application chains (`A&B&C`) are kept as-is.
+ */
+export function cleanDartType(token?: string): string {
+  if (!token) return "dynamic";
+  let s = token.replace(/@[0-9a-fA-F]+/g, "").trim();
+  s = s.replace(/\s*\*+$/, "").trim();
+  if (s === "" || s === "dynamic") return "dynamic";
+  if (s === "void") return "void";
+  return s;
+}
+
+/**
+ * Parse a recovered Dart function signature string of the form
+ * `RET(T0,T1,...)` (T0 is the receiver) into its return token and argument
+ * tokens. Returns undefined when the string is not in that shape.
+ */
+export function parseDartSignature(
+  sig: string,
+): { ret: string; args: string[] } | undefined {
+  const open = sig.indexOf("(");
+  if (open < 0 || !sig.endsWith(")")) return undefined;
+  const ret = sig.slice(0, open).trim();
+  const inner = sig.slice(open + 1, -1).trim();
+  const args = inner === "" ? [] : inner.split(",").map((a) => a.trim());
+  return { ret, args };
 }
 
 /** Canonical analysis type for a Dart tagged integer (Smi/Mint). */

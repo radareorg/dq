@@ -288,6 +288,7 @@ function decompileOne(
       codegen = new DartCodeGenerator(
         humanize,
         (off: number) => r2Client.resolveDartPoolRef(off),
+        (addr: number) => r2Client.getDartFunctionSignature(addr),
       );
       break;
     default:

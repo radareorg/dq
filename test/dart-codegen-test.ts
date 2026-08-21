@@ -276,6 +276,37 @@ assert(
     g.generateExpression(new VarRefExpr(r, "x28")) === "heap",
 );
 
+// A recovered Dart signature types the function header: receiver `this` gets
+// the owner class, the return and parameter types are cleaned of hash suffixes.
+{
+  const sigs: Record<number, string> = {
+    0x1000: "String(_StringBase@0150898,dynamic)",
+    0x2000: "dynamic(WordService)",
+  };
+  const gs = new DartCodeGenerator(
+    true,
+    undefined,
+    (addr) => sigs[addr],
+  );
+  const mk = (addr: number) =>
+    gs.generateFunction(
+      new FunctionNode(
+        [addr, addr + 4] as any,
+        "method.Foo.bar",
+        { name: "bar", returnType: { name: "int" }, parameters: [] } as any,
+        new BlockNode([addr, addr + 4] as any, []),
+      ),
+    );
+  assert(
+    "recovered signature types receiver, params and return",
+    mk(0x1000).startsWith("String Foo.bar(_StringBase this, dynamic arg1) {"),
+  );
+  assert(
+    "receiver-only signature types this and return",
+    mk(0x2000).startsWith("dynamic Foo.bar(WordService this) {"),
+  );
+}
+
 // A bool-returning function turns `return 1` into `return true`.
 {
   const fn = new FunctionNode(
