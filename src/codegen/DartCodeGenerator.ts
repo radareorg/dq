@@ -262,6 +262,8 @@ export class DartCodeGenerator implements CodeGenerator {
         return node.toString();
       case AstKind.VarRef: {
         const name = (node as VarRefExpr).name;
+        const alias = DartCodeGenerator.REG_ALIASES[name.toLowerCase()];
+        if (alias) return alias;
         return /^(?:sym|reloc|imp|loc|method|fcn)\./.test(name)
           ? this.symbolName(name)
           : name;
@@ -359,11 +361,25 @@ export class DartCodeGenerator implements CodeGenerator {
     return undefined;
   }
 
+  // Dedicated arm64 registers reserved by the Dart AOT runtime. Rendering them
+  // with their runtime role (null object, thread, object pool, heap base, and
+  // the stack/frame/link pointers) is what turns raw register soup into
+  // recognizable Dart calling-convention code. See runtime/vm/constants_arm64.h
+  // (NULL_REG=R22, THR=R26, PP=R27, HEAP_BITS=R28, SP=R15, FP=R29, LR=R30).
+  private static readonly REG_ALIASES: Readonly<Record<string, string>> = {
+    "x22": "null", "w22": "null",
+    "x26": "thr", "w26": "thr",
+    "x27": "pp", "w27": "pp",
+    "x28": "heap", "w28": "heap",
+    "x15": "sp", "w15": "sp",
+    "x29": "fp", "w29": "fp", "x30": "lr", "w30": "lr",
+  };
+
   // Dedicated arm64 registers that hold pointers/bases in Dart AOT: the stack
   // and frame pointers, thread (THR), object pool (PP) and heap-base registers.
   private static readonly POINTER_BASE_REGS = new Set([
-    "sp", "fp", "lr", "pp", "thr", "x15", "x18", "x22", "x25", "x26", "x27",
-    "x28", "x29", "x30", "x31",
+    "sp", "fp", "lr", "pp", "thr", "heap", "null", "x15", "x18", "x22", "x25",
+    "x26", "x27", "x28", "x29", "x30", "x31",
   ]);
 
   /** True when an expression is a pointer base (base register or a load). */

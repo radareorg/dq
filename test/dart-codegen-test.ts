@@ -156,6 +156,38 @@ assert(
   assert("named call renders with args", named.includes("("));
 }
 
+// Dedicated Dart AOT arm64 registers render with their runtime role.
+assert(
+  "null register renders as null in a comparison",
+  g.generateExpression(
+    new BinaryExpr(
+      r,
+      BinaryOperator.Eq,
+      new VarRefExpr(r, "x1"),
+      new VarRefExpr(r, "x22"),
+    ),
+  ) === "(x1 == null)",
+);
+assert(
+  "thread register renders as thr in a field load",
+  g.generateExpression(
+    new MemExpr(
+      r,
+      new BinaryExpr(
+        r,
+        BinaryOperator.Add,
+        new VarRefExpr(r, "x26"),
+        new ConstExpr(r, 600 as any),
+      ),
+    ),
+  ) === "load((thr + 600))",
+);
+assert(
+  "object pool and heap-base registers render by role",
+  g.generateExpression(new VarRefExpr(r, "x27")) === "pp" &&
+    g.generateExpression(new VarRefExpr(r, "x28")) === "heap",
+);
+
 // A bool-returning function turns `return 1` into `return true`.
 {
   const fn = new FunctionNode(
