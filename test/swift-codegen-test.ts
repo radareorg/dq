@@ -14,6 +14,7 @@ import {
   FunctionNode,
   LoopNode,
   LoopType,
+  MemExpr,
   ReturnNode,
   SwitchCase,
   SwitchNode,
@@ -28,6 +29,33 @@ function assert(name: string, ok: boolean): void {
 
 const g = new SwiftCodeGenerator();
 const r: [number, number] = [0, 0];
+
+// Swift reuses Objective-C runtime-call decoding but emits Swift call syntax.
+{
+  const objc = g.generateExpression(
+    new CallExpr(r, "sym.imp.objc_msgSend", [
+      new VarRefExpr(r, "dictionary"),
+      new ConstExpr(r, "setObject:forKey:"),
+      new VarRefExpr(r, "value"),
+      new VarRefExpr(r, "key"),
+    ]),
+  );
+  assert(
+    "objc message dispatch renders as a Swift method call",
+    objc === "dictionary.setObject(value, forKey: key)",
+  );
+
+  const classMessage = g.generateExpression(
+    new CallExpr(r, "objc_msgSend", [
+      new MemExpr(r, new VarRefExpr(r, "reloc._OBJC_CLASS_$_Widget")),
+      new ConstExpr(r, "shared"),
+    ]),
+  );
+  assert(
+    "objc class receivers are shared with Swift rendering",
+    classMessage === "Widget.shared()",
+  );
+}
 
 // Signature and types
 const sig = {

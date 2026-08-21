@@ -147,6 +147,8 @@ export class ExprMapper {
             typeof addr === "number" &&
             addr > MIN_MAPPED_ADDR
           ) {
+            const selector = this.ctx.r2?.getObjCSelectorAt?.(addr);
+            if (selector) return new ConstExpr(range, selector);
             const nameAt = (this.ctx.r2 as any)?.getNameAt
               ? (this.ctx.r2 as any).getNameAt(addr)
               : undefined;
@@ -311,6 +313,9 @@ export class ExprMapper {
       } catch (e) {
         this.log.debug("suppressed: " + e);
       }
+
+      const selector = this.objectiveCSelectorForMemoryRef(mr);
+      if (selector) return new ConstExpr(range, selector, mr.typeInfo);
 
       const absolute = this.absoluteAddressForMemoryRef(mr);
       if (absolute !== undefined) {
@@ -607,6 +612,24 @@ export class ExprMapper {
     const absolute = base + (mr.offset || 0);
     if (!Number.isSafeInteger(absolute) || absolute < 0) return undefined;
     return absolute;
+  }
+
+  /**
+   * Selector slots are immutable metadata, so a function-wide constant base
+   * is safe when expression mapping has no current program point (as during
+   * call-site snapshot recovery). Other memory references retain the stricter
+   * point-sensitive address rule above.
+   */
+  private objectiveCSelectorForMemoryRef(
+    mr: IRMemoryRef,
+  ): string | undefined {
+    if (!mr.base || mr.index) return undefined;
+    const base = this.constantRegisterValueBefore(mr.base.name) ??
+      this.lastConstantRegisterValue(mr.base.name);
+    if (base === undefined) return undefined;
+    const absolute = base + (mr.offset || 0);
+    if (!Number.isSafeInteger(absolute) || absolute < 0) return undefined;
+    return this.ctx.r2?.getObjCSelectorAt?.(absolute);
   }
 
   /**

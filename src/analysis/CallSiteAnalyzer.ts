@@ -27,8 +27,16 @@ import {
   stackStoreSlotFromInstruction,
 } from "../structurer/StackSlot.ts";
 import { Logger } from "../utils/Logger.ts";
+import {
+  decodeObjectiveCMessage,
+  isObjectiveCMessageSend,
+  objectiveCMessageProbeArgumentCount,
+  objectiveCMessageSendInfo,
+} from "../objc/ObjectiveCMessage.ts";
+import type { Radare2Interface } from "../r2/RadareInterface.ts";
 
 export interface CallSiteAnalyzerContext {
+  r2?: Radare2Interface;
   currentInsts: IRInstruction[];
   localVarMap: StackSlotNameMap;
   exprMapper: ExprMapper;
@@ -54,6 +62,7 @@ interface RecoveredArgs {
 
 export class CallSiteAnalyzer {
   private log = new Logger("CallSiteAnalyzer");
+  private indirectObjectiveCTargetProbes = new WeakSet<IRInstruction>();
 
   constructor(private ctx: CallSiteAnalyzerContext) {}
 
@@ -97,6 +106,13 @@ export class CallSiteAnalyzer {
       );
       if (ti >= 0) argRegNames = argRegNames.slice(0, ti);
     }
+    const messageInfo = target ? objectiveCMessageSendInfo(target) : undefined;
+    if (messageInfo?.embeddedSelector && argRegNames.length > 0) {
+      const arity = (messageInfo.embeddedSelector.match(/:/g) || []).length;
+      // Selector-specialized stubs receive x0/rdi as the receiver and method
+      // arguments from A2 onward; A1 is populated by the stub itself.
+      argRegNames = [argRegNames[0], ...argRegNames.slice(2, 2 + arity)];
+    }
     this.log.debug(
       `recoverCallArgs: call @0x${callInst.addr.toString(16)} argRegNames=${
         argRegNames.join(",")
@@ -138,18 +154,58 @@ export class CallSiteAnalyzer {
     }
 
     provenance.push("scan-fallback");
-    const found = this.ctx.callArgRecovery.recoverRegisterArgs(
+    const target = this.callTargetName(callInst) || "";
+    const messageInfo = objectiveCMessageSendInfo(target);
+    const isObjCMessage = messageInfo !== undefined;
+    const probeArgs = messageInfo?.embeddedSelector
+      ? argRegNames.length
+      : isObjCMessage
+      ? objectiveCMessageProbeArgumentCount(target)
+      : 2;
+    let found = this.ctx.callArgRecovery.recoverRegisterArgs(
       this.ctx.currentInsts,
       callIdx,
       (expr: any) => this.ctx.exprMapper.mapExpr(expr),
       (op: any) => this.ctx.exprMapper.mapOperand(op),
+      {
+        minimumArgs: probeArgs,
+        stopAtCall: isObjCMessage,
+        requiredRegisters: isObjCMessage ? argRegNames : undefined,
+      },
     );
     if (found.size > 0) provenance.push("register-defs");
 
     this.recoverCallResultArgument(found, callIdx, argRegNames, provenance);
     this.recoverConditionalArg(found, callIdx, argRegNames, provenance);
 
-    const args = this.ctx.callArgRecovery.buildArgList(found);
+    let args = this.ctx.callArgRecovery.buildArgList(
+      found,
+      messageInfo?.embeddedSelector ? argRegNames : undefined,
+    );
+    const message = isObjCMessage
+      ? decodeObjectiveCMessage(
+        new CallExpr([callInst.addr, callInst.endAddr], target, args),
+      )
+      : undefined;
+    if (
+      message && !messageInfo?.embeddedSelector &&
+      message.requiredCallArgs > args.length
+    ) {
+      found = this.ctx.callArgRecovery.recoverRegisterArgs(
+        this.ctx.currentInsts,
+        callIdx,
+        (expr: any) => this.ctx.exprMapper.mapExpr(expr),
+        (op: any) => this.ctx.exprMapper.mapOperand(op),
+        {
+          minimumArgs: message.requiredCallArgs,
+          stopAtCall: true,
+          requiredRegisters: argRegNames.slice(0, message.requiredCallArgs),
+        },
+      );
+      this.recoverCallResultArgument(found, callIdx, argRegNames, provenance);
+      this.recoverConditionalArg(found, callIdx, argRegNames, provenance);
+      args = this.ctx.callArgRecovery.buildArgList(found);
+    }
     const recovered: RecoveredArgs = {
       args,
       confidence: "low",
@@ -535,13 +591,210 @@ export class CallSiteAnalyzer {
       : inst.operands?.[0];
     if (!operand) return undefined;
     const name = operand.toString?.() ?? String(operand);
+    if (
+      this.ctx.callArgRecovery.archModel().isRegister(name) &&
+      !this.indirectObjectiveCTargetProbes.has(inst)
+    ) {
+      this.indirectObjectiveCTargetProbes.add(inst);
+      const target = this.resolveIndirectObjectiveCTarget(inst, name);
+      if (target) {
+        (inst as any).callTarget = target;
+        return target;
+      }
+    }
     return name || undefined;
+  }
+
+  /**
+   * Follow a register through local loads/stores far enough to recognize an
+   * Objective-C runtime GOT entry. Keep this intentionally narrow: generic
+   * indirect-call recovery needs stronger data-flow facts than this local
+   * backward walk can provide.
+   */
+  private resolveIndirectObjectiveCTarget(
+    callInst: IRInstruction,
+    register: string,
+  ): string | undefined {
+    if (!this.ctx.r2?.getNameAt) return undefined;
+    const callIdx = this.ctx.currentInsts.indexOf(callInst);
+    if (callIdx < 0) return undefined;
+    return this.resolveObjectiveCTargetRegister(
+      register,
+      callIdx,
+      new Set<string>(),
+    );
+  }
+
+  private resolveObjectiveCTargetRegister(
+    register: string,
+    beforeIdx: number,
+    visited: Set<string>,
+  ): string | undefined {
+    const key = `target:${register}:${beforeIdx}`;
+    if (visited.has(key)) return undefined;
+    visited.add(key);
+
+    const definition = this.previousRegisterDefinition(register, beforeIdx);
+    if (!definition) return undefined;
+    return this.resolveObjectiveCTargetExpression(
+      definition.src,
+      definition.idx,
+      visited,
+    );
+  }
+
+  private resolveObjectiveCTargetExpression(
+    expr: IRExpression,
+    beforeIdx: number,
+    visited: Set<string>,
+  ): string | undefined {
+    if (expr instanceof RegisterExpression) {
+      return this.resolveObjectiveCTargetRegister(
+        expr.register.name,
+        beforeIdx,
+        visited,
+      );
+    }
+    if (expr instanceof ConstantExpression) {
+      return this.objectiveCTargetAt(this.safeAddress(expr.constant.value));
+    }
+    if (!(expr instanceof MemoryExpression)) return undefined;
+
+    const slot = stackSlotFromMemoryRef(expr.memref);
+    if (slot) {
+      const stored = this.previousStackStore(slot, beforeIdx);
+      return stored
+        ? this.resolveObjectiveCTargetExpression(
+          stored.src,
+          stored.idx,
+          visited,
+        )
+        : undefined;
+    }
+
+    const ref = expr.memref;
+    if (!ref.base || ref.index) return undefined;
+    const base = this.resolveConstantRegister(
+      ref.base.name,
+      beforeIdx,
+      visited,
+    );
+    return base === undefined
+      ? undefined
+      : this.objectiveCTargetAt(base + (ref.offset || 0));
+  }
+
+  private resolveConstantRegister(
+    register: string,
+    beforeIdx: number,
+    visited: Set<string>,
+  ): number | undefined {
+    const key = `constant:${register}:${beforeIdx}`;
+    if (visited.has(key)) return undefined;
+    visited.add(key);
+
+    const definition = this.previousRegisterDefinition(register, beforeIdx);
+    if (!definition) return undefined;
+    if (definition.src instanceof ConstantExpression) {
+      return this.safeAddress(definition.src.constant.value);
+    }
+    if (definition.src instanceof RegisterExpression) {
+      return this.resolveConstantRegister(
+        definition.src.register.name,
+        definition.idx,
+        visited,
+      );
+    }
+    return undefined;
+  }
+
+  private previousRegisterDefinition(
+    register: string,
+    beforeIdx: number,
+  ): { src: IRExpression; idx: number } | undefined {
+    for (let idx = beforeIdx - 1; idx >= 0; idx--) {
+      const inst = this.ctx.currentInsts[idx];
+      if (
+        inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
+        inst.opcode === IROpcode.Ret || inst.opcode === IROpcode.Call ||
+        inst.isCall()
+      ) {
+        return undefined;
+      }
+      const effects = instructionExprs(inst);
+      for (let effectIdx = effects.length - 1; effectIdx >= 0; effectIdx--) {
+        const effect = effects[effectIdx];
+        if (!(effect instanceof AssignExpression)) continue;
+        const dst = effect.dst;
+        if (
+          dst instanceof RegisterExpression &&
+          this.ctx.callArgRecovery.sameRegister(dst.register.name, register)
+        ) {
+          return { src: effect.src, idx };
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private previousStackStore(
+    wanted: NonNullable<ReturnType<typeof stackSlotFromMemoryRef>>,
+    beforeIdx: number,
+  ): { src: IRExpression; idx: number } | undefined {
+    for (let idx = beforeIdx - 1; idx >= 0; idx--) {
+      const inst = this.ctx.currentInsts[idx];
+      if (
+        inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
+        inst.opcode === IROpcode.Ret
+      ) {
+        return undefined;
+      }
+      const effects = instructionExprs(inst);
+      for (let effectIdx = effects.length - 1; effectIdx >= 0; effectIdx--) {
+        const effect = effects[effectIdx];
+        if (
+          !(effect instanceof AssignExpression) ||
+          !(effect.dst instanceof MemoryExpression)
+        ) {
+          continue;
+        }
+        const slot = stackSlotFromMemoryRef(effect.dst.memref);
+        if (
+          slot?.base === wanted.base && slot.baseRole === wanted.baseRole &&
+          slot.offset === wanted.offset
+        ) {
+          return { src: effect.src, idx };
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private objectiveCTargetAt(addr: number | undefined): string | undefined {
+    if (addr === undefined || !Number.isSafeInteger(addr) || addr < 0) {
+      return undefined;
+    }
+    const name = this.ctx.r2?.getNameAt?.(addr);
+    return typeof name === "string" && isObjectiveCMessageSend(name)
+      ? name
+      : undefined;
+  }
+
+  private safeAddress(value: number | bigint): number | undefined {
+    if (typeof value === "bigint") {
+      if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) {
+        return undefined;
+      }
+      return Number(value);
+    }
+    return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
   }
 
   private looksLikeFunctionName(name: string | undefined): boolean {
     return !!name &&
-      /^(?:sym\.|fcn\.|sub\.)/.test(name) &&
-      !/^sym\.func\.[0-9a-f]+$/i.test(name);
+      (isObjectiveCMessageSend(name) ||
+        (/^(?:sym\.|fcn\.|sub\.)/.test(name) &&
+          !/^sym\.func\.[0-9a-f]+$/i.test(name)));
   }
 
   private isPrintfLikeCall(callInst: IRInstruction): boolean {

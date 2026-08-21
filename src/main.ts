@@ -8,6 +8,7 @@ import { IRBuilder } from "./analysis/IRBuilder.ts";
 import { Structurer } from "./analysis/Structurer.ts";
 import { TypePropagator } from "./analysis/TypePropagator.ts";
 import { CCodeGenerator } from "./codegen/CCodeGenerator.ts";
+import { ObjectiveCCodeGenerator } from "./codegen/ObjectiveCCodeGenerator.ts";
 import { PythonCodeGenerator } from "./codegen/PythonCodeGenerator.ts";
 import { SwiftCodeGenerator } from "./codegen/SwiftCodeGenerator.ts";
 import { R2Exporter } from "./export/r2export.ts";
@@ -227,6 +228,10 @@ function decompileOne(
     case "c":
       codegen = new CCodeGenerator(humanize);
       break;
+    case "objc":
+    case "objective-c":
+      codegen = new ObjectiveCCodeGenerator(humanize);
+      break;
     case "python":
       codegen = new PythonCodeGenerator();
       break;
@@ -393,7 +398,7 @@ function pdq(arg: string): boolean {
         r2.log("pdqe.key=value  : set value for key");
         r2.log("pdqe.key=?      : show possible values for key");
         r2.log(
-          "Keys: debug=[debug|info|warn|error], lang=[C|python|swift], humanize=[true|false] (demangled-name cleanup; default on for swift), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), passes=ConstProp,MemLift,DCE,...",
+          "Keys: debug=[debug|info|warn|error], lang=[C|objc|python|swift], humanize=[true|false] (demangled-name cleanup; default on for swift), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:

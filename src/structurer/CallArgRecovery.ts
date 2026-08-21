@@ -25,6 +25,15 @@ import { isLeaMnemonic } from "../arch/Instructions.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
 
+export interface RegisterArgRecoveryOptions {
+  /** Stop once this many leading ABI argument registers have values. */
+  minimumArgs?: number;
+  /** Caller-saved argument values cannot be sourced from before another call. */
+  stopAtCall?: boolean;
+  /** ABI registers that belong to this call, including intentional gaps. */
+  requiredRegisters?: string[];
+}
+
 /**
  * Handles recovery of function call arguments by analyzing register and stack assignments.
  */
@@ -379,13 +388,22 @@ export class CallArgRecovery {
     callIdx: number,
     mapExprFn: (expr: any) => any,
     mapOperandFn: (op: any) => any,
+    options: RegisterArgRecoveryOptions = {},
   ): Map<string, any> {
     const argRegNames = this.getArgRegisters();
+    const recoveryOrder = options.requiredRegisters ?? argRegNames;
+    const minimumArgs = Math.max(1, options.minimumArgs ?? 2);
     const limit = 500;
     const found = new Map<string, any>();
 
     for (let j = callIdx - 1; j >= 0 && j >= callIdx - limit; j--) {
       const prev = insts[j];
+      if (
+        options.stopAtCall &&
+        (prev.opcode === IROpcode.Call || prev.isCall())
+      ) {
+        break;
+      }
       if (prev.opcode === IROpcode.Cmov) continue;
 
       if (prev.expr instanceof AssignExpression) {
@@ -413,7 +431,7 @@ export class CallArgRecovery {
             } else {
               found.set(rname, mapExprFn(src));
             }
-            if (this.haveAtLeastNArgs(found, argRegNames, 2)) break;
+            if (this.haveAtLeastNArgs(found, recoveryOrder, minimumArgs)) break;
           }
         }
       }
@@ -434,7 +452,7 @@ export class CallArgRecovery {
           this.getFoundRegister(found, (dstOp as any).name) === undefined
         ) {
           found.set((dstOp as any).name, mapOperandFn(srcOp));
-          if (this.haveAtLeastNArgs(found, argRegNames, 2)) break;
+          if (this.haveAtLeastNArgs(found, recoveryOrder, minimumArgs)) break;
         }
       }
     }
@@ -445,8 +463,10 @@ export class CallArgRecovery {
   /**
    * Build ordered argument list from found register mappings
    */
-  buildArgList(found: Map<string, any>): any[] {
-    const argRegNames = this.getArgRegisters();
+  buildArgList(
+    found: Map<string, any>,
+    argRegNames = this.getArgRegisters(),
+  ): any[] {
     const args: any[] = [];
 
     for (const r of argRegNames) {

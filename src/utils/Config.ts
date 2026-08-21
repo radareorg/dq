@@ -38,7 +38,7 @@ export class Config {
   // booleans like humanize where unset means "auto").
   private options: Record<string, string[]> = {
     "debug": ["debug", "info", "warn", "error"],
-    "lang": ["C", "python", "swift"],
+    "lang": ["C", "objc", "python", "swift"],
     "passes": ["ConstProp", "MemLift", "DCE"],
     "humanize": ["true", "false"],
     "deadcode": ["true", "false"],

@@ -1,0 +1,9 @@
+# The Swift renderer consumes the same decoded Objective-C message but emits a
+# Swift-style method call instead of Objective-C bracket syntax.
+binary: objc-msgsend-{platform}
+function: sym._render_message sym.render_message
+lang: swift
+skip-if-missing: true
+checks:
+  - matches: '\.combine\([^)]*,\s*with:'
+  - lacks: "objc_msgSend"

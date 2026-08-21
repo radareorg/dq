@@ -650,6 +650,7 @@ export class Structurer {
     consumedInstAddrs?: ReadonlySet<number>,
   ): Map<number, CallSiteFact> {
     this.callSiteFacts = new CallRecoveryPass().analyze({
+      r2: this.r2,
       currentInsts: this.currentInsts,
       localVarMap: this.localVarMap,
       exprMapper: this.exprMapper,

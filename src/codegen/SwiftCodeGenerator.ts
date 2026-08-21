@@ -33,6 +33,11 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
 import {
+  decodeObjectiveCMessage,
+  objectiveCClassName,
+  type ObjectiveCMessage,
+} from "../objc/ObjectiveCMessage.ts";
+import {
   humanizeSymbolName,
   isRegisterCallTarget,
 } from "../utils/SymbolName.ts";
@@ -372,6 +377,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.Call: {
         const n = node as CallExpr;
+        const message = decodeObjectiveCMessage(n);
+        if (message?.complete) return this.generateObjectiveCMessage(message);
         const args = n.args
           .map((a) => this.generateExpression(a))
           .join(", ");
@@ -399,6 +406,21 @@ export class SwiftCodeGenerator implements CodeGenerator {
       default:
         return node.toString();
     }
+  }
+
+  private generateObjectiveCMessage(message: ObjectiveCMessage): string {
+    const receiver = message.isSuper
+      ? "super"
+      : objectiveCClassName(message.receiver) ||
+        this.generateExpression(message.receiver);
+    const method = message.selectorParts[0];
+    if (message.args.length === 0) return `${receiver}.${method}()`;
+
+    const args = message.args.map((arg, index) => {
+      const value = this.generateExpression(arg);
+      return index === 0 ? value : `${message.selectorParts[index]}: ${value}`;
+    });
+    return `${receiver}.${method}(${args.join(", ")})`;
   }
 
   private swiftType(name: string | undefined): string {

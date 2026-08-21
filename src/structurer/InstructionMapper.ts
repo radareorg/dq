@@ -46,6 +46,7 @@ import { ExprMapper } from "./ExprMapper.ts";
 import { CallArgRecovery } from "./CallArgRecovery.ts";
 import { CallSiteFact } from "./CallSiteFact.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
+import { isObjectiveCMessageSend } from "../objc/ObjectiveCMessage.ts";
 
 /**
  * Context for instruction mapping
@@ -748,6 +749,7 @@ export class InstructionMapper {
     try {
       const ftype = this.ctx.r2?.getFunctionType?.(fnName);
       if (!ftype || typeof ftype !== "object") return;
+      const isObjCMessage = isObjectiveCMessageSend(fnName);
 
       if (ftype.name) callNode.func = ftype.name;
       const retType = this.parseCType(ftype.ret ?? ftype.returnType);
@@ -764,7 +766,10 @@ export class InstructionMapper {
         // The recovered prototype fixes the arity for non-variadic
         // functions; drop over-recovered trailing arguments.
         const variadic = ftype.args.some((a: any) => a?.type === "...");
-        if (!variadic && callNode.args.length > ftype.args.length) {
+        if (
+          !isObjCMessage && !variadic &&
+          callNode.args.length > ftype.args.length
+        ) {
           callNode.args = callNode.args.slice(0, ftype.args.length);
         }
       }

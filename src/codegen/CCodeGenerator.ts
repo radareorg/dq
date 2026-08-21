@@ -349,12 +349,7 @@ ${pad}}`;
         } : ${this.generateExpression(n.whenFalse, indentLevel)})`;
       }
       case AstKind.Call: {
-        const n = node as CallExpr;
-        const args = n.args.map((a) => this.generateExpression(a, indentLevel))
-          .join(", ");
-        // Indirect dispatch through a loaded function pointer (`blr x8`).
-        if (isRegisterCallTarget(n.func)) return `(*${n.func})(${args})`;
-        return `${this.cIdentifier(n.func)}(${args})`;
+        return this.generateCallExpression(node as CallExpr, indentLevel);
       }
       case AstKind.Cast: {
         const n = node as CastExpr;
@@ -373,6 +368,18 @@ ${pad}}`;
     }
   }
 
+  /**
+   * Call-expression extension point for C-family renderers. Subclasses can
+   * replace a language runtime call while inheriting every other C construct.
+   */
+  protected generateCallExpression(n: CallExpr, indentLevel: number): string {
+    const args = n.args.map((a) => this.generateExpression(a, indentLevel))
+      .join(", ");
+    // Indirect dispatch through a loaded function pointer (`blr x8`).
+    if (isRegisterCallTarget(n.func)) return `(*${n.func})(${args})`;
+    return `${this.cIdentifier(n.func)}(${args})`;
+  }
+
   /** Remove one level of parentheses when they wrap the whole expression. */
   private stripOuterParens(text: string): string {
     if (!text.startsWith("(") || !text.endsWith(")")) return text;
@@ -387,7 +394,7 @@ ${pad}}`;
     return text.slice(1, -1);
   }
 
-  private cIdentifier(name: string): string {
+  protected cIdentifier(name: string): string {
     if (this.humanizeSymbols) return symbolToCIdentifier(name);
     // Plain form: strip r2 flag prefixes and fold to a valid identifier.
     let result = name

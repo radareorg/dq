@@ -42,6 +42,7 @@ Decompiler settings live under `pdqe` and use dot syntax exclusively:
 ```bash
 pdqe                 # list all settings
 pdqe.lang            # show the current output language
+pdqe.lang=objc       # render Objective-C message syntax over the C backend
 pdqe.lang=swift      # set the output language
 pdqe.lang=?          # list valid output languages
 pdqe.deadcode=false  # preserve dead stores and counters

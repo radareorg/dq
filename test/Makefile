@@ -43,13 +43,17 @@ add:
 	@test -n "$(NAME)" || { echo "usage: make add NAME=my-test"; exit 1; }
 	@$(DENO) run --allow-read --allow-write harness/add.ts $(NAME)
 
-## Rebuild the committed cross-arch binaries (requires zig)
+## Rebuild the committed cross-arch binaries (requires zig) and the native
+## Objective-C fixture when running on Darwin.
 bins:
 	$(MAKE) -C bin/hello-world
 	$(MAKE) -C bin/hello-param
 	$(MAKE) -C bin/ifelse
 	$(MAKE) -C bin/loop-for
 	$(MAKE) -C bin/loop-while
+ifeq ($(shell uname -s),Darwin)
+	$(MAKE) -C bin/objc-msgsend
+endif
 
 check-r2:
 	@command -v $(R2) >/dev/null || { echo "ERROR: '$(R2)' not found in PATH"; exit 1; }

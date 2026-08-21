@@ -73,6 +73,8 @@ const arm64R2 = {
     alias_info: [
       { role_str: "A0", reg: "x0" },
       { role_str: "A1", reg: "x1" },
+      { role_str: "A2", reg: "x2" },
+      { role_str: "A3", reg: "x3" },
       { role_str: "R0", reg: "x0" },
       { role_str: "SP", reg: "sp" },
       { role_str: "BP", reg: "fp" },
@@ -83,6 +85,14 @@ const arm64R2 = {
       { name: "w0", size: 32, parent: "x0" },
       { name: "x1", size: 64, aliases: ["w1"] },
       { name: "w1", size: 32, parent: "x1" },
+      { name: "x2", size: 64, aliases: ["w2"] },
+      { name: "w2", size: 32, parent: "x2" },
+      { name: "x3", size: 64, aliases: ["w3"] },
+      { name: "w3", size: 32, parent: "x3" },
+      { name: "x8", size: 64, aliases: ["w8"] },
+      { name: "w8", size: 32, parent: "x8" },
+      { name: "x9", size: 64, aliases: ["w9"] },
+      { name: "w9", size: 32, parent: "x9" },
       { name: "sp", size: 64 },
       { name: "fp", size: 64, aliases: ["x29"] },
       { name: "pc", size: 64 },
@@ -93,14 +103,17 @@ const arm64R2 = {
 function analyzer(
   insts: IRInstruction[],
   snapshots?: Map<number, CallSiteSnapshot>,
+  r2: any = arm64R2,
 ) {
-  const callArgRecovery = new CallArgRecovery(arm64R2 as any);
+  const callArgRecovery = new CallArgRecovery(r2);
   const exprMapper = new ExprMapper({
+    r2,
     currentInsts: insts,
     localVarMap: new StackSlotNameMap(),
     getArgRegisters: () => callArgRecovery.getArgRegisters(),
   });
   return new CallSiteAnalyzer({
+    r2,
     currentInsts: insts,
     localVarMap: new StackSlotNameMap(),
     exprMapper,
@@ -187,6 +200,106 @@ assert(
   "call-result argument keeps previous recovered args",
   chainedArg.args[0] instanceof ConstExpr &&
     chainedArg.args[0].value === "TERM",
+);
+
+// Message arguments may be assigned before receiver/selector. The ordinary
+// two-leading-argument scan would stop before seeing x2/x3; selector arity
+// requests the rest without crossing an earlier call.
+const objcCall = call(0x3030, "sym.imp.objc_msgSend");
+const objcFacts = analyzer([
+  assignReg(0x3010, "x3", stringConst("key")),
+  assignReg(0x3014, "x2", stringConst("value")),
+  assignReg(0x3018, "x0", stringConst("dictionary")),
+  assignReg(0x301c, "x1", stringConst("setObject:forKey:")),
+  objcCall,
+]).analyze();
+const objcArgs = objcFacts.get(objcCall.addr)!.args;
+assert(
+  "objc selector arity recovers message arguments",
+  objcArgs.length === 4 &&
+    objcArgs[2] instanceof ConstExpr && objcArgs[2].value === "value" &&
+    objcArgs[3] instanceof ConstExpr && objcArgs[3].value === "key",
+);
+
+const objcStubCall = call(0x3060, "sym._objc_msgSend_combine:with:");
+const objcStubFacts = analyzer([
+  assignReg(0x3040, "x3", stringConst("right")),
+  assignReg(0x3044, "x2", stringConst("left")),
+  assignReg(0x3048, "x0", stringConst("target")),
+  objcStubCall,
+]).analyze();
+const objcStubArgs = objcStubFacts.get(objcStubCall.addr)!.args;
+assert(
+  "selector-specialized stub skips the selector register",
+  objcStubArgs.length === 3 &&
+    objcStubArgs[0] instanceof ConstExpr &&
+    objcStubArgs[0].value === "target" &&
+    objcStubArgs[1] instanceof ConstExpr && objcStubArgs[1].value === "left" &&
+    objcStubArgs[2] instanceof ConstExpr && objcStubArgs[2].value === "right",
+);
+
+const reg = (name: string) => new IRRegister(name, 64);
+const assignExpr = (
+  addr: number,
+  dst: RegisterExpression | MemoryExpression,
+  src: RegisterExpression | MemoryExpression | ConstantExpression,
+) =>
+  new IRInstruction(
+    addr,
+    addr + 4,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(dst, src),
+  );
+const indirectObjCR2 = {
+  ...arm64R2,
+  getNameAt: (addr: number) =>
+    addr === 0x4008 ? "reloc.objc_msgSend" : undefined,
+  getObjCSelectorAt: (addr: number) =>
+    addr === 0x8098 ? "combine:with:" : undefined,
+};
+const indirectObjCCall = call(0x30a8, "x8");
+const indirectObjCFacts = analyzer(
+  [
+    assignReg(0x3064, "x8", numberConst(0x4000)),
+    assignExpr(
+      0x3068,
+      new RegisterExpression(reg("x8")),
+      new MemoryExpression(new IRMemoryRef(reg("x8"), 8)),
+    ),
+    assignExpr(
+      0x306c,
+      new MemoryExpression(new IRMemoryRef(reg("sp"))),
+      new RegisterExpression(reg("x8")),
+    ),
+    assignExpr(
+      0x3070,
+      new RegisterExpression(reg("x8")),
+      new MemoryExpression(new IRMemoryRef(reg("sp"))),
+    ),
+    assignReg(0x3074, "x0", stringConst("target")),
+    assignReg(0x3078, "x9", numberConst(0x8000)),
+    assignExpr(
+      0x307c,
+      new RegisterExpression(reg("x1")),
+      new MemoryExpression(new IRMemoryRef(reg("x9"), 0x98)),
+    ),
+    assignReg(0x3080, "x2", stringConst("left")),
+    assignReg(0x3084, "x3", stringConst("right")),
+    indirectObjCCall,
+  ],
+  undefined,
+  indirectObjCR2,
+).analyze();
+const indirectObjCFact = indirectObjCFacts.get(indirectObjCCall.addr)!;
+assert(
+  "indirect runtime GOT call resolves to objc_msgSend",
+  indirectObjCFact.target === "reloc.objc_msgSend",
+);
+assert(
+  "selector reference participates in classic message recovery",
+  indirectObjCFact.args[1] instanceof ConstExpr &&
+    indirectObjCFact.args[1].value === "combine:with:",
 );
 
 const i386R2 = {

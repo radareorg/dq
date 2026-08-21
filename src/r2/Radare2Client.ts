@@ -457,6 +457,73 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /**
+   * Resolve a Mach-O selector reference. A value loaded from __objc_selrefs is
+   * a pointer to a C string in __objc_methname, not the string address itself.
+   */
+  getObjCSelectorAt(addr: number): string | undefined {
+    if (!(this as any)._objcSelectorCache) {
+      (this as any)._objcSelectorCache = new Map<number, string | undefined>();
+    }
+    const cache: Map<number, string | undefined> = (this as any)
+      ._objcSelectorCache;
+    if (cache.has(addr)) return cache.get(addr);
+
+    const section = this.objCSelectorSectionAt(addr);
+    if (!section) {
+      cache.set(addr, undefined);
+      return undefined;
+    }
+
+    let selector: string | undefined;
+    if (/objc_methname/i.test(section.name)) {
+      selector = this.getStringAt(addr)?.string;
+    } else if (/objc_selrefs/i.test(section.name)) {
+      const bits = Number(this.cmdJson("ij")?.bin?.bits) || 64;
+      const width = bits <= 32 ? 4 : 8;
+      const values = this.cmdJson(
+        `pv${width}j 1 @ 0x${addr.toString(16)}`,
+      );
+      const pointer = Number(Array.isArray(values) ? values[0]?.value : NaN);
+      if (Number.isSafeInteger(pointer) && pointer > 0) {
+        selector = this.getStringAt(pointer)?.string;
+      }
+    }
+    cache.set(addr, selector);
+    return selector;
+  }
+
+  private objCSelectorSectionAt(
+    addr: number,
+  ): { name: string; start: number; end: number } | undefined {
+    if (!(this as any)._objcSelectorSections) {
+      const sections = this.cmdJson("iSj");
+      (this as any)._objcSelectorSections =
+        (Array.isArray(sections) ? sections : [])
+          .filter((section: any) =>
+            /objc_(?:selrefs|methname)/i.test(String(section?.name || ""))
+          )
+          .map((section: any) => {
+            const start = Number(section.vaddr ?? section.paddr);
+            const size = Number(section.vsize ?? section.size);
+            return {
+              name: String(section.name),
+              start,
+              end: start + size,
+            };
+          })
+          .filter((section: any) =>
+            Number.isSafeInteger(section.start) &&
+            Number.isSafeInteger(section.end) && section.end > section.start
+          );
+    }
+    return ((this as any)._objcSelectorSections as Array<{
+      name: string;
+      start: number;
+      end: number;
+    }>).find((section) => addr >= section.start && addr < section.end);
+  }
+
+  /**
    * Raw memory decoded by psj — unmapped 0xff filler, instruction bytes,
    * pointer tables — is only a string when it reads like one: printable,
    * with at most a small share of non-ASCII (UTF-8) characters.
