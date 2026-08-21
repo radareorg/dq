@@ -34,6 +34,10 @@ import {
   objectiveCMessageSendInfo,
 } from "../objc/ObjectiveCMessage.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
+import {
+  coreFoundationArgumentConstantName,
+  coreFoundationCallInfo,
+} from "../corefoundation/CoreFoundation.ts";
 
 export interface CallSiteAnalyzerContext {
   r2?: Radare2Interface;
@@ -44,6 +48,8 @@ export interface CallSiteAnalyzerContext {
   cfSynthesizer: ControlFlowSynthesizer;
   argSnapshots?: Map<number, CallSiteSnapshot>;
   currentFunctionParams?: Array<{ name: string }>;
+  /** Basic-block identity for each flattened instruction address. */
+  instructionBlocks?: ReadonlyMap<number, number>;
   /** Instruction addrs already materialized elsewhere (e.g. ternary decls). */
   consumedInstAddrs?: ReadonlySet<number>;
 }
@@ -126,7 +132,13 @@ export class CallSiteAnalyzer {
 
     const snapshotArgs = this.recoverSnapshotArgs(callInst, idx, argRegNames);
     const scannedArgs = this.recoverScannedArgs(callInst, idx, argRegNames);
-    return this.chooseRecoveredArgs(callInst, snapshotArgs, scannedArgs);
+    const recovered = this.chooseRecoveredArgs(
+      callInst,
+      snapshotArgs,
+      scannedArgs,
+    );
+    this.completeCoreFoundationVarargs(callInst, idx, target, recovered);
+    return this.decorateCoreFoundationArgs(target, recovered);
   }
 
   private recoverScannedArgs(
@@ -157,10 +169,13 @@ export class CallSiteAnalyzer {
     const target = this.callTargetName(callInst) || "";
     const messageInfo = objectiveCMessageSendInfo(target);
     const isObjCMessage = messageInfo !== undefined;
+    const coreFoundation = coreFoundationCallInfo(target);
     const probeArgs = messageInfo?.embeddedSelector
       ? argRegNames.length
       : isObjCMessage
       ? objectiveCMessageProbeArgumentCount(target)
+      : coreFoundation
+      ? coreFoundation.argumentCount
       : 2;
     let found = this.ctx.callArgRecovery.recoverRegisterArgs(
       this.ctx.currentInsts,
@@ -169,13 +184,24 @@ export class CallSiteAnalyzer {
       (op: any) => this.ctx.exprMapper.mapOperand(op),
       {
         minimumArgs: probeArgs,
-        stopAtCall: isObjCMessage,
-        requiredRegisters: isObjCMessage ? argRegNames : undefined,
+        stopAtCall: isObjCMessage || coreFoundation !== undefined,
+        requiredRegisters: isObjCMessage
+          ? argRegNames
+          : coreFoundation
+          ? argRegNames.slice(0, coreFoundation.argumentCount)
+          : undefined,
       },
     );
     if (found.size > 0) provenance.push("register-defs");
 
-    this.recoverCallResultArgument(found, callIdx, argRegNames, provenance);
+    const consumedAddrs = new Set<number>();
+    this.recoverCallResultArgument(
+      found,
+      callIdx,
+      argRegNames,
+      provenance,
+      consumedAddrs,
+    );
     this.recoverConditionalArg(found, callIdx, argRegNames, provenance);
 
     let args = this.ctx.callArgRecovery.buildArgList(
@@ -202,7 +228,13 @@ export class CallSiteAnalyzer {
           requiredRegisters: argRegNames.slice(0, message.requiredCallArgs),
         },
       );
-      this.recoverCallResultArgument(found, callIdx, argRegNames, provenance);
+      this.recoverCallResultArgument(
+        found,
+        callIdx,
+        argRegNames,
+        provenance,
+        consumedAddrs,
+      );
       this.recoverConditionalArg(found, callIdx, argRegNames, provenance);
       args = this.ctx.callArgRecovery.buildArgList(found);
     }
@@ -210,6 +242,7 @@ export class CallSiteAnalyzer {
       args,
       confidence: "low",
       provenance,
+      consumedAddrs: consumedAddrs.size > 0 ? [...consumedAddrs] : undefined,
     };
     this.completePrintfArgs(callInst, callIdx, recovered);
 
@@ -222,7 +255,83 @@ export class CallSiteAnalyzer {
       args,
       confidence: this.confidenceForProvenance(args, provenance),
       provenance,
+      consumedAddrs: recovered.consumedAddrs,
     };
+  }
+
+  private decorateCoreFoundationArgs(
+    target: string | undefined,
+    recovered: RecoveredArgs,
+  ): RecoveredArgs {
+    if (!target) return recovered;
+    const info = coreFoundationCallInfo(target);
+    if (!info) return recovered;
+
+    if (!info.variadic) {
+      recovered.args = recovered.args.slice(0, info.argumentCount);
+    }
+    recovered.args = recovered.args.map((arg, index) => {
+      if (!(arg instanceof ConstExpr) || typeof arg.value !== "number") {
+        return arg;
+      }
+      const name = coreFoundationArgumentConstantName(
+        target,
+        index,
+        arg.value,
+      );
+      return name ? new VarRefExpr(arg.addrRange, name, arg.typeInfo) : arg;
+    });
+    for (
+      const aggregate of [...(info.aggregateArguments || [])].sort((a, b) =>
+        b.start - a.start
+      )
+    ) {
+      if (aggregate.start + aggregate.count > recovered.args.length) continue;
+      const slots = recovered.args.splice(aggregate.start, aggregate.count);
+      const start = slots[0]?.addrRange?.[0] ?? 0;
+      const end = slots[slots.length - 1]?.addrRange?.[1] ?? start;
+      recovered.args.splice(
+        aggregate.start,
+        0,
+        new CallExpr([start, end], aggregate.constructor, slots),
+      );
+    }
+    return recovered;
+  }
+
+  private completeCoreFoundationVarargs(
+    callInst: IRInstruction,
+    callIdx: number,
+    target: string | undefined,
+    recovered: RecoveredArgs,
+  ): void {
+    if (!target || this.ctx.callArgRecovery.usesStackArguments()) return;
+    const info = coreFoundationCallInfo(target);
+    if (!info?.variadic || recovered.args.length < info.argumentCount) return;
+
+    const spills = this.collectVarargSpills(callIdx);
+    if (spills.length === 0) return;
+    const argRegisters = this.ctx.callArgRecovery.getArgRegisters();
+    if (
+      argRegisters[0] &&
+      this.ctx.callArgRecovery.sameRegister(argRegisters[0], "x0")
+    ) {
+      // Darwin arm64 places every unnamed variadic argument on the stack;
+      // reaching-def snapshots may still contain unrelated stale x3-x7 values.
+      recovered.args = recovered.args.slice(0, info.argumentCount);
+    }
+    const consumed = new Set(recovered.consumedAddrs || []);
+    for (const spill of spills) {
+      recovered.args.push(spill.arg);
+      if (spill.consumedAddr !== undefined) consumed.add(spill.consumedAddr);
+    }
+    recovered.provenance.push("local-store");
+    recovered.consumedAddrs = [...consumed];
+    this.log.debug(
+      `Recovered ${spills.length} stack vararg(s) for ${target} @0x${
+        callInst.addr.toString(16)
+      }`,
+    );
   }
 
   private chooseRecoveredArgs(
@@ -246,6 +355,12 @@ export class CallSiteAnalyzer {
 
     const snapshotScore = this.recoveryScore(callInst, snapshotArgs);
     const scannedScore = this.recoveryScore(callInst, scannedArgs);
+    if (
+      scannedScore === snapshotScore &&
+      scannedArgs.provenance.includes("call-result")
+    ) {
+      return scannedArgs;
+    }
     return scannedScore > snapshotScore ? scannedArgs : snapshotArgs;
   }
 
@@ -476,9 +591,8 @@ export class CallSiteAnalyzer {
         if (!mr?.base || typeof mr.offset !== "number" || mr.offset < 0) {
           continue;
         }
-        const base = mr.base.name?.toLowerCase();
-        if (!this.ctx.callArgRecovery.isStackPointer(base)) continue;
-        if (found.has(mr.offset)) continue;
+        const offset = this.outgoingStackOffset(mr, j);
+        if (offset === undefined || found.has(offset)) continue;
         // Frame registers are never arguments: a store of fp/lr/sp is a
         // callee-save (e.g. prologue "stp fp, lr, [sp, 0x20]"), not a spill.
         if (this.isFrameRegisterValue(e.src)) continue;
@@ -487,7 +601,7 @@ export class CallSiteAnalyzer {
         if (this.isCalleeSavePair(j, mr, e.src)) continue;
         const arg = this.varargSpillValue(inst, mr, e.src);
         if (arg !== undefined) {
-          found.set(mr.offset, { arg, consumedAddr: inst.addr });
+          found.set(offset, { arg, consumedAddr: inst.addr });
         }
       }
     }
@@ -498,6 +612,38 @@ export class CallSiteAnalyzer {
       run.push(found.get(off)!);
     }
     return run;
+  }
+
+  private outgoingStackOffset(
+    memref: IRMemoryRef,
+    storeIdx: number,
+  ): number | undefined {
+    if (typeof memref.offset !== "number" || memref.offset < 0) {
+      return undefined;
+    }
+    const base = memref.base?.name;
+    if (!base) return undefined;
+    return this.isStackPointerValue(base, storeIdx, new Set())
+      ? memref.offset
+      : undefined;
+  }
+
+  private isStackPointerValue(
+    register: string,
+    beforeIdx: number,
+    visited: Set<string>,
+  ): boolean {
+    if (this.ctx.callArgRecovery.isStackPointer(register)) return true;
+    const key = register.toLowerCase();
+    if (visited.has(key)) return false;
+    visited.add(key);
+    const definition = this.previousRegisterDefinition(register, beforeIdx);
+    return definition?.src instanceof RegisterExpression &&
+      this.isStackPointerValue(
+        definition.src.register.name,
+        definition.idx,
+        visited,
+      );
   }
 
   /**
@@ -855,6 +1001,7 @@ export class CallSiteAnalyzer {
     callIdx: number,
     argRegNames: string[],
     provenance: CallSiteProvenance[],
+    consumedAddrs?: Set<number>,
   ): void {
     const retReg = argRegNames.find((reg) =>
       this.ctx.callArgRecovery.isReturnRegister(reg)
@@ -877,6 +1024,7 @@ export class CallSiteAnalyzer {
       );
     found.set(retReg, call);
     provenance.push("call-result");
+    consumedAddrs?.add(prevCall.addr);
   }
 
   private findPreviousCallResult(
@@ -884,22 +1032,38 @@ export class CallSiteAnalyzer {
     retReg: string,
   ): IRInstruction | undefined {
     const names = new Set([retReg]);
+    const call = this.ctx.currentInsts[callIdx];
+    const callBlock = this.ctx.instructionBlocks?.get(call.addr);
 
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 20); j--) {
       const inst = this.ctx.currentInsts[j];
+      if (
+        callBlock !== undefined &&
+        this.ctx.instructionBlocks?.get(inst.addr) !== callBlock
+      ) {
+        return undefined;
+      }
       if (inst.opcode === IROpcode.Call || inst.isCall()) {
         return inst;
       }
-
-      if (!(inst.expr instanceof AssignExpression)) continue;
-      const dst = inst.expr.dst;
       if (
-        dst instanceof RegisterExpression &&
-        Array.from(names).some((name) =>
-          this.ctx.callArgRecovery.sameRegister(name, dst.register.name)
-        )
+        inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
+        inst.opcode === IROpcode.Ret
       ) {
         return undefined;
+      }
+
+      for (const effect of instructionExprs(inst)) {
+        if (!(effect instanceof AssignExpression)) continue;
+        const dst = effect.dst;
+        if (
+          dst instanceof RegisterExpression &&
+          Array.from(names).some((name) =>
+            this.ctx.callArgRecovery.sameRegister(name, dst.register.name)
+          )
+        ) {
+          return undefined;
+        }
       }
     }
 

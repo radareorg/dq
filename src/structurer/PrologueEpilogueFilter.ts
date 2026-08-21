@@ -982,12 +982,8 @@ export class PrologueEpilogueFilter {
     return false;
   }
 
-  /**
-   * Remove spill stores whose value a callsite fact consumed as an argument
-   * (recorded via CallSiteFact.consumedAddrs), provided the stored-to
-   * variable has no remaining readers.
-   */
-  removeConsumedCallsiteStores(
+  /** Remove statements whose value a callsite fact consumed as an argument. */
+  removeConsumedCallsiteStatements(
     stmts: AstNode[],
     consumedAddrs: Set<number>,
   ): void {
@@ -999,9 +995,14 @@ export class PrologueEpilogueFilter {
     this.forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
-        if (stmt.kind !== AstKind.Assignment) continue;
         const addr = stmt.addrRange?.[0];
         if (typeof addr !== "number" || !consumedAddrs.has(addr)) continue;
+        if (stmt.kind === AstKind.ExprStmt) {
+          if ((stmt as ExprStmtNode).expr.kind !== AstKind.Call) continue;
+          list.splice(i, 1);
+          continue;
+        }
+        if (stmt.kind !== AstKind.Assignment) continue;
         const assignment = stmt as AssignmentNode;
         if (this.exprContainsCall(assignment.value)) continue;
         const name = this.assignmentTargetName(assignment);
@@ -1009,6 +1010,14 @@ export class PrologueEpilogueFilter {
         list.splice(i, 1);
       }
     });
+  }
+
+  /** Backward-compatible name retained for callers that only consume stores. */
+  removeConsumedCallsiteStores(
+    stmts: AstNode[],
+    consumedAddrs: Set<number>,
+  ): void {
+    this.removeConsumedCallsiteStatements(stmts, consumedAddrs);
   }
 
   private forEachStatementList(

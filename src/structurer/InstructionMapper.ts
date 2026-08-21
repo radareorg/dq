@@ -47,6 +47,7 @@ import { CallArgRecovery } from "./CallArgRecovery.ts";
 import { CallSiteFact } from "./CallSiteFact.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 import { isObjectiveCMessageSend } from "../objc/ObjectiveCMessage.ts";
+import { coreFoundationCallInfo } from "../corefoundation/CoreFoundation.ts";
 
 /**
  * Context for instruction mapping
@@ -747,6 +748,19 @@ export class InstructionMapper {
     args: any[],
   ): void {
     try {
+      const coreFoundation = coreFoundationCallInfo(fnName);
+      if (coreFoundation) {
+        const retType = this.parseCType(coreFoundation.returnType);
+        if (retType) callNode.typeInfo = retType;
+        if (
+          !coreFoundation.variadic &&
+          callNode.args.length > coreFoundation.argumentCount
+        ) {
+          callNode.args = callNode.args.slice(0, coreFoundation.argumentCount);
+        }
+        return;
+      }
+
       const ftype = this.ctx.r2?.getFunctionType?.(fnName);
       if (!ftype || typeof ftype !== "object") return;
       const isObjCMessage = isObjectiveCMessageSend(fnName);

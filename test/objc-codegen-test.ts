@@ -161,3 +161,17 @@ assert(
   render(new CallExpr(r, "puts", [new ConstExpr(r, "hello")])) ===
     'puts("hello");',
 );
+
+const ordinaryString = new ConstExpr(r, "voltage");
+const cfString = new ConstExpr(r, "voltage");
+cfString.literalKind = "cfstring";
+assert(
+  "ordinary string literals remain plain C strings",
+  render(new CallExpr(r, "consume", [ordinaryString])) ===
+    'consume("voltage");',
+);
+assert(
+  "CFString literals use Objective-C source spelling",
+  render(new CallExpr(r, "consume", [cfString])) ===
+    'consume(@"voltage");',
+);

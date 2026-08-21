@@ -91,6 +91,11 @@ export class ExprMapper {
       return this.mapExpr(new MemoryExpression(expr));
     }
     if (expr instanceof ConstantExpression) {
+      const cfString = this.cfStringLiteral(
+        expr.constant.value,
+        expr.constant.typeInfo,
+      );
+      if (cfString) return cfString;
       // Prefer resolved string metadata if available
       if ((expr.constant as any).resolvedString) {
         return new ConstExpr(
@@ -398,11 +403,34 @@ export class ExprMapper {
       );
     }
     if (op instanceof IRConstant) {
+      const cfString = this.cfStringLiteral(op.value, op.typeInfo);
+      if (cfString) return cfString;
       // op.value may be bigint; cast to allow number|string
       return new ConstExpr([0, 0] as AddrRange, op.value as any, op.typeInfo);
     }
     // fallback to expression mapping
     return this.mapExpr(op);
+  }
+
+  private cfStringLiteral(
+    value: number | bigint,
+    typeInfo?: TypeInfo,
+  ): ConstExpr | undefined {
+    let address: number;
+    if (typeof value === "bigint") {
+      if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) {
+        return undefined;
+      }
+      address = Number(value);
+    } else {
+      address = value;
+    }
+    if (!Number.isSafeInteger(address) || address < 0) return undefined;
+    const text = this.ctx.r2?.getCFStringAt?.(address);
+    if (text === undefined) return undefined;
+    const literal = new ConstExpr([0, 0], text, typeInfo);
+    literal.literalKind = "cfstring";
+    return literal;
   }
 
   /**

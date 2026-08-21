@@ -104,6 +104,7 @@ function analyzer(
   insts: IRInstruction[],
   snapshots?: Map<number, CallSiteSnapshot>,
   r2: any = arm64R2,
+  instructionBlocks?: ReadonlyMap<number, number>,
 ) {
   const callArgRecovery = new CallArgRecovery(r2);
   const exprMapper = new ExprMapper({
@@ -120,6 +121,7 @@ function analyzer(
     callArgRecovery,
     cfSynthesizer: new ControlFlowSynthesizer(),
     argSnapshots: snapshots,
+    instructionBlocks,
   });
 }
 
@@ -300,6 +302,234 @@ assert(
   "selector reference participates in classic message recovery",
   indirectObjCFact.args[1] instanceof ConstExpr &&
     indirectObjCFact.args[1].value === "combine:with:",
+);
+
+// CoreFoundation imports frequently arrive without prototypes. Recover their
+// fixed ABI arity, including both effects of an arm64 pair load, and keep the
+// encoding as a semantic constant rather than an opaque integer.
+const pairX2 = new AssignExpression(
+  new RegisterExpression(reg("x2")),
+  numberConst(128),
+);
+const pairX1 = new AssignExpression(
+  new RegisterExpression(reg("x1")),
+  numberConst(0x5000),
+);
+const pairLoad = new IRInstruction(
+  0x30c4,
+  0x30c8,
+  IROpcode.Assign,
+  [],
+  pairX1,
+  undefined,
+  "ldp",
+);
+pairLoad.exprs = [pairX2, pairX1];
+const cfGetCStringCall = call(0x30cc, "sym.imp.CFStringGetCString");
+const cfGetCStringFact = analyzer([
+  assignReg(0x30c0, "x0", stringConst("source")),
+  pairLoad,
+  assignReg(0x30c8, "x3", numberConst(0x08000100)),
+  cfGetCStringCall,
+]).analyze().get(cfGetCStringCall.addr)!;
+assert(
+  "CoreFoundation fixed arity recovers multi-effect register loads",
+  cfGetCStringFact.args.length === 4 &&
+    cfGetCStringFact.args[0] instanceof ConstExpr &&
+    cfGetCStringFact.args[0].value === "source" &&
+    cfGetCStringFact.args[1] instanceof ConstExpr &&
+    cfGetCStringFact.args[1].value === 0x5000 &&
+    cfGetCStringFact.args[2] instanceof ConstExpr &&
+    cfGetCStringFact.args[2].value === 128,
+);
+assert(
+  "CoreFoundation encoding arguments use their symbolic name",
+  cfGetCStringFact.args[3] instanceof VarRefExpr &&
+    cfGetCStringFact.args[3].name === "kCFStringEncodingUTF8",
+);
+
+const cfSubstringCall = call(
+  0x30d0,
+  "sym.imp.CFStringCreateWithSubstring",
+);
+const cfSubstringFact = analyzer([
+  assignReg(0x30c0, "x3", numberConst(8)),
+  assignReg(0x30c4, "x2", numberConst(4)),
+  assignReg(0x30c8, "x1", stringConst("source")),
+  assignReg(0x30cc, "x0", numberConst(0)),
+  cfSubstringCall,
+]).analyze().get(cfSubstringCall.addr)!;
+const cfRange = cfSubstringFact.args[2] as CallExpr;
+assert(
+  "CoreFoundation aggregate ABI slots reconstruct CFRange arguments",
+  cfSubstringFact.args.length === 3 &&
+    cfSubstringFact.args[0] instanceof VarRefExpr &&
+    cfSubstringFact.args[0].name === "kCFAllocatorDefault" &&
+    cfRange instanceof CallExpr && cfRange.func === "CFRangeMake" &&
+    cfRange.args[0] instanceof ConstExpr && cfRange.args[0].value === 4 &&
+    cfRange.args[1] instanceof ConstExpr && cfRange.args[1].value === 8,
+);
+
+const cfLengthCall = call(0x30dc, "sym.imp.CFStringGetLength");
+const cfLengthFact = analyzer([
+  assignReg(0x30d4, "x1", numberConst(99)),
+  assignReg(0x30d8, "x0", stringConst("source")),
+  cfLengthCall,
+]).analyze().get(cfLengthCall.addr)!;
+assert(
+  "CoreFoundation one-argument signatures discard stale registers",
+  cfLengthFact.args.length === 1 &&
+    cfLengthFact.args[0] instanceof ConstExpr &&
+    cfLengthFact.args[0].value === "source",
+);
+
+const nestedLengthCall = call(0x30e4, "sym.imp.CFStringGetLength");
+const maximumSizeCall = call(
+  0x30ec,
+  "sym.imp.CFStringGetMaximumSizeForEncoding",
+);
+const nestedFacts = analyzer([
+  assignReg(0x30e0, "x0", stringConst("source")),
+  nestedLengthCall,
+  assignReg(0x30e8, "x1", numberConst(0x08000100)),
+  maximumSizeCall,
+]).analyze();
+const maximumSizeFact = nestedFacts.get(maximumSizeCall.addr)!;
+assert(
+  "CoreFoundation return values flow into the following call",
+  maximumSizeFact.args[0] instanceof CallExpr &&
+    maximumSizeFact.args[0].func === "sym.imp.CFStringGetLength" &&
+    maximumSizeFact.args[0].args[0] instanceof ConstExpr &&
+    maximumSizeFact.args[0].args[0].value === "source",
+);
+assert(
+  "nested CoreFoundation calls record the consumed statement",
+  maximumSizeFact.consumedAddrs?.includes(nestedLengthCall.addr) === true,
+);
+
+const cfAppendFormatCall = call(0x3114, "sym.imp.CFStringAppendFormat");
+const copiedStackPointer = assignExpr(
+  0x3104,
+  new RegisterExpression(reg("x9")),
+  new RegisterExpression(reg("sp")),
+);
+const formatVarargSpill = assignExpr(
+  0x3108,
+  new MemoryExpression(new IRMemoryRef(reg("x9"))),
+  stringConst("value"),
+);
+const cfAppendFormatInsts = [
+  assignReg(0x3100, "x0", stringConst("mutable")),
+  copiedStackPointer,
+  formatVarargSpill,
+  assignReg(0x310c, "x2", stringConst(" %@")),
+  assignReg(0x3110, "x1", numberConst(0)),
+  cfAppendFormatCall,
+];
+const cfAppendFormatFact = analyzer(
+  cfAppendFormatInsts,
+  new Map([
+    [cfAppendFormatCall.addr, {
+      regs: new Map([
+        ["x0", stringConst("mutable")],
+        ["x1", numberConst(0)],
+        ["x2", stringConst(" %@")],
+        ["x3", stringConst("stale")],
+      ]),
+      mem: new Map(),
+    }],
+  ]),
+).analyze().get(cfAppendFormatCall.addr)!;
+assert(
+  "CoreFoundation format calls append stack variadic arguments",
+  cfAppendFormatFact.args.length === 4 &&
+    cfAppendFormatFact.args[3] instanceof ConstExpr &&
+    cfAppendFormatFact.args[3].value === "value",
+);
+assert(
+  "CoreFoundation stack varargs record their consumed spill",
+  cfAppendFormatFact.consumedAddrs?.includes(formatVarargSpill.addr) === true,
+);
+
+const unrelatedProducer = call(0x3120, "getenv");
+const pairOverwriteX0 = new AssignExpression(
+  new RegisterExpression(reg("x0")),
+  numberConst(7),
+);
+const pairOverwriteX1 = new AssignExpression(
+  new RegisterExpression(reg("x1")),
+  numberConst(8),
+);
+const pairOverwrite = new IRInstruction(
+  0x3124,
+  0x3128,
+  IROpcode.Assign,
+  [],
+  pairOverwriteX1,
+);
+pairOverwrite.exprs = [pairOverwriteX0, pairOverwriteX1];
+const unrelatedConsumer = call(0x3128, "puts");
+const overwriteFacts = analyzer([
+  unrelatedProducer,
+  pairOverwrite,
+  unrelatedConsumer,
+]).analyze();
+const unrelatedConsumerFact = overwriteFacts.get(unrelatedConsumer.addr)!;
+assert(
+  "multi-effect return-register writes block stale call-result flow",
+  unrelatedConsumerFact.args[0] instanceof ConstExpr &&
+    unrelatedConsumerFact.args[0].value === 7,
+);
+assert(
+  "blocked stale call results are not marked consumed",
+  unrelatedConsumerFact.consumedAddrs?.includes(unrelatedProducer.addr) !==
+    true,
+);
+
+const crossBlockSource = assignReg(0x3130, "x0", stringConst("source"));
+const crossBlockLength = call(0x3134, "sym.imp.CFStringGetLength");
+const crossBlockEncoding = assignReg(
+  0x3140,
+  "x1",
+  numberConst(0x08000100),
+);
+const crossBlockMaximum = call(
+  0x3144,
+  "sym.imp.CFStringGetMaximumSizeForEncoding",
+);
+const crossBlockFacts = analyzer(
+  [
+    crossBlockSource,
+    crossBlockLength,
+    crossBlockEncoding,
+    crossBlockMaximum,
+  ],
+  new Map([
+    [crossBlockMaximum.addr, {
+      regs: new Map([
+        ["x0", numberConst(99)],
+        ["x1", numberConst(0x08000100)],
+      ]),
+      mem: new Map(),
+    }],
+  ]),
+  arm64R2,
+  new Map([
+    [crossBlockSource.addr, 0x3130],
+    [crossBlockLength.addr, 0x3130],
+    [crossBlockEncoding.addr, 0x3140],
+    [crossBlockMaximum.addr, 0x3140],
+  ]),
+).analyze();
+const crossBlockMaximumFact = crossBlockFacts.get(crossBlockMaximum.addr)!;
+assert(
+  "call-result recovery does not cross basic-block boundaries",
+  crossBlockMaximumFact.args[0] instanceof ConstExpr &&
+    crossBlockMaximumFact.args[0].value === 99,
+);
+assert(
+  "cross-block calls are not marked consumed",
+  crossBlockMaximumFact.consumedAddrs?.includes(crossBlockLength.addr) !== true,
 );
 
 const i386R2 = {

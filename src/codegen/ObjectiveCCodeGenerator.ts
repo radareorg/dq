@@ -1,7 +1,7 @@
 // Objective-C backend: inherit the complete C renderer and specialize only
 // Objective-C runtime dispatch calls.
 
-import { CallExpr } from "../ast/HighLevelAST.ts";
+import { AstKind, AstNode, CallExpr, ConstExpr } from "../ast/HighLevelAST.ts";
 import {
   decodeObjectiveCMessage,
   objectiveCClassName,
@@ -10,6 +10,20 @@ import {
 import { CCodeGenerator } from "./CCodeGenerator.ts";
 
 export class ObjectiveCCodeGenerator extends CCodeGenerator {
+  public override generateExpression(
+    node: AstNode,
+    indentLevel: number,
+  ): string {
+    if (
+      node.kind === AstKind.Const &&
+      (node as ConstExpr).literalKind === "cfstring" &&
+      typeof (node as ConstExpr).value === "string"
+    ) {
+      return `@${super.generateExpression(node, indentLevel)}`;
+    }
+    return super.generateExpression(node, indentLevel);
+  }
+
   protected override generateCallExpression(
     call: CallExpr,
     indentLevel: number,

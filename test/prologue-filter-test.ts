@@ -340,6 +340,41 @@ assert(
   namedSpillStmts.length === 2 && namedSpillStmts[0] === namedSpill,
 );
 
+const consumedCallBody = new BlockNode([0xa0, 0xb0], [
+  new ExprStmtNode(
+    [0xa0, 0xa4],
+    new CallExpr([0xa0, 0xa4], "CFStringGetLength", [
+      new VarRefExpr([0, 0], "source"),
+    ]),
+  ),
+  new ExprStmtNode(
+    [0xa4, 0xa8],
+    new CallExpr([0xa4, 0xa8], "CFStringGetMaximumSizeForEncoding", [
+      new CallExpr([0xa0, 0xa4], "CFStringGetLength", [
+        new VarRefExpr([0, 0], "source"),
+      ]),
+      new VarRefExpr([0, 0], "kCFStringEncodingUTF8"),
+    ]),
+  ),
+]);
+const consumedCallLoop = new LoopNode(
+  [0xa0, 0xb0],
+  LoopType.While,
+  undefined,
+  new ConstExpr([0, 0], 1),
+  undefined,
+  consumedCallBody,
+);
+filter.removeConsumedCallsiteStatements(
+  [consumedCallLoop],
+  new Set([0xa0]),
+);
+assert(
+  "removes nested standalone calls consumed by callsite facts",
+  consumedCallBody.statements.length === 1 &&
+    consumedCallBody.statements[0].addrRange[0] === 0xa4,
+);
+
 // removeOverwrittenFlagStores: a pure flag store whose value is overwritten
 // before any read is dead; a read (even one, elsewhere) no longer keeps every
 // intermediate store alive.

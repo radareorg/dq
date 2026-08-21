@@ -80,6 +80,7 @@ export class Structurer {
   private log = new Logger("Structurer");
   // flattened instruction list for the function being processed
   private currentInsts: IRInstruction[] = [];
+  private currentInstructionBlocks = new Map<number, number>();
   private localVarMap = new StackSlotNameMap();
   private callSiteFacts = new Map<number, CallSiteFact>();
   private argSnapshots?: Map<number, Snapshot>;
@@ -142,8 +143,12 @@ export class Structurer {
     // Flatten instructions
     const sorted = blocks.sort((a, b) => a.addr - b.addr);
     this.currentInsts = [];
+    this.currentInstructionBlocks.clear();
     for (const bb of sorted) {
-      for (const inst of bb.instructions) this.currentInsts.push(inst);
+      for (const inst of bb.instructions) {
+        this.currentInsts.push(inst);
+        this.currentInstructionBlocks.set(inst.addr, bb.addr);
+      }
     }
     this.logInstructions();
 
@@ -230,7 +235,7 @@ export class Structurer {
       fnNode.body.statements,
       (name) => this.callArgRecovery.getArgumentIndex(name),
     );
-    this.prologueFilter.removeConsumedCallsiteStores(
+    this.prologueFilter.removeConsumedCallsiteStatements(
       fnNode.body.statements,
       this.factConsumedAddrs(),
     );
@@ -658,6 +663,7 @@ export class Structurer {
       cfSynthesizer: this.cfSynthesizer,
       argSnapshots: this.argSnapshots,
       currentFunctionParams: (this as any).currentFunctionParams,
+      instructionBlocks: this.currentInstructionBlocks,
       consumedInstAddrs,
     });
     return this.callSiteFacts;

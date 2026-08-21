@@ -145,6 +145,46 @@ assert(
     (overCallExpr.args[0] as ConstExpr).value === "COLUMNS",
 );
 
+const cfCompareCall = new IRInstruction(0x1020, 0x1024, IROpcode.Call, [
+  { toString: () => "sym.imp.CFStringCompare" } as any,
+]);
+const cfCompareMapper = new InstructionMapper({
+  r2: {
+    // This is the empty import stub radare2 reports for the native fixture.
+    getFunctionType: () => ({ ret: "void", args: [] }),
+  } as any,
+  currentInsts: [cfCompareCall],
+  exprMapper,
+  callArgRecovery,
+  callSiteFacts: new Map([[
+    cfCompareCall.addr,
+    {
+      addr: cfCompareCall.addr,
+      target: "sym.imp.CFStringCompare",
+      args: [
+        new ConstExpr([0, 0], 1),
+        new ConstExpr([0, 0], 2),
+        new ConstExpr([0, 0], 0),
+      ],
+      confidence: "high",
+      provenance: ["reaching-def-register"],
+    },
+  ]]),
+});
+const cfCompareStmt = cfCompareMapper.mapInstruction(
+  cfCompareCall,
+) as ExprStmtNode;
+const cfCompareExpr = cfCompareStmt.expr as CallExpr;
+assert(
+  "CoreFoundation catalog overrides empty import prototypes",
+  cfCompareExpr.args.length === 3,
+);
+assert(
+  "CFComparisonResult uses its CFIndex-sized return type",
+  cfCompareExpr.typeInfo?.name === "long" &&
+    cfCompareExpr.typeInfo?.size === 64,
+);
+
 const pcJump = new IRInstruction(
   0x1008,
   0x100c,

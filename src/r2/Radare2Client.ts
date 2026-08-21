@@ -456,6 +456,134 @@ export class Radare2Client implements Radare2Interface {
     return null;
   }
 
+  /** Resolve one __DATA.__cfstring record to its backing string. */
+  getCFStringAt(addr: number): string | undefined {
+    const section = this.cfStringSectionAt(addr);
+    if (!section) return undefined;
+
+    if (!(this as any)._cfStringCache) {
+      (this as any)._cfStringCache = new Map<number, string | undefined>();
+    }
+    const cache: Map<number, string | undefined> = (this as any)._cfStringCache;
+    if (cache.has(addr)) return cache.get(addr);
+
+    const width = this.binaryPointerWidth();
+    const recordSize = width * 4;
+    if (
+      (addr - section.start) % recordSize !== 0 ||
+      addr + recordSize > section.end
+    ) {
+      cache.set(addr, undefined);
+      return undefined;
+    }
+
+    const values = this.cmdJson(
+      `pv${width}j 4 @ 0x${addr.toString(16)}`,
+    );
+    const words = Array.isArray(values)
+      ? values.map((entry: any) => Number(entry?.value))
+      : [];
+    const flags = words[1];
+    const pointer = words[2];
+    const length = words[3];
+    // Constant NSString records use 0x7c8 for byte strings and 0x7d0 for
+    // UTF-16 strings. Reject arbitrary data that merely shares the section.
+    if (
+      (flags !== 0x7c8 && flags !== 0x7d0) ||
+      !Number.isSafeInteger(pointer) || pointer < 0 ||
+      !Number.isSafeInteger(length) || length < 0 ||
+      (length > 0 && pointer === 0)
+    ) {
+      cache.set(addr, undefined);
+      return undefined;
+    }
+
+    const string = this.readCFStringPayload(
+      pointer,
+      length,
+      flags === 0x7d0,
+    );
+    cache.set(addr, string);
+    return string;
+  }
+
+  private readCFStringPayload(
+    pointer: number,
+    length: number,
+    wide: boolean,
+  ): string | undefined {
+    if (length === 0) return "";
+    const byteLength = length * (wide ? 2 : 1);
+    if (
+      !Number.isSafeInteger(byteLength) || byteLength <= 0 ||
+      byteLength > 16 * 1024 * 1024 ||
+      !Number.isSafeInteger(pointer + byteLength)
+    ) {
+      return undefined;
+    }
+    const payload = this.cmdJson(
+      `pxj ${byteLength} @ 0x${pointer.toString(16)}`,
+    );
+    if (!Array.isArray(payload) || payload.length !== byteLength) {
+      return undefined;
+    }
+    const bytes = payload.map(Number);
+    if (
+      bytes.some((byte) => !Number.isInteger(byte) || byte < 0 || byte > 255)
+    ) {
+      return undefined;
+    }
+
+    const chunks: string[] = [];
+    const unitsPerChunk = 4096;
+    for (let start = 0; start < length; start += unitsPerChunk) {
+      const end = Math.min(length, start + unitsPerChunk);
+      let chunk = "";
+      for (let i = start; i < end; i++) {
+        const codeUnit = wide
+          ? bytes[i * 2] | (bytes[i * 2 + 1] << 8)
+          : bytes[i];
+        chunk += String.fromCharCode(codeUnit);
+      }
+      chunks.push(chunk);
+    }
+    return chunks.join("");
+  }
+
+  private cfStringSectionAt(
+    addr: number,
+  ): { start: number; end: number } | undefined {
+    if (!(this as any)._cfStringSections) {
+      const sections = this.cmdJson("iSj");
+      (this as any)._cfStringSections =
+        (Array.isArray(sections) ? sections : [])
+          .filter((section: any) =>
+            /(?:^|\.)__cfstring$/i.test(String(section?.name || ""))
+          )
+          .map((section: any) => {
+            const start = Number(section.vaddr ?? section.paddr);
+            const size = Number(section.vsize ?? section.size);
+            return { start, end: start + size };
+          })
+          .filter((section: any) =>
+            Number.isSafeInteger(section.start) &&
+            Number.isSafeInteger(section.end) && section.end > section.start
+          );
+    }
+    return ((this as any)._cfStringSections as Array<{
+      start: number;
+      end: number;
+    }>).find((section) => addr >= section.start && addr < section.end);
+  }
+
+  private binaryPointerWidth(): number {
+    if (!(this as any)._binaryPointerWidth) {
+      const bits = Number(this.cmdJson("ij")?.bin?.bits) || 64;
+      (this as any)._binaryPointerWidth = bits <= 32 ? 4 : 8;
+    }
+    return (this as any)._binaryPointerWidth;
+  }
+
   /**
    * Resolve a Mach-O selector reference. A value loaded from __objc_selrefs is
    * a pointer to a C string in __objc_methname, not the string address itself.
@@ -478,8 +606,7 @@ export class Radare2Client implements Radare2Interface {
     if (/objc_methname/i.test(section.name)) {
       selector = this.getStringAt(addr)?.string;
     } else if (/objc_selrefs/i.test(section.name)) {
-      const bits = Number(this.cmdJson("ij")?.bin?.bits) || 64;
-      const width = bits <= 32 ? 4 : 8;
+      const width = this.binaryPointerWidth();
       const values = this.cmdJson(
         `pv${width}j 1 @ 0x${addr.toString(16)}`,
       );

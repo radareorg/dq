@@ -1,0 +1,9 @@
+# Darwin arm64 passes unnamed CoreFoundation format arguments through outgoing
+# stack slots, even though the fixed arguments use x0-x2.
+binary: BatteryLife-darwin-arm64
+function: sym.func.1000131cc
+lang: objc
+checks:
+  - matches: 'CFStringAppendFormat\s*\(\s*[^,]+,\s*0\s*,\s*@" %@"\s*,\s*[^,)]+\s*\)'
+  - matches: 'CFStringCreateWithSubstring\s*\([^;\n]*CFRangeMake\s*\('
+  - lacks-match: 'CFStringCreateWithSubstring\s*\(\s*\)'

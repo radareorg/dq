@@ -1,0 +1,10 @@
+# Native BatteryLife fixture exercises Objective-C rendering of constant
+# CFString records from Mach-O's __cfstring section.
+binary: BatteryLife-darwin-arm64
+function: method.mainView.createArray
+lang: objc
+checks:
+  - has: '@"voltage"'
+  - has: '@"cycleCount"'
+  - has: '@"batteryTemp"'
+  - lacks: "cstr."

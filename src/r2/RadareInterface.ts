@@ -184,6 +184,9 @@ export interface Radare2Interface {
    */
   getStringAt?(addr: number): { string: string; offset?: number } | null;
 
+  /** Resolve a constant CoreFoundation string object to its text. */
+  getCFStringAt?(addr: number): string | undefined;
+
   /** Resolve an address in Mach-O Objective-C selector metadata. */
   getObjCSelectorAt?(addr: number): string | undefined;
 

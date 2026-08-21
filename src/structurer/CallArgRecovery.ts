@@ -4,6 +4,7 @@
 import {
   AssignExpression,
   ConstantExpression,
+  instructionExprs,
   IRConstant,
   IRInstruction,
   IRMemoryRef,
@@ -306,6 +307,13 @@ export class CallArgRecovery {
     const value = Number(src.value);
     if (!Number.isFinite(value)) return undefined;
 
+    const cfString = this.r2?.getCFStringAt?.(value);
+    if (cfString !== undefined) {
+      const literal = new ConstExpr([0, 0], cfString);
+      literal.literalKind = "cfstring";
+      return literal;
+    }
+
     const name = (this.r2 as any)?.getNameAt?.(value);
     if (typeof name === "string" && name.startsWith("str.")) {
       return new VarRefExpr([0, 0], name);
@@ -396,7 +404,7 @@ export class CallArgRecovery {
     const limit = 500;
     const found = new Map<string, any>();
 
-    for (let j = callIdx - 1; j >= 0 && j >= callIdx - limit; j--) {
+    scan: for (let j = callIdx - 1; j >= 0 && j >= callIdx - limit; j--) {
       const prev = insts[j];
       if (
         options.stopAtCall &&
@@ -406,9 +414,10 @@ export class CallArgRecovery {
       }
       if (prev.opcode === IROpcode.Cmov) continue;
 
-      if (prev.expr instanceof AssignExpression) {
-        const dst = (prev.expr as AssignExpression).dst;
-        const src = (prev.expr as AssignExpression).src;
+      for (const effect of instructionExprs(prev).slice().reverse()) {
+        if (!(effect instanceof AssignExpression)) continue;
+        const dst = effect.dst;
+        const src = effect.src;
         if (dst instanceof RegisterExpression) {
           const rname = dst.register.name;
           if (
@@ -431,7 +440,9 @@ export class CallArgRecovery {
             } else {
               found.set(rname, mapExprFn(src));
             }
-            if (this.haveAtLeastNArgs(found, recoveryOrder, minimumArgs)) break;
+            if (this.haveAtLeastNArgs(found, recoveryOrder, minimumArgs)) {
+              break scan;
+            }
           }
         }
       }

@@ -55,6 +55,13 @@ const r: [number, number] = [0, 0];
     "objc class receivers are shared with Swift rendering",
     classMessage === "Widget.shared()",
   );
+
+  const cfString = new ConstExpr(r, "voltage");
+  cfString.literalKind = "cfstring";
+  assert(
+    "CFString literals reuse ordinary Swift string spelling",
+    g.generateExpression(cfString) === '"voltage"',
+  );
 }
 
 // Signature and types
