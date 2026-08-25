@@ -1,290 +1,240 @@
-# Reflow — next steps (updated 2026-08-21)
+# Reflow — next roadmap (updated 2026-08-25)
 
-Ordered plan; numbers in parentheses reference SMELL.md entries. The
-2026-08-17..19 history (test harness, ESIL lifter fixes, heuristic
-removal, arch centralization, switch/loop/csel structuring, the
-nested-control-flow corpus, dead-code sweep) lives in git log — suite
-state after all of it: 32 PASS / 0 FAIL / 0 XFAIL.
+This file contains unresolved work only. Completed work belongs in git history.
+Tasks are ordered by dependency and by how likely the current behavior is to
+produce a wrong decompilation.
 
-## Up next (priority order)
+Target pipeline:
 
-P1. DONE — tbz/tbnz sign-test conditions (see S2).
-P2. DONE (2026-08-19): sumArray trio fixed. (a) constantRegisterValue
-    Before now bails without a program point and stops at control flow
-    (it was resolving x0=arg1 to a spurious reloc during loop-init
-    mapping); (b) ESIL tmp temporaries are captured and substituted so
-    post-index loads no longer leak a bare `tmp`; (c) registerRead
-    BeforeRewrite treats a non-prologue self-update (acc = acc + v) and
-    any control-flow read as a use, keeping the accumulator init alive
-    instead of renaming later reads to arg1. Suite unchanged (34/1).
-    Residual polish: the count load still hoists into the for-init and
-    `x8 = (8 + (x8 + 0))` is not simplified — const-fold + loop-region
-    cleanup, minor.
-P3. S6 consumer: render `*(self + off)` as self.field using
-    getClassFacts offsets for known methods.
-P4. DONE (2026-08-21): direct two-register Swift String returns
-    (payload+discriminator in x0/x1) are composed through paired csel
-    trees, unlocking classify and String signatures. Cross-call result
-    threading remains under S8/S7 before call chaining can be rebuilt.
-P5. H1: commit the pending r2 plugin_cs.c zero-extend fix; bump the
-    CI pin when a release carries it.
-P6. JNI: land the upstream `aaa` signature-durability fix described in J1,
-    then consume r2's typed interface-slot facts as JNI-005..008 arrive.
+```text
+radare2 facts -> checked CFG -> machine IR -> SSA/effects/types
+               -> derived regions -> AST -> printer -> optional r2 export
+```
 
-## Housekeeping
+## P0 — Stop producing false results
 
-H1. CI runs r2 6.2.0, which predates two local r2 commits reflow can
-    benefit from: c90da12ec4 (switchop emits daddr/baddr/dsize/amount —
-    reflow's SwitchInfo.table* facts stay empty without it) and the
-    arm64 zero-extend ESIL work incl. the cmp/cmn/tst clobber fix
-    (still UNCOMMITTED in ~/prg/radare2 plugin_cs.c — commit it).
-    Reflow tolerates both absences, but CI exercises a meaningfully
-    different r2 than local: bump R2V/CI_R2V (ci.yml + test/Makefile)
-    once a release carries them, and re-verify 19a's switchop coverage
-    on linux-x64 at that point.
+### P0.1 Preserve traps and unsupported instructions
 
-## JNI target (2026-08-21)
+- [ ] Stop `CFGNormalizer` from deleting trap guards and trap-only blocks.
+- [ ] Add distinct machine operations for `Trap`, `UnknownValue`, and
+      `Unimplemented`. Keep `UnknownEffect` for instructions whose writes or
+      side effects cannot be described.
+- [ ] Keep trap and unknown paths in CFG, dominance, dataflow, and structuring.
+      A concise printer may hide a trap only as a late display option and must
+      emit a diagnostic when it does.
+- [ ] Move ARC and other runtime-call removal after control-flow recovery so
+      readability options cannot change the program being analyzed.
+- [ ] Add regressions for overflow checks, bounds traps, missing ESIL, and
+      unsupported instructions. Unsupported input may make output less useful,
+      but must not invent a value or discard an effect.
 
-J1. BLOCKED UPSTREAM: radare2's new JNI-001..003 analysis discovers constant
-    JNINativeMethod tables and materializes descriptor-derived prototypes, but
-    `aaa` subsequently runs variable recovery after the JNI pre-analysis hook
-    and overwrites those exact signatures. `aa` keeps all implicit and Java
-    arguments; `aaa` can reduce the same function to one observed argument.
-    Raw `anal/jni` table/method metadata survives, so Reflow currently overlays
-    that descriptor as an authoritative signature. Fix the hook/recovery order
-    or preserve address-linked prototypes in radare2 and add an `aaa` command
-    regression before removing this compatibility overlay.
-J2. DONE: `semantics/JNI.ts` owns strict descriptor parsing, target-width JNI
-    typedefs, lifecycle/native prototypes, interface-slot facts, and contextual
-    constants. `JNICallResolver` recognizes the two-dereference JNIEnv/JavaVM
-    dispatch shape, disambiguates shared offsets by receiver/context, recovers
-    fixed arguments, and renders canonical C JNI calls. Compact NewStringUTF /
-    GetVersion, real JNI_OnLoad (GetEnv/FindClass/RegisterNatives), dynamic
-    registration, and CameraX GetDirectBufferAddress fixtures cover the slice.
-J3. UPSTREAM NEXT: radare2 JNI-005..008 should provide typed JNIEnv/JavaVM
-    tables, indirection, slot hints, and indirect-call prototypes. Prefer those
-    durable facts over Reflow's bounded structural resolver when available.
-    JNI-009/010 then supply exact exported Java_* argument descriptors; until
-    then Reflow restores only the mandatory env/receiver and retains observed
-    trailing arguments without inventing their Java types.
-J4. Reflow polish: thread JNI reference results through CFG joins/out-parameters
-    (notably FindClass -> RegisterNatives and GetEnv's `void **`), consume dead
-    table-load scaffolding after semantic dispatch recovery, and recover the
-    GetStringUTFChars/ReleaseStringUTFChars flow in RenderScript nLoadSO.
+### P0.2 Replace unsafe constant propagation
 
-## Switch leftovers (12)
+- [ ] Remove `ConstProp` from the default `passes` setting immediately.
+- [ ] Replace JavaScript `number` and 32-bit bitwise evaluation with exact-width
+      `bigint` evaluation. Mask results to their operation width and distinguish
+      signed and unsigned comparisons, division, remainder, and shifts.
+- [ ] Fold only pure operations whose inputs, width, and interpretation are all
+      known. Division by zero and unsupported operations must remain explicit.
+- [ ] After SSA exists, propagate constants through definition/use links instead
+      of sharing one value map across blocks.
+- [ ] Add property tests against a small exact-width reference evaluator.
 
-DONE 19c-e (2026-08-19): fallback detectors read branch register, dst
-    register and lsl shift from opex operands (text regexes remain only
-    as the no-opex fallback); selector recovery anchors on switchop.addr
-    (nearest evidence at or before the dispatch); new opex-only unit
-    test for the signed-offset ldrsw variant; new x86-64 jump-table spec
-    (prebuilt switch-jmptab-x64 Mach-O — r2 switchop drives recovery on
-    x86 too); switch-sparse-O2 now demands every case value compared and
-    a real if-tree/switch shape. Suite: 33 PASS / 0 XFAIL. Still open:
-    delete the detectors outright once CI proves r2 always emits
-    switchop (H1); x86 switch quality items — the selector renders as a
-    memory token and tail-call pushes leak rsp stores (documented in
-    the spec).
+### P0.3 Make r2 export opt-in
 
-## Structure
+- [ ] Change the default to `export=false` and verify that normal decompilation
+      sends no rename, signature, or type commands to radare2.
+- [ ] Replace the boolean export switch with `preview`, `safe`, and `force`
+      modes. `safe` may write only high-confidence facts into unknown or
+      unlocked locations.
+- [ ] Track the source, confidence, and lock state of every exported name,
+      signature, and type so inferred data cannot later look authoritative.
 
-24. Continue the SemanticAstBuilder direction: Structurer should stop
-    re-scanning currentInsts inside InstructionMapper/ExprMapper/
-    CallArgRecovery and consume precomputed FunctionFacts; remove the
-    `(this as any)` property bags. Most of this week's subtle bugs
-    (phi-arg folding, csel chains, return-expr grabs) lived in exactly
-    those ad-hoc backward scans. Grow the corpus (25) first so the
-    refactor has a safety net.
-27. StackSlot frame-base names are centralized (canonicalFrameBase) but
-    not yet instance/profile-derived; slot identity strings are shared
-    across modules and need a careful key migration. (Phase 3 leftover)
+### P0.4 Model calls and memory writes as real effects
 
-## Swift target (2026-08-19)
+- [ ] Extend the calling-convention description with argument and result
+      storage, preserved and clobbered ranges, stack change, and memory behavior
+      (`none`, `read`, `write`, or `unknown`).
+- [ ] Apply conservative call clobbers to reaching definitions now; do not let
+      caller-saved registers or outgoing stack arguments survive a call without
+      proof.
+- [ ] Treat calls, stores, volatile accesses, and unknown instructions as
+      ordered effects that participate in dataflow and alias invalidation.
+- [ ] Attach recovered inputs and results to each call operation, including
+      multi-register results, instead of reconstructing them later from nearby
+      instructions.
+- [ ] Use `varargs`, `func-ptr`, Swift chained calls, and JNI out-parameters as
+      end-to-end acceptance cases.
 
-The Swift renderer exists (pdqe.lang=swift: repeat/while, switch
-without breaks + explicit fallthrough, labeled-do continue lowering for
-for-loops, .pointee derefs, goto as comments; unit-tested in
-swift-codegen-test). Real swiftc -O binaries (test/bin/swift, source
-committed) expose what decompiling Swift actually needs — evidence per
-item, roughly in dependency order:
+## P1 — Build a precise machine IR
 
-S1. DONE (2026-08-19): per-function swift self/error registers. Two
-    bugs fixed: the sdb key is `cc.swift.self` (namespace anal/cc), NOT
-    `swift.self` (was reading empty), and getters/setters have no afcrj
-    args so the `cc.args.length` guard skipped applying self-only
-    conventions — now applied when args OR self is present. cc.swift.
-    error (x21) is read too. Verified: Counter.count getter decompiles
-    to `return self.count`, setter to `swift_beginAccess((self + 16),
-    ...)`. (increment stays messy — resilient vtable dispatch, a
-    separate recovery gap.)
-S2. DONE (2026-08-19): CFGNormalizer.dropTrapGuards removes
-    conditional branches whose doomed edge lands on a brk-only block
-    (Swift/Rust overflow checks) and prunes the orphaned trap blocks
-    (provenance trap-guard-elided). Point.norm1 structures into
-    if/else now instead of goto soup; C corpus unaffected. Follow-up
-    fixes landed the same day: diamond arm ordering now uses the
-    branch's structured jump field (operands[0] is the TESTED REGISTER
-    for cbz/tbz, so the old lookup silently swapped arms), the return
-    scan falls back to the flattened instruction list bounded by
-    control flow (trap elision can leave ret alone in its block), and
-    postProcessIR's (const - reg) -> (reg - const) swap was DELETED —
-    a pre-Phase-2 compensation hack that corrupted every genuine
-    negation (negs rendered 0-w9 as w9-0). norm1 now shows correct
-    arms, correct negations and `return (x8 + x9)`. Remaining: tbz's
-    lifted expression flattens to a bare pc-assign losing its
-    condition (the y-half negate renders unconditionally) — the
-    conditional-goto mapping must rebuild the condition from condCode
-    when the ESIL conditional was flattened.
-    DONE (2026-08-19, late): the tbz condition was not "flattened" —
-    directBranchCondition REJECTED bit 63 (its 2^bit guard stopped at
-    52), so branchFactAt failed and the branch fell through to a bare
-    pc-assign that the prologue filter ate. Top-bit tests now render
-    as sign comparisons (tbnz x,63 -> x < 0), bits 53..62 use the
-    exact (x >> bit) & 1 form, and a new dropFallthroughGotos pass
-    removes if-arm gotos that target the directly following statement.
-    Point.norm1 decompiles semantically exactly; swift-norm1 PASSES.
-S3. Packed values: DONE for scalars AND small-string halves
-    (2026-08-19). postProcessIR folds mov/movk chains through a BigInt
-    block-constant tracker (values stored as bigint end to end, so
-    64-bit discriminated halves keep full precision) and annotates
-    printable packed immediates. packedAsciiString recognizes the Swift
-    small-string discriminator (top byte 0xE0|len) and strips it so both
-    halves decode: PasswordCheck's compare reads `wrappedValue.getter()
-    == /* "password" */ && x20 == /* "123" */` — the "password123" check
-    is legible. DONE follow-up (2026-08-21): SwiftABI composes direct
-    two-register String returns from x0/x1, zips matching csel trees and
-    decodes their (payload, discriminator) leaves. classify() now renders
-    the "zero"/"small"/"big" String select and swift-classify PASSES.
-    Remaining: thread multi-register String values across call results so
-    chained calls can be reconstructed (S8/S7), and collapse PasswordCheck's
-    paired input comparisons into one `input == "password123"` expression.
-S4. BLOCKED (2026-08-19): naming Point.norm1's packed halves x/y needs
-    the struct field LAYOUT, which r2's icj reports as offset 0x0 for
-    struct (non-class) fields — only class fields get real offsets via
-    the objc-lang duplicate. The demangled signature gives field NAMES
-    (x, y) but not their bit positions. Would need Swift field-
-    descriptor metadata parsing; deferred. norm1 already decompiles
-    correctly (swift-norm1 PASSES), just with arg1/(arg1>>32) instead
-    of self.x/self.y.
-S5. DONE (2026-08-19): PrologueEpilogueFilter.removeRuntimeNoiseCalls
-    drops standalone ARC/exclusivity runtime calls (swift_retain/
-    release/bridgeObject*/beginAccess/endAccess/objc_*); enabled by
-    default, keep them with pdqe.elide.arc=false.
-S9. DONE (2026-08-19): Swift/C++ symbol readability. analyzeAll enables
-    bin.demangle.trylib so r2 returns full demangles (SwiftUI.App.main()
-    -> ()) instead of its truncated internal form. New
-    utils/SymbolName.ts humanizeSymbolName strips static/(extension in
-    X)/arg-lists/return-types, maps r2 abbreviated tails (_...g_ ->
-    .getter, _...s_ -> .setter), collapses doubled dots, shortens
-    400-char closure thunks to `<mod>.thunk`, and renders LLVM coverage
-    counters as `profc_<sym>`. Gated by pdqe.humanize
-    (unset -> default ON for the swift renderer, OFF elsewhere; set
-    true/false to force). Wired into both renderers (C folds to
-    underscores via symbolToCIdentifier, Swift keeps dots).
-    PrologueEpilogueFilter.removeRuntimeNoiseCalls now also elides
-    __profc/__covrec instrumentation RMW. Unit-tested (symbol-name-test).
-    The PasswordCheck ContentView.body function went from a 400-char
-    mangled name + counter walls to `func closure.thunk` with readable
-    SwiftUI.State.wrappedValue.getter/setter calls. Residual: orphaned
-    `x9 = x9 + 1` counter increments survive (their profc load/store
-    elided but the bump isn't DCE'd), and one aav-named counter escapes
-    the regex — cosmetic, a DCE pass would finish it.
+### P1.1 Values, storage, and operations
 
-S6. DONE (2026-08-19): self.field naming for class methods.
-    ExprMapper.selfFieldAccess renders `*(self + off)` as `self.field`
-    using getClassFacts offsets (from the objc-lang icj duplicate);
-    Structurer threads the current method's class fields into the
-    mapper context via selfClassFieldsFor. Counter.count getter -> 
-    `return self.count`. Original foundation note: — Radare2Client.getClassFacts()
-    merges `icj` entries (swift entries carry field names+types,
-    the objc duplicates carry OFFSETS: Counter.count @0x10,
-    name @0x18). Consumers to build: name `*(self + 0x10)` as
-    field access, attach demangled Class.method names + self to
-    signatures, group methods per class in pdqa output.
-S8. loops.swift findings (test/bin/swift, 2026-08-19):
-    - for-in over Array: count loads from [arr+0x10], elements from
-      arr+0x20 — sumArray structures as a for loop with continue, but
-      (a) the count load mis-folds into an unrelated reloc ref, (b)
-      post-indexed `ldr x10, [x8], 8` leaks a raw `tmp` into output,
-      (c) the accumulator `mov x0, 0` init is dropped and later x0
-      reads get renamed to arg1 — renameInputRegisters needs
-      path-aware overwrite tracking.
-    - chained calls (s.uppercased().trimmingCharacters(...).count)
-      appear as a readable call SEQUENCE; re-chaining them needs the
-      multi-register call-result threading from S7 before their values
-      can be re-chained.
-    - dictionaries (wordLengths) and closures devolve into runtime
-      calls + metadata churn; blocked on S7.
-    - sumRange/guarded were fully inlined into main: per-function
-      decompilation cannot show them at -O, another S7 motivation.
-S7. Inlined-construct resynthesis (the redesign item): swiftc -O
-    inlines constructors (allocObject + metadata + field stores should
-    render as `Counter(name: "main")`) and passes closures as
-    (function, context) pairs — rendering the referenced thunk inline
-    as a lambda block needs cross-function AST embedding, which the
-    current one-function-at-a-time Structurer cannot express yet.
+- [ ] Give every operation a unique sequence ID and every computed value an SSA
+      `ValueId`; the current address/opcode ID is not unique enough.
+- [ ] Introduce `StorageLocation { space, offset, bitWidth }` and explicit
+      register, RAM, stack, constant, temporary, and code address spaces.
+- [ ] Normalize loads, stores, calls, branches, phi values, zero/sign extension,
+      truncation, piece/subpiece and pointer arithmetic, traps, and unknown
+      operations.
+- [ ] Record result width, signed interpretation, memory access width,
+      endianness, and per-operation reads, writes, and side effects.
+- [ ] Keep frontend-specific ESIL and instruction details behind a lifting
+      adapter; common CFG, dataflow, and structuring code should consume only
+      normalized operations and provenance.
 
-S10. DONE (2026-08-19): AST dead-code elimination for the Swift/noise
-     case. PrologueEpilogueFilter.eliminateDeadCode (run late in the
-     Structurer) does two things: (a) dropCounterTriples removes
-     `t = *G; t = t+1; *G = t` LLVM-coverage RMW triples over a global
-     address token, and (b) removeWriteOnly iteratively deletes locals
-     never read anywhere in the function (genuineReads excludes a
-     variable's own self-updates, so orphaned counter increments and
-     callee-saved register spills go). Removal is restricted to
-     clearly-redundant value shapes (constants, register copies, dead
-     loads, self-updates) via isRemovableDeadValue — a computation over
-     OTHER live inputs (`x = argc & 7`) is preserved so a mis-recovered
-     real result is never silently dropped (this guard is what keeps
-     array-index green). Gated by pdqe.deadcode (default on; false to see raw statements). PasswordCheck body went from ~30 lines of
-     spills + counter churn to a legible password compare. Suite 34/1.
-     DONE follow-up (2026-08-19): collapseSpillRestores copy-propagates
-     a slot written once from a register and read only to restore a
-     register (`slot = R1; R2 = slot` -> `R2 = R1`, spill dropped,
-     identity removed), so `var_20h = self; x20 = var_20h` collapses and
-     x20 keeps flowing as self (the setter is now one clean line). A
-     bare initializer-less decl no longer counts as a write (that was
-     inflating the slot's write count to 2 and blocking the collapse).
-     Residual: PasswordCheck's `var x20 = var_20h_2` restores a slot
-     whose spill store was already DCE'd (0 writes), a different pattern
-     not matched by the single-def collapse.
+Exit criterion: every lifted instruction is either described at machine level
+or visibly marked unsupported without depending on AST or output-language rules.
 
-## DONE — Phase 6 corpus round 1 (2026-08-19)
+### P1.2 Finish storage identity migration
 
-Eight C programs, one construct each (test/bin/{struct-multi,union-tag,
-enum-switch,array-2d,varargs,float-math,func-ptr,unsigned-cmp}). Two
-PASS, six landed as documented XFAILs each pinning a distinct real bug:
-- struct-multi: PASS (compiler SROAs the struct; scalar sum/return
-  recover cleanly).
-- float-math: PASS after a fix — FP ESIL ops (F+/F-/F*/F/ and the
-  conversions I2D/D2I/D2F/F2D) now lift (was unlifted; F/ operand order
-  matched to r2's dst/src), FP-register constants decode to their double
-  value in a comment (2.0/1.5/3.0). New esil-parser unit tests cover it.
-- union-tag XFAIL: the *100 constant is dropped in the multiply fold
-  (first printf arg becomes argc * undefined-w8).
-- enum-switch XFAIL: string-pointer table (puts(table[c])) not
-  devirtualized, case literals lost (same class as if-chain/S3).
-- array-2d XFAIL: nested loops recover, but modulo-by-constant shows the
-  multiply-high magic instead of `% 3`, and stack-canary epilogue leaks.
-- varargs XFAIL: the variadic call loses all its arguments.
-- func-ptr XFAIL: indirect call through a register renders as `x2(...)`
-  with wrong/lost args and no callee identity.
-- unsigned-cmp XFAIL: unsigned `> 100` recovers, but the signed `< 0`
-  branch tests an undefined w19 (the second condition's input is lost).
-Suite: 36 PASS / 7 XFAIL. Each XFAIL is a concrete next target; the
-recovery bugs (union constant fold, varargs args, indirect-call args,
-unsigned-cmp phi) are the same class task 24 would harden.
+- [ ] Derive stack and frame bases from the active architecture/register profile
+      instead of global canonical names.
+- [ ] Replace shared stack-slot strings with `StorageLocation` keys throughout
+      reaching definitions, memory lifting, call recovery, and local naming.
+- [ ] Include index, scale, width, address space, and unknown-alias state in
+      memory identity; never reduce general memory to `base:offset`.
 
-## Phase 6 — grow the corpus
+## P2 — Verify the CFG and implement SSA
 
-25. Add test programs, one construct each, with goldens per arch:
-    struct field access beyond one field, unions, enums, arrays with
-    computed indices, int64/unsigned/signedness edge cases, function
-    pointers, varargs, floats, string ops (strcmp/memcpy). Prioritize
-    the ones that exercise untested passes (ConstProp, MemoryLifting,
-    DeadCodeElim, CCodeGenerator). With zero XFAILs, every new program
-    either passes or documents the next real bug.
-26. Add unit tests for the untested structurer/passes modules as their
-    code is touched; decide whether the Python backend is kept (then
-    test it) or deleted.
+### P2.1 Checked graph analyses
+
+- [ ] Add a CFG verifier for reachable entry, reciprocal predecessor/successor
+      edges, valid targets, terminators, and switch edges.
+- [ ] Provide shared dominator, postdominator, dominance-frontier, backedge, loop
+      exit, and irreducible-edge analyses instead of recomputing local variants.
+- [ ] Keep the input CFG unchanged and verify it after every graph transform.
+      Existing symmetric edge ownership and loop metadata should be reused.
+
+### P2.2 SSA and memory state
+
+- [ ] Implement pruned SSA with one explicit phi input for every CFG
+      predecessor and dominance-tree renaming with correctly balanced stacks.
+- [ ] Model partial-register writes as overlapping storage ranges, including
+      architecture rules such as ARM64 32-bit writes zeroing the upper half.
+- [ ] Add conservative memory/effect tokens so aliasing stores and calls define
+      new memory state.
+- [ ] Insert ABI clobber definitions at calls and make call arguments/results use
+      the SSA values assigned to their declared storage.
+- [ ] Replace fixed iteration limits in dataflow with a worklist that either
+      converges or reports a clear failure.
+
+Exit criterion: joins and loops retain every reaching alternative, and a value
+cannot survive a call or possible aliasing store without proof.
+
+## P3 — Structure only proven control flow
+
+### P3.1 Replace address-based AST recovery
+
+- [ ] Preserve the checked CFG and build a separate region graph for
+      structuring.
+- [ ] Recover single-entry/single-exit regions from dominance and postdominance,
+      loops from verified backedges/membership/exits, and switches from CFG case
+      edges.
+- [ ] Emit labels and `goto` for irreducible or unproven edges instead of
+      choosing the nearest statement by address.
+- [ ] Make `InstructionMapper`, `ExprMapper`, `CallArgRecovery`, and JNI recovery
+      consume `FunctionFacts`/SSA facts instead of rescanning `currentInsts`.
+- [ ] Replace `(this as any)` state and loose instruction property bags with a
+      typed per-function context and typed instruction provenance.
+- [ ] Separate correctness transforms from cosmetic AST cleanup. Turning off
+      cleanup may change readability, never branches, calls, effects, or return
+      values.
+
+### P3.2 Add pass contracts
+
+- [ ] Add a pass manager whose passes declare their name, phase, requirements,
+      preserved and invalidated analyses, scope, repeat policy, iteration limit,
+      change count, and verification hook.
+- [ ] Do not catch a failed pass and continue with possibly damaged IR. Reject
+      the transform, return to the last checked form, or stop that function with
+      a diagnostic.
+- [ ] Break remaining large fixpoint rewrites into small named transforms with
+      focused tests and justified convergence rules.
+
+## P4 — Unify types and keep printers independent
+
+- [ ] Replace the `TypeInfo`, `TypeDescriptor`, and `any` mixture with one type
+      lattice covering unknown, signed/unsigned integers, pointers, arrays,
+      structs, functions, and conflicting constraints.
+- [ ] Keep storage width separate from source-language type and propagate type
+      constraints over SSA before AST creation.
+- [ ] Attach source, confidence, and lock state to inferred names and types;
+      preserve user- and radare2-locked facts.
+- [ ] Separate target/runtime conventions (native, Swift, Dart, JNI) from the
+      selected printer. Choosing C, Swift, Dart, or Python output must not change
+      recovered control flow, calls, arguments, or machine types.
+
+## P5 — Tests and remaining real-binary gaps
+
+### P5.1 Verification layers
+
+- [ ] Add machine-operation and ESIL microtests as each operation is introduced.
+- [ ] Add CFG/SSA invariant tests for diamonds, loops, irreducible graphs,
+      partial registers, calls, multi-result calls, and aliasing stores.
+- [ ] Keep end-to-end specs checking both required and forbidden output; add one
+      focused construct at a time and do not rebuild committed test binaries.
+- [ ] Add fixtures that force real multi-field memory access and common string
+      operations such as `strcmp`/`memcpy`; scalarized struct/union fixtures do
+      not cover those paths.
+- [ ] Keep `array-2d`, `varargs`, and `func-ptr` as expected failures until their
+      exact-width arithmetic, ABI, and indirect-call requirements are met.
+- [ ] Decide whether the Python backend is supported. If yes, give it parity
+      tests; otherwise remove it instead of carrying an unverified printer.
+
+### P5.2 radare2 and switch integration
+
+- [ ] H1 upstream: land the pending ARM64 zero-extension/cmp/cmn/tst ESIL fix,
+      then bump the CI radare2 version only after a release includes both it and
+      complete switch-table facts.
+- [ ] Re-run the full corpus on the pinned and current supported radare2 versions
+      and reconcile every ordinary failure before calling the baseline clean.
+- [ ] Remove Reflow's fallback switch detectors once supported radare2 versions
+      always provide switch facts.
+- [ ] Fix x86 switch selector rendering that leaks a memory token and remove
+      stack-pointer stores leaked by tail-call pushes.
+
+### P5.3 JNI follow-ups
+
+- [ ] J1 upstream: keep the descriptor overlay until radare2 preserves exact JNI
+      prototypes through `aaa`; remove it only with an upstream regression test.
+- [ ] J3 upstream: consume typed JNIEnv/JavaVM tables, slot hints, indirect-call
+      prototypes, and exact exported Java descriptors as those facts land.
+- [ ] J4 local: carry JNI reference results through joins and `void **`
+      out-parameters, remove dead table-load scaffolding after call recovery, and
+      recover GetStringUTFChars/ReleaseStringUTFChars value flow.
+- [ ] Remove stale `status: broken` markers from JNI specs only after both CI and
+      the supported local radare2 version pass them consistently.
+
+### P5.4 Swift follow-ups
+
+- [ ] Carry multi-register Swift values across calls so chained calls can use
+      the actual previous result.
+- [ ] Parse Swift field-descriptor metadata before naming packed struct halves;
+      do not guess offsets from demangled field names.
+- [ ] After the per-function SSA/region pipeline is stable, add cross-function
+      support for inlined constructors and `(function, context)` closures.
+- [ ] Treat dictionary/closure recovery as dependent on that cross-function
+      work, not as more runtime-call pattern matching.
+- [ ] Use class and method facts to recover resilient vtable calls, attach the
+      correct class/self signatures, and group methods in program-wide output.
+- [ ] Use proven value joining to combine PasswordCheck's two small-string
+      comparisons, and SSA liveness to remove remaining coverage-counter and
+      dead-restore artifacts.
+- [ ] Clean up `sumArray` only after exact-width folding and region recovery can
+      keep the count load out of the loop initializer and simplify redundant
+      address arithmetic without another output pattern.
+
+## Implementation rules
+
+- Keep one common pipeline; do not duplicate optimization pipelines per
+  frontend or printer.
+- Never remove trap/exception paths or unsupported effects to improve output.
+- Use verified phi placement and SSA renaming; do not copy Garlic's incomplete
+  join and rename behavior.
+- Prefer typed IR/AST nodes and owned graph copies over shallow copies, tagged
+  `any` data, and giant printer switches.
+- Do not copy Ghidra's large registration, serialization, global-service, or
+  magic-iteration machinery; adopt its correctness contracts in smaller forms.
+- Defer parallel function decompilation until shared metadata is immutable and
+  the checked pipeline above is stable.
