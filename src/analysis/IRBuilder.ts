@@ -273,7 +273,8 @@ export class IRBuilder {
             typeof ref?.addr === "number"
           );
           if (callRef) {
-            const target = this.r2.getNameAt?.(callRef.addr);
+            const target = this.r2.getJavaMethodAt?.(callRef.addr) ??
+              this.r2.getNameAt?.(callRef.addr);
             if (target) (inst as any).callTarget = target;
             (inst as any).callTargetAddr = callRef.addr;
           }

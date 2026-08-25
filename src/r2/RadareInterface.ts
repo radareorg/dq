@@ -169,6 +169,9 @@ export interface Radare2Interface {
   /** Raw (mangled) symbol name at an address, e.g. `_$s4main...F`. */
   getMangledName?(addr: number): string | undefined;
 
+  /** Exact DEX method name at an address, including its JVM descriptor. */
+  getJavaMethodAt?(addr: number): string | undefined;
+
   /**
    * Fetch r2's static ESIL access facts for a function (`aeafj @ addr`).
    */

@@ -5,6 +5,7 @@ import { CallExpr } from "../ast/HighLevelAST.ts";
 
 export type CallSiteConfidence = "high" | "medium" | "low";
 export type CallSiteProvenance =
+  | "instruction-operands"
   | "reaching-def-register"
   | "reaching-def-stack"
   | "conditional-move"

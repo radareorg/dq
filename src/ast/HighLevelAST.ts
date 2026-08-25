@@ -527,6 +527,10 @@ export class CallExpr extends ExprNode {
   readonly kind = AstKind.Call;
   /** ABI register that receives this call's scalar result, when known. */
   returnStorage?: string;
+  /** Source instruction call flavour, e.g. `invoke-static` or `invoke-super`. */
+  callKind?: string;
+  /** JVM descriptor allocated by a Dalvik `new-instance`/`new-array`. */
+  allocationType?: string;
   constructor(
     addrRange: AddrRange,
     public func: string,

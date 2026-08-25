@@ -111,6 +111,25 @@ export class CallSiteAnalyzer {
   }
 
   recoverCallArgs(callInst: IRInstruction): RecoveredArgs {
+    const explicitRegisters = (callInst as any).explicitCallArgRegisters;
+    if (Array.isArray(explicitRegisters)) {
+      const recovered: RecoveredArgs = {
+        args: explicitRegisters.map((register: string) =>
+          new VarRefExpr(
+            [callInst.addr, callInst.endAddr],
+            register,
+          )
+        ),
+        confidence: "high",
+        provenance: ["instruction-operands"],
+      };
+      const target = this.callTargetName(callInst);
+      return this.decorateJNIArgs(
+        target,
+        this.decorateCoreFoundationArgs(target, recovered),
+      );
+    }
+
     let argRegNames = this.ctx.callArgRecovery.getArgRegisters();
     // An indirect call `blr xN` uses xN as the callee, not an argument. When
     // the target is a low argument register, arguments occupy the registers

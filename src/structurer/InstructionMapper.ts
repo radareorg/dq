@@ -20,17 +20,20 @@ import { TypeInfo } from "../ir/IR.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import {
   AddrRange,
+  ArrayAccessExpr,
   AssignmentNode,
   AstKind,
   BinaryExpr,
   BlockNode,
   CallExpr,
+  CastExpr,
   ConditionalExpr,
   ConstExpr,
   ExprNode,
   ExprStmtNode,
   GotoNode,
   IfNode,
+  MemberAccessExpr,
   MemExpr,
   ReturnNode,
   UnaryExpr,
@@ -55,6 +58,10 @@ import {
   coreFoundationTypeInfo,
 } from "../semantics/CoreFoundation.ts";
 import { jniDispatchCallInfo, jniTypeInfo } from "../semantics/JNI.ts";
+import {
+  javaSourceType,
+  parseJavaMethodDescriptor,
+} from "../semantics/JavaTypes.ts";
 import {
   functionParameterForRegister,
   type LocatedFunctionParameter,
@@ -146,6 +153,9 @@ export class InstructionMapper {
       return new ReturnNode(range, retExpr);
     }
 
+    const dalvik = this.mapDalvikInstruction(inst, range);
+    if (dalvik) return dalvik;
+
     // Direct call
     if (inst.opcode === IROpcode.Call) {
       return this.mapDirectCall(inst, range);
@@ -207,6 +217,168 @@ export class InstructionMapper {
       return this.mapAssignment(inst, range, effect);
     }
     return new ExprStmtNode(range, this.ctx.exprMapper.mapExpr(effect));
+  }
+
+  /**
+   * Lift source-level facts that are explicit in Dalvik disassembly but are
+   * necessarily lower-level in ESIL (field offsets, class-table indexes, and
+   * array address arithmetic). radare2 remains the authority for the decoded
+   * instruction; this step translates those facts into the existing AST.
+   */
+  private mapDalvikInstruction(
+    inst: IRInstruction,
+    range: AddrRange,
+  ): AssignmentNode | undefined {
+    const disasm = String((inst as any).disasm || "").trim();
+    if (!disasm) return undefined;
+
+    const newInstance = disasm.match(
+      /^new-instance\s+([vp]\d+),\s*(L[^;]+;)/i,
+    );
+    if (newInstance) {
+      const allocation = new CallExpr(range, "__new_instance", []);
+      allocation.allocationType = newInstance[2];
+      allocation.typeInfo = this.dalvikTypeInfo(newInstance[2]);
+      return new AssignmentNode(
+        range,
+        new VarRefExpr(range, newInstance[1], allocation.typeInfo),
+        allocation,
+      );
+    }
+
+    const newArray = disasm.match(
+      /^new-array\s+([vp]\d+),\s*([vp]\d+),\s*(\S+)/i,
+    );
+    if (newArray) {
+      const allocation = new CallExpr(range, "__new_array", [
+        new VarRefExpr(range, newArray[2]),
+      ]);
+      allocation.allocationType = newArray[3];
+      allocation.typeInfo = this.dalvikTypeInfo(newArray[3]);
+      return new AssignmentNode(
+        range,
+        new VarRefExpr(range, newArray[1], allocation.typeInfo),
+        allocation,
+      );
+    }
+
+    const instanceField = disasm.match(
+      /^(i(?:get|put)(?:-[\w/]+)?)\s+([vp]\d+),\s*([vp]\d+),\s*(L[^;]+;)->([^\s]+)\s+(\S+)/i,
+    );
+    if (instanceField) {
+      const isStore = instanceField[1].toLowerCase().startsWith("iput");
+      const type = this.dalvikTypeInfo(instanceField[6]);
+      const field = new MemberAccessExpr(
+        range,
+        new VarRefExpr(range, instanceField[3]),
+        instanceField[5],
+        type,
+      );
+      (field as any).javaType = type.name;
+      const value = new VarRefExpr(range, instanceField[2], type);
+      return isStore
+        ? new AssignmentNode(range, field, value)
+        : new AssignmentNode(range, value, field);
+    }
+
+    const staticField = disasm.match(
+      /^(s(?:get|put)(?:-[\w/]+)?)\s+([vp]\d+),\s*(L[^;]+;)->([^\s]+)\s+(\S+)/i,
+    );
+    if (staticField) {
+      const isStore = staticField[1].toLowerCase().startsWith("sput");
+      const type = this.dalvikTypeInfo(staticField[5]);
+      const owner = javaSourceType(staticField[3]);
+      const field = new MemberAccessExpr(
+        range,
+        new VarRefExpr(range, owner),
+        staticField[4],
+        type,
+      );
+      (field as any).javaType = type.name;
+      const value = new VarRefExpr(range, staticField[2], type);
+      return isStore
+        ? new AssignmentNode(range, field, value)
+        : new AssignmentNode(range, value, field);
+    }
+
+    const arrayAccess = disasm.match(
+      /^(a(?:get|put)(?:-[\w/]+)?)\s+([vp]\d+),\s*([vp]\d+),\s*([vp]\d+)/i,
+    );
+    if (arrayAccess) {
+      const isStore = arrayAccess[1].toLowerCase().startsWith("aput");
+      const element = new ArrayAccessExpr(
+        range,
+        new VarRefExpr(range, arrayAccess[3]),
+        new VarRefExpr(range, arrayAccess[4]),
+      );
+      const value = new VarRefExpr(range, arrayAccess[2]);
+      return isStore
+        ? new AssignmentNode(range, element, value)
+        : new AssignmentNode(range, value, element);
+    }
+
+    const arrayLength = disasm.match(
+      /^array-length\s+([vp]\d+),\s*([vp]\d+)/i,
+    );
+    if (arrayLength) {
+      return new AssignmentNode(
+        range,
+        new VarRefExpr(range, arrayLength[1], TypeInfo.integer(32)),
+        new MemberAccessExpr(
+          range,
+          new VarRefExpr(range, arrayLength[2]),
+          "length",
+          TypeInfo.integer(32),
+        ),
+      );
+    }
+
+    const constString = disasm.match(
+      /^const-string(?:\/jumbo)?\s+([vp]\d+),/i,
+    );
+    if (constString) {
+      const value = this.stringAt((inst as any).ptr);
+      if (value !== undefined) {
+        const type = new TypeInfo("java.lang.String", 32, true);
+        const literal = new ConstExpr(range, value, type);
+        (literal as any).javaType = type.name;
+        return new AssignmentNode(
+          range,
+          new VarRefExpr(range, constString[1], type),
+          literal,
+        );
+      }
+    }
+
+    const checkCast = disasm.match(
+      /^check-cast\s+([vp]\d+),\s*(L[^;]+;|\[[^\s]+)/i,
+    );
+    if (checkCast) {
+      const type = this.dalvikTypeInfo(checkCast[2]);
+      const value = new VarRefExpr(range, checkCast[1], type);
+      const cast = new CastExpr(range, { name: type.name } as any, value);
+      (cast as any).javaType = type.name;
+      return new AssignmentNode(
+        range,
+        value,
+        cast,
+      );
+    }
+
+    return undefined;
+  }
+
+  private dalvikTypeInfo(descriptor: string): TypeInfo {
+    const name = javaSourceType(descriptor);
+    const base = descriptor.replace(/^\[+/, "");
+    const bits = base === "J" || base === "D" ? 64 : base === "V" ? 0 : 32;
+    const reference = descriptor.startsWith("L") || descriptor.startsWith("[");
+    return new TypeInfo(
+      name,
+      bits,
+      reference,
+      descriptor.startsWith("["),
+    );
   }
 
   private mapConditionalEffect(
@@ -434,10 +606,12 @@ export class InstructionMapper {
     fnName: string,
     fact: CallSiteFact | undefined,
     args: any[],
+    callKind?: string,
   ): CallExpr {
     const callNode = fact?.returnValue || new CallExpr(range, fnName, args);
     callNode.func = fnName;
     callNode.args = args;
+    callNode.callKind = callKind;
     this.annotateCallWithType(callNode, fnName, args);
     if (fact) fact.returnValue = callNode;
     return callNode;
@@ -452,7 +626,13 @@ export class InstructionMapper {
       ? [...fact.args]
       : inst.operands.slice(1).map((o) => this.ctx.exprMapper.mapOperand(o));
 
-    const callNode = this.buildCallNode(range, fnName, fact, args);
+    const callNode = this.buildCallNode(
+      range,
+      fnName,
+      fact,
+      args,
+      inst.mnemonic,
+    );
 
     this.log.info(
       `direct-call at 0x${
@@ -842,7 +1022,7 @@ export class InstructionMapper {
     const args = fact ? [...fact.args] : [];
     return new ReturnNode(
       range,
-      this.buildCallNode(range, fnName, fact, args),
+      this.buildCallNode(range, fnName, fact, args, inst.mnemonic),
     );
   }
 
@@ -1000,6 +1180,7 @@ export class InstructionMapper {
       fnName || "<unknown>",
       fact,
       args,
+      inst.mnemonic,
     );
 
     this.log.info(
@@ -1072,6 +1253,28 @@ export class InstructionMapper {
         }
         if (!jni.variadic && callNode.args.length > jni.argumentCount) {
           callNode.args = callNode.args.slice(0, jni.argumentCount);
+        }
+        return;
+      }
+
+      const java = parseJavaMethodDescriptor(fnName);
+      if (java) {
+        const retType = this.parseCType(java.returnType);
+        if (retType) this.setCallReturnType(callNode, retType);
+        (callNode as any).javaType = java.returnType;
+        // A non-static Dalvik invoke has an explicit receiver before the JVM
+        // descriptor parameters. Preserve the complete register list; only
+        // add types where the descriptor establishes an exact correspondence.
+        const kind = String(callNode.callKind || "").toLowerCase();
+        const offset = kind.includes("static") ? 0 : 1;
+        for (
+          let index = 0;
+          index < java.parameterTypes.length &&
+          index + offset < callNode.args.length;
+          index++
+        ) {
+          const type = this.parseCType(java.parameterTypes[index]);
+          if (type) callNode.args[index + offset].typeInfo = type;
         }
         return;
       }

@@ -21,6 +21,7 @@ import {
   jniPrototype,
   normalizeJNIName,
 } from "../semantics/JNI.ts";
+import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
 import {
   FunctionCFG,
   FunctionInfo,
@@ -114,6 +115,46 @@ export class Radare2Client implements Radare2Interface {
       (this as any)._mangledMap = map;
     }
     return (this as any)._mangledMap.get(addr);
+  }
+
+  /**
+   * Exact Java/Dalvik method metadata at an address. `fd` deliberately returns
+   * a flag-safe spelling, but `isj.` retains the JVM descriptor needed by the
+   * Java renderer for source types and the real method name.
+   */
+  getJavaMethodAt(addr: number): string | undefined {
+    if (!(this as any)._javaMethodCache) {
+      (this as any)._javaMethodCache = new Map<number, string | undefined>();
+    }
+    const cache: Map<number, string | undefined> = (this as any)
+      ._javaMethodCache;
+    if (cache.has(addr)) return cache.get(addr);
+
+    if ((this as any)._binLang === undefined) {
+      (this as any)._binLang = String(this.cmdJson("ij")?.bin?.lang || "");
+    }
+    if (!/^(?:dalvik|java)$/.test((this as any)._binLang)) {
+      cache.set(addr, undefined);
+      return undefined;
+    }
+
+    let result: string | undefined;
+    try {
+      const symbol = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
+      const candidate = typeof symbol?.realname === "string"
+        ? symbol.realname
+        : typeof symbol?.name === "string"
+        ? symbol.name
+        : undefined;
+      const normalized = candidate?.replace(/^imp\./, "");
+      if (normalized && /\.method\.[^.(]+\([^)]*\).+$/.test(normalized)) {
+        result = normalized;
+      }
+    } catch (e) {
+      this.log.debug(`isj. Java method lookup failed: ${e}`);
+    }
+    cache.set(addr, result);
+    return result;
   }
 
   /**
@@ -1176,6 +1217,15 @@ export class Radare2Client implements Radare2Interface {
 
   /** Lookup a function type by name (using loaded tfj). */
   getFunctionType(name: string | number): any {
+    if (typeof name === "string") {
+      const java = parseJavaMethodDescriptor(name);
+      if (java) {
+        // Call flavour (static versus receiver-based) lives on the invoke
+        // instruction, not in a JVM method descriptor. Keep argument typing
+        // with InstructionMapper, which has that instruction context.
+        return { name, ret: java.returnType, args: [] };
+      }
+    }
     // ensure tfj loaded
     this.getFunctionTypesJson();
     const m: Map<string, any> = (this as any)._functionTypeMap || new Map();

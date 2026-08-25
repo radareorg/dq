@@ -79,6 +79,18 @@ export class DisassemblyParser {
     }
     (inst as any).disasm = disasm;
     (inst as any).displayOperands = displayOperands;
+    const explicitCallArgs = this.explicitCallRegisters(
+      mnemonic,
+      fallbackParts.operands,
+    );
+    if (explicitCallArgs) {
+      (inst as any).explicitCallArgRegisters = explicitCallArgs;
+    }
+    const javaCallTarget = this.javaCallTarget(
+      mnemonic,
+      fallbackParts.operands,
+    );
+    if (javaCallTarget) (inst as any).callTarget = javaCallTarget;
     // Provenance: "opex" operands are structured facts from r2; "text"
     // operands came from the comma-split fallback and are low-confidence.
     (inst as any).operandSource = useStructured ? "opex" : "text";
@@ -263,5 +275,55 @@ export class DisassemblyParser {
         }
         return this.registerOperand(tok) ?? new IRRegister(tok, 64);
       });
+  }
+
+  /**
+   * Dalvik invokes carry their argument registers in the instruction itself,
+   * independent of a platform calling convention. Preserve that authoritative
+   * ordered list for call-site analysis. Both `{v0, v2}` and the `/range`
+   * spelling `{v0 .. v4}` are accepted.
+   */
+  private explicitCallRegisters(
+    mnemonic: string,
+    operands: string,
+  ): string[] | undefined {
+    if (!/^invoke-/.test(mnemonic)) return undefined;
+    const match = operands.match(/^\s*\{([^}]*)\}/);
+    if (!match) return undefined;
+    const body = match[1].trim();
+    if (!body) return [];
+
+    const range = body.match(/^([vp])(\d+)\s*\.\.\s*\1(\d+)$/i);
+    if (range) {
+      const start = Number(range[2]);
+      const end = Number(range[3]);
+      if (end < start || end - start > 255) return undefined;
+      return Array.from(
+        { length: end - start + 1 },
+        (_, index) => `${range[1]}${start + index}`,
+      );
+    }
+
+    const registers = body.split(",").map((value) => value.trim());
+    return registers.every((value) => /^[vp]\d+$/i.test(value))
+      ? registers
+      : undefined;
+  }
+
+  /** Exact descriptor embedded in a Dalvik invoke, including interface calls. */
+  private javaCallTarget(
+    mnemonic: string,
+    operands: string,
+  ): string | undefined {
+    if (!/^invoke-/.test(mnemonic)) return undefined;
+    const match = operands.match(
+      /^\s*\{[^}]*\}\s*,\s*(L.+\)[^\s]+)\s+;\s+0x[0-9a-f]+\s*$/i,
+    );
+    if (!match) return undefined;
+    const raw = match[1];
+    const open = raw.indexOf("(");
+    const separator = open >= 0 ? raw.lastIndexOf(".", open) : -1;
+    if (separator < 1) return undefined;
+    return `${raw.slice(0, separator)}.method.${raw.slice(separator + 1)}`;
   }
 }
