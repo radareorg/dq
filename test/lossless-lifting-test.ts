@@ -1,0 +1,79 @@
+// Regression coverage for the ESIL lift completeness contract and its AST
+// boundary. Unsupported semantics must remain visible, while conditional
+// effects must retain both branches.
+
+import { EsilParser } from "../src/r2/esil.ts";
+import {
+  ConditionalEffectExpression,
+  IRInstruction,
+  IROpcode,
+  UnknownEffectExpression,
+} from "../src/ir/IR.ts";
+import {
+  AssignmentNode,
+  CallExpr,
+  ExprStmtNode,
+  IfNode,
+} from "../src/ast/HighLevelAST.ts";
+import { ExprMapper } from "../src/structurer/ExprMapper.ts";
+import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
+import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
+import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+const parser = new EsilParser();
+const callArgRecovery = new CallArgRecovery();
+const currentInsts: IRInstruction[] = [];
+const exprMapper = new ExprMapper({
+  currentInsts,
+  localVarMap: new StackSlotNameMap(),
+  getArgRegisters: () => callArgRecovery.getArgRegisters(),
+});
+const mapper = new InstructionMapper({
+  currentInsts,
+  exprMapper,
+  callArgRecovery,
+});
+
+const conditionalExpr = parser.parse(
+  "zf,?{,1,rax,=,}{,2,rax,=,}",
+);
+const conditionalInst = new IRInstruction(
+  0x1000,
+  0x1004,
+  IROpcode.CJmp,
+  [],
+  conditionalExpr,
+);
+currentInsts.push(conditionalInst);
+const conditionalStmt = mapper.mapInstruction(conditionalInst);
+assert(
+  "conditional ESIL maps to an if with both effect branches",
+  conditionalExpr instanceof ConditionalEffectExpression &&
+    conditionalStmt instanceof IfNode &&
+    conditionalStmt.thenBlock.statements[0] instanceof AssignmentNode &&
+    conditionalStmt.elseBlock?.statements[0] instanceof AssignmentNode,
+);
+
+const unknownLift = parser.liftAll("1,rax,=,0,GOTO");
+const unknownInst = new IRInstruction(
+  0x1004,
+  0x1008,
+  IROpcode.Invalid,
+  [],
+  unknownLift.effects[0],
+);
+currentInsts.push(unknownInst);
+const unknownStmt = mapper.mapInstruction(unknownInst);
+assert(
+  "unknown machine effect remains a visible pseudo-call in the AST",
+  unknownLift.effects[0] instanceof UnknownEffectExpression &&
+    unknownStmt instanceof ExprStmtNode &&
+    unknownStmt.expr instanceof CallExpr &&
+    unknownStmt.expr.func === "__reflow_unknown_effect" &&
+    unknownStmt.expr.args[0]?.toString().includes("GOTO") === true,
+);

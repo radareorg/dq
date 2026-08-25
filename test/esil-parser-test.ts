@@ -7,10 +7,14 @@ import { EsilParser } from "../src/r2/esil.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
+  ConditionalExpression,
   ConstantExpression,
+  ConversionExpression,
   MemoryExpression,
   RegisterExpression,
   UnaryOpExpression,
+  UnknownEffectExpression,
 } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 
@@ -134,17 +138,25 @@ function runTests(): void {
     );
   });
 
-  // Size-carrying conversion F2D passes the value through, dropping size.
-  test("Float conversion passes value through", () => {
+  // Size-carrying conversions must remain explicit until the IR models their
+  // exact precision and signedness.
+  test("Float conversion remains explicit", () => {
     const expr = parser.parse("64,d0,F2D");
-    return expr instanceof RegisterExpression &&
-      (expr as RegisterExpression).register.name === "d0";
+    return expr instanceof ConversionExpression &&
+      expr.operation === "F2D" &&
+      expr.value instanceof RegisterExpression &&
+      expr.value.register.name === "d0" &&
+      expr.size instanceof ConstantExpression &&
+      expr.size.constant.value === 64;
   });
 
   // The whole float chain lifts with no unlifted tokens.
   test("Float chain has no unlifted tokens", () => {
-    parser.parse("64,d0,F2D,64,d2,F2D,F*,D2F,d0,=");
-    return parser.unliftedTokens.length === 0;
+    const expr = parser.parse("32,64,d0,F2D,64,d2,F2D,F*,D2F,d0,=");
+    return expr instanceof AssignExpression &&
+      expr.src instanceof ConversionExpression &&
+      expr.src.operation === "D2F" &&
+      parser.unliftedTokens.length === 0;
   });
 
   // Memory load test
@@ -180,12 +192,61 @@ function runTests(): void {
   // Conditional block test
   test("Conditional block", () => {
     const expr = parser.parse("zf,?{,42,rax,=,}");
-    return expr instanceof AssignExpression;
+    if (!(expr instanceof ConditionalEffectExpression)) return false;
+    const effect = expr.whenTrue[0];
+    return expr.condition instanceof RegisterExpression &&
+      expr.condition.register.name === "zf" &&
+      effect instanceof AssignExpression &&
+      effect.dst instanceof RegisterExpression &&
+      effect.dst.register.name === "rax" &&
+      effect.src instanceof ConstantExpression &&
+      effect.src.constant.value === 42 &&
+      expr.whenFalse.length === 0;
   });
 
   test("Conditional block with else", () => {
     const expr = parser.parse("zf,?{,1,rax,=,}{,2,rax,=,}");
-    return expr instanceof AssignExpression;
+    if (!(expr instanceof ConditionalEffectExpression)) return false;
+    const whenTrue = expr.whenTrue[0] as AssignExpression;
+    const whenFalse = expr.whenFalse[0] as AssignExpression;
+    return whenTrue instanceof AssignExpression &&
+      whenTrue.src instanceof ConstantExpression &&
+      whenTrue.src.constant.value === 1 &&
+      whenFalse instanceof AssignExpression &&
+      whenFalse.src instanceof ConstantExpression &&
+      whenFalse.src.constant.value === 2;
+  });
+
+  test("Conditional preserves every effect in both branches", () => {
+    const expr = parser.parse(
+      "zf,?{,1,rax,=,2,rbx,=,}{,3,rax,=,4,rbx,=,}",
+    );
+    return expr instanceof ConditionalEffectExpression &&
+      expr.whenTrue.length === 2 && expr.whenFalse.length === 2;
+  });
+
+  test("Nested conditional blocks remain nested", () => {
+    const expr = parser.parse(
+      "zf,?{,cf,?{,1,rax,=,}{,2,rax,=,},}{,3,rax,=,}",
+    );
+    return expr instanceof ConditionalEffectExpression &&
+      expr.whenTrue[0] instanceof ConditionalEffectExpression &&
+      expr.whenFalse[0] instanceof AssignExpression;
+  });
+
+  test("End of ESIL implicitly closes a conditional", () => {
+    const expr = parser.parse("zf,?{,cf,?{,}{,1,rax,=,}");
+    return expr instanceof ConditionalEffectExpression &&
+      expr.whenTrue[0] instanceof ConditionalEffectExpression;
+  });
+
+  test("Value-producing conditional becomes a ternary", () => {
+    const expr = parser.parse("zf,?{,1,}{,2,}");
+    return expr instanceof ConditionalExpression &&
+      expr.whenTrue instanceof ConstantExpression &&
+      expr.whenTrue.constant.value === 1 &&
+      expr.whenFalse instanceof ConstantExpression &&
+      expr.whenFalse.constant.value === 2;
   });
 
   // Nested expressions test: "1,rax,+,rbx,*" is rbx * (rax + 1)
@@ -414,18 +475,31 @@ function runTests(): void {
     return expr instanceof RegisterExpression && expr.register.size === 32;
   });
 
-  // Unknown tokens are recorded instead of silently corrupting the parse
-  test("Unlifted token reporting", () => {
-    parser.parse("rax,[*]");
-    const found = parser.unliftedTokens.includes("[*]");
+  // Unknown tokens quarantine understood fragments instead of letting a
+  // partial assignment masquerade as complete instruction semantics.
+  test("Unlifted token produces an authoritative unknown effect", () => {
+    const lift = parser.liftAll("1,rax,=,[*]");
+    const found = lift.unliftedTokens.includes("[*]");
+    const opaque = lift.effects[0] instanceof UnknownEffectExpression;
+    const diagnostic = lift.partialEffects[0] instanceof AssignExpression;
     parser.parse("1,rax,=");
-    return found && parser.unliftedTokens.length === 0;
+    return !lift.complete && found && opaque && diagnostic &&
+      parser.unliftedTokens.length === 0;
   });
 
   // GOTO consumes its target and is reported as unlifted
   test("GOTO reported as unlifted", () => {
     const expr = parser.parse("0,GOTO");
-    return expr === undefined && parser.unliftedTokens.includes("GOTO");
+    return expr instanceof UnknownEffectExpression &&
+      parser.unliftedTokens.includes("GOTO");
+  });
+
+  test("Malformed conditional produces an explicit parse failure", () => {
+    const lift = parser.liftAll("?{,1,rax,=,}");
+    return !lift.complete &&
+      lift.effects[0] instanceof UnknownEffectExpression &&
+      lift.unliftedTokens.includes("<parse-error>") &&
+      lift.diagnostic?.includes("missing condition") === true;
   });
 
   // Real arm64 "ldp w8, w9, [x0]" ESIL carries TWO loads in one string;

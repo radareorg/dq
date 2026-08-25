@@ -29,6 +29,7 @@ import {
   RegisterExpression,
   TypeInfo,
   UnaryOpExpression,
+  UnknownEffectExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
@@ -281,16 +282,20 @@ export class IRBuilder {
         // Attach ESIL-based expression if available (skip for return instructions)
         if (insInfo.esil && inst.opcode !== IROpcode.Ret) {
           try {
+            const lift = this.esil.liftAll(
+              insInfo.esil,
+              Number(inst.addr),
+            );
             const exprs = this.dropWidthAliasCopies(
-              this.esil.parseAll(insInfo.esil, Number(inst.addr)),
+              lift.effects,
             );
             const expr = exprs.length > 0 ? exprs[exprs.length - 1] : undefined;
-            if (this.esil.unliftedTokens.length > 0) {
-              inst.unlifted = [...this.esil.unliftedTokens];
+            if (!lift.complete) {
+              inst.unlifted = [...lift.unliftedTokens];
               this.log.warn(
                 `Unlifted ESIL tokens at ${inst.addr.toString(16)}: ${
                   inst.unlifted.join(",")
-                } in "${insInfo.esil}"`,
+                } in "${insInfo.esil}"; ${lift.partialEffects.length} understood fragment(s) quarantined`,
               );
             }
             if (expr) {
@@ -310,6 +315,15 @@ export class IRBuilder {
               );
             }
           } catch (error) {
+            const reason = error instanceof Error
+              ? error.message
+              : String(error);
+            inst.unlifted = ["<lifter-error>"];
+            inst.expr = new UnknownEffectExpression(
+              `ESIL lifter failure: ${reason}`,
+              inst.unlifted,
+              insInfo.esil,
+            );
             this.log.error(
               `Error parsing ESIL at ${inst.addr.toString(16)}: ${error}`,
             );

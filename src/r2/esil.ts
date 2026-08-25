@@ -17,7 +17,10 @@ import {
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
+  ConditionalExpression,
   ConstantExpression,
+  ConversionExpression,
   IRConstant,
   IRExpression,
   IRMemoryRef,
@@ -25,6 +28,7 @@ import {
   MemoryExpression,
   RegisterExpression,
   UnaryOpExpression,
+  UnknownEffectExpression,
 } from "../ir/IR.ts";
 import { Logger } from "../utils/Logger.ts";
 
@@ -89,6 +93,33 @@ interface ConditionalBlocks {
   next: number;
 }
 
+export interface EsilLiftResult {
+  /** False when any token or control-flow behavior was not understood. */
+  complete: boolean;
+  /** Authoritative effects. Incomplete lifts contain only UnknownEffect. */
+  effects: IRExpression[];
+  /** Understood fragments retained for diagnostics, never for execution. */
+  partialEffects: IRExpression[];
+  /** Tokens or synthetic markers that made the lift incomplete. */
+  unliftedTokens: string[];
+  diagnostic?: string;
+}
+
+interface ParserState {
+  lastResult?: IRExpression;
+  lastResultUnknown: boolean;
+  stopped: boolean;
+  esilTemps: Map<string, IRExpression>;
+  unknownTemps: Set<string>;
+}
+
+interface ParsedConditionalBranch extends ParserState {
+  effects: IRExpression[];
+  value?: IRExpression;
+  preservesOuterStack: boolean;
+  wroteFlags: boolean;
+}
+
 export class EsilParser {
   private log = new Logger("EsilParser");
   /** Tokens of the last parse() that could not be lifted to IR. */
@@ -97,10 +128,14 @@ export class EsilParser {
   wroteFlags = false;
   /** Expression whose result set r2's cur/old flag state (==, =, op-assigns). */
   private lastResult?: IRExpression;
+  /** The last flag-producing result differs between conditional paths. */
+  private lastResultUnknown = false;
   /** Set by BREAK to stop evaluating the rest of the ESIL string. */
   private stopped = false;
   /** ESIL-internal temporaries (tmp) captured during the current parse. */
   private esilTemps = new Map<string, IRExpression>();
+  /** Temporaries whose values disagree between conditional paths. */
+  private unknownTemps = new Set<string>();
   /** Address of the instruction being lifted; used for the $$ token. */
   private insnAddr?: number;
 
@@ -127,25 +162,67 @@ export class EsilParser {
    * string produced no non-flag assignment. Empty array if empty.
    */
   parseAll(esil: string, addr?: number): IRExpression[] {
+    return this.liftAll(esil, addr).effects;
+  }
+
+  /**
+   * Lift ESIL with an explicit completeness contract. Once any syntax or
+   * semantic operation is unsupported, partial fragments cease to be
+   * authoritative and a single UnknownEffect is returned instead.
+   */
+  liftAll(esil: string, addr?: number): EsilLiftResult {
     this.wroteFlags = false;
-    if (!esil) return [];
     this.unliftedTokens = [];
     this.lastResult = undefined;
+    this.lastResultUnknown = false;
     this.stopped = false;
     this.esilTemps.clear();
+    this.unknownTemps.clear();
     this.insnAddr = addr;
+    if (!esil) {
+      return {
+        complete: true,
+        effects: [],
+        partialEffects: [],
+        unliftedTokens: [],
+      };
+    }
     const tokens = this.tokenize(esil);
     const stack: IRExpression[] = [];
-    this.parseTokens(tokens, stack);
-    this.wroteFlags = stack.some(
-      (e) => e instanceof AssignExpression && this.isFlagDst(e.dst),
-    );
-    const effects = stack.filter(
-      (e) => e instanceof AssignExpression && !this.isFlagDst(e.dst),
-    );
-    if (effects.length > 0) return effects;
-    const top = this.pickResult(stack);
-    return top ? [top] : [];
+    let diagnostic: string | undefined;
+    try {
+      this.parseTokens(tokens, stack);
+    } catch (error) {
+      diagnostic = error instanceof Error ? error.message : String(error);
+      this.unliftedTokens.push("<parse-error>");
+    }
+
+    this.wroteFlags = this.wroteFlags ||
+      stack.some((expr) => this.expressionWritesFlags(expr));
+    const parsedEffects = this.collectEffects(stack);
+    if (parsedEffects.length === 0) {
+      const top = this.pickResult(stack);
+      if (top) parsedEffects.push(top);
+    }
+
+    const unliftedTokens = [...new Set(this.unliftedTokens)];
+    this.unliftedTokens = unliftedTokens;
+    if (unliftedTokens.length > 0) {
+      const reason = diagnostic ?? "unimplemented ESIL semantics";
+      return {
+        complete: false,
+        effects: [new UnknownEffectExpression(reason, unliftedTokens, esil)],
+        partialEffects: parsedEffects,
+        unliftedTokens,
+        diagnostic,
+      };
+    }
+    return {
+      complete: true,
+      effects: parsedEffects,
+      partialEffects: [],
+      unliftedTokens,
+    };
   }
 
   /** Split ESIL string into meaningful tokens. */
@@ -176,6 +253,26 @@ export class EsilParser {
     return FLAG_REG_NAMES.has(name);
   }
 
+  private isEffect(expr: IRExpression): boolean {
+    return expr instanceof ConditionalEffectExpression ||
+      expr instanceof UnknownEffectExpression ||
+      (expr instanceof AssignExpression && !this.isFlagDst(expr.dst));
+  }
+
+  private collectEffects(stack: IRExpression[]): IRExpression[] {
+    return stack.filter((expr) => this.isEffect(expr));
+  }
+
+  private expressionWritesFlags(expr: IRExpression): boolean {
+    if (expr instanceof AssignExpression) return this.isFlagDst(expr.dst);
+    if (expr instanceof ConditionalEffectExpression) {
+      return [...expr.whenTrue, ...expr.whenFalse].some((effect) =>
+        this.expressionWritesFlags(effect)
+      );
+    }
+    return false;
+  }
+
   /** Prefer the last assignment to a non-flag destination over flag updates. */
   private pickResult(stack: IRExpression[]): IRExpression | undefined {
     for (let i = stack.length - 1; i >= 0; i--) {
@@ -201,17 +298,61 @@ export class EsilParser {
         }
 
         const blocks = this.readConditionalBlocks(tokens, i + 1);
-        const thenExpr = this.parseBlockExpression(blocks.thenTokens);
-        const elseExpr = this.parseBlockExpression(blocks.elseTokens);
+        const state = this.captureState();
+        const outerStack = [...stack];
+        const thenBranch = this.parseConditionalBranch(
+          blocks.thenTokens,
+          outerStack,
+          state,
+        );
+        const elseBranch = this.parseConditionalBranch(
+          blocks.elseTokens,
+          outerStack,
+          state,
+        );
+        this.restoreState(state);
 
-        if (thenExpr) {
-          this.log.debug(
-            `Conditional expression: if (${cond}) then ${thenExpr} else ${
-              elseExpr || "undefined"
-            }`,
-          );
-          stack.push(thenExpr);
+        if (
+          !thenBranch.preservesOuterStack || !elseBranch.preservesOuterStack
+        ) {
+          this.unliftedTokens.push("?{stack-merge}");
         }
+
+        const hasEffects = thenBranch.effects.length > 0 ||
+          elseBranch.effects.length > 0;
+        const hasValues = thenBranch.value !== undefined ||
+          elseBranch.value !== undefined;
+
+        if (hasEffects && hasValues) {
+          // A branch that both mutates state and changes the ESIL value stack
+          // needs a richer control-flow IR than this lifter currently has.
+          this.unliftedTokens.push("?{mixed-value-effect}");
+        } else if (hasEffects) {
+          stack.push(
+            new ConditionalEffectExpression(
+              cond,
+              thenBranch.effects,
+              elseBranch.effects,
+            ),
+          );
+        } else if (thenBranch.value && elseBranch.value) {
+          stack.push(
+            new ConditionalExpression(
+              cond,
+              thenBranch.value,
+              elseBranch.value,
+            ),
+          );
+        } else if (thenBranch.value || elseBranch.value) {
+          // A value exists on only one path, so using it after the block would
+          // silently choose a path. Make the whole instruction opaque.
+          this.unliftedTokens.push("?{unbalanced-value}");
+        }
+
+        this.wroteFlags = this.wroteFlags ||
+          thenBranch.wroteFlags || elseBranch.wroteFlags;
+
+        this.mergeConditionalState(state, thenBranch, elseBranch);
 
         i = blocks.next;
         continue;
@@ -262,6 +403,7 @@ export class EsilParser {
         );
         const result = new BinaryOpExpression(op, dst, val);
         this.lastResult = result;
+        this.lastResultUnknown = false;
         stack.push(new AssignExpression(dst, result));
         i++;
         continue;
@@ -284,6 +426,7 @@ export class EsilParser {
           new ConstantExpression(new IRConstant(1, 64)),
         );
         this.lastResult = result;
+        this.lastResultUnknown = false;
         stack.push(new AssignExpression(dst, result));
         i++;
         continue;
@@ -313,6 +456,7 @@ export class EsilParser {
           throw new Error("ESIL parse error: == requires 2 operands");
         }
         this.lastResult = new BinaryOpExpression(BinaryOperator.Sub, dst, src);
+        this.lastResultUnknown = false;
         i++;
         continue;
       }
@@ -340,6 +484,7 @@ export class EsilParser {
         }
         if (tk === "=") {
           this.lastResult = val;
+          this.lastResultUnknown = false;
         }
         // ESIL-internal temporaries (arm64 loads: "…,DUP,tmp,=,[8],x9,="
         // and the post-index writeback "tmp,8,+,x8,="): record the value
@@ -398,6 +543,7 @@ export class EsilParser {
         }
         const binExpr = new BinaryOpExpression(op, dst as IRExpression, val);
         this.lastResult = binExpr;
+        this.lastResultUnknown = false;
         stack.push(new AssignExpression(dst as any, binExpr));
         i++;
         continue;
@@ -451,6 +597,7 @@ export class EsilParser {
 
       // BREAK: stop evaluating the rest of the ESIL string (esil_break)
       if (tk === "BREAK") {
+        this.unliftedTokens.push(tk);
         this.stopped = true;
         i++;
         continue;
@@ -528,6 +675,9 @@ export class EsilParser {
 
       // Register or variable
       if (isReg(tk)) {
+        if (this.unknownTemps.has(tk)) {
+          this.unliftedTokens.push(`conditional-temp:${tk}`);
+        }
         const temp = this.esilTemps.get(tk);
         stack.push(temp ?? this.makeReg(tk));
         i++;
@@ -576,10 +726,9 @@ export class EsilParser {
   /**
    * Lift a floating-point ESIL op. Binary FP arithmetic (F+, F-, F*, F/)
    * maps to the arithmetic operators; comparisons (F==, F<, F<=) to
-   * comparison operators. Conversions (I2D/D2I/I2F/F2I and the
-   * size-carrying D2F/F2D) pass the numeric value through — reflow does
-   * not model FP width, so the cast is implicit in the C output. Returns
-   * false for tokens that are not FP ops.
+   * comparison operators. Conversions remain explicit IR nodes so their
+   * signedness/precision change cannot be mistaken for an identity while
+   * the machine IR is still gaining full floating-point width semantics.
    */
   private liftFloatOp(tk: string, stack: IRExpression[]): boolean {
     const fpBinary: Record<string, BinaryOperator> = {
@@ -599,23 +748,29 @@ export class EsilParser {
       // (dst), second is the right (src). r2 float ops compute dst OP src.
       const left = stack.pop();
       const right = stack.pop();
-      if (!left || !right) return false;
+      if (!left || !right) {
+        throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
+      }
       stack.push(new BinaryOpExpression(fpBinary[tk], left, right));
       return true;
     }
-    // Size-carrying conversions pop (value, size); pass the value.
+    // Size-carrying conversions pop (value, size).
     if (tk === "D2F" || tk === "F2D") {
       const value = stack.pop();
-      stack.pop(); // size operand
-      if (!value) return false;
-      stack.push(value);
+      const size = stack.pop();
+      if (!value || !size) {
+        throw new Error(`ESIL parse error: ${tk} requires value and size`);
+      }
+      stack.push(new ConversionExpression(tk, value, size));
       return true;
     }
-    // Single-operand conversions pass the value through.
-    if (["I2D", "D2I", "I2F", "F2I", "F2I", "D2D"].includes(tk)) {
+    // Single-operand conversions retain their operation explicitly.
+    if (["I2D", "D2I", "I2F", "F2I", "D2D"].includes(tk)) {
       const value = stack.pop();
-      if (!value) return false;
-      stack.push(value);
+      if (!value) {
+        throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
+      }
+      stack.push(new ConversionExpression(tk, value));
       return true;
     }
     return false;
@@ -636,6 +791,9 @@ export class EsilParser {
       } else {
         this.log.warn(`ESIL flag ${tk}: missing bit-index operand`);
       }
+    }
+    if (this.lastResultUnknown) {
+      this.unliftedTokens.push(`conditional-flag-state:${tk}`);
     }
     const last = this.lastResult;
     switch (kind) {
@@ -695,25 +853,129 @@ export class EsilParser {
       if (token === "?{") {
         depth++;
         current.push(token);
-      } else if (token === "}" && --depth === 0) {
-        i++;
-        break;
-      } else if (token === "}{" && depth === 1) {
-        current = elseTokens;
+      } else if (token === "}") {
+        depth--;
+        if (depth === 0) {
+          i++;
+          break;
+        }
+        // Preserve a nested block's terminator for its recursive parser.
+        current.push(token);
+      } else if (token === "}{") {
+        if (depth === 1) current = elseTokens;
+        else current.push(token);
       } else {
         current.push(token);
       }
       i++;
     }
 
+    // r2's evaluator does not require a final `}` when a conditional runs to
+    // the end of the ESIL string: the parse ends with the current skip depth.
+    // Several architecture plugins intentionally emit this form (notably
+    // nested ARM64 pstate updates), so EOF is an implicit block terminator.
+    // Explicit nested terminators above are still retained and parsed.
+
     return { thenTokens, elseTokens, next: i };
   }
 
-  private parseBlockExpression(tokens: string[]): IRExpression | undefined {
-    if (tokens.length === 0) return undefined;
-    const stack: IRExpression[] = [];
+  private captureState(): ParserState {
+    return {
+      lastResult: this.lastResult,
+      lastResultUnknown: this.lastResultUnknown,
+      stopped: this.stopped,
+      esilTemps: new Map(this.esilTemps),
+      unknownTemps: new Set(this.unknownTemps),
+    };
+  }
+
+  private restoreState(state: ParserState): void {
+    this.lastResult = state.lastResult;
+    this.lastResultUnknown = state.lastResultUnknown;
+    this.stopped = state.stopped;
+    this.esilTemps = new Map(state.esilTemps);
+    this.unknownTemps = new Set(state.unknownTemps);
+  }
+
+  private parseConditionalBranch(
+    tokens: string[],
+    outerStack: IRExpression[],
+    initialState: ParserState,
+  ): ParsedConditionalBranch {
+    this.restoreState(initialState);
+    const stack = [...outerStack];
     this.parseTokens(tokens, stack);
-    return stack[stack.length - 1];
+
+    const preservesOuterStack = outerStack.every(
+      (expr, index) => stack[index] === expr,
+    );
+    const newItems = preservesOuterStack
+      ? stack.slice(outerStack.length)
+      : stack.filter((expr) => !outerStack.includes(expr));
+    const effects = this.collectEffects(newItems);
+    const values = newItems.filter((expr) =>
+      !(expr instanceof AssignExpression) &&
+      !(expr instanceof ConditionalEffectExpression) &&
+      !(expr instanceof UnknownEffectExpression)
+    );
+    const state = this.captureState();
+    return {
+      ...state,
+      effects,
+      value: values.length > 0 ? values[values.length - 1] : undefined,
+      preservesOuterStack,
+      wroteFlags: newItems.some((expr) => this.expressionWritesFlags(expr)),
+    };
+  }
+
+  private sameExpression(
+    left: IRExpression | undefined,
+    right: IRExpression | undefined,
+  ): boolean {
+    if (left === right) return true;
+    if (!left || !right) return false;
+    return left.toString() === right.toString();
+  }
+
+  /** Merge only branch-local parser state that agrees on every path. */
+  private mergeConditionalState(
+    initial: ParserState,
+    thenBranch: ParsedConditionalBranch,
+    elseBranch: ParsedConditionalBranch,
+  ): void {
+    if (
+      !thenBranch.lastResultUnknown && !elseBranch.lastResultUnknown &&
+      this.sameExpression(thenBranch.lastResult, elseBranch.lastResult)
+    ) {
+      this.lastResult = thenBranch.lastResult;
+      this.lastResultUnknown = false;
+    } else {
+      this.lastResult = initial.lastResult;
+      this.lastResultUnknown = true;
+    }
+
+    const names = new Set([
+      ...thenBranch.esilTemps.keys(),
+      ...elseBranch.esilTemps.keys(),
+      ...thenBranch.unknownTemps,
+      ...elseBranch.unknownTemps,
+    ]);
+    this.esilTemps = new Map(initial.esilTemps);
+    this.unknownTemps = new Set(initial.unknownTemps);
+    for (const name of names) {
+      const whenTrue = thenBranch.esilTemps.get(name);
+      const whenFalse = elseBranch.esilTemps.get(name);
+      if (
+        !thenBranch.unknownTemps.has(name) &&
+        !elseBranch.unknownTemps.has(name) &&
+        this.sameExpression(whenTrue, whenFalse)
+      ) {
+        if (whenTrue) this.esilTemps.set(name, whenTrue);
+      } else {
+        this.esilTemps.delete(name);
+        this.unknownTemps.add(name);
+      }
+    }
   }
 
   /**

@@ -4,8 +4,12 @@
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
+  ConditionalExpression,
   ConstantExpression,
+  ConversionExpression,
   instructionExprs,
+  instructionHasUnknownEffect,
   IRConstant,
   IRExpression,
   IRInstruction,
@@ -15,11 +19,13 @@ import {
   MemoryExpression,
   RegisterExpression,
   UnaryOpExpression,
+  UnknownEffectExpression,
 } from "../ir/IR.ts";
 import {
   AddrRange,
   ArrayAccessExpr,
   BinaryExpr,
+  CallExpr,
   ConditionalExpr,
   ConstExpr,
   EnumConstExpr,
@@ -94,6 +100,41 @@ export class ExprMapper {
     // constants containing their debug representation.
     if (expr instanceof IRMemoryRef) {
       return this.mapExpr(new MemoryExpression(expr));
+    }
+    if (expr instanceof UnknownEffectExpression) {
+      const tokens = expr.tokens.length > 0
+        ? `; tokens: ${expr.tokens.join(", ")}`
+        : "";
+      const source = expr.source ? `; ESIL: ${expr.source}` : "";
+      return new CallExpr(
+        range,
+        "__reflow_unknown_effect",
+        [new ConstExpr(range, `${expr.reason}${tokens}${source}`)],
+      );
+    }
+    if (expr instanceof ConversionExpression) {
+      const args = [this.mapExpr(expr.value)];
+      if (expr.size) args.push(this.mapExpr(expr.size));
+      return new CallExpr(
+        range,
+        `__reflow_esil_${expr.operation.toLowerCase()}`,
+        args,
+      );
+    }
+    if (expr instanceof ConditionalExpression) {
+      return new ConditionalExpr(
+        range,
+        this.mapExpr(expr.condition),
+        this.mapExpr(expr.whenTrue),
+        this.mapExpr(expr.whenFalse),
+      );
+    }
+    if (expr instanceof ConditionalEffectExpression) {
+      return new CallExpr(
+        range,
+        "__reflow_unknown_effect",
+        [new ConstExpr(range, "conditional effect used as a value")],
+      );
     }
     if (expr instanceof ConstantExpression) {
       const cfString = this.cfStringLiteral(
@@ -412,6 +453,7 @@ export class ExprMapper {
     const clobbered = new Set<number>();
 
     for (const inst of this.ctx.currentInsts) {
+      if (instructionHasUnknownEffect(inst)) return undefined;
       if (inst.isCall()) return undefined;
       for (const effect of instructionExprs(inst)) {
         if (!(effect instanceof AssignExpression)) continue;
@@ -717,6 +759,7 @@ export class ExprMapper {
     let value: number | undefined;
     let bestAddr = -1;
     for (const inst of this.ctx.currentInsts) {
+      if (instructionHasUnknownEffect(inst)) return undefined;
       if (!(inst.expr instanceof AssignExpression)) continue;
       const dst = inst.expr.dst;
       if (
@@ -750,6 +793,7 @@ export class ExprMapper {
 
     for (let i = start; i >= 0; i--) {
       const inst = insts[i];
+      if (instructionHasUnknownEffect(inst)) return undefined;
       // Stop at control flow: a constant def past a branch/label may
       // belong to a different path than this use.
       if (

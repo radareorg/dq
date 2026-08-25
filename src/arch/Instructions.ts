@@ -51,6 +51,9 @@ const OPCODE_MAP: Record<string, IROpcode> = {
 
   // Conditional move
   csel: IROpcode.Cmov,
+  csinc: IROpcode.Cmov,
+  csinv: IROpcode.Cmov,
+  csneg: IROpcode.Cmov,
   cset: IROpcode.Cmov,
   cinc: IROpcode.Cmov,
   cinv: IROpcode.Cmov,

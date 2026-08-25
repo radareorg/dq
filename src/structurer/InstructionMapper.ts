@@ -3,7 +3,10 @@
 
 import {
   AssignExpression,
+  ConditionalEffectExpression,
+  ConditionalExpression,
   ConstantExpression,
+  instructionHasUnknownEffect,
   IRBasicBlock,
   IRConstant,
   IRExpression,
@@ -115,11 +118,7 @@ export class InstructionMapper {
         ExprStmtNode | AssignmentNode | ReturnNode | GotoNode | IfNode
       > = [];
       for (const e of exprs) {
-        if (e instanceof AssignExpression) {
-          out.push(this.mapAssignment(inst, range, e));
-        } else {
-          out.push(new ExprStmtNode(range, this.ctx.exprMapper.mapExpr(e)));
-        }
+        out.push(this.mapEffect(inst, range, e));
       }
       if (out.length > 0) return out;
     }
@@ -158,6 +157,18 @@ export class InstructionMapper {
       if (result) return result;
     }
 
+    if (inst.expr instanceof ConditionalEffectExpression) {
+      if (this.isConditionalStatusEffect(inst.expr)) return undefined;
+      // Program-counter effects are the branch terminator. Keep both arms in
+      // machine IR, while feeding one transfer through the established CFG
+      // condition-recovery path; the complementary edge already lives in the
+      // CFG. Rendering the raw ESIL condition here would duplicate the branch
+      // and keep low-level flag assignments artificially live.
+      const branch = this.conditionalBranchAssignment(inst.expr);
+      if (branch) return this.mapAssignment(inst, range, branch);
+      return this.mapConditionalEffect(inst, range, inst.expr);
+    }
+
     // Assignment (may be PC-assign call)
     if (inst.expr instanceof AssignExpression) {
       return this.mapAssignment(inst, range);
@@ -174,6 +185,80 @@ export class InstructionMapper {
     }
 
     return undefined;
+  }
+
+  private mapEffect(
+    inst: IRInstruction,
+    range: AddrRange,
+    effect: IRExpression,
+  ): ExprStmtNode | AssignmentNode | ReturnNode | GotoNode | IfNode {
+    if (effect instanceof ConditionalEffectExpression) {
+      return this.mapConditionalEffect(inst, range, effect);
+    }
+    if (effect instanceof AssignExpression) {
+      const dst = effect.dst;
+      if (
+        dst instanceof RegisterExpression &&
+        this.isProgramCounter(dst.register.name)
+      ) {
+        const target = this.constantJumpTarget(effect.src);
+        if (target !== undefined) return new GotoNode(range, target);
+      }
+      return this.mapAssignment(inst, range, effect);
+    }
+    return new ExprStmtNode(range, this.ctx.exprMapper.mapExpr(effect));
+  }
+
+  private mapConditionalEffect(
+    inst: IRInstruction,
+    range: AddrRange,
+    effect: ConditionalEffectExpression,
+  ): IfNode {
+    const thenStatements = effect.whenTrue.map((branchEffect) =>
+      this.mapEffect(inst, range, branchEffect)
+    );
+    const elseStatements = effect.whenFalse.map((branchEffect) =>
+      this.mapEffect(inst, range, branchEffect)
+    );
+    return new IfNode(
+      range,
+      this.ctx.exprMapper.mapExpr(effect.condition),
+      new BlockNode(range, thenStatements),
+      elseStatements.length > 0
+        ? new BlockNode(range, elseStatements)
+        : undefined,
+    );
+  }
+
+  private conditionalBranchAssignment(
+    effect: ConditionalEffectExpression,
+  ): AssignExpression | undefined {
+    const branchEffects = [...effect.whenTrue, ...effect.whenFalse];
+    if (branchEffects.length === 0) return undefined;
+    const allProgramCounterWrites = branchEffects.every((branchEffect) => {
+      if (!(branchEffect instanceof AssignExpression)) return false;
+      const dst = branchEffect.dst;
+      return dst instanceof RegisterExpression &&
+        this.isProgramCounter(dst.register.name);
+    });
+    return allProgramCounterWrites
+      ? branchEffects[0] as AssignExpression
+      : undefined;
+  }
+
+  private isConditionalStatusEffect(
+    effect: ConditionalEffectExpression,
+  ): boolean {
+    const branchEffects = [...effect.whenTrue, ...effect.whenFalse];
+    return branchEffects.length > 0 && branchEffects.every((branchEffect) => {
+      if (branchEffect instanceof ConditionalEffectExpression) {
+        return this.isConditionalStatusEffect(branchEffect);
+      }
+      if (!(branchEffect instanceof AssignExpression)) return false;
+      const dst = branchEffect.dst;
+      return dst instanceof RegisterExpression &&
+        this.ctx.callArgRecovery.isFlagRegister(dst.register.name);
+    });
   }
 
   private findReturnExpr(bb?: IRBasicBlock, idx?: number): any {
@@ -254,6 +339,7 @@ export class InstructionMapper {
   ): ExprNode | undefined {
     for (let j = idx - 1; j >= Math.max(0, idx - 24); j--) {
       const prev = insts[j];
+      if (instructionHasUnknownEffect(prev)) return undefined;
       if (
         stopAtControlFlow &&
         (prev.opcode === IROpcode.Jmp || prev.opcode === IROpcode.CJmp ||
@@ -405,10 +491,28 @@ export class InstructionMapper {
     const condition = this.buildConditionFromRecentCmp(inst, code);
     if (!condition) return undefined;
 
-    const trueExpr = this.resolveRegisterValueBefore(trueReg, inst) ||
-      new VarRefExpr(range, trueReg);
-    const falseExpr = this.resolveRegisterValueBefore(falseReg, inst) ||
-      new VarRefExpr(range, falseReg);
+    const mnemonic = String((inst as any).mnemonic || "").toLowerCase();
+    const needsLiftedArms = [
+      "csinc",
+      "csinv",
+      "csneg",
+      "cinc",
+      "cinv",
+      "cneg",
+      "cset",
+    ].includes(mnemonic);
+    const lifted = needsLiftedArms && inst.expr instanceof AssignExpression &&
+        inst.expr.src instanceof ConditionalExpression
+      ? inst.expr.src
+      : undefined;
+    const trueExpr = lifted
+      ? this.ctx.exprMapper.mapExpr(lifted.whenTrue)
+      : this.resolveRegisterValueBefore(trueReg, inst) ||
+        new VarRefExpr(range, trueReg);
+    const falseExpr = lifted
+      ? this.ctx.exprMapper.mapExpr(lifted.whenFalse)
+      : this.resolveRegisterValueBefore(falseReg, inst) ||
+        new VarRefExpr(range, falseReg);
     return {
       target: new VarRefExpr(range, dstReg),
       value: new ConditionalExpr(range, condition, trueExpr, falseExpr),
@@ -424,6 +528,10 @@ export class InstructionMapper {
     if (mnemonic.startsWith("cmov") && mnemonic.length > 4) {
       return mnemonic.slice(4);
     }
+    if (["csel", "csinc", "csinv", "csneg"].includes(mnemonic)) {
+      return this.operandName(inst.operands?.[inst.operands.length - 1])
+        ?.toLowerCase();
+    }
     return undefined;
   }
 
@@ -436,6 +544,7 @@ export class InstructionMapper {
 
     for (let i = idx - 1; i >= Math.max(0, idx - 8); i--) {
       const prev = this.ctx.currentInsts[i];
+      if (instructionHasUnknownEffect(prev)) return undefined;
       const cmp = this.parseCmp(prev);
       if (!cmp) continue;
       const left = this.cmpOperandExpr(cmp.left);
@@ -600,6 +709,7 @@ export class InstructionMapper {
 
     for (let i = idx - 1; i >= 0; i--) {
       const prev = this.ctx.currentInsts[i];
+      if (instructionHasUnknownEffect(prev)) return undefined;
       if (prev.opcode === IROpcode.Cmov) {
         const target = this.operandName(prev.operands?.[0]);
         if (!this.ctx.callArgRecovery.registerWriteDefines(target, regName)) {
@@ -777,6 +887,7 @@ export class InstructionMapper {
 
     for (let i = idx - 1; i >= 0; i--) {
       const prev = this.ctx.currentInsts[i];
+      if (instructionHasUnknownEffect(prev)) break;
       if (this.assignsRegister(prev, regName)) break;
       if (prev.opcode === IROpcode.Call || prev.isCall()) {
         return this.mapCallExpr(prev, [prev.addr, prev.endAddr]);

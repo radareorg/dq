@@ -57,6 +57,20 @@ assert(
   Array.isArray((csel as any).displayOperands),
 );
 
+// Current r2 classifies ARM64 csinc as `null`; mnemonic semantics must still
+// route it through conditional-move recovery so both lifted value arms survive.
+const csinc = parser.parseOp({
+  addr: 0x1002,
+  size: 4,
+  disasm: "csinc w21, w0, wzr, gt",
+  mnemonic: "csinc",
+  type: "null",
+});
+assert(
+  "csinc mnemonic maps to conditional move despite null r2 type",
+  csinc.opcode === IROpcode.Cmov,
+);
+
 const cmp = parser.parseOp({
   addr: 0x1004,
   size: 4,

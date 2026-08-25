@@ -232,6 +232,70 @@ export class ConditionalExpression extends IRExpression {
   }
 }
 
+/**
+ * A machine instruction whose effects occur only when `condition` selects
+ * their branch. Unlike ConditionalExpression, this node represents ordered
+ * side effects, not a value-producing ternary expression.
+ */
+export class ConditionalEffectExpression extends IRExpression {
+  constructor(
+    public condition: IRExpression,
+    public whenTrue: IRExpression[],
+    public whenFalse: IRExpression[] = [],
+  ) {
+    super();
+  }
+
+  toString(): string {
+    const branch = (effects: IRExpression[]): string =>
+      effects.map((effect) => effect.toString()).join("; ");
+    const otherwise = this.whenFalse.length > 0
+      ? ` else { ${branch(this.whenFalse)} }`
+      : "";
+    return `if (${this.condition.toString()}) { ${
+      branch(this.whenTrue)
+    } }${otherwise}`;
+  }
+}
+
+/** Preserve an ESIL conversion instead of pretending that it is an identity. */
+export class ConversionExpression extends IRExpression {
+  constructor(
+    public operation: string,
+    public value: IRExpression,
+    public size?: IRExpression,
+  ) {
+    super();
+  }
+
+  toString(): string {
+    const args = this.size
+      ? `${this.value.toString()}, ${this.size.toString()}`
+      : this.value.toString();
+    return `${this.operation}(${args})`;
+  }
+}
+
+/**
+ * A visible, conservative barrier for an instruction whose machine effects
+ * could not be lifted completely. Understood fragments are diagnostics only;
+ * they must never be treated as the instruction's authoritative semantics.
+ */
+export class UnknownEffectExpression extends IRExpression {
+  constructor(
+    public reason: string,
+    public tokens: string[] = [],
+    public source?: string,
+  ) {
+    super();
+  }
+
+  toString(): string {
+    const tokens = this.tokens.length > 0 ? ` [${this.tokens.join(", ")}]` : "";
+    return `unknown_effect(${this.reason}${tokens})`;
+  }
+}
+
 // -----------------------------------------------------------------------------
 //  INSTRUCTIONS
 // -----------------------------------------------------------------------------
@@ -411,6 +475,23 @@ export function instructionExprs(inst: IRInstruction): IRExpression[] {
   if (inst.exprs && inst.exprs.length > 0) return inst.exprs;
   return inst.expr ? [inst.expr] : [];
 }
+
+/** True when an expression contains semantics that were not lifted. */
+export function expressionHasUnknownEffect(expr: IRExpression): boolean {
+  if (expr instanceof UnknownEffectExpression) return true;
+  if (expr instanceof ConditionalEffectExpression) {
+    return [...expr.whenTrue, ...expr.whenFalse].some(
+      expressionHasUnknownEffect,
+    );
+  }
+  return false;
+}
+
+/** True when an instruction must be treated as an opaque state barrier. */
+export function instructionHasUnknownEffect(inst: IRInstruction): boolean {
+  return instructionExprs(inst).some(expressionHasUnknownEffect);
+}
+
 export function walkIR(fn: IRFunction, visitor: IRVisitor): void {
   visitor.visitFunction?.(fn);
   for (const bb of fn.basicBlocks.values()) {
@@ -432,10 +513,22 @@ function walkExpr(expr: IRExpression, v: IRVisitor): void {
     // dst may be operand or expression
     if (expr.dst instanceof IRExpression) walkExpr(expr.dst, v);
     walkExpr(expr.src, v);
+  } else if (expr instanceof ConditionalExpression) {
+    walkExpr(expr.condition, v);
+    walkExpr(expr.whenTrue, v);
+    walkExpr(expr.whenFalse, v);
+  } else if (expr instanceof ConditionalEffectExpression) {
+    walkExpr(expr.condition, v);
+    for (const effect of expr.whenTrue) walkExpr(effect, v);
+    for (const effect of expr.whenFalse) walkExpr(effect, v);
+  } else if (expr instanceof ConversionExpression) {
+    walkExpr(expr.value, v);
+    if (expr.size) walkExpr(expr.size, v);
   } else if (expr instanceof MemoryExpression) {
     // nothing further
   } else if (
-    expr instanceof ConstantExpression || expr instanceof RegisterExpression
+    expr instanceof ConstantExpression || expr instanceof RegisterExpression ||
+    expr instanceof UnknownEffectExpression
   ) {
     // leaf nodes
   }

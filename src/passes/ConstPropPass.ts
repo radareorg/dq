@@ -10,7 +10,10 @@ import { OptimizationPass } from "./OptimizationPass.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
   ConstantExpression,
+  instructionExprs,
+  instructionHasUnknownEffect,
   IRConstant,
   IRExpression,
   IRFunction,
@@ -34,6 +37,18 @@ export class ConstPropPass implements OptimizationPass {
       changed = false;
       for (const block of fn.basicBlocks.values()) {
         for (const inst of block.instructions) {
+          if (
+            instructionHasUnknownEffect(inst) ||
+            instructionExprs(inst).some((effect) =>
+              effect instanceof ConditionalEffectExpression
+            )
+          ) {
+            // An opaque or path-dependent effect is a hard propagation
+            // barrier. Retaining earlier constants would select semantics we
+            // have not proved.
+            constMap.clear();
+            continue;
+          }
           // 1) Fold nested constant expressions
           const folded = this.foldExpression(inst.expr);
           if (folded !== inst.expr) {

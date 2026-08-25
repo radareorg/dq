@@ -5,6 +5,7 @@ import {
   AssignExpression,
   ConstantExpression,
   instructionExprs,
+  instructionHasUnknownEffect,
   IRExpression,
   IRInstruction,
   IRMemoryRef,
@@ -679,6 +680,7 @@ export class CallSiteAnalyzer {
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
       const inst = this.ctx.currentInsts[j];
       if (!inst) break;
+      if (instructionHasUnknownEffect(inst)) break;
       if (
         inst.opcode === IROpcode.Call || inst.isCall() ||
         inst.opcode === IROpcode.CJmp || inst.opcode === IROpcode.Jmp
@@ -968,6 +970,7 @@ export class CallSiteAnalyzer {
   ): { src: IRExpression; idx: number } | undefined {
     for (let idx = beforeIdx - 1; idx >= 0; idx--) {
       const inst = this.ctx.currentInsts[idx];
+      if (instructionHasUnknownEffect(inst)) return undefined;
       if (
         inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
         inst.opcode === IROpcode.Ret || inst.opcode === IROpcode.Call ||
@@ -997,6 +1000,7 @@ export class CallSiteAnalyzer {
   ): { src: IRExpression; idx: number } | undefined {
     for (let idx = beforeIdx - 1; idx >= 0; idx--) {
       const inst = this.ctx.currentInsts[idx];
+      if (instructionHasUnknownEffect(inst)) return undefined;
       if (
         inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
         inst.opcode === IROpcode.Ret
@@ -1073,6 +1077,7 @@ export class CallSiteAnalyzer {
 
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
       const inst = this.ctx.currentInsts[j];
+      if (instructionHasUnknownEffect(inst)) break;
       const csel = this.ctx.cfSynthesizer.extractConditionalFromCsel(
         inst,
         j,
@@ -1150,6 +1155,7 @@ export class CallSiteAnalyzer {
 
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 20); j--) {
       const inst = this.ctx.currentInsts[j];
+      if (instructionHasUnknownEffect(inst)) return undefined;
       if (
         callBlock !== undefined &&
         this.ctx.instructionBlocks?.get(inst.addr) !== callBlock
@@ -1188,6 +1194,7 @@ export class CallSiteAnalyzer {
   ): { arg: any; consumedAddr?: number } | undefined {
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
       const prev = this.ctx.currentInsts[j];
+      if (instructionHasUnknownEffect(prev)) break;
       if (!(prev.expr instanceof AssignExpression)) continue;
 
       const slot = stackStoreSlotFromInstruction(prev);

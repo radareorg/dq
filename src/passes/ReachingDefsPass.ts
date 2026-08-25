@@ -6,8 +6,10 @@
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
   ConditionalExpression,
   ConstantExpression,
+  ConversionExpression,
   instructionExprs,
   IRBasicBlock,
   IRExpression,
@@ -19,6 +21,7 @@ import {
   MemoryExpression,
   RegisterExpression,
   UnaryOpExpression,
+  UnknownEffectExpression,
 } from "../ir/IR.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -176,6 +179,7 @@ export class ReachingDefsPass {
         const mem = new Map<string, IRExpression | null>(inMem);
         for (const inst of bb.instructions) {
           if (this.killConditionalDef(inst, regs)) continue;
+          if (this.applyNonLinearEffects(inst, regs, mem)) continue;
           if (inst.expr instanceof AssignExpression) {
             this.applyAssignEffects(inst, regs, mem);
           } else {
@@ -262,6 +266,7 @@ export class ReachingDefsPass {
       for (const inst of bb.instructions) {
         snapshots.set(inst.addr, { regs: new Map(regs), mem: new Map(mem) });
         if (this.killConditionalDef(inst, regs)) continue;
+        if (this.applyNonLinearEffects(inst, regs, mem)) continue;
         if (inst.expr instanceof AssignExpression) {
           this.applyAssignEffects(inst, regs, mem);
         } else if (
@@ -337,6 +342,73 @@ export class ReachingDefsPass {
   }
 
   /**
+   * Unknown effects invalidate every tracked fact. Conditional effects kill
+   * every destination written by either arm, because choosing one arm during
+   * dataflow would invent a deterministic reaching value.
+   */
+  private applyNonLinearEffects(
+    inst: IRInstruction,
+    regs: Map<string, IRExpression | null>,
+    mem: Map<string, IRExpression | null>,
+  ): boolean {
+    let handled = false;
+    for (const effect of instructionExprs(inst)) {
+      if (effect instanceof UnknownEffectExpression) {
+        this.invalidateState(regs, mem);
+        handled = true;
+      } else if (effect instanceof ConditionalEffectExpression) {
+        this.killConditionalEffects(effect, regs, mem);
+        handled = true;
+      }
+    }
+    return handled;
+  }
+
+  private invalidateState(
+    regs: Map<string, IRExpression | null>,
+    mem: Map<string, IRExpression | null>,
+  ): void {
+    for (const name of regs.keys()) regs.set(name, null);
+    for (const slot of mem.keys()) mem.set(slot, null);
+  }
+
+  private killConditionalEffects(
+    conditional: ConditionalEffectExpression,
+    regs: Map<string, IRExpression | null>,
+    mem: Map<string, IRExpression | null>,
+  ): void {
+    for (
+      const effect of [
+        ...conditional.whenTrue,
+        ...conditional.whenFalse,
+      ]
+    ) {
+      if (effect instanceof UnknownEffectExpression) {
+        this.invalidateState(regs, mem);
+        continue;
+      }
+      if (effect instanceof ConditionalEffectExpression) {
+        this.killConditionalEffects(effect, regs, mem);
+        continue;
+      }
+      if (!(effect instanceof AssignExpression)) continue;
+      const dst = effect.dst;
+      if (dst instanceof RegisterExpression) {
+        regs.set(this.rk(dst.register.name), null);
+        continue;
+      }
+      const mr = dst instanceof MemoryExpression
+        ? dst.memref
+        : (dst instanceof IRMemoryRef ? dst : undefined);
+      if (mr?.base && mr.offset !== undefined && mr.offset !== null) {
+        mem.set(`${mr.base.name}:${String(mr.offset)}`, null);
+      } else if (mr) {
+        for (const slot of mem.keys()) mem.set(slot, null);
+      }
+    }
+  }
+
+  /**
    * Substitute definitions already known on entry to the instruction.
    * Values stored in `regs` are themselves frozen, so a substituted value is
    * deliberately not chased again through the current map.
@@ -367,6 +439,13 @@ export class ReachingDefsPass {
         this.resolveKnownRegisters(expr.condition, regs),
         this.resolveKnownRegisters(expr.whenTrue, regs),
         this.resolveKnownRegisters(expr.whenFalse, regs),
+      );
+    }
+    if (expr instanceof ConversionExpression) {
+      return new ConversionExpression(
+        expr.operation,
+        this.resolveKnownRegisters(expr.value, regs),
+        expr.size ? this.resolveKnownRegisters(expr.size, regs) : undefined,
       );
     }
     if (expr instanceof MemoryExpression) {
