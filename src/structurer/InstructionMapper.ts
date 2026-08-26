@@ -63,6 +63,10 @@ import {
   parseJavaMethodDescriptor,
 } from "../semantics/JavaTypes.ts";
 import {
+  csharpSourceType,
+  parseCSharpMethodSignature,
+} from "../semantics/CSharpTypes.ts";
+import {
   functionParameterForRegister,
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
@@ -114,6 +118,9 @@ export class InstructionMapper {
     bb?: IRBasicBlock,
     idx?: number,
   ): Array<ExprStmtNode | AssignmentNode | ReturnNode | GotoNode | IfNode> {
+    const cilStatement = (inst as any).cilStatement;
+    if (cilStatement) return [cilStatement];
+    if ((inst as any).cilSkip === true) return [];
     const exprs = inst.exprs;
     const isPlainMulti = exprs && exprs.length > 1 &&
       !inst.isReturn() && !inst.isCall() && !inst.isJump() &&
@@ -149,12 +156,34 @@ export class InstructionMapper {
 
     // Return instruction
     if (inst.isReturn()) {
-      const retExpr = this.findReturnExpr(bb, idx);
+      const retExpr = (inst as any).cilReturn === true
+        ? (inst as any).cilReturnValue
+        : this.findReturnExpr(bb, idx);
       return new ReturnNode(range, retExpr);
     }
 
     const dalvik = this.mapDalvikInstruction(inst, range);
     if (dalvik) return dalvik;
+
+    // A CIL conditional branch also pops its tested value. Its ESIL therefore
+    // has two top-level effects (the conditional PC write and the stack
+    // adjustment), and the generic single-expression path can otherwise see
+    // only the latter. CilStackRecovery has already reconstructed the typed
+    // source condition from the verified evaluation stack; keep that branch
+    // explicit for CFG structuring.
+    const cilCondition = (inst as any).cilCondition;
+    const cilJump = (inst as any).jump;
+    if (
+      inst.opcode === IROpcode.CJmp && cilCondition instanceof BinaryExpr &&
+      typeof cilJump === "number" && Number.isFinite(cilJump)
+    ) {
+      const gotoNode = new GotoNode(range, cilJump);
+      return new IfNode(
+        range,
+        cilCondition,
+        new BlockNode(range, [gotoNode]),
+      );
+    }
 
     // Direct call
     if (inst.opcode === IROpcode.Call) {
@@ -1274,6 +1303,32 @@ export class InstructionMapper {
           index++
         ) {
           const type = this.parseCType(java.parameterTypes[index]);
+          if (type) callNode.args[index + offset].typeInfo = type;
+        }
+        return;
+      }
+
+      const csharp = parseCSharpMethodSignature(fnName);
+      if (csharp) {
+        const isAllocation = String(callNode.callKind || "").toLowerCase() ===
+          "newobj";
+        const sourceType = isAllocation ? csharp.owner : csharp.returnType;
+        const retType = this.parseCType(sourceType);
+        if (retType) this.setCallReturnType(callNode, retType);
+        (callNode as any).csharpType = sourceType;
+        const offset = csharp.isInstance &&
+            String(callNode.callKind || "").toLowerCase() !== "newobj"
+          ? 1
+          : 0;
+        for (
+          let index = 0;
+          index < csharp.parameters.length &&
+          index + offset < callNode.args.length;
+          index++
+        ) {
+          const type = this.parseCType(
+            csharpSourceType(csharp.parameters[index].type),
+          );
           if (type) callNode.args[index + offset].typeInfo = type;
         }
         return;

@@ -98,11 +98,14 @@ export class CallSiteAnalyzer {
         provenance: recovered.provenance,
         consumedAddrs: recovered.consumedAddrs,
       };
-      fact.returnValue = new CallExpr(
+      const cilCall = (inst as any).cilCallExpression;
+      fact.returnValue = cilCall instanceof CallExpr ? cilCall : new CallExpr(
         [inst.addr, inst.endAddr],
         fact.target,
         [...fact.args],
       );
+      fact.returnValue.func = fact.target;
+      fact.returnValue.args = [...fact.args];
       facts.set(inst.addr, fact);
       (inst as any).callSiteFact = fact;
     }
@@ -111,6 +114,14 @@ export class CallSiteAnalyzer {
   }
 
   recoverCallArgs(callInst: IRInstruction): RecoveredArgs {
+    const cilArgs = (callInst as any).cilCallArgs;
+    if (Array.isArray(cilArgs)) {
+      return {
+        args: [...cilArgs],
+        confidence: "high",
+        provenance: ["instruction-operands"],
+      };
+    }
     const explicitRegisters = (callInst as any).explicitCallArgRegisters;
     if (Array.isArray(explicitRegisters)) {
       const recovered: RecoveredArgs = {

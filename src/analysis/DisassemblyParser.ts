@@ -19,6 +19,7 @@ import {
   mnemonicToIROpcode,
   normalizeMnemonic,
 } from "../arch/Instructions.ts";
+import { parseCSharpMethodSignature } from "../semantics/CSharpTypes.ts";
 
 /**
  * DisassemblyParser
@@ -91,6 +92,11 @@ export class DisassemblyParser {
       fallbackParts.operands,
     );
     if (javaCallTarget) (inst as any).callTarget = javaCallTarget;
+    const csharpCallTarget = this.csharpCallTarget(
+      mnemonic,
+      fallbackParts.operands,
+    );
+    if (csharpCallTarget) (inst as any).callTarget = csharpCallTarget;
     // Provenance: "opex" operands are structured facts from r2; "text"
     // operands came from the comma-split fallback and are low-confidence.
     (inst as any).operandSource = useStructured ? "opex" : "text";
@@ -325,5 +331,15 @@ export class DisassemblyParser {
     const separator = open >= 0 ? raw.lastIndexOf(".", open) : -1;
     if (separator < 1) return undefined;
     return `${raw.slice(0, separator)}.method.${raw.slice(separator + 1)}`;
+  }
+
+  /** Canonical CLR signature embedded in call/callvirt/newobj instructions. */
+  private csharpCallTarget(
+    mnemonic: string,
+    operands: string,
+  ): string | undefined {
+    if (!/^(?:call|callvirt|newobj)$/.test(mnemonic)) return undefined;
+    const target = operands.trim();
+    return parseCSharpMethodSignature(target) ? target : undefined;
   }
 }

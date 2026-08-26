@@ -546,4 +546,60 @@ assert(
     "a header with value-defining work is not header-tested",
     impure.length === 1 && impure[0].headerTested !== true,
   );
+
+  // CIL spells an enumerator while-condition as consumed stack producers in
+  // the header (`ldloca; call MoveNext; brtrue`). Once CilStackRecovery has
+  // attached the complete condition to the branch, these producers are part
+  // of the condition and must not make the header look impure.
+  const fnCil = new IRFunction("cilWhile", 0x600);
+  const preCil = new IRBasicBlock(0x600);
+  const headerCil = new IRBasicBlock(0x610);
+  const bodyCil = new IRBasicBlock(0x620);
+  const latchCil = new IRBasicBlock(0x630);
+  const exitCil = new IRBasicBlock(0x640);
+  const loadEnumerator = new IRInstruction(
+    0x610,
+    0x612,
+    IROpcode.Invalid,
+    [],
+  );
+  (loadEnumerator as any).cilSkip = true;
+  const moveNext = new IRInstruction(0x612, 0x617, IROpcode.Call, []);
+  (moveNext as any).cilSkip = true;
+  const cilBranch = cjmp(0x617, "ne", 0x620, 0x640);
+  const moveNextCall = new CallExpr(
+    [0x612, 0x617],
+    "Enumerator.MoveNext(this;):bool",
+    [new VarRefExpr([0x610, 0x612], "l1")],
+  );
+  const cilCondition = new BinaryExpr(
+    [0x617, 0x61b],
+    BinaryOperator.Ne,
+    moveNextCall,
+    new ConstExpr([0x617, 0x61b], 0),
+  );
+  (cilBranch as any).cilCondition = cilCondition;
+  (cilBranch as any).cilExpandedCondition = cilCondition;
+  headerCil.addInstruction(loadEnumerator);
+  headerCil.addInstruction(moveNext);
+  headerCil.addInstruction(cilBranch);
+  bodyCil.addInstruction(new IRInstruction(0x620, 0x624, IROpcode.Call, []));
+  latchCil.addInstruction(jmp(0x630, 0x610));
+  preCil.addSuccessor(headerCil);
+  headerCil.addSuccessor(bodyCil);
+  headerCil.addSuccessor(exitCil);
+  bodyCil.addSuccessor(latchCil);
+  latchCil.addSuccessor(headerCil);
+  for (const bb of [preCil, headerCil, bodyCil, latchCil, exitCil]) {
+    addBlock(fnCil, bb);
+  }
+  const cilLoops = new LoopRecoveryPass().analyze(fnCil);
+  assert(
+    "consumed CIL condition producers preserve a header-tested loop",
+    cilLoops.length === 1 && cilLoops[0].headerTested === true,
+  );
+  assert(
+    "CIL enumerator loops remain eligible for bare while synthesis",
+    buildFunctionFacts(fnCil, cilLoops).loops.length === 1,
+  );
 }

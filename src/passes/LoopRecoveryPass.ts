@@ -476,11 +476,18 @@ export class LoopRecoveryPass {
   ): boolean {
     const block = blocks.find((b) => b.addr === addr);
     if (!block || !block.instructions.includes(condInst)) return false;
+    const cilCondition = (condInst as any).cilCondition;
     for (const inst of block.instructions) {
       if (inst === condInst) continue;
       if (inst.opcode === IROpcode.Cmp || inst.opcode === IROpcode.Nop) {
         continue;
       }
+      // Managed pre-test loops evaluate their condition through explicit CIL
+      // stack producers (`ldloca; call MoveNext; brtrue`). CilStackRecovery
+      // marks those producers as consumed and attaches the complete source
+      // expression to the branch, so they are condition-only work rather than
+      // body side effects.
+      if (cilCondition && (inst as any).cilSkip === true) continue;
       return false;
     }
     return true;
@@ -514,6 +521,23 @@ export class LoopRecoveryPass {
     blockInsts: IRInstruction[],
     idx: number,
   ): string | undefined {
+    const cilLocal = this.cilStoredLocal(inst);
+    if (cilLocal !== undefined) {
+      const prior = blockInsts.slice(Math.max(0, idx - 5), idx)
+        .filter((candidate) => !/^nop\b/i.test(this.disasm(candidate)));
+      const arithmetic = prior.some((candidate) =>
+        /^(?:add|sub)\b/i.test(this.disasm(candidate))
+      );
+      const readsSelf = prior.some((candidate) =>
+        this.cilLoadedLocal(candidate) === cilLocal
+      );
+      return arithmetic && readsSelf ? `cil-local:${cilLocal}` : undefined;
+    }
+
+    // ESIL for CIL models evaluation-stack traffic through sp. Those updates
+    // are interpreter mechanics, never source induction variables.
+    if ((inst as any).cilInstruction === true) return undefined;
+
     const mnemonic = String((inst as any).mnemonic || "").toLowerCase();
     if (mnemonic === "inc" || mnemonic === "dec") {
       return this.instructionDstKey(inst, blockInsts, idx);
@@ -553,6 +577,8 @@ export class LoopRecoveryPass {
     blockInsts?: IRInstruction[],
     idx?: number,
   ): string | undefined {
+    const cilLocal = this.cilStoredLocal(inst);
+    if (cilLocal !== undefined) return `cil-local:${cilLocal}`;
     const operandKey = this.locationKey(
       inst.operands?.[0],
       blockInsts,
@@ -566,6 +592,18 @@ export class LoopRecoveryPass {
       return this.memoryTextLocation(inst);
     }
     return this.memoryTextLocation(inst);
+  }
+
+  private disasm(inst: IRInstruction): string {
+    return String((inst as any).disasm || "").trim();
+  }
+
+  private cilStoredLocal(inst: IRInstruction): number | undefined {
+    return cilLocalOperand(this.disasm(inst), "stloc");
+  }
+
+  private cilLoadedLocal(inst: IRInstruction): number | undefined {
+    return cilLocalOperand(this.disasm(inst), "ldloc");
   }
 
   private locationKey(
@@ -767,4 +805,14 @@ export class LoopRecoveryPass {
     if (!am || !bm || am[1] !== bm[1]) return false;
     return Math.abs(Number(am[2])) === Math.abs(Number(bm[2]));
   }
+}
+
+function cilLocalOperand(
+  disasm: string,
+  opcode: "ldloc" | "stloc",
+): number | undefined {
+  const match = disasm.match(
+    new RegExp(`^${opcode}(?:\\.(\\d+)|(?:\\.s)?\\s+(\\d+))$`, "i"),
+  );
+  return match ? Number(match[1] ?? match[2]) : undefined;
 }

@@ -11,10 +11,16 @@ import {
 } from "../src/ir/IR.ts";
 import {
   AssignmentNode,
+  BinaryExpr,
+  BlockNode,
   CallExpr,
+  ConstExpr,
   ExprStmtNode,
+  GotoNode,
   IfNode,
+  VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
@@ -57,6 +63,30 @@ assert(
     conditionalStmt instanceof IfNode &&
     conditionalStmt.thenBlock.statements[0] instanceof AssignmentNode &&
     conditionalStmt.elseBlock?.statements[0] instanceof AssignmentNode,
+);
+
+const cilBranch = new IRInstruction(
+  0x1004,
+  0x1006,
+  IROpcode.CJmp,
+  [],
+  parser.parse("8,sp,+="),
+);
+(cilBranch as any).jump = 0x1100;
+(cilBranch as any).cilCondition = new BinaryExpr(
+  [0x1004, 0x1006],
+  BinaryOperator.Ne,
+  new VarRefExpr([0x1004, 0x1006], "l0"),
+  new ConstExpr([0x1004, 0x1006], 0),
+);
+currentInsts.push(cilBranch);
+const cilStmt = mapper.mapInstruction(cilBranch) as IfNode;
+assert(
+  "CIL conditions survive the trailing evaluation-stack pop",
+  cilStmt instanceof IfNode &&
+    cilStmt.thenBlock instanceof BlockNode &&
+    cilStmt.thenBlock.statements[0] instanceof GotoNode &&
+    (cilStmt.thenBlock.statements[0] as GotoNode).target === 0x1100,
 );
 
 const unknownLift = parser.liftAll("1,rax,=,0,GOTO");

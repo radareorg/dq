@@ -1137,6 +1137,7 @@ export class PrologueEpilogueFilter {
         const stmt = list[i];
         if (stmt.kind !== AstKind.Assignment) continue;
         const assignment = stmt as AssignmentNode;
+        if ((assignment as any).cilIndirectStore === true) continue;
         if (assignment.target.kind === AstKind.Deref) continue;
         const name = this.assignmentTargetName(assignment);
         if (!name) continue;
@@ -1279,6 +1280,7 @@ export class PrologueEpilogueFilter {
         }
         if (stmt.kind !== AstKind.Assignment) continue;
         const assignment = stmt as AssignmentNode;
+        if ((assignment as any).cilIndirectStore === true) continue;
         if (this.exprContainsCall(assignment.value)) continue;
         const name = this.assignmentTargetName(assignment);
         if (name && reads.has(name)) continue;
@@ -1431,8 +1433,12 @@ export class PrologueEpilogueFilter {
     assignment: AssignmentNode,
     live: Set<string>,
   ): boolean {
+    if ((assignment as any).cilIndirectStore === true) return true;
     if (this.exprContainsCall(assignment.value)) return true;
-    if (assignment.target.kind === AstKind.Deref) return true;
+    // Assigning through any source-level lvalue has an observable effect.
+    // Besides raw dereferences this includes object fields, properties and
+    // array elements recovered from managed bytecode.
+    if (assignment.target.kind !== AstKind.VarRef) return true;
     const targetName = this.assignmentTargetName(assignment);
     if (!targetName) return false;
     if (live.has(targetName)) return true;
@@ -1452,7 +1458,7 @@ export class PrologueEpilogueFilter {
       for (const alias of this.arch.aliasesOf(targetName)) live.delete(alias);
     }
 
-    if (assignment.target.kind === AstKind.Deref) {
+    if (assignment.target.kind !== AstKind.VarRef) {
       this.collectReadNames(assignment.target, live);
     }
     this.collectReadNames(assignment.value, live);
@@ -1776,6 +1782,7 @@ export class PrologueEpilogueFilter {
         // Read-liveness is width-agnostic: a narrow def (ldr w8, ...) is live
         // when a wider alias is read (printf(x8)) — same physical register.
         if (!name || this.isReadUnderAnyAlias(name, reads)) continue;
+        if (isAssign && (stmt as any).cilIndirectStore === true) continue;
         // A store THROUGH a pointer (deref/index target) has an effect.
         if (
           isAssign && (stmt as AssignmentNode).target.kind !== AstKind.VarRef

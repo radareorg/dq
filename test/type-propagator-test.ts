@@ -15,6 +15,7 @@ import {
   LabelNode,
   LoopNode,
   LoopType,
+  MemberAccessExpr,
   MemExpr,
   ReturnNode,
   UnaryExpr,
@@ -42,6 +43,33 @@ function assert(name: string, ok: boolean): void {
 }
 
 const int32 = TypeInfo.integer(32) as any;
+
+// Source-aware managed lifters can know a member type even without a native
+// struct layout for its receiver.
+{
+  const member = new MemberAccessExpr(
+    [0, 4],
+    new VarRefExpr([0, 4], "widget", new TypeInfo("Example.Widget", 64, true)),
+    "offset",
+    TypeInfo.integer(32),
+  );
+  const fn = new FunctionNode(
+    [0, 4],
+    "managed_member",
+    {
+      kind: TypeKind.Function,
+      name: "managed_member",
+      returnType: int32,
+      parameters: [],
+    },
+    new BlockNode([0, 4], [new ReturnNode([0, 4], member)]),
+  );
+  new TypePropagator({}).propagate(fn);
+  assert(
+    "existing managed member types survive receiver fallback",
+    member.typeInfo?.name === "int32_t",
+  );
+}
 
 // A null arm does not erase the specific pointer type of a conditional.
 {

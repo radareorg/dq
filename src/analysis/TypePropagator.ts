@@ -1003,7 +1003,10 @@ export class TypePropagator {
           }
         }
       }
-      return expr.typeInfo = objT;
+      // Source-aware lifters (CIL/Dalvik) can attach an exact field/property
+      // type even when the native struct database has no matching owner.
+      // Preserve that fact; the receiver type is only a last-resort fallback.
+      return expr.typeInfo ?? (expr.typeInfo = objT);
     }
     if (expr instanceof ArrayAccessExpr) {
       const arrT = this.inferExpr(expr.array);

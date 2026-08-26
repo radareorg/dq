@@ -463,6 +463,10 @@ export class LoopSynthesizer {
       (op: any) =>
         ctx.mapConditionOperandFn?.(branch, op) ?? ctx.mapOperandFn(op),
     );
+    const expanded = (branch as any).cilExpandedCondition;
+    if (expanded instanceof BinaryExpr) {
+      return inverted ? recovery.invertCondition(expanded) : expanded;
+    }
     const fact = recovery.branchFactAt(idx);
     if (!fact) return undefined;
     return inverted ? recovery.invertCondition(fact.condition) : fact.condition;
@@ -619,6 +623,8 @@ export class LoopSynthesizer {
     const extraCondAddrs = new Set(
       (loop.source?.extraCondInsts ?? []).map((extra) => extra.inst.addr),
     );
+    const conditionProducerAddr = (loop.condInst as any)
+      .cilConditionProducerAddr;
     for (const si of indices) {
       const s = stmts[si];
       const sa = s && (s as any).addrRange
@@ -628,6 +634,7 @@ export class LoopSynthesizer {
       // Skip loop control instructions
       if (loop.initInst && sa === loop.initInst.addr) continue;
       if (sa === loop.condInst.addr) continue;
+      if (sa === conditionProducerAddr) continue;
       if (loop.iterInst && sa === loop.iterInst.addr) continue;
       if (extraCondAddrs.has(sa)) continue;
 

@@ -14,7 +14,7 @@ import {
   ReturnNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
+import { IRFunction, IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -56,6 +56,76 @@ assert(
   "printf statements are preserved without branch evidence",
   stmts.length === 2 && stmts.every((stmt) => stmt.kind === AstKind.ExprStmt),
 );
+
+// A long basic block can start closer to the preceding block's branch than
+// to its own terminator. Diamond recovery must use the branch contained by
+// the CFG block rather than selecting an instruction by address proximity.
+{
+  const diamond = new IRFunction("long_block", 0x1ff0, TypeInfo.integer(32));
+  const entry = diamond.createBlock(0x1ff0);
+  const decision = diamond.createBlock(0x2000);
+  const thenBlock = diamond.createBlock(0x2040);
+  const elseBlock = diamond.createBlock(0x2050);
+  const join = diamond.createBlock(0x2060);
+  const branch = (
+    addr: number,
+    value: string,
+    jump: number,
+    fail: number,
+  ): IRInstruction => {
+    const inst = new IRInstruction(addr, addr + 2, IROpcode.CJmp, []);
+    (inst as any).jump = jump;
+    (inst as any).fail = fail;
+    (inst as any).cilCondition = new BinaryExpr(
+      [addr, addr + 2],
+      BinaryOperator.Ne,
+      new VarRefExpr([addr, addr + 2], value),
+      new ConstExpr([addr, addr + 2], 0),
+    );
+    return inst;
+  };
+  const precedingBranch = branch(0x1ffc, "wrong", 0x2000, 0x2000);
+  const actualBranch = branch(0x2030, "actual", 0x2040, 0x2050);
+  entry.addInstruction(precedingBranch);
+  decision.addInstruction(actualBranch);
+  entry.addSuccessor(decision);
+  decision.addSuccessor(thenBlock);
+  decision.addSuccessor(elseBlock);
+  thenBlock.addSuccessor(join);
+  elseBlock.addSuccessor(join);
+
+  const rawBranch = new IfNode(
+    [0x2030, 0x2032],
+    (actualBranch as any).cilCondition,
+    new BlockNode([0x2030, 0x2032], [
+      new GotoNode([0x2030, 0x2032], 0x2040),
+    ]),
+  );
+  const body: any[] = [
+    rawBranch,
+    new ExprStmtNode(
+      [0x2040, 0x2044],
+      new CallExpr([0x2040, 0x2044], "then", []),
+    ),
+    new ExprStmtNode(
+      [0x2050, 0x2054],
+      new CallExpr([0x2050, 0x2054], "else", []),
+    ),
+  ];
+  const changed = new IfElseSynthesizer().synthesizeFromCfgDiamonds(
+    body,
+    diamond,
+    [precedingBranch, actualBranch],
+    () => undefined,
+  );
+  const result = body[0] as IfNode;
+  assert(
+    "CFG diamonds use their containing block's branch condition",
+    changed && body.length === 1 && result instanceof IfNode &&
+      (result.condition as BinaryExpr).left instanceof VarRefExpr &&
+      ((result.condition as BinaryExpr).left as VarRefExpr).name === "actual",
+  );
+}
 
 const forward = [
   new IfNode(

@@ -17,9 +17,11 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
+import { Logger } from "../utils/Logger.ts";
 
 /** Synthesizes if/else structures from CFG diamonds with condition facts. */
 export class IfElseSynthesizer {
+  private log = new Logger("IfElseSynthesizer");
   /**
    * Replace gotos into a short straight-line region that ends in a return
    * (the classic merged branch-arm tail: `goto L; ... L: B; return`) with
@@ -407,13 +409,28 @@ export class IfElseSynthesizer {
       if (succs.length !== 2 || !this.hasConditionalJump(bb)) continue;
 
       const join = this.findNearestCommonJoin(succs[0], succs[1], bb);
-      if (!join || join === succs[0] || join === succs[1]) continue;
+      if (!join || join === succs[0] || join === succs[1]) {
+        this.log.debug(
+          `diamond @0x${bb.addr.toString(16)} has no distinct common join`,
+        );
+        continue;
+      }
 
       const ordered = this.orderBranchSuccessors(bb, succs);
       const thenBlocks = this.collectBlocksUntil(ordered.thenBlock, join, bb);
       const elseBlocks = this.collectBlocksUntil(ordered.elseBlock, join, bb);
-      if (!thenBlocks.size || !elseBlocks.size) continue;
-      if (this.setsOverlap(thenBlocks, elseBlocks)) continue;
+      if (!thenBlocks.size || !elseBlocks.size) {
+        this.log.debug(
+          `diamond @0x${bb.addr.toString(16)} has an empty arm`,
+        );
+        continue;
+      }
+      if (this.setsOverlap(thenBlocks, elseBlocks)) {
+        this.log.debug(
+          `diamond @0x${bb.addr.toString(16)} has overlapping arms`,
+        );
+        continue;
+      }
 
       const region = this.findStatementRegion(
         stmts,
@@ -421,14 +438,27 @@ export class IfElseSynthesizer {
         thenBlocks,
         elseBlocks,
       );
-      if (!region) continue;
+      if (!region) {
+        this.log.debug(
+          `diamond @0x${
+            bb.addr.toString(16)
+          } has no contiguous statement region`,
+        );
+        continue;
+      }
 
-      const condNode = this.recoverCondition(
-        insts,
-        bb.addr,
-        mapOperandFn,
+      const branchInst = bb.instructions.find(
+        (inst) => inst.opcode === IROpcode.CJmp,
       );
-      if (!condNode) continue;
+      const condNode = branchInst
+        ? this.reconstructCondition(branchInst, insts, mapOperandFn)
+        : this.recoverCondition(insts, bb.addr, mapOperandFn);
+      if (!condNode) {
+        this.log.debug(
+          `diamond @0x${bb.addr.toString(16)} has no recovered condition`,
+        );
+        continue;
+      }
       const thenBlock = new BlockNode(region.thenRange, region.thenStmts);
       const elseBlock = new BlockNode(region.elseRange, region.elseStmts);
       const ifNode = new IfNode(
@@ -449,9 +479,6 @@ export class IfElseSynthesizer {
       // The dispatch branch lives in the predecessor block, outside the
       // then/else regions: consume its raw `if (c) goto` statement or the
       // later forward-skip pass wraps the diamond in a contradictory if.
-      const branchInst = bb.instructions.find(
-        (inst) => inst.opcode === IROpcode.CJmp,
-      );
       if (branchInst) {
         const branchIdx = stmts.findIndex(
           (s) =>

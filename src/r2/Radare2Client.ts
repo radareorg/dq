@@ -23,6 +23,10 @@ import {
 } from "../semantics/JNI.ts";
 import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
 import {
+  csharpMethodSignatureFromComment,
+  parseCSharpMethodSignature,
+} from "../semantics/CSharpTypes.ts";
+import {
   FunctionCFG,
   FunctionInfo,
   JNINativeMethodFact,
@@ -152,6 +156,51 @@ export class Radare2Client implements Radare2Interface {
       }
     } catch (e) {
       this.log.debug(`isj. Java method lookup failed: ${e}`);
+    }
+    cache.set(addr, result);
+    return result;
+  }
+
+  /** Exact canonical CLR method metadata at a managed method body address. */
+  getCSharpMethodAt(addr: number): string | undefined {
+    if (!(this as any)._csharpMethodCache) {
+      (this as any)._csharpMethodCache = new Map<number, string | undefined>();
+    }
+    const cache: Map<number, string | undefined> = (this as any)
+      ._csharpMethodCache;
+    if (cache.has(addr)) return cache.get(addr);
+
+    if ((this as any)._binLang === undefined) {
+      (this as any)._binLang = String(this.cmdJson("ij")?.bin?.lang || "");
+    }
+    const isCil = /^(?:cil|msil|dotnet|csharp)$/i.test(
+      (this as any)._binLang,
+    );
+
+    let result: string | undefined;
+    if (isCil) {
+      try {
+        const symbol = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
+        const candidates = [symbol?.realname, symbol?.rawname, symbol?.name];
+        for (const candidate of candidates) {
+          if (typeof candidate !== "string") continue;
+          const normalized = candidate.replace(/^imp\./, "");
+          if (parseCSharpMethodSignature(normalized)) {
+            result = normalized;
+            break;
+          }
+        }
+      } catch (e) {
+        this.log.debug(`isj. C# method lookup failed: ${e}`);
+      }
+    }
+
+    // IL2CPP is native machine code, so its binary language is C/C++ rather
+    // than CIL. r2unity attaches the exact managed signature as a Method:
+    // comment at every recovered method pointer.
+    if (!result) {
+      const comment = this.getComments().find((entry) => entry.addr === addr);
+      result = csharpMethodSignatureFromComment(comment?.comment);
     }
     cache.set(addr, result);
     return result;
@@ -362,9 +411,42 @@ export class Radare2Client implements Radare2Interface {
       sig = this.cmdJson(`afsj ${at}`);
     }
     const raw = sig && typeof sig === "object" ? sig : null;
-    const result = this.overlayJNIFunctionSignature(addr, raw);
+    const result = this.overlayCSharpFunctionSignature(
+      addr,
+      this.overlayJNIFunctionSignature(addr, raw),
+    );
     cache.set(addr, result);
     return result;
+  }
+
+  /** Replace C ABI guesses with the canonical CLR method signature. */
+  private overlayCSharpFunctionSignature(addr: number, signature: any): any {
+    const raw = this.getCSharpMethodAt(addr);
+    const method = parseCSharpMethodSignature(raw);
+    if (!method) return signature;
+
+    let slot = 0;
+    const args: any[] = [];
+    if (method.isInstance) {
+      args.push({ name: "this", type: method.owner, cc: `a${slot++}` });
+    }
+    for (let index = 0; index < method.parameters.length; index++) {
+      const parameter = method.parameters[index];
+      args.push({
+        name: parameter.name || `arg${index}`,
+        type: `${parameter.type}${parameter.byRef ? " &" : ""}`,
+        cc: `a${slot++}`,
+      });
+    }
+    return {
+      ...(signature || {}),
+      name: method.raw,
+      ret: method.returnType,
+      argc: args.length,
+      args,
+      reflowExactSignature: true,
+      reflowCSharpSignature: method.raw,
+    };
   }
 
   private overlayJNIFunctionSignature(addr: number, signature: any): any {
@@ -745,6 +827,22 @@ export class Radare2Client implements Radare2Interface {
   /** Fetch a callee's prototype via `afcfj <name>` (calling-convention view). */
   getCallableSignature(name: string): any {
     if (!name) return null;
+    const csharp = parseCSharpMethodSignature(name);
+    if (csharp) {
+      return {
+        name: csharp.raw,
+        return: csharp.isConstructor ? csharp.owner : csharp.returnType,
+        args: [
+          ...(csharp.isInstance && !csharp.isConstructor
+            ? [{ name: "this", type: csharp.owner }]
+            : []),
+          ...csharp.parameters.map((parameter, index) => ({
+            name: parameter.name || `arg${index}`,
+            type: parameter.type,
+          })),
+        ],
+      };
+    }
     if (!(this as any)._callableSigCache) {
       (this as any)._callableSigCache = new Map<string, any>();
     }
@@ -1162,12 +1260,23 @@ export class Radare2Client implements Radare2Interface {
 
   /** Fetch comments (`CCj` JSON). */
   getComments(): { addr: number; comment: string }[] {
+    if ((this as any)._comments) return (this as any)._comments;
     this.log.info("Fetching comments: CCj");
     const result = this.cmdJson("CCj");
     if (!result || !Array.isArray(result)) {
       return [];
     }
-    return result;
+    // radare2 has used both addr/comment and offset/name spellings for this
+    // JSON command. Normalize the transport shape at the client boundary.
+    const comments = result.flatMap((entry: any) => {
+      const addr = Number(entry?.addr ?? entry?.offset);
+      const comment = entry?.comment ?? entry?.name;
+      return Number.isFinite(addr) && typeof comment === "string"
+        ? [{ addr, comment }]
+        : [];
+    });
+    (this as any)._comments = comments;
+    return comments;
   }
 
   /** Fetch function type metadata via 'tfj' (JSON). */
@@ -1224,6 +1333,17 @@ export class Radare2Client implements Radare2Interface {
         // instruction, not in a JVM method descriptor. Keep argument typing
         // with InstructionMapper, which has that instruction context.
         return { name, ret: java.returnType, args: [] };
+      }
+      const csharp = parseCSharpMethodSignature(name);
+      if (csharp) {
+        return {
+          name: csharp.raw,
+          ret: csharp.isConstructor ? csharp.owner : csharp.returnType,
+          args: csharp.parameters.map((parameter, index) => ({
+            name: parameter.name || `arg${index}`,
+            type: parameter.type,
+          })),
+        };
       }
     }
     // ensure tfj loaded

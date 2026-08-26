@@ -64,6 +64,7 @@ import { CallRecoveryPass } from "./CallRecoveryPass.ts";
 import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.ts";
 import { SimdLaneFold } from "../structurer/SimdLaneFold.ts";
 import { isAbiWidthFallbackParameter } from "./TypeProvenance.ts";
+import { CilStackRecovery } from "./CilStackRecovery.ts";
 import {
   functionParameterForRegister,
   functionParameterIndexForRegister,
@@ -222,6 +223,11 @@ export class Structurer {
         this.currentInstructionBlocks.set(inst.addr, bb.addr);
       }
     }
+    const outputLanguage = (GlobalConfig.getString("lang") || "C")
+      .toLowerCase();
+    if (outputLanguage === "csharp" || outputLanguage === "cs") {
+      new CilStackRecovery(this.r2).apply(irf);
+    }
     this.logInstructions();
 
     // Build local var map
@@ -293,7 +299,8 @@ export class Structurer {
         mapOperandFn: (op) => this.mapConditionOperand(op),
         mapConditionOperandFn: (branch, op) =>
           this.instMapper.mapConditionOperand(branch, op),
-        mapInstructionFn: (inst) => this.instMapper.mapInstruction(inst),
+        mapInstructionFn: (inst) =>
+          (inst as any).cilStatement ?? this.instMapper.mapInstruction(inst),
       },
     );
     // Structure loop-local forward skips while their latch marker is still

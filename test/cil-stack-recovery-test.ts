@@ -1,0 +1,145 @@
+// Evaluation-stack recovery facts used by the C# structurer.
+
+import { CilStackRecovery } from "../src/analysis/CilStackRecovery.ts";
+import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
+import {
+  AssignmentNode,
+  BinaryExpr,
+  CallExpr,
+  ConstExpr,
+  MemberAccessExpr,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { IRFunction } from "../src/ir/IR.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
+  const parser = new DisassemblyParser();
+  const fn = new IRFunction("managed", 0x1000);
+  const block = fn.createBlock(0x1000);
+  let addr = 0x1000;
+  for (const op of ops) {
+    const inst = parser.parseOp({
+      addr,
+      size: op.size ?? 1,
+      type: op.type,
+      disasm: op.disasm,
+    });
+    block.addInstruction(inst);
+    addr = inst.endAddr;
+  }
+  new CilStackRecovery().apply(fn);
+  return block.instructions as any[];
+}
+
+{
+  const insts = recover([
+    { disasm: "ldarg.0", type: "load" },
+    { disasm: "ldarg.1", type: "load" },
+    { disasm: "stfld Example.Widget.name:string", type: "store", size: 5 },
+    { disasm: "ret", type: "ret" },
+  ]);
+  const store = insts[2].cilStatement as AssignmentNode;
+  assert(
+    "field stores pop value and receiver in CIL order",
+    store?.target instanceof MemberAccessExpr &&
+      (store.target.object as VarRefExpr).name === "a0" &&
+      store.target.member === "name" &&
+      (store.value as VarRefExpr).name === "a1",
+  );
+  assert(
+    "void CIL returns suppress machine-register fallback",
+    insts[3].cilReturn === true && insts[3].cilReturnValue === undefined,
+  );
+}
+
+{
+  const insts = recover([
+    { disasm: 'ldstr "complete managed string"', type: "load", size: 5 },
+    {
+      disasm: "call System.Console.WriteLine(string:value):void",
+      type: "call",
+      size: 5,
+    },
+    { disasm: "ret", type: "ret" },
+  ]);
+  const args = insts[1].cilCallArgs;
+  assert(
+    "ldstr supplies the complete decoded call argument",
+    args?.[0] instanceof ConstExpr &&
+      args[0].value === "complete managed string",
+  );
+}
+
+{
+  const insts = recover([
+    { disasm: "ldc.i4.8", type: "load" },
+    { disasm: "newarr Byte", type: "load", size: 5 },
+    { disasm: "dup", type: "load" },
+    {
+      disasm: "ldtoken <PrivateImplementationDetails>.data:long",
+      type: "load",
+      size: 5,
+    },
+    {
+      disasm:
+        "call System.Runtime.CompilerServices.RuntimeHelpers.InitializeArray(System.Array:array,System.RuntimeFieldHandle:field):void",
+      type: "call",
+      size: 5,
+    },
+    { disasm: "pop", type: "store" },
+    { disasm: "ret", type: "ret" },
+  ]);
+  const materialized = insts[2].cilStatement as AssignmentNode;
+  const callArgs = insts[4].cilCallArgs;
+  assert(
+    "dup materializes one nontrivial managed value",
+    materialized?.value instanceof CallExpr &&
+      materialized.value.allocationType === "byte[]" &&
+      materialized.target instanceof VarRefExpr,
+  );
+  assert(
+    "ldtoken preserves InitializeArray stack arity",
+    callArgs?.length === 2 && callArgs[1] instanceof CallExpr &&
+      callArgs[1].func === "__token:RuntimeFieldHandle",
+  );
+}
+
+{
+  const insts = recover([
+    { disasm: "ldc.i4.0", type: "load" },
+    { disasm: "stloc.1", type: "store" },
+    { disasm: "ldloca.s 1", type: "load" },
+    {
+      disasm: "call Example.Update(bool&:changed):void",
+      type: "call",
+      size: 5,
+    },
+    { disasm: "ldloc.1", type: "load" },
+    { disasm: "brfalse.s 0x1020", type: "cjmp", size: 2 },
+  ]);
+  const condition = insts[5].cilCondition as BinaryExpr;
+  assert(
+    "by-ref calls invalidate expanded CIL local values",
+    condition?.left instanceof VarRefExpr && condition.left.name === "l1",
+  );
+}
+
+{
+  const insts = recover([
+    { disasm: "ldarg.0", type: "load" },
+    { disasm: "ldc.i4.1", type: "load" },
+    { disasm: "stind.i1", type: "store" },
+  ]);
+  assert(
+    "indirect CIL stores retain their observable-effect marker",
+    insts[2].cilStatement instanceof AssignmentNode &&
+      insts[2].cilStatement.cilIndirectStore === true,
+  );
+}
+
+console.log("cil-stack-recovery: all assertions passed");

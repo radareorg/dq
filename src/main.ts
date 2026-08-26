@@ -25,6 +25,7 @@ import { PythonCodeGenerator } from "./codegen/PythonCodeGenerator.ts";
 import { SwiftCodeGenerator } from "./codegen/SwiftCodeGenerator.ts";
 import { DartCodeGenerator } from "./codegen/DartCodeGenerator.ts";
 import { JavaCodeGenerator } from "./codegen/JavaCodeGenerator.ts";
+import { CSharpCodeGenerator } from "./codegen/CSharpCodeGenerator.ts";
 import { inferDartLiteralType } from "./semantics/DartTypes.ts";
 import { R2Exporter } from "./export/r2export.ts";
 import { Logger } from "./utils/Logger.ts";
@@ -35,6 +36,7 @@ import { ConstPropPass } from "./passes/ConstPropPass.ts";
 import { MemoryLiftingPass } from "./passes/MemoryLiftingPass.ts";
 import { ArchModel } from "./arch/ArchUtils.ts";
 import { DeadCodeElimPass } from "./passes/DeadCodeElimPass.ts";
+import { CilStackRecovery } from "./analysis/CilStackRecovery.ts";
 
 const log = new Logger("main");
 declare var r2: R2Pipe;
@@ -185,6 +187,11 @@ function decompileOne(
   } else {
     log.debug("Skipping ReachingDefs analysis");
   }
+  if (lang === "csharp" || lang === "cs") {
+    // Decode CIL stack/local facts before generic loop recovery so ESIL's
+    // interpreter-sp bookkeeping cannot be mistaken for a source iterator.
+    new CilStackRecovery(r2Client).apply(irFn);
+  }
   let loops: any[] = [];
   if (GlobalConfig.getBoolean("analysis.loops") !== false) {
     loops = new LoopRecoveryPass().analyze(irFn) || [];
@@ -263,13 +270,13 @@ function decompileOne(
       ? inferDartLiteralType
       : undefined,
   }).propagate(astFn);
-
   // Symbol humanization (demangled-name cleanup) is on by default for the
-  // Swift, Dart, and Java renderers and off elsewhere; humanize overrides it.
+  // Swift, Dart, Java, and C# renderers and off elsewhere; humanize overrides it.
   const humanizeConfig = GlobalConfig.getBoolean("humanize");
   const humanize = humanizeConfig !== undefined
     ? humanizeConfig
-    : lang === "swift" || lang === "dart" || lang === "java";
+    : lang === "swift" || lang === "dart" || lang === "java" ||
+      lang === "csharp" || lang === "cs";
   let codegen: any;
   switch (lang) {
     case "c":
@@ -296,6 +303,13 @@ function decompileOne(
       codegen = new JavaCodeGenerator(
         humanize,
         (addr: number) => r2Client.getJavaMethodAt(addr),
+      );
+      break;
+    case "csharp":
+    case "cs":
+      codegen = new CSharpCodeGenerator(
+        humanize,
+        (addr: number) => r2Client.getCSharpMethodAt(addr),
       );
       break;
     default:
@@ -458,7 +472,7 @@ function pdq(arg: string): boolean {
         r2.log("pdqe.key=value  : set value for key");
         r2.log("pdqe.key=?      : show possible values for key");
         r2.log(
-          "Keys: debug=[debug|info|warn|error], lang=[C|objc|python|swift|dart|java], humanize=[true|false] (symbol cleanup; default on for swift/dart/java), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), passes=ConstProp,MemLift,DCE,...",
+          "Keys: debug=[debug|info|warn|error], lang=[C|objc|python|swift|dart|java|csharp], humanize=[true|false] (symbol cleanup; default on for swift/dart/java/csharp), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:
