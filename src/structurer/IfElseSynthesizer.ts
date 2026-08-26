@@ -30,7 +30,9 @@ export class IfElseSynthesizer {
    * any copy left unreachable is pruned afterwards. Turns the goto/label
    * soup of merged call tails into plain structured arms.
    */
-  inlineReturnRegions(stmts: AstNode[]): boolean {
+  inlineReturnRegions(stmts: AstNode[], maxStatements = 5): boolean {
+    if (maxStatements <= 0) return false;
+    maxStatements = Math.floor(maxStatements);
     let changed = false;
     for (let pass = 0; pass < 8; pass++) {
       const sites: Array<{ list: AstNode[]; idx: number }> = [];
@@ -43,6 +45,7 @@ export class IfElseSynthesizer {
           region: this.returnRegionAt(
             stmts,
             (site.list[site.idx] as GotoNode).target,
+            maxStatements,
           ),
         }))
         .filter((entry): entry is typeof entry & { region: AstNode[] } =>
@@ -174,32 +177,27 @@ export class IfElseSynthesizer {
   }
 
   /**
-   * Contiguous run of simple statements starting at the top-level
-   * statement with the given address and ending in a return; undefined
-   * when the target is missing, the run hits control flow first, or the
-   * region is too long to duplicate readably.
+   * Contiguous run of simple statements starting at the statement with the
+   * given address and ending in a return. The destination can be in any
+   * nested statement list, allowing a goto in one branch to duplicate a tiny
+   * terminal tail from an enclosing branch. Returns undefined when the target
+   * is missing or ambiguous, the run hits control flow first, or the region is
+   * too long to duplicate readably.
    */
   private returnRegionAt(
     stmts: AstNode[],
     target: number,
+    maxStatements: number,
   ): AstNode[] | undefined {
-    // First statement at or after the target: the instruction at the
-    // exact address may have been folded away (e.g. an adrp half).
-    const start = stmts.findIndex((s) =>
-      typeof s.addrRange?.[0] === "number" && s.addrRange[0] >= target
-    );
-    if (start < 0) return undefined;
-    // The real target may live inside a nested block (a loop body, an if
-    // arm): if any nested statement is a closer match, this top-level
-    // statement is NOT where the goto lands — inlining it would run the
-    // wrong code.
-    const topAddr = stmts[start].addrRange[0];
-    if (this.nearestStatementAddr(stmts, target) !== topAddr) {
-      return undefined;
-    }
+    const landing = this.findLandingStatement(stmts, target);
+    if (!landing) return undefined;
     const out: AstNode[] = [];
-    for (let i = start; i < stmts.length && out.length < 5; i++) {
-      const s = stmts[i];
+    for (
+      let i = landing.index;
+      i < landing.list.length && out.length < maxStatements;
+      i++
+    ) {
+      const s = landing.list[i];
       out.push(s);
       if (s.kind === AstKind.Return) return out;
       if (
@@ -211,6 +209,42 @@ export class IfElseSynthesizer {
       }
     }
     return undefined;
+  }
+
+  /** Nearest unambiguous statement at or after an address, at any depth. */
+  private findLandingStatement(
+    stmts: AstNode[],
+    target: number,
+  ): { list: AstNode[]; index: number } | undefined {
+    let best:
+      | { list: AstNode[]; index: number; addr: number; depth: number }
+      | undefined;
+    let ambiguous = false;
+
+    const walk = (list: AstNode[], depth: number): void => {
+      for (let index = 0; index < list.length; index++) {
+        const stmt = list[index];
+        const addr = stmt.addrRange?.[0];
+        if (typeof addr === "number" && addr >= target) {
+          if (
+            !best || addr < best.addr ||
+            (addr === best.addr && depth > best.depth)
+          ) {
+            best = { list, index, addr, depth };
+            ambiguous = false;
+          } else if (addr === best.addr && depth === best.depth) {
+            ambiguous = true;
+          }
+        }
+        for (const child of this.childStatementLists(stmt)) {
+          walk(child, depth + 1);
+        }
+      }
+    };
+    walk(stmts, 0);
+    return best && !ambiguous
+      ? { list: best.list, index: best.index }
+      : undefined;
   }
 
   /** Smallest statement start address >= target across ALL nesting. */

@@ -403,7 +403,11 @@ export class Structurer {
     // unread field copies are dropped by dead-code elimination.
     this.astFixup.resolveSwiftPropertyAccessors(reduced);
     this.ifElseSynthesizer.synthesizeForwardBranches(reduced);
-    this.ifElseSynthesizer.inlineReturnRegions(reduced);
+    const gotoInlineLimit = Math.max(
+      0,
+      Math.floor(GlobalConfig.getNumber("inline.gotos") ?? 5),
+    );
+    this.ifElseSynthesizer.inlineReturnRegions(reduced, gotoInlineLimit);
     this.ifElseSynthesizer.inlineLoopContinueRegions(reduced);
     this.ifElseSynthesizer.dropFallthroughGotos(reduced);
     this.loopSynthesizer.invertSingleStatementSkips(reduced);

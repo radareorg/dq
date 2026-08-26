@@ -235,3 +235,56 @@ assert(
     (singleOuter.thenBlock.statements[0] as IfNode).thenBlock.statements[0]
         .kind === AstKind.ExprStmt,
 );
+
+// A goto nested in an inner conditional may target a terminal statement in
+// the enclosing block. Inline that one-statement tail so the branch becomes a
+// structured early return rather than requiring a label in the outer block.
+const nestedTail = [
+  new IfNode(
+    [0x5000, 0x5040],
+    new VarRefExpr([0, 0], "outer"),
+    new BlockNode([0x5004, 0x5040], [
+      new IfNode(
+        [0x5010, 0x5014],
+        new VarRefExpr([0, 0], "inner"),
+        new BlockNode([0x5010, 0x5014], [
+          new GotoNode([0x5010, 0x5014], 0x5030),
+        ]),
+      ),
+      new ReturnNode([0x5030, 0x5034], new ConstExpr([0, 0], 0)),
+    ]),
+  ),
+];
+const nestedTailChanged = new IfElseSynthesizer().inlineReturnRegions(
+  nestedTail,
+  1,
+);
+const nestedOuter = nestedTail[0] as IfNode;
+const nestedInner = nestedOuter.thenBlock.statements[0] as IfNode;
+assert(
+  "one-statement return target is inlined across nested blocks",
+  nestedTailChanged &&
+    nestedInner.thenBlock.statements.length === 1 &&
+    nestedInner.thenBlock.statements[0].kind === AstKind.Return &&
+    nestedOuter.thenBlock.statements[1].kind === AstKind.Return,
+);
+
+// The configured limit counts the whole duplicated tail, including return.
+const limitedTail = [
+  new GotoNode([0x6000, 0x6004], 0x6010),
+  printfStmt(0x6010, "tail\n"),
+  new ReturnNode([0x6014, 0x6018], new ConstExpr([0, 0], 0)),
+];
+const limitedSynth = new IfElseSynthesizer();
+assert(
+  "goto target larger than the inline limit is preserved",
+  !limitedSynth.inlineReturnRegions(limitedTail, 1) &&
+    limitedTail[0].kind === AstKind.Goto,
+);
+assert(
+  "raising the goto inline limit duplicates the terminal tail",
+  limitedSynth.inlineReturnRegions(limitedTail, 2) &&
+    limitedTail.length === 2 &&
+    limitedTail[0].kind === AstKind.ExprStmt &&
+    limitedTail[1].kind === AstKind.Return,
+);

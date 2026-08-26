@@ -48,11 +48,14 @@ pdqe.lang=java       # render DEX methods as Java source
 pdqe.lang=?          # list valid output languages
 pdqe.deadcode=false  # preserve dead stores and counters
 pdqe.elide.arc=false # preserve ARC and exclusivity calls
+pdqe.inline.gotos=1  # inline goto tails containing at most one statement
 ```
 
 Available keys include `debug`, `lang`, `passes`, `humanize`, `deadcode`,
-`elide.arc`, `analysis.reachingdefs`, `analysis.loops`, `export`, and
-`output.format`.
+`elide.arc`, `inline.gotos`, `analysis.reachingdefs`, `analysis.loops`,
+`export`, and `output.format`. `inline.gotos` is the maximum number of simple
+statements duplicated from a goto destination ending in `return` (default 5; use
+0 to disable).
 
 ## Documentation
 

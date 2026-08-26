@@ -10,6 +10,15 @@ const config = new Config();
 assert("bare lang key exists", config.has("lang"));
 assert("old reflow.lang key is absent", !config.has("reflow.lang"));
 assert("lang defaults to C", config.getString("lang") === "C");
+assert(
+  "goto inlining defaults to five statements",
+  config.getNumber("inline.gotos") === 5,
+);
+assert(
+  "goto inline limit accepts numeric assignments",
+  config.setFromString("inline.gotos=1")?.value === 1 &&
+    config.getNumber("inline.gotos") === 1,
+);
 const result = config.setFromString("lang=swift");
 assert(
   "bare lang assignment succeeds",

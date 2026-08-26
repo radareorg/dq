@@ -30,6 +30,7 @@ export class Config {
     "lang": "C",
     "analysis.reachingdefs": true,
     "analysis.loops": true,
+    "inline.gotos": 5,
     "export": true,
     "output.format": "plain", // plain|json|offset|chelpers
   };
@@ -94,6 +95,14 @@ export class Config {
     if (typeof v === "string") return v.toLowerCase() === "true" || v === "1";
     if (typeof v === "number") return v !== 0;
     return undefined;
+  }
+
+  getNumber(key: string): number | undefined {
+    const v = this.get(key);
+    if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+    if (typeof v !== "string" || v.trim() === "") return undefined;
+    const parsed = Number(v);
+    return Number.isFinite(parsed) ? parsed : undefined;
   }
 
   getList(key: string): string[] {
