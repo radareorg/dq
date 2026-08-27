@@ -13,10 +13,12 @@ import {
   IfNode,
   LoopNode,
   LoopType,
+  MemberAccessExpr,
   MemExpr,
   ReturnNode,
   SwitchCase,
   SwitchNode,
+  ThrowNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
@@ -31,6 +33,29 @@ function assert(name: string, ok: boolean): void {
 }
 
 const filter = new PrologueEpilogueFilter();
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "R0", reg: "r0" }],
+    reg_info: [{ type_str: "gpr", name: "r0", size: 32, offset: 0 }],
+  });
+  const returnFilter = new PrologueEpilogueFilter(arch);
+  const transform = new AssignmentNode(
+    [0, 1],
+    new VarRefExpr([0, 1], "r0"),
+    new MemberAccessExpr(
+      [0, 1],
+      new VarRefExpr([0, 1], "r0"),
+      "value",
+    ),
+  );
+  const returned = new ReturnNode([1, 2], new VarRefExpr([1, 2], "r0"));
+  const statements = returnFilter.filter([transform, returned]);
+  assert(
+    "keeps a return-register transform consumed by a following return",
+    statements.length === 2 && statements[0] === transform,
+  );
+}
 
 // Runtime classifiers identify noise, while this filter owns the policy that
 // only standalone calls are elided. Calls whose return values are consumed
@@ -108,6 +133,55 @@ assert("drops dead register assignment", deadReduced.length === 1);
 assert(
   "keeps return after dropping dead assignment",
   deadReduced[0].kind === AstKind.Return,
+);
+
+{
+  const globalLoad = new AssignmentNode(
+    [0, 1],
+    new VarRefExpr([0, 1], "r1"),
+    new VarRefExpr([0, 1], "globalThis"),
+  );
+  const propertyLoad = new AssignmentNode(
+    [1, 2],
+    new VarRefExpr([1, 2], "r1"),
+    new MemberAccessExpr(
+      [1, 2],
+      new VarRefExpr([1, 2], "r1"),
+      "ze",
+    ),
+  );
+  const invocation = new CallExpr([2, 3], "", []);
+  invocation.callee = new VarRefExpr([2, 3], "r1");
+  const callResult = new AssignmentNode(
+    [2, 3],
+    new VarRefExpr([2, 3], "r1"),
+    invocation,
+  );
+  const statements = [globalLoad, propertyLoad, callResult];
+  filter.eliminateDeadCode(statements);
+  assert(
+    "a self-targeting call keeps its prior callee definitions live",
+    statements.includes(globalLoad) && statements.includes(propertyLoad) &&
+      statements.includes(callResult),
+  );
+}
+
+const thrownValue = new AssignmentNode(
+  [0, 1],
+  new VarRefExpr([0, 0], "r0"),
+  new ConstExpr([0, 0], "failure"),
+);
+const throwStatement = new ThrowNode(
+  [1, 2],
+  new VarRefExpr([0, 0], "r0"),
+);
+const throwReduced = filter.reduceToMeaningful([
+  thrownValue,
+  throwStatement,
+]);
+assert(
+  "keeps throw statements and the value they consume",
+  throwReduced[0] === thrownValue && throwReduced[1] === throwStatement,
 );
 
 const memoryWrite = new AssignmentNode(
@@ -605,6 +679,87 @@ assert(
   "removes nested standalone calls consumed by callsite facts",
   consumedCallBody.statements.length === 1 &&
     consumedCallBody.statements[0].addrRange[0] === 0xa4,
+);
+
+const consumedBeforeRewrite = [
+  new AssignmentNode(
+    [0xa8, 0xac],
+    new VarRefExpr([0, 0], "r1"),
+    new MemberAccessExpr(
+      [0, 0],
+      new VarRefExpr([0, 0], "param0"),
+      "type",
+    ),
+  ),
+  new AssignmentNode(
+    [0xac, 0xae],
+    new VarRefExpr([0, 0], "r1"),
+    new ConstExpr([0, 0], 0),
+  ),
+  new ReturnNode([0xae, 0xb0], new VarRefExpr([0, 0], "r1")),
+];
+filter.removeConsumedCallsiteStatements(
+  consumedBeforeRewrite,
+  new Set([0xa8]),
+);
+assert(
+  "removes consumed assignments rewritten before their next read",
+  consumedBeforeRewrite.length === 2 &&
+    consumedBeforeRewrite[0].addrRange[0] === 0xac,
+);
+
+const terminalStores = [
+  new AssignmentNode(
+    [0xb0, 0xb2],
+    new VarRefExpr([0, 0], "r1"),
+    new VarRefExpr([0, 0], "env0"),
+  ),
+  new AssignmentNode(
+    [0xb2, 0xb4],
+    new VarRefExpr([0, 0], "r1"),
+    new ConstExpr([0, 0], 0),
+  ),
+  new AssignmentNode(
+    [0xb4, 0xb8],
+    new VarRefExpr([0, 0], "r1"),
+    new CallExpr([0xb4, 0xb8], "invoke", []),
+  ),
+  new ReturnNode([0xb8, 0xbc], new VarRefExpr([0, 0], "r1")),
+];
+filter.eliminateDeadCode(terminalStores);
+assert(
+  "removes overwritten plain stores in terminal case bodies",
+  terminalStores.length === 2 &&
+    terminalStores[0].addrRange[0] === 0xb4 &&
+    terminalStores[1].kind === AstKind.Return,
+);
+
+const propertyStoreBase = [
+  new AssignmentNode(
+    [0xc0, 0xc4],
+    new VarRefExpr([0, 0], "r2"),
+    new MemberAccessExpr(
+      [0, 0],
+      new VarRefExpr([0, 0], "r2"),
+      "publicModule",
+    ),
+  ),
+  new AssignmentNode(
+    [0xc4, 0xc8],
+    new MemberAccessExpr(
+      [0, 0],
+      new VarRefExpr([0, 0], "r2"),
+      "exports",
+    ),
+    new ConstExpr([0, 0], undefined),
+  ),
+  new ThrowNode([0xc8, 0xcc], new VarRefExpr([0, 0], "error")),
+];
+filter.eliminateDeadCode(propertyStoreBase);
+assert(
+  "property store keeps its computed object base live",
+  propertyStoreBase.length === 3 &&
+    propertyStoreBase[0].addrRange[0] === 0xc0,
 );
 
 // A structured block must retain the same call-result folding as the outer

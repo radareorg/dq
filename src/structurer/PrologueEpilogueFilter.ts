@@ -14,6 +14,7 @@ import {
   MemExpr,
   ReturnNode,
   SwitchNode,
+  TryNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -337,6 +338,14 @@ export class PrologueEpilogueFilter {
         for (const switchCase of stmt.cases) {
           this.foldCallResultsIntoAssignments(switchCase.body.statements);
         }
+      } else if (stmt instanceof TryNode) {
+        this.foldCallResultsIntoAssignments(stmt.tryBlock.statements);
+        if (stmt.catchBlock) {
+          this.foldCallResultsIntoAssignments(stmt.catchBlock.statements);
+        }
+        if (stmt.finallyBlock) {
+          this.foldCallResultsIntoAssignments(stmt.finallyBlock.statements);
+        }
       }
     }
 
@@ -358,7 +367,7 @@ export class PrologueEpilogueFilter {
         const next = stmts[j];
         if (
           (next.kind === AstKind.If || next.kind === AstKind.Loop ||
-            next.kind === AstKind.Switch) &&
+            next.kind === AstKind.Switch || next.kind === AstKind.Try) &&
           this.countAliasReads(next, aliases) > 0
         ) {
           // The call executes before the structured region, while its result
@@ -376,6 +385,7 @@ export class PrologueEpilogueFilter {
           next.kind === AstKind.If ||
           next.kind === AstKind.Loop ||
           next.kind === AstKind.Switch ||
+          next.kind === AstKind.Try ||
           next.kind === AstKind.Goto ||
           next.kind === AstKind.Label
         ) {
@@ -794,7 +804,8 @@ export class PrologueEpilogueFilter {
   private isControlBoundary(node: AstNode): boolean {
     return node.kind === AstKind.ExprStmt || node.kind === AstKind.Return ||
       node.kind === AstKind.If || node.kind === AstKind.Loop ||
-      node.kind === AstKind.Switch || node.kind === AstKind.Goto ||
+      node.kind === AstKind.Switch || node.kind === AstKind.Try ||
+      node.kind === AstKind.Goto ||
       node.kind === AstKind.Label;
   }
 
@@ -1206,11 +1217,22 @@ export class PrologueEpilogueFilter {
         const target = this.assignmentTargetName(stmt as AssignmentNode);
         if (target && aliases.has(target)) return false;
       }
+      // Returns, throws, and non-call expression statements are ordinary
+      // register consumers too. In particular, keep a final source-level
+      // transform such as `r0 = r0.value; return r0`; looking only at calls
+      // and control-flow nodes would discard the transform as epilogue noise.
+      if (stmt.kind !== AstKind.Assignment) {
+        const reads = new Set<string>();
+        this.collectReadNames(stmt, reads);
+        if (Array.from(aliases).some((alias) => reads.has(alias))) {
+          return true;
+        }
+      }
       // A control-flow statement (if/loop/switch) may read on any of its
       // paths; conservatively keep the definition alive.
       if (
         stmt.kind === AstKind.If || stmt.kind === AstKind.Loop ||
-        stmt.kind === AstKind.Switch
+        stmt.kind === AstKind.Switch || stmt.kind === AstKind.Try
       ) {
         const reads = new Set<string>();
         this.collectReadNames(stmt, reads);
@@ -1265,9 +1287,6 @@ export class PrologueEpilogueFilter {
   ): void {
     if (consumedAddrs.size === 0) return;
 
-    const reads = new Set<string>();
-    for (const stmt of stmts) this.collectReadNames(stmt, reads);
-
     this.forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
@@ -1283,7 +1302,9 @@ export class PrologueEpilogueFilter {
         if ((assignment as any).cilIndirectStore === true) continue;
         if (this.exprContainsCall(assignment.value)) continue;
         const name = this.assignmentTargetName(assignment);
-        if (name && reads.has(name)) continue;
+        if (name && this.registerReadBeforeRewrite(list, i + 1, name)) {
+          continue;
+        }
         list.splice(i, 1);
       }
     });
@@ -1314,6 +1335,15 @@ export class PrologueEpilogueFilter {
       } else if (stmt.kind === AstKind.Switch) {
         for (const caseNode of (stmt as SwitchNode).cases) {
           this.forEachStatementList(caseNode.body.statements, fn);
+        }
+      } else if (stmt.kind === AstKind.Try) {
+        const node = stmt as TryNode;
+        this.forEachStatementList(node.tryBlock.statements, fn);
+        if (node.catchBlock) {
+          this.forEachStatementList(node.catchBlock.statements, fn);
+        }
+        if (node.finallyBlock) {
+          this.forEachStatementList(node.finallyBlock.statements, fn);
         }
       }
     }
@@ -1379,6 +1409,18 @@ export class PrologueEpilogueFilter {
       for (const caseNode of node.cases) {
         this.removeDeadAddressBaseAssignments(caseNode.body.statements);
       }
+      return;
+    }
+
+    if (stmt.kind === AstKind.Try) {
+      const node = stmt as TryNode;
+      this.removeDeadAddressBaseAssignments(node.tryBlock.statements);
+      if (node.catchBlock) {
+        this.removeDeadAddressBaseAssignments(node.catchBlock.statements);
+      }
+      if (node.finallyBlock) {
+        this.removeDeadAddressBaseAssignments(node.finallyBlock.statements);
+      }
     }
   }
 
@@ -1420,6 +1462,7 @@ export class PrologueEpilogueFilter {
       if (
         stmt.kind === AstKind.Goto ||
         stmt.kind === AstKind.Return ||
+        stmt.kind === AstKind.Throw ||
         stmt.kind === AstKind.Break ||
         stmt.kind === AstKind.Continue
       ) {
@@ -1481,12 +1524,14 @@ export class PrologueEpilogueFilter {
     }
     return (
       stmt.kind === AstKind.Return ||
+      stmt.kind === AstKind.Throw ||
       stmt.kind === AstKind.Break ||
       stmt.kind === AstKind.Continue ||
       stmt.kind === AstKind.VariableDecl ||
       stmt.kind === AstKind.Loop ||
       stmt.kind === AstKind.If ||
       stmt.kind === AstKind.Switch ||
+      stmt.kind === AstKind.Try ||
       stmt.kind === AstKind.Goto ||
       stmt.kind === AstKind.Label
     );
@@ -1503,9 +1548,55 @@ export class PrologueEpilogueFilter {
     this.removeDeadHoistedInitializers(stmts);
     this.collapseSpillRestores(stmts);
     this.dropCounterTriples(stmts);
+    this.removeOverwrittenTerminalStores(stmts);
     for (let pass = 0; pass < 8; pass++) {
       if (!this.removeWriteOnly(stmts, this.genuineReads(stmts))) break;
     }
+  }
+
+  /**
+   * Remove superseded register writes inside straight-line terminal regions.
+   * A case/branch ending in return or throw has no live-out state, so backward
+   * liveness can safely discard plain copies and constants overwritten before
+   * their next read. Property loads and calls stay because they can have
+   * observable effects in source languages such as JavaScript.
+   */
+  private removeOverwrittenTerminalStores(stmts: AstNode[]): void {
+    this.forEachStatementList(stmts, (list) => {
+      const tail = list.at(-1);
+      if (
+        tail?.kind !== AstKind.Return && tail?.kind !== AstKind.Throw
+      ) return;
+
+      const live = new Set<string>();
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        if (
+          stmt.kind === AstKind.Assignment &&
+          (stmt as AssignmentNode).target.kind === AstKind.VarRef &&
+          (stmt as any).cilIndirectStore !== true
+        ) {
+          const assignment = stmt as AssignmentNode;
+          const name = (assignment.target as VarRefExpr).name;
+          const value = assignment.value;
+          const isLive = this.isReadUnderAnyAlias(name, live);
+          const hasEffect = this.exprContainsCall(value) ||
+            !this.isRemovableDeadValue(value, name);
+          if (!isLive && !hasEffect) {
+            list.splice(i, 1);
+            continue;
+          }
+
+          const aliases = this.isRegisterName(name)
+            ? this.arch.aliasesOf(name)
+            : new Set([name]);
+          for (const alias of aliases) live.delete(alias);
+          this.collectReadNames(value, live);
+          continue;
+        }
+        this.collectReadNames(stmt, live);
+      }
+    });
   }
 
   /**
@@ -1589,10 +1680,13 @@ export class PrologueEpilogueFilter {
             : undefined;
           const here = new Set<string>();
           this.collectReadNames(a.value, here);
-          if (a.target.kind === AstKind.Deref) {
+          if (a.target.kind !== AstKind.VarRef) {
             this.collectReadNames(a.target, here);
           }
-          for (const n of here) if (n !== self) reads.add(n);
+          const consumesPriorTarget = this.exprContainsCall(a.value);
+          for (const n of here) {
+            if (n !== self || consumesPriorTarget) reads.add(n);
+          }
           continue;
         }
         // Non-assignment statement reads count fully (but do not recurse
@@ -1609,7 +1703,7 @@ export class PrologueEpilogueFilter {
   private collectShallowReads(node: AstNode, out: Set<string>): void {
     if (
       node.kind === AstKind.If || node.kind === AstKind.Loop ||
-      node.kind === AstKind.Switch
+      node.kind === AstKind.Switch || node.kind === AstKind.Try
     ) {
       // Only the condition/header reads belong to this level; bodies are
       // visited by forEachStatementList.
@@ -1828,7 +1922,7 @@ export class PrologueEpilogueFilter {
     }
     if (node.kind === AstKind.Assignment) {
       const assignment = node as AssignmentNode;
-      if (assignment.target.kind === AstKind.Deref) {
+      if (assignment.target.kind !== AstKind.VarRef) {
         this.collectReadNames(assignment.target, out);
       }
       this.collectReadNames(assignment.value, out);

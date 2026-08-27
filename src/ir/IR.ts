@@ -419,6 +419,15 @@ export interface IRVariableFact {
   confidence: "high" | "medium" | "low";
 }
 
+/** Function-local exception region copied from r2's standard bin metadata. */
+export interface IRExceptionHandler {
+  index: number;
+  from: Addr;
+  to: Addr;
+  handler: Addr;
+  filter: Addr;
+}
+
 export class IRFunction {
   basicBlocks: Map<Addr, IRBasicBlock> = new Map();
   entryBlock!: IRBasicBlock;
@@ -427,6 +436,13 @@ export class IRFunction {
   args: Array<{ name: string; type: TypeInfo; ref?: string }> = [];
   /** ABI register carrying the first/scalar return value, when known. */
   returnRegister?: string;
+  /** JavaScript VM whose source-level semantics this function uses. */
+  javascriptVm?: string;
+  /** Source-level JavaScript function modifiers supplied by bin metadata. */
+  isAsync?: boolean;
+  isGenerator?: boolean;
+  /** Protected ranges and their handler entries. */
+  exceptionHandlers: IRExceptionHandler[] = [];
   localVarFacts: IRVariableFact[] = [];
   constructor(
     public name: string,

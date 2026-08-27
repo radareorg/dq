@@ -7,13 +7,17 @@ import { buildFunctionFacts } from "../src/analysis/FunctionFacts.ts";
 import {
   AssignmentNode,
   AstKind,
+  AstNode,
   BinaryExpr,
+  BlockNode,
   CallExpr,
   ConstExpr,
   ExprStmtNode,
   GotoNode,
+  IfNode,
   LoopNode,
   LoopType,
+  UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import {
@@ -28,7 +32,7 @@ import {
   IRRegister,
   RegisterExpression,
 } from "../src/ir/IR.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -106,13 +110,15 @@ const iterInst = assign(
   regExpr("i"),
   new BinaryOpExpression("+", regExpr("i"), numExpr(1)),
 );
+const latchCopyInst = assign(0x134, regExpr("x9"), regExpr("x10"));
 
 pre.addInstruction(initInst);
 header.addInstruction(cmpInst);
 header.addInstruction(branchInst);
 body.addInstruction(new IRInstruction(0x120, 0x124, IROpcode.Call, []));
 tail.addInstruction(iterInst);
-tail.addInstruction(jmp(0x134, 0x110));
+tail.addInstruction(latchCopyInst);
+tail.addInstruction(jmp(0x138, 0x110));
 pre.addSuccessor(header);
 header.addSuccessor(body);
 header.addSuccessor(exit);
@@ -130,6 +136,47 @@ assert(
   recovered[0].condInst === branchInst,
 );
 assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
+
+// A counted loop may have an early break before its conditional backedge.
+// The backedge remains the loop condition; the first side exit is body flow.
+{
+  const counted = new IRFunction("counted_with_break", 0x180);
+  const preheader = new IRBasicBlock(0x180);
+  const bodyBlock = new IRBasicBlock(0x190);
+  const latchBlock = new IRBasicBlock(0x1a0);
+  const exitBlock = new IRBasicBlock(0x1b0);
+  const initial = assign(0x180, regExpr("i"), numExpr(0));
+  const entryGuard = cjmp(0x184, "ge", exitBlock.addr, bodyBlock.addr);
+  const earlyBreak = cjmp(0x190, "ge", exitBlock.addr, latchBlock.addr);
+  const increment = assign(
+    0x1a0,
+    regExpr("i"),
+    new BinaryOpExpression("+", regExpr("i"), numExpr(1)),
+  );
+  const backedge = cjmp(0x1a4, "lt", bodyBlock.addr, exitBlock.addr);
+  preheader.addInstruction(initial);
+  preheader.addInstruction(entryGuard);
+  bodyBlock.addInstruction(earlyBreak);
+  latchBlock.addInstruction(increment);
+  latchBlock.addInstruction(backedge);
+  preheader.addSuccessor(bodyBlock);
+  preheader.addSuccessor(exitBlock);
+  bodyBlock.addSuccessor(latchBlock);
+  bodyBlock.addSuccessor(exitBlock);
+  latchBlock.addSuccessor(bodyBlock);
+  latchBlock.addSuccessor(exitBlock);
+  for (const block of [preheader, bodyBlock, latchBlock, exitBlock]) {
+    addBlock(counted, block);
+  }
+  const loops = new LoopRecoveryPass().analyze(counted);
+  assert(
+    "counted loop uses its conditional backedge instead of an early break",
+    loops.length === 1 && loops[0].condInst === backedge &&
+      loops[0].iterInst === increment && loops[0].latchTested === true &&
+      loops[0].entryGuarded === true &&
+      loops[0].extraCondInsts === undefined,
+  );
+}
 
 const incompleteLoop = {
   ...recovered[0],
@@ -188,7 +235,12 @@ const iterNode = new AssignmentNode(
     new ConstExpr([0, 0], 1),
   ),
 );
-const stmts: any[] = [initNode, printfNode, iterNode];
+const latchCopyNode = new AssignmentNode(
+  [0x134, 0x138],
+  new VarRefExpr([0, 0], "x9"),
+  new VarRefExpr([0, 0], "x10"),
+);
+const stmts: any[] = [initNode, printfNode, iterNode, latchCopyNode];
 const functionFacts = buildFunctionFacts(fn, recovered);
 assert(
   "function facts keep one complete loop fact",
@@ -209,6 +261,7 @@ new LoopSynthesizer().synthesizeLoops(stmts, functionFacts.loops, {
   mapInstructionFn: (inst) => {
     if (inst === initInst) return initNode;
     if (inst === iterInst) return iterNode;
+    if (inst === latchCopyInst) return latchCopyNode;
     return undefined;
   },
 });
@@ -225,6 +278,70 @@ assert(
   "header-tested loop stays a pre-test loop",
   loop.loopType === LoopType.For,
 );
+assert(
+  "all simple latch assignments remain in the for iteration sequence",
+  loop.iter instanceof BlockNode &&
+    loop.iter.statements[0].addrRange[0] === iterNode.addrRange[0] &&
+    loop.iter.statements[1] === latchCopyNode &&
+    !loop.body.statements.includes(latchCopyNode),
+);
+
+{
+  const usefulCall = new AssignmentNode(
+    [0x500, 0x504],
+    new VarRefExpr([0, 0], "x1"),
+    new CallExpr([0x500, 0x504], "work", []),
+  );
+  const reload = new AssignmentNode(
+    [0x508, 0x50c],
+    new VarRefExpr([0, 0], "x2"),
+    new VarRefExpr([0, 0], "x3"),
+  );
+  const latchBody: AstNode[] = [usefulCall, reload];
+  const extras = (new LoopSynthesizer() as any).extractLatchIterStatements(
+    latchBody,
+    {
+      tail: 0x500,
+      iterInst: { addr: 0x504 },
+      blockRanges: [{ addr: 0x500, endAddr: 0x510 }],
+    },
+  ) as AstNode[];
+  assert(
+    "latch work before the induction update remains in the loop body",
+    latchBody.length === 1 && latchBody[0] === usefulCall &&
+      extras.length === 1 && extras[0] === reload,
+  );
+}
+
+{
+  const crossRegisterIter = assign(
+    0x520,
+    regExpr("r8"),
+    new BinaryOpExpression("-", regExpr("r4"), numExpr(1)),
+  );
+  (crossRegisterIter as any).mnemonic = "dec";
+  const mapped = (new LoopSynthesizer() as any).buildIterNodeFromFact(
+    {
+      iterInst: crossRegisterIter,
+      iterLocationKey: "reg:r8",
+    },
+    {
+      mapExprFn: () =>
+        new BinaryExpr(
+          [0x520, 0x524],
+          BinaryOperator.Sub,
+          new VarRefExpr([0, 0], "r4"),
+          new ConstExpr([0, 0], 1),
+        ),
+    },
+  ) as AssignmentNode;
+  assert(
+    "cross-register decrement keeps its lifted source expression",
+    mapped.value instanceof BinaryExpr &&
+      mapped.value.left instanceof VarRefExpr &&
+      mapped.value.left.name === "r4",
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Post-test loops: a self-loop whose only conditional exit is at the latch
@@ -281,8 +398,9 @@ function buildLatchTestedLoop(
 
 function synthesizeLatchTestedLoop(
   bound: IRRegister | IRConstant,
+  guarded = false,
 ): { stmts: any[]; postTested: boolean } {
-  const built = buildLatchTestedLoop(bound, false);
+  const built = buildLatchTestedLoop(bound, guarded);
   const loops = new LoopRecoveryPass().analyze(built.fn);
   const facts = buildFunctionFacts(built.fn, loops);
   const init = new AssignmentNode(
@@ -357,8 +475,165 @@ const guarded = buildLatchTestedLoop(reg("n"), true);
 const guardedLoops = new LoopRecoveryPass().analyze(guarded.fn);
 assert(
   "entry guard suppresses the post-test rendering",
-  guardedLoops.length === 1 && guardedLoops[0].postTested === false,
+  guardedLoops.length === 1 && guardedLoops[0].postTested === false &&
+    guardedLoops[0].entryGuarded === true,
 );
+const guardedSynth = synthesizeLatchTestedLoop(reg("n"), true);
+assert(
+  "entry-guarded loop keeps its initializer before the loop",
+  guardedSynth.stmts.length === 2 &&
+    guardedSynth.stmts[0].kind === AstKind.Assignment &&
+    guardedSynth.stmts[1].kind === AstKind.Loop &&
+    (guardedSynth.stmts[1] as LoopNode).init === undefined,
+);
+assert(
+  "entry-guarded latch loop keeps its post-test shape",
+  (guardedSynth.stmts[1] as LoopNode).loopType === LoopType.DoWhile,
+);
+
+// Multiple backedges to one header can describe nested natural-loop sets.
+// The smaller set is only a conditional shortcut/continue inside the full
+// loop and must not become a separate do/while.
+{
+  const fnM = new IRFunction("multiLatch", 0x600);
+  const entryM = new IRBasicBlock(0x600);
+  const headerM = new IRBasicBlock(0x610);
+  const shortcutM = new IRBasicBlock(0x620);
+  const latchM = new IRBasicBlock(0x630);
+  const exitM = new IRBasicBlock(0x640);
+
+  entryM.addInstruction(jmp(0x600, 0x610));
+  const headerWork = assign(0x610, regExpr("item"), regExpr("next"));
+  const headerExit = cjmp(0x614, "eq", 0x640, 0x620);
+  headerM.addInstruction(headerWork);
+  headerM.addInstruction(headerExit);
+  const shortcut = cjmp(0x620, "eq", 0x610, 0x630);
+  shortcutM.addInstruction(shortcut);
+  latchM.addInstruction(jmp(0x630, 0x610));
+
+  entryM.addSuccessor(headerM);
+  headerM.addSuccessor(exitM);
+  headerM.addSuccessor(shortcutM);
+  shortcutM.addSuccessor(headerM);
+  shortcutM.addSuccessor(latchM);
+  latchM.addSuccessor(headerM);
+  for (const block of [entryM, headerM, shortcutM, latchM, exitM]) {
+    addBlock(fnM, block);
+  }
+
+  const multiLatch = new LoopRecoveryPass().analyze(fnM);
+  assert(
+    "strict-subset backedge loop is folded into the maximal loop",
+    multiLatch.length === 1 && multiLatch[0].tail === latchM.addr,
+  );
+  assert(
+    "maximal multi-latch loop keeps every body block",
+    multiLatch[0].blocks.has(headerM.addr) &&
+      multiLatch[0].blocks.has(shortcutM.addr) &&
+      multiLatch[0].blocks.has(latchM.addr),
+  );
+  assert(
+    "multi-latch loop uses its real exit test",
+    multiLatch[0].condInst === headerExit,
+  );
+  assert(
+    "maximal loop records the absorbed shortcut backedge",
+    multiLatch[0].absorbedShortcutBackedge === true,
+  );
+
+  const facts = buildFunctionFacts(fnM, multiLatch);
+  assert(
+    "multi-latch cycle remains eligible for conservative structuring",
+    facts.loops.length === 1,
+  );
+  const headerWorkNode = new AssignmentNode(
+    [0x610, 0x614],
+    new VarRefExpr([0x610, 0x614], "item"),
+    new VarRefExpr([0x610, 0x614], "next"),
+  );
+  const exitNode = new IfNode(
+    [0x614, 0x618],
+    new VarRefExpr([0x614, 0x618], "finished"),
+    new BlockNode([0x614, 0x618], [
+      new GotoNode([0x614, 0x618], exitM.addr),
+    ]),
+  );
+  const shortcutNode = new IfNode(
+    [0x620, 0x624],
+    new VarRefExpr([0x620, 0x624], "skip"),
+    new BlockNode([0x620, 0x624], [
+      new GotoNode([0x620, 0x624], headerM.addr),
+    ]),
+  );
+  const body: AstNode[] = [
+    headerWorkNode,
+    exitNode,
+    shortcutNode,
+    new GotoNode([0x630, 0x634], headerM.addr),
+  ];
+  new LoopSynthesizer().synthesizeLoops(body, facts.loops, {
+    currentInsts: [headerWork, headerExit, shortcut],
+    localVarMap: new StackSlotNameMap(),
+    mapExprFn: (expr) => expr,
+    mapOperandFn: (operand: any) => operand,
+    mapInstructionFn: (inst) => inst === headerExit ? exitNode : undefined,
+  });
+  const cycle = body[0] as LoopNode;
+  assert(
+    "multi-latch cycle structures as an unconditional while",
+    body.length === 1 && cycle.kind === AstKind.Loop &&
+      cycle.loopType === LoopType.While &&
+      (cycle.condition as ConstExpr).value === 1,
+  );
+  assert(
+    "multi-latch cycle retains structured break and continue edges",
+    cycle.toString().includes("break") && cycle.toString().includes("continue"),
+  );
+}
+
+// A VM-specific lifter may map a conditional jump directly to an IfNode when
+// there is no separate compare/flags instruction. Loop synthesis must consume
+// the predicate rather than placing the whole statement in `while (...)`.
+{
+  const branch = new IRInstruction(0x280, 0x284, IROpcode.CJmp, []);
+  (branch as any).mnemonic = "jmp_false";
+  (branch as any).jump = 0x270;
+  const predicate = new UnaryExpr(
+    [0x280, 0x284],
+    UnaryOperator.LogicalNot,
+    new VarRefExpr([0x280, 0x284], "value"),
+  );
+  const mapped = new IfNode(
+    [0x280, 0x284],
+    predicate,
+    new BlockNode([0x280, 0x284], [
+      new GotoNode([0x280, 0x284], 0x270),
+    ]),
+  );
+  const context = {
+    currentInsts: [branch],
+    localVarMap: new StackSlotNameMap(),
+    mapExprFn: (expr: any) => expr,
+    mapOperandFn: (operand: any) => operand,
+    mapInstructionFn: () => mapped,
+  };
+  const direct = (new LoopSynthesizer() as any).buildCondNode(
+    { condInst: branch, conditionInverted: false },
+    context,
+  );
+  assert(
+    "directly lifted branch contributes an expression loop condition",
+    direct === predicate && direct.kind !== AstKind.If,
+  );
+  const inverted = (new LoopSynthesizer() as any).buildCondNode(
+    { condInst: branch, conditionInverted: true },
+    context,
+  );
+  assert(
+    "directly lifted negated branch condition is inverted cleanly",
+    inverted.kind === AstKind.VarRef && inverted.name === "value",
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Bare guarded do/while: a multi-exit pointer walk with an entry guard and no

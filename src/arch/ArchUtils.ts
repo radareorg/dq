@@ -340,7 +340,12 @@ export class ArchModel {
 
   usesStackArguments(): boolean {
     if (!this.hasRegisterProfile) return false;
-    if (this.argRegs.length === 0) return true;
+    // An empty A-register bank is not enough to imply a native stack ABI.
+    // Register VMs such as Hermes expose parameters through bytecode
+    // operations (LoadParam) and may have only a PC role in drpj. Requiring an
+    // actual stack pointer retains the intended x86 cdecl classification
+    // without enabling native stack-temporary rewriting for VM registers.
+    if (this.argRegs.length === 0) return this.stackRegs.size > 0;
     const firstArg = this.argRegs[0];
     return /^e[a-z]+$/i.test(firstArg);
   }
@@ -456,6 +461,7 @@ export class ArchModel {
 
   returnRegisterAliases(): string[] {
     if (this.returnRegs.size === 0) {
+      if (this.hasRegisterProfile) return [];
       return ["x0", "w0", "r0", "eax", "rax"];
     }
     const out = new Set<string>();
@@ -479,6 +485,7 @@ export class ArchModel {
   /** Aliases of the scalar/first return register (`R0`). */
   primaryReturnRegisterAliases(): string[] {
     if (this.primaryReturnRegs.size === 0) {
+      if (this.hasRegisterProfile) return [];
       return ["x0", "w0", "r0", "eax", "rax"];
     }
     const out = new Set<string>();
@@ -542,7 +549,9 @@ export class ArchModel {
 
   isPrimaryReturnRegister(name: string | undefined): boolean {
     if (!name) return false;
-    if (this.primaryReturnRegs.size === 0) return isReturnReg(name);
+    if (this.primaryReturnRegs.size === 0) {
+      return !this.hasRegisterProfile && isReturnReg(name);
+    }
     for (const reg of this.primaryReturnRegs) {
       if (this.sameRegister(reg, name)) return true;
     }
@@ -551,7 +560,9 @@ export class ArchModel {
 
   isReturnRegister(name: string | undefined): boolean {
     if (!name) return false;
-    if (this.returnRegs.size === 0) return isReturnReg(name);
+    if (this.returnRegs.size === 0) {
+      return !this.hasRegisterProfile && isReturnReg(name);
+    }
     for (const reg of this.returnRegs) {
       if (this.sameRegister(reg, name)) return true;
     }

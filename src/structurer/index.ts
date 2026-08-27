@@ -28,3 +28,4 @@ export {
 export { AstFixup } from "./AstFixup.ts";
 export { IfElseSynthesizer } from "./IfElseSynthesizer.ts";
 export { GotoLabeler } from "./GotoLabeler.ts";
+export { ExceptionSynthesizer } from "./ExceptionSynthesizer.ts";

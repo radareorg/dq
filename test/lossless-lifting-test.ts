@@ -4,9 +4,15 @@
 
 import { EsilParser } from "../src/r2/esil.ts";
 import {
+  AssignExpression,
   ConditionalEffectExpression,
+  ConstantExpression,
+  IRConstant,
+  IRFunction,
   IRInstruction,
   IROpcode,
+  IRRegister,
+  RegisterExpression,
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
 import {
@@ -25,6 +31,7 @@ import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
+import { DeadCodeElimPass } from "../src/passes/DeadCodeElimPass.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -107,3 +114,32 @@ assert(
     unknownStmt.expr.func === "__reflow_unknown_effect" &&
     unknownStmt.expr.args[0]?.toString().includes("GOTO") === true,
 );
+
+{
+  const fn = new IRFunction("opaque_barrier", 0x2000);
+  const register = new IRRegister("r1", 64);
+  const definition = new IRInstruction(
+    0x2000,
+    0x2002,
+    IROpcode.Assign,
+    [register],
+    new AssignExpression(
+      new RegisterExpression(register),
+      new ConstantExpression(new IRConstant(42, 64)),
+    ),
+  );
+  const barrier = new IRInstruction(
+    0x2002,
+    0x2004,
+    IROpcode.Invalid,
+    [],
+    new UnknownEffectExpression("custom VM operation", ["CALL1"]),
+  );
+  fn.addInstruction(definition, 0x2000);
+  fn.addInstruction(barrier, 0x2000);
+  new DeadCodeElimPass().apply(fn);
+  assert(
+    "opaque effects keep register definitions they may observe",
+    fn.entryBlock.instructions.includes(definition),
+  );
+}

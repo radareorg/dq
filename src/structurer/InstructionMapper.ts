@@ -36,6 +36,7 @@ import {
   MemberAccessExpr,
   MemExpr,
   ReturnNode,
+  ThrowNode,
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -70,6 +71,7 @@ import {
   functionParameterForRegister,
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
+import { mapHermesInstruction } from "../semantics/Hermes.ts";
 
 /**
  * Context for instruction mapping
@@ -83,6 +85,10 @@ export interface InstructionMapperContext {
   currentFunctionParams?: Array<LocatedFunctionParameter<TypeInfo>>;
   /** ABI storage carrying this function's scalar return value. */
   currentFunctionReturnStorage?: string;
+  /** Optional source VM selecting bytecode-specific lifting semantics. */
+  javascriptVm?: string;
+  /** Whether VM suspension points represent JavaScript await expressions. */
+  isAsyncFunction?: boolean;
   /** Optional language ABI combiner for values returned across registers. */
   multiRegisterReturn?: {
     registerCount: number;
@@ -117,7 +123,14 @@ export class InstructionMapper {
     inst: IRInstruction,
     bb?: IRBasicBlock,
     idx?: number,
-  ): Array<ExprStmtNode | AssignmentNode | ReturnNode | GotoNode | IfNode> {
+  ): Array<
+    | ExprStmtNode
+    | AssignmentNode
+    | ReturnNode
+    | ThrowNode
+    | GotoNode
+    | IfNode
+  > {
     const cilStatement = (inst as any).cilStatement;
     if (cilStatement) return [cilStatement];
     if ((inst as any).cilSkip === true) return [];
@@ -129,7 +142,12 @@ export class InstructionMapper {
       this.ctx.exprMapper.updateContext({ currentInstruction: inst });
       const range: AddrRange = [inst.addr, inst.endAddr];
       const out: Array<
-        ExprStmtNode | AssignmentNode | ReturnNode | GotoNode | IfNode
+        | ExprStmtNode
+        | AssignmentNode
+        | ReturnNode
+        | ThrowNode
+        | GotoNode
+        | IfNode
       > = [];
       for (const e of exprs) {
         out.push(this.mapEffect(inst, range, e));
@@ -148,11 +166,26 @@ export class InstructionMapper {
     | ExprStmtNode
     | AssignmentNode
     | ReturnNode
+    | ThrowNode
     | GotoNode
     | IfNode
     | undefined {
     this.ctx.exprMapper.updateContext({ currentInstruction: inst });
     const range: AddrRange = [inst.addr, inst.endAddr];
+
+    if (this.ctx.javascriptVm === "hermes") {
+      const hermes = mapHermesInstruction(inst, {
+        r2: this.ctx.r2,
+        instructions: this.ctx.currentInsts,
+        parameterNames: this.ctx.currentFunctionParams?.map((param) =>
+          param.name
+        ),
+        stringByteLength: (inst as any).ptrsize,
+        isAsyncFunction: this.ctx.isAsyncFunction,
+      });
+      if (hermes === null) return undefined;
+      if (hermes) return hermes;
+    }
 
     // Return instruction
     if (inst.isReturn()) {

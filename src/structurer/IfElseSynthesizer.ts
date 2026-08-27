@@ -14,8 +14,10 @@ import {
   LoopNode,
   SwitchCase,
   SwitchNode,
+  TryNode,
+  UnaryExpr,
 } from "../ast/HighLevelAST.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 import { Logger } from "../utils/Logger.ts";
 
@@ -23,7 +25,8 @@ import { Logger } from "../utils/Logger.ts";
 export class IfElseSynthesizer {
   private log = new Logger("IfElseSynthesizer");
   /**
-   * Replace gotos into a short straight-line region that ends in a return
+   * Replace gotos into a short straight-line region that ends in a return or
+   * throw
    * (the classic merged branch-arm tail: `goto L; ... L: B; return`) with
    * the region's statements themselves. This is tail duplication, so it
    * needs no single-entry proof; the fallthrough copy stays in place and
@@ -192,23 +195,53 @@ export class IfElseSynthesizer {
     const landing = this.findLandingStatement(stmts, target);
     if (!landing) return undefined;
     const out: AstNode[] = [];
+    let cost = 0;
     for (
       let i = landing.index;
-      i < landing.list.length && out.length < maxStatements;
+      i < landing.list.length && cost < maxStatements;
       i++
     ) {
       const s = landing.list[i];
+      const statementCost = this.statementTreeSize(s);
+      if (cost + statementCost > maxStatements) return undefined;
       out.push(s);
-      if (s.kind === AstKind.Return) return out;
+      cost += statementCost;
+      if (s.kind === AstKind.Return || s.kind === AstKind.Throw) return out;
       if (
         s.kind !== AstKind.Assignment &&
         s.kind !== AstKind.ExprStmt &&
-        s.kind !== AstKind.VariableDecl
+        s.kind !== AstKind.VariableDecl &&
+        (s.kind !== AstKind.If || this.containsNonlocalControl(s))
       ) {
         return undefined;
       }
     }
     return undefined;
+  }
+
+  /** Count nested statements so one large structured node cannot evade caps. */
+  private statementTreeSize(node: AstNode): number {
+    return 1 + this.childStatementLists(node).reduce(
+      (total, list) =>
+        total + list.reduce(
+          (sum, statement) => sum + this.statementTreeSize(statement),
+          0,
+        ),
+      0,
+    );
+  }
+
+  /** A duplicated straight-line tail cannot carry context-sensitive jumps. */
+  private containsNonlocalControl(node: AstNode): boolean {
+    if (
+      node.kind === AstKind.Goto || node.kind === AstKind.Break ||
+      node.kind === AstKind.Continue
+    ) {
+      return true;
+    }
+    return this.childStatementLists(node).some((list) =>
+      list.some((statement) => this.containsNonlocalControl(statement))
+    );
   }
 
   /** Nearest unambiguous statement at or after an address, at any depth. */
@@ -293,44 +326,57 @@ export class IfElseSynthesizer {
     // statements by identity, not by address equality.
     const entryStmts = new Set<AstNode>();
     for (const target of targets) {
-      const entry = stmts.find((s) =>
-        typeof s.addrRange?.[0] === "number" && s.addrRange[0] >= target
-      );
-      if (entry) entryStmts.add(entry);
+      const landing = this.findLandingStatement(stmts, target);
+      if (landing) entryStmts.add(landing.list[landing.index]);
     }
 
-    for (let i = 1; i < stmts.length; i++) {
-      const prev = stmts[i - 1];
-      if (
-        prev.kind !== AstKind.Return && prev.kind !== AstKind.Goto &&
-        prev.kind !== AstKind.Continue && prev.kind !== AstKind.Break
-      ) {
-        continue;
+    const pruneList = (list: AstNode[]): void => {
+      for (const stmt of list) {
+        for (const child of this.childStatementLists(stmt)) pruneList(child);
       }
-      const stmt = stmts[i];
-      const addr = stmt.addrRange?.[0];
-      if (
-        typeof addr !== "number" || addr <= 0 || entryStmts.has(stmt)
-      ) {
-        continue;
+
+      for (let i = 1; i < list.length; i++) {
+        const prev = list[i - 1];
+        if (
+          prev.kind !== AstKind.Return && prev.kind !== AstKind.Throw &&
+          prev.kind !== AstKind.Goto &&
+          prev.kind !== AstKind.Continue && prev.kind !== AstKind.Break
+        ) {
+          continue;
+        }
+        const stmt = list[i];
+        const addr = stmt.addrRange?.[0];
+        if (
+          typeof addr !== "number" || addr <= 0 || entryStmts.has(stmt)
+        ) {
+          continue;
+        }
+        list.splice(i, 1);
+        i--;
       }
-      stmts.splice(i, 1);
-      i--;
-    }
+    };
+    pruneList(stmts);
   }
 
   /** Structure forward skips inside recovered loop bodies before latch cleanup. */
-  synthesizeForwardBranchesInLoops(stmts: AstNode[]): boolean {
+  synthesizeForwardBranchesInLoops(
+    stmts: AstNode[],
+    allowBooleanConditions = false,
+  ): boolean {
     let changed = false;
     for (const stmt of stmts) {
       if (stmt.kind === AstKind.Loop) {
         changed = this.synthesizeForwardBranches(
           (stmt as LoopNode).body.statements,
+          allowBooleanConditions,
         ) || changed;
         continue;
       }
       for (const child of this.childStatementLists(stmt)) {
-        changed = this.synthesizeForwardBranchesInLoops(child) || changed;
+        changed = this.synthesizeForwardBranchesInLoops(
+          child,
+          allowBooleanConditions,
+        ) || changed;
       }
     }
     return changed;
@@ -346,17 +392,79 @@ export class IfElseSynthesizer {
    * This also covers the common early-return shape emitted by optimized code.
    * Only single-entry, top-level forward regions are changed.
    */
-  synthesizeForwardBranches(stmts: AstNode[]): boolean {
+  synthesizeForwardBranches(
+    stmts: AstNode[],
+    allowBooleanConditions = false,
+  ): boolean {
     let changed = false;
 
     for (const stmt of stmts) {
       for (const child of this.childStatementLists(stmt)) {
-        changed = this.synthesizeForwardBranches(child) || changed;
+        changed = this.synthesizeForwardBranches(
+          child,
+          allowBooleanConditions,
+        ) || changed;
       }
     }
 
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
+      if (stmt.kind === AstKind.If) {
+        const conditional = stmt as IfNode;
+        const thenStatements = conditional.thenBlock.statements;
+        const tail = thenStatements.at(-1);
+        if (
+          !conditional.elseBlock && thenStatements.length > 1 &&
+          tail?.kind === AstKind.Goto
+        ) {
+          const target = (tail as GotoNode).target;
+          const exactTargetIdx = stmts.findIndex((candidate, idx) =>
+            idx > i && candidate.addrRange[0] === target
+          );
+          const landing = exactTargetIdx >= 0
+            ? undefined
+            : this.findLandingStatement(stmts, target);
+          const targetIdx = exactTargetIdx >= 0
+            ? exactTargetIdx
+            : landing?.list === stmts
+            ? landing.index
+            : -1;
+          if (targetIdx > i + 1) {
+            const firstElseAddr = stmts[i + 1].addrRange[0];
+            if (
+              !this.hasExternalEntry(
+                stmts,
+                i + 1,
+                targetIdx,
+                firstElseAddr,
+                target,
+              )
+            ) {
+              const elseStatements = stmts.slice(i + 1, targetIdx);
+              const elseRange = this.rangeForStatements(elseStatements);
+              thenStatements.pop();
+              conditional.elseBlock = new BlockNode(
+                elseRange,
+                elseStatements,
+              );
+              conditional.addrRange = [
+                conditional.addrRange[0],
+                elseRange[1],
+              ];
+              stmts.splice(i + 1, targetIdx - i - 1);
+              changed = true;
+              this.synthesizeForwardBranches(
+                thenStatements,
+                allowBooleanConditions,
+              );
+              this.synthesizeForwardBranches(
+                elseStatements,
+                allowBooleanConditions,
+              );
+            }
+          }
+        }
+      }
       const branch = this.singleGotoBranch(stmt);
       if (!branch || branch.target <= stmt.addrRange[0]) continue;
 
@@ -378,7 +486,10 @@ export class IfElseSynthesizer {
         continue;
       }
 
-      const condition = this.invertCondition((stmt as IfNode).condition);
+      const condition = this.invertCondition(
+        (stmt as IfNode).condition,
+        allowBooleanConditions,
+      );
       if (!condition) continue;
 
       const body = stmts.slice(i + 1, targetIdx);
@@ -392,9 +503,115 @@ export class IfElseSynthesizer {
       changed = true;
       // The body just moved into a fresh block; forward skips nested inside it
       // (guard clauses that were siblings a moment ago) still need structuring.
-      this.synthesizeForwardBranches(replacement.thenBlock.statements);
+      this.synthesizeForwardBranches(
+        replacement.thenBlock.statements,
+        allowBooleanConditions,
+      );
     }
 
+    return changed;
+  }
+
+  /**
+   * Structure guards that escape a nested if-arm. VM bytecode commonly uses
+   * this shape, while native CFG recovery has stronger region information and
+   * must not be changed by this address-based fallback.
+   */
+  synthesizeEscapingArmBranches(stmts: AstNode[]): boolean {
+    let changed = false;
+    for (let index = 0; index < stmts.length; index++) {
+      const stmt = stmts[index];
+      for (const child of this.childStatementLists(stmt)) {
+        changed = this.synthesizeEscapingArmBranches(child) || changed;
+        const continuation = stmts[index + 1]?.addrRange?.[0];
+        if (stmt.kind === AstKind.If && typeof continuation === "number") {
+          changed = this.synthesizeEscapingArmBranchesTo(
+            child,
+            continuation,
+          ) || changed;
+        }
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * Turn a conditional jump from an if-arm to its enclosing continuation into
+   * a guard around the remaining arm statements. Processing from the end
+   * preserves multiple guards that share the same continuation.
+   */
+  private synthesizeEscapingArmBranchesTo(
+    stmts: AstNode[],
+    continuation: number,
+  ): boolean {
+    let changed = false;
+    for (let index = stmts.length - 1; index >= 0; index--) {
+      const stmt = stmts[index];
+      if (stmt.kind === AstKind.If) {
+        const conditional = stmt as IfNode;
+        const thenStatements = conditional.thenBlock.statements;
+        const tail = thenStatements.at(-1);
+        if (
+          !conditional.elseBlock && thenStatements.length > 1 &&
+          tail?.kind === AstKind.Goto &&
+          (tail as GotoNode).target === continuation
+        ) {
+          const fallthrough = stmts.slice(index + 1);
+          if (
+            fallthrough.length === 0 ||
+            !this.hasExternalEntry(
+              stmts,
+              index + 1,
+              stmts.length,
+              fallthrough[0].addrRange[0],
+              continuation,
+            )
+          ) {
+            thenStatements.pop();
+            if (fallthrough.length > 0) {
+              const range = this.rangeForStatements(fallthrough);
+              conditional.elseBlock = new BlockNode(range, fallthrough);
+              conditional.addrRange = [conditional.addrRange[0], range[1]];
+              stmts.splice(index + 1, fallthrough.length);
+            }
+            changed = true;
+          }
+        }
+      }
+      const branch = this.singleGotoBranch(stmt);
+      if (!branch || branch.target !== continuation) continue;
+
+      const body = stmts.slice(index + 1);
+      if (body.length === 0) {
+        stmts.splice(index, 1);
+        changed = true;
+        continue;
+      }
+      if (
+        this.hasExternalEntry(
+          stmts,
+          index + 1,
+          stmts.length,
+          body[0].addrRange[0],
+          continuation,
+        )
+      ) {
+        continue;
+      }
+      const condition = this.invertCondition(
+        (stmt as IfNode).condition,
+        true,
+      );
+      if (!condition) continue;
+      const range = this.rangeForStatements(body);
+      const replacement = new IfNode(
+        [stmt.addrRange[0], range[1]],
+        condition,
+        new BlockNode(range, body),
+      );
+      stmts.splice(index, stmts.length - index, replacement);
+      changed = true;
+    }
     return changed;
   }
 
@@ -414,6 +631,14 @@ export class IfElseSynthesizer {
         return (node as SwitchNode).cases.map((c) => c.body.statements);
       case AstKind.SwitchCase:
         return [(node as SwitchCase).body.statements];
+      case AstKind.Try: {
+        const n = node as TryNode;
+        return [
+          n.tryBlock.statements,
+          ...(n.catchBlock ? [n.catchBlock.statements] : []),
+          ...(n.finallyBlock ? [n.finallyBlock.statements] : []),
+        ];
+      }
       default:
         return [];
     }
@@ -543,11 +768,29 @@ export class IfElseSynthesizer {
     return only.kind === AstKind.Goto ? only as GotoNode : undefined;
   }
 
-  private invertCondition(condition: AstNode): BinaryExpr | undefined {
-    if (!(condition instanceof BinaryExpr)) return undefined;
+  private invertCondition(
+    condition: AstNode,
+    allowBooleanConditions = false,
+  ): AstNode | undefined {
+    if (
+      condition instanceof UnaryExpr &&
+      condition.op === UnaryOperator.LogicalNot
+    ) {
+      return condition.operand;
+    }
+    if (!(condition instanceof BinaryExpr)) {
+      if (!allowBooleanConditions) return undefined;
+      return new UnaryExpr(
+        condition.addrRange,
+        UnaryOperator.LogicalNot,
+        condition as any,
+      );
+    }
     const inverse: Partial<Record<BinaryOperator, BinaryOperator>> = {
       [BinaryOperator.Eq]: BinaryOperator.Ne,
       [BinaryOperator.Ne]: BinaryOperator.Eq,
+      [BinaryOperator.StrictEq]: BinaryOperator.StrictNe,
+      [BinaryOperator.StrictNe]: BinaryOperator.StrictEq,
       [BinaryOperator.Lt]: BinaryOperator.Ge,
       [BinaryOperator.Le]: BinaryOperator.Gt,
       [BinaryOperator.Gt]: BinaryOperator.Le,

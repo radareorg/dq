@@ -139,6 +139,32 @@ assert(
   fallback.pointerSizeForRegister("edi") === 4,
 );
 
+const vmProfile = ArchModel.fromRegisterProfile({
+  alias_info: [{ role_str: "PC", reg: "pc" }],
+  reg_info: [
+    { type_str: "gpr", name: "r0", size: 32, offset: 0 },
+    { type_str: "gpr", name: "r1", size: 32, offset: 32 },
+    { type_str: "gpr", name: "pc", size: 32, offset: 64 },
+  ],
+});
+assert(
+  "a register VM with no A-register aliases is not a stack ABI",
+  !vmProfile.usesStackArguments(),
+);
+assert(
+  "a register VM with no R-register alias does not invent an r0 result",
+  !vmProfile.isReturnRegister("r0") &&
+    vmProfile.primaryReturnRegisterAliases().length === 0,
+);
+const cdeclProfile = ArchModel.fromRegisterProfile({
+  alias_info: [{ role_str: "SP", reg: "esp" }],
+  reg_info: [{ type_str: "gpr", name: "esp", size: 32, offset: 0 }],
+});
+assert(
+  "a no-register calling convention with a stack pointer is a stack ABI",
+  cdeclProfile.usesStackArguments(),
+);
+
 // --- flag registers and offset-based aliasing --------------------------------
 
 const flaggedProfile = {

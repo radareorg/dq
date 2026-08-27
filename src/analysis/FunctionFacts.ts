@@ -7,6 +7,7 @@ import {
   IRInstruction,
   IROpcode,
   type IROperand,
+  IRRegister,
   type IRSwitchInfo,
   type IRVariableFact,
   RegisterExpression,
@@ -36,7 +37,8 @@ export interface SwitchFact {
   switchOp: IRSwitchInfo;
   caseBlocks: Map<number, IRBasicBlock>;
   defaultBlock?: IRBasicBlock;
-  joinBlock: IRBasicBlock;
+  /** Common continuation, absent when every switch arm terminates. */
+  joinBlock?: IRBasicBlock;
   expression: SwitchExpressionFact;
   regionTargets: Set<number>;
   confidence: "high";
@@ -99,7 +101,17 @@ export function buildLoopFacts(
       !!loop.condInst && !loop.initInst && !loop.iterInst &&
       !!loop.blocks && loop.blocks.size > 0 &&
       !!loop.blockRanges && loop.blockRanges.length > 0;
-    if (loop.confidence !== "high" && !bareTestedLoop) {
+    // A loop that absorbed a conditional shortcut backedge can have a
+    // value-producing header containing its exit test. It cannot use a source
+    // while-condition without moving that work, but it is safe to preserve as
+    // `while (true)` with the exit branch in-body.
+    const shortcutBackedgeCycle = loop.absorbedShortcutBackedge === true &&
+      !!loop.condInst && !loop.initInst && !loop.iterInst && !!loop.blocks &&
+      loop.blocks.size > 0 && !!loop.blockRanges &&
+      loop.blockRanges.length > 0;
+    if (
+      loop.confidence !== "high" && !bareTestedLoop && !shortcutBackedgeCycle
+    ) {
       diagnostics.push({
         phase: "loop-facts",
         addr: loop.header,
@@ -108,7 +120,7 @@ export function buildLoopFacts(
       continue;
     }
     const missing = mandatoryLoopFactsMissing(loop);
-    if (missing.length > 0 && !bareTestedLoop) {
+    if (missing.length > 0 && !bareTestedLoop && !shortcutBackedgeCycle) {
       diagnostics.push({
         phase: "loop-facts",
         addr: loop.header,
@@ -175,25 +187,25 @@ export function buildSwitchFacts(
       continue;
     }
 
-    const joinBlock = findCommonSwitchJoin(
-      Array.from(caseBlocks.values()),
-      blocks,
-    );
-    if (!joinBlock) {
-      diagnostics.push({
-        phase: "switch-facts",
-        addr: block.addr,
-        message: "skipped switch without common join block",
-      });
-      continue;
-    }
-
     const defaultBlock = resolveDefaultSwitchBlock(
       block,
       blocks,
       caseTargets,
       switchOp.defaultAddr,
     );
+    const joinBlock = findCommonSwitchJoin(
+      Array.from(caseBlocks.values()),
+      blocks,
+    );
+    if (!joinBlock && !hasTerminalSwitchExits(caseBlocks, defaultBlock)) {
+      diagnostics.push({
+        phase: "switch-facts",
+        addr: block.addr,
+        message: "skipped switch without common join or terminal exits",
+      });
+      continue;
+    }
+
     const expression = recoverSwitchExpressionFact(block, arch);
     if (!expression) {
       diagnostics.push({
@@ -204,7 +216,10 @@ export function buildSwitchFacts(
       continue;
     }
 
-    const regionTargets = new Set([block.addr, ...caseTargets]);
+    // Setup statements in the dispatch block execute before the switch and
+    // must remain outside it. Only case/default regions are consumed by AST
+    // synthesis; branch and compare instructions do not map to statements.
+    const regionTargets = new Set(caseTargets);
     if (defaultBlock) regionTargets.add(defaultBlock.addr);
 
     facts.push({
@@ -285,6 +300,24 @@ function findCommonSwitchJoin(
     .sort((a, b) => b[1] - a[1] || a[0].addr - b[0].addr)[0]?.[0];
 }
 
+function hasTerminalSwitchExits(
+  caseBlocks: Map<number, IRBasicBlock>,
+  defaultBlock?: IRBasicBlock,
+): boolean {
+  if (!defaultBlock) return false;
+  const exits = new Set([...caseBlocks.values(), defaultBlock]);
+  return Array.from(exits).every((block) => {
+    if (block.successors.size > 0) return false;
+    const last = block.instructions[block.instructions.length - 1];
+    if (!last) return false;
+    if (last.opcode === IROpcode.Ret) return true;
+    const opType = String((last as any).opType || "").toLowerCase();
+    const mnemonic = String(last.mnemonic || "").toLowerCase();
+    return opType === "trap" || opType === "ill" ||
+      mnemonic === "throw" || mnemonic === "unreachable";
+  });
+}
+
 function terminalJumpTarget(block: IRBasicBlock): number | undefined {
   const lastJump = [...block.instructions].reverse().find((inst) =>
     inst.opcode === IROpcode.Jmp
@@ -341,9 +374,36 @@ function recoverSwitchExpressionFact(
   // AT or BEFORE the dispatch, nearest first — a first-match scan over
   // the whole block can grab an unrelated compare in merged blocks.
   const anchor = (block as any).switchOp?.addr as number | undefined;
+  const dispatch = instructionsBeforeDispatch(block, anchor).find((inst) =>
+    inst.addr === anchor && (inst as any).opType === "switch"
+  );
+  const selector = dispatch?.operands?.[0];
+  if (selector instanceof IRRegister) {
+    return expressionFromRegister(
+      block,
+      selector.name,
+      "r2-switch-selector",
+      arch,
+      anchor,
+    );
+  }
+  if (selector) {
+    return {
+      operand: selector,
+      confidence: "high",
+      provenance: ["r2-switch-selector"],
+    };
+  }
+
   const indexReg = findSwitchIndexRegister(block, anchor);
   if (indexReg) {
-    return expressionFromRegister(block, indexReg, "switch-cmp-register", arch);
+    return expressionFromRegister(
+      block,
+      indexReg,
+      "switch-cmp-register",
+      arch,
+      anchor,
+    );
   }
 
   const tableIndexReg = findTableIndexRegister(block, arch, anchor);
@@ -353,6 +413,7 @@ function recoverSwitchExpressionFact(
       tableIndexReg,
       "switch-table-index-register",
       arch,
+      anchor,
     );
   }
 
@@ -375,8 +436,14 @@ function expressionFromRegister(
   regName: string,
   provenance: string,
   arch: ArchModel,
+  beforeAddr?: number,
 ): SwitchExpressionFact {
-  const prior = findPriorRegisterAssignment(block, regName, arch);
+  const prior = findPriorRegisterAssignment(
+    block,
+    regName,
+    arch,
+    beforeAddr,
+  );
   if (prior?.operands?.[1]) {
     return {
       operand: prior.operands[1],
@@ -443,12 +510,18 @@ function findPriorRegisterAssignment(
   block: IRBasicBlock,
   regName: string,
   arch: ArchModel,
+  beforeAddr?: number,
 ): IRInstruction | undefined {
   const names = arch.aliasesOf(regName);
-  const candidates = Array.from(block.predecessors)
+  const sameBlock = block.instructions.filter((inst) =>
+    beforeAddr === undefined || inst.addr < beforeAddr
+  );
+  const predecessors = Array.from(block.predecessors)
     .flatMap((pred) => pred.instructions)
-    .filter((inst) => inst.addr < block.addr)
-    .sort((a, b) => b.addr - a.addr);
+    .filter((inst) => inst.addr < block.addr);
+  const candidates = [...sameBlock, ...predecessors].sort((a, b) =>
+    b.addr - a.addr
+  );
 
   return candidates.find((inst: any) =>
     inst.opcode === IROpcode.Assign &&

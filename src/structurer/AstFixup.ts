@@ -17,6 +17,7 @@ import {
   MemExpr,
   ReturnNode,
   SwitchNode,
+  TryNode,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
@@ -55,8 +56,22 @@ export class AstFixup {
           if (assignment.target instanceof VarRefExpr) {
             const name = assignment.target.name;
             if (arch.isRegister(name)) {
-              for (const alias of arch.aliasesOf(name)) {
-                values.set(alias, assignment.value);
+              const aliases = [...arch.aliasesOf(name)];
+              // A cached expression is only valid while every register it
+              // reads keeps the same value. Invalidate dependents before
+              // recording this new definition (r10 = r0.prop; r0 = x must
+              // not later replace r10 with x.prop).
+              for (const [cachedName, cachedValue] of values) {
+                const cachedReads = this.collectReadVarRefs(cachedValue);
+                if (aliases.some((alias) => cachedReads.has(alias))) {
+                  values.delete(cachedName);
+                }
+              }
+              const reads = this.collectReadVarRefs(assignment.value);
+              const selfReferential = aliases.some((alias) => reads.has(alias));
+              for (const alias of aliases) {
+                if (selfReferential) values.delete(alias);
+                else values.set(alias, assignment.value);
               }
             }
           } else {
@@ -103,6 +118,17 @@ export class AstFixup {
           for (const caseNode of node.cases) {
             processList(caseNode.body.statements, values);
           }
+          values.clear();
+          continue;
+        }
+
+        if (stmt.kind === AstKind.Try) {
+          const node = stmt as TryNode;
+          processList(node.tryBlock.statements, values);
+          if (node.catchBlock) {
+            processList(node.catchBlock.statements, values);
+          }
+          if (node.finallyBlock) processList(node.finallyBlock.statements);
           values.clear();
           continue;
         }
@@ -281,9 +307,18 @@ export class AstFixup {
         }
         if (stmt.kind === AstKind.Loop) {
           const node = stmt as LoopNode;
+          if (node.init) {
+            if (node.init instanceof BlockNode) walk(node.init.statements);
+            else walk([node.init]);
+          }
           if (node.condition) node.condition = substitute(node.condition);
           killSubtree(node.body);
+          if (node.iter) killSubtree(node.iter);
           walk(node.body.statements);
+          if (node.iter) {
+            if (node.iter instanceof BlockNode) walk(node.iter.statements);
+            else walk([node.iter]);
+          }
           finishStatement();
           continue;
         }
@@ -292,6 +327,18 @@ export class AstFixup {
           node.expr = substitute(node.expr);
           for (const c of node.cases) killSubtree(c.body);
           for (const c of node.cases) walk(c.body.statements);
+          finishStatement();
+          continue;
+        }
+        if (stmt.kind === AstKind.Try) {
+          const node = stmt as TryNode;
+          killSubtree(node.tryBlock);
+          if (node.catchBlock) killSubtree(node.catchBlock);
+          if (node.finallyBlock) killSubtree(node.finallyBlock);
+          walk(node.tryBlock.statements);
+          if (node.catchBlock) walk(node.catchBlock.statements);
+          if (node.finallyBlock) walk(node.finallyBlock.statements);
+          values.clear();
           finishStatement();
           continue;
         }
@@ -539,6 +586,14 @@ export class AstFixup {
     }
     if (node.kind === AstKind.Switch) {
       return (node as SwitchNode).cases.map((item) => item.body.statements);
+    }
+    if (node.kind === AstKind.Try) {
+      const n = node as TryNode;
+      return [
+        n.tryBlock.statements,
+        ...(n.catchBlock ? [n.catchBlock.statements] : []),
+        ...(n.finallyBlock ? [n.finallyBlock.statements] : []),
+      ];
     }
     return [];
   }
@@ -1028,13 +1083,57 @@ export class AstFixup {
     returnType?: { name: string },
   ): void {
     const hasReturn = stmts.some((s) => s.kind === AstKind.Return);
-    if (hasReturn) return;
+    const terminalTail = this.statementTerminates(stmts.at(-1));
+    if (hasReturn || terminalTail) return;
 
     stmts.push(
       returnType?.name.trim().toLowerCase() === "void"
         ? this.syntheticVoidReturn(endAddr)
         : this.syntheticReturnZero(endAddr),
     );
+  }
+
+  private statementTerminates(node: AstNode | undefined): boolean {
+    if (!node) return false;
+    if (node.kind === AstKind.Return || node.kind === AstKind.Throw) {
+      return true;
+    }
+    if (node.kind === AstKind.Block) {
+      return this.statementTerminates((node as BlockNode).statements.at(-1));
+    }
+    if (node.kind === AstKind.If) {
+      const conditional = node as IfNode;
+      return !!conditional.elseBlock &&
+        this.statementTerminates(conditional.thenBlock) &&
+        this.statementTerminates(conditional.elseBlock);
+    }
+    if (node.kind === AstKind.Switch) {
+      const cases = (node as SwitchNode).cases;
+      if (!cases.some((item) => item.label === "default")) return false;
+      let nextTerminates = false;
+      for (let i = cases.length - 1; i >= 0; i--) {
+        const body = cases[i].body.statements;
+        const terminates: boolean = body.length > 0
+          ? this.statementTerminates(body.at(-1))
+          : nextTerminates;
+        if (!terminates) return false;
+        nextTerminates = terminates;
+      }
+      return cases.length > 0;
+    }
+    if (node.kind === AstKind.Try) {
+      const protectedRegion = node as TryNode;
+      if (
+        protectedRegion.finallyBlock &&
+        this.statementTerminates(protectedRegion.finallyBlock)
+      ) {
+        return true;
+      }
+      return this.statementTerminates(protectedRegion.tryBlock) &&
+        (!protectedRegion.catchBlock ||
+          this.statementTerminates(protectedRegion.catchBlock));
+    }
+    return false;
   }
 
   private syntheticVoidReturn(endAddr: number): ReturnNode {

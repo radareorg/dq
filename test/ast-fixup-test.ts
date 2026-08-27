@@ -2,6 +2,7 @@
 // Focused tests for non-semantic AST fixups.
 
 import {
+  ArrayAccessExpr,
   AssignmentNode,
   AstKind,
   BinaryExpr,
@@ -11,8 +12,14 @@ import {
   ConstExpr,
   ExprStmtNode,
   IfNode,
+  LoopNode,
+  LoopType,
   MemberAccessExpr,
   ReturnNode,
+  SwitchCase,
+  SwitchNode,
+  ThrowNode,
+  TryNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
@@ -46,6 +53,82 @@ const voidReturn = voidStmts[0] as ReturnNode;
 assert(
   "ensureReturn does not invent a value for authoritative void",
   voidReturn.kind === AstKind.Return && voidReturn.expr === undefined,
+);
+
+const throwOnly = [
+  new ThrowNode([0x208, 0x20c], new VarRefExpr([0x208, 0x20c], "error")),
+];
+fixup.ensureReturn(throwOnly, 0x20c);
+assert(
+  "ensureReturn does not append an unreachable return after throw",
+  throwOnly.length === 1 && throwOnly[0].kind === AstKind.Throw,
+);
+
+const terminalSwitch = [
+  new SwitchNode([0x210, 0x240], new VarRefExpr([0x210, 0x214], "tag"), [
+    new SwitchCase(
+      [0x220, 0x220],
+      0,
+      new BlockNode([0x220, 0x220], []),
+    ),
+    new SwitchCase(
+      [0x220, 0x224],
+      2,
+      new BlockNode([0x220, 0x224], [
+        new ReturnNode([0x220, 0x224], new ConstExpr([0x220, 0x224], 1)),
+      ]),
+    ),
+    new SwitchCase(
+      [0x230, 0x234],
+      "default",
+      new BlockNode([0x230, 0x234], [
+        new ReturnNode([0x230, 0x234], new ConstExpr([0x230, 0x234], 0)),
+      ]),
+    ),
+  ]),
+];
+fixup.ensureReturn(terminalSwitch, 0x240);
+assert(
+  "ensureReturn accepts exhaustive all-return switches",
+  terminalSwitch.length === 1 && terminalSwitch[0].kind === AstKind.Switch,
+);
+
+const terminalTry = [
+  new TryNode(
+    [0x240, 0x260],
+    new BlockNode([0x240, 0x248], [
+      new ReturnNode([0x244, 0x248], new ConstExpr([0x244, 0x248], 1)),
+    ]),
+    "error",
+    new BlockNode([0x250, 0x258], [
+      new ThrowNode(
+        [0x254, 0x258],
+        new VarRefExpr([0x254, 0x258], "error"),
+      ),
+    ]),
+  ),
+];
+fixup.ensureReturn(terminalTry, 0x260);
+assert(
+  "ensureReturn accepts fully terminating try/catch regions",
+  terminalTry.length === 1 && terminalTry[0].kind === AstKind.Try,
+);
+
+const fallthroughCatch = [
+  new TryNode(
+    [0x260, 0x280],
+    new BlockNode([0x260, 0x268], [
+      new ReturnNode([0x264, 0x268], new ConstExpr([0x264, 0x268], 1)),
+    ]),
+    "error",
+    new BlockNode([0x270, 0x278], []),
+  ),
+];
+fixup.ensureReturn(fallthroughCatch, 0x280);
+assert(
+  "ensureReturn retains a fallback for a fallthrough catch",
+  fallthroughCatch.length === 2 &&
+    fallthroughCatch[1].kind === AstKind.Return,
 );
 
 const bareReturn = new ReturnNode([0x300, 0x304]);
@@ -194,6 +277,110 @@ assert(
     registerStmts[0].name === "x9" &&
     registerStmts[0].typeDesc.name === "int64_t",
 );
+
+{
+  const r: [number, number] = [0, 0];
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "PC", reg: "pc" }],
+    reg_info: [
+      { name: "r2", size: 32, offset: 0 },
+      { name: "r4", size: 32, offset: 32 },
+      { name: "pc", size: 32, offset: 64 },
+    ],
+  });
+  const parameterCopy = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "r4"),
+    new VarRefExpr(r, "param1"),
+  );
+  const iteratorLoad = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "r2"),
+    new MemberAccessExpr(r, new VarRefExpr(r, "r4"), "length"),
+  );
+  const loop = new LoopNode(
+    r,
+    LoopType.For,
+    undefined,
+    new ConstExpr(r, true),
+    new BlockNode(r, [iteratorLoad]),
+    new BlockNode(r, []),
+  );
+  fixup.propagateParameterCopies(
+    [parameterCopy, loop],
+    arch,
+    [{ name: "param0" }, { name: "param1" }],
+  );
+  const object = (iteratorLoad.value as MemberAccessExpr).object;
+  assert(
+    "parameter copies propagate into loop iteration sequences",
+    object instanceof VarRefExpr && object.name === "param1",
+  );
+}
+
+// A self-referential register definition describes the old register value.
+// Forwarding it into a later use would re-evaluate it against the new value:
+// `r7 = r7.prop; env[3] = r7.prop` is not equivalent to `env[3] = r7`.
+{
+  const r: [number, number] = [0, 0];
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [],
+    reg_info: [
+      { name: "r2", size: 32 },
+      { name: "r7", size: 32 },
+    ],
+  });
+  const memberLoad = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "r7"),
+    new MemberAccessExpr(r, new VarRefExpr(r, "r7"), "hasOwnProperty"),
+  );
+  const store = new AssignmentNode(
+    r,
+    new ArrayAccessExpr(r, new VarRefExpr(r, "r2"), new ConstExpr(r, 3)),
+    new VarRefExpr(r, "r7"),
+  );
+  const statements = [memberLoad, store];
+  fixup.propagateRegisterTemporaries(statements, arch);
+  assert(
+    "self-referential register values are not forwarded",
+    store.value instanceof VarRefExpr && store.value.name === "r7",
+  );
+}
+
+// Forwarded expressions also depend on every register they read. Reassigning
+// one of those inputs must invalidate the cached expression.
+{
+  const r: [number, number] = [0, 0];
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [],
+    reg_info: [
+      { name: "r0", size: 32 },
+      { name: "r9", size: 32 },
+      { name: "r10", size: 32 },
+    ],
+  });
+  const saveCallee = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "r10"),
+    new MemberAccessExpr(r, new VarRefExpr(r, "r0"), "concat"),
+  );
+  const clobberInput = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "r0"),
+    new ConstExpr(r, "__d"),
+  );
+  const invoke = new CallExpr(r, "r10", []);
+  invoke.callee = new VarRefExpr(r, "r10");
+  const useCallee = new AssignmentNode(r, new VarRefExpr(r, "r9"), invoke);
+  const statements = [saveCallee, clobberInput, useCallee];
+  fixup.propagateRegisterTemporaries(statements, arch);
+  assert(
+    "register clobbers invalidate dependent forwarded expressions",
+    invoke.callee instanceof VarRefExpr && invoke.callee.name === "r10" &&
+      statements.includes(saveCallee),
+  );
+}
 
 // -- use-before-def elimination ----------------------------------------------
 {

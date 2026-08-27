@@ -49,6 +49,7 @@ import {
   CallArgRecovery,
   CallSiteFact,
   ControlFlowSynthesizer,
+  ExceptionSynthesizer,
   ExprMapper,
   GotoLabeler,
   IfElseSynthesizer,
@@ -93,6 +94,7 @@ export class Structurer {
   private ternarySynthesizer = new TernarySynthesizer();
   private ifElseSynthesizer = new IfElseSynthesizer();
   private gotoLabeler = new GotoLabeler();
+  private exceptionSynthesizer = new ExceptionSynthesizer();
   private simdLaneFold = new SimdLaneFold();
   private astFixup = new AstFixup();
   private callArgRecovery: CallArgRecovery;
@@ -193,6 +195,8 @@ export class Structurer {
     );
     this.instMapper.updateContext({
       currentFunctionReturnStorage: irf.returnRegister ?? cc?.ret,
+      javascriptVm: irf.javascriptVm,
+      isAsyncFunction: irf.isAsync,
       multiRegisterReturn:
         resultSemantics && resultWordCount !== undefined && resultWordCount > 1
           ? {
@@ -212,6 +216,8 @@ export class Structurer {
       sig,
       new BlockNode([start, end]),
     );
+    fnNode.isAsync = irf.isAsync === true;
+    fnNode.isGenerator = irf.isGenerator === true;
 
     // Flatten instructions
     const sorted = blocks.sort((a, b) => a.addr - b.addr);
@@ -265,7 +271,6 @@ export class Structurer {
         for (const stmt of stmts) fnNode.body.statements.push(stmt);
       }
     }
-
     // Collapse per-byte NEON lane reconstruction into single bitwise ops
     // before loop synthesis, so the folded statement is not hoisted into a
     // for-loop iterator clause as eight separate lane writes.
@@ -307,7 +312,26 @@ export class Structurer {
     // present. Later temporary folding may legitimately remove that marker.
     this.ifElseSynthesizer.synthesizeForwardBranchesInLoops(
       fnNode.body.statements,
+      irf.javascriptVm === "hermes",
     );
+    if (irf.javascriptVm === "hermes") {
+      // Exception-table ranges end immediately before their handler. Structure
+      // conditional skips while the normal jump-over-handler landing marker is
+      // still present; ExceptionSynthesizer deliberately consumes that marker
+      // when it folds the protected and handler regions into a TryNode.
+      this.ifElseSynthesizer.synthesizeForwardBranches(
+        fnNode.body.statements,
+        true,
+      );
+      this.ifElseSynthesizer.synthesizeEscapingArmBranches(
+        fnNode.body.statements,
+      );
+      this.exceptionSynthesizer.synthesize(
+        fnNode.body.statements,
+        irf.exceptionHandlers,
+        this.currentInsts,
+      );
+    }
     // Drop argument setup and spill stores consumed by callsite facts, and
     // dead flag writes left over from comparison instructions.
     this.prologueFilter.removeCallConsumedArgAssignments(
@@ -402,12 +426,29 @@ export class Structurer {
     // Connect Swift @State getter calls to the field they read before the now
     // unread field copies are dropped by dead-code elimination.
     this.astFixup.resolveSwiftPropertyAccessors(reduced);
-    this.ifElseSynthesizer.synthesizeForwardBranches(reduced);
+    this.ifElseSynthesizer.synthesizeForwardBranches(
+      reduced,
+      irf.javascriptVm === "hermes",
+    );
+    if (irf.javascriptVm === "hermes") {
+      this.ifElseSynthesizer.synthesizeEscapingArmBranches(reduced);
+    }
     const gotoInlineLimit = Math.max(
       0,
       Math.floor(GlobalConfig.getNumber("inline.gotos") ?? 5),
     );
-    this.ifElseSynthesizer.inlineReturnRegions(reduced, gotoInlineLimit);
+    // One source-level Hermes expression commonly spans many bytecode
+    // register assignments. Its terminal tails therefore need a larger
+    // default budget, while an explicit user limit (especially 0) remains
+    // authoritative.
+    const effectiveGotoInlineLimit = irf.javascriptVm === "hermes" &&
+        !GlobalConfig.isExplicit("inline.gotos")
+      ? 16
+      : gotoInlineLimit;
+    this.ifElseSynthesizer.inlineReturnRegions(
+      reduced,
+      effectiveGotoInlineLimit,
+    );
     this.ifElseSynthesizer.inlineLoopContinueRegions(reduced);
     this.ifElseSynthesizer.dropFallthroughGotos(reduced);
     this.loopSynthesizer.invertSingleStatementSkips(reduced);
@@ -750,6 +791,8 @@ export class Structurer {
       currentInsts: this.currentInsts,
       currentFunctionParams: (this as any).currentFunctionParams ||
         (irf.args as Array<{ name: string }>),
+      javascriptVm: irf.javascriptVm,
+      isAsyncFunction: irf.isAsync,
     });
 
     this.argSnapshots = argSnapshots;

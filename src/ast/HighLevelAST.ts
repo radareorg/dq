@@ -54,6 +54,10 @@ export enum AstKind {
   Conditional,
   /** Enum constant */
   EnumConst,
+  /** JavaScript/C++-style exception statement; appended to preserve kind values. */
+  Throw,
+  /** Structured protected region; appended to preserve existing kind values. */
+  Try,
 }
 /** Visitor pattern for AST traversal */
 export interface AstVisitor {
@@ -62,6 +66,8 @@ export interface AstVisitor {
   visitBlock?(n: BlockNode): any;
   visitVariableDecl?(n: VariableDeclNode): any;
   visitReturn?(n: ReturnNode): any;
+  visitThrow?(n: ThrowNode): any;
+  visitTry?(n: TryNode): any;
   visitBreak?(n: BreakNode): any;
   visitContinue?(n: ContinueNode): any;
   visitLabel?(n: LabelNode): any;
@@ -109,6 +115,10 @@ export abstract class AstNode {
         return "visitVariableDecl";
       case AstKind.Return:
         return "visitReturn";
+      case AstKind.Throw:
+        return "visitThrow";
+      case AstKind.Try:
+        return "visitTry";
       case AstKind.Break:
         return "visitBreak";
       case AstKind.Continue:
@@ -169,6 +179,9 @@ export class ProgramNode extends AstNode {
 
 export class FunctionNode extends AstNode {
   readonly kind = AstKind.Function;
+  /** JavaScript source modifiers recovered from VM function metadata. */
+  isAsync = false;
+  isGenerator = false;
   constructor(
     addrRange: AddrRange,
     public name: string,
@@ -233,6 +246,16 @@ export class ReturnNode extends AstNode {
   toString(indent = 0): string {
     const pad = " ".repeat(indent);
     return exprToString(this.expr, pad + "return");
+  }
+}
+
+export class ThrowNode extends AstNode {
+  readonly kind = AstKind.Throw;
+  constructor(addrRange: AddrRange, public expr: AstNode) {
+    super(addrRange);
+  }
+  toString(indent = 0): string {
+    return `${" ".repeat(indent)}throw ${this.expr.toString()};`;
   }
 }
 
@@ -328,9 +351,14 @@ export enum LoopType {
   While,
   DoWhile,
   For,
+  ForIn,
 }
 export class LoopNode extends AstNode {
   readonly kind = AstKind.Loop;
+  /** Source-language iteration target for ForIn loops. */
+  public iterationVariable?: ExprNode;
+  /** Source-language enumerable expression for ForIn loops. */
+  public iterable?: ExprNode;
   constructor(
     addrRange: AddrRange,
     public loopType: LoopType,
@@ -357,6 +385,10 @@ export class LoopNode extends AstNode {
         const condStr = this.condition?.toString() || "";
         const iterStr = this.iter?.toString(0).replace(/;$/, "") || "";
         return `${pad}for (${initStr}; ${condStr}; ${iterStr}) ${
+          this.body.toString(indent)
+        }`;
+      case LoopType.ForIn:
+        return `${pad}for (${this.iterationVariable?.toString()} in ${this.iterable?.toString()}) ${
           this.body.toString(indent)
         }`;
     }
@@ -393,6 +425,32 @@ export class SwitchNode extends AstNode {
     const exprStr = this.expr.toString();
     const casesStr = this.cases.map((c) => c.toString(indent + 2)).join("\n");
     return `${pad}switch (${exprStr}) {\n${casesStr}\n${pad}}`;
+  }
+}
+
+export class TryNode extends AstNode {
+  readonly kind = AstKind.Try;
+  constructor(
+    addrRange: AddrRange,
+    public tryBlock: BlockNode,
+    public catchVariable?: string,
+    public catchBlock?: BlockNode,
+    public finallyBlock?: BlockNode,
+  ) {
+    super(addrRange);
+  }
+  toString(indent = 0): string {
+    const pad = " ".repeat(indent);
+    let result = `${pad}try ${this.tryBlock.toString(indent)}`;
+    if (this.catchBlock) {
+      result += ` catch (${this.catchVariable || "error"}) ${
+        this.catchBlock.toString(indent)
+      }`;
+    }
+    if (this.finallyBlock) {
+      result += ` finally ${this.finallyBlock.toString(indent)}`;
+    }
+    return result;
   }
 }
 
@@ -531,6 +589,12 @@ export class CallExpr extends ExprNode {
   callKind?: string;
   /** JVM descriptor allocated by a Dalvik `new-instance`/`new-array`. */
   allocationType?: string;
+  /** Expression invoked when the callee is not a static symbol name. */
+  callee?: ExprNode;
+  /** JavaScript receiver supplied through Function.prototype.call. */
+  receiver?: ExprNode;
+  /** Render this invocation as a source-language constructor call. */
+  constructorCall?: boolean;
   constructor(
     addrRange: AddrRange,
     public func: string,

@@ -56,7 +56,10 @@ export class SwitchRecoveryPass {
       }
     }
 
-    return { blocks: blocks.sort((a, b) => a.addr - b.addr) };
+    return {
+      blocks: blocks.sort((a, b) => a.addr - b.addr),
+      exceptionHandlers: cfg.exceptionHandlers,
+    };
   }
 
   private applySwitch(
@@ -74,7 +77,11 @@ export class SwitchRecoveryPass {
     }
     block.jump = undefined;
     block.fail = undefined;
-    block.succs = detected.cases.map((c) => c.jump);
+    const targets = detected.cases.map((c) => c.jump);
+    if (detected.defaultAddr !== undefined) {
+      targets.push(detected.defaultAddr);
+    }
+    block.succs = Array.from(new Set(targets));
     block.switchOp = {
       addr: detected.branch?.addr ?? block.addr,
       minVal: detected.minVal,
@@ -91,13 +98,13 @@ export class SwitchRecoveryPass {
     block.provenance = this.mergeProvenance(block.provenance, [
       detected.provenance,
     ]);
-    block.edgeProvenance = detected.cases.map((c) => ({
-      target: c.jump,
+    block.edgeProvenance = block.succs.map((target) => ({
+      target,
       confidence: "high",
       provenance: [detected.provenance],
     }));
 
-    for (const target of new Set(detected.cases.map((c) => c.jump))) {
+    for (const target of block.succs) {
       this.materializeBlockAt(
         target,
         blocks,

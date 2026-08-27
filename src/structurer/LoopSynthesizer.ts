@@ -17,15 +17,18 @@ import {
   BreakNode,
   ConstExpr,
   ContinueNode,
+  ExprNode,
   GotoNode,
   IfNode,
   LoopNode,
   LoopType,
   SwitchCase,
   SwitchNode,
+  TryNode,
+  UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
 import { stackSlotFromBaseOffset, StackSlotNameMap } from "./StackSlot.ts";
@@ -162,8 +165,12 @@ export class LoopSynthesizer {
         loop.source?.headerTested === true) &&
         !!condNode &&
         !initNode && !iterNode;
+      const shortcutBackedgeCycle =
+        loop.source?.absorbedShortcutBackedge === true && !!condNode &&
+        !initNode && !iterNode;
       if (
-        !condNode || (!bareTested && (!initNode || !iterNode))
+        !condNode ||
+        (!bareTested && !shortcutBackedgeCycle && (!initNode || !iterNode))
       ) {
         this.log.debug(
           `Skipping loop synthesis @0x${
@@ -178,6 +185,7 @@ export class LoopSynthesizer {
         stmts,
         indices,
         loop,
+        shortcutBackedgeCycle,
       );
       this.removeCallsEmbeddedInCondition(bodyStmts, condNode);
       // Jumps to the header restart the loop; in a rotated loop the
@@ -190,8 +198,9 @@ export class LoopSynthesizer {
       }
 
       // The latch block may hold MORE updates than the chosen iterator
-      // (e.g. `x22--; x21++` for a two-variable loop). They must live in
-      // the for-iter clause: body placement would be skipped by continue.
+      // (e.g. a counter increment followed by bound reloads and copies). They
+      // must live in the for-iter clause, in address order: body placement
+      // executes them too early and may be skipped by continue.
       const latchExtras = iterNode
         ? this.extractLatchIterStatements(bodyStmts, loop)
         : [];
@@ -217,14 +226,29 @@ export class LoopSynthesizer {
       // (test before body). A counted latch loop with no provable pre-test
       // is also an honest do/while; everything else stays a for-loop.
       const bareLatch = bareTested && loop.source?.latchTested === true;
+      const countedLatch = loop.source?.latchTested === true &&
+        !!initNode && !!iterNode;
       const doWhile = bareLatch ||
-        (loop.source?.postTested === true &&
+        (countedLatch &&
           !this.preTestHoldsOnEntry(initNode, condNode));
       const bareWhile = bareTested && !doWhile &&
         loop.source?.headerTested === true;
 
       let lnode: LoopNode;
-      if (bareWhile) {
+      if (shortcutBackedgeCycle) {
+        // Both the conditional shortcut and the final latch return to the
+        // same value-producing header. Keep the real exit branch in the body
+        // and express the cycle itself as an unconditional source loop.
+        const bodyNode = new BlockNode(addrRange, bodyStmts);
+        lnode = new LoopNode(
+          addrRange,
+          LoopType.While,
+          undefined,
+          new ConstExpr(addrRange, 1),
+          undefined,
+          bodyNode,
+        );
+      } else if (bareWhile) {
         // A pre-test while: the condition is evaluated before the body; any
         // reload stayed in the body, so there is no separate init/iter.
         const bodyNode = new BlockNode(addrRange, bodyStmts);
@@ -279,9 +303,14 @@ export class LoopSynthesizer {
       for (const idx of [...indices].sort((a, b) => b - a)) {
         stmts.splice(idx, 1);
       }
-      // A do/while keeps its initializer (if any) as a plain statement in front.
-      if (doWhile && initNode) {
-        stmts.splice(insertAt, 0, initNode, lnode);
+      // A post-test loop and a loop gated by a preheader guard keep their
+      // initializer at its original position. Setup statements between the
+      // initializer and guard may depend on it, so place the loop after those
+      // preserved statements instead of moving the initializer beside it.
+      if ((doWhile || loop.source?.entryGuarded === true) && initNode) {
+        if (loop.source?.entryGuarded === true) lnode.init = undefined;
+        stmts.splice(firstIdx, 0, initNode);
+        stmts.splice(insertAt + 1, 0, lnode);
       } else {
         stmts.splice(insertAt, 0, lnode);
       }
@@ -412,14 +441,40 @@ export class LoopSynthesizer {
     const branchCond = this.buildBranchCondNode(loop, ctx);
     if (branchCond) return branchCond;
 
+    let mapped: AstNode | undefined;
     try {
       if ((loop.condInst as any).expr && (loop.condInst as any).expr.src) {
         return ctx.mapExprFn((loop.condInst as any).expr.src);
       }
-      return ctx.mapInstructionFn(loop.condInst);
+      mapped = ctx.mapInstructionFn(loop.condInst);
     } catch (e) {
-      return ctx.mapInstructionFn(loop.condInst);
+      mapped = ctx.mapInstructionFn(loop.condInst);
     }
+
+    // Bytecode lifters can recover a conditional jump directly even when the
+    // generic comparison matcher has no flag-producing instruction to pair
+    // with it. A loop needs that IfNode's predicate, never the statement
+    // itself (`while (if (c) goto header)` is not a valid source construct).
+    if (mapped?.kind !== AstKind.If) return mapped;
+    const condition = (mapped as IfNode).condition as ExprNode;
+    if (loop.conditionInverted !== true) return condition;
+
+    if (condition instanceof BinaryExpr) {
+      const recovery = new ConditionRecovery([], (op) => op as any);
+      const inverse = recovery.invertCondition(condition);
+      if (inverse) return inverse;
+    }
+    if (
+      condition instanceof UnaryExpr &&
+      condition.op === UnaryOperator.LogicalNot
+    ) {
+      return condition.operand;
+    }
+    return new UnaryExpr(
+      condition.addrRange,
+      UnaryOperator.LogicalNot,
+      condition,
+    );
   }
 
   private buildBranchCondNode(
@@ -510,6 +565,20 @@ export class LoopSynthesizer {
     const src = loop.iterInst.expr instanceof AssignExpression
       ? loop.iterInst.expr.src
       : undefined;
+    if (src !== undefined) {
+      try {
+        const mapped = ctx.mapExprFn(src);
+        if (mapped instanceof AstNode) {
+          return new AssignmentNode(
+            [loop.iterInst.addr, loop.iterInst.endAddr],
+            target,
+            mapped as ExprNode,
+          );
+        }
+      } catch (e) {
+        this.log.debug(`Unable to map loop iterator expression: ${e}`);
+      }
+    }
     if (
       src instanceof BinaryOpExpression &&
       (src.op === BinaryOperator.Add || src.op === BinaryOperator.Sub)
@@ -617,6 +686,7 @@ export class LoopSynthesizer {
     stmts: AstNode[],
     indices: number[],
     loop: LoopFact,
+    preserveCondition = false,
   ): AstNode[] {
     const bodyStmts: AstNode[] = [];
 
@@ -633,7 +703,7 @@ export class LoopSynthesizer {
 
       // Skip loop control instructions
       if (loop.initInst && sa === loop.initInst.addr) continue;
-      if (sa === loop.condInst.addr) continue;
+      if (!preserveCondition && sa === loop.condInst.addr) continue;
       if (sa === conditionProducerAddr) continue;
       if (loop.iterInst && sa === loop.iterInst.addr) continue;
       if (extraCondAddrs.has(sa)) continue;
@@ -732,12 +802,15 @@ export class LoopSynthesizer {
   /**
    * Simple register assignments living in the latch block (between the
    * latch start and its branch) are per-iteration updates: move them out
-   * of the body so they join the for-iter sequence.
+   * of the body so they join the for-iter sequence. This includes bound
+   * reloads and copies, not only self-updates.
    */
   private extractLatchIterStatements(
     bodyStmts: AstNode[],
     loop: LoopFact,
   ): AstNode[] {
+    const iterAddr = loop.iterInst?.addr;
+    if (typeof iterAddr !== "number") return [];
     const latchRange = (loop.blockRanges || []).find(
       (r) => r.addr === loop.tail,
     );
@@ -749,14 +822,21 @@ export class LoopSynthesizer {
       if (
         stmt.kind === AstKind.Assignment &&
         typeof addr === "number" &&
-        addr >= latchRange.addr && addr < latchRange.endAddr &&
-        this.isRegisterSelfUpdate(stmt as AssignmentNode)
+        addr > iterAddr && addr < latchRange.endAddr &&
+        this.isRegisterIterationAssignment(stmt as AssignmentNode)
       ) {
         out.unshift(stmt);
         bodyStmts.splice(i, 1);
       }
     }
     return out;
+  }
+
+  private isRegisterIterationAssignment(stmt: AssignmentNode): boolean {
+    const target = stmt.target;
+    return target instanceof VarRefExpr &&
+      this.arch.isRegister(target.name) &&
+      !this.arch.isFlagRegister(target.name);
   }
 
   /**
@@ -896,6 +976,14 @@ export class LoopSynthesizer {
         return (node as SwitchNode).cases.map((c) => c.body.statements);
       case AstKind.SwitchCase:
         return [(node as SwitchCase).body.statements];
+      case AstKind.Try: {
+        const n = node as TryNode;
+        return [
+          n.tryBlock.statements,
+          ...(n.catchBlock ? [n.catchBlock.statements] : []),
+          ...(n.finallyBlock ? [n.finallyBlock.statements] : []),
+        ];
+      }
       default:
         return [];
     }

@@ -41,6 +41,7 @@ export type CFGConfidence = "high" | "medium" | "low";
 
 export type CFGProvenance =
   | "r2-agfj"
+  | "exception-handler"
   | "r2-switch-op"
   | "arm64-jump-table"
   | "linear-materialized"
@@ -110,6 +111,18 @@ export interface SwitchInfo {
 export interface FunctionCFG {
   /** Array of basic block descriptors */
   blocks: BasicBlockInfo[];
+  /** Exception regions reported by the binary loader (`iwj`). */
+  exceptionHandlers?: ExceptionHandlerInfo[];
+}
+
+/** Standard r2 try/catch metadata, normalized from `iwj`. */
+export interface ExceptionHandlerInfo {
+  index: number;
+  source: number;
+  from: number;
+  to: number;
+  handler: number;
+  filter: number;
 }
 
 /** Descriptor-backed native method recovered from a JNINativeMethod table. */
@@ -147,6 +160,9 @@ export interface Radare2Interface {
    * @param addr Function start address.
    */
   getFunctionCFG(addr: number): FunctionCFG;
+
+  /** Exception regions owned by the function at `addr` (`iwj`). */
+  getExceptionHandlers?(addr: number): ExceptionHandlerInfo[];
 
   /**
    * Fetch raw analyzed instructions at an address (`aoj count @ addr`).
@@ -206,7 +222,10 @@ export interface Radare2Interface {
   /**
    * Get the string at a specific address (if any), returning JSON similar to `psj`.
    */
-  getStringAt?(addr: number): { string: string; offset?: number } | null;
+  getStringAt?(
+    addr: number,
+    byteLength?: number,
+  ): { string: string; offset?: number } | null;
 
   /** Resolve a constant CoreFoundation string object to its text. */
   getCFStringAt?(addr: number): string | undefined;

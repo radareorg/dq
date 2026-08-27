@@ -544,8 +544,8 @@ export class ExprMapper {
     // in RegisterExpression, so resolve both forms consistently.
     try {
       if (
-        this.ctx.r2 && (this.ctx.r2 as any).getStrings &&
-        (this.ctx.r2 as any).getNameAt
+        /^str\./.test(reg.name) && this.ctx.r2 &&
+        (this.ctx.r2 as any).getStrings && (this.ctx.r2 as any).getNameAt
       ) {
         const string = this.resolveStringByName(reg.name);
         if (string !== undefined) return new ConstExpr(range, string);

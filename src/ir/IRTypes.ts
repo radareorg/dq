@@ -36,6 +36,8 @@ export enum UnaryOperator {
   BitwiseNot = "~", // bitwise not
   LogicalNot = "!", // logical not
   AddressOf = "&", // address of an lvalue
+  TypeOf = "typeof ",
+  Delete = "delete ",
 }
 
 export enum BinaryOperator {
@@ -51,16 +53,21 @@ export enum BinaryOperator {
   Xor = "^",
   Shl = "<<",
   Shr = ">>",
+  UShr = ">>>",
   // logical
   LogAnd = "&&",
   LogOr = "||",
   // comparison
   Eq = "==",
   Ne = "!=",
+  StrictEq = "===",
+  StrictNe = "!==",
   Lt = "<",
   Le = "<=",
   Gt = ">",
   Ge = ">=",
+  InstanceOf = "instanceof",
+  In = "in",
   // extended ops lifted from ESIL; CCodeGenerator renders these specially
   SDiv = "~/", // signed division
   SMod = "~%", // signed modulo

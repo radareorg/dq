@@ -39,7 +39,16 @@ export class Config {
   // booleans like humanize where unset means "auto").
   private options: Record<string, string[]> = {
     "debug": ["debug", "info", "warn", "error"],
-    "lang": ["C", "objc", "python", "swift", "dart", "java", "csharp"],
+    "lang": [
+      "C",
+      "objc",
+      "python",
+      "swift",
+      "dart",
+      "java",
+      "js",
+      "csharp",
+    ],
     "passes": ["ConstProp", "MemLift", "DCE"],
     "humanize": ["true", "false"],
     "dart.smi": ["true", "false"],
@@ -72,6 +81,11 @@ export class Config {
     return this.store.has(key) ||
       Object.prototype.hasOwnProperty.call(this.defaults, key) ||
       Object.prototype.hasOwnProperty.call(this.options, key);
+  }
+
+  /** True when the user assigned a value instead of using the default. */
+  isExplicit(key: string): boolean {
+    return this.store.has(key);
   }
 
   getOptions(key: string): string[] | undefined {

@@ -3,6 +3,7 @@
 
 import { IfElseSynthesizer } from "../src/structurer/IfElseSynthesizer.ts";
 import {
+  AssignmentNode,
   AstKind,
   BinaryExpr,
   BlockNode,
@@ -12,10 +13,12 @@ import {
   GotoNode,
   IfNode,
   ReturnNode,
+  ThrowNode,
+  UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { IRFunction, IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -154,6 +157,42 @@ assert(
     earlyReturn.thenBlock.statements[0].kind === AstKind.Return,
 );
 
+{
+  const unaryForward: any[] = [
+    new IfNode(
+      [0x2400, 0x2404],
+      new UnaryExpr(
+        [0x2400, 0x2404],
+        UnaryOperator.LogicalNot,
+        new VarRefExpr([0x2400, 0x2404], "condition"),
+      ),
+      new BlockNode([0x2400, 0x2404], [
+        new GotoNode([0x2400, 0x2404], 0x2410),
+      ]),
+    ),
+    new ExprStmtNode(
+      [0x2404, 0x2408],
+      new CallExpr([0x2404, 0x2408], "printf", [
+        new ConstExpr([0, 0], "body\n"),
+      ]),
+    ),
+    new ReturnNode([0x2410, 0x2414], new ConstExpr([0, 0], 0)),
+  ];
+  const changed = new IfElseSynthesizer().synthesizeForwardBranches(
+    unaryForward,
+    true,
+  );
+  assert(
+    "negated boolean forward skip becomes a positive if",
+    changed && unaryForward.length === 2 &&
+      (unaryForward[0] as IfNode).condition instanceof VarRefExpr &&
+      ((unaryForward[0] as IfNode).condition as VarRefExpr).name ===
+        "condition" &&
+      (unaryForward[0] as IfNode).thenBlock.statements[0].kind ===
+        AstKind.ExprStmt,
+  );
+}
+
 // Doubly-nested forward skips:
 //   if (a <= b) goto 0x3020;        if (a > b) {
 //   if (c <= d) goto 0x3018;            if (c > d) {
@@ -167,12 +206,13 @@ const skipIf = (
   target: number,
   lhs: string,
   rhs: string,
+  op = BinaryOperator.Le,
 ): IfNode =>
   new IfNode(
     [addr, addr + 4],
     new BinaryExpr(
       [addr, addr + 4],
-      BinaryOperator.Le,
+      op,
       new VarRefExpr([0, 0], lhs),
       new VarRefExpr([0, 0], rhs),
     ),
@@ -183,6 +223,43 @@ const printfStmt = (addr: number, text: string): ExprStmtNode =>
     [addr, addr + 4],
     new CallExpr([addr, addr + 4], "printf", [new ConstExpr([0, 0], text)]),
   );
+const strictForward = [
+  skipIf(
+    0x2200,
+    0x2210,
+    "value",
+    "sentinel",
+    BinaryOperator.StrictEq,
+  ),
+  printfStmt(0x2204, "present\n"),
+  new ReturnNode([0x2210, 0x2214], new ConstExpr([0, 0], 0)),
+];
+new IfElseSynthesizer().synthesizeForwardBranches(strictForward);
+assert(
+  "strict equality forward skip preserves strict inverse semantics",
+  strictForward.length === 2 && strictForward[0].kind === AstKind.If &&
+    ((strictForward[0] as IfNode).condition as BinaryExpr).op ===
+      BinaryOperator.StrictNe,
+);
+const missingElse = [
+  new IfNode(
+    [0x2280, 0x2288],
+    new VarRefExpr([0, 0], "condition"),
+    new BlockNode([0x2280, 0x2288], [
+      printfStmt(0x2280, "then\n"),
+      new GotoNode([0x2284, 0x2288], 0x2298),
+    ]),
+  ),
+  printfStmt(0x2288, "else\n"),
+  new ReturnNode([0x2298, 0x229c], new ConstExpr([0, 0], 0)),
+];
+new IfElseSynthesizer().synthesizeForwardBranches(missingElse);
+assert(
+  "an arm-ending join goto recovers its fallthrough else block",
+  missingElse.length === 2 && missingElse[0].kind === AstKind.If &&
+    (missingElse[0] as IfNode).thenBlock.statements.length === 1 &&
+    (missingElse[0] as IfNode).elseBlock?.statements.length === 1,
+);
 const nested = [
   skipIf(0x3000, 0x3020, "a", "b"),
   skipIf(0x3004, 0x3018, "c", "d"),
@@ -236,6 +313,70 @@ assert(
         .kind === AstKind.ExprStmt,
 );
 
+// A branch nested in an if-arm can skip the rest of that arm and land at the
+// enclosing if's continuation. The target is outside the child statement
+// list, so it must become a guard around the arm suffix rather than survive as
+// a source-level goto. Multiple guards may share the same continuation.
+const escapingArm = [
+  new IfNode(
+    [0x4800, 0x4830],
+    new VarRefExpr([0x4800, 0x4804], "outer"),
+    new BlockNode([0x4804, 0x4830], [
+      printfStmt(0x4804, "prefix\n"),
+      skipIf(0x4808, 0x4840, "a", "b"),
+      printfStmt(0x480c, "middle\n"),
+      skipIf(0x4810, 0x4840, "c", "d"),
+      printfStmt(0x4814, "suffix\n"),
+    ]),
+  ),
+  new ReturnNode([0x4840, 0x4844], new ConstExpr([0, 0], 0)),
+];
+const escapingChanged = new IfElseSynthesizer().synthesizeEscapingArmBranches(
+  escapingArm,
+);
+const escapingBody = (escapingArm[0] as IfNode).thenBlock.statements;
+const firstGuard = escapingBody[1] as IfNode;
+const secondGuard = firstGuard.thenBlock.statements[1] as IfNode;
+assert(
+  "forward skips to an enclosing if continuation become nested guards",
+  escapingChanged && escapingBody.length === 2 &&
+    firstGuard.kind === AstKind.If &&
+    (firstGuard.condition as BinaryExpr).op === BinaryOperator.Gt &&
+    firstGuard.thenBlock.statements.length === 2 &&
+    secondGuard.kind === AstKind.If &&
+    (secondGuard.condition as BinaryExpr).op === BinaryOperator.Gt &&
+    secondGuard.thenBlock.statements.length === 1 &&
+    secondGuard.thenBlock.statements[0].kind === AstKind.ExprStmt,
+);
+
+const escapingElse = [
+  new IfNode(
+    [0x4880, 0x48b0],
+    new VarRefExpr([0, 0], "outer"),
+    new BlockNode([0x4880, 0x48b0], [
+      new IfNode(
+        [0x4884, 0x4890],
+        new VarRefExpr([0, 0], "inner"),
+        new BlockNode([0x4884, 0x4890], [
+          printfStmt(0x4884, "then\n"),
+          new GotoNode([0x488c, 0x4890], 0x48c0),
+        ]),
+      ),
+      printfStmt(0x4890, "else\n"),
+    ]),
+  ),
+  new ReturnNode([0x48c0, 0x48c4], new ConstExpr([0, 0], 0)),
+];
+new IfElseSynthesizer().synthesizeEscapingArmBranches(escapingElse);
+const recoveredElse = (escapingElse[0] as IfNode).thenBlock
+  .statements[0] as IfNode;
+assert(
+  "arm-ending jumps to an enclosing join recover a nested else",
+  recoveredElse.kind === AstKind.If &&
+    recoveredElse.thenBlock.statements.length === 1 &&
+    recoveredElse.elseBlock?.statements.length === 1,
+);
+
 // A goto nested in an inner conditional may target a terminal statement in
 // the enclosing block. Inline that one-statement tail so the branch becomes a
 // structured early return rather than requiring a label in the outer block.
@@ -267,6 +408,64 @@ assert(
     nestedInner.thenBlock.statements.length === 1 &&
     nestedInner.thenBlock.statements[0].kind === AstKind.Return &&
     nestedOuter.thenBlock.statements[1].kind === AstKind.Return,
+);
+
+const throwTail = [
+  new GotoNode([0x5800, 0x5804], 0x5810),
+  new ThrowNode([0x5810, 0x5814], new VarRefExpr([0, 0], "error")),
+];
+assert(
+  "one-statement throw target is inlined as a terminal tail",
+  new IfElseSynthesizer().inlineReturnRegions(throwTail, 1) &&
+    throwTail.length === 1 && throwTail[0].kind === AstKind.Throw,
+);
+
+const nestedTerminalTail = [
+  new IfNode(
+    [0x5900, 0x5940],
+    new VarRefExpr([0, 0], "condition"),
+    new BlockNode([0x5900, 0x5940], [
+      new GotoNode([0x5900, 0x5904], 0x5920),
+      new ReturnNode([0x5908, 0x590c], new ConstExpr([0, 0], -1)),
+      new AssignmentNode(
+        [0x5920, 0x5924],
+        new VarRefExpr([0, 0], "result"),
+        new ConstExpr([0, 0], 7),
+      ),
+      new ReturnNode(
+        [0x5924, 0x5928],
+        new VarRefExpr([0, 0], "result"),
+      ),
+    ]),
+  ),
+];
+assert(
+  "inlining prunes the original unreachable tail inside nested blocks",
+  new IfElseSynthesizer().inlineReturnRegions(nestedTerminalTail, 2) &&
+    (nestedTerminalTail[0] as IfNode).thenBlock.statements.length === 2,
+);
+
+const structuredTerminalTail = [
+  new GotoNode([0x5980, 0x5984], 0x5990),
+  new IfNode(
+    [0x5990, 0x5998],
+    new VarRefExpr([0, 0], "named"),
+    new BlockNode([0x5990, 0x5998], [
+      new AssignmentNode(
+        [0x5994, 0x5998],
+        new VarRefExpr([0, 0], "name"),
+        new ConstExpr([0, 0], "worker"),
+      ),
+    ]),
+  ),
+  new ReturnNode([0x5998, 0x599c], new VarRefExpr([0, 0], "name")),
+];
+assert(
+  "self-contained conditionals are duplicated with terminal tails",
+  new IfElseSynthesizer().inlineReturnRegions(structuredTerminalTail, 3) &&
+    structuredTerminalTail.length === 2 &&
+    structuredTerminalTail[0].kind === AstKind.If &&
+    structuredTerminalTail[1].kind === AstKind.Return,
 );
 
 // The configured limit counts the whole duplicated tail, including return.

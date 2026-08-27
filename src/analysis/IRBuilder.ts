@@ -185,7 +185,10 @@ export class IRBuilder {
     // it when r2's name looks truncated/mangled and the parse succeeds.
     const mangled = this.r2.getMangledName?.(addr);
     const swiftName = swiftNameFromMangled(mangled);
-    const displayName = swiftName && this.isUnhelpfulName(name)
+    const displayName = typeof signature?.reflowDisplayName === "string" &&
+        signature.reflowDisplayName
+      ? signature.reflowDisplayName
+      : swiftName && this.isUnhelpfulName(name)
       ? swiftName
       : name;
     const fn = new IRFunction(
@@ -193,6 +196,9 @@ export class IRBuilder {
       addr,
       this.returnTypeFromR2(signature),
     );
+    fn.javascriptVm = signature?.reflowJavaScriptVm;
+    fn.isAsync = signature?.reflowAsync === true;
+    fn.isGenerator = signature?.reflowGenerator === true;
 
     // Argument/return registers of THIS function's calling convention
     // (afcrj), not the drpj default-convention aliases.
@@ -210,7 +216,21 @@ export class IRBuilder {
 
     // 1) Fetch CFG
     const rawCfg = this.r2.getFunctionCFG(addr);
-    const switchCfg = new SwitchRecoveryPass(this.r2).recover(rawCfg);
+    fn.exceptionHandlers = (rawCfg.exceptionHandlers || []).map((handler) => ({
+      index: handler.index,
+      from: handler.from,
+      to: handler.to,
+      handler: handler.handler,
+      filter: handler.filter,
+    }));
+    // Exception entries need disconnected bytecode materialization. Enable it
+    // for Hermes, whose source-level semantics and renderer consume the
+    // regions today; retain the metadata on every IRFunction for future
+    // language-specific implementations without perturbing native CFGs.
+    const analysisCfg = fn.javascriptVm === "hermes"
+      ? rawCfg
+      : { ...rawCfg, exceptionHandlers: [] };
+    const switchCfg = new SwitchRecoveryPass(this.r2).recover(analysisCfg);
     const cfg = new CFGNormalizer(this.r2).normalize(switchCfg);
 
     // 2) Fetch comments
@@ -406,7 +426,10 @@ export class IRBuilder {
    */
   private mergeSignatureArgTypes(fn: IRFunction, signature: any): void {
     const sigArgs = Array.isArray(signature?.args) ? signature.args : [];
-    if (sigArgs.length === 0) return;
+    if (sigArgs.length === 0) {
+      if (signature?.reflowExactSignature === true) fn.args.length = 0;
+      return;
+    }
 
     const existing: any[] = [...fn.args];
     const used = new Set<number>();

@@ -22,6 +22,10 @@ const r2SwitchCfg: FunctionCFG = {
       addr: 0x104,
       minval: 0,
       maxval: 1,
+      defval: 0x140,
+      daddr: 0x500,
+      dsize: 4,
+      amount: 2,
       cases: [
         { value: 0, jump: 0x120 },
         { value: 1, jump: 0x130 },
@@ -53,6 +57,16 @@ assert(
 assert(
   "r2 switch cases materialize blocks with provenance",
   r2CaseBlock.provenance?.includes("r2-switch-op") === true,
+);
+assert(
+  "r2 switch keeps its default CFG successor",
+  r2SwitchBlock.succs.includes(0x140),
+);
+assert(
+  "r2 switch table metadata is normalized",
+  r2SwitchBlock.switchOp?.tableAddr === 0x500 &&
+    r2SwitchBlock.switchOp?.tableElemSize === 4 &&
+    r2SwitchBlock.switchOp?.tableCount === 2,
 );
 
 const arm64Cfg: FunctionCFG = {

@@ -15,6 +15,15 @@ import {
   TypeInfo,
 } from "../src/ir/IR.ts";
 import { LocalVarMapper } from "../src/structurer/LocalVarMapper.ts";
+import { SwitchSynthesizer } from "../src/structurer/SwitchSynthesizer.ts";
+import {
+  AssignmentNode,
+  AstKind,
+  ConstExpr,
+  ReturnNode,
+  SwitchNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -142,7 +151,7 @@ assert(
 );
 assert(
   "switch fact resolves common join before AST synthesis",
-  switchFacts[0].joinBlock.addr === 0x200,
+  switchFacts[0].joinBlock?.addr === 0x200,
 );
 assert(
   "switch fact resolves default block before AST synthesis",
@@ -152,6 +161,92 @@ assert(
   "switch fact carries expression evidence from reaching register definition",
   switchFacts[0].expression.operand instanceof IRRegister &&
     switchFacts[0].expression.operand.name === "w0",
+);
+
+const terminalSwitchFn = new IRFunction(
+  "terminal_switch",
+  0x300,
+  TypeInfo.integer(32),
+);
+const terminalDispatch = terminalSwitchFn.createBlock(0x300);
+const switchInst = new IRInstruction(
+  0x304,
+  0x308,
+  IROpcode.Invalid,
+  [new IRRegister("r1", 64)],
+  undefined,
+  undefined,
+  "switch_imm",
+);
+(switchInst as any).opType = "switch";
+terminalDispatch.addInstruction(switchInst);
+terminalDispatch.switchOp = {
+  addr: 0x304,
+  minVal: 0,
+  maxVal: 2,
+  defaultAddr: 0x340,
+  confidence: "high",
+  provenance: ["r2-switch-op"],
+  cases: [
+    { addr: 0x400, value: 0, jump: 0x320 },
+    { addr: 0x404, value: 1, jump: 0x330 },
+    { addr: 0x408, value: 2, jump: 0x320 },
+  ],
+};
+for (const addr of [0x320, 0x330, 0x340]) {
+  const block = terminalSwitchFn.createBlock(addr);
+  block.addInstruction(
+    new IRInstruction(addr, addr + 4, IROpcode.Ret),
+  );
+  terminalSwitchFn.addEdge(0x300, addr);
+}
+const terminalSwitchFacts = buildFunctionFacts(terminalSwitchFn).switches;
+assert(
+  "all-return switch does not require a common join",
+  terminalSwitchFacts.length === 1 &&
+    terminalSwitchFacts[0].joinBlock === undefined,
+);
+assert(
+  "r2 switch operand identifies the selector register",
+  terminalSwitchFacts[0].expression.register === "r1" &&
+    terminalSwitchFacts[0].expression.provenance.includes(
+      "r2-switch-selector",
+    ),
+);
+assert(
+  "switch dispatch setup stays outside the consumed case region",
+  !terminalSwitchFacts[0].regionTargets.has(0x300),
+);
+
+const dispatchSetup = new AssignmentNode(
+  [0x300, 0x304],
+  new VarRefExpr([0x300, 0x304], "r1"),
+  new VarRefExpr([0x300, 0x304], "tag"),
+);
+const terminalStatements = [
+  dispatchSetup,
+  new ReturnNode([0x320, 0x324], new ConstExpr([0x320, 0x324], 10)),
+  new ReturnNode([0x330, 0x334], new ConstExpr([0x330, 0x334], 20)),
+  new ReturnNode([0x340, 0x344], new ConstExpr([0x340, 0x344], 30)),
+];
+const synthesized = new SwitchSynthesizer().synthesizeSwitches(
+  terminalStatements,
+  terminalSwitchFacts,
+  { mapOperandFn: () => undefined },
+);
+const terminalSwitch = terminalStatements[1] as SwitchNode;
+assert(
+  "switch synthesis preserves dispatch-block setup statements",
+  synthesized && terminalStatements.length === 2 &&
+    terminalStatements[0] === dispatchSetup &&
+    terminalSwitch.kind === AstKind.Switch,
+);
+assert(
+  "switch synthesis stacks labels that share one target body",
+  terminalSwitch.cases[0].label === 0 &&
+    terminalSwitch.cases[0].body.statements.length === 0 &&
+    terminalSwitch.cases[1].label === 2 &&
+    terminalSwitch.cases[1].body.statements[0]?.kind === AstKind.Return,
 );
 
 switchBlock.switchOp.confidence = "low";

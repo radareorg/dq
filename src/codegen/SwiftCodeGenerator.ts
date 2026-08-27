@@ -164,6 +164,12 @@ export class SwiftCodeGenerator implements CodeGenerator {
           }${pad}}`;
         case LoopType.For:
           return this.generateForLoop(n, indentLevel);
+        case LoopType.ForIn:
+          return `${pad}for ${
+            this.generateExpression(n.iterationVariable as ExprNode)
+          } in ${this.generateExpression(n.iterable as ExprNode)} {\n${
+            this.generateBlock(n.body, indentLevel + 1)
+          }${pad}}`;
       }
       return `${pad}// [unsupported loop]`;
     } finally {

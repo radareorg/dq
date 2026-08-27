@@ -72,11 +72,11 @@ export class StackSlotNameMap extends Map<string, string> {
 }
 
 export function stackSlotFactFromRef(
-  ref: { base?: string; offset?: number; type?: { size?: number } },
+  ref: { base?: string; offset?: number; type?: { size?: number } } | undefined,
   provenance: StackSlotProvenance,
   sourceName?: string,
 ): StackSlotFact | undefined {
-  if (!ref.base || typeof ref.offset !== "number") return undefined;
+  if (!ref?.base || typeof ref.offset !== "number") return undefined;
   const id = stackSlotFromBaseOffset(ref.base, ref.offset, ref.type?.size);
   return id ? { id, sourceName, provenance } : undefined;
 }

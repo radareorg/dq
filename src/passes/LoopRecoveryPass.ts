@@ -38,6 +38,8 @@ export type LoopInfo = {
    * can be proven to hold on entry.
    */
   postTested?: boolean;
+  /** A preheader branch gates entry into this latch-tested loop. */
+  entryGuarded?: boolean;
   /**
    * True when the loop's exit test lives in the latch (tail) block, so the
    * body runs before the test on entry — a faithful post-test (do/while) shape.
@@ -62,6 +64,12 @@ export type LoopInfo = {
    * byte test).
    */
   extraCondInsts?: Array<{ inst: IRInstruction; inverted: boolean }>;
+  /**
+   * A conditional shortcut backedge described a strict subset of this loop
+   * and was absorbed into it. Such a cycle needs conservative structuring
+   * when its header also performs value-producing work.
+   */
+  absorbedShortcutBackedge?: boolean;
   confidence: "high" | "medium" | "low";
   missingFacts: string[];
 };
@@ -125,10 +133,29 @@ export class LoopRecoveryPass {
       }
     }
 
+    // Multiple latches can target the same header. A conditional shortcut
+    // backedge may then describe only a strict subset of the complete natural
+    // loop whose later unconditional latch reaches that header as well. Keep
+    // the maximal candidate: structuring both would turn the shortcut into a
+    // false do/while condition and strand the rest of the body outside it.
+    const loopCandidates = backEdges.map(({ header, tail }) => ({
+      header,
+      tail,
+      blocks: this.naturalLoopBlocks(bbByAddr, header, tail),
+    }));
+    const maximalCandidates = loopCandidates.filter((candidate, index) =>
+      !loopCandidates.some((other, otherIndex) =>
+        index !== otherIndex &&
+        this.isShortcutBackedgeSubset(candidate, other, bbByAddr)
+      )
+    );
+
     const loops: LoopInfo[] = [];
-    for (const e of backEdges) {
-      const { header, tail } = e;
-      const loopBlocks = this.naturalLoopBlocks(bbByAddr, header, tail);
+    for (const candidate of maximalCandidates) {
+      const { header, tail, blocks: loopBlocks } = candidate;
+      const absorbedShortcutBackedge = loopCandidates.some((other) =>
+        this.isShortcutBackedgeSubset(other, candidate, bbByAddr)
+      );
       const blockRanges = blocks
         .filter((b: IRBasicBlock) => loopBlocks.has(b.addr))
         .map((b: IRBasicBlock) => ({ addr: b.addr, endAddr: b.endAddr }));
@@ -138,12 +165,11 @@ export class LoopRecoveryPass {
       const iter = this.findIterator(blocks, loopBlocks, tail);
       const iterInst = iter?.inst;
       const iterKey = iter?.key;
-      // A loop with no recovered induction variable is a bare do/while: its
-      // exit test is the backedge (continue) condition at the latch, not the
-      // first side-exit `break` that findLoopCondition would surface.
-      const condition = (!iterInst && latchCondition)
-        ? latchCondition
-        : conditionExit;
+      // A conditional backedge is the loop's continue test regardless of
+      // whether an induction variable was recovered. The first other edge
+      // leaving the natural-loop region may be an early `break`; using it as
+      // the loop header changes both the condition and statement order.
+      const condition = latchCondition ?? conditionExit;
 
       // find initInst before header in flattened instruction list
       let initInst: IRInstruction | undefined;
@@ -206,14 +232,20 @@ export class LoopRecoveryPass {
       // such loops are left unrecovered rather than mis-rendered.
       const headerTested = !!condition?.inst &&
         this.isConditionOnlyBlock(blocks, header, condition.inst);
-      const postTested = latchTested &&
-        !this.hasEntryGuard(blocks, loopBlocks, header, blockRanges);
+      const entryGuarded = this.hasEntryGuard(
+        blocks,
+        loopBlocks,
+        header,
+        blockRanges,
+      );
+      const postTested = latchTested && !entryGuarded;
 
       const extraCondInsts = this.findConjoinedExitConditions(
         blocks,
         loopBlocks,
         tail,
         condition,
+        entryGuarded,
       );
 
       loops.push({
@@ -228,15 +260,57 @@ export class LoopRecoveryPass {
         initLocationKey: initKey,
         iterLocationKey: iterKey,
         postTested,
+        entryGuarded,
         latchTested,
         headerTested,
         extraCondInsts: extraCondInsts.length ? extraCondInsts : undefined,
+        absorbedShortcutBackedge,
         confidence,
         missingFacts,
       });
     }
 
     return loops;
+  }
+
+  private isStrictSubset(left: Set<number>, right: Set<number>): boolean {
+    if (left.size >= right.size) return false;
+    for (const value of left) if (!right.has(value)) return false;
+    return true;
+  }
+
+  private isShortcutBackedgeSubset(
+    shortcut: { header: number; tail: number; blocks: Set<number> },
+    complete: { header: number; tail: number; blocks: Set<number> },
+    bbByAddr: Map<number, IRBasicBlock>,
+  ): boolean {
+    if (
+      shortcut.header !== complete.header ||
+      !this.isStrictSubset(shortcut.blocks, complete.blocks)
+    ) {
+      return false;
+    }
+
+    // The smaller natural loop is only a shortcut when its conditional tail
+    // can either return to the shared header or continue through blocks that
+    // belong exclusively to the complete loop. Merely sharing a header is not
+    // enough: optimized native switches can have many unrelated latches.
+    const tail = bbByAddr.get(shortcut.tail);
+    if (!tail?.instructions.some((inst) => inst.opcode === IROpcode.CJmp)) {
+      return false;
+    }
+    let returnsToHeader = false;
+    let continuesInCompleteLoop = false;
+    for (const successor of tail.successors) {
+      if (successor.addr === shortcut.header) returnsToHeader = true;
+      if (
+        complete.blocks.has(successor.addr) &&
+        !shortcut.blocks.has(successor.addr)
+      ) {
+        continuesInCompleteLoop = true;
+      }
+    }
+    return returnsToHeader && continuesInCompleteLoop;
   }
 
   /**
@@ -253,6 +327,7 @@ export class LoopRecoveryPass {
     loopBlocks: Set<number>,
     tail: number,
     primary: { inst: IRInstruction; inverted: boolean } | undefined,
+    entryGuarded = false,
   ): Array<{ inst: IRInstruction; inverted: boolean }> {
     if (!primary) return [];
     const primaryExit = this.exitTargetOf(primary.inst, blocks, loopBlocks);
@@ -276,6 +351,11 @@ export class LoopRecoveryPass {
     const out: Array<{ inst: IRInstruction; inverted: boolean }> = [];
     for (const block of blocks) {
       if (!loopBlocks.has(block.addr)) continue;
+      // A preserved preheader guard already performs the latch test before
+      // the first iteration. Other exits in the body have not run yet and
+      // therefore remain structured `break` statements; conjoining them into
+      // a pre-test would read body-produced values before their definitions.
+      if (entryGuarded && block.addr !== tail) continue;
       for (const inst of block.instructions) {
         if (inst.opcode !== IROpcode.CJmp || inst === primary.inst) continue;
         const trueTarget = this.branchTarget(inst);

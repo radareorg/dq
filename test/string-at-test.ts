@@ -106,3 +106,23 @@ assert(
   "unprintable pszj result is not a string",
   new Radare2Client().getStringAt(0x100004c00) === null,
 );
+
+// Hermes packs overlapping strings at one address. Operand byte lengths are
+// authoritative and must select the exact entry, including the empty string
+// that the bin string list deliberately omits.
+responses.set(
+  "izj",
+  JSON.stringify([
+    { vaddr: 0x1001f2e2, size: 13, string: "__removeChild" },
+    { vaddr: 0x1001f2e2, size: 3, string: "__r" },
+  ]),
+);
+const packedStrings = new Radare2Client();
+assert(
+  "explicit byte length selects an overlapping packed string",
+  packedStrings.getStringAt(0x1001f2e2, 3)?.string === "__r",
+);
+assert(
+  "known zero byte length resolves as the empty string",
+  packedStrings.getStringAt(0x1001e7d0, 0)?.string === "",
+);

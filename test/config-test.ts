@@ -12,12 +12,14 @@ assert("old reflow.lang key is absent", !config.has("reflow.lang"));
 assert("lang defaults to C", config.getString("lang") === "C");
 assert(
   "goto inlining defaults to five statements",
-  config.getNumber("inline.gotos") === 5,
+  config.getNumber("inline.gotos") === 5 &&
+    !config.isExplicit("inline.gotos"),
 );
 assert(
   "goto inline limit accepts numeric assignments",
   config.setFromString("inline.gotos=1")?.value === 1 &&
-    config.getNumber("inline.gotos") === 1,
+    config.getNumber("inline.gotos") === 1 &&
+    config.isExplicit("inline.gotos"),
 );
 const result = config.setFromString("lang=swift");
 assert(

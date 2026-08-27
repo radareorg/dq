@@ -61,36 +61,55 @@ export class SwitchSynthesizer {
         continue;
       }
 
-      const cases = fact.switchOp.cases
-        .slice()
-        .sort((a, b) => a.value - b.value)
-        .map((c) => {
-          const body = this.statementsForCase(
-            stmts,
-            blocks,
-            c.jump,
-            fact.joinBlock.addr,
+      const joinAddr = fact.joinBlock?.addr;
+      const cases: SwitchCase[] = [];
+      const casesByTarget = new Map<number, number[]>();
+      for (const item of fact.switchOp.cases) {
+        const values = casesByTarget.get(item.jump) || [];
+        values.push(item.value);
+        casesByTarget.set(item.jump, values);
+      }
+      const groups = Array.from(casesByTarget.entries()).sort((a, b) =>
+        Math.min(...a[1]) - Math.min(...b[1])
+      );
+      for (const [target, rawValues] of groups) {
+        const values = rawValues.slice().sort((a, b) => a - b);
+        const body = this.statementsForCase(
+          stmts,
+          blocks,
+          target,
+          joinAddr,
+        );
+        if (joinAddr !== undefined) {
+          this.normalizeCaseTerminator(body, joinAddr);
+          this.addBreakIfNeeded(body, joinAddr);
+        }
+        for (let i = 0; i < values.length; i++) {
+          const caseBody = i === values.length - 1 ? body : [];
+          const range = this.rangeForStatements(caseBody, target);
+          cases.push(
+            new SwitchCase(
+              range,
+              values[i],
+              new BlockNode(range, caseBody),
+            ),
           );
-          this.normalizeCaseTerminator(body, fact.joinBlock.addr);
-          this.addBreakIfNeeded(body, fact.joinBlock.addr);
-          return new SwitchCase(
-            this.rangeForStatements(body, c.jump),
-            c.value,
-            new BlockNode(this.rangeForStatements(body, c.jump), body),
-          );
-        });
+        }
+      }
 
       const defaultAddr = fact.defaultBlock?.addr;
-      if (defaultAddr !== undefined) {
+      if (defaultAddr !== undefined && defaultAddr !== joinAddr) {
         const body = this.statementsForCase(
           stmts,
           blocks,
           defaultAddr,
-          fact.joinBlock.addr,
+          joinAddr,
         );
         if (body.length > 0) {
-          this.normalizeCaseTerminator(body, fact.joinBlock.addr);
-          this.addBreakIfNeeded(body, fact.joinBlock.addr);
+          if (joinAddr !== undefined) {
+            this.normalizeCaseTerminator(body, joinAddr);
+            this.addBreakIfNeeded(body, joinAddr);
+          }
           cases.push(
             new SwitchCase(
               this.rangeForStatements(body, defaultAddr),
@@ -101,8 +120,12 @@ export class SwitchSynthesizer {
         }
       }
 
+      const switchEnd = joinAddr ?? cases.reduce(
+        (end, item) => Math.max(end, item.addrRange[1]),
+        bb.endAddr,
+      );
       const switchNode = new SwitchNode(
-        [bb.addr, fact.joinBlock.addr],
+        [fact.switchOp.addr, switchEnd],
         expr,
         cases,
       );
@@ -125,7 +148,9 @@ export class SwitchSynthesizer {
     const blocks = new Map<number, IRBasicBlock>();
     for (const fact of facts) {
       blocks.set(fact.block.addr, fact.block);
-      blocks.set(fact.joinBlock.addr, fact.joinBlock);
+      if (fact.joinBlock) {
+        blocks.set(fact.joinBlock.addr, fact.joinBlock);
+      }
       if (fact.defaultBlock) {
         blocks.set(fact.defaultBlock.addr, fact.defaultBlock);
       }
@@ -156,13 +181,16 @@ export class SwitchSynthesizer {
     stmts: AstNode[],
     blocks: IRBasicBlock[],
     caseAddr: number,
-    joinAddr: number,
+    joinAddr?: number,
   ): AstNode[] {
     const out: AstNode[] = [];
     for (const stmt of stmts) {
       const block = this.findContainingBlock(blocks, stmt);
       if (!block || block.addr !== caseAddr) continue;
-      if (joinAddr > caseAddr && stmt.addrRange[0] >= joinAddr) continue;
+      if (
+        joinAddr !== undefined && joinAddr > caseAddr &&
+        stmt.addrRange[0] >= joinAddr
+      ) continue;
       out.push(stmt);
     }
     return out;

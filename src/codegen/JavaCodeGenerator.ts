@@ -351,6 +351,12 @@ export class JavaCodeGenerator implements CodeGenerator {
           this.generateBlock(n.body, indentLevel + 1)
         }${pad}}`;
       }
+      case LoopType.ForIn:
+        return `${pad}for (Object ${
+          this.generateExpression(n.iterationVariable as ExprNode)
+        } : ${this.generateExpression(n.iterable as ExprNode)}) {\n${
+          this.generateBlock(n.body, indentLevel + 1)
+        }${pad}}`;
     }
   }
 

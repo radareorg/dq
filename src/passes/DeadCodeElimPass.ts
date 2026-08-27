@@ -8,11 +8,20 @@
 import { OptimizationPass } from "./OptimizationPass.ts";
 import {
   AssignExpression,
+  BinaryOpExpression,
+  ConditionalEffectExpression,
+  ConditionalExpression,
+  ConversionExpression,
+  instructionExprs,
+  instructionHasUnknownEffect,
   IRBasicBlock,
   IRExpression,
   IRFunction,
   IRInstruction,
+  IRMemoryRef,
+  MemoryExpression,
   RegisterExpression,
+  UnaryOpExpression,
 } from "../ir/IR.ts";
 import { Logger } from "../utils/Logger.ts";
 
@@ -22,11 +31,31 @@ export class DeadCodeElimPass implements OptimizationPass {
 
   apply(fn: IRFunction): void {
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
+    const definitions = new Set<string>();
+    for (const block of fn.basicBlocks.values()) {
+      for (const inst of block.instructions) {
+        for (const effect of instructionExprs(inst)) {
+          this.collectDefinitions(effect, definitions);
+        }
+      }
+    }
+
     // Collect all uses
     const useCount = new Map<string, number>();
     for (const block of fn.basicBlocks.values()) {
       for (const inst of block.instructions) {
-        this.collectUses(inst.expr, useCount);
+        if (instructionHasUnknownEffect(inst)) {
+          // An opaque effect may observe any register value established
+          // before it. Removing such a definition would contradict the IR's
+          // state-barrier contract, so conservatively make every function
+          // register live when an opaque instruction remains.
+          for (const register of definitions) {
+            useCount.set(register, (useCount.get(register) || 0) + 1);
+          }
+        }
+        for (const effect of instructionExprs(inst)) {
+          this.collectUses(effect, useCount);
+        }
       }
     }
 
@@ -59,10 +88,69 @@ export class DeadCodeElimPass implements OptimizationPass {
     if (expr instanceof RegisterExpression) {
       const key = expr.register.name;
       useCount.set(key, (useCount.get(key) || 0) + 1);
+      return;
     }
-    // Recurse into subexpressions
     if (expr instanceof AssignExpression) {
       this.collectUses(expr.src, useCount);
+      this.collectLocationUses(expr.dst, useCount);
+    } else if (expr instanceof UnaryOpExpression) {
+      this.collectUses(expr.operand, useCount);
+    } else if (expr instanceof BinaryOpExpression) {
+      this.collectUses(expr.left, useCount);
+      this.collectUses(expr.right, useCount);
+    } else if (expr instanceof ConditionalExpression) {
+      this.collectUses(expr.condition, useCount);
+      this.collectUses(expr.whenTrue, useCount);
+      this.collectUses(expr.whenFalse, useCount);
+    } else if (expr instanceof ConditionalEffectExpression) {
+      this.collectUses(expr.condition, useCount);
+      for (const effect of [...expr.whenTrue, ...expr.whenFalse]) {
+        this.collectUses(effect, useCount);
+      }
+    } else if (expr instanceof ConversionExpression) {
+      this.collectUses(expr.value, useCount);
+      this.collectUses(expr.size, useCount);
+    } else if (expr instanceof MemoryExpression) {
+      this.collectMemoryUses(expr.memref, useCount);
+    }
+  }
+
+  private collectLocationUses(
+    location: IRExpression,
+    useCount: Map<string, number>,
+  ): void {
+    if (location instanceof MemoryExpression) {
+      this.collectMemoryUses(location.memref, useCount);
+    } else if (location instanceof IRMemoryRef) {
+      this.collectMemoryUses(location, useCount);
+    }
+  }
+
+  private collectMemoryUses(
+    memory: IRMemoryRef,
+    useCount: Map<string, number>,
+  ): void {
+    for (const register of [memory.base, memory.index]) {
+      if (!register) continue;
+      const key = register.name;
+      useCount.set(key, (useCount.get(key) || 0) + 1);
+    }
+  }
+
+  private collectDefinitions(
+    expr: IRExpression,
+    definitions: Set<string>,
+  ): void {
+    if (
+      expr instanceof AssignExpression &&
+      expr.dst instanceof RegisterExpression
+    ) {
+      definitions.add(expr.dst.register.name);
+    }
+    if (expr instanceof ConditionalEffectExpression) {
+      for (const effect of [...expr.whenTrue, ...expr.whenFalse]) {
+        this.collectDefinitions(effect, definitions);
+      }
     }
   }
 

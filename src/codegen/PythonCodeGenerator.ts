@@ -142,6 +142,18 @@ export class PythonCodeGenerator implements CodeGenerator {
             const body = this.generateBlock(n.body, indentLevel + 1) + iter;
             return `${init}${pad}while ${cond}:\n${body}`.replace(/\n$/, "");
           }
+          case LoopType.ForIn:
+            return `${pad}for ${
+              this.generateExpression(
+                n.iterationVariable as ExprNode,
+                indentLevel,
+              )
+            } in ${
+              this.generateExpression(n.iterable as ExprNode, indentLevel)
+            }:\n${this.generateBlock(n.body, indentLevel + 1)}`.replace(
+              /\n$/,
+              "",
+            );
         }
         break;
       }

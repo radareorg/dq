@@ -27,6 +27,7 @@ import {
   parseCSharpMethodSignature,
 } from "../semantics/CSharpTypes.ts";
 import {
+  ExceptionHandlerInfo,
   FunctionCFG,
   FunctionInfo,
   JNINativeMethodFact,
@@ -237,7 +238,47 @@ export class Radare2Client implements Radare2Interface {
           provenance: ["r2-agfj"],
         };
       }),
+      exceptionHandlers: this.getExceptionHandlers(addr),
     };
+  }
+
+  /**
+   * Read standard loader exception metadata once and retain only well-formed
+   * regions belonging to the requested function. Older r2 versions either
+   * return no `iwj` data or non-JSON text; both degrade to an empty list.
+   */
+  getExceptionHandlers(addr: number): ExceptionHandlerInfo[] {
+    if (!(this as any)._exceptionHandlers) {
+      const raw = this.cmdJson("iwj");
+      const handlers: ExceptionHandlerInfo[] = [];
+      if (Array.isArray(raw)) {
+        for (const entry of raw) {
+          const index = Number(entry?.index);
+          const source = Number(entry?.source);
+          const from = Number(entry?.from);
+          const to = Number(entry?.to);
+          const handler = Number(entry?.handler);
+          const filter = Number(entry?.filter ?? 0);
+          if (
+            ![index, source, from, to, handler, filter].every(
+              Number.isFinite,
+            ) ||
+            from >= to
+          ) {
+            continue;
+          }
+          handlers.push({ index, source, from, to, handler, filter });
+        }
+      }
+      (this as any)._exceptionHandlers = handlers;
+      this.log.debug(`Loaded ${handlers.length} exception handlers from iwj`);
+    }
+    const owned = ((this as any)._exceptionHandlers as ExceptionHandlerInfo[])
+      .filter((handler) => handler.source === addr);
+    this.log.debug(
+      `Function 0x${addr.toString(16)} owns ${owned.length} exception handlers`,
+    );
+    return owned;
   }
 
   getOpsAt(addr: number, count: number): any[] {
@@ -298,6 +339,7 @@ export class Radare2Client implements Radare2Interface {
       type: op.type ?? match.type,
       cond: op.cond ?? match.cond,
       opex: op.opex ?? match.opex,
+      ptrsize: op.ptrsize ?? match.ptrsize,
     };
   }
 
@@ -411,12 +453,85 @@ export class Radare2Client implements Radare2Interface {
       sig = this.cmdJson(`afsj ${at}`);
     }
     const raw = sig && typeof sig === "object" ? sig : null;
-    const result = this.overlayCSharpFunctionSignature(
+    const result = this.overlayHermesFunctionSignature(
       addr,
-      this.overlayJNIFunctionSignature(addr, raw),
+      this.overlayCSharpFunctionSignature(
+        addr,
+        this.overlayJNIFunctionSignature(addr, raw),
+      ),
     );
     cache.set(addr, result);
     return result;
+  }
+
+  /**
+   * HBC function headers expose source arity through symbol metadata. Hermes
+   * counts the implicit `this` frame slot in cc_arg_count, so only the
+   * remaining slots become JavaScript parameters. They deliberately carry no
+   * `cc` storage: LoadParam addresses a call frame, not an HBC register.
+   */
+  private overlayHermesFunctionSignature(addr: number, signature: any): any {
+    if ((this as any)._hermesBinary === undefined) {
+      const info = this.cmdJson("ij") || {};
+      const arch = String(info?.bin?.arch || "");
+      const bintype = String(info?.bin?.bintype || info?.core?.type || "");
+      const format = String(info?.core?.format || "");
+      (this as any)._hermesBinary = arch === "hbc" ||
+        /hermes/i.test(bintype) || /^hbc(?:\.|$)/i.test(format);
+    }
+    if ((this as any)._hermesBinary !== true) return signature;
+
+    let symbol: any;
+    try {
+      const found = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
+      symbol = Array.isArray(found) ? found[0] : found;
+    } catch (e) {
+      this.log.debug(`isj. Hermes signature lookup failed: ${e}`);
+    }
+
+    const rawName = typeof symbol?.realname === "string"
+      ? symbol.realname
+      : typeof symbol?.name === "string"
+      ? symbol.name
+      : typeof signature?.name === "string"
+      ? signature.name
+      : "";
+    const displayName = rawName
+      .replace(/^sym\./, "")
+      .replace(/_0x[0-9a-f]+$/i, "") || `function_${addr.toString(16)}`;
+    const frameArgCount = Number(symbol?.cc_arg_count);
+    const retCount = Number(symbol?.ret_count);
+    const symbolFlags = Array.isArray(symbol?.flags)
+      ? symbol.flags
+      : typeof symbol?.flags === "string"
+      ? symbol.flags.split(/[,\s]+/)
+      : [];
+    const flags = new Set(
+      symbolFlags.map((flag: unknown) => String(flag).toLowerCase()),
+    );
+    const hasArity = Number.isInteger(frameArgCount) && frameArgCount >= 0;
+    const hasReturn = Number.isInteger(retCount) && retCount >= 0;
+    const args = hasArity
+      ? Array.from(
+        { length: Math.max(0, frameArgCount - 1) },
+        (_, index) => ({ name: `param${index}`, type: "dynamic" }),
+      )
+      : Array.isArray(signature?.args)
+      ? signature.args
+      : [];
+
+    return {
+      ...(signature || {}),
+      name: rawName || signature?.name,
+      ret: hasReturn ? (retCount > 0 ? "dynamic" : "void") : signature?.ret,
+      argc: args.length,
+      args,
+      ...(hasArity && hasReturn ? { reflowExactSignature: true } : {}),
+      reflowDisplayName: displayName,
+      reflowJavaScriptVm: "hermes",
+      reflowAsync: flags.has("async"),
+      reflowGenerator: flags.has("generator"),
+    };
   }
 
   /** Replace C ABI guesses with the canonical CLR method signature. */
@@ -900,18 +1015,46 @@ export class Radare2Client implements Radare2Interface {
 
   /** Fetch all strings (`izj` JSON). */
   getStrings(): { vaddr: number; string: string }[] {
+    if ((this as any)._strings) return (this as any)._strings;
     this.log.info("Fetching strings: izj");
-    return this.cmdJson("izj") || [];
+    const strings = this.cmdJson("izj") || [];
+    (this as any)._strings = Array.isArray(strings) ? strings : [];
+    return (this as any)._strings;
   }
 
   /** Get the string at a specific address (psj @ addr) or from cached strings. */
-  getStringAt(addr: number): { string: string; offset?: number } | null {
+  getStringAt(
+    addr: number,
+    byteLength?: number,
+  ): { string: string; offset?: number } | null {
     // simple cache
     if (!(this as any)._stringCache) {
-      (this as any)._stringCache = new Map<number, any>();
+      (this as any)._stringCache = new Map<string, any>();
     }
-    const cache: Map<number, any> = (this as any)._stringCache;
-    if (cache.has(addr)) return cache.get(addr);
+    const cache: Map<string, any> = (this as any)._stringCache;
+    const cacheKey = `${addr}:${byteLength ?? "*"}`;
+    if (cache.has(cacheKey)) return cache.get(cacheKey);
+
+    // A zero byte length is complete metadata, not an absent ptrsize. Hermes
+    // omits empty strings from izj because there is no text payload to list.
+    if (byteLength === 0) {
+      cache.set(cacheKey, { string: "" });
+      return cache.get(cacheKey);
+    }
+
+    // Hermes strings share packed storage and may start at the same address
+    // with different lengths. When the architecture supplies ptrsize, select
+    // the exact bin-parser entry before asking psj to read until a terminator.
+    if (typeof byteLength === "number" && byteLength >= 0) {
+      const exact = (this.getStrings() as any[]).find((entry) =>
+        entry?.vaddr === addr &&
+        Number(entry?.size ?? entry?.length) === byteLength
+      );
+      if (exact && typeof exact.string === "string") {
+        cache.set(cacheKey, { string: exact.string });
+        return cache.get(cacheKey);
+      }
+    }
 
     this.log.info(`Querying string at 0x${addr.toString(16)}: psj`);
     // Try direct psj command
@@ -922,12 +1065,12 @@ export class Radare2Client implements Radare2Interface {
       // section (a function pointer, a branch target) comes back as a
       // garbage "string" of instruction bytes. Never treat code as text.
       if (/__text$|stubs|\.plt\b|\.init\b|\.fini\b/i.test(section)) {
-        cache.set(addr, null);
+        cache.set(cacheKey, null);
         return null;
       }
       if (out && out.string && Radare2Client.looksLikeText(out.string)) {
-        cache.set(addr, { string: out.string, offset: out.offset });
-        return cache.get(addr);
+        cache.set(cacheKey, { string: out.string, offset: out.offset });
+        return cache.get(cacheKey);
       }
       // psj's type autodetection misreads short strings (< 4 chars) as
       // wide and returns "". pszj reads a plain zero-terminated string;
@@ -938,8 +1081,8 @@ export class Radare2Client implements Radare2Interface {
           z && z.string && z.type === "ascii" &&
           Radare2Client.looksLikeText(z.string)
         ) {
-          cache.set(addr, { string: z.string, offset: z.offset });
-          return cache.get(addr);
+          cache.set(cacheKey, { string: z.string, offset: z.offset });
+          return cache.get(cacheKey);
         }
       }
     } catch (e) {
@@ -950,12 +1093,12 @@ export class Radare2Client implements Radare2Interface {
     const iz = this.getStrings();
     for (const s of iz) {
       if (s.vaddr === addr) {
-        cache.set(addr, { string: s.string });
-        return cache.get(addr);
+        cache.set(cacheKey, { string: s.string });
+        return cache.get(cacheKey);
       }
     }
 
-    cache.set(addr, null);
+    cache.set(cacheKey, null);
     return null;
   }
 

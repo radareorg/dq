@@ -27,6 +27,8 @@ import {
   ReturnNode,
   SwitchCase,
   SwitchNode,
+  ThrowNode,
+  TryNode,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
@@ -309,6 +311,9 @@ export class TypePropagator {
         ? this.collectExpressionConstraints(node.expr, block, index)
         : false;
     }
+    if (node instanceof ThrowNode) {
+      return this.collectExpressionConstraints(node.expr, block, index);
+    }
     if (node instanceof IfNode) {
       changed =
         this.collectExpressionConstraints(node.condition, block, index) ||
@@ -342,6 +347,15 @@ export class TypePropagator {
         changed;
       for (const switchCase of node.cases) {
         changed = this.collectBlockConstraints(switchCase.body) || changed;
+      }
+    }
+    if (node instanceof TryNode) {
+      changed = this.collectBlockConstraints(node.tryBlock) || changed;
+      if (node.catchBlock) {
+        changed = this.collectBlockConstraints(node.catchBlock) || changed;
+      }
+      if (node.finallyBlock) {
+        changed = this.collectBlockConstraints(node.finallyBlock) || changed;
       }
     }
     return changed;
@@ -498,8 +512,10 @@ export class TypePropagator {
       }
       if (
         stmt instanceof IfNode || stmt instanceof LoopNode ||
-        stmt instanceof SwitchNode || stmt instanceof GotoNode ||
+        stmt instanceof SwitchNode || stmt instanceof TryNode ||
+        stmt instanceof GotoNode ||
         stmt instanceof LabelNode || stmt instanceof ReturnNode ||
+        stmt instanceof ThrowNode ||
         stmt instanceof BreakNode || stmt instanceof ContinueNode
       ) {
         // A flattened backward scan cannot prove which definition leaves a
@@ -552,7 +568,7 @@ export class TypePropagator {
       }
       if (
         stmt instanceof IfNode || stmt instanceof LoopNode ||
-        stmt instanceof SwitchNode
+        stmt instanceof SwitchNode || stmt instanceof TryNode
       ) {
         return this.knownExpressionType(expr);
       }
@@ -838,6 +854,35 @@ export class TypePropagator {
         if (reachable) facts = this.mergeFacts(outgoing);
         continue;
       }
+      if (node instanceof TryNode) {
+        const entryFacts = this.cloneFacts(facts);
+        const tryFlow = this.inferBlock(node.tryBlock, entryFacts);
+        const catchFlow = node.catchBlock
+          ? this.inferBlock(node.catchBlock, entryFacts)
+          : this.unreachableFlow(entryFacts);
+        breakFacts.push(...tryFlow.breakFacts, ...catchFlow.breakFacts);
+        continueFacts.push(
+          ...tryFlow.continueFacts,
+          ...catchFlow.continueFacts,
+        );
+        const outgoing = [tryFlow, catchFlow]
+          .filter((flow) => flow.reachable)
+          .map((flow) => this.factsFromFlow(flow));
+        reachable = outgoing.length > 0;
+        if (reachable) facts = this.mergeFacts(outgoing);
+        if (node.finallyBlock) {
+          const finalFlow = this.inferBlock(
+            node.finallyBlock,
+            facts,
+            reachable,
+          );
+          breakFacts.push(...finalFlow.breakFacts);
+          continueFacts.push(...finalFlow.continueFacts);
+          reachable = finalFlow.reachable;
+          facts = this.factsFromFlow(finalFlow);
+        }
+        continue;
+      }
       if (node instanceof GotoNode) {
         const arrivals = this.nextLabelFacts.get(node.label) ?? [];
         arrivals.push(this.cloneFacts(facts));
@@ -864,6 +909,9 @@ export class TypePropagator {
       if (node instanceof ReturnNode) {
         reachable = false;
         explicitlyUnreachable = false;
+      } else if (node instanceof ThrowNode) {
+        reachable = false;
+        explicitlyUnreachable = true;
       }
     }
 
@@ -917,6 +965,8 @@ export class TypePropagator {
         (node as any).flowNull = this.constantValue(node.expr) === 0;
       }
       (node as any).flowUnreachable = false;
+    } else if (node instanceof ThrowNode) {
+      node.typeInfo = this.inferExpr(node.expr);
     } else if (node instanceof VariableDeclNode) {
       let initType: any;
       let constant: number | undefined;
@@ -1622,6 +1672,11 @@ export class TypePropagator {
         0,
       );
     }
+    if (node instanceof TryNode) {
+      return 1 + this.countFlowNodes(node.tryBlock) +
+        this.countFlowNodes(node.catchBlock) +
+        this.countFlowNodes(node.finallyBlock);
+    }
     if (node instanceof SwitchCase) return 1 + this.countFlowNodes(node.body);
     return 1;
   }
@@ -1647,6 +1702,12 @@ export class TypePropagator {
     }
     if (node instanceof SwitchNode) {
       node.cases.forEach((c) => this.collectReturns(c, out));
+      return;
+    }
+    if (node instanceof TryNode) {
+      this.collectReturns(node.tryBlock, out);
+      this.collectReturns(node.catchBlock, out);
+      this.collectReturns(node.finallyBlock, out);
       return;
     }
     if (node instanceof SwitchCase) {
@@ -1678,6 +1739,12 @@ export class TypePropagator {
     }
     if (node instanceof SwitchNode) {
       node.cases.forEach((c) => this.collectVarDeclNodes(c, out));
+      return;
+    }
+    if (node instanceof TryNode) {
+      this.collectVarDeclNodes(node.tryBlock, out);
+      this.collectVarDeclNodes(node.catchBlock, out);
+      this.collectVarDeclNodes(node.finallyBlock, out);
       return;
     }
     if (node instanceof SwitchCase) {

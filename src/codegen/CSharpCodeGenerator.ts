@@ -452,6 +452,12 @@ export class CSharpCodeGenerator implements CodeGenerator {
           this.generateBlock(loop.body, indentLevel + 1)
         }${pad}}`;
       }
+      case LoopType.ForIn:
+        return `${pad}foreach (var ${
+          this.generateExpression(loop.iterationVariable as ExprNode)
+        } in ${this.generateExpression(loop.iterable as ExprNode)}) {\n${
+          this.generateBlock(loop.body, indentLevel + 1)
+        }${pad}}`;
     }
   }
 

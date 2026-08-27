@@ -13,6 +13,32 @@ function assert(name: string, ok: boolean): void {
 
 const parser = new DisassemblyParser();
 
+const hbcString = parser.parseOp({
+  addr: 0x900,
+  size: 4,
+  disasm: "load_const_string r0, 1",
+  mnemonic: "load_const_string",
+  type: "load",
+  ptr: 0x100000a2,
+  ptrsize: 11,
+  opex: {
+    operands: [
+      { type: "reg", value: "r0" },
+      {
+        type: "imm",
+        value: 1,
+        kind: "string_id",
+        address: 0x100000a2,
+        byte_length: 11,
+      },
+    ],
+  },
+});
+assert(
+  "HBC string pointer length survives instruction parsing",
+  (hbcString as any).ptrsize === 11,
+);
+
 const nds32RegisterCall = parser.parseOp({
   addr: 0x1000,
   size: 4,

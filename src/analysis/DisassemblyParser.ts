@@ -115,6 +115,9 @@ export class DisassemblyParser {
     if (typeof opJson.ptr === "number") {
       (inst as any).ptr = opJson.ptr;
     }
+    if (typeof opJson.ptrsize === "number") {
+      (inst as any).ptrsize = opJson.ptrsize;
+    }
     if (Array.isArray(opJson.refs)) {
       (inst as any).refs = opJson.refs;
     }

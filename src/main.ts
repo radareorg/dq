@@ -26,7 +26,9 @@ import { SwiftCodeGenerator } from "./codegen/SwiftCodeGenerator.ts";
 import { DartCodeGenerator } from "./codegen/DartCodeGenerator.ts";
 import { JavaCodeGenerator } from "./codegen/JavaCodeGenerator.ts";
 import { CSharpCodeGenerator } from "./codegen/CSharpCodeGenerator.ts";
+import { JavaScriptCodeGenerator } from "./codegen/JavaScriptCodeGenerator.ts";
 import { inferDartLiteralType } from "./semantics/DartTypes.ts";
+import { recoverHermesForIn } from "./semantics/Hermes.ts";
 import { R2Exporter } from "./export/r2export.ts";
 import { Logger } from "./utils/Logger.ts";
 import { GlobalConfig } from "./utils/Config.ts";
@@ -270,13 +272,16 @@ function decompileOne(
       ? inferDartLiteralType
       : undefined,
   }).propagate(astFn);
+  if (irFn.javascriptVm === "hermes") recoverHermesForIn(astFn.body);
   // Symbol humanization (demangled-name cleanup) is on by default for the
-  // Swift, Dart, Java, and C# renderers and off elsewhere; humanize overrides it.
+  // Swift, Dart, Java, JavaScript, and C# renderers and off elsewhere;
+  // humanize overrides it.
   const humanizeConfig = GlobalConfig.getBoolean("humanize");
   const humanize = humanizeConfig !== undefined
     ? humanizeConfig
     : lang === "swift" || lang === "dart" || lang === "java" ||
-      lang === "csharp" || lang === "cs";
+      lang === "javascript" || lang === "js" || lang === "csharp" ||
+      lang === "cs";
   let codegen: any;
   switch (lang) {
     case "c":
@@ -304,6 +309,10 @@ function decompileOne(
         humanize,
         (addr: number) => r2Client.getJavaMethodAt(addr),
       );
+      break;
+    case "javascript":
+    case "js":
+      codegen = new JavaScriptCodeGenerator(humanize);
       break;
     case "csharp":
     case "cs":
@@ -472,7 +481,7 @@ function pdq(arg: string): boolean {
         r2.log("pdqe.key=value  : set value for key");
         r2.log("pdqe.key=?      : show possible values for key");
         r2.log(
-          "Keys: debug=[debug|info|warn|error], lang=[C|objc|python|swift|dart|java|csharp], humanize=[true|false] (symbol cleanup; default on for swift/dart/java/csharp), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
+          "Keys: debug=[debug|info|warn|error], lang=[C|objc|python|swift|dart|java|js|csharp], humanize=[true|false] (symbol cleanup; default on for swift/dart/java/js/csharp), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:

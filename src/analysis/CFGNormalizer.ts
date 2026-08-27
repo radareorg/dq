@@ -23,9 +23,85 @@ export class CFGNormalizer {
   normalize(cfg: FunctionCFG): FunctionCFG {
     const blocks = cfg.blocks.map((block) => this.cloneBlock(block));
     this.dropTrapGuards(blocks);
+    this.materializeExceptionHandlers(blocks, cfg.exceptionHandlers || []);
     this.materializeMissingNearBranchTargets(blocks);
     this.repairBranchSuccessors(blocks);
-    return { blocks: blocks.sort((a, b) => a.addr - b.addr) };
+    return {
+      blocks: blocks.sort((a, b) => a.addr - b.addr),
+      exceptionHandlers: cfg.exceptionHandlers,
+    };
+  }
+
+  /**
+   * `agfj` follows ordinary branches and therefore omits disconnected catch
+   * entries. Materialize each entry linearly up to the next known block; do
+   * not add an exception edge, because it would be mistaken for a normal
+   * conditional edge by loop/diamond recovery.
+   */
+  private materializeExceptionHandlers(
+    blocks: BasicBlockInfo[],
+    handlers: FunctionCFG["exceptionHandlers"],
+  ): void {
+    if (!handlers?.length || blocks.length === 0) return;
+    const existing = new Set(blocks.map((block) => block.addr));
+    const functionEnd = blocks.reduce(
+      (end, block) => Math.max(end, block.addr + (block.size || 0)),
+      0,
+    );
+    const targets = Array.from(
+      new Set(handlers.map((entry) => entry.handler)),
+    ).sort((a, b) => a - b);
+
+    for (const target of targets) {
+      if (existing.has(target) || target >= functionEnd) continue;
+      const boundary = [...blocks.map((block) => block.addr), ...targets]
+        .filter((addr) => addr > target)
+        .reduce((nearest, addr) => Math.min(nearest, addr), functionEnd);
+      this.materializeExceptionHandlerAt(
+        target,
+        boundary,
+        blocks,
+        existing,
+      );
+    }
+  }
+
+  private materializeExceptionHandlerAt(
+    target: number,
+    boundary: number,
+    blocks: BasicBlockInfo[],
+    existing: Set<number>,
+  ): void {
+    const rawOps = this.source?.getOpsAt?.(target, 256) || [];
+    if (!Array.isArray(rawOps) || rawOps.length === 0) return;
+
+    const ops = [];
+    for (const op of rawOps) {
+      const addr = op?.addr ?? op?.offset;
+      if (typeof addr !== "number" || addr < target || addr >= boundary) break;
+      if (this.isInvalidOp(op)) break;
+      ops.push(op);
+      if (this.isTerminalOp(op)) break;
+    }
+    if (ops.length === 0) return;
+
+    const last = ops[ops.length - 1];
+    const end = (last.addr ?? last.offset ?? target) + (last.size || 1);
+    const terminal = this.isTerminalOp(last);
+    blocks.push({
+      addr: target,
+      size: end - target,
+      jump: typeof last.jump === "number"
+        ? last.jump
+        : !terminal && end === boundary
+        ? boundary
+        : undefined,
+      fail: typeof last.fail === "number" ? last.fail : undefined,
+      ops,
+      succs: [],
+      provenance: ["exception-handler"],
+    });
+    existing.add(target);
   }
 
   /**

@@ -9,6 +9,7 @@ import {
   LoopNode,
   SwitchCase,
   SwitchNode,
+  TryNode,
 } from "../ast/HighLevelAST.ts";
 
 /**
@@ -109,6 +110,14 @@ export class GotoLabeler {
         return (node as SwitchNode).cases.map((c) => c.body.statements);
       case AstKind.SwitchCase:
         return [(node as SwitchCase).body.statements];
+      case AstKind.Try: {
+        const n = node as TryNode;
+        return [
+          n.tryBlock.statements,
+          ...(n.catchBlock ? [n.catchBlock.statements] : []),
+          ...(n.finallyBlock ? [n.finallyBlock.statements] : []),
+        ];
+      }
       default:
         return [];
     }

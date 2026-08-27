@@ -504,6 +504,10 @@ export class ConditionRecovery {
         return { op: BinaryOperator.Ne, right: condition.right };
       case BinaryOperator.Ne:
         return { op: BinaryOperator.Eq, right: condition.right };
+      case BinaryOperator.StrictEq:
+        return { op: BinaryOperator.StrictNe, right: condition.right };
+      case BinaryOperator.StrictNe:
+        return { op: BinaryOperator.StrictEq, right: condition.right };
       case BinaryOperator.Le:
         return { op: BinaryOperator.Gt, right: condition.right };
       case BinaryOperator.Gt:

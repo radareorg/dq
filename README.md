@@ -55,7 +55,9 @@ Available keys include `debug`, `lang`, `passes`, `humanize`, `deadcode`,
 `elide.arc`, `inline.gotos`, `analysis.reachingdefs`, `analysis.loops`,
 `export`, and `output.format`. `inline.gotos` is the maximum number of simple
 statements duplicated from a goto destination ending in `return` (default 5; use
-0 to disable).
+0 to disable). Hermes uses a default of 16 because one JavaScript expression
+typically expands to several bytecode register assignments; an explicitly set
+value is always used as-is.
 
 ## Documentation
 

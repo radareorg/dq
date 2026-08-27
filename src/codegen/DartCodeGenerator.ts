@@ -249,14 +249,18 @@ export class DartCodeGenerator implements CodeGenerator {
         const init = n.init
           ? this.generateStatement(n.init, 0).trim().replace(/;$/, "")
           : "";
-        const cond = n.condition
-          ? this.condition(n.condition as ExprNode)
-          : "";
+        const cond = n.condition ? this.condition(n.condition as ExprNode) : "";
         const iter = this.iterExpr(n.iter);
         return `${pad}for (${init}; ${cond}; ${iter}) {\n${
           this.generateBlock(n.body, indentLevel + 1)
         }${pad}}`;
       }
+      case LoopType.ForIn:
+        return `${pad}for (final ${
+          this.generateExpression(n.iterationVariable as ExprNode)
+        } in ${this.generateExpression(n.iterable as ExprNode)}) {\n${
+          this.generateBlock(n.body, indentLevel + 1)
+        }${pad}}`;
     }
     return `${pad}// [unsupported loop]`;
   }
@@ -273,7 +277,9 @@ export class DartCodeGenerator implements CodeGenerator {
 
   private generateSwitch(n: SwitchNode, indentLevel: number): string {
     const pad = " ".repeat(indentLevel * this.indentSize);
-    let str = `${pad}switch (${this.generateExpression(n.expr as ExprNode)}) {\n`;
+    let str = `${pad}switch (${
+      this.generateExpression(n.expr as ExprNode)
+    }) {\n`;
     for (const c of n.cases) str += this.generateCase(c, indentLevel + 1);
     str += `${pad}}`;
     return str;
@@ -391,7 +397,9 @@ export class DartCodeGenerator implements CodeGenerator {
 
   private generateConst(n: ConstExpr): string {
     const tn = (n.typeInfo as any)?.name;
-    if ((tn === "bool" || tn === "int1_t") && (n.value === 0 || n.value === 1)) {
+    if (
+      (tn === "bool" || tn === "int1_t") && (n.value === 0 || n.value === 1)
+    ) {
       return `${n.value === 1}`;
     }
     if (typeof n.value === "string") return this.dartString(n.value);
@@ -437,12 +445,20 @@ export class DartCodeGenerator implements CodeGenerator {
   // recognizable Dart calling-convention code. See runtime/vm/constants_arm64.h
   // (NULL_REG=R22, THR=R26, PP=R27, HEAP_BITS=R28, SP=R15, FP=R29, LR=R30).
   private static readonly REG_ALIASES: Readonly<Record<string, string>> = {
-    "x22": "null", "w22": "null",
-    "x26": "thr", "w26": "thr",
-    "x27": "pp", "w27": "pp",
-    "x28": "heap", "w28": "heap",
-    "x15": "sp", "w15": "sp",
-    "x29": "fp", "w29": "fp", "x30": "lr", "w30": "lr",
+    "x22": "null",
+    "w22": "null",
+    "x26": "thr",
+    "w26": "thr",
+    "x27": "pp",
+    "w27": "pp",
+    "x28": "heap",
+    "w28": "heap",
+    "x15": "sp",
+    "w15": "sp",
+    "x29": "fp",
+    "w29": "fp",
+    "x30": "lr",
+    "w30": "lr",
   };
 
   /** Render an expression treating integer constants as raw (no Smi decode). */
@@ -501,7 +517,9 @@ export class DartCodeGenerator implements CodeGenerator {
       const l = b.left as ExprNode;
       const rt = b.right as ExprNode;
       const lv = l.kind === AstKind.Const ? (l as ConstExpr).value : undefined;
-      const rv = rt.kind === AstKind.Const ? (rt as ConstExpr).value : undefined;
+      const rv = rt.kind === AstKind.Const
+        ? (rt as ConstExpr).value
+        : undefined;
       if (typeof rv === "number" && rv >= 0) {
         const base = this.poolOffset(l);
         if (base !== undefined) return base + rv;
