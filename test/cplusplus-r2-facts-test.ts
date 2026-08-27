@@ -1,0 +1,207 @@
+// C++ facts imported from radare2's semantic classes plus RTTI/vtables.
+
+export {};
+
+const commands: string[] = [];
+(globalThis as any).r2 = {
+  cmd(command: string) {
+    const key = command.trim();
+    commands.push(key);
+    if (key === "ij") {
+      return JSON.stringify({ bin: { lang: "c++", arch: "arm", bits: 64 } });
+    }
+    if (key === "afsj @ 0x1200") {
+      return JSON.stringify({
+        name: "sym.Rectangle.Rectangle",
+        ret: "void",
+        args: [
+          { name: "arg0", type: "int64_t", cc: "x0" },
+          { name: "arg1", type: "int64_t", cc: "x1" },
+          { name: "arg2", type: "int64_t", cc: "x2" },
+        ],
+      });
+    }
+    if (key === "afcrj @ 0x1200") {
+      return JSON.stringify({ ret: "x0", args: ["x0", "x1", "x2"] });
+    }
+    if (key === "icj") {
+      return JSON.stringify([
+        {
+          classname: "Shape",
+          lang: "c++",
+          methods: [
+            { addr: 0x1100, name: "area(int) const", flags: "virtual const" },
+          ],
+        },
+        {
+          classname: "Rectangle",
+          lang: "c++",
+          fields: [
+            { name: "width", type: "int", offset: 8 },
+            { name: "height", type: "int", offset: 12 },
+          ],
+          methods: [
+            {
+              addr: 0x1200,
+              name: "Rectangle(int, int)",
+              flags: "constructor",
+            },
+            {
+              addr: 0x1210,
+              name: "area(int) const",
+              flags: "virtual const",
+            },
+            {
+              addr: 0x1220,
+              name: "tag(int) const",
+              flags: "virtual const",
+            },
+          ],
+        },
+      ]);
+    }
+    if (key === "aclj") {
+      return JSON.stringify([
+        {
+          name: "Shape",
+          vtables: [{ addr: 0x3000, offset: 0 }],
+          methods: [{
+            addr: 0x1100,
+            vtable_offset: 16,
+            vtable_addr: 0x3000,
+          }],
+        },
+        {
+          name: "Rectangle",
+          bases: [{ name: "Shape", offset: 0 }],
+          vtables: [
+            { addr: 0x3100, offset: 0 },
+            { addr: 0x3120, offset: 16 },
+          ],
+          methods: [
+            {
+              addr: 0x1230,
+              vtable_offset: 0,
+              vtable_addr: 0x3100,
+            },
+            {
+              addr: 0x1210,
+              vtable_offset: 16,
+              vtable_addr: 0x3100,
+            },
+            {
+              addr: 0x1220,
+              vtable_offset: 16,
+              vtable_addr: 0x3120,
+            },
+            {
+              addr: 0x1230,
+              vtable_offset: 0,
+              vtable_addr: 0x3120,
+            },
+          ],
+        },
+      ]);
+    }
+    if (key === "isj") {
+      return JSON.stringify([
+        {
+          vaddr: 0x1200,
+          rawname: "__ZN9RectangleC1Eii",
+          demname: "Rectangle::Rectangle(int, int)",
+          classname: "Rectangle",
+          flags: ["constructor"],
+        },
+        {
+          vaddr: 0x1210,
+          rawname: "__ZNK9Rectangle4areaEi",
+          demname: "Rectangle::area(int) const",
+          classname: "Rectangle",
+        },
+        {
+          vaddr: 0x1220,
+          rawname: "__ZNK9Rectangle3tagEi",
+          demname: "Rectangle::tag(int) const",
+          classname: "Rectangle",
+        },
+        {
+          vaddr: 0x1230,
+          rawname: "__ZN9RectangleD1Ev",
+          demname: "Rectangle::~Rectangle()",
+          classname: "Rectangle",
+          flags: ["destructor"],
+        },
+      ]);
+    }
+    if (key === "CCj") return "[]";
+    return "";
+  },
+};
+
+const { Radare2Client } = await import("../src/r2/Radare2Client.ts");
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+const client = new Radare2Client();
+const classes = client.getClassFacts();
+const rectangle = classes.find((fact) => fact.name === "Rectangle");
+assert(
+  "semantic class fields and RTTI inheritance are merged",
+  rectangle?.fields.some((field) =>
+        field.name === "width" && field.type === "int" && field.offset === 8
+      ) === true && rectangle.bases[0]?.name === "Shape",
+);
+assert(
+  "vtable addresses, subobjects, and virtual slots remain machine facts",
+  rectangle?.vtables[0]?.addr === 0x3100 &&
+    rectangle.methods.find((method) => method.addr === 0x1210)
+        ?.vtableOffset === 16 &&
+    rectangle.methods.find((method) => method.addr === 0x1210)
+        ?.vtableAddr === 0x3100 &&
+    rectangle.methods.find((method) => method.addr === 0x1210)
+        ?.vtableBaseOffset === 0 &&
+    rectangle.methods.find((method) => method.addr === 0x1220)
+        ?.vtableBaseOffset === 16,
+);
+assert(
+  "shared thunks retain one fact per owning vtable",
+  rectangle?.methods.filter((method) => method.addr === 0x1230).length === 2 &&
+    rectangle.methods.filter((method) => method.addr === 0x1230)
+        .map((method) => method.vtableBaseOffset).join(",") === "0,16",
+);
+
+const constructor = client.getCPlusPlusFunctionAt(0x1200);
+assert(
+  "constructors retain a canonical class-qualified source signature",
+  constructor?.qualifiedName === "Rectangle::Rectangle" &&
+    constructor.parameterTypes.join(",") === "int,int" &&
+    constructor.isConstructor,
+);
+
+const signature = client.getFunctionSignature(0x1200);
+assert(
+  "C++ signatures replace ABI-width guesses with source parameter types",
+  signature.args.map((arg: any) => arg.type).join("|") ===
+    "Rectangle *|int|int",
+);
+assert(
+  "C++ parameter locations remain real calling-convention registers",
+  signature.args.map((arg: any) => arg.cc).join(",") === "x0,x1,x2" &&
+    !signature.args.some((arg: any) => /^arg\d+$/.test(String(arg.cc))),
+);
+assert(
+  "the implicit receiver is explicit only in machine facts",
+  signature.args[0].name === "this" &&
+    signature.args.slice(1).map((arg: any) => arg.name).join(",") ===
+      "arg1,arg2",
+);
+assert(
+  "runtime class recovery uses structured r2 commands",
+  commands.includes("icj") && commands.includes("aclj") &&
+    commands.includes("isj"),
+);
+
+console.log("cplusplus-r2-facts: all assertions passed");

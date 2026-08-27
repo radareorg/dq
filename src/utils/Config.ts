@@ -41,6 +41,7 @@ export class Config {
     "debug": ["debug", "info", "warn", "error"],
     "lang": [
       "C",
+      "cpp",
       "objc",
       "python",
       "swift",

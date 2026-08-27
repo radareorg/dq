@@ -674,6 +674,7 @@ export class InstructionMapper {
     callNode.func = fnName;
     callNode.args = args;
     callNode.callKind = callKind;
+    callNode.targetAddr = fact?.targetAddr;
     this.annotateCallWithType(callNode, fnName, args);
     if (fact) fact.returnValue = callNode;
     return callNode;

@@ -685,3 +685,93 @@ assert(
   "cdecl recovery records consumed outgoing stores",
   cdecl.consumedAddrs.length === 3,
 );
+
+// Native C++ virtual dispatch is a two-load chain: load the object's vptr,
+// load the method at a known byte slot, then call that register. RTTI class
+// facts give the slot its source method name.
+const vptrLoad = assignExpr(
+  0x5000,
+  new RegisterExpression(reg("x8")),
+  new MemoryExpression(new IRMemoryRef(reg("x0"), 0)),
+);
+const virtualSlotLoad = assignExpr(
+  0x5004,
+  new RegisterExpression(reg("x8")),
+  new MemoryExpression(new IRMemoryRef(reg("x8"), 16)),
+);
+const virtualCall = call(0x5008, "x8");
+const cPlusPlusR2 = {
+  ...arm64R2,
+  getClassFacts: () => [
+    {
+      name: "Shape",
+      fields: [],
+      bases: [],
+      vtables: [{ addr: 0x8000, offset: 0 }],
+      methods: [],
+    },
+    {
+      name: "Rectangle",
+      fields: [],
+      bases: [{ name: "Shape", offset: 0 }],
+      vtables: [{ addr: 0x8100, offset: 0 }],
+      methods: [
+        {
+          addr: 0x9000,
+          signature: "Rectangle::area(int) const",
+          name: "area",
+          qualifiedName: "Rectangle::area",
+          owner: "Rectangle",
+          parameterTypes: ["int"],
+          flags: ["virtual", "const"],
+          isConstructor: false,
+          isDestructor: false,
+          isConst: true,
+          isStatic: false,
+          isVirtual: true,
+          vtableOffset: 16,
+          vtableAddr: 0x8100,
+          vtableBaseOffset: 0,
+        },
+        {
+          addr: 0x9010,
+          signature: "Rectangle::tag(int) const",
+          name: "tag",
+          qualifiedName: "Rectangle::tag",
+          owner: "Rectangle",
+          parameterTypes: ["int"],
+          flags: ["virtual", "const"],
+          isConstructor: false,
+          isDestructor: false,
+          isConst: true,
+          isStatic: false,
+          isVirtual: true,
+          vtableOffset: 16,
+          vtableAddr: 0x8120,
+          vtableBaseOffset: 16,
+        },
+      ],
+    },
+  ],
+};
+const virtualFact = analyzer(
+  [vptrLoad, virtualSlotLoad, virtualCall],
+  undefined,
+  cPlusPlusR2,
+  undefined,
+  [
+    { name: "shape", type: { name: "Shape const&" }, storage: "x0" },
+    { name: "scale", type: { name: "int" }, storage: "x1" },
+  ],
+).analyze().get(virtualCall.addr)!;
+assert(
+  "C++ primary vptrs reject same-slot methods from secondary vtables",
+  virtualFact.returnValue.cPlusPlusVirtualCall?.method === "area" &&
+    virtualFact.returnValue.cPlusPlusVirtualCall?.owner === "Shape" &&
+    virtualFact.returnValue.cPlusPlusVirtualCall?.vtableOffset === 16,
+);
+assert(
+  "virtual calls retain the recovered source receiver",
+  virtualFact.returnValue.receiver instanceof VarRefExpr &&
+    virtualFact.returnValue.receiver.name === "shape",
+);

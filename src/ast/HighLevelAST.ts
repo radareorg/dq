@@ -436,6 +436,12 @@ export class TryNode extends AstNode {
     public catchVariable?: string,
     public catchBlock?: BlockNode,
     public finallyBlock?: BlockNode,
+    public catchClauses: Array<{
+      kind?: "catch" | "cleanup" | "filter";
+      type?: string;
+      typeFilter?: number;
+      catchAll?: boolean;
+    }> = [],
   ) {
     super(addrRange);
   }
@@ -591,6 +597,14 @@ export class CallExpr extends ExprNode {
   allocationType?: string;
   /** Expression invoked when the callee is not a static symbol name. */
   callee?: ExprNode;
+  /** Direct callee address retained from r2's CALL xref. */
+  targetAddr?: number;
+  /** Vtable dispatch recovered from the register load chain. */
+  cPlusPlusVirtualCall?: {
+    owner?: string;
+    method: string;
+    vtableOffset: number;
+  };
   /** JavaScript receiver supplied through Function.prototype.call. */
   receiver?: ExprNode;
   /** Render this invocation as a source-language constructor call. */

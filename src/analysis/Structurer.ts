@@ -82,6 +82,7 @@ export interface MultiRegisterReturnSemantics {
 
 export interface StructurerOptions {
   multiRegisterReturn?: MultiRegisterReturnSemantics;
+  sourceLanguage?: string;
 }
 
 export class Structurer {
@@ -314,7 +315,10 @@ export class Structurer {
       fnNode.body.statements,
       irf.javascriptVm === "hermes",
     );
-    if (irf.javascriptVm === "hermes") {
+    const cPlusPlusExceptions = /^(?:cpp|c\+\+|cxx)$/i.test(
+      this.options.sourceLanguage || "",
+    );
+    if (irf.javascriptVm === "hermes" || cPlusPlusExceptions) {
       // Exception-table ranges end immediately before their handler. Structure
       // conditional skips while the normal jump-over-handler landing marker is
       // still present; ExceptionSynthesizer deliberately consumes that marker
@@ -330,6 +334,7 @@ export class Structurer {
         fnNode.body.statements,
         irf.exceptionHandlers,
         this.currentInsts,
+        irf.javascriptVm === "hermes",
       );
     }
     // Drop argument setup and spill stores consumed by callsite facts, and

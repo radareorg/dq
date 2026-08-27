@@ -93,6 +93,9 @@ export class CallSiteAnalyzer {
       const fact: CallSiteFact = {
         addr: inst.addr,
         target: this.callTargetName(inst) || "<unknown>",
+        targetAddr: Number.isFinite(Number((inst as any).callTargetAddr))
+          ? Number((inst as any).callTargetAddr)
+          : undefined,
         args: recovered.args,
         confidence: recovered.confidence,
         provenance: recovered.provenance,
@@ -106,11 +109,166 @@ export class CallSiteAnalyzer {
       );
       fact.returnValue.func = fact.target;
       fact.returnValue.args = [...fact.args];
+      fact.returnValue.targetAddr = fact.targetAddr;
+      const virtualCall = this.recoverCPlusPlusVirtualCall(inst, fact.args);
+      if (virtualCall) {
+        fact.returnValue.receiver = virtualCall.receiver;
+        fact.returnValue.cPlusPlusVirtualCall = virtualCall.fact;
+      }
       facts.set(inst.addr, fact);
       (inst as any).callSiteFact = fact;
     }
 
     return facts;
+  }
+
+  /** Recognize `fn = (*receiver)[slot]; fn(receiver, ...)` dispatch. */
+  private recoverCPlusPlusVirtualCall(
+    call: IRInstruction,
+    args: any[],
+  ):
+    | {
+      receiver: any;
+      fact: { owner?: string; method: string; vtableOffset: number };
+    }
+    | undefined {
+    const target = this.callTargetName(call);
+    const arch = this.ctx.callArgRecovery.archModel();
+    if (!target || !arch.isRegister(target)) return undefined;
+    const callIndex = this.ctx.currentInsts.indexOf(call);
+    if (callIndex < 0) return undefined;
+
+    const slotLoad = this.previousRegisterAssignment(target, callIndex);
+    if (!slotLoad) return undefined;
+    const slotMemory = slotLoad?.expression.src instanceof MemoryExpression
+      ? slotLoad.expression.src.memref
+      : undefined;
+    const vtableRegister = slotMemory?.base?.name;
+    if (!slotMemory || !vtableRegister || slotMemory.offset < 0) {
+      return undefined;
+    }
+    const vptrLoad = this.previousRegisterAssignment(
+      vtableRegister,
+      slotLoad.index,
+    );
+    const vptrMemory = vptrLoad?.expression.src instanceof MemoryExpression
+      ? vptrLoad.expression.src.memref
+      : undefined;
+    const receiverRegister = vptrMemory?.base?.name;
+    if (!vptrMemory || !receiverRegister || vptrMemory.offset < 0) {
+      return undefined;
+    }
+
+    const parameter = functionParameterForRegister(
+      this.ctx.currentFunctionParams,
+      receiverRegister,
+      arch,
+    );
+    const parameterType = String(
+      (parameter?.type as any)?.name ?? parameter?.type ?? "",
+    );
+    const owner = parameterType
+      .replace(/\b(?:const|volatile|class|struct)\b/g, "")
+      .replace(/[&*]/g, "")
+      .trim();
+    const classes = this.ctx.r2?.getClassFacts?.() || [];
+    let candidates = classes
+      .filter((cls) => !owner || cls.name === owner)
+      .flatMap((cls) => cls.methods)
+      .filter((method) =>
+        method.vtableOffset === slotMemory.offset &&
+        (method.vtableBaseOffset ?? 0) === vptrMemory.offset
+      );
+    if (owner && candidates.length === 0) {
+      candidates = classes
+        .filter((cls) => this.derivesFrom(cls.name, owner, classes, new Set()))
+        .flatMap((cls) => cls.methods)
+        .filter((method) =>
+          method.vtableOffset === slotMemory.offset &&
+          (method.vtableBaseOffset ?? 0) === vptrMemory.offset
+        );
+    }
+    const names = new Set(candidates.map((method) => method.name));
+    if (names.size !== 1) return undefined;
+
+    // A leaf wrapper can forward its untouched entry parameters straight into
+    // an indirect call. There are no assignments for ordinary backward call
+    // argument recovery to find in that shape, so materialize only parameters
+    // whose ABI registers have not been overwritten before the dispatch.
+    if (args.length === 0) {
+      const expected = 1 + candidates[0].parameterTypes.length;
+      const abiRegisters = arch.getArgumentRegisters();
+      const receiverIndex = abiRegisters.findIndex((register) =>
+        arch.sameRegister(register, receiverRegister)
+      );
+      for (
+        let index = receiverIndex;
+        index >= 0 && index < abiRegisters.length &&
+        args.length < expected;
+        index++
+      ) {
+        const register = abiRegisters[index];
+        if (this.previousRegisterAssignment(register, callIndex)) break;
+        const entry = functionParameterForRegister(
+          this.ctx.currentFunctionParams,
+          register,
+          arch,
+        );
+        if (!entry) break;
+        args.push(
+          new VarRefExpr(
+            [call.addr, call.endAddr],
+            entry.name,
+            entry.type,
+          ),
+        );
+      }
+    }
+    if (args.length === 0) return undefined;
+    return {
+      receiver: args[0],
+      fact: {
+        owner: owner || candidates[0]?.owner,
+        method: candidates[0].name,
+        vtableOffset: slotMemory.offset,
+      },
+    };
+  }
+
+  private previousRegisterAssignment(
+    register: string,
+    before: number,
+  ): { index: number; expression: AssignExpression } | undefined {
+    const arch = this.ctx.callArgRecovery.archModel();
+    for (let index = before - 1; index >= 0 && before - index <= 16; index--) {
+      const instruction = this.ctx.currentInsts[index];
+      if (index !== before - 1 && instruction.isCall()) break;
+      for (const expression of instructionExprs(instruction)) {
+        if (
+          expression instanceof AssignExpression &&
+          expression.dst instanceof RegisterExpression &&
+          arch.sameRegister(expression.dst.register.name, register)
+        ) {
+          return { index, expression };
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private derivesFrom(
+    className: string,
+    baseName: string,
+    classes: ReturnType<NonNullable<Radare2Interface["getClassFacts"]>>,
+    visited: Set<string>,
+  ): boolean {
+    if (visited.has(className)) return false;
+    visited.add(className);
+    const cls = classes.find((candidate) => candidate.name === className);
+    return !!cls?.bases.some((base) =>
+      base.name === baseName ||
+      this.derivesFrom(base.name, baseName, classes, visited)
+    );
   }
 
   recoverCallArgs(callInst: IRInstruction): RecoveredArgs {

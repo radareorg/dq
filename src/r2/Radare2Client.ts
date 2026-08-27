@@ -27,6 +27,11 @@ import {
   parseCSharpMethodSignature,
 } from "../semantics/CSharpTypes.ts";
 import {
+  CPlusPlusClassFact,
+  CPlusPlusFunctionFact,
+  parseCPlusPlusSignature,
+} from "../semantics/CPlusPlusTypes.ts";
+import {
   ExceptionHandlerInfo,
   FunctionCFG,
   FunctionInfo,
@@ -267,7 +272,25 @@ export class Radare2Client implements Radare2Interface {
           ) {
             continue;
           }
-          handlers.push({ index, source, from, to, handler, filter });
+          const kind = entry?.kind === "catch" || entry?.kind === "cleanup" ||
+              entry?.kind === "filter"
+            ? entry.kind
+            : undefined;
+          const typeFilter = Number(entry?.typeFilter);
+          handlers.push({
+            index,
+            source,
+            from,
+            to,
+            handler,
+            filter,
+            ...(kind ? { kind } : {}),
+            ...(Number.isFinite(typeFilter) ? { typeFilter } : {}),
+            ...(typeof entry?.type === "string" && entry.type
+              ? { type: entry.type }
+              : {}),
+            ...(entry?.catchAll === true ? { catchAll: true } : {}),
+          });
         }
       }
       (this as any)._exceptionHandlers = handlers;
@@ -457,7 +480,10 @@ export class Radare2Client implements Radare2Interface {
       addr,
       this.overlayCSharpFunctionSignature(
         addr,
-        this.overlayJNIFunctionSignature(addr, raw),
+        this.overlayCPlusPlusFunctionSignature(
+          addr,
+          this.overlayJNIFunctionSignature(addr, raw),
+        ),
       ),
     );
     cache.set(addr, result);
@@ -561,6 +587,62 @@ export class Radare2Client implements Radare2Interface {
       args,
       reflowExactSignature: true,
       reflowCSharpSignature: method.raw,
+    };
+  }
+
+  /** Replace ABI-width guesses with demangler-backed C++ parameter types. */
+  private overlayCPlusPlusFunctionSignature(
+    addr: number,
+    signature: any,
+  ): any {
+    if ((this as any)._binLang === undefined) {
+      (this as any)._binLang = String(this.cmdJson("ij")?.bin?.lang || "");
+    }
+    if (!/^(?:c\+\+|cpp|cxx)$/i.test((this as any)._binLang)) {
+      return signature;
+    }
+    const method = this.getCPlusPlusFunctionAt(addr);
+    if (!method) return signature;
+
+    const oldArgs = Array.isArray(signature?.args) ? signature.args : [];
+    const registers = this.getCallConventionRegs(addr)?.args || [];
+    const instance = !!method.owner && !method.isStatic &&
+      (method.isConstructor || method.isDestructor || method.isConst ||
+        method.isVirtual || oldArgs.length > method.parameterTypes.length);
+    const args: any[] = [];
+    let slot = 0;
+    const located = (index: number, name: string, type: string): any => {
+      const old = oldArgs[index];
+      const cc = typeof old?.cc === "string" ? old.cc : registers[index];
+      return cc ? { name, type, cc } : { name, type };
+    };
+    if (instance && method.owner) {
+      args.push(located(
+        slot,
+        "this",
+        `${method.isConst ? "const " : ""}${method.owner} *`,
+      ));
+      slot++;
+    }
+    for (let index = 0; index < method.parameterTypes.length; index++, slot++) {
+      const oldName = String(oldArgs[slot]?.name || "");
+      const name = oldName && !this.isAutoArgumentName(oldName)
+        ? oldName
+        : `arg${index + 1}`;
+      args.push(located(slot, name, method.parameterTypes[index]));
+    }
+    return {
+      ...(signature || {}),
+      name: method.qualifiedName,
+      ret: method.isConstructor || method.isDestructor
+        ? "void"
+        : signature?.ret,
+      argc: args.length,
+      args,
+      reflowExactSignature: true,
+      reflowDisplayName: method.qualifiedName,
+      reflowCPlusPlusFunction: method.signature,
+      reflowCPlusPlusInstance: instance,
     };
   }
 
@@ -830,28 +912,31 @@ export class Radare2Client implements Radare2Interface {
    * the objc-lang duplicate carries field OFFSETS — together they name
    * `*(self + 0x10)` as a field access. Methods map name -> address.
    */
-  getClassFacts(): Array<{
-    name: string;
-    lang?: string;
-    fields: Array<{ name: string; type?: string; offset?: number }>;
-    methods: Array<{ name: string; addr: number }>;
-  }> {
+  getClassFacts(): CPlusPlusClassFact[] {
     if ((this as any)._classFacts) return (this as any)._classFacts;
     const raw = this.cmdJson("icj");
-    const byName = new Map<string, any>();
+    const byName = new Map<string, CPlusPlusClassFact>();
     for (const cls of Array.isArray(raw) ? raw : []) {
       const rawName = String(cls?.classname || "");
       if (!rawName) continue;
       // "basics.Counter" and the objc duplicate "Counter" are one class.
       const key = rawName.split(".").pop()!;
-      const fact = byName.get(key) ||
-        { name: rawName, lang: cls?.lang, fields: [], methods: [] };
+      const fact: CPlusPlusClassFact = byName.get(key) ||
+        {
+          name: rawName,
+          lang: cls?.lang,
+          fields: [],
+          methods: [],
+          bases: [],
+          vtables: [],
+        };
       if (rawName.includes(".")) fact.name = rawName;
       if (cls?.lang && cls.lang !== "objc") fact.lang = cls.lang;
       for (const f of cls?.fields || []) {
         if (typeof f?.name !== "string" || f.name === "isa") continue;
         const existing = fact.fields.find((x: any) => x.name === f.name);
-        const entry = existing ?? { name: f.name };
+        const entry: { name: string; type?: string; offset?: number } =
+          existing ?? { name: f.name };
         if (!existing) fact.fields.push(entry);
         if (typeof f.type === "string" && f.type !== "?") {
           entry.type = entry.type ?? f.type;
@@ -864,8 +949,130 @@ export class Radare2Client implements Radare2Interface {
         if (typeof m?.name !== "string" || typeof m?.addr !== "number") {
           continue;
         }
-        if (!fact.methods.some((x: any) => x.addr === m.addr)) {
-          fact.methods.push({ name: m.name, addr: m.addr });
+        const parsed = parseCPlusPlusSignature(m.name, rawName);
+        const flags = this.stringFlags(m.flags);
+        const entry: CPlusPlusFunctionFact = {
+          addr: m.addr,
+          signature: parsed?.signature || m.name,
+          name: parsed?.name || m.name,
+          qualifiedName: parsed?.qualifiedName || `${rawName}::${m.name}`,
+          owner: rawName,
+          parameterTypes: parsed?.parameterTypes || [],
+          flags,
+          rawName: typeof m.rawname === "string" ? m.rawname : undefined,
+          flagName: typeof m.flag === "string" ? m.flag : undefined,
+          isConstructor: parsed?.isConstructor || flags.includes("constructor"),
+          isDestructor: parsed?.isDestructor ||
+            flags.some((flag) => flag.includes("destructor")),
+          isConst: parsed?.isConst || flags.includes("const"),
+          isStatic: flags.includes("static"),
+          isVirtual: false,
+        };
+        const existing = fact.methods.find((item) => item.addr === m.addr);
+        if (existing) Object.assign(existing, entry);
+        else fact.methods.push(entry);
+      }
+      byName.set(key, fact);
+    }
+
+    // `aclj` is produced by RTTI/vtable recovery and supplies inheritance,
+    // subobject offsets, and virtual slots. Older r2 versions can return an
+    // empty/non-JSON response; the semantic `icj` facts remain usable.
+    let runtime = this.cmdJson("aclj");
+    const hasCPlusPlusClasses = [...byName.values()].some((fact) =>
+      fact.lang === "c++"
+    );
+    if (
+      hasCPlusPlusClasses && (!Array.isArray(runtime) || runtime.length === 0)
+    ) {
+      this.cmd("avrr");
+      runtime = this.cmdJson("aclj");
+    }
+    for (const cls of Array.isArray(runtime) ? runtime : []) {
+      const name = String(cls?.name || "");
+      if (!name) continue;
+      const key = name.split(".").pop()!;
+      const fact: CPlusPlusClassFact = byName.get(key) || {
+        name,
+        lang: "c++",
+        fields: [],
+        methods: [],
+        bases: [],
+        vtables: [],
+      };
+      for (const base of cls?.bases || []) {
+        if (typeof base?.name !== "string") continue;
+        const offset = Number(base?.offset ?? 0);
+        if (!fact.bases.some((item) => item.name === base.name)) {
+          fact.bases.push({
+            name: base.name,
+            offset: Number.isFinite(offset) ? offset : 0,
+          });
+        }
+      }
+      for (const table of cls?.vtables || []) {
+        const addr = Number(table?.addr);
+        const offset = Number(table?.offset ?? 0);
+        if (!Number.isFinite(addr)) continue;
+        if (!fact.vtables.some((item) => item.addr === addr)) {
+          fact.vtables.push({
+            addr,
+            offset: Number.isFinite(offset) ? offset : 0,
+          });
+        }
+      }
+      for (const method of cls?.methods || []) {
+        const addr = Number(method?.addr);
+        const vtableOffset = Number(method?.vtable_offset);
+        const vtableAddr = Number(method?.vtable_addr);
+        if (!Number.isFinite(addr)) continue;
+        const table = Number.isFinite(vtableAddr)
+          ? fact.vtables.find((item) => item.addr === vtableAddr)
+          : undefined;
+        // Thunks and shared implementations can occupy slots in several
+        // vtables. Match the owning table as well as the code address so a
+        // later secondary table cannot overwrite the primary-table slot.
+        let semantic = fact.methods.find((item) =>
+          item.addr === addr &&
+          (!Number.isFinite(vtableAddr) || item.vtableAddr === undefined ||
+            item.vtableAddr === vtableAddr)
+        );
+        if (!semantic) {
+          const symbol = this.cPlusPlusSymbols().get(addr);
+          const parsed = parseCPlusPlusSignature(
+            symbol?.demname || symbol?.realname || method?.name,
+            name,
+          );
+          semantic = {
+            addr,
+            signature: parsed?.signature || String(method?.name || "virtual"),
+            name: parsed?.name || String(method?.name || "virtual"),
+            qualifiedName: parsed?.qualifiedName ||
+              `${name}::${String(method?.name || "virtual")}`,
+            owner: name,
+            parameterTypes: parsed?.parameterTypes || [],
+            flags: this.stringFlags(symbol?.flags),
+            rawName: typeof symbol?.rawname === "string"
+              ? symbol.rawname
+              : undefined,
+            flagName: typeof symbol?.flagname === "string"
+              ? symbol.flagname
+              : undefined,
+            isConstructor: parsed?.isConstructor || false,
+            isDestructor: parsed?.isDestructor || false,
+            isConst: parsed?.isConst || false,
+            isStatic: false,
+            isVirtual: true,
+          };
+          fact.methods.push(semantic);
+        }
+        semantic.isVirtual = true;
+        if (Number.isFinite(vtableOffset)) {
+          semantic.vtableOffset = vtableOffset;
+        }
+        if (Number.isFinite(vtableAddr)) {
+          semantic.vtableAddr = vtableAddr;
+          semantic.vtableBaseOffset = table?.offset ?? 0;
         }
       }
       byName.set(key, fact);
@@ -873,6 +1080,101 @@ export class Radare2Client implements Radare2Interface {
     const facts = [...byName.values()];
     (this as any)._classFacts = facts;
     return facts;
+  }
+
+  /** Exact demangler/RTTI-backed C++ function fact at a code address. */
+  getCPlusPlusFunctionAt(addr: number): CPlusPlusFunctionFact | undefined {
+    if (!(this as any)._cPlusPlusFunctions) {
+      const functions = new Map<number, CPlusPlusFunctionFact>();
+      for (const cls of this.getClassFacts()) {
+        if (cls.lang !== "c++") continue;
+        for (const method of cls.methods) functions.set(method.addr, method);
+      }
+      for (const [symbolAddr, symbol] of this.cPlusPlusSymbols()) {
+        if (functions.has(symbolAddr)) continue;
+        const signature = symbol?.demname || symbol?.realname;
+        const owner = typeof symbol?.classname === "string"
+          ? symbol.classname
+          : undefined;
+        const parsed = parseCPlusPlusSignature(signature, owner);
+        if (!parsed) continue;
+        const flags = this.stringFlags(symbol?.flags);
+        functions.set(symbolAddr, {
+          addr: symbolAddr,
+          ...parsed,
+          flags,
+          rawName: typeof symbol?.rawname === "string"
+            ? symbol.rawname
+            : undefined,
+          flagName: typeof symbol?.flagname === "string"
+            ? symbol.flagname
+            : undefined,
+          isConstructor: parsed.isConstructor || flags.includes("constructor"),
+          isDestructor: parsed.isDestructor ||
+            flags.some((flag) => flag.includes("destructor")),
+          isStatic: flags.includes("static"),
+          isVirtual: false,
+        });
+      }
+      (this as any)._cPlusPlusFunctions = functions;
+    }
+    return (this as any)._cPlusPlusFunctions.get(addr);
+  }
+
+  findCPlusPlusFunction(name: string): CPlusPlusFunctionFact | undefined {
+    this.getCPlusPlusFunctionAt(Number.NaN);
+    const key = this.cPlusPlusLookupKey(name);
+    for (
+      const method of (this as any)._cPlusPlusFunctions.values() as Iterable<
+        CPlusPlusFunctionFact
+      >
+    ) {
+      if (
+        [
+          method.qualifiedName,
+          method.signature,
+          method.flagName,
+          method.rawName,
+        ].some((candidate) =>
+          typeof candidate === "string" &&
+          this.cPlusPlusLookupKey(candidate) === key
+        )
+      ) return method;
+    }
+    return undefined;
+  }
+
+  private cPlusPlusLookupKey(name: string): string {
+    return name
+      .replace(/^(?:sym\.imp\.|sym\.|dbg\.|imp\.)/, "")
+      .replace(/[^A-Za-z0-9]/g, "")
+      .toLowerCase();
+  }
+
+  private cPlusPlusSymbols(): Map<number, any> {
+    if ((this as any)._cPlusPlusSymbols) return (this as any)._cPlusPlusSymbols;
+    const result = new Map<number, any>();
+    const symbols = this.cmdJson("isj");
+    for (const symbol of Array.isArray(symbols) ? symbols : []) {
+      const addr = Number(symbol?.vaddr);
+      const raw = String(symbol?.rawname || symbol?.name || "");
+      if (
+        !Number.isFinite(addr) ||
+        (!/^_+Z/.test(raw) && !/^\?/.test(raw) && !symbol?.classname)
+      ) continue;
+      if (!result.has(addr)) result.set(addr, symbol);
+    }
+    (this as any)._cPlusPlusSymbols = result;
+    return result;
+  }
+
+  private stringFlags(value: unknown): string[] {
+    const raw = Array.isArray(value)
+      ? value
+      : typeof value === "string"
+      ? value.split(/[,\s]+/)
+      : [];
+    return raw.map((flag) => String(flag).toLowerCase()).filter(Boolean);
   }
 
   /**

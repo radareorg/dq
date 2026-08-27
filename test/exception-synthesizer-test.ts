@@ -165,3 +165,40 @@ assert(
   (nestedFrameStatements[0] as TryNode).tryBlock.statements.length === 2 &&
     (nestedFrameStatements[0] as TryNode).catchBlock?.statements.length === 2,
 );
+
+const typedStatements = [
+  new ExprStmtNode(
+    [0x410, 0x414],
+    new CallExpr([0x410, 0x414], "may_throw", []),
+  ),
+  new GotoNode([0x414, 0x418], 0x430),
+  new ExprStmtNode(
+    [0x418, 0x41c],
+    new CallExpr([0x418, 0x41c], "recover", []),
+  ),
+  new GotoNode([0x41c, 0x420], 0x430),
+  new ReturnNode([0x430, 0x434]),
+];
+new ExceptionSynthesizer().synthesize(
+  typedStatements,
+  [{
+    index: 4,
+    from: 0x410,
+    to: 0x414,
+    handler: 0x418,
+    filter: 1,
+    kind: "catch",
+    typeFilter: 1,
+    type: "std::invalid_argument",
+  }],
+  [],
+  false,
+);
+const typedNode = typedStatements[0] as TryNode;
+assert(
+  "native exception synthesis retains typed LSDA actions",
+  typedNode.kind === AstKind.Try &&
+    typedNode.catchClauses[0]?.kind === "catch" &&
+    typedNode.catchClauses[0]?.typeFilter === 1 &&
+    typedNode.catchClauses[0]?.type === "std::invalid_argument",
+);

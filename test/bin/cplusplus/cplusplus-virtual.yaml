@@ -1,0 +1,12 @@
+# Multiple-inheritance vtables may contain the same byte slot for unrelated
+# methods. The primary Shape vptr must resolve slot 16 to area(), not tag().
+program: cplusplus.cpp
+cflags: [-O0, -g, -fno-inline]
+function: sym.geometry::virtual_area_geometry::Shape_const__int_
+lang: cpp
+checks:
+  - matches: 'geometry::virtual_area\s*\(geometry::Shape const& [^,]+, int [^)]+\)'
+  - matches: '\.area\s*\('
+  - lacks-match: '\.tag\s*\('
+  - lacks: "(*x8)"
+  - lacks-match: '\b(?:x|w)[0-9]+\b'

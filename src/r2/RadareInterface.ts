@@ -123,6 +123,10 @@ export interface ExceptionHandlerInfo {
   to: number;
   handler: number;
   filter: number;
+  kind?: "catch" | "cleanup" | "filter";
+  typeFilter?: number;
+  type?: string;
+  catchAll?: boolean;
 }
 
 /** Descriptor-backed native method recovered from a JNINativeMethod table. */
@@ -190,6 +194,19 @@ export interface Radare2Interface {
 
   /** Exact CLR method name at an address, including named source types. */
   getCSharpMethodAt?(addr: number): string | undefined;
+
+  /** Demangler and RTTI-backed C++ function/method metadata. */
+  getCPlusPlusFunctionAt?(
+    addr: number,
+  ): import("../semantics/CPlusPlusTypes.ts").CPlusPlusFunctionFact | undefined;
+
+  /** Resolve a C++ call target from an r2 flag/demangled spelling. */
+  findCPlusPlusFunction?(
+    name: string,
+  ): import("../semantics/CPlusPlusTypes.ts").CPlusPlusFunctionFact | undefined;
+
+  /** Merged `icj` + `aclj` C++ hierarchy and vtable facts. */
+  getClassFacts?(): import("../semantics/CPlusPlusTypes.ts").CPlusPlusClassFact[];
 
   /**
    * Fetch r2's static ESIL access facts for a function (`aeafj @ addr`).

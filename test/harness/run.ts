@@ -53,10 +53,13 @@ async function runCmd(
 async function compileProgram(spec: TestSpec): Promise<string | null> {
   await Deno.mkdir(buildDir, { recursive: true });
   const out = `${buildDir}/${spec.name}`;
-  const cc = Deno.env.get("CC") || "cc";
+  const isCPlusPlus = /\.(?:cc|cpp|cxx|C)$/.test(spec.program!);
+  const cc = isCPlusPlus
+    ? Deno.env.get("CXX") || "c++"
+    : Deno.env.get("CC") || "cc";
   const cmd = [
     cc,
-    "-std=c99",
+    isCPlusPlus ? "-std=c++17" : "-std=c99",
     ...spec.cflags,
     `${spec.dir}/${spec.program}`,
     "-o",

@@ -1,0 +1,14 @@
+# Itanium LSDA actions and runtime helpers should become valid C++ try/catch
+# and throw syntax in the native C++ renderer.
+program: cplusplus.cpp
+cflags: [-O0, -g, -fno-inline]
+function: sym.geometry::guarded_area_int__int_
+lang: cpp
+checks:
+  - matches: '\btry\s*\{'
+  - has: "catch (const std::invalid_argument &"
+  - matches: '\bthrow\s+std::invalid_argument\s*\('
+  - lacks: "__cxa_throw"
+  - lacks: "__cxa_begin_catch"
+  - lacks: "__cxa_end_catch"
+  - has: "reinterpret_cast<geometry::Rectangle *>"

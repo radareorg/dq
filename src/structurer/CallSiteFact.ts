@@ -19,6 +19,7 @@ export type CallSiteProvenance =
 export interface CallSiteFact {
   addr: number;
   target: string;
+  targetAddr?: number;
   args: any[];
   returnValue?: CallExpr;
   confidence: CallSiteConfidence;

@@ -42,7 +42,10 @@ export class IRBuilder {
   private disasm = new DisassemblyParser();
   private esil = new EsilParser();
 
-  constructor(private r2: Radare2Interface) {}
+  constructor(
+    private r2: Radare2Interface,
+    private sourceLanguage = "",
+  ) {}
 
   /** Initialize the architecture model from radare2's drpj once. */
   private init(): void {
@@ -222,12 +225,18 @@ export class IRBuilder {
       to: handler.to,
       handler: handler.handler,
       filter: handler.filter,
+      kind: handler.kind,
+      typeFilter: handler.typeFilter,
+      type: handler.type,
+      catchAll: handler.catchAll,
     }));
     // Exception entries need disconnected bytecode materialization. Enable it
     // for Hermes, whose source-level semantics and renderer consume the
     // regions today; retain the metadata on every IRFunction for future
     // language-specific implementations without perturbing native CFGs.
-    const analysisCfg = fn.javascriptVm === "hermes"
+    const materializeExceptions = fn.javascriptVm === "hermes" ||
+      /^(?:cpp|c\+\+|cxx)$/i.test(this.sourceLanguage);
+    const analysisCfg = materializeExceptions
       ? rawCfg
       : { ...rawCfg, exceptionHandlers: [] };
     const switchCfg = new SwitchRecoveryPass(this.r2).recover(analysisCfg);
@@ -287,19 +296,7 @@ export class IRBuilder {
         // `jral lp, ta`, for example, names only the link and target
         // registers.  radare2 still provides the authoritative CALL xref, so
         // preserve its resolved callee separately from the display operands.
-        if (inst.opcode === IROpcode.Call && Array.isArray(insInfo.refs)) {
-          const callRef = insInfo.refs.find((ref: any) =>
-            String(ref?.type || "").toUpperCase() === "CALL" &&
-            typeof ref?.addr === "number"
-          );
-          if (callRef) {
-            const target = this.r2.getJavaMethodAt?.(callRef.addr) ??
-              this.r2.getCSharpMethodAt?.(callRef.addr) ??
-              this.r2.getNameAt?.(callRef.addr);
-            if (target) (inst as any).callTarget = target;
-            (inst as any).callTargetAddr = callRef.addr;
-          }
-        }
+        this.attachCallTarget(inst, insInfo);
 
         // Attach ESIL-based expression if available (skip for return instructions)
         if (insInfo.esil && inst.opcode !== IROpcode.Ret) {
@@ -399,6 +396,33 @@ export class IRBuilder {
     this.postProcessIR(fn);
 
     return fn;
+  }
+
+  /** Preserve the address/name of direct calls from either agfj shape. */
+  private attachCallTarget(inst: IRInstruction, op: any): void {
+    if (inst.opcode !== IROpcode.Call) return;
+    const callRef = Array.isArray(op?.refs)
+      ? op.refs.find((ref: any) =>
+        String(ref?.type || "").toUpperCase() === "CALL" &&
+        typeof ref?.addr === "number"
+      )
+      : undefined;
+    // Current r2 puts direct branch targets in `jump`; older versions often
+    // exposed only a CALL ref. Both are authoritative and neither exists for
+    // an ordinary register-indirect invocation.
+    const targetAddr = typeof callRef?.addr === "number"
+      ? callRef.addr
+      : typeof op?.jump === "number"
+      ? op.jump
+      : undefined;
+    if (targetAddr === undefined) return;
+    const cpp = this.r2.getCPlusPlusFunctionAt?.(targetAddr);
+    const target = this.r2.getJavaMethodAt?.(targetAddr) ??
+      this.r2.getCSharpMethodAt?.(targetAddr) ??
+      cpp?.qualifiedName ??
+      this.r2.getNameAt?.(targetAddr);
+    if (target) (inst as any).callTarget = target;
+    (inst as any).callTargetAddr = targetAddr;
   }
 
   /** Parse afsj's return type; "void" doubles as r2's unknown default. */

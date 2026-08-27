@@ -22,19 +22,27 @@ export class ExceptionSynthesizer {
     statements: AstNode[],
     handlers: readonly IRExceptionHandler[],
     instructions: readonly IRInstruction[],
+    groupSharedTargets = true,
   ): void {
     // Hermes can assign several protected ranges to one catch target. It also
     // emits an enclosing catch/rethrow frame for a source-level try/catch, so
     // the same protected range can legitimately name more than one target.
     // Group by target instead of discarding those repeated ranges.
-    const grouped = new Map<number, IRExceptionHandler>();
+    const grouped = new Map<string, IRExceptionHandler>();
     for (const handler of handlers) {
-      const existing = grouped.get(handler.handler);
+      const key = groupSharedTargets
+        ? String(handler.handler)
+        : `${handler.handler}:${handler.from}:${handler.to}`;
+      const existing = grouped.get(key);
       if (existing) {
         existing.from = Math.min(existing.from, handler.from);
         existing.to = Math.max(existing.to, handler.to);
+        const clauses = ((existing as any).clauses ||= [
+          this.clauseFromHandler(existing),
+        ]);
+        clauses.push(this.clauseFromHandler(handler));
       } else {
-        grouped.set(handler.handler, { ...handler });
+        grouped.set(key, { ...handler });
       }
     }
 
@@ -133,9 +141,25 @@ export class ExceptionSynthesizer {
       ),
       catchVariable,
       new BlockNode([handler.handler, join], catchStatements),
+      undefined,
+      (handler as any).clauses || [this.clauseFromHandler(handler)],
     );
     statements.splice(start, end - start + 1, node);
     return true;
+  }
+
+  private clauseFromHandler(handler: IRExceptionHandler): {
+    kind?: "catch" | "cleanup" | "filter";
+    type?: string;
+    typeFilter?: number;
+    catchAll?: boolean;
+  } {
+    return {
+      kind: handler.kind,
+      type: handler.type,
+      typeFilter: handler.typeFilter,
+      catchAll: handler.catchAll,
+    };
   }
 
   private isIdentityRethrow(

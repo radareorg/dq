@@ -27,6 +27,7 @@ import { DartCodeGenerator } from "./codegen/DartCodeGenerator.ts";
 import { JavaCodeGenerator } from "./codegen/JavaCodeGenerator.ts";
 import { CSharpCodeGenerator } from "./codegen/CSharpCodeGenerator.ts";
 import { JavaScriptCodeGenerator } from "./codegen/JavaScriptCodeGenerator.ts";
+import { CPlusPlusCodeGenerator } from "./codegen/CPlusPlusCodeGenerator.ts";
 import { inferDartLiteralType } from "./semantics/DartTypes.ts";
 import { recoverHermesForIn } from "./semantics/Hermes.ts";
 import { R2Exporter } from "./export/r2export.ts";
@@ -39,6 +40,7 @@ import { MemoryLiftingPass } from "./passes/MemoryLiftingPass.ts";
 import { ArchModel } from "./arch/ArchUtils.ts";
 import { DeadCodeElimPass } from "./passes/DeadCodeElimPass.ts";
 import { CilStackRecovery } from "./analysis/CilStackRecovery.ts";
+import { recoverCPlusPlusRuntimeSemantics } from "./semantics/CPlusPlus.ts";
 
 const log = new Logger("main");
 declare var r2: R2Pipe;
@@ -57,6 +59,7 @@ interface DecompilerOptions {
  */
 function runDecompiler(options: DecompilerOptions): void {
   const r2 = new Radare2Client();
+  const sourceLanguage = (GlobalConfig.getString("lang") || "C").toLowerCase();
   // Honor REFLOW_DEBUG environment via r2 "%" helper
   // If set to 1/true/debug, enable debug logs; if set to a level, use it
   try {
@@ -113,7 +116,7 @@ function runDecompiler(options: DecompilerOptions): void {
     log.debug("Failed to load enums: " + e);
   }
 
-  const irBuilder = new IRBuilder(r2);
+  const irBuilder = new IRBuilder(r2, sourceLanguage);
   // If a specific target address was provided, build and decompile only that function
   if (options.targetAddr !== undefined && options.targetAddr !== null) {
     const irFn = irBuilder.buildIRForFunctionAt(options.targetAddr);
@@ -235,19 +238,25 @@ function decompileOne(
     );
   }
 
-  const structurer = new Structurer(
-    r2Client,
-    lang === "swift"
+  const structurer = new Structurer(r2Client, {
+    sourceLanguage: lang,
+    ...(lang === "swift"
       ? {
         multiRegisterReturn: {
           wordCount: swiftABIReturnWordCount,
           combine: combineSwiftSmallStringReturn,
         },
       }
-      : undefined,
-  );
+      : {}),
+  });
   const astFn = structurer.structure(irFn, snapshots, loops);
   const pointerBits = structurer.pointerBitWidth();
+  const cPlusPlusResolver = (addr: number | undefined, name: string) =>
+    (addr !== undefined ? r2Client.getCPlusPlusFunctionAt(addr) : undefined) ??
+      r2Client.findCPlusPlusFunction(name);
+  if (/^(?:cpp|c\+\+|cxx)$/.test(lang)) {
+    recoverCPlusPlusRuntimeSemantics(astFn.body, cPlusPlusResolver);
+  }
 
   new TypePropagator({
     getFunctionType: (name) =>
@@ -281,7 +290,7 @@ function decompileOne(
     ? humanizeConfig
     : lang === "swift" || lang === "dart" || lang === "java" ||
       lang === "javascript" || lang === "js" || lang === "csharp" ||
-      lang === "cs";
+      lang === "cs" || lang === "cpp" || lang === "c++" || lang === "cxx";
   let codegen: any;
   switch (lang) {
     case "c":
@@ -320,6 +329,11 @@ function decompileOne(
         humanize,
         (addr: number) => r2Client.getCSharpMethodAt(addr),
       );
+      break;
+    case "cpp":
+    case "c++":
+    case "cxx":
+      codegen = new CPlusPlusCodeGenerator(humanize, cPlusPlusResolver);
       break;
     default:
       log.warn(`Unknown language '${lang}', falling back to C`);
@@ -481,7 +495,7 @@ function pdq(arg: string): boolean {
         r2.log("pdqe.key=value  : set value for key");
         r2.log("pdqe.key=?      : show possible values for key");
         r2.log(
-          "Keys: debug=[debug|info|warn|error], lang=[C|objc|python|swift|dart|java|js|csharp], humanize=[true|false] (symbol cleanup; default on for swift/dart/java/js/csharp), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
+          "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|dart|java|js|csharp], humanize=[true|false] (symbol cleanup; default on for cpp/swift/dart/java/js/csharp), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:

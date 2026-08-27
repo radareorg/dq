@@ -426,6 +426,10 @@ export interface IRExceptionHandler {
   to: Addr;
   handler: Addr;
   filter: Addr;
+  kind?: "catch" | "cleanup" | "filter";
+  typeFilter?: number;
+  type?: string;
+  catchAll?: boolean;
 }
 
 export class IRFunction {
