@@ -87,6 +87,29 @@ export interface StructurerOptions {
 
 export class Structurer {
   // Helper modules for cleaner separation of concerns
+  /** Whether any statement (at any depth) is a goto or a label. */
+  private static containsGotoOrLabel(stmts: any[]): boolean {
+    for (const stmt of stmts) {
+      if (!stmt || typeof stmt !== "object") continue;
+      if (stmt.kind === AstKind.Goto || stmt.kind === AstKind.Label) {
+        return true;
+      }
+      for (const value of Object.values(stmt)) {
+        if (Array.isArray(value) && Structurer.containsGotoOrLabel(value)) {
+          return true;
+        }
+        if (
+          value && typeof value === "object" &&
+          Array.isArray((value as any).statements) &&
+          Structurer.containsGotoOrLabel((value as any).statements)
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   private cfSynthesizer: ControlFlowSynthesizer;
   private prologueFilter: PrologueEpilogueFilter;
   private localVarMapper = new LocalVarMapper();
@@ -416,10 +439,19 @@ export class Structurer {
     );
 
     // Stack ABIs need instruction temporaries folded after outgoing argument
-    // stores disappear. Register ABIs already have reaching-def-backed value
-    // recovery; applying another forward substitution there can duplicate
-    // chained loads across structured branches.
+    // stores disappear. Register ABIs also profit — reaching-def-backed
+    // value recovery resolves values at call sites but leaves single-use
+    // register temporaries (`x9 = this; w8 = *(x9 + 24)`) in expression
+    // position — yet only in fully structured functions: with gotos in
+    // play, a branch's register setup may be the only remaining witness of
+    // per-path call arguments that snapshot recovery resolved from a
+    // different path, and folding or sweeping it misleads.
     if (this.callArgRecovery.usesStackArguments()) {
+      this.astFixup.propagateRegisterTemporaries(
+        filtered,
+        this.callArgRecovery.archModel(),
+      );
+    } else if (!Structurer.containsGotoOrLabel(filtered)) {
       this.astFixup.propagateRegisterTemporaries(
         filtered,
         this.callArgRecovery.archModel(),
@@ -428,6 +460,35 @@ export class Structurer {
 
     // Reduce to meaningful statements
     const reduced = this.prologueFilter.reduceToMeaningful(filtered);
+    // Name frame-object addresses via the function's sp-relative variable
+    // table: `(sp + 32)` reads as `&var_20h` once a slot sits there.
+    {
+      const spVariables = new Map<number, string>();
+      try {
+        for (
+          const variable of (this.r2 as any)?.getFunctionVars?.(irf.addr) ?? []
+        ) {
+          const ref = (variable as any)?.ref;
+          if (
+            ref && typeof ref === "object" &&
+            this.callArgRecovery.archModel().isStackPointer(ref.base) &&
+            typeof ref.offset === "number" &&
+            typeof (variable as any).name === "string"
+          ) {
+            spVariables.set(ref.offset, (variable as any).name);
+          }
+        }
+      } catch (_) {
+        // Variable facts are an enhancement; their absence changes nothing.
+      }
+      if (spVariables.size > 0) {
+        this.astFixup.resolveStackAddresses(
+          reduced,
+          (name) => this.callArgRecovery.archModel().isStackPointer(name),
+          (offset) => spVariables.get(offset),
+        );
+      }
+    }
     // Connect Swift @State getter calls to the field they read before the now
     // unread field copies are dropped by dead-code elimination.
     this.astFixup.resolveSwiftPropertyAccessors(reduced);

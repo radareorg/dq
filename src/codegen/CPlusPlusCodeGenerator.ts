@@ -5,6 +5,7 @@ import {
   AstNode,
   BlockNode,
   CallExpr,
+  ConstExpr,
   ExprNode,
   FunctionNode,
   MemberAccessExpr,
@@ -78,7 +79,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     const returnType = method?.isConstructor || method?.isDestructor
       ? ""
       : declaredReturn === "void" && this.hasValueReturn(fn.body)
-      ? "auto "
+      ? `${this.inferredValueReturnType(fn.body)} `
       : `${declaredReturn} `;
     const qualifiers = method?.isConst ? " const" : "";
     let output = "";
@@ -168,9 +169,19 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
         this.generateExpression(argument, indentLevel)
       ).join(", ");
       if (method.isConstructor) {
+        // Constructing `this` reads like a base-class initializer without
+        // the receiver. Any other storage (a base subobject at an offset, a
+        // stack local) keeps the receiver so the constructed object stays
+        // visible.
+        const receiverText = receiver
+          ? this.generateExpression(receiver, indentLevel)
+          : undefined;
+        const shownArgs = receiverText && receiverText !== "this"
+          ? [receiverText, args].filter((part) => part !== "").join(", ")
+          : args;
         return `${
           cPlusPlusQualifiedName(method.owner || method.name)
-        }(${args})`;
+        }(${shownArgs})`;
       }
       if (method.isDestructor && receiver) {
         const rendered = this.renderMemberReceiver(
@@ -209,12 +220,16 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
         const header = clause.catchAll || clause.kind === "cleanup"
           ? "..."
           : `const ${clause.type} &${variable}`;
+        // A clause carries its own body once the shared landing pad's
+        // selector dispatch has been split; otherwise every clause shows
+        // the whole pad.
+        const body = clause.body ?? node.catchBlock;
         output += ` catch (${header}) {\n${
-          this.generateBlock(node.catchBlock, indentLevel + 1)
+          this.generateBlock(body, indentLevel + 1)
         }`;
         if (
           clause.kind === "cleanup" &&
-          !this.blockEndsInThrow(node.catchBlock)
+          !this.blockEndsInThrow(body)
         ) output += `${" ".repeat((indentLevel + 1) * 4)}throw;\n`;
         output += `${pad}}`;
       }
@@ -247,6 +262,96 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
 
   private blockEndsInThrow(block: BlockNode): boolean {
     return block.statements.at(-1)?.kind === AstKind.Throw;
+  }
+
+  /**
+   * When no authoritative return type exists, derive a display type from the
+   * widths of the returned values. Integer widths are trustworthy (they come
+   * from load sizes and register classes); anything else stays `auto` rather
+   * than guessing.
+   */
+  private inferredValueReturnType(body: BlockNode): string {
+    const returns: ReturnNode[] = [];
+    const collect = (node: AstNode): void => {
+      if (node.kind === AstKind.Return && (node as ReturnNode).expr) {
+        returns.push(node as ReturnNode);
+        return;
+      }
+      const lists: AstNode[][] = [];
+      for (const value of Object.values(node as any)) {
+        if (Array.isArray(value)) lists.push(value as AstNode[]);
+        else if (
+          value && typeof value === "object" &&
+          Array.isArray((value as any).statements)
+        ) {
+          lists.push((value as any).statements);
+        }
+      }
+      for (const list of lists) for (const child of list) collect(child);
+    };
+    for (const statement of body.statements) collect(statement);
+
+    let bits = 0;
+    for (const node of returns) {
+      const width = this.integerExpressionBits(node.expr as ExprNode);
+      if (width === undefined) return "auto";
+      bits = Math.max(bits, width);
+    }
+    if (bits === 0) return "auto";
+    return bits <= 32 ? "int" : "int64_t";
+  }
+
+  /**
+   * Bit width of an integer-valued expression, or undefined when any part
+   * could be a pointer, aggregate, or unknown-typed value.
+   */
+  private integerExpressionBits(
+    node: ExprNode | undefined,
+  ): number | undefined {
+    if (!node) return undefined;
+    const typeBits = (type: any): number | undefined => {
+      if (!type || type.isPointer || type.isArray) return undefined;
+      const name = String(type.name ?? "");
+      const width = Number(type.bits ?? type.size ?? 0);
+      if (
+        !/^u?int[0-9]+_t$/.test(name) && name !== "int" && name !== "bool"
+      ) {
+        return undefined;
+      }
+      return Number.isFinite(width) && width > 0 && width <= 64
+        ? width
+        : undefined;
+    };
+    const own = typeBits((node as any).typeInfo);
+    if (own !== undefined) return own;
+    switch (node.kind) {
+      case AstKind.Const: {
+        const value = (node as ConstExpr).value;
+        return typeof value === "number" && Number.isInteger(value)
+          ? (Math.abs(value) <= 0x7fffffff ? 32 : 64)
+          : undefined;
+      }
+      case AstKind.VarRef: {
+        const raw = (node as VarRefExpr).name;
+        const declared = this.variableTypes.get(this.aliases.get(raw) || raw);
+        if (declared === "int" || declared === "bool") return 32;
+        const match = declared?.match(/^u?int([0-9]+)_t$/);
+        return match ? Number(match[1]) : undefined;
+      }
+      case AstKind.Binary: {
+        const left = this.integerExpressionBits((node as any).left);
+        const right = this.integerExpressionBits((node as any).right);
+        return left !== undefined && right !== undefined
+          ? Math.max(left, right)
+          : undefined;
+      }
+      case AstKind.Unary:
+        return this.integerExpressionBits((node as any).operand);
+      case AstKind.Cast:
+        return this.integerExpressionBits((node as any).expr);
+      default:
+        return undefined;
+    }
   }
 
   private hasValueReturn(node: AstNode): boolean {

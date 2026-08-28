@@ -40,7 +40,10 @@ import { MemoryLiftingPass } from "./passes/MemoryLiftingPass.ts";
 import { ArchModel } from "./arch/ArchUtils.ts";
 import { DeadCodeElimPass } from "./passes/DeadCodeElimPass.ts";
 import { CilStackRecovery } from "./analysis/CilStackRecovery.ts";
-import { recoverCPlusPlusRuntimeSemantics } from "./semantics/CPlusPlus.ts";
+import {
+  recoverCPlusPlusRuntimeSemantics,
+  splitCatchSelectorDispatch,
+} from "./semantics/CPlusPlus.ts";
 
 const log = new Logger("main");
 declare var r2: R2Pipe;
@@ -256,6 +259,7 @@ function decompileOne(
       r2Client.findCPlusPlusFunction(name);
   if (/^(?:cpp|c\+\+|cxx)$/.test(lang)) {
     recoverCPlusPlusRuntimeSemantics(astFn.body, cPlusPlusResolver);
+    splitCatchSelectorDispatch(astFn.body);
   }
 
   new TypePropagator({
@@ -453,7 +457,10 @@ function pdq(arg: string): boolean {
             runDecompiler({ targetAddr: cur });
           }
         } catch (e) {
-          r2.log("Error determining current offset: " + e);
+          r2.log(
+            "Error determining current offset: " + e +
+              ((e as any)?.stack ? "\n" + (e as any).stack : ""),
+          );
         }
         break;
       case "f":
@@ -469,7 +476,10 @@ function pdq(arg: string): boolean {
             runDecompiler({ targetAddr: cur });
           }
         } catch (e) {
-          r2.log("Error determining current offset: " + e);
+          r2.log(
+            "Error determining current offset: " + e +
+              ((e as any)?.stack ? "\n" + (e as any).stack : ""),
+          );
         }
         break;
       case "a":
@@ -495,7 +505,7 @@ function pdq(arg: string): boolean {
         r2.log("pdqe.key=value  : set value for key");
         r2.log("pdqe.key=?      : show possible values for key");
         r2.log(
-          "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|dart|java|js|csharp], humanize=[true|false] (symbol cleanup; default on for cpp/swift/dart/java/js/csharp), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
+          "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|dart|java|js|csharp], humanize=[true|false] (symbol cleanup; default on for cpp/swift/dart/java/js/csharp), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), trycatch=[true|false] (use exception-region facts to synthesize try/catch; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:

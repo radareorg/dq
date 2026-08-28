@@ -38,7 +38,11 @@ export class AstFixup {
    * source-level local assignments. Calls and control-flow joins terminate a
    * propagation region so values are never guessed across clobbers or paths.
    */
-  propagateRegisterTemporaries(stmts: AstNode[], arch: ArchModel): void {
+  propagateRegisterTemporaries(
+    stmts: AstNode[],
+    arch: ArchModel,
+    removeDeadAssignments = true,
+  ): void {
     const processList = (
       list: AstNode[],
       incoming = new Map<string, any>(),
@@ -133,6 +137,12 @@ export class AstFixup {
           continue;
         }
 
+        // A label is a control-flow join: other paths reach here with their
+        // own register values, so nothing recorded upstream may flow past it.
+        if (stmt.kind === AstKind.Label) {
+          values.clear();
+          continue;
+        }
         this.substituteRegisters(stmt, values, arch);
         if (this.containsCall(stmt) || stmt.kind === AstKind.Goto) {
           values.clear();
@@ -141,7 +151,103 @@ export class AstFixup {
     };
 
     processList(stmts);
-    this.removeUnreadRegisterAssignments(stmts, arch);
+    if (removeDeadAssignments) {
+      this.removeUnreadRegisterAssignments(stmts, arch);
+    }
+  }
+
+  /**
+   * Name stack-object addresses. An `add x0, sp, 32` materializing the
+   * address of a frame object renders as raw pointer arithmetic; when the
+   * function's variable table has a slot at that exact sp offset, the
+   * arithmetic is that variable's address: `(sp + 32)` becomes `&var_20h`
+   * and `*(sp + 32)` becomes `var_20h`.
+   */
+  resolveStackAddresses(
+    stmts: AstNode[],
+    isStackPointer: (name: string) => boolean,
+    variableAtOffset: (offset: number) => string | undefined,
+  ): void {
+    const rewrite = (node: any): any => {
+      if (!node || typeof node !== "object") return node;
+      if (Array.isArray(node)) {
+        for (let index = 0; index < node.length; index++) {
+          node[index] = rewrite(node[index]);
+        }
+        return node;
+      }
+      for (const key of Object.keys(node)) {
+        const value = (node as any)[key];
+        if (value && typeof value === "object") {
+          (node as any)[key] = rewrite(value);
+        }
+      }
+      if (node.kind === AstKind.Deref) {
+        const inner = (node as MemExpr).expr as any;
+        const name = this.stackVariableFor(
+          inner,
+          isStackPointer,
+          variableAtOffset,
+        );
+        if (name) return new VarRefExpr(node.addrRange, name, node.typeInfo);
+        return node;
+      }
+      if (node.kind === AstKind.Binary) {
+        const name = this.stackVariableFor(
+          node,
+          isStackPointer,
+          variableAtOffset,
+        );
+        if (name) {
+          return new UnaryExpr(
+            node.addrRange,
+            UnaryOperator.AddressOf,
+            new VarRefExpr(node.addrRange, name),
+          );
+        }
+      }
+      return node;
+    };
+    rewrite(stmts);
+  }
+
+  /** The variable name for `sp + K` shapes, when a slot sits exactly at K. */
+  private stackVariableFor(
+    node: any,
+    isStackPointer: (name: string) => boolean,
+    variableAtOffset: (offset: number) => string | undefined,
+  ): string | undefined {
+    if (!node || node.kind !== AstKind.Binary) return undefined;
+    const binary = node as BinaryExpr;
+    if (String(binary.op) !== "+") return undefined;
+    if (binary.right?.kind !== AstKind.Const) return undefined;
+    const offset = (binary.right as any).value;
+    if (typeof offset !== "number" || offset < 0) return undefined;
+
+    // Direct form: `sp + K` against the post-prologue stack pointer.
+    if (binary.left?.kind === AstKind.VarRef) {
+      const base = (binary.left as VarRefExpr).name;
+      if (!isStackPointer(base)) return undefined;
+      return variableAtOffset(offset);
+    }
+    // Entry-relative form after constant folding of the prologue
+    // adjustment: `(sp - F) + K` where F is the frame size. The variable
+    // table is post-prologue-relative, so the slot offset is K when the
+    // address stays inside the frame (K < F).
+    if (binary.left?.kind === AstKind.Binary) {
+      const inner = binary.left as BinaryExpr;
+      if (
+        String(inner.op) === "-" &&
+        inner.left?.kind === AstKind.VarRef &&
+        isStackPointer((inner.left as VarRefExpr).name) &&
+        inner.right?.kind === AstKind.Const &&
+        typeof (inner.right as any).value === "number" &&
+        offset < (inner.right as any).value
+      ) {
+        return variableAtOffset(offset);
+      }
+    }
+    return undefined;
   }
 
   /**
@@ -424,10 +530,14 @@ export class AstFixup {
   private removeUnreadRegisterAssignments(
     stmts: AstNode[],
     arch: ArchModel,
+    scope?: AstNode[],
   ): void {
+    // Liveness must consider the whole function: a branch may set a register
+    // that a shared labeled tail in the parent (or a sibling arm) reads.
+    const root = scope ?? stmts;
     for (const stmt of stmts) {
       for (const child of this.childStatementLists(stmt)) {
-        this.removeUnreadRegisterAssignments(child, arch);
+        this.removeUnreadRegisterAssignments(child, arch, root);
       }
     }
 
@@ -440,15 +550,29 @@ export class AstFixup {
       if (!arch.isRegister(name) || this.containsCall(assignment.value)) {
         continue;
       }
-      const reads = this.collectReadVarRefs(
-        stmts.filter((other) => other !== stmt),
-      );
+      const reads = this.collectReadVarRefsExcluding(root, stmt);
       if (
         !Array.from(arch.aliasesOf(name)).some((alias) => reads.has(alias))
       ) {
         stmts.splice(i, 1);
       }
     }
+  }
+
+  /** All register reads in the tree, skipping one statement's own node. */
+  private collectReadVarRefsExcluding(
+    root: AstNode[],
+    excluded: AstNode,
+  ): Set<string> {
+    const reads = new Set<string>();
+    const visit = (nodes: AstNode[]): void => {
+      for (const node of nodes) {
+        if (node === excluded) continue;
+        for (const name of this.collectReadVarRefs(node)) reads.add(name);
+      }
+    };
+    visit(root);
+    return reads;
   }
 
   /**

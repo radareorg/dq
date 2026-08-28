@@ -276,8 +276,8 @@ assert(
   );
 }
 
-// Unknown value returns use C++ return-type deduction, which is valid source
-// and avoids claiming that a value-returning function is void.
+// A value return whose width is provable from its leaves (integer constants,
+// sized loads) names the integer type instead of hiding it behind auto.
 {
   const fn = new FunctionNode(
     range,
@@ -301,8 +301,30 @@ assert(
   );
   const text = new CPlusPlusCodeGenerator(true).generateFunction(fn);
   assert(
+    "integer-width value returns name the int type",
+    text.startsWith("int mystery() {") && text.includes("return (1 + 2);"),
+  );
+}
+
+// Unknown value returns use C++ return-type deduction, which is valid source
+// and avoids claiming that a value-returning function is void.
+{
+  const fn = new FunctionNode(
+    range,
+    "mystery2",
+    {
+      name: "mystery2",
+      returnType: { name: "void" },
+      parameters: [],
+    } as any,
+    new BlockNode(range, [
+      new ReturnNode(range, new VarRefExpr(range, "opaque")),
+    ]),
+  );
+  const text = new CPlusPlusCodeGenerator(true).generateFunction(fn);
+  assert(
     "value-returning functions with unknown types use auto",
-    text.startsWith("auto mystery() {") && text.includes("return (1 + 2);"),
+    text.startsWith("auto mystery2() {"),
   );
 }
 

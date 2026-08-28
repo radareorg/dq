@@ -23,19 +23,26 @@ import {
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { IROpcode } from "../ir/IR.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
 
 export class ConstPropPass implements OptimizationPass {
   name = "ConstProp";
   private log = new Logger("ConstPropPass");
+  private arch = ArchModel.fromRegisterProfile();
 
   apply(fn: IRFunction): void {
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
-    const constMap = new Map<string, number>();
-    let changed: boolean;
-    do {
-      changed = false;
-      for (const block of fn.basicBlocks.values()) {
+    // Constants are tracked per basic block. Sharing one map across blocks
+    // silently assumes a particular traversal order at joins, which selects
+    // semantics we have not proved (P0.2).
+    for (const block of fn.basicBlocks.values()) {
+      let changed: boolean;
+      do {
+        changed = false;
+        // Each sweep restarts from an empty map: block entry has no known
+        // constants, and a stale end-of-block value must not reach the top.
+        const constMap = new Map<string, number>();
         for (const inst of block.instructions) {
           if (
             instructionHasUnknownEffect(inst) ||
@@ -56,7 +63,28 @@ export class ConstPropPass implements OptimizationPass {
             changed = true;
           }
 
-          // 2) If instruction is simple assign of constant to register, record it
+          // 2) Propagate constants in this instruction’s expression before
+          // its own writes take effect.
+          const propagated = this.propagateConstants(inst.expr, constMap);
+          if (propagated !== inst.expr) {
+            inst.expr = propagated;
+            changed = true;
+          }
+
+          // 3) A call may rewrite every caller-saved register; a pre-call
+          // constant must not survive into post-call uses (P0.4).
+          if (inst.opcode === IROpcode.Call) {
+            for (const reg of constMap.keys()) {
+              if (!this.arch.isCalleeSavedRegister(reg)) constMap.delete(reg);
+            }
+            continue;
+          }
+
+          // 4) Record constant register assignments; any other write to a
+          // register kills its known constant.
+          for (const reg of this.writtenRegisters(inst)) {
+            constMap.delete(reg);
+          }
           if (
             inst.opcode === IROpcode.Assign &&
             inst.operands.length === 1 &&
@@ -64,24 +92,35 @@ export class ConstPropPass implements OptimizationPass {
           ) {
             const dstOp = inst.operands[0];
             if (dstOp instanceof IRRegister) {
-              const reg = dstOp.name;
-              const val = inst.expr.constant.value as number;
-              if (constMap.get(reg) !== val) {
-                constMap.set(reg, val);
-                changed = true;
-              }
+              // Recording is not progress by itself: every sweep rebuilds the
+              // map, so only expression rewrites drive another iteration.
+              constMap.set(dstOp.name, inst.expr.constant.value as number);
             }
           }
+        }
+      } while (changed);
+    }
+  }
 
-          // 3) Propagate constants in this instruction’s expression
-          const propagated = this.propagateConstants(inst.expr, constMap);
-          if (propagated !== inst.expr) {
-            inst.expr = propagated;
-            changed = true;
-          }
+  /** Every register name this instruction may write. */
+  private writtenRegisters(inst: {
+    opcode: IROpcode;
+    operands: unknown[];
+  }): string[] {
+    const written: string[] = [];
+    const first = inst.operands?.[0];
+    if (first instanceof IRRegister) written.push(first.name);
+    for (const effect of instructionExprs(inst as any)) {
+      if (effect instanceof AssignExpression) {
+        const dst = effect.dst as unknown;
+        if (dst instanceof RegisterExpression) {
+          written.push(dst.register.name);
+        } else if (dst instanceof IRRegister) {
+          written.push(dst.name);
         }
       }
-    } while (changed);
+    }
+    return written;
   }
 
   /** Recursively fold constant subexpressions into single ConstantExpressions */

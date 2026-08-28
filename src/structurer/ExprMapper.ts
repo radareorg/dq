@@ -802,6 +802,14 @@ export class ExprMapper {
       ) {
         return undefined;
       }
+      // A call rewrites every caller-saved register, so a pre-call constant
+      // (typically the call's own argument) must not resolve a post-call use.
+      if (
+        inst.opcode === IROpcode.Call &&
+        !this.archModel().isCalleeSavedRegister(regName)
+      ) {
+        return undefined;
+      }
       if (!(inst.expr instanceof AssignExpression)) continue;
       const dst = inst.expr.dst;
       if (!(dst instanceof RegisterExpression)) continue;
@@ -826,7 +834,9 @@ export class ExprMapper {
    * offset or whitespace, whose address-of would be malformed or misleading.
    */
   private isCleanSymbolName(name: string): boolean {
-    return /^[A-Za-z_][A-Za-z0-9_.]*$/.test(name);
+    // C++ symbols keep their qualified form (vtable.geometry::Rectangle.0);
+    // each language renderer normalizes identifiers on output.
+    return /^[A-Za-z_][A-Za-z0-9_.:]*$/.test(name) && !/:{3,}/.test(name);
   }
 
   private nameForAddress(addr: number): string | undefined {

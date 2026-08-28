@@ -4,17 +4,23 @@ import {
   AssignmentNode,
   AstKind,
   AstNode,
+  BinaryExpr,
   BlockNode,
   CallExpr,
+  ConstExpr,
   ExprNode,
   ExprStmtNode,
+  GotoNode,
   IfNode,
+  LabelNode,
   LoopNode,
+  MemExpr,
   SwitchNode,
   ThrowNode,
   TryNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { CPlusPlusFunctionFact } from "./CPlusPlusTypes.ts";
 
 export type CPlusPlusFunctionResolver = (
@@ -22,19 +28,40 @@ export type CPlusPlusFunctionResolver = (
   name: string,
 ) => CPlusPlusFunctionFact | undefined;
 
+/** A statement position inside its owning list, for cross-list backward scans. */
+type StatementSlot = { list: AstNode[]; index: number };
+
 /** Fold ABI exception machinery only when the source operation is provable. */
 export function recoverCPlusPlusRuntimeSemantics(
   body: BlockNode,
   resolve: CPlusPlusFunctionResolver,
 ): void {
-  const visit = (statements: AstNode[]): void => {
+  const visit = (statements: AstNode[], outer: StatementSlot[]): void => {
     for (let index = 0; index < statements.length; index++) {
       const statement = statements[index];
-      for (const child of childLists(statement)) visit(child);
+      // A protected region's throw sequence may begin before the TryNode:
+      // ExceptionSynthesizer wraps only the LSDA range, so the exception
+      // object allocation and its initializing store can sit immediately
+      // before the try in the parent list. Give the try body that backward
+      // context; other child regions scan only their own statements.
+      const beforeHere: StatementSlot[] = [];
+      for (let prior = index - 1; prior >= 0; prior--) {
+        beforeHere.push({ list: statements, index: prior });
+      }
+      const context = [...beforeHere, ...outer];
+      if (statement.kind === AstKind.Try) {
+        const region = statement as TryNode;
+        visit(region.tryBlock.statements, context);
+        if (region.catchBlock) visit(region.catchBlock.statements, []);
+        if (region.finallyBlock) visit(region.finallyBlock.statements, []);
+      } else {
+        for (const child of childLists(statement)) visit(child, []);
+      }
 
       const call = expressionCall(statement);
       if (!call) continue;
       const runtime = normalizedRuntimeName(call.func);
+      let removedBefore: number | false = false;
       if (runtime === "__cxa_throw") {
         const constructorIndex = findExceptionConstructor(
           statements,
@@ -69,6 +96,14 @@ export function recoverCPlusPlusRuntimeSemantics(
             ),
           );
           index = constructorIndex;
+        } else if (
+          // The fold rebuilds this list's own backward slots; passing
+          // `context` here would duplicate them and corrupt the splices.
+          (removedBefore = foldScalarThrow(statements, index, outer)) !==
+            false
+        ) {
+          // Statements consumed before the throw shift its position left.
+          index -= removedBefore;
         } else {
           statements[index] = new ThrowNode(
             statement.addrRange,
@@ -90,7 +125,584 @@ export function recoverCPlusPlusRuntimeSemantics(
       }
     }
   };
-  visit(body.statements);
+  visit(body.statements, []);
+}
+
+/**
+ * Recover `throw <value>` from the register-level Itanium sequence
+ * `p = __cxa_allocate_exception(n); *p = value; __cxa_throw(p, typeinfo, 0)`.
+ * The compiler emits this shape for scalar and trivially-copyable throws that
+ * need no constructor call. The initializing store may precede the TryNode
+ * the throw was structured into, so the scan walks the provided backward
+ * context across that boundary.
+ */
+function foldScalarThrow(
+  statements: AstNode[],
+  throwIndex: number,
+  context: StatementSlot[],
+): number | false {
+  const throwStatement = statements[throwIndex];
+  const throwCall = expressionCall(throwStatement);
+  if (!throwCall) return false;
+
+  const scan: StatementSlot[] = [];
+  for (let prior = throwIndex - 1; prior >= 0; prior--) {
+    scan.push({ list: statements, index: prior });
+  }
+  scan.push(...context);
+
+  // Locate the exception-object store `*(reg) = value` and the allocation.
+  // Statements between the throw and the store must be provable ABI setup;
+  // anything else means this is not a self-contained throw sequence. Past
+  // the store, only the stored value's own definition and the allocation
+  // itself are consumed, so unrelated earlier assignments stay untouched.
+  let store: StatementSlot | undefined;
+  let storeBase: string | undefined;
+  let storeValue: ExprNode | undefined;
+  let sawAllocation = containsAllocationCall(throwCall.args[0]);
+  const consumed: StatementSlot[] = [];
+  for (let step = 0; step < 10 && step < scan.length; step++) {
+    if (
+      store && sawAllocation && storeValue &&
+      storeValue.kind !== AstKind.VarRef
+    ) {
+      break;
+    }
+    const slot = scan[step];
+    const candidate = slot.list[slot.index];
+    // A previous fold may have spliced the owning list; a stale slot must
+    // stop the scan rather than fault.
+    if (!candidate) break;
+    if (candidate.kind === AstKind.Label) continue;
+    if (candidate.kind === AstKind.Assignment) {
+      const assignment = candidate as AssignmentNode;
+      if (!store) {
+        if (assignment.target.kind === AstKind.Deref) {
+          const base = (assignment.target as MemExpr).expr;
+          if (base.kind !== AstKind.VarRef) return false;
+          store = slot;
+          storeBase = (base as VarRefExpr).name;
+          storeValue = assignment.value;
+          consumed.push(slot);
+          continue;
+        }
+        if (isThrowAbiSetup(candidate)) {
+          // Register-only typeinfo/size setup between store and throw is
+          // part of the throw ABI sequence and dies with it.
+          consumed.push(slot);
+          continue;
+        }
+        return false;
+      }
+      if (
+        storeValue?.kind === AstKind.VarRef &&
+        assignment.target.kind === AstKind.VarRef &&
+        (assignment.target as VarRefExpr).name ===
+          (storeValue as VarRefExpr).name &&
+        !containsCall(assignment.value)
+      ) {
+        // Resolve the stored register through its immediately preceding
+        // definition.
+        storeValue = assignment.value;
+        consumed.push(slot);
+        continue;
+      }
+      if (
+        assignment.target.kind === AstKind.VarRef &&
+        (assignment.target as VarRefExpr).name === storeBase &&
+        isThrowAbiSetup(candidate)
+      ) {
+        // The allocation-size setup reuses the register later holding the
+        // exception object (`x0 = 16; x0 = alloc(); *(x0) = v`).
+        consumed.push(slot);
+        continue;
+      }
+      // An unrelated earlier assignment: stop scanning, keep it.
+      break;
+    }
+    if (candidate.kind === AstKind.ExprStmt) {
+      const call = expressionCall(candidate);
+      if (
+        call &&
+        (normalizedRuntimeName(call.func) === "__cxa_allocate_exception" ||
+          containsAllocationCall(call))
+      ) {
+        sawAllocation = true;
+        consumed.push(slot);
+        continue;
+      }
+      if (store) break;
+      return false;
+    }
+    break;
+  }
+  if (!store || !storeValue || !sawAllocation) return false;
+  if (containsCall(storeValue)) return false;
+
+  const thrown = storeValue.kind === AstKind.VarRef
+    ? new VarRefExpr(throwStatement.addrRange, (storeValue as VarRefExpr).name)
+    : storeValue;
+  statements[throwIndex] = new ThrowNode(
+    [store.list[store.index].addrRange[0], throwStatement.addrRange[1]],
+    thrown,
+  );
+
+  // Remove consumed statements per owning list, highest index first, so the
+  // throw's own position (already replaced) stays valid.
+  const byList = new Map<AstNode[], number[]>();
+  for (const slot of consumed) {
+    const indexes = byList.get(slot.list) ?? [];
+    indexes.push(slot.index);
+    byList.set(slot.list, indexes);
+  }
+  for (const [list, indexes] of byList) {
+    for (const index of indexes.sort((left, right) => right - left)) {
+      list.splice(index, 1);
+    }
+  }
+  return (byList.get(statements) ?? []).filter((index) => index < throwIndex)
+    .length;
+}
+
+/**
+ * Give each catch clause of a shared Itanium landing pad its own body.
+ *
+ * The personality routine hands the pad an exception object and a type
+ * selector; the pad spills both and dispatches on selector comparisons whose
+ * constants are the LSDA type-filter indexes carried on the clauses. Without
+ * splitting, the printer must show the whole pad once per clause, which
+ * duplicates statements and labels. Several protected regions may also route
+ * their pads into one dispatch tail with gotos; those catch bodies get the
+ * split clause bodies as well, replacing the dangling jump.
+ *
+ * Only provable shapes are rewritten: every selector comparison constant must
+ * match exactly one clause type filter, with at most one residual branch for
+ * the catch-all clause. Anything else keeps the shared pad rendering.
+ */
+export function splitCatchSelectorDispatch(body: BlockNode): void {
+  const tryNodes: TryNode[] = [];
+  collectTryNodes(body.statements, tryNodes);
+  if (tryNodes.length === 0) return;
+
+  for (const owner of tryNodes) {
+    const pad = owner.catchBlock;
+    if (!pad || pad.statements.length === 0) continue;
+    if (owner.catchClauses.length < 2) continue;
+    if (owner.catchClauses.some((clause) => clause.body)) continue;
+    const split = splitDispatchPad(pad, owner.catchClauses);
+    if (!split) continue;
+    const attach = (
+      node: TryNode,
+      preamble: AstNode[],
+    ): void => {
+      for (const clause of node.catchClauses) {
+        const shared = split.bodies.get(clauseKey(clause));
+        if (!shared) continue;
+        clause.body = new BlockNode(shared.addrRange, [
+          ...preamble,
+          ...shared.statements,
+        ]);
+      }
+      if (node.catchClauses.every((clause) => clause.body)) {
+        node.catchBlock = new BlockNode(node.catchBlock!.addrRange, []);
+      }
+    };
+    attach(owner, split.ownerPreamble);
+
+    // Route the other pads that jumped into this dispatch to the same
+    // clause bodies, keeping their own cleanup preamble.
+    for (const other of tryNodes) {
+      if (other === owner || !other.catchBlock) continue;
+      if (other.catchClauses.some((clause) => clause.body)) continue;
+      if (other.catchBlock.statements.length === 0) {
+        // A shared-pad region: its landing pad lies before the protected
+        // range and is owned by another region with the same handler.
+        if (
+          (other as any).sharedPad &&
+          clausesMatch(other.catchClauses, owner.catchClauses)
+        ) {
+          attach(other, []);
+        }
+        continue;
+      }
+      const redirect = padPreambleBeforeJump(
+        other.catchBlock,
+        split.entryAddresses,
+        split.selectorSlot,
+      );
+      if (!redirect) continue;
+      attach(other, redirect);
+    }
+  }
+  pruneUnreferencedLabels(body);
+}
+
+function clausesMatch(
+  left: TryNode["catchClauses"],
+  right: TryNode["catchClauses"],
+): boolean {
+  if (left.length !== right.length) return false;
+  const keys = new Set(right.map(clauseKey));
+  return left.every((clause) => keys.has(clauseKey(clause)));
+}
+
+function clauseKey(clause: TryNode["catchClauses"][number]): string {
+  return clause.catchAll ? "catchAll" : `filter:${clause.typeFilter}`;
+}
+
+function collectTryNodes(statements: AstNode[], found: TryNode[]): void {
+  for (const statement of statements) {
+    if (statement.kind === AstKind.Try) found.push(statement as TryNode);
+    for (const child of childLists(statement)) collectTryNodes(child, found);
+  }
+}
+
+type DispatchSplit = {
+  /** Per-clause dispatch branches (with pad tail), WITHOUT any preamble. */
+  bodies: Map<string, BlockNode>;
+  /** The owner pad's cleanup statements ahead of the dispatch. */
+  ownerPreamble: AstNode[];
+  /** Addresses jumped to by sibling pads that share this dispatch. */
+  entryAddresses: Set<number>;
+  /** Rendered name of the spilled selector slot, e.g. `*(fp - 28)`. */
+  selectorSlot: string | undefined;
+};
+
+function splitDispatchPad(
+  pad: BlockNode,
+  clauses: TryNode["catchClauses"],
+): DispatchSplit | undefined {
+  const statements = pad.statements;
+  const dispatchIndex = statements.findIndex((statement) =>
+    statement.kind === AstKind.If
+  );
+  if (dispatchIndex < 0) return undefined;
+
+  // The selector value feeding the first comparison identifies the spilled
+  // selector slot; assignments touching it are routing, not source code.
+  const selectorSlot = selectorSlotBeforeDispatch(statements, dispatchIndex);
+  const taint = new Set<string>();
+  if (selectorSlot) taint.add(selectorSlot);
+
+  const entryAddresses = new Set<number>();
+  const preamble: AstNode[] = [];
+  for (let index = 0; index < dispatchIndex; index++) {
+    const statement = statements[index];
+    if (statement.kind === AstKind.Label) {
+      entryAddresses.add(statement.addrRange[0]);
+      continue;
+    }
+    if (isSelectorPlumbing(statement, taint)) continue;
+    preamble.push(statement);
+  }
+  entryAddresses.add(statements[dispatchIndex].addrRange[0]);
+
+  const tail = statements.slice(dispatchIndex + 1);
+  const branches = new Map<string, AstNode[]>();
+  if (
+    !matchDispatchChain(
+      statements[dispatchIndex] as IfNode,
+      clauses,
+      taint,
+      branches,
+    )
+  ) {
+    return undefined;
+  }
+
+  const bodies = new Map<string, BlockNode>();
+  for (const clause of clauses) {
+    const branch = branches.get(clauseKey(clause));
+    if (!branch) return undefined;
+    const full = [...branch];
+    // A branch that falls out of the dispatch continues in the pad tail.
+    if (!endsInTerminator(branch)) full.push(...tail);
+    bodies.set(
+      clauseKey(clause),
+      new BlockNode(pad.addrRange, full),
+    );
+  }
+  return { bodies, ownerPreamble: preamble, entryAddresses, selectorSlot };
+}
+
+/**
+ * Recursively match `if (selector <cmp> K)` chains, assigning each proven
+ * branch to the clause whose LSDA type filter is K. The final residual
+ * branch belongs to the catch-all clause when one exists.
+ */
+function matchDispatchChain(
+  node: IfNode,
+  clauses: TryNode["catchClauses"],
+  taint: Set<string>,
+  branches: Map<string, AstNode[]>,
+): boolean {
+  const compare = dispatchComparison(node.condition);
+  if (!compare) return false;
+  const clause = clauses.find((candidate) =>
+    !candidate.catchAll && candidate.typeFilter === compare.filter
+  );
+  if (!clause || branches.has(clauseKey(clause))) return false;
+
+  const matchBranch = compare.equal
+    ? node.thenBlock.statements
+    : node.elseBlock?.statements ?? [];
+  const restBranch = compare.equal
+    ? node.elseBlock?.statements ?? []
+    : node.thenBlock.statements;
+  // Branch-local taint copies: writes inside one branch must not change how
+  // the sibling branch is interpreted.
+  branches.set(
+    clauseKey(clause),
+    stripSelectorPlumbing(matchBranch, new Set(taint)),
+  );
+
+  const restTaint = new Set(taint);
+  const rest = stripSelectorPlumbing(restBranch, restTaint);
+  const nested = rest.findIndex((statement) => statement.kind === AstKind.If);
+  if (
+    nested >= 0 &&
+    rest.slice(0, nested).every((statement) =>
+      statement.kind === AstKind.Label
+    ) &&
+    matchDispatchChain(rest[nested] as IfNode, clauses, restTaint, branches)
+  ) {
+    return true;
+  }
+  const catchAll = clauses.find((candidate) => candidate.catchAll);
+  if (!catchAll || branches.has(clauseKey(catchAll))) {
+    return branches.size === clauses.length;
+  }
+  branches.set(clauseKey(catchAll), rest);
+  return branches.size === clauses.length;
+}
+
+/**
+ * A selector comparison in either exact or subtraction-folded form:
+ * `(sel == K)`, `(sel != K)`, or `(sel - K) <cmp> 0` where an earlier
+ * subtraction moved the constant. `equal` tells which branch is the match.
+ */
+function dispatchComparison(
+  condition: AstNode,
+): { filter: number; equal: boolean } | undefined {
+  if (condition.kind !== AstKind.Binary) return undefined;
+  const binary = condition as BinaryExpr;
+  if (binary.op !== BinaryOperator.Eq && binary.op !== BinaryOperator.Ne) {
+    return undefined;
+  }
+  const constant = binary.right.kind === AstKind.Const
+    ? (binary.right as ConstExpr).value
+    : undefined;
+  if (typeof constant !== "number" || constant < 0) return undefined;
+  let filter = constant;
+  if (constant === 0 && binary.left.kind === AstKind.Binary) {
+    const left = binary.left as BinaryExpr;
+    if (
+      left.op === BinaryOperator.Sub && left.right.kind === AstKind.Const &&
+      typeof (left.right as ConstExpr).value === "number"
+    ) {
+      filter = (left.right as ConstExpr).value as number;
+    } else {
+      return undefined;
+    }
+  }
+  if (filter <= 0) return undefined;
+  return { filter, equal: binary.op === BinaryOperator.Eq };
+}
+
+/** The spilled slot whose value the dispatch head compares, if provable. */
+function selectorSlotBeforeDispatch(
+  statements: AstNode[],
+  dispatchIndex: number,
+): string | undefined {
+  for (let index = dispatchIndex - 1; index >= 0; index--) {
+    const statement = statements[index];
+    if (statement.kind !== AstKind.Assignment) continue;
+    const assignment = statement as AssignmentNode;
+    if (
+      assignment.target.kind === AstKind.VarRef &&
+      assignment.value.kind === AstKind.Deref
+    ) {
+      return assignment.value.toString();
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether the statement only routes the selector value: an assignment whose
+ * source is tainted by the selector slot or whose target already is. Tainted
+ * target names propagate so copy chains (`x8 = *(slot); v = x8; x8 = v - 2`)
+ * disappear entirely.
+ */
+function isSelectorPlumbing(statement: AstNode, taint: Set<string>): boolean {
+  if (statement.kind !== AstKind.Assignment) return false;
+  const assignment = statement as AssignmentNode;
+  const reads = expressionIdentifiers(assignment.value);
+  const tainted = reads.some((name) => taint.has(name)) ||
+    taint.has(assignment.value.toString());
+  const targetName = assignment.target.kind === AstKind.VarRef
+    ? (assignment.target as VarRefExpr).name
+    : assignment.target.toString();
+  if (tainted) {
+    taint.add(targetName);
+    return true;
+  }
+  if (taint.has(targetName)) {
+    if (assignment.target.kind === AstKind.Deref) {
+      // A spill INTO the selector slot is routing; the slot still carries
+      // the selector afterwards.
+      return true;
+    }
+    // A fresh write into a tainted register ends its selector role.
+    taint.delete(targetName);
+  }
+  return false;
+}
+
+function stripSelectorPlumbing(
+  statements: AstNode[],
+  taint: Set<string>,
+): AstNode[] {
+  const kept: AstNode[] = [];
+  for (const statement of statements) {
+    if (!isSelectorPlumbing(statement, taint)) kept.push(statement);
+  }
+  return kept;
+}
+
+/** Identifier-ish leaves of an expression, e.g. `x8`, `*(fp - 28)`. */
+function expressionIdentifiers(node: AstNode | undefined): string[] {
+  if (!node) return [];
+  if (node.kind === AstKind.VarRef) return [(node as VarRefExpr).name];
+  if (node.kind === AstKind.Deref) return [node.toString()];
+  if (node.kind === AstKind.Binary) {
+    return [
+      ...expressionIdentifiers((node as BinaryExpr).left),
+      ...expressionIdentifiers((node as BinaryExpr).right),
+    ];
+  }
+  if (node.kind === AstKind.Unary || node.kind === AstKind.Cast) {
+    return expressionIdentifiers((node as any).operand ?? (node as any).expr);
+  }
+  return [];
+}
+
+function endsInTerminator(statements: AstNode[]): boolean {
+  const last = statements[statements.length - 1];
+  return last !== undefined &&
+    (last.kind === AstKind.Return || last.kind === AstKind.Throw ||
+      last.kind === AstKind.Goto);
+}
+
+/**
+ * For a pad that spills its own state and jumps into the shared dispatch:
+ * the statements to keep ahead of each shared clause body. Returns
+ * undefined when the pad does anything else, so it keeps its own body.
+ */
+function padPreambleBeforeJump(
+  pad: BlockNode,
+  entryAddresses: Set<number>,
+  selectorSlot: string | undefined,
+): AstNode[] | undefined {
+  const taint = new Set<string>();
+  if (selectorSlot) taint.add(selectorSlot);
+  const kept: AstNode[] = [];
+  let jumped = false;
+  for (const statement of pad.statements) {
+    if (jumped) {
+      // Anything after the dispatch jump is unreachable routing residue.
+      continue;
+    }
+    if (statement.kind === AstKind.Goto) {
+      if (!entryAddresses.has((statement as GotoNode).target)) {
+        return undefined;
+      }
+      jumped = true;
+      continue;
+    }
+    if (statement.kind === AstKind.Label) continue;
+    if (isSelectorSpill(statement, selectorSlot)) continue;
+    if (statement.kind === AstKind.Assignment || isCallStatement(statement)) {
+      kept.push(statement);
+      continue;
+    }
+    return undefined;
+  }
+  return jumped ? kept : undefined;
+}
+
+/** A write into the shared dispatch's spilled selector slot, or its feeder. */
+function isSelectorSpill(
+  statement: AstNode,
+  selectorSlot: string | undefined,
+): boolean {
+  if (!selectorSlot || statement.kind !== AstKind.Assignment) return false;
+  const assignment = statement as AssignmentNode;
+  return assignment.target.kind === AstKind.Deref &&
+    assignment.target.toString() === selectorSlot;
+}
+
+function isCallStatement(statement: AstNode): boolean {
+  return statement.kind === AstKind.ExprStmt &&
+    (statement as ExprStmtNode).expr?.kind === AstKind.Call;
+}
+
+/** Remove labels that no goto in the function references any longer. */
+function pruneUnreferencedLabels(body: BlockNode): void {
+  const targets = new Set<string>();
+  const collectTargets = (statements: AstNode[]): void => {
+    for (const statement of statements) {
+      if (statement.kind === AstKind.Goto) {
+        targets.add((statement as GotoNode).label);
+      }
+      for (const child of allChildLists(statement)) collectTargets(child);
+    }
+  };
+  const prune = (statements: AstNode[]): void => {
+    for (let index = statements.length - 1; index >= 0; index--) {
+      const statement = statements[index];
+      if (
+        statement.kind === AstKind.Label &&
+        !targets.has((statement as LabelNode).name)
+      ) {
+        statements.splice(index, 1);
+        continue;
+      }
+      for (const child of allChildLists(statement)) prune(child);
+    }
+  };
+  collectTargets(body.statements);
+  prune(body.statements);
+}
+
+/** childLists plus the split clause bodies, which hold shared statements. */
+function allChildLists(node: AstNode): AstNode[][] {
+  const lists = childLists(node);
+  if (node.kind === AstKind.Try) {
+    for (const clause of (node as TryNode).catchClauses) {
+      if (clause.body) lists.push(clause.body.statements);
+    }
+  }
+  return lists;
+}
+
+/** Whether the expression is or nests a `__cxa_allocate_exception` call. */
+function containsAllocationCall(node: AstNode | undefined): boolean {
+  if (!node) return false;
+  if (node.kind === AstKind.Call) {
+    const call = node as CallExpr;
+    if (normalizedRuntimeName(call.func) === "__cxa_allocate_exception") {
+      return true;
+    }
+    return call.args.some(containsAllocationCall);
+  }
+  if (node.kind === AstKind.Cast || node.kind === AstKind.Deref) {
+    return containsAllocationCall((node as any).expr);
+  }
+  if (node.kind === AstKind.Unary) {
+    return containsAllocationCall((node as any).operand);
+  }
+  return false;
 }
 
 function findExceptionConstructor(
@@ -100,6 +712,7 @@ function findExceptionConstructor(
 ): number {
   const first = Math.max(0, throwIndex - 8);
   for (let index = throwIndex - 1; index >= first; index--) {
+    if (statements[index].kind === AstKind.Label) continue;
     const call = expressionCall(statements[index]);
     if (call) {
       const constructor = resolve(call.targetAddr, call.func);

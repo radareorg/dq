@@ -30,6 +30,7 @@ export class Config {
     "lang": "C",
     "analysis.reachingdefs": true,
     "analysis.loops": true,
+    "trycatch": true,
     "inline.gotos": 5,
     "export": true,
     "output.format": "plain", // plain|json|offset|chelpers
@@ -57,6 +58,7 @@ export class Config {
     "elide.arc": ["true", "false"],
     "analysis.reachingdefs": ["true", "false"],
     "analysis.loops": ["true", "false"],
+    "trycatch": ["true", "false"],
     "export": ["true", "false"],
     "output.format": ["plain", "json", "offset", "chelpers"],
   };

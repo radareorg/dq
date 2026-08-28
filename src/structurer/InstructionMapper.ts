@@ -1385,10 +1385,13 @@ export class InstructionMapper {
           }
         }
         // The recovered prototype fixes the arity for non-variadic
-        // functions; drop over-recovered trailing arguments.
+        // functions; drop over-recovered trailing arguments. An EMPTY
+        // parameter list is K&R-style "unspecified" (the type database
+        // carries `void __cxa_throw()` for several runtime helpers), so it
+        // must not erase recovered arguments.
         const variadic = ftype.args.some((a: any) => a?.type === "...");
         if (
-          !isObjCMessage && !variadic &&
+          !isObjCMessage && !variadic && ftype.args.length > 0 &&
           callNode.args.length > ftype.args.length
         ) {
           callNode.args = callNode.args.slice(0, ftype.args.length);

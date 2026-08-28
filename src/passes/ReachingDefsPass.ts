@@ -178,6 +178,7 @@ export class ReachingDefsPass {
         const regs = new Map<string, IRExpression | null>(inRegs);
         const mem = new Map<string, IRExpression | null>(inMem);
         for (const inst of bb.instructions) {
+          this.applyCallClobbers(inst, regs);
           if (this.killConditionalDef(inst, regs)) continue;
           if (this.applyNonLinearEffects(inst, regs, mem)) continue;
           if (inst.expr instanceof AssignExpression) {
@@ -265,6 +266,7 @@ export class ReachingDefsPass {
       const mem = new Map(inState.mem);
       for (const inst of bb.instructions) {
         snapshots.set(inst.addr, { regs: new Map(regs), mem: new Map(mem) });
+        this.applyCallClobbers(inst, regs);
         if (this.killConditionalDef(inst, regs)) continue;
         if (this.applyNonLinearEffects(inst, regs, mem)) continue;
         if (inst.expr instanceof AssignExpression) {
@@ -346,6 +348,30 @@ export class ReachingDefsPass {
    * every destination written by either arm, because choosing one arm during
    * dataflow would invent a deterministic reaching value.
    */
+  /**
+   * A call may write any register the ABI does not preserve. Without proof of
+   * the callee's behavior, every caller-saved register value must die at the
+   * call, including argument registers whose pre-call constants would
+   * otherwise appear to survive into post-call uses (P0.4).
+   *
+   * Tracked stack slots are kept: they are only invalidated by explicit
+   * aliasing stores today, and dropping all of them at every call would
+   * discard the spilled-argument reloads this analysis exists to resolve.
+   *
+   * Explicit effects carried by the call instruction itself (a modeled
+   * result assignment, a link-register write) are applied by the normal
+   * handlers after this runs, so they survive the clobber.
+   */
+  private applyCallClobbers(
+    inst: IRInstruction,
+    regs: Map<string, IRExpression | null>,
+  ): void {
+    if (inst.opcode !== IROpcode.Call) return;
+    for (const name of regs.keys()) {
+      if (!this.arch.isCalleeSavedRegister(name)) regs.set(name, null);
+    }
+  }
+
   private applyNonLinearEffects(
     inst: IRInstruction,
     regs: Map<string, IRExpression | null>,

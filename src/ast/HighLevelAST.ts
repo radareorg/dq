@@ -441,6 +441,8 @@ export class TryNode extends AstNode {
       type?: string;
       typeFilter?: number;
       catchAll?: boolean;
+      /** Clause-specific handler body split out of a shared landing pad. */
+      body?: BlockNode;
     }> = [],
   ) {
     super(addrRange);

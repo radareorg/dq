@@ -69,6 +69,14 @@ export class ExceptionSynthesizer {
       }
     }
 
+    // A compiler may reuse one landing pad for several protected ranges,
+    // including ranges AFTER the pad. Such a region cannot be spliced into
+    // one contiguous try/catch: the pad's statements belong to an earlier
+    // region. Emit the protected range with its clauses and the shared pad
+    // address; the C++ selector-dispatch split attaches the bodies later.
+    if (handler.handler < handler.from) {
+      return this.synthesizeSharedPadRegion(statements, handler);
+    }
     const join = this.handlerJoin(statements, handler, instructions);
     if (join === undefined || join <= handler.handler) return false;
     const tryIndexes = this.indexesInRange(
@@ -144,6 +152,44 @@ export class ExceptionSynthesizer {
       undefined,
       (handler as any).clauses || [this.clauseFromHandler(handler)],
     );
+    (node as any).handlerAddr = handler.handler;
+    statements.splice(start, end - start + 1, node);
+    return true;
+  }
+
+  /**
+   * A protected range whose landing pad lies BEFORE it in the function. The
+   * pad statements are owned by the earlier region that introduced them, so
+   * this try gets an empty catch block carrying only the clause metadata and
+   * the shared pad address for the language-specific dispatch split.
+   */
+  private synthesizeSharedPadRegion(
+    statements: AstNode[],
+    handler: IRExceptionHandler,
+  ): boolean {
+    const tryIndexes = this.indexesInRange(
+      statements,
+      handler.from,
+      handler.to,
+    );
+    if (tryIndexes.length === 0) return false;
+    const start = tryIndexes[0];
+    const end = tryIndexes[tryIndexes.length - 1];
+    for (let index = start; index <= end; index++) {
+      const addr = statements[index].addrRange[0];
+      if (addr < handler.from || addr >= handler.to) return false;
+    }
+    const tryStatements = statements.slice(start, end + 1);
+    const node = new TryNode(
+      [handler.from, handler.to],
+      new BlockNode([handler.from, handler.to], tryStatements),
+      undefined,
+      new BlockNode([handler.handler, handler.handler], []),
+      undefined,
+      (handler as any).clauses || [this.clauseFromHandler(handler)],
+    );
+    (node as any).handlerAddr = handler.handler;
+    (node as any).sharedPad = true;
     statements.splice(start, end - start + 1, node);
     return true;
   }

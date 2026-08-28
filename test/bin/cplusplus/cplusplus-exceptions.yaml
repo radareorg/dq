@@ -7,8 +7,12 @@ lang: cpp
 checks:
   - matches: '\btry\s*\{'
   - has: "catch (const std::invalid_argument &"
+  - has: "catch (const int &"
+  - has: "catch (...)"
   - matches: '\bthrow\s+std::invalid_argument\s*\('
+  - matches: '\bthrow\s+7\s*;'
   - lacks: "__cxa_throw"
   - lacks: "__cxa_begin_catch"
   - lacks: "__cxa_end_catch"
+  - lacks: "unresolved exception object"
   - has: "reinterpret_cast<geometry::Rectangle *>"

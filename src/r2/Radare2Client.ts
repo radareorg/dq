@@ -15,6 +15,7 @@ import { R2Pipe } from "../r2pipe.ts";
 declare var r2: R2Pipe;
 // import * as r2pipe from "../r2pipe.ts";
 import { Logger } from "../utils/Logger.ts";
+import { GlobalConfig } from "../utils/Config.ts";
 import {
   isJNIExportName,
   jniNativeMethodPrototype,
@@ -253,6 +254,10 @@ export class Radare2Client implements Radare2Interface {
    * return no `iwj` data or non-JSON text; both degrade to an empty list.
    */
   getExceptionHandlers(addr: number): ExceptionHandlerInfo[] {
+    // `trycatch=false` hides exception metadata from the whole pipeline: no
+    // handler facts reach the IR, so no try/catch region is ever formed and
+    // landing-pad code reads as plain control flow.
+    if (GlobalConfig.getBoolean("trycatch") === false) return [];
     if (!(this as any)._exceptionHandlers) {
       const raw = this.cmdJson("iwj");
       const handlers: ExceptionHandlerInfo[] = [];
