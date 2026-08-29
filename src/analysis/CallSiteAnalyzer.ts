@@ -336,6 +336,15 @@ export class CallSiteAnalyzer {
       snapshotArgs,
       scannedArgs,
     );
+    // ABIs whose argument registers never alias the return register (win64:
+    // rcx/rdx/r8/r9 vs rax) surface a preceding call's result as a bare
+    // return-register read after `mov rdx, rax`. Substitute the producing
+    // call so the value chain stays visible.
+    {
+      const consumed = new Set<number>(recovered.consumedAddrs ?? []);
+      this.resolveReturnRegisterArgReads(recovered.args, idx, consumed);
+      if (consumed.size > 0) recovered.consumedAddrs = [...consumed];
+    }
     this.completeCoreFoundationVarargs(callInst, idx, target, recovered);
     return this.decorateJNIArgs(
       target,
@@ -363,6 +372,21 @@ export class CallSiteAnalyzer {
           confidence: "medium",
           provenance: ["scan-fallback", "stack-stores"],
           consumedAddrs: stackArgs.consumedAddrs,
+        };
+      }
+      // MSVC i386 passes arguments with `push` instead of `mov [esp+off]`.
+      const pushedArgs = this.ctx.callArgRecovery.recoverPushedArgs(
+        this.ctx.currentInsts,
+        callIdx,
+        (expr: any) => this.ctx.exprMapper.mapExpr(expr),
+        (op: any) => this.ctx.exprMapper.mapOperand(op),
+      );
+      if (pushedArgs.args.length > 0) {
+        return {
+          args: pushedArgs.args,
+          confidence: "medium",
+          provenance: ["scan-fallback", "stack-stores"],
+          consumedAddrs: pushedArgs.consumedAddrs,
         };
       }
     }
@@ -453,6 +477,11 @@ export class CallSiteAnalyzer {
       this.recoverConditionalArg(found, callIdx, argRegNames, provenance);
       args = this.ctx.callArgRecovery.buildArgList(found);
     }
+    // ABIs whose argument registers never alias the return register (win64:
+    // rcx/rdx/r8/r9 vs rax) surface a preceding call's result as a bare
+    // return-register read after `mov rdx, rax`. Substitute the producing
+    // call so the value chain stays visible.
+    this.resolveReturnRegisterArgReads(args, callIdx, consumedAddrs);
     const recovered: RecoveredArgs = {
       args,
       confidence: "low",
@@ -1300,6 +1329,35 @@ export class CallSiteAnalyzer {
       }
     }
     return mapped;
+  }
+
+  /** Replace bare return-register argument reads with the producing call. */
+  private resolveReturnRegisterArgReads(
+    args: any[],
+    callIdx: number,
+    consumedAddrs?: Set<number>,
+  ): void {
+    for (let index = 0; index < args.length; index++) {
+      const arg = args[index];
+      if (!(arg instanceof VarRefExpr)) continue;
+      if (!this.ctx.callArgRecovery.isReturnRegister(arg.name)) continue;
+      const prevCall = this.findPreviousCallResult(callIdx, arg.name);
+      if (!prevCall) continue;
+      const prevFact = (prevCall as any).callSiteFact as
+        | CallSiteFact
+        | undefined;
+      const fnName = prevFact?.target || this.callTargetName(prevCall) ||
+        "<unknown>";
+      const call = prevFact?.returnValue ??
+        new CallExpr(
+          [prevCall.addr, prevCall.endAddr],
+          fnName,
+          prevFact ? [...prevFact.args] : [],
+        );
+      if (prevFact) prevFact.returnValue = call;
+      args[index] = call;
+      consumedAddrs?.add(prevCall.addr);
+    }
   }
 
   private recoverCallResultArgument(

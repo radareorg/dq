@@ -206,6 +206,14 @@ export class Structurer {
         cc.ret,
         cc.self,
       );
+    } else if (
+      cc && Array.isArray(cc.args) && cc.args.length === 0 &&
+      this.callArgRecovery.usesStackArguments()
+    ) {
+      // r2's convention facts are authoritative: cdecl/stdcall pass every
+      // argument on the stack, so the register-profile A-slot defaults must
+      // not drive register-argument scanning.
+      this.callArgRecovery.archModel().clearArgumentRegisters();
     }
 
     // Build function signature

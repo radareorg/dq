@@ -1,0 +1,9 @@
+# PE32 i386 mingw-gcc hello world (cdecl with `mov [esp], arg` argument
+# stores instead of pushes). The libc call keeps its literal and no stack
+# pointer or register temporaries leak into the body.
+binary: hello_world_not_stripped.exe
+function: main
+checks:
+  - has: 'puts("Hello world.")'
+  - has: "return 0;"
+  - lacks-match: '\besp\b'

@@ -3,6 +3,7 @@
 
 import {
   AssignExpression,
+  BinaryOpExpression,
   ConstantExpression,
   instructionExprs,
   instructionHasUnknownEffect,
@@ -21,7 +22,7 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { UnaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { isLeaMnemonic } from "../arch/Instructions.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
@@ -194,6 +195,92 @@ export class CallArgRecovery {
       const store = stores.get(off)!;
       args.push(store.mapped);
       consumedAddrs.push(store.addr);
+    }
+    return { args, consumedAddrs };
+  }
+
+  /**
+   * Recover cdecl/stdcall arguments passed with `push` instructions (the
+   * MSVC i386 idiom; gcc prefers `mov [esp+off], v`). The push nearest the
+   * call is the leftmost argument. A caller-side `add esp, N` cleanup after
+   * the call caps the argument count; without one the scan still stops at
+   * the first non-push barrier such as another call.
+   */
+  recoverPushedArgs(
+    insts: IRInstruction[],
+    callIdx: number,
+    mapExprFn: (expr: any) => any,
+    mapOperandFn: (op: any) => any,
+  ): { args: any[]; consumedAddrs: number[] } {
+    const slotSize = this.arch.stackSlotSize();
+    let maxArgs = Number.POSITIVE_INFINITY;
+    const cleanup = insts[callIdx + 1];
+    if (cleanup?.expr instanceof AssignExpression) {
+      const dst = cleanup.expr.dst;
+      const src = cleanup.expr.src;
+      if (
+        dst instanceof RegisterExpression &&
+        this.arch.isStackPointer(dst.register.name) &&
+        src instanceof BinaryOpExpression &&
+        src.op === BinaryOperator.Add &&
+        src.right instanceof ConstantExpression &&
+        typeof src.right.constant.value === "number"
+      ) {
+        maxArgs = Math.floor(src.right.constant.value / slotSize);
+      }
+    }
+    if (maxArgs <= 0) return { args: [], consumedAddrs: [] };
+
+    const paramTypes = this.calleeParamTypes(insts[callIdx]);
+    const args: any[] = [];
+    const consumedAddrs: number[] = [];
+    for (let k = callIdx - 1; k >= Math.max(0, callIdx - 40); k--) {
+      const pi = insts[k];
+      if (!pi) break;
+      if (
+        pi.opcode === IROpcode.Call || pi.isCall() ||
+        pi.opcode === IROpcode.CJmp || pi.opcode === IROpcode.Jmp ||
+        pi.opcode === IROpcode.Ret
+      ) {
+        break;
+      }
+      if (String((pi as any).mnemonic || "").toLowerCase() !== "push") {
+        // Argument pushes are contiguous after the frame is established; a
+        // non-push stack-pointer adjustment (sub/and esp) marks prologue or
+        // spill territory, where a push is a register save, not an argument.
+        const adjustsStack = instructionExprs(pi).some((effect) =>
+          effect instanceof AssignExpression &&
+          effect.dst instanceof RegisterExpression &&
+          this.arch.isStackPointer(effect.dst.register.name)
+        );
+        if (adjustsStack) break;
+        continue;
+      }
+      const store = instructionExprs(pi).find((effect) =>
+        effect instanceof AssignExpression &&
+        effect.dst instanceof MemoryExpression
+      ) as AssignExpression | undefined;
+      if (!store) break;
+      // `push ebp` at function entry saves the frame pointer; it and
+      // anything before it are prologue, not arguments.
+      if (
+        store.src instanceof RegisterExpression &&
+        this.arch.isFramePointer(store.src.register.name)
+      ) {
+        break;
+      }
+      const mapped = this.mapStackStoreSource(
+        store.src,
+        insts,
+        k,
+        mapExprFn,
+        mapOperandFn,
+        this.paramMayBePointer(paramTypes, args.length),
+      );
+      if (mapped === undefined) break;
+      args.push(mapped);
+      consumedAddrs.push(pi.addr);
+      if (args.length >= maxArgs) break;
     }
     return { args, consumedAddrs };
   }

@@ -16,7 +16,10 @@ import { setNamedTypeSizes, typeInfoFromCType } from "../types/CTypeParser.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
+  ConditionalExpression,
   ConstantExpression,
+  ConversionExpression,
   IRBasicBlock,
   IRConstant,
   IRExpression,
@@ -305,6 +308,18 @@ export class IRBuilder {
               insInfo.esil,
               Number(inst.addr),
             );
+            // x86 RIP-relative addressing reads the program counter as a
+            // value: at execution time it holds the END of the current
+            // instruction. Materialize such reads as that constant so
+            // `lea rcx, [rip + X]` resolves to its absolute address instead
+            // of an opaque register. Assignment destinations stay untouched
+            // (writes to the PC are branch semantics).
+            const end = Number(inst.addr) + Number(insInfo.size ?? 0);
+            if (Number.isFinite(end) && insInfo.size) {
+              for (const effect of lift.effects) {
+                this.resolveProgramCounterReads(effect, end);
+              }
+            }
             const exprs = this.dropWidthAliasCopies(
               lift.effects,
             );
@@ -568,6 +583,70 @@ export class IRBuilder {
    * looks like its consumer). Drop such copies when another effect
    * remains.
    */
+  /**
+   * Replace program-counter READS with the instruction's end address. x86
+   * RIP-relative addressing (`lea rcx, [rip + X]`) reads the PC as a value,
+   * and at execution time it holds the address of the next instruction.
+   * Assignment destinations are branch semantics and stay untouched, as do
+   * memory-reference base registers (they carry their own resolution path).
+   */
+  private resolveProgramCounterReads(expr: IRExpression, end: number): void {
+    const substitute = (
+      child: IRExpression | undefined,
+    ): IRExpression | undefined => {
+      if (!child) return child;
+      if (
+        child instanceof RegisterExpression &&
+        this.arch.isProgramCounter(child.register.name)
+      ) {
+        return new ConstantExpression(new IRConstant(end, 64));
+      }
+      walk(child);
+      return child;
+    };
+    const walk = (node: IRExpression): void => {
+      if (node instanceof AssignExpression) {
+        node.src = substitute(node.src)!;
+        if (
+          node.dst instanceof IRExpression &&
+          !(node.dst instanceof RegisterExpression)
+        ) {
+          walk(node.dst);
+        }
+      } else if (node instanceof BinaryOpExpression) {
+        node.left = substitute(node.left)!;
+        node.right = substitute(node.right)!;
+      } else if (node instanceof UnaryOpExpression) {
+        node.operand = substitute(node.operand)!;
+      } else if (node instanceof ConversionExpression) {
+        node.value = substitute(node.value)!;
+      } else if (node instanceof ConditionalExpression) {
+        node.condition = substitute(node.condition)!;
+        node.whenTrue = substitute(node.whenTrue)!;
+        node.whenFalse = substitute(node.whenFalse)!;
+      } else if (node instanceof ConditionalEffectExpression) {
+        node.condition = substitute(node.condition)!;
+        for (const effect of node.whenTrue) walk(effect);
+        for (const effect of node.whenFalse) walk(effect);
+      } else if (node instanceof MemoryExpression) {
+        const base = node.memref?.base;
+        if (base && this.arch.isProgramCounter(base.name)) {
+          // `[rip + X]` becomes an absolute reference at end+X.
+          node.memref = new IRMemoryRef(
+            undefined,
+            end + (node.memref.offset || 0),
+            node.memref.index,
+            node.memref.scale,
+            node.memref.size,
+            node.memref.typeInfo,
+            node.memref.sizeUnit,
+          );
+        }
+      }
+    };
+    walk(expr);
+  }
+
   private dropWidthAliasCopies(exprs: IRExpression[]): IRExpression[] {
     if (exprs.length < 2) return exprs;
     const out = exprs.filter((e) => {

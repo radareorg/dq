@@ -308,6 +308,16 @@ export class ArchModel {
     }
   }
 
+  /**
+   * The resolved calling convention passes NO arguments in registers (x86
+   * cdecl/stdcall). Register-profile A-slot defaults would otherwise make
+   * argument recovery scan general-purpose registers that only carry
+   * temporaries.
+   */
+  clearArgumentRegisters(): void {
+    this.argRegs = [];
+  }
+
   /** Register carrying `self` in the current calling convention. */
   selfRegisterName(): string | undefined {
     return this.selfReg;

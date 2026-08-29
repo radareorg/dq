@@ -1651,6 +1651,10 @@ export class Radare2Client implements Radare2Interface {
       let pick: string | null = null;
       for (const f of flags) {
         if (!f || typeof f.name !== "string") continue;
+        // fdj answers with the NEAREST flag and carries its address when it
+        // does not sit exactly at the queried offset. A nearby name is not
+        // this address's name.
+        if (typeof f.addr === "number" && f.addr !== addr) continue;
         if (f.name.startsWith("sym.imp.")) {
           pick = f.name;
           break;

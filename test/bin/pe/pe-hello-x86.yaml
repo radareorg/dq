@@ -1,0 +1,14 @@
+# PE32 i386 MSVC hello world (cdecl: push-style stack arguments, caller
+# `add esp, 8` cleanup). The `push str; push eax; call` sequence must become
+# a two-argument call with the string literal, the prologue `push ebp` must
+# not surface as an argument, and the string at 0x419008 must resolve to its
+# own contents, not a nearby unnamed string (psj wide/ascii misdetection).
+binary: hello_gs_x86.exe
+function: main
+checks:
+  - has: '"Hello %s'
+  - matches: 'fcn_00401070\s*\(\s*"Hello %s[^"]*"\s*,\s*fcn_00401000\s*\(\s*\)\s*\)'
+  - has: "return 0;"
+  - lacks: "ABCDEFGH"
+  - lacks-match: '\besp\b'
+  - lacks-match: '\beax\b'
