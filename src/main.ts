@@ -226,11 +226,23 @@ function decompileOne(
   }
 
   // Lifter coverage: instructions whose ESIL had tokens the lifter does
-  // not understand decompile from partial semantics — say so loudly.
+  // not understand decompile from partial semantics — say so loudly. A
+  // syscall's ESIL trap operator counts as understood when syscall recovery
+  // is on and the platform exposes a syscall-number register: the structurer
+  // models it as an explicit call rather than losing the effect.
+  const syscallsHandled = GlobalConfig.getBoolean("syscalls") !== false &&
+    !!r2Client.getSyscallNumberRegister?.();
   let unlifted = 0;
   for (const bb of irFn.basicBlocks.values()) {
     for (const inst of bb.instructions) {
-      if ((inst as any).unlifted) unlifted++;
+      if (!(inst as any).unlifted) continue;
+      if (
+        syscallsHandled &&
+        String((inst as any).opType || "").toLowerCase() === "swi"
+      ) {
+        continue;
+      }
+      unlifted++;
     }
   }
   if (unlifted > 0) {
@@ -505,7 +517,7 @@ function pdq(arg: string): boolean {
         r2.log("pdqe.key=value  : set value for key");
         r2.log("pdqe.key=?      : show possible values for key");
         r2.log(
-          "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|dart|java|js|csharp], humanize=[true|false] (symbol cleanup; default on for cpp/swift/dart/java/js/csharp), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), trycatch=[true|false] (use exception-region facts to synthesize try/catch; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
+          "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|dart|java|js|csharp], humanize=[true|false] (symbol cleanup; default on for cpp/swift/dart/java/js/csharp), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), trycatch=[true|false] (use exception-region facts to synthesize try/catch; default on), syscalls=[true|false] (recover inline syscalls into named calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:

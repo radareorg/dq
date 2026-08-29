@@ -231,6 +231,17 @@ export interface Radare2Interface {
    */
   getFunctionVars(addr: number): any;
 
+  /** Register carrying the syscall number (`arn SN`), if any. */
+  getSyscallNumberRegister?(): string | undefined;
+
+  /** Argument registers of the platform syscall convention, in order. */
+  getSyscallArgRegisters?(): string[];
+
+  /** Name and declared argument count for a syscall number (`asl`/`as`). */
+  getSyscallInfo?(
+    num: number,
+  ): { name: string; argCount: number } | undefined;
+
   /**
    * List all strings found in the binary (`izj`).
    */

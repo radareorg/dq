@@ -1,0 +1,10 @@
+# Linux x86-64 nolibc hello: two inline syscalls, write(1, msg, 14) then
+# exit(0). The x86-64 syscall convention passes arg4 in r10 (not rcx), and
+# the string argument travels through a RIP-relative lea; both syscalls must
+# resolve to their names with the correct arguments.
+binary: syscall_x86
+function: entry0
+checks:
+  - matches: '\bwrite\s*\(\s*1\s*,\s*"Hello, world'
+  - matches: '\bexit\s*\(\s*0\s*\)'
+  - lacks: "__reflow_unknown_effect"

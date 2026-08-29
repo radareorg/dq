@@ -43,6 +43,7 @@ import {
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
+import { GlobalConfig } from "../utils/Config.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import {
   isCallMnemonic,
@@ -197,6 +198,13 @@ export class InstructionMapper {
 
     const dalvik = this.mapDalvikInstruction(inst, range);
     if (dalvik) return dalvik;
+
+    // Inline syscall/trap: recover the syscall number and arguments into an
+    // idiomatic call instead of leaving raw `int`/`svc`/`syscall` semantics.
+    if (this.isSyscallInstruction(inst)) {
+      const syscall = this.mapSyscall(inst, range);
+      if (syscall) return syscall;
+    }
 
     // A CIL conditional branch also pops its tested value. Its ESIL therefore
     // has two top-level effects (the conditional PC write and the stack
@@ -941,6 +949,116 @@ export class InstructionMapper {
       return new VarRefExpr([0, 0], parameter.name, parameter.type);
     }
     return this.ctx.exprMapper.mapOperand(op);
+  }
+
+  /**
+   * Evaluate an integer-valued expression built from constants and simple
+   * arithmetic (`+`, `-`, `|`, `<<`), used to fold a syscall number that an
+   * architecture materializes across a couple of instructions. Undefined for
+   * anything not provably constant.
+   */
+  private evaluateConstantExpr(node: any): number | undefined {
+    if (!node) return undefined;
+    if (node instanceof ConstExpr) {
+      return typeof node.value === "number" ? node.value : undefined;
+    }
+    if (node.kind === AstKind.Binary) {
+      const left = this.evaluateConstantExpr(node.left);
+      const right = this.evaluateConstantExpr(node.right);
+      if (left === undefined || right === undefined) return undefined;
+      switch (String(node.op)) {
+        case "+":
+          return left + right;
+        case "-":
+          return left - right;
+        case "|":
+          return left | right;
+        case "<<":
+          return left << right;
+        default:
+          return undefined;
+      }
+    }
+    return undefined;
+  }
+
+  /** Whether the instruction is an inline syscall/software interrupt. */
+  private isSyscallInstruction(inst: IRInstruction): boolean {
+    if (GlobalConfig.getBoolean("syscalls") === false) return false;
+    if (String((inst as any).opType || "").toLowerCase() === "swi") return true;
+    const mnemonic = String((inst as any).mnemonic || "").toLowerCase();
+    // `int 0x80` is the Linux i386 syscall gate; bare `int3`/`int1` are traps
+    // and keep opType `trap`, so they never reach here.
+    return mnemonic === "syscall" || mnemonic === "sysenter" ||
+      mnemonic === "svc" || mnemonic === "scall" || mnemonic === "trap" ||
+      /^int\s+0x80$/.test(mnemonic) || mnemonic === "int 0x80";
+  }
+
+  /**
+   * Build a call node for an inline syscall. The number is recovered from the
+   * reaching constant in the platform's syscall-number register (`SN` role)
+   * and resolved to a name and arity through r2's syscall database; arguments
+   * come from the syscall convention's registers. When the number is unknown
+   * the generic `syscall(number, ...)` form is emitted so no effect is lost.
+   */
+  private mapSyscall(
+    inst: IRInstruction,
+    range: AddrRange,
+  ): ExprStmtNode | undefined {
+    const r2 = this.ctx.r2 as any;
+    const numberRegister = r2?.getSyscallNumberRegister?.();
+    if (!numberRegister) return undefined;
+
+    const numberExpr = this.resolveRegisterValueBefore(numberRegister, inst);
+    // Some architectures synthesize the number from small arithmetic
+    // (`addiu v0, zero, 0xfa4` reaches as `0 + 4004`), so fold constant
+    // expressions before looking the number up.
+    const number = this.evaluateConstantExpr(numberExpr);
+    const info = number !== undefined
+      ? r2?.getSyscallInfo?.(number)
+      : undefined;
+    const argRegisters: string[] = r2?.getSyscallArgRegisters?.() ?? [];
+
+    // A named syscall uses its declared arity; an unknown number keeps every
+    // argument register that carries a resolvable value so nothing is lost.
+    const argCount = info
+      ? Math.min(info.argCount, argRegisters.length)
+      : argRegisters.length;
+    const args: ExprNode[] = [];
+    for (let index = 0; index < argCount; index++) {
+      const resolved = this.resolveRegisterValueBefore(
+        argRegisters[index],
+        inst,
+      );
+      // An architecture that builds a small argument constant across
+      // instructions (`addiu a0, zero, 1` → `0 + 1`) folds to the literal.
+      const folded = this.evaluateConstantExpr(resolved);
+      const value = folded !== undefined
+        ? new ConstExpr(range, folded)
+        : resolved;
+      if (info) {
+        args.push(value ?? new VarRefExpr(range, argRegisters[index]));
+      } else if (value !== undefined) {
+        args.push(value);
+      } else {
+        break;
+      }
+    }
+
+    let name: string;
+    if (info) {
+      name = info.name;
+    } else {
+      name = "syscall";
+      args.unshift(
+        number !== undefined
+          ? new ConstExpr(range, number)
+          : new VarRefExpr(range, numberRegister),
+      );
+    }
+    const call = new CallExpr(range, name, args);
+    call.callKind = "syscall";
+    return new ExprStmtNode(range, call);
   }
 
   private resolveRegisterValueBefore(

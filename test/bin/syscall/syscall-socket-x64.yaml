@@ -1,0 +1,10 @@
+# Linux x86-64 inline `syscall` (rax=0x29=socket, args rdi/rsi/rdx). The
+# software-interrupt ESIL trap must become an idiomatic named call with its
+# arguments, driven by r2's syscall database (arn SN / asl / as), not left as
+# raw register semantics.
+binary: socket-syscall
+function: main
+checks:
+  - matches: '\bsocket\s*\(\s*1\s*,\s*2\s*,\s*3\s*\)'
+  - lacks: "__reflow_unknown_effect"
+  - lacks: "unlifted ESIL"

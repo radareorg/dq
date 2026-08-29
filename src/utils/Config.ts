@@ -31,6 +31,7 @@ export class Config {
     "analysis.reachingdefs": true,
     "analysis.loops": true,
     "trycatch": true,
+    "syscalls": true,
     "inline.gotos": 5,
     "export": true,
     "output.format": "plain", // plain|json|offset|chelpers
@@ -59,6 +60,7 @@ export class Config {
     "analysis.reachingdefs": ["true", "false"],
     "analysis.loops": ["true", "false"],
     "trycatch": ["true", "false"],
+    "syscalls": ["true", "false"],
     "export": ["true", "false"],
     "output.format": ["plain", "json", "offset", "chelpers"],
   };

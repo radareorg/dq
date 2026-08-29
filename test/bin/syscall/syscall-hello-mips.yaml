@@ -1,0 +1,12 @@
+# Linux MIPS o32 nolibc hello: number register is v0 (not the x86 rax), the
+# number is built with `addiu v0, zero, 0xfa4` (folds to 4004 = write), and
+# arguments come from the a0..a3 roles since MIPS has no dedicated syscall
+# convention. Exercises the number-register role, constant folding, and the
+# argument-register fallback.
+binary: syscall_mips
+function: entry0
+checks:
+  - matches: '\bwrite\s*\(\s*1\s*,\s*"Hello, world'
+  - matches: '\bexit\s*\(\s*0\s*\)'
+  - lacks: "syscall(0"
+  - lacks: "__reflow_unknown_effect"

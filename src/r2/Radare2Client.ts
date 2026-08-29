@@ -1218,6 +1218,84 @@ export class Radare2Client implements Radare2Interface {
     return result;
   }
 
+  /**
+   * The register that carries the syscall number for the active
+   * architecture, via the `SN` register role (`arn SN`). Undefined when the
+   * profile defines no such role.
+   */
+  getSyscallNumberRegister(): string | undefined {
+    if ((this as any)._syscallNumReg === undefined) {
+      const name = this.cmd("arn SN").trim();
+      (this as any)._syscallNumReg = name || null;
+    }
+    return (this as any)._syscallNumReg || undefined;
+  }
+
+  /**
+   * Argument registers of the platform's syscall calling convention, in
+   * order. The syscall ABI differs from the C ABI (x86-64 passes the fourth
+   * argument in r10, not rcx), so the dedicated `*syscall` convention is
+   * parsed rather than the `A0..` roles.
+   */
+  getSyscallArgRegisters(): string[] {
+    if ((this as any)._syscallArgRegs === undefined) {
+      let regs: string[] = [];
+      const list = this.cmd("afcl").split(/\s+/).map((s) => s.trim());
+      const ccName = list.find((name) => /syscall/i.test(name));
+      if (ccName) {
+        // `tcc <name>` renders `ret name (a0, a1, ...);`.
+        const proto = this.cmd(`tcc ${ccName}`).trim();
+        const parens = proto.match(/\(([^)]*)\)/);
+        if (parens) {
+          regs = parens[1].split(",").map((s) => s.trim()).filter(Boolean);
+        }
+      }
+      // Architectures without a dedicated syscall convention (e.g. MIPS o32)
+      // pass syscall arguments in the generic argument-register roles, which
+      // for them coincide with the syscall ABI. Only x86-64 diverges (r10 vs
+      // rcx for arg4), and there the `*syscall` convention above applies.
+      if (regs.length === 0) {
+        for (let index = 0; index < 8; index++) {
+          const reg = this.cmd(`arn A${index}`).trim();
+          if (!reg) break;
+          regs.push(reg);
+        }
+      }
+      (this as any)._syscallArgRegs = regs;
+    }
+    return (this as any)._syscallArgRegs as string[];
+  }
+
+  /**
+   * Resolve a syscall number to its name and declared argument count for the
+   * active `asm.os`/`asm.arch`, using r2's syscall database (`asl`/`as`).
+   * Undefined when the number is not a known syscall.
+   */
+  getSyscallInfo(
+    num: number,
+  ): { name: string; argCount: number } | undefined {
+    if (!Number.isInteger(num) || num < 0) return undefined;
+    if (!(this as any)._syscallInfoCache) {
+      (this as any)._syscallInfoCache = new Map<number, any>();
+    }
+    const cache: Map<number, any> = (this as any)._syscallInfoCache;
+    if (cache.has(num)) return cache.get(num);
+
+    const name = this.cmd(`asl ${num}`).trim();
+    let result: { name: string; argCount: number } | undefined;
+    if (name && !name.includes(" ") && name !== "unknown") {
+      // `as <num>` renders `<num> = <name> (a0, a1, ...)`; the parenthesized
+      // list gives the declared arity independent of current register state.
+      const desc = this.cmd(`as ${num}`).trim();
+      const parens = desc.match(/\(([^)]*)\)/);
+      const inner = parens ? parens[1].trim() : "";
+      const argCount = inner === "" ? 0 : inner.split(",").length;
+      result = { name, argCount };
+    }
+    cache.set(num, result);
+    return result;
+  }
+
   private isSwiftMethod(addr: number): boolean {
     if ((this as any)._binLang === undefined) {
       (this as any)._binLang = String(this.cmdJson("ij")?.bin?.lang || "");
