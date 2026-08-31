@@ -6,6 +6,7 @@ import {
   AssignmentNode,
   AstKind,
   AstNode,
+  BlockNode,
   CallExpr,
   ConstExpr,
   ExprStmtNode,
@@ -204,6 +205,32 @@ export class PrologueEpilogueFilter {
         }
       }
     }
+  }
+
+  /**
+   * Remove pure identity self-assignments (`x = x;`) anywhere in the tree,
+   * including nested blocks such as try/catch bodies. A plain variable
+   * assigned to itself is a no-op the source never wrote; it survives dead-
+   * code removal because the name is genuinely read elsewhere. Restricted to
+   * `VarRef = VarRef` of the same name so a store through a pointer or a
+   * width-changing conversion is never touched.
+   */
+  removeSelfAssignments(stmts: AstNode[]): void {
+    this.forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        if (stmt.kind !== AstKind.Assignment) continue;
+        const assignment = stmt as AssignmentNode;
+        if (
+          assignment.target.kind === AstKind.VarRef &&
+          assignment.value?.kind === AstKind.VarRef &&
+          (assignment.target as VarRefExpr).name ===
+            (assignment.value as VarRefExpr).name
+        ) {
+          list.splice(i, 1);
+        }
+      }
+    });
   }
 
   /**
@@ -1342,9 +1369,18 @@ export class PrologueEpilogueFilter {
         if (node.catchBlock) {
           this.forEachStatementList(node.catchBlock.statements, fn);
         }
+        // C++ landing pads split into one body per catch clause; visit each so
+        // cleanup reaches the handler statements (not just a shared catchBlock).
+        for (const clause of node.catchClauses) {
+          if (clause.body) {
+            this.forEachStatementList(clause.body.statements, fn);
+          }
+        }
         if (node.finallyBlock) {
           this.forEachStatementList(node.finallyBlock.statements, fn);
         }
+      } else if (stmt.kind === AstKind.Block) {
+        this.forEachStatementList((stmt as BlockNode).statements, fn);
       }
     }
   }

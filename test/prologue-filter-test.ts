@@ -1326,3 +1326,49 @@ const flag = (name: string, v: number) =>
     wrong.some((s) => containsCallTo(s, NOISE)),
   );
 }
+
+// Pure identity self-assignments (`x = x;`) are no-ops that survive dead-code
+// removal (the name is read elsewhere) but read as noise. removeSelfAssignments
+// drops them anywhere in the tree, including nested try/catch bodies, while
+// leaving genuine copies and pointer stores untouched.
+{
+  const selfAssign = new AssignmentNode(
+    [0, 1],
+    new VarRefExpr([0, 1], "arg2"),
+    new VarRefExpr([0, 1], "arg2"),
+  );
+  const realCopy = new AssignmentNode(
+    [1, 2],
+    new VarRefExpr([1, 2], "a"),
+    new VarRefExpr([1, 2], "b"),
+  );
+  const nestedSelf = new AssignmentNode(
+    [2, 3],
+    new VarRefExpr([2, 3], "x8"),
+    new VarRefExpr([2, 3], "x8"),
+  );
+  const block = new BlockNode([2, 4], [nestedSelf]);
+  const ptrStore = new AssignmentNode(
+    [4, 5],
+    new MemExpr([4, 5], new VarRefExpr([4, 5], "p")),
+    new MemExpr([4, 5], new VarRefExpr([4, 5], "p")),
+  );
+  const stmts = [selfAssign, realCopy, block, ptrStore];
+  filter.removeSelfAssignments(stmts);
+  assert(
+    "removeSelfAssignments drops a top-level x = x",
+    !stmts.includes(selfAssign),
+  );
+  assert(
+    "removeSelfAssignments keeps a genuine copy a = b",
+    stmts.includes(realCopy),
+  );
+  assert(
+    "removeSelfAssignments recurses into nested blocks",
+    block.statements.length === 0,
+  );
+  assert(
+    "removeSelfAssignments leaves a *(p) = *(p) pointer store alone",
+    stmts.includes(ptrStore),
+  );
+}

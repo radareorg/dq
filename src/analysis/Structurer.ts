@@ -578,6 +578,11 @@ export class Structurer {
       this.callArgRecovery.archModel(),
     );
 
+    // Input-register renaming and width canonicalization can collapse a copy
+    // between two spellings of one storage (`x1 = arg2`) into a visible no-op
+    // (`arg2 = arg2`); drop those now that names are final.
+    this.prologueFilter.removeSelfAssignments(reduced);
+
     // Cosmetic: `type v; ... v = x;` becomes `type v = x;` when the gap
     // has no reference to v.
     this.astFixup.mergeDeclarationsWithFirstAssignment(reduced);
