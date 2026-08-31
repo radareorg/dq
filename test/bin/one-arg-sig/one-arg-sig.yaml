@@ -1,0 +1,11 @@
+# A one-parameter function must not gain a spurious second parameter from
+# ESIL access over-approximation. classify(int) reads only x0/w0.
+program: one-arg-sig.c
+cflags: [-O0, -g]
+function: "sym.classify sym._classify"
+checks:
+  # Exactly one parameter in the signature.
+  - matches: classify\s*\(\s*int\s+\w+\s*\)
+  - lacks-match: classify\s*\([^)]*,[^)]*\)
+  # The invented name never appears.
+  - lacks-match: \barg2\b
