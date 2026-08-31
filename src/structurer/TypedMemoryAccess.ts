@@ -23,10 +23,11 @@ import {
   MemExpr,
   SwitchNode,
   TryNode,
+  UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 
 export interface StructField {
   name: string;
@@ -246,6 +247,35 @@ function resolveName(
   return node;
 }
 
+const ARRAY_SCALES = new Set([1, 2, 4, 8, 16]);
+
+/** The stack variable a term ultimately takes the address of (`&a`). */
+function resolveAddressBase(
+  expr: any,
+  list: ExprNode[],
+  stmtIdx: number,
+  depth = 0,
+): VarRefExpr | undefined {
+  if (depth > 6 || !expr) return undefined;
+  const node = unwrapCast(expr);
+  if (
+    node instanceof UnaryExpr &&
+    String(node.op) === String(UnaryOperator.AddressOf) &&
+    node.operand instanceof VarRefExpr
+  ) {
+    return node.operand;
+  }
+  if (node instanceof VarRefExpr) {
+    for (let j = stmtIdx - 1; j >= 0; j--) {
+      const val = assignedValue(list[j], node.name);
+      if (val !== undefined) {
+        return resolveAddressBase(val, list, j, depth + 1);
+      }
+    }
+  }
+  return undefined;
+}
+
 /**
  * Convert `*(...)` into field/array access. `list`/`stmtIdx` give the enclosing
  * statement context for resolving scaled index temps.
@@ -277,6 +307,20 @@ function convertDeref(
       rest.push(term);
     }
   }
+
+  // A stack-local array is indexed off `&a` (no typed pointer base). r2 does
+  // not recover the array type, so the element size comes from the index
+  // scale: `*(&a + i*4)` -> `a[i]`.
+  if (!base && offset === 0 && rest.length === 2) {
+    for (let k = 0; k < 2; k++) {
+      const stackVar = resolveAddressBase(rest[k], list, stmtIdx);
+      if (!stackVar) continue;
+      const scaled = resolveScaleIndex(rest[1 - k], list, stmtIdx);
+      if (!scaled || !ARRAY_SCALES.has(scaled.scale)) break;
+      return new ArrayAccessExpr(stackVar.addrRange, stackVar, scaled.index);
+    }
+  }
+
   if (!base || !pointee || offset < 0 || rest.length > 1) return undefined;
 
   // No index term: direct field (`p->y`) or constant-offset element (`a[2]`).

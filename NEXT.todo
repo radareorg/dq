@@ -284,10 +284,15 @@ Done: typed pointer derefs now render as `p->field` / `p->a.b` / `a[k]`
       `this->field`; empty statements no longer leave a blank line.)
       Note: r2 still types the `this` register `int64_t` in the signature; the
       alias handles the body, not a `Counter *this` prototype.
-- [ ] Array access with a register index (`pts[i]`, scaled `i << 3`) is not
-      recovered — only constant offsets become `a[k]` today.
-- [ ] Stack-local arrays (`int a[8]; a[i]`) still render as `*(base + off)`
-      (base is `&stackvar`, not a typed pointer) — see array-index spec.
+- [x] Array access with a register index (`pts[i]`, scaled `i << 3`) is now
+      recovered: the pass flattens base+index+offset, resolves the index temp
+      backward to its scale and unscaled variable, and de-scales
+      (`pts[i]`/`pts[i].x`, never `pts[i*8]`).
+- [x] Stack-local arrays (`int a[8]; a[i]`) with a scaled variable index now
+      render `a[i]` (base resolved through `&stackvar`, element size from the
+      index scale). The -O1 byte-stride form (loop counts by element bytes, no
+      index variable — the `array-index` spec) is still raw; it has no clean
+      index to recover.
 
 ## Implementation rules
 

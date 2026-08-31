@@ -1,0 +1,8 @@
+# A stack-local array store indexed by a variable renders as a[i], not raw
+# *(&a + i*4) pointer arithmetic.
+program: stack-array.c
+cflags: [-O0, -g]
+function: "sym.probe sym._probe"
+checks:
+  - matches: \bvar_\w+\s*\[\s*var_\w+\s*\]\s*= # a[i] = ...
+  - lacks-match: \*\(\s*\w+\s*\+\s*\(\s*\w+\s*\* # no *(base + (i * 4))
