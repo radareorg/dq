@@ -1,0 +1,9 @@
+# A standalone call with a dead result must not be dropped by return-register
+# argument resolution (r2's arm64 profile tags x1..x3 as return registers, so
+# a leftover x3 arg must not consume the preceding call).
+program: dropped-call.c
+cflags: [-O0, -g]
+function: "sym.g sym._g"
+checks:
+  - matches: snprintf
+  - matches: \bputs\s*\(

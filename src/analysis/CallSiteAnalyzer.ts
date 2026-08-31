@@ -1373,7 +1373,12 @@ export class CallSiteAnalyzer {
     for (let index = 0; index < args.length; index++) {
       const arg = args[index];
       if (!(arg instanceof VarRefExpr)) continue;
-      if (!this.ctx.callArgRecovery.isReturnRegister(arg.name)) continue;
+      // Only the PRIMARY result register (x0/w0) reads a scalar call result.
+      // r2's AArch64 profile also tags x1..x3 as return registers (multi-
+      // register struct returns), so a spurious x3 leftover arg must not be
+      // mistaken for a call result — doing so consumes (deletes) the preceding
+      // call, e.g. dropping `snprintf(...)` before a `puts(buf)`.
+      if (!this.ctx.callArgRecovery.isPrimaryReturnRegister(arg.name)) continue;
       const prevCall = this.findPreviousCallResult(callIdx, arg.name);
       if (!prevCall) continue;
       const prevFact = (prevCall as any).callSiteFact as

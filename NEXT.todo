@@ -253,8 +253,11 @@ value:
       `int64_t` when r2 supplies no return type; prefer the ABI result width
       actually written, not the 64-bit register. (done: return type capped to
       the widest result-register write; long/pointer returns preserved.)
-- [ ] `__snprintf_chk`/`__printf_chk` fortified variants dropped a call in
-      one -O0 main; confirm chk-suffixed libc calls survive recovery.
+- [x] `__snprintf_chk`/`__printf_chk` fortified variants dropped a call in
+      one -O0 main. (done: root cause was resolveReturnRegisterArgReads
+      treating a leftover x1..x3 arg as a call result — r2's AArch64 profile
+      tags x0..x3 as return regs — and consuming/deleting the preceding call.
+      Restricted to the primary return register.)
 
 ## Implementation rules
 
