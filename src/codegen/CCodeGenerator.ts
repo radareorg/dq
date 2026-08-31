@@ -314,7 +314,10 @@ ${pad}}`;
       }
       case AstKind.MemberAccess: {
         const n = node as MemberAccessExpr;
-        return `${this.generateExpression(n.object, indentLevel)}.${n.member}`;
+        const sep = (n as any).arrow ? "->" : ".";
+        return `${
+          this.generateExpression(n.object, indentLevel)
+        }${sep}${n.member}`;
       }
       case AstKind.ArrayAccess: {
         const n = node as ArrayAccessExpr;

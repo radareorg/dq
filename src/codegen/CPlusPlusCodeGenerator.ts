@@ -134,7 +134,8 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     if (node.kind === AstKind.MemberAccess) {
       const member = node as MemberAccessExpr;
       const object = this.generateExpression(member.object, indentLevel);
-      const op = object === "this" || this.isPointerExpression(member.object)
+      const op = (member as any).arrow || object === "this" ||
+          this.isPointerExpression(member.object)
         ? "->"
         : ".";
       return `${object}${op}${cPlusPlusIdentifier(member.member)}`;

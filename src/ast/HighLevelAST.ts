@@ -535,11 +535,13 @@ export class MemberAccessExpr extends ExprNode {
     public object: ExprNode,
     public member: string,
     typeInfo?: any,
+    /** Access through a pointer (`a->b`) rather than a value (`a.b`). */
+    public arrow = false,
   ) {
     super(addrRange, typeInfo);
   }
   toString(): string {
-    return `${this.object.toString()}.${this.member}`;
+    return `${this.object.toString()}${this.arrow ? "->" : "."}${this.member}`;
   }
 }
 

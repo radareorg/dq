@@ -8,6 +8,10 @@ import { IRBuilder } from "./analysis/IRBuilder.ts";
 import { Structurer } from "./analysis/Structurer.ts";
 import { TypePropagator } from "./analysis/TypePropagator.ts";
 import {
+  rewriteTypedMemoryAccess,
+  structLayoutsFrom,
+} from "./structurer/TypedMemoryAccess.ts";
+import {
   coreFoundationPrototype,
   coreFoundationTypeInfo,
   resolveCoreFoundationTypeConstraints,
@@ -297,6 +301,12 @@ function decompileOne(
       ? inferDartLiteralType
       : undefined,
   }).propagate(astFn);
+  // With types known, rewrite raw pointer derefs into struct-field/array
+  // access (`*(p + 4)` -> `p->y`, `*(a + 8)` -> `a[2]`).
+  rewriteTypedMemoryAccess(
+    astFn.body,
+    structLayoutsFrom(r2Client.getStructsJson?.()),
+  );
   if (irFn.javascriptVm === "hermes") recoverHermesForIn(astFn.body);
   // Symbol humanization (demangled-name cleanup) is on by default for the
   // Swift, Dart, Java, JavaScript, and C# renderers and off elsewhere;

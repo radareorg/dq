@@ -1,0 +1,11 @@
+# Struct-pointer field access and scalar-pointer array access render as
+# p->field / p->a.b / a[k] once types are known, not raw *(p + off).
+program: struct-access.c
+cflags: [-O0, -g]
+function: "sym.probe sym._probe"
+checks:
+  - matches: ->\s*tl\s*\.\s*y # nested field write r->tl.y
+  - matches: ->\s*br\s*\.\s*x # nested field read r->br.x
+  - matches: \[\s*1\s*\] # a[1]
+  - matches: \[\s*2\s*\] # a[2]
+  - lacks-match: \*\(\s*\w+\s*\+\s*8\s*\) # no raw *(r + 8)
