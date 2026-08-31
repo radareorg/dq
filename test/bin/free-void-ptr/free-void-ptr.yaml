@@ -1,0 +1,10 @@
+# A string address consumed by a void* parameter renders as a pointer, not a
+# string literal; a char* parameter keeps the readable literal.
+program: free-void-ptr.c
+cflags: [-O0]
+checks:
+  # free(void *): must not decode the pointer to the "foo" literal.
+  - lacks-match: free\s*\(\s*"foo"
+  - matches: \bfree\s*\(
+  # puts(const char *): the literal survives.
+  - has: '"bar"'
