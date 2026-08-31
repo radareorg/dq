@@ -1,0 +1,10 @@
+# A `subs`-based comparison must recover the original operands, not the
+# subtraction result.
+program: subs-compare.c
+cflags: [-O0, -g]
+function: "sym.sum sym._sum"
+checks:
+  # The loop bound comparison against count, not against a difference.
+  - matches: <\s*(count|var_[0-9a-f]+h)
+  # The condition must not compare a subtraction result to the bound.
+  - lacks-match: \([^()]*-[^()]*\)\s*<

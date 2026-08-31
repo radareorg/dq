@@ -233,10 +233,11 @@ functions r2ghidra folds register temporaries into expressions and recovers
 `for`/array indexing where reflow still leaks. Concrete items, roughly by
 value:
 
-- [ ] ARM64 `subs`-as-compare leaks the subtraction and compares the wrong
-      operand: `i < count` renders as `x8 = i - count; if (x8 < count)`.
-      Tied to the P5.2 H1 upstream cmp/cmn/tst ESIL fix; verify the loop
-      condition once it lands.
+- [x] ARM64 `subs`-as-compare compared the wrong operand: `i < count`
+      rendered as `if (x8 < x9)` where x8 held `i - count`. (done: the
+      condition now resolves `subs Rd,Rn,Rm` operands to their pre-subtraction
+      reaching definitions, so it compares the originals — `var_ch < var_14h`.
+      The dead `x8 = x8 - x9` store still lingers; needs block-local DCE below.)
 - [ ] Fold single-use register temporaries into expressions in functions
       that still contain gotos (currently only done for fully structured
       functions), so `x8 = a; x9 = b; x9 = x8 + x9` collapses. Depends on the

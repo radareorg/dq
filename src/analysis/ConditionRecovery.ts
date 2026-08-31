@@ -120,6 +120,17 @@ export class ConditionRecovery {
       return new BinaryExpr(range, op, aluResult, new ConstExpr(range, 0));
     }
 
+    // A flag-setting subtraction that writes a real register (`subs Rd,Rn,Rm`,
+    // as opposed to `cmp` = `subs wzr,...`) overwrites Rd — often an operand
+    // (`subs w8,w8,w9`) — with the difference. Comparing the raw register then
+    // reads the difference (`(i-count) < count`) instead of the original
+    // operand. Resolve each side to its pre-subtraction reaching definition so
+    // the condition compares the original values (`i < count`).
+    const subOperands = this.resolvedSubtractionOperands(cmp);
+    if (subOperands) {
+      return new BinaryExpr(range, op, subOperands[0], subOperands[1]);
+    }
+
     const operands = this.compareOperands(cmp);
     if (!operands) return undefined;
 
@@ -129,6 +140,29 @@ export class ConditionRecovery {
       this.mapOperandFn(operands[0]),
       this.mapOperandFn(operands[1]),
     );
+  }
+
+  /**
+   * Pre-subtraction operand expressions for a `subs Rd,Rn,Rm` flag setter that
+   * writes a real register. `undefined` for `cmp` (dst discarded, operands are
+   * safe) and non-subtraction flag setters.
+   */
+  private resolvedSubtractionOperands(
+    cmp: IRInstruction,
+  ): [ExprNode, ExprNode] | undefined {
+    if (cmp.opcode === IROpcode.Cmp) return undefined;
+    if (!cmp.setsFlags || !(cmp.expr instanceof AssignExpression)) {
+      return undefined;
+    }
+    const src = cmp.expr.src;
+    if (!(src instanceof BinaryOpExpression) || src.op !== BinaryOperator.Sub) {
+      return undefined;
+    }
+    const cmpIdx = this.insts.indexOf(cmp);
+    const left = this.resolvedSideExpr(src.left, cmpIdx);
+    const right = this.resolvedSideExpr(src.right, cmpIdx);
+    if (!left || !right) return undefined;
+    return [left, right];
   }
 
   /**
