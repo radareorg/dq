@@ -260,6 +260,29 @@ value:
       tags x0..x3 as return regs — and consuming/deleting the preceding call.
       Restricted to the primary return register.)
 
+### P5.6 Struct / array / C++ class support (2026-08-31)
+
+Done: typed pointer derefs now render as `p->field` / `p->a.b` / `a[k]`
+(TypedMemoryAccess pass), which also cleans up C++ method bodies
+(`this->count_`). Remaining, found writing struct/class fixtures:
+
+- [ ] Struct returned by value is truncated: `Point make_point(...)` returns
+      only the low half (`return var_8h;` drops `y`). Needs modeling the
+      result register as packing multiple small fields (x0 holds two ints).
+- [ ] Struct passed by value is mis-read: `int consume(Point p)` renders
+      `var_8h + *(sp + 12)` instead of `p.x + p.y`. Needs by-value struct
+      parameter layout over its incoming registers/stack slot.
+- [ ] C++ method call sites are unresolved: `c->set(10)` renders as
+      `fcn_100000598(c, 10)` with leaked args. r2 names the target `fcn.` not
+      `method.Counter.set`; resolve the method symbol and its `this`-only
+      signature so args aren't over-recovered.
+- [ ] A method's `this` parameter is typed `void *`, not `Counter *`; and the
+      slot keeps its `var_8h` name instead of `this`.
+- [ ] Array access with a register index (`pts[i]`, scaled `i << 3`) is not
+      recovered — only constant offsets become `a[k]` today.
+- [ ] Stack-local arrays (`int a[8]; a[i]`) still render as `*(base + off)`
+      (base is `&stackvar`, not a typed pointer) — see array-index spec.
+
 ## Implementation rules
 
 - Keep one common pipeline; do not duplicate optimization pipelines per

@@ -1,0 +1,10 @@
+# A C++ method body resolves member fields (count_, step_) instead of raw
+# pointer offsets off this.
+program: cpp-fields.cpp
+cflags: [-O0, -g, -fno-inline]
+function: "sym.Counter::advance__ method.Counter.advance__"
+lang: cpp
+checks:
+  - matches: \bcount_\b
+  - matches: \bstep_\b
+  - lacks-match: \*\(\s*\w+\s*\+\s*4\s*\)
