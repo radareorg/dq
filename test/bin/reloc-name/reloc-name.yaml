@@ -1,0 +1,10 @@
+# A stack-protector guard load must render as the reloc symbol, not a
+# synthetic global.* name.
+program: reloc-name.c
+cflags: [-O0, -g, -fstack-protector-all]
+function: "sym.check sym._check"
+checks:
+  - lacks-match: global\.DATA_CONST
+  - any:
+      - matches: reloc\.__stack_chk_guard
+      - lacks-match: __stack_chk_guard  # optimized builds may fold it out

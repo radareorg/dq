@@ -856,6 +856,13 @@ export class ExprMapper {
 
   private nameForAddress(addr: number): string | undefined {
     const fd = this.formattedFlagAt(addr);
+    // A GOT slot named only by a covering `segment.__DATA_CONST` flag reads as
+    // a synthetic `global.*`; the reloc table names it precisely
+    // (`reloc.__stack_chk_guard`). Prefer the reloc when the flag was generic.
+    if (fd === undefined || fd.startsWith("global.")) {
+      const reloc = this.ctx.r2?.getRelocNameAt?.(addr);
+      if (reloc) return reloc;
+    }
     if (fd) return fd;
 
     const name = this.ctx.r2?.getNameAt?.(addr);

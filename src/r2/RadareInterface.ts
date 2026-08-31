@@ -258,6 +258,9 @@ export interface Radare2Interface {
   /** Resolve a constant CoreFoundation string object to its text. */
   getCFStringAt?(addr: number): string | undefined;
 
+  /** The relocation symbol name at an exact address (`reloc.__stack_chk_guard`). */
+  getRelocNameAt?(addr: number): string | undefined;
+
   /** Resolve an address in Mach-O Objective-C selector metadata. */
   getObjCSelectorAt?(addr: number): string | undefined;
 

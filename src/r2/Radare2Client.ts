@@ -1699,6 +1699,33 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Try to resolve a symbol or flag name at a given address (fd. / isq.). */
+  /**
+   * The relocation symbol name at an exact address, spelled as r2's reloc flag
+   * (`reloc.__stack_chk_guard`). `fdj`/`fd` answer with the covering
+   * `segment.__DATA_CONST` flag for a GOT slot, hiding the reloc that actually
+   * names it; the reloc table (`irj`) carries the real name. Cached per file.
+   */
+  getRelocNameAt(addr: number): string | undefined {
+    if (!Number.isFinite(addr) || addr < 0) return undefined;
+    let cache: Map<number, string> | undefined = (this as any)._relocNameCache;
+    if (!cache) {
+      cache = new Map<number, string>();
+      const raw = this.cmdJson(`irj`);
+      const relocs = Array.isArray(raw) ? raw : [];
+      for (const reloc of relocs) {
+        const vaddr = Number((reloc as any)?.vaddr);
+        const name = (reloc as any)?.name;
+        if (
+          Number.isFinite(vaddr) && typeof name === "string" && name.length > 0
+        ) {
+          if (!cache.has(vaddr)) cache.set(vaddr, `reloc.${name}`);
+        }
+      }
+      (this as any)._relocNameCache = cache;
+    }
+    return cache.get(addr);
+  }
+
   getNameAt(addr: number): string | null {
     // Validate address: must be a finite positive number within 64-bit range
     // Skip invalid addresses like NaN, Infinity, negative, or > 2^48 (typical max user address)
