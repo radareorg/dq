@@ -1,0 +1,8 @@
+# Indexed array-of-structs access recovers pts[i].x with the index de-scaled
+# (not the scaled temp, not raw pointer arithmetic).
+program: array-of-structs.c
+cflags: [-O0, -g]
+function: "sym.sum_x sym._sum_x"
+checks:
+  - matches: \[\s*var_\w+\s*\]\s*\.\s*x # base[i].x
+  - lacks-match: \*\(\s*\w+\s*\+\s*\w+\s*\) # no raw *(idx + base)
