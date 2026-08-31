@@ -352,6 +352,30 @@ export class CallSiteAnalyzer {
     );
   }
 
+  /** Map an argument expression, optionally suppressing string-literal decode. */
+  private mapArgExpr(expr: any, suppressString?: boolean): any {
+    const mapper = this.ctx.exprMapper;
+    const prev = mapper.suppressStringLiteral;
+    mapper.suppressStringLiteral = !!suppressString;
+    try {
+      return mapper.mapExpr(expr);
+    } finally {
+      mapper.suppressStringLiteral = prev;
+    }
+  }
+
+  /** Map an argument operand, optionally suppressing string-literal decode. */
+  private mapArgOperand(op: any, suppressString?: boolean): any {
+    const mapper = this.ctx.exprMapper;
+    const prev = mapper.suppressStringLiteral;
+    mapper.suppressStringLiteral = !!suppressString;
+    try {
+      return mapper.mapOperand(op);
+    } finally {
+      mapper.suppressStringLiteral = prev;
+    }
+  }
+
   private recoverScannedArgs(
     callInst: IRInstruction,
     callIdx: number,
@@ -409,8 +433,8 @@ export class CallSiteAnalyzer {
     let found = this.ctx.callArgRecovery.recoverRegisterArgs(
       this.ctx.currentInsts,
       callIdx,
-      (expr: any) => this.ctx.exprMapper.mapExpr(expr),
-      (op: any) => this.ctx.exprMapper.mapOperand(op),
+      (expr: any, suppress?: boolean) => this.mapArgExpr(expr, suppress),
+      (op: any, suppress?: boolean) => this.mapArgOperand(op, suppress),
       {
         minimumArgs: probeArgs,
         stopAtCall: isObjCMessage || coreFoundation !== undefined || !!jni,
@@ -459,8 +483,8 @@ export class CallSiteAnalyzer {
       found = this.ctx.callArgRecovery.recoverRegisterArgs(
         this.ctx.currentInsts,
         callIdx,
-        (expr: any) => this.ctx.exprMapper.mapExpr(expr),
-        (op: any) => this.ctx.exprMapper.mapOperand(op),
+        (expr: any, suppress?: boolean) => this.mapArgExpr(expr, suppress),
+        (op: any, suppress?: boolean) => this.mapArgOperand(op, suppress),
         {
           minimumArgs: message.requiredCallArgs,
           stopAtCall: true,
@@ -733,7 +757,11 @@ export class CallSiteAnalyzer {
 
     const recovered = this.ctx.callArgRecovery.usesStackArguments()
       ? this.recoverSnapshotStackArgs(snapshot)
-      : this.recoverSnapshotRegisterArgs(snapshot, argRegNames);
+      : this.recoverSnapshotRegisterArgs(
+        snapshot,
+        argRegNames,
+        this.ctx.callArgRecovery.callableParamTypes(callInst),
+      );
     this.completePrintfArgs(callInst, callIdx, recovered);
 
     if (recovered.args.length > 0) {
@@ -751,15 +779,20 @@ export class CallSiteAnalyzer {
   private recoverSnapshotRegisterArgs(
     snapshot: CallSiteSnapshot,
     argRegNames: string[],
+    paramTypes?: (string | undefined)[],
   ): RecoveredArgs {
     const args: any[] = [];
 
-    for (const reg of argRegNames) {
+    for (let i = 0; i < argRegNames.length; i++) {
+      const reg = argRegNames[i];
       const expr = this.snapshotRegisterValue(snapshot.regs, reg);
       if (!expr) break;
 
-      const mapped = this.ctx.exprMapper.mapExpr(
+      const suppressString = paramTypes !== undefined &&
+        !this.ctx.callArgRecovery.wantsStringLiteral(paramTypes, i);
+      const mapped = this.mapArgExpr(
         this.chaseSnapshotValue(snapshot, expr),
+        suppressString,
       );
       if (mapped === undefined) break;
       args.push(mapped);

@@ -435,6 +435,21 @@ export class CallArgRecovery {
       : undefined;
   }
 
+  /** Public view of the callee parameter types for a call instruction. */
+  callableParamTypes(
+    callInst: IRInstruction | undefined,
+  ): (string | undefined)[] | undefined {
+    return this.calleeParamTypes(callInst);
+  }
+
+  /** Public predicate: does this parameter render a string address as a literal? */
+  wantsStringLiteral(
+    types: (string | undefined)[] | undefined,
+    idx: number,
+  ): boolean {
+    return this.paramWantsStringLiteral(types, idx);
+  }
+
   /** Parameter types of the called function (`afcfj`), when known. */
   private calleeParamTypes(
     callInst: IRInstruction | undefined,
@@ -473,6 +488,23 @@ export class CallArgRecovery {
   }
 
   /**
+   * Whether a string address consumed at this parameter should render as a
+   * string literal. Char pointers (`const char *`, `char *`, `wchar_t *`) and
+   * unknown/varargs slots do; a non-char pointer (`void *`, `int *`, …) wants
+   * the pointer itself, so `free("foo")` becomes `free(str.foo)`.
+   */
+  private paramWantsStringLiteral(
+    types: (string | undefined)[] | undefined,
+    idx: number,
+  ): boolean {
+    if (!types) return true;
+    const t = idx < types.length ? types[idx] : types[types.length - 1];
+    if (t === undefined || t === "" || t === "...") return true;
+    if (!t.includes("*") && !t.includes("[")) return true;
+    return /\bchar\b/.test(t);
+  }
+
+  /**
    * True when a jump originating BEFORE the definition lands strictly
    * between the definition and the call: a second path reaches the call
    * without passing the definition, so folding its value would pick one
@@ -503,8 +535,8 @@ export class CallArgRecovery {
   recoverRegisterArgs(
     insts: IRInstruction[],
     callIdx: number,
-    mapExprFn: (expr: any) => any,
-    mapOperandFn: (op: any) => any,
+    mapExprFn: (expr: any, suppressString?: boolean) => any,
+    mapOperandFn: (op: any, suppressString?: boolean) => any,
     options: RegisterArgRecoveryOptions = {},
   ): Map<string, any> {
     const argRegNames = this.getArgRegisters();
@@ -512,6 +544,12 @@ export class CallArgRecovery {
     const minimumArgs = Math.max(1, options.minimumArgs ?? 2);
     const limit = 500;
     const found = new Map<string, any>();
+    const paramTypes = this.calleeParamTypes(insts[callIdx]);
+    // A non-char pointer parameter (`void *`, `int *`, …) wants the pointer,
+    // not the decoded string, so a folded string address renders as `str.foo`.
+    const suppressStringFor = (rname: string): boolean =>
+      paramTypes !== undefined &&
+      !this.paramWantsStringLiteral(paramTypes, this.getArgumentIndex(rname));
 
     scan: for (let j = callIdx - 1; j >= 0 && j >= callIdx - limit; j--) {
       const prev = insts[j];
@@ -534,6 +572,7 @@ export class CallArgRecovery {
             this.isArgumentRegister(rname) &&
             this.getFoundRegister(found, rname) === undefined
           ) {
+            const suppressString = suppressStringFor(rname);
             if (this.defHasMergeBeforeCall(insts, j, callIdx)) {
               // Another path joins between this definition and the call
               // (compiler merged the call of several branch arms), so the
@@ -546,9 +585,9 @@ export class CallArgRecovery {
               prev.operands &&
               prev.operands.length >= 2
             ) {
-              found.set(rname, mapOperandFn(prev.operands[1]));
+              found.set(rname, mapOperandFn(prev.operands[1], suppressString));
             } else {
-              found.set(rname, mapExprFn(src));
+              found.set(rname, mapExprFn(src, suppressString));
             }
             if (this.haveAtLeastNArgs(found, recoveryOrder, minimumArgs)) {
               break scan;
@@ -572,7 +611,10 @@ export class CallArgRecovery {
           this.isArgumentRegister((dstOp as any).name) &&
           this.getFoundRegister(found, (dstOp as any).name) === undefined
         ) {
-          found.set((dstOp as any).name, mapOperandFn(srcOp));
+          found.set(
+            (dstOp as any).name,
+            mapOperandFn(srcOp, suppressStringFor((dstOp as any).name)),
+          );
           if (this.haveAtLeastNArgs(found, recoveryOrder, minimumArgs)) break;
         }
       }

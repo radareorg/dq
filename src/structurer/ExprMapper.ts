@@ -70,6 +70,14 @@ export class ExprMapper {
   private tableStringCache = new Map<string, string[]>();
   private ctx: ExprMapperContext;
   private fallbackArch?: ArchModel;
+  /**
+   * When set, a constant that points at a string is rendered as its pointer
+   * symbol (`str.foo`) rather than the decoded string literal. Callers toggle
+   * this for call arguments whose callee parameter is a non-`char` pointer
+   * (`void *`, `int *`, …): `free("foo")` is a pointer being freed, not string
+   * content, so the symbolic pointer reads correctly.
+   */
+  suppressStringLiteral = false;
 
   private archModel(): ArchModel {
     if (this.ctx.arch) return this.ctx.arch;
@@ -142,8 +150,12 @@ export class ExprMapper {
         expr.constant.typeInfo,
       );
       if (cfString) return cfString;
-      // Prefer resolved string metadata if available
-      if ((expr.constant as any).resolvedString) {
+      // Prefer resolved string metadata if available. When the consuming
+      // parameter is a non-char pointer, fall through to the symbol-first
+      // address logic below so the pointer renders as `str.foo`, not `"foo"`.
+      if (
+        (expr.constant as any).resolvedString && !this.suppressStringLiteral
+      ) {
         return new ConstExpr(
           range,
           (expr.constant as any).resolvedString as any,
@@ -213,8 +225,11 @@ export class ExprMapper {
             if (nameAt && typeof nameAt === "string" && /^str\./.test(nameAt)) {
               // Prefer the literal when the string table can resolve this
               // symbol. Keep the symbolic reference as a lossless fallback
-              // for clients that only expose flags.
-              const string = this.resolveStringByName(nameAt);
+              // for clients that only expose flags. A non-char pointer
+              // parameter wants the pointer, so keep the symbol.
+              const string = this.suppressStringLiteral
+                ? undefined
+                : this.resolveStringByName(nameAt);
               return string !== undefined
                 ? new ConstExpr(range, string)
                 : new VarRefExpr(range, nameAt);
