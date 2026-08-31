@@ -5,6 +5,13 @@
 - Run tests: `make test`
 - Test on real binary: `make test-ls` (decompiles /bin/ls main function)
 
+## Commits
+
+When creating git commits in this repository use the following rules:
+
+- Use your local user name as author, commiter, co-author, collaborator and contributor
+- Do not mention the llm model used, the co-authored signature neither Claude or Anthropic, ..
+
 ## Project Description
 
 Reflow is a decompiler project that translates binary code into high-level
