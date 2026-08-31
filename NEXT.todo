@@ -225,6 +225,36 @@ cannot survive a call or possible aliasing store without proof.
       keep the count load out of the loop initializer and simplify redundant
       address arithmetic without another output pattern.
 
+### P5.5 C/C++ output gaps found comparing pdq against r2ghidra (2026-08-31)
+
+Reflow already wins on try/catch reconstruction (r2ghidra leaves raw
+`__cxa_throw`), but lags on -O0 dataflow cleanliness. On clean leaf
+functions r2ghidra folds register temporaries into expressions and recovers
+`for`/array indexing where reflow still leaks. Concrete items, roughly by
+value:
+
+- [ ] ARM64 `subs`-as-compare leaks the subtraction and compares the wrong
+      operand: `i < count` renders as `x8 = i - count; if (x8 < count)`.
+      Tied to the P5.2 H1 upstream cmp/cmn/tst ESIL fix; verify the loop
+      condition once it lands.
+- [ ] Fold single-use register temporaries into expressions in functions
+      that still contain gotos (currently only done for fully structured
+      functions), so `x8 = a; x9 = b; x9 = x8 + x9` collapses. Depends on the
+      P2 SSA work to be sound.
+- [ ] Recover `pts[i].x` array/field indexing instead of `*(x9 + x8)` with a
+      leaked `<< 3` scale.
+- [ ] Local (block-scoped) dead-store elimination: -O0 spill/reload leaves
+      `x8 = arg2; x8 = -1;` in catch bodies. Global read-liveness keeps `x8`
+      because it is read elsewhere; needs per-block liveness (P2 SSA).
+- [ ] Recognize the stack-protector epilogue: reflow leaks
+      `x8 = *(global.DATA_CONST0); x8 = *(x8); if (x8 != canary)` and a
+      `stack_chk_fail(...)` with bogus args instead of `__stack_chk_guard`.
+- [ ] Return-type widening: a function returning `int` (w0) prints as
+      `int64_t` when r2 supplies no return type; prefer the ABI result width
+      actually written, not the 64-bit register.
+- [ ] `__snprintf_chk`/`__printf_chk` fortified variants dropped a call in
+      one -O0 main; confirm chk-suffixed libc calls survive recovery.
+
 ## Implementation rules
 
 - Keep one common pipeline; do not duplicate optimization pipelines per
