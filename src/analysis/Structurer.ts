@@ -8,6 +8,7 @@
 import {
   AssignExpression,
   ConstantExpression,
+  instructionExprs,
   IRBasicBlock,
   IRFunction,
   IRInstruction,
@@ -261,6 +262,14 @@ export class Structurer {
         this.currentInstructionBlocks.set(inst.addr, bb.addr);
       }
     }
+    // Machine evidence for the result width: r2's default `int` return can be
+    // widened to `int64_t` by return-value inference when the returned value
+    // reads an over-typed 64-bit stack slot. The width the function actually
+    // writes to the result register is authoritative — if it only ever writes
+    // the 32-bit view (w0, never x0), the return is 32-bit.
+    (sig as any).returnRegisterWriteWidth = this.returnRegisterWriteWidth(
+      this.currentFunctionReturnStorage,
+    );
     const outputLanguage = (GlobalConfig.getString("lang") || "C")
       .toLowerCase();
     if (outputLanguage === "csharp" || outputLanguage === "cs") {
@@ -611,6 +620,32 @@ export class Structurer {
       return new TypeInfo("char", 8);
     }
     return fact.type;
+  }
+
+  /**
+   * Widest write to the ABI result register (or its width aliases) across the
+   * function body, in bits. `undefined` when the result register is unknown or
+   * never written directly — callers then fall back to inference. A function
+   * that only ever writes the 32-bit view (`w0`) returns a 32-bit value even
+   * when a returned stack slot was over-typed as 64-bit.
+   */
+  private returnRegisterWriteWidth(retReg?: string): number | undefined {
+    if (!retReg) return undefined;
+    const arch = this.callArgRecovery.archModel();
+    let width: number | undefined;
+    for (const inst of this.currentInsts) {
+      for (const effect of instructionExprs(inst)) {
+        if (!(effect instanceof AssignExpression)) continue;
+        const dst = effect.dst;
+        if (!(dst instanceof RegisterExpression)) continue;
+        if (!arch.sameRegister(dst.register.name, retReg)) continue;
+        const w = arch.registerBitWidth(dst.register.name);
+        if (typeof w === "number" && w > 0) {
+          width = width === undefined ? w : Math.max(width, w);
+        }
+      }
+    }
+    return width;
   }
 
   private buildFunctionSignature(irf: IRFunction): FunctionType {

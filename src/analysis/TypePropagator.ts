@@ -1213,6 +1213,14 @@ export class TypePropagator {
     return typeof t?.size === "number" && t.size > 0 ? t.size : 32;
   }
 
+  /** A non-pointer, non-array integer type (excludes float/double, structs). */
+  private isPlainInteger(t: any): boolean {
+    if (!(t instanceof TypeInfo) || t.isPointer || t.isArray) return false;
+    const name = (t.name || "").toLowerCase();
+    return /^(?:unsigned |signed )?(?:u?int(?:8|16|32|64)?_t|char|short|int|long(?: long)?|size_t|ssize_t|ptrdiff_t|bool)$/
+      .test(name);
+  }
+
   private pointerBits(): number {
     const bits = Number(this.options.pointerBits);
     return Number.isFinite(bits) && bits > 0 ? bits : 64;
@@ -1577,15 +1585,24 @@ export class TypePropagator {
         .map((node) => node.typeInfo),
     );
     if (ret) {
-      fn.typeInfo = ret;
-      // Refine the rendered signature only when r2 had no return type; an
-      // afsj-provided type is authoritative.
       const sig = fn.signature as any;
       // Only a display default may be refined from return statements; r2 and
       // Swift-mangled return types are authoritative.
       const source = sig?.returnTypeSource;
-      if (sig && (source === "default" || source === undefined) && ret) {
-        sig.returnType = ret;
+      const refinable = sig && (source === "default" || source === undefined);
+      // A returned value that reads an over-typed 64-bit stack slot inflates a
+      // plain-int result to `int64_t`. The width the function actually writes
+      // to the result register is authoritative: when it only writes the
+      // 32-bit view, keep the narrower integer instead of widening.
+      const writeWidth = sig?.returnRegisterWriteWidth;
+      const capped =
+        refinable && typeof writeWidth === "number" && writeWidth > 0 &&
+          this.isPlainInteger(ret) && this.typeSize(ret) > writeWidth
+          ? TypeInfo.integer(writeWidth)
+          : ret;
+      fn.typeInfo = capped;
+      if (refinable) {
+        sig.returnType = capped;
       }
     }
   }

@@ -9,3 +9,6 @@ checks:
   - lacks-match: classify\s*\([^)]*,[^)]*\)
   # The invented name never appears.
   - lacks-match: \barg2\b
+  # classify writes only w0 (32-bit), so the return type is not widened to
+  # int64_t from an over-typed return slot.
+  - lacks-match: int64_t\s+\w*classify\s*\(
