@@ -1201,6 +1201,54 @@ export class AstFixup {
   /**
    * Ensure there's a return statement at the end
    */
+  /**
+   * Drop a trailing `return` rendered unreachable because the statement before
+   * it already returns on every path (e.g. an if/else where both arms return).
+   * Ghidra omits these; reflow's structuring can leave one behind. Guarded by
+   * statementTerminates and by never following a label, so a jump target is
+   * never removed.
+   */
+  removeUnreachableTrailingReturns(stmts: AstNode[]): void {
+    const visit = (list: AstNode[]): void => {
+      while (list.length >= 2) {
+        const last = list[list.length - 1];
+        const prev = list[list.length - 2];
+        if (
+          last.kind !== AstKind.Return ||
+          prev.kind === AstKind.Label ||
+          !this.statementTerminates(prev)
+        ) {
+          break;
+        }
+        list.pop();
+      }
+      for (const stmt of list) {
+        if (stmt.kind === AstKind.If) {
+          const node = stmt as IfNode;
+          visit(node.thenBlock.statements);
+          if (node.elseBlock) visit(node.elseBlock.statements);
+        } else if (stmt.kind === AstKind.Loop) {
+          visit((stmt as LoopNode).body.statements);
+        } else if (stmt.kind === AstKind.Switch) {
+          for (const caseNode of (stmt as SwitchNode).cases) {
+            visit(caseNode.body.statements);
+          }
+        } else if (stmt.kind === AstKind.Try) {
+          const node = stmt as TryNode;
+          visit(node.tryBlock.statements);
+          if (node.catchBlock) visit(node.catchBlock.statements);
+          for (const clause of node.catchClauses) {
+            if (clause.body) visit(clause.body.statements);
+          }
+          if (node.finallyBlock) visit(node.finallyBlock.statements);
+        } else if (stmt.kind === AstKind.Block) {
+          visit((stmt as BlockNode).statements);
+        }
+      }
+    };
+    visit(stmts);
+  }
+
   ensureReturn(
     stmts: AstNode[],
     endAddr: number,

@@ -565,6 +565,9 @@ export class Structurer {
     this.astFixup.pruneUnusedDeclarations(reduced);
     this.gotoLabeler.labelGotos(new BlockNode(fnNode.body.addrRange, reduced));
 
+    // Drop returns rendered unreachable by a preceding all-paths-return, then
+    // ensure a return exists for functions that still fall through.
+    this.astFixup.removeUnreachableTrailingReturns(reduced);
     // Ensure return statement
     this.astFixup.ensureReturn(reduced, end, sig.returnType);
 

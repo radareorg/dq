@@ -12,6 +12,7 @@ import {
   ConstExpr,
   ExprStmtNode,
   IfNode,
+  LabelNode,
   LoopNode,
   LoopType,
   MemberAccessExpr,
@@ -672,4 +673,46 @@ assert(
   const stmts2: any[] = [decl2, plain];
   new AstFixup().foldConstantSelfUpdates(stmts2);
   assert("non-self-update is not folded", stmts2.length === 2);
+}
+
+// removeUnreachableTrailingReturns drops a trailing return only when the
+// preceding statement returns on every path, and never a label target.
+{
+  const f = new AstFixup();
+  const mkRet = (v: number) => new ReturnNode([0, 1], new ConstExpr([0, 1], v));
+
+  // if/else where both arms return -> trailing return is unreachable.
+  const ifBoth = new IfNode(
+    [0, 1],
+    new ConstExpr([0, 1], 1),
+    new BlockNode([0, 1], [mkRet(1)]),
+    new BlockNode([0, 1], [mkRet(2)]),
+  );
+  const list1: any[] = [ifBoth, mkRet(0)];
+  f.removeUnreachableTrailingReturns(list1);
+  assert(
+    "drops trailing return after an all-paths-return if/else",
+    list1.length === 1 && list1[0] === ifBoth,
+  );
+
+  // if without else does not terminate all paths -> keep the trailing return.
+  const ifNoElse = new IfNode(
+    [0, 1],
+    new ConstExpr([0, 1], 1),
+    new BlockNode([0, 1], [mkRet(1)]),
+  );
+  const list2: any[] = [ifNoElse, mkRet(0)];
+  f.removeUnreachableTrailingReturns(list2);
+  assert(
+    "keeps trailing return when the if has no else",
+    list2.length === 2,
+  );
+
+  // A label before the trailing return marks it reachable via a jump.
+  const list3: any[] = [ifBoth, new LabelNode([0, 1], "L0"), mkRet(0)];
+  f.removeUnreachableTrailingReturns(list3);
+  assert(
+    "keeps a trailing return guarded by a label",
+    list3.length === 3,
+  );
 }

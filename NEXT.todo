@@ -249,9 +249,10 @@ value:
 - [ ] Recognize the stack-protector epilogue: reflow leaks
       `x8 = *(global.DATA_CONST0); x8 = *(x8); if (x8 != canary)` and a
       `stack_chk_fail(...)` with bogus args instead of `__stack_chk_guard`.
-- [ ] Return-type widening: a function returning `int` (w0) prints as
+- [x] Return-type widening: a function returning `int` (w0) prints as
       `int64_t` when r2 supplies no return type; prefer the ABI result width
-      actually written, not the 64-bit register.
+      actually written, not the 64-bit register. (done: return type capped to
+      the widest result-register write; long/pointer returns preserved.)
 - [ ] `__snprintf_chk`/`__printf_chk` fortified variants dropped a call in
       one -O0 main; confirm chk-suffixed libc calls survive recovery.
 
