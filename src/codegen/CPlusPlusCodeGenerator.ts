@@ -166,7 +166,17 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       const instance = !!method.owner && !method.isStatic &&
         call.args.length > method.parameterTypes.length;
       const receiver = instance ? call.args[0] : undefined;
-      const args = call.args.slice(instance ? 1 : 0).map((argument) =>
+      // Cap explicit arguments to the method's declared parameters so a
+      // caller-saved leftover in an argument register (`x1` still holding the
+      // previous call's value) is not rendered as an extra argument to a
+      // no-arg method (`c->advance(10)`). A variadic tail (`...`) opts out.
+      const start = instance ? 1 : 0;
+      const variadic =
+        method.parameterTypes[method.parameterTypes.length - 1] === "...";
+      const argNodes = variadic
+        ? call.args.slice(start)
+        : call.args.slice(start, start + method.parameterTypes.length);
+      const args = argNodes.map((argument) =>
         this.generateExpression(argument, indentLevel)
       ).join(", ");
       if (method.isConstructor) {

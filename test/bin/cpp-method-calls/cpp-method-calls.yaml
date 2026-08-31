@@ -1,0 +1,12 @@
+# C++ method calls through __stubs veneers resolve to member calls with the
+# correct argument count.
+program: cpp-method-calls.cpp
+cflags: [-O0, -g, -fno-inline]
+function: "sym.use_counter_Counter_ sym.use_counter"
+lang: cpp
+checks:
+  - matches: ->\s*set\s*\(\s*10\s*\) # c->set(10)
+  - matches: ->\s*advance\s*\(\s*\) # c->advance() with no args
+  - matches: ->\s*get\s*\(\s*\) # c->get() with no args
+  - lacks-match: \bfcn[_.] # no unresolved stub name
+  - lacks-match: advance\s*\(\s*10 # no leaked caller-saved arg

@@ -1700,6 +1700,84 @@ export class Radare2Client implements Radare2Interface {
 
   /** Try to resolve a symbol or flag name at a given address (fd. / isq.). */
   /**
+   * If `addr` is a `__stubs` veneer (`adrp x16, reloc.X; ldr x16, [x16]; br
+   * x16`), the symbol it forwards to, demangled without the `reloc.` prefix
+   * (`Counter::advance__`). r2 leaves these stubs named `fcn.<addr>`, so a call
+   * through one shows `fcn_...` instead of the method. Uses the stub's DATA
+   * xref to the GOT reloc. Cached per address.
+   */
+  resolveStubTarget(addr: number): string | undefined {
+    if (!Number.isFinite(addr) || addr < 0) return undefined;
+    let cache: Map<number, string | null> | undefined =
+      (this as any)._stubTargetCache;
+    if (!cache) {
+      cache = new Map<number, string | null>();
+      (this as any)._stubTargetCache = cache;
+    }
+    if (cache.has(addr)) return cache.get(addr) || undefined;
+
+    let resolved: string | null = null;
+    try {
+      const raw = this.cmdJson(`axffj @ 0x${addr.toString(16)}`);
+      const all = Array.isArray(raw) ? raw : [];
+      // Prefer the DATA xref: it is the `ldr` from the exact GOT slot the stub
+      // forwards through. The `adrp` produces an ICOD xref to the page base
+      // (the first slot), which would misresolve every stub to that slot.
+      const refs = all.filter((r) => (r as any)?.type === "DATA");
+      for (const ref of (refs.length > 0 ? refs : all)) {
+        const refAddr = Number((ref as any)?.ref);
+        const flagName = typeof (ref as any)?.name === "string"
+          ? (ref as any).name
+          : "";
+        let name: string | undefined;
+        if (Number.isFinite(refAddr)) {
+          const reloc = this.getRelocNameAt(refAddr);
+          if (reloc) name = reloc.slice("reloc.".length);
+        }
+        if (!name && flagName.startsWith("reloc.")) {
+          name = flagName.slice("reloc.".length);
+        }
+        if (name) {
+          resolved = this.demangleName(name) ?? name;
+          break;
+        }
+      }
+    } catch (e) {
+      this.log.debug("suppressed: " + e);
+    }
+    cache.set(addr, resolved);
+    return resolved || undefined;
+  }
+
+  /**
+   * Demangle a C++ symbol to its `Class::method` form without the parameter
+   * list, e.g. `_ZN7Counter3setEi` -> `Counter::set`. Returns undefined when
+   * the name is not a mangled C++ symbol. Cached.
+   */
+  private demangleName(name: string): string | undefined {
+    if (!name.startsWith("_Z")) return undefined;
+    let cache: Map<string, string | null> | undefined =
+      (this as any)._demangleCache;
+    if (!cache) {
+      cache = new Map<string, string | null>();
+      (this as any)._demangleCache = cache;
+    }
+    if (cache.has(name)) return cache.get(name) || undefined;
+    let out: string | null = null;
+    try {
+      const raw = String(this.cmd(`iD cxx ${name}`) ?? "").trim();
+      if (raw && raw !== name && !raw.includes("Usage")) {
+        const paren = raw.indexOf("(");
+        out = (paren >= 0 ? raw.slice(0, paren) : raw).trim() || null;
+      }
+    } catch (e) {
+      this.log.debug("suppressed: " + e);
+    }
+    cache.set(name, out);
+    return out || undefined;
+  }
+
+  /**
    * The relocation symbol name at an exact address, spelled as r2's reloc flag
    * (`reloc.__stack_chk_guard`). `fdj`/`fd` answer with the covering
    * `segment.__DATA_CONST` flag for a GOT slot, hiding the reloc that actually

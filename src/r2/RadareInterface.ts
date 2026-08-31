@@ -261,6 +261,9 @@ export interface Radare2Interface {
   /** The relocation symbol name at an exact address (`reloc.__stack_chk_guard`). */
   getRelocNameAt?(addr: number): string | undefined;
 
+  /** Forwarding target of a `__stubs` veneer (`Counter::advance__`). */
+  resolveStubTarget?(addr: number): string | undefined;
+
   /** Resolve an address in Mach-O Objective-C selector metadata. */
   getObjCSelectorAt?(addr: number): string | undefined;
 

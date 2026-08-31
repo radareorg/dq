@@ -1084,14 +1084,41 @@ export class CallSiteAnalyzer {
   }
 
   private callTargetName(inst: IRInstruction): string | undefined {
-    const resolved = (inst as any).callTarget;
-    if (typeof resolved === "string" && resolved) return resolved;
+    const cached = (inst as any).callTarget;
+    // A call through an unnamed `__stubs` veneer (`fcn.<addr>`) resolves to the
+    // method it forwards to, so C++ calls read as the method, not `fcn_...`.
+    // Applied even to a cached name, since IR building caches the raw stub.
+    const stub = String(cached ?? "").match(/^(?:fcn|func)\.([0-9a-fA-F]+)$/) ??
+      undefined;
+    if (typeof cached === "string" && cached && !stub) return cached;
+    if (stub) {
+      const stubAddr = Number.isFinite(Number((inst as any).callTargetAddr))
+        ? Number((inst as any).callTargetAddr)
+        : parseInt(stub[1], 16);
+      const target = (this.ctx.r2 as any)?.resolveStubTarget?.(stubAddr);
+      if (typeof target === "string" && target) {
+        (inst as any).callTarget = target;
+        return target;
+      }
+      return cached;
+    }
     const displayOperands = (inst as any).displayOperands;
     const operand = Array.isArray(displayOperands) && displayOperands.length > 0
       ? displayOperands[0]
       : inst.operands?.[0];
     if (!operand) return undefined;
     const name = operand.toString?.() ?? String(operand);
+    const opStub = name.match(/^(?:fcn|func)\.([0-9a-fA-F]+)$/);
+    if (opStub) {
+      const stubAddr = Number.isFinite(Number((inst as any).callTargetAddr))
+        ? Number((inst as any).callTargetAddr)
+        : parseInt(opStub[1], 16);
+      const target = (this.ctx.r2 as any)?.resolveStubTarget?.(stubAddr);
+      if (typeof target === "string" && target) {
+        (inst as any).callTarget = target;
+        return target;
+      }
+    }
     if (
       this.ctx.callArgRecovery.archModel().isRegister(name) &&
       !this.indirectTargetProbes.has(inst)

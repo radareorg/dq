@@ -272,10 +272,12 @@ Done: typed pointer derefs now render as `p->field` / `p->a.b` / `a[k]`
 - [ ] Struct passed by value is mis-read: `int consume(Point p)` renders
       `var_8h + *(sp + 12)` instead of `p.x + p.y`. Needs by-value struct
       parameter layout over its incoming registers/stack slot.
-- [ ] C++ method call sites are unresolved: `c->set(10)` renders as
-      `fcn_100000598(c, 10)` with leaked args. r2 names the target `fcn.` not
-      `method.Counter.set`; resolve the method symbol and its `this`-only
-      signature so args aren't over-recovered.
+- [x] C++ method call sites were unresolved: `c->set(10)` rendered as
+      `fcn_100000598(c, 10)` with leaked args. (done: resolveStubTarget follows
+      a `__stubs` veneer through its GOT reloc to the demangled method name;
+      the C++ backend then renders the member call and caps arguments to the
+      method's declared parameters, dropping caller-saved leftovers so
+      `c->advance()` has no spurious arg.)
 - [ ] A method's `this` parameter is typed `void *`, not `Counter *`; and the
       slot keeps its `var_8h` name instead of `this`.
 - [ ] Array access with a register index (`pts[i]`, scaled `i << 3`) is not
