@@ -903,6 +903,7 @@ export class Structurer {
       currentFunctionParams: (this as any).currentFunctionParams ||
         (irf.args as Array<{ name: string }>),
       selfClassFields: this.selfClassFieldsFor(irf.addr),
+      localVarFacts: irf.localVarFacts as any,
     });
     this.instMapper.updateContext({
       currentInsts: this.currentInsts,

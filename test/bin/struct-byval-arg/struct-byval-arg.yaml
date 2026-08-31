@@ -1,0 +1,9 @@
+# A by-value struct parameter's fields resolve to p.x / p.y (via the spilled
+# stack slot's struct type), not the whole slot plus a raw stack offset.
+program: struct-byval-arg.c
+cflags: [-O0, -g]
+function: "sym.consume sym._consume"
+checks:
+  - matches: \.\s*x\b
+  - matches: \.\s*y\b
+  - lacks-match: \*\(\s*sp\s*\+ # no raw *(sp + N)

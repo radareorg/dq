@@ -29,6 +29,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   EnumConstExpr,
+  type ExprNode,
   MemberAccessExpr,
   MemExpr,
   UnaryExpr,
@@ -44,6 +45,12 @@ import {
   functionParameterIndexForRegister,
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
+import {
+  structAccess,
+  type StructLayouts,
+  structLayoutsFrom,
+  structSize,
+} from "./TypedMemoryAccess.ts";
 
 /**
  * Context needed for expression mapping
@@ -58,6 +65,14 @@ export interface ExprMapperContext {
   arch?: ArchModel;
   /** Fields of the class whose method is being decompiled (for self.field). */
   selfClassFields?: Array<{ name: string; offset: number }>;
+  /** afvj local/arg facts (name, type, stack storage) for field-aware locals. */
+  localVarFacts?: Array<
+    {
+      name: string;
+      type?: { name?: string };
+      storage?: { base?: string; offset?: number };
+    }
+  >;
 }
 
 /**
@@ -323,6 +338,8 @@ export class ExprMapper {
       if (devirtualized) return devirtualized;
       const fieldAccess = this.selfFieldAccess(mr, range);
       if (fieldAccess) return fieldAccess;
+      const structField = this.structLocalFieldAccess(mr, range);
+      if (structField) return structField;
       // Try to resolve to a local variable name if known: (base:offset) -> local name
       try {
         const localVarMap = this.ctx.localVarMap;
@@ -682,6 +699,63 @@ export class ExprMapper {
   /** Backing field name (`_isAuthenticated`) if `mr` is a `self._field` ref. */
   selfFieldMemberFor(mr: IRMemoryRef): string | undefined {
     return this.selfFieldAccess(mr, [0, 0])?.member;
+  }
+
+  private structLayoutCache: StructLayouts | null = null;
+
+  private structLayouts(): StructLayouts {
+    if (!this.structLayoutCache) {
+      this.structLayoutCache = structLayoutsFrom(
+        (this.ctx.r2 as any)?.getStructsJson?.(),
+      );
+    }
+    return this.structLayoutCache;
+  }
+
+  /**
+   * A by-value struct local (`Point p`) spilled to the stack is read field by
+   * field: `*(sp + 12)` (a 4-byte read inside an 8-byte Point at sp+8) is
+   * `p.y`. r2 types the slot but leaves the sub-field reads as raw offsets.
+   * Resolve them to `local.field`. Whole-struct accesses keep the plain local.
+   */
+  private structLocalFieldAccess(
+    mr: IRMemoryRef,
+    range: AddrRange,
+  ): ExprNode | undefined {
+    const facts = this.ctx.localVarFacts;
+    if (!facts?.length || mr.index || !mr.base || mr.base.name === undefined) {
+      return undefined;
+    }
+    const offset = typeof mr.offset === "number" ? mr.offset : 0;
+    const readBytes = typeof mr.size === "number" && mr.size > 0
+      ? (mr.sizeUnit === "bytes" ? mr.size : Math.ceil(mr.size / 8))
+      : 0;
+    const layouts = this.structLayouts();
+    const baseName = String(mr.base.name);
+    for (const fact of facts) {
+      const structName = fact.type?.name;
+      if (!structName || !layouts.has(structName)) continue;
+      const storage = fact.storage;
+      if (!storage || storage.base === undefined) continue;
+      if (!this.archModel().sameRegister(String(storage.base), baseName)) {
+        continue;
+      }
+      const total = structSize(structName, layouts);
+      const start = typeof storage.offset === "number" ? storage.offset : 0;
+      if (total === undefined || offset < start || offset >= start + total) {
+        continue;
+      }
+      // A read of the entire struct keeps the plain local (e.g. copying it).
+      if (offset === start && readBytes >= total) return undefined;
+      return structAccess(
+        new VarRefExpr(range, fact.name, fact.type as any),
+        structName,
+        offset - start,
+        layouts,
+        false,
+      );
+    }
+    return undefined;
   }
 
   private selfFieldAccess(

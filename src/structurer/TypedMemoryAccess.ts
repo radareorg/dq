@@ -101,7 +101,10 @@ function pointeeName(type: any): string | undefined {
 }
 
 /** Total byte size of a struct (max field extent). */
-function structSize(name: string, layouts: StructLayouts): number | undefined {
+export function structSize(
+  name: string,
+  layouts: StructLayouts,
+): number | undefined {
   const fields = layouts.get(name);
   if (!fields || fields.length === 0) return undefined;
   return fields.reduce((max, f) => Math.max(max, f.offset + f.size), 0);
@@ -118,7 +121,7 @@ function elementBytes(
 }
 
 /** Resolve `offset` within a struct to a (possibly nested) member chain. */
-function structAccess(
+export function structAccess(
   base: ExprNode,
   structName: string,
   offset: number,
@@ -135,7 +138,7 @@ function structAccess(
     base.addrRange,
     base,
     field.name,
-    undefined,
+    { name: field.type, size: field.size * 8 },
     arrow,
   );
   const sub = offset - field.offset;
