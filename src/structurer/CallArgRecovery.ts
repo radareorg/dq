@@ -141,8 +141,8 @@ export class CallArgRecovery {
   recoverStackStoreArgs(
     insts: IRInstruction[],
     callIdx: number,
-    mapExprFn: (expr: any) => any,
-    mapOperandFn: (op: any) => any,
+    mapExprFn: (expr: any, suppressString?: boolean) => any,
+    mapOperandFn: (op: any, suppressString?: boolean) => any,
   ): { args: any[]; consumedAddrs: number[] } {
     const stores = new Map<number, { mapped: any; addr: number }>();
     let stackBase: string | undefined;
@@ -179,6 +179,7 @@ export class CallArgRecovery {
           mapExprFn,
           mapOperandFn,
           this.paramMayBePointer(paramTypes, argIdx),
+          this.paramWantsStringLiteral(paramTypes, argIdx),
         );
         if (mapped !== undefined) {
           stores.set(off, { mapped, addr: pi.addr });
@@ -209,8 +210,8 @@ export class CallArgRecovery {
   recoverPushedArgs(
     insts: IRInstruction[],
     callIdx: number,
-    mapExprFn: (expr: any) => any,
-    mapOperandFn: (op: any) => any,
+    mapExprFn: (expr: any, suppressString?: boolean) => any,
+    mapOperandFn: (op: any, suppressString?: boolean) => any,
   ): { args: any[]; consumedAddrs: number[] } {
     const slotSize = this.arch.stackSlotSize();
     let maxArgs = Number.POSITIVE_INFINITY;
@@ -276,6 +277,7 @@ export class CallArgRecovery {
         mapExprFn,
         mapOperandFn,
         this.paramMayBePointer(paramTypes, args.length),
+        this.paramWantsStringLiteral(paramTypes, args.length),
       );
       if (mapped === undefined) break;
       args.push(mapped);
@@ -316,23 +318,24 @@ export class CallArgRecovery {
     src: any,
     insts: IRInstruction[],
     storeIdx: number,
-    mapExprFn: (expr: any) => any,
-    mapOperandFn: (op: any) => any,
+    mapExprFn: (expr: any, suppressString?: boolean) => any,
+    mapOperandFn: (op: any, suppressString?: boolean) => any,
     mayBePointer = true,
+    wantString = true,
   ): any {
     try {
       if (src instanceof ConstantExpression) {
         const resolved = mayBePointer
-          ? this.mapConstantAddress(src.constant)
+          ? this.mapConstantAddress(src.constant, wantString)
           : undefined;
-        return resolved ?? mapExprFn(src);
+        return resolved ?? mapExprFn(src, !wantString);
       }
       if (src instanceof IRConstant) {
         const resolved = mayBePointer
-          ? this.mapConstantAddress(src)
+          ? this.mapConstantAddress(src, wantString)
           : undefined;
         if (resolved) return resolved;
-        return mapExprFn(new ConstantExpression(src));
+        return mapExprFn(new ConstantExpression(src), !wantString);
       }
 
       const name = src?.name || src?.register?.name;
@@ -410,25 +413,29 @@ export class CallArgRecovery {
     return undefined;
   }
 
-  private mapConstantAddress(src: IRConstant): any {
+  private mapConstantAddress(src: IRConstant, wantString = true): any {
     const value = Number(src.value);
     if (!Number.isFinite(value)) return undefined;
 
-    const cfString = this.r2?.getCFStringAt?.(value);
-    if (cfString !== undefined) {
-      const literal = new ConstExpr([0, 0], cfString);
-      literal.literalKind = "cfstring";
-      return literal;
-    }
+    // A non-char pointer parameter wants the pointer symbol, not the decoded
+    // string content (see paramWantsStringLiteral).
+    if (wantString) {
+      const cfString = this.r2?.getCFStringAt?.(value);
+      if (cfString !== undefined) {
+        const literal = new ConstExpr([0, 0], cfString);
+        literal.literalKind = "cfstring";
+        return literal;
+      }
 
-    // getStringAt validates printability and section itself.
-    const stringAt = (this.r2 as any)?.getStringAt?.(value);
-    if (typeof stringAt?.string === "string") {
-      return new ConstExpr([0, 0], stringAt.string);
+      // getStringAt validates printability and section itself.
+      const stringAt = (this.r2 as any)?.getStringAt?.(value);
+      if (typeof stringAt?.string === "string") {
+        return new ConstExpr([0, 0], stringAt.string);
+      }
     }
 
     // Preserve the flag when clients expose a named string address but do
-    // not provide readable contents.
+    // not provide readable contents (or the parameter wants the pointer).
     const name = (this.r2 as any)?.getNameAt?.(value);
     return typeof name === "string" && name.startsWith("str.")
       ? new VarRefExpr([0, 0], name)

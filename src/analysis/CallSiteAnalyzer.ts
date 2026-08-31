@@ -387,8 +387,8 @@ export class CallSiteAnalyzer {
       const stackArgs = this.ctx.callArgRecovery.recoverStackStoreArgs(
         this.ctx.currentInsts,
         callIdx,
-        (expr: any) => this.ctx.exprMapper.mapExpr(expr),
-        (op: any) => this.ctx.exprMapper.mapOperand(op),
+        (expr: any, suppress?: boolean) => this.mapArgExpr(expr, suppress),
+        (op: any, suppress?: boolean) => this.mapArgOperand(op, suppress),
       );
       if (stackArgs.args.length > 0) {
         return {
@@ -402,8 +402,8 @@ export class CallSiteAnalyzer {
       const pushedArgs = this.ctx.callArgRecovery.recoverPushedArgs(
         this.ctx.currentInsts,
         callIdx,
-        (expr: any) => this.ctx.exprMapper.mapExpr(expr),
-        (op: any) => this.ctx.exprMapper.mapOperand(op),
+        (expr: any, suppress?: boolean) => this.mapArgExpr(expr, suppress),
+        (op: any, suppress?: boolean) => this.mapArgOperand(op, suppress),
       );
       if (pushedArgs.args.length > 0) {
         return {
