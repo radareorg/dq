@@ -267,11 +267,16 @@ Done: typed pointer derefs now render as `p->field` / `p->a.b` / `a[k]`
 (`this->count_`). Remaining, found writing struct/class fixtures:
 
 - [ ] Struct returned by value is truncated: `Point make_point(...)` returns
-      only the low half (`return var_8h;` drops `y`). Needs modeling the
-      result register as packing multiple small fields (x0 holds two ints).
-- [ ] Struct passed by value is mis-read: `int consume(Point p)` renders
-      `var_8h + *(sp + 12)` instead of `p.x + p.y`. Needs by-value struct
-      parameter layout over its incoming registers/stack slot.
+      only the low half (`return var_8h;` drops `y`). Harder than the arg case:
+      r2 types the return slot `int64_t` (not `Point`) and afsj reports the
+      return `void`; the -O0 field stores feeding the packed 8-byte return load
+      are mis-lifted to `var_8h = x`. Needs struct-return-value reconstruction
+      (recognize the packed result register/slot as the struct) plus using
+      afcfj's `Point` return type when afsj is void.
+- [x] Struct passed by value was mis-read: `int consume(Point p)` rendered
+      `var_8h + *(sp + 12)`. (done: field-aware stack-local resolution maps a
+      read inside a struct-typed local's extent to `local.field`, so it now
+      reads `return p.x + p.y`.)
 - [x] C++ method call sites were unresolved: `c->set(10)` rendered as
       `fcn_100000598(c, 10)` with leaked args. (done: resolveStubTarget follows
       a `__stubs` veneer through its GOT reloc to the demangled method name;
