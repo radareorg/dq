@@ -1,10 +1,11 @@
-# A C++ method body resolves member fields (count_, step_) instead of raw
-# pointer offsets off this.
+# A C++ method body reads members off `this` (this->count_), not a spilled
+# `void * var_8h = this` copy with raw offsets.
 program: cpp-fields.cpp
 cflags: [-O0, -g, -fno-inline]
 function: "sym.Counter::advance__ method.Counter.advance__"
 lang: cpp
 checks:
-  - matches: \bcount_\b
-  - matches: \bstep_\b
-  - lacks-match: \*\(\s*\w+\s*\+\s*4\s*\)
+  - matches: this->\s*count_
+  - matches: this->\s*step_
+  - lacks-match: \*\(\s*\w+\s*\+\s*4\s*\) # no raw *(this + 4)
+  - lacks-match: void\s*\*\s*\w+\s*=\s*this # no spilled this copy

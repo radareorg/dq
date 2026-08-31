@@ -278,8 +278,12 @@ Done: typed pointer derefs now render as `p->field` / `p->a.b` / `a[k]`
       the C++ backend then renders the member call and caps arguments to the
       method's declared parameters, dropping caller-saved leftovers so
       `c->advance()` has no spurious arg.)
-- [ ] A method's `this` parameter is typed `void *`, not `Counter *`; and the
-      slot keeps its `var_8h` name instead of `this`.
+- [x] A method's `this` was spilled to a slot rendered `void * var_8h = this`
+      and used as `var_8h->field`. (done: the C++ backend aliases the spill
+      slot to `this` and drops the redundant copy, so bodies read
+      `this->field`; empty statements no longer leave a blank line.)
+      Note: r2 still types the `this` register `int64_t` in the signature; the
+      alias handles the body, not a `Counter *this` prototype.
 - [ ] Array access with a register index (`pts[i]`, scaled `i << 3`) is not
       recovered — only constant offsets become `a[k]` today.
 - [ ] Stack-local arrays (`int a[8]; a[i]`) still render as `*(base + off)`

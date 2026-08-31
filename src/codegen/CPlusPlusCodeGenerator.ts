@@ -101,6 +101,18 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     }
     if (node.kind === AstKind.VariableDecl) {
       const declaration = node as VariableDeclNode;
+      // A method spills `this` to a stack slot (`void * var_8h = this`) and
+      // then reads fields off that slot. Alias the slot to `this` and drop the
+      // redundant copy so the body reads `this->field`, not `var_8h->field`.
+      const init = declaration.initializer;
+      if (
+        this.currentFunction?.owner && init?.kind === AstKind.VarRef &&
+        (this.aliases.get((init as VarRefExpr).name) ||
+            (init as VarRefExpr).name) === "this"
+      ) {
+        this.aliases.set(declaration.name, "this");
+        return "";
+      }
       this.variableTypes.set(
         this.aliases.get(declaration.name) || declaration.name,
         this.sourceType(declaration.typeDesc?.name),

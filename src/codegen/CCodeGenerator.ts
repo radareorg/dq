@@ -101,7 +101,11 @@ export class CCodeGenerator implements CodeGenerator {
   public generateBlock(block: BlockNode, indentLevel: number): string {
     let out = "";
     for (const stmt of block.statements) {
-      out += this.generateStatement(stmt, indentLevel) + "\n";
+      // A statement that renders to nothing (e.g. a dropped `this = this`
+      // spill in the C++ backend) must not leave a blank line behind.
+      const rendered = this.generateStatement(stmt, indentLevel);
+      if (rendered === "") continue;
+      out += rendered + "\n";
     }
     return out;
   }
