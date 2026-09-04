@@ -1,0 +1,16 @@
+# MainActivity.onCreate: super call, varargs spread (listOf("a", "b")),
+# inlined forEach as for-in over the list, and string templates with nested
+# calls. Everything must be structured: no gotos, no while(hasNext).
+binary: sample.dex
+function: 0x8dc
+lang: kotlin
+checks:
+  - matches: '^override fun onCreate\(\w+: Bundle\?\)'
+  - matches: 'super\.onCreate\(\w+\)'
+  - has: 'listOf("a", "b")'
+  - matches: 'for \(\w+ in \w+\)'
+  - matches: 'sum=\$\{sum\(intArrayOf\(1, 2, 3\)\)\}'
+  - has: 'Log.w("Counter", "many")'
+  - lacks: "goto"
+  - lacks: "hasNext"
+  - lacks: "__"

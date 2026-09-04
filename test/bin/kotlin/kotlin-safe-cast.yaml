@@ -1,0 +1,6 @@
+# asString(o) = o as? String
+binary: more.dex
+function: 0x1a9c
+lang: kotlin
+checks:
+  - matches: '^fun asString\((\w+): Any\?\): String\? = \1 as\? String'

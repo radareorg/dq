@@ -1,0 +1,12 @@
+# Point.equals: guard chain rendered as `when`, `!is` for the negated
+# instance test, and `&&` instead of the int temporaries.
+binary: sample.dex
+function: 0xa98
+lang: kotlin
+checks:
+  - matches: '^override fun equals\(\w+: Any\?\): Boolean'
+  - has: "return when {"
+  - matches: '\w+ !is Point -> false'
+  - matches: 'x == \w+\.x'
+  - matches: 'y == \w+\.y'
+  - lacks: "return v"

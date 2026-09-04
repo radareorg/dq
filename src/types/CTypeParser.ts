@@ -6,6 +6,91 @@ import { TypeInfo } from "../ir/IR.ts";
 // (size 0 = unknown) instead of being guessed as a 32-bit scalar.
 let namedTypeSizes: ReadonlyMap<string, number> | undefined;
 
+export type CScalarCategory =
+  | "void"
+  | "boolean"
+  | "character"
+  | "integer"
+  | "floating";
+
+export interface CTypeShape {
+  text: string;
+  pointerless: string;
+  rawBase: string;
+  constFreeBase: string;
+  catalogBase: string;
+  unqualifiedBase: string;
+  pointerDepth: number;
+  arraySuffix?: string;
+  constPointee: boolean;
+  scalar?: { category: CScalarCategory; bits: number; unsigned?: boolean };
+}
+
+const SCALAR_WIDTHS: readonly [number, string][] = [
+  [0, "void"],
+  [8, "bool|_Bool|char|signed char|unsigned char|int8_t|uint8_t"],
+  [16, "short|short int|unsigned short|unsigned short int|int16_t|uint16_t"],
+  [32, "int|signed int|unsigned int|int32_t|uint32_t|float"],
+  [
+    64,
+    "long|long int|long long|long long int|unsigned long|unsigned long int|unsigned long long|unsigned long long int|int64_t|uint64_t|ssize_t|size_t|ptrdiff_t|uintptr_t|uintmax_t|double|floating_point",
+  ],
+  [128, "long double"],
+];
+
+export function parseCTypeShape(typeText: unknown): CTypeShape | undefined {
+  if (typeof typeText !== "string") return undefined;
+  const text = typeText.trim().replace(/\s+/g, " ");
+  if (!text) return undefined;
+  const pointerDepth = (text.match(/\*/g) || []).length;
+  const pointerless = text.replace(/\*/g, "").trim();
+  const array = pointerless.match(/^(.*)(\[[^\]]*\])$/);
+  const rawBase = (array?.[1] ?? pointerless).trim();
+  const constFreeBase = rawBase.replace(/\bconst\b/g, "").trim();
+  const catalogBase = rawBase
+    .replace(/\b(?:const|volatile|restrict|struct)\b/g, "").trim();
+  const unqualifiedBase = rawBase
+    .replace(/\b(?:const|volatile|restrict|struct|enum|signed|unsigned)\b/g, "")
+    .replace(/\s+/g, " ").trim();
+  const bits = array ? undefined : wellKnownScalarSize(constFreeBase);
+  const category = bits === undefined
+    ? undefined
+    : constFreeBase === "void"
+    ? "void"
+    : /^(?:bool|_Bool)$/.test(constFreeBase)
+    ? "boolean"
+    : constFreeBase.includes("char")
+    ? "character"
+    : /(?:float|double)/.test(constFreeBase)
+    ? "floating"
+    : "integer";
+  return {
+    text,
+    pointerless,
+    rawBase,
+    constFreeBase,
+    catalogBase,
+    unqualifiedBase,
+    pointerDepth,
+    ...(array ? { arraySuffix: array[2] } : {}),
+    constPointee: /\bconst\b/.test(text.split("*", 1)[0]),
+    ...(category
+      ? {
+        scalar: {
+          category,
+          bits: bits!,
+          ...(/^unsigned\b|^u(?:int|short)|^(?:size_t|uintptr_t|uintmax_t)$/
+              .test(
+                constFreeBase,
+              )
+            ? { unsigned: true }
+            : {}),
+        },
+      }
+      : {}),
+  };
+}
+
 export function setNamedTypeSizes(
   sizes: ReadonlyMap<string, number> | undefined,
 ): void {
@@ -13,15 +98,10 @@ export function setNamedTypeSizes(
 }
 
 export function typeInfoFromCType(typeText: unknown): TypeInfo | undefined {
-  if (typeof typeText !== "string") return undefined;
-
-  const normalized = typeText.trim().replace(/\s+/g, " ");
-  if (!normalized) return undefined;
-
-  const pointerDepth = (normalized.match(/\*/g) || []).length;
-  const baseText = normalized.replace(/\*/g, "").trim();
-  let type = scalarTypeInfo(baseText);
-  for (let i = 0; i < pointerDepth; i++) type = pointerType(type);
+  const shape = parseCTypeShape(typeText);
+  if (!shape) return undefined;
+  let type = scalarTypeInfo(shape.pointerless);
+  for (let i = 0; i < shape.pointerDepth; i++) type = pointerType(type);
   return type;
 }
 
@@ -33,54 +113,8 @@ function pointerType(to: TypeInfo): TypeInfo {
 
 /** Bit size for well-known C scalar spellings; undefined when not a scalar. */
 function wellKnownScalarSize(text: string): number | undefined {
-  switch (text) {
-    case "void":
-      return 0;
-    case "bool":
-    case "_Bool":
-    case "char":
-    case "signed char":
-    case "unsigned char":
-    case "int8_t":
-    case "uint8_t":
-      return 8;
-    case "short":
-    case "short int":
-    case "unsigned short":
-    case "unsigned short int":
-    case "int16_t":
-    case "uint16_t":
-      return 16;
-    case "int":
-    case "signed int":
-    case "unsigned int":
-    case "int32_t":
-    case "uint32_t":
-    case "float":
-      return 32;
-    case "long":
-    case "long int":
-    case "long long":
-    case "long long int":
-    case "unsigned long":
-    case "unsigned long int":
-    case "unsigned long long":
-    case "unsigned long long int":
-    case "int64_t":
-    case "uint64_t":
-    case "ssize_t":
-    case "size_t":
-    case "ptrdiff_t":
-    case "uintptr_t":
-    case "uintmax_t":
-    case "double":
-    case "floating_point":
-      return 64;
-    case "long double":
-      return 128;
-    default:
-      return undefined;
-  }
+  return SCALAR_WIDTHS.find(([, names]) => names.split("|").includes(text))
+    ?.[0];
 }
 
 function scalarTypeInfo(typeText: string): TypeInfo {

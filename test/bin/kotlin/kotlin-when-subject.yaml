@@ -1,0 +1,13 @@
+# digit(n) = when (n) { 0 -> "zero"; 1 -> "one"; 2, 3 -> "few"; in 4..9 -> "many"; else -> "other" }
+# compiles to if-chains with skip gotos and a boolean temporary; the
+# renderer must recover the subject form with grouped and range labels.
+binary: more.dex
+function: 0x1bc0
+lang: kotlin
+checks:
+  - matches: 'return when \(\w+\) \{'
+  - has: '0 -> "zero"'
+  - has: '2, 3 -> "few"'
+  - has: 'in 4..9 -> "many"'
+  - has: 'else -> "other"'
+  - lacks: "goto"

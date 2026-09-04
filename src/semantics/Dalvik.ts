@@ -32,7 +32,9 @@ import {
   UnaryOpExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import { splitTopLevel } from "../utils/DelimitedText.ts";
 import { javaSourceType } from "./JavaTypes.ts";
+import { parseJVMDescriptorList } from "./JVMDescriptors.ts";
 
 export type DalvikRegister = string;
 
@@ -127,25 +129,6 @@ function stripComment(text: string): string {
   return text.replace(/\s+;\s+.*$/, "").trim();
 }
 
-/** Split operands on commas that are outside `{...}` register lists. */
-function splitOperands(text: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let current = "";
-  for (const ch of text) {
-    if (ch === "{") depth++;
-    if (ch === "}") depth--;
-    if (ch === "," && depth === 0) {
-      out.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += ch;
-  }
-  if (current.trim()) out.push(current.trim());
-  return out;
-}
-
 function parseRegisterList(text: string): string[] | undefined {
   const match = text.match(/^\{([^}]*)\}$/);
   if (!match) return undefined;
@@ -185,7 +168,9 @@ function parseNumber(text: string): number | undefined {
 function parseInt32(text: string): number | undefined {
   const value = parseNumber(text);
   if (value === undefined) return undefined;
-  return value > 0x7fffffff && value <= 0xffffffff ? value - 0x100000000 : value;
+  return value > 0x7fffffff && value <= 0xffffffff
+    ? value - 0x100000000
+    : value;
 }
 
 function parseBigInt(text: string): bigint | undefined {
@@ -206,12 +191,14 @@ function parseFieldRef(text: string): DalvikFieldRef | undefined {
 }
 
 /** Parse one line of Dalvik disassembly into a typed description. */
-export function parseDalvikOp(disasm: string | undefined): DalvikOp | undefined {
+export function parseDalvikOp(
+  disasm: string | undefined,
+): DalvikOp | undefined {
   if (!disasm) return undefined;
   const text = stripComment(disasm);
   const space = text.search(/\s/);
   const mnemonic = (space < 0 ? text : text.slice(0, space)).toLowerCase();
-  const operands = space < 0 ? [] : splitOperands(text.slice(space + 1));
+  const operands = space < 0 ? [] : splitTopLevel(text.slice(space + 1));
   const [a, b, c] = operands;
 
   if (mnemonic === "nop") return { kind: "nop" };
@@ -237,7 +224,9 @@ export function parseDalvikOp(disasm: string | undefined): DalvikOp | undefined 
     return REGISTER.test(a || "") ? { kind: "throw", value: a } : undefined;
   }
   if (mnemonic === "move-exception") {
-    return REGISTER.test(a || "") ? { kind: "move-exception", dst: a } : undefined;
+    return REGISTER.test(a || "")
+      ? { kind: "move-exception", dst: a }
+      : undefined;
   }
   if (mnemonic === "monitor-enter" || mnemonic === "monitor-exit") {
     return REGISTER.test(a || "")
@@ -257,7 +246,12 @@ export function parseDalvikOp(disasm: string | undefined): DalvikOp | undefined 
 
   if (/^move(?:-object|-wide)?(?:\/from16|\/16)?$/.test(mnemonic)) {
     if (!REGISTER.test(a || "") || !REGISTER.test(b || "")) return undefined;
-    return { kind: "move", dst: a, src: b, wide: mnemonic.startsWith("move-wide") };
+    return {
+      kind: "move",
+      dst: a,
+      src: b,
+      wide: mnemonic.startsWith("move-wide"),
+    };
   }
 
   if (/^const(?:\/4|\/16|\/high16)?$/.test(mnemonic)) {
@@ -292,7 +286,9 @@ export function parseDalvikOp(disasm: string | undefined): DalvikOp | undefined 
     }
     return { kind: "new-array", dst: a, size: b, type: c };
   }
-  if (mnemonic === "filled-new-array" || mnemonic === "filled-new-array/range") {
+  if (
+    mnemonic === "filled-new-array" || mnemonic === "filled-new-array/range"
+  ) {
     const regs = parseRegisterList(a || "");
     if (!regs || !b) return undefined;
     return { kind: "filled-new-array", regs, type: b };
@@ -384,7 +380,13 @@ export function parseDalvikOp(disasm: string | undefined): DalvikOp | undefined 
   );
   if (convert) {
     if (!REGISTER.test(a || "") || !REGISTER.test(b || "")) return undefined;
-    return { kind: "convert", dst: a, src: b, from: convert[1], to: convert[2] };
+    return {
+      kind: "convert",
+      dst: a,
+      src: b,
+      from: convert[1],
+      to: convert[2],
+    };
   }
 
   const unary = mnemonic.match(/^(neg|not)-(int|long|float|double)$/);
@@ -402,7 +404,10 @@ export function parseDalvikOp(disasm: string | undefined): DalvikOp | undefined 
   const reverseSub = mnemonic.match(/^rsub-int(?:\/lit8)?$/);
   if (reverseSub) {
     const literal = parseInt32(c || "");
-    if (!REGISTER.test(a || "") || !REGISTER.test(b || "") || literal === undefined) {
+    if (
+      !REGISTER.test(a || "") || !REGISTER.test(b || "") ||
+      literal === undefined
+    ) {
       return undefined;
     }
     // rsub computes literal - vB; there is no register on the left, so the
@@ -432,7 +437,15 @@ export function parseDalvikOp(disasm: string | undefined): DalvikOp | undefined 
     if (binary[3]) {
       const literal = parseInt32(c || "");
       if (literal === undefined) return undefined;
-      return { kind: "binary", dst: a, left: b, right: literal, op, width, floating };
+      return {
+        kind: "binary",
+        dst: a,
+        left: b,
+        right: literal,
+        op,
+        width,
+        floating,
+      };
     }
     if (!REGISTER.test(c || "")) return undefined;
     return { kind: "binary", dst: a, left: b, right: c, op, width, floating };
@@ -531,11 +544,18 @@ export function dalvikResultDescriptor(op: DalvikOp): string | undefined {
 //  IR reconstruction
 // -----------------------------------------------------------------------------
 
-function reg(name: string, width: 32 | 64 = 32, type?: TypeInfo): RegisterExpression {
+function reg(
+  name: string,
+  width: 32 | 64 = 32,
+  type?: TypeInfo,
+): RegisterExpression {
   return new RegisterExpression(new IRRegister(name, width, type));
 }
 
-function constant(value: number | bigint, width: 32 | 64 = 32): ConstantExpression {
+function constant(
+  value: number | bigint,
+  width: 32 | 64 = 32,
+): ConstantExpression {
   return new ConstantExpression(new IRConstant(value, width));
 }
 
@@ -582,7 +602,10 @@ function invokeParameterDescriptor(
   const open = op.method.indexOf("(");
   const close = op.method.indexOf(")", open + 1);
   if (open < 0 || close < 0) return undefined;
-  const params = parseDescriptorListLoose(op.method.slice(open + 1, close));
+  const params = parseJVMDescriptorList(
+    op.method.slice(open + 1, close),
+    { allowVoid: true, allowUnknownTags: true },
+  )?.map((type) => type.descriptor);
   if (!params) return undefined;
   let slot = op.flavour === "static" ? 0 : 1;
   for (const descriptor of params) {
@@ -592,23 +615,6 @@ function invokeParameterDescriptor(
     slot += width;
   }
   return undefined;
-}
-
-function parseDescriptorListLoose(text: string): string[] | undefined {
-  const out: string[] = [];
-  let index = 0;
-  while (index < text.length) {
-    let end = index;
-    while (text[end] === "[") end++;
-    if (text[end] === "L") {
-      const semicolon = text.indexOf(";", end);
-      if (semicolon < 0) return undefined;
-      end = semicolon;
-    }
-    out.push(text.slice(index, end + 1));
-    index = end + 1;
-  }
-  return out;
 }
 
 /**
@@ -626,7 +632,9 @@ export function inferDalvikConstantType(
   for (const op of following) {
     switch (op.kind) {
       case "binary":
-        if (holds(op.left) || (typeof op.right === "string" && holds(op.right))) {
+        if (
+          holds(op.left) || (typeof op.right === "string" && holds(op.right))
+        ) {
           if (op.floating) return op.width === 64 ? "double" : "float";
           return op.width === 64 ? "long" : "int";
         }
@@ -667,7 +675,11 @@ export function inferDalvikConstantType(
         break;
       case "aput":
         if (holds(op.value)) {
-          return op.element === "wide" ? undefined : op.element ? "int" : undefined;
+          return op.element === "wide"
+            ? undefined
+            : op.element
+            ? "int"
+            : undefined;
         }
         break;
       case "return":
@@ -843,14 +855,20 @@ export function liftDalvikOp(
       return opaque("aput", op.element || "", [op.value, op.array, op.index]);
     case "iget":
       return new AssignExpression(
-        reg(op.value, op.field.descriptor === "J" || op.field.descriptor === "D" ? 64 : 32),
+        reg(
+          op.value,
+          op.field.descriptor === "J" || op.field.descriptor === "D" ? 64 : 32,
+        ),
         opaque("iget", fieldKey(op.field), [op.object]),
       );
     case "iput":
       return opaque("iput", fieldKey(op.field), [op.value, op.object]);
     case "sget":
       return new AssignExpression(
-        reg(op.value, op.field.descriptor === "J" || op.field.descriptor === "D" ? 64 : 32),
+        reg(
+          op.value,
+          op.field.descriptor === "J" || op.field.descriptor === "D" ? 64 : 32,
+        ),
         opaque("sget", fieldKey(op.field)),
       );
     case "sput":
@@ -1046,7 +1064,11 @@ export function dalvikOpaqueToAst(
       return annotate(cast, expr.descriptor);
     }
     case "convert": {
-      const cast = new CastExpr(range, { name: expr.descriptor } as any, operand(0));
+      const cast = new CastExpr(
+        range,
+        { name: expr.descriptor } as any,
+        operand(0),
+      );
       return annotate(cast, primitiveDescriptor(expr.descriptor));
     }
     case "cmp": {
@@ -1146,7 +1168,9 @@ export function dalvikStoreTarget(
 }
 
 /** Register a Dalvik store reads as its stored value, for typing. */
-export function isDalvikStore(expr: IRExpression): expr is OpaqueValueExpression {
+export function isDalvikStore(
+  expr: IRExpression,
+): expr is OpaqueValueExpression {
   return expr instanceof OpaqueValueExpression &&
     (expr.tag === "aput" || expr.tag === "iput" || expr.tag === "sput");
 }

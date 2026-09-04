@@ -1,0 +1,11 @@
+# colorName(c) = when (c) { RED -> "red"; ... } goes through a packed-switch on
+# the $EnumSwitchMapping table; the switch renders as a when-expression.
+binary: more.dex
+function: 0x1afc
+lang: kotlin
+checks:
+  - matches: 'return when \(\w+\) \{'
+  - has: '1 -> "red"'
+  - has: '3 -> "blue"'
+  - has: "else -> throw NoWhenBranchMatchedException()"
+  - has: "ordinal"

@@ -1,0 +1,7 @@
+# data class Point(val x: Int, val y: Int): toString is a template over the
+# fields, equals an instance test plus field comparison, hashCode 31*x + y.
+binary: sample.dex
+function: 0xbb0
+lang: kotlin
+checks:
+  - matches: '^override fun toString\(\): String = "Point\(x=\$x, y=\$y\)"'

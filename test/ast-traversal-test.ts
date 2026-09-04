@@ -1,0 +1,122 @@
+import {
+  childStatementLists,
+  forEachStatementList,
+  someAst,
+  walkAst,
+} from "../src/ast/AstTraversal.ts";
+import {
+  ArrayAccessExpr,
+  AssignmentNode,
+  AstKind,
+  BinaryExpr,
+  BlockNode,
+  BreakNode,
+  CallExpr,
+  CastExpr,
+  ConditionalExpr,
+  ConstExpr,
+  ContinueNode,
+  EnumConstExpr,
+  ExprStmtNode,
+  FunctionNode,
+  GotoNode,
+  IfNode,
+  LabelNode,
+  LoopNode,
+  LoopType,
+  MemberAccessExpr,
+  MemExpr,
+  ProgramNode,
+  ReturnNode,
+  SwitchCase,
+  SwitchNode,
+  ThrowNode,
+  TryNode,
+  UnaryExpr,
+  VariableDeclNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+const range: [number, number] = [0, 1];
+const variable = new VarRefExpr(range, "v");
+const constant = new ConstExpr(range, 1);
+const call = new CallExpr(range, "f", [variable]);
+call.callee = variable;
+call.receiver = variable;
+const expressions = [
+  constant,
+  new EnumConstExpr(range, "One"),
+  variable,
+  new MemberAccessExpr(range, variable, "field"),
+  new ArrayAccessExpr(range, variable, constant),
+  new UnaryExpr(range, UnaryOperator.LogicalNot, variable),
+  new BinaryExpr(range, BinaryOperator.Add, variable, constant),
+  call,
+  new CastExpr(range, { name: "int" } as any, variable),
+  new MemExpr(range, variable),
+  new ConditionalExpr(range, variable, constant, variable),
+];
+const branch = new IfNode(range, variable, new BlockNode(range));
+const loop = new LoopNode(range, LoopType.While, undefined, variable);
+const switchCase = new SwitchCase(range, 1, new BlockNode(range));
+const protectedRegion = new TryNode(
+  range,
+  new BlockNode(range),
+  "error",
+  new BlockNode(range),
+  new BlockNode(range),
+  [{ kind: "catch", body: new BlockNode(range) }],
+);
+const body = new BlockNode(range, [
+  new VariableDeclNode(range, "v", { name: "int" } as any, constant),
+  new ReturnNode(range, variable),
+  new ThrowNode(range, variable),
+  new BreakNode(range),
+  new ContinueNode(range),
+  new LabelNode(range, "label"),
+  new GotoNode(range, 1),
+  ...expressions.map((expr) => new ExprStmtNode(range, expr)),
+  new AssignmentNode(range, variable, constant),
+  branch,
+  loop,
+  new SwitchNode(range, variable, [switchCase]),
+  protectedRegion,
+]);
+const fn = new FunctionNode(range, "f", {} as any, body);
+const program = new ProgramNode(range, [fn]);
+
+const visited = new Set<AstKind>();
+walkAst(program, (node) => visited.add(node.kind));
+const kinds = Object.values(AstKind).filter((kind): kind is AstKind =>
+  typeof kind === "number"
+);
+assert(
+  "the structural schema reaches every AstKind",
+  kinds.every((kind) => visited.has(kind)),
+);
+assert(
+  "try traversal exposes ordinary and clause-specific statement lists",
+  childStatementLists(protectedRegion).length === 4,
+);
+
+const order: AstKind[] = [];
+forEachStatementList(body, (statements) => {
+  order.push(statements === body.statements ? AstKind.Program : AstKind.Block);
+}, "post");
+assert(
+  "post-order statement traversal visits the root list last",
+  order.at(-1) === AstKind.Program,
+);
+
+const metadataCall = new CallExpr(range, "metadata", []);
+const carrier = new ConstExpr(range, 0, metadataCall);
+assert(
+  "metadata fields are excluded from structural queries",
+  !someAst(carrier, (node) => node.kind === AstKind.Call),
+);

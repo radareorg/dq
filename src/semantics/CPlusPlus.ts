@@ -20,7 +20,11 @@ import {
   TryNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { childStatementLists, someAst, walkAst } from "../ast/AstTraversal.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+import {
+  stripR2SymbolPrefix as normalizedRuntimeName,
+} from "../utils/SymbolName.ts";
 import type { CPlusPlusFunctionFact } from "./CPlusPlusTypes.ts";
 
 export type CPlusPlusFunctionResolver = (
@@ -55,7 +59,7 @@ export function recoverCPlusPlusRuntimeSemantics(
         if (region.catchBlock) visit(region.catchBlock.statements, []);
         if (region.finallyBlock) visit(region.finallyBlock.statements, []);
       } else {
-        for (const child of childLists(statement)) visit(child, []);
+        for (const child of childStatementLists(statement)) visit(child, []);
       }
 
       const call = expressionCall(statement);
@@ -281,7 +285,9 @@ function foldScalarThrow(
  */
 export function splitCatchSelectorDispatch(body: BlockNode): void {
   const tryNodes: TryNode[] = [];
-  collectTryNodes(body.statements, tryNodes);
+  walkAst(body, (node) => {
+    if (node.kind === AstKind.Try) tryNodes.push(node as TryNode);
+  });
   if (tryNodes.length === 0) return;
 
   for (const owner of tryNodes) {
@@ -348,13 +354,6 @@ function clausesMatch(
 
 function clauseKey(clause: TryNode["catchClauses"][number]): string {
   return clause.catchAll ? "catchAll" : `filter:${clause.typeFilter}`;
-}
-
-function collectTryNodes(statements: AstNode[], found: TryNode[]): void {
-  for (const statement of statements) {
-    if (statement.kind === AstKind.Try) found.push(statement as TryNode);
-    for (const child of childLists(statement)) collectTryNodes(child, found);
-  }
 }
 
 type DispatchSplit = {
@@ -655,7 +654,7 @@ function pruneUnreferencedLabels(body: BlockNode): void {
       if (statement.kind === AstKind.Goto) {
         targets.add((statement as GotoNode).label);
       }
-      for (const child of allChildLists(statement)) collectTargets(child);
+      for (const child of childStatementLists(statement)) collectTargets(child);
     }
   };
   const prune = (statements: AstNode[]): void => {
@@ -668,22 +667,11 @@ function pruneUnreferencedLabels(body: BlockNode): void {
         statements.splice(index, 1);
         continue;
       }
-      for (const child of allChildLists(statement)) prune(child);
+      for (const child of childStatementLists(statement)) prune(child);
     }
   };
   collectTargets(body.statements);
   prune(body.statements);
-}
-
-/** childLists plus the split clause bodies, which hold shared statements. */
-function allChildLists(node: AstNode): AstNode[][] {
-  const lists = childLists(node);
-  if (node.kind === AstKind.Try) {
-    for (const clause of (node as TryNode).catchClauses) {
-      if (clause.body) lists.push(clause.body.statements);
-    }
-  }
-  return lists;
 }
 
 /** Whether the expression is or nests a `__cxa_allocate_exception` call. */
@@ -737,53 +725,11 @@ function isThrowAbiSetup(statement: AstNode): boolean {
 }
 
 function containsCall(node: AstNode | undefined): boolean {
-  if (!node) return false;
-  if (node.kind === AstKind.Call) return true;
-  if (node.kind === AstKind.Binary) {
-    return containsCall((node as any).left) ||
-      containsCall((node as any).right);
-  }
-  if (node.kind === AstKind.Unary) return containsCall((node as any).operand);
-  if (node.kind === AstKind.Cast || node.kind === AstKind.Deref) {
-    return containsCall((node as any).expr);
-  }
-  return false;
-}
-
-function normalizedRuntimeName(name: string): string {
-  return name.replace(/^(?:sym\.imp\.|sym\.|imp\.)/, "");
+  return someAst(node, (child) => child.kind === AstKind.Call);
 }
 
 function expressionCall(statement: AstNode): CallExpr | null {
   if (statement.kind !== AstKind.ExprStmt) return null;
   const expression = (statement as ExprStmtNode).expr;
   return expression.kind === AstKind.Call ? expression as CallExpr : null;
-}
-
-function childLists(node: AstNode): AstNode[][] {
-  switch (node.kind) {
-    case AstKind.Block:
-      return [(node as BlockNode).statements];
-    case AstKind.If: {
-      const branch = node as IfNode;
-      return [
-        branch.thenBlock.statements,
-        ...(branch.elseBlock ? [branch.elseBlock.statements] : []),
-      ];
-    }
-    case AstKind.Loop:
-      return [(node as LoopNode).body.statements];
-    case AstKind.Switch:
-      return (node as SwitchNode).cases.map((item) => item.body.statements);
-    case AstKind.Try: {
-      const region = node as TryNode;
-      return [
-        region.tryBlock.statements,
-        ...(region.catchBlock ? [region.catchBlock.statements] : []),
-        ...(region.finallyBlock ? [region.finallyBlock.statements] : []),
-      ];
-    }
-    default:
-      return [];
-  }
 }

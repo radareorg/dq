@@ -6,9 +6,19 @@
 // descriptor, type, and table-layout knowledge together without depending on
 // the analysis or rendering layers.
 
-import { TypeInfo } from "../ir/IR.ts";
-import { typeInfoFromCType } from "../types/CTypeParser.ts";
+import {
+  catalogTypeInfo,
+  normalizePointerBits,
+  TypeCatalog,
+} from "../types/CatalogTypeInfo.ts";
+import { parseCTypeShape } from "../types/CTypeParser.ts";
+import {
+  JVMTypeDescriptor,
+  parseJVMMethod,
+  parseJVMType,
+} from "./JVMDescriptors.ts";
 import { normalizeRuntimeSymbolName } from "./RuntimeSymbol.ts";
+import type { RuntimeParameterInfo, RuntimePrototype } from "./RuntimeTypes.ts";
 
 export type JNIInterfaceKind = "JNIEnv" | "JavaVM";
 export type JNIConstantKind =
@@ -17,17 +27,8 @@ export type JNIConstantKind =
   | "status"
   | "version";
 
-export interface JNIParameterInfo {
-  name: string;
-  type: string;
-}
-
-/** r2-like function prototype shape used by the rest of the decompiler. */
-export interface JNIPrototype {
-  name: string;
-  ret: string;
-  args: JNIParameterInfo[];
-}
+export type JNIParameterInfo = RuntimeParameterInfo;
+export type JNIPrototype = RuntimePrototype;
 
 export interface JNIMethodDescriptor {
   descriptor: string;
@@ -76,12 +77,6 @@ interface JNIDispatchCatalogEntry {
   argumentConstants?: Readonly<Record<number, JNIConstantKind>>;
 }
 
-interface DescriptorType {
-  jniType: string;
-  next: number;
-  parameterUnits: number;
-}
-
 const PRIMITIVE_DESCRIPTOR_TYPES: Readonly<Record<string, string>> = {
   Z: "jboolean",
   B: "jbyte",
@@ -110,62 +105,17 @@ const SPECIAL_OBJECT_TYPES: Readonly<Record<string, string>> = {
   "java/lang/Throwable": "jthrowable",
 };
 
-function validInternalClassName(name: string): boolean {
-  // JVMS 4.2.1: an internal name is a slash-separated sequence of
-  // unqualified names.  Keep the check deliberately syntax-only: '$' and
-  // non-ASCII JVM names are valid even when a Java source compiler would not
-  // normally produce them.
-  return name.length > 0 &&
-    !/[.;[\]()\s]/u.test(name) &&
-    !name.startsWith("/") &&
-    !name.endsWith("/") &&
-    !name.includes("//");
-}
-
-function parseDescriptorFieldType(
-  descriptor: string,
-  start: number,
-): DescriptorType | undefined {
-  const tag = descriptor[start];
-  const primitive = PRIMITIVE_DESCRIPTOR_TYPES[tag];
-  if (primitive) {
-    return {
-      jniType: primitive,
-      next: start + 1,
-      parameterUnits: tag === "J" || tag === "D" ? 2 : 1,
-    };
+function jniDescriptorType(type: JVMTypeDescriptor): string | undefined {
+  if (type.tag === "V") return type.dimensions ? undefined : "void";
+  if (type.dimensions) {
+    return type.dimensions === 1 && PRIMITIVE_ARRAY_TYPES[type.tag]
+      ? PRIMITIVE_ARRAY_TYPES[type.tag]
+      : "jobjectArray";
   }
-
-  if (tag === "L") {
-    const end = descriptor.indexOf(";", start + 1);
-    if (end < 0) return undefined;
-    const internalName = descriptor.slice(start + 1, end);
-    if (!validInternalClassName(internalName)) return undefined;
-    return {
-      jniType: SPECIAL_OBJECT_TYPES[internalName] ?? "jobject",
-      next: end + 1,
-      parameterUnits: 1,
-    };
-  }
-
-  if (tag !== "[") return undefined;
-  let componentStart = start;
-  while (descriptor[componentStart] === "[") componentStart++;
-  const dimensions = componentStart - start;
-  if (dimensions === 0 || dimensions > 255) return undefined;
-
-  const component = parseDescriptorFieldType(descriptor, componentStart);
-  if (!component) return undefined;
-  const componentTag = descriptor[componentStart];
-  return {
-    // Only a one-dimensional primitive array has a primitive JNI array type.
-    // Arrays of references and arrays-of-arrays use jobjectArray.
-    jniType: dimensions === 1 && PRIMITIVE_ARRAY_TYPES[componentTag]
-      ? PRIMITIVE_ARRAY_TYPES[componentTag]
-      : "jobjectArray",
-    next: component.next,
-    parameterUnits: 1,
-  };
+  return PRIMITIVE_DESCRIPTOR_TYPES[type.tag] ??
+    (type.internalName
+      ? SPECIAL_OBJECT_TYPES[type.internalName] ?? "jobject"
+      : undefined);
 }
 
 /** Convert one complete JVM field descriptor to its JNI source type. */
@@ -175,8 +125,11 @@ export function parseJVMTypeDescriptor(
   if (typeof descriptor !== "string" || descriptor.length === 0) {
     return undefined;
   }
-  const parsed = parseDescriptorFieldType(descriptor, 0);
-  return parsed?.next === descriptor.length ? parsed.jniType : undefined;
+  const parsed = parseJVMType(descriptor, {
+    maxArrayDimensions: 255,
+    validateInternalNames: true,
+  });
+  return parsed ? jniDescriptorType(parsed) : undefined;
 }
 
 export const jvmDescriptorTypeToJNI = parseJVMTypeDescriptor;
@@ -189,43 +142,25 @@ export const jvmDescriptorTypeToJNI = parseJVMTypeDescriptor;
 export function parseJVMMethodDescriptor(
   descriptor: unknown,
 ): JNIMethodDescriptor | undefined {
+  if (typeof descriptor !== "string" || descriptor.length < 3) return undefined;
+  const parsed = parseJVMMethod(descriptor, {
+    maxArrayDimensions: 255,
+    validateInternalNames: true,
+  });
+  if (!parsed) return undefined;
   if (
-    typeof descriptor !== "string" || descriptor.length < 3 ||
-    descriptor[0] !== "("
+    parsed.parameters.reduce((sum, type) => sum + type.parameterUnits, 0) > 255
   ) {
     return undefined;
   }
-
-  const parameterTypes: string[] = [];
-  let cursor = 1;
-  let parameterUnits = 0;
-  while (cursor < descriptor.length && descriptor[cursor] !== ")") {
-    const parameter = parseDescriptorFieldType(descriptor, cursor);
-    if (!parameter) return undefined;
-    parameterTypes.push(parameter.jniType);
-    parameterUnits += parameter.parameterUnits;
-    if (parameterUnits > 255) return undefined;
-    cursor = parameter.next;
-  }
-  if (descriptor[cursor] !== ")") return undefined;
-
-  cursor++;
-  let returnType: string;
-  if (descriptor[cursor] === "V") {
-    returnType = "void";
-    cursor++;
-  } else {
-    const result = parseDescriptorFieldType(descriptor, cursor);
-    if (!result) return undefined;
-    returnType = result.jniType;
-    cursor = result.next;
-  }
-  if (cursor !== descriptor.length) return undefined;
+  const parameterTypes = parsed.parameters.map(jniDescriptorType);
+  const returnType = jniDescriptorType(parsed.result);
+  if (!returnType || parameterTypes.some((type) => !type)) return undefined;
 
   return {
     descriptor,
-    parameterTypes,
-    parameters: [...parameterTypes],
+    parameterTypes: parameterTypes as string[],
+    parameters: [...parameterTypes] as string[],
     returnType,
   };
 }
@@ -323,28 +258,26 @@ const JNI_OPAQUE_TYPES = new Set([
   "jvalue",
 ]);
 
-function unqualifiedBaseType(type: string): string {
-  return type.replace(/\*/g, "")
-    .replace(/\b(?:const|volatile|restrict|struct)\b/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 /** True only for JNI-owned typedefs, not arbitrary fallback C spellings. */
 export function isJNIType(type: unknown): boolean {
-  if (typeof type !== "string") return false;
-  const base = unqualifiedBaseType(type.trim());
-  return JNI_REFERENCE_TYPES.has(base) ||
+  const base = parseCTypeShape(type)?.catalogBase;
+  return !!base && (JNI_REFERENCE_TYPES.has(base) ||
     (base !== "void" && JNI_SCALAR_BITS.has(base)) ||
-    JNI_OPAQUE_TYPES.has(base);
+    JNI_OPAQUE_TYPES.has(base));
 }
 
-function normalizedPointerBits(pointerBits: number): number {
-  return Number.isInteger(pointerBits) && pointerBits > 0 &&
-      pointerBits % 8 === 0
-    ? pointerBits
-    : 64;
-}
+const JNI_TYPE_CATALOG: TypeCatalog = {
+  references: JNI_REFERENCE_TYPES,
+  scalars: JNI_SCALAR_BITS,
+  pointeeName: (name) =>
+    name === "jmethodID"
+      ? "_jmethodID"
+      : name === "jfieldID"
+      ? "_jfieldID"
+      : name === "jweak"
+      ? "_jobject"
+      : `_${name}`,
+};
 
 /**
  * Parse a JNI/C catalog type while preserving public JNI typedef spellings.
@@ -354,47 +287,8 @@ function normalizedPointerBits(pointerBits: number): number {
 export function jniTypeInfo(
   type: unknown,
   pointerBits = 64,
-): TypeInfo | undefined {
-  if (typeof type !== "string") return undefined;
-  const normalized = type.trim().replace(/\s+/g, " ");
-  if (!normalized || normalized === "...") return undefined;
-  const abiBits = normalizedPointerBits(pointerBits);
-
-  const pointerDepth = (normalized.match(/\*/g) || []).length;
-  const spelledBase = normalized.replace(/\*/g, "").trim();
-  const unqualified = unqualifiedBaseType(spelledBase);
-
-  let parsed: TypeInfo;
-  if (JNI_REFERENCE_TYPES.has(unqualified)) {
-    const pointeeName = unqualified === "jmethodID"
-      ? "_jmethodID"
-      : unqualified === "jfieldID"
-      ? "_jfieldID"
-      : unqualified === "jweak"
-      ? "_jobject"
-      : `_${unqualified}`;
-    parsed = new TypeInfo(
-      unqualified,
-      abiBits,
-      true,
-      false,
-      undefined,
-      new TypeInfo(pointeeName, 0),
-    );
-  } else {
-    const scalarBits = JNI_SCALAR_BITS.get(unqualified);
-    parsed = scalarBits !== undefined
-      ? new TypeInfo(unqualified, scalarBits)
-      : typeInfoFromCType(unqualified) ?? new TypeInfo(unqualified, 0);
-  }
-
-  if (pointerDepth === 0) return parsed;
-  let spelling = spelledBase;
-  for (let depth = 0; depth < pointerDepth; depth++) {
-    spelling += depth === 0 ? " *" : "*";
-    parsed = new TypeInfo(spelling, abiBits, true, false, undefined, parsed);
-  }
-  return parsed;
+): ReturnType<typeof catalogTypeInfo> {
+  return catalogTypeInfo(type, pointerBits, JNI_TYPE_CATALOG);
 }
 
 function envEntry(
@@ -723,7 +617,7 @@ function cloneDispatchInfo(
   entry: JNIDispatchCatalogEntry,
   pointerBits: number,
 ): JNIDispatchCallInfo {
-  const bits = normalizedPointerBits(pointerBits);
+  const bits = normalizePointerBits(pointerBits);
   return {
     name: `${entry.interfaceKind}.${entry.member}`,
     interfaceKind: entry.interfaceKind,

@@ -32,6 +32,8 @@ import {
   ReturnNode,
   SwitchCase,
   SwitchNode,
+  ThrowNode,
+  TryNode,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
@@ -67,8 +69,10 @@ export class JavaCodeGenerator implements CodeGenerator {
     const rawMethod = this.methodResolver?.(fn.addrRange?.[0]) ?? fn.name;
     const method = parseJavaMethodDescriptor(rawMethod);
     const isStatic = this.hasFlag(fn.name, "static");
-    const isConstructor = method?.name === "<init>" ||
-      this.hasFlag(fn.name, "constructor");
+    const isClassInit = method?.name === "<clinit>" ||
+      /\.method\._clinit_/.test(fn.name);
+    const isConstructor = !isClassInit && (method?.name === "<init>" ||
+      this.hasFlag(fn.name, "constructor"));
     this.currentOwner = method?.owner || "";
 
     this.aliases.clear();
@@ -117,6 +121,13 @@ export class JavaCodeGenerator implements CodeGenerator {
 
     let out = "";
     if (fn.annotation) out += `// ${this.singleLineComment(fn.annotation)}\n`;
+    if (isClassInit) {
+      this.returnType = "void";
+      out += "static {\n";
+      out += this.generateBlock(fn.body, 1);
+      out += "}\n";
+      return out;
+    }
     out += `${modifiers}${returnPrefix}${name}(${params.join(", ")}) {\n`;
     out += this.generateBlock(fn.body, 1);
     out += "}\n";
@@ -270,6 +281,12 @@ export class JavaCodeGenerator implements CodeGenerator {
         return this.generateSwitch(node as SwitchNode, indentLevel);
       case AstKind.SwitchCase:
         return this.generateCase(node as SwitchCase, indentLevel);
+      case AstKind.Throw:
+        return `${pad}throw ${
+          this.generateExpression((node as ThrowNode).expr as ExprNode)
+        };`;
+      case AstKind.Try:
+        return this.generateTry(node as TryNode, indentLevel);
       default:
         return `${pad}// Unsupported statement: ${AstKind[node.kind]}`;
     }
@@ -328,6 +345,31 @@ export class JavaCodeGenerator implements CodeGenerator {
       default:
         return "/* unsupported expression */ null";
     }
+  }
+
+  private generateTry(n: TryNode, indentLevel: number): string {
+    const pad = this.pad(indentLevel);
+    let out = `${pad}try {\n${this.generateBlock(n.tryBlock, indentLevel + 1)}${pad}}`;
+    const clauses = n.catchClauses.length > 0
+      ? n.catchClauses
+      : [{} as (typeof n.catchClauses)[number]];
+    const variable = javaIdentifier(n.catchVariable || "e");
+    for (const clause of clauses) {
+      const type = clause.catchAll || !clause.type
+        ? "Throwable"
+        : javaSourceType(clause.type);
+      const body = clause.body ?? n.catchBlock;
+      if (!body) continue;
+      out += ` catch (${type} ${variable}) {\n${
+        this.generateBlock(body, indentLevel + 1)
+      }${pad}}`;
+    }
+    if (n.finallyBlock) {
+      out += ` finally {\n${
+        this.generateBlock(n.finallyBlock, indentLevel + 1)
+      }${pad}}`;
+    }
+    return out;
   }
 
   private generateLoop(n: LoopNode, indentLevel: number): string {
@@ -425,16 +467,29 @@ export class JavaCodeGenerator implements CodeGenerator {
   }
 
   private generateConst(n: ConstExpr): string {
+    if (n.literalKind === "class") {
+      return `${javaQualifiedName(String(n.value))}.class`;
+    }
     if (typeof n.value === "string") {
       return JSON.stringify(n.value).replace(/\u2028/g, "\\u2028").replace(
         /\u2029/g,
         "\\u2029",
       );
     }
-    const type = javaSourceType((n.typeInfo as any)?.name);
+    const type = javaSourceType(
+      (n as any).javaType ?? (n.typeInfo as any)?.name,
+    );
     if (type === "boolean" && (n.value === 0 || n.value === 1)) {
       return n.value === 1 ? "true" : "false";
     }
+    if (type === "char" && Number.isInteger(n.value)) {
+      return this.charLiteral(n.value);
+    }
+    if (type === "long" && Number.isInteger(n.value)) return `${n.value}L`;
+    if (type === "float" && Number.isFinite(n.value)) {
+      return `${Number.isInteger(n.value) ? `${n.value}.0` : n.value}f`;
+    }
+    if (type === "double" && Number.isInteger(n.value)) return `${n.value}.0`;
     if (Number.isNaN(n.value)) return "Double.NaN";
     if (n.value === Infinity) return "Double.POSITIVE_INFINITY";
     if (n.value === -Infinity) return "Double.NEGATIVE_INFINITY";
@@ -445,10 +500,49 @@ export class JavaCodeGenerator implements CodeGenerator {
     return String(n.value);
   }
 
+  private charLiteral(code: number): string {
+    switch (code) {
+      case 0x27:
+        return "'\\''";
+      case 0x5c:
+        return "'\\\\'";
+      case 0x0a:
+        return "'\\n'";
+      case 0x0d:
+        return "'\\r'";
+      case 0x09:
+        return "'\\t'";
+    }
+    if (code >= 0x20 && code < 0x7f) return `'${String.fromCharCode(code)}'`;
+    return `'\\u${code.toString(16).padStart(4, "0")}'`;
+  }
+
   private generateBinary(n: BinaryExpr): string {
+    // `b != 0` / `b == 0` on a boolean value is `b` / `!b`.
+    if (
+      (n.op === BinaryOperator.Eq || n.op === BinaryOperator.Ne) &&
+      (n.right as ExprNode).kind === AstKind.Const &&
+      (n.right as ConstExpr).value === 0 &&
+      this.isBooleanExpression(n.left as ExprNode) &&
+      (n.left as ExprNode).kind !== AstKind.Const
+    ) {
+      const inner = this.generateExpression(n.left as ExprNode);
+      return n.op === BinaryOperator.Ne ? inner : `!${inner}`;
+    }
+    // A reference compared with 0 is a null test.
+    if (
+      (n.op === BinaryOperator.Eq || n.op === BinaryOperator.Ne) &&
+      (n.right as ExprNode).kind === AstKind.Const &&
+      (n.right as ConstExpr).value === 0 &&
+      this.isReferenceExpression(n.left as ExprNode)
+    ) {
+      return `(${this.generateExpression(n.left as ExprNode)} ${n.op} null)`;
+    }
     const left = this.generateExpression(n.left as ExprNode);
     const right = this.generateExpression(n.right as ExprNode);
     switch (n.op) {
+      case BinaryOperator.InstanceOf:
+        return `(${left} instanceof ${right})`;
       case BinaryOperator.SDiv:
         return `(${left} / ${right})`;
       case BinaryOperator.SMod:
@@ -468,6 +562,31 @@ export class JavaCodeGenerator implements CodeGenerator {
     }
   }
 
+  private isReferenceExpression(expr: ExprNode): boolean {
+    const type = this.expressionType(expr) ??
+      javaSourceType((expr.typeInfo as any)?.name);
+    if (!type) return false;
+    if (expr.kind === AstKind.VarRef) {
+      const known = this.variableTypes.get((expr as VarRefExpr).name);
+      if (known) return !this.isPrimitiveType(known);
+    }
+    return !this.isPrimitiveType(type) && type !== "Object";
+  }
+
+  private isPrimitiveType(type: string): boolean {
+    return [
+      "boolean",
+      "byte",
+      "char",
+      "short",
+      "int",
+      "long",
+      "float",
+      "double",
+      "void",
+    ].includes(type);
+  }
+
   private signExtensionType(width: ExprNode): string {
     if (width.kind !== AstKind.Const) return "long";
     const bits = Number((width as ConstExpr).value);
@@ -479,6 +598,8 @@ export class JavaCodeGenerator implements CodeGenerator {
 
   private generateCall(n: CallExpr): string {
     if (n.allocationType) return this.generateAllocation(n);
+    const special = this.generateSpecialCall(n);
+    if (special !== undefined) return special;
     if (isRegisterCallTarget(n.func)) {
       const args = n.args.map((arg) => this.generateExpression(arg)).join(", ");
       return `invoke(${this.symbolReference(n.func)}${
@@ -493,9 +614,50 @@ export class JavaCodeGenerator implements CodeGenerator {
     return `${this.callableName(n.func)}(${args})`;
   }
 
+  /** Dalvik lifter helpers with a fixed Java spelling. */
+  private generateSpecialCall(n: CallExpr): string | undefined {
+    const args = n.args;
+    switch (n.func) {
+      case "__compare": {
+        const type = String((n as any).compareType || "long");
+        const box = type === "float" ? "Float" : type === "double" ? "Double" : "Long";
+        return `${box}.compare(${this.generateExpression(args[0])}, ${
+          this.generateExpression(args[1])
+        })`;
+      }
+      case "__monitor_enter":
+        return `/* monitor-enter */ synchronized (${this.generateExpression(args[0])}) {}`;
+      case "__monitor_exit":
+        return `/* monitor-exit ${this.generateExpression(args[0])} */`;
+      case "__const_string":
+        return `/* string @ ${this.generateExpression(args[0])} */ ""`;
+      case "__fill_array_data":
+        return this.generateExpression(args[0]);
+      case "__string_template":
+        return args.map((arg) => this.generateExpression(arg)).join(" + ") || '""';
+      default:
+        return undefined;
+    }
+  }
+
   private generateAllocation(call: CallExpr): string {
     const descriptor = call.allocationType!;
     const args = call.args.map((arg) => this.generateExpression(arg));
+    if ((call as any).arrayLiteral) {
+      const type = javaSourceType(descriptor);
+      const element = descriptor.replace(/^\[/, "");
+      const typed = call.args.map((arg) => {
+        if (arg.kind === AstKind.Const && javaSourceType(element) === "char") {
+          const code = (arg as ConstExpr).value;
+          return typeof code === "number" ? this.charLiteral(code) : this.generateExpression(arg);
+        }
+        return this.generateExpression(arg);
+      });
+      return `new ${type}{${typed.join(", ")}}`;
+    }
+    if ((call as any).constructed) {
+      return `new ${javaSourceType(descriptor)}(${args.join(", ")})`;
+    }
     if (descriptor.startsWith("[")) {
       const type = javaSourceType(descriptor);
       const dimensions = (type.match(/\[\]/g) || []).length;

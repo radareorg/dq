@@ -5,6 +5,7 @@ import {
   humanizeSymbolName,
   isInstrumentationSymbol,
   isRegisterCallTarget,
+  stripR2SymbolPrefix,
   symbolToCIdentifier,
 } from "../src/utils/SymbolName.ts";
 import {
@@ -93,6 +94,11 @@ assertEq(
 // Ordinary C names pass through unharmed.
 assertEq("plain name", humanizeSymbolName("sym.imp.strcoll"), "strcoll");
 assertEq("plain c ident", symbolToCIdentifier("sym.imp.printf"), "printf");
+assertEq(
+  "r2 prefix stripping preserves ABI underscores",
+  stripR2SymbolPrefix("dbg.__cxa_throw"),
+  "__cxa_throw",
+);
 
 // Swift entity path recovered from the raw mangled name (r2 front-truncates
 // these long SwiftUI symbols, so they'd otherwise collapse to closure.thunk).

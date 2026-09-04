@@ -1,0 +1,12 @@
+# DEX strings not listed by radare2 are decoded from string_data_item, and
+# char arguments render as character literals.
+binary: sample.dex
+function: 0xcb4
+lang: java
+checks:
+  - has: '"negative"'
+  - has: '"zero"'
+  - has: '"small"'
+  - has: '"big"'
+  - lacks: "__const_string"
+  - lacks: "return 0;"

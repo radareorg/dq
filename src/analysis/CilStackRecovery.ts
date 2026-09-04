@@ -22,6 +22,7 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { someAst } from "../ast/AstTraversal.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import {
   csharpSourceType,
@@ -555,20 +556,7 @@ function expandedLocalValue(
 }
 
 function containsCall(node: ExprNode): boolean {
-  if (node instanceof CallExpr) return true;
-  for (const [key, value] of Object.entries(node as any)) {
-    if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
-      continue;
-    }
-    if (Array.isArray(value)) {
-      if (value.some((item) => item && containsCall(item))) return true;
-    } else if (
-      value && typeof value === "object" && containsCall(value as ExprNode)
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return someAst(node, (child) => child instanceof CallExpr);
 }
 
 function sameStack(left: ExprNode[], right: ExprNode[]): boolean {

@@ -1,0 +1,14 @@
+# area(shape) = when (shape) { is Circle -> ...; is Rect -> ...; Empty -> 0.0 }
+# with instance-of tests, smart casts, a const-wide double and the
+# NoWhenBranchMatchedException fallback.
+binary: more.dex
+function: 0x17ac
+lang: kotlin
+checks:
+  - has: "fun area(shape: Shape): Double"
+  - has: "return when (shape) {"
+  - has: "is Shape.Circle -> shape.r * 3.14 * shape.r"
+  - has: "is Shape.Rect -> shape.w * shape.h"
+  - has: "Shape.Empty -> 0.0"
+  - has: "else -> throw NoWhenBranchMatchedException()"
+  - lacks: "4614253070214989087"

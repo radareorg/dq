@@ -1,5 +1,7 @@
 // C++ names and runtime class facts recovered from r2's demangler/RTTI data.
 
+import { splitTopLevel } from "../utils/DelimitedText.ts";
+
 export interface CPlusPlusBaseFact {
   name: string;
   offset: number;
@@ -59,41 +61,7 @@ export interface ParsedCPlusPlusSignature {
 export function splitCPlusPlusParameters(text: string): string[] {
   const trimmed = text.trim();
   if (!trimmed || trimmed === "void") return [];
-  const result: string[] = [];
-  let start = 0;
-  let angle = 0;
-  let paren = 0;
-  let bracket = 0;
-  for (let index = 0; index < text.length; index++) {
-    switch (text[index]) {
-      case "<":
-        angle++;
-        break;
-      case ">":
-        angle = Math.max(0, angle - 1);
-        break;
-      case "(":
-        paren++;
-        break;
-      case ")":
-        paren = Math.max(0, paren - 1);
-        break;
-      case "[":
-        bracket++;
-        break;
-      case "]":
-        bracket = Math.max(0, bracket - 1);
-        break;
-      case ",":
-        if (angle === 0 && paren === 0 && bracket === 0) {
-          result.push(text.slice(start, index).trim());
-          start = index + 1;
-        }
-        break;
-    }
-  }
-  result.push(text.slice(start).trim());
-  return result.filter(Boolean);
+  return splitTopLevel(text);
 }
 
 /** Parse the parameter/cv portion retained by Itanium/MSVC demanglers. */

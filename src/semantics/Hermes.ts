@@ -21,13 +21,14 @@ import {
   MemberAccessExpr,
   ReturnNode,
   ThrowNode,
-  TryNode,
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { forEachStatementList } from "../ast/AstTraversal.ts";
 import { IRInstruction } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
+import { stripR2SymbolPrefix } from "../utils/SymbolName.ts";
 
 type Range = [number, number];
 type HermesStatement =
@@ -53,28 +54,13 @@ export interface HermesSemanticsContext {
  * retaining those opaque helpers would leave their output registers implicit.
  */
 export function recoverHermesForIn(block: BlockNode): void {
-  const visit = (body: BlockNode): void => {
-    for (const statement of body.statements) {
-      if (statement.kind === AstKind.If) {
-        const conditional = statement as IfNode;
-        visit(conditional.thenBlock);
-        if (conditional.elseBlock) visit(conditional.elseBlock);
-      } else if (statement.kind === AstKind.Loop) {
-        visit((statement as LoopNode).body);
-      } else if (statement.kind === AstKind.Try) {
-        const protectedRegion = statement as TryNode;
-        visit(protectedRegion.tryBlock);
-        if (protectedRegion.catchBlock) visit(protectedRegion.catchBlock);
-        if (protectedRegion.finallyBlock) visit(protectedRegion.finallyBlock);
-      }
-    }
-
-    for (let index = 0; index + 1 < body.statements.length; index++) {
-      const setup = callStatement(body.statements[index], "__getPropertyNames");
+  forEachStatementList(block, (statements) => {
+    for (let index = 0; index + 1 < statements.length; index++) {
+      const setup = callStatement(statements[index], "__getPropertyNames");
       if (!setup || setup.args.length < 2) continue;
 
-      const guard = body.statements[index + 1];
-      let loop: AstNode | undefined = body.statements[index + 2];
+      const guard = statements[index + 1];
+      let loop: AstNode | undefined = statements[index + 2];
       let consumed = 3;
       let structuredGuard = false;
       if (guard.kind === AstKind.If) {
@@ -121,10 +107,9 @@ export function recoverHermesForIn(block: BlockNode): void {
       // VM advances its property-name cursor. They still execute once per
       // iteration, so remove only the iterator helper and exhaustion branch.
       loopNode.body.statements.splice(nextIndex, 2);
-      body.statements.splice(index, consumed, loopNode);
+      statements.splice(index, consumed, loopNode);
     }
-  };
-  visit(block);
+  }, "post");
 }
 
 function callStatement(
@@ -757,8 +742,7 @@ function functionName(
   name: string | null | undefined,
   address: number,
 ): string {
-  const cleaned = String(name || "")
-    .replace(/^sym\./, "")
+  const cleaned = stripR2SymbolPrefix(String(name || ""))
     .replace(/_0x[0-9a-f]+$/i, "");
   return cleaned || `function_${address.toString(16)}`;
 }

@@ -6,11 +6,14 @@
 // types. Nullability is not encoded in descriptors; callers decide it from
 // the Kotlin intrinsics they observe and pass it in.
 
+import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { cSourceType } from "./CSourceTypes.ts";
 import {
   javaSourceType,
   parseJavaDescriptorList,
   parseJavaMethodDescriptor,
 } from "./JavaTypes.ts";
+import { parseJVMType } from "./JVMDescriptors.ts";
 
 const PRIMITIVES: Readonly<Record<string, string>> = {
   V: "Unit",
@@ -88,33 +91,6 @@ const MAPPED_CLASSES: Readonly<Record<string, string>> = {
   "kotlin.jvm.functions.Function2": "(Any?, Any?) -> Any?",
 };
 
-const C_TO_KOTLIN: Readonly<Record<string, string>> = {
-  void: "Unit",
-  bool: "Boolean",
-  boolean: "Boolean",
-  _Bool: "Boolean",
-  int1_t: "Boolean",
-  char: "Char",
-  byte: "Byte",
-  int8_t: "Byte",
-  uint8_t: "Byte",
-  short: "Short",
-  int16_t: "Short",
-  uint16_t: "Short",
-  int: "Int",
-  int32_t: "Int",
-  uint32_t: "Int",
-  long: "Long",
-  int64_t: "Long",
-  uint64_t: "Long",
-  intptr_t: "Long",
-  uintptr_t: "Long",
-  size_t: "Long",
-  ssize_t: "Long",
-  float: "Float",
-  double: "Double",
-};
-
 /** Kotlin hard and soft keywords that need backticks as identifiers. */
 const KOTLIN_KEYWORDS = new Set([
   "as",
@@ -159,16 +135,18 @@ function kotlinBaseType(name?: string): string {
   let text = name.trim();
   if (!text) return "Any";
 
-  if (text.startsWith("[")) {
+  const descriptor = parseJVMType(text, { allowVoid: true });
+  if (descriptor?.dimensions) {
     const element = text.slice(1);
-    if (element.length === 1 && PRIMITIVE_ARRAYS[element]) {
-      return PRIMITIVE_ARRAYS[element];
+    if (descriptor.dimensions === 1 && PRIMITIVE_ARRAYS[descriptor.tag]) {
+      return PRIMITIVE_ARRAYS[descriptor.tag];
     }
     return `Array<${kotlinBaseType(element)}>`;
   }
-  if (text.length === 1 && PRIMITIVES[text]) return PRIMITIVES[text];
-  if (text.startsWith("L") && text.endsWith(";")) {
-    return kotlinClassName(text.slice(1, -1).replace(/\//g, "."));
+  if (descriptor) {
+    return descriptor.internalName
+      ? kotlinClassName(descriptor.internalName.replace(/\//g, "."))
+      : PRIMITIVES[descriptor.tag];
   }
   const javaArray = text.match(/^(.*)\[\]$/);
   if (javaArray) {
@@ -181,17 +159,16 @@ function kotlinBaseType(name?: string): string {
     }
     return `Array<${kotlinBaseType(element)}>`;
   }
-  if (C_TO_KOTLIN[text]) return C_TO_KOTLIN[text];
-  const cArray = text.match(/^(.*)\[[^\]]*\]$/);
-  if (cArray) return `Array<${kotlinBaseType(cArray[1])}>`;
-  if (/\*/.test(text)) {
-    return text.replace(/\*/g, "").trim() === "char" ? "String" : "Any";
+  const directScalar = cSourceType(text, "kotlin");
+  if (directScalar) return directScalar;
+  const cType = parseCTypeShape(text)!;
+  if (cType.arraySuffix) return `Array<${kotlinBaseType(cType.rawBase)}>`;
+  if (cType.pointerDepth) {
+    return cType.rawBase === "char" ? "String" : "Any";
   }
-  const cleaned = text
-    .replace(/\b(?:const|volatile|restrict|struct|enum|signed|unsigned)\b/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (C_TO_KOTLIN[cleaned]) return C_TO_KOTLIN[cleaned];
+  const cleaned = cType.unqualifiedBase;
+  const scalar = cSourceType(cleaned, "kotlin");
+  if (scalar) return scalar;
   if (/^[A-Za-z_$][A-Za-z0-9_$.]*$/u.test(cleaned)) {
     return kotlinClassName(cleaned);
   }
@@ -207,7 +184,9 @@ export function kotlinClassName(qualified: string): string {
   // Nested classes are `Outer.Inner` in Kotlin; `$` only appears in JVM names.
   return qualified
     .split(".")
-    .map((part) => part.split("$").filter(Boolean).map(kotlinIdentifier).join("."))
+    .map((part) =>
+      part.split("$").filter(Boolean).map(kotlinIdentifier).join(".")
+    )
     .join(".");
 }
 
@@ -281,7 +260,8 @@ export function kotlinCharLiteral(code: number): string {
 
 /** True for descriptors of JVM reference types (objects and arrays). */
 export function isReferenceDescriptor(descriptor: string | undefined): boolean {
-  return !!descriptor && (descriptor.startsWith("L") || descriptor.startsWith("["));
+  return !!descriptor &&
+    (descriptor.startsWith("L") || descriptor.startsWith("["));
 }
 
 /** Kotlin primitive spelling for a scalar Java/C type name, else undefined. */
@@ -289,15 +269,15 @@ export function kotlinScalarType(name: string | undefined): string | undefined {
   if (!name) return undefined;
   const spelled = kotlinBaseType(name);
   return [
-    "Boolean",
-    "Byte",
-    "Char",
-    "Short",
-    "Int",
-    "Long",
-    "Float",
-    "Double",
-  ].includes(spelled)
+      "Boolean",
+      "Byte",
+      "Char",
+      "Short",
+      "Int",
+      "Long",
+      "Float",
+      "Double",
+    ].includes(spelled)
     ? spelled
     : undefined;
 }
@@ -472,6 +452,33 @@ export function kotlinBoxingCall(
     /^(?:int|long|short|byte|char|boolean|float|double)Value$/.test(name)
   ) return "unbox";
   return undefined;
+}
+
+/** Upcasts Kotlin performs implicitly (`String` to `CharSequence`). */
+export function isKotlinUpcast(target: string, source: string): boolean {
+  const base = target.replace(/<.*>$/, "").replace(/\?$/, "");
+  const sourceBase = source.replace(/<.*>$/, "").replace(/\?$/, "");
+  if (base === sourceBase || base === "Any") return true;
+  if (base === "Throwable" && /(?:Exception|Error|Throwable)$/.test(sourceBase)) return true;
+  if (base === "Exception" && /Exception$/.test(sourceBase)) return true;
+  if (base === "RuntimeException" && /^(?:IllegalArgumentException|IllegalStateException|NullPointerException|ArithmeticException|ClassCastException|IndexOutOfBoundsException|UnsupportedOperationException|NumberFormatException)$/.test(sourceBase)) return true;
+  const supertypes: Record<string, string[]> = {
+    String: ["CharSequence", "Comparable"],
+    ArrayList: ["List", "Collection", "Iterable", "MutableList"],
+    LinkedList: ["List", "Collection", "Iterable", "MutableList"],
+    List: ["Collection", "Iterable"],
+    Collection: ["Iterable"],
+    HashMap: ["Map", "MutableMap"],
+    HashSet: ["Set", "Collection", "Iterable", "MutableSet"],
+    Set: ["Collection", "Iterable"],
+    IntRange: ["IntProgression", "Iterable"],
+    Int: ["Number", "Comparable"],
+    Long: ["Number", "Comparable"],
+    Double: ["Number", "Comparable"],
+    Float: ["Number", "Comparable"],
+    StringBuilder: ["CharSequence", "Appendable"],
+  };
+  return (supertypes[sourceBase] ?? []).includes(base);
 }
 
 /** Split `pkg.Outer$Inner` into its Kotlin outer and nested parts. */

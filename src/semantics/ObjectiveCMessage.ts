@@ -13,6 +13,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { normalizeObjectiveCRuntimeName } from "./ObjectiveCRuntime.ts";
+import { normalizeRuntimeSymbolName } from "./RuntimeSymbol.ts";
 
 export { normalizeObjectiveCRuntimeName } from "./ObjectiveCRuntime.ts";
 
@@ -207,9 +208,7 @@ export function objectiveCClassName(
   }
   if (expr.kind !== AstKind.VarRef) return undefined;
 
-  let name = (expr as VarRefExpr).name
-    .replace(/^(?:sym\.imp\.|sym\.|imp\.|reloc\.)/, "")
-    .replace(/^_+/, "");
+  let name = normalizeRuntimeSymbolName((expr as VarRefExpr).name);
   const runtimeClass = name.match(
     /^OBJC_(?:META)?CLASS_\$_([A-Za-z_][A-Za-z0-9_.$]*)$/,
   );
@@ -223,9 +222,7 @@ export function objectiveCClassName(
 }
 
 function selectorFromFlag(raw: string): string | undefined {
-  let name = String(raw || "").trim()
-    .replace(/^(?:sym\.imp\.|sym\.|imp\.|reloc\.)/, "")
-    .replace(/^_+/, "");
+  let name = normalizeRuntimeSymbolName(raw);
   let recognized = false;
 
   const runtime = name.match(

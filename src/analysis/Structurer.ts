@@ -43,6 +43,7 @@ import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 
 import { Logger } from "../utils/Logger.ts";
 import { GlobalConfig } from "../utils/Config.ts";
+import { structureDalvikExceptions } from "../semantics/DalvikExceptions.ts";
 
 // Import extracted helper modules
 import {
@@ -360,7 +361,19 @@ export class Structurer {
     );
     const dalvikExceptions = irf.callsPreserveRegisters === true &&
       irf.exceptionHandlers.length > 0;
-    if (irf.javascriptVm === "hermes" || cPlusPlusExceptions || dalvikExceptions) {
+    if (dalvikExceptions) {
+      // DEX try tables name every protected range and handler exactly;
+      // structure them before if/else synthesis while jumps are still
+      // explicit, so handler trampolines and finally copies are visible.
+      const regions = structureDalvikExceptions(
+        fnNode.body.statements,
+        irf.exceptionHandlers,
+      );
+      this.log.debug(
+        `dalvik exceptions: ${regions} region(s)\n${fnNode.body.toString(0)}`,
+      );
+    }
+    if (irf.javascriptVm === "hermes" || cPlusPlusExceptions) {
       // Exception-table ranges end immediately before their handler. Structure
       // conditional skips while the normal jump-over-handler landing marker is
       // still present; ExceptionSynthesizer deliberately consumes that marker

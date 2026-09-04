@@ -1,0 +1,10 @@
+# sumTo(n): Long accumulates through const-wide/add-long; the wide register
+# pair renders as one Long local and the closed range as 1..n.
+binary: more.dex
+function: 0x1eb4
+lang: kotlin
+checks:
+  - matches: '^fun sumTo\(\w+: Int\): Long'
+  - matches: 'var \w+ = 0L'
+  - matches: 'for \(\w+ in 1\.\.\w+\)'
+  - matches: '\+= \w+\.toLong\(\)'

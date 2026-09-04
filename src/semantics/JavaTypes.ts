@@ -4,6 +4,14 @@
 // the rest of Reflow carries C-flavoured machine types.  The Java backend
 // accepts both and lowers them to legal Java source spellings.
 
+import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { cSourceType } from "./CSourceTypes.ts";
+import {
+  parseJVMDescriptorList,
+  parseJVMMethod,
+  parseJVMType,
+} from "./JVMDescriptors.ts";
+
 const JAVA_PRIMITIVES: Readonly<Record<string, string>> = {
   V: "void",
   Z: "boolean",
@@ -16,32 +24,6 @@ const JAVA_PRIMITIVES: Readonly<Record<string, string>> = {
   D: "double",
 };
 
-const C_TO_JAVA: Readonly<Record<string, string>> = {
-  void: "void",
-  bool: "boolean",
-  _Bool: "boolean",
-  int1_t: "boolean",
-  char: "char",
-  int8_t: "byte",
-  uint8_t: "byte",
-  byte: "byte",
-  int16_t: "short",
-  uint16_t: "short",
-  short: "short",
-  int: "int",
-  int32_t: "int",
-  uint32_t: "int",
-  long: "long",
-  int64_t: "long",
-  uint64_t: "long",
-  intptr_t: "long",
-  uintptr_t: "long",
-  size_t: "long",
-  ssize_t: "long",
-  float: "float",
-  double: "double",
-};
-
 export interface JavaMethodDescriptor {
   owner: string;
   name: string;
@@ -51,41 +33,11 @@ export interface JavaMethodDescriptor {
   returnType: string;
 }
 
-interface ParsedDescriptor {
-  descriptor: string;
-  next: number;
-}
-
-function parseDescriptorAt(
-  text: string,
-  start: number,
-): ParsedDescriptor | undefined {
-  let index = start;
-  while (text[index] === "[") index++;
-  const head = text[index];
-  if (!head) return undefined;
-  if (head === "L") {
-    const end = text.indexOf(";", index);
-    if (end < 0) return undefined;
-    return { descriptor: text.slice(start, end + 1), next: end + 1 };
-  }
-  if (Object.prototype.hasOwnProperty.call(JAVA_PRIMITIVES, head)) {
-    return { descriptor: text.slice(start, index + 1), next: index + 1 };
-  }
-  return undefined;
-}
-
 /** Parse a concatenated JVM descriptor list, rejecting partial input. */
 export function parseJavaDescriptorList(text: string): string[] | undefined {
-  const descriptors: string[] = [];
-  let index = 0;
-  while (index < text.length) {
-    const parsed = parseDescriptorAt(text, index);
-    if (!parsed) return undefined;
-    descriptors.push(parsed.descriptor);
-    index = parsed.next;
-  }
-  return descriptors;
+  return parseJVMDescriptorList(text, { allowVoid: true })?.map((type) =>
+    type.descriptor
+  );
 }
 
 /** Parse `Lpkg/Type.method.name(Args)Ret` as emitted by DEX metadata. */
@@ -98,21 +50,15 @@ export function parseJavaMethodDescriptor(
   const marker = text.lastIndexOf(".method.");
   if (marker < 1) return undefined;
   const open = text.indexOf("(", marker + 8);
-  const close = open >= 0 ? text.indexOf(")", open + 1) : -1;
-  if (open < 0 || close < 0) return undefined;
+  if (open < 0) return undefined;
 
   const ownerDescriptor = text.slice(0, marker);
   const name = text.slice(marker + 8, open);
-  const parameterDescriptors = parseJavaDescriptorList(
-    text.slice(open + 1, close),
-  );
-  const returnDescriptors = parseJavaDescriptorList(text.slice(close + 1));
-  if (
-    !name || !parameterDescriptors || !returnDescriptors ||
-    returnDescriptors.length !== 1
-  ) return undefined;
+  const method = parseJVMMethod(text.slice(open), { allowVoid: true });
+  if (!name || !method) return undefined;
 
-  const returnDescriptor = returnDescriptors[0];
+  const parameterDescriptors = method.parameters.map((type) => type.descriptor);
+  const returnDescriptor = method.result.descriptor;
   return {
     owner: javaSourceType(
       ownerDescriptor.endsWith(";") ? ownerDescriptor : `${ownerDescriptor};`,
@@ -131,38 +77,24 @@ export function javaSourceType(name?: string): string {
   let text = name.trim();
   if (!text) return "Object";
 
-  let dimensions = 0;
-  while (text.startsWith("[")) {
-    dimensions++;
-    text = text.slice(1);
-  }
-  if (dimensions > 0) {
-    return javaSourceType(text) + "[]".repeat(dimensions);
-  }
-
-  if (text.length === 1 && JAVA_PRIMITIVES[text]) {
-    return JAVA_PRIMITIVES[text];
-  }
-  if (text.startsWith("L") && text.endsWith(";")) {
-    const className = text.slice(1, -1).replace(/\//g, ".");
-    return javaQualifiedName(className);
+  const descriptor = parseJVMType(text, { allowVoid: true });
+  if (descriptor) {
+    const base = descriptor.internalName
+      ? javaQualifiedName(descriptor.internalName.replace(/\//g, "."))
+      : JAVA_PRIMITIVES[descriptor.tag];
+    return base + "[]".repeat(descriptor.dimensions);
   }
 
-  const cArray = text.match(/^(.*)\[[^\]]*\]$/);
-  if (cArray) return `${javaSourceType(cArray[1])}[]`;
-
-  const pointerDepth = (text.match(/\*/g) || []).length;
-  text = text
-    .replace(/\*/g, "")
-    .replace(/\b(?:const|volatile|restrict|struct|enum|signed|unsigned)\b/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (pointerDepth > 0) {
-    if (text === "char" && pointerDepth === 1) return "String";
+  const cType = parseCTypeShape(text)!;
+  if (cType.arraySuffix) return `${javaSourceType(cType.rawBase)}[]`;
+  text = cType.unqualifiedBase;
+  if (cType.pointerDepth > 0) {
+    if (text === "char" && cType.pointerDepth === 1) return "String";
     return "Object";
   }
 
-  if (C_TO_JAVA[text]) return C_TO_JAVA[text];
+  const scalar = cSourceType(text, "java");
+  if (scalar) return scalar;
   if (/^[A-Za-z_$][A-Za-z0-9_$.]*(?:\[\])*$/u.test(text)) return text;
   return "Object";
 }

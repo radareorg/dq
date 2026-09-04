@@ -21,10 +21,12 @@ export function isInstrumentationSymbol(name: string): boolean {
     bare.includes("___profc") || bare.includes("___covrec");
 }
 
+export function stripR2SymbolPrefix(name: string): string {
+  return name.replace(/^(?:sym\.imp\.|sym\.|dbg\.|imp\.|reloc\.|loc\.)/, "");
+}
+
 function stripFlagPrefix(name: string): string {
-  return name
-    .replace(/^(?:sym\.imp\.|sym\.|dbg\.|imp\.|reloc\.|loc\.)/, "")
-    .replace(/^_+/, "");
+  return stripR2SymbolPrefix(name).replace(/^_+/, "");
 }
 
 /**

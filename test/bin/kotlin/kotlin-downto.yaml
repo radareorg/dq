@@ -1,0 +1,9 @@
+# for (i in n downTo 1) sb.append(i).append(' ') — a decrementing counted loop
+# with a char append.
+binary: more.dex
+function: 0x1b60
+lang: kotlin
+checks:
+  - matches: 'for \((\w+) in \w+ downTo 1\)'
+  - matches: "append\\(\\w+\\)\\.append\\(' '\\)"
+  - lacks: "4294967295"

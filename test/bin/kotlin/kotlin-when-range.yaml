@@ -1,0 +1,15 @@
+# describe(n) = when { n < 0 -> "negative"; n == 0 -> "zero"; n in 1..9 -> "small"; else -> "big" }.
+# kotlinc materializes the range test through an int temporary and a
+# short-circuit goto; the renderer must fold that back into `in 1..9`.
+binary: sample.dex
+function: 0xcb4
+lang: kotlin
+checks:
+  - matches: '^fun describe\(\w+: Int\): String'
+  - has: "return when {"
+  - matches: '\w+ < 0 -> "negative"'
+  - matches: '\w+ == 0 -> "zero"'
+  - matches: '\w+ in 1\.\.9 -> "small"'
+  - has: 'else -> "big"'
+  - lacks: "goto"
+  - lacks: "label_"

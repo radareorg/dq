@@ -5,6 +5,10 @@
 // The `this;` marker is metadata, not a source parameter. Generic commas and
 // array suffixes mean signature splitting must be nesting-aware.
 
+import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { splitTopLevel } from "../utils/DelimitedText.ts";
+import { cSourceType } from "./CSourceTypes.ts";
+
 const SYSTEM_ALIASES: Readonly<Record<string, string>> = {
   "System.Void": "void",
   "System.Boolean": "bool",
@@ -44,42 +48,6 @@ const SYSTEM_ALIASES: Readonly<Record<string, string>> = {
   Object: "object",
 };
 
-const C_TO_CSHARP: Readonly<Record<string, string>> = {
-  void: "void",
-  bool: "bool",
-  sbyte: "sbyte",
-  _Bool: "bool",
-  int1_t: "bool",
-  char: "char",
-  int8_t: "sbyte",
-  uint8_t: "byte",
-  byte: "byte",
-  int16_t: "short",
-  uint16_t: "ushort",
-  short: "short",
-  ushort: "ushort",
-  int: "int",
-  uint: "uint",
-  int32_t: "int",
-  uint32_t: "uint",
-  long: "long",
-  ulong: "ulong",
-  int64_t: "long",
-  uint64_t: "ulong",
-  intptr_t: "nint",
-  uintptr_t: "nuint",
-  nint: "nint",
-  nuint: "nuint",
-  size_t: "nuint",
-  ssize_t: "nint",
-  float: "float",
-  double: "double",
-  decimal: "decimal",
-  string: "string",
-  object: "object",
-  dynamic: "dynamic",
-};
-
 export interface CSharpParameter {
   type: string;
   name?: string;
@@ -99,44 +67,7 @@ export interface CSharpMethodSignature {
 
 /** Split only at top-level delimiters, preserving generic and array commas. */
 export function splitCSharpTopLevel(text: string, delimiter = ","): string[] {
-  const result: string[] = [];
-  let start = 0;
-  let angle = 0;
-  let square = 0;
-  let round = 0;
-  for (let index = 0; index < text.length; index++) {
-    switch (text[index]) {
-      case "<":
-        angle++;
-        break;
-      case ">":
-        angle = Math.max(0, angle - 1);
-        break;
-      case "[":
-        square++;
-        break;
-      case "]":
-        square = Math.max(0, square - 1);
-        break;
-      case "(":
-        round++;
-        break;
-      case ")":
-        round = Math.max(0, round - 1);
-        break;
-      default:
-        if (
-          text[index] === delimiter && angle === 0 && square === 0 &&
-          round === 0
-        ) {
-          result.push(text.slice(start, index).trim());
-          start = index + 1;
-        }
-        break;
-    }
-  }
-  result.push(text.slice(start).trim());
-  return result.filter(Boolean);
+  return splitTopLevel(text, delimiter);
 }
 
 function topLevelColon(text: string): number {
@@ -254,16 +185,13 @@ export function csharpSourceType(name?: string): string {
   const array = text.match(/^(.*)(\[(?:,*)\])$/);
   if (array) return `${csharpSourceType(array[1])}${array[2]}`;
 
-  const pointerDepth = (text.match(/\*/g) || []).length;
-  text = text
-    .replace(/\*/g, "")
-    .replace(/\b(?:const|volatile|restrict|struct|enum|signed|unsigned)\b/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (pointerDepth > 0) return "nint";
+  const cType = parseCTypeShape(text)!;
+  text = cType.unqualifiedBase + (cType.arraySuffix ?? "");
+  if (cType.pointerDepth > 0) return "nint";
 
   if (SYSTEM_ALIASES[text]) return SYSTEM_ALIASES[text];
-  if (C_TO_CSHARP[text]) return C_TO_CSHARP[text];
+  const scalar = cSourceType(text, "csharp");
+  if (scalar) return scalar;
 
   const genericOpen = text.indexOf("<");
   if (genericOpen >= 0 && text.endsWith(">")) {

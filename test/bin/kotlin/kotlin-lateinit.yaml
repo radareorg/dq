@@ -1,0 +1,9 @@
+# lateinit getter: Intrinsics.throwUninitializedPropertyAccessException
+# becomes a throw naming the property.
+binary: more.dex
+function: 0x1cac
+lang: kotlin
+checks:
+  - has: "throw UninitializedPropertyAccessException("
+  - has: "lateinit property label"
+  - lacks: "Intrinsics"

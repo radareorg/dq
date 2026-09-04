@@ -24,6 +24,7 @@ import {
   FunctionNode,
   IfNode,
   LoopNode,
+  LoopType,
   MemberAccessExpr,
   ReturnNode,
   SwitchNode,
@@ -39,8 +40,33 @@ import {
   type JavaMethodDescriptor,
   parseJavaMethodDescriptor,
 } from "./JavaTypes.ts";
-import { isReferenceDescriptor, kotlinIntrinsic } from "./KotlinTypes.ts";
+import {
+  isKotlinUpcast,
+  isReferenceDescriptor,
+  kotlinIntrinsic,
+  kotlinSourceType,
+} from "./KotlinTypes.ts";
 import { dalvikTypeInfo } from "./Dalvik.ts";
+import { javaSourceType } from "./JavaTypes.ts";
+
+/**
+ * Debug tracing of the idiom pipeline: set REFLOW_KOTLIN_TRACE to a
+ * substring of the function name to print the body after every pass.
+ */
+function kotlinTraceFor(fn: FunctionNode): ((pass: string) => void) | undefined {
+  let wanted: string | undefined;
+  try {
+    wanted = (globalThis as any).Deno?.env?.get?.("REFLOW_KOTLIN_TRACE") ??
+      (globalThis as any).process?.env?.REFLOW_KOTLIN_TRACE ??
+      (globalThis as any).r2?.cmd?.("%REFLOW_KOTLIN_TRACE")?.trim();
+  } catch {
+    wanted = undefined;
+  }
+  if (!wanted || !fn.name.includes(wanted)) return undefined;
+  return (pass: string) => {
+    console.error(`--- after ${pass}\n${fn.body.toString(0)}`);
+  };
+}
 
 /** Source-level facts recovered from one method body. */
 export interface KotlinFunctionFacts {
@@ -91,6 +117,110 @@ function statementLists(node: AstNode, out: AstNode[][]): void {
       break;
     }
   }
+}
+
+interface ListParent {
+  list: AstNode[];
+  index: number;
+  node: AstNode;
+}
+
+/** Enclosing statement (and its list) of every nested statement list. */
+function buildParents(fn: FunctionNode): Map<AstNode[], ListParent> {
+  const parents = new Map<AstNode[], ListParent>();
+  const visit = (list: AstNode[]): void => {
+    list.forEach((stmt, index) => {
+      const children: AstNode[][] = [];
+      statementListsOf(stmt, children);
+      for (const child of children) {
+        parents.set(child, { list, index, node: stmt });
+        visit(child);
+      }
+    });
+  };
+  visit(fn.body.statements);
+  return parents;
+}
+
+/** Direct child statement lists of one statement (not recursive). */
+function statementListsOf(node: AstNode, out: AstNode[][]): void {
+  switch (node.kind) {
+    case AstKind.If: {
+      const n = node as IfNode;
+      out.push(n.thenBlock.statements);
+      if (n.elseBlock) out.push(n.elseBlock.statements);
+      break;
+    }
+    case AstKind.Loop: {
+      const n = node as LoopNode;
+      if (n.init?.kind === AstKind.Block) out.push((n.init as BlockNode).statements);
+      if (n.iter?.kind === AstKind.Block) out.push((n.iter as BlockNode).statements);
+      out.push(n.body.statements);
+      break;
+    }
+    case AstKind.Switch:
+      for (const c of (node as SwitchNode).cases) out.push(c.body.statements);
+      break;
+    case AstKind.Try: {
+      const n = node as TryNode;
+      out.push(n.tryBlock.statements);
+      if (n.catchBlock) out.push(n.catchBlock.statements);
+      if (n.finallyBlock) out.push(n.finallyBlock.statements);
+      for (const clause of n.catchClauses) if (clause.body) out.push(clause.body.statements);
+      break;
+    }
+  }
+}
+
+/**
+ * True when the value `name` holds after `list[index]` is never read: every
+ * path from there writes it first, or ends the function. Control leaving a
+ * nested list continues in the enclosing statement's list; a loop body
+ * re-enters through the loop's iterator/condition/body.
+ */
+function deadAfter(
+  list: AstNode[],
+  index: number,
+  name: string,
+  parents: Map<AstNode[], ListParent>,
+): boolean {
+  let current = list;
+  let at = index;
+  for (let depth = 0; depth < 64; depth++) {
+    for (let i = at + 1; i < current.length; i++) {
+      const stmt = current[i];
+      const access = firstAccess(stmt, name);
+      if (access === "read") return false;
+      if (access === "write") return true;
+      if (stmt.kind === AstKind.Return || stmt.kind === AstKind.Throw) return true;
+      if (stmt.kind === AstKind.Continue || stmt.kind === AstKind.Break) break;
+    }
+    const parent = parents.get(current);
+    if (!parent) return true;
+    if (parent.node.kind === AstKind.Loop) {
+      const loop = parent.node as LoopNode;
+      // Re-entry: iterator, condition, then the body from its start. A
+      // write there covers the next iteration; the exit path is checked
+      // below like any other continuation.
+      let covered = false;
+      for (const part of [loop.iter, loop.condition, loop.body]) {
+        const access = firstAccess(part, name);
+        if (access === "read") return false;
+        if (access === "write") {
+          covered = true;
+          break;
+        }
+      }
+      if (!covered && loop.loopType !== LoopType.DoWhile) {
+        // A while/for loop re-evaluates its condition before exiting.
+        const access = firstAccess(loop.condition, name);
+        if (access === "read") return false;
+      }
+    }
+    current = parent.list;
+    at = parent.index;
+  }
+  return false;
 }
 
 /** Depth-first expression rewrite over a whole statement tree. */
@@ -265,33 +395,53 @@ export function recoverKotlinIdioms(
   }
 
   const protectedNames = new Set([...parameterRegisters, receiverRegister ?? ""]);
-  normalizeReturns(fn, method);
-  foldIntrinsicStatements(fn, facts);
-  rewriteIntrinsicExpressions(fn);
-  dropUnreachable(fn);
-  dropPureStatements(fn);
-  simplifyTruthTests(fn);
-  structureSkipGotos(fn);
-  mergeNestedIfs(fn);
-  flattenReturningElse(fn);
-  substituteRegionConstants(fn, protectedNames);
-  foldAllocations(fn);
-  foldStringBuilders(fn);
-  foldArrayLiterals(fn);
-  foldPropertyAccess(fn);
-  foldConditionalAssignments(fn);
-  foldBooleanMaterialization(fn, method);
-  foldNullIdioms(fn, typeOf);
-  simplifyCompanions(fn);
-  dropRedundantCopies(fn);
-  dropSelfCasts(fn, method);
-  foldCopies(fn, protectedNames);
-  reuseCastLocals(fn);
-  inlineSingleUseTemporaries(fn);
-  dropDeadWrites(fn, protectedNames);
-  foldBooleanReturns(fn, method);
-  dropUnreachable(fn);
-  dropTrailingReturn(fn, method);
+  const trace = kotlinTraceFor(fn);
+  const step = (name: string, pass: () => void): void => {
+    pass();
+    if (trace) trace(name);
+  };
+  step("normalizeReturns", () => normalizeReturns(fn, method));
+  step("foldIntrinsicStatements", () => foldIntrinsicStatements(fn, facts));
+  step("rewriteIntrinsicExpressions", () => rewriteIntrinsicExpressions(fn));
+  step("foldJdkIdioms", () => foldJdkIdioms(fn));
+  step("dropUnreachable", () => dropUnreachable(fn));
+  step("dropPureStatements", () => dropPureStatements(fn));
+  step("simplifyTruthTests", () => simplifyTruthTests(fn));
+  step("structureSkipGotos", () => structureSkipGotos(fn));
+  step("mergeNestedIfs", () => mergeNestedIfs(fn));
+  step("flattenReturningElse", () => flattenReturningElse(fn));
+  step("substituteRegionConstants", () => substituteRegionConstants(fn, protectedNames));
+  step("foldAllocations", () => foldAllocations(fn));
+  step("foldStringBuilders", () => foldStringBuilders(fn));
+  step("foldArrayLiterals", () => foldArrayLiterals(fn));
+  step("foldPropertyAccess", () => foldPropertyAccess(fn));
+  step("simplifyCompanions", () => simplifyCompanions(fn));
+  step("dropSelfCasts", () => dropSelfCasts(fn, method));
+  // The value-level folds feed each other (a fold exposes a single-use
+  // temporary, its inlining exposes a fold); two rounds settle them.
+  for (let round = 0; round < 2; round++) {
+    step("substituteRegionConstants", () => substituteRegionConstants(fn, protectedNames));
+    step("foldConstantConditions", () => foldConstantConditions(fn));
+    step("foldJdkIdioms", () => foldJdkIdioms(fn));
+    step("simplifyTruthTests", () => simplifyTruthTests(fn));
+    step("structureSkipGotos", () => structureSkipGotos(fn));
+    step("mergeNestedIfs", () => mergeNestedIfs(fn));
+    step("flattenReturningElse", () => flattenReturningElse(fn));
+    step("dropRedundantCopies", () => dropRedundantCopies(fn));
+    step("dropSelfUpcasts", () => dropSelfUpcasts(fn, typeOf));
+    step("foldCopies", () => foldCopies(fn, protectedNames, typeOf));
+    step("reuseCastLocals", () => reuseCastLocals(fn));
+    step("inlineSingleUseTemporaries", () => inlineSingleUseTemporaries(fn));
+    step("dropDeadWrites", () => dropDeadWrites(fn, protectedNames));
+    step("foldConditionalAssignments", () => foldConditionalAssignments(fn));
+    step("foldBooleanMaterialization", () => foldBooleanMaterialization(fn, method));
+    step("foldGuardReturn", () => foldGuardReturn(fn));
+    step("foldBooleanMaterialization", () => foldBooleanMaterialization(fn, method));
+    step("foldNullIdioms", () => foldNullIdioms(fn, typeOf));
+    step("foldBooleanReturns", () => foldBooleanReturns(fn, method));
+    step("dropUnreachable", () => dropUnreachable(fn));
+  }
+  step("dropTrailingReturn", () => dropTrailingReturn(fn, method));
 
   if (method && isReferenceDescriptor(method.returnDescriptor)) {
     const lists: AstNode[][] = [];
@@ -397,6 +547,7 @@ function foldIntrinsicStatements(
           if (register) {
             facts.nonNullParameters.add(register);
             if (name === "<this>") facts.extensionReceiver = register;
+            else if (name === "<set-?>") facts.parameterNames.set(register, "value");
             else if (name) facts.parameterNames.set(register, name);
           }
           list.splice(at, 1);
@@ -440,6 +591,40 @@ function foldIntrinsicStatements(
       }
     }
   }
+}
+
+/**
+ * `Double.compare(a, b) op 0` is `a op b`; d8's
+ * `$$ExternalSyntheticBackport0.m(x)` is the backported `x.hashCode()`.
+ */
+function foldJdkIdioms(fn: FunctionNode): void {
+  rewriteExpressions(fn.body, (expr) => {
+    if (expr.kind === AstKind.Binary) {
+      const binary = expr as BinaryExpr;
+      const compare = callMethod(binary.left);
+      if (
+        compare && /^java\.lang\.(?:Double|Float|Long|Integer|Boolean|Character)$/.test(compare.owner) &&
+        compare.name === "compare" && compare.parameterDescriptors.length === 2 &&
+        isZeroOrOne(binary.right) === 0 &&
+        [BinaryOperator.Eq, BinaryOperator.Ne, BinaryOperator.Lt, BinaryOperator.Le, BinaryOperator.Gt, BinaryOperator.Ge]
+          .includes(binary.op)
+      ) {
+        const [a, b] = logicalArgs(binary.left as CallExpr, compare).args;
+        if (a && b) return annotateType(new BinaryExpr(binary.addrRange, binary.op, a, b), "Z");
+      }
+      return expr;
+    }
+    if (expr.kind !== AstKind.Call) return expr;
+    const call = expr as CallExpr;
+    const method = callMethod(call);
+    if (!method) return expr;
+    if (/\$\$ExternalSyntheticBackport\d+$/.test(method.owner) && method.parameterDescriptors.length === 1 &&
+      method.returnDescriptor === "I" && call.args.length === 1) {
+      const hash = new CallExpr(call.addrRange, "__hash_code", [call.args[0]]);
+      return annotateType(hash, "I");
+    }
+    return expr;
+  });
 }
 
 function rewriteIntrinsicExpressions(fn: FunctionNode): void {
@@ -884,6 +1069,31 @@ function foldBooleanMaterialization(
     const f = isZeroOrOne(conditional.whenFalse);
     if (t === 1 && f === 0) return annotateType(conditional.condition, "Z");
     if (t === 0 && f === 1) return annotateType(negate(conditional.condition), "Z");
+    // `if (c) false else b` is `!c && b`; `if (c) true else b` is `c || b`;
+    // `if (c) b else false` is `c && b`; `if (c) b else true` is `!c || b`.
+    const isTruth = (node: ExprNode): boolean =>
+      (node as any).javaType === "boolean" || (node.kind === AstKind.Binary && [
+        BinaryOperator.Eq, BinaryOperator.Ne, BinaryOperator.Lt, BinaryOperator.Le,
+        BinaryOperator.Gt, BinaryOperator.Ge, BinaryOperator.InstanceOf,
+        BinaryOperator.LogAnd, BinaryOperator.LogOr,
+      ].includes((node as BinaryExpr).op));
+    const range = conditional.addrRange;
+    if (t !== undefined && f === undefined && isTruth(conditional.whenFalse)) {
+      return annotateType(
+        t === 0
+          ? new BinaryExpr(range, BinaryOperator.LogAnd, negate(conditional.condition), conditional.whenFalse)
+          : new BinaryExpr(range, BinaryOperator.LogOr, conditional.condition, conditional.whenFalse),
+        "Z",
+      );
+    }
+    if (f !== undefined && t === undefined && isTruth(conditional.whenTrue)) {
+      return annotateType(
+        f === 0
+          ? new BinaryExpr(range, BinaryOperator.LogAnd, conditional.condition, conditional.whenTrue)
+          : new BinaryExpr(range, BinaryOperator.LogOr, negate(conditional.condition), conditional.whenTrue),
+        "Z",
+      );
+    }
     return expr;
   });
 
@@ -907,12 +1117,14 @@ function foldBooleanMaterialization(
       let condition: ExprNode = guardNode.condition as ExprNode;
       if (initValue === 1) condition = negate(condition);
       // The temporary must have no other reader before it is rewritten.
-      if (!writtenBeforeRead(list.slice(index + 3), name)) continue;
+      const parents = buildParents(fn);
+      if (!deadAfter(list, index + 2, name, parents)) continue;
       if (consumer.kind === AstKind.If && !writtenBeforeRead((consumer as IfNode).thenBlock.statements, name)) continue;
       if (consumer.kind === AstKind.If && (consumer as IfNode).elseBlock && !writtenBeforeRead((consumer as IfNode).elseBlock!.statements, name)) continue;
       if (consumer.kind === AstKind.If) {
         const test = truthTest((consumer as IfNode).condition);
         if (!test || test.name !== name) continue;
+        if (countReads((consumer as IfNode).condition, name) !== 1) continue;
         (consumer as IfNode).condition = test.negated
           ? negate(condition)
           : condition;
@@ -920,9 +1132,22 @@ function foldBooleanMaterialization(
         index--;
         continue;
       }
-      if (consumer.kind === AstKind.Return && returnsBoolean) {
-        if (varName((consumer as ReturnNode).expr) !== name) continue;
+      if (consumer.kind === AstKind.Return && returnsBoolean && varName((consumer as ReturnNode).expr) === name) {
         (consumer as ReturnNode).expr = annotateType(condition, "Z");
+        list.splice(index, 2);
+        index--;
+        continue;
+      }
+      const conditionalConsumer = consumer.kind === AstKind.Return
+        ? (consumer as ReturnNode).expr
+        : consumer.kind === AstKind.Assignment
+        ? (consumer as AssignmentNode).value
+        : undefined;
+      if (conditionalConsumer?.kind === AstKind.Conditional) {
+        const test = truthTest((conditionalConsumer as ConditionalExpr).condition);
+        if (!test || test.name !== name) continue;
+        if (countReads(consumer, name) !== 1) continue;
+        (conditionalConsumer as ConditionalExpr).condition = test.negated ? negate(condition) : condition;
         list.splice(index, 2);
         index--;
         continue;
@@ -948,6 +1173,12 @@ function safeCastOf(conditional: ConditionalExpr): ExprNode | undefined {
   if (test.op !== BinaryOperator.InstanceOf) return undefined;
   const subject = varName(test.left);
   if (!subject || !isNullConstant(whenFalse)) return undefined;
+  const typeName = (test.right as any).typeName ?? (test.right as VarRefExpr).name;
+  if (whenTrue.kind === AstKind.VarRef && varName(whenTrue) === subject) {
+    const cast = new CastExpr(conditional.addrRange, { name: javaSourceType(typeName) } as any, whenTrue);
+    (cast as any).safeCast = true;
+    return cast;
+  }
   if (whenTrue.kind !== AstKind.Cast) return undefined;
   const cast = whenTrue as CastExpr;
   if (varName(cast.expr) !== subject) return undefined;
@@ -1075,22 +1306,29 @@ function containsGotoTo(node: any, label: string): boolean {
  * kotlinc emits this for short-circuit tests inside a branch.
  */
 function structureSkipGotos(fn: FunctionNode): void {
-  const lists: AstNode[][] = [];
-  statementLists(fn.body, lists);
-  for (const list of lists) {
-    for (let index = 0; index + 1 < list.length; index++) {
-      const outer = list[index];
-      const label = list[index + 1];
-      if (outer.kind !== AstKind.If || label.kind !== AstKind.Label) continue;
-      const name = (label as any).name as string;
-      const arms: BlockNode[] = [(outer as IfNode).thenBlock];
-      if ((outer as IfNode).elseBlock) arms.push((outer as IfNode).elseBlock!);
-      let changed = false;
-      for (const arm of arms) changed = rewriteSkipGoto(arm.statements, name) || changed;
-      if (changed && !containsGotoTo(fn.body, name)) {
-        list.splice(index + 1, 1);
+  // A rewrite moves statements into a new block, whose list must then be
+  // examined too: iterate to a fixpoint.
+  for (let round = 0; round < 16; round++) {
+    let changedAny = false;
+    const lists: AstNode[][] = [];
+    statementLists(fn.body, lists);
+    for (const list of lists) {
+      for (let index = 0; index + 1 < list.length; index++) {
+        const outer = list[index];
+        const label = list[index + 1];
+        if (outer.kind !== AstKind.If || label.kind !== AstKind.Label) continue;
+        const name = (label as any).name as string;
+        const arms: BlockNode[] = [(outer as IfNode).thenBlock];
+        if ((outer as IfNode).elseBlock) arms.push((outer as IfNode).elseBlock!);
+        let changed = false;
+        for (const arm of arms) changed = rewriteSkipGoto(arm.statements, name) || changed;
+        if (changed && !containsGotoTo(fn.body, name)) {
+          list.splice(index + 1, 1);
+        }
+        changedAny = changedAny || changed;
       }
     }
+    if (!changedAny) break;
   }
 }
 
@@ -1218,14 +1456,8 @@ function substituteRegionConstants(fn: FunctionNode, protectedNames: Set<string>
           (next as AssignmentNode).value = value as ExprNode;
         }
       }
-      // The write is dead when no read of it survives before the register
-      // is rewritten or the list returns.
-      const dead = writtenBeforeRead(list.slice(index + 1), name) &&
-        (list === fn.body.statements ||
-          list.slice(index + 1).some((s) =>
-            s.kind === AstKind.Return || s.kind === AstKind.Throw || firstAccess(s, name) === "write"
-          ));
-      if (dead) {
+      // The write is dead when no read of it survives.
+      if (deadAfter(list, index, name, buildParents(fn))) {
         list.splice(index, 1);
         index--;
       }
@@ -1267,11 +1499,17 @@ function inlineSingleUseTemporaries(fn: FunctionNode): void {
         value = (stmt as VariableDeclNode).initializer as ExprNode | undefined;
       }
       if (!name || !value) continue;
-      const next = list[index + 1];
-      if (!next || countReads(next, name) !== 1) continue;
-      const globallySingle = countVarRefs(fn.body, name) === 2;
-      if (!globallySingle && !writtenBeforeRead(list.slice(index + 2), name)) continue;
-      // The consumer's expression, in evaluation order.
+      // A pure value may move past statements that neither touch the
+      // register nor have effects; an impure one only to the next statement.
+      let consumerIndex = index + 1;
+      if (isPureValue(value)) {
+        while (
+          consumerIndex < list.length && countVarRefs(list[consumerIndex], name) === 0 &&
+          isPureStatement(list[consumerIndex])
+        ) consumerIndex++;
+      }
+      const next = list[consumerIndex];
+      if (!next) continue;
       const consumerExpr = next.kind === AstKind.Return
         ? (next as ReturnNode).expr
         : next.kind === AstKind.Throw
@@ -1286,12 +1524,23 @@ function inlineSingleUseTemporaries(fn: FunctionNode): void {
         ? (next as SwitchNode).expr
         : undefined;
       if (!consumerExpr || countReads(consumerExpr, name) !== 1) continue;
+      // Reads elsewhere in the consumer (its arms) must see a fresh write.
+      if (next.kind === AstKind.If) {
+        const arms = [(next as IfNode).thenBlock, (next as IfNode).elseBlock].filter(Boolean) as BlockNode[];
+        if (!arms.every((arm) => writtenBeforeRead(arm.statements, name))) continue;
+      } else if (next.kind === AstKind.Switch) {
+        if (!(next as SwitchNode).cases.every((c) => writtenBeforeRead(c.body.statements, name))) continue;
+      } else if (countReads(next, name) !== 1) continue;
+      const consumerRewrites = next.kind === AstKind.Assignment &&
+        varName((next as AssignmentNode).target) === name;
+      const consumerExits = next.kind === AstKind.Return || next.kind === AstKind.Throw;
+      if (!consumerRewrites && !consumerExits && !deadAfter(list, consumerIndex, name, buildParents(fn))) continue;
       // An assignment to a store target reads that target's base first.
       if (next.kind === AstKind.Assignment && (next as AssignmentNode).target.kind !== AstKind.VarRef &&
         countReads((next as AssignmentNode).target, name) > 0) continue;
-      // Moving E past nothing is always fine when E is pure; otherwise the
-      // read must be the first thing the consumer evaluates.
-      if (!isPureValue(value) && firstLeaf(consumerExpr) !== name) continue;
+      // Moving E past nothing is always fine when E is pure; otherwise only
+      // constants and locals may be evaluated before the read.
+      if (!isPureValue(value) && !readIsFirstEffect(consumerExpr, name)) continue;
       if (varName(consumerExpr) === name) {
         if (next.kind === AstKind.Return) (next as ReturnNode).expr = value;
         else if (next.kind === AstKind.Throw) (next as ThrowNode).expr = value;
@@ -1306,6 +1555,18 @@ function inlineSingleUseTemporaries(fn: FunctionNode): void {
       index--;
     }
   }
+}
+
+/** A statement without calls, stores through references, or control flow. */
+function isPureStatement(stmt: AstNode): boolean {
+  if (stmt.kind === AstKind.Assignment) {
+    const assignment = stmt as AssignmentNode;
+    return assignment.target.kind === AstKind.VarRef && isPureValue(assignment.value);
+  }
+  if (stmt.kind === AstKind.VariableDecl) {
+    return isPureValue((stmt as VariableDeclNode).initializer);
+  }
+  return false;
 }
 
 /** Reads of a register: VarRef occurrences that are not assignment targets. */
@@ -1339,6 +1600,62 @@ function isPureValue(node: any): boolean {
     if (value && typeof value === "object" && !isPureValue(value)) return false;
   }
   return true;
+}
+
+/**
+ * True when nothing with observable state (calls, field or array reads) is
+ * evaluated before the read of `name` in `node`. Locals and literals cannot
+ * be changed by the inlined call.
+ */
+function readIsFirstEffect(node: AstNode | undefined, name: string): boolean {
+  let found = false;
+  let blocked = false;
+  const visit = (n: any): void => {
+    if (found || blocked || !n || typeof n !== "object") return;
+    switch (n.kind) {
+      case AstKind.VarRef:
+        if (n.name === name) found = true;
+        return;
+      case AstKind.Const:
+        return;
+      case AstKind.Call: {
+        for (const arg of (n as CallExpr).args) visit(arg);
+        if (!found) blocked = true;
+        return;
+      }
+      case AstKind.MemberAccess:
+        if ((n as any).staticField) {
+          blocked = true;
+          return;
+        }
+        visit((n as MemberAccessExpr).object);
+        if (!found) blocked = true;
+        return;
+      case AstKind.ArrayAccess:
+        visit((n as ArrayAccessExpr).array);
+        visit((n as ArrayAccessExpr).index);
+        if (!found) blocked = true;
+        return;
+      case AstKind.Binary:
+        visit((n as BinaryExpr).left);
+        visit((n as BinaryExpr).right);
+        return;
+      case AstKind.Unary:
+        visit((n as UnaryExpr).operand);
+        return;
+      case AstKind.Cast:
+        visit((n as CastExpr).expr);
+        return;
+      case AstKind.Conditional:
+        visit((n as ConditionalExpr).condition);
+        if (!found) blocked = true;
+        return;
+      default:
+        blocked = true;
+    }
+  };
+  visit(node);
+  return found && !blocked;
 }
 
 /** Name of the first value read when an expression is evaluated. */
@@ -1377,7 +1694,7 @@ function firstLeaf(node: AstNode | undefined): string | undefined {
  * `x = y` where y is never written again (a parameter or a single-write
  * register) makes x an alias: reads of x up to its next write are y.
  */
-function foldCopies(fn: FunctionNode, protectedNames: Set<string>): void {
+function foldCopies(fn: FunctionNode, protectedNames: Set<string>, typeOf: RegisterTypeTable): void {
   const lists: AstNode[][] = [];
   statementLists(fn.body, lists);
   for (const list of lists) {
@@ -1385,9 +1702,20 @@ function foldCopies(fn: FunctionNode, protectedNames: Set<string>): void {
       const stmt = list[index];
       if (stmt.kind !== AstKind.Assignment) continue;
       const name = varName((stmt as AssignmentNode).target);
-      const source = varName((stmt as AssignmentNode).value);
+      let copied = (stmt as AssignmentNode).value as ExprNode;
+      // `x = y as Supertype` copies y as far as Kotlin is concerned.
+      if (copied.kind === AstKind.Cast) {
+        const cast = copied as CastExpr;
+        const inner = varName(cast.expr);
+        const innerType = inner ? typeOf(inner) : undefined;
+        if (inner && innerType && isKotlinUpcast(kotlinSourceType(cast.toType?.name), kotlinSourceType(innerType))) {
+          copied = cast.expr as ExprNode;
+          (stmt as AssignmentNode).value = copied;
+        }
+      }
+      const source = varName(copied);
       if (!name || !source || name === source || protectedNames.has(name)) continue;
-      if ((stmt as AssignmentNode).value as any && ((stmt as AssignmentNode).value as any).isThis) continue;
+      if ((copied as any).isThis) continue;
       const stable = protectedNames.has(source) ? countWritesOf(fn.body, source) === 0
         : countWritesOf(fn.body, source) === 1;
       if (!stable) continue;
@@ -1399,16 +1727,124 @@ function foldCopies(fn: FunctionNode, protectedNames: Set<string>): void {
       if (following?.kind === AstKind.Assignment && varName((following as AssignmentNode).target) === name) {
         replaceReads((following as AssignmentNode).value, name, (stmt as AssignmentNode).value as ExprNode);
       }
-      const dead = writtenBeforeRead(list.slice(index + 1), name) &&
-        (list === fn.body.statements ||
-          list.slice(index + 1).some((s) =>
-            s.kind === AstKind.Return || s.kind === AstKind.Throw || firstAccess(s, name) === "write"
-          ));
-      if (dead) {
+      if (deadAfter(list, index, name, buildParents(fn))) {
         list.splice(index, 1);
         index--;
       }
     }
+  }
+}
+
+/** `x = x as Supertype` is a no-op in Kotlin. */
+function dropSelfUpcasts(fn: FunctionNode, typeOf: RegisterTypeTable): void {
+  const lists: AstNode[][] = [];
+  statementLists(fn.body, lists);
+  for (const list of lists) {
+    for (let index = 0; index < list.length; index++) {
+      const stmt = list[index];
+      if (stmt.kind !== AstKind.Assignment) continue;
+      const name = varName((stmt as AssignmentNode).target);
+      const value = (stmt as AssignmentNode).value;
+      if (!name || value.kind !== AstKind.Cast) continue;
+      const cast = value as CastExpr;
+      if (varName(cast.expr) !== name) continue;
+      const sourceType = typeOf(name);
+      // Without a known source type the cast is a claim about the value.
+      if (!sourceType) continue;
+      if (!isKotlinUpcast(kotlinSourceType(cast.toType?.name), kotlinSourceType(sourceType))) continue;
+      list.splice(index, 1);
+      index--;
+    }
+  }
+}
+
+/** `if (c) { return A }; return B` (a lone guard) is `return if (c) A else B`. */
+function foldGuardReturn(fn: FunctionNode): void {
+  const lists: AstNode[][] = [];
+  statementLists(fn.body, lists);
+  for (const list of lists) {
+    const guard = list[list.length - 2];
+    const last = list[list.length - 1];
+    if (!guard || guard.kind !== AstKind.If || last?.kind !== AstKind.Return) continue;
+    const node = guard as IfNode;
+    if (node.elseBlock || node.thenBlock.statements.length !== 1) continue;
+    const inner = node.thenBlock.statements[0];
+    if (inner.kind !== AstKind.Return || !(inner as ReturnNode).expr || !(last as ReturnNode).expr) continue;
+    // A preceding guard makes this a chain the renderer spells as `when`.
+    const previous = list[list.length - 3];
+    if (previous?.kind === AstKind.If && !(previous as IfNode).elseBlock) {
+      const previousLast = (previous as IfNode).thenBlock.statements.slice(-1)[0];
+      if (previousLast?.kind === AstKind.Return || previousLast?.kind === AstKind.Throw) continue;
+    }
+    if ((inner as ReturnNode).expr!.kind === AstKind.Call && (last as ReturnNode).expr!.kind === AstKind.Call) {
+      // Two calls in one conditional are less readable than two guards.
+      continue;
+    }
+    const conditional = new ConditionalExpr(
+      guard.addrRange,
+      node.condition as ExprNode,
+      (inner as ReturnNode).expr as ExprNode,
+      (last as ReturnNode).expr as ExprNode,
+    );
+    conditional.typeInfo = ((inner as ReturnNode).expr as ExprNode).typeInfo ??
+      ((last as ReturnNode).expr as ExprNode).typeInfo;
+    (conditional as any).javaType = ((inner as ReturnNode).expr as any).javaType ??
+      ((last as ReturnNode).expr as any).javaType;
+    list.splice(list.length - 2, 2, new ReturnNode(guard.addrRange, conditional));
+  }
+}
+
+/** `if (0 != 0) { ... }` after constant substitution has one live arm. */
+function foldConstantConditions(fn: FunctionNode): void {
+  rewriteExpressions(fn.body, (expr) => {
+    if (expr.kind !== AstKind.Conditional) return expr;
+    const conditional = expr as ConditionalExpr;
+    const value = constantTruth(conditional.condition);
+    if (value === undefined) return expr;
+    return value ? conditional.whenTrue : conditional.whenFalse;
+  });
+  const lists: AstNode[][] = [];
+  statementLists(fn.body, lists);
+  for (const list of lists) {
+    for (let index = 0; index < list.length; index++) {
+      const stmt = list[index];
+      if (stmt.kind !== AstKind.If) continue;
+      const node = stmt as IfNode;
+      const value = constantTruth(node.condition as ExprNode);
+      if (value === undefined) continue;
+      const arm = value ? node.thenBlock.statements : (node.elseBlock?.statements ?? []);
+      list.splice(index, 1, ...arm);
+      index--;
+    }
+  }
+}
+
+function constantTruth(condition: ExprNode): boolean | undefined {
+  if (condition.kind === AstKind.Const) {
+    const value = (condition as ConstExpr).value;
+    return typeof value === "number" ? value !== 0 : undefined;
+  }
+  if (condition.kind !== AstKind.Binary) return undefined;
+  const binary = condition as BinaryExpr;
+  if (binary.left.kind !== AstKind.Const || binary.right.kind !== AstKind.Const) return undefined;
+  const left = (binary.left as ConstExpr).value;
+  const right = (binary.right as ConstExpr).value;
+  if (typeof left !== "number" || typeof right !== "number") return undefined;
+  switch (binary.op) {
+    case BinaryOperator.Eq:
+      return left === right;
+    case BinaryOperator.Ne:
+      return left !== right;
+    case BinaryOperator.Lt:
+      return left < right;
+    case BinaryOperator.Le:
+      return left <= right;
+    case BinaryOperator.Gt:
+      return left > right;
+    case BinaryOperator.Ge:
+      return left >= right;
+    default:
+      return undefined;
   }
 }
 
@@ -1797,14 +2233,7 @@ function dropDeadWrites(fn: FunctionNode, protectedNames: Set<string>): void {
       }
       if (!name || !value || protectedNames.has(name)) continue;
       if (!isPureValue(value)) continue;
-      const rest = list.slice(index + 1);
-      // At the top level the list end is the function end; nested lists fall
-      // through to their parent, which may still read the register.
-      const terminated = list === fn.body.statements ||
-        rest.some((s) => s.kind === AstKind.Return || s.kind === AstKind.Throw) ||
-        rest.some((s) => firstAccess(s, name) === "write");
-      if (!terminated) continue;
-      if (!writtenBeforeRead(rest, name)) continue;
+      if (!deadAfter(list, index, name, buildParents(fn))) continue;
       list.splice(index, 1);
       index--;
     }

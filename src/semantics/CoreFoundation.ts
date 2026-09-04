@@ -3,17 +3,15 @@
 // coupling the renderers to a platform ABI.
 
 import { TypeInfo } from "../ir/IR.ts";
-import { typeInfoFromCType } from "../types/CTypeParser.ts";
+import { catalogTypeInfo, TypeCatalog } from "../types/CatalogTypeInfo.ts";
 import { normalizeRuntimeSymbolName } from "./RuntimeSymbol.ts";
+import type { RuntimeParameterInfo, RuntimePrototype } from "./RuntimeTypes.ts";
 
 export {
   normalizeRuntimeSymbolName as normalizeCoreFoundationName,
 } from "./RuntimeSymbol.ts";
 
-export interface CoreFoundationParameterInfo {
-  name: string;
-  type: string;
-}
+export type CoreFoundationParameterInfo = RuntimeParameterInfo;
 
 export interface CoreFoundationCallInfo {
   /** Number of ABI value slots consumed before any aggregate reconstruction. */
@@ -228,11 +226,7 @@ export function coreFoundationCallInfo(
 }
 
 /** Function-type shape used by radare2's `tfj`/`afcfj` consumers. */
-export interface CoreFoundationPrototype {
-  name: string;
-  ret: string;
-  args: CoreFoundationParameterInfo[];
-}
+export type CoreFoundationPrototype = RuntimePrototype;
 
 /**
  * Return a fresh, normalized prototype for a known CoreFoundation call.
@@ -270,6 +264,14 @@ const CORE_FOUNDATION_ABI_SCALARS = new Set([
   "CFStringCompareFlags",
 ]);
 
+const CORE_FOUNDATION_TYPE_CATALOG: TypeCatalog = {
+  references: CORE_FOUNDATION_REFERENCE_TYPES,
+  scalars: CORE_FOUNDATION_SCALAR_BITS,
+  abiScalars: CORE_FOUNDATION_ABI_SCALARS,
+  pointeeName: (name) => name.replace(/Ref$/, ""),
+  constOnly: true,
+};
+
 /**
  * Parse a catalog type without expanding CoreFoundation reference typedefs.
  * A `CFStringRef` therefore renders with its public spelling while still
@@ -278,51 +280,8 @@ const CORE_FOUNDATION_ABI_SCALARS = new Set([
 export function coreFoundationTypeInfo(
   type: unknown,
   pointerBits = 64,
-): TypeInfo | undefined {
-  if (typeof type !== "string") return undefined;
-  const normalized = type.trim().replace(/\s+/g, " ");
-  if (!normalized || normalized === "...") return undefined;
-  const abiBits = Number.isFinite(pointerBits) && pointerBits > 0
-    ? pointerBits
-    : 64;
-
-  const pointerDepth = (normalized.match(/\*/g) || []).length;
-  const spelledBase = normalized.replace(/\*/g, "").trim();
-  const unqualified = spelledBase.replace(/\bconst\b/g, "").trim();
-
-  let parsed: TypeInfo;
-  if (CORE_FOUNDATION_REFERENCE_TYPES.has(unqualified)) {
-    parsed = new TypeInfo(
-      unqualified,
-      abiBits,
-      true,
-      false,
-      undefined,
-      new TypeInfo(unqualified.replace(/Ref$/, ""), 0),
-    );
-  } else if (CORE_FOUNDATION_ABI_SCALARS.has(unqualified)) {
-    parsed = new TypeInfo(unqualified, abiBits);
-  } else {
-    const scalarBits = CORE_FOUNDATION_SCALAR_BITS.get(unqualified);
-    parsed = scalarBits !== undefined
-      ? new TypeInfo(unqualified, scalarBits)
-      : typeInfoFromCType(unqualified) ?? new TypeInfo(unqualified, 0);
-  }
-
-  if (pointerDepth === 0) return parsed;
-  let spelling = spelledBase;
-  for (let depth = 0; depth < pointerDepth; depth++) {
-    spelling += depth === 0 ? " *" : "*";
-    parsed = new TypeInfo(
-      spelling,
-      abiBits,
-      true,
-      false,
-      undefined,
-      parsed,
-    );
-  }
-  return parsed;
+): ReturnType<typeof catalogTypeInfo> {
+  return catalogTypeInfo(type, pointerBits, CORE_FOUNDATION_TYPE_CATALOG);
 }
 
 /** Resolve compatible CoreFoundation typedef constraints without coupling the generic solver. */

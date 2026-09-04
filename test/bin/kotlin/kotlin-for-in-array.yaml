@@ -1,0 +1,11 @@
+# sum(xs: IntArray): the parameter name comes from checkNotNullParameter,
+# the counted loop over xs.size with a single xs[i] read is `for (item in xs)`.
+binary: sample.dex
+function: 0xc80
+lang: kotlin
+checks:
+  - has: "fun sum(xs: IntArray): Int"
+  - has: "for (item in xs)"
+  - matches: '\w+ \+= item'
+  - lacks: "checkNotNullParameter"
+  - lacks: "until"

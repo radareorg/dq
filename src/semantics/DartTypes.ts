@@ -8,48 +8,27 @@
 
 import type { ConstExpr } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
-
-const DART_SOURCE_TYPES: Readonly<Record<string, string>> = {
-  void: "void",
-  bool: "bool",
-  int1_t: "bool",
-  char: "int",
-  int8_t: "int",
-  uint8_t: "int",
-  int16_t: "int",
-  uint16_t: "int",
-  int: "int",
-  int32_t: "int",
-  uint32_t: "int",
-  long: "int",
-  int64_t: "int",
-  uint64_t: "int",
-  size_t: "int",
-  ssize_t: "int",
-  intptr_t: "int",
-  uintptr_t: "int",
-  float: "double",
-  double: "double",
-};
+import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { cSourceType } from "./CSourceTypes.ts";
 
 /** Lower a recovered C type name to its Dart source spelling. */
 export function dartSourceType(name?: string): string {
   if (!name) return "dynamic";
-  const trimmed = name.trim();
-  const stars = (trimmed.match(/\*/g) || []).length;
-  const base = trimmed.replace(/\*/g, "").replace(/\bconst\b/g, "").trim();
-  if (stars > 0) {
+  const shape = parseCTypeShape(name);
+  if (!shape) return "dynamic";
+  const base = shape.constFreeBase + (shape.arraySuffix ?? "");
+  if (shape.pointerDepth > 0) {
     // A pointer in a Dart snapshot is a tagged object reference.
-    if (base === "char" && stars === 1) return "String";
+    if (base === "char" && shape.pointerDepth === 1) return "String";
     // `void *` is an untyped tagged value; Dart spells that `dynamic`.
     if (base === "void" || base === "") return "dynamic";
     // A pointer to a primitive is a raw pointer, not a Dart value.
-    if (base in DART_SOURCE_TYPES) return "Object?";
+    if (cSourceType(base, "dart")) return "Object?";
     // Otherwise the base is a recovered Dart class: use it as the type name
     // (Dart references are implicitly nullable object handles).
     return base;
   }
-  return DART_SOURCE_TYPES[base] ?? (base || "dynamic");
+  return cSourceType(base, "dart") ?? (base || "dynamic");
 }
 
 /**

@@ -1,0 +1,11 @@
+# locked(lock) { synchronized(lock) { clicks++ } }: monitor-enter/exit with
+# the compiler's catch-all release handler render as one synchronized block.
+binary: more.dex
+function: 0x1f60
+lang: kotlin
+checks:
+  - has: "fun locked(lock: Any)"
+  - has: "synchronized(lock) {"
+  - has: "clicks++"
+  - lacks: "monitor"
+  - lacks: "throw"

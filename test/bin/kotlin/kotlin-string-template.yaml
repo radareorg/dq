@@ -1,0 +1,10 @@
+# greet(name) = "Hello, ${name ?: "world"}!": the StringBuilder chain folds
+# into one template and the null-coalescing branch into `?:`. The `!` is a
+# char append that must not render as 33.
+binary: sample.dex
+function: 0xcfc
+lang: kotlin
+checks:
+  - matches: '^fun greet\(\w+: String\?\): String = "Hello, \$\{\w+ \?: "world"\}!"'
+  - lacks: "StringBuilder"
+  - lacks: "33"

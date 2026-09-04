@@ -18,6 +18,7 @@ import {
   TryNode,
   UnaryExpr,
 } from "../ast/HighLevelAST.ts";
+import { someAst } from "../ast/AstTraversal.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -833,31 +834,11 @@ export class IfElseSynthesizer {
     startAddr: number,
     endAddr: number,
   ): boolean {
-    if (node.kind === AstKind.Goto) {
-      const target = (node as GotoNode).target;
+    return someAst(node, (child) => {
+      if (child.kind !== AstKind.Goto) return false;
+      const target = (child as GotoNode).target;
       return target >= startAddr && target < endAddr;
-    }
-    for (const [key, value] of Object.entries(node as any)) {
-      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
-        continue;
-      }
-      if (
-        Array.isArray(value) &&
-        value.some((item) =>
-          item && typeof item === "object" &&
-          this.containsGotoInto(item as AstNode, startAddr, endAddr)
-        )
-      ) {
-        return true;
-      }
-      if (
-        value && typeof value === "object" && !Array.isArray(value) &&
-        this.containsGotoInto(value as AstNode, startAddr, endAddr)
-      ) {
-        return true;
-      }
-    }
-    return false;
+    });
   }
 
   private findNearestCommonJoin(

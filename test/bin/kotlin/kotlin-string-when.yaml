@@ -1,0 +1,12 @@
+# byName(s) = when (s) { "one" -> 1; "two" -> 2; else -> -1 } uses
+# Intrinsics.areEqual for each string comparison.
+binary: more.dex
+function: 0x189c
+lang: kotlin
+checks:
+  - has: "fun byName(s: String): Int"
+  - has: "return when (s) {"
+  - has: '"one" -> 1'
+  - has: '"two" -> 2'
+  - has: "else -> -1"
+  - lacks: "areEqual"

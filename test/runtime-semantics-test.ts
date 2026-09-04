@@ -20,7 +20,9 @@ function assert(name: string, ok: boolean): void {
 assert(
   "runtime symbols normalize r2 flags and Mach-O underscores",
   normalizeRuntimeSymbolName("reloc.__CFStringGetLength") ===
-    "CFStringGetLength",
+      "CFStringGetLength" &&
+    normalizeRuntimeSymbolName("loc.__swift_beginAccess") ===
+      "swift_beginAccess",
 );
 
 assert(

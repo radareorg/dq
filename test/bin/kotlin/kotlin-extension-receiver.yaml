@@ -1,0 +1,11 @@
+# fun String.shout() = this.uppercase() + "!": the "<this>" parameter check
+# names the extension receiver, so the function renders with a receiver type
+# and an implicit `this`.
+binary: sample.dex
+function: 0xd4c
+lang: kotlin
+checks:
+  - has: "fun String.shout(): String"
+  - matches: '"\$\{uppercase\(\)\}!"'
+  - lacks: "checkNotNullParameter"
+  - lacks: "<this>"

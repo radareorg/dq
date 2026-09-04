@@ -1,0 +1,7 @@
+# maybeLength(s) = s?.length ?: -1 compiles to a null test around a
+# `length()` call; the renderer recovers the safe call and elvis.
+binary: sample.dex
+function: 0xc5c
+lang: kotlin
+checks:
+  - matches: '^fun maybeLength\((\w+): String\?\): Int = \1\?\.length \?: -1'
