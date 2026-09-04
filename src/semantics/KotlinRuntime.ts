@@ -22,7 +22,7 @@ import {
   variableWrite,
 } from "../ast/AstTraversal.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
-import { dalvikTypeInfo } from "./Dalvik.ts";
+import { annotateDalvikType as annotateType } from "./DalvikTypes.ts";
 import {
   type JavaMethodDescriptor,
   parseJavaMethodDescriptor,
@@ -30,18 +30,14 @@ import {
 import { countNameReferences, varName } from "./KotlinDataFlow.ts";
 import { kotlinIntrinsic } from "./KotlinTypes.ts";
 
+export { annotateType };
+
 /** Source-level facts recovered from one method body. */
 export interface KotlinFunctionFacts {
   parameterNames: Map<string, string>;
   extensionReceiver?: string;
   nonNullParameters: Set<string>;
   returnsNull: boolean;
-}
-
-export function annotateType(node: ExprNode, descriptor: string): ExprNode {
-  node.typeInfo = dalvikTypeInfo(descriptor);
-  (node as any).javaType = node.typeInfo.name;
-  return node;
 }
 
 export function callMethod(
