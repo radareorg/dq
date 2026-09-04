@@ -264,6 +264,18 @@ export function isReferenceDescriptor(descriptor: string | undefined): boolean {
     (descriptor.startsWith("L") || descriptor.startsWith("["));
 }
 
+/** True when a descriptor or Java/C spelling denotes a reference type. */
+export function isReferenceTypeName(type: string | undefined): boolean {
+  if (!type) return false;
+  if (isReferenceDescriptor(type)) return true;
+  if (
+    /^(?:int|long|short|byte|char|boolean|float|double|void|I|J|S|B|C|Z|F|D|V)$/
+      .test(type)
+  ) return false;
+  return /^[A-Za-z_$][A-Za-z0-9_$.]*(?:\[\])*$/.test(type) &&
+    !/^(?:int|uint|size|ssize)/.test(type);
+}
+
 /** Kotlin primitive spelling for a scalar Java/C type name, else undefined. */
 export function kotlinScalarType(name: string | undefined): string | undefined {
   if (!name) return undefined;

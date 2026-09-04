@@ -20,14 +20,12 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { parseJavaMethodDescriptor } from "../src/semantics/JavaTypes.ts";
-import {
-  isReferenceTypeName,
-  recoverKotlinIdioms,
-} from "../src/semantics/Kotlin.ts";
+import { recoverKotlinIdioms } from "../src/semantics/Kotlin.ts";
 import {
   isKotlinFacadeClass,
   isKotlinSyntheticMethod,
   isKotlinUpcast,
+  isReferenceTypeName,
   kotlinCharLiteral,
   kotlinIdentifier,
   kotlinMethodTypes,
