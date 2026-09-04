@@ -1,6 +1,7 @@
 // src/structurer/InstructionMapper.ts
 // Extracted from Structurer.ts - handles mapping IR instructions to AST statements
 
+import { fortifiedCall } from "../semantics/Fortify.ts";
 import {
   AssignExpression,
   ConditionalEffectExpression,
@@ -13,6 +14,7 @@ import {
   IRInstruction,
   IRMemoryRef,
   IROpcode,
+  IRRegister,
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
@@ -262,6 +264,10 @@ export class InstructionMapper {
       const result = this.mapConditionalMove(inst, range);
       if (result) return result;
     }
+
+    // The dispatch jump of a recovered switch (`jmp rax`, `br x16`) is
+    // spelled by the switch statement itself, not as a pseudo-call.
+    if ((inst as any).opType === "switch" && bb?.switchOp) return undefined;
 
     if (inst.expr instanceof ConditionalEffectExpression) {
       if (this.isConditionalStatusEffect(inst.expr)) return undefined;
@@ -524,6 +530,17 @@ export class InstructionMapper {
     const local = this.returnExprFromScan(bb.instructions, idx);
     if (local !== undefined) return local;
 
+    // A ret block reached from several paths (`call puts; jmp merge` per
+    // case) has no single producer: spell the return register, so each
+    // path's own assignment stays live and the tail inliner folds it.
+    if (bb.predecessors.size > 1) {
+      const primary = this.ctx.currentFunctionReturnStorage ??
+        this.ctx.callArgRecovery.returnValueRegisters()[0];
+      return primary
+        ? this.ctx.exprMapper.mapOperand(new IRRegister(primary, 64))
+        : undefined;
+    }
+
     // The block-local scan misses producers when the ret sits alone in
     // its block (e.g. after trap-guard elision split adds from ret).
     // Fall back to the flattened list, but stop at any control flow —
@@ -741,6 +758,8 @@ export class InstructionMapper {
     args: any[],
     callKind?: string,
   ): CallExpr {
+    const plain = fortifiedCall(fnName, args);
+    if (plain) ({ name: fnName, args } = plain);
     const callNode = fact?.returnValue || new CallExpr(range, fnName, args);
     callNode.func = fnName;
     callNode.args = args;
@@ -1300,14 +1319,24 @@ export class InstructionMapper {
       (op: any) => this.mapConditionOperand(inst, op),
     );
     const fact = recovery.branchFactAt(idx);
-    if (!fact) return undefined;
-
     const gotoNode = new GotoNode(range, target);
-    return new IfNode(
-      range,
-      fact.condition,
-      new BlockNode(range, [gotoNode]),
-    );
+    if (fact) {
+      return new IfNode(
+        range,
+        fact.condition,
+        new BlockNode(range, [gotoNode]),
+      );
+    }
+    // No compare could be paired with the branch: keep it visible on its
+    // raw flag predicate rather than dropping a path of the program.
+    if (inst.expr instanceof ConditionalEffectExpression) {
+      return new IfNode(
+        range,
+        this.ctx.exprMapper.mapExpr(inst.expr.condition),
+        new BlockNode(range, [gotoNode]),
+      );
+    }
+    return undefined;
   }
 
   mapConditionOperand(branch: IRInstruction, op: any): ExprNode {

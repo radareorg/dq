@@ -11,6 +11,7 @@
 //  • CCj       – comments (JSON)
 // -----------------------------------------------------------------------------
 
+import { structsFromTypeStore } from "../structurer/TypedMemoryAccess.ts";
 import { R2Pipe } from "../r2pipe.ts";
 declare var r2: R2Pipe;
 // import * as r2pipe from "../r2pipe.ts";
@@ -2080,7 +2081,15 @@ export class Radare2Client implements Radare2Interface {
   getStructsJson(): any {
     if (this._structs) return this._structs;
     this.log.info("Fetching structs: tsj");
-    const out = this.cmdJson("tsj");
+    let out = this.cmdJson("tsj");
+    try {
+      const listed = Array.isArray(out) ? out : [];
+      const known = new Set<string>(listed.map((s: any) => String(s?.name)));
+      const missing = structsFromTypeStore(this.cmd("k anal/types/*"), known);
+      if (missing.length > 0) out = [...listed, ...missing];
+    } catch (e) {
+      this.log.debug("type store fallback failed: " + e);
+    }
     this._structs = out;
     return out;
   }

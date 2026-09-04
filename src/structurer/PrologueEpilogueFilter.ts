@@ -44,13 +44,16 @@ const RUNTIME_NOISE_CLASSIFIERS = [
  * Filters out prologue and epilogue instructions from the AST.
  */
 export class PrologueEpilogueFilter {
+  /** Set by filter(): the current function returns void. */
+  private returnsVoid = false;
   constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
 
   /**
    * Filter statements to remove prologue/epilogue code (stack/frame manipulations)
    */
-  filter(stmts: AstNode[]): AstNode[] {
+  filter(stmts: AstNode[], returnsVoid = false): AstNode[] {
     const filtered: AstNode[] = [];
+    this.returnsVoid = returnsVoid;
 
     for (let i = 0; i < stmts.length; i++) {
       const s = stmts[i];
@@ -366,18 +369,21 @@ export class PrologueEpilogueFilter {
     (node as any).provenance = ["synthetic-default-return"];
   }
 
-  foldReturnRegisterUses(stmts: AstNode[]): void {
+  foldReturnRegisterUses(
+    stmts: AstNode[],
+    gotoTargets: number[] = this.collectGotoTargets(stmts),
+  ): void {
     for (const stmt of stmts) {
       if (stmt instanceof IfNode) {
-        this.foldReturnRegisterUses(stmt.thenBlock.statements);
+        this.foldReturnRegisterUses(stmt.thenBlock.statements, gotoTargets);
         if (stmt.elseBlock) {
-          this.foldReturnRegisterUses(stmt.elseBlock.statements);
+          this.foldReturnRegisterUses(stmt.elseBlock.statements, gotoTargets);
         }
       } else if (stmt instanceof LoopNode) {
-        this.foldReturnRegisterUses(stmt.body.statements);
+        this.foldReturnRegisterUses(stmt.body.statements, gotoTargets);
       } else if (stmt instanceof SwitchNode) {
         for (const switchCase of stmt.cases) {
-          this.foldReturnRegisterUses(switchCase.body.statements);
+          this.foldReturnRegisterUses(switchCase.body.statements, gotoTargets);
         }
       }
     }
@@ -389,6 +395,16 @@ export class PrologueEpilogueFilter {
       const r = s as ReturnNode;
       const producer = this.findPriorCall(stmts, i);
       if (!producer) continue;
+      // A return that other paths jump into (`call puts; jmp merge` per
+      // case) does not belong to the call laid out before it: leave the
+      // register, so each path folds its own producer once the tail is
+      // inlined there.
+      const producerEnd = stmts[producer.index].addrRange[1];
+      if (
+        gotoTargets.some((t) => t >= producerEnd && t <= r.addrRange[0])
+      ) {
+        continue;
+      }
       if (
         String(producer.call.typeInfo?.name || "").toLowerCase() === "void"
       ) {
@@ -940,6 +956,20 @@ export class PrologueEpilogueFilter {
     return undefined;
   }
 
+  /** Every goto target address in the statement tree. */
+  private collectGotoTargets(stmts: AstNode[]): number[] {
+    const targets: number[] = [];
+    forEachStatementList(stmts, (list) => {
+      for (const stmt of list) {
+        const target = (stmt as any).target;
+        if (stmt.kind === AstKind.Goto && typeof target === "number") {
+          targets.push(target);
+        }
+      }
+    });
+    return targets;
+  }
+
   removeCallsConsumedByReturn(stmts: AstNode[]): void {
     for (const stmt of stmts) {
       if (stmt instanceof IfNode) {
@@ -1115,16 +1145,18 @@ export class PrologueEpilogueFilter {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
         if (stmt.kind !== AstKind.Assignment) continue;
-        const suffix = list.slice(i + 1);
         // A load in the middle of a loop/body is an ordinary use of a local,
         // even when the local is populated indirectly (for example through
         // `sscanf(&local, ...)`). Only consider the trailing assignment run
-        // immediately before a return as an epilogue restore.
+        // immediately before a return as an epilogue restore; statements
+        // laid out after that return belong to other paths.
+        const ret = list.findIndex((candidate, idx) =>
+          idx > i && candidate.kind === AstKind.Return
+        );
         if (
-          !suffix.some((candidate) => candidate.kind === AstKind.Return) ||
-          suffix.some((candidate) =>
-            candidate.kind !== AstKind.Assignment &&
-            candidate.kind !== AstKind.Return
+          ret < 0 ||
+          list.slice(i + 1, ret).some((candidate) =>
+            candidate.kind !== AstKind.Assignment
           )
         ) {
           continue;
@@ -1233,16 +1265,35 @@ export class PrologueEpilogueFilter {
         // A self-update (reg = reg + v, e.g. an accumulator seeded by
         // this assignment) READS the value before rewriting it. Prologue
         // registers (sp/bp adjustments) are exempt — those genuinely are
-        // dead setup being removed here.
-        if (!this.arch.isPrologueOrSpecialRegister(name)) {
+        // dead setup being removed here. The return register is not: x86
+        // uses rax as an ordinary scratch register (`rax = slot; rdx =
+        // *(rax + 8)`).
+        if (
+          !this.arch.isStackBase(name) && !this.arch.isLinkRegister(name) &&
+          !this.arch.isProgramCounter(name)
+        ) {
           const valueReads = new Set<string>();
           this.collectReadNames((stmt as AssignmentNode).value, valueReads);
+          // A store's address reads the register too (`*(rax + 4) = edx`).
+          const storeTarget = (stmt as AssignmentNode).target;
+          if (storeTarget instanceof MemExpr) {
+            this.collectReadNames(storeTarget.expr, valueReads);
+          }
           if (Array.from(aliases).some((alias) => valueReads.has(alias))) {
             return true;
           }
         }
         const target = this.assignmentTargetName(stmt as AssignmentNode);
         if (target && aliases.has(target)) return false;
+      }
+      // A bare `return` whose value is resolved later (fixReturnExpression)
+      // consumes the return register; dropping its definition here would
+      // leave an older, wrong one to be picked up.
+      if (
+        stmt.kind === AstKind.Return && !(stmt as ReturnNode).expr &&
+        !this.returnsVoid && this.arch.isReturnRegister(name)
+      ) {
+        return true;
       }
       // Returns, throws, and non-call expression statements are ordinary
       // register consumers too. In particular, keep a final source-level

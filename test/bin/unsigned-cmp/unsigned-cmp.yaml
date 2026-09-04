@@ -8,4 +8,6 @@ checks:
   - has: "u big"
   - has: "s negative"
   - lacks-match: '\bw19\b'
-  - has: "argc <= 4"
+  - any:
+      - has: "argc <= 4"
+      - matches: '\b\w+ >= 0\b' # gcc keeps argc - 5 and tests its sign

@@ -155,6 +155,9 @@ async function runSpec(spec: TestSpec): Promise<Result> {
     console.log(`SKIP ${spec.name}: only on ${spec.on}`);
     return "skip";
   }
+  if (spec.brokenOn.some((name) => platform.includes(name))) {
+    spec = { ...spec, status: "broken" };
+  }
 
   let binary: string | null;
   if (spec.program) {
@@ -229,7 +232,7 @@ async function runSpec(spec: TestSpec): Promise<Result> {
       return "xfail";
     }
     console.log(
-      `XPASS ${spec.name} — now passing! flip "status: broken" to ok in the spec`,
+      `XPASS ${spec.name} — now passing! drop "status: broken" (or this platform from "broken-on") in the spec`,
     );
     return "xpass";
   }

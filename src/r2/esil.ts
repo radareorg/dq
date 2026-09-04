@@ -210,7 +210,9 @@ export class EsilParser {
 
     this.wroteFlags = this.wroteFlags ||
       stack.some((expr) => this.expressionWritesFlags(expr));
-    const parsedEffects = this.collectEffects(stack);
+    const parsedEffects = this.collapseXorSwaps(
+      this.collapseSignExtensions(this.collectEffects(stack)),
+    );
     if (parsedEffects.length === 0) {
       const top = this.pickResult(stack);
       if (top) parsedEffects.push(top);
@@ -234,6 +236,146 @@ export class EsilParser {
       partialEffects: [],
       unliftedTokens,
     };
+  }
+
+  /**
+   * x86 sign extension (cdqe, movsxd, movsx, cwde) is spelled as
+   * `R = X; if (R >> N) R |= ones-above-N`. Fold the pair into a single
+   * `R = signext(X, N + 1)` so it renders as a cast, not a branch.
+   */
+  private collapseSignExtensions(effects: IRExpression[]): IRExpression[] {
+    const out: IRExpression[] = [];
+    for (let i = 0; i < effects.length; i++) {
+      const copy = effects[i];
+      const guard = effects[i + 1];
+      const width = copy instanceof AssignExpression &&
+          copy.dst instanceof RegisterExpression &&
+          guard instanceof ConditionalEffectExpression
+        ? this.signExtensionWidth(copy.dst.register, guard)
+        : undefined;
+      if (width === undefined) {
+        out.push(copy);
+        continue;
+      }
+      out.push(
+        new AssignExpression(
+          (copy as AssignExpression).dst,
+          new BinaryOpExpression(
+            BinaryOperator.SignExt,
+            (copy as AssignExpression).src,
+            new ConstantExpression(new IRConstant(width, 64)),
+          ),
+        ),
+      );
+      i++;
+    }
+    return out;
+  }
+
+  /**
+   * x86 `xchg a, b` is spelled as the xor-swap triple `a ^= b; b ^= a;
+   * a ^= b`. Rewrite it as a swap through a temporary so the values, not
+   * the xor arithmetic, flow to the consumers.
+   */
+  private collapseXorSwaps(effects: IRExpression[]): IRExpression[] {
+    const out: IRExpression[] = [];
+    for (let i = 0; i < effects.length; i++) {
+      const pair = this.xorSwapRegisters(effects.slice(i, i + 3));
+      if (!pair) {
+        out.push(effects[i]);
+        continue;
+      }
+      const [a, b] = pair;
+      const temp = new RegisterExpression(new IRRegister("swap", a.size));
+      out.push(
+        new AssignExpression(temp, new RegisterExpression(a)),
+        new AssignExpression(
+          new RegisterExpression(a),
+          new RegisterExpression(b),
+        ),
+        new AssignExpression(new RegisterExpression(b), temp),
+      );
+      i += 2;
+    }
+    return out;
+  }
+
+  /** The two registers a three-effect xor-swap exchanges, if it is one. */
+  private xorSwapRegisters(
+    effects: IRExpression[],
+  ): [IRRegister, IRRegister] | undefined {
+    if (effects.length !== 3) return undefined;
+    const steps = effects.map((effect) => {
+      if (
+        !(effect instanceof AssignExpression) ||
+        !(effect.dst instanceof RegisterExpression) ||
+        !(effect.src instanceof BinaryOpExpression) ||
+        effect.src.op !== BinaryOperator.Xor ||
+        !(effect.src.left instanceof RegisterExpression) ||
+        !(effect.src.right instanceof RegisterExpression)
+      ) {
+        return undefined;
+      }
+      return {
+        dst: effect.dst.register,
+        operands: new Set([
+          effect.src.left.register.name,
+          effect.src.right.register.name,
+        ]),
+      };
+    });
+    if (steps.some((step) => step === undefined)) return undefined;
+    const [first, second, third] = steps as NonNullable<typeof steps[0]>[];
+    const a = first.dst;
+    const b = second.dst;
+    if (a.name === b.name || third.dst.name !== a.name) return undefined;
+    const names = new Set([a.name, b.name]);
+    const usesBoth = (operands: Set<string>) =>
+      operands.size === 2 && [...operands].every((name) => names.has(name));
+    return usesBoth(first.operands) && usesBoth(second.operands) &&
+        usesBoth(third.operands)
+      ? [a, b]
+      : undefined;
+  }
+
+  /** Bit width of the value `guard` sign-extends in `reg`, if it does. */
+  private signExtensionWidth(
+    reg: IRRegister,
+    guard: ConditionalEffectExpression,
+  ): number | undefined {
+    const cond = guard.condition;
+    const fill = guard.whenTrue[0];
+    if (
+      guard.whenTrue.length !== 1 || guard.whenFalse.length !== 0 ||
+      !(cond instanceof BinaryOpExpression) || cond.op !== BinaryOperator.Shr ||
+      !(cond.left instanceof RegisterExpression) ||
+      cond.left.register.name !== reg.name ||
+      !(cond.right instanceof ConstantExpression) ||
+      !(fill instanceof AssignExpression) ||
+      !(fill.dst instanceof RegisterExpression) ||
+      fill.dst.register.name !== reg.name ||
+      !(fill.src instanceof BinaryOpExpression) ||
+      fill.src.op !== BinaryOperator.Or ||
+      !(fill.src.left instanceof RegisterExpression) ||
+      fill.src.left.register.name !== reg.name ||
+      !(fill.src.right instanceof ConstantExpression)
+    ) {
+      return undefined;
+    }
+    const topBit = Number(cond.right.constant.value);
+    const mask = BigInt(fill.src.right.constant.value);
+    if (!Number.isInteger(topBit) || topBit < 7 || topBit > 62) {
+      return undefined;
+    }
+    // The fill must set every bit above the sign bit and none below it.
+    const low = (1n << BigInt(topBit + 1)) - 1n;
+    if (
+      (mask & low) !== 0n ||
+      ((mask >> BigInt(topBit + 1)) + 1n) & (mask >> BigInt(topBit + 1))
+    ) {
+      return undefined;
+    }
+    return topBit + 1;
   }
 
   /** Split ESIL string into meaningful tokens. */
@@ -262,11 +404,22 @@ export class EsilParser {
     right: IRExpression,
   ): IRExpression | undefined {
     if (op !== BinaryOperator.And) return undefined;
-    const [reg, mask] = left instanceof RegisterExpression
+    const [reg, mask] = right instanceof ConstantExpression
       ? [left, right]
       : [right, left];
-    if (!(reg instanceof RegisterExpression)) return undefined;
     if (!(mask instanceof ConstantExpression)) return undefined;
+    // x86 zero-extends a 32-bit `and edi, 7` into rdi as
+    // `(rdi & 7) & 0xffffffff`; the inner mask already fits, so the outer
+    // one is redundant.
+    if (
+      reg instanceof BinaryOpExpression && reg.op === BinaryOperator.And &&
+      reg.right instanceof ConstantExpression &&
+      BigInt(reg.right.constant.value) >= 0n &&
+      BigInt(reg.right.constant.value) <= BigInt(mask.constant.value)
+    ) {
+      return reg;
+    }
+    if (!(reg instanceof RegisterExpression)) return undefined;
     const width = reg.register.size;
     if (!Number.isInteger(width) || width <= 0 || width >= 64) {
       return undefined;

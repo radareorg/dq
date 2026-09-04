@@ -197,7 +197,9 @@ export function buildSwitchFacts(
       Array.from(caseBlocks.values()),
       blocks,
     );
-    if (!joinBlock && !hasTerminalSwitchExits(caseBlocks, defaultBlock)) {
+    if (
+      !joinBlock && !hasTerminalSwitchExits(caseBlocks, blocks, defaultBlock)
+    ) {
       diagnostics.push({
         phase: "switch-facts",
         addr: block.addr,
@@ -302,15 +304,20 @@ function findCommonSwitchJoin(
 
 function hasTerminalSwitchExits(
   caseBlocks: Map<number, IRBasicBlock>,
+  blocks: IRBasicBlock[],
   defaultBlock?: IRBasicBlock,
 ): boolean {
   if (!defaultBlock) return false;
   const exits = new Set([...caseBlocks.values(), defaultBlock]);
+  const local = new Set(blocks.map((b) => b.addr));
   return Array.from(exits).every((block) => {
     if (block.successors.size > 0) return false;
     const last = block.instructions[block.instructions.length - 1];
     if (!last) return false;
     if (last.opcode === IROpcode.Ret) return true;
+    // A tail jump to another function (`jmp sym.case5`) leaves like a ret.
+    const tail = terminalJumpTarget(block);
+    if (tail !== undefined && !local.has(tail)) return true;
     const opType = String((last as any).opType || "").toLowerCase();
     const mnemonic = String(last.mnemonic || "").toLowerCase();
     return opType === "trap" || opType === "ill" ||

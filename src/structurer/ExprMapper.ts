@@ -52,6 +52,7 @@ import {
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
 import {
+  scalarBytes,
   structAccess,
   type StructLayouts,
   structLayoutsFrom,
@@ -349,6 +350,8 @@ export class ExprMapper {
       if (fieldAccess) return fieldAccess;
       const structField = this.structLocalFieldAccess(mr, range);
       if (structField) return structField;
+      const element = this.arrayLocalAccess(mr, range);
+      if (element) return element;
       // Try to resolve to a local variable name if known: (base:offset) -> local name
       try {
         const localVarMap = this.ctx.localVarMap;
@@ -417,6 +420,22 @@ export class ExprMapper {
       return new UnaryExpr(range, expr.op as any, operand);
     }
     if (expr instanceof BinaryOpExpression) {
+      // Sign-extending a literal is a no-op worth spelling as the literal
+      // (`imul` widens both operands: `(int64_t)(int32_t)100` -> `100`).
+      if (
+        expr.op === BinaryOperator.SignExt &&
+        expr.left instanceof ConstantExpression &&
+        expr.right instanceof ConstantExpression &&
+        typeof expr.left.constant.value !== "string"
+      ) {
+        const width = Number(expr.right.constant.value);
+        const value = BigInt.asIntN(width, BigInt(expr.left.constant.value));
+        return new ConstExpr(
+          range,
+          Number(value) as any,
+          expr.left.constant.typeInfo,
+        );
+      }
       const left = this.mapExpr(expr.left);
       const right = this.mapExpr(expr.right);
       // expr.op is string; cast to BinaryOperator
@@ -784,6 +803,53 @@ export class ExprMapper {
    * `p.y`. r2 types the slot but leaves the sub-field reads as raw offsets.
    * Resolve them to `local.field`. Whole-struct accesses keep the plain local.
    */
+  /**
+   * An access inside an array-typed local (`int a[8]` at rbp-0x30):
+   * `[rbp + rax*4 - 0x30]` is `a[rax]` and `[rbp - 0x24]` is `a[3]`.
+   */
+  private arrayLocalAccess(
+    mr: IRMemoryRef,
+    range: AddrRange,
+  ): ExprNode | undefined {
+    const facts = this.ctx.localVarFacts;
+    if (!facts?.length || !mr.base || mr.base.name === undefined) {
+      return undefined;
+    }
+    const offset = typeof mr.offset === "number" ? mr.offset : 0;
+    const baseName = String(mr.base.name);
+    for (const fact of facts) {
+      const array = String(fact.type?.name ?? "").match(
+        /^([A-Za-z_][\w ]*?)\s*\[(\d+)\]$/,
+      );
+      const storage = fact.storage;
+      if (!array || !storage || storage.base === undefined) continue;
+      if (!this.archModel().sameRegister(String(storage.base), baseName)) {
+        continue;
+      }
+      const elementBytes = scalarBytes(array[1]);
+      const count = Number(array[2]);
+      const start = typeof storage.offset === "number" ? storage.offset : 0;
+      if (
+        !elementBytes || offset < start ||
+        offset >= start + elementBytes * count
+      ) {
+        continue;
+      }
+      const local = new VarRefExpr(range, fact.name, fact.type as any);
+      if (mr.index) {
+        if (offset !== start || Number(mr.scale) !== elementBytes) continue;
+        return new ArrayAccessExpr(range, local, this.mapOperand(mr.index));
+      }
+      if ((offset - start) % elementBytes !== 0) continue;
+      return new ArrayAccessExpr(
+        range,
+        local,
+        new ConstExpr(range, ((offset - start) / elementBytes) as any),
+      );
+    }
+    return undefined;
+  }
+
   private structLocalFieldAccess(
     mr: IRMemoryRef,
     range: AddrRange,
@@ -877,7 +943,14 @@ export class ExprMapper {
   }
 
   private absoluteAddressForMemoryRef(mr: IRMemoryRef): number | undefined {
-    if (!mr.base || mr.index) return undefined;
+    if (mr.index) return undefined;
+    // x86 rip-relative operands arrive already resolved to an absolute
+    // address with no base register.
+    if (!mr.base) {
+      return typeof mr.offset === "number" && mr.offset > 0
+        ? mr.offset
+        : undefined;
+    }
     const base = this.constantRegisterValueBefore(mr.base.name);
     if (base === undefined) return undefined;
     const absolute = base + (mr.offset || 0);

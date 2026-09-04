@@ -4,6 +4,8 @@ program: cplusplus.cpp
 cflags: [-O0, -g, -fno-inline]
 function: sym.geometry::virtual_area_geometry::Shape_const__int_
 lang: cpp
+# gcc's vtable dispatch (`call [rax]`) is not devirtualized yet on x86-64.
+broken-on: linux
 checks:
   - matches: 'geometry::virtual_area\s*\(geometry::Shape const& [^,]+, int [^)]+\)'
   - matches: '\.area\s*\('

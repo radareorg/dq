@@ -1075,6 +1075,32 @@ export class IRBuilder {
                   constRegs.delete(rname);
                 }
               }
+              // x86 keeps double literals in .rodata: an 8-byte load from
+              // an absolute address into an FP register (`mulsd xmm0,
+              // [rip + X]`) reads one; decode it in place.
+              if (this.isFloatRegister(rname)) {
+                this.rewriteReads(aexpr, (child) => {
+                  if (!(child instanceof MemoryExpression)) return undefined;
+                  const mr = child.memref;
+                  const bytes = !mr.base && !mr.index &&
+                      typeof mr.offset === "number" && mr.offset > 0 &&
+                      mr.size === 8 && mr.sizeUnit === "bytes"
+                    ? (this.r2 as any).readBytes?.(mr.offset, 8)
+                    : undefined;
+                  if (!Array.isArray(bytes) || bytes.length !== 8) {
+                    return undefined;
+                  }
+                  const bits = bytes.reduceRight(
+                    (acc: bigint, b: number) => (acc << 8n) | BigInt(b & 0xff),
+                    0n,
+                  );
+                  const dbl = this.decodeDoubleBits(bits);
+                  if (dbl === undefined) return undefined;
+                  const literal = new IRConstant(bits, 64);
+                  (literal as any).floatComment = dbl;
+                  return new ConstantExpression(literal);
+                }, () => {});
+              }
               // A constant loaded directly into an FP register (fmov /
               // movi) is a float literal — decode its bits for display.
               if (

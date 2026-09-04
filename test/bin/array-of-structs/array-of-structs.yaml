@@ -4,5 +4,5 @@ program: array-of-structs.c
 cflags: [-O0, -g]
 function: "sym.sum_x sym._sum_x"
 checks:
-  - matches: \[\s*var_\w+\s*\]\s*\.\s*x # base[i].x
+  - matches: \[\s*\w+\s*\]\s*\.\s*x # base[i].x (the index may carry its DWARF name)
   - lacks-match: \*\(\s*\w+\s*\+\s*\w+\s*\) # no raw *(idx + base)

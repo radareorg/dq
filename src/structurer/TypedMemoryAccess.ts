@@ -80,6 +80,84 @@ export function structLayoutsFrom(list: unknown): StructLayouts {
   return layouts;
 }
 
+/**
+ * Structs radare2 knows but does not list: a DWARF `typedef struct X {..} X`
+ * overwrites the struct's kind in the type store, so `tsj` omits it while
+ * `struct.X=...` and `struct.X.field=type,offset,count` keys survive.
+ * Rebuild those from a `k anal/types/*` dump, in `tsj` shape.
+ */
+export function structsFromTypeStore(dump: string, known: Set<string>): any[] {
+  const members = new Map<string, string[]>();
+  const fieldInfo = new Map<
+    string,
+    { type: string; offset: number; count: number }
+  >();
+  for (const line of dump.split("\n")) {
+    const eq = line.indexOf("=");
+    if (eq < 0 || !line.startsWith("struct.")) continue;
+    const key = line.slice(7, eq);
+    const value = line.slice(eq + 1);
+    const dot = key.indexOf(".");
+    if (dot < 0) {
+      members.set(key, value.split(",").filter(Boolean));
+    } else {
+      const [type, offset, count] = value.split(",");
+      fieldInfo.set(key, {
+        type: type ?? "",
+        offset: Number(offset) || 0,
+        count: Math.max(1, Number(count) || 1),
+      });
+    }
+  }
+  const sizes = new Map<string, number>();
+  const sizeOf = (type: string, depth = 0): number => {
+    const bare = type.replace(/\b(?:const|volatile|struct)\b/g, "").trim();
+    if (bare.includes("*")) return 8;
+    if (SCALAR_BYTES[bare] !== undefined) return SCALAR_BYTES[bare];
+    if (sizes.has(bare)) return sizes.get(bare)!;
+    const fields = members.get(bare);
+    if (!fields || depth > 8) return 0;
+    let total = 0;
+    for (const field of fields) {
+      const info = fieldInfo.get(`${bare}.${field}`);
+      if (!info) continue;
+      total = Math.max(
+        total,
+        info.offset + sizeOf(info.type, depth + 1) * info.count,
+      );
+    }
+    sizes.set(bare, total);
+    return total;
+  };
+  const structs: any[] = [];
+  for (const [name, fields] of members) {
+    if (known.has(name)) continue;
+    structs.push({
+      name,
+      fields: fields.map((field) => {
+        const info = fieldInfo.get(`${name}.${field}`);
+        const type = info?.type ?? "";
+        return {
+          name: field,
+          type: info && info.count > 1 ? `${type}[${info.count}]` : type,
+          offset: info?.offset ?? 0,
+          size: info ? sizeOf(type) * info.count : 0,
+        };
+      }),
+    });
+  }
+  return structs;
+}
+
+/** Byte size of a scalar C type name, or undefined. */
+export function scalarBytes(type: string): number | undefined {
+  const bare = type.replace(/\b(?:const|volatile|signed)\b/g, "").replace(
+    /\s+/g,
+    " ",
+  ).trim();
+  return bare.includes("*") ? 8 : SCALAR_BYTES[bare];
+}
+
 /** Bare struct/scalar name a pointer type points at (`Point *` -> `Point`). */
 function pointeeName(type: any): string | undefined {
   if (!type) return undefined;

@@ -4,5 +4,5 @@ program: stack-array.c
 cflags: [-O0, -g]
 function: "sym.probe sym._probe"
 checks:
-  - matches: \bvar_\w+\s*\[\s*var_\w+\s*\]\s*= # a[i] = ...
+  - matches: \b\w+\s*\[\s*\w+\s*\]\s*= # a[i] = ... (names may come from DWARF)
   - lacks-match: \*\(\s*\w+\s*\+\s*\(\s*\w+\s*\* # no *(base + (i * 4))

@@ -348,9 +348,17 @@ export class ConditionRecovery {
    */
   private compareOperands(cmp: IRInstruction): [any, any] | undefined {
     if (cmp.opcode === IROpcode.Cmp) {
-      return cmp.operands && cmp.operands.length >= 2
-        ? [cmp.operands[0], cmp.operands[1]]
-        : undefined;
+      if (!cmp.operands || cmp.operands.length < 2) return undefined;
+      const [left, right] = cmp.operands;
+      // x86 `test r, r` (and arm `tst r, r`) sets flags from `r & r`, i.e.
+      // it compares r against zero; other operand pairs have AND semantics
+      // this recovery cannot spell as a comparison.
+      if (/^(?:test|tst)$/.test(normalizeMnemonic(cmp.mnemonic || ""))) {
+        const same = this.operandName(left) !== undefined &&
+          this.operandName(left) === this.operandName(right);
+        return same ? [left, new IRConstant(0, 64)] : undefined;
+      }
+      return [left, right];
     }
     if (!cmp.setsFlags || !(cmp.expr instanceof AssignExpression)) {
       return undefined;
@@ -611,6 +619,11 @@ export class ConditionRecovery {
 
   private isDirectBranchCondition(code: string): boolean {
     return isCompareBranchMnemonic(code);
+  }
+
+  private operandName(op: unknown): string | undefined {
+    const name = (op as any)?.name;
+    return typeof name === "string" ? name : undefined;
   }
 
   private operandNumber(op: unknown): number | undefined {

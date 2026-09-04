@@ -14,6 +14,7 @@ import {
   GotoNode,
   IfNode,
   LoopNode,
+  LoopType,
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -189,6 +190,21 @@ export class IfElseSynthesizer {
     let changed = false;
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
+      // gcc enters a rotated loop by jumping to its condition, which the
+      // loop synthesizer made the first statement of a do-while body: a
+      // goto onto that statement from right before the loop is fallthrough.
+      const next = stmts[i + 1];
+      if (
+        stmt.kind === AstKind.Goto && next instanceof LoopNode &&
+        next.loopType === LoopType.DoWhile &&
+        this.nearestStatementAddr(root, (stmt as GotoNode).target) ===
+          next.body.statements[0]?.addrRange?.[0]
+      ) {
+        stmts.splice(i, 1);
+        i--;
+        changed = true;
+        continue;
+      }
       if (stmt.kind === AstKind.If) {
         const nextAddr = stmts[i + 1]?.addrRange?.[0];
         const node = stmt as IfNode;
@@ -382,6 +398,21 @@ export class IfElseSynthesizer {
       const landing = this.findLandingStatement(stmts, target);
       if (landing) entryStmts.add(landing.list[landing.index]);
     }
+    // A goto into a nested body (gcc enters a rotated loop at its
+    // condition) keeps every enclosing statement reachable too.
+    const markAncestors = (list: AstNode[]): boolean => {
+      let reachable = false;
+      for (const stmt of list) {
+        let inside = false;
+        for (const child of childStatementLists(stmt)) {
+          if (markAncestors(child)) inside = true;
+        }
+        if (inside) entryStmts.add(stmt);
+        if (inside || entryStmts.has(stmt)) reachable = true;
+      }
+      return reachable;
+    };
+    markAncestors(stmts);
 
     const pruneList = (list: AstNode[]): void => {
       for (const stmt of list) {

@@ -4,6 +4,8 @@ program: cplusplus.cpp
 cflags: [-O0, -g, -fno-inline]
 function: sym.geometry::guarded_area_int__int_
 lang: cpp
+# gcc's Itanium landing pads are not structured yet on x86-64.
+broken-on: linux
 checks:
   - matches: '\btry\s*\{'
   - has: "catch (const std::invalid_argument &"

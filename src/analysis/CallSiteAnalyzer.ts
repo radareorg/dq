@@ -394,15 +394,20 @@ export class CallSiteAnalyzer {
     if (fmtIdx === undefined) return;
     const fmt = recovered.args[fmtIdx];
     if (!(fmt instanceof ConstExpr) || typeof fmt.value !== "string") return;
-    const conversions = fmt.value.replace(/%%/g, "").match(/%[^%]*?[a-zA-Z]/g);
-    const needed = fmtIdx + 1 + (conversions?.length ?? 0);
-    while (
-      recovered.args.length < needed &&
-      recovered.args.length < argRegNames.length
+    const conversions =
+      fmt.value.replace(/%%/g, "").match(/%[^%]*?[a-zA-Z]/g) ?? [];
+    // Integer conversions consume the general-purpose argument registers
+    // in order; floating ones travel in xmm0-xmm7 (SysV).
+    let nextInt = recovered.args.length;
+    let nextFloat = 0;
+    for (
+      const conversion of conversions.slice(recovered.args.length - fmtIdx - 1)
     ) {
-      const reg = argRegNames[recovered.args.length];
+      const isFloat = /[fFeEgGaA]$/.test(conversion);
+      const reg = isFloat ? `xmm${nextFloat++}` : argRegNames[nextInt++];
+      if (!reg || nextFloat > 8) break;
       const mapped = this.mapArgExpr(
-        new RegisterExpression(new IRRegister(reg, 64)),
+        new RegisterExpression(new IRRegister(reg, isFloat ? 128 : 64)),
       );
       if (mapped === undefined) break;
       recovered.args.push(mapped);
@@ -516,11 +521,16 @@ export class CallSiteAnalyzer {
           : undefined,
       },
     );
-    if (jni) {
+    // A callee with a known arity reads argument registers the function
+    // never touched as its own parameters (`call add_one` right at entry
+    // passes argc through rdi).
+    const arity = jni?.argumentCount ??
+      this.ctx.callArgRecovery.callableParamTypes(callInst)?.length;
+    if (arity) {
       this.seedUntouchedEntryArguments(
         found,
         callIdx,
-        argRegNames.slice(0, jni.argumentCount),
+        argRegNames.slice(0, arity),
         provenance,
       );
     }
@@ -933,7 +943,9 @@ export class CallSiteAnalyzer {
         inst.addr === reg.readAt
       );
       if (readIdx < 0) return true;
-      for (let k = readIdx + 1; k < callIdx; k++) {
+      // The reading instruction itself may rewrite the register in a later
+      // effect (`xchg` lifts to a swap through a temporary).
+      for (let k = readIdx; k < callIdx; k++) {
         for (const effect of instructionExprs(this.ctx.currentInsts[k])) {
           if (!(effect instanceof AssignExpression)) continue;
           const dst = effect.dst;

@@ -14,5 +14,6 @@ checks:
   - any: # the scaled a[i] load feeds printf, not the raw index
       - matches: '=\s*\*\([^)]*\*\s*4' # raw scaled pointer arithmetic
       - matches: '=\s*var_\w+\s*\[\s*\w+\s*\]' # recovered stack-array indexing
+      - matches: 'printf\w*\([^;]*\*\s*4\)' # ...or the load inlined into the call
   - lacks-match: \b[nzcv]f\s*=
   - lacks-match: \*\(\s*\d+\s*\) # no derefs of literal small addresses

@@ -14,7 +14,8 @@ export type CallSiteProvenance =
   | "stack-stores"
   | "call-result"
   | "local-store"
-  | "entry-parameter";
+  | "entry-parameter"
+  | "signature";
 
 export interface CallSiteFact {
   addr: number;

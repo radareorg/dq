@@ -412,6 +412,8 @@ export class ArchModel {
 
   isRegister(name: string | undefined): boolean {
     if (!name) return false;
+    // The lifter's swap temporary (x86 `xchg`) behaves like a scratch GPR.
+    if (name === "swap") return true;
     if (this.hasRegisterProfile) {
       return this.registerSizes.has(name) || this.aliasGroups.has(name);
     }

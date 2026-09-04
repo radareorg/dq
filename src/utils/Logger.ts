@@ -15,6 +15,11 @@ export class Logger {
     }
   }
 
+  /** True when debug output is enabled (REFLOW_DEBUG=debug). */
+  debugEnabled(): boolean {
+    return this.shouldLog("DEBUG");
+  }
+
   private shouldLog(level: "DEBUG" | "INFO" | "WARN" | "ERROR"): boolean {
     const order = { DEBUG: 10, INFO: 20, WARN: 30, ERROR: 40 } as const;
     return order[level] >= order[Logger.level];

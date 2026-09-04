@@ -12,3 +12,4 @@ checks:
   - any:
       - count: { matches: '\?', min: 3 }
       - matches: \bswitch\s*\(
+      - count: { matches: '\bif\s*\(', min: 3 } # gcc emits a compare chain

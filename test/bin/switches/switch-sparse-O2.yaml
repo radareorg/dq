@@ -7,12 +7,20 @@ checks:
   - has: "sparse-17"
   - has: "sparse-119"
   - has: "sparse-255"
+  # gcc folds `argc * 17 == 17` into `argc == 1` and proves the 1024 arm
+  # unreachable (1024 is not a multiple of 17), so the case values and that
+  # arm exist only in clang's code.
   - has: "sparse-1024"
+    on: darwin
   - has: "sparse-default"
   - matches: '[=!]=\s*17\b'
+    on: darwin
   - matches: '[=!]=\s*119\b'
+    on: darwin
   - matches: '[=!]=\s*255\b'
+    on: darwin
   - matches: '[=!]=\s*1024\b'
+    on: darwin
   - any:
       - count: { matches: '\bif\s*\(', min: 3 }
       - all:

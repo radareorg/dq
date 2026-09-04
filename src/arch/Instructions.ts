@@ -13,6 +13,11 @@ const OPCODE_MAP: Record<string, IROpcode> = {
   // Data movement
   mov: IROpcode.Assign,
   movabs: IROpcode.Assign,
+  movsx: IROpcode.Assign,
+  movsxd: IROpcode.Assign,
+  movzx: IROpcode.Assign,
+  cdqe: IROpcode.Assign,
+  cwde: IROpcode.Assign,
   lea: IROpcode.Assign,
   ldr: IROpcode.Assign,
   ldrb: IROpcode.Assign,
@@ -48,6 +53,7 @@ const OPCODE_MAP: Record<string, IROpcode> = {
   cmn: IROpcode.Cmp,
   tst: IROpcode.Cmp,
   teq: IROpcode.Cmp,
+  test: IROpcode.Cmp,
 
   // Conditional move
   csel: IROpcode.Cmov,
@@ -295,6 +301,13 @@ export function conditionCodeToOperator(
     be: BinaryOperator.Le,
     na: BinaryOperator.Le,
     ng: BinaryOperator.Le,
+    // Sign flag after `cmp a, b` / `test r, r`: negative means a < b.
+    s: BinaryOperator.Lt,
+    js: BinaryOperator.Lt,
+    mi: BinaryOperator.Lt,
+    ns: BinaryOperator.Ge,
+    jns: BinaryOperator.Ge,
+    pl: BinaryOperator.Ge,
   };
   return opMap[normalizeMnemonic(code)];
 }
