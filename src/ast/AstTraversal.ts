@@ -3,6 +3,8 @@ import {
   AstKind,
   AstNode,
   ExprNode,
+  MemExpr,
+  UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "./HighLevelAST.ts";
@@ -169,6 +171,14 @@ export function containsCall(
   root: AstNode | readonly AstNode[] | undefined,
 ): boolean {
   return someAst(root, (node) => node.kind === AstKind.Call);
+}
+
+/** Address expression stored through by a dereference-shaped assignment. */
+export function storeAddressExpression(target: ExprNode): ExprNode | undefined {
+  if (target instanceof MemExpr) return target.expr;
+  return target instanceof UnaryExpr && String(target.op) === "*"
+    ? target.operand
+    : undefined;
 }
 
 export interface VariableWrite {

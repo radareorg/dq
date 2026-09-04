@@ -30,7 +30,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { walkAst } from "../ast/AstTraversal.ts";
+import { storeAddressExpression, walkAst } from "../ast/AstTraversal.ts";
 import { BinaryOperator, FunctionType } from "../ir/IRTypes.ts";
 import {
   csharpIdentifier,
@@ -197,8 +197,10 @@ export class CSharpCodeGenerator implements CodeGenerator {
           targetType || valueType || "object",
           valueExpr,
         );
-        const address = this.storeAddress(targetExpr);
-        if (address !== undefined) return `${pad}Store(${address}, ${value});`;
+        const address = storeAddressExpression(targetExpr);
+        if (address) {
+          return `${pad}Store(${this.generateExpression(address)}, ${value});`;
+        }
         if (assignment.target.kind === AstKind.VarRef) {
           return this.generateVariableAssignment(
             (assignment.target as VarRefExpr).name,
@@ -691,18 +693,6 @@ export class CSharpCodeGenerator implements CodeGenerator {
   private isZero(expression: ExprNode): boolean {
     return expression.kind === AstKind.Const &&
       Number((expression as ConstExpr).value) === 0;
-  }
-
-  private storeAddress(target: ExprNode): string | undefined {
-    if (target.kind === AstKind.Deref) {
-      return this.generateExpression((target as MemExpr).expr);
-    }
-    if (
-      target.kind === AstKind.Unary && String((target as UnaryExpr).op) === "*"
-    ) {
-      return this.generateExpression((target as UnaryExpr).operand as ExprNode);
-    }
-    return undefined;
   }
 
   private methodModifiers(

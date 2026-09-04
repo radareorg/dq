@@ -40,6 +40,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { storeAddressExpression } from "../ast/AstTraversal.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
 import {
   cleanDartType,
@@ -197,8 +198,8 @@ export class DartCodeGenerator implements CodeGenerator {
         }
         // A store through a dereferenced pointer has no lvalue spelling in
         // Dart; render it as an explicit memory write.
-        const addr = this.storeAddress(n.target as ExprNode);
-        if (addr !== undefined) return `${pad}store(${addr}, ${value});`;
+        const address = storeAddressExpression(n.target as ExprNode);
+        if (address) return `${pad}store(${this.rawExpr(address)}, ${value});`;
         return `${pad}${
           this.generateExpression(n.target as ExprNode)
         } = ${value};`;
@@ -423,20 +424,6 @@ export class DartCodeGenerator implements CodeGenerator {
       return `${n.value}`;
     }
     return `${n.value}`;
-  }
-
-  /** The address expression of a pointer-store target, else undefined. */
-  private storeAddress(target: ExprNode): string | undefined {
-    if (target.kind === AstKind.Deref) {
-      return this.rawExpr((target as any).expr as ExprNode);
-    }
-    if (
-      target.kind === AstKind.Unary &&
-      String((target as UnaryExpr).op) === "*"
-    ) {
-      return this.rawExpr((target as UnaryExpr).operand as ExprNode);
-    }
-    return undefined;
   }
 
   // Dedicated arm64 registers reserved by the Dart AOT runtime. Rendering them

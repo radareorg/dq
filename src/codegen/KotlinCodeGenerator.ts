@@ -44,7 +44,19 @@ import {
 import { BinaryOperator, FunctionType } from "../ir/IRTypes.ts";
 import { cloneAst } from "../ast/HighLevelAST.ts";
 import {
+  astChildren,
+  countAst,
+  rewriteExpressions,
+  walkAst,
+} from "../ast/AstTraversal.ts";
+import {
+  hasMethodFlag,
   type JavaMethodDescriptor,
+  jvmAllocationWrite,
+  jvmConstructorCall,
+  logicalArgs,
+  methodNameFromFlag,
+  methodOwnerFromFlag,
   parseJavaMethodDescriptor,
 } from "../semantics/JavaTypes.ts";
 import {
@@ -119,6 +131,13 @@ const SCALARS = new Set([
   "Double",
 ]);
 
+function countRefs(root: AstNode, name: string): number {
+  return countAst(
+    root,
+    (node) => node instanceof VarRefExpr && node.name === name,
+  );
+}
+
 export class KotlinCodeGenerator implements CodeGenerator {
   private indentSize = 4;
   private returnDescriptor = "V";
@@ -152,12 +171,12 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const sig = fn.signature as FunctionType;
     const rawMethod = this.methodResolver?.(fn.addrRange?.[0]) ?? fn.name;
     const method = parseJavaMethodDescriptor(rawMethod);
-    const isStatic = this.hasFlag(fn.name, "static");
+    const isStatic = hasMethodFlag(fn.name, "static");
     const isClassInit = method?.name === "<clinit>" ||
       /\.method\._clinit_/.test(fn.name);
     const isConstructor = !isClassInit &&
-      (method?.name === "<init>" || this.hasFlag(fn.name, "constructor"));
-    this.currentOwner = method?.owner || this.ownerFromFlag(fn.name);
+      (method?.name === "<init>" || hasMethodFlag(fn.name, "constructor"));
+    this.currentOwner = method?.owner || methodOwnerFromFlag(fn.name);
     this.currentOwnerDescriptor = `L${this.currentOwner.replace(/\./g, "/")};`;
 
     this.aliases.clear();
@@ -216,8 +235,8 @@ export class KotlinCodeGenerator implements CodeGenerator {
       this.parameterNames.add(register);
       const nullable = !!descriptor && isReferenceDescriptor(descriptor) &&
         !this.facts!.nonNullParameters.has(register) &&
-        !this.hasFlag(fn.name, "private") &&
-        !this.hasFlag(fn.name, "synthetic") &&
+        !hasMethodFlag(fn.name, "private") &&
+        !hasMethodFlag(fn.name, "synthetic") &&
         method?.name !== "<init>";
       const type = descriptor
         ? this.typeText(descriptor, nullable)
@@ -225,7 +244,7 @@ export class KotlinCodeGenerator implements CodeGenerator {
       paramTypes.set(register, type);
       if (!isReceiver) {
         const vararg = index === parameterRegisters.length - 1 &&
-          this.hasFlag(fn.name, "varargs") && descriptor?.startsWith("[");
+          hasMethodFlag(fn.name, "varargs") && descriptor?.startsWith("[");
         params.push(
           vararg
             ? `vararg ${name}: ${this.typeText(descriptor!.slice(1))}`
@@ -237,13 +256,13 @@ export class KotlinCodeGenerator implements CodeGenerator {
     let out = "";
     if (fn.annotation) out += `// ${this.singleLineComment(fn.annotation)}\n`;
     if (
-      this.hasFlag(fn.name, "synthetic") ||
+      hasMethodFlag(fn.name, "synthetic") ||
       isKotlinSyntheticMethod(method?.name || "")
     ) {
       out += "// synthetic (compiler-generated)\n";
     }
-    if (this.hasFlag(fn.name, "bridge")) out += "// bridge method\n";
-    if (this.hasFlag(fn.name, "synchronized")) out += "@Synchronized\n";
+    if (hasMethodFlag(fn.name, "bridge")) out += "// bridge method\n";
+    if (hasMethodFlag(fn.name, "synchronized")) out += "@Synchronized\n";
     if (isStatic && !isClassInit && !this.isFileFacade(this.currentOwner)) {
       out += "@JvmStatic\n";
     }
@@ -283,7 +302,7 @@ export class KotlinCodeGenerator implements CodeGenerator {
         )
         : undefined;
       const nameText = kotlinIdentifier(
-        method?.name || this.methodFromFlag(fn.name),
+        method?.name || methodNameFromFlag(fn.name),
       );
       const name = receiverType ? `${receiverType}.${nameText}` : nameText;
       const returnType = this.returnsUnit
@@ -357,7 +376,7 @@ export class KotlinCodeGenerator implements CodeGenerator {
       const receiver = (call as CallExpr).args[0];
       if (!receiver || this.generateExpression(receiver) !== "this") continue;
       statements.splice(index, 1);
-      const args = this.logicalArgs(call as CallExpr, method).args
+      const args = logicalArgs(call as CallExpr, method).args
         .map((arg, i) =>
           this.generateTyped(
             arg,
@@ -477,13 +496,8 @@ export class KotlinCodeGenerator implements CodeGenerator {
       }
       const nested = node.kind === AstKind.If || node.kind === AstKind.Loop ||
         node.kind === AstKind.Switch || node.kind === AstKind.Try;
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
-          continue;
-        }
-        if (value && typeof value === "object") {
-          visit(value, topLevel && !nested, list);
-        }
+      for (const child of astChildren(node)) {
+        visit(child, topLevel && !nested, list);
       }
     };
     parentList.set(body.statements, undefined);
@@ -783,13 +797,16 @@ export class KotlinCodeGenerator implements CodeGenerator {
     for (let index = 0; index < statements.length; index++) {
       const stmt = statements[index];
 
-      const allocation = this.allocationStatement(stmt);
-      if (allocation) {
+      const allocation = jvmAllocationWrite(stmt);
+      if (
+        allocation && !(allocation.allocation as any).arrayLiteral &&
+        !(allocation.allocation as any).constructed
+      ) {
         flush(allocation.name);
         pending.set(allocation.name, allocation);
         continue;
       }
-      const constructor = this.constructorStatement(stmt);
+      const constructor = jvmConstructorCall(stmt);
       if (constructor) {
         const receiverName = this.varName(constructor.call.args[0]);
         const allocated = receiverName ? pending.get(receiverName) : undefined;
@@ -799,7 +816,7 @@ export class KotlinCodeGenerator implements CodeGenerator {
             options.staticInit && /\$Companion$/.test(constructor.method.owner)
           ) continue;
           const descriptors = constructor.method.parameterDescriptors;
-          const args = this.logicalArgs(constructor.call, constructor.method)
+          const args = logicalArgs(constructor.call, constructor.method)
             .args
             .map((arg, i) =>
               this.generateTyped(arg, kotlinSourceType(descriptors[i]))
@@ -1436,21 +1453,14 @@ export class KotlinCodeGenerator implements CodeGenerator {
     return false;
   }
 
-  private isPure(node: any): boolean {
-    if (!node || typeof node !== "object") return true;
-    if (Array.isArray(node)) return node.every((item) => this.isPure(item));
-    if (node.kind === AstKind.Call) {
-      return (node as CallExpr).func === "__new_array" ||
+  private isPure(node: AstNode | undefined): boolean {
+    if (!node) return true;
+    if (node instanceof CallExpr) {
+      return node.func === "__new_array" ||
         (node as any).arrayLiteral === true;
     }
-    if (node.kind === AstKind.Deref) return false;
-    for (const [key, value] of Object.entries(node)) {
-      if (key === "addrRange" || key === "typeInfo") continue;
-      if (value && typeof value === "object" && !this.isPure(value)) {
-        return false;
-      }
-    }
-    return true;
+    return node.kind !== AstKind.Deref &&
+      astChildren(node).every((child) => this.isPure(child));
   }
 
   /** `val x: String? = null` needs the type; `val x = 7` does not. */
@@ -1712,7 +1722,7 @@ export class KotlinCodeGenerator implements CodeGenerator {
             n.body.addrRange,
             n.body.statements.slice(1),
           );
-          if (this.countRefs(rest, index) === 0) {
+          if (countRefs(rest, index) === 0) {
             const info = this.familyFor(element, this.valueType(access), false);
             info.declared = true;
             this.current.set(element, info);
@@ -1726,80 +1736,32 @@ export class KotlinCodeGenerator implements CodeGenerator {
       }
     }
     // Every use of the index is `a[i]`: iterate the elements directly.
-    const uses = this.countRefs(n.body, index);
-    const elementUses = this.countArrayReads(n.body, array, index);
+    const uses = countRefs(n.body, index);
+    const elementUses = countAst(
+      n.body,
+      (node) =>
+        node instanceof ArrayAccessExpr &&
+        this.varName(node.array) === array &&
+        this.varName(node.index) === index,
+    );
     if (uses === 0 || uses !== elementUses) return undefined;
     const element = this.freshName("item");
     const body = cloneAst(n.body);
-    this.replaceArrayReads(body, array, index, element);
+    rewriteExpressions(
+      body,
+      (expression) =>
+        expression instanceof ArrayAccessExpr &&
+          this.varName(expression.array) === array &&
+          this.varName(expression.index) === index
+          ? new VarRefExpr(
+            expression.addrRange,
+            element,
+            expression.typeInfo,
+          )
+          : expression,
+    );
     this.loopVariables.add(element);
     return { header: `${element} in ${this.localName(array)}`, body };
-  }
-
-  private countArrayReads(node: any, array: string, index: string): number {
-    if (!node || typeof node !== "object") return 0;
-    if (Array.isArray(node)) {
-      return node.reduce(
-        (sum, item) => sum + this.countArrayReads(item, array, index),
-        0,
-      );
-    }
-    if (
-      node.kind === AstKind.ArrayAccess && this.varName(node.array) === array &&
-      this.varName(node.index) === index
-    ) {
-      return 1;
-    }
-    let count = 0;
-    for (const [key, value] of Object.entries(node)) {
-      if (key === "addrRange" || key === "typeInfo") continue;
-      if (value && typeof value === "object") {
-        count += this.countArrayReads(value, array, index);
-      }
-    }
-    return count;
-  }
-
-  private replaceArrayReads(
-    node: any,
-    array: string,
-    index: string,
-    element: string,
-  ): void {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) {
-      for (let i = 0; i < node.length; i++) {
-        const item = node[i];
-        if (
-          item?.kind === AstKind.ArrayAccess &&
-          this.varName(item.array) === array &&
-          this.varName(item.index) === index
-        ) {
-          node[i] = new VarRefExpr(item.addrRange, element, item.typeInfo);
-        } else {
-          this.replaceArrayReads(item, array, index, element);
-        }
-      }
-      return;
-    }
-    for (const [key, value] of Object.entries(node)) {
-      if (key === "addrRange" || key === "typeInfo") continue;
-      if (value && typeof value === "object") {
-        if (
-          (value as any).kind === AstKind.ArrayAccess &&
-          this.varName((value as any).array) === array &&
-          this.varName((value as any).index) === index
-        ) {
-          node[key] = new VarRefExpr(
-            (value as any).addrRange,
-            element,
-            (value as any).typeInfo,
-          );
-        } else {
-          this.replaceArrayReads(value, array, index, element);
-        }
-      }
-    }
   }
 
   private freshName(base: string): string {
@@ -1850,7 +1812,7 @@ export class KotlinCodeGenerator implements CodeGenerator {
     if (first?.kind !== AstKind.Assignment) {
       // `it.next()` folded into its single use: name the element ourselves.
       const nextCalls = this.collectNextCalls(n.body, iterator);
-      if (nextCalls.length !== 1 || this.countRefs(n.body, iterator) !== 1) {
+      if (nextCalls.length !== 1 || countRefs(n.body, iterator) !== 1) {
         return undefined;
       }
       const source = this.iteratorSourceOf(previous, iterator);
@@ -1858,10 +1820,12 @@ export class KotlinCodeGenerator implements CodeGenerator {
       const element = this.freshName("item");
       const body = cloneAst(n.body);
       const [only] = this.collectNextCalls(body, iterator);
-      this.replaceNode(
+      rewriteExpressions(
         body,
-        only,
-        new VarRefExpr(only.addrRange, element, only.typeInfo),
+        (expression) =>
+          expression === only
+            ? new VarRefExpr(only.addrRange, element, only.typeInfo)
+            : expression,
       );
       return { element, elementType: this.valueType(only), source, body };
     }
@@ -1879,7 +1843,7 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const element = this.varName(assignment.target);
     if (!element) return undefined;
     const rest = new BlockNode(n.body.addrRange, n.body.statements.slice(1));
-    if (this.countRefs(rest, iterator) > 0) return undefined;
+    if (countRefs(rest, iterator) > 0) return undefined;
     const source = this.iteratorSourceOf(previous, iterator);
     if (!source) return undefined;
     return {
@@ -1919,46 +1883,20 @@ export class KotlinCodeGenerator implements CodeGenerator {
     return source;
   }
 
-  private collectNextCalls(node: any, iterator: string): CallExpr[] {
+  private collectNextCalls(node: AstNode, iterator: string): CallExpr[] {
     const out: CallExpr[] = [];
-    const visit = (n: any): void => {
-      if (!n || typeof n !== "object") return;
-      if (Array.isArray(n)) {
-        for (const item of n) visit(item);
-        return;
-      }
-      if (n.kind === AstKind.Call) {
-        const method = parseJavaMethodDescriptor((n as CallExpr).func);
+    walkAst(node, (candidate) => {
+      if (candidate instanceof CallExpr) {
+        const method = parseJavaMethodDescriptor(candidate.func);
         if (
           method?.name === "next" &&
-          this.varName((n as CallExpr).args[0]) === iterator
-        ) out.push(n);
+          this.varName(candidate.args[0]) === iterator
+        ) {
+          out.push(candidate);
+        }
       }
-      for (const [key, value] of Object.entries(n)) {
-        if (key === "addrRange" || key === "typeInfo") continue;
-        if (value && typeof value === "object") visit(value);
-      }
-    };
-    visit(node);
+    });
     return out;
-  }
-
-  private replaceNode(root: any, target: any, replacement: any): void {
-    if (!root || typeof root !== "object") return;
-    if (Array.isArray(root)) {
-      for (let i = 0; i < root.length; i++) {
-        if (root[i] === target) root[i] = replacement;
-        else this.replaceNode(root[i], target, replacement);
-      }
-      return;
-    }
-    for (const [key, value] of Object.entries(root)) {
-      if (key === "addrRange" || key === "typeInfo") continue;
-      if (value === target) root[key] = replacement;
-      else if (value && typeof value === "object") {
-        this.replaceNode(value, target, replacement);
-      }
-    }
   }
 
   private stripCasts(node: ExprNode): ExprNode {
@@ -3082,7 +3020,7 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const isConstructor = method.name === "<init>";
     const isStatic = kind.includes("static") ||
       (!kind && call.args.length === method.parameterTypes.length);
-    const { receiver, args: logical } = this.logicalArgs(
+    const { receiver, args: logical } = logicalArgs(
       call,
       method,
       isStatic,
@@ -3250,69 +3188,6 @@ export class KotlinCodeGenerator implements CodeGenerator {
     return [...argTexts.slice(0, last), ...spread].join(", ");
   }
 
-  private logicalArgs(
-    call: CallExpr,
-    method: JavaMethodDescriptor,
-    isStatic = String(call.callKind || "").toLowerCase().includes("static") ||
-      (!call.callKind && call.args.length === method.parameterTypes.length),
-  ): { receiver?: ExprNode; args: ExprNode[] } {
-    const raw = [...call.args];
-    const receiver = method.name === "<init>" || !isStatic
-      ? raw.shift()
-      : undefined;
-    const args: ExprNode[] = [];
-    for (const descriptor of method.parameterDescriptors) {
-      const value = raw.shift();
-      if (value) args.push(value);
-      if (descriptor === "J" || descriptor === "D") raw.shift();
-    }
-    args.push(...raw);
-    return { receiver, args };
-  }
-
-  private allocationStatement(node: AstNode): {
-    name: string;
-    statement: AssignmentNode | VariableDeclNode;
-    allocation: CallExpr;
-  } | undefined {
-    let name: string | undefined;
-    let value: AstNode | undefined;
-    if (node.kind === AstKind.VariableDecl) {
-      name = (node as VariableDeclNode).name;
-      value = (node as VariableDeclNode).initializer;
-    } else if (
-      node.kind === AstKind.Assignment &&
-      (node as AssignmentNode).target.kind === AstKind.VarRef
-    ) {
-      name = ((node as AssignmentNode).target as VarRefExpr).name;
-      value = (node as AssignmentNode).value;
-    }
-    if (!name || value?.kind !== AstKind.Call) return undefined;
-    const call = value as CallExpr;
-    if (
-      !call.allocationType || call.allocationType.startsWith("[") ||
-      (call as any).arrayLiteral
-    ) return undefined;
-    if ((call as any).constructed) return undefined;
-    return {
-      name,
-      statement: node as AssignmentNode | VariableDeclNode,
-      allocation: call,
-    };
-  }
-
-  private constructorStatement(
-    node: AstNode,
-  ): { call: CallExpr; method: JavaMethodDescriptor } | undefined {
-    if (node.kind !== AstKind.ExprStmt) return undefined;
-    const expression = (node as ExprStmtNode).expr;
-    if (expression.kind !== AstKind.Call) return undefined;
-    const method = parseJavaMethodDescriptor((expression as CallExpr).func);
-    return method?.name === "<init>"
-      ? { call: expression as CallExpr, method }
-      : undefined;
-  }
-
   private generateAllocationStatement(
     statement: AssignmentNode | VariableDeclNode,
     allocation: CallExpr,
@@ -3421,41 +3296,21 @@ export class KotlinCodeGenerator implements CodeGenerator {
     method: JavaMethodDescriptor | undefined,
   ): string {
     const out: string[] = [];
-    if (this.hasFlag(rawName, "private")) out.push("private");
-    else if (this.hasFlag(rawName, "protected")) out.push("protected");
-    if (this.hasFlag(rawName, "abstract")) out.push("abstract");
+    if (hasMethodFlag(rawName, "private")) out.push("private");
+    else if (hasMethodFlag(rawName, "protected")) out.push("protected");
+    if (hasMethodFlag(rawName, "abstract")) out.push("abstract");
     const name = method?.name || "";
-    if (!isConstructor && !isStatic && !this.hasFlag(rawName, "private")) {
-      const isFinal = this.hasFlag(rawName, "final");
+    if (!isConstructor && !isStatic && !hasMethodFlag(rawName, "private")) {
+      const isFinal = hasMethodFlag(rawName, "final");
       if (!isFinal && (OVERRIDE_NAMES.has(name) || /^on[A-Z]/.test(name))) {
         out.push("override");
       } else if (
-        !isFinal && !this.hasFlag(rawName, "abstract") &&
-        !this.hasFlag(rawName, "synthetic") &&
-        !this.hasFlag(rawName, "bridge")
+        !isFinal && !hasMethodFlag(rawName, "abstract") &&
+        !hasMethodFlag(rawName, "synthetic") &&
+        !hasMethodFlag(rawName, "bridge")
       ) out.push("open");
     }
     return out.length > 0 ? out.join(" ") + " " : "";
-  }
-
-  private hasFlag(name: string, flag: string): boolean {
-    return new RegExp(`(?:^|\\.)${flag}(?:\\.|$)`).test(name);
-  }
-
-  private ownerFromFlag(raw: string): string {
-    const marker = raw.lastIndexOf(".method.");
-    if (marker < 0) return "Decompiled";
-    const owner = raw.slice(0, marker).split(".").pop() || "Decompiled";
-    return owner.replace(/^L/, "").replace(/_/g, ".");
-  }
-
-  private methodFromFlag(raw: string): string {
-    const marker = raw.lastIndexOf(".method.");
-    if (marker < 0) return raw.replace(/^(?:sym\.)?(?:imp\.)?/, "");
-    let name = raw.slice(marker + 8);
-    const descriptor = name.search(/_(?:[ZBCSIJFDV]|L[A-Za-z0-9_$])/);
-    if (descriptor >= 0) name = name.slice(0, descriptor);
-    return name.replace(/_+$/, "");
   }
 
   private descriptorFromCType(name: string | undefined): string {
@@ -3487,21 +3342,6 @@ export class KotlinCodeGenerator implements CodeGenerator {
     return node?.kind === AstKind.VarRef
       ? (node as VarRefExpr).name
       : undefined;
-  }
-
-  private countRefs(node: any, name: string): number {
-    if (!node || typeof node !== "object") return 0;
-    if (Array.isArray(node)) {
-      return node.reduce((sum, item) => sum + this.countRefs(item, name), 0);
-    }
-    let count = node.kind === AstKind.VarRef && node.name === name ? 1 : 0;
-    for (const [key, value] of Object.entries(node)) {
-      if (key === "addrRange" || key === "typeInfo") continue;
-      if (value && typeof value === "object") {
-        count += this.countRefs(value, name);
-      }
-    }
-    return count;
   }
 
   private singleLineComment(text: string): string {

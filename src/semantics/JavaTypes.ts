@@ -5,6 +5,16 @@
 // accepts both and lowers them to legal Java source spellings.
 
 import { parseCTypeShape } from "../types/CTypeParser.ts";
+import {
+  AssignmentNode,
+  AstKind,
+  AstNode,
+  CallExpr,
+  ExprNode,
+  ExprStmtNode,
+  VariableDeclNode,
+} from "../ast/HighLevelAST.ts";
+import { variableWrite } from "../ast/AstTraversal.ts";
 import { cSourceType } from "./CSourceTypes.ts";
 import {
   parseJVMDescriptorList,
@@ -31,6 +41,17 @@ export interface JavaMethodDescriptor {
   parameterTypes: string[];
   returnDescriptor: string;
   returnType: string;
+}
+
+export interface JVMAllocationWrite {
+  name: string;
+  statement: AssignmentNode | VariableDeclNode;
+  allocation: CallExpr;
+}
+
+export interface JVMConstructorCall {
+  call: CallExpr;
+  method: JavaMethodDescriptor;
 }
 
 /** Parse a concatenated JVM descriptor list, rejecting partial input. */
@@ -69,6 +90,83 @@ export function parseJavaMethodDescriptor(
     returnDescriptor,
     returnType: javaSourceType(returnDescriptor),
   };
+}
+
+export function isStaticCall(
+  call: CallExpr,
+  method: JavaMethodDescriptor,
+): boolean {
+  const kind = String(call.callKind || "").toLowerCase();
+  return kind
+    ? kind.includes("static")
+    : call.args.length === method.parameterTypes.length;
+}
+
+/** Logical JVM arguments after receiver and wide-register slots are removed. */
+export function logicalArgs(
+  call: CallExpr,
+  method: JavaMethodDescriptor,
+  isStatic = isStaticCall(call, method),
+): { receiver?: ExprNode; args: ExprNode[] } {
+  const raw = [...call.args];
+  const receiver = method.name === "<init>" || !isStatic
+    ? raw.shift()
+    : undefined;
+  const args: ExprNode[] = [];
+  for (const descriptor of method.parameterDescriptors) {
+    const value = raw.shift();
+    if (value) args.push(value);
+    if (descriptor === "J" || descriptor === "D") raw.shift();
+  }
+  return { receiver, args: [...args, ...raw] };
+}
+
+/** Non-array allocation assigned to a plain variable or declaration. */
+export function jvmAllocationWrite(
+  node: AstNode,
+): JVMAllocationWrite | undefined {
+  const write = variableWrite(node);
+  if (write?.value?.kind !== AstKind.Call) return undefined;
+  const allocation = write.value as CallExpr;
+  if (!allocation.allocationType || allocation.allocationType.startsWith("[")) {
+    return undefined;
+  }
+  return {
+    name: write.name,
+    statement: node as AssignmentNode | VariableDeclNode,
+    allocation,
+  };
+}
+
+export function jvmConstructorCall(
+  node: AstNode,
+): JVMConstructorCall | undefined {
+  if (node.kind !== AstKind.ExprStmt) return undefined;
+  const call = (node as ExprStmtNode).expr as ExprNode;
+  if (call.kind !== AstKind.Call) return undefined;
+  const invocation = call as CallExpr;
+  const method = parseJavaMethodDescriptor(invocation.func);
+  return method?.name === "<init>" ? { call: invocation, method } : undefined;
+}
+
+export function hasMethodFlag(name: string, flag: string): boolean {
+  return new RegExp(`(?:^|\\.)${flag}(?:\\.|$)`).test(name);
+}
+
+export function methodOwnerFromFlag(raw: string): string {
+  const marker = raw.lastIndexOf(".method.");
+  if (marker < 0) return "Decompiled";
+  const owner = raw.slice(0, marker).split(".").pop() || "Decompiled";
+  return owner.replace(/^L/, "").replace(/_/g, ".");
+}
+
+export function methodNameFromFlag(raw: string): string {
+  const marker = raw.lastIndexOf(".method.");
+  if (marker < 0) return raw.replace(/^(?:sym\.)?(?:imp\.)?/, "");
+  let name = raw.slice(marker + 8);
+  const descriptor = name.search(/_(?:[ZBCSIJFDV]|L[A-Za-z0-9_$])/);
+  if (descriptor >= 0) name = name.slice(0, descriptor);
+  return name.replace(/_+$/, "");
 }
 
 /** Lower a JVM descriptor or recovered C type to a legal Java type. */

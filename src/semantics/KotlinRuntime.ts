@@ -24,13 +24,15 @@ import {
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { annotateDalvikType as annotateType } from "./DalvikTypes.ts";
 import {
+  isStaticCall,
   type JavaMethodDescriptor,
+  logicalArgs,
   parseJavaMethodDescriptor,
 } from "./JavaTypes.ts";
 import { countNameReferences, varName } from "./KotlinDataFlow.ts";
 import { kotlinIntrinsic } from "./KotlinTypes.ts";
 
-export { annotateType };
+export { annotateType, isStaticCall, logicalArgs };
 
 /** Source-level facts recovered from one method body. */
 export interface KotlinFunctionFacts {
@@ -46,32 +48,6 @@ export function callMethod(
   return node instanceof CallExpr
     ? parseJavaMethodDescriptor(node.func)
     : undefined;
-}
-
-export function isStaticCall(
-  call: CallExpr,
-  method: JavaMethodDescriptor,
-): boolean {
-  const kind = String(call.callKind || "").toLowerCase();
-  return kind
-    ? kind.includes("static")
-    : call.args.length === method.parameterTypes.length;
-}
-
-/** Logical source arguments of a call, with the receiver removed. */
-export function logicalArgs(
-  call: CallExpr,
-  method: JavaMethodDescriptor,
-): { receiver?: ExprNode; args: ExprNode[] } {
-  const raw = [...call.args];
-  const receiver = isStaticCall(call, method) ? undefined : raw.shift();
-  const args: ExprNode[] = [];
-  for (const descriptor of method.parameterDescriptors) {
-    const value = raw.shift();
-    if (value) args.push(value);
-    if (descriptor === "J" || descriptor === "D") raw.shift();
-  }
-  return { receiver, args: [...args, ...raw] };
 }
 
 export function isNullConstant(node: AstNode | undefined): boolean {

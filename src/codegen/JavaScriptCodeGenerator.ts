@@ -31,7 +31,11 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { someAst, walkAst } from "../ast/AstTraversal.ts";
+import {
+  someAst,
+  storeAddressExpression,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
 import { humanizeSymbolName } from "../utils/SymbolName.ts";
 
@@ -208,10 +212,10 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
         const assignment = node as AssignmentNode;
         const target = assignment.target as ExprNode;
         const value = this.generateExpression(assignment.value as ExprNode);
-        const address = this.storeAddress(target);
+        const address = storeAddressExpression(target);
         return address === undefined
           ? `${pad}${this.generateExpression(target)} = ${value};`
-          : `${pad}store(${address}, ${value});`;
+          : `${pad}store(${this.generateExpression(address)}, ${value});`;
       }
       case AstKind.If: {
         const statement = node as IfNode;
@@ -424,18 +428,6 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
 
   private renderLoad(address: ExprNode): string {
     return `load(${this.generateExpression(address)})`;
-  }
-
-  private storeAddress(target: ExprNode): string | undefined {
-    if (target.kind === AstKind.Deref) {
-      return this.generateExpression((target as any).expr as ExprNode);
-    }
-    if (
-      target.kind === AstKind.Unary && String((target as UnaryExpr).op) === "*"
-    ) {
-      return this.generateExpression((target as UnaryExpr).operand);
-    }
-    return undefined;
   }
 
   private declarationName(name: string): string {

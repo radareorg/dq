@@ -38,13 +38,20 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { storeAddressExpression } from "../ast/AstTraversal.ts";
 import { BinaryOperator, FunctionType } from "../ir/IRTypes.ts";
 import {
+  hasMethodFlag,
   javaIdentifier,
   type JavaMethodDescriptor,
   javaQualifiedName,
   javaSimpleClassName,
   javaSourceType,
+  jvmAllocationWrite,
+  jvmConstructorCall,
+  logicalArgs,
+  methodNameFromFlag,
+  methodOwnerFromFlag,
   parseJavaMethodDescriptor,
 } from "../semantics/JavaTypes.ts";
 import { isRegisterCallTarget } from "../utils/SymbolName.ts";
@@ -68,11 +75,11 @@ export class JavaCodeGenerator implements CodeGenerator {
     const sig = fn.signature as FunctionType;
     const rawMethod = this.methodResolver?.(fn.addrRange?.[0]) ?? fn.name;
     const method = parseJavaMethodDescriptor(rawMethod);
-    const isStatic = this.hasFlag(fn.name, "static");
+    const isStatic = hasMethodFlag(fn.name, "static");
     const isClassInit = method?.name === "<clinit>" ||
       /\.method\._clinit_/.test(fn.name);
     const isConstructor = !isClassInit && (method?.name === "<init>" ||
-      this.hasFlag(fn.name, "constructor"));
+      hasMethodFlag(fn.name, "constructor"));
     this.currentOwner = method?.owner || "";
 
     this.aliases.clear();
@@ -114,8 +121,8 @@ export class JavaCodeGenerator implements CodeGenerator {
       ? "void"
       : method?.returnType ?? javaSourceType(sig.returnType?.name);
     const name = isConstructor
-      ? javaSimpleClassName(method?.owner || this.ownerFromFlag(fn.name))
-      : javaIdentifier(method?.name || this.methodFromFlag(fn.name));
+      ? javaSimpleClassName(method?.owner || methodOwnerFromFlag(fn.name))
+      : javaIdentifier(method?.name || methodNameFromFlag(fn.name));
     const modifiers = this.methodModifiers(fn.name, isStatic, isConstructor);
     const returnPrefix = isConstructor ? "" : `${this.returnType} `;
 
@@ -141,7 +148,7 @@ export class JavaCodeGenerator implements CodeGenerator {
       { statement: AssignmentNode | VariableDeclNode; allocation: CallExpr }
     >();
     for (const stmt of block.statements) {
-      const allocation = this.allocationStatement(stmt);
+      const allocation = jvmAllocationWrite(stmt);
       if (allocation) {
         const previous = pending.get(allocation.name);
         if (previous) {
@@ -158,7 +165,7 @@ export class JavaCodeGenerator implements CodeGenerator {
         continue;
       }
 
-      const constructor = this.constructorStatement(stmt);
+      const constructor = jvmConstructorCall(stmt);
       if (constructor) {
         const receiver = constructor.call.args[0];
         const receiverName = receiver?.kind === AstKind.VarRef
@@ -248,8 +255,10 @@ export class JavaCodeGenerator implements CodeGenerator {
       case AstKind.Assignment: {
         const n = node as AssignmentNode;
         const value = this.generateExpression(n.value as ExprNode);
-        const address = this.storeAddress(n.target as ExprNode);
-        if (address !== undefined) return `${pad}store(${address}, ${value});`;
+        const address = storeAddressExpression(n.target as ExprNode);
+        if (address) {
+          return `${pad}store(${this.generateExpression(address)}, ${value});`;
+        }
         if (n.target.kind === AstKind.VarRef) {
           return this.generateVariableAssignment(
             (n.target as VarRefExpr).name,
@@ -678,54 +687,6 @@ export class JavaCodeGenerator implements CodeGenerator {
     return `new ${javaSourceType(descriptor)}(${args.join(", ")})`;
   }
 
-  private allocationStatement(node: AstNode): {
-    name: string;
-    statement: AssignmentNode | VariableDeclNode;
-    allocation: CallExpr;
-  } | undefined {
-    if (node.kind === AstKind.VariableDecl) {
-      const declaration = node as VariableDeclNode;
-      const initializer = declaration.initializer as ExprNode | undefined;
-      if (initializer?.kind === AstKind.Call) {
-        const call = initializer as CallExpr;
-        if (call.allocationType && !call.allocationType.startsWith("[")) {
-          return {
-            name: declaration.name,
-            statement: declaration,
-            allocation: call,
-          };
-        }
-      }
-      return undefined;
-    }
-    if (node.kind !== AstKind.Assignment) return undefined;
-    const assignment = node as AssignmentNode;
-    if (
-      assignment.target.kind !== AstKind.VarRef ||
-      assignment.value.kind !== AstKind.Call
-    ) return undefined;
-    const call = assignment.value as CallExpr;
-    return call.allocationType && !call.allocationType.startsWith("[")
-      ? {
-        name: (assignment.target as VarRefExpr).name,
-        statement: assignment,
-        allocation: call,
-      }
-      : undefined;
-  }
-
-  private constructorStatement(node: AstNode): {
-    call: CallExpr;
-    method: JavaMethodDescriptor;
-  } | undefined {
-    if (node.kind !== AstKind.ExprStmt) return undefined;
-    const expression = (node as ExprStmtNode).expr;
-    if (expression.kind !== AstKind.Call) return undefined;
-    const call = expression as CallExpr;
-    const method = parseJavaMethodDescriptor(call.func);
-    return method?.name === "<init>" ? { call, method } : undefined;
-  }
-
   private generateAllocationStatement(
     statement: AssignmentNode | VariableDeclNode,
     allocation: CallExpr,
@@ -823,17 +784,8 @@ export class JavaCodeGenerator implements CodeGenerator {
     const isConstructor = method.name === "<init>";
     const isStatic = kind.includes("static") ||
       (!kind && call.args.length === method.parameterTypes.length);
-    const hasReceiver = !isStatic;
-    const rawArgs = [...call.args];
-    const receiver = hasReceiver ? rawArgs.shift() : undefined;
-    const logicalArgs: ExprNode[] = [];
-    for (const descriptor of method.parameterDescriptors) {
-      const value = rawArgs.shift();
-      if (value) logicalArgs.push(value);
-      if (descriptor === "J" || descriptor === "D") rawArgs.shift();
-    }
-    logicalArgs.push(...rawArgs);
-    const args = logicalArgs.map((arg) => this.generateExpression(arg)).join(
+    const { receiver, args: logical } = logicalArgs(call, method, isStatic);
+    const args = logical.map((arg) => this.generateExpression(arg)).join(
       ", ",
     );
 
@@ -878,17 +830,6 @@ export class JavaCodeGenerator implements CodeGenerator {
     return this.generateExpression(expr);
   }
 
-  private storeAddress(target: ExprNode): string | undefined {
-    if (target.kind === AstKind.Deref) {
-      return this.generateExpression((target as MemExpr).expr);
-    }
-    if (
-      target.kind === AstKind.Unary &&
-      String((target as UnaryExpr).op) === "*"
-    ) return this.generateExpression((target as UnaryExpr).operand as ExprNode);
-    return undefined;
-  }
-
   private methodModifiers(
     rawName: string,
     isStatic: boolean,
@@ -896,37 +837,17 @@ export class JavaCodeGenerator implements CodeGenerator {
   ): string {
     const modifiers: string[] = [];
     for (const access of ["public", "protected", "private"]) {
-      if (this.hasFlag(rawName, access)) {
+      if (hasMethodFlag(rawName, access)) {
         modifiers.push(access);
         break;
       }
     }
     if (isStatic && !isConstructor) modifiers.push("static");
-    if (this.hasFlag(rawName, "final") && !isConstructor) {
+    if (hasMethodFlag(rawName, "final") && !isConstructor) {
       modifiers.push("final");
     }
-    if (this.hasFlag(rawName, "synchronized")) modifiers.push("synchronized");
+    if (hasMethodFlag(rawName, "synchronized")) modifiers.push("synchronized");
     return modifiers.length > 0 ? modifiers.join(" ") + " " : "";
-  }
-
-  private hasFlag(name: string, flag: string): boolean {
-    return new RegExp(`(?:^|\\.)${flag}(?:\\.|$)`).test(name);
-  }
-
-  private ownerFromFlag(raw: string): string {
-    const marker = raw.lastIndexOf(".method.");
-    if (marker < 0) return "Decompiled";
-    const owner = raw.slice(0, marker).split(".").pop() || "Decompiled";
-    return owner.replace(/^L/, "").replace(/_/g, ".");
-  }
-
-  private methodFromFlag(raw: string): string {
-    const marker = raw.lastIndexOf(".method.");
-    if (marker < 0) return raw.replace(/^(?:sym\.)?(?:imp\.)?/, "");
-    let name = raw.slice(marker + 8);
-    const descriptor = name.search(/_(?:[ZBCSIJFDV]|L[A-Za-z0-9_$])/);
-    if (descriptor >= 0) name = name.slice(0, descriptor);
-    return name.replace(/^_init_$/, "constructor").replace(/_+$/, "");
   }
 
   private singleLineComment(text: string): string {
