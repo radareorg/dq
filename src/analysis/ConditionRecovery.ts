@@ -1,4 +1,5 @@
 import { BinaryExpr, ConstExpr, ExprNode } from "../ast/HighLevelAST.ts";
+import { invertComparisonOperator } from "../ast/Condition.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -613,31 +614,12 @@ export class ConditionRecovery {
   private invertedOperatorAndRight(
     condition: BinaryExpr,
   ): { op: BinaryOperator; right: ExprNode } | undefined {
-    switch (condition.op) {
-      case BinaryOperator.Eq:
-        return { op: BinaryOperator.Ne, right: condition.right };
-      case BinaryOperator.Ne:
-        return { op: BinaryOperator.Eq, right: condition.right };
-      case BinaryOperator.StrictEq:
-        return { op: BinaryOperator.StrictNe, right: condition.right };
-      case BinaryOperator.StrictNe:
-        return { op: BinaryOperator.StrictEq, right: condition.right };
-      case BinaryOperator.Le:
-        return { op: BinaryOperator.Gt, right: condition.right };
-      case BinaryOperator.Gt:
-        return { op: BinaryOperator.Le, right: condition.right };
-      case BinaryOperator.Ge:
-        return { op: BinaryOperator.Lt, right: condition.right };
-      case BinaryOperator.Lt: {
-        const lowered = this.decrementConst(condition.right);
-        return {
-          op: lowered ? BinaryOperator.Gt : BinaryOperator.Ge,
-          right: lowered ?? condition.right,
-        };
-      }
-      default:
-        return undefined;
+    if (condition.op === BinaryOperator.Lt) {
+      const lowered = this.decrementConst(condition.right);
+      if (lowered) return { op: BinaryOperator.Gt, right: lowered };
     }
+    const op = invertComparisonOperator(condition.op);
+    return op ? { op, right: condition.right } : undefined;
   }
 
   private decrementConst(expr: ExprNode): ConstExpr | undefined {

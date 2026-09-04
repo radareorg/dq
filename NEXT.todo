@@ -312,3 +312,29 @@ Done: typed pointer derefs now render as `p->field` / `p->a.b` / `a[k]`
   magic-iteration machinery; adopt its correctness contracts in smaller forms.
 - Defer parallel function decompilation until shared metadata is immutable and
   the checked pipeline above is stable.
+
+## Kotlin / Dalvik (added 2026-09-04)
+
+`pdqe.lang=kotlin` renders DEX methods as Kotlin over the shared Dalvik lifter
+(`src/semantics/Dalvik.ts`, `DalvikExceptions.ts`) with idiom recovery in
+`src/semantics/Kotlin.ts`. Remaining work, ordered by value on Android code:
+
+- [ ] Lambdas: `$$ExternalSyntheticLambda` classes render as constructor calls
+      marked `/* lambda */`. Resolve the synthetic class's `run`/`invoke` body
+      (cross-method) and render `Runnable { ... }` / trailing lambdas; inline
+      `$r8$lambda$` trampolines.
+- [ ] `IntProgression` loops (`for (i in a until b step s)`, `downTo` with a
+      step): the `first/last/step` + do/while shape is left as gotos.
+- [ ] `x?.let { }` chains: `if (x != null) { y = f(x); if (y != null) return y }`
+      still renders as nested ifs.
+- [ ] Enum `when`: resolve `$EnumSwitchMapping$N[c.ordinal]` through the
+      `WhenMappings.<clinit>` table so arms read `Color.RED ->`.
+- [ ] Properties: emit `val x: Int get() = ...` for `getX`/`setX` pairs and
+      recover default parameter values from `$default` synthetics.
+- [ ] Nullability of return types beyond literal `null` (e.g. `String?` from
+      `as?`) and of fields; `lateinit` declarations.
+- [ ] Wide (`long`/`double`) values across `move-result-wide` in more contexts,
+      `const/high16` float literals.
+- [ ] `switch` fallthrough cases in `when`, `break` out of loops inside `when`.
+- [ ] Register families are flow-insensitive; a proper SSA renaming (P2.2)
+      would remove the remaining `v3_2`-style names and hoisting heuristics.

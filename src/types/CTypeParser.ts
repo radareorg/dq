@@ -48,7 +48,8 @@ export function parseCTypeShape(typeText: unknown): CTypeShape | undefined {
   const rawBase = (array?.[1] ?? pointerless).trim();
   const constFreeBase = rawBase.replace(/\bconst\b/g, "").trim();
   const catalogBase = rawBase
-    .replace(/\b(?:const|volatile|restrict|struct)\b/g, "").trim();
+    .replace(/\b(?:const|volatile|restrict|struct)\b/g, "")
+    .replace(/\s+/g, " ").trim();
   const unqualifiedBase = rawBase
     .replace(/\b(?:const|volatile|restrict|struct|enum|signed|unsigned)\b/g, "")
     .replace(/\s+/g, " ").trim();

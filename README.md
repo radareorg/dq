@@ -62,6 +62,7 @@ value is always used as-is.
 
 ## Documentation
 
+- [doc/kotlin.md](doc/kotlin.md) - Dalvik lifting and the Kotlin renderer
 - [doc/esil.md](doc/esil.md) - how esil works with examples
 - [doc/esil-examples.md](doc/esil-examples.md) - 1:1 asm:esil:C code
 - [doc/esil-parser.md](doc/esil-parser.md) - details about the ESIL parser

@@ -48,6 +48,12 @@ The decompilation pipeline flows as follows:
 
 6. **Code Generator** (`src/codegen/`) - Emits C or Python from AST.
 
+DEX/Dalvik input takes extra steps: `src/semantics/Dalvik.ts` rebuilds IR for
+the instructions ESIL cannot describe (wide pairs, references, strings),
+`src/semantics/DalvikExceptions.ts` structures the try table into
+try/catch/finally, and `src/semantics/Kotlin.ts` recovers kotlinc idioms for
+the Kotlin renderer (`pdqe.lang=kotlin`). See `doc/kotlin.md`.
+
 ## Source Locations
 
 - **Main source code**: `src/` - Contains analysis, architecture utilities, AST,

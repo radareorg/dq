@@ -53,7 +53,9 @@ import { javaSourceType } from "./JavaTypes.ts";
  * Debug tracing of the idiom pipeline: set REFLOW_KOTLIN_TRACE to a
  * substring of the function name to print the body after every pass.
  */
-function kotlinTraceFor(fn: FunctionNode): ((pass: string) => void) | undefined {
+function kotlinTraceFor(
+  fn: FunctionNode,
+): ((pass: string) => void) | undefined {
   let wanted: string | undefined;
   try {
     wanted = (globalThis as any).Deno?.env?.get?.("REFLOW_KOTLIN_TRACE") ??
@@ -85,7 +87,9 @@ function statementLists(node: AstNode, out: AstNode[][]): void {
   switch (node.kind) {
     case AstKind.Block:
       out.push((node as BlockNode).statements);
-      for (const stmt of (node as BlockNode).statements) statementLists(stmt, out);
+      for (const stmt of (node as BlockNode).statements) {
+        statementLists(stmt, out);
+      }
       break;
     case AstKind.If: {
       const n = node as IfNode;
@@ -153,8 +157,12 @@ function statementListsOf(node: AstNode, out: AstNode[][]): void {
     }
     case AstKind.Loop: {
       const n = node as LoopNode;
-      if (n.init?.kind === AstKind.Block) out.push((n.init as BlockNode).statements);
-      if (n.iter?.kind === AstKind.Block) out.push((n.iter as BlockNode).statements);
+      if (n.init?.kind === AstKind.Block) {
+        out.push((n.init as BlockNode).statements);
+      }
+      if (n.iter?.kind === AstKind.Block) {
+        out.push((n.iter as BlockNode).statements);
+      }
       out.push(n.body.statements);
       break;
     }
@@ -166,7 +174,9 @@ function statementListsOf(node: AstNode, out: AstNode[][]): void {
       out.push(n.tryBlock.statements);
       if (n.catchBlock) out.push(n.catchBlock.statements);
       if (n.finallyBlock) out.push(n.finallyBlock.statements);
-      for (const clause of n.catchClauses) if (clause.body) out.push(clause.body.statements);
+      for (const clause of n.catchClauses) {
+        if (clause.body) out.push(clause.body.statements);
+      }
       break;
     }
   }
@@ -192,7 +202,9 @@ function deadAfter(
       const access = firstAccess(stmt, name);
       if (access === "read") return false;
       if (access === "write") return true;
-      if (stmt.kind === AstKind.Return || stmt.kind === AstKind.Throw) return true;
+      if (stmt.kind === AstKind.Return || stmt.kind === AstKind.Throw) {
+        return true;
+      }
       if (stmt.kind === AstKind.Continue || stmt.kind === AstKind.Break) break;
     }
     const parent = parents.get(current);
@@ -239,8 +251,10 @@ function rewriteExpressions(
   }
   for (const [childKey, value] of Object.entries(node)) {
     if (
-      childKey === "kind" || childKey === "addrRange" || childKey === "typeInfo" ||
-      childKey === "annotation" || childKey === "toType" || childKey === "typeDesc"
+      childKey === "kind" || childKey === "addrRange" ||
+      childKey === "typeInfo" ||
+      childKey === "annotation" || childKey === "toType" ||
+      childKey === "typeDesc"
     ) continue;
     if (value && typeof value === "object") {
       rewriteExpressions(value, rewrite, node, childKey);
@@ -291,7 +305,9 @@ function annotateType(node: ExprNode, descriptor: string): ExprNode {
   return node;
 }
 
-function callMethod(node: AstNode | undefined): JavaMethodDescriptor | undefined {
+function callMethod(
+  node: AstNode | undefined,
+): JavaMethodDescriptor | undefined {
   if (!node || node.kind !== AstKind.Call) return undefined;
   return parseJavaMethodDescriptor((node as CallExpr).func);
 }
@@ -384,17 +400,28 @@ export function recoverKotlinIdioms(
     nonNullParameters: new Set(),
     returnsNull: false,
   };
-  const typeOf = buildTypeTable(fn, method, parameterRegisters, receiverRegister);
+  const typeOf = buildTypeTable(
+    fn,
+    method,
+    parameterRegisters,
+    receiverRegister,
+  );
   if (receiverRegister) {
     rewriteExpressions(fn.body, (expr) => {
-      if (expr.kind === AstKind.VarRef && (expr as VarRefExpr).name === receiverRegister) {
+      if (
+        expr.kind === AstKind.VarRef &&
+        (expr as VarRefExpr).name === receiverRegister
+      ) {
         (expr as any).isThis = true;
       }
       return expr;
     });
   }
 
-  const protectedNames = new Set([...parameterRegisters, receiverRegister ?? ""]);
+  const protectedNames = new Set([
+    ...parameterRegisters,
+    receiverRegister ?? "",
+  ]);
   const trace = kotlinTraceFor(fn);
   const step = (name: string, pass: () => void): void => {
     pass();
@@ -410,7 +437,10 @@ export function recoverKotlinIdioms(
   step("structureSkipGotos", () => structureSkipGotos(fn));
   step("mergeNestedIfs", () => mergeNestedIfs(fn));
   step("flattenReturningElse", () => flattenReturningElse(fn));
-  step("substituteRegionConstants", () => substituteRegionConstants(fn, protectedNames));
+  step(
+    "substituteRegionConstants",
+    () => substituteRegionConstants(fn, protectedNames),
+  );
   step("foldAllocations", () => foldAllocations(fn));
   step("foldStringBuilders", () => foldStringBuilders(fn));
   step("foldArrayLiterals", () => foldArrayLiterals(fn));
@@ -420,7 +450,10 @@ export function recoverKotlinIdioms(
   // The value-level folds feed each other (a fold exposes a single-use
   // temporary, its inlining exposes a fold); two rounds settle them.
   for (let round = 0; round < 2; round++) {
-    step("substituteRegionConstants", () => substituteRegionConstants(fn, protectedNames));
+    step(
+      "substituteRegionConstants",
+      () => substituteRegionConstants(fn, protectedNames),
+    );
     step("foldConstantConditions", () => foldConstantConditions(fn));
     step("foldJdkIdioms", () => foldJdkIdioms(fn));
     step("simplifyTruthTests", () => simplifyTruthTests(fn));
@@ -434,9 +467,15 @@ export function recoverKotlinIdioms(
     step("inlineSingleUseTemporaries", () => inlineSingleUseTemporaries(fn));
     step("dropDeadWrites", () => dropDeadWrites(fn, protectedNames));
     step("foldConditionalAssignments", () => foldConditionalAssignments(fn));
-    step("foldBooleanMaterialization", () => foldBooleanMaterialization(fn, method));
+    step(
+      "foldBooleanMaterialization",
+      () => foldBooleanMaterialization(fn, method),
+    );
     step("foldGuardReturn", () => foldGuardReturn(fn));
-    step("foldBooleanMaterialization", () => foldBooleanMaterialization(fn, method));
+    step(
+      "foldBooleanMaterialization",
+      () => foldBooleanMaterialization(fn, method),
+    );
     step("foldNullIdioms", () => foldNullIdioms(fn, typeOf));
     step("foldBooleanReturns", () => foldBooleanReturns(fn, method));
     step("dropUnreachable", () => dropUnreachable(fn));
@@ -511,7 +550,10 @@ function buildTypeTable(
 export function isReferenceTypeName(type: string | undefined): boolean {
   if (!type) return false;
   if (isReferenceDescriptor(type)) return true;
-  if (/^(?:int|long|short|byte|char|boolean|float|double|void|I|J|S|B|C|Z|F|D|V)$/.test(type)) {
+  if (
+    /^(?:int|long|short|byte|char|boolean|float|double|void|I|J|S|B|C|Z|F|D|V)$/
+      .test(type)
+  ) {
     return false;
   }
   return /^[A-Za-z_$][A-Za-z0-9_$.]*(?:\[\])*$/.test(type) &&
@@ -547,8 +589,9 @@ function foldIntrinsicStatements(
           if (register) {
             facts.nonNullParameters.add(register);
             if (name === "<this>") facts.extensionReceiver = register;
-            else if (name === "<set-?>") facts.parameterNames.set(register, "value");
-            else if (name) facts.parameterNames.set(register, name);
+            else if (name === "<set-?>") {
+              facts.parameterNames.set(register, "value");
+            } else if (name) facts.parameterNames.set(register, name);
           }
           list.splice(at, 1);
           index = at - 1;
@@ -566,7 +609,9 @@ function foldIntrinsicStatements(
           // `x!!` as a statement keeps the assertion visible.
           const target = args[0];
           if (target) {
-            const assertion = new CallExpr(stmt.addrRange, "__not_null", [target]);
+            const assertion = new CallExpr(stmt.addrRange, "__not_null", [
+              target,
+            ]);
             assertion.typeInfo = target.typeInfo;
             (assertion as any).javaType = (target as any).javaType;
             list[index] = new ExprStmtNode(stmt.addrRange, assertion);
@@ -603,14 +648,30 @@ function foldJdkIdioms(fn: FunctionNode): void {
       const binary = expr as BinaryExpr;
       const compare = callMethod(binary.left);
       if (
-        compare && /^java\.lang\.(?:Double|Float|Long|Integer|Boolean|Character)$/.test(compare.owner) &&
-        compare.name === "compare" && compare.parameterDescriptors.length === 2 &&
+        compare &&
+        /^java\.lang\.(?:Double|Float|Long|Integer|Boolean|Character)$/.test(
+          compare.owner,
+        ) &&
+        compare.name === "compare" &&
+        compare.parameterDescriptors.length === 2 &&
         isZeroOrOne(binary.right) === 0 &&
-        [BinaryOperator.Eq, BinaryOperator.Ne, BinaryOperator.Lt, BinaryOperator.Le, BinaryOperator.Gt, BinaryOperator.Ge]
+        [
+          BinaryOperator.Eq,
+          BinaryOperator.Ne,
+          BinaryOperator.Lt,
+          BinaryOperator.Le,
+          BinaryOperator.Gt,
+          BinaryOperator.Ge,
+        ]
           .includes(binary.op)
       ) {
         const [a, b] = logicalArgs(binary.left as CallExpr, compare).args;
-        if (a && b) return annotateType(new BinaryExpr(binary.addrRange, binary.op, a, b), "Z");
+        if (a && b) {
+          return annotateType(
+            new BinaryExpr(binary.addrRange, binary.op, a, b),
+            "Z",
+          );
+        }
       }
       return expr;
     }
@@ -618,8 +679,11 @@ function foldJdkIdioms(fn: FunctionNode): void {
     const call = expr as CallExpr;
     const method = callMethod(call);
     if (!method) return expr;
-    if (/\$\$ExternalSyntheticBackport\d+$/.test(method.owner) && method.parameterDescriptors.length === 1 &&
-      method.returnDescriptor === "I" && call.args.length === 1) {
+    if (
+      /\$\$ExternalSyntheticBackport\d+$/.test(method.owner) &&
+      method.parameterDescriptors.length === 1 &&
+      method.returnDescriptor === "I" && call.args.length === 1
+    ) {
       const hash = new CallExpr(call.addrRange, "__hash_code", [call.args[0]]);
       return annotateType(hash, "I");
     }
@@ -639,7 +703,12 @@ function rewriteIntrinsicExpressions(fn: FunctionNode): void {
       case "are-equal":
         if (call.args.length === 2) {
           return annotateType(
-            new BinaryExpr(call.addrRange, BinaryOperator.Eq, call.args[0], call.args[1]),
+            new BinaryExpr(
+              call.addrRange,
+              BinaryOperator.Eq,
+              call.args[0],
+              call.args[1],
+            ),
             "Z",
           );
         }
@@ -647,14 +716,23 @@ function rewriteIntrinsicExpressions(fn: FunctionNode): void {
       case "string-plus":
         if (call.args.length === 2) {
           return annotateType(
-            new BinaryExpr(call.addrRange, BinaryOperator.Add, call.args[0], call.args[1]),
+            new BinaryExpr(
+              call.addrRange,
+              BinaryOperator.Add,
+              call.args[0],
+              call.args[1],
+            ),
             "Ljava/lang/String;",
           );
         }
         return expr;
       case "compare":
         if (call.args.length >= 2) {
-          const compare = new CallExpr(call.addrRange, "__compare", call.args.slice(0, 2));
+          const compare = new CallExpr(
+            call.addrRange,
+            "__compare",
+            call.args.slice(0, 2),
+          );
           return annotateType(compare, "I");
         }
         return expr;
@@ -699,7 +777,10 @@ function foldStringBuilders(fn: FunctionNode): void {
   }
 }
 
-function foldStringBuilderAt(list: AstNode[], start: number): number | undefined {
+function foldStringBuilderAt(
+  list: AstNode[],
+  start: number,
+): number | undefined {
   const first = list[start];
   let builder: string | undefined;
   let construction: CallExpr | undefined;
@@ -724,8 +805,11 @@ function foldStringBuilderAt(list: AstNode[], start: number): number | undefined
   let initialized = false;
   if (construction && (construction as any).constructed) {
     // Already folded with its constructor: a string argument seeds the text.
-    const descriptors: string[] = (construction as any).constructorDescriptors ?? [];
-    if (construction.args.length === 1 && descriptors[0] === "Ljava/lang/String;") {
+    const descriptors: string[] =
+      (construction as any).constructorDescriptors ?? [];
+    if (
+      construction.args.length === 1 && descriptors[0] === "Ljava/lang/String;"
+    ) {
       parts.push(construction.args[0]);
     } else if (construction.args.length > 0) {
       return undefined;
@@ -739,7 +823,10 @@ function foldStringBuilderAt(list: AstNode[], start: number): number | undefined
       if (init && varName(init.call.args[0]) === alias && !initialized) {
         initialized = true;
         const { args } = logicalArgs(init.call, init.method);
-        if (args.length === 1 && init.method.parameterDescriptors[0] === "Ljava/lang/String;") {
+        if (
+          args.length === 1 &&
+          init.method.parameterDescriptors[0] === "Ljava/lang/String;"
+        ) {
           parts.push(args[0]);
         } else if (args.length > 0) {
           return undefined;
@@ -754,7 +841,9 @@ function foldStringBuilderAt(list: AstNode[], start: number): number | undefined
         continue;
       }
     }
-    if (stmt.kind === AstKind.Assignment || stmt.kind === AstKind.VariableDecl) {
+    if (
+      stmt.kind === AstKind.Assignment || stmt.kind === AstKind.VariableDecl
+    ) {
       const target = stmt.kind === AstKind.Assignment
         ? varName((stmt as AssignmentNode).target)
         : (stmt as VariableDeclNode).name;
@@ -803,7 +892,10 @@ function foldStringBuilderAt(list: AstNode[], start: number): number | undefined
 }
 
 /** `append(C)` of a literal is a character part, not a number. */
-function typedAppendArgs(call: CallExpr, method: JavaMethodDescriptor): ExprNode[] {
+function typedAppendArgs(
+  call: CallExpr,
+  method: JavaMethodDescriptor,
+): ExprNode[] {
   const { args } = logicalArgs(call, method);
   return args.map((arg, index) => {
     const descriptor = method.parameterDescriptors[index];
@@ -837,20 +929,29 @@ function foldArrayLiterals(fn: FunctionNode): void {
       let allocation: CallExpr | undefined;
       if (stmt.kind === AstKind.Assignment) {
         const a = stmt as AssignmentNode;
-        if (a.value.kind === AstKind.Call && (a.value as CallExpr).func === "__new_array") {
+        if (
+          a.value.kind === AstKind.Call &&
+          (a.value as CallExpr).func === "__new_array"
+        ) {
           name = varName(a.target);
           allocation = a.value as CallExpr;
         }
       } else if (stmt.kind === AstKind.VariableDecl) {
         const d = stmt as VariableDeclNode;
-        if (d.initializer?.kind === AstKind.Call && (d.initializer as CallExpr).func === "__new_array") {
+        if (
+          d.initializer?.kind === AstKind.Call &&
+          (d.initializer as CallExpr).func === "__new_array"
+        ) {
           name = d.name;
           allocation = d.initializer as CallExpr;
         }
       }
       if (!name || !allocation) continue;
       const size = allocation.args[0];
-      if (size?.kind !== AstKind.Const || typeof (size as ConstExpr).value !== "number") continue;
+      if (
+        size?.kind !== AstKind.Const ||
+        typeof (size as ConstExpr).value !== "number"
+      ) continue;
       const length = (size as ConstExpr).value as number;
       if (length <= 0 || length > 64) continue;
       const elements: ExprNode[] = [];
@@ -874,8 +975,9 @@ function foldArrayLiterals(fn: FunctionNode): void {
       literal.typeInfo = allocation.typeInfo;
       (literal as any).javaType = (allocation as any).javaType;
       (literal as any).arrayLiteral = true;
-      if (stmt.kind === AstKind.Assignment) (stmt as AssignmentNode).value = literal;
-      else (stmt as VariableDeclNode).initializer = literal;
+      if (stmt.kind === AstKind.Assignment) {
+        (stmt as AssignmentNode).value = literal;
+      } else (stmt as VariableDeclNode).initializer = literal;
       list.splice(start + 1, length);
     }
   }
@@ -887,7 +989,10 @@ function foldArrayLiterals(fn: FunctionNode): void {
 
 function propertyName(method: JavaMethodDescriptor): string | undefined {
   const getter = method.name.match(/^get([A-Z].*)$/);
-  if (getter && method.parameterDescriptors.length === 0 && method.returnDescriptor !== "V") {
+  if (
+    getter && method.parameterDescriptors.length === 0 &&
+    method.returnDescriptor !== "V"
+  ) {
     if (method.name === "getClass") return "javaClass";
     return getter[1][0].toLowerCase() + getter[1].slice(1);
   }
@@ -944,7 +1049,9 @@ function foldPropertyAccess(fn: FunctionNode): void {
 //  Conditional assignments, booleans, null idioms
 // -----------------------------------------------------------------------------
 
-function singleAssignment(block: BlockNode | undefined): AssignmentNode | undefined {
+function singleAssignment(
+  block: BlockNode | undefined,
+): AssignmentNode | undefined {
   if (!block || block.statements.length !== 1) return undefined;
   const stmt = block.statements[0];
   return stmt.kind === AstKind.Assignment ? stmt as AssignmentNode : undefined;
@@ -955,7 +1062,9 @@ function assignmentThenReturn(
 ): { assignment: AssignmentNode; returned: string } | undefined {
   if (!block || block.statements.length !== 2) return undefined;
   const [first, second] = block.statements;
-  if (first.kind !== AstKind.Assignment || second.kind !== AstKind.Return) return undefined;
+  if (first.kind !== AstKind.Assignment || second.kind !== AstKind.Return) {
+    return undefined;
+  }
   const returned = varName((second as ReturnNode).expr);
   const target = varName((first as AssignmentNode).target);
   return returned && target && returned === target
@@ -1006,7 +1115,11 @@ function foldConditionalAssignments(fn: FunctionNode): void {
       if (anyReturn) {
         list.splice(index, 2, new ReturnNode(node.addrRange, conditional));
       } else {
-        list[index] = new AssignmentNode(node.addrRange, thenAssign.target, conditional);
+        list[index] = new AssignmentNode(
+          node.addrRange,
+          thenAssign.target,
+          conditional,
+        );
       }
     }
   }
@@ -1031,18 +1144,30 @@ function negate(condition: ExprNode): ExprNode {
     };
     const op = flipped[binary.op];
     if (op) {
-      return new BinaryExpr(binary.addrRange, op, binary.left as ExprNode, binary.right as ExprNode, binary.typeInfo);
+      return new BinaryExpr(
+        binary.addrRange,
+        op,
+        binary.left as ExprNode,
+        binary.right as ExprNode,
+        binary.typeInfo,
+      );
     }
   }
   if (
     condition.kind === AstKind.Unary &&
     (condition as UnaryExpr).op === UnaryOperator.LogicalNot
   ) return (condition as UnaryExpr).operand;
-  return new UnaryExpr(condition.addrRange, UnaryOperator.LogicalNot, condition);
+  return new UnaryExpr(
+    condition.addrRange,
+    UnaryOperator.LogicalNot,
+    condition,
+  );
 }
 
 /** `x != 0` / `x == 0` read as truth tests of `x`. */
-function truthTest(condition: AstNode): { name: string; negated: boolean } | undefined {
+function truthTest(
+  condition: AstNode,
+): { name: string; negated: boolean } | undefined {
   if (condition.kind !== AstKind.Binary) return undefined;
   const binary = condition as BinaryExpr;
   const name = varName(binary.left);
@@ -1068,29 +1193,57 @@ function foldBooleanMaterialization(
     const t = isZeroOrOne(conditional.whenTrue);
     const f = isZeroOrOne(conditional.whenFalse);
     if (t === 1 && f === 0) return annotateType(conditional.condition, "Z");
-    if (t === 0 && f === 1) return annotateType(negate(conditional.condition), "Z");
+    if (t === 0 && f === 1) {
+      return annotateType(negate(conditional.condition), "Z");
+    }
     // `if (c) false else b` is `!c && b`; `if (c) true else b` is `c || b`;
     // `if (c) b else false` is `c && b`; `if (c) b else true` is `!c || b`.
     const isTruth = (node: ExprNode): boolean =>
       (node as any).javaType === "boolean" || (node.kind === AstKind.Binary && [
-        BinaryOperator.Eq, BinaryOperator.Ne, BinaryOperator.Lt, BinaryOperator.Le,
-        BinaryOperator.Gt, BinaryOperator.Ge, BinaryOperator.InstanceOf,
-        BinaryOperator.LogAnd, BinaryOperator.LogOr,
+        BinaryOperator.Eq,
+        BinaryOperator.Ne,
+        BinaryOperator.Lt,
+        BinaryOperator.Le,
+        BinaryOperator.Gt,
+        BinaryOperator.Ge,
+        BinaryOperator.InstanceOf,
+        BinaryOperator.LogAnd,
+        BinaryOperator.LogOr,
       ].includes((node as BinaryExpr).op));
     const range = conditional.addrRange;
     if (t !== undefined && f === undefined && isTruth(conditional.whenFalse)) {
       return annotateType(
         t === 0
-          ? new BinaryExpr(range, BinaryOperator.LogAnd, negate(conditional.condition), conditional.whenFalse)
-          : new BinaryExpr(range, BinaryOperator.LogOr, conditional.condition, conditional.whenFalse),
+          ? new BinaryExpr(
+            range,
+            BinaryOperator.LogAnd,
+            negate(conditional.condition),
+            conditional.whenFalse,
+          )
+          : new BinaryExpr(
+            range,
+            BinaryOperator.LogOr,
+            conditional.condition,
+            conditional.whenFalse,
+          ),
         "Z",
       );
     }
     if (f !== undefined && t === undefined && isTruth(conditional.whenTrue)) {
       return annotateType(
         f === 0
-          ? new BinaryExpr(range, BinaryOperator.LogAnd, conditional.condition, conditional.whenTrue)
-          : new BinaryExpr(range, BinaryOperator.LogOr, negate(conditional.condition), conditional.whenTrue),
+          ? new BinaryExpr(
+            range,
+            BinaryOperator.LogAnd,
+            conditional.condition,
+            conditional.whenTrue,
+          )
+          : new BinaryExpr(
+            range,
+            BinaryOperator.LogOr,
+            negate(conditional.condition),
+            conditional.whenTrue,
+          ),
         "Z",
       );
     }
@@ -1103,7 +1256,9 @@ function foldBooleanMaterialization(
     for (let index = 0; index + 1 < list.length; index++) {
       const init = list[index];
       const guard = list[index + 1];
-      if (init.kind !== AstKind.Assignment || guard.kind !== AstKind.If) continue;
+      if (init.kind !== AstKind.Assignment || guard.kind !== AstKind.If) {
+        continue;
+      }
       const name = varName((init as AssignmentNode).target);
       const initValue = isZeroOrOne((init as AssignmentNode).value);
       if (!name || initValue === undefined) continue;
@@ -1111,7 +1266,10 @@ function foldBooleanMaterialization(
       if (guardNode.elseBlock) continue;
       const set = singleAssignment(guardNode.thenBlock);
       const setValue = set ? isZeroOrOne(set.value) : undefined;
-      if (!set || varName(set.target) !== name || setValue === undefined || setValue === initValue) continue;
+      if (
+        !set || varName(set.target) !== name || setValue === undefined ||
+        setValue === initValue
+      ) continue;
       const consumer = list[index + 2];
       if (!consumer) continue;
       let condition: ExprNode = guardNode.condition as ExprNode;
@@ -1119,8 +1277,14 @@ function foldBooleanMaterialization(
       // The temporary must have no other reader before it is rewritten.
       const parents = buildParents(fn);
       if (!deadAfter(list, index + 2, name, parents)) continue;
-      if (consumer.kind === AstKind.If && !writtenBeforeRead((consumer as IfNode).thenBlock.statements, name)) continue;
-      if (consumer.kind === AstKind.If && (consumer as IfNode).elseBlock && !writtenBeforeRead((consumer as IfNode).elseBlock!.statements, name)) continue;
+      if (
+        consumer.kind === AstKind.If &&
+        !writtenBeforeRead((consumer as IfNode).thenBlock.statements, name)
+      ) continue;
+      if (
+        consumer.kind === AstKind.If && (consumer as IfNode).elseBlock &&
+        !writtenBeforeRead((consumer as IfNode).elseBlock!.statements, name)
+      ) continue;
       if (consumer.kind === AstKind.If) {
         const test = truthTest((consumer as IfNode).condition);
         if (!test || test.name !== name) continue;
@@ -1132,7 +1296,10 @@ function foldBooleanMaterialization(
         index--;
         continue;
       }
-      if (consumer.kind === AstKind.Return && returnsBoolean && varName((consumer as ReturnNode).expr) === name) {
+      if (
+        consumer.kind === AstKind.Return && returnsBoolean &&
+        varName((consumer as ReturnNode).expr) === name
+      ) {
         (consumer as ReturnNode).expr = annotateType(condition, "Z");
         list.splice(index, 2);
         index--;
@@ -1144,10 +1311,14 @@ function foldBooleanMaterialization(
         ? (consumer as AssignmentNode).value
         : undefined;
       if (conditionalConsumer?.kind === AstKind.Conditional) {
-        const test = truthTest((conditionalConsumer as ConditionalExpr).condition);
+        const test = truthTest(
+          (conditionalConsumer as ConditionalExpr).condition,
+        );
         if (!test || test.name !== name) continue;
         if (countReads(consumer, name) !== 1) continue;
-        (conditionalConsumer as ConditionalExpr).condition = test.negated ? negate(condition) : condition;
+        (conditionalConsumer as ConditionalExpr).condition = test.negated
+          ? negate(condition)
+          : condition;
         list.splice(index, 2);
         index--;
         continue;
@@ -1173,9 +1344,14 @@ function safeCastOf(conditional: ConditionalExpr): ExprNode | undefined {
   if (test.op !== BinaryOperator.InstanceOf) return undefined;
   const subject = varName(test.left);
   if (!subject || !isNullConstant(whenFalse)) return undefined;
-  const typeName = (test.right as any).typeName ?? (test.right as VarRefExpr).name;
+  const typeName = (test.right as any).typeName ??
+    (test.right as VarRefExpr).name;
   if (whenTrue.kind === AstKind.VarRef && varName(whenTrue) === subject) {
-    const cast = new CastExpr(conditional.addrRange, { name: javaSourceType(typeName) } as any, whenTrue);
+    const cast = new CastExpr(
+      conditional.addrRange,
+      { name: javaSourceType(typeName) } as any,
+      whenTrue,
+    );
     (cast as any).safeCast = true;
     return cast;
   }
@@ -1191,7 +1367,9 @@ function mayBeNull(node: AstNode | undefined): boolean {
   if (!node) return false;
   if (isNullConstant(node)) return true;
   if ((node as any).safeCast) return true;
-  if (node.kind === AstKind.Cast && isNullConstant((node as CastExpr).expr)) return true;
+  if (node.kind === AstKind.Cast && isNullConstant((node as CastExpr).expr)) {
+    return true;
+  }
   if (node.kind === AstKind.Conditional) {
     return mayBeNull((node as ConditionalExpr).whenTrue) ||
       mayBeNull((node as ConditionalExpr).whenFalse);
@@ -1238,7 +1416,8 @@ function foldNullIdioms(fn: FunctionNode, typeOf: RegisterTypeTable): void {
     const present = test.negated ? conditional.whenFalse : conditional.whenTrue;
     const absent = test.negated ? conditional.whenTrue : conditional.whenFalse;
     const range = conditional.addrRange;
-    const presentType = (present as any).javaType ?? (present.typeInfo as any)?.name;
+    const presentType = (present as any).javaType ??
+      (present.typeInfo as any)?.name;
     const absentIsNull = isNullConstant(absent) &&
       (isReferenceTypeName(presentType) || varName(present) === test.name);
     if (varName(present) === test.name) {
@@ -1272,7 +1451,11 @@ function simplifyCompanions(fn: FunctionNode): void {
     const owner = access.object;
     if (owner.kind !== AstKind.VarRef) return expr;
     if (access.member === "Companion" || access.member === "INSTANCE") {
-      const singleton = new VarRefExpr(access.addrRange, (owner as VarRefExpr).name, access.typeInfo);
+      const singleton = new VarRefExpr(
+        access.addrRange,
+        (owner as VarRefExpr).name,
+        access.typeInfo,
+      );
       (singleton as any).staticOwner = (owner as any).staticOwner;
       (singleton as any).javaType = (access as any).javaType;
       (singleton as any).singleton = true;
@@ -1292,10 +1475,13 @@ function isGotoTo(node: AstNode | undefined, label: string): boolean {
 
 function containsGotoTo(node: any, label: string): boolean {
   if (!node || typeof node !== "object") return false;
-  if (Array.isArray(node)) return node.some((item) => containsGotoTo(item, label));
+  if (Array.isArray(node)) {
+    return node.some((item) => containsGotoTo(item, label));
+  }
   if (isGotoTo(node, label)) return true;
   return Object.entries(node).some(([key, value]) =>
-    key !== "addrRange" && key !== "typeInfo" && value && typeof value === "object" &&
+    key !== "addrRange" && key !== "typeInfo" && value &&
+    typeof value === "object" &&
     containsGotoTo(value, label)
   );
 }
@@ -1319,9 +1505,13 @@ function structureSkipGotos(fn: FunctionNode): void {
         if (outer.kind !== AstKind.If || label.kind !== AstKind.Label) continue;
         const name = (label as any).name as string;
         const arms: BlockNode[] = [(outer as IfNode).thenBlock];
-        if ((outer as IfNode).elseBlock) arms.push((outer as IfNode).elseBlock!);
+        if ((outer as IfNode).elseBlock) {
+          arms.push((outer as IfNode).elseBlock!);
+        }
         let changed = false;
-        for (const arm of arms) changed = rewriteSkipGoto(arm.statements, name) || changed;
+        for (const arm of arms) {
+          changed = rewriteSkipGoto(arm.statements, name) || changed;
+        }
         if (changed && !containsGotoTo(fn.body, name)) {
           list.splice(index + 1, 1);
         }
@@ -1351,7 +1541,9 @@ function rewriteSkipGoto(statements: AstNode[], label: string): boolean {
       return changed;
     }
     changed = rewriteSkipGoto(node.thenBlock.statements, label) || changed;
-    if (node.elseBlock) changed = rewriteSkipGoto(node.elseBlock.statements, label) || changed;
+    if (node.elseBlock) {
+      changed = rewriteSkipGoto(node.elseBlock.statements, label) || changed;
+    }
   }
   return changed;
 }
@@ -1385,11 +1577,18 @@ function mergeNestedIfs(fn: FunctionNode): void {
 
 function writesRegister(node: any, name: string): boolean {
   if (!node || typeof node !== "object") return false;
-  if (Array.isArray(node)) return node.some((item) => writesRegister(item, name));
-  if (node.kind === AstKind.Assignment && varName(node.target) === name) return true;
-  if (node.kind === AstKind.VariableDecl && node.name === name && node.initializer) return true;
+  if (Array.isArray(node)) {
+    return node.some((item) => writesRegister(item, name));
+  }
+  if (node.kind === AstKind.Assignment && varName(node.target) === name) {
+    return true;
+  }
+  if (
+    node.kind === AstKind.VariableDecl && node.name === name && node.initializer
+  ) return true;
   return Object.entries(node).some(([key, value]) =>
-    key !== "addrRange" && key !== "typeInfo" && value && typeof value === "object" &&
+    key !== "addrRange" && key !== "typeInfo" && value &&
+    typeof value === "object" &&
     writesRegister(value, name)
   );
 }
@@ -1398,8 +1597,9 @@ function replaceReads(node: any, name: string, value: ExprNode): void {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) {
     for (let i = 0; i < node.length; i++) {
-      if (node[i]?.kind === AstKind.VarRef && node[i].name === name) node[i] = value;
-      else replaceReads(node[i], name, value);
+      if (node[i]?.kind === AstKind.VarRef && node[i].name === name) {
+        node[i] = value;
+      } else replaceReads(node[i], name, value);
     }
     return;
   }
@@ -1407,11 +1607,15 @@ function replaceReads(node: any, name: string, value: ExprNode): void {
     if (key === "addrRange" || key === "typeInfo") continue;
     if (key === "target" && node.kind === AstKind.Assignment) {
       // An indexed or member store still reads its base and index.
-      if ((child as any)?.kind !== AstKind.VarRef) replaceReads(child, name, value);
+      if ((child as any)?.kind !== AstKind.VarRef) {
+        replaceReads(child, name, value);
+      }
       continue;
     }
     if (child && typeof child === "object") {
-      if ((child as any).kind === AstKind.VarRef && (child as any).name === name) node[key] = value;
+      if (
+        (child as any).kind === AstKind.VarRef && (child as any).name === name
+      ) node[key] = value;
       else replaceReads(child, name, value);
     }
   }
@@ -1423,7 +1627,10 @@ function replaceReads(node: any, name: string, value: ExprNode): void {
  * write dominates the rest of the list). Dalvik keeps `const` results in
  * registers for a while; the source spelled them inline.
  */
-function substituteRegionConstants(fn: FunctionNode, protectedNames: Set<string>): void {
+function substituteRegionConstants(
+  fn: FunctionNode,
+  protectedNames: Set<string>,
+): void {
   const lists: AstNode[][] = [];
   statementLists(fn.body, lists);
   for (const list of lists) {
@@ -1439,20 +1646,34 @@ function substituteRegionConstants(fn: FunctionNode, protectedNames: Set<string>
         value = (stmt as VariableDeclNode).initializer;
       }
       if (!name || !value || protectedNames.has(name)) continue;
-      if (value.kind !== AstKind.Const || (value as ConstExpr).literalKind === "class") continue;
+      if (
+        value.kind !== AstKind.Const ||
+        (value as ConstExpr).literalKind === "class"
+      ) continue;
       const literal = (value as ConstExpr).value;
-      if (typeof literal !== "string" && !(typeof literal === "number" && Number.isInteger(literal))) continue;
+      if (
+        typeof literal !== "string" &&
+        !(typeof literal === "number" && Number.isInteger(literal))
+      ) continue;
       // Region: following statements up to (excluding) the next writer.
       let end = index + 1;
       while (end < list.length && !writesRegister(list[end], name)) end++;
       const region = list.slice(index + 1, end);
       // A loop in the region reads the register on every iteration but the
       // constant still holds: nothing in the region writes it.
-      for (const target of region) replaceReads(target, name, value as ExprNode);
+      for (const target of region) {
+        replaceReads(target, name, value as ExprNode);
+      }
       const next = list[end];
-      if (next?.kind === AstKind.Assignment && varName((next as AssignmentNode).target) === name) {
+      if (
+        next?.kind === AstKind.Assignment &&
+        varName((next as AssignmentNode).target) === name
+      ) {
         replaceReads((next as AssignmentNode).value, name, value as ExprNode);
-        if ((next as AssignmentNode).value?.kind === AstKind.VarRef && ((next as AssignmentNode).value as VarRefExpr).name === name) {
+        if (
+          (next as AssignmentNode).value?.kind === AstKind.VarRef &&
+          ((next as AssignmentNode).value as VarRefExpr).name === name
+        ) {
           (next as AssignmentNode).value = value as ExprNode;
         }
       }
@@ -1467,9 +1688,13 @@ function substituteRegionConstants(fn: FunctionNode, protectedNames: Set<string>
 
 function countWritesOf(node: any, name: string): number {
   if (!node || typeof node !== "object") return 0;
-  if (Array.isArray(node)) return node.reduce((sum, item) => sum + countWritesOf(item, name), 0);
+  if (Array.isArray(node)) {
+    return node.reduce((sum, item) => sum + countWritesOf(item, name), 0);
+  }
   let count = 0;
-  if (node.kind === AstKind.Assignment && varName(node.target) === name) count++;
+  if (node.kind === AstKind.Assignment && varName(node.target) === name) {
+    count++;
+  }
   if (node.kind === AstKind.VariableDecl && node.name === name) count++;
   for (const [key, value] of Object.entries(node)) {
     if (key === "addrRange" || key === "typeInfo") continue;
@@ -1504,7 +1729,8 @@ function inlineSingleUseTemporaries(fn: FunctionNode): void {
       let consumerIndex = index + 1;
       if (isPureValue(value)) {
         while (
-          consumerIndex < list.length && countVarRefs(list[consumerIndex], name) === 0 &&
+          consumerIndex < list.length &&
+          countVarRefs(list[consumerIndex], name) === 0 &&
           isPureStatement(list[consumerIndex])
         ) consumerIndex++;
       }
@@ -1526,28 +1752,48 @@ function inlineSingleUseTemporaries(fn: FunctionNode): void {
       if (!consumerExpr || countReads(consumerExpr, name) !== 1) continue;
       // Reads elsewhere in the consumer (its arms) must see a fresh write.
       if (next.kind === AstKind.If) {
-        const arms = [(next as IfNode).thenBlock, (next as IfNode).elseBlock].filter(Boolean) as BlockNode[];
-        if (!arms.every((arm) => writtenBeforeRead(arm.statements, name))) continue;
+        const arms = [(next as IfNode).thenBlock, (next as IfNode).elseBlock]
+          .filter(Boolean) as BlockNode[];
+        if (!arms.every((arm) => writtenBeforeRead(arm.statements, name))) {
+          continue;
+        }
       } else if (next.kind === AstKind.Switch) {
-        if (!(next as SwitchNode).cases.every((c) => writtenBeforeRead(c.body.statements, name))) continue;
+        if (
+          !(next as SwitchNode).cases.every((c) =>
+            writtenBeforeRead(c.body.statements, name)
+          )
+        ) continue;
       } else if (countReads(next, name) !== 1) continue;
       const consumerRewrites = next.kind === AstKind.Assignment &&
         varName((next as AssignmentNode).target) === name;
-      const consumerExits = next.kind === AstKind.Return || next.kind === AstKind.Throw;
-      if (!consumerRewrites && !consumerExits && !deadAfter(list, consumerIndex, name, buildParents(fn))) continue;
+      const consumerExits = next.kind === AstKind.Return ||
+        next.kind === AstKind.Throw;
+      if (
+        !consumerRewrites && !consumerExits &&
+        !deadAfter(list, consumerIndex, name, buildParents(fn))
+      ) continue;
       // An assignment to a store target reads that target's base first.
-      if (next.kind === AstKind.Assignment && (next as AssignmentNode).target.kind !== AstKind.VarRef &&
-        countReads((next as AssignmentNode).target, name) > 0) continue;
+      if (
+        next.kind === AstKind.Assignment &&
+        (next as AssignmentNode).target.kind !== AstKind.VarRef &&
+        countReads((next as AssignmentNode).target, name) > 0
+      ) continue;
       // Moving E past nothing is always fine when E is pure; otherwise only
       // constants and locals may be evaluated before the read.
-      if (!isPureValue(value) && !readIsFirstEffect(consumerExpr, name)) continue;
+      if (!isPureValue(value) && !readIsFirstEffect(consumerExpr, name)) {
+        continue;
+      }
       if (varName(consumerExpr) === name) {
         if (next.kind === AstKind.Return) (next as ReturnNode).expr = value;
         else if (next.kind === AstKind.Throw) (next as ThrowNode).expr = value;
-        else if (next.kind === AstKind.Assignment) (next as AssignmentNode).value = value;
-        else if (next.kind === AstKind.ExprStmt) (next as ExprStmtNode).expr = value;
-        else if (next.kind === AstKind.If) (next as IfNode).condition = value;
-        else if (next.kind === AstKind.Switch) (next as SwitchNode).expr = value;
+        else if (next.kind === AstKind.Assignment) {
+          (next as AssignmentNode).value = value;
+        } else if (next.kind === AstKind.ExprStmt) {
+          (next as ExprStmtNode).expr = value;
+        } else if (next.kind === AstKind.If) (next as IfNode).condition = value;
+        else if (next.kind === AstKind.Switch) {
+          (next as SwitchNode).expr = value;
+        }
       } else {
         replaceReads(consumerExpr, name, value);
       }
@@ -1561,7 +1807,8 @@ function inlineSingleUseTemporaries(fn: FunctionNode): void {
 function isPureStatement(stmt: AstNode): boolean {
   if (stmt.kind === AstKind.Assignment) {
     const assignment = stmt as AssignmentNode;
-    return assignment.target.kind === AstKind.VarRef && isPureValue(assignment.value);
+    return assignment.target.kind === AstKind.VarRef &&
+      isPureValue(assignment.value);
   }
   if (stmt.kind === AstKind.VariableDecl) {
     return isPureValue((stmt as VariableDeclNode).initializer);
@@ -1572,12 +1819,17 @@ function isPureStatement(stmt: AstNode): boolean {
 /** Reads of a register: VarRef occurrences that are not assignment targets. */
 function countReads(node: any, name: string): number {
   if (!node || typeof node !== "object") return 0;
-  if (Array.isArray(node)) return node.reduce((sum, item) => sum + countReads(item, name), 0);
+  if (Array.isArray(node)) {
+    return node.reduce((sum, item) => sum + countReads(item, name), 0);
+  }
   if (node.kind === AstKind.VarRef) return node.name === name ? 1 : 0;
   let count = 0;
   for (const [key, value] of Object.entries(node)) {
     if (key === "addrRange" || key === "typeInfo") continue;
-    if (key === "target" && node.kind === AstKind.Assignment && (value as any)?.kind === AstKind.VarRef) continue;
+    if (
+      key === "target" && node.kind === AstKind.Assignment &&
+      (value as any)?.kind === AstKind.VarRef
+    ) continue;
     if (value && typeof value === "object") count += countReads(value, name);
   }
   return count;
@@ -1589,7 +1841,10 @@ function isPureValue(node: any): boolean {
   if (Array.isArray(node)) return node.every((item) => isPureValue(item));
   if (node.kind === AstKind.Call) {
     const call = node as CallExpr;
-    if (call.func === "__new_array" || (call as any).arrayLiteral || call.func === "__string_template") {
+    if (
+      call.func === "__new_array" || (call as any).arrayLiteral ||
+      call.func === "__string_template"
+    ) {
       return call.args.every((arg) => isPureValue(arg));
     }
     return false;
@@ -1672,7 +1927,9 @@ function firstLeaf(node: AstNode | undefined): string | undefined {
     }
     case AstKind.MemberAccess: {
       const access = node as MemberAccessExpr;
-      if ((access as any).staticField || (access.object as any).staticOwner) return "static";
+      if ((access as any).staticField || (access.object as any).staticOwner) {
+        return "static";
+      }
       return firstLeaf(access.object);
     }
     case AstKind.ArrayAccess:
@@ -1694,7 +1951,11 @@ function firstLeaf(node: AstNode | undefined): string | undefined {
  * `x = y` where y is never written again (a parameter or a single-write
  * register) makes x an alias: reads of x up to its next write are y.
  */
-function foldCopies(fn: FunctionNode, protectedNames: Set<string>, typeOf: RegisterTypeTable): void {
+function foldCopies(
+  fn: FunctionNode,
+  protectedNames: Set<string>,
+  typeOf: RegisterTypeTable,
+): void {
   const lists: AstNode[][] = [];
   statementLists(fn.body, lists);
   for (const list of lists) {
@@ -1708,24 +1969,42 @@ function foldCopies(fn: FunctionNode, protectedNames: Set<string>, typeOf: Regis
         const cast = copied as CastExpr;
         const inner = varName(cast.expr);
         const innerType = inner ? typeOf(inner) : undefined;
-        if (inner && innerType && isKotlinUpcast(kotlinSourceType(cast.toType?.name), kotlinSourceType(innerType))) {
+        if (
+          inner && innerType &&
+          isKotlinUpcast(
+            kotlinSourceType(cast.toType?.name),
+            kotlinSourceType(innerType),
+          )
+        ) {
           copied = cast.expr as ExprNode;
           (stmt as AssignmentNode).value = copied;
         }
       }
       const source = varName(copied);
-      if (!name || !source || name === source || protectedNames.has(name)) continue;
+      if (!name || !source || name === source || protectedNames.has(name)) {
+        continue;
+      }
       if ((copied as any).isThis) continue;
-      const stable = protectedNames.has(source) ? countWritesOf(fn.body, source) === 0
+      const stable = protectedNames.has(source)
+        ? countWritesOf(fn.body, source) === 0
         : countWritesOf(fn.body, source) === 1;
       if (!stable) continue;
       let end = index + 1;
       while (end < list.length && !writesRegister(list[end], name)) end++;
       const region = list.slice(index + 1, end);
-      for (const target of region) replaceReads(target, name, (stmt as AssignmentNode).value as ExprNode);
+      for (const target of region) {
+        replaceReads(target, name, (stmt as AssignmentNode).value as ExprNode);
+      }
       const following = list[end];
-      if (following?.kind === AstKind.Assignment && varName((following as AssignmentNode).target) === name) {
-        replaceReads((following as AssignmentNode).value, name, (stmt as AssignmentNode).value as ExprNode);
+      if (
+        following?.kind === AstKind.Assignment &&
+        varName((following as AssignmentNode).target) === name
+      ) {
+        replaceReads(
+          (following as AssignmentNode).value,
+          name,
+          (stmt as AssignmentNode).value as ExprNode,
+        );
       }
       if (deadAfter(list, index, name, buildParents(fn))) {
         list.splice(index, 1);
@@ -1751,7 +2030,12 @@ function dropSelfUpcasts(fn: FunctionNode, typeOf: RegisterTypeTable): void {
       const sourceType = typeOf(name);
       // Without a known source type the cast is a claim about the value.
       if (!sourceType) continue;
-      if (!isKotlinUpcast(kotlinSourceType(cast.toType?.name), kotlinSourceType(sourceType))) continue;
+      if (
+        !isKotlinUpcast(
+          kotlinSourceType(cast.toType?.name),
+          kotlinSourceType(sourceType),
+        )
+      ) continue;
       list.splice(index, 1);
       index--;
     }
@@ -1765,18 +2049,30 @@ function foldGuardReturn(fn: FunctionNode): void {
   for (const list of lists) {
     const guard = list[list.length - 2];
     const last = list[list.length - 1];
-    if (!guard || guard.kind !== AstKind.If || last?.kind !== AstKind.Return) continue;
+    if (!guard || guard.kind !== AstKind.If || last?.kind !== AstKind.Return) {
+      continue;
+    }
     const node = guard as IfNode;
     if (node.elseBlock || node.thenBlock.statements.length !== 1) continue;
     const inner = node.thenBlock.statements[0];
-    if (inner.kind !== AstKind.Return || !(inner as ReturnNode).expr || !(last as ReturnNode).expr) continue;
+    if (
+      inner.kind !== AstKind.Return || !(inner as ReturnNode).expr ||
+      !(last as ReturnNode).expr
+    ) continue;
     // A preceding guard makes this a chain the renderer spells as `when`.
     const previous = list[list.length - 3];
     if (previous?.kind === AstKind.If && !(previous as IfNode).elseBlock) {
-      const previousLast = (previous as IfNode).thenBlock.statements.slice(-1)[0];
-      if (previousLast?.kind === AstKind.Return || previousLast?.kind === AstKind.Throw) continue;
+      const previousLast =
+        (previous as IfNode).thenBlock.statements.slice(-1)[0];
+      if (
+        previousLast?.kind === AstKind.Return ||
+        previousLast?.kind === AstKind.Throw
+      ) continue;
     }
-    if ((inner as ReturnNode).expr!.kind === AstKind.Call && (last as ReturnNode).expr!.kind === AstKind.Call) {
+    if (
+      (inner as ReturnNode).expr!.kind === AstKind.Call &&
+      (last as ReturnNode).expr!.kind === AstKind.Call
+    ) {
       // Two calls in one conditional are less readable than two guards.
       continue;
     }
@@ -1788,9 +2084,14 @@ function foldGuardReturn(fn: FunctionNode): void {
     );
     conditional.typeInfo = ((inner as ReturnNode).expr as ExprNode).typeInfo ??
       ((last as ReturnNode).expr as ExprNode).typeInfo;
-    (conditional as any).javaType = ((inner as ReturnNode).expr as any).javaType ??
-      ((last as ReturnNode).expr as any).javaType;
-    list.splice(list.length - 2, 2, new ReturnNode(guard.addrRange, conditional));
+    (conditional as any).javaType =
+      ((inner as ReturnNode).expr as any).javaType ??
+        ((last as ReturnNode).expr as any).javaType;
+    list.splice(
+      list.length - 2,
+      2,
+      new ReturnNode(guard.addrRange, conditional),
+    );
   }
 }
 
@@ -1812,7 +2113,9 @@ function foldConstantConditions(fn: FunctionNode): void {
       const node = stmt as IfNode;
       const value = constantTruth(node.condition as ExprNode);
       if (value === undefined) continue;
-      const arm = value ? node.thenBlock.statements : (node.elseBlock?.statements ?? []);
+      const arm = value
+        ? node.thenBlock.statements
+        : (node.elseBlock?.statements ?? []);
       list.splice(index, 1, ...arm);
       index--;
     }
@@ -1826,7 +2129,9 @@ function constantTruth(condition: ExprNode): boolean | undefined {
   }
   if (condition.kind !== AstKind.Binary) return undefined;
   const binary = condition as BinaryExpr;
-  if (binary.left.kind !== AstKind.Const || binary.right.kind !== AstKind.Const) return undefined;
+  if (
+    binary.left.kind !== AstKind.Const || binary.right.kind !== AstKind.Const
+  ) return undefined;
   const left = (binary.left as ConstExpr).value;
   const right = (binary.right as ConstExpr).value;
   if (typeof left !== "number" || typeof right !== "number") return undefined;
@@ -1868,11 +2173,16 @@ function reuseCastLocals(fn: FunctionNode): void {
       if (!source || !type) continue;
       for (let at = index + 1; at < list.length; at++) {
         const target = list[at];
-        if (writesRegister(target, name) || writesRegister(target, source)) break;
+        if (writesRegister(target, name) || writesRegister(target, source)) {
+          break;
+        }
         rewriteExpressions(target, (expr) => {
           if (expr.kind !== AstKind.Cast) return expr;
           const other = expr as CastExpr;
-          if (other.toType?.name === type && varName(other.expr) === source && !(other as any).safeCast) {
+          if (
+            other.toType?.name === type && varName(other.expr) === source &&
+            !(other as any).safeCast
+          ) {
             return new VarRefExpr(expr.addrRange, name, expr.typeInfo);
           }
           return expr;
@@ -1887,15 +2197,24 @@ function simplifyTruthTests(fn: FunctionNode): void {
   rewriteExpressions(fn.body, (expr) => {
     if (expr.kind !== AstKind.Binary) return expr;
     const binary = expr as BinaryExpr;
-    if (binary.op !== BinaryOperator.Eq && binary.op !== BinaryOperator.Ne) return expr;
+    if (binary.op !== BinaryOperator.Eq && binary.op !== BinaryOperator.Ne) {
+      return expr;
+    }
     if (isZeroOrOne(binary.right) !== 0) return expr;
     const left = binary.left as ExprNode;
     const truthy = left.kind === AstKind.Binary && [
-      BinaryOperator.Eq, BinaryOperator.Ne, BinaryOperator.Lt, BinaryOperator.Le,
-      BinaryOperator.Gt, BinaryOperator.Ge, BinaryOperator.InstanceOf,
-      BinaryOperator.LogAnd, BinaryOperator.LogOr,
-    ].includes((left as BinaryExpr).op) ||
-      (left.kind === AstKind.Unary && (left as UnaryExpr).op === UnaryOperator.LogicalNot) ||
+          BinaryOperator.Eq,
+          BinaryOperator.Ne,
+          BinaryOperator.Lt,
+          BinaryOperator.Le,
+          BinaryOperator.Gt,
+          BinaryOperator.Ge,
+          BinaryOperator.InstanceOf,
+          BinaryOperator.LogAnd,
+          BinaryOperator.LogOr,
+        ].includes((left as BinaryExpr).op) ||
+      (left.kind === AstKind.Unary &&
+        (left as UnaryExpr).op === UnaryOperator.LogicalNot) ||
       (left as any).javaType === "boolean";
     if (!truthy) return expr;
     return binary.op === BinaryOperator.Ne ? left : negate(left);
@@ -1903,14 +2222,19 @@ function simplifyTruthTests(fn: FunctionNode): void {
 }
 
 /** `if (c) return true; return false` is `return c`. */
-function foldBooleanReturns(fn: FunctionNode, method: JavaMethodDescriptor | undefined): void {
+function foldBooleanReturns(
+  fn: FunctionNode,
+  method: JavaMethodDescriptor | undefined,
+): void {
   if (method?.returnDescriptor !== "Z") return;
   const lists: AstNode[][] = [];
   statementLists(fn.body, lists);
   for (const list of lists) {
     const guard = list[list.length - 2];
     const last = list[list.length - 1];
-    if (!guard || guard.kind !== AstKind.If || last?.kind !== AstKind.Return) continue;
+    if (!guard || guard.kind !== AstKind.If || last?.kind !== AstKind.Return) {
+      continue;
+    }
     const node = guard as IfNode;
     if (node.elseBlock || node.thenBlock.statements.length !== 1) continue;
     const inner = node.thenBlock.statements[0];
@@ -1918,14 +2242,22 @@ function foldBooleanReturns(fn: FunctionNode, method: JavaMethodDescriptor | und
     const a = isZeroOrOne((inner as ReturnNode).expr);
     const b = isZeroOrOne((last as ReturnNode).expr);
     if (a === undefined || b === undefined || a === b) continue;
-    const condition = a === 1 ? node.condition as ExprNode : negate(node.condition as ExprNode);
-    list.splice(list.length - 2, 2, new ReturnNode(guard.addrRange, annotateType(condition, "Z")));
+    const condition = a === 1
+      ? node.condition as ExprNode
+      : negate(node.condition as ExprNode);
+    list.splice(
+      list.length - 2,
+      2,
+      new ReturnNode(guard.addrRange, annotateType(condition, "Z")),
+    );
   }
 }
 
 function countCalls(node: any): number {
   if (!node || typeof node !== "object") return 0;
-  if (Array.isArray(node)) return node.reduce((sum, item) => sum + countCalls(item), 0);
+  if (Array.isArray(node)) {
+    return node.reduce((sum, item) => sum + countCalls(item), 0);
+  }
   let count = node.kind === AstKind.Call ? 1 : 0;
   for (const [key, value] of Object.entries(node)) {
     if (key === "addrRange" || key === "typeInfo") continue;
@@ -1943,7 +2275,9 @@ function writtenBeforeRead(statements: AstNode[], name: string): boolean {
     const access = firstAccess(stmt, name);
     if (access === "read") return false;
     if (access === "write") return true;
-    if (stmt.kind === AstKind.Return || stmt.kind === AstKind.Throw) return true;
+    if (stmt.kind === AstKind.Return || stmt.kind === AstKind.Throw) {
+      return true;
+    }
   }
   return true;
 }
@@ -1979,7 +2313,9 @@ function firstAccess(node: any, name: string): "read" | "write" | undefined {
         .map((arm) => firstAccess(arm, name));
       // A read on any path keeps the value live.
       if (arms.includes("read")) return "read";
-      if (arms.length === 2 && arms.every((arm) => arm === "write")) return "write";
+      if (arms.length === 2 && arms.every((arm) => arm === "write")) {
+        return "write";
+      }
       return undefined;
     }
     case AstKind.Loop: {
@@ -2026,15 +2362,22 @@ function dropRedundantCopies(fn: FunctionNode): void {
     for (let index = 0; index + 1 < list.length; index++) {
       const first = list[index];
       const second = list[index + 1];
-      if (first.kind !== AstKind.Assignment || second.kind !== AstKind.Assignment) continue;
+      if (
+        first.kind !== AstKind.Assignment || second.kind !== AstKind.Assignment
+      ) continue;
       const target = varName((first as AssignmentNode).target);
       const source = varName((first as AssignmentNode).value);
-      if (!target || !source || varName((second as AssignmentNode).target) !== target) continue;
+      if (
+        !target || !source ||
+        varName((second as AssignmentNode).target) !== target
+      ) continue;
       const value = (second as AssignmentNode).value;
       if (value.kind !== AstKind.Cast) continue;
       const inner = varName((value as CastExpr).expr);
       if (inner === source || inner === target) {
-        if (inner === target) (value as CastExpr).expr = (first as AssignmentNode).value;
+        if (inner === target) {
+          (value as CastExpr).expr = (first as AssignmentNode).value;
+        }
         list.splice(index, 1);
         index--;
       }
@@ -2043,11 +2386,16 @@ function dropRedundantCopies(fn: FunctionNode): void {
 }
 
 /** A bare `return` closing a Unit function is implicit in Kotlin. */
-function dropTrailingReturn(fn: FunctionNode, method: JavaMethodDescriptor | undefined): void {
+function dropTrailingReturn(
+  fn: FunctionNode,
+  method: JavaMethodDescriptor | undefined,
+): void {
   if (method && method.returnDescriptor !== "V") return;
   const statements = fn.body.statements;
   const last = statements[statements.length - 1];
-  if (last?.kind === AstKind.Return && !(last as ReturnNode).expr) statements.pop();
+  if (last?.kind === AstKind.Return && !(last as ReturnNode).expr) {
+    statements.pop();
+  }
 }
 
 // -----------------------------------------------------------------------------
@@ -2059,7 +2407,10 @@ function dropTrailingReturn(fn: FunctionNode, method: JavaMethodDescriptor | und
  * still attach a synthetic register or zero to it; strip those so Unit
  * functions render bare returns.
  */
-function normalizeReturns(fn: FunctionNode, method: JavaMethodDescriptor | undefined): void {
+function normalizeReturns(
+  fn: FunctionNode,
+  method: JavaMethodDescriptor | undefined,
+): void {
   if (!method || method.returnDescriptor !== "V") return;
   const lists: AstNode[][] = [];
   statementLists(fn.body, lists);
@@ -2067,7 +2418,9 @@ function normalizeReturns(fn: FunctionNode, method: JavaMethodDescriptor | undef
     for (const stmt of list) {
       if (stmt.kind !== AstKind.Return) continue;
       const expr = (stmt as ReturnNode).expr;
-      if (expr && expr.kind !== AstKind.Call) (stmt as ReturnNode).expr = undefined;
+      if (expr && expr.kind !== AstKind.Call) {
+        (stmt as ReturnNode).expr = undefined;
+      }
     }
   }
 }
@@ -2084,7 +2437,9 @@ function dropUnreachable(fn: FunctionNode): void {
     if (stop >= 0 && stop + 1 < list.length) {
       const tail = list.slice(stop + 1);
       // Keep labels: another path may jump to them.
-      if (tail.every((stmt) => stmt.kind !== AstKind.Label)) list.splice(stop + 1);
+      if (tail.every((stmt) => stmt.kind !== AstKind.Label)) {
+        list.splice(stop + 1);
+      }
     }
   }
 }
@@ -2122,13 +2477,21 @@ function flattenReturningElse(fn: FunctionNode): void {
       if (stmt.kind !== AstKind.If) continue;
       const node = stmt as IfNode;
       if (!node.elseBlock) continue;
-      const elseLast = node.elseBlock.statements[node.elseBlock.statements.length - 1];
-      const thenLast = node.thenBlock.statements[node.thenBlock.statements.length - 1];
-      const elseReturns = elseLast?.kind === AstKind.Return || elseLast?.kind === AstKind.Throw;
-      const thenReturns = thenLast?.kind === AstKind.Return || thenLast?.kind === AstKind.Throw;
+      const elseLast =
+        node.elseBlock.statements[node.elseBlock.statements.length - 1];
+      const thenLast =
+        node.thenBlock.statements[node.thenBlock.statements.length - 1];
+      const elseReturns = elseLast?.kind === AstKind.Return ||
+        elseLast?.kind === AstKind.Throw;
+      const thenReturns = thenLast?.kind === AstKind.Return ||
+        thenLast?.kind === AstKind.Throw;
       if (!elseReturns || thenReturns) continue;
       if (node.elseBlock.statements.length > 2) continue;
-      const guard = new IfNode(node.addrRange, negate(node.condition as ExprNode), node.elseBlock);
+      const guard = new IfNode(
+        node.addrRange,
+        negate(node.condition as ExprNode),
+        node.elseBlock,
+      );
       list.splice(index, 1, guard, ...node.thenBlock.statements);
     }
   }
@@ -2149,13 +2512,19 @@ function foldAllocations(fn: FunctionNode): void {
       let allocation: CallExpr | undefined;
       if (stmt.kind === AstKind.Assignment) {
         const value = (stmt as AssignmentNode).value;
-        if (value.kind === AstKind.Call && (value as CallExpr).func === "__new_instance") {
+        if (
+          value.kind === AstKind.Call &&
+          (value as CallExpr).func === "__new_instance"
+        ) {
           name = varName((stmt as AssignmentNode).target);
           allocation = value as CallExpr;
         }
       } else if (stmt.kind === AstKind.VariableDecl) {
         const init = (stmt as VariableDeclNode).initializer;
-        if (init?.kind === AstKind.Call && (init as CallExpr).func === "__new_instance") {
+        if (
+          init?.kind === AstKind.Call &&
+          (init as CallExpr).func === "__new_instance"
+        ) {
           name = (stmt as VariableDeclNode).name;
           allocation = init as CallExpr;
         }
@@ -2165,9 +2534,12 @@ function foldAllocations(fn: FunctionNode): void {
         const candidate = list[at];
         if (candidate.kind !== AstKind.ExprStmt) {
           if (countVarRefs(candidate, name) > 0) break;
-          if (candidate.kind === AstKind.If || candidate.kind === AstKind.Loop ||
-            candidate.kind === AstKind.Return || candidate.kind === AstKind.Throw ||
-            candidate.kind === AstKind.Label || candidate.kind === AstKind.Goto) break;
+          if (
+            candidate.kind === AstKind.If || candidate.kind === AstKind.Loop ||
+            candidate.kind === AstKind.Return ||
+            candidate.kind === AstKind.Throw ||
+            candidate.kind === AstKind.Label || candidate.kind === AstKind.Goto
+          ) break;
           continue;
         }
         const method = callMethod((candidate as ExprStmtNode).expr);
@@ -2187,7 +2559,11 @@ function foldAllocations(fn: FunctionNode): void {
         (construct as any).javaType = (allocation as any).javaType;
         (construct as any).constructed = method;
         (construct as any).constructorDescriptors = method.parameterDescriptors;
-        const replacement = new AssignmentNode(candidate.addrRange, new VarRefExpr(stmt.addrRange, name), construct);
+        const replacement = new AssignmentNode(
+          candidate.addrRange,
+          new VarRefExpr(stmt.addrRange, name),
+          construct,
+        );
         list.splice(at, 1, replacement);
         list.splice(index, 1);
         index--;
@@ -2198,7 +2574,10 @@ function foldAllocations(fn: FunctionNode): void {
 }
 
 /** `this as Owner` inside Owner is `this`. */
-function dropSelfCasts(fn: FunctionNode, method: JavaMethodDescriptor | undefined): void {
+function dropSelfCasts(
+  fn: FunctionNode,
+  method: JavaMethodDescriptor | undefined,
+): void {
   if (!method) return;
   rewriteExpressions(fn.body, (expr) => {
     if (expr.kind !== AstKind.Cast) return expr;
@@ -2242,7 +2621,9 @@ function dropDeadWrites(fn: FunctionNode, protectedNames: Set<string>): void {
 
 /** Statement text helpers shared with the renderer. */
 export function isKotlinSyntheticMethod(name: string): boolean {
-  return /\$default$|^access\$|\$lambda\$|^\$r8\$lambda\$|^\$\$|^lambda\$/.test(name);
+  return /\$default$|^access\$|\$lambda\$|^\$r8\$lambda\$|^\$\$|^lambda\$/.test(
+    name,
+  );
 }
 
 export function isCastExpr(node: AstNode | undefined): node is CastExpr {

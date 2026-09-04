@@ -6,8 +6,8 @@ and `More.kt` with the Kotlin compiler and `d8` bundled with Android Studio
 are analyzed in place; the test suite must not rebuild them. The `Makefile`
 records the exact recipe for regenerating them deliberately.
 
-The specs exercise the Dalvik lifter (`pdqe.lang=java`) and the Kotlin
-renderer (`pdqe.lang=kotlin`): parameter names recovered from kotlinc's
-intrinsics, string templates, `?:`/`?.`/`as?`, `when` with ranges and sealed
-subjects, `for (x in ...)` over arrays, collections and progressions,
-try/catch/finally and `synchronized` blocks.
+The specs exercise the Dalvik lifter (`pdqe.lang=java`) and the Kotlin renderer
+(`pdqe.lang=kotlin`): parameter names recovered from kotlinc's intrinsics,
+string templates, `?:`/`?.`/`as?`, `when` with ranges and sealed subjects,
+`for (x in ...)` over arrays, collections and progressions, try/catch/finally
+and `synchronized` blocks.

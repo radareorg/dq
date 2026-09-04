@@ -22,6 +22,11 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import {
+  containsCall,
+  rewriteExpressions,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { UnaryOperator } from "../ir/IRTypes.ts";
@@ -90,7 +95,7 @@ export class AstFixup {
               arch,
             );
           }
-          if (this.containsCall(assignment.value)) values.clear();
+          if (containsCall(assignment.value)) values.clear();
           continue;
         }
 
@@ -115,7 +120,9 @@ export class AstFixup {
             // it only when the loop body never redefines that register.
             const redefined = new Set<string>();
             this.collectAssignedRegisters(node.body, arch, redefined);
-            if (node.iter) this.collectAssignedRegisters(node.iter, arch, redefined);
+            if (node.iter) {
+              this.collectAssignedRegisters(node.iter, arch, redefined);
+            }
             for (const name of [...values.keys()]) {
               if (redefined.has(name)) values.delete(name);
             }
@@ -158,7 +165,7 @@ export class AstFixup {
           continue;
         }
         this.substituteRegisters(stmt, values, arch);
-        if (this.containsCall(stmt) || stmt.kind === AstKind.Goto) {
+        if (containsCall(stmt) || stmt.kind === AstKind.Goto) {
           values.clear();
         }
       }
@@ -376,7 +383,7 @@ export class AstFixup {
 
     const walk = (list: AstNode[]) => {
       for (const stmt of list) {
-        const clobbersArguments = this.containsCall(stmt);
+        const clobbersArguments = containsCall(stmt);
         const finishStatement = () => {
           if (!clobbersArguments) return;
           // Call arguments still read their setup values. Once the statement
@@ -474,102 +481,68 @@ export class AstFixup {
 
   /** Every register name assigned anywhere inside a statement tree. */
   private collectAssignedRegisters(
-    node: any,
+    node: AstNode,
     arch: ArchModel,
     out: Set<string>,
   ): void {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) {
-      for (const item of node) this.collectAssignedRegisters(item, arch, out);
-      return;
-    }
-    const target = node.kind === AstKind.Assignment
-      ? (node as AssignmentNode).target
-      : node.kind === AstKind.VariableDecl
-      ? new VarRefExpr(node.addrRange, (node as VariableDeclNode).name)
-      : undefined;
-    if (target instanceof VarRefExpr && arch.isRegister(target.name)) {
-      for (const alias of arch.aliasesOf(target.name)) out.add(alias);
-    }
-    for (const [key, value] of Object.entries(node)) {
-      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
-        continue;
+    walkAst(node, (child) => {
+      const target = child.kind === AstKind.Assignment
+        ? (child as AssignmentNode).target
+        : undefined;
+      const name = target instanceof VarRefExpr
+        ? target.name
+        : child.kind === AstKind.VariableDecl
+        ? (child as VariableDeclNode).name
+        : undefined;
+      if (name && arch.isRegister(name)) {
+        for (const alias of arch.aliasesOf(name)) out.add(alias);
       }
-      if (value && typeof value === "object") {
-        this.collectAssignedRegisters(value, arch, out);
-      }
-    }
+    });
   }
 
   private substituteRegisters(
-    node: any,
+    node: AstNode,
     values: Map<string, any>,
     arch: ArchModel,
-  ): any {
-    if (!node || typeof node !== "object") return node;
-    if (Array.isArray(node)) {
-      for (let i = 0; i < node.length; i++) {
-        node[i] = this.substituteRegisters(node[i], values, arch);
-      }
-      return node;
-    }
-    if (node.kind === AstKind.VarRef) {
-      const ref = node as VarRefExpr;
-      if (arch.isRegister(ref.name)) {
-        for (const alias of arch.aliasesOf(ref.name)) {
+  ): AstNode {
+    return rewriteExpressions(node, (expression) => {
+      if (
+        expression instanceof VarRefExpr && arch.isRegister(expression.name)
+      ) {
+        for (const alias of arch.aliasesOf(expression.name)) {
           const replacement = values.get(alias);
           if (replacement !== undefined) return replacement;
         }
+        return expression;
       }
-      return node;
-    }
-
-    for (const [key, value] of Object.entries(node)) {
-      if (
-        key === "kind" || key === "addrRange" || key === "typeInfo" ||
-        key === "annotation"
-      ) {
-        continue;
+      if (expression instanceof MemExpr) {
+        if (
+          expression.expr instanceof UnaryExpr &&
+          expression.expr.op === UnaryOperator.AddressOf
+        ) return expression.expr.operand;
+        if (expression.expr instanceof BinaryExpr) {
+          const binary = expression.expr;
+          const leftPointer = (binary.left.typeInfo as TypeInfo | undefined)
+            ?.isPointer;
+          const rightPointer = (binary.right.typeInfo as TypeInfo | undefined)
+            ?.isPointer;
+          const operands = leftPointer && !rightPointer
+            ? [binary.left, binary.right]
+            : rightPointer && !leftPointer
+            ? [binary.right, binary.left]
+            : undefined;
+          if (operands) {
+            return new ArrayAccessExpr(
+              expression.addrRange,
+              operands[0],
+              operands[1],
+              expression.typeInfo,
+            );
+          }
+        }
       }
-      if (value && typeof value === "object") {
-        (node as any)[key] = this.substituteRegisters(value, values, arch);
-      }
-    }
-
-    if (
-      node.kind === AstKind.Deref && node instanceof MemExpr &&
-      node.expr instanceof UnaryExpr &&
-      node.expr.op === UnaryOperator.AddressOf
-    ) {
-      return node.expr.operand;
-    }
-    if (
-      node.kind === AstKind.Deref && node instanceof MemExpr &&
-      node.expr instanceof BinaryExpr
-    ) {
-      const binary = node.expr;
-      const leftPointer = (binary.left.typeInfo as TypeInfo | undefined)
-        ?.isPointer;
-      const rightPointer = (binary.right.typeInfo as TypeInfo | undefined)
-        ?.isPointer;
-      if (leftPointer && !rightPointer) {
-        return new ArrayAccessExpr(
-          node.addrRange,
-          binary.left,
-          binary.right,
-          node.typeInfo,
-        );
-      }
-      if (rightPointer && !leftPointer) {
-        return new ArrayAccessExpr(
-          node.addrRange,
-          binary.right,
-          binary.left,
-          node.typeInfo,
-        );
-      }
-    }
-    return node;
+      return expression;
+    });
   }
 
   private removeUnreadRegisterAssignments(
@@ -592,7 +565,7 @@ export class AstFixup {
       const assignment = stmt as AssignmentNode;
       if (!(assignment.target instanceof VarRefExpr)) continue;
       const name = assignment.target.name;
-      if (!arch.isRegister(name) || this.containsCall(assignment.value)) {
+      if (!arch.isRegister(name) || containsCall(assignment.value)) {
         continue;
       }
       const reads = this.collectReadVarRefsExcluding(root, stmt);
@@ -851,22 +824,6 @@ export class AstFixup {
       }
     };
     walk(stmts);
-  }
-
-  private containsCall(node: any): boolean {
-    if (!node || typeof node !== "object") return false;
-    if (node.kind === AstKind.Call) return true;
-    for (const [key, value] of Object.entries(node)) {
-      if (key === "typeInfo" || key === "annotation") continue;
-      if (Array.isArray(value)) {
-        if (value.some((item) => this.containsCall(item))) return true;
-      } else if (
-        value && typeof value === "object" && this.containsCall(value)
-      ) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /**

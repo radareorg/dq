@@ -1,0 +1,338 @@
+// Focused tests for the Kotlin renderer (`pdqe.lang=kotlin`) and the idiom
+// recovery it runs: parameter names from kotlinc intrinsics, extension
+// receivers, string templates, elvis/safe calls, property accessors, and
+// guard chains rendered as `when`.
+
+import { KotlinCodeGenerator } from "../src/codegen/KotlinCodeGenerator.ts";
+import {
+  AssignmentNode,
+  BinaryExpr,
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+  FunctionNode,
+  IfNode,
+  ReturnNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { TypeInfo } from "../src/ir/IR.ts";
+import { Config } from "../src/utils/Config.ts";
+
+function assert(name: string, ok: boolean, text?: string): void {
+  if (!ok) throw new Error(`FAIL ${name}${text ? `\n${text}` : ""}`);
+  console.log(`PASS ${name}`);
+}
+
+const range: [number, number] = [0x1000, 0x1010];
+const typed = (node: any, javaType: string, bits = 32, reference = false) => {
+  node.typeInfo = new TypeInfo(javaType, bits, reference, false);
+  node.javaType = javaType;
+  return node;
+};
+const str = (text: string) =>
+  typed(new ConstExpr(range, text), "java.lang.String", 32, true);
+const call = (func: string, args: any[], kind: string, javaType?: string) => {
+  const node = new CallExpr(range, func, args);
+  node.callKind = kind;
+  if (javaType) typed(node, javaType, 32, /[A-Z.]/.test(javaType));
+  return node;
+};
+const fn = (
+  rawName: string,
+  params: string[],
+  body: any[],
+  ret = "int32_t",
+): FunctionNode =>
+  new FunctionNode(
+    range,
+    rawName,
+    {
+      name: rawName,
+      returnType: { name: ret },
+      parameters: params.map((name) => ({ name, type: { name: "int32_t" } })),
+    } as any,
+    new BlockNode(range, body),
+  );
+
+assert(
+  "kotlin is an advertised output language",
+  new Config().getOptions("lang")?.includes("kotlin") === true,
+);
+
+// greet(name) = "Hello, ${name ?: "world"}!"
+{
+  const sb =
+    "Ljava/lang/StringBuilder.method.append(Ljava/lang/String;)Ljava/lang/StringBuilder;";
+  const sbChar =
+    "Ljava/lang/StringBuilder.method.append(C)Ljava/lang/StringBuilder;";
+  const allocation = new CallExpr(range, "__new_instance", []);
+  allocation.allocationType = "Ljava/lang/StringBuilder;";
+  const body = [
+    new IfNode(
+      range,
+      new BinaryExpr(
+        range,
+        BinaryOperator.Ne,
+        new VarRefExpr(range, "v3"),
+        new ConstExpr(range, 0),
+      ),
+      new BlockNode(range, [
+        new AssignmentNode(
+          range,
+          new VarRefExpr(range, "v0"),
+          new VarRefExpr(range, "v3"),
+        ),
+      ]),
+      new BlockNode(range, [
+        new AssignmentNode(range, new VarRefExpr(range, "v0"), str("world")),
+      ]),
+    ),
+    new AssignmentNode(range, new VarRefExpr(range, "v1"), allocation),
+    new ExprStmtNode(
+      range,
+      call("Ljava/lang/StringBuilder.method.<init>()V", [
+        new VarRefExpr(range, "v1"),
+      ], "invoke-direct"),
+    ),
+    new AssignmentNode(
+      range,
+      new VarRefExpr(range, "v1"),
+      call(
+        sb,
+        [new VarRefExpr(range, "v1"), str("Hello, ")],
+        "invoke-virtual",
+        "java.lang.StringBuilder",
+      ),
+    ),
+    new AssignmentNode(
+      range,
+      new VarRefExpr(range, "v1"),
+      call(
+        sb,
+        [new VarRefExpr(range, "v1"), new VarRefExpr(range, "v0")],
+        "invoke-virtual",
+        "java.lang.StringBuilder",
+      ),
+    ),
+    new AssignmentNode(
+      range,
+      new VarRefExpr(range, "v1"),
+      call(
+        sbChar,
+        [new VarRefExpr(range, "v1"), new ConstExpr(range, 33)],
+        "invoke-virtual",
+        "java.lang.StringBuilder",
+      ),
+    ),
+    new AssignmentNode(
+      range,
+      new VarRefExpr(range, "v1"),
+      call(
+        "Ljava/lang/StringBuilder.method.toString()Ljava/lang/String;",
+        [new VarRefExpr(range, "v1")],
+        "invoke-virtual",
+        "java.lang.String",
+      ),
+    ),
+    new ReturnNode(range, new VarRefExpr(range, "v1")),
+  ];
+  const text = new KotlinCodeGenerator(
+    true,
+    () =>
+      "Lcom/example/sample/SampleKt.method.greet(Ljava/lang/String;)Ljava/lang/String;",
+  ).generateFunction(
+    fn(
+      "method.public.static.final.Lcom_example_sample_SampleKt.Lcom_example_sample_SampleKt.method.greet_Ljava_lang_String__Ljava_lang_String_",
+      ["v3"],
+      body,
+    ),
+  );
+  assert(
+    "StringBuilder chains, elvis and char appends fold into one template",
+    text === 'fun greet(v3: String?): String = "Hello, ${v3 ?: "world"}!"\n',
+    text,
+  );
+}
+
+// sum(xs) with the parameter name recovered from checkNotNullParameter.
+{
+  const body = [
+    new ExprStmtNode(
+      range,
+      call(
+        "Lkotlin/jvm/internal/Intrinsics.method.checkNotNullParameter(Ljava/lang/Object;Ljava/lang/String;)V",
+        [new VarRefExpr(range, "v4"), str("xs")],
+        "invoke-static",
+      ),
+    ),
+    new ReturnNode(
+      range,
+      typed(new CallExpr(range, "__array_length", []), "int"),
+    ),
+  ];
+  const text = new KotlinCodeGenerator(
+    true,
+    () => "Lcom/example/sample/SampleKt.method.sum([I)I",
+  ).generateFunction(
+    fn(
+      "method.public.static.final.Lcom_example_sample_SampleKt.Lcom_example_sample_SampleKt.method.sum__I_I",
+      ["v4"],
+      body,
+    ),
+  );
+  assert(
+    "checkNotNullParameter names the parameter and disappears",
+    text.startsWith("fun sum(xs: IntArray): Int") &&
+      !text.includes("checkNotNull"),
+    text,
+  );
+}
+
+// fun String.shout(): the "<this>" check marks the extension receiver.
+{
+  const body = [
+    new ExprStmtNode(
+      range,
+      call(
+        "Lkotlin/jvm/internal/Intrinsics.method.checkNotNullParameter(Ljava/lang/Object;Ljava/lang/String;)V",
+        [new VarRefExpr(range, "v3"), str("<this>")],
+        "invoke-static",
+      ),
+    ),
+    new ReturnNode(
+      range,
+      call(
+        "Ljava/lang/String.method.length()I",
+        [new VarRefExpr(range, "v3")],
+        "invoke-virtual",
+        "int",
+      ),
+    ),
+  ];
+  const text = new KotlinCodeGenerator(
+    true,
+    () => "Lcom/example/sample/SampleKt.method.shout(Ljava/lang/String;)I",
+  ).generateFunction(
+    fn(
+      "method.public.static.final.Lcom_example_sample_SampleKt.Lcom_example_sample_SampleKt.method.shout_Ljava_lang_String__I",
+      ["v3"],
+      body,
+    ),
+  );
+  assert(
+    "the <this> parameter renders as an extension receiver on this",
+    text === "fun String.shout(): Int = length\n" ||
+      text === "fun String.shout(): Int = this.length\n",
+    text,
+  );
+}
+
+// Property access and instance receivers: p.getX() reads as p.x.
+{
+  const body = [
+    new ReturnNode(
+      range,
+      call(
+        "Lcom/example/sample/Point.method.getX()I",
+        [new VarRefExpr(range, "v2")],
+        "invoke-virtual",
+        "int",
+      ),
+    ),
+  ];
+  const text = new KotlinCodeGenerator(
+    true,
+    () => "Lcom/example/sample/Widget.method.xOf(Lcom/example/sample/Point;)I",
+  ).generateFunction(
+    fn(
+      "method.public.final.Lcom_example_sample_Widget.Lcom_example_sample_Widget.method.xOf_Lcom_example_sample_Point__I",
+      ["v1", "v2"],
+      body,
+    ),
+  );
+  assert(
+    "getters render as property reads and the receiver register as this",
+    text === "fun xOf(v2: Point?): Int = v2.x\n",
+    text,
+  );
+}
+
+// Guard chain: if (n < 0) return "negative"; if (n == 0) return "zero"; return "big".
+{
+  const guard = (op: BinaryOperator, value: number, result: string) =>
+    new IfNode(
+      range,
+      new BinaryExpr(
+        range,
+        op,
+        new VarRefExpr(range, "v3"),
+        new ConstExpr(range, value),
+      ),
+      new BlockNode(range, [new ReturnNode(range, str(result))]),
+    );
+  const body = [
+    guard(BinaryOperator.Lt, 0, "negative"),
+    guard(BinaryOperator.Eq, 0, "zero"),
+    new ReturnNode(range, str("big")),
+  ];
+  const text = new KotlinCodeGenerator(
+    true,
+    () => "Lcom/example/sample/SampleKt.method.describe(I)Ljava/lang/String;",
+  ).generateFunction(
+    fn(
+      "method.public.static.final.Lcom_example_sample_SampleKt.Lcom_example_sample_SampleKt.method.describe_I_Ljava_lang_String_",
+      ["v3"],
+      body,
+    ),
+  );
+  assert(
+    "guard chains render as a when expression",
+    text.includes("return when {") && text.includes('v3 < 0 -> "negative"') &&
+      text.includes('v3 == 0 -> "zero"') && text.includes('else -> "big"'),
+    text,
+  );
+}
+
+// Unit functions drop the trailing return; constructors lift super calls.
+{
+  const body = [
+    new ExprStmtNode(
+      range,
+      call(
+        "Ljava/lang/Object.method.<init>()V",
+        [new VarRefExpr(range, "v0")],
+        "invoke-direct",
+      ),
+    ),
+    new AssignmentNode(
+      range,
+      typed(
+        Object.assign(new VarRefExpr(range, "count"), {}),
+        "int",
+      ),
+      new VarRefExpr(range, "v1"),
+    ),
+    new ReturnNode(range),
+  ];
+  // A field store is a MemberAccess on the receiver in the real pipeline;
+  // here the register copy suffices to exercise the delegation lift.
+  const text = new KotlinCodeGenerator(
+    true,
+    () => "Lcom/example/sample/Counter.method.<init>(I)V",
+  ).generateFunction(
+    fn(
+      "method.public.constructor.Lcom_example_sample_Counter.Lcom_example_sample_Counter.method._init__I_V",
+      ["v0", "v1"],
+      body,
+      "void",
+    ),
+  );
+  assert(
+    "constructors render without Object.<init> and without a trailing return",
+    text.startsWith("constructor(v1: Int) {") && !text.includes("return") &&
+      !text.includes("super"),
+    text,
+  );
+}

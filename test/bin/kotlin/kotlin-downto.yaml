@@ -5,5 +5,5 @@ function: 0x1b60
 lang: kotlin
 checks:
   - matches: 'for \((\w+) in \w+ downTo 1\)'
-  - matches: "append\\(\\w+\\)\\.append\\(' '\\)"
+  - has: "append(v1).append(' ')"
   - lacks: "4294967295"

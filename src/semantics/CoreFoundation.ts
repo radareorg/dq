@@ -270,6 +270,7 @@ const CORE_FOUNDATION_TYPE_CATALOG: TypeCatalog = {
   abiScalars: CORE_FOUNDATION_ABI_SCALARS,
   pointeeName: (name) => name.replace(/Ref$/, ""),
   constOnly: true,
+  normalizeBits: (bits) => Number.isFinite(bits) && bits > 0 ? bits : 64,
 };
 
 /**

@@ -349,7 +349,9 @@ export class JavaCodeGenerator implements CodeGenerator {
 
   private generateTry(n: TryNode, indentLevel: number): string {
     const pad = this.pad(indentLevel);
-    let out = `${pad}try {\n${this.generateBlock(n.tryBlock, indentLevel + 1)}${pad}}`;
+    let out = `${pad}try {\n${
+      this.generateBlock(n.tryBlock, indentLevel + 1)
+    }${pad}}`;
     const clauses = n.catchClauses.length > 0
       ? n.catchClauses
       : [{} as (typeof n.catchClauses)[number]];
@@ -620,13 +622,19 @@ export class JavaCodeGenerator implements CodeGenerator {
     switch (n.func) {
       case "__compare": {
         const type = String((n as any).compareType || "long");
-        const box = type === "float" ? "Float" : type === "double" ? "Double" : "Long";
+        const box = type === "float"
+          ? "Float"
+          : type === "double"
+          ? "Double"
+          : "Long";
         return `${box}.compare(${this.generateExpression(args[0])}, ${
           this.generateExpression(args[1])
         })`;
       }
       case "__monitor_enter":
-        return `/* monitor-enter */ synchronized (${this.generateExpression(args[0])}) {}`;
+        return `/* monitor-enter */ synchronized (${
+          this.generateExpression(args[0])
+        }) {}`;
       case "__monitor_exit":
         return `/* monitor-exit ${this.generateExpression(args[0])} */`;
       case "__const_string":
@@ -634,7 +642,8 @@ export class JavaCodeGenerator implements CodeGenerator {
       case "__fill_array_data":
         return this.generateExpression(args[0]);
       case "__string_template":
-        return args.map((arg) => this.generateExpression(arg)).join(" + ") || '""';
+        return args.map((arg) => this.generateExpression(arg)).join(" + ") ||
+          '""';
       default:
         return undefined;
     }
@@ -649,7 +658,9 @@ export class JavaCodeGenerator implements CodeGenerator {
       const typed = call.args.map((arg) => {
         if (arg.kind === AstKind.Const && javaSourceType(element) === "char") {
           const code = (arg as ConstExpr).value;
-          return typeof code === "number" ? this.charLiteral(code) : this.generateExpression(arg);
+          return typeof code === "number"
+            ? this.charLiteral(code)
+            : this.generateExpression(arg);
         }
         return this.generateExpression(arg);
       });

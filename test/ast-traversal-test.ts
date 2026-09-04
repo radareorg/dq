@@ -1,7 +1,11 @@
 import {
   childStatementLists,
+  containsCall,
+  countAst,
   forEachStatementList,
+  replaceVariableReads,
   someAst,
+  variableReads,
   walkAst,
 } from "../src/ast/AstTraversal.ts";
 import {
@@ -119,4 +123,22 @@ const carrier = new ConstExpr(range, 0, metadataCall);
 assert(
   "metadata fields are excluded from structural queries",
   !someAst(carrier, (node) => node.kind === AstKind.Call),
+);
+
+assert(
+  "common queries detect calls and collect only structural variable reads",
+  containsCall(body) && variableReads(body, "v").length > 0,
+);
+const replaceRoot = new BinaryExpr(
+  range,
+  BinaryOperator.Add,
+  new VarRefExpr(range, "replaceMe"),
+  new VarRefExpr(range, "keepMe"),
+);
+replaceVariableReads(replaceRoot, "replaceMe", () => new ConstExpr(range, 7));
+assert(
+  "variable replacement and node counting share the explicit schema",
+  variableReads(replaceRoot, "replaceMe").length === 0 &&
+    variableReads(replaceRoot, "keepMe").length === 1 &&
+    countAst(replaceRoot, (node) => node.kind === AstKind.Const) === 1,
 );

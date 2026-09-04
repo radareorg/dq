@@ -459,9 +459,15 @@ export function isKotlinUpcast(target: string, source: string): boolean {
   const base = target.replace(/<.*>$/, "").replace(/\?$/, "");
   const sourceBase = source.replace(/<.*>$/, "").replace(/\?$/, "");
   if (base === sourceBase || base === "Any") return true;
-  if (base === "Throwable" && /(?:Exception|Error|Throwable)$/.test(sourceBase)) return true;
+  if (
+    base === "Throwable" && /(?:Exception|Error|Throwable)$/.test(sourceBase)
+  ) return true;
   if (base === "Exception" && /Exception$/.test(sourceBase)) return true;
-  if (base === "RuntimeException" && /^(?:IllegalArgumentException|IllegalStateException|NullPointerException|ArithmeticException|ClassCastException|IndexOutOfBoundsException|UnsupportedOperationException|NumberFormatException)$/.test(sourceBase)) return true;
+  if (
+    base === "RuntimeException" &&
+    /^(?:IllegalArgumentException|IllegalStateException|NullPointerException|ArithmeticException|ClassCastException|IndexOutOfBoundsException|UnsupportedOperationException|NumberFormatException)$/
+      .test(sourceBase)
+  ) return true;
   const supertypes: Record<string, string[]> = {
     String: ["CharSequence", "Comparable"],
     ArrayList: ["List", "Collection", "Iterable", "MutableList"],

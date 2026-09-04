@@ -28,6 +28,8 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { containsCall, someAst, walkAst } from "../ast/AstTraversal.ts";
+import { negateExpression } from "../ast/Condition.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -42,6 +44,15 @@ export interface LoopSynthContext {
   mapOperandFn: (op: any) => any;
   mapConditionOperandFn?: (branch: IRInstruction, op: any) => any;
   mapInstructionFn: (inst: IRInstruction) => any;
+}
+
+function negateLoopCondition(condition: ExprNode): ExprNode {
+  if (condition instanceof BinaryExpr) {
+    const inverse = new ConditionRecovery([], (op) => op as any)
+      .invertCondition(condition);
+    if (inverse) return inverse;
+  }
+  return negateExpression(condition);
 }
 
 /**
@@ -266,7 +277,7 @@ export class LoopSynthesizer {
           } else {
             const exit = new IfNode(
               condNode.addrRange,
-              this.negateCondition(condNode as ExprNode),
+              negateLoopCondition(condNode as ExprNode),
               new BlockNode(condNode.addrRange, [
                 new BreakNode(condNode.addrRange),
               ]),
@@ -483,22 +494,7 @@ export class LoopSynthesizer {
     const condition = (mapped as IfNode).condition as ExprNode;
     if (loop.conditionInverted !== true) return condition;
 
-    if (condition instanceof BinaryExpr) {
-      const recovery = new ConditionRecovery([], (op) => op as any);
-      const inverse = recovery.invertCondition(condition);
-      if (inverse) return inverse;
-    }
-    if (
-      condition instanceof UnaryExpr &&
-      condition.op === UnaryOperator.LogicalNot
-    ) {
-      return condition.operand;
-    }
-    return new UnaryExpr(
-      condition.addrRange,
-      UnaryOperator.LogicalNot,
-      condition,
-    );
+    return negateLoopCondition(condition);
   }
 
   /** Body statements that came from the header block ahead of its test. */
@@ -563,35 +559,9 @@ export class LoopSynthesizer {
     const condition = substitute(condNode);
     for (const [name, count] of uses) {
       if (count === 0) return undefined;
-      if (count > 1 && this.containsCall(values.get(name))) return undefined;
+      if (count > 1 && containsCall(values.get(name))) return undefined;
     }
     return condition;
-  }
-
-  private containsCall(node: any): boolean {
-    if (!node || typeof node !== "object") return false;
-    if (node.kind === AstKind.Call) return true;
-    if (Array.isArray(node)) return node.some((item) => this.containsCall(item));
-    return Object.entries(node).some(([key, value]) =>
-      key !== "addrRange" && key !== "typeInfo" && this.containsCall(value)
-    );
-  }
-
-  private negateCondition(condition: ExprNode): ExprNode {
-    if (condition instanceof BinaryExpr) {
-      const recovery = new ConditionRecovery([], (op) => op as any);
-      const inverse = recovery.invertCondition(condition);
-      if (inverse) return inverse;
-    }
-    if (
-      condition instanceof UnaryExpr &&
-      condition.op === UnaryOperator.LogicalNot
-    ) return condition.operand as ExprNode;
-    return new UnaryExpr(
-      condition.addrRange,
-      UnaryOperator.LogicalNot,
-      condition,
-    );
   }
 
   private buildBranchCondNode(
@@ -969,20 +939,10 @@ export class LoopSynthesizer {
       return false;
     }
     const aliases = this.arch.aliasesOf(name);
-    let readsSelf = false;
-    const walk = (node: any): void => {
-      if (!node || typeof node !== "object" || readsSelf) return;
-      if (node instanceof VarRefExpr && aliases.has(node.name)) {
-        readsSelf = true;
-        return;
-      }
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "typeInfo" || key === "addrRange") continue;
-        if (value && typeof value === "object") walk(value);
-      }
-    };
-    walk(stmt.value);
-    return readsSelf;
+    return someAst(
+      stmt.value,
+      (node) => node instanceof VarRefExpr && aliases.has(node.name),
+    );
   }
 
   /**
@@ -1047,23 +1007,13 @@ export class LoopSynthesizer {
     condition: AstNode,
   ): void {
     const callAddrs = new Set<number>();
-    const collect = (node: any): void => {
-      if (!node || typeof node !== "object") return;
+    walkAst(condition, (node) => {
       if (
         node.kind === AstKind.Call && typeof node.addrRange?.[0] === "number"
       ) {
         callAddrs.add(node.addrRange[0]);
       }
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "typeInfo" || key === "annotation") continue;
-        if (Array.isArray(value)) {
-          for (const item of value) collect(item);
-        } else if (value && typeof value === "object") {
-          collect(value);
-        }
-      }
-    };
-    collect(condition);
+    });
     if (callAddrs.size === 0) return;
 
     for (let i = stmts.length - 1; i >= 0; i--) {

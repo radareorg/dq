@@ -20,7 +20,11 @@ import {
   TryNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { childStatementLists, someAst, walkAst } from "../ast/AstTraversal.ts";
+import {
+  childStatementLists,
+  containsCall,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import {
   stripR2SymbolPrefix as normalizedRuntimeName,
@@ -722,10 +726,6 @@ function isThrowAbiSetup(statement: AstNode): boolean {
   return statement.kind === AstKind.Assignment &&
     (statement as AssignmentNode).target.kind === AstKind.VarRef &&
     !containsCall((statement as AssignmentNode).value);
-}
-
-function containsCall(node: AstNode | undefined): boolean {
-  return someAst(node, (child) => child.kind === AstKind.Call);
 }
 
 function expressionCall(statement: AstNode): CallExpr | null {

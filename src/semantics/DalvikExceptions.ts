@@ -57,11 +57,13 @@ export function structureDalvikExceptions(
   const ranges = new Map<string, TryRange>();
   for (const handler of handlers) {
     const key = `${handler.from}:${handler.to}`;
-    const range = ranges.get(key) ?? { from: handler.from, to: handler.to, clauses: [] };
+    const range = ranges.get(key) ??
+      { from: handler.from, to: handler.to, clauses: [] };
     range.clauses.push({
       handler: handler.handler,
       type: handler.type,
-      catchAll: handler.catchAll === true || (!handler.type && handler.filter === 0),
+      catchAll: handler.catchAll === true ||
+        (!handler.type && handler.filter === 0),
     });
     ranges.set(key, range);
   }
@@ -72,7 +74,9 @@ export function structureDalvikExceptions(
     if (range.clauses.length !== 1 || !range.clauses[0].catchAll) return true;
     const shared = all.some((other) =>
       other !== range && other.to <= range.from &&
-      other.clauses.some((clause) => clause.catchAll && clause.handler === range.clauses[0].handler)
+      other.clauses.some((clause) =>
+        clause.catchAll && clause.handler === range.clauses[0].handler
+      )
     );
     return !shared;
   });
@@ -92,7 +96,11 @@ export function structureDalvikExceptions(
   return structured;
 }
 
-function indexesInRange(statements: AstNode[], from: number, to: number): number[] {
+function indexesInRange(
+  statements: AstNode[],
+  from: number,
+  to: number,
+): number[] {
   const out: number[] = [];
   statements.forEach((stmt, index) => {
     const addr = stmt.addrRange?.[0];
@@ -145,7 +153,12 @@ function resolveHandler(
     if (stmt.kind === AstKind.Goto) {
       // `move-exception v; goto X`: the handler continues at X.
       if (body.length === 0) {
-        const continued = resolveHandler(statements, (stmt as GotoNode).target, boundaries, depth + 1);
+        const continued = resolveHandler(
+          statements,
+          (stmt as GotoNode).target,
+          boundaries,
+          depth + 1,
+        );
         if (!continued) return undefined;
         const merged = variable ?? continued.variable;
         return {
@@ -160,7 +173,12 @@ function resolveHandler(
     body.push(stmt);
     if (isExit(stmt)) break;
   }
-  return { indexes, variable, statements: body, rethrows: rethrowsOwn(body, variable) };
+  return {
+    indexes,
+    variable,
+    statements: body,
+    rethrows: rethrowsOwn(body, variable),
+  };
 }
 
 function rethrowsOwn(body: AstNode[], variable: string | undefined): boolean {
@@ -201,7 +219,11 @@ function stripCopy(list: AstNode[], copy: AstNode[]): boolean {
   return true;
 }
 
-function structureRange(statements: AstNode[], range: TryRange, boundaries: Set<number>): boolean {
+function structureRange(
+  statements: AstNode[],
+  range: TryRange,
+  boundaries: Set<number>,
+): boolean {
   const tryIndexes = indexesInRange(statements, range.from, range.to);
   if (tryIndexes.length === 0) return false;
   const first = tryIndexes[0];
@@ -214,7 +236,9 @@ function structureRange(statements: AstNode[], range: TryRange, boundaries: Set<
   for (let index = lastTry + 1; index < statements.length; index++) {
     const stmt = statements[index];
     if (stmt.kind === AstKind.Label) break;
-    if (range.clauses.some((clause) => clause.handler === stmt.addrRange?.[0])) break;
+    if (
+      range.clauses.some((clause) => clause.handler === stmt.addrRange?.[0])
+    ) break;
     tail.push(stmt);
     tailIndexes.push(index);
     if (isExit(stmt)) break;
@@ -223,7 +247,9 @@ function structureRange(statements: AstNode[], range: TryRange, boundaries: Set<
   // The join the normal path jumps to also bounds every handler.
   const exitStmt = tail[tail.length - 1];
   const joinBounds = new Set(boundaries);
-  if (exitStmt?.kind === AstKind.Goto) joinBounds.add((exitStmt as GotoNode).target);
+  if (exitStmt?.kind === AstKind.Goto) {
+    joinBounds.add((exitStmt as GotoNode).target);
+  }
   const bodies = new Map<Clause, HandlerBody>();
   for (const clause of range.clauses) {
     const body = resolveHandler(statements, clause.handler, joinBounds);
@@ -232,7 +258,9 @@ function structureRange(statements: AstNode[], range: TryRange, boundaries: Set<
   }
 
   // A rethrowing catch-all is `finally`: its statements before the throw.
-  const finallyClause = range.clauses.find((clause) => clause.catchAll && bodies.get(clause)!.rethrows);
+  const finallyClause = range.clauses.find((clause) =>
+    clause.catchAll && bodies.get(clause)!.rethrows
+  );
   const finallyStatements = finallyClause
     ? bodies.get(finallyClause)!.statements.slice(0, -1)
     : [];
@@ -243,7 +271,9 @@ function structureRange(statements: AstNode[], range: TryRange, boundaries: Set<
   if (finallyStatements.length > 0) stripCopy(normalTail, finallyStatements);
   // Everything in the normal tail that is not the exit belongs to the try
   // body: the region ends before its own last statements.
-  const exit = isExit(normalTail[normalTail.length - 1]) ? normalTail.pop() : undefined;
+  const exit = isExit(normalTail[normalTail.length - 1])
+    ? normalTail.pop()
+    : undefined;
   tryStatements.push(...normalTail);
 
   const clauses = catches.map((clause) => {
@@ -259,15 +289,24 @@ function structureRange(statements: AstNode[], range: TryRange, boundaries: Set<
   for (const clause of range.clauses) {
     for (const index of bodies.get(clause)!.indexes) consumed.add(index);
   }
-  const catchVariable = clauses[0]?.variable ?? bodies.get(finallyClause!)?.variable;
+  const catchVariable = clauses[0]?.variable ??
+    bodies.get(finallyClause!)?.variable;
   const end = Math.max(range.to, ...clauses.map((c) => c.clause.handler));
   const node = new TryNode(
     [range.from, end],
-    new BlockNode([range.from, range.to], tryStatements.map((stmt) => cloneAst(stmt))),
+    new BlockNode(
+      [range.from, range.to],
+      tryStatements.map((stmt) => cloneAst(stmt)),
+    ),
     catchVariable,
-    clauses.length > 0 ? new BlockNode([clauses[0].clause.handler, end], clauses[0].body) : undefined,
+    clauses.length > 0
+      ? new BlockNode([clauses[0].clause.handler, end], clauses[0].body)
+      : undefined,
     finallyStatements.length > 0
-      ? new BlockNode([finallyClause!.handler, end], finallyStatements.map((stmt) => cloneAst(stmt)))
+      ? new BlockNode(
+        [finallyClause!.handler, end],
+        finallyStatements.map((stmt) => cloneAst(stmt)),
+      )
       : undefined,
     clauses.map(({ clause, body }) => ({
       kind: "catch" as const,

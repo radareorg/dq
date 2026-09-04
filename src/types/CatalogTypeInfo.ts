@@ -7,6 +7,7 @@ export interface TypeCatalog {
   abiScalars?: ReadonlySet<string>;
   pointeeName: (name: string) => string;
   constOnly?: boolean;
+  normalizeBits?: (bits: number) => number;
 }
 
 export function normalizePointerBits(pointerBits: number): number {
@@ -23,7 +24,8 @@ export function catalogTypeInfo(
 ): TypeInfo | undefined {
   const shape = parseCTypeShape(type);
   if (!shape || shape.text === "...") return undefined;
-  const abiBits = normalizePointerBits(pointerBits);
+  const abiBits = catalog.normalizeBits?.(pointerBits) ??
+    normalizePointerBits(pointerBits);
   const base = catalog.constOnly ? shape.constFreeBase : shape.catalogBase;
   let parsed: TypeInfo;
   if (catalog.references.has(base)) {

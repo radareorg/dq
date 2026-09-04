@@ -182,17 +182,26 @@ export class KotlinCodeGenerator implements CodeGenerator {
       for (const param of machineParams) parameterRegisters.push(param.name);
     }
 
-    this.facts = recoverKotlinIdioms(fn, method, parameterRegisters, receiverRegister);
+    this.facts = recoverKotlinIdioms(
+      fn,
+      method,
+      parameterRegisters,
+      receiverRegister,
+    );
     this.returnDescriptor = isConstructor || isClassInit
       ? "V"
-      : method?.returnDescriptor ?? this.descriptorFromCType(sig.returnType?.name);
+      : method?.returnDescriptor ??
+        this.descriptorFromCType(sig.returnType?.name);
     this.returnsUnit = this.returnDescriptor === "V";
 
     const paramTypes = new Map<string, string>();
     if (receiverRegister) {
       this.aliases.set(receiverRegister, "this");
       this.parameterNames.add(receiverRegister);
-      paramTypes.set(receiverRegister, kotlinSourceType(this.currentOwnerDescriptor));
+      paramTypes.set(
+        receiverRegister,
+        kotlinSourceType(this.currentOwnerDescriptor),
+      );
     }
     const extension = this.facts.extensionReceiver;
     const params: string[] = [];
@@ -200,12 +209,15 @@ export class KotlinCodeGenerator implements CodeGenerator {
       const descriptor = method?.parameterDescriptors[index];
       const recovered = this.facts!.parameterNames.get(register);
       const isReceiver = extension === register;
-      const name = isReceiver ? "this" : kotlinIdentifier(recovered ?? register);
+      const name = isReceiver
+        ? "this"
+        : kotlinIdentifier(recovered ?? register);
       this.aliases.set(register, name);
       this.parameterNames.add(register);
       const nullable = !!descriptor && isReferenceDescriptor(descriptor) &&
         !this.facts!.nonNullParameters.has(register) &&
-        !this.hasFlag(fn.name, "private") && !this.hasFlag(fn.name, "synthetic") &&
+        !this.hasFlag(fn.name, "private") &&
+        !this.hasFlag(fn.name, "synthetic") &&
         method?.name !== "<init>";
       const type = descriptor
         ? this.typeText(descriptor, nullable)
@@ -224,7 +236,10 @@ export class KotlinCodeGenerator implements CodeGenerator {
 
     let out = "";
     if (fn.annotation) out += `// ${this.singleLineComment(fn.annotation)}\n`;
-    if (this.hasFlag(fn.name, "synthetic") || isKotlinSyntheticMethod(method?.name || "")) {
+    if (
+      this.hasFlag(fn.name, "synthetic") ||
+      isKotlinSyntheticMethod(method?.name || "")
+    ) {
       out += "// synthetic (compiler-generated)\n";
     }
     if (this.hasFlag(fn.name, "bridge")) out += "// bridge method\n";
@@ -245,20 +260,31 @@ export class KotlinCodeGenerator implements CodeGenerator {
       const statements = [...fn.body.statements];
       expression = undefined;
       if (isClassInit) {
-        head = `${modifiers}init { // static initializer of ${kotlinSimpleName(this.currentOwner)}`;
-        body = this.generateBlock(new BlockNode(fn.body.addrRange, statements), 1, { staticInit: true });
+        head = `${modifiers}init { // static initializer of ${
+          kotlinSimpleName(this.currentOwner)
+        }`;
+        body = this.generateBlock(
+          new BlockNode(fn.body.addrRange, statements),
+          1,
+          { staticInit: true },
+        );
         continue;
       }
       if (isConstructor) {
         const delegation = this.constructorDelegation(statements);
         head = `${modifiers}constructor(${params.join(", ")})${delegation}`;
-        body = this.hoistedDeclarations(1) + this.generateBlock(new BlockNode(fn.body.addrRange, statements), 1);
+        body = this.hoistedDeclarations(1) +
+          this.generateBlock(new BlockNode(fn.body.addrRange, statements), 1);
         continue;
       }
       const receiverType = extension && method
-        ? this.typeText(method.parameterDescriptors[parameterRegisters.indexOf(extension)])
+        ? this.typeText(
+          method.parameterDescriptors[parameterRegisters.indexOf(extension)],
+        )
         : undefined;
-      const nameText = kotlinIdentifier(method?.name || this.methodFromFlag(fn.name));
+      const nameText = kotlinIdentifier(
+        method?.name || this.methodFromFlag(fn.name),
+      );
       const name = receiverType ? `${receiverType}.${nameText}` : nameText;
       const returnType = this.returnsUnit
         ? ""
@@ -266,13 +292,16 @@ export class KotlinCodeGenerator implements CodeGenerator {
       head = `${modifiers}fun ${name}(${params.join(", ")})${returnType}`;
       expression = this.expressionBody(statements);
       body = expression === undefined
-        ? this.hoistedDeclarations(1) + this.generateBlock(new BlockNode(fn.body.addrRange, statements), 1)
+        ? this.hoistedDeclarations(1) +
+          this.generateBlock(new BlockNode(fn.body.addrRange, statements), 1)
         : "";
     }
     if (expression !== undefined) return `${out}${head} = ${expression}\n`;
     if (isClassInit) {
       if (body.trim() === "") {
-        return `${out}// static initializer of ${kotlinSimpleName(this.currentOwner)}: compiler-generated only\n`;
+        return `${out}// static initializer of ${
+          kotlinSimpleName(this.currentOwner)
+        }: compiler-generated only\n`;
       }
       return `${out}${head}\n${body}}\n`;
     }
@@ -305,7 +334,8 @@ export class KotlinCodeGenerator implements CodeGenerator {
   private expressionBody(statements: AstNode[]): string | undefined {
     if (this.returnsUnit) return undefined;
     const real = statements.filter((stmt) =>
-      stmt.kind !== AstKind.VariableDecl || (stmt as VariableDeclNode).initializer
+      stmt.kind !== AstKind.VariableDecl ||
+      (stmt as VariableDeclNode).initializer
     );
     if (real.length !== 1 || real[0].kind !== AstKind.Return) return undefined;
     const expr = (real[0] as ReturnNode).expr as ExprNode | undefined;
@@ -328,10 +358,17 @@ export class KotlinCodeGenerator implements CodeGenerator {
       if (!receiver || this.generateExpression(receiver) !== "this") continue;
       statements.splice(index, 1);
       const args = this.logicalArgs(call as CallExpr, method).args
-        .map((arg, i) => this.generateTyped(arg, kotlinSourceType(method.parameterDescriptors[i])))
+        .map((arg, i) =>
+          this.generateTyped(
+            arg,
+            kotlinSourceType(method.parameterDescriptors[i]),
+          )
+        )
         .join(", ");
       if (method.owner === "java.lang.Object" && !args) return "";
-      return method.owner === this.currentOwner ? ` : this(${args})` : ` : super(${args})`;
+      return method.owner === this.currentOwner
+        ? ` : this(${args})`
+        : ` : super(${args})`;
     }
     return "";
   }
@@ -347,17 +384,34 @@ export class KotlinCodeGenerator implements CodeGenerator {
    * `Any?` variable. Untyped literals (`0`, `1`) join the scalar family.
    */
   private collectLocals(body: BlockNode): void {
-    const writes: Array<{ register: string; type?: string; constant: boolean; value?: unknown; topLevel: boolean }> = [];
+    const writes: Array<
+      {
+        register: string;
+        type?: string;
+        constant: boolean;
+        value?: unknown;
+        topLevel: boolean;
+      }
+    > = [];
     // Statement lists that write / read each register, for hoisting.
     const writeLists = new Map<string, Set<AstNode[]>>();
     const readLists = new Map<string, Set<AstNode[]>>();
     const parentList = new Map<AstNode[], AstNode[] | undefined>();
-    const record = (map: Map<string, Set<AstNode[]>>, register: string, list: AstNode[]) => {
+    const record = (
+      map: Map<string, Set<AstNode[]>>,
+      register: string,
+      list: AstNode[],
+    ) => {
       const set = map.get(register) ?? new Set();
       set.add(list);
       map.set(register, set);
     };
-    const visit = (node: any, topLevel: boolean, list: AstNode[], isTarget = false): void => {
+    const visit = (
+      node: any,
+      topLevel: boolean,
+      list: AstNode[],
+      isTarget = false,
+    ): void => {
       if (!node || typeof node !== "object") return;
       if (Array.isArray(node)) {
         for (const item of node) visit(item, topLevel, list);
@@ -375,21 +429,29 @@ export class KotlinCodeGenerator implements CodeGenerator {
           record(readLists, register, list);
         }
       }
-      if (node.kind === AstKind.Assignment && node.target?.kind === AstKind.VarRef) {
+      if (
+        node.kind === AstKind.Assignment && node.target?.kind === AstKind.VarRef
+      ) {
         const register = (node.target as VarRefExpr).name;
-        const paramType = this.parameterNames.has(register) ? this.families.get(register)?.[0]?.type : undefined;
+        const paramType = this.parameterNames.has(register)
+          ? this.families.get(register)?.[0]?.type
+          : undefined;
         const written = this.valueType(node.value);
         // A parameter register reused for a value of another type is a new
         // local; same-typed writes are plain reassignments of the parameter.
-        const reusesParameter = paramType !== undefined && written !== undefined &&
-          written.replace(/\?$/, "") !== paramType.replace(/\?$/, "") && !this.isUntypedConstant(node.value);
+        const reusesParameter = paramType !== undefined &&
+          written !== undefined &&
+          written.replace(/\?$/, "") !== paramType.replace(/\?$/, "") &&
+          !this.isUntypedConstant(node.value);
         if (!this.parameterNames.has(register) || reusesParameter) {
           record(writeLists, register, list);
           writes.push({
             register,
             type: this.valueType(node.value),
             constant: this.isUntypedConstant(node.value),
-            value: node.value?.kind === AstKind.Const ? (node.value as ConstExpr).value : undefined,
+            value: node.value?.kind === AstKind.Const
+              ? (node.value as ConstExpr).value
+              : undefined,
             topLevel,
           });
         }
@@ -404,7 +466,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
             register: declaration.name,
             type: this.valueType(init),
             constant: this.isUntypedConstant(init),
-            value: init.kind === AstKind.Const ? (init as ConstExpr).value : undefined,
+            value: init.kind === AstKind.Const
+              ? (init as ConstExpr).value
+              : undefined,
             topLevel,
           });
         }
@@ -414,13 +478,20 @@ export class KotlinCodeGenerator implements CodeGenerator {
       const nested = node.kind === AstKind.If || node.kind === AstKind.Loop ||
         node.kind === AstKind.Switch || node.kind === AstKind.Try;
       for (const [key, value] of Object.entries(node)) {
-        if (key === "addrRange" || key === "typeInfo" || key === "annotation") continue;
-        if (value && typeof value === "object") visit(value, topLevel && !nested, list);
+        if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
+          continue;
+        }
+        if (value && typeof value === "object") {
+          visit(value, topLevel && !nested, list);
+        }
       }
     };
     parentList.set(body.statements, undefined);
     visit(body.statements, true, body.statements);
-    const descends = (list: AstNode[] | undefined, ancestor: AstNode[]): boolean => {
+    const descends = (
+      list: AstNode[] | undefined,
+      ancestor: AstNode[],
+    ): boolean => {
       for (let current = list; current; current = parentList.get(current)) {
         if (current === ancestor) return true;
       }
@@ -454,7 +525,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
             name: `${base}_${index + 2}`,
             type,
             writes: list.filter((w) => w.type === type).length,
-            topLevelWrites: list.filter((w) => w.type === type && w.topLevel).length,
+            topLevelWrites: list.filter((w) =>
+              w.type === type && w.topLevel
+            ).length,
             declared: false,
             scalar: SCALARS.has(type.replace(/\?$/, "")),
           };
@@ -462,19 +535,29 @@ export class KotlinCodeGenerator implements CodeGenerator {
         });
         continue;
       }
-      const typed = [...new Set(list.filter((w) => !w.constant && w.type).map((w) => w.type!))];
+      const typed = [
+        ...new Set(
+          list.filter((w) => !w.constant && w.type).map((w) => w.type!),
+        ),
+      ];
       const hasNonZero = list.some((w) => w.constant && w.value !== 0);
       const hasConstants = list.some((w) => w.constant);
-      const hasScalar = typed.some((type) => SCALARS.has(type.replace(/\?$/, "")));
+      const hasScalar = typed.some((type) =>
+        SCALARS.has(type.replace(/\?$/, ""))
+      );
       const types = [...typed];
       // Literals need a scalar home: `0` may be null for a lone reference
       // family, any other literal is a number.
-      if (hasConstants && !hasScalar && (hasNonZero || types.length !== 1)) types.push("Int");
+      if (hasConstants && !hasScalar && (hasNonZero || types.length !== 1)) {
+        types.push("Int");
+      }
       if (types.length === 0) types.push("Int");
       // Name families in order of first write so the earliest local keeps
       // the bare register name.
       const firstWrite = (type: string): number =>
-        list.findIndex((w) => (w.constant ? SCALARS.has(type) : w.type === type));
+        list.findIndex((
+          w,
+        ) => (w.constant ? SCALARS.has(type) : w.type === type));
       types.sort((a, b) => {
         const fa = firstWrite(a);
         const fb = firstWrite(b);
@@ -491,7 +574,12 @@ export class KotlinCodeGenerator implements CodeGenerator {
         scalar: SCALARS.has(type.replace(/\?$/, "")),
       }));
       for (const write of list) {
-        const family = this.pickFamily(families, write.type, write.constant, families[0]);
+        const family = this.pickFamily(
+          families,
+          write.type,
+          write.constant,
+          families[0],
+        );
         family.writes++;
         if (write.topLevel) family.topLevelWrites++;
       }
@@ -511,12 +599,18 @@ export class KotlinCodeGenerator implements CodeGenerator {
       return families.find((family) => family.scalar) ?? live;
     }
     return families.find((family) => family.type === type) ??
-      families.find((family) => family.scalar && SCALARS.has(type.replace(/\?$/, ""))) ??
+      families.find((family) =>
+        family.scalar && SCALARS.has(type.replace(/\?$/, ""))
+      ) ??
       families[0];
   }
 
   /** Family that receives a write of `type` to `register`. */
-  private familyFor(register: string, type: string | undefined, constant: boolean): LocalInfo {
+  private familyFor(
+    register: string,
+    type: string | undefined,
+    constant: boolean,
+  ): LocalInfo {
     const families = this.families.get(register);
     if (!families || families.length === 0) {
       const info: LocalInfo = {
@@ -532,22 +626,33 @@ export class KotlinCodeGenerator implements CodeGenerator {
       this.current.set(register, info);
       return info;
     }
-    return this.pickFamily(families, type, constant, this.current.get(register) ?? families[0]);
+    return this.pickFamily(
+      families,
+      type,
+      constant,
+      this.current.get(register) ?? families[0],
+    );
   }
 
   private isUntypedConstant(node: AstNode | undefined): boolean {
     if (node?.kind !== AstKind.Const) return false;
     const constant = node as ConstExpr;
-    if (typeof constant.value === "string" || constant.literalKind === "class") return false;
-    const annotated = (constant as any).javaType ?? (constant.typeInfo as any)?.name;
-    return !annotated || annotated === "int32_t" || annotated === "int" || annotated === "uint32_t";
+    if (
+      typeof constant.value === "string" || constant.literalKind === "class"
+    ) return false;
+    const annotated = (constant as any).javaType ??
+      (constant.typeInfo as any)?.name;
+    return !annotated || annotated === "int32_t" || annotated === "int" ||
+      annotated === "uint32_t";
   }
 
   /** Kotlin type of an expression when the AST records one. */
   private valueType(node: AstNode | undefined): string | undefined {
     if (!node) return undefined;
     const javaType = (node as any).javaType;
-    if (typeof javaType === "string" && javaType && node.kind !== AstKind.VarRef) {
+    if (
+      typeof javaType === "string" && javaType && node.kind !== AstKind.VarRef
+    ) {
       return kotlinSourceType(javaType);
     }
     switch (node.kind) {
@@ -573,9 +678,15 @@ export class KotlinCodeGenerator implements CodeGenerator {
         const method = parseJavaMethodDescriptor(call.func);
         if (method) {
           const boxing = kotlinBoxingCall(method.owner, method.name);
-          if (boxing === "box") return kotlinSourceType(method.parameterDescriptors[0]);
-          if (boxing === "unbox") return kotlinSourceType(method.returnDescriptor);
-          return method.returnDescriptor === "V" ? undefined : kotlinSourceType(method.returnDescriptor);
+          if (boxing === "box") {
+            return kotlinSourceType(method.parameterDescriptors[0]);
+          }
+          if (boxing === "unbox") {
+            return kotlinSourceType(method.returnDescriptor);
+          }
+          return method.returnDescriptor === "V"
+            ? undefined
+            : kotlinSourceType(method.returnDescriptor);
         }
         break;
       }
@@ -591,18 +702,23 @@ export class KotlinCodeGenerator implements CodeGenerator {
         return this.valueType((node as UnaryExpr).operand);
       case AstKind.Conditional: {
         const conditional = node as ConditionalExpr;
-        return this.valueType(conditional.whenTrue) ?? this.valueType(conditional.whenFalse);
+        return this.valueType(conditional.whenTrue) ??
+          this.valueType(conditional.whenFalse);
       }
       case AstKind.VarRef: {
         const name = (node as VarRefExpr).name;
         const info = this.current.get(name);
         if (info?.type) return info.type;
-        if (typeof javaType === "string" && javaType) return kotlinSourceType(javaType);
+        if (typeof javaType === "string" && javaType) {
+          return kotlinSourceType(javaType);
+        }
         break;
       }
       case AstKind.MemberAccess: {
         const access = node as MemberAccessExpr;
-        if (access.member === "length" || access.member === "size") return "Int";
+        if (access.member === "length" || access.member === "size") {
+          return "Int";
+        }
         break;
       }
     }
@@ -623,7 +739,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
   ): string {
     const enclosing = this.currentList;
     this.currentList = block.statements;
-    if (!this.listParents.has(block.statements)) this.listParents.set(block.statements, enclosing);
+    if (!this.listParents.has(block.statements)) {
+      this.listParents.set(block.statements, enclosing);
+    }
     try {
       return this.generateBlockIn(block, indentLevel, options);
     } finally {
@@ -638,15 +756,26 @@ export class KotlinCodeGenerator implements CodeGenerator {
   ): string {
     let out = "";
     const statements = block.statements;
-    const pending = new Map<string, { statement: AssignmentNode | VariableDeclNode; allocation: CallExpr }>();
-    const pendingName = (entry: { statement: AssignmentNode | VariableDeclNode }): string =>
+    const pending = new Map<
+      string,
+      { statement: AssignmentNode | VariableDeclNode; allocation: CallExpr }
+    >();
+    const pendingName = (
+      entry: { statement: AssignmentNode | VariableDeclNode },
+    ): string =>
       entry.statement.kind === AstKind.VariableDecl
         ? (entry.statement as VariableDeclNode).name
         : this.varName((entry.statement as AssignmentNode).target)!;
     const flush = (name?: string) => {
-      const entries = name ? [pending.get(name)].filter(Boolean) : [...pending.values()];
+      const entries = name
+        ? [pending.get(name)].filter(Boolean)
+        : [...pending.values()];
       for (const allocated of entries) {
-        const text = this.generateAllocationStatement(allocated!.statement, allocated!.allocation, indentLevel);
+        const text = this.generateAllocationStatement(
+          allocated!.statement,
+          allocated!.allocation,
+          indentLevel,
+        );
         if (text) out += text + "\n";
         pending.delete(pendingName(allocated!));
       }
@@ -666,12 +795,24 @@ export class KotlinCodeGenerator implements CodeGenerator {
         const allocated = receiverName ? pending.get(receiverName) : undefined;
         if (allocated) {
           pending.delete(receiverName!);
-          if (options.staticInit && /\$Companion$/.test(constructor.method.owner)) continue;
+          if (
+            options.staticInit && /\$Companion$/.test(constructor.method.owner)
+          ) continue;
           const descriptors = constructor.method.parameterDescriptors;
-          const args = this.logicalArgs(constructor.call, constructor.method).args
-            .map((arg, i) => this.generateTyped(arg, kotlinSourceType(descriptors[i]))).join(", ");
-          const expression = `${this.typeReference(allocated.allocation.allocationType!)}(${args})`;
-          const text = this.generateAllocationStatement(allocated.statement, allocated.allocation, indentLevel, expression);
+          const args = this.logicalArgs(constructor.call, constructor.method)
+            .args
+            .map((arg, i) =>
+              this.generateTyped(arg, kotlinSourceType(descriptors[i]))
+            ).join(", ");
+          const expression = `${
+            this.typeReference(allocated.allocation.allocationType!)
+          }(${args})`;
+          const text = this.generateAllocationStatement(
+            allocated.statement,
+            allocated.allocation,
+            indentLevel,
+            expression,
+          );
           if (text) out += text + "\n";
           continue;
         }
@@ -680,12 +821,20 @@ export class KotlinCodeGenerator implements CodeGenerator {
 
       // Iterator loops consume the `it = x.iterator()` statement before them.
       const next = statements[index + 1];
-      if (next?.kind === AstKind.Loop && this.iteratorLoopInfo(next as LoopNode, stmt)) continue;
+      if (
+        next?.kind === AstKind.Loop &&
+        this.iteratorLoopInfo(next as LoopNode, stmt)
+      ) continue;
       this.recordLengthSource(stmt);
 
       const monitor = this.monitorCall(stmt, "__monitor_enter");
       if (monitor) {
-        const rendered = this.generateSynchronized(statements, index, monitor, indentLevel);
+        const rendered = this.generateSynchronized(
+          statements,
+          index,
+          monitor,
+          indentLevel,
+        );
         if (rendered) {
           out += rendered.text + "\n";
           index = rendered.end;
@@ -695,7 +844,8 @@ export class KotlinCodeGenerator implements CodeGenerator {
 
       const guards = this.guardChain(statements, index);
       if (guards) {
-        out += this.generateGuardWhen(guards.chain, guards.tail, indentLevel) + "\n";
+        out += this.generateGuardWhen(guards.chain, guards.tail, indentLevel) +
+          "\n";
         index = guards.end;
         continue;
       }
@@ -706,11 +856,19 @@ export class KotlinCodeGenerator implements CodeGenerator {
       }
       if (stmt.kind === AstKind.Switch) {
         (this as any).consumedFollower = undefined;
-        out += this.generateSwitch(stmt as SwitchNode, indentLevel, statements[index + 1]) + "\n";
+        out += this.generateSwitch(
+          stmt as SwitchNode,
+          indentLevel,
+          statements[index + 1],
+        ) + "\n";
         if ((this as any).consumedFollower === statements[index + 1]) index++;
         continue;
       }
-      const text = this.renderStatement(stmt, indentLevel, statements[index - 1]);
+      const text = this.renderStatement(
+        stmt,
+        indentLevel,
+        statements[index - 1],
+      );
       if (text !== undefined) out += text + "\n";
     }
     flush();
@@ -731,7 +889,10 @@ export class KotlinCodeGenerator implements CodeGenerator {
       const stmt = statements[index];
       if (stmt.kind !== AstKind.If || (stmt as IfNode).elseBlock) break;
       const last = (stmt as IfNode).thenBlock.statements.slice(-1)[0];
-      if (!(last?.kind === AstKind.Return && (last as ReturnNode).expr) && last?.kind !== AstKind.Throw) break;
+      if (
+        !(last?.kind === AstKind.Return && (last as ReturnNode).expr) &&
+        last?.kind !== AstKind.Throw
+      ) break;
       chain.push(stmt as IfNode);
       index++;
     }
@@ -739,10 +900,17 @@ export class KotlinCodeGenerator implements CodeGenerator {
     // The tail must end the list with a return.
     const tail = statements.slice(index);
     const tailLast = tail[tail.length - 1];
-    if (!(tailLast?.kind === AstKind.Return && (tailLast as ReturnNode).expr) && tailLast?.kind !== AstKind.Throw) {
+    if (
+      !(tailLast?.kind === AstKind.Return && (tailLast as ReturnNode).expr) &&
+      tailLast?.kind !== AstKind.Throw
+    ) {
       return undefined;
     }
-    if (tail.some((stmt) => stmt.kind === AstKind.Label || stmt.kind === AstKind.Goto)) return undefined;
+    if (
+      tail.some((stmt) =>
+        stmt.kind === AstKind.Label || stmt.kind === AstKind.Goto
+      )
+    ) return undefined;
     return { chain, tail, end: statements.length - 1 };
   }
 
@@ -750,9 +918,15 @@ export class KotlinCodeGenerator implements CodeGenerator {
   private smartCasts = new Map<string, string>();
 
   private withSmartCast<T>(condition: ExprNode, render: () => T): T {
-    const binary = condition.kind === AstKind.Binary ? condition as BinaryExpr : undefined;
-    const subject = binary?.op === BinaryOperator.InstanceOf ? this.varName(binary.left) : undefined;
-    const type = binary?.op === BinaryOperator.InstanceOf ? (binary.right as any).typeName : undefined;
+    const binary = condition.kind === AstKind.Binary
+      ? condition as BinaryExpr
+      : undefined;
+    const subject = binary?.op === BinaryOperator.InstanceOf
+      ? this.varName(binary.left)
+      : undefined;
+    const type = binary?.op === BinaryOperator.InstanceOf
+      ? (binary.right as any).typeName
+      : undefined;
     if (!subject || !type) return render();
     const previous = this.smartCasts.get(subject);
     this.smartCasts.set(subject, kotlinSourceType(type));
@@ -764,7 +938,11 @@ export class KotlinCodeGenerator implements CodeGenerator {
     }
   }
 
-  private generateGuardWhen(chainIn: IfNode[], tailIn: AstNode[], indentLevel: number): string {
+  private generateGuardWhen(
+    chainIn: IfNode[],
+    tailIn: AstNode[],
+    indentLevel: number,
+  ): string {
     const pad = this.pad(indentLevel);
     let chain = chainIn;
     let tail = tailIn;
@@ -773,8 +951,16 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const last = chain[chain.length - 1];
     const lastBody = last.thenBlock.statements;
     const positive = this.positiveCondition(last.condition as ExprNode);
-    if (positive && (lastBody.length === 1 && lastBody[0].kind === AstKind.Throw || tail.length === 1)) {
-      const flipped = new IfNode(last.addrRange, positive, new BlockNode(last.addrRange, tail));
+    if (
+      positive &&
+      (lastBody.length === 1 && lastBody[0].kind === AstKind.Throw ||
+        tail.length === 1)
+    ) {
+      const flipped = new IfNode(
+        last.addrRange,
+        positive,
+        new BlockNode(last.addrRange, tail),
+      );
       chain = [...chain.slice(0, -1), flipped];
       tail = lastBody;
     }
@@ -787,14 +973,18 @@ export class KotlinCodeGenerator implements CodeGenerator {
       const arm = new IfNode(
         tail[0].addrRange,
         conditional.condition,
-        new BlockNode(tail[0].addrRange, [new ReturnNode(tail[0].addrRange, conditional.whenTrue)]),
+        new BlockNode(tail[0].addrRange, [
+          new ReturnNode(tail[0].addrRange, conditional.whenTrue),
+        ]),
       );
       chain = [...chain, arm];
       tail = [new ReturnNode(tail[0].addrRange, conditional.whenFalse)];
     }
     const subject = this.whenSubject(chain);
     const snapshot = new Map(this.current);
-    let out = subject ? `${pad}return when (${subject.text}) {\n` : `${pad}return when {\n`;
+    let out = subject
+      ? `${pad}return when (${subject.text}) {\n`
+      : `${pad}return when {\n`;
     for (const node of chain) {
       this.current = new Map(snapshot);
       const label = subject
@@ -813,15 +1003,27 @@ export class KotlinCodeGenerator implements CodeGenerator {
 
   /** `!(a == b)` / `a != b` as `a == b`, else undefined. */
   private positiveCondition(condition: ExprNode): ExprNode | undefined {
-    if (condition.kind === AstKind.Unary && String((condition as UnaryExpr).op) === "!") {
+    if (
+      condition.kind === AstKind.Unary &&
+      String((condition as UnaryExpr).op) === "!"
+    ) {
       const inner = (condition as UnaryExpr).operand as ExprNode;
-      if (inner.kind === AstKind.Binary && (inner as BinaryExpr).op === BinaryOperator.Eq) return inner;
+      if (
+        inner.kind === AstKind.Binary &&
+        (inner as BinaryExpr).op === BinaryOperator.Eq
+      ) return inner;
       return undefined;
     }
     if (condition.kind !== AstKind.Binary) return undefined;
     const binary = condition as BinaryExpr;
     if (binary.op === BinaryOperator.Ne) {
-      const positive = new BinaryExpr(binary.addrRange, BinaryOperator.Eq, binary.left as ExprNode, binary.right as ExprNode, binary.typeInfo);
+      const positive = new BinaryExpr(
+        binary.addrRange,
+        BinaryOperator.Eq,
+        binary.left as ExprNode,
+        binary.right as ExprNode,
+        binary.typeInfo,
+      );
       (positive as any).javaType = (binary as any).javaType;
       return positive;
     }
@@ -830,7 +1032,13 @@ export class KotlinCodeGenerator implements CodeGenerator {
       const left = this.positiveCondition(binary.left as ExprNode);
       const right = this.positiveCondition(binary.right as ExprNode);
       if (left && right) {
-        const positive = new BinaryExpr(binary.addrRange, BinaryOperator.LogOr, left, right, binary.typeInfo);
+        const positive = new BinaryExpr(
+          binary.addrRange,
+          BinaryOperator.LogOr,
+          left,
+          right,
+          binary.typeInfo,
+        );
         (positive as any).javaType = "boolean";
         return positive;
       }
@@ -839,21 +1047,34 @@ export class KotlinCodeGenerator implements CodeGenerator {
   }
 
   /** A when-arm whose last statement's value is the arm's value. */
-  private valueArm(label: string, statements: AstNode[], indentLevel: number): string {
+  private valueArm(
+    label: string,
+    statements: AstNode[],
+    indentLevel: number,
+  ): string {
     const pad = this.pad(indentLevel);
     const last = statements[statements.length - 1];
     const body = statements.slice(0, -1);
     const value = last.kind === AstKind.Return
       ? this.generateReturnValue((last as ReturnNode).expr as ExprNode)
-      : `throw ${this.generateExpression((last as ThrowNode).expr as ExprNode)}`;
+      : `throw ${
+        this.generateExpression((last as ThrowNode).expr as ExprNode)
+      }`;
     if (body.length === 0) return `${pad}${label} -> ${value}\n`;
-    const inner = this.generateBlock(new BlockNode(last.addrRange, body), indentLevel + 1);
-    return `${pad}${label} -> {\n${inner}${this.pad(indentLevel + 1)}${value}\n${pad}}\n`;
+    const inner = this.generateBlock(
+      new BlockNode(last.addrRange, body),
+      indentLevel + 1,
+    );
+    return `${pad}${label} -> {\n${inner}${
+      this.pad(indentLevel + 1)
+    }${value}\n${pad}}\n`;
   }
 
   /** Remember `n = a.size` so `for (i in 0 until n)` can iterate `a`. */
   private recordLengthSource(stmt: AstNode): void {
-    if (stmt.kind !== AstKind.Assignment && stmt.kind !== AstKind.VariableDecl) return;
+    if (
+      stmt.kind !== AstKind.Assignment && stmt.kind !== AstKind.VariableDecl
+    ) return;
     const target = stmt.kind === AstKind.Assignment
       ? this.varName((stmt as AssignmentNode).target)
       : (stmt as VariableDeclNode).name;
@@ -863,7 +1084,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
     if (!target || value?.kind !== AstKind.MemberAccess) return;
     const access = value as MemberAccessExpr;
     const array = this.varName(access.object);
-    if (access.member === "length" && array) this.lengthSources.set(target, array);
+    if (access.member === "length" && array) {
+      this.lengthSources.set(target, array);
+    }
   }
 
   /** `Companion = Owner.Companion(null)` and `INSTANCE = Owner()` are implicit. */
@@ -872,9 +1095,13 @@ export class KotlinCodeGenerator implements CodeGenerator {
       const target = (stmt as AssignmentNode).target;
       if (target.kind === AstKind.MemberAccess && (target as any).staticField) {
         const member = (target as MemberAccessExpr).member;
-        if (["Companion", "INSTANCE", "$ENTRIES", "$VALUES"].includes(member)) return true;
+        if (["Companion", "INSTANCE", "$ENTRIES", "$VALUES"].includes(member)) {
+          return true;
+        }
       }
-      if (target.kind === AstKind.VarRef && (target as any).singleton) return true;
+      if (target.kind === AstKind.VarRef && (target as any).singleton) {
+        return true;
+      }
     }
     if (stmt.kind === AstKind.Return) return !(stmt as ReturnNode).expr;
     return false;
@@ -895,14 +1122,18 @@ export class KotlinCodeGenerator implements CodeGenerator {
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
         const initializer = n.initializer as ExprNode | undefined;
-        if (!initializer) return this.generateHoistedDeclaration(n, indentLevel);
+        if (!initializer) {
+          return this.generateHoistedDeclaration(n, indentLevel);
+        }
         return this.generateLocalWrite(n.name, initializer, indentLevel);
       }
       case AstKind.Return: {
         const n = node as ReturnNode;
         if (this.returnsUnit) {
           if (n.expr?.kind === AstKind.Call) {
-            return `${pad}${this.generateExpression(n.expr as ExprNode)}\n${pad}return`;
+            return `${pad}${
+              this.generateExpression(n.expr as ExprNode)
+            }\n${pad}return`;
           }
           return `${pad}return`;
         }
@@ -918,13 +1149,17 @@ export class KotlinCodeGenerator implements CodeGenerator {
       case AstKind.Goto:
         return `${pad}// goto ${kotlinIdentifier((node as GotoNode).label)}`;
       case AstKind.Throw:
-        return `${pad}throw ${this.generateExpression((node as ThrowNode).expr as ExprNode)}`;
+        return `${pad}throw ${
+          this.generateExpression((node as ThrowNode).expr as ExprNode)
+        }`;
       case AstKind.ExprStmt: {
         const expression = (node as ExprStmtNode).expr as ExprNode;
         const text = this.generateExpression(expression);
         if (expression.kind === AstKind.Call) {
           const func = (expression as CallExpr).func;
-          if (func === "__monitor_enter" || func === "__monitor_exit") return `${pad}// ${text}`;
+          if (func === "__monitor_enter" || func === "__monitor_exit") {
+            return `${pad}// ${text}`;
+          }
           return `${pad}${text}`;
         }
         return `${pad}// ${this.singleLineComment(text)}`;
@@ -933,7 +1168,11 @@ export class KotlinCodeGenerator implements CodeGenerator {
         const n = node as AssignmentNode;
         const value = n.value as ExprNode;
         if (n.target.kind === AstKind.VarRef) {
-          return this.generateLocalWrite((n.target as VarRefExpr).name, value, indentLevel);
+          return this.generateLocalWrite(
+            (n.target as VarRefExpr).name,
+            value,
+            indentLevel,
+          );
         }
         const expected = this.valueType(n.target);
         const valueText = this.generateTyped(value, expected);
@@ -944,23 +1183,39 @@ export class KotlinCodeGenerator implements CodeGenerator {
       case AstKind.If: {
         const n = node as IfNode;
         const snapshot = new Map(this.current);
-        let result = `${pad}if (${this.condition(n.condition as ExprNode)}) {\n`;
-        const arms: Array<{ finals: Map<string, LocalInfo>; fallsThrough: boolean }> = [];
+        let result = `${pad}if (${
+          this.condition(n.condition as ExprNode)
+        }) {\n`;
+        const arms: Array<
+          { finals: Map<string, LocalInfo>; fallsThrough: boolean }
+        > = [];
         result += this.withSmartCast(
           n.condition as ExprNode,
           () => this.generateBlock(n.thenBlock, indentLevel + 1),
         );
-        arms.push({ finals: new Map(this.current), fallsThrough: this.fallsThrough(n.thenBlock) });
+        arms.push({
+          finals: new Map(this.current),
+          fallsThrough: this.fallsThrough(n.thenBlock),
+        });
         result += `${pad}}`;
         if (n.elseBlock) {
           this.current = new Map(snapshot);
-          const only = n.elseBlock.statements.length === 1 ? n.elseBlock.statements[0] : undefined;
+          const only = n.elseBlock.statements.length === 1
+            ? n.elseBlock.statements[0]
+            : undefined;
           if (only?.kind === AstKind.If) {
-            result += ` else ${(this.renderStatement(only, indentLevel) ?? "").trimStart()}`;
+            result += ` else ${
+              (this.renderStatement(only, indentLevel) ?? "").trimStart()
+            }`;
           } else {
-            result += ` else {\n${this.generateBlock(n.elseBlock, indentLevel + 1)}${pad}}`;
+            result += ` else {\n${
+              this.generateBlock(n.elseBlock, indentLevel + 1)
+            }${pad}}`;
           }
-          arms.push({ finals: new Map(this.current), fallsThrough: this.fallsThrough(n.elseBlock) });
+          arms.push({
+            finals: new Map(this.current),
+            fallsThrough: this.fallsThrough(n.elseBlock),
+          });
         } else {
           arms.push({ finals: snapshot, fallsThrough: true });
         }
@@ -977,7 +1232,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
         // Registers the body wrote keep the body's family: the loop is
         // expected to run.
         const bodyFinals = this.lastArmFinals ?? new Map<string, LocalInfo>();
-        for (const [register, info] of bodyFinals) this.current.set(register, info);
+        for (const [register, info] of bodyFinals) {
+          this.current.set(register, info);
+        }
         return text;
       }
       case AstKind.Switch:
@@ -1012,7 +1269,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const voters = arms.filter((arm) => arm.fallsThrough);
     if (voters.length === 0) return joined;
     const registers = new Set<string>();
-    for (const arm of voters) for (const key of arm.finals.keys()) registers.add(key);
+    for (const arm of voters) {
+      for (const key of arm.finals.keys()) registers.add(key);
+    }
     for (const register of registers) {
       const counts = new Map<LocalInfo, number>();
       for (const arm of voters) {
@@ -1037,7 +1296,10 @@ export class KotlinCodeGenerator implements CodeGenerator {
    * block and read after it; a local written once at the top level, or only
    * used as a loop variable, declares itself at its write.
    */
-  private generateHoistedDeclaration(_n: VariableDeclNode, _indentLevel: number): string | undefined {
+  private generateHoistedDeclaration(
+    _n: VariableDeclNode,
+    _indentLevel: number,
+  ): string | undefined {
     // Hoisted declarations are emitted at the function start from the
     // scope analysis; the structurer's placeholder carries no extra fact.
     return undefined;
@@ -1056,23 +1318,34 @@ export class KotlinCodeGenerator implements CodeGenerator {
         if (this.pass === 2 && this.loopVariables.has(info.name)) continue;
         info.declared = true;
         info.declaredIn = undefined;
-        out += `${pad}var ${info.name}: ${this.nullableIfReference(this.typeText(info.type ?? "Any"))}\n`;
+        out += `${pad}var ${info.name}: ${
+          this.nullableIfReference(this.typeText(info.type ?? "Any"))
+        }\n`;
       }
     }
     return out;
   }
 
   /** Declare-on-first-write locals: `val x = ...` then `x = ...`. */
-  private generateLocalWrite(register: string, value: ExprNode, indentLevel: number): string | undefined {
+  private generateLocalWrite(
+    register: string,
+    value: ExprNode,
+    indentLevel: number,
+  ): string | undefined {
     const pad = this.pad(indentLevel);
     const alias = this.aliases.get(register);
-    if (alias === "this") return `${pad}// this = ${this.generateExpression(value)}`;
+    if (alias === "this") {
+      return `${pad}// this = ${this.generateExpression(value)}`;
+    }
     const type = this.valueType(value);
     if (this.parameterNames.has(register)) {
       const param = this.families.get(register)![0];
-      const other = type && type.replace(/\?$/, "") !== (param.type ?? "").replace(/\?$/, "") &&
+      const other = type &&
+          type.replace(/\?$/, "") !== (param.type ?? "").replace(/\?$/, "") &&
           !this.isUntypedConstant(value)
-        ? this.families.get(register)!.find((f) => f !== param && f.type === type)
+        ? this.families.get(register)!.find((f) =>
+          f !== param && f.type === type
+        )
         : undefined;
       if (!other) {
         const text = this.generateTyped(value, param.type);
@@ -1083,7 +1356,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
       this.current.set(register, other);
       if (other.declared) return `${pad}${other.name} = ${text}`;
       other.declared = true;
-      return `${pad}${other.writes > 1 ? "var" : "val"} ${other.name} = ${text}`;
+      return `${pad}${
+        other.writes > 1 ? "var" : "val"
+      } ${other.name} = ${text}`;
     }
     const info = this.familyFor(register, type, this.isUntypedConstant(value));
     // Render the value before the write takes effect: `x = x + 1` reads the
@@ -1091,11 +1366,15 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const text = this.generateTyped(value, info.type);
     const previous = this.current.get(register);
     this.current.set(register, info);
-    if (this.pass === 2 && !this.readNames.has(info.name) && this.isPure(value)) {
+    if (
+      this.pass === 2 && !this.readNames.has(info.name) && this.isPure(value)
+    ) {
       return undefined;
     }
     if (info.declared && this.inScope(info)) {
-      const compound = previous === info ? this.compoundAssignment(info.name, value) : undefined;
+      const compound = previous === info
+        ? this.compoundAssignment(info.name, value)
+        : undefined;
       return `${pad}${compound ?? `${info.name} = ${text}`}`;
     }
     info.declared = true;
@@ -1108,19 +1387,26 @@ export class KotlinCodeGenerator implements CodeGenerator {
   }
 
   /** `x = x + 1` is `x++`; `x = x op c` is `x op= c`. */
-  private compoundAssignment(name: string, value: ExprNode): string | undefined {
+  private compoundAssignment(
+    name: string,
+    value: ExprNode,
+  ): string | undefined {
     if (value.kind !== AstKind.Binary) return undefined;
     const binary = value as BinaryExpr;
     const leftText = this.generateExpression(binary.left as ExprNode);
     if (leftText !== name) return undefined;
     const rightText = this.generateExpression(binary.right as ExprNode);
     const right = binary.right as ExprNode;
-    const literal = right.kind === AstKind.Const ? (right as ConstExpr).value : undefined;
+    const literal = right.kind === AstKind.Const
+      ? (right as ConstExpr).value
+      : undefined;
     switch (binary.op) {
       case BinaryOperator.Add:
         if (literal === 1) return `${name}++`;
         if (literal === -1) return `${name}--`;
-        return typeof literal === "number" && literal < 0 ? `${name} -= ${-literal}` : `${name} += ${rightText}`;
+        return typeof literal === "number" && literal < 0
+          ? `${name} -= ${-literal}`
+          : `${name} += ${rightText}`;
       case BinaryOperator.Sub:
         if (literal === 1) return `${name}--`;
         return `${name} -= ${rightText}`;
@@ -1154,24 +1440,35 @@ export class KotlinCodeGenerator implements CodeGenerator {
     if (!node || typeof node !== "object") return true;
     if (Array.isArray(node)) return node.every((item) => this.isPure(item));
     if (node.kind === AstKind.Call) {
-      return (node as CallExpr).func === "__new_array" || (node as any).arrayLiteral === true;
+      return (node as CallExpr).func === "__new_array" ||
+        (node as any).arrayLiteral === true;
     }
     if (node.kind === AstKind.Deref) return false;
     for (const [key, value] of Object.entries(node)) {
       if (key === "addrRange" || key === "typeInfo") continue;
-      if (value && typeof value === "object" && !this.isPure(value)) return false;
+      if (value && typeof value === "object" && !this.isPure(value)) {
+        return false;
+      }
     }
     return true;
   }
 
   /** `val x: String? = null` needs the type; `val x = 7` does not. */
-  private needsExplicitType(value: ExprNode, type: string | undefined): boolean {
+  private needsExplicitType(
+    value: ExprNode,
+    type: string | undefined,
+  ): boolean {
     if (!type) return false;
     if (value.kind === AstKind.Const) {
       const constant = value as ConstExpr;
-      if (constant.value === 0 && !SCALARS.has(type.replace(/\?$/, ""))) return true;
+      if (constant.value === 0 && !SCALARS.has(type.replace(/\?$/, ""))) {
+        return true;
+      }
       const scalar = kotlinScalarType(type);
-      return scalar !== undefined && !["Int", "Long", "Double", "Float", "Boolean", "Char"].includes(scalar) &&
+      return scalar !== undefined &&
+        !["Int", "Long", "Double", "Float", "Boolean", "Char"].includes(
+          scalar,
+        ) &&
         typeof constant.value === "number";
     }
     return false;
@@ -1187,10 +1484,15 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const text = this.generateTyped(expr, expected);
     // A local of a wider type (Any? from `Iterator.next()`) needs the cast
     // the check-cast performed before the return.
-    if (expr.kind === AstKind.VarRef && isReferenceDescriptor(this.returnDescriptor)) {
+    if (
+      expr.kind === AstKind.VarRef &&
+      isReferenceDescriptor(this.returnDescriptor)
+    ) {
       const actual = this.valueType(expr)?.replace(/\?$/, "");
       if (actual && !isKotlinUpcast(expected, actual) && actual === "Any") {
-        return `${text} as ${this.typeText(this.returnDescriptor, this.facts?.returnsNull)}`;
+        return `${text} as ${
+          this.typeText(this.returnDescriptor, this.facts?.returnsNull)
+        }`;
       }
     }
     return text;
@@ -1200,22 +1502,38 @@ export class KotlinCodeGenerator implements CodeGenerator {
   private generateTyped(expr: ExprNode, expected: string | undefined): string {
     if (expr.kind === AstKind.Conditional && expected) {
       const n = expr as ConditionalExpr;
-      return `if (${this.condition(n.condition)}) ${this.generateTyped(n.whenTrue, expected)} else ${this.generateTyped(n.whenFalse, expected)}`;
+      return `if (${this.condition(n.condition)}) ${
+        this.generateTyped(n.whenTrue, expected)
+      } else ${this.generateTyped(n.whenFalse, expected)}`;
     }
-    if (expr.kind === AstKind.Call && (expr as CallExpr).func === "__elvis" && expected) {
+    if (
+      expr.kind === AstKind.Call && (expr as CallExpr).func === "__elvis" &&
+      expected
+    ) {
       const [value, fallback] = (expr as CallExpr).args;
-      return `${this.generateExpression(value)} ?: ${this.generateTyped(fallback, expected)}`;
+      return `${this.generateExpression(value)} ?: ${
+        this.generateTyped(fallback, expected)
+      }`;
     }
     if (expr.kind === AstKind.Const && expected) {
       const constant = expr as ConstExpr;
       const base = expected.replace(/\?$/, "");
       if (typeof constant.value === "number") {
-        if (constant.value === 0 && !SCALARS.has(base) && base !== "Any" && base !== "Unit") return "null";
-        if (base === "Boolean" && (constant.value === 0 || constant.value === 1)) {
+        if (
+          constant.value === 0 && !SCALARS.has(base) && base !== "Any" &&
+          base !== "Unit"
+        ) return "null";
+        if (
+          base === "Boolean" && (constant.value === 0 || constant.value === 1)
+        ) {
           return constant.value === 1 ? "true" : "false";
         }
-        if (base === "Char" && Number.isInteger(constant.value)) return kotlinCharLiteral(constant.value);
-        if (base === "Long" && Number.isInteger(constant.value)) return `${constant.value}L`;
+        if (base === "Char" && Number.isInteger(constant.value)) {
+          return kotlinCharLiteral(constant.value);
+        }
+        if (base === "Long" && Number.isInteger(constant.value)) {
+          return `${constant.value}L`;
+        }
         if (base === "Float") return this.floatLiteral(constant.value, true);
         if (base === "Double") return this.floatLiteral(constant.value, false);
       }
@@ -1227,47 +1545,71 @@ export class KotlinCodeGenerator implements CodeGenerator {
   //  Control flow
   // ---------------------------------------------------------------------------
 
-  private generateLoop(n: LoopNode, indentLevel: number, previous?: AstNode): string {
+  private generateLoop(
+    n: LoopNode,
+    indentLevel: number,
+    previous?: AstNode,
+  ): string {
     const pad = this.pad(indentLevel);
     switch (n.loopType) {
       case LoopType.DoWhile: {
         const body = this.generateBlock(n.body, indentLevel + 1);
         this.lastArmFinals = new Map(this.current);
-        return `${pad}do {\n${body}${pad}} while (${this.condition(n.condition as ExprNode)})`;
+        return `${pad}do {\n${body}${pad}} while (${
+          this.condition(n.condition as ExprNode)
+        })`;
       }
       case LoopType.While: {
         const iterator = this.iteratorLoopInfo(n, previous);
         if (iterator) {
-          const info = this.familyFor(iterator.element, iterator.elementType, false);
+          const info = this.familyFor(
+            iterator.element,
+            iterator.elementType,
+            false,
+          );
           info.declared = true;
           this.current.set(iterator.element, info);
           this.loopVariables.add(info.name);
           const source = this.generateExpression(iterator.source);
-          return `${pad}for (${info.name} in ${source}) {\n${this.generateBlock(iterator.body, indentLevel + 1)}${pad}}`;
+          return `${pad}for (${info.name} in ${source}) {\n${
+            this.generateBlock(iterator.body, indentLevel + 1)
+          }${pad}}`;
         }
-        return `${pad}while (${this.condition(n.condition as ExprNode)}) {\n${this.generateBlock(n.body, indentLevel + 1)}${pad}}`;
+        return `${pad}while (${this.condition(n.condition as ExprNode)}) {\n${
+          this.generateBlock(n.body, indentLevel + 1)
+        }${pad}}`;
       }
       case LoopType.For: {
         const range = this.rangeLoop(n);
         if (range) {
-          return `${pad}for (${range.header}) {\n${this.generateBlock(range.body, indentLevel + 1)}${pad}}`;
+          return `${pad}for (${range.header}) {\n${
+            this.generateBlock(range.body, indentLevel + 1)
+          }${pad}}`;
         }
         // No C-style for in Kotlin: init before, iteration at the body end.
         let out = "";
         if (n.init) out += this.inlineStatement(n.init, indentLevel);
-        out += `${pad}while (${n.condition ? this.condition(n.condition as ExprNode) : "true"}) {\n`;
+        out += `${pad}while (${
+          n.condition ? this.condition(n.condition as ExprNode) : "true"
+        }) {\n`;
         out += this.generateBlock(n.body, indentLevel + 1);
         if (n.iter) out += this.inlineStatement(n.iter, indentLevel + 1);
         out += `${pad}}`;
         return out;
       }
       case LoopType.ForIn:
-        return `${pad}for (${this.generateExpression(n.iterationVariable as ExprNode)} in ${this.generateExpression(n.iterable as ExprNode)}) {\n${this.generateBlock(n.body, indentLevel + 1)}${pad}}`;
+        return `${pad}for (${
+          this.generateExpression(n.iterationVariable as ExprNode)
+        } in ${this.generateExpression(n.iterable as ExprNode)}) {\n${
+          this.generateBlock(n.body, indentLevel + 1)
+        }${pad}}`;
     }
   }
 
   private inlineStatement(node: AstNode, indentLevel: number): string {
-    const statements = node.kind === AstKind.Block ? (node as BlockNode).statements : [node];
+    const statements = node.kind === AstKind.Block
+      ? (node as BlockNode).statements
+      : [node];
     return statements.map((stmt) => {
       const text = this.renderStatement(stmt, indentLevel);
       return text === undefined ? "" : text + "\n";
@@ -1279,10 +1621,18 @@ export class KotlinCodeGenerator implements CodeGenerator {
    * `i <= b` is `a..b`, decrements are `downTo`, other strides are `step`.
    * When the body only reads `arr[i]` into one local, iterate the array.
    */
-  private rangeLoop(n: LoopNode): { header: string; body: BlockNode } | undefined {
-    const init = n.init?.kind === AstKind.Assignment ? n.init as AssignmentNode : undefined;
-    const iter = n.iter?.kind === AstKind.Assignment ? n.iter as AssignmentNode : undefined;
-    const condition = n.condition?.kind === AstKind.Binary ? n.condition as BinaryExpr : undefined;
+  private rangeLoop(
+    n: LoopNode,
+  ): { header: string; body: BlockNode } | undefined {
+    const init = n.init?.kind === AstKind.Assignment
+      ? n.init as AssignmentNode
+      : undefined;
+    const iter = n.iter?.kind === AstKind.Assignment
+      ? n.iter as AssignmentNode
+      : undefined;
+    const condition = n.condition?.kind === AstKind.Binary
+      ? n.condition as BinaryExpr
+      : undefined;
     if (!init || !iter || !condition) return undefined;
     const variable = this.varName(init.target);
     if (!variable || this.varName(iter.target) !== variable) return undefined;
@@ -1298,8 +1648,12 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const name = info.name;
     let header: string | undefined;
     if (step > 0) {
-      if (condition.op === BinaryOperator.Lt || condition.op === BinaryOperator.Ne) {
-        const arrayLoop = step === 1 ? this.arrayElementLoop(n, variable, bound, init.value as ExprNode) : undefined;
+      if (
+        condition.op === BinaryOperator.Lt || condition.op === BinaryOperator.Ne
+      ) {
+        const arrayLoop = step === 1
+          ? this.arrayElementLoop(n, variable, bound, init.value as ExprNode)
+          : undefined;
         if (arrayLoop) return arrayLoop;
         header = `${name} in ${start} until ${this.generateExpression(bound)}`;
       } else if (condition.op === BinaryOperator.Le) {
@@ -1310,7 +1664,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
       if (condition.op === BinaryOperator.Ge) {
         header = `${name} in ${start} downTo ${this.generateExpression(bound)}`;
       } else if (condition.op === BinaryOperator.Gt) {
-        const boundValue = bound.kind === AstKind.Const ? (bound as ConstExpr).value : undefined;
+        const boundValue = bound.kind === AstKind.Const
+          ? (bound as ConstExpr).value
+          : undefined;
         const lowered = typeof boundValue === "number"
           ? String(boundValue + 1)
           : `${this.generateExpression(bound)} + 1`;
@@ -1329,9 +1685,14 @@ export class KotlinCodeGenerator implements CodeGenerator {
     bound: ExprNode,
     start: ExprNode,
   ): { header: string; body: BlockNode } | undefined {
-    if (start.kind !== AstKind.Const || (start as ConstExpr).value !== 0) return undefined;
+    if (start.kind !== AstKind.Const || (start as ConstExpr).value !== 0) {
+      return undefined;
+    }
     let array: string | undefined;
-    if (bound.kind === AstKind.MemberAccess && (bound as MemberAccessExpr).member === "length") {
+    if (
+      bound.kind === AstKind.MemberAccess &&
+      (bound as MemberAccessExpr).member === "length"
+    ) {
       array = this.varName((bound as MemberAccessExpr).object);
     } else if (bound.kind === AstKind.VarRef) {
       array = this.lengthSources.get((bound as VarRefExpr).name);
@@ -1343,14 +1704,23 @@ export class KotlinCodeGenerator implements CodeGenerator {
       const element = this.varName(assignment.target);
       if (element && assignment.value.kind === AstKind.ArrayAccess) {
         const access = assignment.value as ArrayAccessExpr;
-        if (this.varName(access.array) === array && this.varName(access.index) === index) {
-          const rest = new BlockNode(n.body.addrRange, n.body.statements.slice(1));
+        if (
+          this.varName(access.array) === array &&
+          this.varName(access.index) === index
+        ) {
+          const rest = new BlockNode(
+            n.body.addrRange,
+            n.body.statements.slice(1),
+          );
           if (this.countRefs(rest, index) === 0) {
             const info = this.familyFor(element, this.valueType(access), false);
             info.declared = true;
             this.current.set(element, info);
             this.loopVariables.add(info.name);
-            return { header: `${info.name} in ${this.localName(array)}`, body: rest };
+            return {
+              header: `${info.name} in ${this.localName(array)}`,
+              body: rest,
+            };
           }
         }
       }
@@ -1368,24 +1738,43 @@ export class KotlinCodeGenerator implements CodeGenerator {
 
   private countArrayReads(node: any, array: string, index: string): number {
     if (!node || typeof node !== "object") return 0;
-    if (Array.isArray(node)) return node.reduce((sum, item) => sum + this.countArrayReads(item, array, index), 0);
-    if (node.kind === AstKind.ArrayAccess && this.varName(node.array) === array && this.varName(node.index) === index) {
+    if (Array.isArray(node)) {
+      return node.reduce(
+        (sum, item) => sum + this.countArrayReads(item, array, index),
+        0,
+      );
+    }
+    if (
+      node.kind === AstKind.ArrayAccess && this.varName(node.array) === array &&
+      this.varName(node.index) === index
+    ) {
       return 1;
     }
     let count = 0;
     for (const [key, value] of Object.entries(node)) {
       if (key === "addrRange" || key === "typeInfo") continue;
-      if (value && typeof value === "object") count += this.countArrayReads(value, array, index);
+      if (value && typeof value === "object") {
+        count += this.countArrayReads(value, array, index);
+      }
     }
     return count;
   }
 
-  private replaceArrayReads(node: any, array: string, index: string, element: string): void {
+  private replaceArrayReads(
+    node: any,
+    array: string,
+    index: string,
+    element: string,
+  ): void {
     if (!node || typeof node !== "object") return;
     if (Array.isArray(node)) {
       for (let i = 0; i < node.length; i++) {
         const item = node[i];
-        if (item?.kind === AstKind.ArrayAccess && this.varName(item.array) === array && this.varName(item.index) === index) {
+        if (
+          item?.kind === AstKind.ArrayAccess &&
+          this.varName(item.array) === array &&
+          this.varName(item.index) === index
+        ) {
           node[i] = new VarRefExpr(item.addrRange, element, item.typeInfo);
         } else {
           this.replaceArrayReads(item, array, index, element);
@@ -1396,9 +1785,16 @@ export class KotlinCodeGenerator implements CodeGenerator {
     for (const [key, value] of Object.entries(node)) {
       if (key === "addrRange" || key === "typeInfo") continue;
       if (value && typeof value === "object") {
-        if ((value as any).kind === AstKind.ArrayAccess && this.varName((value as any).array) === array &&
-          this.varName((value as any).index) === index) {
-          node[key] = new VarRefExpr((value as any).addrRange, element, (value as any).typeInfo);
+        if (
+          (value as any).kind === AstKind.ArrayAccess &&
+          this.varName((value as any).array) === array &&
+          this.varName((value as any).index) === index
+        ) {
+          node[key] = new VarRefExpr(
+            (value as any).addrRange,
+            element,
+            (value as any).typeInfo,
+          );
         } else {
           this.replaceArrayReads(value, array, index, element);
         }
@@ -1408,7 +1804,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
 
   private freshName(base: string): string {
     const taken = new Set<string>([...this.aliases.values()]);
-    for (const list of this.families.values()) for (const info of list) taken.add(info.name);
+    for (const list of this.families.values()) {
+      for (const info of list) taken.add(info.name);
+    }
     if (!taken.has(base)) return base;
     for (let n = 2;; n++) if (!taken.has(`${base}${n}`)) return `${base}${n}`;
   }
@@ -1417,7 +1815,10 @@ export class KotlinCodeGenerator implements CodeGenerator {
     if (value.kind !== AstKind.Binary) return undefined;
     const binary = value as BinaryExpr;
     if (this.varName(binary.left) !== variable) return undefined;
-    if (binary.right.kind !== AstKind.Const || typeof (binary.right as ConstExpr).value !== "number") return undefined;
+    if (
+      binary.right.kind !== AstKind.Const ||
+      typeof (binary.right as ConstExpr).value !== "number"
+    ) return undefined;
     const amount = (binary.right as ConstExpr).value as number;
     if (binary.op === BinaryOperator.Add) return amount;
     if (binary.op === BinaryOperator.Sub) return -amount;
@@ -1431,10 +1832,17 @@ export class KotlinCodeGenerator implements CodeGenerator {
   private iteratorLoopInfo(
     n: LoopNode,
     previous: AstNode | undefined,
-  ): { element: string; elementType?: string; source: ExprNode; body: BlockNode } | undefined {
+  ): {
+    element: string;
+    elementType?: string;
+    source: ExprNode;
+    body: BlockNode;
+  } | undefined {
     if (n.loopType !== LoopType.While || !n.condition) return undefined;
     const call = this.unwrapTruth(n.condition as ExprNode);
-    const method = call?.kind === AstKind.Call ? parseJavaMethodDescriptor((call as CallExpr).func) : undefined;
+    const method = call?.kind === AstKind.Call
+      ? parseJavaMethodDescriptor((call as CallExpr).func)
+      : undefined;
     if (!method || method.name !== "hasNext") return undefined;
     const iterator = this.varName((call as CallExpr).args[0]);
     const first = n.body.statements[0];
@@ -1442,13 +1850,19 @@ export class KotlinCodeGenerator implements CodeGenerator {
     if (first?.kind !== AstKind.Assignment) {
       // `it.next()` folded into its single use: name the element ourselves.
       const nextCalls = this.collectNextCalls(n.body, iterator);
-      if (nextCalls.length !== 1 || this.countRefs(n.body, iterator) !== 1) return undefined;
+      if (nextCalls.length !== 1 || this.countRefs(n.body, iterator) !== 1) {
+        return undefined;
+      }
       const source = this.iteratorSourceOf(previous, iterator);
       if (!source) return undefined;
       const element = this.freshName("item");
       const body = cloneAst(n.body);
       const [only] = this.collectNextCalls(body, iterator);
-      this.replaceNode(body, only, new VarRefExpr(only.addrRange, element, only.typeInfo));
+      this.replaceNode(
+        body,
+        only,
+        new VarRefExpr(only.addrRange, element, only.typeInfo),
+      );
       return { element, elementType: this.valueType(only), source, body };
     }
     const assignment = first as AssignmentNode;
@@ -1456,7 +1870,10 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const next = produced.kind === AstKind.Call
       ? parseJavaMethodDescriptor((produced as CallExpr).func)
       : undefined;
-    if (!next || next.name !== "next" || this.varName((produced as CallExpr).args[0]) !== iterator) {
+    if (
+      !next || next.name !== "next" ||
+      this.varName((produced as CallExpr).args[0]) !== iterator
+    ) {
       return undefined;
     }
     const element = this.varName(assignment.target);
@@ -1465,21 +1882,37 @@ export class KotlinCodeGenerator implements CodeGenerator {
     if (this.countRefs(rest, iterator) > 0) return undefined;
     const source = this.iteratorSourceOf(previous, iterator);
     if (!source) return undefined;
-    return { element, elementType: this.valueType(assignment.value), source, body: rest };
+    return {
+      element,
+      elementType: this.valueType(assignment.value),
+      source,
+      body: rest,
+    };
   }
 
   /** `it = x.iterator()` right before the loop names the iterable. */
-  private iteratorSourceOf(previous: AstNode | undefined, iterator: string): ExprNode | undefined {
+  private iteratorSourceOf(
+    previous: AstNode | undefined,
+    iterator: string,
+  ): ExprNode | undefined {
     let source: ExprNode | undefined;
-    if (previous?.kind === AstKind.Assignment || previous?.kind === AstKind.VariableDecl) {
+    if (
+      previous?.kind === AstKind.Assignment ||
+      previous?.kind === AstKind.VariableDecl
+    ) {
       const target = previous.kind === AstKind.Assignment
         ? this.varName((previous as AssignmentNode).target)
         : (previous as VariableDeclNode).name;
       const value = previous.kind === AstKind.Assignment
         ? (previous as AssignmentNode).value
         : (previous as VariableDeclNode).initializer;
-      const producer = value?.kind === AstKind.Call ? parseJavaMethodDescriptor((value as CallExpr).func) : undefined;
-      if (target === iterator && producer?.name === "iterator" && producer.parameterDescriptors.length === 0) {
+      const producer = value?.kind === AstKind.Call
+        ? parseJavaMethodDescriptor((value as CallExpr).func)
+        : undefined;
+      if (
+        target === iterator && producer?.name === "iterator" &&
+        producer.parameterDescriptors.length === 0
+      ) {
         source = this.stripCasts((value as CallExpr).args[0]);
       }
     }
@@ -1496,7 +1929,10 @@ export class KotlinCodeGenerator implements CodeGenerator {
       }
       if (n.kind === AstKind.Call) {
         const method = parseJavaMethodDescriptor((n as CallExpr).func);
-        if (method?.name === "next" && this.varName((n as CallExpr).args[0]) === iterator) out.push(n);
+        if (
+          method?.name === "next" &&
+          this.varName((n as CallExpr).args[0]) === iterator
+        ) out.push(n);
       }
       for (const [key, value] of Object.entries(n)) {
         if (key === "addrRange" || key === "typeInfo") continue;
@@ -1519,38 +1955,59 @@ export class KotlinCodeGenerator implements CodeGenerator {
     for (const [key, value] of Object.entries(root)) {
       if (key === "addrRange" || key === "typeInfo") continue;
       if (value === target) root[key] = replacement;
-      else if (value && typeof value === "object") this.replaceNode(value, target, replacement);
+      else if (value && typeof value === "object") {
+        this.replaceNode(value, target, replacement);
+      }
     }
   }
 
   private stripCasts(node: ExprNode): ExprNode {
     let current = node;
-    while (current.kind === AstKind.Cast) current = (current as CastExpr).expr as ExprNode;
+    while (current.kind === AstKind.Cast) {
+      current = (current as CastExpr).expr as ExprNode;
+    }
     return current;
   }
 
   private unwrapTruth(expr: ExprNode): ExprNode {
     if (expr.kind === AstKind.Binary) {
       const binary = expr as BinaryExpr;
-      if (binary.op === BinaryOperator.Ne && binary.right.kind === AstKind.Const && (binary.right as ConstExpr).value === 0) {
+      if (
+        binary.op === BinaryOperator.Ne &&
+        binary.right.kind === AstKind.Const &&
+        (binary.right as ConstExpr).value === 0
+      ) {
         return binary.left as ExprNode;
       }
     }
     return expr;
   }
 
-  private generateSwitch(n: SwitchNode, indentLevel: number, follower?: AstNode): string {
+  private generateSwitch(
+    n: SwitchNode,
+    indentLevel: number,
+    follower?: AstNode,
+  ): string {
     const pad = this.pad(indentLevel);
     const subject = this.generateExpression(n.expr as ExprNode);
     const snapshot = new Map(this.current);
-    const arms: Array<{ finals: Map<string, LocalInfo>; fallsThrough: boolean }> = [];
+    const arms: Array<
+      { finals: Map<string, LocalInfo>; fallsThrough: boolean }
+    > = [];
     // `x = E` in every arm followed by `return x` is a when-expression.
     const assigned = this.switchAssignsOne(n);
     let result = "";
-    if (assigned && follower?.kind === AstKind.Return && this.varName((follower as ReturnNode).expr) === assigned) {
+    if (
+      assigned && follower?.kind === AstKind.Return &&
+      this.varName((follower as ReturnNode).expr) === assigned
+    ) {
       result = `${pad}return when (${subject}) {\n`;
     } else if (assigned) {
-      const info = this.familyFor(assigned, this.valueType(this.switchArmValue(n.cases[0])), false);
+      const info = this.familyFor(
+        assigned,
+        this.valueType(this.switchArmValue(n.cases[0])),
+        false,
+      );
       const keyword = info.declared ? "" : info.writes > 1 ? "var " : "val ";
       info.declared = true;
       this.current.set(assigned, info);
@@ -1566,29 +2023,48 @@ export class KotlinCodeGenerator implements CodeGenerator {
       const head = labels.includes("else") ? "else" : labels.join(", ");
       labels = [];
       this.current = new Map(snapshot);
-      const body = branch.body.statements.filter((stmt) => stmt.kind !== AstKind.Break);
+      const body = branch.body.statements.filter((stmt) =>
+        stmt.kind !== AstKind.Break
+      );
       if (assigned) {
         const value = this.switchArmValue(branch);
         if (value) {
           const info = this.familyFor(assigned, this.valueType(value), false);
-          result += `${this.pad(indentLevel + 1)}${head} -> ${this.generateTyped(value, info.type)}\n`;
+          result += `${this.pad(indentLevel + 1)}${head} -> ${
+            this.generateTyped(value, info.type)
+          }\n`;
         } else {
-          result += this.whenArm(head, new BlockNode(branch.body.addrRange, body), indentLevel + 1);
+          result += this.whenArm(
+            head,
+            new BlockNode(branch.body.addrRange, body),
+            indentLevel + 1,
+          );
         }
       } else {
-        result += this.whenArm(head, new BlockNode(branch.body.addrRange, body), indentLevel + 1);
+        result += this.whenArm(
+          head,
+          new BlockNode(branch.body.addrRange, body),
+          indentLevel + 1,
+        );
       }
       const last = body[body.length - 1];
       arms.push({
         finals: new Map(this.current),
-        fallsThrough: !(last?.kind === AstKind.Return || last?.kind === AstKind.Throw),
+        fallsThrough:
+          !(last?.kind === AstKind.Return || last?.kind === AstKind.Throw),
       });
     }
     this.current = this.joinFamilies(snapshot, arms);
     if (assigned) {
-      const info = this.familyFor(assigned, this.valueType(this.switchArmValue(n.cases[0])), false);
+      const info = this.familyFor(
+        assigned,
+        this.valueType(this.switchArmValue(n.cases[0])),
+        false,
+      );
       this.current.set(assigned, info);
-      (this as any).consumedFollower = result.startsWith(`${pad}return`) ? follower : undefined;
+      (this as any).consumedFollower = result.startsWith(`${pad}return`)
+        ? follower
+        : undefined;
     }
     return result + `${pad}}`;
   }
@@ -1597,7 +2073,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
   private switchAssignsOne(n: SwitchNode): string | undefined {
     let name: string | undefined;
     for (const branch of n.cases) {
-      const body = branch.body.statements.filter((stmt) => stmt.kind !== AstKind.Break);
+      const body = branch.body.statements.filter((stmt) =>
+        stmt.kind !== AstKind.Break
+      );
       if (body.length === 0) continue;
       if (body.length === 1 && body[0].kind === AstKind.Throw) continue;
       if (body.length === 1 && body[0].kind === AstKind.Assignment) {
@@ -1613,7 +2091,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
   }
 
   private switchArmValue(branch: SwitchCase): ExprNode | undefined {
-    const body = branch.body.statements.filter((stmt) => stmt.kind !== AstKind.Break);
+    const body = branch.body.statements.filter((stmt) =>
+      stmt.kind !== AstKind.Break
+    );
     if (body.length === 1 && body[0].kind === AstKind.Assignment) {
       return (body[0] as AssignmentNode).value as ExprNode;
     }
@@ -1657,21 +2137,33 @@ export class KotlinCodeGenerator implements CodeGenerator {
       );
     }
     const last = chain[chain.length - 1];
-    if (last.elseBlock) out += this.whenArm("else", last.elseBlock, indentLevel + 1);
+    if (last.elseBlock) {
+      out += this.whenArm("else", last.elseBlock, indentLevel + 1);
+    }
     return out + `${pad}}`;
   }
 
-  private whenArm(label: string, block: BlockNode, indentLevel: number): string {
+  private whenArm(
+    label: string,
+    block: BlockNode,
+    indentLevel: number,
+  ): string {
     const pad = this.pad(indentLevel);
     if (block.statements.length === 1) {
       const only = this.renderStatement(block.statements[0], 0);
-      if (only !== undefined && !only.includes("\n")) return `${pad}${label} -> ${only}\n`;
+      if (only !== undefined && !only.includes("\n")) {
+        return `${pad}${label} -> ${only}\n`;
+      }
     }
-    return `${pad}${label} -> {\n${this.generateBlock(block, indentLevel + 1)}${pad}}\n`;
+    return `${pad}${label} -> {\n${
+      this.generateBlock(block, indentLevel + 1)
+    }${pad}}\n`;
   }
 
   /** Every arm compares the same variable with a constant: `when (x)`. */
-  private whenSubject(chain: IfNode[]): { name: string; text: string } | undefined {
+  private whenSubject(
+    chain: IfNode[],
+  ): { name: string; text: string } | undefined {
     if (chain.length < 2) return undefined;
     let subject: string | undefined;
     for (const node of chain) {
@@ -1694,14 +2186,20 @@ export class KotlinCodeGenerator implements CodeGenerator {
       return left && left === right ? left : undefined;
     }
     if (binary.op === BinaryOperator.LogAnd) {
-      const range = this.rangeCheck(binary.left as ExprNode, binary.right as ExprNode);
-      return range ? range.split(" ")[0] && this.rangeSubject(binary) : undefined;
+      const range = this.rangeCheck(
+        binary.left as ExprNode,
+        binary.right as ExprNode,
+      );
+      return range
+        ? range.split(" ")[0] && this.rangeSubject(binary)
+        : undefined;
     }
     const left = this.varName(binary.left);
     if (!left) return undefined;
     if (binary.op === BinaryOperator.Eq) {
       const right = binary.right as ExprNode;
-      return right.kind === AstKind.Const || right.kind === AstKind.MemberAccess || right.kind === AstKind.VarRef
+      return right.kind === AstKind.Const ||
+          right.kind === AstKind.MemberAccess || right.kind === AstKind.VarRef
         ? left
         : undefined;
     }
@@ -1715,7 +2213,8 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const sides = [(lower as BinaryExpr).left, (lower as BinaryExpr).right];
     const upper = binary.right as ExprNode;
     if (upper.kind !== AstKind.Binary) return undefined;
-    const upperSides = [(upper as BinaryExpr).left, (upper as BinaryExpr).right].map((s) => this.varName(s));
+    const upperSides = [(upper as BinaryExpr).left, (upper as BinaryExpr).right]
+      .map((s) => this.varName(s));
     for (const side of sides) {
       const name = this.varName(side);
       if (name && upperSides.includes(name)) return name;
@@ -1729,28 +2228,71 @@ export class KotlinCodeGenerator implements CodeGenerator {
       return `is ${this.generateExpression(binary.right as ExprNode)}`;
     }
     if (binary.op === BinaryOperator.LogOr) {
-      return `${this.whenLabel(binary.left as ExprNode, subject)}, ${this.whenLabel(binary.right as ExprNode, subject)}`;
+      return `${this.whenLabel(binary.left as ExprNode, subject)}, ${
+        this.whenLabel(binary.right as ExprNode, subject)
+      }`;
     }
     if (binary.op === BinaryOperator.LogAnd) {
-      const range = this.rangeCheck(binary.left as ExprNode, binary.right as ExprNode);
+      const range = this.rangeCheck(
+        binary.left as ExprNode,
+        binary.right as ExprNode,
+      );
       if (range) return range.replace(/^[^ ]+ /, "");
     }
-    return this.generateTyped(binary.right as ExprNode, this.current.get(subject)?.type);
+    return this.generateTyped(
+      binary.right as ExprNode,
+      this.current.get(subject)?.type,
+    );
   }
 
   private generateTry(n: TryNode, indentLevel: number): string {
     const pad = this.pad(indentLevel);
-    let out = `${pad}try {\n${this.generateBlock(n.tryBlock, indentLevel + 1)}${pad}}`;
-    const clauses = n.catchClauses.length > 0 ? n.catchClauses : [{} as (typeof n.catchClauses)[number]];
-    const variable = kotlinIdentifier(n.catchVariable || "e");
+    let out = `${pad}try {\n${
+      this.generateBlock(n.tryBlock, indentLevel + 1)
+    }${pad}}`;
+    const clauses = n.catchClauses.length > 0
+      ? n.catchClauses
+      : [{} as (typeof n.catchClauses)[number]];
     for (const clause of clauses) {
-      const type = clause.catchAll || !clause.type ? "Throwable" : this.typeText(clause.type);
+      const type = clause.catchAll || !clause.type
+        ? "Throwable"
+        : this.typeText(clause.type);
       const body = clause.body ?? n.catchBlock;
       if (!body) continue;
-      out += ` catch (${variable}: ${type}) {\n${this.generateBlock(body, indentLevel + 1)}${pad}}`;
+      // The catch parameter is a local of the clause's type: the register may
+      // also carry other values elsewhere, so it gets its own family.
+      const register = n.catchVariable;
+      let variable = kotlinIdentifier(register || "e");
+      if (register && !this.parameterNames.has(register)) {
+        const families = this.families.get(register) ?? [];
+        let info = families.find((family) => family.type === type);
+        if (!info) {
+          info = {
+            register,
+            name: families.length === 0
+              ? kotlinIdentifier(register)
+              : `${kotlinIdentifier(register)}_${families.length + 1}`,
+            type,
+            writes: 0,
+            topLevelWrites: 0,
+            declared: true,
+            scalar: false,
+          };
+          families.push(info);
+          this.families.set(register, families);
+        }
+        info.declared = true;
+        this.current.set(register, info);
+        variable = info.name;
+      }
+      out += ` catch (${variable}: ${type}) {\n${
+        this.generateBlock(body, indentLevel + 1)
+      }${pad}}`;
     }
     if (n.finallyBlock) {
-      out += ` finally {\n${this.generateBlock(n.finallyBlock, indentLevel + 1)}${pad}}`;
+      out += ` finally {\n${
+        this.generateBlock(n.finallyBlock, indentLevel + 1)
+      }${pad}}`;
     }
     return out;
   }
@@ -1758,7 +2300,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
   private monitorCall(stmt: AstNode, name: string): ExprNode | undefined {
     if (stmt.kind !== AstKind.ExprStmt) return undefined;
     const call = (stmt as ExprStmtNode).expr;
-    if (call.kind !== AstKind.Call || (call as CallExpr).func !== name) return undefined;
+    if (call.kind !== AstKind.Call || (call as CallExpr).func !== name) {
+      return undefined;
+    }
     return (call as CallExpr).args[0];
   }
 
@@ -1784,26 +2328,48 @@ export class KotlinCodeGenerator implements CodeGenerator {
       };
       const body = region.tryBlock.statements.filter((stmt) => !releases(stmt));
       const trailing = body[body.length - 1];
-      if (trailing?.kind === AstKind.Return && !(trailing as ReturnNode).expr && statements.length === start + 2) {
+      if (
+        trailing?.kind === AstKind.Return && !(trailing as ReturnNode).expr &&
+        statements.length === start + 2
+      ) {
         body.pop();
       }
-      const finallyRest = (region.finallyBlock?.statements ?? []).filter((stmt) => !releases(stmt));
+      const finallyRest = (region.finallyBlock?.statements ?? []).filter((
+        stmt,
+      ) => !releases(stmt));
       const block = new BlockNode(region.tryBlock.addrRange, body);
-      let text = `${pad}synchronized(${lockText}) {\n${this.generateBlock(block, indentLevel + 1)}${pad}}`;
+      let text = `${pad}synchronized(${lockText}) {\n${
+        this.generateBlock(block, indentLevel + 1)
+      }${pad}}`;
       if (region.catchClauses.length > 0 || finallyRest.length > 0) {
         // Other handlers stay as a try around the synchronized body.
-        const inner = new TryNode(region.addrRange, block, region.catchVariable, region.catchBlock,
-          finallyRest.length > 0 ? new BlockNode(region.addrRange, finallyRest) : undefined, region.catchClauses);
-        text = `${pad}synchronized(${lockText}) {\n${this.generateTry(inner, indentLevel + 1)}\n${pad}}`;
+        const inner = new TryNode(
+          region.addrRange,
+          block,
+          region.catchVariable,
+          region.catchBlock,
+          finallyRest.length > 0
+            ? new BlockNode(region.addrRange, finallyRest)
+            : undefined,
+          region.catchClauses,
+        );
+        text = `${pad}synchronized(${lockText}) {\n${
+          this.generateTry(inner, indentLevel + 1)
+        }\n${pad}}`;
       }
       return { text, end: start + 1 };
     }
     for (let index = start + 1; index < statements.length; index++) {
       const exit = this.monitorCall(statements[index], "__monitor_exit");
       if (exit && this.generateExpression(exit) === lockText) {
-        const block = new BlockNode(statements[start].addrRange, statements.slice(start + 1, index));
+        const block = new BlockNode(
+          statements[start].addrRange,
+          statements.slice(start + 1, index),
+        );
         return {
-          text: `${pad}synchronized(${lockText}) {\n${this.generateBlock(block, indentLevel + 1)}${pad}}`,
+          text: `${pad}synchronized(${lockText}) {\n${
+            this.generateBlock(block, indentLevel + 1)
+          }${pad}}`,
           end: index,
         };
       }
@@ -1831,7 +2397,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
         return this.generateMemberAccess(node as MemberAccessExpr);
       case AstKind.ArrayAccess: {
         const n = node as ArrayAccessExpr;
-        return `${this.parenthesize(this.generateExpression(n.array))}[${this.generateExpression(n.index)}]`;
+        return `${this.parenthesize(this.generateExpression(n.array))}[${
+          this.generateExpression(n.index)
+        }]`;
       }
       case AstKind.Unary: {
         const n = node as UnaryExpr;
@@ -1848,7 +2416,13 @@ export class KotlinCodeGenerator implements CodeGenerator {
             if (inner.kind === AstKind.Binary) {
               const binary = inner as BinaryExpr;
               if (binary.op === BinaryOperator.InstanceOf) {
-                return `${this.operand(binary.left as ExprNode, binary, this.generateExpression(binary.left as ExprNode))} !is ${this.generateExpression(binary.right as ExprNode)}`;
+                return `${
+                  this.operand(
+                    binary.left as ExprNode,
+                    binary,
+                    this.generateExpression(binary.left as ExprNode),
+                  )
+                } !is ${this.generateExpression(binary.right as ExprNode)}`;
               }
               const negated = this.negatedComparison(binary);
               if (negated) return this.generateExpression(negated);
@@ -1870,7 +2444,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
       case AstKind.Conditional: {
         const n = node as ConditionalExpr;
         const type = this.valueType(n);
-        return `if (${this.condition(n.condition)}) ${this.generateTyped(n.whenTrue, type)} else ${this.generateTyped(n.whenFalse, type)}`;
+        return `if (${this.condition(n.condition)}) ${
+          this.generateTyped(n.whenTrue, type)
+        } else ${this.generateTyped(n.whenFalse, type)}`;
       }
       default:
         return "/* unsupported expression */ null";
@@ -1888,7 +2464,13 @@ export class KotlinCodeGenerator implements CodeGenerator {
     };
     const op = flipped[binary.op];
     if (!op) return undefined;
-    const negated = new BinaryExpr(binary.addrRange, op, binary.left as ExprNode, binary.right as ExprNode, binary.typeInfo);
+    const negated = new BinaryExpr(
+      binary.addrRange,
+      op,
+      binary.left as ExprNode,
+      binary.right as ExprNode,
+      binary.typeInfo,
+    );
     (negated as any).javaType = (binary as any).javaType;
     return negated;
   }
@@ -1904,8 +2486,12 @@ export class KotlinCodeGenerator implements CodeGenerator {
       return alias;
     }
     if ((n as any).typeName) return this.typeReference((n as any).typeName);
-    if ((n as any).staticOwner) return this.typeReference((n as any).staticOwner);
-    if ((n as any).singleton) return this.typeReference((n as any).staticOwner ?? n.name);
+    if ((n as any).staticOwner) {
+      return this.typeReference((n as any).staticOwner);
+    }
+    if ((n as any).singleton) {
+      return this.typeReference((n as any).staticOwner ?? n.name);
+    }
     if (this.families.has(n.name)) return this.localName(n.name);
     return this.symbolReference(n.name);
   }
@@ -1924,14 +2510,26 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const objectText = this.generateExpression(n.object);
     const safe = (n as any).safeCall ? "?." : ".";
     if ((n as any).staticField) {
-      if (n.member === "INSTANCE" || n.member === "Companion") return objectText;
+      if (n.member === "INSTANCE" || n.member === "Companion") {
+        return objectText;
+      }
       const owner = (n.object as any).staticOwner;
-      if (owner && kotlinSourceType(owner) === kotlinSourceType(this.currentOwnerDescriptor)) return member;
+      if (
+        owner &&
+        kotlinSourceType(owner) ===
+          kotlinSourceType(this.currentOwnerDescriptor)
+      ) return member;
       return `${objectText}.${member}`;
     }
-    if (n.member === "length" && this.isArray(n.object)) return `${this.parenthesize(objectText)}${safe}size`;
+    if (n.member === "length" && this.isArray(n.object)) {
+      return `${this.parenthesize(objectText)}${safe}size`;
+    }
     if (objectText === "this") {
-      const shadowed = [...this.families.values()].some((list) => list.some((info) => info.name === member)) ||
+      const shadowed = [...this.families.values()].some((list) =>
+        list.some((info) =>
+          info.name === member
+        )
+      ) ||
         [...this.aliases.values()].includes(member);
       return shadowed ? `this.${member}` : member;
     }
@@ -1944,26 +2542,41 @@ export class KotlinCodeGenerator implements CodeGenerator {
   }
 
   private generateConst(n: ConstExpr): string {
-    if (n.literalKind === "class") return `${this.typeReference(String(n.value))}::class.java`;
+    if (n.literalKind === "class") {
+      return `${this.typeReference(String(n.value))}::class.java`;
+    }
     if (typeof n.value === "string") return kotlinStringLiteral(n.value);
-    const type = kotlinScalarType((n as any).javaType ?? (n.typeInfo as any)?.name);
-    if (type === "Boolean" && (n.value === 0 || n.value === 1)) return n.value === 1 ? "true" : "false";
-    if (type === "Char" && Number.isInteger(n.value)) return kotlinCharLiteral(n.value);
+    const type = kotlinScalarType(
+      (n as any).javaType ?? (n.typeInfo as any)?.name,
+    );
+    if (type === "Boolean" && (n.value === 0 || n.value === 1)) {
+      return n.value === 1 ? "true" : "false";
+    }
+    if (type === "Char" && Number.isInteger(n.value)) {
+      return kotlinCharLiteral(n.value);
+    }
     if (type === "Long" && Number.isInteger(n.value)) return `${n.value}L`;
     if (type === "Float") return this.floatLiteral(n.value, true);
     if (type === "Double") return this.floatLiteral(n.value, false);
     if (Number.isNaN(n.value)) return "Double.NaN";
     if (n.value === Infinity) return "Double.POSITIVE_INFINITY";
     if (n.value === -Infinity) return "Double.NEGATIVE_INFINITY";
-    if (Number.isInteger(n.value) && (n.value > 0x7fffffff || n.value < -0x80000000)) return `${n.value}L`;
+    if (
+      Number.isInteger(n.value) &&
+      (n.value > 0x7fffffff || n.value < -0x80000000)
+    ) return `${n.value}L`;
     if (!Number.isInteger(n.value)) return this.floatLiteral(n.value, false);
     return String(n.value);
   }
 
   private floatLiteral(value: number, single: boolean): string {
     if (Number.isNaN(value)) return single ? "Float.NaN" : "Double.NaN";
-    if (value === Infinity) return single ? "Float.POSITIVE_INFINITY" : "Double.POSITIVE_INFINITY";
-    if (value === -Infinity) return single ? "Float.NEGATIVE_INFINITY" : "Double.NEGATIVE_INFINITY";
+    if (value === Infinity) {
+      return single ? "Float.POSITIVE_INFINITY" : "Double.POSITIVE_INFINITY";
+    }
+    if (value === -Infinity) {
+      return single ? "Float.NEGATIVE_INFINITY" : "Double.NEGATIVE_INFINITY";
+    }
     if (single) {
       const short = String(Number(Math.fround(value).toPrecision(7)));
       return `${Number.isInteger(Number(short)) ? `${short}.0` : short}f`;
@@ -2014,15 +2627,26 @@ export class KotlinCodeGenerator implements CodeGenerator {
     }
   }
 
-  private operand(child: ExprNode, parent: ExprNode, text: string, leftSide = false): string {
+  private operand(
+    child: ExprNode,
+    parent: ExprNode,
+    text: string,
+    leftSide = false,
+  ): string {
     const childPrecedence = this.precedenceOf(child);
     const parentPrecedence = this.precedenceOf(parent);
-    if (child.kind === AstKind.Binary && childPrecedence > parentPrecedence && childPrecedence !== 10) {
+    if (
+      child.kind === AstKind.Binary && childPrecedence > parentPrecedence &&
+      childPrecedence !== 10
+    ) {
       return text;
     }
     // Left operands of equal precedence associate naturally: a * b * c.
-    if (leftSide && child.kind === AstKind.Binary && childPrecedence === parentPrecedence &&
-      childPrecedence !== 10 && parentPrecedence !== 6) {
+    if (
+      leftSide && child.kind === AstKind.Binary &&
+      childPrecedence === parentPrecedence &&
+      childPrecedence !== 10 && parentPrecedence !== 6
+    ) {
       return text;
     }
     return this.parenthesize(text);
@@ -2056,10 +2680,14 @@ export class KotlinCodeGenerator implements CodeGenerator {
       case BinaryOperator.UShr:
         return `${l()} ushr ${r()}`;
       case BinaryOperator.And:
-        if (this.isBooleanExpression(left) && this.isBooleanExpression(right)) return `${l()} && ${r()}`;
+        if (this.isBooleanExpression(left) && this.isBooleanExpression(right)) {
+          return `${l()} && ${r()}`;
+        }
         return `${l()} and ${r()}`;
       case BinaryOperator.Or:
-        if (this.isBooleanExpression(left) && this.isBooleanExpression(right)) return `${l()} || ${r()}`;
+        if (this.isBooleanExpression(left) && this.isBooleanExpression(right)) {
+          return `${l()} || ${r()}`;
+        }
         return `${l()} or ${r()}`;
       case BinaryOperator.Xor:
         return `${l()} xor ${r()}`;
@@ -2070,17 +2698,31 @@ export class KotlinCodeGenerator implements CodeGenerator {
       case BinaryOperator.Mod:
         return `${l()} % ${r()}`;
       case BinaryOperator.Add: {
-        const addend = right.kind === AstKind.Const ? (right as ConstExpr).value : undefined;
-        if (typeof addend === "number" && addend < 0) return `${l()} - ${-addend}`;
-        return `${l()} + ${this.operand(right, n, this.generateTyped(right, this.valueType(left)))}`;
+        const addend = right.kind === AstKind.Const
+          ? (right as ConstExpr).value
+          : undefined;
+        if (typeof addend === "number" && addend < 0) {
+          return `${l()} - ${-addend}`;
+        }
+        return `${l()} + ${
+          this.operand(
+            right,
+            n,
+            this.generateTyped(right, this.valueType(left)),
+          )
+        }`;
       }
       case BinaryOperator.LogAnd: {
         const range = this.rangeCheck(left, right);
         if (range) return range;
-        return `${this.parenthesize(this.condition(left))} && ${this.parenthesize(this.condition(right))}`;
+        return `${this.parenthesize(this.condition(left))} && ${
+          this.parenthesize(this.condition(right))
+        }`;
       }
       case BinaryOperator.LogOr:
-        return `${this.parenthesize(this.condition(left))} || ${this.parenthesize(this.condition(right))}`;
+        return `${this.parenthesize(this.condition(left))} || ${
+          this.parenthesize(this.condition(right))
+        }`;
       case BinaryOperator.RotL:
         return `${l()}.rotateLeft(${this.generateExpression(right)})`;
       case BinaryOperator.RotR:
@@ -2088,28 +2730,88 @@ export class KotlinCodeGenerator implements CodeGenerator {
       case BinaryOperator.SignExt:
         return this.generateExpression(left);
       default:
-        return `${l()} ${n.op} ${this.operand(right, n, this.generateTyped(right, this.valueType(left)))}`;
+        return `${l()} ${n.op} ${
+          this.operand(
+            right,
+            n,
+            this.generateTyped(right, this.valueType(left)),
+          )
+        }`;
     }
   }
 
   /** `a <= x && x < b` is `x in a until b`; `a <= x && x <= b` is `x in a..b`. */
   private rangeCheck(left: ExprNode, right: ExprNode): string | undefined {
-    if (left.kind !== AstKind.Binary || right.kind !== AstKind.Binary) return undefined;
+    if (left.kind !== AstKind.Binary || right.kind !== AstKind.Binary) {
+      return undefined;
+    }
     const lower = left as BinaryExpr;
     const upper = right as BinaryExpr;
     // Normalize each side to (x, bound, inclusive).
-    const asLower = (b: BinaryExpr): { x: string; bound: ExprNode; inclusive: boolean } | undefined => {
-      if (b.op === BinaryOperator.Le && this.varName(b.right)) return { x: this.varName(b.right)!, bound: b.left as ExprNode, inclusive: true };
-      if (b.op === BinaryOperator.Lt && this.varName(b.right)) return { x: this.varName(b.right)!, bound: b.left as ExprNode, inclusive: false };
-      if (b.op === BinaryOperator.Ge && this.varName(b.left)) return { x: this.varName(b.left)!, bound: b.right as ExprNode, inclusive: true };
-      if (b.op === BinaryOperator.Gt && this.varName(b.left)) return { x: this.varName(b.left)!, bound: b.right as ExprNode, inclusive: false };
+    const asLower = (
+      b: BinaryExpr,
+    ): { x: string; bound: ExprNode; inclusive: boolean } | undefined => {
+      if (b.op === BinaryOperator.Le && this.varName(b.right)) {
+        return {
+          x: this.varName(b.right)!,
+          bound: b.left as ExprNode,
+          inclusive: true,
+        };
+      }
+      if (b.op === BinaryOperator.Lt && this.varName(b.right)) {
+        return {
+          x: this.varName(b.right)!,
+          bound: b.left as ExprNode,
+          inclusive: false,
+        };
+      }
+      if (b.op === BinaryOperator.Ge && this.varName(b.left)) {
+        return {
+          x: this.varName(b.left)!,
+          bound: b.right as ExprNode,
+          inclusive: true,
+        };
+      }
+      if (b.op === BinaryOperator.Gt && this.varName(b.left)) {
+        return {
+          x: this.varName(b.left)!,
+          bound: b.right as ExprNode,
+          inclusive: false,
+        };
+      }
       return undefined;
     };
-    const asUpper = (b: BinaryExpr): { x: string; bound: ExprNode; inclusive: boolean } | undefined => {
-      if (b.op === BinaryOperator.Lt && this.varName(b.left)) return { x: this.varName(b.left)!, bound: b.right as ExprNode, inclusive: false };
-      if (b.op === BinaryOperator.Le && this.varName(b.left)) return { x: this.varName(b.left)!, bound: b.right as ExprNode, inclusive: true };
-      if (b.op === BinaryOperator.Gt && this.varName(b.right)) return { x: this.varName(b.right)!, bound: b.left as ExprNode, inclusive: false };
-      if (b.op === BinaryOperator.Ge && this.varName(b.right)) return { x: this.varName(b.right)!, bound: b.left as ExprNode, inclusive: true };
+    const asUpper = (
+      b: BinaryExpr,
+    ): { x: string; bound: ExprNode; inclusive: boolean } | undefined => {
+      if (b.op === BinaryOperator.Lt && this.varName(b.left)) {
+        return {
+          x: this.varName(b.left)!,
+          bound: b.right as ExprNode,
+          inclusive: false,
+        };
+      }
+      if (b.op === BinaryOperator.Le && this.varName(b.left)) {
+        return {
+          x: this.varName(b.left)!,
+          bound: b.right as ExprNode,
+          inclusive: true,
+        };
+      }
+      if (b.op === BinaryOperator.Gt && this.varName(b.right)) {
+        return {
+          x: this.varName(b.right)!,
+          bound: b.left as ExprNode,
+          inclusive: false,
+        };
+      }
+      if (b.op === BinaryOperator.Ge && this.varName(b.right)) {
+        return {
+          x: this.varName(b.right)!,
+          bound: b.left as ExprNode,
+          inclusive: true,
+        };
+      }
       return undefined;
     };
     const lo = asLower(lower);
@@ -2117,9 +2819,15 @@ export class KotlinCodeGenerator implements CodeGenerator {
     if (!lo || !hi || lo.x !== hi.x || !lo.inclusive) return undefined;
     const x = this.localName(lo.x);
     const from = this.generateExpression(lo.bound);
-    if (hi.inclusive) return `${x} in ${from}..${this.generateExpression(hi.bound)}`;
-    const boundValue = hi.bound.kind === AstKind.Const ? (hi.bound as ConstExpr).value : undefined;
-    if (typeof boundValue === "number") return `${x} in ${from}..${boundValue - 1}`;
+    if (hi.inclusive) {
+      return `${x} in ${from}..${this.generateExpression(hi.bound)}`;
+    }
+    const boundValue = hi.bound.kind === AstKind.Const
+      ? (hi.bound as ConstExpr).value
+      : undefined;
+    if (typeof boundValue === "number") {
+      return `${x} in ${from}..${boundValue - 1}`;
+    }
     return `${x} in ${from} until ${this.generateExpression(hi.bound)}`;
   }
 
@@ -2127,14 +2835,22 @@ export class KotlinCodeGenerator implements CodeGenerator {
   private booleanTruth(n: BinaryExpr): string | undefined {
     const left = n.left as ExprNode;
     const right = n.right as ExprNode;
-    if (right.kind !== AstKind.Const || (right as ConstExpr).value !== 0) return undefined;
+    if (right.kind !== AstKind.Const || (right as ConstExpr).value !== 0) {
+      return undefined;
+    }
     if (!this.isBooleanExpression(left)) return undefined;
     const text = this.generateExpression(left);
     return n.op === BinaryOperator.Ne ? text : `!${this.parenthesize(text)}`;
   }
 
-  private isNullComparison(left: ExprNode, right: ExprNode, leftType: string | undefined): boolean {
-    if (right.kind !== AstKind.Const || (right as ConstExpr).value !== 0) return false;
+  private isNullComparison(
+    left: ExprNode,
+    right: ExprNode,
+    leftType: string | undefined,
+  ): boolean {
+    if (right.kind !== AstKind.Const || (right as ConstExpr).value !== 0) {
+      return false;
+    }
     if (leftType?.endsWith("?")) return true;
     if (leftType) return !SCALARS.has(leftType) && leftType !== "Any";
     const info = left.typeInfo as any;
@@ -2144,8 +2860,13 @@ export class KotlinCodeGenerator implements CodeGenerator {
   /** Wrap compound expressions so infix precedence never changes meaning. */
   private parenthesize(text: string): string {
     if (/^-?[A-Za-z0-9_$.`]+$/.test(text)) return text;
-    if (/^"(?:[^"\\]|\\.)*"$/.test(text) || /^'(?:[^'\\]|\\.)*'$/.test(text)) return text;
-    if (/^!?[A-Za-z_][\w.`]*(?:\?\.|\.)?[\w`]*\((?:[^()]|\([^()]*\))*\)(?:\.[\w`]+(?:\([^()]*\))?)*$/.test(text)) return text;
+    if (/^"(?:[^"\\]|\\.)*"$/.test(text) || /^'(?:[^'\\]|\\.)*'$/.test(text)) {
+      return text;
+    }
+    if (
+      /^!?[A-Za-z_][\w.`]*(?:\?\.|\.)?[\w`]*\((?:[^()]|\([^()]*\))*\)(?:\.[\w`]+(?:\([^()]*\))?)*$/
+        .test(text)
+    ) return text;
     if (/^[\w.`]+\[[^\]]*\]$/.test(text)) return text;
     if (/^\(.*\)$/.test(text) && this.balanced(text.slice(1, -1))) return text;
     const chain = text.match(/^(\(.*?\))((?:\??\.[\w`]+(?:\([^()]*\))?)+)$/);
@@ -2166,7 +2887,13 @@ export class KotlinCodeGenerator implements CodeGenerator {
   private condition(expr: ExprNode): string {
     const text = this.generateExpression(expr);
     if (this.isBooleanExpression(expr)) return text;
-    if (this.isNullComparison(expr, new ConstExpr(expr.addrRange, 0), this.valueType(expr))) {
+    if (
+      this.isNullComparison(
+        expr,
+        new ConstExpr(expr.addrRange, 0),
+        this.valueType(expr),
+      )
+    ) {
       return `${text} != null`;
     }
     return `${text} != 0`;
@@ -2188,9 +2915,12 @@ export class KotlinCodeGenerator implements CodeGenerator {
 
   private isBooleanExpression(expr: ExprNode): boolean {
     if (expr.kind === AstKind.Binary) {
-      return this.isBooleanOperator((expr as BinaryExpr).op) || (expr as any).javaType === "boolean";
+      return this.isBooleanOperator((expr as BinaryExpr).op) ||
+        (expr as any).javaType === "boolean";
     }
-    if (expr.kind === AstKind.Unary) return String((expr as UnaryExpr).op) === "!";
+    if (expr.kind === AstKind.Unary) {
+      return String((expr as UnaryExpr).op) === "!";
+    }
     if (expr.kind === AstKind.Call) {
       const method = parseJavaMethodDescriptor((expr as CallExpr).func);
       if (method) return method.returnDescriptor === "Z";
@@ -2200,13 +2930,19 @@ export class KotlinCodeGenerator implements CodeGenerator {
 
   private generateCast(n: CastExpr): string {
     const source = n.expr as ExprNode;
-    if (source.kind === AstKind.Const && (source as ConstExpr).value === 0) return "null";
+    if (source.kind === AstKind.Const && (source as ConstExpr).value === 0) {
+      return "null";
+    }
     const inner = this.generateExpression(source);
     const target = kotlinSourceType(n.toType?.name);
     const scalar = kotlinScalarType(target);
-    if (scalar && scalar !== "Boolean") return `${this.parenthesize(inner)}.to${scalar}()`;
+    if (scalar && scalar !== "Boolean") {
+      return `${this.parenthesize(inner)}.to${scalar}()`;
+    }
     if ((n as any).safeCast) {
-      return `${this.parenthesize(inner)} as? ${this.typeText(n.toType?.name || "Any")}`;
+      return `${this.parenthesize(inner)} as? ${
+        this.typeText(n.toType?.name || "Any")
+      }`;
     }
     const sourceType = this.valueType(source)?.replace(/\?$/, "");
     if (sourceType && this.isSupertype(target, sourceType)) return inner;
@@ -2231,7 +2967,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
     if (special !== undefined) return special;
     if (isRegisterCallTarget(n.func)) {
       const args = n.args.map((arg) => this.generateExpression(arg)).join(", ");
-      return `invoke(${this.symbolReference(n.func)}${args ? `, ${args}` : ""})`;
+      return `invoke(${this.symbolReference(n.func)}${
+        args ? `, ${args}` : ""
+      })`;
     }
     const method = parseJavaMethodDescriptor(n.func);
     if (method) return this.generateMethodCall(n, method);
@@ -2245,15 +2983,23 @@ export class KotlinCodeGenerator implements CodeGenerator {
       case "__string_template":
         return this.generateTemplate(args);
       case "__elvis":
-        return `${this.generateExpression(args[0])} ?: ${this.generateTyped(args[1], this.valueType(args[0]))}`;
+        return `${this.generateExpression(args[0])} ?: ${
+          this.generateTyped(args[1], this.valueType(args[0]))
+        }`;
       case "__not_null":
         return `${this.parenthesize(this.generateExpression(args[0]))}!!`;
       case "__compare":
-        return `${this.parenthesize(this.generateExpression(args[0]))}.compareTo(${this.generateExpression(args[1])})`;
+        return `${
+          this.parenthesize(this.generateExpression(args[0]))
+        }.compareTo(${this.generateExpression(args[1])})`;
       case "__hash_code":
-        return `${this.parenthesize(this.generateExpression(args[0]))}.hashCode()`;
+        return `${
+          this.parenthesize(this.generateExpression(args[0]))
+        }.hashCode()`;
       case "__uninitialized_property":
-        return `UninitializedPropertyAccessException("lateinit property ${(args[0] as ConstExpr)?.value ?? "?"} has not been initialized")`;
+        return `UninitializedPropertyAccessException("lateinit property ${
+          (args[0] as ConstExpr)?.value ?? "?"
+        } has not been initialized")`;
       case "__monitor_enter":
         return `monitorEnter(${this.generateExpression(args[0])})`;
       case "__monitor_exit":
@@ -2279,7 +3025,7 @@ export class KotlinCodeGenerator implements CodeGenerator {
         const typed = this.generateTyped(part, this.valueType(part));
         if (/^'.*'$/.test(typed)) {
           const inner = typed.slice(1, -1);
-          out += inner === "\"" ? "\\\"" : inner === "$" ? "\\$" : inner;
+          out += inner === '"' ? '\\"' : inner === "$" ? "\\$" : inner;
         } else {
           out += typed.replace(/[LfF]$/, "");
         }
@@ -2295,37 +3041,58 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const descriptor = call.allocationType!;
     if ((call as any).constructed) {
       const descriptors: string[] = (call as any).constructorDescriptors ?? [];
-      const args = call.args.map((arg, index) => this.generateTyped(arg, kotlinSourceType(descriptors[index])));
-      const lambda = /\$\$(?:ExternalSynthetic)?Lambda|\$Lambda\$/.test(descriptor);
+      const args = call.args.map((arg, index) =>
+        this.generateTyped(arg, kotlinSourceType(descriptors[index]))
+      );
+      const lambda = /\$\$(?:ExternalSynthetic)?Lambda|\$Lambda\$/.test(
+        descriptor,
+      );
       const suffix = lambda ? " /* lambda */" : "";
       return `${this.typeReference(descriptor)}(${args.join(", ")})${suffix}`;
     }
     if ((call as any).arrayLiteral) {
       const element = descriptor.replace(/^\[/, "");
       const scalar = kotlinScalarType(kotlinSourceType(element));
-      const typed = call.args.map((arg) => this.generateTyped(arg, kotlinSourceType(element)));
-      if (scalar && element.length === 1) return `${scalar.toLowerCase()}ArrayOf(${typed.join(", ")})`;
+      const typed = call.args.map((arg) =>
+        this.generateTyped(arg, kotlinSourceType(element))
+      );
+      if (scalar && element.length === 1) {
+        return `${scalar.toLowerCase()}ArrayOf(${typed.join(", ")})`;
+      }
       return `arrayOf(${typed.join(", ")})`;
     }
     const args = call.args.map((arg) => this.generateExpression(arg));
     if (descriptor.startsWith("[")) {
       const element = descriptor.slice(1);
       const scalar = kotlinScalarType(kotlinSourceType(element));
-      if (scalar && element.length === 1) return `${scalar}Array(${args[0] || "0"})`;
+      if (scalar && element.length === 1) {
+        return `${scalar}Array(${args[0] || "0"})`;
+      }
       return `arrayOfNulls<${this.typeText(element)}>(${args[0] || "0"})`;
     }
     return `${this.typeReference(descriptor)}(${args.join(", ")})`;
   }
 
   /** Receiver-less rendering of static, facade, boxing and property calls. */
-  private generateMethodCall(call: CallExpr, method: JavaMethodDescriptor): string {
+  private generateMethodCall(
+    call: CallExpr,
+    method: JavaMethodDescriptor,
+  ): string {
     const kind = String(call.callKind || "").toLowerCase();
     const isConstructor = method.name === "<init>";
-    const isStatic = kind.includes("static") || (!kind && call.args.length === method.parameterTypes.length);
-    const { receiver, args: logical } = this.logicalArgs(call, method, isStatic);
+    const isStatic = kind.includes("static") ||
+      (!kind && call.args.length === method.parameterTypes.length);
+    const { receiver, args: logical } = this.logicalArgs(
+      call,
+      method,
+      isStatic,
+    );
     const safe = (call as any).safeCall ? "?." : ".";
     let argTexts = logical.map((arg, index) =>
-      this.generateTyped(arg, kotlinSourceType(method.parameterDescriptors[index]))
+      this.generateTyped(
+        arg,
+        kotlinSourceType(method.parameterDescriptors[index]),
+      )
     );
     let name = kotlinIdentifier(method.name);
 
@@ -2335,24 +3102,34 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const defaulted = method.name.match(/^(.*)\$default$/);
     if (defaulted && logical.length >= 3 && isStatic) {
       const mask = logical[logical.length - 2];
-      const bits = mask.kind === AstKind.Const ? Number((mask as ConstExpr).value) : NaN;
+      const bits = mask.kind === AstKind.Const
+        ? Number((mask as ConstExpr).value)
+        : NaN;
       if (Number.isFinite(bits)) {
         const real = argTexts.slice(1, -2);
         const kept: string[] = [];
         real.forEach((text, index) => {
           if ((bits & (1 << index)) === 0) kept.push(text);
         });
-        const receiverText = this.generateExpression(this.stripCasts(logical[0]));
-        const target = receiverText === "this" ? "" : `${this.parenthesize(receiverText)}.`;
+        const receiverText = this.generateExpression(
+          this.stripCasts(logical[0]),
+        );
+        const target = receiverText === "this"
+          ? ""
+          : `${this.parenthesize(receiverText)}.`;
         return `${target}${kotlinIdentifier(defaulted[1])}(${kept.join(", ")})`;
       }
     }
     const args = argTexts.join(", ");
 
     if (isConstructor) {
-      const receiverText = receiver ? this.generateExpression(receiver) : undefined;
+      const receiverText = receiver
+        ? this.generateExpression(receiver)
+        : undefined;
       if (receiverText === "this") {
-        return method.owner === this.currentOwner ? `this(${args})` : `super(${args})`;
+        return method.owner === this.currentOwner
+          ? `this(${args})`
+          : `super(${args})`;
       }
       return `${this.typeReference(method.owner)}(${args})`;
     }
@@ -2362,51 +3139,85 @@ export class KotlinCodeGenerator implements CodeGenerator {
     if (boxing === "unbox" && receiver) {
       const target = kotlinSourceType(method.returnDescriptor);
       // `(x as Number).intValue()` is `x as Int`.
-      const bare = receiver.kind === AstKind.Cast && kotlinSourceType((receiver as CastExpr).toType?.name) === "Number"
+      const bare = receiver.kind === AstKind.Cast &&
+          kotlinSourceType((receiver as CastExpr).toType?.name) === "Number"
         ? (receiver as CastExpr).expr as ExprNode
         : receiver;
       const receiverType = this.valueType(bare)?.replace(/\?$/, "");
       const receiverText = this.generateExpression(bare);
       if (receiverType === target) return receiverText;
-      return receiverType === "Number" || receiverType === "Any" || !receiverType
+      return receiverType === "Number" || receiverType === "Any" ||
+          !receiverType
         ? `${this.parenthesize(receiverText)} as ${target}`
         : `${this.parenthesize(receiverText)}.to${target}()`;
     }
-    if (method.owner === "java.lang.String" && method.name === "valueOf" && logical.length === 1) {
+    if (
+      method.owner === "java.lang.String" && method.name === "valueOf" &&
+      logical.length === 1
+    ) {
       return `${this.parenthesize(argTexts[0])}.toString()`;
     }
-    if (method.owner === "java.lang.String" && method.name === "length" && receiver) {
-      return `${this.parenthesize(this.generateExpression(receiver))}${safe}length`;
+    if (
+      method.owner === "java.lang.String" && method.name === "length" &&
+      receiver
+    ) {
+      return `${
+        this.parenthesize(this.generateExpression(receiver))
+      }${safe}length`;
     }
-    if (/^java\.util\.(?:List|Collection|Set|Map|ArrayList|HashMap|HashSet)$/.test(method.owner) &&
-      method.name === "size" && receiver) {
-      return `${this.parenthesize(this.generateExpression(receiver))}${safe}size`;
+    if (
+      /^java\.util\.(?:List|Collection|Set|Map|ArrayList|HashMap|HashSet)$/
+        .test(method.owner) &&
+      method.name === "size" && receiver
+    ) {
+      return `${
+        this.parenthesize(this.generateExpression(receiver))
+      }${safe}size`;
     }
-    if (method.owner !== "java.lang.String" && receiver && logical.length === 0 &&
-      (method.name === "ordinal" || method.name === "name") && method.parameterDescriptors.length === 0) {
+    if (
+      method.owner !== "java.lang.String" && receiver && logical.length === 0 &&
+      (method.name === "ordinal" || method.name === "name") &&
+      method.parameterDescriptors.length === 0
+    ) {
       return `${this.receiverPrefix(receiver, safe)}${method.name}`;
     }
-    if (method.owner === "java.lang.String" && method.name === "toUpperCase" && receiver && logical.length <= 1) {
+    if (
+      method.owner === "java.lang.String" && method.name === "toUpperCase" &&
+      receiver && logical.length <= 1
+    ) {
       return `${this.receiverPrefix(receiver, safe)}uppercase()`;
     }
-    if (method.owner === "java.lang.String" && method.name === "toLowerCase" && receiver && logical.length <= 1) {
+    if (
+      method.owner === "java.lang.String" && method.name === "toLowerCase" &&
+      receiver && logical.length <= 1
+    ) {
       return `${this.receiverPrefix(receiver, safe)}lowercase()`;
     }
 
     if (kind.includes("super")) return `super.${name}(${args})`;
-    if (receiver) return `${this.receiverPrefix(receiver, safe)}${name}(${args})`;
+    if (receiver) {
+      return `${this.receiverPrefix(receiver, safe)}${name}(${args})`;
+    }
 
     // Static call.
     if (isKotlinFacadeClass(method.owner)) {
       const infix = kotlinInfixFunction(method.name);
-      if (infix && argTexts.length === 2) return `${this.parenthesize(argTexts[0])} ${infix} ${this.parenthesize(argTexts[1])}`;
+      if (infix && argTexts.length === 2) {
+        return `${this.parenthesize(argTexts[0])} ${infix} ${
+          this.parenthesize(argTexts[1])
+        }`;
+      }
       if (isKotlinTopLevelFunction(method.name) || argTexts.length === 0) {
         return `${name}(${this.spreadVarargs(logical, argTexts, method)})`;
       }
       // Extension function: the first argument is the receiver.
-      return `${this.parenthesize(argTexts[0])}.${name}(${argTexts.slice(1).join(", ")})`;
+      return `${this.parenthesize(argTexts[0])}.${name}(${
+        argTexts.slice(1).join(", ")
+      })`;
     }
-    if (this.humanizeSymbols && this.isFileFacade(method.owner)) return `${name}(${args})`;
+    if (this.humanizeSymbols && this.isFileFacade(method.owner)) {
+      return `${name}(${args})`;
+    }
     if (method.owner === this.currentOwner) return `${name}(${args})`;
     return `${this.typeReference(method.owner)}.${name}(${args})`;
   }
@@ -2418,14 +3229,24 @@ export class KotlinCodeGenerator implements CodeGenerator {
   }
 
   /** `listOf(arrayOf("a", "b"))` is `listOf("a", "b")`. */
-  private spreadVarargs(logical: ExprNode[], argTexts: string[], method: JavaMethodDescriptor): string {
+  private spreadVarargs(
+    logical: ExprNode[],
+    argTexts: string[],
+    method: JavaMethodDescriptor,
+  ): string {
     const last = method.parameterDescriptors.length - 1;
-    if (last < 0 || !method.parameterDescriptors[last].startsWith("[")) return argTexts.join(", ");
+    if (last < 0 || !method.parameterDescriptors[last].startsWith("[")) {
+      return argTexts.join(", ");
+    }
     const value = logical[last];
-    const literal = value?.kind === AstKind.Call && (value as any).arrayLiteral ? value as CallExpr : undefined;
+    const literal = value?.kind === AstKind.Call && (value as any).arrayLiteral
+      ? value as CallExpr
+      : undefined;
     if (!literal) return argTexts.join(", ");
     const element = literal.allocationType!.replace(/^\[/, "");
-    const spread = literal.args.map((arg) => this.generateTyped(arg, kotlinSourceType(element)));
+    const spread = literal.args.map((arg) =>
+      this.generateTyped(arg, kotlinSourceType(element))
+    );
     return [...argTexts.slice(0, last), ...spread].join(", ");
   }
 
@@ -2436,7 +3257,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
       (!call.callKind && call.args.length === method.parameterTypes.length),
   ): { receiver?: ExprNode; args: ExprNode[] } {
     const raw = [...call.args];
-    const receiver = method.name === "<init>" || !isStatic ? raw.shift() : undefined;
+    const receiver = method.name === "<init>" || !isStatic
+      ? raw.shift()
+      : undefined;
     const args: ExprNode[] = [];
     for (const descriptor of method.parameterDescriptors) {
       const value = raw.shift();
@@ -2457,23 +3280,37 @@ export class KotlinCodeGenerator implements CodeGenerator {
     if (node.kind === AstKind.VariableDecl) {
       name = (node as VariableDeclNode).name;
       value = (node as VariableDeclNode).initializer;
-    } else if (node.kind === AstKind.Assignment && (node as AssignmentNode).target.kind === AstKind.VarRef) {
+    } else if (
+      node.kind === AstKind.Assignment &&
+      (node as AssignmentNode).target.kind === AstKind.VarRef
+    ) {
       name = ((node as AssignmentNode).target as VarRefExpr).name;
       value = (node as AssignmentNode).value;
     }
     if (!name || value?.kind !== AstKind.Call) return undefined;
     const call = value as CallExpr;
-    if (!call.allocationType || call.allocationType.startsWith("[") || (call as any).arrayLiteral) return undefined;
+    if (
+      !call.allocationType || call.allocationType.startsWith("[") ||
+      (call as any).arrayLiteral
+    ) return undefined;
     if ((call as any).constructed) return undefined;
-    return { name, statement: node as AssignmentNode | VariableDeclNode, allocation: call };
+    return {
+      name,
+      statement: node as AssignmentNode | VariableDeclNode,
+      allocation: call,
+    };
   }
 
-  private constructorStatement(node: AstNode): { call: CallExpr; method: JavaMethodDescriptor } | undefined {
+  private constructorStatement(
+    node: AstNode,
+  ): { call: CallExpr; method: JavaMethodDescriptor } | undefined {
     if (node.kind !== AstKind.ExprStmt) return undefined;
     const expression = (node as ExprStmtNode).expr;
     if (expression.kind !== AstKind.Call) return undefined;
     const method = parseJavaMethodDescriptor((expression as CallExpr).func);
-    return method?.name === "<init>" ? { call: expression as CallExpr, method } : undefined;
+    return method?.name === "<init>"
+      ? { call: expression as CallExpr, method }
+      : undefined;
   }
 
   private generateAllocationStatement(
@@ -2487,20 +3324,30 @@ export class KotlinCodeGenerator implements CodeGenerator {
       ? (statement as VariableDeclNode).name
       : this.varName((statement as AssignmentNode).target);
     if (!name) {
-      return `${pad}${this.generateExpression((statement as AssignmentNode).target as ExprNode)} = ${expression}`;
+      return `${pad}${
+        this.generateExpression(
+          (statement as AssignmentNode).target as ExprNode,
+        )
+      } = ${expression}`;
     }
     const type = kotlinSourceType(allocation.allocationType);
     const info = this.familyFor(name, type, false);
     this.current.set(name, info);
-    if (this.parameterNames.has(name)) return `${pad}${this.localName(name)} = ${expression}`;
+    if (this.parameterNames.has(name)) {
+      return `${pad}${this.localName(name)} = ${expression}`;
+    }
     if (this.pass === 2 && !this.readNames.has(info.name)) {
       // An unread allocation still runs its constructor.
       return `${pad}${expression}`;
     }
-    if (info.declared && this.inScope(info)) return `${pad}${info.name} = ${expression}`;
+    if (info.declared && this.inScope(info)) {
+      return `${pad}${info.name} = ${expression}`;
+    }
     info.declared = true;
     info.declaredIn = this.currentList;
-    return `${pad}${info.writes > 1 ? "var" : "val"} ${info.name} = ${expression}`;
+    return `${pad}${
+      info.writes > 1 ? "var" : "val"
+    } ${info.name} = ${expression}`;
   }
 
   // ---------------------------------------------------------------------------
@@ -2508,13 +3355,19 @@ export class KotlinCodeGenerator implements CodeGenerator {
   // ---------------------------------------------------------------------------
 
   /** Kotlin type text for a descriptor or Java class name in signatures. */
-  private typeText(descriptorOrName: string | undefined, nullable = false): string {
+  private typeText(
+    descriptorOrName: string | undefined,
+    nullable = false,
+  ): string {
     const spelled = kotlinSourceType(descriptorOrName, nullable);
     if (!this.humanizeSymbols) return spelled;
     const suffix = spelled.endsWith("?") ? "?" : "";
     const generic = spelled.replace(/\?$/, "").match(/^(.*?)(<.*>)?$/);
     const base = generic?.[1] ?? spelled;
-    const params = (generic?.[2] ?? "").replace(/[A-Za-z_][\w.]*/g, (name) => this.simpleTypeName(name));
+    const params = (generic?.[2] ?? "").replace(
+      /[A-Za-z_][\w.]*/g,
+      (name) => this.simpleTypeName(name),
+    );
     return `${this.simpleTypeName(base)}${params}${suffix}`;
   }
 
@@ -2528,14 +3381,18 @@ export class KotlinCodeGenerator implements CodeGenerator {
     if (!qualified.includes(".")) return qualified;
     const parts = qualified.split(".");
     // Synthetic lambda classes keep their JVM spelling: they have no source.
-    const synthetic = parts.findIndex((part) => /ExternalSyntheticLambda|^Lambda$/.test(part));
+    const synthetic = parts.findIndex((part) =>
+      /ExternalSyntheticLambda|^Lambda$/.test(part)
+    );
     if (synthetic > 0) {
       return `\`${parts.slice(synthetic - 1).join("$$")}\``;
     }
     // Keep nested class chains (`Shape.Circle`): a package segment is
     // lowercase, a class segment starts uppercase.
     const firstClass = parts.findIndex((part) => /^[A-Z]/.test(part));
-    return firstClass >= 0 ? parts.slice(firstClass).join(".") : parts[parts.length - 1];
+    return firstClass >= 0
+      ? parts.slice(firstClass).join(".")
+      : parts[parts.length - 1];
   }
 
   private isFileFacade(owner: string): boolean {
@@ -2552,7 +3409,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
   }
 
   private symbolReference(raw: string): string {
-    return raw.replace(/^(?:sym\.)?(?:imp\.)?/, "").split(".").map(kotlinIdentifier).join(".");
+    return raw.replace(/^(?:sym\.)?(?:imp\.)?/, "").split(".").map(
+      kotlinIdentifier,
+    ).join(".");
   }
 
   private modifiers(
@@ -2568,9 +3427,13 @@ export class KotlinCodeGenerator implements CodeGenerator {
     const name = method?.name || "";
     if (!isConstructor && !isStatic && !this.hasFlag(rawName, "private")) {
       const isFinal = this.hasFlag(rawName, "final");
-      if (!isFinal && (OVERRIDE_NAMES.has(name) || /^on[A-Z]/.test(name))) out.push("override");
-      else if (!isFinal && !this.hasFlag(rawName, "abstract") && !this.hasFlag(rawName, "synthetic") &&
-        !this.hasFlag(rawName, "bridge")) out.push("open");
+      if (!isFinal && (OVERRIDE_NAMES.has(name) || /^on[A-Z]/.test(name))) {
+        out.push("override");
+      } else if (
+        !isFinal && !this.hasFlag(rawName, "abstract") &&
+        !this.hasFlag(rawName, "synthetic") &&
+        !this.hasFlag(rawName, "bridge")
+      ) out.push("open");
     }
     return out.length > 0 ? out.join(" ") + " " : "";
   }
@@ -2621,16 +3484,22 @@ export class KotlinCodeGenerator implements CodeGenerator {
   }
 
   private varName(node: AstNode | undefined): string | undefined {
-    return node?.kind === AstKind.VarRef ? (node as VarRefExpr).name : undefined;
+    return node?.kind === AstKind.VarRef
+      ? (node as VarRefExpr).name
+      : undefined;
   }
 
   private countRefs(node: any, name: string): number {
     if (!node || typeof node !== "object") return 0;
-    if (Array.isArray(node)) return node.reduce((sum, item) => sum + this.countRefs(item, name), 0);
+    if (Array.isArray(node)) {
+      return node.reduce((sum, item) => sum + this.countRefs(item, name), 0);
+    }
     let count = node.kind === AstKind.VarRef && node.name === name ? 1 : 0;
     for (const [key, value] of Object.entries(node)) {
       if (key === "addrRange" || key === "typeInfo") continue;
-      if (value && typeof value === "object") count += this.countRefs(value, name);
+      if (value && typeof value === "object") {
+        count += this.countRefs(value, name);
+      }
     }
     return count;
   }

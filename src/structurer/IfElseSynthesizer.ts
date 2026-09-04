@@ -19,6 +19,7 @@ import {
   UnaryExpr,
 } from "../ast/HighLevelAST.ts";
 import { someAst } from "../ast/AstTraversal.ts";
+import { invertCondition } from "../ast/Condition.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -490,7 +491,7 @@ export class IfElseSynthesizer {
         continue;
       }
 
-      const condition = this.invertCondition(
+      const condition = invertCondition(
         (stmt as IfNode).condition,
         allowBooleanConditions,
       );
@@ -602,7 +603,7 @@ export class IfElseSynthesizer {
       ) {
         continue;
       }
-      const condition = this.invertCondition(
+      const condition = invertCondition(
         (stmt as IfNode).condition,
         true,
       );
@@ -770,46 +771,6 @@ export class IfElseSynthesizer {
     }
     const only = node.thenBlock.statements[0];
     return only.kind === AstKind.Goto ? only as GotoNode : undefined;
-  }
-
-  private invertCondition(
-    condition: AstNode,
-    allowBooleanConditions = false,
-  ): AstNode | undefined {
-    if (
-      condition instanceof UnaryExpr &&
-      condition.op === UnaryOperator.LogicalNot
-    ) {
-      return condition.operand;
-    }
-    if (!(condition instanceof BinaryExpr)) {
-      if (!allowBooleanConditions) return undefined;
-      return new UnaryExpr(
-        condition.addrRange,
-        UnaryOperator.LogicalNot,
-        condition as any,
-      );
-    }
-    const inverse: Partial<Record<BinaryOperator, BinaryOperator>> = {
-      [BinaryOperator.Eq]: BinaryOperator.Ne,
-      [BinaryOperator.Ne]: BinaryOperator.Eq,
-      [BinaryOperator.StrictEq]: BinaryOperator.StrictNe,
-      [BinaryOperator.StrictNe]: BinaryOperator.StrictEq,
-      [BinaryOperator.Lt]: BinaryOperator.Ge,
-      [BinaryOperator.Le]: BinaryOperator.Gt,
-      [BinaryOperator.Gt]: BinaryOperator.Le,
-      [BinaryOperator.Ge]: BinaryOperator.Lt,
-    };
-    const op = inverse[condition.op];
-    return op
-      ? new BinaryExpr(
-        condition.addrRange,
-        op,
-        condition.left,
-        condition.right,
-        condition.typeInfo,
-      )
-      : undefined;
   }
 
   /** Reject regions targeted by another jump, which are not single-entry. */

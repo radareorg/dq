@@ -1,50 +1,55 @@
-import { AstKind, AstNode } from "./HighLevelAST.ts";
-
-type ChildGetter = (node: any) => AstNode[];
-const compact = (nodes: Array<AstNode | undefined>): AstNode[] =>
-  nodes.filter((node): node is AstNode => !!node);
+import { AstKind, AstNode, ExprNode, VarRefExpr } from "./HighLevelAST.ts";
 
 /** Explicit structural schema for AST children; metadata is never traversed. */
-const CHILDREN: Partial<Record<AstKind, ChildGetter>> = {
-  [AstKind.Program]: (n) => [...n.globals, ...n.functions],
-  [AstKind.Function]: (n) => [n.body],
-  [AstKind.Block]: (n) => [...n.statements],
-  [AstKind.VariableDecl]: (n) => compact([n.initializer]),
-  [AstKind.Return]: (n) => compact([n.expr]),
-  [AstKind.Throw]: (n) => [n.expr],
-  [AstKind.ExprStmt]: (n) => [n.expr],
-  [AstKind.Assignment]: (n) => [n.target, n.value],
-  [AstKind.If]: (n) => compact([n.condition, n.thenBlock, n.elseBlock]),
-  [AstKind.Loop]: (n) =>
-    compact([
-      n.init,
-      n.condition,
-      n.iter,
-      n.iterationVariable,
-      n.iterable,
-      n.body,
-    ]),
-  [AstKind.Switch]: (n) => [n.expr, ...n.cases],
-  [AstKind.SwitchCase]: (n) => [n.body],
-  [AstKind.Try]: (n) =>
-    compact([
-      n.tryBlock,
-      n.catchBlock,
-      n.finallyBlock,
-      ...n.catchClauses.map((clause: any) => clause.body),
-    ]),
-  [AstKind.MemberAccess]: (n) => [n.object],
-  [AstKind.ArrayAccess]: (n) => [n.array, n.index],
-  [AstKind.Unary]: (n) => [n.operand],
-  [AstKind.Binary]: (n) => [n.left, n.right],
-  [AstKind.Call]: (n) => compact([n.callee, n.receiver, ...n.args]),
-  [AstKind.Cast]: (n) => [n.expr],
-  [AstKind.Deref]: (n) => [n.expr],
-  [AstKind.Conditional]: (n) => [n.condition, n.whenTrue, n.whenFalse],
+const CHILD_KEYS: Partial<Record<AstKind, string[]>> = {
+  [AstKind.Program]: ["globals", "functions"],
+  [AstKind.Function]: ["body"],
+  [AstKind.Block]: ["statements"],
+  [AstKind.VariableDecl]: ["initializer"],
+  [AstKind.Return]: ["expr"],
+  [AstKind.Throw]: ["expr"],
+  [AstKind.ExprStmt]: ["expr"],
+  [AstKind.Assignment]: ["target", "value"],
+  [AstKind.If]: ["condition", "thenBlock", "elseBlock"],
+  [AstKind.Loop]: [
+    "init",
+    "condition",
+    "iter",
+    "iterationVariable",
+    "iterable",
+    "body",
+  ],
+  [AstKind.Switch]: ["expr", "cases"],
+  [AstKind.SwitchCase]: ["body"],
+  [AstKind.Try]: ["tryBlock", "catchBlock", "finallyBlock"],
+  [AstKind.MemberAccess]: ["object"],
+  [AstKind.ArrayAccess]: ["array", "index"],
+  [AstKind.Unary]: ["operand"],
+  [AstKind.Binary]: ["left", "right"],
+  [AstKind.Call]: ["callee", "receiver", "args"],
+  [AstKind.Cast]: ["expr"],
+  [AstKind.Deref]: ["expr"],
+  [AstKind.Conditional]: ["condition", "whenTrue", "whenFalse"],
 };
 
+type ChildSlot = [Record<string | number, any>, string | number];
+function childSlots(node: AstNode): ChildSlot[] {
+  const source = node as any;
+  const slots: ChildSlot[] = [];
+  for (const key of CHILD_KEYS[node.kind] ?? []) {
+    const value = source[key];
+    if (Array.isArray(value)) {
+      value.forEach((_, index) => slots.push([value, index]));
+    } else slots.push([source, key]);
+  }
+  if (node.kind === AstKind.Try) {
+    for (const clause of source.catchClauses) slots.push([clause, "body"]);
+  }
+  return slots.filter(([parent, key]) => parent[key] instanceof AstNode);
+}
+
 export function astChildren(node: AstNode): AstNode[] {
-  return CHILDREN[node.kind]?.(node) ?? [];
+  return childSlots(node).map(([parent, key]) => parent[key]);
 }
 
 /** Direct mutable statement lists owned by one structural node. */
@@ -88,5 +93,64 @@ export function someAst(
   const nodes = Array.isArray(root) ? root : root ? [root] : [];
   return nodes.some((node) =>
     predicate(node) || someAst(astChildren(node), predicate)
+  );
+}
+
+export function isExpressionNode(node: AstNode): node is ExprNode {
+  return node.kind >= AstKind.Const && node.kind <= AstKind.EnumConst;
+}
+
+/** Post-order expression rewrite over structural fields only. */
+export function rewriteExpressions(
+  root: AstNode,
+  rewrite: (expression: ExprNode) => ExprNode,
+): AstNode {
+  for (const [parent, key] of childSlots(root)) {
+    parent[key] = rewriteExpressions(parent[key], rewrite);
+  }
+  return isExpressionNode(root) ? rewrite(root) : root;
+}
+
+export function countAst(
+  root: AstNode | readonly AstNode[] | undefined,
+  predicate: (node: AstNode) => boolean,
+): number {
+  let count = 0;
+  walkAst(root, (node) => {
+    if (predicate(node)) count++;
+  });
+  return count;
+}
+
+export function containsCall(
+  root: AstNode | readonly AstNode[] | undefined,
+): boolean {
+  return someAst(root, (node) => node.kind === AstKind.Call);
+}
+
+export function variableReads(
+  root: AstNode | readonly AstNode[] | undefined,
+  name?: string,
+): VarRefExpr[] {
+  const reads: VarRefExpr[] = [];
+  walkAst(root, (node) => {
+    if (node instanceof VarRefExpr && (!name || node.name === name)) {
+      reads.push(node);
+    }
+  });
+  return reads;
+}
+
+export function replaceVariableReads(
+  root: AstNode,
+  name: string,
+  replacement: (read: VarRefExpr) => ExprNode,
+): AstNode {
+  return rewriteExpressions(
+    root,
+    (expression) =>
+      expression instanceof VarRefExpr && expression.name === name
+        ? replacement(expression)
+        : expression,
   );
 }

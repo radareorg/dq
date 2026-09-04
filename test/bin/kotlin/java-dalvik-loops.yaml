@@ -5,7 +5,7 @@ function: 0xc80
 lang: java
 checks:
   - has: "public static final int sum(int[] v4)"
-  - matches: 'for \(v2 = 0; \(v2 < v4\.length\); v2 = \(v2 \+ 1\)\)'
+  - matches: 'for \(v2 = 0; \(v2 < (?:v1|v4\.length)\); v2 = \(v2 \+ 1\)\)'
   - has: "v0 = (v0 + v4[v2]);"
   - has: "return v0;"
   - lacks: "unsupported"
