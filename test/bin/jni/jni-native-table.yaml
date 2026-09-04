@@ -2,7 +2,7 @@ binary: native-methods-android-arm64.so
 function: jni.overloaded.fd920b56
 # radare2 6.2.0 (the pinned Linux CI version) predates anal.jni. Latest r2
 # materializes this stripped function and exposes its descriptor metadata.
-status: broken
+status: ok
 checks:
   - matches: '^jobject\s+jni_overloaded_fd920b56\s*\(JNIEnv \* env, jobject receiver, jintArray arg0, jstring arg1\)'
   - has: "return arg1;"

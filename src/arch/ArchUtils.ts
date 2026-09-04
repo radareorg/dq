@@ -422,6 +422,16 @@ export class ArchModel {
    * data-flow clients never infer preservation merely because a register is
    * not an argument or result register.
    */
+  /**
+   * Registers a call cannot change from the caller's point of view: the
+   * callee-saved bank plus the stack and frame pointers, which every ABI
+   * restores before returning even though they carry no value of their own.
+   */
+  isPreservedAcrossCalls(name: string | undefined): boolean {
+    return this.isCalleeSavedRegister(name) || this.isStackPointer(name) ||
+      this.isFramePointer(name);
+  }
+
   isCalleeSavedRegister(name: string | undefined): boolean {
     if (!name) return false;
     const canonical = (this.canonicalRegister(name) ?? name).toLowerCase();

@@ -553,7 +553,9 @@ export class ExprMapper {
       const expr = insts[index].expr;
       if (!(expr instanceof AssignExpression)) continue;
       const dst = expr.dst;
-      if (!(dst instanceof RegisterExpression) || dst.register.name !== register) {
+      if (
+        !(dst instanceof RegisterExpression) || dst.register.name !== register
+      ) {
         continue;
       }
       return expr.src instanceof OpaqueValueExpression &&
@@ -959,7 +961,7 @@ export class ExprMapper {
       // (typically the call's own argument) must not resolve a post-call use.
       if (
         inst.opcode === IROpcode.Call &&
-        !this.archModel().isCalleeSavedRegister(regName)
+        !this.archModel().isPreservedAcrossCalls(regName)
       ) {
         return undefined;
       }

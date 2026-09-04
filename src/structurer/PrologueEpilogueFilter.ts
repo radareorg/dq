@@ -283,7 +283,9 @@ export class PrologueEpilogueFilter {
                     : undefined;
                   if (folded) {
                     value = folded;
-                    if (!this.otherStatementReadsRegister(stmts, j - 1, j, nm)) {
+                    if (
+                      !this.otherStatementReadsRegister(stmts, j - 1, j, nm)
+                    ) {
                       stmts.splice(j - 1, 1);
                       j--;
                       i--;

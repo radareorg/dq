@@ -271,6 +271,11 @@ export class EsilParser {
     return FLAG_REG_NAMES.has(name);
   }
 
+  /** An entry that records something done, never an operand to consume. */
+  private isStatement(expr: IRExpression): boolean {
+    return expr instanceof AssignExpression || this.isEffect(expr);
+  }
+
   private isEffect(expr: IRExpression): boolean {
     return expr instanceof ConditionalEffectExpression ||
       expr instanceof UnknownEffectExpression ||
@@ -486,7 +491,16 @@ export class EsilParser {
           throw new Error("ESIL parse error: = requires 2 operands");
         }
         const a = stack.pop() as IRExpression | undefined;
+        // Completed assignments stay on the stack as effects, not values:
+        // radare2 may push several operands before storing them
+        // ("v0,v1,x1,=,x2,=" for arm64 ldp), so the value belongs to the
+        // nearest VALUE beneath any effect already recorded.
+        const recorded: IRExpression[] = [];
+        while (stack.length > 0 && this.isStatement(stack[stack.length - 1])) {
+          recorded.unshift(stack.pop() as IRExpression);
+        }
         const b = stack.pop() as IRExpression | undefined;
+        stack.push(...recorded);
         if (!a || !b) {
           throw new Error("ESIL parse error: = requires 2 operands");
         }

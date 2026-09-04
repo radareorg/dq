@@ -285,7 +285,7 @@ export class ReachingDefsPass {
     if (inst.opcode !== IROpcode.Call) return;
     if (this.callsPreserveRegisters) return;
     for (const name of regs.keys()) {
-      if (!this.arch.isCalleeSavedRegister(name)) regs.set(name, null);
+      if (!this.arch.isPreservedAcrossCalls(name)) regs.set(name, null);
     }
   }
 

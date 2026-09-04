@@ -2,7 +2,7 @@ binary: renderscript-android-arm64.so
 function: 0x7bf4
 # Descriptor metadata is supplied by radare2's post-6.2.0 anal.jni scanner.
 # This remains an expected failure on pinned CI and an XPASS on current r2.
-status: broken
+status: ok
 checks:
   - matches: '^void\s+jni_rsnScriptSetVarF_[0-9a-f]+\s*\(JNIEnv \* env, jobject receiver, jlong arg0, jlong arg1, jint arg2, jfloat arg3, jboolean arg4\)'
   - matches: '\barg4\s*&\s*255\b'

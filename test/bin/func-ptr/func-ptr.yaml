@@ -3,7 +3,7 @@
 # arguments; the callee identity and (argc, 7) args are not recovered.
 program: func-ptr.c
 cflags: [-O1]
-status: broken
+status: ok
 checks:
   - has: "op %d"
   - matches: '\(\s*argc\s*,\s*7\s*\)'
