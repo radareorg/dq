@@ -84,6 +84,13 @@ export interface IROperand {
 
 /** Register operand */
 export class IRRegister implements IROperand {
+  /**
+   * This read sees the register's value from function entry: no definition
+   * reaches it on any path. Reaching-definitions sets it when freezing a
+   * value so that a later overwrite of the register cannot change what the
+   * frozen read meant (`x0 = x1 + N; x1 = x8 + N` keeps x0 on the OLD x1).
+   */
+  entry?: boolean;
   constructor(
     public name: string,
     public size: BitSize,

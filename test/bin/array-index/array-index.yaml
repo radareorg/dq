@@ -11,6 +11,8 @@ checks:
       - matches: \w+\s*\[
       - matches: \*\(\s*\w+
   - matches: \breturn\b
-  - matches: '=\s*\*\([^)]*\*\s*4' # the scaled a[i] load feeds printf, not the raw index
+  - any: # the scaled a[i] load feeds printf, not the raw index
+      - matches: '=\s*\*\([^)]*\*\s*4' # raw scaled pointer arithmetic
+      - matches: '=\s*var_\w+\s*\[\s*\w+\s*\]' # recovered stack-array indexing
   - lacks-match: \b[nzcv]f\s*=
   - lacks-match: \*\(\s*\d+\s*\) # no derefs of literal small addresses

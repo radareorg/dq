@@ -238,6 +238,32 @@ export class EsilParser {
     return new RegisterExpression(new IRRegister(name, this.regWidth(name)));
   }
 
+  /**
+   * `reg & MASK` where MASK covers the register's full width is the
+   * register itself. radare2 spells arm64 zero-extended index operands that
+   * way ("ldr x0, [x9, w8, uxtw 3]" lifts to "3,0xffffffff,w8,&,<<,x9,+"),
+   * and keeping the no-op mask hides the register from the scaled-index and
+   * reaching-definition matchers downstream.
+   */
+  private fullWidthMaskOperand(
+    op: BinaryOperator,
+    left: IRExpression,
+    right: IRExpression,
+  ): IRExpression | undefined {
+    if (op !== BinaryOperator.And) return undefined;
+    const [reg, mask] = left instanceof RegisterExpression
+      ? [left, right]
+      : [right, left];
+    if (!(reg instanceof RegisterExpression)) return undefined;
+    if (!(mask instanceof ConstantExpression)) return undefined;
+    const width = reg.register.size;
+    if (!Number.isInteger(width) || width <= 0 || width >= 64) {
+      return undefined;
+    }
+    const value = BigInt(mask.constant.value);
+    return value === (1n << BigInt(width)) - 1n ? reg : undefined;
+  }
+
   private isFlagDst(dst: IRExpression | undefined): boolean {
     if (!(dst instanceof RegisterExpression)) return false;
     const name = dst.register.name;
@@ -684,7 +710,10 @@ export class EsilParser {
         if (!left || !right) {
           throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
         }
-        stack.push(new BinaryOpExpression(ESIL_TO_BINARY[tk], left, right));
+        stack.push(
+          this.fullWidthMaskOperand(ESIL_TO_BINARY[tk], left, right) ??
+            new BinaryOpExpression(ESIL_TO_BINARY[tk], left, right),
+        );
         i++;
         continue;
       }

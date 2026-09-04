@@ -28,6 +28,7 @@ import {
 import {
   childStatementLists,
   containsCall,
+  rewriteExpressions,
   someAst,
   walkAst,
 } from "../ast/AstTraversal.ts";
@@ -527,34 +528,19 @@ export class LoopSynthesizer {
     if (headerStmts.length === 0) return undefined;
     const values = new Map<string, ExprNode>();
     const uses = new Map<string, number>();
-    const substitute = (node: any): any => {
-      if (!node || typeof node !== "object") return node;
-      if (Array.isArray(node)) return node.map(substitute);
-      if (node.kind === AstKind.VarRef) {
-        const replacement = values.get((node as VarRefExpr).name);
-        if (replacement !== undefined) {
-          uses.set(
-            (node as VarRefExpr).name,
-            (uses.get((node as VarRefExpr).name) ?? 0) + 1,
-          );
-          return replacement;
-        }
-        return node;
-      }
-      for (const [key, value] of Object.entries(node)) {
-        if (
-          key === "kind" || key === "addrRange" || key === "typeInfo" ||
-          key === "annotation"
-        ) continue;
-        if (value && typeof value === "object") node[key] = substitute(value);
-      }
-      return node;
-    };
+    const substitute = (node: AstNode): AstNode =>
+      rewriteExpressions(node, (expression) => {
+        if (!(expression instanceof VarRefExpr)) return expression;
+        const replacement = values.get(expression.name);
+        if (replacement === undefined) return expression;
+        uses.set(expression.name, (uses.get(expression.name) ?? 0) + 1);
+        return replacement;
+      });
     for (const stmt of headerStmts) {
       if (stmt.kind !== AstKind.Assignment) return undefined;
       const assignment = stmt as AssignmentNode;
       if (!(assignment.target instanceof VarRefExpr)) return undefined;
-      const value = substitute(assignment.value);
+      const value = substitute(assignment.value) as ExprNode;
       values.set(assignment.target.name, value);
       uses.set(assignment.target.name, 0);
     }
@@ -651,10 +637,21 @@ export class LoopSynthesizer {
       ? BinaryOperator.Sub
       : BinaryOperator.Add;
     let step = 1;
-    const src = loop.iterInst.expr instanceof AssignExpression
-      ? loop.iterInst.expr.src
+    const iterExpr = loop.iterInst.expr instanceof AssignExpression
+      ? loop.iterInst.expr
       : undefined;
-    if (src !== undefined) {
+    const src = iterExpr?.src;
+    // A self-update (`*(eax) = *(eax) + 1` behind `lea eax, [var]`) is
+    // exactly `target op step`; mapping its source without a program point
+    // would leave the address register unresolved (`var = *(eax) + 1`).
+    // Only an update over ANOTHER location (`r8 = r4 - 1`) needs its lifted
+    // shape preserved.
+    const readsSelf = iterExpr !== undefined &&
+      src instanceof BinaryOpExpression &&
+      [src.left, src.right].some((operand) =>
+        String(operand) === String(iterExpr.dst)
+      );
+    if (src !== undefined && !readsSelf) {
       try {
         const mapped = ctx.mapExprFn(src);
         if (mapped instanceof AstNode) {

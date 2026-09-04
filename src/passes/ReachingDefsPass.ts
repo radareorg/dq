@@ -361,7 +361,9 @@ export class ReachingDefsPass {
     regs: Map<string, IRExpression | null>,
   ): IRExpression {
     if (expr instanceof RegisterExpression) {
-      return regs.get(this.rk(expr.register.name)) ?? expr;
+      const known = regs.get(this.rk(expr.register.name));
+      if (known) return known;
+      return known === undefined ? this.entryRead(expr.register) : expr;
     }
     if (expr instanceof ConstantExpression) return expr;
     if (expr instanceof UnaryOpExpression) {
@@ -429,7 +431,24 @@ export class ReachingDefsPass {
     regs: Map<string, IRExpression | null>,
   ): IRRegister {
     const known = regs.get(this.rk(reg.name));
-    return known instanceof RegisterExpression ? known.register : reg;
+    if (known instanceof RegisterExpression) return known.register;
+    return known === undefined ? this.entryRead(reg).register : reg;
+  }
+
+  /**
+   * A tracked register that no definition reaches still holds its value
+   * from function entry (a merge records every register any predecessor
+   * defines, as null when they disagree, so absence means no path defines
+   * it). Mark the read so the frozen value keeps naming that entry value,
+   * typically a parameter, after the register itself is overwritten.
+   */
+  private entryRead(reg: IRRegister): RegisterExpression {
+    if (reg.entry || !this.isTrackedRegister(reg.name)) {
+      return new RegisterExpression(reg);
+    }
+    const marked = new IRRegister(reg.name, reg.size, reg.typeInfo);
+    marked.entry = true;
+    return new RegisterExpression(marked);
   }
 
   /**

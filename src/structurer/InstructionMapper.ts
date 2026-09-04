@@ -24,6 +24,7 @@ import {
   ArrayAccessExpr,
   AssignmentNode,
   AstKind,
+  AstNode,
   BinaryExpr,
   BlockNode,
   CallExpr,
@@ -51,6 +52,10 @@ import {
   isLeaMnemonic,
   zeroesWithSelfOperands,
 } from "../arch/Instructions.ts";
+import {
+  replaceVariableReads,
+  variableReadNames,
+} from "../ast/AstTraversal.ts";
 import { ExprMapper } from "./ExprMapper.ts";
 import { CallArgRecovery } from "./CallArgRecovery.ts";
 import { CallSiteFact } from "./CallSiteFact.ts";
@@ -623,10 +628,58 @@ export class InstructionMapper {
         this.ctx.exprMapper.updateContext({ currentInstruction: prev });
         const mapped = this.ctx.exprMapper.mapExpr(prev.expr.src);
         this.ctx.exprMapper.updateContext({ currentInstruction: undefined });
-        return mapped;
+        return this.resolveInPlaceUpdate(
+          mapped,
+          prev.expr,
+          insts,
+          j,
+          stopAtControlFlow,
+          allowCallResult,
+        );
       }
     }
     return undefined;
+  }
+
+  /**
+   * A producer that updates the return register in place (`add w0, w0, 7`
+   * after `bl add_one`) reads what an earlier producer left there. Inlining
+   * only the update repeats it: the statement survives because its register
+   * is still read, and the return performs the arithmetic again. Resolve the
+   * inner read the same way and substitute it; when the earlier value is
+   * unknown, return the plain register so nothing is duplicated.
+   */
+  private resolveInPlaceUpdate(
+    mapped: ExprNode,
+    producer: AssignExpression,
+    insts: IRInstruction[],
+    idx: number,
+    stopAtControlFlow: boolean,
+    allowCallResult: boolean,
+  ): ExprNode | undefined {
+    const dst = producer.dst;
+    if (!(dst instanceof RegisterExpression)) return mapped;
+    const arch = this.ctx.callArgRecovery.archModel();
+    const dstName = dst.register.name;
+    const selfReads = [...variableReadNames(mapped)].filter((name) =>
+      arch.sameRegister(name, dstName)
+    );
+    if (selfReads.length === 0) return mapped;
+    const inner = this.returnExprMatchingRegister(
+      (candidate) => !!candidate && arch.sameRegister(candidate, dstName),
+      insts,
+      idx,
+      stopAtControlFlow,
+      allowCallResult,
+    );
+    if (inner === undefined) {
+      return this.ctx.exprMapper.mapAssignmentTarget(dst);
+    }
+    let result: AstNode = mapped;
+    for (const name of selfReads) {
+      result = replaceVariableReads(result, name, () => inner);
+    }
+    return result as ExprNode;
   }
 
   private zeroedRegister(

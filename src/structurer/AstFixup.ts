@@ -11,6 +11,7 @@ import {
   BlockNode,
   CallExpr,
   ConstExpr,
+  ExprNode,
   IfNode,
   LoopNode,
   MemberAccessExpr,
@@ -25,7 +26,9 @@ import {
 import {
   childStatementLists,
   containsCall,
+  replaceVariableReads,
   rewriteExpressions,
+  variableReadNames,
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -77,12 +80,12 @@ export class AstFixup {
               // recording this new definition (r10 = r0.prop; r0 = x must
               // not later replace r10 with x.prop).
               for (const [cachedName, cachedValue] of values) {
-                const cachedReads = this.collectReadVarRefs(cachedValue);
+                const cachedReads = variableReadNames(cachedValue);
                 if (aliases.some((alias) => cachedReads.has(alias))) {
                   values.delete(cachedName);
                 }
               }
-              const reads = this.collectReadVarRefs(assignment.value);
+              const reads = variableReadNames(assignment.value);
               const selfReferential = aliases.some((alias) => reads.has(alias));
               for (const alias of aliases) {
                 if (selfReferential) values.delete(alias);
@@ -569,29 +572,13 @@ export class AstFixup {
       if (!arch.isRegister(name) || containsCall(assignment.value)) {
         continue;
       }
-      const reads = this.collectReadVarRefsExcluding(root, stmt);
+      const reads = variableReadNames(root.filter((node) => node !== stmt));
       if (
         !Array.from(arch.aliasesOf(name)).some((alias) => reads.has(alias))
       ) {
         stmts.splice(i, 1);
       }
     }
-  }
-
-  /** All register reads in the tree, skipping one statement's own node. */
-  private collectReadVarRefsExcluding(
-    root: AstNode[],
-    excluded: AstNode,
-  ): Set<string> {
-    const reads = new Set<string>();
-    const visit = (nodes: AstNode[]): void => {
-      for (const node of nodes) {
-        if (node === excluded) continue;
-        for (const name of this.collectReadVarRefs(node)) reads.add(name);
-      }
-    };
-    visit(root);
-    return reads;
   }
 
   /**
@@ -620,14 +607,9 @@ export class AstFixup {
       }
       return big === 0n && out.length >= 1 ? out : undefined;
     };
-    const visit = (node: any): void => {
-      if (!node || typeof node !== "object") return;
-      if (Array.isArray(node)) {
-        for (const item of node) visit(item);
-        return;
-      }
-      if (node.kind === AstKind.Call && Array.isArray(node.args)) {
-        const args: any[] = node.args;
+    walkAst(stmts, (node) => {
+      if (node.kind === AstKind.Call) {
+        const args: any[] = (node as CallExpr).args;
         for (let i = 0; i + 1 < args.length; i++) {
           const disc = toU64((args[i + 1] as any)?.value);
           const payload = toU64((args[i] as any)?.value);
@@ -647,12 +629,7 @@ export class AstFixup {
           args.splice(i + 1, 1); // drop the discriminator half
         }
       }
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "addrRange" || key === "typeInfo") continue;
-        visit(value);
-      }
-    };
-    visit(stmts);
+    });
   }
 
   /**
@@ -663,23 +640,6 @@ export class AstFixup {
    * (nothing reads the register in between) is folded.
    */
   foldConstantSelfUpdates(stmts: AstNode[]): void {
-    const substitute = (node: any, name: string, value: AstNode): any => {
-      if (!node || typeof node !== "object") return node;
-      if (node.kind === AstKind.VarRef && (node as VarRefExpr).name === name) {
-        return value;
-      }
-      for (const [key, v] of Object.entries(node)) {
-        if (key === "addrRange" || key === "typeInfo") continue;
-        if (Array.isArray(v)) {
-          for (let i = 0; i < v.length; i++) {
-            v[i] = substitute(v[i], name, value);
-          }
-        } else if (v && typeof v === "object") {
-          (node as any)[key] = substitute(v, name, value);
-        }
-      }
-      return node;
-    };
     const walk = (list: AstNode[]) => {
       for (let i = 0; i < list.length - 1; i++) {
         const decl = list[i];
@@ -697,12 +657,11 @@ export class AstFixup {
         ) {
           const update = (next as AssignmentNode).value;
           // ... where the update reads x itself (a genuine self-update).
-          const reads = this.collectVarRefs(update);
-          if (reads.has(name)) {
-            (decl as VariableDeclNode).initializer = substitute(
+          if (variableReadNames(update).has(name)) {
+            (decl as VariableDeclNode).initializer = replaceVariableReads(
               update,
               name,
-              value,
+              () => value as ExprNode,
             );
             list.splice(i + 1, 1);
             i--;
@@ -810,28 +769,14 @@ export class AstFixup {
    */
   canonicalizeRegisterWidths(stmts: AstNode[], arch: ArchModel): void {
     const written = new Set<string>();
-    const collectWrites = (n: any) => {
-      if (!n || typeof n !== "object") return;
-      if (Array.isArray(n)) {
-        for (const x of n) collectWrites(x);
-        return;
-      }
-      if (n.kind === AstKind.Assignment) {
-        const target = n.target;
-        if (
-          target?.kind === AstKind.VarRef &&
-          typeof target.name === "string" && arch.isRegister(target.name)
-        ) {
+    walkAst(stmts, (node) => {
+      if (node.kind === AstKind.Assignment) {
+        const target = (node as AssignmentNode).target;
+        if (target instanceof VarRefExpr && arch.isRegister(target.name)) {
           written.add(target.name);
         }
       }
-      for (const k of Object.keys(n)) {
-        if (k === "kind" || k === "addrRange" || k === "typeInfo") continue;
-        const v = n[k];
-        if (v && typeof v === "object") collectWrites(v);
-      }
-    };
-    collectWrites(stmts);
+    });
 
     const rename = new Map<string, string>();
     for (const name of written) {
@@ -846,23 +791,11 @@ export class AstFixup {
       }
     }
     if (rename.size === 0) return;
-
-    const apply = (n: any) => {
-      if (!n || typeof n !== "object") return;
-      if (Array.isArray(n)) {
-        for (const x of n) apply(x);
-        return;
+    walkAst(stmts, (node) => {
+      if (node instanceof VarRefExpr && rename.has(node.name)) {
+        node.name = rename.get(node.name)!;
       }
-      if (n.kind === AstKind.VarRef && rename.has(n.name)) {
-        n.name = rename.get(n.name);
-      }
-      for (const k of Object.keys(n)) {
-        if (k === "kind" || k === "addrRange" || k === "typeInfo") continue;
-        const v = n[k];
-        if (v && typeof v === "object") apply(v);
-      }
-    };
-    apply(stmts);
+    });
   }
 
   /**
@@ -1001,13 +934,7 @@ export class AstFixup {
   ): void {
     const existing = new Set<string>();
     const assigned = new Map<string, TypeInfo>();
-
-    const visit = (node: any) => {
-      if (!node || typeof node !== "object") return;
-      if (Array.isArray(node)) {
-        for (const item of node) visit(item);
-        return;
-      }
+    walkAst(stmts, (node) => {
       if (node.kind === AstKind.VariableDecl) {
         existing.add((node as VariableDeclNode).name);
       } else if (node.kind === AstKind.Assignment) {
@@ -1023,14 +950,7 @@ export class AstFixup {
           );
         }
       }
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "typeInfo" || key === "addrRange" || key === "annotation") {
-          continue;
-        }
-        visit(value);
-      }
-    };
-    visit(stmts);
+    });
 
     const declarations: VariableDeclNode[] = [];
     for (const [name, type] of assigned) {
@@ -1072,23 +992,11 @@ export class AstFixup {
    */
   mergeDeclarationsWithFirstAssignment(stmts: AstNode[]): void {
     this.mergeDeclsInBlock(stmts);
-    const visit = (node: any) => {
-      if (!node || typeof node !== "object") return;
-      if (Array.isArray(node)) {
-        for (const item of node) visit(item);
-        return;
-      }
+    walkAst(stmts, (node) => {
       if (node.kind === AstKind.Block) {
         this.mergeDeclsInBlock((node as BlockNode).statements);
       }
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "typeInfo" || key === "addrRange" || key === "annotation") {
-          continue;
-        }
-        visit(value);
-      }
-    };
-    visit(stmts);
+    });
   }
 
   private mergeDeclsInBlock(stmts: AstNode[]): void {
@@ -1118,61 +1026,11 @@ export class AstFixup {
     }
   }
 
-  private collectVarRefs(node: any): Set<string> {
+  private collectVarRefs(node: AstNode | readonly AstNode[]): Set<string> {
     const refs = new Set<string>();
-    const collect = (n: any) => {
-      if (!n || typeof n !== "object") return;
-      if (Array.isArray(n)) {
-        for (const x of n) collect(x);
-        return;
-      }
-      if (n.kind === AstKind.VarRef) refs.add(n.name);
-      for (const k of Object.keys(n)) {
-        if (k !== "kind") {
-          const v = n[k];
-          if (v && typeof v === "object") collect(v);
-        }
-      }
-    };
-    collect(node);
-    return refs;
-  }
-
-  private collectReadVarRefs(node: any): Set<string> {
-    const refs = new Set<string>();
-    const collect = (n: any) => {
-      if (!n || typeof n !== "object") return;
-      if (Array.isArray(n)) {
-        for (const item of n) collect(item);
-        return;
-      }
-      if (n.kind === AstKind.VarRef) {
-        refs.add((n as VarRefExpr).name);
-        return;
-      }
-      if (n.kind === AstKind.Assignment) {
-        const assignment = n as AssignmentNode;
-        if (assignment.target.kind === AstKind.Deref) {
-          collect(assignment.target);
-        }
-        collect(assignment.value);
-        return;
-      }
-      if (n.kind === AstKind.VariableDecl) {
-        collect((n as VariableDeclNode).initializer);
-        return;
-      }
-      for (const [key, value] of Object.entries(n)) {
-        if (
-          key === "kind" || key === "addrRange" || key === "typeInfo" ||
-          key === "annotation"
-        ) {
-          continue;
-        }
-        collect(value);
-      }
-    };
-    collect(node);
+    walkAst(node, (child) => {
+      if (child instanceof VarRefExpr) refs.add(child.name);
+    });
     return refs;
   }
 

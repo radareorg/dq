@@ -212,6 +212,12 @@ export function variableReads(
   return reads;
 }
 
+export function variableReadNames(
+  root: AstNode | readonly AstNode[] | undefined,
+): Set<string> {
+  return new Set(variableReads(root).map((read) => read.name));
+}
+
 export function replaceVariableReads(
   root: AstNode,
   name: string,

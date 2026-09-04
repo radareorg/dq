@@ -30,7 +30,7 @@ import {
   ReturnNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { childStatementLists } from "../ast/AstTraversal.ts";
+import { childStatementLists, someAst } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { FunctionType, TypeKind } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
@@ -90,29 +90,6 @@ export interface StructurerOptions {
 
 export class Structurer {
   // Helper modules for cleaner separation of concerns
-  /** Whether any statement (at any depth) is a goto or a label. */
-  private static containsGotoOrLabel(stmts: any[]): boolean {
-    for (const stmt of stmts) {
-      if (!stmt || typeof stmt !== "object") continue;
-      if (stmt.kind === AstKind.Goto || stmt.kind === AstKind.Label) {
-        return true;
-      }
-      for (const value of Object.values(stmt)) {
-        if (Array.isArray(value) && Structurer.containsGotoOrLabel(value)) {
-          return true;
-        }
-        if (
-          value && typeof value === "object" &&
-          Array.isArray((value as any).statements) &&
-          Structurer.containsGotoOrLabel((value as any).statements)
-        ) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
   private cfSynthesizer: ControlFlowSynthesizer;
   private prologueFilter: PrologueEpilogueFilter;
   private localVarMapper = new LocalVarMapper();
@@ -490,7 +467,12 @@ export class Structurer {
         true,
         joinAddrs,
       );
-    } else if (!Structurer.containsGotoOrLabel(filtered)) {
+    } else if (
+      !someAst(
+        filtered,
+        (node) => node.kind === AstKind.Goto || node.kind === AstKind.Label,
+      )
+    ) {
       this.astFixup.propagateRegisterTemporaries(
         filtered,
         this.callArgRecovery.archModel(),

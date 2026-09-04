@@ -8,6 +8,7 @@ import {
   AstNode,
   CallExpr,
   ConstExpr,
+  ExprNode,
   ExprStmtNode,
   IfNode,
   LoopNode,
@@ -18,7 +19,16 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { forEachStatementList } from "../ast/AstTraversal.ts";
+import {
+  astChildren,
+  containsCall,
+  forEachStatementList,
+  replaceVariableReads,
+  someAst,
+  variableReadNames,
+  variableReads,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { isObjectiveCARCNoiseCall } from "../semantics/ObjectiveCRuntime.ts";
@@ -54,7 +64,7 @@ export class PrologueEpilogueFilter {
             this.arch.isPrologueOrSpecialRegister(name) &&
             !(this.arch.usesStackArguments() &&
               this.arch.isReturnRegister(name)) &&
-            !this.exprContainsCall(a.value) &&
+            !containsCall(a.value) &&
             !this.registerReadBeforeRewrite(stmts, i + 1, name)
           ) {
             continue;
@@ -63,7 +73,7 @@ export class PrologueEpilogueFilter {
 
         // Remove stores to stack locals or lr/wzr saves
         if (a.target instanceof MemExpr) {
-          if (this.exprContainsCall(a.value)) {
+          if (containsCall(a.value)) {
             filtered.push(s);
             continue;
           }
@@ -263,7 +273,23 @@ export class PrologueEpilogueFilter {
                   ? this.arch.registerWriteDefines(nm, storage)
                   : this.arch.isPrimaryReturnRegister(nm);
                 if (definesReturn) {
-                  r.expr = a.value as any;
+                  let value = a.value as ExprNode;
+                  // `eax = var; eax = eax & 1; ...; return` updates the
+                  // result in place. Taking only the update would leave
+                  // `return (eax & 1)` reading the temporary, so fold the
+                  // adjacent feeder into it first.
+                  const folded = j > 0
+                    ? this.foldAdjacentFeeder(value, stmts[j - 1], nm)
+                    : undefined;
+                  if (folded) {
+                    value = folded;
+                    if (!this.otherStatementReadsRegister(stmts, j - 1, j, nm)) {
+                      stmts.splice(j - 1, 1);
+                      j--;
+                      i--;
+                    }
+                  }
+                  r.expr = value as any;
                   // The return now owns the value (the AST node is
                   // SHARED, and later passes mutate it in place); drop
                   // the feeding assignment unless someone else reads it.
@@ -280,6 +306,36 @@ export class PrologueEpilogueFilter {
         }
       }
     }
+  }
+
+  /**
+   * Substitute the register reads of an in-place update (`eax & 1`) with the
+   * value the immediately preceding assignment to that register gave it.
+   * Adjacency guarantees nothing rewrote the register in between.
+   */
+  private foldAdjacentFeeder(
+    value: ExprNode,
+    feeder: AstNode,
+    register: string,
+  ): ExprNode | undefined {
+    if (feeder.kind !== AstKind.Assignment) return undefined;
+    const assignment = feeder as AssignmentNode;
+    if (
+      !(assignment.target instanceof VarRefExpr) ||
+      !this.arch.sameRegister(assignment.target.name, register) ||
+      containsCall(assignment.value)
+    ) {
+      return undefined;
+    }
+    const reads = [...variableReadNames(value)].filter((name) =>
+      this.arch.sameRegister(name, register)
+    );
+    if (reads.length === 0) return undefined;
+    let result: AstNode = value;
+    for (const name of reads) {
+      result = replaceVariableReads(result, name, () => assignment.value);
+    }
+    return result as ExprNode;
   }
 
   /** Any statement other than the definition and the consumer reads nm? */
@@ -418,7 +474,7 @@ export class PrologueEpilogueFilter {
         ) {
           break;
         }
-        if (this.exprContainsCall(next)) break;
+        if (containsCall(next)) break;
         const assignment = next instanceof AssignmentNode ? next : undefined;
         const declaration = next instanceof VariableDeclNode ? next : undefined;
         if (!assignment && !declaration) break;
@@ -666,25 +722,11 @@ export class PrologueEpilogueFilter {
 
   private collectNames(stmts: AstNode[]): Set<string> {
     const names = new Set<string>();
-    const collect = (node: any) => {
-      if (!node || typeof node !== "object") return;
-      if (Array.isArray(node)) {
-        for (const item of node) collect(item);
-        return;
-      }
-      if (node.kind === AstKind.VariableDecl && node.name) {
-        names.add(node.name);
-      } else if (node.kind === AstKind.VarRef && node.name) {
+    walkAst(stmts, (node) => {
+      if (node instanceof VariableDeclNode || node instanceof VarRefExpr) {
         names.add(node.name);
       }
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
-          continue;
-        }
-        collect(value);
-      }
-    };
-    collect(stmts);
+    });
     return names;
   }
 
@@ -737,7 +779,7 @@ export class PrologueEpilogueFilter {
     let reads = 0;
     for (let index = start; index < stmts.length; index++) {
       const stmt = stmts[index];
-      if (this.exprContainsCall(stmt) || this.isControlBoundary(stmt)) break;
+      if (containsCall(stmt) || this.isControlBoundary(stmt)) break;
       reads += this.countAliasReads(stmt, aliases);
       const target = stmt instanceof AssignmentNode &&
           stmt.target instanceof VarRefExpr
@@ -761,38 +803,21 @@ export class PrologueEpilogueFilter {
     node: AstNode | undefined,
     aliases: Set<string>,
   ): number {
-    if (!node || typeof node !== "object") return 0;
-    if (node.kind === AstKind.VarRef) {
-      return aliases.has((node as VarRefExpr).name) ? 1 : 0;
+    if (!node) return 0;
+    if (node instanceof VarRefExpr) return aliases.has(node.name) ? 1 : 0;
+    if (node instanceof AssignmentNode) {
+      return this.countAliasReads(node.value, aliases) +
+        (node.target instanceof MemExpr
+          ? this.countAliasReads(node.target, aliases)
+          : 0);
     }
-    if (node.kind === AstKind.Assignment) {
-      const assignment = node as AssignmentNode;
-      const targetReads = assignment.target.kind === AstKind.Deref
-        ? this.countAliasReads(assignment.target, aliases)
-        : 0;
-      return targetReads + this.countAliasReads(assignment.value, aliases);
+    if (node instanceof VariableDeclNode) {
+      return this.countAliasReads(node.initializer, aliases);
     }
-    if (node.kind === AstKind.VariableDecl) {
-      return this.countAliasReads(
-        (node as VariableDeclNode).initializer,
-        aliases,
-      );
-    }
-
-    let count = 0;
-    for (const [key, value] of Object.entries(node as any)) {
-      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
-        continue;
-      }
-      if (Array.isArray(value)) {
-        for (const item of value) {
-          count += this.countAliasReads(item as AstNode, aliases);
-        }
-      } else if (value && typeof value === "object") {
-        count += this.countAliasReads(value as AstNode, aliases);
-      }
-    }
-    return count;
+    return astChildren(node).reduce(
+      (count, child) => count + this.countAliasReads(child, aliases),
+      0,
+    );
   }
 
   private aliasReadCount(
@@ -805,7 +830,7 @@ export class PrologueEpilogueFilter {
       const stmt = stmts[index];
       if (
         index > start &&
-        (this.exprContainsCall(stmt) || this.isControlBoundary(stmt))
+        (containsCall(stmt) || this.isControlBoundary(stmt))
       ) {
         break;
       }
@@ -840,27 +865,7 @@ export class PrologueEpilogueFilter {
     expr: AstNode | undefined,
     aliases: Set<string>,
   ): boolean {
-    if (!expr || typeof expr !== "object") return false;
-    if (expr.kind === AstKind.VarRef) {
-      return aliases.has((expr as VarRefExpr).name);
-    }
-
-    for (const value of Object.values(expr as any)) {
-      if (Array.isArray(value)) {
-        if (
-          value.some((item) =>
-            this.exprUsesAnyReturnAlias(item as AstNode, aliases)
-          )
-        ) {
-          return true;
-        }
-      } else if (value && typeof value === "object") {
-        if (this.exprUsesAnyReturnAlias(value as AstNode, aliases)) {
-          return true;
-        }
-      }
-    }
-    return false;
+    return variableReads(expr).some((read) => aliases.has(read.name));
   }
 
   private replaceReturnAliasesWithCall(
@@ -923,7 +928,7 @@ export class PrologueEpilogueFilter {
       // control-flow region.  A standalone call above is handled before this
       // boundary check and is therefore always the nearest producer.
       if (
-        this.exprContainsCall(prev) || this.isControlBoundary(prev) ||
+        containsCall(prev) || this.isControlBoundary(prev) ||
         prev.kind === AstKind.Break || prev.kind === AstKind.Continue
       ) {
         break;
@@ -981,25 +986,13 @@ export class PrologueEpilogueFilter {
   }
 
   private exprContainsCallRange(expr: AstNode | undefined, call: CallExpr) {
-    if (!expr || typeof expr !== "object") return false;
-    if (
-      expr.kind === AstKind.Call &&
-      expr.addrRange[0] === call.addrRange[0] &&
-      expr.addrRange[1] === call.addrRange[1]
-    ) {
-      return true;
-    }
-
-    for (const value of Object.values(expr as any)) {
-      if (Array.isArray(value)) {
-        if (value.some((item) => this.exprContainsCallRange(item, call))) {
-          return true;
-        }
-      } else if (value && typeof value === "object") {
-        if (this.exprContainsCallRange(value as AstNode, call)) return true;
-      }
-    }
-    return false;
+    return someAst(
+      expr,
+      (node) =>
+        node.kind === AstKind.Call &&
+        node.addrRange[0] === call.addrRange[0] &&
+        node.addrRange[1] === call.addrRange[1],
+    );
   }
 
   /**
@@ -1025,7 +1018,7 @@ export class PrologueEpilogueFilter {
           const name = this.assignmentTargetName(assignment);
           if (!name || !isFlagRegister(name)) continue;
           if (reads.has(name)) continue;
-          if (this.exprContainsCall(assignment.value)) continue;
+          if (containsCall(assignment.value)) continue;
           list.splice(i, 1);
           removed = true;
         }
@@ -1057,7 +1050,7 @@ export class PrologueEpilogueFilter {
         const assignment = stmt as AssignmentNode;
         const name = this.assignmentTargetName(assignment);
         if (!name || !isFlagRegister(name)) continue;
-        if (this.exprContainsCall(assignment.value)) continue;
+        if (containsCall(assignment.value)) continue;
         // A self-referential store (`f = f | x`) reads the flag: keep it.
         const selfReads = new Set<string>();
         this.collectReadNames(assignment.value, selfReads);
@@ -1085,25 +1078,10 @@ export class PrologueEpilogueFilter {
 
   /** True when `name` appears as a VarRef anywhere in the subtree. */
   private nodeMentionsName(node: AstNode | undefined, name: string): boolean {
-    if (!node || typeof node !== "object") return false;
-    if (node.kind === AstKind.VarRef) {
-      return (node as VarRefExpr).name === name;
-    }
-    for (const [key, value] of Object.entries(node as any)) {
-      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
-        continue;
-      }
-      if (Array.isArray(value)) {
-        if (
-          value.some((item) => this.nodeMentionsName(item as AstNode, name))
-        ) {
-          return true;
-        }
-      } else if (value && typeof value === "object") {
-        if (this.nodeMentionsName(value as AstNode, name)) return true;
-      }
-    }
-    return false;
+    return someAst(
+      node,
+      (child) => child instanceof VarRefExpr && child.name === name,
+    );
   }
 
   /**
@@ -1181,7 +1159,7 @@ export class PrologueEpilogueFilter {
         if (!name) continue;
         const argIdx = argumentIndex(name);
         if (argIdx < 0) continue;
-        if (this.exprContainsCall(assignment.value)) continue;
+        if (containsCall(assignment.value)) continue;
         if (this.consumedByFollowingCall(list, i + 1, name, argIdx)) {
           list.splice(i, 1);
         }
@@ -1222,7 +1200,7 @@ export class PrologueEpilogueFilter {
       }
       // A call spelling the register counts whether it is standalone or its
       // result has already been folded into an assignment/declaration.
-      if (this.exprContainsCall(stmt)) {
+      if (containsCall(stmt)) {
         const reads = new Set<string>();
         this.collectReadNames(stmt, reads);
         if (Array.from(aliases).some((alias) => reads.has(alias))) {
@@ -1327,7 +1305,7 @@ export class PrologueEpilogueFilter {
         if (stmt.kind !== AstKind.Assignment) continue;
         const assignment = stmt as AssignmentNode;
         if ((assignment as any).cilIndirectStore === true) continue;
-        if (this.exprContainsCall(assignment.value)) continue;
+        if (containsCall(assignment.value)) continue;
         const name = this.assignmentTargetName(assignment);
         if (name && this.registerReadBeforeRewrite(list, i + 1, name)) {
           continue;
@@ -1473,7 +1451,7 @@ export class PrologueEpilogueFilter {
     live: Set<string>,
   ): boolean {
     if ((assignment as any).cilIndirectStore === true) return true;
-    if (this.exprContainsCall(assignment.value)) return true;
+    if (containsCall(assignment.value)) return true;
     // Assigning through any source-level lvalue has an observable effect.
     // Besides raw dereferences this includes object fields, properties and
     // array elements recovered from managed bytecode.
@@ -1576,7 +1554,7 @@ export class PrologueEpilogueFilter {
           const name = (assignment.target as VarRefExpr).name;
           const value = assignment.value;
           const isLive = this.isReadUnderAnyAlias(name, live);
-          const hasEffect = this.exprContainsCall(value) ||
+          const hasEffect = containsCall(value) ||
             !this.isRemovableDeadValue(value, name);
           if (!isLive && !hasEffect) {
             list.splice(i, 1);
@@ -1637,7 +1615,7 @@ export class PrologueEpilogueFilter {
         (stmt as AssignmentNode).target.kind !== AstKind.VarRef;
       if (
         !target || !value || storeThroughPointer ||
-        this.isReadUnderAnyAlias(target, reads) || this.exprContainsCall(value)
+        this.isReadUnderAnyAlias(target, reads) || containsCall(value)
       ) {
         if (value !== undefined) markDefined();
         continue;
@@ -1679,7 +1657,7 @@ export class PrologueEpilogueFilter {
           if (a.target.kind !== AstKind.VarRef) {
             this.collectReadNames(a.target, here);
           }
-          const consumesPriorTarget = this.exprContainsCall(a.value);
+          const consumesPriorTarget = containsCall(a.value);
           for (const n of here) {
             if (n !== self || consumesPriorTarget) reads.add(n);
           }
@@ -1883,7 +1861,7 @@ export class PrologueEpilogueFilter {
           ? (stmt as VariableDeclNode).initializer
           : (stmt as AssignmentNode).value;
         // Keep calls: they may have side effects even if the result dies.
-        if (value && this.exprContainsCall(value)) continue;
+        if (value && containsCall(value)) continue;
         // Only remove clearly-redundant dead writes: bare decls,
         // constants, register copies, dead loads, and self-updates
         // (`x = x + 1`). A computation over OTHER live inputs
@@ -1911,47 +1889,6 @@ export class PrologueEpilogueFilter {
   }
 
   private collectReadNames(node: AstNode | undefined, out: Set<string>): void {
-    if (!node || typeof node !== "object") return;
-    if (node.kind === AstKind.VarRef) {
-      out.add((node as VarRefExpr).name);
-      return;
-    }
-    if (node.kind === AstKind.Assignment) {
-      const assignment = node as AssignmentNode;
-      if (assignment.target.kind !== AstKind.VarRef) {
-        this.collectReadNames(assignment.target, out);
-      }
-      this.collectReadNames(assignment.value, out);
-      return;
-    }
-    if (node.kind === AstKind.VariableDecl) {
-      this.collectReadNames((node as VariableDeclNode).initializer, out);
-      return;
-    }
-    for (const [key, value] of Object.entries(node as any)) {
-      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
-        continue;
-      }
-      if (Array.isArray(value)) {
-        for (const item of value) this.collectReadNames(item as AstNode, out);
-      } else if (value && typeof value === "object") {
-        this.collectReadNames(value as AstNode, out);
-      }
-    }
-  }
-
-  private exprContainsCall(expr: AstNode | undefined): boolean {
-    if (!expr || typeof expr !== "object") return false;
-    if (expr.kind === AstKind.Call) return true;
-    for (const value of Object.values(expr as any)) {
-      if (Array.isArray(value)) {
-        if (value.some((item) => this.exprContainsCall(item as AstNode))) {
-          return true;
-        }
-      } else if (value && typeof value === "object") {
-        if (this.exprContainsCall(value as AstNode)) return true;
-      }
-    }
-    return false;
+    for (const name of variableReadNames(node)) out.add(name);
   }
 }

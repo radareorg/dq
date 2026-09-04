@@ -47,6 +47,7 @@ import {
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { StackSlotNameMap } from "./StackSlot.ts";
 import {
+  functionParameterForRegister,
   functionParameterIndexForRegister,
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
@@ -616,6 +617,23 @@ export class ExprMapper {
         0,
         reg.typeInfo ?? this.registerWidthType(reg),
       );
+    }
+    // A read frozen before any definition of the register is the value the
+    // function was entered with: name the parameter living there.
+    if (reg.entry) {
+      const parameter = functionParameterForRegister(
+        this.ctx.currentFunctionParams,
+        reg.name,
+        this.archModel(),
+        this.ctx.getArgRegisters(),
+      );
+      if (parameter) {
+        return new VarRefExpr(
+          range,
+          parameter.name,
+          parameter.type ?? reg.typeInfo ?? this.registerWidthType(reg),
+        );
+      }
     }
     // r2 uses pseudo-register operands such as `str.message` for immediate
     // string addresses. They can reach us either as a raw operand or wrapped
