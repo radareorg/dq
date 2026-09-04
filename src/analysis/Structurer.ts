@@ -358,7 +358,9 @@ export class Structurer {
     const cPlusPlusExceptions = /^(?:cpp|c\+\+|cxx)$/i.test(
       this.options.sourceLanguage || "",
     );
-    if (irf.javascriptVm === "hermes" || cPlusPlusExceptions) {
+    const dalvikExceptions = irf.callsPreserveRegisters === true &&
+      irf.exceptionHandlers.length > 0;
+    if (irf.javascriptVm === "hermes" || cPlusPlusExceptions || dalvikExceptions) {
       // Exception-table ranges end immediately before their handler. Structure
       // conditional skips while the normal jump-over-handler landing marker is
       // still present; ExceptionSynthesizer deliberately consumes that marker
@@ -463,15 +465,23 @@ export class Structurer {
     // play, a branch's register setup may be the only remaining witness of
     // per-path call arguments that snapshot recovery resolved from a
     // different path, and folding or sweeping it misleads.
+    const joinAddrs = new Set<number>();
+    for (const bb of irf.basicBlocks.values()) {
+      if (bb.predecessors.size > 1) joinAddrs.add(bb.addr);
+    }
     if (this.callArgRecovery.usesStackArguments()) {
       this.astFixup.propagateRegisterTemporaries(
         filtered,
         this.callArgRecovery.archModel(),
+        true,
+        joinAddrs,
       );
     } else if (!Structurer.containsGotoOrLabel(filtered)) {
       this.astFixup.propagateRegisterTemporaries(
         filtered,
         this.callArgRecovery.archModel(),
+        true,
+        joinAddrs,
       );
     }
 

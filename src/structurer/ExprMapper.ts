@@ -17,6 +17,7 @@ import {
   IROpcode,
   IRRegister,
   MemoryExpression,
+  OpaqueValueExpression,
   RegisterExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
@@ -39,6 +40,10 @@ import { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
+import {
+  type DalvikAstContext,
+  dalvikOpaqueToAst,
+} from "../semantics/Dalvik.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { StackSlotNameMap } from "./StackSlot.ts";
 import {
@@ -123,6 +128,9 @@ export class ExprMapper {
     // constants containing their debug representation.
     if (expr instanceof IRMemoryRef) {
       return this.mapExpr(new MemoryExpression(expr));
+    }
+    if (expr instanceof OpaqueValueExpression) {
+      return dalvikOpaqueToAst(expr, this.dalvikAstContext(range));
     }
     if (expr instanceof UnknownEffectExpression) {
       const tokens = expr.tokens.length > 0
@@ -517,6 +525,44 @@ export class ExprMapper {
    * so later call-setup/return-register filters can still recognize them;
    * registers used inside memory destinations remain ordinary source reads.
    */
+  /** Lowering context for opaque Dalvik values (strings, payload tables). */
+  dalvikAstContext(range: AddrRange): DalvikAstContext {
+    const r2 = this.ctx.r2 as any;
+    return {
+      range,
+      mapOperand: (operand) => this.mapExpr(operand),
+      stringAt: (ptr) =>
+        r2?.getDexStringAt?.(ptr) ?? r2?.getStringAt?.(ptr)?.string,
+      readBytes: (addr, length) => r2?.readBytes?.(addr, length),
+      arrayTypeOf: (register) => this.dalvikArrayTypeOf(register),
+    };
+  }
+
+  /**
+   * Descriptor of the array most recently allocated into `register` before
+   * the current instruction (`new-array v0, v1, [I` for a later
+   * `fill-array-data v0`).
+   */
+  private dalvikArrayTypeOf(register: string): string | undefined {
+    const current = this.ctx.currentInstruction;
+    const insts = this.ctx.currentInsts;
+    const start = current ? insts.indexOf(current) : -1;
+    if (start < 0) return undefined;
+    for (let index = start - 1; index >= 0 && index >= start - 64; index--) {
+      const expr = insts[index].expr;
+      if (!(expr instanceof AssignExpression)) continue;
+      const dst = expr.dst;
+      if (!(dst instanceof RegisterExpression) || dst.register.name !== register) {
+        continue;
+      }
+      return expr.src instanceof OpaqueValueExpression &&
+          expr.src.tag === "new-array"
+        ? expr.src.descriptor
+        : undefined;
+    }
+    return undefined;
+  }
+
   mapAssignmentTarget(expr: IRExpression): any {
     if (expr instanceof RegisterExpression) {
       return new VarRefExpr(

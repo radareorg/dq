@@ -20,6 +20,7 @@ import {
   IRInstruction,
   IRMemoryRef,
   MemoryExpression,
+  OpaqueValueExpression,
   RegisterExpression,
   UnaryOpExpression,
 } from "../ir/IR.ts";
@@ -110,6 +111,8 @@ export class DeadCodeElimPass implements OptimizationPass {
     } else if (expr instanceof ConversionExpression) {
       this.collectUses(expr.value, useCount);
       this.collectUses(expr.size, useCount);
+    } else if (expr instanceof OpaqueValueExpression) {
+      for (const operand of expr.operands) this.collectUses(operand, useCount);
     } else if (expr instanceof MemoryExpression) {
       this.collectMemoryUses(expr.memref, useCount);
     }

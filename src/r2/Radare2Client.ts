@@ -128,6 +128,105 @@ export class Radare2Client implements Radare2Interface {
     return (this as any)._mangledMap.get(addr);
   }
 
+  /** Loader-reported source language (`ij` bin.lang), cached. */
+  getBinLang(): string {
+    if ((this as any)._binLang === undefined) {
+      (this as any)._binLang = String(this.cmdJson("ij")?.bin?.lang || "");
+    }
+    return (this as any)._binLang;
+  }
+
+  /** Raw bytes at an address via `pxj`; undefined when unreadable. */
+  readBytes(addr: number, length: number): number[] | undefined {
+    if (!Number.isSafeInteger(addr) || addr < 0 || length <= 0) {
+      return undefined;
+    }
+    try {
+      const out = this.cmdJson(`pxj ${length} @ 0x${addr.toString(16)}`);
+      this.log.debug(
+        `pxj ${length} @ 0x${addr.toString(16)} -> ${
+          Array.isArray(out) ? `${out.length} bytes` : typeof out
+        }`,
+      );
+      if (!Array.isArray(out)) return undefined;
+      const bytes = out.map(Number);
+      return bytes.every((byte) => Number.isInteger(byte) && byte >= 0)
+        ? bytes
+        : undefined;
+    } catch (e) {
+      this.log.debug(`pxj failed at 0x${addr.toString(16)}: ${e}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Decode a DEX string_data_item: a ULEB128 UTF-16 unit count followed by
+   * MUTF-8 bytes and a NUL. radare2 lists only some DEX strings in `izj`, so
+   * `const-string` pointers are decoded straight from the file. The decoded
+   * unit count must match the header exactly; anything else is not a string.
+   */
+  getDexStringAt(addr: number): string | undefined {
+    if (!(this as any)._dexStringCache) {
+      (this as any)._dexStringCache = new Map<number, string | undefined>();
+    }
+    const cache: Map<number, string | undefined> = (this as any)
+      ._dexStringCache;
+    if (cache.has(addr)) return cache.get(addr);
+    let result: string | undefined;
+    const header = this.readBytes(addr, 5);
+    if (header && header.length === 5) {
+      let size = 0;
+      let shift = 0;
+      let lebLength = 0;
+      for (const byte of header) {
+        size |= (byte & 0x7f) << shift;
+        shift += 7;
+        lebLength++;
+        if ((byte & 0x80) === 0) break;
+      }
+      if (size >= 0 && size <= 16384) {
+        const bytes = this.readBytes(addr + lebLength, size * 3 + 1);
+        const decoded = bytes ? Radare2Client.decodeMutf8(bytes) : undefined;
+        if (decoded !== undefined && decoded.length === size) {
+          result = decoded;
+        }
+      }
+    }
+    cache.set(addr, result);
+    return result;
+  }
+
+  /** MUTF-8 (CESU-8 with `C0 80` for NUL) up to the terminating NUL. */
+  static decodeMutf8(bytes: number[]): string | undefined {
+    const units: number[] = [];
+    let index = 0;
+    while (index < bytes.length) {
+      const byte = bytes[index];
+      if (byte === 0) return String.fromCharCode(...units);
+      if (byte < 0x80) {
+        units.push(byte);
+        index += 1;
+      } else if ((byte & 0xe0) === 0xc0) {
+        const next = bytes[index + 1];
+        if (next === undefined || (next & 0xc0) !== 0x80) return undefined;
+        units.push(((byte & 0x1f) << 6) | (next & 0x3f));
+        index += 2;
+      } else if ((byte & 0xf0) === 0xe0) {
+        const second = bytes[index + 1];
+        const third = bytes[index + 2];
+        if (
+          second === undefined || third === undefined ||
+          (second & 0xc0) !== 0x80 || (third & 0xc0) !== 0x80
+        ) return undefined;
+        units.push(((byte & 0x0f) << 12) | ((second & 0x3f) << 6) | (third & 0x3f));
+        index += 3;
+      } else {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+
   /**
    * Exact Java/Dalvik method metadata at an address. `fd` deliberately returns
    * a flag-safe spelling, but `isj.` retains the JVM descriptor needed by the

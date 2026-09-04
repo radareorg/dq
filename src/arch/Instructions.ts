@@ -120,7 +120,25 @@ const ARM_CONDITION_CODES = new Set([
   "al",
 ]);
 
-const COMPARE_BRANCHES = new Set(["cbz", "cbnz", "tbz", "tbnz"]);
+const COMPARE_BRANCHES = new Set([
+  "cbz",
+  "cbnz",
+  "tbz",
+  "tbnz",
+  // Dalvik if-test and if-testz families carry their operands inline.
+  "if-eq",
+  "if-ne",
+  "if-lt",
+  "if-ge",
+  "if-gt",
+  "if-le",
+  "if-eqz",
+  "if-nez",
+  "if-ltz",
+  "if-gez",
+  "if-gtz",
+  "if-lez",
+]);
 const BREAKPOINTS = new Set(["int3", "brk", "udf", "ud2"]);
 
 /** Lowercase and strip ARM predication dots ("b.eq" -> "beq"). */

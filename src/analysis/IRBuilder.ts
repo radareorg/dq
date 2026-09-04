@@ -29,6 +29,7 @@ import {
   IROpcode,
   IRRegister,
   MemoryExpression,
+  OpaqueValueExpression,
   RegisterExpression,
   TypeInfo,
   UnaryOpExpression,
@@ -37,6 +38,13 @@ import {
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import { jniTypeInfo } from "../semantics/JNI.ts";
+import {
+  type DalvikOp,
+  inferDalvikConstantType,
+  liftDalvikOp,
+  parseDalvikOp,
+} from "../semantics/Dalvik.ts";
+import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
 import { Logger } from "../utils/Logger.ts";
 
 export class IRBuilder {
@@ -45,6 +53,9 @@ export class IRBuilder {
   private disasm = new DisassemblyParser();
   private esil = new EsilParser();
 
+  /** True for DEX input: Dalvik facts override ESIL where ESIL misleads. */
+  private isDalvik = false;
+
   constructor(
     private r2: Radare2Interface,
     private sourceLanguage = "",
@@ -52,6 +63,7 @@ export class IRBuilder {
 
   /** Initialize the architecture model from radare2's drpj once. */
   private init(): void {
+    this.isDalvik = this.r2.getBinLang?.() === "dalvik";
     const rpj = this.r2.getRegisterProfile();
     if (!rpj) {
       this.log.warn(
@@ -203,6 +215,7 @@ export class IRBuilder {
       this.returnTypeFromR2(signature),
     );
     fn.javascriptVm = signature?.reflowJavaScriptVm;
+    fn.callsPreserveRegisters = this.isDalvik;
     fn.isAsync = signature?.reflowAsync === true;
     fn.isGenerator = signature?.reflowGenerator === true;
 
@@ -238,6 +251,7 @@ export class IRBuilder {
     // regions today; retain the metadata on every IRFunction for future
     // language-specific implementations without perturbing native CFGs.
     const materializeExceptions = fn.javascriptVm === "hermes" ||
+      this.isDalvik ||
       /^(?:cpp|c\+\+|cxx)$/i.test(this.sourceLanguage);
     const analysisCfg = materializeExceptions
       ? rawCfg
@@ -286,6 +300,10 @@ export class IRBuilder {
     }
 
     // 4) Build basic blocks and instructions
+    const dalvikReturnDescriptor = this.isDalvik
+      ? parseJavaMethodDescriptor(this.r2.getJavaMethodAt?.(addr))
+        ?.returnDescriptor
+      : undefined;
     for (const bbInfo of cfg.blocks) {
       const bb = fn.createBlock(bbInfo.addr);
       if (bbInfo.switchOp) {
@@ -301,8 +319,52 @@ export class IRBuilder {
         // preserve its resolved callee separately from the display operands.
         this.attachCallTarget(inst, insInfo);
 
-        // Attach ESIL-based expression if available (skip for return instructions)
-        if (insInfo.esil && inst.opcode !== IROpcode.Ret) {
+        // Dalvik: object, string and class references, 64-bit register
+        // pairs and typed field access have no faithful ESIL. Rebuild those
+        // instructions from the decoded text; ESIL remains authoritative for
+        // everything else.
+        const dalvikOp = this.isDalvik
+          ? parseDalvikOp((inst as any).disasm)
+          : undefined;
+        if (
+          dalvikOp?.kind === "const-string" && dalvikOp.ptr === undefined &&
+          typeof (inst as any).ptr === "number"
+        ) {
+          // The operand may be spelled as a flag name; r2's decoded pointer
+          // is the string_data_item either way.
+          dalvikOp.ptr = (inst as any).ptr;
+        }
+        if (
+          dalvikOp?.kind === "fill-array-data" &&
+          typeof (inst as any).ptr === "number"
+        ) {
+          // r2 prints the address of the payload's data; its decoded pointer
+          // is the payload header (ident, width, size) that precedes it.
+          dalvikOp.payload = (inst as any).ptr;
+        }
+        const constantHint = dalvikOp &&
+            (dalvikOp.kind === "const" || dalvikOp.kind === "const-wide")
+          ? inferDalvikConstantType(
+            dalvikOp.dst,
+            bbInfo.ops.slice(bbInfo.ops.indexOf(insInfo) + 1)
+              .map((op: any) => parseDalvikOp(op?.disasm ?? op?.opcode))
+              .filter((op: DalvikOp | undefined): op is DalvikOp => !!op),
+            dalvikReturnDescriptor,
+          )
+          : undefined;
+        const dalvikExpr = dalvikOp
+          ? liftDalvikOp(
+            dalvikOp,
+            this.arch.returnValueRegisters()[0] ?? "result",
+            constantHint,
+          )
+          : undefined;
+        if (dalvikExpr) {
+          inst.expr = dalvikExpr;
+          this.log.debug(
+            `Dalvik lift for ${inst.addr.toString(16)}: ${dalvikExpr}`,
+          );
+        } else if (insInfo.esil && inst.opcode !== IROpcode.Ret) {
           try {
             const lift = this.esil.liftAll(
               insInfo.esil,
@@ -631,6 +693,8 @@ export class IRBuilder {
         node.operand = substitute(node.operand)!;
       } else if (node instanceof ConversionExpression) {
         node.value = substitute(node.value)!;
+      } else if (node instanceof OpaqueValueExpression) {
+        node.operands = node.operands.map((operand) => substitute(operand)!);
       } else if (node instanceof ConditionalExpression) {
         node.condition = substitute(node.condition)!;
         node.whenTrue = substitute(node.whenTrue)!;

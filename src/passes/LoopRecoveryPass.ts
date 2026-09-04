@@ -5,15 +5,22 @@
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
+  ConditionalExpression,
   ConstantExpression,
+  ConversionExpression,
+  instructionExprs,
   IRBasicBlock,
+  IRExpression,
   IRFunction,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
   IRRegister,
   MemoryExpression,
+  OpaqueValueExpression,
   RegisterExpression,
+  UnaryOpExpression,
 } from "../ir/IR.ts";
 import { isLeaMnemonic } from "../arch/Instructions.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -56,6 +63,13 @@ export type LoopInfo = {
    * to the header.
    */
   headerTested?: boolean;
+  /**
+   * The header computes temporaries that only the exit test reads (Dalvik
+   * `v = it.hasNext(); if-eqz v`). The loop is still pre-tested, but the
+   * synthesizer must fold those statements into the while-condition (or
+   * keep them in a `while (true)` body ahead of the exit test).
+   */
+  headerFeedsCondition?: boolean;
   /**
    * Additional exit branches that are part of the loop condition: they
    * leave to the SAME exit target as condInst and no call or store runs
@@ -230,8 +244,12 @@ export class LoopRecoveryPass {
       // any value-defining instruction there (`x = *p; if (!x) ...`) belongs to
       // the condition and would be wrongly placed after it in a while body, so
       // such loops are left unrecovered rather than mis-rendered.
-      const headerTested = !!condition?.inst &&
+      const conditionOnlyHeader = !!condition?.inst &&
         this.isConditionOnlyBlock(blocks, header, condition.inst);
+      const headerFeedsCondition = !conditionOnlyHeader &&
+        !!condition?.inst &&
+        this.isConditionFeedHeader(blocks, loopBlocks, header, condition.inst);
+      const headerTested = conditionOnlyHeader || headerFeedsCondition;
       const entryGuarded = this.hasEntryGuard(
         blocks,
         loopBlocks,
@@ -263,6 +281,7 @@ export class LoopRecoveryPass {
         entryGuarded,
         latchTested,
         headerTested,
+        headerFeedsCondition: headerFeedsCondition || undefined,
         extraCondInsts: extraCondInsts.length ? extraCondInsts : undefined,
         absorbedShortcutBackedge,
         confidence,
@@ -571,6 +590,119 @@ export class LoopRecoveryPass {
       return false;
     }
     return true;
+  }
+
+  /**
+   * A header whose only value-producing work feeds its own exit test: every
+   * register it defines is read by the test (or by a later header
+   * instruction) and by nothing else in the loop or at the exit. Such work is
+   * part of the source condition (`while (it.hasNext())`), not body work.
+   */
+  private isConditionFeedHeader(
+    blocks: IRBasicBlock[],
+    loopBlocks: Set<number>,
+    header: number,
+    condInst: IRInstruction,
+  ): boolean {
+    const block = blocks.find((b) => b.addr === header);
+    if (!block) return false;
+    const condIdx = block.instructions.indexOf(condInst);
+    if (condIdx < 0 || condIdx !== block.instructions.length - 1) return false;
+    const defined: string[] = [];
+    let sawCall = false;
+    for (let i = 0; i < condIdx; i++) {
+      const inst = block.instructions[i];
+      if (inst.opcode === IROpcode.Nop) continue;
+      if (inst.opcode === IROpcode.Call) {
+        sawCall = true;
+        continue;
+      }
+      if (inst.isJump() || inst.isReturn()) return false;
+      const expr = inst.expr;
+      if (
+        !(expr instanceof AssignExpression) ||
+        !(expr.dst instanceof RegisterExpression)
+      ) return false;
+      defined.push(expr.dst.register.name);
+    }
+    if (defined.length === 0 && !sawCall) return false;
+
+    const exitTargets = [
+      this.branchTarget(condInst),
+      this.fallthroughTarget(block, condInst),
+    ].filter((target): target is number =>
+      target !== undefined && !loopBlocks.has(target)
+    );
+    for (const name of defined) {
+      let consumed = this.registerReads(condInst).has(name);
+      for (let i = 0; i < condIdx && !consumed; i++) {
+        const inst = block.instructions[i];
+        if (this.registerReads(inst).has(name)) consumed = true;
+      }
+      if (!consumed) return false;
+      for (const other of blocks) {
+        if (other === block) continue;
+        const relevant = loopBlocks.has(other.addr) ||
+          exitTargets.includes(other.addr);
+        if (relevant && this.readsBeforeWrite(other, name)) return false;
+      }
+    }
+    return true;
+  }
+
+  private readsBeforeWrite(block: IRBasicBlock, name: string): boolean {
+    for (const inst of block.instructions) {
+      if (this.registerReads(inst).has(name)) return true;
+      const expr = inst.expr;
+      if (
+        expr instanceof AssignExpression &&
+        expr.dst instanceof RegisterExpression &&
+        expr.dst.register.name === name
+      ) return false;
+    }
+    return false;
+  }
+
+  /** Names of every register an instruction reads (operands and effects). */
+  private registerReads(inst: IRInstruction): Set<string> {
+    const reads = new Set<string>();
+    const visit = (expr: IRExpression | undefined): void => {
+      if (!expr) return;
+      if (expr instanceof RegisterExpression) {
+        reads.add(expr.register.name);
+      } else if (expr instanceof AssignExpression) {
+        visit(expr.src);
+        if (!(expr.dst instanceof RegisterExpression)) visit(expr.dst);
+      } else if (expr instanceof BinaryOpExpression) {
+        visit(expr.left);
+        visit(expr.right);
+      } else if (expr instanceof UnaryOpExpression) {
+        visit(expr.operand);
+      } else if (expr instanceof ConditionalEffectExpression) {
+        visit(expr.condition);
+        for (const effect of [...expr.whenTrue, ...expr.whenFalse]) {
+          visit(effect);
+        }
+      } else if (expr instanceof ConditionalExpression) {
+        visit(expr.condition);
+        visit(expr.whenTrue);
+        visit(expr.whenFalse);
+      } else if (expr instanceof ConversionExpression) {
+        visit(expr.value);
+      } else if (expr instanceof OpaqueValueExpression) {
+        for (const operand of expr.operands) visit(operand);
+      } else if (expr instanceof MemoryExpression) {
+        if (expr.memref.base) reads.add(expr.memref.base.name);
+        if (expr.memref.index) reads.add(expr.memref.index.name);
+      }
+    };
+    for (const expr of instructionExprs(inst)) visit(expr);
+    if (inst.opcode === IROpcode.CJmp) {
+      for (const operand of inst.operands) {
+        if (operand instanceof IRRegister) reads.add(operand.name);
+      }
+    }
+    return reads;
   }
 
   private findIterator(

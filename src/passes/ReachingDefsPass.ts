@@ -19,6 +19,7 @@ import {
   IROpcode,
   IRRegister,
   MemoryExpression,
+  OpaqueValueExpression,
   RegisterExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
@@ -34,6 +35,8 @@ export type Snapshot = {
 };
 
 export class ReachingDefsPass {
+  private callsPreserveRegisters = false;
+
   constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
 
   private isTrackedRegister(name: string): boolean {
@@ -48,6 +51,7 @@ export class ReachingDefsPass {
   }
 
   analyze(fn: IRFunction): Map<number, Snapshot> {
+    this.callsPreserveRegisters = fn.callsPreserveRegisters === true;
     // Build block list in address order
     const blocks = Array.from(fn.basicBlocks.values()).sort((a, b) =>
       a.addr - b.addr
@@ -367,6 +371,7 @@ export class ReachingDefsPass {
     regs: Map<string, IRExpression | null>,
   ): void {
     if (inst.opcode !== IROpcode.Call) return;
+    if (this.callsPreserveRegisters) return;
     for (const name of regs.keys()) {
       if (!this.arch.isCalleeSavedRegister(name)) regs.set(name, null);
     }
@@ -472,6 +477,16 @@ export class ReachingDefsPass {
         expr.operation,
         this.resolveKnownRegisters(expr.value, regs),
         expr.size ? this.resolveKnownRegisters(expr.size, regs) : undefined,
+      );
+    }
+    if (expr instanceof OpaqueValueExpression) {
+      return new OpaqueValueExpression(
+        expr.tag,
+        expr.descriptor,
+        expr.operands.map((operand) =>
+          this.resolveKnownRegisters(operand, regs)
+        ),
+        expr.payload,
       );
     }
     if (expr instanceof MemoryExpression) {

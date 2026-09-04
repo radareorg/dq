@@ -7,6 +7,7 @@ import {
   IRInstruction,
   IROpcode,
   MemoryExpression,
+  OpaqueValueExpression,
   RegisterExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
@@ -457,6 +458,8 @@ export class ConditionRecovery {
     const code = this.conditionCode(branch);
     if (!code) return undefined;
     const normalized = normalizeMnemonic(code);
+    const dalvik = this.dalvikBranchCondition(branch, normalized);
+    if (dalvik) return dalvik;
     if (normalized === "cbz" || normalized === "cbnz") {
       const reg = branch.operands?.[0];
       if (!reg) return undefined;
@@ -513,6 +516,83 @@ export class ConditionRecovery {
         tested,
         new ConstExpr(range, 0),
       );
+    }
+    return undefined;
+  }
+
+  /**
+   * Dalvik `if-test vA, vB` and `if-testz vA` carry their compare inline.
+   * A zero test of a register written by `cmp-long`/`cmpl-float`/... is the
+   * ordering of that compare's two inputs.
+   */
+  private dalvikBranchCondition(
+    branch: IRInstruction,
+    normalized: string,
+  ): BinaryExpr | undefined {
+    const match = normalized.match(/^if-(eq|ne|lt|ge|gt|le)(z)?$/);
+    if (!match) return undefined;
+    const op = ({
+      eq: BinaryOperator.Eq,
+      ne: BinaryOperator.Ne,
+      lt: BinaryOperator.Lt,
+      ge: BinaryOperator.Ge,
+      gt: BinaryOperator.Gt,
+      le: BinaryOperator.Le,
+    } as Record<string, BinaryOperator>)[match[1]];
+    const range: [number, number] = [branch.addr, branch.endAddr];
+    const left = branch.operands?.[0];
+    if (!left) return undefined;
+    if (match[2] === "z") {
+      const compared = this.dalvikCompareOperands(branch, left);
+      if (compared) return new BinaryExpr(range, op, compared[0], compared[1]);
+      return new BinaryExpr(
+        range,
+        op,
+        this.mapOperandFn(left),
+        new ConstExpr(range, 0),
+      );
+    }
+    const right = branch.operands?.[1];
+    if (!right) return undefined;
+    return new BinaryExpr(
+      range,
+      op,
+      this.mapOperandFn(left),
+      this.mapOperandFn(right),
+    );
+  }
+
+  private dalvikCompareOperands(
+    branch: IRInstruction,
+    tested: any,
+  ): [ExprNode, ExprNode] | undefined {
+    const name = typeof tested?.name === "string" ? tested.name : undefined;
+    if (!name) return undefined;
+    const idx = this.insts.indexOf(branch);
+    for (let i = idx - 1; i >= 0 && i >= idx - 6; i--) {
+      const inst = this.insts[i];
+      if (inst.isJump() || inst.isCall() || inst.isReturn()) return undefined;
+      const expr = inst.expr;
+      if (!(expr instanceof AssignExpression)) continue;
+      const dst = expr.dst;
+      if (!(dst instanceof RegisterExpression) || dst.register.name !== name) {
+        continue;
+      }
+      const src = expr.src;
+      if (
+        src instanceof OpaqueValueExpression && src.tag === "cmp" &&
+        src.operands.length === 2 &&
+        src.operands.every((operand) => operand instanceof RegisterExpression)
+      ) {
+        // The compare exists only to feed this branch when nothing between
+        // them reads or rewrites its result; its statement is then dead.
+        if (i === idx - 1) (inst as any).foldedInto = branch.addr;
+        return [
+          this.mapOperandFn((src.operands[0] as RegisterExpression).register),
+          this.mapOperandFn((src.operands[1] as RegisterExpression).register),
+        ];
+      }
+      return undefined;
     }
     return undefined;
   }

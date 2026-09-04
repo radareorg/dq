@@ -18,6 +18,7 @@ import {
   IRExpression,
   IRFunction,
   IRRegister,
+  OpaqueValueExpression,
   RegisterExpression,
   UnaryOpExpression,
 } from "../ir/IR.ts";
@@ -75,7 +76,10 @@ export class ConstPropPass implements OptimizationPass {
           // constant must not survive into post-call uses (P0.4).
           if (inst.opcode === IROpcode.Call) {
             for (const reg of constMap.keys()) {
-              if (!this.arch.isCalleeSavedRegister(reg)) constMap.delete(reg);
+              if (
+                !fn.callsPreserveRegisters &&
+                !this.arch.isCalleeSavedRegister(reg)
+              ) constMap.delete(reg);
             }
             continue;
           }
@@ -227,6 +231,14 @@ export class ConstPropPass implements OptimizationPass {
     }
     if (expr instanceof UnaryOpExpression) {
       expr.operand = this.propagateConstants(expr.operand, map)!;
+      return expr;
+    }
+    if (expr instanceof OpaqueValueExpression) {
+      // The inputs of an opaque producer are ordinary values; the produced
+      // value itself is never a foldable constant.
+      expr.operands = expr.operands.map((operand) =>
+        this.propagateConstants(operand, map)!
+      );
       return expr;
     }
     if (expr instanceof AssignExpression) {

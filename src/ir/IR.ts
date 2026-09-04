@@ -296,6 +296,32 @@ export class UnknownEffectExpression extends IRExpression {
   }
 }
 
+/**
+ * A value whose producer is known at the source level but has no useful
+ * machine semantics: a Dalvik `new-instance`, `const-string` or `instance-of`
+ * writes a reference or a truth value that ESIL can only approximate with a
+ * table index. The tag and descriptor describe the source-level fact; the
+ * operands are the machine inputs so dataflow keeps them live. Constant
+ * propagation must never fold through this node.
+ */
+export class OpaqueValueExpression extends IRExpression {
+  constructor(
+    public tag: string,
+    public descriptor: string,
+    public operands: IRExpression[] = [],
+    /** Frontend-specific payload address (e.g. a string_data_item). */
+    public payload?: number,
+  ) {
+    super();
+  }
+
+  toString(): string {
+    const args = this.operands.map((operand) => operand.toString());
+    if (this.descriptor) args.unshift(this.descriptor);
+    return `${this.tag}(${args.join(", ")})`;
+  }
+}
+
 // -----------------------------------------------------------------------------
 //  INSTRUCTIONS
 // -----------------------------------------------------------------------------
@@ -442,6 +468,12 @@ export class IRFunction {
   returnRegister?: string;
   /** JavaScript VM whose source-level semantics this function uses. */
   javascriptVm?: string;
+  /**
+   * Register-machine VMs (Dalvik) give every frame private registers: a call
+   * writes only its result register. Native ABIs clobber caller-saved
+   * registers, which is the default assumption.
+   */
+  callsPreserveRegisters?: boolean;
   /** Source-level JavaScript function modifiers supplied by bin metadata. */
   isAsync?: boolean;
   isGenerator?: boolean;
@@ -544,6 +576,8 @@ function walkExpr(expr: IRExpression, v: IRVisitor): void {
   } else if (expr instanceof ConversionExpression) {
     walkExpr(expr.value, v);
     if (expr.size) walkExpr(expr.size, v);
+  } else if (expr instanceof OpaqueValueExpression) {
+    for (const operand of expr.operands) walkExpr(operand, v);
   } else if (expr instanceof MemoryExpression) {
     // nothing further
   } else if (

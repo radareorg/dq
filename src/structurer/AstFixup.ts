@@ -42,6 +42,7 @@ export class AstFixup {
     stmts: AstNode[],
     arch: ArchModel,
     removeDeadAssignments = true,
+    joinAddrs: ReadonlySet<number> = new Set(),
   ): void {
     const processList = (
       list: AstNode[],
@@ -50,6 +51,10 @@ export class AstFixup {
       let values = new Map(incoming);
 
       for (const stmt of list) {
+        // A statement starting a multi-predecessor basic block is a join
+        // even before GotoLabeler has materialized its label: values from
+        // the textually preceding path are not the only ones arriving.
+        if (joinAddrs.has(stmt.addrRange?.[0])) values.clear();
         if (stmt.kind === AstKind.Assignment) {
           const assignment = stmt as AssignmentNode;
           assignment.value = this.substituteRegisters(
@@ -105,6 +110,15 @@ export class AstFixup {
         if (stmt.kind === AstKind.Loop) {
           const node = stmt as LoopNode;
           if (node.condition) {
+            // The condition is re-evaluated after every iteration (and for a
+            // do/while only after the body), so a pre-loop value is valid in
+            // it only when the loop body never redefines that register.
+            const redefined = new Set<string>();
+            this.collectAssignedRegisters(node.body, arch, redefined);
+            if (node.iter) this.collectAssignedRegisters(node.iter, arch, redefined);
+            for (const name of [...values.keys()]) {
+              if (redefined.has(name)) values.delete(name);
+            }
             node.condition = this.substituteRegisters(
               node.condition,
               values,
@@ -417,9 +431,11 @@ export class AstFixup {
             if (node.init instanceof BlockNode) walk(node.init.statements);
             else walk([node.init]);
           }
-          if (node.condition) node.condition = substitute(node.condition);
+          // The condition is re-evaluated after each iteration, so a copy
+          // the body (or iterator) overwrites is not a parameter there.
           killSubtree(node.body);
           if (node.iter) killSubtree(node.iter);
+          if (node.condition) node.condition = substitute(node.condition);
           walk(node.body.statements);
           if (node.iter) {
             if (node.iter instanceof BlockNode) walk(node.iter.statements);
@@ -454,6 +470,35 @@ export class AstFixup {
     };
 
     walk(stmts);
+  }
+
+  /** Every register name assigned anywhere inside a statement tree. */
+  private collectAssignedRegisters(
+    node: any,
+    arch: ArchModel,
+    out: Set<string>,
+  ): void {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node) this.collectAssignedRegisters(item, arch, out);
+      return;
+    }
+    const target = node.kind === AstKind.Assignment
+      ? (node as AssignmentNode).target
+      : node.kind === AstKind.VariableDecl
+      ? new VarRefExpr(node.addrRange, (node as VariableDeclNode).name)
+      : undefined;
+    if (target instanceof VarRefExpr && arch.isRegister(target.name)) {
+      for (const alias of arch.aliasesOf(target.name)) out.add(alias);
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
+        continue;
+      }
+      if (value && typeof value === "object") {
+        this.collectAssignedRegisters(value, arch, out);
+      }
+    }
   }
 
   private substituteRegisters(

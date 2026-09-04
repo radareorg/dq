@@ -192,6 +192,12 @@ export interface Radare2Interface {
   /** Exact DEX method name at an address, including its JVM descriptor. */
   getJavaMethodAt?(addr: number): string | undefined;
 
+  /** Loader-reported source language of the binary (`ij` bin.lang). */
+  getBinLang?(): string;
+
+  /** Raw bytes at an address, for bytecode payload tables. */
+  readBytes?(addr: number, length: number): number[] | undefined;
+
   /** Exact CLR method name at an address, including named source types. */
   getCSharpMethodAt?(addr: number): string | undefined;
 

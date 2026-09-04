@@ -251,12 +251,36 @@ export class LoopSynthesizer {
       } else if (bareWhile) {
         // A pre-test while: the condition is evaluated before the body; any
         // reload stayed in the body, so there is no separate init/iter.
-        const bodyNode = new BlockNode(addrRange, bodyStmts);
+        let whileCond: AstNode = condNode;
+        let whileBody = bodyStmts;
+        if (loop.source?.headerFeedsCondition) {
+          // The header's temporaries belong to the condition. Fold them in
+          // (`while (it.hasNext())`); when that is not possible, keep them
+          // ahead of an explicit exit test inside a `while (true)`.
+          const headerStmts = this.headerStatements(bodyStmts, loop);
+          const folded = this.foldHeaderIntoCondition(headerStmts, condNode);
+          const rest = bodyStmts.filter((stmt) => !headerStmts.includes(stmt));
+          if (folded) {
+            whileCond = folded;
+            whileBody = rest;
+          } else {
+            const exit = new IfNode(
+              condNode.addrRange,
+              this.negateCondition(condNode as ExprNode),
+              new BlockNode(condNode.addrRange, [
+                new BreakNode(condNode.addrRange),
+              ]),
+            );
+            whileCond = new ConstExpr(addrRange, 1);
+            whileBody = [...headerStmts, exit, ...rest];
+          }
+        }
+        const bodyNode = new BlockNode(addrRange, whileBody);
         lnode = new LoopNode(
           addrRange,
           LoopType.While,
           undefined,
-          condNode,
+          whileCond,
           undefined,
           bodyNode,
         );
@@ -470,6 +494,99 @@ export class LoopSynthesizer {
     ) {
       return condition.operand;
     }
+    return new UnaryExpr(
+      condition.addrRange,
+      UnaryOperator.LogicalNot,
+      condition,
+    );
+  }
+
+  /** Body statements that came from the header block ahead of its test. */
+  private headerStatements(bodyStmts: AstNode[], loop: LoopFact): AstNode[] {
+    const headerRange = (loop.blockRanges || []).find((range) =>
+      range.addr === loop.header
+    );
+    if (!headerRange) return [];
+    const condAddr = loop.condInst.addr;
+    return bodyStmts.filter((stmt) => {
+      const addr = stmt.addrRange?.[0];
+      return typeof addr === "number" && addr >= headerRange.addr &&
+        addr < condAddr;
+    });
+  }
+
+  /**
+   * Substitute header temporaries into the loop condition. Every header
+   * statement must be a register assignment consumed exactly once by the
+   * condition (or by a later header statement); a call result may not be
+   * duplicated. Returns the rewritten condition or undefined when the fold
+   * would change evaluation.
+   */
+  private foldHeaderIntoCondition(
+    headerStmts: AstNode[],
+    condNode: AstNode,
+  ): AstNode | undefined {
+    if (headerStmts.length === 0) return undefined;
+    const values = new Map<string, ExprNode>();
+    const uses = new Map<string, number>();
+    const substitute = (node: any): any => {
+      if (!node || typeof node !== "object") return node;
+      if (Array.isArray(node)) return node.map(substitute);
+      if (node.kind === AstKind.VarRef) {
+        const replacement = values.get((node as VarRefExpr).name);
+        if (replacement !== undefined) {
+          uses.set(
+            (node as VarRefExpr).name,
+            (uses.get((node as VarRefExpr).name) ?? 0) + 1,
+          );
+          return replacement;
+        }
+        return node;
+      }
+      for (const [key, value] of Object.entries(node)) {
+        if (
+          key === "kind" || key === "addrRange" || key === "typeInfo" ||
+          key === "annotation"
+        ) continue;
+        if (value && typeof value === "object") node[key] = substitute(value);
+      }
+      return node;
+    };
+    for (const stmt of headerStmts) {
+      if (stmt.kind !== AstKind.Assignment) return undefined;
+      const assignment = stmt as AssignmentNode;
+      if (!(assignment.target instanceof VarRefExpr)) return undefined;
+      const value = substitute(assignment.value);
+      values.set(assignment.target.name, value);
+      uses.set(assignment.target.name, 0);
+    }
+    const condition = substitute(condNode);
+    for (const [name, count] of uses) {
+      if (count === 0) return undefined;
+      if (count > 1 && this.containsCall(values.get(name))) return undefined;
+    }
+    return condition;
+  }
+
+  private containsCall(node: any): boolean {
+    if (!node || typeof node !== "object") return false;
+    if (node.kind === AstKind.Call) return true;
+    if (Array.isArray(node)) return node.some((item) => this.containsCall(item));
+    return Object.entries(node).some(([key, value]) =>
+      key !== "addrRange" && key !== "typeInfo" && this.containsCall(value)
+    );
+  }
+
+  private negateCondition(condition: ExprNode): ExprNode {
+    if (condition instanceof BinaryExpr) {
+      const recovery = new ConditionRecovery([], (op) => op as any);
+      const inverse = recovery.invertCondition(condition);
+      if (inverse) return inverse;
+    }
+    if (
+      condition instanceof UnaryExpr &&
+      condition.op === UnaryOperator.LogicalNot
+    ) return condition.operand as ExprNode;
     return new UnaryExpr(
       condition.addrRange,
       UnaryOperator.LogicalNot,

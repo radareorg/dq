@@ -14,6 +14,7 @@ import {
   IRMemoryRef,
   IROpcode,
   MemoryExpression,
+  OpaqueValueExpression,
   RegisterExpression,
 } from "../ir/IR.ts";
 import { TypeInfo } from "../ir/IR.ts";
@@ -73,6 +74,12 @@ import {
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
 import { mapHermesInstruction } from "../semantics/Hermes.ts";
+import {
+  dalvikStoreTarget,
+  dalvikTypeInfo,
+  isDalvikStore,
+  parseDalvikOp,
+} from "../semantics/Dalvik.ts";
 
 /**
  * Context for instruction mapping
@@ -135,6 +142,7 @@ export class InstructionMapper {
     const cilStatement = (inst as any).cilStatement;
     if (cilStatement) return [cilStatement];
     if ((inst as any).cilSkip === true) return [];
+    if ((inst as any).foldedInto !== undefined) return [];
     const exprs = inst.exprs;
     const isPlainMulti = exprs && exprs.length > 1 &&
       !inst.isReturn() && !inst.isCall() && !inst.isJump() &&
@@ -190,13 +198,16 @@ export class InstructionMapper {
 
     // Return instruction
     if (inst.isReturn()) {
+      const dalvikReturn = this.mapDalvikReturn(inst, range);
+      if (dalvikReturn) return dalvikReturn;
       const retExpr = (inst as any).cilReturn === true
         ? (inst as any).cilReturnValue
         : this.findReturnExpr(bb, idx);
       return new ReturnNode(range, retExpr);
     }
 
-    const dalvik = this.mapDalvikInstruction(inst, range);
+    const dalvik = this.mapDalvikInstruction(inst, range, bb, idx);
+    if (dalvik === null) return undefined;
     if (dalvik) return dalvik;
 
     // Inline syscall/trap: recover the syscall number and arguments into an
@@ -228,6 +239,8 @@ export class InstructionMapper {
 
     // Direct call
     if (inst.opcode === IROpcode.Call) {
+      const folded = this.mapDalvikInvoke(inst, range, bb, idx);
+      if (folded) return folded;
       return this.mapDirectCall(inst, range);
     }
 
@@ -289,166 +302,155 @@ export class InstructionMapper {
     return new ExprStmtNode(range, this.ctx.exprMapper.mapExpr(effect));
   }
 
+  /** True for DEX input; cached from the loader-reported language. */
+  private isDalvik(): boolean {
+    if (this.dalvik === undefined) {
+      this.dalvik = (this.ctx.r2 as any)?.getBinLang?.() === "dalvik";
+    }
+    return this.dalvik;
+  }
+  private dalvik?: boolean;
+
+  /** The instruction laid out right after `inst`, if any. */
+  private nextInstruction(
+    inst: IRInstruction,
+    bb?: IRBasicBlock,
+    idx?: number,
+  ): IRInstruction | undefined {
+    if (bb && typeof idx === "number" && bb.instructions[idx] === inst) {
+      const next = bb.instructions[idx + 1];
+      if (next) return next;
+    }
+    const flat = this.ctx.currentInsts.indexOf(inst);
+    return flat >= 0 ? this.ctx.currentInsts[flat + 1] : undefined;
+  }
+
   /**
-   * Lift source-level facts that are explicit in Dalvik disassembly but are
-   * necessarily lower-level in ESIL (field offsets, class-table indexes, and
-   * array address arithmetic). radare2 remains the authority for the decoded
-   * instruction; this step translates those facts into the existing AST.
+   * Dalvik `return vN`: the value is named by the instruction itself, so no
+   * ABI register scan is needed (and none would work, since `result` is only
+   * written by the return instruction).
+   */
+  private mapDalvikReturn(
+    inst: IRInstruction,
+    range: AddrRange,
+  ): ReturnNode | undefined {
+    if (!this.isDalvik()) return undefined;
+    const op = parseDalvikOp((inst as any).disasm);
+    if (op?.kind !== "return") return undefined;
+    if (!op.value) return new ReturnNode(range);
+    return new ReturnNode(range, new VarRefExpr(range, op.value));
+  }
+
+  /**
+   * Dalvik invoke followed by `move-result*`: the pair is one source-level
+   * assignment. Folding here keeps the machine `result` register out of the
+   * AST instead of relying on later temporary coalescing.
+   */
+  private mapDalvikInvoke(
+    inst: IRInstruction,
+    range: AddrRange,
+    bb?: IRBasicBlock,
+    idx?: number,
+  ): AssignmentNode | undefined {
+    if (!this.isDalvik()) return undefined;
+    const next = this.nextInstruction(inst, bb, idx);
+    const moveResult = next ? parseDalvikOp((next as any).disasm) : undefined;
+    if (moveResult?.kind !== "move-result") return undefined;
+    const call = this.mapCallExpr(inst, range);
+    (next as any).foldedInto = inst.addr;
+    const target = new VarRefExpr(range, moveResult.dst, call.typeInfo);
+    (target as any).javaType = (call as any).javaType;
+    return new AssignmentNode(range, target, call);
+  }
+
+  /**
+   * Source-level Dalvik statements with no ESIL counterpart: exception
+   * flow, monitors, stores through descriptors, and array literals whose
+   * value lands in the following `move-result-object`. Loads, allocations
+   * and constants are opaque IR values and take the ordinary assignment
+   * path through ExprMapper.
    */
   private mapDalvikInstruction(
     inst: IRInstruction,
     range: AddrRange,
-  ): AssignmentNode | undefined {
-    const disasm = String((inst as any).disasm || "").trim();
-    if (!disasm) return undefined;
+    bb?: IRBasicBlock,
+    idx?: number,
+  ):
+    | AssignmentNode
+    | ExprStmtNode
+    | ThrowNode
+    | null
+    | undefined {
+    if (!this.isDalvik()) return undefined;
+    const op = parseDalvikOp((inst as any).disasm);
+    if (!op) return undefined;
 
-    const newInstance = disasm.match(
-      /^new-instance\s+([vp]\d+),\s*(L[^;]+;)/i,
-    );
-    if (newInstance) {
-      const allocation = new CallExpr(range, "__new_instance", []);
-      allocation.allocationType = newInstance[2];
-      allocation.typeInfo = this.dalvikTypeInfo(newInstance[2]);
-      return new AssignmentNode(
-        range,
-        new VarRefExpr(range, newInstance[1], allocation.typeInfo),
-        allocation,
-      );
-    }
-
-    const newArray = disasm.match(
-      /^new-array\s+([vp]\d+),\s*([vp]\d+),\s*(\S+)/i,
-    );
-    if (newArray) {
-      const allocation = new CallExpr(range, "__new_array", [
-        new VarRefExpr(range, newArray[2]),
-      ]);
-      allocation.allocationType = newArray[3];
-      allocation.typeInfo = this.dalvikTypeInfo(newArray[3]);
-      return new AssignmentNode(
-        range,
-        new VarRefExpr(range, newArray[1], allocation.typeInfo),
-        allocation,
-      );
-    }
-
-    const instanceField = disasm.match(
-      /^(i(?:get|put)(?:-[\w/]+)?)\s+([vp]\d+),\s*([vp]\d+),\s*(L[^;]+;)->([^\s]+)\s+(\S+)/i,
-    );
-    if (instanceField) {
-      const isStore = instanceField[1].toLowerCase().startsWith("iput");
-      const type = this.dalvikTypeInfo(instanceField[6]);
-      const field = new MemberAccessExpr(
-        range,
-        new VarRefExpr(range, instanceField[3]),
-        instanceField[5],
-        type,
-      );
-      (field as any).javaType = type.name;
-      const value = new VarRefExpr(range, instanceField[2], type);
-      return isStore
-        ? new AssignmentNode(range, field, value)
-        : new AssignmentNode(range, value, field);
-    }
-
-    const staticField = disasm.match(
-      /^(s(?:get|put)(?:-[\w/]+)?)\s+([vp]\d+),\s*(L[^;]+;)->([^\s]+)\s+(\S+)/i,
-    );
-    if (staticField) {
-      const isStore = staticField[1].toLowerCase().startsWith("sput");
-      const type = this.dalvikTypeInfo(staticField[5]);
-      const owner = javaSourceType(staticField[3]);
-      const field = new MemberAccessExpr(
-        range,
-        new VarRefExpr(range, owner),
-        staticField[4],
-        type,
-      );
-      (field as any).javaType = type.name;
-      const value = new VarRefExpr(range, staticField[2], type);
-      return isStore
-        ? new AssignmentNode(range, field, value)
-        : new AssignmentNode(range, value, field);
-    }
-
-    const arrayAccess = disasm.match(
-      /^(a(?:get|put)(?:-[\w/]+)?)\s+([vp]\d+),\s*([vp]\d+),\s*([vp]\d+)/i,
-    );
-    if (arrayAccess) {
-      const isStore = arrayAccess[1].toLowerCase().startsWith("aput");
-      const element = new ArrayAccessExpr(
-        range,
-        new VarRefExpr(range, arrayAccess[3]),
-        new VarRefExpr(range, arrayAccess[4]),
-      );
-      const value = new VarRefExpr(range, arrayAccess[2]);
-      return isStore
-        ? new AssignmentNode(range, element, value)
-        : new AssignmentNode(range, value, element);
-    }
-
-    const arrayLength = disasm.match(
-      /^array-length\s+([vp]\d+),\s*([vp]\d+)/i,
-    );
-    if (arrayLength) {
-      return new AssignmentNode(
-        range,
-        new VarRefExpr(range, arrayLength[1], TypeInfo.integer(32)),
-        new MemberAccessExpr(
-          range,
-          new VarRefExpr(range, arrayLength[2]),
-          "length",
-          TypeInfo.integer(32),
-        ),
-      );
-    }
-
-    const constString = disasm.match(
-      /^const-string(?:\/jumbo)?\s+([vp]\d+),/i,
-    );
-    if (constString) {
-      const value = this.stringAt((inst as any).ptr);
-      if (value !== undefined) {
-        const type = new TypeInfo("java.lang.String", 32, true);
-        const literal = new ConstExpr(range, value, type);
-        (literal as any).javaType = type.name;
-        return new AssignmentNode(
-          range,
-          new VarRefExpr(range, constString[1], type),
-          literal,
-        );
+    if (op.kind === "cmp") {
+      // `cmp-long v0, a, b; if-lez v0` is one source comparison; the branch
+      // condition is recovered from the compare's inputs, so the compare
+      // statement itself must not survive as a dead temporary.
+      const next = this.nextInstruction(inst, bb, idx);
+      const tested = String((next as any)?.disasm || "").match(
+        /^if-(?:eq|ne|lt|ge|gt|le)z\s+([vp]\d+)/i,
+      )?.[1];
+      if (next && tested === op.dst) {
+        (inst as any).foldedInto = next.addr;
+        return null;
       }
     }
 
-    const checkCast = disasm.match(
-      /^check-cast\s+([vp]\d+),\s*(L[^;]+;|\[[^\s]+)/i,
-    );
-    if (checkCast) {
-      const type = this.dalvikTypeInfo(checkCast[2]);
-      const value = new VarRefExpr(range, checkCast[1], type);
-      const cast = new CastExpr(range, { name: type.name } as any, value);
-      (cast as any).javaType = type.name;
+    if (op.kind === "throw") {
+      return new ThrowNode(range, new VarRefExpr(range, op.value));
+    }
+    if (op.kind === "move-exception") {
+      // ExceptionSynthesizer binds the catch parameter from this marker.
       return new AssignmentNode(
         range,
-        value,
-        cast,
+        new VarRefExpr(range, op.dst),
+        new VarRefExpr(range, "__exception"),
       );
+    }
+    if (op.kind === "monitor") {
+      return new ExprStmtNode(
+        range,
+        new CallExpr(
+          range,
+          op.enter ? "__monitor_enter" : "__monitor_exit",
+          [new VarRefExpr(range, op.reg)],
+        ),
+      );
+    }
+    if (op.kind === "check-cast") {
+      const type = dalvikTypeInfo(op.type);
+      const value = new VarRefExpr(range, op.reg, type);
+      const cast = new CastExpr(range, { name: type.name } as any, value);
+      (cast as any).javaType = type.name;
+      cast.typeInfo = type;
+      return new AssignmentNode(range, value, cast);
+    }
+
+    const expr = inst.expr;
+    if (expr instanceof OpaqueValueExpression && isDalvikStore(expr)) {
+      const store = dalvikStoreTarget(
+        expr,
+        this.ctx.exprMapper.dalvikAstContext(range),
+      );
+      if (store) return new AssignmentNode(range, store.target, store.value);
+    }
+
+    if (op.kind === "filled-new-array" && expr instanceof AssignExpression) {
+      const next = this.nextInstruction(inst, bb, idx);
+      const moveResult = next ? parseDalvikOp((next as any).disasm) : undefined;
+      if (moveResult?.kind === "move-result") {
+        (next as any).foldedInto = inst.addr;
+        const literal = this.ctx.exprMapper.mapExpr(expr.src);
+        const target = new VarRefExpr(range, moveResult.dst, literal.typeInfo);
+        (target as any).javaType = (literal as any).javaType;
+        return new AssignmentNode(range, target, literal);
+      }
     }
 
     return undefined;
-  }
-
-  private dalvikTypeInfo(descriptor: string): TypeInfo {
-    const name = javaSourceType(descriptor);
-    const base = descriptor.replace(/^\[+/, "");
-    const bits = base === "J" || base === "D" ? 64 : base === "V" ? 0 : 32;
-    const reference = descriptor.startsWith("L") || descriptor.startsWith("[");
-    return new TypeInfo(
-      name,
-      bits,
-      reference,
-      descriptor.startsWith("["),
-    );
   }
 
   private mapConditionalEffect(

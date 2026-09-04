@@ -479,7 +479,7 @@ export abstract class ExprNode extends AstNode {
 export class ConstExpr extends ExprNode {
   readonly kind = AstKind.Const;
   /** The source-level spelling differs from an ordinary C string literal. */
-  public literalKind?: "cfstring";
+  public literalKind?: "cfstring" | "class" | "char" | "template";
   constructor(
     addrRange: AddrRange,
     public value: number | string,
