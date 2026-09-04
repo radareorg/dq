@@ -31,6 +31,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { someAst, walkAst } from "../ast/AstTraversal.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
 import { humanizeSymbolName } from "../utils/SymbolName.ts";
 
@@ -470,107 +471,26 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
   private assignedRegisters(body: BlockNode): Set<string> {
     const result = new Set<string>();
     const declared = new Set<string>();
-    const visit = (node: AstNode): void => {
-      if (node.kind === AstKind.Assignment) {
-        const assignment = node as AssignmentNode;
-        if (assignment.target.kind === AstKind.VarRef) {
-          const name = (assignment.target as VarRefExpr).name;
+    walkAst(body, (node) => {
+      if (node instanceof AssignmentNode) {
+        if (node.target instanceof VarRefExpr) {
+          const name = node.target.name;
           if (/^r\d+$/.test(name)) result.add(name);
         }
-      } else if (node.kind === AstKind.VariableDecl) {
-        declared.add(javascriptIdentifier((node as VariableDeclNode).name));
-      } else if (node.kind === AstKind.Block) {
-        for (const child of (node as BlockNode).statements) visit(child);
-      } else if (node.kind === AstKind.If) {
-        const conditional = node as IfNode;
-        visit(conditional.thenBlock);
-        if (conditional.elseBlock) visit(conditional.elseBlock);
-      } else if (node.kind === AstKind.Loop) {
-        visit((node as LoopNode).body);
-      } else if (node.kind === AstKind.Switch) {
-        for (const item of (node as SwitchNode).cases) visit(item.body);
-      } else if (node.kind === AstKind.Try) {
-        const statement = node as TryNode;
-        visit(statement.tryBlock);
-        if (statement.catchBlock) visit(statement.catchBlock);
-        if (statement.finallyBlock) visit(statement.finallyBlock);
+      } else if (node instanceof VariableDeclNode) {
+        declared.add(javascriptIdentifier(node.name));
       }
-    };
-    visit(body);
+    });
     for (const name of declared) result.delete(name);
     return result;
   }
 
   private containsHelper(body: BlockNode, helper: string): boolean {
-    let found = false;
-    const visitExpression = (node: AstNode | undefined): void => {
-      if (!node || found) return;
-      if (
-        node instanceof CallExpr && node.func === helper && !node.callee
-      ) {
-        found = true;
-        return;
-      }
-      if (node instanceof CallExpr) {
-        visitExpression(node.callee);
-        visitExpression(node.receiver);
-        for (const argument of node.args) visitExpression(argument);
-      } else if (node instanceof UnaryExpr) {
-        visitExpression(node.operand);
-      } else if (node instanceof BinaryExpr) {
-        visitExpression(node.left);
-        visitExpression(node.right);
-      } else if (node instanceof MemberAccessExpr) {
-        visitExpression(node.object);
-      } else if (node instanceof ArrayAccessExpr) {
-        visitExpression(node.array);
-        visitExpression(node.index);
-      } else if (node instanceof CastExpr) {
-        visitExpression(node.expr);
-      } else if (node instanceof ConditionalExpr) {
-        visitExpression(node.condition);
-        visitExpression(node.whenTrue);
-        visitExpression(node.whenFalse);
-      }
-    };
-    const visit = (node: AstNode): void => {
-      if (found) return;
-      if (node.kind === AstKind.Block) {
-        for (const child of (node as BlockNode).statements) visit(child);
-      } else if (node.kind === AstKind.VariableDecl) {
-        visitExpression((node as VariableDeclNode).initializer);
-      } else if (node.kind === AstKind.Assignment) {
-        const assignment = node as AssignmentNode;
-        visitExpression(assignment.target);
-        visitExpression(assignment.value);
-      } else if (node.kind === AstKind.ExprStmt) {
-        visitExpression((node as any).expr);
-      } else if (node.kind === AstKind.Return) {
-        visitExpression((node as ReturnNode).expr);
-      } else if (node.kind === AstKind.Throw) {
-        visitExpression((node as ThrowNode).expr);
-      } else if (node.kind === AstKind.If) {
-        const conditional = node as IfNode;
-        visitExpression(conditional.condition);
-        visit(conditional.thenBlock);
-        if (conditional.elseBlock) visit(conditional.elseBlock);
-      } else if (node.kind === AstKind.Loop) {
-        const loop = node as LoopNode;
-        visitExpression(loop.condition);
-        visit(loop.body);
-      } else if (node.kind === AstKind.Switch) {
-        const statement = node as SwitchNode;
-        visitExpression(statement.expr);
-        for (const item of statement.cases) visit(item.body);
-      } else if (node.kind === AstKind.Try) {
-        const statement = node as TryNode;
-        visit(statement.tryBlock);
-        if (statement.catchBlock) visit(statement.catchBlock);
-        if (statement.finallyBlock) visit(statement.finallyBlock);
-      }
-    };
-    visit(body);
-    return found;
+    return someAst(
+      body,
+      (node) =>
+        node instanceof CallExpr && node.func === helper && !node.callee,
+    );
   }
 }
 

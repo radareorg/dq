@@ -7,6 +7,7 @@
 import {
   ArrayAccessExpr,
   AssignmentNode,
+  AstNode,
   BinaryExpr,
   BlockNode,
   BreakNode,
@@ -25,7 +26,6 @@ import {
   MemberAccessExpr,
   MemExpr,
   ReturnNode,
-  SwitchCase,
   SwitchNode,
   ThrowNode,
   TryNode,
@@ -33,6 +33,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { countAst, isExpressionNode, walkAst } from "../ast/AstTraversal.ts";
 import {
   ArrayType,
   FunctionType,
@@ -1661,111 +1662,21 @@ export class TypePropagator {
       (typeof value === "bigint" && value === 0n);
   }
 
-  private collectVarDecls(node: any): VariableDeclNode[] {
+  private collectVarDecls(node: AstNode): VariableDeclNode[] {
     const out: VariableDeclNode[] = [];
-    this.collectVarDeclNodes(node, out);
+    walkAst(node, (child) => {
+      if (child instanceof VariableDeclNode) out.push(child);
+    });
     return out;
   }
 
-  private countFlowNodes(node: any): number {
-    if (!node || typeof node !== "object") return 0;
-    if (node instanceof BlockNode) {
-      return 1 + node.statements.reduce(
-        (count, statement) => count + this.countFlowNodes(statement),
-        0,
-      );
-    }
-    if (node instanceof IfNode) {
-      return 1 + this.countFlowNodes(node.thenBlock) +
-        this.countFlowNodes(node.elseBlock);
-    }
-    if (node instanceof LoopNode) {
-      return 1 + this.countFlowNodes(node.init) +
-        this.countFlowNodes(node.iter) + this.countFlowNodes(node.body);
-    }
-    if (node instanceof SwitchNode) {
-      return 1 + node.cases.reduce(
-        (count, switchCase) => count + this.countFlowNodes(switchCase),
-        0,
-      );
-    }
-    if (node instanceof TryNode) {
-      return 1 + this.countFlowNodes(node.tryBlock) +
-        this.countFlowNodes(node.catchBlock) +
-        this.countFlowNodes(node.finallyBlock);
-    }
-    if (node instanceof SwitchCase) return 1 + this.countFlowNodes(node.body);
-    return 1;
+  private countFlowNodes(node: AstNode | undefined): number {
+    return countAst(node, (child) => !isExpressionNode(child));
   }
 
-  private collectReturns(node: any, out: ReturnNode[]): void {
-    if (!node || typeof node !== "object") return;
-    if (node instanceof ReturnNode) {
-      out.push(node);
-      return;
-    }
-    if (node instanceof BlockNode) {
-      node.statements.forEach((stmt) => this.collectReturns(stmt, out));
-      return;
-    }
-    if (node instanceof IfNode) {
-      this.collectReturns(node.thenBlock, out);
-      this.collectReturns(node.elseBlock, out);
-      return;
-    }
-    if (node instanceof LoopNode) {
-      this.collectReturns(node.body, out);
-      return;
-    }
-    if (node instanceof SwitchNode) {
-      node.cases.forEach((c) => this.collectReturns(c, out));
-      return;
-    }
-    if (node instanceof TryNode) {
-      this.collectReturns(node.tryBlock, out);
-      this.collectReturns(node.catchBlock, out);
-      this.collectReturns(node.finallyBlock, out);
-      return;
-    }
-    if (node instanceof SwitchCase) {
-      this.collectReturns(node.body, out);
-    }
-  }
-
-  private collectVarDeclNodes(node: any, out: VariableDeclNode[]): void {
-    if (!node || typeof node !== "object") return;
-    if (node instanceof VariableDeclNode) {
-      out.push(node);
-      if (node.initializer) this.collectVarDeclNodes(node.initializer, out);
-      return;
-    }
-    if (node instanceof BlockNode) {
-      node.statements.forEach((stmt) => this.collectVarDeclNodes(stmt, out));
-      return;
-    }
-    if (node instanceof IfNode) {
-      this.collectVarDeclNodes(node.thenBlock, out);
-      this.collectVarDeclNodes(node.elseBlock, out);
-      return;
-    }
-    if (node instanceof LoopNode) {
-      this.collectVarDeclNodes(node.init, out);
-      this.collectVarDeclNodes(node.iter, out);
-      this.collectVarDeclNodes(node.body, out);
-      return;
-    }
-    if (node instanceof SwitchNode) {
-      node.cases.forEach((c) => this.collectVarDeclNodes(c, out));
-      return;
-    }
-    if (node instanceof TryNode) {
-      this.collectVarDeclNodes(node.tryBlock, out);
-      this.collectVarDeclNodes(node.catchBlock, out);
-      this.collectVarDeclNodes(node.finallyBlock, out);
-      return;
-    }
-    if (node instanceof SwitchCase) {
-      this.collectVarDeclNodes(node.body, out);
-    }
+  private collectReturns(node: AstNode | undefined, out: ReturnNode[]): void {
+    walkAst(node, (child) => {
+      if (child instanceof ReturnNode) out.push(child);
+    });
   }
 }

@@ -15,6 +15,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { walkAst } from "../ast/AstTraversal.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
 import type { CPlusPlusFunctionResolver } from "../semantics/CPlusPlus.ts";
 import {
@@ -76,10 +77,14 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       ? cPlusPlusQualifiedName(method.qualifiedName)
       : this.cIdentifier(fn.name);
     const declaredReturn = this.sourceType(sig.returnType?.name);
+    const inferredReturn = !method?.isConstructor && !method?.isDestructor &&
+        declaredReturn === "void"
+      ? this.inferredValueReturnType(fn.body)
+      : undefined;
     const returnType = method?.isConstructor || method?.isDestructor
       ? ""
-      : declaredReturn === "void" && this.hasValueReturn(fn.body)
-      ? `${this.inferredValueReturnType(fn.body)} `
+      : inferredReturn
+      ? `${inferredReturn} `
       : `${declaredReturn} `;
     const qualifiers = method?.isConst ? " const" : "";
     let output = "";
@@ -293,26 +298,11 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
    * from load sizes and register classes); anything else stays `auto` rather
    * than guessing.
    */
-  private inferredValueReturnType(body: BlockNode): string {
+  private inferredValueReturnType(body: BlockNode): string | undefined {
     const returns: ReturnNode[] = [];
-    const collect = (node: AstNode): void => {
-      if (node.kind === AstKind.Return && (node as ReturnNode).expr) {
-        returns.push(node as ReturnNode);
-        return;
-      }
-      const lists: AstNode[][] = [];
-      for (const value of Object.values(node as any)) {
-        if (Array.isArray(value)) lists.push(value as AstNode[]);
-        else if (
-          value && typeof value === "object" &&
-          Array.isArray((value as any).statements)
-        ) {
-          lists.push((value as any).statements);
-        }
-      }
-      for (const list of lists) for (const child of list) collect(child);
-    };
-    for (const statement of body.statements) collect(statement);
+    walkAst(body, (node) => {
+      if (node instanceof ReturnNode && node.expr) returns.push(node);
+    });
 
     let bits = 0;
     for (const node of returns) {
@@ -320,7 +310,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       if (width === undefined) return "auto";
       bits = Math.max(bits, width);
     }
-    if (bits === 0) return "auto";
+    if (bits === 0) return undefined;
     return bits <= 32 ? "int" : "int64_t";
   }
 
@@ -375,31 +365,6 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       default:
         return undefined;
     }
-  }
-
-  private hasValueReturn(node: AstNode): boolean {
-    if (node.kind === AstKind.Return) return !!(node as ReturnNode).expr;
-    if (node.kind === AstKind.Block) {
-      return (node as BlockNode).statements.some((item) =>
-        this.hasValueReturn(item)
-      );
-    }
-    const children = (node as any).thenBlock
-      ? [(node as any).thenBlock, (node as any).elseBlock]
-      : node.kind === AstKind.Loop
-      ? [(node as any).body]
-      : node.kind === AstKind.Switch
-      ? (node as any).cases.map((item: any) => item.body)
-      : node.kind === AstKind.Try
-      ? [
-        (node as TryNode).tryBlock,
-        (node as TryNode).catchBlock,
-        (node as TryNode).finallyBlock,
-      ]
-      : [];
-    return children.filter(Boolean).some((item: AstNode) =>
-      this.hasValueReturn(item)
-    );
   }
 
   private isPointerExpression(node: ExprNode): boolean {

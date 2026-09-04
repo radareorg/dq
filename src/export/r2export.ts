@@ -6,6 +6,7 @@
 
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { FunctionNode, VariableDeclNode } from "../ast/HighLevelAST.ts";
+import { walkAst } from "../ast/AstTraversal.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
 import { Logger } from "../utils/Logger.ts";
 import { symbolToCIdentifier } from "../utils/SymbolName.ts";
@@ -71,7 +72,9 @@ export class R2Exporter {
     // r2 counterpart and afvn/afvt on them just print errors.
     const r2VarNames = this.functionVarNames(addrHex);
     const varDecls: VariableDeclNode[] = [];
-    this.collectVariables(fn.body, varDecls);
+    walkAst(fn.body, (node) => {
+      if (node instanceof VariableDeclNode) varDecls.push(node);
+    });
     for (const vd of varDecls) {
       const vaddr = vd.addrRange[0];
       // Skip variables with invalid addresses (not properly tracked during structuring)
@@ -89,7 +92,10 @@ export class R2Exporter {
     }
 
     // 4. Annotations/comments: traverse AST and emit CCu
-    this.collectAnnotations(fn, (text, [start]) => {
+    walkAst(fn, (node) => {
+      if (!node.annotation) return;
+      const text = node.annotation;
+      const [start] = node.addrRange;
       const hex = `0x${start.toString(16)}`;
       this.log.info(`Comment at ${hex}: ${text}`);
       this.exec(`CCu ${JSON.stringify(text)} @ ${hex}`);
@@ -137,37 +143,5 @@ export class R2Exporter {
       .map((a) => `${cType(a.type?.name)} ${a.name}`)
       .join(", ");
     return `${ret} ${name}(${args})`;
-  }
-
-  /** Recursively collect VariableDeclNode from AST */
-  private collectVariables(node: any, out: VariableDeclNode[]): void {
-    if (node instanceof VariableDeclNode) {
-      out.push(node);
-    }
-    for (const key of Object.keys(node)) {
-      const val = node[key];
-      if (Array.isArray(val)) val.forEach((v) => this.collectVariables(v, out));
-      else if (typeof val === "object" && val !== null && "kind" in val) {
-        this.collectVariables(val, out);
-      }
-    }
-  }
-
-  /** Recursively collect annotations and invoke callback(text, addrRange) */
-  private collectAnnotations(
-    node: any,
-    cb: (text: string, range: [number, number]) => void,
-  ): void {
-    if (node.annotation) {
-      cb(node.annotation, node.addrRange);
-    }
-    for (const key of Object.keys(node)) {
-      const val = node[key];
-      if (Array.isArray(val)) {
-        val.forEach((v) => this.collectAnnotations(v, cb));
-      } else if (typeof val === "object" && val !== null && "kind" in val) {
-        this.collectAnnotations(val, cb);
-      }
-    }
   }
 }

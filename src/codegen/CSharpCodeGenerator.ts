@@ -30,6 +30,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { walkAst } from "../ast/AstTraversal.ts";
 import { BinaryOperator, FunctionType } from "../ir/IRTypes.ts";
 import {
   csharpIdentifier,
@@ -597,9 +598,10 @@ export class CSharpCodeGenerator implements CodeGenerator {
     this.variableTypes.set(raw, type);
   }
 
-  private collectByRefLocalTypes(node: AstNode): void {
-    if (node.kind === AstKind.Call) {
-      const call = node as CallExpr;
+  private collectByRefLocalTypes(root: AstNode): void {
+    walkAst(root, (node) => {
+      if (!(node instanceof CallExpr)) return;
+      const call = node;
       const method = parseCSharpMethodSignature(call.func);
       if (method) {
         const offset = method.isInstance &&
@@ -615,22 +617,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
           }
         });
       }
-    }
-
-    for (const [key, value] of Object.entries(node as any)) {
-      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
-        continue;
-      }
-      if (Array.isArray(value)) {
-        for (const child of value) {
-          if (child && typeof child === "object" && "kind" in child) {
-            this.collectByRefLocalTypes(child as AstNode);
-          }
-        }
-      } else if (value && typeof value === "object" && "kind" in value) {
-        this.collectByRefLocalTypes(value as AstNode);
-      }
-    }
+    });
   }
 
   private expressionType(expression: ExprNode | undefined): string | undefined {
