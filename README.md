@@ -45,6 +45,7 @@ pdqe.lang            # show the current output language
 pdqe.lang=objc       # render Objective-C message syntax over the C backend
 pdqe.lang=swift      # set the output language
 pdqe.lang=java       # render DEX methods as Java source
+pdqe.lang=kotlin     # render DEX methods as Kotlin source (recovers kotlinc idioms)
 pdqe.lang=?          # list valid output languages
 pdqe.deadcode=false  # preserve dead stores and counters
 pdqe.elide.arc=false # preserve ARC and exclusivity calls

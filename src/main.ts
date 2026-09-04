@@ -29,6 +29,7 @@ import { PythonCodeGenerator } from "./codegen/PythonCodeGenerator.ts";
 import { SwiftCodeGenerator } from "./codegen/SwiftCodeGenerator.ts";
 import { DartCodeGenerator } from "./codegen/DartCodeGenerator.ts";
 import { JavaCodeGenerator } from "./codegen/JavaCodeGenerator.ts";
+import { KotlinCodeGenerator } from "./codegen/KotlinCodeGenerator.ts";
 import { CSharpCodeGenerator } from "./codegen/CSharpCodeGenerator.ts";
 import { JavaScriptCodeGenerator } from "./codegen/JavaScriptCodeGenerator.ts";
 import { CPlusPlusCodeGenerator } from "./codegen/CPlusPlusCodeGenerator.ts";
@@ -315,6 +316,7 @@ function decompileOne(
   const humanize = humanizeConfig !== undefined
     ? humanizeConfig
     : lang === "swift" || lang === "dart" || lang === "java" ||
+      lang === "kotlin" || lang === "kt" ||
       lang === "javascript" || lang === "js" || lang === "csharp" ||
       lang === "cs" || lang === "cpp" || lang === "c++" || lang === "cxx";
   let codegen: any;
@@ -341,6 +343,13 @@ function decompileOne(
       break;
     case "java":
       codegen = new JavaCodeGenerator(
+        humanize,
+        (addr: number) => r2Client.getJavaMethodAt(addr),
+      );
+      break;
+    case "kotlin":
+    case "kt":
+      codegen = new KotlinCodeGenerator(
         humanize,
         (addr: number) => r2Client.getJavaMethodAt(addr),
       );
@@ -527,7 +536,7 @@ function pdq(arg: string): boolean {
         r2.log("pdqe.key=value  : set value for key");
         r2.log("pdqe.key=?      : show possible values for key");
         r2.log(
-          "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|dart|java|js|csharp], humanize=[true|false] (symbol cleanup; default on for cpp/swift/dart/java/js/csharp), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), trycatch=[true|false] (use exception-region facts to synthesize try/catch; default on), syscalls=[true|false] (recover inline syscalls into named calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
+          "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|dart|java|kotlin|js|csharp], humanize=[true|false] (symbol cleanup; default on for cpp/swift/dart/java/kotlin/js/csharp), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), trycatch=[true|false] (use exception-region facts to synthesize try/catch; default on), syscalls=[true|false] (recover inline syscalls into named calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:

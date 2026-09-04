@@ -49,6 +49,7 @@ export class Config {
       "swift",
       "dart",
       "java",
+      "kotlin",
       "js",
       "csharp",
     ],

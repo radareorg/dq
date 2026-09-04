@@ -8,6 +8,7 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  cloneAst,
   ContinueNode,
   GotoNode,
   IfNode,
@@ -59,7 +60,9 @@ export class IfElseSynthesizer {
       // Reverse order: splicing extra statements shifts later indices in
       // the same list.
       for (const { site, region } of resolved.reverse()) {
-        site.list.splice(site.idx, 1, ...region);
+        // Tail duplication must copy: later passes rewrite nodes in place,
+        // and one copy's rewrite must not leak into the others.
+        site.list.splice(site.idx, 1, ...region.map((stmt) => cloneAst(stmt)));
         any = true;
         changed = true;
       }

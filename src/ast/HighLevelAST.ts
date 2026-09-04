@@ -476,6 +476,24 @@ export abstract class ExprNode extends AstNode {
   }
 }
 
+/**
+ * Deep copy of an AST subtree preserving node classes. Type descriptors and
+ * address ranges are shared: they are immutable facts, not tree structure.
+ */
+export function cloneAst<T>(node: T): T {
+  if (Array.isArray(node)) return node.map((item) => cloneAst(item)) as any;
+  if (!node || typeof node !== "object") return node;
+  if (node instanceof Map || node instanceof Set) return node;
+  const copy = Object.create(Object.getPrototypeOf(node));
+  for (const [key, value] of Object.entries(node as object)) {
+    copy[key] = key === "typeInfo" || key === "addrRange" || key === "toType" ||
+        key === "typeDesc"
+      ? value
+      : cloneAst(value);
+  }
+  return copy;
+}
+
 export class ConstExpr extends ExprNode {
   readonly kind = AstKind.Const;
   /** The source-level spelling differs from an ordinary C string literal. */
