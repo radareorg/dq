@@ -637,7 +637,7 @@ export class PrologueEpilogueFilter {
       const varName = this.makeUniqueName(baseName, usedNames);
       usedNames.add(varName);
       stmts[i] = new VariableDeclNode(
-        [0, 0],
+        s.addrRange,
         varName,
         this.charPtrType() as any,
         call,

@@ -43,8 +43,18 @@ import {
 import { BinaryOperator, FunctionType, TypeDescriptor } from "../ir/IRTypes.ts";
 import { jniDispatchCallInfo } from "../semantics/JNI.ts";
 
+/** Marker prefixed to statements while line addresses are tracked. */
+const ADDR_TAG = /\x01([0-9a-f]+)\x02/;
+const ADDR_TAGS = /\x01[0-9a-f]+\x02/g;
+
 export class CCodeGenerator implements CodeGenerator {
   private indentSize = 4;
+  /**
+   * Set while generateFunctionWithLineAddrs runs: every rendered statement
+   * is prefixed with an invisible marker naming its start address, so the
+   * per-line addresses survive the string concatenation of nested blocks.
+   */
+  private tagAddrs = false;
   /** When true, clean demangled Swift/C++ names; else strip + sanitize. */
   constructor(private humanizeSymbols = false) {}
 
@@ -66,35 +76,40 @@ export class CCodeGenerator implements CodeGenerator {
 
   /**
    * Like generateFunction, but also returns one REAL address per output
-   * line: the start address of the top-level statement the line belongs
-   * to (nested lines inherit their statement's start), the function
-   * address for the signature and closing brace. Synthetic nodes with no
-   * address yield undefined.
+   * line: the start address of the innermost statement beginning on that
+   * line (`} else {` carries the else branch), the function address for
+   * the signature and closing brace. Lines that only close a construct
+   * and nodes with no address inside the function yield undefined.
    */
   generateFunctionWithLineAddrs(
     fn: FunctionNode,
   ): { code: string; addrs: Array<number | undefined> } {
-    const sig = fn.signature as FunctionType;
-    const retType = sig.returnType.name;
-    const params = sig.parameters
-      .map((p) => `${p.type.name} ${p.name}`)
-      .join(", ");
-    const lines: string[] = [];
-    const addrs: Array<number | undefined> = [];
-    const fnAddr = fn.addrRange?.[0] || undefined;
-
-    lines.push(`${retType} ${this.cIdentifier(fn.name)}(${params}) {`);
-    addrs.push(fnAddr);
-    for (const stmt of fn.body.statements) {
-      const addr = stmt.addrRange?.[0] || undefined;
-      for (const line of this.generateStatement(stmt, 1).split("\n")) {
-        lines.push(line);
-        addrs.push(addr);
-      }
+    this.tagAddrs = true;
+    let code: string;
+    try {
+      code = this.generateFunction(fn);
+    } finally {
+      this.tagAddrs = false;
     }
-    lines.push(`}`);
-    addrs.push(fnAddr);
-    return { code: lines.join("\n") + "\n", addrs };
+    const [start, end] = fn.addrRange;
+    const lines = code.replace(/\n$/, "").split("\n");
+    const addrs = lines.map((line, i) => {
+      const tag = ADDR_TAG.exec(line);
+      if (!tag) {
+        return i === 0 || i === lines.length - 1
+          ? start || undefined
+          : undefined;
+      }
+      const addr = parseInt(tag[1], 16);
+      return addr >= start && addr < end ? addr : undefined;
+    });
+    const clean = lines.map((line) => line.replace(ADDR_TAGS, ""));
+    return { code: clean.join("\n") + "\n", addrs };
+  }
+
+  private addrTag(node: AstNode): string {
+    const addr = node.addrRange?.[0];
+    return this.tagAddrs && addr ? `\x01${addr.toString(16)}\x02` : "";
   }
 
   /** Generate code for a block of statements at given indent level. */
@@ -112,6 +127,12 @@ export class CCodeGenerator implements CodeGenerator {
 
   /** Generate code for a single statement at given indent level. */
   public generateStatement(node: AstNode, indentLevel: number): string {
+    const out = this.renderStatement(node, indentLevel);
+    return out === "" ? out : this.addrTag(node) + out;
+  }
+
+  /** Statement rendering proper; subclasses override this, not the above. */
+  protected renderStatement(node: AstNode, indentLevel: number): string {
     const pad = " ".repeat(indentLevel * this.indentSize);
     switch (node.kind) {
       case AstKind.VariableDecl: {
@@ -157,7 +178,9 @@ export class CCodeGenerator implements CodeGenerator {
         }) `;
         str += this.wrapBlockOrStmt(n.thenBlock, indentLevel);
         if (n.elseBlock) {
-          str += ` else ${this.wrapBlockOrStmt(n.elseBlock, indentLevel)}`;
+          str += `${this.addrTag(n.elseBlock)} else ${
+            this.wrapBlockOrStmt(n.elseBlock, indentLevel)
+          }`;
         }
         return str;
       }

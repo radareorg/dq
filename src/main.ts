@@ -54,7 +54,6 @@ const log = new Logger("main");
 declare var r2: R2Pipe;
 
 interface DecompilerOptions {
-  target?: string;
   targetAddr?: number;
   showOffset?: boolean;
   useJsonFormat?: boolean;
@@ -159,7 +158,7 @@ function decompileOne(
     switch (p.toLowerCase()) {
       case "constprop": {
         try {
-          new ConstPropPass().apply(irFn);
+          new ConstPropPass(ArchModel.fromRadare2(r2Client)).apply(irFn);
         } catch (e) {
           log.warn("ConstProp pass failed: " + e);
         }
@@ -449,73 +448,65 @@ function onCommand(cmd: string): boolean {
   if (!cmd.startsWith("pdq")) {
     return false;
   }
-  return pdq(cmd.slice(3).trim());
+  return pdq(cmd.slice(3));
 }
+/**
+ * `pdq[cjo] [target]`: an explicit target names a function (address, flag
+ * or symbol such as `main`); none means the function at the current seek.
+ */
+function decompileTarget(
+  target: string,
+  options: DecompilerOptions = {},
+): void {
+  const r2c = new Radare2Client();
+  const addr = target ? r2c.resolveAddress(target) : r2c.getCurrentOffset();
+  // `?v` yields 0 for an unknown flag; only a literal zero means address 0.
+  if (addr === null || (addr === 0 && target && !/^0x0*$|^0+$/.test(target))) {
+    r2.log(
+      target
+        ? `Cannot resolve '${target}'`
+        : "Unable to determine current offset",
+    );
+    return;
+  }
+  runDecompiler({ ...options, targetAddr: addr });
+}
+
 function pdq(arg: string): boolean {
+  const target = arg.slice(1).trim();
   try {
     switch (arg[0]) {
-      case " ":
-        runDecompiler({ target: arg.slice(1).trim() });
-        break;
       case "i":
-        const numInstructions = parseInt(arg.slice(1).trim()) || 1;
+        const numInstructions = parseInt(target) || 1;
         r2.log(
           `Decompiling ${numInstructions} instructions (not yet implemented)`,
         );
         break;
       case "c":
-        runDecompiler({ target: arg.slice(1).trim(), addCHelpers: true });
+        decompileTarget(target, { addCHelpers: true });
         break;
       case "o":
-        runDecompiler({ target: arg.slice(1).trim(), showOffset: true });
+        decompileTarget(target, { showOffset: true });
         break;
       case "j":
-        runDecompiler({ target: arg.slice(1).trim(), useJsonFormat: true });
+        decompileTarget(target, { useJsonFormat: true });
         break;
       case "e":
-        handleConfigCommand(arg.slice(1).trim());
+        handleConfigCommand(target);
         break;
       case "t":
         r2.log("Running tests (not yet implemented)");
         break;
+      case " ":
       case ".":
-        try {
-          const r2c = new Radare2Client();
-          const cur = r2c.getCurrentOffset?.();
-          if (cur === null || cur === undefined) {
-            r2.log("Unable to determine current offset");
-          } else {
-            runDecompiler({ targetAddr: cur });
-          }
-        } catch (e) {
-          r2.log(
-            "Error determining current offset: " + e +
-              ((e as any)?.stack ? "\n" + (e as any).stack : ""),
-          );
-        }
-        break;
       case "f":
       case undefined:
       case "":
-        // Decompile current function
-        try {
-          const r2c = new Radare2Client();
-          const cur = r2c.getCurrentOffset?.();
-          if (cur === null || cur === undefined) {
-            r2.log("Unable to determine current offset");
-          } else {
-            runDecompiler({ targetAddr: cur });
-          }
-        } catch (e) {
-          r2.log(
-            "Error determining current offset: " + e +
-              ((e as any)?.stack ? "\n" + (e as any).stack : ""),
-          );
-        }
+        decompileTarget(target);
         break;
       case "a":
         // Decompile all functions
-        runDecompiler({ target: arg.slice(1).trim() });
+        runDecompiler({});
         break;
       case "?":
         r2.log(

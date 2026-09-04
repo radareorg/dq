@@ -15,9 +15,9 @@ import {
   instructionExprs,
   instructionHasUnknownEffect,
   IRConstant,
-  IRInstruction,
   IRExpression,
   IRFunction,
+  IRInstruction,
   IRRegister,
   OpaqueValueExpression,
   RegisterExpression,
@@ -31,7 +31,12 @@ import { Logger } from "../utils/Logger.ts";
 export class ConstPropPass implements OptimizationPass {
   name = "ConstProp";
   private log = new Logger("ConstPropPass");
-  private arch = ArchModel.fromRegisterProfile();
+  private arch: ArchModel;
+
+  /** Register aliasing (rbx/ebx, x8/w8) drives the zero-idiom fold. */
+  constructor(arch: ArchModel = ArchModel.fromRegisterProfile()) {
+    this.arch = arch;
+  }
 
   apply(fn: IRFunction): void {
     this.log.info(`Applying ${this.name} to function ${fn.name}`);

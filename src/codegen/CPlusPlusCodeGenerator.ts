@@ -95,7 +95,10 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     return output;
   }
 
-  override generateStatement(node: AstNode, indentLevel: number): string {
+  protected override renderStatement(
+    node: AstNode,
+    indentLevel: number,
+  ): string {
     const pad = " ".repeat(indentLevel * 4);
     if (
       node.kind === AstKind.Return &&
@@ -140,7 +143,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     if (node.kind === AstKind.Try) {
       return this.generateTry(node as TryNode, indentLevel);
     }
-    return super.generateStatement(node, indentLevel);
+    return super.renderStatement(node, indentLevel);
   }
 
   override generateExpression(node: AstNode, indentLevel = 0): string {

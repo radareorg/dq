@@ -263,6 +263,9 @@ export class ArchModel {
       r14: "r14d",
       r15: "r15d",
       rax: "eax",
+      rbx: "ebx",
+      rbp: "ebp",
+      rsp: "esp",
     };
     if (map[reg]) return map[reg];
     // reverse mapping for low registers

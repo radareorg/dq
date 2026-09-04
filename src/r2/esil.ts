@@ -564,6 +564,25 @@ export class EsilParser {
         continue;
       }
 
+      // "++=" / "--=" (esil_inceq/esil_deceq): increment or decrement a
+      // register in place; pops one. x86 `inc eax` lifts to "eax,++=".
+      if (tk === "++=" || tk === "--=") {
+        const dst = this.popValue(stack);
+        if (!dst) {
+          throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
+        }
+        const result = new BinaryOpExpression(
+          tk === "++=" ? BinaryOperator.Add : BinaryOperator.Sub,
+          dst,
+          new ConstantExpression(new IRConstant(1, 64)),
+        );
+        this.lastResult = result;
+        this.lastResultUnknown = false;
+        stack.push(new AssignExpression(dst as any, result));
+        i++;
+        continue;
+      }
+
       // "!=" (esil_negeq): logical-negate a register in place; pops one.
       if (tk === "!=") {
         const dst = stack.pop();

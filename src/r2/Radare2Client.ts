@@ -2232,12 +2232,19 @@ export class Radare2Client implements Radare2Interface {
 
   /** Return current seek/offset as number (or null on failure). */
   getCurrentOffset(): number | null {
+    return this.resolveAddress("$$");
+  }
+
+  /**
+   * Evaluate an r2 numeric expression (address, flag or symbol name such
+   * as `main`) to a number, or null when it cannot be resolved.
+   */
+  resolveAddress(expr: string): number | null {
     try {
-      const out = this.cmd("?v $$");
-      const n = Number(out.trim());
+      const n = Number(this.cmd(`?v ${expr}`).trim());
       return Number.isFinite(n) ? n : null;
     } catch (e) {
-      this.log.debug("getCurrentOffset failed: " + e);
+      this.log.debug(`resolveAddress(${expr}) failed: ` + e);
       return null;
     }
   }

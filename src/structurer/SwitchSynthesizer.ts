@@ -206,7 +206,10 @@ export class SwitchSynthesizer {
     ) {
       return;
     }
-    stmts.push(new BreakNode([joinAddr, joinAddr]));
+    // No instruction performs this break: anchor it where the case body
+    // ends so it neither leaks the join address nor precedes the body.
+    const at = last ? last.addrRange[1] : joinAddr;
+    stmts.push(new BreakNode([at, at]));
   }
 
   private normalizeCaseTerminator(stmts: AstNode[], joinAddr: number): void {

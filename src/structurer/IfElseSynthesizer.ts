@@ -4,6 +4,7 @@
 import { IRBasicBlock, IRFunction, IRInstruction, IROpcode } from "../ir/IR.ts";
 import {
   AddrRange,
+  AssignmentNode,
   AstKind,
   AstNode,
   BinaryExpr,
@@ -14,6 +15,7 @@ import {
   IfNode,
   LoopNode,
   UnaryExpr,
+  VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { childStatementLists, someAst } from "../ast/AstTraversal.ts";
 import { invertCondition } from "../ast/Condition.ts";
@@ -131,6 +133,51 @@ export class IfElseSynthesizer {
       changed = true;
     }
     if (changed) this.pruneUnreachableTails(body);
+    return changed;
+  }
+
+  /**
+   * Drop the fallthrough goto of arms that consist of one assignment to a
+   * selected register (`if (c) { r = a; goto J; } else { r = b; } J:`), the
+   * branch form of a conditional move.
+   */
+  dropSelectArmFallthroughGotos(
+    stmts: AstNode[],
+    isSelectTarget: (register: string) => boolean,
+  ): boolean {
+    let changed = false;
+    const root = stmts;
+    const visit = (list: AstNode[]): void => {
+      for (let i = 0; i < list.length; i++) {
+        const stmt = list[i];
+        if (stmt.kind === AstKind.If) {
+          const nextAddr = list[i + 1]?.addrRange?.[0];
+          const node = stmt as IfNode;
+          for (const arm of [node.thenBlock, node.elseBlock]) {
+            const body = arm?.statements;
+            if (!body || body.length !== 2) continue;
+            const [assignment, last] = body;
+            if (
+              assignment.kind !== AstKind.Assignment ||
+              !((assignment as AssignmentNode).target instanceof VarRefExpr) ||
+              !isSelectTarget(
+                ((assignment as AssignmentNode).target as VarRefExpr).name,
+              ) ||
+              last.kind !== AstKind.Goto ||
+              typeof nextAddr !== "number" ||
+              this.nearestStatementAddr(root, (last as GotoNode).target) !==
+                nextAddr
+            ) {
+              continue;
+            }
+            body.pop();
+            changed = true;
+          }
+        }
+        for (const child of childStatementLists(stmt)) visit(child);
+      }
+    };
+    visit(stmts);
     return changed;
   }
 

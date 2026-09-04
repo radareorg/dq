@@ -376,14 +376,17 @@ export class Structurer {
         irf.javascriptVm === "hermes",
       );
     }
-    // A branch arm ending in a jump to the statement after its if only
-    // falls through; with that gone, arms that merely pick a register value
-    // are a select, which later folds into the value's use.
-    this.ifElseSynthesizer.dropFallthroughGotos(fnNode.body.statements);
-    this.astFixup.foldBranchAssignments(
+    // Arms that merely pick an argument-register value and jump to the
+    // join are a select: drop that fallthrough jump so the arms fold into
+    // `reg = c ? a : b`, which later travels into the consuming call. Other
+    // arms keep their jump for return-tail duplication (Kotlin `when`
+    // recovery reads the duplicated `return` arms).
+    const arch = this.callArgRecovery.archModel();
+    this.ifElseSynthesizer.dropSelectArmFallthroughGotos(
       fnNode.body.statements,
-      this.callArgRecovery.archModel(),
+      (name) => arch.argumentIndex(name) >= 0,
     );
+    this.astFixup.foldBranchAssignments(fnNode.body.statements, arch);
     // Drop argument setup and spill stores consumed by callsite facts, and
     // dead flag writes left over from comparison instructions.
     this.prologueFilter.removeCallConsumedArgAssignments(
@@ -551,9 +554,6 @@ export class Structurer {
     if (GlobalConfig.getBoolean("deadcode") !== false) {
       this.prologueFilter.dropInstrumentationCounters(reduced);
     }
-    // A goto to the statement right after its if is a fallthrough, not a
-    // region to duplicate.
-    this.ifElseSynthesizer.dropFallthroughGotos(reduced);
     this.ifElseSynthesizer.inlineReturnRegions(
       reduced,
       effectiveGotoInlineLimit,
