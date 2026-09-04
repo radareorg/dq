@@ -411,6 +411,12 @@ export function isKotlinTopLevelFunction(name: string): boolean {
   return KOTLIN_TOP_LEVEL_FUNCTIONS.has(name);
 }
 
+export function isKotlinSyntheticMethod(name: string): boolean {
+  return /\$default$|^access\$|\$lambda\$|^\$r8\$lambda\$|^\$\$|^lambda\$/.test(
+    name,
+  );
+}
+
 /** Kotlin infix spellings of stdlib range and progression builders. */
 export function kotlinInfixFunction(name: string): string | undefined {
   switch (name) {

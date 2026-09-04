@@ -1,4 +1,11 @@
-import { AstKind, AstNode, ExprNode, VarRefExpr } from "./HighLevelAST.ts";
+import {
+  AssignmentNode,
+  AstKind,
+  AstNode,
+  ExprNode,
+  VariableDeclNode,
+  VarRefExpr,
+} from "./HighLevelAST.ts";
 
 /** Explicit structural schema for AST children; metadata is never traversed. */
 const CHILD_KEYS: Partial<Record<AstKind, string[]>> = {
@@ -66,13 +73,26 @@ export function childStatementLists(node: AstNode): AstNode[][] {
 
 export function walkAst(
   root: AstNode | readonly AstNode[] | undefined,
-  visit: (node: AstNode) => void,
+  visit: (
+    node: AstNode,
+    parent?: Record<string | number, any>,
+    key?: string | number,
+  ) => void,
   order: "pre" | "post" = "pre",
 ): void {
+  const walk = (
+    node: AstNode,
+    parent?: Record<string | number, any>,
+    key?: string | number,
+  ): void => {
+    if (order === "pre") visit(node, parent, key);
+    for (const [childParent, childKey] of childSlots(node)) {
+      walk(childParent[childKey], childParent, childKey);
+    }
+    if (order === "post") visit(node, parent, key);
+  };
   for (const node of Array.isArray(root) ? root : root ? [root] : []) {
-    if (order === "pre") visit(node);
-    walkAst(astChildren(node), visit, order);
-    if (order === "post") visit(node);
+    walk(node);
   }
 }
 
@@ -84,6 +104,12 @@ export function forEachStatementList(
   walkAst(root, (node) => {
     if (node.kind === AstKind.Block) visit((node as any).statements);
   }, order);
+}
+
+export function statementLists(root: AstNode): AstNode[][] {
+  const lists: AstNode[][] = [];
+  forEachStatementList(root, (list) => lists.push(list));
+  return lists;
 }
 
 export function someAst(
@@ -103,12 +129,27 @@ export function isExpressionNode(node: AstNode): node is ExprNode {
 /** Post-order expression rewrite over structural fields only. */
 export function rewriteExpressions(
   root: AstNode,
-  rewrite: (expression: ExprNode) => ExprNode,
+  rewrite: (
+    expression: ExprNode,
+    parent?: Record<string | number, any>,
+    key?: string | number,
+  ) => ExprNode,
 ): AstNode {
-  for (const [parent, key] of childSlots(root)) {
-    parent[key] = rewriteExpressions(parent[key], rewrite);
-  }
-  return isExpressionNode(root) ? rewrite(root) : root;
+  const visit = (
+    node: AstNode,
+    parent?: Record<string | number, any>,
+    key?: string | number,
+  ): AstNode => {
+    for (const [childParent, childKey] of childSlots(node)) {
+      childParent[childKey] = visit(
+        childParent[childKey],
+        childParent,
+        childKey,
+      );
+    }
+    return isExpressionNode(node) ? rewrite(node, parent, key) : node;
+  };
+  return visit(root);
 }
 
 export function countAst(
@@ -128,13 +169,31 @@ export function containsCall(
   return someAst(root, (node) => node.kind === AstKind.Call);
 }
 
+export interface VariableWrite {
+  name: string;
+  value?: AstNode;
+}
+
+/** Plain local/register write represented by an assignment or declaration. */
+export function variableWrite(node: AstNode): VariableWrite | undefined {
+  if (node instanceof AssignmentNode && node.target instanceof VarRefExpr) {
+    return { name: node.target.name, value: node.value };
+  }
+  return node instanceof VariableDeclNode
+    ? { name: node.name, value: node.initializer }
+    : undefined;
+}
+
 export function variableReads(
   root: AstNode | readonly AstNode[] | undefined,
   name?: string,
 ): VarRefExpr[] {
   const reads: VarRefExpr[] = [];
-  walkAst(root, (node) => {
-    if (node instanceof VarRefExpr && (!name || node.name === name)) {
+  walkAst(root, (node, parent, key) => {
+    if (
+      node instanceof VarRefExpr && (!name || node.name === name) &&
+      !((parent as AstNode)?.kind === AstKind.Assignment && key === "target")
+    ) {
       reads.push(node);
     }
   });
@@ -148,8 +207,9 @@ export function replaceVariableReads(
 ): AstNode {
   return rewriteExpressions(
     root,
-    (expression) =>
-      expression instanceof VarRefExpr && expression.name === name
+    (expression, parent, key) =>
+      expression instanceof VarRefExpr && expression.name === name &&
+        !((parent as AstNode)?.kind === AstKind.Assignment && key === "target")
         ? replacement(expression)
         : expression,
   );

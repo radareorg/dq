@@ -8,18 +8,25 @@ import {
   ConstExpr,
   ExprStmtNode,
   FunctionNode,
+  IfNode,
+  LoopNode,
+  LoopType,
+  MemberAccessExpr,
   ReturnNode,
+  SwitchCase,
+  SwitchNode,
+  TryNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { parseJavaMethodDescriptor } from "../src/semantics/JavaTypes.ts";
 import {
-  isKotlinSyntheticMethod,
   isReferenceTypeName,
   recoverKotlinIdioms,
 } from "../src/semantics/Kotlin.ts";
 import {
   isKotlinFacadeClass,
+  isKotlinSyntheticMethod,
   isKotlinUpcast,
   kotlinCharLiteral,
   kotlinIdentifier,
@@ -34,6 +41,22 @@ function assert(name: string, ok: boolean): void {
 }
 
 const range: [number, number] = [0x1000, 0x1010];
+
+function equalityCall(): CallExpr {
+  const equality = new CallExpr(
+    range,
+    "Lkotlin/jvm/internal/Intrinsics;.method.areEqual(" +
+      "Ljava/lang/Object;Ljava/lang/Object;)Z",
+    [new VarRefExpr(range, "v0"), new VarRefExpr(range, "v1")],
+  );
+  equality.callKind = "invoke-static";
+  return equality;
+}
+
+function isEquality(node: unknown): boolean {
+  return (node as BinaryExpr)?.kind === AstKind.Binary &&
+    (node as BinaryExpr).op === BinaryOperator.Eq;
+}
 
 assert(
   "JVM primitive and object arrays use Kotlin source spellings",
@@ -102,13 +125,6 @@ assert(
 }
 
 {
-  const equality = new CallExpr(
-    range,
-    "Lkotlin/jvm/internal/Intrinsics;.method.areEqual(" +
-      "Ljava/lang/Object;Ljava/lang/Object;)Z",
-    [new VarRefExpr(range, "v0"), new VarRefExpr(range, "v1")],
-  );
-  equality.callKind = "invoke-static";
   const fn = new FunctionNode(
     range,
     "same",
@@ -117,7 +133,7 @@ assert(
       returnType: { name: "boolean" },
       parameters: [],
     } as any,
-    new BlockNode(range, [new ReturnNode(range, equality)]),
+    new BlockNode(range, [new ReturnNode(range, equalityCall())]),
   );
   const method = parseJavaMethodDescriptor(
     "Lexample/Worker;.method.same(Ljava/lang/Object;Ljava/lang/Object;)Z",
@@ -128,5 +144,101 @@ assert(
     "Intrinsics.areEqual becomes Kotlin equality",
     returned?.kind === AstKind.Binary &&
       (returned as BinaryExpr).op === BinaryOperator.Eq,
+  );
+}
+
+{
+  const statement = () => new ExprStmtNode(range, equalityCall());
+  const branch = new IfNode(
+    range,
+    equalityCall(),
+    new BlockNode(range, [statement()]),
+    new BlockNode(range, [statement()]),
+  );
+  const loop = new LoopNode(
+    range,
+    LoopType.For,
+    statement(),
+    equalityCall(),
+    statement(),
+    new BlockNode(range, [statement()]),
+  );
+  const switchNode = new SwitchNode(range, equalityCall(), [
+    new SwitchCase(range, 0, new BlockNode(range, [statement()])),
+  ]);
+  const clauseBody = new BlockNode(range, [statement()]);
+  const tryNode = new TryNode(
+    range,
+    new BlockNode(range, [statement()]),
+    "error",
+    new BlockNode(range, [statement()]),
+    new BlockNode(range, [statement()]),
+    [{ kind: "catch", body: clauseBody }],
+  );
+  const nested = new MemberAccessExpr(range, equalityCall(), "value");
+  const fn = new FunctionNode(
+    range,
+    "nested",
+    { name: "nested", returnType: { name: "void" }, parameters: [] } as any,
+    new BlockNode(range, [
+      branch,
+      loop,
+      switchNode,
+      tryNode,
+      new ExprStmtNode(range, nested),
+    ]),
+  );
+  recoverKotlinIdioms(fn, undefined, ["v0", "v1"]);
+  assert(
+    "idiom rewriting reaches nested control-flow and expression children",
+    [
+      branch.condition,
+      branch.thenBlock.statements[0] &&
+      (branch.thenBlock.statements[0] as ExprStmtNode).expr,
+      branch.elseBlock?.statements[0] &&
+      (branch.elseBlock.statements[0] as ExprStmtNode).expr,
+      (loop.init as ExprStmtNode).expr,
+      loop.condition,
+      (loop.iter as ExprStmtNode).expr,
+      (loop.body.statements[0] as ExprStmtNode).expr,
+      switchNode.expr,
+      (switchNode.cases[0].body.statements[0] as ExprStmtNode).expr,
+      (tryNode.tryBlock.statements[0] as ExprStmtNode).expr,
+      (tryNode.catchBlock?.statements[0] as ExprStmtNode).expr,
+      (tryNode.finallyBlock?.statements[0] as ExprStmtNode).expr,
+      (clauseBody.statements[0] as ExprStmtNode).expr,
+      nested.object,
+    ].every(isEquality),
+  );
+}
+
+{
+  const clauseBody = new BlockNode(range, [
+    new ReturnNode(range, new ConstExpr(range, "null")),
+  ]);
+  const fn = new FunctionNode(
+    range,
+    "nullable",
+    { name: "nullable", returnType: { name: "char *" }, parameters: [] } as any,
+    new BlockNode(range, [
+      new TryNode(
+        range,
+        new BlockNode(range),
+        undefined,
+        undefined,
+        undefined,
+        [
+          { kind: "catch", body: clauseBody },
+        ],
+      ),
+    ]),
+  );
+  const method = parseJavaMethodDescriptor(
+    "Lexample/Worker;.method.nullable()Ljava/lang/String;",
+  );
+  const facts = recoverKotlinIdioms(fn, method, []);
+  assert(
+    "nullable returns are found in clause-specific catch bodies",
+    facts.returnsNull,
   );
 }

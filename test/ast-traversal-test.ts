@@ -4,8 +4,10 @@ import {
   countAst,
   forEachStatementList,
   replaceVariableReads,
+  rewriteExpressions,
   someAst,
   variableReads,
+  variableWrite,
   walkAst,
 } from "../src/ast/AstTraversal.ts";
 import {
@@ -136,6 +138,36 @@ const replaceRoot = new BinaryExpr(
   new VarRefExpr(range, "keepMe"),
 );
 replaceVariableReads(replaceRoot, "replaceMe", () => new ConstExpr(range, 7));
+let assignmentTargetVisited = false;
+const assignment = new AssignmentNode(range, variable, constant);
+assert(
+  "plain assignments and declarations expose the same write shape",
+  variableWrite(assignment)?.name === "v" &&
+    variableWrite(body.statements[0])?.name === "v",
+);
+rewriteExpressions(assignment, (expression, parent, key) => {
+  assignmentTargetVisited ||= parent === assignment && key === "target";
+  return expression;
+});
+assert(
+  "rewrites expose structural parent slots for context-sensitive consumers",
+  assignmentTargetVisited,
+);
+replaceVariableReads(assignment, "v", () => new ConstExpr(range, 9));
+assert(
+  "variable-read replacement preserves a plain assignment target",
+  assignment.target === variable && variableReads(assignment, "v").length === 0,
+);
+const memberStore = new AssignmentNode(
+  range,
+  new MemberAccessExpr(range, new VarRefExpr(range, "base"), "field"),
+  constant,
+);
+replaceVariableReads(memberStore, "base", () => new ConstExpr(range, 9));
+assert(
+  "store-target base expressions remain replaceable reads",
+  (memberStore.target as MemberAccessExpr).object.kind === AstKind.Const,
+);
 assert(
   "variable replacement and node counting share the explicit schema",
   variableReads(replaceRoot, "replaceMe").length === 0 &&

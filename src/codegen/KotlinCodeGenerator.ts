@@ -49,6 +49,7 @@ import {
 } from "../semantics/JavaTypes.ts";
 import {
   isKotlinFacadeClass,
+  isKotlinSyntheticMethod,
   isKotlinTopLevelFunction,
   isKotlinUpcast,
   isReferenceDescriptor,
@@ -63,7 +64,6 @@ import {
   kotlinStringLiteral,
 } from "../semantics/KotlinTypes.ts";
 import {
-  isKotlinSyntheticMethod,
   type KotlinFunctionFacts,
   recoverKotlinIdioms,
 } from "../semantics/Kotlin.ts";
