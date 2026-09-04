@@ -33,7 +33,11 @@ import {
   statementLists,
   variableWrite,
 } from "../ast/AstTraversal.ts";
-import { negateExpression as negate } from "../ast/Condition.ts";
+import {
+  isBooleanOperator,
+  isBooleanShaped,
+  negateExpression as negate,
+} from "../ast/Condition.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import type { JavaMethodDescriptor } from "./JavaTypes.ts";
@@ -354,17 +358,9 @@ function foldBooleanMaterialization(
     // `if (c) false else b` is `!c && b`; `if (c) true else b` is `c || b`;
     // `if (c) b else false` is `c && b`; `if (c) b else true` is `!c || b`.
     const isTruth = (node: ExprNode): boolean =>
-      (node as any).javaType === "boolean" || (node.kind === AstKind.Binary && [
-        BinaryOperator.Eq,
-        BinaryOperator.Ne,
-        BinaryOperator.Lt,
-        BinaryOperator.Le,
-        BinaryOperator.Gt,
-        BinaryOperator.Ge,
-        BinaryOperator.InstanceOf,
-        BinaryOperator.LogAnd,
-        BinaryOperator.LogOr,
-      ].includes((node as BinaryExpr).op));
+      (node as any).javaType === "boolean" ||
+      (node.kind === AstKind.Binary &&
+        isBooleanOperator((node as BinaryExpr).op));
     const range = conditional.addrRange;
     if (t !== undefined && f === undefined && isTruth(conditional.whenFalse)) {
       return annotateType(
@@ -841,19 +837,7 @@ function simplifyTruthTests(fn: FunctionNode): void {
     }
     if (isZeroOrOne(binary.right) !== 0) return expr;
     const left = binary.left as ExprNode;
-    const truthy = left.kind === AstKind.Binary && [
-          BinaryOperator.Eq,
-          BinaryOperator.Ne,
-          BinaryOperator.Lt,
-          BinaryOperator.Le,
-          BinaryOperator.Gt,
-          BinaryOperator.Ge,
-          BinaryOperator.InstanceOf,
-          BinaryOperator.LogAnd,
-          BinaryOperator.LogOr,
-        ].includes((left as BinaryExpr).op) ||
-      (left.kind === AstKind.Unary &&
-        (left as UnaryExpr).op === UnaryOperator.LogicalNot) ||
+    const truthy = isBooleanShaped(left) ||
       (left as any).javaType === "boolean";
     if (!truthy) return expr;
     return binary.op === BinaryOperator.Ne ? left : negate(left);

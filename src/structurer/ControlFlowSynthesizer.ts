@@ -38,13 +38,17 @@ export class ControlFlowSynthesizer {
     mapExprFn: (expr: any) => any,
     mapOperandFn: (op: any) => any,
   ): { dst: string; expr: ConditionalExpr } | undefined {
-    if (inst?.opcode !== IROpcode.Cmov || inst.operands.length < 3) {
+    if (inst?.opcode !== IROpcode.Cmov || inst.operands.length < 2) {
       return undefined;
     }
 
     const dstReg = this.registerName(inst.operands[0]);
     const trueReg = this.registerName(inst.operands[1]);
-    const falseReg = this.registerName(inst.operands[2]);
+    // arm64 csel names both arms; x86 `cmovcc dst, src` keeps dst on the
+    // false path.
+    const falseReg = inst.operands.length >= 3
+      ? this.registerName(inst.operands[2])
+      : dstReg;
 
     if (!dstReg || !trueReg || !falseReg) return undefined;
 

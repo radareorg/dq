@@ -12,10 +12,32 @@ const INVERSE: Partial<Record<BinaryOperator, BinaryOperator>> = {
   [BinaryOperator.Ge]: BinaryOperator.Lt,
 };
 
+const CONNECTIVES = new Set<BinaryOperator>([
+  BinaryOperator.LogAnd,
+  BinaryOperator.LogOr,
+  BinaryOperator.InstanceOf,
+]);
+
 export function invertComparisonOperator(
   operator: BinaryOperator,
 ): BinaryOperator | undefined {
   return INVERSE[operator];
+}
+
+/** `==`, `!=`, `<`, `<=`, `>`, `>=` and the strict JavaScript equalities. */
+export function isComparisonOperator(operator: BinaryOperator): boolean {
+  return INVERSE[operator] !== undefined;
+}
+
+/** Comparisons plus `&&`, `||` and `instanceof`: every truth-valued operator. */
+export function isBooleanOperator(operator: BinaryOperator): boolean {
+  return isComparisonOperator(operator) || CONNECTIVES.has(operator);
+}
+
+/** A comparison, logical connective, or `!` already reads as a boolean. */
+export function isBooleanShaped(expr: AstNode): boolean {
+  if (expr instanceof BinaryExpr) return isBooleanOperator(expr.op);
+  return expr instanceof UnaryExpr && expr.op === UnaryOperator.LogicalNot;
 }
 
 function directInverse(condition: AstNode): ExprNode | undefined {

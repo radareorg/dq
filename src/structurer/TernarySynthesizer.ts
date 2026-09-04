@@ -289,7 +289,7 @@ export class TernarySynthesizer {
     );
     if (!taken || !fallthrough) return undefined;
 
-    const fallthroughCond = conditions.invertCondition(branch.condition);
+    const fallthroughCond = ConditionRecovery.invertCondition(branch.condition);
     if (!fallthroughCond) return undefined;
 
     // The whole diamond is folded into the conditional expression: the

@@ -42,6 +42,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator, FunctionType } from "../ir/IRTypes.ts";
+import { invertCondition, isBooleanOperator } from "../ast/Condition.ts";
 import { cloneAst } from "../ast/HighLevelAST.ts";
 import {
   astChildren,
@@ -708,7 +709,7 @@ export class KotlinCodeGenerator implements CodeGenerator {
         return kotlinSourceType((node as CastExpr).toType?.name);
       case AstKind.Binary: {
         const binary = node as BinaryExpr;
-        if (this.isBooleanOperator(binary.op)) return "Boolean";
+        if (isBooleanOperator(binary.op)) return "Boolean";
         return this.valueType(binary.left) ?? this.valueType(binary.right);
       }
       case AstKind.Unary:
@@ -2392,24 +2393,8 @@ export class KotlinCodeGenerator implements CodeGenerator {
   }
 
   private negatedComparison(binary: BinaryExpr): BinaryExpr | undefined {
-    const flipped: Partial<Record<BinaryOperator, BinaryOperator>> = {
-      [BinaryOperator.Eq]: BinaryOperator.Ne,
-      [BinaryOperator.Ne]: BinaryOperator.Eq,
-      [BinaryOperator.Lt]: BinaryOperator.Ge,
-      [BinaryOperator.Ge]: BinaryOperator.Lt,
-      [BinaryOperator.Gt]: BinaryOperator.Le,
-      [BinaryOperator.Le]: BinaryOperator.Gt,
-    };
-    const op = flipped[binary.op];
-    if (!op) return undefined;
-    const negated = new BinaryExpr(
-      binary.addrRange,
-      op,
-      binary.left as ExprNode,
-      binary.right as ExprNode,
-      binary.typeInfo,
-    );
-    (negated as any).javaType = (binary as any).javaType;
+    const negated = invertCondition(binary) as BinaryExpr | undefined;
+    if (negated) (negated as any).javaType = (binary as any).javaType;
     return negated;
   }
 
@@ -2837,23 +2822,9 @@ export class KotlinCodeGenerator implements CodeGenerator {
     return `${text} != 0`;
   }
 
-  private isBooleanOperator(op: BinaryOperator): boolean {
-    return [
-      BinaryOperator.Eq,
-      BinaryOperator.Ne,
-      BinaryOperator.Lt,
-      BinaryOperator.Le,
-      BinaryOperator.Gt,
-      BinaryOperator.Ge,
-      BinaryOperator.LogAnd,
-      BinaryOperator.LogOr,
-      BinaryOperator.InstanceOf,
-    ].includes(op);
-  }
-
   private isBooleanExpression(expr: ExprNode): boolean {
     if (expr.kind === AstKind.Binary) {
-      return this.isBooleanOperator((expr as BinaryExpr).op) ||
+      return isBooleanOperator((expr as BinaryExpr).op) ||
         (expr as any).javaType === "boolean";
     }
     if (expr.kind === AstKind.Unary) {

@@ -64,7 +64,10 @@ function assert(name: string, ok: boolean): void {
       field.field.owner === "Lcom/example/more/Shape$Rect;",
   );
   const ret = parseDalvikOp("return-object v0");
-  assert("returns name their value register", ret?.kind === "return" && ret.value === "v0");
+  assert(
+    "returns name their value register",
+    ret?.kind === "return" && ret.value === "v0",
+  );
   const cmp = parseDalvikOp("cmpl-float v0, v2, v3");
   assert(
     "float compares record their NaN bias",
@@ -84,16 +87,22 @@ function assert(name: string, ok: boolean): void {
     "wide arithmetic becomes one 64-bit binary op on the low registers",
     add instanceof AssignExpression &&
       add.dst instanceof RegisterExpression && add.dst.register.size === 64 &&
-      add.src instanceof BinaryOpExpression && add.src.op === BinaryOperator.Add,
+      add.src instanceof BinaryOpExpression &&
+      add.src.op === BinaryOperator.Add,
   );
-  const alloc = liftDalvikOp(parseDalvikOp("new-instance v1, Lcom/example/sample/Point;")!);
+  const alloc = liftDalvikOp(
+    parseDalvikOp("new-instance v1, Lcom/example/sample/Point;")!,
+  );
   assert(
     "object allocation is an opaque value, never a constant",
     alloc instanceof AssignExpression &&
-      alloc.src instanceof OpaqueValueExpression && alloc.src.tag === "new-instance" &&
+      alloc.src instanceof OpaqueValueExpression &&
+      alloc.src.tag === "new-instance" &&
       alloc.src.descriptor === "Lcom/example/sample/Point;",
   );
-  const store = liftDalvikOp(parseDalvikOp("iput v1, v0, Lcom/example/sample/Counter;->count I")!);
+  const store = liftDalvikOp(
+    parseDalvikOp("iput v1, v0, Lcom/example/sample/Counter;->count I")!,
+  );
   assert(
     "field stores are opaque effects reading value and object",
     store instanceof OpaqueValueExpression && store.tag === "iput" &&
@@ -110,7 +119,11 @@ function assert(name: string, ok: boolean): void {
       double.src instanceof ConstantExpression &&
       Math.abs(Number(double.src.constant.value) - 3.14) < 1e-9,
   );
-  const long = liftDalvikOp(parseDalvikOp("const-wide/16 v0, 0")!, "result", "long");
+  const long = liftDalvikOp(
+    parseDalvikOp("const-wide/16 v0, 0")!,
+    "result",
+    "long",
+  );
   assert(
     "a const-wide used as a long stays integral",
     long instanceof AssignExpression &&
@@ -150,7 +163,8 @@ function assert(name: string, ok: boolean): void {
   );
   assert(
     "return-wide in a double method types the returned constant",
-    inferDalvikConstantType("v0", [parseDalvikOp("return-wide v0")!], "D") === "double",
+    inferDalvikConstantType("v0", [parseDalvikOp("return-wide v0")!], "D") ===
+      "double",
   );
 }
 
@@ -158,21 +172,42 @@ function assert(name: string, ok: boolean): void {
 
 {
   const bytes = [
-    0x00, 0x03, 0x04, 0x00, 0x03, 0x00, 0x00, 0x00,
-    0x01, 0x00, 0x00, 0x00,
-    0xff, 0xff, 0xff, 0xff,
-    0x03, 0x00, 0x00, 0x00,
+    0x00,
+    0x03,
+    0x04,
+    0x00,
+    0x03,
+    0x00,
+    0x00,
+    0x00,
+    0x01,
+    0x00,
+    0x00,
+    0x00,
+    0xff,
+    0xff,
+    0xff,
+    0xff,
+    0x03,
+    0x00,
+    0x00,
+    0x00,
   ];
   const values = decodeFillArrayData(bytes, "[I");
   assert(
     "fill-array-data payloads decode as signed elements",
     values?.join(",") === "1,-1,3",
   );
-  const viaReader = readFillArrayData(0x1000, "[I", (_addr, length) => bytes.slice(0, length));
+  const viaReader = readFillArrayData(
+    0x1000,
+    "[I",
+    (_addr, length) => bytes.slice(0, length),
+  );
   assert("payload reading uses the header size", viaReader?.length === 3);
   assert(
     "a foreign payload ident is rejected",
-    decodeFillArrayData([0x01, 0x02, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0], "[I") === undefined,
+    decodeFillArrayData([0x01, 0x02, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0], "[I") ===
+      undefined,
   );
 }
 

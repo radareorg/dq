@@ -40,6 +40,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { storeAddressExpression } from "../ast/AstTraversal.ts";
 import { BinaryOperator, FunctionType } from "../ir/IRTypes.ts";
+import { isBooleanShaped } from "../ast/Condition.ts";
 import {
   hasMethodFlag,
   javaIdentifier,
@@ -459,22 +460,8 @@ export class JavaCodeGenerator implements CodeGenerator {
   }
 
   private isBooleanExpression(expr: ExprNode): boolean {
-    const type = javaSourceType((expr.typeInfo as any)?.name);
-    if (type === "boolean") return true;
-    if (expr.kind === AstKind.Binary) {
-      return [
-        BinaryOperator.Eq,
-        BinaryOperator.Ne,
-        BinaryOperator.Lt,
-        BinaryOperator.Le,
-        BinaryOperator.Gt,
-        BinaryOperator.Ge,
-        BinaryOperator.LogAnd,
-        BinaryOperator.LogOr,
-      ].includes((expr as BinaryExpr).op);
-    }
-    return expr.kind === AstKind.Unary &&
-      String((expr as UnaryExpr).op) === "!";
+    return isBooleanShaped(expr) ||
+      javaSourceType((expr.typeInfo as any)?.name) === "boolean";
   }
 
   private generateConst(n: ConstExpr): string {

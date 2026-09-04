@@ -1,6 +1,9 @@
 import {
   invertComparisonOperator,
   invertCondition,
+  isBooleanOperator,
+  isBooleanShaped,
+  isComparisonOperator,
   negateExpression,
 } from "../src/ast/Condition.ts";
 import {
@@ -51,4 +54,17 @@ assert(
   "conservative and total negation retain their distinct policies",
   invertCondition(arithmetic) === undefined &&
     negateExpression(arithmetic) instanceof UnaryExpr,
+);
+
+assert(
+  "boolean shape covers comparisons, connectives, and logical not",
+  isBooleanShaped(strict) && isBooleanShaped(logicalNot) &&
+    isBooleanShaped(
+      new BinaryExpr(range, BinaryOperator.LogAnd, strict, variable),
+    ) &&
+    !isBooleanShaped(arithmetic) && !isBooleanShaped(variable) &&
+    isComparisonOperator(BinaryOperator.Ge) &&
+    !isComparisonOperator(BinaryOperator.LogOr) &&
+    isBooleanOperator(BinaryOperator.InstanceOf) &&
+    !isBooleanOperator(BinaryOperator.And),
 );

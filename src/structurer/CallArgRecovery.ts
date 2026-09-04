@@ -384,7 +384,10 @@ export class CallArgRecovery {
         continue;
       }
 
-      if (isLeaMnemonic((inst as any).mnemonic || "")) {
+      if (
+        isLeaMnemonic((inst as any).mnemonic || "") &&
+        !(inst.expr.src instanceof ConstantExpression)
+      ) {
         const memory = inst.operands?.find((op) => op instanceof IRMemoryRef);
         if (memory instanceof IRMemoryRef) {
           const mapped = mapOperandFn(memory);
@@ -552,6 +555,7 @@ export class CallArgRecovery {
     const minimumArgs = Math.max(1, options.minimumArgs ?? 2);
     const limit = 500;
     const found = new Map<string, any>();
+    const selectedByMove: string[] = [];
     const paramTypes = this.calleeParamTypes(insts[callIdx]);
     // A non-char pointer parameter (`void *`, `int *`, …) wants the pointer,
     // not the decoded string, so a folded string address renders as `str.foo`.
@@ -568,7 +572,19 @@ export class CallArgRecovery {
       ) {
         break;
       }
-      if (prev.opcode === IROpcode.Cmov) continue;
+      if (prev.opcode === IROpcode.Cmov) {
+        // The conditional move is this register's last definition; an
+        // older plain definition behind it is only one arm. Leave the slot
+        // to the conditional-move recovery.
+        const target = (prev.operands?.[0] as any)?.name;
+        if (
+          typeof target === "string" && this.isArgumentRegister(target) &&
+          this.getFoundRegister(found, target) === undefined
+        ) {
+          selectedByMove.push(target);
+        }
+        continue;
+      }
 
       for (const effect of instructionExprs(prev).slice().reverse()) {
         if (!(effect instanceof AssignExpression)) continue;
@@ -578,7 +594,8 @@ export class CallArgRecovery {
           const rname = dst.register.name;
           if (
             this.isArgumentRegister(rname) &&
-            this.getFoundRegister(found, rname) === undefined
+            this.getFoundRegister(found, rname) === undefined &&
+            !selectedByMove.some((moved) => this.sameRegister(moved, rname))
           ) {
             const suppressString = suppressStringFor(rname);
             if (this.defHasMergeBeforeCall(insts, j, callIdx)) {
@@ -588,8 +605,11 @@ export class CallArgRecovery {
               // let the per-path assignments carry the values.
               found.set(rname, mapOperandFn(dst.register));
             } else if (
-              // Special-case x86-64 'lea rdi, str.X'
+              // Special-case x86-64 'lea rdi, str.X'. A rip-relative lea
+              // already lifted to the absolute address; the raw operand
+              // would only re-read the program counter.
               isLeaMnemonic((prev as any).mnemonic || "") &&
+              !(src instanceof ConstantExpression) &&
               prev.operands &&
               prev.operands.length >= 2
             ) {

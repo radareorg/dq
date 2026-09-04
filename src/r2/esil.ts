@@ -61,7 +61,18 @@ function isReg(token: string): boolean {
 }
 
 function parseNumber(token: string): number | bigint {
-  if (!isHex(token)) return parseInt(token, 10);
+  if (!isHex(token)) {
+    // radare2 spells 64-bit immediates in decimal ("7378697629483820647"
+    // for movabs); past 2^53 only a bigint keeps the exact value.
+    if (/^-?\d{16,}$/.test(token)) {
+      const big = BigInt(token);
+      return big >= BigInt(Number.MIN_SAFE_INTEGER) &&
+          big <= BigInt(Number.MAX_SAFE_INTEGER)
+        ? Number(big)
+        : big;
+    }
+    return parseInt(token, 10);
+  }
 
   const bigVal = BigInt(token);
   if (bigVal === BigInt("0xffffffffffffffff")) return -1;
@@ -276,6 +287,22 @@ export class EsilParser {
     return expr instanceof AssignExpression || this.isEffect(expr);
   }
 
+  /**
+   * Pop the topmost VALUE. radare2's assignments push nothing, so the
+   * statements this lifter keeps on the stack are transparent to later
+   * operands ("rdx,rax,L*,rax,=,-" subtracts from the product's high half,
+   * not from the assignment). Recorded statements keep their order.
+   */
+  private popValue(stack: IRExpression[]): IRExpression | undefined {
+    const recorded: IRExpression[] = [];
+    while (stack.length > 0 && this.isStatement(stack[stack.length - 1])) {
+      recorded.unshift(stack.pop() as IRExpression);
+    }
+    const value = stack.pop();
+    stack.push(...recorded);
+    return value;
+  }
+
   private isEffect(expr: IRExpression): boolean {
     return expr instanceof ConditionalEffectExpression ||
       expr instanceof UnknownEffectExpression ||
@@ -392,8 +419,8 @@ export class EsilParser {
       const mstore = tk.match(/^=\[(\d+)\]$/);
       if (mstore) {
         const size = parseInt(mstore[1], 10);
-        const addr = stack.pop();
-        const val = stack.pop();
+        const addr = this.popValue(stack);
+        const val = this.popValue(stack);
         if (!addr || !val) {
           throw new Error(
             "ESIL parse error: missing operands for memory store",
@@ -458,7 +485,7 @@ export class EsilParser {
       const mload = tk.match(/^\[(\d+)\]$/);
       if (mload) {
         const size = parseInt(mload[1], 10);
-        const addr = stack.pop();
+        const addr = this.popValue(stack);
         if (!addr) {
           throw new Error("ESIL parse error: missing operand for memory load");
         }
@@ -473,8 +500,8 @@ export class EsilParser {
       // "==" (esil_cmp): pops dst then src, pushes NOTHING; only records
       // old = dst, cur = dst - src for the flag ops that follow.
       if (tk === "==") {
-        const dst = stack.pop();
-        const src = stack.pop();
+        const dst = this.popValue(stack);
+        const src = this.popValue(stack);
         if (!dst || !src) {
           throw new Error("ESIL parse error: == requires 2 operands");
         }
@@ -716,11 +743,37 @@ export class EsilParser {
         continue;
       }
 
+      // "L*" (esil_lmul): widening multiply. Pops two operands and pushes
+      // the high half of the double-width product, then the low half (so
+      // the low half is consumed first: "rdx,rax,L*,rax,=,...,rdx,=").
+      if (tk === "L*") {
+        const left = this.popValue(stack);
+        const right = this.popValue(stack);
+        if (!left || !right) {
+          throw new Error("ESIL parse error: L* requires 2 operands");
+        }
+        const product = new BinaryOpExpression(BinaryOperator.Mul, left, right);
+        const width = Math.max(
+          left instanceof RegisterExpression ? left.register.size : 64,
+          right instanceof RegisterExpression ? right.register.size : 64,
+        );
+        stack.push(
+          new BinaryOpExpression(
+            BinaryOperator.Shr,
+            product,
+            new ConstantExpression(new IRConstant(width, 64)),
+          ),
+        );
+        stack.push(product);
+        i++;
+        continue;
+      }
+
       // Binary operator: first pop is dst (left), second is src (right);
       // the result is dst OP src, e.g. "src,dst,-" -> dst - src.
       if (tk in ESIL_TO_BINARY) {
-        const left = stack.pop();
-        const right = stack.pop();
+        const left = this.popValue(stack);
+        const right = this.popValue(stack);
         if (!left || !right) {
           throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
         }
@@ -734,7 +787,7 @@ export class EsilParser {
 
       // Unary operator
       if (tk in ESIL_TO_UNARY) {
-        const opnd = stack.pop();
+        const opnd = this.popValue(stack);
         if (!opnd) {
           throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
         }

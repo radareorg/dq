@@ -4,7 +4,9 @@ golden: true
 checks:
   - has: "One"
   - has: "Two"
-  - matches: argc\s*>\s*3 # the real source condition
+  - any: # the real source condition, however the compare was spelled
+      - matches: argc\s*>\s*3
+      - matches: argc\s*>=\s*4
   - matches: (printf|puts)\s*\(
   - any: # branchy or ternary rendering both honor the source
       - all:

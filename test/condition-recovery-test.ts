@@ -53,7 +53,9 @@ assert(
   fact?.condition.toString() === "(argc < 2)",
 );
 
-const inverted = fact ? recovery.invertCondition(fact.condition) : undefined;
+const inverted = fact
+  ? ConditionRecovery.invertCondition(fact.condition)
+  : undefined;
 assert(
   "inverted less-than condition is normalized for integer bounds",
   inverted?.toString() === "(argc > 1)",

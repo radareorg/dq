@@ -42,6 +42,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { storeAddressExpression } from "../ast/AstTraversal.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
+import { isBooleanShaped } from "../ast/Condition.ts";
 import {
   cleanDartType,
   dartSourceType,
@@ -318,17 +319,7 @@ export class DartCodeGenerator implements CodeGenerator {
   /** Conditions must be bool in Dart; scalars compare against zero. */
   private condition(expr: ExprNode): string {
     const text = this.generateExpression(expr);
-    if (expr.kind === AstKind.Binary) {
-      const op = String((expr as BinaryExpr).op);
-      if (["==", "!=", "<", "<=", ">", ">=", "&&", "||"].includes(op)) {
-        return text;
-      }
-    }
-    if (expr.kind === AstKind.Unary && String((expr as UnaryExpr).op) === "!") {
-      return text;
-    }
-    // A comparison already reads as bool; a lone value is truthy-tested.
-    return `${text} != 0`;
+    return isBooleanShaped(expr) ? text : `${text} != 0`;
   }
 
   public generateExpression(node: ExprNode): string {

@@ -205,8 +205,14 @@ export class Structurer {
       sig.returnType as any,
       this.pointerBitWidth(),
     );
+    // r2's plain `void` is only a display default (returnTypeFromR2 drops
+    // it); a void that survived into the signature is authoritative.
+    const returnsVoid = (sig as any).returnTypeSource !== "default" &&
+      String((sig.returnType as any)?.name || "").trim().toLowerCase() ===
+        "void";
     this.instMapper.updateContext({
       currentFunctionReturnStorage: irf.returnRegister ?? cc?.ret,
+      currentFunctionReturnsVoid: returnsVoid,
       javascriptVm: irf.javascriptVm,
       isAsyncFunction: irf.isAsync,
       multiRegisterReturn:
@@ -370,6 +376,14 @@ export class Structurer {
         irf.javascriptVm === "hermes",
       );
     }
+    // A branch arm ending in a jump to the statement after its if only
+    // falls through; with that gone, arms that merely pick a register value
+    // are a select, which later folds into the value's use.
+    this.ifElseSynthesizer.dropFallthroughGotos(fnNode.body.statements);
+    this.astFixup.foldBranchAssignments(
+      fnNode.body.statements,
+      this.callArgRecovery.archModel(),
+    );
     // Drop argument setup and spill stores consumed by callsite facts, and
     // dead flag writes left over from comparison instructions.
     this.prologueFilter.removeCallConsumedArgAssignments(
@@ -534,6 +548,12 @@ export class Structurer {
         !GlobalConfig.isExplicit("inline.gotos")
       ? 16
       : gotoInlineLimit;
+    if (GlobalConfig.getBoolean("deadcode") !== false) {
+      this.prologueFilter.dropInstrumentationCounters(reduced);
+    }
+    // A goto to the statement right after its if is a fallthrough, not a
+    // region to duplicate.
+    this.ifElseSynthesizer.dropFallthroughGotos(reduced);
     this.ifElseSynthesizer.inlineReturnRegions(
       reduced,
       effectiveGotoInlineLimit,

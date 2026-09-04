@@ -54,6 +54,9 @@ function sameMap(
     [...right].every(([key, value]) => sameExpression(left.get(key), value));
 }
 
+/** Map entry recording that a call clobbered caller-saved registers. */
+const CALL_CLOBBER_KEY = " call-clobber";
+
 export class ReachingDefsPass {
   private callsPreserveRegisters = false;
 
@@ -179,11 +182,75 @@ export class ReachingDefsPass {
       const mem = new Map(inState.mem);
       for (const inst of bb.instructions) {
         snapshots.set(inst.addr, { regs: new Map(regs), mem: new Map(mem) });
+        this.markEntryReads(inst, regs);
         this.applyInstruction(inst, regs, mem);
       }
     }
 
     return snapshots;
+  }
+
+  /**
+   * Reads of a register no definition reaches are the function-entry value;
+   * tag them in the instruction's own expressions so every consumer (not
+   * only call-site snapshots) can name the parameter living there.
+   */
+  private markEntryReads(
+    inst: IRInstruction,
+    regs: Map<string, IRExpression | null>,
+  ): void {
+    // Effects of one instruction apply in order: a register an earlier
+    // effect wrote ("rcx,rdx,=" ahead of the imul reading rdx) is no
+    // longer the entry value for the later ones.
+    const writtenHere = new Set<string>();
+    const isEntry = (reg: IRRegister): boolean =>
+      !reg.entry && this.isTrackedRegister(reg.name) &&
+      !writtenHere.has(this.rk(reg.name)) &&
+      this.holdsEntryValue(reg.name, regs);
+    const mark = (expr: IRExpression | undefined): IRExpression | undefined => {
+      if (!expr) return expr;
+      if (expr instanceof RegisterExpression) {
+        return isEntry(expr.register) ? this.entryRead(expr.register) : expr;
+      }
+      if (expr instanceof AssignExpression) {
+        expr.src = mark(expr.src)!;
+        if (expr.dst instanceof MemoryExpression) mark(expr.dst);
+        return expr;
+      }
+      if (expr instanceof BinaryOpExpression) {
+        expr.left = mark(expr.left)!;
+        expr.right = mark(expr.right)!;
+      } else if (expr instanceof UnaryOpExpression) {
+        expr.operand = mark(expr.operand)!;
+      } else if (expr instanceof ConditionalExpression) {
+        expr.condition = mark(expr.condition)!;
+        expr.whenTrue = mark(expr.whenTrue)!;
+        expr.whenFalse = mark(expr.whenFalse)!;
+      } else if (expr instanceof ConditionalEffectExpression) {
+        expr.condition = mark(expr.condition)!;
+        for (const arm of [expr.whenTrue, expr.whenFalse]) {
+          for (let i = 0; i < arm.length; i++) arm[i] = mark(arm[i])!;
+        }
+      } else if (expr instanceof MemoryExpression) {
+        const mr = expr.memref;
+        if (mr.base && isEntry(mr.base)) {
+          mr.base = this.entryRead(mr.base).register;
+        }
+        if (mr.index && isEntry(mr.index)) {
+          mr.index = this.entryRead(mr.index).register;
+        }
+      }
+      return expr;
+    };
+    for (const effect of instructionExprs(inst)) {
+      mark(effect);
+      if (
+        effect instanceof AssignExpression &&
+        effect.dst instanceof RegisterExpression
+      ) {
+        writtenHere.add(this.rk(effect.dst.register.name));
+      }
+    }
   }
 
   private applyInstruction(
@@ -243,7 +310,7 @@ export class ReachingDefsPass {
       // Freeze register values at the point of the assignment.  Keeping the
       // raw source expression makes a later overwrite retroactively change
       // the meaning of an earlier copy (x8=x0; x0=x1+N; x1=x8+N).
-      const src = this.resolveKnownRegisters(e.src, regs);
+      const src = this.resolveKnownRegisters(e.src, regs, inst.addr);
       if (dst instanceof RegisterExpression) {
         regs.set(this.rk(dst.register.name), src);
         continue;
@@ -287,6 +354,18 @@ export class ReachingDefsPass {
     for (const name of regs.keys()) {
       if (!this.arch.isPreservedAcrossCalls(name)) regs.set(name, null);
     }
+    // Registers never written so far are absent from the map; after a call
+    // the caller-saved ones no longer hold their entry value either.
+    regs.set(CALL_CLOBBER_KEY, null);
+  }
+
+  /** No definition reaches the read and no call could have clobbered it. */
+  private holdsEntryValue(
+    name: string,
+    regs: Map<string, IRExpression | null>,
+  ): boolean {
+    return regs.get(this.rk(name)) === undefined &&
+      (!regs.has(CALL_CLOBBER_KEY) || this.arch.isPreservedAcrossCalls(name));
   }
 
   private applyNonLinearEffects(
@@ -359,38 +438,42 @@ export class ReachingDefsPass {
   private resolveKnownRegisters(
     expr: IRExpression,
     regs: Map<string, IRExpression | null>,
+    at?: number,
   ): IRExpression {
     if (expr instanceof RegisterExpression) {
       const known = regs.get(this.rk(expr.register.name));
       if (known) return known;
-      return known === undefined ? this.entryRead(expr.register) : expr;
+      if (this.holdsEntryValue(expr.register.name, regs)) {
+        return this.entryRead(expr.register);
+      }
+      return this.killedRead(expr.register, at);
     }
     if (expr instanceof ConstantExpression) return expr;
     if (expr instanceof UnaryOpExpression) {
       return new UnaryOpExpression(
         expr.op,
-        this.resolveKnownRegisters(expr.operand, regs),
+        this.resolveKnownRegisters(expr.operand, regs, at),
       );
     }
     if (expr instanceof BinaryOpExpression) {
       return new BinaryOpExpression(
         expr.op,
-        this.resolveKnownRegisters(expr.left, regs),
-        this.resolveKnownRegisters(expr.right, regs),
+        this.resolveKnownRegisters(expr.left, regs, at),
+        this.resolveKnownRegisters(expr.right, regs, at),
       );
     }
     if (expr instanceof ConditionalExpression) {
       return new ConditionalExpression(
-        this.resolveKnownRegisters(expr.condition, regs),
-        this.resolveKnownRegisters(expr.whenTrue, regs),
-        this.resolveKnownRegisters(expr.whenFalse, regs),
+        this.resolveKnownRegisters(expr.condition, regs, at),
+        this.resolveKnownRegisters(expr.whenTrue, regs, at),
+        this.resolveKnownRegisters(expr.whenFalse, regs, at),
       );
     }
     if (expr instanceof ConversionExpression) {
       return new ConversionExpression(
         expr.operation,
-        this.resolveKnownRegisters(expr.value, regs),
-        expr.size ? this.resolveKnownRegisters(expr.size, regs) : undefined,
+        this.resolveKnownRegisters(expr.value, regs, at),
+        expr.size ? this.resolveKnownRegisters(expr.size, regs, at) : undefined,
       );
     }
     if (expr instanceof OpaqueValueExpression) {
@@ -398,7 +481,7 @@ export class ReachingDefsPass {
         expr.tag,
         expr.descriptor,
         expr.operands.map((operand) =>
-          this.resolveKnownRegisters(operand, regs)
+          this.resolveKnownRegisters(operand, regs, at)
         ),
         expr.payload,
       );
@@ -406,10 +489,10 @@ export class ReachingDefsPass {
     if (expr instanceof MemoryExpression) {
       const mr = expr.memref;
       const base = mr.base
-        ? this.resolvedRegisterOperand(mr.base, regs)
+        ? this.resolvedRegisterOperand(mr.base, regs, at)
         : undefined;
       const index = mr.index
-        ? this.resolvedRegisterOperand(mr.index, regs)
+        ? this.resolvedRegisterOperand(mr.index, regs, at)
         : undefined;
       return new MemoryExpression(
         new IRMemoryRef(
@@ -429,10 +512,28 @@ export class ReachingDefsPass {
   private resolvedRegisterOperand(
     reg: IRRegister,
     regs: Map<string, IRExpression | null>,
+    at?: number,
   ): IRRegister {
     const known = regs.get(this.rk(reg.name));
     if (known instanceof RegisterExpression) return known.register;
-    return known === undefined ? this.entryRead(reg).register : reg;
+    if (this.holdsEntryValue(reg.name, regs)) {
+      return this.entryRead(reg).register;
+    }
+    return this.killedRead(reg, at).register;
+  }
+
+  /**
+   * A read of a register whose value was killed (call clobber, merge) is
+   * only meaningful at the instruction performing it; record that address
+   * so later consumers can tell whether the register still holds it.
+   */
+  private killedRead(reg: IRRegister, at?: number): RegisterExpression {
+    if (at === undefined || reg.entry || reg.readAt !== undefined) {
+      return new RegisterExpression(reg);
+    }
+    const marked = new IRRegister(reg.name, reg.size, reg.typeInfo);
+    marked.readAt = at;
+    return new RegisterExpression(marked);
   }
 
   /**

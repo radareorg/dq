@@ -9,8 +9,10 @@
 
 When creating git commits in this repository use the following rules:
 
-- Use your local user name as author, commiter, co-author, collaborator and contributor
-- Do not mention the llm model used, the co-authored signature neither Claude or Anthropic, ..
+- Use your local user name as author, commiter, co-author, collaborator and
+  contributor
+- Do not mention the llm model used, the co-authored signature neither Claude or
+  Anthropic, ..
 
 ## Project Description
 
@@ -51,8 +53,8 @@ The decompilation pipeline flows as follows:
 DEX/Dalvik input takes extra steps: `src/semantics/Dalvik.ts` rebuilds IR for
 the instructions ESIL cannot describe (wide pairs, references, strings),
 `src/semantics/DalvikExceptions.ts` structures the try table into
-try/catch/finally, and `src/semantics/Kotlin.ts` recovers kotlinc idioms for
-the Kotlin renderer (`pdqe.lang=kotlin`). See `doc/kotlin.md`.
+try/catch/finally, and `src/semantics/Kotlin.ts` recovers kotlinc idioms for the
+Kotlin renderer (`pdqe.lang=kotlin`). See `doc/kotlin.md`.
 
 ## Source Locations
 

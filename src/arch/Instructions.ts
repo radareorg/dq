@@ -277,6 +277,24 @@ export function conditionCodeToOperator(
     ls: BinaryOperator.Le,
     jbe: BinaryOperator.Le,
     bls: BinaryOperator.Le,
+    // x86 suffixes (cmovcc/setcc): unsigned a/b, signed g/l, and negations.
+    e: BinaryOperator.Eq,
+    a: BinaryOperator.Gt,
+    nbe: BinaryOperator.Gt,
+    g: BinaryOperator.Gt,
+    nle: BinaryOperator.Gt,
+    ae: BinaryOperator.Ge,
+    nb: BinaryOperator.Ge,
+    nc: BinaryOperator.Ge,
+    nl: BinaryOperator.Ge,
+    b: BinaryOperator.Lt,
+    nae: BinaryOperator.Lt,
+    c: BinaryOperator.Lt,
+    l: BinaryOperator.Lt,
+    nge: BinaryOperator.Lt,
+    be: BinaryOperator.Le,
+    na: BinaryOperator.Le,
+    ng: BinaryOperator.Le,
   };
   return opMap[normalizeMnemonic(code)];
 }

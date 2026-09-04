@@ -1,5 +1,5 @@
 import { BinaryExpr, ConstExpr, ExprNode } from "../ast/HighLevelAST.ts";
-import { invertComparisonOperator } from "../ast/Condition.ts";
+import { invertCondition as invertComparison } from "../ast/Condition.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -284,7 +284,7 @@ export class ConditionRecovery {
     if (!immHolds) {
       return new BinaryExpr(range, BinaryOperator.LogAnd, first, second);
     }
-    const notFirst = this.invertCondition(first);
+    const notFirst = ConditionRecovery.invertCondition(first);
     if (!notFirst) return undefined;
     return new BinaryExpr(range, BinaryOperator.LogOr, notFirst, second);
   }
@@ -423,16 +423,22 @@ export class ConditionRecovery {
     return next?.addr;
   }
 
-  invertCondition(condition: BinaryExpr): BinaryExpr | undefined {
-    const adjusted = this.invertedOperatorAndRight(condition);
-    if (!adjusted) return undefined;
-    return new BinaryExpr(
-      condition.addrRange,
-      adjusted.op,
-      condition.left,
-      adjusted.right,
-      condition.typeInfo,
-    );
+  /** Inverts a recovered comparison; `x < C` is spelled `x > C-1`. */
+  static invertCondition(condition: BinaryExpr): BinaryExpr | undefined {
+    const bound = condition.right;
+    if (
+      condition.op === BinaryOperator.Lt && bound instanceof ConstExpr &&
+      typeof bound.value === "number"
+    ) {
+      return new BinaryExpr(
+        condition.addrRange,
+        BinaryOperator.Gt,
+        condition.left,
+        new ConstExpr(bound.addrRange, bound.value - 1, bound.typeInfo),
+        condition.typeInfo,
+      );
+    }
+    return invertComparison(condition) as BinaryExpr | undefined;
   }
 
   conditionCode(inst: IRInstruction): string | undefined {
@@ -452,7 +458,12 @@ export class ConditionRecovery {
     if (!mnemonic) return undefined;
     const normalized = normalizeMnemonic(mnemonic);
     if (this.isDirectBranchCondition(normalized)) return normalized;
-    return this.conditionOperator(normalized) ? normalized : undefined;
+    if (this.conditionOperator(normalized)) return normalized;
+    // x86 spells the predicate as a mnemonic suffix: cmovge, setne.
+    const suffixed = normalized.match(/^(?:cmov|set)([a-z]{1,3})$/);
+    return suffixed && this.conditionOperator(suffixed[1])
+      ? suffixed[1]
+      : undefined;
   }
 
   private directBranchCondition(branch: IRInstruction): BinaryExpr | undefined {
@@ -609,23 +620,5 @@ export class ConditionRecovery {
       return (op as any).constant.value;
     }
     return undefined;
-  }
-
-  private invertedOperatorAndRight(
-    condition: BinaryExpr,
-  ): { op: BinaryOperator; right: ExprNode } | undefined {
-    if (condition.op === BinaryOperator.Lt) {
-      const lowered = this.decrementConst(condition.right);
-      if (lowered) return { op: BinaryOperator.Gt, right: lowered };
-    }
-    const op = invertComparisonOperator(condition.op);
-    return op ? { op, right: condition.right } : undefined;
-  }
-
-  private decrementConst(expr: ExprNode): ConstExpr | undefined {
-    if (!(expr instanceof ConstExpr) || typeof expr.value !== "number") {
-      return undefined;
-    }
-    return new ConstExpr(expr.addrRange, expr.value - 1, expr.typeInfo);
   }
 }

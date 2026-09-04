@@ -91,6 +91,13 @@ export class IRRegister implements IROperand {
    * frozen read meant (`x0 = x1 + N; x1 = x8 + N` keeps x0 on the OLD x1).
    */
   entry?: boolean;
+  /**
+   * Address of the instruction that froze this read while the register's
+   * value was unknown (killed by a call or a merge). The read only means
+   * "the register at that point": a consumer at a later address must check
+   * the register was not rewritten in between before spelling it.
+   */
+  readAt?: number;
   constructor(
     public name: string,
     public size: BitSize,

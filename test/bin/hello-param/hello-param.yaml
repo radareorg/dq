@@ -3,6 +3,9 @@ binary: hello-{platform}
 golden: true
 checks:
   - has: "Hello %s"
-  - matches: argc\s*>\s*1
+  - any: # `argc > 1`, however the compiler spelled the compare
+      - matches: argc\s*>\s*1
+      - matches: argc\s*>=\s*2
+      - matches: argc\s*<\s*2
   - has: "argv[1]"
   - matches: \?.*: # ternary survives as ? :

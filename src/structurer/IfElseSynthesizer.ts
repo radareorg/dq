@@ -138,7 +138,7 @@ export class IfElseSynthesizer {
    * A goto at the tail of an if-arm that targets the statement directly
    * following the if is plain fallthrough: drop it.
    */
-  dropFallthroughGotos(stmts: AstNode[]): boolean {
+  dropFallthroughGotos(stmts: AstNode[], root: AstNode[] = stmts): boolean {
     let changed = false;
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
@@ -148,10 +148,14 @@ export class IfElseSynthesizer {
         for (const arm of [node.thenBlock, node.elseBlock]) {
           const list = arm?.statements;
           const last = list?.[list.length - 1];
+          // The target may sit in a gap (its leading instructions were
+          // prologue or spill noise): it is fallthrough when the nearest
+          // remaining statement at or after it is the one following the if.
           if (
             last?.kind === AstKind.Goto &&
             typeof nextAddr === "number" &&
-            (last as GotoNode).target === nextAddr
+            this.nearestStatementAddr(root, (last as GotoNode).target) ===
+              nextAddr
           ) {
             list!.pop();
             changed = true;
@@ -159,7 +163,7 @@ export class IfElseSynthesizer {
         }
       }
       for (const child of childStatementLists(stmt)) {
-        changed = this.dropFallthroughGotos(child) || changed;
+        changed = this.dropFallthroughGotos(child, root) || changed;
       }
     }
     return changed;

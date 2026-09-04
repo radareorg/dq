@@ -137,9 +137,11 @@ export class DisassemblyParser {
 
   private conditionCode(opJson: any): string | undefined {
     const raw = opJson.cond ?? opJson.opex?.cc;
-    return typeof raw === "string" && raw.length > 0
-      ? raw.toLowerCase()
-      : undefined;
+    if (typeof raw !== "string" || raw.length === 0) return undefined;
+    const code = raw.toLowerCase();
+    // "always" is the absence of a predicate (r2 reports it for x86
+    // cmovcc/setcc, whose real code lives in the mnemonic suffix).
+    return code === "al" ? undefined : code;
   }
 
   private directBranchConditionCode(mnemonic: string): string | undefined {

@@ -10,6 +10,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprNode,
   IfNode,
@@ -26,6 +27,7 @@ import {
 import {
   childStatementLists,
   containsCall,
+  forEachStatementList,
   replaceVariableReads,
   rewriteExpressions,
   variableReadNames,
@@ -40,6 +42,54 @@ import { UnaryOperator } from "../ir/IRTypes.ts";
  */
 export class AstFixup {
   private log = new Logger("AstFixup");
+
+  /**
+   * `if (c) { r = a; } else { r = b; }` selecting a register value is the
+   * branch form of a conditional move: fold it to `r = c ? a : b` so the
+   * temporary can then travel into its use like any other.
+   */
+  foldBranchAssignments(stmts: AstNode[], arch: ArchModel): void {
+    forEachStatementList(stmts, (list) => {
+      for (let i = 0; i < list.length; i++) {
+        const stmt = list[i];
+        if (stmt.kind !== AstKind.If) continue;
+        const node = stmt as IfNode;
+        const arms = [node.thenBlock?.statements, node.elseBlock?.statements];
+        if (arms.some((arm) => arm?.length !== 1)) continue;
+        const [whenTrue, whenFalse] = arms.map((arm) => arm![0]);
+        if (
+          whenTrue.kind !== AstKind.Assignment ||
+          whenFalse.kind !== AstKind.Assignment
+        ) {
+          continue;
+        }
+        const first = whenTrue as AssignmentNode;
+        const second = whenFalse as AssignmentNode;
+        // Only an ABI argument register: that is the value a call consumes
+        // right after the diamond. Other registers (Dalvik locals, Swift
+        // scratch) keep their if/else, which later language passes expect.
+        if (
+          !(first.target instanceof VarRefExpr) ||
+          !(second.target instanceof VarRefExpr) ||
+          arch.argumentIndex(first.target.name) < 0 ||
+          !arch.sameRegister(first.target.name, second.target.name) ||
+          containsCall(first.value) || containsCall(second.value)
+        ) {
+          continue;
+        }
+        list[i] = new AssignmentNode(
+          node.addrRange,
+          first.target,
+          new ConditionalExpr(
+            node.addrRange,
+            node.condition as ExprNode,
+            first.value as ExprNode,
+            second.value as ExprNode,
+          ),
+        );
+      }
+    });
+  }
 
   /**
    * Fold straight-line register temporaries into their uses. This turns
@@ -536,10 +586,15 @@ export class AstFixup {
             ? [binary.right, binary.left]
             : undefined;
           if (operands) {
+            const index = this.elementIndex(
+              operands[0].typeInfo as TypeInfo | undefined,
+              operands[1],
+            );
+            if (index === undefined) return expression;
             return new ArrayAccessExpr(
               expression.addrRange,
               operands[0],
-              operands[1],
+              index,
               expression.typeInfo,
             );
           }
@@ -547,6 +602,28 @@ export class AstFixup {
       }
       return expression;
     });
+  }
+
+  /**
+   * The element index a byte offset selects through a typed pointer:
+   * `*(argv + 8)` is `argv[1]`, not `argv[8]`. A constant that is not a
+   * whole number of elements is not an index (undefined keeps the deref);
+   * with an unknown element size only a constant offset is passed through.
+   */
+  private elementIndex(
+    pointer: TypeInfo | undefined,
+    offset: ExprNode,
+  ): ExprNode | undefined {
+    const pointee = pointer?.underlyingType;
+    const bytes = pointee && pointee.size > 0
+      ? Math.max(1, Math.ceil(pointee.size / 8))
+      : undefined;
+    if (!(offset instanceof ConstExpr) || typeof offset.value !== "number") {
+      return bytes === undefined || bytes === 1 ? offset : undefined;
+    }
+    if (bytes === undefined || bytes === 1) return offset;
+    if (offset.value % bytes !== 0) return undefined;
+    return new ConstExpr(offset.addrRange, offset.value / bytes);
   }
 
   private removeUnreadRegisterAssignments(
@@ -805,7 +882,9 @@ export class AstFixup {
    */
   renameInputRegisters(
     stmts: AstNode[],
-    parameters: ReadonlyArray<{ name: string; storage?: string }>,
+    parameters: ReadonlyArray<
+      { name: string; storage?: string; type?: unknown }
+    >,
     arch: ArchModel,
   ): void {
     const overwritten = new Set<string>();
@@ -833,9 +912,13 @@ export class AstFixup {
             parameter.storage && arch.sameRegister(parameter.storage, ref.name)
           );
           const index = arch.argumentIndex(ref.name);
-          const paramName = stored?.name ??
-            (index >= 0 ? parameters[index]?.name : undefined);
-          if (paramName) ref.name = paramName;
+          const parameter = stored ??
+            (index >= 0 ? parameters[index] : undefined);
+          if (parameter?.name) {
+            ref.name = parameter.name;
+            // The parameter's declared type outranks the register width.
+            if (parameter.type) ref.typeInfo = parameter.type as TypeInfo;
+          }
         }
         return;
       }
@@ -851,6 +934,19 @@ export class AstFixup {
         } else {
           visit(assignment.target);
         }
+        return;
+      }
+      if (node.kind === AstKind.If) {
+        // The arms are alternatives: a write in one arm does not precede
+        // the other arm's reads, only what follows the whole statement.
+        visit(node.condition);
+        const before = new Set(overwritten);
+        visit(node.thenBlock);
+        const afterThen = new Set(overwritten);
+        overwritten.clear();
+        for (const name of before) overwritten.add(name);
+        visit(node.elseBlock);
+        for (const name of afterThen) overwritten.add(name);
         return;
       }
       if (node.kind === AstKind.VariableDecl) {

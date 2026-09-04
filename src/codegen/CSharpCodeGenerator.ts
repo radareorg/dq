@@ -32,6 +32,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { storeAddressExpression, walkAst } from "../ast/AstTraversal.ts";
 import { BinaryOperator, FunctionType } from "../ir/IRTypes.ts";
+import { isBooleanShaped } from "../ast/Condition.ts";
 import {
   csharpIdentifier,
   type CSharpMethodSignature,
@@ -542,29 +543,10 @@ export class CSharpCodeGenerator implements CodeGenerator {
   }
 
   private isBooleanExpression(expression: ExprNode): boolean {
-    if (
-      expression.kind === AstKind.VarRef &&
-      this.expressionType(expression) === "bool"
-    ) {
-      return true;
-    }
-    if (csharpSourceType((expression.typeInfo as any)?.name) === "bool") {
-      return true;
-    }
-    if (expression.kind === AstKind.Binary) {
-      return [
-        BinaryOperator.Eq,
-        BinaryOperator.Ne,
-        BinaryOperator.Lt,
-        BinaryOperator.Le,
-        BinaryOperator.Gt,
-        BinaryOperator.Ge,
-        BinaryOperator.LogAnd,
-        BinaryOperator.LogOr,
-      ].includes((expression as BinaryExpr).op);
-    }
-    return expression.kind === AstKind.Unary &&
-      String((expression as UnaryExpr).op) === "!";
+    return isBooleanShaped(expression) ||
+      (expression.kind === AstKind.VarRef &&
+        this.expressionType(expression) === "bool") ||
+      csharpSourceType((expression.typeInfo as any)?.name) === "bool";
   }
 
   private generateVariableAssignment(

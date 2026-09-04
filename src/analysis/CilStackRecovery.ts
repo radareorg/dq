@@ -24,6 +24,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { containsCall } from "../ast/AstTraversal.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import { isComparisonOperator } from "../ast/Condition.ts";
 import {
   csharpSourceType,
   parseCSharpMethodSignature,
@@ -196,7 +197,9 @@ export class CilStackRecovery {
       const right = popOrUnknown(stack, range);
       const left = popOrUnknown(stack, range);
       const result = new BinaryExpr(range, binary, left, right);
-      if (isComparison(binary)) result.typeInfo = managedTypeInfo("bool");
+      if (isComparisonOperator(binary)) {
+        result.typeInfo = managedTypeInfo("bool");
+      }
       stack.push(result);
       (inst as any).cilSkip = true;
       return;
@@ -630,17 +633,6 @@ function branchOperator(mnemonic: string): BinaryOperator | undefined {
     "blt.un": BinaryOperator.Lt,
   };
   return operators[name];
-}
-
-function isComparison(operator: BinaryOperator): boolean {
-  return [
-    BinaryOperator.Eq,
-    BinaryOperator.Ne,
-    BinaryOperator.Lt,
-    BinaryOperator.Le,
-    BinaryOperator.Gt,
-    BinaryOperator.Ge,
-  ].includes(operator);
 }
 
 function conversionType(mnemonic: string): string {

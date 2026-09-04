@@ -98,6 +98,12 @@ export interface InstructionMapperContext {
   currentFunctionParams?: Array<LocatedFunctionParameter<TypeInfo>>;
   /** ABI storage carrying this function's scalar return value. */
   currentFunctionReturnStorage?: string;
+  /**
+   * The signature authoritatively returns nothing (a Swift `() -> ()`
+   * closure, an exact r2 prototype), so a return carries no value and the
+   * last write to the result register is not a return value.
+   */
+  currentFunctionReturnsVoid?: boolean;
   /** Optional source VM selecting bytecode-specific lifting semantics. */
   javascriptVm?: string;
   /** Whether VM suspension points represent JavaScript await expressions. */
@@ -207,6 +213,8 @@ export class InstructionMapper {
       if (dalvikReturn) return dalvikReturn;
       const retExpr = (inst as any).cilReturn === true
         ? (inst as any).cilReturnValue
+        : this.ctx.currentFunctionReturnsVoid
+        ? undefined
         : this.findReturnExpr(bb, idx);
       return new ReturnNode(range, retExpr);
     }
@@ -929,6 +937,9 @@ export class InstructionMapper {
           );
         case "lo":
         case "cc":
+        case "b":
+        case "nae":
+        case "c":
           // Unsigned x < small-positive c is exactly
           // `(x >= 0 && x < c)` when x is displayed as a signed integer.
           return unsigned(BinaryOperator.Ge, BinaryOperator.Lt) ??
@@ -940,6 +951,9 @@ export class InstructionMapper {
             );
         case "hs":
         case "cs":
+        case "ae":
+        case "nb":
+        case "nc":
           return unsigned(BinaryOperator.Lt, BinaryOperator.Ge) ??
             new BinaryExpr(
               [prev.addr, prev.endAddr],
@@ -948,6 +962,8 @@ export class InstructionMapper {
               right,
             );
         case "hi":
+        case "a":
+        case "nbe":
           return unsigned(BinaryOperator.Lt, BinaryOperator.Gt) ??
             new BinaryExpr(
               [prev.addr, prev.endAddr],
@@ -956,6 +972,8 @@ export class InstructionMapper {
               right,
             );
         case "ls":
+        case "be":
+        case "na":
           return unsigned(BinaryOperator.Ge, BinaryOperator.Le) ??
             new BinaryExpr(
               [prev.addr, prev.endAddr],

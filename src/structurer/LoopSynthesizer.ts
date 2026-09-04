@@ -6,6 +6,7 @@ import {
   BinaryOpExpression,
   ConstantExpression,
   IRInstruction,
+  IRRegister,
   RegisterExpression,
 } from "../ir/IR.ts";
 import {
@@ -22,7 +23,6 @@ import {
   IfNode,
   LoopNode,
   LoopType,
-  UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
@@ -33,7 +33,7 @@ import {
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { negateExpression } from "../ast/Condition.ts";
-import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
 import { stackSlotFromBaseOffset, StackSlotNameMap } from "./StackSlot.ts";
@@ -50,12 +50,9 @@ export interface LoopSynthContext {
 }
 
 function negateLoopCondition(condition: ExprNode): ExprNode {
-  if (condition instanceof BinaryExpr) {
-    const inverse = new ConditionRecovery([], (op) => op as any)
-      .invertCondition(condition);
-    if (inverse) return inverse;
-  }
-  return negateExpression(condition);
+  return (condition instanceof BinaryExpr &&
+    ConditionRecovery.invertCondition(condition)) ||
+    negateExpression(condition);
 }
 
 /**
@@ -461,7 +458,11 @@ export class LoopSynthesizer {
       !(src instanceof RegisterExpression) &&
       !(src instanceof ConstantExpression);
     const value = loop.initInst.operands?.[1];
-    const mapped = complexSrc
+    // A zero idiom (`xor r14d, r14d`) lifts to a constant while its operand
+    // is the register itself; the lifted value is the init.
+    const idiom = src instanceof ConstantExpression &&
+      value instanceof IRRegister;
+    const mapped = complexSrc || idiom
       ? ctx.mapExprFn(src)
       : (value !== undefined ? ctx.mapOperandFn(value) : undefined);
     if (mapped === undefined) return undefined;
@@ -595,11 +596,13 @@ export class LoopSynthesizer {
     );
     const expanded = (branch as any).cilExpandedCondition;
     if (expanded instanceof BinaryExpr) {
-      return inverted ? recovery.invertCondition(expanded) : expanded;
+      return inverted ? ConditionRecovery.invertCondition(expanded) : expanded;
     }
     const fact = recovery.branchFactAt(idx);
     if (!fact) return undefined;
-    return inverted ? recovery.invertCondition(fact.condition) : fact.condition;
+    return inverted
+      ? ConditionRecovery.invertCondition(fact.condition)
+      : fact.condition;
   }
 
   private buildIterNode(
@@ -951,7 +954,6 @@ export class LoopSynthesizer {
    * Structurer) because call statements materialize after loop synthesis.
    */
   invertSingleStatementSkips(stmts: AstNode[]): void {
-    const conditions = new ConditionRecovery([], (op) => op as any);
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
       if (stmt.kind === AstKind.If) {
@@ -964,7 +966,7 @@ export class LoopSynthesizer {
           i === stmts.length - 2 &&
           ifNode.condition instanceof BinaryExpr
         ) {
-          const inverted = conditions.invertCondition(ifNode.condition);
+          const inverted = ConditionRecovery.invertCondition(ifNode.condition);
           if (inverted) {
             const rest = stmts.splice(i + 1, 1);
             stmts[i] = new IfNode(

@@ -32,6 +32,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
+import { isBooleanShaped } from "../ast/Condition.ts";
 import {
   lowerObjectiveCMessageToSwift,
   type SwiftMemberCall,
@@ -295,16 +296,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
   /** Conditions must be Bool in Swift; scalars compare against zero. */
   private condition(expr: ExprNode): string {
     const text = this.generateExpression(expr);
-    if (expr.kind === AstKind.Binary) {
-      const op = String((expr as BinaryExpr).op);
-      if (["==", "!=", "<", "<=", ">", ">=", "&&", "||"].includes(op)) {
-        return text;
-      }
-    }
-    if (expr.kind === AstKind.Unary && String((expr as UnaryExpr).op) === "!") {
-      return text;
-    }
-    return `(${text} != 0)`;
+    return isBooleanShaped(expr) ? text : `(${text} != 0)`;
   }
 
   public generateExpression(node: ExprNode): string {

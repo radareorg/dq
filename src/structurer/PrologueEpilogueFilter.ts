@@ -6,6 +6,7 @@ import {
   AssignmentNode,
   AstKind,
   AstNode,
+  BinaryExpr,
   CallExpr,
   ConstExpr,
   ExprNode,
@@ -1131,12 +1132,31 @@ export class PrologueEpilogueFilter {
         const assignment = stmt as AssignmentNode;
         const target = this.assignmentTargetName(assignment);
         if (!target || !this.isRegisterName(target)) continue;
+        // `pop rbx` lifts to a load from the stack top; before a return it
+        // restores a callee-saved register the caller owns.
+        if (
+          assignment.value instanceof MemExpr &&
+          this.isStackTopAddress(assignment.value.expr) &&
+          this.arch.isPreservedAcrossCalls(target)
+        ) {
+          list.splice(i, 1);
+          continue;
+        }
         if (!(assignment.value instanceof VarRefExpr)) continue;
         const source = assignment.value.name;
         if (!isSlotName(source) || written.has(source)) continue;
         list.splice(i, 1);
       }
     });
+  }
+
+  /** The stack pointer, or a constant offset from it. */
+  private isStackTopAddress(expr: ExprNode): boolean {
+    if (expr instanceof VarRefExpr) return this.arch.isStackPointer(expr.name);
+    return expr instanceof BinaryExpr &&
+      expr.left instanceof VarRefExpr &&
+      this.arch.isStackPointer(expr.left.name) &&
+      expr.right instanceof ConstExpr;
   }
 
   /**
@@ -1780,6 +1800,15 @@ export class PrologueEpilogueFilter {
    * only by this triple is an LLVM coverage counter bump. Remove all
    * three statements wherever the shape appears.
    */
+  /**
+   * Instrumentation counter bumps are not source statements: dropping them
+   * before control-flow regions are sized keeps a merged branch tail within
+   * the duplication budget it would have had in the original program.
+   */
+  dropInstrumentationCounters(stmts: AstNode[]): void {
+    this.dropCounterTriples(stmts);
+  }
+
   private dropCounterTriples(stmts: AstNode[]): void {
     forEachStatementList(stmts, (list) => {
       for (let i = 0; i + 2 < list.length; i++) {

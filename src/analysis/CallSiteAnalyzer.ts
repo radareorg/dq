@@ -3,6 +3,8 @@
 
 import {
   AssignExpression,
+  BinaryOpExpression,
+  ConditionalExpression,
   ConstantExpression,
   instructionExprs,
   instructionHasUnknownEffect,
@@ -10,8 +12,10 @@ import {
   IRInstruction,
   IRMemoryRef,
   IROpcode,
+  IRRegister,
   MemoryExpression,
   RegisterExpression,
+  UnaryOpExpression,
 } from "../ir/IR.ts";
 import { CallExpr, ConstExpr, VarRefExpr } from "../ast/HighLevelAST.ts";
 import {
@@ -744,7 +748,10 @@ export class CallSiteAnalyzer {
       if (name === arg.name) return 3;
     }
     if (arg.name.startsWith("str.")) return 4;
-    return snapshot?.regs.has(arg.name) ? -2 : 2;
+    // A raw register the snapshot resolved to a value is a worse spelling
+    // than that value; one the snapshot could not resolve (killed at a
+    // merge) is the honest spelling of a path-dependent argument.
+    return snapshot?.regs.get(arg.name) ? -2 : 2;
   }
 
   private recoverSnapshotArgs(
@@ -760,6 +767,7 @@ export class CallSiteAnalyzer {
       : this.recoverSnapshotRegisterArgs(
         snapshot,
         argRegNames,
+        callIdx,
         this.ctx.callArgRecovery.callableParamTypes(callInst),
       );
     this.completePrintfArgs(callInst, callIdx, recovered);
@@ -779,6 +787,7 @@ export class CallSiteAnalyzer {
   private recoverSnapshotRegisterArgs(
     snapshot: CallSiteSnapshot,
     argRegNames: string[],
+    callIdx: number,
     paramTypes?: (string | undefined)[],
   ): RecoveredArgs {
     const args: any[] = [];
@@ -787,13 +796,18 @@ export class CallSiteAnalyzer {
       const reg = argRegNames[i];
       const expr = this.snapshotRegisterValue(snapshot.regs, reg);
       if (!expr) break;
+      const chased = this.chaseSnapshotValue(snapshot, expr);
+      // A frozen value that spells a register a call or merge had already
+      // killed (`x21 = x0` right after `bl`, then `x1 = x21`) names a value
+      // the snapshot does not know. That register may have been rewritten
+      // since, so spelling it at the call would be stale; leave the rest to
+      // the instruction scan, which follows the copies and the producing
+      // call.
+      if (this.readsStaleRegister(chased, callIdx)) break;
 
       const suppressString = paramTypes !== undefined &&
         !this.ctx.callArgRecovery.wantsStringLiteral(paramTypes, i);
-      const mapped = this.mapArgExpr(
-        this.chaseSnapshotValue(snapshot, expr),
-        suppressString,
-      );
+      const mapped = this.mapArgExpr(chased, suppressString);
       if (mapped === undefined) break;
       args.push(mapped);
     }
@@ -827,6 +841,58 @@ export class CallSiteAnalyzer {
     }
 
     return current instanceof ConstantExpression ? current : expr;
+  }
+
+  /**
+   * Whether a frozen snapshot value reads a register that was rewritten
+   * between the instruction that froze the read (recorded by
+   * reaching-definitions when the register's value was unknown there) and
+   * the call: spelling the register at the call would name the NEW value.
+   */
+  private readsStaleRegister(
+    expr: IRExpression | undefined,
+    callIdx: number,
+  ): boolean {
+    const arch = this.ctx.callArgRecovery.archModel();
+    const stale = (reg: IRRegister | undefined): boolean => {
+      if (!reg || reg.entry || reg.readAt === undefined) return false;
+      if (!arch.isGeneralPurposeRegister(reg.name)) return false;
+      const readIdx = this.ctx.currentInsts.findIndex((inst) =>
+        inst.addr === reg.readAt
+      );
+      if (readIdx < 0) return true;
+      for (let k = readIdx + 1; k < callIdx; k++) {
+        for (const effect of instructionExprs(this.ctx.currentInsts[k])) {
+          if (!(effect instanceof AssignExpression)) continue;
+          const dst = effect.dst;
+          if (
+            dst instanceof RegisterExpression &&
+            this.ctx.callArgRecovery.sameRegister(dst.register.name, reg.name)
+          ) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    if (!expr) return false;
+    if (expr instanceof RegisterExpression) return stale(expr.register);
+    if (expr instanceof BinaryOpExpression) {
+      return this.readsStaleRegister(expr.left, callIdx) ||
+        this.readsStaleRegister(expr.right, callIdx);
+    }
+    if (expr instanceof UnaryOpExpression) {
+      return this.readsStaleRegister(expr.operand, callIdx);
+    }
+    if (expr instanceof ConditionalExpression) {
+      return this.readsStaleRegister(expr.condition, callIdx) ||
+        this.readsStaleRegister(expr.whenTrue, callIdx) ||
+        this.readsStaleRegister(expr.whenFalse, callIdx);
+    }
+    if (expr instanceof MemoryExpression) {
+      return stale(expr.memref.base) || stale(expr.memref.index);
+    }
+    return false;
   }
 
   private snapshotRegisterValue(
