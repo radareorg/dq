@@ -4,14 +4,11 @@ import {
   AstNode,
   BlockNode,
   GotoNode,
-  IfNode,
-  LoopNode,
-  SwitchCase,
-  SwitchNode,
   ThrowNode,
   TryNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { childStatementLists } from "../ast/AstTraversal.ts";
 import type { IRExceptionHandler, IRInstruction } from "../ir/IR.ts";
 import { Logger } from "../utils/Logger.ts";
 
@@ -64,7 +61,7 @@ export class ExceptionSynthesizer {
     instructions: readonly IRInstruction[],
   ): boolean {
     for (const statement of statements) {
-      for (const child of this.childStatementLists(statement)) {
+      for (const child of childStatementLists(statement)) {
         if (this.synthesizeRegion(child, handler, instructions)) return true;
       }
     }
@@ -284,41 +281,5 @@ export class ExceptionSynthesizer {
       if (addr >= start && addr < end) result.push(index);
     }
     return result;
-  }
-
-  private childStatementLists(node: AstNode): AstNode[][] {
-    switch (node.kind) {
-      case AstKind.Block:
-        return [(node as BlockNode).statements];
-      case AstKind.If: {
-        const conditional = node as IfNode;
-        return conditional.elseBlock
-          ? [
-            conditional.thenBlock.statements,
-            conditional.elseBlock.statements,
-          ]
-          : [conditional.thenBlock.statements];
-      }
-      case AstKind.Loop:
-        return [(node as LoopNode).body.statements];
-      case AstKind.Switch:
-        return (node as SwitchNode).cases.map((item) => item.body.statements);
-      case AstKind.SwitchCase:
-        return [(node as SwitchCase).body.statements];
-      case AstKind.Try: {
-        const protectedRegion = node as TryNode;
-        return [
-          protectedRegion.tryBlock.statements,
-          ...(protectedRegion.catchBlock
-            ? [protectedRegion.catchBlock.statements]
-            : []),
-          ...(protectedRegion.finallyBlock
-            ? [protectedRegion.finallyBlock.statements]
-            : []),
-        ];
-      }
-      default:
-        return [];
-    }
   }
 }

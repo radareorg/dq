@@ -120,6 +120,13 @@ assert(
   order.at(-1) === AstKind.Program,
 );
 
+const rootStatements: AstNode[] = [branch];
+let rootListVisited = false;
+forEachStatementList(rootStatements, (statements) => {
+  rootListVisited ||= statements === rootStatements;
+});
+assert("statement traversal accepts a mutable root list", rootListVisited);
+
 const metadataCall = new CallExpr(range, "metadata", []);
 const carrier = new ConstExpr(range, 0, metadataCall);
 assert(

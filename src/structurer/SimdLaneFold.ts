@@ -16,14 +16,10 @@ import {
   AstKind,
   AstNode,
   BinaryExpr,
-  BlockNode,
   ConstExpr,
-  IfNode,
-  LoopNode,
-  SwitchCase,
-  SwitchNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { childStatementLists } from "../ast/AstTraversal.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 
 const U64 = (1n << 64n) - 1n;
@@ -43,7 +39,7 @@ interface LaneUpdate {
 export class SimdLaneFold {
   fold(stmts: AstNode[]): void {
     for (const stmt of stmts) {
-      for (const child of this.childLists(stmt)) this.fold(child);
+      for (const child of childStatementLists(stmt)) this.fold(child);
     }
 
     let i = 0;
@@ -221,26 +217,5 @@ export class SimdLaneFold {
     return node && node.kind === AstKind.VarRef
       ? (node as VarRefExpr).name
       : null;
-  }
-
-  private childLists(node: AstNode): AstNode[][] {
-    switch (node.kind) {
-      case AstKind.Block:
-        return [(node as BlockNode).statements];
-      case AstKind.If: {
-        const n = node as IfNode;
-        return n.elseBlock
-          ? [n.thenBlock.statements, n.elseBlock.statements]
-          : [n.thenBlock.statements];
-      }
-      case AstKind.Loop:
-        return [(node as LoopNode).body.statements];
-      case AstKind.Switch:
-        return (node as SwitchNode).cases.map((c) => c.body.statements);
-      case AstKind.SwitchCase:
-        return [(node as SwitchCase).body.statements];
-      default:
-        return [];
-    }
   }
 }

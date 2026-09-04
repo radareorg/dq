@@ -6,11 +6,8 @@ import {
   IfNode,
   labelNameForAddr,
   LabelNode,
-  LoopNode,
-  SwitchCase,
-  SwitchNode,
-  TryNode,
 } from "../ast/HighLevelAST.ts";
+import { childStatementLists } from "../ast/AstTraversal.ts";
 
 /**
  * Materializes labels for unresolved intra-function jumps.
@@ -33,7 +30,7 @@ export class GotoLabeler {
         targets.add((node as GotoNode).target);
         return;
       }
-      for (const child of this.childStatementLists(node)) {
+      for (const child of childStatementLists(node)) {
         for (const stmt of child) visit(stmt);
       }
     };
@@ -67,7 +64,7 @@ export class GotoLabeler {
       // (e.g. an `adrp`/`add` pair consumed into a store operand) can leave the
       // target address in a gap between statements. The recursive call's
       // fallback then places the label before the first later statement.
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         if (this.listSpansTarget(child, target)) {
           if (this.insertLabel(child, target, placed)) return true;
         }
@@ -92,35 +89,6 @@ export class GotoLabeler {
     const prev = stmts[idx - 1];
     if (prev && this.isLabel(prev, name)) return;
     stmts.splice(idx, 0, new LabelNode([target, target], name));
-  }
-
-  private childStatementLists(node: AstNode): AstNode[][] {
-    switch (node.kind) {
-      case AstKind.Block:
-        return [(node as BlockNode).statements];
-      case AstKind.If: {
-        const n = node as IfNode;
-        return n.elseBlock
-          ? [n.thenBlock.statements, n.elseBlock.statements]
-          : [n.thenBlock.statements];
-      }
-      case AstKind.Loop:
-        return [(node as LoopNode).body.statements];
-      case AstKind.Switch:
-        return (node as SwitchNode).cases.map((c) => c.body.statements);
-      case AstKind.SwitchCase:
-        return [(node as SwitchCase).body.statements];
-      case AstKind.Try: {
-        const n = node as TryNode;
-        return [
-          n.tryBlock.statements,
-          ...(n.catchBlock ? [n.catchBlock.statements] : []),
-          ...(n.finallyBlock ? [n.finallyBlock.statements] : []),
-        ];
-      }
-      default:
-        return [];
-    }
   }
 
   private rangeContains(node: AstNode, target: number): boolean {
@@ -155,7 +123,7 @@ export class GotoLabeler {
   private removeFallthroughGotos(stmts: AstNode[]): void {
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         this.removeFallthroughGotos(child);
       }
 

@@ -23,6 +23,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
+  childStatementLists,
   containsCall,
   rewriteExpressions,
   walkAst,
@@ -554,7 +555,7 @@ export class AstFixup {
     // that a shared labeled tail in the parent (or a sibling arm) reads.
     const root = scope ?? stmts;
     for (const stmt of stmts) {
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         this.removeUnreadRegisterAssignments(child, arch, root);
       }
     }
@@ -709,35 +710,10 @@ export class AstFixup {
         }
       }
       for (const stmt of list) {
-        for (const child of this.childStatementLists(stmt)) walk(child);
+        for (const child of childStatementLists(stmt)) walk(child);
       }
     };
     walk(stmts);
-  }
-
-  private childStatementLists(node: AstNode): AstNode[][] {
-    if (node.kind === AstKind.Block) return [(node as BlockNode).statements];
-    if (node.kind === AstKind.If) {
-      const n = node as IfNode;
-      return n.elseBlock
-        ? [n.thenBlock.statements, n.elseBlock.statements]
-        : [n.thenBlock.statements];
-    }
-    if (node.kind === AstKind.Loop) {
-      return [(node as LoopNode).body.statements];
-    }
-    if (node.kind === AstKind.Switch) {
-      return (node as SwitchNode).cases.map((item) => item.body.statements);
-    }
-    if (node.kind === AstKind.Try) {
-      const n = node as TryNode;
-      return [
-        n.tryBlock.statements,
-        ...(n.catchBlock ? [n.catchBlock.statements] : []),
-        ...(n.finallyBlock ? [n.finallyBlock.statements] : []),
-      ];
-    }
-    return [];
   }
 
   /**
@@ -815,7 +791,7 @@ export class AstFixup {
         if (pending && !ambiguous && substitute(stmt, pending) > 0) {
           pending = undefined;
         }
-        for (const child of this.childStatementLists(stmt)) walk(child);
+        for (const child of childStatementLists(stmt)) walk(child);
         const src = fieldSourceOf(stmt);
         if (src) {
           ambiguous = pending !== undefined; // a second unconsumed source

@@ -97,13 +97,15 @@ export function walkAst(
 }
 
 export function forEachStatementList(
-  root: AstNode,
+  root: AstNode | AstNode[],
   visit: (statements: AstNode[]) => void,
   order: "pre" | "post" = "pre",
 ): void {
+  if (Array.isArray(root) && order === "pre") visit(root);
   walkAst(root, (node) => {
     if (node.kind === AstKind.Block) visit((node as any).statements);
   }, order);
+  if (Array.isArray(root) && order === "post") visit(root);
 }
 
 export function statementLists(root: AstNode): AstNode[][] {

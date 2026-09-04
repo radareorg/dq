@@ -13,12 +13,9 @@ import {
   GotoNode,
   IfNode,
   LoopNode,
-  SwitchCase,
-  SwitchNode,
-  TryNode,
   UnaryExpr,
 } from "../ast/HighLevelAST.ts";
-import { someAst } from "../ast/AstTraversal.ts";
+import { childStatementLists, someAst } from "../ast/AstTraversal.ts";
 import { invertCondition } from "../ast/Condition.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
@@ -89,7 +86,7 @@ export class IfElseSynthesizer {
         changed = this.inlineLoopContinueRegions(body) || changed;
         continue;
       }
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         changed = this.inlineLoopContinueRegions(child) || changed;
       }
     }
@@ -161,7 +158,7 @@ export class IfElseSynthesizer {
           }
         }
       }
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         changed = this.dropFallthroughGotos(child) || changed;
       }
     }
@@ -178,7 +175,7 @@ export class IfElseSynthesizer {
         out.push({ list: stmts, idx: i });
         continue;
       }
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         this.collectGotoSites(child, out);
       }
     }
@@ -226,7 +223,7 @@ export class IfElseSynthesizer {
 
   /** Count nested statements so one large structured node cannot evade caps. */
   private statementTreeSize(node: AstNode): number {
-    return 1 + this.childStatementLists(node).reduce(
+    return 1 + childStatementLists(node).reduce(
       (total, list) =>
         total + list.reduce(
           (sum, statement) => sum + this.statementTreeSize(statement),
@@ -244,7 +241,7 @@ export class IfElseSynthesizer {
     ) {
       return true;
     }
-    return this.childStatementLists(node).some((list) =>
+    return childStatementLists(node).some((list) =>
       list.some((statement) => this.containsNonlocalControl(statement))
     );
   }
@@ -274,7 +271,7 @@ export class IfElseSynthesizer {
             ambiguous = true;
           }
         }
-        for (const child of this.childStatementLists(stmt)) {
+        for (const child of childStatementLists(stmt)) {
           walk(child, depth + 1);
         }
       }
@@ -300,7 +297,7 @@ export class IfElseSynthesizer {
         ) {
           best = addr;
         }
-        for (const child of this.childStatementLists(stmt)) walk(child);
+        for (const child of childStatementLists(stmt)) walk(child);
       }
     };
     walk(stmts);
@@ -319,7 +316,7 @@ export class IfElseSynthesizer {
           targets.add((stmt as GotoNode).target);
           continue;
         }
-        for (const child of this.childStatementLists(stmt)) {
+        for (const child of childStatementLists(stmt)) {
           collectTargets(child);
         }
       }
@@ -337,7 +334,7 @@ export class IfElseSynthesizer {
 
     const pruneList = (list: AstNode[]): void => {
       for (const stmt of list) {
-        for (const child of this.childStatementLists(stmt)) pruneList(child);
+        for (const child of childStatementLists(stmt)) pruneList(child);
       }
 
       for (let i = 1; i < list.length; i++) {
@@ -377,7 +374,7 @@ export class IfElseSynthesizer {
         ) || changed;
         continue;
       }
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         changed = this.synthesizeForwardBranchesInLoops(
           child,
           allowBooleanConditions,
@@ -404,7 +401,7 @@ export class IfElseSynthesizer {
     let changed = false;
 
     for (const stmt of stmts) {
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         changed = this.synthesizeForwardBranches(
           child,
           allowBooleanConditions,
@@ -526,7 +523,7 @@ export class IfElseSynthesizer {
     let changed = false;
     for (let index = 0; index < stmts.length; index++) {
       const stmt = stmts[index];
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         changed = this.synthesizeEscapingArmBranches(child) || changed;
         const continuation = stmts[index + 1]?.addrRange?.[0];
         if (stmt.kind === AstKind.If && typeof continuation === "number") {
@@ -618,35 +615,6 @@ export class IfElseSynthesizer {
       changed = true;
     }
     return changed;
-  }
-
-  private childStatementLists(node: AstNode): AstNode[][] {
-    switch (node.kind) {
-      case AstKind.Block:
-        return [(node as BlockNode).statements];
-      case AstKind.If: {
-        const n = node as IfNode;
-        return n.elseBlock
-          ? [n.thenBlock.statements, n.elseBlock.statements]
-          : [n.thenBlock.statements];
-      }
-      case AstKind.Loop:
-        return [(node as LoopNode).body.statements];
-      case AstKind.Switch:
-        return (node as SwitchNode).cases.map((c) => c.body.statements);
-      case AstKind.SwitchCase:
-        return [(node as SwitchCase).body.statements];
-      case AstKind.Try: {
-        const n = node as TryNode;
-        return [
-          n.tryBlock.statements,
-          ...(n.catchBlock ? [n.catchBlock.statements] : []),
-          ...(n.finallyBlock ? [n.finallyBlock.statements] : []),
-        ];
-      }
-      default:
-        return [];
-    }
   }
 
   /**

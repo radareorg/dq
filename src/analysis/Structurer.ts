@@ -30,6 +30,7 @@ import {
   ReturnNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { childStatementLists } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { FunctionType, TypeKind } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
@@ -824,25 +825,10 @@ export class Structurer {
           }
           continue;
         }
-        for (const child of this.childStatementLists(stmt)) walk(child);
+        for (const child of childStatementLists(stmt)) walk(child);
       }
     };
     walk(stmts);
-  }
-
-  private childStatementLists(node: any): any[][] {
-    if (node?.kind === AstKind.If) {
-      const n = node as any;
-      return n.elseBlock
-        ? [n.thenBlock.statements, n.elseBlock.statements]
-        : [n.thenBlock.statements];
-    }
-    if (node?.kind === AstKind.Loop) return [node.body.statements];
-    if (node?.kind === AstKind.Switch) {
-      return node.cases.map((c: any) => c.body.statements);
-    }
-    if (node?.kind === AstKind.Block) return [node.statements];
-    return [];
   }
 
   /** Build `self.field = value` from the IR just before a setter call. */

@@ -8,13 +8,13 @@ import {
   ConstExpr,
   ContinueNode,
   GotoNode,
-  IfNode,
   LoopNode,
   LoopType,
   SwitchCase,
   SwitchNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { childStatementLists } from "../ast/AstTraversal.ts";
 import { Logger } from "../utils/Logger.ts";
 import type {
   SwitchExpressionFact,
@@ -257,7 +257,7 @@ export class SwitchSynthesizer {
       counts.set(target, (counts.get(target) || 0) + 1);
       return;
     }
-    for (const child of this.childStatementLists(node)) {
+    for (const child of childStatementLists(node)) {
       for (const stmt of child) this.collectGotoTargets(stmt, counts);
     }
   }
@@ -284,30 +284,9 @@ export class SwitchSynthesizer {
         stmts[i] = new ContinueNode(stmt.addrRange);
         continue;
       }
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         this.replaceGotosToContinue(child, target);
       }
-    }
-  }
-
-  private childStatementLists(node: AstNode): AstNode[][] {
-    switch (node.kind) {
-      case AstKind.Block:
-        return [(node as BlockNode).statements];
-      case AstKind.If: {
-        const n = node as IfNode;
-        return n.elseBlock
-          ? [n.thenBlock.statements, n.elseBlock.statements]
-          : [n.thenBlock.statements];
-      }
-      case AstKind.Loop:
-        return [(node as LoopNode).body.statements];
-      case AstKind.Switch:
-        return (node as SwitchNode).cases.map((c) => c.body.statements);
-      case AstKind.SwitchCase:
-        return [(node as SwitchCase).body.statements];
-      default:
-        return [];
     }
   }
 

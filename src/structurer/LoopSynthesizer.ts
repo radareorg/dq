@@ -22,13 +22,15 @@ import {
   IfNode,
   LoopNode,
   LoopType,
-  SwitchCase,
-  SwitchNode,
-  TryNode,
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { containsCall, someAst, walkAst } from "../ast/AstTraversal.ts";
+import {
+  childStatementLists,
+  containsCall,
+  someAst,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 import { negateExpression } from "../ast/Condition.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
@@ -111,7 +113,7 @@ export class LoopSynthesizer {
     const result = this.synthesizeLoop(stmts, loop, ctx);
     if (result) return result;
     for (const stmt of stmts) {
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         const nested = this.synthesizeLoopInLists(child, loop, ctx);
         if (nested) return nested;
       }
@@ -831,7 +833,7 @@ export class LoopSynthesizer {
           }
           continue;
         }
-        for (const child of this.childStatementLists(s)) collect(child);
+        for (const child of childStatementLists(s)) collect(child);
       }
     };
     collect(lnode.body.statements);
@@ -977,7 +979,7 @@ export class LoopSynthesizer {
         }
         continue;
       }
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         this.invertSingleStatementSkips(child);
       }
     }
@@ -996,7 +998,7 @@ export class LoopSynthesizer {
         }
         continue;
       }
-      for (const child of this.childStatementLists(stmt)) {
+      for (const child of childStatementLists(stmt)) {
         this.normalizeLoopContinues(child, continueTargets);
       }
     }
@@ -1027,35 +1029,6 @@ export class LoopSynthesizer {
     }
   }
 
-  private childStatementLists(node: AstNode): AstNode[][] {
-    switch (node.kind) {
-      case AstKind.Block:
-        return [(node as BlockNode).statements];
-      case AstKind.If: {
-        const n = node as IfNode;
-        return n.elseBlock
-          ? [n.thenBlock.statements, n.elseBlock.statements]
-          : [n.thenBlock.statements];
-      }
-      case AstKind.Loop:
-        return [(node as LoopNode).body.statements];
-      case AstKind.Switch:
-        return (node as SwitchNode).cases.map((c) => c.body.statements);
-      case AstKind.SwitchCase:
-        return [(node as SwitchCase).body.statements];
-      case AstKind.Try: {
-        const n = node as TryNode;
-        return [
-          n.tryBlock.statements,
-          ...(n.catchBlock ? [n.catchBlock.statements] : []),
-          ...(n.finallyBlock ? [n.finallyBlock.statements] : []),
-        ];
-      }
-      default:
-        return [];
-    }
-  }
-
   private rangeContainsSwitch(
     stmts: AstNode[],
     firstIdx: number,
@@ -1073,7 +1046,7 @@ export class LoopSynthesizer {
   ): boolean {
     if (!node) return false;
     if (node.kind === kind) return true;
-    for (const child of this.childStatementLists(node)) {
+    for (const child of childStatementLists(node)) {
       if (child.some((stmt) => this.nodeContainsKind(stmt, kind))) return true;
     }
     return false;

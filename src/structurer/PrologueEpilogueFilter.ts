@@ -6,7 +6,6 @@ import {
   AssignmentNode,
   AstKind,
   AstNode,
-  BlockNode,
   CallExpr,
   ConstExpr,
   ExprStmtNode,
@@ -19,6 +18,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { forEachStatementList } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { isObjectiveCARCNoiseCall } from "../semantics/ObjectiveCRuntime.ts";
@@ -92,7 +92,7 @@ export class PrologueEpilogueFilter {
    * spelled. Skipped when pdqe.elide.arc=false.
    */
   removeRuntimeNoiseCalls(stmts: AstNode[]): void {
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
         // LLVM coverage counter RMW: `x = *profc; x = x + 1; *profc = x`
@@ -216,7 +216,7 @@ export class PrologueEpilogueFilter {
    * width-changing conversion is never touched.
    */
   removeSelfAssignments(stmts: AstNode[]): void {
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
         if (stmt.kind !== AstKind.Assignment) continue;
@@ -1017,7 +1017,7 @@ export class PrologueEpilogueFilter {
       for (const stmt of stmts) this.collectReadNames(stmt, reads);
 
       let removed = false;
-      this.forEachStatementList(stmts, (list) => {
+      forEachStatementList(stmts, (list) => {
         for (let i = list.length - 1; i >= 0; i--) {
           const stmt = list[i];
           if (stmt.kind !== AstKind.Assignment) continue;
@@ -1050,7 +1050,7 @@ export class PrologueEpilogueFilter {
     stmts: AstNode[],
     isFlagRegister: (name: string) => boolean,
   ): void {
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
         if (stmt.kind !== AstKind.Assignment) continue;
@@ -1118,7 +1118,7 @@ export class PrologueEpilogueFilter {
     isSlotName: (name: string) => boolean,
   ): void {
     const written = new Set<string>();
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       for (const stmt of list) {
         if (stmt.kind === AstKind.Assignment) {
           const name = this.assignmentTargetName(stmt as AssignmentNode);
@@ -1130,7 +1130,7 @@ export class PrologueEpilogueFilter {
       }
     });
 
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
         if (stmt.kind !== AstKind.Assignment) continue;
@@ -1170,7 +1170,7 @@ export class PrologueEpilogueFilter {
     stmts: AstNode[],
     argumentIndex: (name: string) => number,
   ): void {
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
         if (stmt.kind !== AstKind.Assignment) continue;
@@ -1314,7 +1314,7 @@ export class PrologueEpilogueFilter {
   ): void {
     if (consumedAddrs.size === 0) return;
 
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
         const addr = stmt.addrRange?.[0];
@@ -1343,46 +1343,6 @@ export class PrologueEpilogueFilter {
     consumedAddrs: Set<number>,
   ): void {
     this.removeConsumedCallsiteStatements(stmts, consumedAddrs);
-  }
-
-  private forEachStatementList(
-    stmts: AstNode[],
-    fn: (list: AstNode[]) => void,
-  ): void {
-    fn(stmts);
-    for (const stmt of stmts) {
-      if (stmt.kind === AstKind.If) {
-        const node = stmt as IfNode;
-        this.forEachStatementList(node.thenBlock.statements, fn);
-        if (node.elseBlock) {
-          this.forEachStatementList(node.elseBlock.statements, fn);
-        }
-      } else if (stmt.kind === AstKind.Loop) {
-        this.forEachStatementList((stmt as LoopNode).body.statements, fn);
-      } else if (stmt.kind === AstKind.Switch) {
-        for (const caseNode of (stmt as SwitchNode).cases) {
-          this.forEachStatementList(caseNode.body.statements, fn);
-        }
-      } else if (stmt.kind === AstKind.Try) {
-        const node = stmt as TryNode;
-        this.forEachStatementList(node.tryBlock.statements, fn);
-        if (node.catchBlock) {
-          this.forEachStatementList(node.catchBlock.statements, fn);
-        }
-        // C++ landing pads split into one body per catch clause; visit each so
-        // cleanup reaches the handler statements (not just a shared catchBlock).
-        for (const clause of node.catchClauses) {
-          if (clause.body) {
-            this.forEachStatementList(clause.body.statements, fn);
-          }
-        }
-        if (node.finallyBlock) {
-          this.forEachStatementList(node.finallyBlock.statements, fn);
-        }
-      } else if (stmt.kind === AstKind.Block) {
-        this.forEachStatementList((stmt as BlockNode).statements, fn);
-      }
-    }
   }
 
   /**
@@ -1598,7 +1558,7 @@ export class PrologueEpilogueFilter {
    * observable effects in source languages such as JavaScript.
    */
   private removeOverwrittenTerminalStores(stmts: AstNode[]): void {
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       const tail = list.at(-1);
       if (
         tail?.kind !== AstKind.Return && tail?.kind !== AstKind.Throw
@@ -1707,7 +1667,7 @@ export class PrologueEpilogueFilter {
    */
   private genuineReads(stmts: AstNode[]): Set<string> {
     const reads = new Set<string>();
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       for (const stmt of list) {
         if (stmt.kind === AstKind.Assignment) {
           const a = stmt as AssignmentNode;
@@ -1762,7 +1722,7 @@ export class PrologueEpilogueFilter {
     const writes = new Map<string, number>();
     const bump = (m: Map<string, number>, k: string) =>
       m.set(k, (m.get(k) || 0) + 1);
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       for (const stmt of list) {
         const rd = new Set<string>();
         this.collectReadNames(stmt, rd);
@@ -1779,7 +1739,7 @@ export class PrologueEpilogueFilter {
       }
     });
 
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       for (let i = 0; i < list.length; i++) {
         const src = this.simpleCopySource(list[i]);
         if (!src) continue;
@@ -1841,7 +1801,7 @@ export class PrologueEpilogueFilter {
    * three statements wherever the shape appears.
    */
   private dropCounterTriples(stmts: AstNode[]): void {
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       for (let i = 0; i + 2 < list.length; i++) {
         const load = list[i];
         const inc = list[i + 1];
@@ -1900,7 +1860,7 @@ export class PrologueEpilogueFilter {
 
   private removeWriteOnly(stmts: AstNode[], reads: Set<string>): boolean {
     let changed = false;
-    this.forEachStatementList(stmts, (list) => {
+    forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
         const isDecl = stmt.kind === AstKind.VariableDecl;

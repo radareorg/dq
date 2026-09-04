@@ -17,16 +17,13 @@ import {
   CastExpr,
   ConstExpr,
   type ExprNode,
-  IfNode,
-  LoopNode,
   MemberAccessExpr,
   MemExpr,
-  SwitchNode,
-  TryNode,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { childStatementLists } from "../ast/AstTraversal.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 
 export interface StructField {
@@ -387,34 +384,12 @@ function rewriteExprs(
   return node;
 }
 
-/** Statement lists nested directly under a statement. */
-function nestedLists(stmt: any): ExprNode[][] {
-  const lists: ExprNode[][] = [];
-  const add = (b: BlockNode | undefined) => {
-    if (b && Array.isArray(b.statements)) lists.push(b.statements as any);
-  };
-  if (stmt instanceof IfNode) {
-    add(stmt.thenBlock);
-    add(stmt.elseBlock);
-  } else if (stmt instanceof LoopNode) {
-    add(stmt.body);
-  } else if (stmt instanceof SwitchNode) {
-    for (const c of stmt.cases) add(c.body);
-  } else if (stmt instanceof TryNode) {
-    add(stmt.tryBlock);
-    add(stmt.catchBlock);
-    for (const c of stmt.catchClauses ?? []) add(c.body);
-    add(stmt.finallyBlock);
-  } else if (stmt instanceof BlockNode) {
-    add(stmt);
-  }
-  return lists;
-}
-
 function walkStatements(list: ExprNode[], layouts: StructLayouts): void {
   for (let i = 0; i < list.length; i++) {
     const stmt = list[i];
-    for (const sub of nestedLists(stmt)) walkStatements(sub, layouts);
+    for (const sub of childStatementLists(stmt)) {
+      walkStatements(sub as ExprNode[], layouts);
+    }
     list[i] = rewriteExprs(stmt, layouts, list, i);
   }
 }
