@@ -386,6 +386,7 @@ export class Structurer {
       fnNode.body.statements,
       (name) => arch.argumentIndex(name) >= 0,
     );
+    this.log.debug("TMPDUMP2 at line 388: " + fnNode.body.statements.map((s: any) => s.toString()).join(" | "));
     this.astFixup.foldBranchAssignments(fnNode.body.statements, arch);
     // Drop argument setup and spill stores consumed by callsite facts, and
     // dead flag writes left over from comparison instructions.
@@ -393,14 +394,17 @@ export class Structurer {
       fnNode.body.statements,
       (name) => this.callArgRecovery.getArgumentIndex(name),
     );
+    this.log.debug("TMPDUMP2 at line 395: " + fnNode.body.statements.map((s: any) => s.toString()).join(" | "));
     this.prologueFilter.removeConsumedCallsiteStatements(
       fnNode.body.statements,
       this.factConsumedAddrs(),
     );
+    this.log.debug("TMPDUMP2 at line 399: " + fnNode.body.statements.map((s: any) => s.toString()).join(" | "));
     this.prologueFilter.removeDeadFlagAssignments(
       fnNode.body.statements,
       (name) => this.callArgRecovery.isFlagRegister(name),
     );
+    this.log.debug("TMPDUMP2 at line 403: " + fnNode.body.statements.map((s: any) => s.toString()).join(" | "));
 
     // Ensure local declarations exist
     this.astFixup.ensureLocalDeclarations(
@@ -409,6 +413,7 @@ export class Structurer {
       (name) => this.localType(name, functionFacts),
       new Set(sig.parameters.map((param) => param.name)),
     );
+    this.log.debug("TMPDUMP2 at line 411: " + fnNode.body.statements.map((s: any) => s.toString()).join(" | "));
 
     // Post-pass ternary updates
     this.ternarySynthesizer.updateDeclWithTernary(
@@ -417,6 +422,7 @@ export class Structurer {
       this.localVarMap,
       this.ternaryContext(),
     );
+    this.log.debug("TMPDUMP2 at line 419: " + fnNode.body.statements.map((s: any) => s.toString()).join(" | "));
 
     // Drop Swift/ARC runtime-noise calls BEFORE folding call results into
     // assignments. Result folding now preserves a callee-saved copy of a
@@ -430,12 +436,15 @@ export class Structurer {
     }
 
     this.prologueFilter.foldCallResultsIntoAssignments(fnNode.body.statements);
+    this.log.debug("TMPDUMP after foldCallResultsIntoAssignments: " + fnNode.body.statements.map((s: any) => s.toString()).join(" | "));
     this.prologueFilter.removeCallsConsumedByLaterExpressions(
       fnNode.body.statements,
     );
+    this.log.debug("TMPDUMP2 at line 436: " + fnNode.body.statements.map((s: any) => s.toString()).join(" | "));
     this.prologueFilter.materializeStandaloneCallResults(
       fnNode.body.statements,
     );
+    this.log.debug("TMPDUMP2 at line 439: " + fnNode.body.statements.map((s: any) => s.toString()).join(" | "));
 
     // Filter prologue/epilogue and cleanup
 
@@ -448,14 +457,18 @@ export class Structurer {
       sig.parameters,
     );
     this.prologueFilter.removeRedundantArgAssignments(filtered);
+    this.log.debug("TMPDUMP after removeRedundantArgAssignments: " + filtered.map((s: any) => s.toString()).join(" | "));
     this.prologueFilter.removeNumericArgAssignments(filtered);
+    this.log.debug("TMPDUMP after removeNumericArgAssignments: " + filtered.map((s: any) => s.toString()).join(" | "));
     this.prologueFilter.fixReturnExpression(
       filtered,
       sig.returnType,
       this.currentFunctionReturnStorage,
     );
     this.prologueFilter.foldReturnRegisterUses(filtered);
+    this.log.debug("TMPDUMP after foldReturnRegisterUses: " + filtered.map((s: any) => s.toString()).join(" | "));
     this.prologueFilter.removeCallsConsumedByReturn(filtered);
+    this.log.debug("TMPDUMP after removeCallsConsumedByReturn: " + filtered.map((s: any) => s.toString()).join(" | "));
 
     // Drop epilogue restores of callee-saved registers (their prologue
     // saves were filtered, leaving loads from never-written slots).
@@ -564,6 +577,7 @@ export class Structurer {
     // Some producer/consumer pairs only become neighbors after CFG regions
     // are nested above. Preserve the typed call result at that final shape.
     this.prologueFilter.foldCallResultsIntoAssignments(reduced);
+    this.log.debug("TMPDUMP after foldCallResultsIntoAssignments: " + reduced.map((s: any) => s.toString()).join(" | "));
     // Rewrite inlined Swift @State setters to `self.field = value` from the IR,
     // after control-flow structuring so returns/gotos are already resolved.
     if (this.selfClassFieldsFor(irf.addr)) {
@@ -620,6 +634,7 @@ export class Structurer {
     // between two spellings of one storage (`x1 = arg2`) into a visible no-op
     // (`arg2 = arg2`); drop those now that names are final.
     this.prologueFilter.removeSelfAssignments(reduced);
+    this.log.debug("TMPDUMP after removeSelfAssignments: " + reduced.map((s: any) => s.toString()).join(" | "));
 
     // Cosmetic: `type v; ... v = x;` becomes `type v = x;` when the gap
     // has no reference to v.

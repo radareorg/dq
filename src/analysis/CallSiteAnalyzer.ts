@@ -53,6 +53,21 @@ import {
   type LocatedFunctionParameter,
 } from "./FunctionParameterStorage.ts";
 
+/** Position of the format string in each printf-family callee. */
+const PRINTF_FORMAT_INDEX: Record<string, number> = {
+  printf: 0,
+  scanf: 0,
+  fprintf: 1,
+  sprintf: 1,
+  fscanf: 1,
+  sscanf: 1,
+  snprintf: 2,
+  __printf_chk: 1,
+  __fprintf_chk: 2,
+  __sprintf_chk: 3,
+  __snprintf_chk: 4,
+};
+
 export interface CallSiteAnalyzerContext {
   r2?: Radare2Interface;
   currentInsts: IRInstruction[];
@@ -332,6 +347,9 @@ export class CallSiteAnalyzer {
       (i) => i.addr === callInst.addr && i.endAddr === callInst.endAddr,
     );
     if (idx < 0) return this.emptyRecovery();
+    if (this.ctx.callArgRecovery.calleeTakesNoArguments(callInst)) {
+      return { args: [], confidence: "high", provenance: ["signature"] };
+    }
 
     const snapshotArgs = this.recoverSnapshotArgs(callInst, idx, argRegNames);
     const scannedArgs = this.recoverScannedArgs(callInst, idx, argRegNames);
@@ -350,10 +368,57 @@ export class CallSiteAnalyzer {
       if (consumed.size > 0) recovered.consumedAddrs = [...consumed];
     }
     this.completeCoreFoundationVarargs(callInst, idx, target, recovered);
+    this.completeVariadicRegisterArgs(callInst, argRegNames, recovered);
     return this.decorateJNIArgs(
       target,
       this.decorateCoreFoundationArgs(target, recovered),
     );
+  }
+
+  /**
+   * SysV x86-64 passes variadic arguments in registers. When the format
+   * string needs more conversions than the recovery spelled (a slot whose
+   * snapshot value was stale, or beyond the scan's probe count), name the
+   * remaining argument registers: their defining statements stay in the
+   * body and carry the values.
+   */
+  private completeVariadicRegisterArgs(
+    callInst: IRInstruction,
+    argRegNames: string[],
+    recovered: RecoveredArgs,
+  ): void {
+    if (!this.ctx.callArgRecovery.archModel().passesVarargsInRegisters()) {
+      return;
+    }
+    const fmtIdx = this.printfFormatIndex(callInst);
+    if (fmtIdx === undefined) return;
+    const fmt = recovered.args[fmtIdx];
+    if (!(fmt instanceof ConstExpr) || typeof fmt.value !== "string") return;
+    const conversions = fmt.value.replace(/%%/g, "").match(/%[^%]*?[a-zA-Z]/g);
+    const needed = fmtIdx + 1 + (conversions?.length ?? 0);
+    while (
+      recovered.args.length < needed &&
+      recovered.args.length < argRegNames.length
+    ) {
+      const reg = argRegNames[recovered.args.length];
+      const mapped = this.mapArgExpr(
+        new RegisterExpression(new IRRegister(reg, 64)),
+      );
+      if (mapped === undefined) break;
+      recovered.args.push(mapped);
+    }
+  }
+
+  /**
+   * Index of the format argument for the printf family, including glibc's
+   * fortified variants that carry it one or more slots later
+   * (`__printf_chk(flag, fmt, ...)`); undefined for other callees.
+   */
+  private printfFormatIndex(callInst: IRInstruction): number | undefined {
+    const name = (this.callTargetName(callInst) || "")
+      .replace(/^.*\./, "")
+      .replace(/^_(?=[a-z])/, "");
+    return PRINTF_FORMAT_INDEX[name];
   }
 
   /** Map an argument expression, optionally suppressing string-literal decode. */
@@ -702,8 +767,9 @@ export class CallSiteAnalyzer {
       return scannedArgs;
     }
 
-    const snapshotScore = this.recoveryScore(callInst, snapshotArgs);
-    const scannedScore = this.recoveryScore(callInst, scannedArgs);
+    const spelled = snapshotArgs.args.length;
+    const snapshotScore = this.recoveryScore(callInst, snapshotArgs, spelled);
+    const scannedScore = this.recoveryScore(callInst, scannedArgs, spelled);
     if (
       scannedScore === snapshotScore &&
       scannedArgs.provenance.includes("call-result")
@@ -713,24 +779,30 @@ export class CallSiteAnalyzer {
     return scannedScore > snapshotScore ? scannedArgs : snapshotArgs;
   }
 
+  /**
+   * `spelled` is how many leading slots the snapshot recovery filled; a
+   * register in a later slot is one whose snapshot value was rejected as
+   * stale, so the scan's register spelling is the honest one there.
+   */
   private recoveryScore(
     callInst: IRInstruction,
     recovered: RecoveredArgs,
+    spelled: number,
   ): number {
     const snapshot = this.ctx.argSnapshots?.get(callInst.addr);
     let score = recovered.args.length;
 
-    for (const arg of recovered.args) {
+    recovered.args.forEach((arg, i) => {
       if (arg instanceof ConstExpr) {
         score += typeof arg.value === "string" ? 4 : 1;
       } else if (arg instanceof CallExpr) {
         score += 3;
       } else if (arg instanceof VarRefExpr) {
-        score += this.varRefScore(arg, snapshot);
+        score += this.varRefScore(arg, i < spelled ? snapshot : undefined);
       } else {
         score += 2;
       }
-    }
+    });
 
     return score;
   }
@@ -1399,10 +1471,7 @@ export class CallSiteAnalyzer {
   }
 
   private isPrintfLikeCall(callInst: IRInstruction): boolean {
-    const name = this.callTargetName(callInst) || "";
-    return /(?:^|[._])(?:printf|fprintf|sprintf|snprintf|scanf|sscanf)$/.test(
-      name,
-    );
+    return this.printfFormatIndex(callInst) !== undefined;
   }
 
   private recoverConditionalArg(

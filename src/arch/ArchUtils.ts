@@ -351,6 +351,15 @@ export class ArchModel {
     return -1;
   }
 
+  /**
+   * Whether variadic arguments travel in the ordinary argument registers.
+   * True for SysV and Windows x86-64; Apple arm64 spills them to the stack
+   * and the model does not know the OS, so arm64 stays conservative.
+   */
+  passesVarargsInRegisters(): boolean {
+    return this.argRegs[0] === "rdi" || this.argRegs[0] === "rcx";
+  }
+
   usesStackArguments(): boolean {
     if (!this.hasRegisterProfile) return false;
     // An empty A-register bank is not enough to imply a native stack ABI.

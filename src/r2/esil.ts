@@ -1164,15 +1164,20 @@ export class EsilParser {
       };
     }
 
+    // Scaled index register in either operand order: ESIL "rdi,4,*" pops
+    // the constant first, so x86 "[rsp + rdi*4]" arrives as (4 * rdi).
     if (expr instanceof BinaryOpExpression && expr.op === BinaryOperator.Mul) {
-      const index = expr.left instanceof RegisterExpression
-        ? expr.left.register
-        : undefined;
-      const scale = expr.right instanceof ConstantExpression
-        ? Number(expr.right.constant.value)
-        : undefined;
-      if (index && scale !== undefined) {
-        return { regs: [], offset: 0, scaled: { index, scale } };
+      const [reg, num] = expr.left instanceof RegisterExpression
+        ? [expr.left, expr.right]
+        : [expr.right, expr.left];
+      if (
+        reg instanceof RegisterExpression && num instanceof ConstantExpression
+      ) {
+        return {
+          regs: [],
+          offset: 0,
+          scaled: { index: reg.register, scale: Number(num.constant.value) },
+        };
       }
     }
 

@@ -462,9 +462,18 @@ export class CallArgRecovery {
   }
 
   /** Parameter types of the called function (`afcfj`), when known. */
-  private calleeParamTypes(
-    callInst: IRInstruction | undefined,
-  ): (string | undefined)[] | undefined {
+  /**
+   * True when radare2 knows the callee's signature and it takes no
+   * arguments (`void __stack_chk_fail(void)`); an unknown callee also
+   * reports an empty argument list, but without a return type.
+   */
+  calleeTakesNoArguments(callInst: IRInstruction | undefined): boolean {
+    const sig = this.calleeSignature(callInst);
+    return !!sig && typeof sig.return === "string" &&
+      Array.isArray(sig.args) && sig.args.length === 0;
+  }
+
+  private calleeSignature(callInst: IRInstruction | undefined): any {
     if (!callInst) return undefined;
     const displayOperands = (callInst as any).displayOperands;
     const operand = Array.isArray(displayOperands) && displayOperands.length > 0
@@ -472,8 +481,13 @@ export class CallArgRecovery {
       : callInst.operands?.[0];
     if (!operand) return undefined;
     const name = operand.toString?.() ?? String(operand);
-    if (!name) return undefined;
-    const sig = (this.r2 as any)?.getCallableSignature?.(name);
+    return name ? (this.r2 as any)?.getCallableSignature?.(name) : undefined;
+  }
+
+  private calleeParamTypes(
+    callInst: IRInstruction | undefined,
+  ): (string | undefined)[] | undefined {
+    const sig = this.calleeSignature(callInst);
     if (!sig || !Array.isArray(sig.args) || sig.args.length === 0) {
       return undefined;
     }

@@ -24,6 +24,8 @@ export interface TestSpec {
   status: "ok" | "broken" | "skip";
   skipReason?: string;
   skipIfMissing: boolean; // for system binaries like /bin/ls
+  on?: string; // only run when the platform name contains this
+  binarySha256?: string; // only run when the binary is this exact build
   golden: boolean; // diff output against golden/<name>.<platform>.c
   checks: Check[];
 }
@@ -51,6 +53,8 @@ export function loadSpec(path: string): TestSpec {
     "lang",
     "status",
     "skip-if-missing",
+    "on",
+    "binary-sha256",
     "golden",
     "checks",
   ];
@@ -72,6 +76,8 @@ export function loadSpec(path: string): TestSpec {
     lang: str(d.lang) || undefined,
     status: "ok",
     skipIfMissing: d["skip-if-missing"] === true,
+    on: str(d.on) || undefined,
+    binarySha256: str(d["binary-sha256"]) || undefined,
     golden: d.golden === true,
     checks: [],
   };
@@ -93,6 +99,9 @@ export function loadSpec(path: string): TestSpec {
   }
   if (spec.binary && spec.program) {
     throw new Error(`${path}: "binary:" and "program:" are mutually exclusive`);
+  }
+  if (spec.binarySha256 && !spec.binary) {
+    throw new Error(`${path}: "binary-sha256:" needs "binary:"`);
   }
 
   if (!Array.isArray(d.checks) || d.checks.length === 0) {

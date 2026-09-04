@@ -32,6 +32,13 @@ jobs:
       - name: Run tests
         run: make test
 
+      - name: Upload decompiler output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ runner.os }}
+          path: test/.out
+
   test-macos:
     name: macOS tests
     runs-on: macos-14
@@ -57,3 +64,10 @@ jobs:
 
       - name: Run tests
         run: make test
+
+      - name: Upload decompiler output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ runner.os }}
+          path: test/.out

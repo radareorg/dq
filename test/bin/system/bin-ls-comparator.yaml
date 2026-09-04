@@ -3,6 +3,8 @@
 binary: /bin/ls
 function: 0x100000944
 skip-if-missing: true
+# macOS 26.5.2 /bin/ls; the address means nothing in any other build.
+binary-sha256: a97c50d34f912a5ada66959c231897ec2144e3c9cb922cd8150e4f2b0c9470e7
 checks:
   - has: "x9 = *(arg1 + 96);"
     on: darwin-arm64

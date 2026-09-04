@@ -151,6 +151,10 @@ async function runSpec(spec: TestSpec): Promise<Result> {
     console.log(`SKIP ${spec.name}: ${spec.skipReason}`);
     return "skip";
   }
+  if (spec.on && !platform.includes(spec.on)) {
+    console.log(`SKIP ${spec.name}: only on ${spec.on}`);
+    return "skip";
+  }
 
   let binary: string | null;
   if (spec.program) {
@@ -168,6 +172,12 @@ async function runSpec(spec: TestSpec): Promise<Result> {
       }
       console.error(`  binary not found: ${binary}`);
       return spec.status === "broken" ? "xfail" : "fail";
+    }
+    // A system binary changes with every OS release; a spec that pins
+    // addresses inside one build only applies to that build.
+    if (spec.binarySha256 && await sha256(binary) !== spec.binarySha256) {
+      console.log(`SKIP ${spec.name}: ${binary} is not the build it targets`);
+      return "skip";
     }
   }
 
@@ -225,6 +235,16 @@ async function runSpec(spec: TestSpec): Promise<Result> {
   }
   console.log(failed ? `FAIL ${spec.name}` : `PASS ${spec.name}`);
   return failed ? "fail" : "pass";
+}
+
+async function sha256(path: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    await Deno.readFile(path),
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 function indent(text: string): string {

@@ -1,5 +1,6 @@
 # Real-world stress test: /bin/ls main() — getopt_long dispatch loop + big switch.
 binary: /bin/ls
+on: darwin # GNU ls is a different program
 skip-if-missing: true
 checks:
   - matches: \bgetopt_long\s*\(

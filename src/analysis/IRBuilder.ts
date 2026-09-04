@@ -382,6 +382,12 @@ export class IRBuilder {
                 this.resolveProgramCounterReads(effect, end);
               }
             }
+            const segment = /\b([fg]s):\[/.exec((inst as any).disasm || "");
+            if (segment) {
+              for (const effect of lift.effects) {
+                this.attachSegmentBase(effect, segment[1]);
+              }
+            }
             const exprs = this.dropWidthAliasCopies(
               lift.effects,
             );
@@ -664,16 +670,70 @@ export class IRBuilder {
    * memory-reference base registers (they carry their own resolution path).
    */
   private resolveProgramCounterReads(expr: IRExpression, end: number): void {
+    this.rewriteReads(
+      expr,
+      (child) =>
+        child instanceof RegisterExpression &&
+          this.arch.isProgramCounter(child.register.name)
+          ? new ConstantExpression(new IRConstant(end, 64))
+          : undefined,
+      (node) => {
+        const base = node.memref?.base;
+        if (base && this.arch.isProgramCounter(base.name)) {
+          // `[rip + X]` becomes an absolute reference at end+X.
+          node.memref = new IRMemoryRef(
+            undefined,
+            end + (node.memref.offset || 0),
+            node.memref.index,
+            node.memref.scale,
+            node.memref.size,
+            node.memref.typeInfo,
+            node.memref.sizeUnit,
+          );
+        }
+      },
+    );
+  }
+
+  /**
+   * x86 ESIL drops segment prefixes, so `mov rax, fs:[0x28]` (glibc's
+   * stack canary in TLS) lifts to a read of absolute address 0x28. Give
+   * such loads the segment register as base so they render as
+   * `*(fs + 40)` rather than a dereference of a small literal.
+   */
+  private attachSegmentBase(expr: IRExpression, segment: string): void {
+    this.rewriteReads(expr, () => undefined, (node) => {
+      const mr = node.memref;
+      if (mr && !mr.base && !mr.index) {
+        node.memref = new IRMemoryRef(
+          new IRRegister(segment, 64),
+          mr.offset,
+          undefined,
+          mr.scale,
+          mr.size,
+          mr.typeInfo,
+          mr.sizeUnit,
+        );
+      }
+    });
+  }
+
+  /**
+   * Walk an effect's value reads: `replace` may substitute a child (branch
+   * targets in assignment destinations stay untouched) and `onMemory` may
+   * rewrite a memory reference in place.
+   */
+  private rewriteReads(
+    expr: IRExpression,
+    replace: (child: IRExpression) => IRExpression | undefined,
+    onMemory: (node: MemoryExpression) => void,
+  ): void {
     const substitute = (
       child: IRExpression | undefined,
     ): IRExpression | undefined => {
       if (!child) return child;
-      if (
-        child instanceof RegisterExpression &&
-        this.arch.isProgramCounter(child.register.name)
-      ) {
-        return new ConstantExpression(new IRConstant(end, 64));
-      }
+      const replaced = replace(child);
+      if (replaced) return replaced;
       walk(child);
       return child;
     };
@@ -704,19 +764,7 @@ export class IRBuilder {
         for (const effect of node.whenTrue) walk(effect);
         for (const effect of node.whenFalse) walk(effect);
       } else if (node instanceof MemoryExpression) {
-        const base = node.memref?.base;
-        if (base && this.arch.isProgramCounter(base.name)) {
-          // `[rip + X]` becomes an absolute reference at end+X.
-          node.memref = new IRMemoryRef(
-            undefined,
-            end + (node.memref.offset || 0),
-            node.memref.index,
-            node.memref.scale,
-            node.memref.size,
-            node.memref.typeInfo,
-            node.memref.sizeUnit,
-          );
-        }
+        onMemory(node);
       }
     };
     walk(expr);
