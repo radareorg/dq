@@ -34,6 +34,26 @@ export type Snapshot = {
   mem: Map<string, IRExpression | null>;
 };
 
+function sameExpression(
+  left: IRExpression | null | undefined,
+  right: IRExpression | null | undefined,
+): boolean {
+  if (left == null || right == null) return left === right;
+  try {
+    return left.toString() === right.toString();
+  } catch {
+    return false;
+  }
+}
+
+function sameMap(
+  left: Map<string, IRExpression | null>,
+  right: Map<string, IRExpression | null>,
+): boolean {
+  return left.size === right.size &&
+    [...right].every(([key, value]) => sameExpression(left.get(key), value));
+}
+
 export class ReachingDefsPass {
   private callsPreserveRegisters = false;
 
@@ -58,41 +78,14 @@ export class ReachingDefsPass {
     );
 
     // IN and OUT maps per block: reg->IRExpression|null, mem->IRExpression|null
-    const inMap = new Map<
-      number,
-      {
-        regs: Map<string, IRExpression | null>;
-        mem: Map<string, IRExpression | null>;
-      }
-    >();
-    const outMap = new Map<
-      number,
-      {
-        regs: Map<string, IRExpression | null>;
-        mem: Map<string, IRExpression | null>;
-      }
-    >();
+    const inMap = new Map<number, Snapshot>();
+    const outMap = new Map<number, Snapshot>();
 
     // init maps to empty
     for (const bb of blocks) {
       inMap.set(bb.addr, { regs: new Map(), mem: new Map() });
       outMap.set(bb.addr, { regs: new Map(), mem: new Map() });
     }
-
-    const eqExpr = (
-      a: IRExpression | null | undefined,
-      b: IRExpression | null | undefined,
-    ): boolean => {
-      if (a === undefined && b === undefined) return true;
-      if (a === null && b === null) return true;
-      if (a === null || b === null) return false;
-      if (a === undefined || b === undefined) return false;
-      try {
-        return a.toString() === b.toString();
-      } catch (e) {
-        return false;
-      }
-    };
 
     const mergeMaps = (
       maps: Array<Map<string, IRExpression | null>>,
@@ -109,7 +102,7 @@ export class ReachingDefsPass {
             val = v;
             first = false;
           } else {
-            if (!eqExpr(val, v)) {
+            if (!sameExpression(val, v)) {
               val = null;
               break;
             }
@@ -153,26 +146,8 @@ export class ReachingDefsPass {
         const inMem = mergeMaps(predMapsMem);
 
         const prevIn = inMap.get(bb.addr)!;
-        // compare prevIn to new inRegs/inMem
-        let inChanged = false;
-        if (prevIn.regs.size !== inRegs.size) inChanged = true;
-        else {
-          for (const [k, v] of inRegs) {
-            if (!eqExpr(prevIn.regs.get(k), v)) {
-              inChanged = true;
-              break;
-            }
-          }
-        }
-        if (prevIn.mem.size !== inMem.size) inChanged = true;
-        else {
-          for (const [k, v] of inMem) {
-            if (!eqExpr(prevIn.mem.get(k), v)) {
-              inChanged = true;
-              break;
-            }
-          }
-        }
+        const inChanged = !sameMap(prevIn.regs, inRegs) ||
+          !sameMap(prevIn.mem, inMem);
         if (inChanged) {
           inMap.set(bb.addr, { regs: inRegs, mem: inMem });
           changed = true;
@@ -182,78 +157,12 @@ export class ReachingDefsPass {
         const regs = new Map<string, IRExpression | null>(inRegs);
         const mem = new Map<string, IRExpression | null>(inMem);
         for (const inst of bb.instructions) {
-          this.applyCallClobbers(inst, regs);
-          if (this.killConditionalDef(inst, regs)) continue;
-          if (this.applyNonLinearEffects(inst, regs, mem)) continue;
-          if (inst.expr instanceof AssignExpression) {
-            this.applyAssignEffects(inst, regs, mem);
-          } else {
-            // handle Assign-like via operands if present
-            if (
-              inst.opcode && inst.opcode.toString() === "assign" &&
-              inst.operands && inst.operands.length >= 2
-            ) {
-              const dstOp = inst.operands[0];
-              const srcOp = inst.operands[1];
-              try {
-                if (
-                  (dstOp as any).name && typeof (dstOp as any).name === "string"
-                ) {
-                  const dname = (dstOp as any).name as string;
-                  if (this.isTrackedRegister(dname)) {
-                    // represent srcOp as best-effort: if it's IRRegister/IRMemoryRef wrap accordingly
-                    if (srcOp instanceof IRRegister) {
-                      regs.set(
-                        this.rk(dname),
-                        new RegisterExpression(srcOp as any) as any,
-                      );
-                    } else if (srcOp instanceof IRMemoryRef) {
-                      regs.set(
-                        this.rk(dname),
-                        new MemoryExpression(srcOp as any) as any,
-                      );
-                    } else {regs.set(
-                        this.rk(dname),
-                        srcOp as any as IRExpression,
-                      );}
-                  }
-                } else if (dstOp instanceof IRMemoryRef) {
-                  const mr = dstOp as IRMemoryRef;
-                  if (
-                    mr.base && mr.offset !== undefined && mr.offset !== null
-                  ) {
-                    const key = `${mr.base.name}:${String(mr.offset)}`;
-                    mem.set(key, srcOp as any as IRExpression);
-                  }
-                }
-              } catch (e) {
-                log.debug("suppressed: " + e);
-              }
-            }
-          }
+          this.applyInstruction(inst, regs, mem);
         }
 
         const prevOut = outMap.get(bb.addr)!;
-        // compare prevOut to new regs/mem
-        let outChanged = false;
-        if (prevOut.regs.size !== regs.size) outChanged = true;
-        else {
-          for (const [k, v] of regs) {
-            if (!eqExpr(prevOut.regs.get(k), v)) {
-              outChanged = true;
-              break;
-            }
-          }
-        }
-        if (prevOut.mem.size !== mem.size) outChanged = true;
-        else {
-          for (const [k, v] of mem) {
-            if (!eqExpr(prevOut.mem.get(k), v)) {
-              outChanged = true;
-              break;
-            }
-          }
-        }
+        const outChanged = !sameMap(prevOut.regs, regs) ||
+          !sameMap(prevOut.mem, mem);
         if (outChanged) {
           outMap.set(bb.addr, { regs: regs, mem: mem });
           changed = true;
@@ -270,50 +179,53 @@ export class ReachingDefsPass {
       const mem = new Map(inState.mem);
       for (const inst of bb.instructions) {
         snapshots.set(inst.addr, { regs: new Map(regs), mem: new Map(mem) });
-        this.applyCallClobbers(inst, regs);
-        if (this.killConditionalDef(inst, regs)) continue;
-        if (this.applyNonLinearEffects(inst, regs, mem)) continue;
-        if (inst.expr instanceof AssignExpression) {
-          this.applyAssignEffects(inst, regs, mem);
-        } else if (
-          inst.opcode && inst.opcode.toString() === "assign" && inst.operands &&
-          inst.operands.length >= 2
-        ) {
-          const dstOp = inst.operands[0];
-          const srcOp = inst.operands[1];
-          try {
-            if (
-              (dstOp as any).name && typeof (dstOp as any).name === "string"
-            ) {
-              const dname = (dstOp as any).name as string;
-              if (this.isTrackedRegister(dname)) {
-                if (srcOp instanceof IRRegister) {
-                  regs.set(
-                    this.rk(dname),
-                    new RegisterExpression(srcOp as any) as any,
-                  );
-                } else if (srcOp instanceof IRMemoryRef) {
-                  regs.set(
-                    this.rk(dname),
-                    new MemoryExpression(srcOp as any) as any,
-                  );
-                } else regs.set(this.rk(dname), srcOp as any as IRExpression);
-              }
-            } else if (dstOp instanceof IRMemoryRef) {
-              const mr = dstOp as IRMemoryRef;
-              if (mr.base && mr.offset !== undefined && mr.offset !== null) {
-                const key = `${mr.base.name}:${String(mr.offset)}`;
-                mem.set(key, srcOp as any as IRExpression);
-              }
-            }
-          } catch (e) {
-            log.debug("suppressed: " + e);
-          }
-        }
+        this.applyInstruction(inst, regs, mem);
       }
     }
 
     return snapshots;
+  }
+
+  private applyInstruction(
+    inst: IRInstruction,
+    regs: Map<string, IRExpression | null>,
+    mem: Map<string, IRExpression | null>,
+  ): void {
+    this.applyCallClobbers(inst, regs);
+    if (
+      this.killConditionalDef(inst, regs) ||
+      this.applyNonLinearEffects(inst, regs, mem)
+    ) return;
+    if (inst.expr instanceof AssignExpression) {
+      this.applyAssignEffects(inst, regs, mem);
+      return;
+    }
+    if (
+      !inst.opcode || inst.opcode.toString() !== "assign" ||
+      inst.operands.length < 2
+    ) return;
+
+    const [dst, operand] = inst.operands;
+    try {
+      const name = (dst as any).name;
+      if (typeof name === "string" && this.isTrackedRegister(name)) {
+        const value = operand instanceof IRRegister
+          ? new RegisterExpression(operand)
+          : operand instanceof IRMemoryRef
+          ? new MemoryExpression(operand)
+          : operand as IRExpression;
+        regs.set(this.rk(name), value);
+      } else if (
+        dst instanceof IRMemoryRef && dst.base && dst.offset != null
+      ) {
+        mem.set(
+          `${dst.base.name}:${String(dst.offset)}`,
+          operand as IRExpression,
+        );
+      }
+    } catch (e) {
+      log.debug("suppressed: " + e);
+    }
   }
 
   /**

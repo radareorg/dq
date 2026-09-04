@@ -23,6 +23,7 @@ import {
   OpaqueValueExpression,
   RegisterExpression,
   UnaryOpExpression,
+  walkIR,
 } from "../ir/IR.ts";
 import { Logger } from "../utils/Logger.ts";
 
@@ -33,15 +34,15 @@ export class DeadCodeElimPass implements OptimizationPass {
   apply(fn: IRFunction): void {
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
     const definitions = new Set<string>();
-    for (const block of fn.basicBlocks.values()) {
-      for (const inst of block.instructions) {
-        for (const effect of instructionExprs(inst)) {
-          this.collectDefinitions(effect, definitions);
-        }
-      }
-    }
+    walkIR(fn, {
+      visitExpression: (expr) => {
+        if (
+          expr instanceof AssignExpression &&
+          expr.dst instanceof RegisterExpression
+        ) definitions.add(expr.dst.register.name);
+      },
+    });
 
-    // Collect all uses
     const useCount = new Map<string, number>();
     for (const block of fn.basicBlocks.values()) {
       for (const inst of block.instructions) {
@@ -60,24 +61,17 @@ export class DeadCodeElimPass implements OptimizationPass {
       }
     }
 
-    // Remove unused instructions
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const block of fn.basicBlocks.values()) {
-        const newInsts: IRInstruction[] = [];
-        for (const inst of block.instructions) {
-          if (this.isUsed(inst, useCount)) {
-            newInsts.push(inst);
-          } else {
-            changed = true;
-            this.log.debug(
-              `Removed dead instruction at ${inst.addr.toString(16)}`,
-            );
-          }
+    // The use map is fixed, so filtering it again cannot remove more code.
+    for (const block of fn.basicBlocks.values()) {
+      block.instructions = block.instructions.filter((inst) => {
+        const used = this.isUsed(inst, useCount);
+        if (!used) {
+          this.log.debug(
+            `Removed dead instruction at ${inst.addr.toString(16)}`,
+          );
         }
-        block.instructions = newInsts;
-      }
+        return used;
+      });
     }
   }
 
@@ -137,23 +131,6 @@ export class DeadCodeElimPass implements OptimizationPass {
       if (!register) continue;
       const key = register.name;
       useCount.set(key, (useCount.get(key) || 0) + 1);
-    }
-  }
-
-  private collectDefinitions(
-    expr: IRExpression,
-    definitions: Set<string>,
-  ): void {
-    if (
-      expr instanceof AssignExpression &&
-      expr.dst instanceof RegisterExpression
-    ) {
-      definitions.add(expr.dst.register.name);
-    }
-    if (expr instanceof ConditionalEffectExpression) {
-      for (const effect of [...expr.whenTrue, ...expr.whenFalse]) {
-        this.collectDefinitions(effect, definitions);
-      }
     }
   }
 

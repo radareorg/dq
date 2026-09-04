@@ -227,15 +227,7 @@ export class EsilParser {
 
   /** Split ESIL string into meaningful tokens. */
   private tokenize(esil: string): string[] {
-    // ESIL tokens are comma-separated; brackets and ?{ :} are standalone
-    const raw = esil.split(",");
-    const toks: string[] = [];
-    for (let tk of raw) {
-      tk = tk.trim();
-      if (!tk) continue;
-      toks.push(tk);
-    }
-    return toks;
+    return esil.split(",").map((token) => token.trim()).filter(Boolean);
   }
 
   private regWidth(name: string): number {
@@ -986,30 +978,21 @@ export class EsilParser {
     addrExpr: IRExpression,
     size: number,
   ): IRMemoryRef {
+    const ref = (
+      base?: IRRegister,
+      offset = 0,
+      index?: IRRegister,
+      scale = 1,
+    ) => new IRMemoryRef(base, offset, index, scale, size, undefined, "bytes");
+
     // Simple case: direct register (e.g., [rsp])
     if (addrExpr instanceof RegisterExpression) {
-      return new IRMemoryRef(
-        addrExpr.register,
-        0,
-        undefined,
-        1,
-        size,
-        undefined,
-        "bytes",
-      );
+      return ref(addrExpr.register);
     }
 
     // Simple case: constant (e.g., [0x1000])
     if (addrExpr instanceof ConstantExpression) {
-      return new IRMemoryRef(
-        undefined,
-        Number(addrExpr.constant.value),
-        undefined,
-        1,
-        size,
-        undefined,
-        "bytes",
-      );
+      return ref(undefined, Number(addrExpr.constant.value));
     }
 
     // Complex case: binary operation (e.g., [rsp+8])
@@ -1022,30 +1005,14 @@ export class EsilParser {
       const index = t.scaled?.index || t.regs[1];
       const scale = t.scaled?.scale || 1;
 
-      return new IRMemoryRef(
-        base,
-        t.offset,
-        index,
-        scale,
-        size,
-        undefined,
-        "bytes",
-      );
+      return ref(base, t.offset, index, scale);
     }
 
     // Default case: create a memory reference with just the size
     this.log.warn(
       `Creating generic memory reference for complex expression: ${addrExpr}`,
     );
-    return new IRMemoryRef(
-      undefined,
-      0,
-      undefined,
-      1,
-      size,
-      undefined,
-      "bytes",
-    );
+    return ref();
   }
 
   private memoryTerm(

@@ -50,6 +50,53 @@ export interface DartPoolRef {
 export class Radare2Client implements Radare2Interface {
   private r2!: any;
   private log = new Logger("r2");
+  private _mangledMap?: Map<number, string>;
+  private _binLang?: string;
+  private _dexStringCache = new Map<number, string | undefined>();
+  private _javaMethodCache = new Map<number, string | undefined>();
+  private _csharpMethodCache = new Map<number, string | undefined>();
+  private _exceptionHandlers?: ExceptionHandlerInfo[];
+  private _jniNativeMethodsByAddress?: Map<number, JNINativeMethodFact>;
+  private _signatureCache = new Map<number, any>();
+  private _hermesBinary?: boolean;
+  private _classFacts?: CPlusPlusClassFact[];
+  private _cPlusPlusFunctions?: Map<number, CPlusPlusFunctionFact>;
+  private _cPlusPlusSymbols?: Map<number, any>;
+  private _ccRegsCache = new Map<number, any>();
+  private _syscallNumReg?: string | null;
+  private _syscallArgRegs?: string[];
+  private _syscallInfoCache = new Map<
+    number,
+    { name: string; argCount: number } | undefined
+  >();
+  private _esilAccessCache = new Map<number, any>();
+  private _callableSigCache = new Map<string, any>();
+  private _baseTypeSizes?: Map<string, number>;
+  private _strings?: { vaddr: number; string: string }[];
+  private _stringCache = new Map<
+    string,
+    { string: string; offset?: number } | null
+  >();
+  private _cfStringCache = new Map<number, string | undefined>();
+  private _cfStringSections?: Array<{ start: number; end: number }>;
+  private _binaryPointerWidth?: number;
+  private _objcSelectorCache = new Map<number, string | undefined>();
+  private _objcSelectorSections?: Array<{
+    name: string;
+    start: number;
+    end: number;
+  }>;
+  private _stubTargetCache = new Map<number, string | null>();
+  private _demangleCache = new Map<string, string | null>();
+  private _relocNameCache?: Map<number, string>;
+  private _nameCache = new Map<number, string | null>();
+  private _comments?: { addr: number; comment: string }[];
+  private _functionTypes: any;
+  private _functionTypeMap = new Map<string, any>();
+  private _structs: any;
+  private _enums: any;
+  private _enumReverse = new Map<number | string, string>();
+  private _cDeclarations = new Map<string, string>();
 
   /**
    * Read a radare2 variable/value using the `%` command, e.g. `%ENVNAME`.
@@ -57,8 +104,7 @@ export class Radare2Client implements Radare2Interface {
    */
   getVar(name: string): string | undefined {
     try {
-      this.r2 = r2;
-      const out = this.r2.cmd("%" + String(name));
+      const out = this.cmd("%" + String(name));
       const s = (out || "").trim();
       return s.length ? s : undefined;
     } catch (_e) {
@@ -112,7 +158,7 @@ export class Radare2Client implements Radare2Interface {
    * recover Swift types. Cached as a vaddr->name map over Swift symbols.
    */
   getMangledName(addr: number): string | undefined {
-    if (!(this as any)._mangledMap) {
+    if (!this._mangledMap) {
       const map = new Map<number, string>();
       const syms = this.cmdJson("isj") || [];
       if (Array.isArray(syms)) {
@@ -123,17 +169,17 @@ export class Radare2Client implements Radare2Interface {
           }
         }
       }
-      (this as any)._mangledMap = map;
+      this._mangledMap = map;
     }
-    return (this as any)._mangledMap.get(addr);
+    return this._mangledMap.get(addr);
   }
 
   /** Loader-reported source language (`ij` bin.lang), cached. */
   getBinLang(): string {
-    if ((this as any)._binLang === undefined) {
-      (this as any)._binLang = String(this.cmdJson("ij")?.bin?.lang || "");
+    if (this._binLang === undefined) {
+      this._binLang = String(this.cmdJson("ij")?.bin?.lang || "");
     }
-    return (this as any)._binLang;
+    return this._binLang;
   }
 
   /** Raw bytes at an address via `pxj`; undefined when unreadable. */
@@ -166,11 +212,7 @@ export class Radare2Client implements Radare2Interface {
    * unit count must match the header exactly; anything else is not a string.
    */
   getDexStringAt(addr: number): string | undefined {
-    if (!(this as any)._dexStringCache) {
-      (this as any)._dexStringCache = new Map<number, string | undefined>();
-    }
-    const cache: Map<number, string | undefined> = (this as any)
-      ._dexStringCache;
+    const cache = this._dexStringCache;
     if (cache.has(addr)) return cache.get(addr);
     let result: string | undefined;
     const header = this.readBytes(addr, 5);
@@ -218,7 +260,9 @@ export class Radare2Client implements Radare2Interface {
           second === undefined || third === undefined ||
           (second & 0xc0) !== 0x80 || (third & 0xc0) !== 0x80
         ) return undefined;
-        units.push(((byte & 0x0f) << 12) | ((second & 0x3f) << 6) | (third & 0x3f));
+        units.push(
+          ((byte & 0x0f) << 12) | ((second & 0x3f) << 6) | (third & 0x3f),
+        );
         index += 3;
       } else {
         return undefined;
@@ -233,17 +277,10 @@ export class Radare2Client implements Radare2Interface {
    * Java renderer for source types and the real method name.
    */
   getJavaMethodAt(addr: number): string | undefined {
-    if (!(this as any)._javaMethodCache) {
-      (this as any)._javaMethodCache = new Map<number, string | undefined>();
-    }
-    const cache: Map<number, string | undefined> = (this as any)
-      ._javaMethodCache;
+    const cache = this._javaMethodCache;
     if (cache.has(addr)) return cache.get(addr);
 
-    if ((this as any)._binLang === undefined) {
-      (this as any)._binLang = String(this.cmdJson("ij")?.bin?.lang || "");
-    }
-    if (!/^(?:dalvik|java)$/.test((this as any)._binLang)) {
+    if (!/^(?:dalvik|java)$/.test(this.getBinLang())) {
       cache.set(addr, undefined);
       return undefined;
     }
@@ -269,18 +306,11 @@ export class Radare2Client implements Radare2Interface {
 
   /** Exact canonical CLR method metadata at a managed method body address. */
   getCSharpMethodAt(addr: number): string | undefined {
-    if (!(this as any)._csharpMethodCache) {
-      (this as any)._csharpMethodCache = new Map<number, string | undefined>();
-    }
-    const cache: Map<number, string | undefined> = (this as any)
-      ._csharpMethodCache;
+    const cache = this._csharpMethodCache;
     if (cache.has(addr)) return cache.get(addr);
 
-    if ((this as any)._binLang === undefined) {
-      (this as any)._binLang = String(this.cmdJson("ij")?.bin?.lang || "");
-    }
     const isCil = /^(?:cil|msil|dotnet|csharp)$/i.test(
-      (this as any)._binLang,
+      this.getBinLang(),
     );
 
     let result: string | undefined;
@@ -357,7 +387,7 @@ export class Radare2Client implements Radare2Interface {
     // handler facts reach the IR, so no try/catch region is ever formed and
     // landing-pad code reads as plain control flow.
     if (GlobalConfig.getBoolean("trycatch") === false) return [];
-    if (!(this as any)._exceptionHandlers) {
+    if (!this._exceptionHandlers) {
       const raw = this.cmdJson("iwj");
       const handlers: ExceptionHandlerInfo[] = [];
       if (Array.isArray(raw)) {
@@ -397,11 +427,12 @@ export class Radare2Client implements Radare2Interface {
           });
         }
       }
-      (this as any)._exceptionHandlers = handlers;
+      this._exceptionHandlers = handlers;
       this.log.debug(`Loaded ${handlers.length} exception handlers from iwj`);
     }
-    const owned = ((this as any)._exceptionHandlers as ExceptionHandlerInfo[])
-      .filter((handler) => handler.source === addr);
+    const owned = this._exceptionHandlers.filter((handler) =>
+      handler.source === addr
+    );
     this.log.debug(
       `Function 0x${addr.toString(16)} owns ${owned.length} exception handlers`,
     );
@@ -477,13 +508,10 @@ export class Radare2Client implements Radare2Interface {
    * function address.
    */
   getJNINativeMethodFact(addr: number): JNINativeMethodFact | undefined {
-    if (!(this as any)._jniNativeMethodsByAddress) {
-      (this as any)._jniNativeMethodsByAddress = this
-        .loadJNINativeMethodFacts();
+    if (!this._jniNativeMethodsByAddress) {
+      this._jniNativeMethodsByAddress = this.loadJNINativeMethodFacts();
     }
-    const facts: Map<number, JNINativeMethodFact> =
-      (this as any)._jniNativeMethodsByAddress;
-    return facts.get(addr);
+    return this._jniNativeMethodsByAddress.get(addr);
   }
 
   private loadJNINativeMethodFacts(): Map<number, JNINativeMethodFact> {
@@ -566,10 +594,7 @@ export class Radare2Client implements Radare2Interface {
    * re-read before giving up.
    */
   getFunctionSignature(addr: number): any {
-    if (!(this as any)._signatureCache) {
-      (this as any)._signatureCache = new Map<number, any>();
-    }
-    const cache: Map<number, any> = (this as any)._signatureCache;
+    const cache = this._signatureCache;
     if (cache.has(addr)) return cache.get(addr);
 
     this.log.info(`Fetching signature @0x${addr.toString(16)}: afsj`);
@@ -601,15 +626,15 @@ export class Radare2Client implements Radare2Interface {
    * `cc` storage: LoadParam addresses a call frame, not an HBC register.
    */
   private overlayHermesFunctionSignature(addr: number, signature: any): any {
-    if ((this as any)._hermesBinary === undefined) {
+    if (this._hermesBinary === undefined) {
       const info = this.cmdJson("ij") || {};
       const arch = String(info?.bin?.arch || "");
       const bintype = String(info?.bin?.bintype || info?.core?.type || "");
       const format = String(info?.core?.format || "");
-      (this as any)._hermesBinary = arch === "hbc" ||
+      this._hermesBinary = arch === "hbc" ||
         /hermes/i.test(bintype) || /^hbc(?:\.|$)/i.test(format);
     }
-    if ((this as any)._hermesBinary !== true) return signature;
+    if (!this._hermesBinary) return signature;
 
     let symbol: any;
     try {
@@ -699,10 +724,7 @@ export class Radare2Client implements Radare2Interface {
     addr: number,
     signature: any,
   ): any {
-    if ((this as any)._binLang === undefined) {
-      (this as any)._binLang = String(this.cmdJson("ij")?.bin?.lang || "");
-    }
-    if (!/^(?:c\+\+|cpp|cxx)$/i.test((this as any)._binLang)) {
+    if (!/^(?:c\+\+|cpp|cxx)$/i.test(this.getBinLang())) {
       return signature;
     }
     const method = this.getCPlusPlusFunctionAt(addr);
@@ -926,8 +948,6 @@ export class Radare2Client implements Radare2Interface {
       .replace(/\s/g, "");
     const receiverType = /^(?:jclass|_jclass\*)$/.test(existingReceiverType)
       ? "jclass"
-      : /^(?:jobject|_jobject\*)$/.test(existingReceiverType)
-      ? "jobject"
       : "jobject";
     const oldReceiverName = String(existingReceiver?.name || "");
     const receiverName = oldReceiverName &&
@@ -956,10 +976,8 @@ export class Radare2Client implements Radare2Interface {
         type: receiverType,
         ...(regs[1] ? { cc: regs[1] } : {}),
       },
+      ...trailing.map((old) => ({ ...old })),
     ];
-    for (const old of trailing) {
-      args.push({ ...old });
-    }
 
     let ret = typeof existing?.ret === "string" ? existing.ret : "void";
     // The legacy generic `jni_native` type claims void*, but an exported JNI
@@ -1017,7 +1035,7 @@ export class Radare2Client implements Radare2Interface {
    * `*(self + 0x10)` as a field access. Methods map name -> address.
    */
   getClassFacts(): CPlusPlusClassFact[] {
-    if ((this as any)._classFacts) return (this as any)._classFacts;
+    if (this._classFacts) return this._classFacts;
     const raw = this.cmdJson("icj");
     const byName = new Map<string, CPlusPlusClassFact>();
     for (const cls of Array.isArray(raw) ? raw : []) {
@@ -1182,13 +1200,13 @@ export class Radare2Client implements Radare2Interface {
       byName.set(key, fact);
     }
     const facts = [...byName.values()];
-    (this as any)._classFacts = facts;
+    this._classFacts = facts;
     return facts;
   }
 
   /** Exact demangler/RTTI-backed C++ function fact at a code address. */
   getCPlusPlusFunctionAt(addr: number): CPlusPlusFunctionFact | undefined {
-    if (!(this as any)._cPlusPlusFunctions) {
+    if (!this._cPlusPlusFunctions) {
       const functions = new Map<number, CPlusPlusFunctionFact>();
       for (const cls of this.getClassFacts()) {
         if (cls.lang !== "c++") continue;
@@ -1220,18 +1238,16 @@ export class Radare2Client implements Radare2Interface {
           isVirtual: false,
         });
       }
-      (this as any)._cPlusPlusFunctions = functions;
+      this._cPlusPlusFunctions = functions;
     }
-    return (this as any)._cPlusPlusFunctions.get(addr);
+    return this._cPlusPlusFunctions.get(addr);
   }
 
   findCPlusPlusFunction(name: string): CPlusPlusFunctionFact | undefined {
     this.getCPlusPlusFunctionAt(Number.NaN);
     const key = this.cPlusPlusLookupKey(name);
     for (
-      const method of (this as any)._cPlusPlusFunctions.values() as Iterable<
-        CPlusPlusFunctionFact
-      >
+      const method of this._cPlusPlusFunctions!.values()
     ) {
       if (
         [
@@ -1256,7 +1272,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   private cPlusPlusSymbols(): Map<number, any> {
-    if ((this as any)._cPlusPlusSymbols) return (this as any)._cPlusPlusSymbols;
+    if (this._cPlusPlusSymbols) return this._cPlusPlusSymbols;
     const result = new Map<number, any>();
     const symbols = this.cmdJson("isj");
     for (const symbol of Array.isArray(symbols) ? symbols : []) {
@@ -1268,7 +1284,7 @@ export class Radare2Client implements Radare2Interface {
       ) continue;
       if (!result.has(addr)) result.set(addr, symbol);
     }
-    (this as any)._cPlusPlusSymbols = result;
+    this._cPlusPlusSymbols = result;
     return result;
   }
 
@@ -1289,10 +1305,7 @@ export class Radare2Client implements Radare2Interface {
   getCallConventionRegs(
     addr: number,
   ): { ret?: string; args: string[] } | null {
-    if (!(this as any)._ccRegsCache) {
-      (this as any)._ccRegsCache = new Map<number, any>();
-    }
-    const cache: Map<number, any> = (this as any)._ccRegsCache;
+    const cache = this._ccRegsCache;
     if (cache.has(addr)) return cache.get(addr);
 
     const cc = this.cmdJson(`afcrj @ 0x${addr.toString(16)}`);
@@ -1323,11 +1336,11 @@ export class Radare2Client implements Radare2Interface {
    * profile defines no such role.
    */
   getSyscallNumberRegister(): string | undefined {
-    if ((this as any)._syscallNumReg === undefined) {
+    if (this._syscallNumReg === undefined) {
       const name = this.cmd("arn SN").trim();
-      (this as any)._syscallNumReg = name || null;
+      this._syscallNumReg = name || null;
     }
-    return (this as any)._syscallNumReg || undefined;
+    return this._syscallNumReg || undefined;
   }
 
   /**
@@ -1337,7 +1350,7 @@ export class Radare2Client implements Radare2Interface {
    * parsed rather than the `A0..` roles.
    */
   getSyscallArgRegisters(): string[] {
-    if ((this as any)._syscallArgRegs === undefined) {
+    if (this._syscallArgRegs === undefined) {
       let regs: string[] = [];
       const list = this.cmd("afcl").split(/\s+/).map((s) => s.trim());
       const ccName = list.find((name) => /syscall/i.test(name));
@@ -1360,9 +1373,9 @@ export class Radare2Client implements Radare2Interface {
           regs.push(reg);
         }
       }
-      (this as any)._syscallArgRegs = regs;
+      this._syscallArgRegs = regs;
     }
-    return (this as any)._syscallArgRegs as string[];
+    return this._syscallArgRegs;
   }
 
   /**
@@ -1374,10 +1387,7 @@ export class Radare2Client implements Radare2Interface {
     num: number,
   ): { name: string; argCount: number } | undefined {
     if (!Number.isInteger(num) || num < 0) return undefined;
-    if (!(this as any)._syscallInfoCache) {
-      (this as any)._syscallInfoCache = new Map<number, any>();
-    }
-    const cache: Map<number, any> = (this as any)._syscallInfoCache;
+    const cache = this._syscallInfoCache;
     if (cache.has(num)) return cache.get(num);
 
     const name = this.cmd(`asl ${num}`).trim();
@@ -1396,10 +1406,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   private isSwiftMethod(addr: number): boolean {
-    if ((this as any)._binLang === undefined) {
-      (this as any)._binLang = String(this.cmdJson("ij")?.bin?.lang || "");
-    }
-    if ((this as any)._binLang !== "swift") return false;
+    if (this.getBinLang() !== "swift") return false;
     return this.getClassFacts().some((cls) =>
       cls.methods.some((m) => m.addr === addr)
     );
@@ -1410,10 +1417,7 @@ export class Radare2Client implements Radare2Interface {
    * The `I` list holds registers read before being written (function inputs).
    */
   getEsilFunctionAccess(addr: number): any {
-    if (!(this as any)._esilAccessCache) {
-      (this as any)._esilAccessCache = new Map<number, any>();
-    }
-    const cache: Map<number, any> = (this as any)._esilAccessCache;
+    const cache = this._esilAccessCache;
     if (cache.has(addr)) return cache.get(addr);
 
     this.log.info(`Fetching ESIL access facts @0x${addr.toString(16)}: aeafj`);
@@ -1442,10 +1446,7 @@ export class Radare2Client implements Radare2Interface {
         ],
       };
     }
-    if (!(this as any)._callableSigCache) {
-      (this as any)._callableSigCache = new Map<string, any>();
-    }
-    const cache: Map<string, any> = (this as any)._callableSigCache;
+    const cache = this._callableSigCache;
     if (cache.has(name)) return cache.get(name);
 
     this.log.info(`Fetching callable signature: afcfj ${name}`);
@@ -1460,7 +1461,7 @@ export class Radare2Client implements Radare2Interface {
 
   /** Base-type table from the r2 type DB (`tj`): type name -> size in bits. */
   getBaseTypeSizes(): Map<string, number> {
-    if ((this as any)._baseTypeSizes) return (this as any)._baseTypeSizes;
+    if (this._baseTypeSizes) return this._baseTypeSizes;
     this.log.info("Fetching base types: tj");
     const sizes = new Map<string, number>();
     const out = this.cmdJson("tj");
@@ -1470,7 +1471,7 @@ export class Radare2Client implements Radare2Interface {
         if (t.size > 0) sizes.set(t.type, t.size);
       }
     }
-    (this as any)._baseTypeSizes = sizes;
+    this._baseTypeSizes = sizes;
     return sizes;
   }
 
@@ -1486,24 +1487,17 @@ export class Radare2Client implements Radare2Interface {
     const v = this.cmdJson(`afvj @ 0x${addr.toString(16)}`);
     if (!v) return [];
     if (Array.isArray(v)) return v;
-    const out: any[] = [];
-    const add = (arr?: any[]) => {
-      if (!arr) return;
-      for (const it of arr) out.push(it);
-    };
-    add(v.reg);
-    add(v.sp);
-    add(v.bp);
-    return out;
+    return [v.reg, v.sp, v.bp].flatMap((items) =>
+      Array.isArray(items) ? items : []
+    );
   }
 
   /** Fetch all strings (`izj` JSON). */
   getStrings(): { vaddr: number; string: string }[] {
-    if ((this as any)._strings) return (this as any)._strings;
+    if (this._strings) return this._strings;
     this.log.info("Fetching strings: izj");
     const strings = this.cmdJson("izj") || [];
-    (this as any)._strings = Array.isArray(strings) ? strings : [];
-    return (this as any)._strings;
+    return this._strings = Array.isArray(strings) ? strings : [];
   }
 
   /** Get the string at a specific address (psj @ addr) or from cached strings. */
@@ -1512,18 +1506,15 @@ export class Radare2Client implements Radare2Interface {
     byteLength?: number,
   ): { string: string; offset?: number } | null {
     // simple cache
-    if (!(this as any)._stringCache) {
-      (this as any)._stringCache = new Map<string, any>();
-    }
-    const cache: Map<string, any> = (this as any)._stringCache;
+    const cache = this._stringCache;
     const cacheKey = `${addr}:${byteLength ?? "*"}`;
-    if (cache.has(cacheKey)) return cache.get(cacheKey);
+    if (cache.has(cacheKey)) return cache.get(cacheKey)!;
 
     // A zero byte length is complete metadata, not an absent ptrsize. Hermes
     // omits empty strings from izj because there is no text payload to list.
     if (byteLength === 0) {
       cache.set(cacheKey, { string: "" });
-      return cache.get(cacheKey);
+      return cache.get(cacheKey)!;
     }
 
     // Hermes strings share packed storage and may start at the same address
@@ -1536,7 +1527,7 @@ export class Radare2Client implements Radare2Interface {
       );
       if (exact && typeof exact.string === "string") {
         cache.set(cacheKey, { string: exact.string });
-        return cache.get(cacheKey);
+        return cache.get(cacheKey)!;
       }
     }
 
@@ -1554,7 +1545,7 @@ export class Radare2Client implements Radare2Interface {
       }
       if (out && out.string && Radare2Client.looksLikeText(out.string)) {
         cache.set(cacheKey, { string: out.string, offset: out.offset });
-        return cache.get(cacheKey);
+        return cache.get(cacheKey)!;
       }
       // psj's type autodetection misreads short strings (< 4 chars) as
       // wide and returns "". pszj reads a plain zero-terminated string;
@@ -1566,7 +1557,7 @@ export class Radare2Client implements Radare2Interface {
           Radare2Client.looksLikeText(z.string)
         ) {
           cache.set(cacheKey, { string: z.string, offset: z.offset });
-          return cache.get(cacheKey);
+          return cache.get(cacheKey)!;
         }
       }
     } catch (e) {
@@ -1578,7 +1569,7 @@ export class Radare2Client implements Radare2Interface {
     for (const s of iz) {
       if (s.vaddr === addr) {
         cache.set(cacheKey, { string: s.string });
-        return cache.get(cacheKey);
+        return cache.get(cacheKey)!;
       }
     }
 
@@ -1591,10 +1582,7 @@ export class Radare2Client implements Radare2Interface {
     const section = this.cfStringSectionAt(addr);
     if (!section) return undefined;
 
-    if (!(this as any)._cfStringCache) {
-      (this as any)._cfStringCache = new Map<number, string | undefined>();
-    }
-    const cache: Map<number, string | undefined> = (this as any)._cfStringCache;
+    const cache = this._cfStringCache;
     if (cache.has(addr)) return cache.get(addr);
 
     const width = this.binaryPointerWidth();
@@ -1683,35 +1671,33 @@ export class Radare2Client implements Radare2Interface {
   private cfStringSectionAt(
     addr: number,
   ): { start: number; end: number } | undefined {
-    if (!(this as any)._cfStringSections) {
+    if (!this._cfStringSections) {
       const sections = this.cmdJson("iSj");
-      (this as any)._cfStringSections =
-        (Array.isArray(sections) ? sections : [])
-          .filter((section: any) =>
-            /(?:^|\.)__cfstring$/i.test(String(section?.name || ""))
-          )
-          .map((section: any) => {
-            const start = Number(section.vaddr ?? section.paddr);
-            const size = Number(section.vsize ?? section.size);
-            return { start, end: start + size };
-          })
-          .filter((section: any) =>
-            Number.isSafeInteger(section.start) &&
-            Number.isSafeInteger(section.end) && section.end > section.start
-          );
+      this._cfStringSections = (Array.isArray(sections) ? sections : [])
+        .filter((section: any) =>
+          /(?:^|\.)__cfstring$/i.test(String(section?.name || ""))
+        )
+        .map((section: any) => {
+          const start = Number(section.vaddr ?? section.paddr);
+          const size = Number(section.vsize ?? section.size);
+          return { start, end: start + size };
+        })
+        .filter((section: any) =>
+          Number.isSafeInteger(section.start) &&
+          Number.isSafeInteger(section.end) && section.end > section.start
+        );
     }
-    return ((this as any)._cfStringSections as Array<{
-      start: number;
-      end: number;
-    }>).find((section) => addr >= section.start && addr < section.end);
+    return this._cfStringSections.find((section) =>
+      addr >= section.start && addr < section.end
+    );
   }
 
   private binaryPointerWidth(): number {
-    if (!(this as any)._binaryPointerWidth) {
+    if (!this._binaryPointerWidth) {
       const bits = Number(this.cmdJson("ij")?.bin?.bits) || 64;
-      (this as any)._binaryPointerWidth = bits <= 32 ? 4 : 8;
+      this._binaryPointerWidth = bits <= 32 ? 4 : 8;
     }
-    return (this as any)._binaryPointerWidth;
+    return this._binaryPointerWidth;
   }
 
   /**
@@ -1719,11 +1705,7 @@ export class Radare2Client implements Radare2Interface {
    * a pointer to a C string in __objc_methname, not the string address itself.
    */
   getObjCSelectorAt(addr: number): string | undefined {
-    if (!(this as any)._objcSelectorCache) {
-      (this as any)._objcSelectorCache = new Map<number, string | undefined>();
-    }
-    const cache: Map<number, string | undefined> = (this as any)
-      ._objcSelectorCache;
+    const cache = this._objcSelectorCache;
     if (cache.has(addr)) return cache.get(addr);
 
     const section = this.objCSelectorSectionAt(addr);
@@ -1752,32 +1734,29 @@ export class Radare2Client implements Radare2Interface {
   private objCSelectorSectionAt(
     addr: number,
   ): { name: string; start: number; end: number } | undefined {
-    if (!(this as any)._objcSelectorSections) {
+    if (!this._objcSelectorSections) {
       const sections = this.cmdJson("iSj");
-      (this as any)._objcSelectorSections =
-        (Array.isArray(sections) ? sections : [])
-          .filter((section: any) =>
-            /objc_(?:selrefs|methname)/i.test(String(section?.name || ""))
-          )
-          .map((section: any) => {
-            const start = Number(section.vaddr ?? section.paddr);
-            const size = Number(section.vsize ?? section.size);
-            return {
-              name: String(section.name),
-              start,
-              end: start + size,
-            };
-          })
-          .filter((section: any) =>
-            Number.isSafeInteger(section.start) &&
-            Number.isSafeInteger(section.end) && section.end > section.start
-          );
+      this._objcSelectorSections = (Array.isArray(sections) ? sections : [])
+        .filter((section: any) =>
+          /objc_(?:selrefs|methname)/i.test(String(section?.name || ""))
+        )
+        .map((section: any) => {
+          const start = Number(section.vaddr ?? section.paddr);
+          const size = Number(section.vsize ?? section.size);
+          return {
+            name: String(section.name),
+            start,
+            end: start + size,
+          };
+        })
+        .filter((section: any) =>
+          Number.isSafeInteger(section.start) &&
+          Number.isSafeInteger(section.end) && section.end > section.start
+        );
     }
-    return ((this as any)._objcSelectorSections as Array<{
-      name: string;
-      start: number;
-      end: number;
-    }>).find((section) => addr >= section.start && addr < section.end);
+    return this._objcSelectorSections.find((section) =>
+      addr >= section.start && addr < section.end
+    );
   }
 
   /**
@@ -1807,12 +1786,7 @@ export class Radare2Client implements Radare2Interface {
    */
   resolveStubTarget(addr: number): string | undefined {
     if (!Number.isFinite(addr) || addr < 0) return undefined;
-    let cache: Map<number, string | null> | undefined =
-      (this as any)._stubTargetCache;
-    if (!cache) {
-      cache = new Map<number, string | null>();
-      (this as any)._stubTargetCache = cache;
-    }
+    const cache = this._stubTargetCache;
     if (cache.has(addr)) return cache.get(addr) || undefined;
 
     let resolved: string | null = null;
@@ -1855,12 +1829,7 @@ export class Radare2Client implements Radare2Interface {
    */
   private demangleName(name: string): string | undefined {
     if (!name.startsWith("_Z")) return undefined;
-    let cache: Map<string, string | null> | undefined =
-      (this as any)._demangleCache;
-    if (!cache) {
-      cache = new Map<string, string | null>();
-      (this as any)._demangleCache = cache;
-    }
+    const cache = this._demangleCache;
     if (cache.has(name)) return cache.get(name) || undefined;
     let out: string | null = null;
     try {
@@ -1884,7 +1853,7 @@ export class Radare2Client implements Radare2Interface {
    */
   getRelocNameAt(addr: number): string | undefined {
     if (!Number.isFinite(addr) || addr < 0) return undefined;
-    let cache: Map<number, string> | undefined = (this as any)._relocNameCache;
+    let cache = this._relocNameCache;
     if (!cache) {
       cache = new Map<number, string>();
       const raw = this.cmdJson(`irj`);
@@ -1898,7 +1867,7 @@ export class Radare2Client implements Radare2Interface {
           if (!cache.has(vaddr)) cache.set(vaddr, `reloc.${name}`);
         }
       }
-      (this as any)._relocNameCache = cache;
+      this._relocNameCache = cache;
     }
     return cache.get(addr);
   }
@@ -1917,10 +1886,7 @@ export class Radare2Client implements Radare2Interface {
       return null;
     }
     // cache
-    if (!(this as any)._nameCache) {
-      (this as any)._nameCache = new Map<number, string | null>();
-    }
-    const cache: Map<number, string | null> = (this as any)._nameCache;
+    const cache = this._nameCache;
     if (cache.has(addr)) return cache.get(addr) || null;
 
     this.log.info(`Querying name at 0x${addr.toString(16)}: fdj/isj/isq.`);
@@ -1996,7 +1962,7 @@ export class Radare2Client implements Radare2Interface {
 
   /** Fetch comments (`CCj` JSON). */
   getComments(): { addr: number; comment: string }[] {
-    if ((this as any)._comments) return (this as any)._comments;
+    if (this._comments) return this._comments;
     this.log.info("Fetching comments: CCj");
     const result = this.cmdJson("CCj");
     if (!result || !Array.isArray(result)) {
@@ -2011,13 +1977,13 @@ export class Radare2Client implements Radare2Interface {
         ? [{ addr, comment }]
         : [];
     });
-    (this as any)._comments = comments;
+    this._comments = comments;
     return comments;
   }
 
   /** Fetch function type metadata via 'tfj' (JSON). */
   getFunctionTypesJson(): any {
-    if ((this as any)._functionTypes) return (this as any)._functionTypes;
+    if (this._functionTypes) return this._functionTypes;
     this.log.info("Fetching function types: tfj");
     const out = this.cmdJson("tfj");
     let res: any = null;
@@ -2025,7 +1991,7 @@ export class Radare2Client implements Radare2Interface {
     else if (Array.isArray(out)) res = out;
     else if (out.types) res = out.types;
     else res = out;
-    (this as any)._functionTypes = res;
+    this._functionTypes = res;
     // build lookup map by name for convenience
     try {
       const m = new Map<string, any>();
@@ -2039,7 +2005,7 @@ export class Radare2Client implements Radare2Interface {
           }
         }
       }
-      (this as any)._functionTypeMap = m;
+      this._functionTypeMap = m;
     } catch (e) {
       this.log.debug("suppressed: " + e);
     }
@@ -2048,16 +2014,7 @@ export class Radare2Client implements Radare2Interface {
 
   /** Fetch C declarations for function types via 'tfc'. */
   getFunctionTypesC(): string {
-    if ((this as any)._functionTypesC) return (this as any)._functionTypesC;
-    this.log.info("Fetching function types as C: tfc");
-    try {
-      const s = this.cmd("tfc");
-      (this as any)._functionTypesC = s;
-      return s;
-    } catch (e) {
-      this.log.debug("tfc failed: " + e);
-      return "";
-    }
+    return this.cachedDeclaration("tfc", "function types");
   }
 
   /** Lookup a function type by name (using loaded tfj). */
@@ -2084,7 +2041,7 @@ export class Radare2Client implements Radare2Interface {
     }
     // ensure tfj loaded
     this.getFunctionTypesJson();
-    const m: Map<string, any> = (this as any)._functionTypeMap || new Map();
+    const m = this._functionTypeMap;
     if (typeof name === "number") {
       // try to resolve name from address
       const nm = this.getNameAt?.(name);
@@ -2121,33 +2078,24 @@ export class Radare2Client implements Radare2Interface {
 
   /** Fetch struct metadata via 'tsj' (JSON). */
   getStructsJson(): any {
-    if ((this as any)._structs) return (this as any)._structs;
+    if (this._structs) return this._structs;
     this.log.info("Fetching structs: tsj");
     const out = this.cmdJson("tsj");
-    (this as any)._structs = out;
+    this._structs = out;
     return out;
   }
 
   /** Fetch struct declarations as C via 'tsc'. */
   getStructsC(): string {
-    if ((this as any)._structsC) return (this as any)._structsC;
-    this.log.info("Fetching structs as C: tsc");
-    try {
-      const s = this.cmd("tsc");
-      (this as any)._structsC = s;
-      return s;
-    } catch (e) {
-      this.log.debug("tsc failed: " + e);
-      return "";
-    }
+    return this.cachedDeclaration("tsc", "structs");
   }
 
   /** Fetch enum metadata via 'tej' (JSON). */
   getEnumsJson(): any {
-    if ((this as any)._enums) return (this as any)._enums;
+    if (this._enums) return this._enums;
     this.log.info("Fetching enums: tej");
     const out = this.cmdJson("tej");
-    (this as any)._enums = out;
+    this._enums = out;
     // build reverse mapping value->name
     try {
       const rev = new Map<number | string, string>();
@@ -2166,7 +2114,7 @@ export class Radare2Client implements Radare2Interface {
           }
         }
       }
-      (this as any)._enumReverse = rev;
+      this._enumReverse = rev;
     } catch (e) {
       this.log.debug("suppressed: " + e);
     }
@@ -2175,14 +2123,19 @@ export class Radare2Client implements Radare2Interface {
 
   /** Fetch enum declarations as C via 'tec'. */
   getEnumsC(): string {
-    if ((this as any)._enumsC) return (this as any)._enumsC;
-    this.log.info("Fetching enums as C: tec");
+    return this.cachedDeclaration("tec", "enums");
+  }
+
+  private cachedDeclaration(command: string, subject: string): string {
+    const cached = this._cDeclarations.get(command);
+    if (cached) return cached;
+    this.log.info(`Fetching ${subject} as C: ${command}`);
     try {
-      const s = this.cmd("tec");
-      (this as any)._enumsC = s;
-      return s;
+      const result = this.cmd(command);
+      this._cDeclarations.set(command, result);
+      return result;
     } catch (e) {
-      this.log.debug("tec failed: " + e);
+      this.log.debug(`${command} failed: ${e}`);
       return "";
     }
   }
@@ -2190,10 +2143,8 @@ export class Radare2Client implements Radare2Interface {
   /** Lookup enum member name for a numeric value if available. */
   getEnumNameForValue(value: number | bigint): string | undefined {
     this.getEnumsJson();
-    const rev: Map<number | string, string> = (this as any)._enumReverse;
-    if (!rev) return undefined;
     const v = Number(value);
-    return rev.get(v) || undefined;
+    return this._enumReverse.get(v) || undefined;
   }
 
   /** Execute a radare2 command, returning raw string output. */

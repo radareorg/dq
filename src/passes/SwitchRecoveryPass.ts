@@ -193,33 +193,24 @@ export class SwitchRecoveryPass {
     const branchReg = this.branchRegister(branch);
     if (typeof branchReg !== "string") return undefined;
 
-    const pred = blocks.find((b) =>
-      b.jump === block.addr || b.fail === block.addr
-    );
-    const defaultAddr = pred?.jump === block.addr ? pred?.fail : pred?.jump;
-    const cmp = [...(pred?.ops || [])].reverse().find((op: any) =>
-      String(op.type || "").toLowerCase() === "cmp" &&
-      typeof op.val === "number"
-    );
-    const maxVal = cmp?.val;
-    if (typeof maxVal !== "number" || maxVal < 1 || maxVal > 4096) {
-      return undefined;
-    }
+    const bounds = this.switchBounds(block, blocks);
+    if (!bounds) return undefined;
+    const { defaultAddr, maxVal } = bounds;
 
     const baseOp = ops.find((op: any) =>
-      this.mnemonic(op) === "adr" &&
+      extractMnemonic(op) === "adr" &&
       this.writesRegister(op, branchReg) &&
       typeof op.ptr === "number"
     );
     const tableOp = ops.find((op: any) =>
-      this.mnemonic(op) === "ldrb" && Array.isArray(op.refs)
+      extractMnemonic(op) === "ldrb" && Array.isArray(op.refs)
     );
     const tableRef = tableOp?.refs?.find((ref: any) =>
       typeof ref.addr === "number" &&
       String(ref.type || "").toUpperCase() === "DATA"
     );
     const scaledAdd = ops.find((op: any) =>
-      this.mnemonic(op) === "add" &&
+      extractMnemonic(op) === "add" &&
       this.writesRegister(op, branchReg) &&
       this.shiftAmount(op) !== undefined
     );
@@ -268,7 +259,7 @@ export class SwitchRecoveryPass {
     if (typeof branchReg !== "string") return undefined;
 
     const tableLoad = [...ops].reverse().find((op: any) =>
-      this.mnemonic(op) === "ldrsw" &&
+      extractMnemonic(op) === "ldrsw" &&
       this.writesRegister(op, branchReg) &&
       this.shiftAmount(op) === 2 &&
       Array.isArray(op.refs)
@@ -280,23 +271,13 @@ export class SwitchRecoveryPass {
     if (!tableRef) return undefined;
 
     const baseOp = [...ops].reverse().find((op: any) =>
-      this.mnemonic(op) === "adr" && typeof op.ptr === "number"
+      extractMnemonic(op) === "adr" && typeof op.ptr === "number"
     );
     if (!baseOp) return undefined;
 
-    const pred = blocks.find((b) =>
-      b.jump === block.addr || b.fail === block.addr
-    );
-    const defaultAddr = pred?.jump === block.addr ? pred?.fail : pred?.jump;
-
-    const cmp = [...ops, ...(pred?.ops || [])].reverse().find((op: any) =>
-      String(op.type || "").toLowerCase() === "cmp" &&
-      typeof op.val === "number"
-    );
-    const maxVal = cmp?.val;
-    if (typeof maxVal !== "number" || maxVal < 1 || maxVal > 4096) {
-      return undefined;
-    }
+    const bounds = this.switchBounds(block, blocks, ops);
+    if (!bounds) return undefined;
+    const { defaultAddr, maxVal } = bounds;
 
     const count = maxVal + 1;
     const tableHex = this.source?.readHex?.(tableRef.addr, count * 4)?.trim() ||
@@ -337,9 +318,29 @@ export class SwitchRecoveryPass {
     };
   }
 
+  private switchBounds(
+    block: BasicBlockInfo,
+    blocks: BasicBlockInfo[],
+    ops: any[] = [],
+  ) {
+    const pred = blocks.find(({ jump, fail }) =>
+      jump === block.addr || fail === block.addr
+    );
+    const maxVal = [...ops, ...(pred?.ops || [])].reverse().find((op: any) =>
+      String(op.type || "").toLowerCase() === "cmp" &&
+      typeof op.val === "number"
+    )?.val;
+    return typeof maxVal === "number" && maxVal >= 1 && maxVal <= 4096
+      ? {
+        defaultAddr: pred?.jump === block.addr ? pred.fail : pred?.jump,
+        maxVal,
+      }
+      : undefined;
+  }
+
   private findBranchOp(block: BasicBlockInfo): any | undefined {
     return [...(block.ops || [])].reverse().find((op: any) =>
-      this.mnemonic(op) === "br"
+      extractMnemonic(op) === "br"
     );
   }
 
@@ -378,10 +379,6 @@ export class SwitchRecoveryPass {
     }
     const m = String(op.opcode || op.disasm || "").match(/lsl\s+(\d+)/);
     return m ? Number(m[1]) : undefined;
-  }
-
-  private mnemonic(op: any): string {
-    return extractMnemonic(op);
   }
 
   private cloneBlock(block: BasicBlockInfo): BasicBlockInfo {

@@ -10,12 +10,9 @@ import { OptimizationPass } from "./OptimizationPass.ts";
 import {
   AssignExpression,
   IRBasicBlock,
-  IRConstant,
   IRExpression,
   IRFunction,
-  IRInstruction,
   IRMemoryRef,
-  IRRegister,
   MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.ts";
@@ -30,49 +27,30 @@ export class MemoryLiftingPass implements OptimizationPass {
 
   apply(fn: IRFunction): void {
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
-    let changed = true;
-    let iterations = 0;
-    while (changed && iterations < 10) {
-      changed = false;
-      iterations++;
-      for (const block of fn.basicBlocks.values()) {
-        changed = this.liftInBlock(block) || changed;
-      }
-    }
+    for (const block of fn.basicBlocks.values()) this.liftInBlock(block);
   }
 
   /** Perform peephole lifting within a single block */
-  private liftInBlock(block: IRBasicBlock): boolean {
-    let changed = false;
-    const instructions = block.instructions;
+  private liftInBlock(block: IRBasicBlock): void {
     // Map from memory key to last stored expression
     const memMap = new Map<string, IRExpression>();
 
-    for (let i = 0; i < instructions.length; i++) {
-      const inst = instructions[i];
-      if (inst.expr instanceof AssignExpression) {
-        const dst = inst.expr.dst;
-        const src = inst.expr.src;
-        if (dst instanceof MemoryExpression) {
-          const key = this.getMemoryKey(dst.memref);
-          if (key) {
-            memMap.set(key, src);
-          }
-        } else if (dst instanceof RegisterExpression) {
-          // If assigning to register, check if it's a load
-          if (src instanceof MemoryExpression) {
-            const key = this.getMemoryKey(src.memref);
-            if (key && memMap.has(key)) {
-              // Replace load with the stored value
-              inst.expr.src = memMap.get(key)!;
-              changed = true;
-              this.log.debug(`Lifted load at ${inst.addr.toString(16)}`);
-            }
-          }
+    for (const inst of block.instructions) {
+      if (!(inst.expr instanceof AssignExpression)) continue;
+      const { dst, src } = inst.expr;
+      if (dst instanceof MemoryExpression) {
+        const key = this.getMemoryKey(dst.memref);
+        if (key) memMap.set(key, src);
+      } else if (
+        dst instanceof RegisterExpression && src instanceof MemoryExpression
+      ) {
+        const key = this.getMemoryKey(src.memref);
+        if (key && memMap.has(key)) {
+          inst.expr.src = memMap.get(key)!;
+          this.log.debug(`Lifted load at ${inst.addr.toString(16)}`);
         }
       }
     }
-    return changed;
   }
 
   /** Get a key for memory reference, only for stack slots */
