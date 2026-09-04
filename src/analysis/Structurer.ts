@@ -578,10 +578,13 @@ export class Structurer {
     if (GlobalConfig.getBoolean("deadcode") !== false) {
       this.prologueFilter.dropInstrumentationCounters(reduced);
     }
+    const managedCode = irf.callsPreserveRegisters === true ||
+      irf.javascriptVm === "hermes";
     if (
       this.ifElseSynthesizer.inlineReturnRegions(
         reduced,
         effectiveGotoInlineLimit,
+        !managedCode,
       )
     ) {
       // Each duplicated `return rax` now sits behind its own producer.

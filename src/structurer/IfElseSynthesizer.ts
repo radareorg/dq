@@ -37,7 +37,16 @@ export class IfElseSynthesizer {
    * any copy left unreachable is pruned afterwards. Turns the goto/label
    * soup of merged call tails into plain structured arms.
    */
-  inlineReturnRegions(stmts: AstNode[], maxStatements = 5): boolean {
+  /**
+   * `continuePastArm`: let a region that runs off the end of an if-arm
+   * continue with the parent's tail (gcc merges arms into one return).
+   * Managed-code idiom recovery (Kotlin `when`) needs those gotos intact.
+   */
+  inlineReturnRegions(
+    stmts: AstNode[],
+    maxStatements = 5,
+    continuePastArm = true,
+  ): boolean {
     if (maxStatements <= 0) return false;
     maxStatements = Math.floor(maxStatements);
     let changed = false;
@@ -53,6 +62,7 @@ export class IfElseSynthesizer {
             stmts,
             (site.list[site.idx] as GotoNode).target,
             maxStatements,
+            continuePastArm,
           ),
         }))
         .map((entry) => {
@@ -401,6 +411,7 @@ export class IfElseSynthesizer {
     stmts: AstNode[],
     target: number,
     maxStatements: number,
+    continuePastArm = true,
   ): AstNode[] | undefined {
     const landing = this.findLandingStatement(stmts, target);
     if (!landing) return undefined;
@@ -410,6 +421,7 @@ export class IfElseSynthesizer {
     // statements after that if in the parent list.
     let list = landing.list;
     let index = landing.index;
+    let continued = false;
     while (list) {
       for (; index < list.length; index++) {
         const s = list[index];
@@ -422,15 +434,23 @@ export class IfElseSynthesizer {
           s.kind !== AstKind.Assignment &&
           s.kind !== AstKind.ExprStmt &&
           s.kind !== AstKind.VariableDecl &&
-          (s.kind !== AstKind.If || this.containsNonlocalControl(s))
+          (s.kind !== AstKind.If || continued ||
+            this.containsNonlocalControl(s))
         ) {
           return undefined;
         }
+      }
+      // Only a plain statement tail continues past its arm: a region with
+      // nested conditionals is a shape later idiom recovery may still need
+      // (Kotlin `when` range checks).
+      if (!continuePastArm || out.some((s) => s.kind === AstKind.If)) {
+        return undefined;
       }
       const next = this.continuationAfter(stmts, list);
       if (!next) return undefined;
       list = next.list;
       index = next.index;
+      continued = true;
     }
     return undefined;
   }
@@ -736,10 +756,12 @@ export class IfElseSynthesizer {
         idx > i && candidate.addrRange[0] >= branch.target
       );
       if (targetIdx <= i + 1) continue;
-      // A target strictly inside one of the skipped statements enters it
-      // midway (an if/else arm); that is no skip of the whole statement.
+      // A target strictly inside a skipped if/else enters one of its arms
+      // midway; that is no skip of the whole statement. (A switch's default
+      // arm is the natural landing for skipping its dispatch.)
       if (
         stmts.slice(i + 1, targetIdx).some((s) =>
+          s.kind === AstKind.If &&
           s.addrRange[0] < branch.target && branch.target < s.addrRange[1]
         )
       ) {

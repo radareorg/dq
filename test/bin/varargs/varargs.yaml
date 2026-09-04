@@ -3,7 +3,7 @@
 # reach the callee.
 program: varargs.c
 cflags: [-O1]
-status: broken
+broken-on: darwin # passes with gcc x86-64; clang arm64 spills the varargs differently
 checks:
   - has: "sum %d"
   - matches: '(sum|_sum)\s*\(\s*3'
