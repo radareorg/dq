@@ -1,9 +1,5 @@
 name: CI
 
-# Keep R2V in sync with CI_R2V in test/Makefile
-env:
-  R2V: 6.2.0
-
 on:
   push:
   pull_request:
@@ -20,7 +16,7 @@ jobs:
       - name: Install radare2
         uses: radareorg/github-actions@v3
         with:
-          version: ${{ env.R2V }}
+          from-git: true
 
       - name: Install r2frida
         run: r2pm -Uci r2frida
@@ -46,7 +42,7 @@ jobs:
       - name: Install radare2
         uses: radareorg/github-actions@v3
         with:
-          version: ${{ env.R2V }}
+          from-git: true
 
       - name: Install r2frida
         run: r2pm -Uci r2frida
