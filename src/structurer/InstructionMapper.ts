@@ -7,6 +7,7 @@ import {
   ConditionalEffectExpression,
   ConditionalExpression,
   ConstantExpression,
+  instructionExprs,
   instructionHasUnknownEffect,
   IRBasicBlock,
   IRConstant,
@@ -267,7 +268,7 @@ export class InstructionMapper {
 
     // The dispatch jump of a recovered switch (`jmp rax`, `br x16`) is
     // spelled by the switch statement itself, not as a pseudo-call.
-    if ((inst as any).opType === "switch" && bb?.switchOp) return undefined;
+    if (bb?.switchOp?.addr === inst.addr) return undefined;
 
     if (inst.expr instanceof ConditionalEffectExpression) {
       if (this.isConditionalStatusEffect(inst.expr)) return undefined;
@@ -642,20 +643,31 @@ export class InstructionMapper {
         if (parsed) return parsed.value;
         return undefined;
       }
-      if (!(prev.expr instanceof AssignExpression)) continue;
-      const dst = prev.expr.dst;
-      if (!(dst instanceof RegisterExpression)) continue;
-      const rname = dst.register.name;
-      if (matches(rname)) {
+      // A multi-effect instruction (x86 `xchg` lifts to a swap) may define
+      // the register in any of its effects, not only the last one.
+      const effects = instructionExprs(prev);
+      for (let e = effects.length - 1; e >= 0; e--) {
+        const effect = effects[e];
+        if (!(effect instanceof AssignExpression)) continue;
+        const dst = effect.dst;
+        if (!(dst instanceof RegisterExpression)) continue;
+        const rname = dst.register.name;
+        if (!matches(rname)) continue;
         // Map at the producer's program point: scanning back from the ret
         // itself would see epilogue register restores (e.g. "ldp x20, x19")
         // and lose constant bases such as adrp page addresses.
         this.ctx.exprMapper.updateContext({ currentInstruction: prev });
-        const mapped = this.ctx.exprMapper.mapExpr(prev.expr.src);
+        const mapped = this.ctx.exprMapper.mapExpr(effect.src);
         this.ctx.exprMapper.updateContext({ currentInstruction: undefined });
+        // Inlining a producer whose inputs are rewritten before the return
+        // (`eax = ebx; ebx = swap; ret`) would read the new values: keep
+        // the register, its assignment statement carries the value.
+        if (this.readsRewrittenBefore(mapped, insts, j, e, idx)) {
+          return this.ctx.exprMapper.mapOperand(dst.register);
+        }
         return this.resolveInPlaceUpdate(
           mapped,
-          prev.expr,
+          effect,
           insts,
           j,
           stopAtControlFlow,
@@ -664,6 +676,37 @@ export class InstructionMapper {
       }
     }
     return undefined;
+  }
+
+  /**
+   * Whether a register read by `value` is assigned after effect `effectIdx`
+   * of instruction `from` and before instruction `until`.
+   */
+  private readsRewrittenBefore(
+    value: ExprNode,
+    insts: IRInstruction[],
+    from: number,
+    effectIdx: number,
+    until: number,
+  ): boolean {
+    const arch = this.ctx.callArgRecovery.archModel();
+    const reads = [...variableReadNames(value)].filter((name) =>
+      arch.isRegister(name)
+    );
+    if (reads.length === 0) return false;
+    for (let k = from; k < until; k++) {
+      const effects = instructionExprs(insts[k]);
+      for (let e = k === from ? effectIdx + 1 : 0; e < effects.length; e++) {
+        const effect = effects[e];
+        if (!(effect instanceof AssignExpression)) continue;
+        const dst = effect.dst;
+        if (!(dst instanceof RegisterExpression)) continue;
+        if (reads.some((name) => arch.sameRegister(name, dst.register.name))) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -1272,6 +1315,19 @@ export class InstructionMapper {
 
     const memory = inst.operands?.find((op) => op instanceof IRMemoryRef);
     if (!(memory instanceof IRMemoryRef)) return undefined;
+    // `lea rdx, [rip + X]` names the absolute address end + X; keep the
+    // flag/table name that address carries instead of `rip + X`.
+    if (
+      memory.base && !memory.index &&
+      this.ctx.callArgRecovery.archModel().isProgramCounter(memory.base.name) &&
+      typeof memory.offset === "number"
+    ) {
+      return this.ctx.exprMapper.mapExpr(
+        new ConstantExpression(
+          new IRConstant(inst.endAddr + memory.offset, 64),
+        ),
+      );
+    }
     const mapped = this.ctx.exprMapper.mapOperand(memory) as ExprNode;
     if (mapped instanceof MemExpr) return mapped.expr;
     return new UnaryExpr(

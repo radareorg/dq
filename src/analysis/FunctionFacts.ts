@@ -381,10 +381,15 @@ function recoverSwitchExpressionFact(
   // AT or BEFORE the dispatch, nearest first — a first-match scan over
   // the whole block can grab an unrelated compare in merged blocks.
   const anchor = (block as any).switchOp?.addr as number | undefined;
-  const dispatch = instructionsBeforeDispatch(block, anchor).find((inst) =>
-    inst.addr === anchor && (inst as any).opType === "switch"
-  );
-  const selector = dispatch?.operands?.[0];
+  const dispatch = block.instructions.find((inst) => inst.addr === anchor);
+  // The lifted `rip = rax` names the selector regardless of how the
+  // disassembler spells the dispatch (`notrack jmp rax`, `br x16`).
+  const jump = dispatch?.expr instanceof AssignExpression
+    ? dispatch.expr.src
+    : undefined;
+  const selector = jump instanceof RegisterExpression
+    ? jump.register
+    : dispatch?.operands?.[0];
   if (selector instanceof IRRegister) {
     return expressionFromRegister(
       block,

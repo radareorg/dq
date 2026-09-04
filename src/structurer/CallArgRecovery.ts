@@ -497,6 +497,19 @@ export class CallArgRecovery {
   }
 
   /**
+   * How many fixed parameters the callee declares, excluding a variadic
+   * `...` slot; undefined when the signature is unknown.
+   */
+  calleeFixedArity(callInst: IRInstruction | undefined): number | undefined {
+    const sig = this.calleeSignature(callInst);
+    if (!sig || !Array.isArray(sig.args)) return undefined;
+    const variadic = sig.args.findIndex((a: any) =>
+      String(a?.type ?? "").includes("...") || String(a?.name ?? "") === "..."
+    );
+    return variadic >= 0 ? variadic : sig.args.length;
+  }
+
+  /**
    * Whether the parameter at the given index may hold a pointer. Unknown
    * signatures, unknown types and varargs slots stay permissive; a scalar
    * type like `int` forbids rendering the argument as a string address.

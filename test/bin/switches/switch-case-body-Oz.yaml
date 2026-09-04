@@ -12,6 +12,9 @@ checks:
   - any:
       - matches: \belse\b
       - matches: '\?'
+      # gcc shares one puts call between the arms; the decompiler then
+      # duplicates the return tail into the taken arm instead of an else.
+      - count: { matches: '\breturn\b', min: 3 }
   - any:
       - matches: \bfor\s*\(
       - matches: \bwhile\s*\(

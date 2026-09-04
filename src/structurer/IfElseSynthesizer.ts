@@ -11,6 +11,7 @@ import {
   BlockNode,
   cloneAst,
   ContinueNode,
+  ExprNode,
   GotoNode,
   IfNode,
   LoopNode,
@@ -54,6 +55,14 @@ export class IfElseSynthesizer {
             maxStatements,
           ),
         }))
+        .map((entry) => {
+          this.log.debug(
+            `return-region for goto 0x${
+              (entry.site.list[entry.site.idx] as GotoNode).target.toString(16)
+            }: ${entry.region ? entry.region.length + " stmts" : "none"}`,
+          );
+          return entry;
+        })
         .filter((entry): entry is typeof entry & { region: AstNode[] } =>
           entry.region !== undefined &&
           !entry.region.includes(entry.site.list[entry.site.idx])
@@ -80,6 +89,133 @@ export class IfElseSynthesizer {
    * is a branch arm ending in an implicit continue. Inline the tail plus
    * an explicit continue, then prune the copy left unreachable.
    */
+  /**
+   * Move a tail region only one goto reaches (nothing falls into it: the
+   * statement before it returns or jumps away) to that goto. gcc lays out
+   * a cold case's loop after the function's returns and enters it with a
+   * forward jump; unlike return-tail inlining this duplicates nothing, so
+   * no size limit applies.
+   */
+  relocateSingleEntryTails(stmts: AstNode[]): boolean {
+    let changed = false;
+    for (let pass = 0; pass < 8; pass++) {
+      const sites: Array<{ list: AstNode[]; idx: number }> = [];
+      this.collectGotoSites(stmts, sites);
+      const targets = sites.map((site) =>
+        (site.list[site.idx] as GotoNode).target
+      );
+      let moved = false;
+      for (const site of sites) {
+        const jump = site.list[site.idx] as GotoNode;
+        if (targets.filter((t) => t === jump.target).length !== 1) continue;
+        const landing = this.findLandingStatement(stmts, jump.target);
+        if (!landing || landing.list === site.list) continue;
+        const { list, index } = landing;
+        const before = list[index - 1];
+        if (
+          index === 0 || !before ||
+          (before.kind !== AstKind.Return && before.kind !== AstKind.Goto &&
+            before.kind !== AstKind.Throw)
+        ) {
+          continue;
+        }
+        // The region runs to the end of its list; no other goto may land
+        // inside it (its statements would then have two entries).
+        const region = list.slice(index);
+        const regionStart = region[0].addrRange[0];
+        const regionEnd = Math.max(...region.map((s) => s.addrRange[1]));
+        const otherEntry = targets.some((t) =>
+          t !== jump.target && t >= regionStart && t < regionEnd
+        );
+        if (otherEntry || region.some((s) => this.containsStatement(s, jump))) {
+          continue;
+        }
+        list.splice(index, region.length);
+        site.list.splice(site.idx, 1, ...region);
+        moved = true;
+        changed = true;
+        break;
+      }
+      if (!moved) break;
+    }
+    return changed;
+  }
+
+  private containsStatement(root: AstNode, needle: AstNode): boolean {
+    if (root === needle) return true;
+    for (const child of childStatementLists(root)) {
+      if (child.some((stmt) => this.containsStatement(stmt, needle))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * `if (A) goto X; if (B) {T} else {X: E}` tests a short-circuit
+   * condition: `if (!A && B) {T} else {E}`. Landing on the then-arm
+   * instead reads `if (A || B) {T} else {E}`.
+   */
+  synthesizeShortCircuits(stmts: AstNode[], root: AstNode[] = stmts): boolean {
+    let changed = false;
+    for (let i = 0; i < stmts.length; i++) {
+      for (const child of childStatementLists(stmts[i])) {
+        changed = this.synthesizeShortCircuits(child, root) || changed;
+      }
+      const guard = stmts[i];
+      const test = stmts[i + 1];
+      if (!test || guard.kind !== AstKind.If || test.kind !== AstKind.If) {
+        continue;
+      }
+      const jump = this.singleGotoBranch(guard);
+      if (!jump) continue;
+      const landing = this.findLandingStatement(root, jump.target);
+      const arms = test as IfNode;
+      if (!landing || landing.index !== 0) continue;
+      const armList = landing.list;
+      const lands = armList === arms.thenBlock.statements
+        ? "then"
+        : armList === arms.elseBlock?.statements
+        ? "else"
+        : undefined;
+      if (!lands) continue;
+      const sites: Array<{ list: AstNode[]; idx: number }> = [];
+      this.collectGotoSites(root, sites);
+      const others = sites.filter((site) =>
+        (site.list[site.idx] as GotoNode).target === jump.target
+      );
+      if (others.length !== 1) continue;
+      const range: AddrRange = [guard.addrRange[0], test.addrRange[1]];
+      const a = (guard as IfNode).condition;
+      let condition: ExprNode | undefined;
+      if (lands === "else") {
+        const notA = invertCondition(a, true);
+        if (!notA) continue;
+        condition = new BinaryExpr(
+          range,
+          BinaryOperator.LogAnd,
+          notA,
+          arms.condition,
+        );
+      } else {
+        condition = new BinaryExpr(
+          range,
+          BinaryOperator.LogOr,
+          a,
+          arms.condition,
+        );
+      }
+      stmts.splice(
+        i,
+        2,
+        new IfNode(range, condition, arms.thenBlock, arms.elseBlock),
+      );
+      changed = true;
+      i--;
+    }
+    return changed;
+  }
+
   inlineLoopContinueRegions(stmts: AstNode[]): boolean {
     let changed = false;
     for (const stmt of stmts) {
@@ -99,22 +235,26 @@ export class IfElseSynthesizer {
   private inlineContinueRegionsInBody(body: AstNode[]): boolean {
     const sites: Array<{ list: AstNode[]; idx: number }> = [];
     this.collectGotoSites(body, sites);
+    // Lists whose end is the end of the loop body: falling off them is a
+    // `continue`. The body itself, and the last statement's own tails.
+    const tails = new Set<AstNode[]>();
+    const markTails = (list: AstNode[]): void => {
+      tails.add(list);
+      const last = list[list.length - 1];
+      if (last && last.kind !== AstKind.Loop) {
+        for (const child of childStatementLists(last)) markTails(child);
+      }
+    };
+    markTails(body);
     let changed = false;
     for (const site of sites.reverse()) {
       const jump = site.list[site.idx] as GotoNode;
-      const start = body.findIndex((s) =>
-        typeof s.addrRange?.[0] === "number" && s.addrRange[0] >= jump.target
-      );
-      if (start < 0) continue;
-      // The landing statement must be the globally nearest match (the
-      // real target may be nested deeper) and not the goto's own list.
-      if (
-        this.nearestStatementAddr(body, jump.target) !==
-          body[start].addrRange[0]
-      ) {
-        continue;
-      }
-      const region = body.slice(start);
+      const landing = this.findLandingStatement(body, jump.target);
+      if (!landing || !tails.has(landing.list)) continue;
+      const list = landing.list;
+      const start = landing.index;
+      if (list === site.list && start > site.idx) continue;
+      const region = list.slice(start);
       if (region.length === 0 || region.includes(jump)) continue;
       if (
         region.length > 4 ||
@@ -206,20 +346,21 @@ export class IfElseSynthesizer {
         continue;
       }
       if (stmt.kind === AstKind.If) {
-        const nextAddr = stmts[i + 1]?.addrRange?.[0];
+        const next = stmts[i + 1];
         const node = stmt as IfNode;
         for (const arm of [node.thenBlock, node.elseBlock]) {
           const list = arm?.statements;
           const last = list?.[list.length - 1];
           // The target may sit in a gap (its leading instructions were
-          // prologue or spill noise): it is fallthrough when the nearest
-          // remaining statement at or after it is the one following the if.
-          if (
-            last?.kind === AstKind.Goto &&
-            typeof nextAddr === "number" &&
-            this.nearestStatementAddr(root, (last as GotoNode).target) ===
-              nextAddr
-          ) {
+          // prologue or spill noise): it is fallthrough when the statement
+          // the goto lands on IS the one following the if, not one nested
+          // inside it (an else-body that happens to start the if's range).
+          if (last?.kind !== AstKind.Goto || !next) continue;
+          const landing = this.findLandingStatement(
+            root,
+            (last as GotoNode).target,
+          );
+          if (landing && landing.list === stmts && landing.index === i + 1) {
             list!.pop();
             changed = true;
           }
@@ -265,27 +406,66 @@ export class IfElseSynthesizer {
     if (!landing) return undefined;
     const out: AstNode[] = [];
     let cost = 0;
-    for (
-      let i = landing.index;
-      i < landing.list.length && cost < maxStatements;
-      i++
-    ) {
-      const s = landing.list[i];
-      const statementCost = this.statementTreeSize(s);
-      if (cost + statementCost > maxStatements) return undefined;
-      out.push(s);
-      cost += statementCost;
-      if (s.kind === AstKind.Return || s.kind === AstKind.Throw) return out;
-      if (
-        s.kind !== AstKind.Assignment &&
-        s.kind !== AstKind.ExprStmt &&
-        s.kind !== AstKind.VariableDecl &&
-        (s.kind !== AstKind.If || this.containsNonlocalControl(s))
-      ) {
-        return undefined;
+    // A region that runs off the end of an if-arm continues with the
+    // statements after that if in the parent list.
+    let list = landing.list;
+    let index = landing.index;
+    while (list) {
+      for (; index < list.length; index++) {
+        const s = list[index];
+        const statementCost = this.statementTreeSize(s);
+        if (cost + statementCost > maxStatements) return undefined;
+        out.push(s);
+        cost += statementCost;
+        if (s.kind === AstKind.Return || s.kind === AstKind.Throw) return out;
+        if (
+          s.kind !== AstKind.Assignment &&
+          s.kind !== AstKind.ExprStmt &&
+          s.kind !== AstKind.VariableDecl &&
+          (s.kind !== AstKind.If || this.containsNonlocalControl(s))
+        ) {
+          return undefined;
+        }
       }
+      const next = this.continuationAfter(stmts, list);
+      if (!next) return undefined;
+      list = next.list;
+      index = next.index;
     }
     return undefined;
+  }
+
+  /**
+   * Where control goes after falling off the end of `list`: the statement
+   * following the if that owns it. Loop bodies and switch cases continue
+   * elsewhere and yield nothing.
+   */
+  private continuationAfter(
+    root: AstNode[],
+    list: AstNode[],
+  ): { list: AstNode[]; index: number } | undefined {
+    const find = (
+      parent: AstNode[],
+    ): { list: AstNode[]; index: number } | undefined => {
+      for (let i = 0; i < parent.length; i++) {
+        const stmt = parent[i];
+        if (stmt.kind === AstKind.If) {
+          const node = stmt as IfNode;
+          if (
+            node.thenBlock.statements === list ||
+            node.elseBlock?.statements === list
+          ) {
+            return { list: parent, index: i + 1 };
+          }
+        }
+        for (const child of childStatementLists(stmt)) {
+          const found = find(child);
+          if (found) return found;
+        }
+      }
+      return undefined;
+    };
+    return find(root);
   }
 
   /** Count nested statements so one large structured node cannot evade caps. */
@@ -556,6 +736,15 @@ export class IfElseSynthesizer {
         idx > i && candidate.addrRange[0] >= branch.target
       );
       if (targetIdx <= i + 1) continue;
+      // A target strictly inside one of the skipped statements enters it
+      // midway (an if/else arm); that is no skip of the whole statement.
+      if (
+        stmts.slice(i + 1, targetIdx).some((s) =>
+          s.addrRange[0] < branch.target && branch.target < s.addrRange[1]
+        )
+      ) {
+        continue;
+      }
 
       const firstBodyAddr = stmts[i + 1].addrRange[0];
       if (
@@ -777,7 +966,10 @@ export class IfElseSynthesizer {
       const elseBlock = new BlockNode(region.elseRange, region.elseStmts);
       const ifNode = new IfNode(
         [
-          Math.min(region.thenRange[0], region.elseRange[0]),
+          // The statement begins at its branch, not at the lowest arm
+          // address (a goto can land inside an arm without landing here).
+          branchInst?.addr ??
+            Math.min(region.thenRange[0], region.elseRange[0]),
           Math.max(region.thenRange[1], region.elseRange[1]),
         ],
         condNode,

@@ -525,7 +525,7 @@ export class CallSiteAnalyzer {
     // never touched as its own parameters (`call add_one` right at entry
     // passes argc through rdi).
     const arity = jni?.argumentCount ??
-      this.ctx.callArgRecovery.callableParamTypes(callInst)?.length;
+      this.ctx.callArgRecovery.calleeFixedArity(callInst);
     if (arity) {
       this.seedUntouchedEntryArguments(
         found,
@@ -535,6 +535,13 @@ export class CallSiteAnalyzer {
       );
     }
     if (found.size > 0) provenance.push("register-defs");
+    this.log.debug(
+      `recoverCallArgs: scanned ${
+        [...found].map(([reg, arg]) =>
+          `${reg}=${arg?.name ?? arg?.value ?? String(arg)}`
+        ).join(",")
+      }`,
+    );
 
     const consumedAddrs = new Set<number>();
     this.recoverCallResultArgument(
@@ -1579,6 +1586,33 @@ export class CallSiteAnalyzer {
     provenance: CallSiteProvenance[],
     consumedAddrs?: Set<number>,
   ): void {
+    // An argument spelled as a register that merely copied the previous
+    // call's result (`swap = eax` in an `xchg` right after the call) is
+    // that result too.
+    for (const [reg, expr] of found) {
+      if (!(expr instanceof VarRefExpr)) continue;
+      const copied = this.callResultCopiedTo(expr.name, callIdx);
+      this.log.debug(
+        `call-result copy for ${reg}=${expr.name}: ${
+          copied ? "0x" + copied.addr.toString(16) : "none"
+        }`,
+      );
+      if (!copied) continue;
+      const fact = (copied as any).callSiteFact as CallSiteFact | undefined;
+      const name = fact?.target || this.callTargetName(copied) || "<unknown>";
+      found.set(
+        reg,
+        fact?.returnValue ||
+          new CallExpr(
+            [copied.addr, copied.endAddr],
+            name,
+            fact ? [...fact.args] : [],
+          ),
+      );
+      provenance.push("call-result");
+      consumedAddrs?.add(copied.addr);
+    }
+
     const retReg = argRegNames.find((reg) =>
       this.ctx.callArgRecovery.isReturnRegister(reg)
     );
@@ -1601,6 +1635,40 @@ export class CallSiteAnalyzer {
     found.set(retReg, call);
     provenance.push("call-result");
     consumedAddrs?.add(prevCall.addr);
+  }
+
+  /**
+   * The call whose result register was copied into `register` by the very
+   * next instruction, when nothing rewrote `register` since.
+   */
+  private callResultCopiedTo(
+    register: string,
+    callIdx: number,
+  ): IRInstruction | undefined {
+    const recovery = this.ctx.callArgRecovery;
+    if (!recovery.archModel().isRegister(register)) return undefined;
+    for (let j = callIdx - 1; j >= Math.max(0, callIdx - 20); j--) {
+      const inst = this.ctx.currentInsts[j];
+      if (instructionHasUnknownEffect(inst)) return undefined;
+      if (inst.opcode === IROpcode.Call || inst.isCall()) return undefined;
+      for (const effect of instructionExprs(inst)) {
+        if (
+          !(effect instanceof AssignExpression) ||
+          !(effect.dst instanceof RegisterExpression) ||
+          !recovery.sameRegister(effect.dst.register.name, register)
+        ) {
+          continue;
+        }
+        const src = effect.src;
+        const previous = this.ctx.currentInsts[j - 1];
+        return src instanceof RegisterExpression &&
+            recovery.isReturnRegister(src.register.name) && previous &&
+            (previous.opcode === IROpcode.Call || previous.isCall())
+          ? previous
+          : undefined;
+      }
+    }
+    return undefined;
   }
 
   private findPreviousCallResult(

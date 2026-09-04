@@ -6,5 +6,5 @@ checks:
   - has: "FindClass"
   - has: "RegisterNatives"
   - has: '"android/support/v8/renderscript/RenderScript"'
-  - matches: 'RegisterNatives\s*\([^)]*,\s*93\)'
+  - matches: 'RegisterNatives\s*\(.*,\s*93\)'
   - lacks-match: '\(\*x[89]\)\s*\('

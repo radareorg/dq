@@ -1506,8 +1506,21 @@ export class PrologueEpilogueFilter {
       const reads = new Set<string>();
       this.collectReadNames(stmt, reads);
       if (reads.has(name)) return true;
+      if (stmt.kind === AstKind.Goto) {
+        // Control continues at the target: follow it within this list,
+        // and treat a jump out of the list as a possible read.
+        const target = (stmt as any).target;
+        const landing = typeof target === "number"
+          ? stmts.findIndex((s, idx) =>
+            idx !== i && typeof s.addrRange?.[0] === "number" &&
+            s.addrRange[0] >= target
+          )
+          : -1;
+        if (landing < 0 || landing <= i) return true;
+        i = landing - 1;
+        continue;
+      }
       if (
-        stmt.kind === AstKind.Goto ||
         stmt.kind === AstKind.Return ||
         stmt.kind === AstKind.Throw ||
         stmt.kind === AstKind.Break ||

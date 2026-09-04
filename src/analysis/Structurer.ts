@@ -557,6 +557,8 @@ export class Structurer {
       irf.javascriptVm === "hermes",
     );
     this.trace("synthesizeForwardBranches", reduced);
+    this.ifElseSynthesizer.synthesizeShortCircuits(reduced);
+    this.trace("synthesizeShortCircuits", reduced);
     if (irf.javascriptVm === "hermes") {
       this.ifElseSynthesizer.synthesizeEscapingArmBranches(reduced);
       this.trace("synthesizeEscapingArmBranches", reduced);
@@ -587,6 +589,8 @@ export class Structurer {
       this.trace("inlineReturnRegions", reduced);
       this.prologueFilter.removeCallsConsumedByReturn(reduced);
     }
+    this.ifElseSynthesizer.relocateSingleEntryTails(reduced);
+    this.trace("relocateSingleEntryTails", reduced);
     this.ifElseSynthesizer.inlineLoopContinueRegions(reduced);
     this.trace("inlineLoopContinueRegions", reduced);
     this.ifElseSynthesizer.dropFallthroughGotos(reduced);
