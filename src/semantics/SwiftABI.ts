@@ -4,11 +4,14 @@
 
 import {
   AstKind,
+  BinaryExpr,
   ConditionalExpr,
   ConstExpr,
   ExprNode,
 } from "../ast/HighLevelAST.ts";
 import type { TypeInfo } from "../ir/IR.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
+import type { ArchModel } from "../arch/ArchUtils.ts";
 import { swiftStringTypeInfo } from "./SwiftTypes.ts";
 
 const WORD_BITS = 64;
@@ -145,6 +148,68 @@ export function combineSwiftSmallStringReturn(
     : undefined;
 }
 
+/**
+ * The register through which a Swift callee receives the address of an
+ * indirect (memory) result. arm64 reserves x8 for it; other targets are not
+ * modelled and yield undefined.
+ */
+export function swiftIndirectResultRegister(
+  arch: Pick<ArchModel, "isRegister" | "isLinkRegister">,
+): string | undefined {
+  return arch.isRegister("x8") && arch.isLinkRegister("x30") ? "x8" : undefined;
+}
+
+/** Which word of a two-word Swift String an expression denotes. */
+export type SwiftStringWord = "lo" | "hi";
+
+/**
+ * Fold the inlined word-wise `String == "literal"` check back into one
+ * comparison. Equality against a small-string literal compiles to
+ * `cmp lo, K1; ccmp hi, K2, 0, eq` and recovers as
+ * `(lo == K1) && (hi == K2)` (either order, either operand order). When
+ * `wordOf` identifies both words of one value and `constantOf` resolves both
+ * literal halves, the halves decode to the literal and the result is
+ * `value == "literal"`; any other shape yields undefined.
+ */
+export function foldSwiftStringEquality(
+  condition: ExprNode,
+  wordOf: (expr: ExprNode) => SwiftStringWord | undefined,
+  constantOf: (expr: ExprNode) => ConstExpr | undefined,
+  value: () => ExprNode,
+): ExprNode | undefined {
+  if (condition.kind !== AstKind.Binary) return undefined;
+  const conjunction = condition as BinaryExpr;
+  if (conjunction.op !== BinaryOperator.LogAnd) return undefined;
+  const halves = new Map<SwiftStringWord, ConstExpr>();
+  for (const side of [conjunction.left, conjunction.right]) {
+    if (side.kind !== AstKind.Binary) return undefined;
+    const equality = side as BinaryExpr;
+    if (equality.op !== BinaryOperator.Eq) return undefined;
+    const operands = [equality.left, equality.right];
+    const word = operands.map(wordOf).findIndex((w) => w !== undefined);
+    if (word < 0) return undefined;
+    const literal = constantOf(operands[1 - word]);
+    if (!literal) return undefined;
+    halves.set(wordOf(operands[word])!, literal);
+  }
+  const data = halves.get("lo");
+  const discriminator = halves.get("hi");
+  if (!data || !discriminator) return undefined;
+  if (
+    typeof data.value === "string" || typeof discriminator.value === "string"
+  ) {
+    return undefined;
+  }
+  const text = decodeSwiftSmallString(data.value, discriminator.value);
+  if (text === undefined) return undefined;
+  return new BinaryExpr(
+    condition.addrRange,
+    BinaryOperator.Eq,
+    value(),
+    new ConstExpr(condition.addrRange, text, swiftStringTypeInfo()),
+  );
+}
+
 /** Number of scalar ABI words occupied by a direct Swift return value. */
 export function swiftABIReturnWordCount(
   type: Pick<TypeInfo, "name" | "size"> | undefined,
@@ -159,7 +224,10 @@ export function swiftABIReturnWordCount(
 
 function integerValue(value: number | bigint): bigint | undefined {
   if (typeof value === "bigint") return value;
-  return Number.isSafeInteger(value) ? BigInt(value) : undefined;
+  // An immediate above 2^53 may reach the AST as a double; its low bytes are
+  // then already lost, and decoding the rounded value simply fails the
+  // printable-byte check instead of guessing.
+  return Number.isInteger(value) ? BigInt(value) : undefined;
 }
 
 function unsignedWord(value: number | bigint): bigint | undefined {

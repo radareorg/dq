@@ -15,6 +15,9 @@ checks:
           - count: { matches: '\bif\s*\(', min: 3 }
           - count: { matches: '\belse\b', min: 2 }
       - count: { matches: '\?', min: 3 }
-      - count: { matches: '(\bif\s*\(|\?)', min: 3 } # gcc: two ifs + one cmov ternary
+      - count: {
+          matches: '(\bif\s*\(|\?)',
+          min: 3,
+        } # gcc: two ifs + one cmov ternary
   - lacks: "goto"
   - lacks: "label_"

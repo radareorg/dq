@@ -13,6 +13,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   ExprNode,
+  ExprStmtNode,
   IfNode,
   LoopNode,
   MemberAccessExpr,
@@ -30,12 +31,42 @@ import {
   forEachStatementList,
   replaceVariableReads,
   rewriteExpressions,
+  someAst,
   variableReadNames,
+  variableWrite,
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { UnaryOperator } from "../ir/IRTypes.ts";
+import {
+  decodeSwiftSmallString,
+  foldSwiftStringEquality,
+  SwiftStringWord,
+} from "../semantics/SwiftABI.ts";
+
+/**
+ * How a Swift callee hands back an indirect (memory) result: the caller
+ * passes the result slot's address in `register` and reads the words back
+ * from the slot and, for a two-word String, the slot one word above it.
+ */
+export interface SwiftIndirectResult {
+  register: string;
+  /** The named stack slot one word above `slot`, when r2 has one. */
+  nextWord: (slot: string) => string | undefined;
+}
+
+/**
+ * True for a stack slot r2 named automatically from its frame offset:
+ * `var_10h`, `arg_20h`, the ESIL clobber pass's `var_clob_8h`, the kind
+ * suffix it adds when an sp- and a bp-relative slot share an offset
+ * (`var_bp_8h`, `var_sp_8h`), and the `_2`, `_3` duplicate suffixes.
+ */
+export function isAutoNamedSlot(name: string): boolean {
+  return /^(?:var|arg)(?:_clob)?(?:_(?:sp|bp))?_[0-9a-f]+h(?:_\d+)?$/i.test(
+    name,
+  );
+}
 
 /**
  * Handles post-processing fixups on the AST.
@@ -665,46 +696,24 @@ export class AstFixup {
    * preceding payload constant decodes to that many printable bytes.
    */
   foldSwiftSmallStringArgs(stmts: AstNode[]): void {
-    const mask64 = (1n << 64n) - 1n;
-    const toU64 = (v: any): bigint | undefined =>
-      typeof v === "number" && Number.isFinite(v)
-        ? BigInt(Math.trunc(v)) & mask64
-        : typeof v === "bigint"
-        ? v & mask64
-        : undefined;
-    const decode = (u: bigint): string | undefined => {
-      let big = u;
-      let out = "";
-      while (big > 0n) {
-        const b = Number(big & 0xffn);
-        big >>= 8n;
-        if (b === 0) break;
-        if (b < 0x20 || b > 0x7e) return undefined;
-        out += String.fromCharCode(b);
-      }
-      return big === 0n && out.length >= 1 ? out : undefined;
-    };
     walkAst(stmts, (node) => {
-      if (node.kind === AstKind.Call) {
-        const args: any[] = (node as CallExpr).args;
-        for (let i = 0; i + 1 < args.length; i++) {
-          const disc = toU64((args[i + 1] as any)?.value);
-          const payload = toU64((args[i] as any)?.value);
-          if (
-            disc === undefined || payload === undefined ||
-            args[i].kind !== AstKind.Const || args[i + 1].kind !== AstKind.Const
-          ) {
-            continue;
-          }
-          const top = (disc >> 56n) & 0xffn;
-          if (top < 0xe0n || top > 0xefn) continue; // not a discriminator
-          const len = Number(top & 0x0fn);
-          const text = decode(payload);
-          if (!text || text.length !== len || len > 8) continue;
-          (args[i] as ConstExpr).value = payload as any; // keep for provenance
-          (args[i] as any).asciiComment = text;
-          args.splice(i + 1, 1); // drop the discriminator half
+      if (node.kind !== AstKind.Call) return;
+      const args = (node as CallExpr).args;
+      for (let i = 0; i + 1 < args.length; i++) {
+        const data = args[i];
+        const discriminator = args[i + 1];
+        if (
+          data.kind !== AstKind.Const || discriminator.kind !== AstKind.Const
+        ) {
+          continue;
         }
+        const payload = (data as ConstExpr).value;
+        const tag = (discriminator as ConstExpr).value;
+        if (typeof payload === "string" || typeof tag === "string") continue;
+        const text = decodeSwiftSmallString(payload, tag);
+        if (text === undefined) continue;
+        (data as any).asciiComment = text; // the raw value stays for provenance
+        args.splice(i + 1, 1); // drop the discriminator half
       }
     });
   }
@@ -763,9 +772,16 @@ export class AstFixup {
    * source in the same statement list feeds the call; ambiguity (two sources,
    * or a wrapper-selecting csel) leaves the call untouched.
    */
-  resolveSwiftPropertyAccessors(stmts: AstNode[]): void {
+  resolveSwiftPropertyAccessors(
+    stmts: AstNode[],
+    indirect?: SwiftIndirectResult,
+  ): void {
     const isGetter = (n: any): boolean =>
       n?.kind === AstKind.Call && /wrappedValue.*g_?$/.test(String(n.func));
+    // A getter whose value is not consumed in place returned it through
+    // memory (a generic wrappedValue getter): see connectIndirectGetter.
+    const isBareGetter = (stmt: AstNode): boolean =>
+      stmt.kind === AstKind.ExprStmt && isGetter((stmt as ExprStmtNode).expr);
     // A `<target> = self._field` source: its value is a bare self member.
     const fieldSourceOf = (stmt: AstNode): MemberAccessExpr | undefined => {
       const value = stmt.kind === AstKind.Assignment
@@ -821,11 +837,26 @@ export class AstFixup {
     const walk = (list: AstNode[]) => {
       let pending: MemberAccessExpr | undefined;
       let ambiguous = false;
-      for (const stmt of list) {
+      for (let i = 0; i < list.length; i++) {
+        const stmt = list[i];
         // Substitute using the field source seen earlier in THIS list, before
         // recording this statement's own source.
-        if (pending && !ambiguous && substitute(stmt, pending) > 0) {
-          pending = undefined;
+        if (pending && !ambiguous) {
+          if (indirect && isBareGetter(stmt)) {
+            const source = pending;
+            const removed = this.connectIndirectGetter(
+              list,
+              i,
+              () => projected(source),
+              indirect,
+            );
+            if (removed > 0) {
+              pending = undefined;
+              i -= removed; // the next statement moved up to i - removed + 1
+              continue;
+            }
+          }
+          if (substitute(stmt, pending) > 0) pending = undefined;
         }
         for (const child of childStatementLists(stmt)) walk(child);
         const src = fieldSourceOf(stmt);
@@ -836,6 +867,144 @@ export class AstFixup {
       }
     };
     walk(stmts);
+  }
+
+  /**
+   * Indirect-result form of the getter connection. A generic `wrappedValue`
+   * getter returns through memory: the caller parks the result slot's address
+   * in the indirect-result register, calls, then reads the words back:
+   *
+   *   x8 = &var_20h; getter(); x20 = var_28h; x2 = var_20h;
+   *   if ((x2 == K1) && (x20 == K2)) ...
+   *
+   * Bind the slot pair to the field the getter reads and rewrite its readers:
+   * the two-word compare against a small-string literal folds to
+   * `self.field == "literal"`, an adjacent `(lo, hi)` call-argument pair
+   * becomes the field, and any other read of the low word reads the field.
+   * The binding ends at the first write to either slot, including its address
+   * escaping (a setter reuses the same temporary). Returns the number of
+   * statements removed (the address setup and the call), 0 when the shape
+   * does not match.
+   */
+  private connectIndirectGetter(
+    list: AstNode[],
+    callIdx: number,
+    field: () => MemberAccessExpr,
+    indirect: SwiftIndirectResult,
+  ): number {
+    // The result slot: the nearest preceding `x8 = &slot`, separated from
+    // the call only by plain register writes (argument setup).
+    let setupIdx = -1;
+    let lo: string | undefined;
+    for (let j = callIdx - 1; j >= 0 && callIdx - j <= 4; j--) {
+      const write = variableWrite(list[j]);
+      if (!write || containsCall(list[j])) break;
+      const value = write.value as ExprNode | undefined;
+      if (
+        write.name === indirect.register &&
+        value?.kind === AstKind.Unary &&
+        (value as UnaryExpr).op === UnaryOperator.AddressOf &&
+        (value as UnaryExpr).operand.kind === AstKind.VarRef
+      ) {
+        setupIdx = j;
+        lo = ((value as UnaryExpr).operand as VarRefExpr).name;
+        break;
+      }
+    }
+    if (setupIdx < 0 || lo === undefined) return 0;
+    const words = new Map<string, SwiftStringWord>([[lo, "lo"]]);
+    const hi = indirect.nextWord(lo);
+    if (hi !== undefined) words.set(hi, "hi");
+    list.splice(callIdx, 1);
+    list.splice(setupIdx, 1);
+    this.rewriteIndirectResultReads(list, setupIdx, words, field);
+    return 2;
+  }
+
+  private rewriteIndirectResultReads(
+    list: AstNode[],
+    start: number,
+    words: Map<string, SwiftStringWord>,
+    field: () => MemberAccessExpr,
+  ): void {
+    const slots = Array.from(words.keys());
+    const wordOf = (expr: ExprNode): SwiftStringWord | undefined =>
+      expr.kind === AstKind.VarRef
+        ? words.get((expr as VarRefExpr).name)
+        : undefined;
+    const slotDies = (stmt: AstNode): boolean =>
+      someAst(stmt, (node) =>
+        (node.kind === AstKind.Assignment &&
+          (node as AssignmentNode).target.kind === AstKind.VarRef &&
+          slots.includes(
+            ((node as AssignmentNode).target as VarRefExpr).name,
+          )) ||
+        (node.kind === AstKind.VariableDecl &&
+          slots.includes((node as VariableDeclNode).name)) ||
+        (node.kind === AstKind.Unary &&
+          (node as UnaryExpr).op === UnaryOperator.AddressOf &&
+          (node as UnaryExpr).operand.kind === AstKind.VarRef &&
+          slots.includes(((node as UnaryExpr).operand as VarRefExpr).name)));
+    for (let k = start; k < list.length; k++) {
+      const stmt = list[k];
+      // A register copy of a word carries the word along and stays as it is
+      // (dead once its readers are rewritten); any other write to a tracked
+      // register drops it.
+      const write = variableWrite(stmt);
+      if (write && !slots.includes(write.name)) {
+        const word = write.value ? wordOf(write.value as ExprNode) : undefined;
+        if (word) {
+          words.set(write.name, word);
+          continue;
+        }
+        words.delete(write.name);
+      }
+      if (stmt.kind === AstKind.If) {
+        const node = stmt as IfNode;
+        const folded = foldSwiftStringEquality(
+          node.condition as ExprNode,
+          wordOf,
+          (expr) => this.reachingConstant(list, k, expr),
+          field,
+        );
+        if (folded) node.condition = folded;
+      }
+      if (slotDies(stmt)) break;
+      walkAst(stmt, (node) => {
+        if (node.kind !== AstKind.Call) return;
+        const args = (node as CallExpr).args;
+        for (let a = 0; a + 1 < args.length; a++) {
+          if (wordOf(args[a]) === "lo" && wordOf(args[a + 1]) === "hi") {
+            args.splice(a, 2, field());
+          }
+        }
+      });
+      for (const [name, word] of words) {
+        if (word === "lo") replaceVariableReads(stmt, name, () => field());
+      }
+    }
+  }
+
+  /** The constant a same-list read carries, through plain register copies. */
+  private reachingConstant(
+    list: AstNode[],
+    at: number,
+    expr: ExprNode,
+  ): ConstExpr | undefined {
+    if (expr.kind === AstKind.Const) return expr as ConstExpr;
+    if (expr.kind !== AstKind.VarRef) return undefined;
+    const name = (expr as VarRefExpr).name;
+    for (let j = at - 1; j >= 0; j--) {
+      const stmt = list[j];
+      const write = variableWrite(stmt);
+      if (write?.name === name) {
+        return write.value?.kind === AstKind.Const
+          ? (write.value as ConstExpr)
+          : undefined;
+      }
+      if (!write && childStatementLists(stmt).length > 0) return undefined;
+    }
+    return undefined;
   }
 
   /**
@@ -1009,8 +1178,7 @@ export class AstFixup {
         // r2 also reports auto-named stack/clobber slots as register-width
         // integers. Those are ABI display guesses, even though they came from
         // afvj; named/debug locals remain authoritative.
-        const autoWidthFact = !!fact &&
-          /^(?:var|var_clob)_[0-9a-f]+h$/i.test(name) &&
+        const autoWidthFact = !!fact && isAutoNamedSlot(name) &&
           /^u?int(?:8|16|32|64|128)_t$/.test(fact.name);
         if (!fact || autoWidthFact) (vd as any).weakType = true;
         stmts.unshift(vd);

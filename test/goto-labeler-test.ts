@@ -106,3 +106,37 @@ assert(
   gapLabelIdx >= 0 &&
     gapThen.statements[gapLabelIdx + 1]?.addrRange[0] === 0x150,
 );
+
+// Tail duplication (inlined return regions) copies higher-addressed
+// statements in front of a lower-addressed label target:
+//   if (c) goto label_140; A(0x130); [copy of 0x1f4..0x1fc: ...; return;]
+//   B(0x150) ...
+// The label must land before B (the nearest later address), not before the
+// copied return region that merely comes first in list order.
+const dupList: any[] = [
+  new IfNode(
+    [0x120, 0x128],
+    new BinaryExpr(
+      [0, 0],
+      BinaryOperator.Eq,
+      new VarRefExpr([0, 0], "x"),
+      new ConstExpr([0, 0], 0),
+    ),
+    new BlockNode([0x124, 0x128], [new GotoNode([0x124, 0x128], 0x140)]),
+  ),
+  assign(0x130),
+  assign(0x1f4), // inlined copy of the return region
+  assign(0x1f8),
+  assign(0x150), // label_140 belongs immediately before this
+  assign(0x160),
+];
+const dupRoot = new BlockNode([0x120, 0x200], dupList);
+new GotoLabeler().labelGotos(dupRoot);
+const dupLabelIdx = dupList.findIndex((s) =>
+  s.kind === AstKind.Label && (s as LabelNode).name === "label_140"
+);
+assert(
+  "gap-target label follows the nearest later address, not list order",
+  dupLabelIdx >= 0 && dupList[dupLabelIdx + 1]?.addrRange[0] === 0x150 &&
+    dupList[dupLabelIdx - 1]?.addrRange[0] === 0x1f8,
+);

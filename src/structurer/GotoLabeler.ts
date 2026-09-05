@@ -74,7 +74,20 @@ export class GotoLabeler {
       return true;
     }
 
-    const nextIdx = stmts.findIndex((stmt) => stmt.addrRange[0] > target);
+    // The target sits in an address gap. Statement lists are not strictly
+    // address-ordered: tail duplication (inlined return regions) copies
+    // higher-addressed statements in front of lower-addressed ones, so the
+    // first statement past the target may be such a copy. The label belongs
+    // before the nearest later address instead.
+    let nextIdx = -1;
+    for (let i = 0; i < stmts.length; i++) {
+      const addr = stmts[i].addrRange[0];
+      if (
+        addr > target && (nextIdx < 0 || addr < stmts[nextIdx].addrRange[0])
+      ) {
+        nextIdx = i;
+      }
+    }
     this.insertAt(stmts, nextIdx >= 0 ? nextIdx : stmts.length, target, name);
     placed.add(name);
     return true;

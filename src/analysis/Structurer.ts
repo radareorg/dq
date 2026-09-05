@@ -5,6 +5,7 @@
 // IRInstructions into AST statements.
 // -----------------------------------------------------------------------------
 
+import { swiftIndirectResultRegister } from "../semantics/SwiftABI.ts";
 import {
   AssignExpression,
   ConstantExpression,
@@ -521,36 +522,53 @@ export class Structurer {
     this.trace("reduceToMeaningful", reduced);
     // Name frame-object addresses via the function's sp-relative variable
     // table: `(sp + 32)` reads as `&var_20h` once a slot sits there.
-    {
-      const spVariables = new Map<number, string>();
-      try {
-        for (
-          const variable of (this.r2 as any)?.getFunctionVars?.(irf.addr) ?? []
+    const spVariables = new Map<number, string>();
+    try {
+      for (
+        const variable of (this.r2 as any)?.getFunctionVars?.(irf.addr) ?? []
+      ) {
+        const ref = (variable as any)?.ref;
+        if (
+          ref && typeof ref === "object" &&
+          this.callArgRecovery.archModel().isStackPointer(ref.base) &&
+          typeof ref.offset === "number" &&
+          typeof (variable as any).name === "string"
         ) {
-          const ref = (variable as any)?.ref;
-          if (
-            ref && typeof ref === "object" &&
-            this.callArgRecovery.archModel().isStackPointer(ref.base) &&
-            typeof ref.offset === "number" &&
-            typeof (variable as any).name === "string"
-          ) {
-            spVariables.set(ref.offset, (variable as any).name);
-          }
+          spVariables.set(ref.offset, (variable as any).name);
         }
-      } catch (_) {
-        // Variable facts are an enhancement; their absence changes nothing.
       }
-      if (spVariables.size > 0) {
-        this.astFixup.resolveStackAddresses(
-          reduced,
-          (name) => this.callArgRecovery.archModel().isStackPointer(name),
-          (offset) => spVariables.get(offset),
-        );
-      }
+    } catch (_) {
+      // Variable facts are an enhancement; their absence changes nothing.
+    }
+    if (spVariables.size > 0) {
+      this.astFixup.resolveStackAddresses(
+        reduced,
+        (name) => this.callArgRecovery.archModel().isStackPointer(name),
+        (offset) => spVariables.get(offset),
+      );
     }
     // Connect Swift @State getter calls to the field they read before the now
-    // unread field copies are dropped by dead-code elimination.
-    this.astFixup.resolveSwiftPropertyAccessors(reduced);
+    // unread field copies are dropped by dead-code elimination. A generic
+    // getter returns through the indirect-result register into a named
+    // slot pair; the sp-relative table locates the second word.
+    const indirectRegister = swiftIndirectResultRegister(
+      this.callArgRecovery.archModel(),
+    );
+    const slotOffsets = new Map(
+      Array.from(spVariables, ([offset, name]) => [name, offset]),
+    );
+    this.astFixup.resolveSwiftPropertyAccessors(
+      reduced,
+      indirectRegister === undefined ? undefined : {
+        register: indirectRegister,
+        nextWord: (slot) => {
+          const offset = slotOffsets.get(slot);
+          return offset === undefined ? undefined : spVariables.get(
+            offset + this.callArgRecovery.archModel().stackSlotSize(),
+          );
+        },
+      },
+    );
     this.trace("resolveSwiftPropertyAccessors", reduced);
     this.ifElseSynthesizer.synthesizeForwardBranches(
       reduced,

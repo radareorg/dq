@@ -4,12 +4,17 @@ import {
   BinaryExpr,
   ConditionalExpr,
   ConstExpr,
+  ExprNode,
+  MemberAccessExpr,
+  VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import {
   combineSwiftSmallStringReturn,
   decodeSwiftSmallString,
+  foldSwiftStringEquality,
   swiftABIReturnWordCount,
+  swiftIndirectResultRegister,
 } from "../src/semantics/SwiftABI.ts";
 import { swiftStringTypeInfo } from "../src/semantics/SwiftTypes.ts";
 
@@ -157,5 +162,104 @@ assert(
   "an unknown return layout stays unknown",
   swiftABIReturnWordCount(undefined) === undefined,
 );
+
+// -- indirect result register --------------------------------------------------
+assert(
+  "arm64 passes an indirect result through x8",
+  swiftIndirectResultRegister({
+    isRegister: (name) => /^x\d+$/.test(String(name)),
+    isLinkRegister: (name) => name === "x30",
+  }) === "x8",
+);
+assert(
+  "x86-64 has no modelled indirect result register",
+  swiftIndirectResultRegister({
+    isRegister: (name) => name === "rax" || name === "rdi",
+    isLinkRegister: () => false,
+  }) === undefined,
+);
+
+// -- word-wise String equality ---------------------------------------------------
+{
+  const [lo, hi] = smallString("password123");
+  const wordOf = (expr: ExprNode) => {
+    const name = expr instanceof VarRefExpr ? expr.name : "";
+    return name === "x2"
+      ? "lo" as const
+      : name === "x20"
+      ? "hi" as const
+      : undefined;
+  };
+  const constants = new Map<string, ConstExpr>([
+    ["x22", new ConstExpr(range, lo as any)],
+    ["x21", new ConstExpr(range, hi as any)],
+  ]);
+  const constantOf = (expr: ExprNode) =>
+    expr instanceof ConstExpr
+      ? expr
+      : expr instanceof VarRefExpr
+      ? constants.get(expr.name)
+      : undefined;
+  const value = () =>
+    new MemberAccessExpr(range, new VarRefExpr(range, "self"), "password");
+  const eq = (left: string, right: string) =>
+    new BinaryExpr(
+      range,
+      BinaryOperator.Eq,
+      new VarRefExpr(range, left),
+      new VarRefExpr(range, right),
+    );
+  // (x2 == K1) && (x20 == K2), the ccmp shape, with the literal on either side.
+  const folded = foldSwiftStringEquality(
+    new BinaryExpr(
+      range,
+      BinaryOperator.LogAnd,
+      eq("x2", "x22"),
+      eq("x21", "x20"),
+    ),
+    wordOf,
+    constantOf,
+    value,
+  );
+  assert(
+    "both halves of a two-word compare fold to one String equality",
+    folded instanceof BinaryExpr && folded.op === BinaryOperator.Eq &&
+      folded.left instanceof MemberAccessExpr &&
+      folded.right instanceof ConstExpr && folded.right.value === "password123",
+  );
+  assert(
+    "a compare that reads the same word twice is not a String equality",
+    foldSwiftStringEquality(
+      new BinaryExpr(
+        range,
+        BinaryOperator.LogAnd,
+        eq("x2", "x22"),
+        eq("x2", "x21"),
+      ),
+      wordOf,
+      constantOf,
+      value,
+    ) === undefined,
+  );
+  assert(
+    "a compare against non-literal words is left alone",
+    foldSwiftStringEquality(
+      new BinaryExpr(
+        range,
+        BinaryOperator.LogAnd,
+        eq("x2", "x9"),
+        eq("x20", "x10"),
+      ),
+      wordOf,
+      constantOf,
+      value,
+    ) === undefined,
+  );
+  assert(
+    "a single-word compare is not a String equality",
+    foldSwiftStringEquality(eq("x2", "x22"), wordOf, constantOf, value) ===
+      undefined,
+  );
+}
 
 console.log("swift-abi: all assertions passed");

@@ -21,12 +21,13 @@ import {
   SwitchNode,
   ThrowNode,
   TryNode,
+  UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { AstFixup } from "../src/structurer/AstFixup.ts";
 import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
 
@@ -244,6 +245,21 @@ assert(
   autoLocalStmts[0] instanceof VariableDeclNode &&
     (autoLocalStmts[0] as any).weakType === true,
 );
+
+// r2 spells same-offset kind clashes and duplicates as `var_bp_8h`,
+// `var_sp_8h`, `var_0h_2`; those are auto names with the same weak width.
+for (const name of ["var_bp_8h", "var_sp_10h", "var_0h_2", "arg_20h"]) {
+  const stmts: any[] = [new ReturnNode([0, 1], new VarRefExpr([0, 0], name))];
+  fixup.ensureLocalDeclarations(
+    stmts,
+    new Map([["frame:fp:-8", name]]),
+    () => TypeInfo.integer(64),
+  );
+  assert(
+    `auto-named ${name} width local retains weak type provenance`,
+    stmts[0] instanceof VariableDeclNode && (stmts[0] as any).weakType === true,
+  );
+}
 
 const namedLocalStmts: any[] = [
   new ReturnNode([0, 1], new VarRefExpr([0, 0], "count")),
@@ -514,6 +530,131 @@ assert(
     "getter with no field source stays a call",
     lone.left.kind === AstKind.Call,
   );
+
+  // Indirect result: `x8 = &var_20h; getter(); x20 = var_28h; x2 = var_20h;
+  // if ((x2 == K1) && (x20 == K2)) ...; compare(K1, K2, var_20h, var_28h, 0)`
+  // binds the slot pair to the field: the two-word compare becomes
+  // `self.password == "password123"` and the (lo, hi) argument pair the field.
+  const packed = (text: string): bigint => {
+    let value = 0n;
+    for (let i = 0; i < text.length; i++) {
+      value |= BigInt(text.charCodeAt(i)) << BigInt(i * 8);
+    }
+    return value;
+  };
+  const k1 = packed("password");
+  const k2 = packed("123") | (BigInt(0xe0 | 11) << 56n);
+  const indirect = {
+    register: "x8",
+    nextWord: (slot: string) => slot === "var_20h" ? "var_28h" : undefined,
+  };
+  const wordCompare = new IfNode(
+    r,
+    new BinaryExpr(
+      r,
+      BinaryOperator.LogAnd,
+      new BinaryExpr(
+        r,
+        BinaryOperator.Eq,
+        new VarRefExpr(r, "x2"),
+        new VarRefExpr(r, "x22"),
+      ),
+      new BinaryExpr(
+        r,
+        BinaryOperator.Eq,
+        new VarRefExpr(r, "x20"),
+        new VarRefExpr(r, "x21"),
+      ),
+    ),
+    new BlockNode(r, []),
+  );
+  const slowCompare = new CallExpr(r, "stringCompare", [
+    new ConstExpr(r, k1 as any),
+    new ConstExpr(r, k2 as any),
+    new VarRefExpr(r, "var_20h"),
+    new VarRefExpr(r, "var_28h"),
+    new ConstExpr(r, 0),
+  ]);
+  const setter = new CallExpr(r, "sym.imp.SwiftUI.State.wrappedValue_...s_", [
+    new UnaryExpr(r, UnaryOperator.AddressOf, new VarRefExpr(r, "var_20h")),
+  ]);
+  const afterSetter = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "x3"),
+    new VarRefExpr(r, "var_20h"),
+  );
+  const stmts3: any[] = [
+    new AssignmentNode(
+      r,
+      new VarRefExpr(r, "x21"),
+      new ConstExpr(r, k2 as any),
+    ),
+    new AssignmentNode(
+      r,
+      new VarRefExpr(r, "x22"),
+      new ConstExpr(r, k1 as any),
+    ),
+    new VariableDeclNode(r, "q0", { name: "int128_t" } as any, selfField()),
+    new AssignmentNode(
+      r,
+      new VarRefExpr(r, "x8"),
+      new UnaryExpr(r, UnaryOperator.AddressOf, new VarRefExpr(r, "var_20h")),
+    ),
+    new ExprStmtNode(r, getter()),
+    new AssignmentNode(
+      r,
+      new VarRefExpr(r, "x20"),
+      new VarRefExpr(r, "var_28h"),
+    ),
+    new AssignmentNode(
+      r,
+      new VarRefExpr(r, "x2"),
+      new VarRefExpr(r, "var_20h"),
+    ),
+    wordCompare,
+    new AssignmentNode(r, new VarRefExpr(r, "x0"), slowCompare),
+    new ExprStmtNode(r, setter), // the slot's address escapes: binding ends
+    afterSetter,
+  ];
+  new AstFixup().resolveSwiftPropertyAccessors(stmts3, indirect);
+  assert(
+    "indirect getter: address setup and bare call are removed",
+    stmts3.length === 9 &&
+      !stmts3.some((s) =>
+        s.kind === AstKind.ExprStmt &&
+        (s as ExprStmtNode).expr.kind === AstKind.Call &&
+        /g_$/.test(String(((s as ExprStmtNode).expr as CallExpr).func))
+      ) &&
+      !stmts3.some((s) =>
+        s.kind === AstKind.Assignment &&
+        ((s as AssignmentNode).target as VarRefExpr).name === "x8"
+      ),
+  );
+  const folded = wordCompare.condition as BinaryExpr;
+  assert(
+    "indirect getter: two-word compare folds to self.field == literal",
+    folded.op === BinaryOperator.Eq &&
+      folded.left instanceof MemberAccessExpr &&
+      (folded.left as MemberAccessExpr).member === "password" &&
+      folded.right instanceof ConstExpr &&
+      (folded.right as ConstExpr).value === "password123",
+  );
+  assert(
+    "indirect getter: (lo, hi) argument pair becomes the field",
+    slowCompare.args.length === 4 &&
+      slowCompare.args[2] instanceof MemberAccessExpr &&
+      (slowCompare.args[2] as MemberAccessExpr).member === "password",
+  );
+  assert(
+    "indirect getter: word copies into registers stay raw for dead-code removal",
+    (stmts3[3] as AssignmentNode).value instanceof VarRefExpr &&
+      ((stmts3[3] as AssignmentNode).value as VarRefExpr).name === "var_28h",
+  );
+  assert(
+    "indirect getter: a read after the slot's address escapes is not the field",
+    afterSetter.value instanceof VarRefExpr &&
+      (afterSetter.value as VarRefExpr).name === "var_20h",
+  );
 }
 
 // -- parameter-copy propagation stops at call clobbers -----------------------
@@ -618,6 +759,27 @@ assert(
   assert(
     "the folded arg carries the decoded string",
     (call.args[0] as any).asciiComment === "OK",
+  );
+
+  // A literal longer than 8 bytes spans both words: the payload word holds
+  // the first 8 bytes, the discriminator word the tail plus 0xE0|len.
+  const packedTail = (text: string): bigint => {
+    let value = 0n;
+    for (let i = 0; i < text.length; i++) {
+      value |= BigInt(text.charCodeAt(i)) << BigInt(i * 8);
+    }
+    return value;
+  };
+  const long = new CallExpr(r, "stringCompare", [
+    new ConstExpr(r, packedTail("password") as any),
+    new ConstExpr(r, (packedTail("123") | (BigInt(0xeb) << 56n)) as any),
+    new VarRefExpr(r, "other"),
+  ]);
+  new AstFixup().foldSwiftSmallStringArgs([new ExprStmtNode(r, long)]);
+  assert(
+    "a two-word small-string literal folds to one arg",
+    long.args.length === 2 &&
+      (long.args[0] as any).asciiComment === "password123",
   );
 
   // A plain two-int call is left untouched (no discriminator).
