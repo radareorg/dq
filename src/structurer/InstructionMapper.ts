@@ -4,6 +4,7 @@
 import { fortifiedCall } from "../semantics/Fortify.ts";
 import {
   AssignExpression,
+  BinaryOpExpression,
   ConditionalEffectExpression,
   ConditionalExpression,
   ConstantExpression,
@@ -861,12 +862,10 @@ export class InstructionMapper {
     if (!code) return undefined;
 
     const dstReg = this.operandName(inst.operands?.[0]);
-    const trueReg = this.operandName(inst.operands?.[1]);
-    const falseReg = this.operandName(inst.operands?.[2]) || dstReg;
-    if (!dstReg || !trueReg || !falseReg) return undefined;
-    const condition = this.buildConditionFromRecentCmp(inst, code);
-    if (!condition) return undefined;
-
+    if (!dstReg) return undefined;
+    // The arms of the arithmetic forms (`cset Rd, cc` = `csinc Rd, wzr, wzr,
+    // !cc`) come from the lifted ESIL: r2 lists only the destination (and
+    // for cinc/cinv/cneg one source) as structured operands.
     const mnemonic = String((inst as any).mnemonic || "").toLowerCase();
     const needsLiftedArms = [
       "csinc",
@@ -881,10 +880,16 @@ export class InstructionMapper {
         inst.expr.src instanceof ConditionalExpression
       ? inst.expr.src
       : undefined;
+    const trueReg = this.operandName(inst.operands?.[1]);
+    const falseReg = this.operandName(inst.operands?.[2]) || dstReg;
+    if (!lifted && (!trueReg || !falseReg)) return undefined;
+    const condition = this.buildConditionFromRecentCmp(inst, code);
+    if (!condition) return undefined;
+
     const trueExpr = lifted
       ? this.ctx.exprMapper.mapExpr(lifted.whenTrue)
-      : this.resolveRegisterValueBefore(trueReg, inst) ||
-        new VarRefExpr(range, trueReg);
+      : this.resolveRegisterValueBefore(trueReg!, inst) ||
+        new VarRefExpr(range, trueReg!);
     const falseExpr = lifted
       ? this.ctx.exprMapper.mapExpr(lifted.whenFalse)
       : this.resolveRegisterValueBefore(falseReg, inst) ||
@@ -923,10 +928,14 @@ export class InstructionMapper {
       if (instructionHasUnknownEffect(prev)) return undefined;
       const cmp = this.parseCmp(prev);
       if (!cmp) continue;
-      const left = this.cmpOperandExpr(cmp.left);
+      const left = cmp.writesResult
+        ? this.preSubtractionOperand(cmp.left, prev)
+        : this.cmpOperandExpr(cmp.left);
       const rightValue = this.operandNumber(cmp.right);
       const right = rightValue !== undefined
         ? new ConstExpr([prev.addr, prev.endAddr], rightValue as any)
+        : cmp.writesResult
+        ? this.preSubtractionOperand(cmp.right, prev)
         : this.ctx.exprMapper.mapOperand(cmp.right);
       const zero = new ConstExpr([prev.addr, prev.endAddr], 0 as any);
       const unsigned = (
@@ -1065,11 +1074,71 @@ export class InstructionMapper {
     return undefined;
   }
 
-  private parseCmp(inst: IRInstruction): { left: any; right: any } | undefined {
-    if (inst.opcode !== IROpcode.Cmp || inst.operands?.length < 2) {
-      return undefined;
+  /**
+   * The two values a flag setter compares: `cmp a, b`, or a subtraction that
+   * keeps its result (`subs Rd,Rn,Rm`, x86 `sub a, b`), which sets the flags
+   * exactly like the compare of its operands while also overwriting the
+   * destination.
+   */
+  private parseCmp(
+    inst: IRInstruction,
+  ): { left: any; right: any; writesResult?: boolean } | undefined {
+    const operands = inst.operands ?? [];
+    if (inst.opcode === IROpcode.Cmp) {
+      return operands.length >= 2
+        ? { left: operands[0], right: operands[1] }
+        : undefined;
     }
-    return { left: inst.operands[0], right: inst.operands[1] };
+    if (
+      inst.setsFlags && inst.expr instanceof AssignExpression &&
+      inst.expr.src instanceof BinaryOpExpression &&
+      inst.expr.src.op === BinaryOperator.Sub && operands.length >= 2
+    ) {
+      const three = operands.length >= 3;
+      return {
+        left: three ? operands[1] : operands[0],
+        right: three ? operands[2] : operands[1],
+        writesResult: true,
+      };
+    }
+    return undefined;
+  }
+
+  /**
+   * An operand of a result-keeping subtraction as it was BEFORE the
+   * subtraction overwrote its destination: the one-step reaching definition
+   * when that is a memory load or a constant (`ldr w8, [i]; subs w8, w8, w9`
+   * compares `i`), else the register itself.
+   */
+  private preSubtractionOperand(op: any, subtraction: IRInstruction): any {
+    const name = this.operandName(op);
+    const idx = this.ctx.currentInsts.indexOf(subtraction);
+    if (name && idx >= 0) {
+      for (let i = idx - 1; i >= Math.max(0, idx - 8); i--) {
+        const prev = this.ctx.currentInsts[i];
+        if (instructionHasUnknownEffect(prev)) break;
+        if (!(prev.expr instanceof AssignExpression)) continue;
+        const dst = prev.expr.dst;
+        if (
+          !(dst instanceof RegisterExpression) ||
+          !this.ctx.callArgRecovery.registerWriteDefines(
+            dst.register.name,
+            name,
+          )
+        ) {
+          continue;
+        }
+        const value = prev.expr.src;
+        if (
+          value instanceof MemoryExpression ||
+          value instanceof ConstantExpression
+        ) {
+          return this.ctx.exprMapper.mapExpr(value);
+        }
+        break;
+      }
+    }
+    return this.cmpOperandExpr(op);
   }
 
   private cmpOperandExpr(op: any): any {

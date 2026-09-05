@@ -9,7 +9,7 @@ checks:
   - has: "blue"
   - has: "white"
   - lacks: "goto"
-  - any:
-      - count: { matches: '\?', min: 3 }
-      - matches: \bswitch\s*\(
-      - count: { matches: '\bif\s*\(', min: 3 } # gcc emits a compare chain
+  # Three decisions pick among four literals: a ternary chain, a switch, an
+  # if-chain (gcc), or clang 15's guard for the default case plus a table
+  # over the rest (`if (c == 3) ...; c == 0 ? : c == 1 ? :`).
+  - count: { matches: '(\?|\bswitch\s*\(|\bif\s*\()', min: 3 }

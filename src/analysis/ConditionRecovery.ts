@@ -3,6 +3,7 @@ import { invertCondition as invertComparison } from "../ast/Condition.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalExpression,
   ConstantExpression,
   IRConstant,
   IRInstruction,
@@ -483,6 +484,12 @@ export class ConditionRecovery {
     if (normalized === "cbz" || normalized === "cbnz") {
       const reg = branch.operands?.[0];
       if (!reg) return undefined;
+      const materialized = this.materializedCondition(branch, reg);
+      if (materialized) {
+        return normalized === "cbnz"
+          ? materialized
+          : invertComparison(materialized) as BinaryExpr | undefined;
+      }
       return new BinaryExpr(
         [branch.addr, branch.endAddr],
         normalized === "cbz" ? BinaryOperator.Eq : BinaryOperator.Ne,
@@ -497,6 +504,14 @@ export class ConditionRecovery {
         return undefined;
       }
       const range: [number, number] = [branch.addr, branch.endAddr];
+      if (bit === 0) {
+        const materialized = this.materializedCondition(branch, reg);
+        if (materialized) {
+          return normalized === "tbnz"
+            ? materialized
+            : invertComparison(materialized) as BinaryExpr | undefined;
+        }
+      }
       const width = typeof (reg as any).size === "number" &&
           (reg as any).size > 0
         ? (reg as any).size
@@ -538,6 +553,56 @@ export class ConditionRecovery {
       );
     }
     return undefined;
+  }
+
+  /**
+   * A zero or bit-0 test of a register that a `cset` (`cond ? 1 : 0`) just
+   * materialized from the flags is that cset's comparison: clang -O0 spells
+   * `i < count` as `subs; cset w8, ge; tbnz w8, 0, exit`. The register must
+   * reach the branch untouched from the cset, and the cset's own flag setter
+   * supplies the operands.
+   */
+  private materializedCondition(
+    branch: IRInstruction,
+    reg: any,
+  ): BinaryExpr | undefined {
+    const name = typeof reg?.name === "string" ? reg.name : undefined;
+    const branchIdx = this.insts.indexOf(branch);
+    if (!name || branchIdx < 0) return undefined;
+    for (let i = branchIdx - 1; i >= Math.max(0, branchIdx - 4); i--) {
+      const inst = this.insts[i];
+      if (
+        !(inst?.expr instanceof AssignExpression) ||
+        !(inst.expr.dst instanceof RegisterExpression) ||
+        !this.sameWordRegister(inst.expr.dst.register.name, name)
+      ) {
+        continue;
+      }
+      const value = inst.expr.src;
+      if (
+        inst.opcode !== IROpcode.Cmov ||
+        !(value instanceof ConditionalExpression) ||
+        !this.isConstantOf(value.whenTrue, 1) ||
+        !this.isConstantOf(value.whenFalse, 0)
+      ) {
+        return undefined;
+      }
+      return this.conditionForConsumer(i);
+    }
+    return undefined;
+  }
+
+  /** arm64 w8/x8 name one register; other names must match exactly. */
+  private sameWordRegister(left: string, right: string): boolean {
+    if (left === right) return true;
+    const a = left.match(/^[wx](\d+)$/);
+    const b = right.match(/^[wx](\d+)$/);
+    return !!a && !!b && a[1] === b[1];
+  }
+
+  private isConstantOf(expr: unknown, value: number): boolean {
+    return expr instanceof ConstantExpression &&
+      Number(expr.constant?.value) === value;
   }
 
   /**

@@ -4,10 +4,17 @@
 import { ConditionRecovery } from "../src/analysis/ConditionRecovery.ts";
 import { ConstExpr, VarRefExpr } from "../src/ast/HighLevelAST.ts";
 import {
+  AssignExpression,
+  BinaryOpExpression,
+  ConditionalExpression,
+  ConstantExpression,
   IRConstant,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
   IRRegister,
+  MemoryExpression,
+  RegisterExpression,
 } from "../src/ir/IR.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -94,3 +101,124 @@ assert(
   "cbnz preserves taken and fallthrough targets",
   cbnzFact?.trueTarget === 0x2010 && cbnzFact?.falseTarget === 0x2004,
 );
+
+// -- a zero test of a cset result is that cset's comparison -------------------
+// clang -O0 spells `i < count` as
+//   ldr w8, [i]; ldr w9, [count]; subs w8, w8, w9; cset w8, ge; tbnz w8, 0, exit
+// The branch tests the materialized flag, so its condition is the compare the
+// cset read (`i >= count`), with the operands from before the subs overwrote
+// w8; tbz/cbz branch on the negation.
+{
+  const w8 = reg("w8");
+  const w9 = reg("w9");
+  const slotI = new IRMemoryRef(reg("sp"), 0xc, undefined, 1, 32);
+  const slotCount = new IRMemoryRef(reg("sp"), 0x14, undefined, 1, 32);
+  const load = (addr: number, dst: IRRegister, slot: IRMemoryRef) =>
+    new IRInstruction(
+      addr,
+      addr + 4,
+      IROpcode.Assign,
+      [dst, slot],
+      new AssignExpression(
+        new RegisterExpression(dst),
+        new MemoryExpression(slot),
+      ),
+      undefined,
+      "ldr",
+    );
+  const subs = new IRInstruction(
+    0x2008,
+    0x200c,
+    IROpcode.Invalid,
+    [w8, w8, w9],
+    new AssignExpression(
+      new RegisterExpression(w8),
+      new BinaryOpExpression(
+        "-",
+        new RegisterExpression(w8),
+        new RegisterExpression(w9),
+      ),
+    ),
+    undefined,
+    "subs",
+  );
+  subs.setsFlags = true;
+  const cset = new IRInstruction(
+    0x200c,
+    0x2010,
+    IROpcode.Cmov,
+    [w8],
+    new AssignExpression(
+      new RegisterExpression(w8),
+      new ConditionalExpression(
+        new BinaryOpExpression(
+          "^",
+          new RegisterExpression(reg("vf")),
+          new RegisterExpression(reg("nf")),
+        ),
+        new ConstantExpression(new IRConstant(1, 32)),
+        new ConstantExpression(new IRConstant(0, 32)),
+      ),
+    ),
+    undefined,
+    "cset",
+  );
+  (cset as any).condCode = "ge";
+  const branchOn = (mnemonic: string, operands: any[]) => {
+    const branch = new IRInstruction(
+      0x2010,
+      0x2014,
+      IROpcode.CJmp,
+      operands,
+      undefined,
+      undefined,
+      mnemonic,
+    );
+    (branch as any).condCode = mnemonic;
+    (branch as any).jump = 0x2040;
+    (branch as any).fail = 0x2014;
+    return branch;
+  };
+  const mapOperand = (op: any) => {
+    if (op instanceof IRMemoryRef) {
+      return new VarRefExpr([0, 0], op.offset === 0xc ? "i" : "count");
+    }
+    if (op instanceof IRConstant) return new ConstExpr([0, 0], op.value);
+    return new VarRefExpr([0, 0], String(op.name || op));
+  };
+  const conditionOf = (branch: IRInstruction) =>
+    new ConditionRecovery(
+      [
+        load(0x2000, w8, slotI),
+        load(0x2004, w9, slotCount),
+        subs,
+        cset,
+        branch,
+      ],
+      mapOperand,
+    ).branchFactAt(4)?.condition.toString();
+  assert(
+    "tbnz bit 0 of a cset result is the cset's comparison",
+    conditionOf(branchOn("tbnz", [w8, new IRConstant(0, 64)])) ===
+      "(i >= count)",
+  );
+  assert(
+    "tbz bit 0 of a cset result is the negated comparison",
+    conditionOf(branchOn("tbz", [w8, new IRConstant(0, 64)])) ===
+      "(i < count)",
+  );
+  assert(
+    "cbnz of a cset result is the cset's comparison",
+    conditionOf(branchOn("cbnz", [w8])) === "(i >= count)",
+  );
+  assert(
+    "cbz of a cset result is the negated comparison",
+    conditionOf(branchOn("cbz", [w8])) === "(i < count)",
+  );
+  // Any other bit keeps the plain bit test.
+  assert(
+    "tbnz of another bit stays a bit test",
+    conditionOf(branchOn("tbnz", [w8, new IRConstant(3, 64)])) ===
+      "((w8 & 8) != 0)",
+  );
+}

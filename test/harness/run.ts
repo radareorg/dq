@@ -15,6 +15,11 @@ import { describeCheck, evalCheck, loadSpec, TestSpec } from "./spec.ts";
 
 const platform = Deno.env.get("PLATFORM") ||
   `${Deno.build.os}-${Deno.build.arch === "x86_64" ? "x64" : "arm64"}`;
+// Program specs also depend on the C compiler's code shape, so "on:" and
+// "broken-on:" match against the platform plus the toolchain tag
+// (`apple-clang-15`, `clang-16`, `gcc-13`); goldens stay keyed by platform.
+const toolchain = await detectToolchain();
+const scope = `${platform} ${toolchain}`;
 const plugin = Deno.env.get("PLUGIN") || "../reflow.r2.js";
 const testDir = new URL("..", import.meta.url).pathname.replace(/\/$/, "");
 const buildDir = `${testDir}/.build`;
@@ -48,6 +53,24 @@ async function runCmd(
     stdout: new TextDecoder().decode(result.stdout),
     stderr: new TextDecoder().decode(result.stderr),
   };
+}
+
+/** `<vendor>-<major>` of the C compiler program specs are built with. */
+async function detectToolchain(): Promise<string> {
+  try {
+    const res = await runCmd([Deno.env.get("CC") || "cc", "--version"]);
+    const banner = `${res.stdout}\n${res.stderr}`;
+    const apple = banner.match(/Apple (?:clang|LLVM) version (\d+)/);
+    if (apple) return `apple-clang-${apple[1]}`;
+    const clang = banner.match(/clang version (\d+)/);
+    if (clang) return `clang-${clang[1]}`;
+    // "gcc (GCC) 13.3.0" or Debian's "cc (Ubuntu 13.3.0-6ubuntu2) 13.3.0".
+    const gcc = banner.match(/^(?:gcc|cc|g\+\+|c\+\+)(?: \([^)]*\))? (\d+)\./m);
+    if (gcc) return `gcc-${gcc[1]}`;
+  } catch (_) {
+    // No C compiler: program specs will report their compile failure.
+  }
+  return "unknown-cc";
 }
 
 async function compileProgram(spec: TestSpec): Promise<string | null> {
@@ -151,11 +174,11 @@ async function runSpec(spec: TestSpec): Promise<Result> {
     console.log(`SKIP ${spec.name}: ${spec.skipReason}`);
     return "skip";
   }
-  if (spec.on && !platform.includes(spec.on)) {
+  if (spec.on && !scope.includes(spec.on)) {
     console.log(`SKIP ${spec.name}: only on ${spec.on}`);
     return "skip";
   }
-  if (spec.brokenOn.some((name) => platform.includes(name))) {
+  if (spec.brokenOn.some((name) => scope.includes(name))) {
     spec = { ...spec, status: "broken" };
   }
 
@@ -281,7 +304,9 @@ if (specs.length === 0) {
   Deno.exit(1);
 }
 
-console.log(`Platform: ${platform}, ${specs.length} spec(s)`);
+console.log(
+  `Platform: ${platform}, toolchain: ${toolchain}, ${specs.length} spec(s)`,
+);
 const counts: Record<Result, number> = {
   pass: 0,
   fail: 0,

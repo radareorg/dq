@@ -37,7 +37,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-output-${{ runner.os }}
-          path: test/.out
+          # Hidden directories are skipped unless asked for; the binaries the
+          # runner's compiler produced let a failure be reproduced elsewhere.
+          include-hidden-files: true
+          path: |
+            test/.out
+            test/.build
 
   test-macos:
     name: macOS tests
@@ -70,4 +75,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-output-${{ runner.os }}
-          path: test/.out
+          # Hidden directories are skipped unless asked for; the binaries the
+          # runner's compiler produced let a failure be reproduced elsewhere.
+          include-hidden-files: true
+          path: |
+            test/.out
+            test/.build

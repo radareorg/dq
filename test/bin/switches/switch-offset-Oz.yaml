@@ -1,6 +1,11 @@
 # Switch over a non-zero-based (char offset) selector, built with -Oz.
+# Apple clang 15 (the macos-14 CI runner, Xcode 15.4) lowers this -Oz switch
+# to a shape no switch is recovered from (never passed there; upstream LLVM
+# 16/17 and Apple clang 21 emit the byte-offset jump table). The CI failure
+# artifact carries test/.build/switch-offset-Oz for a look at that shape.
 program: switch-offset.c
 cflags: [-Oz]
+broken-on: apple-clang-15
 checks:
   - matches: \bswitch\s*\(
   - lacks: "switch (["
