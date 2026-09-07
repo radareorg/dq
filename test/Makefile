@@ -17,10 +17,7 @@ DENO ?= deno
 R2 ?= r2
 PLUGIN ?= ../reflow.r2.js
 # Keep in sync with R2V in .github/workflows/ci.yml.
-# NOTE: 6.2.0 predates the switchop daddr/dsize JSON fields and the
-# arm64 zero-extend ESIL; reflow tolerates both, but bump this once a
-# release carries them (NEXT.todo H1).
-CI_R2V := 6.2.0
+CI_R2V := 6.2.2
 FILTER ?=
 
 all: test
