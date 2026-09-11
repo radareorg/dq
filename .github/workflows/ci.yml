@@ -38,7 +38,7 @@ jobs:
 
       - name: Upload decompiler output
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ runner.os }}
           # Hidden directories are skipped unless asked for; the binaries the
@@ -76,7 +76,7 @@ jobs:
 
       - name: Upload decompiler output
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output-${{ runner.os }}
           # Hidden directories are skipped unless asked for; the binaries the
