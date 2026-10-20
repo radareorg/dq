@@ -4,13 +4,16 @@
 import {
   AssignmentNode,
   AstKind,
+  AstNode,
   BinaryExpr,
   BlockNode,
   CallExpr,
   ConstExpr,
   ContinueNode,
   ExprStmtNode,
+  GotoNode,
   IfNode,
+  LabelNode,
   LoopNode,
   LoopType,
   MemberAccessExpr,
@@ -33,6 +36,254 @@ function assert(name: string, ok: boolean): void {
 }
 
 const filter = new PrologueEpilogueFilter();
+
+// Counter cleanup must prove compiler ownership, exact update shape, and no
+// consumers outside the three statements it removes.
+{
+  const r: [number, number] = [0, 1];
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "R0", reg: "x0" }],
+    reg_info: [
+      { name: "x0", size: 64, offset: 0 },
+      { name: "x8", size: 64, offset: 64 },
+      { name: "w8", size: 32, offset: 64 },
+    ],
+  });
+  const cleanup = new PrologueEpilogueFilter(arch);
+  const ref = (name: string) => new VarRefExpr(r, name);
+  const triple = (global: string, temporary = "x8"): AssignmentNode[] => [
+    new AssignmentNode(r, ref(temporary), new MemExpr(r, ref(global))),
+    new AssignmentNode(
+      r,
+      ref(temporary),
+      new BinaryExpr(
+        r,
+        BinaryOperator.Add,
+        ref(temporary),
+        new ConstExpr(r, 1),
+      ),
+    ),
+    new AssignmentNode(r, new MemExpr(r, ref(global)), ref(temporary)),
+  ];
+  for (
+    const global of [
+      "reloc.request_count",
+      "aav.00102000",
+      "aav.__profc_main",
+      "0x102000",
+      "request_profc_count",
+      "sym.user___profc_counter",
+      "profc_display_name",
+      "sym.__profd_data",
+      "sym.__covrec_data",
+    ]
+  ) {
+    const update = triple(global);
+    const result = new ReturnNode(r, ref("x8"));
+    const statements = [...update, result];
+    cleanup.dropInstrumentationCounters(statements);
+    assert(
+      `keeps ordinary/live updates to ${global}`,
+      statements.length === 4 && statements[0] === update[0],
+    );
+    const unused = triple(global);
+    cleanup.dropInstrumentationCounters(unused);
+    assert(
+      `name resemblance alone cannot delete ${global}`,
+      unused.length === 3,
+    );
+  }
+
+  const literalAddress = triple("unused");
+  literalAddress[0].value = new MemExpr(r, new ConstExpr(r, 0x102000));
+  literalAddress[2].target = new MemExpr(r, new ConstExpr(r, 0x102000));
+  cleanup.dropInstrumentationCounters(literalAddress);
+  assert(
+    "anonymous literal addresses are not profiling evidence",
+    literalAddress.length === 3,
+  );
+
+  for (
+    const global of [
+      "__profc_main",
+      "sym.___profc__Users_src_main",
+      "reloc.__profc_main",
+    ]
+  ) {
+    const statements = triple(global);
+    cleanup.dropInstrumentationCounters(statements);
+    assert(
+      `drops a verified unconsumed profiling update (${global})`,
+      statements.length === 0,
+    );
+  }
+  const commuted = triple("sym.__profc_main");
+  commuted[1].value = new BinaryExpr(
+    r,
+    BinaryOperator.Add,
+    new ConstExpr(r, 1),
+    ref("x8"),
+  );
+  cleanup.dropInstrumentationCounters(commuted);
+  assert("accepts a commuted profiling increment", commuted.length === 0);
+
+  const malformed: [string, (nodes: AssignmentNode[]) => void][] = [
+    ["adds another amount", (nodes) => {
+      (nodes[1].value as BinaryExpr).right = new ConstExpr(r, 2);
+    }],
+    ["subtracts one", (nodes) => {
+      (nodes[1].value as BinaryExpr).op = BinaryOperator.Sub;
+    }],
+    ["stores another register", (nodes) => {
+      nodes[2].value = ref("x0");
+    }],
+    ["stores another counter", (nodes) => {
+      nodes[2].target = new MemExpr(r, ref("sym.__profc_other"));
+    }],
+    ["updates another register", (nodes) => {
+      nodes[1].target = ref("x0");
+    }],
+    ["calls in the increment", (nodes) => {
+      (nodes[1].value as BinaryExpr).right = new CallExpr(r, "effect", []);
+    }],
+    ["calls in the store", (nodes) => {
+      nodes[2].value = new CallExpr(r, "effect", [ref("x8")]);
+    }],
+    ["has an indirect-store effect", (nodes) => {
+      (nodes[0] as any).cilIndirectStore = true;
+    }],
+    ["loads and stores a computed address", (nodes) => {
+      nodes[0].value = new MemExpr(
+        r,
+        new CallExpr(r, "sym.__profc_address", []),
+      );
+      nodes[2].target = new MemExpr(
+        r,
+        new CallExpr(r, "sym.__profc_address", []),
+      );
+    }],
+  ];
+  for (const [name, mutate] of malformed) {
+    const statements = triple("sym.__profc_main");
+    mutate(statements);
+    cleanup.dropInstrumentationCounters(statements);
+    assert(
+      `retains profiling-like triple that ${name}`,
+      statements.length === 3,
+    );
+  }
+
+  const consumers: [string, () => AstNode][] = [
+    ["returned temporary", () => new ReturnNode(r, ref("x8"))],
+    ["returned alias", () => new ReturnNode(r, ref("w8"))],
+    [
+      "nested branch use",
+      () =>
+        new IfNode(
+          r,
+          ref("condition"),
+          new BlockNode(r, [new ReturnNode(r, ref("x8"))]),
+        ),
+    ],
+    [
+      "counter read",
+      () => new ReturnNode(r, new MemExpr(r, ref("sym.__profc_main"))),
+    ],
+    [
+      "counter alias symbol",
+      () => new ReturnNode(r, new MemExpr(r, ref("reloc.__profc_main"))),
+    ],
+    [
+      "indirect callee string",
+      () => new ExprStmtNode(r, new CallExpr(r, "w8", [])),
+    ],
+    [
+      "other temporary definition",
+      () => new AssignmentNode(r, ref("w8"), new ConstExpr(r, 7)),
+    ],
+    [
+      "other temporary declaration",
+      () =>
+        new VariableDeclNode(
+          r,
+          "w8",
+          TypeInfo.integer(32),
+          new ConstExpr(r, 7),
+        ),
+    ],
+  ];
+  for (const [name, consumer] of consumers) {
+    const update = triple("sym.__profc_main");
+    const statements = [...update, consumer()];
+    cleanup.dropInstrumentationCounters(statements);
+    assert(
+      `retains profiling values consumed by ${name}`,
+      statements.includes(update[0]),
+    );
+  }
+
+  const implicitReturn: AstNode[] = [
+    ...triple("sym.__profc_main", "x0"),
+    new ReturnNode(r),
+  ];
+  cleanup.dropInstrumentationCounters(implicitReturn);
+  assert(
+    "preserves an implicit return-register use",
+    implicitReturn.length === 4,
+  );
+
+  const nestedTriple = triple("sym.__profc_main");
+  const nested = new BlockNode(r, nestedTriple);
+  cleanup.dropInstrumentationCounters([nested, new ReturnNode(r, ref("x8"))]);
+  assert(
+    "profiling liveness spans enclosing statement lists",
+    nestedTriple.length === 3,
+  );
+
+  const nestedUnused = new BlockNode(r, triple("sym.__profc_main"));
+  cleanup.dropInstrumentationCounters([nestedUnused]);
+  assert(
+    "verified profiling triples can be removed inside blocks",
+    nestedUnused.statements.length === 0,
+  );
+
+  for (const edge of [new GotoNode(r, 0), new LabelNode(r, "external")]) {
+    const statements: AstNode[] = [...triple("sym.__profc_main"), edge];
+    cleanup.dropInstrumentationCounters(statements);
+    assert(
+      `retains counters when ${
+        edge.kind === AstKind.Goto ? "gotos" : "labels"
+      } hide register liveness`,
+      statements.length === 4,
+    );
+  }
+
+  const liveLoad = new AssignmentNode(
+    r,
+    ref("x8"),
+    new MemExpr(r, ref("sym.__profc_main")),
+  );
+  const effect = new ExprStmtNode(
+    r,
+    new CallExpr(r, "consume", [ref("sym.__covrec_main")]),
+  );
+  const effectfulAssignment = new AssignmentNode(
+    r,
+    ref("sym.__profc_main"),
+    new CallExpr(r, "effect", []),
+  );
+  const runtimeStatements: AstNode[] = [
+    liveLoad,
+    effect,
+    effectfulAssignment,
+    new ReturnNode(r, ref("x8")),
+  ];
+  cleanup.removeRuntimeNoiseCalls(runtimeStatements);
+  assert(
+    "runtime cleanup preserves profiling mentions with values or effects",
+    runtimeStatements.length === 4,
+  );
+}
 
 {
   const arch = ArchModel.fromRegisterProfile({

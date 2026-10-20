@@ -34,6 +34,7 @@ import { TypeInfo } from "../ir/IR.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { isObjectiveCARCNoiseCall } from "../semantics/ObjectiveCRuntime.ts";
 import { isSwiftRuntimeNoiseCall } from "../semantics/SwiftRuntime.ts";
+import { stripR2SymbolPrefix } from "../utils/SymbolName.ts";
 
 const RUNTIME_NOISE_CLASSIFIERS = [
   isSwiftRuntimeNoiseCall,
@@ -109,13 +110,6 @@ export class PrologueEpilogueFilter {
     forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
-        // LLVM coverage counter RMW: `x = *profc; x = x + 1; *profc = x`
-        // and any assignment touching a __profc/__covrec global are pure
-        // instrumentation the source never wrote.
-        if (this.touchesInstrumentation(stmt)) {
-          list.splice(i, 1);
-          continue;
-        }
         if (stmt.kind !== AstKind.ExprStmt) continue;
         const expr = (stmt as ExprStmtNode).expr as CallExpr;
         if (!expr || expr.kind !== AstKind.Call) continue;
@@ -125,27 +119,6 @@ export class PrologueEpilogueFilter {
         }
       }
     });
-  }
-
-  /** True when a statement reads or writes an LLVM profiling counter. */
-  private touchesInstrumentation(stmt: AstNode): boolean {
-    if (stmt.kind !== AstKind.Assignment && stmt.kind !== AstKind.ExprStmt) {
-      return false;
-    }
-    const names = new Set<string>();
-    this.collectReadNames(stmt, names);
-    if (stmt.kind === AstKind.Assignment) {
-      const t = this.assignmentTargetName(stmt as AssignmentNode);
-      if (t) names.add(t);
-      const target = (stmt as AssignmentNode).target;
-      if (target && target.kind === AstKind.Deref) {
-        this.collectReadNames((target as any).expr, names);
-      }
-    }
-    for (const n of names) {
-      if (/(?:__|\b)(?:profc|profd|covrec|covmap|covfun)/.test(n)) return true;
-    }
-    return false;
   }
 
   /**
@@ -1860,52 +1833,76 @@ export class PrologueEpilogueFilter {
   }
 
   /**
-   * `t = *(G); t = t + 1; *(G) = t` where G is a global address touched
-   * only by this triple is an LLVM coverage counter bump. Remove all
-   * three statements wherever the shape appears.
-   */
-  /**
-   * Instrumentation counter bumps are not source statements: dropping them
-   * before control-flow regions are sized keeps a merged branch tail within
-   * the duplication budget it would have had in the original program.
+   * Remove compiler-owned profiling counter updates only when their complete
+   * load/increment/store shape and absence of other AST uses are proved.
    */
   dropInstrumentationCounters(stmts: AstNode[]): void {
     this.dropCounterTriples(stmts);
   }
 
   private dropCounterTriples(stmts: AstNode[]): void {
+    // Unstructured edges can enter or leave the region with implicit live
+    // register values that a whole-tree name search cannot prove dead.
+    if (
+      someAst(
+        stmts,
+        (node) => node.kind === AstKind.Label || node.kind === AstKind.Goto,
+      )
+    ) return;
     forEachStatementList(stmts, (list) => {
       for (let i = 0; i + 2 < list.length; i++) {
-        const load = list[i];
-        const inc = list[i + 1];
-        const store = list[i + 2];
+        const [load, inc, store] = list.slice(i, i + 3);
         if (
-          load.kind !== AstKind.Assignment ||
-          inc.kind !== AstKind.Assignment ||
-          store.kind !== AstKind.Assignment
-        ) {
-          continue;
-        }
-        const t = this.assignmentTargetName(load as AssignmentNode);
-        if (!t) continue;
-        const loadSrc = (load as AssignmentNode).value;
-        const storeTgt = (store as AssignmentNode).target;
-        // load reads a deref, store writes the same deref, inc is t = t+1.
+          !(load instanceof AssignmentNode) ||
+          !(inc instanceof AssignmentNode) ||
+          !(store instanceof AssignmentNode)
+        ) continue;
+        const t = this.assignmentTargetName(load);
+        if (!t || !this.arch.isRegister(t)) continue;
         if (
-          loadSrc?.kind !== AstKind.Deref ||
-          storeTgt?.kind !== AstKind.Deref
-        ) {
-          continue;
-        }
-        const g1 = (loadSrc as any).expr?.toString?.();
-        const g2 = (storeTgt as any).expr?.toString?.();
-        if (!g1 || g1 !== g2) continue;
-        if (this.assignmentTargetName(inc as AssignmentNode) !== t) continue;
-        const incReads = new Set<string>();
-        this.collectReadNames((inc as AssignmentNode).value, incReads);
-        if (!incReads.has(t)) continue;
-        // A profiling counter global is a bare address token.
-        if (!/(?:profc|profd|covrec|aav\.|reloc\.|0x)/.test(g1)) continue;
+          !(load.value instanceof MemExpr) ||
+          !(store.target instanceof MemExpr) ||
+          !(load.value.expr instanceof VarRefExpr) ||
+          !(store.target.expr instanceof VarRefExpr) ||
+          load.value.expr.name !== store.target.expr.name
+        ) continue;
+        const counter = stripR2SymbolPrefix(load.value.expr.name);
+        // __profc_ is LLVM's counter family; profd/covrec/covmap names
+        // describe metadata, and display abbreviations are not ownership proof.
+        if (!/^_{2,3}profc_.+$/.test(counter)) continue;
+        const update = inc.value;
+        const readsTemporary = (node: AstNode) =>
+          node instanceof VarRefExpr && node.name === t;
+        const isOne = (node: AstNode) =>
+          node instanceof ConstExpr && node.value === 1;
+        if (
+          this.assignmentTargetName(inc) !== t ||
+          !(update instanceof BinaryExpr) || update.op !== "+" ||
+          !((readsTemporary(update.left) && isOne(update.right)) ||
+            (isOne(update.left) && readsTemporary(update.right))) ||
+          !readsTemporary(store.value) ||
+          [load, inc, store].some((node) => (node as any).cilIndirectStore)
+        ) continue;
+        const ignored = new Set<AstNode>([load, inc, store]);
+        const aliases = this.arch.aliasesOf(t);
+        const isUsedName = (name: string) =>
+          aliases.has(name) || stripR2SymbolPrefix(name) === counter;
+        const outsideUse = (node: AstNode): boolean => {
+          if (ignored.has(node)) return false;
+          if (node instanceof VarRefExpr && isUsedName(node.name)) return true;
+          if (node instanceof VariableDeclNode && isUsedName(node.name)) {
+            return true;
+          }
+          if (
+            node instanceof CallExpr && isUsedName(String(node.func || ""))
+          ) return true;
+          if (
+            node instanceof ReturnNode && !node.expr &&
+            this.arch.isReturnRegister(t)
+          ) return true;
+          return astChildren(node).some(outsideUse);
+        };
+        if (stmts.some(outsideUse)) continue;
         list.splice(i, 3);
         i--;
       }
