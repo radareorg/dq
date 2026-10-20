@@ -8,14 +8,19 @@ import {
   ConditionalEffectExpression,
   ConstantExpression,
   IRConstant,
+  IRExpression,
   IRFunction,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
   IRRegister,
+  MemoryExpression,
+  OpaqueValueExpression,
   RegisterExpression,
   TypeInfo,
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -123,4 +128,583 @@ assert(
 assert(
   "conditional effect preserves unrelated definitions",
   afterConditional.regs.get("x1")?.toString() === "(x3 + 2)",
+);
+
+const nativeArch = ArchModel.fromRegisterProfile({
+  alias_info: [],
+  reg_info: [
+    ...["x0", "x1", "x2", "x3"].flatMap((name, index) => [
+      { name, size: 64, offset: index * 64, type_str: "gpr" },
+      { name: `w${index}`, size: 32, offset: index * 64, type_str: "gpr" },
+    ]),
+    ...[["rax", 64], ["eax", 32], ["ax", 16], ["al", 8]].map((
+      [name, size],
+    ) => ({ name, size, offset: 256, type_str: "gpr" })),
+    { name: "ah", size: 8, offset: 264, type_str: "gpr", parent: "rax" },
+  ],
+});
+const view = (name: string) =>
+  new RegisterExpression(
+    new IRRegister(name, nativeArch.registerBitWidth(name)),
+  );
+const constant = (value: number | bigint, size = 64) =>
+  new ConstantExpression(new IRConstant(value, size));
+const write = (addr: number, name: string, value: IRExpression) =>
+  new IRInstruction(
+    addr,
+    addr + 4,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(view(name), value),
+  );
+function snapshotAfter(insts: IRInstruction[], arch = nativeArch) {
+  const fn = new IRFunction("register_views", 0x4000);
+  fn.createBlock(0x4000).instructions.push(
+    ...insts,
+    new IRInstruction(0x5000, 0x5004, IROpcode.Call),
+  );
+  return new ReachingDefsPass(arch).analyze(fn).get(0x5000)!;
+}
+
+const narrowedRead = snapshotAfter([
+  write(0x4000, "x0", constant(0x100000000)),
+  write(
+    0x4004,
+    "x1",
+    new BinaryOpExpression(BinaryOperator.Add, view("w0"), constant(1)),
+  ),
+]);
+assert(
+  "wide reaching definition is truncated for a 32-bit read",
+  narrowedRead.regs.get("x1")?.toString() === "(0 + 1)",
+);
+
+const narrowOperand = (narrowedRead.regs.get("x1") as BinaryOpExpression)
+  .left as ConstantExpression;
+assert(
+  "narrow constant reads retain their view width",
+  narrowOperand.constant.size === 32,
+);
+
+function assertValue(
+  name: string,
+  expr: IRExpression | null | undefined,
+  expected: number | bigint,
+  size = 64,
+): void {
+  assert(
+    name,
+    expr instanceof ConstantExpression && expr.constant.value === expected &&
+      expr.constant.size === size,
+  );
+}
+for (
+  const value of [
+    -1,
+    -0x123456789abcdefn,
+    0x123456789abcdefn,
+    0xffffffffffffffffn,
+  ]
+) {
+  const snapshot = snapshotAfter([
+    write(0x4000, "x0", constant(value)),
+    write(0x4004, "x1", view("w0")),
+  ]);
+  assertValue(
+    `constant 32-bit read truncates ${value} exactly`,
+    snapshot.regs.get("x1"),
+    Number(BigInt.asUintN(32, BigInt(value))),
+  );
+}
+for (const value of [-1, 0x100000007n]) {
+  const snapshot = snapshotAfter([
+    write(0x4000, "w0", constant(value)),
+    write(0x4004, "x1", view("x0")),
+  ]);
+  assertValue(
+    `32-bit writes zero-extend ${value} into the canonical value`,
+    snapshot.regs.get("x0"),
+    Number(BigInt.asUintN(32, BigInt(value))),
+  );
+  assertValue(
+    "a full-width read sees the zero-extended result",
+    snapshot.regs.get("x1"),
+    Number(BigInt.asUintN(32, BigInt(value))),
+  );
+}
+assertValue(
+  "large full-width constants remain exact bigint values",
+  snapshotAfter([write(0x4000, "x0", constant(0x123456789abcdefn))]).regs.get(
+    "x0",
+  ),
+  0x123456789abcdefn,
+);
+assertValue(
+  "same-width small negative constants keep their spelling",
+  snapshotAfter([write(0x4000, "x0", constant(-1))]).regs.get("x0"),
+  -1,
+);
+
+const symbolic = snapshotAfter([
+  write(0x4000, "x0", view("x2")),
+  write(0x4004, "x1", view("w0")),
+  write(0x4008, "x0", constant(42)),
+  write(0x400c, "x2", constant(7)),
+]).regs.get("x1");
+assert(
+  "symbolic narrowing masks the frozen source value",
+  symbolic instanceof BinaryOpExpression &&
+    symbolic.op === BinaryOperator.And &&
+    symbolic.left instanceof RegisterExpression &&
+    symbolic.left.register.name === "x2" &&
+    symbolic.left.register.entry === true &&
+    symbolic.right instanceof ConstantExpression &&
+    symbolic.right.constant.value === 0xffffffff,
+);
+
+const narrowWrite = snapshotAfter([
+  write(0x4000, "w0", view("x2")),
+  write(0x4004, "x1", view("x0")),
+]).regs.get("x1");
+assert(
+  "symbolic 32-bit writes mask before full-width reads",
+  narrowWrite instanceof BinaryOpExpression &&
+    narrowWrite.op === BinaryOperator.And &&
+    narrowWrite.right instanceof ConstantExpression &&
+    narrowWrite.right.constant.value === 0xffffffff,
+);
+
+const signedParameter = view("w1");
+signedParameter.register.typeInfo = TypeInfo.integer(32, true);
+const narrowSourceCopy = snapshotAfter([
+  write(0x4000, "w0", signedParameter),
+  write(0x4004, "x3", view("x0")),
+  write(0x4008, "w1", constant(-1)),
+]).regs.get("x3");
+assert(
+  "narrow symbolic sources explicitly zero-extend into canonical facts",
+  narrowSourceCopy instanceof BinaryOpExpression &&
+    narrowSourceCopy.op === BinaryOperator.And &&
+    narrowSourceCopy.left instanceof RegisterExpression &&
+    narrowSourceCopy.left.register.name === "w1" &&
+    narrowSourceCopy.left.register.entry === true &&
+    narrowSourceCopy.left.register.typeInfo?.name === "int32_t" &&
+    narrowSourceCopy.right instanceof ConstantExpression &&
+    narrowSourceCopy.right.constant.value === 0xffffffff,
+);
+
+for (const name of ["al", "ax"]) {
+  const snapshot = snapshotAfter([
+    write(0x4000, "rax", constant(0x123456789abcdefn)),
+    write(0x4004, name, constant(1)),
+    write(0x4008, "x1", view("rax")),
+  ]);
+  const saved = snapshot.regs.get("x1");
+  assert(
+    `${name} writes invalidate the incomplete full-register fact`,
+    snapshot.regs.get("rax") === null && saved instanceof RegisterExpression &&
+      saved.register.name === "rax" && saved.register.readAt === 0x4008 &&
+      !saved.register.entry,
+  );
+}
+const x86ZeroExtend = snapshotAfter([
+  write(0x4000, "rax", constant(0xffffffffffffffffn)),
+  write(0x4004, "eax", constant(-1)),
+  write(0x4008, "x1", view("rax")),
+]);
+assertValue(
+  "x86 32-bit writes zero-extend to their 64-bit parent",
+  x86ZeroExtend.regs.get("x1"),
+  0xffffffff,
+);
+
+const highByte = snapshotAfter([
+  write(0x4000, "rax", constant(0x1122)),
+  write(0x4004, "x1", view("ah")),
+]).regs.get("x1");
+function maskedByteRead(
+  expr: IRExpression | null | undefined,
+  name: string,
+  at: number,
+): boolean {
+  return expr instanceof BinaryOpExpression && expr.op === BinaryOperator.And &&
+    expr.left instanceof RegisterExpression &&
+    expr.left.register.name === name &&
+    expr.left.register.size === 8 && expr.left.register.readAt === at &&
+    expr.right instanceof ConstantExpression &&
+    expr.right.constant.value === 255;
+}
+assert(
+  "unproven high-byte views are retained instead of projecting low bits",
+  maskedByteRead(highByte, "ah", 0x4004),
+);
+const highByteBase = snapshotAfter([
+  write(0x4000, "rax", view("al")),
+  write(
+    0x4004,
+    "x1",
+    new MemoryExpression(
+      new IRMemoryRef(view("ah").register, 0, view("ah").register, 1),
+    ),
+  ),
+]).regs.get("x1") as MemoryExpression;
+assert(
+  "equal-width memory views cannot confuse low and high byte aliases",
+  highByteBase.memref.base?.name === "ah" &&
+    highByteBase.memref.base.readAt === 0x4004 &&
+    highByteBase.memref.index?.name === "ah" &&
+    highByteBase.memref.index.readAt === 0x4004,
+);
+
+const narrowedString = constant(0x100000001);
+narrowedString.constant.resolvedString = "wrong after truncation";
+narrowedString.constant.typeInfo = TypeInfo.pointer(TypeInfo.integer(8));
+const changedString = snapshotAfter([
+  write(0x4000, "x0", narrowedString),
+  write(0x4004, "x1", view("w0")),
+]).regs.get("x1") as ConstantExpression;
+assert(
+  "truncating an address drops stale string and type metadata",
+  changedString.constant.value === 1 &&
+    changedString.constant.resolvedString === undefined &&
+    changedString.constant.typeInfo === undefined,
+);
+const unchangedString = constant(0x100000);
+unchangedString.constant.resolvedString = "unchanged";
+unchangedString.constant.typeInfo = TypeInfo.pointer(TypeInfo.integer(8));
+const preservedString = snapshotAfter([
+  write(0x4000, "x0", unchangedString),
+  write(0x4004, "x1", view("w0")),
+]).regs.get("x1") as ConstantExpression;
+assert(
+  "unchanged address values preserve their string and type metadata",
+  preservedString.constant.resolvedString === "unchanged" &&
+    preservedString.constant.typeInfo === unchangedString.constant.typeInfo,
+);
+
+const memoryWithNarrowViews = snapshotAfter([
+  write(0x4000, "x0", view("x2")),
+  write(
+    0x4004,
+    "x1",
+    new MemoryExpression(
+      new IRMemoryRef(view("w0").register, 8, view("w0").register, 4),
+    ),
+  ),
+]).regs.get("x1") as MemoryExpression;
+assert(
+  "memory base/index reads retain narrow views when replacement requires a mask",
+  memoryWithNarrowViews.memref.base?.name === "w0" &&
+    memoryWithNarrowViews.memref.base.size === 32 &&
+    memoryWithNarrowViews.memref.base.readAt === 0x4004 &&
+    memoryWithNarrowViews.memref.index?.name === "w0" &&
+    memoryWithNarrowViews.memref.index.size === 32 &&
+    memoryWithNarrowViews.memref.index.readAt === 0x4004,
+);
+const memoryWithWideViews = snapshotAfter([
+  write(0x4000, "x0", view("x2")),
+  write(
+    0x4004,
+    "x1",
+    new MemoryExpression(
+      new IRMemoryRef(view("x0").register, 8, view("x0").register, 4),
+    ),
+  ),
+]).regs.get("x1") as MemoryExpression;
+assert(
+  "matching-width memory register copies preserve entry provenance",
+  memoryWithWideViews.memref.base?.name === "x2" &&
+    memoryWithWideViews.memref.base.entry === true &&
+    memoryWithWideViews.memref.index?.name === "x2" &&
+    memoryWithWideViews.memref.index.entry === true,
+);
+
+const operandOnly = snapshotAfter([
+  new IRInstruction(0x4000, 0x4004, IROpcode.Assign, [
+    view("eax").register,
+    new IRConstant(-1, 32),
+  ]),
+  new IRInstruction(0x4004, 0x4008, IROpcode.Assign, [
+    view("x1").register,
+    view("eax").register,
+  ]),
+  write(0x4008, "eax", constant(7)),
+]);
+assertValue(
+  "operand-only constants and register copies use the same width rules",
+  operandOnly.regs.get("x1"),
+  0xffffffff,
+);
+
+const joinFn = new IRFunction("view_width_join", 0x6000);
+const joinEntry = joinFn.createBlock(0x6000);
+const leftArm = joinFn.createBlock(0x6010);
+const rightArm = joinFn.createBlock(0x6020);
+const join = joinFn.createBlock(0x6030);
+joinEntry.addSuccessor(leftArm);
+joinEntry.addSuccessor(rightArm);
+leftArm.addSuccessor(join);
+rightArm.addSuccessor(join);
+leftArm.instructions.push(write(0x6010, "w0", constant(-1)));
+rightArm.instructions.push(write(0x6020, "x0", constant(0xffffffff)));
+join.instructions.push(
+  write(0x6030, "x1", view("w0")),
+  new IRInstruction(0x6034, 0x6038, IROpcode.Call),
+);
+assertValue(
+  "equivalent full and zero-extending writes agree at CFG joins",
+  new ReachingDefsPass(nativeArch).analyze(joinFn).get(0x6034)!.regs.get("x1"),
+  0xffffffff,
+);
+leftArm.instructions.splice(0, 1, write(0x6010, "al", constant(1)));
+rightArm.instructions.splice(0, 1, write(0x6020, "rax", constant(1)));
+join.instructions.splice(0, 1, write(0x6030, "x1", view("rax")));
+const partialJoin = new ReachingDefsPass(nativeArch).analyze(joinFn).get(
+  0x6034,
+)!;
+assert(
+  "partial and complete register writes do not agree at a CFG join",
+  partialJoin.regs.get("rax") === null &&
+    partialJoin.regs.get("x1") instanceof RegisterExpression &&
+    (partialJoin.regs.get("x1") as RegisterExpression).register.readAt ===
+      0x6030,
+);
+
+const loopFn = new IRFunction("narrow_self_copy", 0x7000);
+const preheader = loopFn.createBlock(0x7000);
+const loop = loopFn.createBlock(0x7010);
+const exit = loopFn.createBlock(0x7020);
+preheader.instructions.push(write(0x7000, "w0", view("x2")));
+loop.instructions.push(write(0x7010, "w0", view("w0")));
+exit.instructions.push(new IRInstruction(0x7020, 0x7024, IROpcode.Call));
+preheader.addSuccessor(loop);
+loop.addSuccessor(loop);
+loop.addSuccessor(exit);
+const loopPass = new ReachingDefsPass(nativeArch);
+const firstLoop = loopPass.analyze(loopFn).get(0x7020)!.regs.get("x0");
+const secondLoop = loopPass.analyze(loopFn).get(0x7020)!.regs.get("x0");
+assert(
+  "loop self-copies and repeated analysis keep narrowing idempotent",
+  firstLoop?.toString() === secondLoop?.toString() &&
+    (firstLoop?.toString().match(/&/g) ?? []).length === 1,
+);
+
+const nativeX86 = ArchModel.fromRegisterProfile({
+  reg_info: [
+    { name: "rax", size: 64, offset: 640, type_str: "gpr" },
+    { name: "eax", size: 32, offset: 640, type_str: "gpr" },
+    { name: "ax", size: 16, offset: 640, type_str: "gpr" },
+    { name: "al", size: 8, offset: 640, type_str: "gpr" },
+    { name: "ah", size: 8, offset: 648, type_str: "gpr" },
+    { name: "rcx", size: 64, offset: 704, type_str: "gpr" },
+  ],
+});
+const shiftedWrite = snapshotAfter([
+  write(0x4000, "rax", constant(0x1122)),
+  write(0x4004, "ah", constant(0x55)),
+  write(0x4008, "rcx", view("rax")),
+], nativeX86);
+assert(
+  "native shifted-byte writes invalidate overlapping full-register facts",
+  shiftedWrite.regs.get("rax") === null &&
+    shiftedWrite.regs.get("rcx") instanceof RegisterExpression &&
+    (shiftedWrite.regs.get("rcx") as RegisterExpression).register.readAt ===
+      0x4008,
+);
+const fullWrite = snapshotAfter([
+  write(0x4000, "ah", constant(0x55)),
+  write(0x4004, "rax", constant(0x1122)),
+  write(0x4008, "rcx", view("ah")),
+], nativeX86);
+assert(
+  "full-register writes invalidate separate overlapping byte facts",
+  fullWrite.regs.get("ah") === null &&
+    maskedByteRead(fullWrite.regs.get("rcx"), "ah", 0x4008),
+);
+for (
+  const conditionalWrite of [
+    new IRInstruction(
+      0x4004,
+      0x4008,
+      IROpcode.CJmp,
+      [],
+      new ConditionalEffectExpression(reg("zf"), [
+        new AssignExpression(view("ah"), constant(1)),
+      ]),
+    ),
+    new IRInstruction(0x4004, 0x4008, IROpcode.Cmov, [
+      view("ah").register,
+      view("al").register,
+    ]),
+  ]
+) {
+  const snapshot = snapshotAfter([
+    write(0x4000, "rax", constant(0x1122)),
+    conditionalWrite,
+    write(0x4008, "rcx", view("rax")),
+  ], nativeX86);
+  assert(
+    `conditional ${conditionalWrite.opcode} writes invalidate overlapping views`,
+    snapshot.regs.get("rax") === null &&
+      snapshot.regs.get("rcx") instanceof RegisterExpression &&
+      !(snapshot.regs.get("rcx") as RegisterExpression).register.entry,
+  );
+}
+
+const afterShiftedEffect = new AssignExpression(view("rcx"), view("rax"));
+const shiftedEffects = new IRInstruction(
+  0x4000,
+  0x4004,
+  IROpcode.Assign,
+  [],
+  afterShiftedEffect,
+);
+shiftedEffects.exprs = [
+  new AssignExpression(view("ah"), constant(1)),
+  afterShiftedEffect,
+];
+const multiEffectSnapshot = snapshotAfter([shiftedEffects], nativeX86);
+const frozenAfterShift = multiEffectSnapshot.regs.get("rcx");
+assert(
+  "earlier overlapping effects prevent later reads becoming entry values",
+  frozenAfterShift instanceof RegisterExpression &&
+    frozenAfterShift.register.name === "rax" &&
+    frozenAfterShift.register.readAt === 0x4000 &&
+    !frozenAfterShift.register.entry &&
+    !(afterShiftedEffect.src as RegisterExpression).register.entry,
+);
+
+const unsafeConstant = snapshotAfter([
+  write(0x4000, "w0", constant(Number.MAX_SAFE_INTEGER + 1)),
+]);
+assert(
+  "imprecise numeric constants do not create exact register facts",
+  unsafeConstant.regs.get("x0") === null,
+);
+
+const signedNarrowSource = view("w1");
+signedNarrowSource.register.typeInfo = TypeInfo.integer(32, true);
+const fullCopyNarrowRead = snapshotAfter([
+  write(0x4000, "x0", signedNarrowSource),
+  write(0x4004, "x3", view("w0")),
+]).regs.get("x3");
+assert(
+  "full-width copies still project signed narrow sources as unsigned bits",
+  fullCopyNarrowRead instanceof BinaryOpExpression &&
+    fullCopyNarrowRead.op === BinaryOperator.And &&
+    fullCopyNarrowRead.left instanceof RegisterExpression &&
+    fullCopyNarrowRead.left.register.name === "w1" &&
+    fullCopyNarrowRead.left.register.entry === true &&
+    fullCopyNarrowRead.right instanceof ConstantExpression &&
+    fullCopyNarrowRead.right.constant.value === 0xffffffff,
+);
+
+const decrementedByte = snapshotAfter([
+  write(0x4000, "ah", constant(0)),
+  write(
+    0x4004,
+    "ah",
+    new BinaryOpExpression(BinaryOperator.Sub, view("ah"), constant(1)),
+  ),
+  write(0x4008, "rcx", view("ah")),
+], nativeX86);
+assert(
+  "byte arithmetic is truncated before a full-width movzx copy",
+  decrementedByte.regs.get("rcx")?.toString() === "((0 - 1) & 255)",
+);
+assertValue(
+  "negative byte constants zero-extend at their source width",
+  snapshotAfter([
+    write(0x4000, "ah", constant(-1)),
+    write(0x4004, "rcx", view("ah")),
+  ], nativeX86).regs.get("rcx"),
+  255,
+);
+const unknownByte = view("ah");
+unknownByte.register.typeInfo = TypeInfo.integer(8, true);
+const widenedEntryByte = snapshotAfter(
+  [write(0x4000, "rcx", unknownByte)],
+  nativeX86,
+).regs.get("rcx");
+assert(
+  "entry byte reads zero-extend the actual shifted source view",
+  widenedEntryByte instanceof BinaryOpExpression &&
+    widenedEntryByte.op === BinaryOperator.And &&
+    widenedEntryByte.left instanceof RegisterExpression &&
+    widenedEntryByte.left.register.name === "ah" &&
+    widenedEntryByte.left.register.entry === true &&
+    widenedEntryByte.right instanceof ConstantExpression &&
+    widenedEntryByte.right.constant.value === 255,
+);
+
+const vmArch = ArchModel.fromRegisterProfile({
+  reg_info: [
+    { name: "v0", size: 32, offset: 0, type_str: "gpr" },
+    { name: "v1", size: 32, offset: 32, type_str: "gpr" },
+  ],
+});
+function semanticVmSnapshot(value: IRExpression, kind: "dalvik" | "hermes") {
+  const fn = new IRFunction("semantic_vm_value", 0x8000);
+  fn.callsPreserveRegisters = kind === "dalvik";
+  if (kind === "hermes") fn.javascriptVm = "hermes";
+  const block = fn.createBlock(0x8000);
+  block.instructions.push(
+    new IRInstruction(
+      0x8000,
+      0x8004,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new RegisterExpression(new IRRegister("v0", 32)),
+        value,
+      ),
+    ),
+    new IRInstruction(
+      0x8004,
+      0x8008,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new RegisterExpression(new IRRegister("v1", 32)),
+        new RegisterExpression(new IRRegister("v0", 32)),
+      ),
+    ),
+    new IRInstruction(0x8008, 0x800c, IROpcode.Call),
+  );
+  return new ReachingDefsPass(vmArch).analyze(fn).get(0x8008)!.regs.get("v1");
+}
+const objectReference = semanticVmSnapshot(
+  new OpaqueValueExpression("dalvik-string", "hello", [], 0x1234),
+  "dalvik",
+);
+assert(
+  "Dalvik reference values are preserved without native integer masks",
+  objectReference instanceof OpaqueValueExpression &&
+    objectReference.tag === "dalvik-string" &&
+    objectReference.descriptor === "hello" &&
+    objectReference.payload === 0x1234,
+);
+assertValue(
+  "Dalvik wide values survive nominally 32-bit VM slots",
+  semanticVmSnapshot(constant(0x123456789abcdefn, 64), "dalvik"),
+  0x123456789abcdefn,
+);
+const floatingLiteral = constant(1.5, 32);
+floatingLiteral.constant.typeInfo = new TypeInfo("float", 32);
+const floatingValue = semanticVmSnapshot(floatingLiteral, "dalvik");
+assert(
+  "Dalvik floating values remain semantic floating literals",
+  floatingValue instanceof ConstantExpression &&
+    floatingValue.constant.value === 1.5 &&
+    floatingValue.constant.typeInfo?.name === "float",
+);
+const hermesValue = semanticVmSnapshot(
+  new OpaqueValueExpression("hermes-object", "object-value"),
+  "hermes",
+);
+assert(
+  "Hermes values remain semantic values in 32-bit VM registers",
+  hermesValue instanceof OpaqueValueExpression &&
+    hermesValue.tag === "hermes-object" &&
+    hermesValue.descriptor === "object-value",
 );

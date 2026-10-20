@@ -100,6 +100,11 @@ export class ArchModel {
   private aliasGroups = new Map<string, Set<string>>();
   private canonicalByAlias = new Map<string, string>();
   private registerSizes = new Map<string, number>();
+  private registerRanges = new Map<string, {
+    start: number;
+    end: number;
+    bank: string;
+  }>();
   private selfReg: string | undefined;
   private hasRegisterProfile = false;
   private diagnostics: string[] = [];
@@ -162,6 +167,17 @@ export class ArchModel {
         names.add(reg.name);
         if (typeof reg?.size === "number") {
           model.registerSizes.set(reg.name, reg.size);
+        }
+        if (
+          Number.isSafeInteger(reg.offset) && reg.offset >= 0 &&
+          Number.isSafeInteger(reg.size) && reg.size > 0 &&
+          Number.isSafeInteger(reg.offset + reg.size)
+        ) {
+          model.registerRanges.set(reg.name, {
+            start: reg.offset,
+            end: reg.offset + reg.size,
+            bank: String(reg.type_str ?? reg.type ?? ""),
+          });
         }
       }
       if (typeof reg?.parent === "string") names.add(reg.parent);
@@ -408,6 +424,20 @@ export class ArchModel {
     const alt = ArchModel.fallbackAltWidthReg(regName);
     if (alt) out.add(alt);
     return out;
+  }
+
+  /** Storage overlap does not imply equivalent views (for example AL/AH). */
+  overlappingRegisters(regName: string): Set<string> {
+    const overlaps = this.aliasesOf(regName);
+    const range = this.registerRanges.get(regName);
+    if (!range) return overlaps;
+    for (const [name, other] of this.registerRanges) {
+      if (
+        range.bank === other.bank && range.start < other.end &&
+        other.start < range.end
+      ) overlaps.add(name);
+    }
+    return overlaps;
   }
 
   isRegister(name: string | undefined): boolean {

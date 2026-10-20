@@ -8,6 +8,55 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
+const overlappingViews = ArchModel.fromRegisterProfile({
+  reg_info: [
+    { name: "rax", size: 64, offset: 640, type_str: "gpr" },
+    { name: "eax", size: 32, offset: 640, type_str: "gpr" },
+    { name: "ax", size: 16, offset: 640, type_str: "gpr" },
+    { name: "al", size: 8, offset: 640, type_str: "gpr" },
+    { name: "ah", size: 8, offset: 648, type_str: "gpr" },
+    { name: "rcx", size: 64, offset: 704, type_str: "gpr" },
+    { name: "xmm0", size: 128, offset: 640, type_str: "fpu" },
+    { name: "invalid_start", size: 64, offset: -1, type_str: "gpr" },
+    { name: "invalid_width", size: 0, offset: 650, type_str: "gpr" },
+    {
+      name: "invalid_end",
+      size: Number.MAX_SAFE_INTEGER,
+      offset: 652,
+      type_str: "gpr",
+    },
+  ],
+});
+assert(
+  "profile bit ranges identify shifted register overlaps",
+  overlappingViews.overlappingRegisters("ah").has("rax") &&
+    overlappingViews.overlappingRegisters("ah").has("ax"),
+);
+assert(
+  "adjacent byte views do not overlap",
+  !overlappingViews.overlappingRegisters("ah").has("al"),
+);
+assert(
+  "overlap keeps independent register banks separate",
+  !overlappingViews.overlappingRegisters("rax").has("xmm0"),
+);
+assert(
+  "adjacent full registers do not overlap",
+  !overlappingViews.overlappingRegisters("rax").has("rcx"),
+);
+assert(
+  "overlap does not turn shifted views into equivalent aliases",
+  !overlappingViews.sameRegister("ah", "al") &&
+    !overlappingViews.sameRegister("ah", "rax") &&
+    overlappingViews.canonicalRegister("ah") === "ah",
+);
+assert(
+  "invalid profile ranges provide no overlap evidence",
+  !overlappingViews.overlappingRegisters("rax").has("invalid_start") &&
+    !overlappingViews.overlappingRegisters("rax").has("invalid_width") &&
+    !overlappingViews.overlappingRegisters("rax").has("invalid_end"),
+);
+
 const arm64Profile = {
   alias_info: [
     { role_str: "A0", reg: "x0" },

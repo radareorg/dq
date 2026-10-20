@@ -191,7 +191,9 @@ function decompileOne(
   // Conditionally run analysis passes based on config
   let snapshots: any = new Map();
   if (GlobalConfig.getBoolean("analysis.reachingdefs") !== false) {
-    snapshots = new ReachingDefsPass().analyze(irFn);
+    snapshots = new ReachingDefsPass(ArchModel.fromRadare2(r2Client)).analyze(
+      irFn,
+    );
     log.info(
       "ReachingDefsPass produced " + String(snapshots.size) +
         " snapshots for " + irFn.name,

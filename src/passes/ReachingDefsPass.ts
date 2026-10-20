@@ -12,6 +12,7 @@ import {
   ConversionExpression,
   instructionExprs,
   IRBasicBlock,
+  IRConstant,
   IRExpression,
   IRFunction,
   IRInstruction,
@@ -25,6 +26,8 @@ import {
   UnknownEffectExpression,
 } from "../ir/IR.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import { Logger } from "../utils/Logger.ts";
 
 const log = new Logger("ReachingDefs");
@@ -59,6 +62,7 @@ const CALL_CLOBBER_KEY = " call-clobber";
 
 export class ReachingDefsPass {
   private callsPreserveRegisters = false;
+  private nativeRegisterViews = true;
 
   constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
 
@@ -66,15 +70,120 @@ export class ReachingDefsPass {
     return this.arch.isGeneralPurposeRegister(name);
   }
 
-  // Key registers by their widest canonical alias so a 64-bit definition
-  // (mov x19, x0) reaches a 32-bit use of the same physical register
-  // (cmp w19, 4). Sound on arm64 where a W-write zero-extends into X.
+  // Facts describe the complete physical value under its widest alias.
+  // Every write must define that value; narrower reads truncate it.
   private rk(name: string): string {
     return this.arch.canonicalRegister(name) ?? name;
   }
 
+  private overlappingKeys(name: string): Set<string> {
+    if (!this.nativeRegisterViews) return new Set([this.rk(name)]);
+    return new Set(
+      [...this.arch.overlappingRegisters(name)].map((view) => this.rk(view)),
+    );
+  }
+
+  private invalidateRegister(
+    name: string,
+    regs: Map<string, IRExpression | null>,
+  ): void {
+    for (const key of this.overlappingKeys(name)) regs.set(key, null);
+  }
+
+  private writeRegister(
+    dst: IRRegister,
+    value: IRExpression,
+    regs: Map<string, IRExpression | null>,
+  ): void {
+    const key = this.rk(dst.name);
+    if (!this.nativeRegisterViews) {
+      // VM slots carry semantic references, wide values and floats even
+      // when the interpreter's register profile describes 32-bit slots.
+      regs.set(key, value);
+      return;
+    }
+    const width = this.arch.registerBitWidth(dst.name);
+    const canonicalWidth = this.arch.registerBitWidth(key);
+    this.invalidateRegister(dst.name, regs);
+    if (!this.arch.registerWriteDefines(dst.name, key)) {
+      // A partial write leaves unspecified bits of the old physical value.
+      regs.set(key, null);
+      return;
+    }
+    // A copied narrow source is an unsigned register view even when its
+    // source-language parameter is signed. Widen its actual bits, not the
+    // signed spelling a later consumer might give the parameter.
+    if (value instanceof RegisterExpression) {
+      const sourceWidth = this.arch.registerBitWidth(value.register.name);
+      if (sourceWidth < canonicalWidth) {
+        const unsignedSource = this.valueAtWidth(
+          value,
+          sourceWidth,
+          canonicalWidth,
+        );
+        if (!unsignedSource) return;
+        value = unsignedSource;
+      }
+    }
+    regs.set(
+      key,
+      width < canonicalWidth || width < 64 ||
+        value instanceof ConstantExpression
+        ? this.valueAtWidth(
+          value,
+          width,
+          canonicalWidth,
+          width === canonicalWidth && width >= 64,
+        )
+        : value,
+    );
+  }
+
+  private valueAtWidth(
+    value: IRExpression,
+    width: number,
+    resultWidth = width,
+    preserveNegative = false,
+  ): IRExpression | null {
+    if (!Number.isSafeInteger(width) || width <= 0) return null;
+    if (value instanceof ConstantExpression) {
+      const integer = exactInteger(value.constant.value);
+      if (integer === undefined) return null;
+      const narrowed = preserveNegative && integer < 0n
+        ? BigInt.asIntN(width, integer)
+        : BigInt.asUintN(width, integer);
+      const safe = narrowed >= BigInt(Number.MIN_SAFE_INTEGER) &&
+        narrowed <= BigInt(Number.MAX_SAFE_INTEGER);
+      const unchanged = narrowed === integer;
+      const normalized = safe ? Number(narrowed) : narrowed;
+      const constant = new IRConstant(normalized, resultWidth);
+      if (unchanged) {
+        Object.assign(constant, value.constant, {
+          value: normalized,
+          size: resultWidth,
+        });
+      }
+      return new ConstantExpression(constant);
+    }
+    const mask = (1n << BigInt(width)) - 1n;
+    if (
+      value instanceof BinaryOpExpression && value.op === BinaryOperator.And &&
+      value.right instanceof ConstantExpression &&
+      exactInteger(value.right.constant.value) === mask
+    ) return value;
+    const safeMask = mask <= BigInt(Number.MAX_SAFE_INTEGER);
+    return new BinaryOpExpression(
+      BinaryOperator.And,
+      value,
+      new ConstantExpression(
+        new IRConstant(safeMask ? Number(mask) : mask, resultWidth),
+      ),
+    );
+  }
+
   analyze(fn: IRFunction): Map<number, Snapshot> {
     this.callsPreserveRegisters = fn.callsPreserveRegisters === true;
+    this.nativeRegisterViews = !this.callsPreserveRegisters && !fn.javascriptVm;
     // Build block list in address order
     const blocks = Array.from(fn.basicBlocks.values()).sort((a, b) =>
       a.addr - b.addr
@@ -242,14 +351,23 @@ export class ReachingDefsPass {
       }
       return expr;
     };
-    for (const effect of instructionExprs(inst)) {
-      mark(effect);
+    const noteWrites = (effect: IRExpression): void => {
       if (
         effect instanceof AssignExpression &&
         effect.dst instanceof RegisterExpression
       ) {
-        writtenHere.add(this.rk(effect.dst.register.name));
+        for (const key of this.overlappingKeys(effect.dst.register.name)) {
+          writtenHere.add(key);
+        }
+      } else if (effect instanceof ConditionalEffectExpression) {
+        for (const arm of [...effect.whenTrue, ...effect.whenFalse]) {
+          noteWrites(arm);
+        }
       }
+    };
+    for (const effect of instructionExprs(inst)) {
+      mark(effect);
+      noteWrites(effect);
     }
   }
 
@@ -280,8 +398,16 @@ export class ReachingDefsPass {
           ? new RegisterExpression(operand)
           : operand instanceof IRMemoryRef
           ? new MemoryExpression(operand)
+          : operand instanceof IRConstant
+          ? new ConstantExpression(operand)
           : operand as IRExpression;
-        regs.set(this.rk(name), value);
+        this.writeRegister(
+          dst instanceof IRRegister
+            ? dst
+            : new IRRegister(name, this.arch.registerBitWidth(name)),
+          this.resolveKnownRegisters(value, regs, inst.addr),
+          regs,
+        );
       } else if (
         dst instanceof IRMemoryRef && dst.base && dst.offset != null
       ) {
@@ -312,7 +438,7 @@ export class ReachingDefsPass {
       // the meaning of an earlier copy (x8=x0; x0=x1+N; x1=x8+N).
       const src = this.resolveKnownRegisters(e.src, regs, inst.addr);
       if (dst instanceof RegisterExpression) {
-        regs.set(this.rk(dst.register.name), src);
+        this.writeRegister(dst.register, src, regs);
         continue;
       }
       // Stores carry either a MemoryExpression or a bare IRMemoryRef dst
@@ -416,7 +542,7 @@ export class ReachingDefsPass {
       if (!(effect instanceof AssignExpression)) continue;
       const dst = effect.dst;
       if (dst instanceof RegisterExpression) {
-        regs.set(this.rk(dst.register.name), null);
+        this.invalidateRegister(dst.register.name, regs);
         continue;
       }
       const mr = dst instanceof MemoryExpression
@@ -442,7 +568,21 @@ export class ReachingDefsPass {
   ): IRExpression {
     if (expr instanceof RegisterExpression) {
       const known = regs.get(this.rk(expr.register.name));
-      if (known) return known;
+      if (known) {
+        if (!this.nativeRegisterViews) return known;
+        const width = this.arch.registerBitWidth(expr.register.name);
+        const canonicalWidth = this.arch.registerBitWidth(
+          this.rk(expr.register.name),
+        );
+        const lowView = this.arch.registerWriteDefines(
+          expr.register.name,
+          this.rk(expr.register.name),
+        );
+        const value = width < canonicalWidth
+          ? lowView ? this.valueAtWidth(known, width) : null
+          : known;
+        if (value) return value;
+      }
       if (this.holdsEntryValue(expr.register.name, regs)) {
         return this.entryRead(expr.register);
       }
@@ -515,7 +655,13 @@ export class ReachingDefsPass {
     at?: number,
   ): IRRegister {
     const known = regs.get(this.rk(reg.name));
-    if (known instanceof RegisterExpression) return known.register;
+    if (
+      known instanceof RegisterExpression &&
+      (!this.nativeRegisterViews ||
+        (this.arch.registerWriteDefines(reg.name, this.rk(reg.name)) &&
+          this.arch.registerBitWidth(known.register.name) ===
+            this.arch.registerBitWidth(reg.name)))
+    ) return known.register;
     if (this.holdsEntryValue(reg.name, regs)) {
       return this.entryRead(reg).register;
     }
@@ -565,11 +711,11 @@ export class ReachingDefsPass {
     if (inst.expr instanceof AssignExpression) {
       const dst = inst.expr.dst;
       if (dst instanceof RegisterExpression) {
-        regs.set(this.rk(dst.register.name), null);
+        this.invalidateRegister(dst.register.name, regs);
       }
     }
     const dstOp = inst.operands?.[0];
-    if (dstOp instanceof IRRegister) regs.set(this.rk(dstOp.name), null);
+    if (dstOp instanceof IRRegister) this.invalidateRegister(dstOp.name, regs);
     return true;
   }
 }
