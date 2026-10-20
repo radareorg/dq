@@ -4,7 +4,7 @@
 --label:home
 --gotokey:x:internals
 --gotokey:d:demo
---notes:Launch from this repository: r2 -i doc/slides.r2.md -. Use a terminal of at least 100x32; 120x36 is comfortable. R/r cycles themes, Ctrl-R reloads, 1/2 changes page layout. Requires the updated r2slides renderer. The slide examples are explanatory unless explicitly marked as captured output. This deck contains exactly 40 slides.
+--notes:Launch from this repository: r2 -i doc/slides.r2.md -. Use a terminal of at least 100x32; 120x36 is comfortable. R/r cycles themes, Ctrl-R reloads, 1/2 changes page layout. Requires the updated r2slides renderer. The slide examples are explanatory unless explicitly marked as captured output. This deck contains 43 slides.
 
 ## Runtime-aware decompilation for radare2
 
@@ -245,6 +245,77 @@ The direction changed as the corpus grew:
 **decode instructions → recover values → recognize runtimes.**
 
 Current status: an experimental plugin, with concrete fixtures.
+
+# Build + install
+--font=block
+--markdown
+--source:Build and installation targets|../Makefile|../README.md
+--source:Plugin registration|../src/r2plugin.ts|../src/main.ts
+--notes:These are literal shell commands for building and installing the decompiler, not actions performed by the slide viewer. Start with radare2 and r2pm installed. The README installs r2frida to obtain r2frida-compile; make invokes it through r2pm. user-install copies the bundle into the user plugin directory reported by r2pm -H R2PM_PLUGDIR. Deno is used for development checks, not to execute the installed plugin. To try a build without installation, use r2 -i reflow.r2.js /bin/ls.
+
+```sh
+git clone https://github.com/radareorg/rade
+cd rade
+r2pm -ci r2frida
+make
+make user-install
+r2 /bin/ls
+```
+
+`make` bundles the TypeScript into **reflow.r2.js**.
+`make user-install` copies it into the user plugin directory.
+
+Inside the new r2 session: **`aaa`**, then **`pdq`**.
+
+Development tools: **Deno** for tests and formatting.
+
+# Why TypeScript
+--font=block
+--markdown
+--source:Typed IR and AST|../src/ir/IR.ts|../src/ast/HighLevelAST.ts
+--source:Runtime and build integration|../src/r2plugin.ts|../src/r2pipe.ts|../Makefile|../tsconfig.json
+--source:Standalone development checks|../test/harness/unit.ts
+--notes:These are the practical benefits of this implementation choice, not a performance comparison or a quotation about the original author's motivation. TypeScript targets ES2020 and is bundled to JavaScript; r2's embedded JS runtime executes the installed plugin. The same source modules can be exercised under Deno outside r2. TypeScript annotations do not change JavaScript number precision or arithmetic behavior.
+
+```text
+   typed IR + AST + passes + renderers
+                    │ bundle
+                    ▼
+              reflow.r2.js
+                    │
+          radare2's embedded JS runtime
+```
+
+- Types make compiler data structures easier to evolve
+- Classes, maps, and garbage collection suit graph transformations
+- The decompiler ships as a JavaScript plugin
+- Deno exercises the same modules outside a live r2 session
+
+**TypeScript adds checks; JavaScript still defines the arithmetic.**
+
+# 64-bit addresses
+--font=block
+--markdown
+--source:Current address representation|../src/ir/IR.ts|../src/r2/RadareInterface.ts|../src/r2/Radare2Client.ts
+--source:Exact wide constants|../src/r2/esil.ts|../src/ir/ConstantFolding.ts|../src/analysis/IRBuilder.ts
+--source:Packed Swift values|../src/semantics/SwiftABI.ts
+--notes:Addr is currently an alias for number, and CFG, AST ranges and client caches use numeric addresses. Ordinary JSON.parse reads numeric addresses as JavaScript numbers. Integers through 2^53-1 are safe; many user-space addresses fit, but arbitrary 64-bit addresses do not. ESIL literals are parsed from text into number or bigint according to range; wide integer folding uses BigInt and explicit widths rather than Number's 32-bit bitwise operations. Full-width address support would require a lossless representation across ingestion, CFG, AST and export, not converting an already-rounded Number to BigInt.
+
+| Information | Current representation |
+| --- | --- |
+| Function / CFG / AST addresses | JavaScript `number` |
+| ESIL integer constants | `number` or exact `bigint` |
+| Wide masks, shifts, packed values | `BigInt` arithmetic |
+
+```text
+   0x100000c2c          fits the safe integer range
+   0x123456789abcdef0   stays BigInt as an ESIL constant
+```
+
+`number` safely represents integers through **2^53 - 1**.
+
+**Arbitrary 64-bit addresses are not lossless end to end yet.**
+They need BigInt or strings throughout the address pipeline.
 
 # Runtime clues
 --font=block

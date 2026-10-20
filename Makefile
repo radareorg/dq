@@ -10,6 +10,9 @@ old:
 clean:
 	rm -f reflow.r2.js
 
+s slides:
+	r2 -q -i doc/slides.r2.md --
+
 fmt indent:
 	deno fmt
 
@@ -27,4 +30,4 @@ user-install:
 user-uninstall:
 	rm -f "$(PLUGDIR)"/reflow.r2.js
 
-.PHONY: test old all user-install user-uninstall fmt indent clean
+.PHONY: test old all user-install user-uninstall fmt indent clean s slides
