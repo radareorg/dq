@@ -24,6 +24,11 @@ import {
   UnaryOpExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+import {
+  exactInteger,
+  foldIntegerBinary,
+  foldIntegerUnary,
+} from "../ir/ConstantFolding.ts";
 import { IROpcode } from "../ir/IR.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -49,7 +54,7 @@ export class ConstPropPass implements OptimizationPass {
         changed = false;
         // Each sweep restarts from an empty map: block entry has no known
         // constants, and a stale end-of-block value must not reach the top.
-        const constMap = new Map<string, number>();
+        const constMap = new Map<string, number | bigint>();
         for (const inst of block.instructions) {
           // radare2 guards an x86 shift with its masked count
           // (`3,0x3f,&,?{ ... }`): a constant condition selects one arm at
@@ -108,7 +113,7 @@ export class ConstPropPass implements OptimizationPass {
             if (dstOp instanceof IRRegister) {
               // Recording is not progress by itself: every sweep rebuilds the
               // map, so only expression rewrites drive another iteration.
-              constMap.set(dstOp.name, inst.expr.constant.value as number);
+              constMap.set(dstOp.name, inst.expr.constant.value);
             }
           }
         }
@@ -173,7 +178,8 @@ export class ConstPropPass implements OptimizationPass {
       if (!(mask instanceof ConstantExpression)) return undefined;
       const width = this.selfCancelWidth(inner);
       if (width === undefined) return undefined;
-      const bits = BigInt(mask.constant.value);
+      const bits = exactInteger(mask.constant.value);
+      if (bits === undefined) return undefined;
       return bits === (1n << BigInt(width)) - 1n ? zero(width) : undefined;
     }
     const width = this.selfCancelWidth(expr);
@@ -229,70 +235,20 @@ export class ConstPropPass implements OptimizationPass {
         expr.left instanceof ConstantExpression &&
         expr.right instanceof ConstantExpression
       ) {
-        const l = expr.left.constant.value as number;
-        const r = expr.right.constant.value as number;
-        let result: number;
-        switch (expr.op as BinaryOperator) {
-          case BinaryOperator.Add:
-            result = l + r;
-            break;
-          case BinaryOperator.Sub:
-            result = l - r;
-            break;
-          case BinaryOperator.Mul:
-            result = l * r;
-            break;
-          case BinaryOperator.Div:
-            result = Math.trunc(l / r);
-            break;
-          case BinaryOperator.Mod:
-            result = l % r;
-            break;
-          case BinaryOperator.And:
-            result = l & r;
-            break;
-          case BinaryOperator.Or:
-            result = l | r;
-            break;
-          case BinaryOperator.Xor:
-            result = l ^ r;
-            break;
-          case BinaryOperator.Shl:
-            result = l << r;
-            break;
-          case BinaryOperator.Shr:
-            result = l >>> r;
-            break;
-          default:
-            return expr;
-        }
-        return new ConstantExpression(
-          new IRConstant(result, expr.left.constant.size),
+        const folded = foldIntegerBinary(
+          expr.op,
+          expr.left.constant,
+          expr.right.constant,
         );
+        return folded ? new ConstantExpression(folded) : expr;
       }
       return expr;
     }
     if (expr instanceof UnaryOpExpression) {
       expr.operand = this.foldExpression(expr.operand)!;
       if (expr.operand instanceof ConstantExpression) {
-        const v = expr.operand.constant.value as number;
-        let result: number;
-        switch (expr.op) {
-          case "-":
-            result = -v;
-            break;
-          case "~":
-            result = ~v;
-            break;
-          case "!":
-            result = v === 0 ? 1 : 0;
-            break;
-          default:
-            return expr;
-        }
-        return new ConstantExpression(
-          new IRConstant(result, expr.operand.constant.size),
-        );
+        const folded = foldIntegerUnary(expr.op, expr.operand.constant);
+        return folded ? new ConstantExpression(folded) : expr;
       }
       return expr;
     }
@@ -306,7 +262,7 @@ export class ConstPropPass implements OptimizationPass {
   /** Recursively replace RegisterExpressions with known constants */
   private propagateConstants(
     expr?: IRExpression,
-    map = new Map<string, number>(),
+    map = new Map<string, number | bigint>(),
   ): IRExpression | undefined {
     if (!expr) return expr;
     if (expr instanceof RegisterExpression) {

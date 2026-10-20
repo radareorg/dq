@@ -1,0 +1,109 @@
+import { IRConstant } from "./IR.ts";
+import { BinaryOperator } from "./IRTypes.ts";
+
+/** Never turn an already rounded or noninteger Number into an exact fact. */
+export function exactInteger(value: number | bigint): bigint | undefined {
+  return typeof value === "bigint"
+    ? value
+    : Number.isSafeInteger(value)
+    ? BigInt(value)
+    : undefined;
+}
+
+function validWidth(width: number): boolean {
+  return Number.isSafeInteger(width) && width > 0;
+}
+
+function foldedInteger(value: bigint, width: number): IRConstant | undefined {
+  // IR constants have a width but no unambiguous signedness. Preserve
+  // exact signed/unsigned values that fit; leave overflow visible rather
+  // than guessing whether to wrap or sign-extend it.
+  const bits = BigInt(width);
+  if (value < -(1n << (bits - 1n)) || value >= (1n << bits)) {
+    return undefined;
+  }
+  const safe = value >= BigInt(Number.MIN_SAFE_INTEGER) &&
+    value <= BigInt(Number.MAX_SAFE_INTEGER);
+  return new IRConstant(safe ? Number(value) : value, width);
+}
+
+/** Fold integer operations without JavaScript's 32-bit bitwise coercions. */
+export function foldIntegerBinary(
+  op: string,
+  left: IRConstant,
+  right: IRConstant,
+): IRConstant | undefined {
+  const l = exactInteger(left.value);
+  const r = exactInteger(right.value);
+  const width = left.size;
+  if (l === undefined || r === undefined || !validWidth(width)) {
+    return undefined;
+  }
+  let result: bigint;
+  switch (op) {
+    case BinaryOperator.Add:
+      result = l + r;
+      break;
+    case BinaryOperator.Sub:
+      result = l - r;
+      break;
+    case BinaryOperator.Mul:
+      result = l * r;
+      break;
+    case BinaryOperator.Div:
+      if (r === 0n) return undefined;
+      result = l / r;
+      break;
+    case BinaryOperator.Mod:
+      if (r === 0n) return undefined;
+      result = l % r;
+      break;
+    case BinaryOperator.And:
+      result = l & r;
+      break;
+    case BinaryOperator.Or:
+      result = l | r;
+      break;
+    case BinaryOperator.Xor:
+      result = l ^ r;
+      break;
+    case BinaryOperator.Shl:
+      // ESIL's explicit masks handle architecture-specific counts.
+      // Do not apply JavaScript's implicit modulo-32 shift count.
+      if (r < 0n || r >= BigInt(width)) return undefined;
+      result = l << r;
+      break;
+    case BinaryOperator.Shr:
+    case BinaryOperator.UShr:
+      if (r < 0n || r >= BigInt(width)) return undefined;
+      result = BigInt.asUintN(width, l) >> r;
+      break;
+    default:
+      return undefined;
+  }
+  return foldedInteger(result, width);
+}
+
+export function foldIntegerUnary(
+  op: string,
+  operand: IRConstant,
+): IRConstant | undefined {
+  const v = exactInteger(operand.value);
+  const width = operand.size;
+  if (v === undefined || !validWidth(width)) return undefined;
+  let result: bigint;
+  switch (op) {
+    case "-":
+      result = -v;
+      break;
+    case "~":
+      result = ~v;
+      break;
+    case "!":
+      result = v === 0n ? 1n : 0n;
+      break;
+    default:
+      return undefined;
+  }
+  return foldedInteger(result, width);
+}

@@ -36,6 +36,7 @@ import {
   UnknownEffectExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import { foldIntegerBinary, foldIntegerUnary } from "../ir/ConstantFolding.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import { jniTypeInfo } from "../semantics/JNI.ts";
 import {
@@ -913,82 +914,32 @@ export class IRBuilder {
   }
 
   private postProcessIR(fn: IRFunction): void {
-    // Small evaluator to fold constant IRExpressions into ConstantExpression
-    const evalExpr = (e: any): number | undefined => {
-      if (e instanceof ConstantExpression) return Number(e.constant.value);
-      if (e instanceof IRConstant) return Number(e.value);
-      if (e instanceof UnaryOpExpression) {
-        const v = evalExpr(e.operand);
-        if (v === undefined) return undefined;
-        switch (e.op) {
-          case UnaryOperator.Neg:
-            return -v;
-          default:
-            return undefined;
-        }
-      }
-      if (e instanceof BinaryOpExpression) {
-        const l = evalExpr(e.left);
-        const r = evalExpr(e.right);
-        if (l === undefined || r === undefined) return undefined;
-        switch (e.op) {
-          case BinaryOperator.Add:
-            return l + r;
-          case BinaryOperator.Sub:
-            return l - r;
-          case BinaryOperator.Mul:
-            return l * r;
-          case BinaryOperator.Div:
-            return Math.trunc(l / r);
-          case BinaryOperator.Shl:
-            return l << r;
-          case BinaryOperator.Shr:
-            return l >>> r;
-          case BinaryOperator.And:
-            return l & r;
-          case BinaryOperator.Or:
-            return l | r;
-          case BinaryOperator.Xor:
-            return l ^ r;
-          default:
-            return undefined;
-        }
-      }
-      return undefined;
-    };
-
     // Recursively transform expressions, folding constants and resolving address->string when possible
     const transformExpr = (expr: any): any => {
       if (!expr) return expr;
       try {
         if (expr instanceof UnaryOpExpression) {
           const opnd = transformExpr(expr.operand);
-          const folded = evalExpr(new UnaryOpExpression(expr.op, opnd));
-          if (folded !== undefined) {
-            const c = new IRConstant(folded, 64);
-            // try resolving as string
-            const s = (this.r2 as any).getStringAt?.(Number(folded));
-            if (s && s.string) c.resolvedString = s.string;
-            return new ConstantExpression(c);
-          }
+          const folded = opnd instanceof ConstantExpression
+            ? foldIntegerUnary(expr.op, opnd.constant)
+            : undefined;
+          if (folded) return transformExpr(new ConstantExpression(folded));
           return new UnaryOpExpression(expr.op, opnd);
         }
         if (expr instanceof BinaryOpExpression) {
           const left = transformExpr(expr.left);
           const right = transformExpr(expr.right);
-          const folded = evalExpr(new BinaryOpExpression(expr.op, left, right));
-          if (folded !== undefined) {
-            const c = new IRConstant(folded, 64);
-            const s = (this.r2 as any).getStringAt?.(Number(folded));
-            if (s && s.string) c.resolvedString = s.string;
-            return new ConstantExpression(c);
-          }
+          const folded = left instanceof ConstantExpression &&
+              right instanceof ConstantExpression
+            ? foldIntegerBinary(expr.op, left.constant, right.constant)
+            : undefined;
+          if (folded) return transformExpr(new ConstantExpression(folded));
           return new BinaryOpExpression(expr.op, left, right);
         }
         if (expr instanceof ConstantExpression) {
           // maybe resolve to string if numeric
           const val = Number(expr.constant.value);
-          if (!isNaN(val) && Number.isFinite(val)) {
+          if (Number.isSafeInteger(val)) {
             const s = (this.r2 as any).getStringAt?.(val);
             if (s && s.string) {
               expr.constant.resolvedString = s.string;
