@@ -26,12 +26,14 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
+  astChildren,
   childStatementLists,
   containsCall,
   forEachStatementList,
   replaceVariableReads,
   rewriteExpressions,
   someAst,
+  storeAddressExpression,
   variableReadNames,
   variableWrite,
   walkAst,
@@ -134,6 +136,41 @@ export class AstFixup {
     removeDeadAssignments = true,
     joinAddrs: ReadonlySet<number> = new Set(),
   ): void {
+    const readsAddressMemory = (node: ExprNode): boolean => {
+      const address = storeAddressExpression(node);
+      if (address) return readsMemory(address);
+      if (node instanceof VarRefExpr) return false;
+      if (node instanceof MemberAccessExpr) {
+        return node.arrow
+          ? readsMemory(node.object)
+          : readsAddressMemory(node.object);
+      }
+      return astChildren(node).some(readsMemory);
+    };
+    const readsMemory = (node: AstNode): boolean => {
+      if (
+        node instanceof UnaryExpr && node.op === UnaryOperator.AddressOf
+      ) return readsAddressMemory(node.operand);
+      if (node instanceof VarRefExpr) return !arch.isRegister(node.name);
+      if (
+        node instanceof MemExpr || node instanceof ArrayAccessExpr ||
+        node instanceof MemberAccessExpr ||
+        (node instanceof UnaryExpr && String(node.op) === "*")
+      ) return true;
+      return astChildren(node).some(readsMemory);
+    };
+    const writesMemory = (node: AstNode): boolean =>
+      someAst(node, (child) => {
+        const write = variableWrite(child);
+        return write
+          ? !arch.isRegister(write.name)
+          : child instanceof AssignmentNode;
+      });
+    const invalidateMemory = (values: Map<string, any>): void => {
+      for (const [name, value] of values) {
+        if (readsMemory(value)) values.delete(name);
+      }
+    };
     const processList = (
       list: AstNode[],
       incoming = new Map<string, any>(),
@@ -180,6 +217,9 @@ export class AstFixup {
               arch,
             );
           }
+          // Both the value and the destination address observe memory before
+          // this write. Later uses must keep the value of any saved load.
+          if (writesMemory(assignment)) invalidateMemory(values);
           if (containsCall(assignment.value)) values.clear();
           continue;
         }
@@ -211,6 +251,13 @@ export class AstFixup {
             for (const name of [...values.keys()]) {
               if (redefined.has(name)) values.delete(name);
             }
+            // Inlining a saved load into a repeated condition would read it
+            // again after stores in the body or iteration expression.
+            if (
+              (node.init && writesMemory(node.init)) ||
+              writesMemory(node.body) ||
+              (node.iter && writesMemory(node.iter)) || containsCall(node)
+            ) invalidateMemory(values);
             node.condition = this.substituteRegisters(
               node.condition,
               values,
@@ -222,9 +269,20 @@ export class AstFixup {
           continue;
         }
 
+        if (stmt.kind === AstKind.Block) {
+          processList((stmt as BlockNode).statements, values);
+          values.clear();
+          continue;
+        }
+
         if (stmt.kind === AstKind.Switch) {
           const node = stmt as SwitchNode;
           node.expr = this.substituteRegisters(node.expr, values, arch);
+          // A case can fall through after storing into memory another case
+          // reads. Its saved register values must not become fresh loads.
+          if (writesMemory(node) || containsCall(node)) {
+            invalidateMemory(values);
+          }
           for (const caseNode of node.cases) {
             processList(caseNode.body.statements, values);
           }
@@ -236,7 +294,11 @@ export class AstFixup {
           const node = stmt as TryNode;
           processList(node.tryBlock.statements, values);
           if (node.catchBlock) {
-            processList(node.catchBlock.statements, values);
+            const catchValues = new Map(values);
+            if (
+              writesMemory(node.tryBlock) || containsCall(node.tryBlock)
+            ) invalidateMemory(catchValues);
+            processList(node.catchBlock.statements, catchValues);
           }
           if (node.finallyBlock) processList(node.finallyBlock.statements);
           values.clear();
@@ -250,6 +312,7 @@ export class AstFixup {
           continue;
         }
         this.substituteRegisters(stmt, values, arch);
+        if (writesMemory(stmt)) invalidateMemory(values);
         if (containsCall(stmt) || stmt.kind === AstKind.Goto) {
           values.clear();
         }

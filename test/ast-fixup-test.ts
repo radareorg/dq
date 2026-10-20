@@ -16,6 +16,7 @@ import {
   LoopNode,
   LoopType,
   MemberAccessExpr,
+  MemExpr,
   ReturnNode,
   SwitchCase,
   SwitchNode,
@@ -34,6 +35,232 @@ import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
   console.log(`PASS ${name}`);
+}
+
+// Saved loads must keep their original value across possibly aliasing stores.
+{
+  const fixup = new AstFixup();
+  const r: [number, number] = [0, 0];
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [],
+    reg_info: ["x1", "x2", "x8", "x9"].map((name, index) => ({
+      name,
+      size: 64,
+      offset: index * 64,
+    })),
+  });
+  const reg = (name: string) => new VarRefExpr(r, name);
+  const load = () => new MemExpr(r, reg("x1"));
+  const savedLoad = () => new AssignmentNode(r, reg("x8"), load());
+  const store = () => new AssignmentNode(r, load(), new ConstExpr(r, 9));
+  const returnedRegister = (node: ReturnNode, name = "x8") =>
+    node.expr instanceof VarRefExpr && node.expr.name === name;
+
+  const lvalues = [
+    ["dereference", load],
+    ["possibly aliasing pointer", () => new MemExpr(r, reg("x2"))],
+    [
+      "unary dereference",
+      () => new UnaryExpr(r, "*" as UnaryOperator, reg("x1")),
+    ],
+    [
+      "array element",
+      () => new ArrayAccessExpr(r, reg("x1"), new ConstExpr(r, 0)),
+    ],
+    ["member", () => new MemberAccessExpr(r, reg("x1"), "field")],
+    ["named local", () => reg("local")],
+    [
+      "normalized local address",
+      () =>
+        new MemExpr(r, new UnaryExpr(r, UnaryOperator.AddressOf, reg("local"))),
+    ],
+  ] as const;
+  for (const [name, target] of lvalues) {
+    const definition = savedLoad();
+    const result = new ReturnNode(r, reg("x8"));
+    const statements = [
+      definition,
+      new AssignmentNode(r, target(), new ConstExpr(r, 9)),
+      result,
+    ];
+    fixup.propagateRegisterTemporaries(statements, arch);
+    assert(
+      `saved load survives a store through ${name}`,
+      returnedRegister(result) && statements.includes(definition),
+    );
+  }
+
+  for (
+    const memoryValue of [
+      () => reg("local"),
+      () => new ArrayAccessExpr(r, reg("x1"), new ConstExpr(r, 0)),
+      () => new MemberAccessExpr(r, reg("x1"), "field"),
+      () => new UnaryExpr(r, "*" as UnaryOperator, reg("x1")),
+    ]
+  ) {
+    const definition = new AssignmentNode(r, reg("x8"), memoryValue());
+    const result = new ReturnNode(r, reg("x8"));
+    const statements = [definition, store(), result];
+    fixup.propagateRegisterTemporaries(statements, arch);
+    assert(
+      `cached memory expression survives an aliasing store (${definition.value})`,
+      returnedRegister(result) && statements.includes(definition),
+    );
+  }
+
+  const computed = new AssignmentNode(
+    r,
+    reg("x8"),
+    new BinaryExpr(r, BinaryOperator.Add, load(), new ConstExpr(r, 1)),
+  );
+  const copy = new AssignmentNode(r, reg("x9"), reg("x8"));
+  const copyResult = new ReturnNode(r, reg("x9"));
+  const copied = [computed, copy, store(), copyResult];
+  fixup.propagateRegisterTemporaries(copied, arch);
+  assert(
+    "nested loads copied through registers survive aliasing stores",
+    returnedRegister(copyResult, "x9") && copied.includes(copy),
+  );
+
+  const branchResult = new ReturnNode(r, reg("x8"));
+  const branch = new IfNode(
+    r,
+    reg("condition"),
+    new BlockNode(r, [store(), branchResult]),
+  );
+  const branchDefinition = savedLoad();
+  const branched = [branchDefinition, branch];
+  fixup.propagateRegisterTemporaries(branched, arch);
+  assert(
+    "stores inside a branch invalidate incoming cached loads",
+    returnedRegister(branchResult) && branched.includes(branchDefinition),
+  );
+
+  const blockResult = new ReturnNode(r, reg("x8"));
+  fixup.propagateRegisterTemporaries(
+    [savedLoad(), new BlockNode(r, [store(), blockResult])],
+    arch,
+  );
+  assert(
+    "nested blocks honor store invalidation",
+    returnedRegister(blockResult),
+  );
+
+  const catchResult = new ReturnNode(r, reg("x8"));
+  const tryNode = new TryNode(
+    r,
+    new BlockNode(r, [store(), new ThrowNode(r, reg("error"))]),
+    "error",
+    new BlockNode(r, [catchResult]),
+  );
+  fixup.propagateRegisterTemporaries([savedLoad(), tryNode], arch);
+  assert(
+    "catch paths preserve loads saved before a storing try",
+    returnedRegister(catchResult),
+  );
+
+  const fallthroughResult = new ReturnNode(r, reg("x8"));
+  const switchNode = new SwitchNode(r, reg("tag"), [
+    new SwitchCase(r, 1, new BlockNode(r, [store()])),
+    new SwitchCase(r, 2, new BlockNode(r, [fallthroughResult])),
+  ]);
+  fixup.propagateRegisterTemporaries([savedLoad(), switchNode], arch);
+  assert(
+    "switch fallthrough preserves saved loads across case stores",
+    returnedRegister(fallthroughResult),
+  );
+
+  for (const location of ["initializer", "body", "iteration"] as const) {
+    const definition = savedLoad();
+    const loop = new LoopNode(
+      r,
+      LoopType.For,
+      location === "initializer" ? store() : undefined,
+      reg("x8"),
+      location === "iteration" ? store() : undefined,
+      new BlockNode(r, location === "body" ? [store()] : []),
+    );
+    const statements = [definition, loop];
+    fixup.propagateRegisterTemporaries(statements, arch);
+    assert(
+      `loop conditions preserve saved loads when the ${location} stores`,
+      loop.condition instanceof VarRefExpr && loop.condition.name === "x8" &&
+        statements.includes(definition),
+    );
+  }
+
+  const rhsStore = new AssignmentNode(r, load(), reg("x8"));
+  fixup.propagateRegisterTemporaries([savedLoad(), rhsStore], arch);
+  assert(
+    "store RHS consumes cached values before the store invalidates them",
+    rhsStore.value instanceof MemExpr,
+  );
+
+  const pointerLoad = new AssignmentNode(r, reg("x8"), load());
+  const indirectStore = new AssignmentNode(
+    r,
+    new MemExpr(r, reg("x8")),
+    new ConstExpr(r, 9),
+  );
+  const pointerResult = new ReturnNode(r, reg("x8"));
+  fixup.propagateRegisterTemporaries([
+    pointerLoad,
+    indirectStore,
+    pointerResult,
+  ], arch);
+  assert(
+    "store addresses consume cached values before invalidation",
+    indirectStore.target instanceof MemExpr &&
+      indirectStore.target.expr instanceof MemExpr &&
+      returnedRegister(pointerResult),
+  );
+
+  const arithmetic = new AssignmentNode(
+    r,
+    reg("x8"),
+    new BinaryExpr(r, BinaryOperator.Add, reg("x1"), new ConstExpr(r, 1)),
+  );
+  const arithmeticResult = new ReturnNode(r, reg("x8"));
+  fixup.propagateRegisterTemporaries(
+    [arithmetic, store(), arithmeticResult],
+    arch,
+  );
+  assert(
+    "pure register arithmetic still propagates across stores",
+    arithmeticResult.expr instanceof BinaryExpr,
+  );
+
+  const address = new AssignmentNode(
+    r,
+    reg("x8"),
+    new UnaryExpr(r, UnaryOperator.AddressOf, reg("local")),
+  );
+  const addressResult = new ReturnNode(r, reg("x8"));
+  fixup.propagateRegisterTemporaries([address, store(), addressResult], arch);
+  assert(
+    "taking a local address stays safe across stores",
+    addressResult.expr instanceof UnaryExpr &&
+      addressResult.expr.op === UnaryOperator.AddressOf,
+  );
+
+  const directStore = new AssignmentNode(
+    r,
+    new MemExpr(r, reg("x8")),
+    new ConstExpr(r, 9),
+  );
+  fixup.propagateRegisterTemporaries([
+    new AssignmentNode(
+      r,
+      reg("x8"),
+      new UnaryExpr(r, UnaryOperator.AddressOf, reg("local")),
+    ),
+    directStore,
+  ], arch);
+  assert(
+    "address temporaries still resolve store destinations",
+    directStore.target instanceof VarRefExpr &&
+      directStore.target.name === "local",
+  );
 }
 
 const fixup = new AstFixup();
