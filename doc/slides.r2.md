@@ -4,7 +4,7 @@
 --label:home
 --gotokey:x:internals
 --gotokey:d:demo
---notes:Launch from this repository: r2 -i doc/slides.r2.md -. Use a terminal of at least 100x32; 120x36 is comfortable. R/r cycles themes, Ctrl-R reloads, 1/2 changes page layout. Requires the updated r2slides renderer. The slide examples are explanatory unless explicitly marked as captured output. This deck contains 43 slides.
+--notes:Launch from this repository: r2 -i doc/slides.r2.md -. Use a terminal of at least 100x32; 120x36 is comfortable. R/r cycles themes, Ctrl-R reloads, 1/2 changes page layout. Requires the updated r2slides renderer. The slide examples are explanatory unless explicitly marked as captured output. This deck contains 44 slides.
 
 ## Runtime-aware decompilation for radare2
 
@@ -289,11 +289,10 @@ Development tools: **Deno** for tests and formatting.
 - Types make compiler data structures easier to evolve
 - Classes, maps, and garbage collection suit graph transformations
 - The decompiler ships as a JavaScript plugin
-- Deno exercises the same modules outside a live r2 session
 
 **TypeScript adds checks; JavaScript still defines the arithmetic.**
 
-# 64-bit addresses
+# 64-bit addr
 --font=block
 --markdown
 --source:Current address representation|../src/ir/IR.ts|../src/r2/RadareInterface.ts|../src/r2/Radare2Client.ts
@@ -478,7 +477,7 @@ A prettier output is useful only if its effects survive.
 
 **A register name is a location, not a source variable.**
 
-# Simplify carefully
+# Opt Passes
 --font=block
 --markdown
 --source:Optimization and analysis passes|../src/passes/
@@ -500,7 +499,7 @@ A prettier output is useful only if its effects survive.
 
 Keep calls and opaque runtime values from folding away.
 
-# Recover loops
+# Find loops
 --font=block
 --markdown
 --source:Loop recovery|../src/passes/LoopRecoveryPass.ts
@@ -522,7 +521,7 @@ Identify a loop region; recover its condition and updates.
 Emit `for`, `while`, or `do/while` when the facts support it.
 An unrolled loop may have no loop left to recover.
 
-# Structure flow
+# ControlFlow
 --font=block
 --markdown
 --source:Structurer|../src/analysis/Structurer.ts
@@ -544,7 +543,7 @@ Conditional branches and selects justify conditional syntax.
 
 Keep a `goto` when structured output would invent behavior.
 
-# AST and types
+# AST+types
 --font=block
 --markdown
 --source:High-level AST|../src/ast/HighLevelAST.ts
@@ -587,7 +586,7 @@ runtime recognition, types, and idiom reconstruction.
 
 **The output language is part of the analysis.**
 
-# Ten renderers
+# 10 langs
 --font=block
 --markdown
 --source:Backend selection|../src/main.ts
@@ -675,7 +674,7 @@ Recognized helper noise can be hidden for readability.
 
 Calling conventions and runtime tables explain opaque calls.
 
-# Dart and Flutter
+# Dart+Flutter
 --font=block
 --markdown
 --source:Dart renderer and types|../src/codegen/DartCodeGenerator.ts|../src/semantics/DartTypes.ts
@@ -699,7 +698,7 @@ Smi decoding is context-sensitive, not "divide every number".
    pdqe.dart.smi=false
 ```
 
-# Dotnet and CIL
+# CIL:il2cpp
 --font=block
 --markdown
 --source:CIL evaluation-stack recovery|../src/analysis/CilStackRecovery.ts
@@ -721,7 +720,7 @@ and array metadata to form source expressions.
 
 Select this path with **`pdqe.lang=csharp`**.
 
-# Java from DEX
+# Java on DEX
 --font=block
 --markdown
 --source:Dalvik lifting|../src/semantics/Dalvik.ts|../src/semantics/DalvikParser.ts
@@ -853,7 +852,7 @@ Select C++ with **`pdqe.lang=cpp`**.
 
 Class layout and complete declaration recovery still have gaps.
 
-# Evidence matters
+# Evidences
 --font=block
 --markdown
 --source:Contract harness|../test/README.md|../test/harness/
@@ -975,4 +974,26 @@ AI helps build the decompiler. `pdq` runs the implemented analyses.
                   └── repeat         └── keep the fixture
 ```
 
-**Questions?** And yes, we still need a name. Press `b`.
+# Questions?
+--font=block
+--markdown
+--label:closing
+--gotokey:b:home
+--source:Project repository|https://github.com/radareorg/rade
+--notes:Close with audience questions and invite suggestions for a memorable project name. pdq meant quick; rade, ralift and Reflow are working names, with no final choice. Press b to return to the opening slide.
+
+## Help us find a good name
+
+```text
+       pdq = quick
+
+       rade    ralift    Reflow    ???
+```
+
+The decompiler is taking shape. **The name is still open.**
+
+**What would you call it?** Suggestions from the audience?
+
+Thank you! **pancake** · radare2 · NowSecure
+
+https://github.com/radareorg/rade

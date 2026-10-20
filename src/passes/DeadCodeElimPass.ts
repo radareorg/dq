@@ -11,6 +11,7 @@ import {
   BinaryOpExpression,
   ConditionalEffectExpression,
   ConditionalExpression,
+  ConstantExpression,
   ConversionExpression,
   instructionExprs,
   instructionHasUnknownEffect,
@@ -19,23 +20,38 @@ import {
   IRFunction,
   IRInstruction,
   IRMemoryRef,
+  IROpcode,
+  IRRegister,
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
   UnaryOpExpression,
+  UnknownEffectExpression,
   walkIR,
 } from "../ir/IR.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
 
 export class DeadCodeElimPass implements OptimizationPass {
   name = "DeadCodeElim";
   private log = new Logger("DeadCodeElimPass");
+  constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
 
   apply(fn: IRFunction): void {
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
     const definitions = new Set<string>();
+    let observesUnmodeledRegisters = false;
     walkIR(fn, {
+      visitInstruction: (inst) => {
+        if (
+          inst.opcode === IROpcode.Call || inst.opcode === IROpcode.Invalid ||
+          inst.unlifted?.length
+        ) observesUnmodeledRegisters = true;
+      },
       visitExpression: (expr) => {
+        if (expr instanceof UnknownEffectExpression) {
+          observesUnmodeledRegisters = true;
+        }
         if (
           expr instanceof AssignExpression &&
           expr.dst instanceof RegisterExpression
@@ -44,19 +60,55 @@ export class DeadCodeElimPass implements OptimizationPass {
     });
 
     const useCount = new Map<string, number>();
+    // Calls can use custom conventions or hidden inputs beyond default ABI
+    // arguments. Opaque/partially modeled effects can observe arbitrary state.
+    if (observesUnmodeledRegisters) {
+      for (const register of definitions) this.addUse(register, useCount);
+    }
     for (const block of fn.basicBlocks.values()) {
       for (const inst of block.instructions) {
-        if (instructionHasUnknownEffect(inst)) {
-          // An opaque effect may observe any register value established
-          // before it. Removing such a definition would contradict the IR's
-          // state-barrier contract, so conservatively make every function
-          // register live when an opaque instruction remains.
-          for (const register of definitions) {
-            useCount.set(register, (useCount.get(register) || 0) + 1);
+        const effects = instructionExprs(inst);
+        for (const effect of effects) {
+          this.collectUses(effect, useCount);
+        }
+        if (
+          inst.opcode === IROpcode.Ret && effects.length === 0 &&
+          fn.returnType?.name !== "void" &&
+          !fn.callsPreserveRegisters && !fn.javascriptVm
+        ) {
+          for (const name of this.arch.returnRegisterAliases()) {
+            this.addUse(name, useCount);
+          }
+          if (fn.returnRegister) this.addUse(fn.returnRegister, useCount);
+          for (
+            const type of fn.returnType
+              ? [fn.returnType.name]
+              : ["float", "double"]
+          ) {
+            const storage = this.arch.returnStorageForType(type);
+            if (storage) this.addUse(storage, useCount);
           }
         }
-        for (const effect of instructionExprs(inst)) {
-          this.collectUses(effect, useCount);
+        // Control operands include indirect targets and VM return values.
+        // With no modeled effects (or implicit flags), every operand may be
+        // an input; do not infer a write-only operand position from its name.
+        if (
+          effects.length === 0 || inst.setsFlags ||
+          [
+            IROpcode.Ret,
+            IROpcode.Call,
+            IROpcode.Cmp,
+            IROpcode.Jmp,
+            IROpcode.CJmp,
+          ].includes(inst.opcode)
+        ) {
+          for (const operand of inst.operands) {
+            if (operand instanceof IRRegister) {
+              this.addUse(operand.name, useCount);
+            } else if (operand instanceof IRMemoryRef) {
+              this.collectMemoryUses(operand, useCount);
+            }
+          }
         }
       }
     }
@@ -75,14 +127,19 @@ export class DeadCodeElimPass implements OptimizationPass {
     }
   }
 
+  private addUse(name: string, useCount: Map<string, number>): void {
+    for (const view of this.arch.overlappingRegisters(name)) {
+      useCount.set(view, (useCount.get(view) || 0) + 1);
+    }
+  }
+
   private collectUses(
     expr: IRExpression | undefined,
     useCount: Map<string, number>,
   ): void {
     if (!expr) return;
     if (expr instanceof RegisterExpression) {
-      const key = expr.register.name;
-      useCount.set(key, (useCount.get(key) || 0) + 1);
+      this.addUse(expr.register.name, useCount);
       return;
     }
     if (expr instanceof AssignExpression) {
@@ -129,24 +186,53 @@ export class DeadCodeElimPass implements OptimizationPass {
   ): void {
     for (const register of [memory.base, memory.index]) {
       if (!register) continue;
-      const key = register.name;
-      useCount.set(key, (useCount.get(key) || 0) + 1);
+      this.addUse(register.name, useCount);
     }
   }
 
   private isUsed(inst: IRInstruction, useCount: Map<string, number>): boolean {
     if (
-      inst.opcode === "ret" || inst.opcode === "jmp" ||
-      inst.opcode === "cjmp" || inst.opcode === "call"
+      inst.opcode === IROpcode.Ret || inst.opcode === IROpcode.Jmp ||
+      inst.opcode === IROpcode.CJmp || inst.opcode === IROpcode.Call ||
+      inst.setsFlags || inst.unlifted?.length ||
+      instructionHasUnknownEffect(inst)
     ) {
       return true; // Control flow
     }
-    if (inst.expr instanceof AssignExpression) {
-      const dst = inst.expr.dst;
-      if (dst instanceof RegisterExpression) {
-        return (useCount.get(dst.register.name) || 0) > 0;
-      }
+    const effects = instructionExprs(inst);
+    return effects.length === 0 || effects.some((effect) => {
+      if (
+        !(effect instanceof AssignExpression) ||
+        !(effect.dst instanceof RegisterExpression)
+      ) return true;
+      return (useCount.get(effect.dst.register.name) || 0) > 0 ||
+        !this.discardableValue(effect.src);
+    });
+  }
+
+  /** Only modeled value computations may disappear with a dead result. */
+  private discardableValue(value: IRExpression): boolean {
+    if (
+      value instanceof ConstantExpression ||
+      value instanceof RegisterExpression ||
+      value instanceof MemoryExpression
+    ) return true;
+    if (value instanceof UnaryOpExpression) {
+      return this.discardableValue(value.operand);
     }
-    return true; // Conservative
+    if (value instanceof BinaryOpExpression) {
+      return this.discardableValue(value.left) &&
+        this.discardableValue(value.right);
+    }
+    if (value instanceof ConditionalExpression) {
+      return this.discardableValue(value.condition) &&
+        this.discardableValue(value.whenTrue) &&
+        this.discardableValue(value.whenFalse);
+    }
+    if (value instanceof ConversionExpression) {
+      return this.discardableValue(value.value) &&
+        (!value.size || this.discardableValue(value.size));
+    }
+    return false;
   }
 }

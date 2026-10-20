@@ -174,7 +174,7 @@ function decompileOne(
       }
       case "dce": {
         try {
-          new DeadCodeElimPass().apply(irFn);
+          new DeadCodeElimPass(ArchModel.fromRadare2(r2Client)).apply(irFn);
         } catch (e) {
           log.warn("DeadCodeElim pass failed: " + e);
         }

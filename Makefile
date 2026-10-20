@@ -11,7 +11,7 @@ clean:
 	rm -f reflow.r2.js
 
 s slides:
-	r2 -q -i doc/slides.r2.md --
+	r2 -i doc/slides.r2.md --
 
 fmt indent:
 	deno fmt
