@@ -6,10 +6,12 @@ import {
   ArrayAccessExpr,
   BinaryExpr,
   ConstExpr,
+  VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
+  ConditionalEffectExpression,
   ConstantExpression,
   IRConstant,
   IRInstruction,
@@ -18,8 +20,10 @@ import {
   IRRegister,
   MemoryExpression,
   RegisterExpression,
+  UnknownEffectExpression,
 } from "../src/ir/IR.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -81,6 +85,18 @@ const csel = new IRInstruction(0x100c, 0x1010, IROpcode.Cmov, [
 
 const synthesizer = new TernarySynthesizer();
 const context = {
+  arch: ArchModel.fromRegisterProfile({
+    alias_info: [],
+    reg_info: [
+      ...["x0", "x1", "x8", "x9", "x10", "x11"].map((name, index) => ({
+        name,
+        size: 64,
+        offset: index * 64,
+      })),
+      { name: "w10", size: 32, offset: 256 },
+      { name: "part10", size: 16, offset: 256 },
+    ],
+  }),
   mapExprFn: (expr: any): any => {
     if (expr instanceof ConstantExpression) {
       return new ConstExpr(
@@ -217,4 +233,350 @@ const noDecls = synthesizer.synthesizeFromSlots(
 assert(
   "slot const plus load without cmov does not invent ternary",
   noDecls.length === 0,
+);
+
+function storeAfterSelect(between: IRInstruction[]): IRInstruction[] {
+  return [
+    ...conditionalStore.slice(0, -1),
+    ...between,
+    assign(
+      0x1040,
+      new MemoryExpression(new IRMemoryRef(reg("sp"), 0)),
+      regExpr("x10"),
+    ),
+  ];
+}
+
+function assertRejected(name: string, insts: IRInstruction[]): void {
+  const synth = new TernarySynthesizer();
+  const names = new StackSlotNameMap();
+  const decls = synth.synthesizeFromSlots(insts, names, context);
+  assert(
+    `${name}: no synthesized declaration or consumed instructions`,
+    decls.length === 0 && synth.consumedInstructionAddrs().size === 0 &&
+      names.size === 0,
+  );
+  const original = new ConstExpr([0, 0], "original");
+  const declaration = new VariableDeclNode(
+    [0, 0],
+    "arg",
+    { kind: TypeKind.Primitive, name: "int64_t" },
+    original,
+  );
+  const statements = [declaration];
+  synth.updateDeclWithTernary(statements, insts, names, context);
+  assert(
+    `${name}: rejected post-pass preserves declarations and consumption`,
+    statements.length === 1 && declaration.initializer === original &&
+      synth.consumedInstructionAddrs().size === 0,
+  );
+}
+
+assertRejected(
+  "overwrite after select",
+  storeAfterSelect([assign(0x1010, regExpr("x10"), numConst(42))]),
+);
+
+for (const name of ["w10", "part10"]) {
+  assertRejected(
+    `alias overwrite (${name})`,
+    storeAfterSelect([assign(0x1010, regExpr(name), numConst(42))]),
+  );
+}
+
+const multipleWrites = assign(0x1010, regExpr("x11"), numConst(7));
+multipleWrites.exprs = [
+  new AssignExpression(regExpr("x10"), numConst(42)),
+  multipleWrites.expr!,
+];
+assertRejected(
+  "earlier effect overwrites destination",
+  storeAfterSelect([multipleWrites]),
+);
+
+const operandWrite = new IRInstruction(0x1010, 0x1014, IROpcode.Add, [
+  reg("x10"),
+  new IRConstant(42, 64),
+]);
+assertRejected(
+  "operand-only destination write",
+  storeAfterSelect([operandWrite]),
+);
+
+for (
+  const [name, instruction] of [
+    ["call", new IRInstruction(0x1010, 0x1014, IROpcode.Call)],
+    ["return", new IRInstruction(0x1010, 0x1014, IROpcode.Ret)],
+    [
+      "unknown effect",
+      new IRInstruction(
+        0x1010,
+        0x1014,
+        IROpcode.Invalid,
+        [],
+        new UnknownEffectExpression("unsupported", ["custom"]),
+      ),
+    ],
+    [
+      "conditional effect",
+      new IRInstruction(
+        0x1010,
+        0x1014,
+        IROpcode.Assign,
+        [],
+        new ConditionalEffectExpression(numConst(1), [
+          new AssignExpression(regExpr("x10"), numConst(42)),
+        ]),
+      ),
+    ],
+    ["unconditional jump", jump(0x1010, 0x1040)],
+    [
+      "unrecovered conditional branch",
+      new IRInstruction(0x1010, 0x1014, IROpcode.CJmp),
+    ],
+    [
+      "unsupported newer select",
+      new IRInstruction(0x1010, 0x1014, IROpcode.Cmov, [reg("x10")]),
+    ],
+  ] as const
+) {
+  assertRejected(name, storeAfterSelect([instruction]));
+}
+
+const partiallyLifted = assign(0x1010, regExpr("x11"), numConst(7));
+partiallyLifted.unlifted = ["custom"];
+assertRejected(
+  "partially lifted instruction",
+  storeAfterSelect([partiallyLifted]),
+);
+
+const multiEffectStore = storeAfterSelect([]);
+const finalStore = multiEffectStore.at(-1)!;
+finalStore.exprs = [
+  new AssignExpression(regExpr("x10"), numConst(42)),
+  finalStore.expr!,
+];
+assertRejected("store instruction also overwrites source", multiEffectStore);
+
+const partialStore = storeAfterSelect([]);
+partialStore.at(-1)!.unlifted = ["unsupported_store_effect"];
+assertRejected("partially lifted store", partialStore);
+
+const diamondWithOverwrite = [
+  ...diamondStore.slice(0, -1),
+  assign(0x3018, regExpr("x8"), numConst(42)),
+  assign(
+    0x301c,
+    new MemoryExpression(new IRMemoryRef(reg("sp"), 0)),
+    regExpr("x8"),
+  ),
+];
+assertRejected("overwrite in diamond shared tail", diamondWithOverwrite);
+
+const selectInDiamond = [
+  ...diamondStore.slice(0, -1),
+  new IRInstruction(0x3018, 0x301c, IROpcode.Cmov, [reg("x8")]),
+  assign(
+    0x301c,
+    new MemoryExpression(new IRMemoryRef(reg("sp"), 0)),
+    regExpr("x8"),
+  ),
+];
+assertRejected(
+  "unsupported select cannot fall back to an older diamond",
+  selectInDiamond,
+);
+
+const unrelatedWrites = storeAfterSelect([
+  assign(0x1010, regExpr("x11"), numConst(42)),
+]);
+const accepted = new TernarySynthesizer();
+const unrelatedDecls = accepted.synthesizeFromSlots(
+  unrelatedWrites,
+  new StackSlotNameMap(),
+  context,
+);
+assert(
+  "unrelated register write preserves valid select recovery",
+  unrelatedDecls.length === 1 &&
+    accepted.consumedInstructionAddrs().has(csel.addr) &&
+    !accepted.consumedInstructionAddrs().has(0x1010),
+);
+
+const unrelatedSelect = new IRInstruction(0x1010, 0x1014, IROpcode.Cmov, [
+  reg("x11"),
+  reg("x9"),
+  reg("x8"),
+]);
+(unrelatedSelect as any).condCode = "gt";
+assert(
+  "unrelated conditional destination preserves select recovery",
+  new TernarySynthesizer().synthesizeFromSlots(
+    storeAfterSelect([unrelatedSelect]),
+    new StackSlotNameMap(),
+    context,
+  ).length === 1,
+);
+
+const newerSelect = new IRInstruction(0x1010, 0x1014, IROpcode.Cmov, [
+  reg("x10"),
+  reg("x8"),
+  reg("x9"),
+]);
+(newerSelect as any).condCode = "gt";
+const newest = new TernarySynthesizer();
+const newestDecls = newest.synthesizeFromSlots(
+  storeAfterSelect([newerSelect]),
+  new StackSlotNameMap(),
+  context,
+);
+assert(
+  "nearest valid select supplies the initializer",
+  newestDecls.length === 1 &&
+    (newestDecls[0].initializer as any).whenTrue.toString() === '"World"' &&
+    newest.consumedInstructionAddrs().has(0x1010) &&
+    !newest.consumedInstructionAddrs().has(csel.addr),
+);
+
+const diamondWithUnrelatedWrite = [
+  ...diamondStore.slice(0, -1),
+  assign(0x3018, regExpr("x11"), numConst(42)),
+  assign(
+    0x301c,
+    new MemoryExpression(new IRMemoryRef(reg("sp"), 0)),
+    regExpr("x8"),
+  ),
+];
+assert(
+  "unrelated shared-tail write preserves a valid diamond",
+  new TernarySynthesizer().synthesizeFromSlots(
+    diamondWithUnrelatedWrite,
+    new StackSlotNameMap(),
+    context,
+  ).length === 1,
+);
+
+const cmovWithEffects = new IRInstruction(
+  csel.addr,
+  csel.endAddr,
+  csel.opcode,
+  csel.operands,
+  new ConditionalEffectExpression(numConst(1), [
+    new AssignExpression(regExpr("x10"), regExpr("x9")),
+  ], [new AssignExpression(regExpr("x10"), regExpr("x8"))]),
+);
+(cmovWithEffects as any).condCode = "gt";
+const effectSelect = [
+  ...conditionalStore.slice(0, 3),
+  cmovWithEffects,
+  conditionalStore.at(-1)!,
+];
+assert(
+  "select's own conditional effects do not block valid recovery",
+  new TernarySynthesizer().synthesizeFromSlots(
+    effectSelect,
+    new StackSlotNameMap(),
+    context,
+  ).length === 1,
+);
+
+for (
+  const [name, extra] of [
+    [
+      "memory store",
+      new AssignExpression(
+        new MemoryExpression(new IRMemoryRef(reg("x0"), 0)),
+        numConst(99),
+      ),
+    ],
+    [
+      "other-register write",
+      new AssignExpression(regExpr("x11"), numConst(99)),
+    ],
+    [
+      "duplicate destination write",
+      new AssignExpression(regExpr("x10"), numConst(99)),
+    ],
+  ] as const
+) {
+  const producer = new IRInstruction(
+    csel.addr,
+    csel.endAddr,
+    csel.opcode,
+    csel.operands,
+    new ConditionalEffectExpression(numConst(1), [
+      new AssignExpression(regExpr("x10"), regExpr("x9")),
+      extra,
+    ], [new AssignExpression(regExpr("x10"), regExpr("x8"))]),
+  );
+  (producer as any).condCode = "gt";
+  assertRejected(`select arm contains extra ${name}`, [
+    ...conditionalStore.slice(0, 3),
+    producer,
+    conditionalStore.at(-1)!,
+  ]);
+}
+
+const nestedEffectSelect = new IRInstruction(
+  csel.addr,
+  csel.endAddr,
+  csel.opcode,
+  csel.operands,
+  new ConditionalEffectExpression(numConst(1), [
+    new ConditionalEffectExpression(numConst(1), [
+      new AssignExpression(regExpr("x11"), numConst(99)),
+    ], [new AssignExpression(regExpr("x10"), regExpr("x9"))]),
+  ], [new AssignExpression(regExpr("x10"), regExpr("x8"))]),
+);
+(nestedEffectSelect as any).condCode = "gt";
+assertRejected("nested select effect writes another register", [
+  ...conditionalStore.slice(0, 3),
+  nestedEffectSelect,
+  conditionalStore.at(-1)!,
+]);
+
+const cmovFalseKeepsDestination = new IRInstruction(
+  csel.addr,
+  csel.endAddr,
+  csel.opcode,
+  [reg("x10"), reg("x9")],
+  new ConditionalEffectExpression(numConst(1), [
+    new AssignExpression(regExpr("x10"), regExpr("x9")),
+  ]),
+);
+(cmovFalseKeepsDestination as any).condCode = "gt";
+assert(
+  "two-operand select permits an empty false-effect arm",
+  new TernarySynthesizer().synthesizeFromSlots(
+    [
+      ...conditionalStore.slice(0, 3),
+      cmovFalseKeepsDestination,
+      conditionalStore.at(-1)!,
+    ],
+    new StackSlotNameMap(),
+    context,
+  ).length === 1,
+);
+
+const preservedConsumption = new Set(accepted.consumedInstructionAddrs());
+const existingInitializer = new ConstExpr([0, 0], "keep");
+const existingDeclaration = new VariableDeclNode(
+  [0, 0],
+  "arg",
+  { kind: TypeKind.Primitive, name: "int64_t" },
+  existingInitializer,
+);
+accepted.updateDeclWithTernary(
+  [existingDeclaration],
+  storeAfterSelect([assign(0x1010, regExpr("x10"), numConst(42))]),
+  new StackSlotNameMap(),
+  context,
+);
+assert(
+  "rejected post-pass preserves earlier successful consumption",
+  existingDeclaration.initializer === existingInitializer &&
+    accepted.consumedInstructionAddrs().size === preservedConsumption.size &&
+    [...preservedConsumption].every((addr) =>
+      accepted.consumedInstructionAddrs().has(addr)
+    ),
 );

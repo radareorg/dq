@@ -3,15 +3,25 @@
 
 import {
   AssignExpression,
+  BinaryOpExpression,
+  ConditionalEffectExpression,
+  ConditionalExpression,
   ConstantExpression,
+  ConversionExpression,
+  instructionExprs,
+  instructionHasUnknownEffect,
+  IRExpression,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
   IRRegister,
   MemoryExpression,
+  OpaqueValueExpression,
   RegisterExpression,
   TypeInfo,
+  UnaryOpExpression,
 } from "../ir/IR.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 import {
   ArrayAccessExpr,
   AstNode,
@@ -33,6 +43,7 @@ import {
 } from "./StackSlot.ts";
 
 export interface TernarySynthesisContext {
+  arch?: ArchModel;
   mapExprFn: (expr: any) => any;
   mapOperandFn: (op: any) => any;
   getArgumentIndex?: (regName: string) => number;
@@ -55,6 +66,7 @@ export class TernarySynthesizer {
   private localVarMapper = new LocalVarMapper();
   private cfSynthesizer = new ControlFlowSynthesizer();
   private consumedAddrs = new Set<number>();
+  private arch = ArchModel.fromRegisterProfile();
 
   consumedInstructionAddrs(): ReadonlySet<number> {
     return this.consumedAddrs;
@@ -197,6 +209,9 @@ export class TernarySynthesizer {
     inst: IRInstruction,
     cand: SlotInfo,
   ): AssignExpression | undefined {
+    if (
+      instructionExprs(inst).length !== 1 || this.hasStateBarrier(inst)
+    ) return undefined;
     if (!(inst.expr instanceof AssignExpression)) return undefined;
     const slot = stackStoreSlotFromInstruction(inst);
     if (!slot || stackSlotKey(slot) !== cand.key) return undefined;
@@ -211,7 +226,15 @@ export class TernarySynthesizer {
   ): RecoveredInitializer | undefined {
     for (let i = storeIdx - 1; i >= Math.max(0, storeIdx - 24); i--) {
       const inst = insts[i];
-      if (inst.opcode !== IROpcode.Cmov) continue;
+      if (this.hasStateBarrier(inst)) return undefined;
+      if (inst.opcode !== IROpcode.Cmov) {
+        // An ordinary definition may belong to one arm of a diamond. Only
+        // that recovery path can prove it is part of a conditional value.
+        if (this.writesRegister(inst, regName, ctx) || inst.isJump()) break;
+        continue;
+      }
+      if (!this.writesRegister(inst, regName, ctx)) continue;
+      if (!this.hasOnlyDestinationEffects(inst, regName)) return undefined;
 
       const parsed = this.cfSynthesizer.extractConditionalFromCsel(
         inst,
@@ -220,7 +243,9 @@ export class TernarySynthesizer {
         (expr) => this.mapValueExpr(expr, ctx),
         (op) => ctx.mapOperandFn(op),
       );
-      if (!parsed || parsed.dst !== regName) continue;
+      // A nearer unsupported select (or a different-width view) still kills
+      // the old value. Never fall back to an older select or diamond.
+      if (!parsed || parsed.dst !== regName) return undefined;
 
       return {
         expr: new ConditionalExpr(
@@ -240,6 +265,82 @@ export class TernarySynthesizer {
       insts,
       ctx,
     );
+  }
+
+  /** Consuming a select must not also discard any unrelated side effects. */
+  private hasOnlyDestinationEffects(
+    inst: IRInstruction,
+    name: string,
+  ): boolean {
+    const pureValue = (expr: IRExpression): boolean => {
+      if (
+        expr instanceof ConstantExpression ||
+        expr instanceof RegisterExpression || expr instanceof MemoryExpression
+      ) return true;
+      if (expr instanceof UnaryOpExpression) return pureValue(expr.operand);
+      if (expr instanceof BinaryOpExpression) {
+        return pureValue(expr.left) && pureValue(expr.right);
+      }
+      if (expr instanceof ConditionalExpression) {
+        return pureValue(expr.condition) && pureValue(expr.whenTrue) &&
+          pureValue(expr.whenFalse);
+      }
+      if (expr instanceof ConversionExpression) {
+        return pureValue(expr.value) && (!expr.size || pureValue(expr.size));
+      }
+      if (expr instanceof OpaqueValueExpression) {
+        return expr.operands.every(pureValue);
+      }
+      return false;
+    };
+    const destinationEffect = (expr: IRExpression): boolean => {
+      if (expr instanceof ConditionalEffectExpression) {
+        return pureValue(expr.condition) && expr.whenTrue.length === 1 &&
+          expr.whenFalse.length <= 1 &&
+          [...expr.whenTrue, ...expr.whenFalse].every(destinationEffect);
+      }
+      return expr instanceof AssignExpression &&
+        expr.dst instanceof RegisterExpression &&
+        expr.dst.register.name === name &&
+        pureValue(expr.src);
+    };
+    const effects = instructionExprs(inst);
+    return effects.length <= 1 && effects.every(destinationEffect);
+  }
+
+  private hasStateBarrier(inst: IRInstruction): boolean {
+    return !!inst.unlifted?.length || instructionHasUnknownEffect(inst) ||
+      inst.opcode === IROpcode.Call || inst.opcode === IROpcode.Ret ||
+      inst.opcode === IROpcode.Invalid ||
+      (inst.opcode !== IROpcode.Cmov &&
+        instructionExprs(inst).some((effect) =>
+          effect instanceof ConditionalEffectExpression
+        ));
+  }
+
+  private writesRegister(
+    inst: IRInstruction,
+    name: string,
+    ctx: TernarySynthesisContext,
+  ): boolean {
+    const arch = ctx.arch ?? this.arch;
+    const writesEffect = (effect: IRExpression): boolean => {
+      if (effect instanceof ConditionalEffectExpression) {
+        return [...effect.whenTrue, ...effect.whenFalse].some(writesEffect);
+      }
+      if (!(effect instanceof AssignExpression)) return false;
+      const dst = effect.dst as unknown;
+      const register = dst instanceof RegisterExpression
+        ? dst.register
+        : dst instanceof IRRegister
+        ? dst
+        : undefined;
+      return !!register && arch.sameRegister(register.name, name);
+    };
+    const first = inst.operands[0];
+    return instructionExprs(inst).some(writesEffect) ||
+      (inst.opcode !== IROpcode.Cmp && !inst.isJump() &&
+        first instanceof IRRegister && arch.sameRegister(first.name, name));
   }
 
   private recoverInitializerFromBranchDiamond(
@@ -263,19 +364,40 @@ export class TernarySynthesizer {
       : conditions.indexAtAddress(branch.falseTarget) ?? branch.branchIdx + 1;
     if (jumpIdx === undefined || failIdx >= storeIdx) return undefined;
 
+    // The first arm's jump identifies the shared tail. Definitions in that
+    // tail are overwrites, not part of either conditional arm.
+    const firstArm = Math.min(jumpIdx, failIdx);
+    const secondArm = Math.max(jumpIdx, failIdx);
+    const armJumpIdx = this.pathEndIndex(firstArm, secondArm, storeIdx, insts);
+    const armJump = insts[armJumpIdx];
+    if (armJump?.opcode !== IROpcode.Jmp) return undefined;
+    const joinTarget = conditions.branchTarget(armJump);
+    const joinIdx = joinTarget === undefined
+      ? undefined
+      : conditions.indexAtAddress(joinTarget);
+    if (joinIdx === undefined || joinIdx < secondArm || joinIdx > storeIdx) {
+      return undefined;
+    }
+    for (let i = joinIdx; i < storeIdx; i++) {
+      if (
+        this.hasStateBarrier(insts[i]) || insts[i].isJump() ||
+        this.writesRegister(insts[i], regName, ctx)
+      ) return undefined;
+    }
+
     // A branch whose arms contain calls is genuine control flow (each arm has
     // side effects), not a pure conditional-value select. Folding it into a
     // ternary would strip the CJmp and flatten the if/else the calls belong
     // to, so leave the branch for the CFG structurer.
     for (let i = branch.branchIdx; i <= storeIdx && i < insts.length; i++) {
-      if (insts[i]?.opcode === IROpcode.Call) return undefined;
+      if (this.hasStateBarrier(insts[i])) return undefined;
     }
 
     const taken = this.lastRegisterDefinitionInPath(
       regName,
       jumpIdx,
       failIdx,
-      storeIdx,
+      joinIdx,
       insts,
       ctx,
     );
@@ -283,7 +405,7 @@ export class TernarySynthesizer {
       regName,
       failIdx,
       jumpIdx,
-      storeIdx,
+      joinIdx,
       insts,
       ctx,
     );
@@ -338,8 +460,13 @@ export class TernarySynthesizer {
     let value: ExprNode | undefined;
     const consumedAddrs = new Set<number>();
     for (let i = startIdx; i < endIdx; i++) {
+      if (!this.writesRegister(insts[i], regName, ctx)) continue;
+      if (
+        insts[i].opcode === IROpcode.Cmov ||
+        instructionExprs(insts[i]).length !== 1
+      ) return undefined;
       const assign = insts[i]?.expr;
-      if (!(assign instanceof AssignExpression)) continue;
+      if (!(assign instanceof AssignExpression)) return undefined;
       const dst = assign.dst;
       if (
         dst instanceof RegisterExpression &&
@@ -347,7 +474,7 @@ export class TernarySynthesizer {
       ) {
         value = this.mapValueExpr(assign.src, ctx);
         consumedAddrs.add(insts[i].addr);
-      }
+      } else return undefined;
     }
     return value ? { value, consumedAddrs } : undefined;
   }

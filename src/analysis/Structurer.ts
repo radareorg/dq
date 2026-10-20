@@ -1056,6 +1056,7 @@ export class Structurer {
       | undefined;
     const arch = this.callArgRecovery.archModel();
     return {
+      arch,
       mapExprFn: (expr: any) => this.exprMapper.mapExpr(expr),
       mapOperandFn: (op: any) => this.mapConditionOperand(op),
       getArgumentIndex: (regName: string) => {
