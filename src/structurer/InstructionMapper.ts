@@ -1671,20 +1671,22 @@ export class InstructionMapper {
 
     for (let i = idx - 1; i >= 0; i--) {
       const prev = this.ctx.currentInsts[i];
-      if (instructionHasUnknownEffect(prev)) break;
-      if (this.assignsRegister(prev, regName)) break;
+      const blocks = this.ctx.instructionBlocks;
+      if (
+        blocks &&
+        (blocks.get(branch.addr) === undefined ||
+          blocks.get(prev.addr) !== blocks.get(branch.addr))
+      ) break;
+      if (
+        instructionHasUnknownEffect(prev) || prev.unlifted?.length ||
+        prev.isJump() || prev.isReturn()
+      ) break;
+      if (this.writesRegisterView(prev, regName)) break;
       if (prev.opcode === IROpcode.Call || prev.isCall()) {
         return this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
       }
     }
     return this.ctx.exprMapper.mapOperand(op);
-  }
-
-  private assignsRegister(inst: IRInstruction, regName: string): boolean {
-    if (!(inst.expr instanceof AssignExpression)) return false;
-    const dst = inst.expr.dst;
-    return dst instanceof RegisterExpression &&
-      this.ctx.callArgRecovery.sameRegister(dst.register.name, regName);
   }
 
   private functionNameFromOperand(inst: IRInstruction): string | undefined {

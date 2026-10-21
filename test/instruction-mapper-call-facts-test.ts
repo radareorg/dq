@@ -400,3 +400,86 @@ assert(
   mappedIsattyBranch.kind === AstKind.If &&
     mappedIsattyBranch.condition.toString() === "(isatty(1) != 0)",
 );
+
+function conditionWithPrefix(
+  prefix: IRInstruction[],
+  blocks?: Map<number, number>,
+): string {
+  const branch = new IRInstruction(
+    0x3000,
+    0x3004,
+    IROpcode.CJmp,
+    [
+      new IRRegister("w0", 32),
+      new IRConstant(0x3100, 64),
+    ],
+    new AssignExpression(
+      new RegisterExpression(new IRRegister("pc", 64)),
+      new ConstantExpression(new IRConstant(0x3100, 64)),
+    ),
+  );
+  Object.assign(branch, { condCode: "cbnz", jump: 0x3100, fail: 0x3004 });
+  const insts = [...prefix, branch];
+  const expr = new ExprMapper({
+    currentInsts: insts,
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => callArgRecovery.getArgRegisters(),
+  });
+  const mapper = new InstructionMapper({
+    currentInsts: insts,
+    instructionBlocks: blocks,
+    exprMapper: expr,
+    callArgRecovery,
+    callSiteFacts: new Map([[isattyCall.addr, {
+      addr: isattyCall.addr,
+      target: "isatty",
+      args: [new ConstExpr([0, 0], 1)],
+      confidence: "high",
+      provenance: ["signature"],
+    }]]),
+  });
+  return (mapper.mapInstruction(branch) as IfNode).condition.toString();
+}
+const unrelatedJump = new IRInstruction(0x2004, 0x2008, IROpcode.Jmp, [
+  new IRConstant(0x2500, 64),
+]);
+assert(
+  "condition call-result recovery stops at unstructured control flow",
+  conditionWithPrefix([isattyCall, unrelatedJump]) === "(w0 != 0)",
+);
+assert(
+  "a neighboring basic block's call is not a branch operand",
+  conditionWithPrefix(
+    [isattyCall],
+    new Map([[isattyCall.addr, 0x2000], [0x3000, 0x3000]]),
+  ) === "(w0 != 0)",
+);
+assert(
+  "call-result recovery still works within a proved basic block",
+  conditionWithPrefix(
+    [isattyCall],
+    new Map([[isattyCall.addr, 0x2000], [0x3000, 0x2000]]),
+  ) === "(isatty(1) != 0)",
+);
+
+const hiddenWrite = new IRInstruction(
+  0x2004,
+  0x2008,
+  IROpcode.Assign,
+  [],
+  new AssignExpression(
+    new RegisterExpression(new IRRegister("x9", 64)),
+    new ConstantExpression(new IRConstant(7, 64)),
+  ),
+);
+hiddenWrite.exprs = [
+  new AssignExpression(
+    new RegisterExpression(new IRRegister("w0", 32)),
+    new ConstantExpression(new IRConstant(0, 32)),
+  ),
+  hiddenWrite.expr!,
+];
+assert(
+  "secondary instruction effects kill a stale condition call result",
+  conditionWithPrefix([isattyCall, hiddenWrite]) === "(w0 != 0)",
+);
