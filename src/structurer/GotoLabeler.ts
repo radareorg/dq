@@ -7,19 +7,41 @@ import {
   labelNameForAddr,
   LabelNode,
 } from "../ast/HighLevelAST.ts";
-import { childStatementLists } from "../ast/AstTraversal.ts";
+import {
+  childStatementLists,
+  forEachStatementList,
+} from "../ast/AstTraversal.ts";
 
 /**
  * Materializes labels for unresolved intra-function jumps.
  */
 export class GotoLabeler {
   labelGotos(root: BlockNode): void {
+    const preexisting = new Set<AstNode>();
+    forEachStatementList(root.statements, (list) => {
+      for (const node of list) {
+        if (node instanceof LabelNode) preexisting.add(node);
+      }
+    });
     const targets = this.collectGotoTargets(root.statements);
     const placed = new Set<string>();
     for (const target of Array.from(targets).sort((a, b) => a - b)) {
       this.insertLabel(root.statements, target, placed);
     }
     this.removeFallthroughGotos(root.statements);
+    const remaining = new Set(
+      [...this.collectGotoTargets(root.statements)].map(labelNameForAddr),
+    );
+    forEachStatementList(root.statements, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const node = list[i];
+        if (
+          node instanceof LabelNode && !preexisting.has(node) &&
+          placed.has(node.name) &&
+          !remaining.has(node.name)
+        ) list.splice(i, 1);
+      }
+    });
   }
 
   private collectGotoTargets(stmts: AstNode[]): Set<number> {

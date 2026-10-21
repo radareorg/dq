@@ -140,3 +140,45 @@ assert(
   dupLabelIdx >= 0 && dupList[dupLabelIdx + 1]?.addrRange[0] === 0x150 &&
     dupList[dupLabelIdx - 1]?.addrRange[0] === 0x1f8,
 );
+
+const fallthrough = new BlockNode([0x100, 0x200], [
+  new GotoNode([0x100, 0x104], 0x120),
+  assign(0x120),
+]);
+new GotoLabeler().labelGotos(fallthrough);
+assert(
+  "labels introduced only for removed fallthrough jumps disappear",
+  fallthrough.statements.length === 1 &&
+    fallthrough.statements[0].kind === AstKind.Assignment,
+);
+const external = new LabelNode([0x80, 0x80], "external");
+const retained = new BlockNode([0x80, 0x200], [
+  external,
+  new GotoNode([0x100, 0x104], 0x120),
+  assign(0x120),
+  new GotoNode([0x124, 0x128], 0x120),
+]);
+new GotoLabeler().labelGotos(retained);
+assert(
+  "preexisting external labels remain intact",
+  retained.statements.includes(external),
+);
+assert(
+  "a label shared with another jump remains live",
+  retained.statements.some((node) =>
+    node instanceof LabelNode && node.name === "label_120"
+  ),
+);
+
+const existingGeneratedName = new LabelNode([0x120, 0x120], "label_120");
+const existingFallthrough = new BlockNode([0x100, 0x200], [
+  new GotoNode([0x100, 0x104], 0x120),
+  existingGeneratedName,
+  assign(0x120),
+]);
+new GotoLabeler().labelGotos(existingFallthrough);
+assert(
+  "preexisting labels with generated names retain their identity",
+  existingFallthrough.statements.length === 2 &&
+    existingFallthrough.statements[0] === existingGeneratedName,
+);
