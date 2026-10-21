@@ -1,5 +1,10 @@
 # Reflow test suite
 
+Use radare2 from its current `master` branch. The minimum supported version is
+6.2.4; newer metadata tests also depend on DWARF and runtime metadata fixes in
+git. CI builds radare2 from git on Linux and macOS. `make test` rejects versions
+below the minimum before running the suite.
+
 Two layers:
 
 - **Unit tests**: `test/*-test.ts`, pure TypeScript, no radare2. Run with

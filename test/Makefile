@@ -16,8 +16,8 @@
 DENO ?= deno
 R2 ?= r2
 PLUGIN ?= ../reflow.r2.js
-# Keep in sync with R2V in .github/workflows/ci.yml.
-CI_R2V := 6.2.2
+# CI tracks radare2 master; keep the local minimum in sync with its environment.
+R2_MIN_VERSION ?= 6.2.4
 FILTER ?=
 
 all: test
@@ -55,10 +55,15 @@ endif
 check-r2:
 	@command -v $(R2) >/dev/null || { echo "ERROR: '$(R2)' not found in PATH"; exit 1; }
 	@[ -f $(PLUGIN) ] || { echo "ERROR: plugin '$(PLUGIN)' not found (run 'make' in the repo root)"; exit 1; }
-	@v=$$($(R2) -qv 2>/dev/null); case "$$v" in \
-	  $(CI_R2V)*) ;; \
-	  *) echo "WARNING: local radare2 $$v differs from CI-pinned $(CI_R2V); output drift is possible" ;; \
-	esac
+	@v=$$($(R2) -qv 2>/dev/null); \
+	  awk -v actual="$$v" -v required="$(R2_MIN_VERSION)" 'BEGIN { \
+	    if (actual !~ /^[0-9]+\.[0-9]+\.[0-9]+/) exit 1; \
+	    split(actual, a, /[.-]/); split(required, b, /[.-]/); \
+	    for (i = 1; i <= 3; i++) { \
+	      if (a[i] + 0 > b[i] + 0) exit 0; \
+	      if (a[i] + 0 < b[i] + 0) exit 1; \
+	    } \
+	  }' || { echo "ERROR: radare2 $$v is below $(R2_MIN_VERSION); current radare2 git is required for the metadata tests"; exit 1; }
 
 clean:
 	rm -rf .out .build

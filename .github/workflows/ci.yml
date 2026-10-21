@@ -1,8 +1,9 @@
 name: CI
 
-# Keep R2V in sync with CI_R2V in test/Makefile.
+# New metadata tests require current radare2 git; releases must be at least 6.2.4.
 env:
-  R2V: 6.2.2
+  R2V: master
+  R2_MIN_VERSION: 6.2.4
 
 on:
   push:
@@ -21,6 +22,7 @@ jobs:
         uses: radareorg/github-actions@v3
         with:
           version: ${{ env.R2V }}
+          from-git: true
 
       - name: Install r2frida
         run: r2pm -Uci r2frida
@@ -59,6 +61,7 @@ jobs:
         uses: radareorg/github-actions@v3
         with:
           version: ${{ env.R2V }}
+          from-git: true
 
       - name: Install r2frida
         run: r2pm -Uci r2frida
