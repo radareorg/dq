@@ -9,7 +9,7 @@ branch alone.
 
 - [x] Inspect failed CI and reproduce failures; repair incorrect logic without
       weakening checks or marking new regressions broken.
-- [ ] Study Swift thick functions, Objective-C blocks, Vala delegates, C++
+- [x] Study Swift thick functions, Objective-C blocks, Vala delegates, C++
       callable objects/function pointers, and Hermes JavaScript calls; record
       their code, context, receiver, argument, and return conventions.
 - [x] Extend the shared callable contract and rendering/traversal support.
@@ -22,8 +22,8 @@ branch alone.
 - [ ] Add native Objective-C, Vala, and C++ regression fixtures plus Hermes
       JavaScript callback/closure tests. Cover multiple ABI/register layouts,
       context identity, overwritten state, ambiguity, and absent metadata.
-- [ ] Plan a Vala renderer (`pdqe.lang=vala`) using the shared callable facts
-      and r2's GLib/GObject type metadata; details below.
+- [ ] Add a Vala renderer (`pdqe.lang=vala`) using the shared callable facts and
+      r2's GLib/GObject type metadata; details below.
 - [ ] Review independently, run builds and the entire suite, fix regressions,
       and verify CI results against the tested commit where available.
 
@@ -49,6 +49,16 @@ reproduction programs.
 ## Validation record
 
 - Plan committed as `d1e194f` before implementation.
+- Shared callable support committed as `e81e64a`; initial regression repairs as
+  `06a26e0`. Exact typedef lookup is `2e4b9e7`, Hermes fixtures and executable
+  receiver checks are `9ee167d`, and self-contained DWARF fixtures are
+  `4ddf317`.
+- CI now builds radare2 `master` on both platforms (`0c9447e`), with a minimum
+  version of 6.2.4. New DWARF tests require the fixes in git; a release version
+  satisfying that minimum does not imply every new metadata capability exists.
+- Backward-branch liveness repair is `af7934f`; late switch-case arguments are
+  retained through shared call tails. Focused regressions and independent review
+  pass.
 - Shared callable foundation: 33 focused checks pass. Compound C callees and
   JavaScript constructor factories were compiled/executed to check precedence,
   receiver binding, and evaluation count. The build passes, and independent
@@ -73,6 +83,10 @@ Requested follow-up work for clean recovery of GNOME applications:
   facilities for ordinary expressions, control flow, and callable invocations.
 - Recover GLib scalar, string, collection, namespace, and GObject class types
   from r2 metadata, with explicit pointer/C fallbacks for unknown types.
+- Import genuine GIR/VAPI binding facts for delegate targets, destroy notifiers,
+  callback scope, array lengths, and ownership. Match exact C symbols and
+  parameter positions; preserve fractional CCode argument positions and reject
+  ambiguous associations instead of inferring them from parameter names.
 - Use class hierarchy and method facts to recover instance calls, constructors,
   interfaces, and GObject casts without guessing ownership or dispatch.
 - Lift properties, signals, delegates, and GLib.Error conventions only when
