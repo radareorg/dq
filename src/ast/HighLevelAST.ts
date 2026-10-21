@@ -470,8 +470,8 @@ export function labelNameForAddr(addr: number): string {
 //  EXPRESSIONS
 // -----------------------------------------------------------------------------
 export abstract class ExprNode extends AstNode {
-  abstract readonly kind: AstKind;
-  accept<V extends AstVisitor>(v: V): any {
+  abstract override readonly kind: AstKind;
+  override accept<V extends AstVisitor>(v: V): any {
     return super.accept(v);
   }
 }
