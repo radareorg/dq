@@ -8,9 +8,9 @@ import {
   UnaryOperator,
 } from "../src/ir/IRTypes.ts";
 import {
+  JSONCodeGenerator,
   SExpressionCodeGenerator,
 } from "../src/codegen/StructuredCodeGenerator.ts";
-import { structuredAST } from "../src/codegen/StructuredAST.ts";
 import { Config } from "../src/utils/Config.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -191,11 +191,12 @@ const fn = new A.FunctionNode(
 (fn.body.statements.at(-1) as any).confidence = "low";
 (fn.body.statements.at(-1) as any).provenance = ["synthetic-void-return"];
 const program = new A.ProgramNode(range, [fn], []);
+const json = new JSONCodeGenerator();
 const sexp = new SExpressionCodeGenerator();
-const document = readDocument(sexp.generateStatement(program));
-const decoded = structuredAST(program);
+const document = JSON.parse(json.generateStatement(program));
+const decoded = readDocument(sexp.generateStatement(program));
 assert(
-  "S-expressions preserve the shared AST document",
+  "JSON and S-expressions encode identical documents",
   equivalent(decoded, document),
 );
 assert(
@@ -258,7 +259,7 @@ assert(
 );
 assert(
   "output is deterministic across calls",
-  equivalent(readDocument(sexp.generateStatement(program)), document),
+  json.generateStatement(program) === JSON.stringify(document, null, 2),
 );
 
 const recursive: any = { kind: TypeKind.Struct, name: "Node", fields: [] };
@@ -267,8 +268,8 @@ recursive.fields.push({
   offset: 0,
   type: { kind: TypeKind.Pointer, name: "Node*", to: recursive },
 });
-const recursiveDoc = readDocument(
-  sexp.generateExpression(new A.VarRefExpr(range, "node", recursive)),
+const recursiveDoc = JSON.parse(
+  json.generateExpression(new A.VarRefExpr(range, "node", recursive)),
 );
 assert(
   "recursive types terminate with references",
@@ -276,8 +277,8 @@ assert(
 );
 assert(
   "TypeInfo metadata remains distinct from TypeDescriptor",
-  readDocument(
-    sexp.generateExpression(
+  JSON.parse(
+    json.generateExpression(
       new A.VarRefExpr(range, "p", TypeInfo.pointer(TypeInfo.integer(8))),
     ),
   ).types[0].isPointer === true,
@@ -298,20 +299,20 @@ for (
 ) {
   const literal = constant();
   (literal as any).value = value;
-  const doc = readDocument(sexp.generateExpression(literal));
+  const doc = JSON.parse(json.generateExpression(literal));
   const expected = Object.is(value, -0) ? "-0" : String(value);
   assert(
-    `numeric literal ${expected} survives serialization`,
+    `numeric literal ${expected} survives both formats`,
     doc.root.value === expected &&
-      equivalent(structuredAST(literal), doc),
+      equivalent(readDocument(sexp.generateExpression(literal)), doc),
   );
 }
 const oddString = '"\\\n\r\t\0\b\f\x1b\x7f\x85雪😀';
-const stringDoc = readDocument(sexp.generateExpression(constant(oddString)));
+const stringDoc = JSON.parse(json.generateExpression(constant(oddString)));
 assert(
   "string and integer constants are distinguishable",
   stringDoc.root.valueKind === "string" &&
-    readDocument(sexp.generateExpression(constant(1))).root.valueKind ===
+    JSON.parse(json.generateExpression(constant(1))).root.valueKind ===
       "integer",
 );
 assert(
@@ -320,17 +321,19 @@ assert(
     oddString,
 );
 assert(
-  "sexp renderer is advertised",
-  new Config().getOptions("lang")!.includes("sexp"),
+  "both renderers are advertised",
+  ["json", "sexp"].every((lang) =>
+    new Config().getOptions("lang")!.includes(lang)
+  ),
 );
 
 // Opaque implementation properties must never leak into the public schema.
 (fn as any).internalCycle = fn;
 assert(
   "private properties are excluded",
-  !sexp.generateFunction(fn).includes("internalCycle"),
+  !json.generateFunction(fn).includes("internalCycle"),
 );
 assert(
   "block entry point uses the same envelope",
-  readDocument(sexp.generateBlock(block())).root.kind === "block",
+  JSON.parse(json.generateBlock(block())).root.kind === "block",
 );

@@ -1,0 +1,10 @@
+binary: hello-{platform}
+lang: json
+checks:
+  - has: '"kind": "reflow-ast"'
+  - has: '"schemaVersion": 1'
+  - has: '"kind": "function"'
+  - has: '"kind": "call"'
+  - has: '"value": "Hello World'
+  - has: '"valueKind": "integer"'
+  - lacks: '"code":'

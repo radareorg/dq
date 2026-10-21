@@ -46,6 +46,7 @@ pdqe.lang=objc       # render Objective-C message syntax over the C backend
 pdqe.lang=swift      # set the output language
 pdqe.lang=java       # render DEX methods as Java source
 pdqe.lang=kotlin     # render DEX methods as Kotlin source (recovers kotlinc idioms)
+pdqe.lang=json       # export the structural AST as JSON (distinct from pdqj)
 pdqe.lang=sexp       # export the structural AST as Scheme-readable S-expressions
 pdqe.lang=?          # list valid output languages
 pdqe.color=false     # disable syntax highlighting (enabled by default)
@@ -74,7 +75,8 @@ JavaScript receiver binding remain active in either mode.
 ## Documentation
 
 - [doc/kotlin.md](doc/kotlin.md) - Dalvik lifting and the Kotlin renderer
-- [doc/structured-output.md](doc/structured-output.md) - S-expression AST schema
+- [doc/structured-output.md](doc/structured-output.md) - JSON and S-expression
+  AST schema
 - [doc/esil.md](doc/esil.md) - how esil works with examples
 - [doc/esil-examples.md](doc/esil-examples.md) - 1:1 asm:esil:C code
 - [doc/esil-parser.md](doc/esil-parser.md) - details about the ESIL parser

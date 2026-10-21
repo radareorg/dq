@@ -7,7 +7,7 @@ import {
 import { CodeGenerator } from "./codegen.ts";
 import { ASTValue, structuredAST } from "./StructuredAST.ts";
 
-/** Structural backends render the same document, including when used on subtrees. */
+/** Both backends render the same document, including when used on subtrees. */
 abstract class StructuredCodeGenerator implements CodeGenerator {
   protected abstract render(value: ASTValue): string;
 
@@ -22,6 +22,12 @@ abstract class StructuredCodeGenerator implements CodeGenerator {
   }
   generateExpression(expr: ExprNode, _indentLevel = 0): string {
     return this.render(structuredAST(expr));
+  }
+}
+
+export class JSONCodeGenerator extends StructuredCodeGenerator {
+  protected render(value: ASTValue): string {
+    return JSON.stringify(value, null, 2);
   }
 }
 

@@ -1,30 +1,33 @@
 # Structural AST output
 
-Select `pdqe.lang=sexp`, then run `pdq` as usual:
+Select `pdqe.lang=json` or `pdqe.lang=sexp`, then run `pdq` as usual:
 
 ```text
+pdqe.lang=json
+pdq main
 pdqe.lang=sexp
 pdq main
 ```
 
-This renderer exports the recovered high-level AST, including explicit gotos,
-dereferences, indirect callees, and opaque-effect calls. It does not export the
-lower-level IR or CFG. It uses the common decompilation pipeline;
-renderer-specific recovery such as Kotlin idiom recovery is not enabled by this
-language setting.
+These renderers export the recovered high-level AST, including explicit gotos,
+dereferences, indirect callees, and opaque-effect calls. They do not export the
+lower-level IR or CFG. They use the common decompilation pipeline;
+renderer-specific recovery such as Kotlin idiom recovery is not enabled by these
+language settings.
 
 `pdqj` retains its r2 codemeta format (`name`, `address`, `code`). It is
-independent of this renderer: `pdqe.lang=sexp; pdq` produces an AST document,
-while `pdqe.lang=sexp; pdqj` produces the codemeta wrapper with that document as
+independent of these renderers: `pdqe.lang=json; pdq` produces an AST document,
+while `pdqe.lang=json; pdqj` produces the codemeta wrapper with that document as
 its `code` string.
 
 Structural output is always uncolored. `pdqo` and `pdqc` also emit the document
 without offset prefixes or C helpers; node address ranges supply offsets. `pdqa`
-emits consecutive documents, one per function; call `read` repeatedly until EOF.
+emits consecutive documents, one per function. JSON consumers should use a
+streaming JSON decoder for that command, rather than expecting a single array.
 
 ## Shared schema, version 1
 
-The shared data model, shown here using JSON notation:
+Both formats encode the same data:
 
 ```json
 {
@@ -84,7 +87,7 @@ Consumers should check `schemaVersion` and tolerate additional fields.
 
 ## S-expression encoding
 
-The data model example above becomes:
+The JSON example above becomes:
 
 ```scheme
 (reflow-ast

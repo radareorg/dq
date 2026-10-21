@@ -57,6 +57,7 @@ export class Config {
       "js",
       "csharp",
       "vala",
+      "json",
       "sexp",
     ],
     "passes": ["ConstProp", "MemLift", "DCE"],
