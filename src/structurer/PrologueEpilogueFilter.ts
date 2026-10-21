@@ -1374,6 +1374,7 @@ export class PrologueEpilogueFilter {
    * Reduce statements without dropping assignments that feed later statements.
    */
   reduceToMeaningful(stmts: AstNode[]): AstNode[] {
+    const hasGotos = someAst(stmts, (node) => node.kind === AstKind.Goto);
     const live = new Set<string>();
     const readsBelow = new Set<string>();
     const out: AstNode[] = [];
@@ -1384,7 +1385,12 @@ export class PrologueEpilogueFilter {
 
       if (stmt.kind === AstKind.Assignment) {
         const assignment = stmt as AssignmentNode;
-        if (this.shouldKeepAssignment(assignment, live)) {
+        const target = this.assignmentTargetName(assignment);
+        if (
+          this.shouldKeepAssignment(assignment, live) ||
+          (hasGotos && target &&
+            this.isReadBeforeOverwrite(stmts, i + 1, target))
+        ) {
           this.recordAssignmentLiveness(assignment, live);
           out.push(stmt);
         }
@@ -1471,15 +1477,19 @@ export class PrologueEpilogueFilter {
   ): boolean {
     for (let i = start; i < stmts.length; i++) {
       const stmt = stmts[i];
+      const reads = new Set<string>();
+      this.collectReadNames(stmt, reads);
+      const aliases = this.arch.overlappingRegisters(name);
+      if ([...reads].some((read) => aliases.has(read))) return true;
       if (
         stmt.kind === AstKind.Assignment &&
-        this.assignmentTargetName(stmt as AssignmentNode) === name
+        this.arch.registerWriteDefines(
+          this.assignmentTargetName(stmt as AssignmentNode) || "",
+          name,
+        )
       ) {
         return false;
       }
-      const reads = new Set<string>();
-      this.collectReadNames(stmt, reads);
-      if (reads.has(name)) return true;
       if (stmt.kind === AstKind.Goto) {
         // Control continues at the target: follow it within this list,
         // and treat a jump out of the list as a possible read.
@@ -1494,6 +1504,7 @@ export class PrologueEpilogueFilter {
         i = landing - 1;
         continue;
       }
+      if (someAst(stmt, (node) => node.kind === AstKind.Goto)) return true;
       if (
         stmt.kind === AstKind.Return ||
         stmt.kind === AstKind.Throw ||

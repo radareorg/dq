@@ -1774,3 +1774,85 @@ const flag = (name: string, v: number) =>
     implicitReturn.length === 4,
   );
 }
+
+{
+  const reg = (name: string) => new VarRefExpr([0, 0], name);
+  const setup = new AssignmentNode(
+    [30, 34],
+    reg("x0"),
+    new ConstExpr([30, 34], "late-case"),
+  );
+  const list: AstNode[] = [
+    new GotoNode([1, 2], 30),
+    new ExprStmtNode([10, 14], new CallExpr([10, 14], "puts", [reg("x0")])),
+    new ReturnNode([14, 18]),
+    setup,
+    new GotoNode([34, 38], 10),
+  ];
+  const reduced = filter.reduceToMeaningful(list);
+  assert(
+    "late case argument assignments survive backward edges to a shared call",
+    reduced.includes(setup),
+  );
+  const full = new PrologueEpilogueFilter(
+    ArchModel.fromRegisterProfile({
+      reg_info: [{ name: "x8", size: 64, offset: 0 }, {
+        name: "w8",
+        size: 32,
+        offset: 0,
+      }],
+    }),
+  );
+  const base = new AssignmentNode(
+    [30, 34],
+    reg("x8"),
+    new ConstExpr([30, 34], 0x10000),
+  );
+  const selfUpdate = new AssignmentNode(
+    [34, 38],
+    reg("x8"),
+    new BinaryExpr(
+      [34, 38],
+      BinaryOperator.Add,
+      reg("x8"),
+      new ConstExpr([34, 38], 4),
+    ),
+  );
+  const branchRead = new IfNode(
+    [20, 40],
+    reg("condition"),
+    new BlockNode([20, 40], [
+      base,
+      selfUpdate,
+      new ExprStmtNode(
+        [38, 40],
+        new CallExpr([38, 40], "consume", [reg("w8")]),
+      ),
+    ]),
+  );
+  full.reduceToMeaningful([branchRead]);
+  assert(
+    "address setup remains live through self updates and width-alias reads",
+    branchRead.thenBlock.statements.includes(base),
+  );
+  const dead = new AssignmentNode(
+    [30, 34],
+    reg("x0"),
+    new ConstExpr([30, 34], "dead"),
+  );
+  const overwritten = new AssignmentNode(
+    [34, 38],
+    reg("x0"),
+    new ConstExpr([34, 38], "live"),
+  );
+  const output = filter.reduceToMeaningful([
+    new GotoNode([1, 2], 30),
+    dead,
+    overwritten,
+    new GotoNode([38, 42], 10),
+  ]);
+  assert(
+    "a full overwrite still kills an unused pre-goto value",
+    !output.includes(dead) && output.includes(overwritten),
+  );
+}
