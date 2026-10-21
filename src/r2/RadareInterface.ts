@@ -292,6 +292,9 @@ export interface Radare2Interface {
   /** Lookup a function type by name (using loaded tfj). */
   getFunctionType?(name: string | number): any;
 
+  /** Exact imported typedef declaration; unavailable metadata stays unknown. */
+  getTypeAlias?(name: string): string | undefined;
+
   /** Lookup an enum name for a numeric value, if known. */
   getEnumNameForValue?(value: number | bigint): string | undefined;
 

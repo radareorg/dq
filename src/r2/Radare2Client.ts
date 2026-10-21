@@ -12,6 +12,7 @@
 // -----------------------------------------------------------------------------
 
 import { structsFromTypeStore } from "../structurer/TypedMemoryAccess.ts";
+import { typeAliasesFromStore } from "./TypeAliases.ts";
 import { R2Pipe } from "../r2pipe.ts";
 declare var r2: R2Pipe;
 // import * as r2pipe from "../r2pipe.ts";
@@ -94,6 +95,7 @@ export class Radare2Client implements Radare2Interface {
   private _comments?: { addr: number; comment: string }[];
   private _functionTypes: any;
   private _functionTypeMap = new Map<string, any>();
+  private _typeAliases?: Map<string, string>;
   private _structs: any;
   private _enums: any;
   private _enumReverse = new Map<number | string, string>();
@@ -2027,6 +2029,15 @@ export class Radare2Client implements Radare2Interface {
   /** Fetch C declarations for function types via 'tfc'. */
   getFunctionTypesC(): string {
     return this.cachedDeclaration("tfc", "function types");
+  }
+
+  /** Resolve an exact typedef without interpolating its name into a command. */
+  getTypeAlias(name: string): string | undefined {
+    if (!/^[A-Za-z_]\w*$/.test(name)) return undefined;
+    if (!this._typeAliases) {
+      this._typeAliases = typeAliasesFromStore(this.cmd("k anal/types/*"));
+    }
+    return this._typeAliases.get(name);
   }
 
   /** Lookup a function type by name (using loaded tfj). */
