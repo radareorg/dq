@@ -791,6 +791,19 @@ export class InstructionMapper {
       )
     ) return true;
     if (reads.length === 0) return false;
+    const rewritesRead = (effect: IRExpression): boolean => {
+      if (effect instanceof ConditionalEffectExpression) {
+        return [effect.condition, ...effect.whenTrue, ...effect.whenFalse].some(
+          rewritesRead,
+        );
+      }
+      if (
+        !(effect instanceof AssignExpression) ||
+        !(effect.dst instanceof RegisterExpression)
+      ) return false;
+      const written = effect.dst.register.name;
+      return reads.some((name) => arch.overlappingRegisters(name).has(written));
+    };
     for (let k = from; k < until; k++) {
       if (
         k > from &&
@@ -800,17 +813,7 @@ export class InstructionMapper {
       ) return true;
       const effects = instructionExprs(insts[k]);
       for (let e = k === from ? effectIdx + 1 : 0; e < effects.length; e++) {
-        const effect = effects[e];
-        if (!(effect instanceof AssignExpression)) continue;
-        const dst = effect.dst;
-        if (!(dst instanceof RegisterExpression)) continue;
-        if (
-          reads.some((name) =>
-            arch.overlappingRegisters(name).has(dst.register.name)
-          )
-        ) {
-          return true;
-        }
+        if (rewritesRead(effects[e])) return true;
       }
     }
     return false;
@@ -1794,8 +1797,64 @@ export class InstructionMapper {
       const between = insts.slice(producerStart + 1, index);
       const blocks = this.ctx.instructionBlocks;
       const block = blocks?.get(branch.addr);
+      // The modeled AND result supplies Z for Eq/Ne. Read its stored result
+      // instead of replaying pre-operation inputs (which may already have
+      // changed or have been loaded from memory).
+      const arch = this.ctx.callArgRecovery.archModel();
+      const readableResult = (reg: IRRegister): boolean =>
+        arch.isRegister(reg.name) && arch.registerBank(reg.name) === "gpr" &&
+        !arch.isZeroRegister(reg.name) && !arch.isProgramCounter(reg.name) &&
+        [8, 16, 32, 64].includes(reg.size) &&
+        reg.size === arch.registerBitWidth(reg.name);
+      let maskedZero = fact.cmp.setsFlags &&
+        fact.cmp.expr instanceof AssignExpression &&
+        fact.cmp.expr.dst instanceof RegisterExpression &&
+        readableResult(fact.cmp.expr.dst.register) &&
+        fact.cmp.expr.src instanceof BinaryOpExpression &&
+        fact.cmp.expr.src.op === BinaryOperator.And &&
+        [BinaryOperator.Eq, BinaryOperator.Ne].includes(fact.condition.op) &&
+        fact.condition.right instanceof ConstExpr &&
+        fact.condition.right.value === 0;
+      let condition: ExprNode = fact.condition;
+      let producerEffect = -1;
+      if (
+        maskedZero && fact.cmp.expr instanceof AssignExpression &&
+        fact.cmp.expr.dst instanceof RegisterExpression
+      ) {
+        const written = fact.cmp.expr.dst.register;
+        const operand = fact.cmp.operands?.[0];
+        const validView = operand instanceof IRRegister &&
+          readableResult(operand) &&
+          arch.sameRegister(written.name, operand.name) &&
+          written.size >= operand.size;
+        const result = validView ? operand : written;
+        producerEffect = instructionExprs(fact.cmp).indexOf(fact.cmp.expr);
+        maskedZero = producerEffect >= 0 &&
+          (!(operand instanceof IRRegister) || validView);
+        const range: AddrRange = [branch.addr, branch.endAddr];
+        // This is a read after the write, never a frozen entry/source read.
+        let stored: ExprNode = this.ctx.exprMapper.mapOperand(
+          new IRRegister(result.name, result.size),
+        );
+        // Alias normalization may spell a low view using its wider storage.
+        // Retain the actual flag-producing width even after that rewrite.
+        if (result.size < written.size) {
+          stored = new BinaryExpr(
+            range,
+            BinaryOperator.And,
+            stored,
+            new ConstExpr(range, Number((1n << BigInt(result.size)) - 1n)),
+          );
+        }
+        condition = new BinaryExpr(
+          range,
+          fact.condition.op,
+          stored,
+          new ConstExpr([branch.addr, branch.endAddr], 0),
+        );
+      }
       const memoryRead = someAst(
-        fact.condition,
+        condition,
         (node) =>
           node instanceof MemExpr || node instanceof ArrayAccessExpr ||
           node instanceof MemberAccessExpr ||
@@ -1824,7 +1883,7 @@ export class InstructionMapper {
             )
           )
         ) &&
-        (fact.cmpIdx === index || compound ||
+        (fact.cmpIdx === index || compound || maskedZero ||
           this.parseCmp(fact.cmp) !== undefined) &&
         !(memoryRead &&
           between.some((inst) => instructionExprs(inst).some(writesMemory))) &&
@@ -1834,14 +1893,14 @@ export class InstructionMapper {
               blocks.get(inst.addr) === block
             )) &&
         !this.readsRewrittenBefore(
-          fact.condition,
+          condition,
           insts,
           producerStart,
-          -1,
+          producerEffect,
           index,
         )
       ) {
-        return fact.condition;
+        return condition;
       }
     }
     return branch.expr instanceof ConditionalEffectExpression

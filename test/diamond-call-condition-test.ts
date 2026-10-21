@@ -522,3 +522,161 @@ for (const barrier of ["none", "operand overwrite", "call", "unknown"]) {
     condition === "zf",
   );
 }
+
+// Zero flags from a modeled AND describe the stored result, not a replay of
+// inputs whose registers or memory may already have changed.
+for (
+  const variant of [
+    "eq",
+    "ne",
+    "width view",
+    "entry-marked operand",
+    "memory snapshot",
+    "later alias write",
+    "trailing alias write",
+    "trailing conditional alias write",
+    "add",
+    "gt",
+    "discard",
+    "unknown view",
+    "mismatched operand view",
+    "memory destination",
+  ]
+) {
+  const written = new IRRegister(
+    variant === "discard"
+      ? "wzr"
+      : variant === "unknown view"
+      ? "mystery"
+      : variant === "entry-marked operand"
+      ? "x0"
+      : "x8",
+    variant === "discard" ? 32 : 64,
+  );
+  const view = new IRRegister(variant === "discard" ? "wzr" : "w8", 32);
+  if (variant === "entry-marked operand") written.entry = true;
+  const source = new RegisterExpression(view);
+  const memory = new IRMemoryRef(
+    new IRRegister("output", 64),
+    0,
+    undefined,
+    1,
+    32,
+  );
+  const assignment = new AssignExpression(
+    variant === "memory destination"
+      ? new MemoryExpression(memory)
+      : new RegisterExpression(written),
+    new BinaryOpExpression(
+      variant === "add" ? "+" : "&",
+      source,
+      new ConstantExpression(new IRConstant(3, 32)),
+    ),
+  );
+  const producer = new IRInstruction(
+    0x1003,
+    0x1004,
+    variant === "add" ? IROpcode.Add : IROpcode.And,
+    [
+      variant === "width view"
+        ? view
+        : variant === "mismatched operand view"
+        ? new IRRegister("w0", 32)
+        : written,
+      new IRConstant(3, 32),
+    ],
+    assignment,
+    undefined,
+    "ands.w",
+  );
+  producer.setsFlags = true;
+  const overwrite = new AssignExpression(
+    new RegisterExpression(new IRRegister("w8", 32)),
+    new ConstantExpression(new IRConstant(99, 32)),
+  );
+  if (variant.startsWith("trailing")) {
+    producer.exprs = [
+      assignment,
+      variant === "trailing conditional alias write"
+        ? new ConditionalEffectExpression(
+          new RegisterExpression(new IRRegister("zf", 1)),
+          [overwrite],
+          [],
+        )
+        : overwrite,
+    ];
+  }
+  const extra: IRInstruction[] = [];
+  if (variant === "memory snapshot") {
+    extra.push(
+      new IRInstruction(
+        0x1001,
+        0x1002,
+        IROpcode.Assign,
+        [],
+        new AssignExpression(source, new MemoryExpression(memory)),
+      ),
+      new IRInstruction(
+        0x1002,
+        0x1003,
+        IROpcode.Assign,
+        [],
+        new AssignExpression(
+          new MemoryExpression(memory),
+          new ConstantExpression(new IRConstant(1, 32)),
+        ),
+      ),
+    );
+  }
+  extra.push(producer);
+  if (variant === "later alias write") {
+    extra.push(
+      new IRInstruction(0x1003, 0x1004, IROpcode.Assign, [], overwrite),
+    );
+  }
+  const { fn, r2, branch } = fixture(
+    extra,
+    variant === "ne" ? "ne" : variant === "gt" ? "gt" : "eq",
+  );
+  const profile = r2.getRegisterProfile;
+  r2.getRegisterProfile = () => {
+    const result = profile();
+    result.reg_info.push({
+      name: "wzr",
+      size: 32,
+      offset: 512,
+      type_str: "gpr",
+    });
+    return result;
+  };
+  branch.expr = new ConditionalEffectExpression(
+    new RegisterExpression(new IRRegister("zf", 1)),
+    [],
+    [],
+  );
+  const result = new Structurer(r2).structure(fn);
+  const predicates: string[] = [];
+  walkAst(result, (node) => {
+    if (node instanceof IfNode) predicates.push(node.condition.toString());
+  });
+  const positive = [
+    "eq",
+    "ne",
+    "width view",
+    "memory snapshot",
+    "entry-marked operand",
+  ].includes(variant);
+  assert(
+    `AND zero flag preserves stored result across ${variant}`,
+    positive
+      ? predicates.some((value) =>
+        value.includes(variant === "entry-marked operand" ? "x0" : "x8") &&
+        (variant === "width view"
+          ? value.includes("4294967295")
+          : !value.includes("&")) &&
+        !value.includes("output") &&
+        value.includes(variant === "ne" ? "!=" : "==")
+      )
+      : predicates.at(-1) === "zf",
+  );
+}
