@@ -1,7 +1,8 @@
 // src/structurer/CallSiteFact.ts
 // Typed callsite facts recovered before AST instruction mapping.
 
-import { CallExpr } from "../ast/HighLevelAST.ts";
+import { CallExpr, ExprNode } from "../ast/HighLevelAST.ts";
+import type { TypeInfo } from "../ir/IR.ts";
 
 export type CallSiteConfidence = "high" | "medium" | "low";
 export type CallSiteProvenance =
@@ -17,11 +18,31 @@ export type CallSiteProvenance =
   | "entry-parameter"
   | "signature";
 
+/** A proved source invocation, separate from its original machine arguments. */
+export interface CallableCallFact {
+  abi:
+    | "swift-thick"
+    | "objc-block"
+    | "vala-delegate"
+    | "cpp-callable"
+    | "function-pointer";
+  callee: ExprNode;
+  /** Machine code/context retained as evidence, never invented captures. */
+  code?: ExprNode;
+  context?: ExprNode;
+  receiver?: ExprNode;
+  args: ExprNode[];
+  resultType: TypeInfo;
+  provenance: CallSiteProvenance[];
+}
+
 export interface CallSiteFact {
   addr: number;
   target: string;
   targetAddr?: number;
   args: any[];
+  /** Original target/args stay intact when ABI callable lifting is disabled. */
+  callable?: CallableCallFact;
   returnValue?: CallExpr;
   confidence: CallSiteConfidence;
   provenance: CallSiteProvenance[];

@@ -595,6 +595,12 @@ export class JavaCodeGenerator implements CodeGenerator {
   }
 
   private generateCall(n: CallExpr): string {
+    if (n.callee) {
+      const args = n.args.map((arg) => this.generateExpression(arg)).join(", ");
+      return `invoke(${this.generateExpression(n.callee)}${
+        args ? `, ${args}` : ""
+      })`;
+    }
     if (n.allocationType) return this.generateAllocation(n);
     const special = this.generateSpecialCall(n);
     if (special !== undefined) return special;

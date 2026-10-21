@@ -50,15 +50,21 @@ pdqe.lang=?          # list valid output languages
 pdqe.deadcode=false  # preserve dead stores and counters
 pdqe.elide.arc=false # preserve ARC and exclusivity calls
 pdqe.inline.gotos=1  # inline goto tails containing at most one statement
+pdqe.lift.callables=false # keep native code/context call ABI arguments
 ```
 
 Available keys include `debug`, `lang`, `passes`, `humanize`, `deadcode`,
-`elide.arc`, `inline.gotos`, `analysis.reachingdefs`, `analysis.loops`,
-`export`, and `output.format`. `inline.gotos` is the maximum number of simple
-statements duplicated from a goto destination ending in `return` (default 5; use
-0 to disable). Hermes uses a default of 16 because one JavaScript expression
-typically expands to several bytecode register assignments; an explicitly set
-value is always used as-is.
+`elide.arc`, `inline.gotos`, `lift.callables`, `analysis.reachingdefs`,
+`analysis.loops`, `export`, and `output.format`. `inline.gotos` is the maximum
+number of simple statements duplicated from a goto destination ending in
+`return` (default 5; use 0 to disable). Hermes uses a default of 16 because one
+JavaScript expression typically expands to several bytecode register
+assignments; an explicitly set value is always used as-is.
+
+`lift.callables` defaults to true. It controls recovery of native callable ABIs
+and removal of proved hidden context arguments. Disabling it preserves the
+original indirect target and machine arguments. Existing expression callees and
+JavaScript receiver binding remain active in either mode.
 
 ## Documentation
 

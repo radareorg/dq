@@ -28,6 +28,7 @@ export class ObjectiveCCodeGenerator extends CCodeGenerator {
     call: CallExpr,
     indentLevel: number,
   ): string {
+    if (call.callee) return super.generateCallExpression(call, indentLevel);
     const message = decodeObjectiveCMessage(call);
     if (!message?.complete) {
       return super.generateCallExpression(call, indentLevel);

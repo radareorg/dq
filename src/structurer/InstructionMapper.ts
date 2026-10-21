@@ -806,14 +806,24 @@ export class InstructionMapper {
     args: any[],
     callKind?: string,
   ): CallExpr {
-    const plain = fortifiedCall(fnName, args);
+    const callable = GlobalConfig.getBoolean("lift.callables") !== false
+      ? fact?.callable
+      : undefined;
+    const plain = !callable && !fact?.returnValue?.callee
+      ? fortifiedCall(fnName, args)
+      : undefined;
     if (plain) ({ name: fnName, args } = plain);
     const callNode = fact?.returnValue || new CallExpr(range, fnName, args);
     callNode.func = fnName;
-    callNode.args = args;
+    callNode.args = callable ? [...callable.args] : args;
     callNode.callKind = callKind;
     callNode.targetAddr = fact?.targetAddr;
-    this.annotateCallWithType(callNode, fnName, args);
+    if (fact?.callable) {
+      callNode.callee = callable?.callee;
+      callNode.receiver = callable?.receiver;
+      callNode.typeInfo = callable?.resultType;
+    }
+    if (!callNode.callee) this.annotateCallWithType(callNode, fnName, args);
     if (fact) fact.returnValue = callNode;
     return callNode;
   }

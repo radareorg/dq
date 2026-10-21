@@ -1,6 +1,6 @@
 // src/codegen/PythonCodeGenerator.ts
 
-import { CodeGenerator } from "./codegen.ts";
+import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import { walkAst } from "../ast/AstTraversal.ts";
 import {
   ArrayAccessExpr,
@@ -353,6 +353,15 @@ export class PythonCodeGenerator implements CodeGenerator {
       }
       case AstKind.Call: {
         const n = node as CallExpr;
+        if (n.callee) {
+          const args = n.args.map((arg) =>
+            this.generateExpression(arg, indentLevel)
+          ).join(", ");
+          return `${
+            renderCallCallee(n.callee, (callee) =>
+              this.generateExpression(callee, indentLevel))
+          }(${args})`;
+        }
         if (n.func === "printf") {
           // Map C printf to Python print
           const args = n.args.map((a) =>

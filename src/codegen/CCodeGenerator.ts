@@ -5,7 +5,7 @@
 // (indentation, braces, semicolons), handling all statement and expression kinds.
 // -----------------------------------------------------------------------------
 
-import { CodeGenerator } from "./codegen.ts";
+import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import {
   isRegisterCallTarget,
   symbolToCIdentifier,
@@ -406,6 +406,12 @@ ${pad}}`;
   protected generateCallExpression(n: CallExpr, indentLevel: number): string {
     const args = n.args.map((a) => this.generateExpression(a, indentLevel))
       .join(", ");
+    if (n.callee) {
+      return `${
+        renderCallCallee(n.callee, (callee) =>
+          this.generateExpression(callee, indentLevel))
+      }(${args})`;
+    }
     const jni = jniDispatchCallInfo(n.func);
     if (jni && n.args.length > 0) {
       const receiver = this.generateExpression(n.args[0], indentLevel);

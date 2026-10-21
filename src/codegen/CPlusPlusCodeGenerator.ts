@@ -167,6 +167,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     call: CallExpr,
     indentLevel: number,
   ): string {
+    if (call.callee) return super.generateCallExpression(call, indentLevel);
     if (call.cPlusPlusVirtualCall && call.receiver) {
       const { receiver, op } = this.renderMemberReceiver(
         call.receiver,

@@ -12,16 +12,18 @@ branch alone.
 - [ ] Study Swift thick functions, Objective-C blocks, Vala delegates, C++
       callable objects/function pointers, and Hermes JavaScript calls; record
       their code, context, receiver, argument, and return conventions.
-- [ ] Extend the shared callable contract and rendering/traversal support.
+- [x] Extend the shared callable contract and rendering/traversal support.
       Preserve explicit user arguments, result types, side effects, and receiver
       binding. Keep unresolved calls in their lower-level form.
-- [ ] Add a documented `pdqe.lift.callables` switch with conservative recovery
+- [x] Add a documented `pdqe.lift.callables` switch with conservative recovery
       enabled by default; verify disabled behavior and config discovery.
 - [ ] Add evidence-driven native adapters and recover Swift
       `applyClosure(value, transform)` as `transform(value)`.
 - [ ] Add native Objective-C, Vala, and C++ regression fixtures plus Hermes
       JavaScript callback/closure tests. Cover multiple ABI/register layouts,
       context identity, overwritten state, ambiguity, and absent metadata.
+- [ ] Plan a Vala renderer (`pdqe.lang=vala`) using the shared callable facts
+      and r2's GLib/GObject type metadata; details below.
 - [ ] Review independently, run builds and the entire suite, fix regressions,
       and verify CI results against the tested commit where available.
 
@@ -46,4 +48,32 @@ reproduction programs.
 
 ## Validation record
 
-- Plan recorded before implementation. Research and CI diagnosis are next.
+- Plan committed as `d1e194f` before implementation.
+- Shared callable foundation: 33 focused checks pass. Compound C callees and
+  JavaScript constructor factories were compiled/executed to check precedence,
+  receiver binding, and evaluation count. The build passes, and independent
+  review found no remaining blocker in this milestone.
+- CI diagnosis: both jobs in run `39570721777` have no executed steps. Their
+  check-run annotations report failed account payments or an insufficient
+  spending limit. No test regression can be inferred from this run; hosted CI
+  requires that account issue to be cleared. Local regression repair and
+  macOS/Linux validation continue independently.
+
+## Vala renderer milestone
+
+Requested follow-up work for clean recovery of GNOME applications:
+
+- Register a Vala backend and configuration entry; reuse shared AST/codegen
+  facilities for ordinary expressions, control flow, and callable invocations.
+- Recover GLib scalar, string, collection, namespace, and GObject class types
+  from r2 metadata, with explicit pointer/C fallbacks for unknown types.
+- Use class hierarchy and method facts to recover instance calls, constructors,
+  interfaces, and GObject casts without guessing ownership or dispatch.
+- Lift properties, signals, delegates, and GLib.Error conventions only when
+  signatures, descriptors, and argument roles prove the source operation.
+- Respect reference ownership, floating references, nullable values, arrays and
+  their lengths, delegate targets/destroy notifiers, and weak references.
+  Preserve cleanup and runtime operations when their effect is uncertain.
+- Add source-to-native GNOME/GLib samples, portable unit tests, negative cases,
+  and Vala compilation checks for recovered syntax. Validate on the supported CI
+  platforms without replacing existing fixtures.

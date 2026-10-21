@@ -9,7 +9,7 @@
 // The body is rendered twice: the first pass learns which locals are read,
 // the second drops pure writes to locals nobody reads.
 
-import { CodeGenerator } from "./codegen.ts";
+import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -2871,6 +2871,12 @@ export class KotlinCodeGenerator implements CodeGenerator {
   // ---------------------------------------------------------------------------
 
   private generateCall(n: CallExpr): string {
+    if (n.callee) {
+      const args = n.args.map((arg) => this.generateExpression(arg)).join(", ");
+      return `${
+        renderCallCallee(n.callee, (callee) => this.generateExpression(callee))
+      }(${args})`;
+    }
     if (n.allocationType) return this.generateAllocation(n);
     const special = this.generateSpecialCall(n);
     if (special !== undefined) return special;

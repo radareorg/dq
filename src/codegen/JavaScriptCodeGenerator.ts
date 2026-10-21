@@ -2,7 +2,7 @@
 // before this stage; the renderer only turns the shared high-level AST into
 // syntactically valid JavaScript.
 
-import { CodeGenerator } from "./codegen.ts";
+import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -369,9 +369,20 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
       return args ? `await ${args}` : "await undefined";
     }
     const callee = invocation.callee
-      ? this.generateExpression(invocation.callee)
+      ? renderCallCallee(
+        invocation.callee,
+        (callee) => this.generateExpression(callee),
+      )
       : this.callableName(invocation.func);
-    if (invocation.constructorCall) return `new ${callee}(${args})`;
+    if (invocation.constructorCall) {
+      // `new factory()(args)` constructs factory before calling its result.
+      // Expression callees select the constructor value first instead.
+      const target = invocation.callee?.kind !== AstKind.VarRef &&
+          invocation.callee
+        ? `(${callee})`
+        : callee;
+      return `new ${target}(${args})`;
+    }
     if (invocation.receiver) {
       const receiver = this.generateExpression(invocation.receiver);
       if (this.isDirectReceiverCall(invocation.callee, receiver)) {

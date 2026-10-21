@@ -7,6 +7,7 @@
 // -----------------------------------------------------------------------------
 
 import {
+  AstKind,
   AstNode,
   BlockNode,
   ExprNode,
@@ -36,4 +37,20 @@ export interface CodeGenerator {
    * Generate code for an expression at given indent level.
    */
   generateExpression(expr: ExprNode, indentLevel: number): string;
+}
+
+/** A call's target must remain a postfix/primary expression in every backend. */
+export function renderCallCallee(
+  callee: ExprNode,
+  render: (node: ExprNode) => string,
+): string {
+  const text = render(callee);
+  return [
+      AstKind.VarRef,
+      AstKind.MemberAccess,
+      AstKind.ArrayAccess,
+      AstKind.Call,
+    ].includes(callee.kind)
+    ? text
+    : `(${text})`;
 }

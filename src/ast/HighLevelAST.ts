@@ -641,7 +641,7 @@ export class CallExpr extends ExprNode {
   }
   toString(): string {
     const as = this.args.map((a) => a.toString()).join(", ");
-    return `${this.func}(${as})`;
+    return `${this.callee ? this.callee.toString() : this.func}(${as})`;
   }
 }
 

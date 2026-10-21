@@ -370,7 +370,14 @@ export class TypePropagator {
     if (!expr) return false;
     let changed = false;
     if (expr instanceof CallExpr) {
-      const signature = this.lookupCallType(expr.func);
+      const signature = expr.callee
+        ? undefined
+        : this.lookupCallType(expr.func);
+      changed = this.collectExpressionConstraints(expr.callee, block, index) ||
+        changed;
+      changed =
+        this.collectExpressionConstraints(expr.receiver, block, index) ||
+        changed;
       for (let argIndex = 0; argIndex < expr.args.length; argIndex++) {
         const arg = expr.args[argIndex];
         changed = this.collectExpressionConstraints(arg, block, index) ||
@@ -534,7 +541,8 @@ export class TypePropagator {
       return this.varTypes.get(expr.name) ?? expr.typeInfo;
     }
     if (expr instanceof CallExpr) {
-      return expr.typeInfo ?? this.lookupCallType(expr.func)?.returnType;
+      return expr.typeInfo ??
+        (expr.callee ? undefined : this.lookupCallType(expr.func)?.returnType);
     }
     if (expr instanceof CastExpr) return expr.toType;
     if (expr instanceof MemExpr) return this.memoryValueType(expr);
@@ -565,7 +573,7 @@ export class TypePropagator {
         this.isReturnRegister(expr.name) && stmt instanceof ExprStmtNode &&
         stmt.expr instanceof CallExpr
       ) {
-        return this.lookupCallType(stmt.expr.func)?.returnType;
+        return this.knownExpressionType(stmt.expr);
       }
       if (
         stmt instanceof IfNode || stmt instanceof LoopNode ||
@@ -1146,8 +1154,11 @@ export class TypePropagator {
       return result;
     }
     if (expr instanceof CallExpr) {
+      if (expr.callee) this.inferExpr(expr.callee);
+      if (expr.receiver) this.inferExpr(expr.receiver);
       for (const arg of expr.args) this.inferExpr(arg);
-      const known = expr.typeInfo || this.lookupCallType(expr.func)?.returnType;
+      const known = expr.typeInfo ||
+        (expr.callee ? undefined : this.lookupCallType(expr.func)?.returnType);
       if (known) {
         expr.typeInfo = known;
         return known;

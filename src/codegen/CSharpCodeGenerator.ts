@@ -1,6 +1,7 @@
 // C# backend for CLR/CIL and IL2CPP decompilation.
 
 import type { CodeGenerator } from "./codegen.ts";
+import { renderCallCallee } from "./codegen.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -333,6 +334,17 @@ export class CSharpCodeGenerator implements CodeGenerator {
   }
 
   private generateCall(call: CallExpr): string {
+    if (call.callee) {
+      const args = call.args.map((arg) => this.generateExpression(arg)).join(
+        ", ",
+      );
+      return `${
+        renderCallCallee(
+          call.callee,
+          (callee) => this.generateExpression(callee),
+        )
+      }(${args})`;
+    }
     if (call.func.startsWith("__token:")) {
       return `default(System.${csharpIdentifier(call.func.slice(8))})`;
     }

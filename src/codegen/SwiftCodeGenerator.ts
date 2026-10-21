@@ -4,7 +4,7 @@
 // less breaks); pointers and gotos have no Swift spelling and render as
 // `.pointee` accesses and comments respectively.
 
-import { CodeGenerator } from "./codegen.ts";
+import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -357,6 +357,15 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.Call: {
         const n = node as CallExpr;
+        if (n.callee) {
+          const args = n.args.map((arg) => this.generateExpression(arg)).join(
+            ", ",
+          );
+          return `${
+            renderCallCallee(n.callee, (callee) =>
+              this.generateExpression(callee))
+          }(${args})`;
+        }
         const memberCall = lowerObjectiveCMessageToSwift(n);
         if (memberCall) return this.generateMemberCall(memberCall);
         const args = n.args

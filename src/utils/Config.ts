@@ -32,6 +32,7 @@ export class Config {
     "analysis.loops": true,
     "trycatch": true,
     "syscalls": true,
+    "lift.callables": true,
     "inline.gotos": 5,
     "export": true,
     "output.format": "plain", // plain|json|offset|chelpers
@@ -62,6 +63,7 @@ export class Config {
     "analysis.loops": ["true", "false"],
     "trycatch": ["true", "false"],
     "syscalls": ["true", "false"],
+    "lift.callables": ["true", "false"],
     "export": ["true", "false"],
     "output.format": ["plain", "json", "offset", "chelpers"],
   };

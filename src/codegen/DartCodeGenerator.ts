@@ -13,7 +13,7 @@
 // A raw memory read that could not be resolved to a field access is spelled
 // `load(addr)`; it denotes reading a tagged word at `addr`.
 
-import { CodeGenerator } from "./codegen.ts";
+import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -358,6 +358,14 @@ export class DartCodeGenerator implements CodeGenerator {
       case AstKind.Call: {
         const n = node as CallExpr;
         const args = n.args.map((a) => this.generateExpression(a)).join(", ");
+        if (n.callee) {
+          return `${
+            renderCallCallee(
+              n.callee,
+              (callee) => this.generateExpression(callee),
+            )
+          }(${args})`;
+        }
         if (isRegisterCallTarget(n.func)) {
           // Indirect dispatch through a loaded closure/function pointer.
           return `(${n.func})(${args})`;
