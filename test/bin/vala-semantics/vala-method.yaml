@@ -1,0 +1,11 @@
+binary: vala-semantics-darwin-arm64.dylib
+on: darwin-arm64
+function: dbg.sample_use_counter
+lang: vala
+config:
+  vala.gir: ValaSamples-1.0.gir
+  vala.vapi: vala-semantics.vapi
+checks:
+  - has: 'ValaSamples.Counter? counter'
+  - has: 'counter.add(@value)'
+  - lacks: sample_counter_add

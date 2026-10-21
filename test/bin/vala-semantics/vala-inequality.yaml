@@ -1,0 +1,8 @@
+binary: vala-semantics-darwin-arm64.dylib
+on: darwin-arm64
+function: dbg.sample_not_equal
+lang: vala
+checks:
+  - has: 'return (left != right);'
+  - lacks: g_strcmp0
+  - lacks: GLib.strcmp

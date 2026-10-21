@@ -28,6 +28,8 @@ export class Config {
     "debug": "error", // info for debug tests
     "passes": "ConstProp",
     "lang": "C",
+    "vala.gir": "",
+    "vala.vapi": "",
     "analysis.reachingdefs": true,
     "analysis.loops": true,
     "trycatch": true,
@@ -53,6 +55,7 @@ export class Config {
       "kotlin",
       "js",
       "csharp",
+      "vala",
     ],
     "passes": ["ConstProp", "MemLift", "DCE"],
     "humanize": ["true", "false"],

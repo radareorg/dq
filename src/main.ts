@@ -33,6 +33,14 @@ import { KotlinCodeGenerator } from "./codegen/KotlinCodeGenerator.ts";
 import { CSharpCodeGenerator } from "./codegen/CSharpCodeGenerator.ts";
 import { JavaScriptCodeGenerator } from "./codegen/JavaScriptCodeGenerator.ts";
 import { CPlusPlusCodeGenerator } from "./codegen/CPlusPlusCodeGenerator.ts";
+import { ValaCodeGenerator } from "./codegen/ValaCodeGenerator.ts";
+import { recoverValaSemantics } from "./semantics/Vala.ts";
+import {
+  safeValaGirPath,
+  safeValaVapiPath,
+  type ValaBindings,
+  valaBindingsFromGir,
+} from "./semantics/ValaBindings.ts";
 import { inferDartLiteralType } from "./semantics/DartTypes.ts";
 import { recoverHermesForIn } from "./semantics/Hermes.ts";
 import { R2Exporter } from "./export/r2export.ts";
@@ -310,6 +318,22 @@ function decompileOne(
     structLayoutsFrom(r2Client.getStructsJson?.()),
   );
   if (irFn.javascriptVm === "hermes") recoverHermesForIn(astFn.body);
+  let valaBindings: ValaBindings | undefined;
+  if (lang === "vala") {
+    const path = GlobalConfig.getString("vala.gir");
+    const vapi = GlobalConfig.getString("vala.vapi");
+    if (path && vapi) {
+      if (safeValaGirPath(path) && safeValaVapiPath(vapi)) {
+        valaBindings = valaBindingsFromGir(
+          r2.call(`cat ${path}`),
+          r2.call(`cat ${vapi}`),
+        );
+      } else {log.warn(
+          "vala.gir/vala.vapi require explicit .gir/.vapi paths with letters, digits, _, /, . or -",
+        );}
+    }
+    recoverValaSemantics(astFn, valaBindings, pointerBits);
+  }
   // Symbol humanization (demangled-name cleanup) is on by default for the
   // Swift, Dart, Java, JavaScript, and C# renderers and off elsewhere;
   // humanize overrides it.
@@ -319,9 +343,13 @@ function decompileOne(
     : lang === "swift" || lang === "dart" || lang === "java" ||
       lang === "kotlin" || lang === "kt" ||
       lang === "javascript" || lang === "js" || lang === "csharp" ||
-      lang === "cs" || lang === "cpp" || lang === "c++" || lang === "cxx";
+      lang === "cs" || lang === "cpp" || lang === "c++" || lang === "cxx" ||
+      lang === "vala";
   let codegen: any;
   switch (lang) {
+    case "vala":
+      codegen = new ValaCodeGenerator(valaBindings);
+      break;
     case "c":
       codegen = new CCodeGenerator(humanize);
       break;
@@ -529,7 +557,7 @@ function pdq(arg: string): boolean {
         r2.log("pdqe.key=value  : set value for key");
         r2.log("pdqe.key=?      : show possible values for key");
         r2.log(
-          "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|dart|java|kotlin|js|csharp], humanize=[true|false] (symbol cleanup; default on for cpp/swift/dart/java/kotlin/js/csharp), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), trycatch=[true|false] (use exception-region facts to synthesize try/catch; default on), syscalls=[true|false] (recover inline syscalls into named calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
+          "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|dart|java|kotlin|js|csharp|vala], humanize=[true|false] (symbol cleanup; default on for cpp/swift/dart/java/kotlin/js/csharp/vala), vala.gir=path, vala.vapi=path (matching native/source method bindings), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), trycatch=[true|false] (use exception-region facts to synthesize try/catch; default on), syscalls=[true|false] (recover inline syscalls into named calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:

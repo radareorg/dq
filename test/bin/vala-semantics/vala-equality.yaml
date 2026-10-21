@@ -1,0 +1,9 @@
+binary: vala-semantics-darwin-arm64.dylib
+on: darwin-arm64
+function: dbg.sample_equal
+lang: vala
+checks:
+  - has: 'public static bool sample_equal(string? left, string? right)'
+  - has: 'return (left == right);'
+  - lacks: g_strcmp0
+  - lacks: GLib.strcmp

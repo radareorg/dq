@@ -87,11 +87,17 @@ jobs:
         with:
           deno-version: v2.x
 
+      - name: Install Vala compiler and GLib bindings
+        run: brew install vala
+
       - name: Build plugin
         run: make all
 
       - name: Run tests
         run: make test
+
+      - name: Compile and execute recovered Vala
+        run: make -C test vala-runtime
 
       - name: Upload decompiler output
         if: failure()

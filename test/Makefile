@@ -2,6 +2,7 @@
 #
 #   make test                  run unit + integration tests
 #   make unit                  unit tests only (test/*-test.ts)
+#   make vala-runtime          compile/run recovered Vala (Darwin arm64 + valac)
 #   make integration           integration tests only (test/bin/*/*.yaml)
 #   make integration FILTER=x  run specs whose name contains x
 #   make show FILTER=x         run matching specs and print decompiler output
@@ -11,7 +12,7 @@
 #
 # See README.md in this directory for the YAML spec format.
 
-.PHONY: all test unit integration show update add bins check-r2 clean
+.PHONY: all test unit integration vala-runtime show update add bins check-r2 clean
 
 DENO ?= deno
 R2 ?= r2
@@ -29,6 +30,9 @@ unit:
 
 integration: check-r2
 	@$(DENO) run --allow-read --allow-write --allow-run --allow-env harness/run.ts $(FILTER)
+
+vala-runtime: check-r2
+	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-vala.ts
 
 show: check-r2
 	@$(DENO) run --allow-read --allow-write --allow-run --allow-env harness/run.ts --show $(FILTER)

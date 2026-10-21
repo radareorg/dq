@@ -3,6 +3,11 @@
 // See test/README.md for the spec format.
 
 import { parseYaml, YamlValue } from "./yaml.ts";
+import { Config, type ConfigValue } from "../../src/utils/Config.ts";
+import {
+  safeValaGirPath,
+  safeValaVapiPath,
+} from "../../src/semantics/ValaBindings.ts";
 
 export type Check =
   | { kind: "has"; text: string; on?: string }
@@ -21,6 +26,7 @@ export interface TestSpec {
   cflags: string[];
   function: string; // symbol to decompile
   lang?: string; // pdqe.lang for this spec (e.g. "swift"); default C
+  config: Record<string, ConfigValue>; // validated per-spec pdqe settings
   status: "ok" | "broken" | "skip";
   skipReason?: string;
   skipIfMissing: boolean; // for system binaries like /bin/ls
@@ -53,6 +59,7 @@ export function loadSpec(path: string): TestSpec {
     "cflags",
     "function",
     "lang",
+    "config",
     "status",
     "skip-if-missing",
     "requires-plugins",
@@ -78,6 +85,7 @@ export function loadSpec(path: string): TestSpec {
     cflags: strList(d.cflags, `${path}: cflags`),
     function: str(d.function) || "main",
     lang: str(d.lang) || undefined,
+    config: parseSpecConfig(d.config, path),
     status: "ok",
     skipIfMissing: d["skip-if-missing"] === true,
     requiredPlugins: strList(
@@ -264,4 +272,51 @@ export function evalCheck(
       return failures.length === 0 ? null : failures.join("; ");
     }
   }
+}
+
+/** Keep per-spec settings typed and free of r2 command separators/modifiers. */
+export function parseSpecConfig(
+  value: YamlValue | undefined,
+  path = "spec",
+): Record<string, ConfigValue> {
+  if (value === undefined) return {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${path}: config must be a map`);
+  }
+  const config = new Config();
+  const result: Record<string, ConfigValue> = {};
+  for (const [key, setting] of Object.entries(value)) {
+    if (!/^[a-z][a-z0-9.]*$/.test(key) || !config.has(key)) {
+      throw new Error(`${path}: unknown config key ${key}`);
+    }
+    const options = config.getOptions(key);
+    const expected =
+      typeof config.get(key) === "undefined" && options?.includes("true") &&
+        options?.includes("false")
+        ? "boolean"
+        : typeof config.get(key);
+    if (
+      !["string", "number", "boolean"].includes(typeof setting) ||
+      expected !== "undefined" && typeof setting !== expected
+    ) throw new Error(`${path}: invalid value type for config ${key}`);
+    if (typeof setting === "number" && !Number.isFinite(setting)) {
+      throw new Error(`${path}: config ${key} must be finite`);
+    }
+    if (
+      typeof setting === "string" &&
+      (!/^[A-Za-z0-9_./,+ -]*$/.test(setting) ||
+        key === "vala.gir" && setting !== "" && !safeValaGirPath(setting) ||
+        key === "vala.vapi" && setting !== "" && !safeValaVapiPath(setting))
+    ) throw new Error(`${path}: unsafe config value for ${key}`);
+    if (
+      options?.length &&
+      !(key === "passes"
+        ? String(setting).split(",").every((pass) => options.includes(pass))
+        : options.includes(String(setting)))
+    ) {
+      throw new Error(`${path}: unsupported config value for ${key}`);
+    }
+    result[key] = setting as ConfigValue;
+  }
+  return result;
 }

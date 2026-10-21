@@ -43,6 +43,11 @@ on: darwin # skip unless the platform name contains this
 broken-on: linux # XFAIL (like status: broken) only where the platform name matches
 binary-sha256: <hex> # skip unless the binary is this exact build (system binaries)
 golden: true # also diff output against golden/<name>.<platform>.c
+lang: vala # optional renderer override
+config: # optional known pdqe settings, with their declared primitive types
+  vala.gir: Library-1.0.gir # relative to this spec's directory
+  vala.vapi: library.vapi # matching Vala source bindings
+  lift.callables: true
 checks:
   - has: "Count %d" # substring must appear
   - lacks: "goto" # substring must NOT appear
@@ -73,11 +78,20 @@ The YAML dialect is the small subset implemented in `harness/yaml.ts` (2-space
 indent, inline `[a, b]` / `{k: v}`, quoted strings, comments). It errors loudly
 on anything it does not understand.
 
+`config` rejects unknown keys, incorrect value types and command metacharacters.
+Only `vala.gir` and `vala.vapi` receive spec-relative path resolution; other
+values retain the normal plugin setting semantics. This provides explicit source
+metadata without embedding arbitrary radare2 commands in a test spec.
+
 `requires-plugins` checks radare2's loaded plugin inventory before decompiling.
 Missing optional plugins produce an explicit skip; failed inventory queries and
 decompiler failures still fail the run. The Hermes contracts use genuine HBC and
 require r2hermes. CI installs it; a local base radare2 installation can run the
 remaining contracts without it.
+
+On Darwin arm64, `make -C test vala-runtime` additionally compiles and executes
+recovered Vala fixture functions. It requires valac and GLib/GObject GIR/VAPI
+metadata (`brew install vala`) and runs in macOS CI after the ordinary suite.
 
 ## Golden files
 

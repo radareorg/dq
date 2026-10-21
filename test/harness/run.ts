@@ -107,6 +107,15 @@ async function decompile(
   // seeking each candidate in turn lands on whichever exists.
   const seeks = spec.function.split(/\s+/).flatMap((fn) => ["-c", `s ${fn}`]);
   const langCmd = spec.lang ? ["-c", `pdqe.lang=${spec.lang}`] : [];
+  const configCommands = Object.entries(spec.config).flatMap(([key, value]) => {
+    const setting =
+      ["vala.gir", "vala.vapi"].includes(key) && typeof value === "string" &&
+        value &&
+        !value.startsWith("/")
+        ? `${spec.dir}/${value}`
+        : value;
+    return ["-c", `pdqe.${key}=${setting}`];
+  });
   const cmd = [
     Deno.env.get("R2") || "r2",
     "-e",
@@ -115,6 +124,7 @@ async function decompile(
     pluginPath,
     "-q",
     ...langCmd,
+    ...configCommands,
     "-c",
     "aaa",
     ...seeks,
