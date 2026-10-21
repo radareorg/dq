@@ -1,0 +1,7 @@
+# Predicate uses incoming o0, while the always-executed slot writes o0=1.
+binary: sparc32-slots.o
+function: sym.delay_sparc_branch_capture
+checks:
+  - matches: 'bool\s+(__delay_condition_[A-Za-z0-9_]+)\s*=[^;]*o0[^;]*;[\s\S]*o0\s*=\s*1;[\s\S]*if\s*\(\(\1\s*==\s*0\)\)\s*\{\s*o0\s*=\s*2;'
+  - has: "return o0;"
+  - lacks: "__reflow_unknown_effect"

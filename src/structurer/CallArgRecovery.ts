@@ -30,6 +30,8 @@ import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
 
 export interface RegisterArgRecoveryOptions {
+  /** Per-call ABI storage candidates, independent of the current function's inputs. */
+  candidateRegisters?: readonly string[];
   /** Stop once this many leading ABI argument registers have values. */
   minimumArgs?: number;
   /** Caller-saved argument values cannot be sourced from before another call. */
@@ -577,7 +579,11 @@ export class CallArgRecovery {
     mapOperandFn: (op: any, suppressString?: boolean) => any,
     options: RegisterArgRecoveryOptions = {},
   ): Map<string, any> {
-    const argRegNames = this.getArgRegisters();
+    const argRegNames = [
+      ...(options.candidateRegisters ?? this.getArgRegisters()),
+    ];
+    const argumentIndex = (name: string): number =>
+      argRegNames.findIndex((candidate) => this.sameRegister(candidate, name));
     const recoveryOrder = options.requiredRegisters ?? argRegNames;
     const minimumArgs = Math.max(1, options.minimumArgs ?? 2);
     const limit = 500;
@@ -588,7 +594,7 @@ export class CallArgRecovery {
     // not the decoded string, so a folded string address renders as `str.foo`.
     const suppressStringFor = (rname: string): boolean =>
       paramTypes !== undefined &&
-      !this.paramWantsStringLiteral(paramTypes, this.getArgumentIndex(rname));
+      !this.paramWantsStringLiteral(paramTypes, argumentIndex(rname));
 
     scan: for (let j = callIdx - 1; j >= 0 && j >= callIdx - limit; j--) {
       const prev = insts[j];
@@ -605,7 +611,7 @@ export class CallArgRecovery {
         // to the conditional-move recovery.
         const target = (prev.operands?.[0] as any)?.name;
         if (
-          typeof target === "string" && this.isArgumentRegister(target) &&
+          typeof target === "string" && argumentIndex(target) >= 0 &&
           this.getFoundRegister(found, target) === undefined
         ) {
           selectedByMove.push(target);
@@ -620,7 +626,7 @@ export class CallArgRecovery {
         if (dst instanceof RegisterExpression) {
           const rname = dst.register.name;
           if (
-            this.isArgumentRegister(rname) &&
+            argumentIndex(rname) >= 0 &&
             this.getFoundRegister(found, rname) === undefined &&
             !selectedByMove.some((moved) => this.sameRegister(moved, rname))
           ) {
@@ -670,7 +676,7 @@ export class CallArgRecovery {
         if (
           dstOp &&
           (dstOp as any).name &&
-          this.isArgumentRegister((dstOp as any).name) &&
+          argumentIndex((dstOp as any).name) >= 0 &&
           this.getFoundRegister(found, (dstOp as any).name) === undefined
         ) {
           found.set(

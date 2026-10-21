@@ -11,6 +11,13 @@ import { SwitchRecoveryPass } from "../passes/SwitchRecoveryPass.ts";
 import { CFGNormalizer } from "./CFGNormalizer.ts";
 import { DisassemblyParser } from "./DisassemblyParser.ts";
 import { EsilParser } from "../r2/esil.ts";
+import { DelayedControlFlow } from "./DelayedControlFlow.ts";
+import { mipsDelayAdapter } from "../semantics/MipsDelaySlots.ts";
+import {
+  isSparc32,
+  liftSparcInstruction,
+  sparcDelayAdapter,
+} from "../semantics/SparcDelaySlots.ts";
 import { buildLocalVarFacts, typeInfoFromR2 } from "./FunctionFacts.ts";
 import { setNamedTypeSizes, typeInfoFromCType } from "../types/CTypeParser.ts";
 import {
@@ -306,6 +313,17 @@ export class IRBuilder {
       ? parseJavaMethodDescriptor(this.r2.getJavaMethodAt?.(addr))
         ?.returnDescriptor
       : undefined;
+    const managedInstructions = this.isDalvik || !!fn.javascriptVm ||
+      !!signature?.reflowCSharpSignature ||
+      /^(?:dalvik|java|cil|msil|dotnet|csharp|hbc|hermes)$/i.test(
+        this.r2.getBinLang?.() ?? "",
+      );
+    const delays = new DelayedControlFlow(
+      cfg,
+      this.arch,
+      this.esil,
+      [mipsDelayAdapter, sparcDelayAdapter],
+    );
     for (const bbInfo of cfg.blocks) {
       const bb = fn.createBlock(bbInfo.addr);
       if (bbInfo.switchOp) {
@@ -314,6 +332,11 @@ export class IRBuilder {
       for (const insInfo of bbInfo.ops) {
         // Disassemble into IRInstruction
         const inst = this.disasm.parseOp(insInfo);
+        const sparc = isSparc32(this.arch);
+        const sparcEffects = sparc
+          ? liftSparcInstruction(insInfo, this.arch, inst)
+          : undefined;
+        const delayLift = delays.lift(bbInfo, insInfo, inst, bb.instructions);
 
         // A register-call instruction often has no symbolic operand: NDS32
         // `jral lp, ta`, for example, names only the link and target
@@ -366,10 +389,17 @@ export class IRBuilder {
           this.log.debug(
             `Dalvik lift for ${inst.addr.toString(16)}: ${dalvikExpr}`,
           );
-        } else if (insInfo.esil && inst.opcode !== IROpcode.Ret) {
+        } else if (sparcEffects !== undefined) {
+          inst.expr = sparcEffects.at(-1);
+          if (sparcEffects.length > 1) inst.exprs = sparcEffects;
+        } else if (
+          (insInfo.esil || delayLift) &&
+          (inst.opcode !== IROpcode.Ret || delayLift ||
+            insInfo.esil?.includes("$ds"))
+        ) {
           try {
-            const lift = this.esil.liftAll(
-              insInfo.esil,
+            const lift = delayLift ?? this.esil.liftAll(
+              insInfo.esil ?? "",
               Number(inst.addr),
             );
             // x86 RIP-relative addressing reads the program counter as a
@@ -434,6 +464,58 @@ export class IRBuilder {
           }
         }
 
+        if (
+          sparc && sparcEffects === undefined && !delayLift && !insInfo.esil
+        ) {
+          inst.unlifted = ["<sparc-instruction>"];
+          inst.expr = new UnknownEffectExpression(
+            "unsupported SPARC instruction semantics",
+            inst.unlifted,
+          );
+        }
+
+        // An authoritative decode failure has no modeled machine effects.
+        // Preserve it as a barrier and a visible diagnostic, rather than
+        // treating it like a harmless instruction with an empty ESIL string.
+        if (
+          !inst.expr &&
+          (/^(?:ill|invalid)$/i.test(String(insInfo.type ?? "")) ||
+            /^(?:invalid|illegal)$/i.test(String(inst.mnemonic ?? "")))
+        ) {
+          inst.unlifted = ["<invalid-decode>"];
+          const bytes = typeof insInfo.bytes === "string"
+            ? insInfo.bytes
+            : "unknown";
+          inst.expr = new UnknownEffectExpression(
+            `invalid instruction decode at 0x${
+              inst.addr.toString(16)
+            } (bytes: ${bytes})`,
+            inst.unlifted,
+          );
+        }
+
+        // Some native decoders recognize an instruction but provide neither
+        // its operation class nor ESIL (for example GNU MIPS SQ/LQ). This is
+        // missing semantics, not an invalid decode or a harmless no-op.
+        // Managed instructions can be modeled later by their semantic mapper.
+        if (
+          !managedInstructions && !inst.expr && !insInfo.esil?.trim() &&
+          sparcEffects === undefined && !delayLift &&
+          inst.opcode !== IROpcode.Nop &&
+          /^(?:unk|unknown)$/i.test(String(insInfo.type ?? ""))
+        ) {
+          inst.unlifted = ["<unmodeled-instruction>"];
+          const bytes = typeof insInfo.bytes === "string"
+            ? insInfo.bytes
+            : "unknown";
+          inst.expr = new UnknownEffectExpression(
+            `unmodeled instruction at 0x${inst.addr.toString(16)}: ${
+              (inst as any).disasm
+            } (bytes: ${bytes})`,
+            inst.unlifted,
+          );
+        }
+
         // Resolve operands that reference local variables like 'var_8h' into IRMemoryRef
         if (inst.operands && inst.operands.length > 0) {
           for (let i = 0; i < inst.operands.length; i++) {
@@ -464,6 +546,7 @@ export class IRBuilder {
         }
         bb.addInstruction(inst);
       }
+      delays.normalize(fn, bb);
     }
 
     // 5) Link CFG edges

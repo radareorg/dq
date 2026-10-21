@@ -149,7 +149,7 @@ export class ArchModel {
         } else if (role === "SP") model.stackRegs.add(reg);
         else if (role === "BP") model.baseRegs.add(reg);
         else if (role === "PC") model.pcRegs.add(reg);
-        else if (role === "LR") model.linkRegs.add(reg);
+        else if (role === "LR" || role === "RA") model.linkRegs.add(reg);
       }
     }
     model.argRegs = args.sort((a, b) => a.idx - b.idx).map((a) => a.reg);

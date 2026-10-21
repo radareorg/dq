@@ -40,6 +40,8 @@ export interface CallSiteFact {
   addr: number;
   target: string;
   targetAddr?: number;
+  /** Per-call ABI result storage, independent of the current function's ABI. */
+  returnStorage?: string;
   args: any[];
   /** Original target/args stay intact when ABI callable lifting is disabled. */
   callable?: CallableCallFact;

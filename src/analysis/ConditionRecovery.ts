@@ -39,6 +39,23 @@ export class ConditionRecovery {
     const branch = this.insts[branchIdx];
     if (branch?.opcode !== IROpcode.CJmp) return undefined;
 
+    if (branch.branchPredicate) {
+      return {
+        branch,
+        branchIdx,
+        cmp: branch,
+        cmpIdx: branchIdx,
+        condition: new BinaryExpr(
+          [branch.addr, branch.endAddr],
+          BinaryOperator.Ne,
+          this.mapOperandFn(branch.branchPredicate),
+          new ConstExpr([branch.addr, branch.endAddr], 0),
+        ),
+        trueTarget: this.branchTarget(branch),
+        falseTarget: this.fallthroughTarget(branch, this.insts[branchIdx + 1]),
+      };
+    }
+
     const cilCondition = (branch as any).cilCondition;
     if (cilCondition instanceof BinaryExpr) {
       return {

@@ -126,6 +126,7 @@ export class CallSiteAnalyzer {
         confidence: recovered.confidence,
         provenance: recovered.provenance,
         consumedAddrs: recovered.consumedAddrs,
+        returnStorage: inst.callStorage?.returnRegister,
       };
       if (GlobalConfig.getBoolean("lift.callables") !== false) {
         const callableContext: CallableRecoveryContext = {
@@ -162,6 +163,18 @@ export class CallSiteAnalyzer {
       fact.returnValue.func = fact.target;
       fact.returnValue.args = [...fact.args];
       fact.returnValue.targetAddr = fact.targetAddr;
+      if (inst.sampledCallee) {
+        // This is the actual sampled machine value, not an optional source
+        // callable simplification. Display operands may name overwritten
+        // registers and must never replace it after a delay slot.
+        this.ctx.exprMapper.updateContext({ currentInstruction: inst });
+        fact.returnValue.callee = this.ctx.exprMapper.mapExpr(
+          inst.sampledCallee,
+        );
+      }
+      if (fact.returnStorage) {
+        fact.returnValue.returnStorage = fact.returnStorage;
+      }
       const virtualCall = this.recoverCPlusPlusVirtualCall(inst, fact.args);
       if (virtualCall) {
         fact.returnValue.receiver = virtualCall.receiver;
@@ -351,7 +364,10 @@ export class CallSiteAnalyzer {
       );
     }
 
-    let argRegNames = this.ctx.callArgRecovery.getArgRegisters();
+    let argRegNames = [
+      ...(callInst.callStorage?.argumentRegisters ??
+        this.ctx.callArgRecovery.getArgRegisters()),
+    ];
     // An indirect call `blr xN` uses xN as the callee, not an argument. When
     // the target is a low argument register, arguments occupy the registers
     // BEFORE it (args are contiguous from x0), so truncate the scan there —
@@ -543,6 +559,7 @@ export class CallSiteAnalyzer {
       (expr: any, suppress?: boolean) => this.mapArgExpr(expr, suppress),
       (op: any, suppress?: boolean) => this.mapArgOperand(op, suppress),
       {
+        candidateRegisters: argRegNames,
         minimumArgs: probeArgs,
         stopAtCall: isObjCMessage || coreFoundation !== undefined || !!jni,
         requiredRegisters: isObjCMessage
@@ -604,9 +621,7 @@ export class CallSiteAnalyzer {
       found,
       indirectEntryArity
         ? argRegNames.slice(0, indirectEntryArity)
-        : messageInfo?.embeddedSelector
-        ? argRegNames
-        : undefined,
+        : argRegNames,
     );
     const message = isObjCMessage
       ? decodeObjectiveCMessage(
@@ -623,6 +638,7 @@ export class CallSiteAnalyzer {
         (expr: any, suppress?: boolean) => this.mapArgExpr(expr, suppress),
         (op: any, suppress?: boolean) => this.mapArgOperand(op, suppress),
         {
+          candidateRegisters: argRegNames,
           minimumArgs: message.requiredCallArgs,
           stopAtCall: true,
           requiredRegisters: argRegNames.slice(0, message.requiredCallArgs),
@@ -636,7 +652,7 @@ export class CallSiteAnalyzer {
         consumedAddrs,
       );
       this.recoverConditionalArg(found, callIdx, argRegNames, provenance);
-      args = this.ctx.callArgRecovery.buildArgList(found);
+      args = this.ctx.callArgRecovery.buildArgList(found, argRegNames);
     }
     // ABIs whose argument registers never alias the return register (win64:
     // rcx/rdx/r8/r9 vs rax) surface a preceding call's result as a bare

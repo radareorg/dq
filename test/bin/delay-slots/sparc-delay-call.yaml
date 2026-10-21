@@ -1,0 +1,8 @@
+# The add in the physical call slot must feed the outgoing argument.
+binary: sparc32-slots.o
+function: sym.delay_sparc_call
+checks:
+  - has: "delay_sparc_identity(12)"
+  - lacks: "delay_sparc_identity()"
+  - lacks-match: 'delay_sparc_identity\([\s\S]*delay_sparc_identity\('
+  - lacks: "__reflow_unknown_effect"

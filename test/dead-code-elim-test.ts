@@ -290,3 +290,23 @@ assert(
   memoryStatements.includes(memoryBase) &&
     memoryStatements.includes(memoryIndex) && memoryStatements.includes(load),
 );
+
+{
+  const value = instruction(0x1000, [definition("x0", constant(11))]);
+  const ret = new IRInstruction(
+    0x1008,
+    0x100c,
+    IROpcode.Ret,
+    [],
+    definition("pc", reg("lr")),
+  );
+  assert(
+    "modeled native return PC effect retains implicit ABI result",
+    eliminate(
+      [value, ret],
+      ArchModel.fromRegisterProfile(),
+      "x0",
+      TypeInfo.integer(64),
+    ).includes(value),
+  );
+}

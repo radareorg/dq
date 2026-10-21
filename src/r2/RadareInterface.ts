@@ -33,6 +33,8 @@ export interface InstructionInfo {
   operands?: string[];
   /** ESIL string for this instruction, if available */
   esil?: string;
+  /** Number of architectural delay-slot instructions, when decoded by r2. */
+  delay?: number;
   /** Preserve radare2 JSON fields used by downstream analysis. */
   [key: string]: any;
 }

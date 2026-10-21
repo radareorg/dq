@@ -504,6 +504,13 @@ export class Radare2Client implements Radare2Interface {
       ? structured.get(opAddr)
       : undefined;
     if (!match) return op;
+    if (
+      typeof op.size === "number" && typeof match.size === "number" &&
+        op.size !== match.size ||
+      typeof op.bytes === "string" && typeof match.bytes === "string" &&
+        op.bytes.toLowerCase() !== match.bytes.toLowerCase()
+    ) return op;
+    const delay = op.delay ?? match.delay;
     return {
       ...op,
       mnemonic: op.mnemonic ?? match.mnemonic,
@@ -511,6 +518,7 @@ export class Radare2Client implements Radare2Interface {
       cond: op.cond ?? match.cond,
       opex: op.opex ?? match.opex,
       ptrsize: op.ptrsize ?? match.ptrsize,
+      delay: Number.isSafeInteger(delay) && delay >= 0 ? delay : undefined,
     };
   }
 

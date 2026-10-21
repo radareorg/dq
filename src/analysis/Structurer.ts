@@ -31,6 +31,7 @@ import {
   FunctionNode,
   MemberAccessExpr,
   ReturnNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { childStatementLists, someAst } from "../ast/AstTraversal.ts";
@@ -239,6 +240,19 @@ export class Structurer {
       sig,
       new BlockNode([start, end]),
     );
+    for (const local of irf.locals) {
+      if (local.synthetic) {
+        fnNode.body.statements.push(
+          new VariableDeclNode(
+            // A hoisted declaration has no executable machine address.
+            // Labels must attach to the capture, not to this declaration.
+            [0, 0],
+            local.name,
+            local.type as any,
+          ),
+        );
+      }
+    }
     fnNode.isAsync = irf.isAsync === true;
     fnNode.isGenerator = irf.isGenerator === true;
 

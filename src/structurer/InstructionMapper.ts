@@ -959,6 +959,7 @@ export class InstructionMapper {
       callNode.typeInfo = callable?.resultType;
     }
     if (!callNode.callee) this.annotateCallWithType(callNode, fnName, args);
+    if (fact?.returnStorage) callNode.returnStorage = fact.returnStorage;
     if (fact) fact.returnValue = callNode;
     return callNode;
   }

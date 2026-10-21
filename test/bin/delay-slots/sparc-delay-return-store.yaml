@@ -1,0 +1,6 @@
+# The return slot is observable even though there is no following instruction.
+binary: sparc32-slots.o
+function: sym.delay_sparc_return_store
+checks:
+  - matches: '\*\([^;]+\)\s*=\s*[^;]+;\s*return\b'
+  - lacks: "__reflow_unknown_effect"

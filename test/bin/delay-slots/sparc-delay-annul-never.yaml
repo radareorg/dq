@@ -1,0 +1,7 @@
+# ba,a skips the physical slot; radare2 excludes it from the function's CFG.
+binary: sparc32-slots.o
+function: sym.delay_sparc_annul_never
+checks:
+  - has: "return"
+  - lacks-match: '\*\([^;]+\)\s*='
+  - lacks: "__reflow_unknown_effect"

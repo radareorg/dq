@@ -147,7 +147,9 @@ export class CCodeGenerator implements CodeGenerator {
         const init = n.initializer
           ? ` = ${this.generateExpression(n.initializer, indentLevel)}`
           : "";
-        return `${pad}${n.typeDesc.name} ${n.name}${init};`;
+        return `${pad}${
+          this.parameterDeclaration(n.typeDesc.name, n.name)
+        }${init};`;
       }
       case AstKind.Return: {
         const n = node as ReturnNode;

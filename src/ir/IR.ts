@@ -351,6 +351,15 @@ export class IRInstruction {
   // True when the instruction's ESIL wrote condition-flag registers
   // (flag-setting arithmetic like arm64 subs/adds behaves as a compare).
   public setsFlags?: boolean;
+  /** Materialized truth value sampled before a deferred branch's effects. */
+  public branchPredicate?: IRRegister;
+  /** A callee value sampled before intervening architectural slot effects. */
+  public sampledCallee?: IRExpression;
+  /** Per-call ABI candidate storage; argument registers do not imply arity. */
+  public callStorage?: {
+    argumentRegisters: readonly string[];
+    returnRegister?: string;
+  };
   constructor(
     public addr: Addr,
     public endAddr: Addr,
@@ -476,7 +485,13 @@ export class IRFunction {
   basicBlocks: Map<Addr, IRBasicBlock> = new Map();
   entryBlock!: IRBasicBlock;
   exitBlocks: Set<IRBasicBlock> = new Set();
-  locals: Array<{ name: string; type: TypeInfo; addr?: Addr }> = [];
+  locals: Array<{
+    name: string;
+    type: TypeInfo;
+    addr?: Addr;
+    /** An explicit lifter temporary, not a recovered machine stack slot. */
+    synthetic?: boolean;
+  }> = [];
   args: Array<{ name: string; type: TypeInfo; ref?: string }> = [];
   /** ABI register carrying the first/scalar return value, when known. */
   returnRegister?: string;

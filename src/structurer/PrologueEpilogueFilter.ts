@@ -1475,6 +1475,9 @@ export class PrologueEpilogueFilter {
     start: number,
     name: string,
   ): boolean {
+    if (someAst(stmts.slice(start), (node) => node.kind === AstKind.Goto)) {
+      return this.isReadBeforeOverwrite(stmts, start, name);
+    }
     const aliases = this.arch.aliasesOf(name);
     const visited = new Set<number>();
     for (let j = start; j < stmts.length; j++) {
@@ -1878,6 +1881,10 @@ export class PrologueEpilogueFilter {
         continue;
       }
       if (stmt.kind === AstKind.Return || stmt.kind === AstKind.Throw) {
+        if (
+          stmt instanceof ReturnNode && !stmt.expr && !this.returnsVoid &&
+          this.arch.isReturnRegister(name)
+        ) return true;
         // A nested-list return/throw can unwind through an enclosing finally.
         // Scope-wide reads conservatively include those hidden successors.
         if (scopeReads && [...scopeReads].some((read) => aliases.has(read))) {

@@ -79,6 +79,7 @@ export class DisassemblyParser {
       (inst as any).esil = opJson.esil;
     }
     (inst as any).disasm = disasm;
+    if (typeof opJson.bytes === "string") (inst as any).bytes = opJson.bytes;
     (inst as any).displayOperands = displayOperands;
     const explicitCallArgs = this.explicitCallRegisters(
       mnemonic,

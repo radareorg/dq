@@ -72,7 +72,13 @@ export class DeadCodeElimPass implements OptimizationPass {
           this.collectUses(effect, useCount);
         }
         if (
-          inst.opcode === IROpcode.Ret && effects.length === 0 &&
+          inst.opcode === IROpcode.Ret &&
+          (effects.length === 0 ||
+            effects.every((effect) =>
+              effect instanceof AssignExpression &&
+              effect.dst instanceof RegisterExpression &&
+              this.arch.isProgramCounter(effect.dst.register.name)
+            )) &&
           fn.returnType?.name !== "void" &&
           !fn.callsPreserveRegisters && !fn.javascriptVm
         ) {
