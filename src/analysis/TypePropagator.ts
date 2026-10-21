@@ -1113,6 +1113,7 @@ export class TypePropagator {
       const rt = this.inferExpr(expr.right);
       // Comparisons and logical connectives are boolean-valued.
       if (BOOLEAN_OPERATORS.has(String(expr.op))) {
+        this.recoverUnsignedSignBiasComparison(expr);
         return expr.typeInfo = TypeInfo.boolean() as any;
       }
       let res: any;
@@ -1174,6 +1175,42 @@ export class TypePropagator {
     }
     // default
     return expr.typeInfo ?? TypeInfo.integer(32);
+  }
+
+  /** ESIL encodes unsigned 64-bit ordering by biasing a signed comparison. */
+  private recoverUnsignedSignBiasComparison(expr: BinaryExpr): void {
+    if (!["<", "<=", ">", ">="].includes(String(expr.op))) return;
+    const signed64 = (type: any): boolean =>
+      type?.name === "int64_t" && type.size === 64 &&
+      !type.isPointer && !type.isArray;
+    const unbias = (biased: any): any => {
+      if (
+        !(biased instanceof BinaryExpr) || String(biased.op) !== "^" ||
+        !signed64(biased.typeInfo)
+      ) return undefined;
+      for (
+        const [value, mask] of [[biased.left, biased.right], [
+          biased.right,
+          biased.left,
+        ]]
+      ) {
+        if (
+          !(mask instanceof ConstExpr) || typeof mask.value !== "bigint" ||
+          (mask.value !== 0x8000000000000000n &&
+            mask.value !== -0x8000000000000000n) ||
+          !signed64(value.typeInfo) ||
+          (mask.typeInfo?.name && !signed64(mask.typeInfo))
+        ) continue;
+        return value;
+      }
+      return undefined;
+    };
+    const left = unbias(expr.left);
+    const right = unbias(expr.right);
+    if (!left || !right) return;
+    const unsigned = TypeInfo.integer(64, false);
+    expr.left = new CastExpr(left.addrRange, unsigned as any, left);
+    expr.right = new CastExpr(right.addrRange, unsigned as any, right);
   }
 
   private lookupCallType(name: string): ResolvedCallType | undefined {
