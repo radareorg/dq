@@ -1,9 +1,10 @@
-# Function-pointer table ops[argc%3] then op(argc, 7). BROKEN: the
-# indirect call through a register renders as `x2(...)` with wrong/lost
-# arguments; the callee identity and (argc, 7) args are not recovered.
+# Function-pointer table ops[argc%3]: the printf argument is evaluated once
+# before printf, with both arguments, independently of the later return call.
 program: func-ptr.c
 cflags: [-O1]
 status: ok
 checks:
   - has: "op %d"
   - matches: '\(\s*argc\s*,\s*7\s*\)'
+  - matches: '\(\*[^)]+\)\(\s*argc\s*,\s*7\s*\);[\s\S]*printf\('
+  - lacks-match: '\(\*[^)]+\)\([^;]*\);[\s\S]*\(\*[^)]+\)\([^;]*\);[\s\S]*printf\('

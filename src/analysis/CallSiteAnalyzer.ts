@@ -4,6 +4,7 @@
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
   ConditionalExpression,
   ConstantExpression,
   instructionExprs,
@@ -558,11 +559,25 @@ export class CallSiteAnalyzer {
     // passes argc through rdi).
     const arity = jni?.argumentCount ??
       this.ctx.callArgRecovery.calleeFixedArity(callInst);
-    if (arity) {
+    // An unknown indirect call can leave A0 untouched while explicitly
+    // preparing A1. Fill that leading gap from a proved entry parameter,
+    // keeping the existing two-slot scan bound rather than interpreting
+    // unrelated arithmetic in later argument registers as extra arguments.
+    const indirectEntryArity = !arity && probeArgs === 2 &&
+        this.ctx.callArgRecovery.archModel().isRegister(target) &&
+        [...found.keys()].some((name) =>
+          this.ctx.callArgRecovery.sameRegister(name, argRegNames[1])
+        ) &&
+        ![...found.keys()].some((name) =>
+          this.ctx.callArgRecovery.sameRegister(name, argRegNames[0])
+        ) && this.isStraightLineEntryPrefix(callIdx)
+      ? probeArgs
+      : undefined;
+    if (arity || indirectEntryArity) {
       this.seedUntouchedEntryArguments(
         found,
         callIdx,
-        argRegNames.slice(0, arity),
+        argRegNames.slice(0, arity ?? indirectEntryArity),
         provenance,
       );
     }
@@ -587,7 +602,11 @@ export class CallSiteAnalyzer {
 
     let args = this.ctx.callArgRecovery.buildArgList(
       found,
-      messageInfo?.embeddedSelector ? argRegNames : undefined,
+      indirectEntryArity
+        ? argRegNames.slice(0, indirectEntryArity)
+        : messageInfo?.embeddedSelector
+        ? argRegNames
+        : undefined,
     );
     const message = isObjCMessage
       ? decodeObjectiveCMessage(
@@ -743,23 +762,52 @@ export class CallSiteAnalyzer {
   }
 
   private entryRegisterReaches(register: string, callIdx: number): boolean {
+    const overlaps = this.ctx.callArgRecovery.archModel().overlappingRegisters(
+      register,
+    );
     for (let index = 0; index < callIdx; index++) {
       const inst = this.ctx.currentInsts[index];
       if (inst.opcode === IROpcode.Call || inst.isCall()) return false;
-      for (const effect of instructionExprs(inst)) {
+      const effects = instructionExprs(inst);
+      if (
+        !effects.length && inst.opcode === IROpcode.Assign &&
+        inst.operands[0] instanceof IRRegister &&
+        overlaps.has(inst.operands[0].name)
+      ) return false;
+      for (const effect of effects) {
         if (!(effect instanceof AssignExpression)) continue;
         if (
           effect.dst instanceof RegisterExpression &&
-          this.ctx.callArgRecovery.sameRegister(
-            effect.dst.register.name,
-            register,
-          )
+          overlaps.has(effect.dst.register.name)
         ) {
           return false;
         }
       }
     }
     return true;
+  }
+
+  private isStraightLineEntryPrefix(callIdx: number): boolean {
+    const call = this.ctx.currentInsts[callIdx];
+    const block = this.ctx.instructionBlocks?.get(call.addr);
+    if (
+      this.ctx.basicBlocks &&
+      (block === undefined ||
+        this.ctx.basicBlocks.get(block)?.predecessors.size !== 0)
+    ) return false;
+    if (
+      !this.ctx.basicBlocks &&
+      this.ctx.currentInsts.some((inst) => inst.isJump())
+    ) return false;
+    return this.ctx.currentInsts.slice(0, callIdx).every((inst) =>
+      !inst.isCall() && !inst.isJump() && !inst.isReturn() &&
+      !instructionHasUnknownEffect(inst) && !inst.unlifted?.length &&
+      (!this.ctx.instructionBlocks ||
+        this.ctx.instructionBlocks.get(inst.addr) === block) &&
+      !instructionExprs(inst).some((effect) =>
+        effect instanceof ConditionalEffectExpression
+      )
+    );
   }
 
   private completeCoreFoundationVarargs(
