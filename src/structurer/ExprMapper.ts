@@ -139,11 +139,7 @@ export class ExprMapper {
         ? `; tokens: ${expr.tokens.join(", ")}`
         : "";
       const source = expr.source ? `; ESIL: ${expr.source}` : "";
-      return new CallExpr(
-        range,
-        "__reflow_unknown_effect",
-        [new ConstExpr(range, `${expr.reason}${tokens}${source}`)],
-      );
+      return this.unknownEffect(`${expr.reason}${tokens}${source}`);
     }
     if (expr instanceof ConversionExpression) {
       const args = [this.mapExpr(expr.value)];
@@ -163,11 +159,7 @@ export class ExprMapper {
       );
     }
     if (expr instanceof ConditionalEffectExpression) {
-      return new CallExpr(
-        range,
-        "__reflow_unknown_effect",
-        [new ConstExpr(range, "conditional effect used as a value")],
-      );
+      return this.unknownEffect("conditional effect used as a value");
     }
     if (expr instanceof ConstantExpression) {
       const cfString = this.cfStringLiteral(
@@ -446,6 +438,21 @@ export class ExprMapper {
       return this.mapExpr(expr.src);
     }
     return new ConstExpr(range, expr.toString());
+  }
+
+  private unknownEffect(reason: string): CallExpr {
+    const inst = this.ctx.currentInstruction;
+    const range: AddrRange = inst ? [inst.addr, inst.endAddr] : [0, 0];
+    const call = new CallExpr(
+      range,
+      "__reflow_unknown_effect",
+      [new ConstExpr(range, reason)],
+      new TypeInfo("void", 0),
+    );
+    // This is a state barrier rendered with call syntax, not an ABI call
+    // whose result can be assigned to the architecture's return register.
+    call.callKind = "opaque-effect";
+    return call;
   }
 
   /** Map IROperand to AST ExprNode if possible. */

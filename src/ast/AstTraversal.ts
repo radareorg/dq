@@ -2,6 +2,7 @@ import {
   AssignmentNode,
   AstKind,
   AstNode,
+  CallExpr,
   ExprNode,
   MemExpr,
   UnaryExpr,
@@ -123,6 +124,16 @@ export function someAst(
   const nodes = Array.isArray(root) ? root : root ? [root] : [];
   return nodes.some((node) =>
     predicate(node) || someAst(astChildren(node), predicate)
+  );
+}
+
+/** Unmodeled machine effects may observe and replace any register or memory. */
+export function containsOpaqueEffect(
+  root: AstNode | readonly AstNode[] | undefined,
+): boolean {
+  return someAst(
+    root,
+    (node) => node instanceof CallExpr && node.callKind === "opaque-effect",
   );
 }
 

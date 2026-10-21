@@ -59,6 +59,8 @@ function sameMap(
 
 /** Map entry recording that a call clobbered caller-saved registers. */
 const CALL_CLOBBER_KEY = " call-clobber";
+/** Opaque effects can replace even previously unseen callee-saved registers. */
+const OPAQUE_CLOBBER_KEY = " opaque-clobber";
 
 export class ReachingDefsPass {
   private callsPreserveRegisters = false;
@@ -490,7 +492,8 @@ export class ReachingDefsPass {
     name: string,
     regs: Map<string, IRExpression | null>,
   ): boolean {
-    return regs.get(this.rk(name)) === undefined &&
+    return !regs.has(OPAQUE_CLOBBER_KEY) &&
+      regs.get(this.rk(name)) === undefined &&
       (!regs.has(CALL_CLOBBER_KEY) || this.arch.isPreservedAcrossCalls(name));
   }
 
@@ -517,6 +520,7 @@ export class ReachingDefsPass {
     mem: Map<string, IRExpression | null>,
   ): void {
     for (const name of regs.keys()) regs.set(name, null);
+    regs.set(OPAQUE_CLOBBER_KEY, null);
     for (const slot of mem.keys()) mem.set(slot, null);
   }
 

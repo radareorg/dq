@@ -96,6 +96,35 @@ assert(
   afterOpaque.regs.get("x0") === null,
 );
 
+for (const conditional of [false, true]) {
+  const fn = new IRFunction("opaque_unseen_register", 0x2100);
+  const unknown = new UnknownEffectExpression("unmodeled state change", []);
+  fn.addInstruction(
+    new IRInstruction(
+      0x2100,
+      0x2104,
+      IROpcode.Invalid,
+      [],
+      conditional
+        ? new ConditionalEffectExpression(reg("x1"), [unknown], [])
+        : unknown,
+    ),
+    0x2100,
+  );
+  const copied = assign(0x2104, "x0", reg("x19"));
+  fn.addInstruction(copied, 0x2100);
+  fn.addInstruction(new IRInstruction(0x2108, 0x210c, IROpcode.Call), 0x2100);
+  const snapshots = new ReachingDefsPass().analyze(fn);
+  const value = snapshots.get(0x2108)?.regs.get("x0");
+  assert(
+    `opaque effects invalidate unseen preserved registers (conditional=${conditional})`,
+    value instanceof RegisterExpression && !value.register.entry &&
+      value.register.readAt === 0x2104 &&
+      !((copied.expr as AssignExpression).src as RegisterExpression).register
+        .entry,
+  );
+}
+
 const conditionalFn = new IRFunction("conditional_effect", 0x3000);
 const conditionalBlock = conditionalFn.createBlock(0x3000);
 conditionalBlock.instructions.push(

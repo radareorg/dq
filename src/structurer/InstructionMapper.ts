@@ -22,6 +22,7 @@ import {
   OpaqueValueExpression,
   RegisterExpression,
   UnaryOpExpression,
+  UnknownEffectExpression,
 } from "../ir/IR.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
@@ -166,6 +167,16 @@ export class InstructionMapper {
     if (cilStatement) return [cilStatement];
     if ((inst as any).cilSkip === true) return [];
     if ((inst as any).foldedInto !== undefined) return [];
+    if (instructionHasUnknownEffect(inst)) {
+      this.ctx.exprMapper.updateContext({ currentInstruction: inst });
+      if (instructionExprs(inst).length === 1) {
+        const statement = this.mapInstruction(inst, bb, idx);
+        return statement ? [statement] : [];
+      }
+      return instructionExprs(inst).map((effect) =>
+        this.mapEffect(inst, [inst.addr, inst.endAddr], effect)
+      );
+    }
     const exprs = inst.exprs;
     const isPlainMulti = exprs && exprs.length > 1 &&
       !inst.isReturn() && !inst.isCall() && !inst.isJump() &&
@@ -204,6 +215,17 @@ export class InstructionMapper {
     | undefined {
     this.ctx.exprMapper.updateContext({ currentInstruction: inst });
     const range: AddrRange = [inst.addr, inst.endAddr];
+    // Failed lifting quarantines the instruction's entire semantics. Its
+    // opcode must not turn that barrier into a successful call or return.
+    if (inst.expr instanceof UnknownEffectExpression) {
+      // Syscalls have an explicit semantic adapter independent of ESIL's
+      // unsupported trap token. Prefer that complete lift when available.
+      if (this.isSyscallInstruction(inst)) {
+        const syscall = this.mapSyscall(inst, range);
+        if (syscall) return syscall;
+      }
+      return this.mapEffect(inst, range, inst.expr);
+    }
 
     if (this.ctx.javascriptVm === "hermes") {
       const hermes = mapHermesInstruction(inst, {

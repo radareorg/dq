@@ -25,6 +25,7 @@ import {
   astChildren,
   childStatementLists,
   containsCall,
+  containsOpaqueEffect,
   forEachStatementList,
   replaceVariableReads,
   someAst,
@@ -57,6 +58,8 @@ export class PrologueEpilogueFilter {
   filter(stmts: AstNode[], returnsVoid = false): AstNode[] {
     const filtered: AstNode[] = [];
     this.returnsVoid = returnsVoid;
+    // Prologue stores/register setup can be inputs to an unmodeled effect.
+    if (containsOpaqueEffect(stmts)) return stmts.slice();
 
     for (let i = 0; i < stmts.length; i++) {
       const s = stmts[i];
@@ -132,6 +135,7 @@ export class PrologueEpilogueFilter {
       const s = stmts[i];
       if (s.kind === AstKind.ExprStmt) {
         const ce = (s as ExprStmtNode).expr as CallExpr;
+        if (containsOpaqueEffect(ce)) continue;
         if (
           ce &&
           ce.args &&
@@ -170,6 +174,7 @@ export class PrologueEpilogueFilter {
     for (let i = 0; i < stmts.length - 1; i++) {
       const cur = stmts[i];
       const nxt = stmts[i + 1];
+      if (containsOpaqueEffect(nxt)) continue;
       if (cur.kind === AstKind.Assignment && nxt.kind === AstKind.ExprStmt) {
         const a = cur as AssignmentNode;
         if (
@@ -245,6 +250,12 @@ export class PrologueEpilogueFilter {
           // scan backwards
           for (let j = i - 1; j >= 0; j--) {
             const prev = stmts[j];
+            if (containsOpaqueEffect(prev)) {
+              const register = storage ??
+                this.arch.primaryReturnRegisterAliases()[0];
+              if (register) r.expr = new VarRefExpr(r.addrRange, register);
+              break;
+            }
             if (prev.kind === AstKind.Assignment) {
               const a = prev as AssignmentNode;
               if (a.target instanceof VarRefExpr) {
@@ -843,7 +854,8 @@ export class PrologueEpilogueFilter {
       // direct call supplies a definite result on every path through this node.
       if (
         value instanceof CallExpr && !this.managedCalls &&
-        !value.callKind?.startsWith("invoke-")
+        !value.callKind?.startsWith("invoke-") &&
+        value.callKind !== "opaque-effect"
       ) kill(this.callResultStorage(value));
       this.collectReadNames(stmt, live);
     }
@@ -1221,6 +1233,7 @@ export class PrologueEpilogueFilter {
       if (!expr || expr.kind !== AstKind.Call) continue;
 
       const call = expr as CallExpr;
+      if (call.callKind === "opaque-effect") continue;
       const consumed = stmts.some((candidate, idx) =>
         idx > i && candidate.kind === AstKind.Return &&
         this.exprContainsCallRange((candidate as ReturnNode).expr, call)
@@ -1238,6 +1251,7 @@ export class PrologueEpilogueFilter {
       if (!expr || expr.kind !== AstKind.Call) continue;
 
       const call = expr as CallExpr;
+      if (call.callKind === "opaque-effect") continue;
       const consumed = stmts.some((candidate, idx) =>
         idx > i && this.exprContainsCallRange(candidate, call)
       );
@@ -1329,7 +1343,9 @@ export class PrologueEpilogueFilter {
           }
           // Any other mention of the flag (a read, or a nested/conditional
           // write) means we cannot prove the store dead: stop and keep it.
-          if (this.nodeMentionsName(nxt, name)) break;
+          if (containsOpaqueEffect(nxt) || this.nodeMentionsName(nxt, name)) {
+            break;
+          }
         }
         if (dead) list.splice(i, 1);
       }
@@ -1627,6 +1643,7 @@ export class PrologueEpilogueFilter {
    * Reduce statements without dropping assignments that feed later statements.
    */
   reduceToMeaningful(stmts: AstNode[]): AstNode[] {
+    if (containsOpaqueEffect(stmts)) return stmts.slice();
     const hasGotos = someAst(stmts, (node) => node.kind === AstKind.Goto);
     const retained = stmts.slice();
     const scopeReads = new Set<string>();
@@ -1958,6 +1975,7 @@ export class PrologueEpilogueFilter {
    * fixpoint since removing one dead store can make its inputs dead.
    */
   eliminateDeadCode(stmts: AstNode[]): void {
+    if (containsOpaqueEffect(stmts)) return;
     this.foldTerminalMemoryUpdates(stmts);
     this.removeDeadHoistedInitializers(stmts);
     this.collapseSpillRestores(stmts);
@@ -2466,6 +2484,9 @@ export class PrologueEpilogueFilter {
   ): void {
     for (const name of variableReadNames(node)) out.add(name);
     walkAst(node, (child) => {
+      if (child instanceof CallExpr && child.callKind === "opaque-effect") {
+        for (const name of this.arch.getRegisterSizes().keys()) out.add(name);
+      }
       if (!(child instanceof CallExpr) || child.callee) return;
       // Legacy indirect calls may still spell their register callee as text.
       for (const token of child.func.match(/[A-Za-z_][A-Za-z_0-9]*/g) ?? []) {
