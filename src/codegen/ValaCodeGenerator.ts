@@ -72,8 +72,8 @@ const KEYWORDS = new Set(
 export class ValaCodeGenerator extends CCodeGenerator {
   private returnType = "void";
   private boolVariables = new Set<string>();
-  constructor(private bindings?: ValaBindings) {
-    super(true);
+  constructor(private bindings?: ValaBindings, humanizeSymbols = true) {
+    super(humanizeSymbols);
   }
   sourceType(type: unknown): string {
     const name = String((type as any)?.name ?? type ?? "void").trim();

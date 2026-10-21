@@ -348,7 +348,7 @@ function decompileOne(
   let codegen: any;
   switch (lang) {
     case "vala":
-      codegen = new ValaCodeGenerator(valaBindings);
+      codegen = new ValaCodeGenerator(valaBindings, humanize);
       break;
     case "c":
       codegen = new CCodeGenerator(humanize);

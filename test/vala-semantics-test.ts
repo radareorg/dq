@@ -775,3 +775,38 @@ assert(
   "malformed conditional VAPI metadata stays unknown",
   parseGir(gir, "#endif\n" + fixtureVapi + "\n#if TEST").methods.size === 0,
 );
+
+const symbolFunction = new FunctionNode(
+  range,
+  "sym._sample(int)",
+  {
+    name: "sample",
+    returnType: new TypeInfo("gboolean", 32),
+    parameters: [{ name: "foreach", type: new TypeInfo("gboolean", 32) }],
+  } as any,
+  new BlockNode(range, [
+    new ReturnNode(range, new VarRefExpr(range, "foreach")),
+  ]),
+);
+for (const humanize of [true, false]) {
+  const source = new ValaCodeGenerator(undefined, humanize).generateFunction(
+    symbolFunction,
+  );
+  assert(
+    `Vala humanize=${humanize} controls symbol spelling`,
+    source.includes(
+      `public static bool ${
+        humanize ? "sample" : "_sample_int_"
+      }(bool @foreach)`,
+    ),
+  );
+  assert(
+    `Vala keywords remain escaped with humanize=${humanize}`,
+    source.includes("return @foreach;"),
+  );
+}
+assert(
+  "Vala standalone renderer retains humanized default",
+  new ValaCodeGenerator().generateFunction(symbolFunction) ===
+    new ValaCodeGenerator(undefined, true).generateFunction(symbolFunction),
+);
