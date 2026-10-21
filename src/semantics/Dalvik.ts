@@ -229,6 +229,8 @@ export function liftDalvikOp(
       );
     case "sput":
       return opaque("sput", fieldKey(op.field), [op.value]);
+    case "throw":
+      return opaque("throw", "", [op.value]);
     case "check-cast":
       // The verifier-level cast keeps the register; only its type changes.
       return assign(

@@ -50,6 +50,18 @@ const FP_CONV_TOKENS = new Set([
   "D2D",
 ]);
 
+// ESIL VM control state is not architectural register storage. These ops
+// require control-flow context; generic expression lifting must stay opaque.
+const VM_CONTROL_TOKENS = new Set([
+  "$ds",
+  "$jt",
+  "$js",
+  "SETJT",
+  "SETJTS",
+  "SETD",
+  "TRAP",
+]);
+
 function isReg(token: string): boolean {
   // simple register/variable matcher: letters, digits, underscore, not an ESIL op
   return (
@@ -199,6 +211,22 @@ export class EsilParser {
       };
     }
     const tokens = this.tokenize(esil);
+    const vmControl = tokens.filter((token) => VM_CONTROL_TOKENS.has(token));
+    if (vmControl.length) {
+      this.unliftedTokens = [...new Set(vmControl)];
+      return {
+        complete: false,
+        effects: [
+          new UnknownEffectExpression(
+            "ESIL VM control requires instruction/CFG context",
+            this.unliftedTokens,
+            esil,
+          ),
+        ],
+        partialEffects: [],
+        unliftedTokens: this.unliftedTokens,
+      };
+    }
     const stack: IRExpression[] = [];
     let diagnostic: string | undefined;
     try {
