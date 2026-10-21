@@ -16,4 +16,12 @@ needed to regenerate this new fixture, not to run tests. Native callable lifting
 is independent of existing Hermes callee/receiver semantics. Portable tests map
 real OPEX call operands and execute generated JavaScript with the toggle enabled
 and disabled. The HBC integration requires the optional r2hermes architecture
-plugin; the base radare2 CI distribution does not provide it.
+and binary plugins. CI installs r2hermes and verifies both plugins load before
+running the contracts. Local base radare2 installations skip those contracts
+explicitly when the optional plugins are absent.
+
+The real-bytecode contracts cover plain, method, explicitly bound, constructor,
+and capture-environment calls. The first three generated functions were also
+executed with strict callbacks to verify receiver identity and argument values.
+Capture construction and VM object selection remain explicit helper operations;
+the tests do not invent a source capture layout.

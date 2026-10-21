@@ -1,0 +1,9 @@
+# Explicit Function.call keeps the receiver separate from source user args.
+binary: callable-hermes.hbc
+requires-plugins: [arch:hbc.arch, bin:hbc.bin]
+function: sym.invokeBound_0x00000215
+lang: js
+checks:
+  - has: 'function invokeBound(param0, param1, param2)'
+  - has: 'param0.call(param1, param2)'
+  - lacks: 'param0(param2)'

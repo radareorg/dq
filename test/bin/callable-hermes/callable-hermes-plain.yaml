@@ -1,0 +1,9 @@
+# Actual HBC call operands preserve an unbound receiver and its user argument.
+binary: callable-hermes.hbc
+requires-plugins: [arch:hbc.arch, bin:hbc.bin]
+function: sym.invokePlain_0x000001f4
+lang: js
+checks:
+  - has: 'function invokePlain(param0, param1)'
+  - has: 'param0.call(undefined, param1)'
+  - lacks: 'new param0'

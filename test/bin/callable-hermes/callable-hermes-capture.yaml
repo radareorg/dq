@@ -1,0 +1,9 @@
+# Preserve the capture environment handoff without guessing captured fields.
+binary: callable-hermes.hbc
+requires-plugins: [arch:hbc.arch, bin:hbc.bin]
+function: sym.capturedCallback_0x00000247
+lang: js
+checks:
+  - has: 'function capturedCallback(param0)'
+  - matches: '\[0\]\s*=\s*param0'
+  - matches: 'closure\(transform,\s*r\d+\)'

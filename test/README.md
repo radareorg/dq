@@ -38,6 +38,7 @@ function: main # symbol to decompile (default: main); may list
 # candidates: "sym.fib sym._fib" (linux/darwin)
 status: broken # ok (default) | broken (XFAIL: run, report, don't fail CI)
 skip-if-missing: true # skip when the binary doesn't exist (system binaries)
+requires-plugins: [arch:hbc.arch, bin:hbc.bin] # optional r2 plugin dependencies
 on: darwin # skip unless the platform name contains this
 broken-on: linux # XFAIL (like status: broken) only where the platform name matches
 binary-sha256: <hex> # skip unless the binary is this exact build (system binaries)
@@ -71,6 +72,12 @@ XPASS message the day it starts working.
 The YAML dialect is the small subset implemented in `harness/yaml.ts` (2-space
 indent, inline `[a, b]` / `{k: v}`, quoted strings, comments). It errors loudly
 on anything it does not understand.
+
+`requires-plugins` checks radare2's loaded plugin inventory before decompiling.
+Missing optional plugins produce an explicit skip; failed inventory queries and
+decompiler failures still fail the run. The Hermes contracts use genuine HBC and
+require r2hermes. CI installs it; a local base radare2 installation can run the
+remaining contracts without it.
 
 ## Golden files
 

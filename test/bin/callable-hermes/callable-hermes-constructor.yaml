@@ -1,0 +1,9 @@
+# A genuine Construct operation stays a constructor with its source argument.
+binary: callable-hermes.hbc
+requires-plugins: [arch:hbc.arch, bin:hbc.bin]
+function: sym.invokeConstructor_0x0000022b
+lang: js
+checks:
+  - has: 'function invokeConstructor(param0, param1)'
+  - has: 'new param0(param1)'
+  - lacks: 'param0.call('

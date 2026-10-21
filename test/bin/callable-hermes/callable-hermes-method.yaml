@@ -1,0 +1,9 @@
+# Method calls preserve their actual object receiver through real bytecode.
+binary: callable-hermes.hbc
+requires-plugins: [arch:hbc.arch, bin:hbc.bin]
+function: sym.invokeMethod_0x00000203
+lang: js
+checks:
+  - has: 'function invokeMethod(param0, param1)'
+  - has: 'param0.transform(param1)'
+  - lacks: 'transform.call(undefined'

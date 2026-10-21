@@ -168,6 +168,38 @@ function diffLines(expected: string, actual: string): string {
 
 type Result = "pass" | "fail" | "xfail" | "xpass" | "skip";
 
+let pluginInventory: Promise<Set<string>> | undefined;
+function availablePlugins(): Promise<Set<string>> {
+  return pluginInventory ??= (async () => {
+    const available = new Set<string>();
+    for (const [family, command] of [["arch", "Laj"], ["bin", "Lbj"]]) {
+      const result = await runCmd([
+        Deno.env.get("R2") || "r2",
+        "-q",
+        "-c",
+        command,
+        "-c",
+        "q",
+        "--",
+      ]);
+      if (!result.ok) {
+        throw new Error(`failed to query ${family} plugins: ${result.stderr}`);
+      }
+      const parsed = JSON.parse(result.stdout);
+      const rows = family === "bin" ? parsed.bin : parsed;
+      if (!Array.isArray(rows)) {
+        throw new Error(`invalid ${family} plugin inventory`);
+      }
+      for (const row of rows) {
+        if (typeof row?.name === "string") {
+          available.add(`${family}:${row.name}`);
+        }
+      }
+    }
+    return available;
+  })();
+}
+
 async function runSpec(spec: TestSpec): Promise<Result> {
   console.log(`==== ${spec.name} ====`);
   if (spec.status === "skip") {
@@ -180,6 +212,18 @@ async function runSpec(spec: TestSpec): Promise<Result> {
   }
   if (spec.brokenOn.some((name) => scope.includes(name))) {
     spec = { ...spec, status: "broken" };
+  }
+  if (spec.requiredPlugins.length) {
+    const plugins = await availablePlugins();
+    const missing = spec.requiredPlugins.filter((name) => !plugins.has(name));
+    if (missing.length) {
+      console.log(
+        `SKIP ${spec.name}: optional plugins unavailable: ${
+          missing.join(", ")
+        }`,
+      );
+      return "skip";
+    }
   }
 
   let binary: string | null;

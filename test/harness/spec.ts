@@ -24,6 +24,7 @@ export interface TestSpec {
   status: "ok" | "broken" | "skip";
   skipReason?: string;
   skipIfMissing: boolean; // for system binaries like /bin/ls
+  requiredPlugins: string[]; // optional r2 plugins, e.g. arch:hbc.arch
   on?: string; // only run when the platform name contains this
   brokenOn: string[]; // platforms (name substrings) where the spec is XFAIL
   binarySha256?: string; // only run when the binary is this exact build
@@ -54,6 +55,7 @@ export function loadSpec(path: string): TestSpec {
     "lang",
     "status",
     "skip-if-missing",
+    "requires-plugins",
     "on",
     "broken-on",
     "binary-sha256",
@@ -78,6 +80,10 @@ export function loadSpec(path: string): TestSpec {
     lang: str(d.lang) || undefined,
     status: "ok",
     skipIfMissing: d["skip-if-missing"] === true,
+    requiredPlugins: strList(
+      d["requires-plugins"],
+      `${path}: requires-plugins`,
+    ),
     on: str(d.on) || undefined,
     brokenOn: typeof d["broken-on"] === "string"
       ? [d["broken-on"]]
@@ -86,6 +92,13 @@ export function loadSpec(path: string): TestSpec {
     golden: d.golden === true,
     checks: [],
   };
+  for (const plugin of spec.requiredPlugins) {
+    if (!/^(?:arch|bin):[A-Za-z0-9_.-]+$/.test(plugin)) {
+      throw new Error(
+        `${path}: invalid required plugin ${JSON.stringify(plugin)}`,
+      );
+    }
+  }
 
   if (d.status !== undefined) {
     const s = String(d.status);
