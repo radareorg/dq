@@ -5,6 +5,7 @@
 // IRInstructions into AST statements.
 // -----------------------------------------------------------------------------
 
+import { swiftCallableType } from "../semantics/SwiftFunctionTypes.ts";
 import { swiftIndirectResultRegister } from "../semantics/SwiftABI.ts";
 import {
   AssignExpression,
@@ -112,6 +113,7 @@ export class Structurer {
   // flattened instruction list for the function being processed
   private currentInsts: IRInstruction[] = [];
   private currentInstructionBlocks = new Map<number, number>();
+  private currentBasicBlocks = new Map<number, IRBasicBlock>();
   private localVarMap = new StackSlotNameMap();
   private callSiteFacts = new Map<number, CallSiteFact>();
   private argSnapshots?: Map<number, Snapshot>;
@@ -180,6 +182,7 @@ export class Structurer {
   ): FunctionNode {
     // Argument/return registers of THIS function's calling convention
     // (afcrj), not the drpj default-convention aliases.
+    this.currentBasicBlocks = irf.basicBlocks;
     const cc = (this.r2 as any)?.getCallConventionRegs?.(irf.addr);
     this.currentFunctionReturnStorage = irf.returnRegister ?? cc?.ret;
     if (cc && (cc.args?.length || cc.self)) {
@@ -799,6 +802,18 @@ export class Structurer {
       }
     }
 
+    // DWARF implementation-function types carry authoritative thick callable
+    // signatures even when the enclosing mangled function is not modelled.
+    sig.parameters = sig.parameters.map((parameter) => {
+      const callable = swiftCallableType(
+        parameter.type?.name,
+        this.pointerBitWidth(),
+      );
+      return callable
+        ? { ...parameter, type: callable as any, weakType: false }
+        : parameter;
+    });
+
     // Canonical signature for main
     if (this.isMainName(irf.name)) {
       sig.parameters = [
@@ -1040,6 +1055,7 @@ export class Structurer {
       currentFunctionName: (this as any).currentFunctionName,
       currentFunctionParams: (this as any).currentFunctionParams,
       instructionBlocks: this.currentInstructionBlocks,
+      basicBlocks: this.currentBasicBlocks,
       consumedInstAddrs,
     });
     return this.callSiteFacts;

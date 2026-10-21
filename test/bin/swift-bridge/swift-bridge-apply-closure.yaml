@@ -1,0 +1,13 @@
+# Typed thick closure carries code/context separately, with one logical argument.
+binary: bridge-samples-darwin-arm64.dylib
+on: darwin-arm64
+function: dbg._s13BridgeSamples12applyClosureyS2i_S2iXEtF
+lang: swift
+checks:
+  - has: '_ value: Int'
+  - has: '_ transform: (Int) -> Int'
+  - matches: '\)\s*->\s*Int\s*\{'
+  - has: 'return transform(value)'
+  - lacks: 'Int32'
+  - lacks: '(*x1)'
+  - lacks: 'x20'

@@ -8,6 +8,7 @@ import {
   ConstantExpression,
   instructionExprs,
   instructionHasUnknownEffect,
+  IRBasicBlock,
   IRExpression,
   IRInstruction,
   IRMemoryRef,
@@ -17,6 +18,9 @@ import {
   RegisterExpression,
   UnaryOpExpression,
 } from "../ir/IR.ts";
+import { recoverSwiftCallable } from "../semantics/SwiftCallable.ts";
+import { GlobalConfig } from "../utils/Config.ts";
+import type { CallableRecoveryContext } from "./CallableRecovery.ts";
 import { CallExpr, ConstExpr, VarRefExpr } from "../ast/HighLevelAST.ts";
 import {
   type CallSiteConfidence,
@@ -80,6 +84,7 @@ export interface CallSiteAnalyzerContext {
   currentFunctionParams?: Array<LocatedFunctionParameter<any>>;
   /** Basic-block identity for each flattened instruction address. */
   instructionBlocks?: ReadonlyMap<number, number>;
+  basicBlocks?: ReadonlyMap<number, IRBasicBlock>;
   /** Instruction addrs already materialized elsewhere (e.g. ternary decls). */
   consumedInstAddrs?: ReadonlySet<number>;
 }
@@ -120,6 +125,31 @@ export class CallSiteAnalyzer {
         provenance: recovered.provenance,
         consumedAddrs: recovered.consumedAddrs,
       };
+      if (GlobalConfig.getBoolean("lift.callables") !== false) {
+        const callableContext: CallableRecoveryContext = {
+          ...this.ctx,
+          arch: this.ctx.callArgRecovery.archModel(),
+          fact,
+          machineArgs: fact.args,
+          mapExpr: (expression, at) => {
+            this.ctx.exprMapper.updateContext({ currentInstruction: at });
+            try {
+              return this.ctx.exprMapper.mapExpr(expression);
+            } finally {
+              this.ctx.exprMapper.updateContext({ currentInstruction: inst });
+            }
+          },
+          mapOperand: (operand, at) => {
+            this.ctx.exprMapper.updateContext({ currentInstruction: at });
+            try {
+              return this.ctx.exprMapper.mapOperand(operand);
+            } finally {
+              this.ctx.exprMapper.updateContext({ currentInstruction: inst });
+            }
+          },
+        };
+        fact.callable = recoverSwiftCallable(callableContext, inst);
+      }
       const cilCall = (inst as any).cilCallExpression;
       fact.returnValue = cilCall instanceof CallExpr ? cilCall : new CallExpr(
         [inst.addr, inst.endAddr],

@@ -17,6 +17,14 @@ literal construction separates the test from both selects, and the first select
 overwrites the original argument register. Three integration specs verify
 decoded String returns, including both branches of the Bool select.
 
+`applyClosure` provides typed thick-function ABI coverage: DWARF describes the
+closure as `$sS2iIgyd_D`, while the code pointer and context arrive separately.
+The context is copied into the Swift calling convention's self register before
+the indirect call. Its integration contract requires `transform(value)` with an
+`Int` result, preserving the closure's source signature instead of exposing
+hidden code/context arguments. Unsupported callable signatures retain the
+machine invocation.
+
 The fixture also contains a fixed-layout `BridgePoint` (Int32 fields at byte
 positions 0 and 4), a generic `BridgeBox`, an optional scalar and optional box,
 a closure argument, and a protocol existential with a String getter. These
