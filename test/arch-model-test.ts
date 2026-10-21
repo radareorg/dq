@@ -41,6 +41,16 @@ assert(
   !overlappingViews.overlappingRegisters("rax").has("xmm0"),
 );
 assert(
+  "register banks retain profile evidence",
+  overlappingViews.registerBank("rax") === "gpr" &&
+    overlappingViews.registerBank("xmm0") === "fpu",
+);
+assert(
+  "missing register banks remain unknown",
+  overlappingViews.registerBank("missing") === undefined &&
+    ArchModel.fromRegisterProfile().registerBank("rax") === undefined,
+);
+assert(
   "adjacent full registers do not overlap",
   !overlappingViews.overlappingRegisters("rax").has("rcx"),
 );

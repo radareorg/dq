@@ -512,6 +512,11 @@ export class ArchModel {
     return new Map(this.registerSizes);
   }
 
+  /** Register bank supplied by the profile; absent means its kind is unknown. */
+  registerBank(name: string): string | undefined {
+    return this.registerRanges.get(name)?.bank || undefined;
+  }
+
   stackBaseNames(): string[] {
     if (this.stackRegs.size === 0 && this.baseRegs.size === 0) {
       return Array.from(STACK_BASES);
