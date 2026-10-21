@@ -20,6 +20,7 @@ import {
   ConditionalExpression,
   ConstantExpression,
   ConversionExpression,
+  instructionHasUnknownEffect,
   IRBasicBlock,
   IRConstant,
   IRExpression,
@@ -807,6 +808,7 @@ export class IRBuilder {
   private foldWithKnownRegisters(
     src: any,
     constRegs: Map<string, bigint>,
+    allowArithmetic = true,
   ): bigint | undefined {
     const MASK64 = (1n << 64n) - 1n;
     const evalBig = (e: any): bigint | undefined => {
@@ -826,11 +828,11 @@ export class IRBuilder {
         if (l === undefined || r === undefined) return undefined;
         switch (e.op) {
           case BinaryOperator.Add:
-            return (l + r) & MASK64;
+            return allowArithmetic ? (l + r) & MASK64 : undefined;
           case BinaryOperator.Sub:
-            return (l - r) & MASK64;
+            return allowArithmetic ? (l - r) & MASK64 : undefined;
           case BinaryOperator.Mul:
-            return (l * r) & MASK64;
+            return allowArithmetic ? (l * r) & MASK64 : undefined;
           case BinaryOperator.And:
             return l & r;
           case BinaryOperator.Or:
@@ -922,21 +924,29 @@ export class IRBuilder {
 
   private postProcessIR(fn: IRFunction): void {
     // Recursively transform expressions, folding constants and resolving address->string when possible
-    const transformExpr = (expr: any): any => {
+    const transformExpr = (expr: any, allowArithmetic = true): any => {
       if (!expr) return expr;
       try {
         if (expr instanceof UnaryOpExpression) {
-          const opnd = transformExpr(expr.operand);
-          const folded = opnd instanceof ConstantExpression
+          const opnd = transformExpr(expr.operand, allowArithmetic);
+          const folded = allowArithmetic && opnd instanceof ConstantExpression
             ? foldIntegerUnary(expr.op, opnd.constant)
             : undefined;
           if (folded) return transformExpr(new ConstantExpression(folded));
           return new UnaryOpExpression(expr.op, opnd);
         }
         if (expr instanceof BinaryOpExpression) {
-          const left = transformExpr(expr.left);
-          const right = transformExpr(expr.right);
-          const folded = left instanceof ConstantExpression &&
+          const left = transformExpr(expr.left, allowArithmetic);
+          const right = transformExpr(expr.right, allowArithmetic);
+          const folded = (allowArithmetic ||
+              [
+                BinaryOperator.And,
+                BinaryOperator.Or,
+                BinaryOperator.Xor,
+                BinaryOperator.Shl,
+                BinaryOperator.Shr,
+              ].includes(expr.op)) &&
+              left instanceof ConstantExpression &&
               right instanceof ConstantExpression
             ? foldIntegerBinary(expr.op, left.constant, right.constant)
             : undefined;
@@ -980,145 +990,177 @@ export class IRBuilder {
       // registers holding known constants within this block
       const constRegs = new Map<string, bigint>();
       for (const inst of bb.instructions) {
+        const trackingBarrier = inst.isCall() ||
+          instructionHasUnknownEffect(inst) || Boolean(inst.unlifted?.length) ||
+          (!inst.expr && inst.opcode !== IROpcode.Nop) ||
+          (inst.exprs ?? [inst.expr]).some((effect) =>
+            effect instanceof ConditionalEffectExpression
+          );
+        if (trackingBarrier) constRegs.clear();
         if (!inst.expr) continue;
 
-        // Multi-assignment instructions (e.g. arm64 ldp/stp): fold each
-        // effect expression; the operand-based store normalization below
-        // assumes a single store per instruction, so skip it here.
-        if (inst.exprs && inst.exprs.length > 1) {
-          inst.exprs = inst.exprs.map(transformExpr);
-          inst.expr = inst.exprs[inst.exprs.length - 1];
-          continue;
-        }
+        // Scalar FP instructions also carry upper-register zeroing effects.
+        // Process every effect in order so those extra writes do not bypass
+        // literal annotation, constant tracking, or register invalidation.
+        const effects = inst.exprs?.length ? inst.exprs : [inst.expr];
+        for (let index = 0; index < effects.length; index++) {
+          try {
+            const original = effects[index];
+            const destination = original instanceof AssignExpression &&
+                original.dst instanceof RegisterExpression
+              ? original.dst.register.name
+              : inst.operands[0] instanceof IRRegister
+              ? inst.operands[0].name
+              : undefined;
+            const effect = transformExpr(
+              original,
+              !destination || !this.isFloatRegister(destination),
+            );
+            effects[index] = effect;
 
-        try {
-          // Fold constants inside the instruction expression tree
-          inst.expr = transformExpr(inst.expr);
-
-          // Temporal folding: expressions over block-locally known
-          // register constants collapse (adrp/add address
-          // materialization, mov/movk packed immediates).
-          if (inst.expr instanceof AssignExpression) {
-            const aexpr = inst.expr as any;
-            if (aexpr.dst instanceof RegisterExpression) {
-              const rname = aexpr.dst.register.name;
-              const folded = this.foldWithKnownRegisters(aexpr.src, constRegs);
-              if (folded !== undefined) {
-                constRegs.set(rname, folded);
-                const value = this.foldedConstantValue(folded);
-                const c = new IRConstant(value, 64);
-                const s = typeof value === "number"
-                  ? (this.r2 as any).getStringAt?.(value)
-                  : undefined;
-                if (s && s.string) c.resolvedString = s.string;
-                else if (this.isFloatRegister(rname)) {
-                  const dbl = this.decodeDoubleBits(folded);
-                  if (dbl !== undefined) (c as any).floatComment = dbl;
-                } else {
-                  const ascii = this.packedAsciiString(folded);
-                  if (ascii) (c as any).asciiString = ascii;
-                }
-                aexpr.src = new ConstantExpression(c);
-              } else {
-                // A non-constant assignment invalidates the tracked value.
-                const raw = (aexpr.src as any)?.constant?.value;
-                if (typeof raw === "bigint") {
-                  constRegs.set(rname, raw & ((1n << 64n) - 1n));
-                } else if (typeof raw === "number" && Number.isFinite(raw)) {
-                  constRegs.set(
-                    rname,
-                    BigInt(Math.trunc(raw)) & ((1n << 64n) - 1n),
+            // Temporal folding: expressions over block-locally known
+            // register constants collapse (adrp/add address
+            // materialization, mov/movk packed immediates).
+            if (effect instanceof AssignExpression) {
+              const aexpr = effect as any;
+              if (aexpr.dst instanceof RegisterExpression) {
+                const rname = aexpr.dst.register.name;
+                const folded = trackingBarrier
+                  ? undefined
+                  : this.foldWithKnownRegisters(
+                    aexpr.src,
+                    constRegs,
+                    // FP operators share generic arithmetic IR with integers;
+                    // raw IEEE patterns must never be added/multiplied as bits.
+                    !this.isFloatRegister(rname),
                   );
-                } else {
-                  constRegs.delete(rname);
+                // A narrower/overlapping write invalidates the old wider
+                // value too. Read the old value first for self-updates.
+                for (const alias of this.arch.overlappingRegisters(rname)) {
+                  constRegs.delete(alias);
                 }
-              }
-              // x86 keeps double literals in .rodata: an 8-byte load from
-              // an absolute address into an FP register (`mulsd xmm0,
-              // [rip + X]`) reads one; decode it in place.
-              if (this.isFloatRegister(rname)) {
-                this.rewriteReads(aexpr, (child) => {
-                  if (!(child instanceof MemoryExpression)) return undefined;
-                  const mr = child.memref;
-                  const bytes = !mr.base && !mr.index &&
-                      typeof mr.offset === "number" && mr.offset > 0 &&
-                      mr.size === 8 && mr.sizeUnit === "bytes"
-                    ? (this.r2 as any).readBytes?.(mr.offset, 8)
+                if (folded !== undefined) {
+                  constRegs.set(rname, folded);
+                  const value = this.foldedConstantValue(folded);
+                  const c = new IRConstant(value, 64);
+                  const s = typeof value === "number"
+                    ? (this.r2 as any).getStringAt?.(value)
                     : undefined;
-                  if (!Array.isArray(bytes) || bytes.length !== 8) {
-                    return undefined;
+                  if (s && s.string) c.resolvedString = s.string;
+                  else if (this.isFloatRegister(rname)) {
+                    const dbl = this.decodeDoubleBits(folded);
+                    if (dbl !== undefined) (c as any).floatComment = dbl;
+                  } else {
+                    const ascii = this.packedAsciiString(folded);
+                    if (ascii) (c as any).asciiString = ascii;
                   }
-                  const bits = bytes.reduceRight(
-                    (acc: bigint, b: number) => (acc << 8n) | BigInt(b & 0xff),
-                    0n,
+                  aexpr.src = new ConstantExpression(c);
+                } else if (!trackingBarrier) {
+                  // A non-constant assignment invalidates the tracked value.
+                  const raw = (aexpr.src as any)?.constant?.value;
+                  if (typeof raw === "bigint") {
+                    constRegs.set(rname, raw & ((1n << 64n) - 1n));
+                  } else if (typeof raw === "number" && Number.isFinite(raw)) {
+                    constRegs.set(
+                      rname,
+                      BigInt(Math.trunc(raw)) & ((1n << 64n) - 1n),
+                    );
+                  } else {
+                    constRegs.delete(rname);
+                  }
+                }
+                // x86 keeps double literals in .rodata: an 8-byte load from
+                // an absolute address into an FP register (`mulsd xmm0,
+                // [rip + X]`) reads one; decode it in place.
+                if (this.isFloatRegister(rname)) {
+                  this.rewriteReads(aexpr, (child) => {
+                    if (!(child instanceof MemoryExpression)) return undefined;
+                    const mr = child.memref;
+                    const bytes = !mr.base && !mr.index &&
+                        typeof mr.offset === "number" && mr.offset > 0 &&
+                        mr.size === 8 && mr.sizeUnit === "bytes"
+                      ? (this.r2 as any).readBytes?.(mr.offset, 8)
+                      : undefined;
+                    if (!Array.isArray(bytes) || bytes.length !== 8) {
+                      return undefined;
+                    }
+                    const bits = bytes.reduceRight(
+                      (acc: bigint, b: number) =>
+                        (acc << 8n) | BigInt(b & 0xff),
+                      0n,
+                    );
+                    const dbl = this.decodeDoubleBits(bits);
+                    if (dbl === undefined) return undefined;
+                    const literal = new IRConstant(bits, 64);
+                    (literal as any).floatComment = dbl;
+                    return new ConstantExpression(literal);
+                  }, () => {});
+                }
+                // A constant loaded directly into an FP register (fmov /
+                // movi) is a float literal — decode its bits for display.
+                if (
+                  this.isFloatRegister(rname) &&
+                  aexpr.src instanceof ConstantExpression &&
+                  (aexpr.src.constant as any).floatComment === undefined
+                ) {
+                  const dbl = this.decodeDoubleBits(
+                    aexpr.src.constant.value as any,
                   );
-                  const dbl = this.decodeDoubleBits(bits);
-                  if (dbl === undefined) return undefined;
-                  const literal = new IRConstant(bits, 64);
-                  (literal as any).floatComment = dbl;
-                  return new ConstantExpression(literal);
-                }, () => {});
-              }
-              // A constant loaded directly into an FP register (fmov /
-              // movi) is a float literal — decode its bits for display.
-              if (
-                this.isFloatRegister(rname) &&
-                aexpr.src instanceof ConstantExpression &&
-                (aexpr.src.constant as any).floatComment === undefined
-              ) {
-                const dbl = this.decodeDoubleBits(
-                  aexpr.src.constant.value as any,
-                );
-                if (dbl !== undefined) {
-                  (aexpr.src.constant as any).floatComment = dbl;
+                  if (dbl !== undefined) {
+                    (aexpr.src.constant as any).floatComment = dbl;
+                  }
                 }
               }
-            }
 
-            // ESIL stores historically used a bare IRMemoryRef as their
-            // assignment destination.  Normalize it to a MemoryExpression so
-            // downstream lvalue mapping recognizes a real dereference/local.
-            // Keep the ESIL source expression: for compound stores (`+=[4]`)
-            // the disassembly source operand alone would lose the read/modify/
-            // write operation.
-            if (
-              (aexpr.dst instanceof IRMemoryRef ||
-                aexpr.dst instanceof MemoryExpression) &&
-              inst.operands && inst.operands.length > 0
-            ) {
-              // Debug: log operands and current dst
-              try {
-                const opsStr = inst.operands.map((o: any) =>
-                  (o && typeof o.toString === "function")
-                    ? o.toString()
-                    : String(o)
-                ).join(", ");
-                const opsTypes = inst.operands.map((o: any) =>
-                  (o && o.constructor) ? o.constructor.name : typeof o
-                ).join(", ");
-                this.log.debug(
-                  `postProcessIR: inst @${
-                    inst.addr.toString(16)
-                  } operands: ${opsStr} (types: ${opsTypes}), dst=${aexpr.dst.toString()}`,
-                );
-              } catch (e) {
-                this.log.debug("suppressed: " + e);
+              // ESIL stores historically used a bare IRMemoryRef as their
+              // assignment destination.  Normalize it to a MemoryExpression so
+              // downstream lvalue mapping recognizes a real dereference/local.
+              // Keep the ESIL source expression: for compound stores (`+=[4]`)
+              // the disassembly source operand alone would lose the read/modify/
+              // write operation.
+              if (
+                effects.length === 1 &&
+                (aexpr.dst instanceof IRMemoryRef ||
+                  aexpr.dst instanceof MemoryExpression) &&
+                inst.operands && inst.operands.length > 0
+              ) {
+                // Debug: log operands and current dst
+                try {
+                  const opsStr = inst.operands.map((o: any) =>
+                    (o && typeof o.toString === "function")
+                      ? o.toString()
+                      : String(o)
+                  ).join(", ");
+                  const opsTypes = inst.operands.map((o: any) =>
+                    (o && o.constructor) ? o.constructor.name : typeof o
+                  ).join(", ");
+                  this.log.debug(
+                    `postProcessIR: inst @${
+                      inst.addr.toString(16)
+                    } operands: ${opsStr} (types: ${opsTypes}), dst=${aexpr.dst.toString()}`,
+                  );
+                } catch (e) {
+                  this.log.debug("suppressed: " + e);
+                }
+
+                if (aexpr.dst instanceof IRMemoryRef) {
+                  aexpr.dst = new MemoryExpression(aexpr.dst);
+                }
               }
 
-              if (aexpr.dst instanceof IRMemoryRef) {
-                aexpr.dst = new MemoryExpression(aexpr.dst);
-              }
+              // NOTE: an old "normalization" here swapped (const - reg)
+              // into (reg - const). That was a compensation for the
+              // pre-Phase-2 lifter's wrong pop order; with the lifter
+              // fixed, the swap CORRUPTED genuine negations (arm64 negs:
+              // 0 - w9 became w9 - 0). Deleted.
             }
-
-            // NOTE: an old "normalization" here swapped (const - reg)
-            // into (reg - const). That was a compensation for the
-            // pre-Phase-2 lifter's wrong pop order; with the lifter
-            // fixed, the swap CORRUPTED genuine negations (arm64 negs:
-            // 0 - w9 became w9 - 0). Deleted.
+          } catch (e) {
+            this.log.warn("postProcessIR error", e);
           }
-        } catch (e) {
-          this.log.warn("postProcessIR error", e);
         }
+        if (trackingBarrier) constRegs.clear();
+        if (inst.exprs?.length) inst.exprs = effects;
+        inst.expr = effects[effects.length - 1];
       }
     }
 
