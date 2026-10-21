@@ -17,9 +17,9 @@ branch alone.
       binding. Keep unresolved calls in their lower-level form.
 - [x] Add a documented `pdqe.lift.callables` switch with conservative recovery
       enabled by default; verify disabled behavior and config discovery.
-- [ ] Add evidence-driven native adapters and recover Swift
+- [x] Add evidence-driven native adapters and recover Swift
       `applyClosure(value, transform)` as `transform(value)`.
-- [ ] Add native Objective-C, Vala, and C++ regression fixtures plus Hermes
+- [x] Add native Objective-C, Vala, and C++ regression fixtures plus Hermes
       JavaScript callback/closure tests. Cover multiple ABI/register layouts,
       context identity, overwritten state, ambiguity, and absent metadata.
 - [ ] Add a Vala renderer (`pdqe.lang=vala`) using the shared callable facts and
@@ -49,6 +49,24 @@ reproduction programs.
 ## Validation record
 
 - Plan committed as `d1e194f` before implementation.
+- Swift recovery is `fe7df49`; native adapters are `d9445a1`, with exact DWARF
+  address links and compiled native wrapper tests in `ac1e9e0`. Native sample
+  sources and debug metadata are `521abae`. Recovered C, C++, Objective-C and
+  Vala callback wrappers compiled with warnings treated as errors and executed
+  successfully.
+- Real Hermes bytecode contracts and required CI plugin installation are
+  `e332f76`; five real-bytecode tests pass with matching plugins. Missing local
+  plugins are explicit skips; CI verifies both required plugins are loaded.
+- Control-flow follow-ups are `9acc692`, `f163f99` and `dfb9064`. Scalar FP
+  support for new multi-effect radare2 ESIL is `cd34062`, with its compile
+  correction in `3a5e9c5`. The build, floating-point integration test, and all
+  87 unit files pass after this checkpoint.
+- The newer hosted run
+  [39593580802](https://github.com/radareorg/ralift/actions/runs/39593580802)
+  for `9acc692` also executed no steps: both jobs report the same account
+  payment/spending-limit block. Local Linux validation uses radare2 git
+  `805fc5e0d2`; Ubuntu x64 passes all 86 unit files at `ac1e9e0`, with its full
+  integration run still in progress under CPU emulation.
 - Shared callable support committed as `e81e64a`; initial regression repairs as
   `06a26e0`. Exact typedef lookup is `2e4b9e7`, Hermes fixtures and executable
   receiver checks are `9ee167d`, and self-contained DWARF fixtures are
@@ -78,6 +96,22 @@ reproduction programs.
 ## Vala renderer milestone
 
 Requested follow-up work for clean recovery of GNOME applications:
+
+Current task: **active** — establish a conservative Vala rendering and semantic
+recovery baseline before extending the broader GNOME binding model.
+
+1. Inspect compiler-generated string comparisons and method metadata, including
+   the supplied `/tmp/markdown-test` binary without rebuilding it.
+2. Register `pdqe.lang=vala` and implement ordinary typed Vala output using the
+   shared AST. Preserve explicit C/runtime calls when source evidence is absent.
+3. Recover `g_strcmp0(a, b) == 0` / `!= 0` as nullable string
+   equality/inequality while preserving operand evaluation count and order.
+   Retain ordering uses.
+4. Recover receiver syntax only for exact instance-method/type binding facts,
+   with negative tests for static calls and ambiguous pointer parameters.
+5. Compile new Vala fixtures only, add portable semantic/backend regressions and
+   native integration contracts, compile recovered Vala where supported, and
+   obtain independent review before the implementation checkpoint.
 
 - Register a Vala backend and configuration entry; reuse shared AST/codegen
   facilities for ordinary expressions, control flow, and callable invocations.
