@@ -7,6 +7,7 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   ConstExpr,
   ContinueNode,
@@ -22,6 +23,7 @@ import {
   SwitchCase,
   SwitchNode,
   ThrowNode,
+  TryNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
@@ -1849,10 +1851,253 @@ const flag = (name: string, v: number) =>
     new GotoNode([1, 2], 30),
     dead,
     overwritten,
-    new GotoNode([38, 42], 10),
+    new GotoNode([38, 42], 1000),
   ]);
   assert(
     "a full overwrite still kills an unused pre-goto value",
     !output.includes(dead) && output.includes(overwritten),
   );
+}
+
+{
+  const reg = (name: string) => new VarRefExpr([0, 0], name);
+  const setup = (addr: number, name = "x8") =>
+    new AssignmentNode([addr, addr + 4], reg(name), new ConstExpr([0, 0], 7));
+  const branchTo = (target: number) =>
+    new IfNode(
+      [40, 48],
+      reg("condition"),
+      new BlockNode([44, 48], [new GotoNode([44, 48], target)]),
+    );
+  const overwritten = setup(30);
+  const killAtLanding = setup(10);
+  const withoutRead = filter.reduceToMeaningful([
+    killAtLanding,
+    new ReturnNode([14, 18], reg("x8")),
+    overwritten,
+    branchTo(10),
+    new ReturnNode([48, 52]),
+  ]);
+  assert(
+    "backward branch destinations kill a stale register before reading it",
+    !withoutRead.includes(overwritten),
+  );
+
+  const live = setup(30);
+  const withRead = filter.reduceToMeaningful([
+    new ReturnNode([10, 14], reg("x8")),
+    live,
+    branchTo(10),
+    new ReturnNode([48, 52]),
+  ]);
+  assert(
+    "a nested backward branch keeps a register read at its destination",
+    withRead.includes(live),
+  );
+
+  const dead = setup(30);
+  const cycle = filter.reduceToMeaningful([
+    new GotoNode([10, 14], 10),
+    dead,
+    new GotoNode([34, 38], 10),
+  ]);
+  assert(
+    "a closed backward cycle without reads does not keep dead registers",
+    !cycle.includes(dead),
+  );
+
+  const external = setup(30);
+  const unknown = filter.reduceToMeaningful([
+    external,
+    new GotoNode([34, 38], 1000),
+  ]);
+  assert(
+    "unresolved goto destinations retain possible live-out register values",
+    unknown.includes(external),
+  );
+
+  const throughElse = setup(30);
+  const onlyThenKills = new IfNode(
+    [40, 56],
+    reg("condition"),
+    new BlockNode([44, 48], [setup(44)]),
+  );
+  const continued = filter.reduceToMeaningful([
+    new GotoNode([1, 2], 30),
+    throughElse,
+    onlyThenKills,
+    new ReturnNode([56, 60], reg("x8")),
+  ]);
+  assert(
+    "an overwrite in one branch does not kill the value on the other path",
+    continued.includes(throughElse),
+  );
+}
+
+{
+  const ref = (name: string) => new VarRefExpr([0, 0], name);
+  const source = new AssignmentNode(
+    [30, 34],
+    ref("x8"),
+    new ConstExpr([0, 0], 7),
+  );
+  const spill = new AssignmentNode([34, 38], ref("x9"), ref("x8"));
+  const reduced = filter.reduceToMeaningful([
+    source,
+    spill,
+    new ReturnNode([38, 42]),
+    new GotoNode([44, 48], 30),
+  ]);
+  assert(
+    "discarded spill copies do not keep dead register producers alive",
+    !reduced.includes(source) && !reduced.includes(spill),
+  );
+
+  const argument = new AssignmentNode(
+    [30, 34],
+    ref("x8"),
+    new ConstExpr([0, 0], 7),
+  );
+  const gap = filter.reduceToMeaningful([
+    argument,
+    new GotoNode([34, 38], 50),
+    new ExprStmtNode(
+      [60, 64],
+      new CallExpr([60, 64], "consume", [ref("x8")]),
+    ),
+    new ReturnNode([64, 68]),
+  ]);
+  assert(
+    "destinations consumed into an address gap continue at the next statement",
+    gap.includes(argument),
+  );
+
+  const interior = new AssignmentNode(
+    [30, 34],
+    ref("x8"),
+    new ConstExpr([0, 0], 7),
+  );
+  const unknownInterior = filter.reduceToMeaningful([
+    interior,
+    new GotoNode([34, 38], 62),
+    new AssignmentNode(
+      [60, 68],
+      new MemExpr([60, 68], ref("global")),
+      new ConstExpr([0, 0], 1),
+    ),
+    new ReturnNode([68, 72]),
+  ]);
+  assert(
+    "a jump into the middle of a retained expression has unknown live-out",
+    unknownInterior.includes(interior),
+  );
+}
+
+{
+  for (const edge of [new BreakNode([10, 14]), new ContinueNode([10, 14])]) {
+    const address = new AssignmentNode(
+      [30, 34],
+      new VarRefExpr([0, 0], "x8"),
+      new ConstExpr([0, 0], 0x100000),
+    );
+    const loop = new LoopNode(
+      [1, 40],
+      LoopType.While,
+      undefined,
+      undefined,
+      undefined,
+      new BlockNode([1, 40], [
+        new GotoNode([1, 2], 30),
+        edge,
+        address,
+        new GotoNode([34, 38], 10),
+      ]),
+    );
+    filter.reduceToMeaningful([
+      loop,
+      new ExprStmtNode(
+        [40, 44],
+        new CallExpr([40, 44], "consume", [new VarRefExpr([0, 0], "x8")]),
+      ),
+    ]);
+    assert(
+      `nested ${edge.kind} edges retain possible enclosing live-out values`,
+      loop.body.statements.includes(address),
+    );
+  }
+}
+
+{
+  for (const edge of [new ReturnNode([34, 38]), new ThrowNode([34, 38])]) {
+    const address = new AssignmentNode(
+      [30, 34],
+      new VarRefExpr([0, 0], "x8"),
+      new ConstExpr([0, 0], 0x100000),
+    );
+    const protectedRegion = new TryNode(
+      [30, 48],
+      new BlockNode([30, 38], [address, edge]),
+      undefined,
+      undefined,
+      new BlockNode([40, 48], [
+        new ExprStmtNode(
+          [40, 44],
+          new CallExpr([40, 44], "consume", [new VarRefExpr([0, 0], "x8")]),
+        ),
+      ]),
+    );
+    filter.reduceToMeaningful([protectedRegion]);
+    assert(
+      `a nested ${edge.kind} preserves address values read while unwinding finally`,
+      protectedRegion.tryBlock.statements.includes(address),
+    );
+  }
+  for (const callee of ["x8", "(*x8)"]) {
+    const address = new AssignmentNode(
+      [30, 34],
+      new VarRefExpr([0, 0], "x8"),
+      new ConstExpr([0, 0], 0x100000),
+    );
+    const loop = new LoopNode(
+      [1, 40],
+      LoopType.While,
+      undefined,
+      undefined,
+      undefined,
+      new BlockNode([1, 40], [
+        new GotoNode([1, 2], 30),
+        new BreakNode([10, 14]),
+        address,
+        new GotoNode([34, 38], 10),
+      ]),
+    );
+    filter.reduceToMeaningful([
+      loop,
+      new ExprStmtNode([40, 44], new CallExpr([40, 44], callee, [])),
+    ]);
+    assert(
+      `raw indirect callee ${callee} keeps an enclosing address value live`,
+      loop.body.statements.includes(address),
+    );
+  }
+}
+
+{
+  for (const callee of ["x8", "(*x8)"]) {
+    const address = new AssignmentNode(
+      [30, 34],
+      new VarRefExpr([0, 0], "x8"),
+      new ConstExpr([0, 0], 0x100000),
+    );
+    const reduced = filter.reduceToMeaningful([
+      new ExprStmtNode([10, 14], new CallExpr([10, 14], callee, [])),
+      new ReturnNode([14, 18]),
+      address,
+      new GotoNode([34, 38], 10),
+    ]);
+    assert(
+      `backward calls through raw callee ${callee} keep their register definition`,
+      reduced.includes(address),
+    );
+  }
 }

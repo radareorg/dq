@@ -1375,13 +1375,16 @@ export class PrologueEpilogueFilter {
    */
   reduceToMeaningful(stmts: AstNode[]): AstNode[] {
     const hasGotos = someAst(stmts, (node) => node.kind === AstKind.Goto);
+    const retained = stmts.slice();
+    const scopeReads = new Set<string>();
+    this.collectReadNames(stmts, scopeReads);
     const live = new Set<string>();
     const readsBelow = new Set<string>();
     const out: AstNode[] = [];
 
     for (let i = stmts.length - 1; i >= 0; i--) {
       const stmt = stmts[i];
-      this.removeDeadAddressBaseAssignmentsInNested(stmt);
+      this.removeDeadAddressBaseAssignmentsInNested(stmt, scopeReads);
 
       if (stmt.kind === AstKind.Assignment) {
         const assignment = stmt as AssignmentNode;
@@ -1389,10 +1392,12 @@ export class PrologueEpilogueFilter {
         if (
           this.shouldKeepAssignment(assignment, live) ||
           (hasGotos && target &&
-            this.isReadBeforeOverwrite(stmts, i + 1, target))
+            this.isReadBeforeOverwrite(retained, i + 1, target))
         ) {
           this.recordAssignmentLiveness(assignment, live);
           out.push(stmt);
+        } else {
+          retained.splice(i, 1);
         }
         this.collectReadNames(stmt, readsBelow);
         continue;
@@ -1415,45 +1420,69 @@ export class PrologueEpilogueFilter {
     return out.reverse();
   }
 
-  private removeDeadAddressBaseAssignmentsInNested(stmt: AstNode): void {
+  private removeDeadAddressBaseAssignmentsInNested(
+    stmt: AstNode,
+    scopeReads: Set<string>,
+  ): void {
     if (stmt.kind === AstKind.If) {
       const node = stmt as IfNode;
-      this.removeDeadAddressBaseAssignments(node.thenBlock.statements);
+      this.removeDeadAddressBaseAssignments(
+        node.thenBlock.statements,
+        scopeReads,
+      );
       if (node.elseBlock) {
-        this.removeDeadAddressBaseAssignments(node.elseBlock.statements);
+        this.removeDeadAddressBaseAssignments(
+          node.elseBlock.statements,
+          scopeReads,
+        );
       }
       return;
     }
 
     if (stmt.kind === AstKind.Loop) {
       const node = stmt as LoopNode;
-      this.removeDeadAddressBaseAssignments(node.body.statements);
+      this.removeDeadAddressBaseAssignments(node.body.statements, scopeReads);
       return;
     }
 
     if (stmt.kind === AstKind.Switch) {
       const node = stmt as SwitchNode;
       for (const caseNode of node.cases) {
-        this.removeDeadAddressBaseAssignments(caseNode.body.statements);
+        this.removeDeadAddressBaseAssignments(
+          caseNode.body.statements,
+          scopeReads,
+        );
       }
       return;
     }
 
     if (stmt.kind === AstKind.Try) {
       const node = stmt as TryNode;
-      this.removeDeadAddressBaseAssignments(node.tryBlock.statements);
+      this.removeDeadAddressBaseAssignments(
+        node.tryBlock.statements,
+        scopeReads,
+      );
       if (node.catchBlock) {
-        this.removeDeadAddressBaseAssignments(node.catchBlock.statements);
+        this.removeDeadAddressBaseAssignments(
+          node.catchBlock.statements,
+          scopeReads,
+        );
       }
       if (node.finallyBlock) {
-        this.removeDeadAddressBaseAssignments(node.finallyBlock.statements);
+        this.removeDeadAddressBaseAssignments(
+          node.finallyBlock.statements,
+          scopeReads,
+        );
       }
     }
   }
 
-  private removeDeadAddressBaseAssignments(stmts: AstNode[]): void {
+  private removeDeadAddressBaseAssignments(
+    stmts: AstNode[],
+    scopeReads: Set<string>,
+  ): void {
     for (let i = 0; i < stmts.length; i++) {
-      this.removeDeadAddressBaseAssignmentsInNested(stmts[i]);
+      this.removeDeadAddressBaseAssignmentsInNested(stmts[i], scopeReads);
       const stmt = stmts[i];
       if (stmt.kind !== AstKind.Assignment) continue;
       const assignment = stmt as AssignmentNode;
@@ -1464,7 +1493,9 @@ export class PrologueEpilogueFilter {
       if (typeof value !== "number" || Math.abs(value) <= MIN_MAPPED_ADDR) {
         continue;
       }
-      if (this.isReadBeforeOverwrite(stmts, i + 1, targetName)) continue;
+      if (this.isReadBeforeOverwrite(stmts, i + 1, targetName, scopeReads)) {
+        continue;
+      }
       stmts.splice(i, 1);
       i--;
     }
@@ -1474,12 +1505,92 @@ export class PrologueEpilogueFilter {
     stmts: AstNode[],
     start: number,
     name: string,
+    scopeReads?: Set<string>,
   ): boolean {
-    for (let i = start; i < stmts.length; i++) {
-      const stmt = stmts[i];
+    // Model the supported structured branches explicitly. Merely seeing a
+    // backward edge does not make every register live: its destination may
+    // overwrite the register, or return without reading it.
+    const edges = new Map<AstNode, (AstNode | undefined)[]>();
+    const readRoots = new Map<AstNode, AstNode | undefined>();
+    const targets = new Map<number, AstNode>();
+    const registerTargets = (list: AstNode[]): void => {
+      for (const stmt of list) {
+        if (!targets.has(stmt.addrRange[0])) {
+          targets.set(stmt.addrRange[0], stmt);
+        }
+        if (stmt instanceof IfNode) {
+          registerTargets(stmt.thenBlock.statements);
+          if (stmt.elseBlock) registerTargets(stmt.elseBlock.statements);
+        } else if (stmt.kind === AstKind.Block) {
+          registerTargets((stmt as any).statements);
+        }
+      }
+    };
+    registerTargets(stmts);
+    const addressed = [...targets.values()].filter((node) =>
+      node.addrRange[0] > 0
+    );
+    const firstAddress = Math.min(
+      ...addressed.map((node) => node.addrRange[0]),
+    );
+    const endAddress = Math.max(...addressed.map((node) => node.addrRange[1]));
+    const resolveTarget = (target: number): AstNode | undefined => {
+      const exact = targets.get(target);
+      if (exact) return exact;
+      if (target < firstAddress || target >= endAddress) return undefined;
+      // Calls and ABI setup can consume the instruction at the branch
+      // destination. A gap continues at the nearest retained statement, as
+      // label placement does. Entering the middle of a retained expression
+      // cannot be modeled safely.
+      if (
+        addressed.some((node) =>
+          !(node instanceof IfNode) && node.kind !== AstKind.Block &&
+          node.addrRange[0] < target && target < node.addrRange[1]
+        )
+      ) return undefined;
+      let next: AstNode | undefined;
+      for (const node of addressed) {
+        if (
+          node.addrRange[0] > target &&
+          (!next || node.addrRange[0] < next.addrRange[0])
+        ) next = node;
+      }
+      return next;
+    };
+    const connect = (
+      list: AstNode[],
+      continuation?: AstNode,
+    ): AstNode | undefined => {
+      let next = continuation;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        readRoots.set(stmt, stmt);
+        if (stmt instanceof IfNode) {
+          readRoots.set(stmt, stmt.condition);
+          edges.set(stmt, [
+            connect(stmt.thenBlock.statements, next),
+            stmt.elseBlock ? connect(stmt.elseBlock.statements, next) : next,
+          ]);
+        } else if (stmt.kind === AstKind.Block) {
+          readRoots.set(stmt, undefined);
+          edges.set(stmt, [connect((stmt as any).statements, next)]);
+        } else {
+          edges.set(stmt, [next]);
+        }
+        next = stmt;
+      }
+      return next;
+    };
+    connect(stmts);
+    const aliases = this.arch.overlappingRegisters(name);
+    const pending: (AstNode | undefined)[] = [stmts[start]];
+    const visited = new Set<AstNode>();
+    while (pending.length) {
+      const stmt = pending.pop();
+      if (!stmt || visited.has(stmt)) continue;
+      visited.add(stmt);
       const reads = new Set<string>();
-      this.collectReadNames(stmt, reads);
-      const aliases = this.arch.overlappingRegisters(name);
+      this.collectReadNames(readRoots.get(stmt), reads);
       if ([...reads].some((read) => aliases.has(read))) return true;
       if (
         stmt.kind === AstKind.Assignment &&
@@ -1487,32 +1598,36 @@ export class PrologueEpilogueFilter {
           this.assignmentTargetName(stmt as AssignmentNode) || "",
           name,
         )
-      ) {
-        return false;
-      }
+      ) continue;
       if (stmt.kind === AstKind.Goto) {
-        // Control continues at the target: follow it within this list,
-        // and treat a jump out of the list as a possible read.
-        const target = (stmt as any).target;
-        const landing = typeof target === "number"
-          ? stmts.findIndex((s, idx) =>
-            idx !== i && typeof s.addrRange?.[0] === "number" &&
-            s.addrRange[0] >= target
-          )
-          : -1;
-        if (landing < 0 || landing <= i) return true;
-        i = landing - 1;
+        const landing = resolveTarget((stmt as any).target);
+        // The jump leaves this statement tree, or lands in an unsupported
+        // structure. Its live-out state is unknown.
+        if (!landing) return true;
+        pending.push(landing);
         continue;
       }
-      if (someAst(stmt, (node) => node.kind === AstKind.Goto)) return true;
-      if (
-        stmt.kind === AstKind.Return ||
-        stmt.kind === AstKind.Throw ||
-        stmt.kind === AstKind.Break ||
-        stmt.kind === AstKind.Continue
-      ) {
-        return false;
+      if (stmt.kind === AstKind.Return || stmt.kind === AstKind.Throw) {
+        // A nested-list return/throw can unwind through an enclosing finally.
+        // Scope-wide reads conservatively include those hidden successors.
+        if (scopeReads && [...scopeReads].some((read) => aliases.has(read))) {
+          return true;
+        }
+        continue;
       }
+      // A nested list does not carry its enclosing loop/switch successor.
+      // Values may be read after break, or on the next continue iteration.
+      if (stmt.kind === AstKind.Break || stmt.kind === AstKind.Continue) {
+        if (!scopeReads || [...scopeReads].some((read) => aliases.has(read))) {
+          return true;
+        }
+        continue;
+      }
+      if (
+        !(stmt instanceof IfNode) && stmt.kind !== AstKind.Block &&
+        someAst(stmt, (node) => node.kind === AstKind.Goto)
+      ) return true;
+      pending.push(...(edges.get(stmt) ?? []));
     }
     return false;
   }
@@ -2092,7 +2207,17 @@ export class PrologueEpilogueFilter {
     return false;
   }
 
-  private collectReadNames(node: AstNode | undefined, out: Set<string>): void {
+  private collectReadNames(
+    node: AstNode | readonly AstNode[] | undefined,
+    out: Set<string>,
+  ): void {
     for (const name of variableReadNames(node)) out.add(name);
+    walkAst(node, (child) => {
+      if (!(child instanceof CallExpr) || child.callee) return;
+      // Legacy indirect calls may still spell their register callee as text.
+      for (const token of child.func.match(/[A-Za-z_][A-Za-z_0-9]*/g) ?? []) {
+        if (this.arch.isRegister(token)) out.add(token);
+      }
+    });
   }
 }
