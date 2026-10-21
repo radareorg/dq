@@ -792,12 +792,18 @@ export class Radare2Client implements Radare2Interface {
           fact.receiverType,
           addr,
         );
-        return this.signatureFromJNIPrototype(
+        const nativeSignature = this.signatureFromJNIPrototype(
           addr,
           { ...prototype, args },
           signature,
           fact.analysisName,
         );
+        nativeSignature.reflowDisplayName = /^jni[._]/.test(
+            fact.analysisName || "",
+          )
+          ? fact.analysisName
+          : `jni.${fact.name}.${addr.toString(16)}`;
+        return nativeSignature;
       }
     }
 
@@ -1894,6 +1900,7 @@ export class Radare2Client implements Radare2Interface {
     // `fdj @ addr` is an exact-address query.  Prefer it over `isj @ addr`:
     // some r2 backends return the entire symbol table for the latter, which
     // makes the first section symbol look like the callee of a register call.
+    let fallbackFlag: string | null = null;
     try {
       const rawFlags = this.cmdJson(`fdj @ 0x${addr.toString(16)}`);
       const flags = Array.isArray(rawFlags) ? rawFlags : [rawFlags];
@@ -1912,8 +1919,11 @@ export class Radare2Client implements Radare2Interface {
         if (!pick) pick = f.name;
       }
       if (pick) {
-        cache.set(addr, pick);
-        return pick;
+        if (!/^(?:section|segment|global)\./.test(pick)) {
+          cache.set(addr, pick);
+          return pick;
+        }
+        fallbackFlag = pick;
       }
     } catch (e) {
       this.log.debug(`fdj failed: ${e}`);
@@ -1929,13 +1939,14 @@ export class Radare2Client implements Radare2Interface {
         let pick: string | null = null;
         for (const s of is) {
           if (!s || typeof s.name !== "string") continue;
-          if (s.name.startsWith("sym.imp.")) {
-            pick = s.name;
+          if (typeof s.vaddr !== "number" || s.vaddr !== addr) continue;
+          const name = s.flagname || s.name;
+          if (name.startsWith("sym.imp.")) {
+            pick = name;
             break;
           }
-          if (!pick && s.name.startsWith("sym.")) pick = s.name;
+          if (!pick || name.startsWith("sym.")) pick = name;
         }
-        if (!pick && is[0].name) pick = is[0].name;
         if (pick) {
           cache.set(addr, pick);
           return pick;
@@ -1957,8 +1968,8 @@ export class Radare2Client implements Radare2Interface {
       this.log.debug(`isj. failed: ${e}`);
     }
 
-    cache.set(addr, null);
-    return null;
+    cache.set(addr, fallbackFlag);
+    return fallbackFlag;
   }
 
   /** Fetch comments (`CCj` JSON). */

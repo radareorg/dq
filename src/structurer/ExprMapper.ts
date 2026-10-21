@@ -1075,6 +1075,10 @@ export class ExprMapper {
     if (fd === undefined || fd.startsWith("global.")) {
       const reloc = this.ctx.r2?.getRelocNameAt?.(addr);
       if (reloc) return reloc;
+      const symbol = this.ctx.r2?.getNameAt?.(addr);
+      if (symbol && !/^(?:section|segment|global)\./.test(symbol)) {
+        return symbol;
+      }
     }
     if (fd) return fd;
 

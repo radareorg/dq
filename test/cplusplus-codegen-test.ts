@@ -329,3 +329,36 @@ assert(
 }
 
 console.log("cplusplus-codegen: all assertions passed");
+
+for (const prefix of ["sym.imp.cxa_", "sym.imp.___cxa_"]) {
+  const allocation = new CallExpr(range, prefix + "allocate_exception", [
+    new ConstExpr(range, 16),
+  ]);
+  const constructor = new CallExpr(
+    range,
+    "sym.std__invalid_argument__invalid_argument",
+    [allocation, new ConstExpr(range, "bad")],
+  );
+  constructor.targetAddr = 0x1300;
+  const body = new BlockNode(range, [
+    new ExprStmtNode(range, constructor),
+    new ExprStmtNode(range, new CallExpr(range, prefix + "throw", [])),
+  ]);
+  recoverCPlusPlusRuntimeSemantics(body, resolve);
+  assert(
+    `normalizes platform runtime symbol ${prefix}`,
+    body.statements.length === 1 && body.statements[0].kind === AstKind.Throw,
+  );
+}
+
+{
+  const callback = new CallExpr(range, "sym.imp.__cxa_end_catch", []);
+  callback.callee = new VarRefExpr(range, "callback");
+  const body = new BlockNode(range, [new ExprStmtNode(range, callback)]);
+  recoverCPlusPlusRuntimeSemantics(body, resolve);
+  assert(
+    "a callable sharing a runtime raw name is not deleted",
+    body.statements.length === 1 &&
+      (body.statements[0] as ExprStmtNode).expr === callback,
+  );
+}

@@ -179,3 +179,26 @@ assert(
   "frame-register inputs do not create parameters",
   leaf.args.length === 0,
 );
+
+stubR2.getEsilFunctionAccess = () => ({
+  I: ["x0", "x1"],
+  R: ["x0", "x1"],
+  N: ["x1"],
+});
+const unknownInput = new IRFunction("unknown_input", 0x3000);
+builder.extendArgsFromEsilInputs(unknownInput, 0x3000);
+assert(
+  "unknown ESIL values still count as observed parameter reads",
+  unknownInput.args.length === 2,
+);
+stubR2.getEsilFunctionAccess = () => ({
+  I: ["x0", "x1"],
+  R: ["x0"],
+  N: ["x1"],
+});
+const phantomInput = new IRFunction("phantom_input", 0x4000);
+builder.extendArgsFromEsilInputs(phantomInput, 0x4000);
+assert(
+  "noise without an observed read does not invent a parameter",
+  phantomInput.args.length === 1,
+);

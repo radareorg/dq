@@ -27,8 +27,8 @@ import {
 } from "../ast/AstTraversal.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import {
-  stripR2SymbolPrefix as normalizedRuntimeName,
-} from "../utils/SymbolName.ts";
+  normalizeRuntimeSymbolName as normalizedRuntimeName,
+} from "./RuntimeSymbol.ts";
 import type { CPlusPlusFunctionFact } from "./CPlusPlusTypes.ts";
 
 export type CPlusPlusFunctionResolver = (
@@ -67,10 +67,10 @@ export function recoverCPlusPlusRuntimeSemantics(
       }
 
       const call = expressionCall(statement);
-      if (!call) continue;
+      if (!call || call.callee) continue;
       const runtime = normalizedRuntimeName(call.func);
       let removedBefore: number | false = false;
-      if (runtime === "__cxa_throw") {
+      if (runtime === "cxa_throw") {
         const constructorIndex = findExceptionConstructor(
           statements,
           index,
@@ -86,8 +86,9 @@ export function recoverCPlusPlusRuntimeSemantics(
           ? previous.args[0] as CallExpr
           : undefined;
         if (
-          previous && constructor?.isConstructor && allocation &&
-          normalizedRuntimeName(allocation.func) === "__cxa_allocate_exception"
+          previous && !previous.callee && constructor?.isConstructor &&
+          allocation && !allocation.callee &&
+          normalizedRuntimeName(allocation.func) === "cxa_allocate_exception"
         ) {
           const thrown = new CallExpr(
             previous.addrRange,
@@ -119,15 +120,15 @@ export function recoverCPlusPlusRuntimeSemantics(
           );
         }
       } else if (
-        runtime === "__cxa_rethrow" || runtime === "__cxa_resume"
+        runtime === "cxa_rethrow" || runtime === "cxa_resume"
       ) {
         statements[index] = new ThrowNode(
           statement.addrRange,
           new VarRefExpr(statement.addrRange, "__current_exception"),
         );
       } else if (
-        runtime === "__cxa_begin_catch" || runtime === "__cxa_end_catch" ||
-        runtime === "__cxa_free_exception"
+        runtime === "cxa_begin_catch" || runtime === "cxa_end_catch" ||
+        runtime === "cxa_free_exception"
       ) {
         statements.splice(index--, 1);
       }
@@ -232,7 +233,8 @@ function foldScalarThrow(
       const call = expressionCall(candidate);
       if (
         call &&
-        (normalizedRuntimeName(call.func) === "__cxa_allocate_exception" ||
+        !call.callee &&
+        (normalizedRuntimeName(call.func) === "cxa_allocate_exception" ||
           containsAllocationCall(call))
       ) {
         sawAllocation = true;
@@ -683,7 +685,10 @@ function containsAllocationCall(node: AstNode | undefined): boolean {
   if (!node) return false;
   if (node.kind === AstKind.Call) {
     const call = node as CallExpr;
-    if (normalizedRuntimeName(call.func) === "__cxa_allocate_exception") {
+    if (
+      !call.callee &&
+      normalizedRuntimeName(call.func) === "cxa_allocate_exception"
+    ) {
       return true;
     }
     return call.args.some(containsAllocationCall);
@@ -707,12 +712,13 @@ function findExceptionConstructor(
     if (statements[index].kind === AstKind.Label) continue;
     const call = expressionCall(statements[index]);
     if (call) {
+      if (call.callee) return -1;
       const constructor = resolve(call.targetAddr, call.func);
       const allocation = call.args[0]?.kind === AstKind.Call
         ? call.args[0] as CallExpr
         : undefined;
-      return constructor?.isConstructor && allocation &&
-          normalizedRuntimeName(allocation.func) === "__cxa_allocate_exception"
+      return constructor?.isConstructor && allocation && !allocation.callee &&
+          normalizedRuntimeName(allocation.func) === "cxa_allocate_exception"
         ? index
         : -1;
     }

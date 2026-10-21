@@ -267,3 +267,15 @@ assert(
   "a negative bitmask constant is left as a raw number, not address-of",
   !negConst.includes("&"),
 );
+
+assert(
+  "an exact global symbol wins over its covering section flag",
+  mappedStore({
+    cmd(command: string) {
+      return command.startsWith("fdj")
+        ? JSON.stringify({ name: "section.9.__DATA.__data", addr: 0x10000c0d4 })
+        : "";
+    },
+    getNameAt: () => "obj.counter",
+  }) === "*(obj.counter) = w8;",
+);

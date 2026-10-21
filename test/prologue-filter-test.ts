@@ -1623,3 +1623,154 @@ const flag = (name: string, v: number) =>
     stmts.includes(ptrStore),
   );
 }
+
+{
+  const callback = new CallExpr([0, 1], "sym.imp.swift_release", []);
+  callback.callee = new VarRefExpr([0, 1], "callback");
+  const stmts = [new ExprStmtNode([0, 1], callback)];
+  filter.removeRuntimeNoiseCalls(stmts);
+  assert(
+    "expression callees are not runtime calls merely because of their raw name",
+    stmts.length === 1,
+  );
+}
+
+// Preserve the memory effect while removing only an unused full-width register
+// temporary from a consecutive read/modify/write.
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "R0", reg: "x0" }],
+    reg_info: [
+      { type_str: "gpr", name: "x0", size: 64, offset: 0 },
+      {
+        type_str: "gpr",
+        name: "x8",
+        size: 64,
+        offset: 64,
+      },
+      { type_str: "gpr", name: "w8", size: 32, offset: 64 },
+      { type_str: "gpr", name: "rax", size: 64, offset: 256 },
+      { type_str: "gpr", name: "ah", size: 8, offset: 264 },
+    ],
+  });
+  const pass = new PrologueEpilogueFilter(arch);
+  const ref = (name: string) => new VarRefExpr([10, 13], name);
+  const memory = (name = "global.counter", bits = 64) =>
+    new MemExpr([10, 13], ref(name), TypeInfo.integer(bits));
+  const make = (name = "x8"): AstNode[] => [
+    new AssignmentNode([10, 11], ref(name), memory()),
+    new AssignmentNode(
+      [11, 12],
+      ref(name),
+      new BinaryExpr(
+        [11, 12],
+        BinaryOperator.Add,
+        ref(name),
+        new ConstExpr([11, 12], 1),
+      ),
+    ),
+    new AssignmentNode([12, 13], memory(), ref(name)),
+    new ReturnNode([14, 15]),
+  ];
+  const folded = make();
+  pass.foldTerminalMemoryUpdates(folded);
+  assert(
+    "dead RMW temporaries fold without deleting the ordinary global store",
+    folded.length === 2 && folded[0] instanceof AssignmentNode &&
+      (folded[0] as AssignmentNode).target instanceof MemExpr &&
+      (folded[0] as AssignmentNode).value.toString() ===
+        "(*global.counter + 1)",
+  );
+  const reject = (label: string, mutate: (nodes: AstNode[]) => void) => {
+    const nodes = make();
+    mutate(nodes);
+    const count = nodes.length;
+    pass.foldTerminalMemoryUpdates(nodes);
+    assert(`retains a memory update ${label}`, nodes.length === count);
+  };
+  reject(
+    "whose temporary is returned through an alias",
+    (nodes) => nodes[3] = new ReturnNode([14, 15], ref("w8")),
+  );
+  reject("whose temporary supplies the address", (nodes) => {
+    (nodes[0] as AssignmentNode).value = memory("x8");
+    (nodes[2] as AssignmentNode).target = memory("x8");
+  });
+  reject(
+    "whose store width differs",
+    (nodes) =>
+      (nodes[2] as AssignmentNode).target = memory("global.counter", 32),
+  );
+  reject(
+    "whose load narrows the register",
+    (nodes) =>
+      (nodes[0] as AssignmentNode).value = memory("global.counter", 32),
+  );
+  reject(
+    "with a control entry in its middle",
+    (nodes) => nodes.unshift(new GotoNode([1, 2], 11)),
+  );
+  reject(
+    "whose temporary crosses an unresolved edge",
+    (nodes) => nodes[3] = new GotoNode([14, 15], 100),
+  );
+  reject(
+    "whose address has effects",
+    (nodes) =>
+      (nodes[0] as AssignmentNode).value = new MemExpr(
+        [10, 11],
+        new CallExpr([10, 11], "address", []),
+        TypeInfo.integer(64),
+      ),
+  );
+  reject(
+    "whose following call may consume implicit registers",
+    (nodes) =>
+      nodes.splice(
+        3,
+        0,
+        new ExprStmtNode([13, 14], new CallExpr([13, 14], "unknown", [])),
+      ),
+  );
+  reject("whose value is a pointer", (nodes) => {
+    (nodes[0] as AssignmentNode).value.typeInfo = TypeInfo.pointer(
+      TypeInfo.integer(64),
+    );
+  });
+  reject("whose value is floating point", (nodes) => {
+    (nodes[0] as AssignmentNode).value.typeInfo = new TypeInfo("double", 64);
+  });
+  const shiftedAlias = make("ah");
+  (shiftedAlias[0] as AssignmentNode).value = memory("rax", 8);
+  (shiftedAlias[2] as AssignmentNode).target = memory("rax", 8);
+  pass.foldTerminalMemoryUpdates(shiftedAlias);
+  assert(
+    "RMW addresses using a shifted overlapping register remain intact",
+    shiftedAlias.length === 4,
+  );
+  reject("whose arithmetic temporary is floating point", (nodes) => {
+    (nodes[0] as AssignmentNode).target.typeInfo = new TypeInfo("double", 64);
+    (nodes[1] as AssignmentNode).value.typeInfo = new TypeInfo("double", 64);
+  });
+  reject("whose increment constant is floating point", (nodes) => {
+    ((nodes[1] as AssignmentNode).value as BinaryExpr).right.typeInfo =
+      new TypeInfo("double", 64);
+  });
+  for (const bank of ["fpu", undefined]) {
+    const regs = ArchModel.fromRegisterProfile({
+      reg_info: [{ name: "x8", size: 64, offset: 64, type_str: bank }],
+    });
+    const floating = make();
+    new PrologueEpilogueFilter(regs).foldTerminalMemoryUpdates(floating);
+    assert(
+      `RMW folding requires a proved integer register bank (${bank})`,
+      floating.length === 4,
+    );
+  }
+  const implicitReturn = make("x0");
+  pass.foldTerminalMemoryUpdates(implicitReturn);
+  assert(
+    "RMW folding preserves implicit ABI returns",
+    implicitReturn.length === 4,
+  );
+}

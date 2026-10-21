@@ -113,6 +113,7 @@ export class PrologueEpilogueFilter {
         if (stmt.kind !== AstKind.ExprStmt) continue;
         const expr = (stmt as ExprStmtNode).expr as CallExpr;
         if (!expr || expr.kind !== AstKind.Call) continue;
+        if (expr.callee) continue;
         const name = String(expr.func || "");
         if (RUNTIME_NOISE_CLASSIFIERS.some((classify) => classify(name))) {
           list.splice(i, 1);
@@ -1578,6 +1579,7 @@ export class PrologueEpilogueFilter {
    * fixpoint since removing one dead store can make its inputs dead.
    */
   eliminateDeadCode(stmts: AstNode[]): void {
+    this.foldTerminalMemoryUpdates(stmts);
     this.removeDeadHoistedInitializers(stmts);
     this.collapseSpillRestores(stmts);
     this.dropCounterTriples(stmts);
@@ -1585,6 +1587,105 @@ export class PrologueEpilogueFilter {
     for (let pass = 0; pass < 8; pass++) {
       if (!this.removeWriteOnly(stmts, this.genuineReads(stmts))) break;
     }
+  }
+
+  /** Fold a load/update/store when its temporary is dead before leaving the list. */
+  foldTerminalMemoryUpdates(stmts: AstNode[]): void {
+    const targets: number[] = [];
+    walkAst(stmts, (node) => {
+      if (node.kind === AstKind.Goto) targets.push((node as any).target);
+    });
+    forEachStatementList(stmts, (list) => {
+      for (let i = 0; i + 2 < list.length; i++) {
+        const [load, update, store] = list.slice(i, i + 3);
+        if (
+          !(load instanceof AssignmentNode) ||
+          !(update instanceof AssignmentNode) ||
+          !(store instanceof AssignmentNode) ||
+          !(load.target instanceof VarRefExpr) ||
+          !(load.value instanceof MemExpr) ||
+          !(load.value.expr instanceof VarRefExpr) ||
+          !(store.target instanceof MemExpr) ||
+          !(store.target.expr instanceof VarRefExpr) ||
+          store.target.expr.name !== load.value.expr.name ||
+          !(update.value instanceof BinaryExpr) || update.value.op !== "+" ||
+          [load, update, store].some((node) => (node as any).cilIndirectStore)
+        ) continue;
+        const name = load.target.name;
+        const aliases = this.arch.overlappingRegisters(name);
+        const width = this.arch.registerBitWidth(name);
+        const integerType = (node: AstNode): boolean =>
+          !node.typeInfo ||
+          (!node.typeInfo.isPointer && !node.typeInfo.isArray &&
+            node.typeInfo.size === width &&
+            /^u?int(?:8|16|32|64)_t$/.test(node.typeInfo.name || ""));
+        if (
+          this.arch.registerBank(name) !== "gpr" ||
+          ![
+            load.target,
+            update.target,
+            update.value,
+            update.value.left,
+            update.value.right,
+            store.value,
+          ].every(integerType) ||
+          aliases.has(load.value.expr.name) ||
+          load.value.typeInfo?.isPointer || store.target.typeInfo?.isPointer ||
+          load.value.typeInfo?.isArray || store.target.typeInfo?.isArray ||
+          !/^u?int(?:8|16|32|64)_t$/.test(load.value.typeInfo?.name || "") ||
+          !/^u?int(?:8|16|32|64)_t$/.test(store.target.typeInfo?.name || "") ||
+          load.value.typeInfo?.size !== width ||
+          store.target.typeInfo?.size !== width ||
+          this.assignmentTargetName(update) !== name ||
+          !(update.value.left instanceof VarRefExpr) ||
+          update.value.left.name !== name ||
+          !(update.value.right instanceof ConstExpr) ||
+          update.value.right.value !== 1 ||
+          !(store.value instanceof VarRefExpr) || store.value.name !== name ||
+          load.addrRange[0] <= 0 ||
+          load.addrRange[1] > update.addrRange[0] ||
+          update.addrRange[1] > store.addrRange[0] ||
+          targets.some((target) =>
+            target > load.addrRange[0] && target < store.addrRange[1]
+          )
+        ) continue;
+        let dead = false;
+        for (let j = i + 3; j < list.length; j++) {
+          const next = list[j];
+          if (
+            [...variableReadNames(next)].some((read) => aliases.has(read)) ||
+            containsCall(next)
+          ) break;
+          if (next instanceof ReturnNode || next.kind === AstKind.Throw) {
+            dead = !(next instanceof ReturnNode && !next.expr &&
+              this.arch.isReturnRegister(name));
+            break;
+          }
+          if (
+            next instanceof AssignmentNode &&
+            next.target instanceof VarRefExpr &&
+            this.arch.registerWriteDefines(next.target.name, name)
+          ) {
+            dead = true;
+            break;
+          }
+          if (
+            next.kind !== AstKind.Assignment &&
+            next.kind !== AstKind.VariableDecl
+          ) break;
+        }
+        if (!dead) continue;
+        store.value = new BinaryExpr(
+          update.value.addrRange,
+          update.value.op,
+          load.value,
+          update.value.right,
+          update.value.typeInfo,
+        );
+        store.addrRange = [load.addrRange[0], store.addrRange[1]];
+        list.splice(i, 2);
+      }
+    });
   }
 
   /**

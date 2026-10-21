@@ -619,14 +619,13 @@ export class IRBuilder {
     const access = this.r2.getEsilFunctionAccess?.(addr);
     const inputs: unknown[] = Array.isArray(access?.I) ? access.I : [];
     if (inputs.length === 0) return;
-    // `.N` lists registers whose read carries no real value (uninitialized
-    // reads such as `wzr`, or an untouched arg register the ESIL access pass
-    // over-approximates into `.I`). A register that is only a noise input is
-    // not a parameter — trusting `.I` alone invents `arg2` from an x1 the
-    // function never actually reads.
+    // `.N` includes registers with unknown ESIL values, including real input
+    // parameters. Confirm such inputs against actual reads in `.R` rather
+    // than discarding an argument merely because its value is unknown.
     const noise: unknown[] = Array.isArray((access as any)?.N)
       ? (access as any).N
       : [];
+    const reads: unknown[] = Array.isArray(access?.R) ? access.R : [];
     const argRegs = this.arch.getArgumentRegisters();
     if (argRegs.length === 0) return;
 
@@ -638,7 +637,10 @@ export class IRBuilder {
       const isNoise = noise.some((n) =>
         typeof n === "string" && this.arch.sameRegister(n, reg)
       );
-      if (!isInput || isNoise) break;
+      const isRead = reads.some((read) =>
+        typeof read === "string" && this.arch.sameRegister(read, reg)
+      );
+      if (!isInput || (isNoise && !isRead)) break;
       used++;
     }
     for (let i = fn.args.length; i < used; i++) {

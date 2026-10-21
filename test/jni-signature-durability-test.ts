@@ -33,7 +33,7 @@ responses.set(
     "table.0.method.2.function=0x7bf4",
     "table.0.method.2.name=rsnScriptSetVarF",
     "table.0.method.2.descriptor=(JJIFZ)V",
-    "table.0.method.2.analysis_name=jni.rsnScriptSetVarF.4226eca7",
+    "table.0.method.2.analysis_name=sym.nScriptSetVarF__JNIEnv___jobject__long__long__int__float__unsigned_char_",
     "table.0.method.3.record=0x2828",
     "table.0.method.3.function=0x8100",
     "table.0.method.3.name=staticLike",
@@ -279,4 +279,14 @@ assert(
   "JNI namespace and function signatures are cached",
   commandCounts.get("k anal/jni/*") === 1 &&
     commandCounts.get("afsj @ 0x1764") === 1,
+);
+
+assert(
+  "native implementation symbols retain the Java declaration in the display name",
+  client.getFunctionSignature(0x7bf4).reflowDisplayName ===
+    "jni.rsnScriptSetVarF.7bf4",
+);
+assert(
+  "existing JNI analysis names remain stable",
+  dynamic.reflowDisplayName === "jni.overloaded.fd920b56",
 );

@@ -309,12 +309,22 @@ export class TernarySynthesizer {
   }
 
   private hasStateBarrier(inst: IRInstruction): boolean {
+    const controlEffect = (effect: IRExpression): boolean => {
+      if (effect instanceof ConditionalEffectExpression) {
+        return [...effect.whenTrue, ...effect.whenFalse].every(controlEffect);
+      }
+      return effect instanceof AssignExpression &&
+        effect.dst instanceof RegisterExpression &&
+        this.arch.isProgramCounter(effect.dst.register.name);
+    };
     return !!inst.unlifted?.length || instructionHasUnknownEffect(inst) ||
       inst.opcode === IROpcode.Call || inst.opcode === IROpcode.Ret ||
-      inst.opcode === IROpcode.Invalid ||
+      (inst.opcode === IROpcode.Invalid &&
+        instructionExprs(inst).length === 0) ||
       (inst.opcode !== IROpcode.Cmov &&
         instructionExprs(inst).some((effect) =>
-          effect instanceof ConditionalEffectExpression
+          effect instanceof ConditionalEffectExpression &&
+          !(inst.opcode === IROpcode.CJmp && controlEffect(effect))
         ));
   }
 

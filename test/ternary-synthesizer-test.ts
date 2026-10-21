@@ -580,3 +580,57 @@ assert(
       accepted.consumedInstructionAddrs().has(addr)
     ),
 );
+
+const liftedDiamond = diamondStore.map((inst) => {
+  if (inst.addr !== 0x3010) return inst;
+  const lifted = assign(inst.addr, regExpr("x8"), stringConst("World"));
+  lifted.opcode = IROpcode.Invalid;
+  return lifted;
+});
+assert(
+  "fully lifted unfamiliar mnemonics retain ternary recovery",
+  synthesizer.synthesizeFromSlots(
+    liftedDiamond,
+    new StackSlotNameMap(),
+    context,
+  ).length === 1,
+);
+(liftedDiamond[4] as any).unlifted = ["unsupported_esil"];
+assert(
+  "partially lifted unfamiliar mnemonics remain barriers",
+  synthesizer.synthesizeFromSlots(
+    liftedDiamond,
+    new StackSlotNameMap(),
+    context,
+  ).length === 0,
+);
+
+const liftedBranch = new IRInstruction(
+  branch.addr,
+  branch.endAddr,
+  IROpcode.CJmp,
+  branch.operands,
+  new ConditionalEffectExpression(regExpr("zf"), [
+    new AssignExpression(regExpr("pc"), numConst(0x3010)),
+  ], []),
+);
+Object.assign(liftedBranch, { condCode: "lt", jump: 0x3010, fail: 0x3008 });
+assert(
+  "a lifted conditional program-counter write is control flow rather than an unrelated side effect",
+  synthesizer.synthesizeFromSlots(
+    [branchCmp, liftedBranch, ...diamondStore.slice(2)],
+    new StackSlotNameMap(),
+    context,
+  ).length === 1,
+);
+liftedBranch.expr = new ConditionalEffectExpression(regExpr("zf"), [
+  new AssignExpression(regExpr("x9"), numConst(7)),
+], []);
+assert(
+  "conditional branches carrying unrelated writes remain barriers",
+  synthesizer.synthesizeFromSlots(
+    [branchCmp, liftedBranch, ...diamondStore.slice(2)],
+    new StackSlotNameMap(),
+    context,
+  ).length === 0,
+);

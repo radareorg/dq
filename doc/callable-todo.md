@@ -7,7 +7,7 @@ branch alone.
 
 ## Milestones
 
-- [ ] Inspect failed CI and reproduce failures; repair incorrect logic without
+- [x] Inspect failed CI and reproduce failures; repair incorrect logic without
       weakening checks or marking new regressions broken.
 - [ ] Study Swift thick functions, Objective-C blocks, Vala delegates, C++
       callable objects/function pointers, and Hermes JavaScript calls; record
@@ -53,6 +53,12 @@ reproduction programs.
   JavaScript constructor factories were compiled/executed to check precedence,
   receiver binding, and evaluation count. The build passes, and independent
   review found no remaining blocker in this milestone.
+- Regression repair: all six original integration failures now pass. A fresh
+  macOS run passes all 78 unit files and 98 integration contracts, with zero
+  unexpected failures; two existing expected failures and one platform skip
+  remain unchanged. Review added integer-bank/type guards to memory-update
+  folding so global writes are preserved without changing floating-point or
+  register-alias behavior.
 - CI diagnosis: both jobs in run `39570721777` have no executed steps. Their
   check-run annotations report failed account payments or an insufficient
   spending limit. No test regression can be inferred from this run; hosted CI

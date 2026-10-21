@@ -517,9 +517,6 @@ export class Structurer {
       this.trace("propagateRegisterTemporaries", filtered);
     }
 
-    // Reduce to meaningful statements
-    const reduced = this.prologueFilter.reduceToMeaningful(filtered);
-    this.trace("reduceToMeaningful", reduced);
     // Name frame-object addresses via the function's sp-relative variable
     // table: `(sp + 32)` reads as `&var_20h` once a slot sits there.
     const spVariables = new Map<number, string>();
@@ -542,7 +539,7 @@ export class Structurer {
     }
     if (spVariables.size > 0) {
       this.astFixup.resolveStackAddresses(
-        reduced,
+        filtered,
         (name) => this.callArgRecovery.archModel().isStackPointer(name),
         (offset) => spVariables.get(offset),
       );
@@ -558,7 +555,7 @@ export class Structurer {
       Array.from(spVariables, ([offset, name]) => [name, offset]),
     );
     this.astFixup.resolveSwiftPropertyAccessors(
-      reduced,
+      filtered,
       indirectRegister === undefined ? undefined : {
         register: indirectRegister,
         nextWord: (slot) => {
@@ -569,7 +566,10 @@ export class Structurer {
         },
       },
     );
-    this.trace("resolveSwiftPropertyAccessors", reduced);
+    this.trace("resolveSwiftPropertyAccessors", filtered);
+    // Recover implicit getter outputs before liveness can discard their ABI setup.
+    const reduced = this.prologueFilter.reduceToMeaningful(filtered);
+    this.trace("reduceToMeaningful", reduced);
     this.ifElseSynthesizer.synthesizeForwardBranches(
       reduced,
       irf.javascriptVm === "hermes",
@@ -638,6 +638,16 @@ export class Structurer {
     // default; disable with pdqe.deadcode=false to see raw statements.
     if (GlobalConfig.getBoolean("deadcode") !== false) {
       this.prologueFilter.eliminateDeadCode(reduced);
+      if (
+        this.ifElseSynthesizer.inlineReturnRegions(
+          reduced,
+          effectiveGotoInlineLimit,
+          !managedCode,
+        )
+      ) {
+        this.prologueFilter.foldReturnRegisterUses(reduced);
+        this.prologueFilter.removeCallsConsumedByReturn(reduced);
+      }
       // Drop ESIL flag writes (vf/nf/zf/cf ...) whose value is overwritten
       // before any read. Runs after structuring so the surviving flag stores
       // reflect recovered control flow; sound and local, so an unfolded flag
