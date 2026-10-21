@@ -1,8 +1,7 @@
 // src/codegen/PythonCodeGenerator.ts
-// Minimal Python backend stub implementing CodeGenerator.
-// Outputs a simple Python function signature and a placeholder body.
 
 import { CodeGenerator } from "./codegen.ts";
+import { walkAst } from "../ast/AstTraversal.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -10,12 +9,10 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
-  BreakNode,
   CallExpr,
   CastExpr,
   ConditionalExpr,
   ConstExpr,
-  ContinueNode,
   EnumConstExpr,
   ExprNode,
   FunctionNode,
@@ -33,10 +30,56 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 
+type ControlContext =
+  | { kind: "switch"; live: string }
+  | { kind: "loop"; node: LoopNode };
+
 export class PythonCodeGenerator implements CodeGenerator {
   private indent = 4;
+  private controls: ControlContext[] = [];
+  private names = new Set<string>();
+  private nextTemp = 0;
+
+  private reserveNames(root: AstNode): void {
+    walkAst(root, (node) => {
+      if (node instanceof VarRefExpr || node instanceof VariableDeclNode) {
+        this.names.add(node.name);
+      } else if (node instanceof CallExpr) {
+        for (const name of node.func.match(/[A-Za-z_]\w*/g) ?? []) {
+          this.names.add(name);
+        }
+      } else if (node instanceof FunctionNode) {
+        this.names.add(node.name);
+        for (const parameter of node.signature.parameters) {
+          this.names.add(parameter.name);
+        }
+      }
+    });
+  }
+
+  private temporary(role: string): string {
+    let name: string;
+    do name = `__reflow_switch_${this.nextTemp++}_${role}`; while (
+      this.names.has(name)
+    );
+    this.names.add(name);
+    return name;
+  }
+
+  private inControl(context: ControlContext, render: () => string): string {
+    this.controls.push(context);
+    try {
+      return render();
+    } finally {
+      this.controls.pop();
+    }
+  }
 
   generateFunction(fn: FunctionNode): string {
+    this.controls = [];
+    this.names.clear();
+    this.nextTemp = 0;
+    this.reserveNames(fn);
     const params = fn.signature.parameters.map((p) => p.name).join(", ");
     let out = `def ${fn.name}(${params}):\n`;
     const body = this.generateBlock(fn.body, 1);
@@ -49,11 +92,96 @@ export class PythonCodeGenerator implements CodeGenerator {
   }
 
   public generateBlock(block: BlockNode, indentLevel: number): string {
+    this.reserveNames(block);
     let out = "";
+    const control = this.controls[this.controls.length - 1];
     for (const stmt of block.statements) {
-      out += this.generateStatement(stmt, indentLevel) + "\n";
+      // A break can be nested in an if/block. Guard subsequent statements as
+      // well as subsequent cases, without introducing a Python loop.
+      if (control?.kind === "switch") {
+        out += `${" ".repeat(indentLevel * this.indent)}if ${control.live}:\n`;
+        out += this.suite(
+          this.generateStatement(stmt, indentLevel + 1),
+          indentLevel + 1,
+        );
+      } else {
+        out += this.generateStatement(stmt, indentLevel) + "\n";
+      }
     }
-    return out;
+    return this.suite(out, indentLevel);
+  }
+
+  private suite(code: string, indentLevel: number): string {
+    if (
+      !code.split("\n").some((line) =>
+        line.trim() && !line.trim().startsWith("#")
+      )
+    ) {
+      code += `${code && !code.endsWith("\n") ? "\n" : ""}${
+        " ".repeat(indentLevel * this.indent)
+      }pass\n`;
+    }
+    return code.endsWith("\n") ? code : code + "\n";
+  }
+
+  private generateContinue(indentLevel: number): string {
+    const pad = " ".repeat(indentLevel * this.indent);
+    let loop: ControlContext | undefined;
+    for (let i = this.controls.length - 1; i >= 0; i--) {
+      if (this.controls[i].kind === "loop") {
+        loop = this.controls[i];
+        break;
+      }
+    }
+    if (loop?.kind === "loop") {
+      if (loop.node.loopType === LoopType.For && loop.node.iter) {
+        return this.generateStatement(loop.node.iter, indentLevel) +
+          `\n${pad}continue`;
+      }
+      if (loop.node.loopType === LoopType.DoWhile) {
+        return `${pad}if not (${
+          this.generateExpression(loop.node.condition as ExprNode, indentLevel)
+        }):\n${pad}    break\n${pad}continue`;
+      }
+    }
+    return `${pad}continue`;
+  }
+
+  private generateSwitch(node: SwitchNode, indentLevel: number): string {
+    this.reserveNames(node);
+    const pad = " ".repeat(indentLevel * this.indent);
+    const value = this.temporary("value");
+    const index = this.temporary("index");
+    const live = this.temporary("live");
+    let out = `${pad}${value} = ${
+      this.generateExpression(node.expr as ExprNode, indentLevel)
+    }\n`;
+    // Resolve dispatch first, then execute ordered bodies starting at that
+    // index. This also handles fallthrough through a default in the middle.
+    const defaultIndex = node.cases.findIndex((item) =>
+      item.label === "default"
+    );
+    out += `${pad}${index} = ${defaultIndex}\n`;
+    let first = true;
+    node.cases.forEach((item, i) => {
+      if (item.label === "default") return;
+      const label = this.generateExpression(
+        new ConstExpr(item.addrRange, item.label),
+        indentLevel,
+      );
+      out += `${pad}${
+        first ? "if" : "elif"
+      } ${value} == ${label}:\n${pad}    ${index} = ${i}\n`;
+      first = false;
+    });
+    out += `${pad}${live} = True\n`;
+    return this.inControl({ kind: "switch", live }, () => {
+      node.cases.forEach((item, i) => {
+        out += `${pad}if ${live} and 0 <= ${index} <= ${i}:\n`;
+        out += this.generateBlock(item.body, indentLevel + 1);
+      });
+      return out.replace(/\n$/, "");
+    });
   }
 
   public generateStatement(node: AstNode, indentLevel: number): string {
@@ -73,10 +201,19 @@ export class PythonCodeGenerator implements CodeGenerator {
           : "";
         return `${pad}return${expr}`;
       }
-      case AstKind.Break:
-        return `${pad}break`;
+      case AstKind.Block:
+        return this.generateBlock(node as BlockNode, indentLevel).replace(
+          /\n$/,
+          "",
+        );
+      case AstKind.Break: {
+        const control = this.controls[this.controls.length - 1];
+        return control?.kind === "switch"
+          ? `${pad}${control.live} = False`
+          : `${pad}break`;
+      }
       case AstKind.Continue:
-        return `${pad}continue`;
+        return this.generateContinue(indentLevel);
       case AstKind.Label: {
         const n = node as LabelNode;
         return `${pad}# ${n.name}:`;
@@ -112,63 +249,57 @@ export class PythonCodeGenerator implements CodeGenerator {
       }
       case AstKind.Loop: {
         const n = node as LoopNode;
-        switch (n.loopType) {
-          case LoopType.While:
-            return `${pad}while ${
-              this.generateExpression(n.condition as ExprNode, indentLevel)
-            }:\n${this.generateBlock(n.body, indentLevel + 1)}`.replace(
-              /\n$/,
-              "",
-            );
-          case LoopType.DoWhile:
-            // emulate do-while with while True + break
-            return `${pad}while True:\n${
-              this.generateBlock(n.body, indentLevel + 1)
-            }${" ".repeat((indentLevel + 1) * this.indent)}if not (${
-              this.generateExpression(n.condition as ExprNode, indentLevel)
-            }):\n${" ".repeat((indentLevel + 2) * this.indent)}break`;
-          case LoopType.For: {
-            // naive translation to while, if initializer/iter present
-            const init = n.init
-              ? this.generateStatement(n.init as AstNode, indentLevel) + "\n"
-              : "";
-            const cond = n.condition
-              ? this.generateExpression(n.condition as ExprNode, indentLevel)
-              : "True";
-            const iter = n.iter
-              ? this.generateStatement(n.iter as AstNode, indentLevel + 1) +
-                "\n"
-              : "";
-            const body = this.generateBlock(n.body, indentLevel + 1) + iter;
-            return `${init}${pad}while ${cond}:\n${body}`.replace(/\n$/, "");
+        return this.inControl({ kind: "loop", node: n }, () => {
+          switch (n.loopType) {
+            case LoopType.While:
+              return `${pad}while ${
+                this.generateExpression(n.condition as ExprNode, indentLevel)
+              }:\n${this.generateBlock(n.body, indentLevel + 1)}`.replace(
+                /\n$/,
+                "",
+              );
+            case LoopType.DoWhile:
+              // emulate do-while with while True + break
+              return `${pad}while True:\n${
+                this.generateBlock(n.body, indentLevel + 1)
+              }${" ".repeat((indentLevel + 1) * this.indent)}if not (${
+                this.generateExpression(n.condition as ExprNode, indentLevel)
+              }):\n${" ".repeat((indentLevel + 2) * this.indent)}break`;
+            case LoopType.For: {
+              // Continue emits the iterator before jumping to this while header.
+              const init = n.init
+                ? this.generateStatement(n.init as AstNode, indentLevel) + "\n"
+                : "";
+              const cond = n.condition
+                ? this.generateExpression(n.condition as ExprNode, indentLevel)
+                : "True";
+              const iter = n.iter
+                ? this.generateStatement(n.iter as AstNode, indentLevel + 1) +
+                  "\n"
+                : "";
+              const body = this.generateBlock(n.body, indentLevel + 1) + iter;
+              return `${init}${pad}while ${cond}:\n${body}`.replace(/\n$/, "");
+            }
+            case LoopType.ForIn:
+              return `${pad}for ${
+                this.generateExpression(
+                  n.iterationVariable as ExprNode,
+                  indentLevel,
+                )
+              } in ${
+                this.generateExpression(n.iterable as ExprNode, indentLevel)
+              }:\n${this.generateBlock(n.body, indentLevel + 1)}`.replace(
+                /\n$/,
+                "",
+              );
           }
-          case LoopType.ForIn:
-            return `${pad}for ${
-              this.generateExpression(
-                n.iterationVariable as ExprNode,
-                indentLevel,
-              )
-            } in ${
-              this.generateExpression(n.iterable as ExprNode, indentLevel)
-            }:\n${this.generateBlock(n.body, indentLevel + 1)}`.replace(
-              /\n$/,
-              "",
-            );
-        }
-        break;
+        });
       }
-      case AstKind.Switch: {
-        // No direct switch in Python, approximate with if-elif chain comments
-        const n = node as SwitchNode;
-        const header = `${pad}# switch ${
-          this.generateExpression(n.expr as ExprNode, indentLevel)
-        }`;
-        return header;
-      }
-      case AstKind.SwitchCase: {
-        const c = node as SwitchCase;
-        return `${pad}# case ${String(c.label)}`;
-      }
+      case AstKind.Switch:
+        return this.generateSwitch(node as SwitchNode, indentLevel);
+      case AstKind.SwitchCase:
+        return this.generateBlock((node as SwitchCase).body, indentLevel)
+          .replace(/\n$/, "");
       default:
         return `${pad}# [unsupported ${AstKind[node.kind]}]`;
     }
