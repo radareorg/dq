@@ -34,6 +34,7 @@ import { CSharpCodeGenerator } from "./codegen/CSharpCodeGenerator.ts";
 import { JavaScriptCodeGenerator } from "./codegen/JavaScriptCodeGenerator.ts";
 import { CPlusPlusCodeGenerator } from "./codegen/CPlusPlusCodeGenerator.ts";
 import { ValaCodeGenerator } from "./codegen/ValaCodeGenerator.ts";
+import { SExpressionCodeGenerator } from "./codegen/StructuredCodeGenerator.ts";
 import { recoverValaSemantics } from "./semantics/Vala.ts";
 import {
   safeValaGirPath,
@@ -348,6 +349,9 @@ function decompileOne(
       lang === "vala";
   let codegen: any;
   switch (lang) {
+    case "sexp":
+      codegen = new SExpressionCodeGenerator();
+      break;
     case "vala":
       codegen = new ValaCodeGenerator(valaBindings, humanize);
       break;
@@ -437,6 +441,10 @@ function decompileOne(
       null,
       2,
     ));
+  } else if (lang === "sexp") {
+    // Machine-readable documents carry their own addresses. Never decorate
+    // them with highlighting, offset prefixes, or C helpers.
+    r2.log(code);
   } else if (options.showOffset) {
     // Non-C backends carry no line addresses: anchor on the function.
     printCode(
@@ -571,7 +579,7 @@ function pdq(arg: string): boolean {
         r2.log("pdqe.key=?      : show possible values for key");
         r2.log("pdqe.color=false : disable syntax highlighting (default on)");
         r2.log(
-          "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|dart|java|kotlin|js|csharp|vala], humanize=[true|false] (symbol cleanup; default on for cpp/swift/dart/java/kotlin/js/csharp/vala), vala.gir=path, vala.vapi=path (matching native/source method bindings), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), trycatch=[true|false] (use exception-region facts to synthesize try/catch; default on), syscalls=[true|false] (recover inline syscalls into named calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
+          "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|dart|java|kotlin|js|csharp|vala|sexp], humanize=[true|false] (symbol cleanup; default on for cpp/swift/dart/java/kotlin/js/csharp/vala), vala.gir=path, vala.vapi=path (matching native/source method bindings), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), trycatch=[true|false] (use exception-region facts to synthesize try/catch; default on), syscalls=[true|false] (recover inline syscalls into named calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
         );
         break;
       default:

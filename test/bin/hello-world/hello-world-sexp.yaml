@@ -1,0 +1,9 @@
+binary: hello-{platform}
+lang: sexp
+checks:
+  - has: "(reflow-ast"
+  - has: "(schemaVersion 1)"
+  - has: "(root (function"
+  - has: "(expr (call"
+  - has: '(value "Hello World'
+  - has: '(valueKind "integer")'
