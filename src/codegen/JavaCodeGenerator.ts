@@ -6,19 +6,18 @@
 // visible as comments. DEX method descriptors, when available, provide the
 // authoritative method name, parameter types, and return type.
 
-import { CodeGenerator } from "./codegen.ts";
 import {
-  ArrayAccessExpr,
+  JvmCodeGenerator,
+  type JvmMethodResolver,
+} from "./JvmCodeGenerator.ts";
+import {
   AssignmentNode,
   AstKind,
   AstNode,
   BinaryExpr,
   BlockNode,
   CallExpr,
-  CastExpr,
-  ConditionalExpr,
   ConstExpr,
-  EnumConstExpr,
   ExprNode,
   ExprStmtNode,
   FunctionNode,
@@ -27,14 +26,11 @@ import {
   LabelNode,
   LoopNode,
   LoopType,
-  MemberAccessExpr,
-  MemExpr,
   ReturnNode,
   SwitchCase,
   SwitchNode,
   ThrowNode,
   TryNode,
-  UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -45,9 +41,7 @@ import {
   hasMethodFlag,
   javaIdentifier,
   type JavaMethodDescriptor,
-  javaQualifiedName,
   javaSimpleClassName,
-  javaSourceType,
   jvmAllocationWrite,
   jvmConstructorCall,
   logicalArgs,
@@ -55,22 +49,11 @@ import {
   methodOwnerFromFlag,
   parseJavaMethodDescriptor,
 } from "../semantics/JavaTypes.ts";
-import { isRegisterCallTarget } from "../utils/SymbolName.ts";
 
-export type JavaMethodResolver = (addr: number) => string | undefined;
+export type JavaMethodResolver = JvmMethodResolver;
 
-export class JavaCodeGenerator implements CodeGenerator {
-  private indentSize = 4;
+export class JavaCodeGenerator extends JvmCodeGenerator {
   private returnType = "void";
-  private currentOwner = "";
-  private aliases = new Map<string, string>();
-  private variableTypes = new Map<string, string>();
-  private variableCounters = new Map<string, number>();
-
-  constructor(
-    private humanizeSymbols = true,
-    private methodResolver?: JavaMethodResolver,
-  ) {}
 
   generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
@@ -84,13 +67,13 @@ export class JavaCodeGenerator implements CodeGenerator {
     this.currentOwner = method?.owner || "";
 
     this.aliases.clear();
-    this.variableTypes.clear();
-    this.variableCounters.clear();
+    this.families.clear();
+    this.current.clear();
     const machineParams = [...(sig.parameters || [])];
     if (method && !isStatic && machineParams.length > 0) {
       const receiver = machineParams.shift()!;
       this.aliases.set(receiver.name, "this");
-      this.variableTypes.set(receiver.name, method.owner);
+      this.registerLocal(receiver.name, "this", method.owner);
     }
 
     let machineParameterIndex = 0;
@@ -104,23 +87,21 @@ export class JavaCodeGenerator implements CodeGenerator {
         const rawName = source?.name || `arg${index}`;
         const name = javaIdentifier(rawName);
         this.aliases.set(rawName, name);
-        this.variableTypes.set(rawName, type);
-        this.variableCounters.set(rawName, 0);
+        this.registerLocal(rawName, name, type);
         return `${type} ${name}`;
       })
       : machineParams.map((param, index) => {
         const rawName = param.name || `arg${index}`;
         const name = javaIdentifier(rawName);
         this.aliases.set(rawName, name);
-        const type = javaSourceType(param.type?.name);
-        this.variableTypes.set(rawName, type);
-        this.variableCounters.set(rawName, 0);
+        const type = this.sourceType(param.type?.name);
+        this.registerLocal(rawName, name, type);
         return `${type} ${name}`;
       });
 
     this.returnType = isConstructor
       ? "void"
-      : method?.returnType ?? javaSourceType(sig.returnType?.name);
+      : method?.returnType ?? this.sourceType(sig.returnType?.name);
     const name = isConstructor
       ? javaSimpleClassName(method?.owner || methodOwnerFromFlag(fn.name))
       : javaIdentifier(method?.name || methodNameFromFlag(fn.name));
@@ -174,7 +155,7 @@ export class JavaCodeGenerator implements CodeGenerator {
           : undefined;
         const allocated = receiverName ? pending.get(receiverName) : undefined;
         if (allocated) {
-          const expression = this.generateJavaMethodCall(
+          const expression = this.generateMethodCall(
             constructor.call,
             constructor.method,
           );
@@ -207,8 +188,8 @@ export class JavaCodeGenerator implements CodeGenerator {
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
         const initializer = n.initializer as ExprNode | undefined;
-        const type = this.expressionType(initializer) ??
-          javaSourceType(n.typeDesc?.name);
+        const type = this.valueType(initializer) ??
+          this.sourceType(n.typeDesc?.name);
         const name = this.declareVariable(n.name, type);
         const init = initializer
           ? ` = ${this.assignmentValue(type, initializer)}`
@@ -264,7 +245,7 @@ export class JavaCodeGenerator implements CodeGenerator {
           return this.generateVariableAssignment(
             (n.target as VarRefExpr).name,
             value,
-            this.expressionType(n.value as ExprNode),
+            this.valueType(n.value as ExprNode),
             indentLevel,
           );
         }
@@ -302,61 +283,6 @@ export class JavaCodeGenerator implements CodeGenerator {
     }
   }
 
-  public generateExpression(node: ExprNode): string {
-    switch (node.kind) {
-      case AstKind.Const:
-        return this.generateConst(node as ConstExpr);
-      case AstKind.EnumConst: {
-        const n = node as EnumConstExpr;
-        return n.enumName
-          ? `${javaQualifiedName(n.enumName)}.${javaIdentifier(n.name)}`
-          : javaIdentifier(n.name);
-      }
-      case AstKind.VarRef: {
-        const name = (node as VarRefExpr).name;
-        return this.aliases.get(name) ?? this.symbolReference(name);
-      }
-      case AstKind.MemberAccess: {
-        const n = node as MemberAccessExpr;
-        return `${this.generateExpression(n.object)}.${
-          javaIdentifier(n.member)
-        }`;
-      }
-      case AstKind.ArrayAccess: {
-        const n = node as ArrayAccessExpr;
-        return `${this.generateExpression(n.array)}[${
-          this.generateExpression(n.index)
-        }]`;
-      }
-      case AstKind.Unary: {
-        const n = node as UnaryExpr;
-        const operand = this.generateExpression(n.operand as ExprNode);
-        if (String(n.op) === "*") return `load(${operand})`;
-        if (String(n.op) === "&") return operand;
-        return `(${n.op}${operand})`;
-      }
-      case AstKind.Binary:
-        return this.generateBinary(node as BinaryExpr);
-      case AstKind.Call:
-        return this.generateCall(node as CallExpr);
-      case AstKind.Cast: {
-        const n = node as CastExpr;
-        const type = javaSourceType(n.toType?.name);
-        return `((${type}) ${this.generateExpression(n.expr as ExprNode)})`;
-      }
-      case AstKind.Deref:
-        return `load(${this.generateExpression((node as MemExpr).expr)})`;
-      case AstKind.Conditional: {
-        const n = node as ConditionalExpr;
-        return `(${this.condition(n.condition)} ? ${
-          this.generateExpression(n.whenTrue)
-        } : ${this.generateExpression(n.whenFalse)})`;
-      }
-      default:
-        return "/* unsupported expression */ null";
-    }
-  }
-
   private generateTry(n: TryNode, indentLevel: number): string {
     const pad = this.pad(indentLevel);
     let out = `${pad}try {\n${
@@ -369,7 +295,7 @@ export class JavaCodeGenerator implements CodeGenerator {
     for (const clause of clauses) {
       const type = clause.catchAll || !clause.type
         ? "Throwable"
-        : javaSourceType(clause.type);
+        : this.sourceType(clause.type);
       const body = clause.body ?? n.catchBlock;
       if (!body) continue;
       out += ` catch (${type} ${variable}) {\n${
@@ -453,7 +379,7 @@ export class JavaCodeGenerator implements CodeGenerator {
     return result;
   }
 
-  private condition(expr: ExprNode): string {
+  protected condition(expr: ExprNode): string {
     const text = this.generateExpression(expr);
     if (this.isBooleanExpression(expr)) return text;
     return `(${text}) != 0`;
@@ -461,61 +387,10 @@ export class JavaCodeGenerator implements CodeGenerator {
 
   private isBooleanExpression(expr: ExprNode): boolean {
     return isBooleanShaped(expr) ||
-      javaSourceType((expr.typeInfo as any)?.name) === "boolean";
+      this.sourceType((expr.typeInfo as any)?.name) === "boolean";
   }
 
-  private generateConst(n: ConstExpr): string {
-    if (n.literalKind === "class") {
-      return `${javaQualifiedName(String(n.value))}.class`;
-    }
-    if (typeof n.value === "string") {
-      return JSON.stringify(n.value).replace(/\u2028/g, "\\u2028").replace(
-        /\u2029/g,
-        "\\u2029",
-      );
-    }
-    const type = javaSourceType(
-      (n as any).javaType ?? (n.typeInfo as any)?.name,
-    );
-    if (type === "boolean" && (n.value === 0 || n.value === 1)) {
-      return n.value === 1 ? "true" : "false";
-    }
-    if (type === "char" && Number.isInteger(n.value)) {
-      return this.charLiteral(n.value);
-    }
-    if (type === "long" && Number.isInteger(n.value)) return `${n.value}L`;
-    if (type === "float" && Number.isFinite(n.value)) {
-      return `${Number.isInteger(n.value) ? `${n.value}.0` : n.value}f`;
-    }
-    if (type === "double" && Number.isInteger(n.value)) return `${n.value}.0`;
-    if (Number.isNaN(n.value)) return "Double.NaN";
-    if (n.value === Infinity) return "Double.POSITIVE_INFINITY";
-    if (n.value === -Infinity) return "Double.NEGATIVE_INFINITY";
-    if (
-      Number.isInteger(n.value) &&
-      (n.value > 0x7fffffff || n.value < -0x80000000)
-    ) return `${n.value}L`;
-    return String(n.value);
-  }
-
-  private charLiteral(code: number): string {
-    switch (code) {
-      case 0x27:
-        return "'\\''";
-      case 0x5c:
-        return "'\\\\'";
-      case 0x0a:
-        return "'\\n'";
-      case 0x0d:
-        return "'\\r'";
-      case 0x09:
-        return "'\\t'";
-    }
-    if (code >= 0x20 && code < 0x7f) return `'${String.fromCharCode(code)}'`;
-    return `'\\u${code.toString(16).padStart(4, "0")}'`;
-  }
-
-  private generateBinary(n: BinaryExpr): string {
+  protected generateBinary(n: BinaryExpr): string {
     // `b != 0` / `b == 0` on a boolean value is `b` / `!b`.
     if (
       (n.op === BinaryOperator.Eq || n.op === BinaryOperator.Ne) &&
@@ -561,28 +436,14 @@ export class JavaCodeGenerator implements CodeGenerator {
   }
 
   private isReferenceExpression(expr: ExprNode): boolean {
-    const type = this.expressionType(expr) ??
-      javaSourceType((expr.typeInfo as any)?.name);
+    const type = this.valueType(expr) ??
+      this.sourceType((expr.typeInfo as any)?.name);
     if (!type) return false;
     if (expr.kind === AstKind.VarRef) {
-      const known = this.variableTypes.get((expr as VarRefExpr).name);
+      const known = this.current.get((expr as VarRefExpr).name)?.type;
       if (known) return !this.isPrimitiveType(known);
     }
     return !this.isPrimitiveType(type) && type !== "Object";
-  }
-
-  private isPrimitiveType(type: string): boolean {
-    return [
-      "boolean",
-      "byte",
-      "char",
-      "short",
-      "int",
-      "long",
-      "float",
-      "double",
-      "void",
-    ].includes(type);
   }
 
   private signExtensionType(width: ExprNode): string {
@@ -594,32 +455,8 @@ export class JavaCodeGenerator implements CodeGenerator {
     return "long";
   }
 
-  private generateCall(n: CallExpr): string {
-    if (n.callee) {
-      const args = n.args.map((arg) => this.generateExpression(arg)).join(", ");
-      return `invoke(${this.generateExpression(n.callee)}${
-        args ? `, ${args}` : ""
-      })`;
-    }
-    if (n.allocationType) return this.generateAllocation(n);
-    const special = this.generateSpecialCall(n);
-    if (special !== undefined) return special;
-    if (isRegisterCallTarget(n.func)) {
-      const args = n.args.map((arg) => this.generateExpression(arg)).join(", ");
-      return `invoke(${this.symbolReference(n.func)}${
-        args ? `, ${args}` : ""
-      })`;
-    }
-
-    const method = parseJavaMethodDescriptor(n.func);
-    if (method) return this.generateJavaMethodCall(n, method);
-
-    const args = n.args.map((arg) => this.generateExpression(arg)).join(", ");
-    return `${this.callableName(n.func)}(${args})`;
-  }
-
   /** Dalvik lifter helpers with a fixed Java spelling. */
-  private generateSpecialCall(n: CallExpr): string | undefined {
+  protected generateSpecialCall(n: CallExpr): string | undefined {
     const args = n.args;
     switch (n.func) {
       case "__compare": {
@@ -651,14 +488,14 @@ export class JavaCodeGenerator implements CodeGenerator {
     }
   }
 
-  private generateAllocation(call: CallExpr): string {
+  protected generateAllocation(call: CallExpr): string {
     const descriptor = call.allocationType!;
     const args = call.args.map((arg) => this.generateExpression(arg));
     if ((call as any).arrayLiteral) {
-      const type = javaSourceType(descriptor);
+      const type = this.sourceType(descriptor);
       const element = descriptor.replace(/^\[/, "");
       const typed = call.args.map((arg) => {
-        if (arg.kind === AstKind.Const && javaSourceType(element) === "char") {
+        if (arg.kind === AstKind.Const && this.sourceType(element) === "char") {
           const code = (arg as ConstExpr).value;
           return typeof code === "number"
             ? this.charLiteral(code)
@@ -669,15 +506,15 @@ export class JavaCodeGenerator implements CodeGenerator {
       return `new ${type}{${typed.join(", ")}}`;
     }
     if ((call as any).constructed) {
-      return `new ${javaSourceType(descriptor)}(${args.join(", ")})`;
+      return `new ${this.sourceType(descriptor)}(${args.join(", ")})`;
     }
     if (descriptor.startsWith("[")) {
-      const type = javaSourceType(descriptor);
+      const type = this.sourceType(descriptor);
       const dimensions = (type.match(/\[\]/g) || []).length;
       const element = type.replace(/\[\]/g, "");
       return `new ${element}[${args[0] || "0"}]${"[]".repeat(dimensions - 1)}`;
     }
-    return `new ${javaSourceType(descriptor)}(${args.join(", ")})`;
+    return `new ${this.sourceType(descriptor)}(${args.join(", ")})`;
   }
 
   private generateAllocationStatement(
@@ -689,7 +526,7 @@ export class JavaCodeGenerator implements CodeGenerator {
     const pad = this.pad(indentLevel);
     if (statement.kind === AstKind.VariableDecl) {
       const declaration = statement as VariableDeclNode;
-      const type = javaSourceType(allocation.allocationType);
+      const type = this.sourceType(allocation.allocationType);
       const name = this.declareVariable(declaration.name, type);
       return `${pad}${type} ${name} = ${expression};`;
     }
@@ -698,7 +535,7 @@ export class JavaCodeGenerator implements CodeGenerator {
       return this.generateVariableAssignment(
         (assignment.target as VarRefExpr).name,
         expression,
-        javaSourceType(allocation.allocationType),
+        this.sourceType(allocation.allocationType),
         indentLevel,
       );
     }
@@ -714,7 +551,7 @@ export class JavaCodeGenerator implements CodeGenerator {
     indentLevel: number,
   ): string {
     const pad = this.pad(indentLevel);
-    const current = this.variableTypes.get(rawName);
+    const current = this.current.get(rawName)?.type;
     const sourceName = this.aliases.get(rawName);
     const canRedeclare = /^[vp]\d+$/i.test(rawName) &&
       type !== undefined && type !== "void" && sourceName !== "this";
@@ -729,47 +566,7 @@ export class JavaCodeGenerator implements CodeGenerator {
     return `${pad}${sourceName ?? javaIdentifier(rawName)} = ${value};`;
   }
 
-  private declareVariable(
-    rawName: string,
-    type: string,
-    nextVersion = false,
-  ): string {
-    let version = this.variableCounters.get(rawName) ?? 0;
-    if (nextVersion) version++;
-    this.variableCounters.set(rawName, version);
-    const base = javaIdentifier(rawName);
-    const name = version === 0 ? base : `${base}_${version}`;
-    this.aliases.set(rawName, name);
-    this.variableTypes.set(rawName, type);
-    return name;
-  }
-
-  private expressionType(expr: ExprNode | undefined): string | undefined {
-    if (!expr) return undefined;
-    const javaType = (expr as any).javaType;
-    if (typeof javaType === "string" && javaType) {
-      return javaSourceType(javaType);
-    }
-    if (expr.kind === AstKind.Call && (expr as CallExpr).allocationType) {
-      return javaSourceType((expr as CallExpr).allocationType);
-    }
-    if (expr.kind === AstKind.Cast) {
-      return javaSourceType((expr as CastExpr).toType?.name);
-    }
-    if (expr.kind === AstKind.Const) {
-      const constant = expr as ConstExpr;
-      if (typeof constant.value === "string") return "String";
-      const annotated = (constant.typeInfo as any)?.name;
-      if (annotated) return javaSourceType(annotated);
-      return Number.isInteger(constant.value) ? "int" : "double";
-    }
-    const annotated = (expr.typeInfo as any)?.name;
-    if (!annotated) return undefined;
-    const type = javaSourceType(annotated);
-    return type === "Object" && annotated !== "Object" ? undefined : type;
-  }
-
-  private generateJavaMethodCall(
+  protected generateMethodCall(
     call: CallExpr,
     method: JavaMethodDescriptor,
   ): string {
@@ -801,18 +598,8 @@ export class JavaCodeGenerator implements CodeGenerator {
     return `${method.owner}.${name}(${args})`;
   }
 
-  private callableName(raw: string): string {
-    let name = raw.replace(/^(?:sym\.)?(?:imp\.)?/, "");
-    if (!this.humanizeSymbols) return javaQualifiedName(name);
-    const marker = name.lastIndexOf(".method.");
-    if (marker >= 0) name = name.slice(marker + 8);
-    return javaQualifiedName(name);
-  }
-
-  private symbolReference(raw: string): string {
-    const alias = this.aliases.get(raw);
-    if (alias) return alias;
-    return javaQualifiedName(raw.replace(/^(?:sym\.)?(?:imp\.)?/, ""));
+  protected override symbolReference(raw: string): string {
+    return this.aliases.get(raw) ?? super.symbolReference(raw);
   }
 
   private assignmentValue(type: string, expr: ExprNode): string {
@@ -841,13 +628,5 @@ export class JavaCodeGenerator implements CodeGenerator {
     }
     if (hasMethodFlag(rawName, "synchronized")) modifiers.push("synchronized");
     return modifiers.length > 0 ? modifiers.join(" ") + " " : "";
-  }
-
-  private singleLineComment(text: string): string {
-    return text.replace(/[\r\n]+/g, " ").replace(/\*\//g, "* /");
-  }
-
-  private pad(indentLevel: number): string {
-    return " ".repeat(indentLevel * this.indentSize);
   }
 }
