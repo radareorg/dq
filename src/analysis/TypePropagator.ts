@@ -33,9 +33,15 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { countAst, isExpressionNode, walkAst } from "../ast/AstTraversal.ts";
+import {
+  countAst,
+  isExpressionNode,
+  rewriteExpressions,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 import {
   ArrayType,
+  BinaryOperator,
   FunctionType,
   PointerType,
   StructType,
@@ -43,6 +49,7 @@ import {
   TypeKind,
 } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/IR.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isReturnReg } from "../arch/ArchUtils.ts";
@@ -219,6 +226,50 @@ export class TypePropagator {
 
     // Set return type from Return nodes if possible
     this.inferReturnType(fn);
+    this.simplifySignExtensions(fn);
+  }
+
+  private simplifySignExtensions(fn: FunctionNode): void {
+    const sourceWidth = (node: any): number | undefined => {
+      if (
+        !(node instanceof ConstExpr) || typeof node.value !== "number" ||
+        !Number.isInteger(node.value) || node.value < 1 || node.value > 64
+      ) return undefined;
+      return node.value;
+    };
+    rewriteExpressions(fn.body, (node) => {
+      if (!(node instanceof BinaryExpr) || node.op !== BinaryOperator.SignExt) {
+        return node;
+      }
+      const width = sourceWidth(node.right);
+      if (!width) return node;
+      if (
+        node.left instanceof BinaryExpr &&
+        node.left.op === BinaryOperator.SignExt &&
+        sourceWidth(node.left.right) === width
+      ) {
+        return new BinaryExpr(
+          node.addrRange,
+          node.op,
+          node.left.left,
+          node.right,
+          node.typeInfo,
+        );
+      }
+      const value = node.left;
+      if (
+        width > 32 || !(value instanceof ConstExpr) ||
+        (typeof value.value !== "number" && typeof value.value !== "bigint") ||
+        (value.typeInfo?.name && !this.isPlainInteger(value.typeInfo)) ||
+        (value as any).floatComment || (value as any).asciiComment
+      ) return node;
+      const exact = exactInteger(value.value);
+      return exact === undefined ? node : new ConstExpr(
+        node.addrRange,
+        Number(BigInt.asIntN(width, exact)),
+        node.typeInfo,
+      );
+    });
   }
 
   private collectBlockConstraints(block: BlockNode): boolean {
