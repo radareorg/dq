@@ -1,0 +1,170 @@
+// Shared JVM rendering must retain each language's literals, types and locals.
+import { JavaCodeGenerator } from "../src/codegen/JavaCodeGenerator.ts";
+import { KotlinCodeGenerator } from "../src/codegen/KotlinCodeGenerator.ts";
+import {
+  ArrayAccessExpr,
+  AssignmentNode,
+  BlockNode,
+  CallExpr,
+  ConditionalExpr,
+  ConstExpr,
+  ExprNode,
+  ExprStmtNode,
+  FunctionNode,
+  MemberAccessExpr,
+  ReturnNode,
+  UnaryExpr,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { TypeKind, UnaryOperator } from "../src/ir/IRTypes.ts";
+
+function equal(name: string, actual: string, expected: string): void {
+  if (actual !== expected) {
+    throw new Error(`${name}\nexpected: ${expected}\nactual: ${actual}`);
+  }
+  console.log(`PASS ${name}`);
+}
+
+const range: [number, number] = [0x1000, 0x1010];
+const ref = (name: string) => new VarRefExpr(range, name);
+const literal = (value: number | string, name?: string) =>
+  new ConstExpr(range, value, name ? { name } : undefined);
+const clazz = literal("java.lang.String");
+clazz.literalKind = "class";
+const indirect = new CallExpr(range, "callback", [literal(1)]);
+indirect.callee = ref("callback");
+
+const cases: Array<[string, ExprNode, string, string]> = [
+  ["boolean", literal(1, "Z"), "true", "true"],
+  ["character", literal(39, "C"), "'\\''", "'\\''"],
+  ["long", literal(2, "J"), "2L", "2L"],
+  ["wide integer", literal(2147483648), "2147483648L", "2147483648L"],
+  ["float precision", literal(1.23456789, "F"), "1.23456789f", "1.234568f"],
+  [
+    "float infinity",
+    literal(Infinity, "F"),
+    "Double.POSITIVE_INFINITY",
+    "Float.POSITIVE_INFINITY",
+  ],
+  ["class literal", clazz, "java.lang.String.class", "String::class.java"],
+  ["string template escaping", literal("$x"), '"$x"', '"\\$x"'],
+  [
+    "array access",
+    new ArrayAccessExpr(range, ref("values"), literal(1)),
+    "values[1]",
+    "values[1]",
+  ],
+  [
+    "member access",
+    new MemberAccessExpr(range, ref("owner"), "count"),
+    "owner.count",
+    "owner.count",
+  ],
+  [
+    "bitwise not",
+    new UnaryExpr(range, UnaryOperator.BitwiseNot, ref("bits")),
+    "(~bits)",
+    "bits.inv()",
+  ],
+  ["indirect call", indirect, "invoke(callback, 1)", "callback(1)"],
+  [
+    "register call",
+    new CallExpr(range, "x0", [literal(1)]),
+    "invoke(x0, 1)",
+    "invoke(x0, 1)",
+  ],
+  [
+    "conditional",
+    new ConditionalExpr(
+      range,
+      new VarRefExpr(range, "flag", { name: "boolean" }),
+      literal(1),
+      literal(2),
+    ),
+    "(flag ? 1 : 2)",
+    "if (flag) 1 else 2",
+  ],
+];
+
+for (
+  const [Generator, column] of [[JavaCodeGenerator, 2], [
+    KotlinCodeGenerator,
+    3,
+  ]] as const
+) {
+  const generator = new Generator();
+  for (const test of cases) {
+    equal(
+      `${Generator.name} ${test[0]}`,
+      generator.generateExpression(test[1]),
+      test[column],
+    );
+  }
+
+  // A later function on the same instance must not inherit local versions.
+  const consume = () =>
+    new ExprStmtNode(range, new CallExpr(range, "consume", [ref("v0")]));
+  const write = (name: string, type: string) =>
+    new AssignmentNode(
+      range,
+      ref("v0"),
+      new CallExpr(range, name, [], { name: type }),
+    );
+  const fn = new FunctionNode(
+    range,
+    "static.reuse",
+    {
+      kind: TypeKind.Function,
+      name: "reuse",
+      returnType: { kind: TypeKind.Primitive, name: "void" },
+      parameters: [],
+    },
+    new BlockNode(range, [
+      write("readInt", "int32_t"),
+      consume(),
+      consume(),
+      write("readString", "String"),
+      consume(),
+      consume(),
+      write("readInt", "int32_t"),
+      consume(),
+      consume(),
+    ]),
+  );
+  const text = generator.generateFunction(fn);
+  const expected = column === 2
+    ? [
+      "int v0 = readInt();",
+      "String v0_1 = readString();",
+      "int v0_2 = readInt();",
+    ]
+    : ["var v0 = readInt()", "val v0_2 = readString()", "v0 = readInt()"];
+  for (const line of expected) {
+    equal(
+      `${Generator.name} recycled local ${line}`,
+      String(text.includes(line)),
+      "true",
+    );
+  }
+  fn.body = new BlockNode(range, [write("readInt", "int32_t"), consume()]);
+  equal(
+    `${Generator.name} local reset`,
+    generator.generateFunction(fn),
+    new Generator().generateFunction(fn),
+  );
+
+  // Exact descriptors skip the high slots of long/double parameters.
+  fn.name = "static.mix";
+  fn.signature.parameters = ["p0", "p1", "p2", "p3", "p4"].map((
+    name,
+  ) => ({ name, type: { kind: TypeKind.Primitive, name: "int32_t" } }));
+  fn.body = new BlockNode(range, [new ReturnNode(range, ref("p4"))]);
+  equal(
+    `${Generator.name} wide parameters and array types`,
+    new Generator(true, () => "Lexample/Test.method.mix(JD[I)[I")
+      .generateFunction(fn),
+    column === 2
+      ? "static int[] mix(long p0, double p2, int[] p4) {\n    return p4;\n}\n"
+      : "@JvmStatic\nfun mix(p0: Long, p2: Double, p4: IntArray?): IntArray = p4\n",
+  );
+}
