@@ -1,0 +1,126 @@
+// Swift metadata distinguishes verified offset zero from unavailable layouts.
+
+export {};
+
+const classes = [
+  {
+    classname: "Samples.BridgePoint",
+    lang: "swift",
+    fields: [
+      { name: "unresolved", type: "Swift.Int" },
+      { name: "x", type: "Swift.Int32", offset: 0 },
+      { name: "y", type: "Swift.Int32", offset: 4 },
+      { name: "negative", offset: -1 },
+      { name: "fractional", offset: 1.5 },
+      { name: "unsafe", offset: Number.MAX_SAFE_INTEGER + 1 },
+      { name: "text", offset: "0" },
+    ],
+    methods: [{ name: "readX()", addr: 0x1000 }],
+  },
+  {
+    classname: "Samples.BridgeBox",
+    lang: "swift",
+    fields: [{ name: "value", type: "Value" }, { name: "tag", type: "UInt8" }],
+    methods: [{ name: "readValue()", addr: 0x2000 }],
+  },
+];
+(globalThis as any).r2 = {
+  cmd(command: string) {
+    return command.trim() === "icj" ? JSON.stringify(classes) : "[]";
+  },
+};
+
+const { Radare2Client } = await import("../src/r2/Radare2Client.ts");
+const { Structurer } = await import("../src/analysis/Structurer.ts");
+const { CCodeGenerator } = await import("../src/codegen/CCodeGenerator.ts");
+const {
+  AssignExpression,
+  IRFunction,
+  IRInstruction,
+  IRMemoryRef,
+  IROpcode,
+  IRRegister,
+  MemoryExpression,
+  RegisterExpression,
+  TypeInfo,
+} = await import("../src/ir/IR.ts");
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+const client = new Radare2Client();
+const point = client.getClassFacts().find((fact) =>
+  fact.name.endsWith("BridgePoint")
+)!;
+assert(
+  "explicit zero field offset survives icj import",
+  point.fields[1].offset === 0,
+);
+assert(
+  "nonzero field offset survives icj import",
+  point.fields[2].offset === 4,
+);
+assert(
+  "missing field offsets remain unknown",
+  point.fields[0].offset === undefined,
+);
+assert(
+  "invalid field offsets are ignored",
+  point.fields.slice(3).every((field) => field.offset === undefined),
+);
+
+const metadata = {
+  getClassFacts: () => client.getClassFacts(),
+  getCallConventionRegs: () => ({ args: ["x0"], ret: "x0", self: "x20" }),
+  getRegisterProfile: () => ({
+    alias_info: [{ role_str: "A0", reg: "x0" }, { role_str: "R0", reg: "x0" }],
+    reg_info: [
+      { name: "x0", size: 64, offset: 0 },
+      { name: "x20", size: 64, offset: 1280 },
+    ],
+  }),
+};
+
+function recoverField(addr: number, offset: number): string {
+  const fn = new IRFunction("read_field", addr, TypeInfo.integer(32));
+  fn.addInstruction(
+    new IRInstruction(
+      addr,
+      addr + 4,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new RegisterExpression(new IRRegister("x0", 64)),
+        new MemoryExpression(
+          new IRMemoryRef(new IRRegister("x20", 64), offset, undefined, 1, 32),
+        ),
+      ),
+    ),
+    addr,
+  );
+  fn.addInstruction(new IRInstruction(addr + 4, addr + 8, IROpcode.Ret), addr);
+  return new CCodeGenerator().generateFunction(
+    new Structurer(metadata as any).structure(fn),
+  );
+}
+
+assert(
+  "verified zero offset recovers self.x after an unresolved field",
+  recoverField(0x1000, 0).includes("return self.x;"),
+);
+assert(
+  "verified nonzero offset recovers self.y",
+  recoverField(0x1000, 4).includes("return self.y;"),
+);
+assert(
+  "generic fields without runtime offsets do not guess self.value or self.tag",
+  !/self\.(value|tag)/.test(recoverField(0x2000, 0)),
+);
+assert(
+  "unmatched offsets remain memory accesses",
+  !recoverField(0x1000, 8).includes("self."),
+);
+
+console.log("swift-metadata: all assertions passed");

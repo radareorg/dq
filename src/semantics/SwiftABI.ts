@@ -29,17 +29,29 @@ export function decodeSwiftSmallString(
   }
 
   const tag = Number(discriminatorWord >> 56n);
-  if (tag < 0xe0 || tag > 0xef) return undefined;
+  // Native small strings use 0xA* (UTF-8) or 0xE* (known ASCII). The low
+  // nibble counts bytes, not Unicode scalars or UTF-16 code units.
+  if ((tag & 0xb0) !== 0xa0) return undefined;
   const length = tag & 0x0f;
-  const dataLength = Math.min(length, 8);
-  const tailLength = Math.max(0, length - dataLength);
-  const head = decodeInlineBytes(dataWord, dataLength, 8);
-  const tail = decodeInlineBytes(
-    discriminatorWord & ((1n << 56n) - 1n),
-    tailLength,
-    7,
-  );
-  return head !== undefined && tail !== undefined ? head + tail : undefined;
+  const payload = dataWord | ((discriminatorWord & ((1n << 56n) - 1n)) << 64n);
+  let encoded = "";
+  for (let index = 0; index < 15; index++) {
+    const byte = Number((payload >> BigInt(index * 8)) & 0xffn);
+    if (index >= length) {
+      if (byte !== 0) return undefined;
+      continue;
+    }
+    if ((tag & 0x40) !== 0 && byte >= 0x80) return undefined;
+    encoded += `%${byte.toString(16).padStart(2, "0")}`;
+  }
+  try {
+    // Decode both words together: a UTF-8 scalar may straddle their boundary.
+    // decodeURIComponent rejects malformed, overlong and surrogate encodings,
+    // and is available in the plugin runtime without a TextDecoder polyfill.
+    return decodeURIComponent(encoded);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -222,35 +234,14 @@ export function swiftABIReturnWordCount(
   return Math.ceil(type.size / wordBits);
 }
 
-function integerValue(value: number | bigint): bigint | undefined {
-  if (typeof value === "bigint") return value;
-  // An immediate above 2^53 may reach the AST as a double; its low bytes are
-  // then already lost, and decoding the rounded value simply fails the
-  // printable-byte check instead of guessing.
-  return Number.isInteger(value) ? BigInt(value) : undefined;
-}
-
 function unsignedWord(value: number | bigint): bigint | undefined {
-  const integer = integerValue(value);
-  return integer === undefined ? undefined : integer & WORD_MASK;
-}
-
-function decodeInlineBytes(
-  value: bigint,
-  length: number,
-  capacity: number,
-): string | undefined {
-  let text = "";
-  for (let index = 0; index < capacity; index++) {
-    const byte = Number((value >> BigInt(index * 8)) & 0xffn);
-    if (index >= length) {
-      if (byte !== 0) return undefined;
-      continue;
-    }
-    if (byte < 0x20 || byte > 0x7e) return undefined;
-    text += String.fromCharCode(byte);
+  if (typeof value !== "number" && typeof value !== "bigint") return undefined;
+  if (typeof value === "number" && !Number.isSafeInteger(value)) {
+    return undefined;
   }
-  return text;
+  const integer = BigInt(value);
+  if (integer < -(1n << 63n) || integer > WORD_MASK) return undefined;
+  return integer & WORD_MASK;
 }
 
 function equivalentCondition(left: ExprNode, right: ExprNode): boolean {

@@ -1,0 +1,9 @@
+# Four-byte UTF-8 scalar straddles the two inline String words.
+binary: bridge-samples-darwin-arm64.dylib
+on: darwin-arm64
+function: dbg._s13BridgeSamples14unicodeLiteralSSyF
+lang: swift
+checks:
+  - matches: '->\s*String'
+  - has: 'return "1234567🌍"'
+  - lacks: '17309363294958727729'

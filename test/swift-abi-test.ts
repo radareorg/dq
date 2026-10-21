@@ -31,11 +31,15 @@ const packed = (text: string): bigint => {
   }
   return value;
 };
+const inlineBytes = (bytes: number[], ascii: boolean): [bigint, bigint] => {
+  let payload = 0n;
+  bytes.forEach((byte, index) => payload |= BigInt(byte) << BigInt(index * 8));
+  const tag = BigInt((ascii ? 0xe0 : 0xa0) | bytes.length) << 56n;
+  return [payload & ((1n << 64n) - 1n), tag | (payload >> 64n)];
+};
 const smallString = (text: string): [bigint, bigint] => {
-  const head = packed(text.slice(0, 8));
-  const tail = packed(text.slice(8));
-  const tag = BigInt(0xe0 | text.length) << 56n;
-  return [head, tag | tail];
+  const bytes = new TextEncoder().encode(text);
+  return inlineBytes([...bytes], bytes.every((byte) => byte < 0x80));
 };
 const constant = (value: bigint): ConstExpr =>
   new ConstExpr(range, value as any);
@@ -52,9 +56,86 @@ assert(
   decodeSwiftSmallString(packed("zero"), 4) === undefined,
 );
 assert(
-  "a length mismatch is rejected",
-  decodeSwiftSmallString(packed("big"), 0xe400000000000000n) === undefined,
+  "nonzero bytes beyond the byte count are rejected",
+  decodeSwiftSmallString(packed("big"), 0xe200000000000000n) === undefined,
 );
+
+for (
+  const text of [
+    "mañana",
+    "東京🌙",
+    "1234567🌍",
+    "123456é🌙",
+    "a\0b\n\t",
+    "\uFEFFhello",
+  ]
+) {
+  const [data, tag] = smallString(text);
+  assert(
+    `decodes strict UTF-8 ${JSON.stringify(text)}`,
+    decodeSwiftSmallString(data, tag) === text,
+  );
+  assert(
+    `signed discriminator decodes ${JSON.stringify(text)}`,
+    decodeSwiftSmallString(data, BigInt.asIntN(64, tag)) === text,
+  );
+  assert(
+    `signed payload decodes ${JSON.stringify(text)}`,
+    decodeSwiftSmallString(BigInt.asIntN(64, data), tag) === text,
+  );
+}
+for (
+  const [name, bytes] of [
+    ["truncated scalar", [0xf0, 0x9f, 0x8c]],
+    ["overlong encoding", [0xc0, 0x80]],
+    ["isolated continuation", [0x80]],
+    ["UTF-16 surrogate", [0xed, 0xa0, 0x80]],
+    ["out-of-range scalar", [0xf4, 0x90, 0x80, 0x80]],
+  ] as const
+) {
+  const [data, tag] = inlineBytes([...bytes], false);
+  assert(`rejects ${name}`, decodeSwiftSmallString(data, tag) === undefined);
+}
+{
+  const [data, tag] = smallString("é");
+  assert(
+    "ASCII flag must agree with UTF-8 payload",
+    decodeSwiftSmallString(data, tag | (0x40n << 56n)) === undefined,
+  );
+  assert(
+    "unsafe Number payload is not decoded",
+    decodeSwiftSmallString(
+      Number(smallString("12345678")[0]),
+      smallString("12345678")[1],
+    ) ===
+      undefined,
+  );
+  assert(
+    "unsafe Number discriminator is not decoded",
+    decodeSwiftSmallString(packed("hi"), Number(0xe200000000000000n)) ===
+      undefined,
+  );
+  assert(
+    "nonfinite payload is not decoded",
+    decodeSwiftSmallString(Infinity, tag) === undefined,
+  );
+  assert(
+    "fractional payload is not decoded",
+    decodeSwiftSmallString(1.5, tag) === undefined,
+  );
+  assert(
+    "wider-than-word payload is not decoded",
+    decodeSwiftSmallString(data + (1n << 64n), tag) === undefined,
+  );
+  assert(
+    "wider-than-word discriminator is not decoded",
+    decodeSwiftSmallString(data, tag + (1n << 64n)) === undefined,
+  );
+  assert(
+    "unknown small-string flag combination is not decoded",
+    decodeSwiftSmallString(data, tag | (0x10n << 56n)) === undefined,
+  );
+}
 
 const arg = new ConstExpr(range, 0);
 const belowTen = new BinaryExpr(
@@ -86,6 +167,37 @@ assert(
   combineSwiftSmallStringReturn([constant(zeroData), constant(4n)]) ===
     undefined,
 );
+const [unicodeData, unicodeTag] = smallString("mañana");
+const [otherData, otherTag] = smallString("東京🌙");
+const unicodeChoice = combineSwiftSmallStringReturn([
+  new ConditionalExpr(
+    range,
+    isZero,
+    constant(unicodeData),
+    constant(otherData),
+  ),
+  new ConditionalExpr(range, isZero, constant(unicodeTag), constant(otherTag)),
+]);
+assert(
+  "paired Unicode words become one String conditional",
+  unicodeChoice instanceof ConditionalExpr &&
+    unicodeChoice.whenTrue instanceof ConstExpr &&
+    unicodeChoice.whenTrue.value === "mañana" &&
+    unicodeChoice.whenFalse instanceof ConstExpr &&
+    unicodeChoice.whenFalse.value === "東京🌙",
+);
+assert(
+  "already-decoded literal is not mistaken for a numeric word",
+  combineSwiftSmallStringReturn([
+    new ConstExpr(range, "already decoded"),
+    constant(unicodeTag),
+  ]) === undefined,
+);
+assert(
+  "nonzero unused tail bytes are rejected",
+  decodeSwiftSmallString(unicodeData, unicodeTag | (1n << 48n)) === undefined,
+);
+
 const rangedData = new ConditionalExpr(
   range,
   belowTen,

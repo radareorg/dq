@@ -847,12 +847,14 @@ export class Structurer {
       }
     }
     if (!cls?.fields) return undefined;
-    // r2 omits a zero offset in JSON; the first field with no offset sits at 0.
     const fields = cls.fields
-      .filter((f: any) => typeof f.name === "string")
+      .filter((f: any) =>
+        typeof f.name === "string" && Number.isSafeInteger(f.offset) &&
+        f.offset >= 0
+      )
       .map((f: any) => ({
         name: f.name,
-        offset: typeof f.offset === "number" ? f.offset : 0,
+        offset: f.offset,
       }));
     return fields.length ? fields : undefined;
   }

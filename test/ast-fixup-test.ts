@@ -972,10 +972,11 @@ assert(
 {
   const r: [number, number] = [0, 0];
   // Text.Storage(19279 /* "OK" */, <0xE2 discriminator>) -> Text.Storage("OK")
-  const disc = -2161727821137838080; // 0xE200000000000000 as signed
+  // Keep the complete 64-bit machine word exact, as IR immediates do.
+  const disc = -2161727821137838080n; // 0xE200000000000000 as signed
   const call = new CallExpr(r, "SwiftUI.Text.Storage", [
     new ConstExpr(r, 19279),
-    new ConstExpr(r, disc),
+    new ConstExpr(r, disc as any),
   ]);
   const stmts: any[] = [new ExprStmtNode(r, call)];
   new AstFixup().foldSwiftSmallStringArgs(stmts);
@@ -986,6 +987,16 @@ assert(
   assert(
     "the folded arg carries the decoded string",
     (call.args[0] as any).asciiComment === "OK",
+  );
+  const unsafeWords = new CallExpr(r, "SwiftUI.Text.Storage", [
+    new ConstExpr(r, 19279),
+    new ConstExpr(r, Number(disc)),
+  ]);
+  new AstFixup().foldSwiftSmallStringArgs([new ExprStmtNode(r, unsafeWords)]);
+  assert(
+    "unsafe Number words remain separate call arguments",
+    unsafeWords.args.length === 2 &&
+      (unsafeWords.args[0] as any).asciiComment === undefined,
   );
 
   // A literal longer than 8 bytes spans both words: the payload word holds

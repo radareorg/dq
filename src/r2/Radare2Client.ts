@@ -1064,7 +1064,7 @@ export class Radare2Client implements Radare2Interface {
         if (typeof f.type === "string" && f.type !== "?") {
           entry.type = entry.type ?? f.type;
         }
-        if (typeof f.offset === "number" && f.offset > 0) {
+        if (Number.isSafeInteger(f.offset) && f.offset >= 0) {
           entry.offset = entry.offset ?? f.offset;
         }
       }

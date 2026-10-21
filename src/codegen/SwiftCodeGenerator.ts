@@ -310,12 +310,12 @@ export class SwiftCodeGenerator implements CodeGenerator {
         ) {
           return `${n.value === 1}`;
         }
-        if (typeof n.value === "string") return JSON.stringify(n.value);
+        if (typeof n.value === "string") return swiftStringLiteral(n.value);
         // A decoded small-string half: the numeric value is noise, show the
         // reconstructed literal directly.
         const ascii = (n as any).asciiComment;
         if (typeof ascii === "string") {
-          return JSON.stringify(ascii);
+          return swiftStringLiteral(ascii);
         }
         const flt = (n as any).floatComment;
         if (typeof flt === "string") {
@@ -400,4 +400,36 @@ export class SwiftCodeGenerator implements CodeGenerator {
     });
     return `${receiver}.${call.member}(${args.join(", ")})`;
   }
+}
+
+/** Quote source text without turning literal backslashes into interpolation. */
+function swiftStringLiteral(value: string): string {
+  let literal = '"';
+  for (const character of value) {
+    switch (character) {
+      case '"':
+        literal += '\\"';
+        break;
+      case "\\":
+        literal += "\\\\";
+        break;
+      case "\n":
+        literal += "\\n";
+        break;
+      case "\r":
+        literal += "\\r";
+        break;
+      case "\t":
+        literal += "\\t";
+        break;
+      default: {
+        const scalar = character.codePointAt(0)!;
+        literal += scalar < 0x20 || (scalar >= 0x7f && scalar <= 0x9f) ||
+            scalar === 0x2028 || scalar === 0x2029
+          ? `\\u{${scalar.toString(16)}}`
+          : character;
+      }
+    }
+  }
+  return literal + '"';
 }

@@ -1,0 +1,12 @@
+# Both words of a conditional String return carry non-ASCII small tags.
+binary: bridge-samples-darwin-arm64.dylib
+on: darwin-arm64
+function: dbg._s13BridgeSamples13unicodeChoiceySSSiF
+lang: swift
+checks:
+  - matches: '->\s*String'
+  - has: '"mañana"'
+  - has: '"東京🌙"'
+  - matches: '\?.*:'
+  - lacks: '27424438614188397'
+  - lacks: '11524901365141839334'

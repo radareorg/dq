@@ -64,6 +64,36 @@ const r: [number, number] = [0, 0];
   );
 }
 
+// Swift literals use scalar escapes rather than JSON's unsupported forms.
+{
+  const controls = "\0\b\f\n\r\t";
+  const spelling = '"\\u{0}\\u{8}\\u{c}\\n\\r\\t"';
+  assert(
+    "control characters use valid Swift scalar escapes",
+    g.generateExpression(new ConstExpr(r, controls)) === spelling,
+  );
+  const decoded = new ConstExpr(r, 0);
+  (decoded as any).asciiComment = controls;
+  assert(
+    "decoded inline Strings share Swift escaping",
+    g.generateExpression(decoded) === spelling,
+  );
+  assert(
+    "literal backslash-u text is not rewritten as a scalar escape",
+    g.generateExpression(new ConstExpr(r, String.raw`\u0000`)) ===
+      String.raw`"\\u0000"`,
+  );
+  assert(
+    "literal interpolation marker remains literal",
+    g.generateExpression(new ConstExpr(r, String.raw`\(danger())`)) ===
+      String.raw`"\\(danger())"`,
+  );
+  assert(
+    "Unicode scalars remain readable in Swift literals",
+    g.generateExpression(new ConstExpr(r, "東京🌙")) === '"東京🌙"',
+  );
+}
+
 // Signature and types
 const sig = {
   name: "main",
