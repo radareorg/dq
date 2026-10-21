@@ -320,7 +320,8 @@ export class Structurer {
       fnNode.body.statements,
       irf,
       this.currentInsts,
-      (op) => this.mapConditionOperand(op),
+      (op) => this.exprMapper.mapOperand(op),
+      (branch) => this.instMapper.recoverBranchCondition(branch),
     );
 
     // Synthesize loops

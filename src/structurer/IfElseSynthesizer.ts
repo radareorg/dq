@@ -924,6 +924,7 @@ export class IfElseSynthesizer {
     irf: IRFunction,
     insts: IRInstruction[],
     mapOperandFn: (op: any) => any,
+    recoverBranchCondition?: (branch: IRInstruction) => any,
   ): boolean {
     const blocks = Array.from(irf.basicBlocks.values()).sort((a, b) =>
       a.addr - b.addr
@@ -976,7 +977,9 @@ export class IfElseSynthesizer {
         (inst) => inst.opcode === IROpcode.CJmp,
       );
       const condNode = branchInst
-        ? this.reconstructCondition(branchInst, insts, mapOperandFn)
+        ? recoverBranchCondition
+          ? recoverBranchCondition(branchInst)
+          : this.reconstructCondition(branchInst, insts, mapOperandFn)
         : this.recoverCondition(insts, bb.addr, mapOperandFn);
       if (!condNode) {
         this.log.debug(

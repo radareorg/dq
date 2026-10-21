@@ -1744,16 +1744,12 @@ export class InstructionMapper {
     const idx = this.ctx.currentInsts.indexOf(inst);
     if (idx < 0) return undefined;
 
-    const recovery = new ConditionRecovery(
-      this.ctx.currentInsts,
-      (op: any) => this.mapConditionOperand(inst, op),
-    );
-    const fact = recovery.branchFactAt(idx);
     const gotoNode = new GotoNode(range, target);
-    if (fact) {
+    const condition = this.recoverBranchCondition(inst);
+    if (condition) {
       return new IfNode(
         range,
-        fact.condition,
+        condition,
         new BlockNode(range, [gotoNode]),
       );
     }
@@ -1767,6 +1763,51 @@ export class InstructionMapper {
       );
     }
     return undefined;
+  }
+
+  /** Recover operands at the branch's program point, without rereading
+   * comparison inputs that changed after the flags were produced. */
+  recoverBranchCondition(branch: IRInstruction): ExprNode | undefined {
+    const insts = this.ctx.currentInsts;
+    const index = insts.indexOf(branch);
+    if (index < 0) return undefined;
+    const fact = new ConditionRecovery(
+      insts,
+      (op) => this.mapConditionOperand(branch, op),
+    ).branchFactAt(index);
+    if (fact) {
+      const between = insts.slice(fact.cmpIdx + 1, index);
+      const blocks = this.ctx.instructionBlocks;
+      const block = blocks?.get(branch.addr);
+      if (
+        !between.some((inst) =>
+          instructionHasUnknownEffect(inst) || inst.unlifted?.length ||
+          inst.isCall() || inst.isJump() || inst.isReturn() || inst.setsFlags ||
+          inst.opcode === IROpcode.Cmp ||
+          this.writtenRegisters(inst).some((name) =>
+            this.ctx.callArgRecovery.isFlagRegister(name)
+          )
+        ) &&
+        (fact.cmpIdx === index || this.parseCmp(fact.cmp) !== undefined) &&
+        (!blocks ||
+          block !== undefined &&
+            insts.slice(fact.cmpIdx, index).every((inst) =>
+              blocks.get(inst.addr) === block
+            )) &&
+        !this.readsRewrittenBefore(
+          fact.condition,
+          insts,
+          fact.cmpIdx,
+          -1,
+          index,
+        )
+      ) {
+        return fact.condition;
+      }
+    }
+    return branch.expr instanceof ConditionalEffectExpression
+      ? this.ctx.exprMapper.mapExpr(branch.expr.condition)
+      : undefined;
   }
 
   mapConditionOperand(branch: IRInstruction, op: any): ExprNode {
@@ -1792,7 +1833,23 @@ export class InstructionMapper {
       ) break;
       if (this.writesRegisterView(prev, regName)) break;
       if (prev.opcode === IROpcode.Call || prev.isCall()) {
-        return this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
+        const call = this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
+        const arch = this.ctx.callArgRecovery.archModel();
+        const storage = call.returnStorage ??
+          arch.returnStorageForType(call.typeInfo);
+        if (
+          !storage || !arch.sameRegister(storage, regName) ||
+          call.typeInfo?.size &&
+            call.typeInfo.size !== arch.registerBitWidth(regName) ||
+          this.readsRewrittenBefore(
+            call,
+            this.ctx.currentInsts,
+            i,
+            instructionExprs(prev).length - 1,
+            idx,
+          )
+        ) break;
+        return call;
       }
     }
     return this.ctx.exprMapper.mapOperand(op);
