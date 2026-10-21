@@ -28,6 +28,7 @@ export class Config {
     "debug": "error", // info for debug tests
     "passes": "ConstProp",
     "lang": "C",
+    "color": true,
     "vala.gir": "",
     "vala.vapi": "",
     "analysis.reachingdefs": true,
@@ -59,6 +60,7 @@ export class Config {
     ],
     "passes": ["ConstProp", "MemLift", "DCE"],
     "humanize": ["true", "false"],
+    "color": ["true", "false"],
     "dart.smi": ["true", "false"],
     "deadcode": ["true", "false"],
     "elide.arc": ["true", "false"],

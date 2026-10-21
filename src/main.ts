@@ -60,6 +60,7 @@ import {
 
 const log = new Logger("main");
 declare var r2: R2Pipe;
+declare function b64(text: string): string;
 
 interface DecompilerOptions {
   targetAddr?: number;
@@ -419,7 +420,7 @@ function decompileOne(
         return `${prefix} ${line}`;
       })
       .join("\n");
-    r2.log(out);
+    printCode(out);
     exportIfEnabled(astFn, r2Client);
     return;
   }
@@ -438,7 +439,7 @@ function decompileOne(
     ));
   } else if (options.showOffset) {
     // Non-C backends carry no line addresses: anchor on the function.
-    r2.log(
+    printCode(
       code
         .replace(/\n$/, "")
         .split("\n")
@@ -447,19 +448,31 @@ function decompileOne(
     );
   } else if (options.addCHelpers) {
     // Add C helpers around the code
-    r2.log(
+    printCode([
       `/* C helpers for function ${irFn.name} @ 0x${irFn.addr.toString(16)} */`,
-    );
-    r2.log("#include <stdint.h>");
-    r2.log("#include <stdlib.h>");
-    r2.log("\n");
-    r2.log(code);
-    r2.log("\n/* End of helpers */");
+      "#include <stdint.h>",
+      "#include <stdlib.h>",
+      "\n",
+      code,
+      "\n/* End of helpers */",
+    ].join("\n"));
   } else {
     // Default output format
-    r2.log(code);
+    printCode(code);
   }
   exportIfEnabled(astFn, r2Client);
+}
+
+function printCode(code: string): void {
+  if (
+    GlobalConfig.getBoolean("color") !== false &&
+    Number(r2.cmd("e scr.color").trim()) > 0
+  ) {
+    // Encode source so strings and symbols cannot become r2 commands.
+    r2.log(r2.cmd(`?e: ${b64(code)}~:))`));
+  } else {
+    r2.log(code);
+  }
 }
 
 function exportIfEnabled(astFn: any, r2: Radare2Client): void {
@@ -556,6 +569,7 @@ function pdq(arg: string): boolean {
         r2.log("pdqe.key        : show value for key");
         r2.log("pdqe.key=value  : set value for key");
         r2.log("pdqe.key=?      : show possible values for key");
+        r2.log("pdqe.color=false : disable syntax highlighting (default on)");
         r2.log(
           "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|dart|java|kotlin|js|csharp|vala], humanize=[true|false] (symbol cleanup; default on for cpp/swift/dart/java/kotlin/js/csharp/vala), vala.gir=path, vala.vapi=path (matching native/source method bindings), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), trycatch=[true|false] (use exception-region facts to synthesize try/catch; default on), syscalls=[true|false] (recover inline syscalls into named calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
         );

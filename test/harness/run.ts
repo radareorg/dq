@@ -120,6 +120,8 @@ async function decompile(
     Deno.env.get("R2") || "r2",
     "-e",
     "bin.relocs.apply=true",
+    "-e",
+    "scr.color=0",
     "-i",
     pluginPath,
     "-q",
