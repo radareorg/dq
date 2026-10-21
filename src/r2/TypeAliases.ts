@@ -9,3 +9,15 @@ export function typeAliasesFromStore(store: string): Map<string, string> {
   }
   return aliases;
 }
+
+/** DWARF's exact function-start address to type-store key association. */
+export function functionTypeLinksFromStore(store: string): Map<number, string> {
+  const links = new Map<number, string>();
+  for (const line of store.split("\n")) {
+    const match = /^fcnlink\.([0-9a-fA-F]{1,16})=([A-Za-z_]\w*)$/.exec(line);
+    if (!match) continue;
+    const address = Number(BigInt(`0x${match[1]}`));
+    if (Number.isSafeInteger(address)) links.set(address, match[2]);
+  }
+  return links;
+}

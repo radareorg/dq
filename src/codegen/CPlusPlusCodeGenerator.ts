@@ -419,13 +419,10 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     return value === "unknown" ? "std::uintptr_t" : value;
   }
 
-  private parameterDeclaration(type: string, name: string): string {
-    if (/\(\s*\*\s*\)/.test(type)) {
-      return type.replace(/\(\s*\*\s*\)/, `(*${name})`);
-    }
+  protected override parameterDeclaration(type: string, name: string): string {
     const array = type.match(/^(.*?)(\s*\[[^\]]*\])$/);
     if (array) return `${array[1].trim()} ${name}${array[2]}`;
-    return `${type} ${name}`;
+    return super.parameterDeclaration(type, name);
   }
 
   private singleLine(text: string): string {

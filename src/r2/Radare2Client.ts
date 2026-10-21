@@ -12,7 +12,15 @@
 // -----------------------------------------------------------------------------
 
 import { structsFromTypeStore } from "../structurer/TypedMemoryAccess.ts";
-import { typeAliasesFromStore } from "./TypeAliases.ts";
+import {
+  functionTypeLinksFromStore,
+  typeAliasesFromStore,
+} from "./TypeAliases.ts";
+import {
+  nativePrototypeGprTypes,
+  type NativeSourcePrototype,
+  nativeSourcePrototype,
+} from "./NativePrototype.ts";
 import { R2Pipe } from "../r2pipe.ts";
 declare var r2: R2Pipe;
 // import * as r2pipe from "../r2pipe.ts";
@@ -96,6 +104,8 @@ export class Radare2Client implements Radare2Interface {
   private _functionTypes: any;
   private _functionTypeMap = new Map<string, any>();
   private _typeAliases?: Map<string, string>;
+  private _typeStore?: string;
+  private _functionTypeLinks?: Map<number, string>;
   private _structs: any;
   private _enums: any;
   private _enumReverse = new Map<number | string, string>();
@@ -614,12 +624,53 @@ export class Radare2Client implements Radare2Interface {
         addr,
         this.overlayCPlusPlusFunctionSignature(
           addr,
-          this.overlayJNIFunctionSignature(addr, raw),
+          this.overlayJNIFunctionSignature(
+            addr,
+            this.overlayNativeSourceSignature(addr, raw),
+          ),
         ),
       ),
     );
     cache.set(addr, result);
     return result;
+  }
+
+  /** Preserve address-bound source parameters omitted by machine liveness. */
+  private overlayNativeSourceSignature(addr: number, signature: any): any {
+    if (!/^(?:c|c\+\+|cpp|cxx|objc|objective-c)$/i.test(this.getBinLang())) {
+      return signature;
+    }
+    const rows = this.cmdJson(`afij @ 0x${addr.toString(16)}`);
+    const row = Array.isArray(rows) ? rows[0] : undefined;
+    const linked = this.addressLinkedFunctionType(addr);
+    const source: NativeSourcePrototype | undefined =
+      linked && typeof linked.ret === "string" && Array.isArray(linked.args) &&
+        linked.args.every((arg: any) =>
+          typeof arg?.name === "string" && typeof arg?.type === "string"
+        )
+        ? linked
+        : nativeSourcePrototype(row, addr);
+    if (!source) return signature;
+    const bits = Number(this.cmdJson("ij")?.bin?.bits);
+    if (
+      !nativePrototypeGprTypes(
+        source,
+        bits,
+        (name) => this.getTypeAlias(name),
+        (name) => this.getBaseTypeSizes().get(name),
+      )
+    ) return signature;
+    const registers = this.getCallConventionRegs(addr)?.args;
+    if (!registers || source.args.length > registers.length) return signature;
+    return {
+      ...(signature || {}),
+      name: source.name,
+      ret: source.ret,
+      argc: source.args.length,
+      args: source.args.map((arg, index) => ({ ...arg, cc: registers[index] })),
+      reflowExactSignature: true,
+      reflowNativeSourceSignature: true,
+    };
   }
 
   /**
@@ -2035,9 +2086,22 @@ export class Radare2Client implements Radare2Interface {
   getTypeAlias(name: string): string | undefined {
     if (!/^[A-Za-z_]\w*$/.test(name)) return undefined;
     if (!this._typeAliases) {
-      this._typeAliases = typeAliasesFromStore(this.cmd("k anal/types/*"));
+      this._typeAliases = typeAliasesFromStore(this.typeStore());
     }
     return this._typeAliases.get(name);
+  }
+
+  private typeStore(): string {
+    return this._typeStore ??= this.cmd("k anal/types/*");
+  }
+
+  /** Resolve r2's existing DWARF address link without guessing its sanitized key. */
+  private addressLinkedFunctionType(addr: number): any {
+    if (!Number.isSafeInteger(addr) || addr < 0) return undefined;
+    this.getFunctionTypesJson();
+    this._functionTypeLinks ??= functionTypeLinksFromStore(this.typeStore());
+    const key = this._functionTypeLinks.get(addr);
+    return key ? this._functionTypeMap.get(key) : undefined;
   }
 
   /** Lookup a function type by name (using loaded tfj). */
@@ -2066,6 +2130,8 @@ export class Radare2Client implements Radare2Interface {
     this.getFunctionTypesJson();
     const m = this._functionTypeMap;
     if (typeof name === "number") {
+      const linked = this.addressLinkedFunctionType(name);
+      if (linked) return linked;
       // try to resolve name from address
       const nm = this.getNameAt?.(name);
       return nm ? this.resolveFunctionType(m, nm) : null;

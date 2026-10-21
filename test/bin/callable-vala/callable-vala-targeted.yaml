@@ -1,0 +1,10 @@
+# C/DWARF proves both callback arguments, not a Vala association. Keep context.
+binary: callable-vala-darwin-arm64.dylib
+on: darwin-arm64
+function: dbg.apply_delegate
+lang: c
+checks:
+  - has: 'Transform transform'
+  - has: 'gpointer transform_target'
+  - has: 'transform(value, transform_target)'
+  - lacks: '(*x8)'

@@ -382,12 +382,33 @@ export function recoverNativeCallable(
   const argument = (position: number, type?: TypeInfo) => {
     let register = registers[position];
     if (!register) return undefined;
+    const fullRegister = register;
     if (type && !type.isPointer && type.size < bits) {
       register = [...ctx.arch.aliasesOf(register)].find((alias) =>
         ctx.arch.registerBitWidth(alias) === type.size
       ) ?? "";
     }
-    return register ? origin(ctx, register, index) : undefined;
+    const value = register ? origin(ctx, register, index) : undefined;
+    if (value || register === fullRegister || !type) return value;
+    // Full-width moves also copy their low integer view. Project only when
+    // the frozen source parameter already has the requested source width;
+    // a wider numeric source would require an explicit conversion instead.
+    const full = origin(ctx, fullRegister, index);
+    if (full instanceof ConstantExpression) return full;
+    const parameter = entryParameter(full, ctx);
+    const declared = parameter &&
+      nativeType(String(parameter.type?.name ?? parameter.type), ctx);
+    if (
+      !(full instanceof RegisterExpression) || !declared ||
+      declared.isPointer || declared.size !== type.size
+    ) return undefined;
+    const low = [...ctx.arch.aliasesOf(full.register.name)].find((alias) =>
+      ctx.arch.registerBitWidth(alias) === type.size
+    );
+    if (!low) return undefined;
+    const projected = new IRRegister(low, type.size);
+    projected.entry = true;
+    return new RegisterExpression(projected);
   };
   const target = ctx.fact.target;
   const targetValue = ctx.arch.isRegister(target)
@@ -509,7 +530,13 @@ export function recoverNativeCallable(
     .replace(/\b(?:const|volatile|class|struct)\b/g, "").replace(/[&*]/g, "")
     .trim();
   if (!receiver || owner !== method.owner) return undefined;
-  const prototype = ctx.r2?.getFunctionType?.(ctx.fact.targetAddr!);
+  const fromTypes = ctx.r2?.getFunctionType?.(ctx.fact.targetAddr!);
+  const fromSource = !fromTypes?.ret || fromTypes.ret === "void"
+    ? ctx.r2?.getFunctionSignature?.(ctx.fact.targetAddr!)
+    : undefined;
+  const prototype = fromSource?.reflowNativeSourceSignature
+    ? fromSource
+    : fromTypes;
   const resultType = prototype?.ret && nativeType(prototype.ret, ctx);
   const types = method.parameterTypes.map((type) => nativeType(type, ctx));
   if (

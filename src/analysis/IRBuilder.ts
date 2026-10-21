@@ -521,6 +521,11 @@ export class IRBuilder {
 
   /** Preserve JNI typedef semantics before falling back to ordinary C types. */
   private signatureTypeInfo(type: unknown): TypeInfo | undefined {
+    // Parenthesized code-pointer declarators cannot be reconstructed by
+    // counting stars: that changes long (*)(long) into long ()(long) *.
+    if (typeof type === "string" && /\(\s*[*^]+\s*\)\s*\(/.test(type)) {
+      return new TypeInfo(type.trim(), this.arch.stackSlotSize() * 8, true);
+    }
     return jniTypeInfo(type, this.arch.stackSlotSize() * 8) ??
       (typeof type === "string" ? typeInfoFromCType(type) : undefined);
   }

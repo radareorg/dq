@@ -63,7 +63,7 @@ export class CCodeGenerator implements CodeGenerator {
     const sig = fn.signature as FunctionType;
     const retType = sig.returnType.name;
     const params = sig.parameters
-      .map((p) => `${p.type.name} ${p.name}`)
+      .map((p) => this.parameterDeclaration(p.type.name, p.name))
       .join(", ");
     let out = `${retType} ${this.cIdentifier(fn.name)}(${params}) {\n`;
 
@@ -72,6 +72,13 @@ export class CCodeGenerator implements CodeGenerator {
 
     out += `}\n`;
     return out;
+  }
+
+  protected parameterDeclaration(type: string, name: string): string {
+    const codePointer = /\(\s*([*^]+)\s*\)/;
+    return codePointer.test(type)
+      ? type.replace(codePointer, (_, pointer) => `(${pointer}${name})`)
+      : `${type} ${name}`;
   }
 
   /**

@@ -1,0 +1,8 @@
+binary: callable-cpp-darwin-arm64.dylib
+on: darwin-arm64
+function: dbg.apply_function_pointer
+lang: cpp
+checks:
+  - has: 'long (*transform)(long)'
+  - has: 'transform(value)'
+  - lacks: '(*x8)'

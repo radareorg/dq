@@ -1,0 +1,8 @@
+binary: callable-objc-darwin-arm64.dylib
+on: darwin-arm64
+function: dbg.apply_block
+lang: objc
+checks:
+  - has: 'LongTransform transform'
+  - has: 'transform(value)'
+  - lacks: '(*x8)'

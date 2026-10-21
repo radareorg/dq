@@ -436,3 +436,25 @@ for (const bits of [32, 64]) {
     ) === undefined,
   );
 }
+
+{
+  const f = fixture();
+  f.params.splice(1, 1, {
+    name: "transform_target",
+    type: f.pointer("void*"),
+    storage: f.names[1],
+  }, { name: "value", type: f.integer, storage: f.names[2] });
+  f.aliases.set("Transform", "int (*)(int, void *)");
+  const code = f.assign(f.names[6], f.register(f.names[0]));
+  const argument = f.assign(f.names[0], f.register(f.names[2]));
+  assert(
+    "real Vala full-register move preserves low gint source view",
+    recoverNativeCallable(f.context([code, argument]), f.call)?.args.map(String)
+      .join() === "value,transform_target",
+  );
+  f.params[2].type = new TypeInfo("long", 64);
+  assert(
+    "projecting a full move cannot omit a wide-to-narrow source conversion",
+    recoverNativeCallable(f.context([code, argument]), f.call) === undefined,
+  );
+}

@@ -1,0 +1,9 @@
+binary: callable-vala-darwin-arm64.dylib
+on: darwin-arm64
+function: dbg.apply_plain_delegate
+lang: c
+checks:
+  - has: 'PlainTransform transform'
+  - has: 'transform(value)'
+  - lacks: 'transform_target'
+  - lacks: '(*x8)'
