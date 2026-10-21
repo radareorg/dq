@@ -1,4 +1,4 @@
-import { R2Pipe } from "src/r2pipe";
+import { R2Pipe } from "../r2pipe";
 
 declare global {
   /**
