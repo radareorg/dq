@@ -7,6 +7,7 @@ import {
   AstKind,
   AstNode,
   BinaryExpr,
+  BlockNode,
   CallExpr,
   ConstExpr,
   ExprNode,
@@ -22,6 +23,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import {
   astChildren,
+  childStatementLists,
   containsCall,
   forEachStatementList,
   replaceVariableReads,
@@ -399,28 +401,80 @@ export class PrologueEpilogueFilter {
   }
 
   foldCallResultsIntoAssignments(stmts: AstNode[]): void {
+    const calls = new Map<number, number>();
+    walkAst(stmts, (node) => {
+      if (node instanceof CallExpr) {
+        calls.set(node.addrRange[0], (calls.get(node.addrRange[0]) ?? 0) + 1);
+      }
+    });
+    this.foldCallResultsWithLiveOut(stmts, new Set(), calls);
+  }
+
+  private foldCallResultsWithLiveOut(
+    stmts: AstNode[],
+    liveOut: ReadonlySet<string>,
+    calls: ReadonlyMap<number, number>,
+  ): void {
     // Structuring moves straight-line instruction runs into nested blocks.
-    // Fold each block independently so a typed call result is not lost just
-    // because the call lives inside an if/loop/switch.
-    for (const stmt of stmts) {
-      if (stmt instanceof IfNode) {
-        this.foldCallResultsIntoAssignments(stmt.thenBlock.statements);
-        if (stmt.elseBlock) {
-          this.foldCallResultsIntoAssignments(stmt.elseBlock.statements);
-        }
-      } else if (stmt instanceof LoopNode) {
-        this.foldCallResultsIntoAssignments(stmt.body.statements);
-      } else if (stmt instanceof SwitchNode) {
-        for (const switchCase of stmt.cases) {
-          this.foldCallResultsIntoAssignments(switchCase.body.statements);
-        }
-      } else if (stmt instanceof TryNode) {
-        this.foldCallResultsIntoAssignments(stmt.tryBlock.statements);
-        if (stmt.catchBlock) {
-          this.foldCallResultsIntoAssignments(stmt.catchBlock.statements);
-        }
-        if (stmt.finallyBlock) {
-          this.foldCallResultsIntoAssignments(stmt.finallyBlock.statements);
+    // Keep continuation reads when descending: an arm's last call may supply
+    // a return in its parent, rather than a statement in the same arm.
+    for (let index = 0; index < stmts.length; index++) {
+      const stmt = stmts[index];
+      const children = childStatementLists(stmt);
+      if (children.length === 0) continue;
+      const reads = new Set(liveOut);
+      this.collectReadNames(stmts.slice(index + 1), reads);
+      if (
+        stmt instanceof LoopNode || stmt instanceof SwitchNode ||
+        stmt instanceof TryNode
+      ) {
+        // Iterations, fallthrough and exceptional continuations may read a
+        // result in another child. Retaining an extra definition is safe.
+        this.collectReadNames(stmt, reads);
+      }
+      for (const child of children) {
+        this.foldCallResultsWithLiveOut(child, reads, calls);
+      }
+      if (
+        stmt instanceof IfNode && !stmt.elseBlock &&
+        stmt.condition instanceof BinaryExpr &&
+        stmt.condition.op === "!="
+      ) {
+        const condition = stmt.condition;
+        const tested = condition.left instanceof VarRefExpr &&
+            condition.right instanceof ConstExpr && condition.right.value === 0
+          ? condition.left
+          : condition.right instanceof VarRefExpr &&
+              condition.left instanceof ConstExpr && condition.left.value === 0
+          ? condition.right
+          : undefined;
+        if (
+          tested && this.arch.isRegister(tested.name) &&
+          this.arch.registerBank(tested.name) === "gpr" &&
+          this.arch.registerBitWidth(tested.name) ===
+            this.arch.registerBitWidth(
+              this.arch.canonicalRegister(tested.name),
+            ) &&
+          [...this.arch.aliasesOf(tested.name)].some((name) =>
+            reads.has(name)
+          ) &&
+          stmt.thenBlock.statements.some(
+            (node) =>
+              node instanceof AssignmentNode &&
+              node.target instanceof VarRefExpr &&
+              this.arch.registerWriteDefines(node.target.name, tested.name),
+          )
+        ) {
+          // On the skipped edge the tested physical value is exactly zero.
+          // Preserve that edge value before register writes in the other arm
+          // turn the shared result into a local variable during input renaming.
+          stmt.elseBlock = new BlockNode(stmt.addrRange, [
+            new AssignmentNode(
+              tested.addrRange,
+              new VarRefExpr(tested.addrRange, tested.name),
+              new ConstExpr(tested.addrRange, 0),
+            ),
+          ]);
         }
       }
     }
@@ -435,6 +489,15 @@ export class PrologueEpilogueFilter {
       const call = expr as CallExpr;
       if (String(call.typeInfo?.name || "").toLowerCase() === "void") continue;
       const aliases = this.callResultAliases(call);
+      if (
+        [...aliases].some((alias) => liveOut.has(alias)) &&
+        (calls.get(call.addrRange[0]) ?? 0) === 1
+      ) {
+        // The result also escapes this block. Define it before any local
+        // consumers; folding into just one of them would strand the others.
+        this.anchorCallResult(stmts, i, call);
+        continue;
+      }
       const removeIdx = new Set<number>([i]);
       const deferredAliasCopies: AssignmentNode[] = [];
       let folded = false;

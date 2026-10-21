@@ -1,0 +1,242 @@
+import {
+  AssignmentNode,
+  AstNode,
+  BinaryExpr,
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+  IfNode,
+  LoopNode,
+  LoopType,
+  MemExpr,
+  ReturnNode,
+  SwitchCase,
+  SwitchNode,
+  TryNode,
+  VariableDeclNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { countAst } from "../src/ast/AstTraversal.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { TypeInfo } from "../src/ir/IR.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+const range: [number, number] = [0x1000, 0x1004];
+const arch = ArchModel.fromRegisterProfile({
+  alias_info: [{ role_str: "R0", reg: "x0" }],
+  reg_info: [
+    { name: "x0", size: 64, offset: 0, type_str: "gpr" },
+    { name: "w0", size: 32, offset: 0, type_str: "gpr" },
+    { name: "x8", size: 64, offset: 64, type_str: "gpr" },
+  ],
+});
+const filter = new PrologueEpilogueFilter(arch);
+const ref = (name: string) => new VarRefExpr(range, name);
+function producer(type = TypeInfo.integer(32)): CallExpr {
+  const call = new CallExpr(range, "check_value", []);
+  call.returnStorage = "x0";
+  call.typeInfo = type;
+  return call;
+}
+
+{
+  const call = producer();
+  const block = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  filter.foldCallResultsIntoAssignments([
+    block,
+    new ReturnNode(range, ref("w0")),
+  ]);
+  assert(
+    "plain nested blocks preserve live-out results",
+    block.statements[0] instanceof AssignmentNode,
+  );
+}
+{
+  const call = producer();
+  const body = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  const loop = new LoopNode(
+    range,
+    LoopType.DoWhile,
+    undefined,
+    ref("w0"),
+    undefined,
+    body,
+  );
+  filter.foldCallResultsIntoAssignments([loop]);
+  assert(
+    "loop conditions consume the call's saved result",
+    body.statements[0] instanceof AssignmentNode,
+  );
+}
+{
+  const call = producer();
+  const first = new SwitchCase(
+    range,
+    0,
+    new BlockNode(range, [new ExprStmtNode(range, call)]),
+  );
+  const second = new SwitchCase(
+    range,
+    1,
+    new BlockNode(range, [new ReturnNode(range, ref("w0"))]),
+  );
+  filter.foldCallResultsIntoAssignments([
+    new SwitchNode(range, ref("choice"), [first, second]),
+  ]);
+  assert(
+    "switch fallthrough preserves a result used by another case",
+    first.body.statements[0] instanceof AssignmentNode,
+  );
+}
+{
+  const call = producer();
+  const body = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  const finallyBlock = new BlockNode(range, [
+    new ExprStmtNode(
+      range,
+      new CallExpr([0x2000, 0x2004], "consume", [ref("w0")]),
+    ),
+  ]);
+  filter.foldCallResultsIntoAssignments([
+    new TryNode(range, body, undefined, undefined, finallyBlock),
+  ]);
+  assert(
+    "finally continuations retain a call's result",
+    body.statements[0] instanceof AssignmentNode,
+  );
+}
+{
+  const call = producer();
+  const body = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  const stmts = [
+    new IfNode(range, ref("enabled"), body),
+    new ReturnNode(range, call),
+  ];
+  filter.foldCallResultsIntoAssignments(stmts);
+  assert(
+    "a previously recovered call expression does not get another result assignment",
+    body.statements[0] instanceof ExprStmtNode,
+  );
+}
+for (const result of ["x0", "w0"]) {
+  const call = producer();
+  const arm = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  const stmts = [
+    new IfNode(range, ref("enabled"), arm),
+    new ReturnNode(range, ref(result)),
+  ];
+  filter.foldCallResultsIntoAssignments(stmts);
+  assert(
+    `conditional call defines its ${result} live-out result`,
+    arm.statements[0] instanceof AssignmentNode &&
+      arm.statements[0].value === call &&
+      arm.statements[0].target instanceof VarRefExpr &&
+      arm.statements[0].target.name === "x0",
+  );
+  assert(
+    "live-out preservation evaluates the conditional call once",
+    countAst(stmts, (node) => node === call) === 1,
+  );
+}
+for (const destination of ["copy", "store", "declaration"]) {
+  const call = producer();
+  const use = destination === "copy"
+    ? new AssignmentNode(range, ref("x8"), ref("x0"))
+    : destination === "store"
+    ? new AssignmentNode(range, new MemExpr(range, ref("output")), ref("w0"))
+    : new VariableDeclNode(
+      range,
+      "saved",
+      TypeInfo.integer(32) as any,
+      ref("w0"),
+    );
+  const body = new BlockNode(range, [new ExprStmtNode(range, call), use]);
+  const stmts = [
+    new IfNode(range, ref("enabled"), body),
+    new ReturnNode(range, ref("w0")),
+  ];
+  filter.foldCallResultsIntoAssignments(stmts);
+  assert(
+    `local ${destination} and outer return share the original call definition`,
+    body.statements[0] instanceof AssignmentNode &&
+      body.statements[0].value === call && body.statements[1] === use &&
+      countAst(stmts, (node) => node === call) === 1,
+  );
+}
+for (
+  const [tested, result, op, restoresZero] of [
+    ["x0", "x0", BinaryOperator.Ne, true],
+    ["x0", "w0", BinaryOperator.Ne, true],
+    ["w0", "x0", BinaryOperator.Ne, false],
+    ["x8", "x0", BinaryOperator.Ne, false],
+    ["x0", "x0", BinaryOperator.Eq, false],
+  ] as const
+) {
+  const call = producer();
+  const arm = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  const guarded = new IfNode(
+    range,
+    new BinaryExpr(range, op, ref(tested), new ConstExpr(range, 0)),
+    arm,
+  );
+  filter.foldCallResultsIntoAssignments([
+    guarded,
+    new ReturnNode(range, ref(result)),
+  ]);
+  const edge = guarded.elseBlock?.statements[0];
+  assert(
+    `zero edge is proven for ${tested} ${op} 0 / return ${result}`,
+    restoresZero
+      ? edge instanceof AssignmentNode && edge.target instanceof VarRefExpr &&
+        edge.target.name === tested && edge.value instanceof ConstExpr &&
+        edge.value.value === 0
+      : guarded.elseBlock === undefined,
+  );
+}
+{
+  const call = producer();
+  const inner = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  const outer = new BlockNode(range, [
+    new IfNode(range, ref("second"), inner),
+  ]);
+  const stmts: AstNode[] = [
+    new IfNode(range, ref("first"), outer),
+    new ReturnNode(range, ref("w0")),
+  ];
+  filter.foldCallResultsIntoAssignments(stmts);
+  assert(
+    "nested branches retain outer live-out reads",
+    inner.statements[0] instanceof AssignmentNode,
+  );
+}
+{
+  const call = producer();
+  const arm = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  const stmts = [
+    new IfNode(range, ref("enabled"), arm),
+    new ReturnNode(range, new ConstExpr(range, 7)),
+  ];
+  filter.foldCallResultsIntoAssignments(stmts);
+  assert(
+    "unused nested call results stay plain calls",
+    arm.statements[0] instanceof ExprStmtNode,
+  );
+}
+{
+  const call = producer(new TypeInfo("void", 0));
+  const arm = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  filter.foldCallResultsIntoAssignments([
+    new IfNode(range, ref("enabled"), arm),
+    new ReturnNode(range, ref("x0")),
+  ]);
+  assert(
+    "void calls do not invent a live-out definition",
+    arm.statements[0] instanceof ExprStmtNode,
+  );
+}
