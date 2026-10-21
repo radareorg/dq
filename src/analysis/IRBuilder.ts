@@ -945,7 +945,7 @@ export class IRBuilder {
                 BinaryOperator.Xor,
                 BinaryOperator.Shl,
                 BinaryOperator.Shr,
-              ].includes(expr.op)) &&
+              ].some((operation) => operation === expr.op)) &&
               left instanceof ConstantExpression &&
               right instanceof ConstantExpression
             ? foldIntegerBinary(expr.op, left.constant, right.constant)
