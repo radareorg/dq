@@ -484,6 +484,19 @@ export class PrologueEpilogueFilter {
             this.arch.sameRegister(alias, targetName)
           )
         ) {
+          // A self-update reads the old result before replacing its ABI
+          // register. Preserve that producer even when it cannot be inlined.
+          if (
+            value && this.countAliasReads(value, aliases) > 0 &&
+            !stmts.slice(j + 1).some((stmt) =>
+              this.exprContainsCallRange(stmt, call)
+            )
+          ) {
+            this.anchorCallResult(stmts, i, call);
+            deferredAliasCopies.length = 0;
+            removeIdx.clear();
+            folded = true;
+          }
           break;
         }
 
