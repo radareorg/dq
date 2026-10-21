@@ -8,6 +8,7 @@ import {
   ConditionalEffectExpression,
   ConditionalExpression,
   ConstantExpression,
+  ConversionExpression,
   instructionExprs,
   instructionHasUnknownEffect,
   IRBasicBlock,
@@ -20,6 +21,7 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  UnaryOpExpression,
 } from "../ir/IR.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
@@ -96,6 +98,8 @@ import {
 export interface InstructionMapperContext {
   r2?: Radare2Interface;
   currentInsts: IRInstruction[];
+  instructionBlocks?: ReadonlyMap<number, number>;
+  basicBlocks?: ReadonlyMap<number, IRBasicBlock>;
   exprMapper: ExprMapper;
   callArgRecovery: CallArgRecovery;
   callSiteFacts?: Map<number, CallSiteFact>;
@@ -916,6 +920,119 @@ export class InstructionMapper {
     return undefined;
   }
 
+  private writtenRegisters(inst: IRInstruction): string[] {
+    const writes: string[] = [];
+    const visit = (effect: IRExpression): void => {
+      if (effect instanceof ConditionalEffectExpression) {
+        [...effect.whenTrue, ...effect.whenFalse].forEach(visit);
+      } else if (effect instanceof AssignExpression) {
+        const dst = effect.dst as unknown;
+        if (dst instanceof RegisterExpression) writes.push(dst.register.name);
+        else if (dst instanceof IRRegister) writes.push(dst.name);
+      }
+    };
+    const effects = instructionExprs(inst);
+    effects.forEach(visit);
+    if (
+      !effects.length && inst.opcode !== IROpcode.Cmp && !inst.isJump() &&
+      !inst.isCall()
+    ) {
+      const dst = inst.operands[0];
+      if (dst instanceof IRRegister) writes.push(dst.name);
+    }
+    return writes;
+  }
+
+  private writesRegisterView(inst: IRInstruction, name: string): boolean {
+    const overlaps = this.ctx.callArgRecovery.archModel().overlappingRegisters(
+      name,
+    );
+    return this.writtenRegisters(inst).some((written) => overlaps.has(written));
+  }
+
+  /** Only cross fully modelled register computations that preserve flags. */
+  private preservesConditionFlags(inst: IRInstruction): boolean {
+    if (
+      inst.opcode === IROpcode.Cmp || inst.setsFlags ||
+      this.writtenRegisters(inst).some((name) =>
+        this.ctx.callArgRecovery.isFlagRegister(name)
+      )
+    ) return false;
+    const pure = (value: IRExpression): boolean => {
+      if (
+        value instanceof ConstantExpression ||
+        value instanceof RegisterExpression
+      ) return true;
+      if (value instanceof UnaryOpExpression) return pure(value.operand);
+      if (value instanceof BinaryOpExpression) {
+        return pure(value.left) && pure(value.right);
+      }
+      if (value instanceof ConditionalExpression) {
+        return pure(value.condition) && pure(value.whenTrue) &&
+          pure(value.whenFalse);
+      }
+      if (value instanceof ConversionExpression) {
+        return pure(value.value) && (!value.size || pure(value.size));
+      }
+      return false;
+    };
+    const registerEffect = (effect: IRExpression): boolean => {
+      if (effect instanceof ConditionalEffectExpression) {
+        return pure(effect.condition) &&
+          [...effect.whenTrue, ...effect.whenFalse].every(registerEffect);
+      }
+      return effect instanceof AssignExpression &&
+        effect.dst instanceof RegisterExpression && pure(effect.src);
+    };
+    const effects = instructionExprs(inst);
+    if (effects.length) return effects.every(registerEffect);
+    return inst.opcode === IROpcode.Nop ||
+      (inst.opcode === IROpcode.Cmov &&
+        inst.operands.slice(0, 3).length === 3 &&
+        inst.operands.slice(0, 3).every((operand) =>
+          operand instanceof IRRegister
+        ));
+  }
+
+  private isOriginalParameter(name: string, producer: IRInstruction): boolean {
+    const index = this.ctx.currentInsts.indexOf(producer);
+    if (index < 0) return false;
+    if (this.ctx.basicBlocks) {
+      const address = this.ctx.instructionBlocks?.get(producer.addr);
+      const block = address === undefined
+        ? undefined
+        : this.ctx.basicBlocks.get(address);
+      // A loop header can be reached again after its incoming register was
+      // rewritten. Sorted instruction prefixes alone do not prove entry state.
+      if (!block || block.predecessors.size > 0) return false;
+    } else if (
+      this.ctx.currentInsts.slice(index + 1).some((inst) => inst.isJump())
+    ) {
+      // Standalone mapper callers may omit CFG facts; an unknown future jump
+      // could reenter the producer, so retain a register read instead.
+      return false;
+    }
+    return !this.ctx.currentInsts.slice(0, index).some((inst) =>
+      inst.isCall() || inst.isJump() || inst.isReturn() ||
+      !!inst.unlifted?.length ||
+      instructionHasUnknownEffect(inst) || this.writesRegisterView(inst, name)
+    );
+  }
+
+  private conditionValueStillAvailable(
+    value: ExprNode,
+    producerIndex: number,
+    consumerIndex: number,
+  ): boolean {
+    const arch = this.ctx.callArgRecovery.archModel();
+    const registers = [...variableReadNames(value)].filter((name) =>
+      arch.isRegister(name)
+    );
+    return !this.ctx.currentInsts.slice(producerIndex, consumerIndex).some((
+      inst,
+    ) => registers.some((name) => this.writesRegisterView(inst, name)));
+  }
+
   private buildConditionFromRecentCmp(
     inst: IRInstruction,
     code: string,
@@ -923,20 +1040,75 @@ export class InstructionMapper {
     const idx = this.ctx.currentInsts.indexOf(inst);
     if (idx < 0) return undefined;
 
-    for (let i = idx - 1; i >= Math.max(0, idx - 8); i--) {
+    for (let i = idx - 1; i >= 0; i--) {
       const prev = this.ctx.currentInsts[i];
-      if (instructionHasUnknownEffect(prev)) return undefined;
+      const blocks = this.ctx.instructionBlocks;
+      if (
+        blocks &&
+        (blocks.get(inst.addr) === undefined ||
+          blocks.get(prev.addr) !== blocks.get(inst.addr))
+      ) return undefined;
+      if (
+        instructionHasUnknownEffect(prev) || prev.unlifted?.length ||
+        prev.isCall() || prev.isJump() || prev.isReturn()
+      ) return undefined;
       const cmp = this.parseCmp(prev);
-      if (!cmp) continue;
-      const left = cmp.writesResult
-        ? this.preSubtractionOperand(cmp.left, prev)
-        : this.cmpOperandExpr(cmp.left);
+      if (!cmp) {
+        if (!this.preservesConditionFlags(prev)) return undefined;
+        continue;
+      }
+      let left: ExprNode;
+      let right: ExprNode;
       const rightValue = this.operandNumber(cmp.right);
-      const right = rightValue !== undefined
-        ? new ConstExpr([prev.addr, prev.endAddr], rightValue as any)
-        : cmp.writesResult
-        ? this.preSubtractionOperand(cmp.right, prev)
-        : this.ctx.exprMapper.mapOperand(cmp.right);
+      this.ctx.exprMapper.updateContext({ currentInstruction: prev });
+      try {
+        left = cmp.writesResult
+          ? this.preSubtractionOperand(cmp.left, prev)
+          : this.cmpOperandExpr(cmp.left, prev);
+        right = rightValue !== undefined
+          ? new ConstExpr([prev.addr, prev.endAddr], rightValue as any)
+          : cmp.writesResult
+          ? this.preSubtractionOperand(cmp.right, prev)
+          : this.cmpOperandExpr(cmp.right, prev);
+      } finally {
+        this.ctx.exprMapper.updateContext({ currentInstruction: inst });
+      }
+      if (
+        !this.conditionValueStillAvailable(left, i, idx) ||
+        !this.conditionValueStillAvailable(right, i, idx)
+      ) return undefined;
+      if (cmp.bitTest) {
+        const equal = ["e", "z", "eq"].includes(code);
+        if (!equal && !["ne", "nz"].includes(code)) return undefined;
+        const range: AddrRange = [prev.addr, prev.endAddr];
+        // An entry Bool's bit zero is its value. Preserve it independently of
+        // later writes to the physical argument register (paired String csel).
+        const input = this.operandName(cmp.left);
+        const parameter = functionParameterForRegister(
+          this.ctx.currentFunctionParams,
+          input,
+          this.ctx.callArgRecovery.archModel(),
+        );
+        if (
+          rightValue === 1 && left instanceof VarRefExpr && input &&
+          parameter?.name === left.name &&
+          this.isOriginalParameter(input, prev) &&
+          ["Bool", "bool"].includes(parameter.type?.name ?? "")
+        ) {
+          return new BinaryExpr(
+            range,
+            BinaryOperator.Eq,
+            left,
+            new ConstExpr(range, equal ? 0 : 1, TypeInfo.boolean()),
+          );
+        }
+        return new BinaryExpr(
+          range,
+          equal ? BinaryOperator.Eq : BinaryOperator.Ne,
+          new BinaryExpr(range, BinaryOperator.And, left, right),
+          new ConstExpr(range, 0),
+        );
+      }
       const zero = new ConstExpr([prev.addr, prev.endAddr], 0 as any);
       const unsigned = (
         signedSide: BinaryOperator,
@@ -1070,6 +1242,7 @@ export class InstructionMapper {
             right,
           );
       }
+      return undefined;
     }
     return undefined;
   }
@@ -1082,11 +1255,21 @@ export class InstructionMapper {
    */
   private parseCmp(
     inst: IRInstruction,
-  ): { left: any; right: any; writesResult?: boolean } | undefined {
+  ):
+    | { left: any; right: any; writesResult?: boolean; bitTest?: boolean }
+    | undefined {
     const operands = inst.operands ?? [];
     if (inst.opcode === IROpcode.Cmp) {
+      const mnemonic = inst.mnemonic?.toLowerCase();
+      if (mnemonic && !["cmp", "tst", "test"].includes(mnemonic)) {
+        return undefined;
+      }
       return operands.length >= 2
-        ? { left: operands[0], right: operands[1] }
+        ? {
+          left: operands[0],
+          right: operands[1],
+          bitTest: mnemonic === "tst" || mnemonic === "test",
+        }
         : undefined;
     }
     if (
@@ -1138,10 +1321,10 @@ export class InstructionMapper {
         break;
       }
     }
-    return this.cmpOperandExpr(op);
+    return this.cmpOperandExpr(op, subtraction);
   }
 
-  private cmpOperandExpr(op: any): any {
+  private cmpOperandExpr(op: any, producer?: IRInstruction): any {
     const name = this.operandName(op);
     // Only surface parameter names backed by function facts (afvj/afij).
     const parameter = functionParameterForRegister(
@@ -1149,7 +1332,10 @@ export class InstructionMapper {
       name,
       this.ctx.callArgRecovery.archModel(),
     );
-    if (parameter) {
+    if (
+      parameter &&
+      (!producer || (name && this.isOriginalParameter(name, producer)))
+    ) {
       return new VarRefExpr([0, 0], parameter.name, parameter.type);
     }
     return this.ctx.exprMapper.mapOperand(op);

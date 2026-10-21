@@ -1,0 +1,13 @@
+# tst is separated from both selects by literal construction; the first
+# select overwrites x0 while the original Bool still controls the second.
+binary: bridge-samples-darwin-arm64.dylib
+on: darwin-arm64
+function: dbg._s13BridgeSamples17unicodeBoolChoiceySSSbF
+lang: swift
+checks:
+  - matches: 'flag:\s*Bool'
+  - matches: '->\s*String'
+  - matches: 'flag\s*==\s*true\)\s*\?\s*"mañana"\s*:\s*"東京🌙"'
+  - lacks: 'zf'
+  - lacks: 'flag &'
+  - lacks: 'flag != 0'

@@ -12,10 +12,10 @@ boundary; decoding each word independently loses it.
 
 `unicodeLiteral` returns `1234567🌍`, whose four-byte scalar crosses that
 boundary. `unicodeChoice` returns `mañana` or `東京🌙` through paired `csel`
-instructions. The two integration specs verify decoded String returns.
-`unicodeBoolChoice` deliberately retains a related `tst`/`csel` shape whose
-flag-condition recovery is not yet supported; it is a follow-up sample rather
-than a passing contract.
+instructions. `unicodeBoolChoice` exercises the related `tst`/`csel` shape:
+literal construction separates the test from both selects, and the first select
+overwrites the original argument register. Three integration specs verify
+decoded String returns, including both branches of the Bool select.
 
 The fixture also contains a fixed-layout `BridgePoint` (Int32 fields at byte
 positions 0 and 4), a generic `BridgeBox`, an optional scalar and optional box,

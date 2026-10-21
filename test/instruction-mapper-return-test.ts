@@ -4,20 +4,25 @@
 
 import {
   AssignmentNode,
+  BinaryExpr,
   ConditionalExpr,
   ConstExpr,
   ReturnNode,
 } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
+  ConditionalEffectExpression,
   ConstantExpression,
   IRBasicBlock,
   IRConstant,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
   IRRegister,
+  MemoryExpression,
   RegisterExpression,
   TypeInfo,
+  UnknownEffectExpression,
 } from "../src/ir/IR.ts";
 import { combineSwiftSmallStringReturn } from "../src/semantics/SwiftABI.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
@@ -147,6 +152,8 @@ function mapperFor(
     ref?: string;
   }> = [{ name: "arg1" }],
   currentFunctionReturnStorage?: string,
+  instructionBlocks?: Map<number, number>,
+  basicBlocks?: Map<number, IRBasicBlock>,
 ): InstructionMapper {
   const callArgRecovery = new CallArgRecovery(r2);
   const exprMapper = new ExprMapper({
@@ -165,6 +172,8 @@ function mapperFor(
     currentFunctionParams: parameters,
     multiRegisterReturn,
     currentFunctionReturnStorage,
+    instructionBlocks,
+    basicBlocks,
   });
 }
 
@@ -311,6 +320,239 @@ function smallString(text: string): [bigint, bigint] {
     "paired csel return has the source-level Swift String type",
     result.expr?.typeInfo?.name === "String" &&
       result.expr.typeInfo.size === 128,
+  );
+}
+
+// A Bool test can precede both halves of a String select by many mov/movk
+// instructions, and the first select overwrites the test's physical input.
+{
+  const test = compare(0x4000, "w0", 1);
+  test.mnemonic = "tst";
+  test.setsFlags = true;
+  const loads = Array.from(
+    { length: 20 },
+    (_, i) => assign(0x4004 + i * 4, "x8", i),
+  );
+  const yes = assign(0x4054, "x9", 1);
+  const no = assign(0x4058, "x10", 2);
+  const first = select(0x405c, "x0", "x9", "x10", "ne");
+  const second = select(0x4060, "x1", "x9", "x10", "eq");
+  const insts = [test, ...loads, yes, no, first, second];
+  const parameters = [{
+    name: "flag",
+    storage: "x0",
+    type: new TypeInfo("Bool", 8),
+  }];
+  const mapper = mapperFor(insts, undefined, parameters);
+  const result = mapper.mapInstruction(first) as AssignmentNode | undefined;
+  assert(
+    "distant tst preserves Bool select polarity",
+    result?.value instanceof ConditionalExpr &&
+      result.value.condition.toString() === "(flag == 1)",
+  );
+  const other = mapper.mapInstruction(second) as AssignmentNode | undefined;
+  assert(
+    "second select keeps the original Bool after x0 is overwritten",
+    other?.value instanceof ConditionalExpr &&
+      other.value.condition.toString() === "(flag == 0)",
+  );
+}
+
+// Condition provenance is semantic, rather than an arbitrary lookback window.
+{
+  const condition = (
+    insts: IRInstruction[],
+    blocks?: Map<number, number>,
+    parameters: Array<{ name: string; storage?: string; type?: TypeInfo }> = [{
+      name: "arg1",
+    }],
+  ) => {
+    const mapped = mapperFor(insts, undefined, parameters, undefined, blocks)
+      .mapInstruction(insts[insts.length - 1]);
+    return mapped instanceof AssignmentNode &&
+        mapped.value instanceof ConditionalExpr
+      ? mapped.value.condition
+      : undefined;
+  };
+  const cmp = compare(0x5000, "x0", 7);
+  const literals = Array.from(
+    { length: 24 },
+    (_, i) => assign(0x5004 + i * 4, "x8", i),
+  );
+  const csel = select(0x5100, "x9", "x8", "x10", "lt");
+  assert(
+    "distant cmp survives harmless literal materialization",
+    condition([cmp, ...literals, csel])?.toString() === "(arg1 < 7)",
+  );
+
+  const flagClobber = assign(0x5080, "x8", 9);
+  flagClobber.setsFlags = true;
+  const unknown = new IRInstruction(
+    0x5080,
+    0x5084,
+    IROpcode.Invalid,
+    [],
+    new UnknownEffectExpression("opaque"),
+  );
+  const partial = assign(0x5080, "x8", 9);
+  partial.unlifted = ["opaque"];
+  const flagWrite = assign(0x5080, "zf", 0);
+  const nestedFlags = new IRInstruction(
+    0x5080,
+    0x5084,
+    IROpcode.Cmov,
+    [],
+    new ConditionalEffectExpression(constant(1), [flagWrite.expr!], []),
+  );
+  const store = new IRInstruction(
+    0x5080,
+    0x5084,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new MemoryExpression(
+        new IRMemoryRef(new IRRegister("x8", 64), 0, undefined, 1, 64),
+      ),
+      constant(0),
+    ),
+  );
+  for (
+    const [name, barrier] of [
+      ["unmodelled flag setter", flagClobber],
+      ["explicit flag write", flagWrite],
+      ["conditional flag write", nestedFlags],
+      ["call", new IRInstruction(0x5080, 0x5084, IROpcode.Call)],
+      ["jump", new IRInstruction(0x5080, 0x5084, IROpcode.Jmp)],
+      ["conditional jump", new IRInstruction(0x5080, 0x5084, IROpcode.CJmp)],
+      ["return", new IRInstruction(0x5080, 0x5084, IROpcode.Ret)],
+      ["unknown effect", unknown],
+      ["incomplete lift", partial],
+      ["memory store", store],
+    ] as const
+  ) {
+    assert(
+      `condition scan stops at ${name}`,
+      condition([cmp, ...literals, barrier, csel]) === undefined,
+    );
+  }
+  const blockMap = new Map([[cmp.addr, 1], [csel.addr, 2]]);
+  assert(
+    "condition scan does not cross a basic-block boundary without an explicit jump",
+    condition([cmp, csel], blockMap) === undefined,
+  );
+
+  const nearest = compare(0x5080, "x1", 4);
+  const equalSelect = select(0x5100, "x9", "x8", "x10", "eq");
+  assert(
+    "the nearest compare replaces older flag provenance",
+    condition([cmp, nearest, equalSelect])?.toString() === "(x1 == 4)",
+  );
+
+  const temporaryCmp = compare(0x5000, "x8", 7);
+  const overwrite = assign(0x5080, "w8", 99);
+  assert(
+    "rewritten aliased compare operand is not read with its new value",
+    condition([temporaryCmp, overwrite, csel]) === undefined,
+  );
+  const multi = assign(0x5080, "x9", 0);
+  multi.exprs = [overwrite.expr!, multi.expr!];
+  assert(
+    "operand clobbers in any instruction effect block condition reuse",
+    condition([temporaryCmp, multi, csel]) === undefined,
+  );
+  const registerCmp = compare(0x5000, "x8", 7);
+  registerCmp.operands[1] = new IRRegister("x9", 64);
+  assert(
+    "rewritten right compare operand is rejected",
+    condition([registerCmp, assign(0x5080, "w9", 9), csel]) === undefined,
+  );
+
+  const test = compare(0x5080, "x8", 3);
+  test.mnemonic = "tst";
+  assert(
+    "integer bit tests compare the AND result with zero",
+    condition([test, equalSelect])?.toString() === "((x8 & 3) == 0)",
+  );
+  assert(
+    "unsupported nearest bit-test condition cannot fall back to an older cmp",
+    condition([cmp, test, csel]) === undefined,
+  );
+
+  const boolTest = compare(0x5080, "w0", 1);
+  boolTest.mnemonic = "tst";
+  const params = [{
+    name: "flag",
+    type: new TypeInfo("Bool", 8),
+    storage: "x0",
+  }];
+  const rewrittenInput = condition(
+    [assign(0x5000, "x0", 2), boolTest, equalSelect],
+    undefined,
+    params,
+  );
+  assert(
+    "an overwritten parameter register is not the original Bool",
+    rewrittenInput instanceof BinaryExpr &&
+      rewrittenInput.toString() === "((w0 & 1) == 0)",
+  );
+}
+
+{
+  for (const mnemonic of ["cmn", "teq", "ccmp"]) {
+    const flags = compare(0x6000, "x8", 3);
+    flags.mnemonic = mnemonic;
+    flags.expr = new AssignExpression(
+      new RegisterExpression(new IRRegister("x10", 64)),
+      constant(1),
+    );
+    const choice = select(0x6004, "x9", "x8", "x10", "eq");
+    assert(
+      `unsupported ${mnemonic} flag producer is not a subtraction comparison`,
+      mapperFor([compare(0x5ff0, "x0", 0), flags, choice]).mapInstruction(
+        choice,
+      ) === undefined,
+    );
+  }
+  const test = compare(0x6000, "w0", 1);
+  test.mnemonic = "tst";
+  const choice = select(0x6004, "x8", "x9", "x10", "eq");
+  const write = assign(0x6008, "x0", 0);
+  const backedge = new IRInstruction(0x600c, 0x6010, IROpcode.Jmp, [
+    new IRConstant(0x6000, 64),
+  ]);
+  const insts = [test, choice, write, backedge];
+  const header = blockWith(...insts);
+  header.predecessors.add(header);
+  const blocks = new Map([[header.addr, header]]);
+  const instructionBlocks = new Map(
+    insts.map((inst) => [inst.addr, header.addr]),
+  );
+  const parameters = [{
+    name: "flag",
+    storage: "x0",
+    type: new TypeInfo("Bool", 8),
+  }];
+  const mapper = mapperFor(
+    insts,
+    undefined,
+    parameters,
+    undefined,
+    instructionBlocks,
+    blocks,
+  );
+  const mapped = mapper.mapInstruction(choice) as AssignmentNode;
+  assert(
+    "a loop header does not treat rewritten incoming storage as the original Bool",
+    mapped.value instanceof ConditionalExpr &&
+      mapped.value.condition.toString() === "((w0 & 1) == 0)",
+  );
+  const standalone = mapperFor(insts, undefined, parameters).mapInstruction(
+    choice,
+  ) as AssignmentNode;
+  assert(
+    "without CFG facts a future backedge prevents original-parameter substitution",
+    standalone.value instanceof ConditionalExpr &&
+      standalone.value.condition.toString() === "((w0 & 1) == 0)",
   );
 }
 

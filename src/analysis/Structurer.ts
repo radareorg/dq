@@ -997,6 +997,8 @@ export class Structurer {
     });
     this.instMapper.updateContext({
       currentInsts: this.currentInsts,
+      instructionBlocks: this.currentInstructionBlocks,
+      basicBlocks: irf.basicBlocks,
       currentFunctionParams: (this as any).currentFunctionParams ||
         (irf.args as Array<{ name: string }>),
       javascriptVm: irf.javascriptVm,

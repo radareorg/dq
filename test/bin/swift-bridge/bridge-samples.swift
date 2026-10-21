@@ -41,8 +41,8 @@ public struct BridgeName: BridgeNamed {
     return value.bridgeName
 }
 
-// Kept as a distinct follow-up shape: tst/csel condition provenance currently
-// does not combine both returned words, unlike the Int cmp/csel function.
+// The first select overwrites the argument register, while both selects
+// still consume the same tst flags across distant literal construction.
 @inline(never) public func unicodeBoolChoice(_ flag: Bool) -> String {
     return flag ? "mañana" : "東京🌙"
 }
