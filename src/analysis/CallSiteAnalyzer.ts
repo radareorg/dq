@@ -19,6 +19,7 @@ import {
   UnaryOpExpression,
 } from "../ir/IR.ts";
 import { recoverSwiftCallable } from "../semantics/SwiftCallable.ts";
+import { recoverNativeCallable } from "../semantics/CallableNative.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import type { CallableRecoveryContext } from "./CallableRecovery.ts";
 import { CallExpr, ConstExpr, VarRefExpr } from "../ast/HighLevelAST.ts";
@@ -148,7 +149,8 @@ export class CallSiteAnalyzer {
             }
           },
         };
-        fact.callable = recoverSwiftCallable(callableContext, inst);
+        fact.callable = recoverSwiftCallable(callableContext, inst) ??
+          recoverNativeCallable(callableContext, inst);
       }
       const cilCall = (inst as any).cilCallExpression;
       fact.returnValue = cilCall instanceof CallExpr ? cilCall : new CallExpr(
