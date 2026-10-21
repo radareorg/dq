@@ -6,7 +6,9 @@ import {
   CallExpr,
   ConstExpr,
   ExprStmtNode,
+  GotoNode,
   IfNode,
+  LabelNode,
   LoopNode,
   LoopType,
   MemExpr,
@@ -238,5 +240,223 @@ for (
   assert(
     "void calls do not invent a live-out definition",
     arm.statements[0] instanceof ExprStmtNode,
+  );
+}
+
+{
+  const plain = new IfNode(
+    range,
+    new BinaryExpr(
+      range,
+      BinaryOperator.Ne,
+      ref("x0"),
+      new ConstExpr(range, 0),
+    ),
+    new BlockNode(range, [
+      new AssignmentNode(range, ref("x0"), new ConstExpr(range, 7)),
+    ]),
+  );
+  filter.foldCallResultsIntoAssignments([
+    plain,
+    new ReturnNode(range, ref("x0")),
+  ]);
+  assert(
+    "zero-edge materialization is limited to newly escaped call results",
+    plain.elseBlock === undefined,
+  );
+}
+
+for (const parentRead of ["x0", "w0"]) {
+  const call = producer();
+  const arm = new BlockNode(range, [
+    new ExprStmtNode(range, call),
+    new AssignmentNode(range, ref("x0"), new ConstExpr(range, 7)),
+  ]);
+  filter.foldCallResultsIntoAssignments([
+    new IfNode(range, ref("enabled"), arm),
+    new ReturnNode(range, ref(parentRead)),
+  ]);
+  assert(
+    `overwritten call result is not live through ${parentRead} continuation`,
+    arm.statements[0] instanceof ExprStmtNode,
+  );
+}
+{
+  const call = producer();
+  const arm = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  filter.foldCallResultsIntoAssignments([
+    new IfNode(range, ref("enabled"), arm),
+    new AssignmentNode(range, ref("x0"), new ConstExpr(range, 7)),
+    new ReturnNode(range, ref("w0")),
+  ]);
+  assert(
+    "parent overwrite kills an earlier branch result",
+    arm.statements[0] instanceof ExprStmtNode,
+  );
+}
+for (const managed of [false, true]) {
+  const call = producer();
+  const arm = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  const clobber = new CallExpr(
+    [0x2000, 0x2004],
+    "replace_result",
+    [],
+    new TypeInfo("void", 0),
+  );
+  filter.foldCallResultsIntoAssignments([
+    new IfNode(range, ref("enabled"), arm),
+    new ExprStmtNode(range, clobber),
+    new ReturnNode(range, ref("x0")),
+  ], managed);
+  assert(
+    `later call respects managed register preservation=${managed}`,
+    arm.statements[0] instanceof AssignmentNode === managed,
+  );
+  const caughtCall = producer();
+  const body = new BlockNode(range, [new ExprStmtNode(range, caughtCall)]);
+  const caught = new BlockNode(range, [
+    new ExprStmtNode(
+      range,
+      new CallExpr([0x2000, 0x2004], "consume", [ref("x0")]),
+    ),
+  ]);
+  filter.foldCallResultsIntoAssignments([
+    new TryNode(range, body, "error", caught),
+  ], managed);
+  assert(
+    `catch inputs respect managed register preservation=${managed}`,
+    body.statements[0] instanceof AssignmentNode === managed,
+  );
+}
+{
+  const call = producer();
+  const update = new AssignmentNode(
+    range,
+    ref("x0"),
+    new BinaryExpr(
+      range,
+      BinaryOperator.Add,
+      ref("x0"),
+      new ConstExpr(range, 7),
+    ),
+  );
+  const stmts = [
+    new ExprStmtNode(range, call),
+    update,
+    new ReturnNode(range, ref("x0")),
+  ];
+  filter.foldCallResultsIntoAssignments(stmts);
+  assert(
+    "single-use immediate constant self-update keeps one inlined call",
+    stmts[0] === update && countAst(stmts, (node) => node === call) === 1 &&
+      (update.value as BinaryExpr).left === call,
+  );
+}
+{
+  const call = producer();
+  const update = new AssignmentNode(
+    range,
+    ref("x0"),
+    new BinaryExpr(range, BinaryOperator.Add, ref("x0"), ref("x0")),
+  );
+  const stmts = [
+    new ExprStmtNode(range, call),
+    update,
+    new ReturnNode(range, ref("x0")),
+  ];
+  filter.foldCallResultsIntoAssignments(stmts);
+  assert(
+    "multi-use self-update keeps a single anchored call",
+    stmts[0] instanceof AssignmentNode &&
+      countAst(stmts, (node) => node === call) === 1,
+  );
+}
+
+{
+  const call = producer();
+  const update = new AssignmentNode(
+    range,
+    ref("x0"),
+    new BinaryExpr(
+      range,
+      BinaryOperator.LogOr,
+      new ConstExpr(range, 1),
+      ref("x0"),
+    ),
+  );
+  const stmts = [
+    new ExprStmtNode(range, call),
+    update,
+    new ReturnNode(range, ref("x0")),
+  ];
+  filter.foldCallResultsIntoAssignments(stmts);
+  assert(
+    "short-circuit self-updates cannot skip an inlined producer",
+    stmts[0] instanceof AssignmentNode &&
+      countAst(stmts, (node) => node === call) === 1,
+  );
+}
+{
+  const call = producer();
+  const expression = new BinaryExpr(
+    range,
+    BinaryOperator.Add,
+    call,
+    new ConstExpr(range, 7),
+  );
+  const result = new ReturnNode([0x1010, 0x1014], ref("x0"));
+  const stmts = [new AssignmentNode(range, ref("x0"), expression), result];
+  filter.foldReturnRegisterUses(stmts);
+  assert(
+    "adjacent single-use call computation folds into return",
+    stmts.length === 1 && result.expr === expression &&
+      countAst(stmts, (node) => node === call) === 1,
+  );
+}
+{
+  const call = producer();
+  const result = new ReturnNode([0x1010, 0x1014], ref("x0"));
+  const stmts = [new AssignmentNode(range, ref("x0"), call), result];
+  filter.foldReturnRegisterUses(stmts, [result.addrRange[0]]);
+  assert(
+    "return join cannot acquire a call from only one predecessor",
+    stmts.length === 2 && result.expr instanceof VarRefExpr,
+  );
+}
+
+{
+  const call = producer();
+  const arm = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  const lazy = new BinaryExpr(
+    range,
+    BinaryOperator.LogAnd,
+    ref("enabled"),
+    new CallExpr([0x2000, 0x2004], "replace_result", []),
+  );
+  filter.foldCallResultsIntoAssignments([
+    new IfNode(range, ref("first"), arm),
+    new ExprStmtNode(range, lazy),
+    new ReturnNode(range, ref("x0")),
+  ]);
+  assert(
+    "conditional nested calls do not kill a prior result on skipped paths",
+    arm.statements[0] instanceof AssignmentNode,
+  );
+}
+
+{
+  const call = producer();
+  const arm = new BlockNode(range, [new ExprStmtNode(range, call)]);
+  const stmts = [
+    new IfNode(range, ref("enabled"), arm),
+    new GotoNode(range, 0x2000),
+    new AssignmentNode(range, ref("x0"), new ConstExpr(range, 0)),
+    new LabelNode([0x2000, 0x2004], "label_2000"),
+    new ReturnNode([0x2004, 0x2008], ref("x0")),
+  ];
+  filter.foldCallResultsIntoAssignments(stmts);
+  assert(
+    "goto-skipped writes do not kill an earlier branch result",
+    arm.statements[0] instanceof AssignmentNode,
   );
 }

@@ -438,7 +438,10 @@ export class Structurer {
       this.prologueFilter.removeRuntimeNoiseCalls(fnNode.body.statements);
     }
 
-    this.prologueFilter.foldCallResultsIntoAssignments(fnNode.body.statements);
+    this.prologueFilter.foldCallResultsIntoAssignments(
+      fnNode.body.statements,
+      irf.callsPreserveRegisters === true || irf.javascriptVm === "hermes",
+    );
     this.trace("foldCallResultsIntoAssignments", fnNode.body.statements);
     this.prologueFilter.removeCallsConsumedByLaterExpressions(
       fnNode.body.statements,
@@ -624,7 +627,10 @@ export class Structurer {
     this.trace("invertSingleStatementSkips", reduced);
     // Some producer/consumer pairs only become neighbors after CFG regions
     // are nested above. Preserve the typed call result at that final shape.
-    this.prologueFilter.foldCallResultsIntoAssignments(reduced);
+    this.prologueFilter.foldCallResultsIntoAssignments(
+      reduced,
+      irf.callsPreserveRegisters === true || irf.javascriptVm === "hermes",
+    );
     this.trace("foldCallResultsIntoAssignments", reduced);
     // Rewrite inlined Swift @State setters to `self.field = value` from the IR,
     // after control-flow structuring so returns/gotos are already resolved.

@@ -369,6 +369,23 @@ export class PrologueEpilogueFilter {
       if (s.kind !== AstKind.Return) continue;
 
       const r = s as ReturnNode;
+      const previous = stmts[i - 1];
+      if (
+        previous instanceof AssignmentNode &&
+        previous.target instanceof VarRefExpr &&
+        r.expr instanceof VarRefExpr && previous.target.name === r.expr.name &&
+        this.arch.isReturnRegister(r.expr.name) &&
+        containsCall(previous.value) &&
+        !this.otherStatementReadsRegister(stmts, i - 1, i, r.expr.name) &&
+        !gotoTargets.some((target) =>
+          target >= previous.addrRange[0] && target <= r.addrRange[0]
+        )
+      ) {
+        r.expr = previous.value;
+        stmts.splice(i - 1, 1);
+        i--;
+        continue;
+      }
       const producer = this.findPriorCall(stmts, i);
       if (!producer) continue;
       // A return that other paths jump into (`call puts; jmp merge` per
@@ -400,20 +417,27 @@ export class PrologueEpilogueFilter {
     }
   }
 
-  foldCallResultsIntoAssignments(stmts: AstNode[]): void {
+  private managedCalls = false;
+  private continuationRoots = new Set<string>();
+
+  foldCallResultsIntoAssignments(stmts: AstNode[], managedCalls = false): void {
+    this.managedCalls = managedCalls;
+    this.continuationRoots = new Set();
+    this.collectReadNames(stmts, this.continuationRoots);
     const calls = new Map<number, number>();
     walkAst(stmts, (node) => {
       if (node instanceof CallExpr) {
         calls.set(node.addrRange[0], (calls.get(node.addrRange[0]) ?? 0) + 1);
       }
     });
-    this.foldCallResultsWithLiveOut(stmts, new Set(), calls);
+    this.foldCallResultsWithLiveOut(stmts, new Set(), calls, new Set());
   }
 
   private foldCallResultsWithLiveOut(
     stmts: AstNode[],
     liveOut: ReadonlySet<string>,
     calls: ReadonlyMap<number, number>,
+    escapedResults: Set<AssignmentNode>,
   ): void {
     // Structuring moves straight-line instruction runs into nested blocks.
     // Keep continuation reads when descending: an arm's last call may supply
@@ -422,18 +446,26 @@ export class PrologueEpilogueFilter {
       const stmt = stmts[index];
       const children = childStatementLists(stmt);
       if (children.length === 0) continue;
-      const reads = new Set(liveOut);
-      this.collectReadNames(stmts.slice(index + 1), reads);
+      const reads = this.continuationReads(stmts.slice(index + 1), liveOut);
       if (
         stmt instanceof LoopNode || stmt instanceof SwitchNode ||
-        stmt instanceof TryNode
+        this.managedCalls && stmt instanceof TryNode
       ) {
         // Iterations, fallthrough and exceptional continuations may read a
         // result in another child. Retaining an extra definition is safe.
         this.collectReadNames(stmt, reads);
       }
       for (const child of children) {
-        this.foldCallResultsWithLiveOut(child, reads, calls);
+        const childReads =
+          stmt instanceof TryNode && child !== stmt.finallyBlock?.statements
+            ? this.continuationReads(stmt.finallyBlock?.statements ?? [], reads)
+            : reads;
+        this.foldCallResultsWithLiveOut(
+          child,
+          childReads,
+          calls,
+          escapedResults,
+        );
       }
       if (
         stmt instanceof IfNode && !stmt.elseBlock &&
@@ -461,6 +493,7 @@ export class PrologueEpilogueFilter {
           stmt.thenBlock.statements.some(
             (node) =>
               node instanceof AssignmentNode &&
+              escapedResults.has(node) &&
               node.target instanceof VarRefExpr &&
               this.arch.registerWriteDefines(node.target.name, tested.name),
           )
@@ -489,13 +522,17 @@ export class PrologueEpilogueFilter {
       const call = expr as CallExpr;
       if (String(call.typeInfo?.name || "").toLowerCase() === "void") continue;
       const aliases = this.callResultAliases(call);
+      const escapingReads = this.continuationReads(stmts.slice(i + 1), liveOut);
       if (
-        [...aliases].some((alias) => liveOut.has(alias)) &&
+        [...aliases].some((alias) =>
+          liveOut.has(alias) && escapingReads.has(alias)
+        ) &&
         (calls.get(call.addrRange[0]) ?? 0) === 1
       ) {
         // The result also escapes this block. Define it before any local
         // consumers; folding into just one of them would strand the others.
         this.anchorCallResult(stmts, i, call);
+        escapedResults.add(stmts[i] as AssignmentNode);
         continue;
       }
       const removeIdx = new Set<number>([i]);
@@ -555,9 +592,43 @@ export class PrologueEpilogueFilter {
               this.exprContainsCallRange(stmt, call)
             )
           ) {
-            this.anchorCallResult(stmts, i, call);
+            const computation = (node: AstNode): boolean =>
+              node instanceof ConstExpr ||
+              node instanceof VarRefExpr && aliases.has(node.name) ||
+              node instanceof BinaryExpr &&
+                [
+                  "+",
+                  "-",
+                  "*",
+                  "/",
+                  "%",
+                  "&",
+                  "|",
+                  "^",
+                  "<<",
+                  ">>",
+                  "==",
+                  "!=",
+                  "<",
+                  "<=",
+                  ">",
+                  ">=",
+                ].includes(node.op) && computation(node.left) &&
+                computation(node.right);
+            if (
+              assignment && j === i + 1 &&
+              this.countAliasReads(value, aliases) === 1 && computation(value)
+            ) {
+              assignment.value = this.replaceReturnAliasesWithCall(
+                value,
+                aliases,
+                call,
+              )!;
+            } else {
+              this.anchorCallResult(stmts, i, call);
+              removeIdx.clear();
+            }
             deferredAliasCopies.length = 0;
-            removeIdx.clear();
             folded = true;
           }
           break;
@@ -671,6 +742,112 @@ export class PrologueEpilogueFilter {
         if (idx <= i) i--;
       }
     }
+  }
+
+  /** Reads reaching a continuation before a definite write replaces them.
+   * Join structured paths conservatively, honor native return-register clobbers,
+   * and retain all read roots at unstructured edges.
+   */
+  private continuationReads(
+    stmts: readonly AstNode[],
+    liveOut: ReadonlySet<string>,
+  ): Set<string> {
+    const live = new Set(liveOut);
+    if (
+      stmts.some((stmt) =>
+        stmt.kind === AstKind.Goto || stmt.kind === AstKind.Label
+      )
+    ) {
+      for (const name of this.continuationRoots) live.add(name);
+      return live;
+    }
+    const kill = (target: string) => {
+      for (const name of live) {
+        if (
+          name === target ||
+          this.arch.isRegister(target) && this.arch.isRegister(name) &&
+            (this.arch.registerWriteDefines(target, name) ||
+              this.arch.sameRegister(target, name) &&
+                this.arch.registerBitWidth(target) >=
+                  this.arch.registerBitWidth(name))
+        ) live.delete(name);
+      }
+    };
+    for (let index = stmts.length - 1; index >= 0; index--) {
+      const stmt = stmts[index];
+      if (stmt instanceof IfNode) {
+        const yes = this.continuationReads(stmt.thenBlock.statements, live);
+        const no = this.continuationReads(
+          stmt.elseBlock?.statements ?? [],
+          live,
+        );
+        live.clear();
+        for (const name of [...yes, ...no]) live.add(name);
+        this.collectReadNames(stmt.condition, live);
+        continue;
+      }
+      if (stmt instanceof BlockNode) {
+        const before = this.continuationReads(stmt.statements, live);
+        live.clear();
+        for (const name of before) live.add(name);
+        continue;
+      }
+      if (stmt instanceof TryNode) {
+        const after = this.continuationReads(
+          stmt.finallyBlock?.statements ?? [],
+          live,
+        );
+        const before = this.continuationReads(stmt.tryBlock.statements, after);
+        // A native exception handler receives fresh ABI registers. Its raw
+        // caller-clobbered inputs are not the normal call result of the try.
+        for (const child of childStatementLists(stmt)) {
+          if (
+            child === stmt.tryBlock.statements ||
+            child === stmt.finallyBlock?.statements
+          ) continue;
+          for (const name of this.continuationReads(child, after)) {
+            if (
+              this.managedCalls || !this.arch.isRegister(name) ||
+              this.arch.isPreservedAcrossCalls(name)
+            ) before.add(name);
+          }
+        }
+        live.clear();
+        for (const name of before) live.add(name);
+        continue;
+      }
+      if (childStatementLists(stmt).length) {
+        this.collectReadNames(stmt, live);
+        continue;
+      }
+      if (stmt instanceof ReturnNode || stmt.kind === AstKind.Throw) {
+        live.clear();
+      }
+      const target =
+        stmt instanceof AssignmentNode && stmt.target instanceof VarRefExpr
+          ? stmt.target.name
+          : stmt instanceof VariableDeclNode
+          ? stmt.name
+          : undefined;
+      if (target) kill(target);
+      const value = stmt instanceof AssignmentNode
+        ? stmt.value
+        : stmt instanceof VariableDeclNode
+        ? stmt.initializer
+        : stmt instanceof ExprStmtNode
+        ? stmt.expr
+        : stmt instanceof ReturnNode
+        ? stmt.expr
+        : undefined;
+      // A nested call can be conditional (`enabled && replace()`). Only a
+      // direct call supplies a definite result on every path through this node.
+      if (
+        value instanceof CallExpr && !this.managedCalls &&
+        !value.callKind?.startsWith("invoke-")
+      ) kill(this.callResultStorage(value));
+      this.collectReadNames(stmt, live);
+    }
+    return live;
   }
 
   private anchorCallResult(

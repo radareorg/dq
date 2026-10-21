@@ -61,6 +61,7 @@ import {
 import {
   containsCall,
   replaceVariableReads,
+  someAst,
   variableReadNames,
   variableReads,
   walkAst,
@@ -1771,33 +1772,71 @@ export class InstructionMapper {
     const insts = this.ctx.currentInsts;
     const index = insts.indexOf(branch);
     if (index < 0) return undefined;
-    const fact = new ConditionRecovery(
+    const recovery = new ConditionRecovery(
       insts,
       (op) => this.mapConditionOperand(branch, op),
-    ).branchFactAt(index);
+    );
+    const fact = recovery.branchFactAt(index);
     if (fact) {
-      const between = insts.slice(fact.cmpIdx + 1, index);
+      let producerStart = fact.cmpIdx;
+      let compound = false;
+      if (fact.cmp.mnemonic?.toLowerCase() === "ccmp") {
+        const previous = recovery.nearestCompareBefore(fact.cmpIdx);
+        if (
+          previous?.inst.opcode === IROpcode.Cmp &&
+          this.parseCmp(previous.inst) &&
+          !instructionHasUnknownEffect(fact.cmp) && !fact.cmp.unlifted?.length
+        ) {
+          producerStart = previous.idx;
+          compound = true;
+        }
+      }
+      const between = insts.slice(producerStart + 1, index);
       const blocks = this.ctx.instructionBlocks;
       const block = blocks?.get(branch.addr);
+      const memoryRead = someAst(
+        fact.condition,
+        (node) =>
+          node instanceof MemExpr || node instanceof ArrayAccessExpr ||
+          node instanceof MemberAccessExpr ||
+          node instanceof VarRefExpr &&
+            !this.ctx.callArgRecovery.archModel().isRegister(node.name),
+      );
+      const writesMemory = (effect: IRExpression): boolean =>
+        effect instanceof AssignExpression &&
+          (effect.dst instanceof MemoryExpression ||
+            (effect.dst as unknown) instanceof IRMemoryRef) ||
+        effect instanceof ConditionalEffectExpression &&
+          [effect.condition, ...effect.whenTrue, ...effect.whenFalse].some(
+            writesMemory,
+          );
       if (
+        !instructionHasUnknownEffect(insts[producerStart]) &&
+        !insts[producerStart].unlifted?.length &&
         !between.some((inst) =>
-          instructionHasUnknownEffect(inst) || inst.unlifted?.length ||
-          inst.isCall() || inst.isJump() || inst.isReturn() || inst.setsFlags ||
-          inst.opcode === IROpcode.Cmp ||
-          this.writtenRegisters(inst).some((name) =>
-            this.ctx.callArgRecovery.isFlagRegister(name)
+          !(compound && inst === fact.cmp) && (
+            instructionHasUnknownEffect(inst) || inst.unlifted?.length ||
+            inst.isCall() || inst.isJump() || inst.isReturn() ||
+            inst.setsFlags ||
+            inst.opcode === IROpcode.Cmp ||
+            this.writtenRegisters(inst).some((name) =>
+              this.ctx.callArgRecovery.isFlagRegister(name)
+            )
           )
         ) &&
-        (fact.cmpIdx === index || this.parseCmp(fact.cmp) !== undefined) &&
+        (fact.cmpIdx === index || compound ||
+          this.parseCmp(fact.cmp) !== undefined) &&
+        !(memoryRead &&
+          between.some((inst) => instructionExprs(inst).some(writesMemory))) &&
         (!blocks ||
           block !== undefined &&
-            insts.slice(fact.cmpIdx, index).every((inst) =>
+            insts.slice(producerStart, index).every((inst) =>
               blocks.get(inst.addr) === block
             )) &&
         !this.readsRewrittenBefore(
           fact.condition,
           insts,
-          fact.cmpIdx,
+          producerStart,
           -1,
           index,
         )
@@ -2112,7 +2151,20 @@ export class InstructionMapper {
   }
 
   private parseCType(ts: string | undefined): TypeInfo | undefined {
-    return typeInfoFromCType(ts);
+    const type = typeInfoFromCType(ts);
+    const pointerBits = this.ctx.callArgRecovery.archModel().stackSlotSize() *
+      8;
+    const normalize = (value: TypeInfo): void => {
+      if (
+        value.isPointer ||
+        /^(?:size_t|ssize_t|uintptr_t|intptr_t|ptrdiff_t)$/.test(value.name) ||
+        pointerBits === 32 &&
+          /^(?:(?:signed|unsigned) )?long(?: int)?$/.test(value.name)
+      ) value.size = pointerBits;
+      if (value.underlyingType) normalize(value.underlyingType);
+    };
+    if (type) normalize(type);
+    return type;
   }
 
   private setCallReturnType(call: CallExpr, type: TypeInfo): void {

@@ -267,3 +267,258 @@ for (const clobbered of [false, true]) {
       : condition.includes("w8") && !condition.includes("zf"),
   );
 }
+
+for (const pointerBits of [32, 64]) {
+  const { fn, r2 } = fixture();
+  const originalProfile = r2.getRegisterProfile;
+  r2.getRegisterProfile = () => {
+    const profile = originalProfile();
+    profile.alias_info.push({ role_str: "SP", reg: "sp" });
+    profile.reg_info.push({
+      name: "sp",
+      size: pointerBits,
+      offset: 256,
+      type_str: "gpr",
+    });
+    return profile;
+  };
+  r2.getFunctionType = (name: string) => ({
+    name,
+    ret: name === "test_value" ? "size_t" : "void",
+    args: [],
+  });
+  const result = new Structurer(r2).structure(fn);
+  let predicate = "";
+  walkAst(result, (node) => {
+    if (node instanceof IfNode) predicate = node.condition.toString();
+  });
+  assert(
+    `size_t call results use ${pointerBits}-bit target pointer width`,
+    predicate.includes("test_value(") === (pointerBits === 32),
+  );
+}
+
+for (const barrier of ["none", "operand overwrite", "call", "unknown"]) {
+  const source = new IRRegister("w8", 32);
+  const zero = new IRConstant(0, 32);
+  const cmp = new IRInstruction(
+    0x1001,
+    0x1002,
+    IROpcode.Cmp,
+    [source, zero],
+    new AssignExpression(
+      new RegisterExpression(new IRRegister("zf", 1)),
+      new BinaryOpExpression(
+        "==",
+        new RegisterExpression(source),
+        new ConstantExpression(zero),
+      ),
+    ),
+    undefined,
+    "cmp",
+  );
+  cmp.setsFlags = true;
+  const ccmp = new IRInstruction(
+    0x1003,
+    0x1004,
+    IROpcode.Invalid,
+    [new IRRegister("w9", 32), new IRConstant(7, 32), new IRConstant(0, 4)],
+    new ConditionalEffectExpression(
+      new RegisterExpression(new IRRegister("zf", 1)),
+      [],
+      [
+        new AssignExpression(
+          new RegisterExpression(new IRRegister("pstate", 32)),
+          new ConstantExpression(new IRConstant(0, 32)),
+        ),
+      ],
+    ),
+    undefined,
+    "ccmp",
+  );
+  ccmp.setsFlags = true;
+  (ccmp as any).disasm = "ccmp w9, 7, 0, eq";
+  const middle = barrier === "operand overwrite"
+    ? new IRInstruction(
+      0x1002,
+      0x1003,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new RegisterExpression(source),
+        new ConstantExpression(new IRConstant(3, 32)),
+      ),
+    )
+    : barrier === "call"
+    ? new IRInstruction(0x1002, 0x1003, IROpcode.Call, [{
+      toString: () => "clobber",
+    }])
+    : barrier === "unknown"
+    ? new IRInstruction(
+      0x1002,
+      0x1003,
+      IROpcode.Invalid,
+      [],
+      new UnknownEffectExpression("unknown"),
+    )
+    : undefined;
+  const { fn, r2, branch } = fixture(
+    [cmp, ...(middle ? [middle] : []), ccmp],
+    "eq",
+  );
+  const profile = r2.getRegisterProfile;
+  r2.getRegisterProfile = () => {
+    const result = profile();
+    result.reg_info.push({
+      name: "w9",
+      size: 32,
+      offset: 320,
+      type_str: "gpr",
+    });
+    return result;
+  };
+  branch.expr = new ConditionalEffectExpression(
+    new RegisterExpression(new IRRegister("zf", 1)),
+    [
+      new AssignExpression(
+        new RegisterExpression(new IRRegister("pc", 64)),
+        new ConstantExpression(new IRConstant(0x1100, 64)),
+      ),
+    ],
+    [],
+  );
+  const result = new Structurer(r2).structure(fn);
+  let predicate = "";
+  walkAst(result, (node) => {
+    if (node instanceof IfNode) predicate = node.condition.toString();
+  });
+  assert(
+    `CCMP chain validates both producer points across ${barrier}`,
+    barrier === "none"
+      ? predicate.includes("w8") && predicate.includes("w9") &&
+        predicate.includes("&&")
+      : predicate === "zf",
+  );
+}
+
+{
+  const memory = new IRMemoryRef(
+    new IRRegister("output", 64),
+    0,
+    undefined,
+    1,
+    32,
+  );
+  const zero = new IRConstant(0, 32);
+  const cmp = new IRInstruction(
+    0x1001,
+    0x1002,
+    IROpcode.Cmp,
+    [memory, zero],
+    new AssignExpression(
+      new RegisterExpression(new IRRegister("zf", 1)),
+      new BinaryOpExpression(
+        "==",
+        new MemoryExpression(memory),
+        new ConstantExpression(zero),
+      ),
+    ),
+    undefined,
+    "cmp",
+  );
+  cmp.setsFlags = true;
+  const store = new IRInstruction(
+    0x1002,
+    0x1004,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new MemoryExpression(memory),
+      new ConstantExpression(new IRConstant(1, 32)),
+    ),
+  );
+  const { fn, r2, branch } = fixture([cmp, store], "eq");
+  branch.expr = new ConditionalEffectExpression(
+    new RegisterExpression(new IRRegister("zf", 1)),
+    [
+      new AssignExpression(
+        new RegisterExpression(new IRRegister("pc", 64)),
+        new ConstantExpression(new IRConstant(0x1100, 64)),
+      ),
+    ],
+    [],
+  );
+  const result = new Structurer(r2).structure(fn);
+  let condition = "";
+  walkAst(result, (node) => {
+    if (node instanceof IfNode) condition = node.condition.toString();
+  });
+  assert(
+    "memory compare retains saved flags after an intervening store",
+    condition === "zf",
+  );
+}
+
+{
+  const memory = new IRMemoryRef(
+    new IRRegister("output", 64),
+    0,
+    undefined,
+    1,
+    32,
+  );
+  const zero = new IRConstant(0, 32);
+  const cmp = new IRInstruction(
+    0x1001,
+    0x1002,
+    IROpcode.Cmp,
+    [memory, zero],
+    new AssignExpression(
+      new RegisterExpression(new IRRegister("zf", 1)),
+      new BinaryOpExpression(
+        "==",
+        new MemoryExpression(memory),
+        new ConstantExpression(zero),
+      ),
+    ),
+    undefined,
+    "cmp",
+  );
+  cmp.setsFlags = true;
+  const store = new IRInstruction(
+    0x1002,
+    0x1004,
+    IROpcode.Assign,
+    [],
+    new ConditionalEffectExpression(
+      new RegisterExpression(new IRRegister("gate", 1)),
+      [
+        new AssignExpression(
+          new MemoryExpression(memory),
+          new ConstantExpression(new IRConstant(0, 32)),
+        ),
+      ],
+      [],
+    ),
+  );
+  const { fn, r2, branch } = fixture([cmp, store], "eq");
+  branch.expr = new ConditionalEffectExpression(
+    new RegisterExpression(new IRRegister("zf", 1)),
+    [
+      new AssignExpression(
+        new RegisterExpression(new IRRegister("pc", 64)),
+        new ConstantExpression(new IRConstant(0x1100, 64)),
+      ),
+    ],
+    [],
+  );
+  const result = new Structurer(r2).structure(fn);
+  let condition = "";
+  walkAst(result, (node) => {
+    if (node instanceof IfNode) condition = node.condition.toString();
+  });
+  assert(
+    "memory compare retains saved flags after a conditional store",
+    condition === "zf",
+  );
+}
