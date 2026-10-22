@@ -162,6 +162,15 @@ export class ExprMapper {
       return this.unknownEffect("conditional effect used as a value");
     }
     if (expr instanceof ConstantExpression) {
+      if (expr.constant.integerFormat) {
+        const literal = new ConstExpr(
+          range,
+          expr.constant.value as any,
+          expr.constant.typeInfo,
+        );
+        literal.integerFormat = expr.constant.integerFormat;
+        return literal;
+      }
       const cfString = this.cfStringLiteral(
         expr.constant.value,
         expr.constant.typeInfo,
@@ -324,13 +333,11 @@ export class ExprMapper {
         }
       }
       // expr.constant.value may be bigint; cast to allow number|string
-      const literal = new ConstExpr(
+      return new ConstExpr(
         range,
         expr.constant.value as any,
         expr.constant.typeInfo,
       );
-      literal.integerFormat = expr.constant.integerFormat;
-      return literal;
     }
     if (expr instanceof RegisterExpression) {
       return this.mapRegister(expr.register, range);

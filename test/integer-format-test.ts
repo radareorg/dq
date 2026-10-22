@@ -2,6 +2,9 @@ import { formatHintedInteger } from "../src/ir/IntegerFormat.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { PythonCodeGenerator } from "../src/codegen/PythonCodeGenerator.ts";
 import { ConstExpr } from "../src/ast/HighLevelAST.ts";
+import { ConstantExpression, IRConstant } from "../src/ir/IR.ts";
+import { ExprMapper } from "../src/structurer/ExprMapper.ts";
+import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 
 for (
   const [value, base, bits, expected] of [
@@ -39,4 +42,25 @@ const octal = new ConstExpr([0, 4], 8);
 octal.integerFormat = { base: 8, bits: 32 };
 if (new PythonCodeGenerator().generateExpression(octal, 0) !== "0o10") {
   throw Error("invalid Python octal");
+}
+
+const mapper = new ExprMapper({
+  currentInsts: [],
+  localVarMap: new StackSlotNameMap(),
+  getArgRegisters: () => [],
+  r2: {
+    getNameAt: () => "obj.example",
+    getEnumNameForValue: () => "Example.VALUE",
+  } as any,
+});
+for (const value of [0, 0x41414141, 0x10000000]) {
+  const constant = new IRConstant(value, 32);
+  constant.integerFormat = { base: 16, bits: 32 };
+  constant.resolvedString = "automatic string interpretation";
+  (constant as any).asciiString = "AAAA";
+  const mapped = mapper.mapExpr(new ConstantExpression(constant));
+  const rendered = new CCodeGenerator().generateExpression(mapped, 0);
+  if (rendered !== `0x${value.toString(16)}`) {
+    throw Error(`explicit numeric hint lost: ${rendered}`);
+  }
 }
