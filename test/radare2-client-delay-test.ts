@@ -4,6 +4,7 @@ let nativeDelay: unknown = 1;
 let blockDelay: unknown = undefined;
 let nativeSize = 4;
 let nativeBytes = "01000000";
+let hintBase: number | undefined = 10;
 (globalThis as any).r2 = {
   cmd(command: string) {
     queries.push(command);
@@ -28,6 +29,8 @@ let nativeBytes = "01000000";
         size: nativeSize,
         bytes: nativeBytes,
         delay: nativeDelay,
+        immbase: hintBase,
+        nword: 0,
         opex: { operands: [{ type: "imm", value: 8192 }] },
       }]);
     }
@@ -59,8 +62,18 @@ assert(
   new Radare2Client().getFunctionCFG(4096).blocks[0].ops[0].delay === 0,
 );
 assert(
+  "immediate hint survives the existing structured merge",
+  new Radare2Client().getFunctionCFG(4096).blocks[0].ops[0].immbase === 10,
+);
+hintBase = undefined;
+assert(
+  "removing a hint leaves no cached presentation evidence",
+  new Radare2Client().getFunctionCFG(4096).blocks[0].ops[0].immbase ===
+    undefined,
+);
+assert(
   "delay metadata reuses the existing per-function structured query",
-  queries.filter((q) => q.startsWith("aoj")).length === 6 &&
+  queries.filter((q) => q.startsWith("aoj")).length === 8 &&
     !queries.some((q) => q.startsWith("aoj 1 ")),
 );
 

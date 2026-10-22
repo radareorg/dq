@@ -1,6 +1,7 @@
 // src/codegen/PythonCodeGenerator.ts
 
 import { CodeGenerator, renderCallCallee } from "./codegen.ts";
+import { formatHintedInteger } from "../ir/IntegerFormat.ts";
 import { walkAst } from "../ast/AstTraversal.ts";
 import {
   ArrayAccessExpr,
@@ -317,7 +318,8 @@ export class PythonCodeGenerator implements CodeGenerator {
             return `'${String(n.value).replace(/'/g, "\\'")}'`;
           }
         }
-        return `${n.value}`;
+        return formatHintedInteger(n.value, n.integerFormat, true) ??
+          `${n.value}`;
       }
       case AstKind.EnumConst: {
         const n = node as EnumConstExpr;

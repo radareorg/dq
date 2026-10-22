@@ -1,0 +1,6 @@
+binary: exit-linux-x86
+immediate-hints:
+  - { offset: 17, base: 11 }
+checks:
+  - has: "exit(4294967295)"
+  - lacks: "__reflow_unknown_effect"

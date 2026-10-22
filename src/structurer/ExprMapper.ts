@@ -324,11 +324,13 @@ export class ExprMapper {
         }
       }
       // expr.constant.value may be bigint; cast to allow number|string
-      return new ConstExpr(
+      const literal = new ConstExpr(
         range,
         expr.constant.value as any,
         expr.constant.typeInfo,
       );
+      literal.integerFormat = expr.constant.integerFormat;
+      return literal;
     }
     if (expr instanceof RegisterExpression) {
       return this.mapRegister(expr.register, range);

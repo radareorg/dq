@@ -517,6 +517,8 @@ export class Radare2Client implements Radare2Interface {
       type: op.type ?? match.type,
       cond: op.cond ?? match.cond,
       opex: op.opex ?? match.opex,
+      immbase: op.immbase ?? match.immbase,
+      nword: op.nword ?? match.nword,
       ptrsize: op.ptrsize ?? match.ptrsize,
       delay: Number.isSafeInteger(delay) && delay >= 0 ? delay : undefined,
     };

@@ -48,6 +48,8 @@ config: # optional known pdqe settings, with their declared primitive types
   vala.gir: Library-1.0.gir # relative to this spec's directory
   vala.vapi: library.vapi # matching Vala source bindings
   lift.callables: true
+immediate-hints: # optional ahi hints at byte offsets from the selected function
+  - { offset: 4, base: 10 } # signed decimal; base 11 is ahi 10u
 checks:
   - has: "Count %d" # substring must appear
   - lacks: "goto" # substring must NOT appear

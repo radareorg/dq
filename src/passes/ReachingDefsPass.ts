@@ -159,6 +159,7 @@ export class ReachingDefsPass {
       const unchanged = narrowed === integer;
       const normalized = safe ? Number(narrowed) : narrowed;
       const constant = new IRConstant(normalized, resultWidth);
+      constant.integerFormat = value.constant.integerFormat;
       if (unchanged) {
         Object.assign(constant, value.constant, {
           value: normalized,

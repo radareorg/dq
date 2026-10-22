@@ -107,6 +107,12 @@ async function decompile(
   // seeking each candidate in turn lands on whichever exists.
   const seeks = spec.function.split(/\s+/).flatMap((fn) => ["-c", `s ${fn}`]);
   const langCmd = spec.lang ? ["-c", `pdqe.lang=${spec.lang}`] : [];
+  const hintCommands = spec.immediateHints.flatMap((
+    { offset, base, nword },
+  ) => [
+    "-c",
+    `ahi${nword || ""} ${base} @ $$+${offset}`,
+  ]);
   const configCommands = Object.entries(spec.config).flatMap(([key, value]) => {
     const setting =
       ["vala.gir", "vala.vapi"].includes(key) && typeof value === "string" &&
@@ -132,6 +138,7 @@ async function decompile(
     ...seeks,
     "-c",
     "af",
+    ...hintCommands,
     "-c",
     "pdq",
     binary,

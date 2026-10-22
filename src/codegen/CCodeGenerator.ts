@@ -6,6 +6,7 @@
 // -----------------------------------------------------------------------------
 
 import { CodeGenerator, renderCallCallee } from "./codegen.ts";
+import { formatHintedInteger } from "../ir/IntegerFormat.ts";
 import {
   isRegisterCallTarget,
   symbolToCIdentifier,
@@ -338,7 +339,7 @@ ${pad}}`;
         if (typeof flt === "string") {
           return `${n.value} /* ${flt} */`;
         }
-        return `${n.value}`;
+        return formatHintedInteger(n.value, n.integerFormat) ?? `${n.value}`;
       }
       case AstKind.EnumConst: {
         const n = node as EnumConstExpr;

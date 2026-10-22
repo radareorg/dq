@@ -13,6 +13,7 @@ import { DisassemblyParser } from "./DisassemblyParser.ts";
 import { EsilParser } from "../r2/esil.ts";
 import { DelayedControlFlow } from "./DelayedControlFlow.ts";
 import { mipsDelayAdapter } from "../semantics/MipsDelaySlots.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
 import {
   isSparc32,
   liftSparcInstruction,
@@ -562,8 +563,64 @@ export class IRBuilder {
 
     // Post-process the IR to resolve memory references and control flow
     this.postProcessIR(fn);
+    const nativeOps = new Map(
+      cfg.blocks.flatMap((block) =>
+        block.ops.filter((op) => op.immbase).map((op) => [op.addr, op] as const)
+      ),
+    );
+    if (nativeOps.size) {
+      for (const block of fn.basicBlocks.values()) {
+        for (const inst of block.instructions) {
+          this.attachIntegerFormat(inst, nativeOps.get(inst.addr));
+        }
+      }
+    }
 
     return fn;
+  }
+
+  private attachIntegerFormat(inst: IRInstruction, op: any): void {
+    if (!op || ![2, 8, 10, 11, 16].includes(op.immbase)) return;
+    const operands = op.opex?.operands;
+    if (!Array.isArray(operands)) return;
+    // nword counts numeric tokens, including explicit memory displacements.
+    const numeric = operands.flatMap((operand: any) => {
+      if (operand.type === "imm") return [operand];
+      if (operand.type === "mem" && operand.disp) return [operand];
+      return [];
+    });
+    const immediate = numeric[op.nword ?? 0];
+    if (immediate?.type !== "imm") return;
+    const destination = operands[0];
+    const bits = destination?.type === "reg"
+      ? this.arch.registerBitWidth(destination.value)
+      : Number(destination?.size) * 8;
+    if (!Number.isInteger(bits) || bits < 1 || bits > 64) return;
+    if (
+      typeof immediate.value !== "number" && typeof immediate.value !== "bigint"
+    ) return;
+    const value = exactInteger(immediate.value);
+    if (value === undefined) return;
+    for (
+      const effect of inst.exprs?.length
+        ? inst.exprs
+        : inst.expr
+        ? [inst.expr]
+        : []
+    ) {
+      this.rewriteReads(effect, (child) => {
+        if (child instanceof ConstantExpression) {
+          const constant = exactInteger(child.constant.value);
+          if (
+            constant !== undefined &&
+            BigInt.asUintN(bits, constant) === BigInt.asUintN(bits, value)
+          ) {
+            child.constant.integerFormat = { base: op.immbase, bits };
+          }
+        }
+        return undefined;
+      }, () => {});
+    }
   }
 
   /** Preserve the address/name of direct calls from either agfj shape. */

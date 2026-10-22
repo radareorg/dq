@@ -1,0 +1,6 @@
+binary: exit-linux-arm64
+immediate-hints:
+  - { offset: 8, base: 16 }
+checks:
+  - has: "exit(0xffffffff)"
+  - lacks: "__reflow_unknown_effect"

@@ -27,6 +27,7 @@ export interface TestSpec {
   function: string; // symbol to decompile
   lang?: string; // pdqe.lang for this spec (e.g. "swift"); default C
   config: Record<string, ConfigValue>; // validated per-spec pdqe settings
+  immediateHints: { offset: number; base: number; nword: number }[];
   status: "ok" | "broken" | "skip";
   skipReason?: string;
   skipIfMissing: boolean; // for system binaries like /bin/ls
@@ -60,6 +61,7 @@ export function loadSpec(path: string): TestSpec {
     "function",
     "lang",
     "config",
+    "immediate-hints",
     "status",
     "skip-if-missing",
     "requires-plugins",
@@ -86,6 +88,7 @@ export function loadSpec(path: string): TestSpec {
     function: str(d.function) || "main",
     lang: str(d.lang) || undefined,
     config: parseSpecConfig(d.config, path),
+    immediateHints: parseImmediateHints(d["immediate-hints"], path),
     status: "ok",
     skipIfMissing: d["skip-if-missing"] === true,
     requiredPlugins: strList(
@@ -138,6 +141,34 @@ export function loadSpec(path: string): TestSpec {
   }
   spec.checks = (d.checks as YamlValue[]).map((c) => parseCheck(c, path));
   return spec;
+}
+
+function parseImmediateHints(
+  value: YamlValue | undefined,
+  path: string,
+): TestSpec["immediateHints"] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    throw new Error(`${path}: immediate-hints must be a list`);
+  }
+  return value.map((hint) => {
+    if (!hint || typeof hint !== "object" || Array.isArray(hint)) {
+      throw new Error(`${path}: invalid immediate hint`);
+    }
+    const { offset, base, nword = 0 } = hint;
+    if (
+      Object.keys(hint).some((key) =>
+        !["offset", "base", "nword"].includes(key)
+      ) ||
+      typeof offset !== "number" || !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      typeof base !== "number" || ![2, 8, 10, 11, 16].includes(base) ||
+      typeof nword !== "number" || !Number.isSafeInteger(nword) || nword < 0
+    ) {
+      throw new Error(`${path}: invalid immediate hint offset/base/nword`);
+    }
+    return { offset, base, nword };
+  });
 }
 
 function parseCheck(value: YamlValue, path: string): Check {

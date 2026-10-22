@@ -1264,6 +1264,7 @@ export class TypePropagator {
       (Number.isSafeInteger(numeric) ? numeric : converted) as any,
       type,
     );
+    result.integerFormat = expr.integerFormat;
     return result;
   }
 

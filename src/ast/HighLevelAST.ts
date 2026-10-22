@@ -496,6 +496,7 @@ export function cloneAst<T>(node: T): T {
 
 export class ConstExpr extends ExprNode {
   readonly kind = AstKind.Const;
+  public integerFormat?: import("../ir/IntegerFormat.ts").IntegerFormat;
   /** The source-level spelling differs from an ordinary C string literal. */
   public literalKind?: "cfstring" | "class" | "char" | "template";
   constructor(

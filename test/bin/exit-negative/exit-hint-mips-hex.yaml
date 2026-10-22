@@ -1,0 +1,6 @@
+binary: exit-linux-mips
+immediate-hints:
+  - { offset: 20, base: 16 }
+checks:
+  - has: "exit(0xffffffff)"
+  - lacks: "__reflow_unknown_effect"

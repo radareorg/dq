@@ -1,0 +1,6 @@
+binary: exit-linux-x64
+lang: python
+immediate-hints:
+  - { offset: 4, base: 10 }
+checks:
+  - has: "exit(-1)"
