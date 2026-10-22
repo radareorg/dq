@@ -1,0 +1,7 @@
+program: rotate.c
+cflags: [-O1, -g]
+function: sym.rotate64 sym._rotate64
+script: ../../../examples/scripts/recover-rotate.js
+checks:
+  - matches: '(rotl64|rotr64)\s*\('
+  - lacks: "__reflow_unknown_effect"

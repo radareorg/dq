@@ -1,0 +1,6 @@
+binary: ../exit-negative/exit-linux-x64
+script: ../../../examples/scripts/call-report.js
+checks:
+  - has: '"target": "exit"'
+  - has: '"argumentCount": 1'
+  - lacks: "int main("

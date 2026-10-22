@@ -12,7 +12,7 @@
 #
 # See README.md in this directory for the YAML spec format.
 
-.PHONY: all test unit integration vala-runtime show update add bins check-r2 clean
+.PHONY: all test unit integration script-types vala-runtime show update add bins check-r2 clean
 
 DENO ?= deno
 R2 ?= r2
@@ -23,7 +23,10 @@ FILTER ?=
 
 all: test
 
-test: check-r2 unit integration
+test: check-r2 unit integration script-types
+
+script-types:
+	$(MAKE) -C ../examples/scripts typecheck
 
 unit:
 	@$(DENO) run --allow-read --allow-run harness/unit.ts

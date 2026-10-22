@@ -44,6 +44,7 @@ broken-on: linux # XFAIL (like status: broken) only where the platform name matc
 binary-sha256: <hex> # skip unless the binary is this exact build (system binaries)
 golden: true # also diff output against golden/<name>.<platform>.c
 lang: vala # optional renderer override
+script: ../../../examples/scripts/call-report.js # optional invocation-local pdq script
 config: # optional known pdqe settings, with their declared primitive types
   vala.gir: Library-1.0.gir # relative to this spec's directory
   vala.vapi: library.vapi # matching Vala source bindings

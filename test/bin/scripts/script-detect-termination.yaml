@@ -1,0 +1,5 @@
+binary: ../exit-negative/exit-linux-x64
+script: ../../../examples/scripts/detect-termination.js
+checks:
+  - has: "termination: exit(-1) at 0x"
+  - has: "exit(-1);"

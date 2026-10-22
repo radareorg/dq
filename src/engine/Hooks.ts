@@ -34,6 +34,7 @@ export interface RenderOutput {
 }
 
 export interface RenderContext extends ASTContext {
+  readonly diagnostics: readonly string[];
   renderDefault(): string;
 }
 
