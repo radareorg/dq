@@ -25,6 +25,7 @@ export interface TestSpec {
   program?: string; // C source to compile on the fly
   cflags: string[];
   function: string; // symbol to decompile
+  command: string; // validated decompiler command; defaults to pdq
   lang?: string; // pdqe.lang for this spec (e.g. "swift"); default C
   script?: string; // invocation-local pdq script, relative to the spec
   config: Record<string, ConfigValue>; // validated per-spec pdqe settings
@@ -60,6 +61,7 @@ export function loadSpec(path: string): TestSpec {
     "program",
     "cflags",
     "function",
+    "command",
     "lang",
     "script",
     "config",
@@ -88,6 +90,7 @@ export function loadSpec(path: string): TestSpec {
     program: str(d.program),
     cflags: strList(d.cflags, `${path}: cflags`),
     function: str(d.function) || "main",
+    command: parseSpecCommand(d.command, path),
     lang: str(d.lang) || undefined,
     script: str(d.script) || undefined,
     config: parseSpecConfig(d.config, path),
@@ -106,6 +109,9 @@ export function loadSpec(path: string): TestSpec {
     golden: d.golden === true,
     checks: [],
   };
+  if (spec.script && d.command !== undefined) {
+    throw new Error(`${path}: command and script are mutually exclusive`);
+  }
   for (const plugin of spec.requiredPlugins) {
     if (!/^(?:arch|bin):[A-Za-z0-9_.-]+$/.test(plugin)) {
       throw new Error(
@@ -144,6 +150,20 @@ export function loadSpec(path: string): TestSpec {
   }
   spec.checks = (d.checks as YamlValue[]).map((c) => parseCheck(c, path));
   return spec;
+}
+
+export function parseSpecCommand(
+  value: YamlValue | undefined,
+  path = "spec",
+): string {
+  if (value === undefined) return "pdq";
+  if (
+    typeof value !== "string" ||
+    !["pdq", "pdqa", "pdqo", "pdql", "pdqc", "pdqj"].includes(value)
+  ) {
+    throw new Error(`${path}: unsupported decompiler command`);
+  }
+  return value;
 }
 
 function parseImmediateHints(

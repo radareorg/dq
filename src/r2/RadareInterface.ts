@@ -19,6 +19,11 @@ export interface FunctionInfo {
   callconv: string;
 }
 
+export interface DisassemblyLine {
+  addr: number;
+  opcode: string;
+}
+
 /**
  * Information about a single instruction in a basic block.
  */

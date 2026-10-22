@@ -30,13 +30,22 @@ When installed, the plugin provides the `pdq` command:
 ```bash
 [0x00000000]> pdq?
 pdq             # decompile the current function
-pdqa            # decompile all functions
+pdqa [target]   # show assembly and decompiled code side by side
+pdql            # decompile all functions
 pdqc            # decompile with C helpers
 pdqo            # show source offsets
 pdqj            # emit JSON
 pdq. script.js  # run a decompiler script on the current function
 [0x00000000]>
 ```
+
+`pdqa` compares the current function's assembly and recovered source. Use
+`pdqa main` (or an address) to select another function. Instructions absorbed by
+decompilation remain visible on assembly-only rows. C-family renderers with
+source locations align statements with their original instruction addresses;
+other renderers show independent columns. JSON and S-expression output remains
+machine-readable without assembly columns. The previous all-functions command is
+now `pdql` (matching radare2's `pdcl`).
 
 Decompiler settings live under `pdqe` and use dot syntax exclusively:
 

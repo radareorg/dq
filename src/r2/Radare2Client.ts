@@ -43,6 +43,7 @@ import {
   parseCPlusPlusSignature,
 } from "../semantics/CPlusPlusTypes.ts";
 import {
+  type DisassemblyLine,
   ExceptionHandlerInfo,
   FunctionCFG,
   FunctionInfo,
@@ -358,6 +359,21 @@ export class Radare2Client implements Radare2Interface {
     }
     cache.set(addr, result);
     return result;
+  }
+
+  getFunctionDisassembly(addr: number): DisassemblyLine[] {
+    const ops = this.cmdJson(
+      `pdfj @e:asm.pseudo=0 @e:scr.color=0 @ 0x${addr.toString(16)}`,
+    )?.ops;
+    if (!Array.isArray(ops)) return [];
+    return ops.flatMap((op) => {
+      const addr = op?.addr ?? op?.offset;
+      const opcode = op?.disasm ?? op?.opcode;
+      return Number.isSafeInteger(addr) && addr >= 0 &&
+          typeof opcode === "string"
+        ? [{ addr, opcode: opcode.replace(/[\r\n\t]/g, " ") }]
+        : [];
+    });
   }
 
   /**

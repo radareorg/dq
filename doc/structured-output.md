@@ -21,9 +21,10 @@ while `pdqe.lang=json; pdqj` produces the codemeta wrapper with that document as
 its `code` string.
 
 Structural output is always uncolored. `pdqo` and `pdqc` also emit the document
-without offset prefixes or C helpers; node address ranges supply offsets. `pdqa`
-emits consecutive documents, one per function. JSON consumers should use a
-streaming JSON decoder for that command, rather than expecting a single array.
+without offset prefixes, assembly columns or C helpers; node address ranges
+supply offsets. `pdql` emits consecutive documents, one per function. JSON
+consumers should use a streaming JSON decoder for that command, rather than
+expecting a single array.
 
 ## Shared schema, version 1
 

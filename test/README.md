@@ -36,6 +36,7 @@ cflags: [-O1] # ...with these flags (default none beyond -std=c99)
 binary: loop-{platform} # use a prebuilt binary ({platform} = darwin-arm64 etc.)
 function: main # symbol to decompile (default: main); may list
 # candidates: "sym.fib sym._fib" (linux/darwin)
+command: pdqa # optional pdq/pdqa/pdqo/pdql/pdqc/pdqj; default pdq; excludes script
 status: broken # ok (default) | broken (XFAIL: run, report, don't fail CI)
 skip-if-missing: true # skip when the binary doesn't exist (system binaries)
 requires-plugins: [arch:hbc.arch, bin:hbc.bin] # optional r2 plugin dependencies

@@ -1,0 +1,7 @@
+binary: exit-linux-x64
+command: pdqa
+checks:
+  - matches: '^0x10014d9\s+\|\s+call [^|]+\|\s+exit\(-1\);$'
+  - has: "push rbp"
+  - has: "mov edi, 0xffffffff"
+  - lacks: "__libc_start_main"

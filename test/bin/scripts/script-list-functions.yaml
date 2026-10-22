@@ -1,0 +1,10 @@
+program: detection.c
+cflags: [-O0, -g]
+command: pdql
+config:
+  export: false
+checks:
+  - has: "main("
+  - has: "divide_by_zero("
+  - has: "no_match("
+  - lacks: " | "

@@ -2,6 +2,7 @@ import plugin from "./r2plugin.ts";
 import type { R2Pipe } from "./r2pipe.ts";
 import { Radare2Client } from "./r2/Radare2Client.ts";
 import { CCodeGenerator } from "./codegen/CCodeGenerator.ts";
+import { assemblyView } from "./codegen/AssemblyView.ts";
 import { R2Exporter } from "./export/r2export.ts";
 import { Logger } from "./utils/Logger.ts";
 import { GlobalConfig } from "./utils/Config.ts";
@@ -14,6 +15,7 @@ declare function b64(text: string): string;
 interface DecompilerOptions {
   targetAddr?: number;
   showOffset?: boolean;
+  showAssembly?: boolean;
   useJsonFormat?: boolean;
   addCHelpers?: boolean;
   script?: ScriptSession;
@@ -73,29 +75,17 @@ function decompileOne(
   const shouldExport = options.script
     ? options.script.api.exportMetadata === true
     : GlobalConfig.getBoolean("export") !== false;
-  if (!custom || custom.format === "source") {
+  const sourceOutput = custom
+    ? custom.format === "source"
+    : lang !== "json" && lang !== "sexp";
+  if (!custom || sourceOutput) {
     for (const diagnostic of diagnostics) r2.log(diagnostic);
   }
-  if (!custom && options.showOffset && codegen instanceof CCodeGenerator) {
-    // Real statement addresses (top-level granularity); synthetic lines
-    // show padding instead of an invented offset.
-    const { code, addrs } = codegen.generateFunctionWithLineAddrs(astFn);
-    const lines = code.replace(/\n$/, "").split("\n");
-    const out = lines
-      .map((line: string, i: number) => {
-        const addr = addrs[i];
-        const prefix = addr !== undefined
-          ? `0x${addr.toString(16)}`
-          : "".padEnd(2 + irFn.addr.toString(16).length);
-        return `${prefix} ${line}`;
-      })
-      .join("\n");
-    printCode(out);
-    exportIfEnabled(result, r2Client, shouldExport);
-    return;
-  }
-
-  const code = custom?.code ?? codegen.generateFunction(astFn);
+  const located = !custom && (options.showOffset || options.showAssembly) &&
+      codegen instanceof CCodeGenerator
+    ? codegen.generateFunctionWithLineAddrs(astFn)
+    : undefined;
+  const code = custom?.code ?? located?.code ?? codegen.generateFunction(astFn);
   if (options.useJsonFormat) {
     // JSON format for codemeta annotations
     r2.log(JSON.stringify(
@@ -107,19 +97,28 @@ function decompileOne(
       null,
       2,
     ));
-  } else if (
-    custom ? custom.format !== "source" : lang === "json" || lang === "sexp"
-  ) {
+  } else if (!sourceOutput) {
     // Machine-readable documents carry their own addresses. Never decorate
     // them with highlighting, offset prefixes, or C helpers.
     r2.log(code);
+  } else if (options.showAssembly) {
+    printCode(assemblyView(
+      located ?? { code },
+      r2Client.getFunctionDisassembly(irFn.addr),
+    ));
   } else if (options.showOffset) {
-    // Non-C backends carry no line addresses: anchor on the function.
+    // Unlocated backends anchor on the function; synthetic C lines stay blank.
     printCode(
       code
         .replace(/\n$/, "")
         .split("\n")
-        .map((line: string) => `0x${irFn.addr.toString(16)} ${line}`)
+        .map((line: string, index: number) => {
+          const addr = located ? located.addrs[index] : irFn.addr;
+          const prefix = addr !== undefined
+            ? `0x${addr.toString(16)}`
+            : "".padEnd(2 + irFn.addr.toString(16).length);
+          return `${prefix} ${line}`;
+        })
         .join("\n"),
     );
   } else if (options.addCHelpers) {
@@ -170,7 +169,7 @@ function onCommand(cmd: string): boolean {
   return pdq(cmd.slice(3));
 }
 /**
- * `pdq[cjo] [target]`: an explicit target names a function (address, flag
+ * `pdq[acjo] [target]`: an explicit target names a function (address, flag
  * or symbol such as `main`); none means the function at the current seek.
  */
 function decompileTarget(
@@ -242,15 +241,20 @@ function pdq(arg: string): boolean {
         decompileTarget(target);
         break;
       case "a":
-        // Decompile all functions
+        decompileTarget(target, { showAssembly: true });
+        break;
+      case "l":
         runDecompiler({});
         break;
       case "?":
         r2.log(
-          "Usage: pdq[?acoje] - reflow, the esil based decompiler for radare2",
+          "Usage: pdq[?acojle] - reflow, the esil based decompiler for radare2",
         );
         r2.log("pdq            : decompile current function");
-        r2.log("pdqa           : decompile all functions");
+        r2.log(
+          "pdqa [target]  : show assembly and decompiled code side by side",
+        );
+        r2.log("pdql           : decompile all functions");
         r2.log("pdq. script.js : run invocation-local decompiler extensions");
         r2.log("pdqc           : pseudo-decompile with C helpers around");
         r2.log(

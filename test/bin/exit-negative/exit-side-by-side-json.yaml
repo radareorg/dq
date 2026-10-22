@@ -1,0 +1,7 @@
+binary: exit-linux-x64
+command: pdqa
+lang: json
+checks:
+  - has: '"kind": "reflow-ast"'
+  - has: '"func": "exit"'
+  - lacks-match: '^0x[0-9a-f]+\s+\|'

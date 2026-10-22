@@ -30,17 +30,25 @@ const op = { addr: 0x1000, size: 4, type: "ret", opcode: "ret", esil: "" };
       dispatch(command);
       return "";
     }
-    if (command === "aflc") return "1";
+    if (command === "aflc") return "2";
     if (command === "?v $$") return "4096";
+    if (command === "?v 0x2000") return "8192";
     if (command === "e scr.color") return "0";
     if (command.startsWith("%")) return "";
     if (command === "aflj") {
-      return JSON.stringify([{ name: "example", addr: 0x1000, size: 4 }]);
+      return JSON.stringify([
+        { name: "example", addr: 0x1000, size: 4 },
+        { name: "other", addr: 0x2000, size: 4 },
+      ]);
     }
+    const addr = command.includes("0x2000") ? 0x2000 : 0x1000;
     if (command.startsWith("agfj")) {
       return JSON.stringify([{
-        blocks: [{ addr: 0x1000, size: 4, ops: [op] }],
+        blocks: [{ addr, size: 4, ops: [{ ...op, addr }] }],
       }]);
+    }
+    if (command.startsWith("pdfj")) {
+      return JSON.stringify({ ops: [{ addr, disasm: "ret" }] });
     }
     if (command.startsWith("aoj")) return JSON.stringify([op]);
     if (command === "drpj") {
@@ -92,6 +100,34 @@ try {
   }
   const json = JSON.parse(run("pdqj"));
   if (!json.code.includes("example(")) throw Error("codemeta output regressed");
+  const assembly = run("pdqa");
+  if (
+    !assembly.includes("example(") || !/\|\s+ret\s+\|/.test(assembly) ||
+    assembly.includes("other(")
+  ) {
+    throw Error("pdqa must compare the current function with its assembly");
+  }
+  if (!run("pdqa 0x2000").includes("other(")) {
+    throw Error("pdqa ignored its target");
+  }
+  const offsets = run("pdqo");
+  if (!offsets.includes("0x1000 ") || offsets.includes(" | ")) {
+    throw Error("pdqo output regressed");
+  }
+  const all = run("pdql");
+  if (
+    !all.includes("example(") || !all.includes("other(") || all.includes(" | ")
+  ) {
+    throw Error("pdql did not retain all-functions decompilation");
+  }
+  run("pdqe.lang=json");
+  const structured = JSON.parse(run("pdqa"));
+  if (
+    structured.root.name !== "example" ||
+    commands.some((command) => command.startsWith("pdfj"))
+  ) {
+    throw Error("pdqa decorated machine-readable output");
+  }
 } finally {
   console.error = originalError;
 }

@@ -142,7 +142,7 @@ async function decompile(
     "-c",
     spec.script
       ? `'pdq. ${JSON.stringify(`${spec.dir}/${spec.script}`)}`
-      : "pdq",
+      : spec.command,
     binary,
   ];
   const res = await runCmd(cmd);
