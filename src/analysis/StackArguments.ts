@@ -41,6 +41,8 @@ export function recoverStackArguments(
   if (!Number.isInteger(count) || count < 1 || count > 6 || word !== 4) return;
   const key = (name: string) => arch.canonicalRegister(name) ?? name;
   const unknown = (): Value => ({ scalar: true });
+  const offsetAtWidth = (value: bigint) =>
+    Number(BigInt.asIntN(word * 8, value));
   const truncate = (
     value: ConstantExpression,
     bits: number,
@@ -82,8 +84,9 @@ export function recoverStackArguments(
   const address = (ref: IRMemoryRef): number | undefined => {
     if (!ref.base || ref.index || !Number.isSafeInteger(ref.offset)) return;
     const base = stackOffset(read(ref.base.name));
-    const offset = base === undefined ? undefined : base + ref.offset;
-    return Number.isSafeInteger(offset) ? offset : undefined;
+    return base === undefined
+      ? undefined
+      : offsetAtWidth(BigInt(base) + BigInt(ref.offset));
   };
   const evaluate = (expr: IRExpression, depth = 0): Value => {
     if (depth > 32) return unknown();
@@ -115,12 +118,14 @@ export function recoverStackArguments(
         : undefined;
       if (
         base !== undefined && constant !== undefined &&
-        Number.isSafeInteger(Number(constant)) &&
         (expr.op === BinaryOperator.Add || expr.op === BinaryOperator.Sub)
       ) {
-        const offset = base +
-          Number(constant) * (expr.op === BinaryOperator.Sub ? -1 : 1);
-        if (Number.isSafeInteger(offset)) return { offset };
+        return {
+          offset: offsetAtWidth(
+            BigInt(base) +
+              constant * (expr.op === BinaryOperator.Sub ? -1n : 1n),
+          ),
+        };
       }
     }
     if (expr instanceof UnaryOpExpression) {
@@ -172,7 +177,7 @@ export function recoverStackArguments(
         if (
           offset === undefined || bytes === undefined ||
           !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > word ||
-          !Number.isSafeInteger(offset + bytes)
+          offset + bytes > 0x80000000
         ) {
           stores = [];
           return;
@@ -206,7 +211,9 @@ export function recoverStackArguments(
   if (base === undefined) return;
   const result: IRExpression[] = [];
   for (let i = 0; i < count; i++) {
-    const value = stores.find((store) => store.offset === base + i * word)
+    const value = stores.find((store) =>
+      store.offset === offsetAtWidth(BigInt(base) + BigInt(i * word))
+    )
       ?.value;
     if (!value) return;
     if (value instanceof ConstantExpression) {
@@ -234,7 +241,10 @@ export function recoverStackArguments(
         BinaryOperator.Add,
         new RegisterExpression(new IRRegister(stack[0], word * 8)),
         new ConstantExpression(
-          new IRConstant(value.offset - stack[1].offset, word * 8),
+          new IRConstant(
+            offsetAtWidth(BigInt(value.offset) - BigInt(stack[1].offset)),
+            word * 8,
+          ),
         ),
       ),
     );

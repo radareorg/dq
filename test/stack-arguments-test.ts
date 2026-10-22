@@ -237,3 +237,52 @@ assert(
   "bounded suffix loses old definitions",
   !recover([...vector(), ...Array.from({ length: 256 }, () => effects())]),
 );
+
+assert(
+  "32-bit wrapped address aliases the original slot",
+  literals(recover([
+    ...vector(),
+    assign("edx", add(r("esp"), 0x100000000)),
+    store(0, c(9), 32, "edx"),
+  ])) === "9,1,0",
+);
+assert(
+  "32-bit wrapped partial write invalidates the original slot",
+  !recover([
+    ...vector(),
+    assign("edx", add(r("esp"), 0x100000000)),
+    store(0, c(9), 8, "edx"),
+  ]),
+);
+assert(
+  "store straddling signed-offset boundary invalidates facts",
+  !recover([
+    ...vector(),
+    store(0x8000000a, c(9)),
+  ]),
+);
+const bytes = store(4, c(5));
+((bytes.expr as AssignExpression).dst as MemoryExpression).memref.size = 4;
+((bytes.expr as AssignExpression).dst as MemoryExpression).memref.sizeUnit =
+  "bytes";
+assert(
+  "byte-sized memory metadata recovers a full word",
+  literals(recover([...vector(), bytes])) === "2,5,0",
+);
+assert(
+  "vector slots normalize across the signed-offset boundary",
+  literals(recover([
+    assign("esp", add(r("esp"), 0x7ffffffc)),
+    store(0, c(2)),
+    store(4, c(1)),
+    store(8, c(0)),
+    assign("ecx", r("esp")),
+  ])) === "2,1,0",
+);
+assert(
+  "six-slot vectors preserve argument order",
+  literals(recover([
+    ...Array.from({ length: 6 }, (_, i) => store(i * 4, c(i + 1))),
+    assign("ecx", r("esp")),
+  ], 6)) === "1,2,3,4,5,6",
+);
