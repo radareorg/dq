@@ -173,6 +173,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     );
     return {
       fn,
+      body: fn.body,
       method,
       isStatic,
       isClassInit,
@@ -185,11 +186,13 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   }
 
   prepareFunction(fn: FunctionNode): void {
-    if (this.prepared?.fn !== fn) this.prepared = this.prepare(fn);
+    this.prepared = this.prepare(fn);
   }
 
   generateFunction(fn: FunctionNode): string {
-    this.prepareFunction(fn);
+    if (this.prepared?.fn !== fn || this.prepared.body !== fn.body) {
+      this.prepareFunction(fn);
+    }
     const {
       method,
       isStatic,
