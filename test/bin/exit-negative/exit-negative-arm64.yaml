@@ -1,0 +1,5 @@
+binary: exit-linux-arm64
+checks:
+  - has: "exit(-1)"
+  - lacks: "exit(4294967295)"
+  - lacks: "__reflow_unknown_effect"

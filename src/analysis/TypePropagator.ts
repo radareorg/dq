@@ -50,7 +50,7 @@ import {
 } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
-import { typeInfoFromCType } from "../types/CTypeParser.ts";
+import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isReturnReg } from "../arch/ArchUtils.ts";
 
@@ -1209,8 +1209,14 @@ export class TypePropagator {
       if (expr.callee) this.inferExpr(expr.callee);
       if (expr.receiver) this.inferExpr(expr.receiver);
       for (const arg of expr.args) this.inferExpr(arg);
+      const signature = expr.callee
+        ? undefined
+        : this.lookupCallType(expr.func);
+      expr.args = expr.args.map((arg, index) =>
+        this.convertIntegerLiteral(arg, signature?.parameterTypes[index])
+      );
       const known = expr.typeInfo ||
-        (expr.callee ? undefined : this.lookupCallType(expr.func)?.returnType);
+        signature?.returnType;
       if (known) {
         expr.typeInfo = known;
         return known;
@@ -1222,10 +1228,43 @@ export class TypePropagator {
     if (expr instanceof CastExpr) {
       expr.typeInfo = expr.toType;
       this.inferExpr(expr.expr);
+      expr.expr = this.convertIntegerLiteral(expr.expr, expr.toType);
       return expr.toType;
     }
     // default
     return expr.typeInfo ?? TypeInfo.integer(32);
+  }
+
+  /** Interpret bits at a known C integer conversion boundary, not at a register write. */
+  private convertIntegerLiteral(expr: any, type: any): any {
+    if (
+      !(expr instanceof ConstExpr) || !type ||
+      (typeof expr.value !== "number" && typeof expr.value !== "bigint") ||
+      type.isPointer || type.isArray ||
+      (type.kind && type.kind !== TypeKind.Primitive) ||
+      (expr as any).asciiComment || (expr as any).floatComment
+    ) return expr;
+    const shape = parseCTypeShape(type.name);
+    const scalar = shape?.scalar;
+    if (
+      shape?.pointerDepth || shape?.arraySuffix ||
+      !scalar || !["integer", "character"].includes(scalar.category)
+    ) return expr;
+    const bits = type.size || scalar.bits;
+    const value = exactInteger(expr.value as number | bigint);
+    if (!value && value !== 0n) return expr;
+    if (!Number.isInteger(bits) || bits < 1 || bits > 64) return expr;
+    const unsigned = type.signed === false || scalar.unsigned === true;
+    const converted = unsigned
+      ? BigInt.asUintN(bits, value)
+      : BigInt.asIntN(bits, value);
+    const numeric = Number(converted);
+    const result = new ConstExpr(
+      expr.addrRange,
+      (Number.isSafeInteger(numeric) ? numeric : converted) as any,
+      type,
+    );
+    return result;
   }
 
   /** ESIL encodes unsigned 64-bit ordering by biasing a signed comparison. */

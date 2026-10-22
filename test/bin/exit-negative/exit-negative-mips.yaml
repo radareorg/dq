@@ -1,0 +1,6 @@
+binary: exit-linux-mips
+status: broken # radare2 drops the noreturn call delay slot
+checks:
+  - has: "exit(-1)"
+  - lacks: "exit(4294967295)"
+  - lacks: "__reflow_unknown_effect"
