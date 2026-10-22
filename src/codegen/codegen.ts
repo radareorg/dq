@@ -18,6 +18,8 @@ import {
  * Pluggable code generator interface for transforming AST into source code.
  */
 export interface CodeGenerator {
+  /** Recover language-specific AST semantics before final inspection/rendering. */
+  prepareFunction?(fn: FunctionNode): void;
   /**
    * Generate code for a single function, including signature and body.
    */

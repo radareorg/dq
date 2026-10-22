@@ -210,6 +210,7 @@ export function decompileFunction(
     recoverValaSemantics(astFn, valaBindings, pointerBits);
   }
   const renderer = createRenderer(lang, r2Client, valaBindings);
+  renderer.prepareFunction?.(astFn);
   return {
     ir: irFn,
     ast: astFn,

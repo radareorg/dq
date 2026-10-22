@@ -138,7 +138,9 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   //  Functions
   // ---------------------------------------------------------------------------
 
-  generateFunction(fn: FunctionNode): string {
+  private prepared?: ReturnType<KotlinCodeGenerator["prepare"]>;
+
+  private prepare(fn: FunctionNode) {
     const sig = fn.signature as FunctionType;
     const rawMethod = this.methodResolver?.(fn.addrRange?.[0]) ?? fn.name;
     const method = parseJavaMethodDescriptor(rawMethod);
@@ -147,15 +149,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       /\.method\._clinit_/.test(fn.name);
     const isConstructor = !isClassInit &&
       (method?.name === "<init>" || hasMethodFlag(fn.name, "constructor"));
-    this.currentOwner = method?.owner || methodOwnerFromFlag(fn.name);
-    this.currentOwnerDescriptor = `L${this.currentOwner.replace(/\./g, "/")};`;
-
-    this.aliases.clear();
-    this.parameterNames.clear();
-    this.loopVariables.clear();
-    this.readNames.clear();
-    this.lengthSources.clear();
-
     const machineParams = [...(sig.parameters || [])];
     let receiverRegister: string | undefined;
     if (method && !isStatic && !isClassInit && machineParams.length > 0) {
@@ -172,16 +165,55 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       for (const param of machineParams) parameterRegisters.push(param.name);
     }
 
-    this.facts = recoverKotlinIdioms(
+    const facts = recoverKotlinIdioms(
       fn,
       method,
       parameterRegisters,
       receiverRegister,
     );
+    return {
+      fn,
+      method,
+      isStatic,
+      isClassInit,
+      isConstructor,
+      machineParams,
+      receiverRegister,
+      parameterRegisters,
+      facts,
+    };
+  }
+
+  prepareFunction(fn: FunctionNode): void {
+    if (this.prepared?.fn !== fn) this.prepared = this.prepare(fn);
+  }
+
+  generateFunction(fn: FunctionNode): string {
+    this.prepareFunction(fn);
+    const {
+      method,
+      isStatic,
+      isClassInit,
+      isConstructor,
+      machineParams,
+      receiverRegister,
+      parameterRegisters,
+      facts,
+    } = this.prepared!;
+    this.facts = facts;
+    this.currentOwner = method?.owner || methodOwnerFromFlag(fn.name);
+    this.currentOwnerDescriptor = `L${this.currentOwner.replace(/\./g, "/")};`;
+
+    this.aliases.clear();
+    this.parameterNames.clear();
+    this.loopVariables.clear();
+    this.readNames.clear();
+    this.lengthSources.clear();
+
     this.returnDescriptor = isConstructor || isClassInit
       ? "V"
       : method?.returnDescriptor ??
-        this.descriptorFromCType(sig.returnType?.name);
+        this.descriptorFromCType(fn.signature.returnType?.name);
     this.returnsUnit = this.returnDescriptor === "V";
 
     const paramTypes = new Map<string, string>();

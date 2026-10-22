@@ -60,6 +60,21 @@ assert(
   "kotlin is an advertised output language",
   new Config().getOptions("lang")?.includes("kotlin") === true,
 );
+{
+  const ast = fn("LExample;->value()I", [], [
+    new ReturnNode(range, new ConstExpr(range, 42)),
+  ]);
+  const renderer = new KotlinCodeGenerator();
+  renderer.prepareFunction(ast);
+  const prepared = JSON.stringify(ast);
+  const first = renderer.generateFunction(ast);
+  const second = renderer.generateFunction(ast);
+  assert(
+    "prepared Kotlin AST is stable across rendering",
+    JSON.stringify(ast) === prepared && first === second,
+    first,
+  );
+}
 
 // greet(name) = "Hello, ${name ?: "world"}!"
 {
