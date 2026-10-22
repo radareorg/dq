@@ -1,5 +1,6 @@
 import { isInlineSyscall } from "../src/arch/Syscalls.ts";
 import { TypePropagator } from "../src/analysis/TypePropagator.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
 // test/syscall-lifting-test.ts
 // Inline syscall instructions are recovered into idiomatic named calls using
 // r2's syscall database: the number comes from the SN-role register's
@@ -187,6 +188,112 @@ function mapSyscallWith(
 }
 
 console.log("syscall-lifting: all assertions passed");
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "esp" }],
+    reg_info: ["esp", "eax", "ebx", "ecx", "edx", "esi"].map((name, i) => ({
+      name,
+      size: 32,
+      offset: i * 32,
+      type_str: "gpr",
+    })),
+  });
+  const recovery = new CallArgRecovery();
+  recovery.archModel = () => arch;
+  const r2 = {
+    getSyscallNumberRegister: () => "eax",
+    getSyscallArgRegisters: () => ["ebx", "ecx"],
+    getSyscallConvention: () => ({
+      returnRegister: "eax",
+      bits: 32,
+      os: "linux",
+    }),
+    getSyscallInfo: () => ({
+      name: "socketcall",
+      argCount: 2,
+      formats: "ip",
+      argumentNames: ["call", "args"],
+    }),
+  };
+  const insts = [0, 1, 2].map((index) =>
+    new IRInstruction(
+      0x3000 + index * 4,
+      0x3004 + index * 4,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new MemoryExpression(
+          new IRMemoryRef(
+            new IRRegister("esp", 32),
+            index * 4,
+            undefined,
+            1,
+            32,
+          ),
+        ),
+        new ConstantExpression(new IRConstant([2, 1, 0][index], 32)),
+      ),
+    )
+  );
+  insts.push(movConst(0x300c, "ecx", 0));
+  (insts[3].expr as AssignExpression).src = new RegisterExpression(
+    new IRRegister("esp", 32),
+  );
+  insts.push(
+    movConst(0x3010, "ebx", 1),
+    movConst(0x3014, "eax", 102),
+    syscallInst(0x3018),
+  );
+  const blocks = new Map(insts.map((inst) => [inst.addr, 0x3000]));
+  const map = (options = {}) =>
+    mapSyscallWith(insts, {
+      r2,
+      callArgRecovery: recovery,
+      instructionBlocks: blocks,
+      ...options,
+    });
+  const expanded = map();
+  assert(
+    "socketcall vector expands to typed socket",
+    expanded.func === "socket" && expanded.args.length === 3 &&
+      expanded.parameterTypes?.length === 3,
+  );
+  assert(
+    "expanded call retains kernel entry and selector",
+    expanded.syscall?.number === 102 &&
+      expanded.syscall.multiplexer?.selector === 1,
+  );
+  assert(
+    "multiplexer slot metadata does not describe expanded arguments",
+    expanded.syscall?.formats === undefined &&
+      expanded.syscall?.argumentNames === undefined,
+  );
+  assert(
+    "raw return convention survives expansion",
+    expanded.returnStorage === "eax" && expanded.typeInfo?.size === 32,
+  );
+  blocks.set(insts[0].addr, 0x2fff);
+  assert(
+    "vector definitions across block boundary are rejected",
+    map().func === "socketcall",
+  );
+  blocks.set(insts[0].addr, 0x3000);
+  assert(
+    "missing block evidence leaves raw socketcall",
+    map({ instructionBlocks: undefined }).func === "socketcall",
+  );
+  assert(
+    "non-Linux multiplexer is not expanded",
+    map({
+      r2: { ...r2, getSyscallConvention: () => ({ bits: 32, os: "darwin" }) },
+    }).func === "socketcall",
+  );
+  const selector = (insts[4].expr as AssignExpression)
+    .src as ConstantExpression;
+  selector.constant.value = 21;
+  assert("unknown selector leaves raw socketcall", map().func === "socketcall");
+}
 
 // A killed or path-dependent snapshot must not fall back to a linear scan.
 {

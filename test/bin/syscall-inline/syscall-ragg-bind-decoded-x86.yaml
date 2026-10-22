@@ -2,6 +2,6 @@ binary: ragg-bind-decoded-x86
 function: entry0
 checks:
   - lacks: "__reflow_unknown_effect"
-  - has: "socketcall(1, esp)"
-  - has: "socketcall(2, esp)"
+  - has: "socket(2, 1, 0)"
+  - matches: 'bind\([A-Za-z_][A-Za-z_0-9]*, \(esp \+ 12\), eax\)'
   - matches: '(?:execve\(|syscall\(11,)'

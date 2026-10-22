@@ -91,12 +91,14 @@ import {
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
 import {
+  linuxSocketcall,
   linuxSyscallParameterTypes,
   syscallConstant,
 } from "../semantics/LinuxSyscalls.ts";
 import { mapHermesInstruction } from "../semantics/Hermes.ts";
 import { exactInteger, foldIntegerBinary } from "../ir/ConstantFolding.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
+import { recoverStackArguments } from "../analysis/StackArguments.ts";
 import {
   dalvikStoreTarget,
   dalvikTypeInfo,
@@ -1575,7 +1577,7 @@ export class InstructionMapper {
     // must also retain their position rather than shifting later arguments.
     const convention = r2?.getSyscallConvention?.();
     const argCount = info ? info.argCount : argRegisters.length;
-    const args: ExprNode[] = [];
+    let args: ExprNode[] = [];
     for (let index = 0; index < argCount; index++) {
       const register = argRegisters[index];
       const stack = convention?.stack;
@@ -1616,14 +1618,32 @@ export class InstructionMapper {
           : new VarRefExpr(range, numberRegister),
       );
     }
+    const selector =
+      info?.name === "socketcall" && convention?.os === "linux" &&
+        convention.bits === 32 && info.argCount === 2
+        ? this.evaluateConstantExpr(args[0])
+        : undefined;
+    const operation = selector === undefined
+      ? undefined
+      : linuxSocketcall(selector);
+    const expanded = operation && argRegisters[1]
+      ? this.socketcallArguments(inst, argRegisters[1], operation[1])
+      : undefined;
+    if (expanded) {
+      name = operation![0];
+      args = expanded;
+    }
     const call = new CallExpr(range, name, args);
     call.callKind = "syscall";
     call.returnStorage = convention?.returnRegister;
     call.syscall = {
       number,
-      formats: info?.formats,
-      argumentNames: info?.argumentNames,
+      formats: expanded ? undefined : info?.formats,
+      argumentNames: expanded ? undefined : info?.argumentNames,
       errorRegister: convention?.errorRegister,
+      multiplexer: expanded
+        ? { name: "socketcall", selector: selector! }
+        : undefined,
     };
     const terminates = ["exit", "exit_group"].includes(name);
     call.doesNotReturn = terminates;
@@ -1633,7 +1653,7 @@ export class InstructionMapper {
     if (convention?.os === "linux" && info) {
       call.parameterTypes = linuxSyscallParameterTypes(
         name,
-        info.argCount,
+        args.length,
         convention.bits,
       );
     }
@@ -1645,6 +1665,35 @@ export class InstructionMapper {
       );
     }
     return new ExprStmtNode(range, call);
+  }
+
+  private socketcallArguments(
+    inst: IRInstruction,
+    pointer: string,
+    count: number,
+  ): ExprNode[] | undefined {
+    const block = this.ctx.instructionBlocks?.get(inst.addr);
+    const end = this.ctx.currentInsts.indexOf(inst);
+    if (block === undefined || end < 0) return;
+    let start = end;
+    while (
+      start > 0 && end - start < 256 &&
+      this.ctx.instructionBlocks?.get(this.ctx.currentInsts[start - 1].addr) ===
+        block
+    ) start--;
+    const values = recoverStackArguments(
+      this.ctx.currentInsts.slice(start, end),
+      pointer,
+      count,
+      this.ctx.callArgRecovery.archModel(),
+    );
+    return values?.map((value) => {
+      if (value instanceof RegisterExpression) {
+        return this.syscallRegisterValue(value.register.name, inst) ??
+          new VarRefExpr([inst.addr, inst.endAddr], value.register.name);
+      }
+      return this.ctx.exprMapper.mapExpr(value);
+    });
   }
 
   private resolveRegisterValueBefore(

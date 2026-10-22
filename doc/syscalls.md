@@ -80,6 +80,31 @@ Script visitors can inspect `CallExpr.callKind === "syscall"`, `returnStorage`,
 `syscall.argumentNames`, and `syscall.errorRegister`. The public TypeScript
 entry point also exports `SyscallInfo` and `SyscallConvention`.
 
+## Socketcall vectors
+
+Linux's 32-bit `socketcall` entry takes a selector and a pointer to a word
+vector. Reflow uses the
+[kernel selectors](https://github.com/torvalds/linux/blob/master/include/uapi/linux/net.h)
+and
+[argument counts](https://github.com/torvalds/linux/blob/master/net/socket.c) to
+render a proven vector as its selected operation: `socketcall(1, args)` with
+`{2, 1, 0}` becomes `socket(2, 1, 0)`.
+
+Recovery is optional and local to at most 256 instructions in the same basic
+block. Stack offsets use a stable anchor while the stack pointer moves. Complete
+word stores, constants, copied pointers and scalar values still held in a live
+register can supply arguments. Unknown stores, overlapping partial stores, calls
+and opaque effects invalidate affected evidence. Kernel gates invalidate memory
+facts. Incomplete vectors retain the raw `socketcall` form; there are no
+debugger memory reads or assumptions about external memory.
+
+Expanded calls keep `callKind: "syscall"`, the original syscall number and the
+kernel return convention. `syscall.multiplexer` records
+`{name: "socketcall", selector: 1}` for the example above. The multiplexer's
+two-slot format and argument names are omitted because they do not describe the
+expanded arguments. Stable parameter types follow the selected operation. The
+original stack writes remain in the output.
+
 ## IPv4 hints
 
 `ahi i` and `ahi 32` now select the same hint. The old numeric parser
@@ -121,11 +146,11 @@ executed by these tests.
 The original ragg2 bind sample has an FPU-based decoder. Its encoded bytes
 retain an explicit incomplete-lift diagnostic. `decode-bind.ts` verifies and
 statically unpacks that particular wrapper, yielding a separate payload fixture.
-The decoded payload recovers its initial socketcall operations, including their
-two-argument multiplexer ABI. Expanding socketcall's pointed-to argument vectors
-into high-level socket/bind calls remains separate work. Calls whose numbers
-cannot be proved at the gate retain generic `syscall(number, ...)` output. This
-work also does not reconstruct sockaddr fields or automatically unpack arbitrary
+The decoded payload recovers its initial socket and bind vectors. Its bind
+vector pushes EAX as the address length; recovery preserves that actual value
+rather than inventing a conventional sockaddr length. Calls whose numbers cannot
+be proved at the gate retain generic `syscall(number, ...)` output. This work
+also does not reconstruct sockaddr fields or automatically unpack arbitrary
 self-modifying code.
 
 Use radare2 git containing the metadata and convention changes from this work.

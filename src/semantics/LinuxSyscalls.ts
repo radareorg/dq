@@ -26,6 +26,38 @@ const PARAMETERS: Record<string, readonly string[]> = {
   dup2: ["unsigned int", "unsigned int"],
 };
 
+// Linux include/uapi/linux/net.h selectors and net/socket.c argument counts.
+const SOCKETCALLS: readonly (readonly [string, number])[] = [
+  ["socket", 3],
+  ["bind", 3],
+  ["connect", 3],
+  ["listen", 2],
+  ["accept", 3],
+  ["getsockname", 3],
+  ["getpeername", 3],
+  ["socketpair", 4],
+  ["send", 4],
+  ["recv", 4],
+  ["sendto", 6],
+  ["recvfrom", 6],
+  ["shutdown", 2],
+  ["setsockopt", 5],
+  ["getsockopt", 5],
+  ["sendmsg", 3],
+  ["recvmsg", 3],
+  ["accept4", 4],
+  ["recvmmsg", 5],
+  ["sendmmsg", 4],
+];
+
+export function linuxSocketcall(
+  selector: number,
+): readonly [string, number] | undefined {
+  return Number.isInteger(selector) && selector >= 1
+    ? SOCKETCALLS[selector - 1]
+    : undefined;
+}
+
 export function linuxSyscallParameterTypes(
   name: string,
   count: number,
