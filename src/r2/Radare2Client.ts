@@ -49,6 +49,8 @@ import {
   FunctionInfo,
   JNINativeMethodFact,
   Radare2Interface,
+  type SyscallConvention,
+  type SyscallInfo,
 } from "./RadareInterface.ts";
 
 /** A resolved Dart AOT ObjectPool slot (see resolveDartPoolRef). */
@@ -75,11 +77,8 @@ export class Radare2Client implements Radare2Interface {
   private _cPlusPlusSymbols?: Map<number, any>;
   private _ccRegsCache = new Map<number, any>();
   private _syscallNumReg?: string | null;
-  private _syscallArgRegs?: string[];
-  private _syscallInfoCache = new Map<
-    number,
-    { name: string; argCount: number } | undefined
-  >();
+  private _syscallConvention?: SyscallConvention;
+  private _syscallInfoCache?: Map<number, SyscallInfo>;
   private _esilAccessCache = new Map<number, any>();
   private _callableSigCache = new Map<string, any>();
   private _baseTypeSizes?: Map<string, number>;
@@ -1434,66 +1433,81 @@ export class Radare2Client implements Radare2Interface {
     return this._syscallNumReg || undefined;
   }
 
-  /**
-   * Argument registers of the platform's syscall calling convention, in
-   * order. The syscall ABI differs from the C ABI (x86-64 passes the fourth
-   * argument in r10, not rcx), so the dedicated `*syscall` convention is
-   * parsed rather than the `A0..` roles.
-   */
   getSyscallArgRegisters(): string[] {
-    if (this._syscallArgRegs === undefined) {
-      let regs: string[] = [];
-      const list = this.cmd("afcl").split(/\s+/).map((s) => s.trim());
-      const ccName = list.find((name) => /syscall/i.test(name));
-      if (ccName) {
-        // `tcc <name>` renders `ret name (a0, a1, ...);`.
-        const proto = this.cmd(`tcc ${ccName}`).trim();
-        const parens = proto.match(/\(([^)]*)\)/);
-        if (parens) {
-          regs = parens[1].split(",").map((s) => s.trim()).filter(Boolean);
-        }
-      }
-      // Architectures without a dedicated syscall convention (e.g. MIPS o32)
-      // pass syscall arguments in the generic argument-register roles, which
-      // for them coincide with the syscall ABI. Only x86-64 diverges (r10 vs
-      // rcx for arg4), and there the `*syscall` convention above applies.
-      if (regs.length === 0) {
-        for (let index = 0; index < 8; index++) {
-          const reg = this.cmd(`arn A${index}`).trim();
-          if (!reg) break;
-          regs.push(reg);
-        }
-      }
-      this._syscallArgRegs = regs;
-    }
-    return this._syscallArgRegs;
+    return this.getSyscallConvention().argRegisters;
   }
 
-  /**
-   * Resolve a syscall number to its name and declared argument count for the
-   * active `asm.os`/`asm.arch`, using r2's syscall database (`asl`/`as`).
-   * Undefined when the number is not a known syscall.
-   */
-  getSyscallInfo(
-    num: number,
-  ): { name: string; argCount: number } | undefined {
-    if (!Number.isInteger(num) || num < 0) return undefined;
-    const cache = this._syscallInfoCache;
-    if (cache.has(num)) return cache.get(num);
-
-    const name = this.cmd(`asl ${num}`).trim();
-    let result: { name: string; argCount: number } | undefined;
-    if (name && !name.includes(" ") && name !== "unknown") {
-      // `as <num>` renders `<num> = <name> (a0, a1, ...)`; the parenthesized
-      // list gives the declared arity independent of current register state.
-      const desc = this.cmd(`as ${num}`).trim();
-      const parens = desc.match(/\(([^)]*)\)/);
-      const inner = parens ? parens[1].trim() : "";
-      const argCount = inner === "" ? 0 : inner.split(",").length;
-      result = { name, argCount };
+  /** Honor an explicit system convention before choosing a syscall ABI. */
+  getSyscallConvention(): SyscallConvention {
+    if (this._syscallConvention) return this._syscallConvention;
+    const all = this.cmdJson("tccj") ?? {};
+    const configured = this.cmd("e anal.syscc").trim();
+    const name = configured ||
+      Object.keys(all).find((name) => /syscall$/i.test(name));
+    const cc = name ? all[name] : undefined;
+    const bits = Number(this.cmd("e asm.bits").trim());
+    const os = this.cmd("e asm.os").trim();
+    const argRegisters = Array.isArray(cc?.args)
+      ? cc.args.filter((arg: unknown) => typeof arg === "string")
+      : [];
+    if (!name) {
+      for (let index = 0; index < 8; index++) {
+        const reg = this.cmd(`arn A${index}`).trim();
+        if (!reg) break;
+        argRegisters.push(reg);
+      }
     }
-    cache.set(num, result);
-    return result;
+    const result: SyscallConvention = {
+      argRegisters,
+      returnRegister: typeof cc?.ret === "string"
+        ? cc.ret
+        : this.cmd("arn R0").trim() || undefined,
+      bits,
+      os,
+    };
+    if (cc?.argn && name) {
+      const store = this.cmd("tcck").split("\n");
+      const get = (key: string) =>
+        store.find((line) => line.startsWith(`cc.${name}.${key}=`))?.split(
+          "=",
+        )[1];
+      const offset = Number(get("shadow") ?? 0);
+      const register = this.cmd("arn SP").trim();
+      if (
+        get("argn") === "stack" && register && Number.isSafeInteger(offset) &&
+        offset >= 0 && [32, 64].includes(bits)
+      ) {
+        result.stack = { register, offset, stride: bits / 8 };
+      }
+    }
+    return this._syscallConvention = result;
+  }
+
+  /** Load the active OS/architecture table once, without reading registers or memory. */
+  getSyscallInfo(num: number): SyscallInfo | undefined {
+    if (!Number.isSafeInteger(num) || num < 0) return undefined;
+    if (!this._syscallInfoCache) {
+      this._syscallInfoCache = new Map();
+      const rows = this.cmdJson("asj");
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (
+          typeof row?.name !== "string" ||
+          !/^[A-Za-z_][A-Za-z0-9_]*$/.test(row.name) ||
+          !Number.isSafeInteger(row.num) || row.num < 0 ||
+          !Number.isSafeInteger(row.args) || row.args < 0 || row.args > 8
+        ) continue;
+        const [formats, ...argumentNames] = typeof row.sargs === "string"
+          ? row.sargs.trim().split(/\s+/)
+          : [];
+        this._syscallInfoCache.set(row.num, {
+          name: row.name,
+          argCount: row.args,
+          formats,
+          argumentNames,
+        });
+      }
+    }
+    return this._syscallInfoCache.get(num);
   }
 
   private isSwiftMethod(addr: number): boolean {

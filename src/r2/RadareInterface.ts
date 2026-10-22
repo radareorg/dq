@@ -19,6 +19,22 @@ export interface FunctionInfo {
   callconv: string;
 }
 
+/** Raw syscall database evidence, distinct from a libc prototype. */
+export interface SyscallInfo {
+  name: string;
+  argCount: number;
+  formats?: string;
+  argumentNames?: string[];
+}
+
+export interface SyscallConvention {
+  returnRegister?: string;
+  argRegisters: string[];
+  bits: number;
+  os: string;
+  stack?: { register: string; offset: number; stride: number };
+}
+
 export interface DisassemblyLine {
   addr: number;
   opcode: string;
@@ -250,10 +266,12 @@ export interface Radare2Interface {
   /** Argument registers of the platform syscall convention, in order. */
   getSyscallArgRegisters?(): string[];
 
-  /** Name and declared argument count for a syscall number (`asl`/`as`). */
+  getSyscallConvention?(): SyscallConvention;
+
+  /** Raw syscall metadata from `asj`, independent of live debugger state. */
   getSyscallInfo?(
     num: number,
-  ): { name: string; argCount: number } | undefined;
+  ): SyscallInfo | undefined;
 
   /**
    * List all strings found in the binary (`izj`).
