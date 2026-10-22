@@ -4,7 +4,7 @@ Build the plugin from the repository root with `make`, then:
 
 ```sh
 make -C examples/scripts build # compile TypeScript to JavaScript for pdq.
-make -C examples/scripts       # display all three examples
+make -C examples/scripts       # display all examples
 make -C examples/scripts check # type-check scripts and verify output contracts
 ```
 
@@ -12,13 +12,17 @@ make -C examples/scripts check # type-check scripts and verify output contracts
   default-renderer wrapping.
 - [Rotate recovery](recover-rotate.md): a guarded custom AST transformation.
 - [Call report](call-report.md): a JSON renderer.
+- [Zero-divisor detection](detect-zero-division.md): IR visitor plus existing
+  register snapshots.
+- [Second-argument matching](match-call-argument.md): find `X(anything, 7)` with
+  an editable function/value query.
 
 Each example is authored in TypeScript, with a type-only import from the public
 API. The Makefile compiles the scripts using `r2frida-compile` through `r2pm`,
 keeping the generated `.js` files out of git. `make test` builds them and checks
 their integration contracts. The existing cross-architecture fixtures need no
-compilation. Only the rotate source is compiled into `test/.build` by the
-regular harness.
+compilation. The rotate and detection sources are compiled into `test/.build` by
+the regular harness.
 
 To compile one script from the repository root:
 

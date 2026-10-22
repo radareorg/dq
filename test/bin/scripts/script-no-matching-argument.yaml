@@ -1,0 +1,6 @@
+program: detection.c
+cflags: [-O0, -g]
+function: sym.no_match sym._no_match
+script: ../../../examples/scripts/match-call-argument.js
+checks:
+  - has: '"matches": []'

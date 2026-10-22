@@ -1,0 +1,7 @@
+program: detection.c
+cflags: [-O0, -g]
+function: sym.divide_by_zero sym._divide_by_zero
+script: ../../../examples/scripts/detect-zero-division.js
+checks:
+  - has: '"operation": "division"'
+  - has: '"address": "0x'

@@ -1,11 +1,11 @@
 # The harness invokes pdq. with these exact scripts and checks the contracts.
 DENO ?= deno
 R2FRIDA_COMPILE ?= r2pm -r r2frida-compile
-SCRIPTS = detect-termination recover-rotate call-report
+SCRIPTS = detect-termination recover-rotate call-report detect-zero-division match-call-argument
 JAVASCRIPT = $(SCRIPTS:=.js)
 API_SOURCES = $(wildcard ../../src/*.ts ../../src/*/*.ts)
 .PHONY: all build check typecheck clean $(SCRIPTS)
-all: detect-termination recover-rotate call-report
+all: $(SCRIPTS)
 
 build: $(JAVASCRIPT)
 

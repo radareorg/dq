@@ -1,0 +1,6 @@
+program: detection.c
+cflags: [-O0, -g]
+script: ../../../examples/scripts/match-call-argument.js
+checks:
+  - has: '"target": "X"'
+  - has: '"address": "0x'
