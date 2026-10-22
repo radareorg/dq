@@ -21,8 +21,10 @@ import {
   ConstantExpression,
   IRConstant,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
   IRRegister,
+  MemoryExpression,
   RegisterExpression,
   TypeInfo,
   UnknownEffectExpression,
@@ -272,5 +274,77 @@ for (const text of ["int 0x81", "int3", "trap", "scvtf d0, x0"]) {
   assert(
     "unknown kernel parameters do not inherit libc signedness",
     (call.args[0] as ConstExpr).value === 0xffffffff,
+  );
+}
+
+{
+  const push = new IRInstruction(
+    0x2000,
+    0x2002,
+    IROpcode.Assign,
+    [new IRConstant(41, 64)],
+    new AssignExpression(
+      new MemoryExpression(
+        new IRMemoryRef(new IRRegister("rsp", 64), -8, undefined, 1, 64),
+      ),
+      new ConstantExpression(new IRConstant(41, 64)),
+    ),
+    undefined,
+    "push",
+  );
+  const pop = new IRInstruction(
+    0x2002,
+    0x2003,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new RegisterExpression(new IRRegister("rax", 64)),
+      new MemoryExpression(
+        new IRMemoryRef(new IRRegister("rsp", 64), 0, undefined, 1, 64),
+      ),
+    ),
+    undefined,
+    "pop",
+  );
+  const gate = syscallInst(0x2003);
+  const insts = [push, pop, gate];
+  const snapshots = new Map([[gate.addr, {
+    regs: new Map([["rax", (pop.expr as AssignExpression).src]]),
+    mem: new Map(),
+  }]]);
+  for (const sameBlock of [true, false]) {
+    const blocks = new Map([[push.addr, 0x2000], [
+      pop.addr,
+      sameBlock ? 0x2000 : 0x2002,
+    ], [gate.addr, sameBlock ? 0x2000 : 0x2002]]);
+    const call = mapSyscallWith(insts, {
+      argSnapshots: snapshots,
+      instructionBlocks: blocks,
+    });
+    assert(
+      `push/pop literal ${sameBlock ? "recovered" : "rejected across blocks"}`,
+      call.func === (sameBlock ? "socket" : "syscall"),
+    );
+  }
+  const load = pop.expr!;
+  pop.exprs = [
+    load,
+    new AssignExpression(
+      new RegisterExpression(new IRRegister("rsp", 64)),
+      new RegisterExpression(new IRRegister("rsp", 64)),
+    ),
+  ];
+  pop.expr = pop.exprs[1];
+  const block = new Map(insts.map((inst) => [inst.addr, 0x2000]));
+  assert(
+    "pop recovery examines every instruction effect",
+    mapSyscallWith(insts, { argSnapshots: snapshots, instructionBlocks: block })
+      .func === "socket",
+  );
+  ((push.expr as AssignExpression).dst as MemoryExpression).memref.size = 16;
+  assert(
+    "mismatched stack width is not forwarded",
+    mapSyscallWith(insts, { argSnapshots: snapshots, instructionBlocks: block })
+      .func === "syscall",
   );
 }

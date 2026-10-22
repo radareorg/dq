@@ -95,7 +95,7 @@ import {
   syscallConstant,
 } from "../semantics/LinuxSyscalls.ts";
 import { mapHermesInstruction } from "../semantics/Hermes.ts";
-import { foldIntegerBinary } from "../ir/ConstantFolding.ts";
+import { exactInteger, foldIntegerBinary } from "../ir/ConstantFolding.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 import {
   dalvikStoreTarget,
@@ -1675,29 +1675,78 @@ export class InstructionMapper {
         if (parsed) return parsed.value;
         return undefined;
       }
-      if (!(prev.expr instanceof AssignExpression)) continue;
-      const dst = prev.expr.dst;
-      if (!(dst instanceof RegisterExpression)) continue;
-      if (
-        !this.ctx.callArgRecovery.registerWriteDefines(
-          dst.register.name,
-          regName,
-        )
+      const effects = instructionExprs(prev);
+      for (
+        let effectIndex = effects.length - 1;
+        effectIndex >= 0;
+        effectIndex--
       ) {
+        const effect = effects[effectIndex];
+        if (!(effect instanceof AssignExpression)) continue;
+        const dst = effect.dst;
+        if (!(dst instanceof RegisterExpression)) continue;
         if (
-          this.ctx.callArgRecovery.archModel().overlappingRegisters(regName)
-            .has(dst.register.name)
-        ) return undefined;
-        continue;
-      }
+          !this.ctx.callArgRecovery.registerWriteDefines(
+            dst.register.name,
+            regName,
+          )
+        ) {
+          if (
+            this.ctx.callArgRecovery.archModel().overlappingRegisters(regName)
+              .has(dst.register.name)
+          ) return undefined;
+          continue;
+        }
 
-      if (
-        isLeaMnemonic((prev as any).mnemonic || "") &&
-        prev.operands?.length >= 2
-      ) {
-        return this.mapLeaSource(prev);
+        // Adjacent word-sized push-immediate/pop is a complete register write.
+        // Keep its stack effects in the AST; only recover the sampled literal.
+        const push = this.ctx.currentInsts[i - 1];
+        const arch = this.ctx.callArgRecovery.archModel();
+        const block = this.ctx.instructionBlocks?.get(prev.addr);
+        if (
+          prev.mnemonic === "pop" && push?.mnemonic === "push" &&
+          push.endAddr === prev.addr && block !== undefined &&
+          this.ctx.instructionBlocks?.get(push.addr) === block &&
+          !arch.isStackPointer(dst.register.name) &&
+          arch.registerBitWidth(dst.register.name) ===
+            arch.stackSlotSize() * 8 &&
+          push.operands[0] instanceof IRConstant &&
+          !instructionHasUnknownEffect(push) &&
+          instructionExprs(push).some((effect) => {
+            if (
+              !(effect instanceof AssignExpression) ||
+              !(effect.dst instanceof MemoryExpression)
+            ) return false;
+            const memory = effect.dst.memref;
+            return arch.isStackPointer(memory.base?.name) && !memory.index &&
+              memory.size !== undefined &&
+              memory.size * (memory.sizeUnit === "bytes" ? 8 : 1) ===
+                arch.stackSlotSize() * 8;
+          })
+        ) {
+          const value = exactInteger(push.operands[0].value);
+          if (value !== undefined) {
+            const bits = BigInt.asUintN(
+              arch.registerBitWidth(dst.register.name),
+              value,
+            );
+            return new ConstExpr(
+              [push.addr, prev.endAddr],
+              bits <= BigInt(Number.MAX_SAFE_INTEGER)
+                ? Number(bits)
+                : bits as any,
+            );
+          }
+        }
+
+        if (
+          isLeaMnemonic((prev as any).mnemonic || "") &&
+          prev.operands?.length >= 2
+        ) {
+          return this.mapLeaSource(prev);
+        }
+        return this.ctx.exprMapper.mapExpr(effect.src);
       }
-      return this.ctx.exprMapper.mapExpr(prev.expr.src);
     }
     return undefined;
   }
@@ -1727,6 +1776,10 @@ export class InstructionMapper {
     }
     // A frozen machine-register expression may refer to storage rewritten
     // since the snapshot read. Keep its live ABI slot instead of moving it.
+    if (numericOnly) {
+      const literal = this.resolveRegisterValueBefore(reg, inst);
+      return literal instanceof ConstExpr ? literal : undefined;
+    }
     if (!(value instanceof RegisterExpression) || !value.register.entry) {
       return undefined;
     }
