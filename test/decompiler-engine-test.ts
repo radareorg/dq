@@ -77,7 +77,7 @@ if (script.api.ast.ConstExpr !== ConstExpr) {
   throw Error("duplicate AST constructors");
 }
 const scripted = decompileFunction(ir, client, "c", script.hooks);
-const rendered = script.render(scripted, client)!;
+const rendered = script.render(scripted)!;
 if (
   !rendered.code.startsWith("ir,ast,typed,last\n") ||
   !rendered.code.includes("return 42;")

@@ -128,15 +128,11 @@ export class ScriptSession {
     }
   }
 
-  render(
-    result: Decompilation,
-    client: import("../r2/Radare2Client.ts").Radare2Client,
-  ): RenderOutput | undefined {
+  render(result: Decompilation): RenderOutput | undefined {
     if (!this.renderer) return undefined;
     return this.invoke("render", result.ir.addr, () => {
       const output = this.renderer!({
         ...result,
-        r2: client,
         renderDefault: () => result.renderer.generateFunction(result.ast),
       });
       synchronous(output);

@@ -19,18 +19,60 @@ import type { ValaBindings } from "../semantics/ValaBindings.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import { Logger } from "../utils/Logger.ts";
 
-const ALIASES: Record<string, string> = {
-  "c++": "cpp",
-  cxx: "cpp",
-  "objective-c": "objc",
-  kt: "kotlin",
-  js: "javascript",
-  cs: "csharp",
-};
+const ALIASES = new Map([
+  ["c++", "cpp"],
+  ["cxx", "cpp"],
+  ["objective-c", "objc"],
+  ["kt", "kotlin"],
+  ["js", "javascript"],
+  ["cs", "csharp"],
+]);
 export function normalizeLanguage(language: string): string {
   const name = language.toLowerCase();
-  return ALIASES[name] ?? name;
+  return ALIASES.get(name) ?? name;
 }
+
+const RENDERERS: Record<
+  string,
+  (
+    humanize: boolean,
+    client: Radare2Client,
+    bindings?: ValaBindings,
+  ) => CodeGenerator
+> = {
+  c: (humanize) => new CCodeGenerator(humanize),
+  objc: (humanize) => new ObjectiveCCodeGenerator(humanize),
+  python: () => new PythonCodeGenerator(),
+  swift: (humanize) => new SwiftCodeGenerator(humanize),
+  dart: (humanize, client) =>
+    new DartCodeGenerator(
+      humanize,
+      (off) => client.resolveDartPoolRef(off),
+      (addr) => client.getDartFunctionSignature(addr),
+    ),
+  java: (humanize, client) =>
+    new JavaCodeGenerator(humanize, (addr) => client.getJavaMethodAt(addr)),
+  kotlin: (humanize, client) =>
+    new KotlinCodeGenerator(humanize, (addr) => client.getJavaMethodAt(addr)),
+  javascript: (humanize) => new JavaScriptCodeGenerator(humanize),
+  csharp: (humanize, client) =>
+    new CSharpCodeGenerator(
+      humanize,
+      (addr) => client.getCSharpMethodAt(addr),
+    ),
+  cpp: (humanize, client) =>
+    new CPlusPlusCodeGenerator(
+      humanize,
+      (addr, name) =>
+        (addr !== undefined
+          ? client.getCPlusPlusFunctionAt(addr)
+          : undefined) ?? client.findCPlusPlusFunction(name),
+    ),
+  vala: (humanize, _client, bindings) =>
+    new ValaCodeGenerator(bindings, humanize),
+  json: () => new JSONCodeGenerator(),
+  sexp: () => new SExpressionCodeGenerator(),
+};
 
 export function createRenderer(
   language: string,
@@ -41,46 +83,13 @@ export function createRenderer(
   const humanize = GlobalConfig.getBoolean("humanize") ??
     ["swift", "dart", "java", "kotlin", "javascript", "csharp", "cpp", "vala"]
       .includes(lang);
-  const factories: Record<string, () => CodeGenerator> = {
-    c: () => new CCodeGenerator(humanize),
-    objc: () => new ObjectiveCCodeGenerator(humanize),
-    python: () => new PythonCodeGenerator(),
-    swift: () => new SwiftCodeGenerator(humanize),
-    dart: () =>
-      new DartCodeGenerator(
-        humanize,
-        (off) => client.resolveDartPoolRef(off),
-        (addr) => client.getDartFunctionSignature(addr),
-      ),
-    java: () =>
-      new JavaCodeGenerator(humanize, (addr) => client.getJavaMethodAt(addr)),
-    kotlin: () =>
-      new KotlinCodeGenerator(humanize, (addr) => client.getJavaMethodAt(addr)),
-    javascript: () => new JavaScriptCodeGenerator(humanize),
-    csharp: () =>
-      new CSharpCodeGenerator(
-        humanize,
-        (addr) => client.getCSharpMethodAt(addr),
-      ),
-    cpp: () =>
-      new CPlusPlusCodeGenerator(
-        humanize,
-        (addr, name) =>
-          (addr !== undefined
-            ? client.getCPlusPlusFunctionAt(addr)
-            : undefined) ?? client.findCPlusPlusFunction(name),
-      ),
-    vala: () => new ValaCodeGenerator(bindings, humanize),
-    json: () => new JSONCodeGenerator(),
-    sexp: () => new SExpressionCodeGenerator(),
-  };
-  const create = Object.prototype.hasOwnProperty.call(factories, lang)
-    ? factories[lang]
+  const create = Object.prototype.hasOwnProperty.call(RENDERERS, lang)
+    ? RENDERERS[lang]
     : undefined;
   if (!create) {
     new Logger("Renderer").warn(
       `Unknown language '${language}', falling back to C`,
     );
   }
-  return (create ?? factories.c)();
+  return (create ?? RENDERERS.c)(humanize, client, bindings);
 }

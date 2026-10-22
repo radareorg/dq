@@ -69,7 +69,7 @@ function decompileOne(
     language: lang,
     diagnostics,
   } = result;
-  const custom = options.script?.render(result, r2Client);
+  const custom = options.script?.render(result);
   const shouldExport = options.script
     ? options.script.api.exportMetadata
     : GlobalConfig.getBoolean("export") !== false;

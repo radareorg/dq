@@ -40,15 +40,13 @@ import {
   splitCatchSelectorDispatch,
 } from "../semantics/CPlusPlus.ts";
 import type { IRFunction } from "../ir/IR.ts";
-import type { FunctionNode } from "../ast/HighLevelAST.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { OptimizationPass } from "../passes/OptimizationPass.ts";
 import type { CodeGenerator } from "../codegen/codegen.ts";
-import { createRenderer } from "../codegen/Renderers.ts";
+import { createRenderer, normalizeLanguage } from "../codegen/Renderers.ts";
 import { IRBuilder } from "../analysis/IRBuilder.ts";
-import { normalizeLanguage } from "../codegen/Renderers.ts";
-import type { PipelineHooks } from "./Hooks.ts";
+import type { ASTContext, PipelineHooks } from "./Hooks.ts";
 
 const log = new Logger("Decompiler");
 const PASSES: Record<string, (arch: ArchModel) => OptimizationPass> = {
@@ -57,13 +55,10 @@ const PASSES: Record<string, (arch: ArchModel) => OptimizationPass> = {
   dce: (arch) => new DeadCodeElimPass(arch),
 };
 
-export interface Decompilation {
-  ir: IRFunction;
-  ast: FunctionNode;
+export interface Decompilation extends ASTContext {
   snapshots: Map<number, Snapshot>;
   loops: LoopInfo[];
   diagnostics: string[];
-  language: string;
   renderer: CodeGenerator;
 }
 
@@ -108,7 +103,7 @@ export function decompileFunction(
   } else {
     log.debug("Skipping ReachingDefs analysis");
   }
-  if (lang === "csharp" || lang === "cs") {
+  if (lang === "csharp") {
     // Decode CIL stack/local facts before generic loop recovery so ESIL's
     // interpreter-sp bookkeeping cannot be mistaken for a source iterator.
     new CilStackRecovery(r2Client).apply(irFn);
@@ -173,7 +168,7 @@ export function decompileFunction(
   const cPlusPlusResolver = (addr: number | undefined, name: string) =>
     (addr !== undefined ? r2Client.getCPlusPlusFunctionAt(addr) : undefined) ??
       r2Client.findCPlusPlusFunction(name);
-  if (/^(?:cpp|c\+\+|cxx)$/.test(lang)) {
+  if (lang === "cpp") {
     recoverCPlusPlusRuntimeSemantics(astFn.body, cPlusPlusResolver);
     splitCatchSelectorDispatch(astFn.body);
   }
@@ -227,15 +222,7 @@ export function decompileFunction(
   const renderer = createRenderer(lang, r2Client, valaBindings);
   renderer.prepareFunction?.(astFn);
   hooks?.beforeRender?.(context);
-  return {
-    ir: irFn,
-    ast: astFn,
-    snapshots,
-    loops,
-    diagnostics,
-    language: lang,
-    renderer,
-  };
+  return { ...context, diagnostics, renderer };
 }
 
 /** One client per invocation; rendering and metadata export remain explicit. */
