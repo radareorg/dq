@@ -117,6 +117,30 @@ function instructions(
   return [...fn.basicBlocks.values()].flatMap((block) => block.instructions);
 }
 const parser = new EsilParser();
+{
+  const { fn } = environment([{
+    addr: 0x1000,
+    size: 8,
+    succs: [],
+    ops: [
+      op(0x1000, "call", "jal 0x2000", guard(0x1000) + "8192,SETJT,1,SETD", {
+        jump: 0x2000,
+        delay: 1,
+      }),
+      op(0x1004, "add", "addiu a0, zero, -1", "1,zero,-,a0,="),
+    ],
+  }], 32);
+  assert(
+    "delay-slot immediate folds through the hardwired zero register",
+    instructions(fn).some((inst) =>
+      instructionExprs(inst).some((effect) =>
+        effect instanceof AssignExpression &&
+        effect.src instanceof ConstantExpression &&
+        effect.src.constant.value === -1
+      )
+    ),
+  );
+}
 for (
   const esil of [
     "1,SETD",

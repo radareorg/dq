@@ -902,6 +902,7 @@ export class IRBuilder {
         return Number.isFinite(n) ? BigInt(Math.trunc(n)) & MASK64 : undefined;
       }
       if (e instanceof RegisterExpression) {
+        if (this.arch.isZeroRegister(e.register.name)) return 0n;
         const known = constRegs.get(e.register.name);
         return known === undefined ? undefined : known & MASK64;
       }
