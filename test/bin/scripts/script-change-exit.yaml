@@ -1,0 +1,5 @@
+binary: ../exit-negative/exit-linux-x64
+script: change-exit.js
+checks:
+  - has: "exit(7)"
+  - lacks: "exit(-1)"

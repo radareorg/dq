@@ -3,6 +3,8 @@ import { createRenderer } from "../src/codegen/Renderers.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { IRFunction, IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
 import { Logger } from "../src/utils/Logger.ts";
+import { ScriptSession } from "../src/api/Script.ts";
+import { ConstExpr } from "../src/ast/HighLevelAST.ts";
 
 Logger.setLevel("ERROR");
 const commands: string[] = [];
@@ -49,3 +51,69 @@ if (
   createRenderer("constructor", client).constructor.name !== "CCodeGenerator"
 ) throw Error("inherited renderer factory accepted");
 console.log("PASS engine returns artifacts without printing or exporting");
+
+const script = new ScriptSession(
+  "hooks.js",
+  `
+  const order = [];
+  pdq.on("ir", ({ir}) => { order.push("ir"); ir.name = "scripted"; });
+  pdq.on("ast", ({ast}) => {
+    order.push("ast");
+    ast.signature.returnType = pdq.ir.TypeInfo.integer(32);
+    ast.body.statements = [new pdq.ast.ReturnNode(ast.addrRange, new pdq.ast.ConstExpr(ast.addrRange, 41))];
+  });
+  pdq.on("beforeRender", ({ast}) => {
+    order.push("typed");
+    const value = ast.body.statements[0].expr;
+    if (value.typeInfo.name !== "int32_t") throw Error("untyped AST");
+    value.value++;
+  });
+  pdq.on("beforeRender", () => order.push("last"));
+  pdq.setRenderer(({renderDefault}) => ({code: order.join(",") + "\\n" + renderDefault(), format: "text"}));
+`,
+  (globalThis as any).r2,
+);
+if (script.api.ast.ConstExpr !== ConstExpr) {
+  throw Error("duplicate AST constructors");
+}
+const scripted = decompileFunction(ir, client, "c", script.hooks);
+const rendered = script.render(scripted, client)!;
+if (
+  !rendered.code.startsWith("ir,ast,typed,last\n") ||
+  !rendered.code.includes("return 42;")
+) throw Error(rendered.code);
+if (script.api.exportMetadata) throw Error("scripts export by default");
+for (
+  const source of [
+    `pdq.on("missing", () => {});`,
+    `pdq.on("ir", async () => {});`,
+    `pdq.setRenderer(() => "a"); pdq.setRenderer(() => "b");`,
+  ]
+) {
+  let failed = false;
+  try {
+    new ScriptSession("invalid.js", source, (globalThis as any).r2);
+  } catch (error) {
+    failed = String(error).includes("invalid.js: setup");
+  }
+  if (!failed) throw Error("invalid registration was accepted");
+}
+const failing = new ScriptSession(
+  "failure.js",
+  `pdq.on("beforeRender", () => { throw Error("broken"); });`,
+  (globalThis as any).r2,
+);
+let failed = false;
+try {
+  decompileFunction(ir, client, "c", failing.hooks);
+} catch (error) {
+  failed = String(error).includes("failure.js: beforeRender @ 0x1000: broken");
+}
+if (!failed) throw Error("hook error lost its context");
+const ordinary = decompileFunction(ir, client);
+if (ordinary.renderer.generateFunction(ordinary.ast).includes("return 42;")) {
+  throw Error("hook leaked into a later invocation");
+}
+console.log(
+  "PASS scoped script hooks, typed mutations, render override and failure isolation",
+);

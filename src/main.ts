@@ -1,13 +1,12 @@
 import plugin from "./r2plugin.ts";
 import type { R2Pipe } from "./r2pipe.ts";
 import { Radare2Client } from "./r2/Radare2Client.ts";
-import { IRBuilder } from "./analysis/IRBuilder.ts";
 import { CCodeGenerator } from "./codegen/CCodeGenerator.ts";
 import { R2Exporter } from "./export/r2export.ts";
 import { Logger } from "./utils/Logger.ts";
 import { GlobalConfig } from "./utils/Config.ts";
-import { decompileFunction } from "./engine/Decompiler.ts";
-import type { IRFunction } from "./ir/IR.ts";
+import { type Decompilation, Decompiler } from "./engine/Decompiler.ts";
+import { ScriptSession } from "./api/Script.ts";
 const log = new Logger("main");
 declare var r2: R2Pipe;
 declare function b64(text: string): string;
@@ -17,6 +16,7 @@ interface DecompilerOptions {
   showOffset?: boolean;
   useJsonFormat?: boolean;
   addCHelpers?: boolean;
+  script?: ScriptSession;
 }
 
 /**
@@ -49,37 +49,34 @@ function runDecompiler(options: DecompilerOptions): void {
   // Set logger level from config (default silences debug unless explicitly enabled)
   const dbg = GlobalConfig.getString("debug") || "info";
   Logger.setLevel(dbg);
-  const irBuilder = new IRBuilder(r2, sourceLanguage);
-  // If a specific target address was provided, build and decompile only that function
-  if (options.targetAddr !== undefined && options.targetAddr !== null) {
-    const irFn = irBuilder.buildIRForFunctionAt(options.targetAddr);
-    if (!irFn) {
-      log.error(
-        `No function found containing address 0x${
-          options.targetAddr.toString(16)
-        }`,
-      );
-      return;
-    }
-    decompileOne(irFn, r2, options);
-    return;
-  }
-
-  for (const irFn of irBuilder.buildProgramIR()) {
-    decompileOne(irFn, r2, options);
-  }
+  const engine = new Decompiler(r2, sourceLanguage);
+  const results = options.targetAddr !== undefined
+    ? [engine.decompileAt(options.targetAddr, options.script?.hooks)]
+    : engine.decompileAll(options.script?.hooks);
+  for (const result of results) decompileOne(result, r2, options);
 }
 
 /** Render and optionally export a completed engine result. */
 function decompileOne(
-  irFn: IRFunction,
+  result: Decompilation,
   r2Client: Radare2Client,
   options: DecompilerOptions,
 ): void {
-  const { ast: astFn, renderer: codegen, language: lang, diagnostics } =
-    decompileFunction(irFn, r2Client);
-  for (const diagnostic of diagnostics) r2.log(diagnostic);
-  if (options.showOffset && codegen instanceof CCodeGenerator) {
+  const {
+    ir: irFn,
+    ast: astFn,
+    renderer: codegen,
+    language: lang,
+    diagnostics,
+  } = result;
+  const custom = options.script?.render(result, r2Client);
+  const shouldExport = options.script
+    ? options.script.api.exportMetadata
+    : GlobalConfig.getBoolean("export") !== false;
+  if (!custom || custom.format === "source") {
+    for (const diagnostic of diagnostics) r2.log(diagnostic);
+  }
+  if (!custom && options.showOffset && codegen instanceof CCodeGenerator) {
     // Real statement addresses (top-level granularity); synthetic lines
     // show padding instead of an invented offset.
     const { code, addrs } = codegen.generateFunctionWithLineAddrs(astFn);
@@ -94,11 +91,11 @@ function decompileOne(
       })
       .join("\n");
     printCode(out);
-    exportIfEnabled(astFn, r2Client);
+    exportIfEnabled(result, r2Client, shouldExport);
     return;
   }
 
-  const code = codegen.generateFunction(astFn);
+  const code = custom?.code ?? codegen.generateFunction(astFn);
   if (options.useJsonFormat) {
     // JSON format for codemeta annotations
     r2.log(JSON.stringify(
@@ -110,7 +107,9 @@ function decompileOne(
       null,
       2,
     ));
-  } else if (lang === "json" || lang === "sexp") {
+  } else if (
+    custom ? custom.format !== "source" : lang === "json" || lang === "sexp"
+  ) {
     // Machine-readable documents carry their own addresses. Never decorate
     // them with highlighting, offset prefixes, or C helpers.
     r2.log(code);
@@ -137,7 +136,7 @@ function decompileOne(
     // Default output format
     printCode(code);
   }
-  exportIfEnabled(astFn, r2Client);
+  exportIfEnabled(result, r2Client, shouldExport);
 }
 
 function printCode(code: string): void {
@@ -152,12 +151,12 @@ function printCode(code: string): void {
   }
 }
 
-function exportIfEnabled(astFn: any, r2: Radare2Client): void {
-  if (GlobalConfig.getBoolean("export") !== false) {
-    new R2Exporter(r2).exportFunction(astFn);
-  } else {
-    log.debug("Export to r2 disabled by config");
-  }
+function exportIfEnabled(
+  result: Decompilation,
+  client: Radare2Client,
+  enabled: boolean,
+): void {
+  if (enabled) new R2Exporter(client).exportFunction(result.ast);
 }
 
 /**
@@ -192,7 +191,13 @@ function decompileTarget(
   runDecompiler({ ...options, targetAddr: addr });
 }
 
+let running = false;
 function pdq(arg: string): boolean {
+  if (running) {
+    r2.log("Recursive pdq invocation is not supported");
+    return true;
+  }
+  running = true;
   const target = arg.slice(1).trim();
   try {
     switch (arg[0]) {
@@ -217,8 +222,20 @@ function pdq(arg: string): boolean {
       case "t":
         r2.log("Running tests (not yet implemented)");
         break;
+      case ".": {
+        if (!target) {
+          decompileTarget("");
+          break;
+        }
+        const path: unknown = target.startsWith('"')
+          ? JSON.parse(target)
+          : target;
+        if (typeof path !== "string") throw Error("Expected a pdq script path");
+        const script = new ScriptSession(path, r2.fload(path), r2);
+        decompileTarget("", { script });
+        break;
+      }
       case " ":
-      case ".":
       case "f":
       case undefined:
       case "":
@@ -234,6 +251,7 @@ function pdq(arg: string): boolean {
         );
         r2.log("pdq            : decompile current function");
         r2.log("pdqa           : decompile all functions");
+        r2.log("pdq. script.js : run invocation-local decompiler extensions");
         r2.log("pdqc           : pseudo-decompile with C helpers around");
         r2.log(
           "pdqo           : show associated offset next to decompiled output",
@@ -258,6 +276,8 @@ function pdq(arg: string): boolean {
     }
   } catch (err: any) {
     log.error(err.stack || err);
+  } finally {
+    running = false;
   }
   return true;
 }

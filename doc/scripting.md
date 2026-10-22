@@ -1,0 +1,106 @@
+# Decompiler scripts and TypeScript API
+
+Build Reflow with `make`, select a function in radare2, then run:
+
+```text
+s main
+pdq. examples/scripts/detect-termination.js
+```
+
+`pdq.` loads a JavaScript file directly through `r2.fload`, registers its
+extensions, and decompiles the current function once. Paths with spaces work;
+JSON-quoted paths are also accepted. Each invocation gets fresh registrations.
+An ordinary `pdq` afterward uses the built-in pipeline. Bare `pdq.` retains its
+previous meaning of decompiling the current function.
+
+Scripts receive a `pdq` parameter with API `version: 1`. They run synchronously
+inside the existing JavaScript VM. No npm installation or rebuilding Reflow is
+needed when editing a script. TypeScript authors can compile their scripts to
+ordinary JavaScript; runtime `import`/`export` declarations are not supported by
+this function-style loader.
+
+## Hooks
+
+```js
+pdq.on("beforeRender", ({ ast }) => {
+  pdq.ast.visitAst(ast, {
+    visitCall(call) {
+      if (call.func === "exit") call.annotation = "terminates the process";
+    },
+  });
+});
+```
+
+| Hook           | State                                                           | Supported modifications                                                              |
+| -------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `ir`           | Lifted IR, before optimization and data-flow analysis           | Instructions and CFG; keep edges and block ownership consistent                      |
+| `ast`          | Structured AST, before type propagation                         | Structural rewrites, signatures, declarations                                        |
+| `beforeRender` | Typed AST after language preparation, including Kotlin recovery | Final inspections and presentation edits that preserve recovered type/semantic facts |
+
+Callbacks execute in registration order. Every context supplies `ir`, `r2` (the
+metadata client), and the canonical source `language`. AST hooks also get `ast`,
+`snapshots`, and `loops`. Analyses describe the IR used for structuring: treat
+IR and analysis results as read-only during AST hooks. They are not recomputed
+after arbitrary mutations. Use the earlier hook when changing semantics or
+types; there is no automatic invalidation or repeated typing.
+
+`pdq.ast` exposes the actual AST constructors plus `walkAst`, `visitAst`,
+`rewriteExpressions`, `cloneAst`, statement-list helpers and other structural
+queries. `accept(visitor)` dispatches a single node; `visitAst` traverses
+children as well. Expression rewriting is post-order and must return an
+expression. Use engine constructors rather than plain objects: internals rely on
+`instanceof`. Preserve address ranges and relevant metadata when replacing
+nodes, and preserve the evaluation count of effectful expressions.
+
+`pdq.ir` supplies IR constructors, operators, `walkIR` and `instructionExprs`.
+`pdq.passes` contains the built-in constant propagation, memory lifting and
+dead-code passes. `pdq.ArchModel` and `pdq.EsilParser` support custom IR passes.
+The raw host API is available as `pdq.r2`; context `r2` is the higher-level
+`Radare2Client`. Scripts run with the same access as other radare2 JavaScript.
+
+## Rendering and effects
+
+```js
+pdq.setRenderer(({ ast, renderDefault }) => ({
+  code: `/* inspected ${ast.name} */\n${renderDefault()}`,
+  format: "source",
+}));
+```
+
+A renderer receives the final context plus `renderDefault()`. Return a string
+for plain text, or `{code, format}` with `source`, `text` or `json`. Text and
+JSON reports bypass source coloring, decoration and inline coverage warnings.
+The programmatic result retains coverage warnings in `diagnostics`. Select only
+one renderer per invocation. Rendering should not modify the prepared AST.
+
+Scripts do not automatically export names, types or comments back to radare2.
+Set `pdq.exportMetadata = true` explicitly when that is desired. Ordinary `pdq`
+retains its `pdqe.export` behavior. Explicit host commands and console output
+issued by scripts take effect immediately; failing a hook cannot undo those.
+
+Register hooks and the renderer during setup. Async/generator callbacks,
+returned promises and recursive `pdq` commands are rejected. Configure `pdqe`
+options before starting the script. A failed extension stops the current
+pipeline and reports its filename, phase and function address. Its registrations
+do not affect later commands.
+
+## Public TypeScript entry point
+
+Import types and engine facilities from `src/api/index.ts`. Plain JavaScript
+scripts can use this declaration for editor completion and type checking:
+
+```js
+/// <reference path="../../src/api/global.d.ts" />
+```
+
+The declaration describes the injected parameter, including typed hook contexts
+and visitors. `Decompiler.decompileAt(address, hooks?)`, `decompileAll(hooks?)`
+and `decompileFunction(ir, client, language?, hooks?)` return IR, analysis
+results, AST, diagnostics and a prepared renderer without emitting source or
+exporting metadata. The caller renders through `result.renderer` and chooses
+whether to print or export. Sessions are synchronous and share the existing
+configuration/type environment; run them sequentially. Metadata reads may
+trigger radare2 analysis as with ordinary decompilation.
+
+No hooks means no extension tree walks or copies. Only registered callbacks pay
+for their requested traversals; objects are not serialized between stages.

@@ -26,6 +26,7 @@ export interface TestSpec {
   cflags: string[];
   function: string; // symbol to decompile
   lang?: string; // pdqe.lang for this spec (e.g. "swift"); default C
+  script?: string; // invocation-local pdq script, relative to the spec
   config: Record<string, ConfigValue>; // validated per-spec pdqe settings
   immediateHints: { offset: number; base: number; nword: number }[];
   status: "ok" | "broken" | "skip";
@@ -60,6 +61,7 @@ export function loadSpec(path: string): TestSpec {
     "cflags",
     "function",
     "lang",
+    "script",
     "config",
     "immediate-hints",
     "status",
@@ -87,6 +89,7 @@ export function loadSpec(path: string): TestSpec {
     cflags: strList(d.cflags, `${path}: cflags`),
     function: str(d.function) || "main",
     lang: str(d.lang) || undefined,
+    script: str(d.script) || undefined,
     config: parseSpecConfig(d.config, path),
     immediateHints: parseImmediateHints(d["immediate-hints"], path),
     status: "ok",

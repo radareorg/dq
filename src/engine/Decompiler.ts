@@ -46,6 +46,9 @@ import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { OptimizationPass } from "../passes/OptimizationPass.ts";
 import type { CodeGenerator } from "../codegen/codegen.ts";
 import { createRenderer } from "../codegen/Renderers.ts";
+import { IRBuilder } from "../analysis/IRBuilder.ts";
+import { normalizeLanguage } from "../codegen/Renderers.ts";
+import type { PipelineHooks } from "./Hooks.ts";
 
 const log = new Logger("Decompiler");
 const PASSES: Record<string, (arch: ArchModel) => OptimizationPass> = {
@@ -69,8 +72,11 @@ export function decompileFunction(
   irFn: IRFunction,
   r2Client: Radare2Client,
   lang = (GlobalConfig.getString("lang") || "C").toLowerCase(),
+  hooks?: PipelineHooks,
 ): Decompilation {
+  lang = normalizeLanguage(lang);
   log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
+  hooks?.ir?.({ ir: irFn, r2: r2Client, language: lang });
 
   const arch = ArchModel.fromRadare2(r2Client);
   for (const name of GlobalConfig.getList("passes")) {
@@ -154,6 +160,15 @@ export function decompileFunction(
       : {}),
   });
   const astFn = structurer.structure(irFn, snapshots, loops);
+  const context = {
+    ir: irFn,
+    ast: astFn,
+    snapshots,
+    loops,
+    r2: r2Client,
+    language: lang,
+  };
+  hooks?.ast?.(context);
   const pointerBits = structurer.pointerBitWidth();
   const cPlusPlusResolver = (addr: number | undefined, name: string) =>
     (addr !== undefined ? r2Client.getCPlusPlusFunctionAt(addr) : undefined) ??
@@ -211,6 +226,7 @@ export function decompileFunction(
   }
   const renderer = createRenderer(lang, r2Client, valaBindings);
   renderer.prepareFunction?.(astFn);
+  hooks?.beforeRender?.(context);
   return {
     ir: irFn,
     ast: astFn,
@@ -220,4 +236,32 @@ export function decompileFunction(
     language: lang,
     renderer,
   };
+}
+
+/** One client per invocation; rendering and metadata export remain explicit. */
+export class Decompiler {
+  constructor(
+    public readonly client = new Radare2Client(),
+    public readonly language = GlobalConfig.getString("lang") || "C",
+  ) {}
+
+  decompileAt(address: number, hooks?: PipelineHooks): Decompilation {
+    const ir = new IRBuilder(this.client, this.language).buildIRForFunctionAt(
+      address,
+    );
+    if (!ir) {
+      throw Error(
+        `No function found containing address 0x${address.toString(16)}`,
+      );
+    }
+    return decompileFunction(ir, this.client, this.language, hooks);
+  }
+
+  *decompileAll(hooks?: PipelineHooks): IterableIterator<Decompilation> {
+    for (
+      const ir of new IRBuilder(this.client, this.language).buildProgramIR()
+    ) {
+      yield decompileFunction(ir, this.client, this.language, hooks);
+    }
+  }
 }
