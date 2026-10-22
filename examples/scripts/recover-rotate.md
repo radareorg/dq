@@ -27,8 +27,8 @@ native rotate nodes, or complementary constant left/right shifts of the same
 plain variable, with a readable pseudo-intrinsic. It requires a known 32- or
 64-bit operand width and a constant count strictly between zero and that width.
 The shift-pair form requires matching widths and counts whose sum is the width.
-It excludes arithmetic right shifts and repeated effectful operands such as
-calls or memory reads.
+It excludes volatile variables, arithmetic right shifts and repeated effectful
+operands such as calls or memory reads.
 
 The replacement retains the original address, annotation and result type. The
 example emits `rotl32`, `rotr32`, `rotl64` or `rotr64` as pseudocode helpers;

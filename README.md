@@ -34,6 +34,7 @@ pdqa            # decompile all functions
 pdqc            # decompile with C helpers
 pdqo            # show source offsets
 pdqj            # emit JSON
+pdq. script.js  # run a decompiler script on the current function
 [0x00000000]>
 ```
 
@@ -74,6 +75,10 @@ JavaScript receiver binding remain active in either mode.
 
 ## Documentation
 
+- [doc/scripting.md](doc/scripting.md) - public TypeScript API, hooks and custom
+  renderers
+- [examples/scripts](examples/scripts) - runnable detection, rewrite and JSON
+  report examples
 - [doc/kotlin.md](doc/kotlin.md) - Dalvik lifting and the Kotlin renderer
 - [doc/structured-output.md](doc/structured-output.md) - JSON and S-expression
   AST schema

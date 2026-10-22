@@ -25,6 +25,8 @@ pdq.on("beforeRender", ({ ast }) => {
           left.op === op.Shl && right.op === op.Shr &&
           left.left instanceof VarRefExpr && right.left instanceof VarRefExpr &&
           left.left.name === right.left.name &&
+          !/\bvolatile\b/.test(left.left.typeInfo?.name ?? "") &&
+          !/\bvolatile\b/.test(right.left.typeInfo?.name ?? "") &&
           left.right instanceof ConstExpr && right.right instanceof ConstExpr &&
           typeof left.right.value === "number" &&
           typeof right.right.value === "number" &&

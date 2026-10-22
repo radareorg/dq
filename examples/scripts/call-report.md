@@ -10,7 +10,7 @@ argument count, and coverage diagnostics:
 
 ```json
 {
-  "function": "main",
+  "function": "dbg.main",
   "address": "0x10014d0",
   "calls": [
     { "target": "exit", "address": "0x10014d9", "argumentCount": 1 }
