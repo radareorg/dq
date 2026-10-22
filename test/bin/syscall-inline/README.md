@@ -30,3 +30,6 @@ Run `make -C test integration FILTER=syscall` from the repository root. Use a
 radare2 build containing this investigation's syscall metadata and convention
 changes. `make` here generates missing fixtures; targets intentionally have no
 source prerequisites so normal test runs do not replace committed binaries.
+
+`old-mmap-x86` uses i386 syscall 90 with one EBX pointer to a six-field stack
+structure. It deliberately differs from the six-register mmap2 fixture.

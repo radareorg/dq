@@ -1,0 +1,6 @@
+binary: old-mmap-x86
+function: entry0
+checks:
+  - has: "mmap(esp)"
+  - lacks-match: 'mmap\([^)]*, '
+  - lacks: "__reflow_unknown_effect"

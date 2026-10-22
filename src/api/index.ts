@@ -22,3 +22,4 @@ export { EsilParser } from "../r2/esil.ts";
 export type { OptimizationPass } from "../passes/OptimizationPass.ts";
 export { Radare2Client } from "../r2/Radare2Client.ts";
 export type { R2Pipe } from "../r2pipe.ts";
+export type { SyscallConvention, SyscallInfo } from "../r2/RadareInterface.ts";
