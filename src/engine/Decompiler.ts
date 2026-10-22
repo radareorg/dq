@@ -236,20 +236,29 @@ export class Decompiler {
   ) {}
 
   decompileAt(address: number, hooks?: PipelineHooks): Decompilation {
-    const ir = new IRBuilder(this.client, this.language).buildIRForFunctionAt(
-      address,
-    );
-    if (!ir) {
-      throw Error(
-        `No function found containing address 0x${address.toString(16)}`,
-      );
-    }
-    return decompileFunction(ir, this.client, this.language, hooks);
+    const [result] = this.decompileMany([address], hooks);
+    return result;
   }
 
-  *decompileAll(hooks?: PipelineHooks): IterableIterator<Decompilation> {
+  decompileMany(
+    addresses: readonly number[],
+    hooks?: PipelineHooks,
+  ): IterableIterator<Decompilation> {
+    return this.decompileSelection(addresses, hooks);
+  }
+
+  decompileAll(hooks?: PipelineHooks): IterableIterator<Decompilation> {
+    return this.decompileSelection(undefined, hooks);
+  }
+
+  private *decompileSelection(
+    addresses?: readonly number[],
+    hooks?: PipelineHooks,
+  ): IterableIterator<Decompilation> {
     for (
-      const ir of new IRBuilder(this.client, this.language).buildProgramIR()
+      const ir of new IRBuilder(this.client, this.language).buildProgramIR(
+        addresses,
+      )
     ) {
       yield decompileFunction(ir, this.client, this.language, hooks);
     }

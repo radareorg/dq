@@ -138,13 +138,20 @@ this declaration for editor completion and type checking:
 ```
 
 The declaration describes the injected parameter, including typed hook contexts
-and visitors. `Decompiler.decompileAt(address, hooks?)`, `decompileAll(hooks?)`
-and `decompileFunction(ir, client, language?, hooks?)` return IR, analysis
-results, AST, diagnostics and a prepared renderer without emitting source or
-exporting metadata. The caller renders through `result.renderer` and chooses
-whether to print or export. Sessions are synchronous and share the existing
+and visitors. `Decompiler.decompileAt(address, hooks?)`,
+`decompileMany(addresses, hooks?)`, `decompileAll(hooks?)` and
+`decompileFunction(ir, client, language?, hooks?)` return IR, analysis results,
+AST, diagnostics and a prepared renderer without emitting source or exporting
+metadata. The caller renders through `result.renderer` and chooses whether to
+print or export. Sessions are synchronous and share the existing
 configuration/type environment; run them sequentially. Metadata reads may
 trigger radare2 analysis as with ordinary decompilation.
+
+`decompileMany` and `decompileAll` return iterators that lift and decompile one
+function at a time. A selection preserves address order and de-duplicates by
+function entry; an empty address list yields nothing. All requested addresses
+are checked before the first result is produced. They share one client and
+function enumeration, while each function keeps its own IR and local analyses.
 
 No hooks means no extension tree walks or copies. Only registered callbacks pay
 for their requested traversals; objects are not serialized between stages.

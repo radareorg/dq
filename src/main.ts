@@ -13,7 +13,7 @@ declare var r2: R2Pipe;
 declare function b64(text: string): string;
 
 interface DecompilerOptions {
-  targetAddr?: number;
+  targetAddrs?: readonly number[];
   showOffset?: boolean;
   showAssembly?: boolean;
   useJsonFormat?: boolean;
@@ -52,8 +52,8 @@ function runDecompiler(options: DecompilerOptions): void {
   const dbg = GlobalConfig.getString("debug") || "info";
   Logger.setLevel(dbg);
   const engine = new Decompiler(r2, sourceLanguage);
-  const results = options.targetAddr !== undefined
-    ? [engine.decompileAt(options.targetAddr, options.script?.hooks)]
+  const results = options.targetAddrs !== undefined
+    ? engine.decompileMany(options.targetAddrs, options.script?.hooks)
     : engine.decompileAll(options.script?.hooks);
   for (const result of results) decompileOne(result, r2, options);
 }
@@ -171,23 +171,28 @@ function onCommand(cmd: string): boolean {
 /**
  * `pdq[acjo] [target]`: an explicit target names a function (address, flag
  * or symbol such as `main`); none means the function at the current seek.
+ * `pdql` supplies a list of targets to the same resolver.
  */
-function decompileTarget(
-  target: string,
+function decompileTargets(
+  target: string | readonly string[],
   options: DecompilerOptions = {},
 ): void {
   const r2c = new Radare2Client();
-  const addr = target ? r2c.resolveAddress(target) : r2c.getCurrentOffset();
-  // `?v` yields 0 for an unknown flag; only a literal zero means address 0.
-  if (addr === null || (addr === 0 && target && !/^0x0*$|^0+$/.test(target))) {
-    r2.log(
-      target
-        ? `Cannot resolve '${target}'`
-        : "Unable to determine current offset",
-    );
-    return;
+  const addresses: number[] = [];
+  for (const name of typeof target === "string" ? [target] : target) {
+    const addr = name ? r2c.resolveAddress(name) : r2c.getCurrentOffset();
+    // `?v` yields 0 for an unknown flag; only a literal zero means address 0.
+    if (addr === null || (addr === 0 && name && !/^0x0*$|^0+$/.test(name))) {
+      r2.log(
+        name
+          ? `Cannot resolve '${name}'`
+          : "Unable to determine current offset",
+      );
+      return;
+    }
+    addresses.push(addr);
   }
-  runDecompiler({ ...options, targetAddr: addr });
+  runDecompiler({ ...options, targetAddrs: addresses });
 }
 
 let running = false;
@@ -207,13 +212,13 @@ function pdq(arg: string): boolean {
         );
         break;
       case "c":
-        decompileTarget(target, { addCHelpers: true });
+        decompileTargets(target, { addCHelpers: true });
         break;
       case "o":
-        decompileTarget(target, { showOffset: true });
+        decompileTargets(target, { showOffset: true });
         break;
       case "j":
-        decompileTarget(target, { useJsonFormat: true });
+        decompileTargets(target, { useJsonFormat: true });
         break;
       case "e":
         handleConfigCommand(target);
@@ -223,7 +228,7 @@ function pdq(arg: string): boolean {
         break;
       case ".": {
         if (!target) {
-          decompileTarget("");
+          decompileTargets("");
           break;
         }
         const path: unknown = target.startsWith('"')
@@ -231,20 +236,21 @@ function pdq(arg: string): boolean {
           : target;
         if (typeof path !== "string") throw Error("Expected a pdq script path");
         const script = new ScriptSession(path, r2.fload(path), r2);
-        decompileTarget("", { script });
+        decompileTargets("", { script });
         break;
       }
       case " ":
       case "f":
       case undefined:
       case "":
-        decompileTarget(target);
+        decompileTargets(target);
         break;
       case "a":
-        decompileTarget(target, { showAssembly: true });
+        decompileTargets(target, { showAssembly: true });
         break;
       case "l":
-        runDecompiler({});
+        if (target) decompileTargets(target.split(/\s+/));
+        else runDecompiler({});
         break;
       case "?":
         r2.log(
@@ -254,7 +260,9 @@ function pdq(arg: string): boolean {
         r2.log(
           "pdqa [target]  : show assembly and decompiled code side by side",
         );
-        r2.log("pdql           : decompile all functions");
+        r2.log(
+          "pdql [targets] : decompile listed functions, or all when omitted",
+        );
         r2.log("pdq. script.js : run invocation-local decompiler extensions");
         r2.log("pdqc           : pseudo-decompile with C helpers around");
         r2.log(

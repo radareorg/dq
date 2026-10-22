@@ -1,5 +1,5 @@
 // Exercise the actual command adapter, including cleanup after script failures.
-export {};
+import { parseSpecTargets } from "./harness/spec.ts";
 let dispatch: (command: string) => boolean;
 const output: string[] = [];
 const commands: string[] = [];
@@ -12,6 +12,13 @@ const scripts: Record<string, string> = {
   "invalid-export.js": `pdq.exportMetadata = "false";`,
 };
 const op = { addr: 0x1000, size: 4, type: "ret", opcode: "ret", esil: "" };
+let overlapping = false;
+const targets: Record<string, number> = {
+  "$$": 0x1000,
+  first: 0x1000,
+  second: 0x2000,
+  third: 0x3000,
+};
 (globalThis as any).r2 = {
   unload() {},
   plugin(_type: string, create: () => { call: typeof dispatch }) {
@@ -30,18 +37,23 @@ const op = { addr: 0x1000, size: 4, type: "ret", opcode: "ret", esil: "" };
       dispatch(command);
       return "";
     }
-    if (command === "aflc") return "2";
-    if (command === "?v $$") return "4096";
-    if (command === "?v 0x2000") return "8192";
+    if (command === "aflc") return "3";
+    if (command.startsWith("?v ")) {
+      const expr = command.slice(3);
+      return String(
+        targets[expr] ?? (/^0x[0-9a-f]+$/i.test(expr) ? Number(expr) : 0),
+      );
+    }
     if (command === "e scr.color") return "0";
     if (command.startsWith("%")) return "";
     if (command === "aflj") {
       return JSON.stringify([
-        { name: "example", addr: 0x1000, size: 4 },
+        { name: "example", addr: 0x1000, size: overlapping ? 0x3000 : 4 },
         { name: "other", addr: 0x2000, size: 4 },
+        { name: "third", addr: 0x3000, size: 4 },
       ]);
     }
-    const addr = command.includes("0x2000") ? 0x2000 : 0x1000;
+    const addr = parseInt(command.match(/@ 0x([0-9a-f]+)/)?.[1] ?? "1000", 16);
     if (command.startsWith("agfj")) {
       return JSON.stringify([{
         blocks: [{ addr, size: 4, ops: [{ ...op, addr }] }],
@@ -50,7 +62,7 @@ const op = { addr: 0x1000, size: 4, type: "ret", opcode: "ret", esil: "" };
     if (command.startsWith("pdfj")) {
       return JSON.stringify({ ops: [{ addr, disasm: "ret" }] });
     }
-    if (command.startsWith("aoj")) return JSON.stringify([op]);
+    if (command.startsWith("aoj")) return JSON.stringify([{ ...op, addr }]);
     if (command === "drpj") {
       return JSON.stringify({
         alias_info: [{ role_str: "R0", reg: "x0" }],
@@ -116,10 +128,49 @@ try {
   }
   const all = run("pdql");
   if (
-    !all.includes("example(") || !all.includes("other(") || all.includes(" | ")
+    !all.includes("example(") || !all.includes("other(") ||
+    !all.includes("third(") || all.includes(" | ")
   ) {
     throw Error("pdql did not retain all-functions decompilation");
   }
+  const selected = run("pdql 0x2001 0x1000 0x2000");
+  if (
+    selected.indexOf("other(") < 0 ||
+    selected.indexOf("other(") > selected.indexOf("example(") ||
+    selected.includes("third(") ||
+    (selected.match(/other\(/g) ?? []).length !== 1 ||
+    commands.filter((command) => command === "aflj").length !== 1
+  ) {
+    throw Error(
+      "selected functions lost order, deduplication or shared discovery",
+    );
+  }
+  const three = run("pdql third first second");
+  if (!/third\([\s\S]*example\([\s\S]*other\(/.test(three)) {
+    throw Error("pdql did not resolve three named targets in order");
+  }
+  if (!run("pdql first missing").includes("Cannot resolve 'missing'")) {
+    throw Error("unknown flags were accepted");
+  }
+  if (commands.some((command) => /^(?:afn|agfj)\s/.test(command))) {
+    throw Error("an invalid name list partially decompiled or exported");
+  }
+  if (
+    run("pdql 0x1000 0xdead") ||
+    !errors.some((error) =>
+      error.includes("No function found containing address 0xdead")
+    )
+  ) {
+    throw Error("unknown function addresses were accepted");
+  }
+  if (commands.some((command) => /^(?:afn|agfj)\s/.test(command))) {
+    throw Error("an invalid address list partially decompiled or exported");
+  }
+  overlapping = true;
+  if (!run("pdql second").includes("other(")) {
+    throw Error("a containing function took precedence over an exact entry");
+  }
+  overlapping = false;
   run("pdqe.lang=json");
   const structured = JSON.parse(run("pdqa"));
   if (
@@ -128,9 +179,69 @@ try {
   ) {
     throw Error("pdqa decorated machine-readable output");
   }
+  const jsonList = run("pdql second first");
+  if (
+    (jsonList.match(/"kind": "reflow-ast"/g) ?? []).length !== 2 ||
+    jsonList.indexOf('"name": "other"') > jsonList.indexOf('"name": "example"')
+  ) {
+    throw Error("selected structured output changed shape or order");
+  }
+  const { Decompiler } = await import("../src/api/index.ts");
+  const engine = new Decompiler(undefined, "c");
+  commands.length = 0;
+  if ([...engine.decompileMany([])].length || commands.length) {
+    throw Error("an empty API selection performed analysis");
+  }
+  const visited: number[] = [];
+  const iterator = engine.decompileMany([0x3000, 0x1000], {
+    ir: ({ ir }) => {
+      visited.push(ir.addr);
+    },
+  });
+  if (commands.length) {
+    throw Error("creating an iterator eagerly lifted functions");
+  }
+  if (
+    iterator.next().value?.ast.name !== "third" ||
+    commands.some((command) =>
+      command.startsWith("agfj") && command.includes("0x1000")
+    )
+  ) {
+    throw Error("reading one result lifted unrequested bodies");
+  }
+  if (
+    iterator.next().value?.ast.name !== "example" || !iterator.next().done ||
+    visited.join(",") !== [0x3000, 0x1000].join(",")
+  ) {
+    throw Error("API selection lost function order or hooks");
+  }
+  if (
+    commands.filter((command) => command === "aflj").length !== 1 ||
+    commands.some((command) => command.startsWith("afn "))
+  ) {
+    throw Error("API selection repeated discovery or exported metadata");
+  }
+  if (engine.decompileAt(0x2000).ast.name !== "other") {
+    throw Error("the single-function API regressed");
+  }
+  if (
+    parseSpecTargets(["main", "sym.helper+4", 4096]).join(" ") !==
+      "main sym.helper+4 4096"
+  ) {
+    throw Error("integration targets did not preserve names and addresses");
+  }
+  for (const invalid of [["main;pdq"], ["main @ 0"], ["main|pdq"], "main"]) {
+    let rejected = false;
+    try {
+      parseSpecTargets(invalid);
+    } catch {
+      rejected = true;
+    }
+    if (!rejected) throw Error("invalid integration targets were accepted");
+  }
 } finally {
   console.error = originalError;
 }
 console.log(
-  "PASS script command paths, isolation, export control, errors and reentrancy",
+  "PASS command modes, batch selection, lazy API iteration and script isolation",
 );

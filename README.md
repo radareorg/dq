@@ -31,7 +31,7 @@ When installed, the plugin provides the `pdq` command:
 [0x00000000]> pdq?
 pdq             # decompile the current function
 pdqa [target]   # show assembly and decompiled code side by side
-pdql            # decompile all functions
+pdql [targets]  # decompile selected functions, or all if omitted
 pdqc            # decompile with C helpers
 pdqo            # show source offsets
 pdqj            # emit JSON
@@ -46,6 +46,19 @@ source locations align statements with their original instruction addresses;
 other renderers show independent columns. JSON and S-expression output remains
 machine-readable without assembly columns. The previous all-functions command is
 now `pdql` (matching radare2's `pdcl`).
+
+Pass space-separated addresses, flags or compact r2 numeric expressions to
+decompile a selection in one invocation:
+
+```text
+pdql 0x1000 0x2000 0x3000
+pdql main sym.helper
+```
+
+The list is resolved before decompilation, preserves your order and emits each
+function once. Addresses inside a function select that whole function. Bare
+`pdql` still decompiles every discovered function. Selected functions share
+metadata reads; each body is analyzed independently.
 
 Decompiler settings live under `pdqe` and use dot syntax exclusively:
 

@@ -1,0 +1,11 @@
+binary: exit-linux-x64
+command: pdql
+targets: [0x1001550, 0x10014d0, 0x10014d4]
+config:
+  export: false
+checks:
+  - matches: 'libc_csu_fini\([\s\S]*main\('
+  - has: "exit(-1);"
+  - lacks-match: 'main\([\s\S]*main\('
+  - lacks: "__libc_start_main"
+  - lacks: "libc_csu_init("

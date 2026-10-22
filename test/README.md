@@ -37,6 +37,7 @@ binary: loop-{platform} # use a prebuilt binary ({platform} = darwin-arm64 etc.)
 function: main # symbol to decompile (default: main); may list
 # candidates: "sym.fib sym._fib" (linux/darwin)
 command: pdqa # optional pdq/pdqa/pdqo/pdql/pdqc/pdqj; default pdq; excludes script
+targets: [0x1000, 0x2000] # optional selection for command: pdql
 status: broken # ok (default) | broken (XFAIL: run, report, don't fail CI)
 skip-if-missing: true # skip when the binary doesn't exist (system binaries)
 requires-plugins: [arch:hbc.arch, bin:hbc.bin] # optional r2 plugin dependencies

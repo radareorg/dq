@@ -5,7 +5,7 @@
 // and comments. Produces IRFunction instances ready for structuring and analysis.
 // -----------------------------------------------------------------------------
 
-import { Radare2Interface } from "../r2/RadareInterface.ts";
+import { type FunctionInfo, Radare2Interface } from "../r2/RadareInterface.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { SwitchRecoveryPass } from "../passes/SwitchRecoveryPass.ts";
 import { CFGNormalizer } from "./CFGNormalizer.ts";
@@ -135,23 +135,44 @@ export class IRBuilder {
     }
   }
 
-  /**
-   * Build IR for every function in the binary.
-   * Runs global analysis, enumerates functions, then builds each one.
-   */
-  buildProgramIR(): IRFunction[] {
+  private functions(): FunctionInfo[] {
     this.init();
     this.r2.analyzeAll();
-    const funcsMeta = this.r2.getFunctions();
-    const irFuncs: IRFunction[] = [];
-    for (const f of funcsMeta) {
+    return this.r2.getFunctions();
+  }
+
+  private functionAt(
+    address: number,
+    functions: FunctionInfo[],
+  ): FunctionInfo | undefined {
+    return functions.find((f) => f.addr === address) ??
+      functions.find((f) =>
+        address >= f.addr && address < f.addr + (f.size || 0)
+      );
+  }
+
+  /** Resolve a complete selection once, then lift its functions on demand. */
+  *buildProgramIR(addresses?: readonly number[]): IterableIterator<IRFunction> {
+    if (addresses?.length === 0) return;
+    const functions = this.functions();
+    const selected = addresses?.map((address) => {
+      const f = this.functionAt(address, functions);
+      if (!f) {
+        throw Error(
+          `No function found containing address 0x${address.toString(16)}`,
+        );
+      }
+      return f;
+    }) ?? functions;
+    const seen = new Set<number>();
+    for (const f of selected) {
+      if (seen.has(f.addr)) continue;
+      seen.add(f.addr);
       this.log.info(
         `Building IR for function ${f.name} @ 0x${f.addr.toString(16)}`,
       );
-      const irf = this.buildFunction(f.name, f.addr, f.callconv);
-      irFuncs.push(irf);
+      yield this.buildFunction(f.name, f.addr, f.callconv);
     }
-    return irFuncs;
   }
 
   /**
@@ -159,26 +180,8 @@ export class IRBuilder {
    * Useful for decompiling only the function at the current seek.
    */
   buildIRForFunctionAt(address: number): IRFunction | null {
-    this.init();
-    this.r2.analyzeAll();
-    const funcsMeta = this.r2.getFunctions();
-    // Find function whose range includes address
-    for (const f of funcsMeta) {
-      if (address >= f.addr && address < f.addr + (f.size || 0)) {
-        this.log.info(
-          `Building IR for function ${f.name} @ 0x${
-            f.addr.toString(16)
-          } (containing 0x${address.toString(16)})`,
-        );
-        return this.buildFunction(f.name, f.addr, f.callconv);
-      }
-    }
-    // If no containing function found, try matching exact addr
-    const exact = funcsMeta.find((ff: any) => ff.addr === address);
-    if (exact) {
-      return this.buildFunction(exact.name, exact.addr, exact.callconv);
-    }
-    return null;
+    const f = this.functionAt(address, this.functions());
+    return f ? this.buildFunction(f.name, f.addr, f.callconv) : null;
   }
 
   /**
