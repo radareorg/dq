@@ -129,6 +129,11 @@ export class Radare2Client implements Radare2Interface {
     this.r2 = r2;
   }
 
+  /** Read a local text resource without interpreting its path as a command. */
+  readTextFile(path: string): string {
+    return r2.fload(path);
+  }
+
   /** Run full analysis (`aaa`), skipped when functions already exist. */
   analyzeAll(): void {
     // Re-running aaa on an analyzed session wastes seconds and can churn

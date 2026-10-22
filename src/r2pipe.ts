@@ -6,6 +6,8 @@
  */
 
 export interface R2Pipe {
+  /** Read a local UTF-8 text file using the embedded JavaScript host. */
+  fload(path: string): string;
   /**
    * Run a command in the associated instance of radare2 and return the output as a string
    *

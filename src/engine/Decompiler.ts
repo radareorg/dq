@@ -1,0 +1,222 @@
+import { Radare2Client } from "../r2/Radare2Client.ts";
+import { Structurer } from "../analysis/Structurer.ts";
+import { TypePropagator } from "../analysis/TypePropagator.ts";
+import {
+  rewriteTypedMemoryAccess,
+  structLayoutsFrom,
+} from "../structurer/TypedMemoryAccess.ts";
+import {
+  coreFoundationPrototype,
+  coreFoundationTypeInfo,
+  resolveCoreFoundationTypeConstraints,
+  resolveCoreFoundationTypeJoin,
+} from "../semantics/CoreFoundation.ts";
+import { inferSwiftLiteralType } from "../semantics/SwiftTypes.ts";
+import {
+  combineSwiftSmallStringReturn,
+  swiftABIReturnWordCount,
+} from "../semantics/SwiftABI.ts";
+import { isJNIType, jniPrototype, jniTypeInfo } from "../semantics/JNI.ts";
+import { recoverValaSemantics } from "../semantics/Vala.ts";
+import {
+  safeValaGirPath,
+  safeValaVapiPath,
+  type ValaBindings,
+  valaBindingsFromGir,
+} from "../semantics/ValaBindings.ts";
+import { inferDartLiteralType } from "../semantics/DartTypes.ts";
+import { recoverHermesForIn } from "../semantics/Hermes.ts";
+import { Logger } from "../utils/Logger.ts";
+import { GlobalConfig } from "../utils/Config.ts";
+import { ReachingDefsPass } from "../passes/ReachingDefsPass.ts";
+import { LoopRecoveryPass } from "../passes/LoopRecoveryPass.ts";
+import { ConstPropPass } from "../passes/ConstPropPass.ts";
+import { MemoryLiftingPass } from "../passes/MemoryLiftingPass.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
+import { DeadCodeElimPass } from "../passes/DeadCodeElimPass.ts";
+import { CilStackRecovery } from "../analysis/CilStackRecovery.ts";
+import {
+  recoverCPlusPlusRuntimeSemantics,
+  splitCatchSelectorDispatch,
+} from "../semantics/CPlusPlus.ts";
+import type { IRFunction } from "../ir/IR.ts";
+import type { FunctionNode } from "../ast/HighLevelAST.ts";
+import type { Snapshot } from "../passes/ReachingDefsPass.ts";
+import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
+import type { OptimizationPass } from "../passes/OptimizationPass.ts";
+import type { CodeGenerator } from "../codegen/codegen.ts";
+import { createRenderer } from "../codegen/Renderers.ts";
+
+const log = new Logger("Decompiler");
+const PASSES: Record<string, (arch: ArchModel) => OptimizationPass> = {
+  constprop: (arch) => new ConstPropPass(arch),
+  memlift: (arch) => new MemoryLiftingPass(arch),
+  dce: (arch) => new DeadCodeElimPass(arch),
+};
+
+export interface Decompilation {
+  ir: IRFunction;
+  ast: FunctionNode;
+  snapshots: Map<number, Snapshot>;
+  loops: LoopInfo[];
+  diagnostics: string[];
+  language: string;
+  renderer: CodeGenerator;
+}
+
+/** Transform one lifted function without printing or exporting to radare2. */
+export function decompileFunction(
+  irFn: IRFunction,
+  r2Client: Radare2Client,
+  lang = (GlobalConfig.getString("lang") || "C").toLowerCase(),
+): Decompilation {
+  log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
+
+  const arch = ArchModel.fromRadare2(r2Client);
+  for (const name of GlobalConfig.getList("passes")) {
+    const key = name.toLowerCase();
+    const create = Object.prototype.hasOwnProperty.call(PASSES, key)
+      ? PASSES[key]
+      : undefined;
+    if (!create) {
+      log.warn(`Unknown pass '${name}', skipping`);
+      continue;
+    }
+    try {
+      create(arch).apply(irFn);
+    } catch (error) {
+      log.warn(`${name} pass failed: ${error}`);
+    }
+  }
+
+  // Conditionally run analysis passes based on config
+  let snapshots = new Map<number, Snapshot>();
+  if (GlobalConfig.getBoolean("analysis.reachingdefs") !== false) {
+    snapshots = new ReachingDefsPass(arch).analyze(
+      irFn,
+    );
+    log.info(
+      "ReachingDefsPass produced " + String(snapshots.size) +
+        " snapshots for " + irFn.name,
+    );
+  } else {
+    log.debug("Skipping ReachingDefs analysis");
+  }
+  if (lang === "csharp" || lang === "cs") {
+    // Decode CIL stack/local facts before generic loop recovery so ESIL's
+    // interpreter-sp bookkeeping cannot be mistaken for a source iterator.
+    new CilStackRecovery(r2Client).apply(irFn);
+  }
+  let loops: LoopInfo[] = [];
+  if (GlobalConfig.getBoolean("analysis.loops") !== false) {
+    loops = new LoopRecoveryPass().analyze(irFn) || [];
+  } else {
+    log.debug("Skipping LoopRecovery analysis");
+  }
+
+  // Lifter coverage: instructions whose ESIL had tokens the lifter does
+  // not understand decompile from partial semantics — say so loudly. A
+  // syscall's ESIL trap operator counts as understood when syscall recovery
+  // is on and the platform exposes a syscall-number register: the structurer
+  // models it as an explicit call rather than losing the effect.
+  const syscallsHandled = GlobalConfig.getBoolean("syscalls") !== false &&
+    !!r2Client.getSyscallNumberRegister?.();
+  let unlifted = 0;
+  for (const bb of irFn.basicBlocks.values()) {
+    for (const inst of bb.instructions) {
+      if (!(inst as any).unlifted) continue;
+      if (
+        syscallsHandled &&
+        String((inst as any).opType || "").toLowerCase() === "swi"
+      ) {
+        continue;
+      }
+      unlifted++;
+    }
+  }
+  const diagnostics = unlifted
+    ? [
+      `/* reflow: ${unlifted} instruction${
+        unlifted === 1 ? "" : "s"
+      } with unlifted ESIL tokens; output may be incomplete */`,
+    ]
+    : [];
+
+  const structurer = new Structurer(r2Client, {
+    sourceLanguage: lang,
+    ...(lang === "swift"
+      ? {
+        multiRegisterReturn: {
+          wordCount: swiftABIReturnWordCount,
+          combine: combineSwiftSmallStringReturn,
+        },
+      }
+      : {}),
+  });
+  const astFn = structurer.structure(irFn, snapshots, loops);
+  const pointerBits = structurer.pointerBitWidth();
+  const cPlusPlusResolver = (addr: number | undefined, name: string) =>
+    (addr !== undefined ? r2Client.getCPlusPlusFunctionAt(addr) : undefined) ??
+      r2Client.findCPlusPlusFunction(name);
+  if (/^(?:cpp|c\+\+|cxx)$/.test(lang)) {
+    recoverCPlusPlusRuntimeSemantics(astFn.body, cPlusPlusResolver);
+    splitCatchSelectorDispatch(astFn.body);
+  }
+
+  new TypePropagator({
+    getFunctionType: (name) =>
+      jniPrototype(name) ?? coreFoundationPrototype(name) ??
+        r2Client.getFunctionType?.(name),
+    parseType: (type) =>
+      isJNIType(type)
+        ? jniTypeInfo(type, pointerBits)
+        : coreFoundationTypeInfo(type, pointerBits),
+    pointerBits,
+    isReturnRegister: (name) => structurer.isReturnRegister(name),
+    isRegister: (name) => structurer.isRegister(name),
+    sameRegister: (left, right) => structurer.sameRegister(left, right),
+    registerBitWidth: (name) => structurer.registerBitWidth(name),
+    resolveTypeConstraints: (types) =>
+      resolveCoreFoundationTypeConstraints(types, pointerBits),
+    joinSemanticTypes: (types) =>
+      resolveCoreFoundationTypeJoin(types, pointerBits),
+    inferLiteralType: lang === "swift"
+      ? inferSwiftLiteralType
+      : lang === "dart"
+      ? inferDartLiteralType
+      : undefined,
+  }).propagate(astFn);
+  // With types known, rewrite raw pointer derefs into struct-field/array
+  // access (`*(p + 4)` -> `p->y`, `*(a + 8)` -> `a[2]`).
+  rewriteTypedMemoryAccess(
+    astFn.body,
+    structLayoutsFrom(r2Client.getStructsJson?.()),
+  );
+  if (irFn.javascriptVm === "hermes") recoverHermesForIn(astFn.body);
+  let valaBindings: ValaBindings | undefined;
+  if (lang === "vala") {
+    const path = GlobalConfig.getString("vala.gir");
+    const vapi = GlobalConfig.getString("vala.vapi");
+    if (path && vapi) {
+      if (safeValaGirPath(path) && safeValaVapiPath(vapi)) {
+        valaBindings = valaBindingsFromGir(
+          r2Client.readTextFile(path),
+          r2Client.readTextFile(vapi),
+        );
+      } else {log.warn(
+          "vala.gir/vala.vapi require explicit .gir/.vapi paths with letters, digits, _, /, . or -",
+        );}
+    }
+    recoverValaSemantics(astFn, valaBindings, pointerBits);
+  }
+  const renderer = createRenderer(lang, r2Client, valaBindings);
+  return {
+    ir: irFn,
+    ast: astFn,
+    snapshots,
+    loops,
+    diagnostics,
+    language: lang,
+    renderer,
+  };
+}
