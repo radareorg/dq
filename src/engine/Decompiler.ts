@@ -47,6 +47,7 @@ import type { CodeGenerator } from "../codegen/codegen.ts";
 import { createRenderer, normalizeLanguage } from "../codegen/Renderers.ts";
 import { IRBuilder } from "../analysis/IRBuilder.ts";
 import type { ASTContext, PipelineHooks } from "./Hooks.ts";
+import { invokeHook } from "./Hooks.ts";
 
 const log = new Logger("Decompiler");
 const PASSES: Record<string, (arch: ArchModel) => OptimizationPass> = {
@@ -71,7 +72,9 @@ export function decompileFunction(
 ): Decompilation {
   lang = normalizeLanguage(lang);
   log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
-  hooks?.ir?.({ ir: irFn, r2: r2Client, language: lang });
+  if (hooks?.ir) {
+    invokeHook(hooks.ir, { ir: irFn, r2: r2Client, language: lang });
+  }
 
   const arch = ArchModel.fromRadare2(r2Client);
   for (const name of GlobalConfig.getList("passes")) {
@@ -163,7 +166,7 @@ export function decompileFunction(
     r2: r2Client,
     language: lang,
   };
-  hooks?.ast?.(context);
+  if (hooks?.ast) invokeHook(hooks.ast, context);
   const pointerBits = structurer.pointerBitWidth();
   const cPlusPlusResolver = (addr: number | undefined, name: string) =>
     (addr !== undefined ? r2Client.getCPlusPlusFunctionAt(addr) : undefined) ??
@@ -221,7 +224,7 @@ export function decompileFunction(
   }
   const renderer = createRenderer(lang, r2Client, valaBindings);
   renderer.prepareFunction?.(astFn);
-  hooks?.beforeRender?.(context);
+  if (hooks?.beforeRender) invokeHook(hooks.beforeRender, context);
   return { ...context, diagnostics, renderer };
 }
 

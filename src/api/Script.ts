@@ -7,6 +7,7 @@ import { ArchModel } from "../arch/ArchUtils.ts";
 import { EsilParser } from "../r2/esil.ts";
 import type { R2Pipe } from "../r2pipe.ts";
 import type { Decompilation } from "../engine/Decompiler.ts";
+import { assertCallback, assertSynchronous } from "../engine/Hooks.ts";
 import type {
   PipelineEvents,
   PipelineHooks,
@@ -31,12 +32,6 @@ export interface ScriptAPI {
     callback: (context: PipelineEvents[Stage]) => void,
   ): void;
   setRenderer(renderer: Renderer): void;
-}
-
-function synchronous(value: unknown): void {
-  if (value && typeof (value as { then?: unknown }).then === "function") {
-    throw Error("pdq scripts must be synchronous");
-  }
 }
 
 /** Registrations belong to one command, including after a failing script. */
@@ -77,7 +72,9 @@ export class ScriptSession {
         this.hooks[stage] =
           ((context: PipelineEvents[Stage]) =>
             this.invoke(stage, context.ir.addr, () => {
-              for (const visit of callbacks[stage]) synchronous(visit(context));
+              for (const visit of callbacks[stage]) {
+                assertSynchronous(visit(context));
+              }
             })) as PipelineHooks[Stage];
       },
       setRenderer: (renderer) => {
@@ -95,7 +92,7 @@ export class ScriptSession {
           path.replace(/[\r\n]/g, "")
         }`,
       );
-      synchronous(evaluate(this.api));
+      assertSynchronous(evaluate(this.api));
     });
     this.configuring = false;
   }
@@ -104,12 +101,7 @@ export class ScriptSession {
     if (!this.configuring) {
       throw Error("Register pdq extensions during script setup");
     }
-    if (typeof callback !== "function") {
-      throw Error("Expected a pdq callback function");
-    }
-    if (/Async|Generator/.test(callback.constructor.name)) {
-      throw Error("pdq scripts must be synchronous");
-    }
+    assertCallback(callback);
   }
 
   private invoke<T>(
@@ -135,7 +127,7 @@ export class ScriptSession {
         ...result,
         renderDefault: () => result.renderer.generateFunction(result.ast),
       });
-      synchronous(output);
+      assertSynchronous(output);
       const rendered = typeof output === "string" ? { code: output } : output;
       if (
         !rendered || typeof rendered.code !== "string" ||

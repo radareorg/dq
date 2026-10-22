@@ -117,3 +117,20 @@ if (ordinary.renderer.generateFunction(ordinary.ast).includes("return 42;")) {
 console.log(
   "PASS scoped script hooks, typed mutations, render override and failure isolation",
 );
+for (
+  const hooks of [
+    { ir: async () => {} },
+    { ast: function* () {} },
+    { beforeRender: () => ({ then() {} }) },
+  ]
+) {
+  let rejected = false;
+  try {
+    decompileFunction(ir, client, "c", hooks);
+  } catch (error) {
+    rejected = String(error).includes("must be synchronous");
+  }
+  if (!rejected) {
+    throw Error("programmatic API silently accepted an asynchronous hook");
+  }
+}

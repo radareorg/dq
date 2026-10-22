@@ -39,3 +39,28 @@ export interface RenderContext extends ASTContext {
 }
 
 export type Renderer = (context: RenderContext) => string | RenderOutput;
+
+export function assertSynchronous(value: unknown): void {
+  if (value && typeof (value as { then?: unknown }).then === "function") {
+    throw Error("Decompiler extensions must be synchronous");
+  }
+}
+
+export function assertCallback(
+  callback: unknown,
+): asserts callback is (...args: never[]) => unknown {
+  if (typeof callback !== "function") {
+    throw Error("Expected a decompiler callback function");
+  }
+  if (/Async|Generator/.test(callback.constructor.name)) {
+    throw Error("Decompiler extensions must be synchronous");
+  }
+}
+
+export function invokeHook<Context>(
+  hook: (context: Context) => void,
+  context: Context,
+): void {
+  assertCallback(hook);
+  assertSynchronous(hook(context));
+}
