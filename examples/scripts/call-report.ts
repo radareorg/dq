@@ -1,8 +1,11 @@
-/// <reference path="../../src/api/global.d.ts" />
+import type { ScriptAPI } from "../../src/api/index.ts";
+
+declare const pdq: ScriptAPI;
+
 // A renderer can return a report instead of source without changing the language.
 pdq.setRenderer(({ ast, ir, diagnostics }) => {
-  /** @type {{target: string, address: string, argumentCount: number}[]} */
-  const calls = [];
+  const calls: { target: string; address: string; argumentCount: number }[] =
+    [];
   pdq.ast.visitAst(ast, {
     visitCall(call) {
       calls.push({

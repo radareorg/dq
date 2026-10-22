@@ -1,12 +1,14 @@
 # Detect termination calls
 
-From the repository root, build with `make`, then run:
+The TypeScript source is [detect-termination.ts](detect-termination.ts). From
+the repository root, build with `make`, then run:
 
 ```sh
 make -C examples/scripts detect-termination
 ```
 
-The Makefile runs the committed Linux x86-64 `exit(-1)` fixture through
+The Makefile compiles the script with `r2frida-compile -B iife -S -T full`, then
+runs the committed Linux x86-64 `exit(-1)` fixture through
 `pdq. detect-termination.js`, checking and displaying the result:
 
 ```c

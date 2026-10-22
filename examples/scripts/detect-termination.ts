@@ -1,7 +1,9 @@
-/// <reference path="../../src/api/global.d.ts" />
+import type { ScriptAPI } from "../../src/api/index.ts";
+
+declare const pdq: ScriptAPI;
+
 // Report direct termination calls while retaining the ordinary source output.
-/** @type {{name: string, address: string, status: string}[]} */
-const findings = [];
+const findings: { name: string; address: string; status: string }[] = [];
 pdq.on("beforeRender", ({ ast }) => {
   pdq.ast.visitAst(ast, {
     visitCall(call) {

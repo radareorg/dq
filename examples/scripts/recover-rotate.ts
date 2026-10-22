@@ -1,4 +1,7 @@
-/// <reference path="../../src/api/global.d.ts" />
+import type { ScriptAPI } from "../../src/api/index.ts";
+
+declare const pdq: ScriptAPI;
+
 // A custom AST pass: keep machine rotates readable and avoid duplicated operands.
 pdq.on("beforeRender", ({ ast }) => {
   const { BinaryExpr, ConstExpr, VarRefExpr, CallExpr, rewriteExpressions } =

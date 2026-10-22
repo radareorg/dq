@@ -1,5 +1,8 @@
 # Render a JSON call report
 
+The TypeScript source is [call-report.ts](call-report.ts). The Makefile compiles
+it with `r2frida-compile -B iife -S -T full` before running it:
+
 ```sh
 make -C examples/scripts call-report
 ```

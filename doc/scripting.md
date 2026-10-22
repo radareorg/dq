@@ -1,6 +1,7 @@
 # Decompiler scripts and TypeScript API
 
-Build Reflow with `make`, select a function in radare2, then run:
+Build Reflow with `make` and the TypeScript examples with
+`make -C examples/scripts build`, select a function in radare2, then run:
 
 ```text
 s main
@@ -15,9 +16,51 @@ previous meaning of decompiling the current function.
 
 Scripts receive a `pdq` parameter with API `version: 1`. They run synchronously
 inside the existing JavaScript VM. No npm installation or rebuilding Reflow is
-needed when editing a script. TypeScript authors can compile their scripts to
+needed when editing a script. TypeScript scripts must first be compiled to
 ordinary JavaScript; runtime `import`/`export` declarations are not supported by
 this function-style loader.
+
+## Compile a TypeScript script
+
+From the repository root:
+
+```sh
+make -C examples/scripts build
+```
+
+Or compile a single example directly:
+
+```sh
+cd examples/scripts
+r2pm -r r2frida-compile -B iife -S -T full -o call-report.js call-report.ts
+```
+
+`-B iife` is required: the compiler's default ESM bundle is incompatible with
+`pdq.`. `-S` omits source maps; `-T full` keeps type checking enabled. Add `-c`
+for compression. Use a recent `r2frida-compile` whose help lists `-B`. The local
+`tsconfig.json` extends the project's settings with a root that includes the
+examples and the API types. When compiling from another directory, pass
+`-r examples/scripts` and an entry point relative to that project root.
+
+Scripts import only types from the engine:
+
+```ts
+import type { ScriptAPI } from "../../src/api/index.ts";
+declare const pdq: ScriptAPI;
+
+pdq.on("beforeRender", ({ ast }) => {
+  pdq.ast.visitAst(ast, {
+    visitCall(call) {
+      if (call.func === "exit") call.annotation = "terminates the process";
+    },
+  });
+});
+```
+
+The type import and declaration disappear during compilation. Obtain runtime
+constructors from the injected `pdq.ast` and `pdq.ir`; bundling separate engine
+classes would break the identity checks used by visitors and renderers. You can
+bundle your own helper modules with normal imports.
 
 ## Hooks
 
@@ -86,8 +129,9 @@ do not affect later commands.
 
 ## Public TypeScript entry point
 
-Import types and engine facilities from `src/api/index.ts`. Plain JavaScript
-scripts can use this declaration for editor completion and type checking:
+Programmatic consumers import engine facilities from `src/api/index.ts`. Loaded
+scripts use type-only imports as shown above. Plain JavaScript scripts can use
+this declaration for editor completion and type checking:
 
 ```js
 /// <reference path="../../src/api/global.d.ts" />

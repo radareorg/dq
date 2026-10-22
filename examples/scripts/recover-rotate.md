@@ -1,5 +1,8 @@
 # Recover readable rotate operations
 
+The TypeScript source is [recover-rotate.ts](recover-rotate.ts). The Makefile
+compiles it with `r2frida-compile -B iife -S -T full` before running it:
+
 ```sh
 make -C examples/scripts recover-rotate
 ```
