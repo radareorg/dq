@@ -440,6 +440,16 @@ export class ArchModel {
     return overlaps;
   }
 
+  /** Bit position of a contained register view, from the native profile. */
+  registerBitOffset(view: string, container: string): number | undefined {
+    const inner = this.registerRanges.get(view);
+    const outer = this.registerRanges.get(container);
+    return inner && outer && inner.bank === outer.bank &&
+        inner.start >= outer.start && inner.end <= outer.end
+      ? inner.start - outer.start
+      : undefined;
+  }
+
   isRegister(name: string | undefined): boolean {
     if (!name) return false;
     // The lifter's swap temporary (x86 `xchg`) behaves like a scratch GPR.

@@ -1,0 +1,6 @@
+binary: ragg-exec-x64
+function: entry0
+checks:
+  - has: "execve("
+  - lacks: "read("
+  - lacks: "syscall("

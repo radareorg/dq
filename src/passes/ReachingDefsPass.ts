@@ -106,9 +106,31 @@ export class ReachingDefsPass {
     }
     const width = this.arch.registerBitWidth(dst.name);
     const canonicalWidth = this.arch.registerBitWidth(key);
+    const previous = regs.get(key);
     this.invalidateRegister(dst.name, regs);
     if (!this.arch.registerWriteDefines(dst.name, key)) {
-      // A partial write leaves unspecified bits of the old physical value.
+      // Merge only when both the untouched bits and the new view are known.
+      const offset = this.arch.registerBitOffset(dst.name, key);
+      const old = previous instanceof ConstantExpression
+        ? exactInteger(previous.constant.value)
+        : undefined;
+      const part = value instanceof ConstantExpression
+        ? exactInteger(value.constant.value)
+        : undefined;
+      if (offset !== undefined && old !== undefined && part !== undefined) {
+        const shift = BigInt(offset);
+        const mask = ((1n << BigInt(width)) - 1n) << shift;
+        const merged = (old & ~mask) |
+          (BigInt.asUintN(width, part) << shift);
+        regs.set(
+          key,
+          this.valueAtWidth(
+            new ConstantExpression(new IRConstant(merged, canonicalWidth)),
+            canonicalWidth,
+          ),
+        );
+        return;
+      }
       regs.set(key, null);
       return;
     }

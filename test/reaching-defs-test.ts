@@ -328,12 +328,17 @@ for (const name of ["al", "ax"]) {
     write(0x4004, name, constant(1)),
     write(0x4008, "x1", view("rax")),
   ]);
-  const saved = snapshot.regs.get("x1");
-  assert(
-    `${name} writes invalidate the incomplete full-register fact`,
-    snapshot.regs.get("rax") === null && saved instanceof RegisterExpression &&
-      saved.register.name === "rax" && saved.register.readAt === 0x4008 &&
-      !saved.register.entry,
+  const bits = nativeArch.registerBitWidth(name);
+  const expected = (0x123456789abcdefn & ~((1n << BigInt(bits)) - 1n)) | 1n;
+  assertValue(
+    `${name} writes merge known untouched bits`,
+    snapshot.regs.get("rax"),
+    expected,
+  );
+  assertValue(
+    `${name} merged value reaches a later copy`,
+    snapshot.regs.get("x1"),
+    expected,
   );
 }
 const x86ZeroExtend = snapshotAfter([
@@ -737,3 +742,23 @@ assert(
     hermesValue.tag === "hermes-object" &&
     hermesValue.descriptor === "object-value",
 );
+
+assertValue(
+  "known high-byte writes preserve low and upper bits",
+  snapshotAfter([
+    write(0x4000, "rax", constant(0x11223344)),
+    write(0x4004, "ah", constant(0xaa)),
+  ]).regs.get("rax"),
+  0x1122aa44,
+);
+for (
+  const insts of [
+    [write(0x4004, "al", constant(59))],
+    [write(0x4000, "rax", constant(0)), write(0x4004, "al", view("x2"))],
+  ]
+) {
+  assert(
+    "partial writes with unknown bits remain unknown",
+    snapshotAfter(insts).regs.get("rax") === null,
+  );
+}

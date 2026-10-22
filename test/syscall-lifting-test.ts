@@ -75,7 +75,10 @@ const fakeR2 = {
       : undefined,
 } as any;
 
-function mapSyscallWith(insts: IRInstruction[]): CallExpr {
+function mapSyscallWith(
+  insts: IRInstruction[],
+  extra: Record<string, unknown> = {},
+): CallExpr {
   const callArgRecovery = new CallArgRecovery();
   const exprMapper = new ExprMapper({
     currentInsts: insts,
@@ -87,6 +90,7 @@ function mapSyscallWith(insts: IRInstruction[]): CallExpr {
     currentInsts: insts,
     exprMapper,
     callArgRecovery,
+    ...extra,
   });
   const stmt = mapper.mapInstruction(insts[insts.length - 1]) as ExprStmtNode;
   return stmt.expr as CallExpr;
@@ -166,3 +170,32 @@ function mapSyscallWith(insts: IRInstruction[]): CallExpr {
 }
 
 console.log("syscall-lifting: all assertions passed");
+
+// A killed or path-dependent snapshot must not fall back to a linear scan.
+{
+  const insts = [movConst(0x1000, "rax", 41), syscallInst(0x1004)];
+  const call = mapSyscallWith(insts, {
+    argSnapshots: new Map([[0x1004, {
+      regs: new Map([["rax", null]]),
+      mem: new Map(),
+    }]]),
+  });
+  assert(
+    "unknown snapshot blocks stale syscall number",
+    call.func === "syscall",
+  );
+}
+{
+  const arg = movConst(0x1000, "rdi", 0xffffffff);
+  ((arg.expr as AssignExpression).src as ConstantExpression).constant
+    .integerFormat = { base: 10, bits: 32 };
+  const call = mapSyscallWith([
+    arg,
+    movConst(0x1004, "rax", 60),
+    syscallInst(0x1008),
+  ]);
+  assert(
+    "syscall folding preserves explicit integer presentation",
+    (call.args[0] as ConstExpr).integerFormat?.base === 10,
+  );
+}

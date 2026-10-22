@@ -1045,6 +1045,7 @@ export class Structurer {
       currentInsts: this.currentInsts,
       instructionBlocks: this.currentInstructionBlocks,
       basicBlocks: irf.basicBlocks,
+      argSnapshots,
       currentFunctionParams: (this as any).currentFunctionParams ||
         (irf.args as Array<{ name: string }>),
       javascriptVm: irf.javascriptVm,

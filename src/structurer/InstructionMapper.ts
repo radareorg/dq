@@ -90,6 +90,8 @@ import {
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
 import { mapHermesInstruction } from "../semantics/Hermes.ts";
+import { foldIntegerBinary } from "../ir/ConstantFolding.ts";
+import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 import {
   dalvikStoreTarget,
   dalvikTypeInfo,
@@ -105,6 +107,7 @@ export interface InstructionMapperContext {
   currentInsts: IRInstruction[];
   instructionBlocks?: ReadonlyMap<number, number>;
   basicBlocks?: ReadonlyMap<number, IRBasicBlock>;
+  argSnapshots?: ReadonlyMap<number, Snapshot>;
   exprMapper: ExprMapper;
   callArgRecovery: CallArgRecovery;
   callSiteFacts?: Map<number, CallSiteFact>;
@@ -1502,18 +1505,13 @@ export class InstructionMapper {
       const left = this.evaluateConstantExpr(node.left);
       const right = this.evaluateConstantExpr(node.right);
       if (left === undefined || right === undefined) return undefined;
-      switch (String(node.op)) {
-        case "+":
-          return left + right;
-        case "-":
-          return left - right;
-        case "|":
-          return left | right;
-        case "<<":
-          return left << right;
-        default:
-          return undefined;
-      }
+      const folded = foldIntegerBinary(
+        String(node.op),
+        new IRConstant(left, 64),
+        new IRConstant(right, 64),
+      );
+      const value = folded && Number(folded.value);
+      return Number.isSafeInteger(value) ? value : undefined;
     }
     return undefined;
   }
@@ -1545,7 +1543,7 @@ export class InstructionMapper {
     const numberRegister = r2?.getSyscallNumberRegister?.();
     if (!numberRegister) return undefined;
 
-    const numberExpr = this.resolveRegisterValueBefore(numberRegister, inst);
+    const numberExpr = this.syscallRegisterValue(numberRegister, inst);
     // Some architectures synthesize the number from small arithmetic
     // (`addiu v0, zero, 0xfa4` reaches as `0 + 4004`), so fold constant
     // expressions before looking the number up.
@@ -1562,14 +1560,14 @@ export class InstructionMapper {
       : argRegisters.length;
     const args: ExprNode[] = [];
     for (let index = 0; index < argCount; index++) {
-      const resolved = this.resolveRegisterValueBefore(
+      const resolved = this.syscallRegisterValue(
         argRegisters[index],
         inst,
       );
       // An architecture that builds a small argument constant across
       // instructions (`addiu a0, zero, 1` → `0 + 1`) folds to the literal.
       const folded = this.evaluateConstantExpr(resolved);
-      const value = folded !== undefined
+      const value = folded !== undefined && !(resolved instanceof ConstExpr)
         ? new ConstExpr(range, folded)
         : resolved;
       if (info) {
@@ -1606,6 +1604,12 @@ export class InstructionMapper {
 
     for (let i = idx - 1; i >= 0; i--) {
       const prev = this.ctx.currentInsts[i];
+      if (
+        this.ctx.instructionBlocks &&
+        this.ctx.instructionBlocks.get(prev.addr) !==
+          this.ctx.instructionBlocks.get(before.addr)
+      ) return undefined;
+      if (prev.isCall()) return undefined;
       if (instructionHasUnknownEffect(prev)) return undefined;
       if (prev.opcode === IROpcode.Cmov) {
         const target = this.operandName(prev.operands?.[0]);
@@ -1628,6 +1632,10 @@ export class InstructionMapper {
           regName,
         )
       ) {
+        if (
+          this.ctx.callArgRecovery.archModel().overlappingRegisters(regName)
+            .has(dst.register.name)
+        ) return undefined;
         continue;
       }
 
@@ -1640,6 +1648,18 @@ export class InstructionMapper {
       return this.ctx.exprMapper.mapExpr(prev.expr.src);
     }
     return undefined;
+  }
+
+  private syscallRegisterValue(
+    reg: string,
+    inst: IRInstruction,
+  ): ExprNode | undefined {
+    const snapshot = this.ctx.argSnapshots?.get(inst.addr);
+    if (!snapshot) return this.resolveRegisterValueBefore(reg, inst);
+    const key = this.ctx.callArgRecovery.archModel().canonicalRegister(reg) ??
+      reg;
+    const value = snapshot.regs.get(key);
+    return value ? this.ctx.exprMapper.mapExpr(value) : undefined;
   }
 
   private stringReferencedBy(inst: IRInstruction): string | undefined {
