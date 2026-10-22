@@ -202,7 +202,7 @@ function parseImmediateHints(
       ) ||
       typeof offset !== "number" || !Number.isSafeInteger(offset) ||
       offset < 0 ||
-      typeof base !== "number" || ![2, 8, 10, 11, 16].includes(base) ||
+      typeof base !== "number" || ![2, 8, 10, 11, 16, 32].includes(base) ||
       typeof nword !== "number" || !Number.isSafeInteger(nword) || nword < 0
     ) {
       throw new Error(`${path}: invalid immediate hint offset/base/nword`);

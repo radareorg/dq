@@ -12,13 +12,21 @@ export function formatHintedInteger(
   python = false,
 ): string | undefined {
   if (
-    !format || ![2, 8, 10, 11, 16].includes(format.base) ||
+    !format || ![2, 8, 10, 11, 16, 32].includes(format.base) ||
     !Number.isInteger(format.bits) || format.bits < 1 || format.bits > 64 ||
     (typeof value !== "number" && typeof value !== "bigint")
   ) return undefined;
   const exact = exactInteger(value);
   if (exact === undefined) return undefined;
   const unsigned = BigInt.asUintN(format.bits, exact);
+  if (format.base === 32) {
+    // ahi i uses the least-significant octet first, independently of target endianness.
+    const ip = [0n, 8n, 16n, 24n].map((shift) =>
+      Number((unsigned >> shift) & 255n)
+    ).join(".");
+    const hex = `0x${unsigned.toString(16)}`;
+    return python ? `(${hex}, "${ip}")[0]` : `${hex} /* ${ip} */`;
+  }
   if (format.base === 10) return String(BigInt.asIntN(format.bits, exact));
   if (format.base === 11) return String(unsigned);
   if (format.base === 16) return `0x${unsigned.toString(16)}`;

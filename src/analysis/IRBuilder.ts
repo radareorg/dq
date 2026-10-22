@@ -583,7 +583,7 @@ export class IRBuilder {
   }
 
   private attachIntegerFormat(inst: IRInstruction, op: any): void {
-    if (!op || ![2, 8, 10, 11, 16].includes(op.immbase)) return;
+    if (!op || ![2, 8, 10, 11, 16, 32].includes(op.immbase)) return;
     const operands = op.opex?.operands;
     if (!Array.isArray(operands)) return;
     // nword counts numeric tokens, including explicit memory displacements.

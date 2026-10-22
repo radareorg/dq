@@ -17,6 +17,8 @@ for (
     [5, 2, 32, "0b101"],
     [8, 8, 32, "010"],
     [0, 8, 32, "0"],
+    [0x0100007f, 32, 32, "0x100007f /* 127.0.0.1 */"],
+    [-1, 32, 32, "0xffffffff /* 255.255.255.255 */"],
   ] as const
 ) {
   const literal = new ConstExpr([0, 4], value as any);
@@ -63,4 +65,11 @@ for (const value of [0, 0x41414141, 0x10000000]) {
   if (rendered !== `0x${value.toString(16)}`) {
     throw Error(`explicit numeric hint lost: ${rendered}`);
   }
+}
+
+const ipv4 = new ConstExpr([0, 4], 0x0100007f);
+ipv4.integerFormat = { base: 32, bits: 32 };
+const pythonIpv4 = new PythonCodeGenerator().generateExpression(ipv4, 0);
+if (pythonIpv4 !== '(0x100007f, "127.0.0.1")[0]') {
+  throw Error("IPv4 must remain a Python integer expression");
 }

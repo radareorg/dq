@@ -1,0 +1,6 @@
+binary: exit-linux-x64
+immediate-hints:
+  - { offset: 4, base: 32 }
+checks:
+  - has: 'exit(0xffffffff /* 255.255.255.255 */)'
+  - lacks: '__reflow_unknown_effect'
