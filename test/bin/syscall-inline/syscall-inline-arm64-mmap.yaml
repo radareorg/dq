@@ -1,0 +1,6 @@
+binary: inline-arm64
+function: sym.syscall_mmap
+checks:
+  - matches: 'mmap2?\(0, 4096, 3, 34, '
+  - lacks: "__reflow_unknown_effect"
+  - lacks-match: "return (?:9|192|222|4090);"

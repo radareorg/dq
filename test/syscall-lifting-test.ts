@@ -1,3 +1,5 @@
+import { isInlineSyscall } from "../src/arch/Syscalls.ts";
+import { TypePropagator } from "../src/analysis/TypePropagator.ts";
 // test/syscall-lifting-test.ts
 // Inline syscall instructions are recovered into idiomatic named calls using
 // r2's syscall database: the number comes from the SN-role register's
@@ -5,9 +7,13 @@
 // the syscall convention's registers.
 
 import {
+  AssignmentNode,
+  BlockNode,
   CallExpr,
   ConstExpr,
   ExprStmtNode,
+  FunctionNode,
+  ReturnNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import {
@@ -18,6 +24,7 @@ import {
   IROpcode,
   IRRegister,
   RegisterExpression,
+  TypeInfo,
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
@@ -66,6 +73,12 @@ function syscallInst(addr: number): IRInstruction {
 // tiny syscall table (41 = socket/3 args, 60 = exit/1 arg).
 const fakeR2 = {
   getSyscallNumberRegister: () => "rax",
+  getSyscallConvention: () => ({
+    returnRegister: "rax",
+    bits: 64,
+    os: "linux",
+    argRegisters: ["rdi", "rsi", "rdx", "r10", "r8", "r9"],
+  }),
   getSyscallArgRegisters: () => ["rdi", "rsi", "rdx", "r10", "r8", "r9"],
   getSyscallInfo: (num: number) =>
     num === 41
@@ -92,8 +105,10 @@ function mapSyscallWith(
     callArgRecovery,
     ...extra,
   });
-  const stmt = mapper.mapInstruction(insts[insts.length - 1]) as ExprStmtNode;
-  return stmt.expr as CallExpr;
+  const stmt = mapper.mapInstruction(insts[insts.length - 1]);
+  if (stmt instanceof AssignmentNode) return stmt.value as CallExpr;
+  if (stmt instanceof ExprStmtNode) return stmt.expr as CallExpr;
+  throw Error("syscall statement missing");
 }
 
 // A named syscall recovers its name and declared-arity arguments.
@@ -197,5 +212,65 @@ console.log("syscall-lifting: all assertions passed");
   assert(
     "syscall folding preserves explicit integer presentation",
     (call.args[0] as ConstExpr).integerFormat?.base === 10,
+  );
+}
+
+{
+  const call = mapSyscallWith([
+    movConst(0x1000, "rax", 41),
+    syscallInst(0x1004),
+  ]);
+  assert(
+    "raw syscall return uses the machine word",
+    call.typeInfo?.size === 64,
+  );
+  assert(
+    "raw syscall records ABI result storage",
+    call.returnStorage === "rax",
+  );
+  assert(
+    "socket parameters have kernel integer types",
+    call.parameterTypes?.every((type) => type.name === "int") === true,
+  );
+}
+
+for (const text of ["syscall", "int 0x80", "svc 0", "ecall", "sc"]) {
+  assert(`recognized syscall gate ${text}`, isInlineSyscall({ disasm: text }));
+}
+for (const text of ["int 0x81", "int3", "trap", "scvtf d0, x0"]) {
+  assert(
+    `unrelated trap is not a syscall ${text}`,
+    !isInlineSyscall({ disasm: text }),
+  );
+}
+{
+  const call = new CallExpr(
+    [0, 4],
+    "mmap",
+    [new ConstExpr([0, 4], 0xffffffff)],
+    TypeInfo.integer(64),
+  );
+  call.callKind = "syscall";
+  const fn = new FunctionNode(
+    [0, 4],
+    "raw",
+    {
+      name: "raw",
+      kind: "function",
+      returnType: TypeInfo.integer(64),
+      parameters: [],
+    } as any,
+    new BlockNode([0, 4], [new ReturnNode([0, 4], call)]),
+  );
+  new TypePropagator({
+    getFunctionType: () => ({ ret: "void *", args: [{ type: "int" }] }),
+  }).propagate(fn);
+  assert(
+    "raw syscall does not inherit a libc pointer return",
+    call.typeInfo?.name === "int64_t",
+  );
+  assert(
+    "unknown kernel parameters do not inherit libc signedness",
+    (call.args[0] as ConstExpr).value === 0xffffffff,
   );
 }

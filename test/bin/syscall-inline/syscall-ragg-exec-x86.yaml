@@ -1,0 +1,5 @@
+binary: ragg-exec-x86
+function: entry0
+checks:
+  - has: "execve("
+  - lacks: "__reflow_unknown_effect"

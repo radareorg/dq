@@ -1,0 +1,8 @@
+binary: inline-x86
+function: sym.syscall_socket
+immediate-hints:
+  - { offset: 31, base: 32, nword: 1 }
+checks:
+  - has: "0x100007f /* 127.0.0.1 */"
+  - lacks: "global.0x100007f"
+  - has: "connect("

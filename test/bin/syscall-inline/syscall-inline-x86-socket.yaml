@@ -1,0 +1,10 @@
+binary: inline-x86
+function: sym.syscall_socket
+checks:
+  - has: "socket(2, 1, 0)"
+  - matches: 'connect\([A-Za-z][A-Za-z0-9_]*, (?:r?sp|esp), 16\)'
+  - lacks: "connect(41"
+  - lacks: "connect(198"
+  - lacks: "connect(359"
+  - lacks: "__reflow_unknown_effect"
+  - matches: '\*\((?:r?sp|esp) \+ 4\) ='

@@ -6,7 +6,7 @@
 //  Nodes carry address ranges, type descriptors, and annotations for comments.
 // -----------------------------------------------------------------------------
 
-import { Addr } from "../ir/IR.ts";
+import { Addr, type TypeInfo } from "../ir/IR.ts";
 import {
   ArrayType,
   BinaryOperator,
@@ -564,6 +564,17 @@ export class CallExpr extends ExprNode {
   readonly kind = AstKind.Call;
   /** ABI register that receives this call's scalar result, when known. */
   returnStorage?: string;
+  /** Parameter types supplied by a semantic adapter, independent of symbol names. */
+  parameterTypes?: TypeInfo[];
+  /** Proven terminal operation, e.g. the kernel's exit syscall. */
+  doesNotReturn?: boolean;
+  /** Raw kernel metadata retained for visitors and custom renderers. */
+  syscall?: {
+    number?: number;
+    formats?: string;
+    argumentNames?: readonly string[];
+    errorRegister?: string;
+  };
   /** Source instruction call flavour, e.g. `invoke-static` or `invoke-super`. */
   callKind?: string;
   /** JVM descriptor allocated by a Dalvik `new-instance`/`new-array`. */

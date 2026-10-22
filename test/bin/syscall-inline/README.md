@@ -12,3 +12,21 @@ definition incorrectly produces `read`. Tests analyze these binaries without
 executing them.
 
 Build only missing fixtures with `make`; preserve the committed binaries.
+
+The `inline-*` fixtures are Zig-built ELF binaries from `inline.S`, for x86-32,
+x86-64, AArch64, MIPS o32 big endian and MIPS o32 little endian. Each contains
+separate socket/connect, mmap, exit and IPv4 literal functions. Socket addresses
+contain AF_INET, port 4444, loopback 127.0.0.1 and zero padding, in target byte
+order. MIPS syscall arguments five and six are stored at sp+16 and sp+20.
+
+`ragg-exec-x86` and `ragg-bind-x86` come directly from the named ragg2 Linux
+plugins. The bind sample contains an FPU-based get-PC/XOR decoder. Static
+analysis of its encoded bytes is a different task from decompiling its payload.
+`decode-bind.ts` verifies that specific decoder, XORs its 21 payload words, and
+asks ragg2 to wrap the result as `ragg-bind-decoded-x86`. Neither stage is
+executed. The script refuses to overwrite an existing fixture.
+
+Run `make -C test integration FILTER=syscall` from the repository root. Use a
+radare2 build containing this investigation's syscall metadata and convention
+changes. `make` here generates missing fixtures; targets intentionally have no
+source prerequisites so normal test runs do not replace committed binaries.

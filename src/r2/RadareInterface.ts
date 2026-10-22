@@ -29,6 +29,8 @@ export interface SyscallInfo {
 
 export interface SyscallConvention {
   returnRegister?: string;
+  errorRegister?: string;
+  clobberedRegisters?: string[];
   argRegisters: string[];
   bits: number;
   os: string;

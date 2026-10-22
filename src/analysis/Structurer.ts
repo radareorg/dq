@@ -1,3 +1,4 @@
+import { isInlineSyscall } from "../arch/Syscalls.ts";
 // src/analysis/Structurer.ts
 // -----------------------------------------------------------------------------
 // Converts unstructured IR (CFG, instructions) into a high-level AST with
@@ -558,7 +559,7 @@ export class Structurer {
     } catch (_) {
       // Variable facts are an enhancement; their absence changes nothing.
     }
-    if (spVariables.size > 0) {
+    if (spVariables.size > 0 && !this.currentInsts.some(isInlineSyscall)) {
       this.astFixup.resolveStackAddresses(
         filtered,
         (name) => this.callArgRecovery.archModel().isStackPointer(name),
@@ -1035,6 +1036,7 @@ export class Structurer {
   ): void {
     this.exprMapper.updateContext({
       currentInsts: this.currentInsts,
+      preserveStackMemory: this.currentInsts.some(isInlineSyscall),
       localVarMap: this.localVarMap,
       currentFunctionParams: (this as any).currentFunctionParams ||
         (irf.args as Array<{ name: string }>),

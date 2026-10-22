@@ -401,6 +401,14 @@ export class ReachingDefsPass {
     regs: Map<string, IRExpression | null>,
     mem: Map<string, IRExpression | null>,
   ): void {
+    if (inst.syscallClobbers) {
+      for (const reg of inst.syscallClobbers) {
+        this.invalidateRegister(reg, regs);
+      }
+      // Kernel calls can write through pointers, including pointers into the frame.
+      for (const slot of mem.keys()) mem.set(slot, null);
+      return;
+    }
     this.applyCallClobbers(inst, regs);
     if (
       this.killConditionalDef(inst, regs) ||

@@ -357,6 +357,8 @@ export class IRInstruction {
   /** A callee value sampled before intervening architectural slot effects. */
   public sampledCallee?: IRExpression;
   /** Per-call ABI candidate storage; argument registers do not imply arity. */
+  /** Proven kernel ABI writes; absent means the transition remains fully opaque. */
+  public syscallClobbers?: readonly string[];
   public callStorage?: {
     argumentRegisters: readonly string[];
     returnRegister?: string;

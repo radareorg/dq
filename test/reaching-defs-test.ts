@@ -762,3 +762,28 @@ for (
     snapshotAfter(insts).regs.get("rax") === null,
   );
 }
+
+{
+  const fn = new IRFunction("kernel_clobbers", 0x6000);
+  const block = fn.createBlock(0x6000);
+  const transition = new IRInstruction(
+    0x6008,
+    0x600a,
+    IROpcode.Invalid,
+    [],
+    new UnknownEffectExpression("syscall", []),
+  );
+  transition.syscallClobbers = ["rax"];
+  block.instructions.push(
+    write(0x6000, "rax", constant(41)),
+    write(0x6004, "x1", constant(7)),
+    transition,
+    new IRInstruction(0x600a, 0x600c, IROpcode.Ret),
+  );
+  const snapshot = new ReachingDefsPass(nativeArch).analyze(fn).get(0x600a)!;
+  assert(
+    "syscall result kills the pre-call number",
+    snapshot.regs.get("rax") === null,
+  );
+  assertValue("kernel-preserved inputs survive", snapshot.regs.get("x1"), 7);
+}

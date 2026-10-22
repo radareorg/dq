@@ -1,3 +1,4 @@
+import { isInlineSyscall } from "../arch/Syscalls.ts";
 // src/structurer/InstructionMapper.ts
 // Extracted from Structurer.ts - handles mapping IR instructions to AST statements
 
@@ -89,6 +90,10 @@ import {
   functionParameterForRegister,
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
+import {
+  linuxSyscallParameterTypes,
+  syscallConstant,
+} from "../semantics/LinuxSyscalls.ts";
 import { mapHermesInstruction } from "../semantics/Hermes.ts";
 import { foldIntegerBinary } from "../ir/ConstantFolding.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
@@ -657,6 +662,25 @@ export class InstructionMapper {
         (consumerBlock === undefined || blocks.get(prev.addr) !== consumerBlock)
       ) {
         return undefined;
+      }
+      if (allowCallResult && readRegister && this.isSyscallInstruction(prev)) {
+        const statement = this.mapSyscall(prev, [prev.addr, prev.endAddr]);
+        if (
+          statement instanceof ExprStmtNode &&
+          statement.expr instanceof CallExpr && statement.expr.doesNotReturn
+        ) return undefined;
+        const convention = this.ctx.r2?.getSyscallConvention?.();
+        return convention?.returnRegister &&
+            this.ctx.callArgRecovery.sameRegister(
+              convention.returnRegister,
+              readRegister,
+            )
+          ? new VarRefExpr(
+            [prev.addr, prev.endAddr],
+            convention.returnRegister,
+            TypeInfo.integer(convention.bits, true),
+          )
+          : undefined;
       }
       if (instructionHasUnknownEffect(prev) || prev.unlifted?.length) {
         return undefined;
@@ -1518,14 +1542,8 @@ export class InstructionMapper {
 
   /** Whether the instruction is an inline syscall/software interrupt. */
   private isSyscallInstruction(inst: IRInstruction): boolean {
-    if (GlobalConfig.getBoolean("syscalls") === false) return false;
-    if (String((inst as any).opType || "").toLowerCase() === "swi") return true;
-    const mnemonic = String((inst as any).mnemonic || "").toLowerCase();
-    // `int 0x80` is the Linux i386 syscall gate; bare `int3`/`int1` are traps
-    // and keep opType `trap`, so they never reach here.
-    return mnemonic === "syscall" || mnemonic === "sysenter" ||
-      mnemonic === "svc" || mnemonic === "scall" || mnemonic === "trap" ||
-      /^int\s+0x80$/.test(mnemonic) || mnemonic === "int 0x80";
+    return GlobalConfig.getBoolean("syscalls") !== false &&
+      isInlineSyscall(inst);
   }
 
   /**
@@ -1538,12 +1556,12 @@ export class InstructionMapper {
   private mapSyscall(
     inst: IRInstruction,
     range: AddrRange,
-  ): ExprStmtNode | undefined {
-    const r2 = this.ctx.r2 as any;
+  ): ExprStmtNode | AssignmentNode | undefined {
+    const r2 = this.ctx.r2;
     const numberRegister = r2?.getSyscallNumberRegister?.();
     if (!numberRegister) return undefined;
 
-    const numberExpr = this.syscallRegisterValue(numberRegister, inst);
+    const numberExpr = this.syscallRegisterValue(numberRegister, inst, true);
     // Some architectures synthesize the number from small arithmetic
     // (`addiu v0, zero, 0xfa4` reaches as `0 + 4004`), so fold constant
     // expressions before looking the number up.
@@ -1553,30 +1571,38 @@ export class InstructionMapper {
       : undefined;
     const argRegisters: string[] = r2?.getSyscallArgRegisters?.() ?? [];
 
-    // A named syscall uses its declared arity; an unknown number keeps every
-    // argument register that carries a resolvable value so nothing is lost.
-    const argCount = info
-      ? Math.min(info.argCount, argRegisters.length)
-      : argRegisters.length;
+    // Keep every ABI slot for an unknown number; unresolved named arguments
+    // must also retain their position rather than shifting later arguments.
+    const convention = r2?.getSyscallConvention?.();
+    const argCount = info ? info.argCount : argRegisters.length;
     const args: ExprNode[] = [];
     for (let index = 0; index < argCount; index++) {
-      const resolved = this.syscallRegisterValue(
-        argRegisters[index],
-        inst,
-      );
+      const register = argRegisters[index];
+      const stack = convention?.stack;
+      const resolved = register
+        ? this.syscallRegisterValue(register, inst)
+        : stack
+        ? this.ctx.exprMapper.mapExpr(
+          new MemoryExpression(
+            new IRMemoryRef(
+              new IRRegister(stack.register, convention!.bits),
+              stack.offset + (index - argRegisters.length) * stack.stride,
+              undefined,
+              1,
+              convention!.bits,
+            ),
+          ),
+        )
+        : undefined;
       // An architecture that builds a small argument constant across
       // instructions (`addiu a0, zero, 1` → `0 + 1`) folds to the literal.
       const folded = this.evaluateConstantExpr(resolved);
       const value = folded !== undefined && !(resolved instanceof ConstExpr)
         ? new ConstExpr(range, folded)
         : resolved;
-      if (info) {
-        args.push(value ?? new VarRefExpr(range, argRegisters[index]));
-      } else if (value !== undefined) {
-        args.push(value);
-      } else {
-        break;
-      }
+      args.push(
+        value ?? new VarRefExpr(range, register ?? `syscall_arg${index + 1}`),
+      );
     }
 
     let name: string;
@@ -1592,6 +1618,32 @@ export class InstructionMapper {
     }
     const call = new CallExpr(range, name, args);
     call.callKind = "syscall";
+    call.returnStorage = convention?.returnRegister;
+    call.syscall = {
+      number,
+      formats: info?.formats,
+      argumentNames: info?.argumentNames,
+      errorRegister: convention?.errorRegister,
+    };
+    const terminates = ["exit", "exit_group"].includes(name);
+    call.doesNotReturn = terminates;
+    call.typeInfo = terminates
+      ? new TypeInfo("void", 0)
+      : TypeInfo.integer(convention?.bits || 64, true);
+    if (convention?.os === "linux" && info) {
+      call.parameterTypes = linuxSyscallParameterTypes(
+        name,
+        info.argCount,
+        convention.bits,
+      );
+    }
+    if (call.returnStorage && !terminates) {
+      return new AssignmentNode(
+        range,
+        new VarRefExpr(range, call.returnStorage, call.typeInfo),
+        call,
+      );
+    }
     return new ExprStmtNode(range, call);
   }
 
@@ -1653,13 +1705,36 @@ export class InstructionMapper {
   private syscallRegisterValue(
     reg: string,
     inst: IRInstruction,
+    numericOnly = false,
   ): ExprNode | undefined {
     const snapshot = this.ctx.argSnapshots?.get(inst.addr);
     if (!snapshot) return this.resolveRegisterValueBefore(reg, inst);
     const key = this.ctx.callArgRecovery.archModel().canonicalRegister(reg) ??
       reg;
     const value = snapshot.regs.get(key);
-    return value ? this.ctx.exprMapper.mapExpr(value) : undefined;
+    if (!value) return undefined;
+    const constant = syscallConstant(
+      value,
+      (name) => this.ctx.callArgRecovery.archModel().isZeroRegister(name),
+    );
+    if (constant) {
+      return numericOnly
+        ? new ConstExpr(
+          [inst.addr, inst.endAddr],
+          constant.constant.value as any,
+        )
+        : this.ctx.exprMapper.mapExpr(constant);
+    }
+    // A frozen machine-register expression may refer to storage rewritten
+    // since the snapshot read. Keep its live ABI slot instead of moving it.
+    if (!(value instanceof RegisterExpression) || !value.register.entry) {
+      return undefined;
+    }
+    const mapped = this.ctx.exprMapper.mapExpr(value);
+    return mapped instanceof VarRefExpr &&
+        !this.ctx.callArgRecovery.archModel().isRegister(mapped.name)
+      ? mapped
+      : undefined;
   }
 
   private stringReferencedBy(inst: IRInstruction): string | undefined {

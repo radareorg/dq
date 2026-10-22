@@ -1,0 +1,7 @@
+binary: inline-arm64
+function: sym.ipv4_literal
+immediate-hints:
+  - { offset: 0, base: 32 }
+checks:
+  - has: "/* 127.0.0.0 */"
+  - lacks: "__reflow_unknown_effect"

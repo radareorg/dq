@@ -1438,6 +1438,10 @@ export class AstFixup {
 
   private statementTerminates(node: AstNode | undefined): boolean {
     if (!node) return false;
+    if (
+      node instanceof ExprStmtNode && node.expr instanceof CallExpr &&
+      node.expr.doesNotReturn
+    ) return true;
     if (node.kind === AstKind.Return || node.kind === AstKind.Throw) {
       return true;
     }

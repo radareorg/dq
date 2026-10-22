@@ -421,9 +421,7 @@ export class TypePropagator {
     if (!expr) return false;
     let changed = false;
     if (expr instanceof CallExpr) {
-      const signature = expr.callee
-        ? undefined
-        : this.lookupCallType(expr.func);
+      const signature = this.callType(expr);
       changed = this.collectExpressionConstraints(expr.callee, block, index) ||
         changed;
       changed =
@@ -593,7 +591,7 @@ export class TypePropagator {
     }
     if (expr instanceof CallExpr) {
       return expr.typeInfo ??
-        (expr.callee ? undefined : this.lookupCallType(expr.func)?.returnType);
+        this.callType(expr)?.returnType;
     }
     if (expr instanceof CastExpr) return expr.toType;
     if (expr instanceof MemExpr) return this.memoryValueType(expr);
@@ -1209,9 +1207,7 @@ export class TypePropagator {
       if (expr.callee) this.inferExpr(expr.callee);
       if (expr.receiver) this.inferExpr(expr.receiver);
       for (const arg of expr.args) this.inferExpr(arg);
-      const signature = expr.callee
-        ? undefined
-        : this.lookupCallType(expr.func);
+      const signature = this.callType(expr);
       expr.args = expr.args.map((arg, index) =>
         this.convertIntegerLiteral(arg, signature?.parameterTypes[index])
       );
@@ -1302,6 +1298,17 @@ export class TypePropagator {
     const unsigned = TypeInfo.integer(64, false);
     expr.left = new CastExpr(left.addrRange, unsigned as any, left);
     expr.right = new CastExpr(right.addrRange, unsigned as any, right);
+  }
+
+  private callType(expr: CallExpr): ResolvedCallType | undefined {
+    if (expr.callee) return undefined;
+    if (expr.callKind === "syscall") {
+      return {
+        returnType: expr.typeInfo,
+        parameterTypes: expr.parameterTypes ?? [],
+      };
+    }
+    return this.lookupCallType(expr.func);
   }
 
   private lookupCallType(name: string): ResolvedCallType | undefined {

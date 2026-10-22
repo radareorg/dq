@@ -66,6 +66,8 @@ export interface ExprMapperContext {
   r2?: Radare2Interface;
   currentInsts: IRInstruction[];
   currentInstruction?: IRInstruction;
+  /** Keep escaped stack storage as memory instead of independent scalar locals. */
+  preserveStackMemory?: boolean;
   localVarMap: StackSlotNameMap;
   currentFunctionParams?: Array<LocatedFunctionParameter<TypeInfo>>;
   getArgRegisters: () => string[];
@@ -355,7 +357,10 @@ export class ExprMapper {
       if (element) return element;
       // Try to resolve to a local variable name if known: (base:offset) -> local name
       try {
-        const localVarMap = this.ctx.localVarMap;
+        const localVarMap = this.ctx.preserveStackMemory && mr.base &&
+            this.archModel().isStackBase(mr.base.name)
+          ? undefined
+          : this.ctx.localVarMap;
         if (mr.base && typeof mr.offset === "number" && localVarMap) {
           const cached = localVarMap.getMemoryRef(mr);
           if (cached) {

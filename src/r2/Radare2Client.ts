@@ -1450,13 +1450,6 @@ export class Radare2Client implements Radare2Interface {
     const argRegisters = Array.isArray(cc?.args)
       ? cc.args.filter((arg: unknown) => typeof arg === "string")
       : [];
-    if (!name) {
-      for (let index = 0; index < 8; index++) {
-        const reg = this.cmd(`arn A${index}`).trim();
-        if (!reg) break;
-        argRegisters.push(reg);
-      }
-    }
     const result: SyscallConvention = {
       argRegisters,
       returnRegister: typeof cc?.ret === "string"
@@ -1465,14 +1458,21 @@ export class Radare2Client implements Radare2Interface {
       bits,
       os,
     };
-    if (cc?.argn && name) {
+    if (cc && name) {
+      result.errorRegister = typeof cc.error === "string"
+        ? cc.error
+        : undefined;
       const store = this.cmd("tcck").split("\n");
       const get = (key: string) =>
         store.find((line) => line.startsWith(`cc.${name}.${key}=`))?.split(
           "=",
         )[1];
+      const clobbers = get("clobber");
+      if (clobbers && /^[A-Za-z0-9_,]+$/.test(clobbers)) {
+        result.clobberedRegisters = clobbers.split(",");
+      }
       const offset = Number(get("shadow") ?? 0);
-      const register = this.cmd("arn SP").trim();
+      const register = cc.argn ? this.cmd("arn SP").trim() : "";
       if (
         get("argn") === "stack" && register && Number.isSafeInteger(offset) &&
         offset >= 0 && [32, 64].includes(bits)

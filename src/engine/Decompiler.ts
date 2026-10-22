@@ -1,3 +1,4 @@
+import { isInlineSyscall } from "../arch/Syscalls.ts";
 import { Radare2Client } from "../r2/Radare2Client.ts";
 import { Structurer } from "../analysis/Structurer.ts";
 import { TypePropagator } from "../analysis/TypePropagator.ts";
@@ -131,7 +132,7 @@ export function decompileFunction(
       if (!(inst as any).unlifted) continue;
       if (
         syscallsHandled &&
-        String((inst as any).opType || "").toLowerCase() === "swi"
+        isInlineSyscall(inst)
       ) {
         continue;
       }

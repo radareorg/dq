@@ -1,0 +1,6 @@
+binary: inline-x64
+function: sym.syscall_exit
+checks:
+  - has: "exit(-1)"
+  - lacks: "return "
+  - lacks: "__reflow_unknown_effect"

@@ -10,13 +10,19 @@ const responses: Record<string, string> = {
   ]),
   tccj: JSON.stringify({
     wrongsyscall: { ret: "wrong", args: ["wrong"] },
-    custom: { ret: "v0", args: ["a0", "a1", "a2", "a3"], argn: "^" },
+    custom: {
+      ret: "v0",
+      args: ["a0", "a1", "a2", "a3"],
+      argn: "^",
+      error: "a3",
+    },
   }),
   "e anal.syscc": "custom",
   "e asm.bits": "32",
   "e asm.os": "linux",
   "arn SP": "sp",
-  tcck: "cc.custom.argn=stack\ncc.custom.shadow=16\n",
+  tcck:
+    "cc.custom.argn=stack\ncc.custom.shadow=16\ncc.custom.clobber=v0,v1,a3\n",
 };
 (globalThis as any).r2 = {
   cmd(command: string) {
@@ -70,4 +76,17 @@ client.getSyscallArgRegisters();
 assert(
   "convention is cached",
   commands.filter((c) => c === "tccj").length === 1,
+);
+
+assert(
+  "kernel writes and error flag are exposed",
+  cc.clobberedRegisters?.join() === "v0,v1,a3" && cc.errorRegister === "a3",
+);
+
+responses.tccj = "{}";
+responses["e anal.syscc"] = "";
+responses["arn R0"] = "eax";
+assert(
+  "missing syscall ABI does not assume C argument roles",
+  new Radare2Client().getSyscallArgRegisters().length === 0,
 );

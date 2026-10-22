@@ -61,6 +61,11 @@ export class PrologueEpilogueFilter {
     // Prologue stores/register setup can be inputs to an unmodeled effect.
     if (containsOpaqueEffect(stmts)) return stmts.slice();
 
+    // Inline kernel calls can read structures built in the caller's stack frame.
+    const hasSyscall = someAst(
+      stmts,
+      (node) => node instanceof CallExpr && node.callKind === "syscall",
+    );
     for (let i = 0; i < stmts.length; i++) {
       const s = stmts[i];
 
@@ -72,6 +77,7 @@ export class PrologueEpilogueFilter {
           const name = (a.target as VarRefExpr).name;
           if (
             this.arch.isPrologueOrSpecialRegister(name) &&
+            !(hasSyscall && this.arch.isStackBase(name)) &&
             !(this.arch.usesStackArguments() &&
               this.arch.isReturnRegister(name)) &&
             !containsCall(a.value) &&
@@ -95,7 +101,7 @@ export class PrologueEpilogueFilter {
           const savesSpecial = tokens.some((t) =>
             this.arch.isLinkRegister(t) || this.arch.isZeroRegister(t)
           );
-          if (hasStackBase || savesSpecial) {
+          if (!hasSyscall && (hasStackBase || savesSpecial)) {
             continue;
           }
         }
@@ -250,6 +256,10 @@ export class PrologueEpilogueFilter {
           // scan backwards
           for (let j = i - 1; j >= 0; j--) {
             const prev = stmts[j];
+            if (
+              prev instanceof ExprStmtNode && prev.expr instanceof CallExpr &&
+              prev.expr.doesNotReturn
+            ) break;
             if (containsOpaqueEffect(prev)) {
               const register = storage ??
                 this.arch.primaryReturnRegisterAliases()[0];

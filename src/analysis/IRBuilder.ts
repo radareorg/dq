@@ -1,3 +1,4 @@
+import { isInlineSyscall } from "../arch/Syscalls.ts";
 // src/analysis/IRBuilder.ts
 // -----------------------------------------------------------------------------
 // Builds the IR (basic blocks, instructions, expressions) for each function
@@ -476,6 +477,16 @@ export class IRBuilder {
             "unsupported SPARC instruction semantics",
             inst.unlifted,
           );
+        }
+
+        // A kernel transition is a propagation barrier even when its ESIL is empty.
+        if (isInlineSyscall(inst)) {
+          inst.expr = new UnknownEffectExpression("syscall", [], insInfo.esil);
+          inst.exprs = undefined;
+          const convention = this.r2.getSyscallConvention?.();
+          if (convention?.os === "linux") {
+            inst.syscallClobbers = convention.clobberedRegisters;
+          }
         }
 
         // An authoritative decode failure has no modeled machine effects.
