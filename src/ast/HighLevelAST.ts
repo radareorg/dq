@@ -88,6 +88,8 @@ export interface AstVisitor {
   visitCast?(n: CastExpr): any;
   /** Visit memory dereference */
   visitMem?(n: MemExpr): any;
+  visitConditional?(n: ConditionalExpr): any;
+  visitEnumConst?(n: EnumConstExpr): any;
 }
 
 /** Base AST node */
@@ -100,63 +102,11 @@ export abstract class AstNode {
   ) {}
   abstract toString(indent?: number): string;
   accept<V extends AstVisitor>(visitor: V): any {
-    const fn = visitor[this._visitorKey() as keyof AstVisitor];
-    return fn ? (fn as any)(this) : undefined;
-  }
-  private _visitorKey(): string {
-    switch (this.kind) {
-      case AstKind.Program:
-        return "visitProgram";
-      case AstKind.Function:
-        return "visitFunction";
-      case AstKind.Block:
-        return "visitBlock";
-      case AstKind.VariableDecl:
-        return "visitVariableDecl";
-      case AstKind.Return:
-        return "visitReturn";
-      case AstKind.Throw:
-        return "visitThrow";
-      case AstKind.Try:
-        return "visitTry";
-      case AstKind.Break:
-        return "visitBreak";
-      case AstKind.Continue:
-        return "visitContinue";
-      case AstKind.Label:
-        return "visitLabel";
-      case AstKind.Goto:
-        return "visitGoto";
-      case AstKind.ExprStmt:
-        return "visitExprStmt";
-      case AstKind.Assignment:
-        return "visitAssignment";
-      case AstKind.If:
-        return "visitIf";
-      case AstKind.Loop:
-        return "visitLoop";
-      case AstKind.Switch:
-        return "visitSwitch";
-      case AstKind.SwitchCase:
-        return "visitSwitchCase";
-      case AstKind.Const:
-        return "visitConst";
-      case AstKind.VarRef:
-        return "visitVarRef";
-      case AstKind.MemberAccess:
-        return "visitMemberAccess";
-      case AstKind.ArrayAccess:
-        return "visitArrayAccess";
-      case AstKind.Unary:
-        return "visitUnary";
-      case AstKind.Binary:
-        return "visitBinary";
-      case AstKind.Call:
-        return "visitCall";
-      case AstKind.Cast:
-        return "visitCast";
-    }
-    return "";
+    const name = this.kind === AstKind.Deref ? "Mem" : AstKind[this.kind];
+    const visit = visitor[`visit${name}` as keyof AstVisitor] as
+      | ((node: AstNode) => unknown)
+      | undefined;
+    return visit?.call(visitor, this);
   }
 }
 

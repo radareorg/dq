@@ -2,6 +2,7 @@ import {
   AssignmentNode,
   AstKind,
   AstNode,
+  AstVisitor,
   CallExpr,
   ExprNode,
   MemExpr,
@@ -97,6 +98,15 @@ export function walkAst(
   for (const node of Array.isArray(root) ? root : root ? [root] : []) {
     walk(node);
   }
+}
+
+/** Traverse structural children using the same visitor dispatch as accept(). */
+export function visitAst(
+  root: AstNode,
+  visitor: AstVisitor,
+  order: "pre" | "post" = "pre",
+): void {
+  walkAst(root, (node) => node.accept(visitor), order);
 }
 
 export function forEachStatementList(

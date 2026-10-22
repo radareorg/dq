@@ -8,6 +8,7 @@ import {
   someAst,
   variableReads,
   variableWrite,
+  visitAst,
   walkAst,
 } from "../src/ast/AstTraversal.ts";
 import {
@@ -105,6 +106,19 @@ const kinds = Object.values(AstKind).filter((kind): kind is AstKind =>
 assert(
   "the structural schema reaches every AstKind",
   kinds.every((kind) => visited.has(kind)),
+);
+const dispatched = new Set<AstKind>();
+const visitor = Object.fromEntries(kinds.map((kind) => [
+  `visit${kind === AstKind.Deref ? "Mem" : AstKind[kind]}`,
+  function (this: unknown, node: any) {
+    assert("visitor method retains its receiver", this === visitor);
+    dispatched.add(node.kind);
+  },
+]));
+visitAst(program, visitor);
+assert(
+  "visitor dispatch covers every structural node kind",
+  kinds.every((kind) => dispatched.has(kind)),
 );
 assert(
   "try traversal exposes ordinary and clause-specific statement lists",
