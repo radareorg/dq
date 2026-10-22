@@ -33,3 +33,11 @@ source prerequisites so normal test runs do not replace committed binaries.
 
 `old-mmap-x86` uses i386 syscall 90 with one EBX pointer to a six-field stack
 structure. It deliberately differs from the six-register mmap2 fixture.
+
+`socketcall-x86`, `socketcall-mips` and `socketcall-mipsel` come from
+`socketcall.S`. They contain complete socket and bind argument vectors, plus an
+incomplete vector which must retain the raw multiplexer call. The x86 socket
+vector uses pushes; MIPS uses explicit stores. Bind includes a stack sockaddr
+and a stored pointer to it, so recovery must account for the vector's position
+when rendering that pointer. MIPS sockaddr words follow target byte order;
+word-vector expansion itself does not read bytes from the debugger.

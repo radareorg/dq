@@ -1,0 +1,6 @@
+binary: socketcall-mipsel
+function: sym.vector_socket
+checks:
+  - has: "socket(2, 1, 0)"
+  - lacks: "socketcall("
+  - lacks: "__reflow_unknown_effect"

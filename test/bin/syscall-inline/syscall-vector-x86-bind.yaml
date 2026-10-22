@@ -1,0 +1,7 @@
+binary: socketcall-x86
+function: sym.vector_bind
+checks:
+  - has: "bind(7, (esp + 12), 16)"
+  - lacks: "socketcall("
+  - has: "*(esp + 4) = (esp + 12)"
+  - lacks: "__reflow_unknown_effect"

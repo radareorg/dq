@@ -1,0 +1,6 @@
+binary: socketcall-mips
+function: sym.vector_incomplete
+checks:
+  - has: "socketcall(1, sp)"
+  - lacks: "socket(2, 1, 0)"
+  - lacks: "__reflow_unknown_effect"
