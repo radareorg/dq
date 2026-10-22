@@ -9,6 +9,7 @@ const scripts: Record<string, string> = {
     `pdq.on("ast", ({ast}) => { ast.name = "display_only"; });`,
   "failing.js": `pdq.on("beforeRender", () => { throw Error("stop here"); });`,
   "recursive.js": `pdq.r2.cmd("pdq");`,
+  "invalid-export.js": `pdq.exportMetadata = "false";`,
 };
 const op = { addr: 0x1000, size: 4, type: "ret", opcode: "ret", esil: "" };
 (globalThis as any).r2 = {
@@ -67,6 +68,10 @@ try {
   }
   if (commands.some((command) => /^(?:afn|afs|afvt|CCu)\s/.test(command))) {
     throw Error("script exported metadata");
+  }
+  run("pdq. invalid-export.js");
+  if (commands.some((command) => command.startsWith("afn "))) {
+    throw Error("export requires an explicit boolean true");
   }
   if (!run("pdq").includes("example(")) throw Error("script hooks leaked");
   if (!commands.some((command) => command.startsWith("afn "))) {

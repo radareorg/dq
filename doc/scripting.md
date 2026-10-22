@@ -33,7 +33,7 @@ pdq.on("beforeRender", ({ ast }) => {
 
 | Hook           | State                                                           | Supported modifications                                                              |
 | -------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `ir`           | Lifted IR, before optimization and data-flow analysis           | Instructions and CFG; keep edges and block ownership consistent                      |
+| `ir`           | Lifted IR, before configured passes and data-flow analysis      | Instructions and CFG; keep edges and block ownership consistent                      |
 | `ast`          | Structured AST, before type propagation                         | Structural rewrites, signatures, declarations                                        |
 | `beforeRender` | Typed AST after language preparation, including Kotlin recovery | Final inspections and presentation edits that preserve recovered type/semantic facts |
 

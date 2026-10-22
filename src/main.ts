@@ -71,7 +71,7 @@ function decompileOne(
   } = result;
   const custom = options.script?.render(result);
   const shouldExport = options.script
-    ? options.script.api.exportMetadata
+    ? options.script.api.exportMetadata === true
     : GlobalConfig.getBoolean("export") !== false;
   if (!custom || custom.format === "source") {
     for (const diagnostic of diagnostics) r2.log(diagnostic);
