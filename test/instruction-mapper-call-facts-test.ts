@@ -9,6 +9,7 @@ import {
   ExprStmtNode,
   GotoNode,
   IfNode,
+  ReturnNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import {
@@ -50,6 +51,36 @@ const exprMapper = new ExprMapper({
   localVarMap: new StackSlotNameMap(),
   getArgRegisters: () => callArgRecovery.getArgRegisters(),
 });
+
+{
+  const tail = new IRInstruction(
+    0x8000,
+    0x8004,
+    IROpcode.Jmp,
+    [new IRConstant(0x9000, 64)],
+    new AssignExpression(
+      new RegisterExpression(new IRRegister("pc", 64)),
+      new ConstantExpression(new IRConstant(0x9000, 64)),
+    ),
+  );
+  (tail as any).callTarget = "dbg.std::io::stdio::_print";
+  const node = new InstructionMapper({
+    currentInsts: [tail],
+    exprMapper,
+    callArgRecovery,
+    callSiteFacts: new Map([[tail.addr, {
+      addr: tail.addr,
+      target: "dbg.std::io::stdio::_print",
+      args: [],
+      confidence: "high",
+      provenance: ["signature"],
+    }]]),
+  }).mapInstruction(tail);
+  assert(
+    "DWARF-named tail calls remain calls rather than external gotos",
+    node instanceof ReturnNode && node.expr instanceof CallExpr,
+  );
+}
 
 const mapperWithoutFacts = new InstructionMapper({
   currentInsts,

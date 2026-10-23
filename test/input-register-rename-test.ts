@@ -5,9 +5,12 @@ import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignmentNode,
   BinaryExpr,
+  BlockNode,
   CallExpr,
   ConstExpr,
   ExprStmtNode,
+  LoopNode,
+  LoopType,
   MemExpr,
   ReturnNode,
   VarRefExpr,
@@ -74,4 +77,33 @@ assert(
 assert(
   "x0 reads after a call remain return-register uses",
   callResult.name === "x0",
+);
+
+const latchValue = new VarRefExpr([0x200c, 0x2010], "w0");
+const rotated = new LoopNode(
+  [0x2000, 0x2014],
+  LoopType.DoWhile,
+  undefined,
+  new BinaryExpr(
+    [0x200c, 0x2010],
+    BinaryOperator.Lt,
+    latchValue,
+    new VarRefExpr([0, 0], "limit"),
+  ),
+  undefined,
+  new BlockNode([0x2000, 0x200c], [
+    new AssignmentNode(
+      [0x2000, 0x2004],
+      new VarRefExpr([0, 0], "x0"),
+      new CallExpr([0x2000, 0x2004], "step", [new VarRefExpr([0, 0], "value")]),
+    ),
+  ]),
+);
+new AstFixup().renameInputRegisters([rotated], [{
+  name: "limit",
+  storage: "x0",
+}], arch);
+assert(
+  "a do/while latch reads the updated return register rather than the entry parameter",
+  latchValue.name === "w0",
 );

@@ -2186,7 +2186,7 @@ export class InstructionMapper {
   }
 
   private looksLikeFunctionName(name: string): boolean {
-    return /^(?:sym\.|fcn\.|sub\.)/.test(name) &&
+    return /^(?:sym\.|dbg\.|fcn\.|sub\.)/.test(name) &&
       !/^sym\.func\.[0-9a-f]+$/i.test(name);
   }
 

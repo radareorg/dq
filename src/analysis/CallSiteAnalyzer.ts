@@ -1581,7 +1581,7 @@ export class CallSiteAnalyzer {
   private looksLikeFunctionName(name: string | undefined): boolean {
     return !!name &&
       (isObjectiveCMessageSend(name) ||
-        (/^(?:sym\.|fcn\.|sub\.)/.test(name) &&
+        (/^(?:sym\.|dbg\.|fcn\.|sub\.)/.test(name) &&
           !/^sym\.func\.[0-9a-f]+$/i.test(name)));
   }
 

@@ -16,6 +16,7 @@ import {
   ExprStmtNode,
   IfNode,
   LoopNode,
+  LoopType,
   MemberAccessExpr,
   MemExpr,
   ReturnNode,
@@ -1181,6 +1182,12 @@ export class AstFixup {
         for (const name of before) overwritten.add(name);
         visit(node.elseBlock);
         for (const name of afterThen) overwritten.add(name);
+        return;
+      }
+      if (node.kind === AstKind.Loop && node.loopType === LoopType.DoWhile) {
+        // A rotated loop tests the result produced by its body, not ABI inputs.
+        visit(node.body);
+        visit(node.condition);
         return;
       }
       if (node.kind === AstKind.VariableDecl) {
