@@ -1,3 +1,4 @@
+import { generateLocatedFunction } from "./codegen/LineAddresses.ts";
 import plugin from "./r2plugin.ts";
 import type { R2Pipe } from "./r2pipe.ts";
 import { Radare2Client } from "./r2/Radare2Client.ts";
@@ -81,10 +82,12 @@ function decompileOne(
   if (!custom || sourceOutput) {
     for (const diagnostic of diagnostics) r2.log(diagnostic);
   }
-  const located = !custom && (options.showOffset || options.showAssembly) &&
-      codegen instanceof CCodeGenerator
-    ? codegen.generateFunctionWithLineAddrs(astFn)
-    : undefined;
+  const located =
+    !custom && sourceOutput && (options.showOffset || options.showAssembly)
+      ? codegen instanceof CCodeGenerator
+        ? codegen.generateFunctionWithLineAddrs(astFn)
+        : generateLocatedFunction(codegen, astFn)
+      : undefined;
   const code = custom?.code ?? located?.code ?? codegen.generateFunction(astFn);
   if (options.useJsonFormat) {
     // JSON format for codemeta annotations
@@ -107,13 +110,13 @@ function decompileOne(
       r2Client.getFunctionDisassembly(irFn.addr),
     ));
   } else if (options.showOffset) {
-    // Unlocated backends anchor on the function; synthetic C lines stay blank.
+    // Synthetic lines have no instruction origin.
     printCode(
       code
         .replace(/\n$/, "")
         .split("\n")
         .map((line: string, index: number) => {
-          const addr = located ? located.addrs[index] : irFn.addr;
+          const addr = located?.addrs[index];
           const prefix = addr !== undefined
             ? `0x${addr.toString(16)}`
             : "".padEnd(2 + irFn.addr.toString(16).length);

@@ -1,0 +1,8 @@
+binary: rust-loop-functions-darwin-arm64
+function: 0x1000009b8
+lang: rust
+command: pdqo
+checks:
+  - matches: "^0x1000009b8 fn step"
+  - matches: '^0x1000009bc +return \(value \+ 1\);'
+  - lacks: "0x1000009b8     return"
