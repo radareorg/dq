@@ -4,7 +4,7 @@
 --label:home
 --gotokey:x:internals
 --gotokey:d:demo
---notes:Launch from this repository: r2 -i doc/slides.r2.md -. Use a terminal of at least 100x32; 120x36 is comfortable. R/r cycles themes, Ctrl-R reloads, 1/2 changes page layout. Requires the updated r2slides renderer. The slide examples are explanatory unless explicitly marked as captured output. This deck contains 44 slides.
+--notes:Launch from this repository: r2 -i doc/slides.r2.md -. Use a terminal of at least 100x32; 120x36 is comfortable. R/r cycles themes, Ctrl-R reloads, 1/2 changes page layout. Requires the updated r2slides renderer. The slide examples are explanatory unless explicitly marked as captured output. This deck contains 56 slides.
 
 ## Runtime-aware decompilation for radare2
 
@@ -20,9 +20,7 @@
 
 **pancake** · author of radare2 · NowSecure
 
-**pdq** meant "quick". **rade**, **ralift**, **Reflow**...
-
-No final name yet. **Help me name it!** The hardest problem.
+No final name yet. **Help me name it!**
 
 `n` next · `R` theme · `x` internals · `d` demos
 
@@ -246,6 +244,30 @@ The direction changed as the corpus grew:
 
 Current status: an experimental plugin, with concrete fixtures.
 
+# The hardest part
+--font=block
+--markdown
+--label:naming
+--notes:The naming history and joke come from the author. pdq meant quick; ralift, rade and Reflow have all been project names. This is not a dated rename timeline or a final branding decision.
+
+## Choosing a name
+
+The hardest part of building this decompiler?
+
+**Deciding what to call it.**
+
+```text
+       pdq       "quick"
+       ralift
+       rade
+       Reflow
+       ...
+```
+
+The project keeps evolving. So does its name.
+
+**Suggestions welcome!**
+
 # Build + install
 --font=block
 --markdown
@@ -343,56 +365,126 @@ They need BigInt or strings throughout the address pipeline.
 --label:internals
 --gotokey:d:demo
 --gotokey:b:home
---source:Pipeline orchestration|../src/main.ts
---source:Export recovered metadata into radare2|../src/export/r2export.ts
---notes:The selected output language already affects lifting and semantic recovery; it is not consulted only at the final printer. Runtime recovery occurs at several stages rather than in one mandatory pass.
+--source:Engine and command layer|../src/engine/Decompiler.ts|../src/main.ts
+--source:IR, AST and renderers|../src/ir/IR.ts|../src/ast/HighLevelAST.ts|../src/codegen/Renderers.ts
+--notes:Read this as layers of representation, not a list of mandatory passes. IRBuilder builds a connected per-function IR from r2 facts. Configured IR rewrites run first, then reaching definitions, optional CIL stack recovery, and loop analysis. Structurer consumes IR plus snapshots and loop facts to build an AST. Type propagation and typed-memory rewriting precede later language-specific preparation. Kotlin idioms run in renderer.prepareFunction before the beforeRender hook. The engine returns in-memory objects, diagnostics and a prepared renderer; main.ts generates output and optionally exports metadata. The selected source language influences lifting and recovery before printing. There is no mandatory SSA conversion or serialization between stages.
+
+## Layers of representation
 
 ```text
-   radare2 ─── CFG / ESIL / symbols / types / runtime facts
-      │
-   IRBuilder ─── expressions, effects, basic blocks
-      │
-   passes ─── constants, reaching definitions, loops
-      │
-   Structurer ─── control flow → high-level AST
-      │
-   types + semantic recovery ─── fields, calls, idioms
-      │
-   code generator ─── C / Swift / Kotlin / ...
+   r2 facts       decoded operations, CFG, metadata
+       │
+   IR             effects in connected basic blocks
+       │          IR rewrites + value / loop facts
+   AST            statements, expressions, control flow
+       │          type propagation + runtime idioms
+   prepared AST   typed fields, calls, language constructs
+       │
+   renderer       source / JSON / s-expressions
 ```
 
-Runtime knowledge enters wherever information would be lost.
-Recovered names, types, and annotations can flow back into r2.
+Each layer adds meaning while retaining links to machine addresses.
 
-# r2 round trip
+The passes share **in-memory objects**. Runtime facts enter at
+several stages, according to the selected source language.
+
+# r2 data sources
 --font=block
 --markdown
---source:Radare2Client|../src/r2/Radare2Client.ts
---source:IRBuilder|../src/analysis/IRBuilder.ts
---source:Metadata export|../src/export/r2export.ts|../src/main.ts|../src/utils/Config.ts
---notes:Export is enabled by default. R2Exporter writes recovered function names with afn, function signatures with afs, types for existing tracked r2 variables with afvt, and AST annotations with CCu. These facts support further type propagation and analysis in r2; the exporter itself does not automatically run another interprocedural analysis pass. Synthesized register-only locals are not exported as r2 variables. The code block is literal because pdq with export enabled modifies session metadata.
+--source:Client queries and caches|../src/r2/Radare2Client.ts
+--source:Lifting and function facts|../src/analysis/IRBuilder.ts|../src/analysis/FunctionFacts.ts
+--notes:Radare2Client wraps the host command API, normalizes replies, and caches shared metadata. IRBuilder enumerates functions with aflj and selects functions by entry or a containing address. analyzeAll runs aaa only when aflc reports no existing functions, preserving an already analyzed session. agfj supplies blocks, operations and edges; aoj enriches operations with structured operands. drpj supplies register widths, aliases and roles, while afcrj supplies per-function calling-convention registers. Type queries include tj/tfj/tsj/tej and exact entries in the type store. iwj supplies loader exception metadata; icj and dedicated integrations supply runtime facts when available. The client also reads relocations, exact-address names, raw bytes and strings on demand. Availability and quality depend on the r2 loader, decoder, analysis and installed plugins.
 
-## Read analysis facts
+## The client combines several kinds of evidence
 
 | Fact | Typical r2 source |
 | --- | --- |
-| Functions and CFG | `aflj`, `agfj` |
-| Instruction semantics | decoded operations and ESIL |
-| Arguments and locals | `afvj`, calling conventions |
-| Strings and types | `izj`, type metadata |
-| Runtime-specific objects | dedicated client queries |
+| Functions and control-flow graph | `aflj`, `agfj` |
+| Decoded operands and ESIL | `agfj` + `aoj` |
+| Registers and calling conventions | `drpj`, `afcrj` |
+| Signatures and local variables | `afsj`, `afvj` |
+| Symbols and strings | `isj`, `izj` |
+| Raw literals and byte payloads | `p8` |
+| Type definitions and layouts | `tj`, `tfj`, `tsj`, `tej` |
+| Exceptions and runtime metadata | `iwj`, `icj`, plugin queries |
 
-## Write recovered knowledge back
+**Radare2Client** normalizes the replies and caches metadata.
 
-- **Function names and signatures** enrich the analysis
-- **Recovered types** feed r2's type propagation
-- **AST annotations** become address-linked comments
+An existing r2 analysis session supplies the starting facts.
+
+# Decode facts
+--font=block
+--markdown
+--source:Instruction enrichment|../src/r2/Radare2Client.ts
+--source:Decoded operation parsing|../src/analysis/DisassemblyParser.ts
+--source:ESIL lifting and architecture facts|../src/analysis/IRBuilder.ts|../src/arch/ArchUtils.ts
+--notes:Schematic ARM64 load, not captured aoj output. The operation class, widths, branch/call targets, conditions and OPEX operands provide decoded facts. DisassemblyParser prefers a complete structured operand list and retains text parsing as a lower-confidence fallback. Radare2Client merges agfj and aoj operations by address, rejecting byte/size mismatches. ESIL describes effects, while drpj provides widths and overlapping register views. Native and VM-specific adapters supplement generic ESIL where required, including delay slots and Dalvik references. pdfj is fetched for assembly display; the normal lifter consumes agfj/aoj operations rather than parsing a printed pdf listing.
+
+## One instruction, complementary descriptions
 
 ```text
-   pdqe.export=true     # enabled by default
-   pdq                  # decompile and export metadata
-   pdqe.export=false    # disable export
+   disassembly     ldr w0, [x1, #4]
+
+   decoded op      load; 4-byte memory access
+   OPEX operands   destination w0; base x1; offset 4
+   ESIL effects    4,x1,+,[4],w0,=
+   register facts  w0 is a 32-bit view of x0
 ```
+
+Decoded facts describe **what the operands refer to**.
+ESIL describes **what the instruction does**.
+
+IRBuilder combines both, preserving widths and side effects.
+
+# Types + DWARF
+--font=block
+--markdown
+--source:Signatures, type store and address links|../src/r2/Radare2Client.ts|../src/r2/TypeAliases.ts
+--source:Source prototypes and layouts|../src/r2/NativePrototype.ts|../src/structurer/TypedMemoryAccess.ts
+--source:DWARF signature regression|../test/native-signature-test.ts
+--notes:The decompiler consumes DWARF-derived facts that r2 has already imported; it does not parse DWARF sections itself. Function signature recovery begins with afsj, with an aft fallback, and can overlay exact supported native source prototypes from afij or an address-linked tfj entry. fcnlink keys in r2's type store associate function addresses with exact type keys, avoiding guesses from sanitized symbol names. afvj contributes named storage facts, while type-store fallbacks recover typedefs and struct fields omitted by tsj. Known prototypes constrain calls and return values. Unsupported source signatures remain conservative; debug information is optional and cannot restore arbitrary optimized-away code. Symbols, runtime metadata and usage-based inference remain available on stripped binaries when present.
+
+## Debug information enters through r2 metadata
+
+```text
+   DWARF / debug info         type DB / analyst declarations
+            ╲                         ╱
+             r2 functions, variables, type store
+                              │
+             signatures, names, layouts, callable types
+                              │
+              IR facts and AST type constraints
+```
+
+Source types can explain **which parameter or field** a value is.
+An instruction width alone only describes the accessed bits.
+
+With fewer facts, recovery relies more on ABI and usage inference.
+
+# CFG first
+--font=block
+--markdown
+--source:Switch recovery and graph normalization|../src/passes/SwitchRecoveryPass.ts|../src/analysis/CFGNormalizer.ts
+--source:Graph construction and delayed control flow|../src/analysis/IRBuilder.ts|../src/analysis/DelayedControlFlow.ts
+--notes:These steps happen inside IRBuilder before the configured engine passes. SwitchRecoveryPass consumes r2 switch metadata and has bounded fallback recovery for supported patterns. CFGNormalizer repairs successors, materializes bounded missing near targets and supported disconnected exception handlers, and records provenance. Exception handlers remain separate region metadata rather than being inserted as ordinary conditional edges. Trap-guard elision is an existing normalization heuristic, so the normalized graph is not an untouched copy of the machine CFG. DelayedControlFlow samples branch/call operands and orders supported MIPS/SPARC delay-slot effects before committing transfers. This slide is an architectural overview, not a claim of complete indirect-jump or exception recovery.
+
+## Control flow precedes value analysis
+
+```text
+   agfj blocks + jump/fail + switch / exception metadata
+                              │
+   SwitchRecoveryPass         recover case targets
+                              │
+   CFGNormalizer              repair and materialize edges
+                              │
+   IRBuilder                  link IRBasicBlock objects
+                              │
+                     predecessors / successors
+```
+
+Later analyses follow these edges to merge values and find loops.
+
+Exception regions retain their own boundaries and handlers.
 
 # ESIL
 --font=block
@@ -442,28 +534,57 @@ Unsupported tokens must remain visible as incomplete lifting.
 --markdown
 --source:Core IR nodes|../src/ir/IR.ts
 --source:IR construction|../src/analysis/IRBuilder.ts
---notes:Schematic IR, not a verbatim debug dump. IRInstruction can retain multiple effects, with source ranges and decoded facts. The pipeline emits a warning when ESIL tokens remain unlifted.
+--notes:Schematic IR, not a verbatim debug dump. IRInstruction can retain multiple effects, with source ranges and decoded facts. This is an expression/effect IR in a CFG, not a mandatory SSA representation. Incomplete ESIL lifting quarantines understood fragments and retains unknown effects; analyses must invalidate unsafe facts at opaque barriers. The engine returns coverage diagnostics for instructions with unlifted tokens, subject to supported syscall recovery. Address links, instruction boundaries and effects remain available to later passes.
 
 ```text
    IRFunction
      └─ IRBasicBlock
           ├─ instructions and source addresses
-          ├─ expressions / assignments / calls
-          └─ jump + fail → successors
+          ├─ ordered expressions / assignments / calls
+          └─ predecessor / successor links
 
    one instruction  ───►  more than one observable effect
 ```
 
 Address ranges connect the explanation back to the binary.
 
-A prettier output is useful only if its effects survive.
+Unknown effects stay explicit and stop unsafe value propagation.
+
+# Pass order
+--font=block
+--markdown
+--source:Optimization and analysis passes|../src/passes/
+--source:Default configuration and pass order|../src/utils/Config.ts|../src/engine/Decompiler.ts
+--source:CIL stack recovery and AST construction|../src/analysis/CilStackRecovery.ts|../src/analysis/Structurer.ts
+--notes:Order shown follows decompileFunction: the ir hook, configured IR passes in list order, ReachingDefs analysis, CIL stack recovery for C# only, LoopRecovery analysis, coverage diagnostics, then Structurer. Default configured rewrites contain only ConstProp; reaching definitions and loops are separately enabled by default. ConstProp folds and propagates within each basic block. MemLift forwards proven same-slot memory values within a block, with alias and effect barriers; it is not general stack-variable reconstruction. DCE removes proven dead register writes conservatively. Structurer performs additional AST cleanup under separate settings such as deadcode, so that setting is not equivalent to selecting the DCE IR pass. Analyses return snapshots and loop descriptions rather than replacing the function with a new representation.
+
+## Rewrites and analyses have different jobs
+
+| Stage, in execution order | Result |
+| --- | --- |
+| Configured IR rewrites | Simplified instructions / expressions |
+| ReachingDefs | Incoming register and stack snapshots |
+| CIL stack recovery, C# only | VM stack operations become expressions |
+| LoopRecovery | Natural-loop descriptions from CFG |
+| Structurer | AST built using IR and analysis facts |
+
+Default rewrite: **ConstProp**. Optional: **MemLift**, **DCE**.
+
+ConstProp folds known values. MemLift forwards memory values.
+DCE removes proven dead register writes.
+
+```text
+   pdqe.passes=ConstProp,MemLift,DCE
+```
+
+Reaching definitions and loop analysis have separate switches.
 
 # Track values
 --font=block
 --markdown
 --source:Reaching definitions|../src/passes/ReachingDefsPass.ts
 --source:Call facts and recovery|../src/analysis/CallSiteAnalyzer.ts|../src/structurer/CallArgRecovery.ts
---notes:Illustrative register sequence. A read can refer to the entry value or the register at a specific earlier instruction. Native calls kill ABI-clobbered facts; Dalvik calls preserve its virtual registers.
+--notes:Illustrative register sequence. ReachingDefsPass iterates block input/output maps and records incoming snapshots for registers and simple stack memory slots at instruction addresses. At joins, unequal values merge to unknown; repeated iteration propagates facts through loops, with a bounded iteration count. Register reads can refer to the entry value or a specific earlier instruction, preserving historical meaning. Overlapping register writes honor widths. Native calls invalidate ABI-clobbered facts; Dalvik calls preserve virtual registers. This is intraprocedural value tracking, not full symbolic execution or a whole-program proof.
 
 ```text
    x0 = x1 + 4       x0 uses the old value of x1
@@ -471,33 +592,11 @@ A prettier output is useful only if its effects survive.
    call f            caller-saved registers may change
 ```
 
-- Reaching definitions identify which writes reach each read
-- Snapshots preserve the meaning of earlier register reads
-- Call recovery combines value flow with ABI facts
+- Iterate block inputs and outputs along CFG edges
+- Merge conflicting values to **unknown** at joins
+- Record an incoming register / stack snapshot per instruction
 
-**A register name is a location, not a source variable.**
-
-# Opt Passes
---font=block
---markdown
---source:Optimization and analysis passes|../src/passes/
---source:Default configuration and pass order|../src/utils/Config.ts|../src/main.ts
---notes:The default configured optimization list is ConstProp. MemLift and DCE are selectable; reaching definitions and loops are separate analyses. Do not describe every available pass as enabled by default.
-
-| Pass | Purpose |
-| --- | --- |
-| ConstProp | Fold known values and expressions |
-| MemoryLifting | Recover variables from memory accesses |
-| DeadCodeElim | Remove writes whose values are unused |
-| ReachingDefs | Track definitions through control flow |
-| LoopRecovery | Identify loops using CFG facts |
-
-```text
-   pdqe.passes=ConstProp,MemLift,DCE
-   pdqe.deadcode=false
-```
-
-Keep calls and opaque runtime values from folding away.
+Call recovery reads these snapshots at the call instruction.
 
 # Find loops
 --font=block
@@ -521,27 +620,55 @@ Identify a loop region; recover its condition and updates.
 Emit `for`, `while`, or `do/while` when the facts support it.
 An unrolled loop may have no loop left to recover.
 
+# Call recovery
+--font=block
+--markdown
+--source:Call-site facts and argument recovery|../src/analysis/CallSiteAnalyzer.ts|../src/structurer/CallArgRecovery.ts|../src/structurer/CallSiteFact.ts
+--source:Structurer integration|../src/analysis/Structurer.ts
+--notes:Illustrative ARM64 call with a known two-argument prototype, not captured output. Structurer builds call-site facts before mapping instructions into high-level calls. Recovery combines snapshots, per-callee calling-convention storage, prototypes, stack arguments and backward scans where needed. The resulting fact retains target, arguments, result storage, source address, confidence/provenance and consumed setup instructions. Runtime facts can additionally explain Objective-C messages, JNI table dispatch and supported closure/callback layouts. Consumed assignments are removed only through the relevant recovery paths. Unknown targets and unproven callable layouts retain lower-level representations. A register name by itself does not identify a source variable or argument.
+
+## Machine storage becomes source arguments
+
+```text
+   at the call       x0 = text; x1 = 7
+
+   ABI facts         arguments arrive in x0, x1
+   prototype         emit(const char *, int)
+   value snapshots   recover text and 7 at this address
+
+   AST call          emit(text, 7)
+```
+
+Call facts retain the **target, arguments, and result storage**,
+with source addresses and the evidence used to recover them.
+
+Runtime metadata can also explain receivers and hidden context.
+
 # ControlFlow
 --font=block
 --markdown
 --source:Structurer|../src/analysis/Structurer.ts
 --source:Control-flow synthesis|../src/structurer/ControlFlowSynthesizer.ts
---notes:The lesson is to guard heuristics with actual branch or conditional-select evidence. Two calls in one straight-line block are not proof of if/else. Unsupported flow can remain as explicit gotos.
+--source:Expression and instruction mapping|../src/structurer/ExprMapper.ts|../src/structurer/InstructionMapper.ts
+--notes:Structurer coordinates mapping and many recovery helpers rather than applying one universal structuring algorithm. It assembles function/local/type facts, recovers call-site facts, maps instruction effects through ExprMapper/InstructionMapper, then runs region synthesis and AST fixups. The intermediate statement list still contains labels and gotos. Supported switch, CFG diamond, loop and exception recovery use their corresponding facts, with special ordering for exception handlers and subsequent cleanup. ASTFixup and related helpers fold assignments, propagate proven temporary values and remove consumed setup/dead artifacts. The diagram groups these operations conceptually; source ordering includes later fixups and additional synthesis. Heuristics need branch/select or metadata evidence. Two calls in straight-line code do not prove if/else, and unresolved flow may remain as gotos.
+
+## Structurer coordinates mapping and region recovery
 
 ```text
-              condition                     if (condition) {
-               /     \                        left();
-             left    right       →          } else {
-               \     /                        right();
-                 join                       }
+   IR + value snapshots + loop / switch / exception facts
+                              │
+   ExprMapper + InstructionMapper    expressions and statements
+                              │
+   flat AST                          labels, branches, calls
+                              │
+   region synthesizers               if / loop / switch / try
+                              │
+   AST fixups                        simplify proven temporaries
 ```
 
-Recognize regions and preserve their exits.
+Branch and metadata evidence justify the recovered constructs.
 
-Conditional branches and selects justify conditional syntax.
-**Call count alone does not.**
-
-Keep a `goto` when structured output would invent behavior.
+Unresolved flow can remain as **`goto`**.
 
 # AST+types
 --font=block
@@ -549,25 +676,215 @@ Keep a `goto` when structured output would invent behavior.
 --source:High-level AST|../src/ast/HighLevelAST.ts
 --source:Type propagation and provenance|../src/analysis/TypePropagator.ts|../src/analysis/TypeProvenance.ts
 --source:Typed memory access rewriting|../src/structurer/TypedMemoryAccess.ts
+--notes:Schematic field load across representations, not a verbatim IR/AST dump. Assume a 4-byte load that supplies the function's result, a parameter p of type Point *, and a layout with an int32_t y at byte offset 4. TypePropagator seeds declarations/signatures, gathers usage and prototype constraints, then iterates data-flow inference. Weak ABI-width defaults can be refined; known declarations supply stronger evidence. TypedMemoryAccess runs afterward using r2 struct layouts and element sizes, rewriting supported raw dereferences into fields or arrays. The source renderer prints the resulting AST construct. The same offset alone is insufficient to name y.
+
+## One load through the abstraction layers
 
 ```text
-   low-level memory             typed AST
-
-   *(p + 4)        + layout →   p->y
-   *(a + 8)        + stride →   a[2]
-
-   Function / Block / If / Loop / Call / Return / Try
+   IR effect          load32(x1 + 4)
+   structured AST     return *(p + 4)
+   type / layout      p: Point *; int32_t y at byte offset 4
+   typed AST          return MemberAccess(p, "y")
+   C renderer         return p->y;
 ```
 
-The AST carries structure that every renderer can use.
+Declarations and call prototypes constrain type propagation.
+Weak ABI-width guesses can become semantic pointer types.
 
-Type propagation refines generic machine-width types.
-Field and array syntax need layout and element-size evidence.
+**Field names need both a pointer type and a matching layout.**
+
+# Final stages
+--font=block
+--markdown
+--source:AST preparation and engine result|../src/engine/Decompiler.ts
+--source:Renderer selection and Kotlin preparation|../src/codegen/Renderers.ts|../src/codegen/KotlinCodeGenerator.ts
+--source:Output and export policy|../src/main.ts
+--notes:This is the actual ordering after structure(): the ast hook, selected C++ runtime/catch-dispatch recovery, TypePropagator, typed-memory rewriting, Hermes for-in recovery when applicable, Vala semantics when selected, renderer construction, prepareFunction if implemented, then beforeRender. Runtime semantics also occur earlier in lifting and call/statement mapping. Kotlin prepareFunction mutates the AST through idiom recovery and caches renderer facts. The engine returns IR, AST, snapshots, loops, diagnostics, language/client context and the prepared renderer without printing or exporting. The command layer invokes custom rendering or generateFunction, decorates source when requested and performs metadata export. Some renderers retain metadata resolvers, so printing can still consult cached/client facts.
+
+## Preparation continues after structuring
+
+```text
+   structured AST + ast hook
+        │  selected C++ runtime recovery
+   TypePropagator
+        │  typed field / array rewriting
+        │  selected Hermes / Vala recovery
+   renderer.prepareFunction
+        │  e.g. Kotlin safe calls and string templates
+   beforeRender hook
+        │
+   generateFunction       source text or structural document
+```
+
+The engine returns **AST + IR + analysis facts + diagnostics**
+and a prepared renderer. The command layer handles output.
+
+# r2 round trip
+--font=block
+--markdown
+--source:Metadata export|../src/export/r2export.ts
+--source:Output policy and configuration|../src/main.ts|../src/utils/Config.ts
+--notes:Export is enabled by default for ordinary commands and occurs after rendering; scripts must opt in explicitly. R2Exporter writes recovered function names with afn, function signatures with afs, types for existing tracked r2 variables with afvt, and AST annotations with CCu. Display names and language types are converted to C-compatible forms for r2, with conservative fallbacks for unsupported types. Synthesized register-only locals are not exported as r2 variables. These updates support subsequent analyst work and analysis; export itself does not schedule another decompilation or automatically rerun interprocedural analysis. The code block contains literal commands because ordinary pdq modifies session metadata when export is enabled.
+
+## Recovered knowledge returns to the workspace
+
+| Recovered fact | r2 update |
+| --- | --- |
+| Function name | `afn` |
+| Function signature | `afs` |
+| Types of existing r2 variables | `afvt` |
+| Address-linked AST annotations | `CCu` |
+
+```text
+   pdqe.export=true     # enabled for ordinary pdq
+   pdq                  # render, then export metadata
+   pdqe.export=false    # disable export
+```
+
+The result includes readable output and reusable analysis facts.
+
+# JSON + sexp
+--font=block
+--markdown
+--source:Structural output contract|../doc/structured-output.md
+--source:Shared schema and renderers|../src/codegen/StructuredAST.ts|../src/codegen/StructuredCodeGenerator.ts
+--notes:Both renderers serialize the same recovered high-level AST, not IR or CFG. Check schemaVersion and tolerate extra fields. These language settings use the common pipeline, without Kotlin-specific recovery. pdqj is a separate codemeta wrapper with name, address and code. pdql emits consecutive documents rather than a JSON array. Scheme output is data for read, never eval; Guile needs r6rs-hex-escapes enabled for control characters.
+
+## Reuse the recovered structure
+
+```text
+   pdqe.lang=json
+   pdq main > /tmp/main.ast.json
+
+   pdqe.lang=sexp
+   pdq main > /tmp/main.ast.scm
+```
+
+- One versioned schema: **reflow-ast**, **schemaVersion: 1**
+- Named nodes, expressions, types, and address ranges
+- JSON for **Python / jq**; s-expressions for **Scheme / Lisp**
+
+External tools can inspect structure without parsing source text.
+
+**`pdqj` wraps rendered code; `pdqe.lang=json` exports the AST.**
+
+# AST visitors
+--font=block
+--markdown
+--source:Visitor and script API|../doc/scripting.md|../src/api/index.ts
+--source:Call-report example|../examples/scripts/call-report.ts
+--source:Exported call fields|../src/codegen/StructuredAST.ts
+--notes:The JavaScript snippet is a complete plain-JavaScript hook for a pdq. script. visitAst traverses children; accept alone dispatches one node. The jq query runs in a shell after exporting main.ast.json on the previous slide. It recursively selects call nodes and retains arguments and source address ranges. External tools implement their own traversal over serialized data; engine visitors operate on live AST classes. Indirect calls can have a callee expression, so func alone is not always a resolved target.
+
+## Visit calls inside the engine
+
+```js
+pdq.on("beforeRender", ({ ast }) => {
+  pdq.ast.visitAst(ast, {
+    visitCall(call) {
+      console.log(call.func, call.addrRange);
+    },
+  });
+});
+```
+
+## Query the exported tree with jq
+
+```sh
+jq '.root | .. | objects | select(.kind == "call") |
+    {func, callee, args, addrRange}' /tmp/main.ast.json
+```
+
+Build call reports, match arguments, or feed your own analyzer.
+
+# Script plugins
+--font=block
+--markdown
+--source:Script API and lifecycle|../doc/scripting.md|../src/api/Script.ts
+--source:Runnable examples|../examples/scripts/README.md
+--notes:Scripts load synchronously through r2.fload into the existing VM. Registrations apply only to this invocation; ordinary pdq uses the built-in pipeline afterward. JavaScript needs no engine rebuild. TypeScript examples compile to IIFE JavaScript with make -C examples/scripts build. AST hooks reuse analysis snapshots and must treat IR and analyses as read-only. Metadata export is off by default for scripts. The command shown is literal, not executed by the viewer.
+
+## Extend one decompilation
+
+```text
+   pdq. examples/scripts/call-report.js
+```
+
+| Hook | Available structure |
+| --- | --- |
+| `ir` | Lifted instructions before analysis passes |
+| `ast` | Structured AST and analysis snapshots |
+| `beforeRender` | Typed AST after language preparation |
+
+Use visitors to inspect or rewrite; select a custom renderer
+to return a report instead of source.
+
+Examples: call reports, rotate recovery, argument matching.
+
+**Edit a script, rerun it. No decompiler rebuild.**
+
+# Zero divisors
+--font=block
+--markdown
+--source:Zero-divisor detector|../examples/scripts/detect-zero-division.ts|../examples/scripts/detect-zero-division.md
+--source:Instruction fixture|../test/bin/scripts/detection.c
+--notes:The ir visitor records division/remainder expressions and original divisors before simplification, skipping instructions with unknown effects. The ast hook resolves zero constants, architectural zero registers, sign extensions and known incoming register values using existing snapshots. Unknown divisors and memory loads are not reported. Duplicate address/operation pairs are suppressed. Guarded expressions can produce findings; the detector does not prove reachability. ARM64 integer division by zero returns zero, while x86 integer division faults. Do not execute the fixture to demonstrate a crash.
+
+## Find a known zero divisor
+
+```text
+   ARM64 fixture:    sdiv w0, w1, wzr
+
+   ir hook          collect division / remainder expressions
+        │           keep the original divisor and address
+        ▼
+   ast hook         consult incoming register snapshots
+        │           is the divisor known to be zero?
+        ▼
+   JSON renderer    report instruction address + operation
+```
+
+Reuse the engine's value analysis for a focused binary query.
+
+**A zero-divisor finding does not prove a reachable crash.**
+
+# Script demo
+--font=block
+--markdown
+--source:Demo target and script|../examples/scripts/Makefile|../examples/scripts/detect-zero-division.ts
+--source:Integration contract|../test/bin/scripts/script-detect-zero-division.yaml
+--notes:Captured on Darwin ARM64 with make -C examples/scripts detect-zero-division on 2026-10-22; the contract passed. This target builds the example scripts and analyzes the native fixture without executing it. It assumes make has built reflow.r2.js. The harness builds native source fixtures in test/.build without overwriting committed binaries. Addresses vary by build. On x86, idiv can yield division and remainder findings at one address. To query another binary, load reflow.r2.js, analyze, select a function and invoke pdq. examples/scripts/detect-zero-division.js. Unknown divisors produce no finding, not a safety proof.
+
+## Run the zero-divisor detector
+
+From the repository root, after **`make`**:
+
+```sh
+make -C examples/scripts detect-zero-division
+```
+
+Captured ARM64 report:
+
+```json
+{
+  "function": "dbg.divide_by_zero",
+  "findings": [
+    { "address": "0x100000334", "operation": "division" }
+  ]
+}
+```
+
+In your own r2 session, select a function and run:
+
+```text
+pdq. examples/scripts/detect-zero-division.js
+```
 
 # More than syntax
 --font=block
 --markdown
 --source:Semantic composition in pipeline|../src/main.ts|../src/analysis/Structurer.ts
+--source:Engine preparation|../src/engine/Decompiler.ts
 --source:Runtime modules|../src/semantics/
 
 ```text
@@ -586,12 +903,12 @@ runtime recognition, types, and idiom reconstruction.
 
 **The output language is part of the analysis.**
 
-# 10 langs
+# 11 langs
 --font=block
 --markdown
---source:Backend selection|../src/main.ts
+--source:Backend selection|../src/codegen/Renderers.ts
 --source:Code generators|../src/codegen/
---notes:Ten generator classes, not ten equally complete source-language decompilers. Python is a rendering choice over recovered behavior, not a Python bytecode lifter. Java/Kotlin examples here use Dalvik/DEX; Java class-file parity is not claimed.
+--notes:Eleven source-language generator classes, plus structural JSON and s-expression renderers, with different levels of recovery. Python renders recovered behavior rather than lifting Python bytecode. Java/Kotlin examples here use Dalvik/DEX; Java class-file parity is not claimed. Vala recovery can use explicitly configured GIR/VAPI bindings to explain supported lowered C/GLib patterns.
 
 | Output | Particular knowledge or role |
 | --- | --- |
@@ -602,6 +919,7 @@ runtime recognition, types, and idiom reconstruction.
 | C# | CIL stack and managed metadata |
 | Java / Kotlin | Dalvik lifting and language idioms |
 | JavaScript | Hermes bytecode semantics |
+| Vala | C/GLib lowering and optional GIR/VAPI bindings |
 
 **Implemented paths have different depths of coverage.**
 
