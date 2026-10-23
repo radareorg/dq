@@ -22,7 +22,10 @@ export function isInstrumentationSymbol(name: string): boolean {
 }
 
 export function stripR2SymbolPrefix(name: string): string {
-  return name.replace(/^(?:sym\.imp\.|sym\.|dbg\.|imp\.|reloc\.|loc\.)/, "");
+  return name.replace(
+    /^(?:sym\.imp\.|sym\.|dbg\.|imp\.|reloc\.|loc\.|obj\.)/,
+    "",
+  );
 }
 
 function stripFlagPrefix(name: string): string {
@@ -43,7 +46,11 @@ export function humanizeSymbolName(raw: string): string {
     // dropped); a stable short handle beats a 400-char counter name.
     const tail = name.replace(/^_*(?:profc|profd|covrec|covmap|covfun)_*/, "");
     const sym = tail.match(/_s\d*([A-Za-z][A-Za-z0-9]*)/)?.[1];
-    return `profc_${sym ?? "counter"}`;
+    let hash = 2166136261;
+    for (const ch of name) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
+    return `profc_${(sym ?? "counter").slice(0, 24)}_${
+      (hash >>> 0).toString(36)
+    }`;
   }
 
   // Swift runtime accessor globals: type metadata (`…Ma`/`MD`/`Mn`/`Mf`) and

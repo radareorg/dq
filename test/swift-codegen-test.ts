@@ -30,6 +30,22 @@ function assert(name: string, ok: boolean): void {
 const g = new SwiftCodeGenerator();
 const r: [number, number] = [0, 0];
 
+{
+  const counter =
+    "obj.___profc__Users_x_App.swift:_s13PasswordCheck05checkA0ySbSSF";
+  const rendered = g.generateExpression(new VarRefExpr(r, counter));
+  assert(
+    "object counters render as compact valid identifiers when retained",
+    /^profc_[A-Za-z0-9_]+$/.test(rendered) && rendered.length < 40,
+  );
+  assert(
+    "raw symbol rendering remains available",
+    new SwiftCodeGenerator(false).generateExpression(
+      new VarRefExpr(r, counter),
+    ) === counter,
+  );
+}
+
 // Swift reuses Objective-C runtime-call decoding but emits Swift call syntax.
 {
   const objc = g.generateExpression(

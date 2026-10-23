@@ -2,7 +2,13 @@
 // Fold global-address base registers into absolute memory references.
 
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
-import { ConstExpr } from "../src/ast/HighLevelAST.ts";
+import {
+  AssignmentNode,
+  BinaryExpr,
+  ConstExpr,
+  MemExpr,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
   ConstantExpression,
@@ -24,7 +30,7 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
-function mappedStore(r2?: any): string {
+function mappedStoreNode(r2?: any) {
   const x9 = new IRRegister("x9", 64);
   const w8 = new IRRegister("w8", 32);
   const base = new IRInstruction(
@@ -61,8 +67,11 @@ function mappedStore(r2?: any): string {
     exprMapper,
     callArgRecovery,
   });
-  const stmt = mapper.mapInstruction(store)!;
-  return new CCodeGenerator().generateStatement(stmt, 0);
+  return mapper.mapInstruction(store)!;
+}
+
+function mappedStore(r2?: any): string {
+  return new CCodeGenerator().generateStatement(mappedStoreNode(r2), 0);
 }
 
 const hexStore = mappedStore();
@@ -118,6 +127,18 @@ const symbolStore = mappedStore({
 assert(
   "named symbol flag is not rewritten",
   symbolStore === "*(obj.optind) = w8;",
+);
+
+const covering = mappedStoreNode({
+  cmd: () => JSON.stringify({ name: "obj.___profc_main", addr: 0x10000c0cc }),
+}) as AssignmentNode;
+const address = (covering.target as MemExpr).expr;
+assert(
+  "covering flag offsets remain AST arithmetic rather than identifier text",
+  address instanceof BinaryExpr && address.op === "+" &&
+    address.left instanceof VarRefExpr &&
+    address.left.name === "obj.___profc_main" &&
+    address.right instanceof ConstExpr && address.right.value === 8,
 );
 
 // A plain register <- address constant (an adrp/add materializing a pointer)

@@ -69,6 +69,21 @@ assert(
 const profcName = humanizeSymbolName(
   "sym.___profc__Users_x_App.swift:_s13PasswordCheck05checkA0ySbSSF",
 );
+const objectCounter =
+  "obj.___profc__Users_x_ContentView.swift:_s13PasswordCheck11ContentViewV" +
+  "4bodyQrvg".repeat(30);
+assert(
+  "object counter names are bounded valid identifiers with distinct handles",
+  /^profc_[A-Za-z0-9_]+$/.test(humanizeSymbolName(objectCounter)) &&
+    humanizeSymbolName(objectCounter).length < 40 &&
+    humanizeSymbolName(objectCounter) !==
+      humanizeSymbolName(objectCounter + "yycfU_"),
+);
+assertEq(
+  "object prefix preserves ABI name",
+  stripR2SymbolPrefix("obj.___profc_main"),
+  "___profc_main",
+);
 assert(
   "profc humanized short",
   profcName.startsWith("profc_") && profcName.length < 40 &&

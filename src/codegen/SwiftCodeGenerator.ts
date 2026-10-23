@@ -329,7 +329,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
         const name = (node as VarRefExpr).name;
         // A flag-prefixed symbol used as a value (e.g. a type-metadata global)
         // gets the same demangling cleanup as call targets.
-        return /^(?:sym|reloc|imp|loc)\./.test(name)
+        return /^(?:sym|reloc|imp|loc|obj)\./.test(name)
           ? this.symbolName(name)
           : name;
       }

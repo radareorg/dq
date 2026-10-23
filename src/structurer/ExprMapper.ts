@@ -268,11 +268,14 @@ export class ExprMapper {
             // anonymous __common globals). Render it as an address-of so the
             // raw pointer constant reads as the thing it points at.
             const symName = this.nameForAddress(addr);
-            if (symName && this.isCleanSymbolName(symName)) {
+            if (
+              symName && symName.offset === 0 &&
+              this.isCleanSymbolName(symName.name)
+            ) {
               return new UnaryExpr(
                 range,
                 UnaryOperator.AddressOf,
-                new VarRefExpr(range, symName),
+                new VarRefExpr(range, symName.name),
               );
             }
           } else {
@@ -387,9 +390,18 @@ export class ExprMapper {
       const absolute = this.absoluteAddressForMemoryRef(mr);
       if (absolute !== undefined) {
         const named = this.nameForAddress(absolute);
-        const addrExpr = named
-          ? new VarRefExpr(range, named)
-          : new VarRefExpr(range, `0x${absolute.toString(16)}`);
+        let addrExpr: ExprNode = new VarRefExpr(
+          range,
+          named?.name ?? `0x${absolute.toString(16)}`,
+        );
+        if (named?.offset) {
+          addrExpr = new BinaryExpr(
+            range,
+            BinaryOperator.Add,
+            addrExpr,
+            new ConstExpr(range, named.offset),
+          );
+        }
         return new MemExpr(range, addrExpr, this.memoryValueType(mr));
       }
 
@@ -1088,26 +1100,32 @@ export class ExprMapper {
     return /^[A-Za-z_][A-Za-z0-9_.:]*$/.test(name) && !/:{3,}/.test(name);
   }
 
-  private nameForAddress(addr: number): string | undefined {
+  private nameForAddress(
+    addr: number,
+  ): { name: string; offset: number } | undefined {
     const fd = this.formattedFlagAt(addr);
     // A GOT slot named only by a covering `segment.__DATA_CONST` flag reads as
     // a synthetic `global.*`; the reloc table names it precisely
     // (`reloc.__stack_chk_guard`). Prefer the reloc when the flag was generic.
-    if (fd === undefined || fd.startsWith("global.")) {
+    if (fd === undefined || fd.name.startsWith("global.")) {
       const reloc = this.ctx.r2?.getRelocNameAt?.(addr);
-      if (reloc) return reloc;
+      if (reloc) return { name: reloc, offset: 0 };
       const symbol = this.ctx.r2?.getNameAt?.(addr);
       if (symbol && !/^(?:section|segment|global)\./.test(symbol)) {
-        return symbol;
+        return { name: symbol, offset: 0 };
       }
     }
     if (fd) return fd;
 
     const name = this.ctx.r2?.getNameAt?.(addr);
-    return typeof name === "string" && name.length > 0 ? name : undefined;
+    return typeof name === "string" && name.length > 0
+      ? { name, offset: 0 }
+      : undefined;
   }
 
-  private formattedFlagAt(addr: number): string | undefined {
+  private formattedFlagAt(
+    addr: number,
+  ): { name: string; offset: number } | undefined {
     const cmd = (this.ctx.r2 as any)?.cmd;
     if (typeof cmd !== "function") return undefined;
     // Never build a query for a non-positive or unsafe address: `0x-ff0001`
@@ -1121,8 +1139,8 @@ export class ExprMapper {
       }
       const delta = typeof flag.addr === "number" ? addr - flag.addr : 0;
       const synthetic = this.syntheticGlobalName(flag.name, delta);
-      if (synthetic) return synthetic;
-      return delta > 0 ? `${flag.name} + ${delta}` : flag.name;
+      if (synthetic) return { name: synthetic, offset: 0 };
+      return { name: flag.name, offset: delta };
     } catch (e) {
       return undefined;
     }
