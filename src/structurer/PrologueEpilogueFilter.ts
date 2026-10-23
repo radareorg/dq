@@ -18,6 +18,7 @@ import {
   ReturnNode,
   SwitchNode,
   TryNode,
+  UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -1996,7 +1997,8 @@ export class PrologueEpilogueFilter {
     this.foldTerminalMemoryUpdates(stmts);
     this.removeDeadHoistedInitializers(stmts);
     this.collapseSpillRestores(stmts);
-    this.dropCounterTriples(stmts);
+    this.removeWriteOnly(stmts, this.genuineReads(stmts));
+    this.dropInstrumentationCounters(stmts);
     this.removeOverwrittenTerminalStores(stmts);
     for (let pass = 0; pass < 8; pass++) {
       if (!this.removeWriteOnly(stmts, this.genuineReads(stmts))) break;
@@ -2018,10 +2020,13 @@ export class PrologueEpilogueFilter {
           !(store instanceof AssignmentNode) ||
           !(load.target instanceof VarRefExpr) ||
           !(load.value instanceof MemExpr) ||
-          !(load.value.expr instanceof VarRefExpr) ||
           !(store.target instanceof MemExpr) ||
-          !(store.target.expr instanceof VarRefExpr) ||
-          store.target.expr.name !== load.value.expr.name ||
+          !(
+            load.value.expr instanceof VarRefExpr &&
+              store.target.expr instanceof VarRefExpr &&
+              store.target.expr.name === load.value.expr.name ||
+            this.sameCounterMemory(load.value, store.target)
+          ) ||
           !(update.value instanceof BinaryExpr) || update.value.op !== "+" ||
           [load, update, store].some((node) => (node as any).cilIndirectStore)
         ) continue;
@@ -2043,7 +2048,9 @@ export class PrologueEpilogueFilter {
             update.value.right,
             store.value,
           ].every(integerType) ||
-          aliases.has(load.value.expr.name) ||
+          [...variableReadNames(load.value.expr)].some((name) =>
+            aliases.has(name)
+          ) ||
           load.value.typeInfo?.isPointer || store.target.typeInfo?.isPointer ||
           load.value.typeInfo?.isArray || store.target.typeInfo?.isArray ||
           !/^u?int(?:8|16|32|64)_t$/.test(load.value.typeInfo?.name || "") ||
@@ -2352,7 +2359,89 @@ export class PrologueEpilogueFilter {
    * load/increment/store shape and absence of other AST uses are proved.
    */
   dropInstrumentationCounters(stmts: AstNode[]): void {
+    if (containsOpaqueEffect(stmts)) return;
     this.dropCounterTriples(stmts);
+    this.dropFoldedCounters(stmts);
+  }
+
+  /** Match a counter symbol plus a constant byte offset, never display text. */
+  private counterAddress(
+    expr: AstNode,
+  ): { name: string; offset: number } | undefined {
+    if (expr instanceof VarRefExpr) {
+      const name = stripR2SymbolPrefix(expr.name);
+      return /^_{2,3}profc_[^\s+]+$/.test(name)
+        ? { name, offset: 0 }
+        : undefined;
+    }
+    if (
+      expr instanceof BinaryExpr && expr.op === "+" &&
+      expr.right instanceof ConstExpr &&
+      typeof expr.right.value === "number" &&
+      Number.isSafeInteger(expr.right.value) && expr.right.value >= 0
+    ) {
+      const base = this.counterAddress(expr.left);
+      if (base && Number.isSafeInteger(base.offset + expr.right.value)) {
+        return { name: base.name, offset: base.offset + expr.right.value };
+      }
+    }
+    return undefined;
+  }
+
+  private sameCounterMemory(load: AstNode, store: AstNode): boolean {
+    if (!(load instanceof MemExpr) || !(store instanceof MemExpr)) return false;
+    const a = this.counterAddress(load.expr);
+    const b = this.counterAddress(store.expr);
+    return !!a && !!b && a.name === b.name && a.offset === b.offset &&
+      a.offset % 8 === 0 && load.typeInfo?.size === store.typeInfo?.size &&
+      [load, store].every((memory) =>
+        !memory.typeInfo ||
+        !memory.typeInfo.isPointer && !memory.typeInfo.isArray &&
+          /^u?int64_t$/.test(memory.typeInfo.name)
+      );
+  }
+
+  /** Register propagation can already have folded the three instructions. */
+  private dropFoldedCounters(stmts: AstNode[]): void {
+    if (
+      someAst(stmts, (n) => n.kind === AstKind.Goto || n.kind === AstKind.Label)
+    ) return;
+    const updates = new Map<AssignmentNode, string>();
+    forEachStatementList(stmts, (list) => {
+      for (const stmt of list) {
+        if (
+          !(stmt instanceof AssignmentNode) || (stmt as any).cilIndirectStore
+        ) continue;
+        const value = stmt.value;
+        if (!(value instanceof BinaryExpr) || value.op !== "+") continue;
+        const load = value.left instanceof ConstExpr ? value.right : value.left;
+        const amount = value.left instanceof ConstExpr
+          ? value.left
+          : value.right;
+        if (
+          !(amount instanceof ConstExpr) || amount.value !== 1 ||
+          !this.sameCounterMemory(load, stmt.target)
+        ) continue;
+        updates.set(
+          stmt,
+          this.counterAddress((stmt.target as MemExpr).expr)!.name,
+        );
+      }
+    });
+    const live = new Set<string>();
+    const visit = (node: AstNode): void => {
+      if (node instanceof AssignmentNode && updates.has(node)) return;
+      if (node instanceof VarRefExpr) live.add(stripR2SymbolPrefix(node.name));
+      if (node instanceof CallExpr) live.add(stripR2SymbolPrefix(node.func));
+      for (const child of astChildren(node)) visit(child);
+    };
+    stmts.forEach(visit);
+    forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const counter = updates.get(list[i] as AssignmentNode);
+        if (counter && !live.has(counter)) list.splice(i, 1);
+      }
+    });
   }
 
   private dropCounterTriples(stmts: AstNode[]): void {
@@ -2368,23 +2457,20 @@ export class PrologueEpilogueFilter {
       for (let i = 0; i + 2 < list.length; i++) {
         const [load, inc, store] = list.slice(i, i + 3);
         if (
-          !(load instanceof AssignmentNode) ||
+          !(load instanceof AssignmentNode ||
+            load instanceof VariableDeclNode) ||
           !(inc instanceof AssignmentNode) ||
           !(store instanceof AssignmentNode)
         ) continue;
-        const t = this.assignmentTargetName(load);
+        const t = this.declOrAssignTarget(load);
         if (!t || !this.arch.isRegister(t)) continue;
+        const loaded = load instanceof VariableDeclNode
+          ? load.initializer
+          : load.value;
         if (
-          !(load.value instanceof MemExpr) ||
-          !(store.target instanceof MemExpr) ||
-          !(load.value.expr instanceof VarRefExpr) ||
-          !(store.target.expr instanceof VarRefExpr) ||
-          load.value.expr.name !== store.target.expr.name
+          !loaded || !this.sameCounterMemory(loaded, store.target)
         ) continue;
-        const counter = stripR2SymbolPrefix(load.value.expr.name);
-        // __profc_ is LLVM's counter family; profd/covrec/covmap names
-        // describe metadata, and display abbreviations are not ownership proof.
-        if (!/^_{2,3}profc_.+$/.test(counter)) continue;
+        const counter = this.counterAddress((loaded as MemExpr).expr)!.name;
         const update = inc.value;
         const readsTemporary = (node: AstNode) =>
           node instanceof VarRefExpr && node.name === t;
@@ -2434,6 +2520,12 @@ export class PrologueEpilogueFilter {
       return true;
     }
     if (value.kind === AstKind.VarRef || value.kind === AstKind.Deref) {
+      return true;
+    }
+    if (
+      value instanceof UnaryExpr && value.op === "&" &&
+      value.operand instanceof VarRefExpr
+    ) {
       return true;
     }
     const reads = new Set<string>();

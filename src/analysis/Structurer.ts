@@ -672,6 +672,8 @@ export class Structurer {
       ) {
         this.prologueFilter.foldReturnRegisterUses(reduced);
         this.prologueFilter.removeCallsConsumedByReturn(reduced);
+        // Resolved return tails expose counter uses that were hidden by gotos.
+        this.prologueFilter.dropInstrumentationCounters(reduced);
       }
       // Drop ESIL flag writes (vf/nf/zf/cf ...) whose value is overwritten
       // before any read. Runs after structuring so the surviving flag stores

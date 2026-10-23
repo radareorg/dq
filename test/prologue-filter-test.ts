@@ -24,10 +24,11 @@ import {
   SwitchNode,
   ThrowNode,
   TryNode,
+  UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, TypeKind, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { ArchModel, isFlagReg } from "../src/arch/ArchUtils.ts";
 import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
@@ -110,6 +111,7 @@ const filter = new PrologueEpilogueFilter();
       "__profc_main",
       "sym.___profc__Users_src_main",
       "reloc.__profc_main",
+      "obj.___profc__Users_src_main",
     ]
   ) {
     const statements = triple(global);
@@ -128,6 +130,106 @@ const filter = new PrologueEpilogueFilter();
   );
   cleanup.dropInstrumentationCounters(commuted);
   assert("accepts a commuted profiling increment", commuted.length === 0);
+
+  const declared: AstNode[] = triple("obj.___profc_main");
+  declared[0] = new VariableDeclNode(
+    r,
+    "x8",
+    { kind: TypeKind.Primitive, name: "int64_t" },
+    (declared[0] as AssignmentNode).value,
+  );
+  cleanup.dropInstrumentationCounters(declared);
+  assert(
+    "drops a counter triple whose load became a declaration",
+    declared.length === 0,
+  );
+
+  const folded = (
+    name = "obj.___profc_main",
+    loadOffset = 8,
+    storeOffset = 8,
+  ) => {
+    const memory = (offset: number) =>
+      new MemExpr(
+        r,
+        new BinaryExpr(
+          r,
+          BinaryOperator.Add,
+          ref(name),
+          new ConstExpr(r, offset),
+        ),
+        TypeInfo.integer(64),
+      );
+    return new AssignmentNode(
+      r,
+      memory(storeOffset),
+      new BinaryExpr(
+        r,
+        BinaryOperator.Add,
+        memory(loadOffset),
+        new ConstExpr(r, 1),
+      ),
+    );
+  };
+  const foldedUpdates: AstNode[] = [
+    folded(),
+    new IfNode(r, ref("condition"), new BlockNode(r, [folded()])),
+  ];
+  cleanup.dropInstrumentationCounters(foldedUpdates);
+  assert(
+    "removes repeated folded counter updates in nested paths",
+    foldedUpdates.length === 1 &&
+      (foldedUpdates[0] as IfNode).thenBlock.statements.length === 0,
+  );
+  for (
+    const consumer of [
+      new ReturnNode(r, new MemExpr(r, ref("reloc.___profc_main"))),
+      new ExprStmtNode(
+        r,
+        new CallExpr(r, "consume", [ref("obj.___profc_main")]),
+      ),
+    ]
+  ) {
+    const nodes = [folded(), consumer];
+    cleanup.dropInstrumentationCounters(nodes);
+    assert(
+      "preserves folded counters read elsewhere or passed by address",
+      nodes.length === 2,
+    );
+  }
+  const kept: [string, AssignmentNode][] = [
+    ["ordinary global", folded("obj.request_count")],
+    ["display text in identifier", folded("obj.___profc_main + 8")],
+    ["metadata", folded("obj.___profd_main")],
+    ["different offsets", folded("obj.___profc_main", 0, 8)],
+    ["unaligned counter", folded("obj.___profc_main", 1, 1)],
+  ];
+  const wide = folded();
+  (wide.target as MemExpr).typeInfo = TypeInfo.integer(32);
+  kept.push(["different access widths", wide]);
+  const effectful = folded();
+  (effectful.value as BinaryExpr).right = new CallExpr(r, "effect", []);
+  kept.push(["effectful increment", effectful]);
+  for (const [name, node] of kept) {
+    const nodes = [node];
+    cleanup.dropInstrumentationCounters(nodes);
+    assert(`preserves folded update with ${name}`, nodes.length === 1);
+  }
+  const deadAddress: AstNode[] = [
+    new VariableDeclNode(
+      r,
+      "x0",
+      { kind: TypeKind.Primitive, name: "int64_t" },
+      new UnaryExpr(r, UnaryOperator.AddressOf, ref("obj.___profc_main")),
+    ),
+    folded(),
+    new ReturnNode(r),
+  ];
+  cleanup.eliminateDeadCode(deadAddress);
+  assert(
+    "dead counter address setup does not keep instrumentation alive",
+    deadAddress.length === 1,
+  );
 
   const malformed: [string, (nodes: AssignmentNode[]) => void][] = [
     ["adds another amount", (nodes) => {
