@@ -1,0 +1,9 @@
+binary: rust-integers-bpf.o
+function: sym.subtract
+lang: rust
+checks:
+  - has: "fn subtract("
+  - lacks: "unknown_effect"
+  - lacks: "unimplemented!"
+  - has: "wrapping_add(18446744073709551607)"
+  - lacks: "4294967287"

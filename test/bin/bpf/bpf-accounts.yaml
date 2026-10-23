@@ -1,0 +1,13 @@
+binary: ../../solana/bin/accounts.o
+function: sym.entrypoint
+lang: rust
+checks:
+  - has: "fn entrypoint"
+  - has: "-> u64"
+  - lacks: "__reflow_unknown"
+  - lacks: "unimplemented!"
+  - has: 'sol_log_("accounts:".as_ptr(), 9)'
+  - has: 'sol_log_("null input".as_ptr(), 10)'
+  - has: "core::ptr::read_unaligned"
+  - lacks: "accounts:null input"
+  - matches: 'sol_log_64_\(.*0, 0, 0, 0\)'

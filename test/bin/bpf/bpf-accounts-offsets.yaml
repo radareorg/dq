@@ -1,0 +1,8 @@
+binary: ../../solana/bin/accounts.o
+function: sym.entrypoint
+lang: rust
+command: pdqo
+checks:
+  - matches: '^0x8000060 +unsafe .*sol_log_\("accounts:'
+  - matches: '^0x8000170 +unsafe .*sol_log_\("null input'
+  - matches: "^0x8000148 +unsafe .*sol_log_64_"

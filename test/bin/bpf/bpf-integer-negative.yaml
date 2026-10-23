@@ -1,0 +1,8 @@
+binary: rust-integers-bpf.o
+function: sym.negative
+lang: rust
+checks:
+  - has: "fn negative("
+  - lacks: "unknown_effect"
+  - lacks: "unimplemented!"
+  - has: "18446744073709551615"

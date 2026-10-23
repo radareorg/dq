@@ -1,0 +1,9 @@
+binary: rust-integers-bpf.o
+function: sym.signed_less
+lang: rust
+checks:
+  - has: "fn signed_less("
+  - lacks: "unknown_effect"
+  - lacks: "unimplemented!"
+  - has: "as i64"
+  - has: ">= -1"

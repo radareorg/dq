@@ -1,0 +1,9 @@
+binary: rust-integers-bpf.o
+function: sym.narrow
+lang: rust
+checks:
+  - has: "fn narrow("
+  - lacks: "unknown_effect"
+  - lacks: "unimplemented!"
+  - has: "4294967295"
+  - has: "wrapping_add"

@@ -1,0 +1,10 @@
+binary: ../../solana/bin/hello.o
+function: sym.entrypoint
+lang: rust
+checks:
+  - has: "fn entrypoint"
+  - has: "-> u64"
+  - lacks: "__reflow_unknown"
+  - lacks: "unimplemented!"
+  - has: 'sol_log_("Hello, Solana!".as_ptr(), 14)'
+  - has: "return 0;"

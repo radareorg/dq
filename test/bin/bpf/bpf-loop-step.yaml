@@ -1,0 +1,10 @@
+binary: rust-loop-bpf.o
+function: sym.step
+lang: rust
+checks:
+  - has: "fn step("
+  - lacks: "carry"
+  - lacks: "__reflow_unknown"
+  - lacks: "unimplemented!"
+  - has: "wrapping_mul(3)"
+  - has: "wrapping_add(1)"

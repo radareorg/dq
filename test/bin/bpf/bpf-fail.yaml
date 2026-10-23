@@ -1,0 +1,10 @@
+binary: ../../solana/bin/fail.o
+function: sym.entrypoint
+lang: rust
+checks:
+  - has: "fn entrypoint"
+  - has: "-> u64"
+  - lacks: "__reflow_unknown"
+  - lacks: "unimplemented!"
+  - has: 'sol_log_("failing on purpose".as_ptr(), 18)'
+  - has: "return 42;"
