@@ -42,6 +42,8 @@ export class RustCodeGenerator implements CodeGenerator {
   private continueLabel?: string;
   private breakLabel?: string;
   private returnsBool = false;
+  private returnType = "()";
+  private variableTypes = new Map<string, string>();
   constructor(private humanizeSymbols = true) {}
 
   private symbol(raw: string): string {
@@ -57,9 +59,17 @@ export class RustCodeGenerator implements CodeGenerator {
     this.currentCrate = path.includes("::") ? path.split("::")[0] : "";
     const sig = fn.signature;
     const ret = rustSourceType(sig.returnType.name);
+    this.returnType = ret;
+    this.variableTypes.clear();
+    for (const p of sig.parameters) {
+      this.variableTypes.set(p.name, rustSourceType(p.type.name));
+    }
     this.returnsBool = ret === "bool";
     const assigned = new Set<string>();
     walkAst(fn.body, (node) => {
+      if (node instanceof VariableDeclNode) {
+        this.variableTypes.set(node.name, rustSourceType(node.typeDesc?.name));
+      }
       if (node instanceof AssignmentNode && node.target instanceof VarRefExpr) {
         assigned.add(node.target.name);
       }
@@ -90,7 +100,12 @@ export class RustCodeGenerator implements CodeGenerator {
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
         const initial = n.initializer
-          ? ` = ${this.generateExpression(n.initializer as ExprNode)}`
+          ? ` = ${
+            this.coerce(
+              n.initializer as ExprNode,
+              rustSourceType(n.typeDesc?.name),
+            )
+          }`
           : "";
         return `${pad}let mut ${rustIdentifier(n.name)}: ${
           rustSourceType(n.typeDesc?.name)
@@ -98,7 +113,10 @@ export class RustCodeGenerator implements CodeGenerator {
       }
       case AstKind.Assignment: {
         const n = node as AssignmentNode;
-        const value = this.generateExpression(n.value as ExprNode);
+        const value = this.coerce(
+          n.value as ExprNode,
+          this.expressionType(n.target as ExprNode),
+        );
         if (n.target instanceof MemExpr) {
           const pointer = this.generateExpression(n.target.expr);
           const type = rustSourceType(n.target.typeInfo?.name);
@@ -112,7 +130,9 @@ export class RustCodeGenerator implements CodeGenerator {
         return `${pad}${this.generateExpression((node as ExprStmtNode).expr)};`;
       case AstKind.Return: {
         const n = node as ReturnNode;
-        let value = n.expr ? this.generateExpression(n.expr as ExprNode) : "";
+        let value = n.expr
+          ? this.coerce(n.expr as ExprNode, this.returnType)
+          : "";
         if (
           this.returnsBool && n.expr instanceof ConstExpr &&
           [0, 1].includes(n.expr.value as number)
@@ -262,6 +282,31 @@ export class RustCodeGenerator implements CodeGenerator {
       : `(${text} != 0)`;
   }
 
+  private expressionType(node: ExprNode): string | undefined {
+    return node instanceof VarRefExpr
+      ? this.variableTypes.get(node.name) ??
+        (node.typeInfo ? rustSourceType(node.typeInfo.name) : undefined)
+      : node.typeInfo
+      ? rustSourceType(node.typeInfo.name)
+      : undefined;
+  }
+
+  private coerce(node: ExprNode, expected?: string): string {
+    const text = this.generateExpression(node);
+    const actual = this.expressionType(node);
+    if (
+      !expected || !actual || expected === actual ||
+      node instanceof ConstExpr && typeof node.value !== "string"
+    ) return text;
+    const scalar = (type: string) =>
+      /^(?:[iu](?:8|16|32|64|128|size)|f(?:32|64)|\*(?:const|mut) .+)$/.test(
+        type,
+      );
+    return scalar(expected) && scalar(actual)
+      ? `(${text} as ${expected})`
+      : text;
+  }
+
   generateExpression(node: ExprNode): string {
     switch (node.kind) {
       case AstKind.Const: {
@@ -276,13 +321,37 @@ export class RustCodeGenerator implements CodeGenerator {
         return this.symbol((node as VarRefExpr).name);
       case AstKind.Binary: {
         const n = node as BinaryExpr;
+        const leftType = this.expressionType(n.left),
+          rightType = this.expressionType(n.right);
+        if (["==", "!="].includes(n.op)) {
+          const pointer =
+            leftType?.startsWith("*") && n.right instanceof ConstExpr &&
+              n.right.value === 0
+              ? n.left
+              : rightType?.startsWith("*") && n.left instanceof ConstExpr &&
+                  n.left.value === 0
+              ? n.right
+              : undefined;
+          if (pointer) {
+            return `${n.op === "!=" ? "!" : ""}${
+              this.generateExpression(pointer)
+            }.is_null()`;
+          }
+        }
         if (n.op === "&&" || n.op === "||") {
           return `(${this.condition(n.left)} ${n.op} ${
             this.condition(n.right)
           })`;
         }
-        const left = this.generateExpression(n.left),
-          right = this.generateExpression(n.right);
+        const integers = [this.expressionType(n), leftType, rightType].filter((
+          t,
+        ): t is string => !!t && /^[iu](?:8|16|32|64|128)$/.test(t));
+        const common = integers.reduce<string | undefined>(
+          (a, b) => !a || Number(b.slice(1)) > Number(a.slice(1)) ? b : a,
+          undefined,
+        );
+        const left = this.coerce(n.left, common),
+          right = this.coerce(n.right, common);
         const width = n.left.typeInfo?.size || n.typeInfo?.size || 64;
         if (n.op === "rol" || n.op === "ror") {
           return `(${left}).${
@@ -301,6 +370,14 @@ export class RustCodeGenerator implements CodeGenerator {
           return `((${left} as i${width}) ${
             n.op === "~/" ? "/" : "%"
           } (${right} as i${width}))`;
+        }
+        if (n.wrapsInteger && ["+", "-", "*"].includes(n.op)) {
+          const method = ({
+            "+": "wrapping_add",
+            "-": "wrapping_sub",
+            "*": "wrapping_mul",
+          } as Record<string, string>)[n.op];
+          return `(${left}).${method}(${right})`;
         }
         const op = n.op === "===" ? "==" : n.op === "!==" ? "!=" : n.op;
         return `(${left} ${op} ${right})`;
@@ -321,18 +398,33 @@ export class RustCodeGenerator implements CodeGenerator {
         const n = node as CallExpr;
         const target = n.callee
           ? renderCallCallee(n.callee, (e) => this.generateExpression(e))
+          : /^(?:rust-intrinsic|rust-unsafe-intrinsic)$/.test(
+              n.callKind ?? "",
+            ) && /^(?:core::ptr::read_unaligned|u64::from_le)$/.test(n.func)
+          ? n.func
           : /^(?:print|println|eprint|eprintln)!$/.test(n.func)
           ? n.func
           : this.symbol(n.func);
-        return `${target}(${
-          n.args.map((a) => this.generateExpression(a)).join(", ")
+        const call = `${target}(${
+          n.args.map((a, i) =>
+            this.coerce(
+              a,
+              n.parameterTypes?.[i]
+                ? rustSourceType(n.parameterTypes[i].name)
+                : undefined,
+            )
+          ).join(", ")
         })`;
+        return ["extern", "rust-unsafe-intrinsic"].includes(n.callKind ?? "")
+          ? `unsafe { ${call} }`
+          : call;
       }
       case AstKind.Cast: {
         const n = node as CastExpr;
-        return `(${this.generateExpression(n.expr)} as ${
-          rustSourceType(n.toType.name)
-        })`;
+        const type = rustSourceType(n.toType.name);
+        return this.expressionType(n.expr) === type
+          ? this.generateExpression(n.expr)
+          : `(${this.generateExpression(n.expr)} as ${type})`;
       }
       case AstKind.Conditional: {
         const n = node as ConditionalExpr;
@@ -348,6 +440,11 @@ export class RustCodeGenerator implements CodeGenerator {
       }
       case AstKind.ArrayAccess: {
         const n = node as ArrayAccessExpr;
+        if (this.expressionType(n.array)?.startsWith("*")) {
+          return `unsafe { *(${this.generateExpression(n.array)}).offset(${
+            this.generateExpression(n.index)
+          } as isize) }`;
+        }
         return `${this.generateExpression(n.array)}[${
           this.generateExpression(n.index)
         } as usize]`;

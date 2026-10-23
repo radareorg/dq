@@ -970,9 +970,9 @@ export class InstructionMapper {
     args: any[],
     callKind?: string,
   ): CallExpr {
-    if (fact?.rustPrint) {
-      fact.returnValue = fact.rustPrint;
-      return fact.rustPrint;
+    if (fact?.rustCall) {
+      fact.returnValue = fact.rustCall;
+      return fact.rustCall;
     }
     const callable = GlobalConfig.getBoolean("lift.callables") !== false
       ? fact?.callable

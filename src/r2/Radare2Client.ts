@@ -1,3 +1,4 @@
+import { solanaLogSignature } from "../semantics/Solana.ts";
 // src/r2/Radare2Client.ts
 // -----------------------------------------------------------------------------
 // Wrapper around r2pipe to provide high-level methods for radare2 analysis
@@ -66,6 +67,7 @@ export class Radare2Client implements Radare2Interface {
   private log = new Logger("r2");
   private _mangledMap?: Map<number, string>;
   private _binLang?: string;
+  private _bpfBinary?: boolean;
   private _dexStringCache = new Map<number, string | undefined>();
   private _javaMethodCache = new Map<number, string | undefined>();
   private _csharpMethodCache = new Map<number, string | undefined>();
@@ -1551,6 +1553,13 @@ export class Radare2Client implements Radare2Interface {
   /** Fetch a callee's prototype via `afcfj <name>` (calling-convention view). */
   getCallableSignature(name: string): any {
     if (!name) return null;
+    this._bpfBinary ??= /^(?:s?bpf)$/.test(
+      String(this.cmdJson("ij")?.bin?.arch),
+    );
+    if (this._bpfBinary) {
+      const solana = solanaLogSignature(name);
+      if (solana) return solana;
+    }
     const rust = this.rustFunctionType(name);
     if (rust) return { ...rust, return: rust.ret };
     const csharp = parseCSharpMethodSignature(name);
@@ -1574,12 +1583,42 @@ export class Radare2Client implements Radare2Interface {
 
     this.log.info(`Fetching callable signature: afcfj ${name}`);
     const out = this.cmdJson(`afcfj ${name}`);
-    const result = Array.isArray(out) && out.length > 0 && out[0] &&
+    let result = Array.isArray(out) && out.length > 0 && out[0] &&
         typeof out[0] === "object"
       ? out[0]
       : null;
+    if (this._bpfBinary && !result?.return) {
+      result = this.bpfCallableSignature(name) ?? result;
+    }
     cache.set(name, result);
     return result;
+  }
+
+  /** Local BPF calls pass only the incoming GPR values the callee reads. */
+  private bpfCallableSignature(name: string): any {
+    if (
+      !/^(?:sym\.)?[A-Za-z_][A-Za-z0-9_.$]*$/.test(name) || /\bimp\./.test(name)
+    ) return undefined;
+    const addr = this.resolveAddress(name);
+    if (addr === null) return undefined;
+    const rows = this.cmdJson(`afij @ 0x${addr.toString(16)}`);
+    const row = Array.isArray(rows) ? rows[0] : undefined;
+    if (row?.addr !== addr || !(row.size > 0)) return undefined;
+    const inputs = this.getEsilFunctionAccess(addr)?.I;
+    const registers = this.getCallConventionRegs(addr)?.args;
+    if (!Array.isArray(inputs) || !registers?.length) return undefined;
+    const last = registers.reduce(
+      (last, register, index) => inputs.includes(register) ? index : last,
+      -1,
+    );
+    return {
+      name: rustSymbolName(name),
+      return: "uint64_t",
+      args: registers.slice(0, last + 1).map((_, index) => ({
+        name: `arg${index + 1}`,
+        type: "uint64_t",
+      })),
+    };
   }
 
   /** Base-type table from the r2 type DB (`tj`): type name -> size in bits. */

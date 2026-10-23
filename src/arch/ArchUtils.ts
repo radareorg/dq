@@ -489,6 +489,7 @@ export class ArchModel {
   isCalleeSavedRegister(name: string | undefined): boolean {
     if (!name) return false;
     const canonical = (this.canonicalRegister(name) ?? name).toLowerCase();
+    if (this.isBpf()) return /^r[6-9]$/.test(canonical);
 
     // AArch64 AAPCS64: x19-x28 are the general-purpose callee-saved bank.
     const arm64 = canonical.match(/^x(\d+)$/);
@@ -516,6 +517,12 @@ export class ArchModel {
     if (!name) return 64;
     return this.registerSizes.get(name) ??
       ArchModel.fallbackRegisterSize(name);
+  }
+
+  /** BPF's register roles distinguish it from ARM's numbered registers. */
+  isBpf(): boolean {
+    return this.hasRegisterProfile && this.stackRegs.has("r10") &&
+      this.primaryReturnRegs.has("r0") && this.argRegs[0] === "r1";
   }
 
   getRegisterSizes(): Map<string, number> {

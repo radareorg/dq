@@ -27,6 +27,7 @@ import {
   ArrayAccessExpr,
   BinaryExpr,
   CallExpr,
+  CastExpr,
   ConditionalExpr,
   ConstExpr,
   EnumConstExpr,
@@ -144,6 +145,16 @@ export class ExprMapper {
       return this.unknownEffect(`${expr.reason}${tokens}${source}`);
     }
     if (expr instanceof ConversionExpression) {
+      if (/^u?int(?:8|16|32|64)_t$/.test(expr.operation)) {
+        return new CastExpr(
+          range,
+          TypeInfo.integer(
+            Number(expr.operation.match(/\d+/)![0]),
+            !expr.operation.startsWith("u"),
+          ) as any,
+          this.mapExpr(expr.value),
+        );
+      }
       const args = [this.mapExpr(expr.value)];
       if (expr.size) args.push(this.mapExpr(expr.size));
       return new CallExpr(

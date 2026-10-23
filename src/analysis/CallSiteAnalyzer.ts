@@ -1,3 +1,4 @@
+import { recoverSolanaRustCall } from "../semantics/Solana.ts";
 // src/analysis/CallSiteAnalyzer.ts
 // Recovers typed callsite facts before high-level AST instruction mapping.
 
@@ -178,9 +179,10 @@ export class CallSiteAnalyzer {
         fact.returnValue.returnStorage = fact.returnStorage;
       }
       if (this.ctx.sourceLanguage === "rust") {
-        const recovered = recoverRustPrint(this.ctx, inst, fact.target);
+        const recovered = recoverRustPrint(this.ctx, inst, fact.target) ??
+          recoverSolanaRustCall(this.ctx, inst, fact.target, fact.args);
         if (recovered) {
-          fact.rustPrint = recovered;
+          fact.rustCall = recovered;
         }
       }
       const virtualCall = this.recoverCPlusPlusVirtualCall(inst, fact.args);

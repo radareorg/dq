@@ -46,8 +46,8 @@ export interface CallSiteFact {
   /** Original target/args stay intact when ABI callable lifting is disabled. */
   callable?: CallableCallFact;
   returnValue?: CallExpr;
-  /** Proved Rust formatting invocation; original machine target/args stay intact. */
-  rustPrint?: CallExpr;
+  /** Proved Rust invocation; original machine target/args stay intact. */
+  rustCall?: CallExpr;
   confidence: CallSiteConfidence;
   provenance: CallSiteProvenance[];
   /** Addresses of instructions whose value was folded into the arguments. */

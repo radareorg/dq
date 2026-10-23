@@ -477,6 +477,11 @@ export class CallArgRecovery {
 
   private calleeSignature(callInst: IRInstruction | undefined): any {
     if (!callInst) return undefined;
+    const target = (callInst as any).callTarget;
+    if (typeof target === "string" && target) {
+      const signature = this.r2?.getCallableSignature?.(target);
+      if (signature) return signature;
+    }
     const displayOperands = (callInst as any).displayOperands;
     const operand = Array.isArray(displayOperands) && displayOperands.length > 0
       ? displayOperands[0]

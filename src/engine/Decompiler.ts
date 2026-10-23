@@ -1,3 +1,7 @@
+import {
+  normalizeBpfIntegerWidths,
+  recoverBpfUnalignedLoads,
+} from "../semantics/Bpf.ts";
 import { isInlineSyscall } from "../arch/Syscalls.ts";
 import { Radare2Client } from "../r2/Radare2Client.ts";
 import { Structurer } from "../analysis/Structurer.ts";
@@ -208,7 +212,13 @@ export function decompileFunction(
     structLayoutsFrom(r2Client.getStructsJson?.()),
   );
   if (irFn.javascriptVm === "hermes") recoverHermesForIn(astFn.body);
-  if (lang === "rust") recoverRustLoopCopies(astFn, arch);
+  if (lang === "rust") {
+    recoverRustLoopCopies(astFn, arch);
+    if (arch.isBpf()) {
+      normalizeBpfIntegerWidths(astFn);
+      recoverBpfUnalignedLoads(astFn);
+    }
+  }
   let valaBindings: ValaBindings | undefined;
   if (lang === "vala") {
     const path = GlobalConfig.getString("vala.gir");

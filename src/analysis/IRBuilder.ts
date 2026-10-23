@@ -1,3 +1,4 @@
+import { liftBpfBranch } from "../semantics/Bpf.ts";
 import { isInlineSyscall } from "../arch/Syscalls.ts";
 // src/analysis/IRBuilder.ts
 // -----------------------------------------------------------------------------
@@ -227,7 +228,8 @@ export class IRBuilder {
     const fn = new IRFunction(
       displayName,
       addr,
-      this.returnTypeFromR2(signature),
+      this.returnTypeFromR2(signature) ??
+        (this.arch.isBpf() ? TypeInfo.integer(64, false) : undefined),
     );
     fn.javascriptVm = signature?.reflowJavaScriptVm;
     fn.callsPreserveRegisters = this.isDalvik;
@@ -390,7 +392,12 @@ export class IRBuilder {
             constantHint,
           )
           : undefined;
-        if (dalvikExpr) {
+        const bpfBranch = this.arch.isBpf()
+          ? liftBpfBranch(insInfo)
+          : undefined;
+        if (bpfBranch) {
+          inst.expr = bpfBranch;
+        } else if (dalvikExpr) {
           inst.expr = dalvikExpr;
           this.log.debug(
             `Dalvik lift for ${inst.addr.toString(16)}: ${dalvikExpr}`,
