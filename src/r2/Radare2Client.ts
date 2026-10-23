@@ -25,6 +25,7 @@ import { R2Pipe } from "../r2pipe.ts";
 declare var r2: R2Pipe;
 // import * as r2pipe from "../r2pipe.ts";
 import { Logger } from "../utils/Logger.ts";
+import { rustScalarType, rustSymbolName } from "../semantics/RustTypes.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import {
   isJNIExportName,
@@ -667,7 +668,8 @@ export class Radare2Client implements Radare2Interface {
 
   /** Preserve address-bound source parameters omitted by machine liveness. */
   private overlayNativeSourceSignature(addr: number, signature: any): any {
-    if (!/^(?:c|c\+\+|cpp|cxx|objc|objective-c)$/i.test(this.getBinLang())) {
+    const language = this.getBinLang();
+    if (!/^(?:c|c\+\+|cpp|cxx|objc|objective-c|rust)$/i.test(language)) {
       return signature;
     }
     const rows = this.cmdJson(`afij @ 0x${addr.toString(16)}`);
@@ -682,24 +684,38 @@ export class Radare2Client implements Radare2Interface {
         : nativeSourcePrototype(row, addr);
     if (!source) return signature;
     const bits = Number(this.cmdJson("ij")?.bin?.bits);
+    const rust = language === "rust";
+    const rustSupported = (name: string, result = false): boolean => {
+      const type = rustScalarType(name, bits);
+      return !!type &&
+        (result && type.name === "void" || type.size > 0 && type.size <= bits);
+    };
     if (
-      !nativePrototypeGprTypes(
-        source,
-        bits,
-        (name) => this.getTypeAlias(name),
-        (name) => this.getBaseTypeSizes().get(name),
-      )
+      !(rust
+        ? rustSupported(source.ret, true) &&
+          source.args.every((a) => rustSupported(a.type))
+        : nativePrototypeGprTypes(
+          source,
+          bits,
+          (name) => this.getTypeAlias(name),
+          (name) => this.getBaseTypeSizes().get(name),
+        ))
     ) return signature;
     const registers = this.getCallConventionRegs(addr)?.args;
     if (!registers || source.args.length > registers.length) return signature;
     return {
       ...(signature || {}),
       name: source.name,
-      ret: source.ret,
+      ret: rust ? rustScalarType(source.ret, bits)!.name : source.ret,
       argc: source.args.length,
-      args: source.args.map((arg, index) => ({ ...arg, cc: registers[index] })),
+      args: source.args.map((arg, index) => ({
+        ...arg,
+        ...(rust ? { type: rustScalarType(arg.type, bits)!.name } : {}),
+        cc: registers[index],
+      })),
       reflowExactSignature: true,
       reflowNativeSourceSignature: true,
+      ...(rust ? { reflowDisplayName: row?.name ?? source.name } : {}),
     };
   }
 
@@ -1535,6 +1551,8 @@ export class Radare2Client implements Radare2Interface {
   /** Fetch a callee's prototype via `afcfj <name>` (calling-convention view). */
   getCallableSignature(name: string): any {
     if (!name) return null;
+    const rust = this.rustFunctionType(name);
+    if (rust) return { ...rust, return: rust.ret };
     const csharp = parseCSharpMethodSignature(name);
     if (csharp) {
       return {
@@ -2149,9 +2167,40 @@ export class Radare2Client implements Radare2Interface {
     return key ? this._functionTypeMap.get(key) : undefined;
   }
 
+  /** Rust's qualified symbol and DWARF's C-safe type key are different names. */
+  private rustFunctionType(name: string): any {
+    if (
+      this.getBinLang() !== "rust" ||
+      !/^(?:(?:sym|dbg)\.)?[A-Za-z_][A-Za-z0-9_:]*$/.test(name)
+    ) return undefined;
+    const addr = this.resolveAddress(name);
+    if (addr === null || addr <= 0) return undefined;
+    const source = this.addressLinkedFunctionType(addr);
+    if (
+      !source || typeof source.ret !== "string" ||
+      !Array.isArray(source.args) ||
+      !source.args.every((a: any) => typeof a?.type === "string")
+    ) return undefined;
+    const bits = Number(this.cmdJson("ij")?.bin?.bits);
+    if (bits !== 32 && bits !== 64) return undefined;
+    const ret = rustScalarType(source.ret, bits);
+    const types = source.args.map((a: any) => rustScalarType(a.type, bits));
+    if (
+      !ret || ret.size > bits ||
+      types.some((t: any) => !t || t.size === 0 || t.size > bits)
+    ) return undefined;
+    const args = source.args.map((a: any, index: number) => ({
+      ...a,
+      type: types[index]!.name,
+    }));
+    return { ...source, name: rustSymbolName(name), ret: ret.name, args };
+  }
+
   /** Lookup a function type by name (using loaded tfj). */
   getFunctionType(name: string | number): any {
     if (typeof name === "string") {
+      const rust = this.rustFunctionType(name);
+      if (rust) return rust;
       const java = parseJavaMethodDescriptor(name);
       if (java) {
         // Call flavour (static versus receiver-based) lives on the invoke

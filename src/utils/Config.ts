@@ -51,6 +51,7 @@ export class Config {
       "objc",
       "python",
       "swift",
+      "rust",
       "dart",
       "java",
       "kotlin",

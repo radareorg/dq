@@ -2,6 +2,7 @@ import { CCodeGenerator } from "./CCodeGenerator.ts";
 import { ObjectiveCCodeGenerator } from "./ObjectiveCCodeGenerator.ts";
 import { PythonCodeGenerator } from "./PythonCodeGenerator.ts";
 import { SwiftCodeGenerator } from "./SwiftCodeGenerator.ts";
+import { RustCodeGenerator } from "./RustCodeGenerator.ts";
 import { DartCodeGenerator } from "./DartCodeGenerator.ts";
 import { JavaCodeGenerator } from "./JavaCodeGenerator.ts";
 import { KotlinCodeGenerator } from "./KotlinCodeGenerator.ts";
@@ -44,6 +45,7 @@ const RENDERERS: Record<
   objc: (humanize) => new ObjectiveCCodeGenerator(humanize),
   python: () => new PythonCodeGenerator(),
   swift: (humanize) => new SwiftCodeGenerator(humanize),
+  rust: (humanize) => new RustCodeGenerator(humanize),
   dart: (humanize, client) =>
     new DartCodeGenerator(
       humanize,
@@ -81,7 +83,17 @@ export function createRenderer(
 ): CodeGenerator {
   const lang = normalizeLanguage(language);
   const humanize = GlobalConfig.getBoolean("humanize") ??
-    ["swift", "dart", "java", "kotlin", "javascript", "csharp", "cpp", "vala"]
+    [
+      "swift",
+      "rust",
+      "dart",
+      "java",
+      "kotlin",
+      "javascript",
+      "csharp",
+      "cpp",
+      "vala",
+    ]
       .includes(lang);
   const create = Object.prototype.hasOwnProperty.call(RENDERERS, lang)
     ? RENDERERS[lang]

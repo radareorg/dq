@@ -20,6 +20,7 @@ import {
   UnaryOpExpression,
 } from "../ir/IR.ts";
 import { recoverSwiftCallable } from "../semantics/SwiftCallable.ts";
+import { recoverRustPrint } from "../semantics/RustFormatting.ts";
 import { recoverNativeCallable } from "../semantics/CallableNative.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import type { CallableRecoveryContext } from "./CallableRecovery.ts";
@@ -75,6 +76,7 @@ const PRINTF_FORMAT_INDEX: Record<string, number> = {
 };
 
 export interface CallSiteAnalyzerContext {
+  sourceLanguage?: string;
   r2?: Radare2Interface;
   currentInsts: IRInstruction[];
   localVarMap: StackSlotNameMap;
@@ -174,6 +176,12 @@ export class CallSiteAnalyzer {
       }
       if (fact.returnStorage) {
         fact.returnValue.returnStorage = fact.returnStorage;
+      }
+      if (this.ctx.sourceLanguage === "rust") {
+        const recovered = recoverRustPrint(this.ctx, inst, fact.target);
+        if (recovered) {
+          fact.rustPrint = recovered;
+        }
       }
       const virtualCall = this.recoverCPlusPlusVirtualCall(inst, fact.args);
       if (virtualCall) {

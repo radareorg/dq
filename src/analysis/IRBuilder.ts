@@ -48,6 +48,7 @@ import {
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { foldIntegerBinary, foldIntegerUnary } from "../ir/ConstantFolding.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
+import { rustScalarType } from "../semantics/RustTypes.ts";
 import { jniTypeInfo } from "../semantics/JNI.ts";
 import {
   type DalvikOp,
@@ -676,6 +677,10 @@ export class IRBuilder {
 
   /** Preserve JNI typedef semantics before falling back to ordinary C types. */
   private signatureTypeInfo(type: unknown): TypeInfo | undefined {
+    if (this.sourceLanguage === "rust" && typeof type === "string") {
+      const rust = rustScalarType(type, this.arch.stackSlotSize() * 8);
+      if (rust) return rust;
+    }
     // Parenthesized code-pointer declarators cannot be reconstructed by
     // counting stars: that changes long (*)(long) into long ()(long) *.
     if (typeof type === "string" && /\(\s*[*^]+\s*\)\s*\(/.test(type)) {

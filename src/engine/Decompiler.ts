@@ -19,6 +19,7 @@ import {
 } from "../semantics/SwiftABI.ts";
 import { isJNIType, jniPrototype, jniTypeInfo } from "../semantics/JNI.ts";
 import { recoverValaSemantics } from "../semantics/Vala.ts";
+import { recoverRustLoopCopies } from "../semantics/Rust.ts";
 import {
   safeValaGirPath,
   safeValaVapiPath,
@@ -207,6 +208,7 @@ export function decompileFunction(
     structLayoutsFrom(r2Client.getStructsJson?.()),
   );
   if (irFn.javascriptVm === "hermes") recoverHermesForIn(astFn.body);
+  if (lang === "rust") recoverRustLoopCopies(astFn, arch);
   let valaBindings: ValaBindings | undefined;
   if (lang === "vala") {
     const path = GlobalConfig.getString("vala.gir");
