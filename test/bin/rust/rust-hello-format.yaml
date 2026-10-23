@@ -1,0 +1,10 @@
+binary: rust-hello-format-darwin-arm64
+function: 0x10000090c
+lang: rust
+checks:
+  - has: "fn main()"
+  - has: 'println!("Hello, {}!", "world")'
+  - has: 'println!("answer = 42")'
+  - lacks: "_print("
+  - lacks: "global."
+  - lacks: "unimplemented!"

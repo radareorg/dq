@@ -1,0 +1,12 @@
+binary: rust-loop-functions-darwin-arm64
+function: 0x10000090c
+lang: rust
+checks:
+  - has: "fn run(limit: i32)"
+  - has: 'println!("item {}",'
+  - matches: '\bstep\([^,]*\)'
+  - matches: '\b(loop|while)\b'
+  - lacks: "limit < limit"
+  - lacks: "-> i64"
+  - lacks: "_print("
+  - lacks: "unimplemented!"

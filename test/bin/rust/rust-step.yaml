@@ -1,0 +1,7 @@
+binary: rust-loop-functions-darwin-arm64
+function: 0x1000009b8
+lang: rust
+checks:
+  - has: "fn step(value: i32) -> i32"
+  - matches: 'return \(value \+ 1\);'
+  - lacks: "i64"

@@ -1,0 +1,9 @@
+binary: rust-hello-darwin-arm64
+function: 0x10000090c
+lang: rust
+checks:
+  - has: "fn main()"
+  - has: 'println!("Hello, world!")'
+  - lacks: "argc"
+  - lacks: "_print("
+  - lacks: "unimplemented!"

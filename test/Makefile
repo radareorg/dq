@@ -12,7 +12,7 @@
 #
 # See README.md in this directory for the YAML spec format.
 
-.PHONY: all test unit integration script-build script-types vala-runtime show update add bins check-r2 clean
+.PHONY: all test unit integration script-build script-types vala-runtime rust-runtime show update add bins check-r2 clean
 
 DENO ?= deno
 R2 ?= r2
@@ -39,6 +39,9 @@ integration: check-r2 script-build
 
 vala-runtime: check-r2
 	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-vala.ts
+
+rust-runtime: check-r2
+	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-rust.ts
 
 show: check-r2 script-build
 	@$(DENO) run --allow-read --allow-write --allow-run --allow-env harness/run.ts --show $(FILTER)

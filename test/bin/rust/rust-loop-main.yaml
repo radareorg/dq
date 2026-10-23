@@ -1,0 +1,9 @@
+binary: rust-loop-functions-darwin-arm64
+function: 0x10000098c
+lang: rust
+checks:
+  - has: "fn main()"
+  - has: "run("
+  - has: "3"
+  - lacks: "argc"
+  - lacks: "->"
