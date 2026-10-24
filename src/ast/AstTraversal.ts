@@ -42,37 +42,60 @@ const CHILD_KEYS: Partial<Record<AstKind, string[]>> = {
   [AstKind.Deref]: ["expr"],
   [AstKind.Conditional]: ["condition", "whenTrue", "whenFalse"],
 };
+const NO_CHILD_KEYS: readonly string[] = [];
 
 type ChildSlot = [Record<string | number, any>, string | number];
 function childSlots(node: AstNode): ChildSlot[] {
   const source = node as any;
   const slots: ChildSlot[] = [];
-  for (const key of CHILD_KEYS[node.kind] ?? []) {
+  for (const key of CHILD_KEYS[node.kind] ?? NO_CHILD_KEYS) {
     const value = source[key];
     if (Array.isArray(value)) {
-      value.forEach((_, index) => slots.push([value, index]));
-    } else slots.push([source, key]);
+      for (let index = 0, length = value.length; index < length; index++) {
+        if (value[index] instanceof AstNode) slots.push([value, index]);
+      }
+    } else if (value instanceof AstNode) slots.push([source, key]);
   }
   if (node.kind === AstKind.Try) {
-    for (const clause of source.catchClauses) slots.push([clause, "body"]);
+    for (const clause of source.catchClauses) {
+      if (clause.body instanceof AstNode) slots.push([clause, "body"]);
+    }
   }
-  return slots.filter(([parent, key]) => parent[key] instanceof AstNode);
+  // Keep a snapshot of slots, not values: callbacks may replace a later child,
+  // but children appended after this snapshot are not part of this walk.
+  return slots;
 }
 
 export function astChildren(node: AstNode): AstNode[] {
-  return childSlots(node).map(([parent, key]) => parent[key]);
+  const source = node as any;
+  const children: AstNode[] = [];
+  for (const key of CHILD_KEYS[node.kind] ?? NO_CHILD_KEYS) {
+    const value = source[key];
+    if (Array.isArray(value)) {
+      for (let index = 0, length = value.length; index < length; index++) {
+        if (value[index] instanceof AstNode) children.push(value[index]);
+      }
+    } else if (value instanceof AstNode) children.push(value);
+  }
+  if (node.kind === AstKind.Try) {
+    for (const clause of source.catchClauses) {
+      if (clause.body instanceof AstNode) children.push(clause.body);
+    }
+  }
+  return children;
 }
 
 /** Direct mutable statement lists owned by one structural node. */
 export function childStatementLists(node: AstNode): AstNode[][] {
   if (node.kind === AstKind.Block) return [(node as any).statements];
-  return astChildren(node).flatMap((child) =>
-    child.kind === AstKind.Block
-      ? [(child as any).statements]
-      : child.kind === AstKind.SwitchCase
-      ? [(child as any).body.statements]
-      : []
-  );
+  const lists: AstNode[][] = [];
+  for (const child of astChildren(node)) {
+    if (child.kind === AstKind.Block) lists.push((child as any).statements);
+    else if (child.kind === AstKind.SwitchCase) {
+      lists.push((child as any).body.statements);
+    }
+  }
+  return lists;
 }
 
 export function walkAst(
@@ -236,7 +259,16 @@ export function variableReads(
 export function variableReadNames(
   root: AstNode | readonly AstNode[] | undefined,
 ): Set<string> {
-  return new Set(variableReads(root).map((read) => read.name));
+  const names = new Set<string>();
+  walkAst(root, (node, parent, key) => {
+    if (
+      node instanceof VarRefExpr &&
+      !((parent as AstNode)?.kind === AstKind.Assignment && key === "target")
+    ) {
+      names.add(node.name);
+    }
+  });
+  return names;
 }
 
 export function replaceVariableReads(

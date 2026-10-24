@@ -1,4 +1,5 @@
 import {
+  astChildren,
   childStatementLists,
   containsCall,
   countAst,
@@ -6,6 +7,7 @@ import {
   replaceVariableReads,
   rewriteExpressions,
   someAst,
+  variableReadNames,
   variableReads,
   variableWrite,
   visitAst,
@@ -15,6 +17,7 @@ import {
   ArrayAccessExpr,
   AssignmentNode,
   AstKind,
+  type AstNode,
   BinaryExpr,
   BlockNode,
   BreakNode,
@@ -194,4 +197,127 @@ assert(
   variableReads(replaceRoot, "replaceMe").length === 0 &&
     variableReads(replaceRoot, "keepMe").length === 1 &&
     countAst(replaceRoot, (node) => node.kind === AstKind.Const) === 1,
+);
+
+const sparseArgs: AstNode[] = [];
+const firstArg = new ConstExpr(range, 2);
+const lastArg = new ConstExpr(range, 3);
+sparseArgs[1] = firstArg;
+sparseArgs[3] = { kind: AstKind.Const } as AstNode;
+sparseArgs[5] = lastArg;
+const orderedCall = new CallExpr(range, "ordered", sparseArgs);
+orderedCall.callee = new VarRefExpr(range, "callee");
+orderedCall.receiver = new VarRefExpr(range, "receiver");
+const directChildren = astChildren(orderedCall);
+assert(
+  "direct children preserve schema order and exclude array holes and nonnodes",
+  directChildren.length === 4 &&
+    directChildren[0] === orderedCall.callee &&
+    directChildren[1] === orderedCall.receiver &&
+    directChildren[2] === firstArg && directChildren[3] === lastArg,
+);
+directChildren.pop();
+assert(
+  "direct-child results do not expose the source argument array",
+  orderedCall.args[5] === lastArg && astChildren(orderedCall).length === 4,
+);
+const argumentKeys: Array<string | number | undefined> = [];
+walkAst(orderedCall, (node, parent, key) => {
+  if (node === firstArg || node === lastArg) {
+    assert(
+      "argument callbacks retain their array parent",
+      parent === sparseArgs,
+    );
+    argumentKeys.push(key);
+  }
+});
+assert(
+  "array callback keys retain original indices across holes and nonnodes",
+  argumentKeys.join(",") === "1,5",
+);
+
+const tryChildren = astChildren(protectedRegion);
+const tryLists = childStatementLists(protectedRegion);
+assert(
+  "try children retain ordinary blocks before clause bodies",
+  tryChildren[0] === protectedRegion.tryBlock &&
+    tryChildren[1] === protectedRegion.catchBlock &&
+    tryChildren[2] === protectedRegion.finallyBlock &&
+    tryChildren[3] === protectedRegion.catchClauses[0].body &&
+    tryLists.every((statements, index) =>
+      statements === (tryChildren[index] as BlockNode).statements
+    ),
+);
+let clauseParentSeen = false;
+walkAst(protectedRegion, (node, parent, key) => {
+  if (node === protectedRegion.catchClauses[0].body) {
+    clauseParentSeen = parent === protectedRegion.catchClauses[0] &&
+      key === "body";
+  }
+});
+assert("catch-clause callbacks retain the clause parent", clauseParentSeen);
+
+const firstChild = new ConstExpr(range, 1);
+const replacedChild = new ConstExpr(range, 2);
+const replacementChild = new ConstExpr(range, 3);
+const parentAppend = new ConstExpr(range, 4);
+const childAppend = new ConstExpr(range, 5);
+const mutableBlock = new BlockNode(range, [firstChild, replacedChild]);
+const walked: AstNode[] = [];
+walkAst(mutableBlock, (node) => {
+  walked.push(node);
+  if (node === mutableBlock) mutableBlock.statements.push(parentAppend);
+  if (node === firstChild) {
+    mutableBlock.statements[1] = replacementChild;
+    mutableBlock.statements.push(childAppend);
+  }
+});
+assert(
+  "walks include parent edits, reread scheduled slots and omit later appends",
+  walked.length === 4 && walked[0] === mutableBlock &&
+    walked[1] === firstChild && walked[2] === replacementChild &&
+    walked[3] === parentAppend,
+);
+const rewriteLeft = new ConstExpr(range, 6);
+const rewriteRight = new ConstExpr(range, 7);
+const rewriteReplacement = new ConstExpr(range, 8);
+const rewriteRoot = new BinaryExpr(
+  range,
+  BinaryOperator.Add,
+  rewriteLeft,
+  rewriteRight,
+);
+const rewritten: AstNode[] = [];
+rewriteExpressions(rewriteRoot, (node) => {
+  rewritten.push(node);
+  if (node === rewriteLeft) rewriteRoot.right = rewriteReplacement;
+  return node;
+});
+assert(
+  "post-order rewrites observe later sibling replacements before the parent",
+  rewritten.length === 3 && rewritten[0] === rewriteLeft &&
+    rewritten[1] === rewriteReplacement && rewritten[2] === rewriteRoot,
+);
+
+const readsInOrder = new BlockNode(range, [
+  new AssignmentNode(
+    range,
+    new VarRefExpr(range, "destination"),
+    new BinaryExpr(
+      range,
+      BinaryOperator.Add,
+      new VarRefExpr(range, "source"),
+      new VarRefExpr(range, "source"),
+    ),
+  ),
+  new AssignmentNode(
+    range,
+    new MemExpr(range, new VarRefExpr(range, "address")),
+    new VarRefExpr(range, "destination"),
+  ),
+]);
+assert(
+  "read names deduplicate in encounter order and retain store-address reads",
+  [...variableReadNames(readsInOrder)].join(",") ===
+    "source,address,destination",
 );
