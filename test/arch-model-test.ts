@@ -66,6 +66,77 @@ assert(
     !overlappingViews.overlappingRegisters("rax").has("invalid_width") &&
     !overlappingViews.overlappingRegisters("rax").has("invalid_end"),
 );
+const returnedOverlaps = overlappingViews.overlappingRegisters("ah");
+returnedOverlaps.clear();
+returnedOverlaps.add("invented");
+assert(
+  "mutating returned overlaps cannot change profile facts",
+  overlappingViews.overlappingRegisters("ah").has("rax") &&
+    !overlappingViews.overlappingRegisters("ah").has("invented"),
+);
+
+const unsortedViews = ArchModel.fromRegisterProfile({
+  reg_info: [
+    { name: "tail", size: 16, offset: 24, type_str: "gpr" },
+    { name: "head", size: 16, offset: 0, type_str: "gpr" },
+    { name: "middle", size: 24, offset: 8, type_str: "gpr" },
+    { name: "adjacent", size: 8, offset: 40, type_str: "gpr" },
+    { name: "other_bank", size: 64, offset: 0, type_str: "fpu" },
+    { name: "head_alias", aliases: ["head"] },
+  ],
+});
+assert(
+  "unsorted range overlaps retain profile order after explicit aliases",
+  [...unsortedViews.overlappingRegisters("middle")].join(",") ===
+    "middle,tail,head",
+);
+assert(
+  "overlap indexing does not join transitively overlapping ranges",
+  [...unsortedViews.overlappingRegisters("head")].join(",") ===
+      "head_alias,head,middle" &&
+    [...unsortedViews.overlappingRegisters("tail")].join(",") ===
+      "tail,middle",
+);
+assert(
+  "an alias without a range does not inherit physical overlap evidence",
+  [...unsortedViews.overlappingRegisters("head_alias")].join(",") ===
+    "head_alias,head",
+);
+
+const conventionProfile = {
+  reg_info: [
+    { name: "x4", size: 64, offset: 0, type_str: "gpr" },
+    { name: "x5", size: 64, offset: 64, type_str: "gpr" },
+    { name: "x6", size: 64, offset: 128, type_str: "gpr" },
+  ],
+};
+const conventionViews = ArchModel.fromRegisterProfile(conventionProfile);
+assert(
+  "profile overlaps initially exclude absent calling-convention aliases",
+  !conventionViews.overlappingRegisters("x4").has("w4") &&
+    !conventionViews.overlappingRegisters("x5").has("w5") &&
+    !conventionViews.overlappingRegisters("x6").has("w6"),
+);
+conventionViews.applyCallingConvention(["x4"], "x6", "x5");
+conventionViews.clearArgumentRegisters();
+assert(
+  "overlap queries retain calling-convention argument, return and self aliases",
+  conventionViews.overlappingRegisters("x4").has("w4") &&
+    conventionViews.overlappingRegisters("x5").has("w5") &&
+    conventionViews.overlappingRegisters("x6").has("w6"),
+);
+assert(
+  "calling-convention aliases do not leak between architecture models",
+  !ArchModel.fromRegisterProfile(conventionProfile)
+    .overlappingRegisters("x4").has("w4"),
+);
+assert(
+  "overlaps without profile ranges retain name-based fallbacks",
+  [...ArchModel.fromRegisterProfile().overlappingRegisters("rax")].join(",") ===
+      "rax,eax" &&
+    [...conventionViews.overlappingRegisters("unknown")].join(",") ===
+      "unknown",
+);
 
 const arm64Profile = {
   alias_info: [

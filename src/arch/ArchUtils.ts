@@ -105,6 +105,7 @@ export class ArchModel {
     end: number;
     bank: string;
   }>();
+  private registerOverlaps = new Map<string, string[]>();
   private selfReg: string | undefined;
   private hasRegisterProfile = false;
   private diagnostics: string[] = [];
@@ -227,7 +228,45 @@ export class ArchModel {
       }
     }
 
+    model.initRegisterOverlaps();
     return model;
+  }
+
+  /** Index physical overlaps once; calling-convention aliases remain separate. */
+  private initRegisterOverlaps(): void {
+    const ranges = [...this.registerRanges].map(([name, range], order) => ({
+      name,
+      ...range,
+      order,
+      overlaps: [] as number[],
+    }));
+    const byBank = new Map<string, typeof ranges>();
+    for (const range of ranges) {
+      const bank = byBank.get(range.bank) ?? [];
+      bank.push(range);
+      byBank.set(range.bank, bank);
+    }
+    for (const bank of byBank.values()) {
+      bank.sort((left, right) => left.start - right.start);
+      for (let i = 0; i < bank.length; i++) {
+        const range = bank[i];
+        for (let j = i + 1; j < bank.length; j++) {
+          const other = bank[j];
+          if (other.start >= range.end) break;
+          range.overlaps.push(other.order);
+          other.overlaps.push(range.order);
+        }
+      }
+    }
+    for (const range of ranges) {
+      // Preserve profile order independently of the sorted interval search.
+      this.registerOverlaps.set(
+        range.name,
+        range.overlaps.sort((left, right) => left - right).map((order) =>
+          ranges[order].name
+        ),
+      );
+    }
   }
 
   private static unknown(reason: string): ArchModel {
@@ -429,13 +468,8 @@ export class ArchModel {
   /** Storage overlap does not imply equivalent views (for example AL/AH). */
   overlappingRegisters(regName: string): Set<string> {
     const overlaps = this.aliasesOf(regName);
-    const range = this.registerRanges.get(regName);
-    if (!range) return overlaps;
-    for (const [name, other] of this.registerRanges) {
-      if (
-        range.bank === other.bank && range.start < other.end &&
-        other.start < range.end
-      ) overlaps.add(name);
+    for (const name of this.registerOverlaps.get(regName) ?? []) {
+      overlaps.add(name);
     }
     return overlaps;
   }
