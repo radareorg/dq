@@ -151,12 +151,35 @@ export class Radare2Client implements Radare2Interface {
   getFunctions(): FunctionInfo[] {
     this.log.info("Fetching functions: aflj");
     const list = this.cmdJson("aflj") || [];
-    return list.map((f: any) => ({
+    return list.map((f: any) => this.functionInfo(f));
+  }
+
+  private functionInfo(f: any): FunctionInfo {
+    return {
       name: f.name,
       addr: f.addr,
       size: f.size,
-      callconv: f.callconv || f.callconv_name || "unknown",
-    }));
+      callconv: f.callconv || f.callconv_name || f.calltype || "unknown",
+    };
+  }
+
+  private functionInfoAt(addr: number): any[] {
+    const cache = this.cache.functionInfo;
+    if (!cache.has(addr)) {
+      const rows = this.cmdJson(`afij @ 0x${addr.toString(16)}`);
+      cache.set(addr, Array.isArray(rows) ? rows : []);
+    }
+    return cache.get(addr)!;
+  }
+
+  getFunctionAt(addr: number): FunctionInfo | undefined {
+    if (!Number.isSafeInteger(addr) || addr < 0) return undefined;
+    const rows = this.functionInfoAt(addr).filter((f: any) =>
+      Number.isSafeInteger(f?.addr) && f.addr >= 0 && typeof f.name === "string"
+    );
+    // afij checks actual block membership, including discontiguous functions.
+    const row = rows.find((f: any) => f.addr === addr) ?? rows[0];
+    return row ? this.functionInfo(row) : undefined;
   }
 
   /**
@@ -677,7 +700,7 @@ export class Radare2Client implements Radare2Interface {
     if (!/^(?:c|c\+\+|cpp|cxx|objc|objective-c|rust)$/i.test(language)) {
       return signature;
     }
-    const rows = this.cmdJson(`afij @ 0x${addr.toString(16)}`);
+    const rows = this.functionInfoAt(addr);
     const row = Array.isArray(rows) ? rows[0] : undefined;
     const linked = this.addressLinkedFunctionType(addr);
     const source: NativeSourcePrototype | undefined =
@@ -1614,7 +1637,7 @@ export class Radare2Client implements Radare2Interface {
     ) return undefined;
     const addr = this.resolveAddress(name);
     if (addr === null) return undefined;
-    const rows = this.cmdJson(`afij @ 0x${addr.toString(16)}`);
+    const rows = this.functionInfoAt(addr);
     const row = Array.isArray(rows) ? rows[0] : undefined;
     if (row?.addr !== addr || !(row.size > 0)) return undefined;
     const inputs = this.getEsilFunctionAccess(addr)?.I;

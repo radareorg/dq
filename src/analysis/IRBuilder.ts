@@ -118,35 +118,43 @@ export class IRBuilder {
     return this.r2.getNamedTypeSizes?.() ?? this.namedTypeSizes;
   }
 
-  private functions(): FunctionInfo[] {
-    this.r2.analyzeAll();
-    this.init();
-    return this.r2.getFunctions();
+  private functionLookup(): (address: number) => FunctionInfo | undefined {
+    if (this.r2.getFunctionAt) {
+      return (address) => this.r2.getFunctionAt!(address);
+    }
+    const functions = this.r2.getFunctions();
+    return (address) =>
+      functions.find((f) => f.addr === address) ??
+        functions.find((f) =>
+          address >= f.addr && address < f.addr + (f.size || 0)
+        );
   }
 
-  private functionAt(
-    address: number,
-    functions: FunctionInfo[],
-  ): FunctionInfo | undefined {
-    return functions.find((f) => f.addr === address) ??
-      functions.find((f) =>
-        address >= f.addr && address < f.addr + (f.size || 0)
-      );
+  /** Resolve targets before lifting; legacy adapters may only expose enumeration. */
+  private selectFunctions(addresses?: readonly number[]): FunctionInfo[] {
+    this.r2.analyzeAll();
+    if (addresses === undefined) return this.r2.getFunctions();
+    const lookup = this.functionLookup();
+    const resolved = new Map<number, FunctionInfo | undefined>();
+    return addresses.map((address) => {
+      if (!resolved.has(address)) {
+        resolved.set(address, lookup(address));
+      }
+      const fn = resolved.get(address);
+      if (!fn) {
+        throw Error(
+          `No function found containing address 0x${address.toString(16)}`,
+        );
+      }
+      return fn;
+    });
   }
 
   /** Resolve a complete selection once, then lift its functions on demand. */
   *buildProgramIR(addresses?: readonly number[]): IterableIterator<IRFunction> {
     if (addresses?.length === 0) return;
-    const functions = this.functions();
-    const selected = addresses?.map((address) => {
-      const f = this.functionAt(address, functions);
-      if (!f) {
-        throw Error(
-          `No function found containing address 0x${address.toString(16)}`,
-        );
-      }
-      return f;
-    }) ?? functions;
+    const selected = this.selectFunctions(addresses);
+    this.init();
     const seen = new Set<number>();
     for (const f of selected) {
       if (seen.has(f.addr)) continue;
@@ -163,8 +171,11 @@ export class IRBuilder {
    * Useful for decompiling only the function at the current seek.
    */
   buildIRForFunctionAt(address: number): IRFunction | null {
-    const f = this.functionAt(address, this.functions());
-    return f ? this.buildFunction(f.name, f.addr, f.callconv) : null;
+    this.r2.analyzeAll();
+    const f = this.functionLookup()(address);
+    if (!f) return null;
+    this.init();
+    return this.buildFunction(f.name, f.addr, f.callconv);
   }
 
   /**

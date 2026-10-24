@@ -118,6 +118,13 @@ function session(label: string, wordBits: number) {
           },
         );
       }
+      if (command.startsWith("afij @ ")) {
+        return JSON.stringify(
+          [0x1000, 0x2000].filter((entry) =>
+            address >= entry && address < entry + 4
+          ).map((addr) => ({ name: state.name, addr, size: 4 })),
+        );
+      }
       if (command.startsWith("aft ")) {
         state.signatureMissing = false;
         state.wordBits = 24;

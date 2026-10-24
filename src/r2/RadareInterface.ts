@@ -184,6 +184,9 @@ export interface Radare2Interface {
    */
   getFunctions(): FunctionInfo[];
 
+  /** Exact entry preferred among functions containing the address (`afij`). */
+  getFunctionAt?(addr: number): FunctionInfo | undefined;
+
   /**
    * Fetch the control-flow graph of a function (`agfj @ addr`).
    * @param addr Function start address.

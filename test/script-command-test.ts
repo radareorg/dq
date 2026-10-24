@@ -46,12 +46,20 @@ const targets: Record<string, number> = {
     }
     if (command === "e scr.color") return "0";
     if (command.startsWith("%")) return "";
-    if (command === "aflj") {
-      return JSON.stringify([
+    if (command === "aflj" || command.startsWith("afij @ ")) {
+      const functions = [
         { name: "example", addr: 0x1000, size: overlapping ? 0x3000 : 4 },
         { name: "other", addr: 0x2000, size: 4 },
         { name: "third", addr: 0x3000, size: 4 },
-      ]);
+      ];
+      const address = Number(command.split("@ ")[1]);
+      return JSON.stringify(
+        command === "aflj"
+          ? functions
+          : functions.filter((f) =>
+            address >= f.addr && address < f.addr + f.size
+          ),
+      );
     }
     const addr = parseInt(command.match(/@ 0x([0-9a-f]+)/)?.[1] ?? "1000", 16);
     if (command.startsWith("agfj")) {
@@ -139,7 +147,7 @@ try {
     selected.indexOf("other(") > selected.indexOf("example(") ||
     selected.includes("third(") ||
     (selected.match(/other\(/g) ?? []).length !== 1 ||
-    commands.filter((command) => command === "aflj").length !== 1
+    commands.some((command) => command === "aflj")
   ) {
     throw Error(
       "selected functions lost order, deduplication or shared discovery",
@@ -216,7 +224,7 @@ try {
     throw Error("API selection lost function order or hooks");
   }
   if (
-    commands.filter((command) => command === "aflj").length !== 1 ||
+    commands.some((command) => command === "aflj") ||
     commands.some((command) => command.startsWith("afn "))
   ) {
     throw Error("API selection repeated discovery or exported metadata");

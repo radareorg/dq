@@ -14,6 +14,7 @@ import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
 
 /** Derived facts for one freshness interval. Never stores function IR or AST. */
 class MetadataCache {
+  functionInfo = new Map<number, any[]>();
   mangledMap?: Map<number, string>;
   binLang?: string;
   bpfBinary?: boolean;

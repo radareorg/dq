@@ -47,3 +47,13 @@ operation, or invalidation whenever the host changes.
 Invalidation drops positive answers, negative answers, transport snapshots,
 indexes and type/layout facts together. CFGs, instruction reads, raw bytes, IR,
 ASTs and renderer state are not retained by this context.
+
+## Function selection
+
+Individual targets use `afij` instead of enumerating the binary's entire
+function list. An exact entry wins over another containing function; otherwise
+radare2's block-ownership result determines containment, including functions
+with disconnected blocks and gaps. Explicit target lists are fully resolved
+before any body is lifted, retain their requested order and deduplicate by
+canonical entry. `pdql` without targets still uses `aflj` once. Legacy API
+adapters that lack `getFunctionAt` retain the enumeration-based fallback.
