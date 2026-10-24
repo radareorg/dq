@@ -19,6 +19,13 @@ export interface FunctionInfo {
   callconv: string;
 }
 
+/** C prototype written back to radare2, without inferred display overlays. */
+export interface ExportedFunctionSignature {
+  name: string;
+  ret: string;
+  args: { name: string; type: string }[];
+}
+
 /** Raw syscall database evidence, distinct from a libc prototype. */
 export interface SyscallInfo {
   name: string;
@@ -186,6 +193,15 @@ export interface Radare2Interface {
 
   /** Exact entry preferred among functions containing the address (`afij`). */
   getFunctionAt?(addr: number): FunctionInfo | undefined;
+
+  /** Typed export operations skip unchanged values and invalidate editable metadata. */
+  setFunctionName?(addr: number, name: string): string | void;
+  setFunctionSignature?(
+    addr: number,
+    signature: ExportedFunctionSignature,
+  ): void;
+  setFunctionVariableType?(addr: number, name: string, type: string): void;
+  setComment?(addr: number, text: string): void;
 
   /**
    * Fetch the control-flow graph of a function (`agfj @ addr`).

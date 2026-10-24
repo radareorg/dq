@@ -328,6 +328,7 @@ assert(
   "failing custom renderers also discard metadata collected before their edits",
   rendererFailed && peer.parseCType("SessionWord")?.size === 112,
 );
+second.ast.name = "exported";
 new R2Exporter(client).exportFunction(second.ast);
 assert(
   "export mutations invalidate the same shared context",

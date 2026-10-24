@@ -4,8 +4,19 @@
 // types, both of which made r2's type parser warn.
 
 import { R2Exporter } from "../src/export/r2export.ts";
-import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
+import {
+  BlockNode,
+  FunctionNode,
+  VariableDeclNode,
+} from "../src/ast/HighLevelAST.ts";
 import { TypeKind } from "../src/ir/IRTypes.ts";
+import { TypeInfo } from "../src/ir/IR.ts";
+import { Radare2Client } from "../src/r2/Radare2Client.ts";
+import { MetadataContext } from "../src/r2/MetadataContext.ts";
+import type { R2Pipe } from "../src/r2pipe.ts";
+import { Logger } from "../src/utils/Logger.ts";
+
+Logger.setLevel("error");
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -43,6 +54,10 @@ const afn = cmds.find((c) => c.startsWith("afn ")) ?? "";
 
 assert("afs command was emitted", afs.length > 0);
 assert(
+  "signature address is a seek modifier, never part of the C return type",
+  /^afs void /.test(afs) && afs.endsWith(" @ 0x100001b34"),
+);
+assert(
   "afn renames to a C identifier (dots break r2's func.<name> type keys)",
   afn.includes("PasswordCheck_ContentView_body_closure00") &&
     !afn.includes("PasswordCheck.ContentView"),
@@ -61,4 +76,226 @@ assert(
   afs.includes("void * buf"),
 );
 
+const hostCommands: string[] = [];
+const state = {
+  name: "old",
+  signature: { ret: "void", args: [] as { name: string; type: string }[] },
+  variableType: "int32_t",
+  comment: "",
+  failWrite: false,
+  occupiedName: "",
+};
+const host = {
+  cmd(command: string): string {
+    hostCommands.push(command);
+    if (command.startsWith("afij ") && !command.startsWith("afij @ ")) {
+      const name = command.slice(5);
+      // Unknown names can still return the function containing address zero.
+      return JSON.stringify([
+        { addr: 0, name: "function_at_zero", size: 4 },
+        ...(name === state.occupiedName
+          ? [{ addr: 0x2000, name, size: 4 }]
+          : []),
+        ...(name === state.name ? [{ addr: 0x1000, name, size: 4 }] : []),
+      ]);
+    }
+    if (command === "ij") return '{"bin":{"lang":""}}';
+    if (command === "drpj") return '{"reg_info":[]}';
+    if (command.startsWith("afij @ ")) {
+      const address = Number(command.split("@ ")[1]);
+      return JSON.stringify(
+        address === 0x1000
+          ? [{ addr: address, name: state.name, size: 4 }]
+          : address === 0x2000 && state.occupiedName
+          ? [{ addr: address, name: state.occupiedName, size: 4 }]
+          : [],
+      );
+    }
+    if (command.startsWith("afsj @ ")) {
+      return JSON.stringify({ name: state.name, ...state.signature });
+    }
+    if (command.startsWith("afvj @ ")) {
+      return JSON.stringify({
+        bp: [{ name: "value", type: state.variableType }],
+      });
+    }
+    if (command === "CCj") {
+      return JSON.stringify(
+        state.comment ? [{ addr: 0x1000, comment: state.comment }] : [],
+      );
+    }
+    if (command.startsWith("fdj @ ")) {
+      return JSON.stringify({ addr: 0x1000, name: state.name });
+    }
+    if (command === "tfj") {
+      return JSON.stringify([{ name: state.name, ...state.signature }]);
+    }
+    let changed = false;
+    if (command.startsWith("afn ")) {
+      state.name = command.split(" ")[1];
+      changed = true;
+    } else if (command.startsWith("afs ")) {
+      const match = command.match(/^afs (.+) (\w+)\((.*)\) @ 0x1000$/);
+      if (!match) throw Error(`invalid signature command: ${command}`);
+      state.name = match[2];
+      state.signature = {
+        ret: match[1],
+        args: match[3]
+          ? match[3].split(", ").map((argument) => {
+            const space = argument.lastIndexOf(" ");
+            return {
+              name: argument.slice(space + 1),
+              type: argument.slice(0, space),
+            };
+          })
+          : [],
+      };
+      changed = true;
+    } else if (command.startsWith("afvt ")) {
+      state.variableType = command.slice("afvt value ".length).split(" @ ")[0];
+      changed = true;
+    } else if (command.startsWith("CCu ")) {
+      state.comment = new TextDecoder().decode(
+        Uint8Array.from(
+          atob(command.slice("CCu base64:".length, command.lastIndexOf(" @ "))),
+          (char) => char.charCodeAt(0),
+        ),
+      );
+      changed = true;
+    }
+    if (changed && state.failWrite) {
+      throw Error("host edited metadata before failing");
+    }
+    return "[]";
+  },
+} as R2Pipe;
+const context = new MetadataContext(host);
+const client = new Radare2Client(context);
+const peer = new Radare2Client(context);
+const exported = new FunctionNode(
+  [0x1000, 0x1004],
+  "updated",
+  {
+    kind: TypeKind.Function,
+    name: "updated",
+    returnType: TypeInfo.integer(64),
+    parameters: [{ name: "p", type: new TypeInfo("char *", 64, true) }],
+  } as any,
+  new BlockNode([0x1000, 0x1004], [
+    new VariableDeclNode([0x1000, 0x1004], "value", {
+      kind: TypeKind.Primitive,
+      name: "int64_t",
+    }),
+  ]),
+);
+exported.annotation = "export note";
+const writes = () =>
+  hostCommands.filter((command) => /^(?:afn|afs|afvt|CCu) /.test(command));
+client.getRegisterProfile();
+client.getBinLang();
+peer.getFunctionType("old");
+peer.getFunctionVars(0x1000);
+peer.getNameAt(0x1000);
+peer.getCommentMap();
+new R2Exporter(client).exportFunction(exported);
+assert(
+  "typed export writes actual changes using valid C signature syntax",
+  writes().length === 4 && state.signature.ret === "int64_t" &&
+    state.name === "updated" &&
+    state.variableType === "int64_t" && state.comment === "export note",
+);
+assert(
+  "export changes refresh derived names, signatures, variables, comments and types for peers",
+  peer.getNameAt(0x1000) === "updated" &&
+    peer.getFunctionSignature(0x1000).ret === "int64_t" &&
+    peer.getFunctionVars(0x1000)[0].type === "int64_t" &&
+    peer.getCommentMap().get(0x1000) === "export note" &&
+    peer.getFunctionType("updated")?.ret === "int64_t",
+);
+peer.getRegisterProfile();
+peer.getBinLang();
+assert(
+  "known metadata edits preserve binary and register table snapshots",
+  hostCommands.filter((command) => command === "drpj").length === 1 &&
+    hostCommands.filter((command) => command === "ij").length === 1,
+);
+const written = writes().length;
+new R2Exporter(peer).exportFunction(exported);
+assert(
+  "repeating an unchanged export emits no metadata writes",
+  writes().length === written,
+);
+client.setFunctionSignature(0x1000, {
+  name: "updated",
+  ret: "int64_t",
+  args: [{ name: "p", type: "char*" }],
+});
+assert(
+  "pointer whitespace differences do not trigger signature writes",
+  writes().length === written,
+);
+client.cmd("unknown-host-operation");
+peer.getRegisterProfile();
+assert(
+  "unknown raw commands still invalidate binary metadata",
+  hostCommands.filter((command) => command === "drpj").length === 2,
+);
+peer.getNameAt(0x1000);
+state.failWrite = true;
+try {
+  client.setFunctionName(0x1000, "changed_before_failure");
+} catch { /* Host edits must remain observable. */ }
+assert(
+  "failed typed writes invalidate shared analysis snapshots",
+  peer.getNameAt(0x1000) === "changed_before_failure",
+);
+peer.getRegisterProfile();
+assert(
+  "failed typed writes cannot discard unrelated register metadata",
+  hostCommands.filter((command) => command === "drpj").length === 2,
+);
+state.failWrite = false;
+state.signature.ret = "void";
+client.invalidateMetadata();
+client.getFunctionSignature = () => ({
+  name: state.name,
+  ret: "int64_t",
+  args: [],
+});
+client.setFunctionSignature(0x1000, {
+  name: state.name,
+  ret: "int64_t",
+  args: [],
+});
+assert(
+  "signature comparison uses host facts rather than inferred display overlays",
+  state.signature.ret === "int64_t",
+);
+state.occupiedName = "shared_display_name";
+exported.name = state.occupiedName;
+new R2Exporter(client).exportFunction(exported);
+assert(
+  "colliding export names get an address suffix and matching prototype",
+  state.name === "shared_display_name_1000" &&
+    state.signature.ret === "int64_t",
+);
+const collisionWrites = writes().length;
+new R2Exporter(peer).exportFunction(exported);
+assert(
+  "the same colliding display name settles without further writes",
+  writes().length === collisionWrites,
+);
+const unicodeComment = '注釈 "quoted"; @ 0x2000\nnext line 🦀';
+client.setComment(0x1000, unicodeComment);
+assert(
+  "comment transport preserves UTF-8 and command punctuation verbatim",
+  state.comment === unicodeComment,
+);
+const commentWrites = writes().length;
+peer.setComment(0x1000, unicodeComment);
+peer.setComment(0x1000, "next line");
+assert(
+  "unchanged comments and existing substrings follow CCu no-op semantics",
+  writes().length === commentWrites,
+);
 console.log("r2export: all assertions passed");

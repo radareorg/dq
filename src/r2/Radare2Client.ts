@@ -1,4 +1,5 @@
 import { MetadataContext } from "./MetadataContext.ts";
+import { encodeBase64 } from "../utils/Base64.ts";
 import { namedTypeSizesFrom, typeInfoFromCType } from "../types/CTypeParser.ts";
 import type { TypeInfo } from "../ir/IR.ts";
 import { solanaLogSignature } from "../semantics/Solana.ts";
@@ -54,6 +55,7 @@ import {
 import {
   type DisassemblyLine,
   ExceptionHandlerInfo,
+  type ExportedFunctionSignature,
   FunctionCFG,
   FunctionInfo,
   JNINativeMethodFact,
@@ -86,6 +88,13 @@ const METADATA_JSON = new Set([
   "icj",
   "aclj",
 ]);
+const BINARY_METADATA_JSON = new Set(["ij", "drpj", "iSj", "irj", "iwj"]);
+
+function sameCType(left: unknown, right: string): boolean {
+  const normalize = (type: string) =>
+    type.trim().replace(/\s+/g, " ").replace(/\s*\*\s*/g, "*");
+  return typeof left === "string" && normalize(left) === normalize(right);
+}
 
 export class Radare2Client implements Radare2Interface {
   private log = new Logger("r2");
@@ -180,6 +189,82 @@ export class Radare2Client implements Radare2Interface {
     // afij checks actual block membership, including discontiguous functions.
     const row = rows.find((f: any) => f.addr === addr) ?? rows[0];
     return row ? this.functionInfo(row) : undefined;
+  }
+
+  private rawFunctionSignature(addr: number): any {
+    const cache = this.cache.rawSignatures;
+    if (!cache.has(addr)) {
+      cache.set(addr, this.cmdJson(`afsj @ 0x${addr.toString(16)}`));
+    }
+    return cache.get(addr);
+  }
+
+  private updateMetadata(command: string): void {
+    try {
+      this.query(command);
+    } finally {
+      this.context.invalidateAnalysis();
+    }
+  }
+
+  setFunctionName(addr: number, name: string): string {
+    const current = this.getFunctionAt(addr);
+    if (current?.addr === addr && current.name === name) return name;
+    const base = name;
+    for (let suffix = 0;; suffix++) {
+      const rows = this.cmdJson(`afij ${name}`);
+      const owner = Array.isArray(rows)
+        ? rows.find((row: any) => row?.name === name)
+        : undefined;
+      if (
+        !owner || owner.addr === addr
+      ) break;
+      name = `${base}_${addr.toString(16)}${suffix ? `_${suffix}` : ""}`;
+    }
+    if (current?.addr === addr && current.name === name) return name;
+    this.updateMetadata(`afn ${name} 0x${addr.toString(16)}`);
+    return name;
+  }
+
+  setFunctionSignature(
+    addr: number,
+    signature: ExportedFunctionSignature,
+  ): void {
+    const current = this.rawFunctionSignature(addr);
+    if (
+      current?.name === signature.name &&
+      sameCType(current.ret, signature.ret) &&
+      Array.isArray(current.args) &&
+      current.args.length === signature.args.length &&
+      current.args.every((arg: any, index: number) =>
+        arg?.name === signature.args[index].name &&
+        sameCType(arg?.type, signature.args[index].type)
+      )
+    ) return;
+    const args = signature.args.map((arg) => `${arg.type} ${arg.name}`).join(
+      ", ",
+    );
+    this.updateMetadata(
+      `afs ${signature.ret} ${signature.name}(${args}) @ 0x${
+        addr.toString(16)
+      }`,
+    );
+  }
+
+  setFunctionVariableType(addr: number, name: string, type: string): void {
+    const current = this.getFunctionVars(addr).find((variable: any) =>
+      variable?.name === name
+    );
+    if (!current || sameCType(current.type, type)) return;
+    this.updateMetadata(`afvt ${name} ${type} @ 0x${addr.toString(16)}`);
+  }
+
+  setComment(addr: number, text: string): void {
+    // CCu itself preserves an existing comment containing the supplied text.
+    if (this.getCommentMap().get(addr)?.includes(text)) return;
+    this.updateMetadata(
+      `CCu base64:${encodeBase64(text)} @ 0x${addr.toString(16)}`,
+    );
   }
 
   /**
@@ -671,10 +756,10 @@ export class Radare2Client implements Radare2Interface {
 
     this.log.info(`Fetching signature @0x${addr.toString(16)}: afsj`);
     const at = `@ 0x${addr.toString(16)}`;
-    let sig = this.cmdJson(`afsj ${at}`);
+    let sig = this.rawFunctionSignature(addr);
     if (!sig || typeof sig !== "object" || !Array.isArray(sig.args)) {
       this.cmd(`aft ${at}`);
-      sig = this.cmdJson(`afsj ${at}`);
+      sig = this.rawFunctionSignature(addr);
     }
     const raw = sig && typeof sig === "object" ? sig : null;
     const result = this.overlayHermesFunctionSignature(
@@ -2484,7 +2569,9 @@ export class Radare2Client implements Radare2Interface {
 
   /** Execute a radare2 JSON command and parse the result. */
   private cmdJson(cmd: string): any {
-    const cache = this.cache.json;
+    const cache = BINARY_METADATA_JSON.has(cmd)
+      ? this.cache.binary.json
+      : this.cache.json;
     const memoize = METADATA_JSON.has(cmd);
     if (memoize && cache.has(cmd)) return cache.get(cmd);
     const out = this.query(cmd);

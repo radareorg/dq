@@ -4,12 +4,16 @@
 // Commands used: afn, afs, afvn, afvt, CCu
 // -----------------------------------------------------------------------------
 
-import { Radare2Interface } from "../r2/RadareInterface.ts";
+import {
+  type ExportedFunctionSignature,
+  Radare2Interface,
+} from "../r2/RadareInterface.ts";
 import { FunctionNode, VariableDeclNode } from "../ast/HighLevelAST.ts";
 import { walkAst } from "../ast/AstTraversal.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
 import { Logger } from "../utils/Logger.ts";
 import { symbolToCIdentifier } from "../utils/SymbolName.ts";
+import { encodeBase64 } from "../utils/Base64.ts";
 
 // Swift/display type names mapped to C types r2's `afs`/`afvt` parser accepts.
 const C_TYPES: Record<string, string> = {
@@ -57,14 +61,22 @@ export class R2Exporter {
     // its name (`func.<name>.args`), and dots in a Swift entity name split
     // that key so r2's type parser rejects it. The pdq text is generated
     // before export, so it keeps the readable dotted name.
-    const cName = symbolToCIdentifier(fn.name);
+    let cName = symbolToCIdentifier(fn.name);
     this.log.info(`Renaming function at ${addrHex} -> ${cName}`);
-    this.exec(`afn ${cName} ${addrHex}`);
+    if (this.r2.setFunctionName) {
+      cName = this.r2.setFunctionName(entry, cName) ?? cName;
+    } else this.exec(`afn ${cName} ${addrHex}`);
 
     // 2. Set function signature
-    const sig = this.formatSignature(fn.signature as FunctionType);
-    this.log.info(`Setting signature at ${addrHex}: ${sig}`);
-    this.exec(`afs ${addrHex} ${sig}`);
+    const signature = this.exportSignature(fn.signature as FunctionType, cName);
+    if (this.r2.setFunctionSignature) {
+      this.r2.setFunctionSignature(entry, signature);
+    } else {
+      const args = signature.args.map((arg) => `${arg.type} ${arg.name}`).join(
+        ", ",
+      );
+      this.exec(`afs ${signature.ret} ${signature.name}(${args}) @ ${addrHex}`);
+    }
 
     // 3. Variables: find all VariableDeclNode in function body. Only the
     // declarations backed by a variable r2 tracks (afvj names) can be
@@ -88,7 +100,9 @@ export class R2Exporter {
       }
       const vtype = cType(vd.typeDesc?.name);
       this.log.info(`Setting var type of ${vd.name}: ${vtype}`);
-      this.exec(`afvt ${vd.name} ${vtype} @ ${addrHex}`);
+      if (this.r2.setFunctionVariableType) {
+        this.r2.setFunctionVariableType(entry, vd.name, vtype);
+      } else this.exec(`afvt ${vd.name} ${vtype} @ ${addrHex}`);
     }
 
     // 4. Annotations/comments: traverse AST and emit CCu
@@ -98,7 +112,8 @@ export class R2Exporter {
       const [start] = node.addrRange;
       const hex = `0x${start.toString(16)}`;
       this.log.info(`Comment at ${hex}: ${text}`);
-      this.exec(`CCu ${JSON.stringify(text)} @ ${hex}`);
+      if (this.r2.setComment) this.r2.setComment(start, text);
+      else this.exec(`CCu base64:${encodeBase64(text)} @ ${hex}`);
     });
   }
 
@@ -142,12 +157,17 @@ export class R2Exporter {
    * identifier (Swift entity names carry dots) and every type must be a C type
    * r2 understands (Void/String/Int64/... are Swift display names).
    */
-  private formatSignature(sig: FunctionType): string {
-    const ret = cType(sig.returnType?.name);
-    const name = symbolToCIdentifier(sig.name);
-    const args = (sig.parameters ?? [])
-      .map((a) => `${cType(a.type?.name)} ${a.name}`)
-      .join(", ");
-    return `${ret} ${name}(${args})`;
+  private exportSignature(
+    sig: FunctionType,
+    name: string,
+  ): ExportedFunctionSignature {
+    return {
+      name,
+      ret: cType(sig.returnType?.name),
+      args: (sig.parameters ?? []).map((arg) => ({
+        name: arg.name,
+        type: cType(arg.type?.name),
+      })),
+    };
   }
 }

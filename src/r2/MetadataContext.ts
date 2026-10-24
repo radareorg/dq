@@ -12,9 +12,17 @@ import type {
 } from "./RadareInterface.ts";
 import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
 
+/** Loader/profile tables unaffected by typed name, prototype, variable or comment edits. */
+class BinaryMetadataCache {
+  json = new Map<string, any>();
+}
+
 /** Derived facts for one freshness interval. Never stores function IR or AST. */
 class MetadataCache {
+  constructor(readonly binary = new BinaryMetadataCache()) {}
+
   functionInfo = new Map<number, any[]>();
+  rawSignatures = new Map<number, any>();
   mangledMap?: Map<number, string>;
   binLang?: string;
   bpfBinary?: boolean;
@@ -99,6 +107,11 @@ export class MetadataContext {
   /** Drop all positive, negative, transport and derived metadata snapshots. */
   invalidate(): void {
     this.current = new MetadataCache();
+  }
+
+  /** Known export edits change analysis/types, but cannot change loader/profile tables. */
+  invalidateAnalysis(): void {
+    this.current = new MetadataCache(this.current.binary);
   }
 
   /** Conservative boundary: arbitrary host edits between invocations are unobservable. */

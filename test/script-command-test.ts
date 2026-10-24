@@ -102,7 +102,7 @@ try {
     throw Error("export requires an explicit boolean true");
   }
   if (!run("pdq").includes("example(")) throw Error("script hooks leaked");
-  if (!commands.some((command) => command.startsWith("afn "))) {
+  if (!commands.some((command) => command.startsWith("afs "))) {
     throw Error("ordinary pdq stopped exporting");
   }
   if (

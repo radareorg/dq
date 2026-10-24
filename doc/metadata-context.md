@@ -32,10 +32,23 @@ automatically yet: arbitrary host edits cannot be detected reliably until host
 revision stamps are available. A client remains bound to the pipe passed to its
 context, even if the global `r2` variable later changes.
 
-`client.cmd(command)` invalidates shared metadata after executing a raw host
-command, including on failure. Internal `aaa`, `aft` and `avrr` mutations and
-metadata export use this path. Extension hooks and custom renderer callbacks
-refresh the context before and after execution, including when they throw.
+`client.cmd(command)` invalidates all shared metadata after executing a raw host
+command, including on failure. Internal `aaa`, `aft` and `avrr` mutations use
+this path. Extension hooks and custom renderer callbacks refresh the context
+before and after execution, including when they throw.
+
+Exports use typed name, signature, variable-type and comment setters. They
+compare against host metadata and skip unchanged writes; signature comparisons
+use raw host prototypes rather than inferred display signatures. Actual edits
+invalidate analysis and type facts for every client sharing the context, even if
+the host throws after editing. The binary/profile transport snapshots from `ij`,
+`drpj`, `iSj`, `irj` and `iwj` survive these known metadata edits. Unknown raw
+commands and invocation boundaries still discard both groups.
+
+When a synthesized export name belongs to another function, the exporter uses an
+address suffix and writes the prototype under that resolved name. Comments use
+UTF-8 base64 transport so quotes and command punctuation remain literal;
+unchanged comments follow radare2's unique-comment substring semantics.
 
 If code edits the host directly through `pipe.cmd(...)` and then queries a
 client within the same callback or invocation, call `context.invalidate()` (or
@@ -44,9 +57,9 @@ a callback cannot be intercepted by the metadata context. Reusing a context
 outside the engine requires explicit `context.beginInvocation()` at each new
 operation, or invalidation whenever the host changes.
 
-Invalidation drops positive answers, negative answers, transport snapshots,
-indexes and type/layout facts together. CFGs, instruction reads, raw bytes, IR,
-ASTs and renderer state are not retained by this context.
+Analysis invalidation drops positive and negative answers, indexes and
+type/layout facts together. CFGs, instruction reads, raw bytes, IR, ASTs and
+renderer state are not retained by this context.
 
 ## Function selection
 
