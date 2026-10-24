@@ -21,6 +21,7 @@ export function catalogTypeInfo(
   type: unknown,
   pointerBits: number,
   catalog: TypeCatalog,
+  namedTypeSizes?: ReadonlyMap<string, number>,
 ): TypeInfo | undefined {
   const shape = parseCTypeShape(type);
   if (!shape || shape.text === "...") return undefined;
@@ -42,7 +43,7 @@ export function catalogTypeInfo(
   } else {
     const bits = catalog.scalars.get(base);
     parsed = bits === undefined
-      ? typeInfoFromCType(base) ?? new TypeInfo(base, 0)
+      ? typeInfoFromCType(base, namedTypeSizes) ?? new TypeInfo(base, 0)
       : new TypeInfo(base, bits);
   }
   if (!shape.pointerDepth) return parsed;

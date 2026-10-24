@@ -22,7 +22,7 @@ import {
   sparcDelayAdapter,
 } from "../semantics/SparcDelaySlots.ts";
 import { buildLocalVarFacts, typeInfoFromR2 } from "./FunctionFacts.ts";
-import { setNamedTypeSizes, typeInfoFromCType } from "../types/CTypeParser.ts";
+import { namedTypeSizesFrom, typeInfoFromCType } from "../types/CTypeParser.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -65,6 +65,7 @@ export class IRBuilder {
   private arch = ArchModel.fromRegisterProfile();
   private disasm = new DisassemblyParser();
   private esil = new EsilParser();
+  private namedTypeSizes?: ReadonlyMap<string, number>;
 
   /** True for DEX input: Dalvik facts override ESIL where ESIL misleads. */
   private isDalvik = false;
@@ -102,45 +103,24 @@ export class IRBuilder {
    */
   private seedNamedTypeSizes(): void {
     try {
-      const sizes = new Map<string, number>();
-      const base = (this.r2 as any).getBaseTypeSizes?.();
-      if (base instanceof Map) {
-        for (const [name, bits] of base) sizes.set(name, bits);
-      }
-      const structs = this.r2.getStructsJson();
-      if (Array.isArray(structs)) {
-        for (const st of structs) {
-          if (!st || typeof st.name !== "string" || !Array.isArray(st.fields)) {
-            continue;
-          }
-          let bytes = 0;
-          for (const field of st.fields) {
-            const end = Number(field?.offset ?? 0) + Number(field?.size ?? 0);
-            if (Number.isFinite(end)) bytes = Math.max(bytes, end);
-          }
-          if (bytes > 0) {
-            sizes.set(st.name, bytes * 8);
-            sizes.set(`struct ${st.name}`, bytes * 8);
-          }
-        }
-      }
-      const enums = this.r2.getEnumsJson();
-      if (enums && typeof enums === "object" && !Array.isArray(enums)) {
-        for (const name of Object.keys(enums)) {
-          sizes.set(name, 32);
-          sizes.set(`enum ${name}`, 32);
-        }
-      }
-      setNamedTypeSizes(sizes);
+      this.namedTypeSizes = this.r2.getNamedTypeSizes?.() ?? namedTypeSizesFrom(
+        this.r2.getBaseTypeSizes?.(),
+        this.r2.getStructsJson(),
+        this.r2.getEnumsJson(),
+      );
     } catch (e) {
       this.log.warn(`failed to seed type DB sizes: ${e}`);
-      setNamedTypeSizes(undefined);
+      this.namedTypeSizes = undefined;
     }
   }
 
+  private typeSizes(): ReadonlyMap<string, number> | undefined {
+    return this.r2.getNamedTypeSizes?.() ?? this.namedTypeSizes;
+  }
+
   private functions(): FunctionInfo[] {
-    this.init();
     this.r2.analyzeAll();
+    this.init();
     return this.r2.getFunctions();
   }
 
@@ -277,18 +257,17 @@ export class IRBuilder {
     const cfg = new CFGNormalizer(this.r2).normalize(switchCfg);
 
     // 2) Fetch comments
-    const comments = this.r2.getComments();
-    const commentMap = new Map<number, string>();
-    for (const c of comments) {
-      commentMap.set(c.addr, c.comment);
-    }
+    const commentMap = this.r2.getCommentMap?.() ?? new Map(
+      this.r2.getComments().map(({ addr, comment }) => [addr, comment]),
+    );
 
     // 3) Fetch function variables early so we can resolve operand memory refs
     const vars = this.r2.getFunctionVars(addr) || [];
-    fn.localVarFacts = buildLocalVarFacts(vars);
+    fn.localVarFacts = buildLocalVarFacts(vars, this.typeSizes());
     const varRefMap = new Map<string, any>();
     for (const v of vars) {
-      const t = typeInfoFromR2(v.type) ?? TypeInfo.integer(32);
+      const t = typeInfoFromR2(v.type, this.typeSizes()) ??
+        TypeInfo.integer(32);
       if (v.kind === "arg") {
         // Include ref info for args so downstream passes can map arg memrefs (e.g., ebp+8 -> s)
         const arg: any = { name: v.name, type: t };
@@ -693,8 +672,10 @@ export class IRBuilder {
     if (typeof type === "string" && /\(\s*[*^]+\s*\)\s*\(/.test(type)) {
       return new TypeInfo(type.trim(), this.arch.stackSlotSize() * 8, true);
     }
-    return jniTypeInfo(type, this.arch.stackSlotSize() * 8) ??
-      (typeof type === "string" ? typeInfoFromCType(type) : undefined);
+    return jniTypeInfo(type, this.arch.stackSlotSize() * 8, this.typeSizes()) ??
+      (typeof type === "string"
+        ? typeInfoFromCType(type, this.typeSizes())
+        : undefined);
   }
 
   /**

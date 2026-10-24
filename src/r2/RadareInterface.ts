@@ -203,6 +203,18 @@ export interface Radare2Interface {
    */
   readHex?(addr: number, size: number): string;
 
+  /** Live pointer-table read (`pv<width>j count`); not retained as metadata. */
+  readPointerTable?(
+    addr: number,
+    width: number,
+    count: number,
+  ): Array<{ value: number }>;
+
+  /** Raw nearest-flag metadata (`fdj`), including its actual address. */
+  getFlagAt?(addr: number): any;
+
+  getSwiftSelfRegister?(): string;
+
   /**
    * Fetch a function's signature (`afsj @ addr`, `aft` fallback when empty).
    */
@@ -249,6 +261,11 @@ export interface Radare2Interface {
 
   /** Base-type table from the r2 type DB (`tj`): name -> size in bits. */
   getBaseTypeSizes?(): Map<string, number>;
+
+  /** Named sizes and parsed layouts owned by this metadata context. */
+  getNamedTypeSizes?(): ReadonlyMap<string, number>;
+  parseCType?(type: unknown): import("../ir/IR.ts").TypeInfo | undefined;
+  getStructLayouts?(): import("../structurer/TypedMemoryAccess.ts").StructLayouts;
 
   /**
    * Retrieve the register profile (`drpj`).
@@ -309,6 +326,8 @@ export interface Radare2Interface {
    * Retrieve comments (`CCj`).
    */
   getComments(): { addr: number; comment: string }[];
+
+  getCommentMap?(): ReadonlyMap<number, string>;
 
   /**
    * Fetch function type metadata via 'tfj' (JSON) or raw C via 'tfc'.

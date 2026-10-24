@@ -287,8 +287,9 @@ const JNI_TYPE_CATALOG: TypeCatalog = {
 export function jniTypeInfo(
   type: unknown,
   pointerBits = 64,
+  namedTypeSizes?: ReadonlyMap<string, number>,
 ): ReturnType<typeof catalogTypeInfo> {
-  return catalogTypeInfo(type, pointerBits, JNI_TYPE_CATALOG);
+  return catalogTypeInfo(type, pointerBits, JNI_TYPE_CATALOG, namedTypeSizes);
 }
 
 function envEntry(

@@ -122,19 +122,24 @@ export class ScriptSession {
 
   render(result: Decompilation): RenderOutput | undefined {
     if (!this.renderer) return undefined;
-    return this.invoke("render", result.ir.addr, () => {
-      const output = this.renderer!({
-        ...result,
-        renderDefault: () => result.renderer.generateFunction(result.ast),
+    result.r2.invalidateMetadata?.();
+    try {
+      return this.invoke("render", result.ir.addr, () => {
+        const output = this.renderer!({
+          ...result,
+          renderDefault: () => result.renderer.generateFunction(result.ast),
+        });
+        assertSynchronous(output);
+        const rendered = typeof output === "string" ? { code: output } : output;
+        if (
+          !rendered || typeof rendered.code !== "string" ||
+          rendered.format !== undefined &&
+            !["source", "text", "json"].includes(rendered.format)
+        ) throw Error("Invalid pdq renderer output");
+        return rendered;
       });
-      assertSynchronous(output);
-      const rendered = typeof output === "string" ? { code: output } : output;
-      if (
-        !rendered || typeof rendered.code !== "string" ||
-        rendered.format !== undefined &&
-          !["source", "text", "json"].includes(rendered.format)
-      ) throw Error("Invalid pdq renderer output");
-      return rendered;
-    });
+    } finally {
+      result.r2.invalidateMetadata?.();
+    }
   }
 }

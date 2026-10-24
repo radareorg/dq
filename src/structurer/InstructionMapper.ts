@@ -2434,7 +2434,7 @@ export class InstructionMapper {
   }
 
   private parseCType(ts: string | undefined): TypeInfo | undefined {
-    const type = typeInfoFromCType(ts);
+    const type = this.ctx.r2?.parseCType?.(ts) ?? typeInfoFromCType(ts);
     const pointerBits = this.ctx.callArgRecovery.archModel().stackSlotSize() *
       8;
     const normalize = (value: TypeInfo): void => {

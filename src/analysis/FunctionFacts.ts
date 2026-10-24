@@ -240,19 +240,25 @@ export function buildSwitchFacts(
   return facts;
 }
 
-export function buildLocalVarFacts(vars: any[]): IRVariableFact[] {
+export function buildLocalVarFacts(
+  vars: any[],
+  namedTypeSizes?: ReadonlyMap<string, number>,
+): IRVariableFact[] {
   return vars
-    .map((v) => localVarFactFromR2(v))
+    .map((v) => localVarFactFromR2(v, namedTypeSizes))
     .filter((fact): fact is IRVariableFact => fact !== undefined);
 }
 
-export function localVarFactFromR2(v: any): IRVariableFact | undefined {
+export function localVarFactFromR2(
+  v: any,
+  namedTypeSizes?: ReadonlyMap<string, number>,
+): IRVariableFact | undefined {
   if (!v || typeof v.name !== "string" || v.name.length === 0) {
     return undefined;
   }
 
   const kind = variableKind(v);
-  const type = typeInfoFromR2(v.type);
+  const type = typeInfoFromR2(v.type, namedTypeSizes);
   const storage = storageFromR2Ref(v.ref, kind, v.name, type);
 
   return {
@@ -542,8 +548,11 @@ function findPriorRegisterAssignment(
   );
 }
 
-export function typeInfoFromR2(typeText: unknown): TypeInfo | undefined {
-  return typeInfoFromCType(typeText);
+export function typeInfoFromR2(
+  typeText: unknown,
+  namedTypeSizes?: ReadonlyMap<string, number>,
+): TypeInfo | undefined {
+  return typeInfoFromCType(typeText, namedTypeSizes);
 }
 
 function variableKind(v: any): "arg" | "local" {

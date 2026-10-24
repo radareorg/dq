@@ -1,0 +1,107 @@
+import type { R2Pipe } from "../r2pipe.ts";
+import type { DartPoolRef } from "./Radare2Client.ts";
+import type {
+  CPlusPlusClassFact,
+  CPlusPlusFunctionFact,
+} from "../semantics/CPlusPlusTypes.ts";
+import type {
+  ExceptionHandlerInfo,
+  JNINativeMethodFact,
+  SyscallConvention,
+  SyscallInfo,
+} from "./RadareInterface.ts";
+import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
+
+/** Derived facts for one freshness interval. Never stores function IR or AST. */
+class MetadataCache {
+  mangledMap?: Map<number, string>;
+  binLang?: string;
+  bpfBinary?: boolean;
+  dexStringCache = new Map<number, string | undefined>();
+  javaMethodCache = new Map<number, string | undefined>();
+  csharpMethodCache = new Map<number, string | undefined>();
+  exceptionHandlers?: ExceptionHandlerInfo[];
+  exceptionHandlersByFunction?: Map<number, ExceptionHandlerInfo[]>;
+  jniNativeMethodsByAddress?: Map<number, JNINativeMethodFact>;
+  signatureCache = new Map<number, any>();
+  hermesBinary?: boolean;
+  classFacts?: CPlusPlusClassFact[];
+  cPlusPlusFunctions?: Map<number, CPlusPlusFunctionFact>;
+  cPlusPlusFunctionsByName?: Map<string, CPlusPlusFunctionFact>;
+  cPlusPlusSymbols?: Map<number, any>;
+  ccRegsCache = new Map<number, any>();
+  syscallNumReg?: string | null;
+  syscallConvention?: SyscallConvention;
+  syscallInfoCache?: Map<number, SyscallInfo>;
+  esilAccessCache = new Map<number, any>();
+  callableSigCache = new Map<string, any>();
+  baseTypeSizes?: Map<string, number>;
+  strings?: { vaddr: number; string: string }[];
+  stringCache = new Map<
+    string,
+    { string: string; offset?: number } | null
+  >();
+  cfStringCache = new Map<number, string | undefined>();
+  cfStringSections?: Array<{ start: number; end: number }>;
+  binaryPointerWidth?: number;
+  objcSelectorCache = new Map<number, string | undefined>();
+  objcSelectorSections?: Array<{
+    name: string;
+    start: number;
+    end: number;
+  }>;
+  stubTargetCache = new Map<number, string | null>();
+  demangleCache = new Map<string, string | null>();
+  relocNameCache?: Map<number, string>;
+  nameCache = new Map<number, string | null>();
+  flagCache = new Map<number, any>();
+  swiftSelfRegister?: string;
+  comments?: { addr: number; comment: string }[];
+  functionTypes: any;
+  functionTypeMap = new Map<string, any>();
+  typeAliases?: Map<string, string>;
+  typeStore?: string;
+  functionTypeLinks?: Map<number, string>;
+  structs: any;
+  enums: any;
+  enumReverse = new Map<number | string, string>();
+  cDeclarations = new Map<string, string>();
+  dartPoolCache = new Map<number, DartPoolRef | null>();
+  dartSigs: Map<number, string> | null = null;
+  json = new Map<string, any>();
+  functionVars = new Map<number, any[]>();
+  stringsByAddress?: Map<
+    number,
+    Array<{ vaddr: number; string: string; size?: number; length?: number }>
+  >;
+  commentsByAddress?: Map<number, string>;
+  namedTypeSizes?: ReadonlyMap<string, number>;
+  structLayouts?: StructLayouts;
+}
+
+/**
+ * Metadata owned by one radare2 session/pipe. Share this context explicitly
+ * between clients working in the same invocation. A raw host mutation must
+ * invalidate it; a new decompilation invocation always starts fresh until
+ * reliable host revision stamps become available.
+ */
+export class MetadataContext {
+  private current = new MetadataCache();
+
+  constructor(public readonly pipe: R2Pipe) {}
+
+  /** @internal Mutable derived facts; consumers treat returned metadata as read-only. */
+  get cache(): MetadataCache {
+    return this.current;
+  }
+
+  /** Drop all positive, negative, transport and derived metadata snapshots. */
+  invalidate(): void {
+    this.current = new MetadataCache();
+  }
+
+  /** Conservative boundary: arbitrary host edits between invocations are unobservable. */
+  beginInvocation(): void {
+    this.invalidate();
+  }
+}

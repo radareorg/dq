@@ -5,10 +5,7 @@
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
-import {
-  setNamedTypeSizes,
-  typeInfoFromCType,
-} from "../src/types/CTypeParser.ts";
+import { typeInfoFromCType } from "../src/types/CTypeParser.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -29,20 +26,17 @@ assert(
 const charPtrPtr = typeInfoFromCType("char **")!;
 assert("double pointer spelling", charPtrPtr.name === "char **");
 
-setNamedTypeSizes(undefined);
 const opaque = typeInfoFromCType("FooBar")!;
 assert(
   "unknown name stays opaque with unknown size",
   opaque.name === "FooBar" && opaque.size === 0,
 );
 
-setNamedTypeSizes(new Map([["FooBar", 128]]));
-const resolved = typeInfoFromCType("FooBar")!;
+const resolved = typeInfoFromCType("FooBar", new Map([["FooBar", 128]]))!;
 assert(
   "unknown name resolves through the r2 type DB",
   resolved.name === "FooBar" && resolved.size === 128,
 );
-setNamedTypeSizes(undefined);
 
 // --- IRBuilder: signature facts from afsj + aeafj -------------------------
 

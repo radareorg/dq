@@ -106,6 +106,12 @@ export class R2Exporter {
   private functionVarNames(addrHex: string): Set<string> {
     const names = new Set<string>();
     try {
+      if (typeof this.r2.getFunctionVars === "function") {
+        for (const variable of this.r2.getFunctionVars(Number(addrHex))) {
+          if (typeof variable?.name === "string") names.add(variable.name);
+        }
+        return names;
+      }
       const runcmd = (this.r2 as any).cmd as (c: string) => string;
       if (typeof runcmd !== "function") return names;
       const vars = JSON.parse(runcmd.call(this.r2, `afvj @ ${addrHex}`));

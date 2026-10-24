@@ -26,8 +26,10 @@ interface DecompilerOptions {
  * Orchestrates the decompilation pipeline for a given function address or file.
  * @param options Decompiler options containing target and output format settings
  */
-function runDecompiler(options: DecompilerOptions): void {
-  const r2 = new Radare2Client();
+function runDecompiler(
+  options: DecompilerOptions,
+  r2 = new Radare2Client(),
+): void {
   const sourceLanguage = (GlobalConfig.getString("lang") || "C").toLowerCase();
   // Honor REFLOW_DEBUG environment via r2 "%" helper
   // If set to 1/true/debug, enable debug logs; if set to a level, use it
@@ -195,7 +197,7 @@ function decompileTargets(
     }
     addresses.push(addr);
   }
-  runDecompiler({ ...options, targetAddrs: addresses });
+  runDecompiler({ ...options, targetAddrs: addresses }, r2c);
 }
 
 let running = false;

@@ -63,7 +63,8 @@ function aliasDeclaration(type: unknown, ctx: Context): string | undefined {
 function nativeType(text: string, ctx: Context): TypeInfo | undefined {
   const declaration = aliasDeclaration(text, ctx);
   if (!declaration || /[()?\[\]]/.test(declaration)) return undefined;
-  const type = typeInfoFromCType(declaration);
+  const type = ctx.r2?.parseCType?.(declaration) ??
+    typeInfoFromCType(declaration);
   if (!type) return undefined;
   if (type.isPointer) {
     const bits = pointerBits(ctx);

@@ -76,10 +76,25 @@ export function decompileFunction(
   lang = (GlobalConfig.getString("lang") || "C").toLowerCase(),
   hooks?: PipelineHooks,
 ): Decompilation {
+  r2Client.beginInvocation?.();
+  return transformFunction(irFn, r2Client, lang, hooks);
+}
+
+/** The selection engine has already established this invocation's freshness. */
+function transformFunction(
+  irFn: IRFunction,
+  r2Client: Radare2Client,
+  lang: string,
+  hooks?: PipelineHooks,
+): Decompilation {
   lang = normalizeLanguage(lang);
   log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
   if (hooks?.ir) {
-    invokeHook(hooks.ir, { ir: irFn, r2: r2Client, language: lang });
+    invokeFreshHook(r2Client, hooks.ir, {
+      ir: irFn,
+      r2: r2Client,
+      language: lang,
+    });
   }
 
   const arch = ArchModel.fromRadare2(r2Client);
@@ -172,7 +187,7 @@ export function decompileFunction(
     r2: r2Client,
     language: lang,
   };
-  if (hooks?.ast) invokeHook(hooks.ast, context);
+  if (hooks?.ast) invokeFreshHook(r2Client, hooks.ast, context);
   const pointerBits = structurer.pointerBitWidth();
   const cPlusPlusResolver = (addr: number | undefined, name: string) =>
     (addr !== undefined ? r2Client.getCPlusPlusFunctionAt(addr) : undefined) ??
@@ -187,9 +202,11 @@ export function decompileFunction(
       jniPrototype(name) ?? coreFoundationPrototype(name) ??
         r2Client.getFunctionType?.(name),
     parseType: (type) =>
-      isJNIType(type)
-        ? jniTypeInfo(type, pointerBits)
-        : coreFoundationTypeInfo(type, pointerBits),
+      isJNIType(type) ? jniTypeInfo(type, pointerBits) : coreFoundationTypeInfo(
+        type,
+        pointerBits,
+        r2Client.getNamedTypeSizes?.(),
+      ),
     pointerBits,
     isReturnRegister: (name) => structurer.isReturnRegister(name),
     isRegister: (name) => structurer.isRegister(name),
@@ -209,7 +226,8 @@ export function decompileFunction(
   // access (`*(p + 4)` -> `p->y`, `*(a + 8)` -> `a[2]`).
   rewriteTypedMemoryAccess(
     astFn.body,
-    structLayoutsFrom(r2Client.getStructsJson?.()),
+    r2Client.getStructLayouts?.() ??
+      structLayoutsFrom(r2Client.getStructsJson?.()),
   );
   if (irFn.javascriptVm === "hermes") recoverHermesForIn(astFn.body);
   if (lang === "rust") {
@@ -237,11 +255,27 @@ export function decompileFunction(
   }
   const renderer = createRenderer(lang, r2Client, valaBindings);
   renderer.prepareFunction?.(astFn);
-  if (hooks?.beforeRender) invokeHook(hooks.beforeRender, context);
+  if (hooks?.beforeRender) {
+    invokeFreshHook(r2Client, hooks.beforeRender, context);
+  }
   return { ...context, diagnostics, renderer };
 }
 
-/** One client per invocation; rendering and metadata export remain explicit. */
+/** Extension callbacks may issue arbitrary host commands, including on failure. */
+function invokeFreshHook<Context>(
+  client: Radare2Client,
+  hook: (context: Context) => void,
+  context: Context,
+): void {
+  client.invalidateMetadata?.();
+  try {
+    invokeHook(hook, context);
+  } finally {
+    client.invalidateMetadata?.();
+  }
+}
+
+/** Shared session context, refreshed per invocation; rendering/export are explicit. */
 export class Decompiler {
   constructor(
     public readonly client = new Radare2Client(),
@@ -268,12 +302,13 @@ export class Decompiler {
     addresses?: readonly number[],
     hooks?: PipelineHooks,
   ): IterableIterator<Decompilation> {
+    this.client.beginInvocation?.();
     for (
       const ir of new IRBuilder(this.client, this.language).buildProgramIR(
         addresses,
       )
     ) {
-      yield decompileFunction(ir, this.client, this.language, hooks);
+      yield transformFunction(ir, this.client, this.language, hooks);
     }
   }
 }

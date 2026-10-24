@@ -54,7 +54,8 @@ export function recoverSwiftCallable(
   const commands = ctx.r2 as unknown as {
     cmd?: (command: string) => string;
   } | undefined;
-  const self = String(commands?.cmd?.("k anal/cc/cc.swift.self") || "").trim();
+  const self = ctx.r2?.getSwiftSelfRegister?.() ??
+    String(commands?.cmd?.("k anal/cc/cc.swift.self") || "").trim();
   if (
     !ctx.arch.isRegister(target) || !ctx.arch.isRegister(self) ||
     ctx.arch.registerBank(target) !== "gpr" ||

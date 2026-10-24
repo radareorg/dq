@@ -1,11 +1,5 @@
 import { TypeInfo } from "../ir/IR.ts";
 
-// Named-type sizes resolved from the r2 type DB (`tj` base types plus struct/
-// enum sizes from `tsj`/`tej`). Seeded once per session by the IR builder.
-// Names that are neither well-known C scalars nor present here stay opaque
-// (size 0 = unknown) instead of being guessed as a 32-bit scalar.
-let namedTypeSizes: ReadonlyMap<string, number> | undefined;
-
 export type CScalarCategory =
   | "void"
   | "boolean"
@@ -92,16 +86,41 @@ export function parseCTypeShape(typeText: unknown): CTypeShape | undefined {
   };
 }
 
-export function setNamedTypeSizes(
-  sizes: ReadonlyMap<string, number> | undefined,
-): void {
-  namedTypeSizes = sizes;
+/** Named sizes belong to the metadata context that supplied these tables. */
+export function namedTypeSizesFrom(
+  base: ReadonlyMap<string, number> | undefined,
+  structs: unknown,
+  enums: unknown,
+): ReadonlyMap<string, number> {
+  const sizes = new Map(base);
+  for (const st of Array.isArray(structs) ? structs : []) {
+    if (typeof st?.name !== "string" || !Array.isArray(st.fields)) continue;
+    let bytes = 0;
+    for (const field of st.fields) {
+      const end = Number(field?.offset ?? 0) + Number(field?.size ?? 0);
+      if (Number.isFinite(end)) bytes = Math.max(bytes, end);
+    }
+    if (bytes > 0) {
+      sizes.set(st.name, bytes * 8);
+      sizes.set(`struct ${st.name}`, bytes * 8);
+    }
+  }
+  if (enums && typeof enums === "object" && !Array.isArray(enums)) {
+    for (const name of Object.keys(enums)) {
+      sizes.set(name, 32);
+      sizes.set(`enum ${name}`, 32);
+    }
+  }
+  return sizes;
 }
 
-export function typeInfoFromCType(typeText: unknown): TypeInfo | undefined {
+export function typeInfoFromCType(
+  typeText: unknown,
+  namedTypeSizes?: ReadonlyMap<string, number>,
+): TypeInfo | undefined {
   const shape = parseCTypeShape(typeText);
   if (!shape) return undefined;
-  let type = scalarTypeInfo(shape.pointerless);
+  let type = scalarTypeInfo(shape.pointerless, namedTypeSizes);
   for (let i = 0; i < shape.pointerDepth; i++) type = pointerType(type);
   return type;
 }
@@ -118,7 +137,10 @@ function wellKnownScalarSize(text: string): number | undefined {
     ?.[0];
 }
 
-function scalarTypeInfo(typeText: string): TypeInfo {
+function scalarTypeInfo(
+  typeText: string,
+  namedTypeSizes?: ReadonlyMap<string, number>,
+): TypeInfo {
   const text = typeText.replace(/\bconst\b/g, "").trim();
   if (!text) return new TypeInfo("void", 0);
 

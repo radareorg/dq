@@ -281,8 +281,14 @@ const CORE_FOUNDATION_TYPE_CATALOG: TypeCatalog = {
 export function coreFoundationTypeInfo(
   type: unknown,
   pointerBits = 64,
+  namedTypeSizes?: ReadonlyMap<string, number>,
 ): ReturnType<typeof catalogTypeInfo> {
-  return catalogTypeInfo(type, pointerBits, CORE_FOUNDATION_TYPE_CATALOG);
+  return catalogTypeInfo(
+    type,
+    pointerBits,
+    CORE_FOUNDATION_TYPE_CATALOG,
+    namedTypeSizes,
+  );
 }
 
 /** Resolve compatible CoreFoundation typedef constraints without coupling the generic solver. */

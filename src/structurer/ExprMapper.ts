@@ -754,18 +754,23 @@ export class ExprMapper {
     }
 
     const cmd = (this.ctx.r2 as any)?.cmd;
+    const readTable = this.ctx.r2?.readPointerTable?.bind(this.ctx.r2);
     const getStringAt = (this.ctx.r2 as any)?.getStringAt?.bind(this.ctx.r2);
-    if (typeof cmd !== "function" || typeof getStringAt !== "function") {
+    if (
+      (!readTable && typeof cmd !== "function") ||
+      typeof getStringAt !== "function"
+    ) {
       return undefined;
     }
 
     const maxEntries = 8;
     let entries: Array<{ value: number }>;
     try {
-      entries = JSON.parse(String(cmd.call(
-        this.ctx.r2,
-        `pv${scale}j ${maxEntries} @ 0x${tableAddr.toString(16)}`,
-      )));
+      entries = readTable?.(tableAddr, scale, maxEntries) ??
+        JSON.parse(String(cmd.call(
+          this.ctx.r2,
+          `pv${scale}j ${maxEntries} @ 0x${tableAddr.toString(16)}`,
+        )));
     } catch (e) {
       return undefined;
     }
@@ -834,9 +839,10 @@ export class ExprMapper {
 
   private structLayouts(): StructLayouts {
     if (!this.structLayoutCache) {
-      this.structLayoutCache = structLayoutsFrom(
-        (this.ctx.r2 as any)?.getStructsJson?.(),
-      );
+      this.structLayoutCache = this.ctx.r2?.getStructLayouts?.() ??
+        structLayoutsFrom(
+          (this.ctx.r2 as any)?.getStructsJson?.(),
+        );
     }
     return this.structLayoutCache;
   }
@@ -1138,13 +1144,15 @@ export class ExprMapper {
     addr: number,
   ): { name: string; offset: number } | undefined {
     const cmd = (this.ctx.r2 as any)?.cmd;
-    if (typeof cmd !== "function") return undefined;
+    const getFlag = this.ctx.r2?.getFlagAt?.bind(this.ctx.r2);
+    if (!getFlag && typeof cmd !== "function") return undefined;
     // Never build a query for a non-positive or unsafe address: `0x-ff0001`
     // is not a valid r2 seek.
     if (!Number.isSafeInteger(addr) || addr <= 0) return undefined;
     try {
-      const out = String(cmd.call(this.ctx.r2, `fdj @ 0x${addr.toString(16)}`));
-      const flag = JSON.parse(out);
+      const flag = getFlag ? getFlag(addr) : JSON.parse(String(
+        cmd.call(this.ctx.r2, `fdj @ 0x${addr.toString(16)}`),
+      ));
       if (typeof flag?.name !== "string" || flag.name.length === 0) {
         return undefined;
       }
