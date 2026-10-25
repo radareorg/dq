@@ -211,9 +211,13 @@ function flagMask(node: ExprNode): number | undefined {
     : integer(node.right, 1)
     ? node.left
     : undefined;
+  if (!(shift instanceof BinaryExpr) || shift.op !== ">>") return;
+  const source =
+    shift.left instanceof CastExpr && shift.left.toType.name === "uint32_t"
+      ? shift.left.expr
+      : shift.left;
   if (
-    !(shift instanceof BinaryExpr) || shift.op !== ">>" ||
-    !(shift.left instanceof VarRefExpr) || shift.left.name !== "fpscr" ||
+    !(source instanceof VarRefExpr) || source.name !== "fpscr" ||
     !(shift.right instanceof ConstExpr)
   ) return;
   return ({ 31: 1, 30: 2, 29: 14, 28: 8 } as Record<number, number>)[

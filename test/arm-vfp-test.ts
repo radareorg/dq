@@ -4,6 +4,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  CastExpr,
   ConditionalExpr,
   ConstExpr,
   FunctionNode,
@@ -121,6 +122,18 @@ function evaluate(fn: FunctionNode): number {
   const value = (node: any): number => {
     if (node instanceof ConstExpr) return Number(node.value);
     if (node instanceof VarRefExpr) return variables.get(node.name)!;
+    if (node instanceof CastExpr) {
+      const integer = node.toType.name.match(/^(u?)int(8|16|32|64)_t$/);
+      if (integer) {
+        const bits = Number(integer[2]);
+        const operand = BigInt(value(node.expr));
+        return Number(
+          integer[1]
+            ? BigInt.asUintN(bits, operand)
+            : BigInt.asIntN(bits, operand),
+        );
+      }
+    }
     if (node instanceof ConditionalExpr) {
       return value(value(node.condition) ? node.whenTrue : node.whenFalse);
     }

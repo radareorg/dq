@@ -479,8 +479,19 @@ export class ExprMapper {
           expr.left.constant.typeInfo,
         );
       }
-      const left = this.mapExpr(expr.left);
+      let left = this.mapExpr(expr.left);
       const right = this.mapExpr(expr.right);
+      if (
+        expr.op === BinaryOperator.Shr && left.typeInfo &&
+        [8, 16, 32, 64].includes(left.typeInfo.size) &&
+        !/^uint\d+_t$/.test(left.typeInfo.name)
+      ) {
+        left = new CastExpr(
+          range,
+          TypeInfo.integer(left.typeInfo.size, false) as any,
+          left,
+        );
+      }
       // expr.op is string; cast to BinaryOperator
       return new BinaryExpr(range, expr.op as any, left, right);
     }
