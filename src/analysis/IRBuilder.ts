@@ -423,6 +423,9 @@ export class IRBuilder {
               insInfo.esil ?? "",
               Number(inst.addr),
             );
+            if (lift.complete && inst.opcode === IROpcode.Cmp) {
+              inst.flagResult = lift.flagResult;
+            }
             // x86 RIP-relative addressing reads the program counter as a
             // value: at execution time it holds the END of the current
             // instruction. Materialize such reads as that constant so

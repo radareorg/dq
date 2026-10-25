@@ -374,7 +374,17 @@ export class ConditionRecovery {
       if (/^(?:test|tst)$/.test(normalizeMnemonic(cmp.mnemonic || ""))) {
         const same = this.operandName(left) !== undefined &&
           this.operandName(left) === this.operandName(right);
-        return same ? [left, new IRConstant(0, 64)] : undefined;
+        if (same) return [left, new IRConstant(0, 64)];
+        if (!(cmp.flagResult instanceof BinaryOpExpression)) return undefined;
+      }
+      if (
+        cmp.flagResult instanceof BinaryOpExpression &&
+        cmp.flagResult.op === BinaryOperator.Sub
+      ) {
+        return [
+          this.exprAsOperand(cmp.flagResult.left) ?? cmp.flagResult.left,
+          this.exprAsOperand(cmp.flagResult.right) ?? cmp.flagResult.right,
+        ];
       }
       return [left, right];
     }

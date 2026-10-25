@@ -118,6 +118,8 @@ interface ConditionalBlocks {
 }
 
 export interface EsilLiftResult {
+  /** Value whose comparison/arithmetic produced the architectural flags. */
+  flagResult?: IRExpression;
   /** False when any token or control-flow behavior was not understood. */
   complete: boolean;
   /** Authoritative effects. Incomplete lifts contain only UnknownEffect. */
@@ -262,6 +264,7 @@ export class EsilParser {
     }
     return {
       complete: true,
+      flagResult: this.lastResultUnknown ? undefined : this.lastResult,
       effects: parsedEffects,
       partialEffects: [],
       unliftedTokens,

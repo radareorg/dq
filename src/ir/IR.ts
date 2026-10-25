@@ -353,6 +353,7 @@ export class IRInstruction {
   // True when the instruction's ESIL wrote condition-flag registers
   // (flag-setting arithmetic like arm64 subs/adds behaves as a compare).
   public setsFlags?: boolean;
+  public flagResult?: IRExpression;
   /** Materialized truth value sampled before a deferred branch's effects. */
   public branchPredicate?: IRRegister;
   /** A callee value sampled before intervening architectural slot effects. */
