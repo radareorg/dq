@@ -101,6 +101,8 @@ JavaScript receiver binding remain active in either mode.
 
 ## Documentation
 
+- [doc/firmware.md](doc/firmware.md) - STM8 firmware lifting and SVD device
+  register names, volatile accesses and field masks
 - [doc/scripting.md](doc/scripting.md) - public TypeScript API, hooks and custom
   renderers
 - [examples/scripts](examples/scripts) - runnable detection, rewrite and JSON

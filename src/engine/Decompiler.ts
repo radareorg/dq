@@ -38,6 +38,8 @@ import { ReachingDefsPass } from "../passes/ReachingDefsPass.ts";
 import { LoopRecoveryPass } from "../passes/LoopRecoveryPass.ts";
 import { ConstPropPass } from "../passes/ConstPropPass.ts";
 import { MemoryLiftingPass } from "../passes/MemoryLiftingPass.ts";
+import { MemoryInitializationPass } from "../passes/MemoryInitializationPass.ts";
+import { StridedMemoryLoopPass } from "../passes/StridedMemoryLoopPass.ts";
 import { recoverArmVfpValues } from "../semantics/ArmVfp.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { DeadCodeElimPass } from "../passes/DeadCodeElimPass.ts";
@@ -228,6 +230,12 @@ function transformFunction(
   }).propagate(astFn);
   // With types known, rewrite raw pointer derefs into struct-field/array
   // access (`*(p + 4)` -> `p->y`, `*(a + 8)` -> `a[2]`).
+  if (lang === "c" || lang === "cpp") {
+    new MemoryInitializationPass(pointerBits, r2Client.getByteOrder?.()).apply(
+      astFn,
+    );
+    new StridedMemoryLoopPass(pointerBits).apply(astFn);
+  }
   rewriteTypedMemoryAccess(
     astFn.body,
     r2Client.getStructLayouts?.() ??
