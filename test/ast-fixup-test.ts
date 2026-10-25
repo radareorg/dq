@@ -37,6 +37,42 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
+for (const priorDefinition of [false, true]) {
+  const range: [number, number] = [0x1000, 0x1004];
+  const register = () => new VarRefExpr(range, "r6");
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "A0", reg: "r6" }],
+    reg_info: [{ name: "r6", size: 32, offset: 0, type_str: "gpr" }],
+  });
+  const statements: AstNode[] = [
+    ...(priorDefinition
+      ? [new AssignmentNode(range, register(), new ConstExpr(range, 5))]
+      : []),
+    new IfNode(
+      range,
+      new VarRefExpr(range, "condition"),
+      new BlockNode(range, [
+        new AssignmentNode(range, register(), new ConstExpr(range, 7)),
+      ]),
+    ),
+    new ReturnNode(range, register()),
+  ];
+  new AstFixup().renameInputRegisters(statements, [{
+    name: "input",
+    storage: "r6",
+    type: TypeInfo.integer(32),
+  }], arch);
+  const first = statements[0];
+  const capturesInput = first instanceof AssignmentNode &&
+    first.value instanceof VarRefExpr && first.value.name === "input";
+  assert(
+    priorDefinition
+      ? "conditional writes retain a prior definition without recapturing the parameter"
+      : "conditional writes initialize storage for the untouched input path",
+    capturesInput !== priorDefinition,
+  );
+}
+
 {
   const r: [number, number] = [0x1000, 0x1004];
   const arch = ArchModel.fromRegisterProfile({

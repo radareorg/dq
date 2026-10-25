@@ -1198,26 +1198,51 @@ export class AstFixup {
         : [];
     });
     const captures = new Map<string, typeof storedParameters[number]>();
-    walkAst(stmts, (node) => {
-      if (node instanceof IfNode) {
-        // After a one-sided write, the physical register contains either
-        // its new value or its incoming parameter. Give the untouched path
-        // real storage before input renaming stops substituting parameters.
-        const thenWrites = new Set<string>();
-        const elseWrites = new Set<string>();
-        this.collectAssignedRegisters(node.thenBlock, arch, thenWrites);
-        if (node.elseBlock) {
-          this.collectAssignedRegisters(node.elseBlock, arch, elseWrites);
+    const scanConditionalWrites = (
+      list: AstNode[],
+      incoming: ReadonlySet<string>,
+    ): Set<string> => {
+      const defined = new Set(incoming);
+      for (const node of list) {
+        if (node instanceof IfNode) {
+          const thenDefined = scanConditionalWrites(
+            node.thenBlock.statements,
+            defined,
+          );
+          const elseDefined = scanConditionalWrites(
+            node.elseBlock?.statements ?? [],
+            defined,
+          );
+          // A one-sided write needs incoming storage only when no earlier
+          // definition already supplies it on every path to this branch.
+          for (const entry of storedParameters) {
+            if (
+              [...entry.aliases].some((name) =>
+                !defined.has(name) &&
+                thenDefined.has(name) !== elseDefined.has(name)
+              )
+            ) captures.set(entry.storage, entry);
+          }
+          for (const name of thenDefined) {
+            if (elseDefined.has(name)) defined.add(name);
+          }
+        } else {
+          const write = variableWrite(node);
+          if (write && arch.isRegister(write.name)) {
+            for (const name of arch.aliasesOf(write.name)) defined.add(name);
+          }
+          for (const child of childStatementLists(node)) {
+            scanConditionalWrites(child, defined);
+          }
+          if (node.kind === AstKind.Label || node.kind === AstKind.Goto) {
+            defined.clear();
+          }
         }
-        for (const entry of storedParameters) {
-          if (
-            [...entry.aliases].some((name) =>
-              thenWrites.has(name) !== elseWrites.has(name)
-            )
-          ) captures.set(entry.storage, entry);
-        }
-        return;
       }
+      return defined;
+    };
+    scanConditionalWrites(stmts, new Set());
+    walkAst(stmts, (node) => {
       if (!(node instanceof LoopNode)) return;
       const written = new Set<string>();
       this.collectAssignedRegisters(node.body, arch, written);
