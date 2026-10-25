@@ -361,6 +361,41 @@ export class ExprMapper {
     if (expr instanceof MemoryExpression) {
       // Build an address expression from IRMemoryRef {base, index, scale, offset}
       const mr = expr.memref;
+      if (mr.addressMask !== undefined) {
+        let address: IRExpression = mr.base
+          ? new RegisterExpression(mr.base)
+          : new ConstantExpression(new IRConstant(0, 64));
+        if (mr.index) {
+          address = new BinaryOpExpression(
+            BinaryOperator.Add,
+            address,
+            new BinaryOpExpression(
+              BinaryOperator.Mul,
+              new RegisterExpression(mr.index),
+              new ConstantExpression(new IRConstant(mr.scale, 64)),
+            ),
+          );
+        }
+        if (mr.offset) {
+          address = new BinaryOpExpression(
+            BinaryOperator.Add,
+            address,
+            new ConstantExpression(new IRConstant(mr.offset, 64)),
+          );
+        }
+        address = new BinaryOpExpression(
+          BinaryOperator.And,
+          address,
+          new ConstantExpression(new IRConstant(mr.addressMask, 64)),
+        );
+        const memory = new MemExpr(
+          range,
+          this.mapExpr(address),
+          this.memoryValueType(mr),
+        );
+        memory.hardwareRegister = mr.hardwareRegister;
+        return memory;
+      }
       const devirtualized = this.devirtualizeConstantTable(mr, range);
       if (devirtualized) return devirtualized;
       const fieldAccess = this.selfFieldAccess(mr, range);

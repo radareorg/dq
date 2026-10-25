@@ -660,7 +660,10 @@ export class IRBuilder {
         const mr = expr.memref;
         if (mr.base || mr.index) return;
         const bits = (mr.size ?? 0) * (mr.sizeUnit === "bytes" ? 8 : 1);
-        mr.hardwareRegister = this.r2.getHardwareRegisterAt?.(mr.offset, bits);
+        const address = mr.addressMask === undefined
+          ? mr.offset
+          : Number(BigInt(mr.offset) & BigInt(mr.addressMask));
+        mr.hardwareRegister = this.r2.getHardwareRegisterAt?.(address, bits);
       },
     });
     const nativeOps = new Map(
@@ -941,6 +944,7 @@ export class IRBuilder {
             node.memref.size,
             node.memref.typeInfo,
             node.memref.sizeUnit,
+            node.memref.addressMask,
           );
         }
       },
@@ -965,6 +969,7 @@ export class IRBuilder {
           mr.size,
           mr.typeInfo,
           mr.sizeUnit,
+          mr.addressMask,
         );
       }
     });

@@ -51,9 +51,14 @@ assert(
   "Thumb literal addresses align the architectural PC before adding offsets",
   !pool.base && !pool.index && pool.offset === 0x100c,
 );
+const truncated = load("r0,0xffff,&,[4],r3,=").memref;
+assert(
+  "narrow address masks remain explicit truncations",
+  truncated.base?.name === "r0" && truncated.addressMask === 0xffffn &&
+    truncated.size === 4 && truncated.sizeUnit === "bytes",
+);
 for (
   const address of [
-    "r0,0xffff,&", // a real truncation, not a pointer-width mask
     "r0,r1,+,r2,+", // cannot be represented by one base and one index
     "r1,r0,-", // a subtractive register term must not be lost
     "r0,2,*,r1,4,*,+", // two scaled indices

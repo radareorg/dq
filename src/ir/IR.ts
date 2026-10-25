@@ -142,6 +142,7 @@ export class IRMemoryRef implements IROperand {
     public typeInfo?: TypeInfo,
     /** Unit of `size`; raw ESIL/opex widths are byte counts. */
     public sizeUnit: MemorySizeUnit = "bits",
+    public addressMask?: number | bigint,
   ) {}
   toString(): string {
     const parts: string[] = [];
@@ -151,6 +152,9 @@ export class IRMemoryRef implements IROperand {
     if (this.offset) {
       const off = "0x" + this.offset.toString(16);
       expr = expr ? `${expr} + ${off}` : off;
+    }
+    if (this.addressMask !== undefined) {
+      expr = `(${expr}) & ${this.addressMask}`;
     }
     return expr ? `*(${expr})` : "*()";
   }

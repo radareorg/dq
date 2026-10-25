@@ -84,7 +84,9 @@ export function stackSlotFactFromRef(
 export function stackSlotFromMemoryRef(
   ref: IRMemoryRef,
 ): StackSlotId | undefined {
-  if (!ref.base || typeof ref.offset !== "number") return undefined;
+  if (
+    ref.addressMask !== undefined || !ref.base || typeof ref.offset !== "number"
+  ) return undefined;
   return stackSlotFromBaseOffset(ref.base.name, ref.offset, ref.size);
 }
 

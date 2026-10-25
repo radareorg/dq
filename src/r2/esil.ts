@@ -452,7 +452,8 @@ export class EsilParser {
       reg instanceof BinaryOpExpression && reg.op === BinaryOperator.And &&
       reg.right instanceof ConstantExpression &&
       BigInt(reg.right.constant.value) >= 0n &&
-      BigInt(reg.right.constant.value) <= BigInt(mask.constant.value)
+      (BigInt(reg.right.constant.value) & BigInt(mask.constant.value)) ===
+        BigInt(reg.right.constant.value)
     ) {
       return reg;
     }
@@ -1578,6 +1579,13 @@ export class EsilParser {
           fits(expr.right);
       };
       if (bits && fits(value)) addrExpr = value;
+      else if (mask !== undefined) {
+        const memory = this.createMemoryReference(value, size);
+        memory.addressMask = memory.addressMask === undefined
+          ? mask
+          : mask & BigInt(memory.addressMask);
+        return memory;
+      }
     }
 
     // Simple case: direct register (e.g., [rsp])

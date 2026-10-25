@@ -481,6 +481,10 @@ export class ReachingDefsPass {
       const mr = dst instanceof MemoryExpression
         ? dst.memref
         : (dst instanceof IRMemoryRef ? dst : undefined);
+      if (mr?.addressMask !== undefined) {
+        mem.clear();
+        continue;
+      }
       if (mr && mr.base && mr.offset !== undefined && mr.offset !== null) {
         const key = `${mr.base.name}:${String(mr.offset)}`;
         mem.set(key, src);
@@ -586,7 +590,9 @@ export class ReachingDefsPass {
       const mr = dst instanceof MemoryExpression
         ? dst.memref
         : (dst instanceof IRMemoryRef ? dst : undefined);
-      if (mr?.base && mr.offset !== undefined && mr.offset !== null) {
+      if (mr?.addressMask !== undefined) {
+        mem.clear();
+      } else if (mr?.base && mr.offset !== undefined && mr.offset !== null) {
         mem.set(`${mr.base.name}:${String(mr.offset)}`, null);
       } else if (mr) {
         for (const slot of mem.keys()) mem.set(slot, null);
@@ -680,6 +686,7 @@ export class ReachingDefsPass {
         mr.size,
         mr.typeInfo,
         mr.sizeUnit,
+        mr.addressMask,
       );
       resolved.hardwareRegister = mr.hardwareRegister;
       return new MemoryExpression(resolved);

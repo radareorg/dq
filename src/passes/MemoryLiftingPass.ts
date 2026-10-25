@@ -130,6 +130,7 @@ export class MemoryLiftingPass implements OptimizationPass {
     width: number;
   } | undefined {
     if (
+      ref.addressMask !== undefined ||
       !ref.base || !this.arch.isStackBase(ref.base.name) || ref.index ||
       !Number.isSafeInteger(ref.offset) || ref.size === undefined ||
       (ref.sizeUnit !== "bits" && ref.sizeUnit !== "bytes")
