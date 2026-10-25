@@ -97,6 +97,7 @@ export class ArchModel {
   private pcRegs = new Set<string>();
   private linkRegs = new Set<string>();
   private flagRegs = new Set<string>();
+  private zeroRegs = new Set<string>();
   private aliasGroups = new Map<string, Set<string>>();
   private canonicalByAlias = new Map<string, string>();
   private registerSizes = new Map<string, number>();
@@ -166,6 +167,8 @@ export class ArchModel {
       const names = new Set<string>();
       if (typeof reg?.name === "string") {
         names.add(reg.name);
+        // r2 register profiles use offset -1 for hardwired zero storage.
+        if (reg.offset === -1) model.zeroRegs.add(reg.name);
         if (typeof reg?.size === "number") {
           model.registerSizes.set(reg.name, reg.size);
         }
@@ -757,15 +760,7 @@ export class ArchModel {
 
   isZeroRegister(name: string | undefined): boolean {
     if (!name) return false;
-    return ZERO_REGS.has(name.toLowerCase()) ||
-      (name === "r0" && this.isV850());
-  }
-
-  isV850(): boolean {
-    return this.registerSizes.get("r0") === 32 &&
-      this.registerSizes.get("lp") === 32 &&
-      this.registerSizes.get("ep") === 32 &&
-      this.registerSizes.get("tp") === 32;
+    return ZERO_REGS.has(name.toLowerCase()) || this.zeroRegs.has(name);
   }
 
   /** Size in bytes of one stack argument slot (pointer width of SP). */

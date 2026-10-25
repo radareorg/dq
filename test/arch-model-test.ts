@@ -354,3 +354,17 @@ assert(
   "an x86 byte write does not define the full register",
   !x86Views.registerWriteDefines("al", "rax"),
 );
+
+const constantRegisters = ArchModel.fromRegisterProfile({
+  reg_info: [
+    { name: "constant_zero", size: 32, offset: -1, type_str: "gpr" },
+    { name: "constant_ones", size: 32, offset: -2, type_str: "gpr" },
+    { name: "r0", size: 32, offset: 0, type_str: "gpr" },
+  ],
+});
+assert(
+  "profile offset identifies hardwired zero independently of register names",
+  constantRegisters.isZeroRegister("constant_zero") &&
+    !constantRegisters.isZeroRegister("constant_ones") &&
+    !constantRegisters.isZeroRegister("r0"),
+);
