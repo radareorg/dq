@@ -292,7 +292,8 @@ function pdq(arg: string): boolean {
         break;
     }
   } catch (err: any) {
-    log.error(err.stack || err);
+    log.error(err.message || String(err));
+    if (err.stack) log.debug(err.stack);
   } finally {
     running = false;
   }

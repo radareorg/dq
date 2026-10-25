@@ -343,10 +343,10 @@ fallback.state.signatureMissing = true;
 fallbackClient.getFunctionSignature(0x1000);
 fallbackClient.getFunctionSignature(0x1000);
 assert(
-  "aft invalidates type snapshots while caching the resulting signature in the new interval",
-  fallbackClient.parseCType("SessionWord")?.size === 24 &&
-    fallback.count("aft @ 0x1000") === 1 &&
-    fallback.count("afsj @ 0x1000") === 2,
+  "missing signatures are cached without running inference or changing type snapshots",
+  fallbackClient.parseCType("SessionWord")?.size === 32 &&
+    fallback.count("aft @ 0x1000") === 0 &&
+    fallback.count("afsj @ 0x1000") === 1,
 );
 fallbackClient.parseCType("SessionWord");
 fallback.state.cpp = true;
@@ -354,14 +354,14 @@ fallbackClient.invalidateMetadata();
 fallbackClient.parseCType("SessionWord");
 fallbackClient.getClassFacts();
 assert(
-  "avrr discards metadata collected before RTTI recovery",
-  fallbackClient.parseCType("SessionWord")?.size === 40 &&
-    fallback.count("avrr") === 1 && fallback.count("aclj") === 2,
+  "missing runtime class facts never trigger RTTI recovery",
+  fallbackClient.parseCType("SessionWord")?.size === 32 &&
+    fallback.count("avrr") === 0 && fallback.count("aclj") === 1,
 );
 fallback.state.analyzed = false;
 fallback.state.cpp = false;
 assert(
-  "initial analysis precedes type and architecture snapshot initialization",
-  new Decompiler(fallbackClient, "c").decompileAt(0x1000).ir.returnType
-    ?.size === 80,
+  "decompilation reads existing analysis without starting or modifying it",
+  new Decompiler(fallbackClient, "c").decompileAt(0x1000).ir.returnType ===
+      undefined && !fallback.state.analyzed && fallback.count("aaa") === 0,
 );

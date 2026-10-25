@@ -166,7 +166,9 @@ try {
   if (
     run("pdql 0x1000 0xdead") ||
     !errors.some((error) =>
-      error.includes("No function found containing address 0xdead")
+      error.includes(
+        "No analyzed function contains 0xdead; run af or aaa first",
+      )
     )
   ) {
     throw Error("unknown function addresses were accepted");

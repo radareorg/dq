@@ -182,7 +182,7 @@ export interface JNINativeMethodFact {
  */
 export interface Radare2Interface {
   /**
-   * Run global analysis (`aaa`) to populate functions, symbols, crossrefs, etc.
+   * Explicitly run global analysis (`aaa`). Decompilation never calls this.
    */
   analyzeAll(): void;
 
@@ -235,7 +235,7 @@ export interface Radare2Interface {
   getSwiftSelfRegister?(): string;
 
   /**
-   * Fetch a function's signature (`afsj @ addr`, `aft` fallback when empty).
+   * Read a function's existing signature (`afsj @ addr`), without inference.
    */
   getFunctionSignature?(addr: number): any;
 

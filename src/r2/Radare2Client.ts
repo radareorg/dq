@@ -747,20 +747,14 @@ export class Radare2Client implements Radare2Interface {
 
   /**
    * Fetch a function's signature via `afsj @ addr` (return type + typed args).
-   * When r2 reports no args at all, run its type-inference (`aft`) once and
-   * re-read before giving up.
+   * Missing analysis stays missing; querying a signature never runs inference.
    */
   getFunctionSignature(addr: number): any {
     const cache = this.cache.signatureCache;
     if (cache.has(addr)) return cache.get(addr);
 
     this.log.info(`Fetching signature @0x${addr.toString(16)}: afsj`);
-    const at = `@ 0x${addr.toString(16)}`;
-    let sig = this.rawFunctionSignature(addr);
-    if (!sig || typeof sig !== "object" || !Array.isArray(sig.args)) {
-      this.cmd(`aft ${at}`);
-      sig = this.rawFunctionSignature(addr);
-    }
+    const sig = this.rawFunctionSignature(addr);
     const raw = sig && typeof sig === "object" ? sig : null;
     const result = this.overlayHermesFunctionSignature(
       addr,
@@ -1319,16 +1313,7 @@ export class Radare2Client implements Radare2Interface {
     // `aclj` is produced by RTTI/vtable recovery and supplies inheritance,
     // subobject offsets, and virtual slots. Older r2 versions can return an
     // empty/non-JSON response; the semantic `icj` facts remain usable.
-    let runtime = this.cmdJson("aclj");
-    const hasCPlusPlusClasses = [...byName.values()].some((fact) =>
-      fact.lang === "c++"
-    );
-    if (
-      hasCPlusPlusClasses && (!Array.isArray(runtime) || runtime.length === 0)
-    ) {
-      this.cmd("avrr");
-      runtime = this.cmdJson("aclj");
-    }
+    const runtime = this.cmdJson("aclj");
     for (const cls of Array.isArray(runtime) ? runtime : []) {
       const name = String(cls?.name || "");
       if (!name) continue;

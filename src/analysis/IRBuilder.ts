@@ -132,7 +132,6 @@ export class IRBuilder {
 
   /** Resolve targets before lifting; legacy adapters may only expose enumeration. */
   private selectFunctions(addresses?: readonly number[]): FunctionInfo[] {
-    this.r2.analyzeAll();
     if (addresses === undefined) return this.r2.getFunctions();
     const lookup = this.functionLookup();
     const resolved = new Map<number, FunctionInfo | undefined>();
@@ -143,7 +142,9 @@ export class IRBuilder {
       const fn = resolved.get(address);
       if (!fn) {
         throw Error(
-          `No function found containing address 0x${address.toString(16)}`,
+          `No analyzed function contains 0x${
+            address.toString(16)
+          }; run af or aaa first`,
         );
       }
       return fn;
@@ -171,7 +172,6 @@ export class IRBuilder {
    * Useful for decompiling only the function at the current seek.
    */
   buildIRForFunctionAt(address: number): IRFunction | null {
-    this.r2.analyzeAll();
     const f = this.functionLookup()(address);
     if (!f) return null;
     this.init();

@@ -21,7 +21,7 @@ test:
 
 test-ls: user-uninstall
 	$(MAKE) all
-	r2 -i reflow.r2.js -qc pdq /bin/ls
+	r2 -i reflow.r2.js -qc 'aaa;pdq' /bin/ls
 
 user-install:
 	mkdir -p "$(PLUGDIR)"

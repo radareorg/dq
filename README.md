@@ -58,7 +58,10 @@ pdql main sym.helper
 The list is resolved before decompilation, preserves your order and emits each
 function once. Addresses inside a function select that whole function. Bare
 `pdql` still decompiles every discovered function. Selected functions share
-metadata reads; each body is analyzed independently.
+metadata reads; each body is analyzed independently by the decompiler. `pdq`
+uses the functions and types already present in the session. Run `af`, `aaa` or
+any other desired radare2 analysis explicitly beforehand; decompilation does not
+run radare2 analysis or type inference automatically.
 
 Decompiler settings live under `pdqe` and use dot syntax exclusively:
 

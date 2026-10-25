@@ -26,6 +26,9 @@ const rows = new Map<number, any[]>([
 const pipe = {
   cmd(command: string): string {
     commands.push(command);
+    if (/^(?:aa\w*|aft|afva|avrr)(?:\s|$)/.test(command)) {
+      throw Error(`decompilation must not run analysis: ${command}`);
+    }
     const address = Number(command.match(/@ (0x[0-9a-f]+)/)?.[1]);
     if (command === "aflc") return "3";
     if (command === "aflj") return JSON.stringify([outer, inner, zero]);
@@ -100,6 +103,10 @@ assert(
   "single-function decompilation uses targeted lookup",
   engine.decompileAt(0x2001).ir.addr === 0x2000 && !commands.includes("aflj"),
 );
+assert(
+  "decompilation does not probe for automatic analysis",
+  !commands.includes("aflc"),
+);
 commands.length = 0;
 const selection = engine.decompileMany([0x2001, 0x1000, 0x2000, 0x1000]);
 assert("selection creation stays lazy", commands.length === 0);
@@ -131,4 +138,36 @@ assert(
   "all-functions selection still enumerates once",
   [...engine.decompileAll()].length === 3 &&
     commands.filter((c) => c === "aflj").length === 1,
+);
+
+commands.length = 0;
+let missing = "";
+try {
+  engine.decompileAt(0xdead);
+} catch (error) {
+  missing = String(error);
+}
+assert(
+  "an unanalysed address reports the missing function without running analysis",
+  missing.includes("run af or aaa first") && !commands.includes("aflc"),
+);
+const missingSignatures: string[] = [];
+const emptyClient = new Radare2Client(
+  new MetadataContext({
+    cmd(command: string) {
+      missingSignatures.push(command);
+      return "[]";
+    },
+  } as R2Pipe),
+);
+emptyClient.getFunctionSignature(0xdead);
+assert(
+  "decompiling all functions in an empty session does not start analysis",
+  [...new Decompiler(emptyClient, "c").decompileAll()].length === 0,
+);
+assert(
+  "missing signatures never invoke aft or other analysis commands",
+  !missingSignatures.some((command) =>
+    /^(?:aa\w*|aft|afva|avrr)(?:\s|$)/.test(command)
+  ),
 );
