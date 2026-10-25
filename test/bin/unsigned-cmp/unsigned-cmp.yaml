@@ -10,4 +10,7 @@ checks:
   - lacks-match: '\bw19\b'
   - any:
       - has: "argc <= 4"
+      - all:
+          - matches: 'x19\s*=\s*argc'
+          - has: "x19 <= 4"
       - matches: '\b\w+ >= 0\b' # gcc keeps argc - 5 and tests its sign

@@ -70,6 +70,8 @@ export type LoopInfo = {
    * keep them in a `while (true)` body ahead of the exit test).
    */
   headerFeedsCondition?: boolean;
+  /** Header work that must run before the exit test on every visit. */
+  headerHasEffects?: boolean;
   /**
    * Additional exit branches that are part of the loop condition: they
    * leave to the SAME exit target as condInst and no call or store runs
@@ -249,6 +251,11 @@ export class LoopRecoveryPass {
       const headerFeedsCondition = !conditionOnlyHeader &&
         !!condition?.inst &&
         this.isConditionFeedHeader(blocks, loopBlocks, header, condition.inst);
+      const headerHasEffects = !latchTested && !conditionOnlyHeader &&
+        !headerFeedsCondition &&
+        !!condition?.inst && blocks.some((block) =>
+          block.addr === header && block.instructions.includes(condition.inst)
+        );
       const headerTested = conditionOnlyHeader || headerFeedsCondition;
       const entryGuarded = this.hasEntryGuard(
         blocks,
@@ -282,6 +289,7 @@ export class LoopRecoveryPass {
         latchTested,
         headerTested,
         headerFeedsCondition: headerFeedsCondition || undefined,
+        headerHasEffects: headerHasEffects || undefined,
         extraCondInsts: extraCondInsts.length ? extraCondInsts : undefined,
         absorbedShortcutBackedge,
         confidence,
@@ -791,6 +799,10 @@ export class LoopRecoveryPass {
   ): string | undefined {
     const cilLocal = this.cilStoredLocal(inst);
     if (cilLocal !== undefined) return `cil-local:${cilLocal}`;
+    if (inst.expr instanceof AssignExpression) {
+      const exprKey = this.locationKey(inst.expr.dst, blockInsts, idx);
+      if (exprKey && exprKey !== "mem::0") return exprKey;
+    }
     const operandKey = this.locationKey(
       inst.operands?.[0],
       blockInsts,

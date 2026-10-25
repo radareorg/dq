@@ -134,6 +134,12 @@ export class LoopSynthesizer {
       );
       if (!region) return undefined;
       const { firstIdx, indices } = region;
+      if (
+        loop.source.headerHasEffects && !indices.some((index) => {
+          const address = stmts[index].addrRange[0];
+          return address >= loop.header && address < loop.condInst.addr;
+        })
+      ) return undefined;
       // The region must anchor on this loop's own control instructions;
       // otherwise the loop lives in some nested statement list.
       const anchors = new Set(
@@ -173,7 +179,8 @@ export class LoopSynthesizer {
       // Counted loops (init AND iter present) keep their for/do-while decision
       // below and are unaffected.
       const bareTested = (loop.source?.latchTested === true ||
-        loop.source?.headerTested === true) &&
+        loop.source?.headerTested === true ||
+        loop.source?.headerHasEffects === true) &&
         !!condNode &&
         !initNode && !iterNode;
       const shortcutBackedgeCycle =
@@ -202,7 +209,8 @@ export class LoopSynthesizer {
       // Jumps to the header restart the loop; in a rotated loop the
       // continue edge instead targets the latch block that holds the
       // increment, so both count.
-      const continueTargets = new Set([loop.header, loop.tail]);
+      const continueTargets = new Set([loop.header]);
+      if (iterNode) continueTargets.add(loop.tail);
       this.normalizeLoopContinues(bodyStmts, continueTargets);
       if (bodyStmts.at(-1)?.kind === AstKind.Continue) {
         bodyStmts.pop();
@@ -243,7 +251,8 @@ export class LoopSynthesizer {
         (countedLatch &&
           !this.preTestHoldsOnEntry(initNode, condNode));
       const bareWhile = bareTested && !doWhile &&
-        loop.source?.headerTested === true;
+        (loop.source?.headerTested === true ||
+          loop.source?.headerHasEffects === true);
 
       let lnode: LoopNode;
       if (shortcutBackedgeCycle) {
@@ -264,12 +273,16 @@ export class LoopSynthesizer {
         // reload stayed in the body, so there is no separate init/iter.
         let whileCond: AstNode = condNode;
         let whileBody = bodyStmts;
-        if (loop.source?.headerFeedsCondition) {
+        if (
+          loop.source?.headerFeedsCondition || loop.source?.headerHasEffects
+        ) {
           // The header's temporaries belong to the condition. Fold them in
           // (`while (it.hasNext())`); when that is not possible, keep them
           // ahead of an explicit exit test inside a `while (true)`.
           const headerStmts = this.headerStatements(bodyStmts, loop);
-          const folded = this.foldHeaderIntoCondition(headerStmts, condNode);
+          const folded = loop.source?.headerHasEffects
+            ? undefined
+            : this.foldHeaderIntoCondition(headerStmts, condNode);
           const rest = bodyStmts.filter((stmt) => !headerStmts.includes(stmt));
           if (folded) {
             whileCond = folded;

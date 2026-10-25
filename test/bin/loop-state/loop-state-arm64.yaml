@@ -1,0 +1,10 @@
+binary: arm64.o
+function: sym.xor_bytes
+checks:
+  - has: "while (1)"
+  - has: "break;"
+  - has: "uint8_t"
+  - has: " ^ "
+  - lacks: "goto"
+  - lacks: "unknown_effect"
+  - lacks: "return 0;"

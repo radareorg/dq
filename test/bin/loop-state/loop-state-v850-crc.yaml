@@ -1,0 +1,13 @@
+binary: v850-state.elf
+function: sym.crc_bytes
+checks:
+  - has: "while (1)"
+  - has: "break;"
+  - has: "uint8_t"
+  - has: "uint32_t"
+  - has: " ^ "
+  - has: ">> 8"
+  - lacks: "for ("
+  - lacks: "goto"
+  - lacks: "unknown_effect"
+  - lacks: "return 0;"

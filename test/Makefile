@@ -12,7 +12,7 @@
 #
 # See README.md in this directory for the YAML spec format.
 
-.PHONY: all test unit integration script-build script-types vala-runtime rust-runtime bpf-runtime show update add bins check-r2 clean
+.PHONY: all test unit integration script-build script-types vala-runtime rust-runtime bpf-runtime loop-state-runtime show update add bins check-r2 clean
 
 DENO ?= deno
 R2 ?= r2
@@ -23,7 +23,10 @@ FILTER ?=
 
 all: test
 
-test: check-r2 unit integration script-types
+test: check-r2 unit integration script-types loop-state-runtime
+
+loop-state-runtime: check-r2
+	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-loop-state.ts
 
 script-types:
 	$(MAKE) -C ../examples/scripts typecheck

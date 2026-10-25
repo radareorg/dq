@@ -3,7 +3,12 @@ binary: crackme0x05
 function: sym.check
 checks:
   - matches: ^int\s+check\(char\s*\*\s*s\)
-  - matches: for\s*\(var_ch\s*=\s*0;\s*\(var_ch\s*<\s*strlen\(s\)\)
+  - any:
+      - matches: for\s*\(var_ch\s*=\s*0;\s*\(var_ch\s*<\s*strlen\(s\)\)
+      - all:
+          - has: "while (1)"
+          - matches: 'if\s*\(\(var_ch\s*>=\s*strlen\(s\)\)\)\s*\{\s*break;'
+          - matches: 'parell\(s\);\s*\}\s*var_ch\s*=\s*\(var_ch\s*\+\s*1\);'
   # declaration and first assignment merge into a single statement
   - matches: uint32_t\s+var_8h\s*=\s*0;
   - lacks-match: '^\s*var_8h\s*=\s*0;'

@@ -97,8 +97,11 @@ export function buildLoopFacts(
     // (pointer and edge walks, loops gated by a preserved entry guard).
     // Counted for-loops still need full-confidence init/cond/iter.
     const bareTestedLoop =
-      (loop.latchTested === true || loop.headerTested === true) &&
-      !!loop.condInst && !loop.initInst && !loop.iterInst &&
+      (loop.latchTested === true || loop.headerTested === true ||
+        loop.headerHasEffects === true) &&
+      !!loop.condInst &&
+      (loop.headerHasEffects === true || !loop.initInst || !loop.iterInst) &&
+      (loop.confidence !== "low" || (!loop.initInst && !loop.iterInst)) &&
       !!loop.blocks && loop.blocks.size > 0 &&
       !!loop.blockRanges && loop.blockRanges.length > 0;
     // A loop that absorbed a conditional shortcut backedge can have a
@@ -134,10 +137,10 @@ export function buildLoopFacts(
       tail: loop.tail,
       blocks: new Set(loop.blocks),
       blockRanges: [...loop.blockRanges],
-      initInst: loop.initInst,
+      initInst: bareTestedLoop ? undefined : loop.initInst,
       condInst: loop.condInst!,
       conditionInverted: loop.conditionInverted,
-      iterInst: loop.iterInst,
+      iterInst: bareTestedLoop ? undefined : loop.iterInst,
       initLocationKey: loop.initLocationKey,
       iterLocationKey: loop.iterLocationKey,
       confidence: loop.confidence === "high" ? "high" : "low",

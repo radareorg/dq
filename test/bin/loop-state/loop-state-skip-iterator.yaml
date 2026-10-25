@@ -1,0 +1,8 @@
+binary: x86_64-state.o
+function: sym.xor_even
+checks:
+  - has: "while (1)"
+  - has: "uint8_t"
+  - has: " ^ "
+  - lacks: "unknown_effect"
+  - lacks: "return 0;"

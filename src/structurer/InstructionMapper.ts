@@ -10,6 +10,7 @@ import {
   ConditionalExpression,
   ConstantExpression,
   ConversionExpression,
+  expressionHasHardwareRead,
   instructionExprs,
   instructionHasUnknownEffect,
   IRBasicBlock,
@@ -609,7 +610,31 @@ export class InstructionMapper {
     const ret = bb.instructions[idx];
     const flatIdx = this.ctx.currentInsts.indexOf(ret);
     if (flatIdx < 0) return undefined;
-    return this.returnExprFromScan(this.ctx.currentInsts, flatIdx, true);
+    const scanned = this.returnExprFromScan(
+      this.ctx.currentInsts,
+      flatIdx,
+      true,
+    );
+    if (scanned !== undefined) return scanned;
+    const primary = this.ctx.currentFunctionReturnStorage ??
+      this.ctx.callArgRecovery.returnValueRegisters()[0];
+    const arch = this.ctx.callArgRecovery.archModel();
+    const incoming = this.ctx.argSnapshots?.get(ret.addr)?.regs;
+    if (
+      primary &&
+      [...arch.aliasesOf(primary)].some((name) => incoming?.has(name))
+    ) {
+      const value = incoming?.get(arch.canonicalRegister(primary) ?? primary);
+      if (value && !expressionHasHardwareRead(value)) {
+        return this.ctx.exprMapper.mapExpr(value);
+      }
+      return new VarRefExpr(
+        [ret.addr, ret.endAddr],
+        primary,
+        TypeInfo.integer(arch.registerBitWidth(primary)),
+      );
+    }
+    return undefined;
   }
 
   private returnExprFromScan(

@@ -9,4 +9,8 @@ checks:
   - has: "loop {"
   - has: "r0 = step(r0);"
   - has: "r7 = (r7).wrapping_add(1);"
-  - matches: "r7.*<.*arg1"
+  - any:
+      - matches: "r7.*<.*arg1"
+      - all:
+          - matches: "r6.*=.*arg1"
+          - matches: "r7.*<.*r6"

@@ -41,7 +41,7 @@ const profile = {
     ...names.map((name, i) => ({
       name,
       size: 32,
-      offset: i * 32,
+      offset: name === "r0" ? -1 : i * 32,
       type_str: "gpr",
     })),
     ...["z", "s", "cy", "ov"].map((name, i) => ({
@@ -66,12 +66,19 @@ const client: any = {
   getRegisterProfile: () => profile,
   getFunctions: () => [{ name: "super_xoriso", addr: 0x9ae7c, size: 52 }],
   getFunctionCFG: () => structuredClone(fixture),
-  getFunctionVars: () => [],
+  getFunctionVars: () => [
+    { name: "seed", type: "uint32_t", kind: "reg", ref: "r1" },
+    { name: "buffer", type: "const uint8_t *", kind: "reg", ref: "tp" },
+    { name: "length", type: "uint32_t", kind: "reg", ref: "r6" },
+  ],
   getComments: () => [],
   getStrings: () => [],
   getStructsJson: () => [],
   getEnumsJson: () => ({}),
-  getCallConventionRegs: () => ({ ret: "r6", args: ["r6", "r7", "r8", "r9"] }),
+  getCallConventionRegs: () => ({
+    ret: "r1",
+    args: ["r1", "tp", "r6", "r7", "r8", "r9"],
+  }),
 };
 const ir = new IRBuilder(client).buildIRForFunctionAt(0x9ae7c)!;
 const instructions = [...ir.basicBlocks.values()].flatMap((b) =>
@@ -105,8 +112,8 @@ const ast = new Structurer(client).structure(
   new LoopRecoveryPass().analyze(ir),
 );
 const code = new CCodeGenerator().generateFunction(ast);
+if (Deno.args.includes("--show")) console.log(code);
 assert(
   "checksum byte load, table load and xor survive structuring",
   code.includes("uint8_t") && code.includes("uint32_t") && code.includes(" ^ "),
 );
-if (Deno.args.includes("--show")) console.log(code);

@@ -334,7 +334,42 @@ export class AstFixup {
     processList(stmts);
     if (removeDeadAssignments) {
       this.removeUnreadRegisterAssignments(stmts, arch);
+      this.removeOverwrittenRegisterAssignments(stmts, arch);
     }
+  }
+
+  private removeOverwrittenRegisterAssignments(
+    stmts: AstNode[],
+    arch: ArchModel,
+  ): void {
+    forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const assignment = list[i];
+        if (
+          !(assignment instanceof AssignmentNode) ||
+          !(assignment.target instanceof VarRefExpr) ||
+          !arch.isRegister(assignment.target.name) ||
+          containsObservableEffect(assignment.value)
+        ) continue;
+        const name = assignment.target.name;
+        const aliases = arch.overlappingRegisters(name);
+        for (let j = i + 1; j < list.length; j++) {
+          const next = list[j];
+          if ([...variableReadNames(next)].some((read) => aliases.has(read))) {
+            break;
+          }
+          if (
+            !(next instanceof AssignmentNode) ||
+            !(next.target instanceof VarRefExpr) ||
+            containsObservableEffect(next.value)
+          ) break;
+          if (arch.registerWriteDefines(next.target.name, name)) {
+            list.splice(i, 1);
+            break;
+          }
+        }
+      }
+    });
   }
 
   /**
@@ -478,7 +513,10 @@ export class AstFixup {
     };
 
     const kill = (regName: string) => {
-      for (const alias of arch.aliasesOf(regName)) values.delete(alias);
+      for (const alias of arch.aliasesOf(regName)) {
+        values.delete(alias);
+        paramLive.delete(alias);
+      }
     };
 
     const substitute = (node: any): any => {
@@ -538,11 +576,19 @@ export class AstFixup {
     const killSubtree = (node: any) => {
       const assigned = new Set<string>();
       assignedRegisters(node, assigned);
-      for (const alias of assigned) values.delete(alias);
+      for (const alias of assigned) {
+        values.delete(alias);
+        paramLive.delete(alias);
+      }
     };
 
     const walk = (list: AstNode[]) => {
       for (const stmt of list) {
+        if (stmt.kind === AstKind.Goto || stmt.kind === AstKind.Label) {
+          values.clear();
+          paramLive.clear();
+          continue;
+        }
         const clobbersArguments = containsObservableEffect(stmt);
         const finishStatement = () => {
           if (!clobbersArguments) return;
@@ -1141,6 +1187,57 @@ export class AstFixup {
     >,
     arch: ArchModel,
   ): void {
+    // A register read before its first write in a loop is a loop-carried
+    // value, not an immutable parameter on every iteration. Capture the
+    // incoming value once so subsequent reads keep their storage identity.
+    const argumentRegisters = arch.getArgumentRegisters();
+    const storedParameters = parameters.flatMap((parameter, index) => {
+      const storage = parameter.storage ?? argumentRegisters[index];
+      return storage
+        ? [{ parameter, storage, aliases: arch.aliasesOf(storage) }]
+        : [];
+    });
+    const captures = new Map<string, typeof storedParameters[number]>();
+    walkAst(stmts, (node) => {
+      if (!(node instanceof LoopNode)) return;
+      const written = new Set<string>();
+      this.collectAssignedRegisters(node.body, arch, written);
+      if (node.iter) this.collectAssignedRegisters(node.iter, arch, written);
+      const defined = new Set<string>();
+      const parts = node.loopType === LoopType.DoWhile
+        ? [...node.body.statements, node.iter, node.condition]
+        : [node.condition, ...node.body.statements, node.iter];
+      for (const part of parts) {
+        if (!part) continue;
+        const reads = variableReadNames(part);
+        for (const entry of storedParameters) {
+          if (
+            [...entry.aliases].some((name) =>
+              written.has(name) && reads.has(name) && !defined.has(name)
+            )
+          ) captures.set(entry.storage, entry);
+        }
+        if (
+          part instanceof AssignmentNode && part.target instanceof VarRefExpr
+        ) {
+          for (const alias of arch.aliasesOf(part.target.name)) {
+            defined.add(alias);
+          }
+        }
+      }
+    });
+    for (const { storage, parameter } of [...captures.values()].reverse()) {
+      if (parameter.name === storage) {
+        continue;
+      }
+      stmts.unshift(
+        new AssignmentNode(
+          [0, 0],
+          new VarRefExpr([0, 0], storage, parameter.type as TypeInfo),
+          new VarRefExpr([0, 0], parameter.name, parameter.type as TypeInfo),
+        ),
+      );
+    }
     const overwritten = new Set<string>();
     const markOverwritten = (name: string) => {
       for (const alias of arch.aliasesOf(name)) overwritten.add(alias);
