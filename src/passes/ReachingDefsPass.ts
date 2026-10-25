@@ -716,6 +716,7 @@ export class ReachingDefsPass {
       return new RegisterExpression(reg);
     }
     const marked = new IRRegister(reg.name, reg.size, reg.typeInfo);
+    marked.temporary = reg.temporary;
     marked.readAt = at;
     return new RegisterExpression(marked);
   }
@@ -732,6 +733,7 @@ export class ReachingDefsPass {
       return new RegisterExpression(reg);
     }
     const marked = new IRRegister(reg.name, reg.size, reg.typeInfo);
+    marked.temporary = reg.temporary;
     marked.entry = true;
     return new RegisterExpression(marked);
   }

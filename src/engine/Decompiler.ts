@@ -49,6 +49,7 @@ import {
   splitCatchSelectorDispatch,
 } from "../semantics/CPlusPlus.ts";
 import type { IRFunction } from "../ir/IR.ts";
+import { temporaryRegisters } from "../ir/IR.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { OptimizationPass } from "../passes/OptimizationPass.ts";
@@ -101,6 +102,7 @@ function transformFunction(
   }
 
   const arch = ArchModel.fromRadare2(r2Client);
+  arch.setTemporaryRegisters(temporaryRegisters(irFn));
   for (const name of GlobalConfig.getList("passes")) {
     const key = name.toLowerCase();
     const create = Object.prototype.hasOwnProperty.call(PASSES, key)

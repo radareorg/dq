@@ -101,6 +101,7 @@ export class ArchModel {
   private aliasGroups = new Map<string, Set<string>>();
   private canonicalByAlias = new Map<string, string>();
   private registerSizes = new Map<string, number>();
+  private temporaryRegisters = new Map<string, number>();
   private registerRanges = new Map<string, {
     start: number;
     end: number;
@@ -487,8 +488,14 @@ export class ArchModel {
       : undefined;
   }
 
+  /** Replace per-function lifter storage without changing hardware metadata. */
+  setTemporaryRegisters(registers: Iterable<readonly [string, number]>): void {
+    this.temporaryRegisters = new Map(registers);
+  }
+
   isRegister(name: string | undefined): boolean {
     if (!name) return false;
+    if (this.temporaryRegisters.has(name)) return true;
     if (this.isStm8Temporary(name)) return true;
     // The lifter's swap temporary (x86 `xchg`) behaves like a scratch GPR.
     if (name === "swap") return true;
@@ -553,6 +560,8 @@ export class ArchModel {
 
   registerBitWidth(name: string | undefined): number {
     if (!name) return 64;
+    const temporaryWidth = this.temporaryRegisters.get(name);
+    if (temporaryWidth !== undefined) return temporaryWidth;
     if (this.isStm8Temporary(name)) {
       return Number(/(?:lhs|rhs|result)(8|16|32)_/.exec(name)?.[1] ?? 8);
     }

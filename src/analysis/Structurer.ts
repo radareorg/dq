@@ -18,6 +18,7 @@ import {
   IRMemoryRef,
   MemoryExpression,
   RegisterExpression,
+  temporaryRegisters,
 } from "../ir/IR.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import {
@@ -182,6 +183,9 @@ export class Structurer {
     argSnapshots?: Map<number, Snapshot>,
     loops?: LoopInfo[],
   ): FunctionNode {
+    this.callArgRecovery.archModel().setTemporaryRegisters(
+      temporaryRegisters(irf),
+    );
     // Argument/return registers of THIS function's calling convention
     // (afcrj), not the drpj default-convention aliases.
     this.currentBasicBlocks = irf.basicBlocks;

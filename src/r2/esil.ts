@@ -29,6 +29,7 @@ import {
   RegisterExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
+  walkIRExpression,
 } from "../ir/IR.ts";
 import { Logger } from "../utils/Logger.ts";
 import { foldIntegerBinary } from "../ir/ConstantFolding.ts";
@@ -164,6 +165,7 @@ export class EsilParser {
   private unknownTemps = new Set<string>();
   /** Address of the instruction being lifted; used for the $$ token. */
   private insnAddr?: number;
+  private temporaryIndex = 0;
 
   constructor(
     private registerSizes?: Map<string, number>,
@@ -206,6 +208,7 @@ export class EsilParser {
     this.esilTemps.clear();
     this.unknownTemps.clear();
     this.insnAddr = addr;
+    this.temporaryIndex = 0;
     if (!esil) {
       return {
         complete: true,
@@ -672,6 +675,7 @@ export class EsilParser {
 
         // Create a proper memory reference using the address expression
         const memref = this.createMemoryReference(addr, size);
+        this.capturePendingValues(stack);
         stack.push(new AssignExpression(new MemoryExpression(memref), val));
         i++;
         continue;
@@ -697,6 +701,7 @@ export class EsilParser {
         const result = new BinaryOpExpression(op, dst, val);
         this.lastResult = result;
         this.lastResultUnknown = false;
+        this.capturePendingValues(stack);
         stack.push(new AssignExpression(dst, result));
         i++;
         continue;
@@ -720,6 +725,7 @@ export class EsilParser {
         );
         this.lastResult = result;
         this.lastResultUnknown = false;
+        this.capturePendingValues(stack);
         stack.push(new AssignExpression(dst, result));
         i++;
         continue;
@@ -787,7 +793,7 @@ export class EsilParser {
         if (tk === "=") {
           this.lastResult = this.retainFlagWrites &&
               tokens.slice(i + 1).some((token) => /^\$[zscbo]/.test(token))
-            ? this.snapshotFlagInputs(val, stack, i)
+            ? this.snapshotFlagInputs(val, stack)
             : val;
           this.lastResultUnknown = false;
         }
@@ -803,6 +809,7 @@ export class EsilParser {
           i++;
           continue;
         }
+        this.capturePendingValues(stack);
         stack.push(
           new AssignExpression(dst as any, /* IROperand */ val as any),
         );
@@ -842,6 +849,7 @@ export class EsilParser {
         );
         this.lastResult = result;
         this.lastResultUnknown = false;
+        this.capturePendingValues(stack);
         stack.push(new AssignExpression(dst as any, result));
         i++;
         continue;
@@ -853,6 +861,7 @@ export class EsilParser {
         if (!dst) {
           throw new Error("ESIL parse error: != requires 1 operand");
         }
+        this.capturePendingValues(stack);
         stack.push(
           new AssignExpression(
             dst as any,
@@ -886,6 +895,7 @@ export class EsilParser {
         const binExpr = new BinaryOpExpression(op, dst as IRExpression, val);
         this.lastResult = binExpr;
         this.lastResultUnknown = false;
+        this.capturePendingValues(stack);
         stack.push(new AssignExpression(dst as any, binExpr));
         i++;
         continue;
@@ -914,6 +924,7 @@ export class EsilParser {
         if (!dst || !width) {
           throw new Error("ESIL parse error: ~= requires 2 operands");
         }
+        this.capturePendingValues(stack);
         stack.push(
           new AssignExpression(
             dst as any,
@@ -1094,6 +1105,48 @@ export class EsilParser {
     }
   }
 
+  /** Freeze evaluated stack values before an effect can change their inputs.
+   * Register tokens remain lazy ESIL references; computed values and loads do
+   * not. Capturing all computed values also covers overlapping registers and
+   * stores that may alias pending loads without guessing architecture facts.
+   */
+  private capturePendingValues(stack: IRExpression[]): void {
+    const captures: AssignExpression[] = [];
+    for (let index = 0; index < stack.length; index++) {
+      const value = stack[index];
+      if (
+        this.isStatement(value) || value instanceof RegisterExpression ||
+        value instanceof ConstantExpression
+      ) continue;
+      let mutable = false;
+      walkIRExpression(value, {
+        visitExpression: (expression) => {
+          if (
+            expression instanceof RegisterExpression ||
+            expression instanceof MemoryExpression
+          ) {
+            mutable = true;
+          }
+        },
+      });
+      if (!mutable) continue;
+      const temporary = this.createTemporary(64);
+      captures.push(new AssignExpression(temporary, value));
+      stack[index] = temporary;
+    }
+    stack.push(...captures);
+  }
+
+  private createTemporary(size: number): RegisterExpression {
+    const register = new IRRegister(
+      `esil_value_${this.insnAddr?.toString(16) ?? "0"}_${this
+        .temporaryIndex++}`,
+      size,
+    );
+    register.temporary = true;
+    return new RegisterExpression(register);
+  }
+
   /**
    * A flag expression is evaluated after the data write. Capture its inputs
    * first so an in-place update cannot change their meaning.
@@ -1101,7 +1154,6 @@ export class EsilParser {
   private snapshotFlagInputs(
     value: IRExpression,
     effects: IRExpression[],
-    suffix: number,
   ): IRExpression {
     const saved = new Map<string, RegisterExpression>();
     const snapshot = (expr: IRExpression): IRExpression => {
@@ -1109,9 +1161,7 @@ export class EsilParser {
         const name = expr.register.name;
         let temporary = saved.get(name);
         if (!temporary) {
-          temporary = new RegisterExpression(
-            new IRRegister(`esil_old_${name}_${suffix}`, expr.register.size),
-          );
+          temporary = this.createTemporary(expr.register.size);
           saved.set(name, temporary);
           effects.push(new AssignExpression(temporary, expr));
         }

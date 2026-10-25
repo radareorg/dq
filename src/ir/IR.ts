@@ -84,6 +84,8 @@ export interface IROperand {
 
 /** Register operand */
 export class IRRegister implements IROperand {
+  /** Lifter-owned value storage, independent of the machine register bank. */
+  temporary?: boolean;
   /**
    * This read sees the register's value from function entry: no definition
    * reaches it on any path. Reaching-definitions sets it when freezing a
@@ -616,34 +618,49 @@ export function walkIR(fn: IRFunction, visitor: IRVisitor): void {
     visitor.visitBlock?.(bb);
     for (const inst of bb.instructions) {
       visitor.visitInstruction?.(inst);
-      for (const e of instructionExprs(inst)) walkExpr(e, visitor);
+      for (const e of instructionExprs(inst)) walkIRExpression(e, visitor);
     }
   }
 }
-function walkExpr(expr: IRExpression, v: IRVisitor): void {
+
+/** Lifter storage must participate in liveness and declaration recovery. */
+export function temporaryRegisters(fn: IRFunction): Map<string, number> {
+  const registers = new Map<string, number>();
+  walkIR(fn, {
+    visitExpression: (expression) => {
+      if (
+        expression instanceof RegisterExpression &&
+        expression.register.temporary
+      ) registers.set(expression.register.name, expression.register.size);
+    },
+  });
+  return registers;
+}
+
+export function walkIRExpression(expr: IRExpression, v: IRVisitor): void {
   v.visitExpression?.(expr);
   if (expr instanceof UnaryOpExpression) {
-    walkExpr(expr.operand, v);
+    walkIRExpression(expr.operand, v);
   } else if (expr instanceof BinaryOpExpression) {
-    walkExpr(expr.left, v);
-    walkExpr(expr.right, v);
+    walkIRExpression(expr.left, v);
+    walkIRExpression(expr.right, v);
   } else if (expr instanceof AssignExpression) {
     // dst may be operand or expression
-    if (expr.dst instanceof IRExpression) walkExpr(expr.dst, v);
-    walkExpr(expr.src, v);
+    if (expr.dst instanceof IRExpression) walkIRExpression(expr.dst, v);
+    walkIRExpression(expr.src, v);
   } else if (expr instanceof ConditionalExpression) {
-    walkExpr(expr.condition, v);
-    walkExpr(expr.whenTrue, v);
-    walkExpr(expr.whenFalse, v);
+    walkIRExpression(expr.condition, v);
+    walkIRExpression(expr.whenTrue, v);
+    walkIRExpression(expr.whenFalse, v);
   } else if (expr instanceof ConditionalEffectExpression) {
-    walkExpr(expr.condition, v);
-    for (const effect of expr.whenTrue) walkExpr(effect, v);
-    for (const effect of expr.whenFalse) walkExpr(effect, v);
+    walkIRExpression(expr.condition, v);
+    for (const effect of expr.whenTrue) walkIRExpression(effect, v);
+    for (const effect of expr.whenFalse) walkIRExpression(effect, v);
   } else if (expr instanceof ConversionExpression) {
-    walkExpr(expr.value, v);
-    if (expr.size) walkExpr(expr.size, v);
+    walkIRExpression(expr.value, v);
+    if (expr.size) walkIRExpression(expr.size, v);
   } else if (expr instanceof OpaqueValueExpression) {
-    for (const operand of expr.operands) walkExpr(operand, v);
+    for (const operand of expr.operands) walkIRExpression(operand, v);
   } else if (expr instanceof MemoryExpression) {
     // nothing further
   } else if (
