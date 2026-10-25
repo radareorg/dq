@@ -478,8 +478,8 @@ function runTests(): void {
   // Unknown tokens quarantine understood fragments instead of letting a
   // partial assignment masquerade as complete instruction semantics.
   test("Unlifted token produces an authoritative unknown effect", () => {
-    const lift = parser.liftAll("1,rax,=,[*]");
-    const found = lift.unliftedTokens.includes("[*]");
+    const lift = parser.liftAll("1,rax,=,=[*]");
+    const found = lift.unliftedTokens.includes("=[*]");
     const opaque = lift.effects[0] instanceof UnknownEffectExpression;
     const diagnostic = lift.partialEffects[0] instanceof AssignExpression;
     parser.parse("1,rax,=");

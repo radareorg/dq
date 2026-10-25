@@ -231,6 +231,10 @@ export interface Radare2Interface {
 
   /** Raw nearest-flag metadata (`fdj`), including its actual address. */
   getFlagAt?(addr: number): any;
+  getHardwareRegisterAt?(
+    addr: number,
+    bits: number,
+  ): import("../semantics/Hardware.ts").HardwareRegister | undefined;
 
   getSwiftSelfRegister?(): string;
 
@@ -253,6 +257,7 @@ export interface Radare2Interface {
 
   /** Raw bytes at an address, for bytecode payload tables. */
   readBytes?(addr: number, length: number): number[] | undefined;
+  getByteOrder?(): "little" | "big" | undefined;
 
   /** Exact CLR method name at an address, including named source types. */
   getCSharpMethodAt?(addr: number): string | undefined;
@@ -276,7 +281,7 @@ export interface Radare2Interface {
   getEsilFunctionAccess?(addr: number): any;
 
   /** Fetch a callee's prototype via `afcfj <name>`. */
-  getCallableSignature?(name: string): any;
+  getCallableSignature?(name: string, address?: number): any;
 
   /** Base-type table from the r2 type DB (`tj`): name -> size in bits. */
   getBaseTypeSizes?(): Map<string, number>;

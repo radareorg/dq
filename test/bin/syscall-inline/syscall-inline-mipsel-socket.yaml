@@ -7,4 +7,4 @@ checks:
   - lacks: "connect(198"
   - lacks: "connect(359"
   - lacks: "__reflow_unknown_effect"
-  - matches: '\*\((?:r?sp|esp) \+ 4\) ='
+  - matches: '\(\(uint32_t \*\)(?:r?sp|esp)\)\[1\] ='

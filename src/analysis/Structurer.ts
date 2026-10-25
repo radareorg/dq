@@ -212,8 +212,7 @@ export class Structurer {
       sig.returnType as any,
       this.pointerBitWidth(),
     );
-    // r2's plain `void` is only a display default (returnTypeFromR2 drops
-    // it); a void that survived into the signature is authoritative.
+    // An explicit void signature suppresses machine return-value artifacts.
     const returnsVoid = (sig as any).returnTypeSource !== "default" &&
       String((sig.returnType as any)?.name || "").trim().toLowerCase() ===
         "void";

@@ -37,6 +37,47 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
+{
+  const r: [number, number] = [0x1000, 0x1004];
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: [{ name: "r4", size: 32, offset: 0 }],
+  });
+  for (
+    const [name, pointee, accessBits, expectArray] of [
+      ["opaque class", new TypeInfo("Device", 0), 32, false],
+      ["partial integer", TypeInfo.integer(32), 8, false],
+      ["complete integer", TypeInfo.integer(32), 32, true],
+    ] as const
+  ) {
+    const copy = new AssignmentNode(
+      r,
+      new VarRefExpr(r, "r4"),
+      new VarRefExpr(r, "object", TypeInfo.pointer(pointee)),
+    );
+    const store = new AssignmentNode(
+      r,
+      new MemExpr(
+        r,
+        new BinaryExpr(
+          r,
+          BinaryOperator.Add,
+          new VarRefExpr(r, "r4"),
+          new ConstExpr(r, 4),
+        ),
+        TypeInfo.integer(accessBits),
+      ),
+      new ConstExpr(r, 7),
+    );
+    new AstFixup().propagateRegisterTemporaries([copy, store], arch);
+    assert(
+      `byte offsets become element indices only for a matching known pointee: ${name}`,
+      expectArray
+        ? store.target instanceof ArrayAccessExpr
+        : store.target instanceof MemExpr,
+    );
+  }
+}
+
 // Saved loads must keep their original value across possibly aliasing stores.
 {
   const fixup = new AstFixup();

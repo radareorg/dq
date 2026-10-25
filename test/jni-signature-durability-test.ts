@@ -213,7 +213,7 @@ assert(
 const exported = client.getFunctionSignature(0x5fc);
 assert(
   "Java export replaces bogus x0/x1 recovery without shifting x2",
-  exported.ret === "void" && exported.args.length === 3 &&
+  exported.ret === null && exported.args.length === 3 &&
     exported.args.map((arg: any) => `${arg.name}@${arg.cc}`).join(",") ===
       "env@x0,receiver@x1,arg3@x2",
 );

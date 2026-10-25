@@ -188,6 +188,25 @@ export class InstructionMapper {
       );
     }
     const exprs = inst.exprs;
+    // A bit-test branch can also update an architectural flag. Emit those
+    // unconditional effects before its transfer, on both successor paths.
+    if (
+      inst.opcode === IROpcode.CJmp && exprs && exprs.length > 1 &&
+      inst.expr instanceof ConditionalEffectExpression &&
+      exprs.at(-1) === inst.expr &&
+      exprs.slice(0, -1).every((effect) =>
+        effect instanceof AssignExpression &&
+        (!(effect.dst instanceof RegisterExpression) ||
+          !this.isProgramCounter(effect.dst.register.name))
+      )
+    ) {
+      this.ctx.exprMapper.updateContext({ currentInstruction: inst });
+      const prefix = exprs.slice(0, -1).map((effect) =>
+        this.mapEffect(inst, [inst.addr, inst.endAddr], effect)
+      );
+      const branch = this.mapInstruction(inst, bb, idx);
+      return branch ? [...prefix, branch] : prefix;
+    }
     const isPlainMulti = exprs && exprs.length > 1 &&
       !inst.isReturn() && !inst.isCall() && !inst.isJump() &&
       inst.opcode !== IROpcode.Call && inst.opcode !== IROpcode.Cmov;
@@ -765,7 +784,12 @@ export class InstructionMapper {
         ) &&
         this.writesRegisterView(prev, readRegister)
       ) {
-        return undefined;
+        return this.ctx.exprMapper.mapOperand(
+          new IRRegister(
+            readRegister,
+            this.ctx.callArgRecovery.archModel().registerBitWidth(readRegister),
+          ),
+        );
       }
       for (let e = effects.length - 1; e >= 0; e--) {
         const effect = effects[e];
@@ -821,6 +845,12 @@ export class InstructionMapper {
     effectIdx: number,
     until: number,
   ): boolean {
+    if (
+      someAst(
+        value,
+        (node) => node instanceof MemExpr && !!node.hardwareRegister,
+      )
+    ) return true;
     const arch = this.ctx.callArgRecovery.archModel();
     const names = variableReadNames(value);
     walkAst(value, (node) => {

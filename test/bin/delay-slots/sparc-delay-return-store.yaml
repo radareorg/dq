@@ -2,5 +2,5 @@
 binary: sparc32-slots.o
 function: sym.delay_sparc_return_store
 checks:
-  - matches: '\*\([^;]+\)\s*=\s*[^;]+;\s*return\b'
+  - matches: '\(\(uint32_t \*\)o[0-7]\)\[0\]\s*=\s*[^;]+;\s*return\b'
   - lacks: "__reflow_unknown_effect"

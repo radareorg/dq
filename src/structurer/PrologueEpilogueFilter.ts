@@ -25,7 +25,7 @@ import {
 import {
   astChildren,
   childStatementLists,
-  containsCall,
+  containsObservableEffect,
   containsOpaqueEffect,
   forEachStatementList,
   replaceVariableReads,
@@ -81,7 +81,7 @@ export class PrologueEpilogueFilter {
             !(hasSyscall && this.arch.isStackBase(name)) &&
             !(this.arch.usesStackArguments() &&
               this.arch.isReturnRegister(name)) &&
-            !containsCall(a.value) &&
+            !containsObservableEffect(a.value) &&
             !this.registerReadBeforeRewrite(stmts, i + 1, name)
           ) {
             continue;
@@ -90,7 +90,7 @@ export class PrologueEpilogueFilter {
 
         // Remove stores to stack locals or lr/wzr saves
         if (a.target instanceof MemExpr) {
-          if (containsCall(a.value)) {
+          if (containsObservableEffect(a.value)) {
             filtered.push(s);
             continue;
           }
@@ -327,7 +327,7 @@ export class PrologueEpilogueFilter {
     if (
       !(assignment.target instanceof VarRefExpr) ||
       !this.arch.sameRegister(assignment.target.name, register) ||
-      containsCall(assignment.value)
+      containsObservableEffect(assignment.value)
     ) {
       return undefined;
     }
@@ -397,7 +397,7 @@ export class PrologueEpilogueFilter {
         previous.target instanceof VarRefExpr &&
         r.expr instanceof VarRefExpr && previous.target.name === r.expr.name &&
         this.arch.isReturnRegister(r.expr.name) &&
-        containsCall(previous.value) &&
+        containsObservableEffect(previous.value) &&
         !this.otherStatementReadsRegister(stmts, i - 1, i, r.expr.name) &&
         !gotoTargets.some((target) =>
           target >= previous.addrRange[0] && target <= r.addrRange[0]
@@ -589,7 +589,7 @@ export class PrologueEpilogueFilter {
         ) {
           break;
         }
-        if (containsCall(next)) break;
+        if (containsObservableEffect(next)) break;
         const assignment = next instanceof AssignmentNode ? next : undefined;
         const declaration = next instanceof VariableDeclNode ? next : undefined;
         if (!assignment && !declaration) break;
@@ -1048,7 +1048,7 @@ export class PrologueEpilogueFilter {
     let reads = 0;
     for (let index = start; index < stmts.length; index++) {
       const stmt = stmts[index];
-      if (containsCall(stmt) || this.isControlBoundary(stmt)) break;
+      if (containsObservableEffect(stmt) || this.isControlBoundary(stmt)) break;
       reads += this.countAliasReads(stmt, aliases);
       const target = stmt instanceof AssignmentNode &&
           stmt.target instanceof VarRefExpr
@@ -1099,7 +1099,7 @@ export class PrologueEpilogueFilter {
       const stmt = stmts[index];
       if (
         index > start &&
-        (containsCall(stmt) || this.isControlBoundary(stmt))
+        (containsObservableEffect(stmt) || this.isControlBoundary(stmt))
       ) {
         break;
       }
@@ -1197,7 +1197,7 @@ export class PrologueEpilogueFilter {
       // control-flow region.  A standalone call above is handled before this
       // boundary check and is therefore always the nearest producer.
       if (
-        containsCall(prev) || this.isControlBoundary(prev) ||
+        containsObservableEffect(prev) || this.isControlBoundary(prev) ||
         prev.kind === AstKind.Break || prev.kind === AstKind.Continue
       ) {
         break;
@@ -1303,7 +1303,7 @@ export class PrologueEpilogueFilter {
           const name = this.assignmentTargetName(assignment);
           if (!name || !isFlagRegister(name)) continue;
           if (reads.has(name)) continue;
-          if (containsCall(assignment.value)) continue;
+          if (containsObservableEffect(assignment.value)) continue;
           list.splice(i, 1);
           removed = true;
         }
@@ -1335,7 +1335,7 @@ export class PrologueEpilogueFilter {
         const assignment = stmt as AssignmentNode;
         const name = this.assignmentTargetName(assignment);
         if (!name || !isFlagRegister(name)) continue;
-        if (containsCall(assignment.value)) continue;
+        if (containsObservableEffect(assignment.value)) continue;
         // A self-referential store (`f = f | x`) reads the flag: keep it.
         const selfReads = new Set<string>();
         this.collectReadNames(assignment.value, selfReads);
@@ -1467,7 +1467,7 @@ export class PrologueEpilogueFilter {
         if (!name) continue;
         const argIdx = argumentIndex(name);
         if (argIdx < 0) continue;
-        if (containsCall(assignment.value)) continue;
+        if (containsObservableEffect(assignment.value)) continue;
         if (this.consumedByFollowingCall(list, i + 1, name, argIdx)) {
           list.splice(i, 1);
         }
@@ -1511,7 +1511,7 @@ export class PrologueEpilogueFilter {
       }
       // A call spelling the register counts whether it is standalone or its
       // result has already been folded into an assignment/declaration.
-      if (containsCall(stmt)) {
+      if (containsObservableEffect(stmt)) {
         const reads = new Set<string>();
         this.collectReadNames(stmt, reads);
         if (Array.from(aliases).some((alias) => reads.has(alias))) {
@@ -1635,7 +1635,7 @@ export class PrologueEpilogueFilter {
         if (stmt.kind !== AstKind.Assignment) continue;
         const assignment = stmt as AssignmentNode;
         if ((assignment as any).cilIndirectStore === true) continue;
-        if (containsCall(assignment.value)) continue;
+        if (containsObservableEffect(assignment.value)) continue;
         const name = this.assignmentTargetName(assignment);
         if (name && this.registerReadBeforeRewrite(list, i + 1, name)) {
           continue;
@@ -1925,7 +1925,7 @@ export class PrologueEpilogueFilter {
     live: Set<string>,
   ): boolean {
     if ((assignment as any).cilIndirectStore === true) return true;
-    if (containsCall(assignment.value)) return true;
+    if (containsObservableEffect(assignment.value)) return true;
     // Assigning through any source-level lvalue has an observable effect.
     // Besides raw dereferences this includes object fields, properties and
     // array elements recovered from managed bytecode.
@@ -2075,7 +2075,7 @@ export class PrologueEpilogueFilter {
           const next = list[j];
           if (
             [...variableReadNames(next)].some((read) => aliases.has(read)) ||
-            containsCall(next)
+            containsObservableEffect(next)
           ) break;
           if (next instanceof ReturnNode || next.kind === AstKind.Throw) {
             dead = !(next instanceof ReturnNode && !next.expr &&
@@ -2135,7 +2135,7 @@ export class PrologueEpilogueFilter {
           const name = (assignment.target as VarRefExpr).name;
           const value = assignment.value;
           const isLive = this.isReadUnderAnyAlias(name, live);
-          const hasEffect = containsCall(value) ||
+          const hasEffect = containsObservableEffect(value) ||
             !this.isRemovableDeadValue(value, name);
           if (!isLive && !hasEffect) {
             list.splice(i, 1);
@@ -2196,7 +2196,8 @@ export class PrologueEpilogueFilter {
         (stmt as AssignmentNode).target.kind !== AstKind.VarRef;
       if (
         !target || !value || storeThroughPointer ||
-        this.isReadUnderAnyAlias(target, reads) || containsCall(value)
+        this.isReadUnderAnyAlias(target, reads) ||
+        containsObservableEffect(value)
       ) {
         if (value !== undefined) markDefined();
         continue;
@@ -2238,7 +2239,7 @@ export class PrologueEpilogueFilter {
           if (a.target.kind !== AstKind.VarRef) {
             this.collectReadNames(a.target, here);
           }
-          const consumesPriorTarget = containsCall(a.value);
+          const consumesPriorTarget = containsObservableEffect(a.value);
           for (const n of here) {
             if (n !== self || consumesPriorTarget) reads.add(n);
           }
@@ -2560,7 +2561,7 @@ export class PrologueEpilogueFilter {
           ? (stmt as VariableDeclNode).initializer
           : (stmt as AssignmentNode).value;
         // Keep calls: they may have side effects even if the result dies.
-        if (value && containsCall(value)) continue;
+        if (value && containsObservableEffect(value)) continue;
         // Only remove clearly-redundant dead writes: bare decls,
         // constants, register copies, dead loads, and self-updates
         // (`x = x + 1`). A computation over OTHER live inputs

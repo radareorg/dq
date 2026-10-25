@@ -58,6 +58,35 @@ const x1 = new IRRegister("x1", 64);
 const w5 = new IRRegister("w5", 32);
 const arg1Type = TypeInfo.pointer(new TypeInfo("char", 8));
 
+{
+  const output = new IRMemoryRef(x0, 0, x1, 1, 8);
+  const mapper = new ExprMapper({
+    currentInsts: [
+      new IRInstruction(
+        0x8000,
+        0x8004,
+        IROpcode.Assign,
+        [],
+        new AssignExpression(
+          new MemoryExpression(output),
+          new RegisterExpression(w5),
+        ),
+      ),
+    ],
+    localVarMap: new StackSlotNameMap(),
+    currentFunctionParams: [{ name: "buffer" }, { name: "offset" }, {
+      name: "value",
+    }],
+    getArgRegisters: () => ["x0", "x1", "w5"],
+    arch,
+  });
+  const mapped = mapper.mapExpr(new MemoryExpression(output));
+  assert(
+    "an indexed output-buffer store is not mistaken for a parameter spill",
+    !(mapped instanceof VarRefExpr),
+  );
+}
+
 function assignRegister(
   addr: number,
   register: IRRegister,

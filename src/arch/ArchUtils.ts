@@ -486,6 +486,7 @@ export class ArchModel {
 
   isRegister(name: string | undefined): boolean {
     if (!name) return false;
+    if (this.isStm8Temporary(name)) return true;
     // The lifter's swap temporary (x86 `xchg`) behaves like a scratch GPR.
     if (name === "swap") return true;
     if (this.hasRegisterProfile) {
@@ -549,8 +550,20 @@ export class ArchModel {
 
   registerBitWidth(name: string | undefined): number {
     if (!name) return 64;
+    if (this.isStm8Temporary(name)) {
+      return Number(/(?:lhs|rhs|result)(8|16|32)_/.exec(name)?.[1] ?? 8);
+    }
     return this.registerSizes.get(name) ??
       ArchModel.fallbackRegisterSize(name);
+  }
+
+  private isStm8Temporary(name: string): boolean {
+    return /^stm8_(?:[zncv]|(?:lhs|rhs|result)(?:8|16|32)_[0-9a-f]+)$/.test(
+      name,
+    ) &&
+      this.registerSizes.get("a") === 8 &&
+      this.registerSizes.get("x") === 16 && this.registerSizes.has("xh") &&
+      this.registerSizes.has("cc");
   }
 
   /** BPF's register roles distinguish it from ARM's numbered registers. */

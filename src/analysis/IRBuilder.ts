@@ -1,4 +1,5 @@
 import { liftBpfBranch } from "../semantics/Bpf.ts";
+import { isStm8, liftStm8Instruction } from "../semantics/Stm8.ts";
 import { isInlineSyscall } from "../arch/Syscalls.ts";
 // src/analysis/IRBuilder.ts
 // -----------------------------------------------------------------------------
@@ -45,6 +46,7 @@ import {
   TypeInfo,
   UnaryOpExpression,
   UnknownEffectExpression,
+  walkIR,
 } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { foldIntegerBinary, foldIntegerUnary } from "../ir/ConstantFolding.ts";
@@ -60,6 +62,12 @@ import {
 import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
 import { Logger } from "../utils/Logger.ts";
 
+function isArm32(arch: ArchModel): boolean {
+  return arch.registerBitWidth("r0") === 32 &&
+    arch.registerBitWidth("pc") === 32 &&
+    arch.isRegister("cpsr");
+}
+
 export class IRBuilder {
   private log = new Logger("IRBuilder");
   private arch = ArchModel.fromRegisterProfile();
@@ -69,6 +77,7 @@ export class IRBuilder {
 
   /** True for DEX input: Dalvik facts override ESIL where ESIL misleads. */
   private isDalvik = false;
+  private isStm8 = false;
 
   constructor(
     private r2: Radare2Interface,
@@ -85,8 +94,14 @@ export class IRBuilder {
       );
     }
     this.arch = ArchModel.fromRegisterProfile(rpj ?? undefined);
+    this.isStm8 = isStm8(this.arch);
     const sizes = this.arch.getRegisterSizes();
-    this.esil = new EsilParser(sizes, this.arch.programCounterName());
+    this.esil = new EsilParser(
+      sizes,
+      this.arch.programCounterName(),
+      sizes.get("r0") === 32 && sizes.get("pc") === 32 &&
+        sizes.get("cpsr") === 32,
+    );
     this.disasm = new DisassemblyParser(this.arch);
     this.seedNamedTypeSizes();
     this.log.info(
@@ -200,10 +215,9 @@ export class IRBuilder {
     addr: number,
     callconv: string,
   ): IRFunction {
-    // Seed return type from r2's signature (afsj, with an aft fallback).
-    // r2 reports "void" both for genuinely-void and not-yet-typed functions,
-    // so "void" is treated as unknown; the structurer falls back to a display
-    // default and the type propagator may refine it from return statements.
+    // Seed return type from the session's existing signature (afsj).
+    // An unknown return is null; inference can refine the display default
+    // without replacing an explicitly declared void return.
     const signature = this.r2.getFunctionSignature?.(addr) ?? null;
     // r2 front-truncates long Swift symbols (`...VyAE...`), which then read as
     // `closure.thunk`; the mangled name carries the real entity path. Prefer
@@ -385,7 +399,11 @@ export class IRBuilder {
         const bpfBranch = this.arch.isBpf()
           ? liftBpfBranch(insInfo)
           : undefined;
-        if (bpfBranch) {
+        if (this.isStm8 && !insInfo.esil?.trim()) {
+          const effects = liftStm8Instruction(insInfo, inst);
+          inst.expr = effects.at(-1);
+          if (effects.length > 1) inst.exprs = effects;
+        } else if (bpfBranch) {
           inst.expr = bpfBranch;
         } else if (dalvikExpr) {
           inst.expr = dalvikExpr;
@@ -426,6 +444,45 @@ export class IRBuilder {
             const exprs = this.dropWidthAliasCopies(
               lift.effects,
             );
+            // ARM literal loads read a constant pool through PC, rather than
+            // mutable application memory. Use the decoder's exact pool address.
+            if (
+              isArm32(this.arch) && typeof insInfo.ptr === "number" &&
+              insInfo.opex?.operands?.some((op: any) =>
+                op.type === "mem" && this.arch.isProgramCounter(op.base)
+              )
+            ) {
+              const order = this.r2.getByteOrder?.();
+              if (order) {
+                for (const effect of exprs) {
+                  this.rewriteReads(effect, (child) => {
+                    if (
+                      !(child instanceof MemoryExpression)
+                    ) return undefined;
+                    const mr = child.memref;
+                    const width = mr.sizeUnit === "bytes"
+                      ? mr.size
+                      : (mr.size ?? 0) / 8;
+                    if (
+                      mr.base || mr.index || mr.offset !== insInfo.ptr ||
+                      width !== 4
+                    ) return undefined;
+                    const bytes = this.r2.readBytes?.(mr.offset, 4);
+                    if (!bytes || bytes.length !== 4) {
+                      return undefined;
+                    }
+                    const ordered = order === "little"
+                      ? bytes.slice().reverse()
+                      : bytes;
+                    const value = ordered.reduce(
+                      (value, byte) => value * 256 + byte,
+                      0,
+                    );
+                    return new ConstantExpression(new IRConstant(value, 32));
+                  }, () => {});
+                }
+              }
+            }
             const expr = exprs.length > 0 ? exprs[exprs.length - 1] : undefined;
             if (!lift.complete) {
               inst.unlifted = [...lift.unliftedTokens];
@@ -575,6 +632,29 @@ export class IRBuilder {
 
     // Post-process the IR to resolve memory references and control flow
     this.postProcessIR(fn);
+    if (signature?.reflowCPlusPlusFunction && signature.ret === null) {
+      const result = fn.returnRegister ?? this.arch.returnValueRegisters()[0];
+      let writesResult = false;
+      walkIR(fn, {
+        visitExpression: (expr) => {
+          if (
+            expr instanceof AssignExpression &&
+            expr.dst instanceof RegisterExpression &&
+            result && this.arch.sameRegister(expr.dst.register.name, result)
+          ) writesResult = true;
+        },
+      });
+      fn.returnType = writesResult ? undefined : new TypeInfo("void", 0);
+    }
+    walkIR(fn, {
+      visitExpression: (expr) => {
+        if (!(expr instanceof MemoryExpression)) return;
+        const mr = expr.memref;
+        if (mr.base || mr.index) return;
+        const bits = (mr.size ?? 0) * (mr.sizeUnit === "bytes" ? 8 : 1);
+        mr.hardwareRegister = this.r2.getHardwareRegisterAt?.(mr.offset, bits);
+      },
+    });
     const nativeOps = new Map(
       cfg.blocks.flatMap((block) =>
         block.ops.filter((op) => op.immbase).map((op) => [op.addr, op] as const)
@@ -662,13 +742,10 @@ export class IRBuilder {
     (inst as any).callTargetAddr = targetAddr;
   }
 
-  /** Parse afsj's return type; "void" doubles as r2's unknown default. */
+  /** Parse afsj's return type; null leaves it available for inference. */
   private returnTypeFromR2(signature: any): TypeInfo | undefined {
     const ret = typeof signature?.ret === "string" ? signature.ret.trim() : "";
     if (!ret) return undefined;
-    if (ret === "void" && signature?.reflowExactSignature !== true) {
-      return undefined;
-    }
     return this.signatureTypeInfo(ret);
   }
 

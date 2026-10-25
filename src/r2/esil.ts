@@ -31,6 +31,7 @@ import {
   UnknownEffectExpression,
 } from "../ir/IR.ts";
 import { Logger } from "../utils/Logger.ts";
+import { foldIntegerBinary } from "../ir/ConstantFolding.ts";
 
 // Helper predicates
 function isHex(token: string): boolean {
@@ -165,6 +166,7 @@ export class EsilParser {
   constructor(
     private registerSizes?: Map<string, number>,
     private pcName = "pc",
+    private retainFlagWrites = false,
   ) {}
 
   /**
@@ -487,7 +489,8 @@ export class EsilParser {
   private isEffect(expr: IRExpression): boolean {
     return expr instanceof ConditionalEffectExpression ||
       expr instanceof UnknownEffectExpression ||
-      (expr instanceof AssignExpression && !this.isFlagDst(expr.dst));
+      (expr instanceof AssignExpression &&
+        (this.retainFlagWrites || !this.isFlagDst(expr.dst)));
   }
 
   private collectEffects(stack: IRExpression[]): IRExpression[] {
@@ -592,6 +595,61 @@ export class EsilParser {
       // End of block or else marker
       if (tk === "}" || tk === "}{") {
         // These are handled in the ?{ section
+        i++;
+        continue;
+      }
+
+      // [*] reads consecutive, register-sized values into a destination
+      // list. ARM POP/LDM puts the lowest register on top of that list.
+      if (tk === "[*]") {
+        const address = this.popValue(stack);
+        const count = this.popValue(stack);
+        if (!address || !(count instanceof ConstantExpression)) {
+          throw Error("Dynamic register load count");
+        }
+        const length = Number(count.constant.value);
+        if (!Number.isSafeInteger(length) || length < 0 || length > 128) {
+          throw Error("Invalid register load count");
+        }
+        const loads: IRExpression[] = [];
+        let offset = 0;
+        for (let index = 0; index < length; index++) {
+          const destination = this.popValue(stack);
+          if (!(destination instanceof RegisterExpression)) {
+            throw Error("Invalid register load destination");
+          }
+          const bytes = destination.register.size / 8;
+          if (!Number.isInteger(bytes) || bytes < 1 || bytes > 8) {
+            throw Error("Invalid register load width");
+          }
+          const pointer = offset
+            ? new BinaryOpExpression(
+              BinaryOperator.Add,
+              address,
+              new ConstantExpression(new IRConstant(offset, 64)),
+            )
+            : address;
+          const memory = this.createMemoryReference(pointer, bytes);
+          // All addresses are sampled before LDM writes any destination.
+          // Reject a base clobber rather than use its new value for later loads.
+          if (
+            loads.some((load) =>
+              load instanceof AssignExpression &&
+              load.dst instanceof RegisterExpression &&
+              [memory.base?.name, memory.index?.name].includes(
+                load.dst.register.name,
+              )
+            )
+          ) throw Error("Register load overwrites its address");
+          loads.push(
+            new AssignExpression(
+              destination,
+              new MemoryExpression(memory),
+            ),
+          );
+          offset += bytes;
+        }
+        stack.push(...loads);
         i++;
         continue;
       }
@@ -723,7 +781,10 @@ export class EsilParser {
           val = a;
         }
         if (tk === "=") {
-          this.lastResult = val;
+          this.lastResult = this.retainFlagWrites &&
+              tokens.slice(i + 1).some((token) => /^\$[zscbo]/.test(token))
+            ? this.snapshotFlagInputs(val, stack, i)
+            : val;
           this.lastResultUnknown = false;
         }
         // ESIL-internal temporaries (arm64 loads: "…,DUP,tmp,=,[8],x9,="
@@ -1030,6 +1091,51 @@ export class EsilParser {
   }
 
   /**
+   * A flag expression is evaluated after the data write. Capture its inputs
+   * first so an in-place update cannot change their meaning.
+   */
+  private snapshotFlagInputs(
+    value: IRExpression,
+    effects: IRExpression[],
+    suffix: number,
+  ): IRExpression {
+    const saved = new Map<string, RegisterExpression>();
+    const snapshot = (expr: IRExpression): IRExpression => {
+      if (expr instanceof RegisterExpression) {
+        const name = expr.register.name;
+        let temporary = saved.get(name);
+        if (!temporary) {
+          temporary = new RegisterExpression(
+            new IRRegister(`esil_old_${name}_${suffix}`, expr.register.size),
+          );
+          saved.set(name, temporary);
+          effects.push(new AssignExpression(temporary, expr));
+        }
+        return temporary;
+      }
+      if (expr instanceof BinaryOpExpression) {
+        return new BinaryOpExpression(
+          expr.op,
+          snapshot(expr.left),
+          snapshot(expr.right),
+        );
+      }
+      if (expr instanceof UnaryOpExpression) {
+        return new UnaryOpExpression(expr.op, snapshot(expr.operand));
+      }
+      if (expr instanceof ConversionExpression) {
+        return new ConversionExpression(
+          expr.operation,
+          snapshot(expr.value),
+          expr.size,
+        );
+      }
+      return expr;
+    };
+    return snapshot(value);
+  }
+
+  /**
    * Lift a floating-point ESIL op. Binary FP arithmetic (F+, F-, F*, F/)
    * maps to the arithmetic operators; comparisons (F==, F<, F<=) to
    * comparison operators. Conversions remain explicit IR nodes so their
@@ -1090,10 +1196,14 @@ export class EsilParser {
   private liftFlagOp(tk: string, stack: IRExpression[]): IRExpression {
     const kind = tk[1];
     const zero = () => new ConstantExpression(new IRConstant(0, 1));
+    let bitIndex = tk.length > 2 ? Number(tk.slice(2)) : undefined;
     // pop the bit-index operand for the bare $s/$c/$b/$o forms
     if (tk.length === 2 && kind !== "z" && kind !== "p") {
       if (stack.length > 0) {
-        stack.pop();
+        const bit = stack.pop();
+        if (bit instanceof ConstantExpression) {
+          bitIndex = Number(bit.constant.value);
+        }
       } else {
         this.log.warn(`ESIL flag ${tk}: missing bit-index operand`);
       }
@@ -1102,6 +1212,36 @@ export class EsilParser {
       this.unliftedTokens.push(`conditional-flag-state:${tk}`);
     }
     const last = this.lastResult;
+    // ARM data writes wrap to 32 bits; carry and overflow need the arithmetic
+    // before that truncation, while zero and sign use the truncated result.
+    let arithmetic = last;
+    if (
+      this.retainFlagWrites && arithmetic instanceof BinaryOpExpression &&
+      arithmetic.op === BinaryOperator.And
+    ) {
+      if (
+        arithmetic.left instanceof ConstantExpression &&
+        arithmetic.left.constant.value === 0xffffffff
+      ) arithmetic = arithmetic.right;
+      else if (
+        arithmetic.right instanceof ConstantExpression &&
+        arithmetic.right.constant.value === 0xffffffff
+      ) arithmetic = arithmetic.left;
+    }
+    const unsigned = (value: IRExpression) =>
+      this.retainFlagWrites
+        ? new ConversionExpression("uint32_t", value)
+        : value;
+    const signBit = (value: IRExpression): IRExpression =>
+      new BinaryOpExpression(
+        BinaryOperator.Ne,
+        new BinaryOpExpression(
+          BinaryOperator.And,
+          unsigned(value),
+          new ConstantExpression(new IRConstant(2 ** (bitIndex ?? 31), 32)),
+        ),
+        zero(),
+      );
     switch (kind) {
       case "z": // zero flag: last result == 0
         if (
@@ -1109,33 +1249,80 @@ export class EsilParser {
         ) {
           return new BinaryOpExpression(
             BinaryOperator.Eq,
-            last.left,
-            last.right,
+            unsigned(last.left),
+            unsigned(last.right),
           );
         }
         if (last) {
-          return new BinaryOpExpression(BinaryOperator.Eq, last, zero());
+          return new BinaryOpExpression(
+            BinaryOperator.Eq,
+            unsigned(last),
+            zero(),
+          );
         }
         return this.makeReg("zf");
       case "s": // sign flag: sign bit of last result
         if (last) {
+          if (this.retainFlagWrites) return signBit(last);
           return new BinaryOpExpression(BinaryOperator.Lt, last, zero());
         }
         return this.makeReg("sf");
       case "b": // borrow: for a subtraction a - b this is (unsigned) a < b
         if (
-          last instanceof BinaryOpExpression && last.op === BinaryOperator.Sub
+          arithmetic instanceof BinaryOpExpression &&
+          arithmetic.op === BinaryOperator.Sub
         ) {
           return new BinaryOpExpression(
             BinaryOperator.Lt,
-            last.left,
-            last.right,
+            unsigned(arithmetic.left),
+            unsigned(arithmetic.right),
           );
         }
         return this.makeReg("borrow");
       case "c": // carry out of the last operation; keep symbolic
+        if (
+          this.retainFlagWrites && arithmetic instanceof BinaryOpExpression &&
+          arithmetic.op === BinaryOperator.Add
+        ) {
+          return new BinaryOpExpression(
+            BinaryOperator.Gt,
+            new BinaryOpExpression(
+              BinaryOperator.Add,
+              new ConversionExpression("uint64_t", unsigned(arithmetic.left)),
+              new ConversionExpression("uint64_t", unsigned(arithmetic.right)),
+            ),
+            new ConstantExpression(new IRConstant(0xffffffff, 64)),
+          );
+        }
         return this.makeReg("carry");
       case "o": // signed overflow of the last operation; keep symbolic
+        if (
+          this.retainFlagWrites && arithmetic instanceof BinaryOpExpression &&
+          (arithmetic.op === BinaryOperator.Sub ||
+            arithmetic.op === BinaryOperator.Add)
+        ) {
+          const differentSigns = new BinaryOpExpression(
+            BinaryOperator.Xor,
+            arithmetic.left,
+            arithmetic.right,
+          );
+          return signBit(
+            new BinaryOpExpression(
+              BinaryOperator.And,
+              arithmetic.op === BinaryOperator.Sub
+                ? differentSigns
+                : new UnaryOpExpression(
+                  UnaryOperator.BitwiseNot,
+                  differentSigns,
+                ),
+              new BinaryOpExpression(
+                BinaryOperator.Xor,
+                arithmetic.left,
+                arithmetic,
+              ),
+            ),
+          );
+        }
         return this.makeReg("overflow");
       case "p": // parity of the low byte of the last result; keep symbolic
       default:
@@ -1292,12 +1479,52 @@ export class EsilParser {
     addrExpr: IRExpression,
     size: number,
   ): IRMemoryRef {
+    const fold = (expr: IRExpression): IRExpression => {
+      if (!(expr instanceof BinaryOpExpression)) return expr;
+      const left = fold(expr.left), right = fold(expr.right);
+      const value = left instanceof ConstantExpression &&
+          right instanceof ConstantExpression
+        ? foldIntegerBinary(expr.op, left.constant, right.constant)
+        : undefined;
+      return value
+        ? new ConstantExpression(value)
+        : new BinaryOpExpression(expr.op, left, right);
+    };
+    addrExpr = fold(addrExpr);
     const ref = (
       base?: IRRegister,
       offset = 0,
       index?: IRRegister,
       scale = 1,
     ) => new IRMemoryRef(base, offset, index, scale, size, undefined, "bytes");
+
+    // ARM decoders wrap effective addresses to the pointer width. Keep the
+    // affine address when every register fits that width; narrower masks
+    // are actual address computations and must not be silently discarded.
+    if (
+      addrExpr instanceof BinaryOpExpression &&
+      addrExpr.op === BinaryOperator.And
+    ) {
+      const literal = addrExpr.left instanceof ConstantExpression
+        ? addrExpr.left
+        : addrExpr.right instanceof ConstantExpression
+        ? addrExpr.right
+        : undefined;
+      const value = literal === addrExpr.left ? addrExpr.right : addrExpr.left;
+      const mask = literal && BigInt(literal.constant.value);
+      const bits = [16, 32, 64].find((bits) =>
+        mask === (1n << BigInt(bits)) - 1n
+      );
+      const fits = (expr: IRExpression): boolean => {
+        if (expr instanceof RegisterExpression) {
+          return expr.register.size <= (bits ?? 0);
+        }
+        if (expr instanceof ConstantExpression) return true;
+        return expr instanceof BinaryOpExpression && fits(expr.left) &&
+          fits(expr.right);
+      };
+      if (bits && fits(value)) addrExpr = value;
+    }
 
     // Simple case: direct register (e.g., [rsp])
     if (addrExpr instanceof RegisterExpression) {
@@ -1315,6 +1542,9 @@ export class EsilParser {
       (addrExpr.op === BinaryOperator.Add || addrExpr.op === BinaryOperator.Sub)
     ) {
       const t = this.memoryTerm(addrExpr, 1);
+      if (!t || t.regs.length > (t.scaled ? 1 : 2)) {
+        throw Error(`Unsupported memory address: ${addrExpr}`);
+      }
       const base = t.regs[0];
       const index = t.scaled?.index || t.regs[1];
       const scale = t.scaled?.scale || 1;
@@ -1322,11 +1552,8 @@ export class EsilParser {
       return ref(base, t.offset, index, scale);
     }
 
-    // Default case: create a memory reference with just the size
-    this.log.warn(
-      `Creating generic memory reference for complex expression: ${addrExpr}`,
-    );
-    return ref();
+    // Unsupported computations must not turn into a fabricated zero address.
+    throw Error(`Unsupported memory address: ${addrExpr}`);
   }
 
   private memoryTerm(
@@ -1336,8 +1563,9 @@ export class EsilParser {
     regs: IRRegister[];
     offset: number;
     scaled?: { index: IRRegister; scale: number };
-  } {
+  } | undefined {
     if (expr instanceof RegisterExpression) {
+      if (sign < 0) return undefined;
       return { regs: [expr.register], offset: 0 };
     }
 
@@ -1356,6 +1584,7 @@ export class EsilParser {
         : sign;
       const left = this.memoryTerm(expr.left, sign);
       const right = this.memoryTerm(expr.right, rightSign);
+      if (!left || !right || left.scaled && right.scaled) return undefined;
       return {
         regs: [...left.regs, ...right.regs],
         offset: left.offset + right.offset,
@@ -1375,7 +1604,10 @@ export class EsilParser {
         return {
           regs: [],
           offset: 0,
-          scaled: { index: reg.register, scale: Number(num.constant.value) },
+          scaled: {
+            index: reg.register,
+            scale: Number(num.constant.value) * sign,
+          },
         };
       }
     }
@@ -1390,10 +1622,14 @@ export class EsilParser {
         ? Number(expr.right.constant.value)
         : undefined;
       if (index && shift !== undefined && shift >= 0 && shift < 32) {
-        return { regs: [], offset: 0, scaled: { index, scale: 1 << shift } };
+        return {
+          regs: [],
+          offset: 0,
+          scaled: { index, scale: 2 ** shift * sign },
+        };
       }
     }
 
-    return { regs: [], offset: 0 };
+    return undefined;
   }
 }

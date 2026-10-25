@@ -26,6 +26,7 @@ import { recoverNativeCallable } from "../semantics/CallableNative.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import type { CallableRecoveryContext } from "./CallableRecovery.ts";
 import { CallExpr, ConstExpr, VarRefExpr } from "../ast/HighLevelAST.ts";
+import { someAst } from "../ast/AstTraversal.ts";
 import {
   type CallSiteConfidence,
   type CallSiteFact,
@@ -119,6 +120,23 @@ export class CallSiteAnalyzer {
       if (!this.isCallSiteCandidate(inst)) continue;
 
       const recovered = this.recoverCallArgs(inst);
+      // Probing can find a call result in a later ABI slot while an earlier
+      // slot is missing. buildArgList drops that gap: the producing call is
+      // consumed only if it survives in the arguments actually emitted.
+      recovered.consumedAddrs = recovered.consumedAddrs?.filter((addr) => {
+        const producer = this.ctx.currentInsts.find((candidate) =>
+          candidate.addr === addr
+        );
+        return !producer?.isCall() ||
+          recovered.args.some((arg) =>
+            someAst(
+              arg,
+              (node) =>
+                node instanceof CallExpr && node.addrRange[0] === addr &&
+                node.addrRange[1] === producer.endAddr,
+            )
+          );
+      });
       const fact: CallSiteFact = {
         addr: inst.addr,
         target: this.callTargetName(inst) || "<unknown>",

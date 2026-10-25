@@ -106,6 +106,20 @@ const commands: string[] = [];
     if (key === "isj") {
       return JSON.stringify([
         {
+          vaddr: 0x1400,
+          name: "imp._Znaj",
+          flagname: "sym.imp.operator_new___unsigned_int_",
+          demname: "operator new[](unsigned int)",
+          is_imported: true,
+        },
+        {
+          vaddr: 0x1410,
+          name: "imp._ZnajRKSt9nothrow_t",
+          flagname: "sym.imp.operator_new___unsigned_int__std_nothrow_t_const_",
+          demname: "operator new[](unsigned int, std::nothrow_t const&)",
+          is_imported: true,
+        },
+        {
           vaddr: 0x1200,
           rawname: "__ZN9RectangleC1Eii",
           demname: "Rectangle::Rectangle(int, int)",
@@ -146,6 +160,26 @@ function assert(name: string, ok: boolean): void {
 }
 
 const client = new Radare2Client();
+const allocation = client.getCPlusPlusFunctionAt(0x1400);
+assert(
+  "ELF imports with imp-prefixed mangled names retain C++ facts",
+  allocation?.name === "operator new[]" &&
+    allocation.parameterTypes[0] === "unsigned int",
+);
+const allocationSignature = client.getCallableSignature(
+  "sym.imp.operator_new___unsigned_int_",
+);
+assert(
+  "overloaded C++ callees use their exact target address and separate cache entries",
+  client.getCallableSignature("operator new[]", 0x1400).args.length === 1 &&
+    client.getCallableSignature("operator new[]", 0x1410).args.length === 2 &&
+    client.getCallableSignature("operator new[]", 0x1400).args.length === 1,
+);
+assert(
+  "C++ call arity uses demangled parameters instead of stale argument registers",
+  allocationSignature.args.length === 1 &&
+    allocationSignature.args[0].type === "unsigned int",
+);
 const classes = client.getClassFacts();
 const rectangle = classes.find((fact) => fact.name === "Rectangle");
 assert(

@@ -70,6 +70,7 @@ const KEYWORDS = new Set(
 
 /** Vala syntax over the shared C-family statement/control-flow renderer. */
 export class ValaCodeGenerator extends CCodeGenerator {
+  protected override cArrayViews = false;
   private returnType = "void";
   private boolVariables = new Set<string>();
   constructor(private bindings?: ValaBindings, humanizeSymbols = true) {

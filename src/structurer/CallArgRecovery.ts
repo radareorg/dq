@@ -479,7 +479,10 @@ export class CallArgRecovery {
     if (!callInst) return undefined;
     const target = (callInst as any).callTarget;
     if (typeof target === "string" && target) {
-      const signature = this.r2?.getCallableSignature?.(target);
+      const signature = this.r2?.getCallableSignature?.(
+        target,
+        (callInst as any).callTargetAddr,
+      );
       if (signature) return signature;
     }
     const displayOperands = (callInst as any).displayOperands;

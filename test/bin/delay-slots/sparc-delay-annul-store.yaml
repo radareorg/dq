@@ -2,6 +2,6 @@
 binary: sparc32-slots.o
 function: sym.delay_sparc_annul_store
 checks:
-  - matches: 'bool\s+(__delay_condition_[A-Za-z0-9_]+)\s*=[^;]+;[\s\S]*if\s*\(\1\)\s*\{\s*\*\([^;]+\)\s*=\s*[^;]+;\s*\}'
-  - lacks-match: '\}\s*\*\([^;]+\)\s*='
+  - matches: 'bool\s+(__delay_condition_[A-Za-z0-9_]+)\s*=[^;]+;[\s\S]*if\s*\(\1\)\s*\{\s*\(\(uint32_t \*\)o[0-7]\)\[0\]\s*=\s*[^;]+;\s*\}'
+  - lacks-match: '\}\s*\(\(uint32_t \*\)o[0-7]\)\[0\]\s*='
   - lacks: "__reflow_unknown_effect"

@@ -10,12 +10,15 @@ import {
   ConstExpr,
   ExprStmtNode,
   FunctionNode,
+  MemExpr,
   ReturnNode,
   ThrowNode,
   TryNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { TypeInfo } from "../src/ir/IR.ts";
 import { recoverCPlusPlusRuntimeSemantics } from "../src/semantics/CPlusPlus.ts";
 import {
   CPlusPlusFunctionFact,
@@ -31,6 +34,89 @@ function assert(name: string, ok: boolean): void {
 }
 
 const range: [number, number] = [0x1000, 0x1010];
+
+{
+  const byte = new TypeInfo("uint8_t", 8);
+  const memory = (name: string, offset: number) =>
+    new MemExpr(
+      range,
+      new BinaryExpr(
+        range,
+        BinaryOperator.Add,
+        new VarRefExpr(range, name),
+        new ConstExpr(range, offset),
+      ),
+      byte,
+    );
+  const fn = new FunctionNode(
+    range,
+    "write_fields",
+    {
+      name: "write_fields",
+      returnType: { name: "void" },
+      parameters: [
+        { name: "object", type: { name: "Device*" } },
+        { name: "offset", type: { name: "int&" } },
+      ],
+    } as any,
+    new BlockNode(range, [
+      new AssignmentNode(range, memory("object", 4), new ConstExpr(range, 7)),
+      new AssignmentNode(
+        range,
+        new MemExpr(range, new VarRefExpr(range, "offset"), byte),
+        new ConstExpr(range, 8),
+      ),
+    ]),
+  );
+  const text = new CPlusPlusCodeGenerator().generateFunction(fn);
+  assert(
+    "opaque object offsets use bytes and stores retain the decoded width",
+    text.includes(
+      "reinterpret_cast<uint8_t *>(object)[4] = 7;",
+    ),
+  );
+  assert(
+    "partial accesses through a reference retain the width and address of its referent",
+    text.includes(
+      "reinterpret_cast<uint8_t *>(&offset)[0] = 8;",
+    ),
+  );
+}
+
+{
+  const fn = new FunctionNode(
+    range,
+    "copy_ref",
+    {
+      name: "copy_ref",
+      returnType: { name: "void" },
+      parameters: [
+        { name: "offset", type: { name: "int&" } },
+        { name: "pointer", type: { name: "int*" } },
+      ],
+    } as any,
+    new BlockNode(range, [
+      new AssignmentNode(
+        range,
+        new MemExpr(
+          range,
+          new VarRefExpr(range, "offset"),
+          TypeInfo.integer(32),
+        ),
+        new MemExpr(
+          range,
+          new VarRefExpr(range, "pointer"),
+          TypeInfo.integer(32),
+        ),
+      ),
+    ]),
+  );
+  const text = new CPlusPlusCodeGenerator().generateFunction(fn);
+  assert(
+    "ABI dereferences of references become lvalues while pointers retain dereferences",
+    text.includes("offset = *(pointer);") && !text.includes("*(offset)"),
+  );
+}
 
 function method(
   addr: number,
@@ -59,9 +145,75 @@ const facts = [
     "constructor",
   ]),
 ];
+
+{
+  const fn = new FunctionNode(
+    range,
+    "select_value",
+    {
+      name: "select_value",
+      returnType: { name: "int32_t" },
+      parameters: [{ name: "value", type: { name: "int" }, storage: "r0" }],
+    } as any,
+    new BlockNode(range, [
+      new VariableDeclNode(range, "r0", TypeInfo.integer(32) as any),
+      new ReturnNode(range, new VarRefExpr(range, "r0")),
+    ]),
+  );
+  const text = new CPlusPlusCodeGenerator().generateFunction(fn);
+  assert(
+    "a conditionally overwritten register starts with its incoming argument value",
+    text.includes("int32_t r0 = value;") && text.includes("return r0;"),
+  );
+}
 const resolve = (addr: number | undefined, name: string) =>
   facts.find((fact) => fact.addr === addr) ||
   facts.find((fact) => fact.qualifiedName === name || fact.signature === name);
+
+{
+  const fn = new FunctionNode(
+    range,
+    "geometry::Shape::area",
+    {
+      name: "area",
+      returnType: { name: "int32_t" },
+      parameters: [
+        { name: "this", type: { name: "geometry::Shape *" }, storage: "r0" },
+        { name: "scale", type: { name: "int" }, storage: "r1" },
+      ],
+    } as any,
+    new BlockNode(range, [
+      new VariableDeclNode(
+        range,
+        "r0",
+        TypeInfo.integer(32) as any,
+        new ConstExpr(range, 9),
+      ),
+      new VariableDeclNode(
+        range,
+        "r1",
+        TypeInfo.integer(32) as any,
+        new ConstExpr(range, 10),
+      ),
+      new ReturnNode(
+        range,
+        new BinaryExpr(
+          range,
+          BinaryOperator.Add,
+          new VarRefExpr(range, "r0"),
+          new VarRefExpr(range, "r1"),
+        ),
+      ),
+    ]),
+  );
+  const text = new CPlusPlusCodeGenerator(true, resolve).generateFunction(fn);
+  assert(
+    "reused ABI registers do not overwrite this or source parameters",
+    text.includes("int32_t r0 = 9;") && text.includes("int32_t r1 = 10;") &&
+      text.includes("return (r0 + r1);") && !text.includes("this =") &&
+      !text.includes("scale ="),
+  );
+}
 
 assert(
   "cpp is an advertised output language",
@@ -79,6 +231,11 @@ const parsed = parseCPlusPlusSignature(
   "geometry::Shape",
 );
 assert(
+  "global C++ operators keep their complete unqualified name",
+  parseCPlusPlusSignature("operator new[](unsigned int)")?.name ===
+    "operator new[]",
+);
+assert(
   "demangled method signatures retain owner, parameters, and const",
   parsed?.qualifiedName === "geometry::Shape::area" &&
     parsed.parameterTypes.length === 2 && parsed.isConst,
@@ -94,10 +251,10 @@ assert(
 // integer guesses.
 {
   const dispatch = new CallExpr(range, "x8", [
-    new VarRefExpr(range, "x0"),
-    new VarRefExpr(range, "x1"),
+    new VarRefExpr(range, "self"),
+    new VarRefExpr(range, "scale"),
   ]);
-  dispatch.receiver = new VarRefExpr(range, "x0");
+  dispatch.receiver = new VarRefExpr(range, "self");
   dispatch.cPlusPlusVirtualCall = {
     owner: "geometry::Shape",
     method: "area",

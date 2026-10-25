@@ -10,6 +10,7 @@ import {
   ConditionalExpression,
   ConstantExpression,
   ConversionExpression,
+  expressionHasHardwareRead,
   instructionExprs,
   IRBasicBlock,
   IRConstant,
@@ -471,7 +472,9 @@ export class ReachingDefsPass {
       // the meaning of an earlier copy (x8=x0; x0=x1+N; x1=x8+N).
       const src = this.resolveKnownRegisters(e.src, regs, inst.addr);
       if (dst instanceof RegisterExpression) {
-        this.writeRegister(dst.register, src, regs);
+        if (expressionHasHardwareRead(src)) {
+          this.invalidateRegister(dst.register.name, regs);
+        } else this.writeRegister(dst.register, src, regs);
         continue;
       }
       // Stores carry either a MemoryExpression or a bare IRMemoryRef dst
@@ -669,17 +672,17 @@ export class ReachingDefsPass {
       const index = mr.index
         ? this.resolvedRegisterOperand(mr.index, regs, at)
         : undefined;
-      return new MemoryExpression(
-        new IRMemoryRef(
-          base,
-          mr.offset,
-          index,
-          mr.scale,
-          mr.size,
-          mr.typeInfo,
-          mr.sizeUnit,
-        ),
+      const resolved = new IRMemoryRef(
+        base,
+        mr.offset,
+        index,
+        mr.scale,
+        mr.size,
+        mr.typeInfo,
+        mr.sizeUnit,
       );
+      resolved.hardwareRegister = mr.hardwareRegister;
+      return new MemoryExpression(resolved);
     }
     return expr;
   }

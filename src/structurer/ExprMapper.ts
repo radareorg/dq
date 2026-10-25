@@ -400,6 +400,20 @@ export class ExprMapper {
 
       const absolute = this.absoluteAddressForMemoryRef(mr);
       if (absolute !== undefined) {
+        const bits = mr.sizeUnit === "bytes"
+          ? (mr.size ?? 0) * 8
+          : mr.size ?? 0;
+        const hardware = mr.hardwareRegister ??
+          this.ctx.r2?.getHardwareRegisterAt?.(absolute, bits);
+        if (hardware) {
+          const memory = new MemExpr(
+            range,
+            new ConstExpr(range, absolute),
+            this.memoryValueType(mr),
+          );
+          memory.hardwareRegister = hardware;
+          return memory;
+        }
         const named = this.nameForAddress(absolute);
         let addrExpr: ExprNode = new VarRefExpr(
           range,
@@ -542,6 +556,9 @@ export class ExprMapper {
     const params = this.ctx.currentFunctionParams;
     const argRegs = this.ctx.getArgRegisters();
     const arch = this.archModel();
+    if (!mr.base || mr.index || !arch.isStackBase(mr.base.name)) {
+      return undefined;
+    }
     const hasExplicitStorage = params?.some((parameter) =>
       parameter.storage || parameter.ref
     );
@@ -1088,11 +1105,15 @@ export class ExprMapper {
       ) {
         return undefined;
       }
-      if (!(inst.expr instanceof AssignExpression)) continue;
-      const dst = inst.expr.dst;
-      if (!(dst instanceof RegisterExpression)) continue;
-      if (dst.register.name !== regName) continue;
-      const src = inst.expr.src;
+      const definition = instructionExprs(inst).slice().reverse().find((
+        effect,
+      ) =>
+        effect instanceof AssignExpression &&
+        effect.dst instanceof RegisterExpression &&
+        effect.dst.register.name === regName
+      );
+      if (!(definition instanceof AssignExpression)) continue;
+      const src = definition.src;
       if (!(src instanceof ConstantExpression)) return undefined;
       const value = src.constant.value;
       if (typeof value === "bigint") {
@@ -1159,6 +1180,12 @@ export class ExprMapper {
       const delta = typeof flag.addr === "number" ? addr - flag.addr : 0;
       const synthetic = this.syntheticGlobalName(flag.name, delta);
       if (synthetic) return { name: synthetic, offset: 0 };
+      if (
+        delta !== 0 &&
+        !(delta > 0 && typeof flag.size === "number" && delta < flag.size)
+      ) {
+        return undefined;
+      }
       return { name: flag.name, offset: delta };
     } catch (e) {
       return undefined;

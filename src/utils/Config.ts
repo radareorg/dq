@@ -31,6 +31,7 @@ export class Config {
     "color": true,
     "vala.gir": "",
     "vala.vapi": "",
+    "hardware.svd": "",
     "analysis.reachingdefs": true,
     "analysis.loops": true,
     "trycatch": true,

@@ -1,0 +1,52 @@
+import {
+  AssignmentNode,
+  BinaryExpr,
+  BlockNode,
+  ConstExpr,
+  ExprStmtNode,
+  FunctionNode,
+  ReturnNode,
+  VariableDeclNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { TypeInfo } from "../src/ir/IR.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
+import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
+const r: [number, number] = [0x1000, 0x1020];
+for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
+  const max = () => new ConstExpr(r, 0xffffffff);
+  const fn = new FunctionNode(
+    r,
+    "masks",
+    { name: "masks", returnType: { name: "int32_t" }, parameters: [] } as any,
+    new BlockNode(r, [
+      new VariableDeclNode(
+        r,
+        "signed_value",
+        TypeInfo.integer(32) as any,
+        max(),
+      ),
+      new AssignmentNode(
+        r,
+        new VarRefExpr(r, "signed_value", TypeInfo.integer(32)),
+        max(),
+      ),
+      ...[BinaryOperator.And, BinaryOperator.Or, BinaryOperator.Xor].map((op) =>
+        new ExprStmtNode(
+          r,
+          new BinaryExpr(r, op, max(), new VarRefExpr(r, "signed_value")),
+        )
+      ),
+      new ReturnNode(r, max()),
+    ]),
+  );
+  const code = generator.generateFunction(fn);
+  if (
+    code.includes("4294967295") || !code.includes("signed_value = -1;") ||
+    !code.includes("return -1;") || (code.match(/UT32_MAX/g) || []).length !== 3
+  ) throw Error(code);
+  console.log(
+    `PASS ${generator.constructor.name}: signed all-ones is -1 and bitwise masks use UT32_MAX`,
+  );
+}

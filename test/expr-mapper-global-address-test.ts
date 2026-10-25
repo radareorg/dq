@@ -130,7 +130,8 @@ assert(
 );
 
 const covering = mappedStoreNode({
-  cmd: () => JSON.stringify({ name: "obj.___profc_main", addr: 0x10000c0cc }),
+  cmd: () =>
+    JSON.stringify({ name: "obj.___profc_main", addr: 0x10000c0cc, size: 16 }),
 }) as AssignmentNode;
 const address = (covering.target as MemExpr).expr;
 assert(
@@ -139,6 +140,14 @@ assert(
     address.left instanceof VarRefExpr &&
     address.left.name === "obj.___profc_main" &&
     address.right instanceof ConstExpr && address.right.value === 8,
+);
+
+assert(
+  "a distant nearest flag does not name unrelated memory",
+  mappedStore({
+    cmd: () => JSON.stringify({ name: "ram.buffer", addr: 0x80, size: 8 }),
+  }) ===
+    "*(0x10000c0d4) = w8;",
 );
 
 // A plain register <- address constant (an adrp/add materializing a pointer)

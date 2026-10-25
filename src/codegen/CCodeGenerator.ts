@@ -7,6 +7,9 @@
 
 import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import { formatHintedInteger } from "../ir/IntegerFormat.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
+import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { constantByteAddress } from "../semantics/MemoryAddress.ts";
 import {
   isRegisterCallTarget,
   symbolToCIdentifier,
@@ -25,6 +28,7 @@ import {
   ConstExpr,
   ContinueNode,
   EnumConstExpr,
+  ExprNode,
   ExprStmtNode,
   FunctionNode,
   GotoNode,
@@ -50,6 +54,9 @@ const ADDR_TAGS = /\x01[0-9a-f]+\x02/g;
 
 export class CCodeGenerator implements CodeGenerator {
   private indentSize = 4;
+  private hardwareDefinitions = new Map<string, string>();
+  protected currentReturnType?: TypeDescriptor;
+  protected cArrayViews = true;
   /**
    * Set while generateFunctionWithLineAddrs runs: every rendered statement
    * is prefixed with an invisible marker naming its start address, so the
@@ -60,8 +67,10 @@ export class CCodeGenerator implements CodeGenerator {
   constructor(private humanizeSymbols = false) {}
 
   generateFunction(fn: FunctionNode): string {
+    this.hardwareDefinitions.clear();
     // Signature
     const sig = fn.signature as FunctionType;
+    this.currentReturnType = sig.returnType;
     const retType = sig.returnType.name;
     const params = sig.parameters
       .map((p) => this.parameterDeclaration(p.type.name, p.name))
@@ -72,7 +81,8 @@ export class CCodeGenerator implements CodeGenerator {
     out += this.generateBlock(fn.body, 1);
 
     out += `}\n`;
-    return out;
+    return [...this.hardwareDefinitions.values()].join("\n") +
+      (this.hardwareDefinitions.size ? "\n\n" : "") + out;
   }
 
   protected parameterDeclaration(type: string, name: string): string {
@@ -146,7 +156,7 @@ export class CCodeGenerator implements CodeGenerator {
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
         const init = n.initializer
-          ? ` = ${this.generateExpression(n.initializer, indentLevel)}`
+          ? ` = ${this.generateValue(n.initializer, n.typeDesc, indentLevel)}`
           : "";
         return `${pad}${
           this.parameterDeclaration(n.typeDesc.name, n.name)
@@ -155,7 +165,8 @@ export class CCodeGenerator implements CodeGenerator {
       case AstKind.Return: {
         const n = node as ReturnNode;
         const expr = n.expr
-          ? " " + this.generateExpression(n.expr, indentLevel)
+          ? " " +
+            this.generateValue(n.expr, this.currentReturnType, indentLevel)
           : "";
         return `${pad}return${expr};`;
       }
@@ -178,7 +189,7 @@ export class CCodeGenerator implements CodeGenerator {
       case AstKind.Assignment: {
         const n = node as AssignmentNode;
         return `${pad}${this.generateExpression(n.target, indentLevel)} = ${
-          this.generateExpression(n.value, indentLevel)
+          this.generateValue(n.value, n.target.typeInfo, indentLevel)
         };`;
       }
       case AstKind.If: {
@@ -328,6 +339,15 @@ ${pad}}`;
           const esc = this.escapeStringLiteralRaw(n.value);
           return `"${esc}"`;
         }
+        if (/^(?:float|double)$/.test(n.typeInfo?.name || "")) {
+          const suffix = n.typeInfo.name === "float" ? "f" : "";
+          if (Number.isNaN(n.value)) return "NAN";
+          if (!Number.isFinite(n.value)) {
+            return Number(n.value) < 0 ? "(-INFINITY)" : "INFINITY";
+          }
+          if (Object.is(n.value, -0)) return `-0.0${suffix}`;
+          return `${n.value}${Number.isInteger(n.value) ? ".0" : ""}${suffix}`;
+        }
         // Packed-immediate ASCII (Swift/Rust short strings): the value
         // IS the bytes, so show the decoded text alongside.
         const ascii = (n as any).asciiComment;
@@ -339,7 +359,7 @@ ${pad}}`;
         if (typeof flt === "string") {
           return `${n.value} /* ${flt} */`;
         }
-        return formatHintedInteger(n.value, n.integerFormat) ?? `${n.value}`;
+        return this.integerLiteral(n) ?? `${n.value}`;
       }
       case AstKind.EnumConst: {
         const n = node as EnumConstExpr;
@@ -374,14 +394,47 @@ ${pad}}`;
       }
       case AstKind.Binary: {
         const n = node as BinaryExpr;
+        const hardware = n.left instanceof MemExpr
+          ? n.left.hardwareRegister
+          : undefined;
+        if (
+          hardware && n.right instanceof ConstExpr &&
+          [BinaryOperator.And, BinaryOperator.Or, BinaryOperator.Xor].includes(
+            n.op,
+          )
+        ) {
+          const value = Number(n.right.value);
+          const all = 2 ** hardware.bits - 1;
+          const field = hardware.fields.find((field) =>
+            field.mask === value ||
+            n.op === BinaryOperator.And && all - field.mask === value
+          );
+          if (field) {
+            const name = `${hardware.name}_${field.name}_Msk`;
+            this.hardwareDefinitions.set(
+              name,
+              `#define ${name} 0x${field.mask.toString(16)}u`,
+            );
+            const rhs = field.mask === value ? name : `~${name}`;
+            return `(${
+              this.generateExpression(n.left, indentLevel)
+            } ${n.op} ${rhs})`;
+          }
+        }
         const special = this.generateSpecialBinary(n, indentLevel);
         if (special !== undefined) return special;
-        return `(${this.generateExpression(n.left, indentLevel)} ${n.op} ${
-          this.generateExpression(
-            n.right,
-            indentLevel,
-          )
-        })`;
+        const bitwise = [
+          BinaryOperator.And,
+          BinaryOperator.Or,
+          BinaryOperator.Xor,
+        ].includes(n.op);
+        const operand = (value: ExprNode) =>
+          bitwise && value instanceof ConstExpr &&
+            typeof value.value !== "string" &&
+            exactInteger(value.value) === 0xffffffffn
+            ? "UT32_MAX"
+            : this.generateExpression(value, indentLevel);
+        return `(${operand(n.left)} ${n.op} ${operand(n.right)})`;
       }
       case AstKind.Conditional: {
         const n = node as ConditionalExpr;
@@ -400,13 +453,65 @@ ${pad}}`;
       }
       case AstKind.Deref: {
         const n = node as MemExpr;
+        if (n.hardwareRegister) {
+          const h = n.hardwareRegister;
+          this.hardwareDefinitions.set(
+            h.name,
+            `#define ${h.name} (*(volatile uint${h.bits}_t *)0x${
+              h.address.toString(16)
+            })`,
+          );
+          return h.name;
+        }
         const inner = this.generateExpression(n.expr, indentLevel);
+        const bits = (n.typeInfo as any)?.size;
+        const address = constantByteAddress(n.expr);
+        if (
+          this.cArrayViews && address &&
+          !/^(?:0x[0-9a-f]+$|obj\.|global\.|str\.|section\.)/i.test(
+            address.base.name,
+          ) &&
+          [8, 16, 32, 64].includes(bits) &&
+          address.offset % (bits / 8) === 0
+        ) {
+          const elementType = /^(?:float|double)$/.test(n.typeInfo?.name || "")
+            ? n.typeInfo.name
+            : `uint${bits}_t`;
+          return `((${elementType} *)${
+            this.generateExpression(address.base, indentLevel)
+          })[${address.offset / (bits / 8)}]`;
+        }
         // Drop redundant parentheses: "*((a + b))" -> "*(a + b)"
         return `*(${this.stripOuterParens(inner)})`;
       }
       default:
         return "/* unsupported expr */";
     }
+  }
+
+  protected generateValue(node: AstNode, type: any, indent: number): string {
+    return node instanceof ConstExpr
+      ? this.integerLiteral(node, type) ?? this.generateExpression(node, indent)
+      : this.generateExpression(node, indent);
+  }
+
+  private integerLiteral(node: ConstExpr, expected?: any): string | undefined {
+    if (typeof node.value === "string") return undefined;
+    const integer = exactInteger(node.value);
+    if (integer === undefined) return undefined;
+    const type = expected ?? node.typeInfo;
+    const shape = parseCTypeShape(type?.name);
+    if (shape?.scalar?.category === "floating") {
+      return undefined;
+    }
+    const bits = shape?.scalar?.bits ?? Number(type?.size);
+    if (
+      !type?.isPointer && !shape?.pointerDepth &&
+      shape?.scalar?.category === "integer" && [8, 16, 32, 64].includes(bits) &&
+      integer === 0xffffffffn && bits <= 32 && expected !== undefined
+    ) return shape.scalar.unsigned ? `UT${bits}_MAX` : "-1";
+    return formatHintedInteger(node.value, node.integerFormat) ??
+      (integer === 0xffffffffn ? "UT32_MAX" : undefined);
   }
 
   /**

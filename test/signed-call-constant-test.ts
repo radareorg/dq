@@ -33,7 +33,8 @@ function check(
     throw new Error("shared input constant was mutated");
   }
   const code = new CCodeGenerator().generateFunction(fn);
-  if (!code.includes(`consume(${expected})`)) throw new Error(code);
+  const rendered = expected === 0xffffffff ? "UT32_MAX" : String(expected);
+  if (!code.includes(`consume(${rendered})`)) throw new Error(code);
   console.log(`PASS ${type}: ${value} -> ${expected}`);
 }
 check(0xffffffff, "int", -1);

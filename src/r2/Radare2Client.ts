@@ -1,4 +1,5 @@
 import { MetadataContext } from "./MetadataContext.ts";
+import { hardwareFromSvd } from "../semantics/Hardware.ts";
 import { encodeBase64 } from "../utils/Base64.ts";
 import { namedTypeSizesFrom, typeInfoFromCType } from "../types/CTypeParser.ts";
 import type { TypeInfo } from "../ir/IR.ts";
@@ -126,6 +127,28 @@ export class Radare2Client implements Radare2Interface {
   /** Each public engine invocation refreshes metadata until revisions are available. */
   beginInvocation(): void {
     this.context.beginInvocation();
+    this.hardwareModel = undefined;
+  }
+
+  private hardwareModel?: {
+    path: string;
+    registers: Map<number, import("../semantics/Hardware.ts").HardwareRegister>;
+  };
+
+  getHardwareRegisterAt(
+    addr: number,
+    bits: number,
+  ): import("../semantics/Hardware.ts").HardwareRegister | undefined {
+    const path = GlobalConfig.getString("hardware.svd");
+    if (!path) return undefined;
+    if (this.hardwareModel?.path !== path) {
+      this.hardwareModel = {
+        path,
+        registers: hardwareFromSvd(this.readTextFile(path)),
+      };
+    }
+    const register = this.hardwareModel.registers.get(addr);
+    return register?.bits === bits ? register : undefined;
   }
 
   /** Read a local text resource without interpreting its path as a command. */
@@ -319,6 +342,13 @@ export class Radare2Client implements Radare2Interface {
       this.log.debug(`pxj failed at 0x${addr.toString(16)}: ${e}`);
       return undefined;
     }
+  }
+
+  getByteOrder(): "little" | "big" | undefined {
+    const endian = this.cmdJson("ij")?.bin?.endian;
+    if (endian === "little" || endian === "big") return endian;
+    const big = this.query("e cfg.bigendian").trim();
+    return big === "true" ? "big" : big === "false" ? "little" : undefined;
   }
 
   /**
@@ -930,6 +960,7 @@ export class Radare2Client implements Radare2Interface {
   private overlayCPlusPlusFunctionSignature(
     addr: number,
     signature: any,
+    includeLocations = true,
   ): any {
     if (!/^(?:c\+\+|cpp|cxx)$/i.test(this.getBinLang())) {
       return signature;
@@ -938,7 +969,9 @@ export class Radare2Client implements Radare2Interface {
     if (!method) return signature;
 
     const oldArgs = Array.isArray(signature?.args) ? signature.args : [];
-    const registers = this.getCallConventionRegs(addr)?.args || [];
+    const registers = includeLocations
+      ? this.getCallConventionRegs(addr)?.args || []
+      : [];
     const instance = !!method.owner && !method.isStatic &&
       (method.isConstructor || method.isDestructor || method.isConst ||
         method.isVirtual || oldArgs.length > method.parameterTypes.length);
@@ -1192,11 +1225,11 @@ export class Radare2Client implements Radare2Interface {
       ...trailing.map((old) => ({ ...old })),
     ];
 
-    let ret = typeof existing?.ret === "string" ? existing.ret : "void";
+    let ret = typeof existing?.ret === "string" ? existing.ret : null;
     // The legacy generic `jni_native` type claims void*, but an exported JNI
     // name carries no return descriptor.  Keep it explicitly unknown instead
     // of turning that placeholder into an authoritative pointer return.
-    if (ret.replace(/\s/g, "") === "void*") ret = "void";
+    if (ret?.replace(/\s/g, "") === "void*") ret = null;
     return {
       ...(existing || {}),
       name,
@@ -1485,7 +1518,8 @@ export class Radare2Client implements Radare2Interface {
     const symbols = this.cmdJson("isj");
     for (const symbol of Array.isArray(symbols) ? symbols : []) {
       const addr = Number(symbol?.vaddr);
-      const raw = String(symbol?.rawname || symbol?.name || "");
+      const raw = String(symbol?.rawname || symbol?.name || "")
+        .replace(/^(?:sym\.imp\.|sym\.|imp\.)/, "");
       if (
         !Number.isFinite(addr) ||
         (!/^_+Z/.test(raw) && !/^\?/.test(raw) && !symbol?.classname)
@@ -1657,7 +1691,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Fetch a callee's prototype via `afcfj <name>` (calling-convention view). */
-  getCallableSignature(name: string): any {
+  getCallableSignature(name: string, address?: number): any {
     if (!name) return null;
     this.cache.bpfBinary ??= /^(?:s?bpf)$/.test(
       String(this.cmdJson("ij")?.bin?.arch),
@@ -1685,7 +1719,8 @@ export class Radare2Client implements Radare2Interface {
       };
     }
     const cache = this.cache.callableSigCache;
-    if (cache.has(name)) return cache.get(name);
+    const key = address === undefined ? name : `${address}:${name}`;
+    if (cache.has(key)) return cache.get(key);
 
     this.log.info(`Fetching callable signature: afcfj ${name}`);
     const out = this.cmdJson(`afcfj ${name}`);
@@ -1693,10 +1728,33 @@ export class Radare2Client implements Radare2Interface {
         typeof out[0] === "object"
       ? out[0]
       : null;
+    if (/^(?:c\+\+|cpp|cxx)$/i.test(this.getBinLang())) {
+      const cpp = address === undefined
+        ? this.findCPlusPlusFunction(name)
+        : this.getCPlusPlusFunctionAt(address);
+      // Ordinary scoped names can denote static or instance functions. Do
+      // not impose an arity until the implicit receiver slot is established.
+      if (
+        cpp && (!cpp.owner || cpp.isStatic || cpp.isConstructor ||
+          cpp.isDestructor || cpp.isConst || cpp.isVirtual ||
+          (result?.args?.length ?? 0) > cpp.parameterTypes.length)
+      ) {
+        const signature = this.overlayCPlusPlusFunctionSignature(cpp.addr, {
+          ret: result?.return ?? null,
+          args: result?.args ?? [],
+        }, false);
+        result = {
+          ...result,
+          name: cpp.qualifiedName,
+          return: signature.ret,
+          args: signature.args,
+        };
+      }
+    }
     if (this.cache.bpfBinary && !result?.return) {
       result = this.bpfCallableSignature(name) ?? result;
     }
-    cache.set(name, result);
+    cache.set(key, result);
     return result;
   }
 

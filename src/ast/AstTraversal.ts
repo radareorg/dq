@@ -217,6 +217,15 @@ export function containsCall(
   return someAst(root, (node) => node.kind === AstKind.Call);
 }
 
+/** Calls and device accesses must not be duplicated or removed as pure values. */
+export function containsObservableEffect(
+  root: AstNode | readonly AstNode[] | undefined,
+): boolean {
+  return someAst(root, (node) =>
+    node instanceof CallExpr ||
+    node instanceof MemExpr && !!node.hardwareRegister);
+}
+
 /** Address expression stored through by a dereference-shaped assignment. */
 export function storeAddressExpression(target: ExprNode): ExprNode | undefined {
   if (target instanceof MemExpr) return target.expr;

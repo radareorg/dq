@@ -29,7 +29,7 @@ import {
 import {
   astChildren,
   childStatementLists,
-  containsCall,
+  containsObservableEffect,
   containsOpaqueEffect,
   forEachStatementList,
   replaceVariableReads,
@@ -108,7 +108,8 @@ export class AstFixup {
           !(second.target instanceof VarRefExpr) ||
           arch.argumentIndex(first.target.name) < 0 ||
           !arch.sameRegister(first.target.name, second.target.name) ||
-          containsCall(first.value) || containsCall(second.value)
+          containsObservableEffect(first.value) ||
+          containsObservableEffect(second.value)
         ) {
           continue;
         }
@@ -208,7 +209,14 @@ export class AstFixup {
               const reads = variableReadNames(assignment.value);
               const selfReferential = aliases.some((alias) => reads.has(alias));
               for (const alias of aliases) {
-                if (selfReferential) values.delete(alias);
+                if (
+                  selfReferential ||
+                  someAst(
+                    assignment.value,
+                    (node) =>
+                      node instanceof MemExpr && !!node.hardwareRegister,
+                  )
+                ) values.delete(alias);
                 else values.set(alias, assignment.value);
               }
             }
@@ -222,7 +230,7 @@ export class AstFixup {
           // Both the value and the destination address observe memory before
           // this write. Later uses must keep the value of any saved load.
           if (writesMemory(assignment)) invalidateMemory(values);
-          if (containsCall(assignment.value)) values.clear();
+          if (containsObservableEffect(assignment.value)) values.clear();
           continue;
         }
 
@@ -258,7 +266,8 @@ export class AstFixup {
             if (
               (node.init && writesMemory(node.init)) ||
               writesMemory(node.body) ||
-              (node.iter && writesMemory(node.iter)) || containsCall(node)
+              (node.iter && writesMemory(node.iter)) ||
+              containsObservableEffect(node)
             ) invalidateMemory(values);
             node.condition = this.substituteRegisters(
               node.condition,
@@ -282,7 +291,7 @@ export class AstFixup {
           node.expr = this.substituteRegisters(node.expr, values, arch);
           // A case can fall through after storing into memory another case
           // reads. Its saved register values must not become fresh loads.
-          if (writesMemory(node) || containsCall(node)) {
+          if (writesMemory(node) || containsObservableEffect(node)) {
             invalidateMemory(values);
           }
           for (const caseNode of node.cases) {
@@ -298,7 +307,8 @@ export class AstFixup {
           if (node.catchBlock) {
             const catchValues = new Map(values);
             if (
-              writesMemory(node.tryBlock) || containsCall(node.tryBlock)
+              writesMemory(node.tryBlock) ||
+              containsObservableEffect(node.tryBlock)
             ) invalidateMemory(catchValues);
             processList(node.catchBlock.statements, catchValues);
           }
@@ -315,7 +325,7 @@ export class AstFixup {
         }
         this.substituteRegisters(stmt, values, arch);
         if (writesMemory(stmt)) invalidateMemory(values);
-        if (containsCall(stmt) || stmt.kind === AstKind.Goto) {
+        if (containsObservableEffect(stmt) || stmt.kind === AstKind.Goto) {
           values.clear();
         }
       }
@@ -533,7 +543,7 @@ export class AstFixup {
 
     const walk = (list: AstNode[]) => {
       for (const stmt of list) {
-        const clobbersArguments = containsCall(stmt);
+        const clobbersArguments = containsObservableEffect(stmt);
         const finishStatement = () => {
           if (!clobbersArguments) return;
           // Call arguments still read their setup values. Once the statement
@@ -682,6 +692,12 @@ export class AstFixup {
             ? [binary.right, binary.left]
             : undefined;
           if (operands) {
+            const pointee = (operands[0].typeInfo as TypeInfo | undefined)
+              ?.underlyingType;
+            const width = (expression.typeInfo as TypeInfo | undefined)?.size;
+            if (width && pointee?.size && width !== pointee.size) {
+              return expression;
+            }
             const index = this.elementIndex(
               operands[0].typeInfo as TypeInfo | undefined,
               operands[1],
@@ -714,10 +730,11 @@ export class AstFixup {
     const bytes = pointee && pointee.size > 0
       ? Math.max(1, Math.ceil(pointee.size / 8))
       : undefined;
+    if (bytes === undefined) return undefined;
     if (!(offset instanceof ConstExpr) || typeof offset.value !== "number") {
-      return bytes === undefined || bytes === 1 ? offset : undefined;
+      return bytes === 1 ? offset : undefined;
     }
-    if (bytes === undefined || bytes === 1) return offset;
+    if (bytes === 1) return offset;
     if (offset.value % bytes !== 0) return undefined;
     return new ConstExpr(offset.addrRange, offset.value / bytes);
   }
@@ -743,7 +760,9 @@ export class AstFixup {
       const assignment = stmt as AssignmentNode;
       if (!(assignment.target instanceof VarRefExpr)) continue;
       const name = assignment.target.name;
-      if (!arch.isRegister(name) || containsCall(assignment.value)) {
+      if (
+        !arch.isRegister(name) || containsObservableEffect(assignment.value)
+      ) {
         continue;
       }
       const reads = variableReadNames(root.filter((node) => node !== stmt));
@@ -964,7 +983,7 @@ export class AstFixup {
     let lo: string | undefined;
     for (let j = callIdx - 1; j >= 0 && callIdx - j <= 4; j--) {
       const write = variableWrite(list[j]);
-      if (!write || containsCall(list[j])) break;
+      if (!write || containsObservableEffect(list[j])) break;
       const value = write.value as ExprNode | undefined;
       if (
         write.name === indirect.register &&

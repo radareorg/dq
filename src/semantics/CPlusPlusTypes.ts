@@ -92,7 +92,9 @@ export function parseCPlusPlusSignature(
     ? `${owner}::${cleanedPrefix}`
     : cleanedPrefix;
   const separator = qualifiedName.lastIndexOf("::");
-  const name = qualifiedName.slice(separator + 2);
+  const name = separator < 0
+    ? qualifiedName
+    : qualifiedName.slice(separator + 2);
   const simpleOwner = owner?.slice(owner.lastIndexOf("::") + 2);
   return {
     signature,

@@ -73,7 +73,7 @@ const esilInputsByAddr = new Map<number, string[]>([
 const stubR2: any = {
   getFunctionSignature: (_addr: number) => ({
     name: "sym.mix",
-    ret: "void", // r2's default when it does not know
+    ret: null,
     args: [{ name: "arg1", type: "int64_t", cc: "x0" }],
   }),
   getEsilFunctionAccess: (addr: number) => ({
@@ -85,8 +85,12 @@ const builder: any = new IRBuilder(stubR2);
 builder.arch = ArchModel.fromRegisterProfile(arm64Profile);
 
 assert(
-  "afsj ret=void is treated as unknown, not a type",
-  builder.returnTypeFromR2({ ret: "void" }) === undefined,
+  "afsj ret=null leaves the return type unknown",
+  builder.returnTypeFromR2({ ret: null }) === undefined,
+);
+assert(
+  "afsj ret=void preserves a declared void return",
+  builder.returnTypeFromR2({ ret: "void" })?.name === "void",
 );
 assert(
   "afsj return type is parsed when known",

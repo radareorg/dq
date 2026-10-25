@@ -3,20 +3,26 @@
 import {
   AstKind,
   AstNode,
+  BinaryExpr,
   BlockNode,
   CallExpr,
+  CastExpr,
   ConstExpr,
   ExprNode,
   FunctionNode,
   MemberAccessExpr,
+  MemExpr,
   ReturnNode,
   ThrowNode,
   TryNode,
+  UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { walkAst } from "../ast/AstTraversal.ts";
-import { FunctionType } from "../ir/IRTypes.ts";
+import { BinaryOperator, FunctionType, UnaryOperator } from "../ir/IRTypes.ts";
+import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { constantByteAddress } from "../semantics/MemoryAddress.ts";
 import type { CPlusPlusFunctionResolver } from "../semantics/CPlusPlus.ts";
 import {
   CPlusPlusFunctionFact,
@@ -28,6 +34,7 @@ import { CCodeGenerator } from "./CCodeGenerator.ts";
 export class CPlusPlusCodeGenerator extends CCodeGenerator {
   private aliases = new Map<string, string>();
   private variableTypes = new Map<string, string>();
+  private entryRegisters = new Map<string, { name: string; type: string }>();
   private currentFunction?: CPlusPlusFunctionFact;
 
   constructor(
@@ -39,9 +46,11 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
 
   override generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
+    this.currentReturnType = sig.returnType;
     this.currentFunction = this.resolve(fn.addrRange?.[0], fn.name);
     this.aliases.clear();
     this.variableTypes.clear();
+    this.entryRegisters.clear();
 
     const machineParameters = [...(sig.parameters || [])];
     const sourceParameters = [...machineParameters];
@@ -53,7 +62,12 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       if (receiver) {
         this.aliases.set(receiver.name, "this");
         const storage = (receiver as any).storage;
-        if (typeof storage === "string") this.aliases.set(storage, "this");
+        if (typeof storage === "string") {
+          this.entryRegisters.set(storage, {
+            name: "this",
+            type: `${this.currentFunction?.owner} *`,
+          });
+        }
       }
       this.aliases.set("self", "this");
       if (this.currentFunction?.owner) {
@@ -66,8 +80,12 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       const type = this.currentFunction?.parameterTypes[index] ||
         this.sourceType(parameter.type?.name);
       this.aliases.set(parameter.name, name);
+      // Entry-value reads already carry parameter names in the AST. ABI
+      // registers can be reused later and must retain their own names.
       const storage = (parameter as any).storage;
-      if (typeof storage === "string") this.aliases.set(storage, name);
+      if (typeof storage === "string") {
+        this.entryRegisters.set(storage, { name, type });
+      }
       this.variableTypes.set(name, type);
       return this.parameterDeclaration(type, name);
     });
@@ -125,6 +143,22 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
         this.aliases.get(declaration.name) || declaration.name,
         this.sourceType(declaration.typeDesc?.name),
       );
+      const entry = !init && this.entryRegisters.get(declaration.name);
+      if (entry) {
+        let value = /&\s*$/.test(entry.type) ? `&${entry.name}` : entry.name;
+        if (
+          /[*&]/.test(entry.type) &&
+          !/\*/.test(declaration.typeDesc?.name || "")
+        ) {
+          value = `reinterpret_cast<uintptr_t>(${value})`;
+        }
+        return `${pad}${
+          this.parameterDeclaration(
+            this.sourceType(declaration.typeDesc?.name),
+            declaration.name,
+          )
+        } = ${value};`;
+      }
     }
     if (node.kind === AstKind.Throw) {
       const thrown = node as ThrowNode;
@@ -147,8 +181,78 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
   }
 
   override generateExpression(node: AstNode, indentLevel = 0): string {
+    if (node instanceof CastExpr && /\*/.test(node.toType.name)) {
+      return `reinterpret_cast<${node.toType.name}>(${
+        this.generateExpression(node.expr, indentLevel)
+      })`;
+    }
+    if (
+      node instanceof BinaryExpr &&
+      [BinaryOperator.Add, BinaryOperator.Sub].includes(node.op) &&
+      (this.isPointerExpression(node.left) ||
+        this.isPointerExpression(node.right))
+    ) {
+      const operand = (expr: ExprNode) =>
+        this.isPointerExpression(expr)
+          ? `reinterpret_cast<uintptr_t>(${
+            this.generateExpression(expr, indentLevel)
+          })`
+          : this.generateExpression(expr, indentLevel);
+      return `(${operand(node.left)} ${node.op} ${operand(node.right)})`;
+    }
+    if (node instanceof MemExpr && !node.hardwareRegister) {
+      const bits = (node.typeInfo as any)?.size;
+      const elementType = /^(?:float|double)$/.test(node.typeInfo?.name || "")
+        ? node.typeInfo.name
+        : `uint${bits}_t`;
+      if (node.expr instanceof VarRefExpr) {
+        const name = this.aliases.get(node.expr.name) || node.expr.name;
+        const type = this.variableTypes.get(name);
+        const reference = type && /&\s*$/.test(type);
+        const shape = parseCTypeShape(type?.replace(/&+\s*$/, ""));
+        // References are lvalues only for an access to the complete referent.
+        if (
+          reference && bits && shape?.scalar?.bits === bits &&
+          !shape?.pointerDepth
+        ) {
+          return name;
+        }
+        if (
+          !reference && shape?.pointerDepth === 1 &&
+          shape?.scalar?.bits === bits
+        ) return `*(${this.generateExpression(node.expr, indentLevel)})`;
+      }
+      if ([8, 16, 32, 64].includes(bits)) {
+        const address = constantByteAddress(node.expr);
+        if (address && address.offset % (bits / 8) === 0) {
+          const name = this.aliases.get(address.base.name) || address.base.name;
+          const reference = /&\s*$/.test(this.variableTypes.get(name) || "");
+          return `reinterpret_cast<${elementType} *>(${reference ? "&" : ""}${
+            this.generateExpression(address.base, indentLevel)
+          })[${address.offset / (bits / 8)}]`;
+        }
+        return `*reinterpret_cast<${elementType} *>(${
+          this.memoryAddress(node.expr, indentLevel)
+        })`;
+      }
+    }
+    if (node instanceof BinaryExpr && node.op === BinaryOperator.And) {
+      const address = node.left instanceof ConstExpr ? node.right : node.left;
+      const mask = node.left instanceof ConstExpr ? node.left : node.right;
+      if (
+        mask instanceof ConstExpr && Number(mask.value) === 0xffffffff &&
+        (this.isPointerExpression(address) ||
+          address instanceof UnaryExpr &&
+            address.op === UnaryOperator.AddressOf)
+      ) {
+        return `(reinterpret_cast<uintptr_t>(${
+          this.generateExpression(address, indentLevel)
+        }) & UT32_MAX)`;
+      }
+    }
     if (node.kind === AstKind.VarRef) {
       const name = (node as VarRefExpr).name;
+      if (/^0x[0-9a-f]+$/i.test(name)) return name;
       return this.aliases.get(name) || cPlusPlusIdentifier(name);
     }
     if (node.kind === AstKind.MemberAccess) {
@@ -161,6 +265,29 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       return `${object}${op}${cPlusPlusIdentifier(member.member)}`;
     }
     return super.generateExpression(node, indentLevel);
+  }
+
+  /** IR addresses use byte offsets even when the source pointer names a class. */
+  private memoryAddress(node: ExprNode, indentLevel: number): string {
+    if (
+      node instanceof BinaryExpr &&
+      (node.op === BinaryOperator.Add || node.op === BinaryOperator.Sub)
+    ) {
+      return `(${this.memoryAddress(node.left, indentLevel)} ${node.op} ${
+        this.memoryAddress(node.right, indentLevel)
+      })`;
+    }
+    const text = this.generateExpression(node, indentLevel);
+    if (node instanceof VarRefExpr) {
+      const name = this.aliases.get(node.name) || node.name;
+      const type = this.variableTypes.get(name) || "";
+      if (/&\s*$/.test(type)) return `reinterpret_cast<uintptr_t>(&${text})`;
+      if (/\*/.test(type)) return `reinterpret_cast<uintptr_t>(${text})`;
+    }
+    if (node instanceof UnaryExpr && node.op === UnaryOperator.AddressOf) {
+      return `reinterpret_cast<uintptr_t>(${text})`;
+    }
+    return text;
   }
 
   protected override generateCallExpression(
@@ -197,9 +324,14 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       const argNodes = variadic
         ? call.args.slice(start)
         : call.args.slice(start, start + method.parameterTypes.length);
-      const args = argNodes.map((argument) =>
-        this.generateExpression(argument, indentLevel)
-      ).join(", ");
+      const args = argNodes.map((argument, index) => {
+        const value = this.generateExpression(argument, indentLevel);
+        const type = method.parameterTypes[index];
+        return type && /\*/.test(type) &&
+            this.integerExpressionBits(argument) !== undefined
+          ? `reinterpret_cast<${type}>(${value})`
+          : value;
+      }).join(", ");
       if (method.isConstructor) {
         // Constructing `this` reads like a base-class initializer without
         // the receiver. Any other storage (a base subobject at an offset, a

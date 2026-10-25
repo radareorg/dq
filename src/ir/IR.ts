@@ -130,6 +130,7 @@ export class IRConstant implements IROperand {
 export type MemorySizeUnit = "bits" | "bytes";
 
 export class IRMemoryRef implements IROperand {
+  hardwareRegister?: import("../semantics/Hardware.ts").HardwareRegister;
   constructor(
     public base?: IRRegister,
     public offset = 0,
@@ -558,6 +559,38 @@ export interface IRVisitor {
 export function instructionExprs(inst: IRInstruction): IRExpression[] {
   if (inst.exprs && inst.exprs.length > 0) return inst.exprs;
   return inst.expr ? [inst.expr] : [];
+}
+
+/** A device read is an observable operation even if its value is unused. */
+export function expressionHasHardwareRead(expr: IRExpression): boolean {
+  if (expr instanceof MemoryExpression) return !!expr.memref.hardwareRegister;
+  if (expr instanceof BinaryOpExpression) {
+    return expressionHasHardwareRead(expr.left) ||
+      expressionHasHardwareRead(expr.right);
+  }
+  if (expr instanceof UnaryOpExpression) {
+    return expressionHasHardwareRead(expr.operand);
+  }
+  if (expr instanceof AssignExpression) {
+    return expressionHasHardwareRead(expr.src);
+  }
+  if (expr instanceof ConversionExpression) {
+    return expressionHasHardwareRead(expr.value);
+  }
+  if (expr instanceof ConditionalExpression) {
+    return [expr.condition, expr.whenTrue, expr.whenFalse].some(
+      expressionHasHardwareRead,
+    );
+  }
+  if (expr instanceof ConditionalEffectExpression) {
+    return [expr.condition, ...expr.whenTrue, ...expr.whenFalse].some(
+      expressionHasHardwareRead,
+    );
+  }
+  if (expr instanceof OpaqueValueExpression) {
+    return expr.operands.some(expressionHasHardwareRead);
+  }
+  return false;
 }
 
 /** True when an expression contains semantics that were not lifted. */

@@ -13,6 +13,7 @@ import {
   ConditionalExpression,
   ConstantExpression,
   ConversionExpression,
+  expressionHasHardwareRead,
   instructionExprs,
   instructionHasUnknownEffect,
   IRBasicBlock,
@@ -218,6 +219,7 @@ export class DeadCodeElimPass implements OptimizationPass {
 
   /** Only modeled value computations may disappear with a dead result. */
   private discardableValue(value: IRExpression): boolean {
+    if (expressionHasHardwareRead(value)) return false;
     if (
       value instanceof ConstantExpression ||
       value instanceof RegisterExpression ||
