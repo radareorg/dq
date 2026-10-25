@@ -1199,6 +1199,25 @@ export class AstFixup {
     });
     const captures = new Map<string, typeof storedParameters[number]>();
     walkAst(stmts, (node) => {
+      if (node instanceof IfNode) {
+        // After a one-sided write, the physical register contains either
+        // its new value or its incoming parameter. Give the untouched path
+        // real storage before input renaming stops substituting parameters.
+        const thenWrites = new Set<string>();
+        const elseWrites = new Set<string>();
+        this.collectAssignedRegisters(node.thenBlock, arch, thenWrites);
+        if (node.elseBlock) {
+          this.collectAssignedRegisters(node.elseBlock, arch, elseWrites);
+        }
+        for (const entry of storedParameters) {
+          if (
+            [...entry.aliases].some((name) =>
+              thenWrites.has(name) !== elseWrites.has(name)
+            )
+          ) captures.set(entry.storage, entry);
+        }
+        return;
+      }
       if (!(node instanceof LoopNode)) return;
       const written = new Set<string>();
       this.collectAssignedRegisters(node.body, arch, written);

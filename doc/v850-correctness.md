@@ -1,0 +1,60 @@
+# V850 firmware correctness checks
+
+The firmware setup script selects the generic `reg` convention after analysis.
+Its return register is r6. The checksum routine at `0x9ae7c` uses the IAR
+convention: r1 is the seed and result, tp is the input pointer, and r6 is the
+length. Select that convention and recreate this function's analysis before
+assessing the decompilation:
+
+```
+e anal.cc=iar
+s 0x9ae7c
+af-
+af
+afc iar
+afs uint32_t super_xoriso(uint32_t seed, const uint8_t *buffer, uint32_t length)
+pdq
+```
+
+The loop must read a byte, increment the pointer, look up the CRC table, shift
+the previous checksum logically by eight bits, XOR the values, and return r1.
+Zero length returns the incoming seed. The gp-relative table expression and r18
+mask remain register expressions unless their values are established by the
+analysis context. A comment describing entry register values is not proof that
+every caller supplies those values.
+
+## Why pdc showed an IRQ here
+
+`irq.Real_Time_Clock_Divider_Tick` is a flag at interrupt vector address `0x80`.
+The setup script names vectors as well as actual peripheral addresses. With
+`asm.emu` and `emu.str` enabled, pdc starts with an unspecified buffer register
+at zero, reads the byte `0x80` from firmware address zero, and labels that
+_value_ using the flag at `0x80`. The label then follows the value into the XOR.
+This does not establish a memory access to that interrupt vector or a device.
+
+Changing only the byte at address zero to `0x81` in an r2 I/O cache removes both
+IRQ comments while leaving the checksum instructions unchanged. That experiment
+must use `e io.cache=true`; it does not require modifying the firmware file. pdq
+preserves explicit hardware-register facts as volatile accesses, including
+masked addresses, but does not promote these speculative pdc comments to facts.
+
+## Regressions
+
+`make test` includes immutable V850, ARM64 and x86-64 loop samples. Their
+recovered C is compiled and compared with independent references in 10,320
+executions. The V850 CRC sample uses the original instruction sequence behind a
+standard ABI wrapper and receives its table as an argument. It needs no firmware
+image.
+
+Seven division samples are synthesized in an in-memory r2 file. Their recovered
+C is compiled and checked in 71,680 executions, including signed overflow, zero
+divisors, halfword divisors and aliased quotient/remainder registers. The
+zero-divisor checks cover r2's tested ESIL model of setting overflow while
+leaving output registers unchanged; they do not assert hardware-defined numeric
+results for exceptional division.
+
+Unit tests also check pending ESIL values across register and memory writes,
+masked stack addresses, nested masks, flag-based comparisons, exact stored
+prototypes, hardwired register metadata, and preserving control-flow transfers
+past bookkeeping writes. `decai -d` is available inside r2 for comparison; its
+output is useful evidence but is not an execution oracle.
