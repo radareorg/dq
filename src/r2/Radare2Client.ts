@@ -819,7 +819,15 @@ export class Radare2Client implements Radare2Interface {
         )
         ? linked
         : nativeSourcePrototype(row, addr);
-    if (!source) return signature;
+    if (!source) {
+      // afsj leaves ret null for analysis guesses. A stored typed prototype
+      // supplies its full arity; flat ESIL input scans must not extend it.
+      return typeof signature?.ret === "string" &&
+          Array.isArray(signature.args) &&
+          signature.argc === signature.args.length
+        ? { ...signature, reflowExactSignature: true }
+        : signature;
+    }
     const bits = Number(this.cmdJson("ij")?.bin?.bits);
     const rust = language === "rust";
     const rustSupported = (name: string, result = false): boolean => {
