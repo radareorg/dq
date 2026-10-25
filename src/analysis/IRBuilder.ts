@@ -443,6 +443,11 @@ export class IRBuilder {
             }
             const exprs = this.dropWidthAliasCopies(
               lift.effects,
+            ).filter((effect) =>
+              !(effect instanceof AssignExpression &&
+                effect.dst instanceof RegisterExpression &&
+                this.arch.isZeroRegister(effect.dst.register.name) &&
+                effect.src instanceof ConstantExpression)
             );
             // ARM literal loads read a constant pool through PC, rather than
             // mutable application memory. Use the decoder's exact pool address.

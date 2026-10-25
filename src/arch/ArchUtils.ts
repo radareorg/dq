@@ -757,7 +757,15 @@ export class ArchModel {
 
   isZeroRegister(name: string | undefined): boolean {
     if (!name) return false;
-    return ZERO_REGS.has(name.toLowerCase());
+    return ZERO_REGS.has(name.toLowerCase()) ||
+      (name === "r0" && this.isV850());
+  }
+
+  isV850(): boolean {
+    return this.registerSizes.get("r0") === 32 &&
+      this.registerSizes.get("lp") === 32 &&
+      this.registerSizes.get("ep") === 32 &&
+      this.registerSizes.get("tp") === 32;
   }
 
   /** Size in bytes of one stack argument slot (pointer width of SP). */

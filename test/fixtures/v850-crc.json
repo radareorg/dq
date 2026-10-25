@@ -1,0 +1,244 @@
+{
+  "blocks": [
+    {
+      "addr": 634492,
+      "size": 12,
+      "jump": 634532,
+      "ops": [
+        {
+          "addr": 634492,
+          "esil": "tp,r7,=,0,r0,:=",
+          "size": 2,
+          "opcode": "mov tp, r7",
+          "disasm": "mov tp, r7",
+          "bytes": "0538",
+          "type": "mov"
+        },
+        {
+          "addr": 634494,
+          "esil": "16,-383,<<,gp,+,r8,=,0,r0,:=",
+          "size": 4,
+          "opcode": "movhi -383, gp, r8",
+          "disasm": "movhi -383, gp, r8",
+          "bytes": "444681fe",
+          "type": "mov"
+        },
+        {
+          "addr": 634498,
+          "esil": "1768,r8,+,r8,=,0,r0,:=",
+          "size": 4,
+          "opcode": "movea 1768, r8, r8",
+          "disasm": "movea 1768, r8, r8",
+          "bytes": "2846e806",
+          "type": "lea"
+        },
+        {
+          "addr": 634502,
+          "esil": "0x9aea4,PC,:=,0,r0,:=",
+          "size": 2,
+          "opcode": "br 0x9aea4",
+          "disasm": "br 0x9aea4",
+          "bytes": "f50d",
+          "type": "jmp",
+          "jump": 634532
+        }
+      ],
+      "succs": [
+        634532
+      ]
+    },
+    {
+      "addr": 634532,
+      "size": 10,
+      "jump": 634504,
+      "fail": 634542,
+      "ops": [
+        {
+          "addr": 634532,
+          "esil": "r6,tp,=,0,r0,:=",
+          "size": 2,
+          "opcode": "mov r6, tp",
+          "disasm": "mov r6, tp",
+          "bytes": "0628",
+          "type": "mov"
+        },
+        {
+          "addr": 634534,
+          "esil": "tp,r6,=,0,r0,:=",
+          "size": 2,
+          "opcode": "mov tp, r6",
+          "disasm": "mov tp, r6",
+          "bytes": "0530",
+          "type": "mov"
+        },
+        {
+          "addr": 634536,
+          "esil": "-1,r6,+=,31,$c,cy,:=,31,$o,ov,:=,31,$s,s,:=,$z,z,:=,0,r0,:=",
+          "size": 2,
+          "opcode": "add -1, r6",
+          "disasm": "add -1, r6",
+          "bytes": "5f32",
+          "type": "add"
+        },
+        {
+          "addr": 634538,
+          "esil": "r0,tp,==,$z,z,:=,31,$s,s,:=,31,$c,cy,:=,31,$o,ov,:=,0,r0,:=",
+          "size": 2,
+          "opcode": "cmp r0, tp",
+          "disasm": "cmp r0, tp",
+          "bytes": "e029",
+          "type": "cmp"
+        },
+        {
+          "addr": 634540,
+          "esil": "z,!,?{,0x9ae88,PC,:=,},0,r0,:=",
+          "size": 2,
+          "opcode": "bne 0x9ae88",
+          "disasm": "bne 0x9ae88",
+          "bytes": "eaed",
+          "type": "cjmp",
+          "jump": 634504,
+          "fail": 634542
+        }
+      ],
+      "succs": [
+        634504,
+        634542
+      ]
+    },
+    {
+      "addr": 634504,
+      "size": 28,
+      "jump": 634532,
+      "ops": [
+        {
+          "addr": 634504,
+          "esil": "0,r7,+,[1],tp,:=,0,r0,:=",
+          "size": 4,
+          "opcode": "ld.bu 0[r7], tp",
+          "disasm": "ld.bu 0[r7], tp",
+          "bytes": "872f0100",
+          "type": "load"
+        },
+        {
+          "addr": 634508,
+          "esil": "1,r7,+=,31,$c,cy,:=,31,$o,ov,:=,31,$s,s,:=,$z,z,:=,0,r0,:=",
+          "size": 2,
+          "opcode": "add 1, r7",
+          "disasm": "add 1, r7",
+          "bytes": "413a",
+          "type": "add"
+        },
+        {
+          "addr": 634510,
+          "esil": "r1,r9,=,0,r0,:=",
+          "size": 2,
+          "opcode": "mov r1, r9",
+          "disasm": "mov r1, r9",
+          "bytes": "0148",
+          "type": "mov"
+        },
+        {
+          "addr": 634512,
+          "esil": "tp,r9,^=,0,ov,:=,31,$s,s,:=,$z,z,:=,0,r0,:=",
+          "size": 2,
+          "opcode": "xor tp, r9",
+          "disasm": "xor tp, r9",
+          "bytes": "2549",
+          "type": "xor"
+        },
+        {
+          "addr": 634514,
+          "esil": "r18,r9,&=,0,ov,:=,$z,z,:=,31,$s,s,:=,0,r0,:=",
+          "size": 2,
+          "opcode": "and r18, r9",
+          "disasm": "and r18, r9",
+          "bytes": "5249",
+          "type": "and"
+        },
+        {
+          "addr": 634516,
+          "esil": "2,32,-,r9,>>,1,&,cy,:=,2,r9,<<=,31,$s,s,:=,$z,z,:=,0,ov,:=,0,r0,:=",
+          "size": 2,
+          "opcode": "shl 2, r9",
+          "disasm": "shl 2, r9",
+          "bytes": "c24a",
+          "type": "shl"
+        },
+        {
+          "addr": 634518,
+          "esil": "r8,r9,+=,31,$c,cy,:=,31,$o,ov,:=,31,$s,s,:=,$z,z,:=,0,r0,:=",
+          "size": 2,
+          "opcode": "add r8, r9",
+          "disasm": "add r8, r9",
+          "bytes": "c849",
+          "type": "add"
+        },
+        {
+          "addr": 634520,
+          "esil": "0,r9,+,[4],r9,:=,0,r0,:=",
+          "size": 4,
+          "opcode": "ld.w 0[r9], r9",
+          "disasm": "ld.w 0[r9], r9",
+          "bytes": "294f0100",
+          "type": "load"
+        },
+        {
+          "addr": 634524,
+          "esil": "r1,tp,=,0,r0,:=",
+          "size": 2,
+          "opcode": "mov r1, tp",
+          "disasm": "mov r1, tp",
+          "bytes": "0128",
+          "type": "mov"
+        },
+        {
+          "addr": 634526,
+          "esil": "8,--,tp,>>,1,&,cy,:=,8,tp,>>=,31,$s,s,:=,$z,z,:=,0,ov,:=,0,r0,:=",
+          "size": 2,
+          "opcode": "shr 8, tp",
+          "disasm": "shr 8, tp",
+          "bytes": "882a",
+          "type": "shr"
+        },
+        {
+          "addr": 634528,
+          "esil": "r9,r1,=,0,r0,:=",
+          "size": 2,
+          "opcode": "mov r9, r1",
+          "disasm": "mov r9, r1",
+          "bytes": "0908",
+          "type": "mov"
+        },
+        {
+          "addr": 634530,
+          "esil": "tp,r1,^=,0,ov,:=,31,$s,s,:=,$z,z,:=,0,r0,:=",
+          "size": 2,
+          "opcode": "xor tp, r1",
+          "disasm": "xor tp, r1",
+          "bytes": "2509",
+          "type": "xor"
+        }
+      ],
+      "succs": [
+        634532
+      ]
+    },
+    {
+      "addr": 634542,
+      "size": 2,
+      "ops": [
+        {
+          "addr": 634542,
+          "esil": "(null),PC,:=,0,r0,:=",
+          "size": 2,
+          "opcode": "jmp [lp]",
+          "disasm": "jmp [lp]",
+          "bytes": "7f00",
+          "type": "ret"
+        }
+      ],
+      "succs": []
+    }
+  ]
+}

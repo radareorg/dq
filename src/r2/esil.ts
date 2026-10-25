@@ -418,6 +418,7 @@ export class EsilParser {
   }
 
   private makeReg(name: string): RegisterExpression {
+    if (name === "PC") name = this.pcName;
     return new RegisterExpression(new IRRegister(name, this.regWidth(name)));
   }
 
