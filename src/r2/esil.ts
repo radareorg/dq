@@ -745,6 +745,24 @@ export class EsilParser {
         continue;
       }
 
+      // Plain "++" / "--" transform a stack value without writing its
+      // source or changing cur/old flag state (unlike "++=" / "--=").
+      if (tk === "++" || tk === "--") {
+        const value = this.popValue(stack);
+        if (!value) {
+          throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
+        }
+        stack.push(
+          new BinaryOpExpression(
+            tk === "++" ? BinaryOperator.Add : BinaryOperator.Sub,
+            value,
+            new ConstantExpression(new IRConstant(1, 64)),
+          ),
+        );
+        i++;
+        continue;
+      }
+
       // "++=" / "--=" (esil_inceq/esil_deceq): increment or decrement a
       // register in place; pops one. x86 `inc eax` lifts to "eax,++=".
       if (tk === "++=" || tk === "--=") {
