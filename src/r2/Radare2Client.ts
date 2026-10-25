@@ -2314,11 +2314,11 @@ export class Radare2Client implements Radare2Interface {
       this.log.debug(`isj failed: ${e}`);
     }
 
-    // Fallback: symbol at the address via isj. (JSON)
+    // isj. can return a covering object; only its entry names this address.
     try {
       const sym = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
       const name = sym?.flagname || sym?.name;
-      if (typeof name === "string" && name.length > 0) {
+      if (sym?.vaddr === addr && typeof name === "string" && name.length > 0) {
         cache.set(addr, name);
         return name;
       }
@@ -2333,7 +2333,20 @@ export class Radare2Client implements Radare2Interface {
   getFlagAt(addr: number): any {
     const cache = this.cache.flagCache;
     if (!cache.has(addr)) {
-      cache.set(addr, this.cmdJson(`fdj @ 0x${addr.toString(16)}`));
+      let flag = this.cmdJson(`fdj @ 0x${addr.toString(16)}`);
+      // fdj omits the size. A covering ELF object's extent lets memory
+      // rendering retain its byte displacement without naming unrelated data.
+      if (
+        typeof flag?.addr === "number" && flag.addr < addr &&
+        typeof flag.size !== "number"
+      ) {
+        const symbol = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
+        if (
+          symbol?.vaddr === flag.addr && Number.isSafeInteger(symbol.size) &&
+          symbol.size > addr - flag.addr
+        ) flag = { ...flag, size: symbol.size };
+      }
+      cache.set(addr, flag);
     }
     return cache.get(addr);
   }
