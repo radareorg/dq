@@ -1871,7 +1871,14 @@ export class PrologueEpilogueFilter {
     const visited = new Set<AstNode>();
     while (pending.length) {
       const stmt = pending.pop();
-      if (!stmt || visited.has(stmt)) continue;
+      if (!stmt) {
+        // Falling off a nested arm reaches its enclosing continuation.
+        if (scopeReads && [...scopeReads].some((read) => aliases.has(read))) {
+          return true;
+        }
+        continue;
+      }
+      if (visited.has(stmt)) continue;
       visited.add(stmt);
       const reads = new Set<string>();
       this.collectReadNames(readRoots.get(stmt), reads);

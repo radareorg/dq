@@ -38,6 +38,7 @@ import { ReachingDefsPass } from "../passes/ReachingDefsPass.ts";
 import { LoopRecoveryPass } from "../passes/LoopRecoveryPass.ts";
 import { ConstPropPass } from "../passes/ConstPropPass.ts";
 import { MemoryLiftingPass } from "../passes/MemoryLiftingPass.ts";
+import { recoverArmVfpValues } from "../semantics/ArmVfp.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { DeadCodeElimPass } from "../passes/DeadCodeElimPass.ts";
 import { CilStackRecovery } from "../analysis/CilStackRecovery.ts";
@@ -195,6 +196,9 @@ function transformFunction(
   if (lang === "cpp") {
     recoverCPlusPlusRuntimeSemantics(astFn.body, cPlusPlusResolver);
     splitCatchSelectorDispatch(astFn.body);
+  }
+  if (arch.registerBitWidth("r0") === 32 && arch.isRegister("cpsr")) {
+    recoverArmVfpValues(astFn);
   }
 
   new TypePropagator({

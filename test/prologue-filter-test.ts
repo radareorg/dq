@@ -40,6 +40,29 @@ function assert(name: string, ok: boolean): void {
 
 const filter = new PrologueEpilogueFilter();
 
+{
+  const range: [number, number] = [0x1000, 0x1004];
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: [{ name: "s14", size: 32, offset: 0, type_str: "fpu" }],
+  });
+  const assignment = new AssignmentNode(
+    range,
+    new VarRefExpr(range, "s14"),
+    new ConstExpr(range, 0x43b40000),
+  );
+  const branch = new IfNode(
+    range,
+    new VarRefExpr(range, "condition"),
+    new BlockNode(range, [assignment]),
+  );
+  const use = new ReturnNode(range, new VarRefExpr(range, "s14"));
+  new PrologueEpilogueFilter(arch).reduceToMeaningful([branch, use]);
+  assert(
+    "a nested constant definition survives when its value is read after the arm",
+    branch.thenBlock.statements.includes(assignment),
+  );
+}
+
 // Counter cleanup must prove compiler ownership, exact update shape, and no
 // consumers outside the three statements it removes.
 {
