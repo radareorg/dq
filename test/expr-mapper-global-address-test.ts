@@ -77,7 +77,7 @@ function mappedStore(r2?: any): string {
 const hexStore = mappedStore();
 assert(
   "constant base plus memory offset folds to hex absolute address",
-  hexStore === "*(0x10000c0d4) = w8;",
+  hexStore === "*((uint32_t *)(0x10000c0d4)) = w8;",
 );
 
 let queriedAddr = 0;
@@ -94,7 +94,7 @@ assert(
 );
 assert(
   "named folded address renders as symbol",
-  namedStore === "*(obj.ls_options_H) = w8;",
+  namedStore === "*((uint32_t *)(obj.ls_options_H)) = w8;",
 );
 
 // A generic section flag (r2 could not name the global) becomes a stable
@@ -112,7 +112,7 @@ const sectionStore = mappedStore({
 });
 assert(
   "section-flag global renders as global.<name><offset>",
-  sectionStore === "*(global.common212) = w8;",
+  sectionStore === "*((uint32_t *)(global.common212)) = w8;",
 );
 
 // A real symbol flag is left untouched (only section/segment flags rewrite).
@@ -126,7 +126,7 @@ const symbolStore = mappedStore({
 });
 assert(
   "named symbol flag is not rewritten",
-  symbolStore === "*(obj.optind) = w8;",
+  symbolStore === "*((uint32_t *)(obj.optind)) = w8;",
 );
 
 const covering = mappedStoreNode({
@@ -147,7 +147,7 @@ assert(
   mappedStore({
     cmd: () => JSON.stringify({ name: "ram.buffer", addr: 0x80, size: 8 }),
   }) ===
-    "*(0x10000c0d4) = w8;",
+    "*((uint32_t *)(0x10000c0d4)) = w8;",
 );
 
 // A plain register <- address constant (an adrp/add materializing a pointer)
@@ -307,5 +307,5 @@ assert(
         : "";
     },
     getNameAt: () => "obj.counter",
-  }) === "*(obj.counter) = w8;",
+  }) === "*((uint32_t *)(obj.counter)) = w8;",
 );

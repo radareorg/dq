@@ -481,6 +481,12 @@ ${pad}}`;
             this.generateExpression(address.base, indentLevel)
           })[${address.offset / (bits / 8)}]`;
         }
+        if ([8, 16, 32, 64].includes(bits) && !n.expr.typeInfo?.isPointer) {
+          const elementType = /^(?:float|double)$/.test(n.typeInfo?.name || "")
+            ? n.typeInfo.name
+            : `uint${bits}_t`;
+          return `*((${elementType} *)(${this.stripOuterParens(inner)}))`;
+        }
         // Drop redundant parentheses: "*((a + b))" -> "*(a + b)"
         return `*(${this.stripOuterParens(inner)})`;
       }
