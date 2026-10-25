@@ -97,7 +97,7 @@ class MetadataCache {
 export class MetadataContext {
   private current = new MetadataCache();
 
-  constructor(public readonly pipe: R2Pipe) {}
+  constructor(public readonly pipe: Pick<R2Pipe, "cmd" | "fload">) {}
 
   /** @internal Mutable derived facts; consumers treat returned metadata as read-only. */
   get cache(): MetadataCache {

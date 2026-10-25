@@ -1,29 +1,40 @@
+import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
-const client: any = new Radare2Client();
-client.getBinLang = () => "c";
-client.functionInfoAt = () => [];
-client.addressLinkedFunctionType = () => undefined;
-const declared = {
+import { Logger } from "../src/utils/Logger.ts";
+
+Logger.setLevel("ERROR");
+interface Prototype {
+  ret: string | null;
+  argc: number;
+  args: Array<{ name: string; type: string; cc: string }>;
+}
+function signatureFromHost(prototype: Prototype) {
+  const context = new MetadataContext({
+    cmd(command: string): string {
+      if (command.startsWith("afsj ")) return JSON.stringify(prototype);
+      if (command === "ij") {
+        return JSON.stringify({ bin: { lang: "c", bits: 64 } });
+      }
+      return "[]";
+    },
+    fload(): string {
+      throw Error("this test must not load files");
+    },
+  });
+  return new Radare2Client(context).getFunctionSignature(0x1000);
+}
+const declared: Prototype = {
   ret: "uint32_t",
   argc: 1,
   args: [{ name: "seed", type: "uint32_t", cc: "rdi" }],
 };
-if (
-  client.overlayNativeSourceSignature(0x1000, declared).reflowExactSignature !==
-    true
-) {
+if (signatureFromHost(declared).reflowExactSignature !== true) {
   throw Error("stored typed prototype must prevent phantom ESIL arguments");
 }
-const inferred = { ...declared, ret: null };
-if (
-  client.overlayNativeSourceSignature(0x1000, inferred).reflowExactSignature
-) {
+if (signatureFromHost({ ...declared, ret: null }).reflowExactSignature) {
   throw Error("analysis-only signature must remain extensible");
 }
-const incomplete = { ...declared, argc: 2 };
-if (
-  client.overlayNativeSourceSignature(0x1000, incomplete).reflowExactSignature
-) {
+if (signatureFromHost({ ...declared, argc: 2 }).reflowExactSignature) {
   throw Error("incomplete prototype must remain extensible");
 }
 console.log(
