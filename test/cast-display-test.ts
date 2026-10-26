@@ -35,9 +35,21 @@ try {
       "cast display must default on and expose boolean config choices",
     );
   }
+  const wide = new ConstExpr(range, (1n << 127n) + 1n);
+  wide.integer = integerSemantics(128);
+  if (!generator.generateExpression(wide).includes("(__uint128_t)")) {
+    throw Error(
+      "wide C literal must retain its executable conversion by default",
+    );
+  }
   const shown = generator.generateExpression(memory);
   GlobalConfig.set("casts", false);
   const hidden = generator.generateExpression(memory);
+  if (
+    generator.generateExpression(wide) !== "0x80000000000000000000000000000001"
+  ) {
+    throw Error("wide literal ignored hidden cast setting");
+  }
   if (
     !/\(uint(?:32|64)_t\)/.test(shown) || /\(uint(?:32|64)_t\)/.test(hidden) ||
     !hidden.includes("uint8_t *") || !hidden.includes("value + -1")

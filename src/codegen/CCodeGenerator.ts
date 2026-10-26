@@ -582,6 +582,7 @@ ${pad}}`;
       (integer > 0xffffffffffffffffn || integer < -0x8000000000000000n)
     ) {
       const bits = BigInt.asUintN(128, integer);
+      if (!this.showCasts()) return `0x${bits.toString(16)}`;
       return `(((__uint128_t)0x${
         (bits >> 64n).toString(16)
       }ULL << 64) | (__uint128_t)0x${
