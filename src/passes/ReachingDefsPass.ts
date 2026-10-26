@@ -23,9 +23,11 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  SourceValueExpression,
   SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
+  walkIRExpression,
 } from "../ir/IR.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
@@ -63,6 +65,17 @@ function sameMap(
 const CALL_CLOBBER_KEY = " call-clobber";
 /** Opaque effects can replace even previously unseen callee-saved registers. */
 const OPAQUE_CLOBBER_KEY = " opaque-clobber";
+
+/** Public entry-value query; ABI adapters must not depend on private sentinel keys. */
+export function holdsEntryRegister(
+  regs: ReadonlyMap<string, IRExpression | null> | undefined,
+  name: string,
+  arch: ArchModel,
+): boolean {
+  return !!regs && !regs.has(OPAQUE_CLOBBER_KEY) &&
+    regs.get(arch.canonicalRegister(name) ?? name) === undefined &&
+    (!regs.has(CALL_CLOBBER_KEY) || arch.isPreservedAcrossCalls(name));
+}
 
 export class ReachingDefsPass {
   private callsPreserveRegisters = false;
@@ -415,7 +428,7 @@ export class ReachingDefsPass {
       for (const slot of mem.keys()) mem.set(slot, null);
       return;
     }
-    this.applyCallClobbers(inst, regs);
+    this.applyCallClobbers(inst, regs, mem);
     if (
       this.killConditionalDef(inst, regs) ||
       this.applyNonLinearEffects(inst, regs, mem)
@@ -519,9 +532,32 @@ export class ReachingDefsPass {
   private applyCallClobbers(
     inst: IRInstruction,
     regs: Map<string, IRExpression | null>,
+    mem: Map<string, IRExpression | null>,
   ): void {
     if (inst.opcode !== IROpcode.Call) return;
     if (this.callsPreserveRegisters) return;
+    if (inst.sourceResultNames?.length) {
+      const writes = new Set(inst.sourceResultNames);
+      const stale = (expr: IRExpression | null): boolean => {
+        if (!expr) return false;
+        let found = false;
+        walkIRExpression(expr, {
+          visitExpression(value) {
+            if (value instanceof SourceValueExpression) {
+              found ||= value.sourceNames.some((name) => writes.has(name));
+            }
+          },
+        });
+        return found;
+      };
+      // Reentering a call in a loop replaces its result locals. Copies in
+      // preserved registers/frame slots must keep their previous machine value.
+      for (const values of [regs, mem]) {
+        for (const [name, value] of values) {
+          if (stale(value)) values.set(name, null);
+        }
+      }
+    }
     for (const name of regs.keys()) {
       if (!this.arch.isPreservedAcrossCalls(name)) regs.set(name, null);
     }
@@ -535,9 +571,7 @@ export class ReachingDefsPass {
     name: string,
     regs: Map<string, IRExpression | null>,
   ): boolean {
-    return !regs.has(OPAQUE_CLOBBER_KEY) &&
-      regs.get(this.rk(name)) === undefined &&
-      (!regs.has(CALL_CLOBBER_KEY) || this.arch.isPreservedAcrossCalls(name));
+    return holdsEntryRegister(regs, name, this.arch);
   }
 
   private applyNonLinearEffects(

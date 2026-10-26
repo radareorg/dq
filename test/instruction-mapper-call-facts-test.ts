@@ -52,6 +52,35 @@ const exprMapper = new ExprMapper({
   getArgRegisters: () => callArgRecovery.getArgRegisters(),
 });
 
+for (const isGo of [false, true]) {
+  const panic = new IRInstruction(0x1010, 0x1014, IROpcode.Call, []);
+  const node = new InstructionMapper({
+    r2: {
+      getGoFunctionAt: (addr: number) =>
+        isGo ? { addr, name: "runtime.panicBounds" } : undefined,
+      getFunctionType: () => ({ ret: "int64_t", args: [] }),
+    } as any,
+    currentInsts: [panic],
+    exprMapper,
+    callArgRecovery,
+    callSiteFacts: new Map([[panic.addr, {
+      addr: panic.addr,
+      target: "runtime.panicBounds",
+      targetAddr: 0x9000,
+      args: [],
+      confidence: "high",
+      provenance: ["signature"],
+    }]]),
+  }).mapInstruction(panic) as ExprStmtNode;
+  const expr = node.expr as CallExpr;
+  assert(
+    `panic termination requires Go target metadata (${isGo})`,
+    isGo
+      ? expr.doesNotReturn === true && expr.typeInfo?.name === "void"
+      : !expr.doesNotReturn,
+  );
+}
+
 {
   const tail = new IRInstruction(
     0x8000,

@@ -19,6 +19,7 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  SourceValueExpression,
   SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
@@ -65,6 +66,7 @@ import {
  * Context needed for expression mapping
  */
 export interface ExprMapperContext {
+  sourceRegisters?: ReadonlyMap<number, ReadonlyMap<string, ExprNode>>;
   r2?: Radare2Interface;
   currentInsts: IRInstruction[];
   currentInstruction?: IRInstruction;
@@ -140,6 +142,7 @@ export class ExprMapper {
 
   private mapValue(expr: IRExpression): any {
     const range: AddrRange = [0, 0];
+    if (expr instanceof SourceValueExpression) return expr.value;
     // Be defensive around IR produced by older/custom lifters: memory
     // operands used directly as expressions are dereferences, never string
     // constants containing their debug representation.
@@ -769,7 +772,14 @@ export class ExprMapper {
   private mapRegister(
     reg: IRRegister,
     range: AddrRange,
-  ): ConstExpr | VarRefExpr {
+  ): ExprNode {
+    const at = this.ctx.currentInstruction?.addr;
+    const known = at === undefined
+      ? undefined
+      : this.ctx.sourceRegisters?.get(at)?.get(
+        this.archModel().canonicalRegister(reg.name) ?? reg.name,
+      );
+    if (known) return known;
     if (this.archModel().isZeroRegister(reg.name)) {
       return new ConstExpr(
         range,

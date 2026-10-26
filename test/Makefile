@@ -62,6 +62,7 @@ rust-runtime: check-r2
 
 go-runtime: check-r2
 	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-go.ts
+	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-go-aggregates.ts
 
 bpf-runtime: check-r2
 	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-bpf.ts

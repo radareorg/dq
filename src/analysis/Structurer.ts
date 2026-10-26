@@ -1046,6 +1046,7 @@ export class Structurer {
     loops?: LoopInfo[],
   ): void {
     this.exprMapper.updateContext({
+      sourceRegisters: irf.sourceRegisters,
       currentInsts: this.currentInsts,
       preserveStackMemory: this.currentInsts.some((inst) =>
         isInlineSyscall(inst, this.callArgRecovery.archModel())

@@ -117,6 +117,7 @@ export class CallSiteAnalyzer {
     const facts = new Map<number, CallSiteFact>();
 
     for (const inst of this.ctx.currentInsts) {
+      if (inst.sourceStatement) continue;
       if (!this.isCallSiteCandidate(inst)) continue;
 
       const recovered = this.recoverCallArgs(inst);

@@ -1,5 +1,6 @@
 import { recoverReadOnlyTables } from "../passes/ReadOnlyTablePass.ts";
 import { recoverGoRuntime } from "../semantics/GoRuntime.ts";
+import { finishGoValues, recoverGoValues } from "../semantics/GoRecovery.ts";
 import {
   normalizeBpfIntegerWidths,
   recoverBpfUnalignedLoads,
@@ -123,6 +124,7 @@ function transformFunction(
   }
 
   // Conditionally run analysis passes based on config
+  if (lang === "go") recoverGoValues(irFn, r2Client, arch);
   let snapshots = new Map<number, Snapshot>();
   if (GlobalConfig.getBoolean("analysis.reachingdefs") !== false) {
     snapshots = new ReachingDefsPass(arch).analyze(
@@ -261,6 +263,7 @@ function transformFunction(
   recoverReadOnlyTables(astFn, r2Client);
   if (lang === "go" && r2Client.getGoFunctionAt?.(irFn.addr)) {
     recoverGoRuntime(astFn, r2Client);
+    finishGoValues(astFn, irFn, arch);
   }
   let valaBindings: ValaBindings | undefined;
   if (lang === "vala") {

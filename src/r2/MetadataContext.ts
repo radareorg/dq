@@ -26,6 +26,8 @@ class MetadataCache {
   mangledMap?: Map<number, string>;
   binLang?: string;
   goFunctions?: Map<number, import("../semantics/Go.ts").GoFunctionFact>;
+  goMetadata?: import("../semantics/GoMetadata.ts").GoMetadata | null;
+  machOReadOnly?: import("./MachOReadOnly.ts").ReadOnlyRange[];
   bpfBinary?: boolean;
   dexStringCache = new Map<number, string | undefined>();
   javaMethodCache = new Map<number, string | undefined>();

@@ -1,6 +1,7 @@
 import { goScalarType } from "../semantics/GoTypes.ts";
 import { registerInputs } from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
+import { goRegisterLayout, goSlots, goTypeInfo } from "../semantics/GoABI.ts";
 import {
   liftFirmwareInstruction,
   normalizeFirmwareJumpTarget,
@@ -273,6 +274,21 @@ export class IRBuilder {
 
     // 1) Fetch CFG
     const go = this.r2.getGoFunctionAt?.(addr);
+    const goSource = go?.abi !== "abi0"
+      ? this.r2.getGoSignature?.(addr)
+      : undefined;
+    if (
+      goSource &&
+      !goSource.name.includes("[go.shape.") &&
+      signature?.reflowExactSignature !== true &&
+      goRegisterLayout(goSource, this.arch.getArgumentRegisters().length)
+    ) {
+      fn.goSignature = goSource;
+      const result = goSource.results.flatMap((t) => goSlots(t)!)[0];
+      fn.returnType = result
+        ? goTypeInfo(result.type)
+        : new TypeInfo("void", 0);
+    }
     const inputCfg = this.r2.getFunctionCFG(addr);
     const rawCfg = go
       ? recoverGoControlFlow(
@@ -388,10 +404,15 @@ export class IRBuilder {
           : [];
       });
       const registers = this.arch.getArgumentRegisters();
-      const last = Math.max(
-        -1,
-        ...[...inputs].map((r) => registers.indexOf(r)),
-      );
+      const last = fn.goSignature
+        ? fn.goSignature.parameters.reduce(
+          (n, p) => n + goSlots(p.type)!.length,
+          -1,
+        )
+        : Math.max(
+          -1,
+          ...[...inputs].map((r) => registers.indexOf(r)),
+        );
       for (let i = 0; i <= last; i++) {
         fn.args.push(
           {

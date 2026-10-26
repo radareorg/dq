@@ -170,14 +170,12 @@ export class InstructionMapper {
     inst: IRInstruction,
     bb?: IRBasicBlock,
     idx?: number,
-  ): Array<
-    | ExprStmtNode
-    | AssignmentNode
-    | ReturnNode
-    | ThrowNode
-    | GotoNode
-    | IfNode
-  > {
+  ): AstNode[] {
+    if (inst.sourceStatement) {
+      return inst.sourceStatement instanceof BlockNode
+        ? inst.sourceStatement.statements
+        : [inst.sourceStatement];
+    }
     const cilStatement = (inst as any).cilStatement;
     if (cilStatement) return [cilStatement];
     if ((inst as any).cilSkip === true) return [];
@@ -280,6 +278,7 @@ export class InstructionMapper {
 
     // Return instruction
     if (inst.isReturn()) {
+      if (inst.sourceReturn) return new ReturnNode(range, inst.sourceReturn);
       const dalvikReturn = this.mapDalvikReturn(inst, range);
       if (dalvikReturn) return dalvikReturn;
       const retExpr = (inst as any).cilReturn === true

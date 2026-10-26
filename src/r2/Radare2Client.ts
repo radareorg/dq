@@ -1,4 +1,17 @@
 import { registerInputs } from "../analysis/RegisterInputs.ts";
+import {
+  goHasAggregate,
+  goRegisterLayout,
+  goSlots,
+  goTypeInfo,
+} from "../semantics/GoABI.ts";
+import {
+  goDebugSection,
+  type GoMetadata,
+  type GoSignature,
+  type GoType,
+  parseGoDebugInfo,
+} from "../semantics/GoMetadata.ts";
 import { CFGNormalizer } from "../analysis/CFGNormalizer.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import {
@@ -6,9 +19,10 @@ import {
   goRegisterConvention,
   goReturnsVoid,
   goRuntimePrototype,
-  recoverGoStackSplit,
+  recoverGoControlFlow,
 } from "../semantics/Go.ts";
 import { MetadataContext } from "./MetadataContext.ts";
+import { machOReadOnlyRanges } from "./MachOReadOnly.ts";
 import { hardwareFromSvd } from "../semantics/Hardware.ts";
 import { encodeBase64 } from "../utils/Base64.ts";
 import { namedTypeSizesFrom, typeInfoFromCType } from "../types/CTypeParser.ts";
@@ -399,6 +413,93 @@ export class Radare2Client implements Radare2Interface {
     return this.cache.goFunctions.get(addr);
   }
 
+  /** Source signatures are available only for proven Go ABIInternal functions. */
+  getGoSignature(addr: number): GoSignature | undefined {
+    const fact = this.getGoFunctionAt(addr);
+    if (!fact || fact.abi === "abi0" || fact.name.endsWith(".abi0")) {
+      return undefined;
+    }
+    return this.goMetadata()?.functions.get(addr);
+  }
+
+  getGoTypeAt(addr: number): GoType | undefined {
+    return this.goMetadata()?.types.get(addr);
+  }
+
+  private goMetadata(): GoMetadata | undefined {
+    if (this.cache.goMetadata !== undefined) {
+      return this.cache.goMetadata ?? undefined;
+    }
+    this.cache.goMetadata = null;
+    try {
+      const sections = this.cmdJson("iSj");
+      if (!Array.isArray(sections)) return undefined;
+      const read = (suffix: string): Uint8Array | undefined => {
+        const section = sections.find((s) =>
+          new RegExp(`(?:^|[._])z?debug_${suffix}$`).test(s.name ?? "")
+        );
+        if (
+          !section || !isReadRange(section.paddr, section.size) ||
+          section.size > 16 * 1024 * 1024
+        ) return undefined;
+        const bytes = this.readFileBytes(section.paddr, section.size);
+        return bytes ? goDebugSection(bytes) : undefined;
+      };
+      const info = read("info"), abbrev = read("abbrev");
+      if (!info || !abbrev) return undefined;
+      const symbols = this.cmdJson("isj");
+      const base = (Array.isArray(symbols) ? symbols : []).find((s) =>
+        /^_?runtime\.types$/.test(s.name ?? "")
+      )?.vaddr ?? 0;
+      this.cache.goMetadata = parseGoDebugInfo(
+        info,
+        abbrev,
+        base,
+        read("addr"),
+      );
+    } catch (error) {
+      this.log.debug(`Go debug types unavailable: ${error}`);
+    }
+    return this.cache.goMetadata ?? undefined;
+  }
+
+  /** Read physical file bytes; compressed debug sections need not be mapped. */
+  private readFileBytes(at: number, length: number): Uint8Array | undefined {
+    if (!isReadRange(at, length) || length > 16 * 1024 * 1024) return undefined;
+    const result = new Uint8Array(length);
+    for (let offset = 0; offset < length; offset += 65536) {
+      const size = Math.min(65536, length - offset);
+      const bytes = this.cmdJson(
+        `pxj ${size} @ 0x${(at + offset).toString(16)} @e:io.va=false`,
+      );
+      if (
+        !Array.isArray(bytes) || bytes.length !== size ||
+        !bytes.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)
+      ) return undefined;
+      result.set(bytes, offset);
+    }
+    return result;
+  }
+
+  private isMachOReadOnly(at: number, length: number): boolean {
+    if (!this.cache.machOReadOnly) {
+      this.cache.machOReadOnly = [];
+      const header = this.readFileBytes(0, 32);
+      if (
+        header && new DataView(header.buffer).getUint32(0, true) === 0xfeedfacf
+      ) {
+        const size = new DataView(header.buffer).getUint32(20, true);
+        const commands = size <= 1024 * 1024
+          ? this.readFileBytes(0, 32 + size)
+          : undefined;
+        if (commands) this.cache.machOReadOnly = machOReadOnlyRanges(commands);
+      }
+    }
+    return this.cache.machOReadOnly.some((r) =>
+      at >= r.start && at + length <= r.end
+    );
+  }
+
   /** Raw bytes at an address via `pxj`; undefined when unreadable. */
   readBytes(addr: number, length: number): number[] | undefined {
     if (!isReadRange(addr, length)) {
@@ -432,7 +533,10 @@ export class Radare2Client implements Radare2Interface {
       !Array.isArray(sections) ||
       !sections.some((s) =>
         typeof s.perm === "string" && s.perm.includes("r") &&
-        !s.perm.includes("w") && isReadRange(s.vaddr, s.vsize ?? s.size) &&
+        (!s.perm.includes("w") ||
+          String(s.name).includes("__DATA_CONST.") &&
+            this.isMachOReadOnly(addr, length)) &&
+        isReadRange(s.vaddr, s.vsize ?? s.size) &&
         addr >= s.vaddr && addr + length <= s.vaddr + (s.vsize ?? s.size)
       )
     ) return undefined;
@@ -1889,6 +1993,33 @@ export class Radare2Client implements Radare2Interface {
       ? goRuntimePrototype(name)
       : undefined;
     if (go) return { name, ...go, return: go.ret };
+    if (address !== undefined) {
+      const candidate = this.getGoSignature(address);
+      const source =
+        candidate && (goHasAggregate(candidate) || candidate.results.some((t) =>
+            t.name === "bool"
+          ))
+          ? candidate
+          : undefined;
+      const registers = source
+        ? this.getCallConventionRegs(address)?.args
+        : undefined;
+      if (source && registers && goRegisterLayout(source, registers.length)) {
+        const args = source.parameters.flatMap((p) =>
+          goSlots(p.type)!
+        ).map((
+          slot,
+          i,
+        ) => ({ name: `arg${i + 1}`, type: goTypeInfo(slot.type).name }));
+        const first = source.results.flatMap((t) => goSlots(t)!)[0];
+        return {
+          name,
+          args,
+          return: first ? goTypeInfo(first.type).name : "void",
+          goSignature: source,
+        };
+      }
+    }
     if (
       address !== undefined && this.getGoFunctionAt(address) &&
       this.getGoFunctionAt(address)!.abi !== "abi0" &&
@@ -1905,7 +2036,7 @@ export class Radare2Client implements Radare2Interface {
         try {
           const arch = ArchModel.fromRadare2(this);
           arch.applyCallingConvention(convention.args, convention.ret);
-          const cfg = recoverGoStackSplit(
+          const cfg = recoverGoControlFlow(
             new CFGNormalizer(this).normalize(this.getFunctionCFG(address)),
             address,
             (a) => this.getGoFunctionAt(a),

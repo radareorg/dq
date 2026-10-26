@@ -265,6 +265,18 @@ export interface Radare2Interface {
   getGoFunctionAt?(
     addr: number,
   ): import("../semantics/Go.ts").GoFunctionFact | undefined;
+  getGoSignature?(
+    addr: number,
+  ): import("../semantics/GoMetadata.ts").GoSignature | undefined;
+  getCallConventionRegs?(
+    addr: number,
+  ):
+    | { args: string[]; ret?: string; self?: string; error?: string }
+    | null
+    | undefined;
+  getGoTypeAt?(
+    addr: number,
+  ): import("../semantics/GoMetadata.ts").GoType | undefined;
   readReadOnlyBytes?(addr: number, length: number): number[] | undefined;
   readBytes?(addr: number, length: number): number[] | undefined;
   getByteOrder?(): "little" | "big" | undefined;
