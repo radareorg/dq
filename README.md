@@ -77,19 +77,26 @@ pdqe.lang=json       # export the structural AST as JSON (distinct from pdqj)
 pdqe.lang=sexp       # export the structural AST as Scheme-readable S-expressions
 pdqe.lang=?          # list valid output languages
 pdqe.color=false     # disable syntax highlighting (enabled by default)
+pdqe.casts=false     # hide scalar casts in C output (enabled by default)
 pdqe.deadcode=false  # preserve dead stores and counters
 pdqe.elide.arc=false # preserve ARC and exclusivity calls
 pdqe.inline.gotos=1  # inline goto tails containing at most one statement
 pdqe.lift.callables=false # keep native code/context call ABI arguments
 ```
 
-Available keys include `debug`, `lang`, `color`, `passes`, `humanize`,
+Available keys include `debug`, `lang`, `color`, `casts`, `passes`, `humanize`,
 `deadcode`, `elide.arc`, `inline.gotos`, `lift.callables`,
 `analysis.reachingdefs`, `analysis.loops`, `export`, and `output.format`.
 `inline.gotos` is the maximum number of simple statements duplicated from a goto
 destination ending in `return` (default 5; use 0 to disable). Hermes uses a
 default of 16 because one JavaScript expression typically expands to several
 bytecode register assignments; an explicitly set value is always used as-is.
+
+`casts` defaults to true. Set `pdqe.casts=false` for a compact C view without
+scalar conversion casts. Memory access types and arithmetic helper bodies remain
+explicit. This changes rendering only: the IR retains widths and signedness.
+Keep casts enabled when compiling recovered C, since hiding them can change C
+integer promotion and overflow behavior.
 
 `color` defaults to true and applies radare2's `~:))` syntax highlighting to
 text output when `scr.color` is enabled. JSON output (`pdqj`) stays uncolored.

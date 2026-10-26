@@ -10,7 +10,14 @@ import { parseCTypeShape } from "../types/CTypeParser.ts";
 /** C lowering for machine bit vectors; never relies on signed overflow. */
 export class IntegerC {
   readonly helpers = new Map<string, string>();
-  constructor(private render: (expression: ExprNode) => string) {}
+  constructor(
+    private render: (expression: ExprNode) => string,
+    private showCasts: () => boolean = () => true,
+  ) {}
+
+  private cast(type: string, value: string): string {
+    return this.showCasts() ? `(${type})${value}` : value;
+  }
 
   private type(bits: number, signed = false): string {
     const width = [8, 16, 32, 64, 128].find((width) => width >= bits) ?? 128;
@@ -38,9 +45,9 @@ export class IntegerC {
           BigInt(expression.value) < 0n) &&
       !(expression instanceof CastExpr)
     ) {
-      value = `(${this.type(storageBits)})${value}`;
+      value = this.cast(this.type(storageBits), value);
     }
-    return `(${this.type(bits)})${value}`;
+    return this.cast(this.type(bits), value);
   }
 
   private boundedCount(expression: ExprNode, bits: number): boolean {
@@ -63,7 +70,7 @@ export class IntegerC {
     const type = expression.integer;
     if (!type) return undefined;
     if (expression.op === "-") {
-      return `((${this.type(type.bits)})0 - ${
+      return `(${this.cast(this.type(type.bits), "0")} - ${
         this.unsigned(expression.operand, type.bits)
       })`;
     }
@@ -75,16 +82,19 @@ export class IntegerC {
 
   binary(expression: BinaryExpr): string | undefined {
     if (expression.address && expression.op === "&") {
-      return `(uintptr_t)${
+      return this.cast(
+        "uintptr_t",
         this.render(
           expression.left.address ? expression.left : expression.right,
-        )
-      }`;
+        ),
+      );
     }
     if (expression.address && ["+", "-"].includes(String(expression.op))) {
-      return `((uintptr_t)${
-        this.render(expression.left)
-      } ${expression.op} (uintptr_t)${this.render(expression.right)})`;
+      return `(${
+        this.cast("uintptr_t", this.render(expression.left))
+      } ${expression.op} ${
+        this.cast("uintptr_t", this.render(expression.right))
+      })`;
     }
     const type = expression.integer;
     if (!type) return undefined;
@@ -99,10 +109,16 @@ export class IntegerC {
     ) {
       const cast = type.signed && ["<", "<=", ">", ">="].includes(op);
       if (bits < 32 && ["+", "-", "*"].includes(op)) {
-        return `((${u})((uint32_t)${left} ${op} (uint32_t)${right}))`;
+        const value = this.cast(
+          u,
+          `(${this.cast("uint32_t", left)} ${op} ${
+            this.cast("uint32_t", right)
+          })`,
+        );
+        return this.showCasts() ? `(${value})` : value;
       }
-      return `(${cast ? `(${s})${left}` : left} ${op} ${
-        cast ? `(${s})${right}` : right
+      return `(${cast ? this.cast(s, left) : left} ${op} ${
+        cast ? this.cast(s, right) : right
       })`;
     }
     if (

@@ -6,6 +6,7 @@
 // -----------------------------------------------------------------------------
 
 import { CodeGenerator, renderCallCallee } from "./codegen.ts";
+import { GlobalConfig } from "../utils/Config.ts";
 import { IntegerC } from "./IntegerC.ts";
 import { formatHintedInteger } from "../ir/IntegerFormat.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
@@ -56,9 +57,14 @@ const ADDR_TAGS = /\x01[0-9a-f]+\x02/g;
 export class CCodeGenerator implements CodeGenerator {
   private indentSize = 4;
   private hardwareDefinitions = new Map<string, string>();
-  private integerC = new IntegerC((expression) =>
-    this.generateExpression(expression, 0)
+  private integerC = new IntegerC(
+    (expression) => this.generateExpression(expression, 0),
+    () => this.showCasts(),
   );
+
+  protected showCasts(): boolean {
+    return GlobalConfig.getBoolean("casts") !== false;
+  }
   private storageTypes = new Map<string, TypeDescriptor>();
   protected currentReturnType?: TypeDescriptor;
   protected cArrayViews = true;
@@ -473,7 +479,10 @@ ${pad}}`;
       }
       case AstKind.Cast: {
         const n = node as CastExpr;
-        if (n.registerTruncation && n.address) {
+        if (
+          !this.showCasts() && !parseCTypeShape(n.toType.name)?.pointerDepth ||
+          n.registerTruncation && n.address
+        ) {
           return this.generateExpression(n.expr, indentLevel);
         }
         return `(${n.toType.name})${
@@ -534,9 +543,8 @@ ${pad}}`;
       source?.pointerDepth && !target?.pointerDepth &&
       target?.scalar?.category === "integer"
     ) {
-      return `(${type.name})(uintptr_t)${
-        this.generateExpression(node, indent)
-      }`;
+      const value = this.generateExpression(node, indent);
+      return this.showCasts() ? `(${type.name})(uintptr_t)${value}` : value;
     }
     const integerAddress = node instanceof BinaryExpr ||
       node instanceof CastExpr && node.registerTruncation ||
@@ -547,9 +555,8 @@ ${pad}}`;
       target?.pointerDepth && node instanceof ExprNode && node.address &&
       integerAddress
     ) {
-      return `(${type.name})(uintptr_t)${
-        this.generateExpression(node, indent)
-      }`;
+      const value = this.generateExpression(node, indent);
+      return this.showCasts() ? `(${type.name})(uintptr_t)${value}` : value;
     }
     if (
       node instanceof ExprNode && node.integer && !node.integer.signed &&
@@ -558,9 +565,8 @@ ${pad}}`;
       [8, 16, 32].includes(node.integer.bits) && !source?.pointerDepth &&
       !(node instanceof ConstExpr)
     ) {
-      return `(uint${node.integer.bits}_t)${
-        this.generateExpression(node, indent)
-      }`;
+      const value = this.generateExpression(node, indent);
+      return this.showCasts() ? `(uint${node.integer.bits}_t)${value}` : value;
     }
     return node instanceof ConstExpr
       ? this.integerLiteral(node, type) ?? this.generateExpression(node, indent)
@@ -667,6 +673,8 @@ ${pad}}`;
         return `(${left()} ${flipped} ${-r.value})`;
       }
     }
+    const cast = (type: string, value: string) =>
+      this.showCasts() ? `(${type})${value}` : value;
     switch (op) {
       case BinaryOperator.SignExt: {
         // right operand is the source bit width
@@ -674,19 +682,21 @@ ${pad}}`;
         const w = r && r.kind === AstKind.Const && typeof r.value === "number"
           ? r.value
           : undefined;
-        if (w === 8) return `((int64_t)(int8_t)${left()})`;
-        if (w === 16) return `((int64_t)(int16_t)${left()})`;
-        if (w === 32) return `((int64_t)(int32_t)${left()})`;
-        if (w === 64) return `((int64_t)${left()})`;
+        if (w === 8) return `(${cast("int64_t", cast("int8_t", left()))})`;
+        if (w === 16) return `(${cast("int64_t", cast("int16_t", left()))})`;
+        if (w === 32) return `(${cast("int64_t", cast("int32_t", left()))})`;
+        if (w === 64) return `(${cast("int64_t", left())})`;
         // explicit shift-based sign extension for unusual widths
-        return `((int64_t)${left()} << (64 - ${right()}) >> (64 - ${right()}))`;
+        return `(${
+          cast("int64_t", left())
+        } << (64 - ${right()}) >> (64 - ${right()}))`;
       }
       case BinaryOperator.SDiv:
-        return `((int64_t)${left()} / (int64_t)${right()})`;
+        return `(${cast("int64_t", left())} / ${cast("int64_t", right())})`;
       case BinaryOperator.SMod:
-        return `((int64_t)${left()} % (int64_t)${right()})`;
+        return `(${cast("int64_t", left())} % ${cast("int64_t", right())})`;
       case BinaryOperator.Sar:
-        return `((int64_t)${left()} >> ${right()})`;
+        return `(${cast("int64_t", left())} >> ${right()})`;
       case BinaryOperator.RotR:
         return `((${left()} >> ${right()}) | (${left()} << (64 - ${right()})))`;
       case BinaryOperator.RotL:
