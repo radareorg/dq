@@ -152,11 +152,12 @@ export class ExprMapper {
       const call = new CallExpr(
         inst ? [inst.addr, inst.endAddr] : range,
         expr.intrinsic,
-        [],
+        expr.operands.map((operand) => this.mapExpr(operand)),
         new TypeInfo("void", 0),
       );
       call.callKind = "system-effect";
       call.machineClobbers = expr.clobbers;
+      call.doesNotReturn = expr.terminates;
       return call;
     }
     if (expr instanceof UnknownEffectExpression) {

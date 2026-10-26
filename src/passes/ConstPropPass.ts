@@ -62,7 +62,12 @@ export class ConstPropPass implements OptimizationPass {
           // lift time, so the guard is no barrier.
           if (this.resolveConstantConditionalEffects(inst)) changed = true;
           if (inst.expr instanceof SystemEffectExpression) {
-            for (const name of inst.expr.clobbers) {
+            if (inst.expr.clobbers === "all") constMap.clear();
+            for (
+              const name of inst.expr.clobbers === "all"
+                ? []
+                : inst.expr.clobbers
+            ) {
               for (const alias of this.arch.overlappingRegisters(name)) {
                 constMap.delete(alias);
               }

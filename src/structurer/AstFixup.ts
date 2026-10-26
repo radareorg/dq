@@ -1381,7 +1381,12 @@ export class AstFixup {
           return;
         }
         if ((node as CallExpr).callKind === "system-effect") {
-          for (const register of (node as CallExpr).machineClobbers ?? []) {
+          const clobbers = (node as CallExpr).machineClobbers;
+          for (
+            const register of clobbers === "all"
+              ? arch.getRegisterSizes().keys()
+              : clobbers ?? []
+          ) {
             markOverwritten(register);
           }
           return;

@@ -337,8 +337,17 @@ export class ConversionExpression extends IRExpression {
 export class SystemEffectExpression extends IRExpression {
   constructor(
     public architecture: "v850" | "stm8",
-    public operation: "irq-disable" | "irq-enable",
-    public clobbers: readonly string[],
+    public operation:
+      | "irq-disable"
+      | "irq-enable"
+      | "trap"
+      | "syscall"
+      | "reti"
+      | "eiret"
+      | "feret"
+      | "iret",
+    public clobbers: readonly string[] | "all",
+    public operands: IRExpression[] = [],
   ) {
     super();
   }
@@ -347,8 +356,14 @@ export class SystemEffectExpression extends IRExpression {
     return `__reflow_${this.architecture}_${this.operation.replace(/-/g, "_")}`;
   }
 
+  get terminates(): boolean {
+    return ["reti", "eiret", "feret", "iret"].includes(this.operation);
+  }
+
   toString(): string {
-    return `${this.intrinsic}()`;
+    return `${this.intrinsic}(${
+      this.operands.map((operand) => operand.toString()).join(", ")
+    })`;
   }
 }
 
@@ -729,14 +744,16 @@ export function walkIRExpression(expr: IRExpression, v: IRVisitor): void {
   } else if (expr instanceof ConversionExpression) {
     walkIRExpression(expr.value, v);
     if (expr.size) walkIRExpression(expr.size, v);
-  } else if (expr instanceof OpaqueValueExpression) {
+  } else if (
+    expr instanceof OpaqueValueExpression ||
+    expr instanceof SystemEffectExpression
+  ) {
     for (const operand of expr.operands) walkIRExpression(operand, v);
   } else if (expr instanceof MemoryExpression) {
     // nothing further
   } else if (
     expr instanceof ConstantExpression || expr instanceof RegisterExpression ||
-    expr instanceof UnknownEffectExpression ||
-    expr instanceof SystemEffectExpression
+    expr instanceof UnknownEffectExpression
   ) {
     // leaf nodes
   }

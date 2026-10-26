@@ -547,8 +547,7 @@ export class ReachingDefsPass {
         this.invalidateState(regs, mem);
         handled = true;
       } else if (effect instanceof SystemEffectExpression) {
-        for (const name of effect.clobbers) this.invalidateRegister(name, regs);
-        for (const slot of mem.keys()) mem.set(slot, null);
+        this.applySystemEffect(effect, regs, mem);
         handled = true;
       } else if (effect instanceof ConditionalEffectExpression) {
         this.killConditionalEffects(effect, regs, mem);
@@ -556,6 +555,19 @@ export class ReachingDefsPass {
       }
     }
     return handled;
+  }
+
+  private applySystemEffect(
+    effect: SystemEffectExpression,
+    regs: Map<string, IRExpression | null>,
+    mem: Map<string, IRExpression | null>,
+  ): void {
+    if (effect.clobbers === "all") {
+      this.invalidateState(regs, mem);
+      return;
+    }
+    for (const name of effect.clobbers) this.invalidateRegister(name, regs);
+    for (const slot of mem.keys()) mem.set(slot, null);
   }
 
   private invalidateState(
@@ -583,8 +595,7 @@ export class ReachingDefsPass {
         continue;
       }
       if (effect instanceof SystemEffectExpression) {
-        for (const name of effect.clobbers) this.invalidateRegister(name, regs);
-        for (const slot of mem.keys()) mem.set(slot, null);
+        this.applySystemEffect(effect, regs, mem);
         continue;
       }
       if (effect instanceof ConditionalEffectExpression) {

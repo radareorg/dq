@@ -89,3 +89,30 @@ Unit tests enumerate all 65,536 operand pairs for both index registers with
 nonzero high bytes and all initial CC bytes. The firmware runtime target also
 executes recovered C for low/high result bytes, unchanged A, and carry branches:
 eight synthetic functions at three optimization levels, 1,572,864 executions.
+
+## Firmware traps and interrupt returns
+
+V850 `trap` and `syscall` retain their immediate vectors as
+`__reflow_v850_trap(vector)` and `__reflow_v850_syscall(vector)`. STM8 `trap` is
+`__reflow_stm8_trap()`. These intrinsic boundaries do not imply a Linux syscall
+number, syscall arguments, or an ABI return register. The unknown handler can
+observe and replace machine state, so register and memory propagation stops
+there. Handler bodies and platform syscall ABIs still require separate evidence;
+the intrinsic renderer does not emulate a board's exception handler in host C.
+V850 `syscall` dispatch depends on SCBP/SCCFG, as described in the
+[Renesas V850E2S architecture manual](https://www.renesas.com/en/document/lbr/v850e2s-users-manual-architecture),
+page 170.
+
+V850 `reti`, `eiret`, `feret` and STM8 `iret` have distinct terminal intrinsics.
+A function ending only with interrupt returns is void unless its prototype says
+otherwise. No ordinary C return or ABI result is synthesized for that transfer.
+Target implementations must restore the saved CPU context and never return to
+the C caller. Radare2 ESIL regressions exercise the saved contexts and STM8's
+nine-byte, big-endian interrupt frame. Function graph export includes interrupt
+handlers, and returning software traps retain their continuation in analysis.
+
+Unit tests cover every V850 trap/syscall vector and reject incompatible CPUs or
+decode failures. Seven additional synthetic runtime cases check vector
+retention, trap ordering, void interrupt signatures and terminal transfers at
+three compiler optimization levels, using host hooks in place of real CPU
+context restoration.

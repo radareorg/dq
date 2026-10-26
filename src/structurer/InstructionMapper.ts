@@ -1664,7 +1664,7 @@ export class InstructionMapper {
   /** Whether the instruction is an inline syscall/software interrupt. */
   private isSyscallInstruction(inst: IRInstruction): boolean {
     return GlobalConfig.getBoolean("syscalls") !== false &&
-      isInlineSyscall(inst);
+      isInlineSyscall(inst, this.ctx.callArgRecovery.archModel());
   }
 
   /**

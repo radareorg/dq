@@ -1,3 +1,4 @@
+import { isInlineSyscall } from "../src/arch/Syscalls.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignExpression,
@@ -100,4 +101,58 @@ if (
 }
 console.log(
   "PASS exact IRQ encodings, state barriers and preserved general registers",
+);
+
+for (let vector = 0; vector < 256; vector++) {
+  const word = (0x0160d7e0 | (vector & 31) | ((vector & 224) << 22)) >>> 0;
+  const bytes = Array.from(
+    { length: 4 },
+    (_, i) => ((word >>> (i * 8)) & 255).toString(16).padStart(2, "0"),
+  ).join("");
+  const effect = liftFirmwareInstruction(arch, { bytes, size: 4, type: "swi" });
+  const operand = effect?.operands[0];
+  if (
+    effect?.operation !== "syscall" || effect.clobbers !== "all" ||
+    effect.terminates ||
+    !(operand instanceof ConstantExpression) ||
+    operand.constant.value !== vector ||
+    liftFirmwareInstruction(arch, { bytes, size: 4, type: "invalid" })
+  ) {
+    throw Error(`firmware SYSCALL vector ${vector} lost`);
+  }
+}
+for (let vector = 0; vector < 32; vector++) {
+  const bytes = (0xe0 | vector).toString(16) + "070001";
+  const effect = liftFirmwareInstruction(arch, {
+    bytes,
+    size: 4,
+    type: "trap",
+  });
+  const operand = effect?.operands[0];
+  if (
+    effect?.operation !== "trap" || !(operand instanceof ConstantExpression) ||
+    operand.constant.value !== vector
+  ) {
+    throw Error(`firmware TRAP vector ${vector} lost`);
+  }
+}
+if (
+  isInlineSyscall({ mnemonic: "syscall" }, arch) ||
+  !isInlineSyscall({ mnemonic: "syscall" }, ArchModel.fromRegisterProfile())
+) {
+  throw Error("firmware instruction gate confused with an OS syscall gate");
+}
+for (
+  const [bytes, operation] of [["e0074001", "reti"], ["e0074801", "eiret"], [
+    "e0074a01",
+    "feret",
+  ]]
+) {
+  const effect = liftFirmwareInstruction(arch, { bytes, size: 4 });
+  if (effect?.operation !== operation || !effect.terminates) {
+    throw Error(`lost ${operation}`);
+  }
+}
+console.log(
+  "PASS all firmware trap/syscall vectors, CPU-gated syscall recovery and terminal interrupt returns",
 );

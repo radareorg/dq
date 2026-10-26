@@ -176,6 +176,93 @@ int main(void) {
       );
     }
   }
+  for (
+    const [arch, bits, hex, operation, trap, vector] of [
+      ["v850", "32", "e0074001", "reti", "", -1],
+      ["v850", "32", "e0074801", "eiret", "", -1],
+      ["v850", "32", "e0074a01", "feret", "", -1],
+      ["v850", "32", "e5070001e0074001", "reti", "trap", 5],
+      ["v850", "32", "ffd76039e0074001", "reti", "syscall", 255],
+      ["stm8", "16", "80", "iret", "", -1],
+      ["stm8", "16", "8380", "iret", "trap", -1],
+    ] as const
+  ) {
+    const name = `${arch}_${trap || operation}`;
+    const binary = `${directory}/${name}.bin`;
+    await Deno.writeFile(
+      binary,
+      Uint8Array.from(hex.match(/../g)!.map((b) => parseInt(b, 16))),
+    );
+    const code = await run(Deno.env.get("R2") || "r2", [
+      "-NN",
+      "-a",
+      arch,
+      "-b",
+      bits,
+      "-n",
+      "-e",
+      "scr.color=0",
+      "-i",
+      plugin,
+      "-qc",
+      `${arch === "v850" ? "e asm.cpu=e2v3;" : ""}af;afn handler;pdq`,
+      binary,
+    ]);
+    const terminal = `__reflow_${arch}_${operation}`;
+    const gate = `__reflow_${arch}_${trap}`;
+    if (
+      !code.includes("void handler(") || !code.includes(`${terminal}();`) ||
+      /\breturn\b|unknown_effect|__syscall/.test(code) ||
+      trap && !code.includes(`${gate}(${vector >= 0 ? vector : ""});`)
+    ) {
+      throw Error(`lost firmware transfer semantics\n${code}`);
+    }
+    const stem = `${directory}/${name}`;
+    await Deno.writeTextFile(
+      `${stem}.c`,
+      `
+#include <stdint.h>
+#include <stdlib.h>
+#include <setjmp.h>
+static jmp_buf escape;
+static unsigned phase;
+${
+        trap
+          ? `static void ${gate}(${vector >= 0 ? "unsigned vector" : "void"}) {
+  if (phase != 0${vector >= 0 ? ` || vector != ${vector}` : ""}) abort();
+  phase = 1;
+}`
+          : ""
+      }
+static _Noreturn void ${terminal}(void) {
+  if (phase != ${trap ? 1 : 0}) abort();
+  phase = 2;
+  longjmp(escape, 1);
+}
+${code}
+int main(void) {
+  if (setjmp(escape) == 0) { handler(); abort(); }
+  if (phase != 2) abort();
+  return 0;
+}
+`,
+    );
+    for (const optimization of ["-O0", "-O2", "-O3"]) {
+      await run(Deno.env.get("CC") || "cc", [
+        "-std=c11",
+        optimization,
+        "-fsanitize=undefined",
+        "-fno-sanitize-recover=all",
+        `${stem}.c`,
+        "-o",
+        stem,
+      ]);
+      await run(stem, []);
+      console.log(
+        `PASS ${name} vector preservation and interrupt return ${optimization}`,
+      );
+    }
+  }
 } finally {
   await Deno.remove(directory, { recursive: true });
 }

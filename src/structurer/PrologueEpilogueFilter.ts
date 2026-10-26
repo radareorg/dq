@@ -2607,7 +2607,10 @@ export class PrologueEpilogueFilter {
   ): void {
     for (const name of variableReadNames(node)) out.add(name);
     walkAst(node, (child) => {
-      if (child instanceof CallExpr && child.callKind === "opaque-effect") {
+      if (
+        child instanceof CallExpr &&
+        (child.callKind === "opaque-effect" || child.machineClobbers === "all")
+      ) {
         for (const name of this.arch.getRegisterSizes().keys()) out.add(name);
       }
       if (!(child instanceof CallExpr) || child.callee) return;

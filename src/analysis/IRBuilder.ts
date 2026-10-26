@@ -48,6 +48,7 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  SystemEffectExpression,
   TypeInfo,
   UnaryOpExpression,
   UnknownEffectExpression,
@@ -410,6 +411,7 @@ export class IRBuilder {
           : undefined;
         if (firmwareEffect) {
           inst.expr = firmwareEffect;
+          if (firmwareEffect.terminates) inst.opcode = IROpcode.Ret;
         } else if (stm8Multiply) {
           // Keep the fallback branch flags synchronized even when r2 supplies ESIL.
           inst.exprs = stm8Multiply;
@@ -560,7 +562,7 @@ export class IRBuilder {
         }
 
         // A kernel transition is a propagation barrier even when its ESIL is empty.
-        if (isInlineSyscall(inst)) {
+        if (isInlineSyscall(inst, this.arch)) {
           inst.expr = new UnknownEffectExpression("syscall", [], insInfo.esil);
           inst.exprs = undefined;
           const convention = this.r2.getSyscallConvention?.();
@@ -657,6 +659,15 @@ export class IRBuilder {
 
     // Post-process the IR to resolve memory references and control flow
     this.postProcessIR(fn);
+    const returns = [...fn.basicBlocks.values()].flatMap((block) =>
+      block.instructions.filter((inst) => inst.isReturn())
+    );
+    if (
+      !fn.returnType && returns.length > 0 &&
+      returns.every((inst) =>
+        inst.expr instanceof SystemEffectExpression && inst.expr.terminates
+      )
+    ) fn.returnType = new TypeInfo("void", 0);
     if (signature?.reflowCPlusPlusFunction && signature.ret === null) {
       const result = fn.returnRegister ?? this.arch.returnValueRegisters()[0];
       let writesResult = false;

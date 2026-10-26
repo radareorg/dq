@@ -193,7 +193,6 @@ for (
   const [bytes, opcode] of [
     ["92c612", "ld a, [0x12]"],
     ["723f1234", "clr [0x1234]"],
-    ["80", "iret"],
   ]
 ) {
   const op = raw(bytes, opcode);

@@ -26,6 +26,7 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
   walkIR,
@@ -50,7 +51,10 @@ export class DeadCodeElimPass implements OptimizationPass {
         ) observesUnmodeledRegisters = true;
       },
       visitExpression: (expr) => {
-        if (expr instanceof UnknownEffectExpression) {
+        if (
+          expr instanceof UnknownEffectExpression ||
+          expr instanceof SystemEffectExpression && expr.clobbers === "all"
+        ) {
           observesUnmodeledRegisters = true;
         }
         if (
@@ -169,7 +173,10 @@ export class DeadCodeElimPass implements OptimizationPass {
     } else if (expr instanceof ConversionExpression) {
       this.collectUses(expr.value, useCount);
       this.collectUses(expr.size, useCount);
-    } else if (expr instanceof OpaqueValueExpression) {
+    } else if (
+      expr instanceof OpaqueValueExpression ||
+      expr instanceof SystemEffectExpression
+    ) {
       for (const operand of expr.operands) this.collectUses(operand, useCount);
     } else if (expr instanceof MemoryExpression) {
       this.collectMemoryUses(expr.memref, useCount);

@@ -159,7 +159,7 @@ function transformFunction(
       if (!(inst as any).unlifted) continue;
       if (
         syscallsHandled &&
-        isInlineSyscall(inst)
+        isInlineSyscall(inst, arch)
       ) {
         continue;
       }
