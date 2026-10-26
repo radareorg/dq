@@ -76,6 +76,7 @@ export type CFGConfidence = "high" | "medium" | "low";
 
 export type CFGProvenance =
   | "r2-agfj"
+  | "r2-afbj"
   | "exception-handler"
   | "r2-switch-op"
   | "arm64-jump-table"

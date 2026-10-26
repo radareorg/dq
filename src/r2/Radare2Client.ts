@@ -529,14 +529,16 @@ export class Radare2Client implements Radare2Interface {
     }
     this.log.info(`Fetching CFG for function @0x${addr.toString(16)}: agfj`);
     const arr = this.cmdJson(`agfj @ 0x${addr.toString(16)}`);
-    if (!Array.isArray(arr) || arr.length === 0) {
+    const graphBlocks = Array.isArray(arr) && Array.isArray(arr[0]?.blocks) &&
+        arr[0].blocks.length > 0
+      ? arr[0].blocks
+      : undefined;
+    const blocks = graphBlocks
+      ? this.enrichOpsWithStructuredOperands(graphBlocks, addr)
+      : this.analyzedBlocksAt(addr);
+    if (!blocks?.length) {
       throw new Error(`No CFG data for function at 0x${addr.toString(16)}`);
     }
-    const func = arr[0];
-    const blocks = this.enrichOpsWithStructuredOperands(
-      func.blocks || [],
-      addr,
-    );
     return {
       blocks: blocks.map((b: any) => {
         const succs = Array.isArray(b.succs)
@@ -550,11 +552,42 @@ export class Radare2Client implements Radare2Interface {
           ops: b.ops || [],
           succs,
           rawSwitchOp: b.switch_op || b.switchop,
-          provenance: ["r2-agfj"],
+          provenance: [graphBlocks ? "r2-agfj" : "r2-afbj"],
         };
       }),
       exceptionHandlers: this.getExceptionHandlers(addr),
     };
+  }
+
+  /** Some r2 builds omit zero-address functions from agfj despite valid afbj. */
+  private analyzedBlocksAt(addr: number): any[] | undefined {
+    if (this.getFunctionAt(addr)?.addr !== addr) return;
+    const rows = this.cmdJson(`afbj @ 0x${addr.toString(16)}`);
+    if (!Array.isArray(rows) || !rows.length) return;
+    const blocks: any[] = [];
+    for (const block of rows) {
+      if (
+        !isReadRange(block?.addr, block?.size) ||
+        !Number.isSafeInteger(block.ninstr) || block.ninstr <= 0
+      ) return;
+      const ops = this.getOpsAt(block.addr, block.ninstr);
+      if (ops.length !== block.ninstr) return;
+      let next = block.addr;
+      for (const op of ops) {
+        if (
+          (op.addr ?? op.offset) !== next || !isReadRange(next, op.size) ||
+          op.size > block.addr + block.size - next
+        ) return;
+        next += op.size;
+      }
+      if (next !== block.addr + block.size) return;
+      blocks.push({
+        ...block,
+        ops,
+        succs: [...new Set([block.jump, block.fail].filter(isAddress))],
+      });
+    }
+    return blocks;
   }
 
   /**
