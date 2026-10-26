@@ -184,6 +184,19 @@ const fn = new A.FunctionNode(
       range,
       new A.EnumConstExpr(range, "READY", "State", int),
     ),
+    new A.TupleAssignmentNode(range, [variable(), variable()], call),
+    new A.ExprStmtNode(range, new A.TupleExpr(range, [variable(), constant()])),
+    new A.ExprStmtNode(
+      range,
+      new A.CompositeExpr(range, TypeInfo.integer(64), [{
+        name: "field",
+        value: variable(),
+      }]),
+    ),
+    new A.ExprStmtNode(
+      range,
+      new A.AbiProjectionExpr(range, variable(), 0, "string"),
+    ),
     new A.ReturnNode(range),
   ),
 );

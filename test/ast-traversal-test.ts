@@ -14,6 +14,7 @@ import {
   walkAst,
 } from "../src/ast/AstTraversal.ts";
 import {
+  AbiProjectionExpr,
   ArrayAccessExpr,
   AssignmentNode,
   AstKind,
@@ -23,6 +24,7 @@ import {
   BreakNode,
   CallExpr,
   CastExpr,
+  CompositeExpr,
   ConditionalExpr,
   ConstExpr,
   ContinueNode,
@@ -42,6 +44,8 @@ import {
   SwitchNode,
   ThrowNode,
   TryNode,
+  TupleAssignmentNode,
+  TupleExpr,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
@@ -85,6 +89,16 @@ const protectedRegion = new TryNode(
 );
 const body = new BlockNode(range, [
   new VariableDeclNode(range, "v", { name: "int" } as any, constant),
+  new TupleAssignmentNode(range, [variable], call),
+  new ExprStmtNode(range, new TupleExpr(range, [variable])),
+  new ExprStmtNode(
+    range,
+    new CompositeExpr(range, { name: "Pair" } as any, [{
+      name: "value",
+      value: variable,
+    }]),
+  ),
+  new ExprStmtNode(range, new AbiProjectionExpr(range, variable, 0, "string")),
   new ReturnNode(range, variable),
   new ThrowNode(range, variable),
   new BreakNode(range),

@@ -41,6 +41,10 @@ const CHILD_KEYS: Partial<Record<AstKind, string[]>> = {
   [AstKind.Cast]: ["expr"],
   [AstKind.Deref]: ["expr"],
   [AstKind.Conditional]: ["condition", "whenTrue", "whenFalse"],
+  [AstKind.Tuple]: ["values"],
+  [AstKind.Composite]: ["fields"],
+  [AstKind.AbiProjection]: ["value"],
+  [AstKind.TupleAssignment]: ["targets", "value"],
 };
 const NO_CHILD_KEYS: readonly string[] = [];
 
@@ -59,6 +63,11 @@ function childSlots(node: AstNode): ChildSlot[] {
   if (node.kind === AstKind.Try) {
     for (const clause of source.catchClauses) {
       if (clause.body instanceof AstNode) slots.push([clause, "body"]);
+    }
+  }
+  if (node.kind === AstKind.Composite) {
+    for (const field of source.fields) {
+      if (field.value instanceof AstNode) slots.push([field, "value"]);
     }
   }
   // Keep a snapshot of slots, not values: callbacks may replace a later child,
@@ -80,6 +89,11 @@ export function astChildren(node: AstNode): AstNode[] {
   if (node.kind === AstKind.Try) {
     for (const clause of source.catchClauses) {
       if (clause.body instanceof AstNode) children.push(clause.body);
+    }
+  }
+  if (node.kind === AstKind.Composite) {
+    for (const field of source.fields) {
+      if (field.value instanceof AstNode) children.push(field.value);
     }
   }
   return children;
@@ -173,7 +187,10 @@ export function containsStateBarrier(
 }
 
 export function isExpressionNode(node: AstNode): node is ExprNode {
-  return node.kind >= AstKind.Const && node.kind <= AstKind.EnumConst;
+  return node.kind >= AstKind.Const && node.kind <= AstKind.EnumConst ||
+    [AstKind.Tuple, AstKind.Composite, AstKind.AbiProjection].includes(
+      node.kind,
+    );
 }
 
 /** Post-order expression rewrite over structural fields only. */
@@ -256,10 +273,17 @@ export function variableReads(
   name?: string,
 ): VarRefExpr[] {
   const reads: VarRefExpr[] = [];
+  const tupleTargets = new Set<object>();
+  walkAst(root, (node) => {
+    if (node.kind === AstKind.TupleAssignment) {
+      tupleTargets.add((node as any).targets);
+    }
+  });
   walkAst(root, (node, parent, key) => {
     if (
       node instanceof VarRefExpr && (!name || node.name === name) &&
-      !((parent as AstNode)?.kind === AstKind.Assignment && key === "target")
+      !((parent as AstNode)?.kind === AstKind.Assignment && key === "target") &&
+      !tupleTargets.has(parent as object)
     ) {
       reads.push(node);
     }
@@ -271,10 +295,17 @@ export function variableReadNames(
   root: AstNode | readonly AstNode[] | undefined,
 ): Set<string> {
   const names = new Set<string>();
+  const tupleTargets = new Set<object>();
+  walkAst(root, (node) => {
+    if (node.kind === AstKind.TupleAssignment) {
+      tupleTargets.add((node as any).targets);
+    }
+  });
   walkAst(root, (node, parent, key) => {
     if (
       node instanceof VarRefExpr &&
-      !((parent as AstNode)?.kind === AstKind.Assignment && key === "target")
+      !((parent as AstNode)?.kind === AstKind.Assignment && key === "target") &&
+      !tupleTargets.has(parent as object)
     ) {
       names.add(node.name);
     }
@@ -287,11 +318,19 @@ export function replaceVariableReads(
   name: string,
   replacement: (read: VarRefExpr) => ExprNode,
 ): AstNode {
+  const tupleTargets = new Set<object>();
+  walkAst(root, (node) => {
+    if (node.kind === AstKind.TupleAssignment) {
+      tupleTargets.add((node as any).targets);
+    }
+  });
   return rewriteExpressions(
     root,
     (expression, parent, key) =>
       expression instanceof VarRefExpr && expression.name === name &&
-        !((parent as AstNode)?.kind === AstKind.Assignment && key === "target")
+        !((parent as AstNode)?.kind === AstKind.Assignment &&
+          key === "target") &&
+        !tupleTargets.has(parent as object)
         ? replacement(expression)
         : expression,
   );

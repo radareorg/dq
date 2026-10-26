@@ -49,6 +49,17 @@ const fn = new FunctionNode(
 );
 
 new R2Exporter(r2).exportFunction(fn);
+const countBeforeTuple = cmds.length;
+new R2Exporter(r2).exportFunction(
+  new FunctionNode(fn.addrRange, "go.pair", {
+    ...fn.signature,
+    returnTypes: [TypeInfo.integer(64) as any, TypeInfo.integer(64) as any],
+  }, new BlockNode(fn.addrRange)),
+);
+assert(
+  "source multiple results are not exported as an incomplete C prototype",
+  cmds.length === countBeforeTuple,
+);
 const afs = cmds.find((c) => c.startsWith("afs ")) ?? "";
 const afn = cmds.find((c) => c.startsWith("afn ")) ?? "";
 

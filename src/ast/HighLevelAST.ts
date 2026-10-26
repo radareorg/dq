@@ -62,6 +62,10 @@ export enum AstKind {
   Throw,
   /** Structured protected region; appended to preserve existing kind values. */
   Try,
+  Tuple,
+  Composite,
+  AbiProjection,
+  TupleAssignment,
 }
 /** Visitor pattern for AST traversal */
 export interface AstVisitor {
@@ -94,6 +98,10 @@ export interface AstVisitor {
   visitMem?(n: MemExpr): any;
   visitConditional?(n: ConditionalExpr): any;
   visitEnumConst?(n: EnumConstExpr): any;
+  visitTuple?(n: TupleExpr): any;
+  visitComposite?(n: CompositeExpr): any;
+  visitAbiProjection?(n: AbiProjectionExpr): any;
+  visitTupleAssignment?(n: TupleAssignmentNode): any;
 }
 
 /** Base AST node */
@@ -200,6 +208,80 @@ export class ReturnNode extends AstNode {
   toString(indent = 0): string {
     const pad = " ".repeat(indent);
     return exprToString(this.expr, pad + "return");
+  }
+}
+
+export abstract class ExprNode extends AstNode {
+  integer?: IntegerSemantics;
+  address?: AddressSemantics;
+  abstract override readonly kind: AstKind;
+  override accept<V extends AstVisitor>(v: V): any {
+    return super.accept(v);
+  }
+}
+
+/** Source values returned together; a tuple is not a machine integer. */
+export class TupleExpr extends ExprNode {
+  readonly kind = AstKind.Tuple;
+  constructor(addrRange: AddrRange, public values: ExprNode[]) {
+    super(addrRange);
+  }
+  toString(): string {
+    return this.values.map((v) => v.toString()).join(", ");
+  }
+}
+
+export class CompositeExpr extends ExprNode {
+  readonly kind = AstKind.Composite;
+  constructor(
+    addrRange: AddrRange,
+    type: TypeInfo,
+    public fields: Array<{ name?: string; value: ExprNode }>,
+    public rawWords = false,
+  ) {
+    super(addrRange, type);
+  }
+  toString(): string {
+    return `${this.typeInfo.name}{${
+      this.fields.map((f) => (f.name ? f.name + ": " : "") + f.value.toString())
+        .join(", ")
+    }}`;
+  }
+}
+
+/** A word of an aggregate ABI value, retained until its consumer can reassemble it. */
+export class AbiProjectionExpr extends ExprNode {
+  readonly kind = AstKind.AbiProjection;
+  constructor(
+    addrRange: AddrRange,
+    public value: ExprNode,
+    public word: number,
+    public sourceType: string,
+    type?: TypeInfo,
+    public representation: "string" | "slice" | "interface" | "box" =
+      "interface",
+  ) {
+    super(addrRange, type);
+  }
+  toString(): string {
+    return `abiword(${this.value.toString()}, ${this.word}, ${this.sourceType})`;
+  }
+}
+
+/** Exactly one call produces all these source results. */
+export class TupleAssignmentNode extends AstNode {
+  readonly kind = AstKind.TupleAssignment;
+  constructor(
+    addrRange: AddrRange,
+    public targets: ExprNode[],
+    public value: ExprNode,
+  ) {
+    super(addrRange);
+  }
+  toString(): string {
+    return `${
+      this.targets.map((v) => v.toString()).join(", ")
+    } = ${this.value.toString()}`;
   }
 }
 
@@ -423,15 +505,6 @@ export function labelNameForAddr(addr: number): string {
 // -----------------------------------------------------------------------------
 //  EXPRESSIONS
 // -----------------------------------------------------------------------------
-export abstract class ExprNode extends AstNode {
-  integer?: IntegerSemantics;
-  address?: AddressSemantics;
-  abstract override readonly kind: AstKind;
-  override accept<V extends AstVisitor>(v: V): any {
-    return super.accept(v);
-  }
-}
-
 /**
  * Deep copy of an AST subtree preserving node classes. Type descriptors and
  * address ranges are shared: they are immutable facts, not tree structure.

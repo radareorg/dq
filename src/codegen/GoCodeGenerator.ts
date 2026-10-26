@@ -2,6 +2,7 @@ import { exactInteger } from "../ir/ConstantFolding.ts";
 import type { CodeGenerator } from "./codegen.ts";
 import { renderCallCallee } from "./codegen.ts";
 import {
+  AbiProjectionExpr,
   ArrayAccessExpr,
   AssignmentNode,
   AstKind,
@@ -10,6 +11,7 @@ import {
   BlockNode,
   CallExpr,
   CastExpr,
+  CompositeExpr,
   ConditionalExpr,
   ConstExpr,
   EnumConstExpr,
@@ -26,12 +28,14 @@ import {
   ReturnNode,
   SwitchNode,
   ThrowNode,
+  TupleAssignmentNode,
+  TupleExpr,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
-import { walkAst } from "../ast/AstTraversal.ts";
+import { variableReadNames, walkAst } from "../ast/AstTraversal.ts";
 import {
   goIdentifier,
   goSourceType,
@@ -43,9 +47,20 @@ import {
 export class GoCodeGenerator implements CodeGenerator {
   private packageName = "";
   private returnType = "int64";
+  private returnTypes: string[] = [];
   private types = new Map<string, string>();
   private reserved = new Set<string>();
   constructor(private humanizeSymbols = true) {}
+  private sourceType(raw?: string): string {
+    const type = goSourceType(raw);
+    const pkg = this.packageName.split("/").at(-1);
+    return pkg
+      ? type.replace(
+        new RegExp(`\\b${pkg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.`, "g"),
+        "",
+      )
+      : type;
+  }
   private symbol(raw: string): string {
     let name = this.humanizeSymbols ? goSymbolName(raw) : raw;
     if (this.packageName && name.startsWith(this.packageName + ".")) {
@@ -60,11 +75,14 @@ export class GoCodeGenerator implements CodeGenerator {
   generateFunction(fn: FunctionNode): string {
     const name = goSymbolName(fn.name);
     this.packageName = name.split(".")[0];
-    this.returnType = goSourceType(fn.signature.returnType.name);
+    this.returnType = this.sourceType(fn.signature.returnType.name);
+    this.returnTypes =
+      fn.signature.returnTypes?.map((t) => this.sourceType(t.name)) ??
+        (this.returnType ? [this.returnType] : []);
     this.types.clear();
     this.reserved.clear();
     for (const p of fn.signature.parameters) {
-      this.types.set(p.name, goSourceType(p.type.name));
+      this.types.set(p.name, this.sourceType(p.type.name));
     }
     // Go forbids jumping over local declarations. Hoist storage, preserving each initializer's execution point.
     const declarations = new Map<string, VariableDeclNode>();
@@ -72,18 +90,20 @@ export class GoCodeGenerator implements CodeGenerator {
       if (n instanceof VarRefExpr) this.reserved.add(n.name);
       if (n instanceof VariableDeclNode) {
         declarations.set(n.name, n);
-        this.types.set(n.name, goSourceType(n.typeDesc?.name));
+        this.types.set(n.name, this.sourceType(n.typeDesc?.name));
       }
     });
     const parameters = fn.signature.parameters.map((p) =>
-      `${goIdentifier(p.name)} ${goSourceType(p.type.name)}`
+      `${goIdentifier(p.name)} ${this.sourceType(p.type.name)}`
     ).join(", ");
+    const reads = variableReadNames(fn.body);
     const locals = [...declarations.values()].filter((n) =>
-      !fn.signature.parameters.some((p) => p.name === n.name)
+      !fn.signature.parameters.some((p) => p.name === n.name) &&
+      (this.reserved.has(n.name) || n.initializer)
     ).map((n) =>
-      `\tvar ${goIdentifier(n.name)} ${goSourceType(n.typeDesc?.name)}\n\t_ = ${
-        goIdentifier(n.name)
-      }\n`
+      `\tvar ${goIdentifier(n.name)} ${this.sourceType(n.typeDesc?.name)}\n${
+        reads.has(n.name) ? "" : `\t_ = ${goIdentifier(n.name)}\n`
+      }`
     ).join("");
     return `func ${
       goIdentifier(
@@ -92,11 +112,16 @@ export class GoCodeGenerator implements CodeGenerator {
           : name,
       )
     }(${parameters})${
-      this.returnType ? " " + this.returnType : ""
+      this.returnTypes.length > 1
+        ? " (" + this.returnTypes.join(", ") + ")"
+        : this.returnTypes.length
+        ? " " + this.returnTypes[0]
+        : ""
     } {\n${locals}${this.generateBlock(fn.body, 1)}}\n`;
   }
   generateBlock(block: BlockNode, level: number): string {
-    return block.statements.map((n) => this.generateStatement(n, level) + "\n")
+    return block.statements.map((n) => this.generateStatement(n, level))
+      .filter((text) => text !== "").map((text) => text + "\n")
       .join("");
   }
   private simple(n: AstNode): string {
@@ -115,16 +140,22 @@ export class GoCodeGenerator implements CodeGenerator {
           ? `${pad}${goIdentifier(n.name)} = ${
             this.coerce(
               n.initializer as ExprNode,
-              goSourceType(n.typeDesc?.name),
+              this.sourceType(n.typeDesc?.name),
             )
           }`
-          : `${pad}// ${goIdentifier(n.name)}`;
+          : "";
       }
       case AstKind.Assignment: {
         const n = node as AssignmentNode;
         return `${pad}${this.generateExpression(n.target as ExprNode)} = ${
           this.coerce(n.value as ExprNode, this.type(n.target as ExprNode))
         }`;
+      }
+      case AstKind.TupleAssignment: {
+        const n = node as TupleAssignmentNode;
+        return `${pad}${
+          n.targets.map((t) => this.generateExpression(t)).join(", ")
+        } = ${this.generateExpression(n.value)}`;
       }
       case AstKind.ExprStmt: {
         const expr = (node as ExprStmtNode).expr;
@@ -135,7 +166,13 @@ export class GoCodeGenerator implements CodeGenerator {
       case AstKind.Return: {
         const expr = (node as ReturnNode).expr;
         return `${pad}return${
-          expr ? " " + this.coerce(expr as ExprNode, this.returnType) : ""
+          expr instanceof TupleExpr
+            ? " " + expr.values.map((v, i) =>
+              this.coerce(v, this.returnTypes[i])
+            ).join(", ")
+            : expr
+            ? " " + this.coerce(expr as ExprNode, this.returnType)
+            : ""
         }`;
       }
       case AstKind.Throw:
@@ -225,9 +262,9 @@ export class GoCodeGenerator implements CodeGenerator {
   private type(n: ExprNode): string | undefined {
     return n instanceof VarRefExpr
       ? this.types.get(n.name) ??
-        (n.typeInfo ? goSourceType(n.typeInfo.name) : undefined)
+        (n.typeInfo ? this.sourceType(n.typeInfo.name) : undefined)
       : n.typeInfo
-      ? goSourceType(n.typeInfo.name)
+      ? this.sourceType(n.typeInfo.name)
       : undefined;
   }
   private condition(n: ExprNode): string {
@@ -237,6 +274,17 @@ export class GoCodeGenerator implements CodeGenerator {
       : `(${text} != ${this.type(n)?.startsWith("*") ? "nil" : "0"})`;
   }
   private coerce(n: ExprNode, expected?: string): string {
+    if (
+      expected === "bool" && n instanceof ConditionalExpr &&
+      n.whenTrue instanceof ConstExpr && n.whenFalse instanceof ConstExpr
+    ) {
+      if (n.whenTrue.value === 1 && n.whenFalse.value === 0) {
+        return this.condition(n.condition);
+      }
+      if (n.whenTrue.value === 0 && n.whenFalse.value === 1) {
+        return `(!${this.condition(n.condition)})`;
+      }
+    }
     const actual = this.type(n), text = this.generateExpression(n);
     const integer = expected && /^(u?int)(8|16|32|64)$/.exec(expected);
     if (integer && n instanceof ConstExpr && typeof n.value !== "string") {
@@ -258,9 +306,9 @@ export class GoCodeGenerator implements CodeGenerator {
       expected && /^(?:u?int(?:8|16|32|64)?|uintptr)$/.test(expected) &&
       (actual === "bool" || isBooleanShaped(n))
     ) {
-      return `func() ${expected} { if ${
+      return `func() ${expected} {\n\tif ${
         this.condition(n)
-      } { return 1 }; return 0 }()`;
+      } {\n\t\treturn 1\n\t}\n\treturn 0\n}()`;
     }
     if (
       !expected || !actual || actual === expected ||
@@ -276,6 +324,12 @@ export class GoCodeGenerator implements CodeGenerator {
     switch (node.kind) {
       case AstKind.Const: {
         const n = node as ConstExpr;
+        if (
+          n.value === 0 &&
+            ["error", "any", "interface{}"].includes(this.type(n) ?? "") ||
+          n.value === 0 &&
+            (this.type(n)?.startsWith("[]") || this.type(n)?.startsWith("*"))
+        ) return "nil";
         return typeof n.value === "string"
           ? goStringLiteral(n.value)
           : n.typeInfo?.name === "bool"
@@ -283,6 +337,7 @@ export class GoCodeGenerator implements CodeGenerator {
           : String(n.value);
       }
       case AstKind.VarRef:
+        if ((node as VarRefExpr).name === "_") return "_";
         return this.types.has((node as VarRefExpr).name)
           ? goIdentifier((node as VarRefExpr).name)
           : this.symbol((node as VarRefExpr).name);
@@ -296,10 +351,13 @@ export class GoCodeGenerator implements CodeGenerator {
           })`;
         }
         if (["==", "!=", "===", "!=="].includes(n.op)) {
-          const pointer = this.type(n.left)?.startsWith("*") &&
+          const nullable = (n: ExprNode) =>
+            this.type(n)?.startsWith("*") ||
+            ["error", "any", "interface{}"].includes(this.type(n) ?? "");
+          const pointer = nullable(n.left) &&
               n.right instanceof ConstExpr && n.right.value === 0
             ? n.left
-            : this.type(n.right)?.startsWith("*") &&
+            : nullable(n.right) &&
                 n.left instanceof ConstExpr && n.left.value === 0
             ? n.right
             : undefined;
@@ -362,11 +420,16 @@ export class GoCodeGenerator implements CodeGenerator {
           ? this.generateExpression(n.expr)
           : `uintptr(${this.generateExpression(n.expr)})`;
         return `*(*${
-          goSourceType(n.typeInfo?.name)
+          this.sourceType(n.typeInfo?.name)
         })(unsafe.Pointer(${pointer}))`;
       }
       case AstKind.Call: {
         const n = node as CallExpr;
+        if (n.func === "__go_reslice" && n.args.length === 2) {
+          return `${this.generateExpression(n.args[0])}[:${
+            this.generateExpression(n.args[1])
+          }]`;
+        }
         return `${
           n.callee
             ? renderCallCallee(n.callee, (e) => this.generateExpression(e))
@@ -376,7 +439,7 @@ export class GoCodeGenerator implements CodeGenerator {
             this.coerce(
               a,
               n.parameterTypes?.[i]
-                ? goSourceType(n.parameterTypes[i].name)
+                ? this.sourceType(n.parameterTypes[i].name)
                 : undefined,
             )
           ).join(", ")
@@ -384,9 +447,12 @@ export class GoCodeGenerator implements CodeGenerator {
       }
       case AstKind.Cast: {
         const n = node as CastExpr;
-        const type = goSourceType(n.toType.name);
+        const type = this.sourceType(n.toType.name);
         if (type === "bool") return this.coerce(n.expr, type);
         if (type.startsWith("*")) {
+          if (n.expr instanceof ConstExpr && n.expr.value === 0) {
+            return `(${type})(nil)`;
+          }
           const value = this.generateExpression(n.expr);
           return `(${type})(unsafe.Pointer(${
             this.type(n.expr)?.startsWith("*") ? value : `uintptr(${value})`
@@ -402,21 +468,66 @@ export class GoCodeGenerator implements CodeGenerator {
         const n = node as ConditionalExpr,
           type = this.type(n) ?? this.type(n.whenTrue) ??
             this.type(n.whenFalse) ?? "int64";
-        return `func() ${type} { if ${this.condition(n.condition)} { return ${
-          this.coerce(n.whenTrue, type)
-        } }; return ${this.coerce(n.whenFalse, type)} }()`;
+        return `func() ${type} {\n\tif ${
+          this.condition(n.condition)
+        } {\n\t\treturn ${this.coerce(n.whenTrue, type)}\n\t}\n\treturn ${
+          this.coerce(n.whenFalse, type)
+        }\n}()`;
       }
       case AstKind.MemberAccess: {
         const n = node as MemberAccessExpr;
-        return `(${this.generateExpression(n.object)}).${
-          goIdentifier(n.member)
-        }`;
+        const object = this.generateExpression(n.object);
+        return `${
+          n.object instanceof VarRefExpr ||
+            n.object instanceof MemberAccessExpr ||
+            n.object instanceof CallExpr || n.object instanceof ArrayAccessExpr
+            ? object
+            : `(${object})`
+        }.${goIdentifier(n.member)}`;
       }
       case AstKind.ArrayAccess: {
         const n = node as ArrayAccessExpr;
         return `${this.generateExpression(n.array)}[${
           this.generateExpression(n.index)
         }]`;
+      }
+      case AstKind.Tuple:
+        return (node as TupleExpr).values.map((v) => this.generateExpression(v))
+          .join(", ");
+      case AstKind.Composite: {
+        const n = node as CompositeExpr,
+          type = this.sourceType(n.typeInfo.name);
+        if (n.rawWords) {
+          return `*(*${type})(unsafe.Pointer(&[${n.fields.length}]uintptr{${
+            n.fields.map((f) => `uintptr(${this.generateExpression(f.value)})`)
+              .join(", ")
+          }}))`;
+        }
+        return `${type}{${
+          n.fields.map((f) =>
+            (f.name ? goIdentifier(f.name) + ": " : "") +
+            this.coerce(f.value, this.type(f.value))
+          ).join(", ")
+        }}`;
+      }
+      case AstKind.AbiProjection: {
+        const n = node as AbiProjectionExpr,
+          value = this.generateExpression(n.value);
+        if (n.representation === "string") {
+          const text = n.sourceType === "string" ? value : `string(${value})`;
+          return n.word === 0
+            ? `uint64(uintptr(unsafe.Pointer(unsafe.StringData(${text}))))`
+            : `uint64(len(${value}))`;
+        }
+        if (n.representation === "slice") {
+          return n.word === 0
+            ? `uint64(uintptr(unsafe.Pointer(unsafe.SliceData(${value}))))`
+            : `uint64(${n.word === 1 ? "len" : "cap"}(${value}))`;
+        }
+        if (n.representation === "box") {
+          return `uint64(uintptr(unsafe.Pointer(&${value})))`;
+        }
+        return `uint64((*[2]uintptr)(unsafe.Pointer(&${value}))[${n.word}])`;
       }
       default:
         return `unresolved_${AstKind[node.kind]}()`;

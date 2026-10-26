@@ -275,6 +275,8 @@ export interface FunctionParameter {
 export interface FunctionType extends TypeDescriptor {
   kind: TypeKind.Function;
   returnType: TypeDescriptor;
+  /** Source results occupying independently assigned ABI values. */
+  returnTypes?: TypeDescriptor[];
   parameters: FunctionParameter[];
   callConv?: CallingConvention;
 }

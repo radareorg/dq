@@ -78,6 +78,9 @@ export function goSourceType(raw?: string): string {
   if (name.startsWith("*")) {
     return "*" + (goSourceType(name.slice(1)) || "byte");
   }
+  if (/^(?:[\w-]+\/)*[\w]+\.[\w]+(?:\[.*\])?$/.test(name)) {
+    return name.replace(/(?:[\w-]+\/)+([\w]+)\./g, "$1.");
+  }
   const shape = parseCTypeShape(name);
   if (!shape) return goIdentifier(name);
   let result = TYPES[shape.constFreeBase] ?? goIdentifier(shape.constFreeBase);

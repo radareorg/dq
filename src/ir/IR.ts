@@ -6,6 +6,8 @@ import {
   type IntegerSemantics,
   integerSemantics,
 } from "./IntegerSemantics.ts";
+import type { AstNode, ExprNode } from "../ast/HighLevelAST.ts";
+import type { GoSignature } from "../semantics/GoMetadata.ts";
 //  INTERMEDIATE REPRESENTATION (IR) LAYER
 // -----------------------------------------------------------------------------
 //  Defines the core IR data structures: operands, expressions, instructions,
@@ -179,6 +181,19 @@ export abstract class IRExpression {
   integer?: IntegerSemantics;
   address?: AddressSemantics;
   abstract toString(): string;
+}
+
+/** A source value established by a language ABI adapter, frozen at its producer. */
+export class SourceValueExpression extends IRExpression {
+  constructor(
+    public value: ExprNode,
+    public sourceNames: readonly string[] = [],
+  ) {
+    super();
+  }
+  toString(): string {
+    return `source(${this.value.toString()})`;
+  }
 }
 
 /** Constant expression */
@@ -420,8 +435,13 @@ export class OpaqueValueExpression extends IRExpression {
 //  INSTRUCTIONS
 // -----------------------------------------------------------------------------
 export class IRInstruction {
+  sourceResultNames?: readonly string[];
+  callTarget?: string;
+  callTargetAddr?: number;
   jump?: number;
   fail?: number;
+  sourceStatement?: AstNode;
+  sourceReturn?: ExprNode;
   readonly id: string;
   // optional original mnemonic string from disassembly (lowercased)
   public mnemonic?: string;
@@ -570,6 +590,8 @@ export interface IRExceptionHandler {
 }
 
 export class IRFunction {
+  sourceRegisters?: ReadonlyMap<number, ReadonlyMap<string, ExprNode>>;
+  goSignature?: GoSignature;
   /** Evidence about analysis boundaries or lifting that should reach the reader. */
   diagnostics: string[] = [];
   basicBlocks: Map<Addr, IRBasicBlock> = new Map();
@@ -581,6 +603,8 @@ export class IRFunction {
     addr?: Addr;
     /** An explicit lifter temporary, not a recovered machine stack slot. */
     synthetic?: boolean;
+    /** A source value captured by a language ABI adapter. */
+    sourceValue?: boolean;
   }> = [];
   args: Array<{ name: string; type: TypeInfo; ref?: string }> = [];
   /** ABI register carrying the first/scalar return value, when known. */

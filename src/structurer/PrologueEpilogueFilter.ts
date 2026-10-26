@@ -2053,6 +2053,7 @@ export class PrologueEpilogueFilter {
     }
     return (
       stmt.kind === AstKind.Return ||
+      stmt.kind === AstKind.TupleAssignment ||
       stmt.kind === AstKind.Throw ||
       stmt.kind === AstKind.Break ||
       stmt.kind === AstKind.Continue ||
@@ -2598,6 +2599,15 @@ export class PrologueEpilogueFilter {
    * target itself. Anything reading OTHER variables is preserved.
    */
   private isRemovableDeadValue(value: AstNode, target: string): boolean {
+    if (
+      someAst(
+        value,
+        (n) =>
+          [AstKind.AbiProjection, AstKind.Composite, AstKind.Tuple].includes(
+            n.kind,
+          ),
+      ) && !containsObservableEffect(value)
+    ) return true;
     if (value.kind === AstKind.Const || value.kind === AstKind.EnumConst) {
       return true;
     }

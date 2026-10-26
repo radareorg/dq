@@ -54,6 +54,9 @@ export class R2Exporter {
    * Export all metadata for a function: rename, signature, variables, comments
    */
   exportFunction(fn: FunctionNode): void {
+    // Source tuples and aggregate ABI parameters cannot be expressed by afs's
+    // single-result C prototype. Keep radare2's machine signature intact.
+    if (fn.signature.returnTypes !== undefined) return;
     const entry = fn.addrRange[0];
     const addrHex = `0x${entry.toString(16)}`;
 

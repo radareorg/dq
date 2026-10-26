@@ -19,6 +19,7 @@ import {
   ReturnNode,
   SwitchCase,
   SwitchNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
@@ -129,4 +130,34 @@ assert(
   "Go int follows target width rather than C int",
   goScalarType("int", 64)?.size === 64 &&
     goScalarType("int", 32)?.size === 32 && goScalarType("rune")?.size === 32,
+);
+
+const declarations = gen.generateFunction(
+  new FunctionNode(
+    r,
+    "main.locals",
+    {
+      parameters: [],
+      returnType: TypeInfo.integer(64),
+    } as any,
+    new BlockNode(r, [
+      new VariableDeclNode(r, "unused", TypeInfo.integer(64) as any),
+      new VariableDeclNode(
+        r,
+        "value",
+        TypeInfo.integer(64) as any,
+        new ConstExpr(r, 7),
+      ),
+      new VariableDeclNode(r, "written", TypeInfo.integer(64) as any),
+      new AssignmentNode(r, new VarRefExpr(r, "written"), new ConstExpr(r, 1)),
+      new ReturnNode(r, new VarRefExpr(r, "value")),
+    ]),
+  ),
+);
+assert(
+  "Go locals omit unused storage, declaration comments and unnecessary blank reads",
+  !declarations.includes("unused") && !declarations.includes("// value") &&
+    !declarations.includes("_ = value") &&
+    declarations.includes("_ = written") &&
+    declarations.includes("value = 7"),
 );

@@ -68,6 +68,10 @@ const FIELDS: Record<AstKind, readonly string[]> = {
   [AstKind.Deref]: ["expr"],
   [AstKind.Conditional]: ["condition", "whenTrue", "whenFalse"],
   [AstKind.EnumConst]: ["name", "enumName"],
+  [AstKind.Tuple]: ["values"],
+  [AstKind.Composite]: ["fields", "rawWords"],
+  [AstKind.AbiProjection]: ["value", "word", "sourceType", "representation"],
+  [AstKind.TupleAssignment]: ["targets", "value"],
 };
 
 const TYPE_FIELDS = [
@@ -83,6 +87,7 @@ const TYPE_FIELDS = [
   "underlying",
   "underlyingType",
   "returnType",
+  "returnTypes",
   "parameters",
   "fields",
   "values",
@@ -139,7 +144,9 @@ class ASTEncoder {
     this.types.push(out);
     for (const field of TYPE_FIELDS) {
       if (type[field] === undefined) continue;
-      out[field] = TYPE_REFS.has(field)
+      out[field] = field === "returnTypes"
+        ? type[field].map((t: any) => this.typeRef(t))
+        : TYPE_REFS.has(field)
         ? this.typeRef(type[field])
         : this.value(type[field], true);
     }
