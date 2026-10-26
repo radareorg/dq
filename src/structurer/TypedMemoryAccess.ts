@@ -458,7 +458,10 @@ function rewriteExprs(
   }
   if (node.kind === AstKind.Deref) {
     const converted = convertDeref(node as MemExpr, layouts, list, stmtIdx);
-    if (converted) return converted;
+    if (converted) {
+      converted.integer = (node as MemExpr).integer;
+      return converted;
+    }
   }
   return node;
 }

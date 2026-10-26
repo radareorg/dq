@@ -759,12 +759,14 @@ export class AstFixup {
               operands[1],
             );
             if (index === undefined) return expression;
-            return new ArrayAccessExpr(
+            const element = new ArrayAccessExpr(
               expression.addrRange,
               operands[0],
               index,
               expression.typeInfo,
             );
+            element.integer = expression.integer;
+            return element;
           }
         }
       }

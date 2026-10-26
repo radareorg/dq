@@ -18,6 +18,16 @@ async function run(command: string, args: string[]): Promise<string> {
 }
 const samples = [
   {
+    name: "unsigned_char_load",
+    arch: "x86",
+    bits: "64",
+    cc: "amd64",
+    bytes: "0fb60437c3",
+    signature: "uint32_t unsigned_char_load(const char *base, uint64_t index)",
+    check:
+      "unsigned_char_load((const char *)buffer, i) == ((const uint8_t *)buffer)[i]",
+  },
+  {
     name: "word_advance",
     arch: "x86",
     bits: "64",

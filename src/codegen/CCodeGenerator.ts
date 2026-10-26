@@ -418,8 +418,6 @@ ${pad}}`;
       }
       case AstKind.Binary: {
         const n = node as BinaryExpr;
-        const machine = this.integerC.binary(n);
-        if (machine !== undefined) return machine;
         const hardware = n.left instanceof MemExpr
           ? n.left.hardwareRegister
           : undefined;
@@ -447,6 +445,8 @@ ${pad}}`;
             } ${n.op} ${rhs})`;
           }
         }
+        const machine = this.integerC.binary(n);
+        if (machine !== undefined) return machine;
         const special = this.generateSpecialBinary(n, indentLevel);
         if (special !== undefined) return special;
         const bitwise = [
@@ -530,13 +530,35 @@ ${pad}}`;
   protected generateValue(node: AstNode, type: any, indent: number): string {
     const target = parseCTypeShape(type?.name);
     const source = parseCTypeShape(node.typeInfo?.name);
-    if (source?.pointerDepth && target?.scalar?.category === "integer") {
+    if (
+      source?.pointerDepth && !target?.pointerDepth &&
+      target?.scalar?.category === "integer"
+    ) {
       return `(${type.name})(uintptr_t)${
         this.generateExpression(node, indent)
       }`;
     }
-    if (target?.pointerDepth && node instanceof ExprNode && node.address) {
+    const integerAddress = node instanceof BinaryExpr ||
+      node instanceof CastExpr && node.registerTruncation ||
+      node instanceof VarRefExpr &&
+        parseCTypeShape(this.storageTypes.get(node.name)?.name)?.scalar
+            ?.category === "integer";
+    if (
+      target?.pointerDepth && node instanceof ExprNode && node.address &&
+      integerAddress
+    ) {
       return `(${type.name})(uintptr_t)${
+        this.generateExpression(node, indent)
+      }`;
+    }
+    if (
+      node instanceof ExprNode && node.integer && !node.integer.signed &&
+      target?.scalar?.category === "integer" &&
+      target.scalar.bits > node.integer.bits &&
+      [8, 16, 32].includes(node.integer.bits) && !source?.pointerDepth &&
+      !(node instanceof ConstExpr)
+    ) {
+      return `(uint${node.integer.bits}_t)${
         this.generateExpression(node, indent)
       }`;
     }
