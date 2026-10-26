@@ -50,6 +50,8 @@ const names = [
   "passString",
   "makePair",
   "consumePair",
+  "makeSingle",
+  "consumeSingle",
   "typedNil",
   "typedNilCheck",
   "previousResults",

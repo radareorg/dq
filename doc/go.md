@@ -66,10 +66,11 @@ explicit.
 
 ABIInternal recovery recursively assigns integer struct fields, strings, slices,
 interfaces, and zero/one-element arrays to ARM64 or AMD64 registers. Only
-complete layouts fitting the available register banks are used. A string becomes
-one parameter, a slice retains its length and capacity, and multiple results
-become a Go result list and a single tuple assignment at each call. Secondary
-results are preserved before generic cleanup can discard them. A source error's
+complete layouts fitting the available register banks are used. Structs retain
+their source type even when they fit in one register. A string becomes one
+parameter, a slice retains its length and capacity, and multiple results become
+a Go result list and a single tuple assignment at each call. Secondary results
+are preserved before generic cleanup can discard them. A source error's
 type-word test becomes `err != nil`; its data word is retained for returns and
 forwarding. Reentering a call in a loop invalidates substitutions that would
 otherwise replace older saved results with the call's new value.

@@ -6,6 +6,7 @@ import {
 import { inflateZlib } from "../src/utils/Inflate.ts";
 import {
   goAggregate,
+  goHasAggregate,
   goRegisterLayout,
   goSlots,
   goTypeInfo,
@@ -243,4 +244,25 @@ rejects(
   "truncated DWARF cannot supply a signature",
   () =>
     parseGoDebugInfo(new Uint8Array(info.slice(0, -2)), new Uint8Array(abbrev)),
+);
+
+const single = {
+  name: "main.Single",
+  size: 8,
+  kind: GoKind.Struct,
+  fields: [{
+    name: "N",
+    offset: 0,
+    type: { name: "int64", size: 8, kind: GoKind.Int64 },
+  }],
+};
+assert(
+  "one-register structs retain their source aggregate identity",
+  goHasAggregate({ name: "main.wrap", parameters: [], results: [single] }) &&
+    goSlots(single)?.length === 1,
+);
+assert(
+  "header kinds require the complete ABI header size",
+  goSlots({ name: "string", kind: GoKind.String, size: 8 }) === undefined &&
+    goSlots({ name: "[]byte", kind: GoKind.Slice, size: 16 }) === undefined,
 );

@@ -1,6 +1,7 @@
 package main
 
 type pair struct{ A, B int64 }
+type single struct{ N int64 }
 type parseFailure struct{ Input, Message string }
 
 func (e parseFailure) Error() string { return e.Message }
@@ -42,6 +43,12 @@ func makePair(n int64) pair { return pair{n, n + 2} }
 func consumePair(p pair) int64 { return p.A - p.B }
 
 //go:noinline
+func makeSingle(n int64) single { return single{n} }
+
+//go:noinline
+func consumeSingle(p single) int64 { return p.N + 3 }
+
+//go:noinline
 func typedNil() (int64, error) { return 7, (*nilFailure)(nil) }
 
 //go:noinline
@@ -78,4 +85,5 @@ func main() {
 	out, err := passBytes(b)
 	println(len(out), cap(out), err != nil, passString("a\x00λ"), typedNilCheck())
 	println(previousResults(8, 0), previousResults(8, -1), previousResults(0, 0))
+	println(consumeSingle(makeSingle(-8)), consumeSingle(makeSingle(11)))
 }

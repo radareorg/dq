@@ -41,8 +41,10 @@ export function goSlots(
     return [GoKind.Struct, GoKind.Array].includes(type.kind) ? [] : undefined;
   }
   if ([GoKind.Interface, GoKind.Slice, GoKind.String].includes(type.kind)) {
+    const words = type.kind === GoKind.Slice ? 3 : 2;
+    if (type.size !== words * 8) return undefined;
     return Array.from(
-      { length: type.kind === GoKind.Slice ? 3 : 2 },
+      { length: words },
       (_, word) => ({ type: uintptr, offset: offset + word * 8, path, word }),
     );
   }
@@ -112,12 +114,23 @@ export function goTypeInfo(type: GoType): TypeInfo {
   return goScalarType(type.name) ?? new TypeInfo(type.name, type.size * 8);
 }
 
+export function goIsAggregate(type: GoType): boolean {
+  return [
+    GoKind.Struct,
+    GoKind.Array,
+    GoKind.String,
+    GoKind.Slice,
+    GoKind.Interface,
+  ]
+    .includes(type.kind);
+}
+
 export function goHasAggregate(signature: GoSignature): boolean {
   return !signature.name.includes("[go.shape.") &&
     (signature.results.length > 1 ||
-      [...signature.parameters.map((p) => p.type), ...signature.results].some((
-        t,
-      ) => (goSlots(t)?.length ?? 0) > 1));
+      [...signature.parameters.map((p) => p.type), ...signature.results].some(
+        goIsAggregate,
+      ));
 }
 
 export function goValueWords(value: ExprNode, type: GoType): ExprNode[] {

@@ -59,6 +59,7 @@ import type { GoSignature, GoType } from "./GoMetadata.ts";
 import {
   goAggregate,
   goHasAggregate,
+  goIsAggregate,
   goRegisterLayout,
   goSlots,
   goTypeInfo,
@@ -464,7 +465,7 @@ export function recoverGoValues(
     if (
       inst.isReturn() && fn.goSignature &&
       (fn.goSignature.results.length > 1 ||
-        fn.goSignature.results.some((t) => (goSlots(t)?.length ?? 0) > 1))
+        fn.goSignature.results.some(goIsAggregate))
     ) {
       const results: ExprNode[] = [];
       let index = 0;
