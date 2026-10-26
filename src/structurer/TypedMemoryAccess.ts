@@ -452,6 +452,7 @@ function rewriteExprs(
     return node;
   }
   for (const key of Object.keys(node)) {
+    if (key === "integer" || key === "address") continue;
     if (key === "typeInfo" || key === "addrRange") continue;
     node[key] = rewriteExprs(node[key], layouts, list, stmtIdx);
   }

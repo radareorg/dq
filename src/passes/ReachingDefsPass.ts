@@ -637,6 +637,7 @@ export class ReachingDefsPass {
       return new UnaryOpExpression(
         expr.op,
         this.resolveKnownRegisters(expr.operand, regs, at),
+        expr.integer,
       );
     }
     if (expr instanceof BinaryOpExpression) {
@@ -644,6 +645,7 @@ export class ReachingDefsPass {
         expr.op,
         this.resolveKnownRegisters(expr.left, regs, at),
         this.resolveKnownRegisters(expr.right, regs, at),
+        expr.integer,
       );
     }
     if (expr instanceof ConditionalExpression) {
@@ -687,6 +689,7 @@ export class ReachingDefsPass {
         mr.typeInfo,
         mr.sizeUnit,
         mr.addressMask,
+        mr.address,
       );
       resolved.hardwareRegister = mr.hardwareRegister;
       return new MemoryExpression(resolved);

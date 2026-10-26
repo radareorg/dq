@@ -253,10 +253,10 @@ test("ESIL assignment folds a 64-bit shift", () => {
   if (!(expr instanceof AssignExpression)) throw new Error("assignment lost");
   assertConstant(expr.src, 1099511627776);
 });
-test("ESIL signed all-ones literal stays -1 under arithmetic", () => {
+test("ESIL all-ones retains its 64-bit bit pattern under arithmetic", () => {
   const expr = fold(new EsilParser().parse("0,0xffffffffffffffff,+,rax,=")!);
   if (!(expr instanceof AssignExpression)) throw new Error("assignment lost");
-  assertConstant(expr.src, -1);
+  assertConstant(expr.src, 0xffffffffffffffffn);
 });
 
 test("propagation preserves bigint values between instructions", () => {

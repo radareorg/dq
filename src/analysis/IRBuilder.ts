@@ -945,6 +945,7 @@ export class IRBuilder {
             node.memref.typeInfo,
             node.memref.sizeUnit,
             node.memref.addressMask,
+            node.memref.address,
           );
         }
       },
@@ -970,6 +971,7 @@ export class IRBuilder {
           mr.typeInfo,
           mr.sizeUnit,
           mr.addressMask,
+          mr.address,
         );
       }
     });
@@ -1182,7 +1184,7 @@ export class IRBuilder {
             ? foldIntegerUnary(expr.op, opnd.constant)
             : undefined;
           if (folded) return transformExpr(new ConstantExpression(folded));
-          return new UnaryOpExpression(expr.op, opnd);
+          return new UnaryOpExpression(expr.op, opnd, expr.integer);
         }
         if (expr instanceof BinaryOpExpression) {
           const left = transformExpr(expr.left, allowArithmetic);
@@ -1197,10 +1199,15 @@ export class IRBuilder {
               ].some((operation) => operation === expr.op)) &&
               left instanceof ConstantExpression &&
               right instanceof ConstantExpression
-            ? foldIntegerBinary(expr.op, left.constant, right.constant)
+            ? foldIntegerBinary(
+              expr.op,
+              left.constant,
+              right.constant,
+              expr.integer,
+            )
             : undefined;
           if (folded) return transformExpr(new ConstantExpression(folded));
-          return new BinaryOpExpression(expr.op, left, right);
+          return new BinaryOpExpression(expr.op, left, right, expr.integer);
         }
         if (expr instanceof ConstantExpression) {
           // maybe resolve to string if numeric

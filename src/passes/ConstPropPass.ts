@@ -239,6 +239,7 @@ export class ConstPropPass implements OptimizationPass {
           expr.op,
           expr.left.constant,
           expr.right.constant,
+          expr.integer,
         );
         return folded ? new ConstantExpression(folded) : expr;
       }

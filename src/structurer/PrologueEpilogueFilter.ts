@@ -953,6 +953,7 @@ export class PrologueEpilogueFilter {
     }
 
     for (const [key, value] of Object.entries(node)) {
+      if (key === "integer" || key === "address") continue;
       if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
         continue;
       }
@@ -1150,6 +1151,7 @@ export class PrologueEpilogueFilter {
     }
 
     for (const [key, value] of Object.entries(expr as any)) {
+      if (key === "integer" || key === "address") continue;
       if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
         continue;
       }

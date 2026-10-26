@@ -6,6 +6,7 @@
 // -----------------------------------------------------------------------------
 
 import { CodeGenerator, renderCallCallee } from "./codegen.ts";
+import { IntegerC } from "./IntegerC.ts";
 import { formatHintedInteger } from "../ir/IntegerFormat.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
@@ -55,6 +56,9 @@ const ADDR_TAGS = /\x01[0-9a-f]+\x02/g;
 export class CCodeGenerator implements CodeGenerator {
   private indentSize = 4;
   private hardwareDefinitions = new Map<string, string>();
+  private integerC = new IntegerC((expression) =>
+    this.generateExpression(expression, 0)
+  );
   protected currentReturnType?: TypeDescriptor;
   protected cArrayViews = true;
   /**
@@ -68,6 +72,7 @@ export class CCodeGenerator implements CodeGenerator {
 
   generateFunction(fn: FunctionNode): string {
     this.hardwareDefinitions.clear();
+    this.integerC.helpers.clear();
     // Signature
     const sig = fn.signature as FunctionType;
     this.currentReturnType = sig.returnType;
@@ -81,8 +86,11 @@ export class CCodeGenerator implements CodeGenerator {
     out += this.generateBlock(fn.body, 1);
 
     out += `}\n`;
-    return [...this.hardwareDefinitions.values()].join("\n") +
-      (this.hardwareDefinitions.size ? "\n\n" : "") + out;
+    const definitions = [
+      ...this.hardwareDefinitions.values(),
+      ...this.integerC.helpers.values(),
+    ];
+    return definitions.join("\n") + (definitions.length ? "\n\n" : "") + out;
   }
 
   protected parameterDeclaration(type: string, name: string): string {
@@ -319,10 +327,10 @@ ${pad}}`;
         const oneOnRight = right && right.kind === AstKind.Const &&
           String(right.value) === "1" && left && left.kind === AstKind.VarRef &&
           left.name === tname;
-        if (String(be.op) === "+") {
+        if (String(be.op) === "+" && !be.integer) {
           if (oneOnLeft || oneOnRight) return `${tname}++`;
         }
-        if (String(be.op) === "-") {
+        if (String(be.op) === "-" && !be.integer) {
           if (oneOnRight) return `${tname}--`;
         }
       }
@@ -387,6 +395,8 @@ ${pad}}`;
       }
       case AstKind.Unary: {
         const n = node as UnaryExpr;
+        const machine = this.integerC.unary(n);
+        if (machine !== undefined) return machine;
         if (String(n.op) === "&") {
           return `&${this.generateExpression(n.operand, indentLevel)}`;
         }
@@ -394,6 +404,8 @@ ${pad}}`;
       }
       case AstKind.Binary: {
         const n = node as BinaryExpr;
+        const machine = this.integerC.binary(n);
+        if (machine !== undefined) return machine;
         const hardware = n.left instanceof MemExpr
           ? n.left.hardwareRegister
           : undefined;

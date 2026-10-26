@@ -32,6 +32,10 @@ import {
   walkIRExpression,
 } from "../ir/IR.ts";
 import { Logger } from "../utils/Logger.ts";
+import {
+  type IntegerSemantics,
+  integerSemantics,
+} from "../ir/IntegerSemantics.ts";
 import { foldIntegerBinary } from "../ir/ConstantFolding.ts";
 
 // Helper predicates
@@ -631,7 +635,7 @@ export class EsilParser {
             throw Error("Invalid register load width");
           }
           const pointer = offset
-            ? new BinaryOpExpression(
+            ? this.integerBinary(
               BinaryOperator.Add,
               address,
               new ConstantExpression(new IRConstant(offset, 64)),
@@ -699,7 +703,7 @@ export class EsilParser {
         const dst = new MemoryExpression(
           this.createMemoryReference(addr, size),
         );
-        const result = new BinaryOpExpression(op, dst, val);
+        const result = this.integerBinary(op, dst, val);
         this.lastResult = result;
         this.lastResultUnknown = false;
         this.capturePendingValues(stack);
@@ -719,7 +723,7 @@ export class EsilParser {
         const dst = new MemoryExpression(
           this.createMemoryReference(addr, size),
         );
-        const result = new BinaryOpExpression(
+        const result = this.integerBinary(
           memoryIncAssign[1] === "++" ? BinaryOperator.Add : BinaryOperator.Sub,
           dst,
           new ConstantExpression(new IRConstant(1, 64)),
@@ -755,7 +759,7 @@ export class EsilParser {
         if (!dst || !src) {
           throw new Error("ESIL parse error: == requires 2 operands");
         }
-        this.lastResult = new BinaryOpExpression(BinaryOperator.Sub, dst, src);
+        this.lastResult = this.integerBinary(BinaryOperator.Sub, dst, src);
         this.lastResultUnknown = false;
         i++;
         continue;
@@ -826,7 +830,7 @@ export class EsilParser {
           throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
         }
         stack.push(
-          new BinaryOpExpression(
+          this.integerBinary(
             tk === "++" ? BinaryOperator.Add : BinaryOperator.Sub,
             value,
             new ConstantExpression(new IRConstant(1, 64)),
@@ -843,7 +847,7 @@ export class EsilParser {
         if (!dst) {
           throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
         }
-        const result = new BinaryOpExpression(
+        const result = this.integerBinary(
           tk === "++=" ? BinaryOperator.Add : BinaryOperator.Sub,
           dst,
           new ConstantExpression(new IRConstant(1, 64)),
@@ -893,7 +897,7 @@ export class EsilParser {
         if (!dst || !val) {
           throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
         }
-        const binExpr = new BinaryOpExpression(op, dst as IRExpression, val);
+        const binExpr = this.integerBinary(op, dst as IRExpression, val);
         this.lastResult = binExpr;
         this.lastResultUnknown = false;
         this.capturePendingValues(stack);
@@ -911,7 +915,7 @@ export class EsilParser {
           throw new Error("ESIL parse error: ~ requires 2 operands");
         }
         stack.push(
-          new BinaryOpExpression(BinaryOperator.SignExt, val, width),
+          this.integerBinary(BinaryOperator.SignExt, val, width),
         );
         i++;
         continue;
@@ -929,7 +933,7 @@ export class EsilParser {
         stack.push(
           new AssignExpression(
             dst as any,
-            new BinaryOpExpression(BinaryOperator.SignExt, dst, width) as any,
+            this.integerBinary(BinaryOperator.SignExt, dst, width) as any,
           ),
         );
         i++;
@@ -1047,16 +1051,22 @@ export class EsilParser {
         if (!left || !right) {
           throw new Error("ESIL parse error: L* requires 2 operands");
         }
-        const product = new BinaryOpExpression(BinaryOperator.Mul, left, right);
+        const product = this.integerBinary(
+          BinaryOperator.Mul,
+          left,
+          right,
+          integerSemantics(128),
+        );
         const width = Math.max(
           left instanceof RegisterExpression ? left.register.size : 64,
           right instanceof RegisterExpression ? right.register.size : 64,
         );
         stack.push(
-          new BinaryOpExpression(
+          this.integerBinary(
             BinaryOperator.Shr,
             product,
             new ConstantExpression(new IRConstant(width, 64)),
+            integerSemantics(128),
           ),
         );
         stack.push(product);
@@ -1074,7 +1084,7 @@ export class EsilParser {
         }
         stack.push(
           this.fullWidthMaskOperand(ESIL_TO_BINARY[tk], left, right) ??
-            new BinaryOpExpression(ESIL_TO_BINARY[tk], left, right),
+            this.integerBinary(ESIL_TO_BINARY[tk], left, right),
         );
         i++;
         continue;
@@ -1086,7 +1096,9 @@ export class EsilParser {
         if (!opnd) {
           throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
         }
-        stack.push(new UnaryOpExpression(ESIL_TO_UNARY[tk], opnd));
+        stack.push(
+          new UnaryOpExpression(ESIL_TO_UNARY[tk], opnd, integerSemantics(64)),
+        );
         i++;
         continue;
       }
@@ -1104,6 +1116,34 @@ export class EsilParser {
       this.unliftedTokens.push(tk);
       i++;
     }
+  }
+
+  private integerBinary(
+    op: string,
+    left: IRExpression,
+    right: IRExpression,
+    semantics?: IntegerSemantics,
+  ): BinaryOpExpression {
+    const signed = [
+      BinaryOperator.SDiv,
+      BinaryOperator.SMod,
+      BinaryOperator.Sar,
+      BinaryOperator.SignExt,
+    ].some((value) => value === op);
+    const operandBits =
+      [BinaryOperator.Sar, BinaryOperator.RotL, BinaryOperator.RotR].some(
+          (value) => value === op,
+        )
+        ? left instanceof RegisterExpression
+          ? Math.min(64, left.register.size)
+          : 64
+        : undefined;
+    return new BinaryOpExpression(
+      op,
+      left,
+      right,
+      semantics ?? integerSemantics(64, signed, operandBits),
+    );
   }
 
   /** Freeze evaluated stack values before an effect can change their inputs.
@@ -1173,10 +1213,15 @@ export class EsilParser {
           expr.op,
           snapshot(expr.left),
           snapshot(expr.right),
+          expr.integer,
         );
       }
       if (expr instanceof UnaryOpExpression) {
-        return new UnaryOpExpression(expr.op, snapshot(expr.operand));
+        return new UnaryOpExpression(
+          expr.op,
+          snapshot(expr.operand),
+          expr.integer,
+        );
       }
       if (expr instanceof ConversionExpression) {
         return new ConversionExpression(
@@ -1539,11 +1584,16 @@ export class EsilParser {
       const left = fold(expr.left), right = fold(expr.right);
       const value = left instanceof ConstantExpression &&
           right instanceof ConstantExpression
-        ? foldIntegerBinary(expr.op, left.constant, right.constant)
+        ? foldIntegerBinary(
+          expr.op,
+          left.constant,
+          right.constant,
+          expr.integer,
+        )
         : undefined;
       return value
         ? new ConstantExpression(value)
-        : new BinaryOpExpression(expr.op, left, right);
+        : new BinaryOpExpression(expr.op, left, right, expr.integer);
     };
     addrExpr = fold(addrExpr);
     const ref = (
@@ -1551,7 +1601,21 @@ export class EsilParser {
       offset = 0,
       index?: IRRegister,
       scale = 1,
-    ) => new IRMemoryRef(base, offset, index, scale, size, undefined, "bytes");
+    ) =>
+      new IRMemoryRef(
+        base,
+        offset,
+        index,
+        scale,
+        size,
+        undefined,
+        "bytes",
+        undefined,
+        {
+          bits: this.registerSizes?.get(this.pcName) ?? 64,
+          unit: "bytes",
+        },
+      );
 
     // ARM decoders wrap effective addresses to the pointer width. Keep the
     // affine address when every register fits that width; narrower masks

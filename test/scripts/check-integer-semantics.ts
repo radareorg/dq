@@ -1,0 +1,180 @@
+#!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
+// Synthesized instruction samples, never rebuilt over committed test binaries.
+const plugin = new URL("../../reflow.r2.js", import.meta.url).pathname;
+const directory = await Deno.makeTempDir({
+  prefix: "reflow-integer-semantics-",
+});
+const decoder = new TextDecoder();
+async function run(command: string, args: string[]): Promise<string> {
+  const result = await new Deno.Command(command, {
+    args,
+    stdout: "piped",
+    stderr: "piped",
+    signal: AbortSignal.timeout(30000),
+  }).output();
+  const output = decoder.decode(result.stdout);
+  if (!result.success) {
+    throw Error(`${decoder.decode(result.stderr)}\n${output}`);
+  }
+  return output;
+}
+interface Sample {
+  name: string;
+  bytes: string;
+  bits: 32 | 64;
+  args: string;
+  expected: string;
+}
+const samples: Sample[] = [
+  {
+    name: "add32",
+    bytes: "89f801f0c3",
+    bits: 32,
+    args: "int32_t a, int32_t b",
+    expected: "a + b",
+  },
+  {
+    name: "add64",
+    bytes: "4889f84801f0c3",
+    bits: 64,
+    args: "int64_t a, int64_t b",
+    expected: "a + b",
+  },
+  {
+    name: "mul16",
+    bytes: "6689f8660fafc60fb7c0c3",
+    bits: 32,
+    args: "uint16_t a, uint16_t b",
+    expected: "(uint16_t)((uint16_t)a * (uint64_t)(uint16_t)b)",
+  },
+  {
+    name: "shl32",
+    bytes: "89f889f1d3e0c3",
+    bits: 32,
+    args: "int32_t a, uint32_t b",
+    expected: "(uint32_t)a << (b & 31)",
+  },
+  {
+    name: "sar32",
+    bytes: "89f889f1d3f8c3",
+    bits: 32,
+    args: "int32_t a, uint32_t b",
+    expected:
+      "((uint32_t)a >> (b & 31)) | (((uint32_t)a & 0x80000000u) && (b & 31) ? (UINT32_MAX << (32 - (b & 31))) : 0)",
+  },
+  {
+    name: "rol32",
+    bytes: "89f889f1d3c0c3",
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected:
+      "((uint32_t)a << (b & 31)) | ((uint32_t)a >> ((32 - (b & 31)) & 31))",
+  },
+  {
+    name: "shr64",
+    bytes: "4889f889f148d3e8c3",
+    bits: 64,
+    args: "int64_t a, uint32_t b",
+    expected: "a >> (b & 63)",
+  },
+  {
+    name: "neg32",
+    bytes: "89f8f7d8c3",
+    bits: 32,
+    args: "int32_t a, uint32_t b",
+    expected: "0 - a",
+  },
+  {
+    name: "signed_less",
+    bytes: "39f70f9cc00fb6c0c3",
+    bits: 32,
+    args: "int32_t a, int32_t b",
+    expected: "(int32_t)a < (int32_t)b",
+  },
+  {
+    name: "unsigned_less",
+    bytes: "39f70f92c00fb6c0c3",
+    bits: 32,
+    args: "int32_t a, int32_t b",
+    expected: "(uint32_t)a < (uint32_t)b",
+  },
+];
+const failures: string[] = [];
+try {
+  for (const sample of samples) {
+    if (Deno.args.length && !Deno.args.includes(sample.name)) continue;
+    try {
+      const signature = `uint${sample.bits}_t ${sample.name}(${sample.args})`;
+      const code = await run(Deno.env.get("R2") || "r2", [
+        "-N",
+        "-w",
+        "-n",
+        "-a",
+        "x86",
+        "-b",
+        "64",
+        "-e",
+        "scr.color=0",
+        "-i",
+        plugin,
+        "-qc",
+        `wx ${sample.bytes};af;afc amd64;afs ${signature};pdq`,
+        "malloc://128",
+      ]);
+      await Deno.writeTextFile(
+        `${directory}/${sample.name}.c`,
+        `
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#define UT32_MAX UINT32_MAX
+#define UT64_MAX UINT64_MAX
+${code}
+int main(void) {
+  const uint64_t edges[] = {0,1,15,16,31,32,63,64,65,255,32768,65535,0x7fffffff,0x80000000,0xffffffff,INT64_MAX,UINT64_C(0x8000000000000000),UINT64_MAX};
+  uint64_t random = 0x531e8u;
+  for (unsigned i = 0; i < 274; i++) {
+    random = random * UINT64_C(6364136223846793005) + 1;
+    uint64_t a = i < 18 ? edges[i] : random;
+    for (unsigned j = 0; j < 18; j++) {
+      uint64_t b = edges[j];
+      uint${sample.bits}_t expected = (uint${sample.bits}_t)(${sample.expected});
+      uint${sample.bits}_t actual = ${sample.name}(a, b);
+      if (actual != expected) {
+        fprintf(stderr, "${sample.name}: a=%llx b=%llx expected=%llx actual=%llx\\n", (unsigned long long)a, (unsigned long long)b, (unsigned long long)expected, (unsigned long long)actual);
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+`,
+      );
+      for (const optimization of ["-O0", "-O2", "-O3"]) {
+        const executable = `${directory}/${sample.name}${optimization}`;
+        await run(Deno.env.get("CC") || "cc", [
+          "-std=c99",
+          optimization,
+          "-fsanitize=undefined",
+          "-fno-sanitize-recover=all",
+          "-Werror=int-conversion",
+          "-Werror=pointer-to-int-cast",
+          "-Werror=int-to-pointer-cast",
+          `${directory}/${sample.name}.c`,
+          "-o",
+          executable,
+        ]);
+        await run(executable, []);
+        console.log(
+          `PASS ${sample.name} ${optimization}: 4932 executions with UBSan`,
+        );
+      }
+    } catch (error) {
+      failures.push(sample.name);
+      console.error(`FAIL ${sample.name}: ${error}`);
+    }
+  }
+} finally {
+  await Deno.remove(directory, { recursive: true });
+}
+if (failures.length) throw Error(`failed: ${failures.join(", ")}`);

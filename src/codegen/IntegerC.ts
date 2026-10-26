@@ -1,0 +1,144 @@
+import {
+  BinaryExpr,
+  CastExpr,
+  ConstExpr,
+  ExprNode,
+  UnaryExpr,
+} from "../ast/HighLevelAST.ts";
+import { parseCTypeShape } from "../types/CTypeParser.ts";
+
+/** C lowering for machine bit vectors; never relies on signed overflow. */
+export class IntegerC {
+  readonly helpers = new Map<string, string>();
+  constructor(private render: (expression: ExprNode) => string) {}
+
+  private type(bits: number, signed = false): string {
+    const width = [8, 16, 32, 64, 128].find((width) => width >= bits) ?? 128;
+    return width === 128
+      ? signed ? "__int128_t" : "__uint128_t"
+      : `${signed ? "int" : "uint"}${width}_t`;
+  }
+
+  private unsigned(expression: ExprNode, bits: number): string {
+    const shape = parseCTypeShape(expression.typeInfo?.name);
+    let value = this.render(expression);
+    const storageBits = expression.integer?.bits ?? shape?.scalar?.bits;
+    // A signed source-level parameter can occupy an unsigned register view.
+    if (
+      storageBits && storageBits < bits && !shape?.scalar?.unsigned &&
+      !(expression instanceof ConstExpr) && !(expression instanceof CastExpr)
+    ) {
+      value = `(${this.type(storageBits)})${value}`;
+    }
+    return `(${this.type(bits)})${value}`;
+  }
+
+  private boundedCount(expression: ExprNode, bits: number): boolean {
+    if (expression instanceof ConstExpr) {
+      return typeof expression.value !== "string" &&
+        BigInt(expression.value) >= 0n &&
+        BigInt(expression.value) < BigInt(bits);
+    }
+    if (expression instanceof BinaryExpr && expression.op === "&") {
+      return [expression.left, expression.right].some((value) =>
+        value instanceof ConstExpr &&
+        typeof value.value !== "string" && BigInt(value.value) >= 0n &&
+        BigInt(value.value) < BigInt(bits)
+      );
+    }
+    return false;
+  }
+
+  unary(expression: UnaryExpr): string | undefined {
+    const type = expression.integer;
+    if (!type) return undefined;
+    if (expression.op === "-") {
+      return `((${this.type(type.bits)})0 - ${
+        this.unsigned(expression.operand, type.bits)
+      })`;
+    }
+    if (expression.op === "~") {
+      return `(~${this.unsigned(expression.operand, type.bits)})`;
+    }
+    return undefined;
+  }
+
+  binary(expression: BinaryExpr): string | undefined {
+    const type = expression.integer;
+    if (!type) return undefined;
+    const bits = type.bits, u = this.type(bits), s = this.type(bits, true);
+    const left = this.unsigned(expression.left, bits),
+      right = this.unsigned(expression.right, bits);
+    const op = String(expression.op);
+    if (
+      ["+", "-", "*", "&", "|", "^", "<", "<=", ">", ">=", "==", "!="].includes(
+        op,
+      )
+    ) {
+      const cast = type.signed && ["<", "<=", ">", ">="].includes(op);
+      return `(${cast ? `(${s})${left}` : left} ${op} ${
+        cast ? `(${s})${right}` : right
+      })`;
+    }
+    if (
+      ["<<", ">>", ">>>"].includes(op) &&
+      this.boundedCount(expression.right, bits)
+    ) {
+      return `(${left} ${op === ">>>" ? ">>" : op} ${
+        this.render(expression.right)
+      })`;
+    }
+    const operation = ({
+      "<<": "shl",
+      ">>": "shr",
+      ">>>": "shr",
+      asr: "sar",
+      rol: "rol",
+      ror: "ror",
+      "~/": "sdiv",
+      "~%": "smod",
+      "/": "div",
+      "%": "mod",
+      signext: "sext",
+    } as Record<string, string>)[op];
+    if (!operation) return undefined;
+    const period = type.operandBits ?? bits;
+    const name = `reflow_${operation}${bits}${
+      period !== bits ? `_${period}` : ""
+    }`;
+    let body: string;
+    const max = `((${u})-1)`;
+    if (operation === "shl" || operation === "shr") {
+      body = `return b >= ${bits} ? 0 : a ${
+        operation === "shl" ? "<<" : ">>"
+      } b;`;
+    } else if (operation === "sar") {
+      const input = this.type(period, true);
+      body =
+        `${s} value = (${s})(${input})a; return b >= ${bits} ? (value < 0 ? ${max} : 0) : (${u})(value >> b);`;
+    } else if (operation === "rol" || operation === "ror") {
+      body = `b %= ${period}; return (a ${
+        operation === "rol" ? "<<" : ">>"
+      } b) | (a ${
+        operation === "rol" ? ">>" : "<<"
+      } ((${period} - b) % ${period}));`;
+    } else if (operation === "sext") {
+      body =
+        `if (!b || b >= ${bits}) return a; ${u} sign = (${u})1 << (b - 1); return ((a & (${max} >> (${bits} - b))) ^ sign) - sign;`;
+    } else if (operation === "sdiv" || operation === "smod") {
+      body =
+        `${s} x = (${s})a, y = (${s})b; if (!y) return 0; if (a == ((${u})1 << ${
+          bits - 1
+        }) && y == -1) return ${
+          operation === "sdiv" ? "a" : "0"
+        }; return (${u})(x ${operation === "sdiv" ? "/" : "%"} y);`;
+    } else {
+      body = `return b ? a ${operation === "div" ? "/" : "%"} b : 0;`;
+    }
+    this.helpers.set(
+      name,
+      `static inline ${u} ${name}(${u} a, ${u} b) { ${body} }`,
+    );
+    return `${name}(${left}, ${right})`;
+  }
+}

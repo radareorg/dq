@@ -52,6 +52,8 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import { truncateInteger } from "../ast/Integer.ts";
+import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
 import { GlobalConfig } from "../utils/Config.ts";
@@ -847,13 +849,16 @@ export class InstructionMapper {
         if (this.readsRewrittenBefore(mapped, insts, j, e, idx)) {
           return this.ctx.exprMapper.mapOperand(dst.register);
         }
-        return this.resolveInPlaceUpdate(
+        const resolved = this.resolveInPlaceUpdate(
           mapped,
           dst.register,
           insts,
           j,
           allowCallResult,
         );
+        return resolved
+          ? truncateInteger(resolved, dst.register.size)
+          : resolved;
       }
     }
     return undefined;
@@ -946,13 +951,16 @@ export class InstructionMapper {
       arch.overlappingRegisters(dstName).has(read.name)
     );
     if (selfReads.length === 0) return mapped;
+    // Resolve the actual read view (AL/AX), not the wider destination (RAX).
+    const readName = selfReads[0].name;
+    if (selfReads.some((read) => read.name !== readName)) return mapped;
     const inner = this.returnExprMatchingRegister(
-      (candidate) => arch.registerWriteDefines(candidate, dstName),
+      (candidate) => arch.registerWriteDefines(candidate, readName),
       insts,
       idx,
       true,
       allowCallResult,
-      dstName,
+      readName,
     );
     const callIndex = inner instanceof CallExpr
       ? insts.findIndex((inst) => inst.addr === inner.addrRange[0])
@@ -969,7 +977,11 @@ export class InstructionMapper {
     }
     let result: AstNode = mapped;
     for (const name of new Set(selfReads.map((read) => read.name))) {
-      result = replaceVariableReads(result, name, () => inner);
+      result = replaceVariableReads(
+        result,
+        name,
+        () => truncateInteger(inner, arch.registerBitWidth(name)),
+      );
     }
     return result as ExprNode;
   }
@@ -1120,9 +1132,39 @@ export class InstructionMapper {
       : undefined;
     const trueReg = this.operandName(inst.operands?.[1]);
     const falseReg = this.operandName(inst.operands?.[2]) || dstReg;
-    if (!lifted && (!trueReg || !falseReg)) return undefined;
+    if (!lifted && !/^set[a-z]+$/.test(mnemonic) && (!trueReg || !falseReg)) {
+      return undefined;
+    }
     const condition = this.buildConditionFromRecentCmp(inst, code);
     if (!condition) return undefined;
+
+    if (/^set[a-z]+$/.test(mnemonic)) {
+      const signed = [
+        "l",
+        "lt",
+        "nge",
+        "le",
+        "ng",
+        "g",
+        "gt",
+        "nle",
+        "ge",
+        "nl",
+      ].includes(code);
+      condition.integer = integerSemantics(
+        condition.left.integer?.bits ?? condition.left.typeInfo?.size ?? 64,
+        signed,
+      );
+      return {
+        target: new VarRefExpr(range, dstReg),
+        value: new ConditionalExpr(
+          range,
+          condition,
+          new ConstExpr(range, 1),
+          new ConstExpr(range, 0),
+        ),
+      };
+    }
 
     const trueExpr = lifted
       ? this.ctx.exprMapper.mapExpr(lifted.whenTrue)
@@ -1139,6 +1181,8 @@ export class InstructionMapper {
   }
 
   private conditionalMoveCode(inst: IRInstruction): string | undefined {
+    const set = /^set([a-z]+)$/.exec(inst.mnemonic?.toLowerCase() ?? "");
+    if (set) return set[1];
     const structured = (inst as any).condCode;
     if (typeof structured === "string" && structured.length > 0) {
       return structured.toLowerCase();

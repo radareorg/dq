@@ -31,7 +31,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   EnumConstExpr,
-  type ExprNode,
+  ExprNode,
   MemberAccessExpr,
   MemExpr,
   UnaryExpr,
@@ -127,6 +127,15 @@ export class ExprMapper {
 
   /** Map IRExpression to AST ExprNode. */
   mapExpr(expr: IRExpression): any {
+    const mapped = this.mapValue(expr);
+    if (mapped instanceof ExprNode) {
+      mapped.integer = expr.integer;
+      mapped.address = expr.address;
+    }
+    return mapped;
+  }
+
+  private mapValue(expr: IRExpression): any {
     const range: AddrRange = [0, 0];
     // Be defensive around IR produced by older/custom lifters: memory
     // operands used directly as expressions are dereferences, never string
@@ -558,7 +567,7 @@ export class ExprMapper {
       return this.mapExpr(new MemoryExpression(op));
     }
     if (op instanceof IRRegister) {
-      return this.mapRegister(op, [0, 0] as AddrRange);
+      return this.mapExpr(new RegisterExpression(op));
     }
     if (op instanceof IRConstant) {
       const cfString = this.cfStringLiteral(op.value, op.typeInfo);

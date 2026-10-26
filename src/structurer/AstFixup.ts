@@ -2,6 +2,7 @@
 // Extracted from Structurer.ts - handles AST post-processing and fixups
 
 import { TypeInfo } from "../ir/IR.ts";
+import { truncateInteger } from "../ast/Integer.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -217,7 +218,13 @@ export class AstFixup {
                       node instanceof MemExpr && !!node.hardwareRegister,
                   )
                 ) values.delete(alias);
-                else values.set(alias, assignment.value);
+                else {values.set(
+                    alias,
+                    truncateInteger(
+                      assignment.value as ExprNode,
+                      arch.registerBitWidth(name),
+                    ),
+                  );}
               }
             }
           } else {
@@ -393,6 +400,7 @@ export class AstFixup {
         return node;
       }
       for (const key of Object.keys(node)) {
+        if (key === "integer" || key === "address") continue;
         const value = (node as any)[key];
         if (value && typeof value === "object") {
           (node as any)[key] = rewrite(value);
@@ -542,6 +550,7 @@ export class AstFixup {
         return node;
       }
       for (const [key, value] of Object.entries(node)) {
+        if (key === "integer" || key === "address") continue;
         if (
           key === "kind" || key === "addrRange" || key === "typeInfo" ||
           key === "annotation"
@@ -568,6 +577,7 @@ export class AstFixup {
         }
       }
       for (const [key, value] of Object.entries(node)) {
+        if (key === "integer" || key === "address") continue;
         if (key === "addrRange" || key === "typeInfo") continue;
         if (value && typeof value === "object") assignedRegisters(value, out);
       }
@@ -941,6 +951,7 @@ export class AstFixup {
       if (!node || typeof node !== "object") return 0;
       let count = 0;
       for (const [key, value] of Object.entries(node)) {
+        if (key === "integer" || key === "address") continue;
         if (key === "typeInfo" || key === "addrRange" || key === "annotation") {
           continue;
         }
@@ -1375,6 +1386,7 @@ export class AstFixup {
         return;
       }
       for (const [key, value] of Object.entries(node)) {
+        if (key === "integer" || key === "address") continue;
         if (key === "typeInfo" || key === "addrRange" || key === "annotation") {
           continue;
         }

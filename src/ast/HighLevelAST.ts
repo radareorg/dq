@@ -7,6 +7,10 @@
 // -----------------------------------------------------------------------------
 
 import { Addr, type TypeInfo } from "../ir/IR.ts";
+import type {
+  AddressSemantics,
+  IntegerSemantics,
+} from "../ir/IntegerSemantics.ts";
 import {
   ArrayType,
   BinaryOperator,
@@ -420,6 +424,8 @@ export function labelNameForAddr(addr: number): string {
 //  EXPRESSIONS
 // -----------------------------------------------------------------------------
 export abstract class ExprNode extends AstNode {
+  integer?: IntegerSemantics;
+  address?: AddressSemantics;
   abstract override readonly kind: AstKind;
   override accept<V extends AstVisitor>(v: V): any {
     return super.accept(v);
@@ -437,7 +443,7 @@ export function cloneAst<T>(node: T): T {
   const copy = Object.create(Object.getPrototypeOf(node));
   for (const [key, value] of Object.entries(node as object)) {
     copy[key] = key === "typeInfo" || key === "addrRange" || key === "toType" ||
-        key === "typeDesc"
+        key === "typeDesc" || key === "integer" || key === "address"
       ? value
       : cloneAst(value);
   }
