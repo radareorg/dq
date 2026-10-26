@@ -1158,6 +1158,10 @@ export class TypePropagator {
     }
     if (expr instanceof UnaryExpr) {
       const ot = this.inferExpr(expr.operand);
+      if (String(expr.op) === "&") {
+        expr.address = { bits: this.pointerBits(), unit: "bytes" };
+        return expr.typeInfo = TypeInfo.pointer(ot);
+      }
       // Logical negation yields a boolean regardless of its operand's type.
       if (String(expr.op) === "!") {
         return expr.typeInfo = TypeInfo.boolean() as any;

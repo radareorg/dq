@@ -6,6 +6,78 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { integerSemantics } from "../ir/IntegerSemantics.ts";
+import { TypeInfo } from "../ir/IR.ts";
+
+/** A byte-addressed pointer plus an element-scaled index. */
+export function indexedByteAddress(
+  expression: ExprNode,
+  elementBytes: number,
+): { base: ExprNode; index: ExprNode } | undefined {
+  const stripAddress = (node: ExprNode): ExprNode =>
+    node instanceof CastExpr && node.registerTruncation && node.address
+      ? stripAddress(node.expr)
+      : node;
+  const sum = stripAddress(expression);
+  if (!(sum instanceof BinaryExpr) || sum.op !== BinaryOperator.Add) return;
+  const pointer = (node: ExprNode) =>
+    node.address || parseCTypeShape(node.typeInfo?.name)?.pointerDepth;
+  const base = pointer(sum.left)
+    ? sum.left
+    : pointer(sum.right)
+    ? sum.right
+    : undefined;
+  if (!base) return;
+  let offset = base === sum.left ? sum.right : sum.left;
+  let truncatedBits: number | undefined;
+  if (offset instanceof CastExpr && offset.registerTruncation) {
+    truncatedBits = offset.integer?.bits;
+    offset = offset.expr;
+  }
+  if (!(offset instanceof BinaryExpr)) return;
+  let index: ExprNode;
+  const constant = offset.right;
+  if (!(constant instanceof ConstExpr) || typeof constant.value !== "number") {
+    return;
+  }
+  if (
+    offset.op === BinaryOperator.Shl &&
+    Number.isInteger(constant.value) && constant.value >= 0 &&
+    constant.value <= 3 && 2 ** constant.value === elementBytes
+  ) index = offset.left;
+  else if (
+    offset.op === BinaryOperator.Mul && constant.value === elementBytes
+  ) index = offset.left;
+  else return;
+  if (truncatedBits) {
+    // A 32-bit write of (index << 2) discards the top two index bits.
+    // Keep that modulo operation when recovering the element subscript.
+    const mask = (1n << BigInt(truncatedBits)) / BigInt(elementBytes) - 1n;
+    const masked = new BinaryExpr(
+      offset.addrRange,
+      BinaryOperator.And,
+      index,
+      new ConstExpr(
+        offset.addrRange,
+        (mask <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(mask) : mask) as any,
+      ),
+    );
+    masked.integer = integerSemantics(truncatedBits);
+    index = masked;
+  } else if (
+    index instanceof VarRefExpr && index.integer && !index.integer.signed &&
+    !parseCTypeShape(index.typeInfo?.name)?.scalar?.unsigned
+  ) {
+    // A signed source parameter may carry an unsigned machine register view.
+    index = new CastExpr(
+      index.addrRange,
+      TypeInfo.integer(index.integer.bits, false) as any,
+      index,
+    );
+  }
+  return { base: stripAddress(base), index };
+}
 
 /** Recover a byte offset without guessing a pointee or struct layout. */
 export function constantByteAddress(

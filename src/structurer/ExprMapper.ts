@@ -1204,7 +1204,8 @@ export class ExprMapper {
   private isCleanSymbolName(name: string): boolean {
     // C++ symbols keep their qualified form (vtable.geometry::Rectangle.0);
     // each language renderer normalizes identifiers on output.
-    return /^[A-Za-z_][A-Za-z0-9_.:]*$/.test(name) && !/:{3,}/.test(name);
+    return /^[A-Za-z_][A-Za-z0-9_.:]*$/.test(name) && !/:{3,}/.test(name) &&
+      !this.archModel().isRegister(name);
   }
 
   private nameForAddress(

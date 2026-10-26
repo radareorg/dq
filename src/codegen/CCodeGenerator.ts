@@ -11,7 +11,10 @@ import { IntegerC } from "./IntegerC.ts";
 import { formatHintedInteger } from "../ir/IntegerFormat.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
-import { constantByteAddress } from "../semantics/MemoryAddress.ts";
+import {
+  constantByteAddress,
+  indexedByteAddress,
+} from "../semantics/MemoryAddress.ts";
 import {
   isRegisterCallTarget,
   symbolToCIdentifier,
@@ -503,6 +506,17 @@ ${pad}}`;
         }
         const inner = this.generateExpression(n.expr, indentLevel);
         const bits = (n.typeInfo as any)?.size;
+        const indexed = this.cArrayViews && [8, 16, 32, 64].includes(bits)
+          ? indexedByteAddress(n.expr, bits / 8)
+          : undefined;
+        if (indexed) {
+          const elementType = /^(?:float|double)$/.test(n.typeInfo?.name || "")
+            ? n.typeInfo.name
+            : `uint${bits}_t`;
+          return `((${elementType} *)${
+            this.generateExpression(indexed.base, indentLevel)
+          })[${this.generateExpression(indexed.index, indentLevel)}]`;
+        }
         const address = constantByteAddress(n.expr);
         if (
           this.cArrayViews && address &&
@@ -544,7 +558,11 @@ ${pad}}`;
       target?.scalar?.category === "integer"
     ) {
       const value = this.generateExpression(node, indent);
-      return this.showCasts() ? `(${type.name})(uintptr_t)${value}` : value;
+      return this.showCasts()
+        ? type.name === "uintptr_t"
+          ? `(uintptr_t)${value}`
+          : `(${type.name})(uintptr_t)${value}`
+        : value;
     }
     const integerAddress = node instanceof BinaryExpr ||
       node instanceof CastExpr && node.registerTruncation ||
