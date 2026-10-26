@@ -414,7 +414,14 @@ export const sparcDelayAdapter: DelayedTransferAdapter = {
         return { ...base, kind: "call", target, callStorage };
       }
       if (rd !== 0) return undefined;
-      return { ...base, kind: returning ? "return" : "branch", target };
+      return {
+        ...base,
+        kind: returning ? "return" : "branch",
+        target,
+        ...(returning
+          ? { returnAddressBias: 8, returnAddressRegister: registers[rs1] }
+          : {}),
+      };
     }
     return undefined;
   },

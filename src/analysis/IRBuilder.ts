@@ -1,4 +1,5 @@
 import { liftFirmwareInstruction } from "../semantics/Firmware.ts";
+import { recoverRegisterReturns } from "./RegisterReturns.ts";
 import { liftBpfBranch } from "../semantics/Bpf.ts";
 import {
   isStm8,
@@ -223,6 +224,7 @@ export class IRBuilder {
     addr: number,
     callconv: string,
   ): IRFunction {
+    this.arch.setTemporaryRegisters([]);
     // Seed return type from the session's existing signature (afsj).
     // An unknown return is null; inference can refine the display default
     // without replacing an explicitly declared void return.
@@ -414,6 +416,27 @@ export class IRBuilder {
         if (firmwareEffect) {
           inst.expr = firmwareEffect;
           if (firmwareEffect.terminates) inst.opcode = IROpcode.Ret;
+        } else if (
+          !managedInstructions && inst.isReturn() && !delayLift &&
+          insInfo.esil && !insInfo.delay
+        ) {
+          // Preserve direct register-to-PC transfers even when r2 classifies
+          // them as returns. A function can have replaced its link register.
+          const lift = this.esil.liftAll(insInfo.esil, inst.addr);
+          if (lift.complete) {
+            inst.expr = lift.effects.find((effect) =>
+              effect instanceof AssignExpression &&
+              effect.dst instanceof RegisterExpression &&
+              this.arch.isProgramCounter(effect.dst.register.name) &&
+              effect.src instanceof RegisterExpression
+            );
+            if (
+              inst.expr instanceof AssignExpression &&
+              inst.expr.src instanceof RegisterExpression
+            ) {
+              inst.returnAddressRegister = inst.expr.src.register.name;
+            }
+          }
         } else if (stm8Multiply) {
           // Keep the fallback branch flags synchronized even when r2 supplies ESIL.
           inst.exprs = stm8Multiply;
@@ -470,8 +493,7 @@ export class IRBuilder {
             ).filter((effect) =>
               !(effect instanceof AssignExpression &&
                 effect.dst instanceof RegisterExpression &&
-                this.arch.isZeroRegister(effect.dst.register.name) &&
-                effect.src instanceof ConstantExpression)
+                this.arch.isZeroRegister(effect.dst.register.name))
             );
             // ARM literal loads read a constant pool through PC, rather than
             // mutable application memory. Use the decoder's exact pool address.
@@ -662,6 +684,7 @@ export class IRBuilder {
     // Post-process the IR to resolve memory references and control flow
     this.resolveFixedRegisterReads(fn);
     this.postProcessIR(fn);
+    if (!managedInstructions) recoverRegisterReturns(fn, this.arch);
     const returns = [...fn.basicBlocks.values()].flatMap((block) =>
       block.instructions.filter((inst) => inst.isReturn())
     );

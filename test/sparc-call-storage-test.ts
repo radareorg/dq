@@ -264,7 +264,9 @@ for (const enabled of [false, true]) {
     );
     let call: CallExpr | undefined;
     walkAst(ast, (node) => {
-      if (node instanceof CallExpr) call = node;
+      if (node instanceof CallExpr && node.callKind !== "system-effect") {
+        call = node;
+      }
     });
     const code = new CCodeGenerator(false).generateFunction(ast);
     assert(

@@ -336,7 +336,7 @@ export class ConversionExpression extends IRExpression {
 /** An observable CPU operation, rendered as an intrinsic rather than an ABI call. */
 export class SystemEffectExpression extends IRExpression {
   constructor(
-    public architecture: "v850" | "stm8",
+    public architecture: "v850" | "stm8" | "control",
     public operation:
       | "irq-disable"
       | "irq-enable"
@@ -345,7 +345,8 @@ export class SystemEffectExpression extends IRExpression {
       | "reti"
       | "eiret"
       | "feret"
-      | "iret",
+      | "iret"
+      | "indirect-jump",
     public clobbers: readonly string[] | "all",
     public operands: IRExpression[] = [],
   ) {
@@ -357,7 +358,9 @@ export class SystemEffectExpression extends IRExpression {
   }
 
   get terminates(): boolean {
-    return ["reti", "eiret", "feret", "iret"].includes(this.operation);
+    return ["reti", "eiret", "feret", "iret", "indirect-jump"].includes(
+      this.operation,
+    );
   }
 
   toString(): string {
@@ -433,6 +436,9 @@ export class IRInstruction {
   public branchPredicate?: IRRegister;
   /** A callee value sampled before intervening architectural slot effects. */
   public sampledCallee?: IRExpression;
+  /** Adapter-proven displacement from a saved link value to its continuation. */
+  public returnAddressBias?: number;
+  public returnAddressRegister?: string;
   /** Per-call ABI candidate storage; argument registers do not imply arity. */
   /** Proven kernel ABI writes; absent means the transition remains fully opaque. */
   public syscallClobbers?: readonly string[];

@@ -33,6 +33,8 @@ export interface DelayedTransferFact {
   target: IRExpression;
   /** Required for arithmetic targets whose address width the adapter proves. */
   targetWidth?: number;
+  returnAddressBias?: number;
+  returnAddressRegister?: string;
   predicate?: IRExpression;
   /** Link-register or other architectural effects, after sampling inputs. */
   before: IRExpression[];
@@ -276,6 +278,13 @@ export class DelayedControlFlow {
       if (!fact) {
         ordered.push(inst);
         continue;
+      }
+      inst.returnAddressBias = fact.returnAddressBias;
+      if (fact.kind === "return") {
+        inst.returnAddressRegister = fact.returnAddressRegister ??
+          (fact.target instanceof RegisterExpression
+            ? fact.target.register.name
+            : undefined);
       }
       const slots = block.instructions.slice(
         i + 1,

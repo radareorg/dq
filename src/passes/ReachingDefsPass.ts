@@ -68,10 +68,14 @@ export class ReachingDefsPass {
   private callsPreserveRegisters = false;
   private nativeRegisterViews = true;
 
-  constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
+  constructor(
+    private arch: ArchModel = ArchModel.fromRegisterProfile(),
+    private includeLinkRegisters = false,
+  ) {}
 
   private isTrackedRegister(name: string): boolean {
-    return this.arch.isGeneralPurposeRegister(name);
+    return this.arch.isGeneralPurposeRegister(name) ||
+      this.includeLinkRegisters && this.arch.isLinkRegister(name);
   }
 
   // Facts describe the complete physical value under its widest alias.

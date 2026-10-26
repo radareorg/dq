@@ -156,6 +156,95 @@ int main(void) {
   console.log(
     "PASS V850 signed immediates never generate malformed address queries",
   );
+  // A return-classified opcode can transfer to a replacement link value.
+  for (
+    const [arch, hex, link] of [
+      ["v850", "ffff612f290000087f00", "lp"],
+      ["mips", "602fff970800e00300000000", "ra"],
+    ]
+  ) {
+    const stem = `${directory}/${arch}-computed-return`;
+    await Deno.writeFile(
+      `${stem}.bin`,
+      Uint8Array.from(hex.match(/../g)!.map((b) => parseInt(b, 16))),
+    );
+    const code = await run(Deno.env.get("R2") || "r2", [
+      "-NN",
+      "-a",
+      arch,
+      "-b",
+      "32",
+      "-n",
+      "-e",
+      "scr.color=0",
+      "-i",
+      plugin,
+      "-qc",
+      "af;afs void recovered(void);pdq",
+      `${stem}.bin`,
+    ]);
+    if (
+      !code.includes("uint16_t") || !code.includes("6064") ||
+      !code.includes("__reflow_control_indirect_jump") ||
+      code.includes("return 0")
+    ) throw Error(`lost replacement return destination\n${code}`);
+    // Let the host hold the fixture's initial machine link as a full-width
+    // pointer. The recovered halfword load still narrows the destination.
+    const executable = code.replace(
+      `int32_t ${link};`,
+      `uintptr_t ${link} = initial_link;`,
+    );
+    if (executable === code) throw Error(`missing link input\n${code}`);
+    await Deno.writeTextFile(
+      `${stem}.c`,
+      `
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <setjmp.h>
+static jmp_buf landing;
+static uintptr_t initial_link, observed;
+static unsigned transfers;
+static uint16_t slot;
+static __attribute__((noreturn)) void __reflow_control_indirect_jump(uintptr_t target) {
+  observed = target;
+  transfers++;
+  longjmp(landing, 1);
+}
+${executable}
+int main(void) {
+  const uint16_t values[] = {0, 1, 0x7fff, 0x8000, 0xffff};
+  for (unsigned i = 0; i < sizeof(values)/sizeof(values[0]); i++) {
+    slot = values[i];
+    initial_link = (uintptr_t)&slot - 12128;
+    transfers = 0;
+    if (!setjmp(landing)) {
+      recovered();
+      abort();
+    }
+    if (observed != slot || transfers != 1) abort();
+  }
+  return 0;
+}
+`,
+    );
+    for (const optimization of ["-O0", "-O2"]) {
+      await run(Deno.env.get("CC") || "cc", [
+        "-std=c99",
+        optimization,
+        "-fsanitize=undefined",
+        "-fno-sanitize-recover=all",
+        "-Werror=int-conversion",
+        `${stem}.c`,
+        "-o",
+        stem,
+      ]);
+      await run(stem, []);
+    }
+    console.log(
+      `PASS ${arch}: replacement link load and non-returning transfer execute with UBSan`,
+    );
+  }
   // The exact V850 table materialization from the tacos firmware, followed by
   // a variable scaled load; MIPS uses the equivalent gp + (index << 2).
   for (
