@@ -1331,7 +1331,7 @@ export class IRBuilder {
         if (expr instanceof ConstantExpression) {
           // maybe resolve to string if numeric
           const val = Number(expr.constant.value);
-          if (Number.isSafeInteger(val)) {
+          if (Number.isSafeInteger(val) && val >= 0) {
             const s = (this.r2 as any).getStringAt?.(val);
             if (s && s.string) {
               expr.constant.resolvedString = s.string;
@@ -1343,8 +1343,8 @@ export class IRBuilder {
           // check for direct absolute address memory ref with offset only
           const mr = expr.memref;
           if (
-            !mr.base && !mr.index && typeof mr.offset === "number" &&
-            mr.offset !== 0
+            !mr.base && !mr.index && Number.isSafeInteger(mr.offset) &&
+            mr.offset > 0
           ) {
             const s = (this.r2 as any).getStringAt?.(mr.offset);
             if (s && s.string) {
@@ -1419,7 +1419,7 @@ export class IRBuilder {
                   const bits = aexpr.src.integer?.bits ?? 64;
                   const value = this.foldedConstantValue(folded, bits);
                   const c = new IRConstant(value, bits);
-                  const s = typeof value === "number"
+                  const s = typeof value === "number" && value >= 0
                     ? (this.r2 as any).getStringAt?.(value)
                     : undefined;
                   if (s && s.string) c.resolvedString = s.string;

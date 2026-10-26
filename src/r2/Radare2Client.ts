@@ -91,6 +91,16 @@ const METADATA_JSON = new Set([
 ]);
 const BINARY_METADATA_JSON = new Set(["ij", "drpj", "iSj", "irj", "iwj"]);
 
+/** Numeric address queries must never contain a sign, fraction or rounded bits. */
+function isAddress(addr: number): boolean {
+  return Number.isSafeInteger(addr) && addr >= 0;
+}
+
+function isReadRange(addr: number, length: number): boolean {
+  return isAddress(addr) && Number.isSafeInteger(length) && length > 0 &&
+    length - 1 <= Number.MAX_SAFE_INTEGER - addr;
+}
+
 function sameCType(left: unknown, right: string): boolean {
   const normalize = (type: string) =>
     type.trim().replace(/\s+/g, " ").replace(/\s*\*\s*/g, "*");
@@ -196,6 +206,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   private functionInfoAt(addr: number): any[] {
+    if (!isAddress(addr)) return [];
     const cache = this.cache.functionInfo;
     if (!cache.has(addr)) {
       const rows = this.cmdJson(`afij @ 0x${addr.toString(16)}`);
@@ -215,6 +226,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   private rawFunctionSignature(addr: number): any {
+    if (!isAddress(addr)) return null;
     const cache = this.cache.rawSignatures;
     if (!cache.has(addr)) {
       cache.set(addr, this.cmdJson(`afsj @ 0x${addr.toString(16)}`));
@@ -323,7 +335,7 @@ export class Radare2Client implements Radare2Interface {
 
   /** Raw bytes at an address via `pxj`; undefined when unreadable. */
   readBytes(addr: number, length: number): number[] | undefined {
-    if (!Number.isSafeInteger(addr) || addr < 0 || length <= 0) {
+    if (!isReadRange(addr, length)) {
       return undefined;
     }
     try {
@@ -358,6 +370,7 @@ export class Radare2Client implements Radare2Interface {
    * unit count must match the header exactly; anything else is not a string.
    */
   getDexStringAt(addr: number): string | undefined {
+    if (!isAddress(addr)) return undefined;
     const cache = this.cache.dexStringCache;
     if (cache.has(addr)) return cache.get(addr);
     let result: string | undefined;
@@ -423,6 +436,7 @@ export class Radare2Client implements Radare2Interface {
    * Java renderer for source types and the real method name.
    */
   getJavaMethodAt(addr: number): string | undefined {
+    if (!isAddress(addr)) return undefined;
     const cache = this.cache.javaMethodCache;
     if (cache.has(addr)) return cache.get(addr);
 
@@ -452,6 +466,7 @@ export class Radare2Client implements Radare2Interface {
 
   /** Exact canonical CLR method metadata at a managed method body address. */
   getCSharpMethodAt(addr: number): string | undefined {
+    if (!isAddress(addr)) return undefined;
     const cache = this.cache.csharpMethodCache;
     if (cache.has(addr)) return cache.get(addr);
 
@@ -489,6 +504,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   getFunctionDisassembly(addr: number): DisassemblyLine[] {
+    if (!isAddress(addr)) return [];
     const ops = this.cmdJson(
       `pdfj @e:asm.pseudo=0 @e:scr.color=0 @ 0x${addr.toString(16)}`,
     )?.ops;
@@ -508,6 +524,9 @@ export class Radare2Client implements Radare2Interface {
    * Returns basic blocks with their ops and successors.
    */
   getFunctionCFG(addr: number): FunctionCFG {
+    if (!isAddress(addr)) {
+      throw new RangeError(`Invalid function address: ${addr}`);
+    }
     this.log.info(`Fetching CFG for function @0x${addr.toString(16)}: agfj`);
     const arr = this.cmdJson(`agfj @ 0x${addr.toString(16)}`);
     if (!Array.isArray(arr) || arr.length === 0) {
@@ -608,11 +627,15 @@ export class Radare2Client implements Radare2Interface {
   }
 
   getOpsAt(addr: number, count: number): any[] {
+    if (!isAddress(addr) || !Number.isSafeInteger(count) || count <= 0) {
+      return [];
+    }
     const ops = this.cmdJson(`aoj ${count} @ 0x${addr.toString(16)}`);
     return Array.isArray(ops) ? ops : [];
   }
 
   readHex(addr: number, size: number): string {
+    if (!isReadRange(addr, size)) return "";
     return this.query(`p8 ${size} @ 0x${addr.toString(16)}`).trim();
   }
 
@@ -621,6 +644,11 @@ export class Radare2Client implements Radare2Interface {
     width: number,
     count: number,
   ): Array<{ value: number }> {
+    if (
+      !Number.isSafeInteger(width) || width <= 0 ||
+      !Number.isSafeInteger(count) || count <= 0 ||
+      !isReadRange(addr, width * count)
+    ) return [];
     const out = this.cmdJson(`pv${width}j ${count} @ 0x${addr.toString(16)}`);
     return Array.isArray(out) ? out : [];
   }
@@ -652,6 +680,9 @@ export class Radare2Client implements Radare2Interface {
     addr: number,
     count: number,
   ): Map<number, any> {
+    if (!isAddress(addr) || !Number.isSafeInteger(count) || count <= 0) {
+      return new Map();
+    }
     const ops = this.cmdJson(`aoj ${count} @ 0x${addr.toString(16)}`);
     const byAddress = new Map<number, any>();
     if (!Array.isArray(ops)) return byAddress;
@@ -780,6 +811,7 @@ export class Radare2Client implements Radare2Interface {
    * Missing analysis stays missing; querying a signature never runs inference.
    */
   getFunctionSignature(addr: number): any {
+    if (!isAddress(addr)) return null;
     const cache = this.cache.signatureCache;
     if (cache.has(addr)) return cache.get(addr);
 
@@ -1453,6 +1485,7 @@ export class Radare2Client implements Radare2Interface {
 
   /** Exact demangler/RTTI-backed C++ function fact at a code address. */
   getCPlusPlusFunctionAt(addr: number): CPlusPlusFunctionFact | undefined {
+    if (!isAddress(addr)) return undefined;
     if (!this.cache.cPlusPlusFunctions) {
       const functions = new Map<number, CPlusPlusFunctionFact>();
       for (const cls of this.getClassFacts()) {
@@ -1557,6 +1590,7 @@ export class Radare2Client implements Radare2Interface {
   getCallConventionRegs(
     addr: number,
   ): { ret?: string; args: string[] } | null {
+    if (!isAddress(addr)) return null;
     const cache = this.cache.ccRegsCache;
     if (cache.has(addr)) return cache.get(addr);
 
@@ -1690,6 +1724,7 @@ export class Radare2Client implements Radare2Interface {
    * The `I` list holds registers read before being written (function inputs).
    */
   getEsilFunctionAccess(addr: number): any {
+    if (!isAddress(addr)) return null;
     const cache = this.cache.esilAccessCache;
     if (cache.has(addr)) return cache.get(addr);
 
@@ -1876,6 +1911,7 @@ export class Radare2Client implements Radare2Interface {
 
   /** Fetch function variables & types (`afvj @ addr` JSON). */
   getFunctionVars(addr: number): any[] {
+    if (!isAddress(addr)) return [];
     const cache = this.cache.functionVars;
     if (cache.has(addr)) return cache.get(addr)!;
     this.log.info(`Fetching vars for function @0x${addr.toString(16)}: afvj`);
@@ -1939,6 +1975,10 @@ export class Radare2Client implements Radare2Interface {
     addr: number,
     byteLength?: number,
   ): { string: string; offset?: number } | null {
+    if (
+      !isAddress(addr) || byteLength !== undefined &&
+        (!Number.isSafeInteger(byteLength) || byteLength < 0)
+    ) return null;
     // simple cache
     const cache = this.cache.stringCache;
     const cacheKey = `${addr}:${byteLength ?? "*"}`;
@@ -2010,6 +2050,7 @@ export class Radare2Client implements Radare2Interface {
 
   /** Resolve one __DATA.__cfstring record to its backing string. */
   getCFStringAt(addr: number): string | undefined {
+    if (!isAddress(addr)) return undefined;
     const section = this.cfStringSectionAt(addr);
     if (!section) return undefined;
 
@@ -2136,6 +2177,7 @@ export class Radare2Client implements Radare2Interface {
    * a pointer to a C string in __objc_methname, not the string address itself.
    */
   getObjCSelectorAt(addr: number): string | undefined {
+    if (!isAddress(addr)) return undefined;
     const cache = this.cache.objcSelectorCache;
     if (cache.has(addr)) return cache.get(addr);
 
@@ -2217,7 +2259,7 @@ export class Radare2Client implements Radare2Interface {
    * xref to the GOT reloc. Cached per address.
    */
   resolveStubTarget(addr: number): string | undefined {
-    if (!Number.isFinite(addr) || addr < 0) return undefined;
+    if (!isAddress(addr)) return undefined;
     const cache = this.cache.stubTargetCache;
     if (cache.has(addr)) return cache.get(addr) || undefined;
 
@@ -2308,12 +2350,11 @@ export class Radare2Client implements Radare2Interface {
     // Validate address: must be a finite positive number within 64-bit range
     // Skip invalid addresses like NaN, Infinity, negative, or > 2^48 (typical max user address)
     if (
-      !Number.isFinite(addr) ||
-      addr < 0 ||
+      !isAddress(addr) ||
       addr > 0xFFFFFFFFFFFF // 48-bit max reasonable address
     ) {
       this.log.debug(
-        `getNameAt: skipping invalid address 0x${addr.toString(16)}`,
+        `getNameAt: skipping invalid address ${String(addr)}`,
       );
       return null;
     }
@@ -2398,6 +2439,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   getFlagAt(addr: number): any {
+    if (!isAddress(addr)) return null;
     const cache = this.cache.flagCache;
     if (!cache.has(addr)) {
       let flag = this.cmdJson(`fdj @ 0x${addr.toString(16)}`);
@@ -2723,6 +2765,7 @@ export class Radare2Client implements Radare2Interface {
    * per offset for the lifetime of the client.
    */
   resolveDartPoolRef(offset: number): DartPoolRef | undefined {
+    if (!isAddress(offset)) return undefined;
     if (this.cache.dartPoolCache.has(offset)) {
       return this.cache.dartPoolCache.get(offset) ?? undefined;
     }
@@ -2783,7 +2826,7 @@ export class Radare2Client implements Radare2Interface {
   resolveAddress(expr: string): number | null {
     try {
       const n = Number(this.query(`?v ${expr}`).trim());
-      return Number.isFinite(n) ? n : null;
+      return isAddress(n) ? n : null;
     } catch (e) {
       this.log.debug(`resolveAddress(${expr}) failed: ` + e);
       return null;

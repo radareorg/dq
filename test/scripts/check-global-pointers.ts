@@ -11,7 +11,12 @@ async function run(command: string, args: string[]) {
     signal: AbortSignal.timeout(30000),
   }).output();
   const output = decoder.decode(result.stdout);
-  if (!result.success) {
+  if (
+    !result.success ||
+    /Invalid tmpseek address|Invalid command/.test(
+      decoder.decode(result.stderr),
+    )
+  ) {
     throw Error(`${command}\n${decoder.decode(result.stderr)}\n${output}`);
   }
   return output;
@@ -126,6 +131,31 @@ int main(void) {
       );
     }
   }
+  const comparisons = `${directory}/v850-negative-immediates.bin`;
+  await Deno.writeFile(
+    comparisons,
+    Uint8Array.from(
+      "0506c4ff0506c2ff0506d1ff0506a4ff0506c6ff050684ff7f00".match(/../g)!.map((
+        b,
+      ) => parseInt(b, 16)),
+    ),
+  );
+  await run(Deno.env.get("R2") || "r2", [
+    "-NN",
+    "-a",
+    "v850",
+    "-b",
+    "32",
+    "-n",
+    "-i",
+    plugin,
+    "-qc",
+    "af;pdq",
+    comparisons,
+  ]);
+  console.log(
+    "PASS V850 signed immediates never generate malformed address queries",
+  );
   // The exact V850 table materialization from the tacos firmware, followed by
   // a variable scaled load; MIPS uses the equivalent gp + (index << 2).
   for (
