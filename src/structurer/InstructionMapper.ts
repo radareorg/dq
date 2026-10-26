@@ -640,6 +640,18 @@ export class InstructionMapper {
         TypeInfo.integer(arch.registerBitWidth(primary)),
       );
     }
+    const parameter = functionParameterForRegister(
+      this.ctx.currentFunctionParams,
+      primary,
+      arch,
+    );
+    if (parameter && primary && this.isOriginalParameter(primary, ret)) {
+      return new VarRefExpr(
+        [ret.addr, ret.endAddr],
+        parameter.name,
+        parameter.type,
+      );
+    }
     return undefined;
   }
 
