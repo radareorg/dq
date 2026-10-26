@@ -97,6 +97,8 @@ function evaluate(e: IRExpression): number {
         return a + b;
       case "-":
         return a - b;
+      case "*":
+        return a * b;
       case "&":
         return a & b;
       case "|":
@@ -191,7 +193,6 @@ for (
   const [bytes, opcode] of [
     ["92c612", "ld a, [0x12]"],
     ["723f1234", "clr [0x1234]"],
-    ["42", "mul x, a"],
     ["80", "iret"],
   ]
 ) {
@@ -317,3 +318,32 @@ assert(
   "discarded noncontiguous argument probes preserve both calls",
   code.includes("first();") && code.includes("second();"),
 );
+
+// Exhaustive byte products, with nonzero high bytes and every CC byte.
+for (const [bytes, name, other] of [["42", "x", "y"], ["9042", "y", "x"]]) {
+  const op = raw(bytes, `mul ${name}, a`);
+  const inst = parser.parseOp(op);
+  const effects = liftStm8Instruction(op, inst);
+  for (let a = 0; a < 256; a++) {
+    for (let b = 0; b < 256; b++) {
+      state[name] = (0xa5 << 8) | b;
+      state[other] = 0xcafe;
+      state.a = a;
+      state.cc = a ^ b;
+      state.stm8_c = state.stm8_h = 1;
+      state.stm8_z = 1;
+      state.stm8_n = 0;
+      state.stm8_v = 1;
+      for (const effect of effects) evaluate(effect);
+      if (
+        state[name] !== a * b || state[other] !== 0xcafe || state.a !== a ||
+        state.cc !== ((a ^ b) & 0xee) || state.stm8_c !== 0 ||
+        state.stm8_h !== 0 ||
+        state.stm8_z !== 1 || state.stm8_n !== 0 || state.stm8_v !== 1
+      ) {
+        throw Error(`MUL ${name} failed for ${a} * ${b}`);
+      }
+    }
+  }
+  console.log(`PASS MUL ${name}, A: all 65536 operand pairs and all CC bytes`);
+}

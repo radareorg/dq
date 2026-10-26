@@ -1,6 +1,10 @@
 import { liftFirmwareInstruction } from "../semantics/Firmware.ts";
 import { liftBpfBranch } from "../semantics/Bpf.ts";
-import { isStm8, liftStm8Instruction } from "../semantics/Stm8.ts";
+import {
+  isStm8,
+  liftStm8Instruction,
+  liftStm8Multiply,
+} from "../semantics/Stm8.ts";
 import { isInlineSyscall } from "../arch/Syscalls.ts";
 // src/analysis/IRBuilder.ts
 // -----------------------------------------------------------------------------
@@ -401,8 +405,17 @@ export class IRBuilder {
           ? liftBpfBranch(insInfo)
           : undefined;
         const firmwareEffect = liftFirmwareInstruction(this.arch, insInfo);
+        const stm8Multiply = this.isStm8
+          ? liftStm8Multiply(insInfo)
+          : undefined;
         if (firmwareEffect) {
           inst.expr = firmwareEffect;
+        } else if (stm8Multiply) {
+          // Keep the fallback branch flags synchronized even when r2 supplies ESIL.
+          inst.exprs = stm8Multiply;
+          inst.expr = stm8Multiply.at(-1);
+          inst.opcode = IROpcode.Mul;
+          inst.setsFlags = true;
         } else if (this.isStm8 && !insInfo.esil?.trim()) {
           const effects = liftStm8Instruction(insInfo, inst);
           inst.expr = effects.at(-1);

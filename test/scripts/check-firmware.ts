@@ -108,6 +108,74 @@ int main(void) {
       );
     }
   }
+  for (
+    const [name, hex, expected] of [
+      ["mul_x_low", "429f81", "(a * b) & 255"],
+      ["mul_x_high", "429e81", "(a * b) >> 8"],
+      ["mul_y_low", "9042909f81", "(a * b) & 255"],
+      ["mul_y_high", "9042909e81", "(a * b) >> 8"],
+      ["mul_x_accumulator", "4281", "a"],
+      ["mul_y_accumulator", "904281", "a"],
+      ["mul_x_carry", "99422503a60181a60081", "1"],
+      ["mul_y_carry", "9990422503a60181a60081", "1"],
+    ]
+  ) {
+    const binary = `${directory}/${name}.bin`;
+    await Deno.writeFile(
+      binary,
+      Uint8Array.from(hex.match(/../g)!.map((b) => parseInt(b, 16))),
+    );
+    const code = await run(Deno.env.get("R2") || "r2", [
+      "-NN",
+      "-a",
+      "stm8",
+      "-b",
+      "16",
+      "-n",
+      "-e",
+      "scr.color=0",
+      "-i",
+      plugin,
+      "-qc",
+      `af;afs uint8_t ${name}(uint16_t x_input, uint16_t y_input, uint8_t accumulator);pdq`,
+      binary,
+    ]);
+    if (code.includes("unknown_effect")) throw Error(code);
+    const stem = `${directory}/${name}`;
+    await Deno.writeTextFile(
+      `${stem}.c`,
+      `
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdlib.h>
+${code}
+int main(void) {
+  for (unsigned a = 0; a < 256; a++) {
+    for (unsigned b = 0; b < 256; b++) {
+      if (${name}(0xa500 | b, 0x5a00 | b, a) != (${expected})) abort();
+    }
+  }
+  return 0;
+}
+`,
+    );
+    for (const optimization of ["-O0", "-O2", "-O3"]) {
+      await run(Deno.env.get("CC") || "cc", [
+        "-std=c99",
+        optimization,
+        "-fsanitize=undefined",
+        "-fno-sanitize-recover=all",
+        "-Werror=int-conversion",
+        `${stem}.c`,
+        "-o",
+        stem,
+      ]);
+      await run(stem, []);
+      console.log(
+        `PASS ${name} ${optimization}: all 65536 operand pairs with UBSan`,
+      );
+    }
+  }
 } finally {
   await Deno.remove(directory, { recursive: true });
 }

@@ -74,3 +74,18 @@ STM8 and V850 critical sections, decompiles them with an SVD device description,
 and executes the recovered C under UBSan at `-O0`, `-O2`, and `-O3`. Its hooks
 check the device state at disable and enable, so a removed or misplaced write
 fails at runtime. Hardwired-zero address terms are removed before device lookup.
+
+## STM8 multiplication
+
+Both `mul x,a` and `mul y,a` multiply the low index byte by A into a 16-bit
+unsigned result. A and the other index register survive; H and C clear, and
+other condition and interrupt bits survive. The semantic adapter synchronizes
+these facts with fallback branch flags even when radare2 supplies MUL ESIL. The
+behavior follows
+[ST PM0044, MUL](https://www.st.com/resource/en/programming_manual/pm0044-stm8-cpu-programming-manual-stmicroelectronics.pdf),
+page 120.
+
+Unit tests enumerate all 65,536 operand pairs for both index registers with
+nonzero high bytes and all initial CC bytes. The firmware runtime target also
+executes recovered C for low/high result bytes, unchanged A, and carry branches:
+eight synthetic functions at three optimization levels, 1,572,864 executions.

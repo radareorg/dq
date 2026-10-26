@@ -16,6 +16,8 @@ import {
   UnaryOpExpression,
   UnknownEffectExpression,
 } from "../ir/IR.ts";
+import { integerSemantics } from "../ir/IntegerSemantics.ts";
+import type { InstructionInfo } from "../r2/RadareInterface.ts";
 import { BinaryOperator as B, UnaryOperator as U } from "../ir/IRTypes.ts";
 
 /** The distinctive STM8 register bank also identifies raw, headerless input. */
@@ -157,6 +159,33 @@ const branchConditions: Record<string, () => IRExpression> = {
   jrsle: () => bin(B.LogOr, flag("z"), bin(B.Ne, flag("n"), flag("v"))),
 };
 
+/** MUL reads XL/YL and A, writes the full word, and clears H/C only. */
+export function liftStm8Multiply(
+  raw: Pick<InstructionInfo, "bytes" | "size">,
+): IRExpression[] | undefined {
+  const bytes = raw.bytes?.toLowerCase();
+  const index = bytes === "42" && raw.size === 1
+    ? "x"
+    : bytes === "9042" && raw.size === 2
+    ? "y"
+    : undefined;
+  if (!index) return;
+  return [
+    assign(
+      reg(index),
+      new BinaryOpExpression(
+        B.Mul,
+        mask(reg(index), 8),
+        reg("a"),
+        integerSemantics(16, false),
+      ),
+    ),
+    assign(reg("cc"), bin(B.And, reg("cc"), c(0xee, 8))),
+    assign(flag("h"), c(0, 8)),
+    assign(flag("c"), c(0, 8)),
+  ];
+}
+
 /**
  * Guarded fallback for r2 versions without STM8 ESIL. Prefixes selecting
  * pointer-indirect modes are deliberately excluded: their display text can
@@ -184,6 +213,12 @@ export function liftStm8Instruction(
   };
   if (!/^(?:[\da-f]{2})+$/.test(bytes) || bytes.length !== raw.size * 2) {
     return unknown();
+  }
+  const multiply = liftStm8Multiply(raw);
+  if (multiply) {
+    inst.opcode = IROpcode.Mul;
+    inst.setsFlags = true;
+    return multiply;
   }
   if (mnemonic === "nop") {
     inst.opcode = IROpcode.Nop;
