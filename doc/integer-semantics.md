@@ -32,7 +32,7 @@ masks remain observable. This does not make numeric target addresses
 automatically refer to mapped host memory.
 
 `make -C test integer-runtime` checks thirteen x86-64 instruction samples and
-seven explicit ESIL/IR cases in 295,920 executions of recovered C with UBSan at
+eight explicit ESIL/IR cases in 310,716 executions of recovered C with UBSan at
 `-O0`, `-O2`, and `-O3`. The samples cover wrapping arithmetic, narrow
 multiplication, shifts, rotates, and signed/unsigned comparisons.
 `make -C test address-runtime` adds 1,152 checks for byte offsets through word

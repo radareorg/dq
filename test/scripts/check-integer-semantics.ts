@@ -35,6 +35,7 @@ interface Sample {
   esil?: string;
   operandBits?: number;
   arithmeticBits?: number;
+  addressBits?: number;
   bits: 32 | 64;
   args: string;
   expected: string;
@@ -115,6 +116,14 @@ const samples: Sample[] = [
 ];
 samples.push(
   {
+    name: "esil_sar_literal32",
+    esil: "b,0x80000000,ASR",
+    addressBits: 32,
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected: "b >= 64 ? UINT64_MAX : (uint64_t)((int64_t)INT32_MIN >> b)",
+  },
+  {
     name: "mul_const_low64",
     bytes: "48b8ffffffffffffffff48b9ffffffffffffffff48f7e1c3",
     bits: 64,
@@ -193,7 +202,10 @@ samples.push(
 );
 function esilCode(sample: Sample): string {
   const lift = new EsilParser(
-    new Map([["a", sample.operandBits ?? 64], ["b", 64]]),
+    new Map([["a", sample.operandBits ?? 64], ["b", 64], [
+      "pc",
+      sample.addressBits ?? 64,
+    ]]),
   )
     .liftAll(sample.esil!);
   if (!lift.complete || lift.effects.length !== 1) {

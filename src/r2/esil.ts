@@ -1143,6 +1143,8 @@ export class EsilParser {
         )
         ? left instanceof RegisterExpression
           ? Math.min(64, left.register.size)
+          : this.registerSizes?.get(this.pcName) === 32
+          ? 32
           : 64
         : undefined;
     return new BinaryOpExpression(

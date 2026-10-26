@@ -4,6 +4,7 @@ import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
 import { truncateInteger } from "../src/ast/Integer.ts";
 import { BinaryExpr, CastExpr, ConstExpr } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { EsilParser } from "../src/r2/esil.ts";
 
 function check(
   op: string,
@@ -46,6 +47,11 @@ for (const bits of [8, 16, 32, 64, 128]) {
   check("<", bits, true, -1n, 0n, 1n);
 }
 check("asr", 64, true, 0x80000000n, 31n, -1n, 32);
+const literalShift =
+  new EsilParser(new Map([["pc", 32]])).liftAll("31,0x80000000,ASR").effects[0];
+if (literalShift.integer?.operandBits !== 32) {
+  throw Error("32-bit ESIL literal shift used 64-bit sign interpretation");
+}
 const wide = foldIntegerBinary(
   "*",
   new IRConstant(-1n, 64),
