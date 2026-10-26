@@ -41,17 +41,17 @@ masked addresses, but does not promote these speculative pdc comments to facts.
 ## Regressions
 
 `make test` includes immutable V850, ARM64 and x86-64 loop samples. Their
-recovered C is compiled and compared with independent references in 10,320
+recovered C is compiled and compared with independent references in 30,960
 executions. The V850 CRC sample uses the original instruction sequence behind a
 standard ABI wrapper and receives its table as an argument. It needs no firmware
 image.
 
 Seven division samples are synthesized in an in-memory r2 file. Their recovered
-C is compiled and checked in 71,680 executions, including signed overflow, zero
-divisors, halfword divisors and aliased quotient/remainder registers. The
-zero-divisor checks cover r2's tested ESIL model of setting overflow while
-leaving output registers unchanged; they do not assert hardware-defined numeric
-results for exceptional division.
+C is compiled and checked in 215,040 executions, with UBSan at `-O0`, `-O2`, and
+`-O3`, including signed overflow, zero divisors, halfword divisors and aliased
+quotient/remainder registers. The zero-divisor checks cover r2's tested ESIL
+model of setting overflow while leaving output registers unchanged; they do not
+assert hardware-defined numeric results for exceptional division.
 
 Unit tests also check pending ESIL values across register and memory writes,
 masked stack addresses, nested masks, flag-based comparisons, exact stored

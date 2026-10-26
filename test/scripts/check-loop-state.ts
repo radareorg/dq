@@ -96,18 +96,22 @@ try {
       );
     const stem = `${directory}/${binary}-${name}`;
     await Deno.writeTextFile(`${stem}.c`, source);
-    await run(Deno.env.get("CC") || "cc", [
-      "-std=c99",
-      "-O2",
-      "-Werror=int-conversion",
-      `${stem}.c`,
-      "-o",
-      stem,
-    ]);
-    await run(stem, [], 5000);
-    console.log(
-      `PASS ${binary} ${name}: recovered C matches reference in 2064 executions`,
-    );
+    for (const optimization of ["-O0", "-O2", "-O3"]) {
+      await run(Deno.env.get("CC") || "cc", [
+        "-std=c99",
+        optimization,
+        "-fsanitize=undefined",
+        "-fno-sanitize-recover=all",
+        "-Werror=int-conversion",
+        `${stem}.c`,
+        "-o",
+        stem,
+      ]);
+      await run(stem, [], 5000);
+      console.log(
+        `PASS ${binary} ${name} ${optimization}: 2064 executions with UBSan`,
+      );
+    }
   }
 } finally {
   await Deno.remove(directory, { recursive: true });

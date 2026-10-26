@@ -136,16 +136,22 @@ int main(void) {
 }`;
     const stem = `${directory}/${spec.name}`;
     await Deno.writeTextFile(`${stem}.c`, source);
-    await run(Deno.env.get("CC") || "cc", [
-      "-std=c99",
-      "-O2",
-      "-Werror=implicit-function-declaration",
-      `${stem}.c`,
-      "-o",
-      stem,
-    ]);
-    await run(stem, []);
-    console.log(`PASS ${spec.name}: recovered C matches 10240 division cases`);
+    for (const optimization of ["-O0", "-O2", "-O3"]) {
+      await run(Deno.env.get("CC") || "cc", [
+        "-std=c99",
+        optimization,
+        "-fsanitize=undefined",
+        "-fno-sanitize-recover=all",
+        "-Werror=implicit-function-declaration",
+        `${stem}.c`,
+        "-o",
+        stem,
+      ]);
+      await run(stem, []);
+      console.log(
+        `PASS ${spec.name} ${optimization}: 10240 division cases with UBSan`,
+      );
+    }
   }
 } finally {
   await Deno.remove(directory, { recursive: true });

@@ -10,8 +10,9 @@ The contracts cover jump preservation, header evaluation order, loop-carried
 parameter storage, pointer increments, table reads, and returning values that
 reach the exit through a predecessor. The runtime test adds explicit C
 prototypes, recompiles the recovered C for the host, and compares 2,064 cases
-per function against independent XOR/CRC implementations. It checks zero-length
-input and high-bit seeds, making signed shifts observable.
+per function at each of `-O0`, `-O2`, and `-O3` with UBSan against independent
+XOR/CRC implementations. It checks zero-length input and high-bit seeds, making
+signed shifts observable.
 
 Run `make -C test loop-state-runtime` or the ordinary `make test`. YAML
 contracts run with `make -C test integration FILTER=loop-state`.
