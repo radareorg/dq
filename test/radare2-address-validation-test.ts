@@ -14,6 +14,7 @@ const client = new Radare2Client(
 );
 const lookups: [string, (address: number) => unknown][] = [
   ["function", (address) => client.getFunctionAt(address)],
+  ["incoming calls", (address) => client.getIncomingDirectCallsAt(address)],
   ["disassembly", (address) => client.getFunctionDisassembly(address)],
   ["instructions", (address) => client.getOpsAt(address, 1)],
   ["bytes", (address) => client.readBytes(address, 4)],

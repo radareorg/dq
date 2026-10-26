@@ -26,6 +26,7 @@ all: test
 test: check-r2 unit integration script-types loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime
 
 firmware-runtime: check-r2
+	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-v850-entry.ts
 	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-global-pointers.ts
 	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-firmware.ts
 

@@ -197,6 +197,8 @@ export interface Radare2Interface {
 
   /** Exact entry preferred among functions containing the address (`afij`). */
   getFunctionAt?(addr: number): FunctionInfo | undefined;
+  /** Incoming references verified against a decoded direct call's target. */
+  getIncomingDirectCallsAt?(addr: number): number[];
 
   /** Typed export operations skip unchanged values and invalidate editable metadata. */
   setFunctionName?(addr: number, name: string): string | void;

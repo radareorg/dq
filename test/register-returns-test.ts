@@ -144,3 +144,44 @@ assert(
   build([], false, new Map([["lp", 8192n]])).end.expr instanceof
     SystemEffectExpression,
 );
+
+const { normalizeFirmwareJumpTarget } = await import(
+  "../src/semantics/Firmware.ts"
+);
+const { ConstantExpression, IRConstant, BinaryOpExpression } = await import(
+  "../src/ir/IR.ts"
+);
+const { foldIntegerBinary } = await import("../src/ir/ConstantFolding.ts");
+const v850 = ArchModel.fromRegisterProfile({
+  ...profile,
+  reg_info: [
+    ...profile.reg_info,
+    ...["tp", "eipc", "eipsw", "psw"].map((name, i) => ({
+      name,
+      size: 32,
+      offset: 0x1000 + i * 32,
+      type_str: "gpr",
+    })),
+  ],
+});
+for (const value of [0, 1, 0x7fff, 0x8000, 0xffff, 0xffffffff]) {
+  const target = normalizeFirmwareJumpTarget(
+    v850,
+    { bytes: "7f00", size: 2 },
+    new ConstantExpression(new IRConstant(value, 32)),
+  );
+  assert(
+    `V850 JMP clears bit zero of 0x${value.toString(16)}`,
+    target instanceof BinaryOpExpression &&
+      target.left instanceof ConstantExpression &&
+      target.right instanceof ConstantExpression &&
+      BigInt(
+          foldIntegerBinary(
+            target.op,
+            target.left.constant,
+            target.right.constant,
+            target.integer,
+          )!.value,
+        ) === (BigInt(value) & 0xfffffffen),
+  );
+}

@@ -228,7 +228,9 @@ int main(void) {
       recovered();
       abort();
     }
-    if (observed != slot || transfers != 1) abort();
+    if (observed != ${
+        arch === "v850" ? "(slot & 0xfffeu)" : "slot"
+      } || transfers != 1) abort();
   }
   return 0;
 }

@@ -1193,3 +1193,37 @@ assert(
     list3.length === 3,
   );
 }
+
+// An initializer must not read the local being introduced: the RHS here is
+// incoming machine state, not a previously initialized C local.
+{
+  const r: [number, number] = [0, 4];
+  const decl = new VariableDeclNode(r, "lp", TypeInfo.integer(32) as any);
+  const selfRead = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "lp"),
+    new MemExpr(r, new VarRefExpr(r, "lp")),
+  );
+  const statements: AstNode[] = [decl, selfRead];
+  new AstFixup().mergeDeclarationsWithFirstAssignment(statements);
+  assert(
+    "a self-referential incoming-register read is never merged into its declaration",
+    statements.length === 2 && decl.initializer === undefined,
+  );
+  const initialized = new VariableDeclNode(
+    r,
+    "next_lp",
+    TypeInfo.integer(32) as any,
+  );
+  const fromInput = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "next_lp"),
+    new MemExpr(r, new VarRefExpr(r, "incoming_lp")),
+  );
+  const safe: AstNode[] = [initialized, fromInput];
+  new AstFixup().mergeDeclarationsWithFirstAssignment(safe);
+  assert(
+    "an assignment from a distinct input merges safely into its local declaration",
+    safe.length === 1 && initialized.initializer === fromInput.value,
+  );
+}

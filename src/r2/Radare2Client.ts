@@ -225,6 +225,25 @@ export class Radare2Client implements Radare2Interface {
     return row ? this.functionInfo(row) : undefined;
   }
 
+  getIncomingDirectCallsAt(addr: number): number[] {
+    if (!isAddress(addr)) return [];
+    const refs = this.cmdJson(`axtj @ 0x${addr.toString(16)}`);
+    if (!Array.isArray(refs)) return [];
+    const calls = new Set<number>();
+    for (const ref of refs) {
+      const source = ref?.from ?? ref?.addr;
+      if (ref?.type !== "CALL" || !isAddress(source) || calls.has(source)) {
+        continue;
+      }
+      const op = this.getOpsAt(source, 1)[0];
+      if (
+        (op?.addr ?? op?.offset) === source &&
+        ["call", "ccall"].includes(op.type) && op.jump === addr
+      ) calls.add(source);
+    }
+    return [...calls];
+  }
+
   private rawFunctionSignature(addr: number): any {
     if (!isAddress(addr)) return null;
     const cache = this.cache.rawSignatures;

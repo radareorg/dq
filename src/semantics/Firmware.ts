@@ -1,10 +1,13 @@
 import { ArchModel } from "../arch/ArchUtils.ts";
 import {
+  BinaryOpExpression,
   ConstantExpression,
   IRConstant,
+  IRExpression,
   SystemEffectExpression,
   TypeInfo,
 } from "../ir/IR.ts";
+import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { isStm8 } from "./Stm8.ts";
 
 /** Register identities also work for firmware without a binary header. */
@@ -19,6 +22,29 @@ export interface FirmwareInstruction {
   bytes?: string;
   size?: number;
   type?: string;
+}
+
+/** V850 JMP clears address bit zero; it does not update the link register. */
+export function normalizeFirmwareJumpTarget(
+  arch: ArchModel,
+  instruction: FirmwareInstruction,
+  target: IRExpression,
+): IRExpression {
+  const bytes = instruction.bytes;
+  if (
+    isV850(arch) && instruction.size === 2 && /^[\da-f]{4}$/i.test(bytes ?? "")
+  ) {
+    const word = parseInt(bytes!.slice(2) + bytes!.slice(0, 2), 16);
+    if ((word & 0xffe0) === 0x0060) {
+      return new BinaryOpExpression(
+        "&",
+        target,
+        new ConstantExpression(new IRConstant(0xfffffffe, 32)),
+        integerSemantics(32),
+      );
+    }
+  }
+  return target;
 }
 
 /** Match exact encodings, independently of disassembly aliases and ESIL. */

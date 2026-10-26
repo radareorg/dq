@@ -1,4 +1,7 @@
-import { liftFirmwareInstruction } from "../semantics/Firmware.ts";
+import {
+  liftFirmwareInstruction,
+  normalizeFirmwareJumpTarget,
+} from "../semantics/Firmware.ts";
 import { recoverRegisterReturns } from "./RegisterReturns.ts";
 import { liftBpfBranch } from "../semantics/Bpf.ts";
 import {
@@ -267,6 +270,28 @@ export class IRBuilder {
 
     // 1) Fetch CFG
     const rawCfg = this.r2.getFunctionCFG(addr);
+    const first = rawCfg.blocks.find((block) => block.addr === addr)?.ops[0];
+    const prefix = typeof first?.bytes === "string"
+      ? first.bytes.match(/^(?:ff)+/i)?.[0].length
+      : undefined;
+    if (
+      first?.addr === addr && prefix && prefix / 2 < (first.size ?? 0) &&
+      this.r2.getIncomingDirectCallsAt
+    ) {
+      const target = addr + prefix / 2;
+      const callers = this.r2.getIncomingDirectCallsAt(target);
+      if (callers.length) {
+        fn.diagnostics.push(
+          `/* reflow: entry 0x${
+            addr.toString(16)
+          } overlaps a verified call target at 0x${
+            target.toString(16)
+          } (from 0x${
+            callers[0].toString(16)
+          }); check the function boundary */`,
+        );
+      }
+    }
     fn.exceptionHandlers = (rawCfg.exceptionHandlers || []).map((handler) => ({
       index: handler.index,
       from: handler.from,
@@ -435,6 +460,11 @@ export class IRBuilder {
               inst.expr.src instanceof RegisterExpression
             ) {
               inst.returnAddressRegister = inst.expr.src.register.name;
+              inst.expr.src = normalizeFirmwareJumpTarget(
+                this.arch,
+                insInfo,
+                inst.expr.src,
+              );
             }
           }
         } else if (stm8Multiply) {
@@ -480,6 +510,17 @@ export class IRBuilder {
             if (Number.isFinite(end) && insInfo.size) {
               for (const effect of lift.effects) {
                 this.resolveProgramCounterReads(effect, end);
+                if (
+                  effect instanceof AssignExpression &&
+                  effect.dst instanceof RegisterExpression &&
+                  this.arch.isProgramCounter(effect.dst.register.name)
+                ) {
+                  effect.src = normalizeFirmwareJumpTarget(
+                    this.arch,
+                    insInfo,
+                    effect.src,
+                  );
+                }
               }
             }
             const segment = /\b([fg]s):\[/.exec((inst as any).disasm || "");

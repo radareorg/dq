@@ -16,6 +16,17 @@ import { ReachingDefsPass } from "../passes/ReachingDefsPass.ts";
 
 /** A return opcode is an indirect transfer when its destination was replaced. */
 export function recoverRegisterReturns(fn: IRFunction, arch: ArchModel): void {
+  const registerTarget = (
+    expression: IRExpression,
+  ): RegisterExpression | undefined => {
+    if (expression instanceof RegisterExpression) return expression;
+    if (
+      expression instanceof BinaryOpExpression && expression.op === "&" &&
+      expression.left instanceof RegisterExpression &&
+      expression.right instanceof ConstantExpression
+    ) return expression.left;
+    return undefined;
+  };
   const instructions = [...fn.basicBlocks.values()].flatMap((block) =>
     block.instructions
   );
@@ -39,11 +50,11 @@ export function recoverRegisterReturns(fn: IRFunction, arch: ArchModel): void {
     inst.expr instanceof AssignExpression &&
     inst.expr.dst instanceof RegisterExpression &&
     arch.isProgramCounter(inst.expr.dst.register.name) &&
-    inst.expr.src instanceof RegisterExpression
+    registerTarget(inst.expr.src) !== undefined
   );
   if (!returns.length) return;
   const targets = returns.map((inst) =>
-    (inst.expr as AssignExpression).src as RegisterExpression
+    registerTarget((inst.expr as AssignExpression).src)!
   );
   // Ordinary untouched link returns need no extra dataflow analysis.
   if (
@@ -75,7 +86,8 @@ export function recoverRegisterReturns(fn: IRFunction, arch: ArchModel): void {
     return expression;
   };
   for (const inst of returns) {
-    const target = (inst.expr as AssignExpression).src as RegisterExpression;
+    const transferTarget = (inst.expr as AssignExpression).src;
+    const target = registerTarget(transferTarget)!;
     const known = snapshots.get(inst.addr)?.regs.get(
       arch.canonicalRegister(target.register.name) ?? target.register.name,
     );
@@ -99,7 +111,7 @@ export function recoverRegisterReturns(fn: IRFunction, arch: ArchModel): void {
       value.memref.addressMask === undefined;
     if (entryLink || stackRestore) continue;
     inst.expr = new SystemEffectExpression("control", "indirect-jump", "all", [
-      target,
+      transferTarget,
     ]);
     inst.exprs = undefined;
   }

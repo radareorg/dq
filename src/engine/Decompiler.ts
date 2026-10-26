@@ -166,13 +166,16 @@ function transformFunction(
       unlifted++;
     }
   }
-  const diagnostics = unlifted
-    ? [
-      `/* reflow: ${unlifted} instruction${
-        unlifted === 1 ? "" : "s"
-      } with unlifted ESIL tokens; output may be incomplete */`,
-    ]
-    : [];
+  const diagnostics = [
+    ...irFn.diagnostics,
+    ...(unlifted
+      ? [
+        `/* reflow: ${unlifted} instruction${
+          unlifted === 1 ? "" : "s"
+        } with unlifted ESIL tokens; output may be incomplete */`,
+      ]
+      : []),
+  ];
 
   const structurer = new Structurer(r2Client, {
     sourceLanguage: lang,

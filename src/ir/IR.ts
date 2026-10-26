@@ -568,6 +568,8 @@ export interface IRExceptionHandler {
 }
 
 export class IRFunction {
+  /** Evidence about analysis boundaries or lifting that should reach the reader. */
+  diagnostics: string[] = [];
   basicBlocks: Map<Addr, IRBasicBlock> = new Map();
   entryBlock!: IRBasicBlock;
   exitBlocks: Set<IRBasicBlock> = new Set();
