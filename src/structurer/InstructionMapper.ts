@@ -1008,10 +1008,12 @@ export class InstructionMapper {
   ): ConstExpr | undefined {
     const mnemonic = ((inst as any).mnemonic || "").toLowerCase();
     if (!zeroesWithSelfOperands(mnemonic)) return undefined;
-    const lhs = this.operandName(inst.operands?.[0]);
-    const rhs = this.operandName(inst.operands?.[1]);
+    const destination = this.operandName(inst.operands?.[0]);
+    const source = inst.operands.length >= 3 ? 1 : 0;
+    const lhs = this.operandName(inst.operands?.[source]);
+    const rhs = this.operandName(inst.operands?.[source + 1]);
     if (
-      !lhs || lhs !== rhs || !matches(lhs)
+      !lhs || lhs !== rhs || !matches(destination)
     ) {
       return undefined;
     }

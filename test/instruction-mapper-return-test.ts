@@ -221,6 +221,37 @@ function mapperFor(
   );
 }
 
+// Three-operand subtraction is a zero idiom only when both sources match.
+{
+  const sub = new IRInstruction(
+    0x1040,
+    0x1044,
+    IROpcode.Sub,
+    [
+      new IRRegister("x0", 64),
+      new IRRegister("x0", 64),
+      new IRRegister("x1", 64),
+    ],
+    new AssignExpression(
+      new RegisterExpression(new IRRegister("x0", 64)),
+      new BinaryOpExpression("-", constant(9), constant(4)),
+    ),
+    undefined,
+    "sub",
+  );
+  const ret = new IRInstruction(0x1044, 0x1048, IROpcode.Ret);
+  const block = blockWith(sub, ret);
+  const result = mapperFor(block.instructions).mapInstruction(
+    ret,
+    block,
+    1,
+  ) as ReturnNode;
+  assert(
+    "ARM64 subtraction compares both source operands before recognizing zero",
+    result.expr instanceof BinaryExpr && result.expr.toString() === "(9 - 4)",
+  );
+}
+
 // The enclosing function's FP return storage is separate from the ordinary
 // scalar call-result bank. A nearer x0 value must not hide the s0 definition.
 {
