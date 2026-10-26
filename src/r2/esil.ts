@@ -990,43 +990,50 @@ export class EsilParser {
 
       // Special token: DUP (duplicate top of stack)
       if (tk === "DUP") {
-        const top = stack[stack.length - 1];
-        if (top) stack.push(top);
+        const top = this.popValue(stack);
+        if (!top) throw Error("ESIL parse error: DUP requires 1 operand");
+        stack.push(top, top);
         i++;
         continue;
       }
 
       // SWAP: exchange the two topmost stack elements
       if (tk === "SWAP") {
-        if (stack.length < 2) {
+        const a = this.popValue(stack), b = this.popValue(stack);
+        if (!a || !b) {
           throw new Error("ESIL parse error: SWAP requires 2 operands");
         }
-        const a = stack[stack.length - 1];
-        stack[stack.length - 1] = stack[stack.length - 2];
-        stack[stack.length - 2] = a;
+        stack.push(a, b);
         i++;
         continue;
       }
 
-      // NUM: evaluate top of stack to a number; identity at IR level
+      // NUM evaluates a lazy register token now, before later writes.
       if (tk === "NUM") {
-        if (stack.length < 1) {
+        const value = this.popValue(stack);
+        if (!value) {
           throw new Error("ESIL parse error: NUM requires 1 operand");
         }
+        if (value instanceof RegisterExpression) {
+          const captured = this.createTemporary(64);
+          stack.push(new AssignExpression(captured, value), captured);
+        } else stack.push(value);
         i++;
         continue;
       }
 
       // CLEAR: empty the stack
       if (tk === "CLEAR") {
+        const effects = stack.filter((value) => this.isStatement(value));
         stack.length = 0;
+        stack.push(...effects);
         i++;
         continue;
       }
 
       // POP: drop the top of the stack
       if (tk === "POP") {
-        stack.pop();
+        this.popValue(stack);
         i++;
         continue;
       }

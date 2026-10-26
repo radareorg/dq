@@ -76,6 +76,22 @@ const lazyRegister = run("r1,1,r1,=,r6,=");
 if (lazyRegister.get("r6") !== 1n) {
   throw Error("bare ESIL register tokens must retain late binding");
 }
+for (
+  const [esil, expected] of [
+    ["3,1,r1,=,DUP,+,r6,=", 6n],
+    ["2,3,1,r1,=,SWAP,-,r6,=", 0xffffffffn],
+    ["3,4,1,r1,=,POP,r6,=", 3n],
+    ["1,r1,=,CLEAR,7,r6,=", 7n],
+    ["r1,NUM,1,r1,=,r6,=", 96n],
+  ] as const
+) {
+  const result = run(esil);
+  if (result.get("r6") !== expected || result.get("r1") !== 1n) {
+    throw Error(
+      `stack operation consumed a recorded effect or changed a frozen value: ${esil}`,
+    );
+  }
+}
 for (const write of ["r1,++=", "r1,--=", "r1,!="]) {
   if (run(`1,r1,+,${write},r6,=`).get("r6") !== 97n) {
     throw Error(`pending value changed after ${write}`);
@@ -89,6 +105,29 @@ for (const write of ["7,tp,=[4]", "tp,++=[4]", "1,tp,+=[4]"]) {
 const arch = ArchModel.fromRegisterProfile({
   reg_info: [{ name: "r1", size: 32 }],
 });
+const wideProduct = new EsilParser(
+  new Map([
+    ["rax", 64],
+    ["rsi", 64],
+    ["rdx", 64],
+    ["cf", 1],
+    ["of", 1],
+  ]),
+).liftAll("rsi,rax,L*,rax,=,DUP,rdx,=,!,!,DUP,cf,:=,of,:=", 0x2000);
+if (
+  !wideProduct.complete ||
+  !["rax", "rdx"].every((name) =>
+    wideProduct.effects.some((effect) =>
+      effect instanceof AssignExpression &&
+      effect.dst instanceof RegisterExpression &&
+      effect.dst.register.name === name
+    )
+  )
+) {
+  throw Error(
+    "wide multiply lost a result while manipulating the ESIL value stack",
+  );
+}
 arch.setTemporaryRegisters([["saved_value", 64]]);
 if (
   !arch.isRegister("saved_value") || arch.registerBitWidth("saved_value") !== 64
