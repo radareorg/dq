@@ -1064,9 +1064,11 @@ export class IRBuilder {
     const evalBig = (e: any): bigint | undefined => {
       if (e instanceof ConstantExpression) {
         const v = e.constant.value;
-        if (typeof v === "bigint") return v & MASK64;
+        if (typeof v === "bigint") return BigInt.asUintN(e.constant.size, v);
         const n = Number(v);
-        return Number.isFinite(n) ? BigInt(Math.trunc(n)) & MASK64 : undefined;
+        return Number.isSafeInteger(n)
+          ? BigInt.asUintN(e.constant.size, BigInt(n))
+          : undefined;
       }
       if (e instanceof RegisterExpression) {
         if (this.arch.isZeroRegister(e.register.name)) return 0n;
@@ -1129,10 +1131,10 @@ export class IRBuilder {
     return evalBig(src);
   }
 
-  /** Fit a folded 64-bit value into a JS number when it stays exact. */
-  private foldedConstantValue(folded: bigint): number | bigint {
-    // Sign-extend 64-bit so negative constants keep their C reading.
-    const signed = folded >= (1n << 63n) ? folded - (1n << 64n) : folded;
+  /** Keep exact literals at their operation width and within JS safe range. */
+  private foldedConstantValue(folded: bigint, bits = 64): number | bigint {
+    // Preserve a compact signed spelling without changing the stored width.
+    const signed = BigInt.asIntN(bits, folded);
     const asNumber = Number(signed);
     return Number.isSafeInteger(asNumber) ? asNumber : folded;
   }
@@ -1314,8 +1316,9 @@ export class IRBuilder {
                 }
                 if (folded !== undefined) {
                   constRegs.set(rname, folded);
-                  const value = this.foldedConstantValue(folded);
-                  const c = new IRConstant(value, 64);
+                  const bits = aexpr.src.integer?.bits ?? 64;
+                  const value = this.foldedConstantValue(folded, bits);
+                  const c = new IRConstant(value, bits);
                   const s = typeof value === "number"
                     ? (this.r2 as any).getStringAt?.(value)
                     : undefined;

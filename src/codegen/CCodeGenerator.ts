@@ -571,6 +571,17 @@ ${pad}}`;
     if (typeof node.value === "string") return undefined;
     const integer = exactInteger(node.value);
     if (integer === undefined) return undefined;
+    if (
+      node.integer?.bits === 128 &&
+      (integer > 0xffffffffffffffffn || integer < -0x8000000000000000n)
+    ) {
+      const bits = BigInt.asUintN(128, integer);
+      return `(((__uint128_t)0x${
+        (bits >> 64n).toString(16)
+      }ULL << 64) | (__uint128_t)0x${
+        (bits & 0xffffffffffffffffn).toString(16)
+      }ULL)`;
+    }
     const type = expected ?? node.typeInfo;
     const shape = parseCTypeShape(type?.name);
     if (shape?.scalar?.category === "floating") {

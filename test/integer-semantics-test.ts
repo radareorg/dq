@@ -1,6 +1,9 @@
 import { IRConstant, IRMemoryRef, IRRegister } from "../src/ir/IR.ts";
 import { foldIntegerBinary } from "../src/ir/ConstantFolding.ts";
 import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
+import { truncateInteger } from "../src/ast/Integer.ts";
+import { BinaryExpr, CastExpr, ConstExpr } from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 
 function check(
   op: string,
@@ -53,6 +56,17 @@ if (!wide || BigInt(wide.value) !== ((1n << 64n) - 1n) ** 2n) {
   throw Error(
     "a widened multiply sign-extended unsigned 64-bit input patterns",
   );
+}
+const product = new BinaryExpr(
+  [0, 0],
+  BinaryOperator.Mul,
+  new ConstExpr([0, 0], 1),
+  new ConstExpr([0, 0], 2),
+);
+product.integer = integerSemantics(128);
+const low = truncateInteger(product, 64);
+if (!(low instanceof CastExpr) || low.integer?.bits !== 64) {
+  throw Error("inlining a low multiply result lost the 128-to-64-bit write");
 }
 const memory = new IRMemoryRef(
   new IRRegister("base", 32),

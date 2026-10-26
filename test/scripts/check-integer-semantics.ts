@@ -115,6 +115,20 @@ const samples: Sample[] = [
 ];
 samples.push(
   {
+    name: "mul_const_low64",
+    bytes: "48b8ffffffffffffffff48b9ffffffffffffffff48f7e1c3",
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected: "1",
+  },
+  {
+    name: "mul_chain_high64",
+    bytes: "4889f848f7e648f7e64889d0c3",
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected: "((__uint128_t)(uint64_t)(a * b) * b) >> 64",
+  },
+  {
     name: "mul_high64",
     bytes: "4889f848f7e64889d0c3",
     bits: 64,
