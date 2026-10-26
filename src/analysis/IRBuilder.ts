@@ -1041,7 +1041,7 @@ export class IRBuilder {
             const mr = memory.memref;
             if (!Number.isSafeInteger(mr.offset)) return;
             let offset = BigInt(mr.offset);
-            let width: number | undefined;
+            const width = mr.address?.bits ?? mr.base?.size ?? mr.index?.size;
             const resolved: ("base" | "index")[] = [];
             for (
               const [key, scale] of [["base", 1], [
@@ -1054,10 +1054,9 @@ export class IRBuilder {
               const value = this.fixedRegisters.get(register.name);
               if (value === undefined) continue;
               offset += BigInt.asUintN(register.size, value) * BigInt(scale);
-              width = register.size;
               resolved.push(key);
             }
-            if (width === undefined) return;
+            if (width === undefined || !resolved.length) return;
             const address = BigInt.asUintN(width, offset);
             // IRMemoryRef offsets are Numbers: retain the original form if
             // an absolute address cannot be represented without rounding.
@@ -1112,6 +1111,8 @@ export class IRBuilder {
       } else if (node instanceof ConversionExpression) {
         node.value = substitute(node.value)!;
       } else if (node instanceof OpaqueValueExpression) {
+        node.operands = node.operands.map((operand) => substitute(operand)!);
+      } else if (node instanceof SystemEffectExpression) {
         node.operands = node.operands.map((operand) => substitute(operand)!);
       } else if (node instanceof ConditionalExpression) {
         node.condition = substitute(node.condition)!;

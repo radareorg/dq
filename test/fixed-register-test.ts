@@ -66,7 +66,7 @@ assert(
   client.getFixedRegisterValues().get("r5") === 0x1800000n,
 );
 
-function lift(esils: string[], values = fixed) {
+function lift(esils: string[], values = fixed, registerProfile = profile) {
   const ops = esils.map((esil, i) => ({
     addr: 0x1000 + i * 4,
     size: 4,
@@ -75,7 +75,7 @@ function lift(esils: string[], values = fixed) {
     esil,
   }));
   const host: any = {
-    getRegisterProfile: () => profile,
+    getRegisterProfile: () => registerProfile,
     getFixedRegisterValues: () => values,
     getFunctions: () => [{ name: "fixed", addr: 0x1000, size: ops.length * 4 }],
     getFunctionCFG: () => ({ blocks: [{ addr: 0x1000, ops, succs: [] }] }),
@@ -148,4 +148,23 @@ assert(
   "readonly 64-bit values remain exact and respect alias widths and banks",
   wide.get("base") === 0xfedcba9876543210n && wide.get("lo") === 0x76543210n &&
     wide.get("hi") === 0x32n && !wide.has("unrelated"),
+);
+
+const mixed = lift(
+  ["r8,gp,+,[4],r5,="],
+  new Map([
+    ["gp", 0x100000000n],
+    ["r8", 0x20n],
+  ]),
+  {
+    ...profile,
+    reg_info: profile.reg_info.map((reg) =>
+      (reg.name === "gp" || reg.name === "pc") ? { ...reg, size: 64 } : reg
+    ),
+  },
+)[0];
+assert(
+  "fixed indices keep the address base width",
+  mixed.src instanceof MemoryExpression &&
+    mixed.src.memref.offset === 0x100000020,
 );
