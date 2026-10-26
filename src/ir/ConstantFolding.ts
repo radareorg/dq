@@ -96,9 +96,11 @@ function foldMachineInteger(
   const rawLeft = exactInteger(left.value),
     rawRight = exactInteger(right.value);
   if (rawLeft === undefined || rawRight === undefined) return undefined;
-  const l = integerValue(rawLeft, type), r = integerValue(rawRight, type);
-  const unsigned = BigInt.asUintN(type.bits, rawLeft);
-  const count = BigInt.asUintN(type.bits, rawRight);
+  const leftBits = BigInt.asUintN(left.size, rawLeft),
+    rightBits = BigInt.asUintN(right.size, rawRight);
+  const l = integerValue(leftBits, type), r = integerValue(rightBits, type);
+  const unsigned = BigInt.asUintN(type.bits, leftBits);
+  const count = BigInt.asUintN(type.bits, rightBits);
   const width = BigInt(type.bits);
   let result: bigint;
   switch (op) {

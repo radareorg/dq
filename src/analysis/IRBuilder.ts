@@ -1071,12 +1071,29 @@ export class IRBuilder {
       if (e instanceof RegisterExpression) {
         if (this.arch.isZeroRegister(e.register.name)) return 0n;
         const known = constRegs.get(e.register.name);
-        return known === undefined ? undefined : known & MASK64;
+        return known === undefined
+          ? undefined
+          : BigInt.asUintN(e.register.size, known);
       }
       if (e instanceof BinaryOpExpression) {
         const l = evalBig(e.left);
         const r = evalBig(e.right);
         if (l === undefined || r === undefined) return undefined;
+        if (e.integer) {
+          if (
+            !allowArithmetic &&
+            [BinaryOperator.Add, BinaryOperator.Sub, BinaryOperator.Mul].some(
+              (op) => op === e.op,
+            )
+          ) return undefined;
+          const folded = foldIntegerBinary(
+            e.op,
+            new IRConstant(l, e.integer.bits),
+            new IRConstant(r, e.integer.bits),
+            e.integer,
+          );
+          return folded ? exactInteger(folded.value) : undefined;
+        }
         switch (e.op) {
           case BinaryOperator.Add:
             return allowArithmetic ? (l + r) & MASK64 : undefined;

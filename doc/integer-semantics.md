@@ -31,10 +31,11 @@ preserves that representation, while genuine narrower conversions and pointer
 masks remain observable. This does not make numeric target addresses
 automatically refer to mapped host memory.
 
-`make -C test integer-runtime` synthesizes ten x86-64 instruction samples and
-checks 147,960 executions of recovered C with UBSan at `-O0`, `-O2`, and `-O3`.
-The samples cover wrapping arithmetic, narrow multiplication, shifts, rotates,
-and signed/unsigned comparisons. `make -C test address-runtime` adds 960 checks
-for byte offsets through word pointers, scaled loads, pointer-to-integer
-conversion, intentional pointer masking, and a lifted 32-bit V850 pointer. Both
-targets run in `make test`; no existing test binary is rebuilt.
+`make -C test integer-runtime` checks eleven x86-64 instruction samples and
+seven explicit ESIL/IR cases in 266,328 executions of recovered C with UBSan at
+`-O0`, `-O2`, and `-O3`. The samples cover wrapping arithmetic, narrow
+multiplication, shifts, rotates, and signed/unsigned comparisons.
+`make -C test address-runtime` adds 1,152 checks for byte offsets through word
+pointers, scaled loads, pointer-to-integer conversion, intentional pointer
+masking, unsigned byte loads through signed `char *`, and a lifted 32-bit V850
+pointer. Both targets run in `make test`; no existing test binary is rebuilt.

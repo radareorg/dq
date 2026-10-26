@@ -1,5 +1,16 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
 // Synthesized instruction samples, never rebuilt over committed test binaries.
+import { EsilParser } from "../../src/r2/esil.ts";
+import { ExprMapper } from "../../src/structurer/ExprMapper.ts";
+import { StackSlotNameMap } from "../../src/structurer/StackSlot.ts";
+import { CCodeGenerator } from "../../src/codegen/CCodeGenerator.ts";
+import {
+  BlockNode,
+  FunctionNode,
+  ReturnNode,
+} from "../../src/ast/HighLevelAST.ts";
+import { type PrimitiveType, TypeKind } from "../../src/ir/IRTypes.ts";
+import { integerSemantics } from "../../src/ir/IntegerSemantics.ts";
 const plugin = new URL("../../reflow.r2.js", import.meta.url).pathname;
 const directory = await Deno.makeTempDir({
   prefix: "reflow-integer-semantics-",
@@ -20,7 +31,10 @@ async function run(command: string, args: string[]): Promise<string> {
 }
 interface Sample {
   name: string;
-  bytes: string;
+  bytes?: string;
+  esil?: string;
+  operandBits?: number;
+  arithmeticBits?: number;
   bits: 32 | 64;
   args: string;
   expected: string;
@@ -99,28 +113,126 @@ const samples: Sample[] = [
     expected: "(uint32_t)a < (uint32_t)b",
   },
 ];
+samples.push(
+  {
+    name: "mul_high64",
+    bytes: "4889f848f7e64889d0c3",
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected: "((__uint128_t)a * b) >> 64",
+  },
+  {
+    name: "esil_shl64",
+    esil: "b,a,<<",
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected: "b >= 64 ? 0 : a << b",
+  },
+  {
+    name: "esil_shr64",
+    esil: "b,a,>>",
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected: "b >= 64 ? 0 : a >> b",
+  },
+  {
+    name: "esil_sar32",
+    esil: "b,a,ASR",
+    operandBits: 32,
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected:
+      "b >= 64 ? ((int32_t)a < 0 ? UINT64_MAX : 0) : (uint64_t)((int64_t)(int32_t)a >> b)",
+  },
+  {
+    name: "esil_rol32",
+    esil: "b,a,ROL",
+    operandBits: 32,
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected:
+      "((uint64_t)(uint32_t)a << (b % 32)) | ((uint64_t)(uint32_t)a >> ((32 - b % 32) % 32))",
+  },
+  {
+    name: "esil_sdiv64",
+    esil: "b,a,~/",
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected: "b ? (uint64_t)((__int128)(int64_t)a / (__int128)(int64_t)b) : 0",
+  },
+  {
+    name: "esil_smod64",
+    esil: "b,a,~%",
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected: "b ? (uint64_t)((__int128)(int64_t)a % (__int128)(int64_t)b) : 0",
+  },
+  {
+    name: "sized_mul16",
+    esil: "b,a,*",
+    operandBits: 16,
+    arithmeticBits: 16,
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected: "(uint16_t)((uint64_t)(uint16_t)a * (uint16_t)b)",
+  },
+);
+function esilCode(sample: Sample): string {
+  const lift = new EsilParser(
+    new Map([["a", sample.operandBits ?? 64], ["b", 64]]),
+  )
+    .liftAll(sample.esil!);
+  if (!lift.complete || lift.effects.length !== 1) {
+    throw Error(`incomplete ${sample.name}`);
+  }
+  const expression = lift.effects[0];
+  if (sample.arithmeticBits) {
+    expression.integer = integerSemantics(sample.arithmeticBits);
+  }
+  const mapped = new ExprMapper({
+    currentInsts: [],
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => [],
+  }).mapExpr(expression);
+  const type: PrimitiveType = {
+    kind: TypeKind.Primitive,
+    name: "uint64_t",
+    size: 64,
+    signed: false,
+  };
+  return new CCodeGenerator().generateFunction(
+    new FunctionNode([0, 0], sample.name, {
+      kind: TypeKind.Function,
+      name: sample.name,
+      returnType: type,
+      parameters: ["a", "b"].map((name) => ({ name, type })),
+    }, new BlockNode([0, 0], [new ReturnNode([0, 0], mapped)])),
+  );
+}
 const failures: string[] = [];
 try {
   for (const sample of samples) {
     if (Deno.args.length && !Deno.args.includes(sample.name)) continue;
     try {
       const signature = `uint${sample.bits}_t ${sample.name}(${sample.args})`;
-      const code = await run(Deno.env.get("R2") || "r2", [
-        "-N",
-        "-w",
-        "-n",
-        "-a",
-        "x86",
-        "-b",
-        "64",
-        "-e",
-        "scr.color=0",
-        "-i",
-        plugin,
-        "-qc",
-        `wx ${sample.bytes};af;afc amd64;afs ${signature};pdq`,
-        "malloc://128",
-      ]);
+      const code = sample.esil
+        ? esilCode(sample)
+        : await run(Deno.env.get("R2") || "r2", [
+          "-N",
+          "-w",
+          "-n",
+          "-a",
+          "x86",
+          "-b",
+          "64",
+          "-e",
+          "scr.color=0",
+          "-i",
+          plugin,
+          "-qc",
+          `wx ${sample.bytes};af;afc amd64;afs ${signature};pdq`,
+          "malloc://128",
+        ]);
       await Deno.writeTextFile(
         `${directory}/${sample.name}.c`,
         `

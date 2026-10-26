@@ -43,6 +43,17 @@ for (const bits of [8, 16, 32, 64, 128]) {
   check("<", bits, true, -1n, 0n, 1n);
 }
 check("asr", 64, true, 0x80000000n, 31n, -1n, 32);
+const wide = foldIntegerBinary(
+  "*",
+  new IRConstant(-1n, 64),
+  new IRConstant(-1n, 64),
+  integerSemantics(128),
+);
+if (!wide || BigInt(wide.value) !== ((1n << 64n) - 1n) ** 2n) {
+  throw Error(
+    "a widened multiply sign-extended unsigned 64-bit input patterns",
+  );
+}
 const memory = new IRMemoryRef(
   new IRRegister("base", 32),
   12,

@@ -33,7 +33,10 @@ export class IntegerC {
     // A signed source-level parameter can occupy an unsigned register view.
     if (
       storageBits && storageBits < bits && !shape?.scalar?.unsigned &&
-      !(expression instanceof ConstExpr) && !(expression instanceof CastExpr)
+      (!(expression instanceof ConstExpr) ||
+        typeof expression.value !== "string" &&
+          BigInt(expression.value) < 0n) &&
+      !(expression instanceof CastExpr)
     ) {
       value = `(${this.type(storageBits)})${value}`;
     }
