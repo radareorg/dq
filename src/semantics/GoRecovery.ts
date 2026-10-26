@@ -625,19 +625,33 @@ export function finishGoValues(
         !(list[previous] as VariableDeclNode).initializer
       ) previous--;
       const prior = list[previous], ret = list[i];
+      const name = prior instanceof VariableDeclNode
+        ? prior.name
+        : prior instanceof AssignmentNode && prior.target instanceof VarRefExpr
+        ? prior.target.name
+        : undefined;
+      const value = prior instanceof VariableDeclNode
+        ? prior.initializer
+        : prior instanceof AssignmentNode
+        ? prior.value
+        : undefined;
+      const first = ret instanceof ReturnNode && ret.expr instanceof TupleExpr
+        ? ret.expr.values[0]
+        : ret instanceof ReturnNode
+        ? ret.expr
+        : undefined;
       if (
-        !(prior instanceof AssignmentNode) ||
-        !(prior.target instanceof VarRefExpr) || !(ret instanceof ReturnNode) ||
-        !temporaries.has(prior.target.name) ||
-        variableReads(ret, prior.target.name).length !== 1
+        !name || !value || !(ret instanceof ReturnNode) ||
+        !temporaries.has(name) || !(first instanceof VarRefExpr) ||
+        first.name !== name || variableReads(ret, name).length !== 1
       ) continue;
-      replaceVariableReads(
-        ret,
-        prior.target.name,
-        () => prior.value as ExprNode,
-      );
-      list.splice(previous, 1);
-      i--;
+      replaceVariableReads(ret, name, () => value as ExprNode);
+      if (prior instanceof VariableDeclNode) {
+        prior.initializer = undefined;
+      } else {
+        list.splice(previous, 1);
+        i--;
+      }
     }
   }, "post");
 }

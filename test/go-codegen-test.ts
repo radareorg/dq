@@ -10,6 +10,7 @@ import {
   BinaryExpr,
   BlockNode,
   BreakNode,
+  CallExpr,
   ConditionalExpr,
   ConstExpr,
   ContinueNode,
@@ -19,10 +20,12 @@ import {
   ReturnNode,
   SwitchCase,
   SwitchNode,
+  TupleExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { TypeInfo } from "../src/ir/IR.ts";
+import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
+import { finishGoValues } from "../src/semantics/GoRecovery.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { createRenderer } from "../src/codegen/Renderers.ts";
 const r: [number, number] = [1, 2];
@@ -161,3 +164,33 @@ assert(
     declarations.includes("_ = written") &&
     declarations.includes("value = 7"),
 );
+
+// Returning a single call result plus nil can use a direct Go return even
+// after declaration merging. A later tuple component must preserve evaluation order.
+for (const first of [true, false]) {
+  const type = new TypeInfo("[]byte", 192), error = new TypeInfo("error", 128);
+  const result = new VarRefExpr(r, "result", type);
+  const call = new CallExpr(r, "appendBytes", [], type);
+  const decl = new VariableDeclNode(r, "result", type as any, call);
+  const tuple = new TupleExpr(
+    r,
+    first
+      ? [result, new ConstExpr(r, 0, error)]
+      : [new CallExpr(r, "other", [], error), result],
+  );
+  const ret = new ReturnNode(r, tuple);
+  const fn = new FunctionNode(r, "main.forward", {
+    parameters: [],
+    returnType: type,
+    returnTypes: first ? [type, error] : [error, type],
+  } as any, new BlockNode(r, [decl, ret]));
+  const ir = new IRFunction("main.forward", 1);
+  ir.locals.push({ name: "result", type, sourceValue: true });
+  finishGoValues(fn, ir);
+  assert(
+    "Go forwarding preserves tuple evaluation order " + first,
+    first
+      ? tuple.values[0] === call && !decl.initializer
+      : tuple.values[1] === result && decl.initializer === call,
+  );
+}
