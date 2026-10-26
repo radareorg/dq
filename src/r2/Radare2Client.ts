@@ -806,7 +806,9 @@ export class Radare2Client implements Radare2Interface {
   /** Preserve address-bound source parameters omitted by machine liveness. */
   private overlayNativeSourceSignature(addr: number, signature: any): any {
     const language = this.getBinLang();
-    if (!/^(?:c|c\+\+|cpp|cxx|objc|objective-c|rust)$/i.test(language)) {
+    if (
+      language && !/^(?:c|c\+\+|cpp|cxx|objc|objective-c|rust)$/i.test(language)
+    ) {
       return signature;
     }
     const rows = this.functionInfoAt(addr);

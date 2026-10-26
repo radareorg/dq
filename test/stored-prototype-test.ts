@@ -8,12 +8,12 @@ interface Prototype {
   argc: number;
   args: Array<{ name: string; type: string; cc: string }>;
 }
-function signatureFromHost(prototype: Prototype) {
+function signatureFromHost(prototype: Prototype, language = "c") {
   const context = new MetadataContext({
     cmd(command: string): string {
       if (command.startsWith("afsj ")) return JSON.stringify(prototype);
       if (command === "ij") {
-        return JSON.stringify({ bin: { lang: "c", bits: 64 } });
+        return JSON.stringify({ bin: { lang: language, bits: 64 } });
       }
       return "[]";
     },
@@ -30,6 +30,12 @@ const declared: Prototype = {
 };
 if (signatureFromHost(declared).reflowExactSignature !== true) {
   throw Error("stored typed prototype must prevent phantom ESIL arguments");
+}
+if (signatureFromHost(declared, "").reflowExactSignature !== true) {
+  throw Error("a raw native image must honor an explicit stored prototype");
+}
+if (signatureFromHost(declared, "java").reflowExactSignature) {
+  throw Error("native prototype rules must not override managed signatures");
 }
 if (signatureFromHost({ ...declared, ret: null }).reflowExactSignature) {
   throw Error("analysis-only signature must remain extensible");
