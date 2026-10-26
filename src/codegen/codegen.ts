@@ -9,10 +9,39 @@
 import {
   AstKind,
   AstNode,
+  BinaryExpr,
   BlockNode,
+  ConstExpr,
   ExprNode,
   FunctionNode,
 } from "../ast/HighLevelAST.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
+
+/** Masks/bit sets default to hex; explicit ahi presentation always wins. */
+export function withBitwiseHexLiterals(node: BinaryExpr): BinaryExpr {
+  if (node.op !== "&" && node.op !== "|") return node;
+  const hexadecimal = (operand: ExprNode): ExprNode => {
+    if (
+      !(operand instanceof ConstExpr) || operand.integerFormat ||
+      typeof operand.value === "string" ||
+      exactInteger(operand.value) === undefined
+    ) return operand;
+    const bits = node.integer?.bits ?? operand.integer?.bits ?? 64;
+    if (bits > 64) return operand;
+    return Object.assign(
+      new ConstExpr(operand.addrRange, operand.value, operand.typeInfo),
+      operand,
+      { integerFormat: { base: 16, bits } },
+    );
+  };
+  const left = hexadecimal(node.left), right = hexadecimal(node.right);
+  if (left === node.left && right === node.right) return node;
+  return Object.assign(
+    new BinaryExpr(node.addrRange, node.op, left, right, node.typeInfo),
+    node,
+    { left, right },
+  );
+}
 
 /**
  * Pluggable code generator interface for transforming AST into source code.

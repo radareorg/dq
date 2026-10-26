@@ -1,6 +1,10 @@
 // src/codegen/PythonCodeGenerator.ts
 
-import { CodeGenerator, renderCallCallee } from "./codegen.ts";
+import {
+  CodeGenerator,
+  renderCallCallee,
+  withBitwiseHexLiterals,
+} from "./codegen.ts";
 import { formatHintedInteger } from "../ir/IntegerFormat.ts";
 import { walkAst } from "../ast/AstTraversal.ts";
 import {
@@ -346,7 +350,7 @@ export class PythonCodeGenerator implements CodeGenerator {
         })`;
       }
       case AstKind.Binary: {
-        const n = node as BinaryExpr;
+        const n = withBitwiseHexLiterals(node as BinaryExpr);
         return `(${
           this.generateExpression(n.left as ExprNode, indentLevel)
         } ${n.op} ${

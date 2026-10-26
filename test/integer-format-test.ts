@@ -73,3 +73,48 @@ const pythonIpv4 = new PythonCodeGenerator().generateExpression(ipv4, 0);
 if (pythonIpv4 !== '(0x100007f, "127.0.0.1")[0]') {
   throw Error("IPv4 must remain a Python integer expression");
 }
+
+// Bit masks default to hexadecimal without changing values or explicit hints.
+const { BinaryExpr, VarRefExpr } = await import("../src/ast/HighLevelAST.ts");
+const { integerSemantics } = await import("../src/ir/IntegerSemantics.ts");
+for (const generator of [new CCodeGenerator(), new PythonCodeGenerator()]) {
+  for (const operator of ["&", "|"]) {
+    for (
+      const [value, hex] of [[1073741823, "0x3fffffff"], [255, "0xff"], [
+        -4,
+        "0xfffffffc",
+      ]] as const
+    ) {
+      const operand = new ConstExpr([0, 4], value);
+      const expression = new BinaryExpr(
+        [0, 4],
+        operator,
+        new VarRefExpr([0, 4], "value"),
+        operand,
+      );
+      expression.integer = integerSemantics(32);
+      const before = JSON.stringify(expression);
+      const rendered = generator.generateExpression(expression, 0);
+      if (!rendered.includes(hex) || JSON.stringify(expression) !== before) {
+        throw Error(`bitwise hex lost or AST mutated: ${rendered}`);
+      }
+      operand.integerFormat = { base: 10, bits: 32 };
+      const decimal = generator.generateExpression(expression, 0);
+      if (!decimal.includes(String(value)) || decimal.includes(hex)) {
+        throw Error(`explicit decimal hint lost: ${decimal}`);
+      }
+    }
+  }
+  const arithmetic = new BinaryExpr(
+    [0, 4],
+    "+",
+    new VarRefExpr([0, 4], "value"),
+    new ConstExpr([0, 4], 255),
+  );
+  if (generator.generateExpression(arithmetic, 0).includes("0xff")) {
+    throw Error("arithmetic literals unexpectedly changed base");
+  }
+}
+console.log(
+  "PASS C and Python bitwise masks default to hex and preserve explicit formats",
+);

@@ -5,7 +5,11 @@
 // (indentation, braces, semicolons), handling all statement and expression kinds.
 // -----------------------------------------------------------------------------
 
-import { CodeGenerator, renderCallCallee } from "./codegen.ts";
+import {
+  CodeGenerator,
+  renderCallCallee,
+  withBitwiseHexLiterals,
+} from "./codegen.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import { IntegerC } from "./IntegerC.ts";
 import { formatHintedInteger } from "../ir/IntegerFormat.ts";
@@ -426,7 +430,7 @@ ${pad}}`;
         return `(${n.op}${this.generateExpression(n.operand, indentLevel)})`;
       }
       case AstKind.Binary: {
-        const n = node as BinaryExpr;
+        const n = withBitwiseHexLiterals(node as BinaryExpr);
         const hardware = n.left instanceof MemExpr
           ? n.left.hardwareRegister
           : undefined;
