@@ -389,11 +389,14 @@ function convertDeref(
   // A stack-local array is indexed off `&a` (no typed pointer base). r2 does
   // not recover the array type, so the element size comes from the index
   // scale: `*(&a + i*4)` -> `a[i]`.
-  if (!base && offset === 0 && rest.length === 2) {
+  if (
+    offset === 0 && terms.length === 2 &&
+    (!base || /\[\d+\]$/.test(pointee ?? ""))
+  ) {
     for (let k = 0; k < 2; k++) {
-      const stackVar = resolveAddressBase(rest[k], list, stmtIdx);
+      const stackVar = resolveAddressBase(terms[k], list, stmtIdx);
       if (!stackVar) continue;
-      const scaled = resolveScaleIndex(rest[1 - k], list, stmtIdx);
+      const scaled = resolveScaleIndex(terms[1 - k], list, stmtIdx);
       if (!scaled || !ARRAY_SCALES.has(scaled.scale)) break;
       return new ArrayAccessExpr(stackVar.addrRange, stackVar, scaled.index);
     }
