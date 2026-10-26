@@ -1021,6 +1021,9 @@ export class IRBuilder {
     if (!this.fixedRegisters.size) return;
     const replace = (child: IRExpression): IRExpression | undefined => {
       if (!(child instanceof RegisterExpression)) return;
+      // Hardwired zeros already lower as literals. Keeping their IR identity
+      // also preserves the instruction's explicit immediate-format evidence.
+      if (this.arch.isZeroRegister(child.register.name)) return;
       const value = this.fixedRegisters.get(child.register.name);
       if (value === undefined) return;
       const bits = BigInt.asUintN(child.register.size, value);
