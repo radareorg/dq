@@ -91,6 +91,8 @@ try {
       "scr.color=0",
       "-i",
       plugin,
+      "-c",
+      "pdqe.casts=true > /dev/null",
       "-qc",
       `wx ${sample.bytes};af;afc ${sample.cc};afs ${sample.signature};pdq`,
       "malloc://128",

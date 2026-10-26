@@ -1,3 +1,4 @@
+import { GlobalConfig } from "../src/utils/Config.ts";
 import { TypePropagator } from "../src/analysis/TypePropagator.ts";
 import {
   BinaryExpr,
@@ -20,6 +21,9 @@ function assert(name: string, condition: boolean) {
   if (!condition) throw Error(name);
   console.log(`PASS ${name}`);
 }
+// These checks validate executable casts; readability mode is tested separately.
+GlobalConfig.set("casts", true);
+
 const range: [number, number] = [0, 4];
 const index = new VarRefExpr(range, "index", TypeInfo.integer(32));
 index.integer = integerSemantics(32);

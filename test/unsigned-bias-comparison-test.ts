@@ -1,3 +1,4 @@
+import { GlobalConfig } from "../src/utils/Config.ts";
 import { TypePropagator } from "../src/analysis/TypePropagator.ts";
 import {
   BinaryExpr,
@@ -14,6 +15,8 @@ import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { Logger } from "../src/utils/Logger.ts";
 Logger.setLevel("ERROR");
+GlobalConfig.set("casts", true);
+
 const range: [number, number] = [0, 4];
 const sign = 0x8000000000000000n;
 const signed = TypeInfo.integer(64);

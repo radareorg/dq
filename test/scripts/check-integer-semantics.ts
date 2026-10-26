@@ -1,4 +1,5 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
+import { GlobalConfig } from "../../src/utils/Config.ts";
 // Synthesized instruction samples, never rebuilt over committed test binaries.
 import { EsilParser } from "../../src/r2/esil.ts";
 import { ExprMapper } from "../../src/structurer/ExprMapper.ts";
@@ -11,6 +12,8 @@ import {
 } from "../../src/ast/HighLevelAST.ts";
 import { type PrimitiveType, TypeKind } from "../../src/ir/IRTypes.ts";
 import { integerSemantics } from "../../src/ir/IntegerSemantics.ts";
+GlobalConfig.set("casts", true);
+
 const plugin = new URL("../../reflow.r2.js", import.meta.url).pathname;
 const directory = await Deno.makeTempDir({
   prefix: "reflow-integer-semantics-",
@@ -255,6 +258,8 @@ try {
           "scr.color=0",
           "-i",
           plugin,
+          "-c",
+          "pdqe.casts=true > /dev/null",
           "-qc",
           `wx ${sample.bytes};af;afc amd64;afs ${signature};pdq`,
           "malloc://128",

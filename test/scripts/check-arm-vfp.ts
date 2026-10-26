@@ -18,6 +18,8 @@ const result = await new Deno.Command("r2", {
     "scr.color=0",
     "-i",
     plugin,
+    "-c",
+    "pdqe.casts=true > /dev/null",
     "-qc",
     `wx ${hex};af;afs float wrap_angle(float *values);pdqe.export=false;pdqe.lang=cpp;pdq`,
     "malloc://128",

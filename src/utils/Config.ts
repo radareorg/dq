@@ -29,7 +29,7 @@ export class Config {
     "passes": "ConstProp",
     "lang": "C",
     "color": true,
-    "casts": true,
+    "casts": false,
     "vala.gir": "",
     "vala.vapi": "",
     "hardware.svd": "",

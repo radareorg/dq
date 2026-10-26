@@ -25,26 +25,36 @@ sum.integer = integerSemantics(64);
 const expression = new CastExpr(range, TypeInfo.integer(32, false), sum);
 const memory = new MemExpr(range, expression, TypeInfo.integer(8, false));
 const original = JSON.stringify(memory);
-const setting = GlobalConfig.getBoolean("casts") ?? true;
+const setting = GlobalConfig.getBoolean("casts") ?? false;
 try {
   if (
-    GlobalConfig.getBoolean("casts") !== true ||
+    GlobalConfig.getBoolean("casts") !== false ||
     GlobalConfig.getOptions("casts")?.join(",") !== "true,false"
   ) {
     throw Error(
-      "cast display must default on and expose boolean config choices",
+      "cast display must default off and expose boolean config choices",
     );
   }
   const wide = new ConstExpr(range, (1n << 127n) + 1n);
   wide.integer = integerSemantics(128);
+  const defaultRendering = generator.generateExpression(memory);
+  if (
+    generator.generateExpression(wide) !== "0x80000000000000000000000000000001"
+  ) {
+    throw Error("default rendering must hide scalar casts");
+  }
+  GlobalConfig.set("casts", true);
   if (!generator.generateExpression(wide).includes("(__uint128_t)")) {
     throw Error(
-      "wide C literal must retain its executable conversion by default",
+      "explicit cast display must retain executable wide-literal conversions",
     );
   }
   const shown = generator.generateExpression(memory);
   GlobalConfig.set("casts", false);
   const hidden = generator.generateExpression(memory);
+  if (hidden !== defaultRendering) {
+    throw Error("casts=false differs from the default");
+  }
   if (
     generator.generateExpression(wide) !== "0x80000000000000000000000000000001"
   ) {

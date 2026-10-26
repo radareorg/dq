@@ -74,6 +74,8 @@ try {
       "scr.color=0",
       "-i",
       plugin,
+      "-c",
+      "pdqe.casts=true > /dev/null",
       "-qc",
       `aaa;s sym.${name};af;afs ${signature};pdq`,
       `${root}test/bin/loop-state/${binary}`,

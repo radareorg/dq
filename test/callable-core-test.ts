@@ -40,6 +40,9 @@ import { Config, GlobalConfig } from "../src/utils/Config.ts";
 
 Logger.setLevel("ERROR");
 
+// Verify casted function-pointer call precedence with casts explicitly enabled.
+GlobalConfig.set("casts", true);
+
 function assert(name: string, value: boolean): void {
   if (!value) throw new Error(`FAIL ${name}`);
   console.log(`PASS ${name}`);

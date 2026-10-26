@@ -98,6 +98,8 @@ try {
       "scr.color=0",
       "-i",
       plugin,
+      "-c",
+      "pdqe.casts=true > /dev/null",
       "-qc",
       `wx ${bytes};af;afc stdc;afs uint32_t ${spec.name}(uint32_t dividend, uint32_t divisor);pdq`,
       "malloc://64",

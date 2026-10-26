@@ -34,6 +34,8 @@ async function decompile(hex: string): Promise<string> {
       "scr.color=0",
       "-i",
       plugin,
+      "-c",
+      "pdqe.casts=true > /dev/null",
       "-qc",
       command,
       binary,

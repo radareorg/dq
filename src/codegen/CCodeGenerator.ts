@@ -70,7 +70,7 @@ export class CCodeGenerator implements CodeGenerator {
   );
 
   protected showCasts(): boolean {
-    return GlobalConfig.getBoolean("casts") !== false;
+    return GlobalConfig.getBoolean("casts") === true;
   }
   private storageTypes = new Map<string, TypeDescriptor>();
   protected currentReturnType?: TypeDescriptor;
