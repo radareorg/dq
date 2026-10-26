@@ -156,29 +156,31 @@ export class IntegerC {
     } else if (operation === "sar") {
       const input = this.type(period, true);
       body =
-        `${s} value = (${s})(${input})a; return b >= ${bits} ? (value < 0 ? ${max} : 0) : (${u})(value >> b);`;
+        `${s} value = (${s})(${input})a;\nreturn b >= ${bits} ? (value < 0 ? ${max} : 0) : (${u})(value >> b);`;
     } else if (operation === "rol" || operation === "ror") {
-      body = `b %= ${period}; return (a ${
+      body = `b %= ${period};\nreturn (a ${
         operation === "rol" ? "<<" : ">>"
       } b) | (a ${
         operation === "rol" ? ">>" : "<<"
       } ((${period} - b) % ${period}));`;
     } else if (operation === "sext") {
       body =
-        `if (!b || b >= ${bits}) return a; ${u} sign = (${u})1 << (b - 1); return ((a & (${max} >> (${bits} - b))) ^ sign) - sign;`;
+        `if (!b || b >= ${bits}) {\n    return a;\n}\n${u} sign = (${u})1 << (b - 1);\nreturn ((a & (${max} >> (${bits} - b))) ^ sign) - sign;`;
     } else if (operation === "sdiv" || operation === "smod") {
       body =
-        `${s} x = (${s})a, y = (${s})b; if (!y) return 0; if (a == ((${u})1 << ${
+        `${s} x = (${s})a, y = (${s})b;\nif (!y) {\n    return 0;\n}\nif (a == ((${u})1 << ${
           bits - 1
-        }) && y == -1) return ${
+        }) && y == -1) {\n    return ${
           operation === "sdiv" ? "a" : "0"
-        }; return (${u})(x ${operation === "sdiv" ? "/" : "%"} y);`;
+        };\n}\nreturn (${u})(x ${operation === "sdiv" ? "/" : "%"} y);`;
     } else {
       body = `return b ? a ${operation === "div" ? "/" : "%"} b : 0;`;
     }
     this.helpers.set(
       name,
-      `static inline ${u} ${name}(${u} a, ${u} b) { ${body} }`,
+      `static inline ${u} ${name}(${u} a, ${u} b) {\n${
+        body.split("\n").map((line) => "    " + line).join("\n")
+      }\n}`,
     );
     return `${name}(${left}, ${right})`;
   }
