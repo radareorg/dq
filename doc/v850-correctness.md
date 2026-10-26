@@ -1,10 +1,10 @@
 # V850 firmware correctness checks
 
-The firmware setup script selects the generic `reg` convention after analysis.
-Its return register is r6. The checksum routine at `0x9ae7c` uses the IAR
-convention: r1 is the seed and result, tp is the input pointer, and r6 is the
-length. Select that convention and recreate this function's analysis before
-assessing the decompilation:
+The firmware setup script selects `iar` before analyzing functions and keeps
+that convention throughout the session. The checksum routine at `0x9ae7c` uses
+r1 for seed/result, tp for the input pointer, and r6 for length. A fresh session
+therefore uses the right convention. For an older saved analysis made with
+`reg`, recreate the function before assessing the output:
 
 ```
 e anal.cc=iar
