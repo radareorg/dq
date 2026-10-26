@@ -3,5 +3,5 @@ function: sym.vector_bind
 checks:
   - has: "bind(7, (sp + 12), 16)"
   - lacks: "socketcall("
-  - has: "((uint32_t *)sp)[1] = (sp + 12)"
+  - matches: '\(\(uint32_t \*\)sp\)\[1\] = (?:\(uint32_t\))?\((?:\(uint64_t\)\(uint32_t\))?sp \+ 12\)'
   - lacks: "__reflow_unknown_effect"

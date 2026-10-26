@@ -8,13 +8,15 @@ checks:
       - all:
           - has: "while (1)"
           - matches: 'if\s*\(\(var_ch\s*>=\s*strlen\(s\)\)\)\s*\{\s*break;'
-          - matches: 'parell\(s\);\s*\}\s*var_ch\s*=\s*\(var_ch\s*\+\s*1\);'
+          - matches: 'parell\(s\);\s*\}\s*var_ch\s*=\s*\((?:\(uint64_t\)\(uint32_t\))?var_ch\s*\+\s*1\);'
   # declaration and first assignment merge into a single statement
   - matches: uint32_t\s+var_8h\s*=\s*0;
   - lacks-match: '^\s*var_8h\s*=\s*0;'
-  - matches: var_dh\s*=\s*s\[var_ch\]
+  - any:
+      - matches: 'var_dh\s*=\s*s\[var_ch\]'
+      - matches: 'var_dh\s*=\s*\*\(\(uint8_t\s*\*\)\(\(uintptr_t\)var_ch\s*\+\s*\(uintptr_t\)s\)\)'
   - matches: sscanf\(&var_dh,\s*"%d",\s*&var_4h\)
-  - matches: var_8h\s*=\s*\(var_8h\s*\+\s*var_4h\)
+  - matches: var_8h\s*=\s*\((?:\(uint64_t\)\(uint32_t\))?var_8h\s*\+\s*(?:\(uint64_t\)\(uint32_t\))?var_4h\)
   - matches: if\s*\(\(var_8h\s*==\s*16\)\)
   - matches: parell\(s\)
   - has: "Password Incorrect!"

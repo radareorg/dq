@@ -5,7 +5,7 @@ checks:
   - has: "break;"
   - has: "uint8_t"
   - has: " ^ "
-  - matches: 'r7\s*=\s*\(r7\s*\+\s*1\)'
+  - matches: 'r7\s*=\s*\((?:\(uint64_t\)\(uint32_t\))?r7\s*\+\s*1\)'
   - lacks: "goto"
   - lacks: "unknown_effect"
   - lacks: "return 0;"
