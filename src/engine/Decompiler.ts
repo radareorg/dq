@@ -42,6 +42,7 @@ import { MemoryInitializationPass } from "../passes/MemoryInitializationPass.ts"
 import { StridedMemoryLoopPass } from "../passes/StridedMemoryLoopPass.ts";
 import { recoverArmVfpValues } from "../semantics/ArmVfp.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
+import { recoverAddressSemantics } from "../analysis/AddressRecovery.ts";
 import { DeadCodeElimPass } from "../passes/DeadCodeElimPass.ts";
 import { CilStackRecovery } from "../analysis/CilStackRecovery.ts";
 import {
@@ -132,6 +133,7 @@ function transformFunction(
   } else {
     log.debug("Skipping ReachingDefs analysis");
   }
+  recoverAddressSemantics(irFn, arch, snapshots);
   if (lang === "csharp") {
     // Decode CIL stack/local facts before generic loop recovery so ESIL's
     // interpreter-sp bookkeeping cannot be mistaken for a source iterator.

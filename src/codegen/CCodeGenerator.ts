@@ -59,6 +59,7 @@ export class CCodeGenerator implements CodeGenerator {
   private integerC = new IntegerC((expression) =>
     this.generateExpression(expression, 0)
   );
+  private storageTypes = new Map<string, TypeDescriptor>();
   protected currentReturnType?: TypeDescriptor;
   protected cArrayViews = true;
   /**
@@ -75,6 +76,9 @@ export class CCodeGenerator implements CodeGenerator {
     this.integerC.helpers.clear();
     // Signature
     const sig = fn.signature as FunctionType;
+    this.storageTypes = new Map(
+      sig.parameters.map((parameter) => [parameter.name, parameter.type]),
+    );
     this.currentReturnType = sig.returnType;
     const retType = sig.returnType.name;
     const params = sig.parameters
@@ -140,6 +144,8 @@ export class CCodeGenerator implements CodeGenerator {
 
   /** Generate code for a block of statements at given indent level. */
   public generateBlock(block: BlockNode, indentLevel: number): string {
+    const enclosing = this.storageTypes;
+    this.storageTypes = new Map(enclosing);
     let out = "";
     for (const stmt of block.statements) {
       // A statement that renders to nothing (e.g. a dropped `this = this`
@@ -148,6 +154,7 @@ export class CCodeGenerator implements CodeGenerator {
       if (rendered === "") continue;
       out += rendered + "\n";
     }
+    this.storageTypes = enclosing;
     return out;
   }
 
@@ -163,6 +170,7 @@ export class CCodeGenerator implements CodeGenerator {
     switch (node.kind) {
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
+        this.storageTypes.set(n.name, n.typeDesc);
         const init = n.initializer
           ? ` = ${this.generateValue(n.initializer, n.typeDesc, indentLevel)}`
           : "";
@@ -197,7 +205,13 @@ export class CCodeGenerator implements CodeGenerator {
       case AstKind.Assignment: {
         const n = node as AssignmentNode;
         return `${pad}${this.generateExpression(n.target, indentLevel)} = ${
-          this.generateValue(n.value, n.target.typeInfo, indentLevel)
+          this.generateValue(
+            n.value,
+            n.target instanceof VarRefExpr
+              ? this.storageTypes.get(n.target.name) ?? n.target.typeInfo
+              : n.target.typeInfo,
+            indentLevel,
+          )
         };`;
       }
       case AstKind.If: {
@@ -459,6 +473,9 @@ ${pad}}`;
       }
       case AstKind.Cast: {
         const n = node as CastExpr;
+        if (n.registerTruncation && n.address) {
+          return this.generateExpression(n.expr, indentLevel);
+        }
         return `(${n.toType.name})${
           this.generateExpression(n.expr, indentLevel)
         }`;
@@ -493,7 +510,10 @@ ${pad}}`;
             this.generateExpression(address.base, indentLevel)
           })[${address.offset / (bits / 8)}]`;
         }
-        if ([8, 16, 32, 64].includes(bits) && !n.expr.typeInfo?.isPointer) {
+        if (
+          [8, 16, 32, 64].includes(bits) &&
+          (!n.expr.typeInfo?.isPointer || n.expr.address)
+        ) {
           const elementType = /^(?:float|double)$/.test(n.typeInfo?.name || "")
             ? n.typeInfo.name
             : `uint${bits}_t`;
@@ -508,6 +528,18 @@ ${pad}}`;
   }
 
   protected generateValue(node: AstNode, type: any, indent: number): string {
+    const target = parseCTypeShape(type?.name);
+    const source = parseCTypeShape(node.typeInfo?.name);
+    if (source?.pointerDepth && target?.scalar?.category === "integer") {
+      return `(${type.name})(uintptr_t)${
+        this.generateExpression(node, indent)
+      }`;
+    }
+    if (target?.pointerDepth && node instanceof ExprNode && node.address) {
+      return `(${type.name})(uintptr_t)${
+        this.generateExpression(node, indent)
+      }`;
+    }
     return node instanceof ConstExpr
       ? this.integerLiteral(node, type) ?? this.generateExpression(node, indent)
       : this.generateExpression(node, indent);

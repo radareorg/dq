@@ -20,6 +20,13 @@ export class IntegerC {
   }
 
   private unsigned(expression: ExprNode, bits: number): string {
+    if (
+      expression instanceof ConstExpr && typeof expression.value !== "string" &&
+      BigInt(expression.value) >= 0n &&
+      BigInt(expression.value) < (1n << BigInt(bits))
+    ) {
+      return this.render(expression);
+    }
     const shape = parseCTypeShape(expression.typeInfo?.name);
     let value = this.render(expression);
     const storageBits = expression.integer?.bits ?? shape?.scalar?.bits;
@@ -64,6 +71,18 @@ export class IntegerC {
   }
 
   binary(expression: BinaryExpr): string | undefined {
+    if (expression.address && expression.op === "&") {
+      return `(uintptr_t)${
+        this.render(
+          expression.left.address ? expression.left : expression.right,
+        )
+      }`;
+    }
+    if (expression.address && ["+", "-"].includes(String(expression.op))) {
+      return `((uintptr_t)${
+        this.render(expression.left)
+      } ${expression.op} (uintptr_t)${this.render(expression.right)})`;
+    }
     const type = expression.integer;
     if (!type) return undefined;
     const bits = type.bits, u = this.type(bits), s = this.type(bits, true);
@@ -76,6 +95,9 @@ export class IntegerC {
       )
     ) {
       const cast = type.signed && ["<", "<=", ">", ">="].includes(op);
+      if (bits < 32 && ["+", "-", "*"].includes(op)) {
+        return `((${u})((uint32_t)${left} ${op} (uint32_t)${right}))`;
+      }
       return `(${cast ? `(${s})${left}` : left} ${op} ${
         cast ? `(${s})${right}` : right
       })`;

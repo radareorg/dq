@@ -618,6 +618,8 @@ export class CallExpr extends ExprNode {
 }
 
 export class CastExpr extends ExprNode {
+  /** Conversion introduced to preserve a machine register write. */
+  registerTruncation = false;
   readonly kind = AstKind.Cast;
   constructor(
     addrRange: AddrRange,

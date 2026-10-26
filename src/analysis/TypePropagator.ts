@@ -1036,6 +1036,14 @@ export class TypePropagator {
       this.invalidateValueFacts(node.name);
       if (constant !== undefined) this.varConstants.set(node.name, constant);
       if (node.initializer) {
+        // A lifted pointer must fit the host when the recovered C is compiled;
+        // its target register width remains an independent machine fact.
+        if ((node as any).weakType && this.isPointerType(initType)) {
+          node.typeDesc = { kind: TypeKind.Primitive, name: "uintptr_t" };
+          this.varTypes.set(node.name, node.typeDesc);
+          this.recordValueFact(node.name, initType, constant === 0);
+          return;
+        }
         // Refine a weak (register-width) declaration from its initializer: a
         // local initialized with a comparison is a Bool, and one initialized
         // with a decoded string literal is a String, not an int64_t.
@@ -1160,6 +1168,14 @@ export class TypePropagator {
     if (expr instanceof BinaryExpr) {
       const lt = this.inferExpr(expr.left);
       const rt = this.inferExpr(expr.right);
+      if (
+        expr.integer &&
+        [BinaryOperator.Add, BinaryOperator.Sub].includes(expr.op) &&
+        (this.isPointerType(lt) ||
+          expr.op === BinaryOperator.Add && this.isPointerType(rt))
+      ) {
+        expr.address = { bits: this.pointerBits(), unit: "bytes" };
+      }
       // Comparisons and logical connectives are boolean-valued.
       if (BOOLEAN_OPERATORS.has(String(expr.op))) {
         this.recoverUnsignedSignBiasComparison(expr);
@@ -1223,9 +1239,16 @@ export class TypePropagator {
     }
     if (expr instanceof CastExpr) {
       expr.typeInfo = expr.toType;
-      this.inferExpr(expr.expr);
+      const source = this.inferExpr(expr.expr);
+      if (
+        expr.registerTruncation && expr.expr.address &&
+        this.typeSize(expr.toType) >= expr.expr.address.bits
+      ) {
+        expr.address = expr.expr.address;
+        expr.typeInfo = source;
+      }
       expr.expr = this.convertIntegerLiteral(expr.expr, expr.toType);
-      return expr.toType;
+      return expr.typeInfo;
     }
     // default
     return expr.typeInfo ?? TypeInfo.integer(32);
