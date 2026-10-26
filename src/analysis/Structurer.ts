@@ -670,6 +670,7 @@ export class Structurer {
     // spills, dead constant loads) that survived structuring. On by
     // default; disable with pdqe.deadcode=false to see raw statements.
     if (GlobalConfig.getBoolean("deadcode") !== false) {
+      this.prologueFilter.removeLinkRegisterSaves(reduced);
       this.prologueFilter.eliminateDeadCode(reduced);
       if (
         this.ifElseSynthesizer.inlineReturnRegions(

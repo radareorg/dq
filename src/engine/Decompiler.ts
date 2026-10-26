@@ -1,3 +1,5 @@
+import { recoverReadOnlyTables } from "../passes/ReadOnlyTablePass.ts";
+import { recoverGoRuntime } from "../semantics/GoRuntime.ts";
 import {
   normalizeBpfIntegerWidths,
   recoverBpfUnalignedLoads,
@@ -255,6 +257,10 @@ function transformFunction(
       normalizeBpfIntegerWidths(astFn);
       recoverBpfUnalignedLoads(astFn);
     }
+  }
+  recoverReadOnlyTables(astFn, r2Client);
+  if (lang === "go" && r2Client.getGoFunctionAt?.(irFn.addr)) {
+    recoverGoRuntime(astFn, r2Client);
   }
   let valaBindings: ValaBindings | undefined;
   if (lang === "vala") {

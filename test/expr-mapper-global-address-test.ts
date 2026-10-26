@@ -309,3 +309,20 @@ assert(
     getNameAt: () => "obj.counter",
   }) === "*((uint32_t *)(obj.counter)) = w8;",
 );
+
+// Symbol presentation must keep the machine address for later static-data recovery.
+{
+  const mapper = new ExprMapper({
+    r2: { getNameAt: () => "obj.table" } as any,
+    currentInsts: [],
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => [],
+  });
+  const mapped = mapper.mapExpr(
+    new ConstantExpression(new IRConstant(0x100000, 64)),
+  );
+  assert(
+    "symbolic address expressions retain their absolute address",
+    mapped.address?.absolute === 0x100000,
+  );
+}

@@ -1,4 +1,9 @@
-import { BinaryExpr, ConstExpr, ExprNode } from "../ast/HighLevelAST.ts";
+import {
+  BinaryExpr,
+  CastExpr,
+  ConstExpr,
+  ExprNode,
+} from "../ast/HighLevelAST.ts";
 import { invertCondition as invertComparison } from "../ast/Condition.ts";
 import {
   AssignExpression,
@@ -11,6 +16,7 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  TypeInfo,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import {
@@ -151,15 +157,47 @@ export class ConditionRecovery {
       return new BinaryExpr(range, op, subOperands[0], subOperands[1]);
     }
 
+    if (
+      normalizeMnemonic(cmp.mnemonic ?? "") === "cmn" &&
+      cmp.setsFlags === true &&
+      [BinaryOperator.Eq, BinaryOperator.Ne].includes(op) &&
+      cmp.operands.length === 2 && cmp.operands[1] instanceof IRConstant
+    ) {
+      const value = Number(cmp.operands[1].value);
+      return new BinaryExpr(
+        range,
+        op,
+        this.mapOperandFn(cmp.operands[0]),
+        new ConstExpr(range, -value),
+      );
+    }
+
+    if (normalizeMnemonic(cmp.mnemonic ?? "") === "cmn") return undefined;
     const operands = this.compareOperands(cmp);
     if (!operands) return undefined;
 
-    return new BinaryExpr(
-      range,
-      op,
-      this.mapOperandFn(operands[0]),
-      this.mapOperandFn(operands[1]),
-    );
+    let left = this.mapOperandFn(operands[0]),
+      right = this.mapOperandFn(operands[1]);
+    // Branch conditions carry signedness independently of a variable's inferred
+    // display type. Preserve an unsigned range guard even for a signed input.
+    if (
+      [
+        BinaryOperator.Lt,
+        BinaryOperator.Le,
+        BinaryOperator.Gt,
+        BinaryOperator.Ge,
+      ].includes(op) &&
+      /^(?:hi|ls|lo|hs|cc|cs|a|ae|b|be|ja|jae|jb|jbe|bhi|bls|blo|bhs|bcc|bcs)$/
+        .test(code ?? "")
+    ) {
+      const bits = (operands[0] as any)?.size ?? left.typeInfo?.size;
+      if ([8, 16, 32, 64].includes(bits) && left.typeInfo?.signed !== false) {
+        const type = TypeInfo.integer(bits, false);
+        left = new CastExpr(range, type as any, left);
+        right = new CastExpr(range, type as any, right);
+      }
+    }
+    return new BinaryExpr(range, op, left, right);
   }
 
   /**
@@ -479,7 +517,11 @@ export class ConditionRecovery {
 
   conditionCode(inst: IRInstruction): string | undefined {
     const mnemonic = this.mnemonicCondition(inst.mnemonic);
-    if (mnemonic && this.isDirectBranchCondition(mnemonic)) return mnemonic;
+    if (mnemonic) {
+      return /^b(eq|ne|hi|ls|lo|hs|cc|cs|lt|le|gt|ge|mi|pl|vs|vc)$/.exec(
+        mnemonic,
+      )?.[1] ?? mnemonic;
+    }
     const raw = (inst as any).condCode ?? mnemonic;
     return typeof raw === "string" && raw.length > 0
       ? raw.toLowerCase()

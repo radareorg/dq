@@ -1,3 +1,4 @@
+import { GoCodeGenerator } from "./GoCodeGenerator.ts";
 import { CCodeGenerator } from "./CCodeGenerator.ts";
 import { ObjectiveCCodeGenerator } from "./ObjectiveCCodeGenerator.ts";
 import { PythonCodeGenerator } from "./PythonCodeGenerator.ts";
@@ -45,6 +46,7 @@ const RENDERERS: Record<
   objc: (humanize) => new ObjectiveCCodeGenerator(humanize),
   python: () => new PythonCodeGenerator(),
   swift: (humanize) => new SwiftCodeGenerator(humanize),
+  go: (humanize) => new GoCodeGenerator(humanize),
   rust: (humanize) => new RustCodeGenerator(humanize),
   dart: (humanize, client) =>
     new DartCodeGenerator(
@@ -86,6 +88,7 @@ export function createRenderer(
     [
       "swift",
       "rust",
+      "go",
       "dart",
       "java",
       "kotlin",

@@ -12,7 +12,7 @@
 #
 # See README.md in this directory for the YAML spec format.
 
-.PHONY: all test unit integration script-build script-types vala-runtime rust-runtime bpf-runtime loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime show update add bins check-r2 clean
+.PHONY: all test unit integration script-build script-types vala-runtime rust-runtime go-runtime bpf-runtime loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime show update add bins check-r2 clean
 
 DENO ?= deno
 R2 ?= r2
@@ -59,6 +59,9 @@ vala-runtime: check-r2
 
 rust-runtime: check-r2
 	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-rust.ts
+
+go-runtime: check-r2
+	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-go.ts
 
 bpf-runtime: check-r2
 	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-bpf.ts

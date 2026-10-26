@@ -12,7 +12,9 @@ import {
   ConstExpr,
   ExprNode,
   ExprStmtNode,
+  GotoNode,
   IfNode,
+  LabelNode,
   LoopNode,
   MemExpr,
   ReturnNode,
@@ -30,6 +32,7 @@ import {
   forEachStatementList,
   replaceVariableReads,
   someAst,
+  storeAddressExpression,
   variableReadNames,
   variableReads,
   walkAst,
@@ -89,12 +92,13 @@ export class PrologueEpilogueFilter {
         }
 
         // Remove stores to stack locals or lr/wzr saves
-        if (a.target instanceof MemExpr) {
+        const storeAddress = storeAddressExpression(a.target as ExprNode);
+        if (storeAddress) {
           if (containsObservableEffect(a.value)) {
             filtered.push(s);
             continue;
           }
-          const inner = (a.target as MemExpr).expr.toString();
+          const inner = storeAddress.toString();
           const hasStackBase = this.arch.stackBaseNames().some((b) =>
             inner.includes(b)
           );
@@ -111,6 +115,70 @@ export class PrologueEpilogueFilter {
     }
 
     return filtered;
+  }
+
+  /** Late ESIL value substitution can expose frame saves after filter() ran. */
+  removeLinkRegisterSaves(stmts: AstNode[]): void {
+    if (
+      containsStateBarrier(stmts) ||
+      someAst(stmts, (n) => n instanceof CallExpr && n.callKind === "syscall")
+    ) return;
+    const seeds = new Set<string>();
+    forEachStatementList(stmts, (list) => {
+      const addresses = new Set<string>();
+      const stackAddress = (expr: AstNode): boolean => {
+        if (expr instanceof VarRefExpr) {
+          return this.arch.isStackBase(expr.name) || addresses.has(expr.name);
+        }
+        return expr instanceof BinaryExpr && ["+", "-"].includes(expr.op) &&
+          stackAddress(expr.left) && expr.right instanceof ConstExpr;
+      };
+      for (let i = 0; i < list.length; i++) {
+        const n = list[i];
+        const write = n instanceof VariableDeclNode
+          ? { name: n.name, value: n.initializer }
+          : n instanceof AssignmentNode && n.target instanceof VarRefExpr
+          ? { name: n.target.name, value: n.value }
+          : undefined;
+        if (write) {
+          const stack = write.value && stackAddress(write.value);
+          addresses.delete(write.name);
+          if (stack) {
+            addresses.add(write.name);
+            seeds.add(write.name);
+          }
+        }
+        if (
+          childStatementLists(n).length || n instanceof GotoNode ||
+          n instanceof LabelNode
+        ) addresses.clear();
+        if (
+          !(n instanceof AssignmentNode) || !(n.value instanceof VarRefExpr) ||
+          !this.arch.isLinkRegister(n.value.name)
+        ) continue;
+        const address = storeAddressExpression(n.target as ExprNode);
+        if (address && stackAddress(address)) list.splice(i--, 1);
+      }
+    });
+    const reads = variableReadNames(stmts);
+    forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const n = list[i];
+        const name = n instanceof VariableDeclNode
+          ? n.name
+          : n instanceof AssignmentNode && n.target instanceof VarRefExpr
+          ? n.target.name
+          : undefined;
+        if (
+          name && seeds.has(name) && !reads.has(name) &&
+          !containsObservableEffect(
+            n instanceof VariableDeclNode
+              ? n.initializer
+              : (n as AssignmentNode).value,
+          )
+        ) list.splice(i, 1);
+      }
+    });
   }
 
   /**

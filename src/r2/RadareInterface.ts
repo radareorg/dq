@@ -262,6 +262,10 @@ export interface Radare2Interface {
   getBinLang?(): string;
 
   /** Raw bytes at an address, for bytecode payload tables. */
+  getGoFunctionAt?(
+    addr: number,
+  ): import("../semantics/Go.ts").GoFunctionFact | undefined;
+  readReadOnlyBytes?(addr: number, length: number): number[] | undefined;
   readBytes?(addr: number, length: number): number[] | undefined;
   getByteOrder?(): "little" | "big" | undefined;
 

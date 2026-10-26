@@ -25,6 +25,7 @@ class MetadataCache {
   rawSignatures = new Map<number, any>();
   mangledMap?: Map<number, string>;
   binLang?: string;
+  goFunctions?: Map<number, import("../semantics/Go.ts").GoFunctionFact>;
   bpfBinary?: boolean;
   dexStringCache = new Map<number, string | undefined>();
   javaMethodCache = new Map<number, string | undefined>();

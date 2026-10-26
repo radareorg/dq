@@ -207,6 +207,14 @@ export class CFGNormalizer {
       // succs list: `jump` is also the continuation of fallthrough blocks
       // (e.g. a loop preheader), so record the edges for every block.
       const endsInBranch = this.endsInBranch(block);
+      // agfj can omit the block-level edge for a jump to the function entry
+      // (tail-call classification). An instruction target inside this CFG
+      // is still a real edge, including a stack-split retry or ordinary loop.
+      const last = block.ops.at(-1);
+      if (
+        endsInBranch && block.jump === undefined &&
+        typeof last?.jump === "number" && blockAddrs.has(last.jump)
+      ) block.jump = last.jump;
       for (const target of [block.jump, block.fail]) {
         if (typeof target !== "number" || !blockAddrs.has(target)) {
           continue;

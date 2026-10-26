@@ -10,6 +10,8 @@ export interface IntegerSemantics {
 export interface AddressSemantics {
   readonly bits: number;
   readonly unit: "bytes";
+  /** Address retained when a numeric constant is displayed as a symbol. */
+  readonly absolute?: number;
 }
 
 export function integerSemantics(

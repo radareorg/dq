@@ -1351,6 +1351,9 @@ export class InstructionMapper {
         if (!this.preservesConditionFlags(prev)) return undefined;
         continue;
       }
+      if (cmp.equalityOnly && !["eq", "e", "z", "ne", "nz"].includes(code)) {
+        return undefined;
+      }
       let left: ExprNode;
       let right: ExprNode;
       const rightValue = this.operandNumber(cmp.right);
@@ -1550,11 +1553,27 @@ export class InstructionMapper {
   private parseCmp(
     inst: IRInstruction,
   ):
-    | { left: any; right: any; writesResult?: boolean; bitTest?: boolean }
+    | {
+      left: any;
+      right: any;
+      writesResult?: boolean;
+      bitTest?: boolean;
+      equalityOnly?: boolean;
+    }
     | undefined {
     const operands = inst.operands ?? [];
     if (inst.opcode === IROpcode.Cmp) {
       const mnemonic = inst.mnemonic?.toLowerCase();
+      if (
+        mnemonic === "cmn" && inst.setsFlags === true &&
+        operands.length === 2 && operands[1] instanceof IRConstant
+      ) {
+        return {
+          left: operands[0],
+          right: new IRConstant(-Number(operands[1].value), operands[1].size),
+          equalityOnly: true,
+        };
+      }
       if (mnemonic && !["cmp", "tst", "test"].includes(mnemonic)) {
         return undefined;
       }
@@ -1840,7 +1859,9 @@ export class InstructionMapper {
           prev,
           [prev.addr, prev.endAddr],
         );
-        if (parsed) return parsed.value;
+        if (parsed && this.conditionValueStillAvailable(parsed.value, i, idx)) {
+          return parsed.value;
+        }
         return undefined;
       }
       const effects = instructionExprs(prev);
@@ -1911,9 +1932,17 @@ export class InstructionMapper {
           isLeaMnemonic((prev as any).mnemonic || "") &&
           prev.operands?.length >= 2
         ) {
-          return this.mapLeaSource(prev);
+          const value = this.mapLeaSource(prev);
+          return value && this.conditionValueStillAvailable(value, i, idx)
+            ? value
+            : undefined;
         }
-        return this.ctx.exprMapper.mapExpr(effect.src);
+        // Replaying a definition is valid only while its inputs retain their
+        // values. In particular, never replay a self-update at a later cmov.
+        const value = this.ctx.exprMapper.mapExpr(effect.src);
+        return value && this.conditionValueStillAvailable(value, i, idx)
+          ? value
+          : undefined;
       }
     }
     return undefined;

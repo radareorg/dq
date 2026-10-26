@@ -11,6 +11,7 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
+  BinaryOpExpression,
   ConditionalEffectExpression,
   ConstantExpression,
   IRBasicBlock,
@@ -557,3 +558,30 @@ function smallString(text: string): [bigint, bigint] {
 }
 
 console.log("instruction-mapper-return: all assertions passed");
+
+// A conditional select must use the sampled value of an arm whose inputs changed.
+{
+  const reg = (name: string) =>
+    new RegisterExpression(new IRRegister(name, 64));
+  const sum = assign(0xa000, "x8", 0);
+  sum.expr = new AssignExpression(
+    reg("x8"),
+    new BinaryOpExpression("+", reg("x9"), reg("x10")),
+  );
+  const difference = assign(0xa004, "x9", 0);
+  difference.expr = new AssignExpression(
+    reg("x9"),
+    new BinaryOpExpression("-", reg("x9"), reg("x10")),
+  );
+  const cmp = compare(0xa008, "x10", 0);
+  const choice = select(0xa00c, "x9", "x8", "x9", "eq");
+  const selected = mapperFor([sum, difference, cmp, choice]).mapInstruction(
+    choice,
+  ) as AssignmentNode;
+  assert(
+    "conditional moves retain sampled arms instead of replaying stale or self-updating inputs",
+    selected.value instanceof ConditionalExpr &&
+      selected.value.whenTrue.toString() === "x8" &&
+      selected.value.whenFalse.toString() === "x9",
+  );
+}

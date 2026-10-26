@@ -1,3 +1,6 @@
+import { goScalarType } from "../semantics/GoTypes.ts";
+import { registerInputs } from "./RegisterInputs.ts";
+import { goReturnsVoid, recoverGoStackSplit } from "../semantics/Go.ts";
 import {
   liftFirmwareInstruction,
   normalizeFirmwareJumpTarget,
@@ -269,7 +272,24 @@ export class IRBuilder {
     }
 
     // 1) Fetch CFG
-    const rawCfg = this.r2.getFunctionCFG(addr);
+    const go = this.r2.getGoFunctionAt?.(addr);
+    const inputCfg = this.r2.getFunctionCFG(addr);
+    const rawCfg = go
+      ? recoverGoStackSplit(
+        new CFGNormalizer(this.r2).normalize(inputCfg),
+        addr,
+        (a) => this.r2.getGoFunctionAt?.(a),
+      )
+      : inputCfg;
+    if (
+      go && !fn.returnType &&
+      goReturnsVoid(
+        rawCfg,
+        addr,
+        this.arch,
+        (a) => this.r2.getGoFunctionAt?.(a),
+      )
+    ) fn.returnType = new TypeInfo("void", 0);
     const first = rawCfg.blocks.find((block) => block.addr === addr)?.ops[0];
     const prefix = typeof first?.bytes === "string"
       ? first.bytes.match(/^(?:ff)+/i)?.[0].length
@@ -350,8 +370,45 @@ export class IRBuilder {
         varRefMap.set((v as any).name, (v as any).ref);
       }
     }
-    this.mergeSignatureArgTypes(fn, signature);
-    if (signature?.reflowExactSignature !== true) {
+    if (go && go.abi !== "abi0" && signature?.reflowExactSignature !== true) {
+      // afv's C stack-argument guesses include Go's caller-frame spills.
+      // Keep their storage as locals; ABIInternal inputs are recovered below.
+      for (const arg of fn.args as any[]) {
+        if (arg.ref && typeof arg.ref !== "string") {
+          fn.locals.push({ ...arg, addr });
+        }
+      }
+      fn.args = [];
+      const inputs = registerInputs(rawCfg, addr, this.arch, (op) => {
+        const target = this.r2.getGoFunctionAt?.(op.jump);
+        if (!target || target.abi === "abi0") return [];
+        const signature = this.r2.getCallableSignature?.(target.name, op.jump);
+        return Array.isArray(signature?.args)
+          ? this.arch.getArgumentRegisters().slice(0, signature.args.length)
+          : [];
+      });
+      const registers = this.arch.getArgumentRegisters();
+      const last = Math.max(
+        -1,
+        ...[...inputs].map((r) => registers.indexOf(r)),
+      );
+      for (let i = 0; i <= last; i++) {
+        fn.args.push(
+          {
+            name: `arg${i + 1}`,
+            type: TypeInfo.integer(this.arch.registerBitWidth(registers[i])),
+            ref: registers[i],
+          } as any,
+        );
+      }
+    }
+    this.mergeSignatureArgTypes(
+      fn,
+      go && go.abi !== "abi0" && signature?.reflowExactSignature !== true
+        ? null
+        : signature,
+    );
+    if (!go && signature?.reflowExactSignature !== true) {
       this.extendArgsFromEsilInputs(fn, addr);
     }
 
@@ -850,6 +907,7 @@ export class IRBuilder {
     const cpp = this.r2.getCPlusPlusFunctionAt?.(targetAddr);
     const target = this.r2.getJavaMethodAt?.(targetAddr) ??
       this.r2.getCSharpMethodAt?.(targetAddr) ??
+      this.r2.getGoFunctionAt?.(targetAddr)?.name ??
       cpp?.qualifiedName ??
       this.r2.getNameAt?.(targetAddr);
     if (target) (inst as any).callTarget = target;
@@ -865,6 +923,10 @@ export class IRBuilder {
 
   /** Preserve JNI typedef semantics before falling back to ordinary C types. */
   private signatureTypeInfo(type: unknown): TypeInfo | undefined {
+    if (this.sourceLanguage === "go" && typeof type === "string") {
+      const go = goScalarType(type, this.arch.stackSlotSize() * 8);
+      if (go) return go;
+    }
     if (this.sourceLanguage === "rust" && typeof type === "string") {
       const rust = rustScalarType(type, this.arch.stackSlotSize() * 8);
       if (rust) return rust;

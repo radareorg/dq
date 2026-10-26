@@ -54,6 +54,7 @@ export class Config {
       "python",
       "swift",
       "rust",
+      "go",
       "dart",
       "java",
       "kotlin",

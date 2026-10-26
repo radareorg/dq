@@ -131,7 +131,9 @@ export class ExprMapper {
     const mapped = this.mapValue(expr);
     if (mapped instanceof ExprNode) {
       mapped.integer = expr.integer;
-      mapped.address = expr.address;
+      mapped.address = expr.address
+        ? { ...mapped.address, ...expr.address }
+        : mapped.address;
     }
     return mapped;
   }
@@ -306,11 +308,17 @@ export class ExprMapper {
               symName && symName.offset === 0 &&
               this.isCleanSymbolName(symName.name)
             ) {
-              return new UnaryExpr(
+              const reference = new UnaryExpr(
                 range,
                 UnaryOperator.AddressOf,
                 new VarRefExpr(range, symName.name),
               );
+              reference.address = {
+                bits: expr.constant.size || 64,
+                unit: "bytes",
+                absolute: addr,
+              };
+              return reference;
             }
           } else {
             try {

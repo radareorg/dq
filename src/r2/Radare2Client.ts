@@ -1,3 +1,13 @@
+import { registerInputs } from "../analysis/RegisterInputs.ts";
+import { CFGNormalizer } from "../analysis/CFGNormalizer.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
+import {
+  type GoFunctionFact,
+  goRegisterConvention,
+  goReturnsVoid,
+  goRuntimePrototype,
+  recoverGoStackSplit,
+} from "../semantics/Go.ts";
 import { MetadataContext } from "./MetadataContext.ts";
 import { hardwareFromSvd } from "../semantics/Hardware.ts";
 import { encodeBase64 } from "../utils/Base64.ts";
@@ -352,6 +362,43 @@ export class Radare2Client implements Radare2Interface {
     return this.cache.binLang;
   }
 
+  /** pclntab is address-bound evidence, including names lost by flag sanitization. */
+  getGoFunctionAt(addr: number): GoFunctionFact | undefined {
+    if (!this.cache.goFunctions) {
+      const functions = new Map<number, GoFunctionFact>();
+      this.cache.goFunctions = functions;
+      const symbols = this.cmdJson("isj");
+      const sections = this.cmdJson("iSj");
+      const go = this.getBinLang() === "go" ||
+        (Array.isArray(symbols) &&
+          symbols.some((s) => /^_?runtime\.morestack/.test(s?.name ?? ""))) ||
+        (Array.isArray(sections) &&
+          sections.some((s) => /(?:^|[._])gopclntab$/.test(s?.name ?? "")));
+      if (go) {
+        const data = this.cmdJson("a:gopclntab json");
+        const abi0Addresses = new Set(
+          (Array.isArray(symbols) ? symbols : []).filter((s) =>
+            /\.abi0$/.test(s.name ?? "")
+          ).map((s) => s.vaddr),
+        );
+        for (const f of Array.isArray(data?.functions) ? data.functions : []) {
+          const address = Number(f.addr);
+          if (isAddress(address) && typeof f.name === "string") {
+            const abi0 = abi0Addresses.has(address);
+            functions.set(address, {
+              addr: address,
+              name: f.name,
+              file: f.source_file,
+              line: f.start_line,
+              ...(abi0 ? { abi: "abi0" as const } : {}),
+            });
+          }
+        }
+      }
+    }
+    return this.cache.goFunctions.get(addr);
+  }
+
   /** Raw bytes at an address via `pxj`; undefined when unreadable. */
   readBytes(addr: number, length: number): number[] | undefined {
     if (!isReadRange(addr, length)) {
@@ -366,13 +413,30 @@ export class Radare2Client implements Radare2Interface {
       );
       if (!Array.isArray(out)) return undefined;
       const bytes = out.map(Number);
-      return bytes.every((byte) => Number.isInteger(byte) && byte >= 0)
+      return bytes.every((byte) =>
+          Number.isInteger(byte) && byte >= 0 && byte <= 255
+        )
         ? bytes
         : undefined;
     } catch (e) {
       this.log.debug(`pxj failed at 0x${addr.toString(16)}: ${e}`);
       return undefined;
     }
+  }
+
+  /** Static folding must never freeze mutable globals from the current IO image. */
+  readReadOnlyBytes(addr: number, length: number): number[] | undefined {
+    if (!isReadRange(addr, length)) return undefined;
+    const sections = this.cmdJson("iSj");
+    if (
+      !Array.isArray(sections) ||
+      !sections.some((s) =>
+        typeof s.perm === "string" && s.perm.includes("r") &&
+        !s.perm.includes("w") && isReadRange(s.vaddr, s.vsize ?? s.size) &&
+        addr >= s.vaddr && addr + length <= s.vaddr + (s.vsize ?? s.size)
+      )
+    ) return undefined;
+    return this.readBytes(addr, length);
   }
 
   getByteOrder(): "little" | "big" | undefined {
@@ -883,12 +947,27 @@ export class Radare2Client implements Radare2Interface {
         ),
       ),
     );
+    const go = this.getGoFunctionAt(addr);
+    if (go && result) {
+      result.reflowDisplayName = go.name;
+      const runtime = goRuntimePrototype(go.name);
+      if (runtime || /(?:^|\.)(?:main|init(?:\.\d+)?)$/.test(go.name)) {
+        const cc = this.getCallConventionRegs(addr);
+        const prototype = runtime ?? { ret: "void", args: [] };
+        Object.assign(result, prototype, {
+          argc: prototype.args.length,
+          args: prototype.args.map((arg, i) => ({ ...arg, cc: cc?.args[i] })),
+          reflowExactSignature: true,
+        });
+      }
+    }
     this.cache.signatureCache.set(addr, result);
     return result;
   }
 
   /** Preserve address-bound source parameters omitted by machine liveness. */
   private overlayNativeSourceSignature(addr: number, signature: any): any {
+    if (this.getGoFunctionAt(addr)) return signature;
     const language = this.getBinLang();
     if (
       language && !/^(?:c|c\+\+|cpp|cxx|objc|objective-c|rust)$/i.test(language)
@@ -1646,6 +1725,15 @@ export class Radare2Client implements Radare2Interface {
     const cache = this.cache.ccRegsCache;
     if (cache.has(addr)) return cache.get(addr);
 
+    const go = this.getGoFunctionAt(addr);
+    if (go && go.abi !== "abi0" && !/\.abi0$/.test(go.name)) {
+      const bin = this.cmdJson("ij")?.bin;
+      const convention = goRegisterConvention(bin?.arch, Number(bin?.bits));
+      if (convention) {
+        cache.set(addr, convention);
+        return convention;
+      }
+    }
     const cc = this.cmdJson(`afcrj @ 0x${addr.toString(16)}`);
     const result: any = cc && Array.isArray(cc.args)
       ? {
@@ -1796,6 +1884,62 @@ export class Radare2Client implements Radare2Interface {
     if (this.cache.bpfBinary) {
       const solana = solanaLogSignature(name);
       if (solana) return solana;
+    }
+    const go = this.cache.goFunctions?.size
+      ? goRuntimePrototype(name)
+      : undefined;
+    if (go) return { name, ...go, return: go.ret };
+    if (
+      address !== undefined && this.getGoFunctionAt(address) &&
+      this.getGoFunctionAt(address)!.abi !== "abi0" &&
+      !/\.abi0$/.test(this.getGoFunctionAt(address)!.name)
+    ) {
+      const key = `go:${address}`;
+      if (this.cache.callableSigCache.has(key)) {
+        return this.cache.callableSigCache.get(key);
+      }
+      // Install a recursion guard before querying the callee's CFG.
+      this.cache.callableSigCache.set(key, null);
+      const convention = this.getCallConventionRegs(address);
+      if (convention?.args.length) {
+        try {
+          const arch = ArchModel.fromRadare2(this);
+          arch.applyCallingConvention(convention.args, convention.ret);
+          const cfg = recoverGoStackSplit(
+            new CFGNormalizer(this).normalize(this.getFunctionCFG(address)),
+            address,
+            (a) => this.getGoFunctionAt(a),
+          );
+          const inputs = registerInputs(cfg, address, arch, (op) => {
+            const target = this.getGoFunctionAt(op.jump);
+            if (!target || target.abi === "abi0") return [];
+            const signature = this.getCallableSignature(target.name, op.jump);
+            return Array.isArray(signature?.args)
+              ? convention.args.slice(0, signature.args.length)
+              : [];
+          });
+          const last = convention.args.reduce(
+            (n, r, i) => inputs.has(r) ? i : n,
+            -1,
+          );
+          const signature = this.getFunctionSignature(address);
+          const result = {
+            name: this.getGoFunctionAt(address)!.name,
+            return: signature?.ret ??
+              (goReturnsVoid(cfg, address, arch, (a) => this.getGoFunctionAt(a))
+                ? "void"
+                : "int64_t"),
+            args: convention.args.slice(0, last + 1).map((_, i) => ({
+              name: `arg${i + 1}`,
+              type: "int64_t",
+            })),
+          };
+          this.cache.callableSigCache.set(key, result);
+          return result;
+        } catch (error) {
+          this.log.debug(`Go callee facts unavailable: ${error}`);
+        }
+      }
     }
     const rust = this.rustFunctionType(name);
     if (rust) return { ...rust, return: rust.ret };
@@ -2631,6 +2775,19 @@ export class Radare2Client implements Radare2Interface {
   /** Lookup a function type by name (using loaded tfj). */
   getFunctionType(name: string | number): any {
     if (typeof name === "string") {
+      const go = this.cache.goFunctions?.size
+        ? goRuntimePrototype(name)
+        : undefined;
+      if (go) return { name, ...go };
+      if (this.cache.goFunctions?.size) {
+        const fact = [...this.cache.goFunctions.values()].find((f) =>
+          f.name === name
+        );
+        if (fact) {
+          const sig = this.getCallableSignature(name, fact.addr);
+          if (sig) return { ...sig, ret: sig.return };
+        }
+      }
       const rust = this.rustFunctionType(name);
       if (rust) return rust;
       const java = parseJavaMethodDescriptor(name);

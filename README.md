@@ -71,6 +71,7 @@ pdqe.lang            # show the current output language
 pdqe.lang=objc       # render Objective-C message syntax over the C backend
 pdqe.lang=swift      # set the output language
 pdqe.lang=rust       # render Rust and recover supported print!/println! calls
+pdqe.lang=go         # render Go; use a:gopclntab apply for native Go symbols
 pdqe.lang=java       # render DEX methods as Java source
 pdqe.lang=kotlin     # render DEX methods as Kotlin source (recovers kotlinc idioms)
 pdqe.lang=json       # export the structural AST as JSON (distinct from pdqj)
@@ -114,6 +115,8 @@ JavaScript receiver binding remain active in either mode.
   renderers
 - [examples/scripts](examples/scripts) - runnable detection, rewrite and JSON
   report examples
+- [doc/go.md](doc/go.md) - Go renderer, native ABI recovery, and compiler round
+  trips
 - [doc/kotlin.md](doc/kotlin.md) - Dalvik lifting and the Kotlin renderer
 - [doc/structured-output.md](doc/structured-output.md) - JSON and S-expression
   AST schema
