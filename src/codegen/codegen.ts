@@ -26,12 +26,14 @@ export function withBitwiseHexLiterals(node: BinaryExpr): BinaryExpr {
       typeof operand.value === "string" ||
       exactInteger(operand.value) === undefined
     ) return operand;
-    const bits = node.integer?.bits ?? operand.integer?.bits ?? 64;
-    if (bits > 64) return operand;
+    const bits = Math.min(
+      node.integer?.bits ?? operand.integer?.bits ?? 64,
+      64,
+    );
     return Object.assign(
       new ConstExpr(operand.addrRange, operand.value, operand.typeInfo),
       operand,
-      { integerFormat: { base: 16, bits } },
+      { integerFormat: { base: 16, bits, literal: true } },
     );
   };
   const left = hexadecimal(node.left), right = hexadecimal(node.right);

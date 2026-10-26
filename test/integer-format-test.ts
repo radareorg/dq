@@ -82,7 +82,7 @@ for (const generator of [new CCodeGenerator(), new PythonCodeGenerator()]) {
     for (
       const [value, hex] of [[1073741823, "0x3fffffff"], [255, "0xff"], [
         -4,
-        "0xfffffffc",
+        "-0x4",
       ]] as const
     ) {
       const operand = new ConstExpr([0, 4], value);
@@ -132,4 +132,21 @@ if (
   )
 ) {
   throw Error("all-ones mask alias overrode explicit unsigned decimal hint");
+}
+
+for (const generator of [new CCodeGenerator(), new PythonCodeGenerator()]) {
+  const wide = new ConstExpr([0, 4], ((1n << 100n) + 7n) as any);
+  const expression = new BinaryExpr(
+    [0, 4],
+    "|",
+    new VarRefExpr([0, 4], "value"),
+    wide,
+  );
+  if (
+    !generator.generateExpression(expression, 0).includes(
+      "0x10000000000000000000000007",
+    )
+  ) {
+    throw Error("automatic hex formatting truncated a wide literal");
+  }
 }

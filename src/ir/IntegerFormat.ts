@@ -4,6 +4,8 @@ import { exactInteger } from "./ConstantFolding.ts";
 export interface IntegerFormat {
   base: number;
   bits: number;
+  /** Default literal presentation preserves the value rather than reinterpreting bits. */
+  literal?: boolean;
 }
 
 export function formatHintedInteger(
@@ -18,6 +20,11 @@ export function formatHintedInteger(
   ) return undefined;
   const exact = exactInteger(value);
   if (exact === undefined) return undefined;
+  if (format.base === 16 && format.literal) {
+    return `${exact < 0n ? "-" : ""}0x${
+      (exact < 0n ? -exact : exact).toString(16)
+    }`;
+  }
   const unsigned = BigInt.asUintN(format.bits, exact);
   if (format.base === 32) {
     // ahi i uses the least-significant octet first, independently of target endianness.
