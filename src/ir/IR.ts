@@ -333,6 +333,25 @@ export class ConversionExpression extends IRExpression {
   }
 }
 
+/** An observable CPU operation, rendered as an intrinsic rather than an ABI call. */
+export class SystemEffectExpression extends IRExpression {
+  constructor(
+    public architecture: "v850" | "stm8",
+    public operation: "irq-disable" | "irq-enable",
+    public clobbers: readonly string[],
+  ) {
+    super();
+  }
+
+  get intrinsic(): string {
+    return `__reflow_${this.architecture}_${this.operation.replace(/-/g, "_")}`;
+  }
+
+  toString(): string {
+    return `${this.intrinsic}()`;
+  }
+}
+
 /**
  * A visible, conservative barrier for an instruction whose machine effects
  * could not be lifted completely. Understood fragments are diagnostics only;
@@ -651,6 +670,18 @@ export function instructionHasUnknownEffect(inst: IRInstruction): boolean {
   return instructionExprs(inst).some(expressionHasUnknownEffect);
 }
 
+/** Known system operations and unknown effects both constrain state propagation. */
+export function expressionHasStateBarrier(expr: IRExpression): boolean {
+  return expr instanceof SystemEffectExpression ||
+    expressionHasUnknownEffect(expr) ||
+    expr instanceof ConditionalEffectExpression &&
+      [...expr.whenTrue, ...expr.whenFalse].some(expressionHasStateBarrier);
+}
+
+export function instructionHasStateBarrier(inst: IRInstruction): boolean {
+  return instructionExprs(inst).some(expressionHasStateBarrier);
+}
+
 export function walkIR(fn: IRFunction, visitor: IRVisitor): void {
   visitor.visitFunction?.(fn);
   for (const bb of fn.basicBlocks.values()) {
@@ -704,7 +735,8 @@ export function walkIRExpression(expr: IRExpression, v: IRVisitor): void {
     // nothing further
   } else if (
     expr instanceof ConstantExpression || expr instanceof RegisterExpression ||
-    expr instanceof UnknownEffectExpression
+    expr instanceof UnknownEffectExpression ||
+    expr instanceof SystemEffectExpression
   ) {
     // leaf nodes
   }

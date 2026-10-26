@@ -5,7 +5,7 @@ import {
   ConditionalEffectExpression,
   ConstantExpression,
   instructionExprs,
-  instructionHasUnknownEffect,
+  instructionHasStateBarrier,
   IRBasicBlock,
   IRConstant,
   IRExpression,
@@ -96,9 +96,10 @@ export class DelayedControlFlow {
             op.delay > 0 && op.delay <= 8
             ? op.delay
             : 0;
+        const instructionSize = op.size ?? 0;
         const layout = adapter?.slotSizes(op, arch) ??
-          Array<number>(rawCount).fill(op.size);
-        let next = (op.addr ?? (op as any).offset) + op.size;
+          Array<number>(rawCount).fill(instructionSize);
+        let next = (op.addr ?? (op as any).offset) + instructionSize;
         for (const size of layout) {
           if (
             !Number.isSafeInteger(next) || !Number.isSafeInteger(size) ||
@@ -282,7 +283,7 @@ export class DelayedControlFlow {
       );
       const valid = fact.execution === "never" ||
         slots.every((slot) =>
-          !slot.unlifted?.length && !instructionHasUnknownEffect(slot) &&
+          !slot.unlifted?.length && !instructionHasStateBarrier(slot) &&
           (slot.expr !== undefined || slot.opcode === IROpcode.Nop ||
             (slot as any).opType === "nop") &&
           !instructionExprs(slot).some(writesPc)

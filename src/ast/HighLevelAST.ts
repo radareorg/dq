@@ -587,6 +587,8 @@ export class CallExpr extends ExprNode {
   };
   /** Source instruction call flavour, e.g. `invoke-static` or `invoke-super`. */
   callKind?: string;
+  /** Explicit register effects for CPU intrinsics; these do not follow an ABI. */
+  machineClobbers?: readonly string[];
   /** JVM descriptor allocated by a Dalvik `new-instance`/`new-array`. */
   allocationType?: string;
   /** Expression invoked when the callee is not a static symbol name. */

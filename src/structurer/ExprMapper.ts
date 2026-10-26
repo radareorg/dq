@@ -9,7 +9,7 @@ import {
   ConstantExpression,
   ConversionExpression,
   instructionExprs,
-  instructionHasUnknownEffect,
+  instructionHasStateBarrier,
   IRConstant,
   IRExpression,
   IRInstruction,
@@ -19,6 +19,7 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
 } from "../ir/IR.ts";
@@ -145,6 +146,18 @@ export class ExprMapper {
     }
     if (expr instanceof OpaqueValueExpression) {
       return dalvikOpaqueToAst(expr, this.dalvikAstContext(range));
+    }
+    if (expr instanceof SystemEffectExpression) {
+      const inst = this.ctx.currentInstruction;
+      const call = new CallExpr(
+        inst ? [inst.addr, inst.endAddr] : range,
+        expr.intrinsic,
+        [],
+        new TypeInfo("void", 0),
+      );
+      call.callKind = "system-effect";
+      call.machineClobbers = expr.clobbers;
+      return call;
     }
     if (expr instanceof UnknownEffectExpression) {
       const tokens = expr.tokens.length > 0
@@ -629,7 +642,7 @@ export class ExprMapper {
     const clobbered = new Set<number>();
 
     for (const inst of this.ctx.currentInsts) {
-      if (instructionHasUnknownEffect(inst)) return undefined;
+      if (instructionHasStateBarrier(inst)) return undefined;
       if (inst.isCall()) return undefined;
       for (const effect of instructionExprs(inst)) {
         if (!(effect instanceof AssignExpression)) continue;
@@ -1109,7 +1122,7 @@ export class ExprMapper {
     let value: number | undefined;
     let bestAddr = -1;
     for (const inst of this.ctx.currentInsts) {
-      if (instructionHasUnknownEffect(inst)) return undefined;
+      if (instructionHasStateBarrier(inst)) return undefined;
       if (!(inst.expr instanceof AssignExpression)) continue;
       const dst = inst.expr.dst;
       if (
@@ -1143,7 +1156,7 @@ export class ExprMapper {
 
     for (let i = start; i >= 0; i--) {
       const inst = insts[i];
-      if (instructionHasUnknownEffect(inst)) return undefined;
+      if (instructionHasStateBarrier(inst)) return undefined;
       // Stop at control flow: a constant def past a branch/label may
       // belong to a different path than this use.
       if (

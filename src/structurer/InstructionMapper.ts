@@ -12,7 +12,7 @@ import {
   ConversionExpression,
   expressionHasHardwareRead,
   instructionExprs,
-  instructionHasUnknownEffect,
+  instructionHasStateBarrier,
   IRBasicBlock,
   IRConstant,
   IRExpression,
@@ -23,6 +23,7 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
 } from "../ir/IR.ts";
@@ -180,7 +181,7 @@ export class InstructionMapper {
     if (cilStatement) return [cilStatement];
     if ((inst as any).cilSkip === true) return [];
     if ((inst as any).foldedInto !== undefined) return [];
-    if (instructionHasUnknownEffect(inst)) {
+    if (instructionHasStateBarrier(inst)) {
       this.ctx.exprMapper.updateContext({ currentInstruction: inst });
       if (instructionExprs(inst).length === 1) {
         const statement = this.mapInstruction(inst, bb, idx);
@@ -247,6 +248,9 @@ export class InstructionMapper {
     | undefined {
     this.ctx.exprMapper.updateContext({ currentInstruction: inst });
     const range: AddrRange = [inst.addr, inst.endAddr];
+    if (inst.expr instanceof SystemEffectExpression) {
+      return this.mapEffect(inst, range, inst.expr);
+    }
     // Failed lifting quarantines the instruction's entire semantics. Its
     // opcode must not turn that barrier into a successful call or return.
     if (inst.expr instanceof UnknownEffectExpression) {
@@ -730,7 +734,7 @@ export class InstructionMapper {
           )
           : undefined;
       }
-      if (instructionHasUnknownEffect(prev) || prev.unlifted?.length) {
+      if (instructionHasStateBarrier(prev) || prev.unlifted?.length) {
         return undefined;
       }
       if (
@@ -1293,7 +1297,7 @@ export class InstructionMapper {
     return !this.ctx.currentInsts.slice(0, index).some((inst) =>
       inst.isCall() || inst.isJump() || inst.isReturn() ||
       !!inst.unlifted?.length ||
-      instructionHasUnknownEffect(inst) || this.writesRegisterView(inst, name)
+      instructionHasStateBarrier(inst) || this.writesRegisterView(inst, name)
     );
   }
 
@@ -1327,7 +1331,7 @@ export class InstructionMapper {
           blocks.get(prev.addr) !== blocks.get(inst.addr))
       ) return undefined;
       if (
-        instructionHasUnknownEffect(prev) || prev.unlifted?.length ||
+        instructionHasStateBarrier(prev) || prev.unlifted?.length ||
         prev.isCall() || prev.isJump() || prev.isReturn()
       ) return undefined;
       const cmp = this.parseCmp(prev);
@@ -1577,7 +1581,7 @@ export class InstructionMapper {
     if (name && idx >= 0) {
       for (let i = idx - 1; i >= Math.max(0, idx - 8); i--) {
         const prev = this.ctx.currentInsts[i];
-        if (instructionHasUnknownEffect(prev)) break;
+        if (instructionHasStateBarrier(prev)) break;
         if (!(prev.expr instanceof AssignExpression)) continue;
         const dst = prev.expr.dst;
         if (
@@ -1814,7 +1818,7 @@ export class InstructionMapper {
           this.ctx.instructionBlocks.get(before.addr)
       ) return undefined;
       if (prev.isCall()) return undefined;
-      if (instructionHasUnknownEffect(prev)) return undefined;
+      if (instructionHasStateBarrier(prev)) return undefined;
       if (prev.opcode === IROpcode.Cmov) {
         const target = this.operandName(prev.operands?.[0]);
         if (!this.ctx.callArgRecovery.registerWriteDefines(target, regName)) {
@@ -1863,7 +1867,7 @@ export class InstructionMapper {
           arch.registerBitWidth(dst.register.name) ===
             arch.stackSlotSize() * 8 &&
           push.operands[0] instanceof IRConstant &&
-          !instructionHasUnknownEffect(push) &&
+          !instructionHasStateBarrier(push) &&
           instructionExprs(push).some((effect) => {
             if (
               !(effect instanceof AssignExpression) ||
@@ -2111,7 +2115,7 @@ export class InstructionMapper {
         if (
           previous?.inst.opcode === IROpcode.Cmp &&
           this.parseCmp(previous.inst) &&
-          !instructionHasUnknownEffect(fact.cmp) && !fact.cmp.unlifted?.length
+          !instructionHasStateBarrier(fact.cmp) && !fact.cmp.unlifted?.length
         ) {
           producerStart = previous.idx;
           compound = true;
@@ -2193,11 +2197,11 @@ export class InstructionMapper {
             writesMemory,
           );
       if (
-        !instructionHasUnknownEffect(insts[producerStart]) &&
+        !instructionHasStateBarrier(insts[producerStart]) &&
         !insts[producerStart].unlifted?.length &&
         !between.some((inst) =>
           !(compound && inst === fact.cmp) && (
-            instructionHasUnknownEffect(inst) || inst.unlifted?.length ||
+            instructionHasStateBarrier(inst) || inst.unlifted?.length ||
             inst.isCall() || inst.isJump() || inst.isReturn() ||
             inst.setsFlags ||
             inst.opcode === IROpcode.Cmp ||
@@ -2249,7 +2253,7 @@ export class InstructionMapper {
           blocks.get(prev.addr) !== blocks.get(branch.addr))
       ) break;
       if (
-        instructionHasUnknownEffect(prev) || prev.unlifted?.length ||
+        instructionHasStateBarrier(prev) || prev.unlifted?.length ||
         prev.isJump() || prev.isReturn()
       ) break;
       if (this.writesRegisterView(prev, regName)) break;

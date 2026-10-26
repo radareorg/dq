@@ -23,6 +23,7 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
 } from "../ir/IR.ts";
@@ -545,6 +546,10 @@ export class ReachingDefsPass {
       if (effect instanceof UnknownEffectExpression) {
         this.invalidateState(regs, mem);
         handled = true;
+      } else if (effect instanceof SystemEffectExpression) {
+        for (const name of effect.clobbers) this.invalidateRegister(name, regs);
+        for (const slot of mem.keys()) mem.set(slot, null);
+        handled = true;
       } else if (effect instanceof ConditionalEffectExpression) {
         this.killConditionalEffects(effect, regs, mem);
         handled = true;
@@ -575,6 +580,11 @@ export class ReachingDefsPass {
     ) {
       if (effect instanceof UnknownEffectExpression) {
         this.invalidateState(regs, mem);
+        continue;
+      }
+      if (effect instanceof SystemEffectExpression) {
+        for (const name of effect.clobbers) this.invalidateRegister(name, regs);
+        for (const slot of mem.keys()) mem.set(slot, null);
         continue;
       }
       if (effect instanceof ConditionalEffectExpression) {

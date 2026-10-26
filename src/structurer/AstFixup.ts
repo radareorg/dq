@@ -31,7 +31,7 @@ import {
   astChildren,
   childStatementLists,
   containsObservableEffect,
-  containsOpaqueEffect,
+  containsStateBarrier,
   forEachStatementList,
   replaceVariableReads,
   rewriteExpressions,
@@ -805,7 +805,7 @@ export class AstFixup {
     // Liveness must consider the whole function: a branch may set a register
     // that a shared labeled tail in the parent (or a sibling arm) reads.
     const root = scope ?? stmts;
-    if (containsOpaqueEffect(root)) return;
+    if (containsStateBarrier(root)) return;
     for (const stmt of stmts) {
       for (const child of childStatementLists(stmt)) {
         this.removeUnreadRegisterAssignments(child, arch, root);
@@ -1376,6 +1376,12 @@ export class AstFixup {
         for (const arg of node.args || []) visit(arg);
         if ((node as CallExpr).callKind === "opaque-effect") {
           for (const register of arch.getRegisterSizes().keys()) {
+            markOverwritten(register);
+          }
+          return;
+        }
+        if ((node as CallExpr).callKind === "system-effect") {
+          for (const register of (node as CallExpr).machineClobbers ?? []) {
             markOverwritten(register);
           }
           return;

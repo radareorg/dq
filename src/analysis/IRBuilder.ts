@@ -1,3 +1,4 @@
+import { liftFirmwareInstruction } from "../semantics/Firmware.ts";
 import { liftBpfBranch } from "../semantics/Bpf.ts";
 import { isStm8, liftStm8Instruction } from "../semantics/Stm8.ts";
 import { isInlineSyscall } from "../arch/Syscalls.ts";
@@ -31,7 +32,7 @@ import {
   ConditionalExpression,
   ConstantExpression,
   ConversionExpression,
-  instructionHasUnknownEffect,
+  instructionHasStateBarrier,
   IRBasicBlock,
   IRConstant,
   IRExpression,
@@ -399,7 +400,10 @@ export class IRBuilder {
         const bpfBranch = this.arch.isBpf()
           ? liftBpfBranch(insInfo)
           : undefined;
-        if (this.isStm8 && !insInfo.esil?.trim()) {
+        const firmwareEffect = liftFirmwareInstruction(this.arch, insInfo);
+        if (firmwareEffect) {
+          inst.expr = firmwareEffect;
+        } else if (this.isStm8 && !insInfo.esil?.trim()) {
           const effects = liftStm8Instruction(insInfo, inst);
           inst.expr = effects.at(-1);
           if (effects.length > 1) inst.exprs = effects;
@@ -658,6 +662,14 @@ export class IRBuilder {
       visitExpression: (expr) => {
         if (!(expr instanceof MemoryExpression)) return;
         const mr = expr.memref;
+        // Hardwired zero registers contribute no address term. Resolve them
+        // before device lookup so a direct MMIO access remains volatile.
+        if (mr.base && this.arch.isZeroRegister(mr.base.name)) {
+          mr.base = undefined;
+        }
+        if (mr.index && this.arch.isZeroRegister(mr.index.name)) {
+          mr.index = undefined;
+        }
         if (mr.base || mr.index) return;
         const bits = (mr.size ?? 0) * (mr.sizeUnit === "bytes" ? 8 : 1);
         const address = mr.addressMask === undefined
@@ -1266,7 +1278,7 @@ export class IRBuilder {
       const constRegs = new Map<string, bigint>();
       for (const inst of bb.instructions) {
         const trackingBarrier = inst.isCall() ||
-          instructionHasUnknownEffect(inst) || Boolean(inst.unlifted?.length) ||
+          instructionHasStateBarrier(inst) || Boolean(inst.unlifted?.length) ||
           (!inst.expr && inst.opcode !== IROpcode.Nop) ||
           (inst.exprs ?? [inst.expr]).some((effect) =>
             effect instanceof ConditionalEffectExpression

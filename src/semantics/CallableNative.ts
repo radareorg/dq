@@ -9,7 +9,7 @@ import {
   AssignExpression,
   ConstantExpression,
   instructionExprs,
-  instructionHasUnknownEffect,
+  instructionHasStateBarrier,
   IRExpression,
   IRInstruction,
   IRMemoryRef,
@@ -202,7 +202,7 @@ function origin(
     if (
       inst.isCall() || inst.isJump() || inst.isReturn() ||
       inst.unlifted?.length ||
-      instructionHasUnknownEffect(inst)
+      instructionHasStateBarrier(inst)
     ) return undefined;
     const effects = instructionExprs(inst);
     for (const effect of effects) {

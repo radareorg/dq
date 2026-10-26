@@ -13,7 +13,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
-  containsOpaqueEffect,
+  containsStateBarrier,
   forEachStatementList,
   replaceVariableReads,
   someAst,
@@ -23,7 +23,7 @@ import type { ArchModel } from "../arch/ArchUtils.ts";
 /** Coalesce a register value and its synchronized formatting spill in a loop. */
 export function recoverRustLoopCopies(fn: FunctionNode, arch: ArchModel): void {
   if (
-    containsOpaqueEffect(fn.body) ||
+    containsStateBarrier(fn.body) ||
     someAst(fn.body, (n) => n.kind === AstKind.Goto || n.kind === AstKind.Label)
   ) return;
   const coalesced = new Map<LoopNode, string>();

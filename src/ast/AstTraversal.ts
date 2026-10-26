@@ -160,13 +160,15 @@ export function someAst(
   );
 }
 
-/** Unmodeled machine effects may observe and replace any register or memory. */
-export function containsOpaqueEffect(
+/** CPU operations and unmodeled effects constrain motion and state substitution. */
+export function containsStateBarrier(
   root: AstNode | readonly AstNode[] | undefined,
 ): boolean {
   return someAst(
     root,
-    (node) => node instanceof CallExpr && node.callKind === "opaque-effect",
+    (node) =>
+      node instanceof CallExpr &&
+      (node.callKind === "opaque-effect" || node.callKind === "system-effect"),
   );
 }
 

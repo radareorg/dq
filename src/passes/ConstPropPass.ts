@@ -13,7 +13,7 @@ import {
   ConditionalEffectExpression,
   ConstantExpression,
   instructionExprs,
-  instructionHasUnknownEffect,
+  instructionHasStateBarrier,
   IRConstant,
   IRExpression,
   IRFunction,
@@ -21,6 +21,7 @@ import {
   IRRegister,
   OpaqueValueExpression,
   RegisterExpression,
+  SystemEffectExpression,
   UnaryOpExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
@@ -60,8 +61,16 @@ export class ConstPropPass implements OptimizationPass {
           // (`3,0x3f,&,?{ ... }`): a constant condition selects one arm at
           // lift time, so the guard is no barrier.
           if (this.resolveConstantConditionalEffects(inst)) changed = true;
+          if (inst.expr instanceof SystemEffectExpression) {
+            for (const name of inst.expr.clobbers) {
+              for (const alias of this.arch.overlappingRegisters(name)) {
+                constMap.delete(alias);
+              }
+            }
+            continue;
+          }
           if (
-            instructionHasUnknownEffect(inst) ||
+            instructionHasStateBarrier(inst) ||
             instructionExprs(inst).some((effect) =>
               effect instanceof ConditionalEffectExpression
             )

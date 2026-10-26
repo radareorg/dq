@@ -6,7 +6,7 @@ import {
   BinaryOpExpression,
   ConstantExpression,
   instructionExprs,
-  instructionHasUnknownEffect,
+  instructionHasStateBarrier,
   IRConstant,
   IRInstruction,
   IRMemoryRef,
@@ -606,7 +606,7 @@ export class CallArgRecovery {
 
     scan: for (let j = callIdx - 1; j >= 0 && j >= callIdx - limit; j--) {
       const prev = insts[j];
-      if (instructionHasUnknownEffect(prev)) break;
+      if (instructionHasStateBarrier(prev)) break;
       if (
         options.stopAtCall &&
         (prev.opcode === IROpcode.Call || prev.isCall())

@@ -8,7 +8,7 @@ import {
   BinaryOpExpression,
   ConstantExpression,
   instructionExprs,
-  instructionHasUnknownEffect,
+  instructionHasStateBarrier,
   IRConstant,
   IRExpression,
   IRInstruction,
@@ -251,7 +251,7 @@ function comparison(
   for (let i = prior.length - 1; i >= 0; i--) {
     const candidate = prior[i];
     if (
-      instructionHasUnknownEffect(candidate) || candidate.unlifted?.length ||
+      instructionHasStateBarrier(candidate) || candidate.unlifted?.length ||
       candidate.isCall() || candidate.isJump() || candidate.isReturn()
     ) return undefined;
     const raw = {

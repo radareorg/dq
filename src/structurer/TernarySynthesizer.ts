@@ -9,7 +9,7 @@ import {
   ConstantExpression,
   ConversionExpression,
   instructionExprs,
-  instructionHasUnknownEffect,
+  instructionHasStateBarrier,
   IRExpression,
   IRInstruction,
   IRMemoryRef,
@@ -317,7 +317,7 @@ export class TernarySynthesizer {
         effect.dst instanceof RegisterExpression &&
         this.arch.isProgramCounter(effect.dst.register.name);
     };
-    return !!inst.unlifted?.length || instructionHasUnknownEffect(inst) ||
+    return !!inst.unlifted?.length || instructionHasStateBarrier(inst) ||
       inst.opcode === IROpcode.Call || inst.opcode === IROpcode.Ret ||
       (inst.opcode === IROpcode.Invalid &&
         instructionExprs(inst).length === 0) ||

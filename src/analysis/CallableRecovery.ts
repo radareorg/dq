@@ -7,7 +7,7 @@ import {
   ConstantExpression,
   ConversionExpression,
   instructionExprs,
-  instructionHasUnknownEffect,
+  instructionHasStateBarrier,
   IRBasicBlock,
   IRConstant,
   IRExpression,
@@ -65,7 +65,7 @@ export function recoverCallableRegister(
       ctx.basicBlocks.get(blockAddress)?.predecessors.size === 0
     : !ctx.currentInsts.some((inst) => inst.isJump());
   const boundary = (inst: IRInstruction): boolean =>
-    !!inst.unlifted?.length || instructionHasUnknownEffect(inst) ||
+    !!inst.unlifted?.length || instructionHasStateBarrier(inst) ||
     inst.isCall() || inst.isJump() || inst.isReturn() ||
     (ctx.instructionBlocks !== undefined &&
       (blockAddress === undefined ||

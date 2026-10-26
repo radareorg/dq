@@ -58,3 +58,19 @@ masked stack addresses, nested masks, flag-based comparisons, exact stored
 prototypes, hardwired register metadata, and preserving control-flow transfers
 past bookkeeping writes. `decai -d` is available inside r2 for comparison; its
 output is useful evidence but is not an execution oracle.
+
+## IRQ control and device ordering
+
+V850 `di`/`ei` and STM8 `sim`/`rim` become explicit system effects in IR,
+rendered as `__reflow_v850_irq_disable()` / `__reflow_v850_irq_enable()` and
+their STM8 counterparts. These are CPU intrinsics with no ABI result. A consumer
+compiling recovered C must supply their target implementation, including a
+compiler memory barrier. They preserve general registers, invalidate status
+facts, and prevent shared-memory substitution or statement motion across the IRQ
+operation. Device references remain volatile.
+
+`make -C test firmware-runtime` (also in `make test`) synthesizes independent
+STM8 and V850 critical sections, decompiles them with an SVD device description,
+and executes the recovered C under UBSan at `-O0`, `-O2`, and `-O3`. Its hooks
+check the device state at disable and enable, so a removed or misplaced write
+fails at runtime. Hardwired-zero address terms are removed before device lookup.

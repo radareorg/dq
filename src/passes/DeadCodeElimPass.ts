@@ -15,7 +15,7 @@ import {
   ConversionExpression,
   expressionHasHardwareRead,
   instructionExprs,
-  instructionHasUnknownEffect,
+  instructionHasStateBarrier,
   IRBasicBlock,
   IRExpression,
   IRFunction,
@@ -202,7 +202,7 @@ export class DeadCodeElimPass implements OptimizationPass {
       inst.opcode === IROpcode.Ret || inst.opcode === IROpcode.Jmp ||
       inst.opcode === IROpcode.CJmp || inst.opcode === IROpcode.Call ||
       inst.setsFlags || inst.unlifted?.length ||
-      instructionHasUnknownEffect(inst)
+      instructionHasStateBarrier(inst)
     ) {
       return true; // Control flow
     }

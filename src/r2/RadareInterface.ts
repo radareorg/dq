@@ -53,6 +53,9 @@ export interface DisassemblyLine {
  * Information about a single instruction in a basic block.
  */
 export interface InstructionInfo {
+  /** Encoded instruction bytes and their decoded length. */
+  bytes?: string;
+  size?: number;
   /** Instruction address */
   addr: number;
   /** Address immediately after this instruction */
