@@ -17,6 +17,7 @@ import {
   IfNode,
   LoopNode,
   LoopType,
+  ReturnNode,
   UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
@@ -876,5 +877,89 @@ assert(
   assert(
     "CIL enumerator loops remain eligible for bare while synthesis",
     buildFunctionFacts(fnCil, cilLoops).loops.length === 1,
+  );
+}
+
+// The entry jumps over the continuation to the header. A failed call falls
+// through to an early return; successful calls enter the earlier continuation.
+{
+  const fn = new IRFunction("rotatedEarlyReturn", 0x900);
+  const entry = new IRBasicBlock(0x900);
+  const continuation = new IRBasicBlock(0x910);
+  const header = new IRBasicBlock(0x920);
+  const body = new IRBasicBlock(0x930);
+  const failure = new IRBasicBlock(0x940);
+  const success = new IRBasicBlock(0x950);
+  entry.addInstruction(jmp(0x900, 0x920));
+  continuation.addInstruction(new IRInstruction(0x910, 0x914, IROpcode.Call));
+  continuation.addInstruction(jmp(0x914, 0x920));
+  const compare = new IRInstruction(0x920, 0x924, IROpcode.Cmp, [
+    reg("p"),
+    new IRConstant(0, 32),
+  ]);
+  const exit = cjmp(0x924, "eq", 0x950, 0x930);
+  header.addInstruction(compare);
+  header.addInstruction(exit);
+  body.addInstruction(new IRInstruction(0x930, 0x934, IROpcode.Call));
+  const retry = cjmp(0x934, "eq", 0x910, 0x940);
+  body.addInstruction(retry);
+  failure.addInstruction(new IRInstruction(0x940, 0x944, IROpcode.Ret));
+  success.addInstruction(new IRInstruction(0x950, 0x954, IROpcode.Ret));
+  entry.addSuccessor(header);
+  continuation.addSuccessor(header);
+  header.addSuccessor(success);
+  header.addSuccessor(body);
+  body.addSuccessor(continuation);
+  body.addSuccessor(failure);
+  for (const block of [entry, continuation, header, body, failure, success]) {
+    addBlock(fn, block);
+  }
+  const facts = buildFunctionFacts(fn, new LoopRecoveryPass().analyze(fn));
+  const call = (addr: number, name: string) =>
+    new ExprStmtNode(
+      [addr, addr + 4],
+      new CallExpr([addr, addr + 4], name, []),
+    );
+  const resume = call(0x910, "resume"), checked = call(0x930, "checked");
+  const fail = new ReturnNode(
+    [0x940, 0x944],
+    new ConstExpr([0x940, 0x944], -99),
+  );
+  const list: AstNode[] = [
+    new GotoNode([0x900, 0x904], 0x920),
+    resume,
+    new GotoNode([0x914, 0x918], 0x920),
+    new GotoNode([0x924, 0x928], 0x950),
+    checked,
+    new IfNode(
+      [0x934, 0x938],
+      new VarRefExpr([0x934, 0x938], "ok"),
+      new BlockNode([0x934, 0x938], [new GotoNode([0x934, 0x938], 0x910)]),
+    ),
+    fail,
+    new ReturnNode([0x950, 0x954], new ConstExpr([0x950, 0x954], 0)),
+  ];
+  new LoopSynthesizer().synthesizeLoops(list, facts.loops, {
+    currentInsts: [...fn.basicBlocks.values()].flatMap((block) =>
+      block.instructions
+    ),
+    localVarMap: new StackSlotNameMap(),
+    mapExprFn: (expr) => expr,
+    mapOperandFn: (op) =>
+      op instanceof IRRegister
+        ? new VarRefExpr([0, 0], op.name)
+        : new ConstExpr([0, 0], op.value),
+    mapInstructionFn: () => undefined,
+  });
+  const loop = list.find((stmt) => stmt instanceof LoopNode) as LoopNode;
+  assert(
+    "rotated loop runs the call before the continuation",
+    loop?.body.statements[0] === checked &&
+      loop.body.statements.includes(resume),
+  );
+  const error = loop?.body.statements[1] as IfNode;
+  assert(
+    "rotated loop preserves its fallthrough error return",
+    error instanceof IfNode && error.thenBlock.statements.includes(fail),
   );
 }

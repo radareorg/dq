@@ -6,6 +6,7 @@ import {
   BinaryOpExpression,
   ConstantExpression,
   IRInstruction,
+  IROpcode,
   IRRegister,
   RegisterExpression,
 } from "../ir/IR.ts";
@@ -205,6 +206,9 @@ export class LoopSynthesizer {
         loop,
         shortcutBackedgeCycle,
       );
+      if (bareTested && !loop.source.latchTested) {
+        if (!this.rotatePreTestBody(bodyStmts, loop, ctx)) return undefined;
+      }
       this.removeCallsEmbeddedInCondition(bodyStmts, condNode);
       // Jumps to the header restart the loop; in a rotated loop the
       // continue edge instead targets the latch block that holds the
@@ -816,6 +820,56 @@ export class LoopSynthesizer {
     return bodyStmts;
   }
 
+  /** Start a rotated pre-test body after its header, preserving its old exit. */
+  private rotatePreTestBody(
+    body: AstNode[],
+    loop: LoopFact,
+    ctx: LoopSynthContext,
+  ): boolean {
+    const split = body.findIndex((stmt) => stmt.addrRange[0] >= loop.header);
+    if (split <= 0) return true;
+    const continuation = body.slice(0, split);
+    // The physically last block can fall out of the loop on an error path.
+    // Moving the earlier continuation behind it must not turn that edge into
+    // fallthrough to the continuation. Keep the original successor explicit.
+    const ranges = loop.blockRanges ?? [];
+    const last =
+      ctx.currentInsts.filter((inst) =>
+        ranges.some((range) =>
+          inst.addr >= range.addr && inst.addr < range.endAddr
+        )
+      ).sort((a, b) => b.addr - a.addr)[0];
+    const address = continuation[0].addrRange[0];
+    const branch = body.at(-1);
+    const taken = branch instanceof IfNode ? branch.thenBlock.statements : [];
+    if (
+      last?.opcode !== IROpcode.CJmp || last.fail === undefined ||
+      !(branch instanceof IfNode) || branch.elseBlock || taken.length !== 1 ||
+      branch.addrRange[0] !== last.addr ||
+      !(taken[0] instanceof GotoNode) || taken[0].target !== address ||
+      someAst(body, (node) =>
+        node instanceof GotoNode && node !== taken[0] &&
+        node.target >= address && node.target < loop.header)
+    ) return false;
+    // The taken edge enters the continuation; its opposite leaves the loop.
+    // Inverting this skip keeps the exit conditional after rotating the body.
+    const exit = new IfNode(
+      branch.addrRange,
+      negateLoopCondition(branch.condition as ExprNode),
+      new BlockNode(branch.addrRange, [
+        new GotoNode(branch.addrRange, last.fail),
+      ]),
+    );
+    body.splice(
+      0,
+      body.length,
+      ...body.slice(split, -1),
+      exit,
+      ...continuation,
+    );
+    return true;
+  }
+
   /**
    * Turn body gotos that leave the loop into structured exits.
    *
@@ -879,7 +933,15 @@ export class LoopSynthesizer {
       }
       const region = stmts.splice(loopPos + 1, end - (loopPos + 1));
       if (region.length === 0) continue;
-      site.list.splice(site.idx, 1, ...region, new BreakNode(range));
+      const terminal = region.at(-1)?.kind;
+      site.list.splice(
+        site.idx,
+        1,
+        ...region,
+        ...(terminal === AstKind.Return || terminal === AstKind.Throw
+          ? []
+          : [new BreakNode(range)]),
+      );
     }
   }
 

@@ -420,6 +420,8 @@ export class OpaqueValueExpression extends IRExpression {
 //  INSTRUCTIONS
 // -----------------------------------------------------------------------------
 export class IRInstruction {
+  jump?: number;
+  fail?: number;
   readonly id: string;
   // optional original mnemonic string from disassembly (lowercased)
   public mnemonic?: string;
