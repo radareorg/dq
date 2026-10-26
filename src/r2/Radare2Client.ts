@@ -1817,6 +1817,63 @@ export class Radare2Client implements Radare2Interface {
     return this.cmdJson("drpj");
   }
 
+  /** Read live analysis facts, never arbitrary mutable emulator registers. */
+  getFixedRegisterValues(): ReadonlyMap<string, bigint> {
+    // Text retains all 64 bits; JSON numbers would round large pointer values.
+    // Listing the namespace also tolerates versions without anal.gp2.
+    const config = new Map<string, string>();
+    for (const line of this.query("e anal.").split("\n")) {
+      const match = line.match(/^\s*(anal\.[\w.]+)\s*=\s*(.*?)\s*$/);
+      if (match) config.set(match[1], match[2]);
+    }
+    const profile = this.getRegisterProfile();
+    const registers: any[] = profile?.reg_info ?? [];
+    const values = new Map<string, bigint>();
+    const parse = (text: string | undefined): bigint | undefined => {
+      if (!text || !/^(?:0x[\da-f]+|\d+|-\d+)$/i.test(text)) return;
+      return BigInt(text);
+    };
+    const known = (name: string) => registers.find((reg) => reg.name === name);
+    for (const name of (config.get("anal.roregs") ?? "").split(",")) {
+      const register = name.trim();
+      if (!/^[\w$]+$/.test(register) || !known(register)) continue;
+      const value = parse(this.query(`ar ${register}`).trim());
+      if (value !== undefined) values.set(register, value);
+    }
+    for (const [key, role] of [["anal.gp", "GP"], ["anal.gp2", "GP2"]]) {
+      const value = parse(config.get(key));
+      // Zero is r2's default for an unspecified global pointer. An explicitly
+      // readonly zero-valued register is still supplied by anal.roregs above.
+      if (value === undefined || value === 0n) continue;
+      const register = (key === "anal.gp" ? config.get("anal.gpseed") : "") ||
+        profile?.alias_info?.find((alias: any) => alias.role_str === role)
+          ?.reg ||
+        (key === "anal.gp" ? "gp" : "gp2");
+      if (known(register)) values.set(register, value);
+    }
+    // Include contained storage views (V850 gp/r4, MIPS gp/r28, x86 rax/eax).
+    const aliases = new Map<string, bigint>();
+    for (const [name, value] of values) {
+      const reg = known(name);
+      if (!Number.isSafeInteger(reg?.size) || reg.size <= 0) continue;
+      aliases.set(name, BigInt.asUintN(reg.size, value));
+      for (const view of registers) {
+        if (
+          !Number.isSafeInteger(reg.offset) || reg.offset < 0 ||
+          !Number.isSafeInteger(view.offset) ||
+          !Number.isSafeInteger(view.size) || view.size <= 0 ||
+          view.type !== reg.type || view.offset < reg.offset ||
+          view.offset + view.size > reg.offset + reg.size
+        ) continue;
+        aliases.set(
+          view.name,
+          BigInt.asUintN(view.size, value >> BigInt(view.offset - reg.offset)),
+        );
+      }
+    }
+    return aliases;
+  }
+
   /** Fetch function variables & types (`afvj @ addr` JSON). */
   getFunctionVars(addr: number): any[] {
     const cache = this.cache.functionVars;

@@ -84,6 +84,7 @@ export class IRBuilder {
   /** True for DEX input: Dalvik facts override ESIL where ESIL misleads. */
   private isDalvik = false;
   private isStm8 = false;
+  private fixedRegisters: ReadonlyMap<string, bigint> = new Map();
 
   constructor(
     private r2: Radare2Interface,
@@ -100,6 +101,7 @@ export class IRBuilder {
       );
     }
     this.arch = ArchModel.fromRegisterProfile(rpj ?? undefined);
+    this.fixedRegisters = this.r2.getFixedRegisterValues?.() ?? new Map();
     this.isStm8 = isStm8(this.arch);
     const sizes = this.arch.getRegisterSizes();
     this.esil = new EsilParser(
@@ -658,6 +660,7 @@ export class IRBuilder {
     );
 
     // Post-process the IR to resolve memory references and control flow
+    this.resolveFixedRegisterReads(fn);
     this.postProcessIR(fn);
     const returns = [...fn.basicBlocks.values()].flatMap((block) =>
       block.instructions.filter((inst) => inst.isReturn())
@@ -1011,6 +1014,63 @@ export class IRBuilder {
         );
       }
     });
+  }
+
+  /** Materialize program-wide register facts before address/string recovery. */
+  private resolveFixedRegisterReads(fn: IRFunction): void {
+    if (!this.fixedRegisters.size) return;
+    const replace = (child: IRExpression): IRExpression | undefined => {
+      if (!(child instanceof RegisterExpression)) return;
+      const value = this.fixedRegisters.get(child.register.name);
+      if (value === undefined) return;
+      const bits = BigInt.asUintN(child.register.size, value);
+      return new ConstantExpression(
+        new IRConstant(
+          bits <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(bits) : bits,
+          child.register.size,
+        ),
+      );
+    };
+    for (const block of fn.basicBlocks.values()) {
+      for (const inst of block.instructions) {
+        for (const effect of inst.exprs ?? (inst.expr ? [inst.expr] : [])) {
+          this.rewriteReads(effect, replace, (memory) => {
+            const mr = memory.memref;
+            if (!Number.isSafeInteger(mr.offset)) return;
+            let offset = BigInt(mr.offset);
+            let width: number | undefined;
+            const resolved: ("base" | "index")[] = [];
+            for (
+              const [key, scale] of [["base", 1], [
+                "index",
+                mr.scale ?? 1,
+              ]] as const
+            ) {
+              const register = mr[key];
+              if (!register) continue;
+              const value = this.fixedRegisters.get(register.name);
+              if (value === undefined) continue;
+              offset += BigInt.asUintN(register.size, value) * BigInt(scale);
+              width = register.size;
+              resolved.push(key);
+            }
+            if (width === undefined) return;
+            const address = BigInt.asUintN(width, offset);
+            // IRMemoryRef offsets are Numbers: retain the original form if
+            // an absolute address cannot be represented without rounding.
+            if (address > BigInt(Number.MAX_SAFE_INTEGER)) return;
+            for (const key of resolved) mr[key] = undefined;
+            mr.offset = Number(address);
+          });
+        }
+        if (inst.flagResult) {
+          // Flag producers may be kept separately from their assignment effects.
+          const holder = new UnaryOpExpression("!", inst.flagResult);
+          this.rewriteReads(holder, replace, () => {});
+          inst.flagResult = holder.operand;
+        }
+      }
+    }
   }
 
   /**

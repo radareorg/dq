@@ -300,6 +300,9 @@ export interface Radare2Interface {
    */
   getRegisterProfile(): any;
 
+  /** Configured global pointers and anal.roregs values, including width aliases. */
+  getFixedRegisterValues?(): ReadonlyMap<string, bigint>;
+
   /**
    * Fetch function-local variables and types (`afvj @ addr`).
    * @param addr Function start address.
