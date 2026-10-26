@@ -5,7 +5,7 @@ checks:
   - has: "pick %d"
   - matches: \b(for|while)\s*\(
   - any: # the masked index survives somewhere
-      - matches: '&\s*7'
+      - matches: '&\s*(?:0x)?7\b'
       - matches: '%\s*8'
   - any: # array element access, typed or raw
       - matches: \w+\s*\[
@@ -14,7 +14,7 @@ checks:
   - any: # the scaled a[i] load feeds printf, not the raw index
       - matches: '=\s*\*\([^)]*\*\s*4' # raw scaled pointer arithmetic
       - matches: '=\s*(?:\(uint32_t\))?var_\w+\s*\[\s*\w+\s*\]' # recovered stack-array indexing
-      - matches: '=\s*(?:\(uint32_t\))?\(\(uint32_t\s*\*\)\w+\)\[\w+\]' # typed register-based view
+      - matches: '=\s*(?:\(uint32_t\))?\(\(uint32_t\s*\*\)\w+\)\[(?:\(uint32_t\))?\w+\]' # typed register-based view
       - matches: 'printf\w*\([^;]*\*\s*4\)' # ...or the load inlined into the call
   - lacks-match: \b[nzcv]f\s*=
   - lacks-match: \*\(\s*\d+\s*\) # no derefs of literal small addresses

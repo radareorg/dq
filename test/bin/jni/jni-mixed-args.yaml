@@ -5,7 +5,7 @@ function: 0x7bf4
 status: ok
 checks:
   - matches: '^void\s+jni_rsnScriptSetVarF_[0-9a-f]+\s*\(JNIEnv \* env, jobject receiver, jlong arg0, jlong arg1, jint arg2, jfloat arg3, jboolean arg4\)'
-  - matches: '\barg4\s*&\s*255\b'
-  - lacks-match: '\barg3\s*&\s*255\b'
+  - matches: '\barg4\s*&\s*(?:255|0xff)\b'
+  - lacks-match: '\barg3\s*&\s*(?:255|0xff)\b'
   - lacks: "return 0;"
   - lacks-match: '\barg5\b'

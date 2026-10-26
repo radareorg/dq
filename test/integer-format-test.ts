@@ -118,3 +118,18 @@ for (const generator of [new CCodeGenerator(), new PythonCodeGenerator()]) {
 console.log(
   "PASS C and Python bitwise masks default to hex and preserve explicit formats",
 );
+const explicitMask = new ConstExpr([0, 4], 0xffffffff);
+explicitMask.integerFormat = { base: 11, bits: 32 };
+const explicitBitwise = new BinaryExpr(
+  [0, 4],
+  "&",
+  new VarRefExpr([0, 4], "value"),
+  explicitMask,
+);
+if (
+  !new CCodeGenerator().generateExpression(explicitBitwise, 0).includes(
+    "4294967295",
+  )
+) {
+  throw Error("all-ones mask alias overrode explicit unsigned decimal hint");
+}

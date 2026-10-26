@@ -467,13 +467,17 @@ ${pad}}`;
           BinaryOperator.Or,
           BinaryOperator.Xor,
         ].includes(n.op);
-        const operand = (value: ExprNode) =>
+        const operand = (value: ExprNode, original: ExprNode) =>
           bitwise && value instanceof ConstExpr &&
+            !(original instanceof ConstExpr && original.integerFormat) &&
             typeof value.value !== "string" &&
             exactInteger(value.value) === 0xffffffffn
             ? "UT32_MAX"
             : this.generateExpression(value, indentLevel);
-        return `(${operand(n.left)} ${n.op} ${operand(n.right)})`;
+        const original = node as BinaryExpr;
+        return `(${operand(n.left, original.left)} ${n.op} ${
+          operand(n.right, original.right)
+        })`;
       }
       case AstKind.Conditional: {
         const n = node as ConditionalExpr;
