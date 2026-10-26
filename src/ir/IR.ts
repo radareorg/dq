@@ -1,5 +1,11 @@
 // src/ir/IR.ts
 // -----------------------------------------------------------------------------
+
+import {
+  type AddressSemantics,
+  type IntegerSemantics,
+  integerSemantics,
+} from "./IntegerSemantics.ts";
 //  INTERMEDIATE REPRESENTATION (IR) LAYER
 // -----------------------------------------------------------------------------
 //  Defines the core IR data structures: operands, expressions, instructions,
@@ -143,6 +149,10 @@ export class IRMemoryRef implements IROperand {
     /** Unit of `size`; raw ESIL/opex widths are byte counts. */
     public sizeUnit: MemorySizeUnit = "bits",
     public addressMask?: number | bigint,
+    public address: AddressSemantics = {
+      bits: base?.size ?? 64,
+      unit: "bytes",
+    },
   ) {}
   toString(): string {
     const parts: string[] = [];
@@ -165,6 +175,9 @@ export class IRMemoryRef implements IROperand {
 // -----------------------------------------------------------------------------
 /** Base class for IR expressions (from ESIL or derived) */
 export abstract class IRExpression {
+  /** Authoritative machine arithmetic; inferred C types must not replace it. */
+  integer?: IntegerSemantics;
+  address?: AddressSemantics;
   abstract toString(): string;
 }
 
@@ -172,6 +185,14 @@ export abstract class IRExpression {
 export class ConstantExpression extends IRExpression {
   constructor(public constant: IRConstant) {
     super();
+    if (
+      constant.size > 0 && constant.size <= 128 &&
+      (typeof constant.value === "bigint" ||
+        Number.isInteger(constant.value)) &&
+      !/^(?:float|double)$/.test(constant.typeInfo?.name ?? "")
+    ) {
+      this.integer = integerSemantics(constant.size);
+    }
   }
   toString(): string {
     return this.constant.toString();
@@ -182,6 +203,12 @@ export class ConstantExpression extends IRExpression {
 export class RegisterExpression extends IRExpression {
   constructor(public register: IRRegister) {
     super();
+    if (
+      register.size > 0 && register.size <= 128 &&
+      !/^(?:float|double)$/.test(register.typeInfo?.name ?? "")
+    ) {
+      this.integer = integerSemantics(register.size);
+    }
   }
   toString(): string {
     return this.register.toString();
@@ -192,6 +219,10 @@ export class RegisterExpression extends IRExpression {
 export class MemoryExpression extends IRExpression {
   constructor(public memref: IRMemoryRef) {
     super();
+    const bits = memref.size === undefined
+      ? undefined
+      : memref.size * (memref.sizeUnit === "bytes" ? 8 : 1);
+    if (bits && bits <= 128) this.integer = integerSemantics(bits);
   }
   toString(): string {
     return this.memref.toString();
@@ -203,8 +234,10 @@ export class UnaryOpExpression extends IRExpression {
   constructor(
     public op: string,
     public operand: IRExpression,
+    integer?: IntegerSemantics,
   ) {
     super();
+    this.integer = integer;
   }
   toString(): string {
     return `(${this.op}${this.operand.toString()})`;
@@ -217,8 +250,10 @@ export class BinaryOpExpression extends IRExpression {
     public op: string,
     public left: IRExpression,
     public right: IRExpression,
+    integer?: IntegerSemantics,
   ) {
     super();
+    this.integer = integer;
   }
   toString(): string {
     return `(${this.left.toString()} ${this.op} ${this.right.toString()})`;

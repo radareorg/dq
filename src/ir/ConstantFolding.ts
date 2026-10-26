@@ -1,5 +1,6 @@
 import { IRConstant } from "./IR.ts";
 import { BinaryOperator } from "./IRTypes.ts";
+import { type IntegerSemantics, integerValue } from "./IntegerSemantics.ts";
 
 /** Never turn an already rounded or noninteger Number into an exact fact. */
 export function exactInteger(value: number | bigint): bigint | undefined {
@@ -32,7 +33,9 @@ export function foldIntegerBinary(
   op: string,
   left: IRConstant,
   right: IRConstant,
+  semantics?: IntegerSemantics,
 ): IRConstant | undefined {
+  if (semantics) return foldMachineInteger(op, left, right, semantics);
   const l = exactInteger(left.value);
   const r = exactInteger(right.value);
   const width = left.size;
@@ -82,6 +85,97 @@ export function foldIntegerBinary(
       return undefined;
   }
   return foldedInteger(result, width);
+}
+
+function foldMachineInteger(
+  op: string,
+  left: IRConstant,
+  right: IRConstant,
+  type: IntegerSemantics,
+): IRConstant | undefined {
+  const rawLeft = exactInteger(left.value),
+    rawRight = exactInteger(right.value);
+  if (rawLeft === undefined || rawRight === undefined) return undefined;
+  const l = integerValue(rawLeft, type), r = integerValue(rawRight, type);
+  const unsigned = BigInt.asUintN(type.bits, rawLeft);
+  const count = BigInt.asUintN(type.bits, rawRight);
+  const width = BigInt(type.bits);
+  let result: bigint;
+  switch (op) {
+    case BinaryOperator.Add:
+      result = l + r;
+      break;
+    case BinaryOperator.Sub:
+      result = l - r;
+      break;
+    case BinaryOperator.Mul:
+      result = l * r;
+      break;
+    case BinaryOperator.Div:
+    case BinaryOperator.SDiv:
+      if (!r) return undefined;
+      result = l / r;
+      break;
+    case BinaryOperator.Mod:
+    case BinaryOperator.SMod:
+      if (!r) return undefined;
+      result = l % r;
+      break;
+    case BinaryOperator.And:
+      result = l & r;
+      break;
+    case BinaryOperator.Or:
+      result = l | r;
+      break;
+    case BinaryOperator.Xor:
+      result = l ^ r;
+      break;
+    case BinaryOperator.Shl:
+      result = count >= width ? 0n : unsigned << count;
+      break;
+    case BinaryOperator.Shr:
+    case BinaryOperator.UShr:
+      result = count >= width ? 0n : unsigned >> count;
+      break;
+    case BinaryOperator.Sar: {
+      const signed = BigInt.asIntN(type.operandBits ?? type.bits, rawLeft);
+      result = count >= width ? signed < 0n ? -1n : 0n : signed >> count;
+      break;
+    }
+    case BinaryOperator.RotL:
+    case BinaryOperator.RotR: {
+      const period = BigInt(type.operandBits ?? type.bits);
+      const shift = count % period, reverse = (period - shift) % period;
+      result = op === BinaryOperator.RotL
+        ? (unsigned << shift) | (unsigned >> reverse)
+        : (unsigned >> shift) | (unsigned << reverse);
+      break;
+    }
+    case BinaryOperator.Eq:
+      result = l === r ? 1n : 0n;
+      break;
+    case BinaryOperator.Ne:
+      result = l !== r ? 1n : 0n;
+      break;
+    case BinaryOperator.Lt:
+      result = l < r ? 1n : 0n;
+      break;
+    case BinaryOperator.Le:
+      result = l <= r ? 1n : 0n;
+      break;
+    case BinaryOperator.Gt:
+      result = l > r ? 1n : 0n;
+      break;
+    case BinaryOperator.Ge:
+      result = l >= r ? 1n : 0n;
+      break;
+    default:
+      return undefined;
+  }
+  const normalized = integerValue(result, type);
+  const safe = normalized >= BigInt(Number.MIN_SAFE_INTEGER) &&
+    normalized <= BigInt(Number.MAX_SAFE_INTEGER);
+  return new IRConstant(safe ? Number(normalized) : normalized, type.bits);
 }
 
 export function foldIntegerUnary(
