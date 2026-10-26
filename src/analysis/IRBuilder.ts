@@ -1,6 +1,6 @@
 import { goScalarType } from "../semantics/GoTypes.ts";
 import { registerInputs } from "./RegisterInputs.ts";
-import { goReturnsVoid, recoverGoStackSplit } from "../semantics/Go.ts";
+import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
 import {
   liftFirmwareInstruction,
   normalizeFirmwareJumpTarget,
@@ -275,7 +275,7 @@ export class IRBuilder {
     const go = this.r2.getGoFunctionAt?.(addr);
     const inputCfg = this.r2.getFunctionCFG(addr);
     const rawCfg = go
-      ? recoverGoStackSplit(
+      ? recoverGoControlFlow(
         new CFGNormalizer(this.r2).normalize(inputCfg),
         addr,
         (a) => this.r2.getGoFunctionAt?.(a),

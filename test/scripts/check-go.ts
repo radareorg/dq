@@ -1,7 +1,9 @@
 import { goRendererFixture } from "../fixtures/go/renderer.ts";
+import { goRuntimeFixture } from "../fixtures/go/runtime.ts";
 // Compile fresh Go fixtures, decompile through pclntab, then execute recovered code.
 const root = new URL("../../", import.meta.url).pathname;
-const output = root + "test/.out/go-runtime/";
+const output = (Deno.env.get("GO_TEST_OUTPUT") ?? root + "test/.out/go-runtime")
+  .replace(/\/?$/, "/");
 Deno.mkdirSync(output, { recursive: true });
 const decoder = new TextDecoder();
 async function run(
@@ -51,6 +53,17 @@ await build(syntax, output + "renderer");
 await run(output + "renderer", []);
 console.log(
   "PASS Go renderer: loop continues, latch conditions, fallthrough, gotos, boolean conversions and pointers execute correctly",
+);
+const runtimeSource = output + "runtime.go";
+Deno.writeTextFileSync(runtimeSource, goRuntimeFixture());
+await run("gofmt", ["-w", runtimeSource]);
+await build(runtimeSource, output + "runtime");
+const runtimeResult = await run(output + "runtime", []);
+if (runtimeResult.stdout !== "" || runtimeResult.stderr !== "7 true\n") {
+  throw new Error("Go recovered println changed output or spacing");
+}
+console.log(
+  "PASS Go runtime recovery: byte-bounded strings, overlapping copy, clear and println execute correctly",
 );
 const harness = (identity: string, identity64: string, word = "int64") => `
 func main() {

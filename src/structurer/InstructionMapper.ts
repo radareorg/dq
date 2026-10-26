@@ -3,6 +3,7 @@ import { isInlineSyscall } from "../arch/Syscalls.ts";
 // Extracted from Structurer.ts - handles mapping IR instructions to AST statements
 
 import { fortifiedCall } from "../semantics/Fortify.ts";
+import { isGoPanicHelper } from "../semantics/Go.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -1077,6 +1078,14 @@ export class InstructionMapper {
       callNode.typeInfo = callable?.resultType;
     }
     if (!callNode.callee) this.annotateCallWithType(callNode, fnName, args);
+    if (
+      !callNode.callee && callNode.targetAddr !== undefined &&
+      this.ctx.r2?.getGoFunctionAt?.(callNode.targetAddr) &&
+      isGoPanicHelper(fnName)
+    ) {
+      callNode.doesNotReturn = true;
+      callNode.typeInfo = new TypeInfo("void", 0);
+    }
     if (fact?.returnStorage) callNode.returnStorage = fact.returnStorage;
     if (fact) fact.returnValue = callNode;
     return callNode;

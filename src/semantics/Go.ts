@@ -1,6 +1,40 @@
 import type { FunctionCFG } from "../r2/RadareInterface.ts";
 import { goSymbolName } from "./GoTypes.ts";
 
+/** Compiler panic helpers never return, even when agfj supplies a fallthrough. */
+export function isGoPanicHelper(raw: string): boolean {
+  const name = goSymbolName(raw).replace(/\.abi(?:0|internal)$/i, "");
+  return /^runtime\.(?:panicBounds|panicIndexU?|panicSlice(?:AlenU?|AcapU?|BU?|CU?|3AlenU?|3AcapU?|3BU?|3CU?|Convert)|panicdivide|panicoverflow|panicshift|panicmem|gopanic)$/
+    .test(name);
+}
+
+/** Repair runtime termination before recognizing retries or inferring arguments. */
+export function recoverGoControlFlow(
+  cfg: FunctionCFG,
+  entry: number,
+  functionAt: (addr: number) => GoFunctionFact | undefined,
+): FunctionCFG {
+  cfg = {
+    ...cfg,
+    blocks: cfg.blocks.map((block) => {
+      const end = block.ops.findIndex((op) =>
+        /^(?:bl|call)\b/.test(op.opcode ?? "") &&
+        typeof op.jump === "number" &&
+        isGoPanicHelper(functionAt(op.jump)?.name ?? "")
+      );
+      return end < 0 ? block : {
+        ...block,
+        ops: block.ops.slice(0, end + 1),
+        succs: [],
+        jump: undefined,
+        fail: undefined,
+        edgeProvenance: [],
+      };
+    }),
+  };
+  return recoverGoStackSplit(cfg, entry, functionAt);
+}
+
 export interface GoFunctionFact {
   addr: number;
   name: string;
@@ -47,7 +81,22 @@ export function goRuntimePrototype(
     // A Go string is a pointer and a byte length, never a NUL-terminated C string.
     "runtime.printstring": ["void", ["uintptr_t", "uintptr_t"]],
     "runtime.gopanic": ["void", ["uintptr_t", "uintptr_t"]],
+    // Bounds operands live in per-PC metadata, not ABIInternal argument slots.
+    "runtime.panicBounds": ["void", []],
     "runtime.newobject": ["uintptr_t", ["uintptr_t"]],
+    "runtime.convT": ["uintptr_t", ["void *", "void *"]],
+    "runtime.convTnoptr": ["uintptr_t", ["void *", "void *"]],
+    "internal/bytealg.IndexByteString": ["int64_t", [
+      "uintptr_t",
+      "int64_t",
+      "uint8_t",
+    ]],
+    "runtime.cmpstring": ["int64_t", [
+      "uintptr_t",
+      "int64_t",
+      "uintptr_t",
+      "int64_t",
+    ]],
     "runtime.memmove": ["void", ["uintptr_t", "uintptr_t", "uintptr_t"]],
     "runtime.memclrNoHeapPointers": ["void", ["uintptr_t", "uintptr_t"]],
   };
@@ -70,11 +119,16 @@ export function recoverGoStackSplit(
   if (!head || head.succs.length !== 2 || head.ops.length > 6) return cfg;
   const assembly = head.ops.map((op) => (op.opcode ?? "").replace(/\s+/g, " "));
   const armGuard = /^ldr x16, \[x28, (?:0x10|16)\]$/.test(assembly[0]) &&
+    assembly.some((op) => /^cmp (?:sp|x17), x16$/.test(op)) &&
+    (!assembly.includes("cmp x17, x16") ||
+      assembly.some((op) => /^sub x17, sp, /.test(op))) &&
     assembly.slice(0, -1).every((op) =>
       /^(?:ldr x16, \[x28, (?:0x10|16)\]|cmp (?:sp|x17), x16|sub x17, sp, (?:0x[0-9a-f]+|\d+))$/
         .test(op)
     ) && /^b\.ls /.test(assembly.at(-1) ?? "");
-  const x86Guard =
+  const x86Guard = assembly.some((op) => /^cmp (?:rsp|r12), /.test(op)) &&
+    (!assembly.some((op) => /^cmp r12, /.test(op)) ||
+      assembly.some((op) => /^lea r12, /.test(op))) &&
     assembly.slice(0, -1).every((op) =>
       /^(?:cmp (?:rsp|r12), (?:qword )?\[r14 \+ (?:0x10|16)\]|lea r12, \[rsp - (?:0x[0-9a-f]+|\d+)\])$/
         .test(op)
@@ -91,12 +145,18 @@ export function recoverGoStackSplit(
     const name = typeof call.jump === "number"
       ? functionAt(call.jump)?.name
       : undefined;
-    if (!/^runtime\.morestack(?:_noctxt)?(?:\.abi0)?$/.test(name ?? "")) {
+    if (
+      !/^runtime\.morestack(?:_noctxt)?(?:\.abi0)?$/.test(
+        goSymbolName(name ?? ""),
+      )
+    ) {
       continue;
     }
     if (
       !slow.ops.every((op) =>
-        /^(?:mov|str|ldr|stur|ldur|b|bl|call|jmp|nop)\b/.test(op.opcode ?? "")
+        /^(?:mov|str|ldr|stp|ldp|stur|ldur|b|bl|call|jmp|nop)\b/.test(
+          op.opcode ?? "",
+        )
       )
     ) continue;
     if (
