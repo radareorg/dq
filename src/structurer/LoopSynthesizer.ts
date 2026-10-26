@@ -839,6 +839,9 @@ export class LoopSynthesizer {
           inst.addr >= range.addr && inst.addr < range.endAddr
         )
       ).sort((a, b) => b.addr - a.addr)[0];
+    // A condition at the physical end is already moved ahead of the body by
+    // while-condition recovery (including any value-producing header work).
+    if (last?.addr === loop.condInst.addr) return true;
     const address = continuation[0].addrRange[0];
     const branch = body.at(-1);
     const taken = branch instanceof IfNode ? branch.thenBlock.statements : [];
