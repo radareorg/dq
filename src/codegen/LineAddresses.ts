@@ -1,6 +1,13 @@
 import type { CodeGenerator } from "./codegen.ts";
 import type { AstNode, FunctionNode } from "../ast/HighLevelAST.ts";
 
+/** Expanded bodies retain their own instruction addresses. */
+export function isFunctionAddress(fn: FunctionNode, addr: number): boolean {
+  return [fn.addrRange, ...fn.inlineOrigins ?? []].some(([start, end]) =>
+    addr >= start && addr < end
+  );
+}
+
 /** Carry statement origins through nested rendering without guessing from text. */
 export function generateLocatedFunction(
   generator: CodeGenerator,
@@ -25,13 +32,13 @@ export function generateLocatedFunction(
     if (own) Object.defineProperty(generator, "generateStatement", own);
     else delete (generator as any).generateStatement;
   }
-  const [start, end] = fn.addrRange;
+  const [start] = fn.addrRange;
   const lines = tagged.replace(/\n$/, "").split("\n");
   const addrs = lines.map((line, index) => {
     const tags = [...line.matchAll(/\x01([0-9a-f]+)\x02/g)];
     if (tags.length) {
       const address = parseInt(tags.at(-1)![1], 16);
-      return address >= start && address < end ? address : undefined;
+      return isFunctionAddress(fn, address) ? address : undefined;
     }
     return index === 0 || index === lines.length - 1 ? start : undefined;
   });

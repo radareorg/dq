@@ -11,6 +11,7 @@ import {
   withBitwiseHexLiterals,
 } from "./codegen.ts";
 import { GlobalConfig } from "../utils/Config.ts";
+import { isFunctionAddress } from "./LineAddresses.ts";
 import { IntegerC } from "./IntegerC.ts";
 import { formatHintedInteger } from "../ir/IntegerFormat.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
@@ -136,7 +137,7 @@ export class CCodeGenerator implements CodeGenerator {
     } finally {
       this.tagAddrs = false;
     }
-    const [start, end] = fn.addrRange;
+    const [start] = fn.addrRange;
     const lines = code.replace(/\n$/, "").split("\n");
     const addrs = lines.map((line, i) => {
       const tag = ADDR_TAG.exec(line);
@@ -146,7 +147,7 @@ export class CCodeGenerator implements CodeGenerator {
           : undefined;
       }
       const addr = parseInt(tag[1], 16);
-      return addr >= start && addr < end ? addr : undefined;
+      return isFunctionAddress(fn, addr) ? addr : undefined;
     });
     const clean = lines.map((line) => line.replace(ADDR_TAGS, ""));
     return { code: clean.join("\n") + "\n", addrs };
@@ -183,6 +184,8 @@ export class CCodeGenerator implements CodeGenerator {
   protected renderStatement(node: AstNode, indentLevel: number): string {
     const pad = " ".repeat(indentLevel * this.indentSize);
     switch (node.kind) {
+      case AstKind.Block:
+        return pad + this.wrapBlockOrStmt(node, indentLevel);
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
         this.storageTypes.set(n.name, n.typeDesc);

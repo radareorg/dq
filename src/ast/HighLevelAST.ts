@@ -141,6 +141,8 @@ export class ProgramNode extends AstNode {
 
 export class FunctionNode extends AstNode {
   readonly kind = AstKind.Function;
+  /** Callee body ranges retained by call expansion, for source locations. */
+  inlineOrigins?: AddrRange[];
   /** JavaScript source modifiers recovered from VM function metadata. */
   isAsync = false;
   isGenerator = false;

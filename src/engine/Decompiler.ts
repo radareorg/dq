@@ -8,6 +8,7 @@ import {
 import { isInlineSyscall } from "../arch/Syscalls.ts";
 import { Radare2Client } from "../r2/Radare2Client.ts";
 import { Structurer } from "../analysis/Structurer.ts";
+import { CallInlining, type InlineBody } from "../analysis/CallInlining.ts";
 import { TypePropagator } from "../analysis/TypePropagator.ts";
 import {
   rewriteTypedMemoryAccess,
@@ -94,6 +95,7 @@ function transformFunction(
   r2Client: Radare2Client,
   lang: string,
   hooks?: PipelineHooks,
+  expandCalls = true,
 ): Decompilation {
   lang = normalizeLanguage(lang);
   log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
@@ -280,6 +282,56 @@ function transformFunction(
         );}
     }
     recoverValaSemantics(astFn, valaBindings, pointerBits);
+  }
+  if (expandCalls && GlobalConfig.getBoolean("inline") === true) {
+    const bodies = new Map<number, InlineBody | undefined>();
+    new CallInlining(
+      (address) => {
+        if (bodies.has(address)) return bodies.get(address);
+        let body: InlineBody | undefined;
+        const info = r2Client.getFunctionAt?.(address);
+        if (info?.addr === address && info.inline === true && info.size > 0) {
+          try {
+            const ir = new IRBuilder(r2Client, lang).buildIRForFunctionAt(
+              address,
+            );
+            if (ir && ir.basicBlocks.size && !ir.exceptionHandlers.length) {
+              const result = transformFunction(
+                ir,
+                r2Client,
+                lang,
+                undefined,
+                false,
+              );
+              if (!result.diagnostics.length) {
+                body = {
+                  ast: result.ast,
+                  unboundArguments: ir.localVarFacts
+                    .filter((v) =>
+                      v.kind === "arg" &&
+                      !result.ast.signature.parameters.some((p) =>
+                        p.name === v.name
+                      )
+                    ).map((v) => v.name),
+                  locals: [
+                    ...ir.locals.map((v) => v.name),
+                    ...ir.localVarFacts.filter((v) => v.kind === "local").map((
+                      v,
+                    ) => v.name),
+                  ],
+                };
+              }
+            }
+          } catch (error) {
+            log.debug(`Cannot inline 0x${address.toString(16)}: ${error}`);
+          }
+        }
+        bodies.set(address, body);
+        return body;
+      },
+      (name) => arch.isRegister(name),
+      lang,
+    ).apply(astFn);
   }
   const renderer = createRenderer(lang, r2Client, valaBindings);
   renderer.prepareFunction?.(astFn);

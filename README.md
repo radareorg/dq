@@ -82,11 +82,29 @@ pdqe.casts=false     # hide scalar casts in C output (enabled by default)
 pdqe.deadcode=false  # preserve dead stores and counters
 pdqe.elide.arc=false # preserve ARC and exclusivity calls
 pdqe.inline.gotos=1  # inline goto tails containing at most one statement
+pdqe.inline=true     # expand calls to functions marked with afia+ inline
 pdqe.lift.callables=false # keep native code/context call ABI arguments
 ```
 
+Call inlining is disabled by default. Mark an analyzed callee with
+`afia+ inline @ child`, then use `pdqe.inline=true` and `pdq @ caller`. Clear
+the mark with `afia- inline @ child`, or disable expansion with
+`pdqe.inline=false`. The attribute is read from radare2's function metadata, so
+this requires a radare2 version that supports `afia` and the `inline` field.
+
+Expanded calls capture each argument once and give parameters, locals and labels
+distinct names at each call site. Callee returns continue in the caller; `pdqo`
+and `pdqa` retain callee instruction addresses. Recursive and indirect calls,
+missing bodies, incomplete lifting, unbound register inputs and
+unbound/mismatched arguments remain calls. Expansion is bounded to 16 active
+functions and 128 call sites per function. Calls in loop headers,
+short-circuit/conditional expressions and expressions whose evaluation order
+cannot safely be preserved also remain calls. Early returns use exit labels in
+C, C++ and Objective-C; other source renderers only expand callees with a single
+final return. Exception regions are not expanded.
+
 Available keys include `debug`, `lang`, `color`, `casts`, `passes`, `humanize`,
-`deadcode`, `elide.arc`, `inline.gotos`, `lift.callables`,
+`deadcode`, `elide.arc`, `inline`, `inline.gotos`, `lift.callables`,
 `analysis.reachingdefs`, `analysis.loops`, `export`, and `output.format`.
 `inline.gotos` is the maximum number of simple statements duplicated from a goto
 destination ending in `return` (default 5; use 0 to disable). Hermes uses a

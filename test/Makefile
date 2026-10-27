@@ -12,7 +12,7 @@
 #
 # See README.md in this directory for the YAML spec format.
 
-.PHONY: all test unit integration script-build script-types vala-runtime rust-runtime go-runtime bpf-runtime loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime show update add bins check-r2 clean
+.PHONY: all test unit integration script-build script-types vala-runtime rust-runtime go-runtime bpf-runtime loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime inline-runtime show update add bins check-r2 clean
 
 DENO ?= deno
 R2 ?= r2
@@ -23,7 +23,10 @@ FILTER ?=
 
 all: test
 
-test: check-r2 unit integration script-types loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime
+test: check-r2 unit integration script-types loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime inline-runtime
+
+inline-runtime: check-r2
+	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-inline.ts
 
 firmware-runtime: check-r2
 	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-xtensa-loops.ts

@@ -17,6 +17,8 @@ export interface FunctionInfo {
   size: number;
   /** Calling convention identifier */
   callconv: string;
+  /** Explicit radare2 function attribute (`afia+ inline`). */
+  inline?: boolean;
 }
 
 /** C prototype written back to radare2, without inferred display overlays. */
