@@ -6,5 +6,5 @@ function: "sym.check sym._check"
 checks:
   - lacks-match: global\.DATA_CONST
   - any:
-      - matches: reloc\.__stack_chk_guard
+      - matches: reloc___stack_chk_guard
       - lacks-match: __stack_chk_guard # optimized builds may fold it out

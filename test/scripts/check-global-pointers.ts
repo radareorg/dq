@@ -199,7 +199,7 @@ int main(void) {
     const executable = code.replace(
       `int32_t ${link};`,
       `uintptr_t ${link} = initial_link;`,
-    );
+    ).replaceAll(`(uintptr_t)(uint32_t)${link}`, `(uintptr_t)${link}`);
     if (executable === code) throw Error(`missing link input\n${code}`);
     await Deno.writeTextFile(
       `${stem}.c`,

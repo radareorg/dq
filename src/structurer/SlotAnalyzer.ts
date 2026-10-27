@@ -8,6 +8,7 @@ import {
   MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.ts";
+import type { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
 import {
   StackSlotFact,
@@ -62,14 +63,17 @@ export class SlotAnalyzer {
   /**
    * Collect stack slot information by scanning memory stores
    */
-  collectSlots(insts: IRInstruction[]): Map<string, SlotInfo> {
+  collectSlots(
+    insts: IRInstruction[],
+    arch?: ArchModel,
+  ): Map<string, SlotInfo> {
     const slots = new Map<string, SlotInfo>();
 
     for (let i = 0; i < insts.length; i++) {
       const inst = insts[i];
       if (inst.expr instanceof AssignExpression) {
         const src = (inst.expr as AssignExpression).src;
-        const id = stackStoreSlotFromInstruction(inst);
+        const id = stackStoreSlotFromInstruction(inst, arch);
         if (id) {
           const key = stackSlotKey(id);
           let ent = slots.get(key);

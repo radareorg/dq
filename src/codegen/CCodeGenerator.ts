@@ -111,6 +111,8 @@ export class CCodeGenerator implements CodeGenerator {
   }
 
   protected parameterDeclaration(type: string, name: string): string {
+    const array = /^(.*?)(\[[\d\s]+\])$/.exec(type);
+    if (array) return `${array[1].trim()} ${name}${array[2]}`;
     const codePointer = /\(\s*([*^]+)\s*\)/;
     return codePointer.test(type)
       ? type.replace(codePointer, (_, pointer) => `(${pointer}${name})`)
@@ -402,7 +404,11 @@ ${pad}}`;
       }
       case AstKind.VarRef: {
         const n = node as VarRefExpr;
-        return n.name;
+        return /^(?:loc\.|global\.|str\.|sym\.|obj\.|reloc\.|fcn\.)/.test(
+            n.name,
+          )
+          ? this.cIdentifier(n.name)
+          : n.name;
       }
       case AstKind.MemberAccess: {
         const n = node as MemberAccessExpr;
@@ -522,7 +528,7 @@ ${pad}}`;
             ? n.typeInfo.name
             : `uint${bits}_t`;
           return `((${elementType} *)${
-            this.generateExpression(indexed.base, indentLevel)
+            this.generatePointerAddress(indexed.base, indentLevel)
           })[${this.generateExpression(indexed.index, indentLevel)}]`;
         }
         const address = constantByteAddress(n.expr);
@@ -538,7 +544,7 @@ ${pad}}`;
             ? n.typeInfo.name
             : `uint${bits}_t`;
           return `((${elementType} *)${
-            this.generateExpression(address.base, indentLevel)
+            this.generatePointerAddress(address.base, indentLevel)
           })[${address.offset / (bits / 8)}]`;
         }
         if (
@@ -548,7 +554,11 @@ ${pad}}`;
           const elementType = /^(?:float|double)$/.test(n.typeInfo?.name || "")
             ? n.typeInfo.name
             : `uint${bits}_t`;
-          return `*((${elementType} *)(${this.stripOuterParens(inner)}))`;
+          return `*((${elementType} *)(${
+            this.stripOuterParens(
+              this.generatePointerAddress(n.expr, indentLevel),
+            )
+          }))`;
         }
         // Drop redundant parentheses: "*((a + b))" -> "*(a + b)"
         return `*(${this.stripOuterParens(inner)})`;
@@ -599,6 +609,23 @@ ${pad}}`;
       : this.generateExpression(node, indent);
   }
 
+  private generatePointerAddress(node: ExprNode, indent: number): string {
+    const value = this.generateExpression(node, indent);
+    const storage = node instanceof VarRefExpr
+      ? this.storageTypes.get(node.name)
+      : undefined;
+    const shape = parseCTypeShape(storage?.name);
+    const scalar = shape?.scalar;
+    if (
+      this.showCasts() && shape?.pointerDepth === 0 &&
+      scalar?.category === "integer" &&
+      scalar.bits > 0 && scalar.bits <= 32 && storage?.name !== "uintptr_t"
+    ) {
+      return `(uintptr_t)(uint${scalar.bits}_t)${value}`;
+    }
+    return value;
+  }
+
   private integerLiteral(node: ConstExpr, expected?: any): string | undefined {
     if (typeof node.value === "string") return undefined;
     const integer = exactInteger(node.value);
@@ -635,7 +662,9 @@ ${pad}}`;
    * replace a language runtime call while inheriting every other C construct.
    */
   protected generateCallExpression(n: CallExpr, indentLevel: number): string {
-    const args = n.args.map((a) => this.generateExpression(a, indentLevel))
+    const args = n.args.map((a, index) =>
+      this.generateValue(a, n.parameterTypes?.[index], indentLevel)
+    )
       .join(", ");
     if (n.callee) {
       return `${
@@ -649,7 +678,13 @@ ${pad}}`;
       return `(*${receiver})->${jni.member}(${args})`;
     }
     // Indirect dispatch through a loaded function pointer (`blr x8`).
-    if (isRegisterCallTarget(n.func)) return `(*${n.func})(${args})`;
+    if (this.storageTypes.has(n.func) || isRegisterCallTarget(n.func)) {
+      const type = this.storageTypes.get(n.func);
+      if (type && /\(\s*\*.*\)/.test(type.name)) return `${n.func}(${args})`;
+      return `((${
+        n.typeInfo?.name ?? "int32_t"
+      } (*)())(uintptr_t)${n.func})(${args})`;
+    }
     return `${this.cIdentifier(n.func)}(${args})`;
   }
 

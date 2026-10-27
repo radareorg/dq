@@ -990,6 +990,28 @@ export class ExprMapper {
         continue;
       }
       const local = new VarRefExpr(range, fact.name, fact.type as any);
+      const readBytes = mr.sizeUnit === "bytes" ? mr.size : (mr.size ?? 0) / 8;
+      if (readBytes !== elementBytes) {
+        if (mr.index) continue;
+        return new MemExpr(
+          range,
+          new BinaryExpr(
+            range,
+            BinaryOperator.Add,
+            new CastExpr(
+              range,
+              new TypeInfo(
+                "uint8_t *",
+                this.archModel().registerBitWidth(baseName),
+                true,
+              ) as any,
+              local,
+            ),
+            new ConstExpr(range, offset - start),
+          ),
+          this.memoryValueType(mr),
+        );
+      }
       if (mr.index) {
         if (offset !== start || Number(mr.scale) !== elementBytes) continue;
         return new ArrayAccessExpr(range, local, this.mapOperand(mr.index));

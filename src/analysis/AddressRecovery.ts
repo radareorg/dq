@@ -25,10 +25,12 @@ export function recoverAddressSemantics(
     if (visited.has(expression)) return;
     visited.add(expression);
     if (
-      expression instanceof RegisterExpression && expression.register.entry &&
-      pointerInputs.some((argument) =>
-        arch.sameRegister(argument.ref, expression.register.name)
-      )
+      expression instanceof RegisterExpression &&
+      (arch.isStackBase(expression.register.name) ||
+        expression.register.entry &&
+          pointerInputs.some((argument) =>
+            arch.sameRegister(argument.ref, expression.register.name)
+          ))
     ) {
       expression.address = { bits: expression.register.size, unit: "bytes" };
     } else if (

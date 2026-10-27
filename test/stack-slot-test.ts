@@ -84,3 +84,33 @@ assert(
   "display-only bracketed stack operand is ignored",
   displayOnly === undefined,
 );
+
+// Profile roles distinguish Xtensa's a1 from the same spelling on other ISAs.
+{
+  const { ArchModel } = await import("../src/arch/ArchUtils.ts");
+  const xtensa = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "a1" }],
+    reg_info: [{ name: "a1", size: 32, offset: 0, type_str: "gpr" }],
+  });
+  const mips = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "sp" }],
+    reg_info: [{ name: "a1", size: 32, offset: 0, type_str: "gpr" }, {
+      name: "sp",
+      size: 32,
+      offset: 32,
+      type_str: "gpr",
+    }],
+  });
+  const map = new StackSlotNameMap(xtensa);
+  const slot = stackSlotFromBaseOffset("a1", 12, 32, xtensa)!;
+  map.setSlot(slot, "saved_word");
+  const ref = new IRMemoryRef(new IRRegister("a1", 32), 12, undefined, 1, 32);
+  assert(
+    "profile-defined SP identifies a stack slot",
+    map.getMemoryRef(ref) === "saved_word",
+  );
+  assert(
+    "MIPS a1 remains an ordinary argument register",
+    stackSlotFromBaseOffset("a1", 12, 32, mips) === undefined,
+  );
+}

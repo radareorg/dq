@@ -1373,6 +1373,11 @@ export class AstFixup {
         return;
       }
       if (node.kind === AstKind.Call) {
+        const target = new VarRefExpr(node.addrRange, node.func);
+        if (arch.isRegister(target.name)) {
+          visit(target);
+          if (target.name !== node.func) node.func = target.name;
+        }
         for (const arg of node.args || []) visit(arg);
         if ((node as CallExpr).callKind === "opaque-effect") {
           for (const register of arch.getRegisterSizes().keys()) {

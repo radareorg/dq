@@ -2587,6 +2587,7 @@ export class InstructionMapper {
       if (ftype.name) callNode.func = ftype.name;
       const retType = this.parseCType(ftype.ret ?? ftype.returnType);
       if (retType) this.setCallReturnType(callNode, retType);
+      if (ftype.reflowInferredSignature) return;
 
       if (Array.isArray(ftype.args) && args?.length > 0) {
         for (let k = 0; k < Math.min(args.length, ftype.args.length); k++) {

@@ -246,15 +246,17 @@ export function buildSwitchFacts(
 export function buildLocalVarFacts(
   vars: any[],
   namedTypeSizes?: ReadonlyMap<string, number>,
+  arch?: ArchModel,
 ): IRVariableFact[] {
   return vars
-    .map((v) => localVarFactFromR2(v, namedTypeSizes))
+    .map((v) => localVarFactFromR2(v, namedTypeSizes, arch))
     .filter((fact): fact is IRVariableFact => fact !== undefined);
 }
 
 export function localVarFactFromR2(
   v: any,
   namedTypeSizes?: ReadonlyMap<string, number>,
+  arch?: ArchModel,
 ): IRVariableFact | undefined {
   if (!v || typeof v.name !== "string" || v.name.length === 0) {
     return undefined;
@@ -262,7 +264,7 @@ export function localVarFactFromR2(
 
   const kind = variableKind(v);
   const type = typeInfoFromR2(v.type, namedTypeSizes);
-  const storage = storageFromR2Ref(v.ref, kind, v.name, type);
+  const storage = storageFromR2Ref(v.ref, kind, v.name, type, arch);
 
   return {
     name: v.name,
@@ -568,6 +570,7 @@ function storageFromR2Ref(
   kind: "arg" | "local",
   name: string,
   type: TypeInfo | undefined,
+  arch?: ArchModel,
 ): IRVariableFact["storage"] {
   if (typeof ref === "string" && ref.length > 0) {
     return { kind: "register", register: ref };
@@ -580,6 +583,7 @@ function storageFromR2Ref(
     stackRef,
     kind === "arg" ? "r2-arg" : "r2-local",
     name,
+    arch,
   );
   if (!fact) return { kind: "unknown" };
 

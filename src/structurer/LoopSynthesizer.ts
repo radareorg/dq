@@ -782,7 +782,12 @@ export class LoopSynthesizer {
     }
     const match = key.match(/^mem:([^:]+):(-?\d+)$/);
     if (!match) return undefined;
-    const slot = stackSlotFromBaseOffset(match[1], Number(match[2]));
+    const slot = stackSlotFromBaseOffset(
+      match[1],
+      Number(match[2]),
+      undefined,
+      this.arch,
+    );
     const name = slot ? ctx.localVarMap.getSlot(slot) : undefined;
     return name ? new VarRefExpr([0, 0], name) : undefined;
   }

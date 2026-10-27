@@ -94,7 +94,7 @@ assert(
 );
 assert(
   "named folded address renders as symbol",
-  namedStore === "*((uint32_t *)(obj.ls_options_H)) = w8;",
+  namedStore === "*((uint32_t *)(obj_ls_options_H)) = w8;",
 );
 
 // A generic section flag (r2 could not name the global) becomes a stable
@@ -112,7 +112,7 @@ const sectionStore = mappedStore({
 });
 assert(
   "section-flag global renders as global.<name><offset>",
-  sectionStore === "*((uint32_t *)(global.common212)) = w8;",
+  sectionStore === "*((uint32_t *)(global_common212)) = w8;",
 );
 
 // A real symbol flag is left untouched (only section/segment flags rewrite).
@@ -126,7 +126,7 @@ const symbolStore = mappedStore({
 });
 assert(
   "named symbol flag is not rewritten",
-  symbolStore === "*((uint32_t *)(obj.optind)) = w8;",
+  symbolStore === "*((uint32_t *)(obj_optind)) = w8;",
 );
 
 const covering = mappedStoreNode({
@@ -195,7 +195,7 @@ const sectionConst = mappedConst(0x10000c000, {
 });
 assert(
   "address constant of a section global renders as &global.<name><offset>",
-  sectionConst.includes("&global.common0") && !sectionConst.includes("0x10000"),
+  sectionConst.includes("&global_common0") && !sectionConst.includes("0x10000"),
 );
 
 const symbolConst = mappedConst(0x10000c0d4, {
@@ -208,7 +208,7 @@ const symbolConst = mappedConst(0x10000c0d4, {
 });
 assert(
   "address constant of a named symbol renders as &symbol",
-  symbolConst.includes("&reloc.fixup.bs"),
+  symbolConst.includes("&reloc_fixup_bs"),
 );
 
 // A string address stays a direct char* reference (no address-of).
@@ -219,7 +219,7 @@ const strConst = mappedConst(0x10000c200, {
 });
 assert(
   "string address renders as a direct reference, not address-of",
-  strConst.includes("str.hello") && !strConst.includes("&str"),
+  strConst.includes("str_hello") && !strConst.includes("&str"),
 );
 
 // r2 sometimes represents a string address as an IRRegister named `str.*`.
@@ -307,7 +307,7 @@ assert(
         : "";
     },
     getNameAt: () => "obj.counter",
-  }) === "*((uint32_t *)(obj.counter)) = w8;",
+  }) === "*((uint32_t *)(obj_counter)) = w8;",
 );
 
 // Symbol presentation must keep the machine address for later static-data recovery.

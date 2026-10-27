@@ -96,6 +96,10 @@ export function registerInputs(
         // Implicit forwarding requires a separate, authoritative callee signature.
         const storage = xtensa ? xtensaCallStorage(op) : undefined;
         if (storage || /^(?:call|bl|blr)\b/.test(op.opcode ?? "")) {
+          if (storage && /^callx/.test(op.opcode ?? op.disasm ?? "")) {
+            const target = canonical(`a${parseInt(op.bytes!.slice(2, 4), 16)}`);
+            if (target && !writes.has(target)) reads.add(target);
+          }
           for (const input of callInputs?.(op) ?? []) {
             const reg = canonical(input);
             if (reg) reads.add(reg);

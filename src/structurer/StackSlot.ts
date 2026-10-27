@@ -8,6 +8,7 @@ import {
   MemoryExpression,
 } from "../ir/IR.ts";
 import {
+  ArchModel,
   canonicalFrameBase,
   isFrameBaseName,
   isStackBase,
@@ -34,6 +35,9 @@ export interface StackSlotFact {
 }
 
 export class StackSlotNameMap extends Map<string, string> {
+  constructor(readonly arch?: ArchModel) {
+    super();
+  }
   setSlot(slot: StackSlotId, name: string): this {
     this.set(stackSlotKey(slot), name);
     return this;
@@ -53,14 +57,14 @@ export class StackSlotNameMap extends Map<string, string> {
   }
 
   setMemoryRef(ref: IRMemoryRef, name: string): boolean {
-    const slot = stackSlotFromMemoryRef(ref);
+    const slot = stackSlotFromMemoryRef(ref, this.arch);
     if (!slot) return false;
     this.setSlot(slot, name);
     return true;
   }
 
   getMemoryRef(ref: IRMemoryRef): string | undefined {
-    const slot = stackSlotFromMemoryRef(ref);
+    const slot = stackSlotFromMemoryRef(ref, this.arch);
     return slot ? this.getSlot(slot) : undefined;
   }
 
@@ -75,28 +79,36 @@ export function stackSlotFactFromRef(
   ref: { base?: string; offset?: number; type?: { size?: number } } | undefined,
   provenance: StackSlotProvenance,
   sourceName?: string,
+  arch?: ArchModel,
 ): StackSlotFact | undefined {
   if (!ref?.base || typeof ref.offset !== "number") return undefined;
-  const id = stackSlotFromBaseOffset(ref.base, ref.offset, ref.type?.size);
+  const id = stackSlotFromBaseOffset(
+    ref.base,
+    ref.offset,
+    ref.type?.size,
+    arch,
+  );
   return id ? { id, sourceName, provenance } : undefined;
 }
 
 export function stackSlotFromMemoryRef(
   ref: IRMemoryRef,
+  arch?: ArchModel,
 ): StackSlotId | undefined {
   if (
     ref.addressMask !== undefined || !ref.base || typeof ref.offset !== "number"
   ) return undefined;
-  return stackSlotFromBaseOffset(ref.base.name, ref.offset, ref.size);
+  return stackSlotFromBaseOffset(ref.base.name, ref.offset, ref.size, arch);
 }
 
 export function stackStoreSlotFromInstruction(
   inst: IRInstruction,
+  arch?: ArchModel,
 ): StackSlotId | undefined {
   if (inst.expr instanceof AssignExpression) {
     const dst = inst.expr.dst;
     if (dst instanceof MemoryExpression) {
-      const slot = stackSlotFromMemoryRef(dst.memref);
+      const slot = stackSlotFromMemoryRef(dst.memref, arch);
       if (slot) return slot;
     }
   }
@@ -107,7 +119,7 @@ export function stackStoreSlotFromInstruction(
 
   return (inst.operands || [])
     .filter((op): op is IRMemoryRef => op instanceof IRMemoryRef)
-    .map((op) => stackSlotFromMemoryRef(op))
+    .map((op) => stackSlotFromMemoryRef(op, arch))
     .find((slot): slot is StackSlotId => !!slot);
 }
 
@@ -115,12 +127,15 @@ export function stackSlotFromBaseOffset(
   base: string,
   offset: number,
   width?: number,
+  arch?: ArchModel,
 ): StackSlotId | undefined {
-  if (!isStackBase(base)) return undefined;
+  if (!(arch ? arch.isStackBase(base) : isStackBase(base))) return undefined;
   const canonicalBase = canonicalStackBase(base);
   return {
     base: canonicalBase,
-    baseRole: stackSlotBaseRole(canonicalBase),
+    baseRole: arch
+      ? (arch.isFramePointer(base) ? "frame" : "stack")
+      : stackSlotBaseRole(canonicalBase),
     offset,
     width,
   };

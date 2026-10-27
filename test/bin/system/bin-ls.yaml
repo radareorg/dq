@@ -14,5 +14,5 @@ checks:
   - matches: (char \*|int8_t\*)\s*\w+\s*=\s*getenv\s*\(\s*"COLUMNS"\s*\)
   - lacks-match: '^\s*getenv\s*\(' # getenv results are consumed, not dropped
   - lacks-match: \*\(\s*getenv\s*\( # ...and not hidden inside dereferences
-  - matches: '\bglobal\.\w+\d+\b' # anonymous globals get stable per-offset names
+  - matches: '\bglobal_\w+\d+\b' # anonymous globals get stable per-offset names
   - lacks-match: 'section\.\d+\.' # ...not the noisy section.N.__SEG.__name + delta form

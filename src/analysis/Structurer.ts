@@ -286,7 +286,10 @@ export class Structurer {
     this.logInstructions();
 
     // Build local var map
-    this.localVarMap = this.localVarMapper.buildLocalVarMap(irf);
+    this.localVarMap = this.localVarMapper.buildLocalVarMap(
+      irf,
+      this.callArgRecovery.archModel(),
+    );
     const functionFacts = buildFunctionFacts(
       irf,
       loops || [],
@@ -572,6 +575,12 @@ export class Structurer {
         filtered,
         (name) => this.callArgRecovery.archModel().isStackPointer(name),
         (offset) => spVariables.get(offset),
+      );
+      this.astFixup.ensureLocalDeclarations(
+        filtered,
+        this.localVarMap,
+        (name) => this.localType(name, functionFacts),
+        new Set(sig.parameters.map((param) => param.name)),
       );
     }
     // Connect Swift @State getter calls to the field they read before the now

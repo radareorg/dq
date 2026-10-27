@@ -227,6 +227,29 @@ export class TypePropagator {
     // Set return type from Return nodes if possible
     this.inferReturnType(fn);
     this.simplifySignExtensions(fn);
+    // A reused machine register may carry a pointer after an integer
+    // initializer. Its C storage must hold both without narrowing host pointers.
+    walkAst(fn.body, (node) => {
+      const name =
+        node instanceof AssignmentNode && node.target instanceof VarRefExpr
+          ? node.target.name
+          : node instanceof VariableDeclNode
+          ? node.name
+          : undefined;
+      const value = node instanceof AssignmentNode
+        ? node.value
+        : node instanceof VariableDeclNode
+        ? node.initializer
+        : undefined;
+      const declaration = name && this.declarations.get(name);
+      if (
+        declaration && this.typeSize(declaration.typeDesc) < 64 && name &&
+        this.isRegister(name) && this.weakVars.has(name) &&
+        value && this.isPointerType(value.typeInfo)
+      ) {
+        declaration.typeDesc = { kind: TypeKind.Primitive, name: "uintptr_t" };
+      }
+    });
   }
 
   private simplifySignExtensions(fn: FunctionNode): void {
@@ -422,6 +445,9 @@ export class TypePropagator {
     let changed = false;
     if (expr instanceof CallExpr) {
       const signature = this.callType(expr);
+      if (signature && !expr.parameterTypes) {
+        expr.parameterTypes = signature.parameterTypes;
+      }
       changed = this.collectExpressionConstraints(expr.callee, block, index) ||
         changed;
       changed =
@@ -505,6 +531,17 @@ export class TypePropagator {
     seen = new Set<string>(),
   ): boolean {
     if (expr instanceof CastExpr) return false; // an explicit cast is a boundary
+    if (
+      expr instanceof BinaryExpr && expr.integer &&
+      [BinaryOperator.Add, BinaryOperator.Sub].includes(expr.op) &&
+      this.isPointerType(expected) &&
+      !this.isPointerType(
+        this.knownExpressionTypeAtUse(expr.right, block, index),
+      )
+    ) {
+      expr.address = { bits: this.pointerBits(), unit: "bytes" };
+      return this.constrainValueAtUse(expr.left, expected, block, index, seen);
+    }
     if (!(expr instanceof VarRefExpr)) return false;
     if (seen.has(expr.name)) return false;
     seen.add(expr.name);
@@ -1076,7 +1113,10 @@ export class TypePropagator {
     if (expr instanceof ConstExpr) {
       const literalType = this.options.inferLiteralType?.(expr);
       if (literalType) return expr.typeInfo = literalType;
-      const t = expr.typeInfo ?? this.inferConstType(expr.value);
+      const t =
+        typeof expr.value === "string" && this.isPlainInteger(expr.typeInfo)
+          ? this.inferConstType(expr.value)
+          : expr.typeInfo ?? this.inferConstType(expr.value);
       expr.typeInfo = t;
       return t;
     }
@@ -1176,6 +1216,19 @@ export class TypePropagator {
     if (expr instanceof BinaryExpr) {
       const lt = this.inferExpr(expr.left);
       const rt = this.inferExpr(expr.right);
+      if (expr.op === BinaryOperator.And) {
+        const address = expr.left.address
+          ? expr.left
+          : expr.right.address
+          ? expr.right
+          : undefined;
+        const mask = address === expr.left ? expr.right : expr.left;
+        if (
+          address?.address && mask instanceof ConstExpr &&
+          typeof mask.value !== "string" && exactInteger(mask.value) ===
+            (1n << BigInt(address.address.bits)) - 1n
+        ) expr.address = address.address;
+      }
       if (
         expr.integer &&
         [BinaryOperator.Add, BinaryOperator.Sub].includes(expr.op) &&
@@ -1356,9 +1409,9 @@ export class TypePropagator {
       : Array.isArray(ftype.parameters)
       ? ftype.parameters
       : [];
-    const parameterTypes = args.map((arg: any) =>
-      this.parseType(arg?.type ?? arg)
-    );
+    const parameterTypes = ftype.reflowInferredSignature
+      ? []
+      : args.map((arg: any) => this.parseType(arg?.type ?? arg));
     const resolved = { returnType, parameterTypes };
     this.callTypes.set(name, resolved);
     return resolved;
@@ -1684,7 +1737,9 @@ export class TypePropagator {
     if (typeof val === "number") {
       return TypeInfo.integer(32);
     }
-    return {/* unknown */} as TypeDescriptor;
+    return typeof val === "string"
+      ? this.pointerTo(new TypeInfo("char", 8))
+      : {} as TypeDescriptor;
   }
 
   private constantValue(expr: any): number | undefined {

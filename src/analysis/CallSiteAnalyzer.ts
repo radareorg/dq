@@ -1336,7 +1336,10 @@ export class CallSiteAnalyzer {
     memref: IRMemoryRef,
     src: IRExpression,
   ): any | undefined {
-    const slot = stackSlotFromMemoryRef(memref);
+    const slot = stackSlotFromMemoryRef(
+      memref,
+      this.ctx.callArgRecovery.archModel(),
+    );
     const name = slot ? this.ctx.localVarMap.getSlot(slot) : undefined;
     if (name && this.ctx.consumedInstAddrs?.has(store.addr)) {
       return new VarRefExpr([0, 0], name);
@@ -1477,7 +1480,10 @@ export class CallSiteAnalyzer {
     }
     if (!(expr instanceof MemoryExpression)) return undefined;
 
-    const slot = stackSlotFromMemoryRef(expr.memref);
+    const slot = stackSlotFromMemoryRef(
+      expr.memref,
+      this.ctx.callArgRecovery.archModel(),
+    );
     if (slot) {
       const stored = this.previousStackStore(slot, beforeIdx);
       return stored
@@ -1577,7 +1583,10 @@ export class CallSiteAnalyzer {
         ) {
           continue;
         }
-        const slot = stackSlotFromMemoryRef(effect.dst.memref);
+        const slot = stackSlotFromMemoryRef(
+          effect.dst.memref,
+          this.ctx.callArgRecovery.archModel(),
+        );
         if (
           slot?.base === wanted.base && slot.baseRole === wanted.baseRole &&
           slot.offset === wanted.offset
@@ -1872,7 +1881,10 @@ export class CallSiteAnalyzer {
       if (instructionHasStateBarrier(prev)) break;
       if (!(prev.expr instanceof AssignExpression)) continue;
 
-      const slot = stackStoreSlotFromInstruction(prev);
+      const slot = stackStoreSlotFromInstruction(
+        prev,
+        this.ctx.callArgRecovery.archModel(),
+      );
       if (!slot) continue;
 
       // When the store was already materialized as a named variable

@@ -8,7 +8,11 @@ import {
 } from "../semantics/Firmware.ts";
 import { recoverRegisterReturns } from "./RegisterReturns.ts";
 import { liftBpfBranch } from "../semantics/Bpf.ts";
-import { isXtensa, liftXtensaInstruction } from "../semantics/Xtensa.ts";
+import {
+  isXtensa,
+  liftXtensaInstruction,
+  recoverXtensaStackObjects,
+} from "../semantics/Xtensa.ts";
 import {
   isStm8,
   liftStm8Instruction,
@@ -359,8 +363,16 @@ export class IRBuilder {
     );
 
     // 3) Fetch function variables early so we can resolve operand memory refs
-    const vars = this.r2.getFunctionVars(addr) || [];
-    fn.localVarFacts = buildLocalVarFacts(vars, this.typeSizes());
+    const rawVars = this.r2.getFunctionVars(addr) || [];
+    const vars = isXtensa(this.arch)
+      ? recoverXtensaStackObjects(
+        cfg.blocks.flatMap((block) => block.ops).sort((a, b) =>
+          a.addr - b.addr
+        ),
+        rawVars,
+      )
+      : rawVars;
+    fn.localVarFacts = buildLocalVarFacts(vars, this.typeSizes(), this.arch);
     const varRefMap = new Map<string, any>();
     for (const v of vars) {
       const t = typeInfoFromR2(v.type, this.typeSizes()) ??

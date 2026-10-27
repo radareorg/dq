@@ -100,7 +100,7 @@ export class TernarySynthesizer {
       return decls;
     }
 
-    const slots = this.slotAnalyzer.collectSlots(insts);
+    const slots = this.slotAnalyzer.collectSlots(insts, this.arch);
     for (const candidate of slots.values()) {
       const recovered = this.recoverInitializerForSlot(
         candidate,
@@ -141,7 +141,7 @@ export class TernarySynthesizer {
       return;
     }
 
-    const slots = this.slotAnalyzer.collectSlots(insts);
+    const slots = this.slotAnalyzer.collectSlots(insts, this.arch);
     for (const cand of slots.values()) {
       const recovered = this.recoverInitializerForSlot(cand, insts, ctx);
       if (!recovered) continue;
@@ -213,7 +213,7 @@ export class TernarySynthesizer {
       instructionExprs(inst).length !== 1 || this.hasStateBarrier(inst)
     ) return undefined;
     if (!(inst.expr instanceof AssignExpression)) return undefined;
-    const slot = stackStoreSlotFromInstruction(inst);
+    const slot = stackStoreSlotFromInstruction(inst, this.arch);
     if (!slot || stackSlotKey(slot) !== cand.key) return undefined;
     return inst.expr;
   }

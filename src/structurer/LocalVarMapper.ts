@@ -11,6 +11,7 @@ import {
   RegisterExpression,
 } from "../ir/IR.ts";
 import { Logger } from "../utils/Logger.ts";
+import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   parseStackSlotKey,
   stackSlotFactFromRef,
@@ -29,8 +30,8 @@ export class LocalVarMapper {
    * Build a local variable map from IRFunction locals and args.
    * Maps typed stack slot identities to variable names.
    */
-  buildLocalVarMap(irf: IRFunction): StackSlotNameMap {
-    const localVarMap = new StackSlotNameMap();
+  buildLocalVarMap(irf: IRFunction, arch?: ArchModel): StackSlotNameMap {
+    const localVarMap = new StackSlotNameMap(arch);
 
     for (const fact of irf.localVarFacts || []) {
       this.addVarFact(localVarMap, fact);
@@ -43,13 +44,19 @@ export class LocalVarMapper {
         (l as any).ref,
         "r2-local",
         l.name,
+        arch,
       );
       if (fact) localVarMap.setFact(fact);
     }
 
     // Process function arguments (for x86-32, args are at positive offsets from ebp)
     for (const arg of irf.args) {
-      const fact = stackSlotFactFromRef((arg as any).ref, "r2-arg", arg.name);
+      const fact = stackSlotFactFromRef(
+        (arg as any).ref,
+        "r2-arg",
+        arg.name,
+        arch,
+      );
       if (fact) localVarMap.setFact(fact);
     }
 
@@ -129,7 +136,10 @@ export class LocalVarMapper {
           const dst = (inst.expr as AssignExpression).dst;
           const src = (inst.expr as AssignExpression).src;
           if (dst instanceof MemoryExpression) {
-            const dstSlot = stackSlotFromMemoryRef(dst.memref);
+            const dstSlot = stackSlotFromMemoryRef(
+              dst.memref,
+              localVarMap.arch,
+            );
             if (dstSlot && stackSlotKey(dstSlot) === stackSlotKey(slot)) {
               if (
                 src instanceof ConstantExpression &&
