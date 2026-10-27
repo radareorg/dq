@@ -19,6 +19,7 @@ import {
   liftStm8Multiply,
 } from "../semantics/Stm8.ts";
 import { isInlineSyscall } from "../arch/Syscalls.ts";
+import { XtensaHardwareLoops } from "../semantics/XtensaLoops.ts";
 // src/analysis/IRBuilder.ts
 // -----------------------------------------------------------------------------
 // Builds the IR (basic blocks, instructions, expressions) for each function
@@ -355,7 +356,11 @@ export class IRBuilder {
       ? rawCfg
       : { ...rawCfg, exceptionHandlers: [] };
     const switchCfg = new SwitchRecoveryPass(this.r2).recover(analysisCfg);
-    const cfg = new CFGNormalizer(this.r2).normalize(switchCfg);
+    const normalizedCfg = new CFGNormalizer(this.r2).normalize(switchCfg);
+    const xtensaLoops = isXtensa(this.arch)
+      ? new XtensaHardwareLoops(normalizedCfg)
+      : undefined;
+    const cfg = xtensaLoops?.cfg ?? normalizedCfg;
 
     // 2) Fetch comments
     const commentMap = this.r2.getCommentMap?.() ?? new Map(
@@ -477,6 +482,7 @@ export class IRBuilder {
       /^(?:dalvik|java|cil|msil|dotnet|csharp|hbc|hermes)$/i.test(
         this.r2.getBinLang?.() ?? "",
       );
+    xtensaLoops?.prepare(fn);
     const delays = new DelayedControlFlow(
       cfg,
       this.arch,
@@ -496,7 +502,8 @@ export class IRBuilder {
           ? liftSparcInstruction(insInfo, this.arch, inst)
           : undefined;
         const xtensaEffects = isXtensa(this.arch)
-          ? liftXtensaInstruction(insInfo, inst, this.r2)
+          ? xtensaLoops?.liftSetup(insInfo, inst) ??
+            liftXtensaInstruction(insInfo, inst, this.r2)
           : undefined;
         const delayLift = delays.lift(bbInfo, insInfo, inst, bb.instructions);
 
@@ -743,6 +750,8 @@ export class IRBuilder {
             inst.unlifted,
           );
         }
+
+        xtensaLoops?.appendLatch(insInfo, inst);
 
         // A kernel transition is a propagation barrier even when its ESIL is empty.
         if (isInlineSyscall(inst, this.arch)) {

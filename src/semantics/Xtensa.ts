@@ -283,6 +283,7 @@ export function liftXtensaInstruction(
           "+",
           register(immediate[3]),
           constant(value),
+          integerSemantics(32),
         ),
       ),
     ];

@@ -435,6 +435,8 @@ export class OpaqueValueExpression extends IRExpression {
 //  INSTRUCTIONS
 // -----------------------------------------------------------------------------
 export class IRInstruction {
+  /** The architecture's implicit counted latch; body updates are not its iterator. */
+  hardwareLoopLatch?: boolean;
   sourceResultNames?: readonly string[];
   callTarget?: string;
   callTargetAddr?: number;

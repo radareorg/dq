@@ -2,6 +2,7 @@ import type { FunctionCFG, InstructionInfo } from "../r2/RadareInterface.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import { EsilParser } from "../r2/esil.ts";
 import { isXtensa, xtensaCallStorage } from "../semantics/Xtensa.ts";
+import { xtensaLoop } from "../semantics/XtensaLoops.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -91,6 +92,11 @@ export function registerInputs(
               read(new MemoryExpression(expr.dst));
             } else if (expr.dst instanceof IRExpression) read(expr.dst);
           } else read(expr);
+        }
+        const loop = xtensa && xtensaLoop(op);
+        if (loop) {
+          const source = canonical(loop.source);
+          if (source && !writes.has(source)) reads.add(source);
         }
         // A native call consumes its explicit setup and replaces caller values.
         // Implicit forwarding requires a separate, authoritative callee signature.

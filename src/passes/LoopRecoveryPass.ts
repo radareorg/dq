@@ -178,7 +178,9 @@ export class LoopRecoveryPass {
 
       const conditionExit = this.findLoopCondition(blocks, loopBlocks);
       const latchCondition = this.findLatchCondition(blocks, header, tail);
-      const iter = this.findIterator(blocks, loopBlocks, tail);
+      const iter = latchCondition?.inst.hardwareLoopLatch
+        ? undefined
+        : this.findIterator(blocks, loopBlocks, tail);
       const iterInst = iter?.inst;
       const iterKey = iter?.key;
       // A conditional backedge is the loop's continue test regardless of
@@ -265,13 +267,15 @@ export class LoopRecoveryPass {
       );
       const postTested = latchTested && !entryGuarded;
 
-      const extraCondInsts = this.findConjoinedExitConditions(
-        blocks,
-        loopBlocks,
-        tail,
-        condition,
-        entryGuarded,
-      );
+      const extraCondInsts = condition?.inst.hardwareLoopLatch
+        ? []
+        : this.findConjoinedExitConditions(
+          blocks,
+          loopBlocks,
+          tail,
+          condition,
+          entryGuarded,
+        );
 
       loops.push({
         header,

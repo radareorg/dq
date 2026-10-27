@@ -813,7 +813,13 @@ export class LoopSynthesizer {
 
       // Skip loop control instructions
       if (loop.initInst && sa === loop.initInst.addr) continue;
-      if (!preserveCondition && sa === loop.condInst.addr) continue;
+      if (!preserveCondition && sa === loop.condInst.addr) {
+        // Multi-effect latches perform body work before their conditional transfer.
+        if (
+          !loop.condInst.hardwareLoopLatch || s.kind === AstKind.If ||
+          s.kind === AstKind.Goto
+        ) continue;
+      }
       if (sa === conditionProducerAddr) continue;
       if (loop.iterInst && sa === loop.iterInst.addr) continue;
       if (extraCondAddrs.has(sa)) continue;

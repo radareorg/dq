@@ -163,6 +163,48 @@ commit `c8154d2759`; older builds that use `void` as an unknown default cannot
 provide this distinction. Thumb argument and default stack-local widths are
 corrected in `eeee89d14e` and `95d72507ee`, respectively.
 
+## Xtensa ELF images
+
+Load the ELF normally and analyze its functions before requesting `pdq`. Reflow
+uses the register profile to identify `a1` as the stack pointer and decodes each
+CALL0/4/8/12 or CALLX variant to recover its outgoing register window. Escaped
+stack slots reserve their known frame interval; mixed-width accesses retain
+their decoded load/store widths. Use `pdqe.casts=true` when checking generated C
+with a compiler.
+
+Hardware `loop`, `loopnez` and `loopgtz` instructions are checked against their
+instruction bytes. Reflow splits the CFG at the decoded loop boundaries and adds
+the implicit sequential backedge before value propagation. A separate unsigned
+32-bit counter captures the source register once. The body retains its final
+instruction, early exits and branches to the latch. `loopnez` skips zero,
+`loopgtz` skips signed nonpositive counts, and unguarded `loop` with zero
+represents 2^32 iterations. These rules follow the Loop Option and instruction
+descriptions in the Cadence
+[Xtensa ISA summary](https://www.cadence.com/content/dam/cadence-www/global/en_US/documents/tools/silicon-solutions/compute-ip/isa-summary.pdf).
+
+Recovery assumes normal execution with hardware loops enabled. Calls inside the
+loop, overlapping loop banks, manual loop/status-register accesses, undecoded
+branch targets, and entries that bypass setup produce an explicit unknown effect
+with a reason. Unreachable alignment bytes after a terminal transfer are
+allowed. Functions with shared code before their nominal entry can still expose
+CFG structuring limitations; compare their output with disassembly. The complete
+firmware is not uniformly recompilable.
+
+Radare2 commits `0c6446e54b` and `34dfdc1adc` provide loop setup ESIL, loop
+register transfers and accurate skip conditions. They do not emulate the fetch
+engine's implicit loopback. Reflow supplies that edge in its own IR.
+
+```sh
+deno run --allow-read --allow-write --allow-run --allow-env test/scripts/check-xtensa-loops.ts
+deno run --allow-read --allow-write --allow-run --allow-env test/scripts/check-xtensa-stack.ts /tmp/xtensa-demoxref.elf
+```
+
+The loop check executes nine recovered functions at `-O0` and `-O2` with UBSan.
+It covers count capture, sequential loops, signed guards, zero-count entry,
+early exits, and branches to the final instruction. The stack check executes
+three recovered functions with ASan/UBSan and optionally syntax-checks `entry0`
+and `fcn.4008b2f0` from the supplied ELF without rewriting their C.
+
 ## Synthetic regressions
 
 ```sh
