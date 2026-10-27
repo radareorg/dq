@@ -288,15 +288,15 @@ export class ReachingDefsPass {
           .filter((paddr) => processed.has(paddr));
         const predMapsRegs: Array<Map<string, IRExpression | null>> = [];
         const predMapsMem: Array<Map<string, IRExpression | null>> = [];
-        if (preds.length === 0) {
+        // The initial invocation also reaches entry, independently of backedges.
+        if (preds.length === 0 || bb.addr === fn.addr) {
           predMapsRegs.push(new Map());
           predMapsMem.push(new Map());
-        } else {
-          for (const paddr of preds) {
-            const om = outMap.get(paddr)!;
-            predMapsRegs.push(om.regs);
-            predMapsMem.push(om.mem);
-          }
+        }
+        for (const paddr of preds) {
+          const om = outMap.get(paddr)!;
+          predMapsRegs.push(om.regs);
+          predMapsMem.push(om.mem);
         }
         const inRegs = mergeMaps(predMapsRegs);
         const inMem = mergeMaps(predMapsMem);

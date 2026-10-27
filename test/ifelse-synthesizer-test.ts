@@ -12,6 +12,7 @@ import {
   ExprStmtNode,
   GotoNode,
   IfNode,
+  LabelNode,
   ReturnNode,
   ThrowNode,
   UnaryExpr,
@@ -25,7 +26,54 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
+{
+  const first = new AssignmentNode(
+    [0x80, 0x84],
+    new VarRefExpr([0x80, 0x84], "counter"),
+    new ConstExpr([0x80, 0x84], 7),
+  );
+  const second = new IfNode(
+    [0x80, 0x84],
+    new VarRefExpr([0x80, 0x84], "counter"),
+    new BlockNode([0x80, 0x84], []),
+  );
+  const statements = [
+    new GotoNode([0x100, 0x104], 0x80),
+    new ReturnNode([0x104, 0x108]),
+    first,
+    second,
+    new ReturnNode([0x84, 0x88]),
+    new GotoNode([0x90, 0x94], 0x84),
+  ];
+  new IfElseSynthesizer().inlineReturnRegions(statements);
+  assert(
+    "ambiguous ordered effects at a jump target remain reachable after tail inlining",
+    statements.includes(first) && statements.includes(second),
+  );
+}
+
 const fn = new IRFunction("no_branch", 0x1000, TypeInfo.integer(32));
+
+{
+  const conditional = new IfNode(
+    [0x80, 0x84],
+    new VarRefExpr([0x80, 0x84], "flag"),
+    new BlockNode([0x80, 0x84], [new GotoNode([0x80, 0x84], 0xa0)]),
+    new BlockNode([0x80, 0x84], [new GotoNode([0x80, 0x84], 0xb0)]),
+  );
+  const statements = [
+    new GotoNode([0x70, 0x74], 0x80),
+    conditional,
+    new ReturnNode([0xa0, 0xa4], new ConstExpr([0xa0, 0xa4], 1)),
+    new ReturnNode([0xb0, 0xb4], new ConstExpr([0xb0, 0xb4], 2)),
+  ];
+  new IfElseSynthesizer().inlineReturnRegions(statements, 1);
+  assert(
+    "inlined branch arms retain their instruction owner without duplicate entry labels",
+    !conditional.thenBlock.statements.some((s) => s instanceof LabelNode) &&
+      !conditional.elseBlock!.statements.some((s) => s instanceof LabelNode),
+  );
+}
 const block = fn.createBlock(0x1000);
 block.endAddr = 0x1010;
 

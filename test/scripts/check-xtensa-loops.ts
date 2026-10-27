@@ -75,8 +75,49 @@ try {
         expected: "count >= 3 ? count-1 : count",
         counts: "0,1,2,3,31,255,1024",
       },
+      {
+        name: "shared_tail_before_entry",
+        bytes: "3641001b22c6f9ff",
+        entry: 16,
+        setup: "wx 1b221df0 @ 0;",
+        loop: false,
+        expected: "count + 2u",
+        counts: "0,1,2,3,31,255,0x7fffffff,0xffffffffu",
+      },
+      {
+        name: "shared_loop_before_entry",
+        bytes: "3641000c7306f6ff",
+        entry: 32,
+        setup: "wx 7692031b333df02d031df0 @ 1;",
+        expected: "count + 7u",
+        counts: "0,1,2,3,31,255,1024",
+      },
+      {
+        name: "conditional_shared_loop",
+        bytes: "3641000c0307e2d81b33c6f4ff",
+        entry: 32,
+        setup: "wx 7692031b333df02d031df0 @ 1;",
+        expected: "count + ((count & 1) ? 0 : 1)",
+        counts: "0,1,2,3,31,255,1024",
+      },
+      {
+        name: "shared_return_inside_loop",
+        bytes: "3681000c0376920d1b33263302c600002d031df03df086fdff",
+        expected: "count < 3 ? count : 3",
+        counts: "0,1,2,3,31,255,0x80000000u,0xffffffffu",
+      },
+      {
+        name: "shared_fallthrough_to_entry",
+        bytes: "5682ff0df0",
+        entry: 4,
+        setup: "wx 0b223df0 @ 0;",
+        expected: "0",
+        counts: "0,1,2,3,31,255,1024",
+      },
     ]
   ) {
+    const entry = "entry" in spec ? spec.entry : 0;
+    const setup = "setup" in spec ? spec.setup : "";
     const code = await run(Deno.env.get("R2") || "r2", [
       "-NN",
       "-a",
@@ -88,10 +129,13 @@ try {
       "-i",
       plugin,
       "-qc",
-      `wx ${spec.bytes};af;afs uint32_t recovered(uint32_t count);pdqe.casts=true > /dev/null;pdq`,
+      `${setup}wx ${spec.bytes} @ ${entry};af @ ${entry};afs uint32_t recovered(uint32_t count) @ ${entry};pdqe.casts=true > /dev/null;pdq @ ${entry}`,
       "malloc://256",
     ]);
-    if (!/\b(?:while|for)\s*\(/.test(code)) {
+    if (
+      !("loop" in spec && spec.loop === false) &&
+      !/\b(?:while|for)\s*\(/.test(code)
+    ) {
       throw Error(`missing loop\n${code}`);
     }
     const stem = `${directory}/${spec.name}`;
@@ -128,7 +172,7 @@ int main(void) {
       await run(stem, []);
     }
     console.log(
-      `PASS Xtensa ${spec.name}: recovered loop executes at -O0/-O2 with UBSan`,
+      `PASS Xtensa ${spec.name}: recovered code executes at -O0/-O2 with UBSan`,
     );
   }
 } finally {

@@ -78,6 +78,20 @@ export class GotoLabeler {
       return true;
     }
 
+    // Moved shared tails can sit outside their enclosing node's physical span.
+    // Prefer an exact descendant over a gap at a higher address in this list.
+    const hasExact = (list: AstNode[]): boolean =>
+      list.some((stmt) =>
+        stmt.addrRange[0] === target || childStatementLists(stmt).some(hasExact)
+      );
+    for (const stmt of stmts) {
+      for (const child of childStatementLists(stmt)) {
+        if (hasExact(child) && this.insertLabel(child, target, placed)) {
+          return true;
+        }
+      }
+    }
+
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
       if (!this.rangeContains(stmt, target)) continue;

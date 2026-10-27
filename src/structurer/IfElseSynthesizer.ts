@@ -14,6 +14,8 @@ import {
   ExprNode,
   GotoNode,
   IfNode,
+  labelNameForAddr,
+  LabelNode,
   LoopNode,
   LoopType,
   UnaryExpr,
@@ -80,10 +82,36 @@ export class IfElseSynthesizer {
       let any = false;
       // Reverse order: splicing extra statements shifts later indices in
       // the same list.
+      const incomingTargets = new Set(
+        sites.map((site) => (site.list[site.idx] as GotoNode).target),
+      );
+      const ownedAddresses = new Set<number>();
+      const collectOwners = (list: AstNode[]): void => {
+        for (const stmt of list) {
+          if (stmt.kind !== AstKind.Goto) ownedAddresses.add(stmt.addrRange[0]);
+          for (const child of childStatementLists(stmt)) collectOwners(child);
+        }
+      };
+      collectOwners(stmts);
       for (const { site, region } of resolved.reverse()) {
         // Tail duplication must copy: later passes rewrite nodes in place,
         // and one copy's rewrite must not leak into the others.
-        site.list.splice(site.idx, 1, ...region.map((stmt) => cloneAst(stmt)));
+        const jump = site.list[site.idx] as GotoNode;
+        const copies = region.map((stmt) => cloneAst(stmt));
+        // Other branches can still enter the jump instruction being replaced.
+        if (
+          incomingTargets.has(jump.addrRange[0]) &&
+          !ownedAddresses.has(jump.addrRange[0])
+        ) {
+          ownedAddresses.add(jump.addrRange[0]);
+          copies.unshift(
+            new LabelNode(
+              [jump.addrRange[0], jump.addrRange[0]],
+              labelNameForAddr(jump.addrRange[0]),
+            ),
+          );
+        }
+        site.list.splice(site.idx, 1, ...copies);
         any = true;
         changed = true;
       }
@@ -597,6 +625,18 @@ export class IfElseSynthesizer {
     for (const target of targets) {
       const landing = this.findLandingStatement(stmts, target);
       if (landing) entryStmts.add(landing.list[landing.index]);
+      else {
+        // Ordered effects and duplicated tails can share a machine address.
+        // Ambiguity prevents inlining; it must not prove them unreachable.
+        const address = this.nearestStatementAddr(stmts, target);
+        const mark = (list: AstNode[]): void => {
+          for (const stmt of list) {
+            if (stmt.addrRange[0] === address) entryStmts.add(stmt);
+            for (const child of childStatementLists(stmt)) mark(child);
+          }
+        };
+        if (address !== undefined) mark(stmts);
+      }
     }
     // A goto into a nested body (gcc enters a rotated loop at its
     // condition) keeps every enclosing statement reachable too.
@@ -631,7 +671,8 @@ export class IfElseSynthesizer {
         const stmt = list[i];
         const addr = stmt.addrRange?.[0];
         if (
-          typeof addr !== "number" || addr <= 0 || entryStmts.has(stmt)
+          typeof addr !== "number" || addr < 0 ||
+          addr === 0 && stmt.addrRange[1] === 0 || entryStmts.has(stmt)
         ) {
           continue;
         }
@@ -653,6 +694,7 @@ export class IfElseSynthesizer {
         changed = this.synthesizeForwardBranches(
           (stmt as LoopNode).body.statements,
           allowBooleanConditions,
+          true,
         ) || changed;
         continue;
       }
@@ -679,6 +721,7 @@ export class IfElseSynthesizer {
   synthesizeForwardBranches(
     stmts: AstNode[],
     allowBooleanConditions = false,
+    requireExactTarget = false,
   ): boolean {
     let changed = false;
 
@@ -687,6 +730,7 @@ export class IfElseSynthesizer {
         changed = this.synthesizeForwardBranches(
           child,
           allowBooleanConditions,
+          requireExactTarget || stmt.kind === AstKind.Loop,
         ) || changed;
       }
     }
@@ -740,10 +784,12 @@ export class IfElseSynthesizer {
               this.synthesizeForwardBranches(
                 thenStatements,
                 allowBooleanConditions,
+                requireExactTarget,
               );
               this.synthesizeForwardBranches(
                 elseStatements,
                 allowBooleanConditions,
+                requireExactTarget,
               );
             }
           }
@@ -756,6 +802,10 @@ export class IfElseSynthesizer {
         idx > i && candidate.addrRange[0] >= branch.target
       );
       if (targetIdx <= i + 1) continue;
+      // A loop's physical span can contain shared exits outside its body.
+      if (
+        requireExactTarget && stmts[targetIdx].addrRange[0] !== branch.target
+      ) continue;
       // A target strictly inside a skipped if/else enters one of its arms
       // midway; that is no skip of the whole statement. (A switch's default
       // arm is the natural landing for skipping its dispatch.)
@@ -801,6 +851,7 @@ export class IfElseSynthesizer {
       this.synthesizeForwardBranches(
         replacement.thenBlock.statements,
         allowBooleanConditions,
+        requireExactTarget,
       );
     }
 

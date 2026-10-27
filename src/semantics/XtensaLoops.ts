@@ -142,12 +142,38 @@ export class XtensaHardwareLoops {
         )
       ) continue;
       loop.reason = "entry bypasses loop setup";
+      const reachesLatch = (target: number): boolean => {
+        const pending = [target], visited = new Set<number>();
+        while (pending.length) {
+          const address = pending.pop()!;
+          if (address === loop.setup || visited.has(address)) continue;
+          if (address === last.addr) return true;
+          visited.add(address);
+          const op = byAddress.get(address);
+          if (!op) return true;
+          if (op.type === "ret") continue;
+          if (op.type === "jmp" || op.type === "cjmp") {
+            if (!Number.isSafeInteger(op.jump)) return true;
+            pending.push(op.jump);
+            if (op.type === "cjmp") pending.push(op.fail ?? address + op.size!);
+          } else {
+            if (
+              /^(?:ujmp|rjmp|ijmp|unk|unknown|ill|invalid|trap|swi)$/.test(
+                op.type ?? "",
+              )
+            ) return true;
+            pending.push(address + op.size!);
+          }
+        }
+        return false;
+      };
       if (
         cfg.blocks.some((block) =>
           [...block.succs, block.jump, block.fail].some((target) =>
             typeof target === "number" && inside(target) &&
             !inside(block.addr) &&
-            !block.ops.some((op) => op.addr === loop.setup)
+            !block.ops.some((op) => op.addr === loop.setup) &&
+            reachesLatch(target)
           )
         )
       ) continue;

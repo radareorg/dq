@@ -154,7 +154,7 @@ int main(void) { return restored_return() != 0 || calls != 1; }
     "-i",
     plugin,
     "-qc",
-    "wx 8007610001ea440e4402a10f1dd3610a8a15440e4402e10f83bcbfff56348100e009ba0500e8d505440e440241071dd31d0840067f00;af;afn reported_dispose;pdq",
+    "wx 8007610001ea440e4402a10f1dd3610a8a15440e4402e10f83bcbfff56348100e009ba0500e8d505440e440241071dd31d0840067f00;af;afs void reported_dispose(void);pdq",
     "malloc://128",
   ]);
   if (

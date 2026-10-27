@@ -636,7 +636,7 @@ export class IRFunction {
     if (!bb) {
       bb = new IRBasicBlock(addr);
       this.basicBlocks.set(addr, bb);
-      if (!this.entryBlock) this.entryBlock = bb;
+      if (!this.entryBlock || addr === this.addr) this.entryBlock = bb;
     }
     return bb;
   }

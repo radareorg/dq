@@ -105,7 +105,7 @@ export class LoopRecoveryPass {
     // FORWARD, and treating every backward jump as a back edge picks a
     // header that doesn't dominate the latch, which drags the function
     // prologue into the loop body.
-    const dom = this.computeDominators(blocks);
+    const dom = this.computeDominators(blocks, fn.addr);
     const backEdges: Array<{ header: number; tail: number }> = [];
     const seenBackEdges = new Set<string>();
     const addBackEdge = (header: number, tail: number): void => {
@@ -462,14 +462,15 @@ export class LoopRecoveryPass {
   }
 
   /**
-   * Iterative dominator sets keyed by block address. Entry is the
-   * lowest-address block (function entry). Empty map when there are no
-   * blocks.
+   * Iterative dominator sets rooted at the function's actual entry.
+   * Shared tails and cold blocks can have lower physical addresses.
    */
-  private computeDominators(blocks: IRBasicBlock[]): Map<number, Set<number>> {
+  private computeDominators(
+    blocks: IRBasicBlock[],
+    entry: number,
+  ): Map<number, Set<number>> {
     const dom = new Map<number, Set<number>>();
-    if (blocks.length === 0) return dom;
-    const entry = blocks[0].addr;
+    if (!blocks.some((b) => b.addr === entry)) return dom;
     const all = new Set(blocks.map((b) => b.addr));
     for (const b of blocks) {
       dom.set(b.addr, b.addr === entry ? new Set([entry]) : new Set(all));

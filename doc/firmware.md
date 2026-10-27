@@ -163,6 +163,17 @@ commit `c8154d2759`; older builds that use `void` as an unknown default cannot
 provide this distinction. Thumb argument and default stack-local widths are
 corrected in `eeee89d14e` and `95d72507ee`, respectively.
 
+## V850 return epilogues
+
+`dispose imm5, list12, lp` is an ordinary return when its register list restores
+`lp`. Reflow checks the encoding and handles that restoration before considering
+the link value left by earlier calls. A replacement link loaded from a non-stack
+address remains an explicit indirect transfer. The regression includes the
+reported `prepare {r29, lp}` / `dispose 0, {r29, lp}, lp` function and executes
+a call followed by a restored return with UBSan. The instruction order follows
+the DISPOSE description in the
+[Renesas V850E2S architecture manual](https://www.renesas.com/en/document/lbr/v850e2s-users-manual-architecture).
+
 ## Xtensa ELF images
 
 Load the ELF normally and analyze its functions before requesting `pdq`. Reflow
@@ -184,26 +195,37 @@ descriptions in the Cadence
 
 Recovery assumes normal execution with hardware loops enabled. Calls inside the
 loop, overlapping loop banks, manual loop/status-register accesses, undecoded
-branch targets, and entries that bypass setup produce an explicit unknown effect
-with a reason. Unreachable alignment bytes after a terminal transfer are
-allowed. Functions with shared code before their nominal entry can still expose
-CFG structuring limitations; compare their output with disassembly. The complete
-firmware is not uniformly recompilable.
+branch targets, and entries that bypass setup and can reach the latch produce an
+explicit unknown effect with a reason. Shared return paths inside the loop's
+address range can be entered from outside when they cannot reach the latch
+without running setup again. Unreachable alignment bytes after a terminal
+transfer are allowed.
+
+Shared blocks before the nominal entry are emitted after the main body, with
+physical fallthrough made explicit when layout changes. Dominance and entry
+values start at the actual function entry. Shared setup effects and jump targets
+survive tail inlining, including targets nested outside a parent's original
+address span. Compare output with disassembly; the complete firmware is not
+uniformly recompilable.
 
 Radare2 commits `0c6446e54b` and `34dfdc1adc` provide loop setup ESIL, loop
 register transfers and accurate skip conditions. They do not emulate the fetch
-engine's implicit loopback. Reflow supplies that edge in its own IR.
+engine's implicit loopback. Reflow supplies that edge in its own IR. Commits
+`375c852bed` and `7190b09119` normalize bit-test branch destinations to absolute
+ESIL targets and test all four forms. Reflow also preserves the predicate when
+an older ESIL expression computes a relative PC destination.
 
 ```sh
 deno run --allow-read --allow-write --allow-run --allow-env test/scripts/check-xtensa-loops.ts
 deno run --allow-read --allow-write --allow-run --allow-env test/scripts/check-xtensa-stack.ts /tmp/xtensa-demoxref.elf
 ```
 
-The loop check executes nine recovered functions at `-O0` and `-O2` with UBSan.
-It covers count capture, sequential loops, signed guards, zero-count entry,
-early exits, and branches to the final instruction. The stack check executes
-three recovered functions with ASan/UBSan and optionally syntax-checks `entry0`
-and `fcn.4008b2f0` from the supplied ELF without rewriting their C.
+The loop check executes fourteen recovered functions at `-O0` and `-O2` with
+UBSan. It covers count capture, sequential loops, signed guards, zero-count
+entry, early exits, shared returns, blocks below entry, explicit fallthrough,
+and branches to the final instruction. The stack check executes three recovered
+functions with ASan/UBSan and optionally syntax-checks `entry0` and
+`fcn.4008b2f0` from the supplied ELF without rewriting their C.
 
 ## Synthetic regressions
 

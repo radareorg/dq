@@ -16,6 +16,7 @@ import {
   IRFunction,
   IRInstruction,
   IRMemoryRef,
+  IROpcode,
   MemoryExpression,
   RegisterExpression,
   temporaryRegisters,
@@ -31,6 +32,7 @@ import {
   ExprNode,
   ExprStmtNode,
   FunctionNode,
+  GotoNode,
   MemberAccessExpr,
   ReturnNode,
   VariableDeclNode,
@@ -315,12 +317,32 @@ export class Structurer {
     });
 
     // Map instructions to statements
-    for (const bb of sorted) {
+    const entryIndex = sorted.findIndex((bb) => bb.addr === irf.addr);
+    const layout = entryIndex > 0
+      ? [...sorted.slice(entryIndex), ...sorted.slice(0, entryIndex)]
+      : sorted;
+    for (let blockIndex = 0; blockIndex < layout.length; blockIndex++) {
+      const bb = layout[blockIndex];
       for (let i = 0; i < bb.instructions.length; i++) {
         const inst = bb.instructions[i];
         if (ternaryConsumedAddrs.has(inst.addr)) continue;
         const stmts = this.instMapper.mapInstructionStmts(inst, bb, i);
         for (const stmt of stmts) fnNode.body.statements.push(stmt);
+      }
+      // Moving shared code below entry must preserve physical fallthrough.
+      const last = bb.instructions.at(-1);
+      const fallthrough = last?.opcode === IROpcode.CJmp
+        ? last.fail
+        : last && !last.isJump() && !last.isReturn()
+        ? [...bb.successors].find((succ) => succ.addr === bb.endAddr)?.addr
+        : undefined;
+      if (
+        entryIndex > 0 && fallthrough !== undefined &&
+        layout[blockIndex + 1]?.addr !== fallthrough
+      ) {
+        fnNode.body.statements.push(
+          new GotoNode([last!.addr, last!.endAddr], fallthrough),
+        );
       }
     }
     // Collapse per-byte NEON lane reconstruction into single bitwise ops

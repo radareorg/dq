@@ -46,6 +46,30 @@ const switchNode = new SwitchNode(
 );
 const root = new BlockNode([0x1000, 0x1200], [switchNode]);
 
+{
+  const destination = new AssignmentNode(
+    [0x80, 0x84],
+    new VarRefExpr([0x80, 0x84], "value"),
+    new ConstExpr([0x80, 0x84], 7),
+  );
+  const moved = new IfNode(
+    [0x120, 0x140],
+    new ConstExpr([0x120, 0x124], 1),
+    new BlockNode([0x120, 0x140], [destination]),
+  );
+  const shared = new BlockNode([0x100, 0x140], [
+    new GotoNode([0x100, 0x104], 0x80),
+    moved,
+  ]);
+  new GotoLabeler().labelGotos(shared);
+  assert(
+    "moved shared tail label uses the exact descendant outside its parent's range",
+    shared.statements[0] instanceof GotoNode &&
+      moved.thenBlock.statements[0] instanceof LabelNode &&
+      moved.thenBlock.statements[1] === destination,
+  );
+}
+
 new GotoLabeler().labelGotos(root);
 
 assert("label is inserted before switch target", root.statements.length === 2);
