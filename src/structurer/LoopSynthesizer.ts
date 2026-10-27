@@ -376,8 +376,7 @@ export class LoopSynthesizer {
       const afterLoop = stmts[loopPos + 1];
       if (
         normalExit !== undefined &&
-        afterLoop?.addrRange?.[0] !== undefined &&
-        afterLoop.addrRange[0] !== normalExit &&
+        afterLoop?.addrRange?.[0] !== normalExit &&
         stmts.some((s) => s.addrRange?.[0] === normalExit)
       ) {
         // Address just inside the loop span: region-based structuring

@@ -2966,7 +2966,12 @@ export class Radare2Client implements Radare2Interface {
         a && a.name === "..." ? { ...a, type: "..." } : a
       )
       : [];
-    return { name: callable.name, ret: callable.return, args };
+    return {
+      name: callable.name,
+      ret: callable.return,
+      args,
+      reflowInferredSignature: true,
+    };
   }
 
   /** Exact-name prototype lookup after normalizing symbol prefixes. */

@@ -8,6 +8,7 @@ import {
 } from "../semantics/Firmware.ts";
 import { recoverRegisterReturns } from "./RegisterReturns.ts";
 import { liftBpfBranch } from "../semantics/Bpf.ts";
+import { isXtensa, liftXtensaInstruction } from "../semantics/Xtensa.ts";
 import {
   isStm8,
   liftStm8Instruction,
@@ -429,7 +430,28 @@ export class IRBuilder {
         ? null
         : signature,
     );
-    if (!go && signature?.reflowExactSignature !== true) {
+    if (isXtensa(this.arch) && signature?.reflowExactSignature !== true) {
+      const inputs = registerInputs(cfg, addr, this.arch);
+      const registers = this.arch.getArgumentRegisters();
+      const last = Math.max(
+        -1,
+        ...[...inputs].map((reg) => registers.indexOf(reg)),
+      );
+      const registerArgs = registers.slice(0, last + 1).map((ref, index) => {
+        const existing = fn.args.find((arg: any) => arg.ref === ref);
+        return {
+          name: existing && !/^arg\d+$/.test(existing.name)
+            ? existing.name
+            : `arg${index + 1}`,
+          type: existing?.type ?? TypeInfo.integer(32),
+          ref,
+        };
+      });
+      fn.args = [
+        ...registerArgs,
+        ...fn.args.filter((arg: any) => typeof arg.ref === "object"),
+      ];
+    } else if (!go && signature?.reflowExactSignature !== true) {
       this.extendArgsFromEsilInputs(fn, addr);
     }
 
@@ -460,6 +482,9 @@ export class IRBuilder {
         const sparc = isSparc32(this.arch);
         const sparcEffects = sparc
           ? liftSparcInstruction(insInfo, this.arch, inst)
+          : undefined;
+        const xtensaEffects = isXtensa(this.arch)
+          ? liftXtensaInstruction(insInfo, inst, this.r2)
           : undefined;
         const delayLift = delays.lift(bbInfo, insInfo, inst, bb.instructions);
 
@@ -516,7 +541,10 @@ export class IRBuilder {
         const stm8Multiply = this.isStm8
           ? liftStm8Multiply(insInfo)
           : undefined;
-        if (firmwareEffect) {
+        if (xtensaEffects !== undefined) {
+          inst.expr = xtensaEffects.at(-1);
+          if (xtensaEffects.length > 1) inst.exprs = xtensaEffects;
+        } else if (firmwareEffect) {
           inst.expr = firmwareEffect;
           if (firmwareEffect.terminates) inst.opcode = IROpcode.Ret;
         } else if (

@@ -107,7 +107,7 @@ export class ConstPropPass implements OptimizationPass {
             for (const reg of constMap.keys()) {
               if (
                 !fn.callsPreserveRegisters &&
-                !this.arch.isPreservedAcrossCalls(reg)
+                !this.arch.isPreservedByCall(inst, reg)
               ) constMap.delete(reg);
             }
             continue;

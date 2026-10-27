@@ -759,6 +759,13 @@ export class InstructionMapper {
       const zeroedReturn = this.zeroedRegister(prev, matches);
       if (zeroedReturn) return zeroedReturn;
       if (prev.opcode === IROpcode.Call || prev.isCall()) {
+        if (
+          readRegister && prev.callStorage?.preservedRegisters &&
+          this.ctx.callArgRecovery.archModel().isPreservedByCall(
+            prev,
+            readRegister,
+          )
+        ) continue;
         if (!allowCallResult) return undefined;
         const call = this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
         const storage = call.returnStorage ??
@@ -852,6 +859,26 @@ export class InstructionMapper {
             return undefined;
           }
           continue;
+        }
+        if (
+          allowCallResult && effect.src instanceof RegisterExpression &&
+          !this.ctx.callArgRecovery.sameRegister(
+            rname,
+            effect.src.register.name,
+          )
+        ) {
+          const source = this.returnRegisterExprFromScan(
+            effect.src.register.name,
+            insts,
+            j,
+            true,
+            true,
+          );
+          // Keep the copy's destination live: call-result folding may put
+          // the call there, while its outgoing register held an older argument.
+          if (source instanceof CallExpr && source.returnStorage) {
+            return this.ctx.exprMapper.mapOperand(dst.register);
+          }
         }
         // Map at the producer's program point: scanning back from the ret
         // itself would see epilogue register restores (e.g. "ldp x20, x19")
@@ -2288,7 +2315,7 @@ export class InstructionMapper {
 
   mapConditionOperand(branch: IRInstruction, op: any): ExprNode {
     const regName = this.operandName(op);
-    if (!regName || !this.ctx.callArgRecovery.isReturnRegister(regName)) {
+    if (!regName || !this.ctx.callArgRecovery.archModel().isRegister(regName)) {
       return this.ctx.exprMapper.mapOperand(op);
     }
 
@@ -2576,7 +2603,8 @@ export class InstructionMapper {
         // must not erase recovered arguments.
         const variadic = ftype.args.some((a: any) => a?.type === "...");
         if (
-          !isObjCMessage && !variadic && ftype.args.length > 0 &&
+          !isObjCMessage && !variadic && !ftype.reflowInferredSignature &&
+          ftype.args.length > 0 &&
           callNode.args.length > ftype.args.length
         ) {
           callNode.args = callNode.args.slice(0, ftype.args.length);

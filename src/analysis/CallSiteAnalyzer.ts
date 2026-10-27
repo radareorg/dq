@@ -185,6 +185,7 @@ export class CallSiteAnalyzer {
       fact.returnValue.func = fact.target;
       fact.returnValue.args = [...fact.args];
       fact.returnValue.targetAddr = fact.targetAddr;
+      fact.returnValue.argumentStorage = inst.callStorage?.argumentRegisters;
       if (inst.sampledCallee) {
         // This is the actual sampled machine value, not an optional source
         // callable simplification. Display operands may name overwritten
@@ -590,7 +591,8 @@ export class CallSiteAnalyzer {
       {
         candidateRegisters: argRegNames,
         minimumArgs: probeArgs,
-        stopAtCall: isObjCMessage || coreFoundation !== undefined || !!jni,
+        stopAtCall: !!callInst.callStorage || isObjCMessage ||
+          coreFoundation !== undefined || !!jni,
         requiredRegisters: isObjCMessage
           ? argRegNames
           : coreFoundation
@@ -1684,7 +1686,7 @@ export class CallSiteAnalyzer {
       // register struct returns), so a spurious x3 leftover arg must not be
       // mistaken for a call result — doing so consumes (deletes) the preceding
       // call, e.g. dropping `snprintf(...)` before a `puts(buf)`.
-      if (!this.ctx.callArgRecovery.isPrimaryReturnRegister(arg.name)) continue;
+      if (!this.ctx.callArgRecovery.archModel().isRegister(arg.name)) continue;
       const prevCall = this.findPreviousCallResult(callIdx, arg.name);
       if (!prevCall) continue;
       const prevFact = (prevCall as any).callSiteFact as
@@ -1738,9 +1740,21 @@ export class CallSiteAnalyzer {
       consumedAddrs?.add(copied.addr);
     }
 
-    const retReg = argRegNames.find((reg) =>
-      this.ctx.callArgRecovery.isReturnRegister(reg)
-    );
+    const consumer = this.ctx.currentInsts[callIdx];
+    // A windowed call leaving its result in an outgoing register does not
+    // prove that the next call consumes it. A typed prototype or an explicit
+    // copy/read supplies that evidence; an afcfj arity guess does not.
+    if (consumer.callStorage?.preservedRegisters) {
+      const prototype = this.ctx.r2?.getFunctionType?.(
+        this.callTargetName(consumer) ?? "",
+      );
+      if (
+        !prototype || prototype.reflowInferredSignature ||
+        !Array.isArray(prototype.args) || !prototype.args.length
+      ) return;
+    }
+    const retReg = consumer.callStorage?.returnRegister ??
+      argRegNames.find((reg) => this.ctx.callArgRecovery.isReturnRegister(reg));
     if (!retReg) return;
 
     const prevCall = this.findPreviousCallResult(callIdx, retReg);
@@ -1787,8 +1801,13 @@ export class CallSiteAnalyzer {
         const src = effect.src;
         const previous = this.ctx.currentInsts[j - 1];
         return src instanceof RegisterExpression &&
-            recovery.isReturnRegister(src.register.name) && previous &&
-            (previous.opcode === IROpcode.Call || previous.isCall())
+            previous?.isCall() &&
+            (previous.callStorage?.returnRegister
+              ? recovery.sameRegister(
+                previous.callStorage.returnRegister,
+                src.register.name,
+              )
+              : recovery.isPrimaryReturnRegister(src.register.name))
           ? previous
           : undefined;
       }
@@ -1814,7 +1833,12 @@ export class CallSiteAnalyzer {
         return undefined;
       }
       if (inst.opcode === IROpcode.Call || inst.isCall()) {
-        return inst;
+        const storage = inst.callStorage?.returnRegister;
+        return (storage
+            ? this.ctx.callArgRecovery.sameRegister(storage, retReg)
+            : this.ctx.callArgRecovery.isPrimaryReturnRegister(retReg))
+          ? inst
+          : undefined;
       }
       if (
         inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||

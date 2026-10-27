@@ -1,5 +1,6 @@
 // src/arch/ArchUtils.ts
 // Centralize architecture-specific heuristics (register names, sizes, arg lists, aliases).
+import type { IRInstruction } from "../ir/IR.ts";
 
 export const FRAME_ALIASES: Record<string, string[]> = {
   fp: ["x29", "fp"],
@@ -529,6 +530,13 @@ export class ArchModel {
   isPreservedAcrossCalls(name: string | undefined): boolean {
     return this.isCalleeSavedRegister(name) || this.isStackPointer(name) ||
       this.isFramePointer(name);
+  }
+
+  isPreservedByCall(inst: IRInstruction, name: string): boolean {
+    const preserved = inst.callStorage?.preservedRegisters;
+    return preserved
+      ? preserved.some((reg) => this.sameRegister(reg, name))
+      : this.isPreservedAcrossCalls(name);
   }
 
   isCalleeSavedRegister(name: string | undefined): boolean {

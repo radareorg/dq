@@ -1391,8 +1391,12 @@ export class AstFixup {
           }
           return;
         }
-        for (const reg of arch.returnRegisterAliases()) markOverwritten(reg);
         const call = node as CallExpr;
+        for (
+          const reg of call.returnStorage
+            ? arch.aliasesOf(call.returnStorage)
+            : arch.returnRegisterAliases()
+        ) markOverwritten(reg);
         const resultStorage = call.returnStorage ??
           arch.returnStorageForType(call.typeInfo);
         if (resultStorage) markOverwritten(resultStorage);

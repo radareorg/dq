@@ -467,6 +467,7 @@ export class IRInstruction {
   public callStorage?: {
     argumentRegisters: readonly string[];
     returnRegister?: string;
+    preservedRegisters?: readonly string[];
   };
   constructor(
     public addr: Addr,

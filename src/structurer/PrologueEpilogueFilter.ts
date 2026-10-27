@@ -1673,7 +1673,12 @@ export class PrologueEpilogueFilter {
         if (Array.from(aliases).some((a) => reads.has(a))) return false;
         // Only treat the setup as consumed when the fact recovered a value
         // for this argument slot.
-        return call.args.length > argIdx;
+        const slot = call.argumentStorage
+          ? call.argumentStorage.findIndex((reg) =>
+            this.arch.sameRegister(reg, name)
+          )
+          : argIdx;
+        return slot >= 0 && call.args.length > slot;
       }
       if (stmt.kind === AstKind.Assignment) {
         const reads = new Set<string>();

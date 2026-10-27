@@ -643,6 +643,8 @@ export class BinaryExpr extends ExprNode {
 
 export class CallExpr extends ExprNode {
   readonly kind = AstKind.Call;
+  /** Caller-side ABI slots; they may differ from the function's inputs. */
+  argumentStorage?: readonly string[];
   /** ABI register that receives this call's scalar result, when known. */
   returnStorage?: string;
   /** Parameter types supplied by a semantic adapter, independent of symbol names. */

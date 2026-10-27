@@ -1,6 +1,7 @@
 import type { FunctionCFG, InstructionInfo } from "../r2/RadareInterface.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import { EsilParser } from "../r2/esil.ts";
+import { isXtensa, xtensaCallStorage } from "../semantics/Xtensa.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -20,6 +21,7 @@ export function registerInputs(
   callInputs?: (op: InstructionInfo) => readonly string[],
 ): Set<string> {
   const candidates = arch.getArgumentRegisters();
+  const xtensa = isXtensa(arch);
   const canonical = (name: string) =>
     candidates.find((r) => arch.sameRegister(r, name));
   const parser = new EsilParser(
@@ -37,6 +39,11 @@ export function registerInputs(
         const reads = new Set<string>(), writes = new Set<string>();
         const read = (expr: IRExpression) => {
           const visit = (e: IRExpression): void => {
+            if (e instanceof AssignExpression) {
+              visit(e.src);
+              if (e.dst instanceof MemoryExpression) visit(e.dst);
+              return;
+            }
             if (
               e instanceof BinaryOpExpression && ["^", "-"].includes(e.op) &&
               e.left instanceof RegisterExpression &&
@@ -56,7 +63,14 @@ export function registerInputs(
             if (!(e instanceof MemoryExpression)) {
               for (
                 const value of Object.values(e)
-              ) if (value instanceof IRExpression) visit(value);
+              ) {
+                if (value instanceof IRExpression) visit(value);
+                else if (Array.isArray(value)) {
+                  for (const child of value) {
+                    if (child instanceof IRExpression) visit(child);
+                  }
+                }
+              }
             }
           };
           visit(expr);
@@ -80,12 +94,15 @@ export function registerInputs(
         }
         // A native call consumes its explicit setup and replaces caller values.
         // Implicit forwarding requires a separate, authoritative callee signature.
-        if (/^(?:call|bl|blr)\b/.test(op.opcode ?? "")) {
+        const storage = xtensa ? xtensaCallStorage(op) : undefined;
+        if (storage || /^(?:call|bl|blr)\b/.test(op.opcode ?? "")) {
           for (const input of callInputs?.(op) ?? []) {
             const reg = canonical(input);
             if (reg) reads.add(reg);
           }
-          for (const r of candidates) writes.add(r);
+          for (const r of candidates) {
+            if (!storage?.preservedRegisters?.includes(r)) writes.add(r);
+          }
         }
         return { reads, writes };
       }),

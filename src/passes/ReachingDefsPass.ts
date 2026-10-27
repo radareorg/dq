@@ -558,12 +558,17 @@ export class ReachingDefsPass {
         }
       }
     }
-    for (const name of regs.keys()) {
-      if (!this.arch.isPreservedAcrossCalls(name)) regs.set(name, null);
+    const names = inst.callStorage?.preservedRegisters
+      ? new Set([...regs.keys(), ...this.arch.getRegisterSizes().keys()])
+      : regs.keys();
+    for (const name of names) {
+      if (!this.arch.isPreservedByCall(inst, name)) {
+        regs.set(this.rk(name), null);
+      }
     }
     // Registers never written so far are absent from the map; after a call
     // the caller-saved ones no longer hold their entry value either.
-    regs.set(CALL_CLOBBER_KEY, null);
+    if (!inst.callStorage?.preservedRegisters) regs.set(CALL_CLOBBER_KEY, null);
   }
 
   /** No definition reaches the read and no call could have clobbered it. */
