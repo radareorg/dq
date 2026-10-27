@@ -7,6 +7,8 @@ import {
   BinaryExpr,
   ConditionalExpr,
   ConstExpr,
+  GotoNode,
+  IfNode,
   ReturnNode,
 } from "../src/ast/HighLevelAST.ts";
 import {
@@ -73,6 +75,53 @@ const arm64Profile = {
 };
 
 const r2 = { getRegisterProfile: () => arm64Profile } as any;
+
+for (const knownTarget of [true, false]) {
+  const target = new BinaryOpExpression(
+    "+",
+    new RegisterExpression(new IRRegister("pc", 64)),
+    new BinaryOpExpression(
+      "-",
+      new ConstantExpression(new IRConstant(0, 64)),
+      new ConstantExpression(new IRConstant(57, 64)),
+    ),
+  );
+  const branch = new IRInstruction(
+    0x7000,
+    0x7004,
+    IROpcode.CJmp,
+    [],
+    new ConditionalEffectExpression(
+      new BinaryOpExpression(
+        "!=",
+        new RegisterExpression(new IRRegister("x0", 64)),
+        new ConstantExpression(new IRConstant(0, 64)),
+      ),
+      [
+        new AssignExpression(
+          new RegisterExpression(new IRRegister("pc", 64)),
+          target,
+        ),
+      ],
+    ),
+    undefined,
+    "bbsi",
+  );
+  if (knownTarget) branch.jump = 0x6fcb;
+  const mapped = mapperFor([branch]).mapInstruction(branch);
+  assert(
+    `relative PC transfer retains its predicate (decoded target=${knownTarget})`,
+    mapped instanceof IfNode,
+  );
+  if (knownTarget) {
+    assert(
+      "decoded direct target becomes a conditional goto",
+      mapped instanceof IfNode &&
+        mapped.thenBlock.statements[0] instanceof GotoNode &&
+        mapped.thenBlock.statements[0].target === 0x6fcb,
+    );
+  }
+}
 
 function constant(value: number | bigint): ConstantExpression {
   return new ConstantExpression(new IRConstant(value, 64));

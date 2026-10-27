@@ -345,7 +345,10 @@ export class InstructionMapper {
       // CFG. Rendering the raw ESIL condition here would duplicate the branch
       // and keep low-level flag assignments artificially live.
       const branch = this.conditionalBranchAssignment(inst.expr);
-      if (branch) return this.mapAssignment(inst, range, branch);
+      if (branch) {
+        const mapped = this.mapAssignment(inst, range, branch);
+        if (mapped instanceof IfNode) return mapped;
+      }
       return this.mapConditionalEffect(inst, range, inst.expr);
     }
 
@@ -2063,7 +2066,12 @@ export class InstructionMapper {
         const callResult = this.tryMapPseudoCall(inst, srcExpr, range);
         if (callResult) return callResult;
 
-        const target = this.constantJumpTarget(srcExpr);
+        // Direct branch metadata remains authoritative when ESIL spells
+        // its destination as PC plus a signed displacement.
+        const target = this.constantJumpTarget(srcExpr) ??
+          (inst.opcode === IROpcode.CJmp && Number.isSafeInteger(inst.jump)
+            ? inst.jump
+            : undefined);
         if (target !== undefined) {
           if (inst.opcode === IROpcode.CJmp) {
             const conditionalGoto = this.mapConditionalGoto(
