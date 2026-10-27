@@ -16,7 +16,10 @@ import {
 import { ConstPropPass } from "../src/passes/ConstPropPass.ts";
 import { DeadCodeElimPass } from "../src/passes/DeadCodeElimPass.ts";
 import { ReachingDefsPass } from "../src/passes/ReachingDefsPass.ts";
-import { liftFirmwareInstruction } from "../src/semantics/Firmware.ts";
+import {
+  isRestoringFirmwareReturn,
+  liftFirmwareInstruction,
+} from "../src/semantics/Firmware.ts";
 import { Logger } from "../src/utils/Logger.ts";
 
 Logger.setLevel("ERROR");
@@ -30,6 +33,27 @@ const arch = ArchModel.fromRegisterProfile({
       type_str: "gpr",
     })),
 });
+for (
+  const [bytes, expected] of [
+    ["40067f00", true], // dispose 0, {r29, lp}, lp
+    ["40063f00", true], // dispose 0, {lp}, lp
+    ["40065f00", false], // dispose 0, {r29}, lp (lp is not restored)
+    ["40066100", false], // dispose 0, {r29, lp}, r1
+    ["40066000", false], // dispose without a transfer
+    ["7f00", false], // jmp [lp] needs reaching-definition analysis
+  ] as const
+) {
+  if (
+    isRestoringFirmwareReturn(arch, { bytes, size: bytes.length / 2 }) !==
+      expected
+  ) throw Error(`incorrect DISPOSE restoration proof: ${bytes}`);
+  if (
+    isRestoringFirmwareReturn(ArchModel.fromRegisterProfile(), {
+      bytes,
+      size: 4,
+    })
+  ) throw Error("foreign DISPOSE bytes accepted");
+}
 for (
   const [bytes, operation] of [
     ["e0076001", "irq-disable"],

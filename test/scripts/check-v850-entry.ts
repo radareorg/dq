@@ -101,6 +101,69 @@ int main(void) {
   console.log(
     "PASS V850 real call target 0x9af94: store at byte 40 and return zero, -O0/-O2/-O3 with UBSan",
   );
+  const disposeCode = await run(Deno.env.get("R2") || "r2", [
+    "-NN",
+    "-a",
+    "v850",
+    "-b",
+    "32",
+    "-e",
+    "scr.color=0",
+    "-i",
+    plugin,
+    "-qc",
+    "wx 8007610080ff3c00000840067f00;wx 7f00 @ 0x40;af @ 0x40;afs void tick(void) @ 0x40;af @ 0;afs uint32_t restored_return(void) @ 0;pdq",
+    "malloc://128",
+  ]);
+  if (
+    !disposeCode.includes("return 0;") ||
+    /indirect_jump|\blp\b|\bsp\b/.test(disposeCode)
+  ) throw Error(`DISPOSE lost its restored return\n${disposeCode}`);
+  const disposeStem = `${directory}/dispose`;
+  await Deno.writeTextFile(
+    `${disposeStem}.c`,
+    `
+#include <stdint.h>
+#include <stdbool.h>
+static unsigned calls;
+static void tick(void) { calls++; }
+${disposeCode}
+int main(void) { return restored_return() != 0 || calls != 1; }
+`,
+  );
+  for (const optimization of ["-O0", "-O2"]) {
+    await run(Deno.env.get("CC") || "cc", [
+      "-std=c99",
+      optimization,
+      "-fsanitize=undefined",
+      "-fno-sanitize-recover=all",
+      `${disposeStem}.c`,
+      "-o",
+      disposeStem,
+    ]);
+    await run(disposeStem, []);
+  }
+  const reported = await run(Deno.env.get("R2") || "r2", [
+    "-NN",
+    "-a",
+    "v850",
+    "-b",
+    "32",
+    "-e",
+    "scr.color=0",
+    "-i",
+    plugin,
+    "-qc",
+    "wx 8007610001ea440e4402a10f1dd3610a8a15440e4402e10f83bcbfff56348100e009ba0500e8d505440e440241071dd31d0840067f00;af;afn reported_dispose;pdq",
+    "malloc://128",
+  ]);
+  if (
+    !reported.includes("return;") ||
+    reported.includes("__reflow_control_indirect_jump")
+  ) throw Error(`reported V850 epilogue is not a return\n${reported}`);
+  console.log(
+    "PASS V850 DISPOSE after a call: restored link returns, including the reported 54-byte function",
+  );
 } finally {
   await Deno.remove(directory, { recursive: true });
 }

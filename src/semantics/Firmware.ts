@@ -24,6 +24,23 @@ export interface FirmwareInstruction {
   type?: string;
 }
 
+/** DISPOSE restores its listed registers before transferring through reg1. */
+export function isRestoringFirmwareReturn(
+  arch: ArchModel,
+  instruction: FirmwareInstruction,
+): boolean {
+  if (
+    !isV850(arch) || instruction.size !== 4 ||
+    !/^[\da-f]{8}$/i.test(instruction.bytes ?? "")
+  ) return false;
+  const word = parseInt(
+    instruction.bytes!.match(/../g)!.reverse().join(""),
+    16,
+  );
+  // Format XIII: DISPOSE with reg1=lp and lp present in list12 (bit 21).
+  return (word & 0x001fffc0) === 0x001f0640 && (word & 0x00200000) !== 0;
+}
+
 /** V850 JMP clears address bit zero; it does not update the link register. */
 export function normalizeFirmwareJumpTarget(
   arch: ArchModel,

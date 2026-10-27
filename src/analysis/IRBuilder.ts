@@ -3,6 +3,7 @@ import { registerInputs } from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
 import { goRegisterLayout, goSlots, goTypeInfo } from "../semantics/GoABI.ts";
 import {
+  isRestoringFirmwareReturn,
   liftFirmwareInstruction,
   normalizeFirmwareJumpTarget,
 } from "../semantics/Firmware.ts";
@@ -566,6 +567,10 @@ export class IRBuilder {
         } else if (firmwareEffect) {
           inst.expr = firmwareEffect;
           if (firmwareEffect.terminates) inst.opcode = IROpcode.Ret;
+        } else if (isRestoringFirmwareReturn(this.arch, insInfo)) {
+          // Stack restoration replaces the call-clobbered link within DISPOSE.
+          // The ABI epilogue has no source-level value effects.
+          inst.opcode = IROpcode.Ret;
         } else if (
           !managedInstructions && inst.isReturn() && !delayLift &&
           insInfo.esil && !insInfo.delay
