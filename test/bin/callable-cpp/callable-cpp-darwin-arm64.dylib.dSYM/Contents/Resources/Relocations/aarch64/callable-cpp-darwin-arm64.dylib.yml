@@ -1,5 +1,5 @@
 ---
-triple:          'arm64-apple-darwin'
-binary-path:     callable-cpp-darwin-arm64.dylib
-relocations:     []
+triple: "arm64-apple-darwin"
+binary-path: callable-cpp-darwin-arm64.dylib
+relocations: []
 ...

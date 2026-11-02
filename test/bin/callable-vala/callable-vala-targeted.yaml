@@ -4,7 +4,7 @@ on: darwin-arm64
 function: dbg.apply_delegate
 lang: c
 checks:
-  - has: 'Transform transform'
-  - has: 'gpointer transform_target'
-  - has: 'transform(value, transform_target)'
-  - lacks: '(*x8)'
+  - has: "Transform transform"
+  - has: "gpointer transform_target"
+  - has: "transform(value, transform_target)"
+  - lacks: "(*x8)"

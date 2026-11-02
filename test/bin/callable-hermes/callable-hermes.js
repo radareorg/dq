@@ -13,5 +13,7 @@ function invokeConstructor(transform, value) {
   return new transform(value);
 }
 function capturedCallback(capture) {
-  return function transform(value) { return capture + value; };
+  return function transform(value) {
+    return capture + value;
+  };
 }

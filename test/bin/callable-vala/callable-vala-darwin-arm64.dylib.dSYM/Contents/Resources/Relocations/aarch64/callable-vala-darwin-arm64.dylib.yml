@@ -1,5 +1,5 @@
 ---
-triple:          'arm64-apple-darwin'
-binary-path:     '/Users/pancake/prg/ralift/test/bin/callable-vala/callable-vala-darwin-arm64.dylib'
-relocations:     []
+triple: "arm64-apple-darwin"
+binary-path: "/Users/pancake/prg/ralift/test/bin/callable-vala/callable-vala-darwin-arm64.dylib"
+relocations: []
 ...

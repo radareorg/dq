@@ -112,6 +112,16 @@ export function childStatementLists(node: AstNode): AstNode[][] {
   return lists;
 }
 
+// Walkers keep an explicit stack: optimized code folds long dependency chains
+// into expressions deep enough to overflow the small QuickJS native stack.
+interface WalkFrame {
+  node: AstNode;
+  parent?: Record<string | number, any>;
+  key?: string | number;
+  slots: ChildSlot[];
+  next: number;
+}
+
 export function walkAst(
   root: AstNode | readonly AstNode[] | undefined,
   visit: (
@@ -121,19 +131,27 @@ export function walkAst(
   ) => void,
   order: "pre" | "post" = "pre",
 ): void {
-  const walk = (
+  const stack: WalkFrame[] = [];
+  const enter = (
     node: AstNode,
     parent?: Record<string | number, any>,
     key?: string | number,
   ): void => {
     if (order === "pre") visit(node, parent, key);
-    for (const [childParent, childKey] of childSlots(node)) {
-      walk(childParent[childKey], childParent, childKey);
-    }
-    if (order === "post") visit(node, parent, key);
+    stack.push({ node, parent, key, slots: childSlots(node), next: 0 });
   };
   for (const node of Array.isArray(root) ? root : root ? [root] : []) {
-    walk(node);
+    enter(node);
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      if (top.next < top.slots.length) {
+        const [childParent, childKey] = top.slots[top.next++];
+        enter(childParent[childKey], childParent, childKey);
+        continue;
+      }
+      stack.pop();
+      if (order === "post") visit(top.node, top.parent, top.key);
+    }
   }
 }
 
@@ -168,10 +186,14 @@ export function someAst(
   root: AstNode | readonly AstNode[] | undefined,
   predicate: (node: AstNode) => boolean,
 ): boolean {
-  const nodes = Array.isArray(root) ? root : root ? [root] : [];
-  return nodes.some((node) =>
-    predicate(node) || someAst(astChildren(node), predicate)
-  );
+  const stack = Array.isArray(root) ? [...root].reverse() : root ? [root] : [];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (predicate(node)) return true;
+    const children = astChildren(node);
+    for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+  }
+  return false;
 }
 
 /** CPU operations and unmodeled effects constrain motion and state substitution. */
@@ -202,21 +224,24 @@ export function rewriteExpressions(
     key?: string | number,
   ) => ExprNode,
 ): AstNode {
-  const visit = (
-    node: AstNode,
-    parent?: Record<string | number, any>,
-    key?: string | number,
-  ): AstNode => {
-    for (const [childParent, childKey] of childSlots(node)) {
-      childParent[childKey] = visit(
-        childParent[childKey],
-        childParent,
-        childKey,
-      );
+  const stack: WalkFrame[] = [
+    { node: root, slots: childSlots(root), next: 0 },
+  ];
+  for (;;) {
+    const top = stack[stack.length - 1];
+    if (top.next < top.slots.length) {
+      const [parent, key] = top.slots[top.next++];
+      const node = parent[key];
+      stack.push({ node, parent, key, slots: childSlots(node), next: 0 });
+      continue;
     }
-    return isExpressionNode(node) ? rewrite(node, parent, key) : node;
-  };
-  return visit(root);
+    stack.pop();
+    const result = isExpressionNode(top.node)
+      ? rewrite(top.node, top.parent, top.key)
+      : top.node;
+    if (stack.length === 0) return result;
+    top.parent![top.key!] = result;
+  }
 }
 
 export function countAst(

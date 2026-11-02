@@ -12,6 +12,8 @@ clean:
 
 s slides:
 	r2 -i doc/slides.r2.md --
+ss:
+	r2 -e scr.demo=true -i doc/slides.r2.md --
 
 fmt indent:
 	deno fmt

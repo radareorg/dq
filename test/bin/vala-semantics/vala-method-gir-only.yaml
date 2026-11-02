@@ -5,5 +5,5 @@ lang: vala
 config:
   vala.gir: ValaSamples-1.0.gir
 checks:
-  - has: 'sample_counter_add(counter, @value)'
-  - lacks: 'counter.add(@value)'
+  - has: "sample_counter_add(counter, @value)"
+  - lacks: "counter.add(@value)"

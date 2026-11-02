@@ -1,23 +1,167 @@
 ---
-triple:          'arm64-apple-darwin'
-binary-path:     '/Users/pancake/prg/ralift/test/bin/vala-semantics/vala-semantics-tail-darwin-arm64.dylib'
+triple: "arm64-apple-darwin"
+binary-path: "/Users/pancake/prg/ralift/test/bin/vala-semantics/vala-semantics-tail-darwin-arm64.dylib"
 relocations:
-  - { offset: 0x26, size: 0x8, addend: 0x0, symName: _sample_equal, symObjAddr: 0x0, symBinAddr: 0x630, symSize: 0x1C }
-  - { offset: 0x46, size: 0x8, addend: 0x0, symName: _vala_samples_counter_get_type, symObjAddr: 0x118, symBinAddr: 0x748, symSize: 0x5C }
-  - { offset: 0x6B, size: 0x8, addend: 0x0, symName: _vala_samples_counter_get_type.vala_samples_counter_type_id__once, symObjAddr: 0x32B0, symBinAddr: 0x8000, symSize: 0x0 }
-  - { offset: 0xFB, size: 0x8, addend: 0x0, symName: _vala_samples_counter_get_type_once, symObjAddr: 0x174, symBinAddr: 0x7A4, symSize: 0x1C }
-  - { offset: 0x120, size: 0x8, addend: 0x0, symName: _vala_samples_counter_get_type_once.g_define_type_info, symObjAddr: 0x268, symBinAddr: 0x4000, symSize: 0x0 }
-  - { offset: 0x599, size: 0x8, addend: 0x0, symName: _vala_samples_counter_parent_class, symObjAddr: 0x32B8, symBinAddr: 0x8008, symSize: 0x0 }
-  - { offset: 0x93E, size: 0x8, addend: 0x0, symName: _sample_equal, symObjAddr: 0x0, symBinAddr: 0x630, symSize: 0x1C }
-  - { offset: 0x9B8, size: 0x8, addend: 0x0, symName: _sample_not_equal, symObjAddr: 0x1C, symBinAddr: 0x64C, symSize: 0x1C }
-  - { offset: 0xA1B, size: 0x8, addend: 0x0, symName: _sample_counter_add, symObjAddr: 0x38, symBinAddr: 0x668, symSize: 0x38 }
-  - { offset: 0xA87, size: 0x8, addend: 0x0, symName: _sample_counter_matches, symObjAddr: 0x70, symBinAddr: 0x6A0, symSize: 0x54 }
-  - { offset: 0xB02, size: 0x8, addend: 0x0, symName: _sample_static_peek, symObjAddr: 0xC4, symBinAddr: 0x6F4, symSize: 0x38 }
-  - { offset: 0xB56, size: 0x8, addend: 0x0, symName: _vala_samples_counter_construct, symObjAddr: 0xFC, symBinAddr: 0x72C, symSize: 0x8 }
-  - { offset: 0xBBB, size: 0x8, addend: 0x0, symName: _vala_samples_counter_new, symObjAddr: 0x104, symBinAddr: 0x734, symSize: 0x14 }
-  - { offset: 0xC55, size: 0x8, addend: 0x0, symName: _sample_use_counter, symObjAddr: 0x190, symBinAddr: 0x7C0, symSize: 0x10 }
-  - { offset: 0xCA3, size: 0x8, addend: 0x0, symName: _sample_check_counter, symObjAddr: 0x1A0, symBinAddr: 0x7D0, symSize: 0xC }
-  - { offset: 0xCFC, size: 0x8, addend: 0x0, symName: _vala_samples_counter_class_init, symObjAddr: 0x1AC, symBinAddr: 0x7DC, symSize: 0x34 }
-  - { offset: 0xD53, size: 0x8, addend: 0x0, symName: _vala_samples_counter_instance_init, symObjAddr: 0x1E0, symBinAddr: 0x810, symSize: 0x4 }
-  - { offset: 0xD7F, size: 0x8, addend: 0x0, symName: _vala_samples_counter_finalize, symObjAddr: 0x1E4, symBinAddr: 0x814, symSize: 0x10 }
+  - {
+      offset: 0x26,
+      size: 0x8,
+      addend: 0x0,
+      symName: _sample_equal,
+      symObjAddr: 0x0,
+      symBinAddr: 0x630,
+      symSize: 0x1C,
+    }
+  - {
+      offset: 0x46,
+      size: 0x8,
+      addend: 0x0,
+      symName: _vala_samples_counter_get_type,
+      symObjAddr: 0x118,
+      symBinAddr: 0x748,
+      symSize: 0x5C,
+    }
+  - {
+      offset: 0x6B,
+      size: 0x8,
+      addend: 0x0,
+      symName: _vala_samples_counter_get_type.vala_samples_counter_type_id__once,
+      symObjAddr: 0x32B0,
+      symBinAddr: 0x8000,
+      symSize: 0x0,
+    }
+  - {
+      offset: 0xFB,
+      size: 0x8,
+      addend: 0x0,
+      symName: _vala_samples_counter_get_type_once,
+      symObjAddr: 0x174,
+      symBinAddr: 0x7A4,
+      symSize: 0x1C,
+    }
+  - {
+      offset: 0x120,
+      size: 0x8,
+      addend: 0x0,
+      symName: _vala_samples_counter_get_type_once.g_define_type_info,
+      symObjAddr: 0x268,
+      symBinAddr: 0x4000,
+      symSize: 0x0,
+    }
+  - {
+      offset: 0x599,
+      size: 0x8,
+      addend: 0x0,
+      symName: _vala_samples_counter_parent_class,
+      symObjAddr: 0x32B8,
+      symBinAddr: 0x8008,
+      symSize: 0x0,
+    }
+  - {
+      offset: 0x93E,
+      size: 0x8,
+      addend: 0x0,
+      symName: _sample_equal,
+      symObjAddr: 0x0,
+      symBinAddr: 0x630,
+      symSize: 0x1C,
+    }
+  - {
+      offset: 0x9B8,
+      size: 0x8,
+      addend: 0x0,
+      symName: _sample_not_equal,
+      symObjAddr: 0x1C,
+      symBinAddr: 0x64C,
+      symSize: 0x1C,
+    }
+  - {
+      offset: 0xA1B,
+      size: 0x8,
+      addend: 0x0,
+      symName: _sample_counter_add,
+      symObjAddr: 0x38,
+      symBinAddr: 0x668,
+      symSize: 0x38,
+    }
+  - {
+      offset: 0xA87,
+      size: 0x8,
+      addend: 0x0,
+      symName: _sample_counter_matches,
+      symObjAddr: 0x70,
+      symBinAddr: 0x6A0,
+      symSize: 0x54,
+    }
+  - {
+      offset: 0xB02,
+      size: 0x8,
+      addend: 0x0,
+      symName: _sample_static_peek,
+      symObjAddr: 0xC4,
+      symBinAddr: 0x6F4,
+      symSize: 0x38,
+    }
+  - {
+      offset: 0xB56,
+      size: 0x8,
+      addend: 0x0,
+      symName: _vala_samples_counter_construct,
+      symObjAddr: 0xFC,
+      symBinAddr: 0x72C,
+      symSize: 0x8,
+    }
+  - {
+      offset: 0xBBB,
+      size: 0x8,
+      addend: 0x0,
+      symName: _vala_samples_counter_new,
+      symObjAddr: 0x104,
+      symBinAddr: 0x734,
+      symSize: 0x14,
+    }
+  - {
+      offset: 0xC55,
+      size: 0x8,
+      addend: 0x0,
+      symName: _sample_use_counter,
+      symObjAddr: 0x190,
+      symBinAddr: 0x7C0,
+      symSize: 0x10,
+    }
+  - {
+      offset: 0xCA3,
+      size: 0x8,
+      addend: 0x0,
+      symName: _sample_check_counter,
+      symObjAddr: 0x1A0,
+      symBinAddr: 0x7D0,
+      symSize: 0xC,
+    }
+  - {
+      offset: 0xCFC,
+      size: 0x8,
+      addend: 0x0,
+      symName: _vala_samples_counter_class_init,
+      symObjAddr: 0x1AC,
+      symBinAddr: 0x7DC,
+      symSize: 0x34,
+    }
+  - {
+      offset: 0xD53,
+      size: 0x8,
+      addend: 0x0,
+      symName: _vala_samples_counter_instance_init,
+      symObjAddr: 0x1E0,
+      symBinAddr: 0x810,
+      symSize: 0x4,
+    }
+  - {
+      offset: 0xD7F,
+      size: 0x8,
+      addend: 0x0,
+      symName: _vala_samples_counter_finalize,
+      symObjAddr: 0x1E4,
+      symBinAddr: 0x814,
+      symSize: 0x10,
+    }
 ...

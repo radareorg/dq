@@ -6,6 +6,6 @@ config:
   vala.gir: ValaSamples-1.0.gir
   vala.vapi: vala-semantics.vapi
 checks:
-  - has: 'ValaSamples.Counter? counter'
-  - has: 'counter.add(@value)'
+  - has: "ValaSamples.Counter? counter"
+  - has: "counter.add(@value)"
   - lacks: sample_counter_add

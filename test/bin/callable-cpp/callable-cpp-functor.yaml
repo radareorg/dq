@@ -3,7 +3,7 @@ on: darwin-arm64
 function: dbg.apply_functor
 lang: cpp
 checks:
-  - has: 'AddCapture const * transform'
-  - has: '(*transform)'
-  - has: '(value)'
-  - lacks: 'operator()'
+  - has: "AddCapture const * transform"
+  - has: "(*transform)"
+  - has: "(value)"
+  - lacks: "operator()"

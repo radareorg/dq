@@ -6,6 +6,6 @@ config:
   vala.gir: ValaSamples-1.0.gir
   vala.vapi: vala-semantics.vapi
 checks:
-  - has: 'public static bool sample_check_counter(ValaSamples.Counter? counter, string? text, bool enabled)'
-  - has: 'counter.matches(text, enabled)'
+  - has: "public static bool sample_check_counter(ValaSamples.Counter? counter, string? text, bool enabled)"
+  - has: "counter.matches(text, enabled)"
   - lacks: sample_counter_matches

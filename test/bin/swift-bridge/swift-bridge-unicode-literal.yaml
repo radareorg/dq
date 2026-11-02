@@ -6,4 +6,4 @@ lang: swift
 checks:
   - matches: '->\s*String'
   - has: 'return "1234567🌍"'
-  - lacks: '17309363294958727729'
+  - lacks: "17309363294958727729"

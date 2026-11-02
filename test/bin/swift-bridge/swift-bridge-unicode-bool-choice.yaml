@@ -8,6 +8,6 @@ checks:
   - matches: 'flag:\s*Bool'
   - matches: '->\s*String'
   - matches: 'flag\s*==\s*true\)\s*\?\s*"mañana"\s*:\s*"東京🌙"'
-  - lacks: 'zf'
-  - lacks: 'flag &'
-  - lacks: 'flag != 0'
+  - lacks: "zf"
+  - lacks: "flag &"
+  - lacks: "flag != 0"

@@ -144,10 +144,18 @@ export interface InstructionMapperContext {
 }
 
 /**
+ * Producers chained through in-place updates of the returned register
+ * (`add x0, x0, x1` repeated) resolve one recursion level each; long chains
+ * in optimized Swift overflow the small QuickJS stack.
+ */
+const MAX_IN_PLACE_CHAIN = 16;
+
+/**
  * Maps IR instructions to AST statement nodes.
  */
 export class InstructionMapper {
   private log = new Logger("InstructionMapper");
+  private inPlaceDepth = 0;
   private ctx: InstructionMapperContext;
 
   constructor(ctx: InstructionMapperContext) {
@@ -1000,14 +1008,25 @@ export class InstructionMapper {
     // Resolve the actual read view (AL/AX), not the wider destination (RAX).
     const readName = selfReads[0].name;
     if (selfReads.some((read) => read.name !== readName)) return mapped;
-    const inner = this.returnExprMatchingRegister(
-      (candidate) => arch.registerWriteDefines(candidate, readName),
-      insts,
-      idx,
-      true,
-      allowCallResult,
-      readName,
-    );
+    if (this.inPlaceDepth >= MAX_IN_PLACE_CHAIN) {
+      return this.ctx.exprMapper.mapAssignmentTarget(
+        new RegisterExpression(destination),
+      );
+    }
+    this.inPlaceDepth++;
+    let inner: ExprNode | undefined;
+    try {
+      inner = this.returnExprMatchingRegister(
+        (candidate) => arch.registerWriteDefines(candidate, readName),
+        insts,
+        idx,
+        true,
+        allowCallResult,
+        readName,
+      );
+    } finally {
+      this.inPlaceDepth--;
+    }
     const callIndex = inner instanceof CallExpr
       ? insts.findIndex((inst) => inst.addr === inner.addrRange[0])
       : -1;

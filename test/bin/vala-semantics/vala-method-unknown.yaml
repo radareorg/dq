@@ -3,5 +3,5 @@ on: darwin-arm64
 function: dbg.sample_use_counter
 lang: vala
 checks:
-  - has: 'sample_counter_add(counter, @value)'
-  - lacks: 'counter.add('
+  - has: "sample_counter_add(counter, @value)"
+  - lacks: "counter.add("
