@@ -4,6 +4,9 @@ all:
 #	frida-compile -o reflow.r2.js src/main.ts
 	r2pm -r r2frida-compile -cS -o reflow.r2.js src/main.ts
 
+debug:
+	r2pm -r r2frida-compile -o reflow.r2.js src/main.ts
+
 old:
 	r2pm -r r2frida-compile -o reflow.r2.js Attic/main.ts
 
@@ -32,4 +35,4 @@ user-install:
 user-uninstall:
 	rm -f "$(PLUGDIR)"/reflow.r2.js
 
-.PHONY: test old all user-install user-uninstall fmt indent clean s slides
+.PHONY: test old all debug user-install user-uninstall fmt indent clean s slides

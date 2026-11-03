@@ -23,6 +23,8 @@ $ make user-install
 Note that you need frida-compile or r2frida-compile to build the final `.r2.js`
 script.
 
+Use `make debug` to build an uncompressed `reflow.r2.js` with source maps.
+
 ## Usage
 
 When installed, the plugin provides the `pdq` command:
