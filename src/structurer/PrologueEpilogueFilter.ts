@@ -54,7 +54,10 @@ const RUNTIME_NOISE_CLASSIFIERS = [
 export class PrologueEpilogueFilter {
   /** Set by filter(): the current function returns void. */
   private returnsVoid = false;
-  constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
+  constructor(
+    private arch: ArchModel = ArchModel.fromRegisterProfile(),
+    private preserveMachineState = false,
+  ) {}
 
   /**
    * Filter statements to remove prologue/epilogue code (stack/frame manipulations)
@@ -62,6 +65,7 @@ export class PrologueEpilogueFilter {
   filter(stmts: AstNode[], returnsVoid = false): AstNode[] {
     const filtered: AstNode[] = [];
     this.returnsVoid = returnsVoid;
+    if (this.preserveMachineState) return stmts.slice();
     // Prologue stores/register setup can be inputs to an unmodeled effect.
     if (containsStateBarrier(stmts)) return stmts.slice();
 
@@ -119,6 +123,7 @@ export class PrologueEpilogueFilter {
 
   /** Late ESIL value substitution can expose frame saves after filter() ran. */
   removeLinkRegisterSaves(stmts: AstNode[]): void {
+    if (this.preserveMachineState) return;
     if (
       containsStateBarrier(stmts) ||
       someAst(stmts, (n) => n instanceof CallExpr && n.callKind === "syscall")
@@ -187,6 +192,7 @@ export class PrologueEpilogueFilter {
    * spelled. Skipped when pdqe.elide.arc=false.
    */
   removeRuntimeNoiseCalls(stmts: AstNode[]): void {
+    if (this.preserveMachineState) return;
     forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
@@ -206,6 +212,7 @@ export class PrologueEpilogueFilter {
    * Remove redundant x0/w0 assignment immediately before call if arg is same
    */
   removeRedundantArgAssignments(stmts: AstNode[]): void {
+    if (this.preserveMachineState) return;
     for (let i = 1; i < stmts.length; i++) {
       const s = stmts[i];
       if (s.kind === AstKind.ExprStmt) {
@@ -246,6 +253,7 @@ export class PrologueEpilogueFilter {
    * Remove numeric x0/w0 assignments that precede calls
    */
   removeNumericArgAssignments(stmts: AstNode[]): void {
+    if (this.preserveMachineState) return;
     for (let i = 0; i < stmts.length - 1; i++) {
       const cur = stmts[i];
       const nxt = stmts[i + 1];
@@ -1456,6 +1464,7 @@ export class PrologueEpilogueFilter {
     stmts: AstNode[],
     isSlotName: (name: string) => boolean,
   ): void {
+    if (this.preserveMachineState) return;
     const written = new Set<string>();
     forEachStatementList(stmts, (list) => {
       for (const stmt of list) {
@@ -1736,6 +1745,7 @@ export class PrologueEpilogueFilter {
    * Reduce statements without dropping assignments that feed later statements.
    */
   reduceToMeaningful(stmts: AstNode[]): AstNode[] {
+    if (this.preserveMachineState) return stmts.slice();
     if (containsStateBarrier(stmts)) return stmts.slice();
     const hasGotos = someAst(stmts, (node) => node.kind === AstKind.Goto);
     const retained = stmts.slice();
@@ -2080,6 +2090,7 @@ export class PrologueEpilogueFilter {
    * fixpoint since removing one dead store can make its inputs dead.
    */
   eliminateDeadCode(stmts: AstNode[]): void {
+    if (this.preserveMachineState) return;
     if (containsStateBarrier(stmts)) return;
     this.foldTerminalMemoryUpdates(stmts);
     this.removeDeadHoistedInitializers(stmts);
@@ -2447,6 +2458,7 @@ export class PrologueEpilogueFilter {
    * load/increment/store shape and absence of other AST uses are proved.
    */
   dropInstrumentationCounters(stmts: AstNode[]): void {
+    if (this.preserveMachineState) return;
     if (containsStateBarrier(stmts)) return;
     this.dropCounterTriples(stmts);
     this.dropFoldedCounters(stmts);

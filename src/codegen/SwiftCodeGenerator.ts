@@ -59,16 +59,34 @@ export class SwiftCodeGenerator implements CodeGenerator {
 
   generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
-    const params = sig.parameters
-      .map((p) => `_ ${p.name}: ${swiftSourceType(p.type.name)}`)
+    const params = sig.parameters.filter((p) =>
+      !fn.receiver || p.storage !== fn.receiver.storage
+    )
+      .map((p) =>
+        p.name === "..."
+          ? "_ arguments: CVarArg..."
+          : `_ ${p.name}: ${swiftSourceType(p.type.name)}`
+      )
       .join(", ");
-    const ret = swiftSourceType(sig.returnType.name);
+    const ret = fn.attributes.noreturn
+      ? "Never"
+      : swiftSourceType(sig.returnType.name);
     this.returnIsBool = ret === "Bool";
     const retSuffix = ret === "Void" ? "" : ` -> ${ret}`;
-    let out = `func ${this.symbolName(fn.name)}(${params})${retSuffix} {\n`;
+    const name = this.symbolName(fn.name);
+    const member = fn.receiver ? name.split(".").at(-1)! : name;
+    let out = `${
+      fn.attributes.static && !fn.receiver ? "private " : ""
+    }func ${member}(${params})${retSuffix} {\n`;
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;
-    return out;
+    return fn.receiver
+      ? `extension ${fn.receiver.owner} {\n${
+        out.trimEnd().split("\n").map((
+          line,
+        ) => "    " + line).join("\n")
+      }\n}\n`
+      : out;
   }
 
   public generateBlock(block: BlockNode, indentLevel: number): string {

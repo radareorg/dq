@@ -40,6 +40,7 @@ export class DeadCodeElimPass implements OptimizationPass {
   constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
 
   apply(fn: IRFunction): void {
+    if (fn.attributes.naked || fn.attributes.interrupt) return;
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
     const definitions = new Set<string>();
     let observesUnmodeledRegisters = false;

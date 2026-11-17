@@ -82,6 +82,7 @@ import {
 } from "../semantics/Dalvik.ts";
 import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
 import { Logger } from "../utils/Logger.ts";
+import { isVariadicParameter } from "./FunctionAttributes.ts";
 
 function isArm32(arch: ArchModel): boolean {
   return arch.registerBitWidth("r0") === 32 &&
@@ -235,6 +236,7 @@ export class IRBuilder {
 
   private buildFunction(info: FunctionInfo): IRFunction {
     const { name, addr } = info;
+    const customFrame = info.attributes?.naked || info.attributes?.interrupt;
     this.arch.setTemporaryRegisters([]);
     // Seed return type from the session's existing signature (afsj).
     // An unknown return is null; inference can refine the display default
@@ -381,12 +383,18 @@ export class IRBuilder {
     for (const v of vars) {
       const t = typeInfoFromR2(v.type, this.typeSizes()) ??
         TypeInfo.integer(32);
-      if (v.kind === "arg") {
+      if (
+        v.kind === "arg" && (!customFrame || signature?.reflowExactSignature ||
+          typeof v.ref === "string" && this.arch.isRegister(v.ref))
+      ) {
         // Include ref info for args so downstream passes can map arg memrefs (e.g., ebp+8 -> s)
         const arg: any = { name: v.name, type: t };
         if ((v as any).ref) arg.ref = (v as any).ref;
         fn.args.push(arg);
-      } else if (v.kind === "reg") {
+      } else if (
+        v.kind === "reg" &&
+        (!info.attributes?.interrupt || signature?.reflowExactSignature)
+      ) {
         const arg: any = { name: v.name, type: t };
         if ((v as any).ref) arg.ref = (v as any).ref;
         fn.args.push(arg);
@@ -467,8 +475,50 @@ export class IRBuilder {
         ...registerArgs,
         ...fn.args.filter((arg: any) => typeof arg.ref === "object"),
       ];
-    } else if (!go && signature?.reflowExactSignature !== true) {
+    } else if (
+      !go && signature?.reflowExactSignature !== true &&
+      !fn.attributes.naked && !fn.attributes.interrupt &&
+      !fn.attributes.variadic
+    ) {
       this.extendArgsFromEsilInputs(fn, addr);
+    }
+
+    if (
+      customFrame && !fn.attributes.interrupt &&
+      signature?.reflowExactSignature !== true
+    ) {
+      const inputs = registerInputs(cfg, addr, this.arch);
+      for (const ref of inputs) {
+        if (!fn.args.some((arg) => this.arch.sameRegister(arg.ref, ref))) {
+          fn.args.push({
+            name: `arg${fn.args.length + 1}`,
+            ref,
+            type: TypeInfo.integer(this.arch.registerBitWidth(ref)),
+          });
+        }
+      }
+    }
+
+    // A convention's self role alone does not prove a source method: Swift
+    // assigns that convention to free functions too. Require class ownership.
+    if (
+      cc?.self && this.sourceLanguage === "swift" && !fn.attributes.interrupt
+    ) {
+      const owner = this.r2.getClassFacts?.().find((fact) =>
+        fact.methods.some((method) => method.addr === addr)
+      )?.name;
+      if (owner) {
+        fn.receiver = { name: "self", storage: cc.self, owner };
+        const receiver = fn.args.find((arg) =>
+          this.arch.sameRegister(arg.ref, cc.self)
+        );
+        if (receiver) receiver.name = "self";
+        else {fn.args.push({
+            name: "self",
+            ref: cc.self,
+            type: TypeInfo.pointer(new TypeInfo(owner, 0)),
+          });}
+      }
     }
 
     // 4) Build basic blocks and instructions
@@ -1042,6 +1092,10 @@ export class IRBuilder {
 
     for (let sigIndex = 0; sigIndex < sigArgs.length; sigIndex++) {
       const sigArg = sigArgs[sigIndex];
+      if (sigArg && isVariadicParameter(sigArg)) {
+        merged.push({ name: "...", type: new TypeInfo("...", 0) });
+        break;
+      }
       if (!sigArg || typeof sigArg.name !== "string" || !sigArg.name) continue;
       const type = this.signatureTypeInfo(sigArg.type);
       const cc = typeof sigArg.cc === "string" && sigArg.cc

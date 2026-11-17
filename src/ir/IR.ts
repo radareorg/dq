@@ -595,6 +595,7 @@ export interface IRExceptionHandler {
 
 export class IRFunction {
   attributes = NO_FUNCTION_ATTRIBUTES;
+  receiver?: { name: string; storage: string; owner: string };
   sourceRegisters?: ReadonlyMap<number, ReadonlyMap<string, ExprNode>>;
   goSignature?: GoSignature;
   /** Evidence about analysis boundaries or lifting that should reach the reader. */

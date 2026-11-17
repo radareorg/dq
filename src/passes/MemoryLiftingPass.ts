@@ -44,6 +44,7 @@ export class MemoryLiftingPass implements OptimizationPass {
   constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
 
   apply(fn: IRFunction): void {
+    if (fn.attributes.naked || fn.attributes.interrupt) return;
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
     // VM slots carry semantic references, floats and wide values. Their
     // interpreter register/memory widths do not describe native bit stores.

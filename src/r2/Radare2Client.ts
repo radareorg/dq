@@ -83,6 +83,7 @@ import {
   ExceptionHandlerInfo,
   type ExportedFunctionSignature,
   FunctionCFG,
+  type FunctionConvention,
   FunctionInfo,
   JNINativeMethodFact,
   Radare2Interface,
@@ -1826,7 +1827,7 @@ export class Radare2Client implements Radare2Interface {
    */
   getCallConventionRegs(
     addr: number,
-  ): { ret?: string; args: string[] } | null {
+  ): FunctionConvention | null {
     if (!isAddress(addr)) return null;
     const cache = this.cache.ccRegsCache;
     if (cache.has(addr)) return cache.get(addr);
@@ -1840,11 +1841,20 @@ export class Radare2Client implements Radare2Interface {
         return convention;
       }
     }
-    const cc = this.cmdJson(`afcrj @ 0x${addr.toString(16)}`);
-    const result: any = cc && Array.isArray(cc.args)
+    const info = this.getFunctionAt(addr);
+    const dynamic = info?.addr === addr && info.callconv.startsWith("dyncc:");
+    const cc = this.cmdJson(
+      `${dynamic ? "afchj" : "afcrj"} @ 0x${addr.toString(16)}`,
+    );
+    const result: FunctionConvention | null = cc && Array.isArray(cc.args)
       ? {
         ret: typeof cc.ret === "string" ? cc.ret : undefined,
         args: cc.args.filter((a: unknown) => typeof a === "string"),
+        self: typeof cc.self === "string" ? cc.self : cc.roles?.T,
+        error: typeof cc.error === "string" ? cc.error : cc.roles?.E,
+        rets: cc.rets,
+        roles: cc.roles,
+        argHomes: cc.arg_homes,
       }
       : null;
     // r2 does not auto-assign the swift convention: for methods of a
@@ -1854,9 +1864,9 @@ export class Radare2Client implements Radare2Interface {
     // `cc.swift.self` inside the anal/cc namespace, not `swift.self`.
     if (result && this.isSwiftMethod(addr)) {
       const self = this.getSwiftSelfRegister();
-      if (self) result.self = self;
+      if (self && !result.self) result.self = self;
       const error = this.query("k anal/cc/cc.swift.error").trim();
-      if (error) result.error = error;
+      if (error && !result.error) result.error = error;
     }
     this.cache.ccRegsCache.set(addr, result);
     return result;

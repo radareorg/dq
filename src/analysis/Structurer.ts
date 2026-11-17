@@ -185,6 +185,11 @@ export class Structurer {
     argSnapshots?: Map<number, Snapshot>,
     loops?: LoopInfo[],
   ): FunctionNode {
+    const customFrame = irf.attributes.naked || irf.attributes.interrupt;
+    this.prologueFilter = new PrologueEpilogueFilter(
+      this.callArgRecovery.archModel(),
+      customFrame,
+    );
     this.callArgRecovery.archModel().setTemporaryRegisters(
       temporaryRegisters(irf),
     );
@@ -219,9 +224,11 @@ export class Structurer {
       this.pointerBitWidth(),
     );
     // An explicit void signature suppresses machine return-value artifacts.
-    const returnsVoid = (sig as any).returnTypeSource !== "default" &&
-      String((sig.returnType as any)?.name || "").trim().toLowerCase() ===
-        "void";
+    const returnsVoid = irf.attributes.interrupt ||
+      customFrame && !irf.returnType ||
+      (sig as any).returnTypeSource !== "default" &&
+        String((sig.returnType as any)?.name || "").trim().toLowerCase() ===
+          "void";
     this.instMapper.updateContext({
       currentFunctionReturnStorage: irf.returnRegister ?? cc?.ret,
       currentFunctionReturnsVoid: returnsVoid,
@@ -261,6 +268,7 @@ export class Structurer {
     }
     fnNode.isAsync = irf.isAsync === true;
     fnNode.attributes = irf.attributes;
+    fnNode.receiver = irf.receiver;
     fnNode.isGenerator = irf.isGenerator === true;
 
     // Flatten instructions
@@ -513,11 +521,13 @@ export class Structurer {
     this.trace("removeRedundantArgAssignments", filtered);
     this.prologueFilter.removeNumericArgAssignments(filtered);
     this.trace("removeNumericArgAssignments", filtered);
-    this.prologueFilter.fixReturnExpression(
-      filtered,
-      sig.returnType,
-      this.currentFunctionReturnStorage,
-    );
+    if (!customFrame) {
+      this.prologueFilter.fixReturnExpression(
+        filtered,
+        sig.returnType,
+        this.currentFunctionReturnStorage,
+      );
+    }
     this.trace("fixReturnExpression", filtered);
     this.prologueFilter.foldReturnRegisterUses(filtered);
     this.trace("foldReturnRegisterUses", filtered);
@@ -545,7 +555,7 @@ export class Structurer {
     for (const bb of irf.basicBlocks.values()) {
       if (bb.predecessors.size > 1) joinAddrs.add(bb.addr);
     }
-    if (this.callArgRecovery.usesStackArguments()) {
+    if (!customFrame && this.callArgRecovery.usesStackArguments()) {
       this.astFixup.propagateRegisterTemporaries(
         filtered,
         this.callArgRecovery.archModel(),
@@ -554,7 +564,7 @@ export class Structurer {
       );
       this.trace("propagateRegisterTemporaries", filtered);
     } else if (
-      !someAst(
+      !customFrame && !someAst(
         filtered,
         (node) => node.kind === AstKind.Goto || node.kind === AstKind.Label,
       )
@@ -589,7 +599,7 @@ export class Structurer {
       // Variable facts are an enhancement; their absence changes nothing.
     }
     if (
-      spVariables.size > 0 &&
+      !customFrame && spVariables.size > 0 &&
       !this.currentInsts.some((inst) =>
         isInlineSyscall(inst, this.callArgRecovery.archModel())
       )
@@ -735,7 +745,9 @@ export class Structurer {
     this.astFixup.removeUnreachableTrailingReturns(reduced);
     this.trace("removeUnreachableTrailingReturns", reduced);
     // Ensure return statement
-    this.astFixup.ensureReturn(reduced, end, sig.returnType);
+    if (!customFrame && !irf.attributes.noreturn) {
+      this.astFixup.ensureReturn(reduced, end, sig.returnType);
+    }
     this.trace("ensureReturn", reduced);
 
     // Only untouched ABI input reads are source-level parameters. This must
@@ -830,7 +842,10 @@ export class Structurer {
       name: irf.name,
       // int32 here is only the display default for functions r2 has no
       // return type for; a real r2 type is never overwritten downstream.
-      returnType: (irf.returnType ?? TypeInfo.integer(32)) as any,
+      returnType: (irf.returnType ??
+        (irf.attributes.interrupt
+          ? new TypeInfo("void", 0)
+          : TypeInfo.integer(32))) as any,
       parameters: irf.args.map((arg) => ({
         name: arg.name,
         type: arg.type as any,
@@ -852,13 +867,21 @@ export class Structurer {
       if (decoded) {
         sig.returnType = decoded.ret as any;
         (sig as any).returnTypeSource = "swift-mangled";
-        const params = sig.parameters ?? [];
+        const params = sig.parameters.filter((p) =>
+          p.storage !== irf.receiver?.storage
+        );
         if (decoded.params.length === params.length) {
-          sig.parameters = params.map((p, i) => ({
+          const typed = params.map((p, i) => ({
             ...p,
             type: decoded.params[i] as any,
             weakType: false,
           }));
+          sig.parameters = [
+            ...typed,
+            ...sig.parameters.filter((p) =>
+              p.storage === irf.receiver?.storage
+            ),
+          ];
         }
       } else if (isSwiftVoidClosureMangledName(mangled)) {
         // A thin `() -> ()` closure returns Void, not the w0-width default.
@@ -880,7 +903,10 @@ export class Structurer {
     });
 
     // Canonical signature for main
-    if (this.isMainName(irf.name)) {
+    if (
+      this.isMainName(irf.name) && !irf.attributes.naked &&
+      !irf.attributes.interrupt
+    ) {
       sig.parameters = [
         { name: "argc", type: typeInfoFromCType("int") as any },
         { name: "argv", type: typeInfoFromCType("char **") as any },

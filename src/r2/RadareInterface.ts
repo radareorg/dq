@@ -30,6 +30,17 @@ export interface ExportedFunctionSignature {
   args: { name: string; type: string }[];
 }
 
+/** Entry storage roles from afcrj or the current function's afchj dyncc. */
+export interface FunctionConvention {
+  args: string[];
+  ret?: string;
+  rets?: string[];
+  self?: string;
+  error?: string;
+  roles?: Record<string, string>;
+  argHomes?: string[][];
+}
+
 /** Raw syscall database evidence, distinct from a libc prototype. */
 export interface SyscallInfo {
   name: string;
@@ -275,7 +286,7 @@ export interface Radare2Interface {
   getCallConventionRegs?(
     addr: number,
   ):
-    | { args: string[]; ret?: string; self?: string; error?: string }
+    | FunctionConvention
     | null
     | undefined;
   getGoTypeAt?(
