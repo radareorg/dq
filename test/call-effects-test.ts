@@ -221,6 +221,7 @@ assert(
 );
 
 const commands: string[] = [];
+let activeProfile: unknown = profile;
 const client = new Radare2Client(
   new MetadataContext({
     fload: () => "",
@@ -236,7 +237,7 @@ const client = new Radare2Client(
           calltype: "amd64",
         }]);
       }
-      if (command === "drpj") return JSON.stringify(profile);
+      if (command === "drpj") return JSON.stringify(activeProfile);
       if (command.startsWith("afcrj")) {
         return JSON.stringify(cc);
       }
@@ -266,4 +267,16 @@ for (let i = 0; i < 50; i++) client.getFunctionSummary(0x2000 + i * 16);
 assert(
   "optional purity work has a fixed per-invocation probe budget",
   commands.filter((c) => c.startsWith("agfj")).length === 32,
+);
+activeProfile = { reg_info: [{ name: "r0", size: 32 }] };
+client.invalidateMetadata();
+assert(
+  "profile changes discard native effect proofs for unsupported architectures",
+  !client.getFunctionSummary(0x1000)?.effects,
+);
+activeProfile = profile;
+client.invalidateMetadata();
+assert(
+  "profile changes allow a fresh native proof without stale negative facts",
+  !!client.getFunctionSummary(0x1000)?.effects,
 );

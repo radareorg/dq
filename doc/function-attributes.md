@@ -90,11 +90,13 @@ unused proven call retains observable argument evaluations exactly once.
 
 Metadata and successful/failed proofs are cached per invocation. Named
 convention JSON is shared across callees using the same convention; Swift
-receiver overlays and dynamic convention slots remain per-function. Purity
-probing is limited to thirty-two functions of at most 128 bytes and thirty-two
-instructions per invocation. Hitting the limit retains conservative output. No
-whole-program IR is built to obtain call summaries. Attribute edits refresh the
-editable metadata caches before the next decompilation.
+receiver overlays and dynamic convention slots remain per-function. Purity and
+thunk proofs share a read-only architecture model, separate from each function's
+ABI overrides. Purity probing is limited to thirty-two functions of at most 128
+bytes and thirty-two instructions per invocation. Hitting the limit retains
+conservative output. No whole-program IR is built to obtain call summaries.
+Attribute edits refresh the editable metadata caches before the next
+decompilation.
 
 ## Rendering and export
 

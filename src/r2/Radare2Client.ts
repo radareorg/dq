@@ -300,7 +300,7 @@ export class Radare2Client implements Radare2Interface {
         if (cc) {
           summary!.effects = verifyPureLeaf(
             this.getFunctionCFG(addr),
-            ArchModel.fromRegisterProfile(this.getRegisterProfile()),
+            this.functionAnalysisArchitecture(),
             cc,
           );
         }
@@ -347,6 +347,14 @@ export class Radare2Client implements Radare2Interface {
     return summary;
   }
 
+  // Proof helpers only read this base model; per-function ABI overrides use
+  // separate models in the builder and structurer.
+  private functionAnalysisArchitecture(): ArchModel {
+    return this.cache.functionAnalysisArch ??= ArchModel.fromRegisterProfile(
+      this.getRegisterProfile(),
+    );
+  }
+
   private resolveThunkTarget(
     addr: number,
     active: Set<number>,
@@ -364,7 +372,7 @@ export class Radare2Client implements Radare2Interface {
     try {
       const target = transparentThunkTarget(
         this.getFunctionCFG(addr),
-        ArchModel.fromRegisterProfile(this.getRegisterProfile()),
+        this.functionAnalysisArchitecture(),
         this.getCallConventionRegs(addr),
       );
       if (!target) return;

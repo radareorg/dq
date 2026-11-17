@@ -13,6 +13,7 @@ import type {
 import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 import type { ThunkTarget } from "../analysis/Thunk.ts";
+import type { ArchModel } from "../arch/ArchUtils.ts";
 
 /** Loader/profile tables unaffected by typed name, prototype, variable or comment edits. */
 class BinaryMetadataCache {
@@ -48,6 +49,7 @@ class MetadataCache {
   cPlusPlusSymbols?: Map<number, any>;
   ccRegsCache = new Map<number, any>();
   namedConventionJson = new Map<string, any>();
+  functionAnalysisArch?: ArchModel;
   syscallNumReg?: string | null;
   syscallConvention?: SyscallConvention;
   syscallInfoCache?: Map<number, SyscallInfo>;
