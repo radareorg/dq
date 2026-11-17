@@ -226,3 +226,102 @@ for (const dynamic of [false, true]) {
     );
   }
 }
+
+{
+  let ret = "x0", registerQueries = 0, available = true;
+  const client = new Radare2Client(
+    new MetadataContext({
+      fload: () => "",
+      cmd(command) {
+        if (command.startsWith("afij @")) {
+          return JSON.stringify([{
+            addr: Number(command.split(" @ ")[1]),
+            name: "sample",
+            size: 4,
+            calltype: "arm64",
+            attrs: "E",
+          }]);
+        }
+        if (command.startsWith("afcrj @")) {
+          registerQueries++;
+          return available ? JSON.stringify({ ret, args: ["x0"] }) : "{}";
+        }
+        if (command === "ij") return '{"bin":{"lang":"swift"}}';
+        if (command === "icj") {
+          return JSON.stringify([{
+            classname: "Widget",
+            lang: "swift",
+            methods: [{ name: "read()", addr: 0x1000 }],
+          }]);
+        }
+        if (command === "k anal/cc/cc.swift.self") return "x20";
+        if (command === "k anal/cc/cc.swift.error") return "x21";
+        return "[]";
+      },
+    }),
+  );
+  assert(
+    "a named Swift method keeps its receiver overlay",
+    client.getCallConventionRegs(0x1000)?.self === "x20",
+  );
+  assert(
+    "sharing named conventions does not leak a method receiver to free functions",
+    Array.from({ length: 99 }, (_, i) => 0x1004 + i * 4).every((address) =>
+      client.getCallConventionRegs(address)?.self === undefined
+    ),
+  );
+  assert(
+    "100 named callees share one register metadata query",
+    registerQueries === 1,
+  );
+  ret = "x2";
+  client.invalidateMetadata();
+  assert(
+    "convention edits invalidate the shared positive result",
+    client.getCallConventionRegs(0x1004)?.ret === "x2" && registerQueries === 2,
+  );
+  available = false;
+  client.invalidateMetadata();
+  assert(
+    "missing named conventions share one negative result",
+    Array.from({ length: 100 }, (_, i) => 0x1000 + i * 4).every((address) =>
+      client.getCallConventionRegs(address) === null
+    ) && registerQueries === 3,
+  );
+}
+
+{
+  let queries = 0;
+  const client = new Radare2Client(
+    new MetadataContext({
+      fload: () => "",
+      cmd(command) {
+        const addr = Number(command.match(/@ (0x[\da-f]+)$/)?.[1]);
+        if (command.startsWith("afij")) {
+          return JSON.stringify([{
+            addr,
+            name: "dynamic",
+            size: 4,
+            calltype: "dyncc:x0:x1",
+          }]);
+        }
+        if (command.startsWith("afchj")) {
+          queries++;
+          return JSON.stringify({
+            args: ["x0"],
+            ret: "x1",
+            arg_homes: [[`home_${addr}`]],
+          });
+        }
+        return "[]";
+      },
+    }),
+  );
+  const first = client.getCallConventionRegs(0x1000);
+  const second = client.getCallConventionRegs(0x2000);
+  assert(
+    "identical dynamic convention names retain function-specific homes",
+    queries === 2 && first?.argHomes?.[0][0] === "home_4096" &&
+      second?.argHomes?.[0][0] === "home_8192",
+  );
+}

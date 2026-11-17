@@ -47,6 +47,7 @@ class MetadataCache {
   cPlusPlusFunctionsByName?: Map<string, CPlusPlusFunctionFact>;
   cPlusPlusSymbols?: Map<number, any>;
   ccRegsCache = new Map<number, any>();
+  namedConventionJson = new Map<string, any>();
   syscallNumReg?: string | null;
   syscallConvention?: SyscallConvention;
   syscallInfoCache?: Map<number, SyscallInfo>;

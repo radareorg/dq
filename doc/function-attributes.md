@@ -88,8 +88,10 @@ Verified calls can preserve frame-slot values when their storage registers
 survive the ABI call. Caller-saved registers are still clobbered. Removing an
 unused proven call retains observable argument evaluations exactly once.
 
-Metadata and successful/failed proofs are cached per invocation. Purity probing
-is limited to thirty-two functions of at most 128 bytes and thirty-two
+Metadata and successful/failed proofs are cached per invocation. Named
+convention JSON is shared across callees using the same convention; Swift
+receiver overlays and dynamic convention slots remain per-function. Purity
+probing is limited to thirty-two functions of at most 128 bytes and thirty-two
 instructions per invocation. Hitting the limit retains conservative output. No
 whole-program IR is built to obtain call summaries. Attribute edits refresh the
 editable metadata caches before the next decompilation.

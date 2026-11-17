@@ -2054,9 +2054,21 @@ export class Radare2Client implements Radare2Interface {
     }
     const info = this.getFunctionAt(addr);
     const dynamic = info?.addr === addr && info.callconv.startsWith("dyncc:");
-    const cc = this.cmdJson(
-      `${dynamic ? "afchj" : "afcrj"} @ 0x${addr.toString(16)}`,
-    );
+    const name = !dynamic && info?.addr === addr && info.callconv !== "unknown"
+      ? info.callconv
+      : undefined;
+    const shared = this.cache.namedConventionJson;
+    let cc;
+    if (name && shared.has(name)) {
+      cc = shared.get(name);
+    } else {
+      cc = this.cmdJson(
+        `${dynamic ? "afchj" : "afcrj"} @ 0x${addr.toString(16)}`,
+      );
+      // afcrj reads the named convention database. Receiver overlays below
+      // remain per-function, and afchj's prototype-dependent slots never share.
+      if (name) shared.set(name, cc);
+    }
     const result: FunctionConvention | null = cc && Array.isArray(cc.args)
       ? {
         ret: typeof cc.ret === "string" ? cc.ret : undefined,
