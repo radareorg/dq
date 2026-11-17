@@ -12,7 +12,7 @@
 #
 # See README.md in this directory for the YAML spec format.
 
-.PHONY: all test unit integration script-build script-types vala-runtime rust-runtime go-runtime bpf-runtime loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime inline-runtime show update add bins check-r2 clean
+.PHONY: all test unit integration script-build script-types vala-runtime rust-runtime go-runtime bpf-runtime loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime inline-runtime attributes-runtime show update add bins check-r2 clean
 
 DENO ?= deno
 R2 ?= r2

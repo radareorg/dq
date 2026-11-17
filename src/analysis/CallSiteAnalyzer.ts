@@ -451,7 +451,9 @@ export class CallSiteAnalyzer {
       if (consumed.size > 0) recovered.consumedAddrs = [...consumed];
     }
     this.completeCoreFoundationVarargs(callInst, idx, target, recovered);
-    if (callInst.callSummary?.variadicOnStack) {
+    // objc_msgSend's C ellipsis describes arbitrary method signatures, not
+    // Darwin C varargs: selector arguments still occupy ordinary ABI slots.
+    if (callInst.callSummary?.variadicOnStack && !messageInfo) {
       const fixed = this.ctx.callArgRecovery.calleeFixedArity(callInst);
       if (fixed !== undefined && recovered.args.length >= fixed) {
         const spills = this.collectVarargSpills(idx);

@@ -13,6 +13,7 @@ import {
 import { GlobalConfig } from "../utils/Config.ts";
 import { isFunctionAddress } from "./LineAddresses.ts";
 import { IntegerC } from "./IntegerC.ts";
+import { cFunctionAttributes } from "./FunctionAttributes.ts";
 import { formatHintedInteger } from "../ir/IntegerFormat.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
@@ -98,7 +99,10 @@ export class CCodeGenerator implements CodeGenerator {
     const params = sig.parameters
       .map((p) => this.parameterDeclaration(p.type.name, p.name))
       .join(", ");
-    let out = `${retType} ${this.cIdentifier(fn.name)}(${params}) {\n`;
+    const attributes = cFunctionAttributes(fn);
+    let out = `${attributes.prefix}${retType} ${
+      this.cIdentifier(fn.name)
+    }(${params}) {${attributes.notes ? ` /* ${attributes.notes} */` : ""}\n`;
 
     // Body
     out += this.generateBlock(fn.body, 1);
@@ -140,13 +144,15 @@ export class CCodeGenerator implements CodeGenerator {
     }
     const [start] = fn.addrRange;
     const lines = code.replace(/\n$/, "").split("\n");
+    let sawStatement = false;
     const addrs = lines.map((line, i) => {
       const tag = ADDR_TAG.exec(line);
       if (!tag) {
-        return i === 0 || i === lines.length - 1
+        return !sawStatement || i === lines.length - 1
           ? start || undefined
           : undefined;
       }
+      sawStatement = true;
       const addr = parseInt(tag[1], 16);
       return isFunctionAddress(fn, addr) ? addr : undefined;
     });

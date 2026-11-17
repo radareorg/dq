@@ -39,6 +39,10 @@ import {
 } from "../semantics/SwiftInterop.ts";
 import { swiftSourceType } from "../semantics/SwiftTypes.ts";
 import {
+  functionAttributeNotes,
+  variadicParameterName,
+} from "./FunctionAttributes.ts";
+import {
   humanizeSymbolName,
   isRegisterCallTarget,
 } from "../utils/SymbolName.ts";
@@ -64,7 +68,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
     )
       .map((p) =>
         p.name === "..."
-          ? "_ arguments: CVarArg..."
+          ? `_ ${variadicParameterName(fn)}: CVarArg...`
           : `_ ${p.name}: ${swiftSourceType(p.type.name)}`
       )
       .join(", ");
@@ -75,7 +79,18 @@ export class SwiftCodeGenerator implements CodeGenerator {
     const retSuffix = ret === "Void" ? "" : ` -> ${ret}`;
     const name = this.symbolName(fn.name);
     const member = fn.receiver ? name.split(".").at(-1)! : name;
-    let out = `${
+    const notes = functionAttributeNotes(fn, [
+      "noreturn",
+      "static",
+      "variadic",
+      ...(fn.receiver ? ["method"] : []),
+      ...(!fn.attributes.naked && !fn.attributes.interrupt ? ["inline"] : []),
+    ]);
+    let out = notes ? `// ${notes}\n` : "";
+    if (
+      fn.attributes.inline && !fn.attributes.naked && !fn.attributes.interrupt
+    ) out += "@inline(__always)\n";
+    out += `${
       fn.attributes.static && !fn.receiver ? "private " : ""
     }func ${member}(${params})${retSuffix} {\n`;
     out += this.generateBlock(fn.body, 1);

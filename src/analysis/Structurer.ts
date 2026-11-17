@@ -198,19 +198,20 @@ export class Structurer {
     this.currentBasicBlocks = irf.basicBlocks;
     const cc = (this.r2 as any)?.getCallConventionRegs?.(irf.addr);
     this.currentFunctionReturnStorage = irf.returnRegister ?? cc?.ret;
-    if (cc && (cc.args?.length || cc.self)) {
+    if (cc) {
       this.callArgRecovery.archModel().applyCallingConvention(
         cc.args || [],
         cc.ret,
         cc.self,
+        cc.rets,
       );
-    } else if (
+    }
+    if (
       cc && Array.isArray(cc.args) && cc.args.length === 0 &&
-      this.callArgRecovery.usesStackArguments()
+      (irf.callingConvention?.name.startsWith("dyncc:") ||
+        this.callArgRecovery.usesStackArguments())
     ) {
-      // r2's convention facts are authoritative: cdecl/stdcall pass every
-      // argument on the stack, so the register-profile A-slot defaults must
-      // not drive register-argument scanning.
+      // Explicit dynamic slots and stack conventions override profile defaults.
       this.callArgRecovery.archModel().clearArgumentRegisters();
     }
 
@@ -269,6 +270,7 @@ export class Structurer {
     fnNode.isAsync = irf.isAsync === true;
     fnNode.attributes = irf.attributes;
     fnNode.summary = irf.summary;
+    fnNode.callingConvention = irf.callingConvention;
     fnNode.receiver = irf.receiver;
     fnNode.isGenerator = irf.isGenerator === true;
 

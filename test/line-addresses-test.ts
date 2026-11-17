@@ -12,6 +12,7 @@ import {
   ReturnNode,
 } from "../src/ast/HighLevelAST.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
+import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 
 const call = new ExprStmtNode(
   [0x1010, 0x1014],
@@ -58,6 +59,16 @@ for (
   if (result.addrs.length !== lines.length || result.addrs[0] !== 0x1000) {
     throw Error("line origin table is misaligned");
   }
+}
+fn.attributes = functionAttributes("I");
+const annotated = generateLocatedFunction(new RustCodeGenerator(), fn);
+const declaration = annotated.code.split("\n").findIndex((line) =>
+  line.startsWith("fn ")
+);
+if (annotated.addrs[declaration] !== 0x1000 || annotated.addrs[0] !== 0x1000) {
+  throw Error(
+    "declaration attributes displaced the function's source location",
+  );
 }
 fn.addrRange = [0, 0x30];
 call.addrRange = [0, 4];

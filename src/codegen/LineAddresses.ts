@@ -34,13 +34,15 @@ export function generateLocatedFunction(
   }
   const [start] = fn.addrRange;
   const lines = tagged.replace(/\n$/, "").split("\n");
+  let sawStatement = false;
   const addrs = lines.map((line, index) => {
     const tags = [...line.matchAll(/\x01([0-9a-f]+)\x02/g)];
     if (tags.length) {
+      sawStatement = true;
       const address = parseInt(tags.at(-1)![1], 16);
       return isFunctionAddress(fn, address) ? address : undefined;
     }
-    return index === 0 || index === lines.length - 1 ? start : undefined;
+    return !sawStatement || index === lines.length - 1 ? start : undefined;
   });
   return {
     code:

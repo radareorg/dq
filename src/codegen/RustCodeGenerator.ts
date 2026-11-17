@@ -1,5 +1,6 @@
 import type { CodeGenerator } from "./codegen.ts";
 import { renderCallCallee } from "./codegen.ts";
+import { functionAttributeNotes } from "./FunctionAttributes.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -58,7 +59,9 @@ export class RustCodeGenerator implements CodeGenerator {
     const path = rustSymbolName(fn.name);
     this.currentCrate = path.includes("::") ? path.split("::")[0] : "";
     const sig = fn.signature;
-    const ret = rustSourceType(sig.returnType.name);
+    const ret = fn.attributes.noreturn || fn.summary?.doesNotReturn
+      ? "!"
+      : rustSourceType(sig.returnType.name);
     this.returnType = ret;
     this.variableTypes.clear();
     for (const p of sig.parameters) {
@@ -79,9 +82,11 @@ export class RustCodeGenerator implements CodeGenerator {
         rustSourceType(p.type.name)
       }`
     ).join(", ");
-    return `fn ${this.symbol(fn.name)}(${parameters})${
-      ret === "()" ? "" : ` -> ${ret}`
-    } {\n${this.generateBlock(fn.body, 1)}}\n`;
+    const notes = functionAttributeNotes(fn, ["noreturn", "inline", "static"]);
+    return (fn.attributes.inline ? "#[inline]\n" : "") +
+      `fn ${this.symbol(fn.name)}(${parameters})${
+        ret === "()" ? "" : ` -> ${ret}`
+      } {${notes ? ` // ${notes}` : ""}\n${this.generateBlock(fn.body, 1)}}\n`;
   }
 
   generateBlock(block: BlockNode, indentLevel: number): string {

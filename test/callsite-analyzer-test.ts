@@ -204,6 +204,40 @@ function analyzer(
   );
 }
 
+{
+  const invoke = call(0x5010, "sym.imp.objc_msgSend");
+  invoke.callSummary = {
+    address: 0x6000,
+    name: "objc_msgSend",
+    attributes: functionAttributes("V"),
+    variadic: true,
+    variadicOnStack: true,
+    doesNotReturn: false,
+  };
+  const instructions = [
+    assignReg(0x5000, "x0", numberConst(1)),
+    assignReg(0x5004, "x1", stringConst("setObject:forKey:")),
+    assignReg(0x5008, "x2", numberConst(7)),
+    assignReg(0x500c, "x3", numberConst(8)),
+    invoke,
+  ];
+  const recovered = analyzer(instructions, undefined, {
+    ...arm64R2,
+    getCallableSignature: () => ({
+      return: "void *",
+      args: [{ name: "self", type: "void *" }, {
+        name: "selector",
+        type: "void *",
+      }, { name: "...", type: "" }],
+    }),
+  }).recoverCallArgs(invoke);
+  assert(
+    "Objective-C dispatch ellipsis keeps selector arguments in registers",
+    recovered.args.length === 4 && (recovered.args[2] as any).value === 7 &&
+      (recovered.args[3] as any).value === 8,
+  );
+}
+
 const mixedParams = [
   { name: "env", storage: "x0" },
   { name: "receiver", storage: "x1" },

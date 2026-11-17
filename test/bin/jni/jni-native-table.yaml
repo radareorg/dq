@@ -4,6 +4,6 @@ function: "0x1764"
 # radare2's generated name hash is an implementation detail.
 status: ok
 checks:
-  - matches: '^jobject\s+jni_overloaded_[0-9a-f]+\s*\(JNIEnv \* env, jobject receiver, jintArray arg0, jstring arg1\)'
+  - matches: '^(?:__attribute__\(\(pure\)\)\s+)?jobject\s+jni_overloaded_[0-9a-f]+\s*\(JNIEnv \* env, jobject receiver, jintArray arg0, jstring arg1\)'
   - has: "return arg1;"
   - lacks-match: '\bint64_t\s+arg[0-9]'

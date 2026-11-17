@@ -52,6 +52,30 @@ const exprMapper = new ExprMapper({
   getArgRegisters: () => callArgRecovery.getArgRegisters(),
 });
 
+for (const ret of ["void", "int"]) {
+  const node = new InstructionMapper({
+    r2: { getFunctionType: () => ({ ret, args: [] }) } as any,
+    currentInsts,
+    exprMapper,
+    callArgRecovery,
+    callSiteFacts: new Map([[call.addr, {
+      addr: call.addr,
+      target: "tick",
+      args: [],
+      confidence: "high",
+      provenance: ["signature"],
+      returnStorage: "x2",
+    }]]),
+  }).mapInstruction(call) as ExprStmtNode;
+  const result = node.expr as CallExpr;
+  assert(
+    `explicit result slot respects the ${ret} prototype`,
+    ret === "void"
+      ? result.returnStorage === undefined
+      : result.returnStorage === "x2",
+  );
+}
+
 for (const isGo of [false, true]) {
   const panic = new IRInstruction(0x1010, 0x1014, IROpcode.Call, []);
   const node = new InstructionMapper({

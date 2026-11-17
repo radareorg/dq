@@ -15,6 +15,7 @@ import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import type { R2Pipe } from "../src/r2pipe.ts";
 import { Logger } from "../src/utils/Logger.ts";
+import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 
 Logger.setLevel("error");
 
@@ -50,6 +51,20 @@ const fn = new FunctionNode(
 
 new R2Exporter(r2).exportFunction(fn);
 const countBeforeTuple = cmds.length;
+for (const attributes of ["K", "Q"]) {
+  const custom = new FunctionNode(
+    fn.addrRange,
+    "custom",
+    fn.signature,
+    new BlockNode(fn.addrRange),
+  );
+  custom.attributes = functionAttributes(attributes);
+  new R2Exporter(r2).exportFunction(custom);
+}
+assert(
+  "custom machine frames are not overwritten by inferred C signatures",
+  cmds.length === countBeforeTuple,
+);
 new R2Exporter(r2).exportFunction(
   new FunctionNode(fn.addrRange, "go.pair", {
     ...fn.signature,

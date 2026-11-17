@@ -270,14 +270,17 @@ export class IRBuilder {
     // Argument/return registers of THIS function's calling convention
     // (afcrj), not the drpj default-convention aliases.
     const cc = (this.r2 as any).getCallConventionRegs?.(addr);
+    if (cc) fn.callingConvention = { name: info.callconv ?? "unknown", ...cc };
     fn.returnRegister = signature?.reflowReturnRegister ?? cc?.ret;
-    // Apply for self-only conventions too (getters/setters take no afcrj
-    // args but still receive self in x20).
-    if (cc && (cc.args?.length || cc.self)) {
+    if (cc) {
+      if (info.callconv?.startsWith("dyncc:") && !cc.args.length) {
+        this.arch.clearArgumentRegisters();
+      }
       this.arch.applyCallingConvention(
         cc.args || [],
         cc.ret,
         cc.self,
+        cc.rets,
       );
     }
 
@@ -1061,6 +1064,30 @@ export class IRBuilder {
     if (targetAddr === undefined) return;
     const cpp = this.r2.getCPlusPlusFunctionAt?.(targetAddr);
     inst.callSummary = this.r2.getFunctionSummary?.(targetAddr);
+    if (inst.callSummary && !inst.callStorage) {
+      const convention = this.r2.getCallConventionRegs?.(targetAddr);
+      if (convention) {
+        inst.callStorage = {
+          argumentRegisters: [
+            ...convention.args,
+            ...(convention.self && !convention.args.includes(convention.self)
+              ? [convention.self]
+              : []),
+          ],
+          // Named conventions describe the ordinary integer slot. Typed FP
+          // results still select their register bank from the prototype.
+          returnRegister: this.r2.getFunctionAt?.(targetAddr)?.callconv
+              ?.startsWith("dyncc:") ||
+              convention.ret &&
+                !this.arch.isPrimaryReturnRegister(convention.ret)
+            ? convention.ret
+            : undefined,
+          ...(inst.callSummary.attributes.interrupt
+            ? { preservedRegisters: [] }
+            : {}),
+        };
+      }
+    }
     const target = inst.callSummary?.forwardTarget?.name ??
       this.r2.getJavaMethodAt?.(targetAddr) ??
       this.r2.getCSharpMethodAt?.(targetAddr) ??

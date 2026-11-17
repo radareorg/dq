@@ -56,7 +56,12 @@ export class R2Exporter {
   exportFunction(fn: FunctionNode): void {
     // Source tuples and aggregate ABI parameters cannot be expressed by afs's
     // single-result C prototype. Keep radare2's machine signature intact.
-    if (fn.signature.returnTypes !== undefined) return;
+    if (
+      fn.signature.returnTypes !== undefined || fn.receiver ||
+      fn.attributes.naked || fn.attributes.interrupt ||
+      fn.callingConvention?.name.startsWith("dyncc:") ||
+      fn.attributes.thunk && fn.summary?.variadic
+    ) return;
     const entry = fn.addrRange[0];
     const addrHex = `0x${entry.toString(16)}`;
 
@@ -75,7 +80,9 @@ export class R2Exporter {
     if (this.r2.setFunctionSignature) {
       this.r2.setFunctionSignature(entry, signature);
     } else {
-      const args = signature.args.map((arg) => `${arg.type} ${arg.name}`).join(
+      const args = signature.args.map((arg) =>
+        arg.name === "..." ? "..." : `${arg.type} ${arg.name}`
+      ).join(
         ", ",
       );
       this.exec(`afs ${signature.ret} ${signature.name}(${args}) @ ${addrHex}`);
@@ -169,7 +176,7 @@ export class R2Exporter {
       ret: cType(sig.returnType?.name),
       args: (sig.parameters ?? []).map((arg) => ({
         name: arg.name,
-        type: cType(arg.type?.name),
+        type: arg.name === "..." ? "..." : cType(arg.type?.name),
       })),
     };
   }

@@ -4,6 +4,8 @@ import { Decompiler } from "../src/engine/Decompiler.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import { Logger } from "../src/utils/Logger.ts";
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
 
 Logger.setLevel("error");
@@ -25,7 +27,7 @@ const client = new Radare2Client(
           addr: 0x1000,
           size: 4,
           attrs: "PEM",
-          calltype: dynamic ? "dyncc:x0:!T20" : "arm64",
+          calltype: dynamic ? "dyncc::x0!Tx20!Ex21" : "arm64",
         }]);
       }
       if (
@@ -87,6 +89,12 @@ const client = new Radare2Client(
   }),
 );
 const cc = client.getCallConventionRegs(0x1000)!;
+const conventionArch = ArchModel.fromRegisterProfile();
+conventionArch.applyCallingConvention(["x0"], "x2", "x20", ["x2", "x3"]);
+assert(
+  "explicit multiword return slots replace the architecture defaults",
+  conventionArch.returnValueRegisters().join(",") === "x2,x3",
+);
 assert(
   "dyncc exposes dedicated receiver, error and return roles",
   cc.self === "x20" && cc.error === "x21" && cc.ret === "x0" &&
@@ -146,3 +154,75 @@ assert(
   "contiguous allocation does not imply Never or private linkage",
   !/Never|private/.test(new SwiftCodeGenerator().generateFunction(never)),
 );
+
+for (const dynamic of [false, true]) {
+  const caller = new IRBuilder({
+    getRegisterProfile: () => ({
+      alias_info: [{ role_str: "A0", reg: "x0" }, {
+        role_str: "R0",
+        reg: "x0",
+      }],
+      reg_info: ["x0", "x2", "pc"].map((name, i) => ({
+        name,
+        size: 64,
+        offset: i * 64,
+        type_str: "gpr",
+      })),
+    }),
+    getFunctionAt: (addr: number) => ({
+      addr,
+      name: "sample",
+      size: 8,
+      callconv: dynamic ? "dyncc::x2" : "arm64",
+    }),
+    getFunctionSignature: () => ({ ret: "float", args: [] }),
+    getFunctionSummary: (address: number) => ({
+      address,
+      name: "sample",
+      attributes: functionAttributes(""),
+      doesNotReturn: false,
+      variadic: false,
+    }),
+    getCallConventionRegs: () => ({
+      args: [],
+      ret: dynamic ? "x2" : "x0",
+      rets: dynamic ? ["x2", "x3"] : ["x0"],
+    }),
+    getFunctionCFG: () => ({
+      blocks: [{
+        addr: 0x1000,
+        size: 8,
+        succs: [],
+        ops: [{
+          addr: 0x1000,
+          size: 4,
+          type: "call",
+          jump: 0x2000,
+          opcode: "bl 0x2000",
+          esil: "0x2000,pc,=",
+        }, { addr: 0x1004, size: 4, type: "ret", opcode: "ret", esil: "" }],
+      }],
+    }),
+    getFunctionVars: () => [],
+    getComments: () => [],
+    getStrings: () => [],
+    getStructsJson: () => [],
+    getEnumsJson: () => ({}),
+  } as any).buildIRForFunctionAt(0x1000)!;
+  const call = caller.entryBlock.instructions.find((i) => i.isCall())!;
+  assert(
+    `callee result storage respects ${
+      dynamic ? "dynamic" : "named"
+    } conventions`,
+    dynamic
+      ? call.callStorage?.returnRegister === "x2"
+      : call.callStorage?.returnRegister === undefined,
+  );
+  if (dynamic) {
+    assert(
+      "zero-argument dynamic conventions retain multiple result slots",
+      caller.callingConvention?.args.length === 0 &&
+        caller.callingConvention.rets?.join(",") === "x2,x3",
+    );
+  }
+}

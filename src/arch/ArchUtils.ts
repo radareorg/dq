@@ -344,7 +344,12 @@ export class ArchModel {
    * calling convention (afcrj). The drpj A0..A7 aliases describe only the
    * DEFAULT convention; per-function conventions differ.
    */
-  applyCallingConvention(args: string[], ret?: string, self?: string): void {
+  applyCallingConvention(
+    args: string[],
+    ret?: string,
+    self?: string,
+    rets?: readonly string[],
+  ): void {
     if (args.length > 0) {
       this.argRegs = [...args];
     }
@@ -353,6 +358,13 @@ export class ArchModel {
       this.returnRegsByIndex.set(0, ret);
       this.primaryReturnRegs.clear();
       this.primaryReturnRegs.add(ret);
+    }
+    if (rets?.length) {
+      this.returnRegsByIndex.clear();
+      rets.forEach((register, index) => {
+        this.returnRegsByIndex.set(index, register);
+        this.returnRegs.add(register);
+      });
     }
     // Swift methods receive self in a dedicated register (x20) beyond
     // the plain argument registers; append so argument recovery sees it.

@@ -10,6 +10,7 @@ import type { AstNode, ExprNode } from "../ast/HighLevelAST.ts";
 import type { GoSignature } from "../semantics/GoMetadata.ts";
 import { NO_FUNCTION_ATTRIBUTES } from "../analysis/FunctionAttributes.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
+import type { FunctionConvention } from "../r2/RadareInterface.ts";
 //  INTERMEDIATE REPRESENTATION (IR) LAYER
 // -----------------------------------------------------------------------------
 //  Defines the core IR data structures: operands, expressions, instructions,
@@ -600,6 +601,7 @@ export interface IRExceptionHandler {
 export class IRFunction {
   attributes = NO_FUNCTION_ATTRIBUTES;
   summary?: FunctionSummary;
+  callingConvention?: FunctionConvention & { name: string };
   receiver?: { name: string; storage: string; owner: string };
   sourceRegisters?: ReadonlyMap<number, ReadonlyMap<string, ExprNode>>;
   goSignature?: GoSignature;

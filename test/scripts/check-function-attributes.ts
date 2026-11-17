@@ -1,5 +1,19 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
 // Exercise current r2 attributes without rebuilding any committed fixture.
+import { functionAttributes } from "../../src/analysis/FunctionAttributes.ts";
+import {
+  AssignmentNode,
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+  FunctionNode,
+  MemberAccessExpr,
+  ReturnNode,
+  VarRefExpr,
+} from "../../src/ast/HighLevelAST.ts";
+import { CCodeGenerator } from "../../src/codegen/CCodeGenerator.ts";
+import { SwiftCodeGenerator } from "../../src/codegen/SwiftCodeGenerator.ts";
 const plugin = new URL("../../reflow.r2.js", import.meta.url).pathname;
 const directory = await Deno.makeTempDir({ prefix: "reflow-attributes-" });
 async function run(command: string, args: string[]): Promise<string> {
@@ -120,6 +134,100 @@ try {
   assert(
     "writes through an argument block pure-call elimination",
     writes.includes("leaf("),
+  );
+  const range: [number, number] = [0, 1];
+  const startup = new FunctionNode(
+    range,
+    "on_start",
+    { returnType: { name: "void" }, parameters: [] } as any,
+    new BlockNode(range, [
+      new AssignmentNode(
+        range,
+        new VarRefExpr(range, "counter"),
+        new ConstExpr(range, 5),
+      ),
+    ]),
+  );
+  startup.attributes = functionAttributes("SC");
+  const shutdown = new FunctionNode(
+    range,
+    "on_exit",
+    startup.signature,
+    new BlockNode(range, [
+      new ExprStmtNode(
+        range,
+        new CallExpr(range, "puts", [new ConstExpr(range, "finished")]),
+      ),
+    ]),
+  );
+  shutdown.attributes = functionAttributes("SD");
+  const annotated = `${directory}/annotations.c`;
+  await Deno.writeTextFile(
+    annotated,
+    `#include <stdint.h>\n#include <stdio.h>\nstatic int counter;\n${
+      new CCodeGenerator().generateFunction(startup)
+    }${
+      new CCodeGenerator().generateFunction(shutdown)
+    }int main(void) { return counter != 5; }\n`,
+  );
+  await run(Deno.env.get("CC") || "cc", [
+    "-std=c11",
+    annotated,
+    "-o",
+    executable,
+  ]);
+  assert(
+    "C constructor and destructor annotations execute at process boundaries",
+    (await run(executable, [])).trim() === "finished",
+  );
+  const getter = new FunctionNode(
+    range,
+    "Widget.read",
+    {
+      returnType: { name: "int" },
+      parameters: [{
+        name: "self",
+        storage: "x20",
+        type: { name: "Widget *" },
+      }],
+    } as any,
+    new BlockNode(range, [
+      new ReturnNode(
+        range,
+        new MemberAccessExpr(range, new VarRefExpr(range, "self"), "value"),
+      ),
+    ]),
+  );
+  getter.receiver = { name: "self", storage: "x20", owner: "Widget" };
+  getter.attributes = functionAttributes("M");
+  const never = new FunctionNode(
+    range,
+    "stop",
+    { returnType: { name: "int" }, parameters: [] } as any,
+    new BlockNode(range, [
+      new ExprStmtNode(range, new CallExpr(range, "fatalError", [])),
+    ]),
+  );
+  never.attributes = functionAttributes("NIS");
+  const swift = `${directory}/attributes.swift`;
+  await Deno.writeTextFile(
+    swift,
+    `struct Widget { var value: Int32 }\n${
+      new SwiftCodeGenerator().generateFunction(getter)
+    }${
+      new SwiftCodeGenerator().generateFunction(never)
+    }if Widget(value: 7).read() != 7 { fatalError() }\n`,
+  );
+  await run(Deno.env.get("SWIFTC") || "swiftc", [
+    "-module-cache-path",
+    `${directory}/swift-modules`,
+    swift,
+    "-o",
+    executable,
+  ]);
+  await run(executable, []);
+  console.log(
+    "PASS Swift receiver extensions, inline and Never annotations compile and execute",
   );
 } finally {
   await Deno.remove(directory, { recursive: true });

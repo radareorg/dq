@@ -9,6 +9,7 @@
 import { Addr, type TypeInfo } from "../ir/IR.ts";
 import { NO_FUNCTION_ATTRIBUTES } from "../analysis/FunctionAttributes.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
+import type { FunctionConvention } from "../r2/RadareInterface.ts";
 import type {
   AddressSemantics,
   IntegerSemantics,
@@ -144,6 +145,7 @@ export class ProgramNode extends AstNode {
 export class FunctionNode extends AstNode {
   attributes = NO_FUNCTION_ATTRIBUTES;
   summary?: FunctionSummary;
+  callingConvention?: FunctionConvention & { name: string };
   receiver?: { name: string; storage: string; owner: string };
   readonly kind = AstKind.Function;
   /** Callee body ranges retained by call expansion, for source locations. */

@@ -481,10 +481,15 @@ export class Radare2Client implements Radare2Interface {
       current.args.length === signature.args.length &&
       current.args.every((arg: any, index: number) =>
         arg?.name === signature.args[index].name &&
-        sameCType(arg?.type, signature.args[index].type)
+        (isVariadicParameter(arg) &&
+            isVariadicParameter(signature.args[index]) ||
+          sameCType(arg?.type, signature.args[index].type))
       )
     ) return;
-    const args = signature.args.map((arg) => `${arg.type} ${arg.name}`).join(
+    const original = this.getFunctionAt(addr);
+    const args = signature.args.map((arg) =>
+      arg.name === "..." ? "..." : `${arg.type} ${arg.name}`
+    ).join(
       ", ",
     );
     this.updateMetadata(
@@ -492,6 +497,25 @@ export class Radare2Client implements Radare2Interface {
         addr.toString(16)
       }`,
     );
+    const updated = this.getFunctionAt(addr);
+    if (
+      original?.callconv && original.callconv !== "unknown" &&
+      original.callconv !== updated?.callconv &&
+      /^[A-Za-z0-9_:.!+*,\[\]-]+$/.test(original.callconv)
+    ) {
+      this.updateMetadata(`afc ${original.callconv} @ 0x${addr.toString(16)}`);
+    }
+    const writable = (raw: string) =>
+      [...raw].filter((letter) => "NITLSCDKQ".includes(letter)).sort().join("");
+    if (
+      original?.attributes &&
+      writable(original.attributes.raw) !==
+        writable(updated?.attributes?.raw ?? "")
+    ) {
+      this.updateMetadata(
+        `afia= ${writable(original.attributes.raw)} @ 0x${addr.toString(16)}`,
+      );
+    }
   }
 
   setFunctionVariableType(addr: number, name: string, type: string): void {
@@ -1218,10 +1242,13 @@ export class Radare2Client implements Radare2Interface {
       ),
     );
     const summary = this.getFunctionSummary(addr);
-    if (summary?.forwardTarget && result?.reflowExactSignature !== true) {
+    if (
+      (summary?.forwardTarget || summary?.attributes.library) &&
+      result?.reflowExactSignature !== true
+    ) {
       const target = summary.forwardTarget;
-      const prototype = target.address === undefined
-        ? this.getFunctionType(target.name)
+      const prototype = !target || target.address === undefined
+        ? this.getFunctionType(target?.name ?? summary.name)
         : this.getFunctionSignature(target.address);
       const ret = prototype?.ret ?? prototype?.return;
       if (typeof ret === "string" && Array.isArray(prototype.args)) {

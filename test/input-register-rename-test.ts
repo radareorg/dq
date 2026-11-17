@@ -37,6 +37,23 @@ const arch = ArchModel.fromRegisterProfile({
   ],
 });
 
+{
+  const methodArch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "A0", reg: "x0" }],
+    reg_info: [{ name: "x0", size: 64, offset: 0 }],
+  });
+  methodArch.applyCallingConvention(["x0"], "x0", "x0");
+  const receiver = new VarRefExpr([0, 0], "x0");
+  new AstFixup().renameInputRegisters([new ReturnNode([0, 0], receiver)], [{
+    name: "this",
+    storage: "x0",
+  }], methodArch);
+  assert(
+    "explicit source receiver names outrank generic convention roles",
+    receiver.name === "this",
+  );
+}
+
 const inputBase = new VarRefExpr([0, 0], "x0");
 const callResult = new VarRefExpr([0, 0], "x0");
 const stmts = [

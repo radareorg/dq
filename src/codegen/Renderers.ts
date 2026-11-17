@@ -20,6 +20,7 @@ import type { Radare2Client } from "../r2/Radare2Client.ts";
 import type { ValaBindings } from "../semantics/ValaBindings.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import { Logger } from "../utils/Logger.ts";
+import { functionAttributeNotes } from "./FunctionAttributes.ts";
 
 const ALIASES = new Map([
   ["c++", "cpp"],
@@ -106,5 +107,22 @@ export function createRenderer(
       `Unknown language '${language}', falling back to C`,
     );
   }
-  return (create ?? RENDERERS.c)(humanize, client, bindings);
+  const renderer = (create ?? RENDERERS.c)(humanize, client, bindings);
+  if (
+    !["c", "cpp", "objc", "swift", "rust", "python", "json", "sexp"].includes(
+      lang,
+    ) && create
+  ) {
+    const generate = renderer.generateFunction.bind(renderer);
+    renderer.generateFunction = (fn) => {
+      const notes = functionAttributeNotes(fn);
+      const code = generate(fn);
+      if (!notes) return code;
+      const newline = code.indexOf("\n");
+      return newline < 0
+        ? `${code} // ${notes}`
+        : `${code.slice(0, newline)} // ${notes}${code.slice(newline)}`;
+    };
+  }
+  return renderer;
 }

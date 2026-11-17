@@ -30,6 +30,7 @@ import {
   cPlusPlusQualifiedName,
 } from "../semantics/CPlusPlusTypes.ts";
 import { CCodeGenerator } from "./CCodeGenerator.ts";
+import { cFunctionAttributes } from "./FunctionAttributes.ts";
 
 export class CPlusPlusCodeGenerator extends CCodeGenerator {
   private aliases = new Map<string, string>();
@@ -107,7 +108,10 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     const qualifiers = method?.isConst ? " const" : "";
     let output = "";
     if (fn.annotation) output += `// ${this.singleLine(fn.annotation)}\n`;
-    output += `${returnType}${name}(${params.join(", ")})${qualifiers} {\n`;
+    const attributes = cFunctionAttributes(fn, true, !!method?.owner);
+    output += `${attributes.prefix}${returnType}${name}(${
+      params.join(", ")
+    })${qualifiers} {${attributes.notes ? ` /* ${attributes.notes} */` : ""}\n`;
     output += this.generateBlock(fn.body, 1);
     output += "}\n";
     return output;

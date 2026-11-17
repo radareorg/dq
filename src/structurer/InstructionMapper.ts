@@ -1139,7 +1139,10 @@ export class InstructionMapper {
       callNode.doesNotReturn = true;
       callNode.typeInfo = new TypeInfo("void", 0);
     }
-    if (fact?.returnStorage) callNode.returnStorage = fact.returnStorage;
+    // An ABI result slot does not imply a value when the prototype says void.
+    if (callNode.typeInfo?.name === "void") {
+      callNode.returnStorage = undefined;
+    } else if (fact?.returnStorage) callNode.returnStorage = fact.returnStorage;
     if (fact) fact.returnValue = callNode;
     return callNode;
   }

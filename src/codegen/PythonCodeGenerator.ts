@@ -8,6 +8,10 @@ import {
 import { formatHintedInteger } from "../ir/IntegerFormat.ts";
 import { walkAst } from "../ast/AstTraversal.ts";
 import {
+  functionAttributeNotes,
+  variadicParameterName,
+} from "./FunctionAttributes.ts";
+import {
   ArrayAccessExpr,
   AssignmentNode,
   AstKind,
@@ -85,8 +89,14 @@ export class PythonCodeGenerator implements CodeGenerator {
     this.names.clear();
     this.nextTemp = 0;
     this.reserveNames(fn);
-    const params = fn.signature.parameters.map((p) => p.name).join(", ");
-    let out = `def ${fn.name}(${params}):\n`;
+    const params = fn.signature.parameters.map((p) =>
+      p.name === "..." ? `*${variadicParameterName(fn)}` : p.name
+    ).join(", ");
+    const never = fn.attributes.noreturn || fn.summary?.doesNotReturn;
+    const notes = functionAttributeNotes(fn, ["noreturn", "variadic"]);
+    let out = (never ? "from typing import NoReturn\n" : "") +
+      (notes ? `# ${notes}\n` : "") +
+      `def ${fn.name}(${params})${never ? " -> NoReturn" : ""}:\n`;
     const body = this.generateBlock(fn.body, 1);
     if (body.trim().length === 0) {
       out += `${" ".repeat(this.indent)}pass\n`;
