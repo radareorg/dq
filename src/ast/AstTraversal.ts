@@ -265,9 +265,12 @@ export function containsCall(
 export function containsObservableEffect(
   root: AstNode | readonly AstNode[] | undefined,
 ): boolean {
-  return someAst(root, (node) =>
-    node instanceof CallExpr ||
-    node instanceof MemExpr && !!node.hardwareRegister);
+  return someAst(
+    root,
+    (node) =>
+      node instanceof CallExpr && !node.functionSummary?.effects ||
+      node instanceof MemExpr && !!node.hardwareRegister,
+  );
 }
 
 /** Address expression stored through by a dereference-shaped assignment. */

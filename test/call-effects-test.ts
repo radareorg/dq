@@ -1,0 +1,269 @@
+import {
+  eliminateUnusedPureCalls,
+  verifyPureLeaf,
+} from "../src/analysis/CallEffects.ts";
+import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import {
+  BlockNode,
+  CallExpr,
+  ExprStmtNode,
+  FunctionNode,
+} from "../src/ast/HighLevelAST.ts";
+import { containsObservableEffect } from "../src/ast/AstTraversal.ts";
+import {
+  AssignExpression,
+  ConstantExpression,
+  IRConstant,
+  IRFunction,
+  IRInstruction,
+  IRMemoryRef,
+  IROpcode,
+  IRRegister,
+  MemoryExpression,
+  RegisterExpression,
+} from "../src/ir/IR.ts";
+import { MemoryLiftingPass } from "../src/passes/MemoryLiftingPass.ts";
+import { ConstPropPass } from "../src/passes/ConstPropPass.ts";
+import { MetadataContext } from "../src/r2/MetadataContext.ts";
+import { Radare2Client } from "../src/r2/Radare2Client.ts";
+import { Logger } from "../src/utils/Logger.ts";
+Logger.setLevel("error");
+function assert(name: string, okay: boolean): void {
+  if (!okay) throw Error(name);
+  console.log(`PASS ${name}`);
+}
+const profile = {
+  alias_info: [{ role_str: "A0", reg: "rdi" }, { role_str: "R0", reg: "rax" }, {
+    role_str: "SP",
+    reg: "rsp",
+  }, { role_str: "BP", reg: "rbp" }],
+  reg_info: ["rax", "rdi", "rdx", "rbx", "rsp", "rbp", "rip"].map((
+    name,
+    i,
+  ) => ({ name, size: 64, offset: i * 64, type_str: "gpr" })),
+};
+const arch = ArchModel.fromRegisterProfile(profile);
+const cc = { args: ["rdi"], ret: "rax" };
+const cfg = (type = "lea", esil = "3,rdi,+,rax,=") => ({
+  blocks: [{
+    addr: 0x1000,
+    size: 8,
+    succs: [],
+    ops: [{ addr: 0x1000, size: 4, type, esil, opcode: "lea rax, [rdi + 3]" }, {
+      addr: 0x1004,
+      size: 1,
+      type: "ret",
+      esil: "",
+      opcode: "ret",
+    }],
+  }],
+});
+const effects = verifyPureLeaf(cfg(), arch, cc)!;
+assert(
+  "integer leaves prove no memory, throw or divergence effects",
+  effects?.memory === "none" && effects.returns && !effects.mayThrow,
+);
+for (
+  const [type, esil] of [
+    ["load", "rdi,[8],rax,="],
+    ["mov", "1,rdi,=[8]"],
+    ["mov", "rbx,rax,="],
+    ["mov", "1,rsp,="],
+    ["call", "0x2000,rip,="],
+    ["div", "rdi,0,/,rax,="],
+    ["mov", "unsupported,rax,="],
+  ]
+) {
+  assert(
+    `pure marker cannot authorize ${esil}`,
+    verifyPureLeaf(cfg(type, esil), arch, cc) === undefined,
+  );
+}
+const loop = cfg();
+loop.blocks[0].succs.push(0x1000);
+assert(
+  "looping functions cannot prove termination",
+  verifyPureLeaf(loop, arch, cc) === undefined,
+);
+const reg = (name: string) => new RegisterExpression(new IRRegister(name, 64));
+function memory(verified: boolean, registerValue = false) {
+  const fn = new IRFunction("memory", 0x1000);
+  const slot = () =>
+    new MemoryExpression(
+      new IRMemoryRef(new IRRegister("rbp", 64), -8, undefined, 1, 64),
+    );
+  fn.addInstruction(
+    new IRInstruction(
+      0x1000,
+      0x1004,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        slot(),
+        registerValue
+          ? reg("rdi")
+          : new ConstantExpression(new IRConstant(7, 64)),
+      ),
+    ),
+    0x1000,
+  );
+  const call = new IRInstruction(0x1004, 0x1008, IROpcode.Call);
+  call.callSummary = {
+    address: 0x2000,
+    name: "leaf",
+    attributes: functionAttributes("P"),
+    doesNotReturn: false,
+    variadic: false,
+    effects: verified ? effects : undefined,
+  };
+  fn.addInstruction(call, 0x1000);
+  const load = new IRInstruction(
+    0x1008,
+    0x100c,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(reg("rdx"), slot()),
+  );
+  fn.addInstruction(load, 0x1000);
+  new MemoryLiftingPass(arch).apply(fn);
+  return (load.expr as AssignExpression).src;
+}
+assert(
+  "verified calls preserve constant frame-slot facts",
+  memory(true) instanceof ConstantExpression,
+);
+assert(
+  "P without a proof remains a memory barrier",
+  memory(false) instanceof MemoryExpression,
+);
+assert(
+  "pure calls still clobber caller-saved source registers",
+  memory(true, true) instanceof MemoryExpression,
+);
+const constants = new IRFunction("clobbers", 0x3000);
+constants.addInstruction(
+  new IRInstruction(
+    0x3000,
+    0x3004,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      reg("rdi"),
+      new ConstantExpression(new IRConstant(7, 64)),
+    ),
+  ),
+  0x3000,
+);
+const pureCall = new IRInstruction(0x3004, 0x3008, IROpcode.Call);
+pureCall.callSummary = {
+  address: 0x2000,
+  name: "leaf",
+  attributes: functionAttributes("P"),
+  doesNotReturn: false,
+  variadic: false,
+  effects,
+};
+constants.addInstruction(pureCall, 0x3000);
+const readClobbered = new IRInstruction(
+  0x3008,
+  0x300c,
+  IROpcode.Assign,
+  [],
+  new AssignExpression(reg("rdx"), reg("rdi")),
+);
+constants.addInstruction(readClobbered, 0x3000);
+new ConstPropPass(arch).apply(constants);
+assert(
+  "constant propagation still kills caller-saved values at verified pure calls",
+  (readClobbered.expr as AssignExpression).src instanceof RegisterExpression,
+);
+const fn = new FunctionNode(
+  [0, 1],
+  "test",
+  { parameters: [], returnType: { name: "void" } } as any,
+  new BlockNode([0, 1]),
+);
+const argument = new CallExpr([0, 1], "observable", []);
+const discarded = new CallExpr([0, 1], "leaf", [argument]);
+discarded.functionSummary = {
+  address: 0x2000,
+  name: "leaf",
+  attributes: functionAttributes("P"),
+  doesNotReturn: false,
+  variadic: false,
+  effects,
+};
+fn.body.statements = [new ExprStmtNode([0, 1], discarded)];
+assert(
+  "a verified call retains observable argument evaluation",
+  containsObservableEffect(discarded),
+);
+eliminateUnusedPureCalls(fn);
+assert(
+  "discarding a pure result evaluates effectful arguments exactly once",
+  fn.body.statements.length === 1 &&
+    (fn.body.statements[0] as ExprStmtNode).expr === argument,
+);
+discarded.args = [];
+fn.body.statements = [new ExprStmtNode([0, 1], discarded)];
+eliminateUnusedPureCalls(fn);
+assert(
+  "an unused proven leaf call disappears",
+  fn.body.statements.length === 0,
+);
+discarded.functionSummary.effects = undefined;
+fn.body.statements = [new ExprStmtNode([0, 1], discarded)];
+eliminateUnusedPureCalls(fn);
+assert(
+  "an unverified pure marker never deletes a call",
+  fn.body.statements.length === 1,
+);
+
+const commands: string[] = [];
+const client = new Radare2Client(
+  new MetadataContext({
+    fload: () => "",
+    cmd(command) {
+      commands.push(command);
+      const addr = Number(command.match(/@ (0x[0-9a-f]+)/)?.[1]);
+      if (command.startsWith("afij")) {
+        return JSON.stringify([{
+          addr,
+          name: `leaf${addr}`,
+          size: 8,
+          attrs: "P",
+          calltype: "amd64",
+        }]);
+      }
+      if (command === "drpj") return JSON.stringify(profile);
+      if (command.startsWith("afcrj")) {
+        return JSON.stringify(cc);
+      }
+      if (command.startsWith("agfj")) {
+        return JSON.stringify([{
+          blocks: cfg().blocks.map((block) => ({
+            ...block,
+            addr,
+            ops: block.ops.map((op, i) => ({ ...op, addr: addr + i * 4 })),
+          })),
+        }]);
+      }
+      return "[]";
+    },
+  }),
+);
+assert(
+  "reported P is validated before publishing effects",
+  !!client.getFunctionSummary(0x1000)?.effects,
+);
+for (let i = 0; i < 100; i++) client.getFunctionSummary(0x1000);
+assert(
+  "pure effects are cached per function",
+  commands.filter((c) => c.startsWith("agfj")).length === 1,
+);
+for (let i = 0; i < 50; i++) client.getFunctionSummary(0x2000 + i * 16);
+assert(
+  "optional purity work has a fixed per-invocation probe budget",
+  commands.filter((c) => c.startsWith("agfj")).length === 32,
+);

@@ -103,7 +103,23 @@ try {
   assert(
     "attribute edits refresh nonreturning call continuations",
     (terminal.match(/return 7;/g) ?? []).length === 1 &&
-      (terminal.match(/stop\(/g) ?? []).length === 2,
+      (terminal.match(/stop\(/g) ?? []).length === 1,
+  );
+  const unused = await decompile(
+    "wx bf07000000e836000000b809000000c3;wx 8d4703c3 @ 0x40;af leaf @ 0x40;af caller @ 0;afs int leaf(int value) @ 0x40",
+    "pdq @ 0",
+  );
+  assert(
+    "unused verified pure arithmetic calls disappear",
+    !unused.includes("leaf(") && unused.includes("return 9;"),
+  );
+  const writes = await decompile(
+    "wx bf07000000e836000000b809000000c3;wx c70701000000b803000000c3 @ 0x40;af leaf @ 0x40;af caller @ 0;afs int leaf(int *value) @ 0x40",
+    "pdq @ 0",
+  );
+  assert(
+    "writes through an argument block pure-call elimination",
+    writes.includes("leaf("),
   );
 } finally {
   await Deno.remove(directory, { recursive: true });

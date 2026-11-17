@@ -26,6 +26,7 @@ class MetadataCache {
   functionInfo = new Map<number, any[]>();
   functionSummaries = new Map<number, FunctionSummary | undefined>();
   thunkTargets = new Map<number, ThunkTarget | undefined>();
+  pureEffectProbes = 0;
   rawSignatures = new Map<number, any>();
   mangledMap?: Map<number, string>;
   binLang?: string;

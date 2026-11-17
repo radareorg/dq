@@ -1,4 +1,5 @@
 import { recoverReadOnlyTables } from "../passes/ReadOnlyTablePass.ts";
+import { eliminateUnusedPureCalls } from "../analysis/CallEffects.ts";
 import { recoverGoRuntime } from "../semantics/GoRuntime.ts";
 import { finishGoValues, recoverGoValues } from "../semantics/GoRecovery.ts";
 import {
@@ -195,6 +196,9 @@ function transformFunction(
       : {}),
   });
   const astFn = structurer.structure(irFn, snapshots, loops);
+  if (GlobalConfig.getBoolean("deadcode") !== false) {
+    eliminateUnusedPureCalls(astFn);
+  }
   const context = {
     ir: irFn,
     ast: astFn,

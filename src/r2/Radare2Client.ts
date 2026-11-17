@@ -5,6 +5,7 @@ import {
 } from "../analysis/FunctionAttributes.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
+import { verifyPureLeaf } from "../analysis/CallEffects.ts";
 import { type ThunkTarget, transparentThunkTarget } from "../analysis/Thunk.ts";
 import {
   goHasAggregate,
@@ -285,6 +286,30 @@ export class Radare2Client implements Radare2Interface {
         }
         : undefined;
     cache.set(addr, summary);
+    // Bound optional body probes per invocation; failed proofs are cached too.
+    const a = summary?.attributes;
+    if (
+      a?.pure && !a.noreturn && !a.recursive && !a.naked && !a.interrupt &&
+      !a.thunk && !a.library && !a.variadic &&
+      info!.size > 0 && info!.size <= 128 &&
+      !info!.callconv.startsWith("dyncc:") && this.cache.pureEffectProbes < 32
+    ) {
+      this.cache.pureEffectProbes++;
+      try {
+        const cc = this.getCallConventionRegs(addr);
+        if (cc) {
+          summary!.effects = verifyPureLeaf(
+            this.getFunctionCFG(addr),
+            ArchModel.fromRegisterProfile(this.getRegisterProfile()),
+            cc,
+          );
+        }
+      } catch (error) {
+        this.log.debug(
+          `Cannot verify pure leaf 0x${addr.toString(16)}: ${error}`,
+        );
+      }
+    }
     // The installed snapshot breaks direct and mutual thunk cycles. Only a
     // fully resolved target can propagate semantic facts back to the wrapper.
     if (

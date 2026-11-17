@@ -1,6 +1,7 @@
 import type { FunctionAttributes } from "./FunctionAttributes.ts";
 import type { IRFunction } from "../ir/IR.ts";
 import type { ThunkTarget } from "./Thunk.ts";
+import type { VerifiedCallEffects } from "./CallEffects.ts";
 
 /** Address-bound facts shared by lifting, call recovery and rendering. */
 export interface FunctionSummary {
@@ -11,6 +12,7 @@ export interface FunctionSummary {
   variadic: boolean;
   variadicOnStack?: boolean;
   forwardTarget?: ThunkTarget;
+  effects?: VerifiedCallEffects;
 }
 
 /** Remove only normal continuations; handler entries remain independent roots. */
