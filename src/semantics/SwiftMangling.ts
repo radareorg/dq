@@ -29,8 +29,8 @@ export function swiftNameFromMangled(
   const body = swiftMangledBody(mangled);
   if (!body) return undefined;
 
-  const parts: string[] = [];
-  let i = 0;
+  const parts: string[] = body.startsWith("s") ? ["Swift"] : [];
+  let i = body.startsWith("s") ? 1 : 0;
   while (i < body.length) {
     const identifier = lengthPrefixedIdentifier(body, i);
     if (identifier) {

@@ -262,6 +262,7 @@ export class IRBuilder {
     );
     fn.javascriptVm = signature?.reflowJavaScriptVm;
     if (info.attributes) fn.attributes = info.attributes;
+    fn.summary = this.r2.getFunctionSummary?.(addr);
     fn.callsPreserveRegisters = this.isDalvik;
     fn.isAsync = signature?.reflowAsync === true;
     fn.isGenerator = signature?.reflowGenerator === true;
@@ -906,6 +907,35 @@ export class IRBuilder {
     // Post-process the IR to resolve memory references and control flow
     this.resolveFixedRegisterReads(fn);
     this.postProcessIR(fn);
+    if (fn.attributes.thunk) {
+      const last = [...fn.basicBlocks.values()].at(-1)?.instructions.at(-1);
+      // A variadic wrapper forwards an unknown register/stack tail. A C/Swift
+      // source call cannot express that forwarding without changing its ABI.
+      const forward =
+        !fn.summary?.variadic && signature?.reflowExactSignature === true
+          ? fn.summary?.forwardTarget
+          : undefined;
+      if (last?.opcode === IROpcode.Jmp && forward) {
+        last.tailCall = true;
+        last.callTarget = forward.name;
+        last.callTargetAddr = forward.address;
+        last.callSummary = forward.address === undefined
+          ? fn.summary
+          : this.r2.getFunctionSummary?.(forward.address);
+      } else if (
+        last?.expr instanceof AssignExpression &&
+        last.expr.dst instanceof RegisterExpression &&
+        this.arch.isProgramCounter(last.expr.dst.register.name)
+      ) {
+        last.expr = new SystemEffectExpression(
+          "control",
+          "indirect-jump",
+          "all",
+          [last.expr.src],
+        );
+        last.exprs = undefined;
+      }
+    }
     pruneNonReturningCalls(fn);
     if (!managedInstructions) recoverRegisterReturns(fn, this.arch);
     const returns = [...fn.basicBlocks.values()].flatMap((block) =>
@@ -1030,14 +1060,15 @@ export class IRBuilder {
       : undefined;
     if (targetAddr === undefined) return;
     const cpp = this.r2.getCPlusPlusFunctionAt?.(targetAddr);
-    const target = this.r2.getJavaMethodAt?.(targetAddr) ??
+    inst.callSummary = this.r2.getFunctionSummary?.(targetAddr);
+    const target = inst.callSummary?.forwardTarget?.name ??
+      this.r2.getJavaMethodAt?.(targetAddr) ??
       this.r2.getCSharpMethodAt?.(targetAddr) ??
       this.r2.getGoFunctionAt?.(targetAddr)?.name ??
       cpp?.qualifiedName ??
       this.r2.getNameAt?.(targetAddr);
     if (target) (inst as any).callTarget = target;
     (inst as any).callTargetAddr = targetAddr;
-    inst.callSummary = this.r2.getFunctionSummary?.(targetAddr);
     inst.conditionalCall = op.type === "ccall";
   }
 

@@ -268,6 +268,7 @@ export class Structurer {
     }
     fnNode.isAsync = irf.isAsync === true;
     fnNode.attributes = irf.attributes;
+    fnNode.summary = irf.summary;
     fnNode.receiver = irf.receiver;
     fnNode.isGenerator = irf.isGenerator === true;
 
@@ -745,7 +746,9 @@ export class Structurer {
     this.astFixup.removeUnreachableTrailingReturns(reduced);
     this.trace("removeUnreachableTrailingReturns", reduced);
     // Ensure return statement
-    if (!customFrame && !irf.attributes.noreturn) {
+    if (
+      !customFrame && !irf.attributes.noreturn && !irf.summary?.doesNotReturn
+    ) {
       this.astFixup.ensureReturn(reduced, end, sig.returnType);
     }
     this.trace("ensureReturn", reduced);
@@ -984,7 +987,8 @@ export class Structurer {
    * the opaque call) when either is missing, so it never guesses.
    */
   private resolveSwiftStateSetters(stmts: any[]): void {
-    const isSetterName = (f: string) => /wrappedValue.*s_?$/.test(f);
+    const isSetterName = (f: string) =>
+      /wrappedValue(?:.*s_?|\.setter)$/.test(f);
     const setterCall = (stmt: any): CallExpr | undefined => {
       const e = stmt?.kind === AstKind.ExprStmt
         ? (stmt as ExprStmtNode).expr

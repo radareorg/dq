@@ -18,12 +18,15 @@ DENO ?= deno
 R2 ?= r2
 PLUGIN ?= ../reflow.r2.js
 # CI tracks radare2 master; keep the local minimum in sync with its environment.
-R2_MIN_VERSION ?= 6.2.4
+R2_MIN_VERSION ?= 6.2.7
 FILTER ?=
 
 all: test
 
-test: check-r2 unit integration script-types loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime inline-runtime
+test: check-r2 unit integration script-types loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime inline-runtime attributes-runtime
+
+attributes-runtime: check-r2
+	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-function-attributes.ts
 
 inline-runtime: check-r2
 	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-inline.ts

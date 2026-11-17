@@ -920,7 +920,8 @@ export class AstFixup {
     indirect?: SwiftIndirectResult,
   ): void {
     const isGetter = (n: any): boolean =>
-      n?.kind === AstKind.Call && /wrappedValue.*g_?$/.test(String(n.func));
+      n?.kind === AstKind.Call &&
+      /wrappedValue(?:.*g_?|\.getter)$/.test(String(n.func));
     // A getter whose value is not consumed in place returned it through
     // memory (a generic wrappedValue getter): see connectIndirectGetter.
     const isBareGetter = (stmt: AstNode): boolean =>

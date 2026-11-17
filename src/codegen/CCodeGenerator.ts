@@ -112,6 +112,7 @@ export class CCodeGenerator implements CodeGenerator {
   }
 
   protected parameterDeclaration(type: string, name: string): string {
+    if (type === "..." || name === "...") return "...";
     const array = /^(.*?)(\[[\d\s]+\])$/.exec(type);
     if (array) return `${array[1].trim()} ${name}${array[2]}`;
     const codePointer = /\(\s*([*^]+)\s*\)/;

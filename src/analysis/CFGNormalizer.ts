@@ -4,6 +4,7 @@ import {
   CFGEdgeInfo,
   CFGProvenance,
   FunctionCFG,
+  FunctionInfo,
 } from "../r2/RadareInterface.ts";
 import {
   extractMnemonic,
@@ -15,6 +16,7 @@ import {
 
 export interface CFGInstructionSource {
   getOpsAt?(addr: number, count: number): any[];
+  getFunctionAt?(addr: number): Pick<FunctionInfo, "addr"> | undefined;
 }
 
 export class CFGNormalizer {
@@ -24,9 +26,13 @@ export class CFGNormalizer {
     const blocks = cfg.blocks.map((block) => this.cloneBlock(block));
     this.dropTrapGuards(blocks);
     this.materializeExceptionHandlers(blocks, cfg.exceptionHandlers || []);
-    this.materializeMissingNearBranchTargets(blocks);
+    this.materializeMissingNearBranchTargets(
+      blocks,
+      cfg.attributes?.lineal === true,
+    );
     this.repairBranchSuccessors(blocks);
     return {
+      ...cfg,
       blocks: blocks.sort((a, b) => a.addr - b.addr),
       exceptionHandlers: cfg.exceptionHandlers,
     };
@@ -156,7 +162,10 @@ export class CFGNormalizer {
     }
   }
 
-  private materializeMissingNearBranchTargets(blocks: BasicBlockInfo[]): void {
+  private materializeMissingNearBranchTargets(
+    blocks: BasicBlockInfo[],
+    lineal = false,
+  ): void {
     const existing = new Set(blocks.map((b) => b.addr));
     const minAddr = blocks.reduce(
       (min, b) => Math.min(min, b.addr || min),
@@ -166,7 +175,9 @@ export class CFGNormalizer {
       (max, b) => Math.max(max, (b.addr || 0) + (b.size || 0)),
       0,
     );
-    const maxMaterializedAddr = maxEnd + 0x80;
+    // E proves the allocated extent is already covered, not that execution
+    // is straight-line. External branches cannot extend that extent.
+    const maxMaterializedAddr = lineal ? maxEnd - 1 : maxEnd + 0x80;
 
     for (const block of [...blocks]) {
       for (const target of [block.jump, block.fail]) {
@@ -178,6 +189,10 @@ export class CFGNormalizer {
         ) {
           continue;
         }
+        // A tail transfer into an independently analyzed function must not
+        // turn that function's body into nearby blocks of this one.
+        const owner = this.source?.getFunctionAt?.(target);
+        if (owner && !existing.has(owner.addr)) continue;
         this.materializeLinearBlockAt(
           target,
           blocks,

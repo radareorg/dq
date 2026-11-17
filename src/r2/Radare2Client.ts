@@ -1,6 +1,11 @@
 import { registerInputs } from "../analysis/RegisterInputs.ts";
-import { functionAttributes } from "../analysis/FunctionAttributes.ts";
+import {
+  functionAttributes,
+  isVariadicParameter,
+} from "../analysis/FunctionAttributes.ts";
+import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
+import { type ThunkTarget, transparentThunkTarget } from "../analysis/Thunk.ts";
 import {
   goHasAggregate,
   goRegisterLayout,
@@ -220,6 +225,11 @@ export class Radare2Client implements Radare2Interface {
   getFunctions(): FunctionInfo[] {
     this.log.info("Fetching functions: aflj");
     const list = this.cmdJson("aflj") || [];
+    for (const row of list) {
+      if (isAddress(row.addr) && !this.cache.functionInfo.has(row.addr)) {
+        this.cache.functionInfo.set(row.addr, [row]);
+      }
+    }
     return list.map((f: any) => this.functionInfo(f));
   }
 
@@ -261,20 +271,122 @@ export class Radare2Client implements Radare2Interface {
     const bin = info?.attributes?.variadic
       ? this.cmdJson("ij")?.bin
       : undefined;
-    const summary = info?.addr === addr && info.attributes
-      ? {
-        address: addr,
-        name: info.name,
-        attributes: info.attributes,
-        doesNotReturn: info.attributes.noreturn,
-        variadic: info.attributes.variadic,
-        variadicOnStack: info.attributes.variadic && bin?.arch === "arm" &&
-          Number(bin?.bits) === 64 &&
-          /^(darwin|macos|ios)$/.test(bin?.os ?? ""),
-      }
-      : undefined;
+    const summary: FunctionSummary | undefined =
+      info?.addr === addr && info.attributes
+        ? {
+          address: addr,
+          name: info.name,
+          attributes: info.attributes,
+          doesNotReturn: info.attributes.noreturn,
+          variadic: info.attributes.variadic,
+          variadicOnStack: info.attributes.variadic && bin?.arch === "arm" &&
+            Number(bin?.bits) === 64 &&
+            /^(darwin|macos|ios)$/.test(bin?.os ?? ""),
+        }
+        : undefined;
     cache.set(addr, summary);
+    // The installed snapshot breaks direct and mutual thunk cycles. Only a
+    // fully resolved target can propagate semantic facts back to the wrapper.
+    if (
+      summary?.attributes.thunk && !summary.attributes.naked &&
+      !summary.attributes.interrupt
+    ) {
+      summary.forwardTarget = this.resolveThunkTarget(addr, new Set());
+      for (const hop of summary.forwardTarget?.chain ?? []) {
+        const flags = this.getFunctionAt(hop)?.attributes;
+        summary.doesNotReturn ||= flags?.noreturn === true;
+        summary.variadic ||= flags?.variadic === true;
+      }
+      const target = summary.forwardTarget?.address;
+      const callee = target !== undefined
+        ? this.getFunctionSummary(target)
+        : undefined;
+      if (callee) {
+        summary.doesNotReturn ||= callee.doesNotReturn;
+        summary.variadic ||= callee.variadic;
+        summary.variadicOnStack ||= callee.variadicOnStack;
+      }
+      if (summary.forwardTarget && target === undefined) {
+        const prototype = this.getFunctionType(summary.forwardTarget.name);
+        summary.doesNotReturn ||= prototype?.noreturn === true;
+        summary.variadic ||= Array.isArray(prototype?.args) &&
+          prototype.args.some(isVariadicParameter);
+      }
+      if (summary.variadic && !summary.variadicOnStack) {
+        const abi = this.cmdJson("ij")?.bin;
+        summary.variadicOnStack = abi?.arch === "arm" &&
+          Number(abi?.bits) === 64 &&
+          /^(darwin|macos|ios)$/.test(abi?.os ?? "");
+      }
+    }
     return summary;
+  }
+
+  private resolveThunkTarget(
+    addr: number,
+    active: Set<number>,
+  ): ThunkTarget | undefined {
+    if (active.has(addr) || active.size >= 16) return;
+    const cache = this.cache.thunkTargets;
+    if (cache.has(addr)) return cache.get(addr);
+    cache.set(addr, undefined);
+    const info = this.getFunctionAt(addr);
+    if (
+      info?.addr !== addr || !info.attributes?.thunk || info.attributes.naked ||
+      info.attributes.interrupt
+    ) return;
+    active.add(addr);
+    try {
+      const target = transparentThunkTarget(
+        this.getFunctionCFG(addr),
+        ArchModel.fromRegisterProfile(this.getRegisterProfile()),
+        this.getCallConventionRegs(addr),
+      );
+      if (!target) return;
+      if ("slot" in target) {
+        const reloc = this.getRelocNameAt(target.slot);
+        if (!reloc) return;
+        const name = reloc.replace(/^reloc\./, "");
+        const resolved = {
+          name: this.demangleName(name) ?? swiftNameFromMangled(name) ?? name,
+          slot: target.slot,
+          chain: [addr],
+        };
+        cache.set(addr, resolved);
+        return resolved;
+      }
+      if (active.has(target.address)) return;
+      const next = this.getFunctionAt(target.address);
+      if (next?.addr === target.address && info.callconv !== next.callconv) {
+        const from = this.getCallConventionRegs(addr),
+          to = this.getCallConventionRegs(target.address);
+        if (
+          !from || !to || from.args.join(",") !== to.args.join(",") ||
+          from.ret !== to.ret || from.self !== to.self
+        ) return;
+      }
+      if (next?.addr === target.address && next.attributes?.thunk) {
+        const resolved = this.resolveThunkTarget(target.address, active);
+        const chain = resolved
+          ? { ...resolved, chain: [addr, ...resolved.chain] }
+          : undefined;
+        cache.set(addr, chain);
+        return chain;
+      }
+      const name = next?.addr === target.address
+        ? next.name
+        : this.getNameAt(target.address);
+      const resolved = name
+        ? { address: target.address, name, chain: [addr] }
+        : undefined;
+      cache.set(addr, resolved);
+      return resolved;
+    } catch (error) {
+      this.log.debug(`Cannot resolve thunk 0x${addr.toString(16)}: ${error}`);
+      return;
+    } finally {
+      active.delete(addr);
+    }
   }
 
   getIncomingDirectCallsAt(addr: number): number[] {
@@ -755,6 +867,7 @@ export class Radare2Client implements Radare2Interface {
       throw new Error(`No CFG data for function at 0x${addr.toString(16)}`);
     }
     return {
+      attributes: this.getFunctionAt(addr)?.attributes,
       blocks: blocks.map((b: any) => {
         const succs = Array.isArray(b.succs)
           ? b.succs.filter((addr: unknown) => typeof addr === "number")
@@ -1066,7 +1179,7 @@ export class Radare2Client implements Radare2Interface {
     this.log.info(`Fetching signature @0x${addr.toString(16)}: afsj`);
     const sig = this.rawFunctionSignature(addr);
     const raw = sig && typeof sig === "object" ? sig : null;
-    const result = this.overlayHermesFunctionSignature(
+    let result = this.overlayHermesFunctionSignature(
       addr,
       this.overlayCSharpFunctionSignature(
         addr,
@@ -1079,6 +1192,27 @@ export class Radare2Client implements Radare2Interface {
         ),
       ),
     );
+    const summary = this.getFunctionSummary(addr);
+    if (summary?.forwardTarget && result?.reflowExactSignature !== true) {
+      const target = summary.forwardTarget;
+      const prototype = target.address === undefined
+        ? this.getFunctionType(target.name)
+        : this.getFunctionSignature(target.address);
+      const ret = prototype?.ret ?? prototype?.return;
+      if (typeof ret === "string" && Array.isArray(prototype.args)) {
+        const cc = this.getCallConventionRegs(addr);
+        result = {
+          ...result,
+          ret,
+          argc: prototype.args.length,
+          args: prototype.args.map((arg: any, i: number) => ({
+            ...arg,
+            cc: arg.cc ?? cc?.args[i],
+          })),
+          reflowExactSignature: true,
+        };
+      }
+    }
     const go = this.getGoFunctionAt(addr);
     if (go && result) {
       result.reflowDisplayName = go.name;
@@ -2019,6 +2153,17 @@ export class Radare2Client implements Radare2Interface {
   /** Fetch a callee's prototype via `afcfj <name>` (calling-convention view). */
   getCallableSignature(name: string, address?: number): any {
     if (!name) return null;
+    const forward = address === undefined
+      ? undefined
+      : this.getFunctionSummary(address)?.forwardTarget;
+    if (forward) {
+      const signature = forward.address === undefined
+        ? this.getFunctionType(forward.name)
+        : this.getCallableSignature(forward.name, forward.address);
+      return signature
+        ? { ...signature, return: signature.return ?? signature.ret }
+        : null;
+    }
     this.cache.bpfBinary ??= /^(?:s?bpf)$/.test(
       String(this.cmdJson("ij")?.bin?.arch),
     );
@@ -2614,50 +2759,9 @@ export class Radare2Client implements Radare2Interface {
     return nonAscii * 5 <= s.length;
   }
 
-  /** Try to resolve a symbol or flag name at a given address (fd. / isq.). */
-  /**
-   * If `addr` is a `__stubs` veneer (`adrp x16, reloc.X; ldr x16, [x16]; br
-   * x16`), the symbol it forwards to, demangled without the `reloc.` prefix
-   * (`Counter::advance__`). r2 leaves these stubs named `fcn.<addr>`, so a call
-   * through one shows `fcn_...` instead of the method. Uses the stub's DATA
-   * xref to the GOT reloc. Cached per address.
-   */
+  /** Only proven T-marked forwarders can borrow a relocation's callee name. */
   resolveStubTarget(addr: number): string | undefined {
-    if (!isAddress(addr)) return undefined;
-    const cache = this.cache.stubTargetCache;
-    if (cache.has(addr)) return cache.get(addr) || undefined;
-
-    let resolved: string | null = null;
-    try {
-      const raw = this.cmdJson(`axffj @ 0x${addr.toString(16)}`);
-      const all = Array.isArray(raw) ? raw : [];
-      // Prefer the DATA xref: it is the `ldr` from the exact GOT slot the stub
-      // forwards through. The `adrp` produces an ICOD xref to the page base
-      // (the first slot), which would misresolve every stub to that slot.
-      const refs = all.filter((r) => (r as any)?.type === "DATA");
-      for (const ref of (refs.length > 0 ? refs : all)) {
-        const refAddr = Number((ref as any)?.ref);
-        const flagName = typeof (ref as any)?.name === "string"
-          ? (ref as any).name
-          : "";
-        let name: string | undefined;
-        if (Number.isFinite(refAddr)) {
-          const reloc = this.getRelocNameAt(refAddr);
-          if (reloc) name = reloc.slice("reloc.".length);
-        }
-        if (!name && flagName.startsWith("reloc.")) {
-          name = flagName.slice("reloc.".length);
-        }
-        if (name) {
-          resolved = this.demangleName(name) ?? name;
-          break;
-        }
-      }
-    } catch (e) {
-      this.log.debug("suppressed: " + e);
-    }
-    cache.set(addr, resolved);
-    return resolved || undefined;
+    return this.getFunctionSummary(addr)?.forwardTarget?.name;
   }
 
   /**

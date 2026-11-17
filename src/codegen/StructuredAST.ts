@@ -18,6 +18,7 @@ const FIELDS: Record<AstKind, readonly string[]> = {
     "name",
     "signature",
     "attributes",
+    "summary",
     "receiver",
     "isAsync",
     "isGenerator",

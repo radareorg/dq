@@ -822,6 +822,21 @@ assert(
   );
 
   // With no preceding self.field source, the getter is left untouched.
+  const canonical = new BinaryExpr(
+    r,
+    BinaryOperator.Eq,
+    new CallExpr(r, "SwiftUI.State.wrappedValue.getter", []),
+    new ConstExpr(r, 0),
+  );
+  new AstFixup().resolveSwiftPropertyAccessors([
+    new VariableDeclNode(r, "q0", { name: "int128_t" } as any, selfField()),
+    new IfNode(r, canonical, new BlockNode(r, [])),
+  ]);
+  assert(
+    "resolved thunk accessor names retain Swift property recovery",
+    canonical.left instanceof MemberAccessExpr &&
+      canonical.left.member === "password",
+  );
   const lone = new BinaryExpr(
     r,
     BinaryOperator.Eq,

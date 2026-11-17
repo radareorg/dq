@@ -2155,19 +2155,21 @@ export class InstructionMapper {
   private tryMapTailCall(
     inst: IRInstruction,
     range: AddrRange,
-  ): ReturnNode | undefined {
+  ): ReturnNode | ExprStmtNode | undefined {
     if (inst.opcode !== IROpcode.Jmp) return undefined;
 
     const fnName = this.functionNameFromOperand(inst);
-    if (!fnName || !this.looksLikeFunctionName(fnName)) return undefined;
+    if (!fnName || !inst.tailCall && !this.looksLikeFunctionName(fnName)) {
+      return undefined;
+    }
     if (this.jumpTargetsCurrentFunction(inst, fnName)) return undefined;
 
     const fact = this.callSiteFact(inst);
     const args = fact ? [...fact.args] : [];
-    return new ReturnNode(
-      range,
-      this.buildCallNode(range, fnName, fact, args, inst.mnemonic),
-    );
+    const call = this.buildCallNode(range, fnName, fact, args, inst.mnemonic);
+    return call.doesNotReturn
+      ? new ExprStmtNode(range, call)
+      : new ReturnNode(range, call);
   }
 
   private constantJumpTarget(expr: IRExpression): number | undefined {

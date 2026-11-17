@@ -143,6 +143,7 @@ export class ProgramNode extends AstNode {
 
 export class FunctionNode extends AstNode {
   attributes = NO_FUNCTION_ATTRIBUTES;
+  summary?: FunctionSummary;
   receiver?: { name: string; storage: string; owner: string };
   readonly kind = AstKind.Function;
   /** Callee body ranges retained by call expansion, for source locations. */

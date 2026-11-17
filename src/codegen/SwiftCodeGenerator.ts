@@ -68,7 +68,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
           : `_ ${p.name}: ${swiftSourceType(p.type.name)}`
       )
       .join(", ");
-    const ret = fn.attributes.noreturn
+    const ret = fn.attributes.noreturn || fn.summary?.doesNotReturn
       ? "Never"
       : swiftSourceType(sig.returnType.name);
     this.returnIsBool = ret === "Bool";

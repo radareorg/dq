@@ -1397,7 +1397,8 @@ export class CallSiteAnalyzer {
   private isCallSiteCandidate(inst: IRInstruction): boolean {
     if (inst.opcode === IROpcode.Call || inst.isCall()) return true;
     return inst.opcode === IROpcode.Jmp &&
-      this.looksLikeFunctionName(this.callTargetName(inst));
+      (inst.tailCall === true ||
+        this.looksLikeFunctionName(this.callTargetName(inst)));
   }
 
   private callTargetName(inst: IRInstruction): string | undefined {

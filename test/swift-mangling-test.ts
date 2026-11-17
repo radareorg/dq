@@ -5,6 +5,7 @@
 import {
   decodeFunctionSignature,
   isSwiftVoidClosureMangledName,
+  swiftNameFromMangled,
 } from "../src/semantics/SwiftMangling.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -13,6 +14,16 @@ function assert(name: string, ok: boolean): void {
 }
 
 const names = (sig: any) => sig?.params.map((p: any) => p.name).join(",");
+assert(
+  "standard-library import mangling retains the runtime operation name",
+  swiftNameFromMangled(
+    "$ss27_stringCompareWithSmolCheck__9expectingSbs11_StringGutsV_ADs01_G16ComparisonResultOtF",
+  ) === "Swift._stringCompareWithSmolCheck",
+);
+assert(
+  "truncated standard-library mangling cannot invent an entity",
+  swiftNameFromMangled("$ss27_string") === undefined,
+);
 
 // a(String) -> Bool
 {

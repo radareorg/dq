@@ -12,6 +12,7 @@ import type {
 } from "./RadareInterface.ts";
 import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
+import type { ThunkTarget } from "../analysis/Thunk.ts";
 
 /** Loader/profile tables unaffected by typed name, prototype, variable or comment edits. */
 class BinaryMetadataCache {
@@ -24,6 +25,7 @@ class MetadataCache {
 
   functionInfo = new Map<number, any[]>();
   functionSummaries = new Map<number, FunctionSummary | undefined>();
+  thunkTargets = new Map<number, ThunkTarget | undefined>();
   rawSignatures = new Map<number, any>();
   mangledMap?: Map<number, string>;
   binLang?: string;
@@ -64,7 +66,6 @@ class MetadataCache {
     start: number;
     end: number;
   }>;
-  stubTargetCache = new Map<number, string | null>();
   demangleCache = new Map<string, string | null>();
   relocNameCache?: Map<number, string>;
   nameCache = new Map<number, string | null>();

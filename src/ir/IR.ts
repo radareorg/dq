@@ -444,6 +444,7 @@ export class IRInstruction {
   callTargetAddr?: number;
   callSummary?: FunctionSummary;
   conditionalCall?: boolean;
+  tailCall?: boolean;
   jump?: number;
   fail?: number;
   sourceStatement?: AstNode;
@@ -598,6 +599,7 @@ export interface IRExceptionHandler {
 
 export class IRFunction {
   attributes = NO_FUNCTION_ATTRIBUTES;
+  summary?: FunctionSummary;
   receiver?: { name: string; storage: string; owner: string };
   sourceRegisters?: ReadonlyMap<number, ReadonlyMap<string, ExprNode>>;
   goSignature?: GoSignature;

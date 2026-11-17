@@ -161,6 +161,7 @@ export interface SwitchInfo {
  * Control-flow graph of a function.
  */
 export interface FunctionCFG {
+  attributes?: FunctionAttributes;
   /** Array of basic block descriptors */
   blocks: BasicBlockInfo[];
   /** Exception regions reported by the binary loader (`iwj`). */
