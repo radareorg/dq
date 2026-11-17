@@ -83,6 +83,7 @@ import {
 import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isVariadicParameter } from "./FunctionAttributes.ts";
+import { pruneNonReturningCalls } from "./FunctionSummary.ts";
 
 function isArm32(arch: ArchModel): boolean {
   return arch.registerBitWidth("r0") === 32 &&
@@ -905,6 +906,7 @@ export class IRBuilder {
     // Post-process the IR to resolve memory references and control flow
     this.resolveFixedRegisterReads(fn);
     this.postProcessIR(fn);
+    pruneNonReturningCalls(fn);
     if (!managedInstructions) recoverRegisterReturns(fn, this.arch);
     const returns = [...fn.basicBlocks.values()].flatMap((block) =>
       block.instructions.filter((inst) => inst.isReturn())
@@ -1035,6 +1037,8 @@ export class IRBuilder {
       this.r2.getNameAt?.(targetAddr);
     if (target) (inst as any).callTarget = target;
     (inst as any).callTargetAddr = targetAddr;
+    inst.callSummary = this.r2.getFunctionSummary?.(targetAddr);
+    inst.conditionalCall = op.type === "ccall";
   }
 
   /** Parse afsj's return type; null leaves it available for inference. */

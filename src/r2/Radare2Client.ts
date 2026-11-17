@@ -1,5 +1,6 @@
 import { registerInputs } from "../analysis/RegisterInputs.ts";
 import { functionAttributes } from "../analysis/FunctionAttributes.ts";
+import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 import {
   goHasAggregate,
   goRegisterLayout,
@@ -250,6 +251,30 @@ export class Radare2Client implements Radare2Interface {
     // afij checks actual block membership, including discontiguous functions.
     const row = rows.find((f: any) => f.addr === addr) ?? rows[0];
     return row ? this.functionInfo(row) : undefined;
+  }
+
+  getFunctionSummary(addr: number): FunctionSummary | undefined {
+    if (!isAddress(addr)) return;
+    const cache = this.cache.functionSummaries;
+    if (cache.has(addr)) return cache.get(addr);
+    const info = this.getFunctionAt(addr);
+    const bin = info?.attributes?.variadic
+      ? this.cmdJson("ij")?.bin
+      : undefined;
+    const summary = info?.addr === addr && info.attributes
+      ? {
+        address: addr,
+        name: info.name,
+        attributes: info.attributes,
+        doesNotReturn: info.attributes.noreturn,
+        variadic: info.attributes.variadic,
+        variadicOnStack: info.attributes.variadic && bin?.arch === "arm" &&
+          Number(bin?.bits) === 64 &&
+          /^(darwin|macos|ios)$/.test(bin?.os ?? ""),
+      }
+      : undefined;
+    cache.set(addr, summary);
+    return summary;
   }
 
   getIncomingDirectCallsAt(addr: number): number[] {

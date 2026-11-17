@@ -1,0 +1,130 @@
+import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
+import { pruneNonReturningCalls } from "../src/analysis/FunctionSummary.ts";
+import { IRFunction, IRInstruction, IROpcode } from "../src/ir/IR.ts";
+import { MetadataContext } from "../src/r2/MetadataContext.ts";
+import { Radare2Client } from "../src/r2/Radare2Client.ts";
+import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
+import { Logger } from "../src/utils/Logger.ts";
+Logger.setLevel("error");
+function assert(name: string, okay: boolean): void {
+  if (!okay) throw Error(name);
+  console.log(`PASS ${name}`);
+}
+let attrs = "NV", os = "darwin";
+const commands: string[] = [];
+const client = new Radare2Client(
+  new MetadataContext({
+    fload: () => "",
+    cmd(command) {
+      commands.push(command);
+      if (command.startsWith("afij @")) {
+        return JSON.stringify([{ name: "stop", addr: 0x2000, size: 8, attrs }]);
+      }
+      if (command === "ij") {
+        return JSON.stringify({ bin: { arch: "arm", bits: 64, os } });
+      }
+      return "[]";
+    },
+  }),
+);
+const summary = client.getFunctionSummary(0x2000)!;
+assert(
+  "summary combines terminal, variadic and Darwin ABI facts",
+  summary.doesNotReturn && summary.variadic && summary.variadicOnStack === true,
+);
+for (let i = 0; i < 100; i++) client.getFunctionSummary(0x2000);
+assert(
+  "summary lookups are constant-cost cached metadata",
+  commands.filter((c) => c.startsWith("afij")).length === 1 &&
+    !commands.some((c) => /^(?:agfj|afiaj|aeafj)/.test(c)),
+);
+assert(
+  "an interior address cannot borrow a containing function's contract",
+  client.getFunctionSummary(0x2004) === undefined,
+);
+attrs = "";
+os = "linux";
+client.invalidateMetadata();
+assert(
+  "mutations clear inherited terminal facts",
+  client.getFunctionSummary(0x2000)?.doesNotReturn === false,
+);
+attrs = "V";
+client.invalidateMetadata();
+assert(
+  "Linux ARM64 unnamed arguments do not use Darwin stack rules",
+  client.getFunctionSummary(0x2000)?.variadicOnStack === false,
+);
+
+function graph(conditional = false) {
+  const fn = new IRFunction("caller", 0x1000);
+  const call = new IRInstruction(0x1000, 0x1004, IROpcode.Call);
+  call.callSummary = summary;
+  call.conditionalCall = conditional;
+  fn.addInstruction(call, 0x1000);
+  fn.addInstruction(new IRInstruction(0x1004, 0x1008, IROpcode.Ret), 0x1000);
+  fn.addInstruction(new IRInstruction(0x1010, 0x1014, IROpcode.Ret), 0x1010);
+  fn.addEdge(0x1000, 0x1010);
+  return fn;
+}
+const terminal = graph();
+pruneNonReturningCalls(terminal);
+assert(
+  "noreturn cuts instructions and normal successor edges",
+  terminal.entryBlock.instructions.length === 1 &&
+    terminal.entryBlock.successors.size === 0 &&
+    !terminal.basicBlocks.has(0x1010),
+);
+const conditional = graph(true);
+pruneNonReturningCalls(conditional);
+assert(
+  "conditional calls retain their normal continuation",
+  conditional.entryBlock.instructions.length === 2 &&
+    conditional.basicBlocks.has(0x1010),
+);
+const handler = graph();
+handler.exceptionHandlers = [{
+  index: 0,
+  from: 0x1000,
+  to: 0x1004,
+  handler: 0x1010,
+  filter: 0,
+}];
+pruneNonReturningCalls(handler);
+assert(
+  "noreturn does not discard exception handlers",
+  handler.basicBlocks.has(0x1010),
+);
+const alternate = graph();
+alternate.addEdge(0x1020, 0x1000);
+alternate.addEdge(0x1020, 0x1010);
+alternate.entryBlock = alternate.basicBlocks.get(0x1020)!;
+alternate.addr = 0x1020;
+pruneNonReturningCalls(alternate);
+assert(
+  "alternate incoming paths retain a shared continuation",
+  alternate.basicBlocks.has(0x1010),
+);
+const opaque = graph();
+opaque.entryBlock.instructions[0].unlifted = ["unknown"];
+pruneNonReturningCalls(opaque);
+assert(
+  "partial lifting cannot prove a terminal call",
+  opaque.entryBlock.instructions.length === 2,
+);
+const call = new IRInstruction(0, 1, IROpcode.Call);
+call.callTarget = "log";
+call.callSummary = summary;
+const recovery = new CallArgRecovery(
+  {
+    getCallableSignature: () => ({
+      return: "int",
+      args: [{ name: "first", type: "int" }, { name: "...", type: "" }],
+    }),
+  } as any,
+);
+assert(
+  "variadic name sentinel defines fixed arity and cannot mean zero args",
+  recovery.calleeFixedArity(call) === 1 &&
+    !recovery.calleeTakesNoArguments(call),
+);

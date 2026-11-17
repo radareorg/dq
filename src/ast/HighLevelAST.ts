@@ -8,6 +8,7 @@
 
 import { Addr, type TypeInfo } from "../ir/IR.ts";
 import { NO_FUNCTION_ATTRIBUTES } from "../analysis/FunctionAttributes.ts";
+import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 import type {
   AddressSemantics,
   IntegerSemantics,
@@ -647,6 +648,7 @@ export class BinaryExpr extends ExprNode {
 }
 
 export class CallExpr extends ExprNode {
+  functionSummary?: FunctionSummary;
   readonly kind = AstKind.Call;
   /** Caller-side ABI slots; they may differ from the function's inputs. */
   argumentStorage?: readonly string[];

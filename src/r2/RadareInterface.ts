@@ -6,6 +6,7 @@
 // -----------------------------------------------------------------------------
 
 import type { FunctionAttributes } from "../analysis/FunctionAttributes.ts";
+import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 
 /**
  * Information about a function as returned by `aflj`.
@@ -212,6 +213,7 @@ export interface Radare2Interface {
 
   /** Exact entry preferred among functions containing the address (`afij`). */
   getFunctionAt?(addr: number): FunctionInfo | undefined;
+  getFunctionSummary?(addr: number): FunctionSummary | undefined;
   /** Incoming references verified against a decoded direct call's target. */
   getIncomingDirectCallsAt?(addr: number): number[];
 

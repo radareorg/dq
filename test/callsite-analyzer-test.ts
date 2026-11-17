@@ -23,6 +23,7 @@ import {
   RegisterExpression,
 } from "../src/ir/IR.ts";
 import { UnaryOperator } from "../src/ir/IRTypes.ts";
+import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { ControlFlowSynthesizer } from "../src/structurer/ControlFlowSynthesizer.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
@@ -137,6 +138,70 @@ function analyzer(
     instructionBlocks,
     currentFunctionParams,
   });
+}
+
+// User-defined varargs use the target ABI rather than a printf name heuristic.
+{
+  const invoke = call(0x4010, "user_log");
+  invoke.callTarget = "user_log";
+  invoke.callSummary = {
+    address: 0x5000,
+    name: "user_log",
+    attributes: functionAttributes("V"),
+    variadic: true,
+    variadicOnStack: true,
+    doesNotReturn: false,
+  };
+  const instructions = [
+    assignReg(0x4000, "x0", numberConst(1)),
+    assignReg(0x4004, "x1", numberConst(99)),
+    new IRInstruction(
+      0x4008,
+      0x400c,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new MemoryExpression(
+          new IRMemoryRef(new IRRegister("sp", 64), 0, undefined, 1, 64),
+        ),
+        numberConst(7),
+      ),
+    ),
+    invoke,
+  ];
+  const metadata = {
+    ...arm64R2,
+    getCallableSignature: () => ({
+      return: "int",
+      args: [{ name: "level", type: "int" }, { name: "...", type: "" }],
+    }),
+  };
+  const recovered = analyzer(instructions, undefined, metadata).recoverCallArgs(
+    invoke,
+  );
+  assert(
+    "Darwin user varargs use stack slots and reject stale argument registers",
+    recovered.args.map((arg: any) => arg.value).join(",") === "1,7",
+  );
+  invoke.callSummary.variadicOnStack = false;
+  const registers = analyzer(instructions, undefined, metadata).recoverCallArgs(
+    invoke,
+  );
+  assert(
+    "other ARM64 ABIs retain register varargs",
+    registers.args.some((arg: any) => arg.value === 99),
+  );
+  invoke.callSummary.variadicOnStack = true;
+  const bounded = analyzer(
+    instructions,
+    undefined,
+    metadata,
+    new Map([[0x4000, 1], [0x4004, 1], [0x4008, 1], [0x4010, 2]]),
+  ).recoverCallArgs(invoke);
+  assert(
+    "vararg spills cannot cross a basic-block boundary",
+    !bounded.args.some((arg: any) => arg.value === 7),
+  );
 }
 
 const mixedParams = [

@@ -58,6 +58,7 @@ import { truncateInteger } from "../ast/Integer.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
+import { isVariadicParameter } from "../analysis/FunctionAttributes.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import {
@@ -732,6 +733,9 @@ export class InstructionMapper {
     const consumerBlock = blocks?.get(insts[idx]?.addr);
     for (let j = idx - 1; j >= Math.max(0, idx - 24); j--) {
       const prev = insts[j];
+      if (prev.callSummary?.doesNotReturn && !prev.conditionalCall) {
+        return undefined;
+      }
       if (
         blocks &&
         (consumerBlock === undefined || blocks.get(prev.addr) !== consumerBlock)
@@ -1120,6 +1124,7 @@ export class InstructionMapper {
     callNode.args = callable ? [...callable.args] : args;
     callNode.callKind = callKind;
     callNode.targetAddr = fact?.targetAddr;
+    callNode.functionSummary = fact?.functionSummary;
     if (fact?.callable) {
       callNode.callee = callable?.callee;
       callNode.receiver = callable?.receiver;
@@ -2629,7 +2634,8 @@ export class InstructionMapper {
         // parameter list is K&R-style "unspecified" (the type database
         // carries `void __cxa_throw()` for several runtime helpers), so it
         // must not erase recovered arguments.
-        const variadic = ftype.args.some((a: any) => a?.type === "...");
+        const variadic = callNode.functionSummary?.variadic ||
+          ftype.args.some(isVariadicParameter);
         if (
           !isObjCMessage && !variadic && !ftype.reflowInferredSignature &&
           ftype.args.length > 0 &&

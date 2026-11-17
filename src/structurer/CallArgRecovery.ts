@@ -25,6 +25,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
+import { isVariadicParameter } from "../analysis/FunctionAttributes.ts";
 import { isLeaMnemonic } from "../arch/Instructions.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -470,6 +471,7 @@ export class CallArgRecovery {
    * reports an empty argument list, but without a return type.
    */
   calleeTakesNoArguments(callInst: IRInstruction | undefined): boolean {
+    if (callInst?.callSummary?.variadic) return false;
     const sig = this.calleeSignature(callInst);
     return !!sig && typeof sig.return === "string" &&
       Array.isArray(sig.args) && sig.args.length === 0;
@@ -513,9 +515,7 @@ export class CallArgRecovery {
   calleeFixedArity(callInst: IRInstruction | undefined): number | undefined {
     const sig = this.calleeSignature(callInst);
     if (!sig || !Array.isArray(sig.args)) return undefined;
-    const variadic = sig.args.findIndex((a: any) =>
-      String(a?.type ?? "").includes("...") || String(a?.name ?? "") === "..."
-    );
+    const variadic = sig.args.findIndex(isVariadicParameter);
     return variadic >= 0 ? variadic : sig.args.length;
   }
 

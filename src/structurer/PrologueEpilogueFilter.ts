@@ -618,7 +618,10 @@ export class PrologueEpilogueFilter {
       if (!expr || expr.kind !== AstKind.Call) continue;
 
       const call = expr as CallExpr;
-      if (String(call.typeInfo?.name || "").toLowerCase() === "void") continue;
+      if (
+        call.doesNotReturn ||
+        String(call.typeInfo?.name || "").toLowerCase() === "void"
+      ) continue;
       const aliases = this.callResultAliases(call);
       const escapingReads = this.continuationReads(stmts.slice(i + 1), liveOut);
       if (
@@ -973,6 +976,7 @@ export class PrologueEpilogueFilter {
       if (!expr || expr.kind !== AstKind.Call) continue;
 
       const call = expr as CallExpr;
+      if (call.doesNotReturn) continue;
       const baseName = this.pointerReturnCallBaseName(call);
       if (!baseName) continue;
 

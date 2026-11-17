@@ -9,6 +9,7 @@ import {
 import type { AstNode, ExprNode } from "../ast/HighLevelAST.ts";
 import type { GoSignature } from "../semantics/GoMetadata.ts";
 import { NO_FUNCTION_ATTRIBUTES } from "../analysis/FunctionAttributes.ts";
+import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 //  INTERMEDIATE REPRESENTATION (IR) LAYER
 // -----------------------------------------------------------------------------
 //  Defines the core IR data structures: operands, expressions, instructions,
@@ -441,6 +442,8 @@ export class IRInstruction {
   sourceResultNames?: readonly string[];
   callTarget?: string;
   callTargetAddr?: number;
+  callSummary?: FunctionSummary;
+  conditionalCall?: boolean;
   jump?: number;
   fail?: number;
   sourceStatement?: AstNode;

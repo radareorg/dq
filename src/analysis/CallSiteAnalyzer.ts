@@ -139,6 +139,7 @@ export class CallSiteAnalyzer {
           );
       });
       const fact: CallSiteFact = {
+        functionSummary: inst.callSummary,
         addr: inst.addr,
         target: this.callTargetName(inst) || "<unknown>",
         targetAddr: Number.isFinite(Number((inst as any).callTargetAddr))
@@ -185,6 +186,9 @@ export class CallSiteAnalyzer {
       fact.returnValue.func = fact.target;
       fact.returnValue.args = [...fact.args];
       fact.returnValue.targetAddr = fact.targetAddr;
+      fact.returnValue.functionSummary = fact.functionSummary;
+      fact.returnValue.doesNotReturn = !!fact.functionSummary?.doesNotReturn &&
+        !inst.conditionalCall;
       fact.returnValue.argumentStorage = inst.callStorage?.argumentRegisters;
       if (inst.sampledCallee) {
         // This is the actual sampled machine value, not an optional source
@@ -447,6 +451,25 @@ export class CallSiteAnalyzer {
       if (consumed.size > 0) recovered.consumedAddrs = [...consumed];
     }
     this.completeCoreFoundationVarargs(callInst, idx, target, recovered);
+    if (callInst.callSummary?.variadicOnStack) {
+      const fixed = this.ctx.callArgRecovery.calleeFixedArity(callInst);
+      if (fixed !== undefined && recovered.args.length >= fixed) {
+        const spills = this.collectVarargSpills(idx);
+        recovered.args = [
+          ...recovered.args.slice(0, fixed),
+          ...spills.map((spill) => spill.arg),
+        ];
+        recovered.consumedAddrs = [
+          ...new Set([
+            ...(recovered.consumedAddrs ?? []),
+            ...spills.flatMap((spill) =>
+              spill.consumedAddr === undefined ? [] : [spill.consumedAddr]
+            ),
+          ]),
+        ];
+        if (spills.length) recovered.provenance.push("stack-stores");
+      }
+    }
     this.completeVariadicRegisterArgs(callInst, argRegNames, recovered);
     return this.decorateJNIArgs(
       target,
@@ -1211,9 +1234,16 @@ export class CallSiteAnalyzer {
     callIdx: number,
   ): Array<{ arg: any; consumedAddr?: number }> {
     const found = new Map<number, { arg: any; consumedAddr?: number }>();
+    const block = this.ctx.instructionBlocks?.get(
+      this.ctx.currentInsts[callIdx]?.addr,
+    );
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
       const inst = this.ctx.currentInsts[j];
       if (!inst) break;
+      if (
+        this.ctx.instructionBlocks &&
+        this.ctx.instructionBlocks.get(inst.addr) !== block
+      ) break;
       if (instructionHasStateBarrier(inst)) break;
       if (
         inst.opcode === IROpcode.Call || inst.isCall() ||

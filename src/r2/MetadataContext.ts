@@ -11,6 +11,7 @@ import type {
   SyscallInfo,
 } from "./RadareInterface.ts";
 import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
+import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 
 /** Loader/profile tables unaffected by typed name, prototype, variable or comment edits. */
 class BinaryMetadataCache {
@@ -22,6 +23,7 @@ class MetadataCache {
   constructor(readonly binary = new BinaryMetadataCache()) {}
 
   functionInfo = new Map<number, any[]>();
+  functionSummaries = new Map<number, FunctionSummary | undefined>();
   rawSignatures = new Map<number, any>();
   mangledMap?: Map<number, string>;
   binLang?: string;

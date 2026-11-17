@@ -3,6 +3,7 @@
 
 import { CallExpr, ExprNode } from "../ast/HighLevelAST.ts";
 import type { TypeInfo } from "../ir/IR.ts";
+import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 
 export type CallSiteConfidence = "high" | "medium" | "low";
 export type CallSiteProvenance =
@@ -37,6 +38,7 @@ export interface CallableCallFact {
 }
 
 export interface CallSiteFact {
+  functionSummary?: FunctionSummary;
   addr: number;
   target: string;
   targetAddr?: number;

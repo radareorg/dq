@@ -62,6 +62,8 @@ const FIELDS: Record<AstKind, readonly string[]> = {
   [AstKind.Binary]: ["op", "left", "right"],
   [AstKind.Call]: [
     "func",
+    "functionSummary",
+    "doesNotReturn",
     "args",
     "callee",
     "receiver",
