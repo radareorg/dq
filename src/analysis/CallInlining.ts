@@ -156,7 +156,8 @@ export class CallInlining {
     if (!loaded) return;
     const fn = loaded.ast;
     if (
-      fn.isAsync || fn.isGenerator ||
+      fn.isAsync || fn.isGenerator || fn.attributes.naked ||
+      fn.attributes.interrupt || fn.attributes.variadic ||
       fn.signature.parameters.some((p) => p.name === "...") ||
       fn.signature.returnTypes !== undefined ||
       fn.signature.parameters.length !== call.args.length ||

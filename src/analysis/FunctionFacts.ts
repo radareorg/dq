@@ -18,6 +18,7 @@ import { stackSlotFactFromRef } from "../structurer/StackSlot.ts";
 import { ArchModel, isProgramCounterReg } from "../arch/ArchUtils.ts";
 import { isLoadMnemonic } from "../arch/Instructions.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
+import type { FunctionAttributes } from "./FunctionAttributes.ts";
 
 export interface RecoveryDiagnostic {
   phase: string;
@@ -46,6 +47,7 @@ export interface SwitchFact {
 }
 
 export interface FunctionFacts {
+  attributes: FunctionAttributes;
   localVars: IRVariableFact[];
   loops: LoopFact[];
   switches: SwitchFact[];
@@ -78,6 +80,7 @@ export function buildFunctionFacts(
 ): FunctionFacts {
   const diagnostics: RecoveryDiagnostic[] = [];
   return {
+    attributes: irf.attributes,
     localVars: irf.localVarFacts || [],
     loops: buildLoopFacts(loops, diagnostics),
     switches: buildSwitchFacts(irf, diagnostics, arch),

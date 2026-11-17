@@ -7,6 +7,7 @@
 // -----------------------------------------------------------------------------
 
 import { Addr, type TypeInfo } from "../ir/IR.ts";
+import { NO_FUNCTION_ATTRIBUTES } from "../analysis/FunctionAttributes.ts";
 import type {
   AddressSemantics,
   IntegerSemantics,
@@ -140,6 +141,7 @@ export class ProgramNode extends AstNode {
 }
 
 export class FunctionNode extends AstNode {
+  attributes = NO_FUNCTION_ATTRIBUTES;
   readonly kind = AstKind.Function;
   /** Callee body ranges retained by call expansion, for source locations. */
   inlineOrigins?: AddrRange[];

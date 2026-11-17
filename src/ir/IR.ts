@@ -8,6 +8,7 @@ import {
 } from "./IntegerSemantics.ts";
 import type { AstNode, ExprNode } from "../ast/HighLevelAST.ts";
 import type { GoSignature } from "../semantics/GoMetadata.ts";
+import { NO_FUNCTION_ATTRIBUTES } from "../analysis/FunctionAttributes.ts";
 //  INTERMEDIATE REPRESENTATION (IR) LAYER
 // -----------------------------------------------------------------------------
 //  Defines the core IR data structures: operands, expressions, instructions,
@@ -593,6 +594,7 @@ export interface IRExceptionHandler {
 }
 
 export class IRFunction {
+  attributes = NO_FUNCTION_ATTRIBUTES;
   sourceRegisters?: ReadonlyMap<number, ReadonlyMap<string, ExprNode>>;
   goSignature?: GoSignature;
   /** Evidence about analysis boundaries or lifting that should reach the reader. */

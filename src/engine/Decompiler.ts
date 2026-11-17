@@ -290,7 +290,11 @@ function transformFunction(
         if (bodies.has(address)) return bodies.get(address);
         let body: InlineBody | undefined;
         const info = r2Client.getFunctionAt?.(address);
-        if (info?.addr === address && info.inline === true && info.size > 0) {
+        if (
+          info?.addr === address && info.attributes?.inline && info.size > 0 &&
+          !info.attributes.naked && !info.attributes.interrupt &&
+          !info.attributes.variadic
+        ) {
           try {
             const ir = new IRBuilder(r2Client, lang).buildIRForFunctionAt(
               address,

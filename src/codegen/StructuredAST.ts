@@ -14,7 +14,14 @@ export interface ASTRecord {
 /** Public fields only: compiler bookkeeping must not become part of the format. */
 const FIELDS: Record<AstKind, readonly string[]> = {
   [AstKind.Program]: ["globals", "functions"],
-  [AstKind.Function]: ["name", "signature", "isAsync", "isGenerator", "body"],
+  [AstKind.Function]: [
+    "name",
+    "signature",
+    "attributes",
+    "isAsync",
+    "isGenerator",
+    "body",
+  ],
   [AstKind.Block]: ["statements"],
   [AstKind.VariableDecl]: ["name", "typeDesc", "initializer", "weakType"],
   [AstKind.Return]: ["expr"],

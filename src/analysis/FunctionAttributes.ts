@@ -1,0 +1,49 @@
+/** Function attributes reported by current radare2 afij/aflj JSON. */
+export interface FunctionAttributes {
+  readonly raw: string;
+  readonly noreturn: boolean;
+  readonly inline: boolean;
+  readonly pure: boolean;
+  readonly variadic: boolean;
+  readonly thunk: boolean;
+  readonly library: boolean;
+  readonly static: boolean;
+  readonly constructor: boolean;
+  readonly destructor: boolean;
+  readonly naked: boolean;
+  readonly interrupt: boolean;
+  readonly lineal: boolean;
+  readonly recursive: boolean;
+  readonly method: boolean;
+}
+
+export function functionAttributes(value: unknown = ""): FunctionAttributes {
+  const raw = typeof value === "string" ? value : "";
+  return {
+    raw,
+    noreturn: raw.includes("N"),
+    inline: raw.includes("I"),
+    pure: raw.includes("P"),
+    variadic: raw.includes("V"),
+    thunk: raw.includes("T"),
+    library: raw.includes("L"),
+    static: raw.includes("S"),
+    constructor: raw.includes("C"),
+    destructor: raw.includes("D"),
+    naked: raw.includes("K"),
+    interrupt: raw.includes("Q"),
+    lineal: raw.includes("E"),
+    recursive: raw.includes("R"),
+    method: raw.includes("M"),
+  };
+}
+
+export const NO_FUNCTION_ATTRIBUTES = functionAttributes();
+
+/** r2 uses both name and type spellings for the unnamed argument sentinel. */
+export function isVariadicParameter(
+  arg: { name?: string; type?: unknown },
+): boolean {
+  return arg.name === "..." || arg.type === "..." ||
+    (arg.type as { name?: string } | undefined)?.name === "...";
+}

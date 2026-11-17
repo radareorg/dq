@@ -1,4 +1,5 @@
 import { registerInputs } from "../analysis/RegisterInputs.ts";
+import { functionAttributes } from "../analysis/FunctionAttributes.ts";
 import {
   goHasAggregate,
   goRegisterLayout,
@@ -226,7 +227,7 @@ export class Radare2Client implements Radare2Interface {
       addr: f.addr,
       size: f.size,
       callconv: f.callconv || f.callconv_name || f.calltype || "unknown",
-      inline: f.inline === true,
+      attributes: functionAttributes(f.attrs),
     };
   }
 

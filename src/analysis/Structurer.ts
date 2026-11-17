@@ -260,6 +260,7 @@ export class Structurer {
       }
     }
     fnNode.isAsync = irf.isAsync === true;
+    fnNode.attributes = irf.attributes;
     fnNode.isGenerator = irf.isGenerator === true;
 
     // Flatten instructions

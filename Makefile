@@ -19,7 +19,7 @@ ss:
 	r2 -e scr.demo=true -i doc/slides.r2.md --
 
 fmt indent:
-	deno fmt
+	deno fmt $(FMT_FILES)
 
 test:
 	$(MAKE) -C test

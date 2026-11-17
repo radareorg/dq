@@ -201,7 +201,7 @@ export class IRBuilder {
       this.log.info(
         `Building IR for function ${f.name} @ 0x${f.addr.toString(16)}`,
       );
-      yield this.buildFunction(f.name, f.addr, f.callconv);
+      yield this.buildFunction(f);
     }
   }
 
@@ -213,7 +213,7 @@ export class IRBuilder {
     const f = this.functionLookup()(address);
     if (!f) return null;
     this.init();
-    return this.buildFunction(f.name, f.addr, f.callconv);
+    return this.buildFunction(f);
   }
 
   /**
@@ -233,11 +233,8 @@ export class IRBuilder {
     return false;
   }
 
-  private buildFunction(
-    name: string,
-    addr: number,
-    callconv: string,
-  ): IRFunction {
+  private buildFunction(info: FunctionInfo): IRFunction {
+    const { name, addr } = info;
     this.arch.setTemporaryRegisters([]);
     // Seed return type from the session's existing signature (afsj).
     // An unknown return is null; inference can refine the display default
@@ -261,6 +258,7 @@ export class IRBuilder {
         (this.arch.isBpf() ? TypeInfo.integer(64, false) : undefined),
     );
     fn.javascriptVm = signature?.reflowJavaScriptVm;
+    if (info.attributes) fn.attributes = info.attributes;
     fn.callsPreserveRegisters = this.isDalvik;
     fn.isAsync = signature?.reflowAsync === true;
     fn.isGenerator = signature?.reflowGenerator === true;

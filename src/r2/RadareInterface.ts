@@ -5,6 +5,8 @@
 // outputs from radare2 commands such as aflj, agfj, drpj, afvj, izj, CCj, etc.
 // -----------------------------------------------------------------------------
 
+import type { FunctionAttributes } from "../analysis/FunctionAttributes.ts";
+
 /**
  * Information about a function as returned by `aflj`.
  */
@@ -17,8 +19,8 @@ export interface FunctionInfo {
   size: number;
   /** Calling convention identifier */
   callconv: string;
-  /** Explicit radare2 function attribute (`afia+ inline`). */
-  inline?: boolean;
+  /** Decoded afij/aflj attrs; optional for synthetic instruction sources. */
+  attributes?: FunctionAttributes;
 }
 
 /** C prototype written back to radare2, without inferred display overlays. */
