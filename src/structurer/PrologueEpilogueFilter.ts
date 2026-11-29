@@ -517,16 +517,19 @@ export class PrologueEpilogueFilter {
 
   private managedCalls = false;
   private continuationRoots = new Set<string>();
+  /** Addresses reached by a goto: flat statement lists join other paths there. */
+  private joinTargets = new Set<number>();
 
   foldCallResultsIntoAssignments(stmts: AstNode[], managedCalls = false): void {
     this.managedCalls = managedCalls;
     this.continuationRoots = new Set();
     this.collectReadNames(stmts, this.continuationRoots);
+    this.joinTargets = new Set();
     const calls = new Map<number, number>();
     walkAst(stmts, (node) => {
       if (node instanceof CallExpr) {
         calls.set(node.addrRange[0], (calls.get(node.addrRange[0]) ?? 0) + 1);
-      }
+      } else if (node instanceof GotoNode) this.joinTargets.add(node.target);
     });
     this.foldCallResultsWithLiveOut(stmts, new Set(), calls, new Set());
   }
@@ -639,9 +642,12 @@ export class PrologueEpilogueFilter {
       const removeIdx = new Set<number>([i]);
       const deferredAliasCopies: AssignmentNode[] = [];
       let folded = false;
+      const argumentReads = variableReadNames(call.args);
 
       for (let j = i + 1; j < stmts.length; j++) {
         const next = stmts[j];
+        // Another path enters here: the result is only one reaching value.
+        if (this.isJoinTarget(next)) break;
         if (
           (next.kind === AstKind.If || next.kind === AstKind.Loop ||
             next.kind === AstKind.Switch || next.kind === AstKind.Try) &&
@@ -678,6 +684,19 @@ export class PrologueEpilogueFilter {
           : declaration?.name;
         const value = assignment?.value ?? declaration?.initializer;
         const valueName = value instanceof VarRefExpr ? value.name : undefined;
+
+        if (
+          assignment && !(assignment.target instanceof VarRefExpr) &&
+          this.countAliasReads(assignment.target, aliases) > 0
+        ) {
+          // A store address consumes the result, and the store runs before
+          // any later consumer: the call must define its result right here.
+          this.anchorCallResult(stmts, i, call);
+          deferredAliasCopies.length = 0;
+          removeIdx.clear();
+          folded = true;
+          break;
+        }
 
         if (
           targetName &&
@@ -803,6 +822,10 @@ export class PrologueEpilogueFilter {
           folded = true;
           break;
         }
+
+        // Moving the call past a write to one of its inputs would evaluate
+        // the arguments with the new value.
+        if (targetName && this.writesAnyName(targetName, argumentReads)) break;
 
         // A non-copy write kills that register's old call-result alias. Keep
         // other aliases alive: x8 may be overwritten while x0 still carries
@@ -1178,6 +1201,12 @@ export class PrologueEpilogueFilter {
     let reads = 0;
     for (let index = start; index < stmts.length; index++) {
       const stmt = stmts[index];
+      if (index > start && this.isJoinTarget(stmt)) {
+        // Reads past a join see this definition too; never fold into one.
+        const live = this.continuationReads(stmts.slice(index), new Set());
+        if ([...aliases].some((alias) => live.has(alias))) reads++;
+        break;
+      }
       if (
         index > start &&
         (containsObservableEffect(stmt) || this.isControlBoundary(stmt))
@@ -1201,6 +1230,18 @@ export class PrologueEpilogueFilter {
       }
     }
     return reads;
+  }
+
+  private isJoinTarget(node: AstNode): boolean {
+    return this.joinTargets.has(node.addrRange[0]);
+  }
+
+  private writesAnyName(target: string, names: ReadonlySet<string>): boolean {
+    if (names.has(target)) return true;
+    if (!this.arch.isRegister(target)) return false;
+    return [...names].some((name) =>
+      this.arch.isRegister(name) && this.arch.sameRegister(target, name)
+    );
   }
 
   private isControlBoundary(node: AstNode): boolean {
