@@ -43,6 +43,7 @@ import {
   parseCSharpMethodSignature,
 } from "../semantics/CSharpTypes.ts";
 import { isRegisterCallTarget } from "../utils/SymbolName.ts";
+import { il2cppMethodDisplayName } from "../semantics/Il2Cpp.ts";
 import { analyzeDartConstants } from "../semantics/DartSmi.ts";
 import { decodeSmi } from "../semantics/DartTypes.ts";
 
@@ -413,10 +414,20 @@ export class CSharpCodeGenerator implements CodeGenerator {
     }
     const method = parseCSharpMethodSignature(call.func);
     if (method) return this.generateManagedCall(call, method);
-    const args = call.args.map((arg) => this.generateExpression(arg)).join(
+    // An IL2CPP method without r2unity metadata still names its managed
+    // owner and member; its trailing null is the hidden MethodInfo*.
+    const il2cpp = this.humanizeSymbols
+      ? il2cppMethodDisplayName(call.func)
+      : undefined;
+    const rawArgs = [...call.args];
+    const hidden = rawArgs.at(-1);
+    if (il2cpp && hidden instanceof ConstExpr && hidden.value === 0) {
+      rawArgs.pop();
+    }
+    const args = rawArgs.map((arg) => this.generateExpression(arg)).join(
       ", ",
     );
-    return `${this.callableName(call.func)}(${args})`;
+    return `${il2cpp ?? this.callableName(call.func)}(${args})`;
   }
 
   private generateManagedCall(
@@ -428,6 +439,9 @@ export class CSharpCodeGenerator implements CodeGenerator {
         String(call.callKind || "").toLowerCase() !== "newobj"
       ? rawArgs.shift()
       : undefined;
+    // IL2CPP appends a hidden `const MethodInfo*` after the managed
+    // parameters; it has no source spelling.
+    rawArgs.splice(method.parameters.length);
     const args = rawArgs.map((arg, index) => {
       const parameter = method.parameters[index];
       const value = parameter

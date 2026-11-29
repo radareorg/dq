@@ -37,6 +37,7 @@ import {
 } from "../semantics/ValaBindings.ts";
 import { inferDartLiteralType } from "../semantics/DartTypes.ts";
 import { recoverDartRuntime } from "../semantics/DartRuntime.ts";
+import { recoverIl2CppRuntime } from "../semantics/Il2CppRuntime.ts";
 import { recoverHermesForIn } from "../semantics/Hermes.ts";
 import { Logger } from "../utils/Logger.ts";
 import { GlobalConfig } from "../utils/Config.ts";
@@ -221,6 +222,12 @@ function transformFunction(
     recoverDartRuntime(
       astFn.body,
       (addr) => r2Client.resolveDartPoolAddress(addr),
+    );
+  }
+  if (lang === "csharp") {
+    recoverIl2CppRuntime(
+      astFn.body,
+      (slot) => r2Client.getIl2CppStringLiteral?.(slot),
     );
   }
   if (arch.registerBitWidth("r0") === 32 && arch.isRegister("cpsr")) {

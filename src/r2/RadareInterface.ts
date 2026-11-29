@@ -302,6 +302,9 @@ export interface Radare2Interface {
   /** Exact CLR method name at an address, including named source types. */
   getCSharpMethodAt?(addr: number): string | undefined;
 
+  /** Value of the IL2CPP string literal whose slot lives at `slot`. */
+  getIl2CppStringLiteral?(slot: number): string | undefined;
+
   /** Demangler and RTTI-backed C++ function/method metadata. */
   getCPlusPlusFunctionAt?(
     addr: number,

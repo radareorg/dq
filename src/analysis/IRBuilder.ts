@@ -1046,6 +1046,17 @@ export class IRBuilder {
 
   /** Preserve the address/name of direct calls from either agfj shape. */
   private attachCallTarget(inst: IRInstruction, op: any): void {
+    if (inst.opcode === IROpcode.Jmp && typeof op?.jump === "number") {
+      // IL2CPP tail-calls managed methods (`b String_op_Equality_m…`);
+      // name the branch by the managed signature its target carries.
+      const managed = this.r2.getCSharpMethodAt?.(op.jump);
+      if (managed) {
+        inst.tailCall = true;
+        (inst as any).callTarget = managed;
+        (inst as any).callTargetAddr = op.jump;
+      }
+      return;
+    }
     if (inst.opcode !== IROpcode.Call) return;
     const callRef = Array.isArray(op?.refs)
       ? op.refs.find((ref: any) =>

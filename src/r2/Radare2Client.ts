@@ -1,3 +1,4 @@
+import { decodeUtf8, il2cppStringLiteralIndex } from "../semantics/Il2Cpp.ts";
 import { registerInputs } from "../analysis/RegisterInputs.ts";
 import {
   functionAttributes,
@@ -696,6 +697,35 @@ export class Radare2Client implements Radare2Interface {
     return this.cache.machOReadOnly.some((r) =>
       at >= r.start && at + length <= r.end
     );
+  }
+
+  /**
+   * Source value of an IL2CPP string-literal slot: decode the metadata
+   * token the binary stores there and read the literal r2unity flagged as
+   * `str.unity.<index>`. Undefined unless every step is exact.
+   */
+  getIl2CppStringLiteral(slot: number): string | undefined {
+    const raw = this.readBytes(slot, 8);
+    if (!raw) return undefined;
+    const little = this.getByteOrder() !== "big";
+    const token = (little ? [...raw].reverse() : raw).reduce(
+      (value, byte) => (value << 8n) | BigInt(byte),
+      0n,
+    );
+    const index = il2cppStringLiteralIndex(token);
+    if (index === undefined) return undefined;
+    const name = `str.unity.${index}`;
+    const rows = this.cmdJson(`fij 1 @ ${name}`);
+    const flag = Array.isArray(rows)
+      ? rows.find((row: any) => row?.name === name)
+      : undefined;
+    if (
+      !flag || !Number.isSafeInteger(flag.addr) ||
+      !Number.isSafeInteger(flag.size) || flag.size < 0 || flag.size > 0x10000
+    ) return undefined;
+    if (flag.size === 0) return "";
+    const bytes = this.readBytes(flag.addr, flag.size);
+    return bytes ? decodeUtf8(bytes) : undefined;
   }
 
   /** Raw bytes at an address via `pxj`; undefined when unreadable. */
