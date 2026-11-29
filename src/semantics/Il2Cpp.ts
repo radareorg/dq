@@ -34,6 +34,19 @@ export function il2cppStringLiteralSlotHash(
   return name ? STRING_LITERAL_SLOT.exec(name)?.[1] : undefined;
 }
 
+/**
+ * Lazily initialized IL2CPP metadata slots: string literals, type infos,
+ * method infos, field infos and type handles.
+ */
+export function isIl2CppMetadataSlotName(name: string | undefined): boolean {
+  return !!name && (
+    !!il2cppStringLiteralSlotHash(name) ||
+    /_(?:il2cpp_TypeInfo|RuntimeMethod|RuntimeField|RuntimeType)_var$/.test(
+      name,
+    )
+  );
+}
+
 /** The runtime-metadata initializer that guards literal and type slots. */
 export function isIl2CppMetadataInitializer(name: string | undefined): boolean {
   return !!name && /il2cpp_codegen_initialize_runtime_metadata/.test(name);

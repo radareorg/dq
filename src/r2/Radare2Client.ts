@@ -1,4 +1,8 @@
-import { decodeUtf8, il2cppStringLiteralIndex } from "../semantics/Il2Cpp.ts";
+import {
+  decodeUtf8,
+  il2cppStringLiteralIndex,
+  isIl2CppMetadataSlotName,
+} from "../semantics/Il2Cpp.ts";
 import { registerInputs } from "../analysis/RegisterInputs.ts";
 import {
   functionAttributes,
@@ -2670,6 +2674,15 @@ export class Radare2Client implements Radare2Interface {
       // section (a function pointer, a branch target) comes back as a
       // garbage "string" of instruction bytes. Never treat code as text.
       if (/__text$|stubs|\.plt\b|\.init\b|\.fini\b/i.test(section)) {
+        cache.set(cacheKey, null);
+        return null;
+      }
+      // IL2CPP metadata slots hold an encoded token until first use; its
+      // bytes are not text even when they happen to be printable.
+      if (
+        /data/i.test(section) &&
+        isIl2CppMetadataSlotName(this.getNameAt(addr) ?? undefined)
+      ) {
         cache.set(cacheKey, null);
         return null;
       }

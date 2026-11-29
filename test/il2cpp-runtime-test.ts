@@ -25,6 +25,7 @@ import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import {
   il2cppMethodDisplayName,
   il2cppStringLiteralIndex,
+  isIl2CppMetadataSlotName,
 } from "../src/semantics/Il2Cpp.ts";
 import { recoverIl2CppRuntime } from "../src/semantics/Il2CppRuntime.ts";
 
@@ -55,6 +56,15 @@ assert(
         "_Nullable_1__ctor_m4FAA8281CB4EFFD8B817734351FB3AC20A0CD6F5_gshared",
       ) === "Nullable.ctor" &&
     il2cppMethodDisplayName("sym._printf") === undefined,
+);
+assert(
+  "metadata slot names are recognized",
+  isIl2CppMetadataSlotName(
+    "obj._Quaternion_tDA59F214EF07D7700B26E40E562F267AF7306974_il2cpp_TypeInfo_var",
+  ) &&
+    isIl2CppMetadataSlotName(
+      "obj.__stringLiteral9400AE28448E1364174DDE269B2CCE1BCA9D7EE8",
+    ) && !isIl2CppMetadataSlotName("obj._global_counter"),
 );
 
 const range: [number, number] = [0xb1fafc, 0xb1fb00];
@@ -140,7 +150,7 @@ for (const restore of [false, true]) {
   const text = render(body);
   assert(
     `guard folds and the literal resolves (spill=${restore})`,
-    text.includes('password == "password123"') &&
+    text.includes('return password == "password123";') &&
       !text.includes("il2cpp_codegen") && !text.includes("Load(") &&
       !/\bx\d+\b|\bw8\b/.test(text) && slots.includes(SLOT),
   );
@@ -152,7 +162,7 @@ for (const restore of [false, true]) {
   const text = render(body);
   assert(
     "an unresolved literal keeps a readable slot name",
-    text.includes("password == stringLiteral9400AE28"),
+    text.includes("return password == stringLiteral9400AE28;"),
   );
 }
 
@@ -184,5 +194,13 @@ for (const restore of [false, true]) {
   assert(
     "unresolved IL2CPP calls drop the hidden MethodInfo*",
     text.trim() === "String.op_Equality(a, b);",
+  );
+  const flag = new CSharpCodeGenerator().generateStatement(
+    new ExprStmtNode(range, new MemExpr(range, v("obj.__MergedGlobals_24"))),
+    0,
+  );
+  assert(
+    "radare2 flag spaces are not C# scopes",
+    flag.includes("__MergedGlobals_24") && !flag.includes("obj."),
   );
 }

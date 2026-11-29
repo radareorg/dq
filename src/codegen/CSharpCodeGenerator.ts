@@ -47,6 +47,25 @@ import { il2cppMethodDisplayName } from "../semantics/Il2Cpp.ts";
 import { analyzeDartConstants } from "../semantics/DartSmi.ts";
 import { decodeSmi } from "../semantics/DartTypes.ts";
 
+/** `(a == b)` -> `a == b` when one pair of parentheses spans the text. */
+function unwrapParentheses(text: string): string {
+  if (!text.startsWith("(") || !text.endsWith(")")) return text;
+  let depth = 0;
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = "";
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0 && i < text.length - 1) return text;
+  }
+  return text.slice(1, -1);
+}
+
 export type CSharpMethodResolver = (addr: number) => string | undefined;
 
 export class CSharpCodeGenerator implements CodeGenerator {
@@ -268,7 +287,9 @@ export class CSharpCodeGenerator implements CodeGenerator {
         }
         return result.expr
           ? `${pad}return ${
-            this.assignmentValue(this.returnType, result.expr as ExprNode)
+            unwrapParentheses(
+              this.assignmentValue(this.returnType, result.expr as ExprNode),
+            )
           };`
           : `${pad}return default;`;
       }
@@ -721,7 +742,11 @@ export class CSharpCodeGenerator implements CodeGenerator {
       if (typeof value.value === "string") return "string";
       const annotated = (value.typeInfo as any)?.name;
       if (annotated) return csharpSourceType(annotated);
-      return Number.isInteger(value.value) ? "int" : "double";
+      if (!Number.isInteger(value.value)) return "double";
+      // A native register constant is as wide as its register: a page
+      // address (`adrp`) is a pointer, not an int.
+      if (value.address) return "nint";
+      return value.integer?.bits === 64 ? "long" : "int";
     }
     const annotated = (expression.typeInfo as any)?.name;
     return annotated ? csharpSourceType(annotated) : undefined;
@@ -801,6 +826,10 @@ export class CSharpCodeGenerator implements CodeGenerator {
   private symbolReference(raw: string): string {
     const alias = this.aliases.get(raw);
     if (alias) return alias;
+    // radare2 flag spaces (`obj.__MergedGlobals`) are not source scopes; a
+    // dotted spelling would read as member access on an undefined `obj`.
+    const flag = raw.match(/^(?:obj|reloc|global|loc)\.(.+)$/);
+    if (flag) return csharpIdentifier(flag[1]);
     return csharpQualifiedName(raw.replace(/^(?:sym\.)?(?:imp\.)?/, ""));
   }
 

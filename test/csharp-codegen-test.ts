@@ -119,7 +119,7 @@ assert(
   assert(
     "managed fields, arrays, and properties use C# syntax",
     text.includes("this.path = args[0];") &&
-      text.includes("return (this.data.Count > 0);"),
+      text.includes("return this.data.Count > 0;"),
   );
 }
 
