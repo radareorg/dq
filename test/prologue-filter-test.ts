@@ -485,6 +485,28 @@ const filter = new PrologueEpilogueFilter();
   );
 }
 
+// Eliding `objc_retainAutoreleasedReturnValue(producer())` must keep the
+// producing call: it defines the result register later statements read.
+{
+  const producer = new CallExpr([0, 1], "objc_msgSend", [
+    new VarRefExpr([0, 1], "self"),
+  ]);
+  const statements: AstNode[] = [
+    new ExprStmtNode(
+      [0, 1],
+      new CallExpr([0, 1], "sym.imp.objc_retainAutoreleasedReturnValue", [
+        producer,
+      ]),
+    ),
+  ];
+  filter.removeRuntimeNoiseCalls(statements);
+  assert(
+    "runtime noise elision keeps the call producing its operand",
+    statements.length === 1 && statements[0] instanceof ExprStmtNode &&
+      (statements[0] as ExprStmtNode).expr === producer,
+  );
+}
+
 const liveAssignment = new AssignmentNode(
   [0, 1],
   new VarRefExpr([0, 0], "value"),

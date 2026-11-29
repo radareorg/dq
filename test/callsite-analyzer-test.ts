@@ -874,3 +874,51 @@ assert(
   virtualFact.returnValue.receiver instanceof VarRefExpr &&
     virtualFact.returnValue.receiver.name === "shape",
 );
+
+// The allocation result is spilled and stored through before the next call
+// reads x0: nesting the allocation into that call would strand those readers
+// with a stale x0 and drop the producing statement.
+{
+  const x0 = () => new RegisterExpression(new IRRegister("x0", 64));
+  const sharedAlloc = call(0x4004, "fn_alloc");
+  const sharedConsumer = call(0x4010, "fn_consume");
+  const insts = [
+    assignReg(0x4000, "x0", numberConst(10)),
+    sharedAlloc,
+    new IRInstruction(
+      0x4008,
+      0x400c,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new MemoryExpression(
+          new IRMemoryRef(new IRRegister("fp", 64), -0x10, undefined, 1, 64),
+        ),
+        x0(),
+      ),
+    ),
+    new IRInstruction(
+      0x400c,
+      0x4010,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new MemoryExpression(
+          new IRMemoryRef(new IRRegister("x0", 64), 0xf, undefined, 1, 32),
+        ),
+        numberConst(0),
+      ),
+    ),
+    sharedConsumer,
+  ];
+  const facts = analyzer(insts).analyze();
+  const consumer = facts.get(sharedConsumer.addr)!;
+  assert(
+    "shared call result is not nested into a later call",
+    consumer.args[0] instanceof VarRefExpr && consumer.args[0].name === "x0",
+  );
+  assert(
+    "shared call result producer is not consumed",
+    consumer.consumedAddrs?.includes(sharedAlloc.addr) !== true,
+  );
+}

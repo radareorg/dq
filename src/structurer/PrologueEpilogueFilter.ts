@@ -202,7 +202,15 @@ export class PrologueEpilogueFilter {
         if (expr.callee) continue;
         const name = String(expr.func || "");
         if (RUNTIME_NOISE_CLASSIFIERS.some((classify) => classify(name))) {
-          list.splice(i, 1);
+          // The runtime call is noise, but a call producing its operand is
+          // not: keep it as the statement that defines the result register.
+          const producers = expr.args.filter((arg) =>
+            someAst(arg, (node) => node instanceof CallExpr)
+          );
+          if (producers.length === 0) list.splice(i, 1);
+          else if (producers.length === 1 && producers[0] instanceof CallExpr) {
+            list[i] = new ExprStmtNode(stmt.addrRange, producers[0]);
+          }
         }
       }
     });
@@ -842,7 +850,16 @@ export class PrologueEpilogueFilter {
       // alias walk above cannot inline through that boundary, so preserve the
       // last copy as the explicit result definition instead of leaving a raw
       // post-call x0 read for later passes to misinterpret.
-      if (!folded && deferredAliasCopies.length === 1) {
+      const resultReadAfterCopy = deferredAliasCopies.length === 1 && (() => {
+        const live = this.continuationReads(
+          stmts.slice(stmts.indexOf(deferredAliasCopies[0]) + 1),
+          liveOut,
+        );
+        return [...this.callResultAliases(call)].some((alias) =>
+          live.has(alias)
+        );
+      })();
+      if (!folded && deferredAliasCopies.length === 1 && !resultReadAfterCopy) {
         stmts[i] = new AssignmentNode(
           call.addrRange,
           deferredAliasCopies[0].target,
@@ -850,7 +867,7 @@ export class PrologueEpilogueFilter {
         );
         removeIdx.delete(i);
         folded = true;
-      } else if (!folded && deferredAliasCopies.length > 1) {
+      } else if (!folded && deferredAliasCopies.length >= 1) {
         // Several registers may independently preserve the same return value
         // across the boundary. Keep every copy and define their shared source
         // at the call site; choosing only the last copy would lose the others.

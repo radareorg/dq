@@ -65,6 +65,8 @@ export function recoverCPlusPlusRuntimeSemantics(
       } else {
         for (const child of childStatementLists(statement)) visit(child, []);
       }
+      // A nested throw fold may consume statements before this one.
+      index = statements.indexOf(statement);
 
       const call = expressionCall(statement);
       if (!call || call.callee) continue;
@@ -75,6 +77,7 @@ export function recoverCPlusPlusRuntimeSemantics(
           statements,
           index,
           resolve,
+          outer,
         );
         const previous = constructorIndex >= 0
           ? expressionCall(statements[constructorIndex])
@@ -82,14 +85,28 @@ export function recoverCPlusPlusRuntimeSemantics(
         const constructor = previous
           ? resolve(previous.targetAddr, previous.func)
           : undefined;
-        const allocation = previous?.args[0]?.kind === AstKind.Call
-          ? previous.args[0] as CallExpr
+        const allocated = previous
+          ? exceptionAllocation(
+            previous.args[0],
+            statements,
+            constructorIndex,
+            outer,
+          )
           : undefined;
         if (
           previous && !previous.callee && constructor?.isConstructor &&
-          allocation && !allocation.callee &&
-          normalizedRuntimeName(allocation.func) === "cxa_allocate_exception"
+          allocated
         ) {
+          // The object lives in a register: the allocation becomes the throw.
+          if (allocated.slot) {
+            allocated.slot.list.splice(allocated.slot.index, 1);
+            if (allocated.slot.list === statements) {
+              index = statements.indexOf(statement);
+            }
+          }
+          const constructorAt = statements.indexOf(
+            statements.find((node) => expressionCall(node) === previous)!,
+          );
           const thrown = new CallExpr(
             previous.addrRange,
             constructor.owner || constructor.name,
@@ -97,14 +114,14 @@ export function recoverCPlusPlusRuntimeSemantics(
           );
           thrown.targetAddr = previous.targetAddr;
           statements.splice(
-            constructorIndex,
-            index - constructorIndex + 1,
+            constructorAt,
+            index - constructorAt + 1,
             new ThrowNode(
               [previous.addrRange[0], statement.addrRange[1]],
               thrown,
             ),
           );
-          index = constructorIndex;
+          index = constructorAt;
         } else if (
           // The fold rebuilds this list's own backward slots; passing
           // `context` here would duplicate them and corrupt the splices.
@@ -213,6 +230,16 @@ function foldScalarThrow(
         // Resolve the stored register through its immediately preceding
         // definition.
         storeValue = assignment.value;
+        consumed.push(slot);
+        continue;
+      }
+      if (
+        !sawAllocation && assignment.target.kind === AstKind.VarRef &&
+        (assignment.target as VarRefExpr).name === storeBase &&
+        isAllocationCall(assignment.value)
+      ) {
+        // The exception object reaches the store through its register.
+        sawAllocation = true;
         consumed.push(slot);
         continue;
       }
@@ -702,10 +729,52 @@ function containsAllocationCall(node: AstNode | undefined): boolean {
   return false;
 }
 
+function isAllocationCall(node: AstNode | undefined): boolean {
+  return node?.kind === AstKind.Call && !(node as CallExpr).callee &&
+    normalizedRuntimeName((node as CallExpr).func) === "cxa_allocate_exception";
+}
+
+/**
+ * The exception allocation behind a constructor's object argument: either the
+ * nested call itself, or a register whose reaching definition is the
+ * allocation (returned as `slot` so the fold can consume it). Statements in
+ * between may copy the register but must neither redefine it nor call.
+ */
+function exceptionAllocation(
+  object: ExprNode | undefined,
+  statements: AstNode[],
+  constructorIndex: number,
+  outer: StatementSlot[],
+): { slot?: StatementSlot } | undefined {
+  if (isAllocationCall(object)) return {};
+  if (object?.kind !== AstKind.VarRef) return undefined;
+  const name = (object as VarRefExpr).name;
+  const scan: StatementSlot[] = [];
+  for (let prior = constructorIndex - 1; prior >= 0; prior--) {
+    scan.push({ list: statements, index: prior });
+  }
+  scan.push(...outer);
+  for (const slot of scan.slice(0, 8)) {
+    const candidate = slot.list[slot.index];
+    if (!candidate || candidate.kind === AstKind.Label) continue;
+    if (candidate.kind !== AstKind.Assignment) return undefined;
+    const assignment = candidate as AssignmentNode;
+    const target = assignment.target.kind === AstKind.VarRef
+      ? (assignment.target as VarRefExpr).name
+      : undefined;
+    if (target === name) {
+      return isAllocationCall(assignment.value) ? { slot } : undefined;
+    }
+    if (containsCall(assignment.value)) return undefined;
+  }
+  return undefined;
+}
+
 function findExceptionConstructor(
   statements: AstNode[],
   throwIndex: number,
   resolve: CPlusPlusFunctionResolver,
+  outer: StatementSlot[] = [],
 ): number {
   const first = Math.max(0, throwIndex - 8);
   for (let index = throwIndex - 1; index >= first; index--) {
@@ -714,11 +783,8 @@ function findExceptionConstructor(
     if (call) {
       if (call.callee) return -1;
       const constructor = resolve(call.targetAddr, call.func);
-      const allocation = call.args[0]?.kind === AstKind.Call
-        ? call.args[0] as CallExpr
-        : undefined;
-      return constructor?.isConstructor && allocation && !allocation.callee &&
-          normalizedRuntimeName(allocation.func) === "cxa_allocate_exception"
+      return constructor?.isConstructor &&
+          exceptionAllocation(call.args[0], statements, index, outer)
         ? index
         : -1;
     }

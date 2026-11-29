@@ -132,3 +132,26 @@ const containsCall = (node: AstNode, call: CallExpr): boolean =>
     !containsCall(store, call) && stmts.length === 3,
   );
 }
+{
+  // fn(); x6 = x0; x2 = 1; x0 = consume(x0);  -- the callee-saved copy must not
+  // replace x0 as the result's only definition while x0 is still read.
+  const call = producer(0x10);
+  const consume = new CallExpr(at(0x1c), "consume", [ref("x0", 0x1c)]);
+  const stmts: AstNode[] = [
+    new ExprStmtNode(at(0x10), call),
+    new AssignmentNode(at(0x14), ref("x6", 0x14), ref("x0", 0x14)),
+    new AssignmentNode(at(0x18), ref("x2", 0x18), new ConstExpr(at(0x18), 1)),
+    new AssignmentNode(at(0x1c), ref("x0", 0x1c), consume),
+  ];
+  filter.foldCallResultsIntoAssignments(stmts);
+  const first = stmts[0];
+  assert(
+    "a result copy keeps the result register defined for later readers",
+    first instanceof AssignmentNode && first.target instanceof VarRefExpr &&
+      first.target.name === "x0" && first.value === call &&
+      stmts.some((node) =>
+        node instanceof AssignmentNode && node.target instanceof VarRefExpr &&
+        node.target.name === "x6"
+      ),
+  );
+}

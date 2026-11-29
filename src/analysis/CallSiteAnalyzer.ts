@@ -19,6 +19,7 @@ import {
   MemoryExpression,
   RegisterExpression,
   UnaryOpExpression,
+  walkIRExpression,
 } from "../ir/IR.ts";
 import { recoverSwiftCallable } from "../semantics/SwiftCallable.ts";
 import { recoverRustPrint } from "../semantics/RustFormatting.ts";
@@ -1998,8 +1999,17 @@ export class CallSiteAnalyzer {
       argRegNames.find((reg) => this.ctx.callArgRecovery.isReturnRegister(reg));
     if (!retReg) return;
 
-    const prevCall = this.findPreviousCallResult(callIdx, retReg);
+    const prevCall = this.findPreviousCallResult(callIdx, retReg, true);
     if (!prevCall) return;
+    if (!this.findPreviousCallResult(callIdx, retReg)) {
+      // Other readers share the result: it stays a statement of its own and
+      // this call reads the register it defined, never an older value.
+      found.set(
+        retReg,
+        new VarRefExpr([consumer.addr, consumer.endAddr], retReg),
+      );
+      return;
+    }
 
     const prevFact = (prevCall as any).callSiteFact as
       | CallSiteFact
@@ -2041,24 +2051,111 @@ export class CallSiteAnalyzer {
         }
         const src = effect.src;
         const previous = this.ctx.currentInsts[j - 1];
-        return src instanceof RegisterExpression &&
-            previous?.isCall() &&
-            (previous.callStorage?.returnRegister
-              ? recovery.sameRegister(
-                previous.callStorage.returnRegister,
-                src.register.name,
-              )
-              : recovery.isPrimaryReturnRegister(src.register.name))
-          ? previous
-          : undefined;
+        if (
+          !(src instanceof RegisterExpression) || !previous?.isCall() ||
+          !(previous.callStorage?.returnRegister
+            ? recovery.sameRegister(
+              previous.callStorage.returnRegister,
+              src.register.name,
+            )
+            : recovery.isPrimaryReturnRegister(src.register.name))
+        ) return undefined;
+        // Another reader of the result between the copy and this call needs
+        // the producer to stay a statement of its own.
+        return this.readsBetween(
+            [register, src.register.name],
+            j + 1,
+            callIdx,
+          )
+          ? undefined
+          : previous;
       }
     }
     return undefined;
   }
 
+  /**
+   * Whether an instruction in [start, end) reads one of `registers`. A plain
+   * copy into a caller-saved argument register that nothing else reads before
+   * `end` only feeds the call at `end`, so it does not count; neither does
+   * a push of the value as an outgoing stack argument.
+   */
+  private readsBetween(
+    registers: readonly string[],
+    start: number,
+    end: number,
+  ): boolean {
+    const recovery = this.ctx.callArgRecovery;
+    const matches = (register?: IRRegister) =>
+      !!register &&
+      registers.some((name) => recovery.sameRegister(name, register.name));
+    for (let index = start; index < end; index++) {
+      const copy = this.ctx.currentInsts[index].expr;
+      if (
+        copy instanceof AssignExpression &&
+        copy.dst instanceof RegisterExpression &&
+        copy.src instanceof RegisterExpression &&
+        instructionExprs(this.ctx.currentInsts[index]).length === 1 &&
+        matches(copy.src.register) && !matches(copy.dst.register) &&
+        recovery.getArgumentIndex(copy.dst.register.name) >= 0 &&
+        !recovery.archModel().isPreservedAcrossCalls(copy.dst.register.name) &&
+        !this.readsBetween([copy.dst.register.name], index + 1, end)
+      ) continue;
+      if (this.isArgumentPush(this.ctx.currentInsts[index], matches)) continue;
+      let read = false;
+      const visit = (expr: IRExpression) => {
+        if (expr instanceof RegisterExpression) {
+          read ||= matches(expr.register);
+        } else if (expr instanceof MemoryExpression) {
+          read ||= matches(expr.memref.base) || matches(expr.memref.index);
+        }
+      };
+      for (const effect of instructionExprs(this.ctx.currentInsts[index])) {
+        if (effect instanceof AssignExpression) {
+          // A register destination is a write; a memory one reads its address.
+          if (effect.dst instanceof MemoryExpression) visit(effect.dst);
+          walkIRExpression(effect.src, { visitExpression: visit });
+        } else walkIRExpression(effect, { visitExpression: visit });
+        if (read) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The call whose result reaches `retReg` at `callIdx`. Unless `shared`, it
+   * must also be the result's only reader: folding a producer into this
+   * call's arguments would strand any other reader with a stale register.
+   */
+  /** `push reg`: store `reg` below the stack pointer and move it down. */
+  private isArgumentPush(
+    inst: IRInstruction,
+    matches: (register?: IRRegister) => boolean,
+  ): boolean {
+    const arch = this.ctx.callArgRecovery.archModel();
+    const effects = instructionExprs(inst);
+    const movesStack = effects.some((effect) =>
+      effect instanceof AssignExpression &&
+      effect.dst instanceof RegisterExpression &&
+      arch.isStackPointer(effect.dst.register.name)
+    );
+    const stores = effects.filter((effect) =>
+      effect instanceof AssignExpression &&
+      effect.dst instanceof MemoryExpression
+    ) as AssignExpression[];
+    return movesStack && stores.length === 1 &&
+      effects.length === stores.length + 1 &&
+      stores[0].src instanceof RegisterExpression &&
+      matches(stores[0].src.register) &&
+      arch.isStackPointer(
+        (stores[0].dst as MemoryExpression).memref.base?.name,
+      );
+  }
+
   private findPreviousCallResult(
     callIdx: number,
     retReg: string,
+    shared = false,
   ): IRInstruction | undefined {
     const names = new Set([retReg]);
     const call = this.ctx.currentInsts[callIdx];
@@ -2077,7 +2174,8 @@ export class CallSiteAnalyzer {
         const storage = inst.callStorage?.returnRegister;
         return (storage
             ? this.ctx.callArgRecovery.sameRegister(storage, retReg)
-            : this.ctx.callArgRecovery.isPrimaryReturnRegister(retReg))
+            : this.ctx.callArgRecovery.isPrimaryReturnRegister(retReg)) &&
+            (shared || !this.readsBetween([retReg], j + 1, callIdx))
           ? inst
           : undefined;
       }
