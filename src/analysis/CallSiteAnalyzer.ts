@@ -2127,29 +2127,55 @@ export class CallSiteAnalyzer {
    * must also be the result's only reader: folding a producer into this
    * call's arguments would strand any other reader with a stale register.
    */
-  /** `push reg`: store `reg` below the stack pointer and move it down. */
+  /**
+   * An argument push of `reg`: the instruction moves the stack pointer and
+   * only stores registers through it (x86 `push reg`; arm64 pre-index
+   * `str reg, [sp, -8]!` / `stp a, b, [sp, -16]!`, the Dart call
+   * convention on x15). The pushed value feeds the following call.
+   */
   private isArgumentPush(
     inst: IRInstruction,
     matches: (register?: IRRegister) => boolean,
   ): boolean {
     const arch = this.ctx.callArgRecovery.archModel();
     const effects = instructionExprs(inst);
-    const movesStack = effects.some((effect) =>
-      effect instanceof AssignExpression &&
-      effect.dst instanceof RegisterExpression &&
-      arch.isStackPointer(effect.dst.register.name)
-    );
-    const stores = effects.filter((effect) =>
-      effect instanceof AssignExpression &&
-      effect.dst instanceof MemoryExpression
-    ) as AssignExpression[];
-    return movesStack && stores.length === 1 &&
-      effects.length === stores.length + 1 &&
-      stores[0].src instanceof RegisterExpression &&
-      matches(stores[0].src.register) &&
-      arch.isStackPointer(
-        (stores[0].dst as MemoryExpression).memref.base?.name,
-      );
+    const temps = new Set<string>();
+    let movesStack = false;
+    let pushes = false;
+    for (const effect of effects) {
+      if (!(effect instanceof AssignExpression)) return false;
+      const { dst, src } = effect;
+      if (dst instanceof RegisterExpression) {
+        const name = dst.register.name;
+        // A register computed as `sp ± c` inside the push is its address
+        // temporary (ESIL's `DUP,tmp,=` for pre-index stores).
+        const spRelative = (src instanceof RegisterExpression &&
+          arch.isStackPointer(src.register.name)) ||
+          (src instanceof BinaryOpExpression &&
+            src.left instanceof RegisterExpression &&
+            arch.isStackPointer(src.left.register.name) &&
+            src.right instanceof ConstantExpression);
+        if (arch.isStackPointer(name)) movesStack = true;
+        else if (spRelative) temps.add(name);
+        else return false;
+        let reads = false;
+        walkIRExpression(src, {
+          visitExpression: (e: IRExpression) => {
+            if (e instanceof RegisterExpression) reads ||= matches(e.register);
+          },
+        });
+        if (reads) return false;
+        continue;
+      }
+      if (!(dst instanceof MemoryExpression)) return false;
+      const base = dst.memref.base?.name;
+      if (!base || (!arch.isStackPointer(base) && !temps.has(base))) {
+        return false;
+      }
+      if (!(src instanceof RegisterExpression)) return false;
+      if (matches(src.register)) pushes = true;
+    }
+    return movesStack && pushes;
   }
 
   private findPreviousCallResult(
