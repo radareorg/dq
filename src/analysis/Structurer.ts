@@ -224,12 +224,13 @@ export class Structurer {
       sig.returnType as any,
       this.pointerBitWidth(),
     );
-    // An explicit void signature suppresses machine return-value artifacts.
+    // A frameless function can still have a known ABI result, including a
+    // return type decoded from a Swift symbol.
+    const hasKnownReturnType = (sig as any).returnTypeSource !== "default";
     const returnsVoid = irf.attributes.interrupt ||
-      customFrame && !irf.returnType ||
-      (sig as any).returnTypeSource !== "default" &&
-        String((sig.returnType as any)?.name || "").trim().toLowerCase() ===
-          "void";
+      (hasKnownReturnType
+        ? sig.returnType.name.trim().toLowerCase() === "void"
+        : customFrame);
     this.instMapper.updateContext({
       currentFunctionReturnStorage: irf.returnRegister ?? cc?.ret,
       currentFunctionReturnsVoid: returnsVoid,

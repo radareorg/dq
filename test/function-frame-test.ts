@@ -1,4 +1,5 @@
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
+import { ReturnNode } from "../src/ast/HighLevelAST.ts";
 import { Structurer } from "../src/analysis/Structurer.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import {
@@ -13,6 +14,7 @@ import {
   RegisterExpression,
 } from "../src/ir/IR.ts";
 import { DeadCodeElimPass } from "../src/passes/DeadCodeElimPass.ts";
+import { GlobalConfig } from "../src/utils/Config.ts";
 import { Logger } from "../src/utils/Logger.ts";
 Logger.setLevel("error");
 function assert(name: string, okay: boolean): void {
@@ -31,7 +33,7 @@ const profile = {
     type_str: "gpr",
   })),
 };
-function frame(attrs: string) {
+function frame(attrs: string, mangledName?: string) {
   const fn = new IRFunction("main", 0x1000);
   fn.attributes = functionAttributes(attrs);
   const reg = (name: string) =>
@@ -66,10 +68,25 @@ function frame(attrs: string) {
     ),
     0x1000,
   );
-  fn.addInstruction(new IRInstruction(0x1008, 0x1009, IROpcode.Ret), 0x1000);
+  fn.addInstruction(
+    new IRInstruction(
+      0x1008,
+      0x100c,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        reg("rax"),
+        new ConstantExpression(new IRConstant(9, 64)),
+      ),
+    ),
+    0x1000,
+  );
+  fn.addInstruction(new IRInstruction(0x100c, 0x100d, IROpcode.Ret), 0x1000);
   new DeadCodeElimPass().apply(fn);
-  const ast = new Structurer({ getRegisterProfile: () => profile } as any)
-    .structure(fn);
+  const ast = new Structurer({
+    getRegisterProfile: () => profile,
+    getMangledName: () => mangledName,
+  } as any).structure(fn);
   return { fn, ast, code: new CCodeGenerator().generateFunction(ast) };
 }
 for (const attrs of ["K", "Q"]) {
@@ -82,7 +99,7 @@ for (const attrs of ["K", "Q"]) {
   assert(
     `${attrs} does not invent main parameters or an ABI result`,
     result.ast.signature.parameters.length === 0 &&
-      !/return (?:rax|eax|0)/.test(result.code),
+      !/return (?:rax|eax|0|9)/.test(result.code),
   );
 }
 const ordinary = frame("");
@@ -93,4 +110,17 @@ assert(
 assert(
   "ordinary main signature recovery remains enabled",
   ordinary.ast.signature.parameters.length === 2,
+);
+
+GlobalConfig.set("lang", "swift");
+const framelessSwift = frame("K", "_$s4main1fSiyF");
+assert(
+  "frameless Swift function returns the value described by its mangled type",
+  framelessSwift.ast.body.statements.some((statement) =>
+    statement instanceof ReturnNode && statement.expr !== undefined
+  ) && framelessSwift.code.includes("return 9;"),
+);
+assert(
+  "recovering a typed return preserves the explicit frame",
+  framelessSwift.code.includes("rsp") && framelessSwift.code.includes("rbx"),
 );
