@@ -519,12 +519,195 @@ function foldListLiterals(stmts: AstNode[]): void {
   });
 }
 
+/** Decoded ObjectPool slot at an absolute address, when known. */
+export type DartPoolLookup = (
+  addr: number,
+) => { kind: string; name: string } | undefined;
+
+const POOL_STRING_KINDS = new Set([
+  "string",
+  "one_byte_string",
+  "two_byte_string",
+]);
+
+/** Absolute address of a `[addr]` load whose address is a bare constant. */
+function absoluteLoad(e: AstNode): number | undefined {
+  const addr = loadAddress(e);
+  const value = constOf(addr);
+  if (value !== undefined) return value;
+  const name = varName(addr);
+  return name && /^0x[0-9a-f]+$/i.test(name) ? parseInt(name, 16) : undefined;
+}
+
+/** Replace ObjectPool string loads with the string literal they hold. */
+function resolvePoolStrings(stmts: AstNode[], lookup: DartPoolLookup): void {
+  const rewrite = (node: AstNode): AstNode => {
+    const addr = absoluteLoad(node);
+    if (addr !== undefined) {
+      const ref = lookup(addr);
+      if (ref && POOL_STRING_KINDS.has(ref.kind)) {
+        return new ConstExpr(node.addrRange, ref.name);
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (value instanceof AstNode) (node as any)[key] = rewrite(value);
+      else if (Array.isArray(value)) {
+        (node as any)[key] = value.map((v) =>
+          v instanceof AstNode ? rewrite(v) : v
+        );
+      }
+    }
+    return node;
+  };
+  for (let i = 0; i < stmts.length; i++) stmts[i] = rewrite(stmts[i]);
+}
+
+/**
+ * Loop-head stack checks structured the other way round:
+ * `t = [THR + 0x38]; [L:] if (SP > t) { body } stub(); goto L;` → `body`.
+ */
+function removeInvertedStackChecks(stmts: AstNode[]): void {
+  forEachStatementList(stmts, (list) => {
+    for (let i = 0; i < list.length; i++) {
+      const limit = isStackLimitLoad(list[i]);
+      if (!limit) continue;
+      let j = i + 1;
+      const label = list[j]?.kind === AstKind.Label
+        ? (list[j++] as LabelNode).name
+        : undefined;
+      const iff = list[j];
+      const body = iff && thenOnly(iff);
+      const cond = body && binary((iff as IfNode).condition, ">");
+      if (
+        !cond || !DART_SP.test(varName(cond.left) ?? "") ||
+        varName(cond.right) !== limit
+      ) continue;
+      let end = j + 1;
+      const stub = list[end];
+      const stubCall = stub &&
+        (stub.kind === AstKind.ExprStmt
+          ? unwrap((stub as ExprStmtNode).expr)
+          : write(stub)?.value);
+      if (unwrap(stubCall)?.kind === AstKind.Call) end++;
+      if (
+        label && list[end]?.kind === AstKind.Goto &&
+        (list[end] as GotoNode).label === label
+      ) end++;
+      list.splice(i, end - i, ...body!);
+      i += body!.length - 1;
+    }
+  });
+}
+
+/** `(x & (heap >> 32)) == 0`-style test of the write-barrier mask. */
+function isBarrierMaskTest(e: AstNode | undefined): boolean {
+  return someAst(unwrap(e), (n) => {
+    const sh = binary(n, ">>");
+    return !!sh && /^[wx]28$/i.test(varName(sh.left) ?? "") &&
+      constOf(sh.right) === 32;
+  });
+}
+
+/**
+ * Generational write barrier after a heap store of `v`:
+ * `if ((v & 1) != 0) { ...tag loads...; if ((t & (heap >> 32)) == 0) goto L;
+ * stub(); } L:` — a GC detail with no source meaning.
+ */
+function removeWriteBarriers(stmts: AstNode[]): void {
+  forEachStatementList(stmts, (list) => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const body = thenOnly(list[i]);
+      if (!body || body.length < 2) continue;
+      const ne = binary((list[i] as IfNode).condition, "!=");
+      const bit = ne && binary(ne.left, "&");
+      if (!bit || constOf(bit.right) !== 1 || constOf(ne!.right) !== 0) {
+        continue;
+      }
+      if (
+        !body.some((s) =>
+          s.kind === AstKind.If &&
+          isBarrierMaskTest((s as IfNode).condition)
+        )
+      ) continue;
+      const calls = body.filter((s) =>
+        someAst(s, (n) => n.kind === AstKind.Call)
+      );
+      if (calls.length !== 1) continue;
+      list.splice(i, 1);
+    }
+  });
+  someAst(stmts, (n) => {
+    if (n.kind === AstKind.Loop) removeLoopWriteBarrier(n as LoopNode);
+    return false;
+  });
+}
+
+/** A barrier tag load or mask: `[v - 1]`, `(a & (b >> 2))`. */
+function isBarrierTagStatement(stmt: AstNode): boolean {
+  const w = write(stmt);
+  if (!w) return false;
+  const at = basePlus(loadAddress(w.value));
+  if (at && at.off === -1) return true;
+  const and = binary(w.value, "&");
+  const sh = and && (binary(and.right, ">>") ?? binary(and.left, ">>"));
+  return !!sh && constOf(sh.right) === 2;
+}
+
+function isContinueOnly(stmt: AstNode | undefined): boolean {
+  const body = stmt && thenOnly(stmt);
+  return !!body && body.length === 1 && body[0].kind === AstKind.Continue;
+}
+
+/**
+ * The same barrier at the end of a loop body, structured as
+ * `if ((v & 1) == 0) continue; if ((t & (heap >> 32)) == 0) continue;
+ * stub(); continue;`, with its tag loads hoisted into the loop update.
+ */
+function removeLoopWriteBarrier(loop: LoopNode): void {
+  const body = loop.body.statements;
+  const n = body.length;
+  if (n < 4) return;
+  const eq = binary((body[n - 4] as IfNode).condition, "==");
+  const bit = eq && binary(eq.left, "&");
+  if (
+    !isContinueOnly(body[n - 4]) || !bit || constOf(bit.right) !== 1 ||
+    !isContinueOnly(body[n - 3]) ||
+    !isBarrierMaskTest((body[n - 3] as IfNode).condition) ||
+    !someAst(body[n - 2], (x) => x.kind === AstKind.Call) ||
+    body[n - 1].kind !== AstKind.Continue
+  ) return;
+  body.splice(n - 4, 4);
+  // A bump of a register the body recomputes is lifting noise.
+  const recomputedBump = (stmt: AstNode | undefined): boolean => {
+    const w = stmt && write(stmt);
+    const add = w && binary(w.value, "+");
+    return !!add && varName(add.left) === w!.name &&
+      constOf(add.right) !== undefined &&
+      body.some((st) => write(st)?.name === w!.name);
+  };
+  if (loop.iter?.kind === AstKind.Block) {
+    const iter = (loop.iter as BlockNode).statements;
+    for (let i = iter.length - 1; i >= 0; i--) {
+      if (isBarrierTagStatement(iter[i]) || recomputedBump(iter[i])) {
+        iter.splice(i, 1);
+      }
+    }
+  }
+  if (recomputedBump(loop.init)) loop.init = undefined;
+}
+
 /** Rewrite Dart AOT runtime idioms in place. */
-export function recoverDartRuntime(body: BlockNode): void {
+export function recoverDartRuntime(
+  body: BlockNode,
+  poolLookup?: DartPoolLookup,
+): void {
   const stmts = body.statements;
+  if (poolLookup) resolvePoolStrings(stmts, poolLookup);
   const stubLabels = new Set<string>();
   removeStackChecks(stmts, stubLabels);
   removeStubTails(stmts, stubLabels);
+  removeInvertedStackChecks(stmts);
+  removeWriteBarriers(stmts);
   removeFrameNoise(stmts);
   foldSmiBoxing(stmts);
   foldArrayElements(stmts);

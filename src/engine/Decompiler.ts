@@ -217,7 +217,12 @@ function transformFunction(
     recoverCPlusPlusRuntimeSemantics(astFn.body, cPlusPlusResolver);
     splitCatchSelectorDispatch(astFn.body);
   }
-  if (r2Client.isDartSnapshot()) recoverDartRuntime(astFn.body);
+  if (r2Client.isDartSnapshot()) {
+    recoverDartRuntime(
+      astFn.body,
+      (addr) => r2Client.resolveDartPoolAddress(addr),
+    );
+  }
   if (arch.registerBitWidth("r0") === 32 && arch.isRegister("cpsr")) {
     recoverArmVfpValues(astFn);
   }

@@ -3351,6 +3351,20 @@ export class Radare2Client implements Radare2Interface {
    * undefined when the plugin is absent or the slot does not resolve. Cached
    * per offset for the lifetime of the client.
    */
+  /**
+   * Resolve an absolute ObjectPool slot address: r2flutter -AA seeds
+   * anal.gp with the pool base, so `[PP + off]` reaches the AST as `[addr]`.
+   */
+  resolveDartPoolAddress(addr: number): DartPoolRef | undefined {
+    if (this.cache.dartPoolBase === undefined) {
+      const gp = Number(this.query("e anal.gp").trim());
+      this.cache.dartPoolBase = Number.isSafeInteger(gp) && gp > 0 ? gp : 0;
+    }
+    const base = this.cache.dartPoolBase;
+    if (!base || addr < base || addr - base >= 0x1000000) return undefined;
+    return this.resolveDartPoolRef(addr - base);
+  }
+
   resolveDartPoolRef(offset: number): DartPoolRef | undefined {
     if (!isAddress(offset)) return undefined;
     if (this.cache.dartPoolCache.has(offset)) {

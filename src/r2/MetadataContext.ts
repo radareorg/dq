@@ -86,6 +86,8 @@ class MetadataCache {
   enumReverse = new Map<number | string, string>();
   cDeclarations = new Map<string, string>();
   dartPoolCache = new Map<number, DartPoolRef | null>();
+  /** ObjectPool base (anal.gp); 0 when unknown, undefined before reading. */
+  dartPoolBase: number | undefined = undefined;
   dartSigs: Map<number, string> | null = null;
   json = new Map<string, any>();
   functionVars = new Map<number, any[]>();

@@ -24,6 +24,7 @@ import { recoverSwiftCallable } from "../semantics/SwiftCallable.ts";
 import { recoverRustPrint } from "../semantics/RustFormatting.ts";
 import { recoverNativeCallable } from "../semantics/CallableNative.ts";
 import { GlobalConfig } from "../utils/Config.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { CallableRecoveryContext } from "./CallableRecovery.ts";
 import { CallExpr, ConstExpr, VarRefExpr } from "../ast/HighLevelAST.ts";
 import { someAst } from "../ast/AstTraversal.ts";
@@ -434,6 +435,9 @@ export class CallSiteAnalyzer {
       return { args: [], confidence: "high", provenance: ["signature"] };
     }
 
+    const dartArgs = this.recoverDartStackArgs(idx);
+    if (dartArgs) return dartArgs;
+
     const snapshotArgs = this.recoverSnapshotArgs(callInst, idx, argRegNames);
     const scannedArgs = this.recoverScannedArgs(callInst, idx, argRegNames);
     const recovered = this.chooseRecoveredArgs(
@@ -528,6 +532,201 @@ export class CallSiteAnalyzer {
       .replace(/^.*\./, "")
       .replace(/^_(?=[a-z])/, "");
     return PRINTF_FORMAT_INDEX[name];
+  }
+
+  /**
+   * Dart AOT calls pass arguments on the Dart stack (x15), first argument at
+   * the highest address: `stp a0, a1, [x15, -16]!; ...; bl f`. Replay the x15
+   * adjustments since the previous control transfer and return the slots
+   * pushed below the starting stack pointer, in argument order. Calls with no
+   * pushes (allocation and runtime stubs) keep register recovery.
+   */
+  private recoverDartStackArgs(callIdx: number): RecoveredArgs | undefined {
+    const arch = this.ctx.callArgRecovery.archModel();
+    if (!arch.isStackPointer("x15") || arch.isStackPointer("sp")) return;
+    if (!(this.ctx.r2 as any)?.isDartSnapshot?.()) return;
+    const insts = this.ctx.currentInsts;
+    const block = this.ctx.instructionBlocks?.get(insts[callIdx].addr);
+    let start = callIdx;
+    while (start > 0 && callIdx - start < 64) {
+      const prev = insts[start - 1];
+      if (
+        prev.isCall() || prev.opcode === IROpcode.Jmp ||
+        prev.opcode === IROpcode.CJmp || prev.opcode === IROpcode.Ret ||
+        (block !== undefined &&
+          this.ctx.instructionBlocks?.get(prev.addr) !== block)
+      ) break;
+      start--;
+    }
+    const isSp = (e: unknown) =>
+      e instanceof RegisterExpression && arch.isStackPointer(e.register.name);
+    const slots = new Map<number, { value: IRExpression; addr: number }>();
+    // Displacement of x15 (and of temporaries derived from it) relative to
+    // the window start; pushes are the slots below the highest x15 seen, so a
+    // preceding call's `add x15, x15, n` cleanup does not shift the baseline.
+    let disp = 0;
+    let top = 0;
+    const derived = new Map<string, number>();
+    const spOffset = (e: IRExpression): number | undefined => {
+      if (isSp(e)) return disp;
+      if (e instanceof RegisterExpression) return derived.get(e.register.name);
+      if (
+        e instanceof BinaryOpExpression &&
+        e.right instanceof ConstantExpression &&
+        typeof e.right.constant.value === "number"
+      ) {
+        const base = spOffset(e.left);
+        if (base === undefined) return undefined;
+        if (e.op === BinaryOperator.Sub) return base - e.right.constant.value;
+        if (e.op === BinaryOperator.Add) return base + e.right.constant.value;
+      }
+      return undefined;
+    };
+    // Values defined inside the window, so `x16 = x27 + 0xb000; x16 =
+    // [x16 + 0x530]` pushes `[x27 + 0xb530]` (a pool slot) rather than x16.
+    const defs = new Map<string, IRExpression>();
+    const constant = (e: IRExpression): number | undefined => {
+      if (e instanceof ConstantExpression) {
+        return typeof e.constant.value === "number"
+          ? e.constant.value
+          : undefined;
+      }
+      if (!(e instanceof BinaryOpExpression)) return undefined;
+      const l = constant(e.left), r = constant(e.right);
+      if (l === undefined || r === undefined) return undefined;
+      switch (e.op) {
+        case BinaryOperator.Add:
+          return l + r;
+        case BinaryOperator.Sub:
+          return l - r;
+        case BinaryOperator.Shl:
+          return r < 32 ? l * 2 ** r : undefined;
+        case BinaryOperator.Or:
+          return l | r;
+        default:
+          return undefined;
+      }
+    };
+    // `reg + delta` view of an address expression through in-window defs.
+    const decompose = (
+      e: IRExpression,
+      depth = 0,
+    ): { reg?: IRRegister; delta: number } | undefined => {
+      if (depth > 8) return undefined;
+      const c = constant(e);
+      if (c !== undefined) return { delta: c };
+      if (e instanceof RegisterExpression) {
+        const def = defs.get(e.register.name);
+        if (def && !(def instanceof MemoryExpression)) {
+          const inner = decompose(def, depth + 1);
+          if (inner) return inner;
+        }
+        return { reg: e.register, delta: 0 };
+      }
+      if (e instanceof BinaryOpExpression && e.op === BinaryOperator.Add) {
+        const l = decompose(e.left, depth + 1);
+        const r = decompose(e.right, depth + 1);
+        if (!l || !r || (l.reg && r.reg)) return undefined;
+        return { reg: l.reg ?? r.reg, delta: l.delta + r.delta };
+      }
+      return undefined;
+    };
+    const substitute = (e: IRExpression): IRExpression => {
+      if (e instanceof RegisterExpression) {
+        return defs.get(e.register.name) ?? e;
+      }
+      if (e instanceof MemoryExpression && e.memref.base && !e.memref.index) {
+        const at = decompose(new RegisterExpression(e.memref.base));
+        if (at && at.reg?.name !== e.memref.base.name) {
+          const memref = Object.assign(
+            Object.create(Object.getPrototypeOf(e.memref)),
+            e.memref,
+          ) as IRMemoryRef;
+          memref.base = at.reg; // undefined: an absolute (pool) address
+          memref.offset = e.memref.offset + at.delta;
+          return new MemoryExpression(memref);
+        }
+      }
+      return e;
+    };
+    for (let k = start; k < callIdx; k++) {
+      for (const effect of instructionExprs(insts[k])) {
+        if (!(effect instanceof AssignExpression)) continue;
+        const { dst, src } = effect;
+        if (dst instanceof RegisterExpression && !isSp(dst)) {
+          defs.set(dst.register.name, substitute(src));
+        }
+        if (dst instanceof RegisterExpression) {
+          const off = spOffset(src);
+          if (isSp(dst)) {
+            if (off === undefined) return;
+            disp = off;
+            top = Math.max(top, disp);
+          } else if (off !== undefined) {
+            derived.set(dst.register.name, off);
+          } else {
+            derived.delete(dst.register.name);
+          }
+          continue;
+        }
+        if (
+          dst instanceof MemoryExpression && dst.memref.base &&
+          !dst.memref.index
+        ) {
+          const base = isSp(new RegisterExpression(dst.memref.base))
+            ? disp
+            : derived.get(dst.memref.base.name);
+          if (base === undefined) continue;
+          slots.set(base + dst.memref.offset, {
+            value: substitute(src),
+            addr: insts[k].addr,
+          });
+        }
+      }
+    }
+    const ordered = [...slots.entries()]
+      .filter(([at]) => at >= disp && at < top)
+      .sort((a, b) => b[0] - a[0]);
+    if (ordered.length === 0) return;
+    // A pushed register still holding its value at the call reads better as
+    // that value (`"ph0wn{"`, a field load) than as the scratch register.
+    const snapshot = this.ctx.argSnapshots?.get(insts[callIdx].addr);
+    const writtenAfter = (reg: string, from: number) =>
+      insts.slice(from, callIdx).some((inst) =>
+        instructionExprs(inst).some((effect) =>
+          effect instanceof AssignExpression &&
+          effect.dst instanceof RegisterExpression &&
+          this.ctx.callArgRecovery.sameRegister(effect.dst.register.name, reg)
+        )
+      );
+    const valueOf = (slot: { value: IRExpression; addr: number }) => {
+      const reg = slot.value instanceof RegisterExpression
+        ? slot.value.register.name
+        : undefined;
+      if (reg && snapshot) {
+        const from = insts.findIndex((inst) => inst.addr === slot.addr) + 1;
+        const expr = writtenAfter(reg, from)
+          ? undefined
+          : this.snapshotRegisterValue(snapshot.regs, reg);
+        const chased = expr && this.chaseSnapshotValue(snapshot, expr);
+        if (chased && !this.readsStaleRegister(chased, callIdx)) {
+          const mapped = this.mapArgExpr(chased);
+          if (mapped !== undefined) return mapped;
+        }
+      }
+      return this.mapArgExpr(slot.value);
+    };
+    const args = ordered.map(([, slot]) => valueOf(slot));
+    // A pushed x0 right after another call is that call's result: nest the
+    // producer so the chain reads `print(createFromCharCodes(...))`.
+    const consumed = new Set(ordered.map(([, slot]) => slot.addr));
+    this.resolveReturnRegisterArgReads(args, callIdx, consumed);
+    return {
+      args,
+      confidence: "high",
+      provenance: ["stack-stores"],
+      consumedAddrs: [...consumed],
+    };
   }
 
   /** Map an argument expression, optionally suppressing string-literal decode. */

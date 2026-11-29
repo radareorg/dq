@@ -199,3 +199,50 @@ function render(stmts: AstNode[]): string {
     ),
   );
 }
+
+// Loop-head stack check structured as `if (SP > limit) { body } stub();
+// goto L;` keeps only the body; the write barrier after a heap store goes.
+{
+  const text = render([
+    set("x16", mem(bin(BinaryOperator.Add, v("x26"), c(0x38)))),
+    new LabelNode(r, "label_50"),
+    new IfNode(
+      r,
+      bin(BinaryOperator.Gt, v("x15"), v("x16")),
+      new BlockNode(r, [
+        new AssignmentNode(
+          r,
+          mem(bin(BinaryOperator.Add, v("x1"), c(15)), 32),
+          v("x0"),
+        ),
+        new IfNode(
+          r,
+          bin(BinaryOperator.Ne, bin(BinaryOperator.And, v("x0"), c(1)), c(0)),
+          new BlockNode(r, [
+            set("x16", mem(bin(BinaryOperator.Add, v("x1"), c(-1)), 8)),
+            new IfNode(
+              r,
+              bin(
+                BinaryOperator.Eq,
+                bin(
+                  BinaryOperator.And,
+                  v("x16"),
+                  bin(BinaryOperator.Shr, v("x28"), c(32)),
+                ),
+                c(0),
+              ),
+              new BlockNode(r, [new GotoNode(r, 0x60, "label_60")]),
+            ),
+            new ExprStmtNode(r, call("fn_barrier")),
+          ]),
+        ),
+        new LabelNode(r, "label_60"),
+      ]),
+    ),
+    new ExprStmtNode(r, call("fn_stackoverflow")),
+    new GotoNode(r, 0x50, "label_50"),
+  ]);
+  assert("inverted stack check removed", !text.includes("fn_stackoverflow"));
+  assert("write barrier removed", !text.includes("fn_barrier"));
+  assert("guarded body kept", text.includes("store((x1 + 15), x0);"));
+}
