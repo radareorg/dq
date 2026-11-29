@@ -49,6 +49,7 @@ import {
   decodeSmi,
   parseDartSignature,
 } from "../semantics/DartTypes.ts";
+import { rawIntegerConstants } from "../semantics/DartSmi.ts";
 import type { DartPoolRef } from "../r2/Radare2Client.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import {
@@ -74,6 +75,8 @@ export class DartCodeGenerator implements CodeGenerator {
    * than a tagged Smi literal, so Smi decoding is suppressed.
    */
   private rawIntDepth = 0;
+  /** Constants that meet untagged values in this function (see DartSmi). */
+  private rawConsts = new Set<ConstExpr>();
   /**
    * Straight-line tracking of registers loaded with a pool base (`reg = pp +
    * base`) so the second half of a two-step large-pool access (`load(reg +
@@ -130,6 +133,9 @@ export class DartCodeGenerator implements CodeGenerator {
     if (fn.annotation) out += `// ${fn.annotation}\n`;
     out += `${ret} ${this.symbolName(fn.name)}(${params}) {\n`;
     this.poolBaseRegs.clear();
+    this.rawConsts = this.decodeSmiConstants
+      ? rawIntegerConstants(fn)
+      : new Set();
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;
     return out;
@@ -413,7 +419,8 @@ export class DartCodeGenerator implements CodeGenerator {
       // value with the raw machine constant kept in a comment so the mapping
       // back to disassembly stays visible.
       if (
-        this.decodeSmiConstants && this.rawIntDepth === 0 && n.value !== 0
+        this.decodeSmiConstants && this.rawIntDepth === 0 && n.value !== 0 &&
+        !this.rawConsts.has(n)
       ) {
         const smi = decodeSmi(n.value);
         if (smi !== undefined && Math.abs(n.value) <= 0x40000000) {

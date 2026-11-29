@@ -2410,7 +2410,13 @@ export class PrologueEpilogueFilter {
           continue;
         }
         for (let j = i + 1; j < list.length; j++) {
-          if (this.simpleCopySource(list[j]) !== slot) continue;
+          if (this.simpleCopySource(list[j]) !== slot) {
+            // `R2 = R1` is only equivalent while R1 still holds the spilled
+            // value: stop at any write to R1, and at calls or join points
+            // unless R1 is preserved across calls.
+            if (this.clobbersCopySource(list[j], src)) break;
+            continue;
+          }
           const dst = this.declOrAssignTarget(list[j]);
           if (!dst) break;
           if (dst === src) {
@@ -2423,6 +2429,17 @@ export class PrologueEpilogueFilter {
           break;
         }
       }
+    });
+  }
+
+  /** Whether `stmt` may change the value held by register/variable `name`. */
+  private clobbersCopySource(stmt: AstNode, name: string): boolean {
+    const preserved = this.arch.isCalleeSavedRegister(name) ||
+      !this.arch.isRegister(name);
+    return someAst(stmt, (node) => {
+      if (!preserved && node.kind === AstKind.Label) return true;
+      if (!preserved && node.kind === AstKind.Call) return true;
+      return this.declOrAssignTarget(node) === name;
     });
   }
 

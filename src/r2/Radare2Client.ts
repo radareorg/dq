@@ -2430,7 +2430,17 @@ export class Radare2Client implements Radare2Interface {
   /** Fetch register profile (`drpj` JSON). */
   getRegisterProfile(): any {
     this.log.info("Fetching register profile: drpj");
-    return this.cmdJson("drpj");
+    const profile = this.cmdJson("drpj");
+    return this.isDartArm64() ? dartArm64Profile(profile) : profile;
+  }
+
+  /** Dart AOT arm64 code keeps its own stack in x15 (see constants_arm64.h). */
+  private isDartArm64(): boolean {
+    if ((GlobalConfig.getString("lang") || "").toLowerCase() !== "dart") {
+      return false;
+    }
+    return this.query("e asm.arch").trim() === "arm" &&
+      this.query("e asm.bits").trim() === "64";
   }
 
   /** Read live analysis facts, never arbitrary mutable emulator registers. */
@@ -3390,4 +3400,19 @@ export class Radare2Client implements Radare2Interface {
       return null;
     }
   }
+}
+
+/**
+ * Point the SP role at x15, the Dart AOT stack pointer: Dart frames, spills
+ * and pushed call arguments live there, while the native sp only matters at
+ * runtime transitions.
+ */
+function dartArm64Profile(profile: any): any {
+  if (!profile || !Array.isArray(profile.alias_info)) return profile;
+  return {
+    ...profile,
+    alias_info: profile.alias_info.map((alias: any) =>
+      alias?.role_str === "SP" ? { ...alias, reg: "x15" } : alias
+    ),
+  };
 }
