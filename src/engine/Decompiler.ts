@@ -36,6 +36,7 @@ import {
   valaBindingsFromGir,
 } from "../semantics/ValaBindings.ts";
 import { inferDartLiteralType } from "../semantics/DartTypes.ts";
+import { recoverDartRuntime } from "../semantics/DartRuntime.ts";
 import { recoverHermesForIn } from "../semantics/Hermes.ts";
 import { Logger } from "../utils/Logger.ts";
 import { GlobalConfig } from "../utils/Config.ts";
@@ -216,6 +217,7 @@ function transformFunction(
     recoverCPlusPlusRuntimeSemantics(astFn.body, cPlusPlusResolver);
     splitCatchSelectorDispatch(astFn.body);
   }
+  if (r2Client.isDartSnapshot()) recoverDartRuntime(astFn.body);
   if (arch.registerBitWidth("r0") === 32 && arch.isRegister("cpsr")) {
     recoverArmVfpValues(astFn);
   }

@@ -2431,16 +2431,35 @@ export class Radare2Client implements Radare2Interface {
   getRegisterProfile(): any {
     this.log.info("Fetching register profile: drpj");
     const profile = this.cmdJson("drpj");
-    return this.isDartArm64() ? dartArm64Profile(profile) : profile;
+    return this.isDartArm64(profile) ? dartArm64Profile(profile) : profile;
   }
 
   /** Dart AOT arm64 code keeps its own stack in x15 (see constants_arm64.h). */
-  private isDartArm64(): boolean {
-    if ((GlobalConfig.getString("lang") || "").toLowerCase() !== "dart") {
+  private isDartArm64(profile: any): boolean {
+    const regs: any[] = Array.isArray(profile?.reg_info)
+      ? profile.reg_info
+      : [];
+    const sp = (profile?.alias_info ?? []).find((a: any) =>
+      a?.role_str === "SP"
+    );
+    if (sp?.reg !== "sp" || !regs.some((r) => r?.name === "x15")) return false;
+    try {
+      return this.isDartSnapshot();
+    } catch {
       return false;
     }
-    return this.query("e asm.arch").trim() === "arm" &&
-      this.query("e asm.bits").trim() === "64";
+  }
+
+  /**
+   * Whether the binary is a Dart AOT snapshot, i.e. r2flutter recovered its
+   * functions. Dart runtime semantics then apply whatever the output language.
+   */
+  isDartSnapshot(): boolean {
+    if ((GlobalConfig.getString("lang") || "").toLowerCase() === "dart") {
+      return true;
+    }
+    this.getDartFunctionSignature(0);
+    return (this.cache.dartSigs?.size ?? 0) > 0;
   }
 
   /** Read live analysis facts, never arbitrary mutable emulator registers. */

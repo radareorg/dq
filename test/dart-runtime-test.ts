@@ -1,0 +1,177 @@
+// test/dart-runtime-test.ts
+// Dart AOT runtime idioms folded by recoverDartRuntime: stack-overflow checks,
+// Smi boxing, compressed array elements and label/goto loops; plus the
+// constant decisions DartSmi makes for untagged values.
+
+import { recoverDartRuntime } from "../src/semantics/DartRuntime.ts";
+import { DartCodeGenerator } from "../src/codegen/DartCodeGenerator.ts";
+import {
+  AssignmentNode,
+  AstNode,
+  BinaryExpr,
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  ExprNode,
+  ExprStmtNode,
+  FunctionNode,
+  GotoNode,
+  IfNode,
+  LabelNode,
+  MemExpr,
+  ReturnNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+const r: [number, number] = [0, 0];
+const v = (name: string) => new VarRefExpr(r, name);
+const c = (value: number) => new ConstExpr(r, value as any);
+const bin = (op: BinaryOperator, a: ExprNode, b: ExprNode) =>
+  new BinaryExpr(r, op, a, b);
+const set = (name: string, value: ExprNode) =>
+  new AssignmentNode(r, v(name), value);
+const mem = (addr: ExprNode, bits = 64) =>
+  new MemExpr(r, addr, { name: `uint${bits}_t`, size: bits });
+const call = (name: string) => new CallExpr(r, name, []);
+
+function render(stmts: AstNode[]): string {
+  const fn = new FunctionNode(
+    r,
+    "f",
+    { name: "f", returnType: { name: "void" }, parameters: [] } as any,
+    new BlockNode(r, stmts),
+  );
+  recoverDartRuntime(fn.body);
+  return new DartCodeGenerator().generateFunction(fn);
+}
+
+// Stack-overflow check and its out-of-line stub tail disappear; the label it
+// returned to is dropped once nothing jumps there.
+{
+  const text = render([
+    set("x16", mem(bin(BinaryOperator.Add, v("x26"), c(0x38)))),
+    new IfNode(
+      r,
+      bin(BinaryOperator.Le, v("x15"), v("x16")),
+      new BlockNode(r, [new GotoNode(r, 0x40, "label_40")]),
+    ),
+    new LabelNode(r, "label_20"),
+    new ReturnNode(r, v("x0")),
+    new LabelNode(r, "label_40"),
+    new ExprStmtNode(r, call("fn_stackoverflow")),
+    new GotoNode(r, 0x20, "label_20"),
+  ]);
+  assert("stack check removed", !text.includes("thr + 56"));
+  assert("stub tail removed", !text.includes("fn_stackoverflow"));
+  assert("orphan label removed", !text.includes("label_20"));
+}
+
+// Smi untag-or-unbox and tag-or-box sequences fold into helper calls, even
+// with a dead overflow-flag write in between.
+{
+  const text = render([
+    set(
+      "x1",
+      bin(
+        BinaryOperator.Shr,
+        bin(BinaryOperator.And, c(0xfffffffe), v("x0")),
+        c(1),
+      ),
+    ),
+    new IfNode(
+      r,
+      bin(BinaryOperator.Ne, bin(BinaryOperator.And, v("x0"), c(1)), c(0)),
+      new BlockNode(r, [
+        set("x1", mem(bin(BinaryOperator.Add, v("x0"), c(7)))),
+      ]),
+    ),
+    set(
+      "x0",
+      bin(
+        BinaryOperator.Shl,
+        bin(BinaryOperator.And, c(0x7fffffff), v("x6")),
+        c(1),
+      ),
+    ),
+    set("vf", c(0)),
+    new IfNode(
+      r,
+      bin(BinaryOperator.Ne, v("x6"), bin(BinaryOperator.Shr, v("x0"), c(1))),
+      new BlockNode(r, [
+        set("x0", call("fn_allocmint")),
+        new AssignmentNode(
+          r,
+          mem(bin(BinaryOperator.Add, v("x0"), c(7))),
+          v("x6"),
+        ),
+      ]),
+    ),
+    new ReturnNode(r, v("x0")),
+  ]);
+  assert("unbox folded", text.includes("x1 = unboxInt(x0);"));
+  assert("box folded", text.includes("x0 = boxInt(x6);"));
+  assert("box allocation hidden", !text.includes("fn_allocmint"));
+}
+
+// `t = B + (I << 2); x = [t + 15]; x = decompress(x)` reads element B[I].
+{
+  const text = render([
+    set(
+      "x16",
+      bin(BinaryOperator.Add, v("x4"), bin(BinaryOperator.Shl, v("x6"), c(2))),
+    ),
+    set("x0", mem(bin(BinaryOperator.Add, v("x16"), c(15)), 32)),
+    set(
+      "x0",
+      bin(
+        BinaryOperator.Add,
+        v("x0"),
+        bin(BinaryOperator.Shl, v("x28"), c(32)),
+      ),
+    ),
+    set("x16", c(0x54)),
+    set("x6", bin(BinaryOperator.Xor, v("x0"), v("x16"))),
+    new ReturnNode(r, v("x6")),
+  ]);
+  assert("array element folded", text.includes("x0 = x4[x6];"));
+  assert("decompress folded", !text.includes("decompress"));
+  assert("xor key stays raw hex", text.includes("x16 = 0x54;"));
+}
+
+// `L: if (c) { body; goto L; }` with L used once becomes a while loop.
+{
+  const text = render([
+    new LabelNode(r, "label_10"),
+    new IfNode(
+      r,
+      bin(BinaryOperator.Lt, v("x5"), c(5)),
+      new BlockNode(r, [
+        set("x5", bin(BinaryOperator.Add, v("x5"), c(1))),
+        new GotoNode(r, 0x10, "label_10"),
+      ]),
+    ),
+    new ReturnNode(r, v("x5")),
+  ]);
+  assert("while loop recovered", text.includes("while ((x5 < 5)) {"));
+  assert("loop goto removed", !text.includes("goto"));
+}
+
+// An unboxed 64-bit field compared with 2 is a plain integer, not Smi 1.
+{
+  const text = render([
+    set("x1", mem(bin(BinaryOperator.Add, v("x0"), c(0x2b)))),
+    new IfNode(
+      r,
+      bin(BinaryOperator.Ne, v("x1"), c(2)),
+      new BlockNode(r, [new ReturnNode(r, c(0))]),
+    ),
+    new ReturnNode(r, v("x1")),
+  ]);
+  assert("unboxed field compare stays raw", text.includes("(x1 != 2)"));
+}

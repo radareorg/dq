@@ -57,6 +57,8 @@ class SmiAnalysis {
   private pending = new Map<string, ConstExpr>();
   private marking = false;
   readonly raw = new Set<ConstExpr>();
+  /** Raw constants that are bitwise operands (keys, masks): shown in hex. */
+  readonly bitwise = new Set<ConstExpr>();
 
   run(fn: FunctionNode): Set<ConstExpr> {
     // Pass one summarizes definitions; pass two marks with that summary, so a
@@ -144,7 +146,10 @@ class SmiAnalysis {
         for (const side of [b.left, b.right]) {
           if (side.kind !== AstKind.VarRef) continue;
           const c = this.pending.get((side as VarRefExpr).name);
-          if (c && this.marking) this.raw.add(c);
+          if (c && this.marking) {
+            this.raw.add(c);
+            if (BITWISE_OPS.has(op)) this.bitwise.add(c);
+          }
         }
       }
     }
@@ -238,4 +243,13 @@ function children(node: AstNode): AstNode[] {
 /** Integer constants in `fn` that are machine integers rather than Smis. */
 export function rawIntegerConstants(fn: FunctionNode): Set<ConstExpr> {
   return new SmiAnalysis().run(fn);
+}
+
+/** Raw constants plus the subset used as bitwise keys or masks. */
+export function analyzeDartConstants(
+  fn: FunctionNode,
+): { raw: Set<ConstExpr>; bitwise: Set<ConstExpr> } {
+  const analysis = new SmiAnalysis();
+  analysis.run(fn);
+  return { raw: analysis.raw, bitwise: analysis.bitwise };
 }

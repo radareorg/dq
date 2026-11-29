@@ -49,7 +49,7 @@ import {
   decodeSmi,
   parseDartSignature,
 } from "../semantics/DartTypes.ts";
-import { rawIntegerConstants } from "../semantics/DartSmi.ts";
+import { analyzeDartConstants } from "../semantics/DartSmi.ts";
 import type { DartPoolRef } from "../r2/Radare2Client.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import {
@@ -77,6 +77,10 @@ export class DartCodeGenerator implements CodeGenerator {
   private rawIntDepth = 0;
   /** Constants that meet untagged values in this function (see DartSmi). */
   private rawConsts = new Set<ConstExpr>();
+  /** Constants rendered in hex: bitwise keys and masks. */
+  private hexConsts = new Set<ConstExpr>();
+  /** Depth counter: > 0 while rendering an operand of `&`, `|` or `^`. */
+  private bitwiseDepth = 0;
   /**
    * Straight-line tracking of registers loaded with a pool base (`reg = pp +
    * base`) so the second half of a two-step large-pool access (`load(reg +
@@ -133,9 +137,9 @@ export class DartCodeGenerator implements CodeGenerator {
     if (fn.annotation) out += `// ${fn.annotation}\n`;
     out += `${ret} ${this.symbolName(fn.name)}(${params}) {\n`;
     this.poolBaseRegs.clear();
-    this.rawConsts = this.decodeSmiConstants
-      ? rawIntegerConstants(fn)
-      : new Set();
+    const consts = analyzeDartConstants(fn);
+    this.rawConsts = this.decodeSmiConstants ? consts.raw : new Set();
+    this.hexConsts = consts.bitwise;
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;
     return out;
@@ -427,6 +431,12 @@ export class DartCodeGenerator implements CodeGenerator {
           return `${smi} /* smi 0x${(n.value >>> 0).toString(16)} */`;
         }
       }
+      if (
+        (this.bitwiseDepth > 0 || this.hexConsts.has(n)) &&
+        Number.isSafeInteger(n.value) && n.value >= 10
+      ) {
+        return `0x${n.value.toString(16)}`;
+      }
       return `${n.value}`;
     }
     return `${n.value}`;
@@ -603,8 +613,17 @@ export class DartCodeGenerator implements CodeGenerator {
     // its constants render raw to avoid misreporting an offset as a Smi.
     const isValueOp = op === "==" || op === "!=" || op === "<" || op === "<=" ||
       op === ">" || op === ">=" || op === "&&" || op === "||";
-    const render = (e: ExprNode): string =>
-      isValueOp ? this.generateExpression(e) : this.rawExpr(e);
+    const isBitwise = op === "&" || op === "|" || op === "^";
+    const render = (e: ExprNode): string => {
+      if (isValueOp) return this.generateExpression(e);
+      if (!isBitwise) return this.rawExpr(e);
+      this.bitwiseDepth++;
+      try {
+        return this.rawExpr(e);
+      } finally {
+        this.bitwiseDepth--;
+      }
+    };
     const left = render(n.left as ExprNode);
     // `x + -8` reads better as `x - 8`.
     const rn = n.right as ExprNode;
