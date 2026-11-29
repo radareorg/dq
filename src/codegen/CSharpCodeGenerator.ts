@@ -43,6 +43,8 @@ import {
   parseCSharpMethodSignature,
 } from "../semantics/CSharpTypes.ts";
 import { isRegisterCallTarget } from "../utils/SymbolName.ts";
+import { analyzeDartConstants } from "../semantics/DartSmi.ts";
+import { decodeSmi } from "../semantics/DartTypes.ts";
 
 export type CSharpMethodResolver = (addr: number) => string | undefined;
 
@@ -54,11 +56,30 @@ export class CSharpCodeGenerator implements CodeGenerator {
   private variableTypes = new Map<string, string>();
   private declared = new Set<string>();
   private constructorCall?: AstNode;
+  /** Dart AOT snapshot: constants follow Smi tagging (see DartSmi). */
+  private dartRaw = new Set<ConstExpr>();
+  private dartHex = new Set<ConstExpr>();
+  /** > 0 inside an address or arithmetic operand: no Smi decoding. */
+  private machineIntDepth = 0;
+  /** > 0 inside a bitwise operand: keys and masks print in hex. */
+  private bitwiseDepth = 0;
 
   constructor(
     private humanizeSymbols = true,
     private methodResolver?: CSharpMethodResolver,
+    private dartSnapshot = false,
   ) {}
+
+  private machineInt(expression: ExprNode, bitwise = false): string {
+    this.machineIntDepth++;
+    if (bitwise) this.bitwiseDepth++;
+    try {
+      return this.generateExpression(expression);
+    } finally {
+      this.machineIntDepth--;
+      if (bitwise) this.bitwiseDepth--;
+    }
+  }
 
   generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
@@ -78,7 +99,26 @@ export class CSharpCodeGenerator implements CodeGenerator {
     this.variableTypes.clear();
     this.declared.clear();
     this.constructorCall = undefined;
+    if (this.dartSnapshot) {
+      const consts = analyzeDartConstants(fn);
+      this.dartRaw = consts.raw;
+      this.dartHex = consts.bitwise;
+    }
 
+    // A parameter's ABI register is only its name while it still holds the
+    // argument; native code (unlike CIL's a0..aN) reuses it as a scratch.
+    const reassigned = new Set<string>();
+    walkAst(fn.body, (node) => {
+      if (node instanceof AssignmentNode && node.target instanceof VarRefExpr) {
+        reassigned.add(node.target.name);
+      } else if (node instanceof VariableDeclNode && node.initializer) {
+        reassigned.add(node.name);
+      }
+    });
+    const storageOf = (parameter: unknown): string | undefined => {
+      const storage = (parameter as any)?.storage as string | undefined;
+      return storage && !reassigned.has(storage) ? storage : undefined;
+    };
     const machineParams = [...(sig.parameters || [])];
     let managedSlot = 0;
     if (method?.isInstance) {
@@ -86,7 +126,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
       this.alias("a0", "this", method.owner);
       if (receiver) {
         this.alias(receiver.name, "this", method.owner);
-        this.alias((receiver as any).storage, "this", method.owner);
+        this.alias(storageOf(receiver), "this", method.owner);
       }
       managedSlot++;
     }
@@ -99,7 +139,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
         const type = parameter.type;
         this.alias(rawName, name, type);
         this.alias(source?.name, name, type);
-        this.alias((source as any)?.storage, name, type);
+        this.alias(storageOf(source), name, type);
         this.alias(`a${managedSlot++}`, name, type);
         this.declared.add(name);
         return `${parameter.byRef ? "ref " : ""}${type} ${name}`;
@@ -109,7 +149,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
         const name = csharpIdentifier(rawName);
         const type = csharpSourceType(parameter.type?.name);
         this.alias(rawName, name, type);
-        this.alias((parameter as any).storage, name, type);
+        this.alias(storageOf(parameter), name, type);
         this.declared.add(name);
         return `${type} ${name}`;
       });
@@ -201,7 +241,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
         );
         const address = storeAddressExpression(targetExpr);
         if (address) {
-          return `${pad}Store(${this.generateExpression(address)}, ${value});`;
+          return `${pad}Store(${this.machineInt(address)}, ${value});`;
         }
         if (assignment.target.kind === AstKind.VarRef) {
           return this.generateVariableAssignment(
@@ -305,8 +345,10 @@ export class CSharpCodeGenerator implements CodeGenerator {
       }
       case AstKind.Unary: {
         const unary = node as UnaryExpr;
+        if (String(unary.op) === "*") {
+          return `Load(${this.machineInt(unary.operand as ExprNode)})`;
+        }
         const operand = this.generateExpression(unary.operand as ExprNode);
-        if (String(unary.op) === "*") return `Load(${operand})`;
         if (String(unary.op) === "&") return operand;
         return `(${unary.op}${operand})`;
       }
@@ -321,7 +363,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
         })`;
       }
       case AstKind.Deref:
-        return `Load(${this.generateExpression((node as MemExpr).expr)})`;
+        return `Load(${this.machineInt((node as MemExpr).expr)})`;
       case AstKind.Conditional: {
         const conditional = node as ConditionalExpr;
         return `(${this.condition(conditional.condition)} ? ${
@@ -505,8 +547,16 @@ export class CSharpCodeGenerator implements CodeGenerator {
   private generateBinary(binary: BinaryExpr): string {
     const booleanComparison = this.booleanZeroComparison(binary);
     if (booleanComparison) return booleanComparison;
-    const left = this.generateExpression(binary.left as ExprNode);
-    const right = this.generateExpression(binary.right as ExprNode);
+    // Only comparisons see Dart values; arithmetic operands are offsets,
+    // shift counts and untagged math (see DartSmi).
+    const op = String(binary.op);
+    const isValueOp = ["==", "!=", "<", "<=", ">", ">=", "&&", "||"]
+      .includes(op);
+    const bitwise = op === "&" || op === "|" || op === "^";
+    const render = (e: ExprNode) =>
+      isValueOp ? this.generateExpression(e) : this.machineInt(e, bitwise);
+    const left = render(binary.left as ExprNode);
+    const right = render(binary.right as ExprNode);
     switch (binary.op) {
       case BinaryOperator.SDiv:
         return `(${left} / ${right})`;
@@ -542,6 +592,21 @@ export class CSharpCodeGenerator implements CodeGenerator {
     if (Number.isNaN(constant.value)) return "double.NaN";
     if (constant.value === Infinity) return "double.PositiveInfinity";
     if (constant.value === -Infinity) return "double.NegativeInfinity";
+    if (this.dartSnapshot && Number.isSafeInteger(constant.value)) {
+      const value = constant.value as number;
+      if (
+        (this.bitwiseDepth > 0 || this.dartHex.has(constant)) && value >= 10
+      ) {
+        return `0x${value.toString(16)}${value > 0x7fffffff ? "L" : ""}`;
+      }
+      const smi = this.machineIntDepth === 0 && value !== 0 &&
+          !this.dartRaw.has(constant) && Math.abs(value) <= 0x40000000
+        ? decodeSmi(value)
+        : undefined;
+      if (smi !== undefined) {
+        return `${smi} /* smi 0x${(value >>> 0).toString(16)} */`;
+      }
+    }
     if (
       Number.isInteger(constant.value) &&
       (constant.value > 0x7fffffff || constant.value < -0x80000000)

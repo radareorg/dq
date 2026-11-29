@@ -41,7 +41,12 @@ export class CilStackRecovery {
 
   apply(fn: IRFunction): void {
     const blocks = [...fn.basicBlocks.values()].sort((a, b) => a.addr - b.addr);
-    if (!blocks.some((block) => block.instructions.some(isCilInstruction))) {
+    // `ret`, `dup`, `pop`, `call` and the `b<cc>` branches are also native
+    // mnemonics (arm64, x86, mips); only CIL-specific opcodes prove the
+    // function is CIL before its stack is emulated.
+    if (
+      !blocks.some((block) => block.instructions.some(isCilSpecificInstruction))
+    ) {
       return;
     }
 
@@ -529,6 +534,12 @@ export class CilStackRecovery {
       ]
     ) delete (inst as any)[key];
   }
+}
+
+function isCilSpecificInstruction(inst: IRInstruction): boolean {
+  const disasm = String((inst as any).disasm || "");
+  return /^(?:ldarga?|starg|ldloca?|stloc|ldc\.|ldnull|ldstr|callvirt|newobj|newarr|ldfld|ldflda|stfld|ldsfld|ldsflda|stsfld|ldlen|ldelema?|stelem|ldind|stind|brtrue|brfalse)\b/i
+    .test(disasm);
 }
 
 function isCilInstruction(inst: IRInstruction): boolean {

@@ -175,3 +175,27 @@ function render(stmts: AstNode[]): string {
   ]);
   assert("unboxed field compare stays raw", text.includes("(x1 != 2)"));
 }
+
+// Constant element stores staged through a scratch register initialize the
+// list: `x17 = C; [x0 + 15 + 4k] = x17` becomes setAll(x0, 0, ...).
+{
+  const stmts: AstNode[] = [];
+  [0x62, 0x8c, 0x42].forEach((value, k) => {
+    stmts.push(set("x17", c(value)));
+    stmts.push(
+      new AssignmentNode(
+        r,
+        mem(bin(BinaryOperator.Add, v("x0"), c(15 + 4 * k)), 32),
+        v("x17"),
+      ),
+    );
+  });
+  stmts.push(new ReturnNode(r, v("x0")));
+  const text = render(stmts);
+  assert(
+    "list literal folded with Smi values",
+    text.includes(
+      "setAll(x0, 0, 49 /* smi 0x62 */, 70 /* smi 0x8c */, 33 /* smi 0x42 */);",
+    ),
+  );
+}

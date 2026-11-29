@@ -402,8 +402,11 @@ function liveAfter(list: AstNode[], from: number, name: string): boolean {
   for (let k = from; k < list.length; k++) {
     if (readsVar(list[k], name)) return true;
     if (write(list[k])?.name === name) return false;
+    if (list[k].kind === AstKind.Return) return false;
     if (
-      list[k].kind !== AstKind.Assignment && list[k].kind !== AstKind.ExprStmt
+      list[k].kind !== AstKind.Assignment &&
+      list[k].kind !== AstKind.ExprStmt &&
+      list[k].kind !== AstKind.VariableDecl
     ) {
       return true; // control flow: give up
     }
@@ -454,6 +457,68 @@ function foldArrayElements(stmts: AstNode[]): void {
   });
 }
 
+/** `[B + off]` store target with a constant offset. */
+function storeSlot(stmt: AstNode): { base: string; off: number } | undefined {
+  if (stmt.kind !== AstKind.Assignment) return undefined;
+  return basePlus(loadAddress((stmt as AssignmentNode).target));
+}
+
+/**
+ * A run of constant element stores `[B + 15 + 4*k] = C_k` (each value either
+ * literal or staged through a scratch register) initializes the compressed
+ * list B; render it as `setAll(B, 0, C_0, C_1, ...)`, like Dart's
+ * List.setAll.
+ */
+function foldListLiterals(stmts: AstNode[]): void {
+  forEachStatementList(stmts, (list) => {
+    for (let i = 0; i < list.length; i++) {
+      const values: ExprNode[] = [];
+      const temps = new Set<string>();
+      let base: string | undefined;
+      let j = i;
+      while (j < list.length) {
+        let k = j;
+        let value: ExprNode | undefined;
+        const staged = write(list[k]);
+        if (staged && unwrap(staged.value)?.kind === AstKind.Const) {
+          const slot = k + 1 < list.length ? storeSlot(list[k + 1]) : undefined;
+          if (
+            !slot ||
+            varName((list[k + 1] as AssignmentNode).value) !== staged.name
+          ) {
+            break;
+          }
+          value = staged.value as ExprNode;
+          temps.add(staged.name);
+          k++;
+        } else {
+          const v = list[k].kind === AstKind.Assignment
+            ? unwrap((list[k] as AssignmentNode).value)
+            : undefined;
+          if (v?.kind !== AstKind.Const) break;
+          value = v as ExprNode;
+        }
+        const slot = storeSlot(list[k]);
+        if (!slot || slot.off !== 15 + 4 * values.length) break;
+        if (base !== undefined && slot.base !== base) break;
+        if (temps.has(slot.base)) break;
+        base = slot.base;
+        values.push(value!);
+        j = k + 1;
+      }
+      if (values.length < 3 || base === undefined) continue;
+      if ([...temps].some((t) => liveAfter(list, j, t))) continue;
+      const range = list[i].addrRange;
+      const call = new CallExpr(range, "setAll", [
+        new VarRefExpr(range, base),
+        new ConstExpr(range, 0),
+        ...values,
+      ]);
+      list.splice(i, j - i, new ExprStmtNode(range, call));
+    }
+  });
+}
+
 /** Rewrite Dart AOT runtime idioms in place. */
 export function recoverDartRuntime(body: BlockNode): void {
   const stmts = body.statements;
@@ -463,6 +528,7 @@ export function recoverDartRuntime(body: BlockNode): void {
   removeFrameNoise(stmts);
   foldSmiBoxing(stmts);
   foldArrayElements(stmts);
+  foldListLiterals(stmts);
   removeDeadLabels(stmts);
   recoverWhileLoops(stmts);
 }

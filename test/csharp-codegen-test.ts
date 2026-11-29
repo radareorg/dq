@@ -294,3 +294,32 @@ assert(
 }
 
 console.log("csharp-codegen: all assertions passed");
+
+// A native parameter's ABI register names the parameter only while it holds
+// the argument; once the body reuses it as scratch it keeps its own name.
+{
+  const fn = new FunctionNode(
+    range,
+    "native",
+    {
+      name: "native",
+      returnType: { name: "int64_t" },
+      parameters: [
+        { name: "arg_10h", type: { name: "int64_t" }, storage: "x0" },
+      ],
+    } as any,
+    new BlockNode(range, [
+      new AssignmentNode(
+        range,
+        new VarRefExpr(range, "x0"),
+        new ConstExpr(range, 9),
+      ),
+      new ReturnNode(range, new VarRefExpr(range, "x0")),
+    ]),
+  );
+  const text = new CSharpCodeGenerator(true).generateFunction(fn);
+  assert(
+    "reassigned parameter register is not aliased to the parameter",
+    !text.includes("arg_10h = 9") && text.includes("x0 = 9"),
+  );
+}

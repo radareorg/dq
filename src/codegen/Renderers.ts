@@ -64,6 +64,7 @@ const RENDERERS: Record<
     new CSharpCodeGenerator(
       humanize,
       (addr) => client.getCSharpMethodAt(addr),
+      client.isDartSnapshot(),
     ),
   cpp: (humanize, client) =>
     new CPlusPlusCodeGenerator(
