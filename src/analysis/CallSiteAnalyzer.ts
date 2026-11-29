@@ -854,6 +854,7 @@ export class CallSiteAnalyzer {
         provenance,
       );
     }
+    this.resolveJoinedEntryArguments(found, callInst, provenance);
     if (found.size > 0) provenance.push("register-defs");
     this.log.debug(
       `recoverCallArgs: scanned ${
@@ -1033,6 +1034,44 @@ export class CallSiteAnalyzer {
     }
   }
 
+  /**
+   * The scan keeps a raw register when its last definition sits behind a
+   * join, trusting each path's own assignment to carry the value. A path
+   * that never assigns it carries the entry value instead, which no
+   * statement spells (`if (!init) { x21 = x0; f(); x0 = x21; } g(x0)`).
+   * When reaching definitions prove every path delivers the entry value,
+   * pass the parameter living there.
+   */
+  private resolveJoinedEntryArguments(
+    found: Map<string, any>,
+    callInst: IRInstruction,
+    provenance: CallSiteProvenance[],
+  ): void {
+    const snapshot = this.ctx.argSnapshots?.get(callInst.addr);
+    if (!snapshot) return;
+    const recovery = this.ctx.callArgRecovery;
+    for (const [register, arg] of found) {
+      if (
+        !(arg instanceof VarRefExpr) ||
+        !recovery.sameRegister(arg.name, register)
+      ) continue;
+      const value = this.snapshotRegisterValue(snapshot.regs, register);
+      if (
+        !(value instanceof RegisterExpression) || !value.register.entry ||
+        !recovery.sameRegister(value.register.name, register)
+      ) continue;
+      const mapped = this.mapArgExpr(value);
+      if (
+        !(mapped instanceof VarRefExpr) ||
+        recovery.archModel().isRegister(mapped.name)
+      ) continue;
+      found.set(register, mapped);
+      if (!provenance.includes("entry-parameter")) {
+        provenance.push("entry-parameter");
+      }
+    }
+  }
+
   private entryRegisterReaches(register: string, callIdx: number): boolean {
     const overlaps = this.ctx.callArgRecovery.archModel().overlappingRegisters(
       register,
@@ -1145,7 +1184,24 @@ export class CallSiteAnalyzer {
     ) {
       return scannedArgs;
     }
-    return scannedScore > snapshotScore ? scannedArgs : snapshotArgs;
+    if (scannedScore > snapshotScore) return scannedArgs;
+    // The snapshot stops at the first slot whose frozen value went stale
+    // (`ldr x1, [x21]` before an epilogue restores x21); the scan still saw
+    // that later slots were prepared. Keep the snapshot's better leading
+    // spellings and the scan's remaining slots, whose defining statements
+    // stay in the body when the scan consumed none of them.
+    if (
+      scannedArgs.args.length > spelled && !scannedArgs.consumedAddrs?.length
+    ) {
+      return {
+        ...snapshotArgs,
+        args: [...snapshotArgs.args, ...scannedArgs.args.slice(spelled)],
+        provenance: [
+          ...new Set([...snapshotArgs.provenance, ...scannedArgs.provenance]),
+        ],
+      };
+    }
+    return snapshotArgs;
   }
 
   /**

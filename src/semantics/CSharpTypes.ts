@@ -172,6 +172,38 @@ export function csharpMethodSignatureFromComment(
   return parseCSharpMethodSignature(candidate)?.raw;
 }
 
+const GPR_SCALARS = new Set([
+  "bool",
+  "char",
+  "sbyte",
+  "byte",
+  "short",
+  "ushort",
+  "int",
+  "uint",
+  "long",
+  "ulong",
+  "nint",
+  "nuint",
+  "string",
+  "object",
+]);
+
+/**
+ * Whether a managed parameter compiled by IL2CPP occupies exactly one
+ * general-purpose argument register: integer scalars, references to the
+ * two built-in reference types, arrays and by-ref slots. Other named types
+ * may be value types spread over several registers or the FP bank.
+ */
+export function csharpTakesOneGeneralRegister(
+  parameter: CSharpParameter,
+): boolean {
+  if (parameter.byRef) return true;
+  const type = parameter.type.trim();
+  if (/\[,*\]$/.test(type) || type.endsWith("*")) return true;
+  return GPR_SCALARS.has(csharpSourceType(type));
+}
+
 /** Lower a CLR or recovered C type to a legal C# source spelling. */
 export function csharpSourceType(name?: string): string {
   if (!name) return "object";

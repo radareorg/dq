@@ -253,7 +253,7 @@ export class ReachingDefsPass {
         let val: IRExpression | null | undefined = undefined;
         let first = true;
         for (const m of maps) {
-          const v = m.get(k);
+          const v = m.has(k) ? m.get(k) : this.implicitEntryValue(k, m);
           if (first) {
             val = v;
             first = false;
@@ -344,6 +344,35 @@ export class ReachingDefsPass {
   }
 
   /**
+   * A path that never defines a register still carries its entry value.
+   * Spell that value explicitly while merging so a path restoring the entry
+   * value (x21 = x0; call; x0 = x21) agrees with one that never touched it.
+   */
+  private implicitEntryValue(
+    key: string,
+    regs: Map<string, IRExpression | null>,
+  ): IRExpression | undefined {
+    if (key.startsWith(" ") || !this.isTrackedRegister(key)) return undefined;
+    if (!this.holdsEntryValue(key, regs)) return undefined;
+    return this.entryRead(
+      new IRRegister(key, this.arch.registerBitWidth(key)),
+    );
+  }
+
+  /** The register still holds its entry value, implicitly or restored. */
+  private carriesEntryValue(
+    name: string,
+    regs: Map<string, IRExpression | null>,
+  ): boolean {
+    if (this.holdsEntryValue(name, regs)) return true;
+    const known = regs.get(this.rk(name));
+    return known instanceof RegisterExpression && !!known.register.entry &&
+      this.rk(known.register.name) === this.rk(name) &&
+      this.arch.registerBitWidth(known.register.name) ===
+        this.arch.registerBitWidth(this.rk(name));
+  }
+
+  /**
    * Reads of a register no definition reaches are the function-entry value;
    * tag them in the instruction's own expressions so every consumer (not
    * only call-site snapshots) can name the parameter living there.
@@ -359,7 +388,7 @@ export class ReachingDefsPass {
     const isEntry = (reg: IRRegister): boolean =>
       !reg.entry && this.isTrackedRegister(reg.name) &&
       !writtenHere.has(this.rk(reg.name)) &&
-      this.holdsEntryValue(reg.name, regs);
+      this.carriesEntryValue(reg.name, regs);
     const mark = (expr: IRExpression | undefined): IRExpression | undefined => {
       if (!expr) return expr;
       if (expr instanceof RegisterExpression) {

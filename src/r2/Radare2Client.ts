@@ -78,6 +78,7 @@ import {
 import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
 import {
   csharpMethodSignatureFromComment,
+  csharpTakesOneGeneralRegister,
   parseCSharpMethodSignature,
 } from "../semantics/CSharpTypes.ts";
 import {
@@ -1431,17 +1432,33 @@ export class Radare2Client implements Radare2Interface {
     const method = parseCSharpMethodSignature(raw);
     if (!method) return signature;
 
+    // CIL addresses arguments by slot. IL2CPP compiles the same method to
+    // native code, so its parameters live in ABI registers; place them while
+    // each one provably takes a single general-purpose register, and keep
+    // the slot spelling (which names no register) once that is uncertain.
+    const native = !/^(?:cil|msil|dotnet|csharp)$/i.test(this.getBinLang());
+    const registers = native ? this.getCallConventionRegs(addr)?.args : [];
+    let gpr = 0;
+    let placed = !!registers?.length;
+    const location = (slot: number, oneGpr: boolean): string => {
+      placed &&= oneGpr && gpr < registers!.length;
+      return placed ? registers![gpr++] : `a${slot}`;
+    };
     let slot = 0;
     const args: any[] = [];
     if (method.isInstance) {
-      args.push({ name: "this", type: method.owner, cc: `a${slot++}` });
+      args.push({
+        name: "this",
+        type: method.owner,
+        cc: location(slot++, true),
+      });
     }
     for (let index = 0; index < method.parameters.length; index++) {
       const parameter = method.parameters[index];
       args.push({
         name: parameter.name || `arg${index}`,
         type: `${parameter.type}${parameter.byRef ? " &" : ""}`,
-        cc: `a${slot++}`,
+        cc: location(slot++, csharpTakesOneGeneralRegister(parameter)),
       });
     }
     return {
