@@ -1,4 +1,4 @@
-# Reflow — next roadmap (updated 2026-08-25)
+# r2dq — next roadmap (updated 2026-08-25)
 
 This file contains unresolved work only. Completed work belongs in git history.
 Tasks are ordered by dependency and by how likely the current behavior is to
@@ -189,7 +189,7 @@ cannot survive a call or possible aliasing store without proof.
       complete switch-table facts.
 - [ ] Re-run the full corpus on the pinned and current supported radare2 versions
       and reconcile every ordinary failure before calling the baseline clean.
-- [ ] Remove Reflow's fallback switch detectors once supported radare2 versions
+- [ ] Remove r2dq's fallback switch detectors once supported radare2 versions
       always provide switch facts.
 - [ ] Fix x86 switch selector rendering that leaks a memory token and remove
       stack-pointer stores leaked by tail-call pushes.
@@ -227,10 +227,10 @@ cannot survive a call or possible aliasing store without proof.
 
 ### P5.5 C/C++ output gaps found comparing pdq against r2ghidra (2026-08-31)
 
-Reflow already wins on try/catch reconstruction (r2ghidra leaves raw
+r2dq already wins on try/catch reconstruction (r2ghidra leaves raw
 `__cxa_throw`), but lags on -O0 dataflow cleanliness. On clean leaf
 functions r2ghidra folds register temporaries into expressions and recovers
-`for`/array indexing where reflow still leaks. Concrete items, roughly by
+`for`/array indexing where r2dq still leaks. Concrete items, roughly by
 value:
 
 - [x] ARM64 `subs`-as-compare compared the wrong operand: `i < count`
@@ -247,7 +247,7 @@ value:
 - [ ] Local (block-scoped) dead-store elimination: -O0 spill/reload leaves
       `x8 = arg2; x8 = -1;` in catch bodies. Global read-liveness keeps `x8`
       because it is read elsewhere; needs per-block liveness (P2 SSA).
-- [ ] Recognize the stack-protector epilogue: reflow leaks
+- [ ] Recognize the stack-protector epilogue: r2dq leaks
       `x8 = *(global.DATA_CONST0); x8 = *(x8); if (x8 != canary)` and a
       `stack_chk_fail(...)` with bogus args instead of `__stack_chk_guard`.
 - [x] Return-type widening: a function returning `int` (w0) prints as

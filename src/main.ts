@@ -265,7 +265,7 @@ function pdq(arg: string): boolean {
         break;
       case "?":
         r2.log(
-          "Usage: pdq[?acojle] - reflow, the esil based decompiler for radare2",
+          "Usage: pdq[?acojle] - r2dq, the ESIL-based decompiler for radare2",
         );
         r2.log("pdq            : decompile current function");
         r2.log(
@@ -332,7 +332,7 @@ function handleConfigCommand(expr: string): void {
   }
   // pdqe? : show help
   if (s === "?") {
-    r2.log("Usage: pdqe.key[=value] - reflow configuration variables");
+    r2.log("Usage: pdqe.key[=value] - r2dq configuration variables");
     r2.log("pdqe            : list config variables");
     r2.log("pdqe.lang       : show value for lang");
     r2.log("pdqe.lang?      : show possible values for lang");

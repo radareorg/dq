@@ -1,6 +1,6 @@
 # Decompiler scripts and TypeScript API
 
-Build Reflow with `make` and the TypeScript examples with
+Build r2dq with `make` and the TypeScript examples with
 `make -C examples/scripts build`, select a function in radare2, then run:
 
 ```text
@@ -15,7 +15,7 @@ An ordinary `pdq` afterward uses the built-in pipeline. Bare `pdq.` retains its
 previous meaning of decompiling the current function.
 
 Scripts receive a `pdq` parameter with API `version: 1`. They run synchronously
-inside the existing JavaScript VM. No npm installation or rebuilding Reflow is
+inside the existing JavaScript VM. No npm installation or rebuilding r2dq is
 needed when editing a script. TypeScript scripts must first be compiled to
 ordinary JavaScript; runtime `import`/`export` declarations are not supported by
 this function-style loader.

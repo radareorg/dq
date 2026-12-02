@@ -1,6 +1,6 @@
 # Function attributes
 
-Reflow requires current radare2 git. Function attributes come from the uppercase
+r2dq requires current radare2 git. Function attributes come from the uppercase
 `attrs` string in `afij` and `aflj`; `afiaj` provides the same string on its
 own. `agfj` does not provide it. There is no legacy `inline` boolean adapter.
 
@@ -41,7 +41,7 @@ termination, non-recursion or an ordinary ABI.
 
 ## Thunks and parameters
 
-A T marker selects candidates; it does not prove transparent forwarding. Reflow
+A T marker selects candidates; it does not prove transparent forwarding. r2dq
 checks a single block of at most eight instructions, accepts only target setup
 and an unconditional external transfer, and rejects changes to argument,
 receiver, frame, link and preserved registers. Loaded relocation slots must be
@@ -78,7 +78,7 @@ deinitializers.
 
 ## Pure call effects and performance
 
-The P heuristic alone never authorizes deleting or moving a call. Reflow proves
+The P heuristic alone never authorizes deleting or moving a call. r2dq proves
 only small native x86-64/ARM64 integer leaves with one block, no memory access,
 no unknown effects, no potentially trapping division, and an ordinary return.
 Recursive functions, custom frames, library bodies, thunks, dynamic conventions

@@ -28,5 +28,5 @@ make -C test/bin/delay-slots reproduce \
   LLVM_MC=/opt/homebrew/opt/llvm/bin/llvm-mc
 ```
 
-The default output is `/tmp/ralift-sparc32-slots.o`; `OUTPUT` can select another
+The default output is `/tmp/r2dq-sparc32-slots.o`; `OUTPUT` can select another
 new file. Once committed, do not regenerate the original object in place.

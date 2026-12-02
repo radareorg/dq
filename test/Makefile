@@ -1,4 +1,4 @@
-# Reflow test suite.
+# r2dq test suite.
 #
 #   make test                  run unit + integration tests
 #   make unit                  unit tests only (test/*-test.ts)
@@ -16,7 +16,7 @@
 
 DENO ?= deno
 R2 ?= r2
-PLUGIN ?= ../reflow.r2.js
+PLUGIN ?= ../r2dq.r2.js
 # CI tracks radare2 master; keep the local minimum in sync with its environment.
 R2_MIN_VERSION ?= 6.2.7
 FILTER ?=

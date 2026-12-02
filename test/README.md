@@ -1,4 +1,4 @@
-# Reflow test suite
+# r2dq test suite
 
 Use radare2 from its current `master` branch. The minimum supported version is
 6.2.4; newer metadata tests also depend on DWARF and runtime metadata fixes in

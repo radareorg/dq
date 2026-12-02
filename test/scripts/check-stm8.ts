@@ -1,7 +1,7 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run
 // Independent synthetic STM8 device accesses; no firmware input is used.
 const directory = await Deno.makeTempDir({ prefix: "reflow-stm8-" });
-const plugin = new URL("../../reflow.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
 const svd = `${directory}/device.svd`;
 const binary = `${directory}/sample.bin`;
 await Deno.writeTextFile(

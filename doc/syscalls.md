@@ -1,6 +1,6 @@
 # Inline Linux syscalls
 
-Reflow recovers inline kernel calls separately from C function calls. A syscall
+r2dq recovers inline kernel calls separately from C function calls. A syscall
 number, a C symbol with the same name, and a libc wrapper are different
 evidence. In particular, a raw `mmap` result is a machine word carrying either
 an address or an error; importing libc's pointer return type loses that
@@ -17,7 +17,7 @@ exposes its metadata with `asj`, or a filtered array with `asj <number>`:
 
 `args` is the declared arity. The first `sargs` token is r2's display format;
 the remaining tokens are argument names. Formats such as `i`, `p`, `z` and `x`
-are coarse display hints, not complete C prototypes. Reflow reads the table once
+are coarse display hints, not complete C prototypes. r2dq reads the table once
 per client instead of parsing `as` output, which reads debugger registers and
 memory and can contain commas inside printed strings.
 
@@ -83,7 +83,7 @@ entry point also exports `SyscallInfo` and `SyscallConvention`.
 ## Socketcall vectors
 
 Linux's 32-bit `socketcall` entry takes a selector and a pointer to a word
-vector. Reflow uses the
+vector. r2dq uses the
 [kernel selectors](https://github.com/torvalds/linux/blob/master/include/uapi/linux/net.h)
 and
 [argument counts](https://github.com/torvalds/linux/blob/master/net/socket.c) to
@@ -108,7 +108,7 @@ original stack writes remain in the output.
 ## IPv4 hints
 
 `ahi i` and `ahi 32` now select the same hint. The old numeric parser
-interpreted 32 as base 36. `aoj`/`agfj` expose `immbase: 32` and `nword`; Reflow
+interpreted 32 as base 36. `aoj`/`agfj` expose `immbase: 32` and `nword`; r2dq
 carries the hint through IR constants, reaching definitions and typed literal
 conversion. For a memory operand with a displacement, that displacement is
 numeric token zero and the immediate value is token one.
@@ -116,7 +116,7 @@ numeric token zero and the immediate value is token one.
 For example, from the repository root:
 
 ```
-r2 -N -q -i reflow.r2.js -c 'aaa;s sym.syscall_socket;ahi1 i @ $$+33;pdq' test/bin/syscall-inline/inline-x64
+r2 -N -q -i r2dq.r2.js -c 'aaa;s sym.syscall_socket;ahi1 i @ $$+33;pdq' test/bin/syscall-inline/inline-x64
 ```
 
 The IP store renders as:

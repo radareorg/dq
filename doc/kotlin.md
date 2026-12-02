@@ -68,7 +68,7 @@ AJAR=~/Library/Android/sdk/platforms/android-34/android.jar
 D8=~/Library/Android/sdk/build-tools/36.0.0/d8
 "$KOTLINC" -cp "$AJAR" -d classes Sample.kt
 "$D8" --lib "$AJAR" --output dex $(find classes -name '*.class')
-r2 -i reflow.r2.js -qc 'aa; pdqe.lang=kotlin; pdql' dex/classes.dex
+r2 -i r2dq.r2.js -qc 'aa; pdqe.lang=kotlin; pdql' dex/classes.dex
 ```
 
 `test/bin/kotlin/` holds two such programs with their sources, the DEX files and

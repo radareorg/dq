@@ -14,7 +14,7 @@ import { type PrimitiveType, TypeKind } from "../../src/ir/IRTypes.ts";
 import { integerSemantics } from "../../src/ir/IntegerSemantics.ts";
 GlobalConfig.set("casts", true);
 
-const plugin = new URL("../../reflow.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
 const directory = await Deno.makeTempDir({
   prefix: "reflow-integer-semantics-",
 });

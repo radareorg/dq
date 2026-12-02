@@ -1,7 +1,7 @@
 # ESIL Parser Improvements
 
 This document summarizes the improvements made to the ESIL (Evaluable Strings
-Intermediate Language) parser in the R~FLOW~~~~ decompiler project.
+Intermediate Language) parser in the r2dq decompiler project.
 
 ## Overview of Changes
 
@@ -101,7 +101,7 @@ Future improvements could include:
 
 ## Conclusion
 
-These improvements significantly enhance the ability of the R~FLOW~~~~
+These improvements significantly enhance the ability of the r2dq
 decompiler to accurately analyze and transform assembly code via ESIL. The
 parser now produces more accurate IR expressions that better represent the
 semantics of the original code, especially for memory operations and control

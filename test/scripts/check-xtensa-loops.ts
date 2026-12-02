@@ -1,7 +1,7 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
 // Execute recovered loops from raw instruction bytes, including implicit latches.
 const directory = await Deno.makeTempDir({ prefix: "reflow-xtensa-loops-" });
-const plugin = new URL("../../reflow.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
 async function run(command: string, args: string[]): Promise<string> {
   const result = await new Deno.Command(command, {
     args,

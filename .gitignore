@@ -3,6 +3,7 @@
 test/.out
 test/.build
 plugin.r2.js
+r2dq.r2.js
 reflow.r2.js
 /examples/scripts/*.js
 .DS_Store

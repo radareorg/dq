@@ -8,13 +8,13 @@ retains `4294967295`; a signed 64-bit parameter also retains that positive
 value. Register writes alone do not justify interpreting every all-ones
 immediate as negative.
 
-Reflow converts exact integer literals at known parameter and explicit cast
+r2dq converts exact integer literals at known parameter and explicit cast
 boundaries. It keeps pointers, floating-point values, unknown parameters and
 variadic arguments out of those conversions. Large values stay in BigInt form
 when Number would lose precision.
 
 User presentation hints are separate from machine values. Current radare2 git
-exposes `immbase` and `nword` in `aoj`, `pdj` and therefore `agfj`. Reflow
+exposes `immbase` and `nword` in `aoj`, `pdj` and therefore `agfj`. r2dq
 carries supported numeric hints through IR and AST constants into the C and
 Python renderers:
 
@@ -34,7 +34,7 @@ The committed `test/bin/exit-negative` samples were built once with Zig 0.17's
 `zig cc`, using x86-linux-gnu, x86_64-linux-gnu, aarch64-linux-gnu and
 big-endian mips-linux-musleabi. Their Makefile records the build commands. The
 MIPS compiler puts `a0 = -1` in the `jal exit` delay slot. Radare2 must keep
-that slot when chopping a non-returning call; Reflow must fold reads of the
+that slot when chopping a non-returning call; r2dq must fold reads of the
 hardwired `zero` register before propagating the argument.
 
 The JSON hint and non-return delay-slot fixes are in radare2 commits

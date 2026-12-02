@@ -33,7 +33,7 @@ provide separate metadata and calling-convention shapes for later work.
 The committed dylib was built on Darwin arm64 with Apple Swift 6.4 using:
 
 ```sh
-swiftc -module-cache-path /tmp/ralift-swift-bridge-module-cache \
+swiftc -module-cache-path /tmp/r2dq-swift-bridge-module-cache \
   -O -g -emit-library -module-name BridgeSamples bridge-samples.swift \
   -o bridge-samples-darwin-arm64.dylib
 ```

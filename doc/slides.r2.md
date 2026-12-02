@@ -1,4 +1,4 @@
-# RALIFT?
+# r2dq
 
 --font=block --markdown --label:home --gotokey:x:internals --gotokey:d:demo
 --notes:Launch from this repository: r2 -i doc/slides.r2.md -. Use a terminal of
@@ -21,8 +21,6 @@ machine code         runtime knowledge
 
 **pancake** · author of radare2 · NowSecure
 
-No final name yet. **Help me name it!**
-
 `n` next · `R` theme · `x` internals · `d` demos
 
 # pancake
@@ -38,7 +36,7 @@ official NowSecure product.
 - Free software, reverse engineering, runtimes
 
 ```text
-     radare2                         ralift?
+     radare2                          r2dq
 inspect the binary           recover the program
        └───────────────────┬───────────────────┘
                       same workspace
@@ -247,7 +245,7 @@ classes. Local implementation references describe the inspected checkout.
 | RetDec / Snowman / JADX | Other engines and specialized bridges         |
 | r2garlic / `pd:G`       | Garlic DEX/Dalvik decompiler integration      |
 | decai / r2ai            | Model-assisted analysis                       |
-| ralift / rade / `pdq`   | Experimental ESIL + runtime recovery          |
+| r2dq / `pdq`            | Experimental ESIL + runtime recovery          |
 
 **Compare explanations of the same function.**
 
@@ -275,9 +273,8 @@ Current status: an experimental plugin, with concrete fixtures.
 
 # The hardest part
 
---font=block --markdown --label:naming --notes:The naming history and joke come
-from the author. pdq meant quick; ralift, rade and Reflow have all been project
-names. This is not a dated rename timeline or a final branding decision.
+--font=block --markdown --label:naming --notes:The names and joke come from the
+author. pdq meant quick.
 
 ## Choosing a name
 
@@ -290,12 +287,9 @@ pdq       "quick"
 ralift
 rade
 Reflow
-...
 ```
 
-The project keeps evolving. So does its name.
-
-**Suggestions welcome!**
+The project is now **r2dq**, with **`pdq`** as the decompiler command.
 
 # Build + install
 
@@ -307,18 +301,18 @@ the slide viewer. Start with radare2 and r2pm installed. The README installs
 r2frida to obtain r2frida-compile; make invokes it through r2pm. user-install
 copies the bundle into the user plugin directory reported by r2pm -H
 R2PM_PLUGDIR. Deno is used for development checks, not to execute the installed
-plugin. To try a build without installation, use r2 -i reflow.r2.js /bin/ls.
+plugin. To try a build without installation, use r2 -i r2dq.r2.js /bin/ls.
 
 ```sh
-git clone https://github.com/radareorg/rade
-cd rade
+git clone https://github.com/radareorg/r2dq
+cd r2dq
 r2pm -ci r2frida
 make
 make user-install
 r2 /bin/ls
 ```
 
-`make` bundles the TypeScript into **reflow.r2.js**. `make user-install` copies
+`make` bundles the TypeScript into **r2dq.r2.js**. `make user-install` copies
 it into the user plugin directory.
 
 Inside the new r2 session: **`aaa`**, then **`pdq`**.
@@ -342,7 +336,7 @@ arithmetic behavior.
 typed IR + AST + passes + renderers
                  │ bundle
                  ▼
-           reflow.r2.js
+           r2dq.r2.js
                  │
        radare2's embedded JS runtime
 ```
@@ -1047,10 +1041,10 @@ contract|../test/bin/scripts/script-detect-zero-division.yaml --notes:Captured
 on Darwin ARM64 with make -C examples/scripts detect-zero-division on
 2026-10-22; the contract passed. This target builds the example scripts and
 analyzes the native fixture without executing it. It assumes make has built
-reflow.r2.js. The harness builds native source fixtures in test/.build without
+r2dq.r2.js. The harness builds native source fixtures in test/.build without
 overwriting committed binaries. Addresses vary by build. On x86, idiv can yield
 division and remainder findings at one address. To query another binary, load
-reflow.r2.js, analyze, select a function and invoke pdq.
+r2dq.r2.js, analyze, select a function and invoke pdq.
 examples/scripts/detect-zero-division.js. Unknown divisors produce no finding,
 not a safety proof.
 
@@ -1438,7 +1432,7 @@ authoritative.
 ## One function, two explanations
 
 ```sh
-r2 -i reflow.r2.js test/bin/swift/swift-basics-darwin-arm64
+r2 -i r2dq.r2.js test/bin/swift/swift-basics-darwin-arm64
 ```
 
 ```text
@@ -1463,7 +1457,7 @@ appropriate pipeline; these are different source recovery choices, not just a
 formatter toggle.
 
 ```sh
-r2 -i reflow.r2.js test/bin/kotlin/sample.dex
+r2 -i r2dq.r2.js test/bin/kotlin/sample.dex
 ```
 
 ```text
@@ -1507,7 +1501,7 @@ AI helps build the decompiler. `pdq` runs the implemented analyses.
 # THE LOOP
 
 --font=block --markdown --gotokey:b:home --source:Project
-repository|https://github.com/radareorg/rade --source:Build and review
+repository|https://github.com/radareorg/r2dq --source:Build and review
 loop|../AGENTS.md|../test/README.md --notes:This is the AI-assisted development
 loop, not a language model invoked by pdq. Give the assistant a failing
 function, intended behavior and relevant code/runtime facts; review proposed
@@ -1537,23 +1531,9 @@ failing function + expected behavior + runtime facts
 # Questions?
 
 --font=block --markdown --label:closing --gotokey:b:home --source:Project
-repository|https://github.com/radareorg/rade --notes:Close with audience
-questions and invite suggestions for a memorable project name. pdq meant quick;
-rade, ralift and Reflow are working names, with no final choice. Press b to
-return to the opening slide.
-
-## Help us find a good name
-
-```text
-       pdq = quick
-
-       rade    ralift    Reflow    ???
-```
-
-The decompiler is taking shape. **The name is still open.**
-
-**What would you call it?** Suggestions from the audience?
+repository|https://github.com/radareorg/r2dq --notes:Close with audience
+questions. Press b to return to the opening slide.
 
 Thank you! **pancake** · radare2 · NowSecure
 
-https://github.com/radareorg/rade
+https://github.com/radareorg/r2dq

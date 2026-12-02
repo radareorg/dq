@@ -62,6 +62,6 @@ image = bytearray(section_offset + len(sections))
 for offset, data in [(0, header+program), (text_offset, text), (symbol_offset, symbols), (string_offset, strings), (names_offset, section_names), (section_offset, sections)]:
     image[offset:offset+len(data)] = data
 parser = argparse.ArgumentParser()
-parser.add_argument('output', nargs='?', default='/tmp/ralift-loop-state-v850.elf')
+parser.add_argument('output', nargs='?', default='/tmp/r2dq-loop-state-v850.elf')
 with open(parser.parse_args().output, 'xb') as output:
     output.write(image)

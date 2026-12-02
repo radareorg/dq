@@ -35,7 +35,7 @@ reproduction programs.
 ## Starting evidence
 
 - HEAD: `26d94e4`; the latest inspected CI run is
-  [39570721777](https://github.com/radareorg/ralift/actions/runs/39570721777)
+  [39570721777](https://github.com/radareorg/r2dq/actions/runs/39570721777)
   for `607d90d` and failed. Inspect its logs before attributing the cause.
 - The previous local run passed 75 unit files and 92 integration contracts, with
   six unresolved integration failures: `cplusplus-exceptions`, `globals`,
@@ -106,12 +106,12 @@ reproduction programs.
   backend after the repairs: `func-ptr`, `hello-param`, `hello-world`, and
   `ifelse`. Extra PE and syscall hello contracts pass in that isolated run too.
 - The latest inspected hosted run
-  [39618553988](https://github.com/radareorg/ralift/actions/runs/39618553988)
+  [39618553988](https://github.com/radareorg/r2dq/actions/runs/39618553988)
   for `8ad70c5` also started no steps: both jobs report the account
   payment/spending-limit block. This is separate from the local regression
   results and cannot be repaired in repository code.
 - The newer hosted run
-  [39593580802](https://github.com/radareorg/ralift/actions/runs/39593580802)
+  [39593580802](https://github.com/radareorg/r2dq/actions/runs/39593580802)
   for `9acc692` also executed no steps: both jobs report the same account
   payment/spending-limit block. Local Linux validation uses radare2 git
   `805fc5e0d2`; Ubuntu x64 passes all 86 unit files at `ac1e9e0`. Its completed

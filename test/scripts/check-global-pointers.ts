@@ -1,7 +1,7 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
 // Raw instruction fixtures: never rebuild or overwrite committed test binaries.
 const directory = await Deno.makeTempDir({ prefix: "reflow-global-pointers-" });
-const plugin = new URL("../../reflow.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
 const decoder = new TextDecoder();
 async function run(command: string, args: string[]) {
   const result = await new Deno.Command(command, {

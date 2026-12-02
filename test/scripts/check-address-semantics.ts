@@ -1,5 +1,5 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
-const plugin = new URL("../../reflow.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
 const directory = await Deno.makeTempDir({
   prefix: "reflow-address-semantics-",
 });

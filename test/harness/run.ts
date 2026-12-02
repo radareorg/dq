@@ -20,7 +20,7 @@ const platform = Deno.env.get("PLATFORM") ||
 // (`apple-clang-15`, `clang-16`, `gcc-13`); goldens stay keyed by platform.
 const toolchain = await detectToolchain();
 const scope = `${platform} ${toolchain}`;
-const plugin = Deno.env.get("PLUGIN") || "../reflow.r2.js";
+const plugin = Deno.env.get("PLUGIN") || "../r2dq.r2.js";
 const testDir = new URL("..", import.meta.url).pathname.replace(/\/$/, "");
 const buildDir = `${testDir}/.build`;
 const outDir = `${testDir}/.out`;

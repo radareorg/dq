@@ -225,7 +225,7 @@ for (
     "scr.color=0",
     "-i",
     Deno.env.get("PLUGIN") ??
-      new URL("../../reflow.r2.js", import.meta.url).pathname,
+      new URL("../../r2dq.r2.js", import.meta.url).pathname,
     "-c",
     `aaa;pdqe.lang=rust;pdqe.export=false;pdql ${addresses};q`,
     original,

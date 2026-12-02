@@ -1,4 +1,4 @@
-# Reflow Code Smell Review
+# r2dq Code Smell Review
 
 Scope: all TypeScript source under `src/` and the test infrastructure under
 `test/`. Updated 2026-08-19 after the cleanup rounds; everything previously
@@ -34,7 +34,7 @@ pushes).
 - `ExprMapper.devirtualizeConstantTable` bounds the table by "the run of
   consecutive string pointers"; the real bound is the guard compare.
 
-### 22r. Upstream r2 gaps reflow works around
+### 22r. Upstream r2 gaps r2dq works around
 
 - `agfj` ops lack `opex`/`mnemonic`/`cond`, forcing one extra `aoj` fetch per
   function (documented at enrichOpsWithStructuredOperands with the removal

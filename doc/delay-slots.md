@@ -163,7 +163,7 @@ rebuilt and installed before testing. This validates the x86-64 test selection
 locally; it does not substitute for a hosted x86-64 runner.
 
 Hosted CI cannot currently start its jobs:
-[run 39618553988](https://github.com/radareorg/ralift/actions/runs/39618553988)
+[run 39618553988](https://github.com/radareorg/r2dq/actions/runs/39618553988)
 reports failed account payments or an exceeded spending limit, with no job steps
 executed. The local checks do not establish a hosted CI result for the new
 commits.

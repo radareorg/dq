@@ -1,5 +1,5 @@
 LLVM_MC ?= llvm-mc
-OUTPUT ?= /tmp/ralift-sparc32-slots.o
+OUTPUT ?= /tmp/r2dq-sparc32-slots.o
 
 # Reproduce into a separate file; the checked-in fixture is immutable.
 .PHONY: reproduce

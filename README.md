@@ -1,4 +1,4 @@
-# R~FLOW~~~~
+# r2dq
 
 The ESIL-based decompiler for radare2
 
@@ -20,10 +20,9 @@ $ make
 $ make user-install
 ```
 
-Note that you need frida-compile or r2frida-compile to build the final `.r2.js`
-script.
-
-Use `make debug` to build an uncompressed `reflow.r2.js` with source maps.
+`make` builds `r2dq.r2.js`. Use `make debug` to build an uncompressed bundle
+with source maps. When upgrading, `make user-install` removes the old
+`reflow.r2.js` bundle from the user plugin directory.
 
 ## Usage
 

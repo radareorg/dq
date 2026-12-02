@@ -13,7 +13,7 @@ pdqa main.nested
 
 `a:gopclntab` shows the recovered names; `a:gopclntab apply` installs the names
 and flags. Use `a:gopclntab name main.` to find program functions among the
-runtime and standard library. Reflow reads `a:gopclntab json` to retain the
+runtime and standard library. r2dq reads `a:gopclntab json` to retain the
 original names and source locations, including generic shape names that radare2
 must sanitize for flags. It does not run analysis or rename functions on its
 own. A function must have analyzed basic blocks before it can be decompiled.
@@ -56,7 +56,7 @@ no reads.
 
 ## Aggregate values, multiple results, and errors
 
-For binaries with Go DWARF types, Reflow reads function parameters and results,
+For binaries with Go DWARF types, r2dq reads function parameters and results,
 including results attached to concrete instances of abstract functions. The
 reader supports DWARF 4 and 5, GNU compressed debug sections, and ELF compressed
 sections. It reads debug sections by file offset because loader virtual maps can
@@ -119,7 +119,7 @@ mutable or unbounded memory is never frozen into case constants.
 make
 make -C test go-runtime
 # Use a fresh destination for generated fixtures and compiler caches:
-GO_TEST_OUTPUT=/tmp/reflow-go-check make -C test go-runtime
+GO_TEST_OUTPUT=/tmp/r2dq-go-check make -C test go-runtime
 make test
 ```
 

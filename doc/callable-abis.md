@@ -113,7 +113,7 @@ capture object and must keep its full source argument list.
 
 Hermes'
 [bytecode definitions](https://github.com/facebook/hermes/blob/main/include/hermes/BCGen/HBC/BytecodeList.def)
-separate the function, `this` value, and user argument slots. Reflow already
+separate the function, `this` value, and user argument slots. r2dq already
 preserves these through `CallExpr.callee`, `receiver`, and `args`. Callable
 recovery reuses those fields; it must not turn `f.call(receiver, value)` into
 `f(value)` or turn an unbound call into a receiver-bound call. Disabling native

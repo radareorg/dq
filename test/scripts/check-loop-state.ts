@@ -1,7 +1,7 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
 // Execute recovered C from immutable machine-code samples on the host.
 const root = new URL("../../", import.meta.url).pathname;
-const plugin = `${root}reflow.r2.js`;
+const plugin = `${root}r2dq.r2.js`;
 const directory = await Deno.makeTempDir({ prefix: "reflow-loop-state-" });
 const decoder = new TextDecoder();
 async function run(

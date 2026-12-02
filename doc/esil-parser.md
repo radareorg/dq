@@ -1,7 +1,7 @@
 # ESIL Parser Implementation
 
 This document describes the implementation of the ESIL (Evaluable Strings
-Intermediate Language) parser in the R~FLOW~~~~ decompiler.
+Intermediate Language) parser in the r2dq decompiler.
 
 ## Overview
 

@@ -16,7 +16,7 @@ When creating git commits in this repository use the following rules:
 
 ## Project Description
 
-Reflow is a decompiler project that translates binary code into high-level
+r2dq is a decompiler project that translates binary code into high-level
 representations using ESIL (Evaluable Strings Intermediate Language). It
 includes analysis, IR building, optimization passes, and code generation for
 languages like C and Python.
@@ -115,7 +115,7 @@ When mapping registers to values (e.g., for conditional select):
 ### Debugging Tips
 
 - Set `REFLOW_DEBUG=debug` to enable verbose logging:
-  `REFLOW_DEBUG=debug r2 -i plugin.r2.js -c pdq binary`
+  `REFLOW_DEBUG=debug r2 -i r2dq.r2.js -c pdq binary`
 - Check `this.currentInsts` in Structurer for flattened instruction list
 - Log statements use `this.log.debug()`, `this.log.info()`, etc.
 

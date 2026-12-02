@@ -3,7 +3,7 @@ a plan for the required upcoming work to be done
 
 # Project Summary
 
-**R~FLOW~~~~** is an experimental TypeScript-based decompiler plugin for
+**r2dq** is an experimental TypeScript-based decompiler plugin for
 radare2. It uses ESIL (Evaluable Strings Intermediate Language) as its
 foundation to translate assembly instructions into higher-level code constructs.
 The project is in an experimental state according to the README.
@@ -120,6 +120,6 @@ Based on the codebase analysis, here's a plan for the required upcoming work:
 7. Optimize performance
 8. Add additional features
 
-This plan provides a roadmap for continuing the development of the R~FLOW~~~~
+This plan provides a roadmap for continuing the development of the r2dq
 decompiler plugin, addressing the current limitations and moving it from an
 experimental state to a more robust and usable tool.

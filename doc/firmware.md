@@ -2,15 +2,15 @@
 
 Load the image using the target project's radare2 loader first. Its
 architecture, flash base, RAM, EEPROM and peripheral maps are inputs to
-decompilation. Reflow uses the existing functions and maps; it does not infer
+decompilation. r2dq uses the existing functions and maps; it does not infer
 the board memory layout. For example, a raw STM8 image might be loaded with:
 
 ```sh
-r2 -a stm8 -b 16 -n -m 0x8000 -i board.r2 -i /path/to/reflow.r2.js flash.bin
+r2 -a stm8 -b 16 -n -m 0x8000 -i board.r2 -i /path/to/r2dq.r2.js flash.bin
 ```
 
 Use the current radare2 register profile: STM8 has a 24-bit PC, a 16-bit SP,
-16-bit index registers, and independent 8-bit A and CC registers. Reflow's STM8
+16-bit index registers, and independent 8-bit A and CC registers. r2dq's STM8
 fallback models big-endian memory words explicitly, including PUSHW/POPW's
 next-free stack convention. Instruction details follow ST's
 [STM8 CPU programming manual](https://www.st.com/resource/en/programming_manual/pm0044-stm8-cpu-programming-manual-stmicroelectronics.pdf).
@@ -57,7 +57,7 @@ other renderers retain ordinary memory expressions.
 
 ## STM8 coverage
 
-When the decoder provides no ESIL, Reflow lifts direct loads and stores, logical
+When the decoder provides no ESIL, r2dq lifts direct loads and stores, logical
 operations, addition/subtraction with carry/borrow, increment/decrement, clears,
 compares, zero/sign tests, shifts and rotates through carry, bit
 set/reset/complement and bit-test branches, conditional jumps, stack
@@ -81,7 +81,7 @@ raw-image mapping script is needed:
 
 ```sh
 r2 -NN -e bin.relocs.apply=true -e bin.demangle.trylib=true \
-  -i /path/to/reflow.r2.js /path/to/firmware/usr/bin/max
+  -i /path/to/r2dq.r2.js /path/to/firmware/usr/bin/max
 ```
 
 For a selected symbol, create its function and request C++ output:
@@ -113,7 +113,7 @@ An address without an analyzed function reports that `af` or `aaa` is required;
 it does not create a function as a fallback.
 
 Scalar VFP loads, stores, arithmetic, comparisons and FPSCR transfers require
-radare2 commit `5ae94b121a` or later. Reflow recovers floating-point values and
+radare2 commit `5ae94b121a` or later. r2dq recovers floating-point values and
 ARM predicates from those effects, including unordered comparisons with NaNs.
 When FPSCR is read explicitly, its representation remains available instead of
 being replaced by a floating-point condition. The reviewed `CInsA::GetGyW`
@@ -166,7 +166,7 @@ corrected in `eeee89d14e` and `95d72507ee`, respectively.
 ## V850 return epilogues
 
 `dispose imm5, list12, lp` is an ordinary return when its register list restores
-`lp`. Reflow checks the encoding and handles that restoration before considering
+`lp`. r2dq checks the encoding and handles that restoration before considering
 the link value left by earlier calls. A replacement link loaded from a non-stack
 address remains an explicit indirect transfer. The regression includes the
 reported `prepare {r29, lp}` / `dispose 0, {r29, lp}, lp` function and executes
@@ -176,7 +176,7 @@ the DISPOSE description in the
 
 ## Xtensa ELF images
 
-Load the ELF normally and analyze its functions before requesting `pdq`. Reflow
+Load the ELF normally and analyze its functions before requesting `pdq`. r2dq
 uses the register profile to identify `a1` as the stack pointer and decodes each
 CALL0/4/8/12 or CALLX variant to recover its outgoing register window. Escaped
 stack slots reserve their known frame interval; mixed-width accesses retain
@@ -184,7 +184,7 @@ their decoded load/store widths. Use `pdqe.casts=true` when checking generated C
 with a compiler.
 
 Hardware `loop`, `loopnez` and `loopgtz` instructions are checked against their
-instruction bytes. Reflow splits the CFG at the decoded loop boundaries and adds
+instruction bytes. r2dq splits the CFG at the decoded loop boundaries and adds
 the implicit sequential backedge before value propagation. A separate unsigned
 32-bit counter captures the source register once. The body retains its final
 instruction, early exits and branches to the latch. `loopnez` skips zero,
@@ -210,9 +210,9 @@ uniformly recompilable.
 
 Radare2 commits `0c6446e54b` and `34dfdc1adc` provide loop setup ESIL, loop
 register transfers and accurate skip conditions. They do not emulate the fetch
-engine's implicit loopback. Reflow supplies that edge in its own IR. Commits
+engine's implicit loopback. r2dq supplies that edge in its own IR. Commits
 `375c852bed` and `7190b09119` normalize bit-test branch destinations to absolute
-ESIL targets and test all four forms. Reflow also preserves the predicate when
+ESIL targets and test all four forms. r2dq also preserves the predicate when
 an older ESIL expression computes a relative PC destination.
 
 ```sh
