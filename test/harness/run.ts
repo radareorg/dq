@@ -128,6 +128,10 @@ async function decompile(
     "bin.relocs.apply=true",
     "-e",
     "scr.color=0",
+    ...(spec.analyzeTailCalls === undefined ? [] : [
+      "-e",
+      `anal.jmp.tailcall=${spec.analyzeTailCalls}`,
+    ]),
     "-i",
     pluginPath,
     "-q",

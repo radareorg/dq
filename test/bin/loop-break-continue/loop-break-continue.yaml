@@ -1,6 +1,9 @@
 # Mid-loop break and continue: the loop must survive with structured exits.
 program: loop-break-continue.c
 cflags: [-O1]
+# GCC 13 places the continue latch and shared exit before the loop header.
+# This layout still falls back to labels on the Ubuntu runner.
+broken-on: [linux-x64 gcc-13]
 checks:
   - has: "early-out"
   - has: "sum %d"

@@ -1,6 +1,8 @@
 # argc/argv access with a ternary initializer: (argc > 1) ? argv[1] : "World"
 binary: hello-{platform}
 golden: true
+# The nearby jump joins the other arm inside main's shared printf tail.
+analyze-tail-calls: false
 checks:
   - has: "Hello %s"
   - any: # `argc > 1`, however the compiler spelled the compare

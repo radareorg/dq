@@ -1,9 +1,9 @@
 name: CI
 
-# New metadata tests require current radare2 git; releases must be at least 6.2.4.
+# The function-attribute tests require changes on radare2 master after 6.2.6.
 env:
   R2V: master
-  R2_MIN_VERSION: 6.2.4
+  R2_MIN_VERSION: '6.2.7'
 
 on:
   push:
@@ -60,7 +60,7 @@ jobs:
 
   test-macos:
     name: macOS tests
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v7

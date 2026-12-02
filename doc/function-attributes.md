@@ -29,15 +29,16 @@ and `CallExpr.functionSummary`.
 | S      | static      | Preserve internal linkage in source output. This is independent of static class methods.                                |
 | C      | constructor | Preserve process-startup identity; use a native lifecycle annotation for compatible free functions.                     |
 | D      | destructor  | Preserve process-shutdown identity; use a native lifecycle annotation for compatible free functions.                    |
-| K      | naked       | Preserve explicit frame/register operations and avoid compiler-prologue assumptions.                                    |
+| K      | naked       | Report the absence of a detected compiler frame. Use ordinary ABI recovery when supported by the instructions.          |
 | Q      | interrupt   | Preserve machine state, avoid ordinary result inference and retain firmware interrupt-return semantics.                 |
 | E      | lineal      | Respect the contiguous allocated extent during CFG repair. Branches and loops still come from CFG edges.                |
 | R      | recursive   | Retain direct-recursion information and exclude it from the bounded leaf-effect proof.                                  |
 | M      | method      | Retain receiver-convention information; class ownership still needs independent evidence.                               |
 
 P, V, E, R and M are computed by radare2. Attribute export never attempts to set
-these letters. Missing letters do not establish stronger properties such as
-termination, non-recursion or an ordinary ABI.
+these letters. Radare2 also detects K on ordinary frameless functions. Missing
+letters do not establish stronger properties such as termination, non-recursion
+or an ordinary ABI.
 
 ## Thunks and parameters
 
@@ -81,8 +82,8 @@ deinitializers.
 The P heuristic alone never authorizes deleting or moving a call. r2dq proves
 only small native x86-64/ARM64 integer leaves with one block, no memory access,
 no unknown effects, no potentially trapping division, and an ordinary return.
-Recursive functions, custom frames, library bodies, thunks, dynamic conventions
-and variadic bodies are excluded from this optional proof.
+Recursive functions, interrupt handlers, library bodies, thunks, dynamic
+conventions and variadic bodies are excluded from this optional proof.
 
 Verified calls can preserve frame-slot values when their storage registers
 survive the ABI call. Caller-saved registers are still clobbered. Removing an

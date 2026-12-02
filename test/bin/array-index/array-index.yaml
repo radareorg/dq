@@ -10,9 +10,11 @@ checks:
   - any: # array element access, typed or raw
       - matches: \w+\s*\[
       - matches: \*\(\s*\w+
+      - matches: '\*\(\s*\(uint32_t\s*\*\)'
   - matches: \breturn\b
   - any: # the scaled a[i] load feeds printf, not the raw index
       - matches: '=\s*\*\([^)]*\*\s*4' # raw scaled pointer arithmetic
+      - matches: '=\s*\*\(\(uint32_t\s*\*\)\s*\(\w+\s*\+\s*\(\w+\s*\*\s*4\)\)\)' # typed scaled pointer arithmetic
       - matches: '=\s*(?:\(uint32_t\))?var_\w+\s*\[\s*\w+\s*\]' # recovered stack-array indexing
       - matches: '=\s*(?:\(uint32_t\))?\(\(uint32_t\s*\*\)\w+\)\[(?:\(uint32_t\))?\w+\]' # typed register-based view
       - matches: 'printf\w*\([^;]*\*\s*4\)' # ...or the load inlined into the call

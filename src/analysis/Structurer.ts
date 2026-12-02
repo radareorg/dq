@@ -185,7 +185,20 @@ export class Structurer {
     argSnapshots?: Map<number, Snapshot>,
     loops?: LoopInfo[],
   ): FunctionNode {
-    const customFrame = irf.attributes.naked || irf.attributes.interrupt;
+    // Radare2 also marks ordinary frameless functions as naked. Preserve a
+    // naked function's custom frame when the body explicitly writes one.
+    const arch = this.callArgRecovery.archModel();
+    const customFrame = irf.attributes.interrupt || irf.attributes.naked &&
+        [...irf.basicBlocks.values()].some((block) =>
+          block.instructions.some((inst) =>
+            inst.opcode === IROpcode.Assign &&
+            instructionExprs(inst).some((expr) =>
+              expr instanceof AssignExpression &&
+              expr.dst instanceof RegisterExpression &&
+              arch.isStackBase(expr.dst.register.name)
+            )
+          )
+        );
     this.prologueFilter = new PrologueEpilogueFilter(
       this.callArgRecovery.archModel(),
       customFrame,
@@ -216,7 +229,7 @@ export class Structurer {
     }
 
     // Build function signature
-    const sig = this.buildFunctionSignature(irf);
+    const sig = this.buildFunctionSignature(irf, customFrame);
     (this as any).currentFunctionName = irf.name;
     (this as any).currentFunctionParams = sig.parameters;
     const resultSemantics = this.options.multiRegisterReturn;
@@ -270,6 +283,7 @@ export class Structurer {
     }
     fnNode.isAsync = irf.isAsync === true;
     fnNode.attributes = irf.attributes;
+    fnNode.hasCustomFrame = customFrame;
     fnNode.summary = irf.summary;
     fnNode.callingConvention = irf.callingConvention;
     fnNode.receiver = irf.receiver;
@@ -443,7 +457,6 @@ export class Structurer {
     // `reg = c ? a : b`, which later travels into the consuming call. Other
     // arms keep their jump for return-tail duplication (Kotlin `when`
     // recovery reads the duplicated `return` arms).
-    const arch = this.callArgRecovery.archModel();
     this.ifElseSynthesizer.dropSelectArmFallthroughGotos(
       fnNode.body.statements,
       (name) => arch.argumentIndex(name) >= 0,
@@ -842,7 +855,10 @@ export class Structurer {
     return width;
   }
 
-  private buildFunctionSignature(irf: IRFunction): FunctionType {
+  private buildFunctionSignature(
+    irf: IRFunction,
+    customFrame: boolean,
+  ): FunctionType {
     const sig: FunctionType = {
       kind: TypeKind.Function,
       name: irf.name,
@@ -909,10 +925,7 @@ export class Structurer {
     });
 
     // Canonical signature for main
-    if (
-      this.isMainName(irf.name) && !irf.attributes.naked &&
-      !irf.attributes.interrupt
-    ) {
+    if (this.isMainName(irf.name) && !customFrame) {
       sig.parameters = [
         { name: "argc", type: typeInfoFromCType("int") as any },
         { name: "argv", type: typeInfoFromCType("char **") as any },

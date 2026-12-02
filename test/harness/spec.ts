@@ -30,6 +30,7 @@ export interface TestSpec {
   lang?: string; // pdqe.lang for this spec (e.g. "swift"); default C
   script?: string; // invocation-local pdq script, relative to the spec
   config: Record<string, ConfigValue>; // validated per-spec pdqe settings
+  analyzeTailCalls?: boolean;
   immediateHints: { offset: number; base: number; nword: number }[];
   status: "ok" | "broken" | "skip";
   skipReason?: string;
@@ -67,6 +68,7 @@ export function loadSpec(path: string): TestSpec {
     "lang",
     "script",
     "config",
+    "analyze-tail-calls",
     "immediate-hints",
     "status",
     "skip-if-missing",
@@ -84,6 +86,12 @@ export function loadSpec(path: string): TestSpec {
       );
     }
   }
+  if (
+    d["analyze-tail-calls"] !== undefined &&
+    typeof d["analyze-tail-calls"] !== "boolean"
+  ) {
+    throw new Error(`${path}: analyze-tail-calls must be a boolean`);
+  }
 
   const spec: TestSpec = {
     name,
@@ -97,6 +105,7 @@ export function loadSpec(path: string): TestSpec {
     lang: str(d.lang) || undefined,
     script: str(d.script) || undefined,
     config: parseSpecConfig(d.config, path),
+    analyzeTailCalls: d["analyze-tail-calls"],
     immediateHints: parseImmediateHints(d["immediate-hints"], path),
     status: "ok",
     skipIfMissing: d["skip-if-missing"] === true,

@@ -189,10 +189,20 @@ export class ValaCodeGenerator extends CCodeGenerator {
         this.generateExpression(this.boolean(node.value), indent)
       };`;
     }
-    if (node instanceof ReturnNode && node.expr && this.returnType === "bool") {
-      return `${pad}return ${
-        this.generateExpression(this.boolean(node.expr), indent)
-      };`;
+    if (node instanceof ReturnNode && node.expr) {
+      if (this.returnType === "bool") {
+        return `${pad}return ${
+          this.generateExpression(this.boolean(node.expr), indent)
+        };`;
+      }
+      if (
+        /^int(?:32)?$/.test(this.returnType) && node.expr instanceof CastExpr &&
+        /^uint(?:32)?$/.test(this.sourceType(node.expr.toType))
+      ) {
+        return `${pad}return (${this.returnType}) ${
+          this.generateExpression(node.expr, indent)
+        };`;
+      }
     }
     if (node instanceof IfNode || node instanceof LoopNode) {
       const copy = Object.assign(
@@ -205,6 +215,11 @@ export class ValaCodeGenerator extends CCodeGenerator {
     return super.renderStatement(node, indent);
   }
   override generateExpression(node: AstNode, indent = 0): string {
+    if (
+      node instanceof ConstExpr && node.value === 0xffffffff &&
+      !node.integerFormat &&
+      !/^(?:float|double)$/.test(node.typeInfo?.name ?? "")
+    ) return "uint32.MAX";
     if (node instanceof MemberAccessExpr) {
       return `${
         renderCallCallee(node.object, (value) =>

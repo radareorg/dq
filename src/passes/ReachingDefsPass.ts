@@ -225,7 +225,10 @@ export class ReachingDefsPass {
     );
   }
 
-  analyze(fn: IRFunction): Map<number, Snapshot> {
+  analyze(
+    fn: IRFunction,
+    blockExits?: Map<number, Snapshot>,
+  ): Map<number, Snapshot> {
     this.callsPreserveRegisters = fn.callsPreserveRegisters === true;
     this.nativeRegisterViews = !this.callsPreserveRegisters && !fn.javascriptVm;
     // Build block list in address order
@@ -340,6 +343,9 @@ export class ReachingDefsPass {
       }
     }
 
+    if (blockExits && !changed) {
+      for (const [address, state] of outMap) blockExits.set(address, state);
+    }
     return snapshots;
   }
 

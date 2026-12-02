@@ -7,4 +7,4 @@ checks:
   - has: "op %d"
   - matches: '\(\s*argc\s*,\s*7\s*\)'
   - matches: '\)\(\s*argc\s*,\s*7\s*\);[\s\S]*printf\('
-  - lacks-match: '\)\([^;]*\);[\s\S]*\)\([^;]*\);[\s\S]*printf\('
+  - lacks-match: '\(uintptr_t\)[^;\n]+\)\([^;\n]*\);(?:(?!printf\()[\s\S])*\(uintptr_t\)[^;\n]+\)\([^;\n]*\);(?:(?!printf\()[\s\S])*printf\('

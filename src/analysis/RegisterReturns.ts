@@ -12,21 +12,26 @@ import {
   temporaryRegisters,
 } from "../ir/IR.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
-import { ReachingDefsPass } from "../passes/ReachingDefsPass.ts";
+import {
+  holdsEntryRegister,
+  ReachingDefsPass,
+  type Snapshot,
+} from "../passes/ReachingDefsPass.ts";
+
+/** Return-address ESIL may mask the register before writing the PC. */
+export function returnTargetRegister(
+  expression: IRExpression,
+): RegisterExpression | undefined {
+  if (expression instanceof RegisterExpression) return expression;
+  if (
+    expression instanceof BinaryOpExpression && expression.op === "&" &&
+    expression.left instanceof RegisterExpression &&
+    expression.right instanceof ConstantExpression
+  ) return expression.left;
+}
 
 /** A return opcode is an indirect transfer when its destination was replaced. */
 export function recoverRegisterReturns(fn: IRFunction, arch: ArchModel): void {
-  const registerTarget = (
-    expression: IRExpression,
-  ): RegisterExpression | undefined => {
-    if (expression instanceof RegisterExpression) return expression;
-    if (
-      expression instanceof BinaryOpExpression && expression.op === "&" &&
-      expression.left instanceof RegisterExpression &&
-      expression.right instanceof ConstantExpression
-    ) return expression.left;
-    return undefined;
-  };
   const instructions = [...fn.basicBlocks.values()].flatMap((block) =>
     block.instructions
   );
@@ -50,11 +55,11 @@ export function recoverRegisterReturns(fn: IRFunction, arch: ArchModel): void {
     inst.expr instanceof AssignExpression &&
     inst.expr.dst instanceof RegisterExpression &&
     arch.isProgramCounter(inst.expr.dst.register.name) &&
-    registerTarget(inst.expr.src) !== undefined
+    returnTargetRegister(inst.expr.src) !== undefined
   );
   if (!returns.length) return;
   const targets = returns.map((inst) =>
-    registerTarget((inst.expr as AssignExpression).src)!
+    returnTargetRegister((inst.expr as AssignExpression).src)!
   );
   // Ordinary untouched link returns need no extra dataflow analysis.
   if (
@@ -73,7 +78,8 @@ export function recoverRegisterReturns(fn: IRFunction, arch: ArchModel): void {
     )
   ) return;
   arch.setTemporaryRegisters(temporaryRegisters(fn));
-  const snapshots = new ReachingDefsPass(arch, true).analyze(fn);
+  const exits = new Map<number, Snapshot>();
+  const snapshots = new ReachingDefsPass(arch, true).analyze(fn, exits);
   const unwrap = (expression: IRExpression, width: number): IRExpression => {
     if (
       expression instanceof BinaryOpExpression && expression.op === "&" &&
@@ -87,10 +93,10 @@ export function recoverRegisterReturns(fn: IRFunction, arch: ArchModel): void {
   };
   for (const inst of returns) {
     const transferTarget = (inst.expr as AssignExpression).src;
-    const target = registerTarget(transferTarget)!;
-    const known = snapshots.get(inst.addr)?.regs.get(
-      arch.canonicalRegister(target.register.name) ?? target.register.name,
-    );
+    const target = returnTargetRegister(transferTarget)!;
+    const name = target.register.name;
+    const key = arch.canonicalRegister(name) ?? name;
+    const known = snapshots.get(inst.addr)?.regs.get(key);
     let value = known ? unwrap(known, target.register.size) : target;
     if (inst.returnAddressBias) {
       if (
@@ -101,15 +107,34 @@ export function recoverRegisterReturns(fn: IRFunction, arch: ArchModel): void {
       ) continue;
       value = unwrap(value.left, target.register.size);
     }
-    const entryLink = value instanceof RegisterExpression &&
-      value.register.entry &&
-      (arch.isLinkRegister(value.register.name) ||
-        arch.sameRegister(value.register.name, inst.returnAddressRegister));
-    const stackRestore = value instanceof MemoryExpression &&
-      value.memref.base &&
-      arch.isStackBase(value.memref.base.name) && !value.memref.index &&
-      value.memref.addressMask === undefined;
-    if (entryLink || stackRestore) continue;
+    const ordinary = (value: IRExpression): boolean => {
+      if (value instanceof RegisterExpression) {
+        return value.register.entry === true &&
+          (arch.isLinkRegister(value.register.name) ||
+            arch.sameRegister(value.register.name, inst.returnAddressRegister));
+      }
+      return value instanceof MemoryExpression && !!value.memref.base &&
+        arch.isStackBase(value.memref.base.name) && !value.memref.index &&
+        value.memref.addressMask === undefined;
+    };
+    if (ordinary(value)) continue;
+    if (!known && !inst.returnAddressBias && arch.isLinkRegister(name)) {
+      // An untouched link and an epilogue restore disagree as values at a
+      // join, but both are ordinary ABI returns. Check each incoming edge
+      // when the return is the first instruction after the join.
+      const block = fn.basicBlocks.get(inst.addr);
+      if (
+        block?.instructions[0] === inst && block.addr !== fn.addr &&
+        block.predecessors.size > 1 &&
+        [...block.predecessors].every((pred) => {
+          const regs = exits.get(pred.addr)?.regs;
+          const incoming = regs?.get(key);
+          return incoming
+            ? ordinary(unwrap(incoming, target.register.size))
+            : holdsEntryRegister(regs, name, arch);
+        })
+      ) continue;
+    }
     inst.expr = new SystemEffectExpression("control", "indirect-jump", "all", [
       transferTarget,
     ]);

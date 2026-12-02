@@ -7,7 +7,10 @@ import {
   liftFirmwareInstruction,
   normalizeFirmwareJumpTarget,
 } from "../semantics/Firmware.ts";
-import { recoverRegisterReturns } from "./RegisterReturns.ts";
+import {
+  recoverRegisterReturns,
+  returnTargetRegister,
+} from "./RegisterReturns.ts";
 import { liftBpfBranch } from "../semantics/Bpf.ts";
 import {
   isXtensa,
@@ -237,7 +240,7 @@ export class IRBuilder {
 
   private buildFunction(info: FunctionInfo): IRFunction {
     const { name, addr } = info;
-    const customFrame = info.attributes?.naked || info.attributes?.interrupt;
+    const interrupt = info.attributes?.interrupt;
     this.arch.setTemporaryRegisters([]);
     // Seed return type from the session's existing signature (afsj).
     // An unknown return is null; inference can refine the display default
@@ -389,7 +392,7 @@ export class IRBuilder {
       const t = typeInfoFromR2(v.type, this.typeSizes()) ??
         TypeInfo.integer(32);
       if (
-        v.kind === "arg" && (!customFrame || signature?.reflowExactSignature ||
+        v.kind === "arg" && (!interrupt || signature?.reflowExactSignature ||
           typeof v.ref === "string" && this.arch.isRegister(v.ref))
       ) {
         // Include ref info for args so downstream passes can map arg memrefs (e.g., ebp+8 -> s)
@@ -482,26 +485,10 @@ export class IRBuilder {
       ];
     } else if (
       !go && signature?.reflowExactSignature !== true &&
-      !fn.attributes.naked && !fn.attributes.interrupt &&
+      !interrupt &&
       !fn.attributes.variadic
     ) {
       this.extendArgsFromEsilInputs(fn, addr);
-    }
-
-    if (
-      customFrame && !fn.attributes.interrupt &&
-      signature?.reflowExactSignature !== true
-    ) {
-      const inputs = registerInputs(cfg, addr, this.arch);
-      for (const ref of inputs) {
-        if (!fn.args.some((arg) => this.arch.sameRegister(arg.ref, ref))) {
-          fn.args.push({
-            name: `arg${fn.args.length + 1}`,
-            ref,
-            type: TypeInfo.integer(this.arch.registerBitWidth(ref)),
-          });
-        }
-      }
     }
 
     // A convention's self role alone does not prove a source method: Swift
@@ -636,18 +623,18 @@ export class IRBuilder {
               effect instanceof AssignExpression &&
               effect.dst instanceof RegisterExpression &&
               this.arch.isProgramCounter(effect.dst.register.name) &&
-              effect.src instanceof RegisterExpression
+              returnTargetRegister(effect.src) !== undefined
             );
-            if (
-              inst.expr instanceof AssignExpression &&
-              inst.expr.src instanceof RegisterExpression
-            ) {
-              inst.returnAddressRegister = inst.expr.src.register.name;
-              inst.expr.src = normalizeFirmwareJumpTarget(
-                this.arch,
-                insInfo,
-                inst.expr.src,
-              );
+            if (inst.expr instanceof AssignExpression) {
+              inst.returnAddressRegister = returnTargetRegister(inst.expr.src)
+                ?.register.name;
+              if (inst.expr.src instanceof RegisterExpression) {
+                inst.expr.src = normalizeFirmwareJumpTarget(
+                  this.arch,
+                  insInfo,
+                  inst.expr.src,
+                );
+              }
             }
           }
         } else if (stm8Multiply) {

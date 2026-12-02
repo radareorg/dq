@@ -24,6 +24,7 @@ export class CFGNormalizer {
 
   normalize(cfg: FunctionCFG): FunctionCFG {
     const blocks = cfg.blocks.map((block) => this.cloneBlock(block));
+    this.splitBranchTargets(blocks);
     this.dropTrapGuards(blocks);
     this.materializeExceptionHandlers(blocks, cfg.exceptionHandlers || []);
     this.materializeMissingNearBranchTargets(
@@ -36,6 +37,48 @@ export class CFGNormalizer {
       blocks: blocks.sort((a, b) => a.addr - b.addr),
       exceptionHandlers: cfg.exceptionHandlers,
     };
+  }
+
+  /** A jump may target a decoded instruction inside a reported block. */
+  private splitBranchTargets(blocks: BasicBlockInfo[]): void {
+    const starts = new Set(blocks.map((block) => block.addr));
+    const targets = new Set<number>();
+    for (const block of blocks) {
+      for (const target of [block.jump, block.fail, ...block.succs ?? []]) {
+        if (typeof target === "number" && !starts.has(target)) {
+          targets.add(target);
+        }
+      }
+    }
+    if (!targets.size) return;
+
+    for (const original of [...blocks]) {
+      let block = original;
+      for (let index = 1; index < block.ops.length; index++) {
+        const target = block.ops[index].addr;
+        if (!targets.has(target) || starts.has(target)) continue;
+        const tail = {
+          ...block,
+          addr: target,
+          size: block.size === undefined
+            ? undefined
+            : block.addr + block.size - target,
+          ops: block.ops.slice(index),
+        };
+        block.size = target - block.addr;
+        block.ops = block.ops.slice(0, index);
+        block.jump = target;
+        block.fail = undefined;
+        block.succs = [target];
+        block.switchOp = undefined;
+        block.rawSwitchOp = undefined;
+        block.edgeProvenance = [];
+        blocks.push(tail);
+        starts.add(target);
+        block = tail;
+        index = 0;
+      }
+    }
   }
 
   /**

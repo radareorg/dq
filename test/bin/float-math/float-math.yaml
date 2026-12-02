@@ -2,7 +2,7 @@
 # and arithmetic ESIL ops lift to plain operators, and double constants
 # are decoded to their readable value in a comment.
 program: float-math.c
-cflags: [-O1]
+cflags: [-O1, -ffp-contract=off]
 checks:
   - has: "result %f"
   - lacks: "D2F"

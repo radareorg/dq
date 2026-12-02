@@ -144,6 +144,8 @@ export class ProgramNode extends AstNode {
 
 export class FunctionNode extends AstNode {
   attributes = NO_FUNCTION_ATTRIBUTES;
+  /** This body preserves explicit machine-frame operations. */
+  hasCustomFrame = false;
   summary?: FunctionSummary;
   callingConvention?: FunctionConvention & { name: string };
   receiver?: { name: string; storage: string; owner: string };

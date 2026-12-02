@@ -43,6 +43,8 @@ for (
     args: [
       "-N",
       "-q",
+      "-e",
+      "scr.color=0",
       "-i",
       plugin,
       "-c",

@@ -4,9 +4,27 @@ declare const pdq: ScriptAPI;
 
 // A custom AST pass: keep machine rotates readable and avoid duplicated operands.
 pdq.on("beforeRender", ({ ast }) => {
-  const { BinaryExpr, ConstExpr, VarRefExpr, CallExpr, rewriteExpressions } =
-    pdq.ast;
+  const {
+    BinaryExpr,
+    CastExpr,
+    ConstExpr,
+    VarRefExpr,
+    CallExpr,
+    rewriteExpressions,
+  } = pdq.ast;
   const { BinaryOperator: op } = pdq.ir;
+  const typeOf = (value: InstanceType<typeof VarRefExpr>) =>
+    ast.signature.parameters.find((parameter) => parameter.name === value.name)
+      ?.type ?? value.typeInfo;
+  const variable = (value: InstanceType<typeof BinaryExpr>["left"]) => {
+    if (value instanceof VarRefExpr) return value;
+    if (value instanceof CastExpr && value.expr instanceof VarRefExpr) {
+      const type = typeOf(value.expr);
+      if (value.toType.name === type?.name) {
+        return value.expr;
+      }
+    }
+  };
   rewriteExpressions(ast, (expr) => {
     if (!(expr instanceof BinaryExpr)) return expr;
     let value = expr.left;
@@ -24,25 +42,29 @@ pdq.on("beforeRender", ({ ast }) => {
         ]]
       ) {
         if (
-          left instanceof BinaryExpr && right instanceof BinaryExpr &&
-          left.op === op.Shl && right.op === op.Shr &&
-          left.left instanceof VarRefExpr && right.left instanceof VarRefExpr &&
-          left.left.name === right.left.name &&
-          !/\bvolatile\b/.test(left.left.typeInfo?.name ?? "") &&
+          !(left instanceof BinaryExpr && right instanceof BinaryExpr) ||
+          left.op !== op.Shl || right.op !== op.Shr
+        ) continue;
+        const leftValue = variable(left.left);
+        const rightValue = variable(right.left);
+        const type = leftValue && typeOf(leftValue);
+        if (
+          leftValue && leftValue.name === rightValue?.name &&
+          !/\bvolatile\b/.test(type?.name ?? "") &&
           !/\bvolatile\b/.test(right.left.typeInfo?.name ?? "") &&
           left.right instanceof ConstExpr && right.right instanceof ConstExpr &&
           typeof left.right.value === "number" &&
           typeof right.right.value === "number" &&
-          left.left.typeInfo?.size === right.left.typeInfo?.size &&
-          left.right.value + right.right.value === left.left.typeInfo?.size
+          left.right.value + right.right.value === type?.size
         ) {
-          value = left.left;
+          value = leftValue;
           count = left.right;
           direction = "rotl";
         }
       }
     }
-    const bits = value.typeInfo?.size;
+    const bits = (value instanceof VarRefExpr ? typeOf(value) : value.typeInfo)
+      ?.size;
     if (
       !direction || ![32, 64].includes(bits) || !(count instanceof ConstExpr) ||
       typeof count.value !== "number" || !Number.isInteger(count.value) ||

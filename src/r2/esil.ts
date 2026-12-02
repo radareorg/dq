@@ -49,6 +49,9 @@ function isDec(token: string): boolean {
 const FP_CONV_TOKENS = new Set([
   "I2D",
   "D2I",
+  "D2U",
+  "D2IS",
+  "D2US",
   "I2F",
   "F2I",
   "D2F",
@@ -147,7 +150,7 @@ interface ParserState {
 interface ParsedConditionalBranch extends ParserState {
   effects: IRExpression[];
   value?: IRExpression;
-  preservesOuterStack: boolean;
+  retainedValues: number;
   wroteFlags: boolean;
 }
 
@@ -538,30 +541,37 @@ export class EsilParser {
 
       // Conditional block start: ?{ ... }
       if (tk === "?{") {
-        const cond = stack.pop();
+        const cond = this.popValue(stack);
         if (!cond) {
           throw new Error("ESIL parse error: missing condition for ?{");
         }
 
         const blocks = this.readConditionalBlocks(tokens, i + 1);
         const state = this.captureState();
-        const outerStack = [...stack];
+        const outerValues = stack.filter((expr) => !this.isStatement(expr));
         const thenBranch = this.parseConditionalBranch(
           blocks.thenTokens,
-          outerStack,
+          outerValues,
           state,
         );
         const elseBranch = this.parseConditionalBranch(
           blocks.elseTokens,
-          outerStack,
+          outerValues,
           state,
         );
         this.restoreState(state);
 
-        if (
-          !thenBranch.preservesOuterStack || !elseBranch.preservesOuterStack
-        ) {
+        if (thenBranch.retainedValues !== elseBranch.retainedValues) {
           this.unliftedTokens.push("?{stack-merge}");
+        } else if (thenBranch.retainedValues < outerValues.length) {
+          // Both paths consumed the same values. Keep earlier effects intact.
+          const effects = stack.filter((expr) => this.isStatement(expr));
+          stack.splice(
+            0,
+            stack.length,
+            ...effects,
+            ...outerValues.slice(0, thenBranch.retainedValues),
+          );
         }
 
         const hasEffects = thenBranch.effects.length > 0 ||
@@ -1038,6 +1048,16 @@ export class EsilParser {
         continue;
       }
 
+      // x86 vector ESIL uses 64-bit chunks. XMM, YMM and ZMM overlap.
+      const lane = /^(xmm|ymm|zmm)(\d+)\[([0-7])\]$/.exec(tk);
+      if (lane && Number(lane[3]) < { xmm: 2, ymm: 4, zmm: 8 }[lane[1]]!) {
+        const base = `xmm${lane[2]}`;
+        const name = lane[3] === "0" ? base : `${base}_lane${lane[3]}`;
+        stack.push(new RegisterExpression(new IRRegister(name, 64)));
+        i++;
+        continue;
+      }
+
       // Register or variable
       if (isReg(tk)) {
         if (this.unknownTemps.has(tk)) {
@@ -1275,10 +1295,14 @@ export class EsilParser {
       stack.push(new BinaryOpExpression(fpBinary[tk], left, right));
       return true;
     }
-    // Size-carrying conversions pop (value, size).
-    if (tk === "D2F" || tk === "F2D") {
-      const value = stack.pop();
-      const size = stack.pop();
+    // Float format changes take a width below the value. Saturating
+    // float-to-integer conversions take the destination width on top.
+    if (["D2F", "F2D", "D2IS", "D2US"].includes(tk)) {
+      const top = this.popValue(stack);
+      const second = this.popValue(stack);
+      const [value, size] = tk === "D2IS" || tk === "D2US"
+        ? [second, top]
+        : [top, second];
       if (!value || !size) {
         throw new Error(`ESIL parse error: ${tk} requires value and size`);
       }
@@ -1286,7 +1310,7 @@ export class EsilParser {
       return true;
     }
     // Single-operand conversions retain their operation explicitly.
-    if (["I2D", "D2I", "I2F", "F2I", "D2D"].includes(tk)) {
+    if (FP_CONV_TOKENS.has(tk)) {
       const value = stack.pop();
       if (!value) {
         throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
@@ -1501,32 +1525,30 @@ export class EsilParser {
 
   private parseConditionalBranch(
     tokens: string[],
-    outerStack: IRExpression[],
+    outerValues: IRExpression[],
     initialState: ParserState,
   ): ParsedConditionalBranch {
     this.restoreState(initialState);
-    const stack = [...outerStack];
+    const stack = [...outerValues];
     this.parseTokens(tokens, stack);
 
-    const preservesOuterStack = outerStack.every(
-      (expr, index) => stack[index] === expr,
-    );
-    const newItems = preservesOuterStack
-      ? stack.slice(outerStack.length)
-      : stack.filter((expr) => !outerStack.includes(expr));
-    const effects = this.collectEffects(newItems);
-    const values = newItems.filter((expr) =>
-      !(expr instanceof AssignExpression) &&
-      !(expr instanceof ConditionalEffectExpression) &&
-      !(expr instanceof UnknownEffectExpression)
-    );
+    const effects = this.collectEffects(stack);
+    const values = stack.filter((expr) => !this.isStatement(expr));
+    let retainedValues = 0;
+    while (
+      retainedValues < outerValues.length &&
+      values[retainedValues] === outerValues[retainedValues]
+    ) retainedValues++;
+    if (values.length > retainedValues + 1) {
+      this.unliftedTokens.push("?{stack-merge}");
+    }
     const state = this.captureState();
     return {
       ...state,
       effects,
-      value: values.length > 0 ? values[values.length - 1] : undefined,
-      preservesOuterStack,
-      wroteFlags: newItems.some((expr) => this.expressionWritesFlags(expr)),
+      value: values[retainedValues],
+      retainedValues,
+      wroteFlags: stack.some((expr) => this.expressionWritesFlags(expr)),
     };
   }
 

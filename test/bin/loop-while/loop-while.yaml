@@ -7,7 +7,7 @@ checks:
   - matches: \b\w+\s*=\s*0
   - any:
       - matches: \+\+
-      - matches: \w+\s*=\s*\w+\s*\+\s*1
+      - matches: \b(\w+)\s*=\s*\(?\s*\1\s*\+\s*1\b
   - any:
       - matches: '<\s*3'
       - matches: '<=\s*2'

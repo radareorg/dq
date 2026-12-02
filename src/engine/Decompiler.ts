@@ -310,7 +310,7 @@ function transformFunction(
         const info = r2Client.getFunctionAt?.(address);
         if (
           info?.addr === address && info.attributes?.inline && info.size > 0 &&
-          !info.attributes.naked && !info.attributes.interrupt &&
+          !info.attributes.interrupt &&
           !info.attributes.variadic
         ) {
           try {

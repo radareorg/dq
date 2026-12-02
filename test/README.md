@@ -1,9 +1,9 @@
 # r2dq test suite
 
 Use radare2 from its current `master` branch. The minimum supported version is
-6.2.4; newer metadata tests also depend on DWARF and runtime metadata fixes in
-git. CI builds radare2 from git on Linux and macOS. `make test` rejects versions
-below the minimum before running the suite.
+6.2.7. The metadata tests require the function-attribute changes after 6.2.6. CI
+builds radare2 from git on Linux and macOS. `make test` rejects versions below
+the minimum before running the suite.
 
 Two layers:
 
@@ -36,6 +36,7 @@ cflags: [-O1] # ...with these flags (default none beyond -std=c99)
 binary: loop-{platform} # use a prebuilt binary ({platform} = darwin-arm64 etc.)
 function: main # symbol to decompile (default: main); may list
 # candidates: "sym.fib sym._fib" (linux/darwin)
+analyze-tail-calls: false # optional override for radare2's anal.jmp.tailcall
 command: pdqa # optional pdq/pdqa/pdqo/pdql/pdqc/pdqj; default pdq; excludes script
 targets: [0x1000, 0x2000] # optional selection for command: pdql
 status: broken # ok (default) | broken (XFAIL: run, report, don't fail CI)

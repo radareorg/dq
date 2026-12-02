@@ -295,7 +295,7 @@ export class Radare2Client implements Radare2Interface {
     // Bound optional body probes per invocation; failed proofs are cached too.
     const a = summary?.attributes;
     if (
-      a?.pure && !a.noreturn && !a.recursive && !a.naked && !a.interrupt &&
+      a?.pure && !a.noreturn && !a.recursive && !a.interrupt &&
       !a.thunk && !a.library && !a.variadic &&
       info!.size > 0 && info!.size <= 128 &&
       !info!.callconv.startsWith("dyncc:") && this.cache.pureEffectProbes < 32
@@ -319,8 +319,7 @@ export class Radare2Client implements Radare2Interface {
     // The installed snapshot breaks direct and mutual thunk cycles. Only a
     // fully resolved target can propagate semantic facts back to the wrapper.
     if (
-      summary?.attributes.thunk && !summary.attributes.naked &&
-      !summary.attributes.interrupt
+      summary?.attributes.thunk && !summary.attributes.interrupt
     ) {
       summary.forwardTarget = this.resolveThunkTarget(addr, new Set());
       for (const hop of summary.forwardTarget?.chain ?? []) {
@@ -371,7 +370,7 @@ export class Radare2Client implements Radare2Interface {
     cache.set(addr, undefined);
     const info = this.getFunctionAt(addr);
     if (
-      info?.addr !== addr || !info.attributes?.thunk || info.attributes.naked ||
+      info?.addr !== addr || !info.attributes?.thunk ||
       info.attributes.interrupt
     ) return;
     active.add(addr);
@@ -3460,6 +3459,11 @@ export class Radare2Client implements Radare2Interface {
   getDartFunctionSignature(addr: number): string | undefined {
     if (this.cache.dartSigs === null) {
       this.cache.dartSigs = new Map();
+      const plugins = this.cmdJson("Lcj");
+      if (
+        !Array.isArray(plugins) ||
+        !plugins.some((plugin) => plugin?.name === "r2flutter")
+      ) return;
       try {
         const arr = this.cmdJson("r2flutter -q -j -f");
         if (Array.isArray(arr)) {
