@@ -749,6 +749,48 @@ ${pad}}`;
         return `(${left()} ${flipped} ${-r.value})`;
       }
     }
+    // ESIL evaluates at a fixed width, so ARM loads and masks leave
+    // `x & 0xffffffff`, `x | 0` and `x >> 0` behind. Each is value neutral
+    // at the operand's own width; drop them for readable output.
+    const constantOf = (expression: any): bigint | undefined =>
+      expression && expression.kind === AstKind.Const &&
+        typeof expression.value !== "string"
+        ? exactInteger(expression.value)
+        : undefined;
+    const widthOf = (expression: any): number | undefined => {
+      const width = expression?.integer?.bits ??
+        parseCTypeShape(expression?.typeInfo?.name)?.scalar?.bits;
+      return typeof width === "number" && width > 0 && width <= 64
+        ? width
+        : undefined;
+    };
+    const allOnes = (bits: number): bigint => (1n << BigInt(bits)) - 1n;
+    const rightConstant = constantOf(n.right);
+    const leftConstant = constantOf(n.left);
+    if (op === BinaryOperator.And) {
+      const leftWidth = widthOf(n.left);
+      const rightWidth = widthOf(n.right);
+      if (
+        rightConstant !== undefined && leftWidth !== undefined &&
+        rightConstant === allOnes(leftWidth)
+      ) return left();
+      if (
+        leftConstant !== undefined && rightWidth !== undefined &&
+        leftConstant === allOnes(rightWidth)
+      ) return right();
+    }
+    if (
+      (op === BinaryOperator.Or || op === BinaryOperator.Xor) &&
+      (rightConstant === 0n || leftConstant === 0n)
+    ) {
+      return rightConstant === 0n ? left() : right();
+    }
+    if (
+      (op === BinaryOperator.Shl || op === BinaryOperator.Shr ||
+        op === BinaryOperator.UShr) && rightConstant === 0n
+    ) {
+      return left();
+    }
     const cast = (type: string, value: string) =>
       this.showCasts() ? `(${type})${value}` : value;
     switch (op) {
