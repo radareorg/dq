@@ -14,7 +14,10 @@ import { GlobalConfig } from "../utils/Config.ts";
 import { isFunctionAddress } from "./LineAddresses.ts";
 import { IntegerC } from "./IntegerC.ts";
 import { cFunctionAttributes } from "./FunctionAttributes.ts";
-import { formatHintedInteger } from "../ir/IntegerFormat.ts";
+import {
+  formatHintedInteger,
+  formatMemoryMappedInteger,
+} from "../ir/IntegerFormat.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
 import {
@@ -664,6 +667,7 @@ ${pad}}`;
       integer === 0xffffffffn && bits <= 32 && expected !== undefined
     ) return shape.scalar.unsigned ? `UT${bits}_MAX` : "-1";
     return formatHintedInteger(node.value, node.integerFormat) ??
+      formatMemoryMappedInteger(node.value) ??
       (integer === 0xffffffffn ? "UT32_MAX" : undefined);
   }
 

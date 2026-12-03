@@ -42,3 +42,32 @@ export function formatHintedInteger(
     ? "0"
     : `${python ? "0o" : "0"}${unsigned.toString(8)}`;
 }
+
+/**
+ * Present values that fall inside a microcontroller memory map in hex.
+ * Ordinary integers keep decimal formatting, but an address such as
+ * `1073759232` hides the register it names; `0x40004400` does not.
+ */
+const MEMORY_MAPPED_RANGES: [bigint, bigint][] = [
+  [0x08000000n, 0x0c000000n], // on-chip flash (execute-in-place window)
+  [0x1fff0000n, 0x20020000n], // system memory, option bytes, SRAM
+  [0x40000000n, 0x40100000n], // peripheral registers (APB/AHB)
+  [0x42000000n, 0x44000000n], // Cortex-M bit-band aliases
+  [0x60000000n, 0x64000000n], // external memory banks
+  [0xa0000000n, 0xa0001000n], // external memory controller registers
+  [0xe0000000n, 0xe0100000n], // Cortex-M private peripheral bus
+];
+
+export function formatMemoryMappedInteger(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "number" && typeof value !== "bigint") {
+    return undefined;
+  }
+  const exact = exactInteger(value);
+  if (exact === undefined || exact < 0n) return undefined;
+  const mapped = MEMORY_MAPPED_RANGES.some(([start, end]) =>
+    exact >= start && exact < end
+  );
+  return mapped ? `0x${exact.toString(16)}` : undefined;
+}
