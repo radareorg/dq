@@ -3402,14 +3402,29 @@ export class Radare2Client implements Radare2Interface {
     }
   }
 
-  /**
-   * Resolve a Dart AOT ObjectPool slot referenced as `[PP + offset]` to its
-   * decoded value via the r2flutter plugin (`r2flutter -jO pp+<offset>`).
-   * Returns the slot's resolved kind ("string", "function", "code",
-   * "type_arguments", ...) and, when present, its name/string value. Returns
-   * undefined when the plugin is absent or the slot does not resolve. Cached
-   * per offset for the lifetime of the client.
-   */
+  private canReadDartMetadata(): boolean {
+    const binary = this.cache.binary;
+    if (binary.dartMetadataAvailable === undefined) {
+      binary.dartMetadataAvailable = false;
+      try {
+        const plugins = this.cmdJson("Lcj");
+        if (
+          Array.isArray(plugins) &&
+          plugins.some((plugin) => plugin?.name === "r2flutter")
+        ) {
+          // The header probe supports stripped snapshots and reports a miss
+          // in JSON. The function dump prints a diagnostic on stderr.
+          const header = this.cmdJson("r2flutter -q -j -H");
+          binary.dartMetadataAvailable = [header?.vm_data, header?.iso_data]
+            .some((addr) => isAddress(addr) && addr > 0);
+        }
+      } catch (error) {
+        this.log.debug(`Dart snapshot probe failed: ${error}`);
+      }
+    }
+    return binary.dartMetadataAvailable;
+  }
+
   /**
    * Resolve an absolute ObjectPool slot address: r2flutter -AA seeds
    * anal.gp with the pool base, so `[PP + off]` reaches the AST as `[addr]`.
@@ -3424,8 +3439,9 @@ export class Radare2Client implements Radare2Interface {
     return this.resolveDartPoolRef(addr - base);
   }
 
+  /** Resolve a Dart AOT ObjectPool slot at `[PP + offset]` via r2flutter. */
   resolveDartPoolRef(offset: number): DartPoolRef | undefined {
-    if (!isAddress(offset)) return undefined;
+    if (!isAddress(offset) || !this.canReadDartMetadata()) return undefined;
     if (this.cache.dartPoolCache.has(offset)) {
       return this.cache.dartPoolCache.get(offset) ?? undefined;
     }
@@ -3457,13 +3473,9 @@ export class Radare2Client implements Radare2Interface {
    * whole dump is fetched once and cached — it is fast even for large snapshots.
    */
   getDartFunctionSignature(addr: number): string | undefined {
+    if (!this.canReadDartMetadata()) return undefined;
     if (this.cache.dartSigs === null) {
       this.cache.dartSigs = new Map();
-      const plugins = this.cmdJson("Lcj");
-      if (
-        !Array.isArray(plugins) ||
-        !plugins.some((plugin) => plugin?.name === "r2flutter")
-      ) return;
       try {
         const arr = this.cmdJson("r2flutter -q -j -f");
         if (Array.isArray(arr)) {

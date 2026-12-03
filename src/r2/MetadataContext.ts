@@ -18,6 +18,7 @@ import type { ArchModel } from "../arch/ArchUtils.ts";
 /** Loader/profile tables unaffected by typed name, prototype, variable or comment edits. */
 class BinaryMetadataCache {
   json = new Map<string, any>();
+  dartMetadataAvailable?: boolean;
 }
 
 /** Derived facts for one freshness interval. Never stores function IR or AST. */
