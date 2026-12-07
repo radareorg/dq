@@ -48,37 +48,51 @@ const CHILD_KEYS: Partial<Record<AstKind, string[]>> = {
 };
 const NO_CHILD_KEYS: readonly string[] = [];
 
-type ChildSlot = [Record<string | number, any>, string | number];
-function childSlots(node: AstNode): ChildSlot[] {
+type ChildParent = Record<string | number, any>;
+type ChildKey = string | number;
+
+function appendChildSlots(
+  node: AstNode,
+  parents: ChildParent[],
+  keys: ChildKey[],
+): void {
   const source = node as any;
-  const slots: ChildSlot[] = [];
-  for (const key of CHILD_KEYS[node.kind] ?? NO_CHILD_KEYS) {
+  const childKeys = CHILD_KEYS[node.kind] ?? NO_CHILD_KEYS;
+  for (let i = 0; i < childKeys.length; i++) {
+    const key = childKeys[i];
     const value = source[key];
     if (Array.isArray(value)) {
       for (let index = 0, length = value.length; index < length; index++) {
-        if (value[index] instanceof AstNode) slots.push([value, index]);
+        if (!(value[index] instanceof AstNode)) continue;
+        parents.push(value);
+        keys.push(index);
       }
-    } else if (value instanceof AstNode) slots.push([source, key]);
+    } else if (value instanceof AstNode) {
+      parents.push(source);
+      keys.push(key);
+    }
   }
   if (node.kind === AstKind.Try) {
     for (const clause of source.catchClauses) {
-      if (clause.body instanceof AstNode) slots.push([clause, "body"]);
+      if (!(clause.body instanceof AstNode)) continue;
+      parents.push(clause);
+      keys.push("body");
     }
   }
   if (node.kind === AstKind.Composite) {
     for (const field of source.fields) {
-      if (field.value instanceof AstNode) slots.push([field, "value"]);
+      if (!(field.value instanceof AstNode)) continue;
+      parents.push(field);
+      keys.push("value");
     }
   }
-  // Keep a snapshot of slots, not values: callbacks may replace a later child,
-  // but children appended after this snapshot are not part of this walk.
-  return slots;
 }
 
-export function astChildren(node: AstNode): AstNode[] {
+function appendChildren(node: AstNode, children: AstNode[]): void {
   const source = node as any;
-  const children: AstNode[] = [];
-  for (const key of CHILD_KEYS[node.kind] ?? NO_CHILD_KEYS) {
+  const keys = CHILD_KEYS[node.kind] ?? NO_CHILD_KEYS;
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
     const value = source[key];
     if (Array.isArray(value)) {
       for (let index = 0, length = value.length; index < length; index++) {
@@ -96,6 +110,11 @@ export function astChildren(node: AstNode): AstNode[] {
       if (field.value instanceof AstNode) children.push(field.value);
     }
   }
+}
+
+export function astChildren(node: AstNode): AstNode[] {
+  const children: AstNode[] = [];
+  appendChildren(node, children);
   return children;
 }
 
@@ -116,9 +135,9 @@ export function childStatementLists(node: AstNode): AstNode[][] {
 // into expressions deep enough to overflow the small QuickJS native stack.
 interface WalkFrame {
   node: AstNode;
-  parent?: Record<string | number, any>;
-  key?: string | number;
-  slots: ChildSlot[];
+  parent?: ChildParent;
+  key?: ChildKey;
+  start: number;
   next: number;
 }
 
@@ -132,24 +151,35 @@ export function walkAst(
   order: "pre" | "post" = "pre",
 ): void {
   const stack: WalkFrame[] = [];
+  // Each frame owns a suffix of the buffers until it finishes. Store slots
+  // so a callback can replace a pending child without extending the walk.
+  const parents: ChildParent[] = [];
+  const keys: ChildKey[] = [];
   const enter = (
     node: AstNode,
-    parent?: Record<string | number, any>,
-    key?: string | number,
+    parent?: ChildParent,
+    key?: ChildKey,
   ): void => {
     if (order === "pre") visit(node, parent, key);
-    stack.push({ node, parent, key, slots: childSlots(node), next: 0 });
+    const start = keys.length;
+    appendChildSlots(node, parents, keys);
+    if (keys.length > start) {
+      stack.push({ node, parent, key, start, next: start });
+    } else if (order === "post") visit(node, parent, key);
   };
   for (const node of Array.isArray(root) ? root : root ? [root] : []) {
     enter(node);
     while (stack.length > 0) {
       const top = stack[stack.length - 1];
-      if (top.next < top.slots.length) {
-        const [childParent, childKey] = top.slots[top.next++];
+      if (top.next < keys.length) {
+        const index = top.next++;
+        const childParent = parents[index];
+        const childKey = keys[index];
         enter(childParent[childKey], childParent, childKey);
         continue;
       }
       stack.pop();
+      parents.length = keys.length = top.start;
       if (order === "post") visit(top.node, top.parent, top.key);
     }
   }
@@ -187,11 +217,13 @@ export function someAst(
   predicate: (node: AstNode) => boolean,
 ): boolean {
   const stack = Array.isArray(root) ? [...root].reverse() : root ? [root] : [];
+  const children: AstNode[] = [];
   while (stack.length > 0) {
     const node = stack.pop()!;
     if (predicate(node)) return true;
-    const children = astChildren(node);
+    appendChildren(node, children);
     for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+    children.length = 0;
   }
   return false;
 }
@@ -210,9 +242,8 @@ export function containsStateBarrier(
 
 export function isExpressionNode(node: AstNode): node is ExprNode {
   return node.kind >= AstKind.Const && node.kind <= AstKind.EnumConst ||
-    [AstKind.Tuple, AstKind.Composite, AstKind.AbiProjection].includes(
-      node.kind,
-    );
+    node.kind === AstKind.Tuple || node.kind === AstKind.Composite ||
+    node.kind === AstKind.AbiProjection;
 }
 
 /** Post-order expression rewrite over structural fields only. */
@@ -224,24 +255,13 @@ export function rewriteExpressions(
     key?: string | number,
   ) => ExprNode,
 ): AstNode {
-  const stack: WalkFrame[] = [
-    { node: root, slots: childSlots(root), next: 0 },
-  ];
-  for (;;) {
-    const top = stack[stack.length - 1];
-    if (top.next < top.slots.length) {
-      const [parent, key] = top.slots[top.next++];
-      const node = parent[key];
-      stack.push({ node, parent, key, slots: childSlots(node), next: 0 });
-      continue;
-    }
-    stack.pop();
-    const result = isExpressionNode(top.node)
-      ? rewrite(top.node, top.parent, top.key)
-      : top.node;
-    if (stack.length === 0) return result;
-    top.parent![top.key!] = result;
-  }
+  let result = root;
+  walkAst(root, (node, parent, key) => {
+    const next = isExpressionNode(node) ? rewrite(node, parent, key) : node;
+    if (parent) parent[key!] = next;
+    else result = next;
+  }, "post");
+  return result;
 }
 
 export function countAst(
