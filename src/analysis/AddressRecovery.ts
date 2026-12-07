@@ -9,7 +9,10 @@ import {
   walkIR,
   walkIRExpression,
 } from "../ir/IR.ts";
-import type { Snapshot } from "../passes/ReachingDefsPass.ts";
+import {
+  type Snapshot,
+  visitSnapshotValues,
+} from "../passes/ReachingDefsPass.ts";
 
 /** Recover byte-address values from proven function-entry pointer parameters. */
 export function recoverAddressSemantics(
@@ -64,14 +67,7 @@ export function recoverAddressSemantics(
   };
   const visitor = { visitExpression: mark };
   walkIR(fn, visitor);
-  for (const snapshot of snapshots.values()) {
-    // Most instruction snapshots carry the same expression objects forward.
-    // Skip those roots entirely once the walk has marked them.
-    for (const value of snapshot.regs.values()) {
-      if (value && !visited.has(value)) walkIRExpression(value, visitor);
-    }
-    for (const value of snapshot.mem.values()) {
-      if (value && !visited.has(value)) walkIRExpression(value, visitor);
-    }
-  }
+  visitSnapshotValues(snapshots, (value) => {
+    if (!visited.has(value)) walkIRExpression(value, visitor);
+  });
 }

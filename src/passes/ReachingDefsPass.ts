@@ -41,6 +41,80 @@ export type Snapshot = {
   mem: Map<string, IRExpression | null>;
 };
 
+type Definitions = Snapshot["regs"];
+const snapshotStores = new WeakMap<Snapshot, Snapshot>();
+
+/** Reuse the saved map until replay changes this register or memory state. */
+class ReplayDefinitions extends Map<string, IRExpression | null> {
+  private saved?: Definitions;
+
+  capture(): Definitions {
+    return this.saved ??= new Map(this);
+  }
+
+  override set(key: string, value: IRExpression | null): this {
+    if (this.saved && this.get(key) !== value) this.saved = undefined;
+    return super.set(key, value);
+  }
+
+  override delete(key: string): boolean {
+    const changed = super.delete(key);
+    if (changed) this.saved = undefined;
+    return changed;
+  }
+
+  override clear(): void {
+    this.saved = undefined;
+    super.clear();
+  }
+}
+
+function instructionSnapshot(regs: Definitions, mem: Definitions): Snapshot {
+  const store = { regs, mem };
+  let ownsRegs = false;
+  let ownsMem = false;
+  // Keep the public maps independently mutable, allocating them only when
+  // a caller inspects that snapshot's registers or memory.
+  const snapshot = {
+    get regs() {
+      if (!ownsRegs) this.regs = new Map(store.regs);
+      return store.regs;
+    },
+    set regs(value: Definitions) {
+      store.regs = value;
+      ownsRegs = true;
+    },
+    get mem() {
+      if (!ownsMem) this.mem = new Map(store.mem);
+      return store.mem;
+    },
+    set mem(value: Definitions) {
+      store.mem = value;
+      ownsMem = true;
+    },
+  };
+  snapshotStores.set(snapshot, store);
+  return snapshot;
+}
+
+/** Visit facts for bulk analysis without copying each public snapshot map. */
+export function visitSnapshotValues(
+  snapshots: ReadonlyMap<number, Snapshot>,
+  visit: (value: IRExpression) => void,
+): void {
+  const seen = new Set<Definitions>();
+  const visitMap = (map: Definitions) => {
+    if (seen.has(map)) return;
+    seen.add(map);
+    for (const value of map.values()) if (value) visit(value);
+  };
+  for (const snapshot of snapshots.values()) {
+    const store = snapshotStores.get(snapshot) ?? snapshot;
+    visitMap(store.regs);
+    visitMap(store.mem);
+  }
+}
+
 function sameExpression(
   left: IRExpression | null | undefined,
   right: IRExpression | null | undefined,
@@ -354,10 +428,13 @@ export class ReachingDefsPass {
     const snapshots = new Map<number, Snapshot>();
     for (const bb of blocks) {
       const inState = inMap.get(bb.addr)!;
-      const regs = new Map(inState.regs);
-      const mem = new Map(inState.mem);
+      const regs = new ReplayDefinitions(inState.regs);
+      const mem = new ReplayDefinitions(inState.mem);
       for (const inst of bb.instructions) {
-        snapshots.set(inst.addr, { regs: new Map(regs), mem: new Map(mem) });
+        snapshots.set(
+          inst.addr,
+          instructionSnapshot(regs.capture(), mem.capture()),
+        );
         this.markEntryReads(inst, regs);
         this.applyInstruction(inst, regs, mem);
       }

@@ -74,6 +74,26 @@ assert(
   atCall.regs.get("x1")?.toString() === "(x0 + 104)",
 );
 
+{
+  const fn = new IRFunction("snapshot_independence", 0x1100);
+  const block = fn.createBlock(0x1100);
+  block.instructions.push(
+    assign(0x1100, "x0", reg("x1")),
+    new IRInstruction(0x1104, 0x1108, IROpcode.Nop),
+    new IRInstruction(0x1108, 0x110c, IROpcode.Nop),
+  );
+  const snapshots = new ReachingDefsPass().analyze(fn);
+  const first = snapshots.get(0x1104)!;
+  const second = snapshots.get(0x1108)!;
+  first.regs.clear();
+  first.mem.set("sp:0", reg("x1"));
+  assert(
+    "editing one snapshot keeps adjacent snapshots independent",
+    first.regs.size === 0 && second.regs.get("x0")?.toString() === "x1" &&
+      second.mem.size === 0,
+  );
+}
+
 const opaqueFn = new IRFunction("opaque_barrier", 0x2000);
 const opaqueBlock = opaqueFn.createBlock(0x2000);
 opaqueBlock.instructions.push(
