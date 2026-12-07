@@ -110,7 +110,8 @@ const conventionProfile = {
     { name: "x6", size: 64, offset: 128, type_str: "gpr" },
   ],
 };
-const conventionViews = ArchModel.fromRegisterProfile(conventionProfile);
+const baseViews = ArchModel.fromRegisterProfile(conventionProfile);
+const conventionViews = baseViews.copy();
 assert(
   "profile overlaps initially exclude absent calling-convention aliases",
   !conventionViews.overlappingRegisters("x4").has("w4") &&
@@ -118,6 +119,7 @@ assert(
     !conventionViews.overlappingRegisters("x6").has("w6"),
 );
 conventionViews.applyCallingConvention(["x4"], "x6", "x5");
+conventionViews.setTemporaryRegisters([["synthetic", 32]]);
 conventionViews.clearArgumentRegisters();
 assert(
   "overlap queries retain calling-convention argument, return and self aliases",
@@ -126,9 +128,10 @@ assert(
     conventionViews.overlappingRegisters("x6").has("w6"),
 );
 assert(
-  "calling-convention aliases do not leak between architecture models",
-  !ArchModel.fromRegisterProfile(conventionProfile)
-    .overlappingRegisters("x4").has("w4"),
+  "function-specific aliases, return registers and temporaries stay in the copy",
+  !baseViews.overlappingRegisters("x4").has("w4") &&
+    !baseViews.isReturnRegister("x6") &&
+    !baseViews.isRegister("synthetic"),
 );
 assert(
   "overlaps without profile ranges retain name-based fallbacks",

@@ -7,6 +7,7 @@
 
 import type { FunctionAttributes } from "../analysis/FunctionAttributes.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
+import type { ArchModel } from "../arch/ArchUtils.ts";
 
 /**
  * Information about a function as returned by `aflj`.
@@ -339,6 +340,9 @@ export interface Radare2Interface {
    * Contains alias_info and reg_info arrays.
    */
   getRegisterProfile(): any;
+
+  /** Independent architecture model for a function's calling convention. */
+  createArchModel?(profile?: unknown): ArchModel;
 
   /** Configured global pointers and anal.roregs values, including width aliases. */
   getFixedRegisterValues?(): ReadonlyMap<string, bigint>;

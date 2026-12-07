@@ -137,8 +137,12 @@ export class ArchModel {
 
   static fromRadare2(r2?: unknown): ArchModel {
     try {
-      const profile = (r2 as any)?.getRegisterProfile?.();
-      return ArchModel.fromRegisterProfile(profile);
+      const adapter = r2 as {
+        createArchModel?: () => ArchModel;
+        getRegisterProfile?: () => unknown;
+      } | undefined;
+      return adapter?.createArchModel?.() ??
+        ArchModel.fromRegisterProfile(adapter?.getRegisterProfile?.());
     } catch (_e) {
       return ArchModel.unknown("missing register profile");
     }
@@ -256,6 +260,19 @@ export class ArchModel {
     }
 
     model.initRegisterOverlaps();
+    return model;
+  }
+
+  /** Reuse physical register facts with independent calling-convention state. */
+  copy(): ArchModel {
+    const model = Object.assign(new ArchModel(), this);
+    model.argRegs = [...this.argRegs];
+    model.returnRegs = new Set(this.returnRegs);
+    model.returnRegsByIndex = new Map(this.returnRegsByIndex);
+    model.primaryReturnRegs = new Set(this.primaryReturnRegs);
+    // Applying a convention replaces alias groups rather than editing them.
+    model.aliasGroups = new Map(this.aliasGroups);
+    model.canonicalByAlias = new Map(this.canonicalByAlias);
     return model;
   }
 

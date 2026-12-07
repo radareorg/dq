@@ -352,12 +352,20 @@ export class Radare2Client implements Radare2Interface {
     return summary;
   }
 
-  // Proof helpers only read this base model; per-function ABI overrides use
-  // separate models in the builder and structurer.
-  private functionAnalysisArchitecture(): ArchModel {
-    return this.cache.functionAnalysisArch ??= ArchModel.fromRegisterProfile(
-      this.getRegisterProfile(),
-    );
+  private functionAnalysisArchitecture(
+    profile = this.getRegisterProfile(),
+  ): ArchModel {
+    const cache = this.cache.binary;
+    const cached = cache.registerModel;
+    if (cached && cached.profile === profile) return cached.model;
+    const model = ArchModel.fromRegisterProfile(profile);
+    cache.registerModel = { profile, model };
+    return model;
+  }
+
+  /** Function-local overrides start from the session's current register profile. */
+  createArchModel(profile = this.getRegisterProfile()): ArchModel {
+    return this.functionAnalysisArchitecture(profile).copy();
   }
 
   private resolveThunkTarget(
@@ -2481,7 +2489,9 @@ export class Radare2Client implements Radare2Interface {
   getRegisterProfile(): any {
     this.log.info("Fetching register profile: drpj");
     const profile = this.cmdJson("drpj");
-    return this.isDartArm64(profile) ? dartArm64Profile(profile) : profile;
+    return this.isDartArm64(profile)
+      ? this.cache.binary.dartRegisterProfile ??= dartArm64Profile(profile)
+      : profile;
   }
 
   /** Dart AOT arm64 code keeps its own stack in x15 (see constants_arm64.h). */

@@ -19,6 +19,8 @@ import type { ArchModel } from "../arch/ArchUtils.ts";
 class BinaryMetadataCache {
   json = new Map<string, any>();
   dartMetadataAvailable?: boolean;
+  dartRegisterProfile?: unknown;
+  registerModel?: { profile: unknown; model: ArchModel };
 }
 
 /** Derived facts for one freshness interval. Never stores function IR or AST. */
@@ -50,7 +52,6 @@ class MetadataCache {
   cPlusPlusSymbols?: Map<number, any>;
   ccRegsCache = new Map<number, any>();
   namedConventionJson = new Map<string, any>();
-  functionAnalysisArch?: ArchModel;
   syscallNumReg?: string | null;
   syscallConvention?: SyscallConvention;
   syscallInfoCache?: Map<number, SyscallInfo>;

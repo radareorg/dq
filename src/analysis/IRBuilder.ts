@@ -120,7 +120,8 @@ export class IRBuilder {
         "no register profile (drpj); falling back to name-based register facts",
       );
     }
-    this.arch = ArchModel.fromRegisterProfile(rpj ?? undefined);
+    this.arch = this.r2.createArchModel?.(rpj) ??
+      ArchModel.fromRegisterProfile(rpj ?? undefined);
     this.fixedRegisters = this.r2.getFixedRegisterValues?.() ?? new Map();
     this.isStm8 = isStm8(this.arch);
     const sizes = this.arch.getRegisterSizes();
