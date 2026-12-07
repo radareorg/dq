@@ -813,7 +813,7 @@ export class TypePropagator {
         // each belongs to a distinct native path. Type all of them without
         // reviving the terminated flow.
         if (node instanceof ReturnNode && !explicitlyUnreachable) {
-          this.setCurrentFacts(facts);
+          this.setCurrentFacts(this.cloneFacts(facts));
           this.inferStmt(node);
         } else if (node instanceof ReturnNode) {
           (node as any).flowUnreachable = true;
@@ -821,8 +821,8 @@ export class TypePropagator {
         continue;
       }
 
-      this.setCurrentFacts(facts);
       if (node instanceof IfNode) {
+        this.setCurrentFacts(this.cloneFacts(facts));
         this.inferExpr(node.condition);
         const staticCondition = this.staticConditionTruth(node.condition);
         let thenFlow: TypeFlowState;
@@ -858,8 +858,8 @@ export class TypePropagator {
         continue;
       }
       if (node instanceof LoopNode) {
+        this.setCurrentFacts(facts);
         if (node.init) this.inferStmt(node.init);
-        facts = this.currentFacts();
         const entryFacts = this.cloneFacts(facts);
         const staticCondition = this.staticConditionTruth(node.condition);
         if (
@@ -879,7 +879,7 @@ export class TypePropagator {
         let loopConverged = false;
         for (let pass = 0; pass < maxLoopPasses; pass++) {
           const headerFacts = this.mergeFacts(headerInputs);
-          this.setCurrentFacts(headerFacts);
+          this.setCurrentFacts(this.cloneFacts(headerFacts));
           if (node.condition) this.inferExpr(node.condition);
           const bodyFlow = this.inferBlock(node.body, headerFacts);
           exits.push(...bodyFlow.breakFacts);
@@ -893,11 +893,10 @@ export class TypePropagator {
             break;
           }
 
-          let iteratedFacts = this.mergeFacts(iterInputs);
-          this.setCurrentFacts(iteratedFacts);
+          const iteratedFacts = this.mergeFacts(iterInputs);
           if (node.iter) {
+            this.setCurrentFacts(iteratedFacts);
             this.inferStmt(node.iter);
-            iteratedFacts = this.currentFacts();
           }
           // A literal-true loop has no condition-false edge. Its only
           // reachable successor is an explicit break. Conversely, a
@@ -925,6 +924,7 @@ export class TypePropagator {
         continue;
       }
       if (node instanceof SwitchNode) {
+        this.setCurrentFacts(this.cloneFacts(facts));
         this.inferExpr(node.expr);
         const entryFacts = this.cloneFacts(facts);
         const outgoing: TypeFacts[] = node.cases.some((switchCase) =>
@@ -999,8 +999,10 @@ export class TypePropagator {
         continue;
       }
 
+      // The block owns these maps. Flow edges take snapshots when they
+      // leave it, so straight-line statements can update the maps in place.
+      this.setCurrentFacts(facts);
       this.inferStmt(node);
-      facts = this.currentFacts();
       if (node instanceof ReturnNode) {
         reachable = false;
         explicitlyUnreachable = false;
@@ -1521,18 +1523,10 @@ export class TypePropagator {
     return this.currentValueFacts.get(name);
   }
 
-  private currentFacts(): TypeFacts {
-    return {
-      valueFacts: new Map(this.currentValueFacts),
-      memoryFacts: new Map(this.currentMemoryFacts),
-      constantFacts: new Map(this.varConstants),
-    };
-  }
-
   private setCurrentFacts(facts: TypeFacts): void {
-    this.currentValueFacts = new Map(facts.valueFacts);
-    this.currentMemoryFacts = new Map(facts.memoryFacts);
-    this.varConstants = new Map(facts.constantFacts);
+    this.currentValueFacts = facts.valueFacts;
+    this.currentMemoryFacts = facts.memoryFacts;
+    this.varConstants = facts.constantFacts;
   }
 
   private cloneFacts(facts: TypeFacts): TypeFacts {
