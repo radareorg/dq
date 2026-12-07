@@ -38,6 +38,19 @@ import {
 } from "../ir/IntegerSemantics.ts";
 import { foldIntegerBinary } from "../ir/ConstantFolding.ts";
 
+const BINARY_ASSIGNMENTS: Readonly<Record<string, BinaryOperator>> = {
+  "+=": BinaryOperator.Add,
+  "-=": BinaryOperator.Sub,
+  "*=": BinaryOperator.Mul,
+  "/=": BinaryOperator.Div,
+  "%=": BinaryOperator.Mod,
+  "&=": BinaryOperator.And,
+  "|=": BinaryOperator.Or,
+  "^=": BinaryOperator.Xor,
+  "<<=": BinaryOperator.Shl,
+  ">>=": BinaryOperator.Shr,
+};
+
 // Helper predicates
 function isHex(token: string): boolean {
   return /^0x[0-9a-f]+$/i.test(token);
@@ -677,7 +690,7 @@ export class EsilParser {
       }
 
       // Memory store: "=[n]" -- pops address first, then value
-      const mstore = tk.match(/^=\[(\d+)\]$/);
+      const mstore = tk.startsWith("=[") && tk.match(/^=\[(\d+)\]$/);
       if (mstore) {
         const size = parseInt(mstore[1], 10);
         const addr = this.popValue(stack);
@@ -696,8 +709,10 @@ export class EsilParser {
         continue;
       }
 
+      const hasMemoryWidth = tk.endsWith("]");
+
       // Memory read/modify/write: `value,address,+=[n]` and friends.
-      const memoryBinAssign = tk.match(
+      const memoryBinAssign = hasMemoryWidth && tk.match(
         /^(\+|-|\*|\/|%|&|\||\^|<<|>>)=\[(\d+)\]$/,
       );
       if (memoryBinAssign) {
@@ -723,7 +738,8 @@ export class EsilParser {
       }
 
       // In-place memory increment/decrement: `address,++=[n]`.
-      const memoryIncAssign = tk.match(/^(\+\+|--)=\[(\d+)\]$/);
+      const memoryIncAssign = hasMemoryWidth &&
+        tk.match(/^(\+\+|--)=\[(\d+)\]$/);
       if (memoryIncAssign) {
         const size = parseInt(memoryIncAssign[2], 10);
         const addr = stack.pop();
@@ -746,7 +762,7 @@ export class EsilParser {
         continue;
       }
       // Memory load: "[n]"
-      const mload = tk.match(/^\[(\d+)\]$/);
+      const mload = tk.startsWith("[") && tk.match(/^\[(\d+)\]$/);
       if (mload) {
         const size = parseInt(mload[1], 10);
         const addr = this.popValue(stack);
@@ -888,20 +904,8 @@ export class EsilParser {
       }
 
       // Binary assignment (e.g. "+=", "-="): first pop is dst, second is src
-      const binAssignMap: Record<string, BinaryOperator> = {
-        "+=": BinaryOperator.Add,
-        "-=": BinaryOperator.Sub,
-        "*=": BinaryOperator.Mul,
-        "/=": BinaryOperator.Div,
-        "%=": BinaryOperator.Mod,
-        "&=": BinaryOperator.And,
-        "|=": BinaryOperator.Or,
-        "^=": BinaryOperator.Xor,
-        "<<=": BinaryOperator.Shl,
-        ">>=": BinaryOperator.Shr,
-      };
-      if (tk in binAssignMap) {
-        const op = binAssignMap[tk];
+      if (tk in BINARY_ASSIGNMENTS) {
+        const op = BINARY_ASSIGNMENTS[tk];
         const dst = stack.pop();
         const val = stack.pop();
         if (!dst || !val) {
@@ -974,7 +978,7 @@ export class EsilParser {
       // Flag ops referencing cur/old of the last flag-setting operation.
       // $z and $p pop nothing; $s, $c, $b, $o pop a bit-index constant.
       // Suffixed forms ($c7, $b63) carry the bit index in the token itself.
-      if (/^\$([zpscbo]|[cb]\d+)$/.test(tk)) {
+      if (tk[0] === "$" && /^\$([zpscbo]|[cb]\d+)$/.test(tk)) {
         stack.push(this.liftFlagOp(tk, stack));
         i++;
         continue;
