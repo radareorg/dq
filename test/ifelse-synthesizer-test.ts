@@ -27,6 +27,26 @@ function assert(name: string, ok: boolean): void {
 }
 
 {
+  const first = new BlockNode([0x200, 0x204], [
+    new GotoNode([0x200, 0x204], 0x110),
+  ]);
+  const second = new BlockNode([0x124, 0x128], [
+    new GotoNode([0x124, 0x128], 0x200),
+  ]);
+  const statements = [
+    new IfNode([0x100, 0x104], new ConstExpr([0, 0], 1), first),
+    new ExprStmtNode([0x110, 0x114], new CallExpr([0x110, 0x114], "f", [])),
+    new IfNode([0x120, 0x124], new ConstExpr([0, 0], 1), second),
+    new ReturnNode([0x204, 0x208]),
+  ];
+  new IfElseSynthesizer().dropFallthroughGotos(statements);
+  assert(
+    "fallthrough lookup rechecks a landing removed earlier in the walk",
+    first.statements.length === 0 && second.statements.length === 0,
+  );
+}
+
+{
   const first = new AssignmentNode(
     [0x80, 0x84],
     new VarRefExpr([0x80, 0x84], "counter"),

@@ -33,7 +33,7 @@ interface Landing {
 }
 
 interface IndexedLanding {
-  deepest: Landing;
+  deepest: Landing & { statement: AstNode };
   depth: number;
   ambiguous: boolean;
   statements: AstNode[];
@@ -399,6 +399,34 @@ export class IfElseSynthesizer {
    * following the if is plain fallthrough: drop it.
    */
   dropFallthroughGotos(stmts: AstNode[], root: AstNode[] = stmts): boolean {
+    let lookup: ReturnType<IfElseSynthesizer["indexLandings"]> | undefined;
+    const removed = new WeakSet<AstNode>();
+    const landsAt = (
+      target: number,
+      list: AstNode[],
+      index: number,
+    ): boolean => {
+      const entry = (lookup ??= this.indexLandings(root))(target);
+      if (!entry) return false;
+      // Removing other gotos cannot displace an unambiguous surviving
+      // landing. Use statement identity because list indices may shift.
+      if (!entry.ambiguous && !removed.has(entry.deepest.statement)) {
+        return entry.deepest.list === list &&
+          entry.deepest.statement === list[index];
+      }
+      const landing = this.findLandingStatement(root, target);
+      return landing !== undefined && landing.list === list &&
+        landing.index === index;
+    };
+    return this.dropFallthroughInList(stmts, root, landsAt, removed);
+  }
+
+  private dropFallthroughInList(
+    stmts: AstNode[],
+    root: AstNode[],
+    landsAt: (target: number, list: AstNode[], index: number) => boolean,
+    removed: WeakSet<AstNode>,
+  ): boolean {
     let changed = false;
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
@@ -412,6 +440,7 @@ export class IfElseSynthesizer {
         this.nearestStatementAddr(root, (stmt as GotoNode).target) ===
           next.body.statements[0]?.addrRange?.[0]
       ) {
+        removed.add(stmt);
         stmts.splice(i, 1);
         i--;
         changed = true;
@@ -428,18 +457,16 @@ export class IfElseSynthesizer {
           // the goto lands on IS the one following the if, not one nested
           // inside it (an else-body that happens to start the if's range).
           if (last?.kind !== AstKind.Goto || !next) continue;
-          const landing = this.findLandingStatement(
-            root,
-            (last as GotoNode).target,
-          );
-          if (landing && landing.list === stmts && landing.index === i + 1) {
+          if (landsAt((last as GotoNode).target, stmts, i + 1)) {
+            removed.add(last);
             list!.pop();
             changed = true;
           }
         }
       }
       for (const child of childStatementLists(stmt)) {
-        changed = this.dropFallthroughGotos(child, root) || changed;
+        changed = this.dropFallthroughInList(child, root, landsAt, removed) ||
+          changed;
       }
     }
     return changed;
@@ -515,7 +542,7 @@ export class IfElseSynthesizer {
     return undefined;
   }
 
-  /** Shared address lookup for passes that resolve several jumps before editing. */
+  /** Shared address lookup over the current statement tree. */
   private indexLandings(
     stmts: AstNode[],
   ): (target: number) => IndexedLanding | undefined {
@@ -529,13 +556,13 @@ export class IfElseSynthesizer {
           if (entry) {
             entry.statements.push(stmt);
             if (depth > entry.depth) {
-              entry.deepest = { list, index };
+              entry.deepest = { list, index, statement: stmt };
               entry.depth = depth;
               entry.ambiguous = false;
             } else if (depth === entry.depth) entry.ambiguous = true;
           } else {
             entries.set(addr, {
-              deepest: { list, index },
+              deepest: { list, index, statement: stmt },
               depth,
               ambiguous: false,
               statements: [stmt],

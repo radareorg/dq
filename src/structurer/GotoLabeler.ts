@@ -17,16 +17,18 @@ import {
  */
 export class GotoLabeler {
   labelGotos(root: BlockNode): void {
+    const targets = this.collectGotoTargets(root.statements);
+    if (targets.size === 0) return;
     const preexisting = new Set<AstNode>();
     forEachStatementList(root.statements, (list) => {
       for (const node of list) {
         if (node instanceof LabelNode) preexisting.add(node);
       }
     });
-    const targets = this.collectGotoTargets(root.statements);
+    const exactLists = this.indexExactTargets(root.statements, targets);
     const placed = new Set<string>();
     for (const target of Array.from(targets).sort((a, b) => a - b)) {
-      this.insertLabel(root.statements, target, placed);
+      this.insertLabel(root.statements, target, placed, exactLists.get(target));
     }
     this.removeFallthroughGotos(root.statements);
     const remaining = new Set(
@@ -60,10 +62,34 @@ export class GotoLabeler {
     return targets;
   }
 
+  private indexExactTargets(
+    stmts: AstNode[],
+    targets: ReadonlySet<number>,
+  ): Map<number, Set<AstNode[]>> {
+    const listsByTarget = new Map<number, Set<AstNode[]>>();
+    const parents: AstNode[][] = [];
+    const visit = (list: AstNode[]) => {
+      parents.push(list);
+      for (const stmt of list) {
+        const address = stmt.addrRange[0];
+        if (targets.has(address)) {
+          let lists = listsByTarget.get(address);
+          if (!lists) listsByTarget.set(address, lists = new Set());
+          for (const parent of parents) lists.add(parent);
+        }
+        for (const child of childStatementLists(stmt)) visit(child);
+      }
+      parents.pop();
+    };
+    visit(stmts);
+    return listsByTarget;
+  }
+
   private insertLabel(
     stmts: AstNode[],
     target: number,
     placed: Set<string>,
+    exactLists: ReadonlySet<AstNode[]> | undefined,
   ): boolean {
     const name = labelNameForAddr(target);
     if (placed.has(name) || stmts.some((s) => this.isLabel(s, name))) {
@@ -80,14 +106,13 @@ export class GotoLabeler {
 
     // Moved shared tails can sit outside their enclosing node's physical span.
     // Prefer an exact descendant over a gap at a higher address in this list.
-    const hasExact = (list: AstNode[]): boolean =>
-      list.some((stmt) =>
-        stmt.addrRange[0] === target || childStatementLists(stmt).some(hasExact)
-      );
-    for (const stmt of stmts) {
-      for (const child of childStatementLists(stmt)) {
-        if (hasExact(child) && this.insertLabel(child, target, placed)) {
-          return true;
+    if (exactLists?.has(stmts)) {
+      for (const stmt of stmts) {
+        for (const child of childStatementLists(stmt)) {
+          if (
+            exactLists.has(child) &&
+            this.insertLabel(child, target, placed, exactLists)
+          ) return true;
         }
       }
     }
@@ -102,7 +127,7 @@ export class GotoLabeler {
       // fallback then places the label before the first later statement.
       for (const child of childStatementLists(stmt)) {
         if (this.listSpansTarget(child, target)) {
-          if (this.insertLabel(child, target, placed)) return true;
+          if (this.insertLabel(child, target, placed, exactLists)) return true;
         }
       }
       this.insertAt(stmts, i, target, name);
