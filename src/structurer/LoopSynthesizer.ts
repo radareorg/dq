@@ -79,12 +79,13 @@ export class LoopSynthesizer {
 
     // Structure innermost loops first so an outer loop can absorb the
     // already-synthesized inner LoopNode into its body.
-    const ordered = [...loops].sort(
-      (a, b) => this.loopSpan(a) - this.loopSpan(b),
-    );
+    const ordered = loops.map((loop) => ({ loop, span: this.loopSpan(loop) }))
+      .sort((a, b) => a.span - b.span);
 
-    for (const loop of ordered) {
-      const result = this.synthesizeLoopInLists(stmts, loop, ctx);
+    for (const { loop } of ordered) {
+      if (!loop.blocks.size || !loop.blockRanges?.length) continue;
+      const ranges = this.mergeBlockRanges(loop.blockRanges);
+      const result = this.synthesizeLoopInLists(stmts, loop, ctx, ranges);
       if (result?.loopVarName) loopVarNameGlobal = result.loopVarName;
     }
 
@@ -99,6 +100,36 @@ export class LoopSynthesizer {
     return end - start;
   }
 
+  private mergeBlockRanges(
+    ranges: LoopFact["blockRanges"],
+  ): LoopFact["blockRanges"] {
+    const merged: LoopFact["blockRanges"] = [];
+    for (const range of [...ranges].sort((a, b) => a.addr - b.addr)) {
+      if (!(range.addr < range.endAddr)) continue;
+      const previous = merged.at(-1);
+      if (previous && range.addr <= previous.endAddr) {
+        previous.endAddr = Math.max(previous.endAddr, range.endAddr);
+      } else merged.push({ ...range });
+    }
+    return merged;
+  }
+
+  private inBlockRanges(
+    addr: number,
+    ranges: LoopFact["blockRanges"],
+  ): boolean {
+    let low = 0;
+    let high = ranges.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      const { addr: start, endAddr } = ranges[middle];
+      if (addr < start) high = middle;
+      else if (addr >= endAddr) low = middle + 1;
+      else return true;
+    }
+    return false;
+  }
+
   /**
    * Try to synthesize the loop in the given statement list, then recurse
    * into nested blocks (if/else arms, loop bodies, switch cases) — the
@@ -108,12 +139,13 @@ export class LoopSynthesizer {
     stmts: AstNode[],
     loop: LoopFact,
     ctx: LoopSynthContext,
+    ranges: LoopFact["blockRanges"],
   ): { loopVarName?: string } | undefined {
-    const result = this.synthesizeLoop(stmts, loop, ctx);
+    const result = this.synthesizeLoop(stmts, loop, ctx, ranges);
     if (result) return result;
     for (const stmt of stmts) {
       for (const child of childStatementLists(stmt)) {
-        const nested = this.synthesizeLoopInLists(child, loop, ctx);
+        const nested = this.synthesizeLoopInLists(child, loop, ctx, ranges);
         if (nested) return nested;
       }
     }
@@ -124,17 +156,16 @@ export class LoopSynthesizer {
     stmts: AstNode[],
     loop: LoopFact,
     ctx: LoopSynthContext,
+    ranges: LoopFact["blockRanges"],
   ): { loopVarName?: string } | undefined {
     try {
-      const lb = Array.from(loop.blocks);
-      if (lb.length === 0) return undefined;
-
       const region = this.findLoopStatementRegion(
         stmts,
         loop,
+        ranges,
       );
       if (!region) return undefined;
-      const { firstIdx, indices } = region;
+      const { firstIdx, lastIdx, indices } = region;
       if (
         loop.source.headerHasEffects && !indices.some((index) => {
           const address = stmts[index].addrRange[0];
@@ -166,7 +197,7 @@ export class LoopSynthesizer {
         this.log.debug("Skipping counted loop over existing loop");
         return undefined;
       }
-      if (this.rangeContainsSwitch(stmts, firstIdx, Math.max(...indices))) {
+      if (this.rangeContainsSwitch(stmts, firstIdx, lastIdx)) {
         this.log.debug("Skipping counted loop synthesis over recovered switch");
         return undefined;
       }
@@ -236,13 +267,10 @@ export class LoopSynthesizer {
 
       // In a rotated loop the latch has a lower address than the header,
       // so span the block ranges instead of [header, tail].
-      const ranges = loop.blockRanges || [];
-      const addrRange: [number, number] = ranges.length
-        ? [
-          Math.min(...ranges.map((r) => r.addr)),
-          Math.max(...ranges.map((r) => r.endAddr)),
-        ]
-        : [loop.header, loop.tail];
+      const addrRange: [number, number] = [
+        Math.min(...loop.blockRanges.map((r) => r.addr)),
+        Math.max(...loop.blockRanges.map((r) => r.endAddr)),
+      ];
 
       // The test position picks the shape. A bare latch-tested loop is a
       // do/while (body before test); a bare header-tested loop is a while
@@ -347,13 +375,13 @@ export class LoopSynthesizer {
       // of the loop so their definitions keep dominating their uses.
       const indexSet = new Set(indices);
       let insertAt = firstIdx;
-      for (let si = firstIdx; si <= Math.max(...indices); si++) {
+      for (let si = firstIdx; si <= lastIdx; si++) {
         if (indexSet.has(si)) continue;
         const start = stmts[si]?.addrRange?.[0];
         if (typeof start === "number" && start < loop.header) insertAt++;
       }
-      for (const idx of [...indices].sort((a, b) => b - a)) {
-        stmts.splice(idx, 1);
+      for (let i = indices.length - 1; i >= 0; i--) {
+        stmts.splice(indices[i], 1);
       }
       // A post-test loop and a loop gated by a preheader guard keep their
       // initializer at its original position. Setup statements between the
@@ -416,9 +444,8 @@ export class LoopSynthesizer {
   private findLoopStatementRegion(
     stmts: AstNode[],
     loop: LoopFact,
+    ranges: LoopFact["blockRanges"],
   ): { firstIdx: number; lastIdx: number; indices: number[] } | undefined {
-    const ranges = loop.blockRanges || [];
-    if (ranges.length === 0) return undefined;
     const controlAddrs = new Set(
       [loop.initInst?.addr, loop.condInst?.addr, loop.iterInst?.addr]
         .filter((addr): addr is number => typeof addr === "number"),
@@ -428,18 +455,15 @@ export class LoopSynthesizer {
     for (let si = 0; si < stmts.length; si++) {
       const start = stmts[si]?.addrRange?.[0];
       if (
-        typeof start === "number" &&
-        (controlAddrs.has(start) ||
-          ranges.some((r) => start >= r.addr && start < r.endAddr))
+        typeof start === "number" && !Number.isNaN(start) &&
+        (controlAddrs.has(start) || this.inBlockRanges(start, ranges))
       ) {
         idx.push(si);
       }
     }
     if (idx.length === 0) return undefined;
 
-    const firstIdx = Math.min(...idx);
-    const lastIdx = Math.max(...idx);
-    return { firstIdx, lastIdx, indices: idx };
+    return { firstIdx: idx[0], lastIdx: idx[idx.length - 1], indices: idx };
   }
 
   private buildInitNode(
