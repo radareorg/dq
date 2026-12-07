@@ -48,6 +48,11 @@ const RUNTIME_NOISE_CLASSIFIERS = [
   isObjectiveCARCNoiseCall,
 ] as const;
 
+interface StatementPaths {
+  edges: Map<AstNode, (AstNode | undefined)[]>;
+  resolveTarget(target: number): AstNode | undefined;
+}
+
 /**
  * Filters out prologue and epilogue instructions from the AST.
  */
@@ -1945,17 +1950,11 @@ export class PrologueEpilogueFilter {
     }
   }
 
-  private isReadBeforeOverwrite(
-    stmts: AstNode[],
-    start: number,
-    name: string,
-    scopeReads?: Set<string>,
-  ): boolean {
+  private buildStatementPaths(stmts: AstNode[]): StatementPaths {
     // Model the supported structured branches explicitly. Merely seeing a
     // backward edge does not make every register live: its destination may
     // overwrite the register, or return without reading it.
     const edges = new Map<AstNode, (AstNode | undefined)[]>();
-    const readRoots = new Map<AstNode, AstNode | undefined>();
     const targets = new Map<number, AstNode>();
     const registerTargets = (list: AstNode[]): void => {
       for (const stmt of list) {
@@ -2008,15 +2007,12 @@ export class PrologueEpilogueFilter {
       let next = continuation;
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
-        readRoots.set(stmt, stmt);
         if (stmt instanceof IfNode) {
-          readRoots.set(stmt, stmt.condition);
           edges.set(stmt, [
             connect(stmt.thenBlock.statements, next),
             stmt.elseBlock ? connect(stmt.elseBlock.statements, next) : next,
           ]);
         } else if (stmt.kind === AstKind.Block) {
-          readRoots.set(stmt, undefined);
           edges.set(stmt, [connect((stmt as any).statements, next)]);
         } else {
           edges.set(stmt, [next]);
@@ -2026,22 +2022,40 @@ export class PrologueEpilogueFilter {
       return next;
     };
     connect(stmts);
+    return { edges, resolveTarget };
+  }
+
+  private isReadBeforeOverwrite(
+    stmts: AstNode[],
+    start: number,
+    name: string,
+    scopeReads?: Set<string>,
+  ): boolean {
     const aliases = this.arch.overlappingRegisters(name);
+    const scopeReadsView = scopeReads !== undefined &&
+      [...aliases].some((alias) => scopeReads.has(alias));
     const pending: (AstNode | undefined)[] = [stmts[start]];
     const visited = new Set<AstNode>();
+    let paths: StatementPaths | undefined;
+    let index = start;
     while (pending.length) {
       const stmt = pending.pop();
       if (!stmt) {
         // Falling off a nested arm reaches its enclosing continuation.
-        if (scopeReads && [...scopeReads].some((read) => aliases.has(read))) {
-          return true;
-        }
+        if (scopeReadsView) return true;
         continue;
       }
       if (visited.has(stmt)) continue;
       visited.add(stmt);
       const reads = new Set<string>();
-      this.collectReadNames(readRoots.get(stmt), reads);
+      this.collectReadNames(
+        stmt instanceof IfNode
+          ? stmt.condition
+          : stmt.kind === AstKind.Block
+          ? undefined
+          : stmt,
+        reads,
+      );
       if ([...reads].some((read) => aliases.has(read))) return true;
       if (
         stmt.kind === AstKind.Assignment &&
@@ -2051,7 +2065,8 @@ export class PrologueEpilogueFilter {
         )
       ) continue;
       if (stmt.kind === AstKind.Goto) {
-        const landing = resolveTarget((stmt as any).target);
+        paths ??= this.buildStatementPaths(stmts);
+        const landing = paths.resolveTarget((stmt as GotoNode).target);
         // The jump leaves this statement tree, or lands in an unsupported
         // structure. Its live-out state is unknown.
         if (!landing) return true;
@@ -2065,24 +2080,27 @@ export class PrologueEpilogueFilter {
         ) return true;
         // A nested-list return/throw can unwind through an enclosing finally.
         // Scope-wide reads conservatively include those hidden successors.
-        if (scopeReads && [...scopeReads].some((read) => aliases.has(read))) {
-          return true;
-        }
+        if (scopeReadsView) return true;
         continue;
       }
       // A nested list does not carry its enclosing loop/switch successor.
       // Values may be read after break, or on the next continue iteration.
       if (stmt.kind === AstKind.Break || stmt.kind === AstKind.Continue) {
-        if (!scopeReads || [...scopeReads].some((read) => aliases.has(read))) {
-          return true;
-        }
+        if (!scopeReads || scopeReadsView) return true;
         continue;
       }
       if (
         !(stmt instanceof IfNode) && stmt.kind !== AstKind.Block &&
         someAst(stmt, (node) => node.kind === AstKind.Goto)
       ) return true;
-      pending.push(...(edges.get(stmt) ?? []));
+      // Most queries stop within a straight-line run. Build the function's
+      // edges only when the scan actually reaches a branch or nested list.
+      if (!paths && !(stmt instanceof IfNode) && stmt.kind !== AstKind.Block) {
+        pending.push(stmts[++index]);
+      } else {
+        paths ??= this.buildStatementPaths(stmts);
+        pending.push(...(paths.edges.get(stmt) ?? []));
+      }
     }
     return false;
   }
