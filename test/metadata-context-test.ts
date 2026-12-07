@@ -230,6 +230,16 @@ assert(
     a.count("pv8j 2 @ 0x5000") === 2,
 );
 
+const layouts = peer.getStructLayouts();
+client.setComment(0x1000, "typed edit");
+assert(
+  "typed exports keep unrelated type tables warm for other clients",
+  peer.parseCType("SessionWord")?.size === 32 &&
+    peer.getStructLayouts() === layouts &&
+    peer.getEnumNameForValue(0) === "Choice::first" &&
+    a.count("tj") === 1 && a.count("tsj") === 1 && a.count("tej") === 1,
+);
+
 const b = session("B", 64);
 const other = new Radare2Client(b.context);
 (globalThis as any).r2 = b.pipe;
@@ -252,6 +262,8 @@ assert(
   client.getNameAt(0x1000) === "sym.renamed" &&
     client.getFunctionVars(0x1000).length === 0 &&
     client.parseCType("SessionWord")?.size === 16 &&
+    client.getStructLayouts() !== layouts &&
+    a.count("tsj") === 2 && a.count("tej") === 2 &&
     other.parseCType("SessionWord")?.size === 64 && b.count("tj") === 1,
 );
 try {

@@ -125,16 +125,26 @@ export class MetadataContext {
     this.current = new MetadataCache();
   }
 
-  /** Keep prototype lookups for names outside the scope of a typed edit. */
+  /** Retain unrelated type facts when a typed edit has a known scope. */
   invalidateAnalysis(changedPrototypes?: readonly string[]): void {
     const previous = this.current;
-    this.current = new MetadataCache(previous.binary);
-    if (changedPrototypes && previous.functionTypeMap) {
-      this.current.functionTypeMap = previous.functionTypeMap;
-      this.current.staleFunctionTypes = previous.staleFunctionTypes;
-      for (const name of changedPrototypes) {
-        this.current.staleFunctionTypes.add(name);
-      }
+    const next = new MetadataCache(previous.binary);
+    this.current = next;
+    if (!changedPrototypes) return;
+
+    next.baseTypeSizes = previous.baseTypeSizes;
+    next.namedTypeSizes = previous.namedTypeSizes;
+    next.structs = previous.structs;
+    next.structLayouts = previous.structLayouts;
+    next.enums = previous.enums;
+    next.enumReverse = previous.enumReverse;
+    next.typeAliases = previous.typeAliases;
+
+    if (!previous.functionTypeMap) return;
+    next.functionTypeMap = previous.functionTypeMap;
+    next.staleFunctionTypes = previous.staleFunctionTypes;
+    for (const name of changedPrototypes) {
+      next.staleFunctionTypes.add(name);
     }
   }
 
