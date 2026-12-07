@@ -555,7 +555,7 @@ export class PrologueEpilogueFilter {
       const stmt = stmts[index];
       const children = childStatementLists(stmt);
       if (children.length === 0) continue;
-      const reads = this.continuationReads(stmts.slice(index + 1), liveOut);
+      const reads = this.continuationReads(stmts, liveOut, index + 1);
       if (
         stmt instanceof LoopNode || stmt instanceof SwitchNode ||
         this.managedCalls && stmt instanceof TryNode
@@ -634,12 +634,10 @@ export class PrologueEpilogueFilter {
         String(call.typeInfo?.name || "").toLowerCase() === "void"
       ) continue;
       const aliases = this.callResultAliases(call);
-      const escapingReads = this.continuationReads(stmts.slice(i + 1), liveOut);
+      const liveAliases = [...aliases].filter((alias) => liveOut.has(alias));
       if (
-        [...aliases].some((alias) =>
-          liveOut.has(alias) && escapingReads.has(alias)
-        ) &&
-        (calls.get(call.addrRange[0]) ?? 0) === 1
+        liveAliases.length > 0 && calls.get(call.addrRange[0]) === 1 &&
+        this.callResultEscapes(stmts, i + 1, liveOut, liveAliases)
       ) {
         // The result also escapes this block. Define it before any local
         // consumers; folding into just one of them would strand the others.
@@ -850,16 +848,15 @@ export class PrologueEpilogueFilter {
       // alias walk above cannot inline through that boundary, so preserve the
       // last copy as the explicit result definition instead of leaving a raw
       // post-call x0 read for later passes to misinterpret.
-      const resultReadAfterCopy = deferredAliasCopies.length === 1 && (() => {
-        const live = this.continuationReads(
-          stmts.slice(stmts.indexOf(deferredAliasCopies[0]) + 1),
+      if (
+        !folded && deferredAliasCopies.length === 1 &&
+        !this.callResultEscapes(
+          stmts,
+          stmts.indexOf(deferredAliasCopies[0]) + 1,
           liveOut,
-        );
-        return [...this.callResultAliases(call)].some((alias) =>
-          live.has(alias)
-        );
-      })();
-      if (!folded && deferredAliasCopies.length === 1 && !resultReadAfterCopy) {
+          this.callResultAliases(call),
+        )
+      ) {
         stmts[i] = new AssignmentNode(
           call.addrRange,
           deferredAliasCopies[0].target,
@@ -885,6 +882,19 @@ export class PrologueEpilogueFilter {
     }
   }
 
+  private callResultEscapes(
+    stmts: readonly AstNode[],
+    start: number,
+    liveOut: ReadonlySet<string>,
+    aliases: Iterable<string>,
+  ): boolean {
+    const reads = this.continuationReads(stmts, liveOut, start);
+    for (const alias of aliases) {
+      if (reads.has(alias)) return true;
+    }
+    return false;
+  }
+
   /** Reads reaching a continuation before a definite write replaces them.
    * Join structured paths conservatively, honor native return-register clobbers,
    * and retain all read roots at unstructured edges.
@@ -892,29 +902,28 @@ export class PrologueEpilogueFilter {
   private continuationReads(
     stmts: readonly AstNode[],
     liveOut: ReadonlySet<string>,
+    start = 0,
   ): Set<string> {
     const live = new Set(liveOut);
-    if (
-      stmts.some((stmt) =>
-        stmt.kind === AstKind.Goto || stmt.kind === AstKind.Label
-      )
-    ) {
+    for (let index = start; index < stmts.length; index++) {
+      const kind = stmts[index].kind;
+      if (kind !== AstKind.Goto && kind !== AstKind.Label) continue;
       for (const name of this.continuationRoots) live.add(name);
       return live;
     }
     const kill = (target: string) => {
-      for (const name of live) {
+      live.delete(target);
+      if (!live.size || !this.arch.isRegister(target)) return;
+      const width = this.arch.registerBitWidth(target);
+      for (const name of this.arch.aliasesOf(target)) {
         if (
-          name === target ||
-          this.arch.isRegister(target) && this.arch.isRegister(name) &&
-            (this.arch.registerWriteDefines(target, name) ||
-              this.arch.sameRegister(target, name) &&
-                this.arch.registerBitWidth(target) >=
-                  this.arch.registerBitWidth(name))
+          live.has(name) && this.arch.isRegister(name) &&
+          (width >= this.arch.registerBitWidth(name) ||
+            this.arch.registerWriteDefines(target, name))
         ) live.delete(name);
       }
     };
-    for (let index = stmts.length - 1; index >= 0; index--) {
+    for (let index = stmts.length - 1; index >= start; index--) {
       const stmt = stmts[index];
       if (stmt instanceof IfNode) {
         const yes = this.continuationReads(stmt.thenBlock.statements, live);
@@ -1220,7 +1229,7 @@ export class PrologueEpilogueFilter {
       const stmt = stmts[index];
       if (index > start && this.isJoinTarget(stmt)) {
         // Reads past a join see this definition too; never fold into one.
-        const live = this.continuationReads(stmts.slice(index), new Set());
+        const live = this.continuationReads(stmts, new Set(), index);
         if ([...aliases].some((alias) => live.has(alias))) reads++;
         break;
       }
