@@ -3033,28 +3033,12 @@ export class Radare2Client implements Radare2Interface {
       this.log.debug(`fdj failed: ${e}`);
     }
 
-    // Symbol JSON remains a useful fallback on backends that do not expose
-    // flags for imports or local functions.
+    // The full symbol table can supply exact names even when flags cannot.
     try {
-      const is = this.cmdJson(`isj @ 0x${addr.toString(16)}`);
-      if (Array.isArray(is) && is.length > 0) {
-        // Rank by symbol kind only, never by name content: imports first,
-        // then any other symbol at this address.
-        let pick: string | null = null;
-        for (const s of is) {
-          if (!s || typeof s.name !== "string") continue;
-          if (typeof s.vaddr !== "number" || s.vaddr !== addr) continue;
-          const name = s.flagname || s.name;
-          if (name.startsWith("sym.imp.")) {
-            pick = name;
-            break;
-          }
-          if (!pick || name.startsWith("sym.")) pick = name;
-        }
-        if (pick) {
-          cache.set(addr, pick);
-          return pick;
-        }
+      const pick = this.getSymbolNameAt(addr);
+      if (pick) {
+        cache.set(addr, pick);
+        return pick;
       }
     } catch (e) {
       this.log.debug(`isj failed: ${e}`);
@@ -3074,6 +3058,41 @@ export class Radare2Client implements Radare2Interface {
 
     cache.set(addr, fallbackFlag);
     return fallbackFlag;
+  }
+
+  private getSymbolNameAt(addr: number): string | undefined {
+    const cache = this.cache;
+    if (cache.symbolNames === undefined) {
+      const rows = this.cmdJson("isj");
+      cache.symbolNames = Array.isArray(rows)
+        ? this.indexSymbolNames(rows)
+        : null;
+    }
+    if (cache.symbolNames) return cache.symbolNames.get(addr);
+
+    // Adapters without a symbol table may still answer address queries.
+    const rows = this.cmdJson(`isj @ 0x${addr.toString(16)}`);
+    return Array.isArray(rows)
+      ? this.indexSymbolNames(rows, addr).get(addr)
+      : undefined;
+  }
+
+  private indexSymbolNames(rows: any[], exact?: number): Map<number, string> {
+    const names = new Map<number, string>();
+    for (const row of rows) {
+      const addr = row?.vaddr;
+      if (
+        typeof addr !== "number" || typeof row.name !== "string" ||
+        exact !== undefined && addr !== exact
+      ) continue;
+      const known = names.get(addr);
+      if (known?.startsWith("sym.imp.")) continue;
+      const name = row.flagname || row.name;
+      if (typeof name === "string" && (!known || name.startsWith("sym."))) {
+        names.set(addr, name);
+      }
+    }
+    return names;
   }
 
   getFlagAt(addr: number): any {

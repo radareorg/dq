@@ -74,6 +74,7 @@ class MetadataCache {
   }>;
   demangleCache = new Map<string, string | null>();
   relocNameCache?: Map<number, string>;
+  symbolNames?: Map<number, string> | null;
   nameCache = new Map<number, string | null>();
   flagCache = new Map<number, any>();
   swiftSelfRegister?: string;

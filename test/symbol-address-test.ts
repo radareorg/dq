@@ -1,6 +1,7 @@
 // Exact symbols must outrank covering sections, while unrelated symbols from
 // a backend returning its full table must never name the queried address.
 export {};
+let lookups = 0;
 (globalThis as any).r2 = {
   cmd(command: string) {
     if (command === "fdj @ 0x1000") {
@@ -17,10 +18,14 @@ export {};
         size: 16,
       });
     }
-    if (command.startsWith("isj @")) {
+    if (command === "isj") {
+      lookups++;
       return JSON.stringify([
         { name: "unrelated", flagname: "sym.unrelated", vaddr: 0x500 },
         { name: "counter", flagname: "obj.counter", vaddr: 0x1000 },
+        { name: "function", flagname: "sym.function", vaddr: 0x4000 },
+        { name: "import", flagname: "sym.imp.library", vaddr: 0x4000 },
+        { name: "other", flagname: "sym.other", vaddr: 0x4000 },
       ]);
     }
     return "";
@@ -36,6 +41,9 @@ if (client.getNameAt(0x2000) !== null) {
 }
 if (client.getNameAt(0x3004) !== null) {
   throw new Error("a covering object's entry named an interior address");
+}
+if (client.getNameAt(0x4000) !== "sym.imp.library" || lookups !== 1) {
+  throw new Error("the shared exact-symbol index lost import precedence");
 }
 const covering = client.getFlagAt(0x3004);
 if (covering.addr !== 0x3000 || covering.size !== 16) {
