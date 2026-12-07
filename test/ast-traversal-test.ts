@@ -335,3 +335,16 @@ assert(
   [...variableReadNames(readsInOrder)].join(",") ===
     "source,address,destination",
 );
+
+const targets = [new VarRefExpr(range, "destination")];
+const sharedTargetCall = new CallExpr(range, "f", targets);
+const seenCalls: CallExpr[] = [];
+const readNames = variableReadNames([
+  sharedTargetCall,
+  new TupleAssignmentNode(range, targets, new VarRefExpr(range, "source")),
+], (call) => seenCalls.push(call));
+assert(
+  "read collection excludes shared tuple targets and visits calls once",
+  [...readNames].join(",") === "source" &&
+    seenCalls.length === 1 && seenCalls[0] === sharedTargetCall,
+);

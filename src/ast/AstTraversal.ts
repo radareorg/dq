@@ -341,23 +341,34 @@ export function variableReads(
 
 export function variableReadNames(
   root: AstNode | readonly AstNode[] | undefined,
+  visitCall?: (call: CallExpr) => void,
 ): Set<string> {
   const names = new Set<string>();
-  const tupleTargets = new Set<object>();
-  walkAst(root, (node) => {
-    if (node.kind === AstKind.TupleAssignment) {
-      tupleTargets.add((node as any).targets);
+  let tupleTargets: Set<object> | undefined;
+  let collectTargets = true;
+  const scan = (node: AstNode, parent?: ChildParent, key?: ChildKey) => {
+    if (node instanceof VarRefExpr) {
+      if (
+        !((parent as AstNode)?.kind === AstKind.Assignment &&
+          key === "target") &&
+        !tupleTargets?.has(parent as object)
+      ) names.add(node.name);
+    } else if (collectTargets) {
+      if (node.kind === AstKind.TupleAssignment) {
+        (tupleTargets ??= new Set()).add((node as any).targets);
+      } else if (visitCall && node instanceof CallExpr) {
+        visitCall(node);
+      }
     }
-  });
-  walkAst(root, (node, parent, key) => {
-    if (
-      node instanceof VarRefExpr &&
-      !((parent as AstNode)?.kind === AstKind.Assignment && key === "target") &&
-      !tupleTargets.has(parent as object)
-    ) {
-      names.add(node.name);
-    }
-  });
+  };
+  walkAst(root, scan);
+  if (tupleTargets) {
+    // A target array can be shared elsewhere in the tree. Resolve reads
+    // against the complete set of target arrays, in encounter order.
+    names.clear();
+    collectTargets = false;
+    walkAst(root, scan);
+  }
   return names;
 }
 
