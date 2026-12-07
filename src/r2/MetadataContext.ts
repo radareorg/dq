@@ -80,7 +80,8 @@ class MetadataCache {
   swiftSelfRegister?: string;
   comments?: { addr: number; comment: string }[];
   functionTypes: any;
-  functionTypeMap = new Map<string, any>();
+  functionTypeMap?: Map<string, any>;
+  staleFunctionTypes = new Set<string>();
   typeAliases?: Map<string, string>;
   typeStore?: string;
   functionTypeLinks?: Map<number, string>;
@@ -124,9 +125,17 @@ export class MetadataContext {
     this.current = new MetadataCache();
   }
 
-  /** Known export edits change analysis/types, but cannot change loader/profile tables. */
-  invalidateAnalysis(): void {
-    this.current = new MetadataCache(this.current.binary);
+  /** Keep prototype lookups for names outside the scope of a typed edit. */
+  invalidateAnalysis(changedPrototypes?: readonly string[]): void {
+    const previous = this.current;
+    this.current = new MetadataCache(previous.binary);
+    if (changedPrototypes && previous.functionTypeMap) {
+      this.current.functionTypeMap = previous.functionTypeMap;
+      this.current.staleFunctionTypes = previous.staleFunctionTypes;
+      for (const name of changedPrototypes) {
+        this.current.staleFunctionTypes.add(name);
+      }
+    }
   }
 
   /** Conservative boundary: arbitrary host edits between invocations are unobservable. */

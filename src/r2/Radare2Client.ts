@@ -470,12 +470,29 @@ export class Radare2Client implements Radare2Interface {
     return cache.get(addr);
   }
 
-  private updateMetadata(command: string): void {
+  private updateMetadata(
+    command: string,
+    changedPrototypes?: readonly string[],
+  ): void {
+    let completed = false;
     try {
       this.query(command);
+      completed = true;
     } finally {
-      this.context.invalidateAnalysis();
+      this.context.invalidateAnalysis(
+        completed ? changedPrototypes : undefined,
+      );
     }
+  }
+
+  /** radare2 can choose a different name, for example for a register spelling. */
+  private notePrototypeOwner(
+    addr: number,
+    owner: FunctionInfo | undefined,
+  ): void {
+    if (!this.cache.functionTypeMap) return;
+    if (owner?.addr === addr) this.cache.staleFunctionTypes.add(owner.name);
+    else this.context.invalidateAnalysis();
   }
 
   setFunctionName(addr: number, name: string): string {
@@ -493,7 +510,11 @@ export class Radare2Client implements Radare2Interface {
       name = `${base}_${addr.toString(16)}${suffix ? `_${suffix}` : ""}`;
     }
     if (current?.addr === addr && current.name === name) return name;
-    this.updateMetadata(`afn ${name} 0x${addr.toString(16)}`);
+    const changed = current?.addr === addr && /^[A-Za-z_]\w*$/.test(name)
+      ? [current.name, name]
+      : undefined;
+    this.updateMetadata(`afn ${name} 0x${addr.toString(16)}`, changed);
+    if (changed) this.notePrototypeOwner(addr, this.getFunctionAt(addr));
     return name;
   }
 
@@ -515,6 +536,17 @@ export class Radare2Client implements Radare2Interface {
       )
     ) return;
     const original = this.getFunctionAt(addr);
+    // Exported signatures use simple C types. More general declarations can
+    // contain additional definitions, so they require a fresh index.
+    const changed = original?.addr === addr &&
+        /^[A-Za-z_]\w*$/.test(signature.name) &&
+        /^[\w *]+$/.test(signature.ret) &&
+        signature.args.every((arg) =>
+          arg.name === "..." ||
+          /^[A-Za-z_]\w*$/.test(arg.name) && /^[\w *]+$/.test(arg.type)
+        )
+      ? [original.name, signature.name]
+      : undefined;
     const args = signature.args.map((arg) =>
       arg.name === "..." ? "..." : `${arg.type} ${arg.name}`
     ).join(
@@ -524,14 +556,22 @@ export class Radare2Client implements Radare2Interface {
       `afs ${signature.ret} ${signature.name}(${args}) @ 0x${
         addr.toString(16)
       }`,
+      changed,
     );
     const updated = this.getFunctionAt(addr);
+    if (changed) this.notePrototypeOwner(addr, updated);
+    const updatedPrototype = changed && updated?.addr === addr
+      ? [updated.name]
+      : undefined;
     if (
       original?.callconv && original.callconv !== "unknown" &&
       original.callconv !== updated?.callconv &&
       /^[A-Za-z0-9_:.!+*,\[\]-]+$/.test(original.callconv)
     ) {
-      this.updateMetadata(`afc ${original.callconv} @ 0x${addr.toString(16)}`);
+      this.updateMetadata(
+        `afc ${original.callconv} @ 0x${addr.toString(16)}`,
+        updatedPrototype,
+      );
     }
     const writable = (raw: string) =>
       [...raw].filter((letter) => "NITLSCDKQ".includes(letter)).sort().join("");
@@ -542,6 +582,7 @@ export class Radare2Client implements Radare2Interface {
     ) {
       this.updateMetadata(
         `afia= ${writable(original.attributes.raw)} @ 0x${addr.toString(16)}`,
+        updatedPrototype,
       );
     }
   }
@@ -551,7 +592,15 @@ export class Radare2Client implements Radare2Interface {
       variable?.name === name
     );
     if (!current || sameCType(current.type, type)) return;
-    this.updateMetadata(`afvt ${name} ${type} @ 0x${addr.toString(16)}`);
+    const owner = this.getFunctionAt(addr);
+    const changed = owner?.addr === addr && /^[A-Za-z_]\w*$/.test(name) &&
+        /^[\w *]+$/.test(type)
+      ? [owner.name]
+      : undefined;
+    this.updateMetadata(
+      `afvt ${name} ${type} @ 0x${addr.toString(16)}`,
+      changed,
+    );
   }
 
   setComment(addr: number, text: string): void {
@@ -559,6 +608,7 @@ export class Radare2Client implements Radare2Interface {
     if (this.getCommentMap().get(addr)?.includes(text)) return;
     this.updateMetadata(
       `CCu base64:${encodeBase64(text)} @ 0x${addr.toString(16)}`,
+      [],
     );
   }
 
@@ -3178,6 +3228,7 @@ export class Radare2Client implements Radare2Interface {
         }
       }
       this.cache.functionTypeMap = m;
+      this.cache.staleFunctionTypes.clear();
     } catch (e) {
       this.log.debug("suppressed: " + e);
     }
@@ -3205,12 +3256,11 @@ export class Radare2Client implements Radare2Interface {
   /** Resolve r2's existing DWARF address link without guessing its sanitized key. */
   private addressLinkedFunctionType(addr: number): any {
     if (!Number.isSafeInteger(addr) || addr < 0) return undefined;
-    this.getFunctionTypesJson();
     this.cache.functionTypeLinks ??= functionTypeLinksFromStore(
       this.typeStore(),
     );
     const key = this.cache.functionTypeLinks.get(addr);
-    return key ? this.cache.functionTypeMap.get(key) : undefined;
+    return key ? this.exactFunctionType(key) : undefined;
   }
 
   /** Rust's qualified symbol and DWARF's C-safe type key are different names. */
@@ -3279,22 +3329,19 @@ export class Radare2Client implements Radare2Interface {
         };
       }
     }
-    // ensure tfj loaded
-    this.getFunctionTypesJson();
-    const m = this.cache.functionTypeMap;
     if (typeof name === "number") {
       const linked = this.addressLinkedFunctionType(name);
       if (linked) return linked;
       // try to resolve name from address
       const nm = this.getNameAt?.(name);
-      return nm ? this.resolveFunctionType(m, nm) : null;
+      return nm ? this.resolveFunctionType(nm) : null;
     }
-    return this.resolveFunctionType(m, String(name));
+    return this.resolveFunctionType(name);
   }
 
   /** tfj prototype when present, else the afcfj calling-convention view. */
-  private resolveFunctionType(m: Map<string, any>, name: string): any {
-    const fromTypes = this.lookupFunctionTypeByName(m, name);
+  private resolveFunctionType(name: string): any {
+    const fromTypes = this.lookupFunctionTypeByName(name);
     if (fromTypes) return fromTypes;
     const callable = this.getCallableSignature(name);
     if (!callable) return null;
@@ -3314,13 +3361,27 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Exact-name prototype lookup after normalizing symbol prefixes. */
-  private lookupFunctionTypeByName(m: Map<string, any>, name: string): any {
-    if (m.has(name)) return m.get(name);
+  private lookupFunctionTypeByName(name: string): any {
+    const exact = this.exactFunctionType(name);
+    if (exact) return exact;
     const stripped = name.replace(/^sym\.imp\./, "").replace(/^sym\./, "");
-    if (m.has(stripped)) return m.get(stripped);
+    if (stripped !== name) {
+      const prototype = this.exactFunctionType(stripped);
+      if (prototype) return prototype;
+    }
     const unprefixed = stripped.replace(/^_+/, "");
-    if (m.has(unprefixed)) return m.get(unprefixed);
-    return null;
+    return unprefixed === stripped
+      ? null
+      : this.exactFunctionType(unprefixed) ?? null;
+  }
+
+  private exactFunctionType(name: string): any {
+    if (
+      !this.cache.functionTypeMap || this.cache.staleFunctionTypes.has(name)
+    ) {
+      this.getFunctionTypesJson();
+    }
+    return this.cache.functionTypeMap?.get(name);
   }
 
   /** Fetch struct metadata via 'tsj' (JSON). */

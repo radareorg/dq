@@ -155,7 +155,10 @@ const host = {
       return JSON.stringify({ addr: 0x1000, name: state.name });
     }
     if (command === "tfj") {
-      return JSON.stringify([{ name: state.name, ...state.signature }]);
+      return JSON.stringify([
+        { name: state.name, ...state.signature },
+        { name: "unrelated", ret: "bool", args: [] },
+      ]);
     }
     let changed = false;
     if (command.startsWith("afn ")) {
@@ -226,6 +229,12 @@ peer.getFunctionVars(0x1000);
 peer.getNameAt(0x1000);
 peer.getCommentMap();
 new R2Exporter(client).exportFunction(exported);
+const typeTableReads = () =>
+  hostCommands.filter((command) => command === "tfj").length;
+assert(
+  "looking up an unrelated prototype after export reuses the type index",
+  peer.getFunctionType("unrelated")?.ret === "bool" && typeTableReads() === 1,
+);
 assert(
   "typed export writes actual changes using valid C signature syntax",
   writes().length === 4 && state.signature.ret === "int64_t" &&
@@ -238,7 +247,8 @@ assert(
     peer.getFunctionSignature(0x1000).ret === "int64_t" &&
     peer.getFunctionVars(0x1000)[0].type === "int64_t" &&
     peer.getCommentMap().get(0x1000) === "export note" &&
-    peer.getFunctionType("updated")?.ret === "int64_t",
+    peer.getFunctionType("updated")?.ret === "int64_t" &&
+    typeTableReads() === 2,
 );
 peer.getRegisterProfile();
 peer.getBinLang();
