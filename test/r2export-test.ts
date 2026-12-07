@@ -127,6 +127,7 @@ const host = {
     }
     if (command === "ij") return '{"bin":{"lang":""}}';
     if (command === "drpj") return '{"reg_info":[]}';
+    if (command === "isj") return '[{"name":"_$sOriginal","vaddr":4096}]';
     if (command.startsWith("afij @ ")) {
       const address = Number(command.split("@ ")[1]);
       return JSON.stringify(
@@ -219,6 +220,7 @@ const writes = () =>
   hostCommands.filter((command) => /^(?:afn|afs|afvt|CCu) /.test(command));
 client.getRegisterProfile();
 client.getBinLang();
+client.getMangledName(0x1000);
 peer.getFunctionType("old");
 peer.getFunctionVars(0x1000);
 peer.getNameAt(0x1000);
@@ -241,9 +243,11 @@ assert(
 peer.getRegisterProfile();
 peer.getBinLang();
 assert(
-  "known metadata edits preserve binary and register table snapshots",
+  "known metadata edits preserve binary, symbol and register table snapshots",
   hostCommands.filter((command) => command === "drpj").length === 1 &&
-    hostCommands.filter((command) => command === "ij").length === 1,
+    hostCommands.filter((command) => command === "ij").length === 1 &&
+    peer.getMangledName(0x1000) === "_$sOriginal" &&
+    hostCommands.filter((command) => command === "isj").length === 1,
 );
 const written = writes().length;
 new R2Exporter(peer).exportFunction(exported);

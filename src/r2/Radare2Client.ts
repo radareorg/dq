@@ -128,7 +128,14 @@ const METADATA_JSON = new Set([
   "icj",
   "aclj",
 ]);
-const BINARY_METADATA_JSON = new Set(["ij", "drpj", "iSj", "irj", "iwj"]);
+const BINARY_METADATA_JSON = new Set([
+  "ij",
+  "drpj",
+  "isj",
+  "iSj",
+  "irj",
+  "iwj",
+]);
 
 /** Numeric address queries must never contain a sign, fraction or rounded bits. */
 function isAddress(addr: number): boolean {
@@ -562,7 +569,8 @@ export class Radare2Client implements Radare2Interface {
    * recover Swift types. Cached as a vaddr->name map over Swift symbols.
    */
   getMangledName(addr: number): string | undefined {
-    if (!this.cache.mangledMap) {
+    const cache = this.cache.binary;
+    if (!cache.mangledMap) {
       const map = new Map<number, string>();
       const syms = this.cmdJson("isj") || [];
       if (Array.isArray(syms)) {
@@ -573,9 +581,9 @@ export class Radare2Client implements Radare2Interface {
           }
         }
       }
-      this.cache.mangledMap = map;
+      cache.mangledMap = map;
     }
-    return this.cache.mangledMap.get(addr);
+    return cache.mangledMap.get(addr);
   }
 
   /** Loader-reported source language (`ij` bin.lang), cached. */
@@ -2071,7 +2079,8 @@ export class Radare2Client implements Radare2Interface {
   }
 
   private cPlusPlusSymbols(): Map<number, any> {
-    if (this.cache.cPlusPlusSymbols) return this.cache.cPlusPlusSymbols;
+    const cache = this.cache.binary;
+    if (cache.cPlusPlusSymbols) return cache.cPlusPlusSymbols;
     const result = new Map<number, any>();
     const symbols = this.cmdJson("isj");
     for (const symbol of Array.isArray(symbols) ? symbols : []) {
@@ -2084,7 +2093,7 @@ export class Radare2Client implements Radare2Interface {
       ) continue;
       if (!result.has(addr)) result.set(addr, symbol);
     }
-    this.cache.cPlusPlusSymbols = result;
+    cache.cPlusPlusSymbols = result;
     return result;
   }
 
@@ -3061,7 +3070,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   private getSymbolNameAt(addr: number): string | undefined {
-    const cache = this.cache;
+    const cache = this.cache.binary;
     if (cache.symbolNames === undefined) {
       const rows = this.cmdJson("isj");
       cache.symbolNames = Array.isArray(rows)

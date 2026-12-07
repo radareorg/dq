@@ -21,6 +21,9 @@ class BinaryMetadataCache {
   dartMetadataAvailable?: boolean;
   dartRegisterProfile?: unknown;
   registerModel?: { profile: unknown; model: ArchModel };
+  mangledMap?: Map<number, string>;
+  symbolNames?: Map<number, string> | null;
+  cPlusPlusSymbols?: Map<number, any>;
 }
 
 /** Derived facts for one freshness interval. Never stores function IR or AST. */
@@ -32,7 +35,6 @@ class MetadataCache {
   thunkTargets = new Map<number, ThunkTarget | undefined>();
   pureEffectProbes = 0;
   rawSignatures = new Map<number, any>();
-  mangledMap?: Map<number, string>;
   binLang?: string;
   goFunctions?: Map<number, import("../semantics/Go.ts").GoFunctionFact>;
   goMetadata?: import("../semantics/GoMetadata.ts").GoMetadata | null;
@@ -49,7 +51,6 @@ class MetadataCache {
   classFacts?: CPlusPlusClassFact[];
   cPlusPlusFunctions?: Map<number, CPlusPlusFunctionFact>;
   cPlusPlusFunctionsByName?: Map<string, CPlusPlusFunctionFact>;
-  cPlusPlusSymbols?: Map<number, any>;
   ccRegsCache = new Map<number, any>();
   namedConventionJson = new Map<string, any>();
   syscallNumReg?: string | null;
@@ -74,7 +75,6 @@ class MetadataCache {
   }>;
   demangleCache = new Map<string, string | null>();
   relocNameCache?: Map<number, string>;
-  symbolNames?: Map<number, string> | null;
   nameCache = new Map<number, string | null>();
   flagCache = new Map<number, any>();
   swiftSelfRegister?: string;
