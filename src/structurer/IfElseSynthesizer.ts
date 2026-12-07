@@ -27,6 +27,18 @@ import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 import { Logger } from "../utils/Logger.ts";
 
+interface Landing {
+  list: AstNode[];
+  index: number;
+}
+
+interface IndexedLanding {
+  deepest: Landing;
+  depth: number;
+  ambiguous: boolean;
+  statements: AstNode[];
+}
+
 /** Synthesizes if/else structures from CFG diamonds with condition facts. */
 export class IfElseSynthesizer {
   private log = new Logger("IfElseSynthesizer");
@@ -55,31 +67,43 @@ export class IfElseSynthesizer {
     for (let pass = 0; pass < 8; pass++) {
       const sites: Array<{ list: AstNode[]; idx: number }> = [];
       this.collectGotoSites(stmts, sites);
+      if (sites.length === 0) break;
       // Resolve every region against the pristine list BEFORE splicing:
       // inlined copies break the address ordering the lookup relies on.
+      const lookup = this.indexLandings(stmts);
+      const regions = new Map<number, AstNode[] | undefined>();
       const resolved = sites
-        .map((site) => ({
-          site,
-          region: this.returnRegionAt(
-            stmts,
-            (site.list[site.idx] as GotoNode).target,
-            maxStatements,
-            continuePastArm,
-          ),
-        }))
-        .map((entry) => {
-          this.log.debug(
-            `return-region for goto 0x${
-              (entry.site.list[entry.site.idx] as GotoNode).target.toString(16)
-            }: ${entry.region ? entry.region.length + " stmts" : "none"}`,
-          );
-          return entry;
+        .map((site) => {
+          const target = (site.list[site.idx] as GotoNode).target;
+          if (!regions.has(target)) {
+            const landing = lookup(target);
+            regions.set(
+              target,
+              landing && !landing.ambiguous
+                ? this.returnRegionAt(
+                  stmts,
+                  landing.deepest,
+                  maxStatements,
+                  continuePastArm,
+                )
+                : undefined,
+            );
+          }
+          const region = regions.get(target);
+          if (this.log.debugEnabled()) {
+            this.log.debug(
+              `return-region for goto 0x${target.toString(16)}: ${
+                region ? region.length + " stmts" : "none"
+              }`,
+            );
+          }
+          return { site, region };
         })
         .filter((entry): entry is typeof entry & { region: AstNode[] } =>
           entry.region !== undefined &&
           !entry.region.includes(entry.site.list[entry.site.idx])
         );
-      let any = false;
+      if (resolved.length === 0) break;
       // Reverse order: splicing extra statements shifts later indices in
       // the same list.
       const incomingTargets = new Set(
@@ -112,10 +136,8 @@ export class IfElseSynthesizer {
           );
         }
         site.list.splice(site.idx, 1, ...copies);
-        any = true;
         changed = true;
       }
-      if (!any) break;
     }
     if (changed) this.pruneUnreachableTails(stmts);
     return changed;
@@ -139,14 +161,19 @@ export class IfElseSynthesizer {
     for (let pass = 0; pass < 8; pass++) {
       const sites: Array<{ list: AstNode[]; idx: number }> = [];
       this.collectGotoSites(stmts, sites);
-      const targets = sites.map((site) =>
-        (site.list[site.idx] as GotoNode).target
-      );
+      if (sites.length === 0) break;
+      const targets = new Map<number, number>();
+      for (const { list, idx } of sites) {
+        const target = (list[idx] as GotoNode).target;
+        targets.set(target, (targets.get(target) ?? 0) + 1);
+      }
+      const lookup = this.indexLandings(stmts);
       let moved = false;
       for (const site of sites) {
         const jump = site.list[site.idx] as GotoNode;
-        if (targets.filter((t) => t === jump.target).length !== 1) continue;
-        const landing = this.findLandingStatement(stmts, jump.target);
+        if (targets.get(jump.target) !== 1) continue;
+        const entry = lookup(jump.target);
+        const landing = entry && !entry.ambiguous ? entry.deepest : undefined;
         if (!landing || landing.list === site.list) continue;
         const { list, index } = landing;
         const before = list[index - 1];
@@ -162,9 +189,16 @@ export class IfElseSynthesizer {
         const region = list.slice(index);
         const regionStart = region[0].addrRange[0];
         const regionEnd = Math.max(...region.map((s) => s.addrRange[1]));
-        const otherEntry = targets.some((t) =>
-          t !== jump.target && t >= regionStart && t < regionEnd
-        );
+        let otherEntry = false;
+        for (const target of targets.keys()) {
+          if (
+            target !== jump.target && target >= regionStart &&
+            target < regionEnd
+          ) {
+            otherEntry = true;
+            break;
+          }
+        }
         if (otherEntry || region.some((s) => this.containsStatement(s, jump))) {
           continue;
         }
@@ -437,12 +471,10 @@ export class IfElseSynthesizer {
    */
   private returnRegionAt(
     stmts: AstNode[],
-    target: number,
+    landing: Landing,
     maxStatements: number,
     continuePastArm = true,
   ): AstNode[] | undefined {
-    const landing = this.findLandingStatement(stmts, target);
-    if (!landing) return undefined;
     const out: AstNode[] = [];
     let cost = 0;
     // A region that runs off the end of an if-arm continues with the
@@ -481,6 +513,51 @@ export class IfElseSynthesizer {
       continued = true;
     }
     return undefined;
+  }
+
+  /** Shared address lookup for passes that resolve several jumps before editing. */
+  private indexLandings(
+    stmts: AstNode[],
+  ): (target: number) => IndexedLanding | undefined {
+    const entries = new Map<number, IndexedLanding>();
+    const walk = (list: AstNode[], depth: number): void => {
+      for (let index = 0; index < list.length; index++) {
+        const stmt = list[index];
+        const addr = stmt.addrRange?.[0];
+        if (typeof addr === "number" && !Number.isNaN(addr)) {
+          const entry = entries.get(addr);
+          if (entry) {
+            entry.statements.push(stmt);
+            if (depth > entry.depth) {
+              entry.deepest = { list, index };
+              entry.depth = depth;
+              entry.ambiguous = false;
+            } else if (depth === entry.depth) entry.ambiguous = true;
+          } else {
+            entries.set(addr, {
+              deepest: { list, index },
+              depth,
+              ambiguous: false,
+              statements: [stmt],
+            });
+          }
+        }
+        for (const child of childStatementLists(stmt)) walk(child, depth + 1);
+      }
+    };
+    walk(stmts, 0);
+    const addresses = [...entries.keys()].sort((a, b) => a - b);
+    return (target) => {
+      if (Number.isNaN(target)) return undefined;
+      let low = 0;
+      let high = addresses.length;
+      while (low < high) {
+        const middle = Math.floor((low + high) / 2);
+        if (addresses[middle] < target) low = middle + 1;
+        else high = middle;
+      }
+      return entries.get(addresses[low]);
+    };
   }
 
   /**
@@ -622,20 +699,18 @@ export class IfElseSynthesizer {
     // addresses may belong to folded instructions), so mark entry
     // statements by identity, not by address equality.
     const entryStmts = new Set<AstNode>();
-    for (const target of targets) {
-      const landing = this.findLandingStatement(stmts, target);
-      if (landing) entryStmts.add(landing.list[landing.index]);
-      else {
-        // Ordered effects and duplicated tails can share a machine address.
-        // Ambiguity prevents inlining; it must not prove them unreachable.
-        const address = this.nearestStatementAddr(stmts, target);
-        const mark = (list: AstNode[]): void => {
-          for (const stmt of list) {
-            if (stmt.addrRange[0] === address) entryStmts.add(stmt);
-            for (const child of childStatementLists(stmt)) mark(child);
-          }
-        };
-        if (address !== undefined) mark(stmts);
+    if (targets.size > 0) {
+      const lookup = this.indexLandings(stmts);
+      for (const target of targets) {
+        const entry = lookup(target);
+        if (!entry) continue;
+        if (entry.ambiguous) {
+          // Ordered effects and copied tails can share a machine address.
+          for (const stmt of entry.statements) entryStmts.add(stmt);
+        } else {
+          const { list, index } = entry.deepest;
+          entryStmts.add(list[index]);
+        }
       }
     }
     // A goto into a nested body (gcc enters a rotated loop at its
