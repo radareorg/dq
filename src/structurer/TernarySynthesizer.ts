@@ -56,6 +56,11 @@ interface RecoveredInitializer {
   consumedAddrs: Set<number>;
 }
 
+interface RegisterStore {
+  index: number;
+  register: string;
+}
+
 /**
  * Synthesizes ternary initializers for variables that are conditionally
  * assigned through a structured conditional move or branch diamond.
@@ -101,9 +106,11 @@ export class TernarySynthesizer {
     }
 
     const slots = this.slotAnalyzer.collectSlots(insts, this.arch);
+    if (!slots.size) return decls;
+    const stores = this.indexRegisterStores(insts);
     for (const candidate of slots.values()) {
       const recovered = this.recoverInitializerForSlot(
-        candidate,
+        stores.get(candidate.key),
         insts,
         ctx,
       );
@@ -142,8 +149,14 @@ export class TernarySynthesizer {
     }
 
     const slots = this.slotAnalyzer.collectSlots(insts, this.arch);
+    if (!slots.size) return;
+    const stores = this.indexRegisterStores(insts);
     for (const cand of slots.values()) {
-      const recovered = this.recoverInitializerForSlot(cand, insts, ctx);
+      const recovered = this.recoverInitializerForSlot(
+        stores.get(cand.key),
+        insts,
+        ctx,
+      );
       if (!recovered) continue;
       const vname = this.resolveVarName(cand, localVarMap);
       for (const addr of recovered.consumedAddrs) this.consumedAddrs.add(addr);
@@ -179,43 +192,49 @@ export class TernarySynthesizer {
   }
 
   private recoverInitializerForSlot(
-    cand: SlotInfo,
+    stores: readonly RegisterStore[] | undefined,
     insts: IRInstruction[],
     ctx: TernarySynthesisContext,
   ): RecoveredInitializer | undefined {
-    for (let i = 0; i < insts.length; i++) {
-      const store = this.stackStoreToSlot(insts[i], cand);
-      if (!store) continue;
-      const srcReg = store.src instanceof RegisterExpression
-        ? store.src.register.name
-        : undefined;
-      if (!srcReg) continue;
-
+    if (!stores) return;
+    for (const { index, register } of stores) {
       const initializer = this.recoverInitializerForRegister(
-        srcReg,
-        i,
+        register,
+        index,
         insts,
         ctx,
       );
       if (initializer) {
-        initializer.consumedAddrs.add(insts[i].addr);
+        initializer.consumedAddrs.add(insts[index].addr);
         return initializer;
       }
     }
     return undefined;
   }
 
-  private stackStoreToSlot(
-    inst: IRInstruction,
-    cand: SlotInfo,
-  ): AssignExpression | undefined {
-    if (
-      instructionExprs(inst).length !== 1 || this.hasStateBarrier(inst)
-    ) return undefined;
-    if (!(inst.expr instanceof AssignExpression)) return undefined;
-    const slot = stackStoreSlotFromInstruction(inst, this.arch);
-    if (!slot || stackSlotKey(slot) !== cand.key) return undefined;
-    return inst.expr;
+  private indexRegisterStores(
+    insts: IRInstruction[],
+  ): Map<string, RegisterStore[]> {
+    const stores = new Map<string, RegisterStore[]>();
+    for (let index = 0; index < insts.length; index++) {
+      const inst = insts[index];
+      if (
+        !(inst.expr instanceof AssignExpression) ||
+        !(inst.expr.src instanceof RegisterExpression) ||
+        !inst.expr.src.register.name ||
+        instructionExprs(inst).length !== 1
+      ) continue;
+      const slot = stackStoreSlotFromInstruction(inst, this.arch);
+      if (!slot || this.hasStateBarrier(inst)) continue;
+      const key = stackSlotKey(slot);
+      let entries = stores.get(key);
+      if (!entries) {
+        entries = [];
+        stores.set(key, entries);
+      }
+      entries.push({ index, register: inst.expr.src.register.name });
+    }
+    return stores;
   }
 
   private recoverInitializerForRegister(
