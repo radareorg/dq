@@ -105,7 +105,7 @@ export class LoopRecoveryPass {
     // FORWARD, and treating every backward jump as a back edge picks a
     // header that doesn't dominate the latch, which drags the function
     // prologue into the loop body.
-    const dom = this.computeDominators(blocks, fn.addr);
+    const dominates = this.computeDominators(blocks, fn.addr);
     const backEdges: Array<{ header: number; tail: number }> = [];
     const seenBackEdges = new Set<string>();
     const addBackEdge = (header: number, tail: number): void => {
@@ -140,10 +140,9 @@ export class LoopRecoveryPass {
       }
     }
     for (const edge of candidates) {
-      const sourceDoms = dom.get(edge.from);
-      if (sourceDoms?.has(edge.to)) {
+      if (dominates?.(edge.to, edge.from)) {
         addBackEdge(edge.to, edge.from);
-      } else if (!dom.size && edge.to <= edge.from) {
+      } else if (!dominates && edge.to <= edge.from) {
         // No dominator info (no entry block found): old address heuristic.
         addBackEdge(edge.to, edge.from);
       }
@@ -468,38 +467,59 @@ export class LoopRecoveryPass {
   private computeDominators(
     blocks: IRBasicBlock[],
     entry: number,
-  ): Map<number, Set<number>> {
-    const dom = new Map<number, Set<number>>();
-    if (!blocks.some((b) => b.addr === entry)) return dom;
-    const all = new Set(blocks.map((b) => b.addr));
-    for (const b of blocks) {
-      dom.set(b.addr, b.addr === entry ? new Set([entry]) : new Set(all));
-    }
+  ): ((dominator: number, block: number) => boolean) | undefined {
+    const indices = new Map(blocks.map((block, index) => [block.addr, index]));
+    const entryIndex = indices.get(entry);
+    if (entryIndex === undefined) return;
+    const words = Math.ceil(blocks.length / 32);
+    const lastWordMask = 0xffffffff >>> ((32 - blocks.length % 32) % 32);
+    // Each row describes one block's dominators. Start non-entry rows at the
+    // top of the lattice, including rows for disconnected components.
+    const dominators = blocks.map((_, index) => {
+      const row = new Uint32Array(words);
+      if (index === entryIndex) {
+        row[index >>> 5] = 1 << (index & 31);
+      } else {
+        row.fill(0xffffffff);
+        row[words - 1] = lastWordMask;
+      }
+      return row;
+    });
+    const predecessors = blocks.map((block) => {
+      const rows: Uint32Array[] = [];
+      for (const pred of block.predecessors) {
+        const index = indices.get(pred.addr);
+        if (index !== undefined) rows.push(dominators[index]);
+      }
+      return rows;
+    });
     let changed = true;
     while (changed) {
       changed = false;
-      for (const b of blocks) {
-        if (b.addr === entry) continue;
-        let merged: Set<number> | undefined;
-        for (const pred of b.predecessors as Set<IRBasicBlock>) {
-          const pd = dom.get(pred.addr);
-          if (!pd) continue;
-          if (!merged) merged = new Set(pd);
-          else for (const d of merged) if (!pd.has(d)) merged.delete(d);
-        }
-        const next = merged ?? new Set<number>();
-        next.add(b.addr);
-        const current = dom.get(b.addr)!;
-        if (
-          next.size !== current.size ||
-          [...next].some((d) => !current.has(d))
-        ) {
-          dom.set(b.addr, next);
+      for (let index = 0; index < blocks.length; index++) {
+        if (index === entryIndex) continue;
+        const row = dominators[index];
+        const preds = predecessors[index];
+        const first = preds[0];
+        const ownWord = index >>> 5;
+        const ownBit = 1 << (index & 31);
+        for (let word = 0; word < words; word++) {
+          let next = first?.[word] ?? 0;
+          for (let i = 1; i < preds.length; i++) next &= preds[i][word];
+          if (word === ownWord) next |= ownBit;
+          next >>>= 0;
+          if (next === row[word]) continue;
+          row[word] = next;
           changed = true;
         }
       }
     }
-    return dom;
+    return (dominator, block) => {
+      const bit = indices.get(dominator);
+      const row = indices.get(block);
+      return bit !== undefined && row !== undefined &&
+        (dominators[row][bit >>> 5] & (1 << (bit & 31))) !== 0;
+    };
   }
 
   private naturalLoopBlocks(
