@@ -62,10 +62,16 @@ export function recoverAddressSemantics(
       }
     }
   };
-  walkIR(fn, { visitExpression: mark });
+  const visitor = { visitExpression: mark };
+  walkIR(fn, visitor);
   for (const snapshot of snapshots.values()) {
-    for (const value of [...snapshot.regs.values(), ...snapshot.mem.values()]) {
-      if (value) walkIRExpression(value, { visitExpression: mark });
+    // Most instruction snapshots carry the same expression objects forward.
+    // Skip those roots entirely once the walk has marked them.
+    for (const value of snapshot.regs.values()) {
+      if (value && !visited.has(value)) walkIRExpression(value, visitor);
+    }
+    for (const value of snapshot.mem.values()) {
+      if (value && !visited.has(value)) walkIRExpression(value, visitor);
     }
   }
 }
