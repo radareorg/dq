@@ -1581,29 +1581,32 @@ export class TypePropagator {
     states: readonly Map<string, any>[],
   ): Map<string, any> {
     const names = new Set<string>();
-    for (const state of states) {
-      for (const name of state.keys()) names.add(name);
-    }
+    const inputs = states.map((state) => {
+      const nulls: string[] = [];
+      for (const [name, fact] of state) {
+        names.add(name);
+        if (fact === NULL_POINTER_FACT) nulls.push(name);
+      }
+      return { state, nulls };
+    });
     const merged = new Map<string, any>();
     for (const name of names) {
       const fallback = this.varTypes.get(name);
-      const candidates = states.map((state) => {
-        if (state.has(name)) return state.get(name);
+      const types = [];
+      for (const { state, nulls } of inputs) {
+        if (state.has(name)) {
+          const type = state.get(name);
+          if (type !== NULL_POINTER_FACT) types.push(type);
+          continue;
+        }
         // Null is preserved by every common width view of a register. Do not
         // forward concrete pointer types this way: reading w0 is not the same
         // typed value as reading x0.
-        for (const [otherName, fact] of state) {
-          if (
-            fact === NULL_POINTER_FACT &&
-            this.zeroWriteDefinesRead(otherName, name)
-          ) {
-            return fact;
-          }
+        if (!nulls.some((alias) => this.zeroWriteDefinesRead(alias, name))) {
+          types.push(fallback);
         }
-        return fallback;
-      });
-      const values = candidates.filter((type) => type !== NULL_POINTER_FACT);
-      const type = values.length > 0 ? this.mergeTypes(values) : candidates[0];
+      }
+      const type = types.length ? this.mergeTypes(types) : NULL_POINTER_FACT;
       if (type) merged.set(name, type);
     }
     return merged;
@@ -1843,37 +1846,48 @@ export class TypePropagator {
     types: readonly any[],
     semanticResolver = this.options.joinSemanticTypes,
   ): any {
-    const values = types.filter((type) => type !== undefined && type !== null);
-    if (values.length === 0) return undefined;
-    if (values.some((type) => this.isConflictingPointer(type))) {
-      return this.conflictingPointer();
-    }
-
-    const pointers = values.filter((type) => this.isPointerType(type));
-    if (pointers.length > 0) {
-      if (pointers.length !== values.length) return this.conflictingPointer();
-      const concrete = pointers.filter((type) => !this.isVoidPointer(type));
-      if (concrete.length === 0) return pointers[0];
-
-      const unique = new Map<string, any>();
-      for (const type of concrete) {
-        unique.set(
+    let firstPointer: any;
+    let concretePointers: Map<string, any> | undefined;
+    let bestScalar: any;
+    let bestSize = 0;
+    let allBoolean = true;
+    for (const type of types) {
+      if (type == null) continue;
+      if (this.isConflictingPointer(type)) return this.conflictingPointer();
+      if (this.isPointerType(type)) {
+        if (bestScalar !== undefined) return this.conflictingPointer();
+        firstPointer ??= type;
+        if (this.isVoidPointer(type)) continue;
+        (concretePointers ??= new Map()).set(
           `${type.name}|${type.kind ?? ""}|${!!type.isPointer}`,
           type,
         );
+        continue;
       }
-      if (unique.size === 1) return unique.values().next().value;
-      const semantic = semanticResolver?.(Array.from(unique.values()));
-      return semantic ?? this.conflictingPointer();
+      if (firstPointer !== undefined) return this.conflictingPointer();
+      allBoolean &&= this.isBooleanType(type);
+      const size = this.typeSize(type);
+      if (
+        bestScalar === undefined || size > bestSize ||
+        size === bestSize &&
+          String(type.name || "").localeCompare(String(bestScalar.name || "")) <
+            0
+      ) {
+        bestScalar = type;
+        bestSize = size;
+      }
     }
-
-    if (values.every((type) => this.isBooleanType(type))) {
-      return TypeInfo.boolean();
+    if (!concretePointers) {
+      return firstPointer ??
+        (bestScalar !== undefined && allBoolean
+          ? TypeInfo.boolean()
+          : bestScalar);
     }
-    return [...values].sort((left, right) =>
-      this.typeSize(right) - this.typeSize(left) ||
-      String(left.name || "").localeCompare(String(right.name || ""))
-    )[0];
+    if (concretePointers.size === 1) {
+      return concretePointers.values().next().value;
+    }
+    return semanticResolver?.(Array.from(concretePointers.values())) ??
+      this.conflictingPointer();
   }
 
   private isNullReturn(node: ReturnNode): boolean {
