@@ -25,6 +25,12 @@ export interface SwitchSynthContext {
   mapOperandFn: (op: any) => any;
 }
 
+interface BlockStatements {
+  startIdx: number;
+  endIdx: number;
+  statements: AstNode[];
+}
+
 export class SwitchSynthesizer {
   private log = new Logger("SwitchSynthesizer");
 
@@ -33,7 +39,8 @@ export class SwitchSynthesizer {
     facts: SwitchFact[],
     ctx: SwitchSynthContext,
   ): boolean {
-    const blocks = this.blocksFromFacts(facts);
+    if (facts.length === 0) return false;
+    const byBlock = this.indexStatements(stmts, this.blocksFromFacts(facts));
 
     for (const fact of facts) {
       const bb = fact.block;
@@ -46,8 +53,7 @@ export class SwitchSynthesizer {
       );
 
       const stmtRegion = this.findStatementRegion(
-        stmts,
-        blocks,
+        byBlock,
         fact.regionTargets,
       );
       if (!stmtRegion) {
@@ -75,8 +81,7 @@ export class SwitchSynthesizer {
       for (const [target, rawValues] of groups) {
         const values = rawValues.slice().sort((a, b) => a - b);
         const body = this.statementsForCase(
-          stmts,
-          blocks,
+          byBlock,
           target,
           joinAddr,
         );
@@ -100,8 +105,7 @@ export class SwitchSynthesizer {
       const defaultAddr = fact.defaultBlock?.addr;
       if (defaultAddr !== undefined && defaultAddr !== joinAddr) {
         const body = this.statementsForCase(
-          stmts,
-          blocks,
+          byBlock,
           defaultAddr,
           joinAddr,
         );
@@ -161,39 +165,60 @@ export class SwitchSynthesizer {
     return Array.from(blocks.values()).sort((a, b) => a.addr - b.addr);
   }
 
-  private findStatementRegion(
+  private indexStatements(
     stmts: AstNode[],
     blocks: IRBasicBlock[],
-    regionTargets: Set<number>,
-  ): { startIdx: number; endIdx: number } | undefined {
-    const idx: number[] = [];
+  ): Map<number, BlockStatements> {
+    const byBlock = new Map<number, BlockStatements>();
     for (let i = 0; i < stmts.length; i++) {
-      const blockAddr = this.findContainingBlockAddr(blocks, stmts[i]);
-      if (blockAddr !== undefined && regionTargets.has(blockAddr)) {
-        idx.push(i);
+      const stmt = stmts[i];
+      const addr = stmt.addrRange[0];
+      if (addr === 0) continue;
+      // When ranges overlap or share an endpoint, prefer the latest start.
+      for (let j = blocks.length - 1; j >= 0; j--) {
+        const block = blocks[j];
+        if (!(addr >= block.addr && addr <= block.endAddr)) continue;
+        const entry = byBlock.get(block.addr);
+        if (entry) {
+          entry.endIdx = i;
+          entry.statements.push(stmt);
+        } else {
+          byBlock.set(block.addr, {
+            startIdx: i,
+            endIdx: i,
+            statements: [stmt],
+          });
+        }
+        break;
       }
     }
-    if (!idx.length) return undefined;
-    return { startIdx: Math.min(...idx), endIdx: Math.max(...idx) };
+    return byBlock;
+  }
+
+  private findStatementRegion(
+    byBlock: ReadonlyMap<number, BlockStatements>,
+    regionTargets: Set<number>,
+  ): { startIdx: number; endIdx: number } | undefined {
+    let startIdx = Infinity;
+    let endIdx = -1;
+    for (const target of regionTargets) {
+      const entry = byBlock.get(target);
+      if (!entry) continue;
+      startIdx = Math.min(startIdx, entry.startIdx);
+      endIdx = Math.max(endIdx, entry.endIdx);
+    }
+    return endIdx >= 0 ? { startIdx, endIdx } : undefined;
   }
 
   private statementsForCase(
-    stmts: AstNode[],
-    blocks: IRBasicBlock[],
+    byBlock: ReadonlyMap<number, BlockStatements>,
     caseAddr: number,
     joinAddr?: number,
   ): AstNode[] {
-    const out: AstNode[] = [];
-    for (const stmt of stmts) {
-      const block = this.findContainingBlock(blocks, stmt);
-      if (!block || block.addr !== caseAddr) continue;
-      if (
-        joinAddr !== undefined && joinAddr > caseAddr &&
-        stmt.addrRange[0] >= joinAddr
-      ) continue;
-      out.push(stmt);
-    }
-    return out;
+    const stmts = byBlock.get(caseAddr)?.statements ?? [];
+    return joinAddr !== undefined && joinAddr > caseAddr
+      ? stmts.filter((stmt) => !(stmt.addrRange[0] >= joinAddr))
+      : stmts.slice();
   }
 
   private addBreakIfNeeded(stmts: AstNode[], joinAddr: number): void {
@@ -291,24 +316,6 @@ export class SwitchSynthesizer {
         this.replaceGotosToContinue(child, target);
       }
     }
-  }
-
-  private findContainingBlockAddr(
-    blocks: IRBasicBlock[],
-    stmt: AstNode,
-  ): number | undefined {
-    return this.findContainingBlock(blocks, stmt)?.addr;
-  }
-
-  private findContainingBlock(
-    blocks: IRBasicBlock[],
-    stmt: AstNode,
-  ): IRBasicBlock | undefined {
-    const addr = stmt.addrRange[0];
-    if (addr === 0) return undefined;
-    return blocks
-      .filter((b) => addr >= b.addr && addr <= b.endAddr)
-      .sort((a, b) => b.addr - a.addr)[0];
   }
 
   private recoverSwitchExpr(
