@@ -79,6 +79,28 @@ export function canonicalFrameBase(base: string): string {
 // static knowledge like the other no-profile fallbacks.
 const ZERO_REGS = new Set(["wzr", "xzr", "zero", "$zero"]);
 
+const X86_WIDTH_ALIASES = new Map<string, string>([
+  ["rdi", "edi"],
+  ["rsi", "esi"],
+  ["rdx", "edx"],
+  ["rcx", "ecx"],
+  ["r8", "r8d"],
+  ["r9", "r9d"],
+  ["r10", "r10d"],
+  ["r11", "r11d"],
+  ["r12", "r12d"],
+  ["r13", "r13d"],
+  ["r14", "r14d"],
+  ["r15", "r15d"],
+  ["rax", "eax"],
+  ["rbx", "ebx"],
+  ["rbp", "ebp"],
+  ["rsp", "esp"],
+]);
+for (const [wide, narrow] of [...X86_WIDTH_ALIASES]) {
+  X86_WIDTH_ALIASES.set(narrow, wide);
+}
+
 /**
  * Smallest value treated as a plausible mapped address when deciding
  * whether a constant may name a symbol/string. Below it, constants are
@@ -306,33 +328,10 @@ export class ArchModel {
   }
 
   private static fallbackAltWidthReg(reg: string): string | undefined {
-    if (!reg) return undefined;
-    if (/^x\d+$/.test(reg)) return "w" + reg.slice(1);
-    if (/^w\d+$/.test(reg)) return "x" + reg.slice(1);
-    const map: Record<string, string> = {
-      rdi: "edi",
-      rsi: "esi",
-      rdx: "edx",
-      rcx: "ecx",
-      r8: "r8d",
-      r9: "r9d",
-      r10: "r10d",
-      r11: "r11d",
-      r12: "r12d",
-      r13: "r13d",
-      r14: "r14d",
-      r15: "r15d",
-      rax: "eax",
-      rbx: "ebx",
-      rbp: "ebp",
-      rsp: "esp",
-    };
-    if (map[reg]) return map[reg];
-    // reverse mapping for low registers
-    for (const k of Object.keys(map)) {
-      if (map[k] === reg) return k;
+    if (/^[wx]\d+$/.test(reg)) {
+      return (reg[0] === "x" ? "w" : "x") + reg.slice(1);
     }
-    return undefined;
+    return X86_WIDTH_ALIASES.get(reg);
   }
 
   private static fallbackIsRegisterName(name: string): boolean {
@@ -416,9 +415,8 @@ export class ArchModel {
   }
 
   argumentIndex(regName: string): number {
-    const args = this.getArgumentRegisters();
-    for (let i = 0; i < args.length; i++) {
-      if (this.sameRegister(args[i], regName)) return i;
+    for (let i = 0; i < this.argRegs.length; i++) {
+      if (this.sameRegister(this.argRegs[i], regName)) return i;
     }
     return -1;
   }
@@ -447,8 +445,8 @@ export class ArchModel {
   sameRegister(a: string | undefined, b: string | undefined): boolean {
     if (!a || !b) return false;
     if (a === b) return true;
-    const aliases = this.aliasesOf(a);
-    return aliases.has(b);
+    const aliases = this.aliasGroups.get(a);
+    return aliases ? aliases.has(b) : ArchModel.fallbackAltWidthReg(a) === b;
   }
 
   /**
@@ -590,9 +588,10 @@ export class ArchModel {
   }
 
   private isStm8Temporary(name: string): boolean {
-    return /^stm8_(?:[zncv]|(?:lhs|rhs|result)(?:8|16|32)_[0-9a-f]+)$/.test(
-      name,
-    ) &&
+    return name.startsWith("stm8_") &&
+      /^(?:[zncv]|(?:lhs|rhs|result)(?:8|16|32)_[0-9a-f]+)$/.test(
+        name.slice(5),
+      ) &&
       this.registerSizes.get("a") === 8 &&
       this.registerSizes.get("x") === 16 && this.registerSizes.has("xh") &&
       this.registerSizes.has("cc");
