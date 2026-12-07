@@ -50,6 +50,11 @@ export interface LoopSynthContext {
   mapInstructionFn: (inst: IRInstruction) => any;
 }
 
+interface StatementList {
+  statements: AstNode[];
+  order: number;
+}
+
 function negateLoopCondition(condition: ExprNode): ExprNode {
   return (condition instanceof BinaryExpr &&
     ConditionRecovery.invertCondition(condition)) ||
@@ -79,14 +84,45 @@ export class LoopSynthesizer {
 
     // Structure innermost loops first so an outer loop can absorb the
     // already-synthesized inner LoopNode into its body.
-    const ordered = loops.map((loop) => ({ loop, span: this.loopSpan(loop) }))
+    const anchorAddresses = new Set<number>();
+    const ordered = loops.map((loop) => {
+      const anchors = [loop.condInst?.addr, loop.iterInst?.addr].filter(
+        (addr): addr is number =>
+          typeof addr === "number" && !Number.isNaN(addr),
+      );
+      for (const addr of anchors) anchorAddresses.add(addr);
+      return { loop, anchors, span: this.loopSpan(loop) };
+    })
       .sort((a, b) => a.span - b.span);
 
-    for (const { loop } of ordered) {
+    let indexed: Map<number, StatementList[]> | undefined;
+    const invalidateIndex = () => {
+      indexed = undefined;
+    };
+    for (const { loop, anchors } of ordered) {
       if (!loop.blocks.size || !loop.blockRanges?.length) continue;
+      const byAddress = indexed ??= this.indexStatementLists(
+        stmts,
+        anchorAddresses,
+      );
+      const candidates = new Set<StatementList>();
+      for (const addr of anchors) {
+        for (const list of byAddress.get(addr) ?? []) candidates.add(list);
+      }
+      if (candidates.size === 0) continue;
       const ranges = this.mergeBlockRanges(loop.blockRanges);
-      const result = this.synthesizeLoopInLists(stmts, loop, ctx, ranges);
-      if (result?.loopVarName) loopVarNameGlobal = result.loopVarName;
+      for (const list of [...candidates].sort((a, b) => a.order - b.order)) {
+        const result = this.synthesizeLoop(
+          list.statements,
+          loop,
+          ctx,
+          ranges,
+          invalidateIndex,
+        );
+        if (!result) continue;
+        if (result.loopVarName) loopVarNameGlobal = result.loopVarName;
+        break;
+      }
     }
 
     return loopVarNameGlobal;
@@ -130,26 +166,27 @@ export class LoopSynthesizer {
     return false;
   }
 
-  /**
-   * Try to synthesize the loop in the given statement list, then recurse
-   * into nested blocks (if/else arms, loop bodies, switch cases) — the
-   * loop's statements may live inside an already-structured region.
-   */
-  private synthesizeLoopInLists(
+  /** Find the lists that directly contain a loop's control instructions. */
+  private indexStatementLists(
     stmts: AstNode[],
-    loop: LoopFact,
-    ctx: LoopSynthContext,
-    ranges: LoopFact["blockRanges"],
-  ): { loopVarName?: string } | undefined {
-    const result = this.synthesizeLoop(stmts, loop, ctx, ranges);
-    if (result) return result;
-    for (const stmt of stmts) {
-      for (const child of childStatementLists(stmt)) {
-        const nested = this.synthesizeLoopInLists(child, loop, ctx, ranges);
-        if (nested) return nested;
+    anchors: ReadonlySet<number>,
+  ): Map<number, StatementList[]> {
+    const byAddress = new Map<number, StatementList[]>();
+    let order = 0;
+    const visit = (statements: AstNode[]) => {
+      const list = { statements, order: order++ };
+      for (const statement of statements) {
+        const addr = statement.addrRange[0];
+        if (anchors.has(addr)) {
+          const owners = byAddress.get(addr);
+          if (!owners) byAddress.set(addr, [list]);
+          else owners.push(list);
+        }
+        for (const child of childStatementLists(statement)) visit(child);
       }
-    }
-    return undefined;
+    };
+    visit(stmts);
+    return byAddress;
   }
 
   private synthesizeLoop(
@@ -157,6 +194,7 @@ export class LoopSynthesizer {
     loop: LoopFact,
     ctx: LoopSynthContext,
     ranges: LoopFact["blockRanges"],
+    invalidateIndex: () => void,
   ): { loopVarName?: string } | undefined {
     try {
       const region = this.findLoopStatementRegion(
@@ -380,6 +418,7 @@ export class LoopSynthesizer {
         const start = stmts[si]?.addrRange?.[0];
         if (typeof start === "number" && start < loop.header) insertAt++;
       }
+      invalidateIndex();
       for (let i = indices.length - 1; i >= 0; i--) {
         stmts.splice(indices[i], 1);
       }
