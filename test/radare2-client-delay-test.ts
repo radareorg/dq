@@ -4,6 +4,8 @@ let nativeDelay: unknown = 1;
 let blockDelay: unknown = undefined;
 let nativeSize = 4;
 let nativeBytes = "01000000";
+let opAddr = 4096;
+let incompleteExactDecode = false;
 let hintBase: number | undefined = 10;
 (globalThis as any).r2 = {
   cmd(command: string) {
@@ -14,7 +16,7 @@ let hintBase: number | undefined = 10;
           addr: 4096,
           size: 4,
           ops: [{
-            addr: 4096,
+            addr: opAddr,
             size: 4,
             bytes: "01000000",
             type: "cjmp",
@@ -24,8 +26,9 @@ let hintBase: number | undefined = 10;
       }]);
     }
     if (command.startsWith("aoj")) {
+      if (incompleteExactDecode && command.startsWith("aoj 1 ")) return "[]";
       return JSON.stringify([{
-        addr: 4096,
+        addr: opAddr,
         size: nativeSize,
         bytes: nativeBytes,
         delay: nativeDelay,
@@ -72,9 +75,9 @@ assert(
     undefined,
 );
 assert(
-  "delay metadata reuses the existing per-function structured query",
-  queries.filter((q) => q.startsWith("aoj")).length === 8 &&
-    !queries.some((q) => q.startsWith("aoj 1 ")),
+  "each contiguous function needs one exact-size structured query",
+  queries.filter((q) => q.startsWith("aoj ")).join(",") ===
+    Array(8).fill("aoj 1 @ 0x1000").join(","),
 );
 
 blockDelay = undefined;
@@ -89,4 +92,24 @@ nativeBytes = "81000000";
 assert(
   "structured merge rejects different instruction bytes",
   new Radare2Client().getFunctionCFG(4096).blocks[0].ops[0].delay === undefined,
+);
+
+nativeBytes = "01000000";
+incompleteExactDecode = true;
+let start = queries.length;
+assert(
+  "an incomplete exact-size decode retries with padding",
+  new Radare2Client().getFunctionCFG(4096).blocks[0].ops[0].delay === 1 &&
+    queries.slice(start).filter((q) => q.startsWith("aoj ")).join(",") ===
+      "aoj 1 @ 0x1000,aoj 33 @ 0x1000",
+);
+
+opAddr = 4100;
+incompleteExactDecode = false;
+start = queries.length;
+assert(
+  "a gap before the analyzed instruction uses the padded query immediately",
+  new Radare2Client().getFunctionCFG(4096).blocks[0].ops[0].delay === 1 &&
+    queries.slice(start).filter((q) => q.startsWith("aoj ")).join(",") ===
+      "aoj 33 @ 0x1000",
 );

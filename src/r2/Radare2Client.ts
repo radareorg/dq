@@ -1171,11 +1171,23 @@ export class Radare2Client implements Radare2Interface {
     return Array.isArray(out) ? out : [];
   }
 
-  // Verified against r2 6.2.1: agfj block ops do NOT carry `opex`, `mnemonic`
-  // or `cond` (aoj does), so one extra `aoj` fetch per function is required to
-  // obtain structured operands. Drop this merge step once agfj grows those
-  // fields; do not add further per-op commands here.
+  // agfj in r2 6.2.1 omits fields such as opex, mnemonic and cond.
+  // Read them with a single linear aoj query when the block is contiguous.
   private enrichOpsWithStructuredOperands(blocks: any[], addr: number): any[] {
+    const ops = blocks.length === 1 && Array.isArray(blocks[0].ops)
+      ? blocks[0].ops
+      : undefined;
+    if (ops?.length && this.hasContiguousOps(ops, addr)) {
+      const structured = this.structuredOpsByAddress(addr, ops.length);
+      const merged = ops.map((op: any) =>
+        this.mergeStructuredOp(op, structured)
+      );
+      if (merged.every((op: any, index: number) => op !== ops[index])) {
+        return [{ ...blocks[0], ops: merged }];
+      }
+    }
+
+    // Keep the padded linear read for sparse CFGs and incomplete decodes.
     const opCount = blocks.reduce(
       (count, block) =>
         count + (Array.isArray(block.ops) ? block.ops.length : 0),
@@ -1192,6 +1204,17 @@ export class Radare2Client implements Radare2Interface {
         this.mergeStructuredOp(op, structured)
       ),
     }));
+  }
+
+  private hasContiguousOps(ops: any[], addr: number): boolean {
+    let next = addr;
+    for (const op of ops) {
+      if (
+        (op?.addr ?? op?.offset) !== next || !isReadRange(next, op.size)
+      ) return false;
+      next += op.size;
+    }
+    return true;
   }
 
   private structuredOpsByAddress(
