@@ -45,7 +45,8 @@ function sameExpression(
   left: IRExpression | null | undefined,
   right: IRExpression | null | undefined,
 ): boolean {
-  if (left == null || right == null) return left === right;
+  if (left === right) return true;
+  if (left == null || right == null) return false;
   try {
     return left.toString() === right.toString();
   } catch {
@@ -57,8 +58,12 @@ function sameMap(
   left: Map<string, IRExpression | null>,
   right: Map<string, IRExpression | null>,
 ): boolean {
-  return left.size === right.size &&
-    [...right].every(([key, value]) => sameExpression(left.get(key), value));
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  for (const [key, value] of right) {
+    if (!sameExpression(left.get(key), value)) return false;
+  }
+  return true;
 }
 
 /** Map entry recording that a call clobbered caller-saved registers. */
@@ -239,16 +244,23 @@ export class ReachingDefsPass {
     // IN and OUT maps per block: reg->IRExpression|null, mem->IRExpression|null
     const inMap = new Map<number, Snapshot>();
     const outMap = new Map<number, Snapshot>();
+    const dependents = new Map<number, number[]>();
+    const empty: Snapshot = { regs: new Map(), mem: new Map() };
 
-    // init maps to empty
     for (const bb of blocks) {
-      inMap.set(bb.addr, { regs: new Map(), mem: new Map() });
+      inMap.set(bb.addr, empty);
       outMap.set(bb.addr, { regs: new Map(), mem: new Map() });
+      for (const pred of bb.predecessors) {
+        const users = dependents.get(pred.addr);
+        if (users) users.push(bb.addr);
+        else dependents.set(pred.addr, [bb.addr]);
+      }
     }
 
     const mergeMaps = (
       maps: Array<Map<string, IRExpression | null>>,
     ): Map<string, IRExpression | null> => {
+      if (maps.length === 1) return maps[0];
       const res = new Map<string, IRExpression | null>();
       const keys = new Set<string>();
       for (const m of maps) for (const k of m.keys()) keys.add(k);
@@ -279,12 +291,14 @@ export class ReachingDefsPass {
     // pessimistically invalidate loop-invariant values coming from the
     // preheader.
     const processed = new Set<number>();
+    const dirty = new Set(outMap.keys());
     let changed = true;
     let iterations = 0;
     while (changed && iterations < 50) {
       iterations++;
       changed = false;
       for (const bb of blocks) {
+        if (!dirty.delete(bb.addr)) continue;
         // predecessors' OUTs merged form IN
         const preds = Array.from(bb.predecessors)
           .map((p) => p.addr)
@@ -293,8 +307,8 @@ export class ReachingDefsPass {
         const predMapsMem: Array<Map<string, IRExpression | null>> = [];
         // The initial invocation also reaches entry, independently of backedges.
         if (preds.length === 0 || bb.addr === fn.addr) {
-          predMapsRegs.push(new Map());
-          predMapsMem.push(new Map());
+          predMapsRegs.push(empty.regs);
+          predMapsMem.push(empty.mem);
         }
         for (const paddr of preds) {
           const om = outMap.get(paddr)!;
@@ -325,6 +339,12 @@ export class ReachingDefsPass {
         if (outChanged) {
           outMap.set(bb.addr, { regs: regs, mem: mem });
           changed = true;
+        }
+        // Even an empty first result changes the predecessor set of a merge.
+        // Retain address-ordered sweeps so the iteration limit has the same
+        // behavior as before, while reusing results with unchanged inputs.
+        if (outChanged || !processed.has(bb.addr)) {
+          for (const user of dependents.get(bb.addr) ?? []) dirty.add(user);
         }
         processed.add(bb.addr);
       }
