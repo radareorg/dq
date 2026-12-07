@@ -118,14 +118,41 @@ export function astChildren(node: AstNode): AstNode[] {
   return children;
 }
 
+function appendStatementList(
+  child: AstNode | undefined,
+  lists: AstNode[][],
+): void {
+  const kind = child?.kind;
+  if (kind !== AstKind.Block && kind !== AstKind.SwitchCase) return;
+  if (!(child instanceof AstNode)) return;
+  lists.push(
+    kind === AstKind.Block
+      ? (child as any).statements
+      : (child as any).body.statements,
+  );
+}
+
 /** Direct mutable statement lists owned by one structural node. */
 export function childStatementLists(node: AstNode): AstNode[][] {
   if (node.kind === AstKind.Block) return [(node as any).statements];
   const lists: AstNode[][] = [];
-  for (const child of astChildren(node)) {
-    if (child.kind === AstKind.Block) lists.push((child as any).statements);
-    else if (child.kind === AstKind.SwitchCase) {
-      lists.push((child as any).body.statements);
+  const source = node as any;
+  const keys = CHILD_KEYS[node.kind] ?? NO_CHILD_KEYS;
+  for (let index = 0; index < keys.length; index++) {
+    const value = source[keys[index]];
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) {
+        appendStatementList(value[i], lists);
+      }
+    } else appendStatementList(value, lists);
+  }
+  if (node.kind === AstKind.Try) {
+    for (const clause of source.catchClauses) {
+      appendStatementList(clause.body, lists);
+    }
+  } else if (node.kind === AstKind.Composite) {
+    for (const field of source.fields) {
+      appendStatementList(field.value, lists);
     }
   }
   return lists;
@@ -345,29 +372,51 @@ export function variableReadNames(
 ): Set<string> {
   const names = new Set<string>();
   let tupleTargets: Set<object> | undefined;
-  let collectTargets = true;
-  const scan = (node: AstNode, parent?: ChildParent, key?: ChildKey) => {
-    if (node instanceof VarRefExpr) {
-      if (
-        !((parent as AstNode)?.kind === AstKind.Assignment &&
-          key === "target") &&
-        !tupleTargets?.has(parent as object)
-      ) names.add(node.name);
-    } else if (collectTargets) {
-      if (node.kind === AstKind.TupleAssignment) {
-        (tupleTargets ??= new Set()).add((node as any).targets);
-      } else if (visitCall && node instanceof CallExpr) {
-        visitCall(node);
+  const parents: ChildParent[] = [];
+  const keys: ChildKey[] = [];
+  // Each pair holds the start and next slot of a pending parent's children.
+  // Read collection is pre-order, so no frame needs to retain its parent node.
+  const cursors: number[] = [];
+  const scan = (collectTargets: boolean): void => {
+    for (const first of Array.isArray(root) ? root : root ? [root] : []) {
+      let node = first;
+      let parent: ChildParent | undefined;
+      let key: ChildKey | undefined;
+      while (true) {
+        if (node instanceof VarRefExpr) {
+          if (
+            !(key === "target" && parent?.kind === AstKind.Assignment) &&
+            !tupleTargets?.has(parent as object)
+          ) names.add(node.name);
+        } else if (collectTargets) {
+          if (node.kind === AstKind.TupleAssignment) {
+            (tupleTargets ??= new Set()).add((node as any).targets);
+          } else if (visitCall && node instanceof CallExpr) visitCall(node);
+        }
+        const start = keys.length;
+        appendChildSlots(node, parents, keys);
+        if (keys.length > start) cursors.push(start, start);
+        while (
+          cursors.length > 0 &&
+          cursors[cursors.length - 1] === keys.length
+        ) {
+          cursors.pop();
+          parents.length = keys.length = cursors.pop()!;
+        }
+        if (cursors.length === 0) break;
+        const next = cursors[cursors.length - 1]++;
+        parent = parents[next];
+        key = keys[next];
+        node = parent[key];
       }
     }
   };
-  walkAst(root, scan);
+  scan(true);
   if (tupleTargets) {
     // A target array can be shared elsewhere in the tree. Resolve reads
     // against the complete set of target arrays, in encounter order.
     names.clear();
-    collectTargets = false;
-    walkAst(root, scan);
+    scan(false);
   }
   return names;
 }
