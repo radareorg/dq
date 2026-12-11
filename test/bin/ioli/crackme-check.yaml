@@ -10,7 +10,7 @@ checks:
           - matches: 'if\s*\(\(var_ch\s*>=\s*strlen\(s\)\)\)\s*\{\s*break;'
           - matches: 'parell\(s\);\s*\}\s*var_ch\s*=\s*\((?:\(uint64_t\)\(uint32_t\))?var_ch\s*\+\s*1\);'
   # declaration and first assignment merge into a single statement
-  - matches: uint32_t\s+var_8h\s*=\s*0;
+  - matches: \bu?int32_t\s+var_8h\s*=\s*0;
   - lacks-match: '^\s*var_8h\s*=\s*0;'
   - any:
       - matches: 'var_dh\s*=\s*s\[var_ch\]'
