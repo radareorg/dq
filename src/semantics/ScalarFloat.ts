@@ -81,7 +81,11 @@ export function recoverScalarFloat(
     !ret?.isReturn() || ret.mnemonic !== "ret" || ret.operands.length ||
     block.successors.size
   ) return;
-  const first = block.instructions.find((inst) => inst.opcode !== IROpcode.Nop);
+  // CET landing pads do not change the scalar values in the function body.
+  const canSkip = (inst: IRInstruction) =>
+    (inst.opcode === IROpcode.Nop || !arm && inst.mnemonic === "endbr64") &&
+    !inst.unlifted?.length && !instructionExprs(inst).length;
+  const first = block.instructions.find((inst) => !canSkip(inst));
   if (!first || !scalarMnemonic(first, arm)) return;
   const registers = new Map<number, FloatWidth>();
   const inputs = new Map<number, RegisterExpression>();
@@ -105,9 +109,7 @@ export function recoverScalarFloat(
 
   for (const inst of block.instructions) {
     if (inst === ret) break;
-    if (inst.opcode === IROpcode.Nop && !instructionExprs(inst).length) {
-      continue;
-    }
+    if (canSkip(inst)) continue;
     if (inst.unlifted?.length || inst.setsFlags) return;
     const match = scalarMnemonic(inst, arm);
     if (!match) return;
