@@ -2081,6 +2081,7 @@ export class Radare2Client implements Radare2Interface {
         };
       if (rawName.includes(".")) fact.name = rawName;
       if (cls?.lang && cls.lang !== "objc") fact.lang = cls.lang;
+      const javaClass = cls?.lang === "java" || cls?.lang === "kotlin";
       for (const f of cls?.fields || []) {
         if (typeof f?.name !== "string" || f.name === "isa") continue;
         let fields = fieldsOf.get(fact);
@@ -2103,7 +2104,11 @@ export class Radare2Client implements Radare2Interface {
         if (typeof m?.name !== "string" || typeof m?.addr !== "number") {
           continue;
         }
-        const parsed = parseCPlusPlusSignature(m.name, rawName);
+        // dex names (Lpkg/Cls.method.name(desc)V) are no C++ signatures: the
+        // parser split their descriptors into wrong parameter lists
+        const parsed = javaClass
+          ? undefined
+          : parseCPlusPlusSignature(m.name, rawName);
         const flags = this.stringFlags(m.flags);
         const entry: CPlusPlusFunctionFact = {
           addr: m.addr,
