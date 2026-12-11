@@ -653,7 +653,11 @@ export class Radare2Client implements Radare2Interface {
       if (Array.isArray(syms)) {
         for (const s of syms) {
           const name = typeof s?.name === "string" ? s.name : "";
-          if (/^_?\$s/.test(name) && typeof s.vaddr === "number") {
+          // startsWith: a regex per symbol cost half a second on a big dex
+          if (
+            (name.startsWith("$s") || name.startsWith("_$s")) &&
+            typeof s.vaddr === "number"
+          ) {
             if (!map.has(s.vaddr)) map.set(s.vaddr, name);
           }
         }
@@ -680,7 +684,11 @@ export class Radare2Client implements Radare2Interface {
       const sections = this.cmdJson("iSj");
       const go = this.getBinLang() === "go" ||
         (Array.isArray(symbols) &&
-          symbols.some((s) => /^_?runtime\.morestack/.test(s?.name ?? ""))) ||
+          symbols.some((s) => {
+            const name: string = s?.name ?? "";
+            return name.startsWith("runtime.morestack") ||
+              name.startsWith("_runtime.morestack");
+          })) ||
         (Array.isArray(sections) &&
           sections.some((s) => /(?:^|[._])gopclntab$/.test(s?.name ?? "")));
       if (go) {
@@ -2221,13 +2229,15 @@ export class Radare2Client implements Radare2Interface {
     const symbols = this.cmdJson("isj");
     for (const symbol of Array.isArray(symbols) ? symbols : []) {
       const addr = Number(symbol?.vaddr);
-      const raw = String(symbol?.rawname || symbol?.name || "")
-        .replace(/^(?:sym\.imp\.|sym\.|imp\.)/, "");
-      if (
-        !Number.isFinite(addr) ||
-        (!/^_+Z/.test(raw) && !/^\?/.test(raw) && !symbol?.classname)
-      ) continue;
-      if (!result.has(addr)) result.set(addr, symbol);
+      if (!Number.isFinite(addr) || result.has(addr)) continue;
+      // a symbol with a class needs no name test: on a dex every symbol has
+      // one, and cleaning 200k names first cost 1.7 s on the first call
+      if (!symbol?.classname) {
+        const raw = String(symbol?.rawname || symbol?.name || "")
+          .replace(/^(?:sym\.imp\.|sym\.|imp\.)/, "");
+        if (!/^_+Z/.test(raw) && !raw.startsWith("?")) continue;
+      }
+      result.set(addr, symbol);
     }
     cache.cPlusPlusSymbols = result;
     return result;
