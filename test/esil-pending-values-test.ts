@@ -80,6 +80,7 @@ for (
   const [esil, expected] of [
     ["3,1,r1,=,DUP,+,r6,=", 6n],
     ["2,3,1,r1,=,SWAP,-,r6,=", 0xffffffffn],
+    ["2,5,11,1,r1,=,ROT,-,-,r6,=", 0xfffffff2n],
     ["3,4,1,r1,=,POP,r6,=", 3n],
     ["1,r1,=,CLEAR,7,r6,=", 7n],
     ["r1,NUM,1,r1,=,r6,=", 96n],
