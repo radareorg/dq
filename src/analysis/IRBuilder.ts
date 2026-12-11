@@ -1622,6 +1622,7 @@ export class IRBuilder {
       if (!expr) return expr;
       try {
         if (expr instanceof UnaryOpExpression) {
+          if (expr.floating) return expr;
           const opnd = transformExpr(expr.operand, allowArithmetic);
           const folded = allowArithmetic && opnd instanceof ConstantExpression
             ? foldIntegerUnary(expr.op, opnd.constant)

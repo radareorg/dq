@@ -539,7 +539,12 @@ export class ExprMapper {
     if (expr instanceof UnaryOpExpression) {
       const operand = this.mapExpr(expr.operand);
       // expr.op is string; cast to UnaryOperator
-      return new UnaryExpr(range, expr.op as any, operand);
+      return new UnaryExpr(
+        range,
+        expr.op as any,
+        operand,
+        expr.floating ? TypeInfo.float(expr.floating) : undefined,
+      );
     }
     if (expr instanceof BinaryOpExpression) {
       // Sign-extending a literal is a no-op worth spelling as the literal

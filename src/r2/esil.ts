@@ -1267,6 +1267,7 @@ export class EsilParser {
           expr.op,
           snapshot(expr.operand),
           expr.integer,
+          expr.floating,
         );
       }
       if (expr instanceof ConversionExpression) {
