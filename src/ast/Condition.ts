@@ -46,6 +46,14 @@ function directInverse(condition: AstNode): ExprNode | undefined {
     condition.op === UnaryOperator.LogicalNot
   ) return condition.operand;
   if (!(condition instanceof BinaryExpr)) return undefined;
+  if (
+    (condition.floating ||
+      [condition.left, condition.right].some((operand) =>
+        /^(?:float|double)$/.test(operand.typeInfo?.name ?? "")
+      )) &&
+    [BinaryOperator.Lt, BinaryOperator.Le, BinaryOperator.Gt, BinaryOperator.Ge]
+      .includes(condition.op)
+  ) return undefined;
   const operator = invertComparisonOperator(condition.op);
   return operator
     ? new BinaryExpr(

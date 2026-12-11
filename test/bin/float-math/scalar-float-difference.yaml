@@ -1,0 +1,6 @@
+program: scalar-float.c
+cflags: [-O2, -ffp-contract=off]
+function: sym.scalar_difference sym._scalar_difference
+checks:
+  - matches: 'float\s+\w+\(float (\w+), float (\w+), float (\w+)\)[^}]*return\s+\(\(\1\s*-\s*\2\)\s*\*\s*\3\);'
+  - lacks: __reflow_

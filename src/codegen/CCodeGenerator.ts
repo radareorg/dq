@@ -369,10 +369,10 @@ ${pad}}`;
         const oneOnRight = right && right.kind === AstKind.Const &&
           String(right.value) === "1" && left && left.kind === AstKind.VarRef &&
           left.name === tname;
-        if (String(be.op) === "+" && !be.integer) {
+        if (String(be.op) === "+" && !be.integer && !be.floating) {
           if (oneOnLeft || oneOnRight) return `${tname}++`;
         }
-        if (String(be.op) === "-" && !be.integer) {
+        if (String(be.op) === "-" && !be.integer && !be.floating) {
           if (oneOnRight) return `${tname}--`;
         }
       }
@@ -396,7 +396,8 @@ ${pad}}`;
             return Number(n.value) < 0 ? "(-INFINITY)" : "INFINITY";
           }
           if (Object.is(n.value, -0)) return `-0.0${suffix}`;
-          return `${n.value}${Number.isInteger(n.value) ? ".0" : ""}${suffix}`;
+          const value = String(n.value);
+          return `${value}${/[.e]/i.test(value) ? "" : ".0"}${suffix}`;
         }
         // Packed-immediate ASCII (Swift/Rust short strings): the value
         // IS the bytes, so show the decoded text alongside.

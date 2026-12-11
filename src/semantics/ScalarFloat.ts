@@ -1,0 +1,259 @@
+import {
+  AssignExpression,
+  BinaryOpExpression,
+  ConstantExpression,
+  ConversionExpression,
+  instructionExprs,
+  IRConstant,
+  type IRExpression,
+  type IRFunction,
+  type IRInstruction,
+  IRMemoryRef,
+  IROpcode,
+  IRRegister,
+  MemoryExpression,
+  RegisterExpression,
+  TypeInfo,
+} from "../ir/IR.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
+import type { Radare2Interface } from "../r2/RadareInterface.ts";
+
+type FloatWidth = 32 | 64;
+
+const arithmetic = new Map([
+  ["add", "+"],
+  ["sub", "-"],
+  ["mul", "*"],
+  ["div", "/"],
+]);
+
+function scalarMnemonic(
+  inst: IRInstruction,
+  arm: boolean,
+): RegExpExecArray | null {
+  const mnemonic = inst.mnemonic ?? "";
+  return arm
+    ? /^f(add|sub|mul|div|mov)$/.exec(mnemonic)
+    : /^(add|sub|mul|div|mov)s([sd])$/.exec(mnemonic);
+}
+
+function conversionValue(
+  expr: IRExpression,
+  op: string,
+  bits: FloatWidth,
+): IRExpression | undefined {
+  return expr instanceof ConversionExpression && expr.operation === op &&
+      expr.size instanceof ConstantExpression &&
+      Number(expr.size.constant.value) === bits
+    ? expr.value
+    : undefined;
+}
+
+function decodeFloat(view: DataView, bits: number, little: boolean): number {
+  return bits === 32 ? view.getFloat32(0, little) : view.getFloat64(0, little);
+}
+
+function floatLiteral(value: number, type: TypeInfo): ConstantExpression {
+  return new ConstantExpression(new IRConstant(value, type.size, type));
+}
+
+/** Recover a leaf body when every use of its FP storage is demonstrably scalar. */
+export function recoverScalarFloat(
+  fn: IRFunction,
+  convention: string,
+  exactSignature: boolean,
+  r2: Pick<Radare2Interface, "getByteOrder" | "readReadOnlyBytes">,
+): void {
+  const arm = convention === "arm64";
+  const maxArgs = convention === "ms" ? 4 : 8;
+  if (
+    (!arm && convention !== "amd64" && convention !== "ms") ||
+    fn.basicBlocks.size !== 1 || fn.attributes.interrupt ||
+    fn.attributes.noreturn || fn.attributes.variadic
+  ) return;
+  if (fn.returnType && !["float", "double"].includes(fn.returnType.name)) {
+    return;
+  }
+
+  const block = fn.entryBlock;
+  const ret = block?.instructions.at(-1);
+  if (
+    !ret?.isReturn() || ret.mnemonic !== "ret" || ret.operands.length ||
+    block.successors.size
+  ) return;
+  const first = block.instructions.find((inst) => inst.opcode !== IROpcode.Nop);
+  if (!first || !scalarMnemonic(first, arm)) return;
+  const registers = new Map<number, FloatWidth>();
+  const inputs = new Map<number, RegisterExpression>();
+  const written = new Set<number>();
+  const changes = new Map<IRInstruction, AssignExpression>();
+  let hasArithmetic = false;
+  let byteOrder: "little" | "big" | undefined;
+
+  const slot = (name: string, bits: FloatWidth): number | undefined => {
+    const prefix = arm ? bits === 32 ? "s" : "d" : "xmm";
+    if (!name.startsWith(prefix)) return undefined;
+    const suffix = name.slice(prefix.length);
+    return /^\d{1,2}$/.test(suffix) && Number(suffix) < 32
+      ? Number(suffix)
+      : undefined;
+  };
+  const typed = (expr: RegisterExpression, type: TypeInfo) =>
+    new RegisterExpression(
+      new IRRegister(expr.register.name, expr.register.size, type),
+    );
+
+  for (const inst of block.instructions) {
+    if (inst === ret) break;
+    if (inst.opcode === IROpcode.Nop && !instructionExprs(inst).length) {
+      continue;
+    }
+    if (inst.unlifted?.length || inst.setsFlags) return;
+    const match = scalarMnemonic(inst, arm);
+    if (!match) return;
+
+    const [main, ...extra] = instructionExprs(inst);
+    if (
+      !(main instanceof AssignExpression) ||
+      !(main.dst instanceof RegisterExpression)
+    ) return;
+    const dst = main.dst.register.name;
+    const bits: FloatWidth = (arm ? dst.startsWith("s") : match[2] === "s")
+      ? 32
+      : 64;
+    const index = slot(dst, bits);
+    if (index === undefined) return;
+    const type = TypeInfo.float(bits);
+    const previous = registers.get(index);
+    if (previous && previous !== bits) return;
+    registers.set(index, bits);
+
+    // AArch64 scalar writes can clear bits outside the scalar lane.
+    // They are dead in a body that uses and returns only the scalar lanes.
+    // Reject any additional side effect that does not match these writes.
+    if (
+      extra.some((effect) => {
+        if (
+          !arm || !(effect instanceof AssignExpression) ||
+          !(effect.dst instanceof RegisterExpression)
+        ) return true;
+        const name = effect.dst.register.name;
+        if (name === `v${index}h` && effect.src instanceof ConstantExpression) {
+          return exactInteger(effect.src.constant.value) !== 0n;
+        }
+        return !(bits === 32 && name === `v${index}l` &&
+          effect.src instanceof BinaryOpExpression && effect.src.op === "&" &&
+          effect.src.left instanceof RegisterExpression &&
+          effect.src.left.register.name === name &&
+          effect.src.right instanceof ConstantExpression &&
+          exactInteger(effect.src.right.constant.value) === 0xffffffffn);
+      })
+    ) return;
+
+    const value = (expr: IRExpression): IRExpression | undefined => {
+      if (expr instanceof RegisterExpression) {
+        const input = slot(expr.register.name, bits);
+        if (input === undefined) return undefined;
+        const previous = registers.get(input);
+        if (previous && previous !== bits) return undefined;
+        registers.set(input, bits);
+        const scalar = typed(expr, type);
+        if (!written.has(input)) inputs.set(input, scalar);
+        return scalar;
+      }
+      if (expr instanceof ConstantExpression) {
+        const raw = exactInteger(expr.constant.value);
+        if (raw === undefined) return undefined;
+        const view = new DataView(new ArrayBuffer(8));
+        view.setBigUint64(0, BigInt.asUintN(64, raw), true);
+        const number = decodeFloat(view, bits, true);
+        return Number.isFinite(number) ? floatLiteral(number, type) : undefined;
+      }
+      if (expr instanceof MemoryExpression) {
+        const mr = expr.memref;
+        const width = (mr.size ?? 0) * (mr.sizeUnit === "bytes" ? 8 : 1);
+        // Absolute loads can be represented without inventing GPR parameters.
+        if (
+          width === bits && !mr.base && !mr.index &&
+          mr.addressMask === undefined
+        ) {
+          const length = bits / 8;
+          const bytes = r2.readReadOnlyBytes?.(mr.offset, length);
+          if (bytes?.length === length && (byteOrder ??= r2.getByteOrder?.())) {
+            const view = new DataView(Uint8Array.from(bytes).buffer);
+            const number = decodeFloat(view, bits, byteOrder === "little");
+            if (Number.isFinite(number)) return floatLiteral(number, type);
+          }
+          return new MemoryExpression(
+            new IRMemoryRef(
+              undefined,
+              mr.offset,
+              undefined,
+              mr.scale,
+              mr.size,
+              type,
+              mr.sizeUnit,
+            ),
+          );
+        }
+      }
+    };
+    let src: IRExpression | undefined;
+    if (match[1] === "mov") {
+      src = value(main.src);
+    } else {
+      const binary = bits === 32
+        ? conversionValue(main.src, "D2F", bits)
+        : main.src;
+      if (
+        !(binary instanceof BinaryOpExpression) || !binary.floating ||
+        binary.op !== arithmetic.get(match[1])
+      ) return;
+      const operand = (expr: IRExpression) => {
+        const raw = bits === 32 ? conversionValue(expr, "F2D", bits) : expr;
+        return raw && value(raw);
+      };
+      const left = operand(binary.left), right = operand(binary.right);
+      if (!left || !right) return;
+      src = new BinaryOpExpression(binary.op, left, right, undefined, bits);
+      hasArithmetic = true;
+    }
+    if (!src) return;
+    written.add(index);
+    changes.set(inst, new AssignExpression(typed(main.dst, type), src));
+  }
+
+  const resultBits = written.has(0) ? registers.get(0) : undefined;
+  if (
+    !resultBits || !hasArithmetic ||
+    (fn.returnType && fn.returnType.size !== resultBits) ||
+    inputs.size > maxArgs
+  ) return;
+  const args: IRFunction["args"] = [];
+  for (let index = 0; index < inputs.size; index++) {
+    const input = inputs.get(index)?.register;
+    if (!input) return; // A gap can hide unused or non-scalar arguments.
+    const existing = fn.args.find((arg) => arg.ref === input.name);
+    if (exactSignature && existing?.type.name !== input.typeInfo!.name) return;
+    const name = existing && (exactSignature || !/^arg\d+$/.test(existing.name))
+      ? existing.name
+      : `arg${index + 1}`;
+    if (args.some((arg) => arg.name === name)) return;
+    args.push({ name, type: input.typeInfo!, ref: input.name });
+  }
+  if (
+    fn.args.some((arg, index) =>
+      exactSignature
+        ? arg.ref !== args[index]?.ref
+        : !args.some((candidate) => candidate.ref === arg.ref)
+    )
+  ) return;
+
+  for (const [inst, effect] of changes) {
+    inst.expr = effect;
+    inst.exprs = undefined;
+  }
+  fn.args = args;
+  fn.returnType ??= TypeInfo.float(resultBits);
+  fn.returnRegister = arm ? resultBits === 32 ? "s0" : "d0" : "xmm0";
+}

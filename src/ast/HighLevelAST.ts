@@ -635,6 +635,7 @@ export class UnaryExpr extends ExprNode {
 }
 
 export class BinaryExpr extends ExprNode {
+  floating?: boolean;
   readonly kind = AstKind.Binary;
   /** Machine integer arithmetic with modular overflow. */
   wrapsInteger?: boolean;

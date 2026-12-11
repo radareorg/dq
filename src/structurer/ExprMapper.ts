@@ -203,6 +203,16 @@ export class ExprMapper {
       return this.unknownEffect("conditional effect used as a value");
     }
     if (expr instanceof ConstantExpression) {
+      if (
+        typeof expr.constant.value === "number" &&
+        /^(?:float|double)$/.test(expr.constant.typeInfo?.name ?? "")
+      ) {
+        return new ConstExpr(
+          range,
+          expr.constant.value,
+          expr.constant.typeInfo,
+        );
+      }
       if (expr.constant.integerFormat) {
         const literal = new ConstExpr(
           range,
@@ -562,7 +572,18 @@ export class ExprMapper {
         );
       }
       // expr.op is string; cast to BinaryOperator
-      return new BinaryExpr(range, expr.op as any, left, right);
+      const floating = expr.floating;
+      const binary = new BinaryExpr(
+        range,
+        expr.op as any,
+        left,
+        right,
+        floating === 32 || floating === 64
+          ? TypeInfo.float(floating)
+          : undefined,
+      );
+      binary.floating = !!floating;
+      return binary;
     }
     if (expr instanceof AssignExpression) {
       // For expressions, assignment might represent a value; return the src

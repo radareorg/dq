@@ -68,3 +68,17 @@ assert(
     isBooleanOperator(BinaryOperator.InstanceOf) &&
     !isBooleanOperator(BinaryOperator.And),
 );
+
+const ordered = new BinaryExpr(
+  range,
+  BinaryOperator.Lt,
+  variable,
+  new ConstExpr(range, 0),
+);
+ordered.floating = true;
+const negated = negateExpression(ordered);
+assert(
+  "negating a floating relation preserves the unordered NaN case",
+  invertCondition(ordered) === undefined &&
+    negated instanceof UnaryExpr && negated.operand === ordered,
+);

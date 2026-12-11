@@ -1,3 +1,4 @@
+import { recoverScalarFloat } from "../semantics/ScalarFloat.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
 import { registerInputs } from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
@@ -897,6 +898,14 @@ export class IRBuilder {
 
     // Post-process the IR to resolve memory references and control flow
     this.resolveFixedRegisterReads(fn);
+    if (!managedInstructions && !go && !signature?.reflowReturnRegister) {
+      recoverScalarFloat(
+        fn,
+        info.callconv,
+        signature?.reflowExactSignature === true,
+        this.r2,
+      );
+    }
     this.postProcessIR(fn);
     if (fn.attributes.thunk) {
       const last = [...fn.basicBlocks.values()].at(-1)?.instructions.at(-1);
@@ -1492,6 +1501,7 @@ export class IRBuilder {
           : BigInt.asUintN(e.register.size, known);
       }
       if (e instanceof BinaryOpExpression) {
+        if (e.floating) return undefined;
         const l = evalBig(e.left);
         const r = evalBig(e.right);
         if (l === undefined || r === undefined) return undefined;
@@ -1620,6 +1630,7 @@ export class IRBuilder {
           return new UnaryOpExpression(expr.op, opnd, expr.integer);
         }
         if (expr instanceof BinaryOpExpression) {
+          if (expr.floating) return expr;
           const left = transformExpr(expr.left, allowArithmetic);
           const right = transformExpr(expr.right, allowArithmetic);
           const folded = (allowArithmetic ||
@@ -1714,13 +1725,14 @@ export class IRBuilder {
               const aexpr = effect as any;
               if (aexpr.dst instanceof RegisterExpression) {
                 const rname = aexpr.dst.register.name;
-                const folded = trackingBarrier
+                const scalarFloat = /^(?:float|double)$/.test(
+                  aexpr.dst.register.typeInfo?.name ?? "",
+                );
+                const folded = trackingBarrier || scalarFloat
                   ? undefined
                   : this.foldWithKnownRegisters(
                     aexpr.src,
                     constRegs,
-                    // FP operators share generic arithmetic IR with integers;
-                    // raw IEEE patterns must never be added/multiplied as bits.
                     !this.isFloatRegister(rname),
                   );
                 // A narrower/overlapping write invalidates the old wider
@@ -1745,7 +1757,7 @@ export class IRBuilder {
                     if (ascii) (c as any).asciiString = ascii;
                   }
                   aexpr.src = new ConstantExpression(c);
-                } else if (!trackingBarrier) {
+                } else if (!trackingBarrier && !scalarFloat) {
                   // A non-constant assignment invalidates the tracked value.
                   const raw = (aexpr.src as any)?.constant?.value;
                   if (typeof raw === "bigint") {
@@ -1762,7 +1774,7 @@ export class IRBuilder {
                 // x86 keeps double literals in .rodata: an 8-byte load from
                 // an absolute address into an FP register (`mulsd xmm0,
                 // [rip + X]`) reads one; decode it in place.
-                if (this.isFloatRegister(rname)) {
+                if (this.isFloatRegister(rname) && !scalarFloat) {
                   this.rewriteReads(aexpr, (child) => {
                     if (!(child instanceof MemoryExpression)) return undefined;
                     const mr = child.memref;
@@ -1791,6 +1803,7 @@ export class IRBuilder {
                 if (
                   this.isFloatRegister(rname) &&
                   aexpr.src instanceof ConstantExpression &&
+                  !aexpr.src.constant.typeInfo &&
                   (aexpr.src.constant as any).floatComment === undefined
                 ) {
                   const dbl = this.decodeDoubleBits(

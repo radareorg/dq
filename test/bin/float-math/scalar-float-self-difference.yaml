@@ -1,0 +1,7 @@
+# Infinity and NaN prevent cancellation of a floating self-subtraction.
+program: scalar-float.c
+cflags: [-O2, -ffp-contract=off]
+function: sym.scalar_self_difference sym._scalar_self_difference
+checks:
+  - matches: 'double\s+\w+\(double (\w+)\)'
+  - matches: 'return\s+\((\w+)\s*-\s*\1\);'
