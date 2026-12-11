@@ -164,7 +164,7 @@ export class ConstPropPass implements OptimizationPass {
    */
   private selfCancelWidth(expr: IRExpression): number | undefined {
     if (
-      !(expr instanceof BinaryOpExpression) ||
+      !(expr instanceof BinaryOpExpression) || expr.floating ||
       (expr.op !== BinaryOperator.Xor && expr.op !== BinaryOperator.Sub) ||
       !(expr.left instanceof RegisterExpression) ||
       !(expr.right instanceof RegisterExpression)
@@ -243,6 +243,7 @@ export class ConstPropPass implements OptimizationPass {
     if (expr instanceof BinaryOpExpression) {
       expr.left = this.foldExpression(expr.left)!;
       expr.right = this.foldExpression(expr.right)!;
+      if (expr.floating) return expr;
       const zeroed = this.zeroIdiom(expr);
       if (zeroed) return zeroed;
       if (

@@ -842,6 +842,7 @@ export class ReachingDefsPass {
         this.resolveKnownRegisters(expr.left, regs, at),
         this.resolveKnownRegisters(expr.right, regs, at),
         expr.integer,
+        expr.floating,
       );
     }
     if (expr instanceof ConditionalExpression) {

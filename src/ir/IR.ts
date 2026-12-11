@@ -69,6 +69,10 @@ export class TypeInfo {
     return new TypeInfo((signed ? "int" : "uint") + bits + "_t", bits);
   }
 
+  static float(bits: 32 | 64): TypeInfo {
+    return new TypeInfo(bits === 32 ? "float" : "double", bits);
+  }
+
   /** The boolean result type of a comparison or logical operator. */
   static boolean(): TypeInfo {
     return new TypeInfo("bool", 8);
@@ -269,12 +273,19 @@ export class BinaryOpExpression extends IRExpression {
     public left: IRExpression,
     public right: IRExpression,
     integer?: IntegerSemantics,
+    /** true for raw ESIL floats, a width for recovered scalar C values. */
+    public floating?: true | 32 | 64,
   ) {
     super();
     this.integer = integer;
   }
   toString(): string {
-    return `(${this.left.toString()} ${this.op} ${this.right.toString()})`;
+    const op = this.floating === true
+      ? `F${this.op}`
+      : this.floating
+      ? `F${this.floating}${this.op}`
+      : this.op;
+    return `(${this.left.toString()} ${op} ${this.right.toString()})`;
   }
 }
 

@@ -1,0 +1,7 @@
+program: scalar-float.c
+cflags: [-O2, -ffp-contract=off]
+function: sym.scalar_scale sym._scalar_scale
+checks:
+  - matches: 'double\s+\w+\(double (\w+)\)'
+  - matches: 'return\s+\(\w+\s*\*\s*1\.5\);'
+  - lacks: __reflow_

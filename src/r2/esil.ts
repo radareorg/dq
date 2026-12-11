@@ -1247,6 +1247,7 @@ export class EsilParser {
           snapshot(expr.left),
           snapshot(expr.right),
           expr.integer,
+          expr.floating,
         );
       }
       if (expr instanceof UnaryOpExpression) {
@@ -1296,7 +1297,9 @@ export class EsilParser {
       if (!left || !right) {
         throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
       }
-      stack.push(new BinaryOpExpression(fpBinary[tk], left, right));
+      stack.push(
+        new BinaryOpExpression(fpBinary[tk], left, right, undefined, true),
+      );
       return true;
     }
     // Float format changes take a width below the value. Saturating
@@ -1617,7 +1620,7 @@ export class EsilParser {
     const fold = (expr: IRExpression): IRExpression => {
       if (!(expr instanceof BinaryOpExpression)) return expr;
       const left = fold(expr.left), right = fold(expr.right);
-      const value = left instanceof ConstantExpression &&
+      const value = !expr.floating && left instanceof ConstantExpression &&
           right instanceof ConstantExpression
         ? foldIntegerBinary(
           expr.op,
@@ -1626,9 +1629,13 @@ export class EsilParser {
           expr.integer,
         )
         : undefined;
-      return value
-        ? new ConstantExpression(value)
-        : new BinaryOpExpression(expr.op, left, right, expr.integer);
+      return value ? new ConstantExpression(value) : new BinaryOpExpression(
+        expr.op,
+        left,
+        right,
+        expr.integer,
+        expr.floating,
+      );
     };
     addrExpr = fold(addrExpr);
     const ref = (

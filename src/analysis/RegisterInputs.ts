@@ -46,7 +46,8 @@ export function registerInputs(
               return;
             }
             if (
-              e instanceof BinaryOpExpression && ["^", "-"].includes(e.op) &&
+              e instanceof BinaryOpExpression && !e.floating &&
+              ["^", "-"].includes(e.op) &&
               e.left instanceof RegisterExpression &&
               e.right instanceof RegisterExpression &&
               arch.sameRegister(e.left.register.name, e.right.register.name)

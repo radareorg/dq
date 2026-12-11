@@ -344,3 +344,18 @@ for (
 }
 
 if (failures) throw new Error(`${failures} constant propagation regressions`);
+
+for (
+  const esil of [
+    "0x3ff0000000000000,0x4000000000000000,F+",
+    "d0,d0,F-",
+  ]
+) {
+  const expr = new EsilParser().parse(esil);
+  if (
+    !(expr instanceof BinaryOpExpression) || !expr.floating ||
+    builderFold(expr) !== expr || fold(expr) !== expr
+  ) {
+    throw new Error(`integer folding changed floating-point ESIL: ${esil}`);
+  }
+}
