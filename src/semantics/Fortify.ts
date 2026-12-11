@@ -38,8 +38,10 @@ export function fortifiedCall(
   args: any[],
 ): { name: string; args: any[] } | undefined {
   const base = name.replace(/^.*\./, "").replace(/^_(?=__)/, "");
+  // own keys only: a Dart or JS method named toString or constructor must not
+  // find Object.prototype's function, which has no drop list
+  if (!Object.prototype.hasOwnProperty.call(FORTIFIED, base)) return undefined;
   const entry = FORTIFIED[base];
-  if (!entry) return undefined;
   return {
     name: entry.plain,
     args: args.filter((_, i) => !entry.drop.includes(i)),
