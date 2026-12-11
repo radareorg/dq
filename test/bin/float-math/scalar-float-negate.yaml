@@ -1,0 +1,7 @@
+program: scalar-float.c
+cflags: [-O2, -ffp-contract=off]
+function: sym.scalar_negate sym._scalar_negate
+on: arm64
+checks:
+  - matches: 'float\s+\w+\(float (\w+)\)[^}]*return\s+\(-\1\);'
+  - lacks: __reflow_

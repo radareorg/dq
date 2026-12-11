@@ -9,6 +9,7 @@ import {
   IROpcode,
   IRRegister,
   RegisterExpression,
+  TypeInfo,
   UnaryOpExpression,
 } from "../src/ir/IR.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
@@ -359,3 +360,13 @@ for (
     throw new Error(`integer folding changed floating-point ESIL: ${esil}`);
   }
 }
+
+test("floating negation keeps the sign of a zero operand", () => {
+  const zero = new ConstantExpression(
+    new IRConstant(0, 32, TypeInfo.float(32)),
+  );
+  const negation = new UnaryOpExpression("-", zero, undefined, 32);
+  if (builderFold(negation) !== negation || fold(negation) !== negation) {
+    throw new Error("integer folding lost the sign of floating-point zero");
+  }
+});

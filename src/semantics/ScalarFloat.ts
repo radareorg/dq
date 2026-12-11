@@ -14,7 +14,9 @@ import {
   MemoryExpression,
   RegisterExpression,
   TypeInfo,
+  UnaryOpExpression,
 } from "../ir/IR.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 
@@ -33,7 +35,7 @@ function scalarMnemonic(
 ): RegExpExecArray | null {
   const mnemonic = inst.mnemonic ?? "";
   return arm
-    ? /^f(add|sub|mul|div|mov)$/.exec(mnemonic)
+    ? /^f(add|sub|mul|div|mov|neg)$/.exec(mnemonic)
     : /^(add|sub|mul|div|mov)s([sd])$/.exec(mnemonic);
 }
 
@@ -47,6 +49,44 @@ function conversionValue(
       Number(expr.size.constant.value) === bits
     ? expr.value
     : undefined;
+}
+
+function scalarSource(
+  expr: IRExpression,
+  operation: string,
+  bits: FloatWidth,
+  value: (expr: IRExpression) => IRExpression | undefined,
+): IRExpression | undefined {
+  if (operation === "mov") return value(expr);
+  if (operation === "neg") {
+    // AArch64 FNEG flips the sign bit, including for zero and NaN.
+    if (
+      !(expr instanceof BinaryOpExpression) || expr.op !== BinaryOperator.Xor ||
+      !(expr.right instanceof ConstantExpression)
+    ) return;
+    const mask = exactInteger(expr.right.constant.value);
+    if (
+      mask === undefined ||
+      BigInt.asUintN(bits, mask) !== 1n << BigInt(bits - 1)
+    ) {
+      return;
+    }
+    const operand = value(expr.left);
+    return operand &&
+      new UnaryOpExpression(UnaryOperator.Neg, operand, undefined, bits);
+  }
+  const binary = bits === 32 ? conversionValue(expr, "D2F", bits) : expr;
+  if (
+    !(binary instanceof BinaryOpExpression) || !binary.floating ||
+    binary.op !== arithmetic.get(operation)
+  ) return;
+  const operand = (expr: IRExpression) => {
+    const raw = bits === 32 ? conversionValue(expr, "F2D", bits) : expr;
+    return raw && value(raw);
+  };
+  const left = operand(binary.left), right = operand(binary.right);
+  return left && right &&
+    new BinaryOpExpression(binary.op, left, right, undefined, bits);
 }
 
 function decodeFloat(view: DataView, bits: number, little: boolean): number {
@@ -94,13 +134,18 @@ export function recoverScalarFloat(
   let hasArithmetic = false;
   let byteOrder: "little" | "big" | undefined;
 
-  const slot = (name: string, bits: FloatWidth): number | undefined => {
+  const scalarSlot = (name: string, bits: FloatWidth): number | undefined => {
     const prefix = arm ? bits === 32 ? "s" : "d" : "xmm";
     if (!name.startsWith(prefix)) return undefined;
     const suffix = name.slice(prefix.length);
-    return /^\d{1,2}$/.test(suffix) && Number(suffix) < 32
-      ? Number(suffix)
-      : undefined;
+    if (!/^\d{1,2}$/.test(suffix)) return undefined;
+    const index = Number(suffix);
+    const previous = registers.get(index);
+    if (index >= 32 || (previous !== undefined && previous !== bits)) {
+      return undefined;
+    }
+    registers.set(index, bits);
+    return index;
   };
   const typed = (expr: RegisterExpression, type: TypeInfo) =>
     new RegisterExpression(
@@ -123,13 +168,9 @@ export function recoverScalarFloat(
     const bits: FloatWidth = (arm ? dst.startsWith("s") : match[2] === "s")
       ? 32
       : 64;
-    const index = slot(dst, bits);
+    const index = scalarSlot(dst, bits);
     if (index === undefined) return;
     const type = TypeInfo.float(bits);
-    const previous = registers.get(index);
-    if (previous && previous !== bits) return;
-    registers.set(index, bits);
-
     // AArch64 scalar writes can clear bits outside the scalar lane.
     // They are dead in a body that uses and returns only the scalar lanes.
     // Reject any additional side effect that does not match these writes.
@@ -154,11 +195,8 @@ export function recoverScalarFloat(
 
     const value = (expr: IRExpression): IRExpression | undefined => {
       if (expr instanceof RegisterExpression) {
-        const input = slot(expr.register.name, bits);
+        const input = scalarSlot(expr.register.name, bits);
         if (input === undefined) return undefined;
-        const previous = registers.get(input);
-        if (previous && previous !== bits) return undefined;
-        registers.set(input, bits);
         const scalar = typed(expr, type);
         if (!written.has(input)) inputs.set(input, scalar);
         return scalar;
@@ -200,27 +238,9 @@ export function recoverScalarFloat(
         }
       }
     };
-    let src: IRExpression | undefined;
-    if (match[1] === "mov") {
-      src = value(main.src);
-    } else {
-      const binary = bits === 32
-        ? conversionValue(main.src, "D2F", bits)
-        : main.src;
-      if (
-        !(binary instanceof BinaryOpExpression) || !binary.floating ||
-        binary.op !== arithmetic.get(match[1])
-      ) return;
-      const operand = (expr: IRExpression) => {
-        const raw = bits === 32 ? conversionValue(expr, "F2D", bits) : expr;
-        return raw && value(raw);
-      };
-      const left = operand(binary.left), right = operand(binary.right);
-      if (!left || !right) return;
-      src = new BinaryOpExpression(binary.op, left, right, undefined, bits);
-      hasArithmetic = true;
-    }
+    const src = scalarSource(main.src, match[1], bits, value);
     if (!src) return;
+    hasArithmetic ||= match[1] !== "mov";
     written.add(index);
     changes.set(inst, new AssignExpression(typed(main.dst, type), src));
   }

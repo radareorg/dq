@@ -10,6 +10,10 @@ double scalar_self_difference(double a) {
 	return a - a;
 }
 
+float scalar_negate(float value) {
+	return -value;
+}
+
 int main(void) {
 	return 0;
 }

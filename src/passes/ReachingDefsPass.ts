@@ -834,6 +834,7 @@ export class ReachingDefsPass {
         expr.op,
         this.resolveKnownRegisters(expr.operand, regs, at),
         expr.integer,
+        expr.floating,
       );
     }
     if (expr instanceof BinaryOpExpression) {

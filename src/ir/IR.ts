@@ -257,12 +257,14 @@ export class UnaryOpExpression extends IRExpression {
     public op: string,
     public operand: IRExpression,
     integer?: IntegerSemantics,
+    public floating?: 32 | 64,
   ) {
     super();
     this.integer = integer;
   }
   toString(): string {
-    return `(${this.op}${this.operand.toString()})`;
+    const op = this.floating ? `F${this.floating}${this.op}` : this.op;
+    return `(${op}${this.operand.toString()})`;
   }
 }
 

@@ -262,7 +262,7 @@ export class ConstPropPass implements OptimizationPass {
     }
     if (expr instanceof UnaryOpExpression) {
       expr.operand = this.foldExpression(expr.operand)!;
-      if (expr.operand instanceof ConstantExpression) {
+      if (!expr.floating && expr.operand instanceof ConstantExpression) {
         const folded = foldIntegerUnary(expr.op, expr.operand.constant);
         return folded ? new ConstantExpression(folded) : expr;
       }
