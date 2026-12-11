@@ -24,6 +24,23 @@ class BinaryMetadataCache {
   mangledMap?: Map<number, string>;
   symbolNames?: Map<number, string> | null;
   cPlusPlusSymbols?: Map<number, any>;
+  classFacts?: Map<string, CPlusPlusClassFact>;
+}
+
+/** Loader output: fixed while the same bin objects stay loaded at the same addresses. */
+const LOADER_JSON = ["ij", "isj", "iSj", "irj", "iwj", "icj"];
+
+/** The tables of `from` that come from the loader alone, never register profiles or plugins. */
+function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
+  const kept = new BinaryMetadataCache();
+  for (const cmd of LOADER_JSON) {
+    if (from.json.has(cmd)) kept.json.set(cmd, from.json.get(cmd));
+  }
+  kept.mangledMap = from.mangledMap;
+  kept.symbolNames = from.symbolNames;
+  kept.cPlusPlusSymbols = from.cPlusPlusSymbols;
+  kept.classFacts = from.classFacts;
+  return kept;
 }
 
 /** Derived facts for one freshness interval. Never stores function IR or AST. */
@@ -107,27 +124,55 @@ class MetadataCache {
 /**
  * Metadata owned by one radare2 session/pipe. Share this context explicitly
  * between clients working in the same invocation. A raw host mutation must
- * invalidate it; a new decompilation invocation always starts fresh until
- * reliable host revision stamps become available.
+ * invalidate it; a new decompilation invocation starts fresh except for the
+ * loader tables, kept while `obj` shows the same bin objects.
  */
 export class MetadataContext {
-  private current = new MetadataCache();
+  private current?: MetadataCache = new MetadataCache();
+  // loader tables of the last snapshot, kept until the stamp shows the same binary
+  private kept?: BinaryMetadataCache;
+  private binaryStamp?: string;
 
   constructor(public readonly pipe: Pick<R2Pipe, "cmd" | "fload">) {}
 
   /** @internal Mutable derived facts; consumers treat returned metadata as read-only. */
   get cache(): MetadataCache {
+    this.current ??= new MetadataCache(this.sameBinary());
     return this.current;
   }
 
-  /** Drop all positive, negative, transport and derived metadata snapshots. */
+  /**
+   * Drop all positive, negative, transport and derived metadata snapshots.
+   * Loader tables (ij, isj, icj...) stay while the same bin objects are
+   * loaded at the same addresses: rereading them made every function of a
+   * large dex or binary cost seconds.
+   */
   invalidate(): void {
-    this.current = new MetadataCache();
+    if (this.current) this.kept = loaderTables(this.current.binary);
+    this.current = undefined;
+  }
+
+  /**
+   * The kept loader tables when no file was opened, closed or rebased since
+   * they were read. Checked on first use, so an idle invalidation runs nothing.
+   */
+  private sameBinary(): BinaryMetadataCache | undefined {
+    let stamp: string | undefined;
+    try {
+      stamp = this.pipe.cmd("obj;e io.va;e bin.demangle");
+    } catch {
+      stamp = undefined;
+    }
+    const same = stamp !== undefined && stamp === this.binaryStamp;
+    this.binaryStamp = stamp;
+    const kept = this.kept;
+    this.kept = undefined;
+    return same ? kept : undefined;
   }
 
   /** Retain unrelated type facts when a typed edit has a known scope. */
   invalidateAnalysis(changedPrototypes?: readonly string[]): void {
-    const previous = this.current;
+    const previous = this.cache;
     const next = new MetadataCache(previous.binary);
     this.current = next;
     if (!changedPrototypes) return;
@@ -148,7 +193,7 @@ export class MetadataContext {
     }
   }
 
-  /** Conservative boundary: arbitrary host edits between invocations are unobservable. */
+  /** Conservative boundary: only loader tables of an unchanged binary survive it. */
   beginInvocation(): void {
     this.invalidate();
   }

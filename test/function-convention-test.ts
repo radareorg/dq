@@ -43,6 +43,10 @@ const client = new Radare2Client(
       if (
         command === "ij"
       ) return '{"bin":{"arch":"arm","bits":64,"lang":"swift"}}';
+      // icj only changes with the loaded binary, which the obj stamp names
+      if (command === "obj;e io.va;e bin.demangle") {
+        return method ? "widget" : "free";
+      }
       if (command === "icj") {
         return JSON.stringify(
           method

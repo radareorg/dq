@@ -26,6 +26,7 @@ function session(label: string, wordBits: number) {
     cpp: false,
     runtimeAvailable: false,
     analyzed: true,
+    objects: "[{\"addr\":0}]",
   };
   const pipe = {
     fload: (_path: string) => label,
@@ -86,6 +87,8 @@ function session(label: string, wordBits: number) {
           state.runtimeAvailable = true;
           state.wordBits = 40;
           return "";
+        case "obj;e io.va;e bin.demangle":
+          return state.objects;
         case "aflc":
           return state.analyzed ? "2" : "0";
         case "aaa":
@@ -286,10 +289,10 @@ assert(
 a.commands.length = 0;
 const selected = [...engine.decompileMany([0x1000, 0x2000])];
 assert(
-  "a multi-function invocation shares tables and avoids duplicate profile and variable reads",
+  "a multi-function invocation shares tables and reuses the loader ones of earlier invocations",
   selected.length === 2 && a.count("drpj") === 1 &&
     a.count("afvj @ 0x1000") === 1 && a.count("afvj @ 0x2000") === 1 &&
-    a.count("tj") === 1 && a.count("tsj") === 1 && a.count("isj") === 1,
+    a.count("tj") === 1 && a.count("tsj") === 1 && a.count("isj") === 0,
 );
 engine.decompileAt(0x1000, {
   ast: () => {
@@ -369,6 +372,22 @@ assert(
   "missing runtime class facts never trigger RTTI recovery",
   fallbackClient.parseCType("SessionWord")?.size === 32 &&
     fallback.count("avrr") === 0 && fallback.count("aclj") === 1,
+);
+const loader = session("loader", 32);
+const loaderClient = new Radare2Client(loader.context);
+loaderClient.getClassFacts();
+loader.context.beginInvocation();
+loaderClient.getClassFacts();
+loader.context.beginInvocation();
+loaderClient.getClassFacts();
+// the first invocation has no stamp to compare with yet
+const keptLoader = loader.count("icj") === 2 && loader.count("aclj") === 3;
+loader.state.objects = "[{\"addr\":4096}]";
+loader.context.beginInvocation();
+loaderClient.getClassFacts();
+assert(
+  "loader tables survive invocations until the bin objects change",
+  keptLoader && loader.count("icj") === 3,
 );
 fallback.state.analyzed = false;
 fallback.state.cpp = false;

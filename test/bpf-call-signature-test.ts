@@ -6,6 +6,8 @@ let architecture = "bpf",
   declared: any = { name: "sym.run", args: [] };
 (globalThis as any).r2 = {
   cmd(command: string) {
+    // ij only changes with the loaded binary, which the obj stamp names
+    if (command === "obj;e io.va;e bin.demangle") return architecture;
     if (command === "ij") {
       return JSON.stringify({ bin: { arch: architecture } });
     }

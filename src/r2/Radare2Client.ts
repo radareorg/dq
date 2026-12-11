@@ -128,6 +128,8 @@ const METADATA_JSON = new Set([
   "icj",
   "aclj",
 ]);
+// icj lists the classes of the loaded binary (analysis-made ones come from
+// aclj): parsing it for every function cost seconds on a large dex
 const BINARY_METADATA_JSON = new Set([
   "ij",
   "drpj",
@@ -135,7 +137,32 @@ const BINARY_METADATA_JSON = new Set([
   "iSj",
   "irj",
   "iwj",
+  "icj",
 ]);
+
+let session: MetadataContext | undefined;
+
+/**
+ * The context of the r2 session this script runs in: a client made without
+ * one starts a new invocation on it, so only the loader tables of an
+ * unchanged binary carry over from the previous pdq call.
+ */
+function sessionContext(): MetadataContext {
+  session ??= new MetadataContext(r2);
+  session.beginInvocation();
+  return session;
+}
+
+/** A class fact that can be edited without touching the one it came from. */
+function copyClassFact(fact: CPlusPlusClassFact): CPlusPlusClassFact {
+  return {
+    ...fact,
+    fields: fact.fields.map((field) => ({ ...field })),
+    methods: fact.methods.map((method) => ({ ...method })),
+    bases: fact.bases.map((base) => ({ ...base })),
+    vtables: fact.vtables.map((table) => ({ ...table })),
+  };
+}
 
 /** Numeric address queries must never contain a sign, fraction or rounded bits. */
 function isAddress(addr: number): boolean {
@@ -173,7 +200,7 @@ export class Radare2Client implements Radare2Interface {
     }
   }
 
-  constructor(public readonly context = new MetadataContext(r2)) {}
+  constructor(public readonly context = sessionContext()) {}
 
   /** Explicitly notify shared clients after edits made through the raw host API. */
   invalidateMetadata(): void {
@@ -1920,66 +1947,11 @@ export class Radare2Client implements Radare2Interface {
    */
   getClassFacts(): CPlusPlusClassFact[] {
     if (this.cache.classFacts) return this.cache.classFacts;
-    const raw = this.cmdJson("icj");
-    const byName = new Map<string, CPlusPlusClassFact>();
-    for (const cls of Array.isArray(raw) ? raw : []) {
-      const rawName = String(cls?.classname || "");
-      if (!rawName) continue;
-      // "basics.Counter" and the objc duplicate "Counter" are one class.
-      const key = rawName.split(".").pop()!;
-      const fact: CPlusPlusClassFact = byName.get(key) ||
-        {
-          name: rawName,
-          lang: cls?.lang,
-          fields: [],
-          methods: [],
-          bases: [],
-          vtables: [],
-        };
-      if (rawName.includes(".")) fact.name = rawName;
-      if (cls?.lang && cls.lang !== "objc") fact.lang = cls.lang;
-      for (const f of cls?.fields || []) {
-        if (typeof f?.name !== "string" || f.name === "isa") continue;
-        const existing = fact.fields.find((x: any) => x.name === f.name);
-        const entry: { name: string; type?: string; offset?: number } =
-          existing ?? { name: f.name };
-        if (!existing) fact.fields.push(entry);
-        if (typeof f.type === "string" && f.type !== "?") {
-          entry.type = entry.type ?? f.type;
-        }
-        if (Number.isSafeInteger(f.offset) && f.offset >= 0) {
-          entry.offset = entry.offset ?? f.offset;
-        }
-      }
-      for (const m of cls?.methods || []) {
-        if (typeof m?.name !== "string" || typeof m?.addr !== "number") {
-          continue;
-        }
-        const parsed = parseCPlusPlusSignature(m.name, rawName);
-        const flags = this.stringFlags(m.flags);
-        const entry: CPlusPlusFunctionFact = {
-          addr: m.addr,
-          signature: parsed?.signature || m.name,
-          name: parsed?.name || m.name,
-          qualifiedName: parsed?.qualifiedName || `${rawName}::${m.name}`,
-          owner: rawName,
-          parameterTypes: parsed?.parameterTypes || [],
-          flags,
-          rawName: typeof m.rawname === "string" ? m.rawname : undefined,
-          flagName: typeof m.flag === "string" ? m.flag : undefined,
-          isConstructor: parsed?.isConstructor || flags.includes("constructor"),
-          isDestructor: parsed?.isDestructor ||
-            flags.some((flag) => flag.includes("destructor")),
-          isConst: parsed?.isConst || flags.includes("const"),
-          isStatic: flags.includes("static"),
-          isVirtual: false,
-        };
-        const existing = fact.methods.find((item) => item.addr === m.addr);
-        if (existing) Object.assign(existing, entry);
-        else fact.methods.push(entry);
-      }
-      byName.set(key, fact);
-    }
+    const loaded = this.loaderClassFacts();
+    const byName = new Map(loaded);
+    // aclj edits facts in place: give it copies, never the loader ones
+    const owned = (key: string, fact: CPlusPlusClassFact) =>
+      fact === loaded.get(key) ? copyClassFact(fact) : fact;
 
     // `aclj` is produced by RTTI/vtable recovery and supplies inheritance,
     // subobject offsets, and virtual slots. Older r2 versions can return an
@@ -1989,7 +1961,8 @@ export class Radare2Client implements Radare2Interface {
       const name = String(cls?.name || "");
       if (!name) continue;
       const key = name.split(".").pop()!;
-      const fact: CPlusPlusClassFact = byName.get(key) || {
+      const known = byName.get(key);
+      const fact: CPlusPlusClassFact = known ? owned(key, known) : {
         name,
         lang: "c++",
         fields: [],
@@ -2077,6 +2050,91 @@ export class Radare2Client implements Radare2Interface {
     const facts = [...byName.values()];
     this.cache.classFacts = facts;
     return facts;
+  }
+
+  /**
+   * Class facts of the loaded binary from `icj` alone, kept with the loader
+   * tables: building them walked every method of a large dex per function.
+   */
+  private loaderClassFacts(): Map<string, CPlusPlusClassFact> {
+    const binary = this.cache.binary;
+    if (binary.classFacts) return binary.classFacts;
+    const raw = this.cmdJson("icj");
+    const byName = new Map<string, CPlusPlusClassFact>();
+    // fields by name and methods by address of each fact: a class of a big
+    // dex has a thousand methods, and searching its list for each was quadratic
+    const fieldsOf = new Map<CPlusPlusClassFact, Map<string, any>>();
+    const methodsOf = new Map<CPlusPlusClassFact, Map<number, any>>();
+    for (const cls of Array.isArray(raw) ? raw : []) {
+      const rawName = String(cls?.classname || "");
+      if (!rawName) continue;
+      // "basics.Counter" and the objc duplicate "Counter" are one class.
+      const key = rawName.split(".").pop()!;
+      const fact: CPlusPlusClassFact = byName.get(key) ||
+        {
+          name: rawName,
+          lang: cls?.lang,
+          fields: [],
+          methods: [],
+          bases: [],
+          vtables: [],
+        };
+      if (rawName.includes(".")) fact.name = rawName;
+      if (cls?.lang && cls.lang !== "objc") fact.lang = cls.lang;
+      for (const f of cls?.fields || []) {
+        if (typeof f?.name !== "string" || f.name === "isa") continue;
+        let fields = fieldsOf.get(fact);
+        if (!fields) fieldsOf.set(fact, fields = new Map());
+        const existing = fields.get(f.name);
+        const entry: { name: string; type?: string; offset?: number } =
+          existing ?? { name: f.name };
+        if (!existing) {
+          fact.fields.push(entry);
+          fields.set(f.name, entry);
+        }
+        if (typeof f.type === "string" && f.type !== "?") {
+          entry.type = entry.type ?? f.type;
+        }
+        if (Number.isSafeInteger(f.offset) && f.offset >= 0) {
+          entry.offset = entry.offset ?? f.offset;
+        }
+      }
+      for (const m of cls?.methods || []) {
+        if (typeof m?.name !== "string" || typeof m?.addr !== "number") {
+          continue;
+        }
+        const parsed = parseCPlusPlusSignature(m.name, rawName);
+        const flags = this.stringFlags(m.flags);
+        const entry: CPlusPlusFunctionFact = {
+          addr: m.addr,
+          signature: parsed?.signature || m.name,
+          name: parsed?.name || m.name,
+          qualifiedName: parsed?.qualifiedName || `${rawName}::${m.name}`,
+          owner: rawName,
+          parameterTypes: parsed?.parameterTypes || [],
+          flags,
+          rawName: typeof m.rawname === "string" ? m.rawname : undefined,
+          flagName: typeof m.flag === "string" ? m.flag : undefined,
+          isConstructor: parsed?.isConstructor || flags.includes("constructor"),
+          isDestructor: parsed?.isDestructor ||
+            flags.some((flag) => flag.includes("destructor")),
+          isConst: parsed?.isConst || flags.includes("const"),
+          isStatic: flags.includes("static"),
+          isVirtual: false,
+        };
+        let methods = methodsOf.get(fact);
+        if (!methods) methodsOf.set(fact, methods = new Map());
+        const existing = methods.get(m.addr);
+        if (existing) Object.assign(existing, entry);
+        else {
+          fact.methods.push(entry);
+          methods.set(m.addr, entry);
+        }
+      }
+      byName.set(key, fact);
+    }
+    binary.classFacts = byName;
+    return byName;
   }
 
   /** Exact demangler/RTTI-backed C++ function fact at a code address. */
