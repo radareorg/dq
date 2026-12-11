@@ -1022,6 +1022,18 @@ export class EsilParser {
         continue;
       }
 
+      // ROT moves the third value to the top: [a, b, c] -> [b, c, a].
+      if (tk === "ROT") {
+        const c = this.popValue(stack), b = this.popValue(stack);
+        const a = this.popValue(stack);
+        if (!a || !b || !c) {
+          throw new Error("ESIL parse error: ROT requires 3 operands");
+        }
+        stack.push(b, c, a);
+        i++;
+        continue;
+      }
+
       // NUM evaluates a lazy register token now, before later writes.
       if (tk === "NUM") {
         const value = this.popValue(stack);
