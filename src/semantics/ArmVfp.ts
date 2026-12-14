@@ -95,6 +95,14 @@ export function recoverArmVfpValues(
   const fromBits = (value: ExprNode, bits: number): ExprNode => {
     const type = floatType(bits);
     if (isFloat(value)) return value;
+    if (
+      aarch64 && value instanceof BinaryExpr && value.floating &&
+      ["+", "-", "*", "/"].includes(value.op)
+    ) {
+      // `fadd d0, d0, d2` is ESIL `d2,d0,F+`: already a floating value.
+      value.typeInfo = type;
+      return value;
+    }
     if (value instanceof VarRefExpr && registers.has(value.name)) {
       return new VarRefExpr(value.addrRange, value.name, type);
     }

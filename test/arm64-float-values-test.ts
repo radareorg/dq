@@ -72,6 +72,14 @@ const convert = new AssignmentNode(
     new ConstExpr(r, 64),
   ]),
 );
+const sum = new BinaryExpr(
+  r,
+  "+" as any,
+  new VarRefExpr(r, "d0"),
+  new VarRefExpr(r, "d2"),
+);
+sum.floating = true;
+const add = new AssignmentNode(r, new VarRefExpr(r, "d0"), sum);
 const fn = new FunctionNode(
   r,
   "f",
@@ -84,7 +92,7 @@ const fn = new FunctionNode(
       { name: "arg3", type: { name: "double" } },
     ],
   } as any,
-  new BlockNode(r, [select, convert, divide, max]),
+  new BlockNode(r, [select, convert, divide, max, add]),
 );
 recoverArmVfpValues(fn, true);
 
@@ -108,6 +116,10 @@ assert(
   "scvtf result is a single cast, not a double cast of a double",
   convert.value instanceof CastExpr &&
     !(convert.value.expr instanceof CastExpr),
+);
+assert(
+  "fadd result stored to a d register is not reinterpreted as bits",
+  add.value === sum && sum.typeInfo?.name === "double",
 );
 assert(
   "Swift spells C float types natively",
