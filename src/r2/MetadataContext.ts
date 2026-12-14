@@ -27,6 +27,7 @@ class BinaryMetadataCache {
   classFacts?: Map<string, CPlusPlusClassFact>;
   goBinary?: boolean;
   relocNames?: Map<number, string>;
+  classMethodAddrs?: Set<number>;
   rawSymbols?: { vaddr: number; size: number; name: string }[] | null;
   rawSymbolIndex?: { first: Map<number, number>; next: Int32Array };
   rawSymbolsSized?: boolean;
@@ -54,6 +55,7 @@ function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
   kept.classFacts = from.classFacts;
   kept.goBinary = from.goBinary;
   kept.relocNames = from.relocNames;
+  kept.classMethodAddrs = from.classMethodAddrs;
   kept.rawSymbols = from.rawSymbols;
   kept.rawSymbolIndex = from.rawSymbolIndex;
   kept.rawSymbolsSized = from.rawSymbolsSized;
@@ -138,6 +140,7 @@ class MetadataCache {
   functionVars = new Map<number, any[]>();
   stringByName = new Map<string, string | undefined>();
   commentsByAddress?: Map<number, string>;
+  classMethodAddrs?: Set<number>;
   functionComments = new Map<number, Map<number, string>>();
   commentAt = new Map<number, string | undefined>();
   namedTypeSizes?: ReadonlyMap<string, number>;

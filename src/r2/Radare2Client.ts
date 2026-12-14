@@ -2633,9 +2633,20 @@ export class Radare2Client implements Radare2Interface {
 
   private isSwiftMethod(addr: number): boolean {
     if (this.getBinLang() !== "swift") return false;
-    return this.getClassFacts().some((cls) =>
-      cls.methods.some((m) => m.addr === addr)
+    // the loader classes keep their method set with the binary; only facts
+    // the analysis made or copied are walked per call
+    const loaded = this.loaderClassFacts();
+    const binary = this.cache.binary;
+    binary.classMethodAddrs ??= new Set(
+      [...loaded.values()].flatMap((cls) => cls.methods.map((m) => m.addr)),
     );
+    if (binary.classMethodAddrs.has(addr)) return true;
+    const own = new Set(loaded.values());
+    this.cache.classMethodAddrs ??= new Set(
+      this.getClassFacts().filter((cls) => !own.has(cls))
+        .flatMap((cls) => cls.methods.map((m) => m.addr)),
+    );
+    return this.cache.classMethodAddrs.has(addr);
   }
 
   /**
