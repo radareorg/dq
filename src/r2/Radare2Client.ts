@@ -192,12 +192,21 @@ export function stringSymbolFor(value: string): string {
 
 /** Symbols that may name a C++ function: classed or with a C++ mangling. */
 function isCPlusPlusSymbol(symbol: any): boolean {
+  const raw = String(symbol?.rawname || symbol?.name || "");
+  // Swift symbols carry a class too, but their demangled names only look
+  // like C++ signatures
+  if (isSwiftMangled(raw)) return false;
   // a symbol with a class needs no name test: on a dex every symbol has
   // one, and cleaning 200k names first cost 1.7 s on the first call
   if (symbol?.classname) return true;
-  const raw = String(symbol?.rawname || symbol?.name || "")
-    .replace(/^(?:sym\.imp\.|sym\.|imp\.)/, "");
-  return /^_+Z/.test(raw) || raw.startsWith("?");
+  const name = raw.replace(/^(?:sym\.imp\.|sym\.|imp\.)/, "");
+  return /^_+Z/.test(name) || name.startsWith("?");
+}
+
+/** A Swift mangled symbol name (`$s`, `$S` or the older `_T0` prefix). */
+function isSwiftMangled(raw: string): boolean {
+  const name = raw.replace(/^(?:sym\.imp\.|sym\.|imp\.)/, "");
+  return /^_?(?:\$s|\$S|_T0)/.test(name);
 }
 
 /** Numeric address queries must never contain a sign, fraction or rounded bits. */
@@ -2367,11 +2376,14 @@ export class Radare2Client implements Radare2Interface {
       if (names?.length === 0) return undefined;
       const first = names && this.firstSymbolAt(addr);
       if (first && isCPlusPlusSymbol(first)) return first;
-      // the function-start symbols r2 adds after the named one carry no
-      // class or mangling, so they never name a C++ function
+      // Swift symbols, plain C symbols and the function-start symbols r2
+      // adds after the named one never name a C++ function
       if (
         first &&
-        names!.slice(1).every((name) => /^func\.[0-9a-f]+$/.test(name))
+        names!.slice(1).every((name) =>
+          isSwiftMangled(name) || /^func\.[0-9a-f]+$/.test(name) ||
+          /^_+[^_Z]/.test(name)
+        )
       ) return undefined;
     }
     return this.cPlusPlusSymbols().get(addr);

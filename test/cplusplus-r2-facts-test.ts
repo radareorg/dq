@@ -106,6 +106,12 @@ const commands: string[] = [];
     if (key === "isj") {
       return JSON.stringify([
         {
+          vaddr: 0x1500,
+          name: "_$s6Digues9NightRuleV7isNight6minuteSbSi_tF",
+          demname: "Digues.NightRule.isNight(minute: Swift.Int) -> Swift.Bool",
+          classname: "Digues.NightRule",
+        },
+        {
           vaddr: 0x1400,
           name: "imp._Znaj",
           flagname: "sym.imp.operator_new___unsigned_int_",
@@ -160,6 +166,11 @@ function assert(name: string, ok: boolean): void {
 }
 
 const client = new Radare2Client();
+assert(
+  "Swift symbols with a class are not C++ functions",
+  client.getCPlusPlusFunctionAt(0x1500) === undefined &&
+    client.findCPlusPlusFunction("Digues.NightRule.isNight") === undefined,
+);
 const allocation = client.getCPlusPlusFunctionAt(0x1400);
 assert(
   "ELF imports with imp-prefixed mangled names retain C++ facts",
