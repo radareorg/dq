@@ -403,6 +403,9 @@ export interface Radare2Interface {
 
   getCommentMap?(): ReadonlyMap<number, string>;
 
+  /** Comments inside the function at `addr` (`CCfj`). */
+  getFunctionCommentMap?(addr: number): ReadonlyMap<number, string>;
+
   /**
    * Fetch function type metadata via 'tfj' (JSON) or raw C via 'tfc'.
    */

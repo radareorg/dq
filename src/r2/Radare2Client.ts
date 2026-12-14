@@ -164,6 +164,21 @@ function copyClassFact(fact: CPlusPlusClassFact): CPlusPlusClassFact {
   };
 }
 
+/**
+ * radare2 has used both addr/comment and offset/name spellings for the
+ * comment JSON commands. Normalize the transport shape at the client boundary.
+ */
+function commentRows(result: unknown): { addr: number; comment: string }[] {
+  if (!Array.isArray(result)) return [];
+  return result.flatMap((entry: any) => {
+    const addr = Number(entry?.addr ?? entry?.offset);
+    const comment = entry?.comment ?? entry?.name;
+    return Number.isFinite(addr) && typeof comment === "string"
+      ? [{ addr, comment }]
+      : [];
+  });
+}
+
 /** Numeric address queries must never contain a sign, fraction or rounded bits. */
 function isAddress(addr: number): boolean {
   return Number.isSafeInteger(addr) && addr >= 0;
@@ -632,7 +647,7 @@ export class Radare2Client implements Radare2Interface {
 
   setComment(addr: number, text: string): void {
     // CCu itself preserves an existing comment containing the supplied text.
-    if (this.getCommentMap().get(addr)?.includes(text)) return;
+    if (this.getCommentAt(addr)?.includes(text)) return;
     this.updateMetadata(
       `CCu base64:${encodeBase64(text)} @ 0x${addr.toString(16)}`,
       [],
@@ -1037,8 +1052,7 @@ export class Radare2Client implements Radare2Interface {
     // than CIL. r2unity attaches the exact managed signature as a Method:
     // comment at every recovered method pointer.
     if (!result) {
-      const comment = this.getComments().find((entry) => entry.addr === addr);
-      result = csharpMethodSignatureFromComment(comment?.comment);
+      result = csharpMethodSignatureFromComment(this.getCommentAt(addr));
     }
     cache.set(addr, result);
     return result;
@@ -3299,21 +3313,46 @@ export class Radare2Client implements Radare2Interface {
   getComments(): { addr: number; comment: string }[] {
     if (this.cache.comments) return this.cache.comments;
     this.log.info("Fetching comments: CCj");
-    const result = this.cmdJson("CCj");
-    if (!result || !Array.isArray(result)) {
-      return [];
-    }
-    // radare2 has used both addr/comment and offset/name spellings for this
-    // JSON command. Normalize the transport shape at the client boundary.
-    const comments = result.flatMap((entry: any) => {
-      const addr = Number(entry?.addr ?? entry?.offset);
-      const comment = entry?.comment ?? entry?.name;
-      return Number.isFinite(addr) && typeof comment === "string"
-        ? [{ addr, comment }]
-        : [];
-    });
+    const comments = commentRows(this.cmdJson("CCj"));
     this.cache.comments = comments;
     return comments;
+  }
+
+  /**
+   * Comments inside the function at `addr` (`CCfj`): a large binary can
+   * carry hundreds of thousands of comments, too many to list per function.
+   */
+  getFunctionCommentMap(addr: number): ReadonlyMap<number, string> {
+    if (this.cache.commentsByAddress) return this.cache.commentsByAddress;
+    // CCfj picks the first function containing addr: list them all when
+    // none or several functions do
+    const rows = this.functionInfoAt(addr);
+    if (rows.length !== 1 || rows[0]?.addr !== addr) {
+      return this.getCommentMap();
+    }
+    const cache = this.cache.functionComments;
+    let map = cache.get(addr);
+    if (!map) {
+      const rows = commentRows(this.cmdJson(`CCfj @ 0x${addr.toString(16)}`));
+      map = new Map(rows.map(({ addr, comment }) => [addr, comment]));
+      cache.set(addr, map);
+    }
+    return map;
+  }
+
+  /** The comment at `addr` (`CC.`), without listing every comment. */
+  getCommentAt(addr: number): string | undefined {
+    if (this.cache.commentsByAddress) {
+      return this.cache.commentsByAddress.get(addr);
+    }
+    if (!isAddress(addr)) return undefined;
+    const cache = this.cache.commentAt;
+    if (!cache.has(addr)) {
+      // CC. prints the comment and a newline, or nothing
+      const out = this.query(`CC. @ 0x${addr.toString(16)}`);
+      cache.set(addr, out ? out.replace(/\n$/, "") : undefined);
+    }
+    return cache.get(addr);
   }
 
   getCommentMap(): ReadonlyMap<number, string> {

@@ -375,7 +375,8 @@ export class IRBuilder {
     const cfg = xtensaLoops?.cfg ?? normalizedCfg;
 
     // 2) Fetch comments
-    const commentMap = this.r2.getCommentMap?.() ?? new Map(
+    const commentMap = this.r2.getFunctionCommentMap?.(addr) ??
+      this.r2.getCommentMap?.() ?? new Map(
       this.r2.getComments().map(({ addr, comment }) => [addr, comment]),
     );
 

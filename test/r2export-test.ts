@@ -151,6 +151,9 @@ const host = {
         state.comment ? [{ addr: 0x1000, comment: state.comment }] : [],
       );
     }
+    if (command === "CC. @ 0x1000") {
+      return state.comment ? state.comment + "\n" : "";
+    }
     if (command.startsWith("fdj @ ")) {
       return JSON.stringify({ addr: 0x1000, name: state.name });
     }

@@ -118,6 +118,8 @@ class MetadataCache {
     Array<{ vaddr: number; string: string; size?: number; length?: number }>
   >;
   commentsByAddress?: Map<number, string>;
+  functionComments = new Map<number, Map<number, string>>();
+  commentAt = new Map<number, string | undefined>();
   namedTypeSizes?: ReadonlyMap<string, number>;
   structLayouts?: StructLayouts;
 }
