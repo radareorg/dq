@@ -1,6 +1,7 @@
 # Double arithmetic (x*1.5 + 2.0, then /3.0) with printf %f. FP conversion
 # and arithmetic ESIL ops lift to plain operators, and double constants
-# are decoded to their readable value in a comment.
+# are decoded to their readable value (a literal on arm64, a comment
+# elsewhere).
 program: float-math.c
 cflags: [-O1, -ffp-contract=off]
 checks:
@@ -8,6 +9,8 @@ checks:
   - lacks: "D2F"
   - lacks: "D2I"
   - lacks-match: unlifted
-  - matches: '/\*\s*1\.5\s*\*/'
-  - matches: '/\*\s*2\.0\s*\*/'
-  - matches: '/\*\s*3\.0\s*\*/'
+  - matches: '\b1\.5\b'
+  - matches: '\b2\.0\b'
+  - matches: '\b3\.0\b'
+  - lacks: "4609434218613702656" # raw bits of 1.5
+    on: arm64
