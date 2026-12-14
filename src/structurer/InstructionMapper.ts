@@ -1492,7 +1492,13 @@ export class InstructionMapper {
           ? this.preSubtractionOperand(cmp.left, prev)
           : this.cmpOperandExpr(cmp.left, prev);
         right = rightValue !== undefined
-          ? new ConstExpr([prev.addr, prev.endAddr], rightValue as any)
+          ? new ConstExpr(
+            [prev.addr, prev.endAddr],
+            // Past 2^53 only the operand's bigint is exact.
+            (cmp.right instanceof IRConstant
+              ? cmp.right.value
+              : rightValue) as any,
+          )
           : cmp.writesResult
           ? this.preSubtractionOperand(cmp.right, prev)
           : this.cmpOperandExpr(cmp.right, prev);

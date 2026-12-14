@@ -51,7 +51,10 @@ export class DisassemblyParser {
       mnemonicToIROpcode(mnemonic);
 
     const displayOperands = this.parseOperands(fallbackParts.operands);
-    const structuredOperands = this.parseStructuredOperands(opJson.opex);
+    const structuredOperands = this.parseStructuredOperands(
+      opJson.opex,
+      String(opJson.disasm ?? opJson.opcode ?? ""),
+    );
     // Prefer r2's structured opex operands for every opcode; the comma-split
     // of display text shreds memory operands like "[rbp + rcx*4]" and is only
     // kept as a low-confidence fallback when opex is absent or malformed
@@ -149,23 +152,28 @@ export class DisassemblyParser {
     return isCompareBranchMnemonic(mnemonic) ? mnemonic : undefined;
   }
 
-  private parseStructuredOperands(opex: any): IROperand[] {
+  private parseStructuredOperands(opex: any, text = ""): IROperand[] {
     if (!Array.isArray(opex?.operands)) return [];
     return opex.operands
-      .map((operand: any) => this.parseStructuredOperand(operand))
+      .map((operand: any) => this.parseStructuredOperand(operand, text))
       .filter((operand: IROperand | undefined): operand is IROperand =>
         operand !== undefined
       );
   }
 
-  private parseStructuredOperand(operand: any): IROperand | undefined {
+  private parseStructuredOperand(
+    operand: any,
+    text = "",
+  ): IROperand | undefined {
     if (!operand || typeof operand !== "object") return undefined;
     switch (operand.type) {
       case "reg":
         return this.registerOperand(operand.value);
       case "imm": {
         const value = this.numericValue(operand.value);
-        return value === undefined ? undefined : new IRConstant(value, 64);
+        return value === undefined
+          ? undefined
+          : new IRConstant(this.exactImmediate(value, text), 64);
       }
       case "mem":
         return this.memoryOperand(operand);
@@ -258,6 +266,25 @@ export class DisassemblyParser {
   private registerOperand(value: unknown): IRRegister | undefined {
     if (typeof value !== "string" || value.length === 0) return undefined;
     return new IRRegister(value, this.arch.registerBitWidth(value));
+  }
+
+  /**
+   * JSON numbers past 2^53 lose their low bits (`tst x1, 0x2000000000000000`
+   * reads back as 2305843009213694000). The disassembly text keeps the exact
+   * literal: use it when it rounds to the same double.
+   */
+  private exactImmediate(value: number, text: string): number | bigint {
+    if (Number.isSafeInteger(value)) return value;
+    for (const token of text.match(/-?(?:0x[0-9a-f]+|\d+)/gi) ?? []) {
+      const negative = token.startsWith("-");
+      const exact = BigInt(negative ? token.slice(1) : token);
+      const signed = negative ? -exact : exact;
+      if (Number(signed) === value) return signed;
+      if (Number(BigInt.asIntN(64, signed)) === value) {
+        return BigInt.asIntN(64, signed);
+      }
+    }
+    return value;
   }
 
   private numericValue(value: unknown): number | undefined {
