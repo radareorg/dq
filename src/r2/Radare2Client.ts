@@ -2203,66 +2203,102 @@ export class Radare2Client implements Radare2Interface {
   /** Exact demangler/RTTI-backed C++ function fact at a code address. */
   getCPlusPlusFunctionAt(addr: number): CPlusPlusFunctionFact | undefined {
     if (!isAddress(addr)) return undefined;
+    return this.cPlusPlusMethods().get(addr) ??
+      this.cPlusPlusSymbolFunctions().get(addr);
+  }
+
+  /** C++ methods of the class facts, which analysis can change. */
+  private cPlusPlusMethods(): Map<number, CPlusPlusFunctionFact> {
     if (!this.cache.cPlusPlusFunctions) {
       const functions = new Map<number, CPlusPlusFunctionFact>();
       for (const cls of this.getClassFacts()) {
         if (cls.lang !== "c++") continue;
         for (const method of cls.methods) functions.set(method.addr, method);
       }
-      for (const [symbolAddr, symbol] of this.cPlusPlusSymbols()) {
-        if (functions.has(symbolAddr)) continue;
-        const signature = symbol?.demname || symbol?.realname;
-        const owner = typeof symbol?.classname === "string"
-          ? symbol.classname
-          : undefined;
-        const parsed = parseCPlusPlusSignature(signature, owner);
-        if (!parsed) continue;
-        const flags = this.stringFlags(symbol?.flags);
-        functions.set(symbolAddr, {
-          addr: symbolAddr,
-          ...parsed,
-          flags,
-          rawName: typeof symbol?.rawname === "string"
-            ? symbol.rawname
-            : undefined,
-          flagName: typeof symbol?.flagname === "string"
-            ? symbol.flagname
-            : undefined,
-          isConstructor: parsed.isConstructor || flags.includes("constructor"),
-          isDestructor: parsed.isDestructor ||
-            flags.some((flag) => flag.includes("destructor")),
-          isStatic: flags.includes("static"),
-          isVirtual: false,
-        });
-      }
       this.cache.cPlusPlusFunctions = functions;
     }
-    return this.cache.cPlusPlusFunctions.get(addr);
+    return this.cache.cPlusPlusFunctions;
+  }
+
+  /**
+   * Functions parsed from demangled C++ symbols: loader facts, kept with the
+   * binary since parsing every signature per call cost a third of a second.
+   */
+  private cPlusPlusSymbolFunctions(): Map<number, CPlusPlusFunctionFact> {
+    const binary = this.cache.binary;
+    if (binary.cPlusPlusSymbolFunctions) {
+      return binary.cPlusPlusSymbolFunctions;
+    }
+    const functions = new Map<number, CPlusPlusFunctionFact>();
+    for (const [symbolAddr, symbol] of this.cPlusPlusSymbols()) {
+      const signature = symbol?.demname || symbol?.realname;
+      const owner = typeof symbol?.classname === "string"
+        ? symbol.classname
+        : undefined;
+      const parsed = parseCPlusPlusSignature(signature, owner);
+      if (!parsed) continue;
+      const flags = this.stringFlags(symbol?.flags);
+      functions.set(symbolAddr, {
+        addr: symbolAddr,
+        ...parsed,
+        flags,
+        rawName: typeof symbol?.rawname === "string"
+          ? symbol.rawname
+          : undefined,
+        flagName: typeof symbol?.flagname === "string"
+          ? symbol.flagname
+          : undefined,
+        isConstructor: parsed.isConstructor || flags.includes("constructor"),
+        isDestructor: parsed.isDestructor ||
+          flags.some((flag) => flag.includes("destructor")),
+        isStatic: flags.includes("static"),
+        isVirtual: false,
+      });
+    }
+    return binary.cPlusPlusSymbolFunctions = functions;
+  }
+
+  /** Lookup keys of a C++ function, in the order the first one wins. */
+  private cPlusPlusKeys(method: CPlusPlusFunctionFact): string[] {
+    return [
+      method.qualifiedName,
+      method.signature,
+      method.flagName,
+      method.rawName,
+    ].flatMap((candidate) =>
+      typeof candidate === "string" ? [this.cPlusPlusLookupKey(candidate)] : []
+    );
   }
 
   findCPlusPlusFunction(name: string): CPlusPlusFunctionFact | undefined {
-    this.getCPlusPlusFunctionAt(Number.NaN);
+    const methods = this.cPlusPlusMethods();
     if (!this.cache.cPlusPlusFunctionsByName) {
       const byName = new Map<string, CPlusPlusFunctionFact>();
-      for (const method of this.cache.cPlusPlusFunctions!.values()) {
-        for (
-          const candidate of [
-            method.qualifiedName,
-            method.signature,
-            method.flagName,
-            method.rawName,
-          ]
-        ) {
-          if (typeof candidate !== "string") continue;
-          const key = this.cPlusPlusLookupKey(candidate);
+      for (const method of methods.values()) {
+        for (const key of this.cPlusPlusKeys(method)) {
           if (!byName.has(key)) byName.set(key, method);
         }
       }
       this.cache.cPlusPlusFunctionsByName = byName;
     }
-    return this.cache.cPlusPlusFunctionsByName.get(
-      this.cPlusPlusLookupKey(name),
-    );
+    const binary = this.cache.binary;
+    if (!binary.cPlusPlusSymbolFunctionsByName) {
+      const byName = new Map<string, CPlusPlusFunctionFact[]>();
+      for (const method of this.cPlusPlusSymbolFunctions().values()) {
+        for (const key of this.cPlusPlusKeys(method)) {
+          const list = byName.get(key);
+          if (!list) byName.set(key, [method]);
+          else if (list[list.length - 1] !== method) list.push(method);
+        }
+      }
+      binary.cPlusPlusSymbolFunctionsByName = byName;
+    }
+    const key = this.cPlusPlusLookupKey(name);
+    // a class method owns its address and wins over any symbol
+    return this.cache.cPlusPlusFunctionsByName.get(key) ??
+      binary.cPlusPlusSymbolFunctionsByName.get(key)?.find((method) =>
+        !methods.has(method.addr)
+      );
   }
 
   private cPlusPlusLookupKey(name: string): string {

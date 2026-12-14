@@ -27,6 +27,8 @@ class BinaryMetadataCache {
   classFacts?: Map<string, CPlusPlusClassFact>;
   goBinary?: boolean;
   relocNames?: Map<number, string>;
+  cPlusPlusSymbolFunctions?: Map<number, CPlusPlusFunctionFact>;
+  cPlusPlusSymbolFunctionsByName?: Map<string, CPlusPlusFunctionFact[]>;
   stringsByAddress?: Map<number, any[]>;
   stringIndexAt?: Map<number, number[]>;
   stringSymbols?: Map<string, number>;
@@ -47,6 +49,8 @@ function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
   kept.classFacts = from.classFacts;
   kept.goBinary = from.goBinary;
   kept.relocNames = from.relocNames;
+  kept.cPlusPlusSymbolFunctions = from.cPlusPlusSymbolFunctions;
+  kept.cPlusPlusSymbolFunctionsByName = from.cPlusPlusSymbolFunctionsByName;
   kept.stringsByAddress = from.stringsByAddress;
   kept.stringIndexAt = from.stringIndexAt;
   kept.stringSymbols = from.stringSymbols;
