@@ -463,6 +463,7 @@ export class IRInstruction {
   fail?: number;
   sourceStatement?: AstNode;
   sourceReturn?: ExprNode;
+  sourceCondition?: ExprNode;
   readonly id: string;
   // optional original mnemonic string from disassembly (lowercased)
   public mnemonic?: string;

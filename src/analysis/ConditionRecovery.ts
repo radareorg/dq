@@ -62,14 +62,15 @@ export class ConditionRecovery {
       };
     }
 
-    const cilCondition = (branch as any).cilCondition;
-    if (cilCondition instanceof BinaryExpr) {
+    const sourceCondition = branch.sourceCondition ??
+      (branch as any).cilCondition;
+    if (sourceCondition instanceof BinaryExpr) {
       return {
         branch,
         branchIdx,
         cmp: branch,
         cmpIdx: branchIdx,
-        condition: cilCondition,
+        condition: sourceCondition,
         trueTarget: this.branchTarget(branch),
         falseTarget: this.fallthroughTarget(branch, this.insts[branchIdx + 1]),
       };

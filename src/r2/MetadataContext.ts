@@ -58,6 +58,7 @@ class MetadataCache {
   machOReadOnly?: import("./MachOReadOnly.ts").ReadOnlyRange[];
   bpfBinary?: boolean;
   dexStringCache = new Map<number, string | undefined>();
+  javaClassLoaded = false;
   javaMethodCache = new Map<number, string | undefined>();
   csharpMethodCache = new Map<number, string | undefined>();
   exceptionHandlers?: ExceptionHandlerInfo[];

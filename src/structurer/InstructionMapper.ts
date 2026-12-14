@@ -309,24 +309,14 @@ export class InstructionMapper {
       if (syscall) return syscall;
     }
 
-    // A CIL conditional branch also pops its tested value. Its ESIL therefore
-    // has two top-level effects (the conditional PC write and the stack
-    // adjustment), and the generic single-expression path can otherwise see
-    // only the latter. CilStackRecovery has already reconstructed the typed
-    // source condition from the verified evaluation stack; keep that branch
-    // explicit for CFG structuring.
-    const cilCondition = (inst as any).cilCondition;
-    const cilJump = (inst as any).jump;
+    // Managed branches consume their condition from the operand stack.
+    const condition = inst.sourceCondition ?? (inst as any).cilCondition;
     if (
-      inst.opcode === IROpcode.CJmp && cilCondition instanceof BinaryExpr &&
-      typeof cilJump === "number" && Number.isFinite(cilJump)
+      inst.opcode === IROpcode.CJmp && condition instanceof BinaryExpr &&
+      typeof inst.jump === "number" && Number.isFinite(inst.jump)
     ) {
-      const gotoNode = new GotoNode(range, cilJump);
-      return new IfNode(
-        range,
-        cilCondition,
-        new BlockNode(range, [gotoNode]),
-      );
+      const gotoNode = new GotoNode(range, inst.jump);
+      return new IfNode(range, condition, new BlockNode(range, [gotoNode]));
     }
 
     // Direct call

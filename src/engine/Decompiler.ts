@@ -51,6 +51,7 @@ import { recoverArmVfpValues } from "../semantics/ArmVfp.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { recoverAddressSemantics } from "../analysis/AddressRecovery.ts";
 import { DeadCodeElimPass } from "../passes/DeadCodeElimPass.ts";
+import { recoverJvmStack } from "../analysis/JvmStackRecovery.ts";
 import { CilStackRecovery } from "../analysis/CilStackRecovery.ts";
 import {
   recoverCPlusPlusRuntimeSemantics,
@@ -143,6 +144,12 @@ function transformFunction(
     log.debug("Skipping ReachingDefs analysis");
   }
   recoverAddressSemantics(irFn, arch, snapshots);
+  if (
+    (lang === "java" || lang === "kotlin") &&
+    /^java(?:\s|$)/i.test(r2Client.getBinLang?.() ?? "")
+  ) {
+    recoverJvmStack(irFn);
+  }
   if (lang === "csharp") {
     // Decode CIL stack/local facts before generic loop recovery so ESIL's
     // interpreter-sp bookkeeping cannot be mistaken for a source iterator.

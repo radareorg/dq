@@ -959,7 +959,29 @@ export class Radare2Client implements Radare2Interface {
     const cache = this.cache.javaMethodCache;
     if (cache.has(addr)) return cache.get(addr);
 
-    if (!/^(?:dalvik|java)$/.test(this.getBinLang())) {
+    const lang = this.getBinLang();
+    if (/^java(?:\s|$)/i.test(lang) && !this.cache.javaClassLoaded) {
+      this.cache.javaClassLoaded = true;
+      // JVM symbols omit descriptors. Use the declaration at the code
+      // address, which also disambiguates overloads and constructors.
+      try {
+        const cls = this.cmdJson("java prototypes j");
+        if (typeof cls?.name === "string" && Array.isArray(cls.methods)) {
+          for (const m of cls.methods) {
+            if (
+              !isAddress(m?.addr) || typeof m.name !== "string" ||
+              typeof m.signature !== "string"
+            ) continue;
+            const raw = "L" + cls.name + ";.method." + m.name + m.signature;
+            if (parseJavaMethodDescriptor(raw)) cache.set(m.addr, raw);
+          }
+        }
+      } catch (e) {
+        this.log.debug(`Java class metadata unavailable: ${e}`);
+      }
+      if (cache.has(addr)) return cache.get(addr);
+    }
+    if (!/^(?:dalvik|java)$/.test(lang)) {
       cache.set(addr, undefined);
       return undefined;
     }
