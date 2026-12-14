@@ -61,4 +61,17 @@ assert(
   "ROUND is a libm call",
   /\bround\(/.test(text(round)) && !/ROUND/.test(text(round)),
 );
+const parser64 = new EsilParser(
+  new Map([["d0", 64], ["d1", 64], ["d2", 64], ["d3", 64]]),
+);
+const fmsub = parser64.liftAll(
+  "64,DUP,d3,F2D,64,d2,F2D,64,d1,F2D,-F,F*+,D2F,d0,=,0,v0h,=",
+);
+assert(
+  "fmsub lifts F*+ and -F as d3 + (-d1 * d2)",
+  fmsub.complete &&
+    /\(\(\(-F2D\(d1, 64\)\) F\* F2D\(d2, 64\)\) F\+ F2D\(d3, 64\)\)/.test(
+      fmsub.effects[0].toString(),
+    ),
+);
 console.log("float-conversion: all assertions passed");

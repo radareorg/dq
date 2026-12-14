@@ -1345,6 +1345,29 @@ export class EsilParser {
       "F>": BinaryOperator.Gt,
       "F>=": BinaryOperator.Ge,
     };
+    // fma(m, n, a): r2 pops the factors first, then the addend.
+    if (tk === "F*+") {
+      const m = stack.pop(), n = stack.pop(), a = stack.pop();
+      if (!m || !n || !a) {
+        throw new Error(`ESIL parse error: ${tk} requires 3 operands`);
+      }
+      stack.push(
+        new BinaryOpExpression(
+          BinaryOperator.Add,
+          new BinaryOpExpression(BinaryOperator.Mul, m, n, undefined, true),
+          a,
+          undefined,
+          true,
+        ),
+      );
+      return true;
+    }
+    if (tk === "-F") {
+      const value = stack.pop();
+      if (!value) throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
+      stack.push(new UnaryOpExpression(UnaryOperator.Neg, value));
+      return true;
+    }
     if (tk in fpBinary) {
       // Same order as integer binary ops: first pop is the left operand
       // (dst), second is the right (src). r2 float ops compute dst OP src.
