@@ -1521,6 +1521,57 @@ export class PrologueEpilogueFilter {
     });
   }
 
+  /**
+   * Drop a register store that the next straight-line write of the same
+   * register replaces before any read: `adrp x8, page` leaves
+   * `x8 = &page_symbol` behind once `ldr x8, [x8, off]` resolved its absolute
+   * address. Only plain statements may sit in between; any control flow,
+   * call or mention of the register keeps the store.
+   */
+  removeOverwrittenRegisterStores(
+    stmts: AstNode[],
+    isRegister: (name: string) => boolean,
+  ): void {
+    if (this.preserveMachineState) return;
+    const plain = (node: AstNode) =>
+      (node.kind === AstKind.Assignment ||
+        node.kind === AstKind.VariableDecl) &&
+      !containsObservableEffect(node) && !containsStateBarrier(node);
+    forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        let name: string | undefined;
+        let value: AstNode | undefined;
+        if (stmt.kind === AstKind.Assignment) {
+          name = this.assignmentTargetName(stmt as AssignmentNode);
+          value = (stmt as AssignmentNode).value;
+        } else if (stmt.kind === AstKind.VariableDecl) {
+          name = (stmt as VariableDeclNode).name;
+          value = (stmt as VariableDeclNode).initializer;
+        }
+        if (!name || !value || !isRegister(name)) continue;
+        if (containsObservableEffect(value) || containsStateBarrier(value)) {
+          continue;
+        }
+        for (let j = i + 1; j < list.length; j++) {
+          const next = list[j];
+          if (
+            next.kind === AstKind.Assignment &&
+            this.assignmentTargetName(next as AssignmentNode) === name
+          ) {
+            const reads = new Set<string>();
+            this.collectReadNames(next, reads);
+            if (reads.has(name)) break;
+            if (stmt.kind === AstKind.Assignment) list.splice(i, 1);
+            else (stmt as VariableDeclNode).initializer = undefined;
+            break;
+          }
+          if (!plain(next) || this.nodeMentionsName(next, name)) break;
+        }
+      }
+    });
+  }
+
   /** True when `name` appears as a VarRef anywhere in the subtree. */
   private nodeMentionsName(node: AstNode | undefined, name: string): boolean {
     return someAst(

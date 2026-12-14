@@ -751,6 +751,10 @@ export class Structurer {
         reduced,
         (name) => this.callArgRecovery.isFlagRegister(name),
       );
+      this.prologueFilter.removeOverwrittenRegisterStores(
+        reduced,
+        (name) => this.callArgRecovery.archModel().isRegister(name),
+      );
     }
     this.astFixup.pruneUnusedDeclarations(reduced);
     this.trace("pruneUnusedDeclarations", reduced);
