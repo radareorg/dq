@@ -127,6 +127,7 @@ const METADATA_JSON = new Set([
   "CCj",
   "icj",
   "aclj",
+  "izj",
 ]);
 // icj lists the classes of the loaded binary (analysis-made ones come from
 // aclj): parsing it for every function cost seconds on a large dex
@@ -138,6 +139,7 @@ const BINARY_METADATA_JSON = new Set([
   "irj",
   "iwj",
   "icj",
+  "izj",
 ]);
 
 let session: MetadataContext | undefined;
@@ -177,6 +179,15 @@ function commentRows(result: unknown): { addr: number; comment: string }[] {
       ? [{ addr, comment }]
       : [];
   });
+}
+
+/** The `str.*` symbol r2 derives from a string's text. */
+export function stringSymbolFor(value: string): string {
+  const escaped = value
+    .replace(/\n/g, "_n")
+    .replace(/\r/g, "_r")
+    .replace(/\t/g, "_t");
+  return "str." + escaped.replace(/[^A-Za-z0-9]/g, "_");
 }
 
 /** Numeric address queries must never contain a sign, fraction or rounded bits. */
@@ -696,17 +707,20 @@ export class Radare2Client implements Radare2Interface {
       const functions = new Map<number, GoFunctionFact>();
       this.cache.goFunctions = functions;
       const symbols = this.cmdJson("isj");
-      const sections = this.cmdJson("iSj");
-      const go = this.getBinLang() === "go" ||
+      // loader facts alone: scanning every symbol per call cost a quarter
+      // second on a large binary
+      const binary = this.cache.binary;
+      binary.goBinary ??= this.getBinLang() === "go" ||
         (Array.isArray(symbols) &&
           symbols.some((s) => {
             const name: string = s?.name ?? "";
             return name.startsWith("runtime.morestack") ||
               name.startsWith("_runtime.morestack");
           })) ||
-        (Array.isArray(sections) &&
-          sections.some((s) => /(?:^|[._])gopclntab$/.test(s?.name ?? "")));
-      if (go) {
+        [this.cmdJson("iSj")].flat().some((s) =>
+          /(?:^|[._])gopclntab$/.test(s?.name ?? "")
+        );
+      if (binary.goBinary) {
         const data = this.cmdJson("a:gopclntab json");
         const abi0Addresses = new Set(
           (Array.isArray(symbols) ? symbols : []).filter((s) =>
@@ -2814,22 +2828,70 @@ export class Radare2Client implements Radare2Interface {
     return this.cache.strings = Array.isArray(strings) ? strings : [];
   }
 
+  /**
+   * The string a `str.*` name stands for, as the last string table entry
+   * either named so by its address (getNameAt) or whose r2-style symbol
+   * spells the name. Resolving the name to its flag replaces asking for the
+   * name of every string, thousands of commands on a large binary.
+   */
+  getStringByName(sym: string): string | undefined {
+    const cache = this.cache.stringByName;
+    if (cache.has(sym)) return cache.get(sym);
+    const strings = this.getStrings();
+    const symbols = this.cache.binary.stringSymbols ??= (() => {
+      const last = new Map<string, number>();
+      strings.forEach((entry, index) => {
+        if (typeof entry?.string === "string") {
+          last.set(stringSymbolFor(entry.string), index);
+        }
+      });
+      return last;
+    })();
+    let best = symbols.get(sym) ?? -1;
+    // ?v evaluates the name; the getNameAt check rejects any other reading
+    if (/^[^\s;|~@<>`"'!#]+$/.test(sym)) {
+      const addr = Number(this.query(`?v ${sym}`).trim());
+      if (isAddress(addr) && addr > 0 && this.getNameAt(addr) === sym) {
+        this.stringsByAddress();
+        for (const index of this.cache.binary.stringIndexAt?.get(addr) ?? []) {
+          if (index > best) best = index;
+        }
+      }
+    } else {
+      // names that cannot reach ?v whole: ask for each name like before
+      strings.forEach((entry, index) => {
+        if (index > best && this.getNameAt(entry.vaddr) === sym) best = index;
+      });
+    }
+    const result = best >= 0 ? strings[best].string : undefined;
+    cache.set(sym, result);
+    return result;
+  }
+
+  private stringsByAddress(): void {
+    if (this.cache.binary.stringsByAddress) return;
+    const byAddress = new Map<number, any[]>();
+    const indexes = new Map<number, number[]>();
+    this.getStrings().forEach((entry, index) => {
+      const entries = byAddress.get(entry.vaddr) ?? [];
+      entries.push(entry);
+      byAddress.set(entry.vaddr, entries);
+      const at = indexes.get(entry.vaddr) ?? [];
+      at.push(index);
+      indexes.set(entry.vaddr, at);
+    });
+    this.cache.binary.stringsByAddress = byAddress;
+    this.cache.binary.stringIndexAt = indexes;
+  }
+
   private stringsAt(addr: number): Array<{
     vaddr: number;
     string: string;
     size?: number;
     length?: number;
   }> {
-    if (!this.cache.stringsByAddress) {
-      const byAddress = new Map<number, any[]>();
-      for (const entry of this.getStrings()) {
-        const entries = byAddress.get(entry.vaddr) ?? [];
-        entries.push(entry);
-        byAddress.set(entry.vaddr, entries);
-      }
-      this.cache.stringsByAddress = byAddress;
-    }
-    return this.cache.stringsByAddress.get(addr) ?? [];
+    this.stringsByAddress();
+    return this.cache.binary.stringsByAddress!.get(addr) ?? [];
   }
 
   /** Get the string at a specific address (psj @ addr) or from cached strings. */
@@ -3157,7 +3219,7 @@ export class Radare2Client implements Radare2Interface {
    */
   getRelocNameAt(addr: number): string | undefined {
     if (!Number.isFinite(addr) || addr < 0) return undefined;
-    let cache = this.cache.relocNameCache;
+    let cache = this.cache.binary.relocNames;
     if (!cache) {
       cache = new Map<number, string>();
       const raw = this.cmdJson(`irj`);
@@ -3171,7 +3233,7 @@ export class Radare2Client implements Radare2Interface {
           if (!cache.has(vaddr)) cache.set(vaddr, `reloc.${name}`);
         }
       }
-      this.cache.relocNameCache = cache;
+      this.cache.binary.relocNames = cache;
     }
     return cache.get(addr);
   }
@@ -3237,6 +3299,12 @@ export class Radare2Client implements Radare2Interface {
     }
 
     // isj. can return a covering object; only its entry names this address.
+    // The full symbol index already holds every entry: isj. costs
+    // milliseconds per address on a large binary.
+    if (this.cache.binary.symbolNames) {
+      cache.set(addr, fallbackFlag);
+      return fallbackFlag;
+    }
     try {
       const sym = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
       const name = sym?.flagname || sym?.name;

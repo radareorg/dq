@@ -26,7 +26,7 @@ function session(label: string, wordBits: number) {
     cpp: false,
     runtimeAvailable: false,
     analyzed: true,
-    objects: "[{\"addr\":0}]",
+    objects: '[{"addr":0}]',
   };
   const pipe = {
     fload: (_path: string) => label,
@@ -87,7 +87,7 @@ function session(label: string, wordBits: number) {
           state.runtimeAvailable = true;
           state.wordBits = 40;
           return "";
-        case "obj;e io.va;e bin.demangle":
+        case "obj;e io.va;e bin.demangle;izc":
           return state.objects;
         case "aflc":
           return state.analyzed ? "2" : "0";
@@ -382,7 +382,7 @@ loader.context.beginInvocation();
 loaderClient.getClassFacts();
 // the first invocation has no stamp to compare with yet
 const keptLoader = loader.count("icj") === 2 && loader.count("aclj") === 3;
-loader.state.objects = "[{\"addr\":4096}]";
+loader.state.objects = '[{"addr":4096}]';
 loader.context.beginInvocation();
 loaderClient.getClassFacts();
 assert(

@@ -117,6 +117,8 @@ responses.set(
     { vaddr: 0x1001f2e2, size: 3, string: "__r" },
   ]),
 );
+// the string count is part of the loader stamp that keeps izj across calls
+responses.set("obj;e io.va;e bin.demangle;izc", "2");
 const packedStrings = new Radare2Client();
 assert(
   "explicit byte length selects an overlapping packed string",
@@ -125,4 +127,33 @@ assert(
 assert(
   "known zero byte length resolves as the empty string",
   packedStrings.getStringAt(0x1001e7d0, 0)?.string === "",
+);
+
+// -- getStringByName ---------------------------------------------------------
+
+responses.set(
+  "izj",
+  JSON.stringify([
+    { vaddr: 0x2000, string: "hello world" },
+    { vaddr: 0x3000, string: "flagged" },
+  ]),
+);
+responses.set("obj;e io.va;e bin.demangle;izc", "3");
+responses.set("?v str.custom", "0x3000");
+responses.set(
+  "fdj @ 0x3000",
+  JSON.stringify({ name: "str.custom", addr: 0x3000 }),
+);
+const named = new Radare2Client();
+assert(
+  "a str name resolves through the flag of that name",
+  named.getStringByName("str.custom") === "flagged",
+);
+assert(
+  "a str name resolves through the symbol r2 derives from the text",
+  named.getStringByName("str.hello_world") === "hello world",
+);
+assert(
+  "an unknown str name resolves to nothing",
+  named.getStringByName("str.missing") === undefined,
 );

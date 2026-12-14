@@ -851,6 +851,8 @@ export class ExprMapper {
   // Resolve a string literal by its symbol name using r2 string table and names
   private resolveStringByName(sym: string): string | undefined {
     if (!this.ctx.r2) return undefined;
+    const byName = (this.ctx.r2 as any).getStringByName;
+    if (typeof byName === "function") return byName.call(this.ctx.r2, sym);
     if (!this.strNameCache) {
       this.strNameCache = new Map<string, string>();
       try {

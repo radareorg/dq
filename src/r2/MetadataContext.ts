@@ -25,10 +25,15 @@ class BinaryMetadataCache {
   symbolNames?: Map<number, string> | null;
   cPlusPlusSymbols?: Map<number, any>;
   classFacts?: Map<string, CPlusPlusClassFact>;
+  goBinary?: boolean;
+  relocNames?: Map<number, string>;
+  stringsByAddress?: Map<number, any[]>;
+  stringIndexAt?: Map<number, number[]>;
+  stringSymbols?: Map<string, number>;
 }
 
 /** Loader output: fixed while the same bin objects stay loaded at the same addresses. */
-const LOADER_JSON = ["ij", "isj", "iSj", "irj", "iwj", "icj"];
+const LOADER_JSON = ["ij", "isj", "iSj", "irj", "iwj", "icj", "izj"];
 
 /** The tables of `from` that come from the loader alone, never register profiles or plugins. */
 function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
@@ -40,6 +45,11 @@ function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
   kept.symbolNames = from.symbolNames;
   kept.cPlusPlusSymbols = from.cPlusPlusSymbols;
   kept.classFacts = from.classFacts;
+  kept.goBinary = from.goBinary;
+  kept.relocNames = from.relocNames;
+  kept.stringsByAddress = from.stringsByAddress;
+  kept.stringIndexAt = from.stringIndexAt;
+  kept.stringSymbols = from.stringSymbols;
   return kept;
 }
 
@@ -92,7 +102,6 @@ class MetadataCache {
     end: number;
   }>;
   demangleCache = new Map<string, string | null>();
-  relocNameCache?: Map<number, string>;
   nameCache = new Map<number, string | null>();
   flagCache = new Map<number, any>();
   swiftSelfRegister?: string;
@@ -113,10 +122,7 @@ class MetadataCache {
   dartSigs: Map<number, string> | null = null;
   json = new Map<string, any>();
   functionVars = new Map<number, any[]>();
-  stringsByAddress?: Map<
-    number,
-    Array<{ vaddr: number; string: string; size?: number; length?: number }>
-  >;
+  stringByName = new Map<string, string | undefined>();
   commentsByAddress?: Map<number, string>;
   functionComments = new Map<number, Map<number, string>>();
   commentAt = new Map<number, string | undefined>();
@@ -162,7 +168,7 @@ export class MetadataContext {
   private sameBinary(): BinaryMetadataCache | undefined {
     let stamp: string | undefined;
     try {
-      stamp = this.pipe.cmd("obj;e io.va;e bin.demangle");
+      stamp = this.pipe.cmd("obj;e io.va;e bin.demangle;izc");
     } catch {
       stamp = undefined;
     }
