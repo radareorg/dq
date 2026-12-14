@@ -70,7 +70,12 @@ const FP_CONV_TOKENS = new Set([
   "D2F",
   "F2D",
   "D2D",
+  "U2D",
   "NAN",
+  "CEIL",
+  "FLOOR",
+  "ROUND",
+  "SQRT",
 ]);
 
 // ESIL VM control state is not architectural register storage. These ops

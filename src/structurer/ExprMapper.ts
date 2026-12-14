@@ -183,6 +183,8 @@ export class ExprMapper {
           this.mapExpr(expr.value),
         );
       }
+      const numeric = this.numericConversion(expr, range);
+      if (numeric) return numeric;
       const args = [this.mapExpr(expr.value)];
       if (expr.size) args.push(this.mapExpr(expr.size));
       return new CallExpr(
@@ -595,6 +597,73 @@ export class ExprMapper {
       return this.mapExpr(expr.src);
     }
     return new ConstExpr(range, expr.toString());
+  }
+
+  /**
+   * ESIL integer/float conversions as C casts (`scvtf` = `(double)(int64_t)x`,
+   * `fcvtzs` = `(int32_t)d`) and rounding ops as libm calls. Bit
+   * reinterpretation (F2D/D2F) stays for the architecture's float pass.
+   */
+  private numericConversion(
+    expr: ConversionExpression,
+    range: AddrRange,
+  ): ExprNode | undefined {
+    const double = TypeInfo.float(64);
+    const width = (value: IRExpression): number | undefined => {
+      if (value instanceof RegisterExpression) return value.register.size;
+      if (
+        value instanceof BinaryOpExpression &&
+        value.op === BinaryOperator.SignExt &&
+        value.right instanceof ConstantExpression
+      ) return Number(value.right.constant.value);
+      return undefined;
+    };
+    const integer = (value: IRExpression, signed: boolean): ExprNode => {
+      let inner = value;
+      if (
+        signed && inner instanceof BinaryOpExpression &&
+        inner.op === BinaryOperator.SignExt
+      ) inner = inner.left;
+      const bits = width(value);
+      const mapped = this.mapExpr(inner);
+      return bits && [8, 16, 32, 64].includes(bits)
+        ? new CastExpr(range, TypeInfo.integer(bits, signed) as any, mapped)
+        : mapped;
+    };
+    const size = expr.size instanceof ConstantExpression
+      ? Number(expr.size.constant.value)
+      : undefined;
+    switch (expr.operation) {
+      case "I2D":
+      case "U2D":
+        return new CastExpr(
+          range,
+          double as any,
+          integer(expr.value, expr.operation === "I2D"),
+        );
+      case "D2I":
+      case "D2U":
+      case "D2IS":
+      case "D2US": {
+        const bits = size && [8, 16, 32, 64].includes(size) ? size : 64;
+        return new CastExpr(
+          range,
+          TypeInfo.integer(bits, !/U/.test(expr.operation.slice(1))) as any,
+          this.mapExpr(expr.value),
+        );
+      }
+      case "CEIL":
+      case "FLOOR":
+      case "ROUND":
+      case "SQRT":
+        return new CallExpr(
+          range,
+          expr.operation.toLowerCase(),
+          [this.mapExpr(expr.value)],
+          double,
+        );
+    }
+    return undefined;
   }
 
   private unknownEffect(reason: string): CallExpr {
