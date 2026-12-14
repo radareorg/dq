@@ -1049,6 +1049,10 @@ export class Structurer {
   ): Array<{ name: string; offset: number }> | undefined {
     const facts = (this.r2 as any)?.getClassFacts?.();
     if (!Array.isArray(facts)) return undefined;
+    // Static members have no object in the self register: it carries the
+    // metatype there (or a callee's argument once the metatype is dead).
+    const swift = swiftSymbolInfo((this.r2 as any)?.getMangledName?.(addr));
+    if (swift?.isStatic) return undefined;
     // Prefer an explicit method-address match; Swift closures/methods are not
     // in the class method list, so fall back to the enclosing type parsed from
     // the mangled name (PasswordCheck.ContentView.body... -> ContentView).

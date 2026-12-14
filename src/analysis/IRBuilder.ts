@@ -504,11 +504,9 @@ export class IRBuilder {
       const owner = this.r2.getClassFacts?.().find((fact) =>
         fact.methods.some((method) => method.addr === addr)
       )?.name;
-      // Static members get their metatype, and value-type methods their
-      // exploded self, outside the swiftself register.
+      // Static members get their metatype, not an object, in that register.
       const swift = swiftSymbolInfo(mangled);
-      const selfInRegister = !swift ||
-        (!swift.isStatic && swift.ownerKind === "Class");
+      const selfInRegister = !swift || !swift.isStatic;
       if (owner && selfInRegister) {
         fn.receiver = { name: "self", storage: cc.self, owner };
         const receiver = fn.args.find((arg) =>
