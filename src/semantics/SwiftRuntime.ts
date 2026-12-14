@@ -65,3 +65,62 @@ export function swiftRuntimeCallInfo(
 export function isSwiftRuntimeNoiseCall(name: string): boolean {
   return swiftRuntimeCallInfo(name)?.standaloneNoise === true;
 }
+
+/**
+ * Value witness table fields by byte offset on 64-bit targets: the table
+ * sits one word before a type's metadata and its function entries copy,
+ * move and destroy values of that type.
+ */
+const VALUE_WITNESS_FIELDS_64: Readonly<Record<number, string>> = Object
+  .freeze({
+    0: "initializeBufferWithCopyOfBuffer",
+    8: "destroy",
+    16: "initializeWithCopy",
+    24: "assignWithCopy",
+    32: "initializeWithTake",
+    40: "assignWithTake",
+    48: "getEnumTagSinglePayload",
+    56: "storeEnumTagSinglePayload",
+    64: "size",
+    72: "stride",
+    80: "flags",
+    84: "extraInhabitantCount",
+    88: "getEnumTag",
+    96: "destructiveProjectEnumData",
+    104: "destructiveInjectEnumTag",
+  });
+
+/** Name of the value witness at `offset`, or undefined. */
+export function swiftValueWitnessField(
+  offset: number,
+  pointerBits = 64,
+): string | undefined {
+  return pointerBits === 64 ? VALUE_WITNESS_FIELDS_64[offset] : undefined;
+}
+
+/** Type named by a demangled metadata accessor call target. */
+export function swiftMetadataAccessorType(
+  callee: string,
+): string | undefined {
+  const m = callee.replace(/^(?:sym\.(?:imp\.)?|imp\.)/, "").match(
+    /^(.+)\.metadataAccessor$/,
+  );
+  if (!m) return undefined;
+  const parts = m[1].split(".");
+  // Drop the module: `Foundation.Calendar` reads as `Calendar`.
+  return parts.length > 1 ? parts.slice(1).join(".") : parts[0];
+}
+
+/**
+ * Type named by a metadata demangling-cache symbol, as radare2 spells it
+ * (`demangling_cache_variable_for_type_metadata_for_Foundation.Date_`) or as
+ * the Swift demangler names it (`Foundation.Date.demanglingCache`).
+ */
+export function swiftMetadataCacheType(name: string): string | undefined {
+  const bare = name.replace(/^(?:sym\.(?:imp\.)?|reloc\.|obj\.)/, "");
+  const type = bare.match(/type_metadata_for_(.+?)_*$/)?.[1] ??
+    bare.match(/^(.+)\.demanglingCache$/)?.[1];
+  if (!type || /[\s(]/.test(type)) return undefined;
+  const parts = type.split(".");
+  return parts.length > 1 ? parts.slice(1).join(".") : parts[0];
+}
