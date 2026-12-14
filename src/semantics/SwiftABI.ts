@@ -12,6 +12,7 @@ import {
 import type { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
+import { swiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftStringTypeInfo } from "./SwiftTypes.ts";
 
 const WORD_BITS = 64;
@@ -397,3 +398,59 @@ export function swiftParameterParts(
   return { gpr, fpr };
 }
 
+const C_SCALARS: Record<string, string> = {
+  Int: "int64_t",
+  UInt: "uint64_t",
+  Int64: "int64_t",
+  UInt64: "uint64_t",
+  Int32: "int32_t",
+  UInt32: "uint32_t",
+  Int16: "int16_t",
+  UInt16: "uint16_t",
+  Int8: "int8_t",
+  UInt8: "uint8_t",
+  Bool: "bool",
+};
+
+/**
+ * Callee signature (r2 `afcfj` shape) for a Swift function whose parameters
+ * all lower to integer registers: one argument per register, so call sites
+ * recover the values a caller forwards. Instance methods of value types
+ * pass self after the parameters and are left alone, as are signatures with
+ * floating-point or unknown-layout parameters.
+ */
+export function swiftCallableSignature(
+  name: string,
+  mangled: string | undefined,
+): { name: string; args: Array<{ name: string; type: string }>; return: string }
+  | undefined {
+  const info = swiftSymbolInfo(mangled);
+  if (!info || info.kind === "closure") return undefined;
+  if (info.abiParams.length !== info.params.length) return undefined;
+  if (
+    info.owner && !info.isStatic && info.ownerKind !== "Class"
+  ) return undefined;
+  const parts = swiftParameterParts(info.params, info.abiParams);
+  const placed = new Set(parts.gpr.map((p) => p.param));
+  if (parts.fpr.length || !info.abiParams.every((p) => placed.has(p))) {
+    return undefined;
+  }
+  const args = parts.gpr.map((part, i) => {
+    const label = info.labels[part.param];
+    const base = label && /^[A-Za-z_][A-Za-z0-9_]*$/.test(label)
+      ? label
+      : `arg${part.param + 1}`;
+    return {
+      name: part.part > 0 ? `${base}_${part.part}` : base,
+      type: part.parts === 1
+        ? C_SCALARS[info.params[part.param]] ?? "int64_t"
+        : "int64_t",
+      index: i,
+    };
+  }).map(({ name, type }) => ({ name, type }));
+  const ret = info.result === "()"
+    ? "void"
+    : C_SCALARS[info.result ?? ""] ??
+      (info.result === "Bool?" ? "uint8_t" : "int64_t");
+  return { name, args, return: ret };
+}

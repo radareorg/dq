@@ -504,7 +504,12 @@ export class IRBuilder {
       const owner = this.r2.getClassFacts?.().find((fact) =>
         fact.methods.some((method) => method.addr === addr)
       )?.name;
-      if (owner) {
+      // Static members get their metatype, and value-type methods their
+      // exploded self, outside the swiftself register.
+      const swift = swiftSymbolInfo(mangled);
+      const selfInRegister = !swift ||
+        (!swift.isStatic && swift.ownerKind === "Class");
+      if (owner && selfInRegister) {
         fn.receiver = { name: "self", storage: cc.self, owner };
         const receiver = fn.args.find((arg) =>
           this.arch.sameRegister(arg.ref, cc.self)
@@ -1240,6 +1245,14 @@ export class IRBuilder {
   private completeSwiftArgs(fn: IRFunction, mangled: string | undefined): void {
     const info = swiftSymbolInfo(mangled);
     if (!info || info.kind === "closure") return;
+    // Only throwing functions return an error in the swifterror register;
+    // otherwise afv mistakes its callee-saved spill for an input.
+    const error = (this.r2 as any).getCallConventionRegs?.(fn.addr)?.error;
+    if (!info.throws && typeof error === "string" && error) {
+      fn.args = fn.args.filter((arg: any) =>
+        typeof arg.ref !== "string" || !this.arch.sameRegister(arg.ref, error)
+      );
+    }
     const parts = swiftParameterParts(info.params, info.abiParams);
     const gprs = this.arch.getArgumentRegisters();
     const wanted: Array<{ reg: string; bits: number; float: boolean }> = [];

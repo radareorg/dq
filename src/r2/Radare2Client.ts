@@ -9,6 +9,7 @@ import {
   isVariadicParameter,
 } from "../analysis/FunctionAttributes.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
+import { swiftCallableSignature } from "../semantics/SwiftABI.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 import { verifyPureLeaf } from "../analysis/CallEffects.ts";
 import { type ThunkTarget, transparentThunkTarget } from "../analysis/Thunk.ts";
@@ -2693,6 +2694,13 @@ export class Radare2Client implements Radare2Interface {
         ? { ...signature, return: signature.return ?? signature.ret }
         : null;
     }
+    if (address !== undefined) {
+      const swift = swiftCallableSignature(
+        name,
+        this.getMangledName(address),
+      );
+      if (swift) return swift;
+    }
     this.cache.bpfBinary ??= /^(?:s?bpf)$/.test(
       String(this.cmdJson("ij")?.bin?.arch),
     );
@@ -3432,6 +3440,17 @@ export class Radare2Client implements Radare2Interface {
   }
 
   getNameAt(addr: number): string | null {
+    const name = this.flagNameAt(addr);
+    if (!isAddress(addr)) return name;
+    // r2's Swift flag names can be mis-demangled or truncated (a type
+    // demangling cache reads as `closure.thunk`); the mangled symbol at the
+    // address carries the entity, so name it from the demangler instead.
+    const swift = swiftNameFromMangled(this.getMangledName(addr));
+    if (!swift) return name;
+    return name?.startsWith("sym.imp.") ? `sym.imp.${swift}` : `sym.${swift}`;
+  }
+
+  private flagNameAt(addr: number): string | null {
     // Validate address: must be a finite positive number within 64-bit range
     // Skip invalid addresses like NaN, Infinity, negative, or > 2^48 (typical max user address)
     if (

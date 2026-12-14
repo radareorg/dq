@@ -2670,6 +2670,9 @@ function auxiliaryName(root: SwiftNode): string {
       return "associatedWitnessTable";
     case "AssociatedTypeMetadataAccessor":
       return "associatedTypeMetadata";
+    case "TypeMetadataDemanglingCache":
+    case "TypeMetadataDemanglingCacheVariable":
+      return "demanglingCache";
     case "GlobalVariableOnceFunction":
       return "once";
     case "GlobalVariableOnceToken":

@@ -3,8 +3,14 @@
 // parameters and labeled, member-scoped rendering.
 
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
-import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
 import {
+  BlockNode,
+  ConstExpr,
+  FunctionNode,
+  ReturnNode,
+} from "../src/ast/HighLevelAST.ts";
+import {
+  swiftCallableSignature,
   swiftParameterParts,
   swiftScalarLowering,
 } from "../src/semantics/SwiftABI.ts";
@@ -98,5 +104,66 @@ assertEq(
     ],
   );
 }
+
+// Optional<Bool> results: the byte's spare value 2 is nil.
+{
+  const r: [number, number] = [0, 0];
+  const sig = {
+    kind: 0,
+    name: "isNight",
+    returnType: { name: "Bool?", size: 8 },
+    parameters: [],
+  } as any;
+  const body = new BlockNode(r, [
+    new ReturnNode(r, new ConstExpr(r, 2 as any)),
+    new ReturnNode(r, new ConstExpr(r, 1 as any)),
+  ]);
+  const text = new SwiftCodeGenerator().generateFunction(
+    new FunctionNode(r, "isNight", sig, body),
+  );
+  assertEq("Bool? 2 is nil", text.includes("return nil"), true);
+  assertEq("Bool? 1 is true", text.includes("return true"), true);
+}
+
+// Callee signatures let call sites recover forwarded register arguments.
+assertEq(
+  "static String parser takes two words",
+  swiftCallableSignature(
+    "parse",
+    "_$s6Digues11RecoveryKeyO5parseySSSgSSFZTf4nd_n",
+  ),
+  {
+    name: "parse",
+    args: [{ name: "arg1", type: "int64_t" }, {
+      name: "arg1_1",
+      type: "int64_t",
+    }],
+    return: "int64_t",
+  },
+);
+assertEq(
+  "labeled Int parameters keep their labels",
+  swiftCallableSignature(
+    "date",
+    "_$s6Digues9NightRuleV4date6minute10Foundation4DateVSi_tFZ",
+  )?.args,
+  [{ name: "minute", type: "int64_t" }],
+);
+assertEq(
+  "floating-point parameters are left to r2",
+  swiftCallableSignature(
+    "isActive",
+    "_$s6Digues11PowerSavingC8isActive9threshold12batteryLevelSbSi_SftFZTf4nnd_n",
+  ),
+  undefined,
+);
+assertEq(
+  "value-type instance methods pass self after the parameters",
+  swiftCallableSignature(
+    "isNight",
+    "$s6Digues9NightRuleV02isB06minute10brightness03wasB0SbSgSi_SdSgSbtF",
+  ),
+  undefined,
+);
 
 console.log("swift-signature: all assertions passed");
