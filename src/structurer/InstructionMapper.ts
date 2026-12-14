@@ -1333,7 +1333,10 @@ export class InstructionMapper {
       if (value instanceof ConversionExpression) {
         return pure(value.value) && (!value.size || pure(value.size));
       }
-      return false;
+      // Loads and stores leave NZCV alone (`cmp; ldr; csel`, `tst; stp;
+      // csel`); the caller rejects memory operands once a store intervenes.
+      return value instanceof MemoryExpression &&
+        !value.memref.hardwareRegister;
     };
     const registerEffect = (effect: IRExpression): boolean => {
       if (effect instanceof ConditionalEffectExpression) {
@@ -1341,7 +1344,10 @@ export class InstructionMapper {
           [...effect.whenTrue, ...effect.whenFalse].every(registerEffect);
       }
       return effect instanceof AssignExpression &&
-        effect.dst instanceof RegisterExpression && pure(effect.src);
+        (effect.dst instanceof RegisterExpression ||
+          effect.dst instanceof MemoryExpression &&
+            pure(effect.dst)) &&
+        pure(effect.src);
     };
     const effects = instructionExprs(inst);
     if (effects.length) return effects.every(registerEffect);
@@ -1390,6 +1396,33 @@ export class InstructionMapper {
     return !this.ctx.currentInsts.slice(producerIndex, consumerIndex).some((
       inst,
     ) => registers.some((name) => this.writesRegisterView(inst, name)));
+  }
+
+  /** A store between producer and consumer may change a loaded operand. */
+  private memoryRewrittenBetween(
+    values: ExprNode[],
+    from: number,
+    to: number,
+  ): boolean {
+    const reads = values.some((value) =>
+      someAst(
+        value,
+        (node) =>
+          node instanceof MemExpr || node instanceof ArrayAccessExpr ||
+          node instanceof MemberAccessExpr ||
+          node instanceof VarRefExpr &&
+            !this.ctx.callArgRecovery.archModel().isRegister(node.name),
+      )
+    );
+    if (!reads) return false;
+    const stores = (effect: IRExpression): boolean =>
+      effect instanceof AssignExpression &&
+        effect.dst instanceof MemoryExpression ||
+      effect instanceof ConditionalEffectExpression &&
+        [...effect.whenTrue, ...effect.whenFalse].some(stores);
+    return this.ctx.currentInsts.slice(from, to).some((inst) =>
+      instructionExprs(inst).some(stores)
+    );
   }
 
   private buildConditionFromRecentCmp(
@@ -1468,7 +1501,8 @@ export class InstructionMapper {
       }
       if (
         !this.conditionValueStillAvailable(left, i, idx) ||
-        !this.conditionValueStillAvailable(right, i, idx)
+        !this.conditionValueStillAvailable(right, i, idx) ||
+        this.memoryRewrittenBetween([left, right], i + 1, idx)
       ) return undefined;
       if (cmp.floating) {
         return floatComparison([prev.addr, prev.endAddr], code, left, right);
