@@ -2322,15 +2322,16 @@ export class Radare2Client implements Radare2Interface {
     ).trim();
   }
 
-  /**
-   * The register that carries the syscall number for the active
-   * architecture, via the `SN` register role (`arn SN`). Undefined when the
-   * profile defines no such role.
+  /** Profiles such as CIL have no SN role. Querying an absent alias logs
+   * an error in radare2, so use the cached register profile instead.
    */
   getSyscallNumberRegister(): string | undefined {
     if (this.cache.syscallNumReg === undefined) {
-      const name = this.query("arn SN").trim();
-      this.cache.syscallNumReg = name || null;
+      const aliases = this.getRegisterProfile()?.alias_info;
+      const name = Array.isArray(aliases)
+        ? aliases.find((a) => a?.role_str === "SN")?.reg
+        : undefined;
+      this.cache.syscallNumReg = typeof name === "string" && name ? name : null;
     }
     return this.cache.syscallNumReg || undefined;
   }

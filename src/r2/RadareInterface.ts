@@ -353,7 +353,7 @@ export interface Radare2Interface {
    */
   getFunctionVars(addr: number): any;
 
-  /** Register carrying the syscall number (`arn SN`), if any. */
+  /** Register carrying the syscall number (profile role `SN`), if any. */
   getSyscallNumberRegister?(): string | undefined;
 
   /** Argument registers of the platform syscall convention, in order. */

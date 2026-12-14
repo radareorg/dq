@@ -35,6 +35,23 @@ function assert(name: string, ok: boolean) {
   if (!ok) throw Error(name);
   console.log(`PASS ${name}`);
 }
+responses.drpj = JSON.stringify({
+  alias_info: [{ role_str: "PC", reg: "pc" }],
+});
+const cil = new Radare2Client();
+assert(
+  "a missing SN role is normal on CIL",
+  cil.getSyscallNumberRegister() === undefined,
+);
+responses.drpj = JSON.stringify({
+  alias_info: [{ role_str: "SN", reg: "rax" }],
+});
+assert(
+  "reads SN from the profile",
+  new Radare2Client().getSyscallNumberRegister() === "rax",
+);
+assert("does not query an unavailable alias", !commands.includes("arn SN"));
+commands.length = 0;
 const client = new Radare2Client();
 assert(
   "syscall arity comes from JSON",
