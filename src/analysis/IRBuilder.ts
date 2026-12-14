@@ -1,4 +1,5 @@
 import { recoverScalarFloat } from "../semantics/ScalarFloat.ts";
+import { recoverFloatReturn } from "../semantics/FloatReturn.ts";
 import { arm64ScalarFloatEsil } from "../semantics/Arm64FloatEsil.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
 import { registerInputs } from "./RegisterInputs.ts";
@@ -491,7 +492,8 @@ export class IRBuilder {
       this.extendArgsFromEsilInputs(fn, addr);
     }
     if (
-      this.sourceLanguage === "swift" && signature?.reflowExactSignature !== true
+      this.sourceLanguage === "swift" &&
+      signature?.reflowExactSignature !== true
     ) {
       this.completeSwiftArgs(fn, mangled);
     }
@@ -915,6 +917,11 @@ export class IRBuilder {
         signature?.reflowExactSignature === true,
         this.r2,
       );
+      recoverFloatReturn(
+        fn,
+        info.callconv,
+        signature?.reflowExactSignature === true,
+      );
     }
     this.postProcessIR(fn);
     if (fn.attributes.thunk) {
@@ -1258,12 +1265,13 @@ export class IRBuilder {
       // A typed multiword argument (DWARF thick closure, 128-bit String)
       // already stands for all registers of its value.
       const span = gprs.slice(i - part.part, i - part.part + part.parts);
-      const whole = part.parts > 1 && fn.args.some((arg: any) =>
-        typeof arg.ref === "string" &&
-        span.some((reg) => this.arch.sameRegister(arg.ref, reg)) &&
-        ((arg.type?.size ?? 0) > 64 || arg.type?.callable ||
-          swiftCallableType(arg.type?.name, 64))
-      );
+      const whole = part.parts > 1 &&
+        fn.args.some((arg: any) =>
+          typeof arg.ref === "string" &&
+          span.some((reg) => this.arch.sameRegister(arg.ref, reg)) &&
+          ((arg.type?.size ?? 0) > 64 || arg.type?.callable ||
+            swiftCallableType(arg.type?.name, 64))
+        );
       if (gprs[i] && !whole) {
         wanted.push({ reg: gprs[i], bits: 64, float: false });
       }
@@ -1271,7 +1279,11 @@ export class IRBuilder {
     if (!this.arch.isRegister("d0")) parts.fpr.length = 0;
     parts.fpr.forEach((part, i) => {
       const float = info.params[part.param] === "Float";
-      wanted.push({ reg: `${float ? "s" : "d"}${i}`, bits: float ? 32 : 64, float: true });
+      wanted.push({
+        reg: `${float ? "s" : "d"}${i}`,
+        bits: float ? 32 : 64,
+        float: true,
+      });
     });
     const has = (reg: string) =>
       fn.args.some((arg: any) =>
@@ -1324,7 +1336,8 @@ export class IRBuilder {
     fn.args = fn.args.filter((arg: any, i) =>
       typeof arg.ref !== "string" ||
       !fn.args.slice(0, i).some((prev: any) =>
-        typeof prev.ref === "string" && this.arch.sameRegister(prev.ref, arg.ref)
+        typeof prev.ref === "string" &&
+        this.arch.sameRegister(prev.ref, arg.ref)
       )
     );
     // Number positional names by their final order.

@@ -901,6 +901,17 @@ export class InstructionMapper {
         if (this.readsRewrittenBefore(mapped, insts, j, e, idx)) {
           return this.ctx.exprMapper.mapOperand(dst.register);
         }
+        // A floating result converted from a raw integer register reads
+        // better as the variable its assignment statement already named.
+        const arch = this.ctx.callArgRecovery.archModel();
+        if (
+          arch.registerBank(rname) === "fpu" &&
+          [...variableReadNames(mapped)].some((name) =>
+            arch.isRegister(name) && arch.registerBank(name) === "gpr"
+          )
+        ) {
+          return this.ctx.exprMapper.mapOperand(dst.register);
+        }
         const resolved = this.resolveInPlaceUpdate(
           mapped,
           dst.register,
