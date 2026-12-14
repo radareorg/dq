@@ -54,6 +54,8 @@ const OPCODE_MAP: Record<string, IROpcode> = {
   tst: IROpcode.Cmp,
   teq: IROpcode.Cmp,
   test: IROpcode.Cmp,
+  fcmp: IROpcode.Cmp,
+  fcmpe: IROpcode.Cmp,
 
   // Conditional move
   csel: IROpcode.Cmov,

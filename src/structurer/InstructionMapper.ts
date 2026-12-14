@@ -77,7 +77,10 @@ import {
 import { ExprMapper } from "./ExprMapper.ts";
 import { CallArgRecovery } from "./CallArgRecovery.ts";
 import { CallSiteFact } from "./CallSiteFact.ts";
-import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
+import {
+  ConditionRecovery,
+  floatComparison,
+} from "../analysis/ConditionRecovery.ts";
 import { isObjectiveCMessageSend } from "../semantics/ObjectiveCMessage.ts";
 import {
   coreFoundationCallInfo,
@@ -1413,7 +1416,9 @@ export class InstructionMapper {
       }
       let left: ExprNode;
       let right: ExprNode;
-      const rightValue = this.operandNumber(cmp.right);
+      const rightValue = cmp.floating
+        ? undefined
+        : this.operandNumber(cmp.right);
       this.ctx.exprMapper.updateContext({ currentInstruction: prev });
       try {
         left = cmp.writesResult
@@ -1431,6 +1436,9 @@ export class InstructionMapper {
         !this.conditionValueStillAvailable(left, i, idx) ||
         !this.conditionValueStillAvailable(right, i, idx)
       ) return undefined;
+      if (cmp.floating) {
+        return floatComparison([prev.addr, prev.endAddr], code, left, right);
+      }
       if (cmp.bitTest) {
         const equal = ["e", "z", "eq"].includes(code);
         if (!equal && !["ne", "nz"].includes(code)) return undefined;
@@ -1616,11 +1624,17 @@ export class InstructionMapper {
       writesResult?: boolean;
       bitTest?: boolean;
       equalityOnly?: boolean;
+      floating?: boolean;
     }
     | undefined {
     const operands = inst.operands ?? [];
     if (inst.opcode === IROpcode.Cmp) {
       const mnemonic = inst.mnemonic?.toLowerCase();
+      if (
+        (mnemonic === "fcmp" || mnemonic === "fcmpe") && operands.length >= 2
+      ) {
+        return { left: operands[0], right: operands[1], floating: true };
+      }
       if (
         mnemonic === "cmn" && inst.setsFlags === true &&
         operands.length === 2 && operands[1] instanceof IRConstant

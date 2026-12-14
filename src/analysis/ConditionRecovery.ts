@@ -25,6 +25,53 @@ import {
   normalizeMnemonic,
 } from "../arch/Instructions.ts";
 
+/**
+ * The comparison an AArch64 condition code tests after `fcmp`: unordered
+ * (NaN) outcomes fold into the nearest ordered operator, which is how the
+ * source spelled them (`a > b` is `gt`, `a < b` is `mi`/`lo`).
+ */
+export function floatConditionOperator(
+  code: string,
+): BinaryOperator | undefined {
+  return ({
+    eq: BinaryOperator.Eq,
+    ne: BinaryOperator.Ne,
+    gt: BinaryOperator.Gt,
+    hi: BinaryOperator.Gt,
+    ge: BinaryOperator.Ge,
+    hs: BinaryOperator.Ge,
+    cs: BinaryOperator.Ge,
+    pl: BinaryOperator.Ge,
+    lt: BinaryOperator.Lt,
+    lo: BinaryOperator.Lt,
+    cc: BinaryOperator.Lt,
+    mi: BinaryOperator.Lt,
+    le: BinaryOperator.Le,
+    ls: BinaryOperator.Le,
+  } as Record<string, BinaryOperator>)[code.replace(/^b\.?/, "")];
+}
+
+/** `fcmp a, b` followed by a consumer of condition `code`, as `a op b`. */
+export function floatComparison(
+  range: [number, number],
+  code: string,
+  left: ExprNode,
+  right: ExprNode,
+): BinaryExpr | undefined {
+  const op = floatConditionOperator(code);
+  if (!op) return undefined;
+  const bits = left.typeInfo?.size === 32 ? 32 : 64;
+  if (right instanceof ConstExpr && typeof right.value === "number") {
+    right = new ConstExpr(right.addrRange, right.value, TypeInfo.float(bits));
+  }
+  return new BinaryExpr(range, op, left, right);
+}
+
+/** AArch64 floating-point compares set NZCV from an unordered comparison. */
+export function isFloatCompare(inst: IRInstruction): boolean {
+  return /^fcmpe?$/.test(normalizeMnemonic(inst.mnemonic ?? ""));
+}
+
 export interface BranchConditionFact {
   branch: IRInstruction;
   branchIdx: number;
@@ -142,6 +189,17 @@ export class ConditionRecovery {
     if (!op) return undefined;
 
     const range: [number, number] = [consumer.addr, consumer.endAddr];
+    if (isFloatCompare(cmp)) {
+      const [left, right] = cmp.operands ?? [];
+      return left && right
+        ? floatComparison(
+          range,
+          code!,
+          this.mapOperandFn(left),
+          this.mapOperandFn(right),
+        )
+        : undefined;
+    }
     const aluResult = this.aluFlagExpression(cmp);
     if (aluResult) {
       return new BinaryExpr(range, op, aluResult, new ConstExpr(range, 0));
