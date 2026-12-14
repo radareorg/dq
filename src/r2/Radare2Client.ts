@@ -190,6 +190,16 @@ export function stringSymbolFor(value: string): string {
   return "str." + escaped.replace(/[^A-Za-z0-9]/g, "_");
 }
 
+/** Symbols that may name a C++ function: classed or with a C++ mangling. */
+function isCPlusPlusSymbol(symbol: any): boolean {
+  // a symbol with a class needs no name test: on a dex every symbol has
+  // one, and cleaning 200k names first cost 1.7 s on the first call
+  if (symbol?.classname) return true;
+  const raw = String(symbol?.rawname || symbol?.name || "")
+    .replace(/^(?:sym\.imp\.|sym\.|imp\.)/, "");
+  return /^_+Z/.test(raw) || raw.startsWith("?");
+}
+
 /** Numeric address queries must never contain a sign, fraction or rounded bits. */
 function isAddress(addr: number): boolean {
   return Number.isSafeInteger(addr) && addr >= 0;
@@ -675,7 +685,7 @@ export class Radare2Client implements Radare2Interface {
     const cache = this.cache.binary;
     if (!cache.mangledMap) {
       const map = new Map<number, string>();
-      const syms = this.cmdJson("isj") || [];
+      const syms = this.loaderSymbols();
       if (Array.isArray(syms)) {
         for (const s of syms) {
           const name = typeof s?.name === "string" ? s.name : "";
@@ -706,7 +716,7 @@ export class Radare2Client implements Radare2Interface {
     if (!this.cache.goFunctions) {
       const functions = new Map<number, GoFunctionFact>();
       this.cache.goFunctions = functions;
-      const symbols = this.cmdJson("isj");
+      const symbols = this.loaderSymbols();
       // loader facts alone: scanning every symbol per call cost a quarter
       // second on a large binary
       const binary = this.cache.binary;
@@ -2066,7 +2076,7 @@ export class Radare2Client implements Radare2Interface {
             item.vtableAddr === vtableAddr)
         );
         if (!semantic) {
-          const symbol = this.cPlusPlusSymbols().get(addr);
+          const symbol = this.cPlusPlusSymbolAt(addr);
           const parsed = parseCPlusPlusSignature(
             symbol?.demname || symbol?.realname || method?.name,
             name,
@@ -2204,7 +2214,26 @@ export class Radare2Client implements Radare2Interface {
   getCPlusPlusFunctionAt(addr: number): CPlusPlusFunctionFact | undefined {
     if (!isAddress(addr)) return undefined;
     return this.cPlusPlusMethods().get(addr) ??
-      this.cPlusPlusSymbolFunctions().get(addr);
+      this.cPlusPlusSymbolFunctionAt(addr);
+  }
+
+  /** The C++ function of the symbol at `addr`, without parsing them all. */
+  private cPlusPlusSymbolFunctionAt(
+    addr: number,
+  ): CPlusPlusFunctionFact | undefined {
+    const binary = this.cache.binary;
+    if (binary.cPlusPlusSymbolFunctions) {
+      return binary.cPlusPlusSymbolFunctions.get(addr);
+    }
+    const cache = binary.cPlusPlusFunctionAt ??= new Map();
+    if (!cache.has(addr)) {
+      const symbol = this.cPlusPlusSymbolAt(addr);
+      cache.set(
+        addr,
+        symbol ? this.cPlusPlusSymbolFunction(addr, symbol) : undefined,
+      );
+    }
+    return cache.get(addr);
   }
 
   /** C++ methods of the class facts, which analysis can change. */
@@ -2231,31 +2260,37 @@ export class Radare2Client implements Radare2Interface {
     }
     const functions = new Map<number, CPlusPlusFunctionFact>();
     for (const [symbolAddr, symbol] of this.cPlusPlusSymbols()) {
-      const signature = symbol?.demname || symbol?.realname;
-      const owner = typeof symbol?.classname === "string"
-        ? symbol.classname
-        : undefined;
-      const parsed = parseCPlusPlusSignature(signature, owner);
-      if (!parsed) continue;
-      const flags = this.stringFlags(symbol?.flags);
-      functions.set(symbolAddr, {
-        addr: symbolAddr,
-        ...parsed,
-        flags,
-        rawName: typeof symbol?.rawname === "string"
-          ? symbol.rawname
-          : undefined,
-        flagName: typeof symbol?.flagname === "string"
-          ? symbol.flagname
-          : undefined,
-        isConstructor: parsed.isConstructor || flags.includes("constructor"),
-        isDestructor: parsed.isDestructor ||
-          flags.some((flag) => flag.includes("destructor")),
-        isStatic: flags.includes("static"),
-        isVirtual: false,
-      });
+      const fact = this.cPlusPlusSymbolFunction(symbolAddr, symbol);
+      if (fact) functions.set(symbolAddr, fact);
     }
     return binary.cPlusPlusSymbolFunctions = functions;
+  }
+
+  private cPlusPlusSymbolFunction(
+    addr: number,
+    symbol: any,
+  ): CPlusPlusFunctionFact | undefined {
+    const signature = symbol?.demname || symbol?.realname;
+    const owner = typeof symbol?.classname === "string"
+      ? symbol.classname
+      : undefined;
+    const parsed = parseCPlusPlusSignature(signature, owner);
+    if (!parsed) return undefined;
+    const flags = this.stringFlags(symbol?.flags);
+    return {
+      addr,
+      ...parsed,
+      flags,
+      rawName: typeof symbol?.rawname === "string" ? symbol.rawname : undefined,
+      flagName: typeof symbol?.flagname === "string"
+        ? symbol.flagname
+        : undefined,
+      isConstructor: parsed.isConstructor || flags.includes("constructor"),
+      isDestructor: parsed.isDestructor ||
+        flags.some((flag) => flag.includes("destructor")),
+      isStatic: flags.includes("static"),
+      isVirtual: false,
+    };
   }
 
   /** Lookup keys of a C++ function, in the order the first one wins. */
@@ -2316,17 +2351,114 @@ export class Radare2Client implements Radare2Interface {
     for (const symbol of Array.isArray(symbols) ? symbols : []) {
       const addr = Number(symbol?.vaddr);
       if (!Number.isFinite(addr) || result.has(addr)) continue;
-      // a symbol with a class needs no name test: on a dex every symbol has
-      // one, and cleaning 200k names first cost 1.7 s on the first call
-      if (!symbol?.classname) {
-        const raw = String(symbol?.rawname || symbol?.name || "")
-          .replace(/^(?:sym\.imp\.|sym\.|imp\.)/, "");
-        if (!/^_+Z/.test(raw) && !raw.startsWith("?")) continue;
-      }
-      result.set(addr, symbol);
+      if (isCPlusPlusSymbol(symbol)) result.set(addr, symbol);
     }
     cache.cPlusPlusSymbols = result;
     return result;
+  }
+
+  /** The first C++ symbol at `addr`, read alone when it is the only one there. */
+  private cPlusPlusSymbolAt(addr: number): any {
+    const binary = this.cache.binary;
+    if (!binary.cPlusPlusSymbols) {
+      const names = this.rawSymbolNamesAt(addr);
+      if (names?.length === 0) return undefined;
+      const first = names && this.firstSymbolAt(addr);
+      if (first && isCPlusPlusSymbol(first)) return first;
+      // the function-start symbols r2 adds after the named one carry no
+      // class or mangling, so they never name a C++ function
+      if (
+        first &&
+        names!.slice(1).every((name) => /^func\.[0-9a-f]+$/.test(name))
+      ) return undefined;
+    }
+    return this.cPlusPlusSymbols().get(addr);
+  }
+
+  /**
+   * The loader symbols as `{vaddr, size, name}` rows with the raw names:
+   * the text listing without demangling costs a fraction of `isj`, which
+   * demangles and names every symbol (seconds on a large Swift binary).
+   * Mach-O and ELF list no library before the name; other formats (and
+   * hosts without the text listing) read `isj`.
+   */
+  private loaderSymbols(): any[] {
+    const binary = this.cache.binary;
+    if (binary.rawSymbols === undefined) {
+      binary.rawSymbols = null;
+      const bintype = String(this.cmdJson("ij")?.bin?.bintype || "");
+      if (bintype === "mach0" || bintype === "elf") {
+        const rows: { vaddr: number; size: number; name: string }[] = [];
+        for (
+          const line of this.query("isq @e:bin.demangle=false").split("\n")
+        ) {
+          const a = line.indexOf(" ");
+          const b = a < 0 ? -1 : line.indexOf(" ", a + 1);
+          if (b < 0) continue;
+          const vaddr = Number(line.slice(0, a));
+          const size = Number(line.slice(a + 1, b));
+          if (!Number.isSafeInteger(vaddr) || !Number.isSafeInteger(size)) {
+            continue;
+          }
+          rows.push({ vaddr, size, name: line.slice(b + 1) });
+        }
+        if (rows.length) binary.rawSymbols = rows;
+      }
+    }
+    return binary.rawSymbols ?? this.cmdJson("isj") ?? [];
+  }
+
+  /**
+   * The raw names of the symbols starting at `addr`, in table order, or
+   * undefined when a sized symbol could cover it from below.
+   */
+  private rawSymbolNamesAt(addr: number): string[] | undefined {
+    const binary = this.cache.binary;
+    this.loaderSymbols();
+    const rows = binary.rawSymbols;
+    if (!rows) return undefined;
+    if (!binary.rawSymbolIndex) {
+      const first = new Map<number, number>();
+      const last = new Map<number, number>();
+      const next = new Int32Array(rows.length).fill(-1);
+      rows.forEach((row, index) => {
+        const tail = last.get(row.vaddr);
+        if (tail === undefined) first.set(row.vaddr, index);
+        else next[tail] = index;
+        last.set(row.vaddr, index);
+        if (row.size > 0) binary.rawSymbolsSized = true;
+      });
+      binary.rawSymbolIndex = { first, next };
+    }
+    if (binary.rawSymbolsSized) return undefined;
+    const names: string[] = [];
+    const { first, next } = binary.rawSymbolIndex;
+    for (let i = first.get(addr) ?? -1; i >= 0; i = next[i]) {
+      names.push(rows[i].name);
+    }
+    return names;
+  }
+
+  /** The first symbol starting at `addr` (`isj.`), cached with the binary. */
+  private firstSymbolAt(addr: number): any {
+    const at = this.cache.binary.symbolAt ??= new Map();
+    if (!at.has(addr)) {
+      const row = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
+      at.set(addr, row?.vaddr === addr ? row : undefined);
+    }
+    return at.get(addr);
+  }
+
+  /**
+   * The symbol at exactly `addr` when no other symbol shares or covers the
+   * address, null when none does, false when only the full table can tell.
+   */
+  private onlySymbolAt(addr: number): any {
+    const names = this.rawSymbolNamesAt(addr);
+    if (!names) return false;
+    if (names.length === 0) return null;
+    if (names.length > 1) return false;
+    return this.firstSymbolAt(addr) ?? false;
   }
 
   private stringFlags(value: unknown): string[] {
@@ -3335,9 +3467,10 @@ export class Radare2Client implements Radare2Interface {
     }
 
     // isj. can return a covering object; only its entry names this address.
-    // The full symbol index already holds every entry: isj. costs
+    // The full symbol index already holds every entry, and no symbol
+    // starts at an address the raw listing does not name: isj. costs
     // milliseconds per address on a large binary.
-    if (this.cache.binary.symbolNames) {
+    if (this.cache.binary.symbolNames || this.onlySymbolAt(addr) === null) {
       cache.set(addr, fallbackFlag);
       return fallbackFlag;
     }
@@ -3359,6 +3492,9 @@ export class Radare2Client implements Radare2Interface {
   private getSymbolNameAt(addr: number): string | undefined {
     const cache = this.cache.binary;
     if (cache.symbolNames === undefined) {
+      const only = this.onlySymbolAt(addr);
+      if (only === null) return undefined;
+      if (only) return this.indexSymbolNames([only], addr).get(addr);
       const rows = this.cmdJson("isj");
       cache.symbolNames = Array.isArray(rows)
         ? this.indexSymbolNames(rows)
