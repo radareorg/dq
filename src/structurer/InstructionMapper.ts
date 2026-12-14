@@ -261,6 +261,12 @@ export class InstructionMapper {
     this.ctx.exprMapper.updateContext({ currentInstruction: inst });
     const range: AddrRange = [inst.addr, inst.endAddr];
     if (inst.expr instanceof SystemEffectExpression) {
+      if (
+        inst.expr.operation === "indirect-jump" && inst.forwardsEntryArguments
+      ) {
+        const tailCall = this.tryMapTailCall(inst, range);
+        if (tailCall) return tailCall;
+      }
       return this.mapEffect(inst, range, inst.expr);
     }
     // Failed lifting quarantines the instruction's entire semantics. Its
@@ -2259,7 +2265,8 @@ export class InstructionMapper {
     const fact = this.callSiteFact(inst);
     const args = fact ? [...fact.args] : [];
     const call = this.buildCallNode(range, fnName, fact, args, inst.mnemonic);
-    return call.doesNotReturn
+    return call.doesNotReturn ||
+        (inst.forwardsEntryArguments && this.ctx.currentFunctionReturnsVoid)
       ? new ExprStmtNode(range, call)
       : new ReturnNode(range, call);
   }

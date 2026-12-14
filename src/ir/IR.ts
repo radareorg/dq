@@ -459,6 +459,8 @@ export class IRInstruction {
   callSummary?: FunctionSummary;
   conditionalCall?: boolean;
   tailCall?: boolean;
+  /** A verified thunk passes through all of its incoming parameter slots. */
+  forwardsEntryArguments?: boolean;
   jump?: number;
   fail?: number;
   sourceStatement?: AstNode;

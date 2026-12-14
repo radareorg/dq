@@ -373,6 +373,19 @@ export class CallSiteAnalyzer {
   }
 
   recoverCallArgs(callInst: IRInstruction): RecoveredArgs {
+    if (callInst.forwardsEntryArguments && this.ctx.currentFunctionParams) {
+      return {
+        args: this.ctx.currentFunctionParams.map((parameter) =>
+          new VarRefExpr(
+            [callInst.addr, callInst.endAddr],
+            parameter.name,
+            parameter.type,
+          )
+        ),
+        confidence: "high",
+        provenance: ["signature"],
+      };
+    }
     const cilArgs = (callInst as any).cilCallArgs;
     if (Array.isArray(cilArgs)) {
       return {

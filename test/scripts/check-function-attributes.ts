@@ -102,6 +102,34 @@ try {
   ]);
   await run(executable, []);
   console.log("PASS recovered ARM64 veneer C executes");
+  const voidVeneer = await decompile(
+    "wx 101080d200021fd6 @ 0x40;wx 200000b9c0035fd6 @ 0x80;af target @ 0x80;af alias @ 0x40;afs void target(int a, int *b, int c, int d, int e, int f, int g, int h, int ninth, int tenth) @ 0x80",
+    "pdq @ 0x40",
+    "arm",
+  );
+  assert(
+    "void ARM64 veneers forward stack parameters in a call statement",
+    /^\s+target\(a, b, c, d, e, f, g, h, ninth, tenth\);$/m.test(voidVeneer),
+  );
+  const untyped = await decompile(
+    "wx e93b000000 @ 0x40;wx c3 @ 0x80;af target @ 0x80;af alias @ 0x40",
+    "pdq @ 0x40",
+  );
+  assert(
+    "a named target without a prototype retains the machine transfer",
+    untyped.includes("__reflow_control_indirect_jump(") &&
+      !untyped.includes("target("),
+  );
+  const variadic = await decompile(
+    "wx 101080d200021fd6 @ 0x40;wx c0035fd6 @ 0x80;af target @ 0x80;af alias @ 0x40;afs int target(int value, ...) @ 0x80",
+    "pdq @ 0x40",
+    "arm",
+  );
+  assert(
+    "ARM64 variadic veneers retain the machine transfer",
+    variadic.includes("__reflow_control_indirect_jump(") &&
+      !variadic.includes("target("),
+  );
   const adjusted = await decompile(
     "wx bf07000000e836000000c3;wx 83c701e938000000 @ 0x40;wx 8d4703c3 @ 0x80;af target @ 0x80;af alias @ 0x40;af caller @ 0;afs int target(int value) @ 0x80;afia+ T @ 0x40",
     "pdq @ 0",

@@ -20,6 +20,7 @@ import {
   IROpcode,
   IRRegister,
   RegisterExpression,
+  SystemEffectExpression,
 } from "../src/ir/IR.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
@@ -132,6 +133,43 @@ for (const isGo of [false, true]) {
   assert(
     "DWARF-named tail calls remain calls rather than external gotos",
     node instanceof ReturnNode && node.expr instanceof CallExpr,
+  );
+}
+
+for (const verified of [false, true]) {
+  const transfer = new IRInstruction(
+    0x8000,
+    0x8004,
+    IROpcode.Jmp,
+    [],
+    new SystemEffectExpression("control", "indirect-jump", "all", [
+      new ConstantExpression(new IRConstant(0x9000, 64)),
+    ]),
+  );
+  transfer.callTarget = "sym.target";
+  transfer.tailCall = verified;
+  transfer.forwardsEntryArguments = verified;
+  const node = new InstructionMapper({
+    currentInsts: [transfer],
+    exprMapper,
+    callArgRecovery,
+    callSiteFacts: new Map([[transfer.addr, {
+      addr: transfer.addr,
+      target: transfer.callTarget,
+      targetAddr: 0x9000,
+      args: [new VarRefExpr([transfer.addr, transfer.endAddr], "value")],
+      confidence: "high",
+      provenance: ["signature"],
+    }]]),
+  }).mapInstruction(transfer);
+  assert(
+    `only verified forwarding lifts a constant indirect jump (${verified})`,
+    verified
+      ? node instanceof ReturnNode && node.expr instanceof CallExpr &&
+        node.expr.targetAddr === 0x9000 &&
+        node.expr.args[0].toString() === "value"
+      : node instanceof ExprStmtNode &&
+        node.expr.toString().startsWith("__reflow_control_indirect_jump("),
   );
 }
 

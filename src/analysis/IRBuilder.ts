@@ -929,11 +929,13 @@ export class IRBuilder {
       // A variadic wrapper forwards an unknown register/stack tail. A C/Swift
       // source call cannot express that forwarding without changing its ABI.
       const forward =
-        !fn.summary?.variadic && signature?.reflowExactSignature === true
+        !fn.summary?.variadic && !fn.args.some(isVariadicParameter) &&
+          signature?.reflowExactSignature === true
           ? fn.summary?.forwardTarget
           : undefined;
       if (last?.opcode === IROpcode.Jmp && forward) {
         last.tailCall = true;
+        last.forwardsEntryArguments = true;
         last.callTarget = forward.name;
         last.callTargetAddr = forward.address;
         last.callSummary = forward.address === undefined
