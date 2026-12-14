@@ -69,7 +69,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
       .map((p) =>
         p.name === "..."
           ? `_ ${variadicParameterName(fn)}: CVarArg...`
-          : `_ ${p.name}: ${swiftSourceType(p.type.name)}`
+          : `${
+            p.label === p.name ? "" : `${p.label ?? "_"} `
+          }${p.name}: ${swiftSourceType(p.type.name)}`
       )
       .join(", ");
     const ret = fn.attributes.noreturn || fn.summary?.doesNotReturn
@@ -78,7 +80,17 @@ export class SwiftCodeGenerator implements CodeGenerator {
     this.returnIsBool = ret === "Bool";
     const retSuffix = ret === "Void" ? "" : ` -> ${ret}`;
     const name = this.symbolName(fn.name);
-    const member = fn.receiver ? name.split(".").at(-1)! : name;
+    // A demangled member keeps its owner as an extension even without an
+    // instance receiver (static methods, struct methods with exploded self).
+    const owner = fn.receiver?.owner ??
+      (sig.memberOf && name.startsWith(sig.memberOf + ".")
+        ? sig.memberOf
+        : undefined);
+    const member = !owner
+      ? name
+      : name.startsWith(owner + ".")
+      ? name.slice(owner.length + 1)
+      : name.split(".").at(-1)!;
     const notes = functionAttributeNotes(fn, [
       "noreturn",
       "static",
@@ -92,11 +104,11 @@ export class SwiftCodeGenerator implements CodeGenerator {
     ) out += "@inline(__always)\n";
     out += `${
       fn.attributes.static && !fn.receiver ? "private " : ""
-    }func ${member}(${params})${retSuffix} {\n`;
+    }${sig.isStaticMember ? "static " : ""}func ${member}(${params})${retSuffix} {\n`;
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;
-    return fn.receiver
-      ? `extension ${fn.receiver.owner} {\n${
+    return owner
+      ? `extension ${owner} {\n${
         out.trimEnd().split("\n").map((
           line,
         ) => "    " + line).join("\n")

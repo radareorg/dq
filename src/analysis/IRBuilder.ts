@@ -77,6 +77,9 @@ import {
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { foldIntegerBinary, foldIntegerUnary } from "../ir/ConstantFolding.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
+import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
+import { swiftParameterParts } from "../semantics/SwiftABI.ts";
+import { swiftCallableType } from "../semantics/SwiftFunctionTypes.ts";
 import { rustScalarType } from "../semantics/RustTypes.ts";
 import { jniTypeInfo } from "../semantics/JNI.ts";
 import {
@@ -486,6 +489,11 @@ export class IRBuilder {
       !fn.attributes.variadic
     ) {
       this.extendArgsFromEsilInputs(fn, addr);
+    }
+    if (
+      this.sourceLanguage === "swift" && signature?.reflowExactSignature !== true
+    ) {
+      this.completeSwiftArgs(fn, mangled);
     }
 
     // A convention's self role alone does not prove a source method: Swift
@@ -1223,6 +1231,103 @@ export class IRBuilder {
    * calling-convention argument registers among those inputs is the true
    * minimum argument count, so append the missing ones.
    */
+  /**
+   * The demangled Swift signature is authoritative for which argument
+   * registers carry source parameters. afv only lists registers the body
+   * reads, so a value forwarded untouched to a callee (x0/x1 of a String
+   * passed straight on) goes missing; add those registers in order.
+   */
+  private completeSwiftArgs(fn: IRFunction, mangled: string | undefined): void {
+    const info = swiftSymbolInfo(mangled);
+    if (!info || info.kind === "closure") return;
+    const parts = swiftParameterParts(info.params, info.abiParams);
+    const gprs = this.arch.getArgumentRegisters();
+    const wanted: Array<{ reg: string; bits: number; float: boolean }> = [];
+    parts.gpr.forEach((part, i) => {
+      // A typed multiword argument (DWARF thick closure, 128-bit String)
+      // already stands for all registers of its value.
+      const span = gprs.slice(i - part.part, i - part.part + part.parts);
+      const whole = part.parts > 1 && fn.args.some((arg: any) =>
+        typeof arg.ref === "string" &&
+        span.some((reg) => this.arch.sameRegister(arg.ref, reg)) &&
+        ((arg.type?.size ?? 0) > 64 || arg.type?.callable ||
+          swiftCallableType(arg.type?.name, 64))
+      );
+      if (gprs[i] && !whole) {
+        wanted.push({ reg: gprs[i], bits: 64, float: false });
+      }
+    });
+    if (!this.arch.isRegister("d0")) parts.fpr.length = 0;
+    parts.fpr.forEach((part, i) => {
+      const float = info.params[part.param] === "Float";
+      wanted.push({ reg: `${float ? "s" : "d"}${i}`, bits: float ? 32 : 64, float: true });
+    });
+    const has = (reg: string) =>
+      fn.args.some((arg: any) =>
+        typeof arg.ref === "string" &&
+        (this.arch.sameRegister(arg.ref, reg) ||
+          String(arg.ref).replace(/^[dsvqhbxw]/, "") === reg.slice(1) &&
+            /^[dsvqhb]/.test(String(arg.ref)) === /^[dsvqhb]/.test(reg))
+      );
+    const names = new Set(fn.args.map((arg: any) => arg.name));
+    for (const want of wanted) {
+      if (has(want.reg)) continue;
+      let name = `arg${fn.args.length + 1}`;
+      for (let n = fn.args.length + 1; names.has(name); n++) name = `arg${n}`;
+      names.add(name);
+      fn.args.push({
+        name,
+        type: want.float
+          ? new TypeInfo(want.bits === 32 ? "float" : "double", want.bits)
+          : TypeInfo.integer(want.bits),
+        ref: want.reg,
+      } as any);
+    }
+    const order = (ref: unknown): number => {
+      const r = String(ref ?? "");
+      const gpr = gprs.findIndex((g) => this.arch.sameRegister(g, r));
+      if (gpr >= 0) return gpr;
+      const fpr = r.match(/^[dsvqhb](\d+)$/);
+      return fpr ? 100 + Number(fpr[1]) : 1000;
+    };
+    // With every source parameter placed, a free or static function has no
+    // further register arguments (instance methods may pass self after them).
+    const placed = new Set([...parts.gpr, ...parts.fpr].map((p) => p.param));
+    if (
+      !info.owner || info.isStatic
+    ) {
+      if (
+        info.abiParams.length === info.params.length &&
+        info.abiParams.every((p) => placed.has(p))
+      ) {
+        fn.args = fn.args.filter((arg: any) => {
+          const o = order(arg.ref);
+          if (o < 100) return o < parts.gpr.length;
+          if (o < 1000) return o - 100 < parts.fpr.length;
+          return true;
+        });
+      }
+    }
+    fn.args.sort((a: any, b: any) => order(a.ref) - order(b.ref));
+    // afv may list one register twice; keep its first variable.
+    fn.args = fn.args.filter((arg: any, i) =>
+      typeof arg.ref !== "string" ||
+      !fn.args.slice(0, i).some((prev: any) =>
+        typeof prev.ref === "string" && this.arch.sameRegister(prev.ref, arg.ref)
+      )
+    );
+    // Number positional names by their final order.
+    const positional = (name: string) => /^arg\d+$/.test(name);
+    const taken = new Set(
+      fn.args.map((arg: any) => arg.name).filter((n) => !positional(n)),
+    );
+    fn.args.forEach((arg: any, i) => {
+      if (positional(arg.name) && !taken.has(`arg${i + 1}`)) {
+        arg.name = `arg${i + 1}`;
+      }
+    });
+  }
+
   private extendArgsFromEsilInputs(fn: IRFunction, addr: number): void {
     // Stack ABIs (notably i386 cdecl) expose general-purpose registers in the
     // A0/A1 profile roles even though parameters live on the stack.  Treating

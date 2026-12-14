@@ -7,7 +7,12 @@ import { isInlineSyscall } from "../arch/Syscalls.ts";
 // -----------------------------------------------------------------------------
 
 import { swiftCallableType } from "../semantics/SwiftFunctionTypes.ts";
-import { swiftIndirectResultRegister } from "../semantics/SwiftABI.ts";
+import {
+  swiftIndirectResultRegister,
+  swiftParameterParts,
+} from "../semantics/SwiftABI.ts";
+import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
+import { swiftStringTypeInfo } from "../semantics/SwiftTypes.ts";
 import {
   AssignExpression,
   ConstantExpression,
@@ -890,7 +895,10 @@ export class Structurer {
     if (lang === "swift") {
       const mangled = this.r2?.getMangledName?.(irf.addr);
       const decoded = decodeFunctionSignature(mangled);
-      if (decoded) {
+      const typed = this.applySwiftSymbolSignature(sig, mangled, irf);
+      if (typed) {
+        // The full demangler typed the signature from the source labels.
+      } else if (decoded) {
         sig.returnType = decoded.ret as any;
         (sig as any).returnTypeSource = "swift-mangled";
         const params = sig.parameters.filter((p) =>
@@ -937,6 +945,76 @@ export class Structurer {
     }
 
     return sig;
+  }
+
+  /**
+   * Type and name parameters from the demangled Swift signature: each source
+   * parameter is lowered to its register scalars (the Swift convention
+   * passes `Int`/`Bool` in one GPR, `Double` in one FPR, `String` in two
+   * GPRs) and recovered register arguments take the source label and type.
+   * Returns false when the symbol does not demangle to a callable.
+   */
+  private applySwiftSymbolSignature(
+    sig: FunctionType,
+    mangled: string | undefined,
+    irf: IRFunction,
+  ): boolean {
+    const info = swiftSymbolInfo(mangled);
+    if (!info || info.kind === "closure") return false;
+    const parts = swiftParameterParts(info.params, info.abiParams);
+    const slot = (reg: string | undefined) => {
+      const m = String(reg ?? "").toLowerCase().match(
+        /^(?:([xw])|([dsvqhb]))(\d+)$/,
+      );
+      if (!m) return undefined;
+      const list = m[1] ? parts.gpr : parts.fpr;
+      return list[Number(m[3])];
+    };
+    const used = new Set(sig.parameters.map((p) => p.name));
+    let changed = false;
+    sig.parameters = sig.parameters.map((p) => {
+      if (p.storage === irf.receiver?.storage) return p;
+      const part = slot(typeof p.storage === "string" ? p.storage : undefined);
+      if (!part) return p;
+      const label = info.labels[part.param];
+      const base = label && /^[A-Za-z_][A-Za-z0-9_]*$/.test(label) &&
+          !["self", "error"].includes(label)
+        ? label
+        : undefined;
+      const name = base && !SWIFT_KEYWORDS.has(base)
+        ? part.part > 0 ? `${base}_${part.part}` : base
+        : undefined;
+      const out = { ...p };
+      if (label && part.part === 0) out.label = label;
+      if (name && !used.has(name)) {
+        used.add(name);
+        out.name = name;
+      }
+      if (part.parts === 1) {
+        const type = swiftScalarTypeInfo(info.params[part.param]);
+        if (type) {
+          out.type = type as any;
+          out.weakType = false;
+        }
+      }
+      changed = true;
+      return out;
+    });
+    const ret = info.result === undefined
+      ? undefined
+      : info.result === "()"
+      ? new TypeInfo("Void", 0)
+      : info.result === "String"
+      ? swiftStringTypeInfo()
+      : swiftScalarTypeInfo(info.result);
+    if (ret) {
+      sig.returnType = ret as any;
+      (sig as any).returnTypeSource = "swift-mangled";
+      changed = true;
+    }
+    if (info.isStatic) sig.isStaticMember = true;
+    if (info.owner) sig.memberOf = info.owner;
+    return changed;
   }
 
   /** r2's `argN: int{register-width}_t` is an ABI display guess, not a fact. */
@@ -1254,4 +1332,82 @@ export class Structurer {
     }
     return mapped;
   }
+}
+
+// Labels that cannot double as parameter names in Swift source.
+const SWIFT_KEYWORDS = new Set([
+  "for",
+  "in",
+  "is",
+  "as",
+  "if",
+  "else",
+  "while",
+  "repeat",
+  "return",
+  "var",
+  "let",
+  "func",
+  "class",
+  "struct",
+  "enum",
+  "protocol",
+  "extension",
+  "import",
+  "default",
+  "case",
+  "switch",
+  "where",
+  "break",
+  "continue",
+  "throw",
+  "throws",
+  "try",
+  "catch",
+  "do",
+  "defer",
+  "guard",
+  "init",
+  "deinit",
+  "subscript",
+  "operator",
+  "static",
+  "private",
+  "public",
+  "internal",
+  "true",
+  "false",
+  "nil",
+  "super",
+  "self",
+  "Self",
+  "inout",
+  "Any",
+  "associatedtype",
+  "typealias",
+  "fallthrough",
+  "rethrows",
+]);
+
+/** One-register Swift scalar types as analysis TypeInfo. */
+function swiftScalarTypeInfo(type: string): TypeInfo | undefined {
+  const sizes: Record<string, number> = {
+    Int: 64,
+    UInt: 64,
+    Int64: 64,
+    UInt64: 64,
+    Int32: 32,
+    UInt32: 32,
+    Int16: 16,
+    UInt16: 16,
+    Int8: 8,
+    UInt8: 8,
+    Bool: 8,
+    "Bool?": 8,
+    Double: 64,
+    Float: 32,
+    CGFloat: 64,
+  };
+  const bits = sizes[type];
+  return bits === undefined ? undefined : new TypeInfo(type, bits);
 }

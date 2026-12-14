@@ -270,6 +270,8 @@ export interface FunctionParameter {
   storage?: string;
   /** ABI-width display fallback; semantic use may refine this type. */
   weakType?: boolean;
+  /** Source argument label (Swift `minute:`); absent means unlabeled. */
+  label?: string;
 }
 
 export interface FunctionType extends TypeDescriptor {
@@ -279,6 +281,10 @@ export interface FunctionType extends TypeDescriptor {
   returnTypes?: TypeDescriptor[];
   parameters: FunctionParameter[];
   callConv?: CallingConvention;
+  /** Swift `static`/`class` member: no instance receiver. */
+  isStaticMember?: boolean;
+  /** Nominal type that declares the function (`Digues.NightRule`). */
+  memberOf?: string;
 }
 
 /** Reference type (alias or &ref) */

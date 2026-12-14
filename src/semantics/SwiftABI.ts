@@ -258,3 +258,142 @@ function span(left: ExprNode, right: ExprNode): [number, number] {
     Math.max(left.addrRange[1], right.addrRange[1]),
   ];
 }
+
+/** Register bank of one scalar in a lowered Swift value. */
+export type SwiftScalarBank = "gpr" | "fpr";
+
+const SWIFT_INTEGER_TYPES = new Set([
+  "Int",
+  "UInt",
+  "Int8",
+  "Int16",
+  "Int32",
+  "Int64",
+  "UInt8",
+  "UInt16",
+  "UInt32",
+  "UInt64",
+  "Bool",
+  "OpaquePointer",
+]);
+
+const SWIFT_FLOAT_TYPES = new Set([
+  "Double",
+  "Float",
+  "CGFloat",
+]);
+
+// Non-frozen value types of resilient SDK modules: their size is unknown at
+// compile time, so the Swift convention passes them by address.
+const SWIFT_RESILIENT_TYPES = new Set([
+  "Date",
+  "URL",
+  "UUID",
+  "Calendar",
+  "DateComponents",
+  "Locale",
+  "TimeZone",
+  "Notification",
+  "IndexPath",
+  "URLRequest",
+  "Duration",
+]);
+
+/** True when a type is passed indirectly (by address) as a parameter. */
+export function isSwiftIndirectParameter(type: string): boolean {
+  return SWIFT_RESILIENT_TYPES.has(type.trim());
+}
+
+/**
+ * Scalar lowering of a Swift value type spelled in simplified demangler
+ * syntax, as the Swift calling convention passes it in registers. Only
+ * layouts that do not depend on unseen type metadata are modelled; other
+ * types yield undefined.
+ */
+export function swiftScalarLowering(
+  type: string,
+): SwiftScalarBank[] | undefined {
+  const t = type.trim();
+  if (SWIFT_INTEGER_TYPES.has(t)) return ["gpr"];
+  if (SWIFT_RESILIENT_TYPES.has(t)) return ["gpr"];
+  if (SWIFT_FLOAT_TYPES.has(t)) return ["fpr"];
+  if (t === "String" || t === "Character") return ["gpr", "gpr"];
+  if (t === "Substring") return ["gpr", "gpr", "gpr", "gpr"];
+  // Array, Dictionary, Set and unsafe pointers are one reference word.
+  if (/^\[.*\]$/.test(t) || /^(?:Set|Array|Dictionary|ContiguousArray)<.*>$/.test(t)) {
+    return ["gpr"];
+  }
+  if (/^Unsafe(?:Mutable)?(?:Raw)?Pointer(?:<.*>)?$/.test(t)) return ["gpr"];
+  if (t.startsWith("inout ")) return ["gpr"];
+  // A thick closure: function pointer and context.
+  if (/^(?:@\w+ )*\(.*\)(?: async)?(?: throws)? -> /.test(t)) {
+    return ["gpr", "gpr"];
+  }
+  const optional = t.match(/^(.*)\?$/);
+  if (optional) {
+    const inner = optional[1].replace(/^\((.*)\)$/, "$1");
+    // Bool? uses the spare values 2 (nil) of its byte.
+    if (inner === "Bool") return ["gpr"];
+    // References and strings have spare bits: no extra tag word.
+    if (
+      inner === "String" || /^\[.*\]$/.test(inner) ||
+      /^(?:Set|Array|Dictionary)<.*>$/.test(inner)
+    ) return swiftScalarLowering(inner);
+    // Trivial single-payload enums lower to integers plus a tag byte.
+    const payload = swiftScalarLowering(inner);
+    if (
+      payload && payload.length === 1 &&
+      (SWIFT_INTEGER_TYPES.has(inner) || SWIFT_FLOAT_TYPES.has(inner))
+    ) {
+      return ["gpr", "gpr"];
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+/** One register-sized part of a source parameter. */
+export interface SwiftParameterPart {
+  /** Index in the source parameter list. */
+  param: number;
+  /** Which scalar of the lowered value (0 = first). */
+  part: number;
+  parts: number;
+  bank: SwiftScalarBank;
+}
+
+/**
+ * Assign the lowered scalars of `params` (indices into `types`) to the
+ * integer and floating-point argument register sequences. Assignment stops
+ * at the first type whose layout is unknown, so every returned part is at
+ * its true position.
+ */
+export function swiftParameterParts(
+  types: readonly string[],
+  params: readonly number[],
+  gprCount = 8,
+  fprCount = 8,
+): { gpr: SwiftParameterPart[]; fpr: SwiftParameterPart[] } {
+  const gpr: SwiftParameterPart[] = [];
+  const fpr: SwiftParameterPart[] = [];
+  for (const param of params) {
+    const lowering = swiftScalarLowering(types[param] ?? "");
+    // Swift passes values of more than four scalars indirectly.
+    if (!lowering || lowering.length > 4) break;
+    const need = (bank: SwiftScalarBank) =>
+      lowering.filter((b) => b === bank).length;
+    if (
+      gpr.length + need("gpr") > gprCount || fpr.length + need("fpr") > fprCount
+    ) break;
+    lowering.forEach((bank, part) => {
+      (bank === "gpr" ? gpr : fpr).push({
+        param,
+        part,
+        parts: lowering.length,
+        bank,
+      });
+    });
+  }
+  return { gpr, fpr };
+}
+

@@ -22,6 +22,8 @@ export interface SwiftSymbolInfo {
   path: string[];
   /** Nominal type that owns the entity ("Digues.NightRule"), if any. */
   owner?: string;
+  /** Kind of the owner: Class, Structure, Enum, Protocol, ... */
+  ownerKind?: string;
   /** Entity kind: function, getter, setter, init, closure, ... */
   kind: string;
   /** Source argument labels; undefined entries are unlabeled (`_`). */
@@ -2549,6 +2551,7 @@ export function swiftSymbolInfo(
   let entity = a.entity;
   let path: string[];
   let owner: string | undefined;
+  let ownerKind: string | undefined;
   if (root.kind === "ProtocolWitness" && entity) {
     // `Digues.NightRule.hashValue.getter`, not `Swift.Hashable...`.
     const conformer = contextPath(root.children[0].children[0]);
@@ -2559,6 +2562,7 @@ export function swiftSymbolInfo(
   } else if (entity) {
     path = entityPath(entity);
     owner = ownerOf(entity);
+    if (owner) ownerKind = ownerKindOf(innerContext(entity));
     if (root.kind === "KeyPathGetterThunkHelper") path.push("keyPathGetter");
     if (root.kind === "KeyPathSetterThunkHelper") path.push("keyPathSetter");
   } else {
@@ -2598,6 +2602,7 @@ export function swiftSymbolInfo(
   return {
     path,
     owner,
+    ownerKind,
     kind: entity ? entityKind(entity) : auxiliaryName(root),
     labels: labels.length === params.length ? labels : params.map(() => undefined),
     params,
@@ -2634,6 +2639,11 @@ function specializedParams(count: number, specs: string[]): number[] {
     out.push(i);
   }
   return out;
+}
+
+function ownerKindOf(ctx: SwiftNode): string | undefined {
+  if (ctx.kind === "Extension") return ownerKindOf(ctx.children[1]);
+  return NOMINAL_KINDS.has(ctx.kind) ? ctx.kind : undefined;
 }
 
 function innerContext(n: SwiftNode): SwiftNode {
