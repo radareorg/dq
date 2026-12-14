@@ -233,14 +233,6 @@ export class IRBuilder {
    * placeholder rather than a readable symbol, so a parsed Swift name is
    * preferable.
    */
-  private isUnhelpfulName(name: string): boolean {
-    if (!name) return true;
-    if (name.includes("...")) return true; // r2 front-truncation
-    if (name.length > 80) return true; // wall of mangling
-    if (/(?:^|\.)(?:func|fcn)\.[0-9a-fx]+$/i.test(name)) return true; // auto
-    return false;
-  }
-
   private buildFunction(info: FunctionInfo): IRFunction {
     const { name, addr } = info;
     const interrupt = info.attributes?.interrupt;
@@ -249,15 +241,16 @@ export class IRBuilder {
     // An unknown return is null; inference can refine the display default
     // without replacing an explicitly declared void return.
     const signature = this.r2.getFunctionSignature?.(addr) ?? null;
-    // r2 front-truncates long Swift symbols (`...VyAE...`), which then read as
-    // `closure.thunk`; the mangled name carries the real entity path. Prefer
-    // it when r2's name looks truncated/mangled and the parse succeeds.
+    // r2's Swift demangler mis-decodes word substitutions (`02isB0` is
+    // `isNight`), front-truncates long symbols and leaks specialization
+    // suffixes; the mangled name carries the real entity path, so prefer it
+    // whenever it demangles.
     const mangled = this.r2.getMangledName?.(addr);
     const swiftName = swiftNameFromMangled(mangled);
     const displayName = typeof signature?.reflowDisplayName === "string" &&
         signature.reflowDisplayName
       ? signature.reflowDisplayName
-      : swiftName && this.isUnhelpfulName(name)
+      : swiftName
       ? swiftName
       : name;
     const fn = new IRFunction(
@@ -1107,6 +1100,7 @@ export class IRBuilder {
       this.r2.getCSharpMethodAt?.(targetAddr) ??
       this.r2.getGoFunctionAt?.(targetAddr)?.name ??
       cpp?.qualifiedName ??
+      swiftNameFromMangled(this.r2.getMangledName?.(targetAddr)) ??
       this.r2.getNameAt?.(targetAddr);
     if (target) (inst as any).callTarget = target;
     (inst as any).callTargetAddr = targetAddr;

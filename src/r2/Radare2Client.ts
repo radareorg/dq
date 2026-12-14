@@ -688,7 +688,9 @@ export class Radare2Client implements Radare2Interface {
       const syms = this.loaderSymbols();
       if (Array.isArray(syms)) {
         for (const s of syms) {
-          const name = typeof s?.name === "string" ? s.name : "";
+          let name = typeof s?.name === "string" ? s.name : "";
+          // Imported Swift symbols are listed as `imp.$s...` at the stub.
+          if (name.startsWith("imp.")) name = name.slice(4);
           // startsWith: a regex per symbol cost half a second on a big dex
           if (
             (name.startsWith("$s") || name.startsWith("_$s")) &&

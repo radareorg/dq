@@ -2539,11 +2539,9 @@ export class InstructionMapper {
 
     let fnName = targetAddr ? this.ctx.r2?.getNameAt?.(targetAddr) : null;
 
-    // r2 front-truncates long Swift call targets to `...VyAE...`, which read as
-    // closure.thunk(); recover the entity path from the mangled name instead.
-    if (
-      targetAddr && (!fnName || fnName.includes("...") || fnName.length > 80)
-    ) {
+    // r2 mis-decodes and front-truncates Swift call targets (`...VyAE...`
+    // reads as closure.thunk()); the mangled name carries the entity path.
+    if (targetAddr) {
       const swiftName = swiftNameFromMangled(
         this.ctx.r2?.getMangledName?.(targetAddr),
       );

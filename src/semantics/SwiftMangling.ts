@@ -11,6 +11,7 @@
 
 import { TypeInfo } from "../ir/IR.ts";
 import { swiftStringTypeInfo } from "./SwiftTypes.ts";
+import { swiftDisplayName } from "./SwiftDemangler.ts";
 
 export interface SwiftSignature {
   params: TypeInfo[];
@@ -26,6 +27,8 @@ export interface SwiftSignature {
 export function swiftNameFromMangled(
   mangled: string | undefined,
 ): string | undefined {
+  const demangled = swiftDisplayName(mangled);
+  if (demangled && demangled.includes(".")) return demangled;
   const body = swiftMangledBody(mangled);
   if (!body) return undefined;
 
