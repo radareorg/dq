@@ -50,20 +50,57 @@ export class IntegerC {
     return this.cast(this.type(bits), value);
   }
 
-  private boundedCount(expression: ExprNode, bits: number): boolean {
+  private boundedCount(raw: ExprNode, bits: number): boolean {
+    // Rendering may wrap the count in a width cast; the cast keeps the value.
+    const expression = raw instanceof CastExpr ? raw.expr : raw;
     if (expression instanceof ConstExpr) {
       return typeof expression.value !== "string" &&
         BigInt(expression.value) >= 0n &&
         BigInt(expression.value) < BigInt(bits);
     }
+    // An unsigned `% (2^k)` never exceeds 2^k - 1, whatever the operand.
+    if (
+      expression instanceof BinaryExpr && expression.op === "%" &&
+      expression.integer && !expression.integer.signed &&
+      expression.right instanceof ConstExpr &&
+      typeof expression.right.value !== "string"
+    ) {
+      const width = BigInt(expression.right.value);
+      return width > 1n && (width & (width - 1n)) === 0n &&
+        width <= BigInt(bits);
+    }
     if (expression instanceof BinaryExpr && expression.op === "&") {
-      return [expression.left, expression.right].some((value) =>
-        value instanceof ConstExpr &&
-        typeof value.value !== "string" && BigInt(value.value) >= 0n &&
-        BigInt(value.value) < BigInt(bits)
-      );
+      return [expression.left, expression.right].some((value) => {
+        if (
+          !(value instanceof ConstExpr) || typeof value.value === "string"
+        ) {
+          return false;
+        }
+        const constant = BigInt(value.value);
+        if (constant < 0n) return false;
+        // x & c can never exceed c.
+        if (constant < BigInt(bits)) return true;
+        // `x & (2^k - 1)` bounds any operand to at most k bits, so the
+        // result is a valid shift count below the operand width.
+        const width = constant + 1n;
+        return (width & (width - 1n)) === 1n && width <= BigInt(bits);
+      });
     }
     return false;
+  }
+
+  /** Exact non-negative integer value of a constant expression. */
+  private constantNumber(expression: ExprNode): number | undefined {
+    if (
+      !(expression instanceof ConstExpr) ||
+      typeof expression.value === "string"
+    ) {
+      return undefined;
+    }
+    const value = BigInt(expression.value);
+    return value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(value)
+      : undefined;
   }
 
   unary(expression: UnaryExpr): string | undefined {
@@ -144,6 +181,33 @@ export class IntegerC {
     } as Record<string, string>)[op];
     if (!operation) return undefined;
     const period = type.operandBits ?? bits;
+    // Sign-extension of a constant-width source is a pair of C casts: the
+    // inner cast truncates to the source width and signs it back up.
+    if (operation === "sext") {
+      const width = this.constantNumber(expression.right);
+      if (width !== undefined && width > 0 && width < bits &&
+        (width & (width - 1)) === 0) {
+        return this.cast(
+          this.type(bits),
+          this.cast(this.type(width, true), left),
+        );
+      }
+    }
+    // Unsigned modulo by a power-of-two constant is a bitmask.
+    if (operation === "mod") {
+      const width = this.constantNumber(expression.right);
+      if (width !== undefined && width > 1 && (width & (width - 1)) === 0) {
+        const mask = new ConstExpr(expression.addrRange, width - 1);
+        const and = new BinaryExpr(
+          expression.addrRange,
+          "&" as any,
+          expression.left,
+          mask,
+        );
+        and.integer = expression.integer;
+        return this.render(and);
+      }
+    }
     const name = `reflow_${operation}${bits}${
       period !== bits ? `_${period}` : ""
     }`;
