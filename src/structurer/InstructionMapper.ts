@@ -1406,6 +1406,13 @@ export class InstructionMapper {
         instructionHasStateBarrier(prev) || prev.unlifted?.length ||
         prev.isCall() || prev.isJump() || prev.isReturn()
       ) return undefined;
+      if (/^ccm[pn]$/.test(prev.mnemonic?.toLowerCase() ?? "")) {
+        // `cmp; ccmp; cset` is a short-circuit && / || of two comparisons.
+        return new ConditionRecovery(
+          this.ctx.currentInsts,
+          (op) => this.mapConditionOperand(inst, op),
+        ).conditionFromConsumer(inst, prev);
+      }
       const cmp = this.parseCmp(prev);
       if (!cmp) {
         if (!this.preservesConditionFlags(prev)) return undefined;
