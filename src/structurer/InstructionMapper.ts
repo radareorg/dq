@@ -1242,14 +1242,18 @@ export class InstructionMapper {
       };
     }
 
+    // `csel x8, xzr, x20, eq` selects the literal zero, not a variable.
+    const arm = (name: string) =>
+      this.resolveRegisterValueBefore(name, inst) ||
+      (this.ctx.callArgRecovery.archModel().isZeroRegister(name)
+        ? new ConstExpr(range, 0)
+        : new VarRefExpr(range, name));
     const trueExpr = lifted
       ? this.ctx.exprMapper.mapExpr(lifted.whenTrue)
-      : this.resolveRegisterValueBefore(trueReg!, inst) ||
-        new VarRefExpr(range, trueReg!);
+      : arm(trueReg!);
     const falseExpr = lifted
       ? this.ctx.exprMapper.mapExpr(lifted.whenFalse)
-      : this.resolveRegisterValueBefore(falseReg, inst) ||
-        new VarRefExpr(range, falseReg);
+      : arm(falseReg);
     return {
       target: new VarRefExpr(range, dstReg),
       value: new ConditionalExpr(range, condition, trueExpr, falseExpr),

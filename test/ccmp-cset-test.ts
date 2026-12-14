@@ -1,6 +1,7 @@
 // clang folds `a >= lo && a < hi` into `cmp; ccmp; cset`. The materialized
 // flag must read as the short-circuit comparison, not as the raw
-// `(vf ^ nf)` that ccmp's flag writes leave behind.
+// `(vf ^ nf)` that ccmp's flag writes leave behind. Selects from the zero
+// register read as the literal 0.
 import { AssignmentNode, ConditionalExpr } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
@@ -121,4 +122,23 @@ assert(
   /^\(\(x0 >= x1\) \|\| \(x0 < x2\)\)$/.test(or),
 );
 assert("no flag registers leak", !/\b[nzcv]f\b/.test(and + or));
+
+// `csel x8, xzr, x1, eq`: the zero register arm is the literal 0.
+const cmp = op(0x1000, IROpcode.Cmp, "cmp", [
+  reg("x0"),
+  new IRConstant(1, 64),
+], "cmp x0, 1");
+const csel = op(0x1004, IROpcode.Cmov, "csel", [
+  reg("x8"),
+  new IRRegister("xzr", 64),
+  reg("x1"),
+], "csel x8, xzr, x1, eq");
+(csel as any).condCode = "eq";
+const select = mapperFor([cmp, csel]).mapInstruction(csel) as AssignmentNode;
+assert(
+  "csel from xzr selects the literal zero",
+  select?.value instanceof ConditionalExpr &&
+    select.value.whenTrue.toString() === "0" &&
+    !/xzr/.test(select.value.toString()),
+);
 console.log("ccmp-cset: all assertions passed");
