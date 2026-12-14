@@ -1542,11 +1542,50 @@ export class EsilParser {
             ),
           );
         }
+        if (
+          arithmetic instanceof BinaryOpExpression &&
+          (arithmetic.op === BinaryOperator.Sub ||
+            arithmetic.op === BinaryOperator.Add)
+        ) {
+          // Keep the operation the flag describes: `adds x8, x9, 4` is
+          // ESIL `4,-1,*,x9,==,...,$o`, the overflow of `x9 + 4`.
+          return new ConversionExpression(
+            "OVERFLOW",
+            this.overflowOperation(arithmetic),
+          );
+        }
         return this.makeReg("overflow");
       case "p": // parity of the low byte of the last result; keep symbolic
       default:
         return this.makeReg("parity");
     }
+  }
+
+  /** `a - (-1 * k)` (r2's spelling of `adds`) as `a + k`. */
+  private overflowOperation(arithmetic: BinaryOpExpression): IRExpression {
+    const right = arithmetic.right;
+    if (
+      arithmetic.op === BinaryOperator.Sub &&
+      right instanceof BinaryOpExpression && right.op === BinaryOperator.Mul
+    ) {
+      const minusOne = (value: IRExpression) =>
+        value instanceof ConstantExpression &&
+        BigInt.asIntN(64, BigInt(value.constant.value)) === -1n;
+      const addend = minusOne(right.left)
+        ? right.right
+        : minusOne(right.right)
+        ? right.left
+        : undefined;
+      if (addend) {
+        return new BinaryOpExpression(
+          BinaryOperator.Add,
+          arithmetic.left,
+          addend,
+          arithmetic.integer,
+        );
+      }
+    }
+    return arithmetic;
   }
 
   private readConditionalBlocks(

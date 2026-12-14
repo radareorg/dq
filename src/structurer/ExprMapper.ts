@@ -652,6 +652,14 @@ export class ExprMapper {
           this.mapExpr(expr.value),
         );
       }
+      case "OVERFLOW":
+        // Signed overflow of an add/sub, the V flag (`b.vs`, `cset vs`).
+        return new CallExpr(
+          range,
+          "__overflow",
+          [this.mapExpr(expr.value)],
+          TypeInfo.boolean(),
+        );
       case "CEIL":
       case "FLOOR":
       case "ROUND":

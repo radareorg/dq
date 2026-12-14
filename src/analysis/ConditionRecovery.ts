@@ -1,5 +1,6 @@
 import {
   BinaryExpr,
+  CallExpr,
   CastExpr,
   ConstExpr,
   ExprNode,
@@ -65,6 +66,46 @@ export function floatComparison(
     right = new ConstExpr(right.addrRange, right.value, TypeInfo.float(bits));
   }
   return new BinaryExpr(range, op, left, right);
+}
+
+/**
+ * `vs`/`vc` after a flag-setting add or subtract: the signed overflow of
+ * that operation, spelled `__overflow(a + b) != 0` (Swift's checked
+ * arithmetic traps on `b.vs`). `undefined` when the destination overwrote
+ * an operand, which would make the operands read the new value.
+ */
+export function overflowCondition(
+  range: [number, number],
+  code: string,
+  producer: IRInstruction,
+  operand: (op: any) => ExprNode,
+): BinaryExpr | undefined {
+  if (code !== "vs" && code !== "vc") return undefined;
+  const mnemonic = normalizeMnemonic(producer.mnemonic ?? "");
+  const ops = producer.operands ?? [];
+  const compare = mnemonic === "cmp" || mnemonic === "cmn";
+  if (!compare && mnemonic !== "adds" && mnemonic !== "subs") return;
+  const [a, b] = compare ? ops : ops.slice(1);
+  if (!a || !b || ops.length !== (compare ? 2 : 3)) return undefined;
+  if (!compare) {
+    const name = (op: any) => typeof op?.name === "string" ? op.name : "";
+    const storage = (n: string) => n.replace(/^[wx](\d+)$/, "r$1");
+    const dst = storage(name(ops[0]));
+    if ([a, b].some((op) => name(op) && storage(name(op)) === dst)) return;
+  }
+  const add = mnemonic === "adds" || mnemonic === "cmn";
+  const arithmetic = new BinaryExpr(
+    range,
+    add ? BinaryOperator.Add : BinaryOperator.Sub,
+    operand(a),
+    operand(b),
+  );
+  return new BinaryExpr(
+    range,
+    code === "vs" ? BinaryOperator.Ne : BinaryOperator.Eq,
+    new CallExpr(range, "__overflow", [arithmetic], TypeInfo.boolean()),
+    new ConstExpr(range, 0),
+  );
 }
 
 /** AArch64 floating-point compares set NZCV from an unordered comparison. */
@@ -185,10 +226,13 @@ export class ConditionRecovery {
       return this.conditionFromConditionalCompare(consumer, cmp);
     }
     const code = this.conditionCode(consumer);
+    const range: [number, number] = [consumer.addr, consumer.endAddr];
+    if (code === "vs" || code === "vc") {
+      return overflowCondition(range, code, cmp, this.mapOperandFn);
+    }
     const op = code ? this.conditionOperator(code) : undefined;
     if (!op) return undefined;
 
-    const range: [number, number] = [consumer.addr, consumer.endAddr];
     if (isFloatCompare(cmp)) {
       const [left, right] = cmp.operands ?? [];
       return left && right

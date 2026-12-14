@@ -80,6 +80,7 @@ import { CallSiteFact } from "./CallSiteFact.ts";
 import {
   ConditionRecovery,
   floatComparison,
+  overflowCondition,
 } from "../analysis/ConditionRecovery.ts";
 import { isObjectiveCMessageSend } from "../semantics/ObjectiveCMessage.ts";
 import {
@@ -1417,6 +1418,28 @@ export class InstructionMapper {
           (op) => this.mapConditionOperand(inst, op),
         ).conditionFromConsumer(inst, prev);
       }
+      if (code === "vs" || code === "vc") {
+        if (!prev.setsFlags && prev.opcode !== IROpcode.Cmp) {
+          if (!this.preservesConditionFlags(prev)) return undefined;
+          continue;
+        }
+        const condition = overflowCondition(
+          [prev.addr, prev.endAddr],
+          code,
+          prev,
+          (op) => {
+            const value = this.operandNumber(op);
+            return value !== undefined
+              ? new ConstExpr([prev.addr, prev.endAddr], value as any)
+              : this.preSubtractionOperand(op, prev);
+          },
+        );
+        if (
+          !condition ||
+          !this.conditionValueStillAvailable(condition.left, i + 1, idx)
+        ) return undefined;
+        return condition;
+      }
       const cmp = this.parseCmp(prev);
       if (!cmp) {
         if (!this.preservesConditionFlags(prev)) return undefined;
@@ -2341,7 +2364,8 @@ export class InstructionMapper {
           )
         ) &&
         (fact.cmpIdx === index || compound || maskedZero ||
-          this.parseCmp(fact.cmp) !== undefined) &&
+          this.parseCmp(fact.cmp) !== undefined ||
+          /^v[sc]$/.test(recovery.conditionCode(branch) ?? "")) &&
         !(memoryRead &&
           between.some((inst) => instructionExprs(inst).some(writesMemory))) &&
         (!blocks ||
