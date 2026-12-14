@@ -66,6 +66,7 @@ const OPCODE_MAP: Record<string, IROpcode> = {
   cinc: IROpcode.Cmov,
   cinv: IROpcode.Cmov,
   cneg: IROpcode.Cmov,
+  fcsel: IROpcode.Cmov,
 
   // Control flow
   b: IROpcode.Jmp,

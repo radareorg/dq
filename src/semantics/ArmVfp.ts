@@ -44,9 +44,29 @@ const isFloat = (node: ExprNode) =>
   node instanceof CastExpr && /^(?:float|double)$/.test(node.toType.name);
 
 /** ESIL stores VFP registers as bits; source expressions use floating values. */
-export function recoverArmVfpValues(fn: FunctionNode): void {
+export function recoverArmVfpValues(
+  fn: FunctionNode,
+  aarch64 = false,
+): void {
   const registers = new Map<string, number>();
+  // AArch64 `dN`/`sN` are only ever the scalar views of the FP/SIMD file.
+  const scalar = (name: string) => {
+    if (aarch64 && /^[sd]\d+$/.test(name)) {
+      registers.set(name, name[0] === "s" ? 32 : 64);
+    }
+  };
+  // Parameters the signature already declares as floating values.
+  const floatParameters = new Map<string, number>();
+  for (const parameter of fn.signature.parameters) {
+    scalar(parameter.name);
+    const name = parameter.type?.name;
+    if (aarch64 && (name === "double" || name === "float")) {
+      floatParameters.set(parameter.name, name === "float" ? 32 : 64);
+    }
+  }
   walkAst(fn.body, (node) => {
+    if (node instanceof VarRefExpr) scalar(node.name);
+    if (node instanceof VariableDeclNode) scalar(node.name);
     if (
       node instanceof CallExpr && conversion(node, "f2d") &&
       node.args[0] instanceof VarRefExpr && /^[sd]\d+$/.test(node.args[0].name)
@@ -78,6 +98,20 @@ export function recoverArmVfpValues(fn: FunctionNode): void {
     if (value instanceof VarRefExpr && registers.has(value.name)) {
       return new VarRefExpr(value.addrRange, value.name, type);
     }
+    if (
+      value instanceof VarRefExpr &&
+      floatParameters.get(value.name) === bits
+    ) return new VarRefExpr(value.addrRange, value.name, type);
+    if (aarch64 && value instanceof ConditionalExpr) {
+      // `fcsel`, or a `csel` of bit patterns moved by `fmov`.
+      return new ConditionalExpr(
+        value.addrRange,
+        value.condition,
+        fromBits(value.whenTrue as ExprNode, bits),
+        fromBits(value.whenFalse as ExprNode, bits),
+        type,
+      );
+    }
     if (value instanceof MemExpr && !value.hardwareRegister) {
       return new MemExpr(value.addrRange, value.expr, type);
     }
@@ -100,6 +134,15 @@ export function recoverArmVfpValues(fn: FunctionNode): void {
       return fromBits(node.args[0], Number((node.args[1] as ConstExpr).value));
     }
     if (conversion(node, "d2f")) {
+      const bits = Number((node.args[1] as ConstExpr).value);
+      if (
+        bits === 64 && isFloat(node.args[0]) &&
+        /^double$/.test(
+          (node.args[0] instanceof CastExpr
+            ? node.args[0].toType.name
+            : node.args[0].typeInfo?.name) ?? "",
+        )
+      ) return node.args[0];
       return new CastExpr(
         node.addrRange,
         floatType(Number((node.args[1] as ConstExpr).value)) as any,
@@ -108,6 +151,23 @@ export function recoverArmVfpValues(fn: FunctionNode): void {
     }
     if (node instanceof VarRefExpr && registers.has(node.name)) {
       node.typeInfo = floatType(registers.get(node.name)!);
+    }
+    if (
+      aarch64 && node instanceof BinaryExpr && node.floating &&
+      (node.left instanceof ConstExpr || node.right instanceof ConstExpr)
+    ) {
+      // `fmov d1, #3.0; fdiv d0, d2, d1` propagates the bit pattern.
+      const width = (side: ExprNode) =>
+        side instanceof ConstExpr
+          ? undefined
+          : isFloat(side)
+          ? Number(side.typeInfo?.size) || undefined
+          : side instanceof VarRefExpr
+          ? registers.get(side.name) ?? floatParameters.get(side.name)
+          : undefined;
+      const bits = width(node.left) ?? width(node.right) ?? 64;
+      node.left = fromBits(node.left, bits);
+      node.right = fromBits(node.right, bits);
     }
     return node;
   });

@@ -412,7 +412,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       case AstKind.Cast: {
         const n = node as CastExpr;
         const inner = this.generateExpression(n.expr as ExprNode);
-        const type = swiftSourceType((n as any).typeDesc?.name);
+        const type = swiftSourceType(n.toType?.name);
         return type === "Void" || !type ? inner : `${type}(${inner})`;
       }
       case AstKind.Deref: {

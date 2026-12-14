@@ -237,8 +237,11 @@ function transformFunction(
       (slot) => r2Client.getIl2CppStringLiteral?.(slot),
     );
   }
-  if (arch.registerBitWidth("r0") === 32 && arch.isRegister("cpsr")) {
-    recoverArmVfpValues(astFn);
+  if (
+    arch.registerBitWidth("r0") === 32 && arch.isRegister("cpsr") ||
+    arch.registerBitWidth("x0") === 64 && arch.isRegister("d0")
+  ) {
+    recoverArmVfpValues(astFn, arch.registerBitWidth("x0") === 64);
   }
 
   new TypePropagator({

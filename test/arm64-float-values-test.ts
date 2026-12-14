@@ -1,0 +1,117 @@
+// AArch64 keeps FP values in d/s registers as raw bits in ESIL: `fmov d2, x8`
+// of a `movk` constant, `fmov d1, #3.0` propagated into `fdiv`, and a `csel`
+// of two bit patterns must read as double literals, not 64-bit integers.
+import {
+  AssignmentNode,
+  BinaryExpr,
+  BlockNode,
+  CallExpr,
+  CastExpr,
+  ConditionalExpr,
+  ConstExpr,
+  FunctionNode,
+  VariableDeclNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { TypeInfo } from "../src/ir/IR.ts";
+import { recoverArmVfpValues } from "../src/semantics/ArmVfp.ts";
+import { swiftSourceType } from "../src/semantics/SwiftTypes.ts";
+
+function assert(name: string, ok: boolean): void {
+  if (!ok) throw new Error(`FAIL ${name}`);
+  console.log(`PASS ${name}`);
+}
+
+const r: [number, number] = [0x1000, 0x1100];
+const int64 = TypeInfo.integer(64) as any;
+const cond = new BinaryExpr(
+  r,
+  "==" as any,
+  new VarRefExpr(r, "arg1"),
+  new ConstExpr(r, 0),
+);
+const select = new VariableDeclNode(
+  r,
+  "d2",
+  int64,
+  new ConditionalExpr(
+    r,
+    cond,
+    new ConstExpr(r, 4609434218613702656), // 1.5
+    new ConstExpr(r, 0x3f9eb851eb851eb8n as any), // 0.03
+  ),
+);
+const quotient = new BinaryExpr(
+  r,
+  "/" as any,
+  new VarRefExpr(r, "d3"),
+  new ConstExpr(r, 4613937818241073152), // 3.0
+);
+quotient.floating = true;
+const divide = new AssignmentNode(r, new VarRefExpr(r, "d1"), quotient);
+const max = new AssignmentNode(
+  r,
+  new VarRefExpr(r, "d0"),
+  new ConditionalExpr(
+    r,
+    new BinaryExpr(
+      r,
+      ">" as any,
+      new VarRefExpr(r, "arg2"),
+      new VarRefExpr(r, "arg3"),
+    ),
+    new VarRefExpr(r, "arg2"),
+    new VarRefExpr(r, "arg3"),
+  ),
+);
+const convert = new AssignmentNode(
+  r,
+  new VarRefExpr(r, "d3"),
+  new CallExpr(r, "__reflow_esil_d2f", [
+    new CastExpr(r, TypeInfo.float(64) as any, new VarRefExpr(r, "arg1")),
+    new ConstExpr(r, 64),
+  ]),
+);
+const fn = new FunctionNode(
+  r,
+  "f",
+  {
+    name: "f",
+    returnType: { name: "void" },
+    parameters: [
+      { name: "arg1", type: { name: "int64_t" } },
+      { name: "arg2", type: { name: "double" } },
+      { name: "arg3", type: { name: "double" } },
+    ],
+  } as any,
+  new BlockNode(r, [select, convert, divide, max]),
+);
+recoverArmVfpValues(fn, true);
+
+const literal = select.initializer as ConditionalExpr;
+assert(
+  "a select of fmov bit patterns becomes double literals",
+  select.typeDesc?.name === "double" && literal instanceof ConditionalExpr &&
+    (literal.whenTrue as ConstExpr).value === 1.5 &&
+    (literal.whenFalse as ConstExpr).value === 0.03,
+);
+assert(
+  "a propagated fmov immediate in fdiv is a double literal",
+  (quotient.right as ConstExpr).value === 3 &&
+    quotient.right.typeInfo?.name === "double",
+);
+assert(
+  "fcsel of double parameters is not reinterpreted as bits",
+  !/bits_to_float/.test(max.value.toString()),
+);
+assert(
+  "scvtf result is a single cast, not a double cast of a double",
+  convert.value instanceof CastExpr &&
+    !(convert.value.expr instanceof CastExpr),
+);
+assert(
+  "Swift spells C float types natively",
+  swiftSourceType("double") === "Double" &&
+    swiftSourceType("float") === "Float",
+);
+console.log("arm64-float-values: all assertions passed");
