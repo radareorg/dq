@@ -1,4 +1,5 @@
 import { recoverScalarFloat } from "../semantics/ScalarFloat.ts";
+import { arm64ScalarFloatEsil } from "../semantics/Arm64FloatEsil.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
 import { registerInputs } from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
@@ -538,6 +539,10 @@ export class IRBuilder {
         bb.switchOp = bbInfo.switchOp;
       }
       for (const insInfo of bbInfo.ops) {
+        if (this.arch.registerBitWidth("x0") === 64) {
+          const esil = arm64ScalarFloatEsil(insInfo);
+          if (esil) insInfo.esil = esil;
+        }
         // Disassemble into IRInstruction
         const inst = this.disasm.parseOp(insInfo);
         const sparc = isSparc32(this.arch);
