@@ -100,6 +100,28 @@ function isReg(token: string): boolean {
   );
 }
 
+/**
+ * Storage identity for the register views whose overlap is unambiguous
+ * across radare2 profiles: AArch64 `wN`/`xN` (plus fp/lr/sp) and the
+ * `bN`/`hN`/`sN`/`dN`/`qN`/`vN` FP/SIMD views. Other names are unknown.
+ */
+function registerStorage(name: string): string | undefined {
+  const gpr = /^[wx](\d+)$/.exec(name);
+  if (gpr) return `r${gpr[1]}`;
+  if (name === "fp") return "r29";
+  if (name === "lr") return "r30";
+  if (name === "sp" || name === "wsp") return "sp";
+  const simd = /^[bhsdqv](\d+)[lh]?$/.exec(name);
+  return simd ? `v${simd[1]}` : undefined;
+}
+
+/** Whether a write to `b` may change `a`; unknown names always may. */
+function registersMayOverlap(a: string, b: string): boolean {
+  if (a === b) return true;
+  const left = registerStorage(a), right = registerStorage(b);
+  return left === undefined || right === undefined || left === right;
+}
+
 function parseNumber(token: string): number | bigint {
   if (!isHex(token)) {
     // radare2 spells 64-bit immediates in decimal ("7378697629483820647"
@@ -846,7 +868,10 @@ export class EsilParser {
           i++;
           continue;
         }
-        this.capturePendingValues(stack);
+        this.capturePendingValues(
+          stack,
+          dst instanceof RegisterExpression ? dst.register.name : undefined,
+        );
         stack.push(
           new AssignExpression(dst as any, /* IROperand */ val as any),
         );
@@ -1202,7 +1227,10 @@ export class EsilParser {
    * not. Capturing all computed values also covers overlapping registers and
    * stores that may alias pending loads without guessing architecture facts.
    */
-  private capturePendingValues(stack: IRExpression[]): void {
+  private capturePendingValues(
+    stack: IRExpression[],
+    written?: string,
+  ): void {
     const captures: AssignExpression[] = [];
     for (let index = 0; index < stack.length; index++) {
       const value = stack[index];
@@ -1213,9 +1241,18 @@ export class EsilParser {
       let mutable = false;
       walkIRExpression(value, {
         visitExpression: (expression) => {
+          // A register write leaves memory and unrelated registers intact
+          // (`ldp x22, x21, [sp, 0x30]` loads both before either write).
+          const reads = (name?: string) =>
+            name !== undefined &&
+            (written === undefined || registersMayOverlap(name, written));
           if (
-            expression instanceof RegisterExpression ||
-            expression instanceof MemoryExpression
+            expression instanceof RegisterExpression &&
+              reads(expression.register.name) ||
+            expression instanceof MemoryExpression &&
+              (written === undefined ||
+                reads(expression.memref.base?.name) ||
+                reads(expression.memref.index?.name))
           ) {
             mutable = true;
           }
