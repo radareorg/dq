@@ -42,3 +42,35 @@ if (!render("Bool?").includes("? nil : (a < b)")) throw Error(render("Bool?"));
 if (render("Int").includes("nil") || render("Bool").includes("nil")) {
   throw Error("untyped nil");
 }
+import { IfNode, MemberAccessExpr } from "../src/ast/HighLevelAST.ts";
+import { TypeInfo } from "../src/ir/IR.ts";
+const read = new MemberAccessExpr(
+  r,
+  ref("self"),
+  "_active",
+  TypeInfo.boolean(),
+);
+const body = new BlockNode(r, [
+  new IfNode(
+    r,
+    ref("condition"),
+    new BlockNode(r, [
+      new AssignmentNode(r, ref("x8"), read),
+      new AssignmentNode(
+        r,
+        ref("x8"),
+        new BinaryExpr(r, BinaryOperator.Xor, ref("x8"), c(1)),
+      ),
+    ]),
+    new BlockNode(r, [new ReturnNode(r, c(0))]),
+  ),
+  new ReturnNode(r, new BinaryExpr(r, BinaryOperator.And, ref("x8"), c(1))),
+]);
+const f = new FunctionNode(
+  r,
+  "active",
+  { parameters: [], returnType: { name: "Bool" } } as any,
+  body,
+);
+recoverSwiftBools(f, []);
+if (!body.toString().includes("!self._active")) throw Error(body.toString());

@@ -7,6 +7,8 @@ import {
   ConstExpr,
   ExprNode,
   FunctionNode,
+  GotoNode,
+  IfNode,
   MemberAccessExpr,
   ReturnNode,
   UnaryExpr,
@@ -16,6 +18,7 @@ import {
   childStatementLists,
   replaceVariableReads,
   rewriteExpressions,
+  someAst,
 } from "../ast/AstTraversal.ts";
 import { isBooleanShaped, negateExpression } from "../ast/Condition.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
@@ -91,7 +94,10 @@ export function recoverSwiftBools(
       return v;
     }
     if (v instanceof CastExpr && /^u?int\d+_t$/.test(v.toType.name)) {
-      return decode(v.expr);
+      const inner = decode(v.expr);
+      if (bool(inner) || inner instanceof VarRefExpr && inner.name === "nil") {
+        return inner;
+      }
     }
     if (
       v instanceof BinaryExpr && v.op === BinaryOperator.And &&
@@ -113,7 +119,23 @@ export function recoverSwiftBools(
     }
     return v;
   }
+  const structured = !someAst(fn.body, (n) => n instanceof GotoNode);
   function fold(stmts: AstNode[]) {
+    const tail = stmts.at(-1), branch = stmts.at(-2);
+    // A terminal arm cannot contribute a value to the join. Keep the
+    // return beside its sole remaining definition before peeling copies.
+    if (
+      structured && tail instanceof ReturnNode && branch instanceof IfNode &&
+      branch.elseBlock
+    ) {
+      const a = branch.thenBlock.statements, b = branch.elseBlock.statements;
+      const left = a.at(-1) instanceof ReturnNode,
+        right = b.at(-1) instanceof ReturnNode;
+      if (left !== right && (left ? b : a).at(-1) instanceof AssignmentNode) {
+        stmts.pop();
+        (left ? b : a).push(tail);
+      }
+    }
     for (let i = stmts.length - 1; i >= 0; i--) {
       const stmt = stmts[i];
       for (const child of childStatementLists(stmt)) fold(child);
