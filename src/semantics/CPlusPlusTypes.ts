@@ -40,6 +40,7 @@ export interface CPlusPlusFunctionFact {
 export interface CPlusPlusClassFact {
   name: string;
   lang?: string;
+  swiftKind?: "struct" | "enum";
   fields: Array<{ name: string; type?: string; offset?: number }>;
   methods: CPlusPlusFunctionFact[];
   bases: CPlusPlusBaseFact[];

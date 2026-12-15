@@ -4,6 +4,24 @@ export {};
 
 const classes = [
   {
+    classname: "A.Mode",
+    lang: "swift",
+    attr: ["enum"],
+    fields: [{ name: "red" }],
+  },
+  {
+    classname: "B.Mode",
+    lang: "swift",
+    attr: ["struct"],
+    fields: [{ name: "blue", offset: 0 }],
+  },
+  { classname: "Mode", lang: "objc", fields: [{ name: "other", offset: 24 }] },
+  {
+    classname: "BridgeBox",
+    lang: "objc",
+    fields: [{ name: "tag", offset: 16 }],
+  },
+  {
     classname: "Samples.BridgePoint",
     lang: "swift",
     fields: [
@@ -51,6 +69,21 @@ function assert(name: string, ok: boolean): void {
 }
 
 const client = new Radare2Client();
+const facts = client.getClassFacts();
+assert(
+  "qualified names and kinds survive duplicate basenames",
+  facts.find((c) => c.name === "A.Mode")?.swiftKind === "enum" &&
+    facts.find((c) => c.name === "B.Mode")?.swiftKind === "struct" &&
+    facts.filter((c) => c.name.endsWith(".Mode")).every((c) =>
+      c.fields.length === 1
+    ),
+);
+assert(
+  "an unambiguous ObjC duplicate supplies offsets",
+  facts.find((c) => c.name === "Samples.BridgeBox")?.fields.find((f) =>
+    f.name === "tag"
+  )?.offset === 16,
+);
 const point = client.getClassFacts().find((fact) =>
   fact.name.endsWith("BridgePoint")
 )!;

@@ -2140,6 +2140,16 @@ export class Radare2Client implements Radare2Interface {
     const binary = this.cache.binary;
     if (binary.classFacts) return binary.classFacts;
     const raw = this.cmdJson("icj");
+    // Match an ObjC duplicate by basename only when a single Swift
+    // declaration can own it. Nested enums frequently share a short name.
+    const unique = new Map<string, string | undefined>();
+    for (const cls of Array.isArray(raw) ? raw : []) {
+      if (cls?.lang !== "swift" || typeof cls.classname !== "string") continue;
+      const name = cls.classname;
+      const short = name.split(".").pop()!;
+      if (!unique.has(short)) unique.set(short, name);
+      else if (unique.get(short) !== name) unique.set(short, undefined);
+    }
     const byName = new Map<string, CPlusPlusClassFact>();
     // fields by name and methods by address of each fact: a class of a big
     // dex has a thousand methods, and searching its list for each was quadratic
@@ -2148,8 +2158,11 @@ export class Radare2Client implements Radare2Interface {
     for (const cls of Array.isArray(raw) ? raw : []) {
       const rawName = String(cls?.classname || "");
       if (!rawName) continue;
-      // "basics.Counter" and the objc duplicate "Counter" are one class.
-      const key = rawName.split(".").pop()!;
+      const key = cls.lang === "swift"
+        ? rawName
+        : cls.lang === "objc"
+        ? (unique.get(rawName) ?? rawName)
+        : rawName.split(".").pop()!;
       const fact: CPlusPlusClassFact = byName.get(key) ||
         {
           name: rawName,
@@ -2161,6 +2174,10 @@ export class Radare2Client implements Radare2Interface {
         };
       if (rawName.includes(".")) fact.name = rawName;
       if (cls?.lang && cls.lang !== "objc") fact.lang = cls.lang;
+      if (cls.lang === "swift" && Array.isArray(cls.attr)) {
+        if (cls.attr.includes("struct")) fact.swiftKind = "struct";
+        else if (cls.attr.includes("enum")) fact.swiftKind = "enum";
+      }
       const javaClass = cls?.lang === "java" || cls?.lang === "kotlin";
       for (const f of cls?.fields || []) {
         if (typeof f?.name !== "string" || f.name === "isa") continue;
