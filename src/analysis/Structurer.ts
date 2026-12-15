@@ -835,6 +835,7 @@ export class Structurer {
     this.trace("mergeDeclarationsWithFirstAssignment", reduced);
     // `int w8 = 100; w8 = argc * w8` -> `int w8 = argc * 100`.
     this.astFixup.foldConstantSelfUpdates(reduced);
+    if (!customFrame) this.astFixup.foldGuardedResult(reduced, arch);
     this.trace("foldConstantSelfUpdates", reduced);
 
     fnNode.body.statements = reduced;

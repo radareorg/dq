@@ -11,6 +11,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  CastExpr,
   ConditionalExpr,
   ConstExpr,
   ExprNode,
@@ -1631,6 +1632,37 @@ export class AstFixup {
         ? this.syntheticVoidReturn(endAddr)
         : this.syntheticReturnZero(endAddr),
     );
+  }
+
+  // A computed scalar can be returned after a pure exit guard when
+  // the only path reaching the return has not changed any of its inputs.
+  // This is a local proof, independent of flattened IR snapshot order.
+  foldGuardedResult(stmts: AstNode[], arch: ArchModel): void {
+    const ret = stmts.at(-1), guard = stmts.at(-2), def = stmts.at(-3);
+    if (
+      !(ret instanceof ReturnNode) || !(ret.expr instanceof VarRefExpr) ||
+      !(guard instanceof IfNode) || guard.elseBlock ||
+      !this.statementTerminates(guard.thenBlock) ||
+      !(def instanceof VariableDeclNode) || def.name !== ret.expr.name ||
+      !arch.isReturnRegister(def.name) ||
+      !(def.initializer instanceof BinaryExpr) ||
+      !["&", "|", "^"].includes(def.initializer.op) ||
+      variableReadNames(def.initializer).has(def.name) ||
+      someAst(
+        stmts,
+        (n) => n.kind === AstKind.Goto || n.kind === AstKind.Label,
+      ) ||
+      someAst(guard, (n) => n instanceof VarRefExpr && n.name === def.name) ||
+      someAst(
+        [def.initializer, guard.condition],
+        (n) =>
+          !(n instanceof VarRefExpr ||
+            n instanceof ConstExpr || n instanceof BinaryExpr ||
+            n instanceof CastExpr),
+      )
+    ) return;
+    ret.expr = def.initializer;
+    stmts.splice(stmts.length - 3, 1);
   }
 
   private statementTerminates(node: AstNode | undefined): boolean {
