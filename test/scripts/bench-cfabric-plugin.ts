@@ -1,5 +1,12 @@
 // Use r2's internal timer to exclude process startup, analysis and Deno.
-const [r2, library, bundle, infoBundle, extra] = Deno.args;
+const [r2, library, bundle, infoBundle, extra, requested, baseline] = Deno.args;
+if (requested && requested !== "pdq" && requested !== "pdqj") {
+  throw Error("BENCH_CMD must be pdq or pdqj");
+}
+if (baseline === library) {
+  throw Error("Save the baseline plugin to a separate directory");
+}
+const decompile = requested === "pdq" ? "pdq" : "pdqj main";
 const hello = "test/bin/hello-world/hello-linux-x64";
 
 function measure(binary: string, load: string, cmd: string, repeats: number) {
@@ -24,7 +31,9 @@ function measure(binary: string, load: string, cmd: string, repeats: number) {
     .map((s) => s.trim());
   if (
     !result.success || times.length !== repeats + 2 ||
-    outputs.some((s) => !s || !JSON.parse(s).name)
+    outputs.some((s) =>
+      !s || (cmd === "pdq" ? !s.includes("{") : !JSON.parse(s).name)
+    )
   ) {
     throw Error("Failed to time " + cmd + "\n" + decoder.decode(result.stderr));
   }
@@ -44,25 +53,30 @@ function compare(
   repeats: number,
   info = false,
 ) {
-  const command = info ? "pdqinfo" : "pdqj main";
-  const js = () =>
-    measure(binary, ". " + (info ? infoBundle : bundle), command, repeats);
+  const command = info ? "pdqinfo" : decompile;
+  const reference = () =>
+    measure(
+      binary,
+      baseline ? "L " + baseline : ". " + (info ? infoBundle : bundle),
+      command,
+      repeats,
+    );
   const cf = () => measure(binary, "L " + library, command, repeats);
-  const jsRuns: ReturnType<typeof measure>[] = [];
+  const referenceRuns: ReturnType<typeof measure>[] = [];
   const cfRuns: ReturnType<typeof measure>[] = [];
   // Alternate which plugin runs first. Give each a fresh, identical r2 session
   // since decompilation may rename a function or change its metadata.
   for (let i = 0; i < rounds; i++) {
-    const [a, b] = i % 2 ? [cf(), js()] : [js(), cf()];
+    const [a, b] = i % 2 ? [cf(), reference()] : [reference(), cf()];
     if (a.outputs.some((s, j) => s !== b.outputs[j])) {
       throw Error("Plugin outputs differ for " + binary);
     }
-    jsRuns.push(i % 2 ? b : a);
+    referenceRuns.push(i % 2 ? b : a);
     cfRuns.push(i % 2 ? a : b);
   }
   console.log(
     binary,
-    info ? "function attributes" : "decompile main",
+    command,
     rounds,
     "sessions per plugin,",
     rounds * repeats,
@@ -72,15 +86,17 @@ function compare(
     label: string,
     values: (run: ReturnType<typeof measure>) => number[],
   ) {
-    const a = median(jsRuns.flatMap(values));
+    const a = median(referenceRuns.flatMap(values));
     const b = median(cfRuns.flatMap(values));
     console.log(
       label,
-      "JS",
+      baseline ? "baseline" : "JS",
       a.toFixed(3),
       "ms, CFabric",
       b.toFixed(3),
-      "ms, time change",
+      "ms,",
+      (a / b).toFixed(2) + "x",
+      "time change",
       ((b / a - 1) * 100).toFixed(1) + "%",
     );
   }

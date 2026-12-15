@@ -61,7 +61,7 @@ test-cfabric-plugin: cfabric all
 
 bench-cfabric-plugin: cfabric all
 	r2pm -r r2frida-compile -cS -o $(CFABRIC_BUILD)/info.r2.js src/bench/cfabric-info.ts
-	deno run --check --allow-run test/scripts/bench-cfabric-plugin.ts "$(R2)" "$(abspath $(CFABRIC_PLUGIN))" "$(abspath $(BUNDLE))" "$(abspath $(CFABRIC_BUILD)/info.r2.js)" "$(BENCH_FILE)"
+	deno run --check --allow-run test/scripts/bench-cfabric-plugin.ts "$(R2)" "$(abspath $(CFABRIC_PLUGIN))" "$(abspath $(BUNDLE))" "$(abspath $(CFABRIC_BUILD)/info.r2.js)" "$(BENCH_FILE)" "$(BENCH_CMD)" "$(abspath $(BENCH_BASE))"
 
 user-install-cfabric: cfabric
 	mkdir -p "$(PLUGDIR)"

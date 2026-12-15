@@ -56,22 +56,26 @@ plugin on macOS, run `make cfabric CFABRIC_ENGINE=qjs`. Full native compilation
 still needs more TypeScript class support. The library can run without
 installing the JS bundle.
 
-The JavaScriptCore backend in `src/r2/NativeAnalysis.ts` reads function
-records and instruction operands through the plugin's `RAnal` bindings.
-It still uses `agfj` for the graph and references, and falls back to `aoj`
-when the direct decoder cannot provide a complete result.
+The JavaScriptCore backend in `src/r2/NativeAnalysis.ts` reads function records,
+instruction operands, enum members and selected type database rows through the
+plugin's `RAnal` bindings. It still uses `agfj` for the graph and references,
+and falls back to `aoj` when the direct decoder cannot provide a complete
+result.
 
 `make test-cfabric-plugin` compares the two plugins on a checked-in executable
 and checks native metadata, command dispatch in both load orders and reloading.
 
 `make bench-cfabric-plugin` times `pdqj main` in both builds on two small
-fixtures. Add `BENCH_FILE=/bin/ls` to include a larger executable with a
-resolvable `main`. The benchmark runs `aaa` before timing, alternates the
-plugin order in fresh r2 sessions and checks that every pair returns the
-same JSON. It reports median load, first-call and repeat times using r2's
-`?t` timer. Compare load plus first call to account for lazy engine startup.
-The metadata benchmark compares `pdqinfo` reading the function directly from
-`RAnal` with a test-only QuickJS command decoding the same attributes via `afij`.
+fixtures. Set `BENCH_CMD=pdq` to time plain text at `main`. Add
+`BENCH_FILE=/bin/ls` to include a larger executable with a resolvable `main`. To
+compare two shared builds, first save the old library in a separate directory,
+then pass its path as `BENCH_BASE`. The benchmark runs `aaa` before timing,
+alternates the plugin order in fresh r2 sessions and checks that every pair
+returns the same output. It reports median load, first-call and repeat times
+using r2's `?t` timer. Compare load plus first call to account for lazy engine
+startup. By default the metadata benchmark compares `pdqinfo` reading the
+function directly from `RAnal` with a test-only QuickJS command decoding the
+same attributes via `afij`.
 
 ## Usage
 
