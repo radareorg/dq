@@ -2,6 +2,8 @@ PLUGDIR=$(shell r2pm -H R2PM_PLUGDIR)
 BUNDLE=r2dq.r2.js
 CFABRIC?=../cfabric/cfabric
 CFABRIC_TESTS=test/scripts/cfabric.ts test/delimited-text-test.ts
+CFABRIC_DECLS=src/api/global.d.ts src/r2/RadareInterface.ts src/r2pipe.ts \
+	src/semantics/RuntimeTypes.ts src/types/global.d.ts
 
 all:
 #	frida-compile -o $(BUNDLE) src/main.ts
@@ -28,6 +30,10 @@ test:
 	$(MAKE) -C test
 
 test-cfabric:
+	@set -e; for src in $(CFABRIC_DECLS); do \
+		echo "Compiling $$src"; \
+		"$(CFABRIC)" --emit-only "$$src"; \
+	done
 	mkdir -p test/.out/cfabric
 	@set -e; for src in $(CFABRIC_TESTS); do \
 		echo "Checking $$src"; \

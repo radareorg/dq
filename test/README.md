@@ -15,13 +15,15 @@ Two layers:
 
 ## Native TypeScript
 
-From the repository root, `make test-cfabric` runs `delimited-text-test.ts`
-and `scripts/cfabric.ts` with Deno and with CFabric's native JIT, both with
-and without optimization. It compares output from the production delimiter
-parser, function attribute decoder and IR operator tables. No radare2 host
-is needed for these modules.
-Build CFabric in `../cfabric` first or pass `CFABRIC=/path/to/cfabric`.
-This optional check is separate from `make test`.
+Build CFabric in `../cfabric` or pass `CFABRIC=/path/to/cfabric`. From the
+r2dq root, run `make test-cfabric`. This optional check is separate from
+`make test` and needs no radare2 host.
+
+The target compiles the interface and ambient declaration files listed in
+`CFABRIC_DECLS`. It then runs `delimited-text-test.ts` and `scripts/cfabric.ts`
+under Deno and CFabric's native JIT. Each test compares the JIT output with
+Deno, both with and without optimization. These programs import the production
+delimiter parser, function attribute decoder and IR operator tables directly.
 
 ## Adding a test program
 
