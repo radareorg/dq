@@ -23,7 +23,9 @@ The target compiles the interface and ambient declaration files listed in
 `CFABRIC_DECLS`. It then runs `delimited-text-test.ts` and `scripts/cfabric.ts`
 under Deno and CFabric's native JIT. Each test compares the JIT output with
 Deno, both with and without optimization. These programs import the production
-delimiter parser, function attribute decoder and IR operator tables directly.
+delimiter parser, function attribute decoder, IR operator tables and integer
+semantics directly. BigInt results are compared as decimal or hexadecimal
+strings to preserve all bits, including values wider than 64 bits.
 
 ## Adding a test program
 

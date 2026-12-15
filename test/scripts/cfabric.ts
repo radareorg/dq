@@ -6,6 +6,10 @@ import {
   NO_FUNCTION_ATTRIBUTES,
 } from "../../src/analysis/FunctionAttributes.ts";
 import {
+  integerSemantics,
+  integerValue,
+} from "../../src/ir/IntegerSemantics.ts";
+import {
   BinaryOperator,
   flipRelation,
   isCommutative,
@@ -53,3 +57,19 @@ console.log(JSON.stringify([
   MemWidth[32],
   MemWidth.QWord,
 ]));
+
+// Keep the full bit pattern on both sides of the comparison with Deno.
+const signed64 = integerSemantics(64, true);
+const unsigned128 = integerSemantics(128, false, 32);
+console.log(integerValue(0xffff_ffff_ffff_ffffn, signed64).toString());
+console.log(integerValue(0x8000_0000_0000_0000n, signed64).toString());
+console.log(integerValue(-1n, unsigned128).toString(16));
+const wide = BigInt("0x10000000000000001");
+console.log(integerValue(wide * wide, unsigned128).toString(16));
+console.log(integerValue(-wide, integerSemantics(33)).toString());
+console.log(Object.isFrozen(unsigned128));
+try {
+  integerSemantics(129);
+} catch (error) {
+  console.log((error as Error).message);
+}
