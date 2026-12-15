@@ -177,6 +177,15 @@ export function walkAst(
   ) => void,
   order: "pre" | "post" = "pre",
 ): void {
+  walk(root, visit, order, false);
+}
+
+function walk(
+  root: AstNode | readonly AstNode[] | undefined,
+  visit: (node: AstNode, parent?: ChildParent, key?: ChildKey) => void,
+  order: "pre" | "post",
+  listsOnly: boolean,
+): void {
   const stack: WalkFrame[] = [];
   // Each frame owns a suffix of the buffers until it finishes. Store slots
   // so a callback can replace a pending child without extending the walk.
@@ -187,7 +196,28 @@ export function walkAst(
     parent?: ChildParent,
     key?: ChildKey,
   ): void => {
+    // Statement passes never need expression operands. Keep the same slot
+    // scheduling for mutable lists and the same pre/post ordering as walkAst.
+    if (listsOnly) {
+      switch (node.kind) {
+        case AstKind.Program:
+        case AstKind.Function:
+        case AstKind.Block:
+        case AstKind.If:
+        case AstKind.Loop:
+        case AstKind.Switch:
+        case AstKind.SwitchCase:
+        case AstKind.Try:
+          break;
+        default:
+          return;
+      }
+    }
     if (order === "pre") visit(node, parent, key);
+    if (!CHILD_KEYS[node.kind]) {
+      if (order === "post") visit(node, parent, key);
+      return;
+    }
     const start = keys.length;
     appendChildSlots(node, parents, keys);
     if (keys.length > start) {
@@ -227,9 +257,14 @@ export function forEachStatementList(
   order: "pre" | "post" = "pre",
 ): void {
   if (Array.isArray(root) && order === "pre") visit(root);
-  walkAst(root, (node) => {
-    if (node.kind === AstKind.Block) visit((node as any).statements);
-  }, order);
+  walk(
+    root,
+    (node) => {
+      if (node.kind === AstKind.Block) visit((node as any).statements);
+    },
+    order,
+    true,
+  );
   if (Array.isArray(root) && order === "post") visit(root);
 }
 
@@ -380,23 +415,27 @@ export function variableReadNames(
   const cursors: number[] = [];
   const scan = (collectTargets: boolean): void => {
     for (const first of Array.isArray(root) ? root : root ? [root] : []) {
-      let node = first;
+      let node: AstNode = first;
       let parent: ChildParent | undefined;
       let key: ChildKey | undefined;
       while (true) {
-        if (node instanceof VarRefExpr) {
+        if (node.kind === AstKind.VarRef) {
           if (
             !(key === "target" && parent?.kind === AstKind.Assignment) &&
             !tupleTargets?.has(parent as object)
-          ) names.add(node.name);
+          ) names.add((node as VarRefExpr).name);
         } else if (collectTargets) {
           if (node.kind === AstKind.TupleAssignment) {
             (tupleTargets ??= new Set()).add((node as any).targets);
-          } else if (visitCall && node instanceof CallExpr) visitCall(node);
+          } else if (visitCall && node.kind === AstKind.Call) {
+            visitCall(node as CallExpr);
+          }
         }
-        const start = keys.length;
-        appendChildSlots(node, parents, keys);
-        if (keys.length > start) cursors.push(start, start);
+        if (CHILD_KEYS[node.kind]) {
+          const start = keys.length;
+          appendChildSlots(node, parents, keys);
+          if (keys.length > start) cursors.push(start, start);
+        }
         while (
           cursors.length > 0 &&
           cursors[cursors.length - 1] === keys.length

@@ -170,6 +170,7 @@ export class PrologueEpilogueFilter {
         if (address && stackAddress(address)) list.splice(i--, 1);
       }
     });
+    if (!seeds.size) return;
     const reads = variableReadNames(stmts);
     forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
@@ -1020,6 +1021,13 @@ export class PrologueEpilogueFilter {
   }
 
   materializeStandaloneCallResults(stmts: AstNode[]): void {
+    // Skip name collection and the recursive rewrite when no call can
+    // produce a named pointer result.
+    if (
+      !someAst(stmts, (n) =>
+        n.kind === AstKind.Call &&
+        !!this.pointerReturnCallBaseName(n as CallExpr))
+    ) return;
     const usedNames = this.collectNames(stmts);
 
     for (let i = 0; i < stmts.length; i++) {

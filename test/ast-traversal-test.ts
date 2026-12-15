@@ -158,6 +158,20 @@ forEachStatementList(rootStatements, (statements) => {
 });
 assert("statement traversal accepts a mutable root list", rootListVisited);
 
+for (const order of ["pre", "post"] as const) {
+  const expected: AstNode[][] = [];
+  walkAst(program, (node) => {
+    if (node instanceof BlockNode) expected.push(node.statements);
+  }, order);
+  const visited: AstNode[][] = [];
+  forEachStatementList(program, (list) => visited.push(list), order);
+  assert(
+    `statement traversal matches the structural ${order}-order walk`,
+    visited.length === expected.length &&
+      visited.every((list, i) => list === expected[i]),
+  );
+}
+
 const metadataCall = new CallExpr(range, "metadata", []);
 const carrier = new ConstExpr(range, 0, metadataCall);
 assert(
