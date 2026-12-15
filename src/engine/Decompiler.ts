@@ -58,6 +58,7 @@ import {
 } from "../semantics/SwiftLayout.ts";
 import { recoverSwiftBools } from "../semantics/SwiftBool.ts";
 import { recoverSwiftIndirectResult } from "../semantics/SwiftIndirectResult.ts";
+import { recoverSwiftGetterPairs } from "../semantics/SwiftGetters.ts";
 import { recoverSwiftEnums } from "../semantics/SwiftEnums.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import { TypeInfo } from "../ir/IR.ts";
@@ -230,6 +231,11 @@ function transformFunction(
     !((r2Client.getMangledNames?.(irFn.addr)?.length ?? 0) > 1) &&
     recoverSwiftInitializer(irFn, swift, swiftFacts);
   const optionalResult = swift && recoverSwiftOptionalResult(irFn, swift);
+  if (resultRegister) {
+    for (const block of irFn.basicBlocks.values()) {
+      recoverSwiftGetterPairs(block, (addr) => r2Client.getMangledName?.(addr));
+    }
+  }
   const astFn = structurer.structure(irFn, snapshots, loops);
   if (GlobalConfig.getBoolean("deadcode") !== false) {
     eliminateUnusedPureCalls(astFn);
