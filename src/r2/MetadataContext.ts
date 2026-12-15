@@ -163,10 +163,7 @@ export class MetadataContext {
 
   constructor(
     public readonly pipe: Pick<R2Pipe, "cmd" | "fload"> & {
-      analysis?: Pick<
-        NativeAnalysis,
-        "functions" | "functionType" | "sourceInfo" | "operands"
-      >;
+      analysis?: Pick<NativeAnalysis, keyof NativeAnalysis>;
     },
   ) {}
 

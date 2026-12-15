@@ -87,6 +87,8 @@ static JSGlobalContextRef load_engine(RCore *core) {
 		{ "__r2dqFunctions", js_functions, kJSPropertyAttributeReadOnly },
 		{ "__r2dqOperands", js_operands, kJSPropertyAttributeReadOnly },
 		{ "__r2dqHasPrototype", js_has_prototype, kJSPropertyAttributeReadOnly },
+		{ "__r2dqTypeRows", js_type_rows, kJSPropertyAttributeReadOnly },
+		{ "__r2dqEnums", js_enums, kJSPropertyAttributeReadOnly },
 		{ NULL, NULL, 0 }
 	};
 	JSClassDefinition def = kJSClassDefinitionEmpty;

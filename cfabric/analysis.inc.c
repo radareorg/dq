@@ -30,6 +30,81 @@ static JSValueRef js_has_prototype(JSContextRef ctx, JSObjectRef fn, JSObjectRef
 	return JSValueMakeBoolean (ctx, kind && !strcmp (kind, "func"));
 }
 
+// Keep the same sorted key order as k anal/types/* and tej. Sorting all the
+// function prototypes for either request dominates small decompilations.
+static bool type_row(void *user, const char *key, const char *value) {
+	return r_str_startswith (key, "struct.") || r_str_startswith (key, "typedef.") ||
+		r_str_startswith (key, "fcnlink.");
+}
+
+static JSValueRef js_type_rows(JSContextRef ctx, JSObjectRef fn, JSObjectRef self,
+		size_t argc, const JSValueRef argv[], JSValueRef *error) {
+	RCore *core = js_core (ctx);
+	r_core_anal_type_init (core);
+	SdbList *rows = sdb_foreach_list_filter (core->anal->sdb_types, type_row, true);
+	if (!rows) {
+		return JSValueMakeUndefined (ctx);
+	}
+	RStrBuf buf = {0};
+	SdbListIter *it;
+	SdbKv *kv;
+	bool ok = true;
+	ls_foreach (rows, it, kv) {
+		if (!r_strbuf_appendf (&buf, "%s=%s\n", sdbkv_key (kv), sdbkv_value (kv))) {
+			ok = false;
+			break;
+		}
+	}
+	ls_free (rows);
+	JSValueRef result = ok? js_string (ctx, r_strbuf_get (&buf)): JSValueMakeUndefined (ctx);
+	r_strbuf_fini (&buf);
+	return result;
+}
+
+static bool enum_row(void *user, const char *key, const char *value) {
+	return !strcmp (value, "enum");
+}
+
+static void set_field(JSContextRef ctx, JSObjectRef object, const char *name, JSValueRef value, JSValueRef *error) {
+	JSStringRef key = JSStringCreateWithUTF8CString (name);
+	JSObjectSetProperty (ctx, object, key, value, kJSPropertyAttributeNone, error);
+	JSStringRelease (key);
+}
+
+static JSValueRef js_enums(JSContextRef ctx, JSObjectRef fn, JSObjectRef self,
+		size_t argc, const JSValueRef argv[], JSValueRef *error) {
+	RCore *core = js_core (ctx);
+	if (strcmp (r_config_get (core->config, "cfg.json.num"), "none")) {
+		return JSValueMakeUndefined (ctx);
+	}
+	r_core_anal_type_init (core);
+	Sdb *types = core->anal->sdb_types;
+	SdbList *rows = sdb_foreach_list_filter (types, enum_row, true);
+	if (!rows) {
+		return JSValueMakeUndefined (ctx);
+	}
+	// Use dictionaries so even a member named "__proto__" is ordinary data.
+	JSObjectRef enums = JSObjectMake (ctx, NULL, NULL);
+	JSObjectSetPrototype (ctx, enums, JSValueMakeNull (ctx));
+	SdbListIter *it;
+	SdbKv *kv;
+	ls_foreach (rows, it, kv) {
+		const char *name = sdbkv_key (kv);
+		JSObjectRef values = JSObjectMake (ctx, NULL, NULL);
+		JSObjectSetPrototype (ctx, values, JSValueMakeNull (ctx));
+		RList *members = r_type_get_enum (types, name);
+		RListIter *iter;
+		RTypeEnum *member;
+		r_list_foreach (members, iter, member) {
+			set_field (ctx, values, member->name, JSValueMakeNumber (ctx, r_num_math (NULL, member->val)), error);
+		}
+		r_list_free (members);
+		set_field (ctx, enums, name, values, error);
+	}
+	ls_free (rows);
+	return enums;
+}
+
 static JSValueRef js_functions(JSContextRef ctx, JSObjectRef fn, JSObjectRef self,
 		size_t argc, const JSValueRef argv[], JSValueRef *error) {
 	RCore *core = js_core (ctx);

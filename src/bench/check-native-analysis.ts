@@ -10,6 +10,14 @@ const host = pdq.r2 as ScriptAPI["r2"] & { analysis?: NativeAnalysis };
 pdq.setRenderer(() => {
   const analysis = host.analysis;
   if (!analysis) return { code: "qjs", format: "text" };
+  const rows = host.cmd("k anal/types/*").split("\n")
+    .filter((line) => /^(struct|typedef|fcnlink)\./.test(line));
+  if (
+    analysis.typeRows()?.trimEnd() !== rows.join("\n") ||
+    JSON.stringify(analysis.enums()) !== JSON.stringify(host.cmdj("tej"))
+  ) {
+    throw Error("Native type rows or enum members differ from r2");
+  }
   const { types } = host.cmdj("tfj");
   const puts = types.find((type: { name: string }) => type.name === "puts");
   if (

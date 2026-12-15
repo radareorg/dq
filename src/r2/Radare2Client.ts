@@ -3726,7 +3726,8 @@ export class Radare2Client implements Radare2Interface {
   }
 
   private typeStore(): string {
-    return this.cache.typeStore ??= this.query("k anal/types/*");
+    return this.cache.typeStore ??= this.context.pipe.analysis?.typeRows() ??
+      this.query("k anal/types/*");
   }
 
   /** Resolve r2's existing DWARF address link without guessing its sanitized key. */
@@ -3896,7 +3897,7 @@ export class Radare2Client implements Radare2Interface {
   getEnumsJson(): any {
     if (this.cache.enums) return this.cache.enums;
     this.log.info("Fetching enums: tej");
-    const out = this.cmdJson("tej");
+    const out = this.context.pipe.analysis?.enums() ?? this.cmdJson("tej");
     this.cache.enums = out;
     // build reverse mapping value->name
     try {
