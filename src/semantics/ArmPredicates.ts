@@ -25,10 +25,11 @@ export function captureArmComparisons(block: IRBasicBlock): void {
       !["cmp", "cmn"].includes(cmp.mnemonic ?? "") || cmp.sourceStatement ||
       instructionHasStateBarrier(cmp) || cmp.operands.length !== 2
     ) continue;
-    const [reg, imm] = cmp.operands;
+    const [reg, rhs] = cmp.operands;
     if (
       !(reg instanceof IRRegister) || !/^[wx]\d+$/.test(reg.name) ||
-      !(imm instanceof IRConstant)
+      !(rhs instanceof IRConstant || rhs instanceof IRRegister &&
+          /^[wx]\d+$/.test(rhs.name) && rhs.name[0] === reg.name[0])
     ) continue;
     const bits = reg.name.startsWith("w") ? 32 : 64;
     let overwritten = false;
@@ -39,35 +40,42 @@ export function captureArmComparisons(block: IRBasicBlock): void {
       if (use.opcode === IROpcode.Cmov) {
         if (!overwritten || use.sourceCondition) break;
         const code = (use as any).condCode?.toLowerCase();
-        const value = Number(imm.value);
-        if (!Number.isSafeInteger(value)) break;
+        const range: [number, number] = [cmp.addr, cmp.endAddr];
+        const right = rhs instanceof IRRegister
+          ? new VarRefExpr(range, rhs.name)
+          : new ConstExpr(range, rhs.value as any);
         let op: BinaryOperator;
-        let bound = value;
+        const unsigned = /^(lo|cc|hs|cs)$/.test(code);
         if (cmp.mnemonic === "cmp" && /^(eq|ne)$/.test(code)) {
           op = code === "eq" ? BinaryOperator.Eq : BinaryOperator.Ne;
-        } else if (
-          cmp.mnemonic === "cmn" && /^(lo|cc|hs|cs)$/.test(code) &&
-          bits === 32 && value > 0 && value < 2 ** 32
-        ) {
-          op = code === "lo" || code === "cc"
-            ? BinaryOperator.Lt
-            : BinaryOperator.Ge;
-          bound = 2 ** bits - value;
+        } else if (unsigned) {
+          op = /^(lo|cc)$/.test(code) ? BinaryOperator.Lt : BinaryOperator.Ge;
+          if (cmp.mnemonic === "cmn") {
+            if (!(right instanceof ConstExpr)) break;
+            const value = Number(right.value);
+            if (
+              bits !== 32 || !Number.isSafeInteger(value) || value <= 0 ||
+              value >= 2 ** bits
+            ) break;
+            right.value = 2 ** bits - value;
+          }
         } else break;
-        const range: [number, number] = [cmp.addr, cmp.endAddr];
+        const view = (v: VarRefExpr) => {
+          if (!unsigned) return v;
+          const cast = new CastExpr(
+            range,
+            TypeInfo.integer(bits, false) as any,
+            v,
+          );
+          cast.registerTruncation = true;
+          return cast;
+        };
         const test = new BinaryExpr(
           range,
           op,
-          new VarRefExpr(range, reg.name),
-          new ConstExpr(range, bound),
+          view(new VarRefExpr(range, reg.name)),
+          right instanceof VarRefExpr ? view(right) : right,
         );
-        if (cmp.mnemonic === "cmn") {
-          test.left = new CastExpr(
-            range,
-            TypeInfo.integer(bits, false) as any,
-            test.left,
-          );
-        }
         const name = "predicate_" + cmp.addr.toString(16);
         cmp.sourceStatement = new VariableDeclNode(
           range,
@@ -82,7 +90,8 @@ export function captureArmComparisons(block: IRBasicBlock): void {
       const dst = use.operands[0];
       if (
         dst instanceof IRRegister && /^[wx]\d+$/.test(dst.name) &&
-        dst.name.slice(1) === reg.name.slice(1)
+        (dst.name.slice(1) === reg.name.slice(1) ||
+          rhs instanceof IRRegister && dst.name.slice(1) === rhs.name.slice(1))
       ) overwritten = true;
     }
   }

@@ -626,6 +626,15 @@ export class SwiftCodeGenerator implements CodeGenerator {
         const n = node as CastExpr;
         const inner = this.generateExpression(n.expr as ExprNode);
         const type = swiftSourceType(n.toType?.name);
+        if (n.registerTruncation && /^UInt(8|16|32|64)$/.test(type)) {
+          if (
+            n.expr instanceof CastExpr && n.expr.toType.name === n.toType.name
+          ) return inner;
+          if (
+            !(n.expr instanceof ConstExpr && Number(n.expr.value) >= 0 &&
+              Number(n.expr.value) < 2 ** Number(type.slice(4)))
+          ) return `${type}(truncatingIfNeeded: ${inner})`;
+        }
         return type === "Void" || !type ? inner : `${type}(${inner})`;
       }
       case AstKind.Deref: {

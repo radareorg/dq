@@ -6,15 +6,22 @@ import {
   IROpcode,
   IRRegister,
 } from "../src/ir/IR.ts";
-function sample(mnemonic: string, code: string, intervening: string) {
+function sample(
+  mnemonic: string,
+  code: string,
+  intervening: string,
+  right = false,
+) {
   const b = new IRBasicBlock(0);
   const compare = new IRInstruction(
     0,
     4,
     IROpcode.Cmp,
     [
-      new IRRegister("w9", 32),
-      new IRConstant(mnemonic === "cmn" ? 900 : 0, 32),
+      new IRRegister(right ? "w8" : "w9", 32),
+      right
+        ? new IRRegister("w9", 32)
+        : new IRConstant(mnemonic === "cmn" ? 900 : 0, 32),
     ],
     undefined,
     undefined,
@@ -57,4 +64,8 @@ if (!sample("cmn", "lo", "ldr")?.includes("4294966396")) {
 }
 if (sample("cmp", "ne", "adds") || sample("cmp", "ge", "mov")) {
   throw Error("unsupported predicate");
+}
+
+if (!sample("cmp", "lo", "mov", true)?.includes("w9")) {
+  throw Error("clobbered right operand");
 }
