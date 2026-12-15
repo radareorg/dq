@@ -67,6 +67,13 @@ console.log(integerValue(-1n, unsigned128).toString(16));
 const wide = BigInt("0x10000000000000001");
 console.log(integerValue(wide * wide, unsigned128).toString(16));
 console.log(integerValue(-wide, integerSemantics(33)).toString());
+const highBit = 1n << BigInt(unsigned128.bits - 1);
+let pattern = wide | highBit;
+console.log(integerValue(pattern, unsigned128).toString(16));
+pattern >>= 64n;
+console.log(integerValue(pattern, signed64).toString());
+console.log((integerValue(pattern, signed64) >> 32n).toString());
+console.log((~pattern & 0xffffn).toString(16));
 console.log(Object.isFrozen(unsigned128));
 try {
   integerSemantics(129);
