@@ -1,7 +1,10 @@
 // Swift runtime-call facts shared by analysis and AST cleanup. These names
 // describe compiler/runtime plumbing, not Swift source syntax or rendering.
 
-import { normalizeRuntimeSymbolName } from "./RuntimeSymbol.ts";
+import {
+  arcOperandRegister,
+  normalizeRuntimeSymbolName,
+} from "./RuntimeSymbol.ts";
 
 export {
   normalizeRuntimeSymbolName as normalizeSwiftRuntimeName,
@@ -58,7 +61,11 @@ function runtimeCall(
 export function swiftRuntimeCallInfo(
   name: string,
 ): SwiftRuntimeCallInfo | undefined {
-  return CALLS[normalizeRuntimeSymbolName(name)];
+  const normalized = normalizeRuntimeSymbolName(name);
+  if (normalized.startsWith("swift_") && arcOperandRegister(normalized)) {
+    return runtimeCall(normalized, "reference-counting");
+  }
+  return CALLS[normalized];
 }
 
 /** True for compiler-inserted Swift calls that are noise when standalone. */

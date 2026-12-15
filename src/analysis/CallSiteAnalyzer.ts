@@ -21,6 +21,7 @@ import {
   UnaryOpExpression,
   walkIRExpression,
 } from "../ir/IR.ts";
+import { arcOperandRegister } from "../semantics/RuntimeSymbol.ts";
 import { recoverSwiftCallable } from "../semantics/SwiftCallable.ts";
 import { recoverRustPrint } from "../semantics/RustFormatting.ts";
 import { recoverNativeCallable } from "../semantics/CallableNative.ts";
@@ -122,7 +123,15 @@ export class CallSiteAnalyzer {
       if (inst.sourceStatement) continue;
       if (!this.isCallSiteCandidate(inst)) continue;
 
-      const recovered = this.recoverCallArgs(inst);
+      const target = this.callTargetName(inst) || "<unknown>";
+      const arc = arcOperandRegister(target);
+      const recovered: RecoveredArgs = arc
+        ? {
+          args: [new VarRefExpr([inst.addr, inst.endAddr], arc)],
+          confidence: "high",
+          provenance: ["signature"],
+        }
+        : this.recoverCallArgs(inst);
       // Probing can find a call result in a later ABI slot while an earlier
       // slot is missing. buildArgList drops that gap: the producing call is
       // consumed only if it survives in the arguments actually emitted.
@@ -143,7 +152,7 @@ export class CallSiteAnalyzer {
       const fact: CallSiteFact = {
         functionSummary: inst.callSummary,
         addr: inst.addr,
-        target: this.callTargetName(inst) || "<unknown>",
+        target,
         targetAddr: Number.isFinite(Number((inst as any).callTargetAddr))
           ? Number((inst as any).callTargetAddr)
           : undefined,
@@ -151,7 +160,7 @@ export class CallSiteAnalyzer {
         confidence: recovered.confidence,
         provenance: recovered.provenance,
         consumedAddrs: recovered.consumedAddrs,
-        returnStorage: inst.callStorage?.returnRegister,
+        returnStorage: arc ? undefined : inst.callStorage?.returnRegister,
       };
       if (GlobalConfig.getBoolean("lift.callables") !== false) {
         const callableContext: CallableRecoveryContext = {
@@ -191,7 +200,9 @@ export class CallSiteAnalyzer {
       fact.returnValue.functionSummary = fact.functionSummary;
       fact.returnValue.doesNotReturn = !!fact.functionSummary?.doesNotReturn &&
         !inst.conditionalCall;
-      fact.returnValue.argumentStorage = inst.callStorage?.argumentRegisters;
+      fact.returnValue.argumentStorage = arc
+        ? [arc]
+        : inst.callStorage?.argumentRegisters;
       if (inst.sampledCallee) {
         // This is the actual sampled machine value, not an optional source
         // callable simplification. Display operands may name overwritten
@@ -2122,6 +2133,7 @@ export class CallSiteAnalyzer {
         const previous = this.ctx.currentInsts[j - 1];
         if (
           !(src instanceof RegisterExpression) || !previous?.isCall() ||
+          arcOperandRegister(this.callTargetName(previous) ?? "") ||
           !(previous.callStorage?.returnRegister
             ? recovery.sameRegister(
               previous.callStorage.returnRegister,
@@ -2266,6 +2278,9 @@ export class CallSiteAnalyzer {
         return undefined;
       }
       if (inst.opcode === IROpcode.Call || inst.isCall()) {
+        if (arcOperandRegister(this.callTargetName(inst) ?? "")) {
+          return undefined;
+        }
         const storage = inst.callStorage?.returnRegister;
         return (storage
             ? this.ctx.callArgRecovery.sameRegister(storage, retReg)

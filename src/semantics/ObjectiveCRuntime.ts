@@ -1,6 +1,9 @@
 // Objective-C runtime-call facts shared by message decoding and AST cleanup.
 
-import { normalizeRuntimeSymbolName } from "./RuntimeSymbol.ts";
+import {
+  arcOperandRegister,
+  normalizeRuntimeSymbolName,
+} from "./RuntimeSymbol.ts";
 
 const ARC_NOISE_NAMES = new Set([
   "objc_retain",
@@ -20,5 +23,7 @@ export function normalizeObjectiveCRuntimeName(name: string): string {
 
 /** True for compiler-inserted Objective-C ARC calls that are noise standalone. */
 export function isObjectiveCARCNoiseCall(name: string): boolean {
-  return ARC_NOISE_NAMES.has(normalizeObjectiveCRuntimeName(name));
+  const normalized = normalizeObjectiveCRuntimeName(name);
+  return ARC_NOISE_NAMES.has(normalized) ||
+    (normalized.startsWith("objc_") && !!arcOperandRegister(normalized));
 }

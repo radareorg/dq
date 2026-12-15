@@ -61,3 +61,16 @@ assert(
   isObjectiveCMessageSend("objc.msgSend") &&
     !isObjectiveCARCNoiseCall("objc.msgSend"),
 );
+import { arcOperandRegister } from "../src/semantics/RuntimeSymbol.ts";
+assert(
+  "register ARC helpers use their named argument",
+  arcOperandRegister("sym.imp._swift_release_x21") === "x21" &&
+    isSwiftRuntimeNoiseCall("swift_release_x21") &&
+    isObjectiveCARCNoiseCall("objc_release_x19"),
+);
+assert(
+  "ARC classification is exact",
+  !arcOperandRegister("swift_release_x32") &&
+    !arcOperandRegister("swift_retain_x1_more") &&
+    !isSwiftRuntimeNoiseCall("objc_release_x19"),
+);

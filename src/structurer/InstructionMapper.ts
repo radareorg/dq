@@ -2,6 +2,7 @@ import { isInlineSyscall } from "../arch/Syscalls.ts";
 // src/structurer/InstructionMapper.ts
 // Extracted from Structurer.ts - handles mapping IR instructions to AST statements
 
+import { arcOperandRegister } from "../semantics/RuntimeSymbol.ts";
 import { fortifiedCall } from "../semantics/Fortify.ts";
 import { isGoPanicHelper } from "../semantics/Go.ts";
 import {
@@ -1176,6 +1177,9 @@ export class InstructionMapper {
       isGoPanicHelper(fnName)
     ) {
       callNode.doesNotReturn = true;
+      callNode.typeInfo = new TypeInfo("void", 0);
+    }
+    if (!callNode.callee && arcOperandRegister(fnName)) {
       callNode.typeInfo = new TypeInfo("void", 0);
     }
     // An ABI result slot does not imply a value when the prototype says void.
