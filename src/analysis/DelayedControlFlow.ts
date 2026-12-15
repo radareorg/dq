@@ -245,6 +245,12 @@ export class DelayedControlFlow {
   }
 
   normalize(fn: IRFunction, block: IRBasicBlock): void {
+    // Building the temporary name set copies the full register profile.
+    // Most blocks have no delayed transfers to lower.
+    if (
+      !this.pending.size ||
+      !block.instructions.some((inst) => this.pending.has(inst))
+    ) return;
     const ordered: IRInstruction[] = [];
     const names = new Set([
       ...this.arch.getRegisterSizes().keys(),

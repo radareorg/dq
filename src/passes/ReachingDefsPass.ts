@@ -159,6 +159,7 @@ export function holdsEntryRegister(
 export class ReachingDefsPass {
   private callsPreserveRegisters = false;
   private nativeRegisterViews = true;
+  private registerKeys = new Map<string, ReadonlySet<string>>();
 
   constructor(
     private arch: ArchModel = ArchModel.fromRegisterProfile(),
@@ -176,11 +177,17 @@ export class ReachingDefsPass {
     return this.arch.canonicalRegister(name) ?? name;
   }
 
-  private overlappingKeys(name: string): Set<string> {
-    if (!this.nativeRegisterViews) return new Set([this.rk(name)]);
-    return new Set(
-      [...this.arch.overlappingRegisters(name)].map((view) => this.rk(view)),
-    );
+  private overlappingKeys(name: string): ReadonlySet<string> {
+    const cached = this.registerKeys.get(name);
+    if (cached) return cached;
+    const keys = new Set<string>();
+    if (this.nativeRegisterViews) {
+      for (const view of this.arch.overlappingRegisters(name)) {
+        keys.add(this.rk(view));
+      }
+    } else keys.add(this.rk(name));
+    this.registerKeys.set(name, keys);
+    return keys;
   }
 
   private invalidateRegister(
@@ -310,6 +317,7 @@ export class ReachingDefsPass {
   ): Map<number, Snapshot> {
     this.callsPreserveRegisters = fn.callsPreserveRegisters === true;
     this.nativeRegisterViews = !this.callsPreserveRegisters && !fn.javascriptVm;
+    this.registerKeys.clear();
     // Build block list in address order
     const blocks = Array.from(fn.basicBlocks.values()).sort((a, b) =>
       a.addr - b.addr

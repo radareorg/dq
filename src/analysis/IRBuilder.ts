@@ -7,6 +7,7 @@ import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
 import { goRegisterLayout, goSlots, goTypeInfo } from "../semantics/GoABI.ts";
 import {
   isRestoringFirmwareReturn,
+  isV850,
   liftFirmwareInstruction,
   normalizeFirmwareJumpTarget,
 } from "../semantics/Firmware.ts";
@@ -366,7 +367,8 @@ export class IRBuilder {
       : { ...rawCfg, exceptionHandlers: [] };
     const switchCfg = new SwitchRecoveryPass(this.r2).recover(analysisCfg);
     const normalizedCfg = new CFGNormalizer(this.r2).normalize(switchCfg);
-    const xtensaLoops = isXtensa(this.arch)
+    const xtensa = isXtensa(this.arch);
+    const xtensaLoops = xtensa
       ? new XtensaHardwareLoops(normalizedCfg)
       : undefined;
     const cfg = xtensaLoops?.cfg ?? normalizedCfg;
@@ -379,7 +381,7 @@ export class IRBuilder {
 
     // 3) Fetch function variables early so we can resolve operand memory refs
     const rawVars = this.r2.getFunctionVars(addr) || [];
-    const vars = isXtensa(this.arch)
+    const vars = xtensa
       ? recoverXtensaStackObjects(
         cfg.blocks.flatMap((block) => block.ops).sort((a, b) =>
           a.addr - b.addr
@@ -463,7 +465,7 @@ export class IRBuilder {
         ? null
         : signature,
     );
-    if (isXtensa(this.arch) && signature?.reflowExactSignature !== true) {
+    if (xtensa && signature?.reflowExactSignature !== true) {
       const inputs = registerInputs(cfg, addr, this.arch);
       const registers = this.arch.getArgumentRegisters();
       const last = Math.max(
@@ -534,11 +536,17 @@ export class IRBuilder {
         this.r2.getBinLang?.() ?? "",
       );
     xtensaLoops?.prepare(fn);
+    const sparc = isSparc32(this.arch);
+    const arm32 = isArm32(this.arch);
+    const arm64 = this.arch.registerBitWidth("x0") === 64;
+    const bpf = this.arch.isBpf();
+    const v850 = isV850(this.arch);
+    const debug = this.log.debugEnabled();
     const delays = new DelayedControlFlow(
       cfg,
       this.arch,
       this.esil,
-      [mipsDelayAdapter, sparcDelayAdapter],
+      sparc ? [mipsDelayAdapter, sparcDelayAdapter] : [mipsDelayAdapter],
     );
     for (const bbInfo of cfg.blocks) {
       const bb = fn.createBlock(bbInfo.addr);
@@ -546,17 +554,16 @@ export class IRBuilder {
         bb.switchOp = bbInfo.switchOp;
       }
       for (const insInfo of bbInfo.ops) {
-        if (this.arch.registerBitWidth("x0") === 64) {
+        if (arm64) {
           const esil = arm64ScalarFloatEsil(insInfo);
           if (esil) insInfo.esil = esil;
         }
         // Disassemble into IRInstruction
         const inst = this.disasm.parseOp(insInfo);
-        const sparc = isSparc32(this.arch);
         const sparcEffects = sparc
           ? liftSparcInstruction(insInfo, this.arch, inst)
           : undefined;
-        const xtensaEffects = isXtensa(this.arch)
+        const xtensaEffects = xtensa
           ? xtensaLoops?.liftSetup(insInfo, inst) ??
             liftXtensaInstruction(insInfo, inst, this.r2)
           : undefined;
@@ -608,10 +615,10 @@ export class IRBuilder {
             constantHint,
           )
           : undefined;
-        const bpfBranch = this.arch.isBpf()
-          ? liftBpfBranch(insInfo)
+        const bpfBranch = bpf ? liftBpfBranch(insInfo) : undefined;
+        const firmwareEffect = v850 || this.isStm8
+          ? liftFirmwareInstruction(this.arch, insInfo)
           : undefined;
-        const firmwareEffect = liftFirmwareInstruction(this.arch, insInfo);
         const stm8Multiply = this.isStm8
           ? liftStm8Multiply(insInfo)
           : undefined;
@@ -621,7 +628,7 @@ export class IRBuilder {
         } else if (firmwareEffect) {
           inst.expr = firmwareEffect;
           if (firmwareEffect.terminates) inst.opcode = IROpcode.Ret;
-        } else if (isRestoringFirmwareReturn(this.arch, insInfo)) {
+        } else if (v850 && isRestoringFirmwareReturn(this.arch, insInfo)) {
           // Stack restoration replaces the call-clobbered link within DISPOSE.
           // The ABI epilogue has no source-level value effects.
           inst.opcode = IROpcode.Ret;
@@ -723,7 +730,7 @@ export class IRBuilder {
             // ARM literal loads read a constant pool through PC, rather than
             // mutable application memory. Use the decoder's exact pool address.
             if (
-              isArm32(this.arch) && typeof insInfo.ptr === "number" &&
+              arm32 && typeof insInfo.ptr === "number" &&
               insInfo.opex?.operands?.some((op: any) =>
                 op.type === "mem" && this.arch.isProgramCounter(op.base)
               )
@@ -772,11 +779,13 @@ export class IRBuilder {
               inst.expr = expr;
               if (exprs.length > 1) inst.exprs = exprs;
               if (this.esil.wroteFlags) inst.setsFlags = true;
-              this.log.debug(
-                `Parsed ESIL for ${
-                  inst.addr.toString(16)
-                }: ${insInfo.esil} -> ${expr.toString()}`,
-              );
+              if (debug) {
+                this.log.debug(
+                  `Parsed ESIL for ${
+                    inst.addr.toString(16)
+                  }: ${insInfo.esil} -> ${expr.toString()}`,
+                );
+              }
             } else {
               this.log.warn(
                 `Failed to parse ESIL for ${
