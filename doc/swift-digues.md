@@ -1,4 +1,52 @@
-# Swift decompilation baseline at 43c4937
+# Swift decompilation on Digues
+
+## Results after the fixes
+
+The follow-up at `6b0dabf` covers the same 44 Night functions and eight app
+functions in each build. The numbered sections below describe the original
+comparison at `43c4937`. In those sections, “current” means that baseline.
+
+| Measure | Baseline | After fixes |
+| --- | ---: | ---: |
+| Night functions in an extension | 23 | 23 |
+| Night parameters named `argN` | 26 | 24 |
+| Night references to `nf`, `vf`, `zf` or `cf` | 6 | 0 |
+| Night unresolved jumps | 6 | 0 |
+| Unresolved jumps in the eight app functions, per build | 6 | 0 |
+| Stripped functions with a spurious `error` parameter | 6 | 0 |
+
+The [optional checker](../test/scripts/check-swift-digues.ts) runs the emitted
+`isNight(minute:brightness:wasNight:)` with a receiver declaration. All 4,326
+cases passed. These cover every minute of an overnight, daytime and zero-length
+schedule, plus six checks for missing values, the threshold, the margin and
+its upper bound. It also runs the emitted `total` against a simulated array
+header. Empty, single-element, two-element and mixed-sign arrays all returned
+the expected sum with one read per element, in order.
+
+The app checks inspect generated text. They cover all three `shown` returns,
+the unread accumulator, the power-saving case and negation, both schedule
+predicates, the threshold margin, the playback getter and setter, and both
+initializations of the indirect `Date` result. In both builds, the hour and
+minute getters occur once each. The hour product survives the minute call.
+The stripped build retains signature evidence for those imports through
+their relocation slots. Its eight enclosing functions still have anonymous
+names. Their ownership cannot be established from those imports.
+
+Some output still uses register temporaries, pointer arithmetic and runtime
+helpers. The tests do not establish that entire app functions compile or that
+every source-level collection operation can be reconstructed.
+
+Run from the repository root with the local Night corpus and Swift installed.
+Append the symbolized and stripped Mach-O paths, in that order, to check the
+same app release too. The script checks the Night executable hash and uses
+the existing binaries. It leaves the archive untouched.
+
+```sh
+make
+deno run --allow-read --allow-write --allow-run=r2,swift test/scripts/check-swift-digues.ts
+```
+
+## Baseline at 43c4937
 
 Start with register identity and the values returned on each control-flow
 path. For example, `NightRule.minute(of:)` should give 545 for 09:05. The
@@ -165,9 +213,8 @@ copied from `v8` to `v0` before `setDouble:forKey:`.
 ## Regression checks
 
 The unmodified build passed 16 focused unit files and nine Swift-related
-integration specs. Add end-to-end checks for these behaviors alongside
-the existing demangler, ABI and rendering tests. The expected results below
-come from the source. I did not execute the generated Swift.
+integration specs. The expected results below come from the source.
+The follow-up above distinguishes runtime checks from output checks.
 
 | Case | Expected result |
 | --- | --- |
