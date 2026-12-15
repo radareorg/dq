@@ -4,6 +4,7 @@ CFABRIC?=../cfabric/cfabric
 CFABRIC_INCLUDE?=$(dir $(CFABRIC))include
 CFABRIC_BUILD=build/cfabric
 CFABRIC_PLUGIN=$(CFABRIC_BUILD)/core_r2dq_cfabric.$(if $(filter Darwin,$(shell uname -s)),dylib,so)
+CFABRIC_NATIVE=$(CFABRIC_BUILD)/native/$(notdir $(CFABRIC_PLUGIN))
 CFABRIC_ENGINE?=$(if $(filter Darwin,$(shell uname -s)),jsc,qjs)
 ifeq ($(CFABRIC_ENGINE),jsc)
 CFABRIC_BUNDLE_FLAGS=-B iife
@@ -29,7 +30,7 @@ old:
 clean:
 	rm -f $(BUNDLE)
 	rm -f $(CFABRIC_BUILD)/engine.r2.js $(CFABRIC_BUILD)/info.r2.js $(CFABRIC_BUILD)/check.js $(CFABRIC_BUILD)/engine.inc \
-		$(CFABRIC_BUILD)/bridge.o $(CFABRIC_PLUGIN)
+		$(CFABRIC_BUILD)/bridge.o $(CFABRIC_PLUGIN) $(CFABRIC_BUILD)/native/bridge.o $(CFABRIC_NATIVE)
 
 s slides:
 	r2 -i doc/slides.r2.md --
@@ -51,6 +52,17 @@ cfabric:
 		-c cfabric/bridge.c -o $(CFABRIC_BUILD)/bridge.o
 	"$(CFABRIC)" -shared -o $(CFABRIC_PLUGIN) $(CFABRIC_BUILD)/bridge.o \
 		$$(pkg-config --libs r_core r_lang) $(CFABRIC_LIBS) -lm cfabric/plugin.ts
+
+# Separate output so testing the AOT subset never overwrites the full plugin.
+cfabric-native:
+	mkdir -p $(CFABRIC_BUILD)/native
+	$(CC) $(CFLAGS) -DR2DQ_NATIVE -fPIC -I"$(CFABRIC_INCLUDE)" $$(pkg-config --cflags r_core) \
+		-c cfabric/bridge.c -o $(CFABRIC_BUILD)/native/bridge.o
+	"$(CFABRIC)" -shared -o $(CFABRIC_NATIVE) $(CFABRIC_BUILD)/native/bridge.o \
+		$$(pkg-config --libs-only-L r_core) -lr_core -lr_anal -lr_arch -lr_cons -lr_util -lm cfabric/native.ts
+
+test-cfabric-native: cfabric-native test-cfabric-aot
+	deno run --check --allow-run test/scripts/cfabric-native.ts "$(R2)" "$(abspath $(CFABRIC_NATIVE))"
 
 run-cfabric: cfabric
 	$(R2) -c "L $(abspath $(CFABRIC_PLUGIN))" "$(FILE)"
@@ -113,3 +125,4 @@ user-uninstall:
 
 .PHONY: test test-cfabric test-cfabric-aot old all debug user-install user-uninstall fmt indent clean s slides
 .PHONY: cfabric run-cfabric test-cfabric-plugin bench-cfabric-plugin user-install-cfabric user-uninstall-cfabric
+.PHONY: cfabric-native test-cfabric-native

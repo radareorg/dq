@@ -1,5 +1,5 @@
 import type { NativeHandle } from "cfabric:native";
-import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
+import { printInfo } from "./info.ts";
 import host from "./NativeR2.js";
 
 const help = [
@@ -20,18 +20,7 @@ export function r2dq_command(session: NativeHandle, argument: string): void {
   if (argument.startsWith("?")) {
     host.log(session, help);
   } else if (argument === "info") {
-    const name = host.functionName(session);
-    if (!name) {
-      host.log(session, "No function at the current seek");
-      return;
-    }
-    host.log(
-      session,
-      JSON.stringify({
-        name,
-        attributes: functionAttributes(host.functionAttrs(session)),
-      }),
-    );
+    printInfo(session);
   } else if (!host.decompile(session, argument)) {
     host.log(session, "Could not run the bundled r2dq engine");
   }

@@ -3,10 +3,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef R2DQ_NATIVE
 // r2frida-compile bundle for the parts of the engine still requiring JS.
 static const char engine[] = {
 #include "engine.inc"
 };
+#endif
 
 extern void r2dq_command(CfTsNativeHandle session, CfTsString *argument);
 
@@ -56,6 +58,9 @@ void r2dq_log(CfTsNativeHandle handle, CfTsString *text) {
 	}
 }
 
+#ifdef R2DQ_NATIVE
+#include "block.inc.c"
+#else
 #ifdef R2DQ_JSC
 #include "jsc.inc.c"
 #else
@@ -106,6 +111,7 @@ bool r2dq_decompile(CfTsNativeHandle handle, CfTsString *argument) {
 	free (arg);
 	return ok;
 }
+#endif
 
 static bool init(RCorePluginSession *session) {
 	session->data = NULL;
@@ -114,9 +120,11 @@ static bool init(RCorePluginSession *session) {
 }
 
 static bool fini(RCorePluginSession *session) {
+#ifndef R2DQ_NATIVE
 	if (session->data) {
 		free_engine (session->data);
 	}
+#endif
 	cf_ts_fini ();
 	return true;
 }

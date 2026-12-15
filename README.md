@@ -56,6 +56,32 @@ plugin on macOS, run `make cfabric CFABRIC_ENGINE=qjs`. Full native compilation
 still needs more TypeScript class support. The library can run without
 installing the JS bundle.
 
+### Experimental CFabric build without a JavaScript engine
+
+With the sibling CFabric checkout at `46e11d8a` or later, run
+
+```sh
+make cfabric-native
+make test-cfabric-native
+```
+
+Load `build/cfabric/native/core_r2dq_cfabric.dylib` with `L` (use `.so` on
+Linux). Load only one CFabric plugin at a time. Try `pdq`, `pdqj` or
+`pdqinfo` at an analyzed function, or use `pdq @ sym.func`. The plugin
+reads the block and its ESIL directly from radare2. CFabric compiles the
+TypeScript expression recovery, IR operands and integer constant folding
+ahead of time. This target embeds no JS bundle and has no JS fallback.
+
+The current subset handles one block of up to 32 instructions ending in a
+return. It recognizes unsigned register expressions written to ARM64
+`w0` or `x0` and simple SysV AMD64 moves to `rax`. It rejects calls, memory
+accesses, branches and other unsupported effects. Use the standard or hybrid
+build for the complete decompiler. `make test-cfabric-aot` compares the
+production integer folder under Deno and standalone native executables with
+optimizations enabled and disabled.
+
+### Hybrid plugin tests and timing
+
 The JavaScriptCore backend in `src/r2/NativeAnalysis.ts` reads function records,
 instruction operands, enum members and selected type database rows through the
 plugin's `RAnal` bindings. It still uses `agfj` for the graph and references,

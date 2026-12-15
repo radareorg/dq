@@ -1,0 +1,84 @@
+// Exercise the shared entry point inside a clean r2 session. The tiny in-memory
+// arithmetic functions keep the target architecture independent of the host.
+const [r2, library] = Deno.args;
+function run(program: string, args: string[]): string {
+  const result = new Deno.Command(program, { args }).outputSync();
+  const decoder = new TextDecoder();
+  if (!result.success) throw Error(decoder.decode(result.stderr));
+  return decoder.decode(result.stdout).trim();
+}
+
+const darwin = Deno.build.os === "darwin";
+const dependencies = run(darwin ? "otool" : "readelf", [
+  darwin ? "-L" : "-d",
+  library,
+]);
+const imports = run("nm", darwin ? ["-u", library] : ["-D", "-u", library]);
+if (
+  /JavaScriptCore|quickjs|libr_lang/i.test(dependencies) ||
+  /\b_?(JS[A-Z_]|r_lang_)/.test(imports)
+) {
+  throw Error("AOT build depends on a JS engine");
+}
+
+function check(arch: string, bytes: string, expected: string) {
+  const load = "L " + library;
+  const output = run(r2, [
+    "-NN",
+    "-q",
+    "-e",
+    "scr.color=false",
+    "-a",
+    arch,
+    "-b",
+    "64",
+    "-c",
+    load,
+    "-c",
+    "pdqj",
+    "-c",
+    "wx " + bytes + ";af sample;pdqinfo;pdqj;pdq",
+    "-c",
+    "L-r2dq_cfabric",
+    "-c",
+    load,
+    "-c",
+    "pdqj",
+    "malloc://" + bytes.length / 2,
+  ]);
+  const lines = output.split("\n");
+  if (
+    JSON.parse(lines[0]).error !== "No function at the current seek" ||
+    JSON.parse(lines[1]).name !== "sample" ||
+    lines[2] !== lines[lines.length - 1] ||
+    lines.slice(3, -1).join("\n") !== expected
+  ) throw Error(output);
+  const json = JSON.parse(lines[2]);
+  if ((json.code ?? json.error) !== expected) throw Error(output);
+}
+
+check(
+  "arm",
+  "00040011c0035fd6",
+  "uint32_t sample(uint32_t arg1) {\n    return (arg1 + 1U);\n}",
+);
+check(
+  "arm",
+  "4005805200040011c0035fd6",
+  "uint32_t sample(void) {\n    return 43U;\n}",
+);
+check(
+  "arm",
+  "0000018b000400d1c0035fd6",
+  "uint64_t sample(uint64_t arg1, uint64_t arg2) {\n    return ((arg1 + arg2) - 1ULL);\n}",
+);
+check(
+  "x86",
+  "4889f8c3",
+  "uint64_t sample(uint64_t arg1) {\n    return arg1;\n}",
+);
+check("x86", "b82a000000c3", "uint64_t sample(void) {\n    return 42ULL;\n}");
+// A memory read and a conditional branch must never become plausible output.
+check("x86", "488b07c3", "Unsupported function for native pdq");
+check("arm", "4000003400040011c0035fd6", "Unsupported function for native pdq");
+console.log("CFabric AOT pdq and pdqj passed without a JavaScript engine");
