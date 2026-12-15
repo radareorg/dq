@@ -11,7 +11,6 @@ import {
   ConditionalExpression,
   ConstantExpression,
   ConversionExpression,
-  expressionHasHardwareRead,
   instructionExprs,
   instructionHasStateBarrier,
   IRBasicBlock,
@@ -27,6 +26,7 @@ import {
   SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
+  walkIRExpression,
 } from "../ir/IR.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
@@ -643,7 +643,35 @@ export class InstructionMapper {
       [...arch.aliasesOf(primary)].some((name) => incoming?.has(name))
     ) {
       const value = incoming?.get(arch.canonicalRegister(primary) ?? primary);
-      if (value && !expressionHasHardwareRead(value)) {
+      // A snapshot freezes reads at their producer. Replaying a memory
+      // load or a readAt register here may use the next iteration's pointer
+      // or a value overwritten by a later call. Only immutable inputs and
+      // constants can be rematerialized without a path-specific proof.
+      let stable = true;
+      if (value) {
+        walkIRExpression(value, {
+          visitExpression: (expr) => {
+            if (expr instanceof RegisterExpression) {
+              if (
+                !expr.register.entry || !functionParameterForRegister(
+                  this.ctx.currentFunctionParams,
+                  expr.register.name,
+                  arch,
+                )
+              ) stable = false;
+            } else if (
+              !(expr instanceof ConstantExpression ||
+                expr instanceof BinaryOpExpression ||
+                expr instanceof UnaryOpExpression ||
+                expr instanceof ConditionalExpression ||
+                expr instanceof ConversionExpression)
+            ) {
+              stable = false;
+            }
+          },
+        });
+      }
+      if (value && stable) {
         return this.ctx.exprMapper.mapExpr(value);
       }
       return new VarRefExpr(

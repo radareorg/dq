@@ -665,3 +665,33 @@ console.log("instruction-mapper-return: all assertions passed");
       selected.value.whenFalse.toString() === "x9",
   );
 }
+
+for (
+  const value of [
+    new MemoryExpression(new IRMemoryRef(new IRRegister("x8", 64), 0)),
+    new BinaryOpExpression(
+      "+",
+      new RegisterExpression(
+        Object.assign(new IRRegister("x8", 64), { readAt: 0x8100 }),
+      ),
+      new ConstantExpression(new IRConstant(1, 64)),
+    ),
+    new ConstantExpression(new IRConstant(42, 64)),
+  ]
+) {
+  const ret = new IRInstruction(0x8200, 0x8204, IROpcode.Ret);
+  const block = blockWith(ret);
+  const mapper = mapperFor([ret]);
+  mapper.updateContext({
+    argSnapshots: new Map([[ret.addr, {
+      regs: new Map([["x0", value]]),
+      mem: new Map(),
+    }]]),
+  });
+  const result = mapper.mapInstruction(ret, block, 0) as ReturnNode;
+  assert(
+    "cross-block return only replays immutable values: " + value,
+    result.expr?.toString() ===
+      (value instanceof ConstantExpression ? "42" : "x0"),
+  );
+}
