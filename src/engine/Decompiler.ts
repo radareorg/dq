@@ -25,6 +25,7 @@ import { inferSwiftLiteralType } from "../semantics/SwiftTypes.ts";
 import {
   combineSwiftSmallStringReturn,
   swiftABIReturnWordCount,
+  swiftIndirectResultRegister,
 } from "../semantics/SwiftABI.ts";
 import { isJNIType, jniPrototype, jniTypeInfo } from "../semantics/JNI.ts";
 import { recoverValaSemantics } from "../semantics/Vala.ts";
@@ -56,6 +57,7 @@ import {
   recoverSwiftReceiver,
 } from "../semantics/SwiftLayout.ts";
 import { recoverSwiftBools } from "../semantics/SwiftBool.ts";
+import { recoverSwiftIndirectResult } from "../semantics/SwiftIndirectResult.ts";
 import { recoverSwiftEnums } from "../semantics/SwiftEnums.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import { TypeInfo } from "../ir/IR.ts";
@@ -216,11 +218,13 @@ function transformFunction(
       }
       : {}),
   });
-  const swift =
-    lang === "swift" && arch.isRegister("x8") && arch.isLinkRegister("x30") &&
+  const resultRegister = lang === "swift"
+    ? swiftIndirectResultRegister(arch)
+    : undefined;
+  const swift = resultRegister &&
       r2Client.getFunctionSignature?.(irFn.addr)?.reflowExactSignature !== true
-      ? swiftSymbolInfo(r2Client.getMangledName?.(irFn.addr))
-      : undefined;
+    ? swiftSymbolInfo(r2Client.getMangledName?.(irFn.addr))
+    : undefined;
   const swiftFacts = swift ? r2Client.getClassFacts?.() ?? [] : [];
   const initializer = swift &&
     !((r2Client.getMangledNames?.(irFn.addr)?.length ?? 0) > 1) &&
@@ -315,6 +319,7 @@ function transformFunction(
   recoverReadOnlyTables(astFn, r2Client);
   if (swift) {
     recoverSwiftParameters(astFn, swift);
+    recoverSwiftIndirectResult(astFn, swift.result, resultRegister!);
     recoverSwiftReceiver(astFn, swift, swiftFacts);
     recoverSwiftEnums(astFn, swift, swiftFacts);
     recoverSwiftBools(astFn, swiftFacts);
