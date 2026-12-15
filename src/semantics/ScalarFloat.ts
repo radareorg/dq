@@ -97,6 +97,36 @@ function floatLiteral(value: number, type: TypeInfo): ConstantExpression {
   return new ConstantExpression(new IRConstant(value, type.size, type));
 }
 
+/** Resolve an AArch64 scalar load only with a proven base, width and byte order.
+ * Keep raw bits in the IR until its FP consumer supplies a type. */
+export function armFloatLoad(
+  mr: IRMemoryRef,
+  reg: string,
+  known: ReadonlyMap<string, bigint>,
+  r2: Pick<Radare2Interface, "getByteOrder" | "readReadOnlyBytes">,
+): ConstantExpression | undefined {
+  const size = /^d\d+$/.test(reg) ? 8 : /^s\d+$/.test(reg) ? 4 : 0;
+  if (
+    !size || mr.hardwareRegister || mr.index || mr.addressMask !== undefined ||
+    (mr.size ?? 0) !== size * (mr.sizeUnit === "bytes" ? 1 : 8)
+  ) return;
+  const base = mr.base ? known.get(mr.base.name) : 0n;
+  if (base === undefined) return;
+  const addr = Number(base) + mr.offset;
+  if (!Number.isSafeInteger(addr) || addr <= 0) return;
+  const bytes = r2.readReadOnlyBytes?.(addr, size);
+  if (bytes?.length !== size) return;
+  const order = r2.getByteOrder?.();
+  if (!order) return;
+  const view = new DataView(Uint8Array.from(bytes).buffer);
+  const little = order === "little";
+  if (!Number.isFinite(decodeFloat(view, size * 8, little))) return;
+  const raw = size === 8
+    ? view.getBigUint64(0, little)
+    : view.getUint32(0, little);
+  return new ConstantExpression(new IRConstant(raw, size * 8));
+}
+
 /** Recover a leaf body when every use of its FP storage is demonstrably scalar. */
 export function recoverScalarFloat(
   fn: IRFunction,

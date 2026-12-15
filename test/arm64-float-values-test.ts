@@ -141,3 +141,34 @@ assert(
   "Swift Double leaf returns a value",
   (quarter.expr as ConstExpr).value === 0.25,
 );
+
+import { armFloatLoad } from "../src/semantics/ScalarFloat.ts";
+import { IRMemoryRef, IRRegister } from "../src/ir/IR.ts";
+const mem = new IRMemoryRef(
+  new IRRegister("x8", 64),
+  0x930,
+  undefined,
+  1,
+  8,
+  undefined,
+  "bytes",
+);
+for (const endian of ["little", "big"] as const) {
+  const bytes = new Uint8Array(8);
+  new DataView(bytes.buffer).setFloat64(0, 0.03, endian === "little");
+  const reader = {
+    getByteOrder: () => endian,
+    readReadOnlyBytes: (addr: number) =>
+      addr === 0x4930 ? [...bytes] : undefined,
+  };
+  const load = armFloatLoad(mem, "d2", new Map([["x8", 0x4000n]]), reader);
+  assert(
+    "decode a proven read-only " + endian + "-endian literal",
+    load?.constant.value === 0x3f9eb851eb851eb8n,
+  );
+  assert(
+    "reject unknown bases and mutable storage",
+    !armFloatLoad(mem, "d2", new Map(), reader) &&
+      !armFloatLoad(mem, "d2", new Map([["x8", 0x4000n]]), {}),
+  );
+}

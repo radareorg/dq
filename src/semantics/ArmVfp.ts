@@ -157,6 +157,22 @@ export function recoverArmVfpValues(
         node.args[0],
       );
     }
+    if (
+      aarch64 && node instanceof BinaryExpr && /^(==|!=|<=?|>=?)$/.test(node.op)
+    ) {
+      // A propagated fmov immediate can reach the comparison before
+      // the instruction's original floating operand is mapped.
+      for (const side of ["left", "right"] as const) {
+        const other = node[side === "left" ? "right" : "left"];
+        const v = node[side];
+        if (
+          v instanceof ConstExpr && (v as any).floatComment !== undefined &&
+          other instanceof VarRefExpr && registers.get(other.name) === 64
+        ) {
+          node[side] = fromBits(v, 64);
+        }
+      }
+    }
     if (node instanceof VarRefExpr && registers.has(node.name)) {
       node.typeInfo = floatType(registers.get(node.name)!);
     }

@@ -1,4 +1,4 @@
-import { recoverScalarFloat } from "../semantics/ScalarFloat.ts";
+import { armFloatLoad, recoverScalarFloat } from "../semantics/ScalarFloat.ts";
 import { recoverFloatReturn } from "../semantics/FloatReturn.ts";
 import { arm64ScalarFloatEsil } from "../semantics/Arm64FloatEsil.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
@@ -1943,7 +1943,21 @@ export class IRBuilder {
                 // x86 keeps double literals in .rodata: an 8-byte load from
                 // an absolute address into an FP register (`mulsd xmm0,
                 // [rip + X]`) reads one; decode it in place.
-                if (this.isFloatRegister(rname) && !scalarFloat) {
+                if (
+                  this.sourceLanguage === "swift" && /^[ds]\d+$/.test(rname)
+                ) {
+                  if (
+                    inst.mnemonic === "ldr" &&
+                    aexpr.src instanceof MemoryExpression
+                  ) {
+                    aexpr.src = armFloatLoad(
+                      aexpr.src.memref,
+                      rname,
+                      constRegs,
+                      this.r2,
+                    ) ?? aexpr.src;
+                  }
+                } else if (this.isFloatRegister(rname) && !scalarFloat) {
                   this.rewriteReads(aexpr, (child) => {
                     if (!(child instanceof MemoryExpression)) return undefined;
                     const mr = child.memref;
