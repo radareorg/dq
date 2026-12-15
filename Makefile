@@ -1,6 +1,7 @@
 PLUGDIR=$(shell r2pm -H R2PM_PLUGDIR)
 BUNDLE=r2dq.r2.js
 CFABRIC?=../cfabric/cfabric
+CFABRIC_TESTS=test/scripts/cfabric.ts test/delimited-text-test.ts
 
 all:
 #	frida-compile -o $(BUNDLE) src/main.ts
@@ -28,11 +29,15 @@ test:
 
 test-cfabric:
 	mkdir -p test/.out/cfabric
-	deno run --check test/scripts/cfabric.ts > test/.out/cfabric/deno
-	$(CFABRIC) test/scripts/cfabric.ts > test/.out/cfabric/native
-	diff -u test/.out/cfabric/deno test/.out/cfabric/native
-	CF_NO_OPT=1 $(CFABRIC) test/scripts/cfabric.ts > test/.out/cfabric/no-opt
-	diff -u test/.out/cfabric/deno test/.out/cfabric/no-opt
+	@set -e; for src in $(CFABRIC_TESTS); do \
+		echo "Checking $$src"; \
+		out=test/.out/cfabric/$${src##*/}; \
+		deno run --check "$$src" > "$$out.deno"; \
+		"$(CFABRIC)" "$$src" > "$$out.native"; \
+		diff -u "$$out.deno" "$$out.native"; \
+		CF_NO_OPT=1 "$(CFABRIC)" "$$src" > "$$out.no-opt"; \
+		diff -u "$$out.deno" "$$out.no-opt"; \
+	done
 
 test-ls: user-uninstall
 	$(MAKE) all
