@@ -51,6 +51,7 @@ import { StridedMemoryLoopPass } from "../passes/StridedMemoryLoopPass.ts";
 import {
   recoverSwiftOptionalResult,
   recoverSwiftParameters,
+  reuseSwiftBranchCalls,
 } from "../semantics/SwiftValues.ts";
 import {
   recoverSwiftInitializer,
@@ -323,6 +324,7 @@ function transformFunction(
     }
   }
   recoverReadOnlyTables(astFn, r2Client);
+  if (lang === "swift") reuseSwiftBranchCalls(astFn.body);
   if (swift) {
     recoverSwiftParameters(astFn, swift);
     recoverSwiftIndirectResult(astFn, swift.result, resultRegister!);

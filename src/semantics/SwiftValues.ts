@@ -2,10 +2,15 @@ import {
   AbiProjectionExpr,
   AssignmentNode,
   BinaryExpr,
+  BlockNode,
+  CallExpr,
   CastExpr,
   ConstExpr,
   ExprNode,
   FunctionNode,
+  IfNode,
+  LoopNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
@@ -161,4 +166,39 @@ export function recoverSwiftParameters(
     }
     return n;
   });
+}
+
+// A branch operand and the preceding assignment may refer to a single
+// machine call. Reuse its saved result, even if structuring cloned the AST.
+export function reuseSwiftBranchCalls(body: BlockNode): void {
+  for (const [i, stmt] of body.statements.entries()) {
+    if (stmt instanceof LoopNode) reuseSwiftBranchCalls(stmt.body);
+    if (!(stmt instanceof IfNode)) continue;
+    reuseSwiftBranchCalls(stmt.thenBlock);
+    if (stmt.elseBlock) reuseSwiftBranchCalls(stmt.elseBlock);
+    const prev = body.statements[i - 1];
+    const name = prev instanceof VariableDeclNode
+      ? prev.name
+      : prev instanceof AssignmentNode && prev.target instanceof VarRefExpr
+      ? prev.target.name
+      : undefined;
+    const call = prev instanceof VariableDeclNode
+      ? prev.initializer
+      : prev instanceof AssignmentNode
+      ? prev.value
+      : undefined;
+    if (
+      !name || !(call instanceof CallExpr) ||
+      call.addrRange[1] <= call.addrRange[0]
+    ) continue;
+    stmt.condition = rewriteExpressions(
+      stmt.condition,
+      (n) =>
+        n instanceof CallExpr && n.func === call.func &&
+          n.addrRange[0] === call.addrRange[0] &&
+          n.addrRange[1] === call.addrRange[1]
+          ? new VarRefExpr(n.addrRange, name, n.typeInfo)
+          : n,
+    );
+  }
 }

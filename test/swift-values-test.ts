@@ -85,3 +85,22 @@ if (
 if (signature("d1").signature.parameters.length !== 3) {
   throw Error("merged across banks");
 }
+import { reuseSwiftBranchCalls } from "../src/semantics/SwiftValues.ts";
+import { AssignmentNode, CallExpr, IfNode } from "../src/ast/HighLevelAST.ts";
+for (const same of [true, false]) {
+  const call = new CallExpr(r, "readTag", []);
+  const branch = new IfNode(
+    r,
+    new CallExpr(same ? r : [4, 8], "readTag", []),
+    new BlockNode(r, []),
+  );
+  reuseSwiftBranchCalls(
+    new BlockNode(r, [
+      new AssignmentNode(r, new VarRefExpr(r, "x0"), call),
+      branch,
+    ]),
+  );
+  if ((branch.condition instanceof VarRefExpr) !== same) {
+    throw Error("wrong call site");
+  }
+}
