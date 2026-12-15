@@ -234,7 +234,11 @@ function transformFunction(
   const optionalResult = swift && recoverSwiftOptionalResult(irFn, swift);
   if (resultRegister) {
     for (const block of irFn.basicBlocks.values()) {
-      recoverSwiftGetterPairs(block, (addr) => r2Client.getMangledName?.(addr));
+      recoverSwiftGetterPairs(
+        block,
+        (addr) => r2Client.getMangledName?.(addr),
+        (slot) => r2Client.getRelocNameAt?.(slot),
+      );
     }
   }
   const astFn = structurer.structure(irFn, snapshots, loops);

@@ -31,6 +31,7 @@ const imm = (i: IRInstruction | undefined, k: number) => {
 export function recoverSwiftGetterPairs(
   block: IRBasicBlock,
   symbol: (addr: number) => string | undefined,
+  relocation?: (slot: number) => string | undefined,
 ): void {
   const list = block.instructions;
   for (const [i, call] of list.entries()) {
@@ -49,7 +50,13 @@ export function recoverSwiftGetterPairs(
       reg(mask, 1) !== "w1" || imm(mask, 2) !== 255 ||
       !/^x\d+$/.test(payload) || tag.slice(1) === payload.slice(1)
     ) continue;
-    const info = swiftSymbolInfo(symbol(call.callTargetAddr));
+    // A stripped caller may retain the imported getter's exact signature
+    // only in the slot a proven transparent thunk forwards through.
+    const forward = call.callSummary?.forwardTarget;
+    const target = forward?.slot !== undefined
+      ? relocation?.(forward.slot)?.replace(/^reloc\./, "")
+      : symbol(forward?.address ?? call.callTargetAddr);
+    const info = swiftSymbolInfo(target);
     if (
       info?.kind !== "getter" || info.result !== "Int?" || info.params.length ||
       info.isAsync || info.throws || info.wrappers.length
