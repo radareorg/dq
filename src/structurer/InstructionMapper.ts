@@ -1257,10 +1257,11 @@ export class InstructionMapper {
     if (!lifted && !/^set[a-z]+$/.test(mnemonic) && (!trueReg || !falseReg)) {
       return undefined;
     }
-    const condition = this.buildConditionFromRecentCmp(inst, code);
+    const condition = inst.sourceCondition ??
+      this.buildConditionFromRecentCmp(inst, code);
     if (!condition) return undefined;
 
-    if (/^set[a-z]+$/.test(mnemonic)) {
+    if (condition instanceof BinaryExpr && /^set[a-z]+$/.test(mnemonic)) {
       const signed = [
         "l",
         "lt",

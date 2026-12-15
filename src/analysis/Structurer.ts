@@ -6,6 +6,7 @@ import { isInlineSyscall } from "../arch/Syscalls.ts";
 // IRInstructions into AST statements.
 // -----------------------------------------------------------------------------
 
+import { captureArmComparisons } from "../semantics/ArmPredicates.ts";
 import { structureLoopRegions } from "../structurer/LoopRegions.ts";
 import { swiftCallableType } from "../semantics/SwiftFunctionTypes.ts";
 import {
@@ -354,12 +355,17 @@ export class Structurer {
     const layout = entryIndex > 0
       ? [...sorted.slice(entryIndex), ...sorted.slice(0, entryIndex)]
       : sorted;
-    const regionBlocks = outputLanguage === "swift" && loops?.length &&
+    const swift = outputLanguage === "swift";
+    const backwardEdge = swift &&
+      layout.some((b) => [...b.successors].some((s) => s.addr < b.addr));
+    const regionBlocks = swift && (loops?.length || backwardEdge) &&
+        GlobalConfig.getBoolean("analysis.loops") !== false &&
         !ternaryConsumedAddrs.size && !functionFacts.switches.length
       ? new Map<IRBasicBlock, AstNode[]>()
       : undefined;
     for (let blockIndex = 0; blockIndex < layout.length; blockIndex++) {
       const bb = layout[blockIndex];
+      if (swift) captureArmComparisons(bb);
       const start = fnNode.body.statements.length;
       for (let i = 0; i < bb.instructions.length; i++) {
         const inst = bb.instructions[i];
@@ -388,7 +394,7 @@ export class Structurer {
     // before loop synthesis, so the folded statement is not hoisted into a
     // for-loop iterator clause as eight separate lane writes.
     const regions = regionBlocks &&
-      structureLoopRegions(irf.addr, regionBlocks, loops!);
+      structureLoopRegions(irf.addr, regionBlocks, loops ?? []);
     if (regions) {
       fnNode.body.statements = [...preDecls, ...regions];
     } else {

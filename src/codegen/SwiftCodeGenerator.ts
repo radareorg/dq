@@ -480,7 +480,10 @@ export class SwiftCodeGenerator implements CodeGenerator {
   /** Conditions must be Bool in Swift; scalars compare against zero. */
   private condition(expr: ExprNode): string {
     const text = this.generateExpression(expr);
-    return isBooleanShaped(expr) ? text : `(${text} != 0)`;
+    return isBooleanShaped(expr) ||
+        /^(Bool|bool)$/.test(expr.typeInfo?.name ?? "")
+      ? text
+      : `(${text} != 0)`;
   }
 
   public generateExpression(node: ExprNode): string {
