@@ -1,5 +1,6 @@
 // The RCorePlugin registers pdq. Its private JS session only runs the engine.
 import { pdq } from "./commands.ts";
+import { NativeAnalysis } from "./r2/NativeAnalysis.ts";
 
 const enum Host {
   Command,
@@ -17,6 +18,7 @@ if (typeof __r2dqHost === "function") {
   const error = (...args: unknown[]) => __r2dqHost(Host.Error, args.join(" "));
   Object.assign(globalThis, {
     r2: {
+      analysis: new NativeAnalysis(cmd),
       cmd,
       log,
       fload: (path: string) => __r2dqHost(Host.ReadFile, path),

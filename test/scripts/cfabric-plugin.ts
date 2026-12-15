@@ -1,5 +1,5 @@
 // Use the checked-in executable even on hosts with a different architecture.
-const [r2, library, bundle] = Deno.args;
+const [r2, library, bundle, engine, check] = Deno.args;
 const binary = "test/bin/hello-world/hello-linux-x64";
 const load = `L ${library}`;
 const unload = "L-r2dq_cfabric";
@@ -32,6 +32,9 @@ if (actual !== expected || !JSON.parse(actual).code.includes("Hello World")) {
 const plain = run(false, load, "pdq");
 if (!plain.includes("Hello World") || plain !== run(true, "pdq")) {
   throw Error(`Unexpected pdq output at the current seek\n${plain}`);
+}
+if (run(false, load, `pdq. ${JSON.stringify(check)}`) !== engine) {
+  throw Error("Unexpected engine or incorrect native analysis data");
 }
 
 for (const seek of ["s main", "s main+1"]) {

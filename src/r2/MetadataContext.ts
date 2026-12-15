@@ -1,4 +1,5 @@
 import type { R2Pipe } from "../r2pipe.ts";
+import type { NativeAnalysis } from "./NativeAnalysis.ts";
 import type { DartPoolRef } from "./Radare2Client.ts";
 import type {
   CPlusPlusClassFact,
@@ -159,7 +160,11 @@ export class MetadataContext {
   private kept?: BinaryMetadataCache;
   private binaryStamp?: string;
 
-  constructor(public readonly pipe: Pick<R2Pipe, "cmd" | "fload">) {}
+  constructor(
+    public readonly pipe: Pick<R2Pipe, "cmd" | "fload"> & {
+      analysis?: Pick<NativeAnalysis, "functions" | "sourceInfo" | "operands">;
+    },
+  ) {}
 
   /** @internal Mutable derived facts; consumers treat returned metadata as read-only. */
   get cache(): MetadataCache {

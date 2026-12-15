@@ -311,7 +311,8 @@ export class Radare2Client implements Radare2Interface {
   /** List all functions via `aflj` (JSON). */
   getFunctions(): FunctionInfo[] {
     this.log.info("Fetching functions: aflj");
-    const list = this.cmdJson("aflj") || [];
+    const list = this.context.pipe.analysis?.functions() ??
+      this.cmdJson("aflj") ?? [];
     for (const row of list) {
       if (isAddress(row.addr) && !this.cache.functionInfo.has(row.addr)) {
         this.cache.functionInfo.set(row.addr, [row]);
@@ -334,7 +335,8 @@ export class Radare2Client implements Radare2Interface {
     if (!isAddress(addr)) return [];
     const cache = this.cache.functionInfo;
     if (!cache.has(addr)) {
-      const rows = this.cmdJson(`afij @ 0x${addr.toString(16)}`);
+      const rows = this.context.pipe.analysis?.functions(addr) ??
+        this.cmdJson(`afij @ 0x${addr.toString(16)}`);
       cache.set(addr, Array.isArray(rows) ? rows : []);
     }
     return cache.get(addr)!;
@@ -1340,7 +1342,8 @@ export class Radare2Client implements Radare2Interface {
     if (!isAddress(addr) || !Number.isSafeInteger(count) || count <= 0) {
       return new Map();
     }
-    const ops = this.cmdJson(`aoj ${count} @ 0x${addr.toString(16)}`);
+    const ops = this.context.pipe.analysis?.operands(addr, count) ??
+      this.cmdJson(`aoj ${count} @ 0x${addr.toString(16)}`);
     const byAddress = new Map<number, any>();
     if (!Array.isArray(ops)) return byAddress;
     for (const op of ops) {
@@ -1548,7 +1551,12 @@ export class Radare2Client implements Radare2Interface {
           typeof arg?.name === "string" && typeof arg?.type === "string"
         )
         ? linked
-        : nativeSourcePrototype(row, addr);
+        : nativeSourcePrototype(
+          row?.addr === addr && this.context.pipe.analysis && !row.signature
+            ? { ...row, ...this.context.pipe.analysis.sourceInfo(addr) }
+            : row,
+          addr,
+        );
     if (!source) {
       // afsj leaves ret null for analysis guesses. A stored typed prototype
       // supplies its full arity; flat ESIL input scans must not extend it.

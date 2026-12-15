@@ -1,0 +1,50 @@
+// Loaded with pdq. by the plugin integration test. Compare the host API
+// with the standard commands in the same session before metadata export.
+import type { ScriptAPI } from "../api/Script.ts";
+import type { NativeAnalysis } from "../r2/NativeAnalysis.ts";
+import type { InstructionInfo } from "../r2/RadareInterface.ts";
+
+declare const pdq: ScriptAPI;
+
+const host = pdq.r2 as ScriptAPI["r2"] & { analysis?: NativeAnalysis };
+pdq.setRenderer(() => {
+  const analysis = host.analysis;
+  if (!analysis) return { code: "qjs", format: "text" };
+  const [fn] = host.cmdj("afij");
+  const current = analysis.functions(fn.addr)?.[0];
+  const listed = analysis.functions()?.find((f) => f.addr === fn.addr);
+  for (const row of [current, listed]) {
+    if (
+      !row || row.name !== fn.name || row.size !== fn.size ||
+      row.attrs !== fn.attrs || row.calltype !== fn.calltype
+    ) {
+      throw Error("Native function record differs from afij");
+    }
+  }
+  const expected: InstructionInfo[] = host.cmdj("aoj " + fn.ninstrs);
+  const actual = analysis.operands(fn.addr, fn.ninstrs);
+  if (!actual?.length || actual.length !== expected.length) {
+    throw Error("Native operand count differs from aoj");
+  }
+  const fields = [
+    "addr",
+    "size",
+    "bytes",
+    "mnemonic",
+    "type",
+    "delay",
+    "cond",
+    "ptrsize",
+    "immbase",
+    "nword",
+    "opex",
+  ];
+  for (const [i, op] of expected.entries()) {
+    for (const field of fields) {
+      if (JSON.stringify(actual[i][field]) !== JSON.stringify(op[field])) {
+        throw Error(`Native ${field} differs from aoj at ${op.addr}`);
+      }
+    }
+  }
+  return { code: "jsc", format: "text" };
+});

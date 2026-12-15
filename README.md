@@ -56,6 +56,11 @@ plugin on macOS, run `make cfabric CFABRIC_ENGINE=qjs`. Full native compilation
 still needs more TypeScript class support. The library can run without
 installing the JS bundle.
 
+The JavaScriptCore backend in `src/r2/NativeAnalysis.ts` reads function
+records and instruction operands through the plugin's `RAnal` bindings.
+It still uses `agfj` for the graph and references, and falls back to `aoj`
+when the direct decoder cannot provide a complete result.
+
 `make test-cfabric-plugin` compares the two plugins on a checked-in executable
 and checks native metadata, command dispatch in both load orders and reloading.
 

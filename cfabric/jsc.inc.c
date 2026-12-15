@@ -26,6 +26,8 @@ static RCore *js_core(JSContextRef ctx) {
 	return JSObjectGetPrivate (JSContextGetGlobalObject (ctx));
 }
 
+#include "analysis.inc.c"
+
 // Keep the translation between the engine's TypeScript API and this small
 // host interface in src/cfabric-engine.ts.
 static JSValueRef js_host(JSContextRef ctx, JSObjectRef fn, JSObjectRef self,
@@ -82,6 +84,8 @@ static bool js_ok(JSContextRef ctx, JSValueRef error) {
 static JSGlobalContextRef load_engine(RCore *core) {
 	static const JSStaticFunction methods[] = {
 		{ "__r2dqHost", js_host, kJSPropertyAttributeReadOnly },
+		{ "__r2dqFunctions", js_functions, kJSPropertyAttributeReadOnly },
+		{ "__r2dqOperands", js_operands, kJSPropertyAttributeReadOnly },
 		{ NULL, NULL, 0 }
 	};
 	JSClassDefinition def = kJSClassDefinitionEmpty;
