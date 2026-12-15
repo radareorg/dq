@@ -917,10 +917,13 @@ export class IRBuilder {
         signature?.reflowExactSignature === true,
         this.r2,
       );
+      const swiftARM64 = this.sourceLanguage === "swift" &&
+        this.arch.registerBitWidth("x0") === 64 && this.arch.isRegister("d0");
       recoverFloatReturn(
         fn,
         info.callconv,
         signature?.reflowExactSignature === true,
+        swiftARM64 ? { result: swiftSymbolInfo(mangled)?.result } : undefined,
       );
     }
     this.postProcessIR(fn);

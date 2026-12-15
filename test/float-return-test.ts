@@ -81,3 +81,18 @@ const other = fn([["d0", 64]]);
 recoverFloatReturn(other, "amd64", false);
 assert("only AArch64 is considered", other.returnRegister === "x0");
 console.log("float-return: all assertions passed");
+
+const swift = fn([["x0", 64], ["d0", 64]]);
+recoverFloatReturn(swift, "swift", false, { result: "Double" });
+assert(
+  "Swift Double selects d0 even after an integer scratch write",
+  swift.returnRegister === "d0",
+);
+const leaf = fn([["d0", 64]]);
+recoverFloatReturn(leaf, "swift", false, {});
+assert("AArch64 leaf inference accepts Swift", leaf.returnRegister === "d0");
+for (const [exact, result] of [[false, "Int"], [true, "Float"]] as const) {
+  const f = fn([["s0", 32]], TypeInfo.integer(32));
+  recoverFloatReturn(f, "swift", exact, { result });
+  assert("do not override a known integer result", f.returnRegister === "x0");
+}

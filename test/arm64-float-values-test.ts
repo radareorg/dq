@@ -10,6 +10,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   FunctionNode,
+  ReturnNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
@@ -127,3 +128,16 @@ assert(
     swiftSourceType("float") === "Float",
 );
 console.log("arm64-float-values: all assertions passed");
+
+const quarter = new ReturnNode(r, new ConstExpr(r, 0x3fd0000000000000n as any));
+const constant = new FunctionNode(
+  r,
+  "threshold",
+  { name: "threshold", returnType: { name: "Double" }, parameters: [] } as any,
+  new BlockNode(r, [quarter]),
+);
+recoverArmVfpValues(constant, true);
+assert(
+  "Swift Double leaf returns a value",
+  (quarter.expr as ConstExpr).value === 0.25,
+);

@@ -216,6 +216,19 @@ export function recoverArmVfpValues(
       }
     });
   }
+  if (aarch64 && /^(double|float)$/i.test(fn.signature.returnType.name)) {
+    const bits = /^double$/i.test(fn.signature.returnType.name) ? 64 : 32;
+    walkAst(fn.body, (node) => {
+      if (
+        node instanceof ReturnNode && node.expr instanceof ConstExpr &&
+        typeof node.expr.value !== "string" && !isFloat(node.expr) &&
+        (typeof node.expr.value === "bigint" ||
+          Number.isInteger(node.expr.value))
+      ) {
+        node.expr = fromBits(node.expr, bits);
+      }
+    });
+  }
   recoverVfpConditions(fn);
 }
 

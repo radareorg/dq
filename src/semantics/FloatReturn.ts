@@ -16,9 +16,19 @@ export function recoverFloatReturn(
   fn: IRFunction,
   convention: string,
   exactSignature: boolean,
+  swiftARM64?: { result?: string },
 ): void {
-  if (convention !== "arm64" || fn.attributes.noreturn) return;
-  if (exactSignature && fn.returnType) return;
+  if (fn.attributes.noreturn || exactSignature) return;
+  if (swiftARM64?.result) {
+    // A known Swift type outranks incidental integer writes (e.g. ARC).
+    const result = swiftARM64.result;
+    if (result === "Double" || result === "Float") {
+      fn.returnRegister = result === "Double" ? "d0" : "s0";
+      fn.returnType = TypeInfo.float(result === "Double" ? 64 : 32);
+    }
+    return;
+  }
+  if (convention !== "arm64" && !swiftARM64) return;
   if (fn.returnType && !isInteger(fn.returnType) && !isFloat(fn.returnType)) {
     return;
   }
