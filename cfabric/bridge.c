@@ -10,14 +10,39 @@ static const char engine[] = {
 
 extern void r2dq_command(CfTsNativeHandle session, CfTsString *argument);
 
-CfTsString *r2dq_cmd(CfTsNativeHandle handle, CfTsString *input) {
-	RCorePluginSession *session = handle;
-	char *cmd = cf_ts_string_to_utf8 (input, NULL);
-	char *out = cmd? r_core_cmd_str (session->core, cmd): NULL;
-	free (cmd);
-	CfTsString *result = cf_ts_string_from_utf8 (out? out: "", out? strlen (out): 0);
-	free (out);
+static RAnalFunction *current_function(RCore *core) {
+	RAnalFunction *fcn = r_anal_get_function_at (core->anal, core->addr);
+	if (!fcn) {
+		RList *matches = r_anal_get_functions_in (core->anal, core->addr);
+		fcn = r_list_first (matches);
+		r_list_free (matches);
+	}
+	return fcn;
+}
+
+static char *function_attrs(RAnalFunction *fcn) {
+	// Match the derived flags refreshed by radare2's afij.
+	r_anal_function_purity (fcn);
+	r_anal_function_islineal (fcn);
+	return r_anal_function_attrs_tostring (fcn->attrs, false);
+}
+
+static CfTsString *take_string(char *text) {
+	CfTsString *result = cf_ts_string_from_utf8 (text? text: "", text? strlen (text): 0);
+	free (text);
 	return result;
+}
+
+CfTsString *r2dq_functionName(CfTsNativeHandle handle) {
+	RCorePluginSession *session = handle;
+	RAnalFunction *fcn = current_function (session->core);
+	return take_string (fcn? r_core_anal_fcn_name (session->core, fcn): NULL);
+}
+
+CfTsString *r2dq_functionAttrs(CfTsNativeHandle handle) {
+	RCorePluginSession *session = handle;
+	RAnalFunction *fcn = current_function (session->core);
+	return take_string (fcn? function_attrs (fcn): NULL);
 }
 
 void r2dq_log(CfTsNativeHandle handle, CfTsString *text) {

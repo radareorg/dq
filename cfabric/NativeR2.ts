@@ -2,7 +2,8 @@ import type { NativeHandle, NativeModule } from "cfabric:native";
 import { NativeModuleRegistry } from "cfabric:native";
 
 export interface Spec extends NativeModule {
-  cmd(session: NativeHandle, input: string): string;
+  functionName(session: NativeHandle): string;
+  functionAttrs(session: NativeHandle): string;
   log(session: NativeHandle, text: string): void;
   decompile(session: NativeHandle, argument: string): boolean;
 }

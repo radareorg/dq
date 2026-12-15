@@ -62,8 +62,8 @@ resolvable `main`. The benchmark runs `aaa` before timing, alternates the
 plugin order in fresh r2 sessions and checks that every pair returns the
 same JSON. It reports median load, first-call and repeat times using r2's
 `?t` timer. Compare load plus first call to account for lazy QuickJS startup.
-The separate metadata benchmark compares native `pdqinfo` with a test-only
-QuickJS command that reads the same `afij` data and decodes the same attributes.
+The metadata benchmark compares `pdqinfo` reading the function directly from
+`RAnal` with a test-only QuickJS command decoding the same attributes via `afij`.
 
 ## Usage
 

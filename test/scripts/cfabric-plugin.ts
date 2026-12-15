@@ -34,12 +34,15 @@ if (!plain.includes("Hello World") || plain !== run(true, "pdq")) {
   throw Error(`Unexpected pdq output at the current seek\n${plain}`);
 }
 
-const info = JSON.parse(run(false, load, "pdqinfo"));
-if (
-  info.name !== JSON.parse(expected).name ||
-  typeof info.attributes.raw !== "string"
-) {
-  throw Error("Native TypeScript failed to read the current function");
+for (const seek of ["s main", "s main+1"]) {
+  const [fn] = JSON.parse(run(false, seek, "afij"));
+  const info = JSON.parse(run(false, load, seek, "pdqinfo"));
+  if (info.name !== fn.name || info.attributes.raw !== fn.attrs) {
+    throw Error(`Native function metadata disagrees with afij after ${seek}`);
+  }
+}
+if (run(false, load, "s 0", "pdqinfo") !== "No function at the current seek") {
+  throw Error("Native function lookup returned a function outside its blocks");
 }
 
 const help = run(false, load, "pdq?", "pdqe?", "pdqz");
