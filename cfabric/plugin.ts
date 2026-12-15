@@ -16,7 +16,7 @@ const help = [
 
 // The session belongs to radare2 and is borrowed only for this call.
 export function r2dq_command(session: NativeHandle, argument: string): void {
-  if (argument === "?") {
+  if (argument.startsWith("?")) {
     host.log(session, help);
   } else if (argument === "info") {
     const text = host.cmd(session, "afij").trim();

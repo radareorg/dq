@@ -36,6 +36,14 @@ if (
   throw Error("Native TypeScript failed to read the current function");
 }
 
+const help = run(false, load, "dqcf?", "dqcfe?", "dqcfz");
+if (
+  !help.includes("dqcfinfo") || !help.includes("dqcfe.lang") ||
+  !help.includes("Use dqcf?") || help.includes("pdq")
+) {
+  throw Error(`Wrong command prefix in help\n${help}`);
+}
+
 // Keep both plugins loaded. The engine is private to the CFabric session
 // and its settings should reset when the shared library is reloaded.
 const settings = run(
