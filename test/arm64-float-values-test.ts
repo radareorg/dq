@@ -172,3 +172,18 @@ for (const endian of ["little", "big"] as const) {
       !armFloatLoad(mem, "d2", new Map([["x8", 0x4000n]]), {}),
   );
 }
+const margin = new ConstExpr(r, 0x3f9eb851eb851eb8n as any);
+(margin as any).floatComment = "0.03";
+const inline = new BinaryExpr(
+  r,
+  "+" as any,
+  new VarRefExpr(r, "d0"),
+  new ConditionalExpr(r, cond, margin, new ConstExpr(r, 0)),
+);
+inline.floating = true;
+constant.body.statements = [new ReturnNode(r, inline)];
+recoverArmVfpValues(constant, true);
+assert(
+  "a selected immediate inside an FP sum stays floating",
+  ((inline.right as ConditionalExpr).whenTrue as ConstExpr).value === 0.03,
+);

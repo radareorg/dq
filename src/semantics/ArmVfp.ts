@@ -173,6 +173,20 @@ export function recoverArmVfpValues(
         }
       }
     }
+    if (aarch64 && node instanceof BinaryExpr && node.floating) {
+      // A conditional select can have been inlined into the FP consumer.
+      for (const side of ["left", "right"] as const) {
+        const operand = node[side];
+        if (
+          operand instanceof ConditionalExpr &&
+          [operand.whenTrue, operand.whenFalse].some((arm) =>
+            arm instanceof ConstExpr && (arm as any).floatComment !== undefined
+          )
+        ) {
+          node[side] = fromBits(operand, 64);
+        }
+      }
+    }
     if (node instanceof VarRefExpr && registers.has(node.name)) {
       node.typeInfo = floatType(registers.get(node.name)!);
     }
