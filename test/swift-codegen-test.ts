@@ -3,6 +3,7 @@
 
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 import {
+  ArrayAccessExpr,
   AssignmentNode,
   AstKind,
   BinaryExpr,
@@ -18,8 +19,12 @@ import {
   ReturnNode,
   SwitchCase,
   SwitchNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { floatComparison } from "../src/analysis/ConditionRecovery.ts";
+import { invertCondition } from "../src/ast/Condition.ts";
+import { TypeInfo } from "../src/ir/IR.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -43,6 +48,57 @@ const r: [number, number] = [0, 0];
     new SwiftCodeGenerator(false).generateExpression(
       new VarRefExpr(r, counter),
     ) === counter,
+  );
+}
+
+for (const bits of [32, 64] as const) {
+  const word = TypeInfo.integer(bits, false);
+  const fp = TypeInfo.float(bits);
+  const base = new VarRefExpr(r, "record", TypeInfo.pointer(word));
+  const field = new ArrayAccessExpr(r, base, new ConstExpr(r, 2), word);
+  const other = new MemExpr(r, base, word);
+  const name = bits === 64 ? "Double" : "Float";
+  const first = `${name}(bitPattern: record[2])`;
+  const second = `${name}(bitPattern: (record).pointee)`;
+  const comparison = floatComparison(r, "eq", field, other, bits)!;
+  assert(
+    `preserve ${name} reads through a raw pointer on both branch outcomes`,
+    g.generateExpression(comparison) === `(${first} == ${second})` &&
+      g.generateExpression(invertCondition(comparison)!) ===
+        `(${first} != ${second})`,
+  );
+  assert(
+    `preserve ${name} reads in register initializers and assignments`,
+    g.generateStatement(new VariableDeclNode(r, "x", fp as any, field), 0) ===
+        `var x: ${name} = ${first}` &&
+      g.generateStatement(
+          new AssignmentNode(r, new VarRefExpr(r, "x", fp), other),
+          0,
+        ) ===
+        `x = ${second}`,
+  );
+  const raw = new BinaryExpr(r, BinaryOperator.Eq, field, other);
+  const mismatch = floatComparison(
+    r,
+    "eq",
+    field,
+    other,
+    bits === 64 ? 32 : 64,
+  )!;
+  assert(
+    `leave integer and mismatched ${bits}-bit loads alone`,
+    g.generateExpression(raw) === "(record[2] == (record).pointee)" &&
+      g.generateExpression(mismatch) === g.generateExpression(raw),
+  );
+  const native = new MemExpr(
+    r,
+    new VarRefExpr(r, "values", TypeInfo.pointer(fp)),
+    fp,
+  );
+  assert(
+    `a ${name} pointer already holds floating values`,
+    g.generateExpression(floatComparison(r, "eq", field, native, bits)!) ===
+      `(${first} == (values).pointee)`,
   );
 }
 

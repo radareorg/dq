@@ -298,7 +298,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
         const n = node as VariableDeclNode;
         const type = swiftSourceType(n.typeDesc?.name);
         const init = n.initializer
-          ? ` = ${this.generateExpression(n.initializer as ExprNode)}`
+          ? ` = ${
+            this.loadedValue(n.initializer as ExprNode, n.typeDesc?.name)
+          }`
           : "";
         return `${pad}var ${n.name}: ${type}${init}`;
       }
@@ -345,7 +347,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       case AstKind.Assignment: {
         const n = node as AssignmentNode;
         return `${pad}${this.generateExpression(n.target as ExprNode)} = ${
-          this.generateExpression(n.value as ExprNode)
+          this.loadedValue(n.value as ExprNode, n.target.typeInfo?.name)
         }`;
       }
       case AstKind.If: {
@@ -522,6 +524,25 @@ export class SwiftCodeGenerator implements CodeGenerator {
       : `(${text} != 0)`;
   }
 
+  /** An integer pointer may cover both raw words and floating fields.
+   * Reinterpret a read only when a consumer proves the matching FP width. */
+  private loadedValue(node: ExprNode, expected?: string): string {
+    const value = this.generateExpression(node);
+    if (expected !== "double" && expected !== "float") return value;
+    const base = node instanceof ArrayAccessExpr
+      ? node.array
+      : node instanceof MemExpr
+      ? node.expr
+      : undefined;
+    const type = base?.typeInfo;
+    const bits = expected === "double" ? 64 : 32;
+    if (
+      !type?.isPointer || type.underlyingType?.name !== `uint${bits}_t` ||
+      node.typeInfo?.size !== bits
+    ) return value;
+    return `${swiftSourceType(expected)}(bitPattern: ${value})`;
+  }
+
   public generateExpression(node: ExprNode): string {
     switch (node.kind) {
       case AstKind.Composite: {
@@ -591,8 +612,13 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.Binary: {
         const n = node as BinaryExpr;
-        return `(${this.generateExpression(n.left as ExprNode)} ${n.op} ${
-          this.generateExpression(n.right as ExprNode)
+        const type = n.floatCompareBits === 64
+          ? "double"
+          : n.floatCompareBits === 32
+          ? "float"
+          : undefined;
+        return `(${this.loadedValue(n.left, type)} ${n.op} ${
+          this.loadedValue(n.right, type)
         })`;
       }
       case AstKind.Call: {

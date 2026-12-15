@@ -55,15 +55,16 @@ function directInverse(condition: AstNode): ExprNode | undefined {
       .includes(condition.op)
   ) return undefined;
   const operator = invertComparisonOperator(condition.op);
-  return operator
-    ? new BinaryExpr(
-      condition.addrRange,
-      operator,
-      condition.left,
-      condition.right,
-      condition.typeInfo,
-    )
-    : undefined;
+  if (!operator) return undefined;
+  const inverse = new BinaryExpr(
+    condition.addrRange,
+    operator,
+    condition.left,
+    condition.right,
+    condition.typeInfo,
+  );
+  inverse.floatCompareBits = condition.floatCompareBits;
+  return inverse;
 }
 
 /** Conservative inversion used when a structured branch requires proof. */

@@ -1562,7 +1562,13 @@ export class InstructionMapper {
         this.memoryRewrittenBetween([left, right], i + 1, idx)
       ) return undefined;
       if (cmp.floating) {
-        return floatComparison([prev.addr, prev.endAddr], code, left, right);
+        return floatComparison(
+          [prev.addr, prev.endAddr],
+          code,
+          left,
+          right,
+          cmp.left?.size,
+        );
       }
       if (cmp.bitTest) {
         const equal = ["e", "z", "eq"].includes(code);

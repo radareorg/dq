@@ -642,6 +642,8 @@ export class UnaryExpr extends ExprNode {
 
 export class BinaryExpr extends ExprNode {
   floating?: boolean;
+  /** FP input width of a comparison whose result itself is Boolean. */
+  floatCompareBits?: 32 | 64;
   readonly kind = AstKind.Binary;
   /** Machine integer arithmetic with modular overflow. */
   wrapsInteger?: boolean;

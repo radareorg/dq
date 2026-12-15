@@ -60,14 +60,19 @@ export function floatComparison(
   code: string,
   left: ExprNode,
   right: ExprNode,
+  operandBits?: number,
 ): BinaryExpr | undefined {
   const op = floatConditionOperator(code);
   if (!op) return undefined;
-  const bits = left.typeInfo?.size === 32 ? 32 : 64;
+  const bits = (operandBits ?? left.typeInfo?.size) === 32 ? 32 : 64;
   if (right instanceof ConstExpr && typeof right.value === "number") {
     right = new ConstExpr(right.addrRange, right.value, TypeInfo.float(bits));
   }
-  return new BinaryExpr(range, op, left, right);
+  const comparison = new BinaryExpr(range, op, left, right);
+  if (operandBits === 32 || operandBits === 64) {
+    comparison.floatCompareBits = operandBits;
+  }
+  return comparison;
 }
 
 /**
@@ -261,6 +266,7 @@ export class ConditionRecovery {
           code!,
           this.mapOperandFn(left),
           this.mapOperandFn(right),
+          left instanceof IRRegister ? left.size : undefined,
         )
         : undefined;
     }
@@ -487,6 +493,12 @@ export class ConditionRecovery {
           this.mapOperandFn(left),
           this.mapOperandFn(right),
         );
+        if (
+          floating && left instanceof IRRegister &&
+          (left.size === 32 || left.size === 64)
+        ) {
+          pair.floatCompareBits = left.size;
+        }
         condition = new BinaryExpr(
           range,
           code === "eq" ? BinaryOperator.LogAnd : BinaryOperator.LogOr,
