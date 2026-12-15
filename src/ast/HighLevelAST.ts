@@ -271,8 +271,12 @@ export class AbiProjectionExpr extends ExprNode {
     public word: number,
     public sourceType: string,
     type?: TypeInfo,
-    public representation: "string" | "slice" | "interface" | "box" =
-      "interface",
+    public representation:
+      | "string"
+      | "slice"
+      | "interface"
+      | "box"
+      | "optional" = "interface",
   ) {
     super(addrRange, type);
   }

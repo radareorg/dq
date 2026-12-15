@@ -6,6 +6,7 @@
 
 import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import {
+  AbiProjectionExpr,
   ArrayAccessExpr,
   AssignmentNode,
   AstKind,
@@ -522,6 +523,14 @@ export class SwiftCodeGenerator implements CodeGenerator {
 
   public generateExpression(node: ExprNode): string {
     switch (node.kind) {
+      case AstKind.AbiProjection: {
+        const n = node as AbiProjectionExpr;
+        const value = this.generateExpression(n.value);
+        if (n.representation === "optional") {
+          return n.word === 1 ? `(${value} == nil ? 1 : 0)` : `(${value} ?? 0)`;
+        }
+        return n.toString();
+      }
       case AstKind.Const: {
         const n = node as ConstExpr;
         // A boolean-typed 0/1 reads as false/true.

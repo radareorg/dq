@@ -47,6 +47,12 @@ import { ConstPropPass } from "../passes/ConstPropPass.ts";
 import { MemoryLiftingPass } from "../passes/MemoryLiftingPass.ts";
 import { MemoryInitializationPass } from "../passes/MemoryInitializationPass.ts";
 import { StridedMemoryLoopPass } from "../passes/StridedMemoryLoopPass.ts";
+import {
+  recoverSwiftOptionalResult,
+  recoverSwiftParameters,
+} from "../semantics/SwiftValues.ts";
+import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
+import { TypeInfo } from "../ir/IR.ts";
 import { recoverArmVfpValues } from "../semantics/ArmVfp.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { recoverAddressSemantics } from "../analysis/AddressRecovery.ts";
@@ -204,6 +210,12 @@ function transformFunction(
       }
       : {}),
   });
+  const swift =
+    lang === "swift" && arch.isRegister("x8") && arch.isLinkRegister("x30") &&
+      r2Client.getFunctionSignature?.(irFn.addr)?.reflowExactSignature !== true
+      ? swiftSymbolInfo(r2Client.getMangledName?.(irFn.addr))
+      : undefined;
+  const optionalResult = swift && recoverSwiftOptionalResult(irFn, swift);
   const astFn = structurer.structure(irFn, snapshots, loops);
   if (GlobalConfig.getBoolean("deadcode") !== false) {
     eliminateUnusedPureCalls(astFn);
@@ -291,6 +303,12 @@ function transformFunction(
     }
   }
   recoverReadOnlyTables(astFn, r2Client);
+  if (swift) {
+    recoverSwiftParameters(astFn, swift);
+    if (optionalResult) {
+      astFn.signature.returnType = new TypeInfo(swift.result!, 72) as any;
+    }
+  }
   if (lang === "go" && r2Client.getGoFunctionAt?.(irFn.addr)) {
     recoverGoRuntime(astFn, r2Client);
     finishGoValues(astFn, irFn, arch);
