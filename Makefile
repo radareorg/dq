@@ -1,6 +1,11 @@
 PLUGDIR=$(shell r2pm -H R2PM_PLUGDIR)
 BUNDLE=r2dq.r2.js
 CFABRIC?=../cfabric/cfabric
+CFABRIC_INCLUDE?=$(dir $(CFABRIC))include
+CFABRIC_BUILD=build/cfabric
+CFABRIC_PLUGIN=$(CFABRIC_BUILD)/core_r2dq_cfabric.$(if $(filter Darwin,$(shell uname -s)),dylib,so)
+R2?=r2
+FILE?=-
 CFABRIC_TESTS=test/scripts/cfabric.ts test/delimited-text-test.ts
 CFABRIC_DECLS=src/api/global.d.ts src/r2/RadareInterface.ts src/r2pipe.ts \
 	src/semantics/RuntimeTypes.ts src/types/global.d.ts
@@ -17,6 +22,8 @@ old:
 
 clean:
 	rm -f $(BUNDLE)
+	rm -f $(CFABRIC_BUILD)/engine.r2.js $(CFABRIC_BUILD)/engine.inc \
+		$(CFABRIC_BUILD)/bridge.o $(CFABRIC_PLUGIN)
 
 s slides:
 	r2 -i doc/slides.r2.md --
@@ -28,6 +35,20 @@ fmt indent:
 
 test:
 	$(MAKE) -C test
+
+# The shared library owns its command registration. Embed a separate engine
+# entry so loading it alongside r2dq.r2.js leaves pdq untouched.
+cfabric:
+	mkdir -p $(CFABRIC_BUILD)
+	r2pm -r r2frida-compile -cS -o $(CFABRIC_BUILD)/engine.r2.js src/cfabric-engine.ts
+	(cat $(CFABRIC_BUILD)/engine.r2.js && printf '\0') | xxd -i > $(CFABRIC_BUILD)/engine.inc
+	$(CC) $(CFLAGS) -fPIC -I$(CFABRIC_BUILD) -I"$(CFABRIC_INCLUDE)" $$(pkg-config --cflags r_core) \
+		-c cfabric/bridge.c -o $(CFABRIC_BUILD)/bridge.o
+	"$(CFABRIC)" -shared -o $(CFABRIC_PLUGIN) $(CFABRIC_BUILD)/bridge.o \
+		$$(pkg-config --libs r_core r_lang) -lm cfabric/plugin.ts
+
+run-cfabric: cfabric
+	$(R2) -c "L $(abspath $(CFABRIC_PLUGIN))" "$(FILE)"
 
 test-cfabric:
 	@set -e; for src in $(CFABRIC_DECLS); do \
@@ -58,3 +79,4 @@ user-uninstall:
 	rm -f "$(PLUGDIR)/$(BUNDLE)" "$(PLUGDIR)/reflow.r2.js"
 
 .PHONY: test test-cfabric old all debug user-install user-uninstall fmt indent clean s slides
+.PHONY: cfabric run-cfabric
