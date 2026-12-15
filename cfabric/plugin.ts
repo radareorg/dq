@@ -3,15 +3,16 @@ import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import host from "./NativeR2.js";
 
 const help = [
-  "dqcf [target]   Decompile the current function or target",
-  "dqcfa [target]  Show assembly alongside source",
-  "dqcfj [target]  Show decompiled code as JSON",
-  "dqcfo [target]  Show offsets",
-  "dqcfc [target]  Include C helpers",
-  "dqcfl [targets] Decompile multiple functions",
-  "dqcfe           Configure the decompiler",
-  "dqcf. script.js Run a decompiler script",
-  "dqcfinfo        Decode current function attributes in native TypeScript",
+  "r2dq (CFabric core plugin)",
+  "pdq [target]   Decompile the current function or target",
+  "pdqa [target]  Show assembly alongside source",
+  "pdqj [target]  Show decompiled code as JSON",
+  "pdqo [target]  Show offsets",
+  "pdqc [target]  Include C helpers",
+  "pdql [targets] Decompile multiple functions",
+  "pdqe           Configure the decompiler",
+  "pdq. script.js Run a decompiler script",
+  "pdqinfo        Decode current function attributes in native TypeScript",
 ].join("\n");
 
 // The session belongs to radare2 and is borrowed only for this call.

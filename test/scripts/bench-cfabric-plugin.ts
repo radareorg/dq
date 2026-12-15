@@ -44,15 +44,10 @@ function compare(
   repeats: number,
   info = false,
 ) {
+  const command = info ? "pdqinfo" : "pdqj main";
   const js = () =>
-    measure(
-      binary,
-      ". " + (info ? infoBundle : bundle),
-      info ? "pdqinfo" : "pdqj main",
-      repeats,
-    );
-  const cf = () =>
-    measure(binary, "L " + library, info ? "dqcfinfo" : "dqcfj main", repeats);
+    measure(binary, ". " + (info ? infoBundle : bundle), command, repeats);
+  const cf = () => measure(binary, "L " + library, command, repeats);
   const jsRuns: ReturnType<typeof measure>[] = [];
   const cfRuns: ReturnType<typeof measure>[] = [];
   // Alternate which plugin runs first. Give each a fresh, identical r2 session

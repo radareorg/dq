@@ -1,4 +1,4 @@
-// Benchmark-only QuickJS equivalent of the native dqcfinfo command.
+// Benchmark-only QuickJS equivalent of the native pdqinfo command.
 import { functionAttributes } from "../analysis/FunctionAttributes.ts";
 import type { R2Pipe } from "../r2pipe.ts";
 declare const r2: R2Pipe;

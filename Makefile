@@ -36,8 +36,7 @@ fmt indent:
 test:
 	$(MAKE) -C test
 
-# The shared library owns its command registration. Embed a separate engine
-# entry so loading it alongside r2dq.r2.js leaves pdq untouched.
+# The shared library registers pdq and embeds only the engine entry point.
 cfabric:
 	mkdir -p $(CFABRIC_BUILD)
 	r2pm -r r2frida-compile -cS -o $(CFABRIC_BUILD)/engine.r2.js src/cfabric-engine.ts

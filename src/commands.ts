@@ -196,9 +196,9 @@ function decompileTargets(
 }
 
 let running = false;
-export function pdq(arg: string, command = "pdq"): boolean {
+export function pdq(arg: string): boolean {
   if (running) {
-    r2.log(`Recursive ${command} invocation is not supported`);
+    r2.log("Recursive pdq invocation is not supported");
     return true;
   }
   running = true;
@@ -221,7 +221,7 @@ export function pdq(arg: string, command = "pdq"): boolean {
         decompileTargets(target, { useJsonFormat: true });
         break;
       case "e":
-        handleConfigCommand(target, command + "e");
+        handleConfigCommand(target);
         break;
       case "t":
         r2.log("Running tests (not yet implemented)");
@@ -234,9 +234,7 @@ export function pdq(arg: string, command = "pdq"): boolean {
         const path: unknown = target.startsWith('"')
           ? JSON.parse(target)
           : target;
-        if (typeof path !== "string") {
-          throw Error(`Expected a ${command} script path`);
-        }
+        if (typeof path !== "string") throw Error("Expected a pdq script path");
         const script = new ScriptSession(path, r2.fload(path), r2);
         decompileTargets("", { script });
         break;
@@ -288,7 +286,7 @@ export function pdq(arg: string, command = "pdq"): boolean {
         break;
       default:
         r2.log(`Unknown subcommand: ${arg[0]}`);
-        r2.log(`Use ${command}? for help`);
+        r2.log("Use pdq? for help");
         break;
     }
   } catch (err: any) {
@@ -311,7 +309,7 @@ function printConfigOptions(key: string): void {
   }
 }
 
-function handleConfigCommand(expr: string, config: string): void {
+function handleConfigCommand(expr: string): void {
   const s = expr.trim();
   // No args: list all
   if (!s) {
@@ -323,21 +321,21 @@ function handleConfigCommand(expr: string, config: string): void {
   }
   // pdqe? : show help
   if (s === "?") {
-    r2.log(`Usage: ${config}.key[=value] - r2dq configuration variables`);
-    r2.log(`${config}            : list config variables`);
-    r2.log(`${config}.lang       : show value for lang`);
-    r2.log(`${config}.lang?      : show possible values for lang`);
-    r2.log(`${config}.lang=swift : set lang`);
-    r2.log(`${config}.lang=?     : show possible values for lang`);
+    r2.log("Usage: pdqe.key[=value] - r2dq configuration variables");
+    r2.log("pdqe            : list config variables");
+    r2.log("pdqe.lang       : show value for lang");
+    r2.log("pdqe.lang?      : show possible values for lang");
+    r2.log("pdqe.lang=swift : set lang");
+    r2.log("pdqe.lang=?     : show possible values for lang");
     return;
   }
   if (!s.startsWith(".")) {
-    r2.log(`Invalid syntax. Use: ${config}.<key>[=value]`);
+    r2.log("Invalid syntax. Use: pdqe.<key>[=value]");
     return;
   }
   const setting = s.slice(1).trim();
   if (!setting) {
-    r2.log(`Invalid syntax. Use: ${config}.<key>[=value]`);
+    r2.log("Invalid syntax. Use: pdqe.<key>[=value]");
     return;
   }
   const eq = setting.indexOf("=");
@@ -375,7 +373,7 @@ function handleConfigCommand(expr: string, config: string): void {
     `${qkey}=${setting.slice(eq + 1)}`,
   );
   if (!res) {
-    r2.log(`Invalid format. Use: ${config}.lang=swift`);
+    r2.log("Invalid format. Use: pdqe.lang=swift");
     return;
   }
   // Side-effects for key changes

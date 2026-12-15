@@ -39,27 +39,30 @@ make run-cfabric FILE=/bin/ls
 
 In an existing r2 session, load `build/cfabric/core_r2dq_cfabric.dylib` with
 `L /absolute/path/to/core_r2dq_cfabric.dylib` (use `.so` on Linux).
-Run `aaa`, then `dqcf main`, `dqcfj main` or `dqcf?`. The separate `dqcf` prefix
-lets both plugins coexist. Use `L-r2dq_cfabric` to unload it. For automatic
+Run `aaa`, then `pdq main` or `pdqj main`. Both builds use the same commands.
+The shared library registers `pdq` through the r2 command API and takes
+precedence over the JS plugin while loaded. Check `pdq?` for the CFabric
+banner or `Lcc pdq` for the registered command. Use `L-r2dq_cfabric` to
+unload the library and return to the JS plugin if loaded. For automatic
 loading, use `make user-install-cfabric` and `make user-uninstall-cfabric`.
 
 This is a hybrid build. CFabric compiles the TypeScript command entry and
-the function attribute decoder used by `dqcfinfo`. A C shim exposes the
+the function attribute decoder used by `pdqinfo`. A C shim exposes the
 `RCorePlugin` and passes a borrowed session handle to TypeScript. The library
 embeds the decompiler compiled by r2frida-compile and runs it in a private
 QuickJS session on first use. Full native compilation still needs more
 TypeScript class support. The library can run without installing the JS bundle.
 
 `make test-cfabric-plugin` compares the two plugins on a checked-in executable
-and checks native metadata, independent settings and reloading.
+and checks native metadata, command dispatch in both load orders and reloading.
 
-`make bench-cfabric-plugin` times `pdqj main` and `dqcfj main` on two small
+`make bench-cfabric-plugin` times `pdqj main` in both builds on two small
 fixtures. Add `BENCH_FILE=/bin/ls` to include a larger executable with a
 resolvable `main`. The benchmark runs `aaa` before timing, alternates the
 plugin order in fresh r2 sessions and checks that every pair returns the
 same JSON. It reports median load, first-call and repeat times using r2's
 `?t` timer. Compare load plus first call to account for lazy QuickJS startup.
-The separate metadata benchmark compares native `dqcfinfo` with a test-only
+The separate metadata benchmark compares native `pdqinfo` with a test-only
 QuickJS command that reads the same `afij` data and decodes the same attributes.
 
 ## Usage

@@ -24,7 +24,7 @@ void r2dq_log(CfTsNativeHandle handle, CfTsString *text) {
 	RCorePluginSession *session = handle;
 	char *s = cf_ts_string_to_utf8 (text, NULL);
 	if (s) {
-		r_cons_printf (session->core->cons, "%s\n", s);
+		r_cons_printf (r_core_get_cons (session->core), "%s\n", s);
 		free (s);
 	}
 }
@@ -79,25 +79,28 @@ static bool fini(RCorePluginSession *session) {
 	return true;
 }
 
-static bool command(RCorePluginSession *session, const char *input) {
-	if (!r_str_startswith (input, "dqcf")) {
-		return false;
-	}
-	const char *suffix = input + 4;
+static RCmdResult command(RCmdContext *ctx) {
+	RCorePluginSession *session = ctx->handler_user;
+	// Preserve the full suffix, including spaces and quoted script paths.
+	const char *suffix = ctx->subcmd.a;
 	CfTsString *arg = cf_ts_string_from_utf8 (suffix, strlen (suffix));
+	if (!arg) {
+		return (RCmdResult) { .status = 1 };
+	}
 	r2dq_command (session, arg);
 	cf_ts_string_release (arg);
-	return true;
+	return (RCmdResult) { 0 };
 }
 
 static RCorePlugin plugin = {
 	.meta = {
 		.name = "r2dq_cfabric",
-		.desc = "r2dq decompiler with CFabric command dispatch (dqcf?)",
+		.desc = "r2dq decompiler with CFabric command dispatch (pdq?)",
 	},
 	.init = init,
 	.fini = fini,
-	.call = command,
+	.command = "pdq",
+	.call_ctx = command,
 };
 
 R_API RLibStruct radare_plugin = {
