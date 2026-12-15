@@ -12,6 +12,12 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import {
+  instructionHasStateBarrier,
+  IRInstruction,
+  IRRegister,
+  TypeInfo,
+} from "../ir/IR.ts";
 import { normalizeObjectiveCRuntimeName } from "./ObjectiveCRuntime.ts";
 import { normalizeRuntimeSymbolName } from "./RuntimeSymbol.ts";
 
@@ -256,4 +262,39 @@ function validSelector(value: string): string | undefined {
 
 function countSelectorArguments(selector: string): number {
   return (selector.match(/:/g) || []).length;
+}
+
+/** Typed UserDefaults setters use v0 in addition to the receiver and key.
+ * Accept a register copy only when the scalar source survives to the call.
+ */
+export function objectiveCFloatSetterArgument(
+  selector: string,
+  block: readonly IRInstruction[],
+  call: IRInstruction,
+): VarRefExpr | undefined {
+  const match = /^set(Double|Float):forKey:$/.exec(selector);
+  if (!match) return;
+  const bits = match[1] === "Double" ? 64 : 32;
+  const prefix = bits === 64 ? "d" : "s";
+  const index = block.indexOf(call);
+  for (let i = index - 1; i >= Math.max(0, index - 6); i--) {
+    const inst = block[i];
+    if (
+      instructionHasStateBarrier(inst) || inst.unlifted?.length ||
+      !/^(?:f?mov|mov\.16b)$/.test(inst.mnemonic ?? "")
+    ) return;
+    const [dst, src] = inst.operands;
+    if (!(dst instanceof IRRegister)) return;
+    if (/^[wx]\d+$/.test(dst.name)) continue;
+    if (
+      !(src instanceof IRRegister) ||
+      (dst.name !== "v0" && dst.name !== prefix + "0") ||
+      src.name[0] !== dst.name[0] || !/^\d+$/.test(src.name.slice(1))
+    ) return;
+    return new VarRefExpr(
+      [inst.addr, inst.endAddr],
+      prefix + src.name.slice(1),
+      TypeInfo.float(bits),
+    );
+  }
 }

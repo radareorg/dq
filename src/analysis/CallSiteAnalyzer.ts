@@ -47,6 +47,7 @@ import { Logger } from "../utils/Logger.ts";
 import {
   decodeObjectiveCMessage,
   isObjectiveCMessageSend,
+  objectiveCFloatSetterArgument,
   objectiveCMessageProbeArgumentCount,
   objectiveCMessageSendInfo,
 } from "../semantics/ObjectiveCMessage.ts";
@@ -132,6 +133,16 @@ export class CallSiteAnalyzer {
           provenance: ["signature"],
         }
         : this.recoverCallArgs(inst);
+      if (recovered.args.length === 2 && target.includes("objc_msgSend")) {
+        const selector = objectiveCMessageSendInfo(target)?.embeddedSelector;
+        const block = this.ctx.instructionBlocks?.get(inst.addr);
+        const instructions = block === undefined
+          ? undefined
+          : this.ctx.basicBlocks?.get(block)?.instructions;
+        const scalar = selector && instructions &&
+          objectiveCFloatSetterArgument(selector, instructions, inst);
+        if (scalar) recovered.args.splice(1, 0, scalar);
+      }
       // Probing can find a call result in a later ABI slot while an earlier
       // slot is missing. buildArgList drops that gap: the producing call is
       // consumed only if it survives in the arguments actually emitted.
