@@ -114,6 +114,12 @@ export class SwiftCodeGenerator implements CodeGenerator {
       ...(!fn.attributes.naked && !fn.attributes.interrupt ? ["inline"] : []),
     ]);
     let out = notes ? `// ${notes}\n` : "";
+    if (fn.symbolAliases?.length) {
+      out += "// Shared entry point for " + fn.symbolAliases.length + " symbols\n";
+      for (const alias of fn.symbolAliases.slice(0, 8)) {
+        out += "// " + alias.replace(/[\r\n]/g, " ") + "\n";
+      }
+    }
     if (
       fn.attributes.inline && !fn.attributes.naked && !fn.attributes.interrupt
     ) out += "@inline(__always)\n";

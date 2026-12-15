@@ -316,6 +316,10 @@ export class Structurer {
     );
     const outputLanguage = (GlobalConfig.getString("lang") || "C")
       .toLowerCase();
+    if (outputLanguage === "swift") {
+      const names = this.r2?.getMangledNames?.(irf.addr);
+      if (names && names.length > 1) fnNode.symbolAliases = names;
+    }
     if (outputLanguage === "csharp" || outputLanguage === "cs") {
       new CilStackRecovery(this.r2).apply(irf);
     }

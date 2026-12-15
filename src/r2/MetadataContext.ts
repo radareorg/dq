@@ -21,7 +21,7 @@ class BinaryMetadataCache {
   dartMetadataAvailable?: boolean;
   dartRegisterProfile?: unknown;
   registerModel?: { profile: unknown; model: ArchModel };
-  mangledMap?: Map<number, string>;
+  mangledMap?: Map<number, string | string[]>;
   symbolNames?: Map<number, string> | null;
   cPlusPlusSymbols?: Map<number, any>;
   classFacts?: Map<string, CPlusPlusClassFact>;

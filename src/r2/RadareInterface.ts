@@ -272,6 +272,7 @@ export interface Radare2Interface {
   getJNINativeMethodFact?(addr: number): JNINativeMethodFact | undefined;
 
   /** Raw (mangled) symbol name at an address, e.g. `_$s4main...F`. */
+  getMangledNames?(addr: number): readonly string[];
   getMangledName?(addr: number): string | undefined;
 
   /** Exact DEX method name at an address, including its JVM descriptor. */

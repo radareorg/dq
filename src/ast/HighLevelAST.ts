@@ -152,6 +152,8 @@ export class FunctionNode extends AstNode {
   readonly kind = AstKind.Function;
   /** Callee body ranges retained by call expansion, for source locations. */
   inlineOrigins?: AddrRange[];
+  /** Distinct source symbols that share this entry point. */
+  symbolAliases?: readonly string[];
   /** JavaScript source modifiers recovered from VM function metadata. */
   isAsync = false;
   isGenerator = false;

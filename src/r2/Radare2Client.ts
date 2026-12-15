@@ -692,9 +692,13 @@ export class Radare2Client implements Radare2Interface {
    * recover Swift types. Cached as a vaddr->name map over Swift symbols.
    */
   getMangledName(addr: number): string | undefined {
+    return this.getMangledNames(addr)[0];
+  }
+
+  getMangledNames(addr: number): readonly string[] {
     const cache = this.cache.binary;
     if (!cache.mangledMap) {
-      const map = new Map<number, string>();
+      const map = new Map<number, string | string[]>();
       const syms = this.loaderSymbols();
       if (Array.isArray(syms)) {
         for (const s of syms) {
@@ -706,13 +710,18 @@ export class Radare2Client implements Radare2Interface {
             (name.startsWith("$s") || name.startsWith("_$s")) &&
             typeof s.vaddr === "number"
           ) {
-            if (!map.has(s.vaddr)) map.set(s.vaddr, name);
+            const old = map.get(s.vaddr);
+            if (!old) map.set(s.vaddr, name);
+            else if (typeof old === "string") {
+              if (name !== old) map.set(s.vaddr, [old, name]);
+            } else if (!old.includes(name)) old.push(name);
           }
         }
       }
       cache.mangledMap = map;
     }
-    return cache.mangledMap.get(addr);
+    const names = cache.mangledMap.get(addr);
+    return typeof names === "string" ? [names] : names ?? [];
   }
 
   /** Loader-reported source language (`ij` bin.lang), cached. */
