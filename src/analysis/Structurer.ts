@@ -180,6 +180,10 @@ export class Structurer {
     return this.callArgRecovery.sameRegister(left, right);
   }
 
+  registerAliases(name: string): ReadonlySet<string> {
+    return this.callArgRecovery.archModel().aliasesOf(name);
+  }
+
   registerBitWidth(name: string): number {
     return this.callArgRecovery.archModel().registerBitWidth(name);
   }

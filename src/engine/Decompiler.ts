@@ -295,6 +295,7 @@ function transformFunction(
     isReturnRegister: (name) => structurer.isReturnRegister(name),
     isRegister: (name) => structurer.isRegister(name),
     sameRegister: (left, right) => structurer.sameRegister(left, right),
+    registerAliases: (name) => structurer.registerAliases(name),
     registerBitWidth: (name) => structurer.registerBitWidth(name),
     resolveTypeConstraints: (types) =>
       resolveCoreFoundationTypeConstraints(types, pointerBits),

@@ -611,6 +611,8 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     getFunctionType: (name) =>
       name === "getenv" ? { ret: "char *", args: [] } : undefined,
     sameRegister: sameArmRegister,
+    registerAliases: (name) =>
+      new Set(sameArmRegister(name, "x0") ? ["w0", "x0"] : [name]),
   }).propagate(returnAliasFn);
   assert(
     "width-alias clobber blocks stale call-result typing",

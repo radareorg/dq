@@ -70,6 +70,8 @@ export interface TypePropagatorOptions {
   joinSemanticTypes?: (types: readonly any[]) => any;
   /** Register-profile-aware storage alias predicate (for example x0/w0). */
   sameRegister?: (left: string, right: string) => boolean;
+  /** All equivalent storage names, including the written name itself. */
+  registerAliases?: (name: string) => ReadonlySet<string>;
   /** Register view width used for directional zero propagation. */
   registerBitWidth?: (name: string) => number;
   /** Optional language-specific source-literal type inference. */
@@ -1509,6 +1511,15 @@ export class TypePropagator {
   }
 
   private invalidateValueFacts(name: string): void {
+    // The profile already indexes the aliases of a write. Avoid comparing
+    // against every live register and local at every step of the fixed point.
+    if (this.options.registerAliases) {
+      for (const alias of this.options.registerAliases(name)) {
+        this.currentValueFacts.delete(alias);
+        this.varConstants.delete(alias);
+      }
+      return;
+    }
     for (const existing of this.currentValueFacts.keys()) {
       if (this.sameRegister(existing, name)) {
         this.currentValueFacts.delete(existing);
@@ -1591,6 +1602,18 @@ export class TypePropagator {
     });
     const merged = new Map<string, any>();
     for (const name of names) {
+      // Copies of a flow state share type objects. An unchanged value needs
+      // no join, except for the boolean and conflict normalization below.
+      const first = states[0].get(name);
+      if (first !== undefined && states.every((s) => s.get(name) === first)) {
+        if (
+          first === NULL_POINTER_FACT ||
+          (!this.isBooleanType(first) && !this.isConflictingPointer(first))
+        ) {
+          merged.set(name, first);
+          continue;
+        }
+      }
       const fallback = this.varTypes.get(name);
       const types = [];
       for (const { state, nulls } of inputs) {
@@ -1869,7 +1892,7 @@ export class TypePropagator {
       const size = this.typeSize(type);
       if (
         bestScalar === undefined || size > bestSize ||
-        size === bestSize &&
+        size === bestSize && type.name !== bestScalar.name &&
           String(type.name || "").localeCompare(String(bestScalar.name || "")) <
             0
       ) {
