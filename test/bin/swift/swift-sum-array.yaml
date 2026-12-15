@@ -1,0 +1,8 @@
+# A rotated loop. Both the positive and the skipped arm must decrement.
+binary: swift-loops-darwin-arm64
+function: 0x100000c5c
+lang: swift
+checks:
+  - matches: 'if \(x10 >= 1\) \{\s*x0 = \(x0 \+ x10\)\s*\}\s*x9 = \(x9 - 1\)\s*\} while \(x9 != 0\)'
+  - lacks: "continue"
+  - lacks: "goto"

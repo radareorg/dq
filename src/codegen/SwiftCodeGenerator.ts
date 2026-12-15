@@ -300,7 +300,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.Goto: {
         const n = node as GotoNode;
-        return `${pad}// goto ${n.label}`;
+        return `${pad}// WARNING: unresolved goto ${n.label}`;
       }
       case AstKind.ExprStmt: {
         const expr = (node as any).expr as ExprNode;

@@ -2363,7 +2363,7 @@ export class InstructionMapper {
       const between = insts.slice(producerStart + 1, index);
       const blocks = this.ctx.instructionBlocks;
       const block = blocks?.get(branch.addr);
-      // The modeled AND result supplies Z for Eq/Ne. Read its stored result
+      // The masked or decremented result supplies Z for Eq/Ne. Read its stored result
       // instead of replaying pre-operation inputs (which may already have
       // changed or have been loaded from memory).
       const arch = this.ctx.callArgRecovery.archModel();
@@ -2372,19 +2372,24 @@ export class InstructionMapper {
         !arch.isZeroRegister(reg.name) && !arch.isProgramCounter(reg.name) &&
         [8, 16, 32, 64].includes(reg.size) &&
         reg.size === arch.registerBitWidth(reg.name);
-      let maskedZero = fact.cmp.setsFlags &&
+      let storedZeroTest = fact.cmp.setsFlags &&
         fact.cmp.expr instanceof AssignExpression &&
         fact.cmp.expr.dst instanceof RegisterExpression &&
         readableResult(fact.cmp.expr.dst.register) &&
         fact.cmp.expr.src instanceof BinaryOpExpression &&
-        fact.cmp.expr.src.op === BinaryOperator.And &&
+        (fact.cmp.expr.src.op === BinaryOperator.And ||
+          (fact.cmp.mnemonic === "subs" && fact.cmp.endAddr === branch.addr &&
+            fact.cmp.expr.src.op === BinaryOperator.Sub &&
+            fact.cmp.expr.src.left instanceof RegisterExpression &&
+            fact.cmp.expr.src.left.register.name ===
+              fact.cmp.expr.dst.register.name)) &&
         [BinaryOperator.Eq, BinaryOperator.Ne].includes(fact.condition.op) &&
         fact.condition.right instanceof ConstExpr &&
         fact.condition.right.value === 0;
       let condition: ExprNode = fact.condition;
       let producerEffect = -1;
       if (
-        maskedZero && fact.cmp.expr instanceof AssignExpression &&
+        storedZeroTest && fact.cmp.expr instanceof AssignExpression &&
         fact.cmp.expr.dst instanceof RegisterExpression
       ) {
         const written = fact.cmp.expr.dst.register;
@@ -2395,7 +2400,7 @@ export class InstructionMapper {
           written.size >= operand.size;
         const result = validView ? operand : written;
         producerEffect = instructionExprs(fact.cmp).indexOf(fact.cmp.expr);
-        maskedZero = producerEffect >= 0 &&
+        storedZeroTest = producerEffect >= 0 &&
           (!(operand instanceof IRRegister) || validView);
         const range: AddrRange = [branch.addr, branch.endAddr];
         // This is a read after the write, never a frozen entry/source read.
@@ -2449,7 +2454,7 @@ export class InstructionMapper {
             )
           )
         ) &&
-        (fact.cmpIdx === index || compound || maskedZero ||
+        (fact.cmpIdx === index || compound || storedZeroTest ||
           this.parseCmp(fact.cmp) !== undefined ||
           /^v[sc]$/.test(recovery.conditionCode(branch) ?? "")) &&
         !(memoryRead &&

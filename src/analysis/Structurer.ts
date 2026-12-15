@@ -6,6 +6,7 @@ import { isInlineSyscall } from "../arch/Syscalls.ts";
 // IRInstructions into AST statements.
 // -----------------------------------------------------------------------------
 
+import { structureLoopRegions } from "../structurer/LoopRegions.ts";
 import { swiftCallableType } from "../semantics/SwiftFunctionTypes.ts";
 import {
   swiftIndirectResultRegister,
@@ -353,8 +354,13 @@ export class Structurer {
     const layout = entryIndex > 0
       ? [...sorted.slice(entryIndex), ...sorted.slice(0, entryIndex)]
       : sorted;
+    const regionBlocks = outputLanguage === "swift" && loops?.length &&
+        !ternaryConsumedAddrs.size && !functionFacts.switches.length
+      ? new Map<IRBasicBlock, AstNode[]>()
+      : undefined;
     for (let blockIndex = 0; blockIndex < layout.length; blockIndex++) {
       const bb = layout[blockIndex];
+      const start = fnNode.body.statements.length;
       for (let i = 0; i < bb.instructions.length; i++) {
         const inst = bb.instructions[i];
         if (ternaryConsumedAddrs.has(inst.addr)) continue;
@@ -376,51 +382,58 @@ export class Structurer {
           new GotoNode([last!.addr, last!.endAddr], fallthrough),
         );
       }
+      regionBlocks?.set(bb, fnNode.body.statements.slice(start));
     }
     // Collapse per-byte NEON lane reconstruction into single bitwise ops
     // before loop synthesis, so the folded statement is not hoisted into a
     // for-loop iterator clause as eight separate lane writes.
-    this.simdLaneFold.fold(fnNode.body.statements);
+    const regions = regionBlocks &&
+      structureLoopRegions(irf.addr, regionBlocks, loops!);
+    if (regions) {
+      fnNode.body.statements = [...preDecls, ...regions];
+    } else {
+      this.simdLaneFold.fold(fnNode.body.statements);
 
-    // Post-processing passes
-    this.switchSynthesizer.synthesizeSwitches(
-      fnNode.body.statements,
-      functionFacts.switches,
-      {
-        mapOperandFn: (op) => this.exprMapper.mapOperand(op),
-      },
-    );
+      // Post-processing passes
+      this.switchSynthesizer.synthesizeSwitches(
+        fnNode.body.statements,
+        functionFacts.switches,
+        {
+          mapOperandFn: (op) => this.exprMapper.mapOperand(op),
+        },
+      );
 
-    this.ifElseSynthesizer.synthesizeFromCfgDiamonds(
-      fnNode.body.statements,
-      irf,
-      this.currentInsts,
-      (op) => this.exprMapper.mapOperand(op),
-      (branch) => this.instMapper.recoverBranchCondition(branch),
-    );
+      this.ifElseSynthesizer.synthesizeFromCfgDiamonds(
+        fnNode.body.statements,
+        irf,
+        this.currentInsts,
+        (op) => this.exprMapper.mapOperand(op),
+        (branch) => this.instMapper.recoverBranchCondition(branch),
+      );
 
-    // Synthesize loops
-    const loopsList = functionFacts.loops;
-    this.loopSynthesizer.synthesizeLoops(
-      fnNode.body.statements,
-      loopsList,
-      {
-        currentInsts: this.currentInsts,
-        localVarMap: this.localVarMap,
-        mapExprFn: (expr) => this.exprMapper.mapExpr(expr),
-        mapOperandFn: (op) => this.mapConditionOperand(op),
-        mapConditionOperandFn: (branch, op) =>
-          this.instMapper.mapConditionOperand(branch, op),
-        mapInstructionFn: (inst) =>
-          (inst as any).cilStatement ?? this.instMapper.mapInstruction(inst),
-      },
-    );
-    // Structure loop-local forward skips while their latch marker is still
-    // present. Later temporary folding may legitimately remove that marker.
-    this.ifElseSynthesizer.synthesizeForwardBranchesInLoops(
-      fnNode.body.statements,
-      irf.javascriptVm === "hermes",
-    );
+      // Synthesize loops
+      const loopsList = functionFacts.loops;
+      this.loopSynthesizer.synthesizeLoops(
+        fnNode.body.statements,
+        loopsList,
+        {
+          currentInsts: this.currentInsts,
+          localVarMap: this.localVarMap,
+          mapExprFn: (expr) => this.exprMapper.mapExpr(expr),
+          mapOperandFn: (op) => this.mapConditionOperand(op),
+          mapConditionOperandFn: (branch, op) =>
+            this.instMapper.mapConditionOperand(branch, op),
+          mapInstructionFn: (inst) =>
+            (inst as any).cilStatement ?? this.instMapper.mapInstruction(inst),
+        },
+      );
+      // Structure loop-local forward skips while their latch marker is still
+      // present. Later temporary folding may legitimately remove that marker.
+      this.ifElseSynthesizer.synthesizeForwardBranchesInLoops(
+        fnNode.body.statements,
+        irf.javascriptVm === "hermes",
+      );
+    }
     const cPlusPlusExceptions = /^(?:cpp|c\+\+|cxx)$/i.test(
       this.options.sourceLanguage || "",
     );

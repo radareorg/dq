@@ -1,0 +1,50 @@
+import {
+  AstNode,
+  BlockNode,
+  ConstExpr,
+  GotoNode,
+  IfNode,
+  ReturnNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { IRBasicBlock } from "../src/ir/IR.ts";
+import { structureLoopRegions } from "../src/structurer/LoopRegions.ts";
+
+const blocks = new Map<IRBasicBlock, AstNode[]>();
+const nodes = Array.from({ length: 9 }, (_, i) => new IRBasicBlock(i));
+function block(id: number, name: string, ...edges: number[]) {
+  const range: [number, number] = [id, id + 1];
+  const stmts: AstNode[] = [];
+  for (const e of edges) nodes[id].addSuccessor(nodes[e]);
+  if (edges.length === 2) {
+    stmts.push(
+      new IfNode(
+        range,
+        new VarRefExpr(range, name),
+        new BlockNode(range, [new GotoNode(range, edges[0])]),
+      ),
+    );
+  } else if (edges.length === 1) stmts.push(new VarRefExpr(range, name));
+  else stmts.push(new ReturnNode(range, new ConstExpr(range, id)));
+  blocks.set(nodes[id], stmts);
+}
+// Entry jumps past the latch. A match exits early, failure retries until empty.
+block(0, "empty", 6, 2);
+block(1, "retry", 2, 5);
+block(2, "skip", 1, 3);
+block(3, "found", 4, 1);
+block(4, "match");
+block(5, "fallback");
+block(6, "empty");
+const loops = [{ header: 2, blocks: new Set([1, 2, 3]) }];
+const result = structureLoopRegions(0, blocks, loops)?.map((n) => n.toString())
+  .join(" ");
+if (
+  !result ||
+  !/do .*skip.*found.*return 4.*while .*retry.*return 5/s.test(result) ||
+  !result.includes("return 6") || result.includes("goto")
+) throw Error(result ?? "missing region");
+block(7, "second entry", 1);
+if (structureLoopRegions(0, blocks, loops)) {
+  throw Error("accepted external entry to latch");
+}
