@@ -255,6 +255,28 @@ export class ConditionRecovery {
     // reads the difference (`(i-count) < count`) instead of the original
     // operand. Resolve each side to its pre-subtraction reaching definition so
     // the condition compares the original values (`i < count`).
+    // For an adjacent branch testing Z, the written difference itself
+    // is live. Looking backwards for the old counter could cross a back
+    // edge and substitute its preheader initializer on every iteration.
+    if (
+      consumer.opcode === IROpcode.CJmp && consumer.addr === cmp.endAddr &&
+      (op === BinaryOperator.Eq || op === BinaryOperator.Ne) &&
+      normalizeMnemonic(cmp.mnemonic ?? "") === "subs" &&
+      cmp.expr instanceof AssignExpression &&
+      cmp.expr.dst instanceof RegisterExpression &&
+      cmp.expr.src instanceof BinaryOpExpression &&
+      cmp.expr.src.op === BinaryOperator.Sub &&
+      cmp.expr.src.left instanceof RegisterExpression &&
+      cmp.expr.src.left.register.name === cmp.expr.dst.register.name &&
+      /^[wx]\d+$/.test(cmp.expr.dst.register.name)
+    ) {
+      return new BinaryExpr(
+        range,
+        op,
+        this.mapOperandFn(cmp.expr.dst.register),
+        new ConstExpr(range, 0),
+      );
+    }
     const subOperands = this.resolvedSubtractionOperands(cmp);
     if (subOperands) {
       return new BinaryExpr(range, op, subOperands[0], subOperands[1]);

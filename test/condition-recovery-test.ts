@@ -222,3 +222,52 @@ assert(
       "((w8 & 8) != 0)",
   );
 }
+
+{
+  const counter = new RegisterExpression(reg("x9"));
+  const load = new IRInstruction(
+    0x2000,
+    0x2004,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      counter,
+      new MemoryExpression(new IRMemoryRef(reg("x0"), 16)),
+    ),
+  );
+  const subs = new IRInstruction(
+    0x2010,
+    0x2014,
+    IROpcode.Sub,
+    [],
+    new AssignExpression(
+      counter,
+      new BinaryOpExpression(
+        "-",
+        counter,
+        new ConstantExpression(new IRConstant(1, 64)),
+      ),
+    ),
+    undefined,
+    "subs",
+  );
+  subs.setsFlags = true;
+  const back = new IRInstruction(
+    0x2014,
+    0x2018,
+    IROpcode.CJmp,
+    [],
+    undefined,
+    undefined,
+    "bne",
+  );
+  (back as any).condCode = "ne";
+  const c = new ConditionRecovery(
+    [load, subs, back],
+    (op) => new VarRefExpr([0, 0], String(op)),
+  );
+  assert(
+    "countdown tests the decremented register",
+    c.conditionFromConsumer(back, subs)?.toString() === "(x9 != 0)",
+  );
+}
