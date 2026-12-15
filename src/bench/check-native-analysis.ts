@@ -10,6 +10,16 @@ const host = pdq.r2 as ScriptAPI["r2"] & { analysis?: NativeAnalysis };
 pdq.setRenderer(() => {
   const analysis = host.analysis;
   if (!analysis) return { code: "qjs", format: "text" };
+  const { types } = host.cmdj("tfj");
+  const puts = types.find((type: { name: string }) => type.name === "puts");
+  if (
+    !puts ||
+    JSON.stringify(analysis.functionType("puts")) !== JSON.stringify(puts) ||
+    analysis.functionType("r2dq_missing_prototype") !== null ||
+    analysis.functionType("not a single key") !== undefined
+  ) {
+    throw Error("Native prototype lookup differs from the type database");
+  }
   const [fn] = host.cmdj("afij");
   const current = analysis.functions(fn.addr)?.[0];
   const listed = analysis.functions()?.find((f) => f.addr === fn.addr);

@@ -125,6 +125,7 @@ class MetadataCache {
   comments?: { addr: number; comment: string }[];
   functionTypes: any;
   functionTypeMap?: Map<string, any>;
+  namedFunctionTypes = new Map<string, any>();
   staleFunctionTypes = new Set<string>();
   typeAliases?: Map<string, string>;
   typeStore?: string;
@@ -162,7 +163,10 @@ export class MetadataContext {
 
   constructor(
     public readonly pipe: Pick<R2Pipe, "cmd" | "fload"> & {
-      analysis?: Pick<NativeAnalysis, "functions" | "sourceInfo" | "operands">;
+      analysis?: Pick<
+        NativeAnalysis,
+        "functions" | "functionType" | "sourceInfo" | "operands"
+      >;
     },
   ) {}
 

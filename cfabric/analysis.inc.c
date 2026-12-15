@@ -12,6 +12,24 @@ static bool js_address(JSContextRef ctx, JSValueRef arg, ut64 *address) {
 	return true;
 }
 
+// A named tfj miss emits a diagnostic. Check the same "func" keys as
+// the full tfj listing before asking for a single prototype.
+static JSValueRef js_has_prototype(JSContextRef ctx, JSObjectRef fn, JSObjectRef self,
+		size_t argc, const JSValueRef argv[], JSValueRef *error) {
+	if (argc != 1 || !JSValueIsString (ctx, argv[0])) {
+		return JSValueMakeUndefined (ctx);
+	}
+	char *key = js_utf8 (ctx, argv[0], error);
+	if (!key) {
+		return JSValueMakeUndefined (ctx);
+	}
+	RCore *core = js_core (ctx);
+	r_core_anal_type_init (core);
+	const char *kind = sdb_const_get (core->anal->sdb_types, key, NULL);
+	free (key);
+	return JSValueMakeBoolean (ctx, kind && !strcmp (kind, "func"));
+}
+
 static JSValueRef js_functions(JSContextRef ctx, JSObjectRef fn, JSObjectRef self,
 		size_t argc, const JSValueRef argv[], JSValueRef *error) {
 	RCore *core = js_core (ctx);

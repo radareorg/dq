@@ -22,6 +22,7 @@ type OperandRow = [
 ];
 
 declare function __r2dqFunctions(addr?: number): FunctionRow[] | undefined;
+declare function __r2dqHasPrototype(name: string): boolean;
 declare function __r2dqOperands(
   addr: number,
   count: number,
@@ -31,6 +32,19 @@ declare function __r2dqOperands(
  * the client to fall back to the standard command for that request. */
 export class NativeAnalysis {
   constructor(private readonly cmd: (command: string) => string) {}
+
+  // An absent entry is a definite miss. Leave unusual symbol names and
+  // older tfj result formats to the full-table reader.
+  functionType(name: string) {
+    if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(name)) return undefined;
+    if (!__r2dqHasPrototype(name)) return null;
+    try {
+      const prototype = JSON.parse(this.cmd("tfj " + name));
+      return prototype?.name === name ? prototype : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 
   functions(address?: number) {
     const rows = address === undefined

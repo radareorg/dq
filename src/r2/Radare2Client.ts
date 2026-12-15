@@ -3852,6 +3852,16 @@ export class Radare2Client implements Radare2Interface {
   }
 
   private exactFunctionType(name: string): any {
+    const native = this.context.pipe.analysis;
+    if (native && !this.cache.functionTypeMap) {
+      const types = this.cache.namedFunctionTypes;
+      if (types.has(name)) return types.get(name);
+      const prototype = native.functionType(name);
+      if (prototype !== undefined) {
+        types.set(name, prototype);
+        return prototype;
+      }
+    }
     if (
       !this.cache.functionTypeMap || this.cache.staleFunctionTypes.has(name)
     ) {
