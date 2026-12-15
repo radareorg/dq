@@ -5,6 +5,14 @@ import {
   isVariadicParameter,
   NO_FUNCTION_ATTRIBUTES,
 } from "../../src/analysis/FunctionAttributes.ts";
+import {
+  BinaryOperator,
+  flipRelation,
+  isCommutative,
+  MemWidth,
+  parseBinary,
+  parseUnary,
+} from "../../src/ir/IRTypes.ts";
 import { splitTopLevel } from "../../src/utils/DelimitedText.ts";
 
 console.log(JSON.stringify(splitTopLevel(
@@ -26,4 +34,22 @@ console.log(JSON.stringify([
   isVariadicParameter({ type: { name: "..." } }),
   isVariadicParameter({ type: null }),
   isVariadicParameter({ name: "arg0", type: { name: "int" } }),
+]));
+
+console.log(JSON.stringify([
+  parseUnary("!"),
+  parseBinary("LSL"),
+  parseBinary("ROR"),
+  parseBinary("=="),
+  parseBinary("~%"),
+]));
+console.log(JSON.stringify([
+  isCommutative(BinaryOperator.Add),
+  isCommutative(BinaryOperator.Mul),
+  isCommutative(BinaryOperator.Sub),
+  flipRelation(BinaryOperator.Lt),
+  flipRelation(BinaryOperator.Ge),
+  flipRelation(BinaryOperator.Xor),
+  MemWidth[32],
+  MemWidth.QWord,
 ]));
