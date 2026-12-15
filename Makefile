@@ -71,6 +71,18 @@ user-uninstall-cfabric:
 	@test -n "$(PLUGDIR)"
 	rm -f "$(PLUGDIR)/$(notdir $(CFABRIC_PLUGIN))"
 
+# Keep the newer compiler requirements separate from the pinned hybrid CI build.
+test-cfabric-aot:
+	mkdir -p test/.out/cfabric
+	@set -e; src=test/scripts/cfabric-fold.ts; out=test/.out/cfabric/fold; \
+		deno run --check "$$src" > "$$out.deno"; \
+		for mode in normal no-opt; do \
+			if test "$$mode" = no-opt; then export CF_NO_OPT=1; else unset CF_NO_OPT; fi; \
+			"$(CFABRIC)" --exe -o "$$out" "$$src"; \
+			"$$out" > "$$out.native"; \
+			diff -u "$$out.deno" "$$out.native"; \
+		done
+
 test-cfabric:
 	@set -e; for src in $(CFABRIC_DECLS); do \
 		echo "Compiling $$src"; \
@@ -99,5 +111,5 @@ user-install:
 user-uninstall:
 	rm -f "$(PLUGDIR)/$(BUNDLE)" "$(PLUGDIR)/reflow.r2.js"
 
-.PHONY: test test-cfabric old all debug user-install user-uninstall fmt indent clean s slides
+.PHONY: test test-cfabric test-cfabric-aot old all debug user-install user-uninstall fmt indent clean s slides
 .PHONY: cfabric run-cfabric test-cfabric-plugin bench-cfabric-plugin user-install-cfabric user-uninstall-cfabric

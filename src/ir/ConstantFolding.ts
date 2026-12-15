@@ -1,4 +1,4 @@
-import { IRConstant } from "./IR.ts";
+import { IRConstant } from "./Operands.ts";
 import { BinaryOperator } from "./IRTypes.ts";
 import { type IntegerSemantics, integerValue } from "./IntegerSemantics.ts";
 
