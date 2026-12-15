@@ -22,7 +22,7 @@ old:
 
 clean:
 	rm -f $(BUNDLE)
-	rm -f $(CFABRIC_BUILD)/engine.r2.js $(CFABRIC_BUILD)/engine.inc \
+	rm -f $(CFABRIC_BUILD)/engine.r2.js $(CFABRIC_BUILD)/info.r2.js $(CFABRIC_BUILD)/engine.inc \
 		$(CFABRIC_BUILD)/bridge.o $(CFABRIC_PLUGIN)
 
 s slides:
@@ -52,6 +52,10 @@ run-cfabric: cfabric
 
 test-cfabric-plugin: cfabric all
 	deno run --check --allow-run test/scripts/cfabric-plugin.ts "$(R2)" "$(abspath $(CFABRIC_PLUGIN))" "$(BUNDLE)"
+
+bench-cfabric-plugin: cfabric all
+	r2pm -r r2frida-compile -cS -o $(CFABRIC_BUILD)/info.r2.js src/bench/cfabric-info.ts
+	deno run --check --allow-run test/scripts/bench-cfabric-plugin.ts "$(R2)" "$(abspath $(CFABRIC_PLUGIN))" "$(abspath $(BUNDLE))" "$(abspath $(CFABRIC_BUILD)/info.r2.js)" "$(BENCH_FILE)"
 
 user-install-cfabric: cfabric
 	mkdir -p "$(PLUGDIR)"
@@ -90,4 +94,4 @@ user-uninstall:
 	rm -f "$(PLUGDIR)/$(BUNDLE)" "$(PLUGDIR)/reflow.r2.js"
 
 .PHONY: test test-cfabric old all debug user-install user-uninstall fmt indent clean s slides
-.PHONY: cfabric run-cfabric test-cfabric-plugin user-install-cfabric user-uninstall-cfabric
+.PHONY: cfabric run-cfabric test-cfabric-plugin bench-cfabric-plugin user-install-cfabric user-uninstall-cfabric

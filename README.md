@@ -53,6 +53,15 @@ TypeScript class support. The library can run without installing the JS bundle.
 `make test-cfabric-plugin` compares the two plugins on a checked-in executable
 and checks native metadata, independent settings and reloading.
 
+`make bench-cfabric-plugin` times `pdqj main` and `dqcfj main` on two small
+fixtures. Add `BENCH_FILE=/bin/ls` to include a larger executable with a
+resolvable `main`. The benchmark runs `aaa` before timing, alternates the
+plugin order in fresh r2 sessions and checks that every pair returns the
+same JSON. It reports median load, first-call and repeat times using r2's
+`?t` timer. Compare load plus first call to account for lazy QuickJS startup.
+The separate metadata benchmark compares native `dqcfinfo` with a test-only
+QuickJS command that reads the same `afij` data and decodes the same attributes.
+
 ## Usage
 
 When installed, the plugin provides the `pdq` command:
