@@ -51,6 +51,10 @@ import {
   recoverSwiftOptionalResult,
   recoverSwiftParameters,
 } from "../semantics/SwiftValues.ts";
+import {
+  recoverSwiftInitializer,
+  recoverSwiftReceiver,
+} from "../semantics/SwiftLayout.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { recoverArmVfpValues } from "../semantics/ArmVfp.ts";
@@ -215,6 +219,10 @@ function transformFunction(
       r2Client.getFunctionSignature?.(irFn.addr)?.reflowExactSignature !== true
       ? swiftSymbolInfo(r2Client.getMangledName?.(irFn.addr))
       : undefined;
+  const swiftFacts = swift ? r2Client.getClassFacts?.() ?? [] : [];
+  const initializer = swift &&
+    !((r2Client.getMangledNames?.(irFn.addr)?.length ?? 0) > 1) &&
+    recoverSwiftInitializer(irFn, swift, swiftFacts);
   const optionalResult = swift && recoverSwiftOptionalResult(irFn, swift);
   const astFn = structurer.structure(irFn, snapshots, loops);
   if (GlobalConfig.getBoolean("deadcode") !== false) {
@@ -305,6 +313,10 @@ function transformFunction(
   recoverReadOnlyTables(astFn, r2Client);
   if (swift) {
     recoverSwiftParameters(astFn, swift);
+    recoverSwiftReceiver(astFn, swift, swiftFacts);
+    if (initializer) {
+      astFn.signature.returnType = new TypeInfo(swift.result!, 0) as any;
+    }
     if (optionalResult) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 72) as any;
     }

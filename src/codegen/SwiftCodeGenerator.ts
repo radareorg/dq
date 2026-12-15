@@ -15,6 +15,7 @@ import {
   BlockNode,
   CallExpr,
   CastExpr,
+  CompositeExpr,
   ConditionalExpr,
   ConstExpr,
   ExprNode,
@@ -523,6 +524,13 @@ export class SwiftCodeGenerator implements CodeGenerator {
 
   public generateExpression(node: ExprNode): string {
     switch (node.kind) {
+      case AstKind.Composite: {
+        const n = node as CompositeExpr;
+        const fields = n.fields.map((f) =>
+          (f.name ? f.name + ": " : "") + this.generateExpression(f.value)
+        );
+        return `${n.typeInfo?.name ?? ""}(${fields.join(", ")})`;
+      }
       case AstKind.AbiProjection: {
         const n = node as AbiProjectionExpr;
         const value = this.generateExpression(n.value);
