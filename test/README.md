@@ -13,6 +13,15 @@ Two layers:
   decompiles one function of one binary with `pdq` and checks the output against
   a human-readable contract. Run with `make integration`.
 
+## Native TypeScript
+
+From the repository root, `make test-cfabric` runs the same TypeScript
+program with Deno and with CFabric's native JIT, both with and without
+optimization. It compares output from the production delimiter parser and
+function attribute decoder. No radare2 host is needed for these modules.
+Build CFabric in `../cfabric` first or pass `CFABRIC=/path/to/cfabric`.
+This optional check is separate from `make test`.
+
 ## Adding a test program
 
 ```bash

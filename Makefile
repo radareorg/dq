@@ -1,5 +1,6 @@
 PLUGDIR=$(shell r2pm -H R2PM_PLUGDIR)
 BUNDLE=r2dq.r2.js
+CFABRIC?=../cfabric/cfabric
 
 all:
 #	frida-compile -o $(BUNDLE) src/main.ts
@@ -25,6 +26,14 @@ fmt indent:
 test:
 	$(MAKE) -C test
 
+test-cfabric:
+	mkdir -p test/.out/cfabric
+	deno run --check test/scripts/cfabric.ts > test/.out/cfabric/deno
+	$(CFABRIC) test/scripts/cfabric.ts > test/.out/cfabric/native
+	diff -u test/.out/cfabric/deno test/.out/cfabric/native
+	CF_NO_OPT=1 $(CFABRIC) test/scripts/cfabric.ts > test/.out/cfabric/no-opt
+	diff -u test/.out/cfabric/deno test/.out/cfabric/no-opt
+
 test-ls: user-uninstall
 	$(MAKE) all
 	r2 -i $(BUNDLE) -qc 'aaa;pdq' /bin/ls
@@ -37,4 +46,4 @@ user-install:
 user-uninstall:
 	rm -f "$(PLUGDIR)/$(BUNDLE)" "$(PLUGDIR)/reflow.r2.js"
 
-.PHONY: test old all debug user-install user-uninstall fmt indent clean s slides
+.PHONY: test test-cfabric old all debug user-install user-uninstall fmt indent clean s slides
