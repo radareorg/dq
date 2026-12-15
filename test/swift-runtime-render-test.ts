@@ -46,7 +46,11 @@ assertEq(
   swiftMetadataCacheType("sym.Swift.Array.demanglingCache"),
   "Array",
 );
-assertEq("plain call", swiftMetadataAccessorType("Foundation.Calendar"), undefined);
+assertEq(
+  "plain call",
+  swiftMetadataAccessorType("Foundation.Calendar"),
+  undefined,
+);
 
 const r: [number, number] = [0, 0];
 const int = { name: "Int64", size: 64 } as any;
@@ -58,15 +62,34 @@ const accessor = () =>
   ]);
 const body = new BlockNode(r, [
   new VariableDeclNode(r, "x0", int, accessor()),
-  new VariableDeclNode(r, "x19", int, new MemExpr(r, add(new VarRefExpr(r, "x0"), -8))),
-  new VariableDeclNode(r, "x8", int, new MemExpr(r, add(new VarRefExpr(r, "x19"), 64))),
+  new VariableDeclNode(
+    r,
+    "x19",
+    int,
+    new MemExpr(r, add(new VarRefExpr(r, "x0"), -8)),
+  ),
+  new VariableDeclNode(
+    r,
+    "x8",
+    int,
+    new MemExpr(r, add(new VarRefExpr(r, "x19"), 64)),
+  ),
   new ExprStmtNode(r, new MemExpr(r, add(accessor(), -8))),
 ]);
-const sig = { kind: 0, name: "f", returnType: { name: "Void", size: 0 }, parameters: [] } as any;
+const sig = {
+  kind: 0,
+  name: "f",
+  returnType: { name: "Void", size: 0 },
+  parameters: [],
+} as any;
 const text = new SwiftCodeGenerator().generateFunction(
   new FunctionNode(r, "f", sig, body),
 );
-assertEq("accessor call is T.self", text.includes("var x0: Int64 = Calendar.self"), true);
+assertEq(
+  "accessor call is T.self",
+  text.includes("var x0: Int64 = Calendar.self"),
+  true,
+);
 assertEq(
   "metadata - 8 is the witness table",
   text.includes("var x19: Int64 = valueWitnesses(Calendar.self)"),
@@ -80,3 +103,37 @@ assertEq(
 );
 
 console.log("swift-runtime-render: all assertions passed");
+import { AssignmentNode, IfNode } from "../src/ast/HighLevelAST.ts";
+const ref = () => new VarRefExpr(r, "x19");
+const invoke = () => new ExprStmtNode(r, new CallExpr(r, "x19", []));
+const overwrite = new AssignmentNode(r, ref(), new ConstExpr(r, 0));
+body.statements.push(
+  new AssignmentNode(r, ref(), new MemExpr(r, add(ref(), 104))),
+  invoke(),
+  new IfNode(
+    r,
+    new ConstExpr(r, 1),
+    new BlockNode(r, [overwrite]),
+    new BlockNode(r, [invoke()]),
+  ),
+  invoke(),
+);
+const rendered = new SwiftCodeGenerator().generateFunction(
+  new FunctionNode(r, "f", sig, body),
+);
+assertEq(
+  "the table is read before replacing its register",
+  rendered.includes("x19 = x19.destructiveInjectEnumTag"),
+  true,
+);
+assertEq(
+  "witness pointer survives in the other arm",
+  rendered.match(/valueWitnesses\(Calendar.self\).destructiveInjectEnumTag\(/g)
+    ?.length,
+  2,
+);
+assertEq(
+  "conflicting definitions are killed at the join",
+  rendered.includes("(*x19)()"),
+  true,
+);

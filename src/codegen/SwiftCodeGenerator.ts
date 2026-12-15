@@ -64,6 +64,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
   private metadataVars = new Map<string, string>();
   /** Variables holding a value witness table: name -> described type. */
   private witnessVars = new Map<string, string>();
+  private witnessFunctions = new Map<string, string>();
   /** True while rendering a `Bool?` function: 0/1/2 are false/true/nil. */
   private returnIsOptionalBool = false;
 
@@ -76,16 +77,18 @@ export class SwiftCodeGenerator implements CodeGenerator {
 
   generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
-    this.scanRuntimeVars(fn.body);
+    this.metadataVars.clear();
+    this.witnessVars.clear();
+    this.witnessFunctions.clear();
     const params = sig.parameters.filter((p) =>
       !fn.receiver || p.storage !== fn.receiver.storage
     )
       .map((p) =>
         p.name === "..."
           ? `_ ${variadicParameterName(fn)}: CVarArg...`
-          : `${
-            p.label === p.name ? "" : `${p.label ?? "_"} `
-          }${p.name}: ${swiftSourceType(p.type.name)}`
+          : `${p.label === p.name ? "" : `${p.label ?? "_"} `}${p.name}: ${
+            swiftSourceType(p.type.name)
+          }`
       )
       .join(", ");
     const ret = fn.attributes.noreturn || fn.summary?.doesNotReturn
@@ -115,7 +118,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
     ]);
     let out = notes ? `// ${notes}\n` : "";
     if (fn.symbolAliases?.length) {
-      out += "// Shared entry point for " + fn.symbolAliases.length + " symbols\n";
+      out += "// Shared entry point for " + fn.symbolAliases.length +
+        " symbols\n";
       for (const alias of fn.symbolAliases.slice(0, 8)) {
         out += "// " + alias.replace(/[\r\n]/g, " ") + "\n";
       }
@@ -123,9 +127,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
     if (
       fn.attributes.inline && !fn.attributes.naked && !fn.attributes.interrupt
     ) out += "@inline(__always)\n";
-    out += `${
-      fn.attributes.static && !fn.receiver ? "private " : ""
-    }${sig.isStaticMember ? "static " : ""}func ${member}(${params})${retSuffix} {\n`;
+    out += `${fn.attributes.static && !fn.receiver ? "private " : ""}${
+      sig.isStaticMember ? "static " : ""
+    }func ${member}(${params})${retSuffix} {\n`;
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;
     return owner
@@ -137,46 +141,41 @@ export class SwiftCodeGenerator implements CodeGenerator {
       : out;
   }
 
-  /**
-   * Find variables that hold type metadata or a value witness table so
-   * loads through them render as `T.self` and `vwt.size` instead of raw
-   * pointer arithmetic. A variable assigned anything else is dropped.
-   */
-  private scanRuntimeVars(body: BlockNode): void {
-    this.metadataVars.clear();
-    this.witnessVars.clear();
-    const writes = new Map<string, ExprNode[]>();
-    walkAst(body, (node) => {
-      if (node.kind === AstKind.VariableDecl) {
-        const n = node as VariableDeclNode;
-        if (n.initializer) {
-          writes.set(n.name, [
-            ...(writes.get(n.name) ?? []),
-            n.initializer as ExprNode,
-          ]);
-        }
-      } else if (node.kind === AstKind.Assignment) {
-        const n = node as AssignmentNode;
-        if (n.target.kind === AstKind.VarRef) {
-          const name = (n.target as VarRefExpr).name;
-          writes.set(name, [...(writes.get(name) ?? []), n.value as ExprNode]);
-        }
-      }
-    });
-    const agree = (values: ExprNode[], f: (e: ExprNode) => string | undefined) => {
-      const types = values.map(f);
-      return types.every((t) => t !== undefined && t === types[0])
-        ? types[0]
-        : undefined;
-    };
-    for (const [name, values] of writes) {
-      const type = agree(values, (e) => this.metadataOf(e));
-      if (type) this.metadataVars.set(name, type);
+  private forgetRuntimeValue(name: string): void {
+    this.metadataVars.delete(name);
+    this.witnessVars.delete(name);
+    this.witnessFunctions.delete(name);
+  }
+
+  private writtenName(node: AstNode): string | undefined {
+    if (node instanceof VariableDeclNode) return node.name;
+    if (node instanceof AssignmentNode && node.target instanceof VarRefExpr) {
+      return node.target.name;
     }
-    for (const [name, values] of writes) {
-      const type = agree(values, (e) => this.witnessTableOf(e));
-      if (type) this.witnessVars.set(name, type);
+  }
+
+  // Read the RHS in the incoming environment, including r = *(r + offset).
+  // Only install the new definition once this statement has been rendered.
+  private defineRuntimeValue(stmt: AstNode, name: string): void {
+    const value =
+      (stmt instanceof VariableDeclNode
+        ? stmt.initializer
+        : (stmt as AssignmentNode).value) as ExprNode | undefined;
+    const metadata = value && this.metadataOf(value);
+    const witness = value && this.witnessTableOf(value);
+    const address = value && this.derefAddress(value);
+    let fn = value instanceof VarRefExpr
+      ? this.witnessFunctions.get(value.name)
+      : undefined;
+    if (address && address[1] >= 0 && (address[1] < 64 || address[1] >= 88)) {
+      const type = this.witnessTableOf(address[0]);
+      const field = swiftValueWitnessField(address[1]);
+      if (type && field) fn = `valueWitnesses(${type}.self).${field}`;
     }
+    this.forgetRuntimeValue(name);
+    if (metadata) this.metadataVars.set(name, metadata);
+    if (witness) this.witnessVars.set(name, witness);
+    if (fn) this.witnessFunctions.set(name, fn);
   }
 
   /** Type whose metadata `expr` evaluates to. */
@@ -254,10 +253,39 @@ export class SwiftCodeGenerator implements CodeGenerator {
   }
 
   public generateBlock(block: BlockNode, indentLevel: number): string {
+    const outer = [this.metadataVars, this.witnessVars, this.witnessFunctions];
+    this.metadataVars = new Map(this.metadataVars);
+    this.witnessVars = new Map(this.witnessVars);
+    this.witnessFunctions = new Map(this.witnessFunctions);
     let out = "";
     for (const stmt of block.statements) {
-      out += this.generateStatement(stmt, indentLevel) + "\n";
+      if (
+        stmt instanceof IfNode || stmt instanceof LoopNode ||
+        stmt instanceof SwitchNode
+      ) {
+        const writes = new Set<string>();
+        walkAst(stmt, (n) => {
+          const name = this.writtenName(n);
+          if (name) writes.add(name);
+        });
+        // Back edges can reach the first read, and a join can see either arm.
+        if (stmt instanceof LoopNode) {
+          for (const name of writes) this.forgetRuntimeValue(name);
+        }
+        out += this.generateStatement(stmt, indentLevel) + "\n";
+        for (const name of writes) this.forgetRuntimeValue(name);
+      } else {
+        out += this.generateStatement(stmt, indentLevel) + "\n";
+        const name = this.writtenName(stmt);
+        if (name) this.defineRuntimeValue(stmt, name);
+        if (stmt instanceof LabelNode || stmt instanceof GotoNode) {
+          this.metadataVars.clear();
+          this.witnessVars.clear();
+          this.witnessFunctions.clear();
+        }
+      }
     }
+    [this.metadataVars, this.witnessVars, this.witnessFunctions] = outer;
     return out;
   }
 
@@ -568,7 +596,10 @@ export class SwiftCodeGenerator implements CodeGenerator {
           .join(", ");
         // A register call target is an indirect dispatch through a loaded
         // function pointer; mark it as a call through the pointer.
-        if (isRegisterCallTarget(n.func)) return `(*${n.func})(${args})`;
+        if (isRegisterCallTarget(n.func)) {
+          const witness = this.witnessFunctions.get(n.func);
+          return witness ? `${witness}(${args})` : `(*${n.func})(${args})`;
+        }
         // Metadata accessors take a request and return `T.self`.
         const metadata = this.metadataCallType(n);
         if (metadata) return `${metadata}.self`;
