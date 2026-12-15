@@ -49,9 +49,12 @@ loading, use `make user-install-cfabric` and `make user-uninstall-cfabric`.
 This is a hybrid build. CFabric compiles the TypeScript command entry and
 the function attribute decoder used by `pdqinfo`. A C shim exposes the
 `RCorePlugin` and passes a borrowed session handle to TypeScript. The library
-embeds the decompiler compiled by r2frida-compile and runs it in a private
-QuickJS session on first use. Full native compilation still needs more
-TypeScript class support. The library can run without installing the JS bundle.
+embeds the decompiler compiled by r2frida-compile and starts a private
+JS session on first use. On macOS it uses the system JavaScriptCore framework.
+Other hosts use r2's QuickJS runtime. To use the same runtime as the standard
+plugin on macOS, run `make cfabric CFABRIC_ENGINE=qjs`. Full native compilation
+still needs more TypeScript class support. The library can run without
+installing the JS bundle.
 
 `make test-cfabric-plugin` compares the two plugins on a checked-in executable
 and checks native metadata, command dispatch in both load orders and reloading.
@@ -61,7 +64,7 @@ fixtures. Add `BENCH_FILE=/bin/ls` to include a larger executable with a
 resolvable `main`. The benchmark runs `aaa` before timing, alternates the
 plugin order in fresh r2 sessions and checks that every pair returns the
 same JSON. It reports median load, first-call and repeat times using r2's
-`?t` timer. Compare load plus first call to account for lazy QuickJS startup.
+`?t` timer. Compare load plus first call to account for lazy engine startup.
 The metadata benchmark compares `pdqinfo` reading the function directly from
 `RAnal` with a test-only QuickJS command decoding the same attributes via `afij`.
 

@@ -33,6 +33,6 @@ export function r2dq_command(session: NativeHandle, argument: string): void {
       }),
     );
   } else if (!host.decompile(session, argument)) {
-    host.log(session, "Could not run the bundled r2dq engine with QuickJS");
+    host.log(session, "Could not run the bundled r2dq engine");
   }
 }

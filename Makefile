@@ -4,6 +4,12 @@ CFABRIC?=../cfabric/cfabric
 CFABRIC_INCLUDE?=$(dir $(CFABRIC))include
 CFABRIC_BUILD=build/cfabric
 CFABRIC_PLUGIN=$(CFABRIC_BUILD)/core_r2dq_cfabric.$(if $(filter Darwin,$(shell uname -s)),dylib,so)
+CFABRIC_ENGINE?=$(if $(filter Darwin,$(shell uname -s)),jsc,qjs)
+ifeq ($(CFABRIC_ENGINE),jsc)
+CFABRIC_BUNDLE_FLAGS=-B iife
+CFABRIC_CFLAGS=-DR2DQ_JSC
+CFABRIC_LIBS=-Wl,-framework,JavaScriptCore
+endif
 R2?=r2
 FILE?=-
 CFABRIC_TESTS=test/scripts/cfabric.ts test/delimited-text-test.ts
@@ -39,12 +45,12 @@ test:
 # The shared library registers pdq and embeds only the engine entry point.
 cfabric:
 	mkdir -p $(CFABRIC_BUILD)
-	r2pm -r r2frida-compile -cS -o $(CFABRIC_BUILD)/engine.r2.js src/cfabric-engine.ts
+	r2pm -r r2frida-compile $(CFABRIC_BUNDLE_FLAGS) -cS -o $(CFABRIC_BUILD)/engine.r2.js src/cfabric-engine.ts
 	(cat $(CFABRIC_BUILD)/engine.r2.js && printf '\0') | xxd -i > $(CFABRIC_BUILD)/engine.inc
-	$(CC) $(CFLAGS) -fPIC -I$(CFABRIC_BUILD) -I"$(CFABRIC_INCLUDE)" $$(pkg-config --cflags r_core) \
+	$(CC) $(CFLAGS) $(CFABRIC_CFLAGS) -fPIC -I$(CFABRIC_BUILD) -I"$(CFABRIC_INCLUDE)" $$(pkg-config --cflags r_core) \
 		-c cfabric/bridge.c -o $(CFABRIC_BUILD)/bridge.o
 	"$(CFABRIC)" -shared -o $(CFABRIC_PLUGIN) $(CFABRIC_BUILD)/bridge.o \
-		$$(pkg-config --libs r_core r_lang) -lm cfabric/plugin.ts
+		$$(pkg-config --libs r_core r_lang) $(CFABRIC_LIBS) -lm cfabric/plugin.ts
 
 run-cfabric: cfabric
 	$(R2) -c "L $(abspath $(CFABRIC_PLUGIN))" "$(FILE)"

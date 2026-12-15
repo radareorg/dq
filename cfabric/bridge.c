@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// r2frida-compile package for the parts of the engine still requiring QuickJS.
+// r2frida-compile bundle for the parts of the engine still requiring JS.
 static const char engine[] = {
 #include "engine.inc"
 };
@@ -54,6 +54,9 @@ void r2dq_log(CfTsNativeHandle handle, CfTsString *text) {
 	}
 }
 
+#ifdef R2DQ_JSC
+#include "jsc.inc.c"
+#else
 static RLang *load_engine(RCore *core) {
 	RLang *lang = r_lang_new ();
 	if (!lang) {
@@ -71,6 +74,20 @@ static RLang *load_engine(RCore *core) {
 	return lang;
 }
 
+static void free_engine(void *data) {
+	r_lang_free (data);
+}
+
+static bool run_engine(void *data, const char *arg) {
+	char *escaped = r_str_escape_json (arg, strlen (arg));
+	char *code = escaped? r_str_newf ("r2dqCommand (\"%s\")", escaped): NULL;
+	free (escaped);
+	bool ok = code && r_lang_run_string (data, code);
+	free (code);
+	return ok;
+}
+#endif
+
 bool r2dq_decompile(CfTsNativeHandle handle, CfTsString *argument) {
 	RCorePluginSession *session = handle;
 	if (!session->data) {
@@ -83,12 +100,8 @@ bool r2dq_decompile(CfTsNativeHandle handle, CfTsString *argument) {
 	if (!arg) {
 		return false;
 	}
-	char *escaped = r_str_escape_json (arg, strlen (arg));
+	bool ok = run_engine (session->data, arg);
 	free (arg);
-	char *code = escaped? r_str_newf ("r2dqCommand (\"%s\")", escaped): NULL;
-	free (escaped);
-	bool ok = code && r_lang_run_string (session->data, code);
-	free (code);
 	return ok;
 }
 
@@ -99,7 +112,9 @@ static bool init(RCorePluginSession *session) {
 }
 
 static bool fini(RCorePluginSession *session) {
-	r_lang_free (session->data);
+	if (session->data) {
+		free_engine (session->data);
+	}
 	cf_ts_fini ();
 	return true;
 }
