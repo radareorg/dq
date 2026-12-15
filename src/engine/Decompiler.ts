@@ -55,6 +55,7 @@ import {
   recoverSwiftInitializer,
   recoverSwiftReceiver,
 } from "../semantics/SwiftLayout.ts";
+import { recoverSwiftBools } from "../semantics/SwiftBool.ts";
 import { recoverSwiftEnums } from "../semantics/SwiftEnums.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import { TypeInfo } from "../ir/IR.ts";
@@ -316,6 +317,7 @@ function transformFunction(
     recoverSwiftParameters(astFn, swift);
     recoverSwiftReceiver(astFn, swift, swiftFacts);
     recoverSwiftEnums(astFn, swift, swiftFacts);
+    recoverSwiftBools(astFn, swiftFacts);
     if (initializer) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 0) as any;
     }
