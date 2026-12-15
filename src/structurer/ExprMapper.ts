@@ -97,6 +97,7 @@ export class ExprMapper {
   private strNameCache: Map<string, string> | null = null;
   /** Devirtualized string tables, keyed by the memref's structural id. */
   private tableStringCache = new Map<string, string[]>();
+  private constantBases?: Map<string, { addr: number; value: number } | null>;
   private ctx: ExprMapperContext;
   private fallbackArch?: ArchModel;
   /**
@@ -125,6 +126,7 @@ export class ExprMapper {
     // A new function's instruction list invalidates per-function caches.
     if (ctx.currentInsts && ctx.currentInsts !== this.ctx.currentInsts) {
       this.tableStringCache.clear();
+      this.constantBases = undefined;
     }
     Object.assign(this.ctx, ctx);
   }
@@ -1261,28 +1263,35 @@ export class ExprMapper {
    * by the folded result). Used when no program point is available.
    */
   private lastConstantRegisterValue(regName: string): number | undefined {
-    let value: number | undefined;
-    let bestAddr = -1;
+    this.constantBases ??= this.indexConstantBases();
+    return this.constantBases.get(regName)?.value;
+  }
+
+  // Selector and table lookups ask about many bases in the same function.
+  // A nonconstant write disqualifies that register even after a later constant.
+  private indexConstantBases() {
+    const bases = new Map<string, { addr: number; value: number } | null>();
     for (const inst of this.ctx.currentInsts) {
-      if (instructionHasStateBarrier(inst)) return undefined;
-      if (!(inst.expr instanceof AssignExpression)) continue;
-      const dst = inst.expr.dst;
-      if (
-        !(dst instanceof RegisterExpression) || dst.register.name !== regName
-      ) {
-        continue;
+      if (instructionHasStateBarrier(inst)) {
+        bases.clear();
+        break;
       }
-      const src = inst.expr.src;
-      if (!(src instanceof ConstantExpression)) return undefined; // ambiguous
-      const raw = src.constant.value;
-      const num = typeof raw === "bigint" ? Number(raw) : Number(raw);
-      if (!Number.isSafeInteger(num)) return undefined;
-      if (inst.addr > bestAddr) {
-        bestAddr = inst.addr;
-        value = num;
+      if (!(inst.expr instanceof AssignExpression)) continue;
+      const { dst, src } = inst.expr;
+      if (!(dst instanceof RegisterExpression)) continue;
+      const name = dst.register.name;
+      const last = bases.get(name);
+      if (last === null) continue;
+      const value = src instanceof ConstantExpression
+        ? Number(src.constant.value)
+        : NaN;
+      if (!Number.isSafeInteger(value)) {
+        bases.set(name, null);
+      } else if (inst.addr > (last?.addr ?? -1)) {
+        bases.set(name, { addr: inst.addr, value });
       }
     }
-    return value;
+    return bases;
   }
 
   private constantRegisterValueBefore(regName: string): number | undefined {

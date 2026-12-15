@@ -1504,13 +1504,16 @@ export class AstFixup {
    * were created).
    */
   pruneUnusedDeclarations(stmts: AstNode[]): void {
+    // Bare declarations have no references of their own, so removing one
+    // cannot affect which other declarations are used.
+    let refs: Set<string> | undefined;
     for (let i = stmts.length - 1; i >= 0; i--) {
       const s = stmts[i];
       if (s.kind !== AstKind.VariableDecl) continue;
       const decl = s as VariableDeclNode;
       if (decl.initializer !== undefined) continue;
-      const others = stmts.filter((x) => x !== s);
-      if (!this.collectVarRefs(others).has(decl.name)) {
+      refs ??= this.collectVarRefs(stmts);
+      if (!refs.has(decl.name)) {
         stmts.splice(i, 1);
       }
     }
@@ -1533,30 +1536,40 @@ export class AstFixup {
   }
 
   private mergeDeclsInBlock(stmts: AstNode[]): void {
+    // Keep a declaration eligible only until its first reference. Inspect
+    // the RHS before the write to preserve reads of incoming registers.
+    const pending = new Map<string, number>();
+    const merged = new Set<number>();
+    const markUse = (node: AstNode) => {
+      if (node instanceof VarRefExpr) pending.delete(node.name);
+    };
     for (let i = 0; i < stmts.length; i++) {
       const s = stmts[i];
-      if (s.kind !== AstKind.VariableDecl) continue;
-      const decl = s as VariableDeclNode;
-      if (decl.initializer !== undefined) continue;
-      for (let j = i + 1; j < stmts.length; j++) {
-        const t = stmts[j];
-        if (
-          t.kind === AstKind.Assignment &&
-          (t as AssignmentNode).target instanceof VarRefExpr &&
-          ((t as AssignmentNode).target as VarRefExpr).name === decl.name
-        ) {
-          const assign = t as AssignmentNode;
-          if (this.collectVarRefs(assign.value).has(decl.name)) break;
-          decl.initializer = assign.value;
-          decl.addrRange = assign.addrRange;
-          stmts[j] = decl;
-          stmts.splice(i, 1);
-          i--;
-          break;
-        }
-        if (this.collectVarRefs(t).has(decl.name)) break;
+      if (s instanceof VariableDeclNode && s.initializer === undefined) {
+        pending.set(s.name, i);
+        continue;
       }
+      if (!pending.size) continue;
+      if (!(s instanceof AssignmentNode && s.target instanceof VarRefExpr)) {
+        walkAst(s, markUse);
+        continue;
+      }
+      walkAst(s.value, markUse);
+      const index = pending.get(s.target.name);
+      if (index === undefined) continue;
+      const decl = stmts[index] as VariableDeclNode;
+      decl.initializer = s.value;
+      decl.addrRange = s.addrRange;
+      stmts[i] = decl;
+      merged.add(index);
+      pending.delete(decl.name);
     }
+    if (!merged.size) return;
+    let write = 0;
+    for (let i = 0; i < stmts.length; i++) {
+      if (!merged.has(i)) stmts[write++] = stmts[i];
+    }
+    stmts.length = write;
   }
 
   private collectVarRefs(node: AstNode | readonly AstNode[]): Set<string> {

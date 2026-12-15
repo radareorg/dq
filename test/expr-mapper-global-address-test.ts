@@ -30,6 +30,39 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
+{
+  const base = new IRRegister("x9", 64);
+  const assign = (addr: number, value?: number) =>
+    new IRInstruction(
+      addr,
+      addr + 4,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new RegisterExpression(base),
+        value === undefined
+          ? new RegisterExpression(new IRRegister("x1", 64))
+          : new ConstantExpression(new IRConstant(value, 64)),
+      ),
+    );
+  const mapper = new ExprMapper({
+    r2: { getObjCSelectorAt: (addr: number) => "selector" + addr } as any,
+    currentInsts: [assign(8, 24), assign(4, 16)],
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => [],
+  });
+  const read = () =>
+    mapper.mapExpr(
+      new MemoryExpression(new IRMemoryRef(base, 8, undefined, 1, 64)),
+    );
+  assert("selector bases follow address order", read().value === "selector32");
+  mapper.updateContext({ currentInsts: [assign(4), assign(8, 24)] });
+  assert(
+    "an ambiguous base in the next function stays unresolved",
+    !(read() instanceof ConstExpr),
+  );
+}
+
 function mappedStoreNode(r2?: any) {
   const x9 = new IRRegister("x9", 64);
   const w8 = new IRRegister("w8", 32);

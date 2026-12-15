@@ -1215,11 +1215,22 @@ export class IfElseSynthesizer {
     startAddr: number,
     endAddr: number,
   ): boolean {
-    return someAst(node, (child) => {
-      if (child.kind !== AstKind.Goto) return false;
-      const target = (child as GotoNode).target;
-      return target >= startAddr && target < endAddr;
-    });
+    // A goto can only occur in a statement list. Avoid rescanning every
+    // expression in the function for each candidate forward branch.
+    const pending = childStatementLists(node);
+    if (node instanceof GotoNode) {
+      return node.target >= startAddr && node.target < endAddr;
+    }
+    while (pending.length) {
+      for (const child of pending.pop()!) {
+        if (child instanceof GotoNode) {
+          if (child.target >= startAddr && child.target < endAddr) return true;
+        } else {
+          for (const list of childStatementLists(child)) pending.push(list);
+        }
+      }
+    }
+    return false;
   }
 
   private findNearestCommonJoin(

@@ -1242,3 +1242,38 @@ assert(
     safe.length === 1 && initialized.initializer === fromInput.value,
   );
 }
+
+{
+  const r: [number, number] = [0, 4];
+  const local = (name: string) =>
+    new VariableDeclNode(r, name, TypeInfo.integer(32) as any);
+  const a = local("a");
+  const b = local("b");
+  const c = local("c");
+  const first = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "b"),
+    new VarRefExpr(r, "a"),
+  );
+  const second = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "a"),
+    new ConstExpr(r, 1),
+  );
+  const use = new BlockNode(r, [new ReturnNode(r, new VarRefExpr(r, "c"))]);
+  const last = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "c"),
+    new ConstExpr(r, 2),
+  );
+  const list: AstNode[] = [a, b, c, local("unused"), first, second, use, last];
+  const fixup = new AstFixup();
+  fixup.pruneUnusedDeclarations(list);
+  fixup.mergeDeclarationsWithFirstAssignment(list);
+  assert(
+    "declaration merging respects earlier reads in other initializers and nested blocks",
+    list.length === 6 && list[0] === a && list[1] === c &&
+      list[2] === b && b.initializer === first.value && list[3] === second &&
+      list[4] === use && list[5] === last,
+  );
+}
