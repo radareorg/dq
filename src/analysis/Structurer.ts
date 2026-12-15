@@ -360,9 +360,16 @@ export class Structurer {
       ? [...sorted.slice(entryIndex), ...sorted.slice(0, entryIndex)]
       : sorted;
     const swift = outputLanguage === "swift";
-    const backwardEdge = swift &&
-      layout.some((b) => [...b.successors].some((s) => s.addr < b.addr));
-    const regionBlocks = swift && (loops?.length || backwardEdge) &&
+    // A three-way join can end multiple nested arms at once. Use the CFG
+    // when execution continues past it. Keep terminal joins on the normal
+    // path so return-tail inlining can expose distinct per-arm results.
+    const needsRegions = swift &&
+      (loops?.length ||
+        layout.some((b) =>
+          (b.predecessors.size >= 3 && b.successors.size > 0) ||
+          [...b.successors].some((s) => s.addr < b.addr)
+        ));
+    const regionBlocks = needsRegions &&
         GlobalConfig.getBoolean("analysis.loops") !== false &&
         !ternaryConsumedAddrs.size && !functionFacts.switches.length
       ? new Map<IRBasicBlock, AstNode[]>()

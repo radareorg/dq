@@ -48,3 +48,27 @@ block(7, "second entry", 1);
 if (structureLoopRegions(0, blocks, loops)) {
   throw Error("accepted external entry to latch");
 }
+
+// Both a bypass and a nested guard converge on the same allocation test.
+blocks.clear();
+for (const node of nodes) {
+  node.predecessors.clear();
+  node.successors.clear();
+}
+block(0, "bypass", 3, 1);
+block(1, "fits", 3, 2);
+block(2, "grow", 3);
+block(3, "allocate", 4, 5);
+block(4, "buffer", 6);
+block(5, "emptyStorage", 6);
+block(6, "result");
+const forward = structureLoopRegions(0, blocks, []);
+const rendered = forward?.map((n) => n.toString()).join(" ");
+if (
+  forward?.length !== 3 ||
+  !(forward[0] instanceof IfNode && forward[1] instanceof IfNode &&
+    forward[2] instanceof ReturnNode) ||
+  !/!bypass.*!fits.*grow.*allocate.*buffer.*else.*emptyStorage.*return 6/s.test(
+    rendered ?? "",
+  )
+) throw Error(rendered ?? "missing forward join");
