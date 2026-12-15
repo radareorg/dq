@@ -1494,12 +1494,13 @@ export class InstructionMapper {
         instructionHasStateBarrier(prev) || prev.unlifted?.length ||
         prev.isCall() || prev.isJump() || prev.isReturn()
       ) return undefined;
-      if (/^ccm[pn]$/.test(prev.mnemonic?.toLowerCase() ?? "")) {
-        // `cmp; ccmp; cset` is a short-circuit && / || of two comparisons.
-        return new ConditionRecovery(
+      if (/^(?:ccm[pn]|fccmp)$/.test(prev.mnemonic?.toLowerCase() ?? "")) {
+        const recovery = new ConditionRecovery(
           this.ctx.currentInsts,
           (op) => this.mapConditionOperand(inst, op),
-        ).conditionFromConsumer(inst, prev);
+        );
+        return recovery.adjacentEquality(idx, blocks) ??
+          recovery.conditionFromConsumer(inst, prev);
       }
       if (code === "vs" || code === "vc") {
         if (!prev.setsFlags && prev.opcode !== IROpcode.Cmp) {
@@ -2350,6 +2351,13 @@ export class InstructionMapper {
       insts,
       (op) => this.mapConditionOperand(branch, op),
     );
+    if (!branch.branchPredicate && !branch.sourceCondition) {
+      const chain = recovery.adjacentEquality(
+        index,
+        this.ctx.instructionBlocks,
+      );
+      if (chain) return chain;
+    }
     const fact = recovery.branchFactAt(index);
     if (fact) {
       let producerStart = fact.cmpIdx;

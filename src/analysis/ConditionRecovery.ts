@@ -11,9 +11,11 @@ import {
   BinaryOpExpression,
   ConditionalExpression,
   ConstantExpression,
+  instructionHasStateBarrier,
   IRConstant,
   IRInstruction,
   IROpcode,
+  IRRegister,
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
@@ -238,6 +240,8 @@ export class ConditionRecovery {
     consumer: IRInstruction,
     cmp: IRInstruction,
   ): BinaryExpr | undefined {
+    // A guarded FP compare on its own does not describe the flags.
+    if (cmp.mnemonic === "fccmp" || cmp.mnemonic === "fccmpe") return;
     if (this.isConditionalCompare(cmp)) {
       return this.conditionFromConditionalCompare(consumer, cmp);
     }
@@ -427,10 +431,77 @@ export class ConditionRecovery {
     return this.mapOperandFn(reg);
   }
 
+  /**
+   * In an AArch64 equality chain, each conditional compare tests Z and
+   * clears it on a skipped comparison. The final Z tests every pair.
+   * Require adjacent producers so all inputs are still live at the use.
+   */
+  adjacentEquality(
+    index: number,
+    blocks?: ReadonlyMap<number, number>,
+  ): BinaryExpr | undefined {
+    const consumer = this.insts[index];
+    const last = this.insts[index - 1]?.mnemonic;
+    if (!consumer || last !== "ccmp" && last !== "fccmp") return;
+    const code = this.conditionCode(consumer);
+    if (code !== "eq" && code !== "ne") return;
+    const block = blocks?.get(consumer.addr);
+    const floating = last === "fccmp";
+    // The usual two-integer case already supports arbitrary conditions.
+    if (!floating && this.insts[index - 2]?.mnemonic !== last) return;
+    const range: [number, number] = [consumer.addr, consumer.endAddr];
+    for (let i = index - 1; i >= 0; i--) {
+      const inst = this.insts[i];
+      if (
+        inst.endAddr !== this.insts[i + 1].addr ||
+        blocks && (block === undefined || blocks.get(inst.addr) !== block) ||
+        instructionHasStateBarrier(inst) || inst.unlifted?.length
+      ) return;
+      if (inst.mnemonic === last) {
+        const [left, right, flags] = inst.operands;
+        if (
+          !(left instanceof IRRegister) ||
+          !(right instanceof IRRegister || right instanceof IRConstant) ||
+          !(flags instanceof IRConstant)
+        ) return;
+        const nzcv = Number(flags.value);
+        const guard = this.conditionCode(inst) ??
+          this.trailingConditionCode(inst);
+        if (
+          guard !== "eq" || !Number.isInteger(nzcv) || nzcv < 0 || nzcv > 15 ||
+          (nzcv & 4)
+        ) return;
+        continue;
+      }
+      if (
+        inst.opcode !== IROpcode.Cmp ||
+        inst.mnemonic !== (floating ? "fcmp" : "cmp")
+      ) return;
+      let condition = this.conditionFromConsumer(consumer, inst);
+      if (!condition) return;
+      for (let j = i + 1; j < index; j++) {
+        const [left, right] = this.insts[j].operands;
+        const pair = new BinaryExpr(
+          range,
+          code === "eq" ? BinaryOperator.Eq : BinaryOperator.Ne,
+          this.mapOperandFn(left),
+          this.mapOperandFn(right),
+        );
+        condition = new BinaryExpr(
+          range,
+          code === "eq" ? BinaryOperator.LogAnd : BinaryOperator.LogOr,
+          condition,
+          pair,
+        );
+      }
+      return condition;
+    }
+  }
+
   /** arm64 ccmp/ccmn: how clang encodes short-circuit && and ||. */
   private isConditionalCompare(inst: IRInstruction): boolean {
     const m = normalizeMnemonic(inst.mnemonic || "");
-    return m === "ccmp" || m === "ccmn";
+    return m === "ccmp" || m === "ccmn" || m === "fccmp" || m === "fccmpe";
   }
 
   /**
@@ -445,7 +516,7 @@ export class ConditionRecovery {
   ): BinaryExpr | undefined {
     const ops = ccmp.operands;
     if (!ops || ops.length < 3) return undefined;
-    const cc1 = this.trailingConditionCode(ccmp);
+    const cc1 = this.conditionCode(ccmp) ?? this.trailingConditionCode(ccmp);
     const code2 = this.conditionCode(consumer);
     const op1 = cc1 ? this.conditionOperator(cc1) : undefined;
     const op2 = code2 ? this.conditionOperator(code2) : undefined;
@@ -486,11 +557,7 @@ export class ConditionRecovery {
     return new BinaryExpr(range, BinaryOperator.LogOr, notFirst, second);
   }
 
-  /**
-   * The ccmp condition is only present in disassembly text ("ccmp w0, 0,
-   * 8, ne"); r2 emits no structured cond field for it, so this text read
-   * is a documented fallback.
-   */
+  /** Fallback for older r2 output without the opex.cc predicate. */
   private trailingConditionCode(inst: IRInstruction): string | undefined {
     const text = String((inst as any).disasm || (inst as any).opcode || "");
     const last = text.split(",").pop()?.trim().toLowerCase();

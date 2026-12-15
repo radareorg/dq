@@ -34,7 +34,10 @@ const r2 = { getRegisterProfile: () => profile } as any;
 const reg = (name: string) =>
   new IRRegister(name, name.startsWith("w") ? 32 : 64);
 
-function mapperFor(instructions: IRInstruction[]): InstructionMapper {
+function mapperFor(
+  instructions: IRInstruction[],
+  instructionBlocks?: Map<number, number>,
+): InstructionMapper {
   const callArgRecovery = new CallArgRecovery(r2);
   const exprMapper = new ExprMapper({
     r2,
@@ -47,6 +50,7 @@ function mapperFor(instructions: IRInstruction[]): InstructionMapper {
   return new InstructionMapper({
     r2,
     currentInsts: instructions,
+    instructionBlocks,
     exprMapper,
     callArgRecovery,
     currentFunctionParams: [],
@@ -122,6 +126,86 @@ assert(
   /^\(\(x0 >= x1\) \|\| \(x0 < x2\)\)$/.test(or),
 );
 assert("no flag registers leak", !/\b[nzcv]f\b/.test(and + or));
+
+// Adjacent integer and floating comparisons in synthesized Equatable bodies.
+function equality(
+  fp: boolean,
+  count: number,
+  code: string,
+  edit?: (insts: IRInstruction[]) => void,
+  blocks?: Map<number, number>,
+): string {
+  const prefix = fp ? "d" : "x";
+  const insts = Array.from({ length: count }, (_, i) => {
+    const mnemonic = (fp ? "f" : "") + (i ? "ccmp" : "cmp");
+    const inst = op(4 * i, IROpcode.Cmp, mnemonic, [
+      reg(prefix + i),
+      reg(prefix + (i + count)),
+      ...(i ? [new IRConstant(0, 4)] : []),
+    ], mnemonic);
+    if (i) (inst as any).condCode = "eq";
+    inst.setsFlags = true;
+    return inst;
+  });
+  const consumer = fp
+    ? op(count * 4, IROpcode.CJmp, "b." + code, [], "b." + code)
+    : op(count * 4, IROpcode.Cmov, "cset", [reg("w8")], "cset w8, " + code);
+  if (!fp) {
+    (consumer as any).condCode = code;
+    consumer.expr = new AssignExpression(
+      new RegisterExpression(reg("w8")),
+      new ConditionalExpression(
+        new RegisterExpression(reg("zf")),
+        new ConstantExpression(new IRConstant(1, 32)),
+        new ConstantExpression(new IRConstant(0, 32)),
+      ),
+    );
+  }
+  insts.push(consumer);
+  edit?.(insts);
+  const mapper = mapperFor(insts, blocks);
+  if (fp) return mapper.recoverBranchCondition(consumer)?.toString() ?? "";
+  const value = (mapper.mapInstruction(consumer) as AssignmentNode)?.value;
+  return value instanceof ConditionalExpr ? value.condition.toString() : "";
+}
+
+const six = equality(false, 6, "eq");
+assert(
+  "six word cset tests every pair",
+  six.split(" && ").length === 6 &&
+    Array.from({ length: 6 }, (_, i) => six.includes(`(x${i} == x${i + 6})`))
+      .every(Boolean),
+);
+assert(
+  "fcmp and two fccmp preserve the first three fields before b.eq",
+  equality(true, 3, "eq") === "(((d0 == d3) && (d1 == d4)) && (d2 == d5))",
+);
+assert(
+  "b.ne takes the mismatch path for either coordinate",
+  equality(true, 2, "ne") === "((d0 != d2) || (d1 != d3))",
+);
+assert(
+  "a set Z fallback cannot produce a conjunction",
+  !equality(true, 3, "eq", (ops) => ops[1].operands[2] = new IRConstant(4, 4)),
+);
+assert(
+  "a different guard breaks the chain",
+  !equality(true, 3, "eq", (ops) => (ops[1] as any).condCode = "ne"),
+);
+assert(
+  "a missing instruction breaks the chain",
+  !equality(true, 3, "eq", (ops) => ops.splice(1, 1)),
+);
+assert(
+  "a join cannot inherit the previous block's comparison",
+  !equality(
+    true,
+    3,
+    "eq",
+    undefined,
+    new Map([[0, 0], [4, 4], [8, 4], [12, 4]]),
+  ),
+);
 
 // `csel x8, xzr, x1, eq`: the zero register arm is the literal 0.
 const cmp = op(0x1000, IROpcode.Cmp, "cmp", [
