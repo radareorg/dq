@@ -315,7 +315,8 @@ export function containsObservableEffect(
   return someAst(
     root,
     (node) =>
-      node instanceof CallExpr && !node.functionSummary?.effects ||
+      node instanceof CallExpr && node.callKind !== "pure-intrinsic" &&
+        !node.functionSummary?.effects ||
       node instanceof MemExpr && !!node.hardwareRegister,
   );
 }

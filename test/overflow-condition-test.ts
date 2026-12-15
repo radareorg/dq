@@ -20,6 +20,8 @@ import {
   RegisterExpression,
 } from "../src/ir/IR.ts";
 import { EsilParser } from "../src/r2/esil.ts";
+import { containsObservableEffect } from "../src/ast/AstTraversal.ts";
+import { overflowExpression } from "../src/analysis/ConditionRecovery.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
@@ -133,5 +135,18 @@ assert(
   "adds x23, x23, 4 overwrote its operand: no overflow condition invented",
   addsThenCset("x23", "x23") === undefined ||
     !/__overflow/.test(String(addsThenCset("x23", "x23"))),
+);
+const actualCall = new CallExpr([0, 4], "__overflow", []);
+assert(
+  "synthetic overflow can be discarded when unused",
+  !containsObservableEffect(set),
+);
+assert(
+  "a call with the same spelling is observable",
+  containsObservableEffect(actualCall),
+);
+assert(
+  "an effect inside an overflow test survives",
+  containsObservableEffect(overflowExpression([0, 4], actualCall)),
 );
 console.log("overflow-condition: all assertions passed");

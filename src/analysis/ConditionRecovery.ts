@@ -103,9 +103,25 @@ export function overflowCondition(
   return new BinaryExpr(
     range,
     code === "vs" ? BinaryOperator.Ne : BinaryOperator.Eq,
-    new CallExpr(range, "__overflow", [arithmetic], TypeInfo.boolean()),
+    overflowExpression(range, arithmetic),
     new ConstExpr(range, 0),
   );
+}
+
+// This models the CPU's V bit. A binary may also call a real function
+// named __overflow, so identify the synthetic operation at its producer.
+export function overflowExpression(
+  range: [number, number],
+  arithmetic: ExprNode,
+): CallExpr {
+  const expr = new CallExpr(
+    range,
+    "__overflow",
+    [arithmetic],
+    TypeInfo.boolean(),
+  );
+  expr.callKind = "pure-intrinsic";
+  return expr;
 }
 
 /** AArch64 floating-point compares set NZCV from an unordered comparison. */

@@ -49,6 +49,7 @@ import {
 } from "../semantics/Dalvik.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { StackSlotNameMap } from "./StackSlot.ts";
+import { overflowExpression } from "../analysis/ConditionRecovery.ts";
 import {
   functionParameterForRegister,
   functionParameterIndexForRegister,
@@ -654,12 +655,7 @@ export class ExprMapper {
       }
       case "OVERFLOW":
         // Signed overflow of an add/sub, the V flag (`b.vs`, `cset vs`).
-        return new CallExpr(
-          range,
-          "__overflow",
-          [this.mapExpr(expr.value)],
-          TypeInfo.boolean(),
-        );
+        return overflowExpression(range, this.mapExpr(expr.value));
       case "CEIL":
       case "FLOOR":
       case "ROUND":
