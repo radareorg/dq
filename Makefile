@@ -50,6 +50,17 @@ cfabric:
 run-cfabric: cfabric
 	$(R2) -c "L $(abspath $(CFABRIC_PLUGIN))" "$(FILE)"
 
+test-cfabric-plugin: cfabric all
+	deno run --check --allow-run test/scripts/cfabric-plugin.ts "$(R2)" "$(abspath $(CFABRIC_PLUGIN))" "$(BUNDLE)"
+
+user-install-cfabric: cfabric
+	mkdir -p "$(PLUGDIR)"
+	cp -f "$(CFABRIC_PLUGIN)" "$(PLUGDIR)/"
+
+user-uninstall-cfabric:
+	@test -n "$(PLUGDIR)"
+	rm -f "$(PLUGDIR)/$(notdir $(CFABRIC_PLUGIN))"
+
 test-cfabric:
 	@set -e; for src in $(CFABRIC_DECLS); do \
 		echo "Compiling $$src"; \
@@ -79,4 +90,4 @@ user-uninstall:
 	rm -f "$(PLUGDIR)/$(BUNDLE)" "$(PLUGDIR)/reflow.r2.js"
 
 .PHONY: test test-cfabric old all debug user-install user-uninstall fmt indent clean s slides
-.PHONY: cfabric run-cfabric
+.PHONY: cfabric run-cfabric test-cfabric-plugin user-install-cfabric user-uninstall-cfabric

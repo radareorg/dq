@@ -24,6 +24,35 @@ $ make user-install
 with source maps. When upgrading, `make user-install` removes the old
 `reflow.r2.js` bundle from the user plugin directory.
 
+### Optional CFabric core plugin
+
+The standard `make` and `make user-install` targets still build and install
+`r2dq.r2.js`. For a shared library, build the sibling `../cfabric` checkout
+with `make -C ../cfabric`. Use a version with `cfabric-ts.h`, plus a C compiler,
+`pkg-config`, matching radare2 development headers, `xxd` and r2frida-compile.
+Override `CFABRIC` and `CFABRIC_INCLUDE` to use another compiler and header path.
+
+```sh
+make cfabric
+make run-cfabric FILE=/bin/ls
+```
+
+In an existing r2 session, load `build/cfabric/core_r2dq_cfabric.dylib` with
+`L /absolute/path/to/core_r2dq_cfabric.dylib` (use `.so` on Linux).
+Run `aaa`, then `dqcf main`, `dqcfj main` or `dqcf?`. The separate `dqcf` prefix
+lets both plugins coexist. Use `L-r2dq_cfabric` to unload it. For automatic
+loading, use `make user-install-cfabric` and `make user-uninstall-cfabric`.
+
+This is a hybrid build. CFabric compiles the TypeScript command entry and
+the function attribute decoder used by `dqcfinfo`. A C shim exposes the
+`RCorePlugin` and passes a borrowed session handle to TypeScript. The library
+embeds the decompiler compiled by r2frida-compile and runs it in a private
+QuickJS session on first use. Full native compilation still needs more
+TypeScript class support. The library can run without installing the JS bundle.
+
+`make test-cfabric-plugin` compares the two plugins on a checked-in executable
+and checks native metadata, independent settings and reloading.
+
 ## Usage
 
 When installed, the plugin provides the `pdq` command:
