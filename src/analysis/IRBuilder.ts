@@ -1251,15 +1251,26 @@ export class IRBuilder {
    */
   private completeSwiftArgs(fn: IRFunction, mangled: string | undefined): void {
     const info = swiftSymbolInfo(mangled);
+    // A spill of the callee-saved error register is common even in stripped
+    // nonthrowing functions. Keep explicit names and known throwing signatures.
+    const error = fn.callingConvention?.error;
+    const access = this.r2.getEsilFunctionAccess?.(fn.addr);
+    const contains = (regs: unknown, reg: string) =>
+      Array.isArray(regs) &&
+      regs.some((r) => typeof r === "string" && this.arch.sameRegister(r, reg));
+    fn.args = fn.args.filter((arg) => {
+      if (typeof arg.ref !== "string") return true;
+      if (
+        error && !info?.throws && this.arch.sameRegister(arg.ref, error) &&
+        arg.name === "error"
+      ) return false;
+      // Drop only guessed scratch FP registers. Demangled parameters,
+      // including forwarded arguments, are restored below.
+      return !/^arg\d+$/.test(arg.name) || !/^[ds]\d+$/.test(arg.ref) ||
+        !access?.I?.length || !contains(access.W, arg.ref) ||
+        contains(access.I, arg.ref);
+    });
     if (!info || info.kind === "closure") return;
-    // Only throwing functions return an error in the swifterror register;
-    // otherwise afv mistakes its callee-saved spill for an input.
-    const error = (this.r2 as any).getCallConventionRegs?.(fn.addr)?.error;
-    if (!info.throws && typeof error === "string" && error) {
-      fn.args = fn.args.filter((arg: any) =>
-        typeof arg.ref !== "string" || !this.arch.sameRegister(arg.ref, error)
-      );
-    }
     const parts = swiftParameterParts(info.params, info.abiParams);
     const gprs = this.arch.getArgumentRegisters();
     const wanted: Array<{ reg: string; bits: number; float: boolean }> = [];
@@ -1388,10 +1399,33 @@ export class IRBuilder {
       if (!isInput || (isNoise && !isRead)) break;
       used++;
     }
-    for (let i = fn.args.length; i < used; i++) {
+    // Swift integer and FP banks advance independently. Count occupied
+    // integer slots, including the tail of a typed multiword parameter.
+    const swift = this.sourceLanguage === "swift";
+    const occupied = new Set<number>();
+    if (swift) {
+      for (const arg of fn.args) {
+        if (typeof arg.ref !== "string") continue;
+        const slot = argRegs.findIndex((r) =>
+          this.arch.sameRegister(r, arg.ref)
+        );
+        if (slot < 0) continue;
+        const width = this.arch.registerBitWidth(argRegs[slot]);
+        const words = width ? Math.ceil((arg.type?.size || width) / width) : 1;
+        for (let n = 0; n < words && slot + n < used; n++) {
+          occupied.add(slot + n);
+        }
+      }
+    }
+    for (let i = swift ? 0 : fn.args.length; i < used; i++) {
+      if (occupied.has(i)) continue;
       const reg = argRegs[i];
+      let index = i + 1;
+      while (swift && fn.args.some((arg) => arg.name === `arg${index}`)) {
+        index++;
+      }
       fn.args.push({
-        name: `arg${i + 1}`,
+        name: `arg${index}`,
         type: TypeInfo.integer(this.arch.registerBitWidth(reg)),
         ref: reg,
       } as any);

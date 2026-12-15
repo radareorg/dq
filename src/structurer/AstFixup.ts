@@ -43,6 +43,7 @@ import {
 } from "../ast/AstTraversal.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
+import { functionParameterForRegister } from "../analysis/FunctionParameterStorage.ts";
 import { UnaryOperator } from "../ir/IRTypes.ts";
 import {
   decodeSwiftSmallString,
@@ -510,13 +511,8 @@ export class AstFixup {
     const paramLive = new Set(argAliases);
 
     const paramNameFor = (regName: string): string | undefined => {
-      const stored = parameters.find((parameter) =>
-        parameter.storage && arch.sameRegister(parameter.storage, regName)
-      );
-      if (stored && paramLive.has(regName)) return stored.name;
-      const index = arch.argumentIndex(regName);
-      return index >= 0 && paramLive.has(regName)
-        ? parameters[index]?.name
+      return paramLive.has(regName)
+        ? functionParameterForRegister(parameters, regName, arch)?.name
         : undefined;
     };
 
@@ -1320,9 +1316,8 @@ export class AstFixup {
             ref.name = "self";
             return;
           }
-          const index = arch.argumentIndex(ref.name);
           const parameter = stored ??
-            (index >= 0 ? parameters[index] : undefined);
+            functionParameterForRegister(parameters, ref.name, arch);
           if (parameter?.name) {
             ref.name = parameter.name;
             // The parameter's declared type outranks the register width.

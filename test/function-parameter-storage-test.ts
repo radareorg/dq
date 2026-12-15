@@ -1,6 +1,8 @@
 // Function parameter lookup must follow explicit ABI storage before source
 // order, especially when integer and FP register banks are interleaved.
 
+import { AstFixup } from "../src/structurer/AstFixup.ts";
+import { ReturnNode, VarRefExpr } from "../src/ast/HighLevelAST.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   functionParameterForRegister,
@@ -9,7 +11,6 @@ import {
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
-  console.log(`PASS ${name}`);
 }
 
 const profile = {
@@ -68,3 +69,16 @@ assert(
 );
 
 console.log("function-parameter-storage: all assertions passed");
+
+const input = new VarRefExpr([0, 4], "x6");
+new AstFixup().renameInputRegisters(
+  [new ReturnNode([0, 4], input)],
+  parameters,
+  arch,
+);
+assert(
+  "renaming leaves an unassigned GPR distinct from a positional argument",
+  input.name === "x6",
+);
+
+console.log(`PASS ${name}`);

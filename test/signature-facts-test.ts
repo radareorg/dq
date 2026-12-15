@@ -200,3 +200,35 @@ assert(
   "noise without an observed read does not invent a parameter",
   phantomInput.args.length === 1,
 );
+
+const swiftBuilder: any = new IRBuilder(stubR2, "swift");
+swiftBuilder.arch = builder.arch;
+stubR2.getEsilFunctionAccess = () => ({
+  I: ["x0", "x1", "d0"],
+  W: ["d0", "d2"],
+});
+const mixed = new IRFunction("mixed", 0x5000);
+mixed.args = ["x0", "d0", "d2", "x21"].map((ref, i) => ({
+  ref,
+  name: i === 3 ? "error" : "arg" + (i + 1),
+  type: TypeInfo.integer(64),
+}));
+mixed.callingConvention = {
+  name: "swift",
+  args: ["x0", "x1"],
+  ret: "x0",
+  error: "x21",
+};
+swiftBuilder.extendArgsFromEsilInputs(mixed, mixed.addr);
+swiftBuilder.completeSwiftArgs(mixed, undefined);
+assert(
+  "Swift inputs exclude scratch registers and include missing integer slots",
+  mixed.args.map((a) => a.ref).join() === "x0,d0,x1",
+);
+const wide = new IRFunction("wide", 0x6000);
+wide.args.push({ ref: "x0", name: "value", type: new TypeInfo("String", 128) });
+swiftBuilder.extendArgsFromEsilInputs(wide, wide.addr);
+assert(
+  "typed multiword Swift inputs occupy both slots",
+  wide.args.length === 1,
+);
