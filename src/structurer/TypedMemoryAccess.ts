@@ -8,6 +8,7 @@
 // the enclosing statement list, since the scaled index is often a separate
 // temp (`x9 = i << 3; *(x9 + pts)`).
 
+import { typeStoreRows } from "../r2/TypeAliases.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -92,9 +93,9 @@ export function structsFromTypeStore(dump: string, known: Set<string>): any[] {
     string,
     { type: string; offset: number; count: number }
   >();
-  for (const line of dump.split("\n")) {
+  for (const line of typeStoreRows(dump, "struct.")) {
     const eq = line.indexOf("=");
-    if (eq < 0 || !line.startsWith("struct.")) continue;
+    if (eq < 0) continue;
     const key = line.slice(7, eq);
     const value = line.slice(eq + 1);
     const dot = key.indexOf(".");

@@ -13,6 +13,8 @@ const aliases = typeAliasesFromStore([
   "typedef.bad;cmd=int",
   "typedef.bad name=int",
   "typedef.TooLong=" + "x".repeat(4097),
+  "other=typedef.NotAnAlias=void",
+  "nottypedef.NotAnAlias=void",
 ].join("\n"));
 assert(
   "typed callback context remains distinct from a plain function pointer",
@@ -32,6 +34,8 @@ const links = functionTypeLinksFromStore([
   "fcnlink.20000000000001=unsafe_address",
   "fcnlink.00000331=bad;command",
   "fcnlink.bad-address=Unknown",
+  "key=fcnlink.00000332=not_a_link",
+  "fcnlink.00000333=last_line",
 ].join("\n"));
 assert(
   "DWARF address links preserve exact sanitized type keys",
@@ -40,5 +44,5 @@ assert(
 );
 assert(
   "address links reject unsafe numeric addresses and command-like names",
-  links.size === 2,
+  links.size === 3 && links.get(0x333) === "last_line",
 );
