@@ -11,6 +11,52 @@ on:
   workflow_dispatch:
 
 jobs:
+  test-cfabric:
+    name: CFabric plugin (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: r2dq
+
+      - uses: actions/checkout@v7
+        with:
+          repository: lasarux/cfabric
+          ref: e6e914619919ceb71785c02ec6c5d37e8952c226
+          path: cfabric
+
+      - name: Install radare2
+        uses: radareorg/github-actions@v3
+        with:
+          version: ${{ env.R2V }}
+          from-git: true
+
+      - name: Install r2frida
+        run: r2pm -Uci r2frida
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install xxd for embedding the engine
+        if: runner.os == 'Linux'
+        run: command -v xxd || (sudo apt-get update && sudo apt-get install -y xxd)
+
+      - name: Build CFabric
+        run: make -C cfabric -j4 cfabric
+
+      - name: Compile and run TypeScript with CFabric
+        run: make -C r2dq test-cfabric
+
+      # Builds both plugins and runs pdq in r2, including both load orders.
+      # macOS exercises direct RAnal access, Linux the QuickJS fallback.
+      - name: Compare the shared plugin with the r2frida-compile bundle
+        run: make -C r2dq test-cfabric-plugin
+
   test-linux:
     name: Linux tests
     runs-on: ubuntu-24.04
