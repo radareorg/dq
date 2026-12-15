@@ -48,6 +48,17 @@ if (run(false, load, "s 0", "pdqinfo") !== "No function at the current seek") {
   throw Error("Native function lookup returned a function outside its blocks");
 }
 
+// Add a session-local call reference. Query the native handler first because
+// afij itself refreshes the recursive flag as a side effect of counting calls.
+const selfCall = "axC main @ main+1";
+const recursive = JSON.parse(run(false, load, selfCall, "pdqinfo"));
+if (
+  !recursive.attributes.recursive ||
+  run(false, load, selfCall, "pdq") !== run(true, selfCall, "pdq")
+) {
+  throw Error("Native analysis did not refresh the recursive attribute");
+}
+
 const help = run(false, load, "pdq?", "pdqe?", "pdqz");
 if (
   !help.includes("CFabric") || !help.includes("pdqinfo") ||

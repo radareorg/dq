@@ -24,6 +24,8 @@ static char *function_attrs(RAnalFunction *fcn) {
 	// Match the derived flags refreshed by radare2's afij.
 	r_anal_function_purity (fcn);
 	r_anal_function_islineal (fcn);
+	// Counting calls refreshes R_ANAL_FCN_ATTR_RECURSIVE after xref edits.
+	r_anal_function_count_refs (fcn, R_ANAL_REF_TYPE_CALL);
 	return r_anal_function_attrs_tostring (fcn->attrs, false);
 }
 
