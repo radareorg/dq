@@ -1,4 +1,14 @@
-import { captureArmComparisons } from "../src/semantics/ArmPredicates.ts";
+import {
+  captureArmComparisons,
+  captureArmOrdering,
+} from "../src/semantics/ArmPredicates.ts";
+import {
+  AssignmentNode,
+  BinaryExpr,
+  ConstExpr,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import {
   IRBasicBlock,
   IRConstant,
@@ -32,7 +42,7 @@ function sample(
     new IRInstruction(
       4,
       8,
-      IROpcode.Mov,
+      IROpcode.Assign,
       [new IRRegister("x9", 64)],
       undefined,
       undefined,
@@ -69,3 +79,67 @@ if (sample("cmp", "ne", "adds") || sample("cmp", "ge", "mov")) {
 if (!sample("cmp", "lo", "mov", true)?.includes("w9")) {
   throw Error("clobbered right operand");
 }
+function ordering(mnemonic: string, code: string, gap?: string, accept = true) {
+  const block = new IRBasicBlock(0);
+  const a = new IRRegister("w8", 32);
+  const add = mnemonic === "adds";
+  const rhs = add ? new IRConstant(1, 32) : new IRRegister("w9", 32);
+  const dst = code === "lt" && rhs instanceof IRRegister ? rhs : a;
+  const op = new IRInstruction(
+    0,
+    4,
+    IROpcode.Invalid,
+    [dst, a, rhs],
+    undefined,
+    undefined,
+    mnemonic,
+  );
+  op.setsFlags = true;
+  block.addInstruction(op);
+  if (gap) {
+    block.addInstruction(
+      new IRInstruction(4, 8, IROpcode.Assign, [], undefined, undefined, gap),
+    );
+  }
+  const select = code === "lo" || code === "lt";
+  const use = new IRInstruction(
+    gap ? 8 : 4,
+    gap ? 12 : 8,
+    select ? IROpcode.Cmov : IROpcode.CJmp,
+    [],
+    undefined,
+    undefined,
+    select ? "cset" : "b." + code,
+  );
+  use.condCode = code;
+  block.addInstruction(use);
+  const r: [number, number] = [0, 4];
+  const aRef = new VarRefExpr(r, a.name);
+  const write = new AssignmentNode(
+    r,
+    new VarRefExpr(r, dst.name),
+    new BinaryExpr(
+      r,
+      add ? BinaryOperator.Add : BinaryOperator.Sub,
+      aRef,
+      add ? new ConstExpr(r, 1) : new VarRefExpr(r, "w9"),
+    ),
+  );
+  const predicate = captureArmOrdering(block, 0, write, () => accept);
+  if (
+    !!predicate !== !!use.sourceCondition ||
+    !!predicate !== !!op.sourceStatement
+  ) throw Error("incomplete predicate capture");
+  return predicate?.initializer?.toString();
+}
+if (
+  ordering("subs", "ls", "str") !== "((uint32_t)w8 <= (uint32_t)w9)" ||
+  ordering("subs", "lo") !== "((uint32_t)w8 < (uint32_t)w9)" ||
+  ordering("subs", "lt") !== "((int32_t)w8 < (int32_t)w9)" ||
+  ordering("adds", "ge") !== "((int32_t)w8 >= -1)"
+) throw Error("lost signedness or operand width");
+if (
+  ordering("subs", "ls", "cmp") || ordering("adds", "ls") ||
+  ordering("subs", "ne") ||
+  ordering("subs", "gt", undefined, false)
+) throw Error("unsafe predicate capture");

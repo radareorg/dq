@@ -6,7 +6,10 @@ import { isInlineSyscall } from "../arch/Syscalls.ts";
 // IRInstructions into AST statements.
 // -----------------------------------------------------------------------------
 
-import { captureArmComparisons } from "../semantics/ArmPredicates.ts";
+import {
+  captureArmComparisons,
+  captureArmOrdering,
+} from "../semantics/ArmPredicates.ts";
 import { structureLoopRegions } from "../structurer/LoopRegions.ts";
 import { swiftCallableType } from "../semantics/SwiftFunctionTypes.ts";
 import {
@@ -402,8 +405,8 @@ export class Structurer {
       : sorted;
     // A side exit can sit inside the loop's address range and share its
     // epilogue with the normal exit. Follow the CFG to retain both paths.
-    const multipleExits = (outputLanguage === "c" || outputLanguage === "cpp" ||
-      outputLanguage === "c++") &&
+    const native = ["c", "cpp", "c++"].includes(outputLanguage);
+    const multipleExits = native &&
       layout.length <= 64 && loops?.some(({ blocks }) => {
         const exits = new Set<number>();
         for (const block of layout) {
@@ -436,6 +439,26 @@ export class Structurer {
         const inst = bb.instructions[i];
         if (ternaryConsumedAddrs.has(inst.addr)) continue;
         const stmts = this.instMapper.mapInstructionStmts(inst, bb, i);
+        if (native && inst.setsFlags && stmts.length === 1) {
+          const predicate = captureArmOrdering(bb, i, stmts[0], (use) => {
+            if (ternaryConsumedAddrs.has(use.addr)) return false;
+            if (use.opcode === IROpcode.Cmov) return true;
+            // Do not move a local predicate into a loop header outside
+            // the scope in which it was defined.
+            if (
+              loops?.some((l) => l.header === bb.addr || l.tail === bb.addr)
+            ) return false;
+            const condition = this.instMapper.recoverBranchCondition(use);
+            return !!condition &&
+              someAst(
+                condition,
+                (node) =>
+                  node instanceof VarRefExpr &&
+                  this.callArgRecovery.isFlagRegister(node.name),
+              );
+          });
+          if (predicate) fnNode.body.statements.push(predicate);
+        }
         for (const stmt of stmts) fnNode.body.statements.push(stmt);
       }
       // Moving shared code below entry must preserve physical fallthrough.
