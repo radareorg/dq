@@ -84,14 +84,17 @@ user-uninstall-cfabric:
 	rm -f "$(PLUGDIR)/$(notdir $(CFABRIC_PLUGIN))"
 
 # The address predicates must remain directly linkable from C.
-test-cfabric-aot:
+test-cfabric-aot: test-cfabric-fold
 	mkdir -p test/.out/cfabric
 	"$(CFABRIC)" -c -o test/.out/cfabric/range.o test/scripts/cfabric-range.ts
 	nm -u test/.out/cfabric/range.o > test/.out/cfabric/range.imports
 	@test ! -s test/.out/cfabric/range.imports || { cat test/.out/cfabric/range.imports; exit 1; }
 	$(CC) test/.out/cfabric/range.o -o test/.out/cfabric/range
 	test/.out/cfabric/range
-	@set -e; src=test/scripts/cfabric-fold.ts; out=test/.out/cfabric/fold; \
+
+test-cfabric-fold test-cfabric-ir:
+	mkdir -p test/.out/cfabric
+	@set -e; name=$(patsubst test-cfabric-%,%,$@); src=test/scripts/cfabric-$$name.ts; out=test/.out/cfabric/$$name; \
 		deno run --check "$$src" > "$$out.deno"; \
 		for mode in normal no-opt; do \
 			if test "$$mode" = no-opt; then export CF_NO_OPT=1; else unset CF_NO_OPT; fi; \
@@ -130,4 +133,4 @@ user-uninstall:
 
 .PHONY: test test-cfabric test-cfabric-aot old all debug user-install user-uninstall fmt indent clean s slides
 .PHONY: cfabric run-cfabric test-cfabric-plugin bench-cfabric-plugin user-install-cfabric user-uninstall-cfabric
-.PHONY: cfabric-native test-cfabric-native
+.PHONY: cfabric-native test-cfabric-native test-cfabric-fold test-cfabric-ir

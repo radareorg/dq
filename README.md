@@ -82,6 +82,11 @@ optimizations enabled and disabled. It also compiles the address-range checks
 from `Radare2Client` to a single object, verifies it has no undefined symbols,
 and runs it after linking with the system C compiler.
 
+With CFabric `9b5471e6` or later, `make test-cfabric-ir` also builds and
+runs the production IR classes, including memory references, block creation,
+edges, traversal and text output. The unused `IRSerializer` namespace is
+skipped by the compiler. This test does not exercise JSON serialization.
+
 ### Hybrid plugin tests and timing
 
 The JavaScriptCore backend in `src/r2/NativeAnalysis.ts` reads function records,
