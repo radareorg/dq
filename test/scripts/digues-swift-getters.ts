@@ -142,6 +142,38 @@ export async function checkGetters(
       "precondition(Saved(address: " + s + ").id == " + s + ".lowercased())",
     );
   }
+  // Stand in for each concrete getter, including the anonymous helper
+  // in the stripped image. Verify receiver forwarding and one evaluation.
+  swift.push(
+    "var calls = 0",
+    "enum Digues { enum AppPickerTab { typealias Choice = Item }; typealias HistoryItem = Item; typealias ComposerSuggestion = Item }",
+    "struct Item { let key: String; var id: String { calls += 1; return key } }",
+  );
+  for (
+    const [at, target, owner] of [
+      [0x100054994, 0x100054904, "AppPickerTab.Choice"],
+      [0x1007f1228, 0x1007f0fb8, "HistoryItem"],
+      [0x1007f6554, 0x1007f6174, "ComposerSuggestion"],
+    ] as const
+  ) {
+    const body = bodies.get(at) ?? "";
+    const helper = "func_" + target.toString(16);
+    const expected = label === "stripped" ? helper + "(value)" : "value.id";
+    if (
+      !body.includes("(_ value: Digues." + owner + ") -> String") ||
+      !body.includes("return " + expected)
+    ) {
+      throw Error("Lost getter forwarding for " + owner + "\n" + body);
+    }
+    swift.push(
+      "func " + helper + "(_ value: Item) -> String { value.id }",
+      body,
+    );
+    checks.push(
+      "calls = 0\nprecondition(func_" + at.toString(16) + '(Item(key: "' +
+        owner + '")) == "' + owner + '" && calls == 1)',
+    );
+  }
   const file = dir + "/" + label + "-getters.swift";
   await Deno.writeTextFile(file, [...swift, ...checks].join("\n"));
   const run = await new Deno.Command("swift", {
@@ -150,6 +182,6 @@ export async function checkGetters(
   if (!run.success) throw Error(new TextDecoder().decode(run.stderr));
   console.log(
     "PASS " + label + " Swift getters (" + enumChecks + " enum cases, " +
-      copies + " copies, 3 address conversions)",
+      copies + " copies, 3 address conversions, 3 forwarded getters)",
   );
 }

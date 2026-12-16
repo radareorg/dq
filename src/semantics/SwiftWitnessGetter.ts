@@ -18,6 +18,7 @@ import { swiftLiteralGetterValues } from "./SwiftLiteralGetter.ts";
 import { swiftValueWitnessField } from "./SwiftRuntime.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { transparentThunkTarget } from "../analysis/Thunk.ts";
+import { isAbiWidthFallbackParameter } from "../analysis/TypeProvenance.ts";
 
 // Merged implementations can have another single-instruction wrapper in
 // front of the actual getter. Never skip register shuffles, calls or tests.
@@ -192,6 +193,112 @@ function stringCallGetter(
   return new ReturnNode(range, call);
 }
 
+function valueFunction(
+  fn: FunctionNode,
+  address: number,
+  input: TypeInfo,
+  result: TypeInfo,
+  expr: ExprNode,
+) {
+  const sig = fn.signature;
+  sig.parameters = [{ name: "value", type: input, storage: "x20" }];
+  sig.returnType = result;
+  sig.returnTypeSource = "swift-mangled";
+  sig.memberOf = undefined;
+  fn.name = sig.name = "func_" + address.toString(16);
+  fn.receiver = undefined;
+  fn.body.statements = [new ReturnNode(fn.addrRange, expr)];
+  return true;
+}
+
+// A saved x20 alone is not evidence of a receiver. Look past the frame
+// and an optional metadata request to the first actual use of self.
+function readsReceiver(r2: Radare2Interface, target: number) {
+  const ops = r2.getOpsAt?.(target, 8);
+  if (
+    !ops || ops.length !== 8 ||
+    ops.some((o, i) => o.size !== 4 || o.addr !== target + 4 * i)
+  ) return false;
+  const [stack, saved, frame, fp, first, call, copy, use] = ops;
+  if (
+    !stack.opcode?.startsWith("sub sp, sp, ") ||
+    !saved.opcode?.startsWith("stp x20, x19, [sp, ") ||
+    !frame.opcode?.startsWith("stp x29, x30, [sp, ") ||
+    !fp.opcode?.startsWith("add x29, sp, ")
+  ) return false;
+  return /^ldrb w\d+, \[x20\]$/.test(first.opcode ?? "") ||
+    (first.opcode === "mov x0, 0" && call.mnemonic === "bl" &&
+      copy.opcode === "mov x1, x0" && use.opcode === "mov x0, x20");
+}
+
+// An indirect witness can forward its receiver untouched to a concrete
+// getter. ESIL sees x0,x1 first read by the store after bl. These are
+// the two words of the returned String, not two incoming arguments.
+function forwardedString(
+  fn: FunctionNode,
+  ir: IRFunction,
+  r2: Radare2Interface,
+  owner: string,
+  member: string,
+  result: TypeInfo,
+): boolean {
+  const ops = savedGetter(r2, ir.addr, 9, "ret");
+  const call = ops?.[0], target = call?.jump;
+  if (
+    !target || target % 4 || target === ir.addr || call?.mnemonic !== "bl" ||
+    call.type !== "call" || ops?.[1].opcode !== "stp x0, x1, [x19]" ||
+    !/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$/.test(owner)
+  ) return false;
+  const vars = r2.getFunctionVars?.(ir.addr);
+  if (!Array.isArray(vars) || vars.some((v) => /^[xw][01]$/.test(v?.ref))) {
+    return false;
+  }
+  const sig = r2.getFunctionSignature?.(target);
+  if (
+    sig?.reflowExactSignature || sig?.reflowNativeSourceSignature ||
+    sig?.reflowDisplayName || sig?.reflowReturnRegister ||
+    sig?.args?.length || sig?.argc || sig?.ret || sig?.return
+  ) return false;
+  const names = r2.getMangledNames?.(target) ?? [];
+  for (const name of names) {
+    const info = swiftSymbolInfo(name);
+    if (
+      info?.kind !== "getter" || info.owner !== owner ||
+      info.path.at(-2) !== member || info.result !== "String" ||
+      info.isStatic || info.isAsync || info.throws || info.params.length ||
+      info.wrappers.length
+    ) return false;
+  }
+  if (!names.length) {
+    // In a stripped image keep the actual destination. Require a Swift
+    // implementation using the incoming x20 before naming its receiver.
+    const cc = r2.getCallConventionRegs?.(target);
+    if (
+      !sig || cc?.self !== "x20" || cc.ret !== "x0" ||
+      !readsReceiver(r2, target)
+    ) return false;
+  }
+  // Keep the witness separate from the implementation. A property body
+  // returning self.id would recursively invoke itself.
+  const range = fn.addrRange;
+  const input = new TypeInfo(owner, 0);
+  const value = new VarRefExpr(range, "value", input);
+  let expr: ExprNode;
+  if (names.length) {
+    expr = new MemberAccessExpr(range, value, member, result);
+  } else {
+    const invoke = new CallExpr(
+      range,
+      "func_" + target.toString(16),
+      [value],
+      result,
+    );
+    invoke.targetAddr = target;
+    expr = invoke;
+  }
+  return valueFunction(fn, ir.addr, input, result, expr);
+}
+
 /** Lift complete ARM64 getter bodies only after proving the indirect result. */
 export function recoverSwiftWitnessGetter(
   fn: FunctionNode,
@@ -203,8 +310,16 @@ export function recoverSwiftWitnessGetter(
     cc?.name !== "swift" || cc.self !== "x20" || cc.ret !== "x0" ||
     ir.basicBlocks.size !== 1 || ir.attributes.variadic ||
     ir.attributes.interrupt ||
-    ir.summary?.doesNotReturn || ir.isAsync || ir.exceptionHandlers.length ||
-    ir.args.some((a) => a.ref !== "x20" || a.name !== "self")
+    ir.summary?.doesNotReturn || ir.isAsync || ir.exceptionHandlers.length
+  ) return false;
+  const extra = ir.args.filter((a) => a.ref !== "x20" || a.name !== "self");
+  if (
+    extra.length &&
+    (extra.length !== 2 ||
+      extra.some((a, i) =>
+        a.ref !== "x" + i || a.name !== "arg" + (i + 1) ||
+        !isAbiWidthFallbackParameter({ ...a, ref: "x" + i }, () => 64)
+      ))
   ) return false;
   const aliases = r2.getMangledNames?.(ir.addr) ?? [];
   if (aliases.length) {
@@ -261,6 +376,12 @@ export function recoverSwiftWitnessGetter(
   const member = witnesses.some((w) => w.member === "rawValue.getter")
     ? "rawValue"
     : "id";
+  if (
+    type === "String" && witnesses.length === 1 && ops[0].addr === ir.addr &&
+    ops[0].mnemonic === "stp" &&
+    forwardedString(fn, ir, r2, owner, member, result)
+  ) return true;
+  if (extra.length) return false;
   // A single reflected struct can name a verified copy directly. Emitting
   // self.id inside id would recurse when the protocol uses a stored property.
   const layout = witnesses.length === 1 && source === type && type !== "Self"
@@ -338,14 +459,6 @@ export function recoverSwiftWitnessGetter(
     ? value
     : new MemberAccessExpr(range, value, "pointee");
   if (type !== source) expr = new CallExpr(range, type, [expr], result);
-  const sig = fn.signature;
-  sig.parameters = [{ name: "value", type: input, storage: "x20" }];
-  sig.returnType = result;
-  sig.returnTypeSource = "swift-mangled";
-  sig.memberOf = undefined;
-  if (identity) sig.swiftTypeParameters = ["T"];
-  fn.name = sig.name = "func_" + ir.addr.toString(16);
-  fn.receiver = undefined;
-  fn.body.statements = [new ReturnNode(range, expr)];
-  return true;
+  if (identity) fn.signature.swiftTypeParameters = ["T"];
+  return valueFunction(fn, ir.addr, input, result, expr);
 }
