@@ -109,7 +109,11 @@ and return types, and the fallback for malformed symbols.
 
 With CFabric `45e2cd5b` or later, `make test-cfabric-defs` runs the full
 reaching-definitions test, including CFG joins, loop replay and overlapping
-registers. Run `make test-cfabric-parity` for all seven standalone comparisons.
+registers.
+
+With CFabric `79f5f1f0` or later, `make test-cfabric-memory test-cfabric-dce`
+also checks memory lifting and dead code elimination against the existing
+TypeScript tests. Run `make test-cfabric-parity` for all nine comparisons.
 
 ### Hybrid plugin tests and timing
 
