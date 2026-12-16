@@ -99,6 +99,10 @@ With CFabric `504994d5` or later, `make test-cfabric-operations` runs the
 production disassembly and ESIL parsers together. It compares IR instructions
 from structured operands, display text and branches with Deno's output.
 
+With CFabric `a1c91997` or later, `make test-cfabric-ast` compares native
+AST construction, cloning, visitor dispatch and rendering with Deno. This
+standalone test uses the production node classes in `HighLevelAST.ts`.
+
 ### Hybrid plugin tests and timing
 
 The JavaScriptCore backend in `src/r2/NativeAnalysis.ts` reads function records,

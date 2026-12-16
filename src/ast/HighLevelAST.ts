@@ -436,17 +436,20 @@ export class LoopNode extends AstNode {
         return `${pad}do ${
           this.body.toString(indent)
         } while (${this.condition?.toString()});`;
-      case LoopType.For:
+      case LoopType.For: {
         const initStr = this.init?.toString(0).replace(/;$/, "") || "";
         const condStr = this.condition?.toString() || "";
         const iterStr = this.iter?.toString(0).replace(/;$/, "") || "";
         return `${pad}for (${initStr}; ${condStr}; ${iterStr}) ${
           this.body.toString(indent)
         }`;
+      }
       case LoopType.ForIn:
         return `${pad}for (${this.iterationVariable?.toString()} in ${this.iterable?.toString()}) ${
           this.body.toString(indent)
         }`;
+      default:
+        throw new Error("Invalid loop type");
     }
   }
 }
