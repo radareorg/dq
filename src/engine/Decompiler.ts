@@ -342,6 +342,10 @@ function transformFunction(
     if (optionalResult) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 72) as any;
     }
+  } else if (lang === "swift" && astFn.swiftWitnesses?.length) {
+    // A requirement can establish Bool even when the implementation has
+    // no symbol. It cannot supply the receiver layout or lowered parameters.
+    recoverSwiftBools(astFn, swiftFacts);
   }
   if (lang === "go" && r2Client.getGoFunctionAt?.(irFn.addr)) {
     recoverGoRuntime(astFn, r2Client);

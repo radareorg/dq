@@ -2,10 +2,21 @@ import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { swiftWitnesses } from "../src/r2/SwiftWitnesses.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
+import { Logger } from "../src/utils/Logger.ts";
+import { decompileFunction } from "../src/engine/Decompiler.ts";
+import {
+  BinaryExpr,
+  ConditionalExpr,
+  ConstExpr,
+  ReturnNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { Structurer } from "../src/analysis/Structurer.ts";
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 import { IRFunction, IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
 
+Logger.setLevel("error");
 function check(ok: unknown, what: string) {
   if (!ok) throw Error(what);
 }
@@ -170,6 +181,38 @@ check(
 check(
   !render("sym.func.100", TypeInfo.integer(64)).includes("-> Bool"),
   "explicit return",
+);
+// The engine used to normalize Boolean selects only on the symbol path.
+// Model the structured output of an ARM64 equality select at the AST hook.
+function selected(ret?: TypeInfo) {
+  const fn = new IRFunction("sym.func.100", 0x100, ret);
+  fn.addInstruction(new IRInstruction(0x100, 0x104, IROpcode.Ret), 0x100);
+  const result = decompileFunction(fn, client, "swift", {
+    ast({ ast }) {
+      const r = ast.addrRange;
+      const eq = new BinaryExpr(
+        r,
+        BinaryOperator.Eq,
+        new VarRefExpr(r, "a"),
+        new VarRefExpr(r, "b"),
+      );
+      ast.body.statements = [
+        new ReturnNode(
+          r,
+          new ConditionalExpr(r, eq, new ConstExpr(r, 1), new ConstExpr(r, 0)),
+        ),
+      ];
+    },
+  });
+  return result.renderer.generateFunction(result.ast);
+}
+check(
+  selected().includes("return (a == b)"),
+  "witness returned an integer select",
+);
+check(
+  selected(TypeInfo.integer(32)).includes("? 1 : 0"),
+  "integer return changed",
 );
 GlobalConfig.set("lang", "c");
 check(!render("sym.func.100").includes("Witness for"), "non-Swift backend");
