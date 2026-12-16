@@ -258,6 +258,9 @@ export class Structurer {
       sig.name = owner + "." + member;
       sig.memberOf = owner;
       sig.isStaticMember = requirement.isStatic;
+    } else if (witnesses.length > 1) {
+      // Match the identifier used by forwarding calls to a shared target.
+      sig.name = "func_" + irf.addr.toString(16);
     }
     const result = witnesses[0]?.requirement.result;
     if (

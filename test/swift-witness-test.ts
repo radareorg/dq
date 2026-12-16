@@ -162,7 +162,8 @@ function render(name: string, ret?: TypeInfo, mangled?: string) {
 GlobalConfig.set("lang", "swift");
 const shared = render("sym.func.100");
 check(
-  shared.includes("2 protocol witnesses") && shared.includes("-> Bool") &&
+  shared.includes("2 protocol witnesses") &&
+    shared.includes("func func_100() -> Bool") &&
     !shared.includes("extension "),
   "shared owner",
 );
