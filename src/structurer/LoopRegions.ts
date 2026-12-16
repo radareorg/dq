@@ -12,9 +12,60 @@ import {
   LoopNode,
   LoopType,
   ReturnNode,
+  VariableDeclNode,
 } from "../ast/HighLevelAST.ts";
 import type { IRBasicBlock } from "../ir/IR.ts";
-import { someAst } from "../ast/AstTraversal.ts";
+import { someAst, walkAst } from "../ast/AstTraversal.ts";
+
+// Only after propagating the header temporaries do we know whether the
+// guard can become a while condition without skipping work on each visit.
+export function simplifyRegionLoops(statements: AstNode[]): void {
+  const justBreak = (block: BlockNode) =>
+    block.statements.length === 1 && block.statements[0] instanceof BreakNode;
+  walkAst(statements, (loop) => {
+    if (
+      !(loop instanceof LoopNode) || loop.loopType !== LoopType.While ||
+      !(loop.condition instanceof ConstExpr) || loop.condition.value !== 1
+    ) return;
+    const [guard] = loop.body.statements;
+    if (
+      loop.body.statements.length === 1 && guard instanceof IfNode &&
+      guard.elseBlock
+    ) {
+      if (justBreak(guard.thenBlock)) {
+        loop.condition = negateExpression(guard.condition as ExprNode);
+        loop.body = guard.elseBlock;
+      } else if (justBreak(guard.elseBlock)) {
+        loop.condition = guard.condition;
+        loop.body = guard.thenBlock;
+      }
+    }
+    const body = loop.body.statements;
+    const tail = body.at(-1);
+    // Keep an early return in its arm and let the next iteration follow
+    // naturally. Avoid moving declarations out of a nested scope.
+    if (tail instanceof IfNode && tail.elseBlock) {
+      const yes = tail.thenBlock, no = tail.elseBlock;
+      const invert = yes.statements.at(-1) instanceof ContinueNode &&
+        no.statements.at(-1) instanceof ReturnNode;
+      const step = invert ? yes : no;
+      const stop = invert ? no : yes;
+      if (
+        step.statements.at(-1) instanceof ContinueNode &&
+        stop.statements.at(-1) instanceof ReturnNode &&
+        !step.statements.some((s) => s instanceof VariableDeclNode)
+      ) {
+        if (invert) {
+          tail.condition = negateExpression(tail.condition as ExprNode);
+        }
+        tail.thenBlock = stop;
+        tail.elseBlock = undefined;
+        body.push(...step.statements);
+      }
+    }
+    if (body.at(-1) instanceof ContinueNode) body.pop();
+  }, "post");
+}
 
 interface Region {
   body: AstNode[];

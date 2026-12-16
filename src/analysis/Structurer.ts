@@ -10,7 +10,10 @@ import {
   captureArmComparisons,
   captureArmOrdering,
 } from "../semantics/ArmPredicates.ts";
-import { structureLoopRegions } from "../structurer/LoopRegions.ts";
+import {
+  simplifyRegionLoops,
+  structureLoopRegions,
+} from "../structurer/LoopRegions.ts";
 import { swiftCallableType } from "../semantics/SwiftFunctionTypes.ts";
 import {
   swiftIndirectResultRegister,
@@ -925,6 +928,7 @@ export class Structurer {
     if (!customFrame) this.astFixup.foldGuardedResult(reduced, arch);
     this.trace("foldConstantSelfUpdates", reduced);
 
+    if (native && regions) simplifyRegionLoops(reduced);
     fnNode.body.statements = reduced;
 
     return fnNode;

@@ -3,6 +3,7 @@
 
 import { LoopRecoveryPass } from "../src/passes/LoopRecoveryPass.ts";
 import { LoopSynthesizer } from "../src/structurer/LoopSynthesizer.ts";
+import { simplifyRegionLoops } from "../src/structurer/LoopRegions.ts";
 import { buildFunctionFacts } from "../src/analysis/FunctionFacts.ts";
 import {
   AssignmentNode,
@@ -10,8 +11,10 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   ConstExpr,
+  ContinueNode,
   ExprStmtNode,
   GotoNode,
   IfNode,
@@ -165,6 +168,48 @@ assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
     new LoopRecoveryPass().analyze(fn)[0].iterInst === iterInst,
   );
   header.instructions.shift();
+}
+
+{
+  const range: [number, number] = [0x100, 0x140];
+  const ref = (name: string) => new VarRefExpr(range, name);
+  const step = new ExprStmtNode(range, new CallExpr(range, "advance", []));
+  const guard = new IfNode(
+    range,
+    ref("done"),
+    new BlockNode(range, [new BreakNode(range)]),
+    new BlockNode(range, [
+      new IfNode(
+        range,
+        ref("valid"),
+        new BlockNode(range, [step, new ContinueNode(range)]),
+        new BlockNode(range, [new ReturnNode(range)]),
+      ),
+    ]),
+  );
+  const loop = new LoopNode(
+    range,
+    LoopType.While,
+    undefined,
+    new ConstExpr(range, 1),
+    undefined,
+    new BlockNode(range, [step, guard]),
+  );
+  simplifyRegionLoops([loop]);
+  assert(
+    "a guard preceded by work stays in the loop body",
+    loop.condition instanceof ConstExpr,
+  );
+  loop.body.statements.shift();
+  simplifyRegionLoops([loop]);
+  const early = loop.body.statements[0] as IfNode;
+  assert(
+    "only a leading break becomes a while guard",
+    loop.condition?.toString().includes("!done") === true &&
+      early.condition.toString().includes("!valid") && !early.elseBlock &&
+      early.thenBlock.statements[0] instanceof ReturnNode &&
+      loop.body.statements[1] === step && loop.body.statements.length === 2,
+  );
 }
 
 // A counted loop may have an early break before its conditional backedge.
