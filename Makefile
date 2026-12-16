@@ -100,8 +100,9 @@ test-cfabric-defs: CFABRIC_PARITY_SOURCE=test/reaching-defs-test.ts
 test-cfabric-memory: CFABRIC_PARITY_SOURCE=test/memory-lifting-test.ts
 test-cfabric-dce: CFABRIC_PARITY_SOURCE=test/dead-code-elim-test.ts
 test-cfabric-switch: CFABRIC_PARITY_SOURCE=test/switch-recovery-test.ts
+test-cfabric-tables: CFABRIC_PARITY_SOURCE=test/readonly-table-test.ts
 test-cfabric-parity: $(CFABRIC_PARITY_TESTS)
-$(CFABRIC_PARITY_TESTS):
+$(CFABRIC_PARITY_TESTS) test-cfabric-tables:
 	mkdir -p test/.out/cfabric
 	@set -e; name=$(patsubst test-cfabric-%,%,$@); out=test/.out/cfabric/$$name; \
 		src="$(or $(CFABRIC_PARITY_SOURCE),test/scripts/cfabric-$$name.ts)"; \
@@ -143,4 +144,4 @@ user-uninstall:
 
 .PHONY: test test-cfabric test-cfabric-aot old all debug user-install user-uninstall fmt indent clean s slides
 .PHONY: cfabric run-cfabric test-cfabric-plugin bench-cfabric-plugin user-install-cfabric user-uninstall-cfabric
-.PHONY: cfabric-native test-cfabric-native test-cfabric-parity $(CFABRIC_PARITY_TESTS)
+.PHONY: cfabric-native test-cfabric-native test-cfabric-parity $(CFABRIC_PARITY_TESTS) test-cfabric-tables
