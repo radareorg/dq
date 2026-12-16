@@ -2,19 +2,51 @@ import {
   AssignmentNode,
   BinaryExpr,
   BlockNode,
+  CallExpr,
   ConstExpr,
   ExprStmtNode,
   FunctionNode,
+  MemExpr,
   ReturnNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
+import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
+import { GlobalConfig } from "../src/utils/Config.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
 const r: [number, number] = [0x1000, 0x1020];
 for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
+  GlobalConfig.set("casts", true);
+  for (
+    const input of [
+      new CallExpr(r, "read_value", []),
+      new MemExpr(r, new VarRefExpr(r, "p"), TypeInfo.integer(64, false)),
+    ]
+  ) {
+    const subtract = (n: number) => {
+      const expression = new BinaryExpr(
+        r,
+        BinaryOperator.Sub,
+        input,
+        new ConstExpr(r, n),
+      );
+      expression.integer = integerSemantics(32);
+      return generator.generateExpression(expression, 0);
+    };
+    const zero = subtract(0);
+    if (
+      !zero.includes("uint32_t") || zero.includes(" - 0") ||
+      (input instanceof CallExpr && zero.split("read_value()").length !== 2) ||
+      !subtract(1).includes(" - 1")
+    ) throw Error(zero);
+  }
+  GlobalConfig.set("casts", false);
+  console.log(
+    `PASS ${generator.constructor.name} keeps the width of a zero test`,
+  );
   const max = () => new ConstExpr(r, 0xffffffff);
   const fn = new FunctionNode(
     r,

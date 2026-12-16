@@ -1,8 +1,10 @@
 import {
   BinaryExpr,
+  CallExpr,
   CastExpr,
   ConstExpr,
   ExprNode,
+  MemExpr,
   UnaryExpr,
 } from "../ast/HighLevelAST.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
@@ -139,6 +141,14 @@ export class IntegerC {
     const left = this.unsigned(expression.left, bits),
       right = this.unsigned(expression.right, bits);
     const op = String(expression.op);
+    // Drop the subtraction around a loaded or returned value being tested
+    // for zero. Keep the machine-width conversion and evaluate it once.
+    if (
+      op === "-" &&
+      (expression.left instanceof MemExpr ||
+        expression.left instanceof CallExpr) &&
+      this.constantNumber(expression.right) === 0
+    ) return left;
     if (
       ["+", "-", "*", "&", "|", "^", "<", "<=", ">", ">=", "==", "!="].includes(
         op,
