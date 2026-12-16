@@ -7,7 +7,7 @@ import {
   SwitchNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { TypeInfo } from "../ir/IR.ts";
+import type { TypeInfo } from "../ir/IR.ts";
 import type {
   InstructionInfo,
   Radare2Interface,
@@ -166,23 +166,20 @@ export function swiftEnumValues(
   }
 }
 
-export function liftSwiftEnumGetter(
+export function swiftEnumGetterBody(
   fn: FunctionNode,
-  owner: string,
-  member: string,
-  type: string,
+  result: TypeInfo,
   cases: string[],
   address: number,
   r2: Radare2Interface,
-): boolean {
+): ReturnNode | SwitchNode | undefined {
   const ops = r2.getOpsAt?.(address, 128);
-  if (!ops?.length || ops[0].addr !== address) return false;
-  const values = swiftEnumValues(ops, cases.length, type, r2);
+  if (!ops?.length || ops[0].addr !== address) return;
+  const values = swiftEnumValues(ops, cases.length, result.name, r2);
   if (
     !values || new Set(cases).size !== cases.length ||
     cases.some((c) => !/^[_A-Za-z]\w*$/.test(c))
-  ) return false;
-  const result = new TypeInfo(type, type === "String" ? 128 : 64);
+  ) return;
   const range = fn.addrRange;
   const returned = (i: number) =>
     new ReturnNode(range, new ConstExpr(range, values[i], result));
@@ -194,14 +191,5 @@ export function liftSwiftEnumGetter(
     ),
   );
   if (body instanceof SwitchNode) body.exhaustive = true;
-  const sig = fn.signature;
-  sig.returnType = result;
-  sig.returnTypeSource = "swift-mangled";
-  sig.parameters = [];
-  sig.memberOf = owner;
-  fn.name = sig.name = owner + "." + member;
-  fn.receiver = { name: "self", storage: "x20", owner };
-  fn.swiftProperty = member;
-  fn.body.statements = [body];
-  return true;
+  return body;
 }

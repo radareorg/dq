@@ -13,7 +13,7 @@ import type {
 } from "../r2/RadareInterface.ts";
 import { swiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftEnumCases } from "./SwiftLayout.ts";
-import { liftSwiftEnumGetter } from "./SwiftEnumGetter.ts";
+import { swiftEnumGetterBody } from "./SwiftEnumGetter.ts";
 import { swiftValueWitnessField } from "./SwiftRuntime.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { transparentThunkTarget } from "../analysis/Thunk.ts";
@@ -131,6 +131,50 @@ function copiesUUID(r2: Radare2Interface, at: number): boolean {
     importedCall(r2, accessor) === "$s10Foundation4UUIDVMa";
 }
 
+// A zero-argument String method consumes both words of the first field
+// and produces a new pair. Keep the call intact instead of reading x1 after it.
+function stringFieldGetter(
+  fn: FunctionNode,
+  r2: Radare2Interface,
+  at: number,
+  owner: string,
+  member: string,
+  type: TypeInfo,
+): ReturnNode | undefined {
+  const ops = savedGetter(r2, at, 10, "ret");
+  if (
+    !ops || ops[0].opcode !== "ldp x0, x1, [x20]" ||
+    ops[2].opcode !== "stp x0, x1, [x19]"
+  ) return;
+  const method = swiftSymbolInfo(importedCall(r2, ops[1]));
+  const name = method?.path.at(-1);
+  if (
+    !method || method.owner !== "Swift.String" || method.kind !== "function" ||
+    method.params.length || method.isAsync || method.throws ||
+    method.isStatic ||
+    method.wrappers.length || method.result !== "String" || !name ||
+    !/^[a-zA-Z_]\w*$/.test(name)
+  ) return;
+  const fact = r2.getClassFacts?.().find((f) => f.name === owner);
+  const field = fact?.fields[0];
+  if (
+    fact?.swiftKind !== "struct" || field?.type !== "Swift.String" ||
+    (field.offset ?? 0) !== 0 || !/^[a-zA-Z_]\w*$/.test(field.name) ||
+    field.name === member
+  ) return;
+  const range = fn.addrRange;
+  const input = new MemberAccessExpr(
+    range,
+    new VarRefExpr(range, "self"),
+    field.name,
+    type,
+  );
+  const call = new CallExpr(range, name, [], type);
+  call.callee = new MemberAccessExpr(range, input, name);
+  call.targetAddr = ops[1].jump;
+  return new ReturnNode(range, call);
+}
+
 /** Lift complete ARM64 getter bodies only after proving the indirect result. */
 export function recoverSwiftWitnessGetter(
   fn: FunctionNode,
@@ -187,15 +231,31 @@ export function recoverSwiftWitnessGetter(
     const owner = witnesses[0].owner;
     if (
       (type !== "String" && type !== "CGFloat") ||
-      witnesses.some((w) => w.owner !== owner) ||
-      !/^(?:ldrb|mov|adrp)$/.test(ops[0].mnemonic ?? "")
+      witnesses.some((w) => w.owner !== owner)
     ) return false;
-    const cases = swiftEnumCases(r2.getClassFacts?.() ?? [], owner);
-    if (!cases) return false;
     const member = witnesses.some((w) => w.member === "rawValue.getter")
       ? "rawValue"
       : "id";
-    return liftSwiftEnumGetter(fn, owner, member, type, cases, ops[0].addr, r2);
+    const result = new TypeInfo(type, type === "String" ? 128 : 64);
+    let body;
+    if (
+      type === "String" && ops[0].mnemonic === "stp" && witnesses.length === 1
+    ) {
+      body = stringFieldGetter(fn, r2, ops[0].addr, owner, member, result);
+    } else if (/^(?:ldrb|mov|adrp)$/.test(ops[0].mnemonic ?? "")) {
+      const cases = swiftEnumCases(r2.getClassFacts?.() ?? [], owner);
+      if (cases) body = swiftEnumGetterBody(fn, result, cases, ops[0].addr, r2);
+    }
+    if (!body) return false;
+    fn.name = fn.signature.name = owner + "." + member;
+    fn.receiver = { name: "self", storage: "x20", owner };
+    fn.signature.memberOf = owner;
+    fn.signature.returnType = result;
+    fn.signature.returnTypeSource = "swift-mangled";
+    fn.signature.parameters = [];
+    fn.swiftProperty = member;
+    fn.body.statements = [body];
+    return true;
   }
   const identity = source === "Self";
   if (identity) {

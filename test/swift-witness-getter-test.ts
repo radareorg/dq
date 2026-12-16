@@ -18,6 +18,7 @@ function recover({
   names = [] as string[],
   self = "x20",
   payload = false,
+  field = "",
   relocation = "$s10Foundation4UUIDVMa",
 } = {}) {
   const ir = new IRFunction("sym.func.1000", 0x1000);
@@ -29,7 +30,7 @@ function recover({
     parameters: [],
     returnType: { name: "int" },
   }, new BlockNode([0x1000, 0x1004]));
-  fn.swiftWitnesses = ["A.S", "A.T"];
+  fn.swiftWitnesses = field ? ["A.S"] : ["A.S", "A.T"];
   const host = {
     getRegisterProfile: () => ({
       alias_info: [{ role_str: "PC", reg: "pc" }],
@@ -63,14 +64,22 @@ function recover({
     getMangledNames: () => names,
     getNameAt: () => retain,
     getClassFacts: () =>
-      fn.swiftWitnesses!.map((name) => ({
-        name,
-        swiftKind: "enum",
-        fields: [{ name: "a" }, {
-          name: "b",
-          type: payload ? "Int" : undefined,
-        }],
-      })),
+      fn.swiftWitnesses!.map((name) =>
+        field
+          ? {
+            name,
+            swiftKind: "struct",
+            fields: [{ name: "title", type: field }],
+          }
+          : ({
+            name,
+            swiftKind: "enum",
+            fields: [{ name: "a" }, {
+              name: "b",
+              type: payload ? "Int" : undefined,
+            }],
+          })
+      ),
     getSwiftWitnesses: () =>
       fn.swiftWitnesses!.map((owner, i) => ({
         owner,
@@ -162,3 +171,24 @@ for (
   code[i] = opcode;
   if (recover({ ...uuid, code })) throw Error("invalid UUID copy " + opcode);
 }
+const transform = {
+  code: [
+    ...frame,
+    "ldp x0, x1, [x20]",
+    "bl 0x3000",
+    "stp x0, x1, [x19]",
+    ...restore,
+    "ret",
+  ],
+  field: "Swift.String",
+  relocation: "$sSS10uppercasedSSyF",
+};
+const upper = recover(transform);
+if (
+  !upper.includes("var id: String") ||
+  !upper.includes("return self.title.uppercased()")
+) throw Error("lost String method " + upper);
+if (
+  recover({ ...transform, field: "Swift.Int" }) ||
+  recover({ ...transform, relocation: "$sSS5countSivg" })
+) throw Error("missing type agreement");
