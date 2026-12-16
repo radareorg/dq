@@ -14,7 +14,7 @@ const profile = {
     "SP",
     "sp",
   ], ["LR", "x30"]].map(([role_str, reg]) => ({ role_str, reg })),
-  reg_info: ["x0", "x1", "x20", "x30", "pc", "sp"].map((name, i) => ({
+  reg_info: ["x0", "x1", "x2", "x20", "x30", "pc", "sp"].map((name, i) => ({
     name,
     size: 64,
     offset: i * 64,
@@ -43,6 +43,8 @@ function build({
   ops = [branch],
   witnesses = [equality],
   aliases = [] as string[],
+  targetAliases = [] as string[],
+  access = undefined as { I: string[]; W: string[] } | undefined,
   forward = target,
   sig = { ret: null, args: [] } as AnalyzedSignature,
   variadic = false,
@@ -70,7 +72,9 @@ function build({
         }
         : undefined,
     getFunctionSignature: () => sig,
-    getMangledNames: () => aliases,
+    getMangledNames: (at: number) => at === fn.addr ? aliases : targetAliases,
+    getEsilFunctionAccess: (at: number) =>
+      at === forward.address ? access : undefined,
     getSwiftWitnesses: () => witnesses,
     getFunctionVars: () => [],
     getComments: () => [],
@@ -107,6 +111,27 @@ const chain = build({
 if (
   chain.last.callTargetAddr !== 0x3000 || !chain.last.forwardsEntryArguments
 ) throw Error("verified chain");
+const guessed = ["x0", "x1", "x2"].map((cc, i) => ({
+  name: "arg" + (i + 1),
+  cc,
+  type: "int64_t",
+}));
+const analyzed = { args: ["x0", "x1", "x2"], sig: { args: guessed, argc: 3 } };
+const withScratch = build({
+  ...analyzed,
+  access: { I: ["x0", "x1"], W: ["x2"] },
+});
+if (
+  withScratch.ir.args.length !== 2 || !withScratch.last.forwardsEntryArguments
+) throw Error("scratch register leaked");
+const named = build({
+  sig: { args: guessed.slice(0, 2) },
+  forward: { ...target, name: "sym.sanitized_name" },
+  targetAliases: ["_$s1A1aSiyF"],
+});
+if (named.last.callTarget !== "A.a" || !named.last.forwardsEntryArguments) {
+  throw Error("target symbol lost");
+}
 const explicit = build({
   sig: { ret: "void", reflowExactSignature: true, args: [] },
 });
@@ -126,6 +151,11 @@ for (
     variadic: { variadic: true },
     return: { sig: { ret: "void" } },
     param: { sig: { args: [{ name: "value", type: "int" }] } },
+    renamed: { sig: { args: [{ ...guessed[0], name: "left" }] } },
+    typed: { sig: { args: [{ ...guessed[0], type: "int *" }] } },
+    extra: analyzed,
+    live: { ...analyzed, access: { I: ["x0", "x1", "x2"], W: ["x2"] } },
+    unwritten: { ...analyzed, access: { I: ["x0", "x1"], W: [] } },
     wrongTarget: { forward: { ...target, address: 0x3000 } },
     conditional: { ops: [{ ...branch, opcode: "b.ne 0x2000", type: "cjmp" }] },
     setup: {

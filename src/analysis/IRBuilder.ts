@@ -99,6 +99,7 @@ import {
 import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isVariadicParameter } from "./FunctionAttributes.ts";
+import { isAbiWidthFallbackParameter } from "./TypeProvenance.ts";
 import { pruneNonReturningCalls } from "./FunctionSummary.ts";
 
 function isArm32(arch: ArchModel): boolean {
@@ -962,18 +963,24 @@ export class IRBuilder {
         last.tailCall = true;
         last.forwardsEntryArguments = true;
         last.callTarget = forward.name;
-        if (
-          equality && fn.summary && forward.address !== undefined &&
-          ((this.r2.getMangledNames?.(forward.address)?.length ?? 0) > 1 ||
-            /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(forward.name))
-        ) {
-          // A folded target has no unique source owner. Use its address
-          // consistently in the call and in this wrapper's annotation.
-          last.callTarget = "func_" + forward.address.toString(16);
-          fn.summary = {
-            ...fn.summary,
-            forwardTarget: { ...forward, name: last.callTarget },
-          };
+        if (equality && fn.summary && forward.address !== undefined) {
+          // An already analyzed target may carry a sanitized flag instead
+          // of its Swift name. A folded target has no unique source owner.
+          const names = this.r2.getMangledNames?.(forward.address) ?? [];
+          if (
+            names.length > 1 ||
+            /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(forward.name)
+          ) {
+            last.callTarget = "func_" + forward.address.toString(16);
+          } else if (forward.name.startsWith("sym.")) {
+            last.callTarget = swiftNameFromMangled(names[0]) ?? forward.name;
+          }
+          if (last.callTarget !== forward.name) {
+            fn.summary = {
+              ...fn.summary,
+              forwardTarget: { ...forward, name: last.callTarget },
+            };
+          }
         }
         last.callTargetAddr = forward.address;
         last.callSummary = forward.address === undefined
@@ -1188,8 +1195,10 @@ export class IRBuilder {
       fn.returnRegister !== "x0" ||
       fn.attributes.interrupt || fn.attributes.variadic ||
       fn.summary?.doesNotReturn ||
-      fn.receiver || fn.args.length || fn.returnType || signature?.return ||
-      signature?.args?.length || signature?.argc ||
+      fn.receiver || fn.returnType || signature?.return ||
+      signature?.reflowNativeSourceSignature ||
+      (signature?.argc ?? 0) > fn.args.length ||
+      (signature?.args?.length ?? 0) > fn.args.length ||
       fn.basicBlocks.size !== 1 || fn.entryBlock.instructions.length !== 1 ||
       last?.opcode !== IROpcode.Jmp || last.mnemonic !== "b" ||
       target?.address === undefined || target.address === fn.addr ||
@@ -1206,6 +1215,33 @@ export class IRBuilder {
     const aliases = this.r2.getMangledNames?.(fn.addr);
     if (aliases?.some((name) => !name.endsWith("SQ2eeoiySbx_xtFZTW"))) {
       return false;
+    }
+    // Analyzing the destination first can copy its inferred parameters
+    // onto the wrapper. Keep explicit names, types and non-argument slots.
+    for (const [i, arg] of fn.args.entries()) {
+      if (
+        typeof arg.ref !== "string" || arg.ref !== cc.args[i] ||
+        arg.name !== "arg" + (i + 1) || !isAbiWidthFallbackParameter(
+          { ...arg, ref: arg.ref },
+          (reg) => this.arch.registerBitWidth(reg),
+        )
+      ) return false;
+    }
+    if (fn.args.length > 2) {
+      // Drop excess placeholders only when the resolved body actually
+      // overwrites those registers before use.
+      const access = this.r2.getEsilFunctionAccess?.(target.address);
+      const uses = (regs: string[], reg: string) =>
+        regs.some((r) =>
+          typeof r === "string" && this.arch.sameRegister(r, reg)
+        );
+      if (
+        !Array.isArray(access?.I) || !Array.isArray(access?.W) ||
+        !uses(access.I, "x0") || !uses(access.I, "x1") ||
+        cc.args.slice(2, fn.args.length).some((reg) =>
+          uses(access.I, reg) || !uses(access.W, reg)
+        )
+      ) return false;
     }
     fn.args = ["lhs", "rhs"].map((name, i) => ({
       name,
