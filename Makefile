@@ -92,9 +92,13 @@ test-cfabric-aot: test-cfabric-fold
 	$(CC) test/.out/cfabric/range.o -o test/.out/cfabric/range
 	test/.out/cfabric/range
 
-test-cfabric-fold test-cfabric-ir test-cfabric-esil test-cfabric-operations test-cfabric-ast:
+CFABRIC_PARITY_TESTS=test-cfabric-fold test-cfabric-ir test-cfabric-esil \
+	test-cfabric-operations test-cfabric-ast test-cfabric-swift
+test-cfabric-swift: CFABRIC_PARITY_SOURCE=test/swift-demangler-test.ts
+$(CFABRIC_PARITY_TESTS):
 	mkdir -p test/.out/cfabric
-	@set -e; name=$(patsubst test-cfabric-%,%,$@); src=test/scripts/cfabric-$$name.ts; out=test/.out/cfabric/$$name; \
+	@set -e; name=$(patsubst test-cfabric-%,%,$@); out=test/.out/cfabric/$$name; \
+		src="$(or $(CFABRIC_PARITY_SOURCE),test/scripts/cfabric-$$name.ts)"; \
 		deno run --check "$$src" > "$$out.deno"; \
 		for mode in normal no-opt; do \
 			if test "$$mode" = no-opt; then export CF_NO_OPT=1; else unset CF_NO_OPT; fi; \
@@ -133,5 +137,4 @@ user-uninstall:
 
 .PHONY: test test-cfabric test-cfabric-aot old all debug user-install user-uninstall fmt indent clean s slides
 .PHONY: cfabric run-cfabric test-cfabric-plugin bench-cfabric-plugin user-install-cfabric user-uninstall-cfabric
-.PHONY: cfabric-native test-cfabric-native test-cfabric-fold test-cfabric-ir test-cfabric-esil
-.PHONY: test-cfabric-operations test-cfabric-ast
+.PHONY: cfabric-native test-cfabric-native $(CFABRIC_PARITY_TESTS)

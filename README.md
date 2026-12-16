@@ -103,6 +103,10 @@ With CFabric `a1c91997` or later, `make test-cfabric-ast` compares native
 AST construction, cloning, visitor dispatch and rendering with Deno. This
 standalone test uses the production node classes in `HighLevelAST.ts`.
 
+With CFabric `a76e640a` or later, `make test-cfabric-swift` compiles the
+existing Swift demangler test directly. It checks real Swift names, parameter
+and return types, and the fallback for malformed symbols.
+
 ### Hybrid plugin tests and timing
 
 The JavaScriptCore backend in `src/r2/NativeAnalysis.ts` reads function records,
