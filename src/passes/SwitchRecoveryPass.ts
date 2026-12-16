@@ -1,19 +1,22 @@
 import {
   BasicBlockInfo,
   CFGProvenance,
+  type DecodedOperand,
   FunctionCFG,
+  type InstructionInfo,
+  type RawSwitchInfo,
   SwitchCaseInfo,
 } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
 import { extractMnemonic } from "../arch/Instructions.ts";
 
 export interface SwitchRecoverySource {
-  getOpsAt?(addr: number, count: number): any[];
+  getOpsAt?(addr: number, count: number): InstructionInfo[];
   readHex?(addr: number, size: number): string;
 }
 
 interface DetectedSwitch {
-  branch: any;
+  branch: Pick<InstructionInfo, "addr" | "size">;
   minVal: number;
   maxVal: number;
   defaultAddr?: number;
@@ -72,7 +75,7 @@ export class SwitchRecoveryPass {
       ? detected.branch.addr + (detected.branch.size || 4)
       : undefined;
     if (brEnd !== undefined) {
-      block.ops = block.ops.filter((op: any) => op.addr < brEnd);
+      block.ops = block.ops.filter((op) => op.addr < brEnd);
       block.size = brEnd - block.addr;
     }
     block.jump = undefined;
@@ -115,7 +118,10 @@ export class SwitchRecoveryPass {
     }
   }
 
-  private fromR2Switch(block: BasicBlockInfo, sw: any): DetectedSwitch {
+  private fromR2Switch(
+    block: BasicBlockInfo,
+    sw: RawSwitchInfo,
+  ): DetectedSwitch {
     const defaultAddr = sw.def_val ?? sw.defval ?? sw.defaultAddr;
     const tableFact = (v: unknown): number | undefined =>
       typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined;
@@ -135,14 +141,11 @@ export class SwitchRecoveryPass {
         : undefined,
       cases: Array.isArray(sw.cases)
         ? sw.cases
-          .filter((c: any) =>
-            typeof c.value === "number" && typeof c.jump === "number"
+          .flatMap(({ addr, value, jump }) =>
+            typeof value === "number" && typeof jump === "number"
+              ? [{ addr: typeof addr === "number" ? addr : jump, value, jump }]
+              : []
           )
-          .map((c: any) => ({
-            addr: typeof c.addr === "number" ? c.addr : c.jump,
-            value: c.value,
-            jump: c.jump,
-          }))
         : [],
       provenance: "r2-switch-op",
     };
@@ -163,7 +166,7 @@ export class SwitchRecoveryPass {
     const nextTarget = allTargets.find((addr) => addr > target);
     const rawOps = this.source?.getOpsAt?.(target, 16) || [];
     if (!Array.isArray(rawOps) || rawOps.length === 0) return;
-    const ops = rawOps.filter((op: any) =>
+    const ops = rawOps.filter((op) =>
       typeof op.addr !== "number" || nextTarget === undefined ||
       op.addr < nextTarget
     );
@@ -197,19 +200,19 @@ export class SwitchRecoveryPass {
     if (!bounds) return undefined;
     const { defaultAddr, maxVal } = bounds;
 
-    const baseOp = ops.find((op: any) =>
+    const baseOp = ops.find((op) =>
       extractMnemonic(op) === "adr" &&
       this.writesRegister(op, branchReg) &&
       typeof op.ptr === "number"
     );
-    const tableOp = ops.find((op: any) =>
+    const tableOp = ops.find((op) =>
       extractMnemonic(op) === "ldrb" && Array.isArray(op.refs)
     );
-    const tableRef = tableOp?.refs?.find((ref: any) =>
+    const tableRef = tableOp?.refs?.find((ref) =>
       typeof ref.addr === "number" &&
       String(ref.type || "").toUpperCase() === "DATA"
     );
-    const scaledAdd = ops.find((op: any) =>
+    const scaledAdd = ops.find((op) =>
       extractMnemonic(op) === "add" &&
       this.writesRegister(op, branchReg) &&
       this.shiftAmount(op) !== undefined
@@ -261,19 +264,19 @@ export class SwitchRecoveryPass {
     const branchReg = this.branchRegister(branch);
     if (typeof branchReg !== "string") return undefined;
 
-    const tableLoad = [...ops].reverse().find((op: any) =>
+    const tableLoad = [...ops].reverse().find((op) =>
       extractMnemonic(op) === "ldrsw" &&
       this.writesRegister(op, branchReg) &&
       this.shiftAmount(op) === 2 &&
       Array.isArray(op.refs)
     );
-    const tableRef = tableLoad?.refs?.find((ref: any) =>
+    const tableRef = tableLoad?.refs?.find((ref) =>
       typeof ref.addr === "number" &&
       String(ref.type || "").toUpperCase() === "DATA"
     );
     if (tableRef?.addr === undefined) return undefined;
 
-    const baseOp = [...ops].reverse().find((op: any) =>
+    const baseOp = [...ops].reverse().find((op) =>
       extractMnemonic(op) === "adr" && typeof op.ptr === "number"
     );
     if (baseOp?.ptr === undefined) return undefined;
@@ -324,12 +327,12 @@ export class SwitchRecoveryPass {
   private switchBounds(
     block: BasicBlockInfo,
     blocks: BasicBlockInfo[],
-    ops: any[] = [],
+    ops: InstructionInfo[] = [],
   ) {
     const pred = blocks.find(({ jump, fail }) =>
       jump === block.addr || fail === block.addr
     );
-    const maxVal = [...ops, ...(pred?.ops || [])].reverse().find((op: any) =>
+    const maxVal = [...ops, ...(pred?.ops || [])].reverse().find((op) =>
       String(op.type || "").toLowerCase() === "cmp" &&
       typeof op.val === "number"
     )?.val;
@@ -341,19 +344,22 @@ export class SwitchRecoveryPass {
       : undefined;
   }
 
-  private findBranchOp(block: BasicBlockInfo): any | undefined {
-    return [...(block.ops || [])].reverse().find((op: any) =>
+  private findBranchOp(block: BasicBlockInfo): InstructionInfo | undefined {
+    return [...(block.ops || [])].reverse().find((op) =>
       extractMnemonic(op) === "br"
     );
   }
 
-  private opexOperand(op: any, idx: number): any {
+  private opexOperand(
+    op: InstructionInfo,
+    idx: number,
+  ): DecodedOperand | undefined {
     const operands = op?.opex?.operands;
     return Array.isArray(operands) ? operands[idx] : undefined;
   }
 
   /** The register an indirect branch jumps through (opex, then text). */
-  private branchRegister(branch: any): string | undefined {
+  private branchRegister(branch: InstructionInfo): string | undefined {
     const o0 = this.opexOperand(branch, 0);
     if (o0?.type === "reg" && typeof o0.value === "string") return o0.value;
     if (typeof branch.reg === "string") return branch.reg;
@@ -363,7 +369,7 @@ export class SwitchRecoveryPass {
   }
 
   /** Whether the op's destination operand is the given register. */
-  private writesRegister(op: any, reg: string): boolean {
+  private writesRegister(op: InstructionInfo, reg: string): boolean {
     const o0 = this.opexOperand(op, 0);
     if (o0?.type === "reg" && typeof o0.value === "string") {
       return o0.value === reg;
@@ -372,7 +378,7 @@ export class SwitchRecoveryPass {
   }
 
   /** lsl amount of any shifted operand (opex, then text). */
-  private shiftAmount(op: any): number | undefined {
+  private shiftAmount(op: InstructionInfo): number | undefined {
     for (const operand of op?.opex?.operands || []) {
       const shift = operand?.shift;
       if (shift && String(shift.type).toLowerCase() === "lsl") {

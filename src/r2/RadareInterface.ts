@@ -134,6 +134,8 @@ export interface InstructionInfo {
   refs?: InstructionReference[];
   immbase?: number;
   nword?: number;
+  val?: number;
+  reg?: string;
 }
 
 export type CFGConfidence = "high" | "medium" | "low";
@@ -174,11 +176,34 @@ export interface BasicBlockInfo {
   /** Switch/jump-table metadata from radare2, if available */
   switchOp?: SwitchInfo;
   /** Raw radare2 switch metadata before switch recovery normalizes it. */
-  rawSwitchOp?: any;
+  rawSwitchOp?: RawSwitchInfo;
   /** Where this block/fact came from. */
   provenance?: CFGProvenance[];
   /** Confidence/provenance for synthesized or repaired CFG edges. */
   edgeProvenance?: CFGEdgeInfo[];
+}
+
+/** Field spellings used by different agfj/afbj switch emitters. */
+export interface RawSwitchInfo {
+  addr?: number;
+  min_val?: number;
+  minval?: number;
+  minVal?: number;
+  max_val?: number;
+  maxval?: number;
+  maxVal?: number;
+  def_val?: number;
+  defval?: number;
+  defaultAddr?: number;
+  daddr?: number;
+  dsize?: number;
+  baddr?: number;
+  amount?: number;
+  tableAddr?: number;
+  tableElemSize?: number;
+  tableBase?: number;
+  tableCount?: number;
+  cases?: Partial<SwitchCaseInfo>[];
 }
 
 export interface SwitchCaseInfo {
