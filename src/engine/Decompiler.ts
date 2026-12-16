@@ -60,6 +60,7 @@ import {
 import { recoverSwiftBools } from "../semantics/SwiftBool.ts";
 import { recoverSwiftIndirectResult } from "../semantics/SwiftIndirectResult.ts";
 import { recoverSwiftGetterPairs } from "../semantics/SwiftGetters.ts";
+import { recoverSwiftWitnessGetter } from "../semantics/SwiftWitnessGetter.ts";
 import { recoverSwiftEnums } from "../semantics/SwiftEnums.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import { TypeInfo } from "../ir/IR.ts";
@@ -330,7 +331,10 @@ function transformFunction(
   }
   recoverReadOnlyTables(astFn, r2Client);
   if (lang === "swift") reuseSwiftBranchCalls(astFn.body);
-  if (swift) {
+  const getter = resultRegister === "x8" && pointerBits === 64 &&
+    r2Client.getByteOrder?.() !== "big" &&
+    recoverSwiftWitnessGetter(astFn, irFn, r2Client);
+  if (swift && !getter) {
     recoverSwiftParameters(astFn, swift);
     recoverSwiftIndirectResult(astFn, swift.result, resultRegister!);
     recoverSwiftReceiver(astFn, swift, swiftFacts);
@@ -342,7 +346,7 @@ function transformFunction(
     if (optionalResult) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 72) as any;
     }
-  } else if (lang === "swift" && astFn.swiftWitnesses?.length) {
+  } else if (!getter && lang === "swift" && astFn.swiftWitnesses?.length) {
     // A requirement can establish Bool even when the implementation has
     // no symbol. It cannot supply the receiver layout or lowered parameters.
     recoverSwiftBools(astFn, swiftFacts);

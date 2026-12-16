@@ -138,9 +138,12 @@ export class SwiftCodeGenerator implements CodeGenerator {
     if (
       fn.attributes.inline && !fn.attributes.naked && !fn.attributes.interrupt
     ) out += "@inline(__always)\n";
+    const generics = sig.swiftTypeParameters?.length
+      ? "<" + sig.swiftTypeParameters.join(", ") + ">"
+      : "";
     out += `${fn.attributes.static && !fn.receiver ? "private " : ""}${
       sig.isStaticMember ? "static " : ""
-    }func ${member}(${params})${retSuffix} {\n`;
+    }func ${member}${generics}(${params})${retSuffix} {\n`;
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;
     return owner

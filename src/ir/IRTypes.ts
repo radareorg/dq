@@ -295,6 +295,8 @@ export interface FunctionType extends TypeDescriptor {
   returnTypes?: TypeDescriptor[];
   parameters: FunctionParameter[];
   callConv?: CallingConvention;
+  /** Type parameters of a recovered generic Swift function. */
+  swiftTypeParameters?: readonly string[];
   /** Swift `static`/`class` member: no instance receiver. */
   isStaticMember?: boolean;
   /** Nominal type that declares the function (`Digues.NightRule`). */
