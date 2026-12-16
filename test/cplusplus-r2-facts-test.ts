@@ -245,20 +245,23 @@ assert(
 );
 
 const signature = client.getFunctionSignature(0x1200);
+if (!signature?.args?.length) {
+  throw Error("Missing C++ constructor arguments");
+}
 assert(
   "C++ signatures replace ABI-width guesses with source parameter types",
-  signature.args.map((arg: any) => arg.type).join("|") ===
+  signature.args.map((arg) => arg.type).join("|") ===
     "Rectangle *|int|int",
 );
 assert(
   "C++ parameter locations remain real calling-convention registers",
-  signature.args.map((arg: any) => arg.cc).join(",") === "x0,x1,x2" &&
-    !signature.args.some((arg: any) => /^arg\d+$/.test(String(arg.cc))),
+  signature.args.map((arg) => arg.cc).join(",") === "x0,x1,x2" &&
+    !signature.args.some((arg) => /^arg\d+$/.test(String(arg.cc))),
 );
 assert(
   "the implicit receiver is explicit only in machine facts",
   signature.args[0].name === "this" &&
-    signature.args.slice(1).map((arg: any) => arg.name).join(",") ===
+    signature.args.slice(1).map((arg) => arg.name).join(",") ===
       "arg1,arg2",
 );
 assert(
