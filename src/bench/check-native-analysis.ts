@@ -56,7 +56,7 @@ pdq.setRenderer(() => {
     "immbase",
     "nword",
     "opex",
-  ];
+  ] as const satisfies readonly (keyof InstructionInfo)[];
   for (const [i, op] of expected.entries()) {
     for (const field of fields) {
       if (JSON.stringify(actual[i][field]) !== JSON.stringify(op[field])) {
