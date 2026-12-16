@@ -93,6 +93,10 @@ assignments and invalid input. It runs the parser as a standalone native
 executable with optimizations on and off. The experimental plugin still uses
 its smaller expression parser.
 
+With CFabric `504994d5` or later, `make test-cfabric-operations` runs the
+production disassembly and ESIL parsers together. It compares IR instructions
+from structured operands, display text and branches with Deno's output.
+
 ### Hybrid plugin tests and timing
 
 The JavaScriptCore backend in `src/r2/NativeAnalysis.ts` reads function records,
