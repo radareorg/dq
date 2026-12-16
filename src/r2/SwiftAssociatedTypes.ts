@@ -11,6 +11,7 @@ const importedTypes = new Map([
   ["$s12CoreGraphics7CGFloatVMn", "CGFloat"],
   ["$s10Foundation4UUIDVMn", "UUID"],
   ["$ss6UInt16VMn", "UInt16"],
+  ["$ss6UInt64VMn", "UInt64"],
 ]);
 
 // The same type can have different ID and RawValue substitutions. Key by the

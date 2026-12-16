@@ -19,6 +19,8 @@ function recover({
   self = "x20",
   payload = false,
   field = "",
+  fieldName = "title",
+  offset = 0,
   relocation = "$s10Foundation4UUIDVMa",
 } = {}) {
   const ir = new IRFunction("sym.func.1000", 0x1000);
@@ -69,7 +71,7 @@ function recover({
           ? {
             name,
             swiftKind: "struct",
-            fields: [{ name: "title", type: field }],
+            fields: [{ name: fieldName, type: field, offset }],
           }
           : ({
             name,
@@ -96,6 +98,39 @@ function recover({
     throw Error("changed rejected getter");
   }
   return changed ? new SwiftCodeGenerator().generateFunction(fn) : "";
+}
+const address = {
+  code: ["ldr x9, [x20]", "str x9, [x8]", "ret"],
+  type: "UInt64",
+  field: "Swift.UInt64",
+  fieldName: "address",
+};
+const getter = recover(address);
+if (
+  !getter.includes("var id: UInt64") || !getter.includes("return self.address")
+) {
+  throw Error("missing unsigned field " + getter);
+}
+for (
+  const options of [
+    { offset: 8 },
+    { field: "Swift.Int" },
+    { fieldName: "id" },
+    { field: "" },
+  ]
+) {
+  const result = recover({ ...address, ...options });
+  if (
+    !result.includes("UnsafePointer<UInt64>) -> UInt64") ||
+    result.includes("self.")
+  ) {
+    throw Error("unverified field " + result);
+  }
+}
+if (
+  recover({ ...address, code: ["ldr w9, [x20]", ...address.code.slice(1)] })
+) {
+  throw Error("truncated UInt64");
 }
 const string = recover();
 if (

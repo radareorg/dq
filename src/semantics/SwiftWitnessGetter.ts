@@ -64,9 +64,11 @@ function copySource(
   if (!match || match[3] === "8") return;
   const [, width, reg, index] = match;
   const opcode = store.opcode;
-  if (type === "Int" && opcode === "str x" + index + ", [x8]") {
-    if (!width && reg === "x") return "Int";
-    if (width === "b" && reg === "w") return "UInt8";
+  if (opcode === "str x" + index + ", [x8]") {
+    if (!width && reg === "x" && (type === "Int" || type === "UInt64")) {
+      return type;
+    }
+    if (type === "Int" && width === "b" && reg === "w") return "UInt8";
   }
   if (reg !== "w" || opcode !== "str" + width + " w" + index + ", [x8]") return;
   if (type === "UInt16" && width === "h") return "UInt16";
@@ -227,18 +229,51 @@ export function recoverSwiftWitnessGetter(
     type === "UUID" && ops[0].mnemonic === "stp" && copiesUUID(r2, ops[0].addr)
       ? "UUID"
       : copySource(ops, type, r2);
-  if (!source) {
-    const owner = witnesses[0].owner;
+  const identity = source === "Self";
+  const result = new TypeInfo(
+    identity ? "T" : type,
+    identity
+      ? 8
+      : type === "String"
+      ? 128
+      : type === "UUID"
+      ? 0
+      : type === "UInt16"
+      ? 16
+      : 64,
+  );
+  const owner = witnesses[0].owner;
+  const member = witnesses.some((w) => w.member === "rawValue.getter")
+    ? "rawValue"
+    : "id";
+  // A single reflected struct can name a verified copy directly. Emitting
+  // self.id inside id would recurse when the protocol uses a stored property.
+  const layout = witnesses.length === 1 && source === type && type !== "Self"
+    ? r2.getClassFacts?.().find((f) =>
+      f.name === owner && f.swiftKind === "struct"
+    )
+    : undefined;
+  const field = layout?.fields[0];
+  const direct = field?.offset === 0 && field.type === "Swift." + type &&
+    field.name !== member && /^[a-zA-Z_]\w*$/.test(field.name);
+  if (!source || direct) {
     if (
-      (type !== "String" && type !== "CGFloat") ||
+      (!direct && type !== "String" && type !== "CGFloat") ||
       witnesses.some((w) => w.owner !== owner)
     ) return false;
-    const member = witnesses.some((w) => w.member === "rawValue.getter")
-      ? "rawValue"
-      : "id";
-    const result = new TypeInfo(type, type === "String" ? 128 : 64);
     let body;
-    if (
+    if (direct) {
+      const range = fn.addrRange;
+      body = new ReturnNode(
+        range,
+        new MemberAccessExpr(
+          range,
+          new VarRefExpr(range, "self"),
+          field.name,
+          result,
+        ),
+      );
+    } else if (
       type === "String" && ops[0].mnemonic === "stp" && witnesses.length === 1
     ) {
       body = stringFieldGetter(fn, r2, ops[0].addr, owner, member, result);
@@ -257,7 +292,6 @@ export function recoverSwiftWitnessGetter(
     fn.body.statements = [body];
     return true;
   }
-  const identity = source === "Self";
   if (identity) {
     const facts = r2.getClassFacts?.() ?? [];
     if (
@@ -271,18 +305,6 @@ export function recoverSwiftWitnessGetter(
   const input = new TypeInfo(
     identity ? "T" : "UnsafePointer<" + source + ">",
     identity ? 8 : 64,
-  );
-  const result = new TypeInfo(
-    identity ? "T" : type,
-    identity
-      ? 8
-      : type === "String"
-      ? 128
-      : type === "UUID"
-      ? 0
-      : type === "UInt16"
-      ? 16
-      : 64,
   );
   const value = new VarRefExpr(range, "value", input);
   let expr: ExprNode = identity

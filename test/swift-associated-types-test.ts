@@ -72,6 +72,13 @@ function check(expected: string, short = false, target?: number) {
 }
 check("Self/String");
 check("/", true);
+rel(0x414, 0x560);
+imports.set(0x730, "$ss6UInt64VMn");
+check("UInt64/String");
+imports.set(0x730, "$ss6UInt64VMa");
+check("/String");
+imports.set(0x730, "reloc._$s12CoreGraphics7CGFloatVMn");
+rel(0x414, 0x500);
 rel(0x42c, 0x560);
 check("Self/CGFloat");
 word(0x704, 0x100000); // Unresolved chained pointer with plausible low bits
