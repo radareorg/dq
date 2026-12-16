@@ -37,6 +37,13 @@ import {
 } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
+import { ExprMapper } from "../src/structurer/ExprMapper.ts";
+
+const mapper = new ExprMapper({
+  currentInsts: [],
+  localVarMap: new StackSlotNameMap(),
+  getArgRegisters: () => [],
+});
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -224,7 +231,7 @@ const incompleteStmts: any[] = [
 new LoopSynthesizer().synthesizeLoops(incompleteStmts, incompleteFacts.loops, {
   currentInsts: [cmpInst, branchInst],
   localVarMap: new StackSlotNameMap(),
-  mapExprFn: (expr) => expr,
+  mapExprFn: mapper.mapExpr.bind(mapper),
   mapOperandFn: (op: any) =>
     op instanceof IRRegister
       ? new VarRefExpr([0, 0], op.name)
@@ -276,7 +283,7 @@ assert(
 new LoopSynthesizer().synthesizeLoops(stmts, functionFacts.loops, {
   currentInsts: [cmpInst, branchInst],
   localVarMap: new StackSlotNameMap(),
-  mapExprFn: (expr) => expr,
+  mapExprFn: mapper.mapExpr.bind(mapper),
   mapOperandFn: (op: any) =>
     op instanceof IRRegister
       ? new VarRefExpr([0, 0], op.name)
@@ -338,11 +345,8 @@ assert(
   new LoopSynthesizer().synthesizeLoops(list, [{ ...fact, blockRanges }], {
     currentInsts: [cmpInst, branchInst, side, iterInst],
     localVarMap: new StackSlotNameMap(),
-    mapExprFn: (expr) => expr,
-    mapOperandFn: (op) =>
-      op instanceof IRRegister
-        ? new VarRefExpr([0, 0], op.name)
-        : new ConstExpr([0, 0], op.value),
+    mapExprFn: mapper.mapExpr.bind(mapper),
+    mapOperandFn: (op) => mapper.mapOperand(op),
     mapInstructionFn: (inst) =>
       inst === initInst ? initNode : inst === iterInst ? iterNode : undefined,
   });
@@ -500,7 +504,7 @@ function synthesizeLatchTestedLoop(
   new LoopSynthesizer().synthesizeLoops(list, facts.loops, {
     currentInsts: built.insts,
     localVarMap: new StackSlotNameMap(),
-    mapExprFn: (expr) => expr,
+    mapExprFn: mapper.mapExpr.bind(mapper),
     mapOperandFn: (op: any) =>
       op instanceof IRRegister
         ? new VarRefExpr([0, 0], op.name)
@@ -646,7 +650,7 @@ assert(
   new LoopSynthesizer().synthesizeLoops(body, facts.loops, {
     currentInsts: [headerWork, headerExit, shortcut],
     localVarMap: new StackSlotNameMap(),
-    mapExprFn: (expr) => expr,
+    mapExprFn: mapper.mapExpr.bind(mapper),
     mapOperandFn: (operand: any) => operand,
     mapInstructionFn: (inst) => inst === headerExit ? exitNode : undefined,
   });
@@ -685,7 +689,7 @@ assert(
   const context = {
     currentInsts: [branch],
     localVarMap: new StackSlotNameMap(),
-    mapExprFn: (expr: any) => expr,
+    mapExprFn: mapper.mapExpr.bind(mapper),
     mapOperandFn: (operand: any) => operand,
     mapInstructionFn: () => mapped,
   };
@@ -782,7 +786,7 @@ assert(
   new LoopSynthesizer().synthesizeLoops(list, bareFacts.loops, {
     currentInsts: [cmpP, backedge],
     localVarMap: new StackSlotNameMap(),
-    mapExprFn: (expr) => expr,
+    mapExprFn: mapper.mapExpr.bind(mapper),
     mapOperandFn: (op: any) =>
       op instanceof IRRegister
         ? new VarRefExpr([0, 0], op.name)
@@ -854,7 +858,7 @@ assert(
   new LoopSynthesizer().synthesizeLoops(wlist, whileFacts.loops, {
     currentInsts: [cmpW, headBranch],
     localVarMap: new StackSlotNameMap(),
-    mapExprFn: (expr) => expr,
+    mapExprFn: mapper.mapExpr.bind(mapper),
     mapOperandFn: (op: any) =>
       op instanceof IRRegister
         ? new VarRefExpr([0, 0], op.name)
@@ -1015,11 +1019,8 @@ assert(
       block.instructions
     ),
     localVarMap: new StackSlotNameMap(),
-    mapExprFn: (expr) => expr,
-    mapOperandFn: (op) =>
-      op instanceof IRRegister
-        ? new VarRefExpr([0, 0], op.name)
-        : new ConstExpr([0, 0], op.value),
+    mapExprFn: mapper.mapExpr.bind(mapper),
+    mapOperandFn: (op) => mapper.mapOperand(op),
     mapInstructionFn: () => undefined,
   });
   const loop = list.find((stmt) => stmt instanceof LoopNode) as LoopNode;
