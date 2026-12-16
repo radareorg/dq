@@ -950,14 +950,31 @@ export class IRBuilder {
       // A variadic wrapper forwards an unknown register/stack tail. A C/Swift
       // source call cannot express that forwarding without changing its ABI.
       const forward =
-        !fn.summary?.variadic && !fn.args.some(isVariadicParameter) &&
-          signature?.reflowExactSignature === true
+        !fn.summary?.variadic && !fn.args.some(isVariadicParameter)
           ? fn.summary?.forwardTarget
           : undefined;
-      if (last?.opcode === IROpcode.Jmp && forward) {
+      const equality = forward && !signature?.reflowExactSignature &&
+        this.recoverSwiftEqualityThunk(fn, signature, last);
+      if (
+        last?.opcode === IROpcode.Jmp && forward &&
+        (signature?.reflowExactSignature === true || equality)
+      ) {
         last.tailCall = true;
         last.forwardsEntryArguments = true;
         last.callTarget = forward.name;
+        if (
+          equality && fn.summary && forward.address !== undefined &&
+          ((this.r2.getMangledNames?.(forward.address)?.length ?? 0) > 1 ||
+            /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(forward.name))
+        ) {
+          // A folded target has no unique source owner. Use its address
+          // consistently in the call and in this wrapper's annotation.
+          last.callTarget = "func_" + forward.address.toString(16);
+          fn.summary = {
+            ...fn.summary,
+            forwardTarget: { ...forward, name: last.callTarget },
+          };
+        }
         last.callTargetAddr = forward.address;
         last.callSummary = forward.address === undefined
           ? fn.summary
@@ -1150,6 +1167,53 @@ export class IRBuilder {
     if (target) inst.callTarget = target;
     inst.callTargetAddr = targetAddr;
     inst.conditionalCall = op.type === "ccall";
+  }
+
+  /**
+   * Swift's unspecialized Equatable witness takes two indirect operands.
+   * Only a transparent branch preserves those slots without any lowering.
+   * Require agreement across the whole entry point, including symbol aliases.
+   */
+  private recoverSwiftEqualityThunk(
+    fn: IRFunction,
+    signature: AnalyzedSignature | null,
+    last: IRInstruction | undefined,
+  ): boolean {
+    const target = fn.summary?.forwardTarget;
+    const cc = fn.callingConvention;
+    if (
+      this.sourceLanguage !== "swift" || cc?.name !== "swift" ||
+      this.arch.registerBitWidth("x0") !== 64 ||
+      cc.args[0] !== "x0" || cc.args[1] !== "x1" ||
+      fn.returnRegister !== "x0" ||
+      fn.attributes.interrupt || fn.attributes.variadic ||
+      fn.summary?.doesNotReturn ||
+      fn.receiver || fn.args.length || fn.returnType || signature?.return ||
+      signature?.args?.length || signature?.argc ||
+      fn.basicBlocks.size !== 1 || fn.entryBlock.instructions.length !== 1 ||
+      last?.opcode !== IROpcode.Jmp || last.mnemonic !== "b" ||
+      target?.address === undefined || target.address === fn.addr ||
+      last.jump !== (target.chain[1] ?? target.address)
+    ) return false;
+    const witnesses = this.r2.getSwiftWitnesses?.(fn.addr);
+    if (
+      !witnesses?.length ||
+      !witnesses.every(({ requirement: r, member }) =>
+        r.owner === "Swift.Equatable" && member === "==" &&
+        r.isStatic && r.result === "Bool" && r.params.length === 2
+      )
+    ) return false;
+    const aliases = this.r2.getMangledNames?.(fn.addr);
+    if (aliases?.some((name) => !name.endsWith("SQ2eeoiySbx_xtFZTW"))) {
+      return false;
+    }
+    fn.args = ["lhs", "rhs"].map((name, i) => ({
+      name,
+      ref: cc.args[i],
+      type: new TypeInfo("UnsafeRawPointer", 64),
+    }));
+    fn.returnType = TypeInfo.boolean();
+    return true;
   }
 
   /** Parse afsj's return type; null leaves it available for inference. */
