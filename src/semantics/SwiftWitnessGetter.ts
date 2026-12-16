@@ -133,22 +133,36 @@ function copiesUUID(r2: Radare2Interface, at: number): boolean {
     importedCall(r2, accessor) === "$s10Foundation4UUIDVMa";
 }
 
-// A zero-argument String method consumes both words of the first field
-// and produces a new pair. Keep the call intact instead of reading x1 after it.
-function stringFieldGetter(
+// The wrapper can pass either a one-byte enum tag or a String field.
+// In both cases the helper must supply both words of the stored result.
+function stringCallGetter(
   fn: FunctionNode,
   r2: Radare2Interface,
   at: number,
   owner: string,
   member: string,
   type: TypeInfo,
-): ReturnNode | undefined {
+) {
   const ops = savedGetter(r2, at, 10, "ret");
-  if (
-    !ops || ops[0].opcode !== "ldp x0, x1, [x20]" ||
-    ops[2].opcode !== "stp x0, x1, [x19]"
-  ) return;
-  const method = swiftSymbolInfo(importedCall(r2, ops[1]));
+  if (!ops || ops[2].opcode !== "stp x0, x1, [x19]") return;
+  const [load, callOp] = ops;
+  if (load.opcode === "ldrb w0, [x20]") {
+    if (callOp.mnemonic !== "bl" || callOp.type !== "call" || !callOp.jump) {
+      return;
+    }
+    const cases = swiftEnumCases(r2.getClassFacts?.() ?? [], owner);
+    if (!cases || cases.length < 2) return;
+    return swiftEnumGetterBody(
+      fn,
+      type,
+      cases,
+      callOp.jump,
+      r2,
+      "stringHelper",
+    );
+  }
+  if (load.opcode !== "ldp x0, x1, [x20]") return;
+  const method = swiftSymbolInfo(importedCall(r2, callOp));
   const name = method?.path.at(-1);
   if (
     !method || method.owner !== "Swift.String" || method.kind !== "function" ||
@@ -173,7 +187,7 @@ function stringFieldGetter(
   );
   const call = new CallExpr(range, name, [], type);
   call.callee = new MemberAccessExpr(range, input, name);
-  call.targetAddr = ops[1].jump;
+  call.targetAddr = callOp.jump;
   return new ReturnNode(range, call);
 }
 
@@ -276,7 +290,7 @@ export function recoverSwiftWitnessGetter(
     } else if (
       type === "String" && ops[0].mnemonic === "stp" && witnesses.length === 1
     ) {
-      body = stringFieldGetter(fn, r2, ops[0].addr, owner, member, result);
+      body = stringCallGetter(fn, r2, ops[0].addr, owner, member, result);
     } else if (/^(?:ldrb|mov|adrp)$/.test(ops[0].mnemonic ?? "")) {
       const cases = swiftEnumCases(r2.getClassFacts?.() ?? [], owner);
       if (cases) body = swiftEnumGetterBody(fn, result, cases, ops[0].addr, r2);

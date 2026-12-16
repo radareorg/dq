@@ -40,6 +40,85 @@ function table(r2: Radare2Interface, address: bigint, count: number) {
   }
 }
 
+// Read immediates from the opcode. aoj's JSON number for a 64-bit
+// immediate can already be rounded. A W write clears the upper half.
+function constantWord(
+  mnemonic: string,
+  rest: string,
+  width: number,
+  old?: bigint,
+) {
+  if (mnemonic === "movk") {
+    const part = rest.match(/^(0x[\da-f]+|\d+)(?:, lsl (16|32|48))?$/);
+    if (!part || old === undefined || Number(part[1]) > 65535) return;
+    const shift = BigInt(part[2] ?? "0");
+    if (shift >= width) return;
+    return BigInt.asUintN(
+      width,
+      (old & ~(65535n << shift)) | (BigInt(part[1]) << shift),
+    );
+  }
+  if (!/^-?(?:0x[\da-f]+|\d+)$/.test(rest)) return;
+  return BigInt.asUintN(
+    width,
+    rest.startsWith("-") ? -BigInt(rest.slice(1)) : BigInt(rest),
+  );
+}
+
+// Some helpers prepare a default String and then enter a different
+// instruction for each tag. An entry can reuse either word or just ret.
+function byteSwitch(
+  ops: readonly InstructionInfo[],
+  count: number,
+  r2: Radare2Interface,
+): string[] | undefined {
+  const at = (i: number) => {
+    const op = ops[i];
+    if (op?.size === 4 && op.addr === ops[0].addr + i * 4) return op.opcode;
+  };
+  if (at(0) !== "mov x8, x0") return;
+  const move = (i: number, words: bigint[]) => {
+    const m = at(i)?.match(/^(movk?) ([wx])([01]), (.+)$/);
+    if (!m) return false;
+    const dst = +m[3];
+    const word = constantWord(m[1], m[4], m[2] === "w" ? 32 : 64, words[dst]);
+    if (word === undefined) return false;
+    words[dst] = word;
+    return true;
+  };
+  const initial: bigint[] = [];
+  let i = 1;
+  while (move(i, initial)) i++;
+  const page = at(i + 1)?.match(/^adrp x9, (0x[\da-f]+)$/);
+  const offset = at(i + 2)?.match(/^add x9, x9, (0x[\da-f]+|\d+)$/);
+  const base = at(i + 3)?.match(/^adr x10, (0x[\da-f]+)$/);
+  if (
+    at(i) !== "and x8, x8, 0xff" || !page || !offset || !base ||
+    at(i + 4) !== "ldrb w11, [x9, x8]" ||
+    at(i + 5) !== "add x10, x10, x11, lsl 2" ||
+    at(i + 6) !== "br x10"
+  ) return;
+  const table = Number(page[1]) + Number(offset[1]);
+  const anchor = (Number(base[1]) - ops[0].addr) / 4;
+  if (!Number.isSafeInteger(table) || !Number.isInteger(anchor)) return;
+  const bytes = r2.readReadOnlyBytes?.(table, count);
+  if (bytes?.length !== count) return;
+  const values: string[] = [];
+  for (const delta of bytes) {
+    let j = anchor + delta;
+    if (j < i + 7 || j >= ops.length) return;
+    const words = initial.slice();
+    while (move(j, words)) j++;
+    if (at(j) !== "ret" || words[0] === undefined || words[1] === undefined) {
+      return;
+    }
+    const value = literal(words[0], words[1], r2);
+    if (value === undefined) return;
+    values.push(value);
+  }
+  return values;
+}
+
 // Evaluate the straight-line ARM64 select tree once over the complete
 // finite tag domain. Each vector holds one register's bits for every case.
 // Preserve the two String halves independently until the final pair store.
@@ -102,21 +181,17 @@ export function swiftEnumValues(
       loaded = true;
       regs.set(dst, tags);
     } else if (
-      (mnemonic === "mov" || mnemonic === "adrp" && bank === "x") &&
-      /^-?(?:0x[\da-f]+|\d+)$/.test(rest)
+      mnemonic === "mov" || mnemonic === "movk" ||
+      mnemonic === "adrp" && bank === "x"
     ) {
-      // aoj's JSON number for a 64-bit immediate can already be rounded.
-      const word = rest.startsWith("-") ? -BigInt(rest.slice(1)) : BigInt(rest);
-      write(tags.map(() => word));
-    } else if (mnemonic === "movk") {
-      const part = rest.match(/^(0x[\da-f]+|\d+)(?:, lsl (16|32|48))?$/);
       const old = regs.get(dst);
-      if (!part || !old || Number(part[1]) > 65535) return;
-      const shift = BigInt(part[2] ?? "0");
-      if (shift >= width) return;
-      write(
-        old.map((v) => (v & ~(65535n << shift)) | (BigInt(part[1]) << shift)),
-      );
+      const words: bigint[] = [];
+      for (let j = 0; j < count; j++) {
+        const word = constantWord(mnemonic, rest, width, old?.[j]);
+        if (word === undefined) return;
+        words.push(word);
+      }
+      regs.set(dst, words);
     } else if (
       mnemonic === "cmp" && regs.get(dst) === tags &&
       /^(?:0x[\da-f]+|\d+)$/.test(rest)
@@ -172,10 +247,14 @@ export function swiftEnumGetterBody(
   cases: string[],
   address: number,
   r2: Radare2Interface,
+  entry: "witness" | "stringHelper" = "witness",
 ): ReturnNode | SwitchNode | undefined {
+  if (!cases.length || cases.length > 64 || address % 4) return;
   const ops = r2.getOpsAt?.(address, 128);
-  if (!ops?.length || ops[0].addr !== address) return;
-  const values = swiftEnumValues(ops, cases.length, result.name, r2);
+  if (!ops?.length || ops.length > 128 || ops[0].addr !== address) return;
+  const values = entry === "stringHelper"
+    ? byteSwitch(ops, cases.length, r2)
+    : swiftEnumValues(ops, cases.length, result.name, r2);
   if (
     !values || new Set(cases).size !== cases.length ||
     cases.some((c) => !/^[_A-Za-z]\w*$/.test(c))

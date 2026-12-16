@@ -127,3 +127,90 @@ host.readReadOnlyBytes = (a, n) =>
 if (swiftEnumValues(large, 1, "String", host)?.[0] !== text) {
   throw Error("static ASCII literal");
 }
+
+const wrapper = [
+  "stp x20, x19, [sp, -0x20]!",
+  "stp x29, x30, [sp, 0x10]",
+  "add x29, sp, 0x10",
+  "mov x19, x8",
+  "ldrb w0, [x20]",
+  "bl 0x2000",
+  "stp x0, x1, [x19]",
+  "ldp x29, x30, [sp, 0x10]",
+  "ldp x20, x19, [sp], 0x20",
+  "ret",
+];
+function helperGetter(code: string[], offsets?: number[], frame = wrapper) {
+  const prop = new FunctionNode([0x1000, 0x1028], ir.name, {
+    name: ir.name,
+    kind: TypeKind.Function,
+    parameters: [],
+    returnType: { name: "int" },
+  }, new BlockNode([0x1000, 0x1028]));
+  prop.swiftWitnesses = ["rawValue"];
+  const machine = {
+    ...host,
+    getSwiftWitnesses: () => host.getSwiftWitnesses!(ir.addr).slice(1),
+    getOpsAt: (at: number, n: number) =>
+      ops(at === ir.addr ? frame : code).slice(0, n).map((op, i) => ({
+        ...op,
+        addr: at + 4 * i,
+        ...(op.mnemonic === "bl" ? { type: "call", jump: 0x2000 } : {}),
+      })),
+    readReadOnlyBytes: (at: number, n: number) =>
+      at === 0x8007 && n === 2 ? offsets : undefined,
+  };
+  if (!recoverSwiftWitnessGetter(prop, ir, machine)) return "";
+  return new SwiftCodeGenerator().generateFunction(prop);
+}
+const dispatch = [
+  "mov x8, x0",
+  "mov x1, -0x1e00000000000000",
+  "mov w0, 0x6261",
+  "and x8, x8, 0xff",
+  "adrp x9, 0x8000",
+  "add x9, x9, 7",
+  "adr x10, 0x2024",
+  "ldrb w11, [x9, x8]",
+  "add x10, x10, x11, lsl 2",
+  "br x10",
+  "movk w0, 0x6463",
+  "ret",
+];
+// The first tag enters the shared ret. The second keeps the length word.
+const mapped = helperGetter(dispatch, [2, 1]);
+if (!/case \.red:\s+return "ab"\s+case \.green:\s+return "cd"/.test(mapped)) {
+  throw Error("wrong byte offsets " + mapped);
+}
+for (const bytes of [undefined, [1], [1, 0], [1, 255]]) {
+  if (helperGetter(dispatch, bytes)) throw Error("bad table " + bytes);
+}
+for (
+  const [i, replacement] of [
+    [0, "mov x8, x1"],
+    [3, "and x8, x8, 0xf"],
+    [6, "adr x10, 0x2025"],
+    [7, "ldrb w11, [x8, x9]"],
+    [8, "add x10, x10, x11, lsl 1"],
+    [9, "br x9"],
+    [10, "str x0, [x20]"],
+    [11, "b 0x2000"],
+  ] as const
+) {
+  if (helperGetter(dispatch.with(i, replacement), [2, 1])) {
+    throw Error(replacement);
+  }
+}
+for (
+  const [i, replacement] of [
+    [3, "mov x19, x9"],
+    [4, "ldrb w0, [x21]"],
+    [5, "blr x10"],
+    [6, "stp x1, x0, [x19]"],
+    [9, "b 0x4000"],
+  ] as const
+) {
+  if (helperGetter(dispatch, [2, 1], wrapper.with(i, replacement))) {
+    throw Error(replacement);
+  }
+}
