@@ -242,12 +242,13 @@ export class Structurer {
     }
 
     // Build function signature
-    const sig = this.buildFunctionSignature(irf, customFrame);
-    const outputLanguage = (GlobalConfig.getString("lang") || "C")
-      .toLowerCase();
+    const outputLanguage = (this.options.sourceLanguage ||
+      GlobalConfig.getString("lang") || "C").toLowerCase();
+    const swift = outputLanguage === "swift";
+    const sig = this.buildFunctionSignature(irf, customFrame, swift);
     // An imported requirement can identify a stripped implementation.
     // Keep user names and existing Swift symbols authoritative.
-    const witnesses = outputLanguage === "swift" &&
+    const witnesses = swift &&
         /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(irf.name) &&
         !this.r2?.getMangledName?.(irf.addr)
       ? this.r2?.getSwiftWitnesses?.(irf.addr) ?? []
@@ -348,7 +349,7 @@ export class Structurer {
     sig.returnRegisterWriteWidth = this.returnRegisterWriteWidth(
       this.currentFunctionReturnStorage,
     );
-    if (outputLanguage === "swift") {
+    if (swift) {
       const names = this.r2?.getMangledNames?.(irf.addr);
       if (names && names.length > 1) fnNode.symbolAliases = names;
       if (witnesses.length) {
@@ -396,7 +397,6 @@ export class Structurer {
     const layout = entryIndex > 0
       ? [...sorted.slice(entryIndex), ...sorted.slice(0, entryIndex)]
       : sorted;
-    const swift = outputLanguage === "swift";
     // A three-way join can end multiple nested arms at once. Use the CFG
     // when execution continues past it. Keep terminal joins on the normal
     // path so return-tail inlining can expose distinct per-arm results.
@@ -791,9 +791,7 @@ export class Structurer {
     if (this.selfClassFieldsFor(irf.addr)) {
       this.resolveSwiftStateSetters(reduced);
     }
-    if (
-      (GlobalConfig.getString("lang") || "C").toLowerCase() === "swift"
-    ) {
+    if (swift) {
       this.astFixup.foldSwiftSmallStringArgs(reduced);
       this.trace("foldSwiftSmallStringArgs", reduced);
     }
@@ -935,6 +933,7 @@ export class Structurer {
   private buildFunctionSignature(
     irf: IRFunction,
     customFrame: boolean,
+    swift: boolean,
   ): FunctionType {
     const sig: FunctionType = {
       kind: TypeKind.Function,
@@ -959,8 +958,7 @@ export class Structurer {
     // maps cleanly — and parameter types when the decoded arity matches the
     // recovered args (a Swift String spans two registers, so a mismatch is
     // left alone rather than rendered wrong). Only for the Swift backend.
-    const lang = (GlobalConfig.getString("lang") || "C").toLowerCase();
-    if (lang === "swift") {
+    if (swift) {
       const mangled = this.r2?.getMangledName?.(irf.addr);
       const decoded = decodeFunctionSignature(mangled);
       const typed = this.applySwiftSymbolSignature(sig, mangled, irf);

@@ -184,10 +184,10 @@ check(
 );
 // The engine used to normalize Boolean selects only on the symbol path.
 // Model the structured output of an ARM64 equality select at the AST hook.
-function selected(ret?: TypeInfo) {
+function selected(ret?: TypeInfo, lang = "swift") {
   const fn = new IRFunction("sym.func.100", 0x100, ret);
   fn.addInstruction(new IRInstruction(0x100, 0x104, IROpcode.Ret), 0x100);
-  const result = decompileFunction(fn, client, "swift", {
+  const result = decompileFunction(fn, client, lang, {
     ast({ ast }) {
       const r = ast.addrRange;
       const eq = new BinaryExpr(
@@ -204,6 +204,9 @@ function selected(ret?: TypeInfo) {
       ];
     },
   });
+  if (lang === "c") {
+    check(!result.ast.swiftWitnesses, "Swift witness in explicit C");
+  }
   return result.renderer.generateFunction(result.ast);
 }
 check(
@@ -214,5 +217,10 @@ check(
   selected(TypeInfo.integer(32)).includes("? 1 : 0"),
   "integer return changed",
 );
+selected(undefined, "c");
 GlobalConfig.set("lang", "c");
 check(!render("sym.func.100").includes("Witness for"), "non-Swift backend");
+check(
+  selected().includes("return (a == b)"),
+  "explicit Swift language ignored",
+);
