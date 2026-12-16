@@ -116,6 +116,8 @@ When mapping registers to values (e.g., for conditional select):
 
 - Compare [Digues](doc/swift-digues.md) source with fresh `pdq` output from
   matching symbolized and stripped builds. Set `pdqe.lang=swift` first.
+- Check ADI's existing Release and Debug builds with
+  `test/scripts/check-swift-adi.ts`. Resolve addresses from each binary.
 - Check `agfj`, `afsj` and `aeafj` against the instructions. If radare2 invents
   an argument, fix it there.
 - Trace integer and floating-point registers separately. Verify `x8` result
@@ -124,7 +126,7 @@ When mapping registers to values (e.g., for conditional select):
 - Several types can share one witness. Check all aliases before naming it.
   Forward arguments only through verified thunks.
 - Run `make test FILTER=swift`. Test recovered Swift against the source on edge
-  cases. Keep CI tests independent of the local Digues files.
+  cases. Keep CI tests independent of local Digues and ADI files.
 
 ### Debugging Tips
 
