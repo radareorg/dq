@@ -15,6 +15,8 @@ The [seventh comparison](swift-digues-witnesses.md) checks stripped
 protocol metadata, tests 19 equality wrappers and traces getter results.
 The [eighth comparison](swift-digues-getters.md) follows 100 getter records
 to 45 bodies and checks recovered enum properties, copies and String calls.
+The [ninth comparison](swift-digues-adi.md) checks jump tables and forwarded
+getters in Digues and tests both Release and Debug builds of ADI.
 
 ## Results after the fixes
 
