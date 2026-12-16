@@ -13,7 +13,8 @@ import type {
 } from "../r2/RadareInterface.ts";
 import { swiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftEnumCases } from "./SwiftLayout.ts";
-import { swiftEnumGetterBody } from "./SwiftEnumGetter.ts";
+import { swiftEnumGetterBody, swiftEnumReturns } from "./SwiftEnumGetter.ts";
+import { swiftLiteralGetterValues } from "./SwiftLiteralGetter.ts";
 import { swiftValueWitnessField } from "./SwiftRuntime.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { transparentThunkTarget } from "../analysis/Thunk.ts";
@@ -291,6 +292,18 @@ export function recoverSwiftWitnessGetter(
       type === "String" && ops[0].mnemonic === "stp" && witnesses.length === 1
     ) {
       body = stringCallGetter(fn, r2, ops[0].addr, owner, member, result);
+    } else if (
+      type === "String" && ops[0].mnemonic === "sub" && witnesses.length === 1
+    ) {
+      const cases = swiftEnumCases(r2.getClassFacts?.() ?? [], owner);
+      if (!cases) return false;
+      const values = swiftLiteralGetterValues(
+        r2,
+        ops[0].addr,
+        cases.length,
+        importedCall,
+      );
+      if (values) body = swiftEnumReturns(fn, result, cases, values);
     } else if (/^(?:ldrb|mov|adrp)$/.test(ops[0].mnemonic ?? "")) {
       const cases = swiftEnumCases(r2.getClassFacts?.() ?? [], owner);
       if (cases) body = swiftEnumGetterBody(fn, result, cases, ops[0].addr, r2);

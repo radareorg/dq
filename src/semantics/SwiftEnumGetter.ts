@@ -13,6 +13,7 @@ import type {
   Radare2Interface,
 } from "../r2/RadareInterface.ts";
 import { decodeSwiftSmallString } from "./SwiftABI.ts";
+import { swiftASCIILiteral } from "./SwiftLiteralGetter.ts";
 
 function literal(lo: bigint, hi: bigint, r2: Radare2Interface) {
   const small = decodeSwiftSmallString(lo, hi);
@@ -22,13 +23,7 @@ function literal(lo: bigint, hi: bigint, r2: Radare2Interface) {
   if ((lo >> 48n) !== 0xd000n || (hi >> 63n) !== 1n) return;
   const length = Number(BigInt.asUintN(48, lo));
   const address = Number(BigInt.asUintN(63, hi)) + 32;
-  if (length < 16 || length > 1024 || !Number.isSafeInteger(address)) return;
-  const bytes = r2.readReadOnlyBytes?.(address, length + 1);
-  if (
-    !bytes || bytes.length !== length + 1 || bytes[length] !== 0 ||
-    bytes.some((b) => b < 0 || b > 127)
-  ) return;
-  return String.fromCharCode(...bytes.slice(0, length));
+  if (length >= 16) return swiftASCIILiteral(r2, address, length);
 }
 
 function table(r2: Radare2Interface, address: bigint, count: number) {
@@ -315,8 +310,18 @@ export function swiftEnumGetterBody(
   const ops = r2.getOpsAt?.(address, 128);
   if (!ops?.length || ops.length > 128 || ops[0].addr !== address) return;
   const values = swiftEnumValues(ops, cases.length, result.name, r2, entry);
+  if (values) return swiftEnumReturns(fn, result, cases, values);
+}
+
+export function swiftEnumReturns(
+  fn: FunctionNode,
+  result: TypeInfo,
+  cases: string[],
+  values: (string | number)[],
+): ReturnNode | SwitchNode | undefined {
   if (
-    !values || new Set(cases).size !== cases.length ||
+    !cases.length || values.length !== cases.length ||
+    new Set(cases).size !== cases.length ||
     cases.some((c) => !/^[_A-Za-z]\w*$/.test(c))
   ) return;
   const range = fn.addrRange;
