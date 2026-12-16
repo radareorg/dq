@@ -18,6 +18,7 @@ function recover({
   names = [] as string[],
   self = "x20",
   payload = false,
+  relocation = "$s10Foundation4UUIDVMa",
 } = {}) {
   const ir = new IRFunction("sym.func.1000", 0x1000);
   ir.createBlock(ir.addr);
@@ -30,15 +31,34 @@ function recover({
   }, new BlockNode([0x1000, 0x1004]));
   fn.swiftWitnesses = ["A.S", "A.T"];
   const host = {
-    getOpsAt: (at: number) =>
-      (at === 0x1000 ? ["b 0x2000"] : code).map((opcode, i) => ({
-        opcode,
-        addr: at + 4 * i,
-        size: 4,
-        mnemonic: opcode.split(" ")[0],
-        jump: at === 0x1000 ? next : 0x3000,
-        type: opcode.startsWith("b ") ? "jmp" : "other",
+    getRegisterProfile: () => ({
+      alias_info: [{ role_str: "PC", reg: "pc" }],
+      reg_info: ["pc", "x16"].map((name, i) => ({
+        name,
+        size: 64,
+        offset: i * 64,
+        type_str: "gpr",
       })),
+    }),
+    getRelocNameAt: (slot: number) => slot === 0x5010 ? relocation : undefined,
+    getOpsAt: (at: number, n: number) =>
+      at === 0x3000
+        ? [
+          { addr: at, size: 4, type: "lea", esil: "20480,x16,=" },
+          { addr: at + 4, size: 4, type: "load", esil: "16,x16,+,[8],x16,=" },
+          { addr: at + 8, size: 4, type: "rjmp", esil: "x16,pc,:=" },
+        ]
+        : (at === 0x1000 ? ["b 0x2000"] : code).slice(0, n).map((
+          opcode,
+          i,
+        ) => ({
+          opcode,
+          addr: at + 4 * i,
+          size: 4,
+          mnemonic: opcode.split(" ")[0],
+          jump: at === 0x1000 ? next : 0x3000,
+          type: opcode.startsWith("b ") ? "jmp" : "other",
+        })),
     getFunctionSignature: () => sig,
     getMangledNames: () => names,
     getNameAt: () => retain,
@@ -103,3 +123,42 @@ for (
     nonWitness: { names: ["_$s1A1aSiyF"] },
   })
 ) if (recover(bad)) throw Error("unexpected getter for " + reason);
+const frame = [
+  "stp x20, x19, [sp, -0x20]!",
+  "stp x29, x30, [sp, 0x10]",
+  "add x29, sp, 0x10",
+  "mov x19, x8",
+];
+const restore = ["ldp x29, x30, [sp, 0x10]", "ldp x20, x19, [sp], 0x20"];
+const uuid = {
+  type: "UUID",
+  code: [
+    ...frame,
+    "mov x0, 0",
+    "bl 0x3000",
+    "mov x2, x0",
+    "ldur x8, [x0, -8]",
+    "ldr x3, [x8, 0x10]",
+    "mov x0, x19",
+    "mov x1, x20",
+    ...restore,
+    "br x3",
+  ],
+  names: ["_$s1A1SVs12IdentifiableAAsADP2id2IDQzvgTWTm"],
+};
+if (!recover(uuid).includes("UnsafePointer<UUID>) -> UUID")) {
+  throw Error("missing UUID copy");
+}
+if (recover({ ...uuid, relocation: "$s10Foundation4DateVMa" })) {
+  throw Error("wrong accessor");
+}
+for (
+  const [i, opcode] of [[3, "mov x19, x7"], [8, "ldr x3, [x8, 0x20]"], [
+    10,
+    "mov x1, x19",
+  ]] as const
+) {
+  const code = uuid.code.slice();
+  code[i] = opcode;
+  if (recover({ ...uuid, code })) throw Error("invalid UUID copy " + opcode);
+}

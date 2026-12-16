@@ -14,6 +14,9 @@ import type {
 import { swiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftEnumCases } from "./SwiftLayout.ts";
 import { liftSwiftEnumGetter } from "./SwiftEnumGetter.ts";
+import { swiftValueWitnessField } from "./SwiftRuntime.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
+import { transparentThunkTarget } from "../analysis/Thunk.ts";
 
 // Merged implementations can have another single-instruction wrapper in
 // front of the actual getter. Never skip register shuffles, calls or tests.
@@ -70,6 +73,64 @@ function copySource(
   if (type === "Self" && width === "b") return "Self";
 }
 
+// An unanalyzed Mach-O stub may have no symbol or function yet. Prove the
+// three instructions only load a relocation and branch through it.
+function importedCall(r2: Radare2Interface, call: InstructionInfo) {
+  const addr = call.jump;
+  if (call.mnemonic !== "bl" || !addr) return;
+  const ops = r2.getOpsAt?.(addr, 3);
+  if (
+    !ops || ops.length !== 3 ||
+    ops.some((o, i) => o.addr !== addr + 4 * i || o.size !== 4)
+  ) return;
+  const target = transparentThunkTarget({
+    blocks: [{ addr, ops, size: 12, succs: [] }],
+  }, ArchModel.fromRadare2(r2));
+  if (target && "slot" in target) {
+    return r2.getRelocNameAt?.(target.slot)?.replace(/^(?:reloc\.)?_?/, "");
+  }
+}
+
+// Match a complete balanced frame saving the result pointer across a
+// call. The epilogue may return or tail-call a runtime witness.
+function savedGetter(
+  r2: Radare2Interface,
+  at: number,
+  count: number,
+  end: string,
+) {
+  const ops = r2.getOpsAt?.(at, count);
+  if (
+    !ops || ops.length !== count ||
+    ops.some((o, i) => o.addr !== at + i * 4 || o.size !== 4)
+  ) return;
+  if (
+    ops[0].opcode !== "stp x20, x19, [sp, -0x20]!" ||
+    ops[1].opcode !== "stp x29, x30, [sp, 0x10]" ||
+    ops[2].opcode !== "add x29, sp, 0x10" ||
+    ops[3].opcode !== "mov x19, x8" ||
+    ops.at(-3)?.opcode !== "ldp x29, x30, [sp, 0x10]" ||
+    ops.at(-2)?.opcode !== "ldp x20, x19, [sp], 0x20" ||
+    ops.at(-1)?.opcode !== end
+  ) return;
+  return ops.slice(4, -3);
+}
+
+function copiesUUID(r2: Radare2Interface, at: number): boolean {
+  const body = savedGetter(r2, at, 14, "br x3");
+  if (!body) return false;
+  const [request, accessor, metadata, table, method, destination, source] =
+    body;
+  const load = method.opcode?.match(/^ldr x3, \[x8, (0x[\da-f]+|\d+)\]$/);
+  return !!load &&
+    swiftValueWitnessField(Number(load[1])) === "initializeWithCopy" &&
+    request.opcode === "mov x0, 0" && metadata.opcode === "mov x2, x0" &&
+    table.opcode === "ldur x8, [x0, -8]" &&
+    destination.opcode === "mov x0, x19" &&
+    source.opcode === "mov x1, x20" &&
+    importedCall(r2, accessor) === "$s10Foundation4UUIDVMa";
+}
+
 /** Lift complete ARM64 getter bodies only after proving the indirect result. */
 export function recoverSwiftWitnessGetter(
   fn: FunctionNode,
@@ -87,7 +148,7 @@ export function recoverSwiftWitnessGetter(
   const aliases = r2.getMangledNames?.(ir.addr) ?? [];
   if (aliases.length) {
     for (const alias of aliases) {
-      if (!alias.endsWith("vgTW")) return false;
+      if (!/vgTW(?:Tm)?$/.test(alias)) return false;
       const symbol = swiftSymbolInfo(alias);
       if (
         symbol?.kind !== "getter" ||
@@ -118,7 +179,10 @@ export function recoverSwiftWitnessGetter(
 
   const ops = getterBody(r2, ir.addr);
   if (!ops) return false;
-  const source = copySource(ops, type, r2);
+  const source =
+    type === "UUID" && ops[0].mnemonic === "stp" && copiesUUID(r2, ops[0].addr)
+      ? "UUID"
+      : copySource(ops, type, r2);
   if (!source) {
     const owner = witnesses[0].owner;
     if (
@@ -150,7 +214,15 @@ export function recoverSwiftWitnessGetter(
   );
   const result = new TypeInfo(
     identity ? "T" : type,
-    identity ? 8 : type === "String" ? 128 : type === "UInt16" ? 16 : 64,
+    identity
+      ? 8
+      : type === "String"
+      ? 128
+      : type === "UUID"
+      ? 0
+      : type === "UInt16"
+      ? 16
+      : 64,
   );
   const value = new VarRefExpr(range, "value", input);
   let expr: ExprNode = identity
