@@ -2450,10 +2450,13 @@ export class Radare2Client implements Radare2Interface {
   }
 
   private cPlusPlusLookupKey(name: string): string {
-    return name
-      .replace(/^(?:sym\.imp\.|sym\.|dbg\.|imp\.)/, "")
-      .replace(/[^A-Za-z0-9]/g, "")
-      .toLowerCase();
+    const plain = name.replace(/^(?:sym\.imp\.|sym\.|dbg\.|imp\.)/, "");
+    // Punctuation identifies overloaded operators. Removing it maps
+    // operator==, operator= and operator!= to the same method.
+    if (/\boperator\s*[^\w\s]/.test(plain)) {
+      return plain.replace(/\s+/g, "");
+    }
+    return plain.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
   }
 
   private cPlusPlusSymbols(): Map<number, any> {

@@ -106,6 +106,18 @@ const commands: string[] = [];
     if (key === "isj") {
       return JSON.stringify([
         {
+          vaddr: 0x1600,
+          classname: "Point",
+          rawname: "__ZN5PointaSERKS_",
+          demname: "Point::operator=(Point const&)",
+        },
+        {
+          vaddr: 0x1610,
+          classname: "Point",
+          rawname: "__ZNK5PointeqERKS_",
+          demname: "Point::operator==(Point const&) const",
+        },
+        {
           vaddr: 0x1500,
           name: "_$s6Digues9NightRuleV7isNight6minuteSbSi_tF",
           demname: "Digues.NightRule.isNight(minute: Swift.Int) -> Swift.Bool",
@@ -170,6 +182,12 @@ assert(
   "Swift symbols with a class are not C++ functions",
   client.getCPlusPlusFunctionAt(0x1500) === undefined &&
     client.findCPlusPlusFunction("Digues.NightRule.isNight") === undefined,
+);
+assert(
+  "operator names from a forwarding stub keep their exact punctuation",
+  client.findCPlusPlusFunction("sym.Point::operator==")?.addr === 0x1610 &&
+    client.findCPlusPlusFunction("Point::operator=")?.addr === 0x1600 &&
+    client.findCPlusPlusFunction("Point::operator!=") === undefined,
 );
 const allocation = client.getCPlusPlusFunctionAt(0x1400);
 assert(
