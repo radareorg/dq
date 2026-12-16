@@ -50,6 +50,31 @@ export interface AnalyzedBlockInfo {
   switchop?: RawSwitchInfo;
 }
 
+/** Function signature from afsj with facts supplied by language adapters. */
+export interface AnalyzedSignature {
+  name?: string;
+  ret?: string | null;
+  return?: string | null;
+  argc?: number;
+  args?: SignatureArgument[];
+  reflowExactSignature?: boolean;
+  reflowNativeSourceSignature?: boolean;
+  reflowReturnRegister?: string;
+  reflowDisplayName?: string;
+  reflowJavaScriptVm?: string;
+  reflowAsync?: boolean;
+  reflowGenerator?: boolean;
+  reflowCSharpSignature?: string;
+  reflowCPlusPlusFunction?: string;
+  reflowCPlusPlusInstance?: boolean;
+}
+
+export interface SignatureArgument {
+  name?: string;
+  cc?: string;
+  type?: unknown;
+}
+
 /** C prototype written back to radare2, without inferred display overlays. */
 export interface ExportedFunctionSignature {
   name: string;
@@ -363,7 +388,7 @@ export interface Radare2Interface {
   /**
    * Read a function's existing signature (`afsj @ addr`), without inference.
    */
-  getFunctionSignature?(addr: number): any;
+  getFunctionSignature?(addr: number): AnalyzedSignature | null | undefined;
 
   /** Recover the descriptor-backed JNI method fact for a native address. */
   getJNINativeMethodFact?(addr: number): JNINativeMethodFact | undefined;

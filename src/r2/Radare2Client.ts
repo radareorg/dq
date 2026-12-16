@@ -96,6 +96,7 @@ import {
 import {
   type AnalyzedBlockInfo,
   type AnalyzedFunctionInfo,
+  type AnalyzedSignature,
   type DisassemblyLine,
   ExceptionHandlerInfo,
   type ExportedFunctionSignature,
@@ -106,6 +107,7 @@ import {
   InstructionInfo,
   JNINativeMethodFact,
   Radare2Interface,
+  type SignatureArgument,
   type SyscallConvention,
   type SyscallInfo,
 } from "./RadareInterface.ts";
@@ -532,7 +534,9 @@ export class Radare2Client implements Radare2Interface {
     return [...calls];
   }
 
-  private rawFunctionSignature(addr: number): any {
+  private rawFunctionSignature(
+    addr: number,
+  ): AnalyzedSignature | null | undefined {
     if (!isAddress(addr)) return null;
     const cache = this.cache.rawSignatures;
     if (!cache.has(addr)) {
@@ -1476,10 +1480,10 @@ export class Radare2Client implements Radare2Interface {
    * Fetch a function's signature via `afsj @ addr` (return type + typed args).
    * Missing analysis stays missing; querying a signature never runs inference.
    */
-  getFunctionSignature(addr: number): any {
+  getFunctionSignature(addr: number): AnalyzedSignature | null {
     if (!isAddress(addr)) return null;
     const cache = this.cache.signatureCache;
-    if (cache.has(addr)) return cache.get(addr);
+    if (cache.has(addr)) return cache.get(addr)!;
 
     this.log.info(`Fetching signature @0x${addr.toString(16)}: afsj`);
     const sig = this.rawFunctionSignature(addr);
@@ -1614,7 +1618,10 @@ export class Radare2Client implements Radare2Interface {
    * remaining slots become JavaScript parameters. They deliberately carry no
    * `cc` storage: LoadParam addresses a call frame, not an HBC register.
    */
-  private overlayHermesFunctionSignature(addr: number, signature: any): any {
+  private overlayHermesFunctionSignature(
+    addr: number,
+    signature: AnalyzedSignature | null,
+  ): AnalyzedSignature | null {
     if (this.cache.hermesBinary === undefined) {
       const info = this.cmdJson("ij") || {};
       const arch = String(info?.bin?.arch || "");
@@ -1679,7 +1686,10 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Replace C ABI guesses with the canonical CLR method signature. */
-  private overlayCSharpFunctionSignature(addr: number, signature: any): any {
+  private overlayCSharpFunctionSignature(
+    addr: number,
+    signature: AnalyzedSignature | null,
+  ): AnalyzedSignature | null {
     const raw = this.getCSharpMethodAt(addr);
     const method = parseCSharpMethodSignature(raw);
     if (!method) return signature;
@@ -1697,7 +1707,7 @@ export class Radare2Client implements Radare2Interface {
       return placed ? registers![gpr++] : `a${slot}`;
     };
     let slot = 0;
-    const args: any[] = [];
+    const args: SignatureArgument[] = [];
     if (method.isInstance) {
       args.push({
         name: "this",
@@ -1727,9 +1737,9 @@ export class Radare2Client implements Radare2Interface {
   /** Replace ABI-width guesses with demangler-backed C++ parameter types. */
   private overlayCPlusPlusFunctionSignature(
     addr: number,
-    signature: any,
+    signature: AnalyzedSignature | null,
     includeLocations = true,
-  ): any {
+  ): AnalyzedSignature | null {
     if (!/^(?:c\+\+|cpp|cxx)$/i.test(this.getBinLang())) {
       return signature;
     }
@@ -1743,9 +1753,13 @@ export class Radare2Client implements Radare2Interface {
     const instance = !!method.owner && !method.isStatic &&
       (method.isConstructor || method.isDestructor || method.isConst ||
         method.isVirtual || oldArgs.length > method.parameterTypes.length);
-    const args: any[] = [];
+    const args: SignatureArgument[] = [];
     let slot = 0;
-    const located = (index: number, name: string, type: string): any => {
+    const located = (
+      index: number,
+      name: string,
+      type: string,
+    ): SignatureArgument => {
       const old = oldArgs[index];
       const cc = typeof old?.cc === "string" ? old.cc : registers[index];
       return cc ? { name, type, cc } : { name, type };
@@ -1780,7 +1794,10 @@ export class Radare2Client implements Radare2Interface {
     };
   }
 
-  private overlayJNIFunctionSignature(addr: number, signature: any): any {
+  private overlayJNIFunctionSignature(
+    addr: number,
+    signature: AnalyzedSignature | null,
+  ): AnalyzedSignature | null {
     const fact = this.getJNINativeMethodFact(addr);
     if (fact) {
       const prototype = jniNativeMethodPrototype(
@@ -1836,10 +1853,10 @@ export class Radare2Client implements Radare2Interface {
 
   private signatureFromJNIPrototype(
     addr: number,
-    prototype: { name: string; ret: string; args: any[] },
-    existing: any,
+    prototype: ExportedFunctionSignature,
+    existing: AnalyzedSignature | null,
     name?: string,
-  ): any {
+  ): AnalyzedSignature {
     const regs = this.getCallConventionRegs(addr)?.args || [];
     const oldArgs = Array.isArray(existing?.args) ? existing.args : [];
     const locations = this.jniArgumentLocations(prototype.args, regs);
@@ -1852,9 +1869,7 @@ export class Radare2Client implements Radare2Interface {
       const cc = locations[index] ||
         (!hasAuthoritativeAArch64Locations ? oldArgs[index]?.cc : undefined);
       const existingArg = cc
-        ? oldArgs.find((candidate: any) =>
-          this.sameABIRegister(candidate?.cc, cc)
-        )
+        ? oldArgs.find((candidate) => this.sameABIRegister(candidate?.cc, cc))
         : oldArgs[index];
       const existingName = String(existingArg?.name || "");
       const name = existingName && !this.isAutoArgumentName(existingName)
@@ -1878,7 +1893,7 @@ export class Radare2Client implements Radare2Interface {
 
   private preserveKnownJNIReceiver(
     prototypeArgs: Array<{ name: string; type: string }>,
-    existing: any,
+    existing: AnalyzedSignature | null,
     receiverType: string | undefined,
     addr: number,
   ): void {
@@ -1886,16 +1901,14 @@ export class Radare2Client implements Radare2Interface {
     const receiverRegister = this.getCallConventionRegs(addr)?.args?.[1];
     const oldArgs = Array.isArray(existing?.args) ? existing.args : [];
     const oldReceiver = receiverRegister
-      ? oldArgs.find((arg: any) =>
-        this.sameABIRegister(arg?.cc, receiverRegister)
-      )
+      ? oldArgs.find((arg) => this.sameABIRegister(arg?.cc, receiverRegister))
       : oldArgs[1];
     const oldType = String(oldReceiver?.type || "").replace(/\s/g, "");
     if (!/(?:^|_)jclass\*?$/.test(oldType) && oldType !== "jclass") return;
     prototypeArgs[1] = {
       name: this.isAutoArgumentName(String(oldReceiver?.name || ""))
         ? "clazz"
-        : String(oldReceiver.name),
+        : String(oldReceiver?.name),
       type: "jclass",
     };
   }
@@ -1949,14 +1962,14 @@ export class Radare2Client implements Radare2Interface {
    */
   private overlayJavaNativeBaseSignature(
     addr: number,
-    existing: any,
+    existing: AnalyzedSignature | null,
     name: string,
-  ): any {
-    const oldArgs: any[] = Array.isArray(existing?.args) ? existing.args : [];
+  ): AnalyzedSignature {
+    const oldArgs = Array.isArray(existing?.args) ? existing.args : [];
     const regs = this.getCallConventionRegs(addr)?.args || [];
     const mandatoryRegs = regs.slice(0, 2);
     const existingReceiver = regs[1]
-      ? oldArgs.find((arg: any) => this.sameABIRegister(arg?.cc, regs[1]))
+      ? oldArgs.find((arg) => this.sameABIRegister(arg?.cc, regs[1]))
       : oldArgs[1];
     const existingReceiverType = String(existingReceiver?.type || "")
       .replace(/\s/g, "");
@@ -1983,7 +1996,7 @@ export class Radare2Client implements Radare2Interface {
         this.sameABIRegister(arg?.cc, reg)
       );
     });
-    const args: any[] = [
+    const args: SignatureArgument[] = [
       { name: "env", type: "JNIEnv *", ...(regs[0] ? { cc: regs[0] } : {}) },
       {
         name: receiverName,
@@ -2878,8 +2891,8 @@ export class Radare2Client implements Radare2Interface {
         result = {
           ...result,
           name: cpp.qualifiedName,
-          return: signature.ret,
-          args: signature.args,
+          return: signature?.ret,
+          args: signature?.args,
         };
       }
     }

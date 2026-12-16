@@ -7,6 +7,7 @@ import type {
 } from "../semantics/CPlusPlusTypes.ts";
 import type {
   AnalyzedFunctionInfo,
+  AnalyzedSignature,
   ExceptionHandlerInfo,
   FunctionVariableInfo,
   JNINativeMethodFact,
@@ -80,7 +81,7 @@ class MetadataCache {
   functionSummaries = new Map<number, FunctionSummary | undefined>();
   thunkTargets = new Map<number, ThunkTarget | undefined>();
   pureEffectProbes = 0;
-  rawSignatures = new Map<number, any>();
+  rawSignatures = new Map<number, AnalyzedSignature | null>();
   binLang?: string;
   goFunctions?: Map<number, import("../semantics/Go.ts").GoFunctionFact>;
   goMetadata?: import("../semantics/GoMetadata.ts").GoMetadata | null;
@@ -93,7 +94,7 @@ class MetadataCache {
   exceptionHandlers?: ExceptionHandlerInfo[];
   exceptionHandlersByFunction?: Map<number, ExceptionHandlerInfo[]>;
   jniNativeMethodsByAddress?: Map<number, JNINativeMethodFact>;
-  signatureCache = new Map<number, any>();
+  signatureCache = new Map<number, AnalyzedSignature | null>();
   hermesBinary?: boolean;
   classFacts?: CPlusPlusClassFact[];
   cPlusPlusFunctions?: Map<number, CPlusPlusFunctionFact>;

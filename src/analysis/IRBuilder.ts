@@ -36,6 +36,7 @@ import { XtensaHardwareLoops } from "../semantics/XtensaLoops.ts";
 // -----------------------------------------------------------------------------
 
 import type {
+  AnalyzedSignature,
   FunctionInfo,
   InstructionInfo,
   Radare2Interface,
@@ -1152,7 +1153,9 @@ export class IRBuilder {
   }
 
   /** Parse afsj's return type; null leaves it available for inference. */
-  private returnTypeFromR2(signature: any): TypeInfo | undefined {
+  private returnTypeFromR2(
+    signature: AnalyzedSignature | null,
+  ): TypeInfo | undefined {
     const ret = typeof signature?.ret === "string" ? signature.ret.trim() : "";
     if (!ret) return undefined;
     return this.signatureTypeInfo(ret);
@@ -1186,7 +1189,10 @@ export class IRBuilder {
    * Rebuild the authoritative prefix in signature order and retain only
    * genuinely additional afvj arguments.
    */
-  private mergeSignatureArgTypes(fn: IRFunction, signature: any): void {
+  private mergeSignatureArgTypes(
+    fn: IRFunction,
+    signature: AnalyzedSignature | null,
+  ): void {
     const sigArgs = Array.isArray(signature?.args) ? signature.args : [];
     if (sigArgs.length === 0) {
       if (signature?.reflowExactSignature === true) fn.args.length = 0;
