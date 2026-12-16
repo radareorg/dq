@@ -13,6 +13,8 @@ The [sixth comparison](swift-digues-equality.md) covers 32 equality and
 hashing entry points, executes recovered Swift and counts shared witnesses.
 The [seventh comparison](swift-digues-witnesses.md) checks stripped
 protocol metadata, tests 19 equality wrappers and traces getter results.
+The [eighth comparison](swift-digues-getters.md) follows 100 getter records
+to 45 bodies and checks recovered enum properties, copies and String calls.
 
 ## Results after the fixes
 

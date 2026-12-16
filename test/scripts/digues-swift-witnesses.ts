@@ -130,6 +130,7 @@ export async function inspectWitnesses(
   symbolized: string,
   stripped: string,
   dir: string,
+  getters = false,
 ) {
   const raw = await output("r2", [
     "-NNq",
@@ -147,7 +148,11 @@ export async function inspectWitnesses(
     JSON.parse(line)
   );
   const imports = new Map<number, string>();
-  for (const { vaddr, name } of relocs) {
+  const rebases = new Map<number, number>();
+  for (const { vaddr, name, addend, type, ntype } of relocs) {
+    if (!name && type === "SET_64" && ntype === 0 && addend) {
+      rebases.set(vaddr, addend);
+    }
     if (name && !imports.has(vaddr)) imports.set(vaddr, name);
   }
   const bytes = await Deno.readFile(stripped);
@@ -158,6 +163,7 @@ export async function inspectWitnesses(
     () => classes,
     (at, n) => bytes.subarray(at - base, at - base + n),
     (slot) => imports.get(slot),
+    (slot) => rebases.get(slot),
   );
   const assoc = associatedTypes(
     view,
@@ -202,6 +208,7 @@ export async function inspectWitnesses(
   const report = [
     "address\towner\trequirement\tbranch\tApple path match\tr2dq path and labels match\tassociated result",
   ];
+  const getterTargets = new Map<number, string>();
   const wrappers = new Map<number, string>();
   let matched = 0, apple = 0, shared = 0, supported = 0;
   const results = new Map<number, Set<string>>();
@@ -213,7 +220,9 @@ export async function inspectWitnesses(
     if (witnesses.length > 1) shared++;
     const op = view.getUint32(at - base, true);
     const branch = op >>> 26 === 5 ? at + ((op << 6) >> 4) : undefined;
-    for (const { owner, member, requirement: r } of witnesses) {
+    for (
+      const { owner, member, requirement: r, associatedResult } of witnesses
+    ) {
       const path = r.path.join(".");
       const key = owner + "." + member + "|" + r.labels.join("_");
       const same = symbols.some((s) => s.key === key);
@@ -227,6 +236,16 @@ export async function inspectWitnesses(
       apple += Number(confirmed);
       const associated = assoc.get(owner + "." + path);
       if (associated) {
+        if (
+          getters &&
+          associatedResult !== (associated === owner ? "Self" : associated)
+        ) {
+          throw Error(
+            "Associated type mismatch for " + owner + "." + member +
+              " (use radare2 with irj addends)",
+          );
+        }
+        getterTargets.set(at, owner + "." + member);
         associatedRows++;
         const types = results.get(at) ?? new Set<string>();
         types.add(associated);
@@ -297,7 +316,9 @@ export async function inspectWitnesses(
   if (wrappers.size !== 19) {
     throw Error("Unexpected number of Digues equality wrappers");
   }
-  const targets = [...[...wrappers].sort(([a], [b]) => a - b), ...controls];
+  const targets = getters
+    ? [...getterTargets]
+    : [...[...wrappers].sort(([a], [b]) => a - b), ...controls];
   async function check(label: string, bodies: Map<number, string>) {
     let indirect = 0, named = 0, aliases = 0;
     for (const [at, body] of bodies) {

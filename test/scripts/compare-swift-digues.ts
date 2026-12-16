@@ -2,6 +2,7 @@
 import { checkDiguesResumes } from "./digues-swift-resumes.ts";
 import { checkEquality, witnessCounts } from "./digues-swift-equality.ts";
 import { inspectWitnesses } from "./digues-swift-witnesses.ts";
+import { checkGetters } from "./digues-swift-getters.ts";
 
 // Addresses and the __stubs interval below are specific to this release.
 const callTargets = [
@@ -170,12 +171,13 @@ const metadata = Deno.args[0] === "--metadata";
 const concurrency = Deno.args[0] === "--async";
 const equality = Deno.args[0] === "--equality";
 const witnesses = Deno.args[0] === "--witnesses";
-const paths = metadata || concurrency || equality || witnesses
+const getters = Deno.args[0] === "--getters";
+const paths = metadata || concurrency || equality || witnesses || getters
   ? Deno.args.slice(1)
   : Deno.args;
 if (paths.length !== 2) {
   throw Error(
-    "Usage: compare-swift-digues.ts [--metadata|--async|--equality|--witnesses] symbolized stripped",
+    "Usage: compare-swift-digues.ts [--metadata|--async|--equality|--witnesses|--getters] symbolized stripped",
   );
 }
 const [symbolized, stripped] = paths;
@@ -191,8 +193,8 @@ await verify(
 const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
 const dir = await Deno.makeTempDir({ prefix: "digues-swift-" });
 console.log("Swift listings in " + dir);
-const witnessRun = witnesses
-  ? await inspectWitnesses(symbolized, stripped, dir)
+const witnessRun = witnesses || getters
+  ? await inspectWitnesses(symbolized, stripped, dir, getters)
   : undefined;
 const targets = witnessRun?.targets ??
   (equality
@@ -237,7 +239,9 @@ async function compare(label: string, path: string, analyze: number[] = []) {
       /^BEGIN-(0x[\da-f]+)\n([\s\S]*?)^END-\1$/gm,
     )
   ) {
-    if (/\bfunc /.test(body)) bodies.set(Number(addr), body);
+    if (/\bfunc |^    var (?:id|rawValue): \w+ \{/m.test(body)) {
+      bodies.set(Number(addr), body);
+    }
   }
 
   const patterns = {
@@ -300,7 +304,8 @@ async function compare(label: string, path: string, analyze: number[] = []) {
     `TOTAL (${bodies.size} bodies, ${stubs.size} distinct decimal stubs)`,
   );
   if (equality && !analyze.length) await checkEquality(bodies, label, dir);
-  await witnessRun?.check(label, bodies);
+  if (getters) await checkGetters(label, bodies, dir);
+  else await witnessRun?.check(label, bodies);
   return [...stubs].sort((a, b) => a - b);
 }
 
