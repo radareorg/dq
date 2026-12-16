@@ -276,6 +276,7 @@ export class LoopSynthesizer {
         stmts,
         indices,
         loop,
+        ctx,
         shortcutBackedgeCycle,
       );
       if (bareTested && !loop.source.latchTested) {
@@ -861,16 +862,28 @@ export class LoopSynthesizer {
     stmts: AstNode[],
     indices: number[],
     loop: LoopFact,
+    ctx: LoopSynthContext,
     preserveCondition = false,
   ): AstNode[] {
     const bodyStmts: AstNode[] = [];
+    // A block laid out between two loop members can be an early exit.
+    // Once we extract the body its fallthrough must be explicit, or the
+    // side path is no longer reachable and tail pruning deletes it.
+    const sideExits = new Map<number, IRInstruction>();
+    for (const inst of ctx.currentInsts) {
+      if (
+        inst.opcode === IROpcode.CJmp && inst.jump !== undefined &&
+        inst.fail !== undefined &&
+        loop.blocks.has(inst.jump) && !loop.blocks.has(inst.fail)
+      ) sideExits.set(inst.addr, inst);
+    }
 
     const extraCondAddrs = new Set(
       (loop.source?.extraCondInsts ?? []).map((extra) => extra.inst.addr),
     );
     const conditionProducerAddr = (loop.condInst as any)
       .cilConditionProducerAddr;
-    for (const si of indices) {
+    for (const [position, si] of indices.entries()) {
       const s = stmts[si];
       const sa = s && (s as any).addrRange
         ? (s as any).addrRange[0]
@@ -889,7 +902,27 @@ export class LoopSynthesizer {
       if (loop.iterInst && sa === loop.iterInst.addr) continue;
       if (extraCondAddrs.has(sa)) continue;
 
-      bodyStmts.push(s);
+      const branch = sideExits.get(sa);
+      const next = indices[position + 1];
+      if (
+        branch?.fail !== undefined && s instanceof IfNode && !s.elseBlock &&
+        s.thenBlock.statements.length === 1 &&
+        s.thenBlock.statements[0] instanceof GotoNode &&
+        s.thenBlock.statements[0].target === branch.jump &&
+        stmts[si + 1]?.addrRange[0] === branch.fail &&
+        next !== undefined && next > si + 1
+      ) {
+        const exit = new GotoNode(s.addrRange, branch.fail);
+        if (stmts[next]?.addrRange[0] === branch.jump) {
+          bodyStmts.push(
+            new IfNode(
+              s.addrRange,
+              negateLoopCondition(s.condition as ExprNode),
+              new BlockNode(s.addrRange, [exit]),
+            ),
+          );
+        } else bodyStmts.push(s, exit);
+      } else bodyStmts.push(s);
     }
 
     return bodyStmts;

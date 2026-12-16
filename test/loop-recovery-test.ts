@@ -310,6 +310,55 @@ assert(
 );
 
 {
+  // The taken edge reaches the latch, but the fallthrough leaves the
+  // natural loop. Its return is physically between two loop blocks.
+  const side = cjmp(0x124, "ne", 0x130, 0x128);
+  const range: [number, number] = [0x124, 0x128];
+  const jump = new IfNode(
+    range,
+    new VarRefExpr(range, "ok"),
+    new BlockNode(range, [new GotoNode(range, 0x130)]),
+  );
+  const fail = new ReturnNode(
+    [0x128, 0x12c],
+    new ConstExpr([0x128, 0x12c], -1),
+  );
+  const list: AstNode[] = [
+    initNode,
+    printfNode,
+    jump,
+    fail,
+    iterNode,
+    new ReturnNode([0x140, 0x144], new ConstExpr([0x140, 0x144], 0)),
+  ];
+  const fact = functionFacts.loops[0];
+  const blockRanges = fact.blockRanges.map((b) =>
+    b.addr === 0x120 ? { ...b, endAddr: 0x128 } : b
+  );
+  new LoopSynthesizer().synthesizeLoops(list, [{ ...fact, blockRanges }], {
+    currentInsts: [cmpInst, branchInst, side, iterInst],
+    localVarMap: new StackSlotNameMap(),
+    mapExprFn: (expr) => expr,
+    mapOperandFn: (op) =>
+      op instanceof IRRegister
+        ? new VarRefExpr([0, 0], op.name)
+        : new ConstExpr([0, 0], op.value),
+    mapInstructionFn: (inst) =>
+      inst === initInst ? initNode : inst === iterInst ? iterNode : undefined,
+  });
+  const extracted = list.find((n) => n instanceof LoopNode) as LoopNode;
+  const guard = extracted?.body.statements.find((n) =>
+    n instanceof IfNode
+  ) as IfNode;
+  const leave = guard?.thenBlock.statements[0];
+  assert(
+    "interleaved error fallthrough stays reachable after loop extraction",
+    guard?.condition.toString().includes("!ok") && leave instanceof GotoNode &&
+      leave.target === 0x128 && list.includes(fail),
+  );
+}
+
+{
   const usefulCall = new AssignmentNode(
     [0x500, 0x504],
     new VarRefExpr([0, 0], "x1"),
