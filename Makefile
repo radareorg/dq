@@ -83,7 +83,7 @@ user-uninstall-cfabric:
 	@test -n "$(PLUGDIR)"
 	rm -f "$(PLUGDIR)/$(notdir $(CFABRIC_PLUGIN))"
 
-# Keep the newer compiler requirements separate from the pinned hybrid CI build.
+# The address predicates must remain directly linkable from C.
 test-cfabric-aot:
 	mkdir -p test/.out/cfabric
 	"$(CFABRIC)" -c -o test/.out/cfabric/range.o test/scripts/cfabric-range.ts

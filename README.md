@@ -58,7 +58,7 @@ installing the JS bundle.
 
 ### Experimental CFabric build without a JavaScript engine
 
-With the sibling CFabric checkout at `4b8c9eb8` or later, run
+With the sibling CFabric checkout at `29b76516` or later, run
 
 ```sh
 make cfabric-native

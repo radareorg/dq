@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: lasarux/cfabric
-          ref: e6e914619919ceb71785c02ec6c5d37e8952c226
+          ref: 29b7651673e4710d559872b69485398e146f12ac
           path: cfabric
 
       - name: Install radare2
@@ -51,6 +51,9 @@ jobs:
 
       - name: Compile and run TypeScript with CFabric
         run: make -C r2dq test-cfabric
+
+      - name: Check standalone objects and run native pdq without a JS engine
+        run: make -C r2dq test-cfabric-native
 
       # Builds both plugins and runs pdq in r2, including both load orders.
       # macOS exercises direct RAnal access, Linux the QuickJS fallback.
