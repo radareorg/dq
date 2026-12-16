@@ -112,6 +112,20 @@ When mapping registers to values (e.g., for conditional select):
 - Look for `AssignExpression` where dst matches the register name
 - Use the source of that assignment as the resolved value
 
+### Swift on ARM64
+
+- Compare [Digues](doc/swift-digues.md) source with fresh `pdq` output from
+  matching symbolized and stripped builds. Set `pdqe.lang=swift` first.
+- Check `agfj`, `afsj` and `aeafj` against the instructions. If radare2 invents
+  an argument, fix it there.
+- Trace integer and floating-point registers separately. Verify `x8` result
+  stores and recheck the role of `x20` at each async resume.
+- Keep both words of a Swift `String` together. Evaluate each call once.
+- Several types can share one witness. Check all aliases before naming it.
+  Forward arguments only through verified thunks.
+- Run `make test FILTER=swift`. Test recovered Swift against the source on edge
+  cases. Keep CI tests independent of the local Digues files.
+
 ### Debugging Tips
 
 - Set `REFLOW_DEBUG=debug` to enable verbose logging:

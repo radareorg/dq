@@ -1,5 +1,19 @@
 # Swift decompilation on Digues
 
+The [second comparison](swift-digues-followup.md) covers 22 more iOS functions
+in both builds, the radare2 fixes, and proposed Swift regression cases.
+The [third comparison](swift-digues-calls.md) covers 20 more functions,
+experiments on call arguments and branch results, and a repeatable check
+of import resolution in the stripped build.
+The [fourth comparison](swift-digues-metadata.md) covers 28 more entry
+points, including shared getters, enum initializers and CoreGraphics calls.
+The [fifth comparison](swift-digues-async.md) follows 13 async functions
+through 32 resumes and checks a way to locate them in stripped code.
+The [sixth comparison](swift-digues-equality.md) covers 32 equality and
+hashing entry points, executes recovered Swift and counts shared witnesses.
+The [seventh comparison](swift-digues-witnesses.md) checks stripped
+protocol metadata, tests 19 equality wrappers and traces getter results.
+
 ## Results after the fixes
 
 The follow-up at `6b0dabf` covers the same 44 Night functions and eight app
