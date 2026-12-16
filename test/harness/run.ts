@@ -124,6 +124,9 @@ async function decompile(
   });
   const cmd = [
     Deno.env.get("R2") || "r2",
+    // The installed CFabric plugin can claim pdq before the bundle
+    // under test. Allow shared plugins only for specs that require them.
+    ...(spec.requiredPlugins.length ? [] : ["-NN"]),
     "-e",
     "bin.relocs.apply=true",
     "-e",

@@ -69,7 +69,7 @@ try {
         crc ? ", const uint32_t *table" : ""
       })`;
     const code = await run(Deno.env.get("R2") || "r2", [
-      "-N",
+      "-NN",
       "-e",
       "scr.color=0",
       "-i",
