@@ -124,11 +124,13 @@ new TypePropagator({
 
 assert(
   "type propagator annotates call return type from resolver",
-  getenvCall.typeInfo?.name === "char *" && getenvCall.typeInfo?.isPointer,
+  getenvCall.typeInfo?.name === "char *" &&
+    getenvCall.typeInfo?.isPointer === true,
 );
 assert(
   "type propagator propagates call return type through assignment",
-  resultRef.typeInfo?.name === "char *" && resultRef.typeInfo?.isPointer,
+  resultRef.typeInfo?.name === "char *" &&
+    resultRef.typeInfo?.isPointer === true,
 );
 assert(
   "type propagator records function return type from typed return expression",
@@ -878,7 +880,76 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   new TypePropagator({}).propagate(fn);
   assert(
     "pointer-valued memory loads preserve the pointer type",
-    loaded.typeInfo?.name === "char *" && loaded.typeInfo?.isPointer,
+    loaded.typeInfo?.name === "char *" && loaded.typeInfo?.isPointer === true,
+  );
+}
+
+// Allocations and list lookups can reach the same return slot through
+// either an untyped value or a known null.
+{
+  function returnedSlot(
+    name: string,
+    width: number,
+    constant?: number,
+    source: "default" | "r2" = "default",
+  ) {
+    const ref = () => new VarRefExpr([0, 4], name);
+    const slot = new VariableDeclNode(
+      [0, 4],
+      name,
+      typeInfoFromCType("uint64_t *")!,
+    );
+    slot.weakType = true;
+    const value = constant === undefined
+      ? new CallExpr([0, 4], "unknown", [])
+      : new ConstExpr([0, 4], constant);
+    const fn = new FunctionNode(
+      [0, 12],
+      "lookup",
+      {
+        kind: TypeKind.Function,
+        name: "lookup",
+        returnType: int32,
+        returnRegisterWriteWidth: width,
+        returnTypeSource: source,
+        parameters: [],
+      },
+      new BlockNode([0, 12], [
+        slot,
+        new IfNode(
+          [0, 8],
+          new VarRefExpr([0, 4], "ok"),
+          new BlockNode([0, 8], [
+            new AssignmentNode([0, 4], ref(), value),
+            new ReturnNode([4, 8], ref()),
+          ]),
+        ),
+        new AssignmentNode([8, 12], ref(), new ConstExpr([8, 12], 0)),
+        new ReturnNode([8, 12], ref()),
+      ]),
+    );
+    new TypePropagator().propagate(fn);
+    return fn.signature.returnType.name;
+  }
+  assert(
+    "full-width nullable return slot keeps its concrete pointer",
+    returnedSlot("result", 64) === "uint64_t *",
+  );
+  assert(
+    "narrow return writes keep the integer type",
+    returnedSlot("result", 32) === "int32_t",
+  );
+  assert(
+    "reused registers do not imply a nullable pointer",
+    returnedSlot("x8", 64) === "int32_t",
+  );
+  assert(
+    "nonzero integer constants stay scalar",
+    returnedSlot("result", 64, 42) === "int32_t",
+  );
+  assert(
+    "known return signatures stay authoritative",
+    returnedSlot("result", 64, undefined, "r2") === "int32_t",
   );
 }
 

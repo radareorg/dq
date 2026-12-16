@@ -1089,7 +1089,8 @@ export class TypePropagator {
       if (node.expr) {
         const t = this.inferExpr(node.expr);
         node.typeInfo = t;
-        node.flowNull = this.constantValue(node.expr) === 0;
+        const value = this.constantValue(node.expr);
+        node.flowNull = value === undefined ? undefined : value === 0;
       }
       node.flowUnreachable = false;
     } else if (node instanceof ThrowNode) {
@@ -1869,22 +1870,48 @@ export class TypePropagator {
     const reachable = returns.filter((node) => !node.flowUnreachable);
     const meaningful = reachable.filter((node) => !node.synthetic);
     const candidates = meaningful.length > 0 ? meaningful : reachable;
+    const sig = fn.signature;
+    const refinable = !sig.returnTypeSource ||
+      sig.returnTypeSource === "default";
+    const writeWidth = sig.returnRegisterWriteWidth;
+    // A successful allocation or list lookup can reach a pointer slot
+    // through an untyped call or an integer load. If another path returns
+    // null through that same slot, preserve the concrete pointer type.
+    const nullableSlots = new Map<string, TypeMetadata>();
+    if (refinable && writeWidth === this.pointerBits()) {
+      for (const node of candidates) {
+        if (
+          !(node.expr instanceof VarRefExpr) || !node.flowNull ||
+          this.isRegister(node.expr.name)
+        ) continue;
+        const type = this.declarations.get(node.expr.name)?.typeDesc;
+        if (
+          type && this.isPointerType(type) && !this.isVoidPointer(type) &&
+          !this.isConflictingPointer(type)
+        ) nullableSlots.set(node.expr.name, type);
+      }
+    }
     const ret = this.mergeTypes(
       candidates
         .filter((node) => node.typeInfo && !this.isNullReturn(node))
-        .map((node) => node.typeInfo),
+        .map((node) => {
+          // A known nonzero constant remains an integer.
+          if (
+            node.flowNull === undefined && node.expr instanceof VarRefExpr &&
+            this.isPlainInteger(node.typeInfo) &&
+            !this.isBooleanType(node.typeInfo)
+          ) {
+            return nullableSlots.get(node.expr.name) ?? node.typeInfo;
+          }
+          return node.typeInfo;
+        }),
     );
     if (ret) {
-      const sig = fn.signature;
-      // Only a display default may be refined from return statements; r2 and
-      // Swift-mangled return types are authoritative.
-      const source = sig?.returnTypeSource;
-      const refinable = sig && (source === "default" || source === undefined);
+      // Only a display default may be refined from return statements.
       // A returned value that reads an over-typed 64-bit stack slot inflates a
       // plain-int result to `int64_t`. The width the function actually writes
       // to the result register is authoritative: when it only writes the
       // 32-bit view, keep the narrower integer instead of widening.
-      const writeWidth = sig?.returnRegisterWriteWidth;
       const capped =
         refinable && typeof writeWidth === "number" && writeWidth > 0 &&
           this.isPlainInteger(ret) && this.typeSize(ret) > writeWidth
