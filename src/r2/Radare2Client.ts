@@ -1,4 +1,5 @@
 import { isAddress, isReadRange } from "./AddressRange.ts";
+import { type SwiftWitness, swiftWitnesses } from "./SwiftWitnesses.ts";
 import {
   decodeUtf8,
   il2cppStringLiteralIndex,
@@ -685,6 +686,52 @@ export class Radare2Client implements Radare2Interface {
       `CCu base64:${encodeBase64(text)} @ 0x${addr.toString(16)}`,
       [],
     );
+  }
+
+  /** Imported protocol requirements survive stripping in Swift metadata. */
+  getSwiftWitnesses(addr: number): readonly SwiftWitness[] {
+    if (!isAddress(addr)) return [];
+    if (!this.cache.swiftWitnesses) {
+      this.cache.swiftWitnesses = new Map();
+      const sections = this.cmdJson("iSj");
+      // Every new invocation must observe byte edits. Compare the bounded
+      // ranges before reusing a decoded index from the same loader snapshot.
+      const binary = this.cache.binary;
+      const prior = binary.swiftWitnessSnapshot;
+      if (
+        prior &&
+        [...prior.ranges].every(([at, hex]) =>
+          this.readHex(at, hex.length / 2) === hex
+        )
+      ) {
+        this.cache.swiftWitnesses = prior.entries;
+      } else if (Array.isArray(sections)) {
+        const ranges = new Map<number, string>();
+        const entries = swiftWitnesses(
+          sections,
+          () => {
+            const classes = this.cmdJson("icj");
+            return Array.isArray(classes) ? classes : [];
+          },
+          (at, size) => {
+            const hex = this.readHex(at, size);
+            if (hex.length !== size * 2 || !/^[0-9a-f]+$/i.test(hex)) return;
+            ranges.set(at, hex);
+            const bytes = new Uint8Array(size);
+            for (let i = 0; i < size; i++) {
+              bytes[i] = parseInt(hex.slice(2 * i, 2 * i + 2), 16);
+            }
+            return bytes;
+          },
+          (slot) => this.getRelocNameAt(slot),
+        );
+        this.cache.swiftWitnesses = entries;
+        binary.swiftWitnessSnapshot = entries.size
+          ? { ranges, entries }
+          : undefined;
+      }
+    }
+    return this.cache.swiftWitnesses.get(addr) ?? [];
   }
 
   /**

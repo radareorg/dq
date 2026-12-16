@@ -31,6 +31,10 @@ class BinaryMetadataCache {
   classFacts?: Map<string, CPlusPlusClassFact>;
   goBinary?: boolean;
   relocNames?: Map<number, string>;
+  swiftWitnessSnapshot?: {
+    ranges: Map<number, string>;
+    entries: Map<number, import("./SwiftWitnesses.ts").SwiftWitness[]>;
+  };
   classMethodAddrs?: Set<number>;
   rawSymbols?: { vaddr: number; size: number; name: string }[] | null;
   rawSymbolIndex?: { first: Map<number, number>; next: Int32Array };
@@ -59,6 +63,7 @@ function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
   kept.classFacts = from.classFacts;
   kept.goBinary = from.goBinary;
   kept.relocNames = from.relocNames;
+  kept.swiftWitnessSnapshot = from.swiftWitnessSnapshot;
   kept.classMethodAddrs = from.classMethodAddrs;
   kept.rawSymbols = from.rawSymbols;
   kept.rawSymbolIndex = from.rawSymbolIndex;
@@ -86,6 +91,7 @@ class MetadataCache {
   goFunctions?: Map<number, import("../semantics/Go.ts").GoFunctionFact>;
   goMetadata?: import("../semantics/GoMetadata.ts").GoMetadata | null;
   machOReadOnly?: import("./MachOReadOnly.ts").ReadOnlyRange[];
+  swiftWitnesses?: Map<number, import("./SwiftWitnesses.ts").SwiftWitness[]>;
   bpfBinary?: boolean;
   dexStringCache = new Map<number, string | undefined>();
   javaClassLoaded = false;

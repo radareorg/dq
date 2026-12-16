@@ -243,6 +243,34 @@ export class Structurer {
 
     // Build function signature
     const sig = this.buildFunctionSignature(irf, customFrame);
+    const outputLanguage = (GlobalConfig.getString("lang") || "C")
+      .toLowerCase();
+    // An imported requirement can identify a stripped implementation.
+    // Keep user names and existing Swift symbols authoritative.
+    const witnesses = outputLanguage === "swift" &&
+        /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(irf.name) &&
+        !this.r2?.getMangledName?.(irf.addr)
+      ? this.r2?.getSwiftWitnesses?.(irf.addr) ?? []
+      : [];
+    if (witnesses.length === 1) {
+      const { owner, member, requirement } = witnesses[0];
+      sig.name = owner + "." + member;
+      sig.memberOf = owner;
+      sig.isStaticMember = requirement.isStatic;
+    }
+    const result = witnesses[0]?.requirement.result;
+    if (
+      sig.returnTypeSource === "default" && result &&
+      witnesses.every((w) => w.requirement.result === result)
+    ) {
+      const ret = result === "()"
+        ? new TypeInfo("Void", 0)
+        : swiftScalarTypeInfo(result);
+      if (ret) {
+        sig.returnType = ret;
+        sig.returnTypeSource = "swift-mangled";
+      }
+    }
     (this as any).currentFunctionName = irf.name;
     (this as any).currentFunctionParams = sig.parameters;
     const resultSemantics = this.options.multiRegisterReturn;
@@ -277,7 +305,7 @@ export class Structurer {
     const end = blocks.reduce((e, b) => Math.max(e, b.endAddr), start);
     const fnNode = new FunctionNode(
       [start, end],
-      irf.name,
+      sig.name,
       sig,
       new BlockNode([start, end]),
     );
@@ -320,11 +348,14 @@ export class Structurer {
     sig.returnRegisterWriteWidth = this.returnRegisterWriteWidth(
       this.currentFunctionReturnStorage,
     );
-    const outputLanguage = (GlobalConfig.getString("lang") || "C")
-      .toLowerCase();
     if (outputLanguage === "swift") {
       const names = this.r2?.getMangledNames?.(irf.addr);
       if (names && names.length > 1) fnNode.symbolAliases = names;
+      if (witnesses.length) {
+        fnNode.swiftWitnesses = witnesses.map(({ owner, requirement }) =>
+          owner + " : " + requirement.path.join(".")
+        );
+      }
     }
     if (outputLanguage === "csharp" || outputLanguage === "cs") {
       new CilStackRecovery(this.r2).apply(irf);

@@ -155,6 +155,8 @@ export class FunctionNode extends AstNode {
   inlineOrigins?: AddrRange[];
   /** Distinct source symbols that share this entry point. */
   symbolAliases?: readonly string[];
+  /** Swift conformances sharing a stripped implementation. */
+  swiftWitnesses?: readonly string[];
   /** JavaScript source modifiers recovered from VM function metadata. */
   isAsync = false;
   isGenerator = false;

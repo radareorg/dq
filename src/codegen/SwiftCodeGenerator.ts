@@ -119,6 +119,15 @@ export class SwiftCodeGenerator implements CodeGenerator {
       ...(!fn.attributes.naked && !fn.attributes.interrupt ? ["inline"] : []),
     ]);
     let out = notes ? `// ${notes}\n` : "";
+    if (fn.swiftWitnesses?.length) {
+      if (fn.swiftWitnesses.length > 1) {
+        out += "// Shared entry point for " + fn.swiftWitnesses.length +
+          " protocol witnesses\n";
+      }
+      for (const witness of fn.swiftWitnesses.slice(0, 8)) {
+        out += "// Witness for " + witness.replace(/[\r\n]/g, " ") + "\n";
+      }
+    }
     if (fn.symbolAliases?.length) {
       out += "// Shared entry point for " + fn.symbolAliases.length +
         " symbols\n";

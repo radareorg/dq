@@ -393,6 +393,11 @@ export interface Radare2Interface {
   /** Recover the descriptor-backed JNI method fact for a native address. */
   getJNINativeMethodFact?(addr: number): JNINativeMethodFact | undefined;
 
+  /** Imported Swift protocol requirements implemented at this address. */
+  getSwiftWitnesses?(
+    addr: number,
+  ): readonly import("./SwiftWitnesses.ts").SwiftWitness[];
+
   /** Raw (mangled) symbol name at an address, e.g. `_$s4main...F`. */
   getMangledNames?(addr: number): readonly string[];
   getMangledName?(addr: number): string | undefined;
