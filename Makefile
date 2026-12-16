@@ -86,6 +86,11 @@ user-uninstall-cfabric:
 # Keep the newer compiler requirements separate from the pinned hybrid CI build.
 test-cfabric-aot:
 	mkdir -p test/.out/cfabric
+	"$(CFABRIC)" -c -o test/.out/cfabric/range.o test/scripts/cfabric-range.ts
+	nm -u test/.out/cfabric/range.o > test/.out/cfabric/range.imports
+	@test ! -s test/.out/cfabric/range.imports || { cat test/.out/cfabric/range.imports; exit 1; }
+	$(CC) test/.out/cfabric/range.o -o test/.out/cfabric/range
+	test/.out/cfabric/range
 	@set -e; src=test/scripts/cfabric-fold.ts; out=test/.out/cfabric/fold; \
 		deno run --check "$$src" > "$$out.deno"; \
 		for mode in normal no-opt; do \

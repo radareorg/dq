@@ -1,3 +1,4 @@
+import { isAddress, isReadRange } from "./AddressRange.ts";
 import {
   decodeUtf8,
   il2cppStringLiteralIndex,
@@ -208,16 +209,6 @@ function isCPlusPlusSymbol(symbol: any): boolean {
 function isSwiftMangled(raw: string): boolean {
   const name = raw.replace(/^(?:sym\.imp\.|sym\.|imp\.)/, "");
   return /^_?(?:\$s|\$S|_T0)/.test(name);
-}
-
-/** Numeric address queries must never contain a sign, fraction or rounded bits. */
-function isAddress(addr: number): boolean {
-  return Number.isSafeInteger(addr) && addr >= 0;
-}
-
-function isReadRange(addr: number, length: number): boolean {
-  return isAddress(addr) && Number.isSafeInteger(length) && length > 0 &&
-    length - 1 <= Number.MAX_SAFE_INTEGER - addr;
 }
 
 function sameCType(left: unknown, right: string): boolean {

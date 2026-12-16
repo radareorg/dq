@@ -58,7 +58,7 @@ installing the JS bundle.
 
 ### Experimental CFabric build without a JavaScript engine
 
-With the sibling CFabric checkout at `46e11d8a` or later, run
+With the sibling CFabric checkout at `4b8c9eb8` or later, run
 
 ```sh
 make cfabric-native
@@ -78,7 +78,9 @@ return. It recognizes unsigned register expressions written to ARM64
 accesses, branches and other unsupported effects. Use the standard or hybrid
 build for the complete decompiler. `make test-cfabric-aot` compares the
 production integer folder under Deno and standalone native executables with
-optimizations enabled and disabled.
+optimizations enabled and disabled. It also compiles the address-range checks
+from `Radare2Client` to a single object, verifies it has no undefined symbols,
+and runs it after linking with the system C compiler.
 
 ### Hybrid plugin tests and timing
 
