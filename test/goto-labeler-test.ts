@@ -16,6 +16,7 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { IRBasicBlock, IRInstruction, IROpcode } from "../src/ir/IR.ts";
 import { GotoLabeler } from "../src/structurer/GotoLabeler.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -164,6 +165,39 @@ assert(
   dupLabelIdx >= 0 && dupList[dupLabelIdx + 1]?.addrRange[0] === 0x150 &&
     dupList[dupLabelIdx - 1]?.addrRange[0] === 0x1f8,
 );
+
+{
+  const block = new IRBasicBlock(0x140);
+  for (const addr of [0x140, 0x144, 0x148]) {
+    block.addInstruction(new IRInstruction(addr, addr + 4, IROpcode.Assign));
+  }
+  const thenBranch = new BlockNode([0x100, 0x204], [
+    assign(0x104),
+    assign(0x200),
+  ]);
+  const elseBranch = new BlockNode([0x110, 0x154], [
+    new GotoNode([0x110, 0x114], 0x140),
+    assign(0x120),
+    assign(0x148),
+    assign(0x150),
+  ]);
+  const root = new BlockNode([0x100, 0x204], [
+    new IfNode(
+      [0x100, 0x204],
+      new VarRefExpr([0x100, 0x104], "guard"),
+      thenBranch,
+      elseBranch,
+    ),
+  ]);
+  new GotoLabeler().labelGotos(root, new Map([[0x140, block]]));
+  assert(
+    "a folded entry uses its surviving basic block, not a copied return in the first arm",
+    thenBranch.statements.length === 2 &&
+      elseBranch.statements[2] instanceof LabelNode &&
+      elseBranch.statements[2].name === "label_140" &&
+      elseBranch.statements[3].addrRange[0] === 0x148,
+  );
+}
 
 const fallthrough = new BlockNode([0x100, 0x200], [
   new GotoNode([0x100, 0x104], 0x120),

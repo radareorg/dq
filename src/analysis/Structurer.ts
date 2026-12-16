@@ -870,7 +870,10 @@ export class Structurer {
     }
     this.astFixup.pruneUnusedDeclarations(reduced);
     this.trace("pruneUnusedDeclarations", reduced);
-    this.gotoLabeler.labelGotos(new BlockNode(fnNode.body.addrRange, reduced));
+    this.gotoLabeler.labelGotos(
+      new BlockNode(fnNode.body.addrRange, reduced),
+      irf.basicBlocks,
+    );
     this.trace("labelGotos", reduced);
 
     // Drop returns rendered unreachable by a preceding all-paths-return, then

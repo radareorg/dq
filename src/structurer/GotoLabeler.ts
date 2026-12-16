@@ -1,3 +1,4 @@
+import type { IRBasicBlock } from "../ir/IR.ts";
 import {
   AstKind,
   AstNode,
@@ -16,19 +17,46 @@ import {
  * Materializes labels for unresolved intra-function jumps.
  */
 export class GotoLabeler {
-  labelGotos(root: BlockNode): void {
+  labelGotos(
+    root: BlockNode,
+    blocks?: ReadonlyMap<number, IRBasicBlock>,
+  ): void {
     const targets = this.collectGotoTargets(root.statements);
     if (targets.size === 0) return;
     const preexisting = new Set<AstNode>();
+    const surviving = new Set<number>();
     forEachStatementList(root.statements, (list) => {
       for (const node of list) {
         if (node instanceof LabelNode) preexisting.add(node);
+        surviving.add(node.addrRange[0]);
       }
     });
-    const exactLists = this.indexExactTargets(root.statements, targets);
+    // A folded block entry can be covered by both arms of an if after
+    // tail duplication. Only a statement in the destination block gives
+    // evidence for which arm owns the label.
+    const landings = new Map<number, number>();
+    for (const target of targets) {
+      const first = !surviving.has(target)
+        ? blocks?.get(target)?.instructions.find(
+          (inst) => surviving.has(inst.addr),
+        )
+        : undefined;
+      landings.set(target, first?.addr ?? target);
+    }
+    const exactLists = this.indexExactTargets(
+      root.statements,
+      new Set(landings.values()),
+    );
     const placed = new Set<string>();
     for (const target of Array.from(targets).sort((a, b) => a - b)) {
-      this.insertLabel(root.statements, target, placed, exactLists.get(target));
+      const landing = landings.get(target)!;
+      this.insertLabel(
+        root.statements,
+        target,
+        placed,
+        exactLists.get(landing),
+        landing,
+      );
     }
     this.removeFallthroughGotos(root.statements);
     const remaining = new Set(
@@ -90,6 +118,7 @@ export class GotoLabeler {
     target: number,
     placed: Set<string>,
     exactLists: ReadonlySet<AstNode[]> | undefined,
+    landing = target,
   ): boolean {
     const name = labelNameForAddr(target);
     if (placed.has(name) || stmts.some((s) => this.isLabel(s, name))) {
@@ -97,7 +126,7 @@ export class GotoLabeler {
       return true;
     }
 
-    const exactIdx = stmts.findIndex((stmt) => stmt.addrRange[0] === target);
+    const exactIdx = stmts.findIndex((stmt) => stmt.addrRange[0] === landing);
     if (exactIdx >= 0) {
       this.insertAt(stmts, exactIdx, target, name);
       placed.add(name);
@@ -111,7 +140,7 @@ export class GotoLabeler {
         for (const child of childStatementLists(stmt)) {
           if (
             exactLists.has(child) &&
-            this.insertLabel(child, target, placed, exactLists)
+            this.insertLabel(child, target, placed, exactLists, landing)
           ) return true;
         }
       }
