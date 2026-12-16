@@ -20,6 +20,7 @@ import {
   IRInstruction,
   IRMemoryRef,
   IROpcode,
+  type IROperand,
   IRRegister,
   MemoryExpression,
   OpaqueValueExpression,
@@ -605,7 +606,10 @@ export class InstructionMapper {
     });
   }
 
-  private findReturnExpr(bb?: IRBasicBlock, idx?: number): any {
+  private findReturnExpr(
+    bb?: IRBasicBlock,
+    idx?: number,
+  ): ExprNode | undefined {
     if (!bb || typeof idx !== "number") return undefined;
 
     const local = this.returnExprFromScan(bb.instructions, idx);
@@ -700,7 +704,7 @@ export class InstructionMapper {
     insts: IRInstruction[],
     idx: number,
     stopAtControlFlow = false,
-  ): any {
+  ): ExprNode | undefined {
     const resultRegisters = this.ctx.callArgRecovery.returnValueRegisters();
     const multi = this.ctx.multiRegisterReturn;
     if (multi && resultRegisters.length >= multi.registerCount) {
@@ -1113,19 +1117,29 @@ export class InstructionMapper {
     return new ConstExpr([inst.addr, inst.endAddr], 0 as any);
   }
 
-  private operandName(op: any): string | undefined {
+  private operandName(op: IROperand | undefined): string | undefined {
     if (!op) return undefined;
-    if (typeof op.name === "string") return op.name;
-    if (typeof op.register?.name === "string") return op.register.name;
+    if ("name" in op && typeof op.name === "string") return op.name;
+    if (
+      "register" in op && op.register && typeof op.register === "object" &&
+      "name" in op.register && typeof op.register.name === "string"
+    ) {
+      return op.register.name;
+    }
     const text = typeof op.toString === "function" ? op.toString() : String(op);
     return text || undefined;
   }
 
-  private operandNumber(op: any): number | undefined {
+  private operandNumber(op: IROperand | undefined): number | undefined {
     if (!op) return undefined;
     if (op instanceof IRConstant) return Number(op.value);
-    if (typeof op.value === "number") return op.value;
-    if (typeof op.constant?.value === "number") return op.constant.value;
+    if ("value" in op && typeof op.value === "number") return op.value;
+    if (
+      "constant" in op && op.constant && typeof op.constant === "object" &&
+      "value" in op.constant && typeof op.constant.value === "number"
+    ) {
+      return op.constant.value;
+    }
     return undefined;
   }
 
@@ -1145,7 +1159,7 @@ export class InstructionMapper {
     range: AddrRange,
     fnName: string,
     fact: CallSiteFact | undefined,
-    args: any[],
+    args: ExprNode[],
     callKind?: string,
   ): CallExpr {
     if (fact?.rustCall) {
@@ -1567,7 +1581,9 @@ export class InstructionMapper {
           code,
           left,
           right,
-          cmp.left?.size,
+          "size" in cmp.left && typeof cmp.left.size === "number"
+            ? cmp.left.size
+            : undefined,
         );
       }
       if (cmp.bitTest) {
@@ -1750,8 +1766,8 @@ export class InstructionMapper {
     inst: IRInstruction,
   ):
     | {
-      left: any;
-      right: any;
+      left: IROperand;
+      right: IROperand;
       writesResult?: boolean;
       bitTest?: boolean;
       equalityOnly?: boolean;
@@ -1808,7 +1824,10 @@ export class InstructionMapper {
    * when that is a memory load or a constant (`ldr w8, [i]; subs w8, w8, w9`
    * compares `i`), else the register itself.
    */
-  private preSubtractionOperand(op: any, subtraction: IRInstruction): any {
+  private preSubtractionOperand(
+    op: IROperand,
+    subtraction: IRInstruction,
+  ): ExprNode {
     const name = this.operandName(op);
     const idx = this.ctx.currentInsts.indexOf(subtraction);
     if (name && idx >= 0) {
@@ -1839,7 +1858,7 @@ export class InstructionMapper {
     return this.cmpOperandExpr(op, subtraction);
   }
 
-  private cmpOperandExpr(op: any, producer?: IRInstruction): any {
+  private cmpOperandExpr(op: IROperand, producer?: IRInstruction): ExprNode {
     const name = this.operandName(op);
     // Only surface parameter names backed by function facts (afvj/afij).
     const parameter = functionParameterForRegister(
@@ -1862,12 +1881,12 @@ export class InstructionMapper {
    * architecture materializes across a couple of instructions. Undefined for
    * anything not provably constant.
    */
-  private evaluateConstantExpr(node: any): number | undefined {
+  private evaluateConstantExpr(node: AstNode | undefined): number | undefined {
     if (!node) return undefined;
     if (node instanceof ConstExpr) {
       return typeof node.value === "number" ? node.value : undefined;
     }
-    if (node.kind === AstKind.Binary) {
+    if (node instanceof BinaryExpr) {
       const left = this.evaluateConstantExpr(node.left);
       const right = this.evaluateConstantExpr(node.right);
       if (left === undefined || right === undefined) return undefined;
@@ -2039,7 +2058,7 @@ export class InstructionMapper {
   private resolveRegisterValueBefore(
     regName: string,
     before: IRInstruction,
-  ): any | undefined {
+  ): ExprNode | undefined {
     const idx = this.ctx.currentInsts.indexOf(before);
     if (idx < 0) return undefined;
 
@@ -2499,7 +2518,7 @@ export class InstructionMapper {
       : undefined;
   }
 
-  mapConditionOperand(branch: IRInstruction, op: any): ExprNode {
+  mapConditionOperand(branch: IRInstruction, op: IROperand): ExprNode {
     const regName = this.operandName(op);
     if (!regName || !this.ctx.callArgRecovery.archModel().isRegister(regName)) {
       return this.ctx.exprMapper.mapOperand(op);
@@ -2660,7 +2679,7 @@ export class InstructionMapper {
   private annotateCallWithType(
     callNode: CallExpr,
     fnName: string,
-    args: any[],
+    args: ExprNode[],
   ): void {
     try {
       const coreFoundation = coreFoundationCallInfo(fnName);

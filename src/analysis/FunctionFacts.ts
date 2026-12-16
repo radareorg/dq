@@ -1,3 +1,7 @@
+import type {
+  FunctionVariableInfo,
+  VariableReference,
+} from "../r2/RadareInterface.ts";
 import {
   AssignExpression,
   ConstantExpression,
@@ -247,7 +251,7 @@ export function buildSwitchFacts(
 }
 
 export function buildLocalVarFacts(
-  vars: any[],
+  vars: readonly FunctionVariableInfo[],
   namedTypeSizes?: ReadonlyMap<string, number>,
   arch?: ArchModel,
 ): IRVariableFact[] {
@@ -257,7 +261,7 @@ export function buildLocalVarFacts(
 }
 
 export function localVarFactFromR2(
-  v: any,
+  v: FunctionVariableInfo | undefined,
   namedTypeSizes?: ReadonlyMap<string, number>,
   arch?: ArchModel,
 ): IRVariableFact | undefined {
@@ -332,7 +336,7 @@ function hasTerminalSwitchExits(
     // A tail jump to another function (`jmp sym.case5`) leaves like a ret.
     const tail = terminalJumpTarget(block);
     if (tail !== undefined && !local.has(tail)) return true;
-    const opType = String((last as any).opType || "").toLowerCase();
+    const opType = String(last.opType || "").toLowerCase();
     const mnemonic = String(last.mnemonic || "").toLowerCase();
     return opType === "trap" || opType === "ill" ||
       mnemonic === "throw" || mnemonic === "unreachable";
@@ -394,7 +398,7 @@ function recoverSwitchExpressionFact(
   // r2's switchop carries the dispatch address: evidence must come from
   // AT or BEFORE the dispatch, nearest first — a first-match scan over
   // the whole block can grab an unrelated compare in merged blocks.
-  const anchor = (block as any).switchOp?.addr as number | undefined;
+  const anchor = block.switchOp?.addr;
   const dispatch = block.instructions.find((inst) => inst.addr === anchor);
   // The lifted `rip = rax` names the selector regardless of how the
   // disassembler spells the dispatch (`notrack jmp rax`, `br x16`).
@@ -503,8 +507,8 @@ function findSwitchIndexRegister(
   const cmp = instructionsBeforeDispatch(block, anchor).find(
     (inst) => inst.opcode === IROpcode.Cmp,
   );
-  const reg = cmp?.operands?.find((op: any) => typeof op?.name === "string");
-  return (reg as any)?.name;
+  const reg = cmp?.operands?.find(hasOperandName);
+  return reg?.name;
 }
 
 function findTableIndexRegister(
@@ -515,7 +519,8 @@ function findTableIndexRegister(
   for (const inst of instructionsBeforeDispatch(block, anchor)) {
     if (!inst.mnemonic || !isLoadMnemonic(inst.mnemonic)) continue;
     const names = inst.operands
-      .map((op: any) => typeof op?.name === "string" ? op.name : "")
+      .filter(hasOperandName)
+      .map((op) => op.name)
       .filter(Boolean);
     const openIdx = names.findIndex((name) => name.includes("["));
     if (openIdx < 0) continue;
@@ -526,6 +531,12 @@ function findTableIndexRegister(
     }
   }
   return undefined;
+}
+
+function hasOperandName(
+  operand: IROperand | undefined,
+): operand is IROperand & { name: string } {
+  return !!operand && "name" in operand && typeof operand.name === "string";
 }
 
 function cleanRegisterToken(name: string): string {
@@ -549,11 +560,11 @@ function findPriorRegisterAssignment(
     b.addr - a.addr
   );
 
-  return candidates.find((inst: any) =>
-    inst.opcode === IROpcode.Assign &&
-    typeof inst.operands?.[0]?.name === "string" &&
-    names.has(inst.operands[0].name)
-  );
+  return candidates.find((inst) => {
+    const target = inst.operands?.[0];
+    return inst.opcode === IROpcode.Assign &&
+      hasOperandName(target) && names.has(target.name);
+  });
 }
 
 export function typeInfoFromR2(
@@ -563,13 +574,13 @@ export function typeInfoFromR2(
   return typeInfoFromCType(typeText, namedTypeSizes);
 }
 
-function variableKind(v: any): "arg" | "local" {
+function variableKind(v: FunctionVariableInfo): "arg" | "local" {
   if (v.kind === "arg" || v.kind === "reg") return "arg";
   return "local";
 }
 
 function storageFromR2Ref(
-  ref: any,
+  ref: VariableReference | undefined,
   kind: "arg" | "local",
   name: string,
   type: TypeInfo | undefined,
