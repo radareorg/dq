@@ -113,7 +113,11 @@ registers.
 
 With CFabric `79f5f1f0` or later, `make test-cfabric-memory test-cfabric-dce`
 also checks memory lifting and dead code elimination against the existing
-TypeScript tests. Run `make test-cfabric-parity` for all nine comparisons.
+TypeScript tests.
+
+With CFabric `f36e5760` or later, `make test-cfabric-switch` runs the full
+switch recovery test, including jump tables and signed offsets. CI runs
+`make test-cfabric-parity` for all ten comparisons with optimizations on and off.
 
 ### Hybrid plugin tests and timing
 

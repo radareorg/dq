@@ -94,11 +94,12 @@ test-cfabric-aot: test-cfabric-fold
 
 CFABRIC_PARITY_TESTS=test-cfabric-fold test-cfabric-ir test-cfabric-esil \
 	test-cfabric-operations test-cfabric-ast test-cfabric-swift test-cfabric-defs \
-	test-cfabric-memory test-cfabric-dce
+	test-cfabric-memory test-cfabric-dce test-cfabric-switch
 test-cfabric-swift: CFABRIC_PARITY_SOURCE=test/swift-demangler-test.ts
 test-cfabric-defs: CFABRIC_PARITY_SOURCE=test/reaching-defs-test.ts
 test-cfabric-memory: CFABRIC_PARITY_SOURCE=test/memory-lifting-test.ts
 test-cfabric-dce: CFABRIC_PARITY_SOURCE=test/dead-code-elim-test.ts
+test-cfabric-switch: CFABRIC_PARITY_SOURCE=test/switch-recovery-test.ts
 test-cfabric-parity: $(CFABRIC_PARITY_TESTS)
 $(CFABRIC_PARITY_TESTS):
 	mkdir -p test/.out/cfabric
