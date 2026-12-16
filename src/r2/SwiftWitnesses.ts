@@ -3,12 +3,15 @@ import {
   swiftSymbolInfo,
 } from "../semantics/SwiftDemangler.ts";
 import { isReadRange } from "./AddressRange.ts";
+import { swiftAssociatedTypes } from "./SwiftAssociatedTypes.ts";
 
 /** One concrete implementation of an imported Swift protocol requirement. */
 export interface SwiftWitness {
   owner: string;
   member: string;
   requirement: SwiftSymbolInfo;
+  /** A concrete substitution for this conformance's getter result. */
+  associatedResult?: string;
 }
 
 interface Section {
@@ -70,6 +73,7 @@ export function swiftWitnesses(
 
   // Group adjacent descriptors into bounded reads. Never scan all of
   // __const or issue a transport query per record.
+  let substitutions: ReturnType<typeof swiftAssociatedTypes> | undefined;
   const methods = new Map<string, SwiftSymbolInfo | undefined>();
   const ordered = [...descriptors].sort((a, b) => a - b);
   let budget = 4 * 1024 * 1024;
@@ -136,7 +140,26 @@ export function swiftWitnesses(
         continue;
       }
       const entries = result.get(addr) ?? [];
-      entries.push({ owner, member, requirement });
+      const entry: SwiftWitness = { owner, member, requirement };
+      const associated =
+        requirement.owner === "Swift.Identifiable" && member === "id.getter"
+          ? "ID"
+          : requirement.owner === "Swift.RawRepresentable" &&
+              member === "rawValue.getter"
+          ? "RawValue"
+          : undefined;
+      if (associated) {
+        substitutions ??= swiftAssociatedTypes(
+          sections,
+          owners,
+          read,
+          relocation,
+        );
+        entry.associatedResult = substitutions.get(
+          (at + 4 + type) + "." + associated,
+        );
+      }
+      entries.push(entry);
       result.set(addr, entries);
     }
   }
