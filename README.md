@@ -87,6 +87,12 @@ runs the production IR classes, including memory references, block creation,
 edges, traversal and text output. The unused `IRSerializer` namespace is
 skipped by the compiler. This test does not exercise JSON serialization.
 
+With CFabric `6c2eb9e0` or later, `make test-cfabric-esil` compares the
+production ESIL parser against Deno on arithmetic, memory loads, multiple
+assignments and invalid input. It runs the parser as a standalone native
+executable with optimizations on and off. The experimental plugin still uses
+its smaller expression parser.
+
 ### Hybrid plugin tests and timing
 
 The JavaScriptCore backend in `src/r2/NativeAnalysis.ts` reads function records,

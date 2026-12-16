@@ -92,7 +92,7 @@ test-cfabric-aot: test-cfabric-fold
 	$(CC) test/.out/cfabric/range.o -o test/.out/cfabric/range
 	test/.out/cfabric/range
 
-test-cfabric-fold test-cfabric-ir:
+test-cfabric-fold test-cfabric-ir test-cfabric-esil:
 	mkdir -p test/.out/cfabric
 	@set -e; name=$(patsubst test-cfabric-%,%,$@); src=test/scripts/cfabric-$$name.ts; out=test/.out/cfabric/$$name; \
 		deno run --check "$$src" > "$$out.deno"; \
@@ -133,4 +133,4 @@ user-uninstall:
 
 .PHONY: test test-cfabric test-cfabric-aot old all debug user-install user-uninstall fmt indent clean s slides
 .PHONY: cfabric run-cfabric test-cfabric-plugin bench-cfabric-plugin user-install-cfabric user-uninstall-cfabric
-.PHONY: cfabric-native test-cfabric-native test-cfabric-fold test-cfabric-ir
+.PHONY: cfabric-native test-cfabric-native test-cfabric-fold test-cfabric-ir test-cfabric-esil
