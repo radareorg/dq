@@ -119,31 +119,97 @@ function byteSwitch(
   return values;
 }
 
-// Evaluate the straight-line ARM64 select tree once over the complete
-// finite tag domain. Each vector holds one register's bits for every case.
-// Preserve the two String halves independently until the final pair store.
+// A helper may split its select tree once on the zero-extended tag.
+// Keep the original tag numbers in both arms. The second arm in memory
+// receives the low tags, and both must return the String in x0 and x1.
+function splitSelect(
+  ops: readonly InstructionInfo[],
+  count: number,
+  r2: Radare2Interface,
+) {
+  const branch = ops[2];
+  const cmp = ops[1]?.opcode?.match(/^cmp w8, (0x[\da-f]+|\d+)$/);
+  if (
+    !cmp || ops[0].opcode !== "and w8, w0, 0xff" ||
+    branch?.mnemonic !== "b.le" || branch.type !== "cjmp" || !branch.jump ||
+    ops.slice(0, 4).some((o, i) =>
+      o.size !== 4 || o.addr !== ops[0].addr + i * 4
+    )
+  ) return;
+  const split = Number(cmp[1]) + 1;
+  const target = (branch.jump - ops[0].addr) / 4;
+  if (
+    split >= count || !Number.isInteger(target) || target <= 3 ||
+    ops[target]?.addr !== branch.jump
+  ) return;
+  const low = selectValues(ops.slice(target), split, "String", r2, 0);
+  const high = selectValues(
+    ops.slice(3, target),
+    count - split,
+    "String",
+    r2,
+    split,
+  );
+  if (low && high) return [...low, ...high];
+}
+
 export function swiftEnumValues(
   ops: readonly InstructionInfo[],
   count: number,
   type: string,
   r2: Radare2Interface,
+  entry: "witness" | "stringHelper" = "witness",
 ): (string | number)[] | undefined {
   if (
-    !count || count > 64 || ops.length > 128 ||
+    !Number.isInteger(count) || count < 1 || count > 64 || ops.length > 128 ||
     (type !== "String" && type !== "CGFloat")
   ) return;
-  const tags = Array.from({ length: count }, (_, i) => BigInt(i));
+  if (entry === "stringHelper") {
+    if (type !== "String" || count < 2) return;
+    return byteSwitch(ops, count, r2) ?? splitSelect(ops, count, r2);
+  }
+  return selectValues(ops, count, type, r2);
+}
+
+// Each vector holds the bits of one register for the active tags. A
+// witness loads self and stores through x8. A helper arm starts with
+// its tag already in w8 and returns directly.
+function selectValues(
+  ops: readonly InstructionInfo[],
+  count: number,
+  type: string,
+  r2: Radare2Interface,
+  firstTag?: number,
+): (string | number)[] | undefined {
+  const direct = firstTag !== undefined;
+  const tags = Array.from(
+    { length: count },
+    (_, i) => BigInt((firstTag ?? 0) + i),
+  );
   const regs = new Map<number, bigint[]>();
+  const strings = (a: number, b: number) => {
+    const lo = regs.get(a), hi = regs.get(b);
+    if (!lo || !hi) return;
+    const values: string[] = [];
+    for (let j = 0; j < count; j++) {
+      const value = literal(lo[j], hi[j], r2);
+      if (value === undefined) return;
+      values.push(value);
+    }
+    return values;
+  };
+  if (direct) regs.set(8, tags);
   let compare: bigint | undefined;
-  let loaded = false;
+  let loaded = direct;
   for (const [i, op] of ops.entries()) {
     if (op.addr !== ops[0].addr + i * 4 || op.size !== 4 || !op.opcode) return;
     const line = op.opcode;
+    if (direct && line === "ret") return strings(0, 1);
     const match = line.match(/^(\w+) ([xwd])(\d+), (.+)$/);
     if (!match) return;
     const [, mnemonic, bank, dest, rest] = match;
     const dst = Number(dest);
-    if (dst === 8 || dst >= 18) return;
+    if (dst >= 18 || dst === 8 && !(direct && mnemonic === "cmp")) return;
     const width = bank === "w" ? 32 : 64;
     const write = (values: bigint[]) =>
       regs.set(dst, values.map((v) => BigInt.asUintN(width, v)));
@@ -152,7 +218,7 @@ export function swiftEnumValues(
       return end?.opcode === "ret" && end.size === 4 &&
         end.addr === op.addr + 4 * offset;
     };
-    if (mnemonic === "ldr") {
+    if (!direct && mnemonic === "ldr") {
       const indexed = rest.match(/^\[x(\d+), x(\d+), lsl 3\]$/);
       if (!indexed || regs.get(+indexed[2]) !== tags) return;
       const base = regs.get(+indexed[1]);
@@ -209,11 +275,14 @@ export function swiftEnumValues(
         ),
       );
     } else if (bank === "x" && /^(add|sub|orr)$/.test(mnemonic)) {
-      const operand = rest.match(/^x(\d+), (0x[\da-f]+|\d+)$/);
-      if (!operand) return;
+      const operand = rest.match(/^x(\d+), (0x[\da-f]+|\d+)(, lsl 12)?$/);
+      if (
+        !operand ||
+        operand[3] && (mnemonic === "orr" || Number(operand[2]) > 4095)
+      ) return;
       const left = regs.get(+operand[1]);
       if (!left) return;
-      const right = BigInt(operand[2]);
+      const right = BigInt(operand[2]) << (operand[3] ? 12n : 0n);
       write(
         left.map((v) =>
           mnemonic === "add"
@@ -224,19 +293,12 @@ export function swiftEnumValues(
         ),
       );
     } else if (
-      mnemonic === "stp" && bank === "x" && type === "String" && atReturn(1)
+      !direct && mnemonic === "stp" && bank === "x" && type === "String" &&
+      atReturn(1)
     ) {
       const store = rest.match(/^x(\d+), \[x8\]$/);
       if (!store || !loaded && count !== 1) return;
-      const lo = regs.get(dst), hi = regs.get(+store[1]);
-      if (!lo || !hi) return;
-      const values: string[] = [];
-      for (let j = 0; j < count; j++) {
-        const value = literal(lo[j], hi[j], r2);
-        if (value === undefined) return;
-        values.push(value);
-      }
-      return values;
+      return strings(dst, +store[1]);
     } else return;
   }
 }
@@ -252,9 +314,7 @@ export function swiftEnumGetterBody(
   if (!cases.length || cases.length > 64 || address % 4) return;
   const ops = r2.getOpsAt?.(address, 128);
   if (!ops?.length || ops.length > 128 || ops[0].addr !== address) return;
-  const values = entry === "stringHelper"
-    ? byteSwitch(ops, cases.length, r2)
-    : swiftEnumValues(ops, cases.length, result.name, r2);
+  const values = swiftEnumValues(ops, cases.length, result.name, r2, entry);
   if (
     !values || new Set(cases).size !== cases.length ||
     cases.some((c) => !/^[_A-Za-z]\w*$/.test(c))

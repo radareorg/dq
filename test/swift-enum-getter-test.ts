@@ -214,3 +214,52 @@ for (
     throw Error(replacement);
   }
 }
+
+const split = ops([
+  "and w8, w0, 0xff",
+  "cmp w8, 1",
+  "b.le 0x1028",
+  "mov x1, -0x1e00000000000000",
+  "mov w9, 0x6261",
+  "mov w10, 0x6463",
+  "cmp w8, 2",
+  "csel x0, x9, x10, eq",
+  "ret",
+  "nop",
+  "mov x1, -0x1e00000000000000",
+  "mov w9, 0x3161",
+  "add x10, x9, 1, lsl 12",
+  "cmp w8, 0",
+  "csel x0, x9, x10, eq",
+  "ret",
+]);
+Object.assign(split[2], { type: "cjmp", jump: 0x1028 });
+const evaluate = (code: typeof split) =>
+  swiftEnumValues(code, 4, "String", host, "stringHelper");
+if (evaluate(split)?.join() !== "a1,aA,ab,cd") throw Error("split result");
+if (swiftEnumValues(split, 4, "String", host)) {
+  throw Error("missing helper wrapper");
+}
+for (
+  const [i, replacement] of [
+    [0, "and w8, w1, 0xff"],
+    [1, "cmp w8, 3"],
+    [2, "b.gt 0x1028"],
+    [8, "stp x0, x1, [x8]"],
+    [10, "mov x2, -0x1e00000000000000"],
+    [12, "add x10, x9, 1, lsl 8"],
+    [15, "b 0x1014"],
+  ] as const
+) {
+  const op = {
+    ...split[i],
+    opcode: replacement,
+    mnemonic: replacement.split(" ")[0],
+  };
+  if (evaluate(split.with(i, op))) throw Error(replacement);
+}
+for (const jump of [0x1000, 0x1029, 0x1200]) {
+  const wrong = split.slice();
+  wrong[2] = Object.assign({ ...wrong[2] }, { jump });
+  if (evaluate(wrong)) throw Error("bad split " + jump);
+}
