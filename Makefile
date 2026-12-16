@@ -93,8 +93,10 @@ test-cfabric-aot: test-cfabric-fold
 	test/.out/cfabric/range
 
 CFABRIC_PARITY_TESTS=test-cfabric-fold test-cfabric-ir test-cfabric-esil \
-	test-cfabric-operations test-cfabric-ast test-cfabric-swift
+	test-cfabric-operations test-cfabric-ast test-cfabric-swift test-cfabric-defs
 test-cfabric-swift: CFABRIC_PARITY_SOURCE=test/swift-demangler-test.ts
+test-cfabric-defs: CFABRIC_PARITY_SOURCE=test/reaching-defs-test.ts
+test-cfabric-parity: $(CFABRIC_PARITY_TESTS)
 $(CFABRIC_PARITY_TESTS):
 	mkdir -p test/.out/cfabric
 	@set -e; name=$(patsubst test-cfabric-%,%,$@); out=test/.out/cfabric/$$name; \
@@ -137,4 +139,4 @@ user-uninstall:
 
 .PHONY: test test-cfabric test-cfabric-aot old all debug user-install user-uninstall fmt indent clean s slides
 .PHONY: cfabric run-cfabric test-cfabric-plugin bench-cfabric-plugin user-install-cfabric user-uninstall-cfabric
-.PHONY: cfabric-native test-cfabric-native $(CFABRIC_PARITY_TESTS)
+.PHONY: cfabric-native test-cfabric-native test-cfabric-parity $(CFABRIC_PARITY_TESTS)

@@ -107,6 +107,10 @@ With CFabric `a76e640a` or later, `make test-cfabric-swift` compiles the
 existing Swift demangler test directly. It checks real Swift names, parameter
 and return types, and the fallback for malformed symbols.
 
+With CFabric `45e2cd5b` or later, `make test-cfabric-defs` runs the full
+reaching-definitions test, including CFG joins, loop replay and overlapping
+registers. Run `make test-cfabric-parity` for all seven standalone comparisons.
+
 ### Hybrid plugin tests and timing
 
 The JavaScriptCore backend in `src/r2/NativeAnalysis.ts` reads function records,
