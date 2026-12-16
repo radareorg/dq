@@ -14,6 +14,7 @@ import {
   IRInstruction,
   IRMemoryRef,
   IROpcode,
+  type IROperand,
   IRRegister,
   MemoryExpression,
   OpaqueValueExpression,
@@ -44,8 +45,8 @@ import {
 
 export interface TernarySynthesisContext {
   arch?: ArchModel;
-  mapExprFn: (expr: any) => any;
-  mapOperandFn: (op: any) => any;
+  mapExprFn: (expr: IRExpression) => ExprNode;
+  mapOperandFn: (op: IROperand) => ExprNode;
   getArgumentIndex?: (regName: string) => number;
   getArgumentName?: (index: number) => string | undefined;
   pointerSizeForRegister?: (regName: string) => number;
@@ -527,7 +528,7 @@ export class TernarySynthesizer {
   }
 
   private mapValueExpr(
-    expr: any,
+    expr: IRExpression,
     ctx: TernarySynthesisContext,
   ): ExprNode {
     if (expr instanceof MemoryExpression) {
@@ -536,9 +537,9 @@ export class TernarySynthesizer {
     }
     if (
       expr instanceof ConstantExpression &&
-      (expr.constant as any).resolvedString
+      expr.constant.resolvedString
     ) {
-      return new ConstExpr([0, 0], (expr.constant as any).resolvedString);
+      return new ConstExpr([0, 0], expr.constant.resolvedString);
     }
     return ctx.mapExprFn(expr);
   }
@@ -558,7 +559,7 @@ export class TernarySynthesizer {
     return new ArrayAccessExpr(
       [0, 0],
       new VarRefExpr([0, 0], ctx.getArgumentName?.(1) || "argv"),
-      new ConstExpr([0, 0], (ref.offset / wordSize) as any),
+      new ConstExpr([0, 0], ref.offset / wordSize),
     );
   }
 

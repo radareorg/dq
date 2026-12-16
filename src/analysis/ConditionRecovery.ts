@@ -15,6 +15,7 @@ import {
   IRConstant,
   IRInstruction,
   IROpcode,
+  type IROperand,
   IRRegister,
   MemoryExpression,
   OpaqueValueExpression,
@@ -85,7 +86,7 @@ export function overflowCondition(
   range: [number, number],
   code: string,
   producer: IRInstruction,
-  operand: (op: any) => ExprNode,
+  operand: (op: IROperand) => ExprNode,
 ): BinaryExpr | undefined {
   if (code !== "vs" && code !== "vc") return undefined;
   const mnemonic = normalizeMnemonic(producer.mnemonic ?? "");
@@ -95,7 +96,8 @@ export function overflowCondition(
   const [a, b] = compare ? ops : ops.slice(1);
   if (!a || !b || ops.length !== (compare ? 2 : 3)) return undefined;
   if (!compare) {
-    const name = (op: any) => typeof op?.name === "string" ? op.name : "";
+    const name = (op: IROperand) =>
+      "name" in op && typeof op.name === "string" ? op.name : "";
     const storage = (n: string) => n.replace(/^[wx](\d+)$/, "r$1");
     const dst = storage(name(ops[0]));
     if ([a, b].some((op) => name(op) && storage(name(op)) === dst)) return;
@@ -149,7 +151,7 @@ export interface BranchConditionFact {
 export class ConditionRecovery {
   constructor(
     private insts: IRInstruction[],
-    private mapOperandFn: (op: any) => ExprNode,
+    private mapOperandFn: (op: IROperand) => ExprNode,
   ) {}
 
   branchFactAt(branchIdx: number): BranchConditionFact | undefined {
@@ -622,7 +624,9 @@ export class ConditionRecovery {
    * Operand pair whose subtraction set the flags: explicit cmp operands,
    * or the subtrahend/minuend of flag-setting arithmetic (arm64 subs).
    */
-  private compareOperands(cmp: IRInstruction): [any, any] | undefined {
+  private compareOperands(
+    cmp: IRInstruction,
+  ): [IROperand, IROperand] | undefined {
     if (cmp.opcode === IROpcode.Cmp) {
       if (!cmp.operands || cmp.operands.length < 2) return undefined;
       const [left, right] = cmp.operands;
@@ -667,7 +671,7 @@ export class ConditionRecovery {
     return undefined;
   }
 
-  private exprAsOperand(expr: unknown): any {
+  private exprAsOperand(expr: unknown): IRRegister | IRConstant | undefined {
     if (expr instanceof RegisterExpression) return expr.register;
     if (expr instanceof ConstantExpression) return expr.constant;
     return undefined;
@@ -853,9 +857,9 @@ export class ConditionRecovery {
    */
   private materializedCondition(
     branch: IRInstruction,
-    reg: any,
+    reg: IROperand | undefined,
   ): BinaryExpr | undefined {
-    const name = typeof reg?.name === "string" ? reg.name : undefined;
+    const name = this.operandName(reg);
     const branchIdx = this.insts.indexOf(branch);
     if (!name || branchIdx < 0) return undefined;
     for (let i = branchIdx - 1; i >= Math.max(0, branchIdx - 4); i--) {
@@ -938,9 +942,9 @@ export class ConditionRecovery {
 
   private dalvikCompareOperands(
     branch: IRInstruction,
-    tested: any,
+    tested: IROperand | undefined,
   ): [ExprNode, ExprNode] | undefined {
-    const name = typeof tested?.name === "string" ? tested.name : undefined;
+    const name = this.operandName(tested);
     if (!name) return undefined;
     const idx = this.insts.indexOf(branch);
     for (let i = idx - 1; i >= 0 && i >= idx - 6; i--) {

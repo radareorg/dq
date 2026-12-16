@@ -3,12 +3,14 @@
 
 import {
   AssignExpression,
+  type IRExpression,
   IRInstruction,
   IROpcode,
+  type IROperand,
   IRRegister,
   RegisterExpression,
 } from "../ir/IR.ts";
-import { ConditionalExpr } from "../ast/HighLevelAST.ts";
+import { ConditionalExpr, type ExprNode } from "../ast/HighLevelAST.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 
@@ -35,8 +37,8 @@ export class ControlFlowSynthesizer {
     inst: IRInstruction,
     idx: number,
     insts: IRInstruction[],
-    mapExprFn: (expr: any) => any,
-    mapOperandFn: (op: any) => any,
+    mapExprFn: (expr: IRExpression) => ExprNode,
+    mapOperandFn: (op: IROperand) => ExprNode,
   ): { dst: string; expr: ConditionalExpr } | undefined {
     if (inst?.opcode !== IROpcode.Cmov || inst.operands.length < 2) {
       return undefined;
@@ -56,7 +58,7 @@ export class ControlFlowSynthesizer {
     // csel is expanded recursively so chained selects (clang's branchless
     // nested if/else) become nested ternaries instead of dangling register
     // references that skip a whole branch.
-    const findRegValue = (regName: string): any | undefined => {
+    const findRegValue = (regName: string): ExprNode | undefined => {
       for (let k = idx - 1; k >= Math.max(0, idx - 20); k--) {
         const pi = insts[k];
         if (pi?.opcode === IROpcode.Cmov) {

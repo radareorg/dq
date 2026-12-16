@@ -1,7 +1,13 @@
 // src/structurer/IfElseSynthesizer.ts
 // Extracted from Structurer.ts - handles if/else synthesis from IR patterns
 
-import { IRBasicBlock, IRFunction, IRInstruction, IROpcode } from "../ir/IR.ts";
+import {
+  IRBasicBlock,
+  IRFunction,
+  IRInstruction,
+  IROpcode,
+  type IROperand,
+} from "../ir/IR.ts";
 import {
   AddrRange,
   AssignmentNode,
@@ -1076,7 +1082,7 @@ export class IfElseSynthesizer {
     stmts: AstNode[],
     irf: IRFunction,
     insts: IRInstruction[],
-    mapOperandFn: (op: any) => any,
+    mapOperandFn: (op: IROperand) => ExprNode,
     recoverBranchCondition?: (branch: IRInstruction) => any,
   ): boolean {
     const blocks = Array.from(irf.basicBlocks.values()).sort((a, b) =>
@@ -1418,8 +1424,8 @@ export class IfElseSynthesizer {
   private recoverCondition(
     insts: IRInstruction[],
     targetAddr: number,
-    mapOperandFn: (op: any) => any,
-  ): any | undefined {
+    mapOperandFn: (op: IROperand) => ExprNode,
+  ): BinaryExpr | undefined {
     const candidates = insts
       .filter((ci) => ci.opcode === IROpcode.CJmp || ci.opcode === IROpcode.Cmp)
       .map((ci) => ({ ci, dist: Math.abs((ci.addr || 0) - targetAddr) }))
@@ -1437,8 +1443,8 @@ export class IfElseSynthesizer {
   private reconstructCondition(
     cmpInst: IRInstruction,
     insts: IRInstruction[],
-    mapOperandFn: (op: any) => any,
-  ): any {
+    mapOperandFn: (op: IROperand) => ExprNode,
+  ): BinaryExpr | undefined {
     try {
       const conditions = new ConditionRecovery(insts, (op) => mapOperandFn(op));
       const idx = insts.findIndex((ci) => ci === cmpInst);

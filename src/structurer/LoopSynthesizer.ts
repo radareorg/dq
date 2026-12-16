@@ -5,8 +5,10 @@ import {
   AssignExpression,
   BinaryOpExpression,
   ConstantExpression,
+  type IRExpression,
   IRInstruction,
   IROpcode,
+  type IROperand,
   IRRegister,
   RegisterExpression,
 } from "../ir/IR.ts";
@@ -20,6 +22,7 @@ import {
   ConstExpr,
   ContinueNode,
   ExprNode,
+  ExprStmtNode,
   GotoNode,
   IfNode,
   LoopNode,
@@ -44,10 +47,10 @@ import type { LoopFact } from "../analysis/FunctionFacts.ts";
 export interface LoopSynthContext {
   currentInsts: IRInstruction[];
   localVarMap: StackSlotNameMap;
-  mapExprFn: (expr: any) => any;
-  mapOperandFn: (op: any) => any;
-  mapConditionOperandFn?: (branch: IRInstruction, op: any) => any;
-  mapInstructionFn: (inst: IRInstruction) => any;
+  mapExprFn: (expr: IRExpression) => ExprNode;
+  mapOperandFn: (op: IROperand) => ExprNode;
+  mapConditionOperandFn?: (branch: IRInstruction, op: IROperand) => ExprNode;
+  mapInstructionFn: (inst: IRInstruction) => AstNode | null | undefined;
 }
 
 interface StatementList {
@@ -512,12 +515,12 @@ export class LoopSynthesizer {
   ): AstNode | undefined {
     if (!loop.initInst) return undefined;
     const idx = stmts.findIndex(
-      (s: any) => s && s.addrRange && s.addrRange[0] === loop.initInst!.addr,
+      (s) => s && s.addrRange && s.addrRange[0] === loop.initInst!.addr,
     );
     const fromFact = this.buildInitNodeFromFact(loop, ctx);
     if (fromFact) return fromFact;
     if (idx >= 0) return stmts[idx];
-    return ctx.mapInstructionFn(loop.initInst);
+    return ctx.mapInstructionFn(loop.initInst) ?? undefined;
   }
 
   private buildInitNodeFromFact(
@@ -564,9 +567,9 @@ export class LoopSynthesizer {
       if ((loop.condInst as any).expr && (loop.condInst as any).expr.src) {
         return ctx.mapExprFn((loop.condInst as any).expr.src);
       }
-      mapped = ctx.mapInstructionFn(loop.condInst);
+      mapped = ctx.mapInstructionFn(loop.condInst) ?? undefined;
     } catch (e) {
-      mapped = ctx.mapInstructionFn(loop.condInst);
+      mapped = ctx.mapInstructionFn(loop.condInst) ?? undefined;
     }
 
     // Bytecode lifters can recover a conditional jump directly even when the
@@ -670,8 +673,7 @@ export class LoopSynthesizer {
 
     const recovery = new ConditionRecovery(
       ctx.currentInsts,
-      (op: any) =>
-        ctx.mapConditionOperandFn?.(branch, op) ?? ctx.mapOperandFn(op),
+      (op) => ctx.mapConditionOperandFn?.(branch, op) ?? ctx.mapOperandFn(op),
     );
     const expanded = (branch as any).cilExpandedCondition;
     if (expanded instanceof BinaryExpr) {
@@ -694,7 +696,7 @@ export class LoopSynthesizer {
     if (fromFact) return fromFact;
 
     const idx = stmts.findIndex(
-      (s: any) => s && s.addrRange && s.addrRange[0] === loop.iterInst!.addr,
+      (s) => s && s.addrRange && s.addrRange[0] === loop.iterInst!.addr,
     );
     if (idx >= 0 && stmts[idx].kind === AstKind.Assignment) return stmts[idx];
 
@@ -1169,9 +1171,9 @@ export class LoopSynthesizer {
     if (callAddrs.size === 0) return;
 
     for (let i = stmts.length - 1; i >= 0; i--) {
-      const stmt: any = stmts[i];
+      const stmt = stmts[i];
       if (
-        stmt.kind === AstKind.ExprStmt && stmt.expr?.kind === AstKind.Call &&
+        stmt instanceof ExprStmtNode && stmt.expr?.kind === AstKind.Call &&
         callAddrs.has(stmt.expr.addrRange?.[0])
       ) {
         stmts.splice(i, 1);

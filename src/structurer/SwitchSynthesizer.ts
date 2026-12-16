@@ -1,4 +1,4 @@
-import { IRBasicBlock } from "../ir/IR.ts";
+import { IRBasicBlock, type IROperand } from "../ir/IR.ts";
 import {
   AddrRange,
   AstKind,
@@ -7,6 +7,7 @@ import {
   BreakNode,
   ConstExpr,
   ContinueNode,
+  type ExprNode,
   GotoNode,
   LoopNode,
   LoopType,
@@ -22,7 +23,7 @@ import type {
 } from "../analysis/FunctionFacts.ts";
 
 export interface SwitchSynthContext {
-  mapOperandFn: (op: any) => any;
+  mapOperandFn: (op: IROperand) => ExprNode;
 }
 
 interface BlockStatements {
@@ -335,7 +336,7 @@ export class SwitchSynthesizer {
     return undefined;
   }
 
-  private isMalformedSwitchExpr(expr: any): boolean {
+  private isMalformedSwitchExpr(expr: ExprNode): boolean {
     if (expr?.kind === AstKind.VarRef) {
       return (expr as VarRefExpr).name.includes("[") ||
         (expr as VarRefExpr).name.includes("]");

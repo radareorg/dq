@@ -20,10 +20,12 @@ import {
   ConstantExpression,
   instructionExprs,
   IRBasicBlock,
+  type IRExpression,
   IRFunction,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
+  type IROperand,
   MemoryExpression,
   RegisterExpression,
   temporaryRegisters,
@@ -1325,8 +1327,8 @@ export class Structurer {
     const arch = this.callArgRecovery.archModel();
     return {
       arch,
-      mapExprFn: (expr: any) => this.exprMapper.mapExpr(expr),
-      mapOperandFn: (op: any) => this.mapConditionOperand(op),
+      mapExprFn: (expr: IRExpression) => this.exprMapper.mapExpr(expr),
+      mapOperandFn: (op: IROperand) => this.mapConditionOperand(op),
       getArgumentIndex: (regName: string) => {
         const index = functionParameterIndexForRegister(
           params || [],
@@ -1347,7 +1349,7 @@ export class Structurer {
     };
   }
 
-  private mapConditionOperand(op: any): any {
+  private mapConditionOperand(op: IROperand): ExprNode {
     if (op instanceof IRMemoryRef) {
       return this.exprMapper.mapExpr(new MemoryExpression(op));
     }
