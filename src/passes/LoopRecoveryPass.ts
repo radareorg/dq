@@ -72,6 +72,8 @@ export type LoopInfo = {
   headerFeedsCondition?: boolean;
   /** Header work that must run before the exit test on every visit. */
   headerHasEffects?: boolean;
+  /** A header reload overwrites the apparent induction register on every visit. */
+  headerReloadsIterator?: boolean;
   /**
    * Additional exit branches that are part of the loop condition: they
    * leave to the SAME exit target as condInst and no call or store runs
@@ -177,9 +179,21 @@ export class LoopRecoveryPass {
 
       const conditionExit = this.findLoopCondition(blocks, loopBlocks);
       const latchCondition = this.findLatchCondition(blocks, header, tail);
-      const iter = latchCondition?.inst.hardwareLoopLatch
+      const candidateIter = latchCondition?.inst.hardwareLoopLatch
         ? undefined
         : this.findIterator(blocks, loopBlocks, tail);
+      // An unoptimized loop can reload a stack counter into the same
+      // scratch register that an unrelated preheader assignment used.
+      // No value in that register survives across the backedge.
+      const first = bbByAddr.get(header)?.instructions[0];
+      const reload = first?.expr;
+      const headerReloadsIterator = !!candidateIter && !!first &&
+        reload instanceof AssignExpression &&
+        reload.dst instanceof RegisterExpression &&
+        reload.src instanceof MemoryExpression &&
+        candidateIter.key === "reg:" + reload.dst.register.name &&
+        !this.registerReads(first).has(reload.dst.register.name);
+      const iter = headerReloadsIterator ? undefined : candidateIter;
       const iterInst = iter?.inst;
       const iterKey = iter?.key;
       // A conditional backedge is the loop's continue test regardless of
@@ -293,6 +307,7 @@ export class LoopRecoveryPass {
         headerTested,
         headerFeedsCondition: headerFeedsCondition || undefined,
         headerHasEffects: headerHasEffects || undefined,
+        headerReloadsIterator: headerReloadsIterator || undefined,
         extraCondInsts: extraCondInsts.length ? extraCondInsts : undefined,
         absorbedShortcutBackedge,
         confidence,

@@ -29,8 +29,10 @@ import {
   IRConstant,
   IRFunction,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
   IRRegister,
+  MemoryExpression,
   RegisterExpression,
 } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
@@ -137,6 +139,26 @@ assert(
   recovered[0].condInst === branchInst,
 );
 assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
+{
+  const reload = (base: string) =>
+    assign(
+      0x10c,
+      regExpr("i"),
+      new MemoryExpression(new IRMemoryRef(reg(base), 8, undefined, 1, 32)),
+    );
+  header.instructions.unshift(reload("sp"));
+  const [scratch] = new LoopRecoveryPass().analyze(fn);
+  assert(
+    "a reloaded scratch register cannot carry the iterator",
+    !!scratch.headerReloadsIterator && !scratch.initInst && !scratch.iterInst,
+  );
+  header.instructions[0] = reload("i");
+  assert(
+    "a reload through the iterator still uses the previous value",
+    new LoopRecoveryPass().analyze(fn)[0].iterInst === iterInst,
+  );
+  header.instructions.shift();
+}
 
 // A counted loop may have an early break before its conditional backedge.
 // The backedge remains the loop condition; the first side exit is body flow.

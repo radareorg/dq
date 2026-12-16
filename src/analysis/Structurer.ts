@@ -406,8 +406,10 @@ export class Structurer {
     // A side exit can sit inside the loop's address range and share its
     // epilogue with the normal exit. Follow the CFG to retain both paths.
     const native = ["c", "cpp", "c++"].includes(outputLanguage);
-    const multipleExits = native &&
-      layout.length <= 64 && loops?.some(({ blocks }) => {
+    const nativeRegions = native &&
+      layout.length <= 64 &&
+      loops?.some(({ blocks, headerReloadsIterator }) => {
+        if (headerReloadsIterator) return true;
         const exits = new Set<number>();
         for (const block of layout) {
           if (!blocks.has(block.addr)) continue;
@@ -420,7 +422,7 @@ export class Structurer {
     // A three-way join can end multiple nested arms at once. Use the CFG
     // when execution continues past it. Keep terminal joins on the normal
     // path so return-tail inlining can expose distinct per-arm results.
-    const needsRegions = multipleExits || swift &&
+    const needsRegions = nativeRegions || swift &&
         (loops?.length ||
           layout.some((b) =>
             (b.predecessors.size >= 3 && b.successors.size > 0) ||
