@@ -5,6 +5,7 @@ import { AssignmentNode, ConditionalExpr } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConstantExpression,
   IRConstant,
   IRInstruction,
   IRMemoryRef,
@@ -28,7 +29,10 @@ const profile = {
   reg_info: ["x0", "x1", "x2", "x3", "x8", "x9"].flatMap((name, i) => [
     { name, size: 64, offset: i * 64 },
     { name: `w${name.slice(1)}`, size: 32, offset: i * 64, parent: name },
-  ]).concat([{ name: "sp", size: 64, offset: 1024 }] as any),
+  ]).concat([{ name: "sp", size: 64, offset: 1024 }] as any).map((r) => ({
+    ...r,
+    type_str: "gpr",
+  })),
 };
 const r2 = { getRegisterProfile: () => profile } as any;
 const reg = (name: string) =>
@@ -140,4 +144,55 @@ assert(
   "a store between subs and csel keeps the loaded operand from going stale",
   !/sp|var_/.test(stale),
 );
+const selectZero = (addr: number, code: string) => {
+  const node = csel(addr);
+  (node as any).condCode = code;
+  return node;
+};
+assert(
+  "a store cannot invalidate Z from a stored difference",
+  condition([
+    load(0x1000, "x8", 16),
+    subs,
+    store(0x1008, "x2", 16),
+    selectZero(0x100c, "ne"),
+  ]) === "(x8 != 0)",
+);
+assert(
+  "overwriting the W view invalidates the stored X result",
+  !condition([subs, load(0x1008, "w8", 24), selectZero(0x100c, "ne")]).includes(
+    "x8",
+  ),
+);
+for (const [mnemonic, op] of [["adds", "+"], ["ands", "&"]]) {
+  const one = new IRConstant(1, 32);
+  const alu = inst(
+    0x2000,
+    IROpcode.Invalid,
+    mnemonic,
+    [reg("w8"), reg("w8"), one],
+    new AssignExpression(
+      new RegisterExpression(reg("w8")),
+      new BinaryOpExpression(
+        op,
+        new RegisterExpression(reg("w8")),
+        new ConstantExpression(one),
+      ),
+    ),
+  );
+  alu.setsFlags = true;
+  const branch = inst(0x2008, IROpcode.CJmp, "b.eq", [
+    new IRConstant(0x2030, 64),
+  ]);
+  const result = mapperFor([alu, store(0x2004, "x2", 24), branch])
+    .recoverBranchCondition(branch);
+  assert(
+    mnemonic + " tests the stored low word across a store",
+    result?.toString() === "((uint32_t)w8 == 0)",
+  );
+  assert(
+    mnemonic + " select also respects W wraparound",
+    condition([alu, selectZero(0x2004, "ne")]) === "((uint32_t)w8 != 0)",
+  );
+}
 console.log("flags-across-memory: all assertions passed");

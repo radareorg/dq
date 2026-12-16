@@ -1489,6 +1489,53 @@ export class InstructionMapper {
     );
   }
 
+  // AArch64 Z tests the stored result. Replaying a load through its
+  // overwritten base or looking past a call can compare a stale value.
+  private armFlagResult(
+    prev: IRInstruction,
+    code?: string,
+  ): IRRegister | undefined {
+    if (
+      !prev.setsFlags || (code !== "eq" && code !== "ne") ||
+      prev.sourceStatement
+    ) return;
+    const dst = prev.operands[0];
+    if (
+      prev.unlifted?.length || instructionHasStateBarrier(prev) ||
+      !(prev.expr instanceof AssignExpression) ||
+      !(prev.expr.dst instanceof RegisterExpression) ||
+      !(prev.expr.src instanceof BinaryOpExpression) ||
+      !(dst instanceof IRRegister) || !/^[wx]\d+$/.test(dst.name) ||
+      dst.size !== (dst.name[0] === "w" ? 32 : 64) ||
+      prev.expr.dst.register.name !== dst.name ||
+      instructionExprs(prev).length !== 1 ||
+      !(prev.mnemonic === "subs" && prev.expr.src.op === BinaryOperator.Sub ||
+        prev.mnemonic === "adds" && prev.expr.src.op === BinaryOperator.Add ||
+        prev.mnemonic === "ands" && prev.expr.src.op === BinaryOperator.And)
+    ) return;
+    return dst;
+  }
+
+  private storedResult(
+    result: IRRegister,
+    range: AddrRange,
+    arm = false,
+  ): ExprNode {
+    // This is a read after the write, never a frozen entry/source read.
+    const value = this.ctx.exprMapper.mapOperand(
+      new IRRegister(result.name, result.size),
+    );
+    if (!arm || result.size !== 32) return value;
+    // The W and X views can share one 64-bit local.
+    const narrow = new CastExpr(
+      range,
+      TypeInfo.integer(32, false) as any,
+      value,
+    );
+    narrow.registerTruncation = true;
+    return narrow;
+  }
+
   private buildConditionFromRecentCmp(
     inst: IRInstruction,
     code: string,
@@ -1537,6 +1584,20 @@ export class InstructionMapper {
           !this.conditionValueStillAvailable(condition.left, i + 1, idx)
         ) return undefined;
         return condition;
+      }
+      const result = this.armFlagResult(prev, code);
+      if (result) {
+        const range: AddrRange = [prev.addr, inst.endAddr];
+        const value = this.storedResult(result, range, true);
+        if (!this.conditionValueStillAvailable(value, i + 1, idx)) {
+          return undefined;
+        }
+        return new BinaryExpr(
+          range,
+          code === "eq" ? BinaryOperator.Eq : BinaryOperator.Ne,
+          value,
+          new ConstExpr(range, 0),
+        );
       }
       const cmp = this.parseCmp(prev);
       if (!cmp) {
@@ -2385,6 +2446,8 @@ export class InstructionMapper {
     }
     const fact = recovery.branchFactAt(index);
     if (fact) {
+      const armResult = fact.cmpIdx < index &&
+        this.armFlagResult(fact.cmp, recovery.conditionCode(branch));
       let producerStart = fact.cmpIdx;
       let compound = false;
       if (fact.cmp.mnemonic?.toLowerCase() === "ccmp") {
@@ -2410,20 +2473,20 @@ export class InstructionMapper {
         !arch.isZeroRegister(reg.name) && !arch.isProgramCounter(reg.name) &&
         [8, 16, 32, 64].includes(reg.size) &&
         reg.size === arch.registerBitWidth(reg.name);
-      let storedZeroTest = fact.cmp.setsFlags &&
-        fact.cmp.expr instanceof AssignExpression &&
-        fact.cmp.expr.dst instanceof RegisterExpression &&
-        readableResult(fact.cmp.expr.dst.register) &&
-        fact.cmp.expr.src instanceof BinaryOpExpression &&
-        (fact.cmp.expr.src.op === BinaryOperator.And ||
-          (fact.cmp.mnemonic === "subs" && fact.cmp.endAddr === branch.addr &&
-            fact.cmp.expr.src.op === BinaryOperator.Sub &&
-            fact.cmp.expr.src.left instanceof RegisterExpression &&
-            fact.cmp.expr.src.left.register.name ===
-              fact.cmp.expr.dst.register.name)) &&
-        [BinaryOperator.Eq, BinaryOperator.Ne].includes(fact.condition.op) &&
-        fact.condition.right instanceof ConstExpr &&
-        fact.condition.right.value === 0;
+      let storedZeroTest = !!armResult || fact.cmp.setsFlags &&
+          fact.cmp.expr instanceof AssignExpression &&
+          fact.cmp.expr.dst instanceof RegisterExpression &&
+          readableResult(fact.cmp.expr.dst.register) &&
+          fact.cmp.expr.src instanceof BinaryOpExpression &&
+          (fact.cmp.expr.src.op === BinaryOperator.And ||
+            (fact.cmp.mnemonic === "subs" && fact.cmp.endAddr === branch.addr &&
+              fact.cmp.expr.src.op === BinaryOperator.Sub &&
+              fact.cmp.expr.src.left instanceof RegisterExpression &&
+              fact.cmp.expr.src.left.register.name ===
+                fact.cmp.expr.dst.register.name)) &&
+          [BinaryOperator.Eq, BinaryOperator.Ne].includes(fact.condition.op) &&
+          fact.condition.right instanceof ConstExpr &&
+          fact.condition.right.value === 0;
       let condition: ExprNode = fact.condition;
       let producerEffect = -1;
       if (
@@ -2441,10 +2504,7 @@ export class InstructionMapper {
         storedZeroTest = producerEffect >= 0 &&
           (!(operand instanceof IRRegister) || validView);
         const range: AddrRange = [branch.addr, branch.endAddr];
-        // This is a read after the write, never a frozen entry/source read.
-        let stored: ExprNode = this.ctx.exprMapper.mapOperand(
-          new IRRegister(result.name, result.size),
-        );
+        let stored = this.storedResult(result, range, !!armResult);
         // Alias normalization may spell a low view using its wider storage.
         // Retain the actual flag-producing width even after that rewrite.
         if (result.size < written.size) {
