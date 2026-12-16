@@ -61,6 +61,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator, FunctionType, TypeMetadata } from "../ir/IRTypes.ts";
 import { jniDispatchCallInfo } from "../semantics/JNI.ts";
+import { isComparisonOperator } from "../ast/Condition.ts";
 
 /** Marker prefixed to statements while line addresses are tracked. */
 const ADDR_TAG = /\x01([0-9a-f]+)\x02/;
@@ -208,6 +209,26 @@ export class CCodeGenerator implements CodeGenerator {
       }
       case AstKind.Return: {
         const n = node as ReturnNode;
+        // A comparison already yields zero or one in an integer return.
+        // Keep explicit selects for other values and argument overloads.
+        if (
+          n.expr instanceof ConditionalExpr &&
+          n.expr.condition instanceof BinaryExpr &&
+          isComparisonOperator(n.expr.condition.op) &&
+          n.expr.whenTrue instanceof ConstExpr && n.expr.whenTrue.value === 1 &&
+          n.expr.whenFalse instanceof ConstExpr && n.expr.whenFalse.value === 0
+        ) {
+          const type = parseCTypeShape(this.currentReturnType?.name);
+          if (
+            type?.pointerDepth === 0 &&
+            (type.scalar?.category === "integer" ||
+              type.scalar?.category === "boolean")
+          ) {
+            return `${pad}return ${
+              this.generateExpression(n.expr.condition, indentLevel)
+            };`;
+          }
+        }
         const expr = n.expr
           ? " " +
             this.generateValue(n.expr, this.currentReturnType, indentLevel)

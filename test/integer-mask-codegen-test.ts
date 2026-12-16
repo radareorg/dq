@@ -3,6 +3,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprStmtNode,
   FunctionNode,
@@ -14,7 +15,7 @@ import {
 import { TypeInfo } from "../src/ir/IR.ts";
 import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
 const r: [number, number] = [0x1000, 0x1020];
@@ -46,6 +47,42 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
   GlobalConfig.set("casts", false);
   console.log(
     `PASS ${generator.constructor.name} keeps the width of a zero test`,
+  );
+  const input = new VarRefExpr(r, "value", TypeInfo.integer(32));
+  const test = new BinaryExpr(r, BinaryOperator.Ne, input, new ConstExpr(r, 0));
+  const select = (condition: BinaryExpr | VarRefExpr, yes: number) =>
+    new ConditionalExpr(
+      r,
+      condition,
+      new ConstExpr(r, yes),
+      new ConstExpr(r, 0),
+    );
+  const predicate = new FunctionNode(
+    r,
+    "predicate",
+    {
+      name: "predicate",
+      kind: TypeKind.Function,
+      returnType: TypeInfo.integer(32),
+      parameters: [{ name: "value", type: TypeInfo.integer(32) }],
+    },
+    new BlockNode(r, [
+      new ExprStmtNode(r, new CallExpr(r, "use", [select(test, 1)])),
+      new ReturnNode(r, select(test, 1)),
+    ]),
+  );
+  const direct = generator.generateFunction(predicate);
+  if (
+    !direct.includes("return (value != 0);") ||
+    !direct.includes("use(((value != 0) ? 1 : 0))")
+  ) throw Error(direct);
+  for (const other of [select(input, 1), select(test, 2)]) {
+    predicate.body.statements = [new ReturnNode(r, other)];
+    const output = generator.generateFunction(predicate);
+    if (!output.includes(" ? ")) throw Error(output);
+  }
+  console.log(
+    `PASS ${generator.constructor.name} simplifies only boolean comparison returns`,
   );
   const max = () => new ConstExpr(r, 0xffffffff);
   const fn = new FunctionNode(
