@@ -13,6 +13,7 @@ import type {
 } from "../r2/RadareInterface.ts";
 import { swiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftEnumCases } from "./SwiftLayout.ts";
+import { liftSwiftEnumGetter } from "./SwiftEnumGetter.ts";
 
 // Merged implementations can have another single-instruction wrapper in
 // front of the actual getter. Never skip register shuffles, calls or tests.
@@ -118,7 +119,20 @@ export function recoverSwiftWitnessGetter(
   const ops = getterBody(r2, ir.addr);
   if (!ops) return false;
   const source = copySource(ops, type, r2);
-  if (!source) return false;
+  if (!source) {
+    const owner = witnesses[0].owner;
+    if (
+      (type !== "String" && type !== "CGFloat") ||
+      witnesses.some((w) => w.owner !== owner) ||
+      !/^(?:ldrb|mov|adrp)$/.test(ops[0].mnemonic ?? "")
+    ) return false;
+    const cases = swiftEnumCases(r2.getClassFacts?.() ?? [], owner);
+    if (!cases) return false;
+    const member = witnesses.some((w) => w.member === "rawValue.getter")
+      ? "rawValue"
+      : "id";
+    return liftSwiftEnumGetter(fn, owner, member, type, cases, ops[0].addr, r2);
+  }
   const identity = source === "Self";
   if (identity) {
     const facts = r2.getClassFacts?.() ?? [];

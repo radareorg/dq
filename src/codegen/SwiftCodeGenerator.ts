@@ -141,9 +141,13 @@ export class SwiftCodeGenerator implements CodeGenerator {
     const generics = sig.swiftTypeParameters?.length
       ? "<" + sig.swiftTypeParameters.join(", ") + ">"
       : "";
-    out += `${fn.attributes.static && !fn.receiver ? "private " : ""}${
-      sig.isStaticMember ? "static " : ""
-    }func ${member}${generics}(${params})${retSuffix} {\n`;
+    if (fn.swiftProperty) {
+      out += `var ${fn.swiftProperty}: ${ret} {\n`;
+    } else {
+      out += `${fn.attributes.static && !fn.receiver ? "private " : ""}${
+        sig.isStaticMember ? "static " : ""
+      }func ${member}${generics}(${params})${retSuffix} {\n`;
+    }
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;
     return owner
@@ -480,7 +484,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       sawDefault = sawDefault || c.label === "default";
       str += this.generateCase(c, indentLevel);
     }
-    if (!sawDefault) {
+    if (!sawDefault && !n.exhaustive) {
       // Swift switches must be exhaustive.
       str += `${pad}default:\n${
         " ".repeat((indentLevel + 1) * this.indentSize)

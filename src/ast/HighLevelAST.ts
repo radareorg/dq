@@ -157,6 +157,8 @@ export class FunctionNode extends AstNode {
   symbolAliases?: readonly string[];
   /** Swift conformances sharing a stripped implementation. */
   swiftWitnesses?: readonly string[];
+  /** A verified Swift property getter with its indirect result lifted. */
+  swiftProperty?: string;
   /** JavaScript source modifiers recovered from VM function metadata. */
   isAsync = false;
   isGenerator = false;
@@ -473,6 +475,8 @@ export class SwitchCase extends AstNode {
 }
 
 export class SwitchNode extends AstNode {
+  /** All cases of a known enum are present. */
+  exhaustive?: boolean;
   readonly kind = AstKind.Switch;
   constructor(
     addrRange: AddrRange,
