@@ -32,6 +32,7 @@ export function recoverAddressSemantics(
       (arch.isStackBase(expression.register.name) ||
         expression.register.entry &&
           pointerInputs.some((argument) =>
+            typeof argument.ref === "string" &&
             arch.sameRegister(argument.ref, expression.register.name)
           ))
     ) {

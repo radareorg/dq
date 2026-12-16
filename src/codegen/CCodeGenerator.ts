@@ -389,7 +389,7 @@ ${pad}}`;
           const esc = this.escapeStringLiteralRaw(n.value);
           return `"${esc}"`;
         }
-        if (/^(?:float|double)$/.test(n.typeInfo?.name || "")) {
+        if (n.typeInfo?.name === "float" || n.typeInfo?.name === "double") {
           const suffix = n.typeInfo.name === "float" ? "f" : "";
           if (Number.isNaN(n.value)) return "NAN";
           if (!Number.isFinite(n.value)) {
@@ -538,7 +538,8 @@ ${pad}}`;
           ? indexedByteAddress(n.expr, bits / 8)
           : undefined;
         if (indexed) {
-          const elementType = /^(?:float|double)$/.test(n.typeInfo?.name || "")
+          const elementType = n.typeInfo?.name === "float" ||
+              n.typeInfo?.name === "double"
             ? n.typeInfo.name
             : `uint${bits}_t`;
           return `((${elementType} *)${
@@ -554,7 +555,8 @@ ${pad}}`;
           [8, 16, 32, 64].includes(bits) &&
           address.offset % (bits / 8) === 0
         ) {
-          const elementType = /^(?:float|double)$/.test(n.typeInfo?.name || "")
+          const elementType = n.typeInfo?.name === "float" ||
+              n.typeInfo?.name === "double"
             ? n.typeInfo.name
             : `uint${bits}_t`;
           return `((${elementType} *)${
@@ -565,7 +567,8 @@ ${pad}}`;
           [8, 16, 32, 64].includes(bits) &&
           (!n.expr.typeInfo?.isPointer || n.expr.address)
         ) {
-          const elementType = /^(?:float|double)$/.test(n.typeInfo?.name || "")
+          const elementType = n.typeInfo?.name === "float" ||
+              n.typeInfo?.name === "double"
             ? n.typeInfo.name
             : `uint${bits}_t`;
           return `*((${elementType} *)(${

@@ -5,6 +5,7 @@ import {
   CFGProvenance,
   FunctionCFG,
   FunctionInfo,
+  InstructionInfo,
 } from "../r2/RadareInterface.ts";
 import {
   extractMnemonic,
@@ -15,7 +16,7 @@ import {
 } from "../arch/Instructions.ts";
 
 export interface CFGInstructionSource {
-  getOpsAt?(addr: number, count: number): any[];
+  getOpsAt?(addr: number, count: number): InstructionInfo[];
   getFunctionAt?(addr: number): Pick<FunctionInfo, "addr"> | undefined;
 }
 
@@ -165,7 +166,7 @@ export class CFGNormalizer {
       blocks
         .filter((b) =>
           (b.ops?.length || 0) > 0 &&
-          b.ops.every((op: any) => isBreakpointMnemonic(extractMnemonic(op)))
+          b.ops.every((op) => isBreakpointMnemonic(extractMnemonic(op)))
         )
         .map((b) => b.addr),
     );
@@ -346,13 +347,13 @@ export class CFGNormalizer {
       isBranchMnemonic(extractMnemonic(lastOp));
   }
 
-  private isInvalidOp(op: any): boolean {
+  private isInvalidOp(op: InstructionInfo | undefined): boolean {
     const type = String(op?.type || "").toLowerCase();
     return type === "ill" || type === "invalid" ||
       isBreakpointMnemonic(extractMnemonic(op));
   }
 
-  private isTerminalOp(op: any): boolean {
+  private isTerminalOp(op: InstructionInfo | undefined): boolean {
     const type = String(op?.type || "").toLowerCase();
     return type === "ret" || type === "jmp" || type === "cjmp" ||
       isTerminatorMnemonic(extractMnemonic(op));

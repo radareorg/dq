@@ -207,7 +207,9 @@ export function goReturnsVoid(
     seen = new Set([...seen, addr]);
     for (const op of [...block.ops].reverse()) {
       if (/^(?:call|bl|blr)\b/.test(op.opcode ?? "")) {
-        const name = functionAt(op.jump)?.name;
+        const name = op.jump === undefined
+          ? undefined
+          : functionAt(op.jump)?.name;
         return !!name && goRuntimePrototype(name)?.ret === "void";
       }
       if (

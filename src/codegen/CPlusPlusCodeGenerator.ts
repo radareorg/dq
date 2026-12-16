@@ -206,7 +206,8 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     }
     if (node instanceof MemExpr && !node.hardwareRegister) {
       const bits = (node.typeInfo as any)?.size;
-      const elementType = /^(?:float|double)$/.test(node.typeInfo?.name || "")
+      const elementType = node.typeInfo?.name === "float" ||
+          node.typeInfo?.name === "double"
         ? node.typeInfo.name
         : `uint${bits}_t`;
       if (node.expr instanceof VarRefExpr) {

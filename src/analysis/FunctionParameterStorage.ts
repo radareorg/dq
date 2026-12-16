@@ -1,3 +1,4 @@
+import type { VariableReference } from "../r2/RadareInterface.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 
 /** Minimal parameter shape shared by IR facts and structured signatures. */
@@ -5,9 +6,9 @@ export interface LocatedFunctionParameter<T = unknown> {
   name: string;
   type?: T;
   /** Structured-signature spelling of the entry location. */
-  storage?: string;
+  storage?: VariableReference;
   /** IR/radare2 spelling of the same entry location. */
-  ref?: string;
+  ref?: VariableReference;
 }
 
 function parameterLocations(

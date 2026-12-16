@@ -153,7 +153,9 @@ export class XtensaHardwareLoops {
           if (!op) return true;
           if (op.type === "ret") continue;
           if (op.type === "jmp" || op.type === "cjmp") {
-            if (!Number.isSafeInteger(op.jump)) return true;
+            if (op.jump === undefined || !Number.isSafeInteger(op.jump)) {
+              return true;
+            }
             pending.push(op.jump);
             if (op.type === "cjmp") pending.push(op.fail ?? address + op.size!);
           } else {

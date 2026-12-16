@@ -33,10 +33,10 @@ const FORTIFIED: Record<string, { plain: string; drop: number[] }> = {
  * The plain call a fortified glibc symbol stands for, with the wrapper's
  * extra argument slots removed; undefined for any other callee.
  */
-export function fortifiedCall(
+export function fortifiedCall<T>(
   name: string,
-  args: any[],
-): { name: string; args: any[] } | undefined {
+  args: T[],
+): { name: string; args: T[] } | undefined {
   const base = name.replace(/^.*\./, "").replace(/^_(?=__)/, "");
   // own keys only: a Dart or JS method named toString or constructor must not
   // find Object.prototype's function, which has no drop list

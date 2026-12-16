@@ -13,6 +13,11 @@ import {
   IROperand,
   IRRegister,
 } from "../ir/IR.ts";
+import type {
+  DecodedOperand,
+  DecodedOperandDetails,
+  InstructionInfo,
+} from "../r2/RadareInterface.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import {
   isCompareBranchMnemonic,
@@ -32,7 +37,7 @@ export class DisassemblyParser {
    * Convert a single op JSON into an IRInstruction.
    * @param opJson JSON object with fields: offset, size, disasm, esil, jump/fail (optional)
    */
-  parseOp(opJson: any): IRInstruction {
+  parseOp(opJson: Partial<InstructionInfo>): IRInstruction {
     const addr = (opJson.offset ?? opJson.addr) as number;
     const size = opJson.size as number;
     const endAddr = addr + size;
@@ -79,51 +84,51 @@ export class DisassemblyParser {
     // Attach ESIL expression if present
     if (opJson.esil) {
       // Will be wired later by IRBuilder using EsilParser
-      (inst as any).esil = opJson.esil;
+      inst.esil = opJson.esil;
     }
-    (inst as any).disasm = disasm;
-    if (typeof opJson.bytes === "string") (inst as any).bytes = opJson.bytes;
-    (inst as any).displayOperands = displayOperands;
+    inst.disasm = disasm;
+    if (typeof opJson.bytes === "string") inst.bytes = opJson.bytes;
+    inst.displayOperands = displayOperands;
     const explicitCallArgs = this.explicitCallRegisters(
       mnemonic,
       fallbackParts.operands,
     );
     if (explicitCallArgs) {
-      (inst as any).explicitCallArgRegisters = explicitCallArgs;
+      inst.explicitCallArgRegisters = explicitCallArgs;
     }
     const javaCallTarget = this.javaCallTarget(
       mnemonic,
       fallbackParts.operands,
     );
-    if (javaCallTarget) (inst as any).callTarget = javaCallTarget;
+    if (javaCallTarget) inst.callTarget = javaCallTarget;
     const csharpCallTarget = this.csharpCallTarget(
       mnemonic,
       fallbackParts.operands,
     );
-    if (csharpCallTarget) (inst as any).callTarget = csharpCallTarget;
+    if (csharpCallTarget) inst.callTarget = csharpCallTarget;
     // Provenance: "opex" operands are structured facts from r2; "text"
     // operands came from the comma-split fallback and are low-confidence.
-    (inst as any).operandSource = useStructured ? "opex" : "text";
+    inst.operandSource = useStructured ? "opex" : "text";
     if (opJson.opex) {
-      (inst as any).opex = opJson.opex;
+      inst.opex = opJson.opex;
     }
     const condCode = this.directBranchConditionCode(mnemonic) ||
       this.conditionCode(opJson);
     if (condCode) {
-      (inst as any).condCode = condCode;
+      inst.condCode = condCode;
     }
     const opType = this.operationType(opJson);
-    if (opType) (inst as any).opType = opType;
-    if (typeof opJson.jump === "number") (inst as any).jump = opJson.jump;
-    if (typeof opJson.fail === "number") (inst as any).fail = opJson.fail;
+    if (opType) inst.opType = opType;
+    if (typeof opJson.jump === "number") inst.jump = opJson.jump;
+    if (typeof opJson.fail === "number") inst.fail = opJson.fail;
     if (typeof opJson.ptr === "number") {
-      (inst as any).ptr = opJson.ptr;
+      inst.ptr = opJson.ptr;
     }
     if (typeof opJson.ptrsize === "number") {
-      (inst as any).ptrsize = opJson.ptrsize;
+      inst.ptrsize = opJson.ptrsize;
     }
     if (Array.isArray(opJson.refs)) {
-      (inst as any).refs = opJson.refs;
+      inst.refs = opJson.refs;
     }
     return inst;
   }
@@ -139,7 +144,7 @@ export class DisassemblyParser {
     };
   }
 
-  private conditionCode(opJson: any): string | undefined {
+  private conditionCode(opJson: Partial<InstructionInfo>): string | undefined {
     const raw = opJson.cond ?? opJson.opex?.cc;
     if (typeof raw !== "string" || raw.length === 0) return undefined;
     const code = raw.toLowerCase();
@@ -152,17 +157,20 @@ export class DisassemblyParser {
     return isCompareBranchMnemonic(mnemonic) ? mnemonic : undefined;
   }
 
-  private parseStructuredOperands(opex: any, text = ""): IROperand[] {
+  private parseStructuredOperands(
+    opex: DecodedOperandDetails | undefined,
+    text = "",
+  ): IROperand[] {
     if (!Array.isArray(opex?.operands)) return [];
     return opex.operands
-      .map((operand: any) => this.parseStructuredOperand(operand, text))
+      .map((operand) => this.parseStructuredOperand(operand, text))
       .filter((operand: IROperand | undefined): operand is IROperand =>
         operand !== undefined
       );
   }
 
   private parseStructuredOperand(
-    operand: any,
+    operand: DecodedOperand,
     text = "",
   ): IROperand | undefined {
     if (!operand || typeof operand !== "object") return undefined;
@@ -185,7 +193,7 @@ export class DisassemblyParser {
     }
   }
 
-  private operationType(opJson: any): string | undefined {
+  private operationType(opJson: Partial<InstructionInfo>): string | undefined {
     const rawType = typeof opJson.type === "string"
       ? opJson.type.toLowerCase()
       : undefined;
@@ -202,7 +210,9 @@ export class DisassemblyParser {
     return rawType;
   }
 
-  private opcodeFromOperationType(opJson: any): IROpcode | undefined {
+  private opcodeFromOperationType(
+    opJson: Partial<InstructionInfo>,
+  ): IROpcode | undefined {
     const type = typeof opJson.type === "string"
       ? opJson.type.toLowerCase()
       : "";
@@ -227,11 +237,13 @@ export class DisassemblyParser {
     }
   }
 
-  private structuredOperandJson(opJson: any): any[] {
+  private structuredOperandJson(
+    opJson: Partial<InstructionInfo>,
+  ): DecodedOperand[] {
     return Array.isArray(opJson.opex?.operands) ? opJson.opex.operands : [];
   }
 
-  private memoryOperand(operand: any): IRMemoryRef | undefined {
+  private memoryOperand(operand: DecodedOperand): IRMemoryRef | undefined {
     const base = this.registerOperand(operand.base);
     const index = this.registerOperand(operand.index);
     const offset = this.numericValue(operand.disp ?? operand.offset) ?? 0;

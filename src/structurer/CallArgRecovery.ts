@@ -8,9 +8,12 @@ import {
   instructionExprs,
   instructionHasStateBarrier,
   IRConstant,
+  type IRExpression,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
+  type IROperand,
+  IRRegister,
   MemoryExpression,
   RegisterExpression,
   UnaryOpExpression,
@@ -19,6 +22,7 @@ import {
   AddrRange,
   AstKind,
   ConstExpr,
+  type ExprNode,
   MemExpr,
   UnaryExpr,
   VarRefExpr,
@@ -126,7 +130,7 @@ export class CallArgRecovery {
    * Check if we have found at least N arguments in order
    */
   haveAtLeastNArgs(
-    found: Map<string, any>,
+    found: Map<string, ExprNode>,
     order: string[],
     n: number,
   ): boolean {
@@ -145,10 +149,10 @@ export class CallArgRecovery {
   recoverStackStoreArgs(
     insts: IRInstruction[],
     callIdx: number,
-    mapExprFn: (expr: any, suppressString?: boolean) => any,
-    mapOperandFn: (op: any, suppressString?: boolean) => any,
-  ): { args: any[]; consumedAddrs: number[] } {
-    const stores = new Map<number, { mapped: any; addr: number }>();
+    mapExprFn: (expr: IRExpression, suppressString?: boolean) => ExprNode,
+    mapOperandFn: (op: IROperand, suppressString?: boolean) => ExprNode,
+  ): { args: ExprNode[]; consumedAddrs: number[] } {
+    const stores = new Map<number, { mapped: ExprNode; addr: number }>();
     let stackBase: string | undefined;
     const paramTypes = this.calleeParamTypes(insts[callIdx]);
 
@@ -193,7 +197,7 @@ export class CallArgRecovery {
       }
     }
 
-    const args: any[] = [];
+    const args: ExprNode[] = [];
     const consumedAddrs: number[] = [];
     const slotSize = this.pointerSizeForRegister(stackBase);
     for (let off = 0; stores.has(off); off += slotSize) {
@@ -214,9 +218,9 @@ export class CallArgRecovery {
   recoverPushedArgs(
     insts: IRInstruction[],
     callIdx: number,
-    mapExprFn: (expr: any, suppressString?: boolean) => any,
-    mapOperandFn: (op: any, suppressString?: boolean) => any,
-  ): { args: any[]; consumedAddrs: number[] } {
+    mapExprFn: (expr: IRExpression, suppressString?: boolean) => ExprNode,
+    mapOperandFn: (op: IROperand, suppressString?: boolean) => ExprNode,
+  ): { args: ExprNode[]; consumedAddrs: number[] } {
     const slotSize = this.arch.stackSlotSize();
     let maxArgs = Number.POSITIVE_INFINITY;
     const cleanup = insts[callIdx + 1];
@@ -237,7 +241,7 @@ export class CallArgRecovery {
     if (maxArgs <= 0) return { args: [], consumedAddrs: [] };
 
     const paramTypes = this.calleeParamTypes(insts[callIdx]);
-    const args: any[] = [];
+    const args: ExprNode[] = [];
     const consumedAddrs: number[] = [];
     for (let k = callIdx - 1; k >= Math.max(0, callIdx - 40); k--) {
       const pi = insts[k];
@@ -293,7 +297,7 @@ export class CallArgRecovery {
 
   private stackStoreOperands(
     inst: IRInstruction,
-  ): { memref: IRMemoryRef; src: any } | undefined {
+  ): { memref: IRMemoryRef; src: IRExpression | IROperand } | undefined {
     if (inst.expr instanceof AssignExpression) {
       const dst = inst.expr.dst;
       if (dst instanceof MemoryExpression) {
@@ -319,14 +323,14 @@ export class CallArgRecovery {
   }
 
   private mapStackStoreSource(
-    src: any,
+    src: IRExpression | IROperand,
     insts: IRInstruction[],
     storeIdx: number,
-    mapExprFn: (expr: any, suppressString?: boolean) => any,
-    mapOperandFn: (op: any, suppressString?: boolean) => any,
+    mapExprFn: (expr: IRExpression, suppressString?: boolean) => ExprNode,
+    mapOperandFn: (op: IROperand, suppressString?: boolean) => ExprNode,
     mayBePointer = true,
     wantString = true,
-  ): any {
+  ): ExprNode | undefined {
     try {
       if (src instanceof ConstantExpression) {
         const resolved = mayBePointer
@@ -342,7 +346,11 @@ export class CallArgRecovery {
         return mapExprFn(new ConstantExpression(src), !wantString);
       }
 
-      const name = src?.name || src?.register?.name;
+      const name = src instanceof RegisterExpression
+        ? src.register.name
+        : src instanceof IRRegister
+        ? src.name
+        : undefined;
       if (typeof name === "string" && name.startsWith("str.")) {
         return new VarRefExpr([0, 0], name);
       }
@@ -367,9 +375,9 @@ export class CallArgRecovery {
     regName: string,
     insts: IRInstruction[],
     beforeIdx: number,
-    mapExprFn: (expr: any) => any,
-    mapOperandFn: (op: any) => any,
-  ): any | undefined {
+    mapExprFn: (expr: IRExpression) => ExprNode,
+    mapOperandFn: (op: IROperand) => ExprNode,
+  ): ExprNode | undefined {
     for (let k = beforeIdx - 1; k >= Math.max(0, beforeIdx - 100); k--) {
       const inst = insts[k];
       if (
@@ -420,7 +428,10 @@ export class CallArgRecovery {
     return undefined;
   }
 
-  private mapConstantAddress(src: IRConstant, wantString = true): any {
+  private mapConstantAddress(
+    src: IRConstant,
+    wantString = true,
+  ): ExprNode | undefined {
     const value = Number(src.value);
     if (!Number.isFinite(value)) return undefined;
 
@@ -583,10 +594,10 @@ export class CallArgRecovery {
   recoverRegisterArgs(
     insts: IRInstruction[],
     callIdx: number,
-    mapExprFn: (expr: any, suppressString?: boolean) => any,
-    mapOperandFn: (op: any, suppressString?: boolean) => any,
+    mapExprFn: (expr: IRExpression, suppressString?: boolean) => ExprNode,
+    mapOperandFn: (op: IROperand, suppressString?: boolean) => ExprNode,
     options: RegisterArgRecoveryOptions = {},
-  ): Map<string, any> {
+  ): Map<string, ExprNode> {
     const argRegNames = [
       ...(options.candidateRegisters ?? this.getArgRegisters()),
     ];
@@ -595,7 +606,7 @@ export class CallArgRecovery {
     const recoveryOrder = options.requiredRegisters ?? argRegNames;
     const minimumArgs = Math.max(1, options.minimumArgs ?? 2);
     const limit = 500;
-    const found = new Map<string, any>();
+    const found = new Map<string, ExprNode>();
     const selectedByMove: string[] = [];
     const paramTypes = this.calleeParamTypes(insts[callIdx]);
     // A non-char pointer parameter (`void *`, `int *`, …) wants the pointer,
@@ -703,10 +714,10 @@ export class CallArgRecovery {
    * Build ordered argument list from found register mappings
    */
   buildArgList(
-    found: Map<string, any>,
+    found: Map<string, ExprNode>,
     argRegNames = this.getArgRegisters(),
-  ): any[] {
-    const args: any[] = [];
+  ): ExprNode[] {
+    const args: ExprNode[] = [];
 
     for (const r of argRegNames) {
       const value = this.getFoundRegister(found, r);
@@ -764,7 +775,10 @@ export class CallArgRecovery {
     return false;
   }
 
-  private getFoundRegister(found: Map<string, any>, regName: string): any {
+  private getFoundRegister(
+    found: Map<string, ExprNode>,
+    regName: string,
+  ): ExprNode | undefined {
     if (found.has(regName)) return found.get(regName);
     for (const [candidate, value] of found.entries()) {
       if (this.arch.sameRegister(candidate, regName)) return value;

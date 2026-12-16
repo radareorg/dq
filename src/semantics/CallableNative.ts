@@ -472,7 +472,7 @@ export function recoverNativeCallable(
         String(contextParameter.type?.name ?? contextParameter.type),
         ctx,
       );
-      const expected = storage
+      const expected = typeof storage === "string" && storage
         ? new IRRegister(storage, ctx.arch.registerBitWidth(storage))
         : undefined;
       if (expected) expected.entry = true;

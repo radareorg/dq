@@ -35,7 +35,12 @@ import { XtensaHardwareLoops } from "../semantics/XtensaLoops.ts";
 // and comments. Produces IRFunction instances ready for structuring and analysis.
 // -----------------------------------------------------------------------------
 
-import { type FunctionInfo, Radare2Interface } from "../r2/RadareInterface.ts";
+import type {
+  FunctionInfo,
+  InstructionInfo,
+  Radare2Interface,
+  VariableReference,
+} from "../r2/RadareInterface.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { SwitchRecoveryPass } from "../passes/SwitchRecoveryPass.ts";
 import { CFGNormalizer } from "./CFGNormalizer.ts";
@@ -390,7 +395,7 @@ export class IRBuilder {
       )
       : rawVars;
     fn.localVarFacts = buildLocalVarFacts(vars, this.typeSizes(), this.arch);
-    const varRefMap = new Map<string, any>();
+    const varRefMap = new Map<string, VariableReference>();
     for (const v of vars) {
       const t = typeInfoFromR2(v.type, this.typeSizes()) ??
         TypeInfo.integer(32);
@@ -399,39 +404,40 @@ export class IRBuilder {
           typeof v.ref === "string" && this.arch.isRegister(v.ref))
       ) {
         // Include ref info for args so downstream passes can map arg memrefs (e.g., ebp+8 -> s)
-        const arg: any = { name: v.name, type: t };
-        if ((v as any).ref) arg.ref = (v as any).ref;
+        const arg: IRFunction["args"][number] = { name: v.name, type: t };
+        if (v.ref) arg.ref = v.ref;
         fn.args.push(arg);
       } else if (
         v.kind === "reg" &&
         (!info.attributes?.interrupt || signature?.reflowExactSignature)
       ) {
-        const arg: any = { name: v.name, type: t };
-        if ((v as any).ref) arg.ref = (v as any).ref;
+        const arg: IRFunction["args"][number] = { name: v.name, type: t };
+        if (v.ref) arg.ref = v.ref;
         fn.args.push(arg);
       } else {
         // include ref info (base/offset) if present so downstream passes can map locals to memrefs
-        const local: any = { name: v.name, type: t, addr };
-        if ((v as any).ref) local.ref = (v as any).ref;
+        const local: IRFunction["locals"][number] = {
+          name: v.name,
+          type: t,
+          addr,
+        };
+        if (v.ref) local.ref = v.ref;
         fn.locals.push(local);
       }
       // v.ref may contain base and offset (for sp-based locals)
-      if ((v as any).ref && (v as any).name) {
-        varRefMap.set((v as any).name, (v as any).ref);
-      } else if ((v as any).name && (v as any).ref) {
-        varRefMap.set((v as any).name, (v as any).ref);
-      }
+      if (v.ref && v.name) varRefMap.set(v.name, v.ref);
     }
     if (go && go.abi !== "abi0" && signature?.reflowExactSignature !== true) {
       // afv's C stack-argument guesses include Go's caller-frame spills.
       // Keep their storage as locals; ABIInternal inputs are recovered below.
-      for (const arg of fn.args as any[]) {
+      for (const arg of fn.args) {
         if (arg.ref && typeof arg.ref !== "string") {
           fn.locals.push({ ...arg, addr });
         }
       }
       fn.args = [];
       const inputs = registerInputs(rawCfg, addr, this.arch, (op) => {
+        if (op.jump === undefined) return [];
         const target = this.r2.getGoFunctionAt?.(op.jump);
         if (!target || target.abi === "abi0") return [];
         const signature = this.r2.getCallableSignature?.(target.name, op.jump);
@@ -473,7 +479,7 @@ export class IRBuilder {
         ...[...inputs].map((reg) => registers.indexOf(reg)),
       );
       const registerArgs = registers.slice(0, last + 1).map((ref, index) => {
-        const existing = fn.args.find((arg: any) => arg.ref === ref);
+        const existing = fn.args.find((arg) => arg.ref === ref);
         return {
           name: existing && !/^arg\d+$/.test(existing.name)
             ? existing.name
@@ -484,7 +490,7 @@ export class IRBuilder {
       });
       fn.args = [
         ...registerArgs,
-        ...fn.args.filter((arg: any) => typeof arg.ref === "object"),
+        ...fn.args.filter((arg) => typeof arg.ref === "object"),
       ];
     } else if (
       !go && signature?.reflowExactSignature !== true &&
@@ -514,6 +520,7 @@ export class IRBuilder {
       if (owner && selfInRegister) {
         fn.receiver = { name: "self", storage: cc.self, owner };
         const receiver = fn.args.find((arg) =>
+          typeof arg.ref === "string" &&
           this.arch.sameRegister(arg.ref, cc.self)
         );
         if (receiver) receiver.name = "self";
@@ -579,31 +586,29 @@ export class IRBuilder {
         // pairs and typed field access have no faithful ESIL. Rebuild those
         // instructions from the decoded text; ESIL remains authoritative for
         // everything else.
-        const dalvikOp = this.isDalvik
-          ? parseDalvikOp((inst as any).disasm)
-          : undefined;
+        const dalvikOp = this.isDalvik ? parseDalvikOp(inst.disasm) : undefined;
         if (
           dalvikOp?.kind === "const-string" && dalvikOp.ptr === undefined &&
-          typeof (inst as any).ptr === "number"
+          typeof inst.ptr === "number"
         ) {
           // The operand may be spelled as a flag name; r2's decoded pointer
           // is the string_data_item either way.
-          dalvikOp.ptr = (inst as any).ptr;
+          dalvikOp.ptr = inst.ptr;
         }
         if (
           dalvikOp?.kind === "fill-array-data" &&
-          typeof (inst as any).ptr === "number"
+          typeof inst.ptr === "number"
         ) {
           // r2 prints the address of the payload's data; its decoded pointer
           // is the payload header (ident, width, size) that precedes it.
-          dalvikOp.payload = (inst as any).ptr;
+          dalvikOp.payload = inst.ptr;
         }
         const constantHint = dalvikOp &&
             (dalvikOp.kind === "const" || dalvikOp.kind === "const-wide")
           ? inferDalvikConstantType(
             dalvikOp.dst,
             bbInfo.ops.slice(bbInfo.ops.indexOf(insInfo) + 1)
-              .map((op: any) => parseDalvikOp(op?.disasm ?? op?.opcode))
+              .map((op) => parseDalvikOp(op?.disasm ?? op?.opcode))
               .filter((op: DalvikOp | undefined): op is DalvikOp => !!op),
             dalvikReturnDescriptor,
           )
@@ -714,7 +719,7 @@ export class IRBuilder {
                 }
               }
             }
-            const segment = /\b([fg]s):\[/.exec((inst as any).disasm || "");
+            const segment = /\b([fg]s):\[/.exec(inst.disasm || "");
             if (segment) {
               for (const effect of lift.effects) {
                 this.attachSegmentBase(effect, segment[1]);
@@ -731,7 +736,7 @@ export class IRBuilder {
             // mutable application memory. Use the decoder's exact pool address.
             if (
               arm32 && typeof insInfo.ptr === "number" &&
-              insInfo.opex?.operands?.some((op: any) =>
+              insInfo.opex?.operands?.some((op) =>
                 op.type === "mem" && this.arch.isProgramCounter(op.base)
               )
             ) {
@@ -866,9 +871,9 @@ export class IRBuilder {
             ? insInfo.bytes
             : "unknown";
           inst.expr = new UnknownEffectExpression(
-            `unmodeled instruction at 0x${inst.addr.toString(16)}: ${
-              (inst as any).disasm
-            } (bytes: ${bytes})`,
+            `unmodeled instruction at 0x${
+              inst.addr.toString(16)
+            }: ${inst.disasm} (bytes: ${bytes})`,
             inst.unlifted,
           );
         }
@@ -880,7 +885,10 @@ export class IRBuilder {
             if (o && typeof o.name === "string") {
               const key = o.name.replace(/\[|\]/g, "");
               const ref = varRefMap.get(key);
-              if (ref && ref.base && typeof ref.offset === "number") {
+              if (
+                typeof ref === "object" && ref.base &&
+                typeof ref.offset === "number"
+              ) {
                 // Create a memory ref using base register
                 const baseReg = new IRRegister(ref.base, 64);
                 inst.operands[i] = new IRMemoryRef(
@@ -1028,12 +1036,15 @@ export class IRBuilder {
     return fn;
   }
 
-  private attachIntegerFormat(inst: IRInstruction, op: any): void {
-    if (!op || ![2, 8, 10, 11, 16, 32].includes(op.immbase)) return;
+  private attachIntegerFormat(inst: IRInstruction, op?: InstructionInfo): void {
+    const base = op?.immbase;
+    if (!op || base === undefined || ![2, 8, 10, 11, 16, 32].includes(base)) {
+      return;
+    }
     const operands = op.opex?.operands;
     if (!Array.isArray(operands)) return;
     // nword counts numeric tokens, including explicit memory displacements.
-    const numeric = operands.flatMap((operand: any) => {
+    const numeric = operands.flatMap((operand) => {
       if (operand.type === "imm") return [operand];
       if (operand.type === "mem" && operand.disp) return [operand];
       return [];
@@ -1041,9 +1052,10 @@ export class IRBuilder {
     const immediate = numeric[op.nword ?? 0];
     if (immediate?.type !== "imm") return;
     const destination = operands[0];
-    const bits = destination?.type === "reg"
-      ? this.arch.registerBitWidth(destination.value)
-      : Number(destination?.size) * 8;
+    const bits =
+      destination?.type === "reg" && typeof destination.value === "string"
+        ? this.arch.registerBitWidth(destination.value)
+        : Number(destination?.size) * 8;
     if (!Number.isInteger(bits) || bits < 1 || bits > 64) return;
     if (
       typeof immediate.value !== "number" && typeof immediate.value !== "bigint"
@@ -1064,7 +1076,7 @@ export class IRBuilder {
             constant !== undefined &&
             BigInt.asUintN(bits, constant) === BigInt.asUintN(bits, value)
           ) {
-            child.constant.integerFormat = { base: op.immbase, bits };
+            child.constant.integerFormat = { base, bits };
           }
         }
         return undefined;
@@ -1073,21 +1085,21 @@ export class IRBuilder {
   }
 
   /** Preserve the address/name of direct calls from either agfj shape. */
-  private attachCallTarget(inst: IRInstruction, op: any): void {
+  private attachCallTarget(inst: IRInstruction, op: InstructionInfo): void {
     if (inst.opcode === IROpcode.Jmp && typeof op?.jump === "number") {
       // IL2CPP tail-calls managed methods (`b String_op_Equality_m…`);
       // name the branch by the managed signature its target carries.
       const managed = this.r2.getCSharpMethodAt?.(op.jump);
       if (managed) {
         inst.tailCall = true;
-        (inst as any).callTarget = managed;
-        (inst as any).callTargetAddr = op.jump;
+        inst.callTarget = managed;
+        inst.callTargetAddr = op.jump;
       }
       return;
     }
     if (inst.opcode !== IROpcode.Call) return;
     const callRef = Array.isArray(op?.refs)
-      ? op.refs.find((ref: any) =>
+      ? op.refs.find((ref) =>
         String(ref?.type || "").toUpperCase() === "CALL" &&
         typeof ref?.addr === "number"
       )
@@ -1134,8 +1146,8 @@ export class IRBuilder {
       cpp?.qualifiedName ??
       swiftNameFromMangled(this.r2.getMangledName?.(targetAddr)) ??
       this.r2.getNameAt?.(targetAddr);
-    if (target) (inst as any).callTarget = target;
-    (inst as any).callTargetAddr = targetAddr;
+    if (target) inst.callTarget = target;
+    inst.callTargetAddr = targetAddr;
     inst.conditionalCall = op.type === "ccall";
   }
 
@@ -1181,15 +1193,17 @@ export class IRBuilder {
       return;
     }
 
-    const existing: any[] = [...fn.args];
+    const existing = [...fn.args];
     const used = new Set<number>();
-    const merged: any[] = [];
+    const merged: IRFunction["args"] = [];
     const signatureNames = new Set<string>();
     const signatureRegs: string[] = [];
 
-    const refRegister = (arg: any): string | undefined =>
+    const refRegister = (arg: IRFunction["args"][number]): string | undefined =>
       typeof arg?.ref === "string" ? arg.ref : undefined;
-    const findUnused = (predicate: (arg: any) => boolean): number =>
+    const findUnused = (
+      predicate: (arg: IRFunction["args"][number]) => boolean,
+    ): number =>
       existing.findIndex((arg, index) => !used.has(index) && predicate(arg));
 
     for (let sigIndex = 0; sigIndex < sigArgs.length; sigIndex++) {
@@ -1223,7 +1237,10 @@ export class IRBuilder {
         if (!used.has(sigIndex)) match = sigIndex;
       }
 
-      const arg: any = match >= 0 ? existing[match] : {};
+      const arg: IRFunction["args"][number] = match >= 0 ? existing[match] : {
+        name: sigArg.name,
+        type: TypeInfo.integer(32),
+      };
       if (match >= 0) used.add(match);
       arg.name = sigArg.name;
       arg.type = type ?? arg.type ?? TypeInfo.integer(32);
@@ -1291,11 +1308,11 @@ export class IRBuilder {
       // already stands for all registers of its value.
       const span = gprs.slice(i - part.part, i - part.part + part.parts);
       const whole = part.parts > 1 &&
-        fn.args.some((arg: any) =>
-          typeof arg.ref === "string" &&
-          span.some((reg) => this.arch.sameRegister(arg.ref, reg)) &&
-          ((arg.type?.size ?? 0) > 64 || arg.type?.callable ||
-            swiftCallableType(arg.type?.name, 64))
+        fn.args.some(({ ref, type }) =>
+          typeof ref === "string" &&
+          span.some((reg) => this.arch.sameRegister(ref, reg)) &&
+          (type.size > 64 || ("callable" in type && type.callable) ||
+            swiftCallableType(type.name, 64))
         );
       if (gprs[i] && !whole) {
         wanted.push({ reg: gprs[i], bits: 64, float: false });
@@ -1311,13 +1328,13 @@ export class IRBuilder {
       });
     });
     const has = (reg: string) =>
-      fn.args.some((arg: any) =>
+      fn.args.some((arg) =>
         typeof arg.ref === "string" &&
         (this.arch.sameRegister(arg.ref, reg) ||
           String(arg.ref).replace(/^[dsvqhbxw]/, "") === reg.slice(1) &&
             /^[dsvqhb]/.test(String(arg.ref)) === /^[dsvqhb]/.test(reg))
       );
-    const names = new Set(fn.args.map((arg: any) => arg.name));
+    const names = new Set(fn.args.map((arg) => arg.name));
     for (const want of wanted) {
       if (has(want.reg)) continue;
       let name = `arg${fn.args.length + 1}`;
@@ -1348,7 +1365,7 @@ export class IRBuilder {
         info.abiParams.length === info.params.length &&
         info.abiParams.every((p) => placed.has(p))
       ) {
-        fn.args = fn.args.filter((arg: any) => {
+        fn.args = fn.args.filter((arg) => {
           const o = order(arg.ref);
           if (o < 100) return o < parts.gpr.length;
           if (o < 1000) return o - 100 < parts.fpr.length;
@@ -1356,21 +1373,21 @@ export class IRBuilder {
         });
       }
     }
-    fn.args.sort((a: any, b: any) => order(a.ref) - order(b.ref));
+    fn.args.sort((a, b) => order(a.ref) - order(b.ref));
     // afv may list one register twice; keep its first variable.
-    fn.args = fn.args.filter((arg: any, i) =>
-      typeof arg.ref !== "string" ||
-      !fn.args.slice(0, i).some((prev: any) =>
+    fn.args = fn.args.filter(({ ref }, i) =>
+      typeof ref !== "string" ||
+      !fn.args.slice(0, i).some((prev) =>
         typeof prev.ref === "string" &&
-        this.arch.sameRegister(prev.ref, arg.ref)
+        this.arch.sameRegister(prev.ref, ref)
       )
     );
     // Number positional names by their final order.
     const positional = (name: string) => /^arg\d+$/.test(name);
     const taken = new Set(
-      fn.args.map((arg: any) => arg.name).filter((n) => !positional(n)),
+      fn.args.map((arg) => arg.name).filter((n) => !positional(n)),
     );
-    fn.args.forEach((arg: any, i) => {
+    fn.args.forEach((arg, i) => {
       if (positional(arg.name) && !taken.has(`arg${i + 1}`)) {
         arg.name = `arg${i + 1}`;
       }
@@ -1419,7 +1436,7 @@ export class IRBuilder {
       for (const arg of fn.args) {
         if (typeof arg.ref !== "string") continue;
         const slot = argRegs.findIndex((r) =>
-          this.arch.sameRegister(r, arg.ref)
+          typeof arg.ref === "string" && this.arch.sameRegister(r, arg.ref)
         );
         if (slot < 0) continue;
         const width = this.arch.registerBitWidth(argRegs[slot]);
@@ -1656,12 +1673,12 @@ export class IRBuilder {
    * what keeps the fold sound.
    */
   private foldWithKnownRegisters(
-    src: any,
+    src: IRExpression,
     constRegs: Map<string, bigint>,
     allowArithmetic = true,
   ): bigint | undefined {
     const MASK64 = (1n << 64n) - 1n;
-    const evalBig = (e: any): bigint | undefined => {
+    const evalBig = (e: IRExpression): bigint | undefined => {
       if (e instanceof ConstantExpression) {
         const v = e.constant.value;
         if (typeof v === "bigint") return BigInt.asUintN(e.constant.size, v);
@@ -1795,7 +1812,10 @@ export class IRBuilder {
 
   private postProcessIR(fn: IRFunction): void {
     // Recursively transform expressions, folding constants and resolving address->string when possible
-    const transformExpr = (expr: any, allowArithmetic = true): any => {
+    const transformExpr = (
+      expr: IRExpression,
+      allowArithmetic = true,
+    ): IRExpression => {
       if (!expr) return expr;
       try {
         if (expr instanceof UnaryOpExpression) {
@@ -1929,10 +1949,10 @@ export class IRBuilder {
                   if (s && s.string) c.resolvedString = s.string;
                   else if (this.isFloatRegister(rname)) {
                     const dbl = this.decodeDoubleBits(folded);
-                    if (dbl !== undefined) (c as any).floatComment = dbl;
+                    if (dbl !== undefined) c.floatComment = dbl;
                   } else {
                     const ascii = this.packedAsciiString(folded);
-                    if (ascii) (c as any).asciiString = ascii;
+                    if (ascii) c.asciiString = ascii;
                   }
                   aexpr.src = new ConstantExpression(c);
                 } else if (!trackingBarrier && !scalarFloat) {
@@ -1986,7 +2006,7 @@ export class IRBuilder {
                     const dbl = this.decodeDoubleBits(bits);
                     if (dbl === undefined) return undefined;
                     const literal = new IRConstant(bits, 64);
-                    (literal as any).floatComment = dbl;
+                    literal.floatComment = dbl;
                     return new ConstantExpression(literal);
                   }, () => {});
                 }
@@ -1996,13 +2016,13 @@ export class IRBuilder {
                   this.isFloatRegister(rname) &&
                   aexpr.src instanceof ConstantExpression &&
                   !aexpr.src.constant.typeInfo &&
-                  (aexpr.src.constant as any).floatComment === undefined
+                  aexpr.src.constant.floatComment === undefined
                 ) {
                   const dbl = this.decodeDoubleBits(
                     aexpr.src.constant.value as any,
                   );
                   if (dbl !== undefined) {
-                    (aexpr.src.constant as any).floatComment = dbl;
+                    aexpr.src.constant.floatComment = dbl;
                   }
                 }
               }
@@ -2021,12 +2041,12 @@ export class IRBuilder {
               ) {
                 // Debug: log operands and current dst
                 try {
-                  const opsStr = inst.operands.map((o: any) =>
+                  const opsStr = inst.operands.map((o) =>
                     (o && typeof o.toString === "function")
                       ? o.toString()
                       : String(o)
                   ).join(", ");
-                  const opsTypes = inst.operands.map((o: any) =>
+                  const opsTypes = inst.operands.map((o) =>
                     (o && o.constructor) ? o.constructor.name : typeof o
                   ).join(", ");
                   this.log.debug(
@@ -2073,7 +2093,7 @@ export class IRBuilder {
    * a `cmp/ccmp` against the two halves reads as one `== "password123"`.
    */
   private coalesceSmallStringHalves(fn: IRFunction): void {
-    type Half = { c: any; value: bigint; addr: number };
+    type Half = { c: IRConstant; value: bigint; addr: number };
     const halves: Half[] = [];
     const mask64 = (1n << 64n) - 1n;
     for (const bb of fn.basicBlocks.values()) {
@@ -2083,9 +2103,9 @@ export class IRBuilder {
           : (inst.expr ? [inst.expr] : []);
         for (const e of exprs) {
           if (!(e instanceof AssignExpression)) continue;
-          const src = (e as any).src;
+          const src = e.src;
           if (!(src instanceof ConstantExpression)) continue;
-          const c = src.constant as any;
+          const c = src.constant;
           if (typeof c.asciiString !== "string") continue;
           const raw = typeof c.value === "bigint"
             ? c.value

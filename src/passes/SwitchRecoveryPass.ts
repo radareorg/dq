@@ -215,7 +215,10 @@ export class SwitchRecoveryPass {
       this.shiftAmount(op) !== undefined
     );
     const shift = scaledAdd ? this.shiftAmount(scaledAdd) ?? 0 : 0;
-    if (!baseOp || !tableRef || shift < 1 || shift > 4) return undefined;
+    if (
+      baseOp?.ptr === undefined || tableRef?.addr === undefined || shift < 1 ||
+      shift > 4
+    ) return undefined;
 
     const count = maxVal + 1;
     const tableHex = this.source?.readHex?.(tableRef.addr, count)?.trim() || "";
@@ -268,12 +271,12 @@ export class SwitchRecoveryPass {
       typeof ref.addr === "number" &&
       String(ref.type || "").toUpperCase() === "DATA"
     );
-    if (!tableRef) return undefined;
+    if (tableRef?.addr === undefined) return undefined;
 
     const baseOp = [...ops].reverse().find((op: any) =>
       extractMnemonic(op) === "adr" && typeof op.ptr === "number"
     );
-    if (!baseOp) return undefined;
+    if (baseOp?.ptr === undefined) return undefined;
 
     const bounds = this.switchBounds(block, blocks, ops);
     if (!bounds) return undefined;

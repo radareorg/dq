@@ -42,8 +42,8 @@ export function transparentThunkTarget(
     arch.getRegisterSizes(),
     arch.programCounterName(),
   );
-  const validAddress = (value: number) =>
-    Number.isSafeInteger(value) && value >= 0;
+  const validAddress = (value: number | undefined): value is number =>
+    value !== undefined && Number.isSafeInteger(value) && value >= 0;
   const evaluate = (expr: IRExpression, end: number): Value | undefined => {
     if (expr instanceof ConstantExpression) {
       const address = Number(expr.constant.value);

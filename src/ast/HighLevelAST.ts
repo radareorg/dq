@@ -24,6 +24,7 @@ import {
   ReferenceType,
   StructType,
   TypeDescriptor,
+  TypeMetadata,
   UnaryOperator,
 } from "../ir/IRTypes.ts";
 
@@ -71,40 +72,40 @@ export enum AstKind {
   TupleAssignment,
 }
 /** Visitor pattern for AST traversal */
-export interface AstVisitor {
-  visitProgram?(n: ProgramNode): any;
-  visitFunction?(n: FunctionNode): any;
-  visitBlock?(n: BlockNode): any;
-  visitVariableDecl?(n: VariableDeclNode): any;
-  visitReturn?(n: ReturnNode): any;
-  visitThrow?(n: ThrowNode): any;
-  visitTry?(n: TryNode): any;
-  visitBreak?(n: BreakNode): any;
-  visitContinue?(n: ContinueNode): any;
-  visitLabel?(n: LabelNode): any;
-  visitGoto?(n: GotoNode): any;
-  visitExprStmt?(n: ExprStmtNode): any;
-  visitAssignment?(n: AssignmentNode): any;
-  visitIf?(n: IfNode): any;
-  visitLoop?(n: LoopNode): any;
-  visitSwitch?(n: SwitchNode): any;
-  visitSwitchCase?(n: SwitchCase): any;
-  visitConst?(n: ConstExpr): any;
-  visitVarRef?(n: VarRefExpr): any;
-  visitMemberAccess?(n: MemberAccessExpr): any;
-  visitArrayAccess?(n: ArrayAccessExpr): any;
-  visitUnary?(n: UnaryExpr): any;
-  visitBinary?(n: BinaryExpr): any;
-  visitCall?(n: CallExpr): any;
-  visitCast?(n: CastExpr): any;
+export interface AstVisitor<Result = unknown> {
+  visitProgram?(n: ProgramNode): Result;
+  visitFunction?(n: FunctionNode): Result;
+  visitBlock?(n: BlockNode): Result;
+  visitVariableDecl?(n: VariableDeclNode): Result;
+  visitReturn?(n: ReturnNode): Result;
+  visitThrow?(n: ThrowNode): Result;
+  visitTry?(n: TryNode): Result;
+  visitBreak?(n: BreakNode): Result;
+  visitContinue?(n: ContinueNode): Result;
+  visitLabel?(n: LabelNode): Result;
+  visitGoto?(n: GotoNode): Result;
+  visitExprStmt?(n: ExprStmtNode): Result;
+  visitAssignment?(n: AssignmentNode): Result;
+  visitIf?(n: IfNode): Result;
+  visitLoop?(n: LoopNode): Result;
+  visitSwitch?(n: SwitchNode): Result;
+  visitSwitchCase?(n: SwitchCase): Result;
+  visitConst?(n: ConstExpr): Result;
+  visitVarRef?(n: VarRefExpr): Result;
+  visitMemberAccess?(n: MemberAccessExpr): Result;
+  visitArrayAccess?(n: ArrayAccessExpr): Result;
+  visitUnary?(n: UnaryExpr): Result;
+  visitBinary?(n: BinaryExpr): Result;
+  visitCall?(n: CallExpr): Result;
+  visitCast?(n: CastExpr): Result;
   /** Visit memory dereference */
-  visitMem?(n: MemExpr): any;
-  visitConditional?(n: ConditionalExpr): any;
-  visitEnumConst?(n: EnumConstExpr): any;
-  visitTuple?(n: TupleExpr): any;
-  visitComposite?(n: CompositeExpr): any;
-  visitAbiProjection?(n: AbiProjectionExpr): any;
-  visitTupleAssignment?(n: TupleAssignmentNode): any;
+  visitMem?(n: MemExpr): Result;
+  visitConditional?(n: ConditionalExpr): Result;
+  visitEnumConst?(n: EnumConstExpr): Result;
+  visitTuple?(n: TupleExpr): Result;
+  visitComposite?(n: CompositeExpr): Result;
+  visitAbiProjection?(n: AbiProjectionExpr): Result;
+  visitTupleAssignment?(n: TupleAssignmentNode): Result;
 }
 
 /** Base AST node */
@@ -112,14 +113,14 @@ export abstract class AstNode {
   abstract readonly kind: AstKind;
   constructor(
     public addrRange: AddrRange,
-    public typeInfo?: any,
+    public typeInfo?: TypeMetadata,
     public annotation?: string,
   ) {}
   abstract toString(indent?: number): string;
-  accept<V extends AstVisitor>(visitor: V): any {
+  accept<Result>(visitor: AstVisitor<Result>): Result | undefined {
     const name = this.kind === AstKind.Deref ? "Mem" : AstKind[this.kind];
     const visit = visitor[`visit${name}` as keyof AstVisitor] as
-      | ((node: AstNode) => unknown)
+      | ((node: AstNode) => Result)
       | undefined;
     return visit?.call(visitor, this);
   }
@@ -228,9 +229,6 @@ export abstract class ExprNode extends AstNode {
   integer?: IntegerSemantics;
   address?: AddressSemantics;
   abstract override readonly kind: AstKind;
-  override accept<V extends AstVisitor>(v: V): any {
-    return super.accept(v);
-  }
 }
 
 /** Source values returned together; a tuple is not a machine integer. */
@@ -246,6 +244,7 @@ export class TupleExpr extends ExprNode {
 
 export class CompositeExpr extends ExprNode {
   readonly kind = AstKind.Composite;
+  declare typeInfo: TypeInfo;
   constructor(
     addrRange: AddrRange,
     type: TypeInfo,
@@ -542,13 +541,15 @@ export function cloneAst<T>(node: T): T {
 
 export class ConstExpr extends ExprNode {
   readonly kind = AstKind.Const;
+  asciiComment?: string;
+  floatComment?: string;
   public integerFormat?: import("../ir/IntegerFormat.ts").IntegerFormat;
   /** The source-level spelling differs from an ordinary C string literal. */
   public literalKind?: "cfstring" | "class" | "char" | "template";
   constructor(
     addrRange: AddrRange,
-    public value: number | string,
-    typeInfo?: any,
+    public value: number | bigint | string,
+    typeInfo?: TypeMetadata,
   ) {
     super(addrRange, typeInfo);
   }
@@ -570,7 +571,7 @@ export class EnumConstExpr extends ExprNode {
     addrRange: AddrRange,
     public name: string,
     public enumName?: string,
-    typeInfo?: any,
+    typeInfo?: TypeMetadata,
   ) {
     super(addrRange, typeInfo);
   }
@@ -584,7 +585,7 @@ export class VarRefExpr extends ExprNode {
   constructor(
     addrRange: AddrRange,
     public name: string,
-    typeInfo?: any,
+    typeInfo?: TypeMetadata,
   ) {
     super(addrRange, typeInfo);
   }
@@ -599,7 +600,7 @@ export class MemberAccessExpr extends ExprNode {
     addrRange: AddrRange,
     public object: ExprNode,
     public member: string,
-    typeInfo?: any,
+    typeInfo?: TypeMetadata,
     /** Access through a pointer (`a->b`) rather than a value (`a.b`). */
     public arrow = false,
   ) {
@@ -616,7 +617,7 @@ export class ArrayAccessExpr extends ExprNode {
     addrRange: AddrRange,
     public array: ExprNode,
     public index: ExprNode,
-    typeInfo?: any,
+    typeInfo?: TypeMetadata,
   ) {
     super(addrRange, typeInfo);
   }
@@ -631,7 +632,7 @@ export class UnaryExpr extends ExprNode {
     addrRange: AddrRange,
     public op: UnaryOperator,
     public operand: ExprNode,
-    typeInfo?: any,
+    typeInfo?: TypeMetadata,
   ) {
     super(addrRange, typeInfo);
   }
@@ -652,7 +653,7 @@ export class BinaryExpr extends ExprNode {
     public op: BinaryOperator,
     public left: ExprNode,
     public right: ExprNode,
-    typeInfo?: any,
+    typeInfo?: TypeMetadata,
   ) {
     super(addrRange, typeInfo);
   }
@@ -669,7 +670,7 @@ export class CallExpr extends ExprNode {
   /** ABI register that receives this call's scalar result, when known. */
   returnStorage?: string;
   /** Parameter types supplied by a semantic adapter, independent of symbol names. */
-  parameterTypes?: TypeInfo[];
+  parameterTypes?: Array<TypeMetadata | undefined>;
   /** Proven terminal operation, e.g. the kernel's exit syscall. */
   doesNotReturn?: boolean;
   /** Raw kernel metadata retained for visitors and custom renderers. */
@@ -705,7 +706,7 @@ export class CallExpr extends ExprNode {
     addrRange: AddrRange,
     public func: string,
     public args: ExprNode[],
-    typeInfo?: any,
+    typeInfo?: TypeMetadata,
   ) {
     super(addrRange, typeInfo);
   }
@@ -737,7 +738,7 @@ export class MemExpr extends ExprNode {
   constructor(
     addrRange: AddrRange,
     public expr: ExprNode,
-    typeInfo?: any,
+    typeInfo?: TypeMetadata,
   ) {
     super(addrRange, typeInfo);
   }
@@ -753,7 +754,7 @@ export class ConditionalExpr extends ExprNode {
     public condition: ExprNode,
     public whenTrue: ExprNode,
     public whenFalse: ExprNode,
-    typeInfo?: any,
+    typeInfo?: TypeMetadata,
   ) {
     super(addrRange, typeInfo);
   }

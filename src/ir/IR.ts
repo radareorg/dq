@@ -17,7 +17,12 @@ import type { AstNode, ExprNode } from "../ast/HighLevelAST.ts";
 import type { GoSignature } from "../semantics/GoMetadata.ts";
 import { NO_FUNCTION_ATTRIBUTES } from "../analysis/FunctionAttributes.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
-import type { FunctionConvention } from "../r2/RadareInterface.ts";
+import type {
+  DecodedOperandDetails,
+  FunctionConvention,
+  InstructionReference,
+  VariableReference,
+} from "../r2/RadareInterface.ts";
 
 export { type BitSize, IRConstant, type IROperand, IRRegister, TypeInfo };
 
@@ -211,7 +216,7 @@ export class AssignExpression extends IRExpression {
   }
 
   toString(): string {
-    const d = (this.dst as any).toString();
+    const d = this.dst.toString();
     return `${d} = ${this.src.toString()}`;
   }
 }
@@ -364,6 +369,18 @@ export class IRInstruction {
   /** The architecture's implicit counted latch; body updates are not its iterator. */
   hardwareLoopLatch?: boolean;
   sourceResultNames?: readonly string[];
+  esil?: string;
+  disasm?: string;
+  bytes?: string;
+  displayOperands?: IROperand[];
+  explicitCallArgRegisters?: string[];
+  operandSource?: "opex" | "text";
+  opex?: DecodedOperandDetails;
+  condCode?: string;
+  opType?: string;
+  ptr?: number;
+  ptrsize?: number;
+  refs?: InstructionReference[];
   callTarget?: string;
   callTargetAddr?: number;
   callSummary?: FunctionSummary;
@@ -540,12 +557,13 @@ export class IRFunction {
     name: string;
     type: TypeInfo;
     addr?: Addr;
+    ref?: VariableReference;
     /** An explicit lifter temporary, not a recovered machine stack slot. */
     synthetic?: boolean;
     /** A source value captured by a language ABI adapter. */
     sourceValue?: boolean;
   }> = [];
-  args: Array<{ name: string; type: TypeInfo; ref?: string }> = [];
+  args: Array<{ name: string; type: TypeInfo; ref?: VariableReference }> = [];
   /** ABI register carrying the first/scalar return value, when known. */
   returnRegister?: string;
   /** JavaScript VM whose source-level semantics this function uses. */

@@ -1,3 +1,4 @@
+import type { TypeMetadata } from "../ir/IRTypes.ts";
 import {
   CallExpr,
   CastExpr,
@@ -56,7 +57,7 @@ export function goStringValue(
       let text: string | undefined;
       if (typeof data.value === "string") text = prefix(data.value, size);
       else if (size <= 65536) {
-        const bytes = r2.readBytes?.(data.value, size);
+        const bytes = r2.readBytes?.(Number(data.value), size);
         if (bytes?.length === size) text = byteString(bytes);
       }
       if (text !== undefined) return new ConstExpr(data.addrRange, text, type);
@@ -194,7 +195,7 @@ export function recoverGoRuntime(fn: FunctionNode, r2: Radare2Interface): void {
         name(unlock.expr) !== "runtime.printunlock"
       ) continue;
       const recovered: ExprNode[] = [];
-      const types: TypeInfo[] = [];
+      const types: TypeMetadata[] = [];
       let valid = true;
       for (const call of calls) {
         const target = name(call);
@@ -250,8 +251,8 @@ export function recoverGoRuntime(fn: FunctionNode, r2: Radare2Interface): void {
 /** println supplies exactly one space between operands and a final newline. */
 function printlnArguments(
   args: ExprNode[],
-  types: TypeInfo[],
-): { args: ExprNode[]; types: TypeInfo[] } | undefined {
+  types: TypeMetadata[],
+): { args: ExprNode[]; types: TypeMetadata[] } | undefined {
   const literal = (expr: ExprNode, text: string) =>
     expr instanceof ConstExpr && expr.value === text;
   if (

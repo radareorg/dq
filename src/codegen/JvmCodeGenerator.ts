@@ -515,13 +515,16 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
       return n.value === 1 ? "true" : "false";
     }
     if (type === this.sourceType("C") && Number.isInteger(n.value)) {
-      return this.charLiteral(n.value);
+      return this.charLiteral(Number(n.value));
     }
     if (type === this.sourceType("J") && Number.isInteger(n.value)) {
       return `${n.value}L`;
     }
     if (type === this.sourceType("F") || type === this.sourceType("D")) {
-      const literal = this.floatLiteral(n.value, type === this.sourceType("F"));
+      const literal = this.floatLiteral(
+        Number(n.value),
+        type === this.sourceType("F"),
+      );
       if (literal !== undefined) return literal;
     }
     if (Number.isNaN(n.value)) return "Double.NaN";

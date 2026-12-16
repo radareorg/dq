@@ -15,6 +15,7 @@ import {
   IRInstruction,
   IRMemoryRef,
   IROpcode,
+  type IROperand,
   IRRegister,
   MemoryExpression,
   OpaqueValueExpression,
@@ -132,7 +133,7 @@ export class ExprMapper {
   }
 
   /** Map IRExpression to AST ExprNode. */
-  mapExpr(expr: IRExpression): any {
+  mapExpr(expr: IRExpression): ExprNode {
     const mapped = this.mapValue(expr);
     if (mapped instanceof ExprNode) {
       mapped.integer = expr.integer;
@@ -143,7 +144,7 @@ export class ExprMapper {
     return mapped;
   }
 
-  private mapValue(expr: IRExpression): any {
+  private mapValue(expr: IRExpression): ExprNode {
     const range: AddrRange = [0, 0];
     if (expr instanceof SourceValueExpression) return expr.value;
     // Be defensive around IR produced by older/custom lifters: memory
@@ -221,7 +222,7 @@ export class ExprMapper {
       if (expr.constant.integerFormat) {
         const literal = new ConstExpr(
           range,
-          expr.constant.value as any,
+          expr.constant.value,
           expr.constant.typeInfo,
         );
         literal.integerFormat = expr.constant.integerFormat;
@@ -249,7 +250,7 @@ export class ExprMapper {
       if ((expr.constant as any).asciiString) {
         const out = new ConstExpr(
           range,
-          expr.constant.value as any,
+          expr.constant.value,
           expr.constant.typeInfo,
         );
         (out as any).asciiComment = (expr.constant as any).asciiString;
@@ -260,14 +261,14 @@ export class ExprMapper {
       if ((expr.constant as any).floatComment) {
         const out = new ConstExpr(
           range,
-          expr.constant.value as any,
+          expr.constant.value,
           expr.constant.typeInfo,
         );
         (out as any).floatComment = (expr.constant as any).floatComment;
         return out;
       }
       // Try resolving address-like constants to string symbols first (symbol-first approach)
-      const val = expr.constant.value as any;
+      const val = expr.constant.value;
       if (typeof val === "number" || typeof val === "bigint") {
         try {
           let addr: number;
@@ -354,7 +355,7 @@ export class ExprMapper {
         try {
           // Treat zero as numeric NULL/0 (do not map to enums like ET_NONE by default)
           if (typeof val === "number" && Number(val) === 0) {
-            return new ConstExpr(range, 0 as any);
+            return new ConstExpr(range, 0);
           }
           const en = this.ctx.r2?.getEnumNameForValue
             ? this.ctx.r2.getEnumNameForValue(val)
@@ -400,7 +401,7 @@ export class ExprMapper {
       // expr.constant.value may be bigint; cast to allow number|string
       return new ConstExpr(
         range,
-        expr.constant.value as any,
+        expr.constant.value,
         expr.constant.typeInfo,
       );
     }
@@ -514,7 +515,7 @@ export class ExprMapper {
         return new MemExpr(range, addrExpr, this.memoryValueType(mr));
       }
 
-      let inner: any | undefined;
+      let inner: ExprNode | undefined;
       if (mr.base) {
         inner = this.mapOperand(mr.base);
       }
@@ -525,7 +526,7 @@ export class ExprMapper {
             range,
             BinaryOperator.Mul,
             idx,
-            new ConstExpr(range, mr.scale as any),
+            new ConstExpr(range, mr.scale),
           )
           : idx;
         inner = inner
@@ -533,12 +534,12 @@ export class ExprMapper {
           : scaled;
       }
       if (mr.offset) {
-        const off = new ConstExpr(range, mr.offset as any);
+        const off = new ConstExpr(range, mr.offset);
         inner = inner
           ? new BinaryExpr(range, BinaryOperator.Add, inner, off)
           : off;
       }
-      if (!inner) inner = new ConstExpr(range, 0 as any);
+      if (!inner) inner = new ConstExpr(range, 0);
       return new MemExpr(range, inner, this.memoryValueType(mr));
     }
     if (expr instanceof UnaryOpExpression) {
@@ -564,7 +565,7 @@ export class ExprMapper {
         const value = BigInt.asIntN(width, BigInt(expr.left.constant.value));
         return new ConstExpr(
           range,
-          Number(value) as any,
+          Number(value),
           expr.left.constant.typeInfo,
         );
       }
@@ -572,6 +573,7 @@ export class ExprMapper {
       const right = this.mapExpr(expr.right);
       if (
         expr.op === BinaryOperator.Shr && left.typeInfo &&
+        left.typeInfo.size !== undefined &&
         [8, 16, 32, 64].includes(left.typeInfo.size) &&
         !/^uint\d+_t$/.test(left.typeInfo.name)
       ) {
@@ -688,7 +690,7 @@ export class ExprMapper {
   }
 
   /** Map IROperand to AST ExprNode if possible. */
-  mapOperand(op: any): any {
+  mapOperand(op: IROperand): ExprNode {
     if (op instanceof IRMemoryRef) {
       return this.mapExpr(new MemoryExpression(op));
     }
@@ -698,8 +700,7 @@ export class ExprMapper {
     if (op instanceof IRConstant) {
       const cfString = this.cfStringLiteral(op.value, op.typeInfo);
       if (cfString) return cfString;
-      // op.value may be bigint; cast to allow number|string
-      return new ConstExpr([0, 0] as AddrRange, op.value as any, op.typeInfo);
+      return new ConstExpr([0, 0] as AddrRange, op.value, op.typeInfo);
     }
     // fallback to expression mapping
     return this.mapExpr(op);
@@ -827,7 +828,7 @@ export class ExprMapper {
     return undefined;
   }
 
-  mapAssignmentTarget(expr: IRExpression): any {
+  mapAssignmentTarget(expr: IRExpression): ExprNode {
     if (expr instanceof RegisterExpression) {
       return new VarRefExpr(
         [0, 0] as AddrRange,
@@ -938,7 +939,7 @@ export class ExprMapper {
   private devirtualizeConstantTable(
     mr: IRMemoryRef,
     range: AddrRange,
-  ): ConditionalExpr | undefined {
+  ): ExprNode | undefined {
     if (!mr.base || !mr.index) return undefined;
     const scale = Number(mr.scale);
     if (scale !== 4 && scale !== 8) return undefined;
@@ -953,7 +954,9 @@ export class ExprMapper {
     const base = this.constantRegisterValueBefore(mr.base.name) ??
       this.lastConstantRegisterValue(mr.base.name);
     if (base === undefined) {
-      return cached ? this.buildTableSelect(cached, mr, range) : undefined;
+      return cached
+        ? this.buildTableSelect(cached, mr.index, range)
+        : undefined;
     }
     const tableAddr = base + (mr.offset || 0);
     if (!Number.isSafeInteger(tableAddr) || tableAddr <= MIN_MAPPED_ADDR) {
@@ -1004,17 +1007,17 @@ export class ExprMapper {
     }
     if (strings.length < 2) return undefined;
     this.tableStringCache.set(key, strings);
-    return this.buildTableSelect(strings, mr, range);
+    return this.buildTableSelect(strings, mr.index, range);
   }
 
   /** Nested ternary selecting a string literal by the table index. */
   private buildTableSelect(
     strings: string[],
-    mr: IRMemoryRef,
+    index: IRRegister,
     range: AddrRange,
-  ): ConditionalExpr {
-    const idx = this.mapOperand(mr.index);
-    let selected: any = new ConstExpr(range, strings[strings.length - 1]);
+  ): ExprNode {
+    const idx = this.mapOperand(index);
+    let selected: ExprNode = new ConstExpr(range, strings[strings.length - 1]);
     for (let i = strings.length - 2; i >= 0; i--) {
       selected = new ConditionalExpr(
         range,
@@ -1022,7 +1025,7 @@ export class ExprMapper {
           range,
           BinaryOperator.Eq,
           idx,
-          new ConstExpr(range, i as any),
+          new ConstExpr(range, i),
         ),
         new ConstExpr(range, strings[i]),
         selected,

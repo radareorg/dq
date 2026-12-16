@@ -46,7 +46,9 @@ function unwrap(node: AstNode | undefined): AstNode | undefined {
   return node;
 }
 
-function constValue(node: AstNode | undefined): number | string | undefined {
+function constValue(
+  node: AstNode | undefined,
+): number | bigint | string | undefined {
   const value = unwrap(node);
   return value instanceof ConstExpr ? value.value : undefined;
 }

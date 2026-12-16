@@ -66,6 +66,41 @@ export interface DisassemblyLine {
   opcode: string;
 }
 
+/** Structured operand facts reported in an instruction's opex payload. */
+export interface DecodedOperand {
+  type?: string;
+  value?: string | number | bigint;
+  base?: string;
+  index?: string;
+  disp?: number;
+  offset?: string | number;
+  scale?: string | number;
+  ptrsize?: string | number;
+  refptr?: string | number;
+  size?: string | number;
+  shift?: { type?: string; value?: string | number };
+  rw?: number;
+}
+
+export interface DecodedOperandDetails {
+  operands?: DecodedOperand[];
+  cc?: string;
+}
+
+export type VariableReference = string | { base?: string; offset?: number };
+
+export interface FunctionVariableInfo {
+  name: string;
+  type?: string;
+  kind?: string;
+  ref?: VariableReference;
+}
+
+export interface InstructionReference {
+  type?: string;
+  addr?: number;
+}
+
 /**
  * Information about a single instruction in a basic block.
  */
@@ -85,8 +120,20 @@ export interface InstructionInfo {
   esil?: string;
   /** Number of architectural delay-slot instructions, when decoded by r2. */
   delay?: number;
-  /** Preserve radare2 JSON fields used by downstream analysis. */
-  [key: string]: any;
+  offset?: number;
+  mnemonic?: string;
+  disasm?: string;
+  type?: string;
+  direction?: string;
+  cond?: string;
+  opex?: DecodedOperandDetails;
+  jump?: number;
+  fail?: number;
+  ptr?: number;
+  ptrsize?: number;
+  refs?: InstructionReference[];
+  immbase?: number;
+  nword?: number;
 }
 
 export type CFGConfidence = "high" | "medium" | "low";
@@ -240,7 +287,7 @@ export interface Radare2Interface {
   /**
    * Fetch raw analyzed instructions at an address (`aoj count @ addr`).
    */
-  getOpsAt?(addr: number, count: number): any[];
+  getOpsAt?(addr: number, count: number): InstructionInfo[];
 
   /**
    * Fetch bytes as a hexadecimal string (`p8 size @ addr`).

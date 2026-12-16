@@ -100,6 +100,8 @@ import {
   FunctionCFG,
   type FunctionConvention,
   FunctionInfo,
+  FunctionVariableInfo,
+  InstructionInfo,
   JNINativeMethodFact,
   Radare2Interface,
   type SyscallConvention,
@@ -521,7 +523,7 @@ export class Radare2Client implements Radare2Interface {
       const op = this.getOpsAt(source, 1)[0];
       if (
         (op?.addr ?? op?.offset) === source &&
-        ["call", "ccall"].includes(op.type) && op.jump === addr
+        ["call", "ccall"].includes(op.type ?? "") && op.jump === addr
       ) calls.add(source);
     }
     return [...calls];
@@ -654,7 +656,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   setFunctionVariableType(addr: number, name: string, type: string): void {
-    const current = this.getFunctionVars(addr).find((variable: any) =>
+    const current = this.getFunctionVars(addr).find((variable) =>
       variable?.name === name
     );
     if (!current || sameCType(current.type, type)) return;
@@ -1169,7 +1171,8 @@ export class Radare2Client implements Radare2Interface {
       let next = block.addr;
       for (const op of ops) {
         if (
-          (op.addr ?? op.offset) !== next || !isReadRange(next, op.size) ||
+          (op.addr ?? op.offset) !== next || op.size === undefined ||
+          !isReadRange(next, op.size) ||
           op.size > block.addr + block.size - next
         ) return;
         next += op.size;
@@ -1253,7 +1256,7 @@ export class Radare2Client implements Radare2Interface {
     return [...owned];
   }
 
-  getOpsAt(addr: number, count: number): any[] {
+  getOpsAt(addr: number, count: number): InstructionInfo[] {
     if (!isAddress(addr) || !Number.isSafeInteger(count) || count <= 0) {
       return [];
     }
@@ -2786,6 +2789,7 @@ export class Radare2Client implements Radare2Interface {
             (a) => this.getGoFunctionAt(a),
           );
           const inputs = registerInputs(cfg, address, arch, (op) => {
+            if (op.jump === undefined) return [];
             const target = this.getGoFunctionAt(op.jump);
             if (!target || target.abi === "abi0") return [];
             const signature = this.getCallableSignature(target.name, op.jump);
@@ -3012,7 +3016,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Fetch function variables & types (`afvj @ addr` JSON). */
-  getFunctionVars(addr: number): any[] {
+  getFunctionVars(addr: number): FunctionVariableInfo[] {
     if (!isAddress(addr)) return [];
     const cache = this.cache.functionVars;
     if (cache.has(addr)) return cache.get(addr)!;

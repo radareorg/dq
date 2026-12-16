@@ -9,7 +9,8 @@
 //  calling conventions, ESIL token mappings).
 // -----------------------------------------------------------------------------
 
-import type { BitSize } from "./IR.ts";
+import type { VariableReference } from "../r2/RadareInterface.ts";
+import type { BitSize, TypeInfo } from "./IR.ts";
 
 // -----------------------------------------------------------------------------
 //  ENDIANNESS
@@ -212,10 +213,20 @@ export enum TypeKind {
   Reference = "Reference",
 }
 
-/** Base interface for a type descriptor */
-export interface TypeDescriptor {
-  kind: TypeKind;
+/** Type facts shared by lifted values and source-level descriptors. */
+export interface TypeMetadata {
   name: string;
+  kind?: TypeKind;
+  size?: BitSize;
+  signed?: boolean;
+  isPointer?: boolean;
+  isArray?: boolean;
+  underlyingType?: TypeInfo;
+}
+
+/** Base interface for a source-level type descriptor. */
+export interface TypeDescriptor extends TypeMetadata {
+  kind: TypeKind;
 }
 
 /** Primitive type (intXX, floatXX, etc.) */
@@ -267,7 +278,7 @@ export interface FunctionParameter {
   name: string;
   type: TypeDescriptor;
   /** Register/stack location that carries the parameter at function entry. */
-  storage?: string;
+  storage?: VariableReference;
   /** ABI-width display fallback; semantic use may refine this type. */
   weakType?: boolean;
   /** Source argument label (Swift `minute:`); absent means unlabeled. */

@@ -1,3 +1,4 @@
+import type { VariableReference } from "../r2/RadareInterface.ts";
 // src/structurer/AstFixup.ts
 // Extracted from Structurer.ts - handles AST post-processing and fixups
 
@@ -489,7 +490,7 @@ export class AstFixup {
   propagateParameterCopies(
     stmts: AstNode[],
     arch: ArchModel,
-    parameters: ReadonlyArray<{ name: string; storage?: string }>,
+    parameters: ReadonlyArray<{ name: string; storage?: VariableReference }>,
   ): void {
     // Replacement value for each register alias: a VarRef spelling the source
     // parameter. Only pure parameter references are tracked, so entries stay
@@ -504,7 +505,7 @@ export class AstFixup {
       for (const alias of arch.aliasesOf(reg)) argAliases.add(alias);
     }
     for (const parameter of parameters) {
-      if (!parameter.storage) continue;
+      if (typeof parameter.storage !== "string" || !parameter.storage) continue;
       for (const alias of arch.aliasesOf(parameter.storage)) {
         argAliases.add(alias);
       }
@@ -1194,7 +1195,7 @@ export class AstFixup {
   renameInputRegisters(
     stmts: AstNode[],
     parameters: ReadonlyArray<
-      { name: string; storage?: string; type?: unknown }
+      { name: string; storage?: VariableReference; type?: unknown }
     >,
     arch: ArchModel,
   ): void {
@@ -1204,7 +1205,7 @@ export class AstFixup {
     const argumentRegisters = arch.getArgumentRegisters();
     const storedParameters = parameters.flatMap((parameter, index) => {
       const storage = parameter.storage ?? argumentRegisters[index];
-      return storage
+      return typeof storage === "string" && storage
         ? [{ parameter, storage, aliases: arch.aliasesOf(storage) }]
         : [];
     });
@@ -1310,7 +1311,8 @@ export class AstFixup {
         const ref = node as VarRefExpr;
         if (!assignmentTarget && !wasOverwritten(ref.name)) {
           const stored = parameters.find((parameter) =>
-            parameter.storage && arch.sameRegister(parameter.storage, ref.name)
+            typeof parameter.storage === "string" &&
+            arch.sameRegister(parameter.storage, ref.name)
           );
           const selfReg = arch.selfRegisterName?.();
           if (!stored && selfReg && arch.sameRegister(ref.name, selfReg)) {

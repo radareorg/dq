@@ -159,7 +159,9 @@ export function normalizeMnemonic(mnemonic: string): string {
  * First token of an r2 op's mnemonic/opcode/disasm text, lowercased.
  * The shared accessor for CFG-level op JSON that may lack a mnemonic field.
  */
-export function extractMnemonic(op: any): string {
+export function extractMnemonic(
+  op?: { mnemonic?: string; opcode?: string; disasm?: string } | null,
+): string {
   return String(op?.mnemonic || op?.opcode || op?.disasm || "")
     .split(/\s+/)[0]
     .toLowerCase();

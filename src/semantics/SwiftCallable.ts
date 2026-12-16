@@ -99,7 +99,7 @@ export function recoverSwiftCallable(
     // Require that location to agree with the complete typed ABI layout.
     const storage = parameter.storage || parameter.ref;
     if (
-      !storage ||
+      typeof storage !== "string" || !storage ||
       !registers.slice(word, word + words).some((reg) =>
         ctx.arch.sameRegister(reg, storage)
       )

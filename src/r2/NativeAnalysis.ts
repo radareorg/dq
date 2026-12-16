@@ -1,4 +1,7 @@
-import type { InstructionInfo } from "./RadareInterface.ts";
+import type {
+  DecodedOperandDetails,
+  InstructionInfo,
+} from "./RadareInterface.ts";
 
 type FunctionRow = [
   addr: number,
@@ -18,7 +21,7 @@ type OperandRow = [
   cond: string,
   immbase: number,
   nword: number,
-  opex?: unknown,
+  opex?: DecodedOperandDetails,
 ];
 
 declare function __r2dqFunctions(addr?: number): FunctionRow[] | undefined;

@@ -15,6 +15,7 @@ import {
   IRInstruction,
   IRMemoryRef,
   IROpcode,
+  type IROperand,
   IRRegister,
   MemoryExpression,
   RegisterExpression,
@@ -28,7 +29,12 @@ import { recoverNativeCallable } from "../semantics/CallableNative.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { CallableRecoveryContext } from "./CallableRecovery.ts";
-import { CallExpr, ConstExpr, VarRefExpr } from "../ast/HighLevelAST.ts";
+import {
+  CallExpr,
+  ConstExpr,
+  type ExprNode,
+  VarRefExpr,
+} from "../ast/HighLevelAST.ts";
 import { someAst } from "../ast/AstTraversal.ts";
 import {
   type CallSiteConfidence,
@@ -105,7 +111,7 @@ export interface CallSiteSnapshot {
 }
 
 interface RecoveredArgs {
-  args: any[];
+  args: ExprNode[];
   confidence: CallSiteConfidence;
   provenance: CallSiteProvenance[];
   consumedAddrs?: number[];
@@ -248,10 +254,10 @@ export class CallSiteAnalyzer {
   /** Recognize `fn = (*receiver)[slot]; fn(receiver, ...)` dispatch. */
   private recoverCPlusPlusVirtualCall(
     call: IRInstruction,
-    args: any[],
+    args: ExprNode[],
   ):
     | {
-      receiver: any;
+      receiver: ExprNode;
       fact: { owner?: string; method: string; vtableOffset: number };
     }
     | undefined {
@@ -766,7 +772,7 @@ export class CallSiteAnalyzer {
   }
 
   /** Map an argument expression, optionally suppressing string-literal decode. */
-  private mapArgExpr(expr: any, suppressString?: boolean): any {
+  private mapArgExpr(expr: IRExpression, suppressString?: boolean): ExprNode {
     const mapper = this.ctx.exprMapper;
     const prev = mapper.suppressStringLiteral;
     mapper.suppressStringLiteral = !!suppressString;
@@ -778,7 +784,7 @@ export class CallSiteAnalyzer {
   }
 
   /** Map an argument operand, optionally suppressing string-literal decode. */
-  private mapArgOperand(op: any, suppressString?: boolean): any {
+  private mapArgOperand(op: IROperand, suppressString?: boolean): ExprNode {
     const mapper = this.ctx.exprMapper;
     const prev = mapper.suppressStringLiteral;
     mapper.suppressStringLiteral = !!suppressString;
@@ -800,8 +806,9 @@ export class CallSiteAnalyzer {
       const stackArgs = this.ctx.callArgRecovery.recoverStackStoreArgs(
         this.ctx.currentInsts,
         callIdx,
-        (expr: any, suppress?: boolean) => this.mapArgExpr(expr, suppress),
-        (op: any, suppress?: boolean) => this.mapArgOperand(op, suppress),
+        (expr: IRExpression, suppress?: boolean) =>
+          this.mapArgExpr(expr, suppress),
+        (op: IROperand, suppress?: boolean) => this.mapArgOperand(op, suppress),
       );
       if (stackArgs.args.length > 0) {
         return {
@@ -815,8 +822,9 @@ export class CallSiteAnalyzer {
       const pushedArgs = this.ctx.callArgRecovery.recoverPushedArgs(
         this.ctx.currentInsts,
         callIdx,
-        (expr: any, suppress?: boolean) => this.mapArgExpr(expr, suppress),
-        (op: any, suppress?: boolean) => this.mapArgOperand(op, suppress),
+        (expr: IRExpression, suppress?: boolean) =>
+          this.mapArgExpr(expr, suppress),
+        (op: IROperand, suppress?: boolean) => this.mapArgOperand(op, suppress),
       );
       if (pushedArgs.args.length > 0) {
         return {
@@ -846,8 +854,9 @@ export class CallSiteAnalyzer {
     let found = this.ctx.callArgRecovery.recoverRegisterArgs(
       this.ctx.currentInsts,
       callIdx,
-      (expr: any, suppress?: boolean) => this.mapArgExpr(expr, suppress),
-      (op: any, suppress?: boolean) => this.mapArgOperand(op, suppress),
+      (expr: IRExpression, suppress?: boolean) =>
+        this.mapArgExpr(expr, suppress),
+      (op: IROperand, suppress?: boolean) => this.mapArgOperand(op, suppress),
       {
         candidateRegisters: argRegNames,
         minimumArgs: probeArgs,
@@ -893,9 +902,7 @@ export class CallSiteAnalyzer {
     if (found.size > 0) provenance.push("register-defs");
     this.log.debug(
       `recoverCallArgs: scanned ${
-        [...found].map(([reg, arg]) =>
-          `${reg}=${arg?.name ?? arg?.value ?? String(arg)}`
-        ).join(",")
+        [...found].map(([reg, arg]) => `${reg}=${arg}`).join(",")
       }`,
     );
 
@@ -927,8 +934,9 @@ export class CallSiteAnalyzer {
       found = this.ctx.callArgRecovery.recoverRegisterArgs(
         this.ctx.currentInsts,
         callIdx,
-        (expr: any, suppress?: boolean) => this.mapArgExpr(expr, suppress),
-        (op: any, suppress?: boolean) => this.mapArgOperand(op, suppress),
+        (expr: IRExpression, suppress?: boolean) =>
+          this.mapArgExpr(expr, suppress),
+        (op: IROperand, suppress?: boolean) => this.mapArgOperand(op, suppress),
         {
           candidateRegisters: argRegNames,
           minimumArgs: message.requiredCallArgs,
@@ -961,7 +969,7 @@ export class CallSiteAnalyzer {
 
     this.log.debug(
       `recoverCallArgs: returning args=${
-        args.map((a: any) => a?.name || a?.value || String(a)).join(",")
+        args.map((a) => a.toString()).join(",")
       }`,
     );
     return {
@@ -1307,7 +1315,7 @@ export class CallSiteAnalyzer {
     if (recovered.args.length > 0) {
       this.log.debug(
         `recoverCallArgs: snapshot args=${
-          recovered.args.map((a: any) => a?.name || a?.value || String(a)).join(
+          recovered.args.map((a) => a.toString()).join(
             ",",
           )
         }`,
@@ -1322,7 +1330,7 @@ export class CallSiteAnalyzer {
     callIdx: number,
     paramTypes?: (string | undefined)[],
   ): RecoveredArgs {
-    const args: any[] = [];
+    const args: ExprNode[] = [];
 
     for (let i = 0; i < argRegNames.length; i++) {
       const reg = argRegNames[i];
@@ -1451,7 +1459,7 @@ export class CallSiteAnalyzer {
       )
       .sort((a, b) => a.slot - b.slot);
 
-    const args: any[] = [];
+    const args: ExprNode[] = [];
     const slotSize = this.ctx.callArgRecovery.archModel().stackSlotSize();
     for (let slot = 0;; slot += slotSize) {
       const store = stores.find((candidate) => candidate.slot === slot);
@@ -1525,8 +1533,8 @@ export class CallSiteAnalyzer {
    */
   private collectVarargSpills(
     callIdx: number,
-  ): Array<{ arg: any; consumedAddr?: number }> {
-    const found = new Map<number, { arg: any; consumedAddr?: number }>();
+  ): Array<{ arg: ExprNode; consumedAddr?: number }> {
+    const found = new Map<number, { arg: ExprNode; consumedAddr?: number }>();
     const block = this.ctx.instructionBlocks?.get(
       this.ctx.currentInsts[callIdx]?.addr,
     );
@@ -1569,7 +1577,7 @@ export class CallSiteAnalyzer {
     }
 
     const slotSize = 8;
-    const run: Array<{ arg: any; consumedAddr?: number }> = [];
+    const run: Array<{ arg: ExprNode; consumedAddr?: number }> = [];
     for (let off = 0; found.has(off); off += slotSize) {
       run.push(found.get(off)!);
     }
@@ -1658,7 +1666,7 @@ export class CallSiteAnalyzer {
     store: IRInstruction,
     memref: IRMemoryRef,
     src: IRExpression,
-  ): any | undefined {
+  ): ExprNode | undefined {
     const slot = stackSlotFromMemoryRef(
       memref,
       this.ctx.callArgRecovery.archModel(),
@@ -1973,8 +1981,8 @@ export class CallSiteAnalyzer {
         inst,
         j,
         this.ctx.currentInsts,
-        (expr: any) => this.ctx.exprMapper.mapExpr(expr),
-        (op: any) => this.mapConditionOperand(op),
+        (expr: IRExpression) => this.ctx.exprMapper.mapExpr(expr),
+        (op: IROperand) => this.mapConditionOperand(op),
       );
       if (csel && argRegNames.includes(csel.dst)) {
         if (!hasRecoveredArg(csel.dst)) {
@@ -1986,7 +1994,7 @@ export class CallSiteAnalyzer {
     }
   }
 
-  private mapConditionOperand(op: any): any {
+  private mapConditionOperand(op: IROperand): ExprNode {
     const mapped = this.ctx.exprMapper.mapOperand(op);
     if (mapped instanceof VarRefExpr) {
       const parameter = functionParameterForRegister(
@@ -2007,7 +2015,7 @@ export class CallSiteAnalyzer {
 
   /** Replace bare return-register argument reads with the producing call. */
   private resolveReturnRegisterArgReads(
-    args: any[],
+    args: ExprNode[],
     callIdx: number,
     consumedAddrs?: Set<number>,
   ): void {
@@ -2326,7 +2334,7 @@ export class CallSiteAnalyzer {
 
   private recoverSecondArgFromLocals(
     callIdx: number,
-  ): { arg: any; consumedAddr?: number } | undefined {
+  ): { arg: ExprNode; consumedAddr?: number } | undefined {
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
       const prev = this.ctx.currentInsts[j];
       if (instructionHasStateBarrier(prev)) break;
@@ -2388,7 +2396,7 @@ export class CallSiteAnalyzer {
   private resolveStoredValue(
     store: IRInstruction,
     src: IRExpression,
-  ): any | undefined {
+  ): ExprNode | undefined {
     if (!(src instanceof RegisterExpression)) return undefined;
 
     const snapshot = this.ctx.argSnapshots?.get(store.addr);
@@ -2425,7 +2433,7 @@ export class CallSiteAnalyzer {
   }
 
   private confidenceForProvenance(
-    args: any[],
+    args: ExprNode[],
     provenance: CallSiteProvenance[],
   ): CallSiteConfidence {
     if (!args.length) return "low";

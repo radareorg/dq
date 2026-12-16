@@ -1320,7 +1320,7 @@ export class Structurer {
 
   private ternaryContext() {
     const params = (this as any).currentFunctionParams as
-      | Array<LocatedFunctionParameter>
+      | Array<LocatedFunctionParameter<TypeInfo>>
       | undefined;
     const arch = this.callArgRecovery.archModel();
     return {
@@ -1354,7 +1354,7 @@ export class Structurer {
     const mapped = this.exprMapper.mapOperand(op);
     if (mapped instanceof VarRefExpr) {
       const params = (this as any).currentFunctionParams as
-        | Array<LocatedFunctionParameter>
+        | Array<LocatedFunctionParameter<TypeInfo>>
         | undefined;
       const parameter = functionParameterForRegister(
         params,

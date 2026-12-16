@@ -16,6 +16,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   ContinueNode,
+  ExprNode,
   ExprStmtNode,
   FunctionNode,
   GotoNode,
@@ -47,6 +48,7 @@ import {
   StructType,
   TypeDescriptor,
   TypeKind,
+  TypeMetadata,
 } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
@@ -255,7 +257,7 @@ export class TypePropagator {
   }
 
   private simplifySignExtensions(fn: FunctionNode): void {
-    const sourceWidth = (node: any): number | undefined => {
+    const sourceWidth = (node: AstNode): number | undefined => {
       if (
         !(node instanceof ConstExpr) || typeof node.value !== "number" ||
         !Number.isInteger(node.value) || node.value < 1 || node.value > 64
@@ -310,7 +312,7 @@ export class TypePropagator {
   }
 
   private collectStatementConstraints(
-    node: any,
+    node: AstNode,
     block: BlockNode,
     index: number,
   ): boolean {
@@ -439,7 +441,7 @@ export class TypePropagator {
   }
 
   private collectExpressionConstraints(
-    expr: any,
+    expr: AstNode | undefined,
     block: BlockNode,
     index: number,
   ): boolean {
@@ -526,7 +528,7 @@ export class TypePropagator {
 
   /** Constrain the source-level storage that reaches this particular use. */
   private constrainValueAtUse(
-    expr: any,
+    expr: AstNode | undefined,
     expected: any,
     block: BlockNode,
     index: number,
@@ -583,7 +585,7 @@ export class TypePropagator {
     block: BlockNode,
     before: number,
     name: string,
-  ): { value: any; index: number } | undefined {
+  ): { value: AstNode; index: number } | undefined {
     for (let index = before - 1; index >= 0; index--) {
       const stmt = block.statements[index];
       if (
@@ -623,7 +625,7 @@ export class TypePropagator {
     return undefined;
   }
 
-  private knownExpressionType(expr: any): any {
+  private knownExpressionType(expr: AstNode | undefined): any {
     if (!expr) return undefined;
     if (expr instanceof VarRefExpr) {
       return this.varTypes.get(expr.name) ?? expr.typeInfo;
@@ -641,7 +643,7 @@ export class TypePropagator {
   }
 
   private knownExpressionTypeAtUse(
-    expr: any,
+    expr: AstNode | undefined,
     block: BlockNode,
     index: number,
   ): any {
@@ -1025,7 +1027,7 @@ export class TypePropagator {
     };
   }
 
-  private inferStmt(node: any): void {
+  private inferStmt(node: AstNode): void {
     if (node instanceof ExprStmtNode) {
       this.inferExpr(node.expr);
     } else if (node instanceof AssignmentNode) {
@@ -1113,7 +1115,7 @@ export class TypePropagator {
   }
 
   // Infer expression type; may return TypeDescriptor or TypeInfo
-  private inferExpr(expr: any): any {
+  private inferExpr(expr: AstNode): any {
     if (expr instanceof ConstExpr) {
       const literalType = this.options.inferLiteralType?.(expr);
       if (literalType) return expr.typeInfo = literalType;
@@ -1212,7 +1214,7 @@ export class TypePropagator {
       }
       // Logical negation yields a boolean regardless of its operand's type.
       if (String(expr.op) === "!") {
-        return expr.typeInfo = TypeInfo.boolean() as any;
+        return expr.typeInfo = TypeInfo.boolean();
       }
       expr.typeInfo = ot;
       return ot;
@@ -1244,7 +1246,7 @@ export class TypePropagator {
       // Comparisons and logical connectives are boolean-valued.
       if (BOOLEAN_OPERATORS.has(String(expr.op))) {
         this.recoverUnsignedSignBiasComparison(expr);
-        return expr.typeInfo = TypeInfo.boolean() as any;
+        return expr.typeInfo = TypeInfo.boolean();
       }
       let res: any;
       if (this.isPointerType(lt) && this.isPrimitiveLike(rt)) {
@@ -1260,7 +1262,7 @@ export class TypePropagator {
         const lsz = this.typeSize(lt);
         const rsz = this.typeSize(rt);
         // Cast to satisfy TypeDescriptor type
-        res = TypeInfo.integer(Math.max(lsz, rsz)) as any;
+        res = TypeInfo.integer(Math.max(lsz, rsz));
       }
       expr.typeInfo = res;
       return res;
@@ -1320,7 +1322,10 @@ export class TypePropagator {
   }
 
   /** Interpret bits at a known C integer conversion boundary, not at a register write. */
-  private convertIntegerLiteral(expr: any, type: any): any {
+  private convertIntegerLiteral<T extends AstNode | undefined>(
+    expr: T,
+    type: any,
+  ): T | ConstExpr {
     if (
       !(expr instanceof ConstExpr) || !type ||
       (typeof expr.value !== "number" && typeof expr.value !== "bigint") ||
@@ -1345,7 +1350,7 @@ export class TypePropagator {
     const numeric = Number(converted);
     const result = new ConstExpr(
       expr.addrRange,
-      (Number.isSafeInteger(numeric) ? numeric : converted) as any,
+      Number.isSafeInteger(numeric) ? numeric : converted,
       type,
     );
     result.integerFormat = expr.integerFormat;
@@ -1358,7 +1363,7 @@ export class TypePropagator {
     const signed64 = (type: any): boolean =>
       type?.name === "int64_t" && type.size === 64 &&
       !type.isPointer && !type.isArray;
-    const unbias = (biased: any): any => {
+    const unbias = (biased: ExprNode): ExprNode | undefined => {
       if (
         !(biased instanceof BinaryExpr) || String(biased.op) !== "^" ||
         !signed64(biased.typeInfo)
@@ -1739,7 +1744,7 @@ export class TypePropagator {
     return this.isStableMemoryAddress(expr.expr) ? expr.toString() : undefined;
   }
 
-  private isStableMemoryAddress(expr: any): boolean {
+  private isStableMemoryAddress(expr: AstNode | undefined): boolean {
     if (expr instanceof ConstExpr) return typeof expr.value === "number";
     if (expr instanceof VarRefExpr) {
       return /^(?:fp|bp|ebp|rbp|0x[0-9a-f]+)$/i.test(expr.name) ||
@@ -1753,16 +1758,16 @@ export class TypePropagator {
     return false;
   }
 
-  private inferConstType(val: number | string): any {
+  private inferConstType(val: number | bigint | string): TypeMetadata {
     if (typeof val === "number") {
       return TypeInfo.integer(32);
     }
     return typeof val === "string"
       ? this.pointerTo(new TypeInfo("char", 8))
-      : {} as TypeDescriptor;
+      : {} as TypeMetadata;
   }
 
-  private constantValue(expr: any): number | undefined {
+  private constantValue(expr: AstNode | undefined): number | undefined {
     if (expr instanceof ConstExpr && typeof expr.value === "number") {
       return expr.value;
     }
@@ -1811,7 +1816,7 @@ export class TypePropagator {
    * variable that happens to be constant on loop entry may be redefined by
    * the body, so it cannot remove a loop edge safely.
    */
-  private staticConditionTruth(expr: any): boolean | undefined {
+  private staticConditionTruth(expr: AstNode | undefined): boolean | undefined {
     if (expr === undefined) return true;
     if (expr instanceof CastExpr) return this.staticConditionTruth(expr.expr);
     if (expr instanceof ConstExpr && typeof expr.value === "number") {
@@ -1820,7 +1825,7 @@ export class TypePropagator {
     return undefined;
   }
 
-  private markReturnsUnreachable(node: any): void {
+  private markReturnsUnreachable(node: AstNode | undefined): void {
     const returns: ReturnNode[] = [];
     this.collectReturns(node, returns);
     for (const returned of returns) (returned as any).flowUnreachable = true;
@@ -1918,7 +1923,7 @@ export class TypePropagator {
       (!!node.expr && this.isNullExpression(node.expr));
   }
 
-  private isNullExpression(expr: any): boolean {
+  private isNullExpression(expr: AstNode | undefined): boolean {
     if (!(expr instanceof ConstExpr)) return false;
     const value: unknown = expr.value;
     return (typeof value === "number" && value === 0) ||

@@ -184,7 +184,8 @@ export function liftXtensaInstruction(
     /^(beqz(?:\.n)?|bnez(?:\.n)?|bgez|bltz|beqi|bnei|bgeui?|bltui?|beq|bne|bge|blt)\s+(a\d+),\s*(.*)$/
       .exec(text);
   if (
-    branch && inst.opcode === IROpcode.CJmp && Number.isSafeInteger(op.jump)
+    branch && inst.opcode === IROpcode.CJmp && op.jump !== undefined &&
+    Number.isSafeInteger(op.jump)
   ) {
     const mnemonic = branch[1];
     const compare = mnemonic.startsWith("beq")
