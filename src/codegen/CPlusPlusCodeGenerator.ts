@@ -1,6 +1,7 @@
 // C++ backend backed by demangled symbols, RTTI class facts, and vtable slots.
 
 import {
+  AssignmentNode,
   AstKind,
   AstNode,
   BinaryExpr,
@@ -15,12 +16,18 @@ import {
   ReturnNode,
   ThrowNode,
   TryNode,
+  TupleAssignmentNode,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { walkAst } from "../ast/AstTraversal.ts";
-import { BinaryOperator, FunctionType, UnaryOperator } from "../ir/IRTypes.ts";
+import {
+  BinaryOperator,
+  FunctionType,
+  type TypeMetadata,
+  UnaryOperator,
+} from "../ir/IRTypes.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
 import type { CPlusPlusFunctionResolver } from "../semantics/CPlusPlus.ts";
@@ -35,6 +42,7 @@ import { cFunctionAttributes } from "./FunctionAttributes.ts";
 export class CPlusPlusCodeGenerator extends CCodeGenerator {
   private aliases = new Map<string, string>();
   private variableTypes = new Map<string, string>();
+  private needsStorage = new Set<string>();
   private entryRegisters = new Map<string, { name: string; type: string }>();
   private currentFunction?: CPlusPlusFunctionFact;
 
@@ -52,6 +60,20 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     this.aliases.clear();
     this.variableTypes.clear();
     this.entryRegisters.clear();
+    this.needsStorage.clear();
+    // Copies of the receiver and references are only aliases while the
+    // slot is immutable. Registers in particular are often reused.
+    const retain = (target: AstNode) => {
+      if (target instanceof VarRefExpr) this.needsStorage.add(target.name);
+    };
+    walkAst(fn.body, (node, _parent, key) => {
+      if (node instanceof AssignmentNode) retain(node.target);
+      if (node instanceof TupleAssignmentNode) node.targets.forEach(retain);
+      if (node instanceof UnaryExpr && node.op === UnaryOperator.AddressOf) {
+        retain(node.operand);
+      }
+      if (key === "iterationVariable") retain(node);
+    });
 
     const machineParameters = [...(sig.parameters || [])];
     const sourceParameters = [...machineParameters];
@@ -131,16 +153,16 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     }
     if (node.kind === AstKind.VariableDecl) {
       const declaration = node as VariableDeclNode;
-      // A method spills `this` to a stack slot (`void * var_8h = this`) and
-      // then reads fields off that slot. Alias the slot to `this` and drop the
-      // redundant copy so the body reads `this->field`, not `var_8h->field`.
       const init = declaration.initializer;
+      const source = init instanceof VarRefExpr
+        ? this.aliases.get(init.name)
+        : undefined;
       if (
-        this.currentFunction?.owner && init?.kind === AstKind.VarRef &&
-        (this.aliases.get((init as VarRefExpr).name) ||
-            (init as VarRefExpr).name) === "this"
+        source && !this.needsStorage.has(declaration.name) &&
+        (source === "this" ||
+          /&\s*$/.test(this.variableTypes.get(source) ?? ""))
       ) {
-        this.aliases.set(declaration.name, "this");
+        this.aliases.set(declaration.name, source);
         return "";
       }
       this.variableTypes.set(
@@ -182,6 +204,25 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       return this.generateTry(node as TryNode, indentLevel);
     }
     return super.renderStatement(node, indentLevel);
+  }
+
+  protected override generateValue(
+    node: AstNode,
+    type: TypeMetadata | undefined,
+    indent: number,
+  ): string {
+    if (node instanceof VarRefExpr && type) {
+      const name = this.aliases.get(node.name) || node.name;
+      const source = this.variableTypes.get(name);
+      const target = parseCTypeShape(type.name);
+      if (
+        source && /[&*]\s*$/.test(source) && !target?.pointerDepth &&
+        (target?.scalar?.category === "integer" || type.name === "uintptr_t")
+      ) {
+        return this.memoryAddress(node, indent);
+      }
+    }
+    return super.generateValue(node, type, indent);
   }
 
   override generateExpression(node: AstNode, indentLevel = 0): string {
@@ -231,8 +272,13 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
         const address = constantByteAddress(node.expr);
         if (address && address.offset % (bits / 8) === 0) {
           const name = this.aliases.get(address.base.name) || address.base.name;
-          const reference = /&\s*$/.test(this.variableTypes.get(name) || "");
-          return `reinterpret_cast<${elementType} *>(${reference ? "&" : ""}${
+          const type = this.variableTypes.get(name) || "";
+          const reference = /&\s*$/.test(type);
+          const readOnly = name === "this" && this.currentFunction?.isConst ||
+            /\bconst\b[^*&]*[*&]\s*$/.test(type);
+          return `reinterpret_cast<${
+            readOnly ? "const " : ""
+          }${elementType} *>(${reference ? "&" : ""}${
             this.generateExpression(address.base, indentLevel)
           })[${address.offset / (bits / 8)}]`;
         }

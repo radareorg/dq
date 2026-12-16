@@ -215,6 +215,53 @@ const resolve = (addr: number | undefined, name: string) =>
   );
 }
 
+{
+  const cmp = method(0x1000, "operator==(Shape const&) const", "Shape");
+  const v = (name: string) => new VarRefExpr(range, name);
+  const local = (name: string, from: string) =>
+    new VariableDeclNode(
+      range,
+      name,
+      TypeInfo.integer(64) as any,
+      v(from),
+    );
+  const read = (name: string) =>
+    new MemExpr(range, v(name), new TypeInfo("uint64_t", 64));
+  const fn = new FunctionNode(
+    range,
+    cmp.qualifiedName,
+    {
+      name: cmp.name,
+      returnType: { name: "uint64_t" },
+      parameters: [{ name: "this", type: { name: "Shape *" } }, {
+        name: "other",
+        type: { name: "void *" },
+      }],
+    } as any,
+    new BlockNode(range, [
+      local("slot", "this"),
+      local("rhs", "other"),
+      local("x8", "slot"),
+      new AssignmentNode(range, v("x8"), read("slot")),
+      new AssignmentNode(range, v("x8"), v("rhs")),
+      new ReturnNode(range, read("rhs")),
+    ]),
+  );
+  const text = new CPlusPlusCodeGenerator(true, () => cmp).generateFunction(fn);
+  assert(
+    "mutable receiver copies keep their own storage",
+    text.includes("int64_t x8 = reinterpret_cast<uintptr_t>(this);") &&
+      text.includes("x8 = reinterpret_cast<uintptr_t>(&other);") &&
+      !text.includes("this ="),
+  );
+  assert(
+    "const receiver and reference spills preserve the pointee qualifier",
+    text.includes("x8 = reinterpret_cast<const uint64_t *>(this)[0];") &&
+      text.includes("return reinterpret_cast<const uint64_t *>(&other)[0];") &&
+      !/\b(slot|rhs)\b/.test(text),
+  );
+}
+
 assert(
   "cpp is an advertised output language",
   new Config().getOptions("lang")?.includes("cpp") === true,
