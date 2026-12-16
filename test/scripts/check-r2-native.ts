@@ -1,0 +1,172 @@
+#!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
+// Optional Darwin arm64 comparison against installed builds with symbols.
+// check-r2-native.ts ../radare2 ~/.local/lib/libr_util.dylib [core_ghidra.dylib]
+const [checkout, library, pluginCpp] = Deno.args;
+if (!checkout || !library) {
+  throw Error(
+    "Expected radare2 checkout, libr_util.dylib and optionally core_ghidra.dylib",
+  );
+}
+const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
+const dir = await Deno.makeTempDir({ prefix: "r2dq-native-" });
+async function run(command: string, args: string[], timeout = 180000) {
+  const result = await new Deno.Command(command, {
+    args,
+    cwd: dir,
+    signal: AbortSignal.timeout(timeout),
+  }).output();
+  const decode = (b: Uint8Array) => new TextDecoder().decode(b);
+  if (!result.success) {
+    throw Error(
+      command + " exited " + result.code + "\n" + decode(result.stderr) +
+        decode(result.stdout),
+    );
+  }
+  return decode(result.stdout);
+}
+async function recover(file: string, language: "c" | "cpp", symbols: string[]) {
+  const nm = await run("nm", ["-n", file]);
+  const addresses = new Map(
+    Array.from(nm.matchAll(/^([\da-f]+) [tT] (\S+)$/gm), (m) => [m[2], m[1]]),
+  );
+  const cmds = [`pdqe.lang=${language}`, "pdqe.color=false", "pdqe.casts=true"];
+  for (const name of symbols) {
+    const address = addresses.get(name);
+    if (!address) throw Error("Missing " + name);
+    cmds.push(`?e BEGIN-${name}`, `af @ 0x${address}`, `pdq @ 0x${address}`);
+  }
+  const output = await run(Deno.env.get("R2") || "r2", [
+    "-NN",
+    "-e",
+    "scr.color=0",
+    "-e",
+    "bin.relocs.apply=true",
+    "-i",
+    plugin,
+    "-qc",
+    cmds.join(";"),
+    file,
+  ]);
+  const bodies = output.split(/^BEGIN-\S+\s*$/m).slice(1);
+  if (
+    bodies.length !== symbols.length ||
+    bodies.some((b) =>
+      !b.includes("return ") || /\b[cnzv]f\b|\bthis\s*=(?!=)/.test(b)
+    )
+  ) throw Error(output);
+  return bodies.join("\n");
+}
+async function execute(
+  language: "c" | "cpp",
+  source: string,
+  flags: string[] = [],
+) {
+  const file = "test." + language;
+  await Deno.writeTextFile(dir + "/" + file, source);
+  const c = language === "c";
+  for (const opt of ["-O0", "-O2"]) {
+    await run(c ? "cc" : "c++", [
+      c ? "-std=gnu11" : "-std=c++17",
+      opt,
+      "-fsanitize=undefined",
+      "-fno-sanitize-recover=all",
+      file,
+      ...flags,
+      "-o",
+      "check",
+    ]);
+    await run(dir + "/check", [], 10000);
+    console.log("PASS " + language + " " + opt);
+  }
+}
+try {
+  const util = await Deno.realPath(library);
+  const include = await Deno.realPath(checkout + "/libr/include");
+  const code = await recover(util, "c", [
+    "_r_queue_is_empty",
+    "_r_strbuf_is_empty",
+    "_r_mem_is_zero",
+    "_r_mem_is_printable",
+    "_r_num_minmax_swap",
+    "_r_range_overlap",
+  ]);
+  await execute(
+    "c",
+    `
+#include <r_util.h>
+#include <assert.h>
+${code}
+int main(void) {
+  RQueue queue = {0};
+  RStrBuf buf = {0};
+  const uint64_t values[] = {0, 1, 2, UINT32_MAX, 1ULL<<32, INT64_MAX, 1ULL<<63, UINT64_MAX};
+  const int count = sizeof(values)/sizeof(*values);
+  for (int i=0; i<count; i++) {
+    queue.size = values[i];
+    buf.len = values[i];
+    assert(_r_queue_is_empty((intptr_t)&queue) == r_queue_is_empty(&queue));
+    assert(_r_strbuf_is_empty((intptr_t)&buf) == r_strbuf_is_empty(&buf));
+    for (int j=0; j<count; j++) {
+      uint64_t x=values[i], y=values[j];
+      ut64 a=x, b=y;
+      r_num_minmax_swap(&a,&b);
+      _r_num_minmax_swap(&x,&y);
+      assert(x==a && y==b);
+      for (int k=0; k<count; k++) for (int l=0; l<count; l++) {
+        int d;
+        uint32_t delta=0;
+        int expected = r_range_overlap(values[i],values[j],values[k],values[l],&d);
+        assert(_r_range_overlap(values[i],values[j],values[k],values[l],&delta) == expected);
+        assert(delta == (uint32_t)d);
+      }
+    }
+  }
+  for (int n=-1; n<=8; n++) for (int i=0; i<8; i++) for (int byte=0; byte<256; byte++) {
+    uint8_t bytes[8]={0};
+    bytes[i] = byte;
+    assert(_r_mem_is_zero(bytes,n) == r_mem_is_zero(bytes,n));
+    memset(bytes,' ',sizeof(bytes));
+    bytes[i] = byte;
+    assert(_r_mem_is_printable((intptr_t)bytes,n) == r_mem_is_printable(bytes,n));
+  }
+}
+`,
+    ["-I" + include, util],
+  );
+  if (pluginCpp) {
+    const methods = await recover(await Deno.realPath(pluginCpp), "cpp", [
+      "__ZNK6ghidra7Address9isInvalidEv",
+      "__ZNK6ghidra7AddresseqERKS0_",
+      "__ZNK6ghidra7AddressneERKS0_",
+    ]);
+    // The two words model Address::base and Address::offset on this ABI.
+    // Compare with the three inline predicates in the native address.hh.
+    await execute(
+      "cpp",
+      `
+#include <stdint.h>
+#include <cassert>
+namespace ghidra {
+struct Address {
+  uint64_t base, offset;
+  int32_t isInvalid() const;
+  uint32_t operator==(Address const&) const;
+  int32_t operator!=(Address const&) const;
+};
+}
+${methods}
+int main() {
+  const uint64_t cases[] = {0,1,1ULL<<32,1ULL<<63,UINT64_MAX};
+  for(auto a:cases) for(auto b:cases) for(auto c:cases) for(auto d:cases) {
+    const ghidra::Address left{a,b}, right{c,d};
+    assert(left.isInvalid() == (a==0));
+    assert((left==right) == (a==c && b==d));
+    assert((left!=right) == (a!=c || b!=d));
+  }
+}
+`,
+    );
+  }
+} finally {
+  await Deno.remove(dir, { recursive: true });
+}
