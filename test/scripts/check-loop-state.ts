@@ -115,6 +115,63 @@ try {
       );
     }
   }
+
+  // AArch64 r_mem_is_zero (libr_util). The nonzero path leaves the loop
+  // before the increment and joins the success path at the return slot.
+  const scan =
+    "ff8300d1e00b00f9e10f00b9ff0b00b901000014e80b40b9e90f40b90801096b" +
+    "4a02005401000014e80b40f9e90b80b90801098b08014039e800003401000014" +
+    "080080520801001208010012e87f00390b00001401000014e80b40b908050011" +
+    "e80b00b9ecffff17280080520801001208010012e87f003901000014e87f4039" +
+    "00010012ff830091c0035fd6";
+  const scanCode = await run(Deno.env.get("R2") || "r2", [
+    "-NN",
+    "-a",
+    "arm",
+    "-b",
+    "64",
+    "-e",
+    "scr.color=0",
+    "-i",
+    plugin,
+    "-c",
+    "pdqe.casts=true > /dev/null",
+    "-qc",
+    `wx ${scan};af;afs uint32_t all_zero(const uint8_t *buf, int32_t n);pdq`,
+    "malloc://256",
+  ]);
+  const scanStem = `${directory}/scan`;
+  await Deno.writeTextFile(
+    `${scanStem}.c`,
+    `
+#include <stdint.h>
+${scanCode}
+int main(void) {
+  uint8_t data[32] = {0};
+  if (!all_zero(data, -1)) return 1;
+  for (int n = 0; n <= 32; ++n) {
+    if (!all_zero(data, n)) return 2;
+    for (int i = 0; i < 32; ++i) {
+      data[i] = 0x80;
+      if (all_zero(data, n) != (i >= n)) return 3;
+      data[i] = 0;
+    }
+  }
+  return 0;
+}
+`,
+  );
+  await run(Deno.env.get("CC") || "cc", [
+    "-std=c99",
+    "-O2",
+    "-fsanitize=undefined",
+    "-fno-sanitize-recover=all",
+    `${scanStem}.c`,
+    "-o",
+    scanStem,
+  ]);
+  await run(scanStem, [], 5000);
+  console.log("PASS AArch64 loop with two exits and a shared return slot");
 } finally {
   await Deno.remove(directory, { recursive: true });
 }

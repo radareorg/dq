@@ -400,15 +400,29 @@ export class Structurer {
     const layout = entryIndex > 0
       ? [...sorted.slice(entryIndex), ...sorted.slice(0, entryIndex)]
       : sorted;
+    // A side exit can sit inside the loop's address range and share its
+    // epilogue with the normal exit. Follow the CFG to retain both paths.
+    const multipleExits = (outputLanguage === "c" || outputLanguage === "cpp" ||
+      outputLanguage === "c++") &&
+      layout.length <= 64 && loops?.some(({ blocks }) => {
+        const exits = new Set<number>();
+        for (const block of layout) {
+          if (!blocks.has(block.addr)) continue;
+          for (const edge of block.successors) {
+            if (!blocks.has(edge.addr)) exits.add(edge.addr);
+          }
+        }
+        return exits.size > 1;
+      });
     // A three-way join can end multiple nested arms at once. Use the CFG
     // when execution continues past it. Keep terminal joins on the normal
     // path so return-tail inlining can expose distinct per-arm results.
-    const needsRegions = swift &&
-      (loops?.length ||
-        layout.some((b) =>
-          (b.predecessors.size >= 3 && b.successors.size > 0) ||
-          [...b.successors].some((s) => s.addr < b.addr)
-        ));
+    const needsRegions = multipleExits || swift &&
+        (loops?.length ||
+          layout.some((b) =>
+            (b.predecessors.size >= 3 && b.successors.size > 0) ||
+            [...b.successors].some((s) => s.addr < b.addr)
+          ));
     const regionBlocks = needsRegions &&
         GlobalConfig.getBoolean("analysis.loops") !== false &&
         !ternaryConsumedAddrs.size && !functionFacts.switches.length
