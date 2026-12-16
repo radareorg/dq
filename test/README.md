@@ -13,6 +13,26 @@ Two layers:
   decompiles one function of one binary with `pdq` and checks the output against
   a human-readable contract. Run with `make integration`.
 
+## Compare installed C and C++ builds
+
+On macOS arm64, run this optional check from the r2dq root. Use a radare2
+checkout with headers matching the installed library. The last argument adds the
+C++ checks and can be omitted.
+
+```bash
+make
+deno run --allow-read --allow-write --allow-run --allow-env \
+  test/scripts/check-r2-native.ts ../radare2 \
+  "$HOME/.local/lib/libr_util.dylib" \
+  "$HOME/.local/share/radare2/r2pm/git/r2ghidra/src/core_ghidra.dylib"
+```
+
+The script looks up symbols with `nm` and runs `r2 -NN` so an installed plugin
+cannot take over `pdq`. It enables casts and compiles the recovered code with
+UBSan at `-O0` and `-O2`. Six C functions are checked against direct calls to
+`libr_util`. Three C++ predicates use a two-word model of `ghidra::Address` and
+the comparisons from `address.hh`.
+
 ## Native TypeScript
 
 Build CFabric in `../cfabric` or pass `CFABRIC=/path/to/cfabric`. From the
