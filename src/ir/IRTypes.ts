@@ -291,6 +291,8 @@ export interface FunctionType extends TypeDescriptor {
   returnType: TypeMetadata;
   returnTypeSource?: "default" | "r2" | "swift-mangled";
   returnRegisterWriteWidth?: number;
+  /** Register holding the caller's result buffer for a lifted return. */
+  indirectResultStorage?: string;
   /** Source results occupying independently assigned ABI values. */
   returnTypes?: TypeDescriptor[];
   parameters: FunctionParameter[];

@@ -52,6 +52,7 @@ function candidate(offset: number, partial = false) {
 const good = candidate(32);
 if (
   !recoverSwiftIndirectResult(good, "Date", "x8") ||
+  good.signature.indirectResultStorage !== "x8" ||
   !good.body.toString().includes("return result;") ||
   good.signature.returnType.name !== "Date"
 ) throw Error(good.body.toString());

@@ -209,6 +209,9 @@ const hex = (n: number) => "0x" + n.toString(16);
 async function compare(label: string, path: string, analyze: number[] = []) {
   const commands = [
     "pdqe.lang=swift; pdqe.color=false",
+    // Let the UUID wrapper see its full chain after pdq has visited the
+    // implementation. Exporting its lifted result as a C prototype breaks it.
+    ...(getters ? ["af @ 0x1004091fc"] : []),
     ...analyze.map((a) => "af @ " + hex(a)),
     ...targets.map(([addr]) => {
       const a = hex(addr);

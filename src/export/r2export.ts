@@ -54,10 +54,12 @@ export class R2Exporter {
    * Export all metadata for a function: rename, signature, variables, comments
    */
   exportFunction(fn: FunctionNode): void {
-    // Source tuples and aggregate ABI parameters cannot be expressed by afs's
-    // single-result C prototype. Keep radare2's machine signature intact.
+    // A single-result C prototype cannot describe tuples, aggregate ABI
+    // parameters or a return through a caller-provided result register.
     if (
-      fn.signature.returnTypes !== undefined || fn.receiver ||
+      fn.signature.returnTypes !== undefined ||
+      fn.signature.indirectResultStorage ||
+      fn.receiver ||
       fn.attributes.naked || fn.attributes.interrupt ||
       fn.callingConvention?.name.startsWith("dyncc:") ||
       fn.attributes.thunk && fn.summary?.variadic

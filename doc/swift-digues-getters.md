@@ -3,9 +3,10 @@
 The [witness comparison](swift-digues-witnesses.md) identified 71
 `Identifiable.id` records and 29 `RawRepresentable.rawValue` records
 at 45 addresses. I compared those addresses on both original ARM64
-binaries, from r2dq `4fefe9d` with radare2 `bc2e69696d` to `311d7ab`
-with `a56372f221`. The same 33 bodies changed in each build. The other
-12 listings were byte-for-byte unchanged.
+binaries. The baseline was r2dq `4fefe9d` with radare2 `bc2e69696d`.
+The retest includes the getter changes through `311d7ab`, the indirect
+result export fix and radare2 `a56372f221`. The same 33 bodies changed
+in each build. The other 12 listings were byte-for-byte unchanged.
 
 | Bodies per build | Before | After |
 | --- | ---: | ---: |
@@ -42,6 +43,12 @@ warning. The getter checks passed in both analysis orders.
   `initializeWithCopy`, with `x19` as destination and `x20` as source.
   This agrees with `AttachmentBar.Entry` and `PollFormContent.OptionItem`.
   The forwarding entry at `0x10043f3d4` reaches the same operation.
+  Analyzing its intermediate branch at `0x1004091fc` exposed a second
+  problem. After visiting the target, `pdq` exported a C prototype
+  that lost the indirect result and changed the wrapper input to `void *`.
+  The exporter now preserves the machine signature when the source
+  return was lifted from a caller-owned buffer. The checker analyzes
+  that branch first to exercise this order.
 * At `0x10077226c`, `Shared/App/ICloudProfile.swift` supplies an
   independent check. The first stored field is `address: String`.
   The getter now emits `return self.address.lowercased()`. Recovery

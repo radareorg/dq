@@ -51,6 +51,22 @@ const fn = new FunctionNode(
 
 new R2Exporter(r2).exportFunction(fn);
 const countBeforeTuple = cmds.length;
+new R2Exporter(r2).exportFunction(
+  new FunctionNode(fn.addrRange, "sharedGetter", {
+    ...fn.signature,
+    indirectResultStorage: "x8",
+    returnType: new TypeInfo("UUID", 0),
+    parameters: [{
+      name: "value",
+      storage: "x20",
+      type: new TypeInfo("UnsafePointer<UUID>", 64),
+    }],
+  }, new BlockNode(fn.addrRange)),
+);
+assert(
+  "an indirect Swift return cannot replace the machine signature of a forwarding target",
+  cmds.length === countBeforeTuple,
+);
 for (const attributes of ["K", "Q"]) {
   const custom = new FunctionNode(
     fn.addrRange,
@@ -247,7 +263,7 @@ assert(
 assert(
   "export changes refresh derived names, signatures, variables, comments and types for peers",
   peer.getNameAt(0x1000) === "updated" &&
-    peer.getFunctionSignature(0x1000).ret === "int64_t" &&
+    peer.getFunctionSignature(0x1000)?.ret === "int64_t" &&
     peer.getFunctionVars(0x1000)[0].type === "int64_t" &&
     peer.getCommentMap().get(0x1000) === "export note" &&
     peer.getFunctionType("updated")?.ret === "int64_t" &&

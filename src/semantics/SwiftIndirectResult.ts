@@ -136,7 +136,8 @@ export function recoverSwiftIndirectResult(
   });
   if (!valid) return false;
   const resultType = new TypeInfo(type, 0);
-  fn.signature.returnType = resultType as any;
+  fn.signature.returnType = resultType;
+  fn.signature.indirectResultStorage = register;
   capture.name = "result";
   capture.initializer = undefined;
   capture.typeDesc = resultType as any;

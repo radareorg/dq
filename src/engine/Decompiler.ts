@@ -334,7 +334,9 @@ function transformFunction(
   const getter = resultRegister === "x8" && pointerBits === 64 &&
     r2Client.getByteOrder?.() !== "big" &&
     recoverSwiftWitnessGetter(astFn, irFn, r2Client);
-  if (swift && !getter) {
+  if (getter) {
+    astFn.signature.indirectResultStorage = resultRegister;
+  } else if (swift) {
     recoverSwiftParameters(astFn, swift);
     recoverSwiftIndirectResult(astFn, swift.result, resultRegister!);
     recoverSwiftReceiver(astFn, swift, swiftFacts);
@@ -346,7 +348,7 @@ function transformFunction(
     if (optionalResult) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 72) as any;
     }
-  } else if (!getter && lang === "swift" && astFn.swiftWitnesses?.length) {
+  } else if (lang === "swift" && astFn.swiftWitnesses?.length) {
     // A requirement can establish Bool even when the implementation has
     // no symbol. It cannot supply the receiver layout or lowered parameters.
     recoverSwiftBools(astFn, swiftFacts);
