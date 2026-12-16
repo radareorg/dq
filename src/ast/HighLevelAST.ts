@@ -198,10 +198,11 @@ export class BlockNode extends AstNode {
 
 export class VariableDeclNode extends AstNode {
   readonly kind = AstKind.VariableDecl;
+  declare weakType?: boolean;
   constructor(
     addrRange: AddrRange,
     public name: string,
-    public typeDesc: TypeDescriptor,
+    public typeDesc: TypeMetadata,
     public initializer?: AstNode,
     annotation?: string,
   ) {
@@ -216,6 +217,9 @@ export class VariableDeclNode extends AstNode {
 
 export class ReturnNode extends AstNode {
   readonly kind = AstKind.Return;
+  declare flowUnreachable?: boolean;
+  declare flowNull?: boolean;
+  declare synthetic?: boolean;
   constructor(addrRange: AddrRange, public expr?: AstNode) {
     super(addrRange);
   }
@@ -722,7 +726,7 @@ export class CastExpr extends ExprNode {
   readonly kind = AstKind.Cast;
   constructor(
     addrRange: AddrRange,
-    public toType: TypeDescriptor,
+    public toType: TypeMetadata,
     public expr: ExprNode,
   ) {
     super(addrRange, toType);

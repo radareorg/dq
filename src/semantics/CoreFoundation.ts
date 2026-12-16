@@ -1,3 +1,4 @@
+import type { TypeMetadata } from "../ir/IRTypes.ts";
 // Small, authoritative facts for CoreFoundation calls that radare2 commonly
 // imports without prototypes. These facts guide argument recovery without
 // coupling the renderers to a platform ABI.
@@ -293,7 +294,7 @@ export function coreFoundationTypeInfo(
 
 /** Resolve compatible CoreFoundation typedef constraints without coupling the generic solver. */
 export function resolveCoreFoundationTypeConstraints(
-  types: readonly TypeInfo[],
+  types: readonly TypeMetadata[],
   pointerBits = 64,
 ): TypeInfo | undefined {
   const names = new Set(types.map((type) => type.name));
@@ -322,7 +323,7 @@ export function resolveCoreFoundationTypeConstraints(
 
 /** Least common CoreFoundation reference type for control-flow joins. */
 export function resolveCoreFoundationTypeJoin(
-  types: readonly TypeInfo[],
+  types: readonly TypeMetadata[],
   pointerBits = 64,
 ): TypeInfo | undefined {
   const names = new Set(types.map((type) => type.name));

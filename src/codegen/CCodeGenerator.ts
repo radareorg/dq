@@ -59,7 +59,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { BinaryOperator, FunctionType, TypeDescriptor } from "../ir/IRTypes.ts";
+import { BinaryOperator, FunctionType, TypeMetadata } from "../ir/IRTypes.ts";
 import { jniDispatchCallInfo } from "../semantics/JNI.ts";
 
 /** Marker prefixed to statements while line addresses are tracked. */
@@ -77,8 +77,8 @@ export class CCodeGenerator implements CodeGenerator {
   protected showCasts(): boolean {
     return GlobalConfig.getBoolean("casts") === true;
   }
-  private storageTypes = new Map<string, TypeDescriptor>();
-  protected currentReturnType?: TypeDescriptor;
+  private storageTypes = new Map<string, TypeMetadata>();
+  protected currentReturnType?: TypeMetadata;
   protected cArrayViews = true;
   /**
    * Set while generateFunctionWithLineAddrs runs: every rendered statement
@@ -585,18 +585,23 @@ ${pad}}`;
     }
   }
 
-  protected generateValue(node: AstNode, type: any, indent: number): string {
-    const target = parseCTypeShape(type?.name);
+  protected generateValue(
+    node: AstNode,
+    type: TypeMetadata | undefined,
+    indent: number,
+  ): string {
+    const targetName = type?.name;
+    const target = parseCTypeShape(targetName);
     const source = parseCTypeShape(node.typeInfo?.name);
     if (
-      source?.pointerDepth && !target?.pointerDepth &&
+      targetName && source?.pointerDepth && !target?.pointerDepth &&
       target?.scalar?.category === "integer"
     ) {
       const value = this.generateExpression(node, indent);
       return this.showCasts()
-        ? type.name === "uintptr_t"
+        ? targetName === "uintptr_t"
           ? `(uintptr_t)${value}`
-          : `(${type.name})(uintptr_t)${value}`
+          : `(${targetName})(uintptr_t)${value}`
         : value;
     }
     const integerAddress = node instanceof BinaryExpr ||
@@ -605,11 +610,12 @@ ${pad}}`;
         parseCTypeShape(this.storageTypes.get(node.name)?.name)?.scalar
             ?.category === "integer";
     if (
-      target?.pointerDepth && node instanceof ExprNode && node.address &&
+      targetName && target?.pointerDepth && node instanceof ExprNode &&
+      node.address &&
       integerAddress
     ) {
       const value = this.generateExpression(node, indent);
-      return this.showCasts() ? `(${type.name})(uintptr_t)${value}` : value;
+      return this.showCasts() ? `(${targetName})(uintptr_t)${value}` : value;
     }
     if (
       node instanceof ExprNode && node.integer && !node.integer.signed &&
@@ -643,7 +649,10 @@ ${pad}}`;
     return value;
   }
 
-  private integerLiteral(node: ConstExpr, expected?: any): string | undefined {
+  private integerLiteral(
+    node: ConstExpr,
+    expected?: TypeMetadata,
+  ): string | undefined {
     if (typeof node.value === "string") return undefined;
     const integer = exactInteger(node.value);
     if (integer === undefined) return undefined;

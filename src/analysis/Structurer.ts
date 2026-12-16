@@ -250,7 +250,7 @@ export class Structurer {
     );
     // A frameless function can still have a known ABI result, including a
     // return type decoded from a Swift symbol.
-    const hasKnownReturnType = (sig as any).returnTypeSource !== "default";
+    const hasKnownReturnType = sig.returnTypeSource !== "default";
     const returnsVoid = irf.attributes.interrupt ||
       (hasKnownReturnType
         ? sig.returnType.name.trim().toLowerCase() === "void"
@@ -315,7 +315,7 @@ export class Structurer {
     // reads an over-typed 64-bit stack slot. The width the function actually
     // writes to the result register is authoritative — if it only ever writes
     // the 32-bit view (w0, never x0), the return is 32-bit.
-    (sig as any).returnRegisterWriteWidth = this.returnRegisterWriteWidth(
+    sig.returnRegisterWriteWidth = this.returnRegisterWriteWidth(
       this.currentFunctionReturnStorage,
     );
     const outputLanguage = (GlobalConfig.getString("lang") || "C")
@@ -919,7 +919,7 @@ export class Structurer {
         weakType: this.isAbiWidthParameter(arg),
       })),
     };
-    (sig as any).returnTypeSource = irf.returnType ? "r2" : "default";
+    sig.returnTypeSource = irf.returnType ? "r2" : "default";
 
     // Swift symbols encode real types in the mangled name that r2's demangler
     // drops (`...SbSSF`). Recover the return type — a single register, so it
@@ -935,7 +935,7 @@ export class Structurer {
         // The full demangler typed the signature from the source labels.
       } else if (decoded) {
         sig.returnType = decoded.ret as any;
-        (sig as any).returnTypeSource = "swift-mangled";
+        sig.returnTypeSource = "swift-mangled";
         const params = sig.parameters.filter((p) =>
           p.storage !== irf.receiver?.storage
         );
@@ -955,7 +955,7 @@ export class Structurer {
       } else if (isSwiftVoidClosureMangledName(mangled)) {
         // A thin `() -> ()` closure returns Void, not the w0-width default.
         sig.returnType = new TypeInfo("Void", 0) as any;
-        (sig as any).returnTypeSource = "swift-mangled";
+        sig.returnTypeSource = "swift-mangled";
       }
     }
 
@@ -1044,7 +1044,7 @@ export class Structurer {
       : swiftScalarTypeInfo(info.result);
     if (ret) {
       sig.returnType = ret as any;
-      (sig as any).returnTypeSource = "swift-mangled";
+      sig.returnTypeSource = "swift-mangled";
       changed = true;
     }
     if (info.isStatic) sig.isStaticMember = true;

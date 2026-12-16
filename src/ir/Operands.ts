@@ -6,6 +6,7 @@ export type BitSize = number;
 // -----------------------------------------------------------------------------
 /** Rich type metadata for variables, expressions, and operands */
 export class TypeInfo {
+  declare conflictingPointerTypes?: boolean;
   constructor(
     public name: string,
     public size: BitSize,

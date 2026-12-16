@@ -222,6 +222,7 @@ export interface TypeMetadata {
   isPointer?: boolean;
   isArray?: boolean;
   underlyingType?: TypeInfo;
+  conflictingPointerTypes?: boolean;
 }
 
 /** Base interface for a source-level type descriptor. */
@@ -276,7 +277,7 @@ export interface EnumType extends TypeDescriptor {
 /** Function signature type */
 export interface FunctionParameter {
   name: string;
-  type: TypeDescriptor;
+  type: TypeMetadata;
   /** Register/stack location that carries the parameter at function entry. */
   storage?: VariableReference;
   /** ABI-width display fallback; semantic use may refine this type. */
@@ -287,7 +288,9 @@ export interface FunctionParameter {
 
 export interface FunctionType extends TypeDescriptor {
   kind: TypeKind.Function;
-  returnType: TypeDescriptor;
+  returnType: TypeMetadata;
+  returnTypeSource?: "default" | "r2" | "swift-mangled";
+  returnRegisterWriteWidth?: number;
   /** Source results occupying independently assigned ABI values. */
   returnTypes?: TypeDescriptor[];
   parameters: FunctionParameter[];
