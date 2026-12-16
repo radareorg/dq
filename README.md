@@ -58,7 +58,7 @@ installing the JS bundle.
 
 ### Experimental CFabric build without a JavaScript engine
 
-With the sibling CFabric checkout at `29b76516` or later, run
+With the sibling CFabric checkout at `706398c6` or later, run
 
 ```sh
 make cfabric-native
@@ -73,8 +73,11 @@ TypeScript expression recovery, IR operands and integer constant folding
 ahead of time. This target embeds no JS bundle and has no JS fallback.
 
 The current subset handles one block of up to 32 instructions ending in a
-return. It recognizes unsigned register expressions written to ARM64
-`w0` or `x0` and simple SysV AMD64 moves to `rax`. It rejects calls, memory
+return. It recognizes unsigned register expressions returned in ARM64
+`w0` or `x0` and SysV AMD64 `rax`. Simple assignments use a short path.
+For nested arithmetic, temporary registers and compound assignments, the
+plugin runs the production ESIL parser and evaluates the resulting IR.
+It rejects calls, memory
 accesses, branches and other unsupported effects. Use the standard or hybrid
 build for the complete decompiler. `make test-cfabric-aot` compares the
 production integer folder under Deno and standalone native executables with
@@ -90,8 +93,7 @@ skipped by the compiler. This test does not exercise JSON serialization.
 With CFabric `6c2eb9e0` or later, `make test-cfabric-esil` compares the
 production ESIL parser against Deno on arithmetic, memory loads, multiple
 assignments and invalid input. It runs the parser as a standalone native
-executable with optimizations on and off. The experimental plugin still uses
-its smaller expression parser.
+executable with optimizations on and off.
 
 With CFabric `504994d5` or later, `make test-cfabric-operations` runs the
 production disassembly and ESIL parsers together. It compares IR instructions
