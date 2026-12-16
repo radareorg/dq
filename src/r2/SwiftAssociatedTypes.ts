@@ -3,6 +3,7 @@ import { isReadRange } from "./AddressRange.ts";
 interface Section {
   name: string;
   vaddr: number;
+  paddr?: number;
   size: number;
 }
 
@@ -19,12 +20,17 @@ export function swiftAssociatedTypes(
   owners: ReadonlyMap<number, string>,
   read: (at: number, size: number) => Uint8Array | undefined,
   relocation: (at: number) => string | undefined,
+  rebase?: (at: number) => number | undefined,
 ): Map<string, string | undefined> {
   const section = (name: string) =>
     sections.find((s) =>
       typeof s?.name === "string" && s.name.replace(/^\d+\./, "") === name &&
       isReadRange(s.vaddr, s.size)
     );
+  const code = section("__TEXT.__text");
+  const base = code && code.paddr !== undefined
+    ? code.vaddr - code.paddr
+    : undefined;
   const table = section("__TEXT.__swift5_assocty");
   const refs = section("__TEXT.__swift5_typeref");
   const names = section("__TEXT.__swift5_reflstr");
@@ -78,14 +84,24 @@ export function swiftAssociatedTypes(
     if (target % 8) return;
     const symbol = relocation(target);
     if (symbol) return importedTypes.get(symbol.replace(/^(?:reloc\.)?_?/, ""));
-    // Only use a loader-resolved pointer to a known type. Never discard
-    // high bits or assume an image base for a chained fixup.
+    // A patched slot already holds the descriptor address.
     const slot = token(got, target);
     if (!slot || slot.length < 8) return;
-    const addr = Number(
-      new DataView(slot.buffer, slot.byteOffset, 8).getBigUint64(0, true),
+    const raw = new DataView(slot.buffer, slot.byteOffset, 8).getBigUint64(
+      0,
+      true,
     );
-    if (Number.isSafeInteger(addr)) return addr;
+    const addr = Number(raw);
+    if (Number.isSafeInteger(addr) && owners.has(addr)) return addr;
+    // Without bin.relocs.apply, require the loader's rebase target and
+    // the current DYLD_CHAINED_PTR_64_OFFSET bits to agree. Reject binds,
+    // tagged pointers and edited offsets even if the cached addend matches.
+    const dest = rebase?.(target);
+    if (
+      base !== undefined && dest !== undefined && owners.has(dest) &&
+      (raw & 0x8007fff000000000n) === 0n &&
+      base + Number(raw & 0xfffffffffn) === dest
+    ) return dest;
   }
 
   const results = new Map<string, string | undefined>();

@@ -724,6 +724,7 @@ export class Radare2Client implements Radare2Interface {
             return bytes;
           },
           (slot) => this.getRelocNameAt(slot),
+          (slot) => binary.rebaseTargets?.get(slot),
         );
         this.cache.swiftWitnesses = entries;
         binary.swiftWitnessSnapshot = entries.size
@@ -3533,6 +3534,14 @@ export class Radare2Client implements Radare2Interface {
           Number.isFinite(vaddr) && typeof name === "string" && name.length > 0
         ) {
           if (!cache.has(vaddr)) cache.set(vaddr, `reloc.${name}`);
+        } else if (
+          reloc?.type === "SET_64" && reloc.ntype === 0 &&
+          isAddress(vaddr) && isAddress(reloc.addend) && !reloc.is_ifunc
+        ) {
+          (this.cache.binary.rebaseTargets ??= new Map()).set(
+            vaddr,
+            reloc.addend,
+          );
         }
       }
       this.cache.binary.relocNames = cache;

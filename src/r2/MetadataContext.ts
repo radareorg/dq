@@ -31,6 +31,7 @@ class BinaryMetadataCache {
   classFacts?: Map<string, CPlusPlusClassFact>;
   goBinary?: boolean;
   relocNames?: Map<number, string>;
+  rebaseTargets?: Map<number, number>;
   swiftWitnessSnapshot?: {
     ranges: Map<number, string>;
     entries: Map<number, import("./SwiftWitnesses.ts").SwiftWitness[]>;
@@ -63,6 +64,7 @@ function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
   kept.classFacts = from.classFacts;
   kept.goBinary = from.goBinary;
   kept.relocNames = from.relocNames;
+  kept.rebaseTargets = from.rebaseTargets;
   kept.swiftWitnessSnapshot = from.swiftWitnessSnapshot;
   kept.classMethodAddrs = from.classMethodAddrs;
   kept.rawSymbols = from.rawSymbols;

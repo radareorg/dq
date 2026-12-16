@@ -31,6 +31,7 @@ export function swiftWitnesses(
   classes: () => readonly { lang: string; addr: number; classname: string }[],
   read: (addr: number, size: number) => Uint8Array | undefined,
   relocation: (addr: number) => string | undefined,
+  rebase?: (addr: number) => number | undefined,
 ): Map<number, SwiftWitness[]> {
   const result = new Map<number, SwiftWitness[]>();
   const section = (name: string) =>
@@ -154,6 +155,7 @@ export function swiftWitnesses(
           owners,
           read,
           relocation,
+          rebase,
         );
         entry.associatedResult = substitutions.get(
           (at + 4 + type) + "." + associated,

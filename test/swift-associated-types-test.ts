@@ -16,7 +16,7 @@ function text(at: number, value: string) {
   bytes.set(new TextEncoder().encode(value + "\0"), at);
 }
 const sections = [
-  { name: "__TEXT.__text", vaddr: 0x100, size: 0x80 },
+  { name: "__TEXT.__text", vaddr: 0x100, paddr: 0, size: 0x80 },
   { name: "__TEXT.__const", vaddr: 0x200, size: 0x100 },
   { name: "__TEXT.__swift5_proto", vaddr: 0x300, size: 8 },
   { name: "__TEXT.__swift5_assocty", vaddr: 0x400, size: 48 },
@@ -57,12 +57,13 @@ for (let i = 0; i < 2; i++) {
   rel(a + 16, 0x600 + i * 16);
   rel(a + 20, i ? 0x550 : 0x500);
 }
-function check(expected: string, short = false) {
+function check(expected: string, short = false, target?: number) {
   const entries = swiftWitnesses(
     sections,
     () => classes,
     (at, n) => bytes.subarray(at, at + n - (short && at === 0x500 ? 1 : 0)),
     (slot) => imports.get(slot),
+    (slot) => slot === 0x700 ? target : undefined,
   ).get(0x100);
   const actual = entries?.map((e) => e.associatedResult).join("/");
   if (actual !== expected) {
@@ -75,6 +76,12 @@ rel(0x42c, 0x560);
 check("Self/CGFloat");
 word(0x704, 0x100000); // Unresolved chained pointer with plausible low bits
 check("Self/");
+check("Self/", false, 0x280); // Off by the image base
+word(0x700, 0x180);
+check("Self/CGFloat", false, 0x280);
+word(0x704, 0x80100000);
+check("Self/", false, 0x280); // Bind
+word(0x700, 0x280);
 word(0x704, 0);
 bytes[0x565] = 65; // Symbolic type followed by a suffix
 check("Self/");
