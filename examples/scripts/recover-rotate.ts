@@ -66,7 +66,8 @@ pdq.on("beforeRender", ({ ast }) => {
     const bits = (value instanceof VarRefExpr ? typeOf(value) : value.typeInfo)
       ?.size;
     if (
-      !direction || ![32, 64].includes(bits) || !(count instanceof ConstExpr) ||
+      !direction || (bits !== 32 && bits !== 64) ||
+      !(count instanceof ConstExpr) ||
       typeof count.value !== "number" || !Number.isInteger(count.value) ||
       count.value <= 0 || count.value >= bits
     ) return expr;
