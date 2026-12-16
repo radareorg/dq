@@ -25,6 +25,31 @@ export interface FunctionInfo {
   attributes?: FunctionAttributes;
 }
 
+/** Raw analysis rows shared by aflj, afij and the native analysis bridge. */
+export interface AnalyzedFunctionInfo {
+  name: string;
+  addr: number;
+  size: number;
+  callconv?: string;
+  callconv_name?: string;
+  calltype?: string;
+  attrs?: string;
+  file?: string;
+  signature?: string;
+}
+
+export interface AnalyzedBlockInfo {
+  addr: number;
+  size?: number;
+  jump?: number;
+  fail?: number;
+  ninstr?: number;
+  ops?: InstructionInfo[];
+  succs?: number[];
+  switch_op?: RawSwitchInfo;
+  switchop?: RawSwitchInfo;
+}
+
 /** C prototype written back to radare2, without inferred display overlays. */
 export interface ExportedFunctionSignature {
   name: string;

@@ -6,7 +6,9 @@ import type {
   CPlusPlusFunctionFact,
 } from "../semantics/CPlusPlusTypes.ts";
 import type {
+  AnalyzedFunctionInfo,
   ExceptionHandlerInfo,
+  FunctionVariableInfo,
   JNINativeMethodFact,
   SyscallConvention,
   SyscallInfo,
@@ -74,7 +76,7 @@ function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
 class MetadataCache {
   constructor(readonly binary = new BinaryMetadataCache()) {}
 
-  functionInfo = new Map<number, any[]>();
+  functionInfo = new Map<number, AnalyzedFunctionInfo[]>();
   functionSummaries = new Map<number, FunctionSummary | undefined>();
   thunkTargets = new Map<number, ThunkTarget | undefined>();
   pureEffectProbes = 0;
@@ -139,7 +141,7 @@ class MetadataCache {
   dartPoolBase: number | undefined = undefined;
   dartSigs: Map<number, string> | null = null;
   json = new Map<string, any>();
-  functionVars = new Map<number, any[]>();
+  functionVars = new Map<number, FunctionVariableInfo[]>();
   stringByName = new Map<string, string | undefined>();
   commentsByAddress?: Map<number, string>;
   classMethodAddrs?: Set<number>;

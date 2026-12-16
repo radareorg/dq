@@ -94,6 +94,8 @@ import {
   parseCPlusPlusSignature,
 } from "../semantics/CPlusPlusTypes.ts";
 import {
+  type AnalyzedBlockInfo,
+  type AnalyzedFunctionInfo,
   type DisassemblyLine,
   ExceptionHandlerInfo,
   type ExportedFunctionSignature,
@@ -304,17 +306,18 @@ export class Radare2Client implements Radare2Interface {
   /** List all functions via `aflj` (JSON). */
   getFunctions(): FunctionInfo[] {
     this.log.info("Fetching functions: aflj");
-    const list = this.context.pipe.analysis?.functions() ??
-      this.cmdJson("aflj") ?? [];
+    const list: AnalyzedFunctionInfo[] =
+      this.context.pipe.analysis?.functions() ??
+        this.cmdJson("aflj") ?? [];
     for (const row of list) {
       if (isAddress(row.addr) && !this.cache.functionInfo.has(row.addr)) {
         this.cache.functionInfo.set(row.addr, [row]);
       }
     }
-    return list.map((f: any) => this.functionInfo(f));
+    return list.map((f) => this.functionInfo(f));
   }
 
-  private functionInfo(f: any): FunctionInfo {
+  private functionInfo(f: AnalyzedFunctionInfo): FunctionInfo {
     return {
       name: f.name,
       addr: f.addr,
@@ -324,7 +327,7 @@ export class Radare2Client implements Radare2Interface {
     };
   }
 
-  private functionInfoAt(addr: number): any[] {
+  private functionInfoAt(addr: number): AnalyzedFunctionInfo[] {
     if (!isAddress(addr)) return [];
     const cache = this.cache.functionInfo;
     if (!cache.has(addr)) {
@@ -337,11 +340,11 @@ export class Radare2Client implements Radare2Interface {
 
   getFunctionAt(addr: number): FunctionInfo | undefined {
     if (!Number.isSafeInteger(addr) || addr < 0) return undefined;
-    const rows = this.functionInfoAt(addr).filter((f: any) =>
+    const rows = this.functionInfoAt(addr).filter((f) =>
       Number.isSafeInteger(f?.addr) && f.addr >= 0 && typeof f.name === "string"
     );
     // afij checks actual block membership, including discontiguous functions.
-    const row = rows.find((f: any) => f.addr === addr) ?? rows[0];
+    const row = rows.find((f) => f.addr === addr) ?? rows[0];
     return row ? this.functionInfo(row) : undefined;
   }
 
@@ -1124,10 +1127,11 @@ export class Radare2Client implements Radare2Interface {
     }
     this.log.info(`Fetching CFG for function @0x${addr.toString(16)}: agfj`);
     const arr = this.cmdJson(`agfj @ 0x${addr.toString(16)}`);
-    const graphBlocks = Array.isArray(arr) && Array.isArray(arr[0]?.blocks) &&
+    const graphBlocks: AnalyzedBlockInfo[] | undefined =
+      Array.isArray(arr) && Array.isArray(arr[0]?.blocks) &&
         arr[0].blocks.length > 0
-      ? arr[0].blocks
-      : undefined;
+        ? arr[0].blocks
+        : undefined;
     const blocks = graphBlocks
       ? this.enrichOpsWithStructuredOperands(graphBlocks, addr)
       : this.analyzedBlocksAt(addr);
@@ -1136,9 +1140,9 @@ export class Radare2Client implements Radare2Interface {
     }
     return {
       attributes: this.getFunctionAt(addr)?.attributes,
-      blocks: blocks.map((b: any) => {
+      blocks: blocks.map((b) => {
         const succs = Array.isArray(b.succs)
-          ? b.succs.filter((addr: unknown) => typeof addr === "number")
+          ? b.succs.filter((addr) => typeof addr === "number")
           : [];
         return {
           addr: b.addr,
@@ -1156,11 +1160,11 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Some r2 builds omit zero-address functions from agfj despite valid afbj. */
-  private analyzedBlocksAt(addr: number): any[] | undefined {
+  private analyzedBlocksAt(addr: number): AnalyzedBlockInfo[] | undefined {
     if (this.getFunctionAt(addr)?.addr !== addr) return;
     const rows = this.cmdJson(`afbj @ 0x${addr.toString(16)}`);
     if (!Array.isArray(rows) || !rows.length) return;
-    const blocks: any[] = [];
+    const blocks: AnalyzedBlockInfo[] = [];
     for (const block of rows) {
       if (
         !isReadRange(block?.addr, block?.size) ||
@@ -1285,16 +1289,17 @@ export class Radare2Client implements Radare2Interface {
 
   // agfj in r2 6.2.1 omits fields such as opex, mnemonic and cond.
   // Read them with a single linear aoj query when the block is contiguous.
-  private enrichOpsWithStructuredOperands(blocks: any[], addr: number): any[] {
+  private enrichOpsWithStructuredOperands(
+    blocks: AnalyzedBlockInfo[],
+    addr: number,
+  ): AnalyzedBlockInfo[] {
     const ops = blocks.length === 1 && Array.isArray(blocks[0].ops)
       ? blocks[0].ops
       : undefined;
     if (ops?.length && this.hasContiguousOps(ops, addr)) {
       const structured = this.structuredOpsByAddress(addr, ops.length);
-      const merged = ops.map((op: any) =>
-        this.mergeStructuredOp(op, structured)
-      );
-      if (merged.every((op: any, index: number) => op !== ops[index])) {
+      const merged = ops.map((op) => this.mergeStructuredOp(op, structured));
+      if (merged.every((op, index) => op !== ops[index])) {
         return [{ ...blocks[0], ops: merged }];
       }
     }
@@ -1312,17 +1317,18 @@ export class Radare2Client implements Radare2Interface {
 
     return blocks.map((block) => ({
       ...block,
-      ops: (block.ops || []).map((op: any) =>
+      ops: (block.ops || []).map((op) =>
         this.mergeStructuredOp(op, structured)
       ),
     }));
   }
 
-  private hasContiguousOps(ops: any[], addr: number): boolean {
+  private hasContiguousOps(ops: InstructionInfo[], addr: number): boolean {
     let next = addr;
     for (const op of ops) {
       if (
-        (op?.addr ?? op?.offset) !== next || !isReadRange(next, op.size)
+        (op?.addr ?? op?.offset) !== next || op.size === undefined ||
+        !isReadRange(next, op.size)
       ) return false;
       next += op.size;
     }
@@ -1332,13 +1338,14 @@ export class Radare2Client implements Radare2Interface {
   private structuredOpsByAddress(
     addr: number,
     count: number,
-  ): Map<number, any> {
+  ): Map<number, InstructionInfo> {
     if (!isAddress(addr) || !Number.isSafeInteger(count) || count <= 0) {
       return new Map();
     }
-    const ops = this.context.pipe.analysis?.operands(addr, count) ??
-      this.cmdJson(`aoj ${count} @ 0x${addr.toString(16)}`);
-    const byAddress = new Map<number, any>();
+    const ops: InstructionInfo[] | undefined =
+      this.context.pipe.analysis?.operands(addr, count) ??
+        this.cmdJson(`aoj ${count} @ 0x${addr.toString(16)}`);
+    const byAddress = new Map<number, InstructionInfo>();
     if (!Array.isArray(ops)) return byAddress;
     for (const op of ops) {
       const opAddr = op?.addr ?? op?.offset;
@@ -1347,7 +1354,10 @@ export class Radare2Client implements Radare2Interface {
     return byAddress;
   }
 
-  private mergeStructuredOp(op: any, structured: Map<number, any>): any {
+  private mergeStructuredOp(
+    op: InstructionInfo,
+    structured: Map<number, InstructionInfo>,
+  ): InstructionInfo {
     const opAddr = op?.addr ?? op?.offset;
     const match = typeof opAddr === "number"
       ? structured.get(opAddr)
@@ -1369,7 +1379,9 @@ export class Radare2Client implements Radare2Interface {
       immbase: op.immbase ?? match.immbase,
       nword: op.nword ?? match.nword,
       ptrsize: op.ptrsize ?? match.ptrsize,
-      delay: Number.isSafeInteger(delay) && delay >= 0 ? delay : undefined,
+      delay: delay !== undefined && Number.isSafeInteger(delay) && delay >= 0
+        ? delay
+        : undefined,
     };
   }
 
