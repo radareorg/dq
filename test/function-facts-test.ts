@@ -7,11 +7,15 @@ import {
   typeInfoFromR2,
 } from "../src/analysis/FunctionFacts.ts";
 import {
+  AssignExpression,
+  ConstantExpression,
   IRConstant,
   IRFunction,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
   IRRegister,
+  RegisterExpression,
   TypeInfo,
 } from "../src/ir/IR.ts";
 import { LocalVarMapper } from "../src/structurer/LocalVarMapper.ts";
@@ -19,6 +23,7 @@ import { SwitchSynthesizer } from "../src/structurer/SwitchSynthesizer.ts";
 import {
   AssignmentNode,
   AstKind,
+  type AstNode,
   ConstExpr,
   ReturnNode,
   SwitchNode,
@@ -163,6 +168,82 @@ assert(
     switchFacts[0].expression.operand.name === "w0",
 );
 
+{
+  // cmp rdi, 2; ja default; lea rax, table; movsxd rcx, [rax+rdi*4];
+  // add rcx, rax; jmp rcx. The zero case jumps straight to the shared tail.
+  const fn = new IRFunction("dispatch", 0x80, TypeInfo.integer(32));
+  const guard = fn.createBlock(0x80), table = fn.createBlock(0x100);
+  const index = new IRRegister("rdi", 64);
+  const base = new IRRegister("rax", 64), target = new IRRegister("rcx", 64);
+  const limit = new IRConstant(2, 32);
+  guard.addInstruction(
+    new IRInstruction(0x80, 0x84, IROpcode.Cmp, [index, limit]),
+  );
+  const branch = new IRInstruction(0x84, 0x88, IROpcode.CJmp);
+  branch.jump = 0x140;
+  branch.fail = table.addr;
+  branch.mnemonic = "ja";
+  guard.addInstruction(branch);
+  fn.addEdge(guard.addr, table.addr);
+  const address = new IRConstant(0x400, 64);
+  table.addInstruction(
+    new IRInstruction(
+      0x100,
+      0x104,
+      IROpcode.Assign,
+      [base, address],
+      new AssignExpression(
+        new RegisterExpression(base),
+        new ConstantExpression(address),
+      ),
+    ),
+  );
+  const load = new IRInstruction(0x104, 0x108, IROpcode.Assign, [
+    target,
+    new IRMemoryRef(base, 0, index, 4, 32),
+  ]);
+  load.mnemonic = "movsxd";
+  table.addInstruction(load);
+  table.addInstruction(
+    new IRInstruction(0x108, 0x10c, IROpcode.Add, [target, base]),
+  );
+  const jump = new IRInstruction(0x10c, 0x110, IROpcode.Jmp, [target]);
+  jump.mnemonic = "jmp";
+  table.addInstruction(jump);
+  table.switchOp = {
+    addr: jump.addr,
+    tableAddr: 0x400,
+    minVal: 0,
+    maxVal: 2,
+    defaultAddr: 0x140,
+    confidence: "high",
+    cases: [0x200, 0x120, 0x130].map((jump, value) => ({
+      addr: 0x400 + 4 * value,
+      jump,
+      value,
+    })),
+  };
+  fn.createBlock(0x200).addInstruction(
+    new IRInstruction(0x200, 0x204, IROpcode.Ret),
+  );
+  for (const addr of [0x120, 0x130, 0x140]) {
+    fn.createBlock(addr);
+    fn.addEdge(addr, 0x200);
+  }
+  const [fact] = buildFunctionFacts(fn).switches;
+  assert(
+    "guarded jump table uses the checked index and retains a direct join",
+    fact?.expression.register === "rdi" &&
+      fact.expression.dispatchAddrs?.has(branch.addr) === true &&
+      fact.joinBlock?.addr === 0x200 && !fact.regionTargets.has(0x200),
+  );
+  limit.value = 6;
+  assert(
+    "a mismatched bound preserves the guard and dispatch arithmetic",
+    !buildFunctionFacts(fn).switches[0]?.expression.dispatchAddrs,
+  );
+}
+
 const terminalSwitchFn = new IRFunction(
   "terminal_switch",
   0x300,
@@ -223,7 +304,7 @@ const dispatchSetup = new AssignmentNode(
   new VarRefExpr([0x300, 0x304], "r1"),
   new VarRefExpr([0x300, 0x304], "tag"),
 );
-const terminalStatements = [
+const terminalStatements: AstNode[] = [
   dispatchSetup,
   new ReturnNode([0x320, 0x324], new ConstExpr([0x320, 0x324], 10)),
   new ReturnNode([0x330, 0x334], new ConstExpr([0x330, 0x334], 20)),
@@ -232,7 +313,7 @@ const terminalStatements = [
 const synthesized = new SwitchSynthesizer().synthesizeSwitches(
   terminalStatements,
   terminalSwitchFacts,
-  { mapOperandFn: () => undefined },
+  { mapOperandFn: (op) => new VarRefExpr([0x300, 0x304], op.toString()) },
 );
 const terminalSwitch = terminalStatements[1] as SwitchNode;
 assert(

@@ -496,6 +496,7 @@ export interface IRSwitchCaseInfo {
 
 export interface IRSwitchInfo {
   addr: Addr;
+  tableAddr?: Addr;
   minVal: number;
   maxVal: number;
   defaultAddr?: Addr;

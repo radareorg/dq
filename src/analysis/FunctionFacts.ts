@@ -9,6 +9,7 @@ import {
   IRConstant,
   IRFunction,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
   type IROperand,
   IRRegister,
@@ -31,6 +32,8 @@ export interface RecoveryDiagnostic {
 }
 
 export interface SwitchExpressionFact {
+  /** Instructions implementing the bounds check and table lookup. */
+  dispatchAddrs?: Set<number>;
   operand?: IROperand;
   register?: string;
   confidence: "high" | "medium";
@@ -218,7 +221,7 @@ export function buildSwitchFacts(
       continue;
     }
 
-    const expression = recoverSwitchExpressionFact(block, arch);
+    const expression = recoverSwitchExpressionFact(block, arch, defaultBlock);
     if (!expression) {
       diagnostics.push({
         phase: "switch-facts",
@@ -233,6 +236,8 @@ export function buildSwitchFacts(
     // synthesis; branch and compare instructions do not map to statements.
     const regionTargets = new Set(caseTargets);
     if (defaultBlock) regionTargets.add(defaultBlock.addr);
+    // A table entry can jump directly to the shared continuation.
+    if (joinBlock) regionTargets.delete(joinBlock.addr);
 
     facts.push({
       block,
@@ -310,7 +315,7 @@ function findCommonSwitchJoin(
     const jumpBlock = jumpTarget !== undefined
       ? byAddr.get(jumpTarget)
       : undefined;
-    if (jumpBlock) {
+    if (jumpBlock && !block.successors.has(jumpBlock)) {
       counts.set(jumpBlock, (counts.get(jumpBlock) || 0) + 1);
     }
   }
@@ -394,12 +399,20 @@ function resolveDefaultSwitchBlock(
 function recoverSwitchExpressionFact(
   block: IRBasicBlock,
   arch: ArchModel,
+  defaultBlock?: IRBasicBlock,
 ): SwitchExpressionFact | undefined {
   // r2's switchop carries the dispatch address: evidence must come from
   // AT or BEFORE the dispatch, nearest first — a first-match scan over
   // the whole block can grab an unrelated compare in merged blocks.
   const anchor = block.switchOp?.addr;
   const dispatch = block.instructions.find((inst) => inst.addr === anchor);
+  if (
+    dispatch?.opcode === IROpcode.Jmp && defaultBlock &&
+    defaultBlock.addr === block.switchOp?.defaultAddr
+  ) {
+    const table = guardedTableIndex(block, dispatch, arch);
+    if (table) return table;
+  }
   // The lifted `rip = rax` names the selector regardless of how the
   // disassembler spells the dispatch (`notrack jmp rax`, `br x16`).
   const jump = dispatch?.expr instanceof AssignExpression
@@ -459,6 +472,93 @@ function recoverSwitchExpressionFact(
   }
 
   return undefined;
+}
+
+/** Relative jump tables branch through a computed address. The index
+ * checked on the incoming edge is the C selector, not the branch register. */
+function guardedTableIndex(
+  block: IRBasicBlock,
+  dispatch: IRInstruction,
+  arch: ArchModel,
+): SwitchExpressionFact | undefined {
+  const op = block.switchOp!;
+  if (
+    block.predecessors.size !== 1 || !op.tableAddr ||
+    op.defaultAddr === undefined
+  ) return;
+  const [pred] = block.predecessors;
+  const cmp = pred.instructions.at(-2), branch = pred.instructions.at(-1);
+  if (
+    cmp?.opcode !== IROpcode.Cmp || branch?.opcode !== IROpcode.CJmp ||
+    (branch.mnemonic !== "bhi" && branch.mnemonic !== "ja") ||
+    branch.jump !== op.defaultAddr || branch.fail !== block.addr
+  ) return;
+  const [index, limit] = cmp.operands;
+  if (
+    !(index instanceof IRRegister) || !(limit instanceof IRConstant) ||
+    Number(limit.value) !== op.cases.length - 1 ||
+    !op.cases.every((entry, i) => entry.value === i)
+  ) return;
+
+  const setup = block.instructions.slice(
+    0,
+    block.instructions.indexOf(dispatch),
+  );
+  const add = setup.at(-1), load = setup.at(-2);
+  const memory = load?.operands[1];
+  const target = dispatch.operands[0];
+  if (
+    add?.opcode !== IROpcode.Add || !load?.mnemonic ||
+    !(memory instanceof IRMemoryRef) || !memory.base || !memory.index ||
+    !arch.sameRegister(memory.index.name, index.name) ||
+    !(target instanceof IRRegister) || !(load.operands[0] instanceof IRRegister)
+  ) return;
+  const matches = (operand: IROperand, name: string) =>
+    operand instanceof IRRegister && arch.sameRegister(operand.name, name);
+  if (
+    !matches(add.operands[0], target.name) ||
+    matches(target, memory.base.name) ||
+    matches(load.operands[0], memory.base.name)
+  ) return;
+  const scaledOffset = dispatch.mnemonic === "br" &&
+    isLoadMnemonic(load.mnemonic) &&
+    matches(add.operands[1], target.name) &&
+    matches(add.operands[2], load.operands[0].name);
+  const relativeOffset = dispatch.mnemonic === "jmp" &&
+    load.mnemonic === "movsxd" && memory.scale === 4 &&
+    matches(load.operands[0], target.name) &&
+    matches(add.operands[1], memory.base.name);
+  if (!scaledOffset && !relativeOffset) return;
+
+  // Only fold a pure constant setup. Case defaults preloaded into other
+  // registers (e.g. the result for case zero) must stay before the switch.
+  const dispatchAddrs = new Set([branch.addr, load.addr, add.addr]);
+  let table = false, targetBase = false;
+  for (const inst of setup.slice(0, -2)) {
+    const expr = inst.expr;
+    if (
+      !(expr instanceof AssignExpression) ||
+      !(expr.dst instanceof RegisterExpression) ||
+      !(expr.src instanceof ConstantExpression) ||
+      arch.sameRegister(expr.dst.register.name, index.name)
+    ) return;
+    const dst = expr.dst.register.name;
+    const value = Number(expr.src.constant.value);
+    if (arch.sameRegister(dst, memory.base.name)) {
+      table = value === op.tableAddr;
+      dispatchAddrs.add(inst.addr);
+    } else if (scaledOffset && arch.sameRegister(dst, target.name)) {
+      targetBase = op.cases.some((c) => c.jump === value);
+      dispatchAddrs.add(inst.addr);
+    }
+  }
+  if (!table || (scaledOffset && !targetBase)) return;
+  return {
+    register: index.name,
+    dispatchAddrs,
+    confidence: "high",
+    provenance: ["switch-table-index-register"],
+  };
 }
 
 function expressionFromRegister(

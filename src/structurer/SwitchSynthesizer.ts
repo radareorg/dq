@@ -139,7 +139,17 @@ export class SwitchSynthesizer {
         stmtRegion.endIdx - stmtRegion.startIdx + 1,
         switchNode,
       );
-      this.wrapDispatchLoopIfNeeded(stmts, stmtRegion.startIdx, switchNode);
+      const dispatch = fact.expression.dispatchAddrs;
+      if (dispatch) {
+        for (let i = stmtRegion.startIdx - 1; i >= 0; i--) {
+          if (dispatch.has(stmts[i].addrRange[0])) stmts.splice(i, 1);
+        }
+      }
+      this.wrapDispatchLoopIfNeeded(
+        stmts,
+        stmts.indexOf(switchNode),
+        switchNode,
+      );
       this.log.debug(
         `switch synthesized @0x${bb.addr.toString(16)} cases=${cases.length}`,
       );
@@ -216,6 +226,7 @@ export class SwitchSynthesizer {
     caseAddr: number,
     joinAddr?: number,
   ): AstNode[] {
+    if (caseAddr === joinAddr) return [];
     const stmts = byBlock.get(caseAddr)?.statements ?? [];
     return joinAddr !== undefined && joinAddr > caseAddr
       ? stmts.filter((stmt) => !(stmt.addrRange[0] >= joinAddr))
