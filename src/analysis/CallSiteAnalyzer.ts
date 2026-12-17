@@ -229,6 +229,7 @@ export class CallSiteAnalyzer {
       }
       const virtualCall = this.recoverCPlusPlusVirtualCall(inst, fact.args);
       if (virtualCall) {
+        fact.returnValue.args = [...fact.args];
         fact.returnValue.receiver = virtualCall.receiver;
         fact.returnValue.cPlusPlusVirtualCall = virtualCall.fact;
       } else if (
@@ -275,26 +276,68 @@ export class CallSiteAnalyzer {
       ? slotLoad.expression.src.memref
       : undefined;
     const vtableRegister = slotMemory?.base?.name;
-    if (!slotMemory || !vtableRegister || slotMemory.offset < 0) {
+    if (
+      !slotMemory || slotMemory.index || !vtableRegister ||
+      slotMemory.offset < 0
+    ) {
       return undefined;
     }
-    const vptrLoad = this.previousRegisterAssignment(
+    let offset = slotMemory.offset;
+    let vptrLoad = this.previousRegisterAssignment(
       vtableRegister,
       slotLoad.index,
     );
+    // GCC can advance the vptr to the selected slot with a separate add.
+    const add = vptrLoad?.expression.src;
+    if (
+      vptrLoad && add instanceof BinaryOpExpression && add.op === "+" &&
+      add.left instanceof RegisterExpression &&
+      add.left.register.name === vtableRegister &&
+      add.right instanceof ConstantExpression
+    ) {
+      const delta = this.safeAddress(add.right.constant.value);
+      if (delta === undefined) return;
+      offset += delta;
+      vptrLoad = this.previousRegisterAssignment(
+        vtableRegister,
+        vptrLoad.index,
+      );
+    }
     const vptrMemory = vptrLoad?.expression.src instanceof MemoryExpression
       ? vptrLoad.expression.src.memref
       : undefined;
-    const receiverRegister = vptrMemory?.base?.name;
-    if (!vptrMemory || !receiverRegister || vptrMemory.offset < 0) {
+    let receiverRegister = vptrMemory?.base?.name;
+    if (
+      !vptrLoad || !vptrMemory || vptrMemory.index || !receiverRegister ||
+      vptrMemory.offset < 0
+    ) {
       return undefined;
     }
 
+    // Trace an unoptimized receiver reload back to the spilled parameter.
+    const reload = this.previousRegisterAssignment(
+      receiverRegister,
+      vptrLoad.index,
+    );
+    if (reload && reload.expression.src instanceof MemoryExpression) {
+      const mem = reload.expression.src.memref;
+      const slot = !mem.index && stackSlotFromMemoryRef(mem, arch);
+      const store = slot && this.previousStackStore(slot, reload.index);
+      if (
+        !store || !(store.src instanceof RegisterExpression) ||
+        this.previousRegisterAssignment(store.src.register.name, store.idx)
+      ) return;
+      receiverRegister = store.src.register.name;
+    }
     const parameter = functionParameterForRegister(
       this.ctx.currentFunctionParams,
       receiverRegister,
       arch,
     );
+    if (
+      reload && (!parameter || !(args[0] instanceof VarRefExpr) ||
+        args[0].name !== parameter.name)
+    ) return;
     const parameterType = String(
       (parameter?.type as any)?.name ?? parameter?.type ?? "",
     );
@@ -307,7 +350,7 @@ export class CallSiteAnalyzer {
       .filter((cls) => !owner || cls.name === owner)
       .flatMap((cls) => cls.methods)
       .filter((method) =>
-        method.vtableOffset === slotMemory.offset &&
+        method.vtableOffset === offset &&
         (method.vtableBaseOffset ?? 0) === vptrMemory.offset
       );
     if (owner && candidates.length === 0) {
@@ -315,12 +358,19 @@ export class CallSiteAnalyzer {
         .filter((cls) => this.derivesFrom(cls.name, owner, classes, new Set()))
         .flatMap((cls) => cls.methods)
         .filter((method) =>
-          method.vtableOffset === slotMemory.offset &&
+          method.vtableOffset === offset &&
           (method.vtableBaseOffset ?? 0) === vptrMemory.offset
         );
     }
     const names = new Set(candidates.map((method) => method.name));
     if (names.size !== 1) return undefined;
+    const arity = candidates[0].parameterTypes.length;
+    if (candidates.some((m) => m.parameterTypes.length !== arity)) return;
+    if (
+      args.length > arity + 1 && !candidates[0].parameterTypes.includes("...")
+    ) {
+      args.length = arity + 1;
+    }
 
     // A leaf wrapper can forward its untouched entry parameters straight into
     // an indirect call. There are no assignments for ordinary backward call
@@ -361,7 +411,7 @@ export class CallSiteAnalyzer {
       fact: {
         owner: owner || candidates[0]?.owner,
         method: candidates[0].name,
-        vtableOffset: slotMemory.offset,
+        vtableOffset: offset,
       },
     };
   }
