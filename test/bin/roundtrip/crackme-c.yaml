@@ -1,0 +1,16 @@
+# The frame slot gets the libc parameter name s1 on ARM64.
+binary: crackme-c-darwin-arm64
+checks:
+  - matches: 'char \w+\[128\]'
+  - has: 'fputs("Password: ", stdout)'
+  - has: 'fflush(stdout)'
+  - matches: 'fgets\(\w+, 128, stdin\)'
+  - matches: '\w+\[0\] = 0'
+  - matches: '\w+\[strcspn\(\w+, "\\r\\n"\)\] = 0'
+  - has: 'argv[1]'
+  - matches: 'fprintf\(stderr, .*argv\[0\]\)'
+  - count: { matches: 'check_password\(', min: 1, max: 1 }
+  - has: 'return 0;'
+  - has: 'return 1;'
+  - has: 'return 2;'
+  - lacks-match: 'stack_chk|reloc_|\bgoto\b|\blabel_|\bfloat\b|\b[wx]\d+\b'

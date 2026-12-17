@@ -2443,6 +2443,9 @@ export class PrologueEpilogueFilter {
       const live = new Set<string>();
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
+        // A jump can bypass the following writes and reach the same
+        // return with a different value. Only scan the linear suffix.
+        if (someAst(stmt, (n) => n instanceof GotoNode)) break;
         if (
           stmt.kind === AstKind.Assignment &&
           (stmt as AssignmentNode).target.kind === AstKind.VarRef &&

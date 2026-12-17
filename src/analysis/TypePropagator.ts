@@ -1213,7 +1213,7 @@ export class TypePropagator {
         expr.typeInfo = pt.to;
         return pt.to;
       }
-      if (this.isTypeInfoPointer(arrT)) {
+      if (this.isTypeInfoPointer(arrT) || arrT.isArray) {
         expr.typeInfo = arrT.underlyingType || TypeInfo.integer(8);
         return expr.typeInfo;
       }

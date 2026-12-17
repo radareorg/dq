@@ -45,12 +45,13 @@ function example(
   result: string,
   check = BinaryOperator.Eq,
   extra: AstNode[] = [],
+  body = [assign("x10", new ConstExpr(r, 1))] as AstNode[],
 ) {
   const stmts = [
     new VariableDeclNode(r, "slot", { name: "int64_t" }),
     ...load("x10"),
     assign("slot", v("x10")),
-    assign("x10", new ConstExpr(r, 1)),
+    ...body,
     ...extra,
     assign("x8", v("slot")),
     ...load("x9"),
@@ -61,13 +62,30 @@ function example(
     ),
     new ExprStmtNode(r, new CallExpr(r, "__stack_chk_fail", [])),
   ];
-  foldStackProtector(stmts, arch);
+  foldStackProtector(stmts, arch, [], new Map([[1, 1], [8, 8]]));
   return stmts[stmts.length - 1] instanceof ReturnNode;
 }
 if (
   !example("x10") || example("x9") || example("x10", BinaryOperator.Ne) ||
   example("x10", BinaryOperator.Eq, [assign("slot", v("x10"))])
 ) throw Error("unsafe stack protector fold");
+
+const scratch = assign("x10", new ConstExpr(r, 3));
+const read = assign("x8", v("x10"));
+const arm = (body: AstNode[]) =>
+  new IfNode(r, v("predicate"), new BlockNode(r, body));
+if (
+  !example("result", BinaryOperator.Eq, [], [arm([scratch, read])]) ||
+  example("result", BinaryOperator.Eq, [], [arm([read, scratch])]) ||
+  example("result", BinaryOperator.Eq, [], [arm([scratch]), read]) ||
+  example("result", BinaryOperator.Eq, [], [
+    arm([scratch, new AssignmentNode([8, 9], v("x8"), v("x10"))]),
+  ])
+) {
+  throw Error(
+    "guard scratch register must be overwritten on every path to a read",
+  );
+}
 
 function tlsExample(offset = 40, target = 20, result = "rbx") {
   const reg = new IRRegister("rax", 64);

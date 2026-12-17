@@ -63,7 +63,15 @@ function runDecompiler(
       (options.targetAddrs?.length ?? 0) > 1
       ? new GoSourceFile()
       : undefined;
-  for (const result of results) {
+  // Export can rename a Mach-O helper (sym._foo -> foo). Resolve the
+  // selected C callers against the same names as their definitions.
+  // Unbounded pdql still streams one function at a time.
+  const batch =
+    sourceLanguage === "c" && (options.targetAddrs?.length ?? 0) > 1 &&
+      GlobalConfig.getBoolean("export") !== false
+      ? [...results]
+      : results;
+  for (const result of batch) {
     decompileOne(result, r2Client, options, output, goFile);
   }
   if (goFile) r2.log(goFile.render());

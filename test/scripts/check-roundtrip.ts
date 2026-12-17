@@ -19,7 +19,11 @@ const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
 type Output = Pick<Deno.CommandOutput, "code" | "stdout" | "stderr">;
-type Run = { args: string[]; expected: Output };
+type Run = {
+  args: string[];
+  stdin?: string;
+  expected: Output | ((argv0: string) => Output);
+};
 
 interface Fixture {
   name: string;
@@ -72,15 +76,24 @@ async function run(
   args: string[],
   program = false,
   timeout = 30000,
+  stdin?: string,
 ) {
-  const result = await new Deno.Command(command, {
+  const child = new Deno.Command(command, {
     args,
-    stdin: "null",
+    stdin: stdin === undefined ? "null" : "piped",
+    stdout: "piped",
+    stderr: "piped",
     env: command === go ? { CGO_ENABLED: "0" } : undefined,
     signal: AbortSignal.timeout(
       program ? 3000 : command === swiftc || command === go ? 120000 : timeout,
     ),
-  }).output();
+  }).spawn();
+  if (stdin !== undefined) {
+    const writer = child.stdin.getWriter();
+    await writer.write(encoder.encode(stdin));
+    await writer.close();
+  }
+  const result = await child.output();
   if (result.signal || (!program && !result.success)) {
     throw Error(
       `${command} ${args.join(" ")} exited with ${
@@ -104,20 +117,50 @@ function describe({ code, stdout, stderr }: Output) {
 }
 
 async function checkProgram(path: string, runs: Run[]) {
-  for (const { args, expected } of runs) {
-    const result = await run(path, args, true);
+  for (const { args, stdin, expected: output } of runs) {
+    const expected = typeof output === "function" ? output(path) : output;
+    const result = await run(path, args, true, undefined, stdin);
     if (
       result.code !== expected.code ||
       !sameBytes(result.stdout, expected.stdout) ||
       !sameBytes(result.stderr, expected.stderr)
     ) {
       throw Error(
-        `${path} ${JSON.stringify(args)}\nexpected ${
+        `${path} ${JSON.stringify({ args, stdin })}\nexpected ${
           describe(expected)
         }\nreceived ${describe(result)}`,
       );
     }
   }
+}
+
+function crackmeRuns(language: "c" | "swift"): Run[] {
+  const password = language === "c" ? "r2strcmp!" : "r2swift!";
+  const output = (code: number, stdout: string, stderr = "") => ({
+    code,
+    stdout: encoder.encode(stdout),
+    stderr: encoder.encode(stderr),
+  });
+  const ok = "Password OK :)\n";
+  const bad = "Invalid Password!\n";
+  const prompt = "Password: ";
+  return [
+    { args: [password], expected: output(0, ok) },
+    { args: ["short"], expected: output(1, bad) },
+    { args: ["abcdefgh"], expected: output(1, bad) },
+    { args: ["🌎🌎"], expected: output(1, bad) },
+    { args: [], expected: output(1, prompt + bad) },
+    { args: [], stdin: "wrong\n", expected: output(1, prompt + bad) },
+    { args: [], stdin: password + "\n", expected: output(0, prompt + ok) },
+    { args: [], stdin: password + "\r\n", expected: output(0, prompt + ok) },
+    { args: [], stdin: password, expected: output(0, prompt + ok) },
+    {
+      args: ["a", "b"],
+      expected: language === "c"
+        ? (argv0) => output(2, "", `Usage: ${argv0} [password]\n`)
+        : output(2, "Usage: crackme [password]\n"),
+    },
+  ];
 }
 
 const supported = ["c", "cpp", "swift", "go"] as const;
@@ -363,6 +406,20 @@ for (
 }
 
 const sources = `${root}bin/roundtrip`;
+for (const language of ["c", "swift"] as const) {
+  if (!languages.includes(language)) continue;
+  const name = `crackme-${language}`;
+  const binary = `${sources}/${name}-darwin-arm64`;
+  const runs = crackmeRuns(language);
+  if (host === "darwin-arm64") await checkProgram(binary, runs);
+  const helper = language === "c"
+    ? "check_password"
+    : "$s7crackme13checkPasswordySbSSF";
+  await roundtrip(name, binary, runs, {
+    language,
+    targets: await addresses(binary, [helper]),
+  });
+}
 if (languages.includes("cpp")) {
   for (const name of ["hello", "overloads", "counter"]) {
     const original = `${out}/cpp-${name}-original`;
@@ -428,18 +485,7 @@ if (languages.includes("swift")) {
       driver: [driver],
     },
   );
-  // Use the checked-in debug and optimized code. Stdin is closed, so the
-  // no-argument case also exercises readLine's nil arm and prompt flushing.
-  const cliRuns: Run[] = [
-    { args: [], code: 1, text: "Password: Invalid Password!\n" },
-    { args: ["short"], code: 1, text: "Invalid Password!\n" },
-    { args: ["abcdefgh"], code: 1, text: "Invalid Password!\n" },
-    { args: ["🌎🌎"], code: 1, text: "Invalid Password!\n" },
-    { args: ["a", "b"], code: 2, text: "Usage: crackme [password]\n" },
-  ].map(({ args, code, text }) => ({
-    args,
-    expected: { code, stdout: encoder.encode(text), stderr: new Uint8Array() },
-  }));
+  const cliRuns = crackmeRuns("swift");
   for (const name of ["swift-cli", "swift-cli-O"]) {
     const binary = `${root}bin/swift/${name}-darwin-arm64`;
     if (host === "darwin-arm64") await checkProgram(binary, cliRuns);

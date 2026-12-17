@@ -68,7 +68,12 @@ import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 import { Logger } from "../utils/Logger.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import { foldStackProtector } from "../structurer/StackProtector.ts";
+import {
+  nameInputBuffers,
+  recoverInputBuffers,
+} from "../structurer/InputBuffers.ts";
 import { recoverStackArrays } from "../structurer/StackArrays.ts";
+import { recoverStandardStreams } from "../semantics/StandardStreams.ts";
 import { structureDalvikExceptions } from "../semantics/DalvikExceptions.ts";
 
 // Import extracted helper modules
@@ -713,6 +718,11 @@ export class Structurer {
       (name) => slotNames.has(name),
     );
     this.trace("removeUnpairedSlotRestores", filtered);
+    const simplifyNative = native && !customFrame &&
+      GlobalConfig.getBoolean("deadcode") !== false;
+    if (simplifyNative) {
+      recoverStandardStreams(filtered, arch, this.currentInstructionBlocks);
+    }
 
     // Stack ABIs need instruction temporaries folded after outgoing argument
     // stores disappear. Register ABIs also profit — reaching-def-backed
@@ -726,20 +736,14 @@ export class Structurer {
     for (const bb of irf.basicBlocks.values()) {
       if (bb.predecessors.size > 1) joinAddrs.add(bb.addr);
     }
-    if (!customFrame && this.callArgRecovery.usesStackArguments()) {
-      this.astFixup.propagateRegisterTemporaries(
-        filtered,
-        this.callArgRecovery.archModel(),
-        true,
-        joinAddrs,
-      );
-      this.trace("propagateRegisterTemporaries", filtered);
-    } else if (
-      !customFrame && !someAst(
-        filtered,
+    const hasJumps = (stmts: AstNode[]) =>
+      someAst(
+        stmts,
         (node) => node.kind === AstKind.Goto || node.kind === AstKind.Label,
-      )
-    ) {
+      );
+    const deferTemporaries = !this.callArgRecovery.usesStackArguments() &&
+      hasJumps(filtered);
+    if (!customFrame && !deferTemporaries) {
       this.astFixup.propagateRegisterTemporaries(
         filtered,
         this.callArgRecovery.archModel(),
@@ -818,6 +822,15 @@ export class Structurer {
       irf.javascriptVm === "hermes",
     );
     this.trace("synthesizeForwardBranches", reduced);
+    // Expose shared returns before tail duplication and call-result liveness.
+    if (simplifyNative) {
+      foldStackProtector(
+        reduced,
+        arch,
+        this.currentInsts,
+        this.currentInstructionBlocks,
+      );
+    }
     this.ifElseSynthesizer.synthesizeShortCircuits(reduced);
     this.trace("synthesizeShortCircuits", reduced);
     if (irf.javascriptVm === "hermes") {
@@ -855,6 +868,12 @@ export class Structurer {
     }
     this.ifElseSynthesizer.relocateSingleEntryTails(reduced);
     this.trace("relocateSingleEntryTails", reduced);
+    // Removing terminal jumps may expose an if-arm that jumps over its
+    // alternative. Duplicated tails are out of address order, so only
+    // accept exact forward skips here.
+    const closedBranches = simplifyNative && deferTemporaries &&
+      hasJumps(reduced) &&
+      this.ifElseSynthesizer.synthesizeForwardBranches(reduced, false, true);
     this.ifElseSynthesizer.inlineLoopContinueRegions(reduced);
     this.trace("inlineLoopContinueRegions", reduced);
     this.ifElseSynthesizer.dropFallthroughGotos(reduced);
@@ -882,6 +901,14 @@ export class Structurer {
     // default; disable with pdqe.deadcode=false to see raw statements.
     if (GlobalConfig.getBoolean("deadcode") !== false) {
       this.prologueFilter.removeLinkRegisterSaves(reduced);
+      if (closedBranches && !hasJumps(reduced)) {
+        this.astFixup.propagateRegisterTemporaries(
+          reduced,
+          arch,
+          true,
+          joinAddrs,
+        );
+      }
       // Liveness must see the low-word read in e.g. rax = signext(eax)
       // before it considers dropping the preceding write to rax.
       if (recompile && arch.isRegister("rax")) {
@@ -935,6 +962,9 @@ export class Structurer {
       this.astFixup.ensureReturn(reduced, end, sig.returnType);
     }
     this.trace("ensureReturn", reduced);
+    const bufferNames = simplifyNative
+      ? recoverInputBuffers(reduced, irf, this.currentInsts, arch)
+      : undefined;
 
     // Only untouched ABI input reads are source-level parameters. This must
     // run after call-result folding because x0/eax are also return registers.
@@ -984,6 +1014,7 @@ export class Structurer {
       );
     }
     fnNode.body.statements = reduced;
+    if (bufferNames?.size) nameInputBuffers(fnNode, bufferNames);
 
     return fnNode;
   }

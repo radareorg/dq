@@ -66,6 +66,31 @@ function access(
 }
 
 const at40 = new ConstExpr(r, 40);
+function pointerElement(offset: number, bits = 64) {
+  const base = new VarRefExpr(r, "args", typeInfoFromCType("char **"));
+  const address = offset
+    ? new BinaryExpr(r, BinaryOperator.Add, base, new ConstExpr(r, offset))
+    : base;
+  const ret = new ReturnNode(
+    r,
+    new MemExpr(r, address, TypeInfo.integer(bits)),
+  );
+  rewriteTypedMemoryAccess(new BlockNode(r, [ret]), layouts);
+  return ret.expr;
+}
+check(
+  "pointer vectors include index zero",
+  pointerElement(0)?.toString() === "args[0]",
+);
+check(
+  "pointer vectors use pointer stride",
+  pointerElement(16)?.toString() === "args[2]",
+);
+check(
+  "partial pointer loads stay raw",
+  pointerElement(8, 32) instanceof MemExpr,
+);
+check("unaligned pointer loads stay raw", pointerElement(1) instanceof MemExpr);
 check(
   "a pointer load through a byte pointer retains its width",
   access(8, 64, at40) instanceof MemExpr,

@@ -421,10 +421,14 @@ function convertDeref(
     if (layouts.has(pointee)) {
       return structAccess(base, pointee, offset, layouts, true, accessBytes);
     }
-    const eltBytes = SCALAR_BYTES[pointee];
+    const element = base.typeInfo?.underlyingType;
+    const pointerElement = element?.isPointer && !mem.hardwareRegister &&
+      (accessBytes === 4 || accessBytes === 8) &&
+      element.size === accessBytes * 8;
+    const eltBytes = pointerElement ? element.size / 8 : SCALAR_BYTES[pointee];
     if (
       eltBytes && (!accessBytes || accessBytes === eltBytes) &&
-      offset > 0 && offset % eltBytes === 0
+      (offset > 0 || pointerElement) && offset % eltBytes === 0
     ) {
       return new ArrayAccessExpr(
         base.addrRange,

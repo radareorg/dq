@@ -54,6 +54,14 @@ loop and the optimized byte comparisons. The tests compare the rebuilt
 programs' output and exit status with the fixture expectations and also run
 the original binaries on macOS ARM64.
 
+The two Mach-O crackmes in `bin/roundtrip/` are separate roundtrip inputs.
+The C build uses `crackme.c` with `-O2 -fno-builtin-strcmp`. The Swift build
+uses the same source as [the Swift CLI](bin/swift/main.swift) with module
+name `crackme`. Both tests recover the helper and `main` together. They check
+the prompt, accepted and rejected inputs, EOF, line endings, and usage errors
+on the correct output stream. Select both with
+`make test-roundtrip ROUNDTRIP="c swift"` from the repository root.
+
 On macOS ARM64, two standalone Swift programs exercise `print`
 with one inline string and default or custom separator and terminator arguments.
 A separate driver compares wrapping arithmetic, signed comparisons, Unicode

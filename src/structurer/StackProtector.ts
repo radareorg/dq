@@ -6,13 +6,14 @@ import {
   CallExpr,
   ConstExpr,
   ExprStmtNode,
+  GotoNode,
   IfNode,
   MemExpr,
   ReturnNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { countAst, someAst } from "../ast/AstTraversal.ts";
+import { countAst, someAst, variableReadNames } from "../ast/AstTraversal.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -47,6 +48,41 @@ export function tlsGuard(expr: IRExpression) {
   const m = expr.memref;
   return m.base?.name === "fs" && m.offset === 0x28 && !m.index &&
     !m.hardwareRegister && expr.integer?.bits === 64;
+}
+
+// A branch can follow the save before the scratch register is reused.
+// In that case require a fresh definition in the same basic block as
+// each read. A write in a sibling arm cannot justify removing the load.
+function readsSavedGuard(
+  body: AstNode[],
+  reg: string,
+  arch: ArchModel,
+  blocks: ReadonlyMap<number, number>,
+): boolean {
+  let definedIn: number | undefined;
+  for (const stmt of body) {
+    const block = blocks.get(stmt.addrRange[0]);
+    if (definedIn === undefined || definedIn !== block) {
+      const reads = variableReadNames(
+        stmt instanceof IfNode ? stmt.condition : stmt,
+      );
+      if ([...reads].some((name) => arch.sameRegister(name, reg))) return true;
+    }
+    if (stmt instanceof IfNode) {
+      if (
+        readsSavedGuard(stmt.thenBlock.statements, reg, arch, blocks) ||
+        stmt.elseBlock &&
+          readsSavedGuard(stmt.elseBlock.statements, reg, arch, blocks)
+      ) return true;
+      definedIn = undefined;
+    } else if (
+      stmt instanceof AssignmentNode &&
+      arch.registerWriteDefines(variable(stmt.target), reg)
+    ) {
+      definedIn = block;
+    }
+  }
+  return false;
 }
 
 // GCC's x86-64 epilogue may leave only "if (zf)" in the tree. Prove that
@@ -118,6 +154,7 @@ export function foldStackProtector(
   stmts: AstNode[],
   arch: ArchModel,
   insts: IRInstruction[] = [],
+  blocks: ReadonlyMap<number, number> = new Map(),
 ): void {
   foldTlsProtector(stmts, arch, insts);
   const at = stmts.length - 5;
@@ -146,23 +183,33 @@ export function foldStackProtector(
       s instanceof VariableDeclNode && s.name === slot && !s.initializer
     ) ||
     countAst(stmts, (n) => variable(n) === slot) !== 2 ||
+    someAst(stmts, (n) =>
+      n instanceof GotoNode &&
+      n.target > restore.addrRange[0] && n.target <= failure.addrRange[0]) ||
     someAst(branch.thenBlock, (n) =>
       n instanceof VarRefExpr &&
       (arch.sameRegister(n.name, guard) || arch.sameRegister(n.name, saved)))
   ) return;
-  for (let i = 0; i + 3 < at; i++) {
+  for (let i = 0; i + 3 <= at; i++) {
     const reg = guardRegister(stmts, i);
     if (!reg || !arch.isRegister(reg)) continue;
     const save = stmts[i + 2], overwrite = stmts[i + 3];
     if (
       !(save instanceof AssignmentNode) || variable(save.target) !== slot ||
-      variable(save.value) !== reg || !(overwrite instanceof AssignmentNode) ||
-      !(overwrite.target instanceof VarRefExpr) ||
-      !arch.sameRegister(overwrite.target.name, reg) ||
-      someAst(
+      variable(save.value) !== reg
+    ) return;
+    const killed = overwrite instanceof AssignmentNode &&
+      arch.registerWriteDefines(variable(overwrite.target), reg) &&
+      !someAst(
         overwrite.value,
         (n) => n instanceof VarRefExpr && arch.sameRegister(n.name, reg),
-      )
+      );
+    if (
+      !killed && (readsSavedGuard(stmts.slice(i + 3, at), reg, arch, blocks) ||
+        someAst(
+          branch.thenBlock,
+          (n) => n instanceof VarRefExpr && arch.sameRegister(n.name, reg),
+        ))
     ) return;
     stmts.splice(at, 5, ...branch.thenBlock.statements);
     stmts.splice(i, 3);

@@ -49,7 +49,9 @@ export function recoverArmVfpValues(
   aarch64 = false,
 ): void {
   const registers = new Map<string, number>();
-  // AArch64 `dN`/`sN` are only ever the scalar views of the FP/SIMD file.
+  // r2 also names stack objects after libc parameters (e.g. strcspn's
+  // s1). Neither an array nor an address-taken local is an FP register.
+  const locals = new Set<string>();
   const scalar = (name: string) => {
     if (aarch64 && /^[sd]\d+$/.test(name)) {
       registers.set(name, name[0] === "s" ? 32 : 64);
@@ -59,6 +61,7 @@ export function recoverArmVfpValues(
   const floatParameters = new Map<string, number>();
   for (const parameter of fn.signature.parameters) {
     scalar(parameter.name);
+    if (parameter.type?.isPointer) locals.add(parameter.name);
     const name = parameter.type?.name;
     if (aarch64 && (name === "double" || name === "float")) {
       floatParameters.set(parameter.name, name === "float" ? 32 : 64);
@@ -66,7 +69,14 @@ export function recoverArmVfpValues(
   }
   walkAst(fn.body, (node) => {
     if (node instanceof VarRefExpr) scalar(node.name);
-    if (node instanceof VariableDeclNode) scalar(node.name);
+    if (node instanceof VariableDeclNode) {
+      scalar(node.name);
+      if (node.typeDesc.isArray) locals.add(node.name);
+    }
+    if (
+      node instanceof UnaryExpr && node.op === "&" &&
+      node.operand instanceof VarRefExpr
+    ) locals.add(node.operand.name);
     if (
       node instanceof CallExpr && conversion(node, "f2d") &&
       node.args[0] instanceof VarRefExpr && /^[sd]\d+$/.test(node.args[0].name)
@@ -92,6 +102,7 @@ export function recoverArmVfpValues(
       conversion(source, "d2f")
     ) registers.set(target, Number((source.args[1] as ConstExpr).value));
   });
+  if (aarch64) { for (const name of locals) registers.delete(name); }
   const fromBits = (value: ExprNode, bits: number): ExprNode => {
     const type = floatType(bits);
     if (isFloat(value)) return value;

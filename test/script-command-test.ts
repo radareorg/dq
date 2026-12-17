@@ -205,6 +205,15 @@ try {
   color = "1";
   const batch = run("pdql first second");
   color = "0";
+  const firstExport = commands.findIndex((cmd) => /^(?:afn|afs) /.test(cmd));
+  const secondAnalysis = commands.findIndex((cmd) =>
+    cmd.startsWith("agfj") && cmd.includes("0x2000")
+  );
+  if (secondAnalysis < 0 || firstExport <= secondAnalysis) {
+    throw Error(
+      "C batch export can rename a helper before its caller is recovered",
+    );
+  }
   if (
     (batch.match(/#include <stdint.h>/g) ?? []).length !== 1 ||
     !batch.includes("other(") || run("pdqe.includes") !== "includes = false" ||
