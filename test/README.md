@@ -61,8 +61,8 @@ integer from -12 through 15. A second driver supplies the struct declaration
 and checks struct arguments and returns, embedded NUL and Unicode bytes,
 multiple results, slice capacity and clearing a subslice without changing
 adjacent bytes. The suite compares Go's builtin `println` output on stderr as
-well as stdout and exit status. These fixtures need Go 1.21 or later for
-`clear`.
+well as stdout and exit status. It also checks the generated files with
+`go vet -unsafeptr`. These fixtures need Go 1.21 or later for `clear`.
 
 To add a checked-in binary, add a `fixtures` entry with its filename stem,
 arguments and expected output and status. For a source-only program, add its

@@ -218,10 +218,11 @@ async function roundtrip(
   const flags = lang === "swift"
     ? [...swiftFlags, "-warnings-as-errors"]
     : [lang === "cpp" ? "-std=c++17" : "-std=c11", "-Wall", "-Werror"];
+  const files = [source, ...options.driver ?? []];
+  if (lang === "go") await run(go, ["vet", "-unsafeptr", ...files]);
   for (const opt of optimizations) {
     const suffix = opt === "default" ? "-default" : opt.replaceAll(" ", "");
     const executable = `${out}/${name}${suffix}`;
-    const files = [source, ...options.driver ?? []];
     if (lang === "go") {
       await run(go, [
         "build",
