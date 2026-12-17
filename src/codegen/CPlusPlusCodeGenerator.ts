@@ -77,6 +77,18 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
 
     const machineParameters = [...(sig.parameters || [])];
     const sourceParameters = [...machineParameters];
+    if (
+      this.currentFunction && !this.currentFunction.owner &&
+      sourceParameters[0]?.name === "this"
+    ) {
+      const owner = parseCTypeShape(sourceParameters[0].type.name);
+      if (owner?.pointerDepth === 1) {
+        this.currentFunction = {
+          ...this.currentFunction,
+          owner: owner.constFreeBase,
+        };
+      }
+    }
     const instance = !!this.currentFunction?.owner &&
       (sourceParameters[0]?.name === "this" ||
         sourceParameters.length > this.currentFunction.parameterTypes.length);

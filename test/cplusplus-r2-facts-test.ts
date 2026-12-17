@@ -10,6 +10,24 @@ const commands: string[] = [];
     if (key === "ij") {
       return JSON.stringify({ bin: { lang: "c++", arch: "arm", bits: 64 } });
     }
+    if (/^afsj @ 0x17[0-5]0$/.test(key)) {
+      const slots = key.endsWith("10")
+        ? ["x0"]
+        : key.endsWith("20")
+        ? ["x0", "x2"]
+        : ["x0", "x1"];
+      return JSON.stringify({
+        ret: key.endsWith("50") ? "int" : null,
+        args: slots.map((cc, i) => ({
+          name: `arg${i + 1}`,
+          type: "int64_t",
+          cc,
+        })),
+      });
+    }
+    if (/^afcrj @ 0x17[0-5]0$/.test(key)) {
+      return JSON.stringify({ ret: "x0", args: ["x0", "x1", "x2"] });
+    }
     if (key === "afsj @ 0x1200") {
       return JSON.stringify({
         name: "sym.Rectangle.Rectangle",
@@ -105,6 +123,37 @@ const commands: string[] = [];
     }
     if (key === "isj") {
       return JSON.stringify([
+        {
+          vaddr: 0x1700,
+          rawname: "__ZN6Buffer5clearEb",
+          demname: "Buffer::clear(bool)",
+        },
+        {
+          vaddr: 0x1710,
+          rawname: "__ZN4util4copyEi",
+          demname: "util::copy(int)",
+        },
+        {
+          vaddr: 0x1720,
+          rawname: "__ZN4util4skipEi",
+          demname: "util::skip(int)",
+        },
+        {
+          vaddr: 0x1730,
+          rawname: "__ZN4util4pairE4Pair",
+          demname: "util::pair(Pair)",
+        },
+        {
+          vaddr: 0x1740,
+          rawname: "__ZN6Buffer6createEi",
+          demname: "Buffer::create(int)",
+          flags: ["static"],
+        },
+        {
+          vaddr: 0x1750,
+          rawname: "__ZN4util5typedEi",
+          demname: "util::typed(int)",
+        },
         {
           vaddr: 0x1600,
           classname: "Point",
@@ -269,5 +318,28 @@ assert(
   commands.includes("icj") && commands.includes("aclj") &&
     commands.includes("isj"),
 );
+
+const inferred = client.getFunctionSignature(0x1700);
+assert(
+  "a symbol without a class record can still have an implicit receiver",
+  inferred?.args?.map((a) => `${a.name}:${a.type}@${a.cc}`).join() ===
+    "this:Buffer *@x0,arg1:bool@x1",
+);
+for (
+  const [index, reason] of [
+    "ordinary namespace function",
+    "sparse slots",
+    "split aggregate",
+    "static method",
+    "declared signature",
+  ].entries()
+) {
+  const ordinary = client.getFunctionSignature(0x1710 + index * 16);
+  assert(
+    "preserve " + reason,
+    ordinary?.reflowCPlusPlusInstance === false &&
+      ordinary.args?.length === 1 && ordinary.args[0].name !== "this",
+  );
+}
 
 console.log("cplusplus-r2-facts: all assertions passed");

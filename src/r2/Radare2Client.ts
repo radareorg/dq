@@ -41,7 +41,11 @@ import { MetadataContext } from "./MetadataContext.ts";
 import { machOReadOnlyRanges } from "./MachOReadOnly.ts";
 import { hardwareFromSvd } from "../semantics/Hardware.ts";
 import { encodeBase64 } from "../utils/Base64.ts";
-import { namedTypeSizesFrom, typeInfoFromCType } from "../types/CTypeParser.ts";
+import {
+  namedTypeSizesFrom,
+  parseCTypeShape,
+  typeInfoFromCType,
+} from "../types/CTypeParser.ts";
 import type { TypeInfo } from "../ir/IR.ts";
 import { solanaLogSignature } from "../semantics/Solana.ts";
 // src/r2/Radare2Client.ts
@@ -1798,7 +1802,32 @@ export class Radare2Client implements Radare2Interface {
     const registers = includeLocations
       ? this.getCallConventionRegs(addr)?.args || []
       : [];
-    const instance = !!method.owner && !method.isStatic &&
+    // A non-const method can lack a classname when no RTTI, constructors or
+    // qualified siblings identify the class. A scope alone could also be a
+    // namespace. Only infer a receiver from a complete extra register slot.
+    let owner = method.owner;
+    if (
+      !owner && !method.isStatic && !signature?.ret &&
+      !signature?.reflowExactSignature && /^_+ZN/.test(method.rawName ?? "") &&
+      registers[0] === "x0" &&
+      oldArgs.length === method.parameterTypes.length + 1 &&
+      oldArgs.every((arg, i) =>
+        registers[i] && arg.cc === registers[i] &&
+        this.isAutoArgumentName(arg.name ?? "")
+      ) &&
+      method.parameterTypes.every((text) => {
+        if (/[*&]\s*$/.test(text)) return true;
+        const scalar = parseCTypeShape(text)?.scalar;
+        return scalar &&
+          ["integer", "character", "boolean"].includes(scalar.category) &&
+          scalar.bits <= 64;
+      })
+    ) {
+      // AArch64 passes indirect results in x8. Aggregates and floating-point
+      // parameters could otherwise invalidate this count of integer slots.
+      owner = /^([\w:]+)::\w+$/.exec(method.qualifiedName)?.[1];
+    }
+    const instance = !!owner && !method.isStatic &&
       (method.isConstructor || method.isDestructor || method.isConst ||
         method.isVirtual || oldArgs.length > method.parameterTypes.length);
     const args: SignatureArgument[] = [];
@@ -1812,11 +1841,11 @@ export class Radare2Client implements Radare2Interface {
       const cc = typeof old?.cc === "string" ? old.cc : registers[index];
       return cc ? { name, type, cc } : { name, type };
     };
-    if (instance && method.owner) {
+    if (instance && owner) {
       args.push(located(
         slot,
         "this",
-        `${method.isConst ? "const " : ""}${method.owner} *`,
+        `${method.isConst ? "const " : ""}${owner} *`,
       ));
       slot++;
     }
