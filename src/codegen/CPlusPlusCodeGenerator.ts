@@ -206,6 +206,10 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     return super.renderStatement(node, indentLevel);
   }
 
+  protected override storageTypeName(node: VarRefExpr): string | undefined {
+    return this.variableTypes.get(this.aliases.get(node.name) || node.name);
+  }
+
   protected override generateValue(
     node: AstNode,
     type: TypeMetadata | undefined,
@@ -308,8 +312,10 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     }
     if (node.kind === AstKind.MemberAccess) {
       const member = node as MemberAccessExpr;
-      const object = this.generateExpression(member.object, indentLevel);
-      const op = (member as any).arrow || object === "this" ||
+      const object = member.arrow
+        ? this.generateAccessBase(member.object, indentLevel)
+        : this.generateExpression(member.object, indentLevel);
+      const op = member.arrow || object === "this" ||
           this.isPointerExpression(member.object)
         ? "->"
         : ".";

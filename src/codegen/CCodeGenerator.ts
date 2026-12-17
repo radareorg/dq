@@ -447,14 +447,14 @@ ${pad}}`;
       }
       case AstKind.MemberAccess: {
         const n = node as MemberAccessExpr;
-        const sep = (n as any).arrow ? "->" : ".";
-        return `${
-          this.generateExpression(n.object, indentLevel)
-        }${sep}${n.member}`;
+        const object = n.arrow
+          ? this.generateAccessBase(n.object, indentLevel)
+          : this.generateExpression(n.object, indentLevel);
+        return `${object}${n.arrow ? "->" : "."}${n.member}`;
       }
       case AstKind.ArrayAccess: {
         const n = node as ArrayAccessExpr;
-        return `${this.generateExpression(n.array, indentLevel)}[${
+        return `${this.generateAccessBase(n.array, indentLevel)}[${
           this.generateExpression(
             n.index,
             indentLevel,
@@ -604,6 +604,29 @@ ${pad}}`;
       default:
         return "/* unsupported expr */";
     }
+  }
+
+  protected storageTypeName(node: VarRefExpr): string | undefined {
+    return this.storageTypes.get(node.name)?.name;
+  }
+
+  protected hasIntegerStorage(node: VarRefExpr): boolean {
+    const shape = parseCTypeShape(this.storageTypeName(node));
+    return shape?.pointerDepth === 0 && shape.scalar?.category === "integer";
+  }
+
+  // A reused register can have pointer type at this use but integer storage
+  // in its declaration. Subscripts and arrows require a pointer either way.
+  protected generateAccessBase(node: ExprNode, indent: number): string {
+    if (
+      node instanceof VarRefExpr && node.typeInfo &&
+      parseCTypeShape(node.typeInfo.name)?.pointerDepth &&
+      this.hasIntegerStorage(node)
+    ) {
+      const cast = new CastExpr(node.addrRange, node.typeInfo, node);
+      return `(${this.generateExpression(cast, indent)})`;
+    }
+    return this.generateExpression(node, indent);
   }
 
   protected generateValue(

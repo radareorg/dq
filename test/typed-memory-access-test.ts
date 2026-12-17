@@ -5,12 +5,18 @@ import {
   BlockNode,
   ConstExpr,
   ExprNode,
+  FunctionNode,
+  MemberAccessExpr,
   MemExpr,
   ReturnNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
+import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
+import { typeInfoFromCType } from "../src/types/CTypeParser.ts";
 import {
   rewriteTypedMemoryAccess,
   structAccess,
@@ -96,3 +102,57 @@ check(
   "a combined load cannot alias one field",
   !structAccess(p, "Node", 8, layouts, true, 8),
 );
+
+function render(generator: CCodeGenerator, storage: string, value: ExprNode) {
+  const fn = new FunctionNode(
+    r,
+    "read_value",
+    {
+      name: "read_value",
+      kind: TypeKind.Function,
+      returnType: TypeInfo.integer(32),
+      parameters: [],
+    },
+    new BlockNode(r, [
+      new VariableDeclNode(r, "x8", typeInfoFromCType(storage)!),
+      new ReturnNode(r, value),
+    ]),
+  );
+  return generator.generateFunction(fn);
+}
+
+const subscript = new ArrayAccessExpr(
+  r,
+  new VarRefExpr(r, "x8", typeInfoFromCType("uint8_t *")),
+  new ConstExpr(r, 56),
+);
+const member = new MemberAccessExpr(
+  r,
+  new VarRefExpr(r, "x8", typeInfoFromCType("struct Pair *")),
+  "y",
+  undefined,
+  true,
+);
+for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
+  const cpp = generator instanceof CPlusPlusCodeGenerator;
+  check(
+    "subscripts require pointers even in compact output",
+    render(generator, "uintptr_t", subscript).includes(
+      cpp ? "(reinterpret_cast<uint8_t *>(x8))[56]" : "((uint8_t *)x8)[56]",
+    ),
+  );
+  check(
+    "field access requires a pointer",
+    render(generator, "uintptr_t", member).includes(
+      cpp
+        ? "(reinterpret_cast<struct Pair *>(x8))->y"
+        : "((struct Pair *)x8)->y",
+    ),
+  );
+  for (const storage of ["uint8_t *", "uint8_t[64]"]) {
+    check(
+      "preserve " + storage,
+      render(generator, storage, subscript).includes("return x8[56];"),
+    );
+  }
+}
