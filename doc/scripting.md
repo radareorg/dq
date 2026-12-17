@@ -116,6 +116,10 @@ JSON reports bypass source coloring, decoration and inline coverage warnings.
 The programmatic result retains coverage warnings in `diagnostics`. Select only
 one renderer per invocation. Rendering should not modify the prepared AST.
 
+`renderDefault()` uses the session's `pdqe.includes` setting. Pass
+`renderDefault({ includes: true })` to request the selected language's header
+or `renderDefault({ includes: false })` to omit it for that call.
+
 Scripts do not automatically export names, types or comments back to radare2.
 Set `pdq.exportMetadata = true` explicitly when that is desired. Ordinary `pdq`
 retains its `pdqe.export` behavior. Explicit host commands and console output
@@ -146,6 +150,15 @@ metadata. The caller renders through `result.renderer` and chooses whether to
 print or export. Sessions are synchronous and share the existing
 configuration/type environment; run them sequentially. Metadata reads may
 trigger radare2 analysis as with ordinary decompilation.
+
+For language headers, import `SourceRenderer` from the same API and render
+the prepared result. Reuse the instance for a sequence of functions to avoid
+repeating identical headers.
+
+```ts
+const output = new SourceRenderer({ includes: true });
+const { code } = output.render(result.renderer, result.ast);
+```
 
 `decompileMany` and `decompileAll` return iterators that lift and decompile one
 function at a time. A selection preserves address order and de-duplicates by

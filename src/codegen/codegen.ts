@@ -45,12 +45,19 @@ export function withBitwiseHexLiterals(node: BinaryExpr): BinaryExpr {
   );
 }
 
-/**
- * Pluggable code generator interface for transforming AST into source code.
- */
+export interface RenderedSource {
+  code: string;
+  addrs?: Array<number | undefined>;
+  /** Number of synthetic lines before the function, including the blank separator. */
+  headerLines?: number;
+}
+
+/** Pluggable code generator interface for transforming AST into source code. */
 export interface CodeGenerator {
   /** Recover language-specific AST semantics before final inspection/rendering. */
   prepareFunction?(fn: FunctionNode): void;
+  /** Optional file directives for the function just rendered, without trailing newlines. */
+  generatePreamble?(fn: FunctionNode): string;
   /**
    * Generate code for a single function, including signature and body.
    */

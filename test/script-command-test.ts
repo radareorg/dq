@@ -9,6 +9,10 @@ const scripts: Record<string, string> = {
     `pdq.on("ast", ({ast}) => { ast.name = "display_only"; });`,
   "failing.js": `pdq.on("beforeRender", () => { throw Error("stop here"); });`,
   "recursive.js": `pdq.r2.cmd("pdq");`,
+  "default.js": `pdq.setRenderer(({renderDefault}) => renderDefault());`,
+  "bare.js":
+    `pdq.setRenderer(({renderDefault}) => renderDefault({includes:false}));`,
+  "report.js": `pdq.setRenderer(() => "my report");`,
   "invalid-export.js": `pdq.exportMetadata = "false";`,
 };
 const op = { addr: 0x1000, size: 4, type: "ret", opcode: "ret", esil: "" };
@@ -181,7 +185,53 @@ try {
     throw Error("a containing function took precedence over an exact entry");
   }
   overlapping = false;
+  const plain = run("pdq");
+  if (
+    !run("pdqe").includes("includes = false") ||
+    run("pdqe.includes=?") !== "true\nfalse" || plain.includes("#include")
+  ) throw Error("renderer headers must be opt-in and discoverable");
+  const once = run("pdqc");
+  if (
+    !once.startsWith("#include <stdint.h>\n#include <stdlib.h>") ||
+    !once.endsWith("\n\n" + plain) || run("pdq") !== plain
+  ) throw Error("pdqc must enable headers for one call only");
+  run("pdqe.includes=true");
+  if (
+    run("pdq") !== once || run("pdqc") !== once ||
+    JSON.parse(run("pdqj")).code !== once ||
+    run("pdq. default.js") !== once || run("pdq. bare.js") !== plain ||
+    run("pdq. report.js") !== "my report"
+  ) {
+    throw Error(
+      "default source and custom reports lost their renderer settings",
+    );
+  }
+  if (
+    (run("pdql first second").match(/#include <stdint.h>/g) ?? []).length !== 1
+  ) {
+    throw Error("batch output repeated an identical header");
+  }
+  const located = run("pdqo");
+  const columns = run("pdqa");
+  if (
+    !/^\s+#include/.test(located) || !located.endsWith(offsets) ||
+    !/^ +\| +\| #include/.test(columns) || !columns.endsWith(assembly)
+  ) throw Error("file directives changed instruction addresses");
+  run("pdqe.lang=csharp");
+  if (
+    !run("pdqc").startsWith("using System;") || run("pdq").includes("#include")
+  ) {
+    throw Error("pdqc and pdq must use the selected renderer");
+  }
+  run("pdqe.includes=false");
+  if (run("pdq").includes("using System;")) {
+    throw Error("disabling imports failed");
+  }
+  run("pdqe.includes=true");
   run("pdqe.lang=json");
+  if (JSON.parse(run("pdqc")).root.name !== "example") {
+    throw Error("pdqc decorated structured output");
+  }
   const structured = JSON.parse(run("pdqa"));
   if (
     structured.root.name !== "example" ||
@@ -196,6 +246,8 @@ try {
   ) {
     throw Error("selected structured output changed shape or order");
   }
+  run("pdqe.lang=sexp");
+  if (!run("pdqc").startsWith("(")) throw Error("pdqc decorated S-expressions");
   const { Decompiler } = await import("../src/api/index.ts");
   const engine = new Decompiler(undefined, "c");
   commands.length = 0;

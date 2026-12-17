@@ -72,6 +72,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
   private indentSize = 4;
   private returnType = "void";
   private currentOwner = "";
+  private callOwners = new Set<string>();
   private aliases = new Map<string, string>();
   private variableTypes = new Map<string, string>();
   private declared = new Set<string>();
@@ -101,6 +102,29 @@ export class CSharpCodeGenerator implements CodeGenerator {
     }
   }
 
+  generatePreamble(): string {
+    const owner = this.currentOwner.split("<", 1)[0];
+    const namespace = owner.split(".").slice(0, -1).join(".");
+    const imports = new Set(["System"]);
+    for (
+      const type of [
+        this.returnType,
+        ...this.variableTypes.values(),
+        ...this.callOwners,
+      ]
+    ) {
+      // Include namespaces of generic arguments as well as the outer type.
+      for (const [name] of type.matchAll(/@?\w+(?:\.@?\w+)+/g)) {
+        imports.add(name.slice(0, name.lastIndexOf(".")));
+      }
+    }
+    imports.delete(namespace);
+    return [
+      [...imports].sort().map((name) => `using ${name};`).join("\n"),
+      namespace ? `namespace ${namespace};` : "",
+    ].filter(Boolean).join("\n\n");
+  }
+
   generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
     const rawMethod = this.methodResolver?.(fn.addrRange?.[0]) ?? fn.name;
@@ -112,6 +136,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
       ? !method.isInstance
       : this.hasFlag(fn.name, "static");
     this.currentOwner = method?.owner || "";
+    this.callOwners.clear();
     this.returnType = isConstructor || isStaticConstructor
       ? "void"
       : method?.returnType ?? csharpSourceType(sig.returnType?.name);
@@ -455,6 +480,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
     call: CallExpr,
     method: CSharpMethodSignature,
   ): string {
+    this.callOwners.add(method.owner);
     const rawArgs = [...call.args];
     const receiver = method.isInstance &&
         String(call.callKind || "").toLowerCase() !== "newobj"

@@ -1,0 +1,11 @@
+binary: sample.dex
+function: 0x8dc
+lang: java
+config:
+  includes: true
+checks:
+  - matches: '^package com\.example\.sample;\n\nimport android\.os\.Bundle;\nimport android\.util\.Log;'
+  - has: 'void onCreate(android.os.Bundle'
+  - lacks: 'import java.lang.'
+  - lacks: 'import com.example.sample.'
+  - lacks: '#include'

@@ -46,11 +46,20 @@ import {
 /** Go syntax over the shared AST. Unresolved runtime/machine effects stay explicit. */
 export class GoCodeGenerator implements CodeGenerator {
   private packageName = "";
+  private imports = new Set<string>();
   private returnType = "int64";
   private returnTypes: string[] = [];
   private types = new Map<string, string>();
   private reserved = new Set<string>();
   constructor(private humanizeSymbols = true) {}
+  generatePreamble(fn: FunctionNode): string {
+    const name = goSymbolName(fn.name).split("/").at(-1)!;
+    const pkg = name.includes(".") ? name.split(".")[0] : "";
+    return [
+      pkg ? `package ${goIdentifier(pkg)}` : "",
+      [...this.imports].sort().map((path) => `import "${path}"`).join("\n"),
+    ].filter(Boolean).join("\n\n");
+  }
   private sourceType(raw?: string): string {
     const type = goSourceType(raw);
     const pkg = this.packageName.split("/").at(-1);
@@ -73,6 +82,7 @@ export class GoCodeGenerator implements CodeGenerator {
     return name.split(".").map(goIdentifier).join(".");
   }
   generateFunction(fn: FunctionNode): string {
+    this.imports.clear();
     const name = goSymbolName(fn.name);
     this.packageName = name.split(".")[0];
     this.returnType = this.sourceType(fn.signature.returnType.name);
@@ -416,6 +426,7 @@ export class GoCodeGenerator implements CodeGenerator {
       }
       case AstKind.Deref: {
         const n = node as MemExpr;
+        this.imports.add("unsafe");
         const pointer = this.type(n.expr)?.startsWith("*")
           ? this.generateExpression(n.expr)
           : `uintptr(${this.generateExpression(n.expr)})`;
@@ -430,11 +441,14 @@ export class GoCodeGenerator implements CodeGenerator {
             this.generateExpression(n.args[1])
           }]`;
         }
-        return `${
-          n.callee
-            ? renderCallCallee(n.callee, (e) => this.generateExpression(e))
-            : this.symbol(n.func)
-        }(${
+        const callee = n.callee
+          ? renderCallCallee(n.callee, (e) => this.generateExpression(e))
+          : this.symbol(n.func);
+        const standard = !n.callee &&
+          /^(bytes|fmt|io|math|os|sort|strconv|strings|time|unsafe)\.[A-Z]/
+            .exec(callee);
+        if (standard) this.imports.add(standard[1]);
+        return `${callee}(${
           n.args.map((a, i) =>
             this.coerce(
               a,
@@ -454,6 +468,7 @@ export class GoCodeGenerator implements CodeGenerator {
             return `(${type})(nil)`;
           }
           const value = this.generateExpression(n.expr);
+          this.imports.add("unsafe");
           return `(${type})(unsafe.Pointer(${
             this.type(n.expr)?.startsWith("*") ? value : `uintptr(${value})`
           }))`;
@@ -498,6 +513,7 @@ export class GoCodeGenerator implements CodeGenerator {
         const n = node as CompositeExpr,
           type = this.sourceType(n.typeInfo.name);
         if (n.rawWords) {
+          this.imports.add("unsafe");
           return `*(*${type})(unsafe.Pointer(&[${n.fields.length}]uintptr{${
             n.fields.map((f) => `uintptr(${this.generateExpression(f.value)})`)
               .join(", ")
@@ -513,16 +529,19 @@ export class GoCodeGenerator implements CodeGenerator {
       case AstKind.AbiProjection: {
         const n = node as AbiProjectionExpr,
           value = this.generateExpression(n.value);
+        if (n.word !== 0 && n.representation === "string") {
+          return `uint64(len(${value}))`;
+        }
+        if (n.word !== 0 && n.representation === "slice") {
+          return `uint64(${n.word === 1 ? "len" : "cap"}(${value}))`;
+        }
+        this.imports.add("unsafe");
         if (n.representation === "string") {
           const text = n.sourceType === "string" ? value : `string(${value})`;
-          return n.word === 0
-            ? `uint64(uintptr(unsafe.Pointer(unsafe.StringData(${text}))))`
-            : `uint64(len(${value}))`;
+          return `uint64(uintptr(unsafe.Pointer(unsafe.StringData(${text}))))`;
         }
         if (n.representation === "slice") {
-          return n.word === 0
-            ? `uint64(uintptr(unsafe.Pointer(unsafe.SliceData(${value}))))`
-            : `uint64(${n.word === 1 ? "len" : "cap"}(${value}))`;
+          return `uint64(uintptr(unsafe.Pointer(unsafe.SliceData(${value}))))`;
         }
         if (n.representation === "box") {
           return `uint64(uintptr(unsafe.Pointer(&${value})))`;

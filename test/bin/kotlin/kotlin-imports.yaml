@@ -1,0 +1,7 @@
+binary: sample.dex
+function: 0x8dc
+lang: kotlin
+command: pdqc
+checks:
+  - matches: '^package com\.example\.sample\n\nimport android\.os\.Bundle\nimport android\.util\.Log\n\noverride fun onCreate\('
+  - lacks: '#include'

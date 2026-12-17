@@ -1,5 +1,6 @@
 import type { IRFunction } from "../ir/IR.ts";
 import type { FunctionNode } from "../ast/HighLevelAST.ts";
+import type { RenderOptions } from "../codegen/Renderers.ts";
 import type { Radare2Client } from "../r2/Radare2Client.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
@@ -35,7 +36,7 @@ export interface RenderOutput {
 
 export interface RenderContext extends ASTContext {
   readonly diagnostics: readonly string[];
-  renderDefault(): string;
+  renderDefault(options?: RenderOptions): string;
 }
 
 export type Renderer = (context: RenderContext) => string | RenderOutput;

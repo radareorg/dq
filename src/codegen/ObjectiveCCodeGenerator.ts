@@ -10,6 +10,10 @@ import {
 import { CCodeGenerator } from "./CCodeGenerator.ts";
 
 export class ObjectiveCCodeGenerator extends CCodeGenerator {
+  override generatePreamble(): string {
+    return "#import <Foundation/Foundation.h>\n" + super.generatePreamble();
+  }
+
   public override generateExpression(
     node: AstNode,
     indentLevel: number,

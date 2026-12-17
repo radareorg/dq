@@ -189,6 +189,10 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     this.prepared = this.prepare(fn);
   }
 
+  generatePreamble(fn: FunctionNode): string {
+    return this.jvmPreamble(fn, "");
+  }
+
   generateFunction(fn: FunctionNode): string {
     if (this.prepared?.fn !== fn || this.prepared.body !== fn.body) {
       this.prepareFunction(fn);
@@ -205,6 +209,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     } = this.prepared!;
     this.facts = facts;
     this.currentOwner = method?.owner || methodOwnerFromFlag(fn.name);
+    this.referencedTypes.clear();
     this.currentOwnerDescriptor = `L${this.currentOwner.replace(/\./g, "/")};`;
 
     this.aliases.clear();
@@ -2839,6 +2844,9 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     // Keep nested class chains (`Shape.Circle`): a package segment is
     // lowercase, a class segment starts uppercase.
     const firstClass = parts.findIndex((part) => /^[A-Z]/.test(part));
+    if (firstClass > 0) {
+      this.referencedTypes.add(parts.slice(0, firstClass + 1).join("."));
+    }
     return firstClass >= 0
       ? parts.slice(firstClass).join(".")
       : parts[parts.length - 1];

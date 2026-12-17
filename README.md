@@ -155,7 +155,7 @@ When installed, the plugin provides the `pdq` command:
 pdq             # decompile the current function
 pdqa [target]   # show assembly and decompiled code side by side
 pdql [targets]  # decompile selected functions, or all if omitted
-pdqc            # decompile with C helpers
+pdqc [target]   # show the selected language's includes or imports once
 pdqo            # show source offsets
 pdqj            # emit JSON
 pdq. script.js  # run a decompiler script on the current function
@@ -201,6 +201,7 @@ pdqe.lang=json       # export the structural AST as JSON (distinct from pdqj)
 pdqe.lang=sexp       # export the structural AST as Scheme-readable S-expressions
 pdqe.lang=?          # list valid output languages
 pdqe.color=false     # disable syntax highlighting (enabled by default)
+pdqe.includes=true   # show includes, imports and package declarations (default off)
 pdqe.casts=false     # hide scalar casts in C output (enabled by default)
 pdqe.deadcode=false  # preserve dead stores and counters
 pdqe.elide.arc=false # preserve ARC and exclusivity calls
@@ -226,8 +227,8 @@ cannot safely be preserved also remain calls. Early returns use exit labels in
 C, C++ and Objective-C; other source renderers only expand callees with a single
 final return. Exception regions are not expanded.
 
-Available keys include `debug`, `lang`, `color`, `casts`, `passes`, `humanize`,
-`deadcode`, `elide.arc`, `inline`, `inline.gotos`, `lift.callables`,
+Available keys include `debug`, `lang`, `color`, `includes`, `casts`, `passes`,
+`humanize`, `deadcode`, `elide.arc`, `inline`, `inline.gotos`, `lift.callables`,
 `analysis.reachingdefs`, `analysis.loops`, `export`, and `output.format`.
 `inline.gotos` is the maximum number of simple statements duplicated from a goto
 destination ending in `return` (default 5; use 0 to disable). Hermes uses a
@@ -242,6 +243,19 @@ integer promotion and overflow behavior.
 
 `color` defaults to true and applies radare2's `~:))` syntax highlighting to
 text output when `scr.color` is enabled. JSON output (`pdqj`) stays uncolored.
+
+Set `pdqe.includes=true` to print a header before the decompiled function.
+Use `pdqe.includes=false` to hide it again. For a single function, `pdqc main`
+requests the header without changing the setting. Each renderer chooses the
+directives. C and C++ supply common standard headers, Objective-C adds Foundation,
+Swift imports Foundation, and Vala uses GLib. Java and Kotlin derive `package`
+and `import` lines from recovered classes. C# emits `using` directives and a
+file-scoped `namespace` when known. Go uses package symbols and recognized
+imports. The suggested dependencies can differ from the original source file.
+
+`pdql` skips identical headers on consecutive functions. Header lines have no
+instruction address in `pdqo` or `pdqa`. `pdqj` includes the header inside
+its `code` string. Structural JSON and S-expression output ignore this setting.
 
 `lift.callables` defaults to true. It controls recovery of native callable ABIs
 and removal of proved hidden context arguments. Disabling it preserves the

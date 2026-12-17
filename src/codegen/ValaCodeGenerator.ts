@@ -76,6 +76,9 @@ export class ValaCodeGenerator extends CCodeGenerator {
   constructor(private bindings?: ValaBindings, humanizeSymbols = true) {
     super(humanizeSymbols);
   }
+  override generatePreamble(): string {
+    return "using GLib;";
+  }
   sourceType(type: unknown): string {
     const name = String((type as any)?.name ?? type ?? "void").trim();
     const object = this.bindings?.objectTypes.get(valaCTypeIdentity(name));

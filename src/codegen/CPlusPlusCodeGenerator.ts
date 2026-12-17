@@ -53,6 +53,15 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     super(humanizeSymbols);
   }
 
+  override generatePreamble(): string {
+    return [
+      "#include <cstdint>",
+      "#include <cstdlib>",
+      "#include <cstdio>",
+      "#include <cstring>",
+    ].join("\n");
+  }
+
   override generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
     this.currentReturnType = sig.returnType;

@@ -8,7 +8,7 @@ const help = [
   "pdqa [target]  Show assembly alongside source",
   "pdqj [target]  Show decompiled code as JSON",
   "pdqo [target]  Show offsets",
-  "pdqc [target]  Include C helpers",
+  "pdqc [target]  Show language-specific includes or imports",
   "pdql [targets] Decompile multiple functions",
   "pdqe           Configure the decompiler",
   "pdq. script.js Run a decompiler script",

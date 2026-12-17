@@ -73,6 +73,10 @@ export class SwiftCodeGenerator implements CodeGenerator {
   /** When true (default), clean demangled Swift symbol names. */
   constructor(private humanizeSymbols = true) {}
 
+  generatePreamble(): string {
+    return "import Foundation";
+  }
+
   private symbolName(name: string): string {
     return this.humanizeSymbols ? humanizeSymbolName(name) : name;
   }

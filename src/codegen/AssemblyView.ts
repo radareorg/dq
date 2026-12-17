@@ -1,15 +1,17 @@
 import type { DisassemblyLine } from "../r2/RadareInterface.ts";
+import type { RenderedSource } from "./codegen.ts";
 
 /** Keep every instruction while aligning source statements with their origins. */
 export function assemblyView(
-  source: { code: string; addrs?: Array<number | undefined> },
+  source: RenderedSource,
   disassembly: readonly DisassemblyLine[],
 ): string {
   const pending = new Map(disassembly.map((inst) => [inst.addr, inst.opcode]));
   const addresses = [...pending.keys()].sort((a, b) => a - b);
   const positions = new Map(addresses.map((addr, index) => [addr, index]));
   const lines = source.code.replace(/\n$/, "").split("\n");
-  const anchors = new Set(source.addrs?.slice(1, -1));
+  const signature = source.headerLines ?? 0;
+  const anchors = new Set(source.addrs?.slice(signature + 1, -1));
   const rows: { addr?: number; asm: string; code: string }[] = [];
   const instruction = (addr: number, code = "") => {
     rows.push({ addr, asm: pending.get(addr) ?? "", code });
@@ -31,9 +33,10 @@ export function assemblyView(
     }
     if (index === lines.length - 1) flush();
     const addr = source.addrs[index];
-    const position = index > 0 && index < lines.length - 1 && addr !== undefined
-      ? positions.get(addr)
-      : undefined;
+    const position =
+      index > signature && index < lines.length - 1 && addr !== undefined
+        ? positions.get(addr)
+        : undefined;
     if (position !== undefined) {
       while (next < position) {
         const preceding = addresses[next++];

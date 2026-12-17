@@ -20,9 +20,10 @@ independent of these renderers: `pdqe.lang=json; pdq` produces an AST document,
 while `pdqe.lang=json; pdqj` produces the codemeta wrapper with that document as
 its `code` string.
 
-Structural output is always uncolored. `pdqo` and `pdqc` also emit the document
-without offset prefixes, assembly columns or C helpers; node address ranges
-supply offsets. `pdql` emits consecutive documents, one per function. JSON
+Structural output is always uncolored and ignores `pdqe.includes`. The commands
+`pdqo`, `pdqa` and `pdqc` emit the document without offset prefixes, assembly
+columns or language headers. Node address ranges supply offsets. `pdql` emits
+consecutive documents, one per function. JSON
 consumers should use a streaming JSON decoder for that command, rather than
 expecting a single array.
 

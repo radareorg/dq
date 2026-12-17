@@ -1,5 +1,6 @@
 import * as ast from "./AST.ts";
 import * as ir from "./IR.ts";
+import { SourceRenderer } from "../codegen/Renderers.ts";
 import { ConstPropPass } from "../passes/ConstPropPass.ts";
 import { DeadCodeElimPass } from "../passes/DeadCodeElimPass.ts";
 import { MemoryLiftingPass } from "../passes/MemoryLiftingPass.ts";
@@ -127,7 +128,9 @@ export class ScriptSession {
       return this.invoke("render", result.ir.addr, () => {
         const output = this.renderer!({
           ...result,
-          renderDefault: () => result.renderer.generateFunction(result.ast),
+          renderDefault: (options) =>
+            new SourceRenderer(options).render(result.renderer, result.ast)
+              .code,
         });
         assertSynchronous(output);
         const rendered = typeof output === "string" ? { code: output } : output;

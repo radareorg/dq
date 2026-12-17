@@ -15,12 +15,54 @@ import {
   JSONCodeGenerator,
   SExpressionCodeGenerator,
 } from "./StructuredCodeGenerator.ts";
-import type { CodeGenerator } from "./codegen.ts";
+import type { CodeGenerator, RenderedSource } from "./codegen.ts";
+import type { FunctionNode } from "../ast/HighLevelAST.ts";
+import { generateLocatedFunction } from "./LineAddresses.ts";
 import type { Radare2Client } from "../r2/Radare2Client.ts";
 import type { ValaBindings } from "../semantics/ValaBindings.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import { Logger } from "../utils/Logger.ts";
 import { functionAttributeNotes } from "./FunctionAttributes.ts";
+
+export interface RenderOptions {
+  /** Emit language-specific includes, imports and package declarations. */
+  includes?: boolean;
+}
+
+/** One output stream, including when pdql renders several functions. */
+export class SourceRenderer {
+  private previousPreamble = "";
+  private readonly includes: boolean;
+
+  constructor(options: RenderOptions = {}) {
+    this.includes = options.includes ?? GlobalConfig.getBoolean("includes") ??
+      false;
+  }
+
+  render(
+    generator: CodeGenerator,
+    fn: FunctionNode,
+    locations = false,
+  ): RenderedSource {
+    const source: RenderedSource = locations
+      ? generator instanceof CCodeGenerator
+        ? generator.generateFunctionWithLineAddrs(fn)
+        : generateLocatedFunction(generator, fn)
+      : { code: generator.generateFunction(fn) };
+    if (!this.includes) return source;
+    const header = generator.generatePreamble?.(fn) ?? "";
+    if (header === this.previousPreamble) return source;
+    this.previousPreamble = header;
+    if (!header) return source;
+    const headerLines = header.split("\n").length + 1;
+    return {
+      code: header + "\n\n" + source.code,
+      addrs: source.addrs &&
+        [...Array(headerLines).fill(undefined), ...source.addrs],
+      headerLines,
+    };
+  }
+}
 
 const ALIASES = new Map([
   ["c++", "cpp"],

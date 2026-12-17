@@ -90,6 +90,16 @@ export class CCodeGenerator implements CodeGenerator {
   /** When true, clean demangled Swift/C++ names; else strip + sanitize. */
   constructor(private humanizeSymbols = false) {}
 
+  generatePreamble(): string {
+    return [
+      "#include <stdint.h>",
+      "#include <stdlib.h>",
+      "#include <stdbool.h>",
+      "#include <stdio.h>",
+      "#include <string.h>",
+    ].join("\n");
+  }
+
   generateFunction(fn: FunctionNode): string {
     this.hardwareDefinitions.clear();
     this.integerC.helpers.clear();

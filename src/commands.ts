@@ -1,7 +1,7 @@
-import { generateLocatedFunction } from "./codegen/LineAddresses.ts";
+import { type RenderOptions, SourceRenderer } from "./codegen/Renderers.ts";
+import type { RenderedSource } from "./codegen/codegen.ts";
 import type { R2Pipe } from "./r2pipe.ts";
 import { Radare2Client } from "./r2/Radare2Client.ts";
-import { CCodeGenerator } from "./codegen/CCodeGenerator.ts";
 import { assemblyView } from "./codegen/AssemblyView.ts";
 import { R2Exporter } from "./export/r2export.ts";
 import { Logger } from "./utils/Logger.ts";
@@ -12,12 +12,11 @@ const log = new Logger("main");
 declare var r2: R2Pipe;
 declare function b64(text: string): string;
 
-interface DecompilerOptions {
+interface DecompilerOptions extends RenderOptions {
   targetAddrs?: readonly number[];
   showOffset?: boolean;
   showAssembly?: boolean;
   useJsonFormat?: boolean;
-  addCHelpers?: boolean;
   script?: ScriptSession;
 }
 
@@ -57,7 +56,8 @@ function runDecompiler(
   const results = options.targetAddrs !== undefined
     ? engine.decompileMany(options.targetAddrs, options.script?.hooks)
     : engine.decompileAll(options.script?.hooks);
-  for (const result of results) decompileOne(result, r2, options);
+  const output = new SourceRenderer(options);
+  for (const result of results) decompileOne(result, r2, options, output);
 }
 
 /** Render and optionally export a completed engine result. */
@@ -65,6 +65,7 @@ function decompileOne(
   result: Decompilation,
   r2Client: Radare2Client,
   options: DecompilerOptions,
+  output: SourceRenderer,
 ): void {
   const {
     ir: irFn,
@@ -83,13 +84,12 @@ function decompileOne(
   if (!custom || sourceOutput) {
     for (const diagnostic of diagnostics) r2.log(diagnostic);
   }
-  const located =
-    !custom && sourceOutput && (options.showOffset || options.showAssembly)
-      ? codegen instanceof CCodeGenerator
-        ? codegen.generateFunctionWithLineAddrs(astFn)
-        : generateLocatedFunction(codegen, astFn)
-      : undefined;
-  const code = custom?.code ?? located?.code ?? codegen.generateFunction(astFn);
+  const rendered: RenderedSource = custom ?? output.render(
+    codegen,
+    astFn,
+    sourceOutput && (options.showOffset || options.showAssembly),
+  );
+  const { code } = rendered;
   if (options.useJsonFormat) {
     // JSON format for codemeta annotations
     r2.log(JSON.stringify(
@@ -103,11 +103,11 @@ function decompileOne(
     ));
   } else if (!sourceOutput) {
     // Machine-readable documents carry their own addresses. Never decorate
-    // them with highlighting, offset prefixes, or C helpers.
+    // them with highlighting or offset prefixes.
     r2.log(code);
   } else if (options.showAssembly) {
     printCode(assemblyView(
-      located ?? { code },
+      rendered,
       [
         ...new Set([
           irFn.addr,
@@ -123,7 +123,7 @@ function decompileOne(
         .replace(/\n$/, "")
         .split("\n")
         .map((line: string, index: number) => {
-          const addr = located?.addrs[index];
+          const addr = rendered.addrs?.[index];
           const prefix = addr !== undefined
             ? `0x${addr.toString(16)}`
             : "".padEnd(2 + irFn.addr.toString(16).length);
@@ -131,16 +131,6 @@ function decompileOne(
         })
         .join("\n"),
     );
-  } else if (options.addCHelpers) {
-    // Add C helpers around the code
-    printCode([
-      `/* C helpers for function ${irFn.name} @ 0x${irFn.addr.toString(16)} */`,
-      "#include <stdint.h>",
-      "#include <stdlib.h>",
-      "\n",
-      code,
-      "\n/* End of helpers */",
-    ].join("\n"));
   } else {
     // Default output format
     printCode(code);
@@ -212,7 +202,7 @@ export function pdq(arg: string): boolean {
         );
         break;
       case "c":
-        decompileTargets(target, { addCHelpers: true });
+        decompileTargets(target, { includes: true });
         break;
       case "o":
         decompileTargets(target, { showOffset: true });
@@ -264,7 +254,9 @@ export function pdq(arg: string): boolean {
           "pdql [targets] : decompile listed functions, or all when omitted",
         );
         r2.log("pdq. script.js : run invocation-local decompiler extensions");
-        r2.log("pdqc           : pseudo-decompile with C helpers around");
+        r2.log(
+          "pdqc [target]  : decompile with language-specific includes or imports",
+        );
         r2.log(
           "pdqo           : show associated offset next to decompiled output",
         );
@@ -277,6 +269,9 @@ export function pdq(arg: string): boolean {
         r2.log("pdqe.key=value  : set value for key");
         r2.log("pdqe.key=?      : show possible values for key");
         r2.log("pdqe.color=false : disable syntax highlighting (default on)");
+        r2.log(
+          "pdqe.includes=true : show includes, imports and package declarations (default off)",
+        );
         r2.log(
           "pdqe.inline=true : expand calls marked with afia+ inline (default off)",
         );
@@ -327,6 +322,9 @@ function handleConfigCommand(expr: string): void {
     r2.log("pdqe.lang?      : show possible values for lang");
     r2.log("pdqe.lang=swift : set lang");
     r2.log("pdqe.lang=?     : show possible values for lang");
+    r2.log(
+      "pdqe.includes=true : show includes, imports and package declarations (default off)",
+    );
     return;
   }
   if (!s.startsWith(".")) {

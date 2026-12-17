@@ -42,6 +42,7 @@ import {
   javaIdentifier,
   type JavaMethodDescriptor,
   javaSimpleClassName,
+  javaSourceType,
   jvmAllocationWrite,
   jvmConstructorCall,
   logicalArgs,
@@ -55,6 +56,16 @@ export type JavaMethodResolver = JvmMethodResolver;
 export class JavaCodeGenerator extends JvmCodeGenerator {
   private returnType = "void";
 
+  generatePreamble(fn: FunctionNode): string {
+    return this.jvmPreamble(fn, ";");
+  }
+
+  protected override sourceType = (name?: string): string => {
+    const type = javaSourceType(name);
+    if (type.includes(".")) this.referencedTypes.add(type);
+    return type;
+  };
+
   generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
     const rawMethod = this.methodResolver?.(fn.addrRange?.[0]) ?? fn.name;
@@ -65,6 +76,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
     const isConstructor = !isClassInit && (method?.name === "<init>" ||
       hasMethodFlag(fn.name, "constructor"));
     this.currentOwner = method?.owner || "";
+    this.referencedTypes.clear();
 
     this.aliases.clear();
     this.families.clear();
@@ -79,6 +91,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
     let machineParameterIndex = 0;
     const params = method
       ? method.parameterTypes.map((type, index) => {
+        this.referencedTypes.add(type);
         const source = machineParams[machineParameterIndex];
         const descriptor = method.parameterDescriptors[index];
         machineParameterIndex += descriptor === "J" || descriptor === "D"
@@ -102,6 +115,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
     this.returnType = isConstructor
       ? "void"
       : method?.returnType ?? this.sourceType(sig.returnType?.name);
+    this.referencedTypes.add(this.returnType);
     const name = isConstructor
       ? javaSimpleClassName(method?.owner || methodOwnerFromFlag(fn.name))
       : javaIdentifier(method?.name || methodNameFromFlag(fn.name));
@@ -588,6 +602,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
           ? `this(${args})`
           : `super(${args})`;
       }
+      this.referencedTypes.add(method.owner);
       return `new ${method.owner}(${args})`;
     }
     const name = javaIdentifier(method.name);
@@ -595,6 +610,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
     if (receiver) {
       return `${this.generateExpression(receiver)}.${name}(${args})`;
     }
+    this.referencedTypes.add(method.owner);
     return `${method.owner}.${name}(${args})`;
   }
 

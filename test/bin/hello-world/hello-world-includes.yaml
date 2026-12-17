@@ -1,0 +1,7 @@
+binary: hello-{platform}
+config:
+  includes: true
+checks:
+  - matches: '^#include <stdint.h>\n#include <stdlib.h>'
+  - matches: '#include <stdio.h>[\s\S]*main\([\s\S]*(printf|puts)\s*\('
+  - lacks-match: '#include <stdint.h>[\s\S]*#include <stdint.h>'
