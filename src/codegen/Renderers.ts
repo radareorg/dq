@@ -1,5 +1,5 @@
 import { GoCodeGenerator } from "./GoCodeGenerator.ts";
-import { CCodeGenerator } from "./CCodeGenerator.ts";
+import { CCodeGenerator, CSourceContext } from "./CCodeGenerator.ts";
 import { cStructDeclarations } from "./CStructDeclarations.ts";
 import { ObjectiveCCodeGenerator } from "./ObjectiveCCodeGenerator.ts";
 import { PythonCodeGenerator } from "./PythonCodeGenerator.ts";
@@ -34,6 +34,7 @@ export interface RenderOptions {
 export class SourceRenderer {
   private previousPreamble = "";
   private readonly emittedStructs = new Set<string>();
+  private readonly cSource = new CSourceContext();
   private readonly includes?: boolean;
 
   constructor(options: RenderOptions = {}) {
@@ -48,7 +49,7 @@ export class SourceRenderer {
     const includes = this.includes ??
       (generator.recompile || GlobalConfig.getBoolean("includes") === true);
     const source: RenderedSource = generator instanceof CCodeGenerator
-      ? generator.renderFunction(fn, locations, includes)
+      ? generator.renderFunction(fn, locations, includes, this.cSource)
       : locations
       ? generateLocatedFunction(generator, fn)
       : { code: generator.generateFunction(fn) };

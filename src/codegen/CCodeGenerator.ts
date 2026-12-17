@@ -70,6 +70,12 @@ import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
 const ADDR_TAG = /\x01([0-9a-f]+)\x02/;
 const ADDR_TAGS = /\x01[0-9a-f]+\x02/g;
 
+/** Definitions already visible in one C translation unit. */
+export class CSourceContext {
+  readonly helpers = new Set<string>();
+  readonly signatures = new Map<number, FunctionType>();
+}
+
 export class CCodeGenerator implements CodeGenerator {
   private indentSize = 4;
   private hardwareDefinitions = new Map<string, string>();
@@ -98,14 +104,19 @@ export class CCodeGenerator implements CodeGenerator {
   ) {}
 
   private standardHeaders = false;
+  private stream?: CSourceContext;
 
   /** Scope header-dependent spellings to this render, including pdqc. */
   renderFunction(
     fn: FunctionNode,
     locations: boolean,
     includes: boolean,
+    stream?: CSourceContext,
   ): RenderedSource {
     const previous = this.standardHeaders;
+    const previousStream = this.stream;
+    this.stream = stream;
+    if (this.recompile) stream?.signatures.set(fn.addrRange[0], fn.signature);
     this.standardHeaders = includes;
     try {
       return locations
@@ -113,6 +124,7 @@ export class CCodeGenerator implements CodeGenerator {
         : { code: this.generateFunction(fn) };
     } finally {
       this.standardHeaders = previous;
+      this.stream = previousStream;
     }
   }
 
@@ -154,7 +166,11 @@ export class CCodeGenerator implements CodeGenerator {
     out += `}\n`;
     const definitions = [
       ...this.hardwareDefinitions.values(),
-      ...this.integerC.helpers.values(),
+      ...[...this.integerC.helpers.values()].filter((helper) => {
+        if (this.stream?.helpers.has(helper)) return false;
+        this.stream?.helpers.add(helper);
+        return true;
+      }),
     ];
     return definitions.join("\n") + (definitions.length ? "\n\n" : "") + out;
   }
@@ -732,6 +748,15 @@ ${pad}}`;
         : value;
     }
     if (targetName && target?.pointerDepth && node instanceof ExprNode) {
+      // Plain char, signed char and unsigned char are distinct pointee
+      // types even where the target gives them the same representation.
+      if (
+        this.recompile && target.pointerDepth === 1 &&
+        target.scalar?.bits === 8 &&
+        target.scalar.category !== "boolean" &&
+        source?.pointerDepth === 1 && source.scalar?.bits === 8 &&
+        source.constFreeBase !== target.constFreeBase
+      ) return `(${targetName})${this.generateExpression(node, indent)}`;
       // A raw word load can feed a pointer parameter without participating
       // in address arithmetic. Its load width must stay unchanged.
       const integerAddress = node instanceof VarRefExpr
@@ -832,10 +857,15 @@ ${pad}}`;
       format instanceof ConstExpr && typeof format.value === "string"
         ? printfIntegerTypes(format.value)
         : undefined;
+    // pdql may know more about a selected definition than the prototype
+    // available during call recovery. Match direct calls by address only.
+    const parameters = this.recompile && !n.callee && n.targetAddr !== undefined
+      ? this.stream?.signatures.get(n.targetAddr)?.parameters
+      : undefined;
     const args = n.args.map((a, index) => {
       const value = this.generateValue(
         a,
-        n.parameterTypes?.[index],
+        parameters?.[index]?.type ?? n.parameterTypes?.[index],
         indentLevel,
       );
       // Unlike fixed parameters, varargs have no implicit conversion from a

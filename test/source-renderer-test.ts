@@ -1,14 +1,20 @@
 import {
+  BinaryExpr,
   BlockNode,
   CallExpr,
+  ConstExpr,
   ExprStmtNode,
   FunctionNode,
+  ReturnNode,
+  VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import {
   GoCodeGenerator,
   GoSourceFile,
 } from "../src/codegen/GoCodeGenerator.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
 import { createRenderer, SourceRenderer } from "../src/codegen/Renderers.ts";
 import type { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
@@ -29,6 +35,55 @@ function sample(name: string, call?: string) {
       call ? [new ExprStmtNode(range, new CallExpr(range, call, []))] : [],
     ),
   );
+}
+
+{
+  const stream = new SourceRenderer();
+  const generate = (fn: FunctionNode, target = stream) =>
+    target.render(new CCodeGenerator(false, true), fn).code;
+  const divide = (name: string) => {
+    const fn = sample(name);
+    fn.signature.returnType = { name: "int32_t" };
+    fn.signature.parameters.push({ name: "x", type: { name: "int32_t" } });
+    const value = new BinaryExpr(
+      range,
+      BinaryOperator.SDiv,
+      new VarRefExpr(range, "x"),
+      new ConstExpr(range, 2),
+    );
+    value.integer = integerSemantics(32, true);
+    fn.body.statements.push(new ReturnNode(range, value));
+    return fn;
+  };
+  const helper = "static inline uint32_t reflow_sdiv32(";
+  const second = divide("second");
+  if (
+    !generate(divide("first")).includes(helper) ||
+    generate(second).includes(helper) ||
+    !generate(second, new SourceRenderer()).includes(helper)
+  ) {
+    throw Error("Integer helpers must be scoped to a single C output stream");
+  }
+  const callee = sample("bytes");
+  callee.signature.parameters.push({
+    name: "data",
+    type: { name: "uint8_t *" },
+  });
+  generate(callee);
+  const caller = sample("caller");
+  caller.addrRange = [0x1100, 0x1110];
+  const text = { name: "char *" };
+  caller.signature.parameters.push({ name: "str", type: text });
+  const call = new CallExpr(range, "bytes", [
+    new VarRefExpr(range, "str", text),
+  ]);
+  call.targetAddr = callee.addrRange[0];
+  caller.body.statements.push(new ExprStmtNode(range, call));
+  const code = generate(caller);
+  if (
+    !code.includes("bytes((uint8_t *)str)") ||
+    !generate(caller, new SourceRenderer()).includes("bytes(str)")
+  ) throw Error(code);
 }
 
 const client = {
