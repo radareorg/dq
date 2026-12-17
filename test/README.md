@@ -82,7 +82,7 @@ skip-if-missing: true # skip when the binary doesn't exist (system binaries)
 requires-plugins: [arch:hbc.arch, bin:hbc.bin] # optional r2 plugin dependencies
 on: darwin # skip unless the platform name contains this
 broken-on: linux # XFAIL (like status: broken) only where the platform name matches
-binary-sha256: <hex> # skip unless the binary is this exact build (system binaries)
+binary-sha256: <hex> # one digest or a list of builds with the same offsets
 golden: true # also diff output against golden/<name>.<platform>.c
 lang: vala # optional renderer override
 script: ../../../examples/scripts/call-report.js # optional invocation-local pdq script

@@ -3,12 +3,18 @@
 binary: /bin/ls
 function: 0x100000944
 skip-if-missing: true
-# macOS 26.5.2 /bin/ls; the address means nothing in any other build.
-binary-sha256: a97c50d34f912a5ada66959c231897ec2144e3c9cb922cd8150e4f2b0c9470e7
+# Only run on builds verified to contain this comparator at this address.
+binary-sha256:
+  - a97c50d34f912a5ada66959c231897ec2144e3c9cb922cd8150e4f2b0c9470e7
+  - a7a0dcb67e60a7b726801c220a17ed7e139c99fe7c7bbacf4880e9779ba11e9c
 checks:
-  - has: "x9 = *(arg1 + 96);"
+  - has: "x9 = ((uint64_t *)arg1)[12];"
     on: darwin-arm64
-  - has: "x10 = *(arg2 + 96);"
+  - has: "x9 = ((uint64_t *)x9)[12];"
+    on: darwin-arm64
+  - has: "x10 = ((uint64_t *)arg2)[12];"
+    on: darwin-arm64
+  - has: "x10 = ((uint64_t *)x10)[12];"
     on: darwin-arm64
   - matches: 'if\s*\(\(x9 > x10\)\)\s*\{\s*return 1;'
     on: darwin-arm64
@@ -20,5 +26,5 @@ checks:
     on: darwin-arm64
   - lacks: "label_"
     on: darwin-arm64
-  - lacks-match: '\b(x0|x1|x8)\b'
+  - lacks-match: '\b(x0|x1|x8|nf|vf|zf|cf)\b'
     on: darwin-arm64

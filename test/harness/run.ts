@@ -273,7 +273,9 @@ async function runSpec(spec: TestSpec): Promise<Result> {
     }
     // A system binary changes with every OS release; a spec that pins
     // addresses inside one build only applies to that build.
-    if (spec.binarySha256 && await sha256(binary) !== spec.binarySha256) {
+    if (
+      spec.binarySha256 && !spec.binarySha256.includes(await sha256(binary))
+    ) {
       console.log(`SKIP ${spec.name}: ${binary} is not the build it targets`);
       return "skip";
     }

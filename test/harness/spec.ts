@@ -38,7 +38,7 @@ export interface TestSpec {
   requiredPlugins: string[]; // optional r2 plugins, e.g. arch:hbc.arch
   on?: string; // only run when the platform name contains this
   brokenOn: string[]; // platforms (name substrings) where the spec is XFAIL
-  binarySha256?: string; // only run when the binary is this exact build
+  binarySha256?: string[]; // verified builds sharing the same addresses
   golden: boolean; // diff output against golden/<name>.<platform>.c
   checks: Check[];
 }
@@ -117,7 +117,11 @@ export function loadSpec(path: string): TestSpec {
     brokenOn: typeof d["broken-on"] === "string"
       ? [d["broken-on"]]
       : strList(d["broken-on"], `${path}: broken-on`),
-    binarySha256: str(d["binary-sha256"]) || undefined,
+    binarySha256: d["binary-sha256"] === undefined
+      ? undefined
+      : typeof d["binary-sha256"] === "string"
+      ? [d["binary-sha256"]]
+      : strList(d["binary-sha256"], `${path}: binary-sha256`),
     golden: d.golden === true,
     checks: [],
   };
@@ -155,6 +159,12 @@ export function loadSpec(path: string): TestSpec {
   }
   if (spec.brokenOn.length > 0 && spec.status !== "ok") {
     throw new Error(`${path}: "broken-on:" needs the default status`);
+  }
+  if (
+    spec.binarySha256 && (!spec.binarySha256.length ||
+      spec.binarySha256.some((digest) => !(/^[a-f0-9]{64}$/).test(digest)))
+  ) {
+    throw new Error(`${path}: expected one or more SHA-256 digests`);
   }
   if (spec.binarySha256 && !spec.binary) {
     throw new Error(`${path}: "binary-sha256:" needs "binary:"`);
