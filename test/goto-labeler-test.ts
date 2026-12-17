@@ -17,6 +17,7 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { IRBasicBlock, IRInstruction, IROpcode } from "../src/ir/IR.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { GotoLabeler } from "../src/structurer/GotoLabeler.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -239,4 +240,12 @@ assert(
   "preexisting labels with generated names retain their identity",
   existingFallthrough.statements.length === 2 &&
     existingFallthrough.statements[0] === existingGeneratedName,
+);
+
+const generator = new CCodeGenerator();
+assert(
+  "C labels start at column zero while jumps retain block indentation",
+  generator.generateStatement(new LabelNode([4, 4], "done"), 3) === "done:" &&
+    generator.generateStatement(new GotoNode([0, 4], 4, "done"), 2) ===
+      "        goto done;",
 );

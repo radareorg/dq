@@ -316,7 +316,7 @@ export class CCodeGenerator implements CodeGenerator {
         return `${pad}continue;`;
       case AstKind.Label: {
         const n = node as LabelNode;
-        return `${pad}${n.name}:`;
+        return `${n.name}:`;
       }
       case AstKind.Goto: {
         const n = node as GotoNode;
