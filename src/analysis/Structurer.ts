@@ -647,14 +647,6 @@ export class Structurer {
       new Set(sig.parameters.map((param) => param.name)),
     );
 
-    // Post-pass ternary updates
-    this.ternarySynthesizer.updateDeclWithTernary(
-      fnNode.body.statements,
-      this.currentInsts,
-      this.localVarMap,
-      this.ternaryContext(functionFacts),
-    );
-
     // Drop Swift/ARC runtime-noise calls BEFORE folding call results into
     // assignments. Result folding now preserves a callee-saved copy of a
     // bare call as an explicit `reg = call()` definition; if a noise call

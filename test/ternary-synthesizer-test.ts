@@ -642,3 +642,25 @@ assert(
     context,
   ).length === 0,
 );
+
+assertRejected("another path also writes the selected stack slot", [
+  ...conditionalStore,
+  assign(
+    0x1014,
+    new MemoryExpression(new IRMemoryRef(reg("sp"), 0)),
+    regExpr("x11"),
+  ),
+]);
+assertRejected("another path stores an immediate in the same slot", [
+  ...conditionalStore,
+  assign(
+    0x1014,
+    new MemoryExpression(new IRMemoryRef(reg("sp"), 0)),
+    numConst(0),
+  ),
+]);
+assertRejected("a numeric selection must not introduce a pointer", [
+  assign(0x1000, regExpr("x9"), numConst(7)),
+  assign(0x1004, regExpr("x8"), numConst(12)),
+  ...conditionalStore.slice(2),
+]);

@@ -197,48 +197,54 @@ export class TernarySynthesizer {
   }
 
   private recoverInitializerForSlot(
-    stores: readonly RegisterStore[] | undefined,
+    store: RegisterStore | undefined,
     insts: IRInstruction[],
     ctx: TernarySynthesisContext,
   ): (RecoveredInitializer & { storeRange: [number, number] }) | undefined {
-    if (!stores) return;
-    for (const { index, register } of stores) {
-      const initializer = this.recoverInitializerForRegister(
-        register,
-        index,
-        insts,
-        ctx,
-      );
-      if (initializer) {
-        const store = insts[index];
-        initializer.consumedAddrs.add(store.addr);
-        return { ...initializer, storeRange: [store.addr, store.endAddr] };
-      }
-    }
-    return undefined;
+    // One arm of a nested branch can select a value while another arm
+    // writes the same slot. A declaration there would hide the other writes.
+    if (!store) return;
+    const { index, register } = store;
+    const initializer = this.recoverInitializerForRegister(
+      register,
+      index,
+      insts,
+      ctx,
+    );
+    if (!initializer) return;
+    // This recovery creates pointer declarations. Leave arithmetic selects
+    // to the normal instruction mapper so it can retain the result width.
+    const { whenTrue, whenFalse } = initializer.expr;
+    if (
+      [whenTrue, whenFalse].every((arm) =>
+        arm instanceof ConstExpr && typeof arm.value !== "string"
+      )
+    ) return;
+    const { addr, endAddr } = insts[index];
+    initializer.consumedAddrs.add(addr);
+    return { ...initializer, storeRange: [addr, endAddr] };
   }
 
   private indexRegisterStores(
     insts: IRInstruction[],
-  ): Map<string, RegisterStore[]> {
-    const stores = new Map<string, RegisterStore[]>();
+  ): Map<string, RegisterStore | undefined> {
+    const stores = new Map<string, RegisterStore | undefined>();
     for (let index = 0; index < insts.length; index++) {
       const inst = insts[index];
+      const slot = stackStoreSlotFromInstruction(inst, this.arch);
+      if (!slot) continue;
+      const key = stackSlotKey(slot);
       if (
+        stores.has(key) || this.hasStateBarrier(inst) ||
         !(inst.expr instanceof AssignExpression) ||
         !(inst.expr.src instanceof RegisterExpression) ||
         !inst.expr.src.register.name ||
         instructionExprs(inst).length !== 1
-      ) continue;
-      const slot = stackStoreSlotFromInstruction(inst, this.arch);
-      if (!slot || this.hasStateBarrier(inst)) continue;
-      const key = stackSlotKey(slot);
-      let entries = stores.get(key);
-      if (!entries) {
-        entries = [];
-        stores.set(key, entries);
+      ) {
+        stores.set(key, undefined);
+      } else {
+        stores.set(key, { index, register: inst.expr.src.register.name });
       }
-      entries.push({ index, register: inst.expr.src.register.name });
     }
     return stores;
   }
