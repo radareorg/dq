@@ -4,6 +4,7 @@ import {
   type AstNode,
   BinaryExpr,
   CallExpr,
+  ConstExpr,
   ExprStmtNode,
   IfNode,
   MemExpr,
@@ -12,6 +13,14 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { countAst, someAst } from "../ast/AstTraversal.ts";
+import {
+  AssignExpression,
+  BinaryOpExpression,
+  type IRExpression,
+  type IRInstruction,
+  MemoryExpression,
+  RegisterExpression,
+} from "../ir/IR.ts";
 
 function variable(node: AstNode): string | undefined {
   return node instanceof VarRefExpr ? node.name : undefined;
@@ -33,8 +42,84 @@ function guardRegister(stmts: AstNode[], index: number): string | undefined {
   ) return reg;
 }
 
+function tlsGuard(expr: IRExpression) {
+  if (!(expr instanceof MemoryExpression)) return false;
+  const m = expr.memref;
+  return m.base?.name === "fs" && m.offset === 0x28 && !m.index &&
+    !m.hardwareRegister && expr.integer?.bits === 64;
+}
+
+// GCC's x86-64 epilogue may leave only "if (zf)" in the tree. Prove that
+// the flag came from subtracting the same TLS guard before removing it.
+function foldTlsProtector(
+  stmts: AstNode[],
+  arch: ArchModel,
+  insts: IRInstruction[],
+) {
+  const [restore, branch, failure] = stmts.slice(-3);
+  if (
+    !(restore instanceof AssignmentNode && branch instanceof IfNode &&
+      variable(branch.condition) === "zf" && !branch.elseBlock &&
+      failure instanceof ExprStmtNode && failure.expr instanceof CallExpr &&
+      failure.expr.func === "__stack_chk_fail" && !failure.expr.callee &&
+      !failure.expr.args.length)
+  ) return;
+  const reg = variable(restore.target), slot = variable(restore.value);
+  const [result, ret] = branch.thenBlock.statements;
+  if (
+    reg !== "rax" || !slot ||
+    !stmts.some((s) =>
+      s instanceof VariableDeclNode && s.name === slot && !s.initializer
+    ) ||
+    countAst(stmts, (n) => variable(n) === slot) !== 2 ||
+    branch.thenBlock.statements.length !== 2 ||
+    !(result instanceof AssignmentNode && variable(result.target) === reg &&
+      ret instanceof ReturnNode && ret.expr && variable(ret.expr) === reg) ||
+    someAst(
+      result.value,
+      (n) => n instanceof VarRefExpr && arch.sameRegister(n.name, reg),
+    )
+  ) return;
+  const sub = insts.find((i) => i.addr === restore.addrRange[1]);
+  const jump = insts.find((i) => i.addr === branch.addrRange[0]);
+  if (
+    !sub || sub.mnemonic !== "sub" || sub.endAddr !== jump?.addr ||
+    jump.mnemonic !== "jne" || jump.jump !== failure.addrRange[0] ||
+    !(sub.expr instanceof AssignExpression &&
+      sub.expr.dst instanceof RegisterExpression &&
+      sub.expr.dst.register.name === reg &&
+      sub.expr.src instanceof BinaryOpExpression && sub.expr.src.op === "-" &&
+      sub.expr.src.left instanceof RegisterExpression &&
+      sub.expr.src.left.register.name === reg &&
+      tlsGuard(sub.expr.src.right))
+  ) return;
+  for (let i = 0; i + 2 < stmts.length - 3; i++) {
+    const [load, save, clear] = stmts.slice(i, i + 3);
+    if (!(save instanceof AssignmentNode) || variable(save.target) !== slot) {
+      continue;
+    }
+    const read = insts.find((inst) => inst.addr === load.addrRange[0]);
+    if (
+      !(load instanceof AssignmentNode && variable(load.target) === reg &&
+        load.value instanceof MemExpr && variable(save.value) === reg &&
+        clear instanceof AssignmentNode && variable(clear.target) === reg &&
+        clear.value instanceof ConstExpr && clear.value.value === 0 &&
+        read?.mnemonic === "mov" && read.expr instanceof AssignExpression &&
+        tlsGuard(read.expr.src))
+    ) return;
+    stmts.splice(-3, 3, result, ret);
+    stmts.splice(i, 2);
+    return;
+  }
+}
+
 /** Fold a complete compiler stack protector only in the simplified source view. */
-export function foldStackProtector(stmts: AstNode[], arch: ArchModel): void {
+export function foldStackProtector(
+  stmts: AstNode[],
+  arch: ArchModel,
+  insts: IRInstruction[] = [],
+): void {
+  foldTlsProtector(stmts, arch, insts);
   const at = stmts.length - 5;
   if (at < 4) return;
   const restore = stmts[at], branch = stmts[at + 3], failure = stmts[at + 4];

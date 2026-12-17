@@ -913,7 +913,7 @@ export class Structurer {
         (name) => this.callArgRecovery.archModel().isRegister(name),
       );
       if (!customFrame && /^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
-        foldStackProtector(reduced, arch);
+        foldStackProtector(reduced, arch, this.currentInsts);
       }
     }
     this.astFixup.pruneUnusedDeclarations(reduced);
