@@ -665,6 +665,19 @@ ${pad}}`;
     const targetName = type?.name;
     const target = parseCTypeShape(targetName);
     const source = parseCTypeShape(node.typeInfo?.name);
+    // A W-register write truncates to 32 bits. When the destination
+    // consumes precisely that width, its signedness determines the literal.
+    if (
+      node instanceof CastExpr && node.registerTruncation &&
+      node.expr instanceof ConstExpr &&
+      source?.scalar?.category === "integer" &&
+      source.scalar.bits === 32 && !source.pointerDepth &&
+      target?.scalar?.category === "integer" && target.scalar.bits === 32 &&
+      !target.pointerDepth && typeof node.expr.value !== "string" &&
+      exactInteger(node.expr.value) === 0xffffffffn
+    ) {
+      return this.integerLiteral(node.expr, type)!;
+    }
     if (
       targetName && source?.pointerDepth && !target?.pointerDepth &&
       target?.scalar?.category === "integer"

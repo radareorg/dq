@@ -3,6 +3,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  CastExpr,
   ConditionalExpr,
   ConstExpr,
   ExprStmtNode,
@@ -115,6 +116,25 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
     code.includes("4294967295") || !code.includes("signed_value = -1;") ||
     !code.includes("return -1;") || (code.match(/UT32_MAX/g) || []).length !== 3
   ) throw Error(code);
+  const word = new CastExpr(r, TypeInfo.integer(32, false), max());
+  word.registerTruncation = true;
+  fn.body.statements = [new ReturnNode(r, word)];
+  for (const casts of [true, false]) {
+    GlobalConfig.set("casts", casts);
+    for (
+      const [type, literal] of [["int", "-1"], ["uint32_t", "UT32_MAX"], [
+        "int64_t",
+        "UT32_MAX",
+      ]]
+    ) {
+      fn.signature.returnType = { name: type };
+      const value = generator.generateFunction(fn);
+      if (
+        !value.includes(literal) ||
+        type === "int64_t" && value.includes("return -1;")
+      ) throw Error(value);
+    }
+  }
   console.log(
     `PASS ${generator.constructor.name}: signed all-ones is -1 and bitwise masks use UT32_MAX`,
   );
