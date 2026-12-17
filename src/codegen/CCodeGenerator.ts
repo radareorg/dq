@@ -605,7 +605,12 @@ ${pad}}`;
         }
         if (
           [8, 16, 32, 64].includes(bits) &&
-          (!n.expr.typeInfo?.isPointer || n.expr.address)
+          (!n.expr.typeInfo?.isPointer || n.expr.address ||
+            n.expr instanceof BinaryExpr && n.expr.op === "+" &&
+              n.expr.left instanceof VarRefExpr &&
+              this.hasIntegerStorage(n.expr.left) &&
+              n.expr.right instanceof VarRefExpr &&
+              this.hasIntegerStorage(n.expr.right))
         ) {
           const elementType = n.typeInfo?.name === "float" ||
               n.typeInfo?.name === "double"
@@ -665,7 +670,10 @@ ${pad}}`;
       target?.scalar?.category === "integer"
     ) {
       const value = this.generateExpression(node, indent);
-      return this.showCasts()
+      const stackArray = node instanceof UnaryExpr && node.op === "&" &&
+        node.operand instanceof VarRefExpr &&
+        this.storageTypes.get(node.operand.name)?.isArray;
+      return this.showCasts() || stackArray
         ? targetName === "uintptr_t"
           ? `(uintptr_t)${value}`
           : `(${targetName})(uintptr_t)${value}`

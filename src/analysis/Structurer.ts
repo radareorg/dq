@@ -68,6 +68,7 @@ import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 import { Logger } from "../utils/Logger.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import { foldStackProtector } from "../structurer/StackProtector.ts";
+import { recoverStackArrays } from "../structurer/StackArrays.ts";
 import { structureDalvikExceptions } from "../semantics/DalvikExceptions.ts";
 
 // Import extracted helper modules
@@ -910,6 +911,9 @@ export class Structurer {
       this.callArgRecovery.archModel(),
     );
     this.trace("canonicalizeRegisterWidths", reduced);
+    if (!customFrame && /^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
+      recoverStackArrays(reduced);
+    }
     this.astFixup.ensureRegisterDeclarations(
       reduced,
       new Set(sig.parameters.map((param) => param.name)),

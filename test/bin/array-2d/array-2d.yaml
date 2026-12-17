@@ -9,3 +9,7 @@ checks:
   - lacks: "1431655766"
   - has: "argc % 3"
     on: darwin-arm64
+  - matches: 'uint32_t \w+\[9\];'
+    on: darwin-arm64
+  - count: { matches: '\*\(\(uint32_t \*\)', min: 2 }
+    on: darwin-arm64
