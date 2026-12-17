@@ -2329,3 +2329,50 @@ const flag = (name: string, v: number) =>
     branch("x0", 16, 8, false, true).length === 9,
   );
 }
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: ["fp", "lr", "sp"].map((name, i) => ({
+      name,
+      size: 64,
+      offset: i * 64,
+      type_str: "gpr",
+    })),
+    alias_info: [{ role_str: "BP", reg: "fp" }, { role_str: "LR", reg: "lr" }, {
+      role_str: "SP",
+      reg: "sp",
+    }],
+  });
+  const r: [number, number] = [4, 8];
+  const v = (s: string) => new VarRefExpr(r, s);
+  const fpSave = new AssignmentNode(r, v("saved_fp"), v("fp"));
+  const lrSave = new AssignmentNode(r, v("saved_lr"), v("lr"));
+  const setup = new AssignmentNode(
+    [8, 12],
+    v("fp"),
+    new BinaryExpr(r, BinaryOperator.Add, v("sp"), new ConstExpr(r, 48)),
+  );
+  const loop = new LoopNode(
+    [12, 20],
+    LoopType.DoWhile,
+    undefined,
+    v("again"),
+    undefined,
+    new BlockNode(r, [new GotoNode([16, 20], 24)]),
+  );
+  const keep = (tail: AstNode) =>
+    new PrologueEpilogueFilter(arch).filter([fpSave, lrSave, setup, loop, tail])
+      .includes(setup);
+  assert(
+    "nested goto does not keep an unobserved saved frame",
+    !keep(new ReturnNode([24, 28], v("n"))),
+  );
+  assert(
+    "a frame read keeps its setup",
+    keep(new ReturnNode([24, 28], v("fp"))),
+  );
+  assert(
+    "a backward edge to the save keeps its setup",
+    keep(new GotoNode([24, 28], 4)),
+  );
+}

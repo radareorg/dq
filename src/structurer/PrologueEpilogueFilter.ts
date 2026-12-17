@@ -100,7 +100,8 @@ export class PrologueEpilogueFilter {
             !(this.arch.usesStackArguments() &&
               this.arch.isReturnRegister(name)) &&
             !containsObservableEffect(a.value) &&
-            !this.registerReadBeforeRewrite(stmts, i + 1, name)
+            (this.unobservedFrameSetup(stmts, i, name, a.value) ||
+              !this.registerReadBeforeRewrite(stmts, i + 1, name))
           ) {
             continue;
           }
@@ -130,6 +131,41 @@ export class PrologueEpilogueFilter {
     }
 
     return filtered;
+  }
+
+  // A nested goto can make general liveness inconclusive. For a paired
+  // frame save followed by FP = SP + offset, the incoming FP save is
+  // the only allowed read. Keep the setup on any edge back to the save.
+  private unobservedFrameSetup(
+    stmts: AstNode[],
+    index: number,
+    name: string,
+    value: AstNode,
+  ): boolean {
+    if (!this.arch.isFramePointer(name) || !(value instanceof BinaryExpr)) {
+      return false;
+    }
+    const address = constantByteAddress(value);
+    const fp = stmts[index - 2], lr = stmts[index - 1];
+    if (
+      !address || !this.arch.isStackPointer(address.base.name) ||
+      !(fp instanceof AssignmentNode && fp.value instanceof VarRefExpr) ||
+      !(lr instanceof AssignmentNode && lr.value instanceof VarRefExpr) ||
+      !this.arch.sameRegister(fp.value.name, name) ||
+      !this.arch.isLinkRegister(lr.value.name) ||
+      fp.addrRange[0] !== lr.addrRange[0] ||
+      fp.addrRange[1] !== stmts[index].addrRange[0]
+    ) return false;
+    const rest = stmts.slice(index + 1);
+    const reads = new Set<string>();
+    this.collectReadNames(rest, reads);
+    return ![...this.arch.overlappingRegisters(name)].some((reg) =>
+      reads.has(reg)
+    ) &&
+      !someAst(
+        rest,
+        (node) => node instanceof GotoNode && node.target <= fp.addrRange[0],
+      );
   }
 
   // Shrink wrapping moves the frame record into just the branch that
