@@ -4,6 +4,10 @@ import {
   ExprStmtNode,
   FunctionNode,
 } from "../src/ast/HighLevelAST.ts";
+import {
+  GoCodeGenerator,
+  GoSourceFile,
+} from "../src/codegen/GoCodeGenerator.ts";
 import { TypeKind } from "../src/ir/IRTypes.ts";
 import { createRenderer, SourceRenderer } from "../src/codegen/Renderers.ts";
 import type { Radare2Client } from "../src/r2/Radare2Client.ts";
@@ -98,6 +102,23 @@ check(
   ) {
     throw Error("Unexpected Go recompilation header");
   }
+}
+{
+  const file = new GoSourceFile();
+  const generator = new GoCodeGenerator(true, true);
+  file.append(generator, sample("main.first"));
+  file.append(generator, sample("main.second", "strings.Compare"));
+  file.append(generator, sample("main.third", "fmt.Println"));
+  file.append(generator, sample("main.last", "strings.Compare"));
+  const text = file.render();
+  if (
+    !text.startsWith(
+      'package main\n\nimport "fmt"\nimport "strings"\n\nfunc first(',
+    ) ||
+    text.match(/package main/g)?.length !== 1 ||
+    text.match(/import "/g)?.length !== 2 ||
+    !text.includes("func last(")
+  ) throw Error("Bad Go file header\n" + text);
 }
 check("swift", sample("sample"), "import Foundation");
 check("vala", sample("sample"), "using GLib;");

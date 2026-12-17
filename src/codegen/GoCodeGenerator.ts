@@ -43,26 +43,59 @@ import {
   goSymbolName,
 } from "../semantics/GoTypes.ts";
 
+function goHeader(pkg: string, imports: ReadonlySet<string>) {
+  return [
+    pkg ? `package ${goIdentifier(pkg)}` : "",
+    [...imports].sort().map((path) => `import "${path}"`).join("\n"),
+  ].filter(Boolean).join("\n\n");
+}
+
+// Go imports belong to the whole file and must precede every declaration.
+// Buffer rendered declarations, not the IR and AST of every selected function.
+export class GoSourceFile {
+  private sections: {
+    pkg: string;
+    imports: Set<string>;
+    functions: string[];
+  }[] = [];
+
+  append(generator: GoCodeGenerator, fn: FunctionNode) {
+    const pkg = generator.packageFor(fn);
+    let section = this.sections.at(-1);
+    if (!section || section.pkg !== pkg) {
+      section = { pkg, imports: new Set(), functions: [] };
+      this.sections.push(section);
+    }
+    section.functions.push(generator.generateFunction(fn));
+    for (const path of generator.imports) section.imports.add(path);
+  }
+
+  render() {
+    return this.sections.map(({ pkg, imports, functions }) =>
+      goHeader(pkg, imports) + "\n\n" + functions.join("\n")
+    ).join("\n");
+  }
+}
+
 /** Go syntax over the shared AST. Unresolved runtime/machine effects stay explicit. */
 export class GoCodeGenerator implements CodeGenerator {
   private packageName = "";
-  private imports = new Set<string>();
+  readonly imports = new Set<string>();
   private returnType = "int64";
   private returnTypes: string[] = [];
   private types = new Map<string, string>();
   private reserved = new Set<string>();
   constructor(private humanizeSymbols = true, readonly recompile = false) {}
-  generatePreamble(fn: FunctionNode): string {
+  packageFor(fn: FunctionNode): string {
     const name = goSymbolName(fn.name).split("/").at(-1)!;
-    const pkg = name.includes(".")
+    return name.includes(".")
       ? name.split(".")[0]
       : this.recompile
       ? "main"
       : "";
-    return [
-      pkg ? `package ${goIdentifier(pkg)}` : "",
-      [...this.imports].sort().map((path) => `import "${path}"`).join("\n"),
-    ].filter(Boolean).join("\n\n");
+  }
+  generatePreamble(fn: FunctionNode): string {
+    return goHeader(this.packageFor(fn), this.imports);
   }
   private sourceType(raw?: string): string {
     const type = goSourceType(raw);

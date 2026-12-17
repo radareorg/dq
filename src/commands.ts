@@ -1,4 +1,5 @@
 import { type RenderOptions, SourceRenderer } from "./codegen/Renderers.ts";
+import { GoCodeGenerator, GoSourceFile } from "./codegen/GoCodeGenerator.ts";
 import type { RenderedSource } from "./codegen/codegen.ts";
 import type { R2Pipe } from "./r2pipe.ts";
 import { Radare2Client } from "./r2/Radare2Client.ts";
@@ -26,13 +27,13 @@ interface DecompilerOptions extends RenderOptions {
  */
 function runDecompiler(
   options: DecompilerOptions,
-  r2 = new Radare2Client(),
+  r2Client = new Radare2Client(),
 ): void {
   const sourceLanguage = (GlobalConfig.getString("lang") || "C").toLowerCase();
   // Honor REFLOW_DEBUG environment via r2 "%" helper
   // If set to 1/true/debug, enable debug logs; if set to a level, use it
   try {
-    const envDbg = r2.getVar?.("REFLOW_DEBUG");
+    const envDbg = r2Client.getVar?.("REFLOW_DEBUG");
     if (envDbg) {
       const val = String(envDbg).trim().toLowerCase();
       let level = "debug";
@@ -52,12 +53,20 @@ function runDecompiler(
   // Set logger level from config (default silences debug unless explicitly enabled)
   const dbg = GlobalConfig.getString("debug") || "info";
   Logger.setLevel(dbg);
-  const engine = new Decompiler(r2, sourceLanguage);
+  const engine = new Decompiler(r2Client, sourceLanguage);
   const results = options.targetAddrs !== undefined
     ? engine.decompileMany(options.targetAddrs, options.script?.hooks)
     : engine.decompileAll(options.script?.hooks);
   const output = new SourceRenderer(options);
-  for (const result of results) decompileOne(result, r2, options, output);
+  const goFile =
+    sourceLanguage === "go" && GlobalConfig.getBoolean("recompile") &&
+      (options.targetAddrs?.length ?? 0) > 1
+      ? new GoSourceFile()
+      : undefined;
+  for (const result of results) {
+    decompileOne(result, r2Client, options, output, goFile);
+  }
+  if (goFile) r2.log(goFile.render());
 }
 
 /** Render and optionally export a completed engine result. */
@@ -66,6 +75,7 @@ function decompileOne(
   r2Client: Radare2Client,
   options: DecompilerOptions,
   output: SourceRenderer,
+  goFile?: GoSourceFile,
 ): void {
   const {
     ir: irFn,
@@ -83,6 +93,11 @@ function decompileOne(
     : lang !== "json" && lang !== "sexp";
   if (!custom || sourceOutput) {
     for (const diagnostic of diagnostics) r2.log(diagnostic);
+  }
+  if (goFile && codegen instanceof GoCodeGenerator) {
+    goFile.append(codegen, astFn);
+    exportIfEnabled(result, r2Client, shouldExport);
+    return;
   }
   const rendered: RenderedSource = custom ?? output.render(
     codegen,
