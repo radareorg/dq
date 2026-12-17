@@ -42,6 +42,20 @@ const filter = new PrologueEpilogueFilter();
 
 {
   const range: [number, number] = [0x1000, 0x1004];
+  const call = new CallExpr(range, "print_value", []);
+  const statements: AstNode[] = [
+    new AssignmentNode(range, new VarRefExpr(range, "swap"), call),
+  ];
+  filter.eliminateDeadCode(statements);
+  assert(
+    "dropping an unread exchange temporary still evaluates its call once",
+    statements.length === 1 && statements[0] instanceof ExprStmtNode &&
+      statements[0].expr === call,
+  );
+}
+
+{
+  const range: [number, number] = [0x1000, 0x1004];
   const arch = ArchModel.fromRegisterProfile({
     reg_info: [{ name: "s14", size: 32, offset: 0, type_str: "fpu" }],
   });

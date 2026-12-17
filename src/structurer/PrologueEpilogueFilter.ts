@@ -2904,6 +2904,14 @@ export class PrologueEpilogueFilter {
         const value = isDecl
           ? (stmt as VariableDeclNode).initializer
           : (stmt as AssignmentNode).value;
+        // An xchg can save the result of a call into ESIL's temporary.
+        // When the other register is restored the temporary is unread,
+        // but the call itself must still execute.
+        if (name === "swap" && value instanceof CallExpr) {
+          list[i] = new ExprStmtNode(stmt.addrRange, value);
+          changed = true;
+          continue;
+        }
         // Keep calls: they may have side effects even if the result dies.
         if (value && containsObservableEffect(value)) continue;
         // Only remove clearly-redundant dead writes: bare decls,
