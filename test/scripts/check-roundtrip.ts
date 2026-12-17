@@ -216,13 +216,15 @@ async function roundtrip(
     targets?: string;
     // A separate translation unit exercises recovered library functions.
     driver?: string[];
+    // Include the emitted C definitions directly in the test driver.
+    cDriver?: string;
   } = {},
 ) {
   const lang = options.language ?? "c";
   const source = `${out}/${name}.${lang}`;
   const entry = lang === "go" ? "main.main" : "main";
   const targets = options.targets?.split(" ") ?? [];
-  if (!options.driver) targets.push(entry);
+  if (!options.driver && !options.cDriver) targets.push(entry);
   if (!targets.length) throw Error(`${name}: no functions selected`);
   const command = options.targets
     ? `pdql ${targets.join(" ")}`
@@ -261,7 +263,9 @@ async function roundtrip(
   const flags = lang === "swift"
     ? [...swiftFlags, "-warnings-as-errors"]
     : [lang === "cpp" ? "-std=c++17" : "-std=c11", "-Wall", "-Werror"];
-  const files = [source, ...options.driver ?? []];
+  const files = options.cDriver
+    ? ["-DREBUILT", "-include", source, options.cDriver]
+    : [source, ...options.driver ?? []];
   if (lang === "go") await run(go, ["vet", "-unsafeptr", ...files]);
   for (const opt of optimizations) {
     const suffix = opt === "default" ? "-default" : opt.replaceAll(" ", "");
@@ -406,6 +410,38 @@ for (
 }
 
 const sources = `${root}bin/roundtrip`;
+if (languages.includes("c") && host === "darwin-arm64") {
+  const cDriver = `${sources}/integer-driver.c`;
+  for (const opt of ["-O0", "-O2"]) {
+    const name = "integer-leaves" + opt;
+    const binary = `${out}/${name}-original`;
+    await run(cc, [
+      "-std=c11",
+      opt,
+      "-include",
+      `${sources}/integer-leaves.c`,
+      cDriver,
+      "-o",
+      binary,
+    ]);
+    const targets = await addresses(binary, [
+      "cancel",
+      "consecutive",
+      "separated",
+      "limit",
+      "distance",
+      "pack",
+      "grade",
+      "halves",
+      "eighths",
+      "digits",
+    ]);
+    await roundtrip(name, binary, await nativeRuns(binary, [[]]), {
+      targets,
+      cDriver,
+    });
+  }
+}
 for (const language of ["c", "swift"] as const) {
   if (!languages.includes(language)) continue;
   const name = `crackme-${language}`;

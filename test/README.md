@@ -42,6 +42,10 @@ functions, dense switches, fallthrough, `memset` and `memcpy`, mixed `printf`
 arguments, structs passed by value and by pointer, and a nested struct used
 alongside a stack array. The switch and buffer tests exercise every value of
 `argc & 7`. The struct cases use debug information for field layouts.
+On Darwin ARM64 the suite also compiles ten C functions at `-O0` and `-O2`
+and compares their rebuilt results on 1,024 inputs per build. They cover
+dead arithmetic, cancelling operations, reachable and impossible branches,
+signed comparisons, byte loads, division and a string scan.
 Only trusted repository fixtures are executed.
 
 C++ tests cover a complete greeting, two overloads and a mutable counter.
