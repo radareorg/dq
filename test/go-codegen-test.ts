@@ -6,11 +6,13 @@ import {
   goSymbolName,
 } from "../src/semantics/GoTypes.ts";
 import {
+  AbiProjectionExpr,
   AssignmentNode,
   BinaryExpr,
   BlockNode,
   BreakNode,
   CallExpr,
+  CastExpr,
   ConditionalExpr,
   ConstExpr,
   ContinueNode,
@@ -56,6 +58,27 @@ assert(
   "Go renderer is selectable",
   createRenderer("go", {} as any) instanceof GoCodeGenerator,
 );
+for (const kind of ["slice", "string"] as const) {
+  const expr = new AbiProjectionExpr(
+    r,
+    new VarRefExpr(r, "data"),
+    0,
+    kind,
+    undefined,
+    kind,
+  );
+  const cast = new CastExpr(r, { name: "*byte" }, expr);
+  const projection = kind === "slice" ? "SliceData" : "StringData";
+  assert(
+    `Go ${kind} pointers stay live across pointer casts`,
+    gen.generateExpression(cast) ===
+      `(*byte)(unsafe.Pointer(unsafe.${projection}(data)))`,
+  );
+  assert(
+    `Go ${kind} address words retain their numeric representation`,
+    gen.generateExpression(expr).startsWith("uint64(uintptr("),
+  );
+}
 const fn = new FunctionNode(
   r,
   "main.sample",

@@ -368,6 +368,35 @@ export class GoCodeGenerator implements CodeGenerator {
     ) return `${expected}(${text})`;
     return text;
   }
+  private dataPointer(n: AbiProjectionExpr): string | undefined {
+    if (n.word !== 0) return;
+    if (n.representation === "slice") {
+      return `unsafe.SliceData(${this.generateExpression(n.value)})`;
+    }
+    if (n.representation === "string") {
+      const value = this.generateExpression(n.value);
+      const text = n.sourceType === "string" ? value : `string(${value})`;
+      return `unsafe.StringData(${text})`;
+    }
+    if (n.representation === "box") {
+      return `&${this.generateExpression(n.value)}`;
+    }
+  }
+
+  private unsafePointer(expr: ExprNode) {
+    this.imports.add("unsafe");
+    // A data word used directly as a pointer must stay visible to the GC.
+    // Only numeric consumers need the uintptr representation.
+    const data = expr instanceof AbiProjectionExpr
+      ? this.dataPointer(expr)
+      : undefined;
+    if (data) return `unsafe.Pointer(${data})`;
+    const value = this.generateExpression(expr);
+    return `unsafe.Pointer(${
+      this.type(expr)?.startsWith("*") ? value : `uintptr(${value})`
+    })`;
+  }
+
   generateExpression(node: ExprNode): string {
     switch (node.kind) {
       case AstKind.Const: {
@@ -464,13 +493,9 @@ export class GoCodeGenerator implements CodeGenerator {
       }
       case AstKind.Deref: {
         const n = node as MemExpr;
-        this.imports.add("unsafe");
-        const pointer = this.type(n.expr)?.startsWith("*")
-          ? this.generateExpression(n.expr)
-          : `uintptr(${this.generateExpression(n.expr)})`;
-        return `*(*${
-          this.sourceType(n.typeInfo?.name)
-        })(unsafe.Pointer(${pointer}))`;
+        return `*(*${this.sourceType(n.typeInfo?.name)})(${
+          this.unsafePointer(n.expr)
+        })`;
       }
       case AstKind.Call: {
         const n = node as CallExpr;
@@ -505,11 +530,7 @@ export class GoCodeGenerator implements CodeGenerator {
           if (n.expr instanceof ConstExpr && n.expr.value === 0) {
             return `(${type})(nil)`;
           }
-          const value = this.generateExpression(n.expr);
-          this.imports.add("unsafe");
-          return `(${type})(unsafe.Pointer(${
-            this.type(n.expr)?.startsWith("*") ? value : `uintptr(${value})`
-          }))`;
+          return `(${type})(${this.unsafePointer(n.expr)})`;
         }
         return this.type(n.expr) === type
           ? this.generateExpression(n.expr)
@@ -565,8 +586,13 @@ export class GoCodeGenerator implements CodeGenerator {
         }}`;
       }
       case AstKind.AbiProjection: {
-        const n = node as AbiProjectionExpr,
-          value = this.generateExpression(n.value);
+        const n = node as AbiProjectionExpr;
+        const data = this.dataPointer(n);
+        if (data) {
+          this.imports.add("unsafe");
+          return `uint64(uintptr(unsafe.Pointer(${data})))`;
+        }
+        const value = this.generateExpression(n.value);
         if (n.word !== 0 && n.representation === "string") {
           return `uint64(len(${value}))`;
         }
@@ -574,16 +600,6 @@ export class GoCodeGenerator implements CodeGenerator {
           return `uint64(${n.word === 1 ? "len" : "cap"}(${value}))`;
         }
         this.imports.add("unsafe");
-        if (n.representation === "string") {
-          const text = n.sourceType === "string" ? value : `string(${value})`;
-          return `uint64(uintptr(unsafe.Pointer(unsafe.StringData(${text}))))`;
-        }
-        if (n.representation === "slice") {
-          return `uint64(uintptr(unsafe.Pointer(unsafe.SliceData(${value}))))`;
-        }
-        if (n.representation === "box") {
-          return `uint64(uintptr(unsafe.Pointer(&${value})))`;
-        }
         return `uint64((*[2]uintptr)(unsafe.Pointer(&${value}))[${n.word}])`;
       }
       default:
