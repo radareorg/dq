@@ -237,6 +237,11 @@ assert(
       fact.expression.dispatchAddrs?.has(branch.addr) === true &&
       fact.joinBlock?.addr === 0x200 && !fact.regionTargets.has(0x200),
   );
+  jump.mnemonic = "notrack";
+  assert(
+    "a CET notrack jump retains the verified table index",
+    buildFunctionFacts(fn).switches[0]?.expression.register === "rdi",
+  );
   limit.value = 6;
   assert(
     "a mismatched bound preserves the guard and dispatch arithmetic",

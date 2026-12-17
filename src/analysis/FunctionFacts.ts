@@ -524,7 +524,10 @@ function guardedTableIndex(
     isLoadMnemonic(load.mnemonic) &&
     matches(add.operands[1], target.name) &&
     matches(add.operands[2], load.operands[0].name);
-  const relativeOffset = dispatch.mnemonic === "jmp" &&
+  // CET-enabled x86 builds prefix the indirect jump with NOTRACK. The
+  // caller already verified its jump opcode and the matching bounds check.
+  const relativeOffset =
+    (dispatch.mnemonic === "jmp" || dispatch.mnemonic === "notrack") &&
     load.mnemonic === "movsxd" && memory.scale === 4 &&
     matches(load.operands[0], target.name) &&
     matches(add.operands[1], memory.base.name);
