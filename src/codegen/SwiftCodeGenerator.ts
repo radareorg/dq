@@ -41,6 +41,7 @@ import {
   type SwiftMemberCall,
 } from "../semantics/SwiftInterop.ts";
 import { swiftSourceType } from "../semantics/SwiftTypes.ts";
+import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import {
   swiftMetadataAccessorType,
   swiftMetadataCacheType,
@@ -71,7 +72,24 @@ export class SwiftCodeGenerator implements CodeGenerator {
   private returnIsOptionalBool = false;
 
   /** When true (default), clean demangled Swift symbol names. */
-  constructor(private humanizeSymbols = true) {}
+  constructor(
+    private humanizeSymbols = true,
+    readonly recompile = false,
+    private mangledName?: (address: number) => string | undefined,
+  ) {}
+
+  private module?: string;
+
+  /** A module qualifies a symbol in the binary but is not part of the
+   * declaration or of a call to another free function in the same file. */
+  private freeFunction(addr: number | undefined) {
+    if (!this.recompile || addr === undefined) return;
+    const info = swiftSymbolInfo(this.mangledName?.(addr));
+    if (
+      info?.kind === "function" && !info.owner && info.path.length === 2 &&
+      /^[a-zA-Z_]\w*$/.test(info.path[1])
+    ) return info;
+  }
 
   generatePreamble(): string {
     return "import Foundation";
@@ -86,11 +104,19 @@ export class SwiftCodeGenerator implements CodeGenerator {
     this.metadataVars.clear();
     this.witnessVars.clear();
     this.witnessFunctions.clear();
+    const free = this.freeFunction(fn.addrRange[0]);
+    this.module = free?.path[0];
+    const entry = this.recompile && fn.name === "main" &&
+      sig.parameters.length === 2 && sig.parameters[0].name === "argc" &&
+      sig.parameters[1].name === "argv" &&
+      sig.parameters[1].type.name === "char **";
     const params = sig.parameters.filter((p) =>
       !fn.receiver || p.storage !== fn.receiver.storage
     )
       .map((p) =>
-        p.name === "..."
+        entry && p.name === "argv"
+          ? "_ argv: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>"
+          : p.name === "..."
           ? `_ ${variadicParameterName(fn)}: CVarArg...`
           : `${p.label === p.name ? "" : `${p.label ?? "_"} `}${p.name}: ${
             swiftSourceType(p.type.name)
@@ -103,7 +129,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
     this.returnIsBool = ret === "Bool";
     this.returnIsOptionalBool = ret === "Bool?";
     const retSuffix = ret === "Void" ? "" : ` -> ${ret}`;
-    const name = this.symbolName(fn.name);
+    const name = free?.path[1] ?? this.symbolName(fn.name);
     // A demangled member keeps its owner as an extension even without an
     // instance receiver (static methods, struct methods with exploded self).
     const owner = fn.receiver?.owner ??
@@ -154,6 +180,11 @@ export class SwiftCodeGenerator implements CodeGenerator {
     }
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;
+    if (entry) {
+      const call = "main(CommandLine.argc, CommandLine.unsafeArgv)";
+      if (ret === "Int32") out += `\nexit(${call})\n`;
+      else if (ret === "Never" || ret === "Void") out += `\n${call}\n`;
+    }
     return owner
       ? `extension ${owner} {\n${
         out.trimEnd().split("\n").map((
@@ -330,6 +361,20 @@ export class SwiftCodeGenerator implements CodeGenerator {
         if (this.returnIsBool && n.expr && n.expr.kind === AstKind.Const) {
           const v = (n.expr as ConstExpr).value;
           if (v === 0 || v === 1) return `${pad}return ${v === 1}`;
+        }
+        // A logical shift of the high bit returns 0 or 1. Swift's UInt64(x)
+        // traps on negative Int, so spell the signed test directly.
+        if (
+          this.recompile && this.returnIsBool && n.expr instanceof BinaryExpr &&
+          n.expr.op === ">>" && n.expr.left instanceof CastExpr &&
+          n.expr.right instanceof ConstExpr &&
+          Number(n.expr.right.value) === 63 &&
+          swiftSourceType(n.expr.left.toType.name) === "UInt64" &&
+          /^(Int|Int64)$/.test(n.expr.left.expr.typeInfo?.name ?? "")
+        ) {
+          return `${pad}return ${
+            this.generateExpression(n.expr.left.expr)
+          } < 0`;
         }
         // Optional<Bool> uses the byte's spare value 2 for nil.
         if (
@@ -637,7 +682,12 @@ export class SwiftCodeGenerator implements CodeGenerator {
           : n.floatCompareBits === 32
           ? "float"
           : undefined;
-        return `(${this.loadedValue(n.left, type)} ${n.op} ${
+        const op =
+          this.recompile && !n.floating && n.integer?.overflow === "wrap" &&
+            ["+", "-", "*"].includes(n.op)
+            ? "&" + n.op
+            : n.op;
+        return `(${this.loadedValue(n.left, type)} ${op} ${
           this.loadedValue(n.right, type)
         })`;
       }
@@ -654,6 +704,18 @@ export class SwiftCodeGenerator implements CodeGenerator {
         }
         const memberCall = lowerObjectiveCMessageToSwift(n);
         if (memberCall) return this.generateMemberCall(memberCall);
+        const free = this.freeFunction(n.targetAddr);
+        if (
+          free && free.path[0] === this.module &&
+          free.params.length === n.args.length
+        ) {
+          const args = n.args.map((a, i) => {
+            const label = free.labels[i];
+            return (label && label !== "_" ? label + ": " : "") +
+              this.generateExpression(a);
+          });
+          return `${free.path[1]}(${args.join(", ")})`;
+        }
         const args = n.args
           .map((a) => this.generateExpression(a))
           .join(", ");

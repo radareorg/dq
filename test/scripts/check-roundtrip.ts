@@ -4,6 +4,9 @@ const root = new URL("../", import.meta.url).pathname;
 const out = `${root}.out/roundtrip`;
 const plugin = Deno.env.get("PLUGIN") || `${root}../r2dq.r2.js`;
 const cc = Deno.env.get("CC") || "cc";
+const cxx = Deno.env.get("CXX") || "c++";
+const swiftc = Deno.env.get("SWIFTC") || "swiftc";
+const swiftFlags = ["-module-cache-path", `${out}/swift-modules`];
 const r2 = Deno.env.get("R2") || "r2";
 const arch = Deno.build.arch === "aarch64"
   ? "arm64"
@@ -67,7 +70,9 @@ async function run(command: string, args: string[], program = false) {
   const result = await new Deno.Command(command, {
     args,
     stdin: "null",
-    signal: AbortSignal.timeout(program ? 3000 : 30000),
+    signal: AbortSignal.timeout(
+      program ? 3000 : command === swiftc ? 120000 : 30000,
+    ),
   }).output();
   if (result.signal || (!program && !result.success)) {
     throw Error(
@@ -108,15 +113,67 @@ async function checkProgram(path: string, runs: Run[]) {
   }
 }
 
+type Language = "c" | "cpp" | "swift";
+const languages = Deno.args.length ? Deno.args : ["c", "cpp", "swift"];
+for (const language of languages) {
+  if (!["c", "cpp", "swift"].includes(language)) {
+    throw Error(`Unknown language ${language}`);
+  }
+}
+
+// Use the original mangled symbols to disambiguate overloads and methods.
+// Only numeric addresses from the symbol table enter the pdql command.
+async function addresses(binary: string, names: string[]) {
+  const result = await run(r2, [
+    "-NN",
+    "-e",
+    "scr.color=0",
+    "-qc",
+    "isj",
+    binary,
+  ]);
+  const symbols: { name: string; vaddr: number; is_imported: boolean }[] = JSON
+    .parse(decoder.decode(result.stdout));
+  return names.map((name) => {
+    const matches = symbols.filter((s) =>
+      !s.is_imported &&
+      (s.name === name || s.name === "_" + name)
+    );
+    if (matches.length !== 1 || !Number.isSafeInteger(matches[0].vaddr)) {
+      throw Error(`${binary}: expected one definition of ${name}`);
+    }
+    return "0x" + matches[0].vaddr.toString(16);
+  }).join(" ");
+}
+
+async function nativeRuns(binary: string, inputs: string[][]) {
+  const runs: Run[] = [];
+  for (const args of inputs) {
+    runs.push({ args, expected: await run(binary, args, true) });
+  }
+  return runs;
+}
+
 let programs = 0, executions = 0;
 async function roundtrip(
   name: string,
   binary: string,
   runs: Run[],
-  options: { tailCalls?: boolean; targets?: string } = {},
+  options: {
+    language?: Language;
+    tailCalls?: boolean;
+    targets?: string;
+    // A separate translation unit exercises recovered library functions.
+    driver?: string[];
+  } = {},
 ) {
-  const source = `${out}/${name}.c`;
-  const command = options.targets ? `pdql ${options.targets} main` : "pdq main";
+  const lang = options.language ?? "c";
+  const source = `${out}/${name}.${lang}`;
+  const targets = [options.targets, options.driver ? "" : "main"].filter(
+    Boolean,
+  );
+  if (!targets.length) throw Error(`${name}: no functions selected`);
+  const command = options.targets ? `pdql ${targets.join(" ")}` : "pdq main";
   const result = await run(r2, [
     "-NN",
     "-e",
@@ -127,18 +184,22 @@ async function roundtrip(
     "-i",
     plugin,
     "-qc",
-    `aaa;pdqe.export=false > /dev/null;pdqe.recompile=true > /dev/null;${command}`,
+    `aaa;pdqe.export=false > /dev/null;pdqe.lang=${lang} > /dev/null;pdqe.recompile=true > /dev/null;${command}`,
     binary,
   ]);
   await Deno.writeFile(source, result.stdout);
-  for (const opt of ["-O0", "-O2"]) {
+  const optimizations = lang === "swift" ? ["-Onone", "-O"] : ["-O0", "-O2"];
+  const compiler = lang === "swift" ? swiftc : lang === "cpp" ? cxx : cc;
+  const flags = lang === "swift"
+    ? [...swiftFlags, "-warnings-as-errors"]
+    : [lang === "cpp" ? "-std=c++17" : "-std=c11", "-Wall", "-Werror"];
+  for (const opt of optimizations) {
     const executable = `${out}/${name}${opt}`;
-    await run(cc, [
-      "-std=c11",
-      "-Wall",
-      "-Werror",
+    await run(compiler, [
+      ...flags,
       opt,
       source,
+      ...options.driver ?? [],
       "-o",
       executable,
     ]);
@@ -146,11 +207,11 @@ async function roundtrip(
     executions += runs.length;
   }
   programs++;
-  console.log(`PASS ${name} (-O0, -O2)`);
+  console.log(`PASS ${name} (${optimizations.join(", ")})`);
 }
 
 await Deno.mkdir(out, { recursive: true });
-for (const fixture of fixtures) {
+for (const fixture of languages.includes("c") ? fixtures : []) {
   const { name, binary, tailCalls } = fixture;
   const prefix = `${root}bin/${name}/${binary}`;
   const platforms = fixture.platforms ?? ["darwin-arm64", "linux-x64"];
@@ -260,16 +321,122 @@ for (
     },
   ]
 ) {
+  if (!languages.includes("c")) break;
   const { source, flags, inputs, targets } = program;
   const name = program.name ?? source.split("/").at(-1)!.replace(/\.c$/, "");
   const original = `${out}/${name}-original`;
   await run(cc, ["-std=c11", ...flags, `${root}bin/${source}`, "-o", original]);
-  const runs: Run[] = [];
-  for (const args of inputs) {
-    runs.push({ args, expected: await run(original, args, true) });
+  await roundtrip(name, original, await nativeRuns(original, inputs), {
+    targets,
+  });
+}
+
+const sources = `${root}bin/roundtrip`;
+if (languages.includes("cpp")) {
+  for (const name of ["hello", "overloads", "counter"]) {
+    const original = `${out}/cpp-${name}-original`;
+    const methods = name === "counter";
+    const driver = `${sources}/counter-main.cpp`;
+    const flags = methods
+      ? ["-O0", "-g", "-fno-inline"]
+      : ["-O1", "-fno-optimize-sibling-calls"];
+    await run(cxx, [
+      "-std=c++17",
+      ...flags,
+      `${sources}/${name}.cpp`,
+      ...methods ? [driver] : [],
+      "-o",
+      original,
+    ]);
+    const targets = methods
+      ? await addresses(original, [
+        "_ZN7Counter7advanceEv",
+        "_ZNK7Counter3getEv",
+      ])
+      : name === "overloads"
+      ? await addresses(original, ["_Z5scorei", "_Z5scoreii"])
+      : undefined;
+    const runs = await nativeRuns(
+      original,
+      name === "hello" ? [[]] : [[], ["a"], ["a", "b", "c"]],
+    );
+    await roundtrip("cpp-" + name, original, runs, {
+      language: "cpp",
+      targets,
+      driver: methods
+        ? ["-include", `${sources}/counter.hpp`, driver]
+        : undefined,
+    });
   }
-  await roundtrip(name, original, runs, { targets });
+}
+
+if (languages.includes("swift")) {
+  // This committed Mach-O input also exercises Swift recovery on Linux.
+  const basics = `${root}bin/swift/swift-basics-darwin-arm64`;
+  const driver = `${out}/main.swift`;
+  await Deno.writeTextFile(
+    driver,
+    "print(classify(Int(CommandLine.arguments[1])!))\n",
+  );
+  await roundtrip(
+    "swift-classify",
+    basics,
+    [-1, 0, 1, 9, 10].map((n) => ({
+      args: [String(n)],
+      expected: {
+        code: 0,
+        stderr: new Uint8Array(),
+        stdout: encoder.encode(
+          n === 0 ? "zero\n" : n > 0 && n < 10 ? "small\n" : "big\n",
+        ),
+      },
+    })),
+    {
+      language: "swift",
+      targets: await addresses(basics, ["$s6basics8classifyySSSiF"]),
+      driver: [driver],
+    },
+  );
+  if (host === "darwin-arm64") {
+    const values = `${out}/swift-values-original`;
+    const main = `${sources}/main.swift`;
+    await run(swiftc, [
+      ...swiftFlags,
+      "-O",
+      "-g",
+      "-module-name",
+      "RoundTrip",
+      `${sources}/values.swift`,
+      main,
+      "-o",
+      values,
+    ]);
+    const inputs = [
+      "-9223372036854775808",
+      "-7",
+      "0",
+      "1",
+      "23",
+      "9223372036854775807",
+    ];
+    await roundtrip(
+      "swift-values",
+      values,
+      await nativeRuns(values, inputs.map((n) => [n])),
+      {
+        language: "swift",
+        driver: [main],
+        targets: await addresses(values, [
+          "$s9RoundTrip6tripleyS2iF",
+          "$s9RoundTrip5scoreyS2iF",
+          "$s9RoundTrip8negativeySbSiF",
+          "$s9RoundTrip8greetingySSSbF",
+          "$s9RoundTrip5applyyS2i_S2iXEtF",
+        ]),
+      },
+    );
+  }
 }
 console.log(
-  `PASS ${programs} C roundtrips, ${executions} rebuilt program runs`,
+  `PASS ${programs} roundtrips, ${executions} rebuilt program runs`,
 );

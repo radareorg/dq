@@ -2,7 +2,8 @@
 #
 #   make test                  run unit + integration tests
 #   make unit                  unit tests only (test/*-test.ts)
-#   make roundtrip             compile and run complete recovered C programs
+#   make roundtrip             recompile and run recovered C, C++ and Swift
+#   make roundtrip ROUNDTRIP=swift  run just the Swift roundtrips
 #   make vala-runtime          compile/run recovered Vala (Darwin arm64 + valac)
 #   make integration           integration tests only (test/bin/*/*.yaml)
 #   make integration FILTER=x  run specs whose name contains x
@@ -17,6 +18,8 @@
 
 DENO ?= deno
 R2 ?= r2
+SWIFTC ?= swiftc
+ROUNDTRIP ?=
 PLUGIN ?= ../r2dq.r2.js
 # CI tracks radare2 master; keep the local minimum in sync with its environment.
 R2_MIN_VERSION ?= 6.2.7
@@ -28,7 +31,7 @@ test: check-r2 unit integration script-types roundtrip loop-state-runtime divisi
 
 .PHONY: roundtrip
 roundtrip: check-r2
-	@R2="$(R2)" CC="$(CC)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-roundtrip.ts
+	@R2="$(R2)" CC="$(CC)" CXX="$(CXX)" SWIFTC="$(SWIFTC)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-roundtrip.ts $(ROUNDTRIP)
 
 attributes-runtime: check-r2
 	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-function-attributes.ts

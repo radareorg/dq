@@ -15,16 +15,18 @@ The suite includes three kinds of tests.
 - **Runtime tests** compile and run recovered code, including complete C
   programs. They run as part of `make test`.
 
-## C roundtrips
+## Recompilation roundtrips
 
 Run `make test-roundtrip` from the repository root to build the plugin and run
-just these tests. Use `make test-roundtrip CC=gcc` to choose another C compiler.
+just these tests. Use `make test-roundtrip ROUNDTRIP="cpp swift"` to select
+languages (`c`, `cpp`, `swift`). Override `CC`, `CXX` or `SWIFTC` to choose compilers.
 After building the plugin you can also run `make roundtrip` from `test/`.
 
 [check-roundtrip.ts](scripts/check-roundtrip.ts) redirects the output of
 `pdq main` or `pdql` with `pdqe.recompile=true` to `.out/roundtrip/`. It
-compiles the emitted file unchanged with `-std=c11 -Wall -Werror` at
-`-O0` and `-O2`, and runs both executables with a three-second timeout.
+compiles the emitted file unchanged as C11 or C++17 at `-O0` and `-O2`,
+or as Swift at `-Onone` and `-O`. Warnings fail the build. Each executable
+has a three-second timeout.
 The directory keeps the C files and executables for inspection.
 
 The suite decompiles both Mach-O and ELF inputs on each host. It checks the
@@ -39,6 +41,14 @@ arguments, structs passed by value and by pointer, and a nested struct used
 alongside a stack array. The switch and buffer tests exercise every value of
 `argc & 7`. The struct cases use debug information for field layouts.
 Only trusted repository fixtures are executed.
+
+C++ tests cover a complete greeting, two overloads and a mutable counter.
+The counter methods compile against the same header and test driver as the
+original. Swift tests run a classifier recovered from a checked-in Mach-O on
+every host. On macOS ARM64, a second fixture compares Swift functions for
+wrapping arithmetic, signed comparisons, Unicode strings and a closure with
+the original over inputs including `Int.min` and `Int.max`. The driver supplies
+the same inputs to both implementations.
 
 To add a checked-in binary, add a `fixtures` entry with its filename stem,
 arguments and expected output and status. For a source-only program, add its

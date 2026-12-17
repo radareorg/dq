@@ -49,8 +49,9 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
   constructor(
     humanizeSymbols = true,
     private resolver?: CPlusPlusFunctionResolver,
+    recompile = false,
   ) {
-    super(humanizeSymbols);
+    super(humanizeSymbols, recompile);
   }
 
   override generatePreamble(): string {

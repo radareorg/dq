@@ -45,11 +45,8 @@ export class SourceRenderer {
     fn: FunctionNode,
     locations = false,
   ): RenderedSource {
-    const recompile = generator instanceof CCodeGenerator
-      ? generator.recompile
-      : undefined;
     const includes = this.includes ??
-      (!!recompile || GlobalConfig.getBoolean("includes") === true);
+      (generator.recompile || GlobalConfig.getBoolean("includes") === true);
     const source: RenderedSource = generator instanceof CCodeGenerator
       ? generator.renderFunction(fn, locations, includes)
       : locations
@@ -57,7 +54,9 @@ export class SourceRenderer {
       : { code: generator.generateFunction(fn) };
     if (!includes) return source;
     const preamble = generator.generatePreamble?.(fn) ?? "";
-    const layouts = recompile?.structLayouts?.();
+    const layouts = generator instanceof CCodeGenerator && generator.recompile
+      ? generator.structLayouts?.()
+      : undefined;
     const records = layouts?.size
       ? cStructDeclarations(fn, layouts, this.emittedStructs)
       : "";
@@ -99,13 +98,17 @@ const RENDERERS: Record<
   c: (humanize, client) =>
     new CCodeGenerator(
       humanize,
-      GlobalConfig.getBoolean("recompile")
-        ? { structLayouts: client.getStructLayouts?.bind(client) }
-        : undefined,
+      GlobalConfig.getBoolean("recompile"),
+      client.getStructLayouts?.bind(client),
     ),
   objc: (humanize) => new ObjectiveCCodeGenerator(humanize),
   python: () => new PythonCodeGenerator(),
-  swift: (humanize) => new SwiftCodeGenerator(humanize),
+  swift: (humanize, client) =>
+    new SwiftCodeGenerator(
+      humanize,
+      GlobalConfig.getBoolean("recompile"),
+      client.getMangledName?.bind(client),
+    ),
   go: (humanize) => new GoCodeGenerator(humanize),
   rust: (humanize) => new RustCodeGenerator(humanize),
   dart: (humanize, client) =>
@@ -132,6 +135,7 @@ const RENDERERS: Record<
         (addr !== undefined
           ? client.getCPlusPlusFunctionAt(addr)
           : undefined) ?? client.findCPlusPlusFunction(name),
+      GlobalConfig.getBoolean("recompile"),
     ),
   vala: (humanize, _client, bindings) =>
     new ValaCodeGenerator(bindings, humanize),

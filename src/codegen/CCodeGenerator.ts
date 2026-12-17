@@ -79,7 +79,7 @@ export class CCodeGenerator implements CodeGenerator {
   );
 
   protected showCasts(): boolean {
-    return !!this.recompile || GlobalConfig.getBoolean("casts") === true;
+    return this.recompile || GlobalConfig.getBoolean("casts") === true;
   }
   private storageTypes = new Map<string, TypeMetadata>();
   protected currentReturnType?: TypeMetadata;
@@ -93,7 +93,8 @@ export class CCodeGenerator implements CodeGenerator {
   /** When true, clean demangled Swift/C++ names; else strip + sanitize. */
   constructor(
     private humanizeSymbols = false,
-    readonly recompile?: { structLayouts?: () => StructLayouts },
+    readonly recompile = false,
+    readonly structLayouts?: () => StructLayouts,
   ) {}
 
   private standardHeaders = false;
