@@ -328,6 +328,25 @@ export class CCodeGenerator implements CodeGenerator {
       }
       case AstKind.Assignment: {
         const n = node as AssignmentNode;
+        const rhs = n.value;
+        // Only plain, typed increments. Machine-width arithmetic may need
+        // casts or masks that would be lost in a compound assignment.
+        if (
+          n.target instanceof VarRefExpr && rhs instanceof BinaryExpr &&
+          !rhs.integer && !rhs.address && !rhs.floating && !rhs.wrapsInteger &&
+          (rhs.op === BinaryOperator.Add || rhs.op === BinaryOperator.Sub) &&
+          rhs.left instanceof VarRefExpr && rhs.left.name === n.target.name &&
+          rhs.right instanceof ConstExpr &&
+          typeof rhs.right.value === "number" &&
+          Number.isSafeInteger(rhs.right.value) && rhs.right.value > 0 &&
+          /^uint(?:8_t \*|32_t|64_t)$/.test(
+            this.storageTypes.get(n.target.name)?.name ?? "",
+          )
+        ) {
+          return `${pad}${
+            this.generateExpression(n.target, indentLevel)
+          } ${rhs.op}= ${this.generateExpression(rhs.right, indentLevel)};`;
+        }
         return `${pad}${this.generateExpression(n.target, indentLevel)} = ${
           this.generateValue(
             n.value,

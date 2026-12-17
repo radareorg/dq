@@ -1,3 +1,4 @@
+import { recoverByteSwapLoops } from "../passes/ByteSwapLoop.ts";
 import { recoverReadOnlyTables } from "../passes/ReadOnlyTablePass.ts";
 import { simplifyIntegerLocals } from "../passes/IntegerCleanup.ts";
 import { recoverCheckedCallResults } from "../semantics/CheckedCallResult.ts";
@@ -320,6 +321,7 @@ function transformFunction(
     lang === "c" && !unlifted && GlobalConfig.getBoolean("deadcode") !== false
   ) {
     simplifyIntegerLocals(astFn, (name) => structurer.isRegister(name));
+    recoverByteSwapLoops(astFn, irFn, arch);
   }
   // With types known, rewrite raw pointer derefs into struct-field/array
   // access (`*(p + 4)` -> `p->y`, `*(a + 8)` -> `a[2]`).
