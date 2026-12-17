@@ -488,6 +488,16 @@ export class CallSiteAnalyzer {
 
     const snapshotArgs = this.recoverSnapshotArgs(callInst, idx, argRegNames);
     const scannedArgs = this.recoverScannedArgs(callInst, idx, argRegNames);
+    // On SysV the format can be a constant in the snapshot while the
+    // following argument is a previous call result only the scan resolved.
+    if (
+      this.ctx.callArgRecovery.recompile &&
+      this.ctx.callArgRecovery.archModel().passesVarargsInRegisters() &&
+      this.printfFormatIndex(callInst) === 0 &&
+      snapshotArgs.args.length === 1 &&
+      snapshotArgs.args[0] instanceof ConstExpr &&
+      scannedArgs.args[1] instanceof CallExpr
+    ) scannedArgs.args[0] = snapshotArgs.args[0];
     const recovered = this.chooseRecoveredArgs(
       callInst,
       snapshotArgs,
@@ -1545,6 +1555,10 @@ export class CallSiteAnalyzer {
       return;
     }
 
+    if (
+      this.ctx.callArgRecovery.recompile &&
+      this.ctx.callArgRecovery.archModel().passesVarargsInRegisters()
+    ) return;
     const secondArg = this.recoverSecondArgFromLocals(callIdx);
     if (secondArg) {
       args.push(secondArg.arg);
