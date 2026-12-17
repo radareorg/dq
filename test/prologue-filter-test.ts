@@ -2248,3 +2248,57 @@ const flag = (name: string, v: number) =>
     );
   }
 }
+
+// A shrink-wrapped arm64 call saves and restores FP/LR on one path only.
+{
+  const r: [number, number] = [8, 12];
+  const ref = (name: string) => new VarRefExpr(r, name);
+  const stack = (offset: number) =>
+    new BinaryExpr(
+      r,
+      BinaryOperator.Add,
+      ref("sp"),
+      new ConstExpr(r, offset),
+    );
+  const slot = (offset: number) =>
+    new MemExpr(r, stack(offset), TypeInfo.integer(64));
+  function branch(
+    arg = "x0",
+    pop = 16,
+    restore = 8,
+    preserve = false,
+    syscall = false,
+  ) {
+    const call = new CallExpr(r, "release", [ref(arg)]);
+    if (syscall) call.callKind = "syscall";
+    const list = [
+      new AssignmentNode(r, ref("sp"), stack(-16)),
+      new AssignmentNode(r, slot(0), ref("fp")),
+      new AssignmentNode(r, slot(8), ref("lr")),
+      new AssignmentNode(r, ref("fp"), ref("sp")),
+      new ExprStmtNode(r, call),
+      new AssignmentNode([16, 20], ref("fp"), slot(0)),
+      new AssignmentNode([16, 20], ref("lr"), slot(restore)),
+      new AssignmentNode([16, 20], ref("sp"), stack(pop)),
+      new ReturnNode(r, new ConstExpr(r, 4)),
+    ];
+    new PrologueEpilogueFilter(undefined, preserve).filter([
+      new IfNode(r, ref("ready"), new BlockNode(r, list)),
+    ]);
+    return list;
+  }
+  const compact = branch();
+  assert(
+    "remove the balanced frame around a conditional call",
+    compact.length === 2 && compact[0] instanceof ExprStmtNode &&
+      compact[1] instanceof ReturnNode,
+  );
+  assert("keep an observable frame", branch("fp").length === 9);
+  assert("keep unbalanced stack adjustments", branch("x0", 8).length === 9);
+  assert("keep an unmatched restore", branch("x0", 16, 0).length === 9);
+  assert("respect custom frames", branch("x0", 16, 8, true).length === 9);
+  assert(
+    "preserve implicit syscall inputs",
+    branch("x0", 16, 8, false, true).length === 9,
+  );
+}

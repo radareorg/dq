@@ -38,6 +38,7 @@ import {
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
+import { constantByteAddress } from "../semantics/MemoryAddress.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { isObjectiveCARCNoiseCall } from "../semantics/ObjectiveCRuntime.ts";
 import { isSwiftRuntimeNoiseCall } from "../semantics/SwiftRuntime.ts";
@@ -79,6 +80,11 @@ export class PrologueEpilogueFilter {
       stmts,
       (node) => node instanceof CallExpr && node.callKind === "syscall",
     );
+    if (!hasSyscall) {
+      forEachStatementList(stmts, (list) => {
+        if (list !== stmts) this.removeBranchFrame(list);
+      });
+    }
     for (let i = 0; i < stmts.length; i++) {
       const s = stmts[i];
 
@@ -124,6 +130,71 @@ export class PrologueEpilogueFilter {
     }
 
     return filtered;
+  }
+
+  // Shrink wrapping moves the frame record into just the branch that
+  // calls out. Require matching paired saves and restores around a body
+  // that cannot observe the frame. Never filter arbitrary nested stores.
+  private removeBranchFrame(list: AstNode[]): void {
+    if (list.length < 8 || !(list.at(-1) instanceof ReturnNode)) return;
+    const [push, saveFp, saveLr, setup] = list;
+    const [loadFp, loadLr, pop, ret] = list.slice(-4);
+    if (
+      !(setup instanceof AssignmentNode) ||
+      !(setup.target instanceof VarRefExpr) ||
+      !this.arch.isFramePointer(setup.target.name) ||
+      !(setup.value instanceof VarRefExpr) ||
+      !this.arch.isStackPointer(setup.value.name) ||
+      !(saveLr instanceof AssignmentNode) ||
+      !(saveLr.value instanceof VarRefExpr) ||
+      !this.arch.isLinkRegister(saveLr.value.name)
+    ) return;
+    const sp = setup.value.name, fp = setup.target.name, lr = saveLr.value.name;
+    const adjust = (n: AstNode, offset: number) => {
+      if (
+        !(n instanceof AssignmentNode) || !(n.target instanceof VarRefExpr) ||
+        n.target.name !== sp || !(n.value instanceof BinaryExpr)
+      ) return false;
+      const addr = constantByteAddress(n.value);
+      return addr?.base.name === sp && addr.offset === offset;
+    };
+    const transfer = (
+      n: AstNode,
+      pair: AstNode,
+      reg: string,
+      offset: number,
+      save: boolean,
+    ) => {
+      if (
+        !(n instanceof AssignmentNode) || n.addrRange[0] !== pair.addrRange[0]
+      ) return false;
+      const value = save ? n.value : n.target;
+      const slot = save ? n.target : n.value;
+      if (
+        !(value instanceof VarRefExpr) || value.name !== reg ||
+        !(slot instanceof MemExpr) || slot.hardwareRegister ||
+        slot.typeInfo?.size !== 64
+      ) return false;
+      const addr = constantByteAddress(slot.expr);
+      return addr?.base.name === sp && addr.offset === offset;
+    };
+    if (
+      !adjust(push, -16) || !adjust(pop, 16) ||
+      !transfer(saveFp, push, fp, 0, true) ||
+      !transfer(saveLr, push, lr, 8, true) ||
+      !transfer(loadFp, pop, fp, 0, false) ||
+      !transfer(loadLr, pop, lr, 8, false)
+    ) return;
+    const body = list.slice(4, -4);
+    if (
+      someAst([...body, ret], (n) =>
+        n instanceof GotoNode ||
+        n instanceof LabelNode || n instanceof ReturnNode && n !== ret ||
+        n instanceof VarRefExpr &&
+          (this.arch.isStackBase(n.name) || this.arch.isLinkRegister(n.name)))
+    ) return;
+    list.splice(-4, 3);
+    list.splice(0, 4);
   }
 
   /** Late ESIL value substitution can expose frame saves after filter() ran. */
