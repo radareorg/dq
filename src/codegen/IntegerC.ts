@@ -195,12 +195,25 @@ export class IntegerC {
     // inner cast truncates to the source width and signs it back up.
     if (operation === "sext") {
       const width = this.constantNumber(expression.right);
-      if (width !== undefined && width > 0 && width < bits &&
-        (width & (width - 1)) === 0) {
+      if (
+        width !== undefined && width > 0 && width < bits &&
+        (width & (width - 1)) === 0
+      ) {
         return this.cast(
           this.type(bits),
           this.cast(this.type(width, true), left),
         );
+      }
+    }
+    // A positive signed divisor cannot trap on zero or INT_MIN / -1.
+    if (
+      operation === "smod" && period === bits &&
+      [8, 16, 32, 64].includes(bits) &&
+      expression.right instanceof ConstExpr
+    ) {
+      const divisor = this.constantNumber(expression.right);
+      if (divisor !== undefined && divisor > 0 && divisor < 2 ** (bits - 1)) {
+        return this.cast(u, "(" + this.cast(s, left) + " % " + divisor + ")");
       }
     }
     // Unsigned modulo by a power-of-two constant is a bitmask.

@@ -2,6 +2,7 @@ import { armFloatLoad, recoverScalarFloat } from "../semantics/ScalarFloat.ts";
 import { recoverFloatReturn } from "../semantics/FloatReturn.ts";
 import { recoverVoidReturn } from "../semantics/VoidReturn.ts";
 import { arm64ScalarFloatEsil } from "../semantics/Arm64FloatEsil.ts";
+import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
 import { registerInputs } from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
@@ -947,6 +948,11 @@ export class IRBuilder {
       );
     }
     this.postProcessIR(fn);
+    if (arm64 && /^(?:c|cpp|c\+\+|cxx)$/i.test(this.sourceLanguage)) {
+      for (const block of fn.basicBlocks.values()) {
+        recoverArm64Remainders(block.instructions);
+      }
+    }
     if (fn.attributes.thunk) {
       const last = [...fn.basicBlocks.values()].at(-1)?.instructions.at(-1);
       // A variadic wrapper forwards an unknown register/stack tail. A C/Swift
