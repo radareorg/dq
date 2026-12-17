@@ -41,6 +41,7 @@ import { XtensaHardwareLoops } from "../semantics/XtensaLoops.ts";
 
 import type {
   AnalyzedSignature,
+  FunctionCFG,
   FunctionInfo,
   InstructionInfo,
   Radare2Interface,
@@ -503,7 +504,7 @@ export class IRBuilder {
       !interrupt &&
       !fn.attributes.variadic
     ) {
-      this.extendArgsFromEsilInputs(fn, addr);
+      this.extendArgsFromEsilInputs(fn, addr, rawCfg);
     }
     if (
       this.sourceLanguage === "swift" &&
@@ -1553,7 +1554,11 @@ export class IRBuilder {
     });
   }
 
-  private extendArgsFromEsilInputs(fn: IRFunction, addr: number): void {
+  private extendArgsFromEsilInputs(
+    fn: IRFunction,
+    addr: number,
+    cfg?: FunctionCFG,
+  ): void {
     // Stack ABIs (notably i386 cdecl) expose general-purpose registers in the
     // A0/A1 profile roles even though parameters live on the stack.  Treating
     // those register reads as missing parameters invents arguments such as
@@ -1586,6 +1591,26 @@ export class IRBuilder {
       );
       if (!isInput || (isNoise && !isRead)) break;
       used++;
+    }
+    // aeafj can report ecx as an input even when the first mov writes
+    // rcx and only a later instruction reads ecx. For fully lifted x86
+    // leaves, verify trailing guesses across overlapping register views.
+    // Never remove parameters from a signature or close a positional gap.
+    const block = cfg?.blocks[0];
+    if (
+      used > fn.args.length && this.sourceLanguage === "c" &&
+      this.arch.isRegister("rax") && cfg?.blocks.length === 1 &&
+      block?.addr === addr && block.ops.at(-1)?.type === "ret" &&
+      block.ops.every((op) => op.esil && !op.type?.includes("call"))
+    ) {
+      const observed = registerInputs(cfg, addr, this.arch);
+      while (used > fn.args.length) {
+        const reg = argRegs[used - 1];
+        if (
+          observed.has(reg) || !access?.W?.includes(reg) || inputs.includes(reg)
+        ) break;
+        used--;
+      }
     }
     // Swift integer and FP banks advance independently. Count occupied
     // integer slots, including the tail of a typed multiword parameter.

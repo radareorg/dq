@@ -201,6 +201,58 @@ assert(
   phantomInput.args.length === 1,
 );
 
+{
+  const x86: any = new IRBuilder({
+    ...stubR2,
+    getEsilFunctionAccess: () => ({
+      I: ["edi", "esi", "edx", "ecx"],
+      R: ["edi", "esi", "edx", "ecx"],
+      W: ["rdx", "rcx"],
+    }),
+  }, "c");
+  const args = ["rdi", "rsi", "rdx", "rcx"];
+  x86.arch = ArchModel.fromRegisterProfile({
+    alias_info: args.map((reg, i) => ({ role_str: "A" + i, reg })),
+    reg_info: [...args, "rax"].flatMap((reg, i) => [
+      { name: reg, size: 64, offset: 64 * i, type_str: "gpr" },
+      {
+        name: "e" + reg.slice(1),
+        size: 32,
+        offset: 64 * i,
+        type_str: "gpr",
+        parent: reg,
+      },
+    ]),
+  });
+  const count = (first: string) => {
+    const leaf = new IRFunction("test", 0x4010);
+    leaf.args = args.slice(0, 2).map((ref, i) => ({
+      name: "arg" + (i + 1),
+      ref,
+      type: TypeInfo.integer(32),
+    }));
+    const ops = [first, "edi,rdx,=", "esi,rcx,=", "ecx,edx,+,rax,=", "8,rsp,+="]
+      .map((esil, i) => ({
+        esil,
+        addr: leaf.addr + i,
+        type: i === 4 ? "ret" : "mov",
+      }));
+    x86.extendArgsFromEsilInputs(leaf, leaf.addr, {
+      blocks: [{ addr: leaf.addr, ops, succs: [] }],
+    });
+    return leaf.args.length;
+  };
+  assert(
+    "reads after full-width writes do not add arguments",
+    count("0,rax,=") === 2,
+  );
+  assert(
+    "a real entry read keeps its positional slot",
+    count("ecx,rax,=") === 4,
+  );
+  assert("missing ESIL keeps unverified arguments", count("") === 4);
+}
+
 const swiftBuilder: any = new IRBuilder(stubR2, "swift");
 swiftBuilder.arch = builder.arch;
 stubR2.getEsilFunctionAccess = () => ({
