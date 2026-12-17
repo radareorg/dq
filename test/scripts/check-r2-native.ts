@@ -51,7 +51,7 @@ async function recover(file: string, language: "c" | "cpp", symbols: string[]) {
   if (
     bodies.length !== symbols.length ||
     bodies.some((b) =>
-      !b.includes("return ") || /\b[cnzv]f\b|\bthis\s*=(?!=)/.test(b)
+      !/\breturn(?:;|\s)/.test(b) || /\b[cnzv]f\b|\bthis\s*=(?!=)/.test(b)
     )
   ) throw Error(output);
   return bodies.join("\n");
@@ -89,14 +89,50 @@ try {
     "_r_mem_is_printable",
     "_r_num_minmax_swap",
     "_r_range_overlap",
+    "_r_strbuf_fini",
+    "_r_queue_free",
   ]);
   await execute(
     "c",
     `
 #include <r_util.h>
 #include <assert.h>
+// Check the recovered signatures and record which objects would be freed.
+void _r_queue_free(uint64_t *);
+void _r_strbuf_fini(uint8_t *);
+static void *released[2];
+static int releases;
+static void record_free(void *p) {
+  assert(releases < 2);
+  released[releases++] = p;
+}
+#define free record_free
 ${code}
+#undef free
 int main(void) {
+  _r_queue_free(NULL);
+  _r_strbuf_fini(NULL);
+  assert(!releases);
+  RQueue *q = r_queue_new(3);
+  assert(q);
+  _r_queue_free((uint64_t *)q);
+  assert(releases == 2 && released[0] == q->elems && released[1] == q);
+  r_queue_free(q);
+  for (int weak=0; weak<=1; weak++) {
+    releases = 0;
+    char *data = malloc(8);
+    assert(data);
+    RStrBuf actual = {{'a','b'}, SIZE_MAX-1, data, SIZE_MAX, weak};
+    RStrBuf expected = actual;
+    if (!weak) expected.ptr = malloc(8);
+    r_strbuf_fini(&expected);
+    _r_strbuf_fini((uint8_t *)&actual);
+    assert(releases == !weak && (weak || released[0] == data));
+    assert(actual.ptr == expected.ptr && actual.len == expected.len);
+    assert(actual.ptrlen == expected.ptrlen && actual.weakref == expected.weakref);
+    assert(!memcmp(actual.buf, expected.buf, sizeof(actual.buf)));
+    free(data);
+  }
   RQueue queue = {0};
   RStrBuf buf = {0};
   const uint64_t values[] = {0, 1, 2, UINT32_MAX, 1ULL<<32, INT64_MAX, 1ULL<<63, UINT64_MAX};

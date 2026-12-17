@@ -29,9 +29,10 @@ deno run --allow-read --allow-write --allow-run --allow-env \
 
 The script looks up symbols with `nm` and runs `r2 -NN` so an installed plugin
 cannot take over `pdq`. It enables casts and compiles the recovered code with
-UBSan at `-O0` and `-O2`. Six C functions are checked against direct calls to
-`libr_util`. Three C++ predicates use a two-word model of `ghidra::Address` and
-the comparisons from `address.hh`.
+UBSan at `-O0` and `-O2`. Seven C functions are checked against direct calls to
+`libr_util`. The cleanup tests also record which pointers `r_strbuf_fini` and
+`r_queue_free` release. Three C++ predicates use a two-word model of
+`ghidra::Address` and the comparisons from `address.hh`.
 
 ## Native TypeScript
 
