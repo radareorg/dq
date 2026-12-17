@@ -8,11 +8,53 @@ import {
   type IRFunction,
   IROpcode,
   IRRegister,
+  MemoryExpression,
   RegisterExpression,
   TypeInfo,
   walkIRExpression,
 } from "../ir/IR.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
+
+// In an optimized null check, the load into x0 sets up the argument to a
+// void call. The zero edge skips just that call and rejoins its continuation.
+function guardedPointerLoad(
+  block: IRBasicBlock,
+  index: number,
+  r2: Pick<Radare2Interface, "getFunctionType">,
+): boolean {
+  if (index !== block.instructions.length - 2 || block.successors.size !== 2) {
+    return false;
+  }
+  const [load, branch] = block.instructions.slice(index);
+  const arg = branch.operands[0];
+  const effects = instructionExprs(load);
+  const value = effects[0];
+  if (
+    branch.opcode !== IROpcode.CJmp || branch.mnemonic !== "cbz" ||
+    !(arg instanceof IRRegister) || arg.name !== "x0" ||
+    effects.length !== 1 || !(value instanceof AssignExpression) ||
+    !(value.dst instanceof RegisterExpression) ||
+    value.dst.register.name !== arg.name ||
+    !(value.src instanceof MemoryExpression) || value.src.integer?.bits !== 64
+  ) return false;
+  const successors = [...block.successors];
+  const join = successors.find((s) => s.addr === branch.jump);
+  const fallthrough = successors.find((s) => s.addr === branch.fail);
+  if (
+    !join || !fallthrough || fallthrough === join ||
+    fallthrough.instructions.length !== 1 ||
+    fallthrough.successors.size !== 1 || !fallthrough.successors.has(join)
+  ) return false;
+  const call = fallthrough.instructions[0];
+  if (
+    !call.isCall() || !call.callTarget ||
+    call.callStorage?.argumentRegisters[0] !== arg.name
+  ) return false;
+  // The main walk also checks the call's clobbers and return type.
+  const type = r2.getFunctionType?.(call.callTarget);
+  return type?.ret === "void" && !type.reflowInferredSignature &&
+    type.args?.[0]?.loc === arg.name && /\*/.test(type.args[0].type);
+}
 
 // A shared epilogue may see an untouched argument on the early exit and
 // an undefined result register after a void call on the other path. Walk
@@ -92,7 +134,9 @@ export function recoverVoidReturn(
           },
         });
       }
-      if (writesResult) return;
+      if (
+        writesResult && !(result === "x0" && guardedPointerLoad(block, i, r2))
+      ) return;
     }
     if (block !== fn.entryBlock && !block.predecessors.size) return;
     for (const pred of block.predecessors) pending.push(pred);

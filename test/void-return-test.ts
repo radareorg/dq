@@ -5,8 +5,10 @@ import {
   IRConstant,
   IRFunction,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
   IRRegister,
+  MemoryExpression,
   RegisterExpression,
   TypeInfo,
 } from "../src/ir/IR.ts";
@@ -30,18 +32,18 @@ function write(reg: string, address: number) {
 function cleanup() {
   const fn = new IRFunction("cleanup", 0);
   fn.returnRegister = "x0";
-  fn.addInstruction(new IRInstruction(0, 4, IROpcode.CJmp), 0);
-  fn.addInstruction(write("x0", 4), 4);
-  const call = new IRInstruction(8, 12, IROpcode.Call);
+  fn.addInstruction(new IRInstruction(4, 8, IROpcode.CJmp), 0);
+  fn.addInstruction(write("x0", 8), 8);
+  const call = new IRInstruction(12, 16, IROpcode.Call);
   call.callTarget = "dispose";
-  fn.addInstruction(call, 4);
+  fn.addInstruction(call, 8);
   fn.addInstruction(
-    new IRInstruction(16, 20, IROpcode.Ret, [], undefined, undefined, "ret"),
-    16,
+    new IRInstruction(20, 24, IROpcode.Ret, [], undefined, undefined, "ret"),
+    20,
   );
-  fn.addEdge(0, 4);
-  fn.addEdge(0, 16);
-  fn.addEdge(4, 16);
+  fn.addEdge(0, 8);
+  fn.addEdge(0, 20);
+  fn.addEdge(8, 20);
   return { fn, call };
 }
 
@@ -55,7 +57,10 @@ function check(
   const { fn } = fixture;
   recoverVoidReturn(fn, arch, {
     getFunctionType(name) {
-      if (name === "dispose") return { ret: "void" };
+      if (name === "dispose") {
+        return { ret: "void", args: [{ type: "void *", loc: "x0" }] };
+      }
+      if (name === "notify") return { ret: "void" };
       if (name === "guess") {
         return { ret: "void", reflowInferredSignature: true };
       }
@@ -92,14 +97,61 @@ check(
 for (const reg of ["w0", "d0", "s0"]) {
   check(
     "result after cleanup in " + reg,
-    ({ fn }) => fn.addInstruction(write(reg, 12), 4),
+    ({ fn }) => fn.addInstruction(write(reg, 16), 8),
   );
 }
 check("opaque instruction after cleanup", ({ fn }) => {
-  const unknown = write("x1", 12);
+  const unknown = write("x1", 16);
   unknown.unlifted = ["unknown"];
-  fn.addInstruction(unknown, 4);
+  fn.addInstruction(unknown, 8);
 });
 check("a return without any calls retains identity semantics", ({ fn }) => {
-  fn.basicBlocks.get(4)!.instructions.length = 0;
+  fn.basicBlocks.get(8)!.instructions.length = 0;
+});
+
+function guarded({ fn, call }: ReturnType<typeof cleanup>) {
+  const x0 = new IRRegister("x0", 64);
+  const load = new IRInstruction(
+    0,
+    4,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new RegisterExpression(x0),
+      new MemoryExpression(new IRMemoryRef(x0, 0, undefined, 1, 64)),
+    ),
+  );
+  const branch = new IRInstruction(
+    4,
+    8,
+    IROpcode.CJmp,
+    [x0],
+    undefined,
+    undefined,
+    "cbz",
+  );
+  branch.jump = 20;
+  branch.fail = 8;
+  fn.entryBlock.instructions = [load, branch];
+  call.addr = 8;
+  call.endAddr = 12;
+  fn.basicBlocks.get(8)!.instructions = [call];
+  call.callStorage = { argumentRegisters: ["x0"] };
+  return branch;
+}
+check("a guarded pointer load supplies the cleanup argument", guarded, true);
+check("a test on another register does not guard the result", (fixture) => {
+  guarded(fixture).operands = [new IRRegister("x1", 64)];
+});
+check("a guarded preload needs a pointer parameter", (fixture) => {
+  guarded(fixture);
+  fixture.call.callTarget = "notify";
+});
+check("a guarded preload cannot hide another result", (fixture) => {
+  guarded(fixture);
+  fixture.fn.entryBlock.instructions.unshift(write("d0", 0));
+});
+check("a guarded value call can return a result", (fixture) => {
+  guarded(fixture);
+  fixture.call.callTarget = "value";
 });
