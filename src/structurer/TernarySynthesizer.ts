@@ -51,6 +51,7 @@ export interface TernarySynthesisContext {
   getArgumentIndex?: (regName: string) => number;
   getArgumentName?: (index: number) => string | undefined;
   pointerSizeForRegister?: (regName: string) => number;
+  localType?: (name: string) => TypeInfo | undefined;
 }
 
 interface RecoveredInitializer {
@@ -506,7 +507,26 @@ export class TernarySynthesizer {
         dst instanceof RegisterExpression &&
         dst.register.name === regName
       ) {
-        value = this.mapValueExpr(assign.src, ctx);
+        // A load through a just-reloaded pointer uses that local, not the
+        // register whose definition is about to be consumed by the diamond.
+        const ref = assign.src instanceof MemoryExpression
+          ? assign.src.memref
+          : undefined;
+        if (ctx.localType && ref?.base?.name === regName && value) {
+          const word = this.pointerSize(ref.base);
+          if (
+            !(value instanceof VarRefExpr) ||
+            !ctx.localType(value.name)?.name.match(/\*\s*\*$/) ||
+            ref.index || ref.offset % word !== 0 ||
+            assign.src.integer?.bits !== word * 8 ||
+            !consumedAddrs.has(insts[i - 1].addr)
+          ) return undefined;
+          value = new ArrayAccessExpr(
+            [insts[i].addr, insts[i].endAddr],
+            value,
+            new ConstExpr([0, 0], ref.offset / word),
+          );
+        } else value = this.mapValueExpr(assign.src, ctx);
         consumedAddrs.add(insts[i].addr);
       } else return undefined;
     }

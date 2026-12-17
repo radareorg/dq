@@ -413,7 +413,7 @@ export class Structurer {
     const ternaryDecls = this.ternarySynthesizer.synthesizeFromSlots(
       this.currentInsts,
       this.localVarMap,
-      this.ternaryContext(),
+      this.ternaryContext(functionFacts),
     );
     const ternaryConsumedAddrs = this.ternarySynthesizer
       .consumedInstructionAddrs();
@@ -647,7 +647,7 @@ export class Structurer {
       fnNode.body.statements,
       this.currentInsts,
       this.localVarMap,
-      this.ternaryContext(),
+      this.ternaryContext(functionFacts),
     );
 
     // Drop Swift/ARC runtime-noise calls BEFORE folding call results into
@@ -1463,13 +1463,16 @@ export class Structurer {
     }
   }
 
-  private ternaryContext() {
+  private ternaryContext(facts: FunctionFacts) {
     const params = (this as any).currentFunctionParams as
       | Array<LocatedFunctionParameter<TypeInfo>>
       | undefined;
     const arch = this.callArgRecovery.archModel();
     return {
       arch,
+      localType: this.callArgRecovery.recompile
+        ? (name: string) => this.localType(name, facts)
+        : undefined,
       mapExprFn: (expr: IRExpression) => this.exprMapper.mapExpr(expr),
       mapOperandFn: (op: IROperand) => this.mapConditionOperand(op),
       getArgumentIndex: (regName: string) => {
