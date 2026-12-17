@@ -1,5 +1,6 @@
 import { armFloatLoad, recoverScalarFloat } from "../semantics/ScalarFloat.ts";
 import { recoverFloatReturn } from "../semantics/FloatReturn.ts";
+import { recoverVoidReturn } from "../semantics/VoidReturn.ts";
 import { arm64ScalarFloatEsil } from "../semantics/Arm64FloatEsil.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
 import { registerInputs } from "./RegisterInputs.ts";
@@ -1024,6 +1025,15 @@ export class IRBuilder {
         },
       });
       fn.returnType = writesResult ? undefined : new TypeInfo("void", 0);
+    }
+    if (
+      !managedInstructions && !go &&
+      (!signature?.reflowExactSignature ||
+        signature.reflowCPlusPlusFunction && signature.ret === null) &&
+      !signature?.reflowReturnRegister &&
+      /^(?:c|cpp|c\+\+|cxx)$/i.test(this.sourceLanguage)
+    ) {
+      recoverVoidReturn(fn, this.arch, this.r2);
     }
     walkIR(fn, {
       visitExpression: (expr) => {
