@@ -1559,6 +1559,7 @@ export class InstructionMapper {
         const recovery = new ConditionRecovery(
           this.ctx.currentInsts,
           (op) => this.mapConditionOperand(inst, op),
+          (a, b) => this.ctx.callArgRecovery.sameRegister(a, b),
         );
         return recovery.adjacentEquality(idx, blocks) ??
           recovery.conditionFromConsumer(inst, prev);
@@ -2436,6 +2437,7 @@ export class InstructionMapper {
     const recovery = new ConditionRecovery(
       insts,
       (op) => this.mapConditionOperand(branch, op),
+      (a, b) => this.ctx.callArgRecovery.sameRegister(a, b),
     );
     if (!branch.branchPredicate && !branch.sourceCondition) {
       const chain = recovery.adjacentEquality(

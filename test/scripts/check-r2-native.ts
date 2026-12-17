@@ -169,6 +169,7 @@ try {
     "_r_range_overlap",
     "_r_strbuf_fini",
     "_r_queue_free",
+    "_r_stack_free",
     "_r_mem_zero",
   ], ["void r_mem_zero(void *p, size_t n)"]);
   await execute(
@@ -180,6 +181,14 @@ try {
 void _r_mem_zero(void *, size_t);
 // Check the recovered signatures and record which objects would be freed.
 void _r_queue_free(uint64_t *);
+void _r_stack_free(uint64_t *);
+// Match the raw indirect-call ABI recovered without a callback prototype.
+static int visits;
+static int32_t record_visit(uint64_t value) {
+  assert(value == 10 + visits);
+  visits++;
+  return 0;
+}
 void _r_strbuf_fini(uint8_t *);
 static void *released[2];
 static int releases;
@@ -202,6 +211,22 @@ int main(void) {
   _r_queue_free(NULL);
   _r_strbuf_fini(NULL);
   assert(!releases);
+  _r_stack_free(NULL);
+  for (int top = -1; top < 3; top++) {
+    for (int callback = 0; callback <= 1; callback++) {
+      uint64_t elements[] = {10,11,12};
+      RStack stack = {.elems=(void **)elements, .n_elems=3, .top=top};
+      if (callback) {
+        int32_t (*visit)(uint64_t) = record_visit;
+        memcpy(&stack.free, &visit, sizeof(visit));
+      }
+      releases = visits = 0;
+      _r_stack_free((uint64_t *)&stack);
+      assert(visits == (callback ? top+1 : 0));
+      assert(releases == 2 && released[0] == elements && released[1] == &stack);
+    }
+  }
+  releases = 0;
   RQueue *q = r_queue_new(3);
   assert(q);
   _r_queue_free((uint64_t *)q);

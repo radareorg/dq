@@ -231,4 +231,43 @@ for (const [mnemonic, op] of [["adds", "+"], ["ands", "&"]]) {
   new IRBasicBlock(0x3020).addSuccessor(tail);
   assert("a join can carry different flags", recover() !== "(x8 >= x9)");
 }
+{
+  const ptr = reg("x9"), bound = reg("w9"), i = reg("w8");
+  const field = new IRMemoryRef(ptr, 12, undefined, 1, 32);
+  const read = inst(
+    0x4000,
+    IROpcode.Assign,
+    "ldr",
+    [bound, field],
+    new AssignExpression(
+      new RegisterExpression(bound),
+      new MemoryExpression(field),
+    ),
+  );
+  const compare = inst(
+    0x4004,
+    IROpcode.Sub,
+    "subs",
+    [i, i, bound],
+    new AssignExpression(
+      new RegisterExpression(i),
+      new BinaryOpExpression(
+        "-",
+        new RegisterExpression(i),
+        new RegisterExpression(bound),
+      ),
+    ),
+  );
+  compare.setsFlags = true;
+  const branch = inst(0x4008, IROpcode.CJmp, "b.gt", [
+    new IRConstant(0x4020, 64),
+  ]);
+  const condition = mapperFor([load(0x3ffc, "w8", 4), read, compare, branch])
+    .recoverBranchCondition(branch);
+  assert(
+    "the loaded W view replaces the X base only once",
+    !!condition?.toString().includes("w9") &&
+      condition.integer?.signed === true,
+  );
+}
 console.log("flags-across-memory: all assertions passed");

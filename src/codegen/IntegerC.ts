@@ -164,8 +164,17 @@ export class IntegerC {
         );
         return this.showCasts() ? `(${value})` : value;
       }
-      return `(${cast ? this.cast(s, left) : left} ${op} ${
-        cast ? this.cast(s, right) : right
+      // A raw load renders as uintN_t even in compact mode. Keep the
+      // signed view for comparisons or an empty-stack test becomes >= 0
+      // on an unsigned value, which is always true.
+      const operand = (node: ExprNode, text: string) =>
+        !cast
+          ? text
+          : node instanceof MemExpr
+          ? `(${s})${text}`
+          : this.cast(s, text);
+      return `(${operand(expression.left, left)} ${op} ${
+        operand(expression.right, right)
       })`;
     }
     if (

@@ -64,6 +64,7 @@ function directInverse(condition: AstNode): ExprNode | undefined {
     condition.typeInfo,
   );
   inverse.floatCompareBits = condition.floatCompareBits;
+  inverse.integer = condition.integer;
   return inverse;
 }
 

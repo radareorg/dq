@@ -23,6 +23,7 @@ import {
   TypeInfo,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import {
   conditionCodeToOperator,
   isCompareBranchMnemonic,
@@ -152,6 +153,7 @@ export class ConditionRecovery {
   constructor(
     private insts: IRInstruction[],
     private mapOperandFn: (op: IROperand) => ExprNode,
+    private sameRegister: (a: string, b: string) => boolean = (a, b) => a === b,
   ) {}
 
   branchFactAt(branchIdx: number): BranchConditionFact | undefined {
@@ -307,7 +309,15 @@ export class ConditionRecovery {
     }
     const subOperands = this.resolvedSubtractionOperands(cmp);
     if (subOperands) {
-      return new BinaryExpr(range, op, subOperands[0], subOperands[1]);
+      const result = new BinaryExpr(range, op, subOperands[0], subOperands[1]);
+      if (
+        cmp.expr instanceof AssignExpression &&
+        cmp.expr.dst instanceof RegisterExpression &&
+        /^(?:gt|lt|ge|le|g|l)$/.test(code ?? "")
+      ) {
+        result.integer = integerSemantics(cmp.expr.dst.register.size, true);
+      }
+      return result;
     }
 
     if (
@@ -429,6 +439,13 @@ export class ConditionRecovery {
       }
       const value = inst.expr.src;
       if (value instanceof MemoryExpression) {
+        // ldr w9, [x9, 12] destroys the pointer in x9. Replaying that
+        // address at the comparison would dereference the load result.
+        const { base, index } = value.memref;
+        if (
+          (base && this.sameRegister(base.name, reg.name)) ||
+          (index && this.sameRegister(index.name, reg.name))
+        ) break;
         return this.mapOperandFn(value.memref);
       }
       if (value instanceof ConstantExpression) {
@@ -811,12 +828,14 @@ export class ConditionRecovery {
         : 64;
       // Testing the top bit is a sign test: render it as one.
       if (bit === width - 1) {
-        return new BinaryExpr(
+        const result = new BinaryExpr(
           range,
           normalized === "tbz" ? BinaryOperator.Ge : BinaryOperator.Lt,
           this.mapOperandFn(reg),
           new ConstExpr(range, 0),
         );
+        result.integer = integerSemantics(width, true);
+        return result;
       }
       // 2^bit is only exact as a Number up to bit 52; use the shift form
       // beyond that.
