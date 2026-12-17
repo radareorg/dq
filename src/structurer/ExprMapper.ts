@@ -1167,6 +1167,7 @@ export class ExprMapper {
         offset - start,
         layouts,
         false,
+        readBytes,
       );
     }
     return undefined;

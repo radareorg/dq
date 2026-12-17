@@ -203,6 +203,7 @@ export function structAccess(
   offset: number,
   layouts: StructLayouts,
   arrow: boolean,
+  accessBytes?: number,
 ): ExprNode | undefined {
   const fields = layouts.get(structName);
   if (!fields) return undefined;
@@ -218,10 +219,14 @@ export function structAccess(
     arrow,
   );
   const sub = offset - field.offset;
-  const fieldStruct = pointeeName({ name: field.type + " *" });
+  // A pointer field stores an address. Only embedded objects contain
+  // their subfields at this same address.
+  const fieldStruct = !field.type.includes("*") &&
+    pointeeName({ name: field.type + " *" });
   if (fieldStruct && layouts.has(fieldStruct)) {
-    return structAccess(member, fieldStruct, sub, layouts, false);
+    return structAccess(member, fieldStruct, sub, layouts, false, accessBytes);
   }
+  if (accessBytes && accessBytes !== field.size) return undefined;
   return sub === 0 ? member : undefined;
 }
 
@@ -367,6 +372,9 @@ function convertDeref(
 ): ExprNode | undefined {
   const terms: ExprNode[] = [];
   addTerms(mem.expr, terms);
+  // A pointer's inferred pointee may describe a different access through
+  // this register. Preserve the load/store width from the instruction.
+  const accessBytes = (mem.integer?.bits ?? mem.typeInfo?.size ?? 0) / 8;
 
   // Classify the addends: a typed pointer base, constant byte offset, and at
   // most one (scaled) index term.
@@ -398,7 +406,10 @@ function convertDeref(
       const stackVar = resolveAddressBase(terms[k], list, stmtIdx);
       if (!stackVar) continue;
       const scaled = resolveScaleIndex(terms[1 - k], list, stmtIdx);
-      if (!scaled || !ARRAY_SCALES.has(scaled.scale)) break;
+      if (
+        !scaled || !ARRAY_SCALES.has(scaled.scale) ||
+        accessBytes && accessBytes !== scaled.scale
+      ) break;
       return new ArrayAccessExpr(stackVar.addrRange, stackVar, scaled.index);
     }
   }
@@ -408,10 +419,13 @@ function convertDeref(
   // No index term: direct field (`p->y`) or constant-offset element (`a[2]`).
   if (rest.length === 0) {
     if (layouts.has(pointee)) {
-      return structAccess(base, pointee, offset, layouts, true);
+      return structAccess(base, pointee, offset, layouts, true, accessBytes);
     }
     const eltBytes = SCALAR_BYTES[pointee];
-    if (eltBytes && offset > 0 && offset % eltBytes === 0) {
+    if (
+      eltBytes && (!accessBytes || accessBytes === eltBytes) &&
+      offset > 0 && offset % eltBytes === 0
+    ) {
       return new ArrayAccessExpr(
         base.addrRange,
         base,
@@ -434,9 +448,11 @@ function convertDeref(
     base.typeInfo?.underlyingType,
   );
   if (layouts.has(pointee)) {
-    return structAccess(element, pointee, offset, layouts, false);
+    return structAccess(element, pointee, offset, layouts, false, accessBytes);
   }
-  return offset === 0 ? element : undefined;
+  return offset === 0 && (!accessBytes || accessBytes === eltBytes)
+    ? element
+    : undefined;
 }
 
 /** Rewrite dereferences within one statement's expressions (not nested blocks). */
