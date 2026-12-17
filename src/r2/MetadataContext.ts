@@ -91,6 +91,7 @@ class MetadataCache {
   allocationProbes = 0;
   rawSignatures = new Map<number, AnalyzedSignature | null>();
   binLang?: string;
+  amigaGlobals?: Map<number, string>;
   goFunctions?: Map<number, import("../semantics/Go.ts").GoFunctionFact>;
   goMetadata?: import("../semantics/GoMetadata.ts").GoMetadata | null;
   machOReadOnly?: import("./MachOReadOnly.ts").ReadOnlyRange[];

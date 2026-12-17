@@ -474,7 +474,16 @@ export class CallSiteAnalyzer {
         provenance: ["instruction-operands"],
       };
     }
-    const explicitRegisters = (callInst as any).explicitCallArgRegisters;
+    if (callInst.explicitCallArgs) {
+      return {
+        args: callInst.explicitCallArgs.map((arg) =>
+          this.ctx.exprMapper.mapExpr(arg)
+        ),
+        confidence: "high",
+        provenance: ["instruction-operands"],
+      };
+    }
+    const explicitRegisters = callInst.explicitCallArgRegisters;
     if (Array.isArray(explicitRegisters)) {
       const recovered: RecoveredArgs = {
         args: explicitRegisters.map((register: string) =>

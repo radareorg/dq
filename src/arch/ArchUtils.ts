@@ -456,7 +456,7 @@ export class ArchModel {
     // without enabling native stack-temporary rewriting for VM registers.
     if (this.argRegs.length === 0) return this.stackRegs.size > 0;
     const firstArg = this.argRegs[0];
-    return /^e[a-z]+$/i.test(firstArg);
+    return /^e[a-z]+$/i.test(firstArg) || this.isM68k() && firstArg === "^-";
   }
 
   sameRegister(a: string | undefined, b: string | undefined): boolean {
@@ -570,6 +570,7 @@ export class ArchModel {
     if (!name) return false;
     const canonical = (this.canonicalRegister(name) ?? name).toLowerCase();
     if (this.isBpf()) return /^r[6-9]$/.test(canonical);
+    if (this.isM68k()) return /^(?:d[2-7]|a[2-6])$/.test(canonical);
 
     // AArch64 AAPCS64: x19-x28 are the general-purpose callee-saved bank.
     const arm64 = canonical.match(/^x(\d+)$/);
@@ -618,6 +619,13 @@ export class ArchModel {
   isBpf(): boolean {
     return this.hasRegisterProfile && this.stackRegs.has("r10") &&
       this.primaryReturnRegs.has("r0") && this.argRegs[0] === "r1";
+  }
+
+  isM68k(): boolean {
+    return this.stackRegs.has("a7") && this.programCounterName() === "pc" &&
+      this.registerSizes.get("d0") === 32 &&
+      this.registerSizes.get("d7") === 32 &&
+      this.registerSizes.get("a6") === 32;
   }
 
   getRegisterSizes(): Map<string, number> {

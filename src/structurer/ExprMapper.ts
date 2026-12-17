@@ -411,6 +411,15 @@ export class ExprMapper {
     if (expr instanceof MemoryExpression) {
       // Build an address expression from IRMemoryRef {base, index, scale, offset}
       const mr = expr.memref;
+      if (mr.symbol) {
+        const memory = new MemExpr(
+          range,
+          new ConstExpr(range, mr.offset),
+          this.memoryValueType(mr),
+        );
+        memory.symbol = mr.symbol;
+        return memory;
+      }
       if (mr.addressMask !== undefined || mr.indexSignedBits !== undefined) {
         let address: IRExpression = mr.base
           ? new RegisterExpression(mr.base)
@@ -555,6 +564,13 @@ export class ExprMapper {
     }
     if (expr instanceof UnaryOpExpression) {
       const operand = this.mapExpr(expr.operand);
+      if (expr.op === "*" && expr.integer) {
+        return new MemExpr(
+          range,
+          operand,
+          TypeInfo.integer(expr.integer.bits, expr.integer.signed),
+        );
+      }
       // expr.op is string; cast to UnaryOperator
       return new UnaryExpr(
         range,

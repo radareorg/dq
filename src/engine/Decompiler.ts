@@ -278,7 +278,8 @@ function transformFunction(
   }
   if (
     arch.registerBitWidth("r0") === 32 && arch.isRegister("cpsr") ||
-    arch.registerBitWidth("x0") === 64 && arch.isRegister("d0")
+    arch.isRegister("x0") && arch.registerBitWidth("x0") === 64 &&
+      arch.isRegister("d0")
   ) {
     recoverArmVfpValues(astFn, arch.registerBitWidth("x0") === 64);
   }

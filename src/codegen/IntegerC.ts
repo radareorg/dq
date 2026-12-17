@@ -208,6 +208,11 @@ export class IntegerC {
         width !== undefined && width > 0 && width < bits &&
         (width & (width - 1)) === 0
       ) {
+        // A signed narrowing cast carries the actual operation even in
+        // compact mode. Omitting it can turn an extension into x = x.
+        if (type.signed && type.operandBits === width && width >= 8) {
+          return `(${this.type(width, true)})${this.render(expression.left)}`;
+        }
         return this.cast(
           this.type(bits),
           this.cast(this.type(width, true), left),

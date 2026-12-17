@@ -19,6 +19,7 @@ import {
   returnTargetRegister,
 } from "./RegisterReturns.ts";
 import { liftBpfBranch } from "../semantics/Bpf.ts";
+import { liftM68k } from "../semantics/M68k.ts";
 import {
   isXtensa,
   liftXtensaInstruction,
@@ -949,6 +950,7 @@ export class IRBuilder {
       );
     }
     this.postProcessIR(fn);
+    if (this.arch.isM68k()) liftM68k(fn, cfg, this.r2);
     if (arm64 && /^(?:c|cpp|c\+\+|cxx)$/i.test(this.sourceLanguage)) {
       for (const block of fn.basicBlocks.values()) {
         recoverArm64Remainders(block.instructions);

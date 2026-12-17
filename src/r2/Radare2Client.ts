@@ -833,6 +833,27 @@ export class Radare2Client implements Radare2Interface {
     return this.cache.binLang;
   }
 
+  getAmigaGlobals(): ReadonlyMap<number, string> | undefined {
+    if (this.cache.amigaGlobals) return this.cache.amigaGlobals;
+    const bin = this.cmdJson("ij")?.bin;
+    if (bin?.arch !== "m68k" || bin.bintype !== "hunk") return;
+    // fdj often returns global.0x... even when workbench.r2.js has put
+    // a more specific name at exactly the same address.
+    const globals = new Map<number, string>();
+    const flags = this.cmdJson("fj");
+    for (const flag of Array.isArray(flags) ? flags : []) {
+      if (!Number.isSafeInteger(flag?.addr)) continue;
+      if (flag.size === 4 && /^amiga\.[A-Za-z_]\w*Base$/.test(flag.name)) {
+        globals.set(flag.addr, flag.name.slice(6));
+      } else if (
+        /^global\.0x[\da-f]+$/i.test(flag.name) && !globals.has(flag.addr)
+      ) {
+        globals.set(flag.addr, "global_" + flag.addr.toString(16));
+      }
+    }
+    return this.cache.amigaGlobals = globals;
+  }
+
   /** pclntab is address-bound evidence, including names lost by flag sanitization. */
   getGoFunctionAt(addr: number): GoFunctionFact | undefined {
     if (!this.cache.goFunctions) {

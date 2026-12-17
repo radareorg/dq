@@ -751,6 +751,8 @@ export class CastExpr extends ExprNode {
 /** Memory dereference expression (`*expr`) */
 export class MemExpr extends ExprNode {
   readonly kind = AstKind.Deref;
+  /** Exact name of the storage at this address. */
+  symbol?: string;
   hardwareRegister?: import("../semantics/Hardware.ts").HardwareRegister;
   constructor(
     addrRange: AddrRange,

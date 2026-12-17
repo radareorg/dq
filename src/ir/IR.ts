@@ -62,6 +62,8 @@ export enum IROpcode {
 export type MemorySizeUnit = "bits" | "bytes";
 
 export class IRMemoryRef implements IROperand {
+  /** Exact symbol for this storage location. */
+  symbol?: string;
   hardwareRegister?: import("../semantics/Hardware.ts").HardwareRegister;
   constructor(
     public base?: IRRegister,
@@ -381,6 +383,8 @@ export class IRInstruction {
   bytes?: string;
   displayOperands?: IROperand[];
   explicitCallArgRegisters?: string[];
+  /** Values recovered directly from an instruction sequence at the call. */
+  explicitCallArgs?: IRExpression[];
   operandSource?: "opex" | "text";
   opex?: DecodedOperandDetails;
   condCode?: string;

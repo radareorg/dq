@@ -408,6 +408,9 @@ export interface Radare2Interface {
   /** Loader-reported source language of the binary (`ij` bin.lang). */
   getBinLang?(): string;
 
+  /** Global flags including amiga.* library slots, undefined outside Amiga Hunk input. */
+  getAmigaGlobals?(): ReadonlyMap<number, string> | undefined;
+
   /** Raw bytes at an address, for bytecode payload tables. */
   getGoFunctionAt?(
     addr: number,

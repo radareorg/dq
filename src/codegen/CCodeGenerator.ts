@@ -595,6 +595,7 @@ ${pad}}`;
       }
       case AstKind.Deref: {
         const n = node as MemExpr;
+        if (n.symbol) return n.symbol;
         if (n.hardwareRegister) {
           const h = n.hardwareRegister;
           this.hardwareDefinitions.set(
