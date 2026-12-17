@@ -80,6 +80,50 @@ export function isAutoNamedSlot(name: string): boolean {
  * Handles post-processing fixups on the AST.
  */
 export class AstFixup {
+  // A computed call feeding another call was evaluated before its
+  // arguments were set up. Expose that order when the other operands
+  // are literals, so moving it out cannot reorder reads or side effects.
+  materializeIndirectResults(stmts: AstNode[], parameters: string[]): void {
+    let names: Set<string> | undefined;
+    forEachStatementList(stmts, (list) => {
+      for (let i = 0; i < list.length; i++) {
+        const stmt = list[i];
+        if (
+          !(stmt instanceof ExprStmtNode && stmt.expr instanceof CallExpr) ||
+          stmt.expr.callee || stmt.expr.receiver
+        ) continue;
+        const args = stmt.expr.args;
+        const value = args.find((a) => !(a instanceof ConstExpr));
+        if (
+          !(value instanceof CallExpr) || !value.untypedCallee ||
+          value.typeInfo?.name === "void" || args.filter((a) =>
+              !(a instanceof ConstExpr)
+            ).length !== 1
+        ) continue;
+        if (!names) {
+          names = new Set(parameters);
+          walkAst(stmts, (n) => {
+            if (
+              n instanceof VariableDeclNode || n instanceof VarRefExpr
+            ) names!.add(n.name);
+          });
+        }
+        let name = "call_result";
+        for (let suffix = 2; names.has(name); suffix++) {
+          name = "call_result_" + suffix;
+        }
+        names.add(name);
+        const type = value.typeInfo ?? TypeInfo.integer(32);
+        args[args.indexOf(value)] = new VarRefExpr(value.addrRange, name, type);
+        list.splice(
+          i++,
+          0,
+          new VariableDeclNode(value.addrRange, name, type, value),
+        );
+      }
+    });
+  }
+
   private log = new Logger("AstFixup");
 
   /**

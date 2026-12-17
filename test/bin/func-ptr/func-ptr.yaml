@@ -5,6 +5,13 @@ cflags: [-O1]
 status: ok
 checks:
   - has: "op %d"
+  - lacks: "__reflow_unknown_effect"
+  - has: "argc % 3"
+    on: darwin-arm64
+  - matches: 'return .*\)\(argc, 7\);'
+    on: darwin-arm64
+  - count: { matches: '\)\(argc, 7\)', min: 2, max: 2 }
+    on: darwin-arm64
   - matches: '\(\s*argc\s*,\s*7\s*\)'
   - matches: '\)\(\s*argc\s*,\s*7\s*\);[\s\S]*printf\('
   - lacks-match: '\(uintptr_t\)[^;\n]+\)\([^;\n]*\);(?:(?!printf\()[\s\S])*\(uintptr_t\)[^;\n]+\)\([^;\n]*\);(?:(?!printf\()[\s\S])*printf\('

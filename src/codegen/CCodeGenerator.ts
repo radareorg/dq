@@ -784,6 +784,15 @@ ${pad}}`;
       this.generateValue(a, n.parameterTypes?.[index], indentLevel)
     )
       .join(", ");
+    if (n.callee && n.untypedCallee) {
+      const target = this.generateExpression(n.callee, indentLevel);
+      const params = n.args.map((a) => a.typeInfo?.name || "uintptr_t").join(
+        ", ",
+      );
+      return `((${
+        n.typeInfo?.name ?? "int32_t"
+      } (*)(${params}))(uintptr_t)${target})(${args})`;
+    }
     if (n.callee) {
       return `${
         renderCallCallee(n.callee, (callee) =>

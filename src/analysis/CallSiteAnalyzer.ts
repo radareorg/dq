@@ -244,6 +244,20 @@ export class CallSiteAnalyzer {
       if (virtualCall) {
         fact.returnValue.receiver = virtualCall.receiver;
         fact.returnValue.cPlusPlusVirtualCall = virtualCall.fact;
+      } else if (
+        !fact.callable && !fact.returnValue.callee &&
+        /^(?:c|cpp|c\+\+|cxx)$/i.test(this.ctx.sourceLanguage ?? "") &&
+        (inst.mnemonic === "blr" || inst.mnemonic === "br") &&
+        inst.operands[0] instanceof IRRegister &&
+        inst.operands[0].name === target
+      ) {
+        // A register dispatch is a read. Track it through substitutions
+        // and liveness just like an argument, even without source types.
+        fact.returnValue.callee = new VarRefExpr(
+          [inst.addr, inst.endAddr],
+          target,
+        );
+        fact.returnValue.untypedCallee = true;
       }
       facts.set(inst.addr, fact);
       (inst as any).callSiteFact = fact;

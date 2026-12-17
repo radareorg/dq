@@ -703,6 +703,8 @@ export class CallExpr extends ExprNode {
   allocationType?: string;
   /** Expression invoked when the callee is not a static symbol name. */
   callee?: ExprNode;
+  /** A raw machine address still needs a function pointer conversion. */
+  untypedCallee?: boolean;
   /** Direct callee address retained from r2's CALL xref. */
   targetAddr?: number;
   /** Vtable dispatch recovered from the register load chain. */

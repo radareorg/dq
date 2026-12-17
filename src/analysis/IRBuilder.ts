@@ -951,6 +951,7 @@ export class IRBuilder {
     if (arm64 && /^(?:c|cpp|c\+\+|cxx)$/i.test(this.sourceLanguage)) {
       for (const block of fn.basicBlocks.values()) {
         recoverArm64Remainders(block.instructions);
+        this.markRestoredTailBranch(block);
       }
     }
     if (fn.attributes.thunk) {
@@ -1075,6 +1076,31 @@ export class IRBuilder {
     }
 
     return fn;
+  }
+
+  // A BR after restoring LR and releasing the frame returns the callee's
+  // result directly. Do not treat jump tables or local edges as calls.
+  private markRestoredTailBranch(block: IRBasicBlock): void {
+    const insts = block.instructions;
+    const jump = insts.at(-1), release = insts.at(-2);
+    if (
+      !jump || jump.opcode !== IROpcode.Jmp || jump.mnemonic !== "br" ||
+      block.successors.size || block.switchOp || jump.jump !== undefined ||
+      !(jump.operands[0] instanceof IRRegister) ||
+      jump.operands[0].name === "lr" ||
+      release?.mnemonic !== "add" || release.operands[0]?.toString() !== "sp" ||
+      release.operands[1]?.toString() !== "sp" ||
+      !(release.operands[2] instanceof IRConstant) ||
+      Number(release.operands[2].value) <= 0
+    ) return;
+    for (let i = insts.length - 3; i >= 0 && insts[i].mnemonic === "ldp"; i--) {
+      const [a, b, slot] = insts[i].operands;
+      if (!(slot instanceof IRMemoryRef) || slot.base?.name !== "sp") break;
+      if (a.toString() === "fp" && b.toString() === "lr") {
+        jump.tailCall = true;
+        return;
+      }
+    }
   }
 
   private attachIntegerFormat(inst: IRInstruction, op?: InstructionInfo): void {

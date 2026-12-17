@@ -937,6 +937,12 @@ export class Structurer {
     this.trace("foldConstantSelfUpdates", reduced);
 
     if (native && regions) simplifyRegionLoops(reduced);
+    if (/^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
+      this.astFixup.materializeIndirectResults(
+        reduced,
+        sig.parameters.map((p) => p.name),
+      );
+    }
     fnNode.body.statements = reduced;
 
     return fnNode;
