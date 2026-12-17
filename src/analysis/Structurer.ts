@@ -53,7 +53,11 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { childStatementLists, someAst } from "../ast/AstTraversal.ts";
+import {
+  childStatementLists,
+  containsCall,
+  someAst,
+} from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { FunctionType, TypeKind } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
@@ -894,7 +898,11 @@ export class Structurer {
     // default; disable with pdqe.deadcode=false to see raw statements.
     if (GlobalConfig.getBoolean("deadcode") !== false) {
       this.prologueFilter.removeLinkRegisterSaves(reduced);
-      if (closedBranches && !hasJumps(reduced)) {
+      if (
+        (closedBranches ||
+          deferTemporaries && simplifyNative && !containsCall(reduced)) &&
+        !hasJumps(reduced)
+      ) {
         this.astFixup.propagateRegisterTemporaries(
           reduced,
           arch,
@@ -974,6 +982,12 @@ export class Structurer {
       this.callArgRecovery.archModel(),
     );
     this.trace("canonicalizeRegisterWidths", reduced);
+    // Branch folding and width normalization can leave dead copies of a
+    // load or comparison behind. Only sweep a closed, call-free body.
+    if (simplifyNative && !hasJumps(reduced) && !containsCall(reduced)) {
+      this.astFixup.removeUnreadRegisterAssignments(reduced, arch);
+      this.astFixup.pruneUnusedDeclarations(reduced);
+    }
     if (!customFrame && /^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
       recoverStackArrays(reduced);
     }

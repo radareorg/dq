@@ -1,4 +1,5 @@
 import { recoverReadOnlyTables } from "../passes/ReadOnlyTablePass.ts";
+import { simplifyIntegerLocals } from "../passes/IntegerCleanup.ts";
 import { recoverCheckedCallResults } from "../semantics/CheckedCallResult.ts";
 import { eliminateUnusedPureCalls } from "../analysis/CallEffects.ts";
 import { recoverGoRuntime } from "../semantics/GoRuntime.ts";
@@ -315,6 +316,11 @@ function transformFunction(
       : undefined,
   }).propagate(astFn);
   if (lang === "c") recoverCheckedCallResults(astFn, irFn, arch);
+  if (
+    lang === "c" && !unlifted && GlobalConfig.getBoolean("deadcode") !== false
+  ) {
+    simplifyIntegerLocals(astFn, (name) => structurer.isRegister(name));
+  }
   // With types known, rewrite raw pointer derefs into struct-field/array
   // access (`*(p + 4)` -> `p->y`, `*(a + 8)` -> `a[2]`).
   if (lang === "c" || lang === "cpp") {

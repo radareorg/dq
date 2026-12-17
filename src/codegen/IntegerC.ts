@@ -30,6 +30,12 @@ export class IntegerC {
 
   private unsigned(expression: ExprNode, bits: number): string {
     if (
+      expression instanceof CastExpr &&
+      expression.toType.name === this.type(bits)
+    ) {
+      return this.render(expression);
+    }
+    if (
       expression instanceof ConstExpr && typeof expression.value !== "string" &&
       BigInt(expression.value) >= 0n &&
       BigInt(expression.value) < (1n << BigInt(bits))

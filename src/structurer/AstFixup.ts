@@ -839,7 +839,7 @@ export class AstFixup {
     return new ConstExpr(offset.addrRange, offset.value / bytes);
   }
 
-  private removeUnreadRegisterAssignments(
+  removeUnreadRegisterAssignments(
     stmts: AstNode[],
     arch: ArchModel,
     scope?: AstNode[],
