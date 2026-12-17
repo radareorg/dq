@@ -166,6 +166,28 @@ check(
     !partial.code.includes("& 0xffff) & 0xffff"),
   partial.code,
 );
+const interleaved = (reg: string) =>
+  build([
+    word,
+    op(0x504, reg === "a3" ? "d7c7" : "dbc7", "adda.l d7, " + reg, "add"),
+    op(0x506, "48c3", "ext.l d3", "cast"),
+    op(0x508, "2083", "move.l d3, (a0)", "mov"),
+    op(0x50a, "4e75", "rts", "ret"),
+  ]);
+check(
+  !interleaved("a3").instructions[0].expr &&
+    !!interleaved("a5").instructions[0].expr,
+  "only fold the copy when its source stays live",
+);
+const masked = build([
+  op(0x502, "0243001f", "andi.w 0x1f, d3", "and"),
+  store,
+  ret,
+]);
+check(
+  masked.code.includes("0xffff001f") && !masked.code.includes(" | "),
+  masked.code,
+);
 const byte = build([
   op(0x502, "1602", "move.b d2, d3", "mov"),
   op(0x504, "4883", "ext.w d3", "cast"),

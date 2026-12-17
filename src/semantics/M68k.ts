@@ -138,6 +138,31 @@ function write(
     dst.register.name.startsWith("d")
   ) {
     const mask = 2 ** 32 - 2 ** bits;
+    // ANDI preserves the high bits with ones. ORI and EORI already
+    // preserve them when the immediate is confined to the low part.
+    if (
+      value instanceof BinaryOpExpression && value.left === dst &&
+      value.right instanceof ConstantExpression &&
+      (value.op === B.And || value.op === B.Or || value.op === B.Xor)
+    ) {
+      const immediate = Number(value.right.constant.value) & ~mask;
+      if (previous !== undefined) {
+        const result = value.op === B.And
+          ? previous & (mask | immediate)
+          : value.op === B.Or
+          ? previous | immediate
+          : previous ^ immediate;
+        return set(dst, c(result >>> 0));
+      }
+      return set(
+        dst,
+        bin(
+          value.op,
+          dst,
+          c(value.op === B.And ? mask + immediate : immediate),
+        ),
+      );
+    }
     const high = previous === undefined
       ? bin(B.And, dst, c(mask))
       : c((previous & mask) >>> 0);
@@ -411,13 +436,13 @@ function balanceStack(
   folded: Map<IRInstruction, number>,
   refs: Map<IRInstruction, IRMemoryRef[]>,
 ) {
-  const depths = new Map<IRBasicBlock, number>();
-  for (const block of fn.basicBlocks.values()) {
-    const incoming = [...block.predecessors].map((b) => depths.get(b));
-    let depth = incoming.every((n) => n === incoming[0]) ? incoming[0] ?? 0 : 0;
+  if (!folded.size) return;
+  function transfer(block: IRBasicBlock, depth: number, apply: boolean) {
     for (const inst of block.instructions) {
       if (depth) {
-        for (const ref of refs.get(inst) ?? []) ref.offset -= depth;
+        if (apply) {
+          for (const ref of refs.get(inst) ?? []) ref.offset -= depth;
+        }
         const effect = inst.expr;
         if (
           effect instanceof AssignExpression &&
@@ -430,10 +455,10 @@ function balanceStack(
         ) {
           const offset = Number(effect.src.right.constant.value);
           if (effect.dst.register.name !== "a7") {
-            effect.src.right = c(offset - depth);
+            if (apply) effect.src.right = c(offset - depth);
           } else if (offset > 0 && offset <= depth) {
             depth -= offset;
-            inst.expr = undefined;
+            if (apply) inst.expr = undefined;
           } else {
             depth = 0;
           }
@@ -441,7 +466,29 @@ function balanceStack(
       }
       depth += folded.get(inst) ?? 0;
     }
-    depths.set(block, depth);
+    return depth;
+  }
+  // Cleanup blocks can precede their callers in address order. Wait for
+  // agreement from the incoming paths before changing any stack reference.
+  const depths = new Map<IRBasicBlock, number | null>();
+  const queue: IRBasicBlock[] = [];
+  for (const block of fn.basicBlocks.values()) {
+    if (block === fn.entryBlock || !block.predecessors.size) {
+      depths.set(block, 0);
+      queue.push(block);
+    }
+  }
+  for (const block of queue) {
+    const depth = transfer(block, depths.get(block) ?? 0, false);
+    for (const next of block.successors) {
+      const current = depths.get(next);
+      if (current === null || current === depth) continue;
+      depths.set(next, current === undefined ? depth : null);
+      queue.push(next);
+    }
+  }
+  for (const block of fn.basicBlocks.values()) {
+    transfer(block, depths.get(block) ?? 0, true);
   }
 }
 
@@ -503,6 +550,7 @@ export function liftM68k(
       name: string;
       bits: number;
       value: IRExpression;
+      copiedFrom?: string;
     } | undefined;
     let flags: Comparison | undefined;
     if (block.predecessors.size === 1) {
@@ -690,10 +738,13 @@ export function liftM68k(
           previous.inst.expr = undefined;
         } else value = sign(src, from);
       } else if (mnemonic === "not" || mnemonic === "neg") {
-        value = new UnaryOpExpression(
-          mnemonic === "not" ? U.BitwiseNot : U.Neg,
-          src,
-        );
+        const known = constants.get(args[0]);
+        value = known === undefined
+          ? new UnaryOpExpression(
+            mnemonic === "not" ? U.BitwiseNot : U.Neg,
+            src,
+          )
+          : c(mnemonic === "not" ? ~known : -known);
       } else if (arithmetic[mnemonic]) {
         value = arithmetic[mnemonic] === B.Sub && args[0] === args[1]
           ? c(0)
@@ -719,9 +770,21 @@ export function liftM68k(
         if (assignment.src instanceof ConstantExpression) {
           constants.set(name, Number(assignment.src.constant.value));
         } else constants.delete(name);
-        if (!args.some((arg) => arg.endsWith(")+"))) {
-          lastWrite = { inst, name, bits, value };
+        if (!args.some((arg) => arg.endsWith(")+") || arg.startsWith("-("))) {
+          const copiedFrom =
+            mnemonic === "move" && src instanceof RegisterExpression
+              ? src.register.name
+              : undefined;
+          lastWrite = { inst, name, bits, value, copiedFrom };
         }
+      } else if (
+        previous?.copiedFrom && dst instanceof RegisterExpression &&
+        src instanceof RegisterExpression &&
+        src.register.name !== previous.name &&
+        name !== previous.copiedFrom && args.length === 2
+      ) {
+        // An independent address calculation can separate MOVE.W and EXT.L.
+        lastWrite = previous;
       }
       if (mnemonic === "seq" || mnemonic === "sne") {
         flags = undefined;
