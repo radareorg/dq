@@ -79,6 +79,78 @@ async function execute(
     console.log("PASS " + language + " " + opt);
   }
 }
+// Use a fresh shared library so the host compiler supplies both ordinary
+// calls and optimized branch or tail-call forms without changing test/bin.
+async function checkCppCleanup() {
+  const header = `
+#include <cstdlib>
+#include <cstdint>
+#include <cassert>
+struct Buffer {
+  void *p;
+  void clear();
+  int clear_and_get(bool ready);
+  void drop();
+};
+`;
+  await Deno.writeTextFile(
+    dir + "/cleanup.cpp",
+    header + `
+void Buffer::clear() {
+  if (p) free(p);
+  p = nullptr;
+}
+int Buffer::clear_and_get(bool ready) {
+  if (ready) free(p);
+  return ready ? 4 : 7;
+}
+void Buffer::drop() { free(p); }
+`,
+  );
+  for (const opt of ["-O0", "-O2"]) {
+    const file = dir + "/cleanup.dylib";
+    await run("c++", [
+      "-std=c++17",
+      opt,
+      "-dynamiclib",
+      "cleanup.cpp",
+      "-o",
+      file,
+    ]);
+    const methods = await recover(file, "cpp", [
+      "__ZN6Buffer5clearEv",
+      "__ZN6Buffer13clear_and_getEb",
+      "__ZN6Buffer4dropEv",
+    ]);
+    console.log("Checking Buffer methods compiled with " + opt);
+    await execute(
+      "cpp",
+      header + `
+static int releases;
+static int data;
+static void record_free(void *p) {
+  assert(p == &data);
+  releases++;
+}
+#define free record_free
+${methods}
+#undef free
+int main() {
+  Buffer b{&data};
+  assert(b.clear_and_get(false) == 7 && !releases);
+  assert(b.clear_and_get(true) == 4 && releases == 1);
+  b.drop();
+  assert(releases == 2);
+  b.clear();
+  assert(releases == 3 && !b.p);
+  b.clear();
+  assert(releases == 3 && !b.p);
+}
+`,
+    );
+  }
+}
+
 try {
   const util = await Deno.realPath(library);
   const include = await Deno.realPath(checkout + "/libr/include");
@@ -170,6 +242,7 @@ int main(void) {
     ["-I" + include, util],
   );
   if (pluginCpp) {
+    await checkCppCleanup();
     const methods = await recover(await Deno.realPath(pluginCpp), "cpp", [
       "__ZNK6ghidra7Address9isInvalidEv",
       "__ZNK6ghidra7AddresseqERKS0_",

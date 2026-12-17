@@ -32,7 +32,9 @@ cannot take over `pdq`. It enables casts and compiles the recovered code with
 UBSan at `-O0` and `-O2`. Seven C functions are checked against direct calls to
 `libr_util`. The cleanup tests also record which pointers `r_strbuf_fini` and
 `r_queue_free` release. Three C++ predicates use a two-word model of
-`ghidra::Address` and the comparisons from `address.hh`.
+`ghidra::Address` and the comparisons from `address.hh`. The C++ checks also
+build three cleanup methods in a temporary library at both optimization levels
+and verify their return values, calls to `free` and changes to the object.
 
 ## Native TypeScript
 
