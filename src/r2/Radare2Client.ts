@@ -2245,6 +2245,38 @@ export class Radare2Client implements Radare2Interface {
           });
         }
       }
+      // aclj can omit a pure abstract primary base with no concrete
+      // vtable entries. Check the Itanium descriptors of the exact table.
+      if (fact.vtables.length > 1 && !fact.bases.some((b) => b.offset === 0)) {
+        const primary = fact.vtables.find((t) => t.offset === 0);
+        if (primary && Number.isSafeInteger(primary.addr)) {
+          const rows = this.cmdJson(`avrj @ 0x${primary.addr.toString(16)}`);
+          const rtti = Array.isArray(rows) &&
+            rows.find((row) =>
+              row?.class_vtable === primary.addr && row.name === name &&
+              row.type === "__vmi_class_type_info"
+            );
+          // A virtual base encodes a vtable displacement, not a byte offset.
+          const bases = Array.isArray(rtti?.base_classes)
+            ? rtti.base_classes.filter(
+              (b: any) => b?.flags === 0 || b?.flags === 2,
+            )
+            : [];
+          if (
+            bases.length === 1 && Number.isSafeInteger(bases[0].type_desc_addr)
+          ) {
+            const symbol = this.firstSymbolAt(bases[0].type_desc_addr);
+            const base = /^(?:typeinfo for )(.+)$/.exec(
+              symbol?.demname || symbol?.realname || "",
+            )?.[1];
+            if (
+              base && base !== name && !fact.bases.some((b) => b.name === base)
+            ) {
+              fact.bases.push({ name: base, offset: 0 });
+            }
+          }
+        }
+      }
       for (const method of cls?.methods || []) {
         const addr = Number(method?.addr);
         const vtableOffset = Number(method?.vtable_offset);

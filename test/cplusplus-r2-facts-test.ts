@@ -78,8 +78,30 @@ const commands: string[] = [];
         },
       ]);
     }
+    if (key === "avrj @ 0x3200") {
+      return JSON.stringify([{
+        type: "__vmi_class_type_info",
+        name: "Concrete",
+        class_vtable: 0x3200,
+        base_classes: [{ type_desc_addr: 0x3400, flags: 2 }, {
+          type_desc_addr: 0x3500,
+          flags: 3,
+        }],
+      }]);
+    }
+    if (key === "isj. @ 0x3400") {
+      return JSON.stringify({
+        vaddr: 0x3400,
+        demname: "typeinfo for Abstract",
+      });
+    }
     if (key === "aclj") {
       return JSON.stringify([
+        {
+          name: "Concrete",
+          bases: [{ name: "Secondary", offset: 16 }],
+          vtables: [{ addr: 0x3200, offset: 0 }, { addr: 0x3300, offset: 16 }],
+        },
         {
           name: "Shape",
           vtables: [{ addr: 0x3000, offset: 0 }],
@@ -259,6 +281,12 @@ assert(
     allocationSignature.args[0].type === "unsigned int",
 );
 const classes = client.getClassFacts();
+assert(
+  "Itanium RTTI restores an omitted primary base and skips virtual bases",
+  classes.find((c) => c.name === "Concrete")?.bases.map((b) =>
+    b.name + "@" + b.offset
+  ).join() === "Secondary@16,Abstract@0",
+);
 const rectangle = classes.find((fact) => fact.name === "Rectangle");
 assert(
   "semantic class fields and RTTI inheritance are merged",
