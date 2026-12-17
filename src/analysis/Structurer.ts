@@ -882,6 +882,11 @@ export class Structurer {
     // default; disable with pdqe.deadcode=false to see raw statements.
     if (GlobalConfig.getBoolean("deadcode") !== false) {
       this.prologueFilter.removeLinkRegisterSaves(reduced);
+      // Liveness must see the low-word read in e.g. rax = signext(eax)
+      // before it considers dropping the preceding write to rax.
+      if (recompile && arch.isRegister("rax")) {
+        this.astFixup.canonicalizeRegisterWidths(reduced, arch);
+      }
       this.prologueFilter.eliminateDeadCode(reduced);
       if (
         this.ifElseSynthesizer.inlineReturnRegions(
