@@ -27,7 +27,7 @@ After building the plugin you can also run `make roundtrip` from `test/`.
 compiles the emitted file unchanged as C11 or C++17 at `-O0` and `-O2`,
 or as Swift at `-Onone` and `-O`. Warnings fail the build. Each executable
 has a three-second timeout.
-The directory keeps the C files and executables for inspection.
+The directory keeps the emitted sources and executables for inspection.
 
 The suite decompiles both Mach-O and ELF inputs on each host. It checks the
 native original when available and verifies the same stdout, stderr and exit
@@ -45,10 +45,11 @@ Only trusted repository fixtures are executed.
 C++ tests cover a complete greeting, two overloads and a mutable counter.
 The counter methods compile against the same header and test driver as the
 original. Swift tests run a classifier recovered from a checked-in Mach-O on
-every host. On macOS ARM64, a second fixture compares Swift functions for
-wrapping arithmetic, signed comparisons, Unicode strings and a closure with
-the original over inputs including `Int.min` and `Int.max`. The driver supplies
-the same inputs to both implementations.
+every host. On macOS ARM64, two standalone Swift programs exercise `print`
+with one inline string and default or custom separator and terminator arguments.
+A separate driver compares wrapping arithmetic, signed comparisons, Unicode
+strings and a closure with the original over inputs including `Int.min` and
+`Int.max`.
 
 To add a checked-in binary, add a `fixtures` entry with its filename stem,
 arguments and expected output and status. For a source-only program, add its

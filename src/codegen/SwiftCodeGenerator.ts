@@ -705,20 +705,17 @@ export class SwiftCodeGenerator implements CodeGenerator {
         const memberCall = lowerObjectiveCMessageToSwift(n);
         if (memberCall) return this.generateMemberCall(memberCall);
         const free = this.freeFunction(n.targetAddr);
-        if (
-          free && free.path[0] === this.module &&
-          free.params.length === n.args.length
-        ) {
-          const args = n.args.map((a, i) => {
-            const label = free.labels[i];
-            return (label && label !== "_" ? label + ": " : "") +
-              this.generateExpression(a);
-          });
-          return `${free.path[1]}(${args.join(", ")})`;
-        }
-        const args = n.args
-          .map((a) => this.generateExpression(a))
-          .join(", ");
+        const local = free && free.path[0] === this.module &&
+            free.params.length === n.args.length
+          ? free
+          : undefined;
+        const labels = n.argumentLabels ?? local?.labels;
+        const args = n.args.map((a, i) => {
+          const label = labels?.[i];
+          return (label && label !== "_" ? label + ": " : "") +
+            this.generateExpression(a);
+        }).join(", ");
+        if (local) return `${local.path[1]}(${args})`;
         // A register call target is an indirect dispatch through a loaded
         // function pointer; mark it as a call through the pointer.
         if (isRegisterCallTarget(n.func)) {

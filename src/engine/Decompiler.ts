@@ -58,6 +58,7 @@ import {
   recoverSwiftReceiver,
 } from "../semantics/SwiftLayout.ts";
 import { recoverSwiftBools } from "../semantics/SwiftBool.ts";
+import { recoverSwiftLiteralPrint } from "../semantics/SwiftPrint.ts";
 import { recoverSwiftIndirectResult } from "../semantics/SwiftIndirectResult.ts";
 import { recoverSwiftGetterPairs } from "../semantics/SwiftGetters.ts";
 import { recoverSwiftWitnessGetter } from "../semantics/SwiftWitnessGetter.ts";
@@ -331,6 +332,13 @@ function transformFunction(
   }
   recoverReadOnlyTables(astFn, r2Client);
   if (lang === "swift") reuseSwiftBranchCalls(astFn.body);
+  if (
+    lang === "swift" && GlobalConfig.getBoolean("recompile") &&
+    resultRegister === "x8" && pointerBits === 64 &&
+    r2Client.getByteOrder?.() !== "big"
+  ) {
+    recoverSwiftLiteralPrint(astFn, irFn, r2Client);
+  }
   const getter = resultRegister === "x8" && pointerBits === 64 &&
     r2Client.getByteOrder?.() !== "big" &&
     recoverSwiftWitnessGetter(astFn, irFn, r2Client);

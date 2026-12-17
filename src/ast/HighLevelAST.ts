@@ -680,6 +680,8 @@ export class CallExpr extends ExprNode {
   readonly kind = AstKind.Call;
   /** Caller-side ABI slots; they may differ from the function's inputs. */
   argumentStorage?: readonly string[];
+  /** Source labels for recovered arguments, with "_" for positional arguments. */
+  argumentLabels?: readonly string[];
   /** ABI register that receives this call's scalar result, when known. */
   returnStorage?: string;
   /** Parameter types supplied by a semantic adapter, independent of symbol names. */

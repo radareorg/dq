@@ -398,6 +398,24 @@ if (languages.includes("swift")) {
     },
   );
   if (host === "darwin-arm64") {
+    for (const name of ["hello", "terminator"]) {
+      const original = `${out}/swift-${name}-original`;
+      await run(swiftc, [
+        ...swiftFlags,
+        "-O",
+        `${sources}/${name}.swift`,
+        "-o",
+        original,
+      ]);
+      await roundtrip(
+        "swift-" + name,
+        original,
+        await nativeRuns(original, [[]]),
+        {
+          language: "swift",
+        },
+      );
+    }
     const values = `${out}/swift-values-original`;
     const main = `${sources}/main.swift`;
     await run(swiftc, [

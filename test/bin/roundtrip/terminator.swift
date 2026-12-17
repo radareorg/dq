@@ -1,0 +1,1 @@
+print("Món 🌎", separator: "|", terminator: "!")
