@@ -1081,7 +1081,12 @@ export class InstructionMapper {
       : -1;
     const intervening = callIndex >= 0 ? insts.slice(callIndex + 1, idx) : [];
     if (
-      inner === undefined || containsCall(inner) &&
+      // A stale input may have forced the earlier producer to keep its
+      // destination. Substituting it would repeat the final update.
+      inner === undefined ||
+      variableReads(inner).some((read) =>
+        arch.overlappingRegisters(dstName).has(read.name)
+      ) || containsCall(inner) &&
         (selfReads.length > 1 || callIndex < 0 || intervening.length > 1 ||
           intervening.some((inst) => inst.opcode !== IROpcode.Cmp))
     ) {

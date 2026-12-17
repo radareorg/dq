@@ -13,6 +13,7 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
+  BinaryOpExpression,
   ConstantExpression,
   IRConstant,
   IRInstruction,
@@ -22,7 +23,7 @@ import {
   MemoryExpression,
   RegisterExpression,
 } from "../src/ir/IR.ts";
-import { UnaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { ControlFlowSynthesizer } from "../src/structurer/ControlFlowSynthesizer.ts";
@@ -139,6 +140,32 @@ function analyzer(
     instructionBlocks,
     currentFunctionParams,
   });
+}
+
+{
+  const recovery = new CallArgRecovery(arm64R2 as any);
+  const reg = new RegisterExpression(new IRRegister("w0", 32));
+  const decrement = new IRInstruction(
+    0x1000,
+    0x1004,
+    IROpcode.Sub,
+    [],
+    new AssignExpression(
+      reg,
+      new BinaryOpExpression(BinaryOperator.Sub, reg, numberConst(1)),
+    ),
+  );
+  const args = recovery.recoverRegisterArgs(
+    [decrement, call(0x1004, "fib")],
+    1,
+    () => new VarRefExpr([0, 0], "inlined"),
+    (op) => new VarRefExpr([0, 0], op.toString()),
+  );
+  const arg = recovery.buildArgList(args)[0];
+  assert(
+    "the argument of a recursive call does not repeat an in-place decrement",
+    arg instanceof VarRefExpr && arg.name === "w0",
+  );
 }
 
 {

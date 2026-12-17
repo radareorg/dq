@@ -762,7 +762,10 @@ export class CallArgRecovery {
   ): boolean {
     const reads = this.registerReads(src);
     if (reads.size === 0) return false;
-    for (let k = defIdx + 1; k < callIdx; k++) {
+    // An in-place operation already overwrites its own input. Inlining the
+    // expression as well as keeping that assignment would apply it twice.
+    const first = src instanceof BinaryOpExpression ? defIdx : defIdx + 1;
+    for (let k = first; k < callIdx; k++) {
       for (const effect of instructionExprs(insts[k])) {
         if (!(effect instanceof AssignExpression)) continue;
         const dst = effect.dst;
