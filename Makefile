@@ -6,6 +6,11 @@ CFABRIC_BUILD=build/cfabric
 CFABRIC_PLUGIN=$(CFABRIC_BUILD)/core_r2dq_cfabric.$(if $(filter Darwin,$(shell uname -s)),dylib,so)
 CFABRIC_NATIVE=$(CFABRIC_BUILD)/native/$(notdir $(CFABRIC_PLUGIN))
 CFABRIC_ENGINE?=$(if $(filter Darwin,$(shell uname -s)),jsc,qjs)
+# CFabric's ELF runtime uses PC-relative references to its own definitions.
+# Bind them within the shared object so the linker can resolve them locally.
+ifeq ($(shell uname -s),Linux)
+CFABRIC_SHARED_FLAGS=-Wl,-Bsymbolic
+endif
 ifeq ($(CFABRIC_ENGINE),jsc)
 CFABRIC_BUNDLE_FLAGS=-B iife
 CFABRIC_CFLAGS=-DR2DQ_JSC
@@ -53,7 +58,7 @@ cfabric:
 	(cat $(CFABRIC_BUILD)/engine.r2.js && printf '\0') | xxd -i > $(CFABRIC_BUILD)/engine.inc
 	$(CC) $(CFLAGS) $(CFABRIC_CFLAGS) -fPIC -I$(CFABRIC_BUILD) -I"$(CFABRIC_INCLUDE)" $$(pkg-config --cflags r_core) \
 		-c cfabric/bridge.c -o $(CFABRIC_BUILD)/bridge.o
-	"$(CFABRIC)" -shared -o $(CFABRIC_PLUGIN) $(CFABRIC_BUILD)/bridge.o \
+	"$(CFABRIC)" -shared $(CFABRIC_SHARED_FLAGS) -o $(CFABRIC_PLUGIN) $(CFABRIC_BUILD)/bridge.o \
 		$$(pkg-config --libs r_core r_lang) $(CFABRIC_LIBS) -lm cfabric/plugin.ts
 
 # Separate output so testing the AOT subset never overwrites the full plugin.
@@ -61,7 +66,7 @@ cfabric-native:
 	mkdir -p $(CFABRIC_BUILD)/native
 	$(CC) $(CFLAGS) -DR2DQ_NATIVE -fPIC -I"$(CFABRIC_INCLUDE)" $$(pkg-config --cflags r_core) \
 		-c cfabric/bridge.c -o $(CFABRIC_BUILD)/native/bridge.o
-	"$(CFABRIC)" -shared -o $(CFABRIC_NATIVE) $(CFABRIC_BUILD)/native/bridge.o \
+	"$(CFABRIC)" -shared $(CFABRIC_SHARED_FLAGS) -o $(CFABRIC_NATIVE) $(CFABRIC_BUILD)/native/bridge.o \
 		$$(pkg-config --libs-only-L r_core) -lr_core -lr_anal -lr_arch -lr_cons -lr_util -lm cfabric/native.ts
 
 test-cfabric-native: cfabric-native test-cfabric-aot
