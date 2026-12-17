@@ -2376,3 +2376,84 @@ const flag = (name: string, v: number) =>
     keep(new GotoNode([24, 28], 4)),
   );
 }
+
+// A branch may carry a second AST node for the call at the same address.
+// Materializing both nodes used to replay the call before the enclosing if.
+{
+  const r: [number, number] = [0x810, 0x814];
+  const lookup = (addr = r[0]) =>
+    new CallExpr([addr, addr + 4], "getenv", [new ConstExpr(r, "COLUMNS")]);
+  const check = (call: CallExpr) =>
+    new IfNode(
+      [0x814, 0x818],
+      new BinaryExpr(r, BinaryOperator.Ne, call, new ConstExpr(r, 0)),
+      new BlockNode(r, []),
+    );
+  const body = new BlockNode(r, [
+    new ExprStmtNode(r, lookup()),
+    check(lookup()),
+  ]);
+  const other = new BlockNode(r, [check(lookup(0x900))]);
+  const branch = new IfNode(r, new VarRefExpr(r, "flag"), body, other);
+  const statements: AstNode[] = [branch];
+  filter.removeCallsConsumedByLaterExpressions(statements);
+  filter.materializeStandaloneCallResults(statements);
+  assert(
+    "each lookup stays inside its branch and runs once",
+    statements.length === 1 &&
+      [body, other].every((block) =>
+        block.statements.length === 2 &&
+        block.statements[0] instanceof VariableDeclNode &&
+        block.statements[1] instanceof IfNode &&
+        (block.toString().match(/getenv\(/g) ?? []).length === 1
+      ),
+  );
+  const guarded = new IfNode(
+    r,
+    new BinaryExpr(
+      r,
+      BinaryOperator.LogAnd,
+      new VarRefExpr(r, "enabled"),
+      lookup(),
+    ),
+    new BlockNode(r, []),
+  );
+  const loop = new LoopNode(
+    r,
+    LoopType.While,
+    undefined,
+    lookup(),
+    undefined,
+    new BlockNode(r, []),
+  );
+  const conditional: AstNode[] = [guarded, loop];
+  filter.materializeStandaloneCallResults(conditional);
+  assert(
+    "a lazy or repeated lookup never becomes an unconditional declaration",
+    conditional.length === 2 && guarded.toString().includes("getenv(") &&
+      loop.toString().includes("getenv("),
+  );
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "R0", reg: "x0" }],
+    reg_info: [{ name: "x0", size: 64, offset: 0, type_str: "gpr" }],
+  });
+  const guardedLoad: AstNode[] = [
+    new ExprStmtNode(r, lookup()),
+    check(lookup()),
+    new AssignmentNode(
+      r,
+      new VarRefExpr(r, "byte"),
+      new MemExpr(r, new VarRefExpr(r, "x0")),
+    ),
+  ];
+  new PrologueEpilogueFilter(arch).removeCallsConsumedByLaterExpressions(
+    guardedLoad,
+  );
+  assert(
+    "the load following a null check still has a pointer definition",
+    guardedLoad[0] instanceof AssignmentNode &&
+      guardedLoad[0].target.toString() === "x0" &&
+      guardedLoad[1] instanceof IfNode &&
+      guardedLoad[1].condition.toString() === "(x0 != 0)",
+  );
+}

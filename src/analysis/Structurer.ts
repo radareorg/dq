@@ -667,10 +667,6 @@ export class Structurer {
       fnNode.body.statements,
     );
     this.trace("removeCallsConsumedByLaterExpressions", fnNode.body.statements);
-    this.prologueFilter.materializeStandaloneCallResults(
-      fnNode.body.statements,
-    );
-    this.trace("materializeStandaloneCallResults", fnNode.body.statements);
 
     // Filter prologue/epilogue and cleanup
 
@@ -872,6 +868,11 @@ export class Structurer {
     this.trace("dropFallthroughGotos", reduced);
     this.loopSynthesizer.invertSingleStatementSkips(reduced);
     this.trace("invertSingleStatementSkips", reduced);
+    // Introduce call temporaries only after the branch containing each
+    // use is known. A forward jump can otherwise split a declaration and
+    // its test into different scopes.
+    this.prologueFilter.materializeStandaloneCallResults(reduced);
+    this.trace("materializeStandaloneCallResults", reduced);
     // Some producer/consumer pairs only become neighbors after CFG regions
     // are nested above. Preserve the typed call result at that final shape.
     this.prologueFilter.foldCallResultsIntoAssignments(

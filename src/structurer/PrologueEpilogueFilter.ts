@@ -31,6 +31,7 @@ import {
   containsStateBarrier,
   forEachStatementList,
   replaceVariableReads,
+  rewriteExpressions,
   someAst,
   storeAddressExpression,
   variableReadNames,
@@ -1137,91 +1138,52 @@ export class PrologueEpilogueFilter {
     ) return;
     const usedNames = this.collectNames(stmts);
 
-    for (let i = 0; i < stmts.length; i++) {
-      const s = stmts[i];
-      if (s.kind !== AstKind.ExprStmt) continue;
-
-      const expr = (s as ExprStmtNode).expr;
-      if (!expr || expr.kind !== AstKind.Call) continue;
-
-      const call = expr as CallExpr;
-      if (call.doesNotReturn) continue;
-      const baseName = this.pointerReturnCallBaseName(call);
-      if (!baseName) continue;
-
-      const varName = this.makeUniqueName(baseName, usedNames);
-      usedNames.add(varName);
-      stmts[i] = new VariableDeclNode(
-        s.addrRange,
-        varName,
-        this.charPtrType() as any,
-        call,
-      );
-    }
-
-    for (let i = 0; i < stmts.length; i++) {
-      const generated: VariableDeclNode[] = [];
-      this.replaceNestedPointerCalls(stmts[i], usedNames, generated, true);
-      if (generated.length > 0) {
-        stmts.splice(i, 0, ...generated);
+    // Visit each statement in its own block. Never hoist a call out of
+    // a conditional arm, a short-circuit expression, or a loop test.
+    forEachStatementList(stmts, (list) => {
+      for (let i = 0; i < list.length; i++) {
+        const stmt = list[i];
+        const value = stmt instanceof IfNode
+          ? stmt.condition
+          : stmt instanceof ExprStmtNode || stmt instanceof ReturnNode
+          ? stmt.expr
+          : stmt instanceof AssignmentNode && stmt.target instanceof VarRefExpr
+          ? stmt.value
+          : undefined;
+        if (
+          !value ||
+          someAst(value, (node) =>
+            node.kind === AstKind.Conditional ||
+            node instanceof BinaryExpr && ["&&", "||", "??"].includes(node.op))
+        ) continue;
+        const generated: VariableDeclNode[] = [];
+        const result = rewriteExpressions(value, (expr) => {
+          if (!(expr instanceof CallExpr) || expr.doesNotReturn) return expr;
+          const base = this.pointerReturnCallBaseName(expr);
+          if (!base) return expr;
+          const name = this.makeUniqueName(base, usedNames);
+          usedNames.add(name);
+          const type = this.charPtrType();
+          generated.push(
+            new VariableDeclNode(expr.addrRange, name, type, expr),
+          );
+          return new VarRefExpr(expr.addrRange, name, type);
+        });
+        if (!generated.length) continue;
+        if (stmt instanceof ExprStmtNode && result instanceof VarRefExpr) {
+          list.splice(i, 1, ...generated);
+          i += generated.length - 1;
+          continue;
+        }
+        if (stmt instanceof IfNode) stmt.condition = result;
+        else if (stmt instanceof AssignmentNode) stmt.value = result;
+        else if (stmt instanceof ReturnNode || stmt instanceof ExprStmtNode) {
+          stmt.expr = result;
+        }
+        list.splice(i, 0, ...generated);
         i += generated.length;
       }
-    }
-  }
-
-  private replaceNestedPointerCalls(
-    node: any,
-    usedNames: Set<string>,
-    generated: VariableDeclNode[],
-    isRoot = false,
-  ): any {
-    if (!node || typeof node !== "object") return node;
-    if (Array.isArray(node)) {
-      for (let i = 0; i < node.length; i++) {
-        node[i] = this.replaceNestedPointerCalls(node[i], usedNames, generated);
-      }
-      return node;
-    }
-
-    if (!isRoot && node.kind === AstKind.Call) {
-      const call = node as CallExpr;
-      const baseName = this.pointerReturnCallBaseName(call);
-      if (baseName) {
-        const varName = this.makeUniqueName(baseName, usedNames);
-        usedNames.add(varName);
-        generated.push(
-          new VariableDeclNode(
-            [0, 0],
-            varName,
-            this.charPtrType() as any,
-            call,
-          ),
-        );
-        return new VarRefExpr(call.addrRange, varName, this.charPtrType());
-      }
-    }
-
-    for (const [key, value] of Object.entries(node)) {
-      if (key === "integer" || key === "address") continue;
-      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
-        continue;
-      }
-      if (
-        node.kind === AstKind.VariableDecl && key === "initializer" &&
-        value && typeof value === "object" &&
-        (value as any).kind === AstKind.Call &&
-        this.pointerReturnCallBaseName(value as CallExpr)
-      ) {
-        continue;
-      }
-      (node as any)[key] = this.replaceNestedPointerCalls(
-        value,
-        usedNames,
-        generated,
-      );
-    }
-
-    return node;
+    });
   }
 
   private charPtrType(): TypeInfo {
@@ -1525,6 +1487,78 @@ export class PrologueEpilogueFilter {
   }
 
   removeCallsConsumedByLaterExpressions(stmts: AstNode[]): void {
+    // A branch test may already contain the call that produced its value.
+    // Check the instruction range, not just the callee. Two calls with the
+    // same arguments can return different results.
+    forEachStatementList(stmts, (list) => {
+      for (let i = 1; i < list.length; i++) {
+        const branch = list[i];
+        if (
+          !(branch instanceof IfNode && branch.condition instanceof BinaryExpr)
+        ) continue;
+        const test = branch.condition;
+        const call = test.left;
+        if (
+          !(call instanceof CallExpr && test.right instanceof ConstExpr) ||
+          call.addrRange[1] <= call.addrRange[0] || call.callee ||
+          call.callKind === "opaque-effect" ||
+          call.callKind === "system-effect" ||
+          this.isJoinTarget(branch)
+        ) continue;
+        const aliases = this.callResultAliases(call);
+        for (let j = i - 1; j >= 0; j--) {
+          const stmt = list[j];
+          const producer = stmt instanceof ExprStmtNode
+            ? stmt.expr
+            : stmt instanceof AssignmentNode
+            ? stmt.value
+            : undefined;
+          if (
+            producer instanceof CallExpr && producer.func === call.func &&
+            producer.addrRange[0] === call.addrRange[0] &&
+            producer.addrRange[1] === call.addrRange[1]
+          ) {
+            if (
+              stmt instanceof AssignmentNode &&
+              stmt.target instanceof VarRefExpr &&
+              aliases.has(stmt.target.name)
+            ) {
+              test.left = new VarRefExpr(
+                call.addrRange,
+                stmt.target.name,
+                call.typeInfo,
+              );
+            } else if (stmt instanceof ExprStmtNode && j === i - 1) {
+              // A null check can be followed by a load through the same
+              // physical pointer. Keep a definition for that second use.
+              const next = list[i + 1];
+              if (
+                next instanceof AssignmentNode && !this.isJoinTarget(next) &&
+                this.exprUsesAnyReturnAlias(next.value, aliases)
+              ) {
+                this.anchorCallResult(list, j, producer);
+                test.left = new VarRefExpr(
+                  call.addrRange,
+                  this.callResultStorage(call),
+                  call.typeInfo,
+                );
+              } else {
+                list.splice(j, 1);
+                i--;
+              }
+            }
+            break;
+          }
+          if (
+            !(stmt instanceof AssignmentNode &&
+              stmt.target instanceof VarRefExpr) ||
+            this.isJoinTarget(stmt) ||
+            this.writesAnyName(stmt.target.name, aliases) ||
+            containsObservableEffect(stmt) || containsStateBarrier(stmt)
+          ) break;
+        }
+      }
+    });
     for (let i = stmts.length - 1; i >= 0; i--) {
       const s = stmts[i];
       if (s.kind !== AstKind.ExprStmt) continue;

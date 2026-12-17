@@ -1,4 +1,5 @@
 import { recoverReadOnlyTables } from "../passes/ReadOnlyTablePass.ts";
+import { recoverCheckedCallResults } from "../semantics/CheckedCallResult.ts";
 import { eliminateUnusedPureCalls } from "../analysis/CallEffects.ts";
 import { recoverGoRuntime } from "../semantics/GoRuntime.ts";
 import { finishGoValues, recoverGoValues } from "../semantics/GoRecovery.ts";
@@ -313,6 +314,7 @@ function transformFunction(
       ? inferDartLiteralType
       : undefined,
   }).propagate(astFn);
+  if (lang === "c") recoverCheckedCallResults(astFn, irFn, arch);
   // With types known, rewrite raw pointer derefs into struct-field/array
   // access (`*(p + 4)` -> `p->y`, `*(a + 8)` -> `a[2]`).
   if (lang === "c" || lang === "cpp") {
