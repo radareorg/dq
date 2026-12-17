@@ -1627,6 +1627,19 @@ export class Radare2Client implements Radare2Interface {
     }
     const go = this.getGoFunctionAt(addr);
     if (go && result) {
+      // Go DWARF describes unnamed results as artificial ~rN parameters.
+      // afsj represents those as C inputs and reports void. Let Go ABI
+      // recovery determine the actual result type, including generic shapes.
+      if (
+        go.abi !== "abi0" && !result.reflowExactSignature &&
+        result.ret === "void" &&
+        result.args?.some((arg: SignatureArgument) => arg.name === "~r0")
+      ) {
+        const args = result.args.filter((arg: SignatureArgument) =>
+          !/^~r\d+$/.test(arg.name ?? "")
+        );
+        result = { ...result, ret: null, args, argc: args.length };
+      }
       result.reflowDisplayName = go.name;
       const runtime = goRuntimePrototype(go.name);
       if (runtime || /(?:^|\.)(?:main|init(?:\.\d+)?)$/.test(go.name)) {
