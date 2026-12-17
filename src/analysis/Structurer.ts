@@ -471,7 +471,7 @@ export class Structurer {
       : undefined;
     for (let blockIndex = 0; blockIndex < layout.length; blockIndex++) {
       const bb = layout[blockIndex];
-      if (swift) captureArmComparisons(bb);
+      if (swift || native) captureArmComparisons(bb, ternaryConsumedAddrs);
       const start = fnNode.body.statements.length;
       for (let i = 0; i < bb.instructions.length; i++) {
         const inst = bb.instructions[i];

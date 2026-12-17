@@ -58,6 +58,7 @@ import {
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { truncateInteger } from "../ast/Integer.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
+import { cmnThreshold } from "../semantics/ArmPredicates.ts";
 import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isVariadicParameter } from "../analysis/FunctionAttributes.ts";
@@ -65,6 +66,7 @@ import { GlobalConfig } from "../utils/Config.ts";
 import { allocationSignature } from "../analysis/AllocationWrapper.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import {
+  conditionCodeToOperator,
   isCallMnemonic,
   isLeaMnemonic,
   zeroesWithSelfOperands,
@@ -1536,16 +1538,10 @@ export class InstructionMapper {
     );
   }
 
-  // AArch64 Z tests the stored result. Replaying a load through its
+  // AArch64 Z and N test the stored result. Replaying a load through its
   // overwritten base or looking past a call can compare a stale value.
-  private armFlagResult(
-    prev: IRInstruction,
-    code?: string,
-  ): IRRegister | undefined {
-    if (
-      !prev.setsFlags || (code !== "eq" && code !== "ne") ||
-      prev.sourceStatement
-    ) return;
+  private armFlagResult(prev: IRInstruction): IRRegister | undefined {
+    if (!prev.setsFlags || prev.sourceStatement) return;
     const dst = prev.operands[0];
     if (
       prev.unlifted?.length || instructionHasStateBarrier(prev) ||
@@ -1633,12 +1629,26 @@ export class InstructionMapper {
         ) return undefined;
         return condition;
       }
-      const result = this.armFlagResult(prev, code);
+      // MI/PL test the sign bit of the wrapped result, not the signed
+      // ordering of the operands (which also depends on overflow).
+      const sign = code === "mi" || code === "pl";
+      const result = (sign || code === "eq" || code === "ne") &&
+        this.armFlagResult(prev);
       if (result) {
         const range: AddrRange = [prev.addr, inst.endAddr];
         const value = this.storedResult(result, range, true);
         if (!this.conditionValueStillAvailable(value, i + 1, idx)) {
           return undefined;
+        }
+        if (sign) {
+          const test = new BinaryExpr(
+            range,
+            code === "mi" ? BinaryOperator.Lt : BinaryOperator.Ge,
+            value,
+            new ConstExpr(range, 0),
+          );
+          test.integer = integerSemantics(result.size, true);
+          return test;
         }
         return new BinaryExpr(
           range,
@@ -1647,13 +1657,10 @@ export class InstructionMapper {
           new ConstExpr(range, 0),
         );
       }
-      const cmp = this.parseCmp(prev);
+      const cmp = this.parseCmp(prev, code);
       if (!cmp) {
         if (!this.preservesConditionFlags(prev)) return undefined;
         continue;
-      }
-      if (cmp.equalityOnly && !["eq", "e", "z", "ne", "nz"].includes(code)) {
-        return undefined;
       }
       let left: ExprNode;
       let right: ExprNode;
@@ -1696,6 +1703,23 @@ export class InstructionMapper {
         );
       }
       if (cmp.bitTest) {
+        // TEST r,r clears OF and tests the sign and zero bits of r.
+        // Therefore a signed cmovcc compares r against zero at its width.
+        if (
+          prev.mnemonic === "test" && cmp.left instanceof IRRegister &&
+          cmp.right instanceof IRRegister && cmp.left.name === cmp.right.name &&
+          cmp.left.size === cmp.right.size && /^(?:g|ge|l|le)$/.test(code)
+        ) {
+          const range: AddrRange = [prev.addr, prev.endAddr];
+          const test = new BinaryExpr(
+            range,
+            conditionCodeToOperator(code)!,
+            left,
+            new ConstExpr(range, 0),
+          );
+          test.integer = integerSemantics(cmp.left.size, true);
+          return test;
+        }
         const equal = ["e", "z", "eq"].includes(code);
         if (!equal && !["ne", "nz"].includes(code)) return undefined;
         const range: AddrRange = [prev.addr, prev.endAddr];
@@ -1726,6 +1750,28 @@ export class InstructionMapper {
           new BinaryExpr(range, BinaryOperator.And, left, right),
           new ConstExpr(range, 0),
         );
+      }
+      // Selects use the producer's width even if the recovered
+      // parameter or an inlined alternative has a different C type.
+      if (
+        cmp.left instanceof IRRegister &&
+        [8, 16, 32, 64].includes(cmp.left.size) &&
+        (this.ctx.callArgRecovery.recompile || prev.mnemonic === "cmn")
+      ) {
+        const relation = conditionCodeToOperator(code);
+        if (relation) {
+          const test = new BinaryExpr(
+            [prev.addr, prev.endAddr],
+            relation,
+            left,
+            right,
+          );
+          test.integer = integerSemantics(
+            cmp.left.size,
+            /^(?:gt|ge|lt|le|g|l|nl|nge|nle|ng)$/.test(code),
+          );
+          return test;
+        }
       }
       const zero = new ConstExpr([prev.addr, prev.endAddr], 0 as any);
       const unsigned = (
@@ -1873,13 +1919,13 @@ export class InstructionMapper {
    */
   private parseCmp(
     inst: IRInstruction,
+    code = "eq",
   ):
     | {
       left: IROperand;
       right: IROperand;
       writesResult?: boolean;
       bitTest?: boolean;
-      equalityOnly?: boolean;
       floating?: boolean;
     }
     | undefined {
@@ -1891,15 +1937,9 @@ export class InstructionMapper {
       ) {
         return { left: operands[0], right: operands[1], floating: true };
       }
-      if (
-        mnemonic === "cmn" && inst.setsFlags === true &&
-        operands.length === 2 && operands[1] instanceof IRConstant
-      ) {
-        return {
-          left: operands[0],
-          right: new IRConstant(-Number(operands[1].value), operands[1].size),
-          equalityOnly: true,
-        };
+      if (mnemonic === "cmn") {
+        const right = cmnThreshold(inst, code);
+        return right ? { left: operands[0], right } : undefined;
       }
       if (mnemonic && !["cmp", "tst", "test"].includes(mnemonic)) {
         return undefined;
@@ -2497,8 +2537,10 @@ export class InstructionMapper {
     if (inherited) return inherited;
     const fact = recovery.branchFactAt(index);
     if (fact) {
+      const code = recovery.conditionCode(branch);
       const armResult = fact.cmpIdx < index &&
-        this.armFlagResult(fact.cmp, recovery.conditionCode(branch));
+        (code === "eq" || code === "ne") &&
+        this.armFlagResult(fact.cmp);
       let producerStart = fact.cmpIdx;
       let compound = false;
       if (fact.cmp.mnemonic?.toLowerCase() === "ccmp") {

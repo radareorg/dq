@@ -271,3 +271,47 @@ assert(
     c.conditionFromConsumer(back, subs)?.toString() === "(x9 != 0)",
   );
 }
+
+// On an unsigned ADDS latch the register already contains the new sum.
+// Carry is determined by comparing that sum against the addend.
+{
+  const w = new IRRegister("w19", 32);
+  for (
+    const [step, code, expected] of [
+      [1, "lo", "(w19 != 0)"],
+      [1, "hs", "(w19 == 0)"],
+      [4, "lo", "(w19 >= 4)"],
+      [4, "hs", "(w19 < 4)"],
+    ] as const
+  ) {
+    const k = new IRConstant(step, 32);
+    const add = new IRInstruction(
+      4,
+      8,
+      IROpcode.Add,
+      [w, w, k],
+      new AssignExpression(
+        new RegisterExpression(w),
+        new BinaryOpExpression(
+          "+",
+          new RegisterExpression(w),
+          new ConstantExpression(k),
+        ),
+      ),
+      undefined,
+      "adds",
+    );
+    add.setsFlags = true;
+    const jump = new IRInstruction(8, 12, IROpcode.CJmp, []);
+    jump.condCode = code;
+    const cond = new ConditionRecovery(
+      [add, jump],
+      (op) => new VarRefExpr([4, 8], String(op)),
+    ).branchFactAt(1)?.condition;
+    assert(
+      "carry after adds " + step + " " + code,
+      cond?.toString() === expected &&
+        cond.integer?.bits === 32 && !cond.integer.signed,
+    );
+  }
+}

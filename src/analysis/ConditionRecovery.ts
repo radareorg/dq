@@ -24,6 +24,7 @@ import {
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
+import { cmnThreshold } from "../semantics/ArmPredicates.ts";
 import {
   conditionCodeToOperator,
   isCompareBranchMnemonic,
@@ -274,6 +275,45 @@ export class ConditionRecovery {
         )
         : undefined;
     }
+    // ADDS followed by a carry test observes the wrapped sum already
+    // stored in Rd. Carry is set exactly when that sum is below the
+    // positive addend. Do not replay an in-place increment at the latch.
+    const dst = cmp.operands[0], addend = cmp.operands[2];
+    if (
+      cmp.mnemonic === "adds" && cmp.setsFlags &&
+      consumer.opcode === IROpcode.CJmp && consumer.addr === cmp.endAddr &&
+      /^(?:lo|cc|hs|cs)$/.test(code ?? "") &&
+      dst instanceof IRRegister && /^[wx]\d+$/.test(dst.name) &&
+      dst.size === (dst.name[0] === "w" ? 32 : 64) &&
+      cmp.expr instanceof AssignExpression &&
+      cmp.expr.dst instanceof RegisterExpression &&
+      cmp.expr.dst.register.name === dst.name &&
+      cmp.expr.src instanceof BinaryOpExpression &&
+      cmp.expr.src.op === BinaryOperator.Add &&
+      addend instanceof IRConstant && Number(addend.value) > 0 &&
+      Number(addend.value) < 2 ** 31 &&
+      [cmp.expr.src.left, cmp.expr.src.right].some((value) =>
+        value instanceof ConstantExpression &&
+        Number(value.constant.value) === Number(addend.value)
+      )
+    ) {
+      const noCarry = code === "lo" || code === "cc";
+      const unit = Number(addend.value) === 1;
+      const relation = unit
+        ? noCarry ? BinaryOperator.Ne : BinaryOperator.Eq
+        : noCarry
+        ? BinaryOperator.Ge
+        : BinaryOperator.Lt;
+      const test = new BinaryExpr(
+        range,
+        relation,
+        this.mapOperandFn(dst),
+        new ConstExpr(range, unit ? 0 : addend.value),
+      );
+      test.integer = integerSemantics(dst.size);
+      return test;
+    }
+
     const aluResult = this.aluFlagExpression(cmp);
     if (aluResult) {
       return new BinaryExpr(range, op, aluResult, new ConstExpr(range, 0));
@@ -313,34 +353,49 @@ export class ConditionRecovery {
       if (
         cmp.expr instanceof AssignExpression &&
         cmp.expr.dst instanceof RegisterExpression &&
-        /^(?:gt|lt|ge|le|g|l)$/.test(code ?? "")
+        /^(?:gt|lt|ge|le|g|l|hi|ls|lo|hs|cs|cc|a|ae|b|be)$/.test(code ?? "")
       ) {
-        result.integer = integerSemantics(cmp.expr.dst.register.size, true);
+        result.integer = integerSemantics(
+          cmp.expr.dst.register.size,
+          /^(?:gt|lt|ge|le|g|l)$/.test(code!),
+        );
       }
       return result;
     }
 
-    if (
-      normalizeMnemonic(cmp.mnemonic ?? "") === "cmn" &&
-      cmp.setsFlags === true &&
-      [BinaryOperator.Eq, BinaryOperator.Ne].includes(op) &&
-      cmp.operands.length === 2 && cmp.operands[1] instanceof IRConstant
-    ) {
-      const value = Number(cmp.operands[1].value);
-      return new BinaryExpr(
+    if (normalizeMnemonic(cmp.mnemonic ?? "") === "cmn") {
+      const threshold = cmnThreshold(cmp, code ?? "");
+      if (!threshold) return;
+      const comparison = new BinaryExpr(
         range,
         op,
         this.mapOperandFn(cmp.operands[0]),
-        new ConstExpr(range, -value),
+        new ConstExpr(range, threshold.value),
       );
+      comparison.integer = integerSemantics(threshold.size, true);
+      return comparison;
     }
-
-    if (normalizeMnemonic(cmp.mnemonic ?? "") === "cmn") return undefined;
     const operands = this.compareOperands(cmp);
     if (!operands) return undefined;
 
     let left = this.mapOperandFn(operands[0]),
       right = this.mapOperandFn(operands[1]);
+    // A spill load is a bit pattern. On x86 the jump chooses signed or
+    // unsigned ordering, even if an earlier mov zero-extended that load.
+    // The ESIL subtraction itself may have the host word width.
+    if (/^j(?:g|ge|l|le|a|ae|b|be)$/.test(code ?? "")) {
+      const lhs = operands[0];
+      const bits = lhs instanceof IRRegister
+        ? lhs.size
+        : lhs instanceof MemoryExpression
+        ? lhs.integer?.bits
+        : undefined;
+      if (bits && [8, 16, 32, 64].includes(bits)) {
+        const test = new BinaryExpr(range, op, left, right);
+        test.integer = integerSemantics(bits, /^j[gl]/.test(code!));
+        return test;
+      }
+    }
     // Branch conditions carry signedness independently of a variable's inferred
     // display type. Preserve an unsigned range guard even for a signed input.
     if (
@@ -743,7 +798,8 @@ export class ConditionRecovery {
     const bound = condition.right;
     if (
       condition.op === BinaryOperator.Lt && bound instanceof ConstExpr &&
-      typeof bound.value === "number"
+      typeof bound.value === "number" && !condition.integer &&
+      !condition.floating
     ) {
       return new BinaryExpr(
         condition.addrRange,

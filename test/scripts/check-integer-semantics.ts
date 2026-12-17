@@ -45,6 +45,32 @@ interface Sample {
 }
 const samples: Sample[] = [
   {
+    name: "signed_spill",
+    // Store both inputs, compare eax against the second spill, jge.
+    bytes:
+      "554889e5897dfc8975f88b45fc3b45f87d088b45fc8945f4eb068b45f88945f48b45f45dc3",
+    bits: 32,
+    args: "int32_t a, int32_t b",
+    expected: "(int32_t)a < (int32_t)b ? a : b",
+  },
+  {
+    name: "signed_memory",
+    // cmp dword [rbp - 4], 0; jle. The ESIL immediate has 64 bits.
+    bytes:
+      "554889e5897dfc8975f8837dfc007e11837df8007e0b8b45fc0345f88945f4eb0731c08945f4eb008b45f45dc3",
+    bits: 32,
+    args: "int32_t a, int32_t b",
+    expected: "(int32_t)a > 0 && (int32_t)b > 0 ? a + b : 0",
+  },
+  {
+    name: "test_cmovle",
+    // mov eax, edi; test edi, edi; cmovle eax, esi; ret
+    bytes: "89f885ff0f4ec6c3",
+    bits: 32,
+    args: "int32_t a, int32_t b",
+    expected: "(int32_t)a <= 0 ? b : a",
+  },
+  {
     name: "add32",
     bytes: "89f801f0c3",
     bits: 32,
@@ -247,7 +273,7 @@ try {
       const code = sample.esil
         ? esilCode(sample)
         : await run(Deno.env.get("R2") || "r2", [
-          "-N",
+          "-NN",
           "-w",
           "-n",
           "-a",

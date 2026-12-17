@@ -20,6 +20,24 @@ import {
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { conditionCodeToOperator } from "../arch/Instructions.ts";
+import { integerSemantics } from "../ir/IntegerSemantics.ts";
+
+// CMN sets the flags for a sum. For a small positive immediate, signed
+// ordering and equality are the same as comparing against its negation.
+export function cmnThreshold(
+  inst: IRInstruction,
+  code: string,
+): IRConstant | undefined {
+  const [lhs, rhs] = inst.operands;
+  if (
+    inst.mnemonic !== "cmn" || !inst.setsFlags || inst.operands.length !== 2 ||
+    !(lhs instanceof IRRegister) || !(rhs instanceof IRConstant) ||
+    !/^(?:eq|ne|lt|ge|gt|le)$/.test(code)
+  ) return;
+  const n = Number(rhs.value);
+  if (!Number.isSafeInteger(n) || n < 0 || n >= 2 ** (lhs.size - 1)) return;
+  return new IRConstant(-n, lhs.size);
+}
 
 // SUBS can destroy an input before a branch or select reads NZCV. Capture
 // the comparison at the write, keeping the difference for any other users.
@@ -106,11 +124,16 @@ export function captureArmOrdering(
 // ARM leaves NZCV intact during ordinary moves and loads. Sample a
 // comparison before such a write destroys an operand used by a select.
 // Operate within a block only and require a known non-flag-setting gap.
-export function captureArmComparisons(block: IRBasicBlock): void {
+export function captureArmComparisons(
+  block: IRBasicBlock,
+  consumed?: ReadonlySet<number>,
+): void {
   const insts = block.instructions;
   for (const [i, cmp] of insts.entries()) {
     if (
-      !["cmp", "cmn"].includes(cmp.mnemonic ?? "") || cmp.sourceStatement ||
+      !["cmp", "cmn", "tst"].includes(cmp.mnemonic ?? "") ||
+      cmp.sourceStatement ||
+      consumed?.has(cmp.addr) || cmp.unlifted?.length ||
       instructionHasStateBarrier(cmp) || cmp.operands.length !== 2
     ) continue;
     const [reg, rhs] = cmp.operands;
@@ -126,17 +149,19 @@ export function captureArmComparisons(block: IRBasicBlock): void {
         use.setsFlags || use.unlifted?.length || instructionHasStateBarrier(use)
       ) break;
       if (use.opcode === IROpcode.Cmov) {
-        if (!overwritten || use.sourceCondition) break;
-        const code = (use as any).condCode?.toLowerCase();
+        if (!overwritten || use.sourceCondition || consumed?.has(use.addr)) {
+          break;
+        }
+        const code = use.condCode?.toLowerCase() ?? "";
         const range: [number, number] = [cmp.addr, cmp.endAddr];
         const right = rhs instanceof IRRegister
           ? new VarRefExpr(range, rhs.name)
           : new ConstExpr(range, rhs.value as any);
         let op: BinaryOperator;
         const unsigned = /^(lo|cc|hs|cs)$/.test(code);
-        if (cmp.mnemonic === "cmp" && /^(eq|ne)$/.test(code)) {
+        if (cmp.mnemonic !== "cmn" && /^(eq|ne)$/.test(code)) {
           op = code === "eq" ? BinaryOperator.Eq : BinaryOperator.Ne;
-        } else if (unsigned) {
+        } else if (unsigned && cmp.mnemonic !== "tst") {
           op = /^(lo|cc)$/.test(code) ? BinaryOperator.Lt : BinaryOperator.Ge;
           if (cmp.mnemonic === "cmn") {
             if (!(right instanceof ConstExpr)) break;
@@ -158,12 +183,14 @@ export function captureArmComparisons(block: IRBasicBlock): void {
           cast.registerTruncation = true;
           return cast;
         };
-        const test = new BinaryExpr(
-          range,
-          op,
-          view(new VarRefExpr(range, reg.name)),
-          right instanceof VarRefExpr ? view(right) : right,
-        );
+        const lhs = view(new VarRefExpr(range, reg.name));
+        const other = right instanceof VarRefExpr ? view(right) : right;
+        const test = new BinaryExpr(range, op, lhs, other);
+        if (cmp.mnemonic === "tst") {
+          test.left = new BinaryExpr(range, BinaryOperator.And, lhs, other);
+          test.left.integer = integerSemantics(bits);
+          test.right = new ConstExpr(range, 0);
+        }
         const name = "predicate_" + cmp.addr.toString(16);
         cmp.sourceStatement = new VariableDeclNode(
           range,

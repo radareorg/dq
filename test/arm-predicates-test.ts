@@ -143,3 +143,10 @@ if (
   ordering("subs", "ne") ||
   ordering("subs", "gt", undefined, false)
 ) throw Error("unsafe predicate capture");
+
+if (
+  !sample("tst", "eq", "mov")?.includes("(w9 & 0) == 0") ||
+  sample("tst", "lo", "mov") || sample("tst", "eq", "adds")
+) {
+  throw Error("TST capture must preserve the tested bits and flag provenance");
+}

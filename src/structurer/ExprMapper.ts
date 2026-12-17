@@ -598,15 +598,17 @@ export class ExprMapper {
       }
       let left = this.mapExpr(expr.left);
       const right = this.mapExpr(expr.right);
+      // LSR reads the register view, even when the ABI parameter was
+      // inferred as a wider type. Sign bits above Wn must not shift in.
+      const shiftWidth = left.integer?.bits ?? left.typeInfo?.size;
       if (
-        expr.op === BinaryOperator.Shr && left.typeInfo &&
-        left.typeInfo.size !== undefined &&
-        [8, 16, 32, 64].includes(left.typeInfo.size) &&
-        !/^uint\d+_t$/.test(left.typeInfo.name)
+        expr.op === BinaryOperator.Shr && left.typeInfo && shiftWidth &&
+        [8, 16, 32, 64].includes(shiftWidth) &&
+        left.typeInfo.name !== `uint${shiftWidth}_t`
       ) {
         left = new CastExpr(
           range,
-          TypeInfo.integer(left.typeInfo.size, false) as any,
+          TypeInfo.integer(shiftWidth, false),
           left,
         );
       }
