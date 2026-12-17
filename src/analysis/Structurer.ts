@@ -67,6 +67,7 @@ import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 
 import { Logger } from "../utils/Logger.ts";
 import { GlobalConfig } from "../utils/Config.ts";
+import { foldStackProtector } from "../structurer/StackProtector.ts";
 import { structureDalvikExceptions } from "../semantics/DalvikExceptions.ts";
 
 // Import extracted helper modules
@@ -870,6 +871,9 @@ export class Structurer {
         reduced,
         (name) => this.callArgRecovery.archModel().isRegister(name),
       );
+      if (!customFrame && /^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
+        foldStackProtector(reduced, arch);
+      }
     }
     this.astFixup.pruneUnusedDeclarations(reduced);
     this.trace("pruneUnusedDeclarations", reduced);
