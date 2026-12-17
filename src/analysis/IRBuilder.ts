@@ -3,6 +3,7 @@ import { recoverFloatReturn } from "../semantics/FloatReturn.ts";
 import { recoverVoidReturn } from "../semantics/VoidReturn.ts";
 import { arm64ScalarFloatEsil } from "../semantics/Arm64FloatEsil.ts";
 import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
+import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
 import { registerInputs } from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
@@ -952,6 +953,14 @@ export class IRBuilder {
       for (const block of fn.basicBlocks.values()) {
         recoverArm64Remainders(block.instructions);
         this.markRestoredTailBranch(block);
+      }
+    }
+    if (
+      this.arch.isRegister("rax") &&
+      /^(?:c|cpp|c\+\+|cxx)$/i.test(this.sourceLanguage)
+    ) {
+      for (const block of fn.basicBlocks.values()) {
+        recoverX86Remainders(block.instructions, this.arch);
       }
     }
     if (fn.attributes.thunk) {
