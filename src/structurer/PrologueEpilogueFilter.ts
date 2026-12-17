@@ -1531,11 +1531,20 @@ export class PrologueEpilogueFilter {
             } else if (stmt instanceof ExprStmtNode && j === i - 1) {
               // A null check can be followed by a load through the same
               // physical pointer. Keep a definition for that second use.
-              const next = list[i + 1];
-              if (
-                next instanceof AssignmentNode && !this.isJoinTarget(next) &&
-                this.exprUsesAnyReturnAlias(next.value, aliases)
-              ) {
+              let read = false;
+              for (let k = i + 1; k < list.length; k++) {
+                const next = list[k];
+                if (
+                  !(next instanceof AssignmentNode) || this.isJoinTarget(next)
+                ) break;
+                read = this.exprUsesAnyReturnAlias(next.value, aliases);
+                if (
+                  read || !(next.target instanceof VarRefExpr) ||
+                  this.writesAnyName(next.target.name, aliases) ||
+                  containsObservableEffect(next) || containsStateBarrier(next)
+                ) break;
+              }
+              if (read) {
                 this.anchorCallResult(list, j, producer);
                 test.left = new VarRefExpr(
                   call.addrRange,

@@ -84,6 +84,8 @@ export interface ExprMapperContext {
   localVarFacts?: Array<
     {
       name: string;
+      kind?: string;
+      confidence?: string;
       type?: { name?: string };
       storage?: { base?: string; offset?: number };
     }
@@ -1076,9 +1078,12 @@ export class ExprMapper {
 
   private structLayoutCache: StructLayouts | null = null;
 
-  /** Map the exact address of a known aggregate before expanding the frame
+  /** Map the exact address of a known object before expanding the frame
    * into stack adjustments. An array already decays to its first element. */
-  stackObjectAddress(expr: IRExpression): ExprNode | undefined {
+  stackObjectAddress(
+    expr: IRExpression,
+    pointerArgument = false,
+  ): ExprNode | undefined {
     const facts = this.ctx.localVarFacts;
     if (!facts?.length || this.ctx.preserveStackMemory) return;
     let offset = 0;
@@ -1095,14 +1100,17 @@ export class ExprMapper {
     const base = expr.register.name;
     const arch = this.archModel();
     if (!arch.isStackBase(base)) return;
-    for (const { storage, name, type } of facts) {
+    for (const { storage, name, type, kind, confidence } of facts) {
       if (
         !storage?.base || !arch.sameRegister(storage.base, base) ||
         storage.offset !== offset || !type?.name
       ) continue;
       const local = new VarRefExpr([0, 0], name, type as TypeInfo);
       if (/\[\d+\]$/.test(type.name)) return local;
-      if (this.structLayouts().has(type.name)) {
+      if (
+        (pointerArgument && kind === "local" && confidence === "high") ||
+        this.structLayouts().has(type.name)
+      ) {
         return new UnaryExpr([0, 0], UnaryOperator.AddressOf, local);
       }
     }

@@ -31,6 +31,7 @@ import { GlobalConfig } from "../utils/Config.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import type { CallableRecoveryContext } from "./CallableRecovery.ts";
 import {
+  BinaryExpr,
   CallExpr,
   ConstExpr,
   type ExprNode,
@@ -562,6 +563,21 @@ export class CallSiteAnalyzer {
       snapshotArgs,
       scannedArgs,
     );
+    if (
+      this.ctx.sourceLanguage === "c" &&
+      recovered.args.some((a) => a instanceof BinaryExpr)
+    ) {
+      const types = this.ctx.callArgRecovery.callableParamTypes(callInst);
+      recovered.args.forEach((arg, i) => {
+        if (
+          arg instanceof BinaryExpr && argRegNames[i] &&
+          types?.[i]?.endsWith("*")
+        ) {
+          recovered.args[i] = this.stackArgument(idx, argRegNames[i], true) ??
+            arg;
+        }
+      });
+    }
     // ABIs whose argument registers never alias the return register (win64:
     // rcx/rdx/r8/r9 vs rax) surface a preceding call's result as a bare
     // return-register read after `mov rdx, rax`. Substitute the producing
@@ -996,6 +1012,17 @@ export class CallSiteAnalyzer {
     );
     this.recoverConditionalArg(found, callIdx, argRegNames, provenance);
 
+    if (
+      this.ctx.sourceLanguage === "c" && arity && arity > 1 &&
+      arity <= argRegNames.length && argRegNames[0] === "x0" &&
+      !callInst.callSummary?.variadic && !found.has("x0") && !found.has("w0") &&
+      this.ctx.callArgRecovery.callableParamTypes(callInst)?.[0]?.endsWith(
+        "*",
+      ) &&
+      this.firstPointerReachesCall(callInst, argRegNames.slice(0, arity))
+    ) {
+      found.set("x0", new VarRefExpr([callInst.addr, callInst.endAddr], "x0"));
+    }
     let args = this.ctx.callArgRecovery.buildArgList(
       found,
       indirectEntryArity
@@ -1195,6 +1222,67 @@ export class CallSiteAnalyzer {
     }
   }
 
+  // The scan stops at a branch. A unique predecessor may already have
+  // loaded the pointer or tested a returned pointer before preparing the
+  // remaining arguments. Refer to its register to avoid replaying the load.
+  private firstPointerReachesCall(
+    call: IRInstruction,
+    args: string[],
+  ): boolean {
+    const start = this.ctx.instructionBlocks?.get(call.addr);
+    const block = start === undefined
+      ? undefined
+      : this.ctx.basicBlocks?.get(start);
+    if (!block || block.predecessors.size !== 1) return false;
+    const arch = this.ctx.callArgRecovery.archModel();
+    const pending = new Set(args.slice(1));
+    for (const inst of block.instructions) {
+      if (inst.addr === call.addr) break;
+      const effect = inst.expr;
+      if (
+        inst.isCall() || inst.isJump() || inst.unlifted?.length ||
+        instructionHasStateBarrier(inst) ||
+        instructionExprs(inst).length !== 1 ||
+        !(effect instanceof AssignExpression) ||
+        !(effect.dst instanceof RegisterExpression)
+      ) return false;
+      const dst = effect.dst.register.name;
+      const arg = args.find((name) => arch.registerWriteDefines(dst, name));
+      if (!arg || !pending.delete(arg)) return false;
+    }
+    if (pending.size) return false;
+    const [pred] = block.predecessors;
+    const branch = pred.instructions.at(-1);
+    if (!branch?.isJump() || branch.unlifted?.length || pred === block) {
+      return false;
+    }
+    for (let k = pred.instructions.length - 2; k >= 0; k--) {
+      const inst = pred.instructions[k];
+      if (inst.unlifted?.length || instructionHasStateBarrier(inst)) {
+        return false;
+      }
+      if (inst.isCall()) {
+        return !inst.conditionalCall && inst.endAddr === branch.addr &&
+          (inst.callStorage?.returnRegister ?? "x0") === "x0" &&
+          branch.mnemonic === "cbz" && branch.fail === start &&
+          branch.operands[0] instanceof IRRegister &&
+          branch.operands[0].name === "x0";
+      }
+      const effects = instructionExprs(inst);
+      if (!effects.length) return false;
+      for (const effect of effects.slice().reverse()) {
+        if (!(effect instanceof AssignExpression)) return false;
+        if (!(effect.dst instanceof RegisterExpression)) continue;
+        const dst = effect.dst.register.name;
+        if (arch.sameRegister(dst, "x0")) {
+          return dst === "x0" && effect.src instanceof MemoryExpression &&
+            effect.src.integer?.bits === arch.registerBitWidth(dst);
+        }
+      }
+    }
+    return false;
+  }
+
   private entryRegisterReaches(register: string, callIdx: number): boolean {
     const overlaps = this.ctx.callArgRecovery.archModel().overlappingRegisters(
       register,
@@ -1383,6 +1471,54 @@ export class CallSiteAnalyzer {
     return snapshot?.regs.get(arg.name) ? -2 : 2;
   }
 
+  /** Follow full-width copies of a stack address within this block.
+   * Reaching definitions may have already expanded the frame pointer. */
+  private stackArgument(
+    index: number,
+    reg: string,
+    pointerArgument = false,
+  ): ExprNode | undefined {
+    const {
+      currentInsts: insts,
+      instructionBlocks,
+      callArgRecovery,
+      exprMapper,
+    } = this.ctx;
+    const aggregates = callArgRecovery.recompile?.stackObjects;
+    if (!aggregates?.size && !pointerArgument) return;
+    const arch = callArgRecovery.archModel();
+    const start = instructionBlocks?.get(insts[index].addr);
+    if (start === undefined) return;
+    for (
+      let i = index - 1;
+      i >= 0 && instructionBlocks?.get(insts[i].addr) === start;
+      i--
+    ) {
+      const inst = insts[i];
+      if (
+        inst.isCall() || inst.isJump() || instructionHasStateBarrier(inst) ||
+        inst.unlifted?.length
+      ) return;
+      for (const effect of instructionExprs(inst).slice().reverse()) {
+        if (!(effect instanceof AssignExpression)) return;
+        if (!(effect.dst instanceof RegisterExpression)) continue;
+        const dst = effect.dst.register;
+        if (!arch.sameRegister(dst.name, reg)) continue;
+        if (dst.name !== reg || dst.size !== arch.stackSlotSize() * 8) return;
+        const address = aggregates?.get(effect.src) ??
+          (pointerArgument && effect.src instanceof BinaryOpExpression
+            ? exprMapper.stackObjectAddress(effect.src, true)
+            : undefined);
+        if (address) return address;
+        if (
+          !(effect.src instanceof RegisterExpression) ||
+          effect.src.register.size !== dst.size
+        ) return;
+        reg = effect.src.register.name;
+      }
+    }
+  }
+
   private recoverSnapshotArgs(
     callInst: IRInstruction,
     callIdx: number,
@@ -1423,12 +1559,7 @@ export class CallSiteAnalyzer {
 
     for (let i = 0; i < argRegNames.length; i++) {
       const reg = argRegNames[i];
-      const local = this.ctx.callArgRecovery.recompile?.stackArgument(
-        this.ctx.currentInsts,
-        callIdx,
-        reg,
-        this.ctx.callArgRecovery.archModel(),
-      );
+      const local = this.stackArgument(callIdx, reg);
       if (local) {
         args.push(local);
         continue;
