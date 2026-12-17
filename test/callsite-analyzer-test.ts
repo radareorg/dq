@@ -140,6 +140,43 @@ function analyzer(
   });
 }
 
+{
+  const producer = call(0x3000, "calculate");
+  const save = new IRInstruction(
+    0x3004,
+    0x3008,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new MemoryExpression(
+        new IRMemoryRef(new IRRegister("sp", 64), 0, undefined, 1, 64),
+      ),
+      new RegisterExpression(new IRRegister("x0", 64)),
+    ),
+  );
+  const format = assignReg(0x3008, "x0", stringConst("value %d"));
+  const print = call(0x300c, "printf");
+  const insts = [producer, save, format, print];
+  const fact = analyzer(insts).analyze().get(print.addr)!;
+  assert(
+    "the format address overwrites the result only after its spill",
+    fact.args[1] instanceof CallExpr &&
+      fact.args[1].addrRange[0] === producer.addr &&
+      !!fact.consumedAddrs?.includes(producer.addr),
+  );
+  const split = analyzer(
+    insts,
+    undefined,
+    arm64R2,
+    new Map(insts.map((i) => [i.addr, i === producer ? 1 : 2])),
+  ).analyze().get(print.addr)!;
+  assert(
+    "a spill does not consume a call across a join",
+    !(split.args[1] instanceof CallExpr) &&
+      !split.consumedAddrs?.includes(producer.addr),
+  );
+}
+
 // User-defined varargs use the target ABI rather than a printf name heuristic.
 {
   const invoke = call(0x4010, "user_log");
@@ -865,13 +902,13 @@ const virtualFact = analyzer(
 ).analyze().get(virtualCall.addr)!;
 assert(
   "C++ primary vptrs reject same-slot methods from secondary vtables",
-  virtualFact.returnValue.cPlusPlusVirtualCall?.method === "area" &&
+  virtualFact.returnValue?.cPlusPlusVirtualCall?.method === "area" &&
     virtualFact.returnValue.cPlusPlusVirtualCall?.owner === "Shape" &&
     virtualFact.returnValue.cPlusPlusVirtualCall?.vtableOffset === 16,
 );
 assert(
   "virtual calls retain the recovered source receiver",
-  virtualFact.returnValue.receiver instanceof VarRefExpr &&
+  virtualFact.returnValue?.receiver instanceof VarRefExpr &&
     virtualFact.returnValue.receiver.name === "shape",
 );
 

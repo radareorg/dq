@@ -519,6 +519,7 @@ export class CallSiteAnalyzer {
       }
     }
     this.completeVariadicRegisterArgs(callInst, argRegNames, recovered);
+    this.resolveSpilledResult(idx, recovered);
     return this.decorateJNIArgs(
       target,
       this.decorateCoreFoundationArgs(target, recovered),
@@ -2014,6 +2015,48 @@ export class CallSiteAnalyzer {
   }
 
   /** Replace bare return-register argument reads with the producing call. */
+  // A format literal replaces x0 after the previous result has already
+  // been saved to the outgoing stack. Resolve the read at the store, before
+  // the overwrite. Only move a single use past constant register setup.
+  private resolveSpilledResult(idx: number, recovered: RecoveredArgs): void {
+    const consumed = new Set(recovered.consumedAddrs);
+    if (!consumed.size) return;
+    const insts = this.ctx.currentInsts;
+    for (let j = idx - 1; j >= Math.max(1, idx - 20); j--) {
+      const inst = insts[j];
+      const effect = inst.expr;
+      if (
+        !(effect instanceof AssignExpression) ||
+        instructionExprs(inst).length !== 1 || instructionHasStateBarrier(inst)
+      ) return;
+      if (
+        effect.dst instanceof RegisterExpression &&
+        effect.src instanceof ConstantExpression
+      ) continue;
+      if (
+        !consumed.has(inst.addr) || !(effect.dst instanceof MemoryExpression) ||
+        !(effect.src instanceof RegisterExpression) || !insts[j - 1].isCall()
+      ) return;
+      const name = effect.src.register.name;
+      const next = insts[j + 1].expr;
+      if (
+        !(next instanceof AssignExpression) ||
+        !(next.dst instanceof RegisterExpression) ||
+        !this.ctx.callArgRecovery.sameRegister(next.dst.register.name, name)
+      ) return;
+      const matches = recovered.args.filter((arg) =>
+        arg instanceof VarRefExpr &&
+        this.ctx.callArgRecovery.sameRegister(arg.name, name)
+      );
+      if (matches.length !== 1) return;
+      const slot = recovered.args.indexOf(matches[0]);
+      this.resolveReturnRegisterArgReads(matches, j, consumed);
+      recovered.args[slot] = matches[0];
+      recovered.consumedAddrs = [...consumed];
+      return;
+    }
+  }
+
   private resolveReturnRegisterArgReads(
     args: ExprNode[],
     callIdx: number,
