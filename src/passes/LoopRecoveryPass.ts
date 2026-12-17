@@ -194,8 +194,8 @@ export class LoopRecoveryPass {
         candidateIter.key === "reg:" + reload.dst.register.name &&
         !this.registerReads(first).has(reload.dst.register.name);
       const iter = headerReloadsIterator ? undefined : candidateIter;
-      const iterInst = iter?.inst;
-      const iterKey = iter?.key;
+      let iterInst = iter?.inst;
+      let iterKey = iter?.key;
       // A conditional backedge is the loop's continue test regardless of
       // whether an induction variable was recovered. The first other edge
       // leaving the natural-loop region may be an early `break`; using it as
@@ -241,6 +241,18 @@ export class LoopRecoveryPass {
             }
           }
         }
+      }
+
+      // A counted loop replaces the entire init and step instructions by
+      // one assignment each. A post-indexed load, for example, also writes
+      // the value tested by the back edge. Keep all effects in place and
+      // structure just the test in that case.
+      if (
+        (iterInst && instructionExprs(iterInst).length > 1) ||
+        (initInst && instructionExprs(initInst).length > 1)
+      ) {
+        initInst = iterInst = undefined;
+        initKey = iterKey = undefined;
       }
 
       const missingFacts = [];
