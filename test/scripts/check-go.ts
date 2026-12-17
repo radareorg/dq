@@ -111,7 +111,7 @@ for (
   await build(fixture, binary, target);
   const commands = [
     "aaa",
-    "a:gopclntab apply",
+    "i:go apply",
     "pdqe.lang=go",
     "pdqe.export=false",
     ...names.flatMap(
@@ -123,7 +123,7 @@ for (
     ),
   ].join(";");
   const result = await run(Deno.env.get("R2") || "r2", [
-    "-N",
+    "-NN",
     "-e",
     "scr.color=0",
     "-i",
@@ -166,14 +166,14 @@ for (
   const helloBinary = output + id + "-hello";
   await build(root + "test/fixtures/go/hello.go", helloBinary, target);
   const hello = await run(Deno.env.get("R2") || "r2", [
-    "-N",
+    "-NN",
     "-e",
     "scr.color=0",
     "-i",
     Deno.env.get("PLUGIN") || root + "r2dq.r2.js",
     "-q",
     "-c",
-    "aaa;a:gopclntab apply;pdqe.lang=go;pdqe.export=false;?e HELLO_BEGIN;pdq @ main.main;?e HELLO_END",
+    "aaa;i:go apply;pdqe.lang=go;pdqe.export=false;?e HELLO_BEGIN;pdq @ main.main;?e HELLO_END",
     helloBinary,
   ]);
   const helloCode = hello.stdout.split("HELLO_BEGIN\n")[1]?.split(

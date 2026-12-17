@@ -194,7 +194,7 @@ pdqe.lang            # show the current output language
 pdqe.lang=objc       # render Objective-C message syntax over the C backend
 pdqe.lang=swift      # set the output language
 pdqe.lang=rust       # render Rust and recover supported print!/println! calls
-pdqe.lang=go         # render Go; use a:gopclntab apply for native Go symbols
+pdqe.lang=go         # render Go; use i:go apply for native Go symbols
 pdqe.lang=java       # render DEX methods as Java source
 pdqe.lang=kotlin     # render DEX methods as Kotlin source (recovers kotlinc idioms)
 pdqe.lang=json       # export the structural AST as JSON (distinct from pdqj)

@@ -853,7 +853,8 @@ export class Radare2Client implements Radare2Interface {
           /(?:^|[._])gopclntab$/.test(s?.name ?? "")
         );
       if (binary.goBinary) {
-        const data = this.cmdJson("a:gopclntab json");
+        const data = this.cmdJson("i:go json") ??
+          this.cmdJson("a:gopclntab json");
         const abi0Addresses = new Set(
           (Array.isArray(symbols) ? symbols : []).filter((s) =>
             /\.abi0$/.test(s.name ?? "")

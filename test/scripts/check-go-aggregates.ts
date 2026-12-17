@@ -66,7 +66,7 @@ for (
   await build(sourceFile, binary, target);
   const commands = [
     "aaa",
-    "a:gopclntab apply",
+    "i:go apply",
     "pdqe.lang=go",
     "pdqe.export=false",
     ...names.flatMap((
@@ -74,7 +74,7 @@ for (
     ) => [`?e GO_BEGIN=${name}`, `pdq @ main.${name}`, `?e GO_END=${name}`]),
   ].join(";");
   const result = await run(Deno.env.get("R2") ?? "r2", [
-    "-N",
+    "-NN",
     "-q",
     "-e",
     "scr.color=0",

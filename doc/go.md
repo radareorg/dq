@@ -5,15 +5,15 @@ explicit radare2 analysis step:
 
 ```text
 aaa
-a:gopclntab apply
+i:go apply
 pdqe.lang=go
 pdql main.hello main.sum main.choose
 pdqa main.nested
 ```
 
-`a:gopclntab` shows the recovered names; `a:gopclntab apply` installs the names
-and flags. Use `a:gopclntab name main.` to find program functions among the
-runtime and standard library. r2dq reads `a:gopclntab json` to retain the
+`i:go` shows the recovered names; `i:go apply` installs the names
+and flags. Use `i:go name main.` to find program functions among the
+runtime and standard library. r2dq reads `i:go json` to retain the
 original names and source locations, including generic shape names that radare2
 must sanitize for flags. It does not run analysis or rename functions on its
 own. A function must have analyzed basic blocks before it can be decompiled.
