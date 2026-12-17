@@ -718,12 +718,12 @@ assert(
     new VarRefExpr([0, 0], "enabled"),
     new BlockNode([0x28, 0x30], [nestedConsumer]),
   );
-  const statements = [
+  const statements: AstNode[] = [
     new ExprStmtNode([0x20, 0x24], call),
     conditional,
   ];
   floatingFilter.foldCallResultsIntoAssignments(statements);
-  const anchored = statements[0] as AssignmentNode;
+  const anchored = statements[0];
   assert(
     "anchors a d0 result read inside following control flow",
     anchored instanceof AssignmentNode &&
@@ -1151,7 +1151,7 @@ const propertyStoreBase = [
       new VarRefExpr([0, 0], "r2"),
       "exports",
     ),
-    new ConstExpr([0, 0], undefined),
+    new VarRefExpr([0, 0], "undefined"),
   ),
   new ThrowNode([0xc8, 0xcc], new VarRefExpr([0, 0], "error")),
 ];
@@ -1227,6 +1227,7 @@ assert(
     statements.length === 3 && statements[0] instanceof AssignmentNode &&
       statements[0].target instanceof VarRefExpr &&
       statements[0].target.name === "x8" && statements[0].value === oldCall &&
+      statements[1] instanceof AssignmentNode &&
       statements[1].value instanceof ConstExpr &&
       finalAssignment.value instanceof VarRefExpr &&
       finalAssignment.value.name === "x8",
@@ -1314,7 +1315,11 @@ assert(
     TypeInfo.integer(64) as any,
     new VarRefExpr([0, 0], "x0"),
   );
-  const statements = [new ExprStmtNode([0x100, 0x104], call), first, second];
+  const statements: AstNode[] = [
+    new ExprStmtNode([0x100, 0x104], call),
+    first,
+    second,
+  ];
   filter.foldCallResultsIntoAssignments(statements);
   assert(
     "anchors a multiply-consumed declaration result in the return register",
@@ -1381,7 +1386,10 @@ assert(
       new VarRefExpr([0, 0], "x0"),
     ),
   );
-  const statements = [new ExprStmtNode([0x130, 0x134], call), returned];
+  const statements: AstNode[] = [
+    new ExprStmtNode([0x130, 0x134], call),
+    returned,
+  ];
   filter.foldReturnRegisterUses(statements);
   filter.removeCallsConsumedByReturn(statements);
   assert(
@@ -2175,7 +2183,12 @@ const flag = (name: string, v: number) =>
 }
 
 {
-  for (const edge of [new ReturnNode([34, 38]), new ThrowNode([34, 38])]) {
+  for (
+    const edge of [
+      new ReturnNode([34, 38]),
+      new ThrowNode([34, 38], new VarRefExpr([34, 38], "error")),
+    ]
+  ) {
     const address = new AssignmentNode(
       [30, 34],
       new VarRefExpr([0, 0], "x8"),
