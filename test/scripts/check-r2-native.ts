@@ -24,12 +24,18 @@ async function run(command: string, args: string[], timeout = 180000) {
   }
   return decode(result.stdout);
 }
-async function recover(file: string, language: "c" | "cpp", symbols: string[]) {
+async function recover(
+  file: string,
+  language: "c" | "cpp",
+  symbols: string[],
+  declarations: string[] = [],
+) {
   const nm = await run("nm", ["-n", file]);
   const addresses = new Map(
     Array.from(nm.matchAll(/^([\da-f]+) [tT] (\S+)$/gm), (m) => [m[2], m[1]]),
   );
   const cmds = [`pdqe.lang=${language}`, "pdqe.color=false", "pdqe.casts=true"];
+  for (const declaration of declarations) cmds.push("td " + declaration);
   for (const name of symbols) {
     const address = addresses.get(name);
     if (!address) throw Error("Missing " + name);
@@ -163,12 +169,15 @@ try {
     "_r_range_overlap",
     "_r_strbuf_fini",
     "_r_queue_free",
-  ]);
+    "_r_mem_zero",
+  ], ["void r_mem_zero(void *p, size_t n)"]);
   await execute(
     "c",
     `
 #include <r_util.h>
 #include <assert.h>
+// The unprefixed declaration must reach the Mach-O symbol through afsj.
+void _r_mem_zero(void *, size_t);
 // Check the recovered signatures and record which objects would be freed.
 void _r_queue_free(uint64_t *);
 void _r_strbuf_fini(uint8_t *);
@@ -182,6 +191,14 @@ static void record_free(void *p) {
 ${code}
 #undef free
 int main(void) {
+  for (size_t n=0; n<=16; n++) {
+    unsigned char actual[18], expected[18];
+    memset(actual, 0xab, sizeof(actual));
+    memcpy(expected, actual, sizeof(actual));
+    r_mem_zero(expected+1, n);
+    _r_mem_zero(actual+1, n);
+    assert(!memcmp(actual, expected, sizeof(actual)));
+  }
   _r_queue_free(NULL);
   _r_strbuf_fini(NULL);
   assert(!releases);

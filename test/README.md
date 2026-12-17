@@ -29,12 +29,13 @@ deno run --allow-read --allow-write --allow-run --allow-env \
 
 The script looks up symbols with `nm` and runs `r2 -NN` so an installed plugin
 cannot take over `pdq`. It enables casts and compiles the recovered code with
-UBSan at `-O0` and `-O2`. Seven C functions are checked against direct calls to
-`libr_util`. The cleanup tests also record which pointers `r_strbuf_fini` and
-`r_queue_free` release. Three C++ predicates use a two-word model of
-`ghidra::Address` and the comparisons from `address.hh`. The C++ checks also
-build three cleanup methods in a temporary library at both optimization levels
-and verify their return values, calls to `free` and changes to the object.
+UBSan at `-O0` and `-O2`. Eight C functions are checked against direct calls to
+`libr_util`. Only `r_mem_zero` gets an explicit declaration, to verify that
+`afsj` resolves the Mach-O symbol. The cleanup tests record which pointers
+`r_strbuf_fini` and `r_queue_free` release. Three C++ predicates use a two-word
+model of `ghidra::Address` and the comparisons from `address.hh`. The C++ checks
+also build three cleanup methods in a temporary library at both optimization
+levels and verify return values, calls to `free` and object state.
 
 ## Native TypeScript
 
