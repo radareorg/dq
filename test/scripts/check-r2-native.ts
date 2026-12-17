@@ -171,6 +171,8 @@ try {
     "_r_queue_free",
     "_r_stack_free",
     "_r_mem_zero",
+    "_r_list_new",
+    "_r_strbuf_new",
   ], ["void r_mem_zero(void *p, size_t n)"]);
   await execute(
     "c",
@@ -182,6 +184,17 @@ void _r_mem_zero(void *, size_t);
 // Check the recovered signatures and record which objects would be freed.
 void _r_queue_free(uint64_t *);
 void _r_stack_free(uint64_t *);
+// Keep the inferred pointer returns. Resolve the file-local allocation
+// helpers whose Mach-O duplicate suffixes vary between builds.
+void *_r_list_new(void);
+void *_r_strbuf_new(int64_t);
+${
+      [...new Set(code.match(/\b_r_new0(?:_\d+)?\b/g) ?? [])].map((name) =>
+        "#define " + name + " r_new0"
+      ).join("\n")
+    }
+#define _r_list_init r_list_init
+#define _r_strbuf_set(b, s) r_strbuf_set((b), (const char *)(uintptr_t)(s))
 // Match the raw indirect-call ABI recovered without a callback prototype.
 static int visits;
 static int32_t record_visit(uint64_t value) {
@@ -207,6 +220,18 @@ int main(void) {
     r_mem_zero(expected+1, n);
     _r_mem_zero(actual+1, n);
     assert(!memcmp(actual, expected, sizeof(actual)));
+  }
+  RList *list = _r_list_new();
+  assert(list && !list->head && !list->tail && !list->length && !list->free);
+  r_list_free(list);
+  const char *cases[] = { NULL, "abc", "longer than the inline string buffer" };
+  for (int i = 0; i < 3; i++) {
+    RStrBuf *sb = _r_strbuf_new((intptr_t)cases[i]);
+    RStrBuf *expected = r_strbuf_new(cases[i]);
+    assert(sb && sb->len == expected->len);
+    assert(!strcmp(r_strbuf_get(sb), r_strbuf_get(expected)));
+    r_strbuf_free(sb);
+    r_strbuf_free(expected);
   }
   _r_queue_free(NULL);
   _r_strbuf_fini(NULL);

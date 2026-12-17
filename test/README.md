@@ -29,10 +29,13 @@ deno run --allow-read --allow-write --allow-run --allow-env \
 
 The script looks up symbols with `nm` and runs `r2 -NN` so an installed plugin
 cannot take over `pdq`. It enables casts and compiles the recovered code with
-UBSan at `-O0` and `-O2`. Eight C functions are checked against direct calls to
-`libr_util`. Only `r_mem_zero` gets an explicit declaration, to verify that
-`afsj` resolves the Mach-O symbol. The cleanup tests record which pointers
-`r_strbuf_fini` and `r_queue_free` release. Three C++ predicates use a two-word
+UBSan at `-O0` and `-O2`. The twelve C functions cover memory, ranges,
+allocation, and cleanup. Only `r_mem_zero` gets an explicit declaration in
+radare2 to verify that `afsj` resolves the Mach-O symbol. The harness binds
+local allocation helpers to `r_new0` and checks the resulting lists and string
+buffers. It records which pointers `r_strbuf_fini`, `r_queue_free`, and
+`r_stack_free` release. A callback matching the inferred machine signature
+checks stack traversal and order. Three C++ predicates use a two-word
 model of `ghidra::Address` and the comparisons from `address.hh`. The C++ checks
 also build three cleanup methods in a temporary library at both optimization
 levels and verify return values, calls to `free` and object state.

@@ -11,6 +11,8 @@ export interface FunctionSummary {
   doesNotReturn: boolean;
   variadic: boolean;
   variadicOnStack?: boolean;
+  /** A verified single-size malloc or calloc wrapper. */
+  allocationWrapper?: boolean;
   forwardTarget?: ThunkTarget;
   effects?: VerifiedCallEffects;
 }

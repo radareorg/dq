@@ -1108,7 +1108,10 @@ export class TypePropagator {
       if (node.initializer) {
         // A lifted pointer must fit the host when the recovered C is compiled;
         // its target register width remains an independent machine fact.
-        if (node.weakType && this.isPointerType(initType)) {
+        if (
+          node.weakType && this.isPointerType(initType) &&
+          !this.isPointerType(node.typeDesc)
+        ) {
           node.typeDesc = { kind: TypeKind.Primitive, name: "uintptr_t" };
           this.varTypes.set(node.name, node.typeDesc);
           this.recordValueFact(node.name, initType, constant === 0);

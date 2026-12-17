@@ -88,6 +88,7 @@ class MetadataCache {
   functionSummaries = new Map<number, FunctionSummary | undefined>();
   thunkTargets = new Map<number, ThunkTarget | undefined>();
   pureEffectProbes = 0;
+  allocationProbes = 0;
   rawSignatures = new Map<number, AnalyzedSignature | null>();
   binLang?: string;
   goFunctions?: Map<number, import("../semantics/Go.ts").GoFunctionFact>;

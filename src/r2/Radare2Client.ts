@@ -14,6 +14,10 @@ import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import { swiftCallableSignature } from "../semantics/SwiftABI.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 import { verifyPureLeaf } from "../analysis/CallEffects.ts";
+import {
+  allocationSignature,
+  isAllocationWrapper,
+} from "../analysis/AllocationWrapper.ts";
 import { type ThunkTarget, transparentThunkTarget } from "../analysis/Thunk.ts";
 import {
   goHasAggregate,
@@ -363,7 +367,7 @@ export class Radare2Client implements Radare2Interface {
     const bin = info?.attributes?.variadic
       ? this.cmdJson("ij")?.bin
       : undefined;
-    const summary: FunctionSummary | undefined =
+    let summary: FunctionSummary | undefined =
       info?.addr === addr && info.attributes
         ? {
           address: addr,
@@ -378,6 +382,49 @@ export class Radare2Client implements Radare2Interface {
         : undefined;
     cache.set(addr, summary);
     // Bound optional body probes per invocation; failed proofs are cached too.
+    if (
+      this.cache.allocationProbes < 32 &&
+      (info
+        ? summary && info.callconv === "arm64" &&
+          [12, 36, 40].includes(info.size) &&
+          !summary.variadic && !summary.doesNotReturn &&
+          !summary.attributes.library
+        : this.functionAnalysisArchitecture().isRegister("x0"))
+    ) {
+      this.cache.allocationProbes++;
+      try {
+        // af on a caller does not always analyze the callee. Accept only
+        // an exact symbol and a complete wrapper ending at its own return.
+        const name = info?.name ?? this.getNameAt(addr);
+        if (name && /^sym\.(?!imp\.)/.test(name)) {
+          const ops = this.getOpsAt(addr, info ? info.size / 4 : 10);
+          const length = info
+            ? info.size / 4
+            : ops.findIndex((op) => op.opcode === "ret") + 1;
+          if (
+            length && ops[0]?.addr === addr && ops.length >= length &&
+            isAllocationWrapper(
+              ops.slice(0, length),
+              (target) => this.getNameAt(target),
+            ) &&
+            !this.addressLinkedFunctionType(addr) &&
+            !this.lookupFunctionTypeByName(name)
+          ) {
+            summary ??= {
+              address: addr,
+              name,
+              attributes: functionAttributes(),
+              variadic: false,
+              doesNotReturn: false,
+            };
+            summary.allocationWrapper = true;
+            cache.set(addr, summary);
+          }
+        }
+      } catch (error) {
+        this.log.debug("Cannot check allocation wrapper: " + error);
+      }
+    }
     const a = summary?.attributes;
     if (
       a?.pure && !a.noreturn && !a.recursive && !a.interrupt &&
@@ -2816,9 +2863,17 @@ export class Radare2Client implements Radare2Interface {
   /** Fetch a callee's prototype via `afcfj <name>` (calling-convention view). */
   getCallableSignature(name: string, address?: number): any {
     if (!name) return null;
-    const forward = address === undefined
+    const summary = address === undefined
       ? undefined
-      : this.getFunctionSummary(address)?.forwardTarget;
+      : this.getFunctionSummary(address);
+    if (summary?.allocationWrapper) {
+      return {
+        name,
+        return: allocationSignature.ret,
+        args: allocationSignature.args,
+      };
+    }
+    const forward = summary?.forwardTarget;
     if (forward) {
       const signature = forward.address === undefined
         ? this.getFunctionType(forward.name)

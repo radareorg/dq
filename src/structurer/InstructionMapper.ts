@@ -62,6 +62,7 @@ import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isVariadicParameter } from "../analysis/FunctionAttributes.ts";
 import { GlobalConfig } from "../utils/Config.ts";
+import { allocationSignature } from "../analysis/AllocationWrapper.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import {
   isCallMnemonic,
@@ -2879,7 +2880,9 @@ export class InstructionMapper {
         return;
       }
 
-      const ftype = this.ctx.r2?.getFunctionType?.(fnName);
+      const ftype = callNode.functionSummary?.allocationWrapper
+        ? allocationSignature
+        : this.ctx.r2?.getFunctionType?.(fnName);
       if (!ftype || typeof ftype !== "object") return;
       const isObjCMessage = isObjectiveCMessageSend(fnName);
 
