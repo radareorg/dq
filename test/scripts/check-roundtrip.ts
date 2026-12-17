@@ -487,10 +487,6 @@ if (languages.includes("swift")) {
 }
 if (languages.includes("go")) {
   const fixtures = `${sources}/go`;
-  // Named Go files in a build must share a directory. Keep the driver
-  // separate from the redirected source, as for the other languages.
-  const driver = `${out}/go-driver.go`;
-  await Deno.copyFile(`${fixtures}/main.go`, driver);
   for (
     const program of [
       {
@@ -503,11 +499,24 @@ if (languages.includes("go")) {
         name: "values",
         file: `${fixtures}/values.go`,
         targets: "main.factorial main.total main.classify",
-        driver: true,
+        driver: "main.go",
+      },
+      {
+        name: "aggregate",
+        file: `${fixtures}/aggregate.go`,
+        // Only wipe needs unsafe. Its import must precede pairOf.
+        targets: "main.pairOf main.delta main.payload main.echo main.wipe",
+        driver: "aggregate-main.go",
       },
     ]
   ) {
     const name = "go-" + program.name;
+    // Named Go files in a build must share a directory. Keep the driver
+    // separate from the redirected source, as for the other languages.
+    const driver = `${out}/${name}-driver.go`;
+    if (program.driver) {
+      await Deno.copyFile(`${fixtures}/${program.driver}`, driver);
+    }
     const original = `${out}/${name}-original`;
     await run(go, [
       "build",
@@ -515,7 +524,7 @@ if (languages.includes("go")) {
       "-o",
       original,
       program.file,
-      ...program.driver ? [`${fixtures}/main.go`] : [],
+      ...program.driver ? [`${fixtures}/${program.driver}`] : [],
     ]);
     await roundtrip(name, original, await nativeRuns(original, [[]]), {
       language: "go",

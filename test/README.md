@@ -57,8 +57,12 @@ Run `make test-roundtrip ROUNDTRIP=go` for Go alone. The tests build fresh
 host binaries with cgo disabled. They recover a stripped hello-world program,
 a call from `main` to a helper, and three functions linked with a separate
 driver. The driver exercises recursion, a loop and a sparse switch for every
-integer from -12 through 15. The suite compares Go's builtin `println` output
-on stderr as well as stdout and exit status.
+integer from -12 through 15. A second driver supplies the struct declaration
+and checks struct arguments and returns, embedded NUL and Unicode bytes,
+multiple results, slice capacity and clearing a subslice without changing
+adjacent bytes. The suite compares Go's builtin `println` output on stderr as
+well as stdout and exit status. These fixtures need Go 1.21 or later for
+`clear`.
 
 To add a checked-in binary, add a `fixtures` entry with its filename stem,
 arguments and expected output and status. For a source-only program, add its
