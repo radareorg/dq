@@ -145,11 +145,13 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
   ): string {
     const pad = " ".repeat(indentLevel * 4);
     if (
-      node.kind === AstKind.Return &&
+      node instanceof ReturnNode &&
       (this.currentFunction?.isConstructor ||
         this.currentFunction?.isDestructor)
     ) {
-      return `${pad}return;`;
+      return node.expr instanceof CallExpr
+        ? this.renderCallAndReturn(node, node.expr, indentLevel)
+        : `${pad}return;`;
     }
     if (node.kind === AstKind.VariableDecl) {
       const declaration = node as VariableDeclNode;
@@ -498,7 +500,11 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
   private inferredValueReturnType(body: BlockNode): string | undefined {
     const returns: ReturnNode[] = [];
     walkAst(body, (node) => {
-      if (node instanceof ReturnNode && node.expr) returns.push(node);
+      if (!(node instanceof ReturnNode) || !node.expr) return;
+      if (
+        node.expr instanceof CallExpr && node.expr.typeInfo?.name === "void"
+      ) return;
+      returns.push(node);
     });
 
     let bits = 0;

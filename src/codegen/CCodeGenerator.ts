@@ -191,6 +191,19 @@ export class CCodeGenerator implements CodeGenerator {
     return out === "" ? out : this.addrTag(node) + out;
   }
 
+  protected renderCallAndReturn(
+    node: ReturnNode,
+    call: CallExpr,
+    indent: number,
+  ): string {
+    const statement = this.renderStatement(
+      new ExprStmtNode(call.addrRange, call),
+      indent,
+    );
+    const exit = this.generateStatement(new ReturnNode(node.addrRange), indent);
+    return `${statement}\n${exit}`;
+  }
+
   /** Statement rendering proper; subclasses override this, not the above. */
   protected renderStatement(node: AstNode, indentLevel: number): string {
     const pad = " ".repeat(indentLevel * this.indentSize);
@@ -209,6 +222,12 @@ export class CCodeGenerator implements CodeGenerator {
       }
       case AstKind.Return: {
         const n = node as ReturnNode;
+        if (
+          this.currentReturnType?.name === "void" &&
+          n.expr instanceof CallExpr && n.expr.typeInfo?.name === "void"
+        ) {
+          return this.renderCallAndReturn(n, n.expr, indentLevel);
+        }
         // A comparison already yields zero or one in an integer return.
         // Keep explicit selects for other values and argument overloads.
         if (

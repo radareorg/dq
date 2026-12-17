@@ -1,6 +1,7 @@
 // Focused tests for the native C++ renderer (`pdqe.lang=cpp`).
 
 import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import {
   AssignmentNode,
   AstKind,
@@ -17,7 +18,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { recoverCPlusPlusRuntimeSemantics } from "../src/semantics/CPlusPlus.ts";
 import {
@@ -332,6 +333,31 @@ assert(
   );
 }
 
+{
+  const cleanup = new CallExpr(range, "release", [], new TypeInfo("void", 0));
+  const fn = new FunctionNode(range, "drop", {
+    kind: TypeKind.Function,
+    name: "drop",
+    returnType: { name: "void" },
+    parameters: [],
+  }, new BlockNode(range, [new ReturnNode(range, cleanup)]));
+  for (
+    const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]
+  ) {
+    const text = generator.generateFunction(fn);
+    assert(
+      "a void tail call preserves the call and the exit",
+      text.startsWith("void drop()") &&
+        text.includes("release();\n    return;"),
+    );
+  }
+  cleanup.typeInfo = undefined;
+  assert(
+    "unknown tail results can still infer auto",
+    new CPlusPlusCodeGenerator().generateFunction(fn).startsWith("auto drop()"),
+  );
+}
+
 // Constructors have no return type and machine return-value artifacts cannot
 // become illegal `return expression;` statements in a constructor.
 {
@@ -363,6 +389,19 @@ assert(
   assert(
     "constructor return artifacts become an empty return",
     text.includes("return;") && !text.includes("return this;"),
+  );
+  fn.body.statements = [
+    new ReturnNode(
+      constructorRange,
+      new CallExpr(constructorRange, "init", []),
+    ),
+  ];
+  const delegated = new CPlusPlusCodeGenerator(true, resolve).generateFunction(
+    fn,
+  );
+  assert(
+    "a constructor tail call still executes",
+    delegated.includes("init();\n    return;"),
   );
 }
 
