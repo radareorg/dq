@@ -274,6 +274,14 @@ assert(
   ).join("|") ===
     "std::array<int, 2> const&|void (*)(int, int)|std::pair<int, long>",
 );
+assert(
+  "unqualified class names retain their first letter for constructor matching",
+  parseCPlusPlusSignature("Pair(int, int)", "Pair")?.isConstructor === true &&
+    parseCPlusPlusSignature("air(int) const", "Pair")?.isConstructor ===
+      false &&
+    parseCPlusPlusSignature("Pair(int, int)", "geo::Pair")?.isConstructor ===
+      true,
+);
 const parsed = parseCPlusPlusSignature(
   "area(std::array<int, 2> const&, void (*)(int, int)) const",
   "geometry::Shape",
