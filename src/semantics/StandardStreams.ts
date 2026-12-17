@@ -2,10 +2,13 @@ import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   AssignmentNode,
   type AstNode,
+  BinaryExpr,
+  CallExpr,
   ExprStmtNode,
   IfNode,
   MemExpr,
   ReturnNode,
+  UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
@@ -16,6 +19,7 @@ import {
   someAst,
   variableReadNames,
 } from "../ast/AstTraversal.ts";
+import { UnaryOperator } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/IR.ts";
 
 // Darwin's GOT holds the address of __stdoutp. Only the second load
@@ -26,28 +30,42 @@ export function recoverStandardStreams(
   arch: ArchModel,
   blocks: ReadonlyMap<number, number>,
 ): void {
-  const pattern = /^reloc\.__(stdin|stdout|stderr)p$/;
+  const pattern =
+    /^reloc\.(?:__(stdin|stdout|stderr)p|(optarg|optind|opterr|optopt))$/;
   if (!someAst(stmts, (n) => n instanceof VarRefExpr && pattern.test(n.name))) {
     return;
   }
   const bits = arch.stackSlotSize() * 8;
-  const pointerLoad = (n: AstNode): n is MemExpr =>
+  const isLoad = (n: AstNode, width: number): n is MemExpr =>
     n instanceof MemExpr && !n.hardwareRegister &&
-    (n.integer?.bits ?? n.typeInfo?.size) === bits;
+    !/volatile/.test(n.typeInfo?.name ?? "") &&
+    (n.integer?.bits ?? n.typeInfo?.size) === width;
   forEachStatementList(stmts, (list) => {
     for (let i = 0; i < list.length; i++) {
       const load = list[i];
       if (
         !(load instanceof AssignmentNode && load.target instanceof VarRefExpr &&
-          pointerLoad(load.value) && load.value.expr instanceof VarRefExpr)
+          isLoad(load.value, bits) && load.value.expr instanceof VarRefExpr)
       ) continue;
-      const stream = pattern.exec(load.value.expr.name)?.[1];
+      const match = pattern.exec(load.value.expr.name);
+      const name = match?.[1] ?? match?.[2];
       const reg = load.target.name;
       const block = blocks.get(load.addrRange[0]);
       if (
-        !stream || block === undefined || !arch.isRegister(reg) ||
+        !name || block === undefined || !arch.isRegister(reg) ||
         arch.registerBitWidth(reg) !== bits
       ) continue;
+      const type = match?.[1]
+        ? new TypeInfo("FILE *", bits, true)
+        : name === "optarg"
+        ? new TypeInfo("char *", bits, true)
+        : new TypeInfo("int", 32);
+      const ref = () => new VarRefExpr(load.addrRange, name, type);
+      load.value = new UnaryExpr(
+        load.addrRange,
+        UnaryOperator.AddressOf,
+        ref(),
+      );
       const aliases = arch.overlappingRegisters(reg);
       for (let j = i + 1; j < list.length; j++) {
         const next = list[j];
@@ -60,14 +78,10 @@ export function recoverStandardStreams(
         if (containsStateBarrier(use)) break;
         const rewrite = (n: AstNode) => {
           if (
-            pointerLoad(n) && n.expr instanceof VarRefExpr &&
+            isLoad(n, type.size) && n.expr instanceof VarRefExpr &&
             n.expr.name === reg
           ) {
-            return new VarRefExpr(
-              n.addrRange,
-              stream,
-              new TypeInfo("FILE *", bits, true),
-            );
+            return new VarRefExpr(n.addrRange, name, type);
           }
           return n;
         };
@@ -85,6 +99,20 @@ export function recoverStandardStreams(
           if (arch.registerWriteDefines(next.target.name, reg)) {
             list.splice(i--, 1);
           }
+          break;
+        }
+        // An unconditional call also ends the lifetime of a scratch register.
+        const value = use instanceof AssignmentNode
+          ? use.value
+          : use instanceof ExprStmtNode
+          ? use.expr
+          : use;
+        if (
+          !arch.isPreservedAcrossCalls(reg) &&
+          (value instanceof CallExpr ||
+            value instanceof BinaryExpr && value.left instanceof CallExpr)
+        ) {
+          list.splice(i--, 1);
           break;
         }
         if (

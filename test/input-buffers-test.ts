@@ -14,6 +14,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { recoverStandardStreams } from "../src/semantics/StandardStreams.ts";
@@ -54,6 +55,44 @@ if (
   throw Error(
     "stream addresses must survive intervening calls and stay in one block",
   );
+}
+
+for (
+  const [name, width] of [["optarg", 64], ["optind", 32], ["opterr", 32], [
+    "optopt",
+    32,
+  ]] as const
+) {
+  const load = set(
+    "x8",
+    new MemExpr(r, v("reloc." + name), TypeInfo.integer(64)),
+  );
+  const read = set("x8", new MemExpr(r, v("x8"), TypeInfo.integer(width)));
+  const body = [load, read];
+  recoverStandardStreams(body, arch, new Map([[4, 4]]));
+  if (body.length !== 1 || read.value.toString() !== name) {
+    throw Error("missing getopt variable " + name);
+  }
+}
+
+{
+  const cgen = new CCodeGenerator();
+  const deref = (name: string, bits: number) =>
+    cgen.generateExpression(
+      new MemExpr(
+        r,
+        new CallExpr(r, name, [], new TypeInfo("int *", 64, true)),
+        TypeInfo.integer(bits),
+      ),
+      0,
+    );
+  if (
+    deref("__error", 32) !== "errno" ||
+    deref("__errno_location", 32) !== "errno" ||
+    deref("__error", 64) === "errno" || deref("error", 32) === "errno"
+  ) {
+    throw Error("errno requires an int load from the libc accessor");
+  }
 }
 
 function buffer(size: number, extra: AstNode[] = []) {

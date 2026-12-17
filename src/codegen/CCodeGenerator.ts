@@ -139,6 +139,7 @@ export class CCodeGenerator implements CodeGenerator {
       "#include <stdbool.h>",
       "#include <stdio.h>",
       "#include <string.h>",
+      "#include <errno.h>",
     ].join("\n");
   }
 
@@ -631,6 +632,12 @@ ${pad}}`;
       case AstKind.Deref: {
         const n = node as MemExpr;
         if (n.symbol) return n.symbol;
+        if (
+          n.expr instanceof CallExpr && !n.expr.callee && !n.expr.args.length &&
+          /^(?:sym\.imp\.)?__(?:error|errno_location)$/.test(n.expr.func) &&
+          /^int\s*\*$/.test(n.expr.typeInfo?.name ?? "") &&
+          (n.integer?.bits ?? n.typeInfo?.size) === 32 && !n.hardwareRegister
+        ) return "errno";
         if (n.hardwareRegister) {
           const h = n.hardwareRegister;
           this.hardwareDefinitions.set(

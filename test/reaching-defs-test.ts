@@ -807,3 +807,29 @@ for (
   );
   assertValue("kernel-preserved inputs survive", snapshot.regs.get("x1"), 7);
 }
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: ["x8", "x19", "x20"].map((name, i) => ({
+      name,
+      size: 64,
+      offset: i * 64,
+      type_str: "gpr",
+    })),
+  });
+  const result = snapshotAfter([
+    write(
+      0x4000,
+      "x19",
+      new MemoryExpression(new IRMemoryRef(reg("x8").register, 0)),
+    ),
+    write(0x4004, "x20", constant(42)),
+    new IRInstruction(0x4008, 0x400c, IROpcode.Call),
+    write(0x400c, "x0", reg("x19")),
+  ], arch);
+  assert(
+    "a saved pointer is not reloaded through a call-clobbered register",
+    result.regs.get("x0")?.toString() === "x19" &&
+      result.regs.get("x20")?.toString() === "42",
+  );
+}

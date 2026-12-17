@@ -702,8 +702,18 @@ export class ReachingDefsPass {
       ? new Set([...regs.keys(), ...this.arch.getRegisterSizes().keys()])
       : regs.keys();
     for (const name of names) {
-      if (!this.arch.isPreservedByCall(inst, name)) {
-        regs.set(this.rk(name), null);
+      // A saved register keeps the loaded value, not a way to reload it
+      // through a scratch register clobbered by the call.
+      const key = this.rk(name);
+      const value = regs.get(key);
+      if (
+        !this.arch.isPreservedByCall(inst, name) ||
+        (value instanceof MemoryExpression &&
+          [value.memref.base, value.memref.index].some((r) =>
+            r && !this.arch.isPreservedByCall(inst, r.name)
+          ))
+      ) {
+        regs.set(key, null);
       }
     }
     // Registers never written so far are absent from the map; after a call
