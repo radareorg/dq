@@ -1438,6 +1438,9 @@ export class Structurer {
         (irf.args as Array<{ name: string }>),
       selfClassFields: this.selfClassFieldsFor(irf.addr),
       localVarFacts: irf.localVarFacts as any,
+      stackSnapshots: this.options.sourceLanguage === "c"
+        ? argSnapshots
+        : undefined,
     });
     this.instMapper.updateContext({
       currentInsts: this.currentInsts,

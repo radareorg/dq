@@ -72,6 +72,10 @@ export interface ExprMapperContext {
   r2?: Radare2Interface;
   currentInsts: IRInstruction[];
   currentInstruction?: IRInstruction;
+  stackSnapshots?: ReadonlyMap<
+    number,
+    { regs: ReadonlyMap<string, IRExpression | null> }
+  >;
   /** Keep escaped stack storage as memory instead of independent scalar locals. */
   preserveStackMemory?: boolean;
   localVarMap: StackSlotNameMap;
@@ -86,7 +90,7 @@ export interface ExprMapperContext {
       name: string;
       kind?: string;
       confidence?: string;
-      type?: { name?: string };
+      type?: { name?: string; size?: number };
       storage?: { base?: string; offset?: number };
     }
   >;
@@ -476,6 +480,8 @@ export class ExprMapper {
       if (structField) return structField;
       const element = this.arrayLocalAccess(mr, range);
       if (element) return element;
+      const local = this.indirectStackLocal(expr);
+      if (local) return local;
       // Try to resolve to a local variable name if known: (base:offset) -> local name
       try {
         const localVarMap = this.ctx.preserveStackMemory && mr.base &&
@@ -1077,6 +1083,53 @@ export class ExprMapper {
   }
 
   private structLayoutCache: StructLayouts | null = null;
+
+  // A saved register may still hold &local after the call that received it.
+  // Require the very same reaching frame definition and an exact-width
+  // access, so an adjusted stack or a subfield cannot name the whole slot.
+  private indirectStackLocal(expr: MemoryExpression): VarRefExpr | undefined {
+    const { stackSnapshots, currentInstruction: inst, localVarFacts } =
+      this.ctx;
+    const mr = expr.memref;
+    if (
+      !stackSnapshots || !localVarFacts?.length ||
+      this.ctx.preserveStackMemory ||
+      !inst || !mr.base || mr.index || mr.offset !== 0 || mr.hardwareRegister ||
+      !expr.integer?.bits || !(inst.expr instanceof AssignExpression) ||
+      (inst.expr.src !== expr && inst.expr.dst !== expr) ||
+      instructionExprs(inst).length !== 1
+    ) return;
+    const arch = this.archModel();
+    if (
+      mr.base.size !== arch.stackSlotSize() * 8 ||
+      arch.isStackBase(mr.base.name)
+    ) return;
+    const regs = stackSnapshots.get(inst.addr)?.regs;
+    const address = regs?.get(
+      arch.canonicalRegister(mr.base.name) ?? mr.base.name,
+    );
+    if (
+      !regs || !(address instanceof BinaryOpExpression) ||
+      !(address.right instanceof ConstantExpression) ||
+      (address.op !== BinaryOperator.Add && address.op !== BinaryOperator.Sub)
+    ) return;
+    const offset = Number(address.right.constant.value) *
+      (address.op === BinaryOperator.Sub ? -1 : 1);
+    for (const { storage, type, kind, confidence, name } of localVarFacts) {
+      if (
+        kind !== "local" || confidence !== "high" || !storage?.base ||
+        storage.offset !== offset || type?.size !== expr.integer.bits ||
+        !type.name || /\[|\bvolatile\b/.test(type.name) ||
+        !arch.isStackBase(storage.base)
+      ) continue;
+      const frame = regs.get(
+        arch.canonicalRegister(storage.base) ?? storage.base,
+      );
+      if (frame === address.left) {
+        return new VarRefExpr([0, 0], name, type as TypeInfo);
+      }
+    }
+  }
 
   /** Map the exact address of a known object before expanding the frame
    * into stack adjustments. An array already decays to its first element. */

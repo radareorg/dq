@@ -5,6 +5,7 @@ import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { ConstExpr, MemExpr, VarRefExpr } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
+  BinaryOpExpression,
   ConstantExpression,
   IRConstant,
   IRInstruction,
@@ -15,6 +16,7 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../src/ir/IR.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 
@@ -124,7 +126,7 @@ function call(addr: number): IRInstruction {
   return new IRInstruction(addr, addr + 4, IROpcode.Call);
 }
 
-function mapSlot(instructions: IRInstruction[]): VarRefExpr | MemExpr {
+function mapSlot(instructions: IRInstruction[]) {
   const mapper = new ExprMapper({
     currentInsts: instructions,
     localVarMap: new StackSlotNameMap(),
@@ -234,3 +236,62 @@ assert(
   "architectural zero registers map to integer zero",
   zero instanceof ConstExpr && zero.value === 0 && zero.typeInfo?.size === 32,
 );
+
+{
+  const frame = new BinaryOpExpression(
+    BinaryOperator.Sub,
+    new RegisterExpression(sp),
+    new ConstantExpression(new IRConstant(48, 64)),
+  );
+  const address = new BinaryOpExpression(
+    BinaryOperator.Add,
+    frame,
+    new ConstantExpression(new IRConstant(16, 64)),
+  );
+  const regs = new Map([["sp", frame], ["x1", address]]);
+  const mapper = new ExprMapper({
+    arch,
+    currentInsts: [],
+    localVarMap: new StackSlotNameMap(arch),
+    getArgRegisters: () => [],
+    stackSnapshots: new Map([[4, { regs }]]),
+    localVarFacts: [{
+      name: "message",
+      type: new TypeInfo("char *", 64, true),
+      kind: "local",
+      confidence: "high",
+      storage: { base: "sp", offset: 16 },
+    }],
+  });
+  const access = (store: boolean, bits = 64, offset = 0) => {
+    const mem = new MemoryExpression(
+      new IRMemoryRef(x1, offset, undefined, 1, bits),
+    );
+    const reg = new RegisterExpression(x0);
+    const effect = store
+      ? new AssignExpression(mem, reg)
+      : new AssignExpression(reg, mem);
+    mapper.updateContext({
+      currentInstruction: new IRInstruction(4, 8, IROpcode.Assign, [], effect),
+    });
+    return store ? mapper.mapAssignmentTarget(mem) : mapper.mapExpr(mem);
+  };
+  assert(
+    "saved stack pointer aliases keep reads and writes on the same local",
+    access(true).toString() === "message" &&
+      access(false).toString() === "message",
+  );
+  assert(
+    "partial and displaced accesses remain memory operations",
+    access(true, 32) instanceof MemExpr &&
+      access(false, 64, 8) instanceof MemExpr,
+  );
+  regs.set(
+    "sp",
+    new BinaryOpExpression(BinaryOperator.Sub, frame.left, frame.right),
+  );
+  assert(
+    "a different frame definition with the same spelling cannot prove an alias",
+    access(false) instanceof MemExpr,
+  );
+}
