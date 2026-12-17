@@ -203,6 +203,8 @@ export class BlockNode extends AstNode {
 export class VariableDeclNode extends AstNode {
   readonly kind = AstKind.VariableDecl;
   declare weakType?: boolean;
+  /** Source binding is initialized once, possibly in disjoint branches. */
+  declare immutable?: boolean;
   constructor(
     addrRange: AddrRange,
     public name: string,

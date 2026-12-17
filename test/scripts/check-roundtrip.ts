@@ -428,6 +428,26 @@ if (languages.includes("swift")) {
       driver: [driver],
     },
   );
+  // Use the checked-in debug and optimized code. Stdin is closed, so the
+  // no-argument case also exercises readLine's nil arm and prompt flushing.
+  const cliRuns: Run[] = [
+    { args: [], code: 1, text: "Password: Invalid Password!\n" },
+    { args: ["short"], code: 1, text: "Invalid Password!\n" },
+    { args: ["abcdefgh"], code: 1, text: "Invalid Password!\n" },
+    { args: ["🌎🌎"], code: 1, text: "Invalid Password!\n" },
+    { args: ["a", "b"], code: 2, text: "Usage: crackme [password]\n" },
+  ].map(({ args, code, text }) => ({
+    args,
+    expected: { code, stdout: encoder.encode(text), stderr: new Uint8Array() },
+  }));
+  for (const name of ["swift-cli", "swift-cli-O"]) {
+    const binary = `${root}bin/swift/${name}-darwin-arm64`;
+    if (host === "darwin-arm64") await checkProgram(binary, cliRuns);
+    await roundtrip(name, binary, cliRuns, {
+      language: "swift",
+      targets: await addresses(binary, ["$s4main13checkPasswordySbSSF"]),
+    });
+  }
   if (host === "darwin-arm64") {
     for (const name of ["hello", "terminator"]) {
       const original = `${out}/swift-${name}-original`;

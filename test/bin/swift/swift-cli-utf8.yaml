@@ -1,0 +1,11 @@
+# The iterator and both subscript results are returned indirectly in x8.
+binary: swift-cli-darwin-arm64
+function: 0x100000ca4
+lang: swift
+checks:
+  - matches: 'func checkPassword\(_ (\w+): String\) -> Bool'
+  - matches: 'let \w+: \[UInt8\] = \[48, 113, 55, 50, 47, 33, 60, 104\]'
+  - has: 'Array(input.utf8)'
+  - matches: '\.count [!=]= \w+\.count\)?( else)? \{\s*return false'
+  - matches: 'for i in (\w+)\.indices \{\s*let (\w+): UInt8 = UInt8\(\(?66 \+ i\)\)?\s*if \(*bytes\[i\] \^ \2\)? != \1\[i\]\)? \{\s*return false\s*\}\s*\}\s*return true'
+  - lacks-match: 'goto|pointee|\b[wxq]\d+\b|\bvar_|metadata|swift_|Swift\.|witnessTable|assertionFailure|Fatal error|TRAP|reflow|receiver convention'

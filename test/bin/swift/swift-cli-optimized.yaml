@@ -1,0 +1,19 @@
+# The -O build has paired csel for ??, a shared Any allocation, and
+# a length guard with one inlined equality per byte. No loop survives.
+binary: swift-cli-O-darwin-arm64
+function: main
+command: pdql
+targets: [0x100000a34, main]
+lang: swift
+checks:
+  - has: 'Array(input.utf8)'
+  - matches: 'return \(?bytes == \[\d+(, \d+){7}\]'
+  - has: 'switch CommandLine.arguments.count'
+  - has: 'print("Password: ", terminator: "")'
+  - has: 'readLine() ?? ""'
+  - has: 'password = CommandLine.arguments[1]'
+  - has: 'print("Usage: crackme [password]")'
+  - has: 'checkPassword(password)'
+  - has: 'print("Invalid Password!")'
+  - has: 'print("Password OK :)")'
+  - lacks-match: 'goto|pointee|\b[wxq]\d+\b|\bvar_|metadata|swift_|\.getter|\.init|receiver convention'

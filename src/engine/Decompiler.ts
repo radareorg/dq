@@ -58,6 +58,7 @@ import {
   recoverSwiftReceiver,
 } from "../semantics/SwiftLayout.ts";
 import { recoverSwiftBools } from "../semantics/SwiftBool.ts";
+import { recoverSwiftCollections } from "../semantics/SwiftCollections.ts";
 import { recoverSwiftLiteralPrint } from "../semantics/SwiftPrint.ts";
 import { recoverSwiftIndirectResult } from "../semantics/SwiftIndirectResult.ts";
 import { recoverSwiftGetterPairs } from "../semantics/SwiftGetters.ts";
@@ -200,17 +201,6 @@ function transformFunction(
       unlifted++;
     }
   }
-  const diagnostics = [
-    ...irFn.diagnostics,
-    ...(unlifted
-      ? [
-        `/* reflow: ${unlifted} instruction${
-          unlifted === 1 ? "" : "s"
-        } with unlifted ESIL tokens; output may be incomplete */`,
-      ]
-      : []),
-  ];
-
   const structurer = new Structurer(r2Client, {
     sourceLanguage: lang,
     ...(lang === "swift"
@@ -244,6 +234,20 @@ function transformFunction(
     }
   }
   const astFn = structurer.structure(irFn, snapshots, loops);
+  const pointerBits = structurer.pointerBitWidth();
+  const swiftArm64 = resultRegister === "x8" && pointerBits === 64 &&
+    r2Client.getByteOrder?.() !== "big";
+  const collections = swiftArm64 &&
+    recoverSwiftCollections(astFn, irFn, r2Client);
+  if (collections) unlifted -= collections.handledTraps;
+  const diagnostics = [...irFn.diagnostics];
+  if (unlifted > 0) {
+    diagnostics.push(
+      `/* reflow: ${unlifted} instruction${
+        unlifted === 1 ? "" : "s"
+      } with unlifted ESIL tokens; output may be incomplete */`,
+    );
+  }
   if (GlobalConfig.getBoolean("deadcode") !== false) {
     eliminateUnusedPureCalls(astFn);
   }
@@ -256,7 +260,6 @@ function transformFunction(
     language: lang,
   };
   if (hooks?.ast) invokeFreshHook(r2Client, hooks.ast, context);
-  const pointerBits = structurer.pointerBitWidth();
   const cPlusPlusResolver = (addr: number | undefined, name: string) =>
     (addr !== undefined ? r2Client.getCPlusPlusFunctionAt(addr) : undefined) ??
       r2Client.findCPlusPlusFunction(name);
@@ -333,15 +336,10 @@ function transformFunction(
   }
   recoverReadOnlyTables(astFn, r2Client);
   if (lang === "swift") reuseSwiftBranchCalls(astFn.body);
-  if (
-    lang === "swift" && GlobalConfig.getBoolean("recompile") &&
-    resultRegister === "x8" && pointerBits === 64 &&
-    r2Client.getByteOrder?.() !== "big"
-  ) {
+  if (swiftArm64 && !collections) {
     recoverSwiftLiteralPrint(astFn, irFn, r2Client);
   }
-  const getter = resultRegister === "x8" && pointerBits === 64 &&
-    r2Client.getByteOrder?.() !== "big" &&
+  const getter = swiftArm64 &&
     recoverSwiftWitnessGetter(astFn, irFn, r2Client);
   if (getter) {
     astFn.signature.indirectResultStorage = resultRegister;

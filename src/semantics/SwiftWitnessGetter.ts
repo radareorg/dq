@@ -336,13 +336,16 @@ export function recoverSwiftWitnessGetter(
   if (
     signature?.reflowExactSignature || signature?.reflowNativeSourceSignature ||
     signature?.reflowReturnRegister || signature?.reflowDisplayName ||
-    signature?.ret ||
-    signature?.return || signature?.args?.length || signature?.argc
+    signature?.args?.length || signature?.argc
   ) return false;
   const witnesses = r2.getSwiftWitnesses?.(ir.addr);
   const type = witnesses?.[0]?.associatedResult;
+  // afsj can already report the concrete return type of a Swift witness.
+  // A matching type confirms the metadata, but never overrides a prototype.
   if (
     !witnesses || !type ||
+    (signature?.ret && signature.ret !== type) ||
+    (signature?.return && signature.return !== type) ||
     witnesses.some((w) =>
       w.associatedResult !== type || w.requirement.kind !== "getter" ||
       w.requirement.isStatic || w.requirement.params.length ||

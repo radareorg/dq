@@ -2,6 +2,25 @@ import type {
   InstructionInfo,
   Radare2Interface,
 } from "../r2/RadareInterface.ts";
+import { decodeSwiftSmallString } from "./SwiftABI.ts";
+
+/** Reassemble a pair of ARM64 String words, including immortal literals. */
+export function swiftStringLiteralValue(
+  lo: bigint,
+  hi: bigint,
+  r2: Radare2Interface,
+) {
+  const small = decodeSwiftSmallString(lo, hi);
+  if (small !== undefined) return small;
+  // The object address precedes its bytes by two heap-header words
+  // and two String storage words.
+  lo = BigInt.asUintN(64, lo);
+  hi = BigInt.asUintN(64, hi);
+  if ((lo >> 48n) !== 0xd000n || (hi >> 63n) !== 1n) return;
+  const length = Number(BigInt.asUintN(48, lo));
+  const address = Number(BigInt.asUintN(63, hi)) + 32;
+  if (length >= 16) return swiftASCIILiteral(r2, address, length);
+}
 
 export function swiftASCIILiteral(
   r2: Radare2Interface,

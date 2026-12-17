@@ -1,0 +1,15 @@
+# main.swift compiled with swiftc -module-name main (default -Onone).
+binary: swift-cli-darwin-arm64
+function: main
+lang: swift
+checks:
+  - has: 'let password: String'
+  - has: 'switch CommandLine.arguments.count'
+  - matches: 'case 1:\s*print\("Password: ", terminator: ""\)\s*fflush\(nil\)\s*password = \(?readLine\(\) \?\? ""'
+  - matches: 'case 2:\s*password = CommandLine.arguments\[1\]'
+  - matches: 'default:\s*print\("Usage: crackme \[password\]"\)\s*exit\(2\)'
+  - matches: 'checkPassword\(password\).*\{\s*print\("Invalid Password!"\)\s*exit\(1\)\s*\}\s*print\("Password OK :\)"\)'
+  - count: { matches: 'readLine\(', min: 1, max: 1 }
+  - count: { matches: 'checkPassword\(', min: 1, max: 1 }
+  - count: { matches: '\bprint\(', min: 4, max: 4 }
+  - lacks-match: 'goto|pointee|\b[wxq]\d+\b|\bvar_|metadata|defaultArg|UninitializedArray|swift_|\.getter|\.init|receiver convention'

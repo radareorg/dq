@@ -12,19 +12,7 @@ import type {
   InstructionInfo,
   Radare2Interface,
 } from "../r2/RadareInterface.ts";
-import { decodeSwiftSmallString } from "./SwiftABI.ts";
-import { swiftASCIILiteral } from "./SwiftLiteralGetter.ts";
-
-function literal(lo: bigint, hi: bigint, r2: Radare2Interface) {
-  const small = decodeSwiftSmallString(lo, hi);
-  if (small !== undefined) return small;
-  // Immortal native ASCII. The object address precedes its bytes by
-  // two heap-header words and two String storage words.
-  if ((lo >> 48n) !== 0xd000n || (hi >> 63n) !== 1n) return;
-  const length = Number(BigInt.asUintN(48, lo));
-  const address = Number(BigInt.asUintN(63, hi)) + 32;
-  if (length >= 16) return swiftASCIILiteral(r2, address, length);
-}
+import { swiftStringLiteralValue } from "./SwiftLiteralGetter.ts";
 
 function table(r2: Radare2Interface, address: bigint, count: number) {
   const at = Number(address);
@@ -107,7 +95,7 @@ function byteSwitch(
     if (at(j) !== "ret" || words[0] === undefined || words[1] === undefined) {
       return;
     }
-    const value = literal(words[0], words[1], r2);
+    const value = swiftStringLiteralValue(words[0], words[1], r2);
     if (value === undefined) return;
     values.push(value);
   }
@@ -187,7 +175,7 @@ function selectValues(
     if (!lo || !hi) return;
     const values: string[] = [];
     for (let j = 0; j < count; j++) {
-      const value = literal(lo[j], hi[j], r2);
+      const value = swiftStringLiteralValue(lo[j], hi[j], r2);
       if (value === undefined) return;
       values.push(value);
     }

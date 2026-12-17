@@ -107,6 +107,11 @@ const address = {
 };
 const getter = recover(address);
 if (
+  recover({ ...address, sig: { ret: "UInt64" } }) !== getter ||
+  recover({ ...address, sig: { ret: "String" } }) ||
+  recover({ ...address, sig: { ret: "UInt64", reflowExactSignature: true } })
+) throw Error("witness and prototype agreement");
+if (
   !getter.includes("var id: UInt64") || !getter.includes("return self.address")
 ) {
   throw Error("missing unsigned field " + getter);

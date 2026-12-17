@@ -58,6 +58,7 @@ export enum BinaryOperator {
   // logical
   LogAnd = "&&",
   LogOr = "||",
+  Coalesce = "??",
   // comparison
   Eq = "==",
   Ne = "!=",

@@ -3,6 +3,7 @@ import {
   BinaryExpr,
   CallExpr,
   ConstExpr,
+  type ExprNode,
   ExprStmtNode,
   type FunctionNode,
   MemExpr,
@@ -27,6 +28,26 @@ import {
 } from "./SwiftABI.ts";
 import { swiftMetadataCacheType } from "./SwiftRuntime.ts";
 import { swiftStringTypeInfo } from "./SwiftTypes.ts";
+
+/** Source arguments after proving the existential payload and both options. */
+export function swiftPrintArguments(
+  print: CallExpr,
+  values: ExprNode[],
+  separator: string,
+  terminator: string,
+) {
+  print.args = values.slice();
+  const labels = values.map(() => "_");
+  function option(label: string, value: string) {
+    print.args.push(
+      new ConstExpr(print.addrRange, value, swiftStringTypeInfo()),
+    );
+    labels.push(label);
+  }
+  if (separator !== " ") option("separator", separator);
+  if (terminator !== "\n") option("terminator", terminator);
+  print.argumentLabels = labels;
+}
 
 /** Verify the single-element count and recover the two String arguments.
  * The ordinary call signature can omit these registers on Swift imports. */
@@ -189,22 +210,12 @@ export function recoverSwiftLiteralPrint(
       r2,
     );
     if (!options) continue;
-    print.expr.args = [value];
-    if (options.separator !== " " || options.terminator !== "\n") {
-      print.expr.args.push(
-        new ConstExpr(
-          print.expr.addrRange,
-          options.separator,
-          swiftStringTypeInfo(),
-        ),
-        new ConstExpr(
-          print.expr.addrRange,
-          options.terminator,
-          swiftStringTypeInfo(),
-        ),
-      );
-      print.expr.argumentLabels = ["_", "separator", "terminator"];
-    }
+    swiftPrintArguments(
+      print.expr,
+      [value],
+      options.separator,
+      options.terminator,
+    );
     stmts.splice(i, j - i);
   }
 }

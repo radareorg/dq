@@ -112,10 +112,11 @@ export class SwiftCodeGenerator implements CodeGenerator {
     const entry = this.recompile && fn.name === "main" &&
       !fn.receiver && !sig.memberOf &&
       ["Int32", "Void", "Never"].includes(ret) &&
-      sig.parameters.length === 2 && sig.parameters[0].name === "argc" &&
-      swiftSourceType(sig.parameters[0].type.name) === "Int32" &&
-      sig.parameters[1].name === "argv" &&
-      sig.parameters[1].type.name === "char **";
+      (!sig.parameters.length ||
+        sig.parameters.length === 2 && sig.parameters[0].name === "argc" &&
+          swiftSourceType(sig.parameters[0].type.name) === "Int32" &&
+          sig.parameters[1].name === "argv" &&
+          sig.parameters[1].type.name === "char **");
     const params = sig.parameters.filter((p) =>
       !fn.receiver || p.storage !== fn.receiver.storage
     )
@@ -184,7 +185,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;
     if (entry) {
-      const call = "main(CommandLine.argc, CommandLine.unsafeArgv)";
+      const call = sig.parameters.length
+        ? "main(CommandLine.argc, CommandLine.unsafeArgv)"
+        : "main()";
       if (ret === "Int32") out += `\nexit(${call})\n`;
       else out += `\n${call}\n`;
     }
@@ -356,7 +359,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
             this.loadedValue(n.initializer as ExprNode, n.typeDesc?.name)
           }`
           : "";
-        return `${pad}var ${n.name}: ${type}${init}`;
+        return `${pad}${n.immutable ? "let" : "var"} ${n.name}: ${type}${init}`;
       }
       case AstKind.Return: {
         const n = node as ReturnNode;
@@ -618,6 +621,11 @@ export class SwiftCodeGenerator implements CodeGenerator {
         const fields = n.fields.map((f) =>
           (f.name ? f.name + ": " : "") + this.generateExpression(f.value)
         );
+        if (
+          n.typeInfo.isArray && !n.rawWords && n.fields.every((f) => !f.name)
+        ) {
+          return `[${fields.join(", ")}]`;
+        }
         return `${n.typeInfo?.name ?? ""}(${fields.join(", ")})`;
       }
       case AstKind.AbiProjection: {

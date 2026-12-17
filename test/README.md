@@ -46,8 +46,15 @@ Only trusted repository fixtures are executed.
 
 C++ tests cover a complete greeting, two overloads and a mutable counter.
 The counter methods compile against the same header and test driver as the
-original. Swift tests run a classifier recovered from a checked-in Mach-O on
-every host. On macOS ARM64, two standalone Swift programs exercise `print`
+original. Swift tests run a classifier and two builds of `bin/swift/main.swift`
+recovered from checked-in Mach-O files on every host. The CLI fixtures use
+`swiftc -module-name main -target arm64-apple-macosx15.0` with `-Onone`
+and `-O`. They cover argument selection, EOF, UTF-8 byte arrays, an iterator
+loop and the optimized byte comparisons. The tests compare the rebuilt
+programs' output and exit status with the fixture expectations and also run
+the original binaries on macOS ARM64.
+
+On macOS ARM64, two standalone Swift programs exercise `print`
 with one inline string and default or custom separator and terminator arguments.
 A separate driver compares wrapping arithmetic, signed comparisons, Unicode
 strings and a closure with the original over inputs including `Int.min` and
