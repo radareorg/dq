@@ -261,7 +261,7 @@ function transformFunction(
     (addr !== undefined ? r2Client.getCPlusPlusFunctionAt(addr) : undefined) ??
       r2Client.findCPlusPlusFunction(name);
   if (lang === "cpp") {
-    recoverCPlusPlusRuntimeSemantics(astFn.body, cPlusPlusResolver);
+    recoverCPlusPlusRuntimeSemantics(astFn.body, cPlusPlusResolver, irFn);
     splitCatchSelectorDispatch(astFn.body);
   }
   if (r2Client.isDartSnapshot()) {

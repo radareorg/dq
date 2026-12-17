@@ -42,7 +42,7 @@ function guardRegister(stmts: AstNode[], index: number): string | undefined {
   ) return reg;
 }
 
-function tlsGuard(expr: IRExpression) {
+export function tlsGuard(expr: IRExpression) {
   if (!(expr instanceof MemoryExpression)) return false;
   const m = expr.memref;
   return m.base?.name === "fs" && m.offset === 0x28 && !m.index &&

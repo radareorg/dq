@@ -25,6 +25,14 @@ import {
   containsCall,
   walkAst,
 } from "../ast/AstTraversal.ts";
+import {
+  AssignExpression,
+  BinaryOpExpression,
+  type IRFunction,
+  type IRInstruction,
+  RegisterExpression,
+} from "../ir/IR.ts";
+import { tlsGuard } from "../structurer/StackProtector.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import {
   normalizeRuntimeSymbolName as normalizedRuntimeName,
@@ -43,7 +51,12 @@ type StatementSlot = { list: AstNode[]; index: number };
 export function recoverCPlusPlusRuntimeSemantics(
   body: BlockNode,
   resolve: CPlusPlusFunctionResolver,
+  ir?: IRFunction,
 ): void {
+  const before = new Map<number, IRInstruction>();
+  for (const block of ir?.basicBlocks.values() ?? []) {
+    for (const inst of block.instructions) before.set(inst.endAddr, inst);
+  }
   const visit = (statements: AstNode[], outer: StatementSlot[]): void => {
     for (let index = 0; index < statements.length; index++) {
       const statement = statements[index];
@@ -78,6 +91,7 @@ export function recoverCPlusPlusRuntimeSemantics(
           index,
           resolve,
           outer,
+          before,
         );
         const previous = constructorIndex >= 0
           ? expressionCall(statements[constructorIndex])
@@ -125,7 +139,12 @@ export function recoverCPlusPlusRuntimeSemantics(
         } else if (
           // The fold rebuilds this list's own backward slots; passing
           // `context` here would duplicate them and corrupt the splices.
-          (removedBefore = foldScalarThrow(statements, index, outer)) !==
+          (removedBefore = foldScalarThrow(
+            statements,
+            index,
+            outer,
+            before,
+          )) !==
             false
         ) {
           // Statements consumed before the throw shift its position left.
@@ -166,6 +185,7 @@ function foldScalarThrow(
   statements: AstNode[],
   throwIndex: number,
   context: StatementSlot[],
+  before: Map<number, IRInstruction>,
 ): number | false {
   const throwStatement = statements[throwIndex];
   const throwCall = expressionCall(throwStatement);
@@ -200,6 +220,10 @@ function foldScalarThrow(
     // stop the scan rather than fault.
     if (!candidate) break;
     if (candidate.kind === AstKind.Label) continue;
+    if (!store && isThrowGuard(candidate, before)) {
+      consumed.push(slot);
+      continue;
+    }
     if (candidate.kind === AstKind.Assignment) {
       const assignment = candidate as AssignmentNode;
       if (!store) {
@@ -770,11 +794,47 @@ function exceptionAllocation(
   return undefined;
 }
 
+// GCC inserts a TLS guard check before a non-returning throw. Consume it
+// as ABI setup only when the entire throw sequence can be recovered.
+function isThrowGuard(node: AstNode, before: Map<number, IRInstruction>) {
+  if (
+    !(node instanceof IfNode) || node.elseBlock ||
+    node.thenBlock.statements.length !== 1
+  ) return false;
+  const failure = expressionCall(node.thenBlock.statements[0]);
+  if (
+    !failure || failure.callee || failure.args.length ||
+    normalizedRuntimeName(failure.func) !== "stack_chk_fail"
+  ) return false;
+  const branch = before.get(failure.addrRange[0]);
+  if (
+    branch?.mnemonic !== "je" || branch.addr !== node.addrRange[0] ||
+    branch.jump !== failure.addrRange[1]
+  ) return false;
+  const sub = before.get(branch.addr);
+  return sub?.mnemonic === "sub" && sub.expr instanceof AssignExpression &&
+    sub.expr.src instanceof BinaryOpExpression && sub.expr.src.op === "-" &&
+    tlsGuard(sub.expr.src.right);
+}
+
+// The same saved exception pointer can be passed to both calls even when
+// the register snapshot has already substituted a later value of rax.
+function exceptionRegister(call: CallExpr, before: Map<number, IRInstruction>) {
+  const inst = before.get(call.addrRange[0]);
+  if (
+    inst?.mnemonic === "mov" && inst.expr instanceof AssignExpression &&
+    inst.expr.dst instanceof RegisterExpression &&
+    inst.expr.dst.register.name === "rdi" &&
+    inst.expr.src instanceof RegisterExpression
+  ) return inst.expr.src.register.name;
+}
+
 function findExceptionConstructor(
   statements: AstNode[],
   throwIndex: number,
   resolve: CPlusPlusFunctionResolver,
-  outer: StatementSlot[] = [],
+  outer: StatementSlot[],
+  before: Map<number, IRInstruction>,
 ): number {
   const first = Math.max(0, throwIndex - 8);
   for (let index = throwIndex - 1; index >= first; index--) {
@@ -783,12 +843,31 @@ function findExceptionConstructor(
     if (call) {
       if (call.callee) return -1;
       const constructor = resolve(call.targetAddr, call.func);
-      return constructor?.isConstructor &&
-          exceptionAllocation(call.args[0], statements, index, outer)
-        ? index
-        : -1;
+      if (!constructor?.isConstructor) return -1;
+      if (exceptionAllocation(call.args[0], statements, index, outer)) {
+        return index;
+      }
+      const thrown = expressionCall(statements[throwIndex]);
+      const reg = exceptionRegister(call, before);
+      if (
+        !reg || !thrown || reg !== exceptionRegister(thrown, before) ||
+        !/^(rbx|r1[2-5])$/.test(reg) || !call.args.length
+      ) return -1;
+      if (
+        statements.slice(index + 1, throwIndex).some((s) =>
+          s instanceof AssignmentNode && s.target instanceof VarRefExpr &&
+          s.target.name === reg
+        )
+      ) return -1;
+      const object = new VarRefExpr(call.addrRange, reg);
+      if (!exceptionAllocation(object, statements, index, outer)) return -1;
+      call.args[0] = object;
+      return index;
     }
-    if (!isThrowAbiSetup(statements[index])) return -1;
+    if (
+      !isThrowAbiSetup(statements[index]) &&
+      !isThrowGuard(statements[index], before)
+    ) return -1;
   }
   return -1;
 }
