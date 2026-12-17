@@ -1354,6 +1354,16 @@ export class CallSiteAnalyzer {
 
     for (let i = 0; i < argRegNames.length; i++) {
       const reg = argRegNames[i];
+      const local = this.ctx.callArgRecovery.recompile?.stackArgument(
+        this.ctx.currentInsts,
+        callIdx,
+        reg,
+        this.ctx.callArgRecovery.archModel(),
+      );
+      if (local) {
+        args.push(local);
+        continue;
+      }
       const expr = this.snapshotRegisterValue(snapshot.regs, reg);
       if (!expr) break;
       const chased = this.chaseSnapshotValue(snapshot, expr);
