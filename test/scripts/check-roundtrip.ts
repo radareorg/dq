@@ -6,6 +6,7 @@ const plugin = Deno.env.get("PLUGIN") || `${root}../r2dq.r2.js`;
 const cc = Deno.env.get("CC") || "cc";
 const cxx = Deno.env.get("CXX") || "c++";
 const swiftc = Deno.env.get("SWIFTC") || "swiftc";
+const go = Deno.env.get("GO") || "go";
 const swiftFlags = ["-module-cache-path", `${out}/swift-modules`];
 const r2 = Deno.env.get("R2") || "r2";
 const arch = Deno.build.arch === "aarch64"
@@ -66,12 +67,18 @@ const fixtures: Fixture[] = [
   },
 ];
 
-async function run(command: string, args: string[], program = false) {
+async function run(
+  command: string,
+  args: string[],
+  program = false,
+  timeout = 30000,
+) {
   const result = await new Deno.Command(command, {
     args,
     stdin: "null",
+    env: command === go ? { CGO_ENABLED: "0" } : undefined,
     signal: AbortSignal.timeout(
-      program ? 3000 : command === swiftc ? 120000 : 30000,
+      program ? 3000 : command === swiftc || command === go ? 120000 : timeout,
     ),
   }).output();
   if (result.signal || (!program && !result.success)) {
@@ -113,10 +120,11 @@ async function checkProgram(path: string, runs: Run[]) {
   }
 }
 
-type Language = "c" | "cpp" | "swift";
-const languages = Deno.args.length ? Deno.args : ["c", "cpp", "swift"];
+const supported = ["c", "cpp", "swift", "go"] as const;
+type Language = typeof supported[number];
+const languages: readonly string[] = Deno.args.length ? Deno.args : supported;
 for (const language of languages) {
-  if (!["c", "cpp", "swift"].includes(language)) {
+  if (!supported.some((item) => item === language)) {
     throw Error(`Unknown language ${language}`);
   }
 }
@@ -169,40 +177,62 @@ async function roundtrip(
 ) {
   const lang = options.language ?? "c";
   const source = `${out}/${name}.${lang}`;
-  const targets = [options.targets, options.driver ? "" : "main"].filter(
-    Boolean,
-  );
+  const entry = lang === "go" ? "main.main" : "main";
+  const targets = options.targets?.split(" ") ?? [];
+  if (!options.driver) targets.push(entry);
   if (!targets.length) throw Error(`${name}: no functions selected`);
-  const command = options.targets ? `pdql ${targets.join(" ")}` : "pdq main";
-  const result = await run(r2, [
-    "-NN",
-    "-e",
-    "scr.color=0",
-    "-e",
-    "bin.relocs.apply=true",
-    ...options.tailCalls === false ? ["-e", "anal.jmp.tailcall=false"] : [],
-    "-i",
-    plugin,
-    "-qc",
-    `aaa;pdqe.export=false > /dev/null;pdqe.lang=${lang} > /dev/null;pdqe.recompile=true > /dev/null;${command}`,
-    binary,
-  ]);
+  const command = options.targets
+    ? `pdql ${targets.join(" ")}`
+    : `pdq ${entry}`;
+  // i:go installs function names but can leave empty analysis records.
+  // Reanalyze only the selected functions in this temporary r2 session.
+  const analysis = lang === "go"
+    ? ["i:go apply > /dev/null", ...targets.map((t) => `s ${t};af- $$;af`)]
+      .join(";")
+    : "aaa";
+  const result = await run(
+    r2,
+    [
+      "-NN",
+      "-e",
+      "scr.color=0",
+      "-e",
+      "bin.relocs.apply=true",
+      ...options.tailCalls === false ? ["-e", "anal.jmp.tailcall=false"] : [],
+      "-i",
+      plugin,
+      "-qc",
+      `${analysis};pdqe.export=false > /dev/null;pdqe.lang=${lang} > /dev/null;pdqe.recompile=true > /dev/null;${command}`,
+      binary,
+    ],
+    false,
+    lang === "go" ? 180000 : 30000,
+  );
   await Deno.writeFile(source, result.stdout);
-  const optimizations = lang === "swift" ? ["-Onone", "-O"] : ["-O0", "-O2"];
+  const optimizations = lang === "go"
+    ? ["-N -l", "default"]
+    : lang === "swift"
+    ? ["-Onone", "-O"]
+    : ["-O0", "-O2"];
   const compiler = lang === "swift" ? swiftc : lang === "cpp" ? cxx : cc;
   const flags = lang === "swift"
     ? [...swiftFlags, "-warnings-as-errors"]
     : [lang === "cpp" ? "-std=c++17" : "-std=c11", "-Wall", "-Werror"];
   for (const opt of optimizations) {
-    const executable = `${out}/${name}${opt}`;
-    await run(compiler, [
-      ...flags,
-      opt,
-      source,
-      ...options.driver ?? [],
-      "-o",
-      executable,
-    ]);
+    const suffix = opt === "default" ? "-default" : opt.replaceAll(" ", "");
+    const executable = `${out}/${name}${suffix}`;
+    const files = [source, ...options.driver ?? []];
+    if (lang === "go") {
+      await run(go, [
+        "build",
+        ...opt === "default" ? [] : [`-gcflags=${opt}`],
+        "-o",
+        executable,
+        ...files,
+      ]);
+    } else {
+      await run(compiler, [...flags, opt, ...files, "-o", executable]);
+    }
     await checkProgram(executable, runs);
     executions += runs.length;
   }
@@ -453,6 +483,45 @@ if (languages.includes("swift")) {
         ]),
       },
     );
+  }
+}
+if (languages.includes("go")) {
+  const fixtures = `${sources}/go`;
+  // Named Go files in a build must share a directory. Keep the driver
+  // separate from the redirected source, as for the other languages.
+  const driver = `${out}/go-driver.go`;
+  await Deno.copyFile(`${fixtures}/main.go`, driver);
+  for (
+    const program of [
+      {
+        name: "hello-stripped",
+        file: `${root}fixtures/go/hello.go`,
+        stripped: true,
+      },
+      { name: "twice", file: `${fixtures}/twice.go`, targets: "main.twice" },
+      {
+        name: "values",
+        file: `${fixtures}/values.go`,
+        targets: "main.factorial main.total main.classify",
+        driver: true,
+      },
+    ]
+  ) {
+    const name = "go-" + program.name;
+    const original = `${out}/${name}-original`;
+    await run(go, [
+      "build",
+      ...program.stripped ? ["-ldflags=-s -w"] : [],
+      "-o",
+      original,
+      program.file,
+      ...program.driver ? [`${fixtures}/main.go`] : [],
+    ]);
+    await roundtrip(name, original, await nativeRuns(original, [[]]), {
+      language: "go",
+      targets: program.targets,
+      driver: program.driver ? [driver] : undefined,
+    });
   }
 }
 console.log(

@@ -19,14 +19,16 @@ The suite includes three kinds of tests.
 
 Run `make test-roundtrip` from the repository root to build the plugin and run
 just these tests. Use `make test-roundtrip ROUNDTRIP="cpp swift"` to select
-languages (`c`, `cpp`, `swift`). Override `CC`, `CXX` or `SWIFTC` to choose compilers.
+languages (`c`, `cpp`, `swift`, `go`). The default runs all four. Override
+`CC`, `CXX`, `SWIFTC` or `GO` to choose compilers.
 After building the plugin you can also run `make roundtrip` from `test/`.
 
 [check-roundtrip.ts](scripts/check-roundtrip.ts) redirects the output of
 `pdq main` or `pdql` with `pdqe.recompile=true` to `.out/roundtrip/`. It
-compiles the emitted file unchanged as C11 or C++17 at `-O0` and `-O2`,
-or as Swift at `-Onone` and `-O`. Warnings fail the build. Each executable
-has a three-second timeout.
+compiles the emitted file unchanged as C11 or C++17 at `-O0` and `-O2`, as
+Swift at `-Onone` and `-O`, or as Go with `-gcflags='-N -l'` and the default
+optimizations. C, C++ and Swift warnings fail the build. Each executable has
+a three-second timeout.
 The directory keeps the emitted sources and executables for inspection.
 
 The suite decompiles both Mach-O and ELF inputs on each host. It checks the
@@ -50,6 +52,13 @@ with one inline string and default or custom separator and terminator arguments.
 A separate driver compares wrapping arithmetic, signed comparisons, Unicode
 strings and a closure with the original over inputs including `Int.min` and
 `Int.max`.
+
+Run `make test-roundtrip ROUNDTRIP=go` for Go alone. The tests build fresh
+host binaries with cgo disabled. They recover a stripped hello-world program,
+a call from `main` to a helper, and three functions linked with a separate
+driver. The driver exercises recursion, a loop and a sparse switch for every
+integer from -12 through 15. The suite compares Go's builtin `println` output
+on stderr as well as stdout and exit status.
 
 To add a checked-in binary, add a `fixtures` entry with its filename stem,
 arguments and expected output and status. For a source-only program, add its

@@ -296,6 +296,11 @@ For C++ and Swift, set `pdqe.lang=cpp` or `pdqe.lang=swift` before using
 Swift output uses local names for functions in the same module and calls
 the recovered program entry point with Swift's command-line arguments.
 
+For Go binaries, run `aaa` and `i:go apply`, set `pdqe.lang=go` and
+`pdqe.recompile=true`, then use `pdq main.main` or list functions from one
+package with `pdql`. Run `make test-roundtrip ROUNDTRIP=go` for the
+[Go tests](doc/go.md#reproducible-checks).
+
 ## Documentation
 
 - [doc/firmware.md](doc/firmware.md) - STM8 firmware lifting and SVD device

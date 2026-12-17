@@ -116,12 +116,18 @@ mutable or unbounded memory is never frozen into case constants.
 ## Reproducible checks
 
 ```sh
-make
+make test-roundtrip ROUNDTRIP=go
 make -C test go-runtime
 # Use a fresh destination for generated fixtures and compiler caches:
 GO_TEST_OUTPUT=/tmp/r2dq-go-check make -C test go-runtime
 make test
 ```
+
+The [roundtrip suite](../test/README.md#recompilation-roundtrips) compiles
+the exact redirected output of `pdq main.main` or `pdql` with
+`pdqe.lang=go` and `pdqe.recompile=true`. The renderer supplies the package
+declaration and recognized imports. The tests build with and without Go
+compiler optimizations and compare both output streams and the exit status.
 
 The optional `go-runtime` target needs Go and radare2. It compiles new binaries
 under `test/.out/go-runtime`, leaving existing test binaries untouched. It tests
