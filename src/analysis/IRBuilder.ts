@@ -1624,6 +1624,7 @@ export class IRBuilder {
             node.memref.sizeUnit,
             node.memref.addressMask,
             node.memref.address,
+            node.memref.indexSignedBits,
           );
         }
       },

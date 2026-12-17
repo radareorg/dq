@@ -177,6 +177,20 @@ function runTests(): void {
     return expr instanceof MemoryExpression;
   });
 
+  test("Signed index extends before scaling and preserves the base", () => {
+    const sized = new EsilParser(new Map([["x9", 64], ["w8", 32]]));
+    const load = sized.parse("3,32,w8,~,<<,x9,+,[8]");
+    const plain = sized.parse("3,w8,<<,x9,+,[8]");
+    const unscaled = sized.parse("32,w8,~,x9,+,[1]");
+    return load instanceof MemoryExpression &&
+      load.memref.indexSignedBits === 32 &&
+      load.memref.index?.name === "w8" && load.memref.base?.name === "x9" &&
+      load.memref.scale === 8 && plain instanceof MemoryExpression &&
+      plain.memref.indexSignedBits === undefined &&
+      unscaled instanceof MemoryExpression && unscaled.memref.scale === 1 &&
+      unscaled.memref.indexSignedBits === 32;
+  });
+
   // Unary operation test
   test("Unary operation", () => {
     const expr = parser.parse("rax,!");

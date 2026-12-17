@@ -1835,7 +1835,9 @@ export class EsilParser {
       const index = t.scaled?.index || t.regs[1];
       const scale = t.scaled?.scale || 1;
 
-      return ref(base, t.offset, index, scale);
+      const memory = ref(base, t.offset, index, scale);
+      if (t.scaled?.signedBits) memory.indexSignedBits = t.scaled.signedBits;
+      return memory;
     }
 
     // Unsupported computations must not turn into a fabricated zero address.
@@ -1848,7 +1850,7 @@ export class EsilParser {
   ): {
     regs: IRRegister[];
     offset: number;
-    scaled?: { index: IRRegister; scale: number };
+    scaled?: { index: IRRegister; scale: number; signedBits?: number };
   } | undefined {
     if (expr instanceof RegisterExpression) {
       if (sign < 0) return undefined;
@@ -1898,6 +1900,26 @@ export class EsilParser {
       }
     }
 
+    // AArch64 SXTW extends the index before shifting. Keeping the
+    // extension on the index also covers an unscaled negative offset.
+    if (
+      expr instanceof BinaryOpExpression &&
+      expr.op === BinaryOperator.SignExt &&
+      expr.left instanceof RegisterExpression &&
+      expr.right instanceof ConstantExpression
+    ) {
+      const signedBits = Number(expr.right.constant.value);
+      if (
+        ![8, 16, 32, 64].includes(signedBits) ||
+        signedBits > expr.left.register.size
+      ) return;
+      return {
+        regs: [],
+        offset: 0,
+        scaled: { index: expr.left.register, scale: sign, signedBits },
+      };
+    }
+
     // Shifted index registers (e.g. arm64 "ldr w8, [x9, w8, uxtw 2]"
     // lifts to x9 + (w8 << 2)): treat as a scaled index.
     if (expr instanceof BinaryOpExpression && expr.op === BinaryOperator.Shl) {
@@ -1907,7 +1929,19 @@ export class EsilParser {
       const shift = expr.right instanceof ConstantExpression
         ? Number(expr.right.constant.value)
         : undefined;
-      if (index && shift !== undefined && shift >= 0 && shift < 32) {
+      if (
+        shift === undefined || !Number.isInteger(shift) || shift < 0 ||
+        shift >= 32
+      ) return;
+      if (
+        expr.left instanceof BinaryOpExpression &&
+        expr.left.op === BinaryOperator.SignExt
+      ) {
+        const term = this.memoryTerm(expr.left, sign);
+        if (term?.scaled) term.scaled.scale *= 2 ** shift;
+        return term;
+      }
+      if (index) {
         return {
           regs: [],
           offset: 0,

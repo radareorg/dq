@@ -896,6 +896,7 @@ export class ReachingDefsPass {
         mr.sizeUnit,
         mr.addressMask,
         mr.address,
+        mr.indexSignedBits,
       );
       resolved.hardwareRegister = mr.hardwareRegister;
       return new MemoryExpression(resolved);

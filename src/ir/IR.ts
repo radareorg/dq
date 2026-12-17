@@ -77,11 +77,18 @@ export class IRMemoryRef implements IROperand {
       bits: base?.size ?? 64,
       unit: "bytes",
     },
+    /** Sign-extend this many index bits before applying the scale. */
+    public indexSignedBits?: number,
   ) {}
   toString(): string {
     const parts: string[] = [];
     if (this.base) parts.push(this.base.toString());
-    if (this.index) parts.push(`${this.index.toString()}*${this.scale}`);
+    if (this.index) {
+      const index = this.indexSignedBits
+        ? "(" + this.index + " signext " + this.indexSignedBits + ")"
+        : this.index.toString();
+      parts.push(`${index}*${this.scale}`);
+    }
     let expr = parts.join(" + ");
     if (this.offset) {
       const off = "0x" + this.offset.toString(16);

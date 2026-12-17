@@ -411,17 +411,26 @@ export class ExprMapper {
     if (expr instanceof MemoryExpression) {
       // Build an address expression from IRMemoryRef {base, index, scale, offset}
       const mr = expr.memref;
-      if (mr.addressMask !== undefined) {
+      if (mr.addressMask !== undefined || mr.indexSignedBits !== undefined) {
         let address: IRExpression = mr.base
           ? new RegisterExpression(mr.base)
           : new ConstantExpression(new IRConstant(0, 64));
         if (mr.index) {
+          const index = new RegisterExpression(mr.index);
+          const extended = mr.indexSignedBits
+            ? new BinaryOpExpression(
+              BinaryOperator.SignExt,
+              index,
+              new ConstantExpression(new IRConstant(mr.indexSignedBits, 64)),
+              { bits: mr.address.bits, signed: true, overflow: "wrap" },
+            )
+            : index;
           address = new BinaryOpExpression(
             BinaryOperator.Add,
             address,
             new BinaryOpExpression(
               BinaryOperator.Mul,
-              new RegisterExpression(mr.index),
+              extended,
               new ConstantExpression(new IRConstant(mr.scale, 64)),
             ),
           );
@@ -433,11 +442,13 @@ export class ExprMapper {
             new ConstantExpression(new IRConstant(mr.offset, 64)),
           );
         }
-        address = new BinaryOpExpression(
-          BinaryOperator.And,
-          address,
-          new ConstantExpression(new IRConstant(mr.addressMask, 64)),
-        );
+        if (mr.addressMask !== undefined) {
+          address = new BinaryOpExpression(
+            BinaryOperator.And,
+            address,
+            new ConstantExpression(new IRConstant(mr.addressMask, 64)),
+          );
+        }
         const memory = new MemExpr(
           range,
           this.mapExpr(address),
