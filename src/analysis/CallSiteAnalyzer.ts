@@ -26,6 +26,7 @@ import { arcOperandRegister } from "../semantics/RuntimeSymbol.ts";
 import { recoverSwiftCallable } from "../semantics/SwiftCallable.ts";
 import { recoverRustPrint } from "../semantics/RustFormatting.ts";
 import { recoverNativeCallable } from "../semantics/CallableNative.ts";
+import { countedStackVarargs } from "../semantics/CountedVarargs.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { CallableRecoveryContext } from "./CallableRecovery.ts";
@@ -473,6 +474,10 @@ export class CallSiteAnalyzer {
       (i) => i.addr === callInst.addr && i.endAddr === callInst.endAddr,
     );
     if (idx < 0) return this.emptyRecovery();
+    if (argRegNames[0] === "x0") {
+      const counted = this.recoverCountedVarargs(callInst, idx);
+      if (counted) return counted;
+    }
     if (this.ctx.callArgRecovery.calleeTakesNoArguments(callInst)) {
       return { args: [], confidence: "high", provenance: ["signature"] };
     }
@@ -1583,6 +1588,50 @@ export class CallSiteAnalyzer {
       run.push(found.get(off)!);
     }
     return run;
+  }
+
+  private recoverCountedVarargs(
+    call: IRInstruction,
+    idx: number,
+  ): RecoveredArgs | undefined {
+    const { r2, currentInsts } = this.ctx;
+    const target = call.callTargetAddr;
+    const summary = call.callSummary;
+    if (
+      !target || !summary || summary.address !== target || summary.variadic ||
+      summary.attributes.library || summary.doesNotReturn ||
+      call.conditionalCall ||
+      !/^(?:str|stp)$/.test(currentInsts[idx - 1]?.mnemonic ?? "") ||
+      !/^(?:c|cpp|c\+\+|cxx)$/i.test(GlobalConfig.getString("lang") || "C") ||
+      !/^(darwin|macos|ios)$/.test(r2?.getSyscallConvention?.().os ?? "")
+    ) return;
+    const info = r2?.getFunctionAt?.(target);
+    if (!r2 || !info || info.size <= 0 || info.size > 128) return;
+    const spills = this.collectVarargSpills(idx);
+    if (spills.length < 2) return;
+    const prototype = r2.getFunctionType?.(summary.name);
+    if (prototype && !prototype.reflowInferredSignature) return;
+    try {
+      const count = countedStackVarargs(r2.getFunctionCFG(target));
+      if (count !== spills.length) return;
+      return {
+        args: [
+          new ConstExpr([call.addr, call.endAddr], count),
+          ...spills.map((s) => s.arg),
+        ],
+        confidence: "medium",
+        provenance: ["stack-stores"],
+        consumedAddrs: [
+          ...new Set(
+            spills.flatMap((s) =>
+              s.consumedAddr === undefined ? [] : [s.consumedAddr]
+            ),
+          ),
+        ],
+      };
+    } catch (error) {
+      this.log.debug("Cannot check variadic loop: " + error);
+    }
   }
 
   private outgoingStackOffset(

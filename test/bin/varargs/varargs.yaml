@@ -1,9 +1,10 @@
-# Variadic sum(3, argc, argc*2, argc*3). BROKEN: the variadic call loses
-# all its arguments (rendered as sum() with none), so the values never
-# reach the callee.
+# Clang can specialize away the count and spill the variadic operands.
 program: varargs.c
 cflags: [-O1]
-broken-on: darwin # passes with gcc x86-64; clang arm64 spills the varargs differently
 checks:
   - has: "sum %d"
   - matches: '(sum|_sum)\s*\(\s*3'
+  - matches: 'printf\(.*_sum\(3, argc, [^,]*argc[^,]*, [^,]*argc'
+    on: darwin-arm64
+  - count: { matches: '_sum\(', min: 1, max: 1 }
+    on: darwin-arm64
