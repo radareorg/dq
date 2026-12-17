@@ -1058,6 +1058,38 @@ export class ExprMapper {
 
   private structLayoutCache: StructLayouts | null = null;
 
+  /** Map the exact address of a known aggregate before expanding the frame
+   * into stack adjustments. An array already decays to its first element. */
+  stackObjectAddress(expr: IRExpression): ExprNode | undefined {
+    const facts = this.ctx.localVarFacts;
+    if (!facts?.length || this.ctx.preserveStackMemory) return;
+    let offset = 0;
+    if (
+      expr instanceof BinaryOpExpression &&
+      (expr.op === BinaryOperator.Add || expr.op === BinaryOperator.Sub) &&
+      expr.right instanceof ConstantExpression
+    ) {
+      offset = Number(expr.right.constant.value) *
+        (expr.op === BinaryOperator.Sub ? -1 : 1);
+      expr = expr.left;
+    }
+    if (!(expr instanceof RegisterExpression)) return;
+    const base = expr.register.name;
+    const arch = this.archModel();
+    if (!arch.isStackBase(base)) return;
+    for (const { storage, name, type } of facts) {
+      if (
+        !storage?.base || !arch.sameRegister(storage.base, base) ||
+        storage.offset !== offset || !type?.name
+      ) continue;
+      const local = new VarRefExpr([0, 0], name, type as TypeInfo);
+      if (/\[\d+\]$/.test(type.name)) return local;
+      if (this.structLayouts().has(type.name)) {
+        return new UnaryExpr([0, 0], UnaryOperator.AddressOf, local);
+      }
+    }
+  }
+
   private structLayouts(): StructLayouts {
     if (!this.structLayoutCache) {
       this.structLayoutCache = this.ctx.r2?.getStructLayouts?.() ??

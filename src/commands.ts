@@ -131,6 +131,9 @@ function decompileOne(
         })
         .join("\n"),
     );
+  } else if (!custom && lang === "c" && GlobalConfig.getBoolean("recompile")) {
+    // Keep redirected C free of terminal color sequences.
+    r2.log(code);
   } else {
     // Default output format
     printCode(code);
@@ -273,6 +276,9 @@ export function pdq(arg: string): boolean {
           "pdqe.includes=true : show includes, imports and package declarations (default off)",
         );
         r2.log(
+          "pdqe.recompile=true : prepare C for recompilation with headers, types and casts (default off)",
+        );
+        r2.log(
           "pdqe.inline=true : expand calls marked with afia+ inline (default off)",
         );
         r2.log(
@@ -324,6 +330,9 @@ function handleConfigCommand(expr: string): void {
     r2.log("pdqe.lang=?     : show possible values for lang");
     r2.log(
       "pdqe.includes=true : show includes, imports and package declarations (default off)",
+    );
+    r2.log(
+      "pdqe.recompile=true : prepare C for recompilation with headers, types and casts (default off)",
     );
     return;
   }

@@ -202,6 +202,7 @@ pdqe.lang=sexp       # export the structural AST as Scheme-readable S-expression
 pdqe.lang=?          # list valid output languages
 pdqe.color=false     # disable syntax highlighting (enabled by default)
 pdqe.includes=true   # show includes, imports and package declarations (default off)
+pdqe.recompile=true  # prepare C output for recompilation (default off)
 pdqe.casts=true      # show scalar casts in C output (default off)
 pdqe.deadcode=false  # preserve dead stores and counters
 pdqe.elide.arc=false # preserve ARC and exclusivity calls
@@ -227,7 +228,7 @@ cannot safely be preserved also remain calls. Early returns use exit labels in
 C, C++ and Objective-C; other source renderers only expand callees with a single
 final return. Exception regions are not expanded.
 
-Available keys include `debug`, `lang`, `color`, `includes`, `casts`, `passes`,
+Available keys include `debug`, `lang`, `color`, `includes`, `recompile`, `casts`, `passes`,
 `humanize`, `deadcode`, `elide.arc`, `inline`, `inline.gotos`, `lift.callables`,
 `analysis.reachingdefs`, `analysis.loops`, `export`, and `output.format`.
 `inline.gotos` is the maximum number of simple statements duplicated from a goto
@@ -263,22 +264,32 @@ JavaScript receiver binding remain active in either mode.
 
 ### Recompile a small C program
 
+Set `pdqe.recompile=true` to get plain C with standard headers, casts and
+recovered struct definitions. The extra pass uses available type and register
+information to recover stack addresses, byte-copy sources, variadic arguments
+and loop comparisons. These choices can be wrong when the input lacks type
+information. The option defaults to off and applies only to C. Switching it
+off restores the normal output with your existing `includes` and `casts` settings.
+
 Run `make test-roundtrip` to build the plugin and check the
 [C roundtrip suite](test/README.md#c-roundtrips). To try one example from the
 repository root after building the plugin, run
 
 ```sh
 r2 -NN -e scr.color=0 -e bin.relocs.apply=true -i ./r2dq.r2.js \
-  -qc 'aaa;pdqe.casts=true > /dev/null;pdqc main' \
+  -qc 'aaa;pdqe.recompile=true > /dev/null;pdq main' \
   test/bin/hello-world/hello-linux-x64 > hello.c
 cc -std=c11 -Wall -Werror hello.c -o hello
 ./hello
 ```
 
-For a program with local helper functions, set `pdqe.includes=true` and
-list the helpers before their callers with `pdql`. These checks cover small,
-self-contained programs. Other binaries may need declarations, globals or
-libraries that the decompiler does not recover.
+For a program with local helper functions, list the helpers before their
+callers with `pdql` in recompilation mode. For example, use
+`pdql sym.fib main` for a Linux binary with a recursive `fib` function.
+The C renderer also emits definitions for simple structs when radare2 has
+their field layouts, for example from debug information. Each definition
+appears once, before the first function that needs it. Other binaries may
+need declarations, globals or libraries that the decompiler does not recover.
 
 ## Documentation
 

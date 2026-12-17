@@ -7,6 +7,7 @@ import {
 import { TypeKind } from "../src/ir/IRTypes.ts";
 import { createRenderer, SourceRenderer } from "../src/codegen/Renderers.ts";
 import type { Radare2Client } from "../src/r2/Radare2Client.ts";
+import { GlobalConfig } from "../src/utils/Config.ts";
 
 const range: [number, number] = [0x1000, 0x1010];
 function sample(name: string, call?: string) {
@@ -78,6 +79,55 @@ check(
 check("swift", sample("sample"), "import Foundation");
 check("vala", sample("sample"), "using GLib;");
 check("js", sample("sample"), "");
+{
+  const layouts = new Map([
+    ["Node", [
+      { name: "point", type: "Point", offset: 0, size: 4 },
+      { name: "next", type: "Node *", offset: 8, size: 8 },
+    ]],
+    ["Point", [{ name: "x", type: "int", offset: 0, size: 4 }]],
+    ["Unused", [{ name: "x", type: "int", offset: 0, size: 4 }]],
+  ]);
+  const records = {
+    ...client,
+    getStructLayouts: () => layouts,
+  } as Radare2Client;
+  const functionUsingNode = (name: string) => {
+    const fn = sample(name);
+    fn.signature.parameters.push({ name: "node", type: { name: "Node *" } });
+    return fn;
+  };
+  const first = functionUsingNode("first");
+  const headers = new SourceRenderer({ includes: true }).render(
+    createRenderer("c", records),
+    first,
+  );
+  GlobalConfig.set("recompile", true);
+  const bare = new SourceRenderer({ includes: false }).render(
+    createRenderer("c", records),
+    first,
+  );
+  const stream = new SourceRenderer();
+  const full = stream.render(createRenderer("c", records), first, true);
+  const second = stream.render(
+    createRenderer("c", records),
+    functionUsingNode("second"),
+  );
+  GlobalConfig.set("recompile", false);
+  if (
+    headers.code.includes("typedef") || !full.code.startsWith("#include") ||
+    bare.code.includes("typedef") || second.code.includes("typedef") ||
+    full.code.includes("Unused") ||
+    !/typedef struct Point [^]*typedef struct Node [^]*Point point;[^]*padding_4\[4\];[^]*struct Node \* next;[^]*void first\(/
+      .test(full.code) ||
+    full.addrs?.length !== full.code.trimEnd().split("\n").length ||
+    full.addrs.slice(0, full.headerLines).some((addr) => addr !== undefined)
+  ) {
+    throw Error(
+      `Unexpected C declarations or origins\n${full.code}\n${second.code}`,
+    );
+  }
+}
 for (
   const [language, first] of [["c++", "#include <cstdint>"], [
     "objc",

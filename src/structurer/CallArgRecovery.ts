@@ -30,6 +30,7 @@ import {
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { isVariadicParameter } from "../analysis/FunctionAttributes.ts";
+import type { CRecompilePass } from "../analysis/CRecompilePass.ts";
 import { isLeaMnemonic } from "../arch/Instructions.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -49,6 +50,7 @@ export interface RegisterArgRecoveryOptions {
  * Handles recovery of function call arguments by analyzing register and stack assignments.
  */
 export class CallArgRecovery {
+  recompile?: CRecompilePass;
   private log = new Logger("CallArgRecovery");
   private cachedArgRegs: string[] | null = null;
   private r2?: Radare2Interface;
@@ -187,7 +189,7 @@ export class CallArgRecovery {
           mapExprFn,
           mapOperandFn,
           this.paramMayBePointer(paramTypes, argIdx),
-          this.paramWantsStringLiteral(paramTypes, argIdx),
+          this.wantsStringLiteral(paramTypes, argIdx, insts[callIdx]),
         );
         if (mapped !== undefined) {
           stores.set(off, { mapped, addr: pi.addr });
@@ -285,7 +287,7 @@ export class CallArgRecovery {
         mapExprFn,
         mapOperandFn,
         this.paramMayBePointer(paramTypes, args.length),
-        this.paramWantsStringLiteral(paramTypes, args.length),
+        this.wantsStringLiteral(paramTypes, args.length, insts[callIdx]),
       );
       if (mapped === undefined) break;
       args.push(mapped);
@@ -471,7 +473,9 @@ export class CallArgRecovery {
   wantsStringLiteral(
     types: (string | undefined)[] | undefined,
     idx: number,
+    call?: IRInstruction,
   ): boolean {
+    if (idx === 1 && call && this.recompile?.byteCopies.has(call)) return true;
     return this.paramWantsStringLiteral(types, idx);
   }
 
@@ -613,7 +617,11 @@ export class CallArgRecovery {
     // not the decoded string, so a folded string address renders as `str.foo`.
     const suppressStringFor = (rname: string): boolean =>
       paramTypes !== undefined &&
-      !this.paramWantsStringLiteral(paramTypes, argumentIndex(rname));
+      !this.wantsStringLiteral(
+        paramTypes,
+        argumentIndex(rname),
+        insts[callIdx],
+      );
 
     scan: for (let j = callIdx - 1; j >= 0 && j >= callIdx - limit; j--) {
       const prev = insts[j];
@@ -665,7 +673,15 @@ export class CallArgRecovery {
               prev.operands &&
               prev.operands.length >= 2
             ) {
-              found.set(rname, mapOperandFn(prev.operands[1], suppressString));
+              const address = prev.operands[1];
+              // A memory operand on LEA names an address, not a load.
+              const stack = this.recompile?.stackObjects.has(src);
+              found.set(
+                rname,
+                stack
+                  ? mapExprFn(src, suppressString)
+                  : mapOperandFn(address, suppressString),
+              );
             } else if (this.readsRedefinedBefore(src, insts, j, callIdx)) {
               // The definition reads a register rewritten before the call
               // (`add x0, x1, 0x68; add x1, x8, 0x68; bl strcoll`): inlined

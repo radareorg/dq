@@ -1,5 +1,6 @@
 import { GoCodeGenerator } from "./GoCodeGenerator.ts";
 import { CCodeGenerator } from "./CCodeGenerator.ts";
+import { cStructDeclarations } from "./CStructDeclarations.ts";
 import { ObjectiveCCodeGenerator } from "./ObjectiveCCodeGenerator.ts";
 import { PythonCodeGenerator } from "./PythonCodeGenerator.ts";
 import { SwiftCodeGenerator } from "./SwiftCodeGenerator.ts";
@@ -32,11 +33,11 @@ export interface RenderOptions {
 /** One output stream, including when pdql renders several functions. */
 export class SourceRenderer {
   private previousPreamble = "";
-  private readonly includes: boolean;
+  private readonly emittedStructs = new Set<string>();
+  private readonly includes?: boolean;
 
   constructor(options: RenderOptions = {}) {
-    this.includes = options.includes ?? GlobalConfig.getBoolean("includes") ??
-      false;
+    this.includes = options.includes;
   }
 
   render(
@@ -44,15 +45,25 @@ export class SourceRenderer {
     fn: FunctionNode,
     locations = false,
   ): RenderedSource {
+    const recompile = generator instanceof CCodeGenerator
+      ? generator.recompile
+      : undefined;
+    const includes = this.includes ??
+      (!!recompile || GlobalConfig.getBoolean("includes") === true);
     const source: RenderedSource = generator instanceof CCodeGenerator
-      ? generator.renderFunction(fn, locations, this.includes)
+      ? generator.renderFunction(fn, locations, includes)
       : locations
       ? generateLocatedFunction(generator, fn)
       : { code: generator.generateFunction(fn) };
-    if (!this.includes) return source;
-    const header = generator.generatePreamble?.(fn) ?? "";
-    if (header === this.previousPreamble) return source;
-    this.previousPreamble = header;
+    if (!includes) return source;
+    const preamble = generator.generatePreamble?.(fn) ?? "";
+    const layouts = recompile?.structLayouts?.();
+    const records = layouts?.size
+      ? cStructDeclarations(fn, layouts, this.emittedStructs)
+      : "";
+    const header = [preamble === this.previousPreamble ? "" : preamble, records]
+      .filter(Boolean).join("\n\n");
+    this.previousPreamble = preamble;
     if (!header) return source;
     const headerLines = header.split("\n").length + 1;
     return {
@@ -85,7 +96,13 @@ const RENDERERS: Record<
     bindings?: ValaBindings,
   ) => CodeGenerator
 > = {
-  c: (humanize) => new CCodeGenerator(humanize),
+  c: (humanize, client) =>
+    new CCodeGenerator(
+      humanize,
+      GlobalConfig.getBoolean("recompile")
+        ? { structLayouts: client.getStructLayouts?.bind(client) }
+        : undefined,
+    ),
   objc: (humanize) => new ObjectiveCCodeGenerator(humanize),
   python: () => new PythonCodeGenerator(),
   swift: (humanize) => new SwiftCodeGenerator(humanize),

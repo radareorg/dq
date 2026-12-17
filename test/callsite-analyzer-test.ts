@@ -25,6 +25,7 @@ import {
 } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
+import { CRecompilePass } from "../src/analysis/CRecompilePass.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { ControlFlowSynthesizer } from "../src/structurer/ControlFlowSynthesizer.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
@@ -140,6 +141,24 @@ function analyzer(
     instructionBlocks,
     currentFunctionParams,
   });
+}
+
+{
+  const recovery = new CallArgRecovery(arm64R2 as any);
+  const types = ["void *", "const void *", "size_t"];
+  const copy = call(0x1004, "sym.imp._memcpy");
+  assert(
+    "void pointers retain their symbols by default",
+    !recovery.wantsStringLiteral(types, 1, copy),
+  );
+  recovery.recompile = new CRecompilePass();
+  recovery.recompile.byteCopies.add(copy);
+  assert(
+    "byte copies accept literal sources and retain writable destination symbols",
+    recovery.wantsStringLiteral(types, 1, copy) &&
+      !recovery.wantsStringLiteral(types, 0, copy) &&
+      !recovery.wantsStringLiteral(types, 1, call(0x1004, "my_memcpy")),
+  );
 }
 
 {

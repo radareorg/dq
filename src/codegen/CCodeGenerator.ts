@@ -64,6 +64,7 @@ import { BinaryOperator, FunctionType, TypeMetadata } from "../ir/IRTypes.ts";
 import { jniDispatchCallInfo } from "../semantics/JNI.ts";
 import { printfFormatIndex, printfIntegerTypes } from "../semantics/Printf.ts";
 import { isComparisonOperator } from "../ast/Condition.ts";
+import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
 
 /** Marker prefixed to statements while line addresses are tracked. */
 const ADDR_TAG = /\x01([0-9a-f]+)\x02/;
@@ -78,7 +79,7 @@ export class CCodeGenerator implements CodeGenerator {
   );
 
   protected showCasts(): boolean {
-    return GlobalConfig.getBoolean("casts") === true;
+    return !!this.recompile || GlobalConfig.getBoolean("casts") === true;
   }
   private storageTypes = new Map<string, TypeMetadata>();
   protected currentReturnType?: TypeMetadata;
@@ -90,7 +91,10 @@ export class CCodeGenerator implements CodeGenerator {
    */
   private tagAddrs = false;
   /** When true, clean demangled Swift/C++ names; else strip + sanitize. */
-  constructor(private humanizeSymbols = false) {}
+  constructor(
+    private humanizeSymbols = false,
+    readonly recompile?: { structLayouts?: () => StructLayouts },
+  ) {}
 
   private standardHeaders = false;
 
@@ -673,7 +677,8 @@ ${pad}}`;
     if (
       node instanceof VarRefExpr && node.typeInfo &&
       parseCTypeShape(node.typeInfo.name)?.pointerDepth &&
-      this.hasIntegerStorage(node)
+      (this.hasIntegerStorage(node) ||
+        this.recompile && this.storageTypeName(node) === "void *")
     ) {
       const cast = new CastExpr(node.addrRange, node.typeInfo, node);
       return `(${this.generateExpression(cast, indent)})`;
@@ -692,7 +697,11 @@ ${pad}}`;
   ): string {
     const targetName = type?.name;
     const target = parseCTypeShape(targetName);
-    const source = parseCTypeShape(node.typeInfo?.name);
+    const source = parseCTypeShape(
+      this.recompile && node instanceof VarRefExpr
+        ? this.storageTypeName(node) ?? node.typeInfo?.name
+        : node.typeInfo?.name,
+    );
     // A W-register write truncates to 32 bits. When the destination
     // consumes precisely that width, its signedness determines the literal.
     if (
@@ -800,6 +809,10 @@ ${pad}}`;
     ) return shape.scalar.unsigned ? this.unsignedMax(bits) : "-1";
     return formatHintedInteger(node.value, node.integerFormat) ??
       formatMemoryMappedInteger(node.value) ??
+      (this.recompile && integer > 0x7fffffffffffffffn &&
+          integer <= 0xffffffffffffffffn
+        ? `${integer}ULL`
+        : undefined) ??
       (integer === 0xffffffffn ? this.unsignedMax(32) : undefined);
   }
 

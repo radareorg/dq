@@ -90,6 +90,7 @@ import {
   TernarySynthesizer,
 } from "../structurer/index.ts";
 import { CallRecoveryPass } from "./CallRecoveryPass.ts";
+import { CRecompilePass } from "./CRecompilePass.ts";
 import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.ts";
 import { SimdLaneFold } from "../structurer/SimdLaneFold.ts";
 import { isAbiWidthFallbackParameter } from "./TypeProvenance.ts";
@@ -398,6 +399,16 @@ export class Structurer {
     const ternaryConsumedAddrs = this.ternarySynthesizer
       .consumedInstructionAddrs();
 
+    const recompile =
+      outputLanguage === "c" && GlobalConfig.getBoolean("recompile")
+        ? new CRecompilePass().apply(
+          sorted,
+          ternaryConsumedAddrs,
+          this.exprMapper,
+          this.instMapper,
+        )
+        : undefined;
+    this.callArgRecovery.recompile = recompile;
     this.instMapper.updateContext({
       callSiteFacts: this.buildCallSiteFacts(ternaryConsumedAddrs),
     });
@@ -542,6 +553,7 @@ export class Structurer {
         irf.javascriptVm === "hermes",
       );
     }
+    if (recompile) fnNode.body.statements.unshift(...recompile.declarations);
     const cPlusPlusExceptions = /^(?:cpp|c\+\+|cxx)$/i.test(
       this.options.sourceLanguage || "",
     );

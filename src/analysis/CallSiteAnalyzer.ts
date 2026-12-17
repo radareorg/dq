@@ -28,12 +28,13 @@ import { recoverRustPrint } from "../semantics/RustFormatting.ts";
 import { recoverNativeCallable } from "../semantics/CallableNative.ts";
 import { countedStackVarargs } from "../semantics/CountedVarargs.ts";
 import { GlobalConfig } from "../utils/Config.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import type { CallableRecoveryContext } from "./CallableRecovery.ts";
 import {
   CallExpr,
   ConstExpr,
   type ExprNode,
+  UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { someAst } from "../ast/AstTraversal.ts";
@@ -782,6 +783,8 @@ export class CallSiteAnalyzer {
   /** Map an argument expression, optionally suppressing string-literal decode. */
   private mapArgExpr(expr: IRExpression, suppressString?: boolean): ExprNode {
     const mapper = this.ctx.exprMapper;
+    const address = this.ctx.callArgRecovery.recompile?.stackObjects.get(expr);
+    if (address) return address;
     const prev = mapper.suppressStringLiteral;
     mapper.suppressStringLiteral = !!suppressString;
     try {
@@ -1275,6 +1278,15 @@ export class CallSiteAnalyzer {
         score += 3;
       } else if (arg instanceof VarRefExpr) {
         score += this.varRefScore(arg, i < spelled ? snapshot : undefined);
+      } else if (
+        this.ctx.callArgRecovery.recompile && arg instanceof UnaryExpr &&
+        arg.op === UnaryOperator.AddressOf &&
+        arg.operand instanceof VarRefExpr
+      ) {
+        score += this.varRefScore(
+          arg.operand,
+          i < spelled ? snapshot : undefined,
+        );
       } else {
         score += 2;
       }
@@ -1354,7 +1366,11 @@ export class CallSiteAnalyzer {
       if (this.readsStaleRegister(chased, callIdx)) break;
 
       const suppressString = paramTypes !== undefined &&
-        !this.ctx.callArgRecovery.wantsStringLiteral(paramTypes, i);
+        !this.ctx.callArgRecovery.wantsStringLiteral(
+          paramTypes,
+          i,
+          this.ctx.currentInsts[callIdx],
+        );
       const mapped = this.mapArgExpr(chased, suppressString);
       if (mapped === undefined) break;
       args.push(mapped);
@@ -1577,7 +1593,30 @@ export class CallSiteAnalyzer {
         // Likewise a register that is later reloaded from the same slot is
         // being saved (callee-save pair), not passed as an argument.
         if (this.isCalleeSavePair(j, mr, e.src)) continue;
-        const arg = this.varargSpillValue(inst, mr, e.src);
+        let arg = this.varargSpillValue(inst, mr, e.src);
+        // A temporary may supply several different outgoing slots. Its
+        // spelling at the call only describes the last value.
+        if (
+          this.ctx.callArgRecovery.recompile && arg instanceof VarRefExpr &&
+          e.src instanceof RegisterExpression &&
+          this.ctx.callArgRecovery.sameRegister(
+            arg.name,
+            e.src.register.name,
+          ) &&
+          (this.previousRegisterDefinition(arg.name, callIdx)?.idx ?? -1) > j &&
+          this.previousRegisterDefinition(arg.name, j)
+        ) {
+          const copy = this.copiedStackLocal(arg.name, j, callIdx);
+          const local = this.ctx.localVarMap.getMemoryRef(mr);
+          if (copy) {
+            arg = copy;
+          } else if (offset > 0 && local && /^\w+$/.test(local)) {
+            found.set(offset, {
+              arg: new VarRefExpr([inst.addr, inst.endAddr], local),
+            });
+            continue;
+          }
+        }
         if (arg !== undefined) {
           found.set(offset, { arg, consumedAddr: inst.addr });
         }
@@ -1590,6 +1629,41 @@ export class CallSiteAnalyzer {
       run.push(found.get(off)!);
     }
     return run;
+  }
+
+  /** Follow copies at the spill, before the register is reused for another argument. */
+  private copiedStackLocal(
+    reg: string,
+    before: number,
+    call: number,
+  ): VarRefExpr | undefined {
+    const { currentInsts, instructionBlocks, localVarMap } = this.ctx;
+    const block = instructionBlocks?.get(currentInsts[call].addr);
+    for (let depth = 0; depth < 4; depth++) {
+      const def = this.previousRegisterDefinition(reg, before);
+      if (
+        !def || instructionBlocks?.get(currentInsts[def.idx].addr) !== block
+      ) return;
+      if (def.src instanceof RegisterExpression) {
+        reg = def.src.register.name;
+        before = def.idx;
+        continue;
+      }
+      if (!(def.src instanceof MemoryExpression)) return;
+      const name = localVarMap.getMemoryRef(def.src.memref);
+      if (!name) return;
+      for (let i = def.idx + 1; i < call; i++) {
+        const store = stackStoreSlotFromInstruction(
+          currentInsts[i],
+          this.ctx.callArgRecovery.archModel(),
+        );
+        if (store && localVarMap.getSlot(store) === name) return;
+      }
+      return new VarRefExpr([
+        currentInsts[def.idx].addr,
+        currentInsts[def.idx].endAddr,
+      ], name);
+    }
   }
 
   private recoverCountedVarargs(

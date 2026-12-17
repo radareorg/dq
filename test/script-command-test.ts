@@ -17,6 +17,7 @@ const scripts: Record<string, string> = {
 };
 const op = { addr: 0x1000, size: 4, type: "ret", opcode: "ret", esil: "" };
 let overlapping = false;
+let color = "0";
 const targets: Record<string, number> = {
   "$$": 0x1000,
   first: 0x1000,
@@ -48,7 +49,7 @@ const targets: Record<string, number> = {
         targets[expr] ?? (/^0x[0-9a-f]+$/i.test(expr) ? Number(expr) : 0),
       );
     }
-    if (command === "e scr.color") return "0";
+    if (command === "e scr.color") return color;
     if (command.startsWith("%")) return "";
     if (command === "aflj" || command.startsWith("afij @ ")) {
       const functions = [
@@ -195,6 +196,27 @@ try {
     !once.startsWith("#include <stdint.h>\n#include <stdlib.h>") ||
     !once.endsWith("\n\n" + plain) || run("pdq") !== plain
   ) throw Error("pdqc must enable headers for one call only");
+  if (
+    !run("pdqe").includes("recompile = false") ||
+    run("pdqe.recompile=?") !== "true\nfalse" ||
+    !run("pdqe?").includes("pdqe.recompile=true")
+  ) throw Error("C recompilation must be opt-in and discoverable");
+  run("pdqe.recompile=true");
+  color = "1";
+  const batch = run("pdql first second");
+  color = "0";
+  if (
+    (batch.match(/#include <stdint.h>/g) ?? []).length !== 1 ||
+    !batch.includes("other(") || run("pdqe.includes") !== "includes = false" ||
+    run("pdqe.casts") !== "casts = false"
+  ) throw Error("recompile must emit plain C without changing other settings");
+  run("pdqe.lang=csharp");
+  if (run("pdq").includes("using System;")) {
+    throw Error("C recompilation enabled imports in another renderer");
+  }
+  run("pdqe.lang=c");
+  run("pdqe.recompile=false");
+  if (run("pdq") !== plain) throw Error("C recompilation leaked into pdq");
   run("pdqe.includes=true");
   if (
     run("pdq") !== once || run("pdqc") !== once ||
