@@ -207,6 +207,27 @@ export class Structurer {
     argSnapshots?: Map<number, Snapshot>,
     loops?: LoopInfo[],
   ): FunctionNode {
+    const outputLanguage = (this.options.sourceLanguage ||
+      GlobalConfig.getString("lang") || "C").toLowerCase();
+    const recompile =
+      outputLanguage === "c" && GlobalConfig.getBoolean("recompile")
+        ? new CRecompilePass()
+        : undefined;
+    this.callArgRecovery.recompile = recompile;
+    try {
+      return this.buildFunction(irf, outputLanguage, argSnapshots, loops);
+    } finally {
+      recompile?.restore();
+      this.callArgRecovery.recompile = undefined;
+    }
+  }
+
+  private buildFunction(
+    irf: IRFunction,
+    outputLanguage: string,
+    argSnapshots?: Map<number, Snapshot>,
+    loops?: LoopInfo[],
+  ): FunctionNode {
     // Radare2 also marks ordinary frameless functions as naked. Preserve a
     // naked function's custom frame when the body explicitly writes one.
     const arch = this.callArgRecovery.archModel();
@@ -251,8 +272,6 @@ export class Structurer {
     }
 
     // Build function signature
-    const outputLanguage = (this.options.sourceLanguage ||
-      GlobalConfig.getString("lang") || "C").toLowerCase();
     const swift = outputLanguage === "swift";
     const sig = this.buildFunctionSignature(irf, customFrame, swift);
     // An imported requirement can identify a stripped implementation.
@@ -399,16 +418,13 @@ export class Structurer {
     const ternaryConsumedAddrs = this.ternarySynthesizer
       .consumedInstructionAddrs();
 
-    const recompile =
-      outputLanguage === "c" && GlobalConfig.getBoolean("recompile")
-        ? new CRecompilePass().apply(
-          sorted,
-          ternaryConsumedAddrs,
-          this.exprMapper,
-          this.instMapper,
-        )
-        : undefined;
-    this.callArgRecovery.recompile = recompile;
+    const recompile = this.callArgRecovery.recompile;
+    recompile?.apply(
+      sorted,
+      ternaryConsumedAddrs,
+      this.exprMapper,
+      this.instMapper,
+    );
     this.instMapper.updateContext({
       callSiteFacts: this.buildCallSiteFacts(ternaryConsumedAddrs),
     });

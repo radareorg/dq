@@ -53,7 +53,6 @@ import {
   ReturnNode,
   ThrowNode,
   UnaryExpr,
-  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
@@ -82,6 +81,7 @@ import { ExprMapper } from "./ExprMapper.ts";
 import { CallArgRecovery } from "./CallArgRecovery.ts";
 import { CallSiteFact } from "./CallSiteFact.ts";
 import {
+  type BranchConditionFact,
   ConditionRecovery,
   floatComparison,
   overflowCondition,
@@ -1375,7 +1375,7 @@ export class InstructionMapper {
 
   /** A loop can advance its counter after CMP but before the back edge.
    * Capture the predicate where the machine read the previous value. */
-  captureLoopComparison(bb: IRBasicBlock): VariableDeclNode | undefined {
+  overwrittenLoopComparison(bb: IRBasicBlock): BranchConditionFact | undefined {
     const insts = bb.instructions;
     const branch = insts.at(-1);
     if (
@@ -1390,7 +1390,7 @@ export class InstructionMapper {
     );
     const fact = recovery.branchFactAt(insts.length - 1);
     if (!fact) return;
-    const { cmp, cmpIdx, condition } = fact;
+    const { cmp, cmpIdx } = fact;
     if (
       cmp.mnemonic !== "cmp" || cmp.sourceStatement || cmp.unlifted?.length ||
       instructionHasStateBarrier(cmp) ||
@@ -1410,18 +1410,7 @@ export class InstructionMapper {
         !this.preservesConditionFlags(inst)
       )
     ) return;
-    const range: AddrRange = [cmp.addr, cmp.endAddr];
-    const name = "predicate_" + cmp.addr.toString(16);
-    const predicate = () => new VarRefExpr(range, name, TypeInfo.boolean());
-    branch.sourceCondition = new BinaryExpr(
-      range,
-      BinaryOperator.Ne,
-      predicate(),
-      new ConstExpr(range, 0),
-    );
-    cmp.sourceStatement = new AssignmentNode(range, predicate(), condition);
-    // The test of a do/while is outside the block containing the assignment.
-    return new VariableDeclNode([0, 0], name, TypeInfo.boolean());
+    return fact;
   }
 
   private writesRegisterView(inst: IRInstruction, name: string): boolean {

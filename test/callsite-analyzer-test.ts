@@ -15,6 +15,7 @@ import {
   AssignExpression,
   BinaryOpExpression,
   ConstantExpression,
+  IRBasicBlock,
   IRConstant,
   IRInstruction,
   IRMemoryRef,
@@ -29,6 +30,7 @@ import { CRecompilePass } from "../src/analysis/CRecompilePass.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { ControlFlowSynthesizer } from "../src/structurer/ControlFlowSynthesizer.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
+import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -151,13 +153,27 @@ function analyzer(
     "void pointers retain their symbols by default",
     !recovery.wantsStringLiteral(types, 1, copy),
   );
+  const other = call(0x1008, "my_memcpy");
+  const block = new IRBasicBlock(copy.addr);
+  block.addInstruction(copy);
+  block.addInstruction(other);
+  const exprMapper = new ExprMapper({
+    currentInsts: block.instructions,
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => recovery.getArgRegisters(),
+  });
+  const instructions = new InstructionMapper({
+    currentInsts: block.instructions,
+    callArgRecovery: recovery,
+    exprMapper,
+  });
   recovery.recompile = new CRecompilePass();
-  recovery.recompile.byteCopies.add(copy);
+  recovery.recompile.apply([block], new Set(), exprMapper, instructions);
   assert(
     "byte copies accept literal sources and retain writable destination symbols",
     recovery.wantsStringLiteral(types, 1, copy) &&
       !recovery.wantsStringLiteral(types, 0, copy) &&
-      !recovery.wantsStringLiteral(types, 1, call(0x1004, "my_memcpy")),
+      !recovery.wantsStringLiteral(types, 1, other),
   );
 }
 
