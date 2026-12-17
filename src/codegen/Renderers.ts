@@ -109,7 +109,8 @@ const RENDERERS: Record<
       GlobalConfig.getBoolean("recompile"),
       client.getMangledName?.bind(client),
     ),
-  go: (humanize) => new GoCodeGenerator(humanize),
+  go: (humanize) =>
+    new GoCodeGenerator(humanize, GlobalConfig.getBoolean("recompile")),
   rust: (humanize) => new RustCodeGenerator(humanize),
   dart: (humanize, client) =>
     new DartCodeGenerator(

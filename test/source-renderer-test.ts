@@ -76,6 +76,29 @@ check(
   sample("main.sample", "fmt.Println"),
   'package main\n\nimport "fmt"',
 );
+{
+  const fn = sample("example.org/hello.say", "fmt.Println");
+  const stream = new SourceRenderer();
+  const ordinary = createRenderer("go", client);
+  GlobalConfig.set("recompile", true);
+  const generator = createRenderer("go", client);
+  GlobalConfig.set("recompile", false);
+  if (
+    !generator.recompile || ordinary.recompile ||
+    !stream.render(generator, fn).code.startsWith(
+      'package hello\n\nimport "fmt"\n\nfunc say(',
+    ) ||
+    !stream.render(generator, sample("main")).code.startsWith(
+      "package main\n",
+    ) ||
+    stream.render(ordinary, fn).code.includes("package ") ||
+    new SourceRenderer({ includes: false }).render(generator, fn).code.includes(
+      "package ",
+    )
+  ) {
+    throw Error("Unexpected Go recompilation header");
+  }
+}
 check("swift", sample("sample"), "import Foundation");
 check("vala", sample("sample"), "using GLib;");
 check("js", sample("sample"), "");

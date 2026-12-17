@@ -51,10 +51,14 @@ export class GoCodeGenerator implements CodeGenerator {
   private returnTypes: string[] = [];
   private types = new Map<string, string>();
   private reserved = new Set<string>();
-  constructor(private humanizeSymbols = true) {}
+  constructor(private humanizeSymbols = true, readonly recompile = false) {}
   generatePreamble(fn: FunctionNode): string {
     const name = goSymbolName(fn.name).split("/").at(-1)!;
-    const pkg = name.includes(".") ? name.split(".")[0] : "";
+    const pkg = name.includes(".")
+      ? name.split(".")[0]
+      : this.recompile
+      ? "main"
+      : "";
     return [
       pkg ? `package ${goIdentifier(pkg)}` : "",
       [...this.imports].sort().map((path) => `import "${path}"`).join("\n"),
@@ -84,7 +88,8 @@ export class GoCodeGenerator implements CodeGenerator {
   generateFunction(fn: FunctionNode): string {
     this.imports.clear();
     const name = goSymbolName(fn.name);
-    this.packageName = name.split(".")[0];
+    const dot = name.indexOf(".", name.lastIndexOf("/") + 1);
+    this.packageName = dot < 0 ? "" : name.slice(0, dot);
     this.returnType = this.sourceType(fn.signature.returnType.name);
     this.returnTypes =
       fn.signature.returnTypes?.map((t) => this.sourceType(t.name)) ??

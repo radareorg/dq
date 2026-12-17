@@ -276,7 +276,7 @@ export function pdq(arg: string): boolean {
           "pdqe.includes=true : show includes, imports and package declarations (default off)",
         );
         r2.log(
-          "pdqe.recompile=true : prepare C, C++ or Swift for recompilation (default off)",
+          "pdqe.recompile=true : prepare C, C++, Swift or Go for recompilation (default off)",
         );
         r2.log(
           "pdqe.inline=true : expand calls marked with afia+ inline (default off)",
@@ -332,7 +332,7 @@ function handleConfigCommand(expr: string): void {
       "pdqe.includes=true : show includes, imports and package declarations (default off)",
     );
     r2.log(
-      "pdqe.recompile=true : prepare C, C++ or Swift for recompilation (default off)",
+      "pdqe.recompile=true : prepare C, C++, Swift or Go for recompilation (default off)",
     );
     return;
   }
