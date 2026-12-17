@@ -2444,6 +2444,8 @@ export class InstructionMapper {
       );
       if (chain) return chain;
     }
+    const inherited = this.predecessorComparison(branch, recovery);
+    if (inherited) return inherited;
     const fact = recovery.branchFactAt(index);
     if (fact) {
       const armResult = fact.cmpIdx < index &&
@@ -2576,6 +2578,38 @@ export class InstructionMapper {
     return branch.expr instanceof ConditionalEffectExpression
       ? this.ctx.exprMapper.mapExpr(branch.expr.condition)
       : undefined;
+  }
+
+  // A three-way comparison often branches twice on one CMP. The second
+  // branch may be far away in address order even when no instruction has
+  // executed on that edge. Only reuse flags through a single incoming edge.
+  private predecessorComparison(
+    branch: IRInstruction,
+    recovery: ConditionRecovery,
+  ): ExprNode | undefined {
+    const current = this.ctx.basicBlocks?.get(branch.addr);
+    if (
+      !current || current.instructions[0] !== branch ||
+      current.predecessors.size !== 1 ||
+      branch.branchPredicate || branch.sourceCondition ||
+      branch.opcode !== IROpcode.CJmp
+    ) return;
+    const [pred] = current.predecessors;
+    const first = pred.instructions.at(-1), cmp = pred.instructions.at(-2);
+    const flagBranch = (i: IRInstruction) =>
+      i.opcode === IROpcode.CJmp &&
+      /^(?:b\.?|j)(?:eq|ne|ge|le|gt|lt|g|l|e|z|nz)$/.test(i.mnemonic ?? "") &&
+      !i.setsFlags && !i.unlifted?.length && !instructionHasStateBarrier(i);
+    if (
+      !first || !cmp || !flagBranch(first) || !flagBranch(branch) ||
+      cmp.mnemonic !== "cmp" || cmp.opcode !== IROpcode.Cmp ||
+      cmp.endAddr !== first.addr || cmp.unlifted?.length ||
+      instructionHasStateBarrier(cmp) ||
+      cmp.operands.length !== 2 || !(cmp.operands[0] instanceof IRRegister) ||
+      !(cmp.operands[1] instanceof IRRegister ||
+        cmp.operands[1] instanceof IRConstant)
+    ) return;
+    return recovery.conditionFromConsumer(branch, cmp);
   }
 
   mapConditionOperand(branch: IRInstruction, op: IROperand): ExprNode {

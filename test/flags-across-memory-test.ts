@@ -6,6 +6,7 @@ import {
   AssignExpression,
   BinaryOpExpression,
   ConstantExpression,
+  IRBasicBlock,
   IRConstant,
   IRInstruction,
   IRMemoryRef,
@@ -37,7 +38,10 @@ const profile = {
 const r2 = { getRegisterProfile: () => profile } as any;
 const reg = (name: string) =>
   new IRRegister(name, name.startsWith("w") ? 32 : 64);
-function mapperFor(instructions: IRInstruction[]): InstructionMapper {
+function mapperFor(
+  instructions: IRInstruction[],
+  basicBlocks?: Map<number, IRBasicBlock>,
+): InstructionMapper {
   const callArgRecovery = new CallArgRecovery(r2);
   const exprMapper = new ExprMapper({
     r2,
@@ -50,6 +54,13 @@ function mapperFor(instructions: IRInstruction[]): InstructionMapper {
   return new InstructionMapper({
     r2,
     currentInsts: instructions,
+    basicBlocks,
+    instructionBlocks: basicBlocks &&
+      new Map(
+        [...basicBlocks.values()].flatMap((b) =>
+          b.instructions.map((i) => [i.addr, b.addr] as const)
+        ),
+      ),
     exprMapper,
     callArgRecovery,
     currentFunctionParams: [],
@@ -194,5 +205,30 @@ for (const [mnemonic, op] of [["adds", "+"], ["ands", "&"]]) {
     mnemonic + " select also respects W wraparound",
     condition([alu, selectZero(0x2004, "ne")]) === "((uint32_t)w8 != 0)",
   );
+}
+{
+  const cmp = inst(0x3000, IROpcode.Cmp, "cmp", [reg("x8"), reg("x9")]);
+  const first = inst(0x3004, IROpcode.CJmp, "ble", [
+    new IRConstant(0x3040, 64),
+  ]);
+  const second = inst(0x3040, IROpcode.CJmp, "bge", [
+    new IRConstant(0x3050, 64),
+  ]);
+  const start = new IRBasicBlock(cmp.addr),
+    tail = new IRBasicBlock(second.addr);
+  start.addInstruction(cmp);
+  start.addInstruction(first);
+  start.addSuccessor(tail);
+  tail.addInstruction(second);
+  const blocks = new Map([[start.addr, start], [tail.addr, tail]]);
+  const recover = () =>
+    mapperFor([cmp, first, load(0x3008, "x9", 16), second], blocks)
+      .recoverBranchCondition(second)?.toString();
+  assert(
+    "the second signed branch inherits CMP on the unique direct edge",
+    recover() === "(x8 >= x9)",
+  );
+  new IRBasicBlock(0x3020).addSuccessor(tail);
+  assert("a join can carry different flags", recover() !== "(x8 >= x9)");
 }
 console.log("flags-across-memory: all assertions passed");
