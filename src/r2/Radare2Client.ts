@@ -3418,6 +3418,17 @@ export class Radare2Client implements Radare2Interface {
       // trust it only inside string-bearing sections.
       if (/string|rodata|const|rdata/i.test(section)) {
         const z = this.cmdJson(`pszj @ 0x${addr.toString(16)}`);
+        // An empty literal has no printable bytes. Require both readers to
+        // agree at the exact address in a dedicated C string section.
+        if (
+          /(?:^|\.)__cstring$/.test(section) &&
+          out.offset === addr && out.type === "ascii" &&
+          out.string === "" && out.length === 0 &&
+          z?.offset === addr && z.string === "" && z.length === 0
+        ) {
+          cache.set(cacheKey, { string: "", offset: addr });
+          return cache.get(cacheKey)!;
+        }
         if (
           z && z.string && z.type === "ascii" &&
           Radare2Client.looksLikeText(z.string)

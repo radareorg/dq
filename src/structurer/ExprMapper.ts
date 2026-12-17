@@ -243,11 +243,12 @@ export class ExprMapper {
       // parameter is a non-char pointer, fall through to the symbol-first
       // address logic below so the pointer renders as `str.foo`, not `"foo"`.
       if (
-        (expr.constant as any).resolvedString && !this.suppressStringLiteral
+        expr.constant.resolvedString !== undefined &&
+        !this.suppressStringLiteral
       ) {
         return new ConstExpr(
           range,
-          (expr.constant as any).resolvedString as any,
+          expr.constant.resolvedString,
           expr.constant.typeInfo,
         );
       }

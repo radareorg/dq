@@ -2041,7 +2041,7 @@ export class IRBuilder {
           const val = Number(expr.constant.value);
           if (Number.isSafeInteger(val) && val >= 0) {
             const s = (this.r2 as any).getStringAt?.(val);
-            if (s && s.string) {
+            if (typeof s?.string === "string") {
               expr.constant.resolvedString = s.string;
             }
           }
@@ -2131,8 +2131,9 @@ export class IRBuilder {
                   const s = typeof value === "number" && value >= 0
                     ? (this.r2 as any).getStringAt?.(value)
                     : undefined;
-                  if (s && s.string) c.resolvedString = s.string;
-                  else if (this.isFloatRegister(rname)) {
+                  if (typeof s?.string === "string") {
+                    c.resolvedString = s.string;
+                  } else if (this.isFloatRegister(rname)) {
                     const dbl = this.decodeDoubleBits(folded);
                     if (dbl !== undefined) c.floatComment = dbl;
                   } else {

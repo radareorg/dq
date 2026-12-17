@@ -107,6 +107,24 @@ assert(
   new Radare2Client().getStringAt(0x100004c00) === null,
 );
 
+for (const section of ["3.__TEXT.__cstring", "9.__DATA.__const"]) {
+  const offset = 0x100004d00;
+  const empty = { string: "", offset, length: 0, section };
+  responses.set(
+    "psj @ 0x100004d00",
+    JSON.stringify({ ...empty, type: "ascii" }),
+  );
+  responses.set(
+    "pszj @ 0x100004d00",
+    JSON.stringify({ ...empty, type: "unknown" }),
+  );
+  const value = new Radare2Client().getStringAt(offset);
+  assert(
+    "empty literals require dedicated string storage in " + section,
+    section.endsWith("__cstring") ? value?.string === "" : value === null,
+  );
+}
+
 // Hermes packs overlapping strings at one address. Operand byte lengths are
 // authoritative and must select the exact entry, including the empty string
 // that the bin string list deliberately omits.

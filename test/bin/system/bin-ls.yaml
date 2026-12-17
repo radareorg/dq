@@ -20,4 +20,5 @@ checks:
   - lacks-match: 'tgetstr\([^;]*\bsp\b'
   - lacks-match: 'strtonum\(\)'
   - lacks-match: 'reloc___stdoutp|reloc_opt(?:ind|arg)'
+  - lacks-match: 'setlocale\([^;]*global_cstring'
   - lacks-match: '\n[ \t]+label_[0-9a-f]+:'
