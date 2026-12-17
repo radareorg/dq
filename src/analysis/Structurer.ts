@@ -390,12 +390,11 @@ export class Structurer {
     this.updateHelperContexts(irf, argSnapshots, loops);
 
     // Synthesize ternary initializers for conditional variables
-    const preDecls = this.ternarySynthesizer.synthesizeFromSlots(
+    const ternaryDecls = this.ternarySynthesizer.synthesizeFromSlots(
       this.currentInsts,
       this.localVarMap,
       this.ternaryContext(),
     );
-    for (const d of preDecls) fnNode.body.statements.push(d);
     const ternaryConsumedAddrs = this.ternarySynthesizer
       .consumedInstructionAddrs();
 
@@ -444,7 +443,15 @@ export class Structurer {
       const start = fnNode.body.statements.length;
       for (let i = 0; i < bb.instructions.length; i++) {
         const inst = bb.instructions[i];
-        if (ternaryConsumedAddrs.has(inst.addr)) continue;
+        if (ternaryConsumedAddrs.has(inst.addr)) {
+          // The condition may read locals assigned before the store.
+          for (const decl of ternaryDecls) {
+            if (decl.addrRange[0] === inst.addr) {
+              fnNode.body.statements.push(decl);
+            }
+          }
+          continue;
+        }
         const stmts = this.instMapper.mapInstructionStmts(inst, bb, i);
         if (native && inst.setsFlags && stmts.length === 1) {
           const predicate = captureArmOrdering(bb, i, stmts[0], (use) => {
@@ -491,7 +498,7 @@ export class Structurer {
     const regions = regionBlocks &&
       structureLoopRegions(irf.addr, regionBlocks, loops ?? []);
     if (regions) {
-      fnNode.body.statements = [...preDecls, ...regions];
+      fnNode.body.statements = regions;
     } else {
       this.simdLaneFold.fold(fnNode.body.statements);
 
@@ -952,17 +959,28 @@ export class Structurer {
     const fact = facts.localVars.find((candidate) => candidate.name === name);
     if (!fact) return undefined;
     const storage = fact.storage;
-    if (
-      fact.type?.isPointer && storage.kind === "stack" &&
-      this.currentInsts.some((inst) => {
-        const dst = (inst.expr as any)?.dst;
-        if (!(dst instanceof MemoryExpression)) return false;
+    if (fact.type?.isPointer && storage.kind === "stack") {
+      // Argument setup can give a narrow spill the next callee's pointer
+      // type. A slot written only as a 32-bit word cannot hold a 64-bit pointer.
+      const widths = new Set<number>();
+      for (const inst of this.currentInsts) {
+        const dst = inst.expr instanceof AssignExpression
+          ? inst.expr.dst
+          : undefined;
+        if (!(dst instanceof MemoryExpression)) continue;
         const mr = dst.memref;
-        return mr.size === 1 && mr.offset === storage.offset &&
-          this.callArgRecovery.sameRegister(mr.base?.name, storage.base);
-      })
-    ) {
-      return new TypeInfo("char", 8);
+        if (
+          mr.index || mr.offset !== storage.offset ||
+          !this.callArgRecovery.sameRegister(mr.base?.name, storage.base)
+        ) continue;
+        if (dst.integer?.bits === 8) return new TypeInfo("char", 8);
+        widths.add(dst.integer?.bits ?? 0);
+      }
+      if (
+        widths.size === 1 && widths.has(32) && this.pointerBitWidth() === 64
+      ) {
+        return TypeInfo.integer(32);
+      }
     }
     return fact.type;
   }

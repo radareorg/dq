@@ -2,6 +2,7 @@
 #
 #   make test                  run unit + integration tests
 #   make unit                  unit tests only (test/*-test.ts)
+#   make roundtrip             compile and run complete recovered C programs
 #   make vala-runtime          compile/run recovered Vala (Darwin arm64 + valac)
 #   make integration           integration tests only (test/bin/*/*.yaml)
 #   make integration FILTER=x  run specs whose name contains x
@@ -23,7 +24,11 @@ FILTER ?=
 
 all: test
 
-test: check-r2 unit integration script-types loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime inline-runtime attributes-runtime
+test: check-r2 unit integration script-types roundtrip loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime inline-runtime attributes-runtime
+
+.PHONY: roundtrip
+roundtrip: check-r2
+	@R2="$(R2)" CC="$(CC)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-roundtrip.ts
 
 attributes-runtime: check-r2
 	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-function-attributes.ts

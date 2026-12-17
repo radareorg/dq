@@ -202,7 +202,7 @@ pdqe.lang=sexp       # export the structural AST as Scheme-readable S-expression
 pdqe.lang=?          # list valid output languages
 pdqe.color=false     # disable syntax highlighting (enabled by default)
 pdqe.includes=true   # show includes, imports and package declarations (default off)
-pdqe.casts=false     # hide scalar casts in C output (enabled by default)
+pdqe.casts=true      # show scalar casts in C output (default off)
 pdqe.deadcode=false  # preserve dead stores and counters
 pdqe.elide.arc=false # preserve ARC and exclusivity calls
 pdqe.inline.gotos=1  # inline goto tails containing at most one statement
@@ -235,11 +235,10 @@ destination ending in `return` (default 5; use 0 to disable). Hermes uses a
 default of 16 because one JavaScript expression typically expands to several
 bytecode register assignments; an explicitly set value is always used as-is.
 
-`casts` defaults to true. Set `pdqe.casts=false` for a compact C view without
-scalar conversion casts. Memory access types and arithmetic helper bodies remain
-explicit. This changes rendering only: the IR retains widths and signedness.
-Keep casts enabled when compiling recovered C, since hiding them can change C
-integer promotion and overflow behavior.
+`casts` defaults to false. Set `pdqe.casts=true` when compiling recovered C.
+This preserves integer conversions and supplies the argument widths expected
+by literal `printf` formats. Memory access types and arithmetic helper bodies
+remain explicit in either mode.
 
 `color` defaults to true and applies radare2's `~:))` syntax highlighting to
 text output when `scr.color` is enabled. JSON output (`pdqj`) stays uncolored.
@@ -261,6 +260,25 @@ its `code` string. Structural JSON and S-expression output ignore this setting.
 and removal of proved hidden context arguments. Disabling it preserves the
 original indirect target and machine arguments. Existing expression callees and
 JavaScript receiver binding remain active in either mode.
+
+### Recompile a small C program
+
+Run `make test-roundtrip` to build the plugin and check the
+[C roundtrip suite](test/README.md#c-roundtrips). To try one example from the
+repository root after building the plugin, run
+
+```sh
+r2 -NN -e scr.color=0 -e bin.relocs.apply=true -i ./r2dq.r2.js \
+  -qc 'aaa;pdqe.casts=true > /dev/null;pdqc main' \
+  test/bin/hello-world/hello-linux-x64 > hello.c
+cc -std=c11 -Wall -Werror hello.c -o hello
+./hello
+```
+
+For a program with local helper functions, set `pdqe.includes=true` and
+list the helpers before their callers with `pdql`. These checks cover small,
+self-contained programs. Other binaries may need declarations, globals or
+libraries that the decompiler does not recover.
 
 ## Documentation
 

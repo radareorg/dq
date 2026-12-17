@@ -147,6 +147,14 @@ const decls = synthesizer.synthesizeFromSlots(
 );
 
 assert("conditional move creates one ternary declaration", decls.length === 1);
+assert(
+  "the initializer belongs at the store",
+  decls[0].addrRange[0] === 0x1010,
+);
+assert(
+  "string alternatives use char pointers",
+  decls[0].typeDesc.name === "char *",
+);
 const init = decls[0].initializer as any;
 assert(
   "ternary condition uses recovered compare",

@@ -19,6 +19,7 @@ import { GlobalConfig } from "../src/utils/Config.ts";
 import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
+import { SourceRenderer } from "../src/codegen/Renderers.ts";
 const r: [number, number] = [0x1000, 0x1020];
 for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
   GlobalConfig.set("casts", true);
@@ -116,6 +117,17 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
     code.includes("4294967295") || !code.includes("signed_value = -1;") ||
     !code.includes("return -1;") || (code.match(/UT32_MAX/g) || []).length !== 3
   ) throw Error(code);
+  for (const locations of [false, true]) {
+    const full = new SourceRenderer({ includes: true }).render(
+      generator,
+      fn,
+      locations,
+    );
+    if (
+      (full.code.match(/UINT32_MAX/g) || []).length !== 3 ||
+      generator.generateFunction(fn) !== code
+    ) throw Error(full.code);
+  }
   const word = new CastExpr(r, TypeInfo.integer(32, false), max());
   word.registerTruncation = true;
   fn.body.statements = [new ReturnNode(r, word)];

@@ -43,6 +43,9 @@ fmt indent:
 test:
 	$(MAKE) -C test
 
+test-roundtrip: all
+	$(MAKE) -C test roundtrip
+
 # The shared library registers pdq and embeds only the engine entry point.
 cfabric:
 	mkdir -p $(CFABRIC_BUILD)
@@ -142,6 +145,6 @@ user-install:
 user-uninstall:
 	rm -f "$(PLUGDIR)/$(BUNDLE)" "$(PLUGDIR)/reflow.r2.js"
 
-.PHONY: test test-cfabric test-cfabric-aot old all debug user-install user-uninstall fmt indent clean s slides
+.PHONY: test test-roundtrip test-cfabric test-cfabric-aot old all debug user-install user-uninstall fmt indent clean s slides
 .PHONY: cfabric run-cfabric test-cfabric-plugin bench-cfabric-plugin user-install-cfabric user-uninstall-cfabric
 .PHONY: cfabric-native test-cfabric-native test-cfabric-parity $(CFABRIC_PARITY_TESTS) test-cfabric-tables

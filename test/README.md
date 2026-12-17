@@ -5,13 +5,38 @@ Use radare2 from its current `master` branch. The minimum supported version is
 builds radare2 from git on Linux and macOS. `make test` rejects versions below
 the minimum before running the suite.
 
-Two layers:
+The suite includes three kinds of tests.
 
 - **Unit tests**: `test/*-test.ts`, pure TypeScript, no radare2. Run with
   `make unit`. Each file is standalone; it passes when it exits 0.
 - **Integration tests**: YAML specs in `test/bin/<dir>/<name>.yaml`. Each spec
   decompiles one function of one binary with `pdq` and checks the output against
   a human-readable contract. Run with `make integration`.
+- **Runtime tests** compile and run recovered code, including complete C
+  programs. They run as part of `make test`.
+
+## C roundtrips
+
+Run `make test-roundtrip` from the repository root to build the plugin and run
+just these tests. Use `make test-roundtrip CC=gcc` to choose another C compiler.
+After building the plugin you can also run `make roundtrip` from `test/`.
+
+[check-roundtrip.ts](scripts/check-roundtrip.ts) redirects the output of
+`pdqc main` or `pdql` with `pdqe.includes=true` to `.out/roundtrip/`. It enables
+casts, compiles the emitted file unchanged with `-std=c11 -Wall -Werror` at
+`-O0` and `-O2`, and runs both executables with a three-second timeout.
+The directory keeps the C files and executables for inspection.
+
+The suite decompiles both Mach-O and ELF inputs on each host. It checks the
+native original when available and verifies the same stdout, stderr and exit
+status for each rebuilt program. Cases cover greetings with and without
+arguments, branches, loops, `exit(-1)`, `strlen` and calls between functions.
+Only trusted repository fixtures are executed.
+
+To add a checked-in binary, add a `fixtures` entry with its filename stem,
+arguments and expected output and status. For a source-only program, add its
+path and compiler flags to the program list. List helper symbols in dependency
+order in `targets` so their definitions appear before `main`.
 
 ## Compare installed C and C++ builds
 

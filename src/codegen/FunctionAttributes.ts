@@ -38,7 +38,9 @@ export function cFunctionAttributes(
   member = false,
 ): { prefix: string; notes: string } {
   const a = fn.attributes, words: string[] = [], represented = ["variadic"];
-  if (a.noreturn || fn.summary?.doesNotReturn) {
+  // Hosted C implementations diagnose _Noreturn on the program entry point.
+  const main = !member && /^(?:sym\.|dbg\.)?main$/.test(fn.name);
+  if (!main && (a.noreturn || fn.summary?.doesNotReturn)) {
     words.push(cpp ? "[[noreturn]]" : "_Noreturn");
     represented.push("noreturn");
   }

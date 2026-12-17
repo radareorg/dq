@@ -34,6 +34,12 @@ assert(
   "C noreturn is a declaration modifier",
   c.generateFunction(fn("N")).startsWith("_Noreturn int sample"),
 );
+const entry = fn("N");
+entry.name = "sym.main";
+assert(
+  "C keeps noreturn as a note on main",
+  c.generateFunction(entry).startsWith("int main() { /* noreturn */"),
+);
 assert(
   "C++ uses the standard noreturn attribute",
   new CPlusPlusCodeGenerator().generateFunction(fn("N")).startsWith(

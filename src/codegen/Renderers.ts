@@ -44,10 +44,10 @@ export class SourceRenderer {
     fn: FunctionNode,
     locations = false,
   ): RenderedSource {
-    const source: RenderedSource = locations
-      ? generator instanceof CCodeGenerator
-        ? generator.generateFunctionWithLineAddrs(fn)
-        : generateLocatedFunction(generator, fn)
+    const source: RenderedSource = generator instanceof CCodeGenerator
+      ? generator.renderFunction(fn, locations, this.includes)
+      : locations
+      ? generateLocatedFunction(generator, fn)
       : { code: generator.generateFunction(fn) };
     if (!this.includes) return source;
     const header = generator.generatePreamble?.(fn) ?? "";

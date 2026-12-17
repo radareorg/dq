@@ -68,25 +68,11 @@ import {
   jniDispatchCallInfo,
 } from "../semantics/JNI.ts";
 import { JNICallResolver } from "./JNICallResolver.ts";
+import { printfFormatIndex } from "../semantics/Printf.ts";
 import {
   functionParameterForRegister,
   type LocatedFunctionParameter,
 } from "./FunctionParameterStorage.ts";
-
-/** Position of the format string in each printf-family callee. */
-const PRINTF_FORMAT_INDEX: Record<string, number> = {
-  printf: 0,
-  scanf: 0,
-  fprintf: 1,
-  sprintf: 1,
-  fscanf: 1,
-  sscanf: 1,
-  snprintf: 2,
-  __printf_chk: 1,
-  __fprintf_chk: 2,
-  __sprintf_chk: 3,
-  __snprintf_chk: 4,
-};
 
 export interface CallSiteAnalyzerContext {
   sourceLanguage?: string;
@@ -593,7 +579,9 @@ export class CallSiteAnalyzer {
     const name = (this.callTargetName(callInst) || "")
       .replace(/^.*\./, "")
       .replace(/^_(?=[a-z])/, "");
-    return PRINTF_FORMAT_INDEX[name];
+    if (name === "scanf") return 0;
+    if (name === "fscanf" || name === "sscanf") return 1;
+    return printfFormatIndex.get(name);
   }
 
   /**
@@ -2077,10 +2065,8 @@ export class CallSiteAnalyzer {
     return mapped;
   }
 
-  /** Replace bare return-register argument reads with the producing call. */
-  // A format literal replaces x0 after the previous result has already
-  // been saved to the outgoing stack. Resolve the read at the store, before
-  // the overwrite. Only move a single use past constant register setup.
+  // A format literal replaces x0 after a result or reloaded local has been
+  // saved to the outgoing stack. Resolve the read before the overwrite.
   private resolveSpilledResult(idx: number, recovered: RecoveredArgs): void {
     const consumed = new Set(recovered.consumedAddrs);
     if (!consumed.size) return;
@@ -2098,7 +2084,7 @@ export class CallSiteAnalyzer {
       ) continue;
       if (
         !consumed.has(inst.addr) || !(effect.dst instanceof MemoryExpression) ||
-        !(effect.src instanceof RegisterExpression) || !insts[j - 1].isCall()
+        !(effect.src instanceof RegisterExpression)
       ) return;
       const name = effect.src.register.name;
       const next = insts[j + 1].expr;
@@ -2113,6 +2099,29 @@ export class CallSiteAnalyzer {
       );
       if (matches.length !== 1) return;
       const slot = recovered.args.indexOf(matches[0]);
+      const previous = insts[j - 1];
+      if (!previous.isCall()) {
+        const load = previous.expr;
+        if (
+          this.ctx.instructionBlocks?.get(previous.addr) !==
+            this.ctx.instructionBlocks?.get(inst.addr) ||
+          instructionHasStateBarrier(previous) ||
+          instructionExprs(previous).length !== 1 ||
+          !(load instanceof AssignExpression) ||
+          !(load.dst instanceof RegisterExpression) ||
+          load.dst.register.name !== name ||
+          !(load.src instanceof MemoryExpression) ||
+          load.src.integer?.bits !== effect.dst.integer?.bits
+        ) return;
+        const local = this.ctx.localVarMap.getMemoryRef(load.src.memref);
+        if (local) {
+          recovered.args[slot] = new VarRefExpr([
+            previous.addr,
+            previous.endAddr,
+          ], local);
+        }
+        return;
+      }
       this.resolveReturnRegisterArgReads(matches, j, consumed);
       recovered.args[slot] = matches[0];
       recovered.consumedAddrs = [...consumed];

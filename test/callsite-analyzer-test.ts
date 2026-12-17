@@ -119,18 +119,19 @@ function analyzer(
     storage?: string;
     ref?: string;
   }>,
+  localVarMap = new StackSlotNameMap(),
 ) {
   const callArgRecovery = new CallArgRecovery(r2);
   const exprMapper = new ExprMapper({
     r2,
     currentInsts: insts,
-    localVarMap: new StackSlotNameMap(),
+    localVarMap,
     getArgRegisters: () => callArgRecovery.getArgRegisters(),
   });
   return new CallSiteAnalyzer({
     r2,
     currentInsts: insts,
-    localVarMap: new StackSlotNameMap(),
+    localVarMap,
     exprMapper,
     callArgRecovery,
     cfSynthesizer: new ControlFlowSynthesizer(),
@@ -175,6 +176,34 @@ function analyzer(
     !(split.args[1] instanceof CallExpr) &&
       !split.consumedAddrs?.includes(producer.addr),
   );
+
+  const local = new IRMemoryRef(new IRRegister("fp", 64), 32, undefined, 1, 64);
+  const names = new StackSlotNameMap();
+  names.setMemoryRef(local, "count");
+  const reload = new IRInstruction(
+    0x3000,
+    0x3004,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new RegisterExpression(new IRRegister("x0", 64)),
+      new MemoryExpression(local),
+    ),
+  );
+  const reloaded = [reload, save, format, print];
+  for (const join of [false, true]) {
+    const blocks = new Map(
+      reloaded.map((i) => [i.addr, join && i === reload ? 1 : 2]),
+    );
+    const arg = analyzer(reloaded, undefined, arm64R2, blocks, undefined, names)
+      .analyze().get(print.addr)!.args[1];
+    assert(
+      join
+        ? "do not forward a reload across a join"
+        : "printf captures the reloaded local before x0 is overwritten",
+      (arg instanceof VarRefExpr && arg.name === "count") === !join,
+    );
+  }
 }
 
 // User-defined varargs use the target ABI rather than a printf name heuristic.

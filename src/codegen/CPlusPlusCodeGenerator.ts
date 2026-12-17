@@ -329,7 +329,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       ) {
         return `(reinterpret_cast<uintptr_t>(${
           this.generateExpression(address, indentLevel)
-        }) & UT32_MAX)`;
+        }) & ${this.unsignedMax(32)})`;
       }
     }
     if (node.kind === AstKind.VarRef) {

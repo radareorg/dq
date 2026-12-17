@@ -33,6 +33,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { Logger } from "../utils/Logger.ts";
+import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 import { SlotAnalyzer, SlotInfo } from "./SlotAnalyzer.ts";
 import { LocalVarMapper } from "./LocalVarMapper.ts";
@@ -84,9 +85,15 @@ export class TernarySynthesizer {
   createTernaryDecl(
     varName: string,
     initializer: ConditionalExpr,
+    storeRange: [number, number] = [0, 0],
   ): VariableDeclNode {
-    const t = TypeInfo.pointer(TypeInfo.integer(8));
-    return new VariableDeclNode([0, 0], varName, t as any, initializer);
+    const hasString = [initializer.whenTrue, initializer.whenFalse].some(
+      (arm) => arm instanceof ConstExpr && typeof arm.value === "string",
+    );
+    const type = hasString
+      ? typeInfoFromCType("char *")!
+      : TypeInfo.pointer(TypeInfo.integer(8));
+    return new VariableDeclNode(storeRange, varName, type, initializer);
   }
 
   /**
@@ -128,7 +135,9 @@ export class TernarySynthesizer {
         `Synthesizing ternary initializer for local ${baseName} from conditional value flow`,
       );
       this.consumedAddrs = new Set(recovered.consumedAddrs);
-      decls.push(this.createTernaryDecl(baseName, recovered.expr));
+      decls.push(
+        this.createTernaryDecl(baseName, recovered.expr, recovered.storeRange),
+      );
       break;
     }
 
@@ -178,25 +187,19 @@ export class TernarySynthesizer {
     vname: string,
     initializer: ConditionalExpr,
   ): void {
-    let vd = stmts.find(
+    const vd = stmts.find(
       (s): s is VariableDeclNode =>
         s instanceof VariableDeclNode && s.name === vname,
-    ) as VariableDeclNode | undefined;
-
-    if (!vd) {
-      const t = TypeInfo.pointer(TypeInfo.integer(8));
-      vd = new VariableDeclNode([0, 0], vname, t as any, undefined);
-      stmts.unshift(vd);
-    }
-
-    vd.initializer = initializer;
+    );
+    if (vd) vd.initializer = initializer;
+    else stmts.unshift(this.createTernaryDecl(vname, initializer));
   }
 
   private recoverInitializerForSlot(
     stores: readonly RegisterStore[] | undefined,
     insts: IRInstruction[],
     ctx: TernarySynthesisContext,
-  ): RecoveredInitializer | undefined {
+  ): (RecoveredInitializer & { storeRange: [number, number] }) | undefined {
     if (!stores) return;
     for (const { index, register } of stores) {
       const initializer = this.recoverInitializerForRegister(
@@ -206,8 +209,9 @@ export class TernarySynthesizer {
         ctx,
       );
       if (initializer) {
-        initializer.consumedAddrs.add(insts[index].addr);
-        return initializer;
+        const store = insts[index];
+        initializer.consumedAddrs.add(store.addr);
+        return { ...initializer, storeRange: [store.addr, store.endAddr] };
       }
     }
     return undefined;

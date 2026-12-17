@@ -8,6 +8,7 @@
 import {
   CodeGenerator,
   renderCallCallee,
+  type RenderedSource,
   withBitwiseHexLiterals,
 } from "./codegen.ts";
 import { GlobalConfig } from "../utils/Config.ts";
@@ -61,6 +62,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator, FunctionType, TypeMetadata } from "../ir/IRTypes.ts";
 import { jniDispatchCallInfo } from "../semantics/JNI.ts";
+import { printfFormatIndex, printfIntegerTypes } from "../semantics/Printf.ts";
 import { isComparisonOperator } from "../ast/Condition.ts";
 
 /** Marker prefixed to statements while line addresses are tracked. */
@@ -89,6 +91,29 @@ export class CCodeGenerator implements CodeGenerator {
   private tagAddrs = false;
   /** When true, clean demangled Swift/C++ names; else strip + sanitize. */
   constructor(private humanizeSymbols = false) {}
+
+  private standardHeaders = false;
+
+  /** Scope header-dependent spellings to this render, including pdqc. */
+  renderFunction(
+    fn: FunctionNode,
+    locations: boolean,
+    includes: boolean,
+  ): RenderedSource {
+    const previous = this.standardHeaders;
+    this.standardHeaders = includes;
+    try {
+      return locations
+        ? this.generateFunctionWithLineAddrs(fn)
+        : { code: this.generateFunction(fn) };
+    } finally {
+      this.standardHeaders = previous;
+    }
+  }
+
+  protected unsignedMax(bits: number): string {
+    return this.standardHeaders ? `UINT${bits}_MAX` : `UT${bits}_MAX`;
+  }
 
   generatePreamble(): string {
     return [
@@ -294,9 +319,7 @@ export class CCodeGenerator implements CodeGenerator {
       }
       case AstKind.If: {
         const n = node as IfNode;
-        let str = `${pad}if (${
-          this.generateExpression(n.condition, indentLevel)
-        }) `;
+        let str = `${pad}if (${this.conditionText(n.condition, indentLevel)}) `;
         str += this.wrapBlockOrStmt(n.thenBlock, indentLevel);
         if (n.elseBlock) {
           str += `${this.addrTag(n.elseBlock)} else ${
@@ -310,7 +333,7 @@ export class CCodeGenerator implements CodeGenerator {
         switch (n.loopType) {
           case LoopType.While:
             return `${pad}while (${
-              this.generateExpression(n.condition!, indentLevel)
+              this.conditionText(n.condition!, indentLevel)
             }) ${
               this.wrapBlockOrStmt(
                 n.body,
@@ -320,12 +343,7 @@ export class CCodeGenerator implements CodeGenerator {
           case LoopType.DoWhile:
             return `${pad}do ${
               this.wrapBlockOrStmt(n.body, indentLevel)
-            } while (${
-              this.generateExpression(
-                n.condition!,
-                indentLevel,
-              )
-            });`;
+            } while (${this.conditionText(n.condition!, indentLevel)});`;
           case LoopType.For: {
             const init = n.init
               ? this.stripTrailingSemicolon(this.generateStatement(n.init, 0))
@@ -542,7 +560,7 @@ ${pad}}`;
             !(original instanceof ConstExpr && original.integerFormat) &&
             typeof value.value !== "string" &&
             exactInteger(value.value) === 0xffffffffn
-            ? "UT32_MAX"
+            ? this.unsignedMax(32)
             : this.generateExpression(value, indentLevel);
         const original = node as BinaryExpr;
         return `(${operand(n.left, original.left)} ${n.op} ${
@@ -779,10 +797,10 @@ ${pad}}`;
       !type?.isPointer && !shape?.pointerDepth &&
       shape?.scalar?.category === "integer" && [8, 16, 32, 64].includes(bits) &&
       integer === 0xffffffffn && bits <= 32 && expected !== undefined
-    ) return shape.scalar.unsigned ? `UT${bits}_MAX` : "-1";
+    ) return shape.scalar.unsigned ? this.unsignedMax(bits) : "-1";
     return formatHintedInteger(node.value, node.integerFormat) ??
       formatMemoryMappedInteger(node.value) ??
-      (integer === 0xffffffffn ? "UT32_MAX" : undefined);
+      (integer === 0xffffffffn ? this.unsignedMax(32) : undefined);
   }
 
   /**
@@ -790,10 +808,33 @@ ${pad}}`;
    * replace a language runtime call while inheriting every other C construct.
    */
   protected generateCallExpression(n: CallExpr, indentLevel: number): string {
-    const args = n.args.map((a, index) =>
-      this.generateValue(a, n.parameterTypes?.[index], indentLevel)
-    )
-      .join(", ");
+    const formatIndex =
+      this.showCasts() && !n.callee && !this.storageTypes.has(n.func)
+        ? printfFormatIndex.get(this.cIdentifier(n.func))
+        : undefined;
+    const format = formatIndex === undefined ? undefined : n.args[formatIndex];
+    const types =
+      format instanceof ConstExpr && typeof format.value === "string"
+        ? printfIntegerTypes(format.value)
+        : undefined;
+    const args = n.args.map((a, index) => {
+      const value = this.generateValue(
+        a,
+        n.parameterTypes?.[index],
+        indentLevel,
+      );
+      // Unlike fixed parameters, varargs have no implicit conversion from a
+      // recovered machine word to the type that printf reads.
+      const type = formatIndex === undefined
+        ? undefined
+        : types?.[index - formatIndex - 1];
+      if (
+        !type ||
+        (a instanceof VarRefExpr &&
+          this.storageTypes.get(a.name)?.name === type)
+      ) return value;
+      return `(${type})${value}`;
+    }).join(", ");
     if (n.callee && n.untypedCallee) {
       const target = this.generateExpression(n.callee, indentLevel);
       const params = n.args.map((a) => a.typeInfo?.name || "uintptr_t").join(
@@ -823,6 +864,16 @@ ${pad}}`;
       } (*)())(uintptr_t)${n.func})(${args})`;
     }
     return `${this.cIdentifier(n.func)}(${args})`;
+  }
+
+  // The control statement already supplies the parentheses. Clang diagnoses
+  // a second pair around an equality comparison with -Wparentheses-equality.
+  private conditionText(node: ExprNode, indent: number): string {
+    const text = this.generateExpression(node, indent);
+    return this.standardHeaders && node instanceof BinaryExpr &&
+        isComparisonOperator(node.op)
+      ? this.stripOuterParens(text)
+      : text;
   }
 
   /** Remove one level of parentheses when they wrap the whole expression. */
