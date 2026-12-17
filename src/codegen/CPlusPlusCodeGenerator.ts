@@ -210,6 +210,10 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     return this.variableTypes.get(this.aliases.get(node.name) || node.name);
   }
 
+  protected override integerPointer(value: string, type: string): string {
+    return `reinterpret_cast<${type}>(${value})`;
+  }
+
   protected override generateValue(
     node: AstNode,
     type: TypeMetadata | undefined,
@@ -386,7 +390,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
         const type = method.parameterTypes[index];
         return type && /\*/.test(type) &&
             this.integerExpressionBits(argument) !== undefined
-          ? `reinterpret_cast<${type}>(${value})`
+          ? this.integerPointer(value, type)
           : value;
       }).join(", ");
       if (method.isConstructor) {

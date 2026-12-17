@@ -3,6 +3,7 @@ import {
   AssignmentNode,
   BinaryExpr,
   BlockNode,
+  CallExpr,
   ConstExpr,
   ExprNode,
   FunctionNode,
@@ -17,6 +18,7 @@ import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
 import { typeInfoFromCType } from "../src/types/CTypeParser.ts";
+import { GlobalConfig } from "../src/utils/Config.ts";
 import {
   rewriteTypedMemoryAccess,
   structAccess,
@@ -156,3 +158,42 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
     );
   }
 }
+
+const ptr = typeInfoFromCType("void *")!;
+function consume(arg: ExprNode) {
+  const call = new CallExpr(r, "consume", [arg], TypeInfo.integer(32));
+  call.parameterTypes = [ptr];
+  return call;
+}
+const address = new VarRefExpr(r, "x8", ptr);
+const raw = new MemExpr(r, address, TypeInfo.integer(64, false));
+GlobalConfig.set("casts", true);
+const c = new CCodeGenerator();
+const cpp = new CPlusPlusCodeGenerator();
+check(
+  "convert the loaded integer, preserving the width of the read",
+  render(c, "uintptr_t", consume(raw)).includes(
+    "consume((void *)(uintptr_t)((uint64_t *)x8)[0])",
+  ),
+);
+check(
+  "use the declared storage for pointer arguments",
+  render(c, "uintptr_t", consume(address)).includes(
+    "consume((void *)(uintptr_t)x8)",
+  ),
+);
+check(
+  "a pointer argument needs no conversion",
+  render(c, "uint64_t *", consume(address)).includes("consume(x8)"),
+);
+GlobalConfig.set("casts", false);
+check(
+  "C++ requires explicit integer-to-pointer conversion",
+  render(cpp, "uintptr_t", consume(raw)).includes(
+    "consume(reinterpret_cast<void *>(reinterpret_cast<uint64_t *>(x8)[0]))",
+  ),
+);
+check(
+  "preserve actual pointers in C++",
+  render(cpp, "uint64_t *", consume(address)).includes("consume(x8)"),
+);

@@ -629,6 +629,10 @@ ${pad}}`;
     return this.generateExpression(node, indent);
   }
 
+  protected integerPointer(value: string, type: string): string {
+    return this.showCasts() ? `(${type})(uintptr_t)${value}` : value;
+  }
+
   protected generateValue(
     node: AstNode,
     type: TypeMetadata | undefined,
@@ -648,18 +652,21 @@ ${pad}}`;
           : `(${targetName})(uintptr_t)${value}`
         : value;
     }
-    const integerAddress = node instanceof BinaryExpr ||
-      node instanceof CastExpr && node.registerTruncation ||
-      node instanceof VarRefExpr &&
-        parseCTypeShape(this.storageTypes.get(node.name)?.name)?.scalar
-            ?.category === "integer";
-    if (
-      targetName && target?.pointerDepth && node instanceof ExprNode &&
-      node.address &&
-      integerAddress
-    ) {
-      const value = this.generateExpression(node, indent);
-      return this.showCasts() ? `(${targetName})(uintptr_t)${value}` : value;
+    if (targetName && target?.pointerDepth && node instanceof ExprNode) {
+      // A raw word load can feed a pointer parameter without participating
+      // in address arithmetic. Its load width must stay unchanged.
+      const integerAddress = node instanceof VarRefExpr
+        ? this.hasIntegerStorage(node)
+        : node instanceof MemExpr || node instanceof ArrayAccessExpr
+        ? source?.pointerDepth === 0 && source.scalar?.category === "integer"
+        : node.address && (node instanceof BinaryExpr ||
+          node instanceof CastExpr && node.registerTruncation);
+      if (integerAddress) {
+        return this.integerPointer(
+          this.generateExpression(node, indent),
+          targetName,
+        );
+      }
     }
     if (
       node instanceof ExprNode && node.integer && !node.integer.signed &&
