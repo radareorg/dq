@@ -22,15 +22,22 @@ just these tests. Use `make test-roundtrip CC=gcc` to choose another C compiler.
 After building the plugin you can also run `make roundtrip` from `test/`.
 
 [check-roundtrip.ts](scripts/check-roundtrip.ts) redirects the output of
-`pdqc main` or `pdql` with `pdqe.includes=true` to `.out/roundtrip/`. It enables
-casts, compiles the emitted file unchanged with `-std=c11 -Wall -Werror` at
+`pdq main` or `pdql` with `pdqe.recompile=true` to `.out/roundtrip/`. It
+compiles the emitted file unchanged with `-std=c11 -Wall -Werror` at
 `-O0` and `-O2`, and runs both executables with a three-second timeout.
 The directory keeps the C files and executables for inspection.
 
 The suite decompiles both Mach-O and ELF inputs on each host. It checks the
 native original when available and verifies the same stdout, stderr and exit
 status for each rebuilt program. Cases cover greetings with and without
-arguments, branches, loops, `exit(-1)`, `strlen` and calls between functions.
+arguments, branches, loops, `exit(-1)` and `strlen`.
+
+The suite also compiles source fixtures for the host and compares each rebuilt
+program with that original. These cover recursive Fibonacci, a chain of helper
+functions, dense switches, fallthrough, `memset` and `memcpy`, mixed `printf`
+arguments, structs passed by value and by pointer, and a nested struct used
+alongside a stack array. The switch and buffer tests exercise every value of
+`argc & 7`. The struct cases use debug information for field layouts.
 Only trusted repository fixtures are executed.
 
 To add a checked-in binary, add a `fixtures` entry with its filename stem,

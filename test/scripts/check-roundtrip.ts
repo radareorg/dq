@@ -1,5 +1,5 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
-// Compile exactly what a user can redirect from pdqc or pdql, including headers.
+// Compile exactly what a user can redirect from pdq or pdql in recompile mode.
 const root = new URL("../", import.meta.url).pathname;
 const out = `${root}.out/roundtrip`;
 const plugin = Deno.env.get("PLUGIN") || `${root}../r2dq.r2.js`;
@@ -116,9 +116,7 @@ async function roundtrip(
   options: { tailCalls?: boolean; targets?: string } = {},
 ) {
   const source = `${out}/${name}.c`;
-  const command = options.targets
-    ? `pdqe.includes=true > /dev/null;pdql ${options.targets} main`
-    : "pdqc main";
+  const command = options.targets ? `pdql ${options.targets} main` : "pdq main";
   const result = await run(r2, [
     "-NN",
     "-e",
@@ -129,7 +127,7 @@ async function roundtrip(
     "-i",
     plugin,
     "-qc",
-    `aaa;pdqe.export=false > /dev/null;pdqe.casts=true > /dev/null;${command}`,
+    `aaa;pdqe.export=false > /dev/null;pdqe.recompile=true > /dev/null;${command}`,
     binary,
   ]);
   await Deno.writeFile(source, result.stdout);
@@ -175,6 +173,13 @@ for (const fixture of fixtures) {
 
 // These program specs have no committed binaries. Build fresh host inputs.
 const prefix = Deno.build.os === "darwin" ? "sym._" : "sym.";
+// Exercise all eight values of argc & 7, including zero and both defaults.
+const selectors = Array.from(
+  { length: 8 },
+  (_, n) => Array<string>(n).fill("a"),
+);
+const calls = ["-O1", "-fno-optimize-sibling-calls"];
+const fibonacci = [[], ["a"], ["a", "b", "c"], Array<string>(9).fill("a")];
 for (
   const program of [
     {
@@ -184,7 +189,7 @@ for (
     },
     {
       source: "returns/return-chain.c",
-      flags: ["-O1", "-fno-optimize-sibling-calls"],
+      flags: calls,
       targets: `${prefix}add_one ${prefix}double_value`,
       inputs: [[], ["a", "b", "c"]],
     },
@@ -194,10 +199,69 @@ for (
       targets: "dbg.classify",
       inputs: [[], ["arg"]],
     },
+    {
+      source: "recursion/recursion.c",
+      flags: calls,
+      targets: `${prefix}fib`,
+      inputs: fibonacci,
+    },
+    {
+      // Allow the compiler to turn the second recursive call into a loop.
+      name: "recursion-optimized",
+      source: "recursion/recursion.c",
+      flags: ["-O1"],
+      targets: `${prefix}fib`,
+      inputs: fibonacci,
+    },
+    {
+      source: "roundtrip/helpers.c",
+      flags: calls,
+      targets: `${prefix}square ${prefix}increment ${prefix}combine`,
+      inputs: [[], ["a"], ["a", "b", "c"]],
+    },
+    {
+      source: "roundtrip/dispatch.c",
+      flags: ["-Oz"],
+      inputs: selectors,
+    },
+    {
+      source: "switches/switch-fallthrough.c",
+      flags: ["-Oz"],
+      inputs: selectors,
+    },
+    {
+      source: "roundtrip/buffer.c",
+      // Keep the libc calls visible even on systems with fortified headers.
+      flags: ["-O0", "-g", "-D_FORTIFY_SOURCE=0", "-fno-builtin"],
+      inputs: selectors,
+    },
+    {
+      source: "struct-byval-arg/struct-byval-arg.c",
+      flags: ["-O0", "-g"],
+      targets: "dbg.consume",
+      inputs: [[], ["a"], ["a", "b", "c"]],
+    },
+    {
+      source: "struct-field/struct-field.c",
+      flags: ["-O0", "-g", "-fno-stack-protector"],
+      targets: "dbg.manhattan",
+      inputs: [[], ["a"], ["a", "b", "c"]],
+    },
+    {
+      source: "struct-access/struct-access.c",
+      flags: ["-O0", "-g", "-fno-stack-protector"],
+      targets: "dbg.probe",
+      inputs: [[], ["a"], ["a", "b", "c"]],
+    },
+    {
+      source: "roundtrip/format.c",
+      flags: ["-O0", "-g"],
+      inputs: [[], [""], ["%s %%"], ["Món", "b", "c"]],
+    },
   ]
 ) {
   const { source, flags, inputs, targets } = program;
-  const name = source.split("/").at(-1)!.replace(/\.c$/, "");
+  const name = program.name ?? source.split("/").at(-1)!.replace(/\.c$/, "");
   const original = `${out}/${name}-original`;
   await run(cc, ["-std=c11", ...flags, `${root}bin/${source}`, "-o", original]);
   const runs: Run[] = [];
