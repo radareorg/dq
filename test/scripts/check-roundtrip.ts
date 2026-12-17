@@ -445,7 +445,7 @@ if (languages.includes("swift")) {
         language: "swift",
         driver: [main],
         targets: await addresses(values, [
-          "$s9RoundTrip6tripleyS2iF",
+          "$s9RoundTrip6triple2ofS2i_tF",
           "$s9RoundTrip5scoreyS2iF",
           "$s9RoundTrip8negativeySbSiF",
           "$s9RoundTrip8greetingySSSbF",

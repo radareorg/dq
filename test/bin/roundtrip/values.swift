@@ -1,9 +1,9 @@
-@inline(never) public func triple(_ value: Int) -> Int {
+@inline(never) public func triple(of value: Int) -> Int {
     value &* 3
 }
 
 @inline(never) public func score(_ value: Int) -> Int {
-    triple(value) &+ 7
+    triple(of: value) &+ 7
 }
 
 @inline(never) public func negative(_ value: Int) -> Bool {

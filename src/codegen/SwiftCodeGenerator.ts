@@ -106,8 +106,14 @@ export class SwiftCodeGenerator implements CodeGenerator {
     this.witnessFunctions.clear();
     const free = this.freeFunction(fn.addrRange[0]);
     this.module = free?.path[0];
+    const ret = fn.attributes.noreturn || fn.summary?.doesNotReturn
+      ? "Never"
+      : swiftSourceType(sig.returnType.name);
     const entry = this.recompile && fn.name === "main" &&
+      !fn.receiver && !sig.memberOf &&
+      ["Int32", "Void", "Never"].includes(ret) &&
       sig.parameters.length === 2 && sig.parameters[0].name === "argc" &&
+      swiftSourceType(sig.parameters[0].type.name) === "Int32" &&
       sig.parameters[1].name === "argv" &&
       sig.parameters[1].type.name === "char **";
     const params = sig.parameters.filter((p) =>
@@ -123,9 +129,6 @@ export class SwiftCodeGenerator implements CodeGenerator {
           }`
       )
       .join(", ");
-    const ret = fn.attributes.noreturn || fn.summary?.doesNotReturn
-      ? "Never"
-      : swiftSourceType(sig.returnType.name);
     this.returnIsBool = ret === "Bool";
     this.returnIsOptionalBool = ret === "Bool?";
     const retSuffix = ret === "Void" ? "" : ` -> ${ret}`;
@@ -183,7 +186,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
     if (entry) {
       const call = "main(CommandLine.argc, CommandLine.unsafeArgv)";
       if (ret === "Int32") out += `\nexit(${call})\n`;
-      else if (ret === "Never" || ret === "Void") out += `\n${call}\n`;
+      else out += `\n${call}\n`;
     }
     return owner
       ? `extension ${owner} {\n${

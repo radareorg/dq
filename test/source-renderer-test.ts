@@ -80,6 +80,36 @@ check("swift", sample("sample"), "import Foundation");
 check("vala", sample("sample"), "using GLib;");
 check("js", sample("sample"), "");
 {
+  const main = sample("main");
+  main.signature.returnType = { name: "int" };
+  main.signature.parameters.push(
+    { name: "argc", type: { name: "int" } },
+    { name: "argv", type: { name: "char **" } },
+  );
+  const render = (lang: string) =>
+    new SourceRenderer().render(createRenderer(lang, client), main).code;
+  const swift = render("swift"), cpp = render("cpp");
+  GlobalConfig.set("recompile", true);
+  const entry = "exit(main(CommandLine.argc, CommandLine.unsafeArgv))";
+  const program = render("swift");
+  if (
+    !program.startsWith("import Foundation") || !program.includes(entry) ||
+    !render("cpp").startsWith("#include <cstdint>") ||
+    render("objc").includes("#import")
+  ) throw Error("Unexpected renderer in recompilation mode");
+  main.signature.parameters[0].type.name = "Int64";
+  if (render("swift").includes("CommandLine.")) {
+    throw Error("Called a nonstandard main with Swift's Int32 argc");
+  }
+  main.signature.parameters[0].type.name = "int";
+  GlobalConfig.set("recompile", false);
+  if (
+    swift.includes("CommandLine.") || swift.includes("import Foundation") ||
+    cpp.includes("#include") || render("swift") !== swift ||
+    render("cpp") !== cpp
+  ) throw Error("Recompilation settings leaked into ordinary output");
+}
+{
   const layouts = new Map([
     ["Node", [
       { name: "point", type: "Point", offset: 0, size: 4 },
