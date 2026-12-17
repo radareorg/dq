@@ -3058,6 +3058,9 @@ export class Radare2Client implements Radare2Interface {
     return {
       name: rustSymbolName(name),
       return: "uint64_t",
+      // Unlike an afcfj guess, the last incoming argument register read
+      // by the local callee bounds the operands at its call sites.
+      reflowExactSignature: true,
       args: registers.slice(0, last + 1).map((_, index) => ({
         name: `arg${index + 1}`,
         type: "uint64_t",
@@ -3996,7 +3999,7 @@ export class Radare2Client implements Radare2Interface {
       name: callable.name,
       ret: callable.return,
       args,
-      reflowInferredSignature: true,
+      reflowInferredSignature: callable.reflowExactSignature !== true,
     };
   }
 

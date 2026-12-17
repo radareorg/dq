@@ -26,7 +26,7 @@ async function run(command: string[], timeout = 60_000): Promise<string> {
 async function decompile(binary: string, target: string): Promise<string> {
   const output = await run([
     r2,
-    "-N",
+    "-NN",
     "-q",
     "-e",
     "scr.color=0",

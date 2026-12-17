@@ -37,6 +37,11 @@ assert(
   "local BPF arity comes from callee inputs, not caller scratch registers",
   new Radare2Client().getCallableSignature("sym.run").args.length === 1,
 );
+const local = new Radare2Client().getFunctionType("sym.run");
+assert(
+  "BPF register evidence limits call operands when applying function types",
+  local.args.length === 1 && !local.reflowInferredSignature,
+);
 inputs = ["r3", "sp"];
 assert(
   "unused leading BPF slots keep their position",
@@ -63,7 +68,8 @@ declared = { name: "sym.run", args: [] };
 inputs = ["r1"];
 assert(
   "BPF input inference is disabled for other architectures",
-  !new Radare2Client().getCallableSignature("sym.run").return,
+  !new Radare2Client().getCallableSignature("sym.run").return &&
+    new Radare2Client().getFunctionType("sym.run").reflowInferredSignature,
 );
 const probed: string[] = [];
 const recovery = new CallArgRecovery({
