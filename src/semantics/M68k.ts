@@ -2,6 +2,7 @@ import {
   AssignExpression,
   BinaryOpExpression,
   ConditionalEffectExpression,
+  ConditionalExpression,
   ConstantExpression,
   IRBasicBlock,
   IRConstant,
@@ -97,7 +98,21 @@ const branches: Record<string, B> = {
   bpl: B.Ge,
 };
 
-type Comparison = { left: IRExpression; right: IRExpression; bits: number };
+type Comparison = {
+  left: IRExpression;
+  right: IRExpression;
+  bits: number;
+  zeroOnly?: boolean;
+};
+
+function bitTest(left: IRExpression, mask: number): Comparison {
+  return {
+    left: bin(B.And, left, c(mask)),
+    right: c(0),
+    bits: 32,
+    zeroOnly: true,
+  };
+}
 
 function compare(mnemonic: string, flags: Comparison): IRExpression {
   const { left, right, bits } = flags;
@@ -169,9 +184,11 @@ function operand(
   }
   // 68020 memory-indirect mode reads the base pointer before adding
   // the outer displacement. The base is a slot, not the final address.
-  const indirect = /^\(\[(-?0x[\da-f]+), (a[0-7])\], (-?0x[\da-f]+)\)$/.exec(
-    text,
-  );
+  const indirect =
+    /^\(\[(-?0x[\da-f]+), (a[0-7])\], (-?0x[\da-f]+|([ad][0-7])\.l \* ([248]))\)$/
+      .exec(
+        text,
+      );
   if (indirect) {
     const offset = parseInt(indirect[1], 0);
     const slot = indirect[2] === "a4" && gp !== undefined
@@ -179,16 +196,22 @@ function operand(
       : memory(indirect[2], offset, 32);
     return new UnaryOpExpression(
       "*",
-      bin(B.Add, slot, c(parseInt(indirect[3], 0))),
+      bin(
+        B.Add,
+        slot,
+        indirect[4]
+          ? bin(B.Mul, reg(indirect[4]), c(Number(indirect[5])))
+          : c(parseInt(indirect[3], 0)),
+      ),
       integerSemantics(bits),
     );
   }
   const indexed =
-    /^(-?0x[\da-f]+)?\((a[0-7]|pc), ([ad][0-7])\.([wl])(?: \* ([248]))?\)$/
+    /^(-?0x[\da-f]+)?\((?:(a[0-7]|pc), )?([ad][0-7])\.([wl])(?: \* ([248]))?\)$/
       .exec(text);
   if (indexed) {
     const ref = new IRMemoryRef(
-      indexed[2] === "pc" ? undefined : reg(indexed[2]).register,
+      !indexed[2] || indexed[2] === "pc" ? undefined : reg(indexed[2]).register,
       parseInt(indexed[1] ?? "0", 0),
       reg(indexed[3]).register,
       Number(indexed[5] ?? 1),
@@ -422,6 +445,37 @@ function balanceStack(
   }
 }
 
+// MOVEM reverses the encoded register mask for predecrement stores.
+// Expand ordinary data transfers in memory order, keeping the base stable.
+function moveMultiple(
+  inst: IRInstruction,
+  args: string[],
+  stackRefs: Map<IRInstruction, IRMemoryRef[]>,
+) {
+  const store = /^-\((a[0-6])\)$/.exec(args[1]);
+  const load = /^(-?0x[\da-f]+)?\((a[0-7])\)$/.exec(args[0]);
+  if ((!store && !load) || !inst.bytes || inst.bytes.length < 8) return false;
+  const mask = parseInt(inst.bytes.slice(4, 8), 16);
+  const base = store ? store[1] : load![2];
+  const names: string[] = [];
+  for (let n = 0; n < 16; n++) {
+    if (mask & (1 << (store ? 15 - n : n))) {
+      names.push((n < 8 ? "d" : "a") + (n & 7));
+    }
+  }
+  if (!names.length || names.includes(base)) return false;
+  const start = store ? -4 * names.length : parseInt(load![1] ?? "0", 0);
+  const cells = names.map((_, i) => memory(base, start + 4 * i, 32));
+  if (base === "a7") stackRefs.set(inst, cells.map((cell) => cell.memref));
+  inst.exprs = names.map((name, i) =>
+    store ? set(cells[i], reg(name)) : set(reg(name), cells[i])
+  );
+  if (store) inst.exprs.push(set(reg(base), bin(B.Sub, reg(base), c(-start))));
+  inst.opcode = IROpcode.Assign;
+  inst.expr = inst.exprs.at(-1);
+  return true;
+}
+
 /** Fallback for the Capstone m68k decoder, which supplies operands without ESIL. */
 export function liftM68k(
   fn: IRFunction,
@@ -457,7 +511,8 @@ export function liftM68k(
     // agfj can report a stray invalid byte inside a decoded instruction
     // when an auto-detected string starts in its immediate field.
     block.instructions = block.instructions.filter((inst, i, all) =>
-      !(inst.opType === "invalid" && i && all[i - 1].addr < inst.addr &&
+      !((inst.opType === "invalid" || inst.opType === "ill") && i &&
+        all[i - 1].addr < inst.addr &&
         all[i - 1].endAddr >= inst.endAddr)
     );
     for (const inst of block.instructions) {
@@ -522,7 +577,10 @@ export function liftM68k(
             write(counter, bin(B.Sub, counter, c(1)), 16),
             inst.expr,
           ];
-        } else if (flags && branches[mnemonic]) {
+        } else if (
+          flags && branches[mnemonic] &&
+          (!flags.zeroOnly || /^(beq|bne)$/.test(mnemonic))
+        ) {
           inst.expr = new ConditionalEffectExpression(
             compare(mnemonic, flags),
             [jump],
@@ -530,17 +588,30 @@ export function liftM68k(
         } else unknown();
         continue;
       }
-      if (
-        mnemonic === "nop" ||
-        mnemonic === "movem" && /-\(a7\)|\(a7\)\+/.test(text)
-      ) continue;
+      if (mnemonic === "nop") continue;
+      if (mnemonic === "movem") {
+        constants.clear();
+        if (/-\(a7\)|\(a7\)\+/.test(text)) continue;
+        if (bits === 32 && moveMultiple(inst, args, stackRefs)) continue;
+        unknown();
+        continue;
+      }
       const field = /^d([0-7])\{(\d+):(\d+)\}$/.exec(args[0]);
-      if (mnemonic === "bfextu" && field && /^d[0-7]$/.test(args[1])) {
+      if (
+        field &&
+        (mnemonic === "bftst" ||
+          mnemonic === "bfextu" && /^d[0-7]$/.test(args[1]))
+      ) {
         const count = Number(field[3]), shift = 32 - Number(field[2]) - count;
         if (shift >= 0 && count > 0) {
+          const source = reg("d" + field[1]);
+          if (mnemonic === "bftst") {
+            flags = bitTest(source, (2 ** count - 1) * 2 ** shift);
+            continue;
+          }
           inst.expr = set(
             reg(args[1]),
-            narrow(bin(B.Shr, reg("d" + field[1]), c(shift)), count),
+            narrow(bin(B.Shr, source, c(shift)), count),
           );
           constants.delete(args[1]);
           flags = undefined;
@@ -549,6 +620,9 @@ export function liftM68k(
       }
       const readOperand = (arg: string) => {
         const value = operand(arg, bits, op.ptr, globals, gp);
+        if (value instanceof MemoryExpression && arg?.startsWith("-(")) {
+          value.memref.offset = -bits / 8;
+        }
         if (
           value instanceof MemoryExpression &&
           value.memref.base?.name === "a7" && arg !== "-(a7)"
@@ -563,6 +637,11 @@ export function liftM68k(
       const dst = args.length === 2 ? readOperand(args[1]) : src;
       if (!src || !dst) {
         unknown();
+        continue;
+      }
+      if (mnemonic === "btst" && src instanceof ConstantExpression) {
+        const width = dst instanceof RegisterExpression ? 32 : 8;
+        flags = bitTest(dst, 2 ** (Number(src.constant.value) & (width - 1)));
         continue;
       }
       if (mnemonic === "tst" || /^cmp[ia]?$/.test(mnemonic)) {
@@ -582,7 +661,24 @@ export function liftM68k(
           ? sign(src, 16)
           : narrow(src, bits);
       } else if (mnemonic === "clr") value = c(0);
-      else if (mnemonic === "ext" || mnemonic === "extb") {
+      else if ((mnemonic === "seq" || mnemonic === "sne") && flags) {
+        value = new ConditionalExpression(
+          compare(mnemonic === "seq" ? "beq" : "bne", flags),
+          c(255),
+          c(0),
+        );
+      } else if (mnemonic === "swap" && dst instanceof RegisterExpression) {
+        value = bin(
+          B.Or,
+          bin(B.Shl, narrow(dst, 16), c(16)),
+          bin(B.Shr, dst, c(16)),
+        );
+      } else if (
+        /^mul[su]$/.test(mnemonic) && bits === 32 &&
+        dst instanceof RegisterExpression
+      ) {
+        value = bin(B.Mul, dst, src);
+      } else if (mnemonic === "ext" || mnemonic === "extb") {
         const from = mnemonic === "extb" || bits === 16 ? 8 : 16;
         // EXT consumes only the low byte/word. The intervening merge of
         // the old high bits is dead if the extension overwrites them.
@@ -627,7 +723,9 @@ export function liftM68k(
           lastWrite = { inst, name, bits, value };
         }
       }
-      if (
+      if (mnemonic === "seq" || mnemonic === "sne") {
+        flags = undefined;
+      } else if (
         dst instanceof RegisterExpression && dst.register.name.startsWith("a")
       ) {
         if (args.at(-1) !== "a7") flags = undefined;
@@ -635,13 +733,22 @@ export function liftM68k(
         flags = { left: dst, right: c(0), bits };
       }
       for (const arg of args) {
-        const post = /^\((a[0-7])\)\+$/.exec(arg);
-        if (post) {
+        const auto = /^(?:-\((a[0-7])\)|\((a[0-7])\)\+)$/.exec(arg);
+        if (auto) {
+          const base = auto[1] ?? auto[2];
+          const stride = base === "a7" && bits === 8 ? 2 : bits / 8;
+          if (
+            flags && flags.left instanceof MemoryExpression &&
+            flags.left.memref.base?.name === base
+          ) {
+            flags.left = memory(base, auto[1] ? 0 : -stride, bits);
+          }
           const update = set(
-            reg(post[1]),
-            bin(B.Add, reg(post[1]), c(bits / 8)),
+            reg(base),
+            bin(auto[1] ? B.Sub : B.Add, reg(base), c(stride)),
           );
-          inst.exprs = [inst.expr, update];
+          inst.exprs ??= [inst.expr];
+          inst.exprs.push(update);
           inst.expr = update;
         }
       }

@@ -122,6 +122,38 @@ const word = op(0x502, "360d", "move.w a5, d3", "mov");
 const extend = op(0x504, "48c3", "ext.l d3", "cast");
 const store = op(0x506, "2083", "move.l d3, (a0)", "mov");
 const ret = op(0x508, "4e75", "rts", "ret");
+const bit = build([
+  op(0x502, "08020009", "btst.l 0x9, d2", "acmp"),
+  op(0x506, "6604", "bne.b 0x50c", "cjmp", { jump: 0x50c, fail: 0x508 }),
+]);
+check(
+  bit.instructions[1].expr?.toString().includes("(d2 & 512) != 0") === true,
+  "BTST feeds BNE",
+);
+const field = build([
+  op(0x502, "e8c00782", "bftst d0{30:2}", "acmp"),
+  op(0x506, "56c2", "sne.b d2", "mov"),
+]);
+check(
+  field.instructions[1].expr?.toString().includes("(d0 & 3) != 0") === true,
+  "BFTST uses MSB numbering and feeds SNE",
+);
+const copy = build([op(0x502, "12d8", "move.b (a0)+, (a1)+", "mov")]);
+check(
+  copy.instructions[0].exprs?.length === 3 &&
+    copy.instructions[0].exprs[0].toString().includes("*(a1) = *(a0)"),
+  "copy before incrementing both pointers",
+);
+const multiple = build([
+  op(0x502, "48e08772", "movem.l d0/d5-d7/a1-a3/a6, -(a0)", "mov"),
+]);
+const stores = multiple.instructions[0].exprs;
+check(
+  stores?.length === 9 && stores[0].toString().endsWith("= d0") &&
+    stores[7].toString().endsWith("= a6") &&
+    stores[8].toString() === "a0 = (a0 - 32)",
+  "MOVEM stores the reversed mask in memory order and updates the base once",
+);
 const signed = build([word, extend, store, ret]);
 check(
   signed.code.includes("(int16_t)a5") && !signed.code.includes("0xffff") &&

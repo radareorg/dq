@@ -2,7 +2,6 @@
 const root = new URL("../../", import.meta.url);
 for (const variant of ["020", "kick13"]) {
   const file = "../radare2/test/bins/amiga/amigaterm_" + variant;
-  const draw = variant === "kick13" ? "0x11202" : "0x11d8";
   const result = await new Deno.Command("r2", {
     cwd: root,
     args: [
@@ -18,12 +17,12 @@ for (const variant of ["020", "kick13"]) {
       "-i",
       "r2dq.r2.js",
       "-qc",
-      "pdq @ main;pdq @ " + draw,
+      "pdql",
       file,
     ],
   }).output();
   const code = new TextDecoder().decode(result.stdout);
-  if (!result.success || !code.includes(" main(")) {
+  if (!result.success || !/^int main\(/m.test(code)) {
     throw Error(file + "\n" + new TextDecoder().decode(result.stderr));
   }
   for (
@@ -50,6 +49,10 @@ for (const variant of ["020", "kick13"]) {
   if (/\b(d[0-7]) = \(\1\);|& (0xff(?:ff)?)\) & \2\)/.test(code)) {
     throw Error(file + " contains a lost sign extension or repeated mask");
   }
+  const unknown = code.match(
+    /.*(?:unsupported m68k instruction|unlifted ESIL tokens).*/,
+  );
+  if (unknown) throw Error(file + "\n" + unknown[0]);
   const devices = [
     ...code.matchAll(/OpenDevice\("serial\.device", 0, (\w+), 0\)/g),
   ];
