@@ -459,6 +459,30 @@ for (const language of ["c", "swift"] as const) {
 if (languages.includes("cpp")) {
   if (host === "darwin-arm64") {
     for (const opt of ["-O0", "-O2"]) {
+      for (
+        const [fixture, symbols] of Object.entries({
+          templates: ["_ZN3lab5applyIiEET_RKNS_3BoxIS1_Li3EEES1_"],
+          interfaces: ["_Z4sendR6Writeri", "_Z5fetchPK6Readeri"],
+        })
+      ) {
+        const base = `${root}bin/cpp-${fixture}/${fixture}`;
+        const name = "cpp-" + fixture + opt;
+        const original = `${out}/${name}-original`;
+        await run(cxx, [
+          "-std=c++17",
+          opt,
+          "-g",
+          base + ".cpp",
+          "-o",
+          original,
+        ]);
+        const runs = await nativeRuns(original, [[], ["a"], ["a", "b", "c"]]);
+        await roundtrip(name, original, runs, {
+          language: "cpp",
+          targets: await addresses(original, symbols),
+          driver: ["-DREBUILT", "-include", base + ".hpp", base + ".cpp"],
+        });
+      }
       const name = "cpp-catches" + opt;
       const original = `${out}/${name}-original`;
       const driver = `${sources}/catches-main.cpp`;

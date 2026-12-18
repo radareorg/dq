@@ -162,6 +162,11 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     const qualifiers = method?.isConst ? " const" : "";
     let output = "";
     if (fn.annotation) output += `// ${this.singleLine(fn.annotation)}\n`;
+    // A concrete function template body defines an explicit specialization.
+    // Angle brackets in an enclosing class or operator name do not suffice.
+    if (method && /^(?!operator\b)[A-Za-z_]\w*<.*>$/.test(method.name)) {
+      output += "template <>\n";
+    }
     const attributes = cFunctionAttributes(fn, true, !!method?.owner);
     output += `${attributes.prefix}${returnType}${name}(${
       params.join(", ")
