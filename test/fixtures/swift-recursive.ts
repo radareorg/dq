@@ -35,6 +35,10 @@ export function recursiveDescriptor(packed: boolean, change = "") {
   bytes.set([83, 105, 0], 0x120);
   symbol(0x140);
   bytes.set([95, 65, 65, 116, 0], 0x145);
+  if (change.startsWith("triple")) {
+    fact.fields[1].type = "(" + [name, name, name].join(", ") + ")";
+    bytes.set([95, 65, change === "triple-bad" ? 51 : 50, 65, 116, 0], 0x145);
+  }
   bytes.set([83, 105, 95], 0x160);
   symbol(0x163);
   bytes.set([116, 0], 0x168);

@@ -62,7 +62,7 @@ function terminal(
   if (
     !target || target.info.path[0] !== module ||
     target.info.resultNominal?.name !== "Swift.Int" ||
-    /^(?:input|value[1-3]?|child[12]?|part\d+)$/.test(target.info.path[1]) ||
+    /^(?:input|value[1-3]?|child\d*|part\d+)$/.test(target.info.path[1]) ||
     target.info.params.length > 8 ||
     !target.info.params.every((_, j) =>
       target.info.paramNominals?.[j]?.name === "Swift.Int"

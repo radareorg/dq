@@ -26,6 +26,12 @@
     case let .scaled(k, x): return multiply(k, visit(x))
     }
 }
+@inline(never) public func fold(_ t: Node) -> Int {
+    switch t {
+    case let .leaf(n): return observe(n)
+    case let .triple(a, b, c): return combine(fold(a), fold(b), fold(c))
+    }
+}
 @inline(never) public func total(_ t: Calc) -> Int {
     switch t {
     case let .leaf(n): return n

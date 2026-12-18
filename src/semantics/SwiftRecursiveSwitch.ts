@@ -68,7 +68,7 @@ export function traceSwiftBox(
   const packed = layout.boxMode === "packed";
   const shift = layout.arms.length === 2 ? 63 : 62;
   let frame: ReturnType<typeof swiftBoxFrame>;
-  if (/^(?:input|child[12]?|value|part\d+)$/.test(info.path[1])) {
+  if (/^(?:input|child\d*|value|part\d+)$/.test(info.path[1])) {
     return;
   }
   const regs = new Map<string, Word>();

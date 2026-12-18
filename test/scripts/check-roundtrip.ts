@@ -832,6 +832,7 @@ if (languages.includes("swift")) {
           "$s5Cases6loggedySiAA4TreeOF",
           "$s5Cases5visitySiAA4TreeOF",
           "$s5Cases5totalySiAA4CalcOF",
+          "$s5Cases4foldySiAA4NodeOF",
           "$s5Cases4diffySiAA4TermOF",
           "$s5Cases5sumOfySiAA5MultiOF",
           "$s5Cases7valueOfySiAA5MixedOF",
@@ -846,6 +847,7 @@ if (languages.includes("swift")) {
       trees.match(/case let \.scaled\(/g)?.length !== 4 ||
       trees.match(/case let \.minus\(/g)?.length !== 3 ||
       !trees.includes("case let .times(child, value)") ||
+      !trees.includes("case let .triple(child1, child2, child3)") ||
       trees.match(/case \.failed:/g)?.length !== 3
     ) throw Error("missing recursive or mixed Swift cases");
 

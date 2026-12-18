@@ -1,6 +1,19 @@
 import { recursiveDescriptor } from "./fixtures/swift-recursive.ts";
 import { swiftPayloadLayout } from "../src/semantics/SwiftPayloadLayout.ts";
 for (const packed of [false, true]) {
+  const triple = recursiveDescriptor(packed, "triple");
+  const branch = swiftPayloadLayout(
+    triple.fact.name,
+    [triple.fact],
+    triple.readHex,
+  )?.arms[1];
+  if (
+    branch?.bindings.join() !== "child1,child2,child3" ||
+    branch.box?.map((field) => field.offset).join() !==
+      (packed ? "16,24,32" : "16,32,48")
+  ) {
+    throw Error("wrong triple child positions");
+  }
   for (
     const change of [
       "",
@@ -11,6 +24,7 @@ for (const packed of [false, true]) {
       "ref",
       "scalar",
       "truncated",
+      "triple-bad",
     ]
   ) {
     const { fact, readHex } = recursiveDescriptor(packed, change);

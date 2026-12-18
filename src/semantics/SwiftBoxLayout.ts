@@ -47,17 +47,27 @@ export function swiftBoxLayout(
     const record = 16 + tag * 12;
     const boxed = descriptor.getUint32(record, true) === 1;
     const at = base + record + 4 + descriptor.getInt32(record + 4, true);
-    // AA repeats the first symbolic type. Some icj versions print just
-    // one element for this tuple, so the second child needs raw evidence.
+    // AA repeats the first symbolic type. A counted substitution such
+    // as A2A repeats it twice. Cross-check the tuple and the record so
+    // an extra child cannot be inferred just from the projection loads.
     let children: boolean[];
     if (f.type === "Swift.Int" && bytes(at, 3) === "536900") children = [false];
     else if (boxed) {
-      const raw = bytes(at, 10);
+      const tuple = f.type?.match(/^\(([^()]+)\)$/)?.[1].split(", ");
+      const count = tuple?.length ?? 0;
+      const raw = bytes(at, count > 2 ? 11 : 10);
       if (
         (f.type === "(" + type + ")" ||
           f.type === "(" + type + ", " + type + ")") &&
         reference(raw, at) === context && raw.slice(10) === "5f41417400"
       ) children = [true, true];
+      else if (
+        tuple && count >= 3 && count <= 8 && tuple.every((item) =>
+          item === type
+        ) &&
+        reference(raw, at) === context &&
+        raw.slice(10) === "5f41" + (0x30 + count - 1).toString(16) + "417400"
+      ) children = tuple.map(() => true);
       else if (
         f.type === "(Swift.Int, " + type + ")" && raw.startsWith("53695f") &&
         reference(raw.slice(6), at + 3) === context && raw.endsWith("7400")
@@ -76,7 +86,7 @@ export function swiftBoxLayout(
     } else return;
     const bindings = children.map((child, i) =>
       child
-        ? children.every(Boolean) && children.length === 2
+        ? children.every(Boolean) && children.length > 1
           ? "child" + (i + 1)
           : "child"
         : "value"
