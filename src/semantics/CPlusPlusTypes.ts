@@ -30,6 +30,10 @@ export interface CPlusPlusFunctionFact {
   isConst: boolean;
   isStatic: boolean;
   isVirtual: boolean;
+  /** Word index from the Swift metadata address point, distinct from C++ byte offsets. */
+  swiftSlot?: number;
+  /** Class that declared the overridden Swift slot. */
+  swiftOverride?: string;
   vtableOffset?: number;
   /** Address of the exact vtable containing this slot (newer r2). */
   vtableAddr?: number;
@@ -53,6 +57,21 @@ export interface CPlusPlusClassFact {
   methods: CPlusPlusFunctionFact[];
   bases: CPlusPlusBaseFact[];
   vtables: CPlusPlusVTableFact[];
+}
+
+/** Preserve every owner and slot of a shared implementation. */
+export function classMethodsAt(
+  facts: readonly CPlusPlusClassFact[],
+  addr: number,
+) {
+  const entries: { cls: CPlusPlusClassFact; method: CPlusPlusFunctionFact }[] =
+    [];
+  for (const cls of facts) {
+    for (const method of cls.methods ?? []) {
+      if (method.addr === addr) entries.push({ cls, method });
+    }
+  }
+  return entries;
 }
 
 export interface ParsedCPlusPlusSignature {

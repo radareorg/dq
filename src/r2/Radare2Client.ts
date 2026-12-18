@@ -2464,7 +2464,9 @@ export class Radare2Client implements Radare2Interface {
         const parsed = javaClass
           ? undefined
           : parseCPlusPlusSignature(m.name, rawName);
-        const flags = this.stringFlags(m.flags);
+        const flags = cls.lang === "swift"
+          ? this.stringFlags(m.flags).flatMap((f) => f.split(/\s+/))
+          : this.stringFlags(m.flags);
         const entry: CPlusPlusFunctionFact = {
           addr: m.addr,
           signature: parsed?.signature || m.name,
@@ -2482,6 +2484,20 @@ export class Radare2Client implements Radare2Interface {
           isStatic: flags.includes("static"),
           isVirtual: false,
         };
+        if (
+          cls.lang === "swift" && Number.isSafeInteger(m.swiftSlot) &&
+          m.swiftSlot > 0 && m.swiftSlot <= 0x7fffffff
+        ) {
+          entry.swiftSlot = m.swiftSlot;
+          entry.isVirtual = true;
+          if (typeof m.swiftOverride === "string" && m.swiftOverride) {
+            entry.swiftOverride = m.swiftOverride;
+          }
+          // Several slots in the same class may share one implementation.
+          // Merging by address would keep only the last slot and role.
+          fact.methods.push(entry);
+          continue;
+        }
         let methods = methodsOf.get(fact);
         if (!methods) methodsOf.set(fact, methods = new Map());
         const existing = methods.get(m.addr);

@@ -95,6 +95,7 @@ import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { foldIntegerBinary, foldIntegerUnary } from "../ir/ConstantFolding.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
+import { classMethodsAt } from "../semantics/CPlusPlusTypes.ts";
 import { swiftParameterParts } from "../semantics/SwiftABI.ts";
 import { swiftCallableType } from "../semantics/SwiftFunctionTypes.ts";
 import { rustScalarType } from "../semantics/RustTypes.ts";
@@ -522,9 +523,10 @@ export class IRBuilder {
     if (
       cc?.self && this.sourceLanguage === "swift" && !fn.attributes.interrupt
     ) {
-      const owner = this.r2.getClassFacts?.().find((fact) =>
-        fact.methods.some((method) => method.addr === addr)
-      )?.name;
+      const methods = classMethodsAt(this.r2.getClassFacts?.() ?? [], addr);
+      const owner = methods.length === 1 && !methods[0].method.isStatic
+        ? methods[0].cls.name
+        : undefined;
       // Static members get their metatype, not an object, in that register.
       const swift = swiftSymbolInfo(mangled);
       const selfInRegister = !swift || !swift.isStatic;

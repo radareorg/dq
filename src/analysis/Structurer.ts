@@ -23,6 +23,10 @@ import {
   swiftParameterParts,
 } from "../semantics/SwiftABI.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
+import {
+  classMethodsAt,
+  type CPlusPlusClassFact,
+} from "../semantics/CPlusPlusTypes.ts";
 import { swiftStringTypeInfo } from "../semantics/SwiftTypes.ts";
 import {
   AssignExpression,
@@ -286,11 +290,35 @@ export class Structurer {
     // Build function signature
     const swift = outputLanguage === "swift";
     const sig = this.buildFunctionSignature(irf, customFrame, swift);
+    const facts = this.r2?.getClassFacts?.() ?? [];
+    const methods = classMethodsAt(facts, irf.addr);
+    const selfFields = this.selfClassFieldsFor(irf.addr, facts, methods);
+    const unnamed = swift && !this.r2?.getMangledName?.(irf.addr);
+    const generatedName = /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(
+      irf.name,
+    );
+    const vtable = unnamed
+      ? methods.map((m) => m.method).filter((m) => m.swiftSlot)
+      : [];
+    // A loader-generated method flag may describe just one of several
+    // roles. Use a valid address-based identifier and retain every slot.
+    const generatedMethod = vtable.length > 0 &&
+      (generatedName ||
+        vtable.some((m) =>
+          m.flagName === irf.name &&
+          /^(?:func\.[a-f\d]+|\w+\.\d+)$/i.test(m.name)
+        ));
+    if (generatedMethod) {
+      sig.name = "func_" + irf.addr.toString(16);
+      if (methods.length === 1 && vtable[0].isStatic && vtable[0].owner) {
+        sig.memberOf = vtable[0].owner;
+        sig.name = sig.memberOf + "." + sig.name;
+        sig.isStaticMember = true;
+      }
+    }
     // An imported requirement can identify a stripped implementation.
     // Keep user names and existing Swift symbols authoritative.
-    const stripped = swift &&
-      /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(irf.name) &&
-      !this.r2?.getMangledName?.(irf.addr);
+    const stripped = unnamed && !vtable.length && generatedName;
     const witnesses = stripped
       ? this.r2?.getSwiftWitnesses?.(irf.addr) ?? []
       : [];
@@ -397,6 +425,12 @@ export class Structurer {
       this.currentFunctionReturnStorage,
     );
     if (swift) {
+      if (generatedMethod) {
+        fnNode.swiftVTableSlots = vtable.map((m) =>
+          m.owner + "[" + m.swiftSlot + "]" +
+          (m.swiftOverride ? " overrides " + m.swiftOverride : "")
+        ).sort();
+      }
       const names = this.r2?.getMangledNames?.(irf.addr);
       if (names && names.length > 1) fnNode.symbolAliases = names;
       if (witnesses.length) {
@@ -429,7 +463,7 @@ export class Structurer {
     this.logFunctionFactDiagnostics(functionFacts);
 
     // Update context for helper modules
-    this.updateHelperContexts(irf, argSnapshots, loops);
+    this.updateHelperContexts(irf, selfFields, argSnapshots, loops);
 
     // Keep case-local diamonds intact until their enclosing switch is
     // structured. The later AST pass can fold branch assignments safely.
@@ -943,7 +977,7 @@ export class Structurer {
     this.trace("foldCallResultsIntoAssignments", reduced);
     // Rewrite inlined Swift @State setters to `self.field = value` from the IR,
     // after control-flow structuring so returns/gotos are already resolved.
-    if (this.selfClassFieldsFor(irf.addr)) {
+    if (selfFields) {
       this.resolveSwiftStateSetters(reduced);
     }
     if (swift) {
@@ -1326,9 +1360,12 @@ export class Structurer {
   /** Fields (name + offset) of the class whose method is at `addr`. */
   private selfClassFieldsFor(
     addr: number,
+    facts: readonly CPlusPlusClassFact[],
+    methods: ReturnType<typeof classMethodsAt>,
   ): Array<{ name: string; offset: number }> | undefined {
-    const facts = (this.r2 as any)?.getClassFacts?.();
-    if (!Array.isArray(facts)) return undefined;
+    if (!facts.length || methods.length > 1 || methods[0]?.method.isStatic) {
+      return;
+    }
     // Static members have no object in the self register: it carries the
     // metatype there (or a callee's argument once the metatype is dead).
     const swift = swiftSymbolInfo((this.r2 as any)?.getMangledName?.(addr));
@@ -1336,11 +1373,7 @@ export class Structurer {
     // Prefer an explicit method-address match; Swift closures/methods are not
     // in the class method list, so fall back to the enclosing type parsed from
     // the mangled name (PasswordCheck.ContentView.body... -> ContentView).
-    const owners = facts.filter((c: any) =>
-      c.methods?.some((m: any) => m.addr === addr)
-    );
-    if (owners.length > 1) return undefined;
-    let [cls] = owners;
+    let cls: CPlusPlusClassFact | undefined = methods[0]?.cls;
     if (!cls) {
       const typeName = swiftTypeNameFromMangled(
         (this.r2 as any)?.getMangledName?.(addr),
@@ -1488,6 +1521,7 @@ export class Structurer {
 
   private updateHelperContexts(
     irf: IRFunction,
+    selfClassFields: Array<{ name: string; offset: number }> | undefined,
     argSnapshots?: Map<number, Snapshot>,
     loops?: LoopInfo[],
   ): void {
@@ -1500,7 +1534,7 @@ export class Structurer {
       localVarMap: this.localVarMap,
       currentFunctionParams: (this as any).currentFunctionParams ||
         (irf.args as Array<{ name: string }>),
-      selfClassFields: this.selfClassFieldsFor(irf.addr),
+      selfClassFields,
       localVarFacts: irf.localVarFacts as any,
       stackSnapshots: this.options.sourceLanguage === "c"
         ? argSnapshots

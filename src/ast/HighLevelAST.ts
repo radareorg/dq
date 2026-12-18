@@ -158,6 +158,8 @@ export class FunctionNode extends AstNode {
   symbolAliases?: readonly string[];
   /** Swift conformances sharing a stripped implementation. */
   swiftWitnesses?: readonly string[];
+  /** Fixed Swift class metadata slots sharing this entry. */
+  swiftVTableSlots?: readonly string[];
   /** A verified Swift property getter with its indirect result lifted. */
   swiftProperty?: string;
   /** Enum type constructed by a recovered init?(rawValue:). */

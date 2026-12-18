@@ -158,6 +158,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
       ...(!fn.attributes.naked && !fn.attributes.interrupt ? ["inline"] : []),
     ]);
     let out = notes ? `// ${notes}\n` : "";
+    for (const slot of fn.swiftVTableSlots?.slice(0, 8) ?? []) {
+      out += "// Vtable " + slot.replace(/[\r\n]/g, " ") + "\n";
+    }
     if (fn.swiftWitnesses?.length) {
       if (fn.swiftWitnesses.length > 1) {
         out += "// Shared entry point for " + fn.swiftWitnesses.length +
