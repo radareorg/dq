@@ -33,9 +33,28 @@ public var events: [Int] = []
     if x == 0 { throw .empty }
     return x &+ 3
 }
+@inline(never) public func pair(_ x: Int, adding y: Int) throws -> Int {
+    note(y)
+    if x < 0 { throw Failure.negative }
+    return x &+ y
+}
+public var seed = 0
+@inline(never) public func noArgs() throws -> Int {
+    if seed < 0 { throw Failure.negative }
+    return seed
+}
+@inline(never) public func perform(_ x: Int) throws {
+    if x < 0 { throw Failure.negative }
+    note(x)
+}
 `;
 const wrappers = `
 @inline(never) public func relay(_ x: Int) throws -> Int { try checked(x) }
+@inline(never) public func relayPair(_ x: Int, extra y: Int) throws -> Int {
+    try pair(x, adding: y)
+}
+@inline(never) public func relayNone() throws -> Int { try noArgs() }
+@inline(never) public func relayVoid(_ x: Int) throws { try perform(x) }
 @inline(never) public func bumped(_ x: Int) throws -> Int { try checked(x) &+ 1 }
 @inline(never) public func twice(_ x: Int) throws -> Int { try checked(checked(x)) }
 @inline(never) public func typedRelay(_ x: Int) throws(Failure) -> Int { try typed(x) }
@@ -74,6 +93,10 @@ func observe<T>(_ f: (Int) throws -> T, _ x: Int) {
 let typedWrapper: (Int) throws(Failure) -> Int = typedRelay
 for x in [Int.min, -1, 0, 1, 99, Int.max - 7, Int.max - 6, Int.max] {
     observe(relay, x)
+    observe({ try relayPair($0, extra: 17) }, x)
+    seed = x
+    observe({ _ in try relayNone() }, x)
+    observe(relayVoid, x)
     observe(bumped, x)
     observe(twice, x)
     observe(typedWrapper, x)
@@ -100,7 +123,7 @@ try {
   const symbols = run("nm", "-n", "errors.dylib").split("\n");
   const targets = [...wrappers.matchAll(/public func (\w+)\(/g)].map(
     ([, name]) => {
-      const prefix = "_$s5Cases" + name.length + name + "y";
+      const prefix = "_$s5Cases" + name.length + name;
       const matches = symbols.filter((s) =>
         s.includes(prefix) && s.endsWith("F")
       );

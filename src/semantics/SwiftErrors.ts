@@ -116,13 +116,15 @@ function scalarFunction(info: SwiftSymbolInfo) {
   return info.kind === "function" && !info.owner && info.path.length === 2 &&
     /^[a-zA-Z_]\w*$/.test(info.path[1]) && !info.isAsync &&
     !info.wrappers.length &&
-    info.params.length === 1 && info.abiParams.length === 1 &&
-    info.paramNominals?.[0]?.name === "Swift.Int";
+    info.params.length <= 8 && info.abiParams.length === info.params.length &&
+    info.abiParams.every((index, i) =>
+      index === i && info.paramNominals?.[i]?.name === "Swift.Int"
+    );
 }
 
 function sourceCall(
   op: IRInstruction | undefined,
-  argument: ExprNode,
+  args: ExprNode[],
   module: string,
   r2: Host,
 ) {
@@ -132,25 +134,29 @@ function sourceCall(
   }
   const names = r2.getMangledNames?.(target);
   const info = names?.length === 1 && swiftSymbolInfo(names[0]);
-  if (!info || !scalarFunction(info) || info.path[0] !== module) return;
+  if (
+    !info || !scalarFunction(info) || info.path[0] !== module ||
+    info.params.length !== args.length
+  ) return;
+  const storage = args.map((_, i) => "x" + i);
   const sig = r2.getFunctionSignature?.(target);
   const fn = r2.getFunctionAt?.(target);
   if (
     (fn && (fn.addr !== target || fn.callconv !== "swift" ||
       fn.attributes?.noreturn || fn.attributes?.variadic ||
       fn.attributes?.interrupt)) ||
-    sig?.reflowAsync || (sig?.args?.length ?? 0) > 1 ||
+    sig?.reflowAsync || (sig?.args?.length ?? 0) > args.length ||
     sig?.reflowExactSignature || sig?.reflowNativeSourceSignature ||
-    sig?.args?.some((a) => a.cc && a.cc !== "x0")
+    sig?.args?.some((a, i) => a.cc && a.cc !== storage[i])
   ) return;
   const call = new CallExpr(
     [op.addr, op.endAddr],
     info.path[1],
-    [argument],
+    args,
     info.result === "()" ? new TypeInfo("Void", 0) : new TypeInfo("Int", 64),
   );
   call.argumentLabels = info.labels.map((l) => l ?? "_");
-  call.argumentStorage = ["x0"];
+  call.argumentStorage = storage;
   call.targetAddr = target;
   if (info.result !== "()") call.returnStorage = "x0";
   if (info.throws) call.swiftError = { storage: "x21", mode: "try" };
@@ -211,7 +217,7 @@ function literal(op: IRInstruction | undefined, reg = "x0") {
 function cleanup(ops: IRInstruction[], module: string, r2: Host) {
   const arg = literal(ops[0]);
   if (ops.length !== 2 || !arg) return;
-  const site = sourceCall(ops[1], arg, module, r2);
+  const site = sourceCall(ops[1], [arg], module, r2);
   if (!site || site.info.throws || site.info.result !== "()") return;
   return site.call;
 }
@@ -392,7 +398,7 @@ function handleError(
   ast: FunctionNode,
   body: CallBody,
   caller: SwiftSymbolInfo,
-  arg: ExprNode,
+  args: ExprNode[],
   facts: readonly CPlusPlusClassFact[],
   r2: Host,
 ) {
@@ -400,7 +406,7 @@ function handleError(
     return false;
   }
   const module = caller.path[0];
-  const site = sourceCall(body.ops[1], arg, module, r2);
+  const site = sourceCall(body.ops[1], args, module, r2);
   if (
     !site?.info.throws ||
     site.info.resultNominal?.name !== "Swift.Int"
@@ -440,7 +446,11 @@ function handleError(
   if (success.length) {
     const action = preservingCleanup(success, body.saved, false, module, r2);
     if (!action) return false;
-    const used = [ast.signature.parameters[0].name, call.func, action.func];
+    const used = [
+      ...ast.signature.parameters.map((p) => p.name),
+      call.func,
+      action.func,
+    ];
     let name = "result";
     for (let i = 1; used.includes(name); i++) name = "result" + i;
     const value = new VariableDeclNode(
@@ -469,12 +479,15 @@ export function recoverSwiftErrors(
   r2: Host,
 ) {
   const cc = ir.callingConvention;
+  const optional = !caller.throws &&
+    caller.resultNominal?.name === "Swift.Int?" &&
+    cc?.rets?.[1] === "x1";
+  const noResult = caller.throws && caller.result === "()";
   if (
     !scalarFunction(caller) || caller.throws !== !!ir.swiftThrows ||
-    (caller.resultNominal?.name !== "Swift.Int" &&
-      (caller.throws || caller.resultNominal?.name !== "Swift.Int?" ||
-        cc?.rets?.[1] !== "x1")) ||
+    (!noResult && !optional && caller.resultNominal?.name !== "Swift.Int") ||
     cc?.name !== "swift" || cc.args[0] !== "x0" || cc.ret !== "x0" ||
+    caller.params.some((_, i) => cc.args[i] !== "x" + i) ||
     cc.error !== "x21" || ir.attributes.variadic || ir.attributes.interrupt ||
     ir.attributes.noreturn || ir.isAsync || ir.summary?.doesNotReturn ||
     ir.exceptionHandlers.length ||
@@ -484,16 +497,18 @@ export function recoverSwiftErrors(
   const body = callBody(ir);
   if (!body || caller.throws === body.saved.has("x21")) return;
   return (ast: FunctionNode) => {
-    const [param] = ast.signature.parameters;
+    const params = ast.signature.parameters;
     if (
-      ast.signature.parameters.length !== 1 || param.storage !== "x0" ||
-      caller.resultNominal?.name === "Swift.Int?" &&
-        ast.signature.returnTypeSource === "r2"
+      params.length !== caller.params.length ||
+      params.some((param, i) => param.storage !== cc.args[i]) ||
+      optional && ast.signature.returnTypeSource === "r2"
     ) return false;
-    const arg = new VarRefExpr(ast.addrRange, param.name, param.type);
+    const args = params.map((p) =>
+      new VarRefExpr(ast.addrRange, p.name, p.type)
+    );
     return caller.throws
-      ? propagateError(ast, body, caller, arg, facts, r2)
-      : handleError(ast, body, caller, arg, facts, r2);
+      ? propagateError(ast, body, caller, args, facts, r2)
+      : handleError(ast, body, caller, args, facts, r2);
   };
 }
 
@@ -501,17 +516,30 @@ function propagateError(
   ast: FunctionNode,
   body: CallBody,
   caller: SwiftSymbolInfo,
-  value: ExprNode,
+  args: ExprNode[],
   facts: readonly CPlusPlusClassFact[],
   r2: Host,
 ) {
   const { ops, exit } = body;
+  let value: ExprNode | undefined;
   for (let i = 0; i < ops.length;) {
-    const site = sourceCall(ops[i++], value, caller.path[0], r2);
+    // Only the first call receives the entry arguments. On later success
+    // edges x0 is the preceding result and all other arguments are dead.
+    const site = sourceCall(
+      ops[i++],
+      value ? [value] : args,
+      caller.path[0],
+      r2,
+    );
     if (
-      !site?.info.throws || site.info.resultNominal?.name !== "Swift.Int" ||
-      site.info.throwsType !== caller.throwsType
+      !site?.info.throws || site.info.throwsType !== caller.throwsType
     ) return false;
+    if (caller.result === "()") {
+      if (ops.length !== 1 || site.info.result !== "()") return false;
+      ast.body.statements = [new ExprStmtNode(site.call.addrRange, site.call)];
+      return true;
+    }
+    if (site.info.resultNominal?.name !== "Swift.Int") return false;
     value = site.call;
     if (i === ops.length) break;
     const branch = errorEdges(ops[i]);

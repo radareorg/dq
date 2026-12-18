@@ -80,6 +80,7 @@ function recover(ops: IRInstruction[], {
   wrongEdge = false,
   helper = "_$s5Cases4noteyySiF",
   release = "sym.imp.swift_errorRelease",
+  inputs = ["x0"],
 } = {}) {
   const type = new TypeInfo("Int", 64);
   const ir = new IRFunction("wrapper", 0x1000, type);
@@ -87,7 +88,7 @@ function recover(ops: IRInstruction[], {
   ir.swiftThrows = info.throws ? info.throwsType ? "Failure" : true : undefined;
   ir.callingConvention = {
     name: "swift",
-    args: ["x0"],
+    args: ["x0", "x1"],
     ret: "x0",
     error: "x21",
     rets: ["x0", "x1"],
@@ -120,7 +121,11 @@ function recover(ops: IRInstruction[], {
     name: ir.name,
     kind: TypeKind.Function,
     swiftThrows: ir.swiftThrows,
-    parameters: [{ name: "x", storage: "x0", type }],
+    parameters: inputs.map((storage, i) => ({
+      name: i ? "y" : "x",
+      storage,
+      type,
+    })),
     returnType: type,
   }, body);
   const apply = recoverSwiftErrors(ir, info, facts, {
@@ -370,3 +375,17 @@ for (
     }),
   ]
 ) if (rejected.ok) throw Error(rejected.code);
+
+const pair = {
+  symbol: "_$s5Cases9relayPair_5extraS2i_SitKF",
+  targets: ["_$s5Cases4pair_6addingS2i_SitKF"],
+  inputs: ["x0", "x1"],
+};
+if (
+  !recover(compact(call()), pair).code.includes("return try pair(x, adding: y)")
+) throw Error("labels");
+if (
+  recover(compact(call()), { ...pair, inputs: ["x1", "x0"] }).ok ||
+  recover(compact(call()), { ...pair, targets: [checked] }).ok ||
+  recover(twice(), pair).ok
+) throw Error("reused input register");
