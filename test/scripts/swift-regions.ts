@@ -1,6 +1,7 @@
 // Feed synthetic ARM64 decoder facts through the decompiler. The Swift
 // driver defines the live-in registers and instruments the external calls.
 import {
+  biasedTableBlocks,
   block,
   call,
   dispatch,
@@ -95,6 +96,20 @@ export function swiftRegionProgram(): string {
     })
   );
   const tables = new Map<string, string>();
+  const biased = [10, -2].flatMap((min, i) =>
+    [false, true].map((inplace, j) => {
+      const fn = render(
+        biasedTableBlocks(min, inplace),
+        "swift",
+        "biased" + (2 * i + j),
+        () => "04000c04",
+      );
+      if (fn.diagnostics.length || !fn.code.includes("case " + min + ", ")) {
+        throw Error(fn.code);
+      }
+      return fn.code;
+    })
+  );
   const ranges = (["x19", "w19"] as const).flatMap((reg, i) =>
     [false, true].map((reverse) => {
       const fn = render(
@@ -148,7 +163,20 @@ ${loop.code}
 ${mixed.join("\n")}
 ${sparse.join("\n")}
 ${ranges.join("\n")}
+${biased.join("\n")}
 ${[...tables.values()].join("\n")}
+
+for key in [Int.min, -3, -2, -1, 0, 1, 2, 9, 10, 11, 12, 13, 14, Int.max] {
+    x19 = key
+    for (min, runs) in [(10, [biased0, biased1]), (-2, [biased2, biased3])] {
+        let expected = [min: ["alpha"], min + 1: ["beta"], min + 2: [], min + 3: ["alpha"]][key] ?? ["other"]
+        for run in runs {
+            events.removeAll()
+            run()
+            precondition(events == expected + ["finish"])
+        }
+    }
+}
 
 for key in [Int.min, -1, 0, 1, 2, 3, 4, Int.max] {
     x19 = key

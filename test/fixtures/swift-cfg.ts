@@ -297,3 +297,38 @@ export function tableBlocks(
     block([call(join, "finish"), ret(join + 4)]),
   ];
 }
+
+// Normalize to 0...3 before the unsigned bounds check. A reused index
+// register and a fresh scratch register have identical dispatch semantics.
+export function biasedTableBlocks(min: number, inplace: boolean) {
+  const blocks = tableBlocks(true);
+  const [guard, table] = blocks;
+  const index = inplace ? "x19" : "x1";
+  const kind = min < 0 ? "add" : "sub";
+  guard.ops = [
+    op(
+      0x1000,
+      kind,
+      `${kind} ${index}, x19, ${Math.abs(min)}`,
+      `${Math.abs(min)},x19,${min < 0 ? "+" : "-"},${index},=`,
+    ),
+    op(
+      0x1004,
+      "cmp",
+      `cmp ${index}, 3`,
+      `3,${index},==,$z,zf,:=,64,$b,!,cf,:=`,
+    ),
+    { ...guard.ops[1], addr: 0x1008 },
+  ];
+  guard.size = 12;
+  guard.fail = table.addr = 0x100c;
+  table.ops[2] = op(
+    0x1010,
+    "load",
+    `ldrb w22, [x8, ${index}]`,
+    `${index},x8,+,[1],w22,=`,
+  );
+  for (const inst of table.ops) inst.addr += 4;
+  table.rawSwitchOp!.addr = 0x101c;
+  return blocks;
+}

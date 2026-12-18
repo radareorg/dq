@@ -11,6 +11,7 @@ import { negateExpression } from "../ast/Condition.ts";
 import {
   AssignmentNode,
   AstNode,
+  BinaryExpr,
   BlockNode,
   BreakNode,
   CallExpr,
@@ -370,6 +371,75 @@ function localJoin(root: IRBasicBlock) {
 
 const flag = /^(?:vf|nf|cf|zf)$/;
 
+// An unsigned guard after SUB index, key, min accepts exactly
+// min...min+count-1, including when the subtraction wraps. Only remove the
+// normalization if neither the index nor its flags escape the dispatch.
+function restoreTableKeys(
+  graph: Graph,
+  pred: IRBasicBlock,
+  guard: Region,
+  dispatch: NonNullable<Region["dispatch"]>,
+) {
+  const normalize = pred.instructions.at(-3), cmp = pred.instructions.at(-2);
+  const selector = dispatch.selector;
+  if (
+    !normalize || !cmp || cmp.mnemonic !== "cmp" ||
+    !(selector instanceof VarRefExpr) || !/^[wx]\d+$/.test(selector.name) ||
+    normalize.unlifted?.length || normalize.setsFlags ||
+    normalize.endAddr !== cmp.addr
+  ) return;
+  const pos = guard.body.findIndex((n) => n.addrRange[0] === normalize.addr);
+  const write = guard.body[pos];
+  if (
+    !(write instanceof AssignmentNode) ||
+    !(write.target instanceof VarRefExpr) ||
+    write.target.name !== selector.name || !(write.value instanceof BinaryExpr)
+  ) return;
+  const value = write.value;
+  if (
+    !(value.left instanceof VarRefExpr) ||
+    !/^[wx]\d+$/.test(value.left.name) ||
+    value.left.name[0] !== selector.name[0] ||
+    !(value.right instanceof ConstExpr) ||
+    typeof value.right.value !== "number" ||
+    !Number.isSafeInteger(value.right.value) || value.right.value <= 0 ||
+    value.right.value > 4095 ||
+    !(normalize.mnemonic === "sub" && value.op === "-" ||
+      normalize.mnemonic === "add" && value.op === "+")
+  ) return;
+  value.wrapsInteger = true;
+  const flags = guard.body.slice(pos + 1);
+  if (
+    flags.some((s) =>
+      !(s instanceof AssignmentNode &&
+        s.addrRange[0] === cmp.addr && s.target instanceof VarRefExpr &&
+        flag.test(s.target.name) &&
+        !someAst(s.value, (n) => n instanceof CallExpr))
+    )
+  ) return;
+  const index = selector.name.slice(1);
+  for (const region of graph.values()) {
+    const uses = region === guard
+      ? guard.body.slice(0, pos)
+      : region.body.slice();
+    if (region.test && region !== guard) uses.push(region.test);
+    if (region.dispatch && region.dispatch !== dispatch) {
+      uses.push(region.dispatch.selector);
+    }
+    for (const name of variableReadNames(uses)) {
+      if (flag.test(name) || name === "w" + index || name === "x" + index) {
+        return;
+      }
+    }
+  }
+  const min = value.op === "-" ? value.right.value : -value.right.value;
+  dispatch.labels = dispatch.labels.map((labels) =>
+    labels.map((n) => n === "default" ? n : n + min)
+  );
+  dispatch.selector = value.left;
+  guard.body.length = pos;
+}
+
 function readsFlags(blocks: Map<IRBasicBlock, AstNode[]>) {
   return [...blocks.values()].some((stmts) =>
     [...variableReadNames(stmts)].some((name) => flag.test(name))
@@ -498,6 +568,7 @@ export function structureLoopRegions(
       !guard.edges.includes(fact.block.addr) ||
       !guard.edges.includes(fact.switchOp.defaultAddr!)
     ) continue;
+    restoreTableKeys(graph, pred, guard, table.dispatch);
     guard.test = undefined;
     guard.edges = [fact.block.addr];
   }

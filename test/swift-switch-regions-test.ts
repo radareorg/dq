@@ -1,4 +1,5 @@
 import {
+  biasedTableBlocks,
   block,
   call,
   dispatch,
@@ -30,6 +31,38 @@ function expectBody(
     compact(code) !== compact("func probe() { " + body + " }")
   ) {
     throw Error(diagnostics.join("\n") + "\n" + code);
+  }
+}
+
+for (const min of [10, -2]) {
+  for (const inplace of [true, false]) {
+    const blocks = biasedTableBlocks(min, inplace);
+    const result = render(blocks, "swift", "probe", () => "04000c04");
+    expectBody(
+      result.code,
+      result.diagnostics,
+      `
+      switch x19 {
+        case ${min}, ${min + 3}: alpha()
+        case ${min + 1}: beta()
+        case ${min + 2}: break
+        default: other()
+      }
+      finish()
+      return
+    `,
+    );
+    // The biased value can itself be live in an arm.
+    blocks[2] = block([
+      store(0x1040, inplace ? "x19" : "x1"),
+      call(0x1044, "beta"),
+    ], 0x1070);
+    const live = render(blocks, "swift", "probe", () => "04000c04");
+    if (
+      !live.code.includes("case 0, 3:") ||
+      !live.code.includes(min < 0 ? "&+" : "&-") ||
+      !live.code.includes(".pointee =")
+    ) throw Error(live.code);
   }
 }
 
