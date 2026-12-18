@@ -8,7 +8,7 @@ import { decodeSwiftSmallString } from "./SwiftABI.ts";
 export function swiftStringLiteralValue(
   lo: bigint,
   hi: bigint,
-  r2: Radare2Interface,
+  r2: Pick<Radare2Interface, "readReadOnlyBytes">,
 ) {
   const small = decodeSwiftSmallString(lo, hi);
   if (small !== undefined) return small;
@@ -16,10 +16,13 @@ export function swiftStringLiteralValue(
   // and two String storage words.
   lo = BigInt.asUintN(64, lo);
   hi = BigInt.asUintN(64, hi);
-  if ((lo >> 48n) !== 0xd000n || (hi >> 63n) !== 1n) return;
+  const flags = lo >> 48n;
+  if ((flags !== 0xd000n && flags !== 0x1000n) || (hi >> 63n) !== 1n) return;
   const length = Number(BigInt.asUintN(48, lo));
   const address = Number(BigInt.asUintN(63, hi)) + 32;
-  if (length >= 16) return swiftASCIILiteral(r2, address, length);
+  if (length >= 16) {
+    return swiftUTF8Literal(r2, address, length, flags === 0xd000n);
+  }
 }
 
 export function swiftASCIILiteral(
@@ -27,16 +30,34 @@ export function swiftASCIILiteral(
   address: number,
   length: number,
 ) {
+  return swiftUTF8Literal(r2, address, length, true);
+}
+
+export function swiftUTF8Literal(
+  r2: Pick<Radare2Interface, "readReadOnlyBytes">,
+  address: number,
+  length: number,
+  ascii: boolean,
+) {
   if (
-    !Number.isSafeInteger(address) || !Number.isInteger(length) || length < 0 ||
+    !Number.isSafeInteger(address) || address <= 0 ||
+    !Number.isInteger(length) || length < 0 ||
     length > 1024
   ) return;
   const bytes = r2.readReadOnlyBytes?.(address, length + 1);
   if (
     !bytes || bytes.length !== length + 1 || bytes[length] !== 0 ||
-    bytes.some((b) => b < 0 || b > 127)
+    bytes.some((b) => !Number.isInteger(b) || b < 0 || b > (ascii ? 127 : 255))
   ) return;
-  return String.fromCharCode(...bytes.slice(0, length));
+  const data = bytes.slice(0, length);
+  if (ascii) return String.fromCharCode(...data);
+  try {
+    return decodeURIComponent(
+      data.map((b) => "%" + b.toString(16).padStart(2, "0")).join(""),
+    );
+  } catch {
+    return;
+  }
 }
 
 const initializer =
