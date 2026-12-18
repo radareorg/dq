@@ -25,7 +25,7 @@ const classes = [
     classname: "A.Mode",
     lang: "swift",
     attr: ["enum"],
-    fields: [{ name: "red" }],
+    fields: [{ name: "red", addr: 0x2100 }],
   },
   {
     classname: "B.Mode",
@@ -89,6 +89,11 @@ function assert(name: string, ok: boolean): void {
 
 const client = new Radare2Client();
 const facts = client.getClassFacts();
+const red = facts.find((c) => c.name === "A.Mode")!.fields[0];
+assert(
+  "a field descriptor address is not a storage offset",
+  red.swiftRecord === 0x2100 && red.offset === undefined,
+);
 assert(
   "a Swift case named isa keeps its tag",
   swiftEnumCases(facts, "Cases.Valid")?.join() === "isa,last",

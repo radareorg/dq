@@ -2420,8 +2420,11 @@ export class Radare2Client implements Radare2Interface {
         if (swiftEnum && (existing || f.type === "?")) {
           fact.swiftEnumLayoutConflict = true;
         }
-        const entry: { name: string; type?: string; offset?: number } =
-          existing ?? { name: f.name };
+        const entry: CPlusPlusClassFact["fields"][number] = existing ??
+          { name: f.name };
+        if (swiftEnum && Number.isSafeInteger(f.addr) && f.addr >= 0) {
+          entry.swiftRecord = f.addr;
+        }
         if (!existing) {
           fact.fields.push(entry);
           fields.set(f.name, entry);

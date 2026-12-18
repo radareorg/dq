@@ -43,7 +43,13 @@ export interface CPlusPlusClassFact {
   swiftKind?: "struct" | "enum";
   /** Field merging would lose the declaration order of Swift enum tags. */
   swiftEnumLayoutConflict?: boolean;
-  fields: Array<{ name: string; type?: string; offset?: number }>;
+  fields: Array<{
+    name: string;
+    type?: string;
+    offset?: number;
+    /** Address of the reflection field record, distinct from a value offset. */
+    swiftRecord?: number;
+  }>;
   methods: CPlusPlusFunctionFact[];
   bases: CPlusPlusBaseFact[];
   vtables: CPlusPlusVTableFact[];
