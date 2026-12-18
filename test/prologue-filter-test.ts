@@ -41,6 +41,47 @@ function assert(name: string, ok: boolean): void {
 const filter = new PrologueEpilogueFilter();
 
 {
+  const at: [number, number] = [0x1000, 0x1004];
+  const ref = (name: string) => new VarRefExpr(at, name);
+  const seed = (name: string) =>
+    new AssignmentNode(at, ref(name), new ConstExpr(at, 3));
+  const update = (name: string) =>
+    new AssignmentNode(
+      at,
+      ref(name),
+      new BinaryExpr(at, BinaryOperator.And, ref(name), new ConstExpr(at, 7)),
+    );
+  const loop = new LoopNode(at, LoopType.ForIn);
+  loop.iterable = ref("collection");
+  const arm = new SwitchCase(at, 2, new BlockNode(at, []));
+  arm.whereCondition = ref("matches");
+  const statements = [
+    update("dead"),
+    update("key"),
+    seed("matches"),
+    new SwitchNode(at, ref("key"), [arm]),
+    seed("start"),
+    seed("step"),
+    new LoopNode(
+      at,
+      LoopType.For,
+      new AssignmentNode(at, ref("i"), ref("start")),
+      ref("condition"),
+      new AssignmentNode(at, ref("i"), ref("step")),
+    ),
+    seed("collection"),
+    loop,
+  ];
+  const expected = statements.slice(1);
+  filter.eliminateDeadCode(statements);
+  assert(
+    "reads in switch and loop headers keep their producers live",
+    statements.length === expected.length &&
+      statements.every((n, i) => n === expected[i]),
+  );
+}
+
+{
   const range: [number, number] = [0x1000, 0x1004];
   const call = new CallExpr(range, "print_value", []);
   const statements: AstNode[] = [

@@ -2661,17 +2661,23 @@ export class PrologueEpilogueFilter {
 
   /** Reads of a statement, not descending into nested statement lists. */
   private collectShallowReads(node: AstNode, out: Set<string>): void {
-    if (
-      node.kind === AstKind.If || node.kind === AstKind.Loop ||
-      node.kind === AstKind.Switch || node.kind === AstKind.Try
-    ) {
-      // Only the condition/header reads belong to this level; bodies are
-      // visited by forEachStatementList.
-      const cond = (node as any).condition;
-      if (cond) this.collectReadNames(cond, out);
-      return;
+    // forEachStatementList visits the bodies, but selectors and pattern
+    // guards are evaluated outside those lists.
+    if (node instanceof SwitchNode) {
+      this.collectReadNames(node.expr, out);
+      for (const arm of node.cases) {
+        this.collectReadNames(arm.whereCondition, out);
+      }
+    } else if (node instanceof LoopNode) {
+      this.collectReadNames(node.init, out);
+      this.collectReadNames(node.condition, out);
+      this.collectReadNames(node.iter, out);
+      this.collectReadNames(node.iterable, out);
+    } else if (node instanceof IfNode) {
+      this.collectReadNames(node.condition, out);
+    } else if (!(node instanceof TryNode)) {
+      this.collectReadNames(node, out);
     }
-    this.collectReadNames(node, out);
   }
 
   /**
