@@ -37,6 +37,7 @@ export interface GoType {
   kind: GoKind;
   runtimeAddress?: number;
   element?: GoType;
+  key?: GoType;
   fields?: Array<{ name: string; offset: number; type: GoType }>;
 }
 export interface GoSignature {
@@ -148,6 +149,7 @@ export function parseGoDebugInfo(
     0x4c,
     0x73,
     0x2900,
+    0x2901,
     0x2902,
     0x2904,
   ]);
@@ -341,7 +343,12 @@ export function parseGoDebugInfo(
       type.size ||= 8;
       type.element = target;
     }
-    if (die.tag === 0x01 || type.kind === 23) {
+    // Channel and map typedefs point at runtime storage. Their source types
+    // are separate DW_AT_go_key and DW_AT_go_elem references.
+    if (type.kind === GoKind.Map || type.kind === GoKind.Chan) {
+      type.element = resolve(die.attrs.get(0x2902));
+      if (type.kind === GoKind.Map) type.key = resolve(die.attrs.get(0x2901));
+    } else if (die.tag === 0x01 || type.kind === GoKind.Slice) {
       type.element = resolve(die.attrs.get(0x2902) ?? reference);
     }
     if (die.tag === 0x13 && type.kind === 25) {

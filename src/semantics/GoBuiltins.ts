@@ -1,0 +1,295 @@
+import {
+  ArrayAccessExpr,
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+  FunctionNode,
+  IfNode,
+  ReturnNode,
+  TupleAssignmentNode,
+  TupleExpr,
+  VariableDeclNode,
+  VarRefExpr,
+} from "../ast/HighLevelAST.ts";
+import type { FunctionCFG, InstructionInfo } from "../r2/RadareInterface.ts";
+import { TypeKind } from "../ir/IRTypes.ts";
+import type { GoFunctionFact } from "./Go.ts";
+import { GoKind, type GoSignature, type GoType } from "./GoMetadata.ts";
+import { goIdentifier } from "./GoTypes.ts";
+
+export type GoBuiltin =
+  | "len"
+  | "cap"
+  | "close"
+  | "send"
+  | "receive"
+  | "offer"
+  | "lookup"
+  | "delete"
+  | "clear";
+
+function sameType(a?: GoType, b?: GoType) {
+  return !!a && !!b && a.kind === b.kind && a.name === b.name &&
+    a.size === b.size;
+}
+
+function word(type?: GoType) {
+  return type?.size === 8 && type.kind >= GoKind.Int &&
+    type.kind <= GoKind.Uintptr;
+}
+
+const code = (i: InstructionInfo) => i.opcode ?? "";
+const meaningful = (i: InstructionInfo) => !/^nop\b/.test(code(i));
+
+/** Check both ends of a small ABIInternal frame after the stack retry has been removed. */
+function frame(ops: string[]) {
+  const arm = /^str x30, \[sp, -(0x[\da-f]+|\d+)\]!$/.exec(ops[0]);
+  if (
+    arm && ops[1] === "stur x29, [sp, -8]" && ops[2] === "sub x29, sp, 8" &&
+    Number(arm[1]) >= 16
+  ) {
+    return {
+      arm: true,
+      size: Number(arm[1]),
+      restore: ["ldur x29, [sp, -8]", `ldr x30, [sp], ${arm[1]}`, "ret"],
+    };
+  }
+  const x86 = /^sub rsp, (0x[\da-f]+|\d+)$/.exec(ops[2]);
+  if (
+    x86 && ops[0] === "push rbp" && ops[1] === "mov rbp, rsp" &&
+    Number(x86[1]) >= 8
+  ) {
+    return {
+      arm: false,
+      size: Number(x86[1]),
+      restore: [`add rsp, ${x86[1]}`, "pop rbp", "ret"],
+    };
+  }
+}
+function exact(actual: string[], ...expected: string[]) {
+  return actual.length === expected.length &&
+    actual.every((s, i) => s === expected[i]);
+}
+
+/** A type descriptor must match the specific map, including the key and element. */
+function mapSetup(
+  ops: InstructionInfo[],
+  arm: boolean,
+  map: GoType,
+  keyed: boolean,
+) {
+  if (!map.runtimeAddress) return false;
+  const moves = arm
+    ? ["mov x2, x1", "mov x1, x0"]
+    : ["mov rcx, rbx", "mov rbx, rax"];
+  const setup = moves.slice(keyed ? 0 : 1);
+  if (!exact(ops.slice(0, setup.length).map(code), ...setup)) return false;
+  const addr = ops.slice(setup.length);
+  if (!arm) {
+    return addr.length === 1 &&
+      /^lea rax, \[rip [+-] (?:0x[\da-f]+|\d+)\]$/.test(code(addr[0])) &&
+      addr[0].ptr === map.runtimeAddress;
+  }
+  if (addr.length !== 2) return false;
+  const page = /^adrp x0, (0x[\da-f]+)$/.exec(code(addr[0]));
+  const offset = /^add x0, x0, (0x[\da-f]+|\d+)$/.exec(code(addr[1]));
+  return !!page && !!offset &&
+    Number(page[1]) + Number(offset[1]) === map.runtimeAddress;
+}
+
+/** Require one verified runtime operation and account for every other instruction. */
+export function identifyGoBuiltin(
+  cfg: FunctionCFG,
+  entry: number,
+  sig: GoSignature,
+  at: (addr: number) => GoFunctionFact | undefined,
+): GoBuiltin | undefined {
+  const params = sig.parameters, results = sig.results;
+  const container = params[0]?.type;
+  if (
+    !container || ![GoKind.Map, GoKind.Chan].includes(container.kind) ||
+    container.size !== 8 ||
+    params.length > 2 || results.length > 2 || cfg.blocks.length > 4 ||
+    cfg.exceptionHandlers?.length
+  ) return;
+  const head = cfg.blocks.find((b) => b.addr === entry);
+  if (!head) return;
+  const split = !head.ops.length && head.succs.length === 1;
+  const body = split ? cfg.blocks.find((b) => b.addr === head.succs[0]) : head;
+  if (!body || body === head && split) return;
+  const ops = body.ops.filter(meaningful), text = ops.map(code);
+  const stack = frame(text);
+  if (!stack) return;
+  const { arm, restore } = stack;
+  const index = text.findIndex((op) => op.startsWith(arm ? "bl " : "call "));
+  const dest = ops[index]?.jump;
+  if (index < 3 || dest === undefined) return;
+  const target = at(dest);
+  if (!target || target.abi === "abi0" || target.addr !== dest) {
+    return;
+  }
+  const name = target.name, before = ops.slice(3, index);
+  const after = text.slice(index + 1);
+  const select = name === "runtime.selectnbsend";
+  if (cfg.blocks.length !== Number(split) + (select ? 3 : 1)) return;
+  if (!select && (body.succs.length || !exact(after.slice(-3), ...restore))) {
+    return;
+  }
+  const tail = after.slice(0, -3);
+  const element = container.element, arg = params[1]?.type;
+  if (!element) return;
+  const pair = results.length === 2 && results[1].kind === GoKind.Bool &&
+    results[1].name === "bool";
+  if (container.kind === GoKind.Map) {
+    const key = container.key;
+    if (
+      !key || container.name !== `map[${key.name}]${element.name}` ||
+      !mapSetup(before, arm, container, !!arg)
+    ) return;
+    if (!arg) {
+      return name === "runtime.mapclear" && !results.length && !tail.length
+        ? "clear"
+        : undefined;
+    }
+    if (!word(key) || !sameType(arg, key)) return;
+    if (
+      name === "runtime.mapdelete_fast64" && !results.length && !tail.length
+    ) return "delete";
+    if (
+      name ===
+        (pair ? "runtime.mapaccess2_fast64" : "runtime.mapaccess1_fast64") &&
+      results.length === (pair ? 2 : 1) && word(element) &&
+      sameType(element, results[0]) &&
+      exact(tail, arm ? "ldr x0, [x0]" : "mov rax, qword [rax]")
+    ) return "lookup";
+    return;
+  }
+  const direction = /^(chan<-|<-chan|chan) (.+)$/.exec(container.name);
+  if (!direction || direction[2] !== element.name) return;
+  if (!arg && !before.length && !tail.length) {
+    if (
+      name === "runtime.closechan" && direction[1] !== "<-chan" &&
+      !results.length
+    ) return "close";
+    if (
+      results.length === 1 && results[0].kind === GoKind.Int &&
+      results[0].name === "int"
+    ) {
+      if (name === "runtime.chanlen") return "len";
+      if (name === "runtime.chancap") return "cap";
+    }
+  }
+  if (!word(element) || !before.length) return;
+  // The slot the helper sees must be the one initialized or read by the wrapper.
+  const slot =
+    (arm
+      ? /^add x1, sp, (0x[\da-f]+|\d+)$/
+      : /^lea rbx, \[rsp \+ (0x[\da-f]+|\d+)\]$/).exec(code(before.at(-1)!));
+  if (!slot || Number(slot[1]) % 8 || Number(slot[1]) < (arm ? 8 : 0)) return;
+  const address = arm ? `[sp, ${slot[1]}]` : `qword [rsp + ${slot[1]}]`;
+  const store = before.slice(0, -1).map(code);
+  if (arg) {
+    // A spill in the caller's second home slot follows the saved LR or the pushed PC and BP.
+    const offset = Number(slot[1]);
+    if (
+      direction[1] === "<-chan" || !sameType(element, arg) ||
+      !(offset + 8 <= stack.size || offset === stack.size + (arm ? 16 : 24)) ||
+      !exact(store, arm ? `str x1, ${address}` : `mov ${address}, rbx`)
+    ) return;
+    if (name === "runtime.chansend1" && !results.length && !tail.length) {
+      return "send";
+    }
+    if (
+      !select || results.length !== 1 || results[0].kind !== GoKind.Bool ||
+      body.succs.length !== 2 || body.jump === undefined ||
+      body.fail === undefined ||
+      !body.succs.includes(body.jump) || !body.succs.includes(body.fail) ||
+      !(arm
+        ? after.length === 1 && after[0].startsWith("tbz w0, 0, ")
+        : after.length === 2 && after[0] === "test al, al" &&
+          after[1].startsWith("je "))
+    ) return;
+    const returns = (addr: number | undefined, value: string) => {
+      const block = cfg.blocks.find((b) => b.addr === addr);
+      return block && !block.succs.length &&
+        exact(block.ops.filter(meaningful).map(code), value, ...restore);
+    };
+    if (
+      returns(body.fail, arm ? "orr x0, xzr, 1" : "mov eax, 1") &&
+      returns(body.jump, arm ? "mov x0, xzr" : "xor eax, eax")
+    ) return "offer";
+    return;
+  }
+  if (
+    direction[1] === "chan<-" || Number(slot[1]) + 8 > stack.size ||
+    !sameType(results[0], element) ||
+    store.length &&
+      !exact(store, arm ? `str xzr, ${address}` : `mov ${address}, 0`)
+  ) return;
+  if (
+    name === "runtime.chanrecv1" && results.length === 1 &&
+    exact(tail, arm ? `ldr x0, ${address}` : `mov rax, ${address}`)
+  ) return "receive";
+  if (
+    name === "runtime.chanrecv2" && pair &&
+    (arm
+      ? exact(tail, `ldr x2, ${address}`, "mov x1, x0", "mov x0, x2")
+      : exact(tail, `mov rcx, ${address}`, "mov ebx, eax", "mov rax, rcx"))
+  ) return "receive";
+}
+
+/** Build ordinary calls, indexing, and comma-ok assignments with one evaluation. */
+export function applyGoBuiltin(
+  fn: FunctionNode,
+  sig: GoSignature,
+  op: GoBuiltin,
+) {
+  const range = fn.addrRange;
+  const args = sig.parameters.map((p) =>
+    new VarRefExpr(range, p.name, { name: p.type.name })
+  );
+  const shadows = new Set(args.map((a) => goIdentifier(a.name)));
+  if (shadows.size !== args.length || shadows.has(op)) return;
+  fn.signature.parameters = sig.parameters.map((p) => ({
+    name: p.name,
+    type: { name: p.type.name },
+  }));
+  fn.signature.returnTypes = sig.results.map((t) => ({
+    kind: TypeKind.Primitive,
+    size: t.size * 8,
+    name: t.name,
+  }));
+  if (sig.results.length) fn.signature.returnType = fn.signature.returnTypes[0];
+  const call = new CallExpr(range, op, args, fn.signature.returnType);
+  if (op === "send") call.callKind = "go-send";
+  if (op === "receive") call.callKind = "go-receive";
+  if (op === "offer") {
+    call.callKind = "go-select-send";
+    const branch = (n: number) =>
+      new BlockNode(range, [new ReturnNode(range, new ConstExpr(range, n))]);
+    fn.body.statements = [new IfNode(range, call, branch(1), branch(0))];
+    return;
+  }
+  const expr = op === "lookup"
+    ? new ArrayAccessExpr(range, args[0], args[1], fn.signature.returnType)
+    : call;
+  if (sig.results.length === 2) {
+    const vars = sig.results.map((t, i) => {
+      let name = i ? "ok" : "value";
+      while (shadows.has(name)) name += "_";
+      return new VarRefExpr(range, name, { name: t.name });
+    });
+    fn.body.statements = [
+      ...vars.map((v) => new VariableDeclNode(range, v.name, v.typeInfo!)),
+      new TupleAssignmentNode(range, vars, expr),
+      new ReturnNode(range, new TupleExpr(range, [...vars])),
+    ];
+  } else {
+    fn.body.statements = [
+      sig.results.length
+        ? new ReturnNode(range, expr)
+        : new ExprStmtNode(range, expr),
+    ];
+  }
+}

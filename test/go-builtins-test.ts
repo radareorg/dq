@@ -1,0 +1,95 @@
+import { identifyGoBuiltin } from "../src/semantics/GoBuiltins.ts";
+import { goSlots } from "../src/semantics/GoABI.ts";
+import { GoKind, type GoType } from "../src/semantics/GoMetadata.ts";
+import { goSourceType } from "../src/semantics/GoTypes.ts";
+
+const int = { name: "int", kind: GoKind.Int, size: 8 };
+const bool = { name: "bool", kind: GoKind.Bool, size: 1 };
+const input = { name: "<-chan int", kind: GoKind.Chan, size: 8, element: int };
+const output = { ...input, name: "chan<- int" };
+const map = {
+  name: "map[int]int",
+  kind: GoKind.Map,
+  size: 8,
+  element: int,
+  key: int,
+  runtimeAddress: 0x1234,
+};
+for (const t of [input, output, map]) {
+  if (
+    goSourceType(t.name) !== t.name || goSlots(t)?.length !== 1 ||
+    goSlots({ ...t, size: 4 })
+  ) throw new Error(t.name);
+}
+function detect(
+  name: string,
+  types: GoType[],
+  results: GoType[],
+  before: string[],
+  after: string[],
+  abi?: "abi0",
+) {
+  const ops = [
+    "str x30, [sp, -0x30]!",
+    "stur x29, [sp, -8]",
+    "sub x29, sp, 8",
+    ...before,
+    "bl 0x2000",
+    ...after,
+    "ldur x29, [sp, -8]",
+    "ldr x30, [sp], 0x30",
+    "ret",
+  ].map((opcode, i) => ({
+    addr: 0x1000 + i * 4,
+    opcode,
+    jump: opcode.startsWith("bl ") ? 0x2000 : undefined,
+  }));
+  return identifyGoBuiltin(
+    { blocks: [{ addr: 0x1000, succs: [], ops }] },
+    0x1000,
+    {
+      name: "main.other",
+      parameters: types.map((type, i) => ({ name: "p" + i, type })),
+      results,
+    },
+    (addr) => ({ addr, name, abi }),
+  );
+}
+const slot = ["add x1, sp, 0x20"];
+const pair = ["ldr x2, [sp, 0x20]", "mov x1, x0", "mov x0, x2"];
+const send = ["str x1, [sp, 0x20]", ...slot];
+if (
+  detect("runtime.chanrecv2", [input], [int, bool], slot, pair) !== "receive" ||
+  detect("runtime.chansend1", [output, int], [], send, []) !== "send"
+) throw new Error("channel operations");
+if (
+  detect("runtime.chanrecv2", [output], [int, bool], slot, pair) ||
+  detect("runtime.chanrecv2", [input], [int, bool], slot, [
+    "ldr x2, [sp, 0x18]",
+    ...pair.slice(1),
+  ]) ||
+  detect("runtime.chanrecv2", [input], [int, bool], slot, pair.slice(1)) ||
+  detect("runtime.chanrecv2", [input], [int, int], slot, pair) ||
+  detect("runtime.chansend1", [input, int], [], send, []) ||
+  detect("runtime.chansend1", [output, int], [], send, ["str x0, [x2]"]) ||
+  detect("runtime.chansend1", [output, int], [], send, [], "abi0") ||
+  detect("other.chansend1", [output, int], [], send, []) ||
+  detect("runtime.closechan", [input], [], [], [])
+) throw new Error("unproven channel operation");
+const setup = [
+  "mov x2, x1",
+  "mov x1, x0",
+  "adrp x0, 0x1000",
+  "add x0, x0, 0x234",
+];
+const lookup = (t: GoType, setupOps = setup) =>
+  detect("runtime.mapaccess2_fast64", [t, int], [int, bool], setupOps, [
+    "ldr x0, [x0]",
+  ]);
+if (
+  lookup(map) !== "lookup" || lookup({ ...map, runtimeAddress: 0x1235 }) ||
+  lookup({ ...map, key: bool }) || lookup(map, setup.slice(1))
+) throw new Error("map handle, key and descriptor must all agree");
+console.log(
+  "PASS Go channel direction, payload slots, map descriptors and runtime identity",
+);

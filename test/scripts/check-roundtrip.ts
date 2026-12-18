@@ -1014,6 +1014,13 @@ if (languages.includes("go")) {
         driver: "main.go",
       },
       {
+        name: "channels",
+        file: `${fixtures}/channels.go`,
+        targets:
+          "main.Send main.Receive main.Poll main.Finish main.Pending main.Room main.Offer main.Lookup main.Read main.Remove main.Wipe",
+        driver: "channels-main.go",
+      },
+      {
         name: "aggregate",
         file: `${fixtures}/aggregate.go`,
         // Only wipe needs unsafe. Its import must precede pairOf.

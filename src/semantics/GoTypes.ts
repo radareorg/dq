@@ -72,6 +72,10 @@ export function goSourceType(raw?: string): string {
     /^(?:bool|string|byte|rune|int|uint|uintptr|u?int(?:8|16|32|64)|float(?:32|64)|complex(?:64|128)|any|error)$/
       .test(name)
   ) return name;
+  const channel = /^(chan<-|<-chan|chan) (.+)$/.exec(name);
+  if (channel) return channel[1] + " " + goSourceType(channel[2]);
+  const map = /^map\[([\w.*]+)\](.+)$/.exec(name);
+  if (map) return `map[${goSourceType(map[1])}]${goSourceType(map[2])}`;
   if (name.startsWith("[]")) return "[]" + goSourceType(name.slice(2));
   const array = /^\[(\d+)\](.+)$/.exec(name);
   if (array) return `[${array[1]}]${goSourceType(array[2])}`;

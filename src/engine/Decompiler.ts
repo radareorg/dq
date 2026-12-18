@@ -34,6 +34,7 @@ import {
 } from "../semantics/SwiftABI.ts";
 import { isJNIType, jniPrototype, jniTypeInfo } from "../semantics/JNI.ts";
 import { recoverValaSemantics } from "../semantics/Vala.ts";
+import { applyGoBuiltin } from "../semantics/GoBuiltins.ts";
 import { recoverRustLeaf } from "../semantics/RustLeaf.ts";
 import { recoverRustLoopCopies } from "../semantics/Rust.ts";
 import {
@@ -485,6 +486,9 @@ function transformFunction(
   if (lang === "go" && r2Client.getGoFunctionAt?.(irFn.addr)) {
     recoverGoRuntime(astFn, r2Client);
     finishGoValues(astFn, irFn, arch);
+    if (!hooks?.ast && !hooks?.ir && irFn.goBuiltin && irFn.goSignature) {
+      applyGoBuiltin(astFn, irFn.goSignature, irFn.goBuiltin);
+    }
   }
   let valaBindings: ValaBindings | undefined;
   if (lang === "vala") {

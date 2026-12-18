@@ -5,6 +5,7 @@ import { arm64ScalarFloatEsil } from "../semantics/Arm64FloatEsil.ts";
 import { recoverArm64ObjectiveC } from "../semantics/Arm64ObjectiveC.ts";
 import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
+import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
 import { registerInputs } from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
@@ -369,6 +370,17 @@ export class IRBuilder {
         (a) => this.r2.getGoFunctionAt?.(a),
       )
       : inputCfg;
+    if (
+      this.sourceLanguage === "go" && fn.goSignature &&
+      go?.name === fn.goSignature.name
+    ) {
+      fn.goBuiltin = identifyGoBuiltin(
+        rawCfg,
+        addr,
+        fn.goSignature,
+        (target) => this.r2.getGoFunctionAt?.(target),
+      );
+    }
     if (
       go && !fn.returnType &&
       goReturnsVoid(

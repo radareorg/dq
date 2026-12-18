@@ -229,6 +229,16 @@ export class GoCodeGenerator implements CodeGenerator {
         })`;
       case AstKind.If: {
         const n = node as IfNode;
+        if (
+          n.condition instanceof CallExpr &&
+          n.condition.callKind === "go-select-send" && n.elseBlock
+        ) {
+          return `${pad}select {\n${pad}case ${
+            this.generateExpression(n.condition)
+          }:\n${this.generateBlock(n.thenBlock, level + 1)}${pad}default:\n${
+            this.generateBlock(n.elseBlock, level + 1)
+          }${pad}}`;
+        }
         return `${pad}if ${this.condition(n.condition as ExprNode)} {\n${
           this.generateBlock(n.thenBlock, level + 1)
         }${pad}}${
@@ -499,6 +509,17 @@ export class GoCodeGenerator implements CodeGenerator {
       }
       case AstKind.Call: {
         const n = node as CallExpr;
+        if (n.callKind === "go-receive" && n.args.length === 1) {
+          return "<-" + this.generateExpression(n.args[0]);
+        }
+        if (
+          (n.callKind === "go-send" || n.callKind === "go-select-send") &&
+          n.args.length === 2
+        ) {
+          return `${this.generateExpression(n.args[0])} <- ${
+            this.generateExpression(n.args[1])
+          }`;
+        }
         if (n.func === "__go_reslice" && n.args.length === 2) {
           return `${this.generateExpression(n.args[0])}[:${
             this.generateExpression(n.args[1])

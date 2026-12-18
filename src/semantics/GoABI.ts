@@ -40,6 +40,9 @@ export function goSlots(
   if (!type.size) {
     return [GoKind.Struct, GoKind.Array].includes(type.kind) ? [] : undefined;
   }
+  if (type.kind === GoKind.Chan || type.kind === GoKind.Map) {
+    return type.size === 8 ? [{ type, path, offset }] : undefined;
+  }
   if ([GoKind.Interface, GoKind.Slice, GoKind.String].includes(type.kind)) {
     const words = type.kind === GoKind.Slice ? 3 : 2;
     if (type.size !== words * 8) return undefined;

@@ -593,6 +593,7 @@ export class IRFunction {
   swiftResume?: "await" | "suspend";
   sourceRegisters?: ReadonlyMap<number, ReadonlyMap<string, ExprNode>>;
   goSignature?: GoSignature;
+  goBuiltin?: import("../semantics/GoBuiltins.ts").GoBuiltin;
   /** Evidence about analysis boundaries or lifting that should reach the reader. */
   diagnostics: string[] = [];
   basicBlocks: Map<Addr, IRBasicBlock> = new Map();
