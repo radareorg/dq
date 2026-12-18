@@ -7,6 +7,7 @@ import {
   op,
   render,
   ret,
+  sparseBlocks,
   store,
 } from "../fixtures/swift-cfg.ts";
 import { GlobalConfig } from "../../src/utils/Config.ts";
@@ -69,6 +70,13 @@ export function swiftRegionProgram(): string {
     throw Error(loop.diagnostics.join("\n") + "\n" + loop.code);
   }
   names.push("alpha", "beta", "gamma", "other", "extra", "finish");
+  const sparse = [false, true].map((reverse, i) => {
+    const fn = render(sparseBlocks(reverse), "swift", "sparse" + i);
+    if (fn.diagnostics.length || !fn.code.includes("case 1, 128:")) {
+      throw Error(fn.code);
+    }
+    return fn.code;
+  });
   return `
 var x19 = 0, x21 = 0, x22 = 0
 var events = [String]()
@@ -86,6 +94,17 @@ func skip() -> Int64 { events.append("skip"); return Int64(x19 - events.count) }
 
 ${code}
 ${loop.code}
+${sparse.join("\n")}
+
+for key in [Int.min, -1, 0, 1, 2, 4, 5, 6, 38, 39, 40, 41, 127, 128, 129, Int.max] {
+    x19 = key
+    let expected = [1: "alpha", 128: "alpha", 5: "beta", 40: "gamma"][key] ?? "other"
+    for run in [sparse0, sparse1] {
+        events.removeAll()
+        run()
+        precondition(events == [expected, "finish"])
+    }
+}
 
 for n in [0, 1, 4] {
     for selector in 0..<3 {

@@ -112,3 +112,49 @@ export const call = (addr: number, name: string) => ({
   ...op(addr, "call", "bl sym.imp." + name),
   jump: 0x9000 + addr,
 });
+
+// A signed partition followed by sparse equality checks. One path reaches
+// the default through a direct branch, two keys share the same call.
+export function sparseBlocks(reverse = false, change = "") {
+  const [low, high, last, right] = reverse
+    ? [0x1080, 0x1060, 0x1040, 0x1020]
+    : [0x1020, 0x1040, 0x1060, 0x1080];
+  const test = (at: number, n: number, yes: number, no: number, cc = "eq") => {
+    const reg = at === high && change === "selector" ? "x21" : "x19";
+    const ops = [];
+    if (at === high && change === "call") ops.push(call(at, "effect"));
+    if (at === high && change === "overwrite") {
+      ops.push(op(at, "mov", "mov x19, x21", "x21,x19,="));
+    }
+    const cmp = at + 4 * ops.length;
+    const cond = cc === "gt" ? "vf,nf,^,!,zf,!,&" : cc === "ne" ? "zf,!" : "zf";
+    ops.push(
+      op(
+        cmp,
+        "cmp",
+        "cmp " + reg + ", " + n,
+        n + "," + reg + ",==,$z,zf,:=,64,$b,!,cf,:=",
+      ),
+      op(
+        cmp + 4,
+        "cjmp",
+        "b." + cc + " 0x" + yes.toString(16),
+        cond + ",?{," + yes + ",pc,:=,}",
+      ),
+    );
+    return block(ops, yes, no);
+  };
+  return [
+    test(0x1000, 39, high, low, "gt"),
+    test(low, 1, 0x1100, last),
+    test(last, 5, 0x1140, 0x1110, "ne"),
+    test(high, 40, 0x1120, right),
+    test(right, 128, 0x1100, 0x10a0),
+    block([op(0x10a0, "jmp", "b 0x1140", "0x1140,pc,:=")], 0x1140),
+    block([call(0x1100, "alpha")], 0x1150),
+    block([call(0x1110, "beta")], 0x1150),
+    block([call(0x1120, "gamma")], 0x1150),
+    block([call(0x1140, "other")], 0x1150),
+    block([call(0x1150, "finish"), ret(0x1154)]),
+  ];
+}

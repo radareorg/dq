@@ -1,4 +1,5 @@
 import type { SwitchFact } from "../analysis/FunctionFacts.ts";
+import type { SwiftDecisionTree } from "../analysis/SwiftDecisionTree.ts";
 import {
   switchCases,
   switchGroups,
@@ -8,6 +9,7 @@ import {
 import { dagPostdominators } from "../analysis/Postdominators.ts";
 import { negateExpression } from "../ast/Condition.ts";
 import {
+  AssignmentNode,
   AstNode,
   BlockNode,
   BreakNode,
@@ -24,12 +26,14 @@ import {
   SwitchCase,
   SwitchNode,
   VariableDeclNode,
+  VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { type IRBasicBlock, IROpcode } from "../ir/IR.ts";
 import {
   isFunctionExit,
   someAst,
   statementTerminates,
+  variableReadNames,
   walkAst,
 } from "../ast/AstTraversal.ts";
 
@@ -380,6 +384,7 @@ export function structureLoopRegions(
   loops: readonly { header: number; blocks: Set<number> }[],
   switches: readonly SwitchFact[] = [],
   ctx?: SwitchSynthContext,
+  decisions: readonly SwiftDecisionTree[] = [],
 ): AstNode[] | undefined {
   if (blocks.size > 64 || loops.length > 8) return;
   const graph: Graph = new Map();
@@ -388,6 +393,34 @@ export function structureLoopRegions(
     const region = readRegion(b, stmts, facts.get(b), ctx);
     if (!region) return;
     graph.set(b.addr, region);
+  }
+  const flag = /^(?:vf|nf|cf|zf)$/;
+  const liveFlags = decisions.length &&
+    [...blocks.values()].some((stmts) =>
+      [...variableReadNames(stmts)].some((name) => flag.test(name))
+    );
+  for (const { root, register, tests, cases, fallback } of decisions) {
+    // Redirect only the root. A shared subtree can still have other entries.
+    if (
+      liveFlags || [...tests].some((b) =>
+        graph.get(b.addr)!.body.some((s) =>
+          !(
+            s instanceof AssignmentNode && s.target instanceof VarRefExpr &&
+            flag.test(s.target.name) && !someAst(s.value, (n) =>
+              n instanceof CallExpr)
+          )
+        )
+      )
+    ) continue;
+    graph.set(root.addr, {
+      body: [],
+      edges: [...cases.keys(), fallback],
+      dispatch: {
+        addr: root.addr,
+        selector: new VarRefExpr([root.addr, root.endAddr], register),
+        labels: [...cases.values(), ["default"]],
+      },
+    });
   }
   // A trap-only side exit cannot rejoin. Emit its guard in the predecessor
   // before computing postdominators so both normal paths can still share a

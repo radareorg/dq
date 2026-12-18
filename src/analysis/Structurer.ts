@@ -17,6 +17,7 @@ import {
   structureLoopRegions,
 } from "../structurer/LoopRegions.ts";
 import { swiftCallableType } from "../semantics/SwiftFunctionTypes.ts";
+import { swiftDecisionTrees } from "./SwiftDecisionTree.ts";
 import {
   swiftIndirectResultRegister,
   swiftParameterParts,
@@ -422,7 +423,9 @@ export class Structurer {
 
     // Keep case-local diamonds intact until their enclosing switch is
     // structured. The later AST pass can fold branch assignments safely.
-    const swiftSwitches = swift && functionFacts.switches.length > 0;
+    const decisions = swift ? swiftDecisionTrees(blocks) : [];
+    const swiftSwitches = swift &&
+      (functionFacts.switches.length > 0 || decisions.length > 0);
     const ternaryDecls = swiftSwitches
       ? []
       : this.ternarySynthesizer.synthesizeFromSlots(
@@ -562,6 +565,7 @@ export class Structurer {
         loops ?? [],
         functionFacts.switches,
         switchContext,
+        decisions,
       );
     if (regions) {
       fnNode.body.statements = [

@@ -5,6 +5,7 @@ import {
   op,
   render,
   ret,
+  sparseBlocks,
   store,
 } from "./fixtures/swift-cfg.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
@@ -26,6 +27,33 @@ function expectBody(
     compact(code) !== compact("func probe() { " + body + " }")
   ) {
     throw Error(diagnostics.join("\n") + "\n" + code);
+  }
+}
+
+for (const reverse of [false, true]) {
+  const { code, diagnostics } = render(sparseBlocks(reverse));
+  expectBody(
+    code,
+    diagnostics,
+    `
+    switch x19 {
+      case 1, 128: alpha()
+      case 5: beta()
+      case 40 /* '(' */: gamma()
+      default: other()
+    }
+    finish()
+    return
+  `,
+  );
+  for (const change of ["selector", "call", "overwrite"]) {
+    const changed = render(sparseBlocks(reverse, change)).code;
+    if (
+      changed.includes("switch ") ||
+      change === "call" && changed.match(/effect\(\)/g)?.length !== 1 ||
+      change === "selector" && !changed.includes("x21") ||
+      change === "overwrite" && !changed.includes("x21")
+    ) throw Error(changed);
   }
 }
 
