@@ -10,6 +10,7 @@ import {
   type SwiftPatternField,
   SwitchCase,
   SwitchNode,
+  type VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { variableReadNames } from "../ast/AstTraversal.ts";
@@ -28,6 +29,7 @@ import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftDirectCall, swiftDirectTarget } from "./SwiftDirectCalls.ts";
 import { swiftDirectScalar } from "./SwiftDirectResults.ts";
 import { type PayloadArm, swiftPayloadLayout } from "./SwiftPayloadLayout.ts";
+import { traceSwiftBox } from "./SwiftRecursiveSwitch.ts";
 
 type Host = Pick<
   Radare2Interface,
@@ -41,6 +43,7 @@ type Values = Map<string, ExprNode>;
 interface Exit {
   result: ReturnNode;
   guard?: ExprNode;
+  setup?: VariableDeclNode[];
 }
 
 const int = new TypeInfo("Int", 64);
@@ -55,12 +58,11 @@ function terminal(
   if (i.isReturn() && i.mnemonic === "ret" && !i.operands.length) {
     return swiftDirectScalar(values.get("x0"), "Int");
   }
-  if (i.opcode !== IROpcode.Jmp || i.mnemonic !== "b") return;
   const target = swiftDirectTarget(fn, i, host);
   if (
     !target || target.info.path[0] !== module ||
     target.info.resultNominal?.name !== "Swift.Int" ||
-    /^(?:input|value[1-3]?)$/.test(target.info.path[1]) ||
+    /^(?:input|value[1-3]?|child[12]?|part\d+)$/.test(target.info.path[1]) ||
     target.info.params.length > 8 ||
     !target.info.params.every((_, j) =>
       target.info.paramNominals?.[j]?.name === "Swift.Int"
@@ -211,8 +213,9 @@ export function recoverSwiftPayloadSwitch(
     facts,
     (addr, size) => host.readHex!(addr, size),
   );
-  if (!layout || layout.boxMode) return;
-  for (let i = 0; i <= layout.words; i++) {
+  if (!layout) return;
+  const packed = layout.boxMode === "packed";
+  for (let i = 0; i <= (packed ? 0 : layout.words); i++) {
     if (cc.args[i] !== "x" + i) return;
   }
   for (const block of fn.basicBlocks.values()) {
@@ -231,17 +234,34 @@ export function recoverSwiftPayloadSwitch(
   const tables = new Map<number, DataView>();
   const cases: SwitchCase[] = [];
   for (const arm of layout.arms) {
-    const paths = trace(
-      fn,
-      info.path[0],
-      host,
-      layout.words,
-      arm,
-      reached,
-      tested,
-      tables,
-    );
+    const paths: Exit[] | undefined = layout.boxMode
+      ? traceSwiftBox(
+        fn,
+        info,
+        layout,
+        arm,
+        reached,
+        tested,
+        (i, values) => terminal(fn, i, values, info.path[0], host),
+      )
+      : trace(
+        fn,
+        info.path[0],
+        host,
+        layout.words,
+        arm,
+        reached,
+        tested,
+        tables,
+      );
     if (!paths) {
+      if (layout.boxMode && tested.size) {
+        fn.diagnostics.push(
+          `/* reflow: incomplete Swift box projection at 0x${
+            fn.addr.toString(16)
+          } */`,
+        );
+      }
       if (arm.empty && tested.size) {
         fn.diagnostics.push(
           `/* reflow: unknown Swift empty-case discriminator at 0x${
@@ -251,16 +271,17 @@ export function recoverSwiftPayloadSwitch(
       }
       return;
     }
-    for (const { result, guard } of paths) {
+    for (const { result, guard, setup = [] } of paths) {
       const range = result.addrRange;
+      const statements = [...setup, result];
       const item = new SwitchCase(
         range,
         "." + arm.pattern.name,
-        new BlockNode(range, [result]),
+        new BlockNode(range, statements),
       );
       item.swiftPattern = bind(
         arm.pattern,
-        variableReadNames(guard ? [guard, result] : [result]),
+        variableReadNames(guard ? [guard, ...statements] : statements),
       );
       item.whereCondition = guard;
       item.tagValue = arm.tag;
@@ -274,7 +295,10 @@ export function recoverSwiftPayloadSwitch(
   ) return;
   return (ast) => {
     const range = ast.body.addrRange;
-    const argType = new TypeInfo(info.params[0], layout.words * 64 + 8);
+    const argType = new TypeInfo(
+      info.params[0],
+      packed ? 64 : layout.words * 64 + 8,
+    );
     const selector = new VarRefExpr(range, "input", argType);
     ast.signature.parameters = [{
       name: "input",

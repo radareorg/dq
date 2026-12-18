@@ -1,0 +1,73 @@
+import {
+  IRConstant,
+  type IRInstruction,
+  IRMemoryRef,
+  IRRegister,
+} from "../ir/IR.ts";
+
+// Only elide the contiguous save area when every pair, including FP/LR,
+// is restored to the same registers from the same SP-relative slot.
+function pair(i: IRInstruction, mode: number) {
+  const [a, b, m] = i.operands;
+  if (
+    !(a instanceof IRRegister && b instanceof IRRegister &&
+      m instanceof IRMemoryRef && m.base?.name === "sp") ||
+    m.index ||
+    !i.bytes || !/^[0-9a-f]{8}$/i.test(i.bytes) ||
+    ((parseInt(i.bytes.slice(4, 6), 16) >> 7) |
+        (parseInt(i.bytes.slice(6), 16) & 1) << 1) !== mode
+  ) return;
+  return { a: a.name, b: b.name, offset: m.offset };
+}
+
+export function swiftBoxFrame(ops: IRInstruction[]) {
+  const pairs: { a: string; b: string }[] = [];
+  const saved = new Set<string>();
+  let size = 0;
+  while (ops[pairs.length]?.mnemonic === "stp") {
+    const i = ops[pairs.length];
+    const p = pair(i, pairs.length ? 2 : 3);
+    if (
+      !p || i.operands.length !== 3 || p.a === p.b || saved.has(p.a) ||
+      saved.has(p.b)
+    ) return;
+    if (!pairs.length) size = -p.offset;
+    else if (p.offset !== pairs.length * 16) return;
+    const frame = p.a === "fp" && p.b === "lr";
+    if (!frame && ![p.a, p.b].every((n) => /^x(?:19|2[0-8])$/.test(n))) return;
+    pairs.push(p);
+    saved.add(p.a);
+    saved.add(p.b);
+    if (frame) break;
+  }
+  if (!saved.has("lr") || size !== 16 * pairs.length) return;
+  const setup = ops[pairs.length];
+  if (setup?.mnemonic !== "add" || setup.operands.length !== 3) return;
+  const [fp, sp, offset] = setup.operands;
+  if (
+    !(fp instanceof IRRegister && fp.name === "fp" &&
+      sp instanceof IRRegister && sp.name === "sp" &&
+      offset instanceof IRConstant && Number(offset.value) === size - 16)
+  ) return;
+  return {
+    saved,
+    start: pairs.length + 1,
+    restore(i: IRInstruction) {
+      if (i.mnemonic !== "ldp" || !pairs.length) return;
+      const n = pairs.length - 1, expected = pairs[n];
+      const p = pair(i, n === 0 ? 1 : 2);
+      if (
+        !p || p.offset !== n * 16 || expected.a !== p.a || expected.b !== p.b
+      ) return;
+      const post = i.operands[3];
+      if (
+        n
+          ? i.operands.length !== 3
+          : !(post instanceof IRConstant && Number(post.value) === size)
+      ) return;
+      saved.delete(p.a);
+      saved.delete(p.b);
+      return pairs.pop();
+    },
+  };
+}
