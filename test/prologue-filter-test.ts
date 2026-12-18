@@ -41,6 +41,61 @@ function assert(name: string, ok: boolean): void {
 const filter = new PrologueEpilogueFilter();
 
 {
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "top" }],
+    reg_info: ["top", "saved", "index"].map((name, i) => ({
+      name,
+      size: 32,
+      offset: i * 32,
+      type_str: "gpr",
+    })),
+  });
+  const cleanup = new PrologueEpilogueFilter(arch);
+  const range: [number, number] = [4, 8];
+  const top = new VarRefExpr(range, "top");
+  const adjust = new AssignmentNode(
+    range,
+    top,
+    new BinaryExpr(range, BinaryOperator.Sub, top, new ConstExpr(range, 4)),
+  );
+  const save = (address: VarRefExpr | BinaryExpr, mask = 0xfffffffc) =>
+    new AssignmentNode(
+      range,
+      new MemExpr(
+        range,
+        new BinaryExpr(
+          range,
+          BinaryOperator.And,
+          address,
+          new ConstExpr(range, mask),
+        ),
+        TypeInfo.integer(32),
+      ),
+      new VarRefExpr(range, "saved"),
+    );
+  const aligned = save(top);
+  const indexed = save(
+    new BinaryExpr(
+      range,
+      BinaryOperator.Add,
+      top,
+      new VarRefExpr(range, "index"),
+    ),
+  );
+  const otherMask = save(top, 0xff);
+  assert(
+    "a register push can align its own stack address",
+    !cleanup.filter([adjust, aligned]).includes(aligned),
+  );
+  assert(
+    "keep unrelated masked stores and masked indexed writes",
+    cleanup.filter([aligned]).includes(aligned) &&
+      cleanup.filter([adjust, indexed]).includes(indexed) &&
+      cleanup.filter([adjust, otherMask]).includes(otherMask),
+  );
+}
+
+{
   const at: [number, number] = [0x1000, 0x1004];
   const ref = (name: string) => new VarRefExpr(at, name);
   const seed = (name: string) =>

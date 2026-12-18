@@ -13,9 +13,10 @@ import {
   IRMemoryRef,
   IROpcode,
   type IROperand,
-  IRRegister,
   MemoryExpression,
+  memoryReference,
   RegisterExpression,
+  storeFromOperands,
   UnaryOpExpression,
 } from "../ir/IR.ts";
 import {
@@ -29,6 +30,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
+import { hasDynamicStackStore } from "./StackSlot.ts";
 import { isVariadicParameter } from "../analysis/FunctionAttributes.ts";
 import type { CRecompilePass } from "../analysis/CRecompilePass.ts";
 import { isLeaMnemonic } from "../arch/Instructions.ts";
@@ -146,7 +148,7 @@ export class CallArgRecovery {
   }
 
   /**
-   * Recover call arguments for i386/x86 by scanning stack stores
+   * Recover the contiguous outgoing argument slots nearest the call.
    */
   recoverStackStoreArgs(
     insts: IRInstruction[],
@@ -169,21 +171,23 @@ export class CallArgRecovery {
           break;
         }
 
-        const store = this.stackStoreOperands(pi);
-        if (!store) continue;
-
-        const { memref: mr, src } = store;
-        if (!mr.base || mr.base.name === undefined) continue;
-        const bname = String(mr.base.name).toLowerCase();
-        if (!this.isStackArgumentBase(bname)) continue;
-        stackBase ??= mr.base.name;
-        const off = Number(mr.offset) || 0;
+        if (
+          hasDynamicStackStore(pi, (base) => this.arch.isStackPointer(base))
+        ) break;
+        const store = pi.expr ?? storeFromOperands(pi);
+        if (!(store instanceof AssignExpression)) continue;
+        const mr = memoryReference(store.dst);
+        if (!mr?.base) continue;
+        const bname = mr.base.name;
+        if (!this.arch.isStackPointer(bname)) continue;
+        stackBase ??= bname;
+        const off = mr.offset;
         if (off < 0 || stores.has(off)) continue;
 
         const slot = this.pointerSizeForRegister(bname);
         const argIdx = Math.floor(off / slot);
         const mapped = this.mapStackStoreSource(
-          src,
+          store.src,
           insts,
           k,
           mapExprFn,
@@ -255,7 +259,10 @@ export class CallArgRecovery {
       ) {
         break;
       }
-      if (String((pi as any).mnemonic || "").toLowerCase() !== "push") {
+      if (hasDynamicStackStore(pi, (base) => this.arch.isStackPointer(base))) {
+        break;
+      }
+      if (String(pi.mnemonic || "").toLowerCase() !== "push") {
         // Argument pushes are contiguous after the frame is established; a
         // non-push stack-pointer adjustment (sub/and esp) marks prologue or
         // spill territory, where a push is a register save, not an argument.
@@ -297,35 +304,8 @@ export class CallArgRecovery {
     return { args, consumedAddrs };
   }
 
-  private stackStoreOperands(
-    inst: IRInstruction,
-  ): { memref: IRMemoryRef; src: IRExpression | IROperand } | undefined {
-    if (inst.expr instanceof AssignExpression) {
-      const dst = inst.expr.dst;
-      if (dst instanceof MemoryExpression) {
-        return { memref: dst.memref, src: inst.expr.src };
-      }
-    }
-
-    const operands = inst.operands || [];
-    if ((inst as any).opType !== "store" || operands.length < 2) {
-      return undefined;
-    }
-
-    const memIndex = operands.findIndex((op) => op instanceof IRMemoryRef);
-    if (memIndex < 0) return undefined;
-    return {
-      memref: operands[memIndex] as IRMemoryRef,
-      src: operands[memIndex === 0 ? 1 : 0],
-    };
-  }
-
-  private isStackArgumentBase(base: string): boolean {
-    return this.arch.isStackPointer(base);
-  }
-
   private mapStackStoreSource(
-    src: IRExpression | IROperand,
+    src: IRExpression,
     insts: IRInstruction[],
     storeIdx: number,
     mapExprFn: (expr: IRExpression, suppressString?: boolean) => ExprNode,
@@ -340,33 +320,18 @@ export class CallArgRecovery {
           : undefined;
         return resolved ?? mapExprFn(src, !wantString);
       }
-      if (src instanceof IRConstant) {
-        const resolved = mayBePointer
-          ? this.mapConstantAddress(src, wantString)
-          : undefined;
-        if (resolved) return resolved;
-        return mapExprFn(new ConstantExpression(src), !wantString);
-      }
-
-      const name = src instanceof RegisterExpression
-        ? src.register.name
-        : src instanceof IRRegister
-        ? src.name
-        : undefined;
-      if (typeof name === "string" && name.startsWith("str.")) {
+      if (!(src instanceof RegisterExpression)) return;
+      const name = src.register.name;
+      if (name.startsWith("str.")) {
         return new VarRefExpr([0, 0], name);
       }
-      if (typeof name === "string") {
-        const resolved = this.resolveRegisterStoreSource(
-          name,
-          insts,
-          storeIdx,
-          mapExprFn,
-          mapOperandFn,
-        );
-        if (resolved !== undefined) return resolved;
-      }
-      if (src instanceof RegisterExpression) return mapExprFn(src);
+      return this.resolveRegisterStoreSource(
+        name,
+        insts,
+        storeIdx,
+        mapExprFn,
+        mapOperandFn,
+      ) ?? mapExprFn(src);
     } catch (e) {
       this.log.debug("suppressed: " + e);
     }

@@ -2,8 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — IR-2. Reproduce the indexed store in §6 beside a fixed stack
-argument. Require proof of a fixed slot before consuming an outgoing store.
+**Next up** — ABI-3. Separate the immutable register profile from each
+function's convention and each call's overrides. Check that lifting,
+analysis and structuring agree on the same roles (§3).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -366,7 +367,7 @@ behavior change justifies an update.
 - [x] **IR-1** Replace printed equality in reaching definitions with structural
   equality. Distinguish load widths and entry values from post-call reads.
   Reverse CFG predecessor and block insertion order in both regressions (§6).
-- [ ] **IR-2** Reject indexed addresses as fixed outgoing arguments. Keep the
+- [x] **IR-2** Reject indexed addresses as fixed outgoing arguments. Keep the
   store in the `esp + ecx * 4` example and test a real fixed slot alongside it (§6).
 
 ### P1 · Architecture boundaries and shared analysis
@@ -525,3 +526,55 @@ This comparison establishes structural agreement. It cannot prove that
 two loads see the same memory version across an intervening write. IR-2
 addresses indexed stack slots, STORAGE-1 covers aliasing, and FLOW-1 covers
 memory versions.
+
+### IR-2 · Require a fixed address before consuming a stack store
+
+At `0fa0b1a`, the indexed write in §6 reached the call as `esp:0 = 42`.
+Adding a fixed store of 7 after it produced the correct call but still lost
+the indexed write. Prologue cleanup searched the printed address for a
+stack register and discarded the entire statement.
+
+[IR](../src/ir/IR.ts) now defines a fixed displacement as a safe integer
+relative to one base register, with no index or address mask. The target
+profile supplies the register's role. The shared decoder for simple
+two-operand stores replaces the private one in `CallArgRecovery`. Dataflow
+and rendering can now use it when the lifted expression is missing.
+
+- [Reaching definitions](../src/passes/ReachingDefsPass.ts) drop remembered
+  memory values on an indexed or masked write, including a conditional one.
+  Register definitions survive.
+- [Stack scans](../src/structurer/StackSlot.ts) stop at a dynamic stack
+  write. A later fixed store still supplies an argument. An earlier store
+  might have been overwritten. Variadic recovery also checks copies of the
+  stack pointer.
+- [Prologue cleanup](../src/structurer/PrologueEpilogueFilter.ts) checks
+  the address expression structurally before discarding a frame store.
+  The V850 runtime test caught a second case when this change exposed two
+  aligned register saves. Recognize an aligned push only when the same
+  instruction decrements the stack pointer by the stored width and masks
+  that pointer to the corresponding alignment. The address still cannot
+  supply a fixed argument.
+
+[Call tests](../test/callsite-analyzer-test.ts) cover both store orders,
+renamed registers, operand-only and conditional writes, and recovery with
+and without snapshots. [Slot tests](../test/stack-slot-test.ts) check that
+indexed and masked references cannot take a fixed local's name.
+[Prologue tests](../test/prologue-filter-test.ts) distinguish the aligned
+save from unrelated masked writes and indexed stores.
+
+Six in-memory 32-bit x86 examples also passed through `pdq`. Both store
+orders kept the indexed write. With a fixed first argument of 5, writing
+42 to `esp + ecx * 4 + 4` previously yielded `foo(5, 42)`. It now yields
+`foo(5)` and keeps the write. A real store of 7 to `esp + 4` still yields
+`foo(5, 7)`.
+
+The build and focused type checks passed. All 248 unit files and 232
+integration specs passed, including five Hermes cases with local HBC
+plugins. The eight native samples from ABI-2 and 34 integration outputs
+matched `0fa0b1a` byte for byte. All 60 round trips passed across 336
+rebuilt program runs. The runtime checks passed, including the V850
+save and restore sequence. This stage added 60 net production lines.
+
+This invalidation can forget unrelated memory values. STORAGE-1 tracks
+selective invalidation based on overlap and aliasing. ABI-4 still owns
+argument layout and stride.

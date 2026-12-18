@@ -67,6 +67,30 @@ const recovered = stackStoreSlotFromInstruction(strInst);
 assert("arm str recovers memory operand slot", recovered?.base === "sp");
 assert("arm str recovers memory operand offset", recovered?.offset === 0);
 
+const indexed = new IRMemoryRef(sp, 16, x8, 8, 64);
+const masked = new IRMemoryRef(sp, 16, undefined, 1, 64);
+masked.addressMask = 0xffff;
+distinct.setSlot(stackSlot!, "outgoing");
+for (const ref of [indexed, masked]) {
+  assert(
+    "dynamic addresses cannot read or rename the fixed slot at the same displacement",
+    !distinct.getMemoryRef(ref) && !distinct.setMemoryRef(ref, "dynamic") &&
+      distinct.getSlot(stackSlot!) === "outgoing",
+  );
+  const inst = new IRInstruction(
+    0x1000,
+    0x1004,
+    IROpcode.Assign,
+    [x8, realStoreSlot],
+    new AssignExpression(new MemoryExpression(ref), new RegisterExpression(x8)),
+  );
+  inst.opType = "store";
+  assert(
+    "a simplified operand cannot hide a dynamic store destination",
+    !stackStoreSlotFromInstruction(inst),
+  );
+}
+
 const displayOnlyStrInst = new IRInstruction(
   0x1004,
   0x1008,

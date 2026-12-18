@@ -5,6 +5,10 @@ import {
   CallSiteAnalyzer,
   CallSiteSnapshot,
 } from "../src/analysis/CallSiteAnalyzer.ts";
+import { Structurer } from "../src/analysis/Structurer.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
+import { ReachingDefsPass } from "../src/passes/ReachingDefsPass.ts";
 import {
   CallExpr,
   ConstExpr,
@@ -14,9 +18,11 @@ import {
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
   ConstantExpression,
   IRBasicBlock,
   IRConstant,
+  IRFunction,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
@@ -310,6 +316,38 @@ function analyzer(
   assert(
     "Darwin user varargs use stack slots and reject stale argument registers",
     recovered.args.map((arg: any) => arg.value).join(",") === "1,7",
+  );
+  const copy = new IRRegister("x8", 64);
+  const copySp = new IRInstruction(
+    0x4004,
+    0x4008,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new RegisterExpression(copy),
+      new RegisterExpression(new IRRegister("sp", 64)),
+    ),
+  );
+  const indexed = new IRInstruction(
+    0x400c,
+    0x4010,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new MemoryExpression(
+        new IRMemoryRef(copy, 0, new IRRegister("x9", 64), 8, 64),
+      ),
+      numberConst(42),
+    ),
+  );
+  const dynamic = analyzer(
+    [instructions[0], copySp, instructions[2], indexed, invoke],
+    undefined,
+    metadata,
+  ).recoverCallArgs(invoke);
+  assert(
+    "an indexed write through a stack pointer copy can overwrite a variadic spill",
+    dynamic.args.length === 1 && !dynamic.consumedAddrs?.includes(indexed.addr),
   );
   invoke.callSummary.variadicOnStack = false;
   const registers = analyzer(instructions, undefined, metadata).recoverCallArgs(
@@ -877,6 +915,102 @@ const stackStore = (addr: number, offset: number, value: any): IRInstruction =>
       value,
     ),
   );
+
+// The scan and the reaching-def fallback must agree before the renderer
+// removes setup stores. Exercise the original case and a renamed profile.
+for (const [base, index] of [["esp", "ecx"], ["top", "cursor"]]) {
+  const profile = {
+    alias_info: [{ role_str: "SP", reg: base }, {
+      role_str: "R0",
+      reg: "result",
+    }],
+    reg_info: [base, index, "result"].map((name, i) => ({
+      name,
+      size: 32,
+      offset: i * 32,
+      type_str: "gpr",
+    })),
+  };
+  const arch = ArchModel.fromRegisterProfile(profile);
+  const r2 = { getRegisterProfile: () => profile };
+  const sp = new IRRegister(base, 32);
+  const fixed = new IRMemoryRef(sp, 0, undefined, 1, 32);
+  const indexed = new IRMemoryRef(sp, 0, new IRRegister(index, 32), 4, 32);
+  function store(addr: number, ref: IRMemoryRef, n: number) {
+    const value = new IRConstant(n, 32);
+    const inst = new IRInstruction(
+      addr,
+      addr + 4,
+      IROpcode.Assign,
+      [ref, value],
+      new AssignExpression(
+        new MemoryExpression(ref),
+        new ConstantExpression(value),
+      ),
+    );
+    inst.opType = "store";
+    return inst;
+  }
+  function example(stores: IRInstruction[], hasArg: boolean, hasIndex = true) {
+    const invoke = call(0x1010, "foo");
+    const insts = [
+      ...stores,
+      invoke,
+      new IRInstruction(0x1014, 0x1018, IROpcode.Ret),
+    ];
+    const fn = new IRFunction("example", insts[0].addr);
+    for (const inst of insts) fn.addInstruction(inst, fn.addr);
+    const snapshots = new ReachingDefsPass(arch).analyze(fn);
+    const slot = snapshots.get(invoke.addr)!.mem.get(base + ":0");
+    assert(
+      "only a proven fixed store reaches " + base + ":0",
+      hasArg
+        ? slot instanceof ConstantExpression && slot.constant.value === 7
+        : !slot,
+    );
+    for (const facts of [undefined, snapshots]) {
+      const fact = analyzer(insts, facts, r2).analyze().get(invoke.addr)!;
+      assert(
+        "only the fixed argument setup is consumed",
+        fact.args.length === Number(hasArg) &&
+          (fact.consumedAddrs ?? []).join() === (hasArg ? String(0x1008) : ""),
+      );
+    }
+    const code = new CCodeGenerator().generateFunction(
+      new Structurer(r2 as any).structure(fn, snapshots),
+    );
+    assert(
+      "recover the call through " + base,
+      code.includes(hasArg ? "foo(7);" : "foo();"),
+    );
+    if (hasIndex) {
+      assert(
+        "retain the indexed write through " + base,
+        code.includes(base) && code.includes(index + " * 4") &&
+          code.includes("= 42;"),
+      );
+    }
+  }
+  example([store(0x1008, fixed, 7)], true, false);
+  example([store(0x1000, indexed, 42)], false);
+  example([store(0x1000, indexed, 42), store(0x1008, fixed, 7)], true);
+  example([store(0x1008, fixed, 7), store(0x100c, indexed, 42)], false);
+  const raw = store(0x100c, indexed, 42);
+  raw.expr = undefined;
+  example([store(0x1008, fixed, 7), raw], false);
+  raw.opType = undefined;
+  example([store(0x1008, fixed, 7), raw], false);
+  raw.opType = "store";
+  raw.operands.reverse();
+  example([store(0x1008, fixed, 7), raw], false);
+  const guarded = store(0x100c, indexed, 42);
+  guarded.operands = [];
+  guarded.expr = new ConditionalEffectExpression(
+    new RegisterExpression(new IRRegister(index, 32)),
+    [guarded.expr!],
+  );
+  example([store(0x1008, fixed, 7), guarded], false);
+}
 
 const cdeclInsts = [
   lea(0x4000, -4),

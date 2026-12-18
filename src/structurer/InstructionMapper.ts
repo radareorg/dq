@@ -25,6 +25,7 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  storeFromOperands,
   SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
@@ -416,7 +417,8 @@ export class InstructionMapper {
       return new ExprStmtNode(range, this.ctx.exprMapper.mapExpr(inst.expr));
     }
 
-    return undefined;
+    const store = storeFromOperands(inst);
+    if (store) return this.mapAssignment(inst, range, store);
   }
 
   private mapEffect(

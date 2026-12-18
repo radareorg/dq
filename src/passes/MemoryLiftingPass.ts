@@ -13,6 +13,7 @@ import {
   ConditionalExpression,
   ConstantExpression,
   ConversionExpression,
+  hasFixedBaseOffset,
   instructionExprs,
   IRBasicBlock,
   IRConstant,
@@ -21,6 +22,7 @@ import {
   IRMemoryRef,
   IROpcode,
   IRRegister,
+  memoryBitWidth,
   MemoryExpression,
   RegisterExpression,
   TypeInfo,
@@ -144,13 +146,13 @@ export class MemoryLiftingPass implements OptimizationPass {
     width: number;
   } | undefined {
     if (
-      ref.addressMask !== undefined ||
-      !ref.base || !this.arch.isStackBase(ref.base.name) || ref.index ||
-      !Number.isSafeInteger(ref.offset) || ref.size === undefined ||
+      !hasFixedBaseOffset(ref) || !this.arch.isStackBase(ref.base.name) ||
       (ref.sizeUnit !== "bits" && ref.sizeUnit !== "bytes")
     ) return undefined;
-    const width = ref.sizeUnit === "bytes" ? ref.size * 8 : ref.size;
-    if (!Number.isSafeInteger(width) || width <= 0 || width % 8 !== 0) {
+    const width = memoryBitWidth(ref);
+    if (
+      !width || !Number.isSafeInteger(width) || width <= 0 || width % 8 !== 0
+    ) {
       return undefined;
     }
     if (!this.integerType(ref.typeInfo, width)) return undefined;

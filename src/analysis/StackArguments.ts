@@ -4,6 +4,7 @@ import {
   BinaryOpExpression,
   ConditionalEffectExpression,
   ConstantExpression,
+  hasFixedBaseOffset,
   instructionExprs,
   IRConstant,
   IRExpression,
@@ -82,7 +83,7 @@ export function recoverStackArguments(
   const stackOffset = (value: Value): number | undefined =>
     "offset" in value ? value.offset : undefined;
   const address = (ref: IRMemoryRef): number | undefined => {
-    if (!ref.base || ref.index || !Number.isSafeInteger(ref.offset)) return;
+    if (!hasFixedBaseOffset(ref)) return;
     const base = stackOffset(read(ref.base.name));
     return base === undefined
       ? undefined

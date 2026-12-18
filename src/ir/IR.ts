@@ -163,6 +163,25 @@ export class RegisterExpression extends IRExpression {
   }
 }
 
+/** Only these references can be identified by a base register and a displacement. */
+export function hasFixedBaseOffset(
+  ref: IRMemoryRef,
+): ref is IRMemoryRef & { base: IRRegister } {
+  return !!ref.base && !ref.index && ref.addressMask === undefined &&
+    Number.isSafeInteger(ref.offset);
+}
+
+/** Lifted assignments can also carry a bare memory operand. */
+export function memoryReference(
+  value: IRExpression | IROperand,
+): IRMemoryRef | undefined {
+  return value instanceof MemoryExpression
+    ? value.memref
+    : value instanceof IRMemoryRef
+    ? value
+    : undefined;
+}
+
 /** Normalize ESIL byte counts and native IR bit widths at the point of use. */
 export function memoryBitWidth(ref: IRMemoryRef): number | undefined {
   return ref.size === undefined
@@ -686,6 +705,25 @@ export interface IRVisitor {
 export function instructionExprs(inst: IRInstruction): IRExpression[] {
   if (inst.exprs && inst.exprs.length > 0) return inst.exprs;
   return inst.expr ? [inst.expr] : [];
+}
+
+/** Operand-only IR assignments put the destination first. A decoded store
+ * can put it on either side, but must have a single unambiguous source. */
+export function storeFromOperands(
+  inst: IRInstruction,
+): AssignExpression | undefined {
+  if (inst.expr || inst.exprs?.length || inst.operands.length !== 2) return;
+  let [dst, src] = inst.operands;
+  if (inst.opType === "store") {
+    if (src instanceof IRMemoryRef) [dst, src] = [src, dst];
+  } else if (inst.opcode !== IROpcode.Assign || inst.opType) return;
+  if (!(dst instanceof IRMemoryRef)) return;
+  const value = src instanceof IRRegister
+    ? new RegisterExpression(src)
+    : src instanceof IRConstant
+    ? new ConstantExpression(src)
+    : undefined;
+  if (value) return new AssignExpression(new MemoryExpression(dst), value);
 }
 
 /** A device read is an observable operation even if its value is unused. */

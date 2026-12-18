@@ -8,6 +8,7 @@ import {
   ConditionalExpression,
   ConstantExpression,
   ConversionExpression,
+  hasFixedBaseOffset,
   instructionExprs,
   instructionHasStateBarrier,
   IRConstant,
@@ -786,7 +787,7 @@ export class ExprMapper {
     const params = this.ctx.currentFunctionParams;
     const argRegs = this.ctx.getArgRegisters();
     const arch = this.archModel();
-    if (!mr.base || mr.index || !arch.isStackBase(mr.base.name)) {
+    if (!hasFixedBaseOffset(mr) || !arch.isStackBase(mr.base.name)) {
       return undefined;
     }
     const hasExplicitStorage = params?.some((parameter) =>
@@ -812,7 +813,7 @@ export class ExprMapper {
         if (dst instanceof MemoryExpression) {
           const dstRef = dst.memref;
           if (
-            dstRef.base?.name !== mr.base?.name ||
+            !hasFixedBaseOffset(dstRef) || dstRef.base.name !== mr.base.name ||
             dstRef.offset !== mr.offset ||
             !(effect.src instanceof RegisterExpression)
           ) {

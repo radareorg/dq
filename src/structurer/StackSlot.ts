@@ -3,9 +3,14 @@
 
 import {
   AssignExpression,
+  ConditionalEffectExpression,
+  hasFixedBaseOffset,
+  instructionExprs,
+  IRExpression,
   IRInstruction,
   IRMemoryRef,
-  MemoryExpression,
+  memoryReference,
+  storeFromOperands,
 } from "../ir/IR.ts";
 import {
   ArchModel,
@@ -95,27 +100,47 @@ export function stackSlotFromMemoryRef(
   ref: IRMemoryRef,
   arch?: ArchModel,
 ): StackSlotId | undefined {
-  if (
-    ref.addressMask !== undefined || !ref.base || typeof ref.offset !== "number"
-  ) return undefined;
+  if (!hasFixedBaseOffset(ref)) return undefined;
   return stackSlotFromBaseOffset(ref.base.name, ref.offset, ref.size, arch);
+}
+
+/** A backward scan cannot use older slots across a possible overwrite.
+ * Check every effect because consuming a store removes the whole instruction. */
+export function hasDynamicStackStore(
+  inst: IRInstruction,
+  isStack: (base: string) => boolean,
+): boolean {
+  const dynamic = (ref: IRMemoryRef | undefined) =>
+    !!ref?.base && !hasFixedBaseOffset(ref) && isStack(ref.base.name);
+  const writes = (effect: IRExpression): boolean => {
+    if (effect instanceof ConditionalEffectExpression) {
+      return effect.whenTrue.some(writes) || effect.whenFalse.some(writes);
+    }
+    return effect instanceof AssignExpression &&
+      dynamic(memoryReference(effect.dst));
+  };
+  if (instructionExprs(inst).some(writes)) return true;
+  const store = storeFromOperands(inst);
+  return !!store && writes(store);
 }
 
 export function stackStoreSlotFromInstruction(
   inst: IRInstruction,
   arch?: ArchModel,
 ): StackSlotId | undefined {
+  if (
+    hasDynamicStackStore(
+      inst,
+      (base) => arch ? arch.isStackBase(base) : isStackBase(base),
+    )
+  ) return;
   if (inst.expr instanceof AssignExpression) {
-    const dst = inst.expr.dst;
-    if (dst instanceof MemoryExpression) {
-      const slot = stackSlotFromMemoryRef(dst.memref, arch);
-      if (slot) return slot;
-    }
+    const ref = memoryReference(inst.expr.dst);
+    const slot = ref && stackSlotFromMemoryRef(ref, arch);
+    if (slot) return slot;
   }
 
-  if ((inst as any).opType !== "store") {
-    return undefined;
-  }
+  if (inst.opType !== "store") return undefined;
 
   return (inst.operands || [])
     .filter((op): op is IRMemoryRef => op instanceof IRMemoryRef)

@@ -11,6 +11,7 @@ import {
   ConstantExpression,
   ConversionExpression,
   expressionHasHardwareRead,
+  hasFixedBaseOffset,
   instructionExprs,
   IRBasicBlock,
   IRConstant,
@@ -21,9 +22,11 @@ import {
   IROpcode,
   IRRegister,
   MemoryExpression,
+  memoryReference,
   OpaqueValueExpression,
   RegisterExpression,
   SourceValueExpression,
+  storeFromOperands,
   SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
@@ -593,24 +596,32 @@ export class ReachingDefsPass {
         } else this.writeRegister(dst.register, src, regs);
         continue;
       }
-      // Stores carry either a MemoryExpression or a bare IRMemoryRef dst
-      const mr = dst instanceof MemoryExpression
-        ? dst.memref
-        : (dst instanceof IRMemoryRef ? dst : undefined);
-      if (mr?.addressMask !== undefined) {
-        mem.clear();
-        continue;
-      }
-      if (mr && mr.base && mr.offset !== undefined && mr.offset !== null) {
-        const key = `${mr.base.name}:${String(mr.offset)}`;
-        mem.set(key, src);
-      }
+      this.recordStore(dst, src, mem);
+    }
+  }
+
+  private recordStore(
+    dst: IRExpression,
+    value: IRExpression | null,
+    mem: Definitions,
+  ): void {
+    const ref = memoryReference(dst);
+    if (!ref) return;
+    if (hasFixedBaseOffset(ref)) {
+      mem.set(`${ref.base.name}:${ref.offset}`, value);
+    } else if (ref.base || ref.index || ref.addressMask !== undefined) {
+      // An unknown displacement may overwrite an earlier fixed slot.
+      mem.clear();
+    } else if (value === null) {
+      for (const slot of mem.keys()) mem.set(slot, null);
     }
   }
 
   /** Apply the same value and store rules to lifted and operand-only assignments. */
   private assignmentEffects(inst: IRInstruction): IRExpression[] {
     if (inst.expr instanceof AssignExpression) return instructionExprs(inst);
+    const store = storeFromOperands(inst);
+    if (store) return [store];
     if (inst.opcode !== IROpcode.Assign || inst.operands.length < 2) return [];
     const [dst, operand] = inst.operands;
     const name = dst && typeof dst === "object" && "name" in dst
@@ -782,16 +793,7 @@ export class ReachingDefsPass {
         this.invalidateRegister(dst.register.name, regs);
         continue;
       }
-      const mr = dst instanceof MemoryExpression
-        ? dst.memref
-        : (dst instanceof IRMemoryRef ? dst : undefined);
-      if (mr?.addressMask !== undefined) {
-        mem.clear();
-      } else if (mr?.base && mr.offset !== undefined && mr.offset !== null) {
-        mem.set(`${mr.base.name}:${String(mr.offset)}`, null);
-      } else if (mr) {
-        for (const slot of mem.keys()) mem.set(slot, null);
-      }
+      this.recordStore(dst, null, mem);
     }
   }
 

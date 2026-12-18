@@ -39,6 +39,8 @@ import {
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { isObjectiveCARCNoiseCall } from "../semantics/ObjectiveCRuntime.ts";
@@ -115,15 +117,14 @@ export class PrologueEpilogueFilter {
             filtered.push(s);
             continue;
           }
-          const inner = storeAddress.toString();
-          const hasStackBase = this.arch.stackBaseNames().some((b) =>
-            inner.includes(b)
-          );
-          const tokens = inner.split(/[^A-Za-z0-9_$]+/);
-          const savesSpecial = tokens.some((t) =>
-            this.arch.isLinkRegister(t) || this.arch.isZeroRegister(t)
-          );
-          if (!hasSyscall && (hasStackBase || savesSpecial)) {
+          if (!hasSyscall && this.isAlignedPush(stmts[i - 1], a)) continue;
+          const base = constantByteAddress(storeAddress)?.base.name;
+          if (
+            !hasSyscall && base && (
+              this.arch.isStackBase(base) || this.arch.isLinkRegister(base) ||
+              this.arch.isZeroRegister(base)
+            )
+          ) {
             continue;
           }
         }
@@ -132,6 +133,37 @@ export class PrologueEpilogueFilter {
     }
 
     return filtered;
+  }
+
+  /** A push can align its destination after decrementing SP. Require both
+   * effects in one instruction, with a mask matching the stored width. */
+  private isAlignedPush(
+    previous: AstNode | undefined,
+    store: AssignmentNode,
+  ): boolean {
+    if (
+      !(store.target instanceof MemExpr) || store.target.hardwareRegister ||
+      !(store.value instanceof VarRefExpr) ||
+      !this.arch.isRegister(store.value.name) ||
+      !(previous instanceof AssignmentNode) ||
+      previous.addrRange[0] !== store.addrRange[0] ||
+      !(previous.target instanceof VarRefExpr) ||
+      !(previous.value instanceof BinaryExpr)
+    ) return false;
+    const address = store.target.expr, sp = previous.target.name;
+    if (
+      !this.arch.isStackPointer(sp) || !(address instanceof BinaryExpr) ||
+      address.op !== BinaryOperator.And ||
+      !(address.left instanceof VarRefExpr) ||
+      address.left.name !== sp || !(address.right instanceof ConstExpr) ||
+      typeof address.right.value === "string"
+    ) return false;
+    const mask = exactInteger(address.right.value);
+    const bytes = (store.target.typeInfo?.size ?? 0) / 8;
+    const adjustment = constantByteAddress(previous.value);
+    return mask !== undefined && Number.isInteger(Math.log2(bytes)) &&
+      adjustment?.base.name === sp && adjustment.offset === -bytes &&
+      BigInt.asIntN(this.arch.registerBitWidth(sp), mask) === -BigInt(bytes);
   }
 
   // A nested goto can make general liveness inconclusive. For a paired

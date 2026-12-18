@@ -8,6 +8,7 @@ import {
   ConditionalEffectExpression,
   ConditionalExpression,
   ConstantExpression,
+  hasFixedBaseOffset,
   instructionExprs,
   instructionHasStateBarrier,
   IRBasicBlock,
@@ -18,6 +19,7 @@ import {
   type IROperand,
   IRRegister,
   MemoryExpression,
+  memoryReference,
   RegisterExpression,
   UnaryOpExpression,
   walkIRExpression,
@@ -48,6 +50,7 @@ import { CallArgRecovery } from "../structurer/CallArgRecovery.ts";
 import { ControlFlowSynthesizer } from "../structurer/ControlFlowSynthesizer.ts";
 import { ExprMapper } from "../structurer/ExprMapper.ts";
 import {
+  hasDynamicStackStore,
   stackSlotFromMemoryRef,
   StackSlotNameMap,
   stackStoreSlotFromInstruction,
@@ -391,7 +394,7 @@ export class CallSiteAnalyzer {
     );
     if (reload && reload.expression.src instanceof MemoryExpression) {
       const mem = reload.expression.src.memref;
-      const slot = !mem.index && stackSlotFromMemoryRef(mem, arch);
+      const slot = stackSlotFromMemoryRef(mem, arch);
       const store = slot && this.previousStackStore(slot, reload.index);
       if (
         !store || !(store.src instanceof RegisterExpression) ||
@@ -879,7 +882,7 @@ export class CallSiteAnalyzer {
       if (e instanceof RegisterExpression) {
         return defs.get(e.register.name) ?? e;
       }
-      if (e instanceof MemoryExpression && e.memref.base && !e.memref.index) {
+      if (e instanceof MemoryExpression && hasFixedBaseOffset(e.memref)) {
         const at = decompose(new RegisterExpression(e.memref.base));
         if (at && at.reg?.name !== e.memref.base.name) {
           const memref = Object.assign(
@@ -913,14 +916,15 @@ export class CallSiteAnalyzer {
           }
           continue;
         }
-        if (
-          dst instanceof MemoryExpression && dst.memref.base &&
-          !dst.memref.index
-        ) {
+        if (dst instanceof MemoryExpression && dst.memref.base) {
           const base = isSp(new RegisterExpression(dst.memref.base))
             ? disp
             : derived.get(dst.memref.base.name);
           if (base === undefined) continue;
+          if (!hasFixedBaseOffset(dst.memref)) {
+            slots.clear();
+            continue;
+          }
           slots.set(base + dst.memref.offset, {
             value: substitute(src),
             addr: insts[k].addr,
@@ -1922,17 +1926,15 @@ export class CallSiteAnalyzer {
       ) {
         break;
       }
+      const isOutgoing = (base: string) =>
+        this.isStackPointerValue(base, j, new Set());
+      if (hasDynamicStackStore(inst, isOutgoing)) break;
       for (const e of instructionExprs(inst)) {
         if (!(e instanceof AssignExpression)) continue;
-        const dst = e.dst as any;
-        const mr = dst instanceof MemoryExpression
-          ? dst.memref
-          : (dst instanceof IRMemoryRef ? dst : undefined);
-        if (!mr?.base || typeof mr.offset !== "number" || mr.offset < 0) {
-          continue;
-        }
-        const offset = this.outgoingStackOffset(mr, j);
-        if (offset === undefined || found.has(offset)) continue;
+        const mr = memoryReference(e.dst);
+        if (!mr?.base || mr.offset < 0 || !isOutgoing(mr.base.name)) continue;
+        const offset = mr.offset;
+        if (found.has(offset)) continue;
         // Frame registers are never arguments: a store of fp/lr/sp is a
         // callee-save (e.g. prologue "stp fp, lr, [sp, 0x20]"), not a spill.
         if (this.isFrameRegisterValue(e.src)) continue;
@@ -2056,20 +2058,6 @@ export class CallSiteAnalyzer {
     }
   }
 
-  private outgoingStackOffset(
-    memref: IRMemoryRef,
-    storeIdx: number,
-  ): number | undefined {
-    if (typeof memref.offset !== "number" || memref.offset < 0) {
-      return undefined;
-    }
-    const base = memref.base?.name;
-    if (!base) return undefined;
-    return this.isStackPointerValue(base, storeIdx, new Set())
-      ? memref.offset
-      : undefined;
-  }
-
   private isStackPointerValue(
     register: string,
     beforeIdx: number,
@@ -2109,11 +2097,8 @@ export class CallSiteAnalyzer {
         const dst = e.dst;
         if (!(dst instanceof RegisterExpression)) continue;
         if (!arch.sameRegister(dst.register.name, regName)) continue;
-        const loadSrc = e.src as any;
-        const mr = loadSrc instanceof MemoryExpression
-          ? loadSrc.memref
-          : (loadSrc instanceof IRMemoryRef ? loadSrc : undefined);
-        if (!mr) continue;
+        const mr = memoryReference(e.src);
+        if (!mr || !hasFixedBaseOffset(mr)) continue;
         if (
           arch.sameRegister(mr.base?.name, baseName) &&
           mr.offset === memref.offset
@@ -2806,8 +2791,9 @@ export class CallSiteAnalyzer {
         continue;
       }
       if (!(dst instanceof MemoryExpression)) return false;
-      const base = dst.memref.base?.name;
-      if (!base || (!arch.isStackPointer(base) && !temps.has(base))) {
+      if (!hasFixedBaseOffset(dst.memref)) return false;
+      const base = dst.memref.base.name;
+      if (!arch.isStackPointer(base) && !temps.has(base)) {
         return false;
       }
       if (!(src instanceof RegisterExpression)) return false;
@@ -2876,6 +2862,12 @@ export class CallSiteAnalyzer {
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
       const prev = this.ctx.currentInsts[j];
       if (instructionHasStateBarrier(prev)) break;
+      if (
+        hasDynamicStackStore(
+          prev,
+          (base) => this.isStackPointerValue(base, j, new Set()),
+        )
+      ) break;
       if (!(prev.expr instanceof AssignExpression)) continue;
 
       const slot = stackStoreSlotFromInstruction(
