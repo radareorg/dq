@@ -24,12 +24,13 @@ var calls = [Int]()
     return x &* 7
 }
 
-for x in [Int.min, -2, -1, 0, 1, 2, Int.max] {
+for x in [Int.min, -2, -1, 0, 1, 2, 3, 4, 5, Int.max] {
     let y = x &+ 23
     calls.removeAll()
     print(event(.amount(x)), event(.point(x: x, y: y)), event(.id(code: x)))
     print(choose(.pair(x, y)), choose(.key(x)))
     print(guarded(.value(x)), guarded(.other(x)))
+    print(bucket(.value(x)), bucket(.other(x)))
     print(single(.value(x)), single(.missing), opt(x), opt(nil))
     print(nested(.some(x)), nested(.some(nil)), nested(.other(x)))
     print(wrap(.some(.value(x))), wrap(.some(.other(x))), wrap(.other(x)))

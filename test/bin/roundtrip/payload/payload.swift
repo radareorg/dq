@@ -19,6 +19,15 @@
     }
 }
 
+@inline(never) public func bucket(_ input: Unit) -> Int {
+    switch input {
+    case let .value(x) where x >= 4: return add(x)
+    case let .value(x) where x >= 2: return scale(x)
+    case let .value(x): return subtract(x, from: x)
+    case let .other(x): return add(x)
+    }
+}
+
 @inline(never) public func single(_ input: Box) -> Int {
     switch input {
     case let .value(x): return add(x)

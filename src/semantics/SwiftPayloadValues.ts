@@ -134,6 +134,17 @@ export class PayloadRegisters {
         test = (ordinal === 0) === (i.mnemonic === "cbz");
       } else if (this.tags.has(full(reg.name)) && this.arm.mask === 255) {
         test = (this.arm.tag === 0) === (i.mnemonic === "cbz");
+      } else if (reg.name.startsWith("x")) {
+        const range: AddrRange = [i.addr, i.endAddr];
+        const value = this.read(reg, range);
+        if (value) {
+          test = new BinaryExpr(
+            range,
+            i.mnemonic === "cbz" ? BinaryOperator.Eq : BinaryOperator.Ne,
+            value,
+            new ConstExpr(range, 0, int),
+          );
+        }
       }
     } else if (
       (i.mnemonic === "tbz" || i.mnemonic === "tbnz") &&

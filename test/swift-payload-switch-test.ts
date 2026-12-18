@@ -79,11 +79,32 @@ function fixture(change: string, reverse: boolean) {
     emit(yes, IROpcode.Assign, "mov", reg("w0"), reg("w0"));
   }
   emit(yes, IROpcode.Cmp, "cmp", reg("x0"), imm(1));
-  branch(yes, "blt", 0x1060, 0x1040);
+  const chain = ["shared", "narrow", "cycle"].includes(change);
+  if (chain) branch(yes, "bge", 0x1040, 0x1050);
+  else branch(yes, "blt", 0x1060, 0x1040);
   const tail = emit(0x1040, IROpcode.Jmp, "b", imm(0x2000));
   tail.jump = 0x2000;
   if (change === "opaque") tail.unlifted = ["unknown"];
-  emit(0x1060, IROpcode.Ret, "ret");
+  if (chain) {
+    const zero = emit(
+      0x1050,
+      IROpcode.CJmp,
+      "cbz",
+      reg(change === "narrow" ? "w0" : "x0"),
+      imm(0x1060),
+    );
+    zero.jump = 0x1060;
+    zero.fail = 0x1054;
+    fn.addEdge(0x1050, zero.jump);
+    fn.addEdge(0x1050, zero.fail);
+    for (const [at, result] of [[0x1054, 9], [0x1060, 4]]) {
+      emit(at, IROpcode.Assign, "mov", reg("x0"), imm(result));
+      const target = change === "cycle" ? 0x1050 : 0x1070;
+      emit(at, IROpcode.Jmp, "b", imm(target)).jump = target;
+      fn.addEdge(at, target);
+    }
+    if (change !== "cycle") emit(0x1070, IROpcode.Ret, "ret");
+  } else emit(0x1060, IROpcode.Ret, "ret");
   if (change !== "empty-read") {
     emit(no, IROpcode.Assign, "mov", reg("x0"), imm(-2));
   }
@@ -113,6 +134,16 @@ function fixture(change: string, reverse: boolean) {
     [],
   );
   matched?.(ast);
+  if (change === "shared") {
+    const text = new SwiftCodeGenerator(true, true, host.getMangledName)
+      .generateFunction(ast);
+    if (
+      !matched ||
+      !/where \(value >= 1\):\s*return a\(value\).*where \(value != 0\):\s*return 9\s*case \.some:\s*return 4\s*case \.none:\s*return -2/s
+        .test(text)
+    ) throw Error(text);
+    return;
+  }
   if (change) {
     if (matched || JSON.stringify(ast) !== before) {
       throw Error("unsafe rewrite " + change);
@@ -132,6 +163,9 @@ for (const reverse of [false, true]) {
   for (
     const change of [
       "",
+      "shared",
+      "narrow",
+      "cycle",
       "abi",
       "source",
       "mask",

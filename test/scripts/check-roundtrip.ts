@@ -770,6 +770,7 @@ if (languages.includes("swift")) {
         "$s5Cases5eventySiAA5EventOF",
         "$s5Cases6chooseySiAA6ChoiceOF",
         "$s5Cases7guardedySiAA4UnitOF",
+        "$s5Cases6bucketySiAA4UnitOF",
         "$s5Cases6singleySiAA3BoxOF",
         "$s5Cases3optyS2iSgF",
         "$s5Cases6nestedySiAA6NestedOF",
@@ -788,6 +789,8 @@ if (languages.includes("swift")) {
         "case let .change(values: (",
         "if case let .pair(",
         " where ",
+        "where (value >= 4):",
+        "where (value >= 2):",
         "case .some(.none):",
         "case let .some(.other(",
       ]

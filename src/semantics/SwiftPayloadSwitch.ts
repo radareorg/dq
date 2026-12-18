@@ -78,7 +78,9 @@ function terminal(
 }
 
 // Follow a single case from the entry. Only its payload words exist on
-// this path. A guard may split it into two terminal paths, in source order.
+// this path. Each guard must finish one arm and leave the other path to
+// try the remaining guards. Two paths may share a return with different
+// incoming values, so track cycles per path and bound total exploration.
 function trace(
   fn: IRFunction,
   module: string,
@@ -89,13 +91,16 @@ function trace(
   tested: Map<IRInstruction, number>,
   tables: Map<number, DataView>,
 ) {
-  const seen = new Set<IRBasicBlock>();
+  let budget = 128;
   function visit(
     block: IRBasicBlock,
     state: PayloadRegisters,
-    guarded = false,
+    seen = new Set<IRBasicBlock>(),
   ): Exit[] | undefined {
-    if (seen.has(block) || block.switchOp || !block.instructions.length) return;
+    if (
+      --budget < 0 || seen.has(block) || block.switchOp ||
+      !block.instructions.length
+    ) return;
     seen.add(block);
     reached.add(block);
     const last = block.instructions.at(-1)!;
@@ -131,7 +136,7 @@ function trace(
     if (!transfer) {
       const next = successor(last.endAddr);
       if (next && block.successors.size === 1) {
-        return visit(next, state, guarded);
+        return visit(next, state, seen);
       }
       return;
     }
@@ -141,14 +146,18 @@ function trace(
       const test = state.test(last);
       if (test === undefined) return;
       if (typeof test === "boolean") {
-        return visit(test ? yes : no, state, guarded);
+        return visit(test ? yes : no, state, seen);
       }
-      if (guarded || !tested.size || state.empty) return;
-      const guard = invertCondition(test);
-      const hit = visit(no, state.fork(), true);
-      const miss = visit(yes, state, true);
-      if (!guard || hit?.length !== 1 || miss?.length !== 1) return;
-      return [{ ...hit[0], guard }, miss[0]];
+      if (!tested.size || state.empty) return;
+      const fall = visit(no, state.fork(), new Set(seen));
+      const taken = visit(yes, state, seen);
+      if (!fall || !taken) return;
+      if (fall.length === 1) {
+        const guard = invertCondition(test);
+        if (guard) return [{ ...fall[0], guard }, ...taken];
+      }
+      if (taken.length === 1) return [{ ...taken[0], guard: test }, ...fall];
+      return;
     }
     if (block.successors.size) {
       const next = successor(last.jump);
@@ -156,7 +165,7 @@ function trace(
         block.successors.size !== 1 || !next || last.mnemonic !== "b" ||
         last.opcode !== IROpcode.Jmp
       ) return;
-      return visit(next, state, guarded);
+      return visit(next, state, seen);
     }
     if (state.empty && !state.empty.used) return;
     const expr = terminal(fn, last, state.values, module, host);
