@@ -13,6 +13,7 @@ import type { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import { swiftSymbolInfo } from "./SwiftDemangler.ts";
+import { swiftDirectValue } from "./SwiftDirect.ts";
 import { swiftStringTypeInfo } from "./SwiftTypes.ts";
 
 const WORD_BITS = 64;
@@ -230,7 +231,10 @@ export function swiftABIReturnWordCount(
 ): number | undefined {
   if (!type) return undefined;
   if (type.name === "Void" || type.name === "void") return 0;
-  if (type.name !== "String") return 1;
+  if (type.name !== "String") {
+    const layout = wordBits === 64 && swiftDirectValue(type.name);
+    return layout ? layout.fields.length + Number(!!layout.tag) : 1;
+  }
   if (!Number.isInteger(wordBits) || wordBits <= 0) return undefined;
   return Math.ceil(type.size / wordBits);
 }
@@ -321,7 +325,10 @@ export function swiftScalarLowering(
   if (t === "String" || t === "Character") return ["gpr", "gpr"];
   if (t === "Substring") return ["gpr", "gpr", "gpr", "gpr"];
   // Array, Dictionary, Set and unsafe pointers are one reference word.
-  if (/^\[.*\]$/.test(t) || /^(?:Set|Array|Dictionary|ContiguousArray)<.*>$/.test(t)) {
+  if (
+    /^\[.*\]$/.test(t) ||
+    /^(?:Set|Array|Dictionary|ContiguousArray)<.*>$/.test(t)
+  ) {
     return ["gpr"];
   }
   if (/^Unsafe(?:Mutable)?(?:Raw)?Pointer(?:<.*>)?$/.test(t)) return ["gpr"];
@@ -329,6 +336,16 @@ export function swiftScalarLowering(
   // A thick closure: function pointer and context.
   if (/^(?:@\w+ )*\(.*\)(?: async)?(?: throws)? -> /.test(t)) {
     return ["gpr", "gpr"];
+  }
+  if (t.startsWith("(")) {
+    const layout = swiftDirectValue(t);
+    if (layout) {
+      const banks = layout.fields.map((f): SwiftScalarBank =>
+        f.register.startsWith("d") ? "fpr" : "gpr"
+      );
+      if (layout.tag) banks.push("gpr");
+      return banks;
+    }
   }
   const optional = t.match(/^(.*)\?$/);
   if (optional) {
@@ -422,7 +439,12 @@ const C_SCALARS: Record<string, string> = {
 export function swiftCallableSignature(
   name: string,
   mangled: string | undefined,
-): { name: string; args: Array<{ name: string; type: string }>; return: string }
+):
+  | {
+    name: string;
+    args: Array<{ name: string; type: string }>;
+    return: string;
+  }
   | undefined {
   const info = swiftSymbolInfo(mangled);
   if (!info || info.kind === "closure") return undefined;
@@ -448,9 +470,7 @@ export function swiftCallableSignature(
       index: i,
     };
   }).map(({ name, type }) => ({ name, type }));
-  const ret = info.result === "()"
-    ? "void"
-    : C_SCALARS[info.result ?? ""] ??
-      (info.result === "Bool?" ? "uint8_t" : "int64_t");
+  const ret = info.result === "()" ? "void" : C_SCALARS[info.result ?? ""] ??
+    (info.result === "Bool?" ? "uint8_t" : "int64_t");
   return { name, args, return: ret };
 }

@@ -2777,6 +2777,7 @@ export class Radare2Client implements Radare2Interface {
         self: typeof cc.self === "string" ? cc.self : cc.roles?.T,
         error: typeof cc.error === "string" ? cc.error : cc.roles?.E,
         rets: cc.rets,
+        fprets: cc.fprets,
         roles: cc.roles,
         argHomes: cc.arg_homes,
       }

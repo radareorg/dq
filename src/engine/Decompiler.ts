@@ -210,7 +210,10 @@ function transformFunction(
     ...(lang === "swift"
       ? {
         multiRegisterReturn: {
-          wordCount: swiftABIReturnWordCount,
+          wordCount: (type, bits) =>
+            type.name === "String"
+              ? swiftABIReturnWordCount(type, bits)
+              : undefined,
           combine: combineSwiftSmallStringReturn,
         },
       }

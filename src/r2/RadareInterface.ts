@@ -87,6 +87,8 @@ export interface FunctionConvention {
   args: string[];
   ret?: string;
   rets?: string[];
+  /** One slot per FP result, with width aliases grouped as in afcrj. */
+  fprets?: string[];
   self?: string;
   error?: string;
   roles?: Record<string, string>;
