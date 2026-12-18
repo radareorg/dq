@@ -1,9 +1,11 @@
 import {
+  AssignmentNode,
   BlockNode,
   CallExpr,
   ConstExpr,
   type ExprNode,
   ReturnNode,
+  VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
   type IRBasicBlock,
@@ -143,6 +145,71 @@ function incoming(
   );
 }
 
+// Every incoming edge must define the entire value. Assign it in the
+// producing block so a call cannot move across a branch or be evaluated
+// once per field. Leave the actual control transfers in the CFG.
+function mergeIncoming(
+  fn: IRFunction,
+  info: SwiftSymbolInfo,
+  symbols: Symbols,
+  join: IRBasicBlock,
+  layout: SwiftDirectValue,
+  edits: (() => void)[],
+) {
+  if (join.addr === fn.addr || !join.predecessors.size) return;
+  const name = "result_" + join.addr.toString(16);
+  if ([...fn.args, ...fn.locals].some((v) => v.name === name)) return;
+  const type = new TypeInfo(
+    layout.type,
+    layout.fields.length * 64 + (layout.tag ? 8 : 0),
+  );
+  const seen = new Set([join]);
+  const work = [join];
+  while (work.length) {
+    const next = work.pop()!;
+    for (const pred of next.predecessors) {
+      if (
+        seen.has(pred) || pred.successors.size !== 1 || pred.switchOp ||
+        pred.instructions.some((i) =>
+          i.sourceReturn || i.sourceStatement || i.unlifted?.length
+        )
+      ) return;
+      seen.add(pred);
+      const setup = pred.instructions.filter((i) => !frame(i));
+      const branch = setup.at(-1);
+      if (branch?.isJump()) {
+        if (
+          branch.opcode !== IROpcode.Jmp || branch.mnemonic !== "b" ||
+          branch.jump !== next.addr
+        ) return;
+        setup.pop();
+      }
+      const last = setup.at(-1);
+      if (!last) {
+        if (pred.addr === fn.addr || !pred.predecessors.size) return;
+        work.push(pred);
+        continue;
+      }
+      const value = incoming(fn, info, symbols, pred, setup, layout);
+      if (!value) return;
+      edits.push(() => {
+        for (const i of setup.slice(0, -1)) {
+          i.sourceStatement = new BlockNode([i.addr, i.endAddr]);
+        }
+        last.sourceStatement = new AssignmentNode(
+          [last.addr, last.endAddr],
+          new VarRefExpr([last.addr, last.endAddr], name, type),
+          value,
+        );
+      });
+    }
+  }
+  edits.push(() =>
+    fn.locals.push({ name, type, synthetic: true, sourceValue: true })
+  );
+  return new VarRefExpr([join.addr, join.endAddr], name, type);
+}
+
 // Commit the rewrite only after every exit has a complete value. A tail
 // branch and a bl followed by the epilogue have the same source return.
 export function recoverSwiftDirectCalls(
@@ -184,8 +251,17 @@ export function recoverSwiftDirectCalls(
     if (!layout || layout.fields.length < 2 || (!param && !exit.isReturn())) {
       return false;
     }
-    const value = incoming(fn, info, symbols, block, setup, layout);
-    if (!value) return false;
+    const value = setup.length
+      ? incoming(fn, info, symbols, block, setup, layout)
+      : mergeIncoming(fn, info, symbols, block, layout, edits);
+    if (!value) {
+      fn.diagnostics.push(
+        `/* reflow: incomplete Swift value ${layout.type} at 0x${
+          exit.addr.toString(16)
+        } */`,
+      );
+      return false;
+    }
     const returned = param && callee && consumer
       ? call(consumer, callee, [value], new TypeInfo(info.result, 64))
       : value;

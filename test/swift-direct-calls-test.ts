@@ -8,7 +8,8 @@ import {
   IRRegister,
   TypeInfo,
 } from "../src/ir/IR.ts";
-import { ReturnNode } from "../src/ast/HighLevelAST.ts";
+import { BlockNode, ReturnNode } from "../src/ast/HighLevelAST.ts";
+import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 
 const wrapper = swiftSymbolInfo("$s6Shapes5wholeySdSi_S2dtF")!;
 const maker = "$s6Shapes9makeTupleySd_SdtSgSi_S2dtF";
@@ -93,5 +94,81 @@ for (const tail of [false, true]) {
     if (value?.toString() !== "Shapes.consume(Shapes.makeTuple(x0, d0, d1))") {
       throw Error("duplicated or dropped input: " + value);
     }
+  }
+}
+
+// One shared consumer, one optional value. The second arm may supply nil
+// without writing payload bits, or a zero-valued pair with a present tag.
+for (
+  const mode of [
+    "nil",
+    "zero",
+    "missing",
+    "partial",
+    "call",
+    "overwrite",
+    "edge",
+  ]
+) {
+  const { fn, emit, produce, symbols } = fixture();
+  const arm = 0x1004, empty = 0x1010, join = 0x1020;
+  const cond = emit(fn.addr, IROpcode.CJmp, "cbz", new IRRegister("x0", 64));
+  cond.jump = empty;
+  cond.fail = arm;
+  fn.addEdge(fn.addr, arm);
+  fn.addEdge(fn.addr, empty);
+  produce(arm);
+  if (mode === "call") emit(arm, IROpcode.Call, "bl").callTargetAddr = 0x4000;
+  const zero = (block: number, name: string, value = 0) =>
+    emit(
+      block,
+      IROpcode.Assign,
+      "mov",
+      new IRRegister(name, name.startsWith("w") ? 32 : 64),
+      new IRConstant(value, 64),
+    );
+  if (mode === "overwrite") zero(arm, "w1");
+  emit(arm, IROpcode.Jmp, "b").jump = join;
+  fn.addEdge(arm, join);
+  if (mode === "zero" || mode === "partial") zero(empty, "x0");
+  if (mode === "zero" || mode === "missing") zero(empty, "x1");
+  if (mode !== "missing") {
+    zero(empty, "w2", mode === "zero" || mode === "partial" ? 0 : 1);
+  }
+  fn.addEdge(empty, join);
+  if (mode === "edge") fn.addEdge(empty, arm);
+  emit(join, IROpcode.Call, "bl").callTargetAddr = 0x3000;
+  const ret = emit(join, IROpcode.Ret, "ret");
+  const ok = recoverSwiftDirectCalls(fn, wrapper, symbols, []);
+  if (!ok) {
+    if (
+      mode === "zero" || mode === "nil" || fn.locals.length ||
+      !fn.diagnostics.length ||
+      [...fn.basicBlocks.values()].some((b) =>
+        b.instructions.some((i) => i.sourceStatement || i.sourceReturn)
+      )
+    ) {
+      throw Error("non-atomic join " + mode);
+    }
+    continue;
+  }
+  const swift = new SwiftCodeGenerator();
+  const arms = (block: number) =>
+    fn.createBlock(block).instructions.map((i) =>
+      i.sourceStatement && !(i.sourceStatement instanceof BlockNode) &&
+      swift.generateStatement(i.sourceStatement, 0).trim()
+    )
+      .filter(Boolean).join(" ");
+  if (
+    (mode !== "nil" && mode !== "zero") ||
+    fn.locals.length !== 1 || fn.locals[0].type.name !== "(Double, Double)?" ||
+    ret.sourceReturn?.toString() !== "Shapes.consume(result_1020)" ||
+    arms(arm) !== "result_1020 = Shapes.makeTuple(x0, d0, d1)" ||
+    arms(empty) !== "result_1020 = " + (mode === "zero" ? "(0, 0)" : "nil")
+  ) {
+    throw Error(
+      "bad join " + mode + " " + arms(arm) + " " + arms(empty) + " " +
+        ret.sourceReturn,
+    );
   }
 }

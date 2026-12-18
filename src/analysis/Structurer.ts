@@ -474,7 +474,7 @@ export class Structurer {
     );
     const needsRegions = nativeRegions || (native || swift) && hasTrap ||
       swift &&
-        (loops?.length ||
+        (loops?.length || irf.locals.some((local) => local.sourceValue) ||
           layout.some((b) =>
             (b.predecessors.size >= 3 && b.successors.size > 0) ||
             [...b.successors].some((s) => s.addr < b.addr)
