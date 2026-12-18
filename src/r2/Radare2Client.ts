@@ -2417,6 +2417,13 @@ export class Radare2Client implements Radare2Interface {
       if (rawName.includes(".")) fact.name = rawName;
       if (cls?.lang && cls.lang !== "objc") fact.lang = cls.lang;
       if (
+        cls.lang === "swift" && Number.isSafeInteger(cls.addr) && cls.addr > 0
+      ) {
+        fact.swiftDescriptor = fact.swiftDescriptor === undefined
+          ? cls.addr
+          : null;
+      }
+      if (
         cls.lang === "swift" && Array.isArray(cls.super) &&
         cls.super.length === 1 && typeof cls.super[0] === "string"
       ) {

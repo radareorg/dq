@@ -18,14 +18,20 @@ import {
   recoverSwiftVTableCall,
 } from "../src/semantics/SwiftVTable.ts";
 
-function test(change: string) {
+function test(change: string, relative = false) {
   const caller = "_$s5Cases4callySiAA4BaseC_SitF";
   const symbol = change === "owner"
     ? "_$s5Cases5ChildC5valueyS2iF"
     : change === "result"
     ? "_$s5Cases4BaseC5valueySbSiF"
     : "_$s5Cases4BaseC5valueyS2iF";
-  const method = { name: "value", addr: 0x300, swiftSlot: 10 };
+  const method = {
+    name: "value",
+    addr: 0x300,
+    swiftSlot: relative && change !== "fixed" ? undefined : 10,
+    swiftRelativeSlot: relative && change !== "fixed" ? 0 : undefined,
+    swiftOverride: change === "inherited" ? "Cases.Root" : undefined,
+  };
   const methods = [method];
   if (change === "duplicate") methods.push({ ...method, addr: 0x340 });
   if (change === "shared") methods.push({ ...method, swiftSlot: 11 });
@@ -36,6 +42,8 @@ function test(change: string) {
           ? JSON.stringify([{
             classname: "Cases.Base",
             lang: "swift",
+            addr: 0x600,
+            super: ["Cases.Root"],
             methods,
           }])
           : "[]",
@@ -76,11 +84,32 @@ function test(change: string) {
   add("add", "fd430091", reg("fp"), reg("sp"), imm(16));
   add("mov", "f40300aa", reg("x20"), reg(change === "self" ? "x1" : "x0"));
   add("ldr", "080040f9", reg("x8"), mem(change === "base" ? "x1" : "x0", 0));
+  if (relative) {
+    add("adrp", "49000090", reg("x9"), imm(0x8000));
+    add(
+      "ldr",
+      "29d140f9",
+      reg("x9"),
+      mem("x9", change === "bounds" ? 0x1a8 : 0x1a0),
+    );
+    if (change !== "absent") {
+      add(
+        "add",
+        change === "shift" ? "0805098b" : "0801098b",
+        reg("x8"),
+        reg("x8"),
+        reg(change === "register" ? "x10" : "x9"),
+      );
+    }
+  }
   add(
     "ldr",
     change === "writeback" ? "088d40f8" : "082940f9",
     reg("x8"),
-    mem("x8", change === "slot" ? 88 : 80),
+    mem(
+      "x8",
+      relative ? (change === "slot" ? 8 : 0) : change === "slot" ? 88 : 80,
+    ),
   );
   if (change !== "arg") add("mov", "e00301aa", reg("x0"), reg("x1"));
   if (change === "clobber") add("mov", "e80301aa", reg("x8"), reg("x1"));
@@ -106,6 +135,15 @@ function test(change: string) {
     swiftSymbolInfo(caller)!,
     client.getClassFacts(),
     {
+      readReadOnlyBytes: (at, size) => {
+        if (at !== 0x600 || size !== 36 || change === "unreadable") return;
+        const bytes = new Uint8Array(size);
+        const view = new DataView(bytes.buffer);
+        view.setUint32(0, change === "flags" ? 0x80000050 : 0xa0000050, true);
+        view.setInt32(24, 0x81a0 - 0x618, true);
+        view.setUint32(32, change === "short" ? 0 : 2, true);
+        return [...bytes];
+      },
       getMangledNames: (addr) =>
         addr === ir.addr
           ? [caller]
@@ -149,6 +187,23 @@ for (
     "missing",
   ]
 ) test(variant);
+for (
+  const variant of [
+    "",
+    "slot",
+    "flags",
+    "short",
+    "bounds",
+    "absent",
+    "shift",
+    "register",
+    "unreadable",
+    "fixed",
+    "inherited",
+    "duplicate",
+    "alias",
+  ]
+) test(variant, true);
 
 function testSuper(change: string, relative = false) {
   const caller = "_$s5Cases5ChildC5valueyS2iF";

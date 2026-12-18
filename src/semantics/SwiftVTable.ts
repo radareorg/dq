@@ -177,6 +177,29 @@ export function recoverSwiftSuperCall(
   return true;
 }
 
+// The first word of the class's stored bounds holds the runtime offset
+// of its immediate members. Verify the reference, not the initial zero
+// contents of that word in the image.
+function matchesSwiftBounds(
+  cls: CPlusPlusClassFact,
+  at: number,
+  slot: number,
+  r2: Pick<Radare2Interface, "readReadOnlyBytes">,
+): boolean {
+  const desc = cls.swiftDescriptor;
+  if (
+    !desc || desc % 4 || !cls.swiftSuperclass || !Number.isSafeInteger(at) ||
+    at <= 0 || at % 8
+  ) return false;
+  const bytes = r2.readReadOnlyBytes?.(desc, 36);
+  if (bytes?.length !== 36) return false;
+  const view = new DataView(Uint8Array.from(bytes).buffer);
+  const rel = view.getInt32(24, true);
+  const flags = view.getUint32(0, true);
+  return ((flags & 0xa000001f) >>> 0) === 0xa0000010 &&
+    !!rel && desc + 24 + rel === at && slot < view.getUint32(32, true);
+}
+
 // Prove a one-call wrapper from the receiver's class metadata to the
 // function pointer. Keep dispatch virtual even when the class has an
 // implementation at a known address, since the argument may be a subclass.
@@ -185,7 +208,10 @@ export function recoverSwiftVTableCall(
   ir: IRFunction,
   caller: SwiftSymbolInfo,
   facts: readonly CPlusPlusClassFact[],
-  r2: Pick<Radare2Interface, "getMangledNames" | "getFunctionSignature">,
+  r2: Pick<
+    Radare2Interface,
+    "getMangledNames" | "getFunctionSignature" | "readReadOnlyBytes"
+  >,
 ): boolean {
   const receiver = caller.paramNominals?.[0];
   const params = ast.signature.parameters;
@@ -216,18 +242,43 @@ export function recoverSwiftVTableCall(
   ) return false;
   const frame = swiftBoxFrame(ops);
   if (!frame?.saved.has("x20")) return false;
-  const values = new Map<string, number | "metadata" | "method">();
+  const values = new Map<
+    string,
+    number | "metadata" | "method" | "page" | "bounds" | "immediate"
+  >();
   params.forEach((_, i) => values.set("x" + i, i));
   let slot: number | undefined;
   let loadedMetadata = false;
+  let page: number | undefined, bounds: number | undefined;
+  let relative = false;
   let i = frame.start;
   for (; i < ops.length - 1 && !ops[i].isCall(); i++) {
     const op = ops[i];
-    const [dst, src] = op.operands;
+    const [dst, src, rhs] = op.operands;
     if (
-      op.operands.length !== 2 || !(dst instanceof IRRegister) ||
+      !(dst instanceof IRRegister) ||
       !/^x(?:[0-9]|1[0-7]|20)$/.test(dst.name)
     ) return false;
+    if (op.mnemonic === "add") {
+      if (
+        relative || slot !== undefined || op.operands.length !== 3 ||
+        !(src instanceof IRRegister && rhs instanceof IRRegister) ||
+        values.get(src.name) !== "metadata" ||
+        values.get(rhs.name) !== "bounds" ||
+        !op.bytes || !/^[a-f\d]{2}0[0-3][01][a-f\d]8b$/i.test(op.bytes)
+      ) return false;
+      values.set(dst.name, "immediate");
+      relative = true;
+      continue;
+    }
+    if (op.operands.length !== 2) return false;
+    if (op.mnemonic === "adrp" && src instanceof IRConstant) {
+      if (page !== undefined || slot !== undefined) return false;
+      page = Number(src.value);
+      if (!Number.isSafeInteger(page) || page < 0 || page % 4096) return false;
+      values.set(dst.name, "page");
+      continue;
+    }
     if (op.mnemonic === "mov" && src instanceof IRRegister) {
       const source = values.get(src.name);
       if (source === undefined) return false;
@@ -246,8 +297,14 @@ export function recoverSwiftVTableCall(
       loadedMetadata = true;
       values.set(dst.name, "metadata");
     } else if (
-      base === "metadata" && slot === undefined &&
-      src.offset > 0 && src.offset % 8 === 0
+      base === "page" && page !== undefined && bounds === undefined &&
+      src.offset >= 0 && src.offset < 4096 && src.offset % 8 === 0
+    ) {
+      bounds = page + src.offset;
+      values.set(dst.name, "bounds");
+    } else if (
+      base === (relative ? "immediate" : "metadata") && slot === undefined &&
+      src.offset >= (relative ? 0 : 8) && src.offset % 8 === 0
     ) {
       slot = src.offset / 8;
       values.set(dst.name, "method");
@@ -256,7 +313,8 @@ export function recoverSwiftVTableCall(
   const call = ops[i++];
   const target = call.operands[0];
   if (
-    !slot || !call.isCall() || call.mnemonic !== "blr" ||
+    slot === undefined || relative !== (page !== undefined) ||
+    !call.isCall() || call.mnemonic !== "blr" ||
     call.conditionalCall ||
     !(target instanceof IRRegister) || values.get(target.name) !== "method" ||
     values.get("x20") !== 0
@@ -268,7 +326,15 @@ export function recoverSwiftVTableCall(
     c.lang === "swift" && c.name === receiver.name
   );
   if (classes.length !== 1 || classes[0].swiftKind) return false;
-  const methods = classes[0].methods.filter((m) => m.swiftSlot === slot);
+  if (
+    relative && (bounds === undefined ||
+      !matchesSwiftBounds(classes[0], bounds, slot, r2))
+  ) return false;
+  const methods = classes[0].methods.filter((m) =>
+    relative
+      ? m.swiftRelativeSlot === slot && !m.swiftOverride
+      : m.swiftSlot === slot
+  );
   if (methods.length !== 1 || methods[0].isStatic) return false;
   const entry = methods[0];
   const aliases = r2.getMangledNames?.(entry.addr);

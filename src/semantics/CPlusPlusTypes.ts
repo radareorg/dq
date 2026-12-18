@@ -54,6 +54,8 @@ export interface CPlusPlusClassFact {
   swiftKind?: "struct" | "enum";
   /** Immediate superclass from Swift's type descriptor. */
   swiftSuperclass?: string;
+  /** One Swift context descriptor, or null for a merged identity. */
+  swiftDescriptor?: number | null;
   /** Merged records do not describe one ordered Swift value layout. */
   swiftLayoutConflict?: boolean;
   fields: Array<{
