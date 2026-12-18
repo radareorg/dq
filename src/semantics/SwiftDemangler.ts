@@ -32,6 +32,7 @@ export interface SwiftSymbolInfo {
   params: string[];
   /** Qualified identities of direct nominal parameters, before simplification. */
   paramNominals?: ({ kind: string; name: string } | undefined)[];
+  resultNominal?: { kind: string; name: string };
   /** Result type in simplified Swift spelling (`()` for Void). */
   result?: string;
   isStatic: boolean;
@@ -2588,21 +2589,30 @@ export function swiftSymbolInfo(
     : undefined;
   const nodes = paramNodes(fnType) ?? [];
   const params = nodes.map(render);
-  const paramNominals = nodes.map((node) => {
+  function nominal(node?: SwiftNode) {
     const type = node?.children[0];
+    if (type?.kind === "BoundGenericEnum") {
+      const [base, args] = type.children;
+      const inner = args?.children[0]?.children[0];
+      if (
+        base && contextPath(base).join(".") === "Swift.Optional" &&
+        args?.children.length === 1 && inner && NOMINAL_KINDS.has(inner.kind)
+      ) {
+        return { kind: type.kind, name: contextPath(inner).join(".") + "?" };
+      }
+    }
     if (!type || !NOMINAL_KINDS.has(type.kind)) return;
     return { kind: type.kind, name: contextPath(type).join(".") };
-  });
+  }
   const labels = callable && callable.kind !== "ExplicitClosure" &&
       callable.kind !== "ImplicitClosure"
     ? labelsOf(callable) ?? []
     : params.map(() => undefined);
-  const resultNode = fnType?.children.find((c) => c.kind === "ReturnType")
+  let resultNode = fnType?.children.find((c) => c.kind === "ReturnType")
     ?.children[0];
-  let result = resultNode ? render(resultNode) : undefined;
   if (entity?.kind === "Accessor" && entity.text === "getter") {
     const v = entity.children[0];
-    if (v.kind === "Variable") result = render(v.children[2]);
+    if (v.kind === "Variable") resultNode = v.children[2];
   }
   const abiParams = specializedParams(params.length, a.specializations);
   const isStatic = entity?.kind === "Static" ||
@@ -2616,8 +2626,9 @@ export function swiftSymbolInfo(
       ? labels
       : params.map(() => undefined),
     params,
-    paramNominals,
-    result,
+    paramNominals: nodes.map(nominal),
+    result: resultNode ? render(resultNode) : undefined,
+    resultNominal: nominal(resultNode),
     isStatic,
     isAsync: !!fnType?.children.some((c) => c.kind === "AsyncAnnotation"),
     throws: !!fnType?.children.some((c) =>
