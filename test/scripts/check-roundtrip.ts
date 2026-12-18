@@ -495,6 +495,27 @@ if (languages.includes("cpp")) {
 }
 
 if (languages.includes("swift")) {
+  // Vary the flags and both selectors inside the driver so each binary
+  // checks all 3,840 paths without thousands of process launches.
+  const { swiftRegionProgram } = await import("./swift-regions.ts");
+  const source = `${out}/swift-regions.swift`;
+  await Deno.writeTextFile(source, swiftRegionProgram());
+  for (const opt of ["-Onone", "-O"]) {
+    const executable = `${out}/swift-regions${opt}`;
+    await run(swiftc, [
+      ...swiftFlags,
+      "-warnings-as-errors",
+      opt,
+      source,
+      "-o",
+      executable,
+    ]);
+    await run(executable, []);
+    executions++;
+  }
+  programs++;
+  console.log("PASS swift-regions (-Onone, -O)");
+
   // This committed Mach-O input also exercises Swift recovery on Linux.
   const basics = `${root}bin/swift/swift-basics-darwin-arm64`;
   const driver = `${out}/main.swift`;

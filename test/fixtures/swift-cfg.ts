@@ -35,7 +35,19 @@ export function render(blocks: BasicBlockInfo[], language = "swift") {
         "sp",
       ]]
         .map(([role_str, reg]) => ({ role_str, reg })),
-      reg_info: ["x0", "x1", "x2", "x8", "x19", "pc", "sp", "vf", "zf"].map((
+      reg_info: [
+        "x0",
+        "x1",
+        "x2",
+        "x8",
+        "x19",
+        "x21",
+        "x22",
+        "pc",
+        "sp",
+        "vf",
+        "zf",
+      ].map((
         name,
         i,
       ) => ({
@@ -68,3 +80,31 @@ export function render(blocks: BasicBlockInfo[], language = "swift") {
   const code = result.renderer.generateFunction(result.ast);
   return { ...result, code };
 }
+
+export function dispatch(
+  addr: number,
+  reg: string,
+  targets: number[],
+  defaultAddr?: number,
+) {
+  const b = block([op(addr, "ujmp", "br " + reg, reg + ",pc,=")]);
+  b.switchOp = {
+    addr,
+    minVal: 0,
+    maxVal: targets.length - 1,
+    defaultAddr,
+    cases: targets.map((jump, value) => ({
+      addr: addr + 0x1000 + value * 4,
+      value,
+      jump,
+    })),
+  };
+  return b;
+}
+
+export const store = (addr: number, reg: string) =>
+  op(addr, "store", "str " + reg + ", [x8]", reg + ",x8,=[8]");
+export const call = (addr: number, name: string) => ({
+  ...op(addr, "call", "bl sym.imp." + name),
+  jump: 0x9000 + addr,
+});

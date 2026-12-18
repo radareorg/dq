@@ -1,37 +1,17 @@
-import { block, op, render, ret } from "./fixtures/swift-cfg.ts";
+import {
+  block,
+  call,
+  dispatch,
+  op,
+  render,
+  ret,
+  store,
+} from "./fixtures/swift-cfg.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
 import { Logger } from "../src/utils/Logger.ts";
 
 Logger.setLevel("error");
 GlobalConfig.set("lang", "swift");
-
-function dispatch(
-  addr: number,
-  reg: string,
-  targets: number[],
-  defaultAddr?: number,
-) {
-  const b = block([op(addr, "ujmp", "br " + reg, reg + ",pc,=")]);
-  b.switchOp = {
-    addr,
-    minVal: 0,
-    maxVal: targets.length - 1,
-    defaultAddr,
-    cases: targets.map((jump, value) => ({
-      addr: addr + 0x1000 + value * 4,
-      value,
-      jump,
-    })),
-  };
-  return b;
-}
-
-const store = (addr: number, reg: string) =>
-  op(addr, "store", "str " + reg + ", [x8]", reg + ",x8,=[8]");
-const call = (addr: number, name: string) => ({
-  ...op(addr, "call", "bl sym.imp." + name),
-  jump: 0x9000 + addr,
-});
 
 // Compare complete bodies, including the relative order and multiplicity
 // of stores, calls and exits. Whitespace is a renderer choice.
