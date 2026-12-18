@@ -162,6 +162,8 @@ export class FunctionNode extends AstNode {
   swiftProperty?: string;
   /** Enum type constructed by a recovered init?(rawValue:). */
   swiftFailableInitializer?: string;
+  /** Class whose verified parameterless initializer delegates to super. */
+  swiftSuperInitializer?: string;
   /** JavaScript source modifiers recovered from VM function metadata. */
   isAsync = false;
   isGenerator = false;

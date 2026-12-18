@@ -66,6 +66,7 @@ import {
 import { recoverSwiftBools } from "../semantics/SwiftBool.ts";
 import { recoverSwiftCollections } from "../semantics/SwiftCollections.ts";
 import { recoverSwiftObjCForwarder } from "../semantics/SwiftObjCForwarder.ts";
+import { recoverSwiftSuperInitializer } from "../semantics/SwiftInterop.ts";
 import { recoverSwiftLiteralPrint } from "../semantics/SwiftPrint.ts";
 import { recoverSwiftIndirectResult } from "../semantics/SwiftIndirectResult.ts";
 import { swiftDirectValue } from "../semantics/SwiftDirect.ts";
@@ -399,6 +400,13 @@ function transformFunction(
     }
     recoverSwiftIndirectResult(astFn, swift.result, resultRegister!);
     recoverSwiftReceiver(astFn, swift, swiftFacts);
+    if (
+      swiftArm64 && swift.kind === "init" && !hooks?.ast && !hooks?.ir &&
+      !unlifted.size &&
+      r2Client.getMangledNames?.(irFn.addr)?.length === 1
+    ) {
+      recoverSwiftSuperInitializer(astFn, swift);
+    }
     if (!direct || !recoverSwiftEnumSwitch(astFn, swift, swiftFacts)) {
       recoverSwiftEnums(astFn, swift, swiftFacts);
     }

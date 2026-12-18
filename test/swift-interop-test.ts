@@ -1,12 +1,21 @@
 // Swift interoperability lowering is independent from source formatting.
 
 import {
+  BlockNode,
   CallExpr,
   ConstExpr,
+  FunctionNode,
   MemExpr,
+  ReturnNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { lowerObjectiveCMessageToSwift } from "../src/semantics/SwiftInterop.ts";
+import { TypeKind } from "../src/ir/IRTypes.ts";
+import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
+import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
+import {
+  lowerObjectiveCMessageToSwift,
+  recoverSwiftSuperInitializer,
+} from "../src/semantics/SwiftInterop.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -14,6 +23,37 @@ function assert(name: string, ok: boolean): void {
 }
 
 const range: [number, number] = [0, 0];
+
+for (const variant of ["swift", "objc", "unproven", "argument", "failable"]) {
+  const info = swiftSymbolInfo(
+    "_$s5Cases7CounterCACycfc" + (variant === "objc" ? "To" : ""),
+  )!;
+  const send = new CallExpr(range, "objc_msgSendSuper2", [
+    new VarRefExpr(range, "self"),
+    new ConstExpr(range, "init"),
+  ]);
+  send.unresolvedObjectiveC = variant === "unproven";
+  if (variant === "argument") info.params = ["Int"];
+  if (variant === "failable") {
+    info.resultNominal = { kind: "Class", name: "Cases.Counter?" };
+  }
+  const fn = new FunctionNode(range, "Cases.Counter.init", {
+    kind: TypeKind.Function,
+    name: "init",
+    parameters: [{ name: "arg1", type: { name: "int64_t" } }],
+    returnType: { name: "void *" },
+  }, new BlockNode(range, [new ReturnNode(range, send)]));
+  recoverSwiftSuperInitializer(fn, info);
+  const output = new SwiftCodeGenerator().generateFunction(fn);
+  assert(
+    "delegating initializer " + variant,
+    variant === "swift" || variant === "objc"
+      ? output.includes("init() {") && output.includes("super.init()") &&
+        !/return |func init|arg1/.test(output)
+      : !fn.swiftSuperInitializer &&
+        fn.body.statements[0] instanceof ReturnNode,
+  );
+}
 
 {
   const lowered = lowerObjectiveCMessageToSwift(
