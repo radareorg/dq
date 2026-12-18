@@ -177,3 +177,28 @@ export function swiftLiteralGetterValues(
   }
   return values;
 }
+
+// Read immediates from the opcode. aoj's JSON number for a 64-bit
+// immediate can already be rounded. A W write clears the upper half.
+export function swiftConstantWord(
+  mnemonic: string,
+  rest: string,
+  width: number,
+  old?: bigint,
+) {
+  if (mnemonic === "movk") {
+    const part = rest.match(/^(0x[\da-f]+|\d+)(?:, lsl (16|32|48))?$/);
+    if (!part || old === undefined || Number(part[1]) > 65535) return;
+    const shift = BigInt(part[2] ?? "0");
+    if (shift >= width) return;
+    return BigInt.asUintN(
+      width,
+      (old & ~(65535n << shift)) | (BigInt(part[1]) << shift),
+    );
+  }
+  if (!/^-?(?:0x[\da-f]+|\d+)$/.test(rest)) return;
+  return BigInt.asUintN(
+    width,
+    rest.startsWith("-") ? -BigInt(rest.slice(1)) : BigInt(rest),
+  );
+}

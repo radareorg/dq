@@ -13,6 +13,7 @@ import { type IRFunction, TypeInfo } from "../ir/IR.ts";
 import type { CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
 import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftEnumCases } from "./SwiftLayout.ts";
+import { swiftStringEquality } from "./SwiftStringEquality.ts";
 import {
   stringFrame,
   type StringImage,
@@ -60,8 +61,11 @@ export function recoverSwiftStringSwitch(
     if (!tags || tags.length < 2 || tags.length > 64) return;
   }
   const ops = swiftStringCode(fn, image, initializer);
-  if (!ops || !stringFrame(ops)) return;
-  const mapped = swiftStringLookup(ops, image, initializer, tags);
+  if (!ops) return;
+  const lookup = stringFrame(ops)
+    ? swiftStringLookup(ops, image, initializer, tags)
+    : undefined;
+  const mapped = lookup ?? (!tags && swiftStringEquality(ops, image));
   if (!mapped) return;
   const returnType = new TypeInfo(info.result, tags ? 8 : 64);
   return (ast) => {
