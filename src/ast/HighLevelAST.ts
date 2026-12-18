@@ -286,6 +286,7 @@ export class AbiProjectionExpr extends ExprNode {
       | "slice"
       | "interface"
       | "box"
+      | "optionalPayload"
       | "optional" = "interface",
   ) {
     super(addrRange, type);

@@ -54,6 +54,7 @@ import { MemoryLiftingPass } from "../passes/MemoryLiftingPass.ts";
 import { MemoryInitializationPass } from "../passes/MemoryInitializationPass.ts";
 import { StridedMemoryLoopPass } from "../passes/StridedMemoryLoopPass.ts";
 import {
+  recoverSwiftDirectParameter,
   recoverSwiftOptionalResult,
   recoverSwiftParameters,
   reuseSwiftBranchCalls,
@@ -232,8 +233,11 @@ function transformFunction(
   const initializer = swift &&
     !((r2Client.getMangledNames?.(irFn.addr)?.length ?? 0) > 1) &&
     recoverSwiftInitializer(irFn, swift, swiftFacts);
-  const layout = swift?.result && r2Client.getByteOrder?.() !== "big" &&
-      (r2Client.getMangledNames?.(irFn.addr)?.length ?? 0) <= 1
+  const direct = swift && r2Client.getByteOrder?.() !== "big" &&
+    (r2Client.getMangledNames?.(irFn.addr)?.length ?? 0) <= 1 &&
+    swift.kind === "function" && !swift.wrappers.length &&
+    !swift.isAsync && !swift.throws;
+  const layout = direct && swift.result
     ? swiftDirectValue(
       swift.result,
       swift.path[0],
@@ -365,7 +369,12 @@ function transformFunction(
   if (getter) {
     astFn.signature.indirectResultStorage = resultRegister;
   } else if (swift) {
-    recoverSwiftParameters(astFn, swift);
+    const param = direct && !swift.owner && swift.params.length === 1
+      ? swiftDirectValue(swift.params[0], swift.path[0], swiftFacts)
+      : undefined;
+    if (!param || !recoverSwiftDirectParameter(astFn, param)) {
+      recoverSwiftParameters(astFn, swift);
+    }
     recoverSwiftIndirectResult(astFn, swift.result, resultRegister!);
     recoverSwiftReceiver(astFn, swift, swiftFacts);
     recoverSwiftEnums(astFn, swift, swiftFacts);

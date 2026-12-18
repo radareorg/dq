@@ -636,6 +636,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       case AstKind.AbiProjection: {
         const n = node as AbiProjectionExpr;
         const value = this.generateExpression(n.value);
+        if (n.representation === "optionalPayload") return value + "!";
         if (n.representation === "optional") {
           return n.word === 1 ? `(${value} == nil ? 1 : 0)` : `(${value} ?? 0)`;
         }

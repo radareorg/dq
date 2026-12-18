@@ -5,11 +5,14 @@ import {
   BlockNode,
   CallExpr,
   CastExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprNode,
   FunctionNode,
   IfNode,
   LoopNode,
+  MemberAccessExpr,
+  ReturnNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -32,6 +35,7 @@ import {
 } from "../ir/IR.ts";
 import { isSwiftIndirectParameter, swiftParameterParts } from "./SwiftABI.ts";
 import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
+import type { SwiftDirectValue } from "./SwiftDirect.ts";
 
 const paired = /^(?:Int|UInt|Int64|UInt64|Double)\?$/;
 
@@ -166,6 +170,110 @@ export function recoverSwiftParameters(
     }
     return n;
   });
+}
+
+// Recognize a tag-guarded scalar return. Rebuild only the present arm, so
+// even a machine select that reads undefined nil payload bits is safe.
+export function recoverSwiftDirectParameter(
+  fn: FunctionNode,
+  layout: SwiftDirectValue,
+): boolean {
+  const params = fn.signature.parameters;
+  const [ret] = fn.body.statements;
+  if (
+    !layout.tag || layout.fields.length < 2 ||
+    params.length !== layout.fields.length + 1 ||
+    !layout.fields.every((f, i) => params[i].storage === f.register) ||
+    params.at(-1)?.storage !== layout.tag || fn.body.statements.length !== 1 ||
+    !(ret instanceof ReturnNode && ret.expr instanceof ConditionalExpr)
+  ) return false;
+  const choice = ret.expr, test = choice.condition;
+  if (
+    !(test instanceof BinaryExpr && test.right instanceof ConstExpr) ||
+    (test.op !== BinaryOperator.Eq && test.op !== BinaryOperator.Ne) ||
+    ![0, 1].includes(Number(test.right.value))
+  ) return false;
+  let tag = test.left;
+  if (tag instanceof CastExpr && tag.registerTruncation) tag = tag.expr;
+  if (
+    tag instanceof BinaryExpr && tag.op === BinaryOperator.And &&
+    tag.right instanceof ConstExpr && [255, 1].includes(Number(tag.right.value))
+  ) tag = tag.left;
+  if (!(tag instanceof VarRefExpr) || tag.name !== params.at(-1)?.name) {
+    return false;
+  }
+  const nilFirst =
+    (Number(test.right.value) === 1) === (test.op === BinaryOperator.Eq);
+  const fallback = nilFirst ? choice.whenTrue : choice.whenFalse;
+  if (!(fallback instanceof ConstExpr)) return false;
+  const result = fn.signature.returnType.name;
+  if (!/^(?:Double|U?Int(?:64)?)$/.test(result)) return false;
+  const type = new TypeInfo(layout.type, layout.fields.length * 64 + 8);
+  const input = new VarRefExpr(tag.addrRange, params[0].name, type);
+  const payload = new AbiProjectionExpr(
+    tag.addrRange,
+    input,
+    0,
+    layout.type,
+    new TypeInfo(layout.payload, type.size - 8),
+    "optionalPayload",
+  );
+  function project(expr: ExprNode): ExprNode | undefined {
+    if (expr instanceof VarRefExpr) {
+      const i = params.findIndex((p) => p.name === expr.name);
+      const field = layout.fields[i];
+      if (field?.type !== result) return;
+      return new MemberAccessExpr(
+        expr.addrRange,
+        payload,
+        field.name ?? String(i),
+        new TypeInfo(result, 64),
+      );
+    }
+    if (
+      expr instanceof BinaryExpr && result === "Double" && expr.floating &&
+      ["+", "-", "*", "/"].includes(expr.op)
+    ) {
+      const left = project(expr.left), right = project(expr.right);
+      if (!left || !right) return;
+      const op = new BinaryExpr(
+        expr.addrRange,
+        expr.op,
+        left,
+        right,
+        TypeInfo.float(64),
+      );
+      op.floating = true;
+      return op;
+    }
+  }
+  const present = project(nilFirst ? choice.whenFalse : choice.whenTrue);
+  if (!present) return false;
+  let absent = fallback;
+  if (result === "Double") {
+    // The integer expression carries the actual IEEE bits. A printed
+    // float comment can be rounded, so never parse it as source.
+    if (typeof fallback.value !== "bigint" && fallback.value !== 0) {
+      return false;
+    }
+    const bits = new DataView(new ArrayBuffer(8));
+    bits.setBigUint64(0, BigInt(fallback.value));
+    const value = bits.getFloat64(0);
+    if (!Number.isFinite(value) || Object.is(value, -0)) return false;
+    absent = new ConstExpr(fallback.addrRange, value, TypeInfo.float(64));
+  }
+  params[0].type = type as any;
+  params[0].weakType = false;
+  fn.signature.parameters = [params[0]];
+  choice.condition = new BinaryExpr(
+    test.addrRange,
+    BinaryOperator.Eq,
+    input,
+    new VarRefExpr(test.addrRange, "nil"),
+  );
+  choice.whenTrue = absent;
+  choice.whenFalse = present;
+  return true;
 }
 
 // A branch operand and the preceding assignment may refer to a single

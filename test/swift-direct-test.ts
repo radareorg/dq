@@ -116,3 +116,70 @@ if (
   make(0, "first") || make(0, "second") || make(0, "tag") || make(2) ||
   make(0, "", true)
 ) throw Error("incorrect tag, payload or call clobber");
+
+import { recoverSwiftDirectParameter } from "../src/semantics/SwiftValues.ts";
+import {
+  BinaryExpr,
+  BlockNode,
+  ConditionalExpr,
+  ConstExpr,
+  FunctionNode,
+  ReturnNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+
+function consume(test: string, floating = true, invert = false) {
+  const r: [number, number] = [0, 4];
+  const sig = {
+    parameters: ["x0", "x1", "x2"].map((storage, i) => ({
+      name: "p" + i,
+      storage,
+      type: { name: "Int64" },
+    })),
+    returnType: { name: "Double" },
+  };
+  const branch = new BinaryExpr(
+    r,
+    BinaryOperator.Eq,
+    new VarRefExpr(r, test),
+    new ConstExpr(r, invert ? 0 : 1),
+  );
+  const diff = new BinaryExpr(
+    r,
+    BinaryOperator.Sub,
+    new VarRefExpr(r, "p0"),
+    new VarRefExpr(r, "p1"),
+  );
+  diff.floating = floating;
+  const fallback = new ConstExpr(r, 0xbff0000000000000n);
+  const choice = new ConditionalExpr(
+    r,
+    branch,
+    invert ? diff : fallback,
+    invert ? fallback : diff,
+  );
+  const fn = new FunctionNode(
+    r,
+    "read",
+    sig as any,
+    new BlockNode(r, [new ReturnNode(r, choice)]),
+  );
+  if (!recoverSwiftDirectParameter(fn, layout)) {
+    if (sig.parameters.length !== 3 || choice.condition !== branch) {
+      throw Error("changed guard");
+    }
+    return;
+  }
+  if (
+    sig.parameters.length !== 1 || sig.parameters[0].type.name !== layout.type
+  ) {
+    throw Error("optional argument");
+  }
+  return new SwiftCodeGenerator().generateExpression(choice);
+}
+const read = "((p0 == nil) ? -1 : (p0!.0 - p0!.1))";
+if (
+  consume("p2") !== read || consume("p2", true, true) !== read ||
+  consume("p1") || consume("p2", false)
+) throw Error("unguarded field");
