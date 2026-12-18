@@ -13,21 +13,6 @@ radare2 facts -> checked CFG -> machine IR -> SSA/effects/types
 
 ## P0 — Stop producing false results
 
-### P0.1 Preserve traps and unsupported instructions
-
-- [ ] Stop `CFGNormalizer` from deleting trap guards and trap-only blocks.
-- [ ] Add distinct machine operations for `Trap`, `UnknownValue`, and
-      `Unimplemented`. Keep `UnknownEffect` for instructions whose writes or
-      side effects cannot be described.
-- [ ] Keep trap and unknown paths in CFG, dominance, dataflow, and structuring.
-      A concise printer may hide a trap only as a late display option and must
-      emit a diagnostic when it does.
-- [ ] Move ARC and other runtime-call removal after control-flow recovery so
-      readability options cannot change the program being analyzed.
-- [ ] Add regressions for overflow checks, bounds traps, missing ESIL, and
-      unsupported instructions. Unsupported input may make output less useful,
-      but must not invent a value or discard an effect.
-
 ### P0.2 Replace unsafe constant propagation
 
 - [ ] Remove `ConstProp` from the default `passes` setting immediately.

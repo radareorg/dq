@@ -262,6 +262,22 @@ and removal of proved hidden context arguments. Disabling it preserves the
 original indirect target and machine arguments. Existing expression callees and
 JavaScript receiver binding remain active in either mode.
 
+### Reading incomplete output
+
+`pdq` reports unresolved transfers, unknown values and unknown effects with
+their addresses. `pdqj` puts these messages in an optional `diagnostics` array.
+With `pdqe.lang=json`, look for `root.diagnostics` on the function.
+
+Swift output uses `fatalError("trap 7")` for a breakpoint with code 7.
+The code alone cannot identify the failed precondition. A proven checked
+Swift operation can express the same failure directly.
+
+When a branch cannot be structured, Swift pseudocode uses `__reflow_branch`
+and `__reflow_label`. An indirect jump can list known destinations.
+`__reflow_unknown_value` marks a missing input, such as a branch predicate.
+`__reflow_unknown_effect` marks an instruction whose effects could not be
+recovered. Check these sites against the disassembly before recompiling.
+
 ### Amiga Hunk binaries
 
 Run radare2's Workbench script after analysis to identify library bases,
