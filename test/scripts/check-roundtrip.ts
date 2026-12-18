@@ -570,6 +570,30 @@ if (languages.includes("swift")) {
         },
       );
     }
+    const pairs = `${out}/swift-optional-original`;
+    const pairDriver = `${sources}/optional/main.swift`;
+    await run(swiftc, [
+      ...swiftFlags,
+      "-O",
+      "-whole-module-optimization",
+      "-module-name",
+      "Shapes",
+      `${sources}/optional/pairs.swift`,
+      pairDriver,
+      "-o",
+      pairs,
+    ]);
+    await roundtrip("swift-optional", pairs, await nativeRuns(pairs, [[]]), {
+      language: "swift",
+      driver: [pairDriver],
+      targets: await addresses(pairs, [
+        "$s6Shapes8makePairyAA0C0VSgSi_S2dtF",
+        "$s6Shapes8readPairySdAA0C0VSgF",
+        "$s6Shapes5wholeySdSi_S2dtF",
+        "$s6Shapes5routeySdSi_S2dtF",
+        "$s6Shapes6eitheryAA4PairVSgSi_S2dtF",
+      ]),
+    });
     const values = `${out}/swift-values-original`;
     const main = `${sources}/main.swift`;
     await run(swiftc, [

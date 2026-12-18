@@ -1,0 +1,17 @@
+@frozen public struct Pair {
+    public let first: Double
+    public let second: Double
+
+    public init(first: Double, second: Double) {
+        self.first = first
+        self.second = second
+    }
+}
+
+for flag in [-1, 0, 1, 2] {
+    for (a, b) in [(0.0, 0.0), (3.5, -12.25), (-7.75, 4.0)] {
+        let p = makePair(flag, a, b)
+        print(p?.first as Any, p?.second as Any, readPair(p))
+        print(whole(flag, a, b), route(flag, a, b), readPair(either(flag, a, b)))
+    }
+}
