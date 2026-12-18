@@ -51,6 +51,14 @@ struct Stream: IteratorProtocol {
 }
 `;
 const hierarchy = `
+import Roots
+class Dynamic: Parent {
+    @inline(never) func first(_ n: Int) -> Int { n &+ 1 }
+    @inline(never) func second(_ n: Int) -> Int { n &+ 2 }
+}
+class FinalChild: Dynamic {
+    @inline(never) override func second(_ n: Int) -> Int { n &- 2 }
+}
 class Base {
     var bias = CommandLine.arguments.count
     @inline(never) func value(_ x: Int) -> Int { x &+ bias }
@@ -68,12 +76,38 @@ class Forwarding: Base {
 }
 @inline(never) func run(_ value: any Score) -> Int { value.score(value.count) }
 @inline(never) func call(_ obj: Base, _ x: Int) -> Int { obj.value(x) }
+@inline(never) func dispatch(_ obj: Dynamic, _ x: Int) -> Int { obj.second(x) }
 let x = CommandLine.arguments.count
+print(dispatch(x > 1 ? FinalChild() : Dynamic(), x))
 print(run(Packet(tag: 9, count: x, kind: 8)), call(x > 1 ? Child() : Base(), x))
 print(call(Forwarding(), x))
 `;
 
 try {
+  // The parent lives in an independently updatable module. Its size is
+  // unknown while the subclass and dispatch wrapper are compiled.
+  Deno.writeTextFileSync(
+    tmp + "/Parent.swift",
+    "open class Parent { public init() {} }",
+  );
+  run(
+    swift,
+    "-module-name",
+    "Roots",
+    "-module-cache-path",
+    tmp + "/cache",
+    "-enable-library-evolution",
+    "-emit-module",
+    "-emit-library",
+    "Parent.swift",
+    "-Xlinker",
+    "-install_name",
+    "-Xlinker",
+    "@loader_path/libRoots.dylib",
+    "-o",
+    "libRoots.dylib",
+  );
+  options.push("-I", ".", "-L", ".", "-lRoots");
   Deno.writeTextFileSync(tmp + "/Layout.swift", program);
   run(swift, ...options, "-O", "Layout.swift", "-o", "layout");
   const symbols = run("nm", "-n", "layout").split("\n");
@@ -97,6 +131,9 @@ try {
   const start = address(/SpanV.*10startIndex.*QzvgTW$/);
   const end = address(/SpanV.*8endIndex.*QzvgTW$/);
   const stream = address(/StreamV.*4next7ElementQzSgyFTW$/);
+  const second = address(/7DynamicC6secondyS2iF$/);
+  const childSecond = address(/10FinalChildC6secondyS2iF$/);
+  const dispatch = address(/Cases8dispatchySiAA7DynamicC_SitF$/);
   run("strip", "-o", "stripped", "layout");
   function decompile(file: string, apply: boolean, ...targets: string[]) {
     return run(
@@ -120,6 +157,9 @@ try {
   const override = parent.match(/func value\([^}]+\}/)?.[0];
   if (!override?.includes("return super.value(")) throw Error(parent);
   for (const apply of [false, true]) {
+    const dynamic = decompile("layout", apply, dispatch);
+    const wrapper = dynamic.match(/^func dispatch\([^}]+\}/m)?.[0];
+    if (!wrapper?.includes("return arg1.second(arg2)")) throw Error(dynamic);
     const output = decompile(
       "stripped",
       apply,
@@ -137,10 +177,20 @@ try {
       start,
       end,
       stream,
+      second,
+      childSecond,
+      dispatch,
     );
     const slot = output.match(/Vtable Cases\.Base\[(\d+)\]/)?.[1];
+    const relative = output.match(/Vtable Cases\.Dynamic\[relative (\d+)\]/)
+      ?.[1];
     if (
       !slot || output.includes("arg1.value(") ||
+      !relative || output.includes("arg1.second(") ||
+      !output.includes(
+        "Vtable Cases.FinalChild[relative " + relative +
+          "] overrides Cases.Dynamic",
+      ) ||
       !output.includes(
         "Vtable Cases.Child[" + slot + "] overrides Cases.Base",
       ) ||
@@ -151,7 +201,7 @@ try {
     ) {
       throw Error("Missing stripped identities\n" + output);
     }
-    const bodies = [model, hierarchy, virtual];
+    const bodies = [model, hierarchy, virtual, wrapper];
     function stored(owner: string, type: string, field: string) {
       const matches = [...output.matchAll(
         /^func (func_[a-f0-9]+)\(_ value: Cases\.(\w+)\) -> ([^\n{]+) \{\n([^}]+)\}/gm,
@@ -191,6 +241,8 @@ for n in [Int.min, -1234, 0, 100, Int.max] {
     precondition(call(base, n) == (n &+ base.bias))
     precondition(call(Child(), n) == (n &* 2))
     precondition(call(forwarding, n) == (n &+ 1 &+ forwarding.bias))
+    precondition(dispatch(Dynamic(), n) == (n &+ 2))
+    precondition(dispatch(FinalChild(), n) == (n &- 2))
     let packet = Packet(tag: 7, count: n, kind: 123)
     let witness: any Score = packet
     precondition(${count}(packet) == witness.count)
