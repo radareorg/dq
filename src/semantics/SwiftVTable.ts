@@ -14,7 +14,7 @@ import {
   IRRegister,
   TypeInfo,
 } from "../ir/IR.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator, type FunctionType } from "../ir/IRTypes.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import { classMethodsAt, type CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
 import { swiftBoxFrame } from "./SwiftBoxFrame.ts";
@@ -22,6 +22,49 @@ import { type SwiftSymbolInfo, swiftSymbolInfo } from "./SwiftDemangler.ts";
 
 function word(type?: string) {
   return type && /^Swift\.U?Int(?:64)?$/.test(type);
+}
+
+// A merged body can still have a common scalar ABI. Match the multiset
+// of owners to the slots before propagating types, never names or labels.
+export function applySharedSwiftMethodTypes(
+  sig: FunctionType,
+  aliases: readonly string[],
+  entries: ReturnType<typeof classMethodsAt>,
+) {
+  if (aliases.length < 2 || aliases.length !== entries.length) return;
+  const methods = aliases.map(swiftSymbolInfo);
+  const [first] = methods;
+  if (
+    !first?.result || !word(first.resultNominal?.name) ||
+    first.params.length > 8 ||
+    entries.some(({ method }) => !method.swiftSlot || method.isStatic) ||
+    methods.some((m) =>
+      m?.kind !== "function" || m.ownerKind !== "Class" || m.isStatic ||
+      m.throws || m.isAsync || m.wrappers.length ||
+      m.params.length !== first.params.length ||
+      m.abiParams.length !== m.params.length ||
+      m.resultNominal?.name !== first.resultNominal?.name ||
+      m.params.some((_, i) =>
+        !word(m.paramNominals?.[i]?.name) ||
+        m.paramNominals?.[i]?.name !== first.paramNominals?.[i]?.name
+      )
+    )
+  ) return;
+  const owners = entries.map(({ cls }) => cls.name).sort();
+  if (
+    methods.map((m) => m?.owner).sort().some((name, i) => name !== owners[i])
+  ) return;
+  if (sig.returnTypeSource === "default") {
+    sig.returnType = new TypeInfo(first.result, 64);
+    sig.returnTypeSource = "swift-mangled";
+  }
+  for (const [i, type] of first.params.entries()) {
+    const p = sig.parameters.find((p) => p.storage === "x" + i);
+    if (p?.weakType) {
+      p.type = new TypeInfo(type, 64);
+      p.weakType = false;
+    }
+  }
 }
 
 // An override can end with a tail branch to its immediate superclass.

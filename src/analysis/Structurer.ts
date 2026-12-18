@@ -23,6 +23,7 @@ import {
   swiftParameterParts,
 } from "../semantics/SwiftABI.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
+import { applySharedSwiftMethodTypes } from "../semantics/SwiftVTable.ts";
 import {
   classMethodsAt,
   type CPlusPlusClassFact,
@@ -292,6 +293,13 @@ export class Structurer {
     const sig = this.buildFunctionSignature(irf, customFrame, swift);
     const facts = this.r2?.getClassFacts?.() ?? [];
     const methods = classMethodsAt(facts, irf.addr);
+    if (swift && irf.sharedSwiftMethod) {
+      applySharedSwiftMethodTypes(
+        sig,
+        this.r2?.getMangledNames?.(irf.addr) ?? [],
+        methods,
+      );
+    }
     const selfFields = irf.sharedSwiftMethod
       ? undefined
       : this.selfClassFieldsFor(irf.addr, facts, methods);

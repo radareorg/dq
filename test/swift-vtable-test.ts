@@ -99,8 +99,16 @@ for (const reverse of [false, true]) {
   );
   if (
     named.includes("extension ") || !named.includes("func func_1200(") ||
-    !aliases.every((alias) => named.includes(alias))
+    !aliases.every((alias) => named.includes(alias)) ||
+    !named.includes("-> Int {")
   ) throw Error(named);
+  const conflict = ["_$s1A4BaseC5valueyS2iF", "_$s1A5ChildC5valueySbSiF"];
+  const untyped = render(
+    0x1200,
+    "method.A.Base.func.1200",
+    reverse ? conflict.reverse() : conflict,
+  );
+  if (/-> (Int|Bool) \{/.test(untyped)) throw Error(untyped);
   if (
     shared.includes("extension ") || !shared.includes("Vtable A.Base[12]") ||
     !shared.includes("Vtable A.Child[12] overrides A.Base")
