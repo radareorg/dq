@@ -81,14 +81,33 @@ for (
     ["Sd", "Double"],
     ["s5Int32V", "Int32"],
     ["s4Int32V", ""],
-    ["SiSg", ""],
-    ["SaySiG", ""],
+    ["SiSg", "Int?"],
+    ["SSSg", "String?"],
+    ["SaySiG", "[Int]"],
+    ["SiSgSg", ""],
+    ["SaySi", ""],
+    ["SayxG", ""],
     ["x", ""],
   ]
 ) {
   text(0x550, encoding);
   check("Self/" + type);
 }
+text(0x550, "Say");
+symbolic(0x553, 0x730, true);
+text(0x558, "G");
+imports.set(0x730, "_$ss5Int16VMn");
+check("Self/[Int16]");
+text(0x558, "GX");
+check("Self/");
+symbolic(0x550, 0x730, true);
+text(0x555, "Sg");
+check("Self/Int16?");
+text(0x555, "SgSg");
+check("Self/");
+text(0x505, "Sg"); // An optional receiver cannot stand for its payload
+check("/");
+bytes[0x505] = 0;
 text(0x550, "SS");
 rel(0x414, 0x560);
 for (

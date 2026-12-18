@@ -86,11 +86,10 @@ export function swiftAssociatedTypes(
       ? String.fromCharCode(...b.subarray(0, end))
       : undefined;
   }
-  // A symbolic reference has a one-byte kind, a signed displacement from
-  // the *next* byte, and a terminator. Accept only a complete nominal type.
-  function context(at: number, b?: Uint8Array) {
-    if (!b || b[5] !== 0 || (b[0] !== 1 && b[0] !== 2)) return;
-    const rel = new DataView(b.buffer, b.byteOffset, 6).getInt32(1, true);
+  // The displacement is relative to the byte after the reference kind.
+  function context(at: number, b: Uint8Array) {
+    if (b.length < 5 || (b[0] !== 1 && b[0] !== 2)) return;
+    const rel = new DataView(b.buffer, b.byteOffset, 5).getInt32(1, true);
     if (!rel) return;
     const target = at + 1 + rel;
     if (b[0] === 1) return target;
@@ -120,6 +119,32 @@ export function swiftAssociatedTypes(
     ) return dest;
   }
 
+  // Read one complete concrete type, optionally wrapped in Optional or
+  // Array. A symbolic displacement can itself contain several zero bytes.
+  function substitution(at: number, owner: number) {
+    const b = token(refs, at);
+    if (!b) return;
+    const array = b[0] === 0x53 && b[1] === 0x61 && b[2] === 0x79; // Say
+    const start = array ? 3 : 0;
+    const symbolic = b[start] === 1 || b[start] === 2;
+    const end = b.indexOf(0, start + (symbolic ? 5 : 0));
+    if (end < 0) return;
+    const optional = !array && b[end - 2] === 0x53 && b[end - 1] === 0x67; // Sg
+    if (array && b[end - 1] !== 0x47) return; // G
+    const body = b.subarray(start, end - (array ? 1 : optional ? 2 : 0));
+    let type: string | undefined;
+    if (symbolic) {
+      if (body.length !== 5) return;
+      const nominal = context(at + start, body);
+      type = typeof nominal === "number"
+        ? (nominal === owner ? "Self" : owners.get(nominal))
+        : nominal;
+    } else {
+      type = concreteTypes.get(String.fromCharCode(...body));
+    }
+    if (type) return array ? "[" + type + "]" : optional ? type + "?" : type;
+  }
+
   const results = new Map<string, string | undefined>();
   for (let d = 0; d < table.size;) {
     if (table.size - d < 16) return new Map();
@@ -129,17 +154,14 @@ export function swiftAssociatedTypes(
     if (stride !== 8 || next > table.size) return new Map();
     const proto = text(token(refs, ptr(d + 4)));
     if (proto && /^\$s(?:S\w|\w+P)$/.test(proto)) {
-      const owner = context(ptr(d), token(refs, ptr(d)));
+      const b = token(refs, ptr(d));
+      const owner = b?.[5] === 0 ? context(ptr(d), b) : undefined;
       if (typeof owner === "number" && owners.has(owner)) {
         for (let i = d + 16; i < next; i += stride) {
           const name = text(token(names, ptr(i)));
           if (!name || !/^[a-zA-Z_]\w*$/.test(name)) continue;
           const key = owner + "." + proto + "." + name;
-          const at = ptr(i + 4), b = token(refs, at);
-          const nominal = context(at, b);
-          const type = typeof nominal === "number"
-            ? (nominal === owner ? "Self" : owners.get(nominal))
-            : nominal ?? concreteTypes.get(text(b) ?? "");
+          const type = substitution(ptr(i + 4), owner);
           results.set(
             key,
             results.has(key) && results.get(key) !== type ? undefined : type,
