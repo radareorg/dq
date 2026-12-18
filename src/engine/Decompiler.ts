@@ -285,7 +285,8 @@ function transformFunction(
   const applyStrings = swift && resultRegister === "x8" && !unlifted.size &&
     !hooks?.ast && !hooks?.ir && r2Client.getByteOrder?.() !== "big" &&
     recoverSwiftStringSwitch(irFn, swift, r2Client, swiftFacts);
-  const applyErrors = swift && resultRegister === "x8" && !unlifted.size &&
+  const applyErrors = pendingErrors.size && swift && resultRegister === "x8" &&
+    !unlifted.size &&
     !hooks?.ast && !hooks?.ir && r2Client.getByteOrder?.() !== "big" &&
     recoverSwiftErrors(irFn, swift, swiftFacts, r2Client);
   const astFn = structurer.structure(irFn, snapshots, loops);

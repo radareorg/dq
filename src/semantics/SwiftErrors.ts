@@ -23,13 +23,17 @@ import {
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import type { CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
+import { swiftDirectCallee } from "./SwiftABI.ts";
 import { swiftBoxFrame } from "./SwiftBoxFrame.ts";
-import { type SwiftSymbolInfo, swiftSymbolInfo } from "./SwiftDemangler.ts";
+import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftEnumCases } from "./SwiftLayout.ts";
 
 type Host = Pick<
   Radare2Interface,
-  "getMangledNames" | "getFunctionSignature" | "getFunctionAt"
+  | "getMangledNames"
+  | "getFunctionSignature"
+  | "getFunctionAt"
+  | "getCallConventionRegs"
 >;
 
 function matches(
@@ -128,25 +132,19 @@ function sourceCall(
   module: string,
   r2: Host,
 ) {
-  const target = op?.callTargetAddr;
-  if (!op?.isCall() || op.mnemonic !== "bl" || !target || target !== op.jump) {
-    return;
-  }
-  const names = r2.getMangledNames?.(target);
-  const info = names?.length === 1 && swiftSymbolInfo(names[0]);
+  if (!op) return;
+  const callee = swiftDirectCallee(op, r2, !!op.swiftErrorResult);
+  if (!callee) return;
+  const { target, info, sig, cc } = callee;
   if (
-    !info || !scalarFunction(info) || info.path[0] !== module ||
+    !scalarFunction(info) || info.path[0] !== module ||
     info.params.length !== args.length
   ) return;
   const storage = args.map((_, i) => "x" + i);
-  const sig = r2.getFunctionSignature?.(target);
-  const fn = r2.getFunctionAt?.(target);
   if (
-    (fn && (fn.addr !== target || fn.callconv !== "swift" ||
-      fn.attributes?.noreturn || fn.attributes?.variadic ||
-      fn.attributes?.interrupt)) ||
-    sig?.reflowAsync || (sig?.args?.length ?? 0) > args.length ||
-    sig?.reflowExactSignature || sig?.reflowNativeSourceSignature ||
+    cc.ret !== "x0" || storage.some((reg, i) => cc.args[i] !== reg) ||
+    sig?.reflowReturnRegister && sig.reflowReturnRegister !== cc.ret ||
+    (sig?.args?.length ?? 0) > args.length ||
     sig?.args?.some((a, i) => a.cc && a.cc !== storage[i])
   ) return;
   const call = new CallExpr(
@@ -499,6 +497,8 @@ export function recoverSwiftErrors(
     r2.getFunctionSignature?.(ir.addr)?.reflowNativeSourceSignature
   ) return;
   const body = callBody(ir);
+  // Propagation returns the callee's x21. A local handler restores the
+  // incoming value after consuming the error.
   if (!body || caller.throws === body.saved.has("x21")) return;
   return (ast: FunctionNode) => {
     const params = ast.signature.parameters;

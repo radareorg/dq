@@ -83,6 +83,8 @@ function recover(ops: IRInstruction[], {
   release = "sym.imp.swift_errorRelease",
   inputs = ["x0"],
   error = "x21",
+  targetArgs = ["x0", "x1"],
+  targetReturn = "x0",
 } = {}) {
   const type = new TypeInfo("Int", 64);
   const ir = new IRFunction("wrapper", 0x1000, type);
@@ -131,7 +133,11 @@ function recover(ops: IRInstruction[], {
     returnType: type,
   }, body);
   const host = {
-    getCallConventionRegs: () => ({ args: ["x0", "x1"], ret: "x0", error }),
+    getCallConventionRegs: () => ({
+      args: targetArgs,
+      ret: targetReturn,
+      error,
+    }),
     getMangledNames: (a: number) =>
       a === ir.addr ? [symbol] : a === 0x3000 ? [helper] : targets,
     getFunctionAt: (addr: number) =>
@@ -191,6 +197,8 @@ for (
     recover(compact(call()), { targets: ["_$s5Cases7checkedyS2iYaKF"] }),
     recover(compact(call()), { exact: true }),
     recover(compact(call()), { error: "x20" }),
+    recover(compact(call()), { targetArgs: ["x1"] }),
+    recover(compact(call()), { targetReturn: "x1" }),
     recover(compact(call(), op("mov", "x21", 0))),
     recover(compact(call(), call())),
     recover(compact(call(), op("cbz", "x21", 0x1014), call())),

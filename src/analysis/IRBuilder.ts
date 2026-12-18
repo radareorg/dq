@@ -1532,7 +1532,10 @@ export class IRBuilder {
     // The Swift error result is separate from the source parameter list.
     // Preserve explicit prototypes and never assign a resume the entry ABI.
     const explicitError = signature?.reflowNativeSourceSignature ||
-      signature?.args?.some((arg) => error && arg.cc === error);
+      signature?.args?.some((arg) =>
+        error && arg.cc &&
+        this.arch.sameRegister(arg.cc, error)
+      );
     if (
       !explicitError && info?.throws && !info.isAsync &&
       info.kind === "function" && !info.wrappers.length &&

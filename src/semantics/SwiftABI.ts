@@ -20,18 +20,21 @@ import { swiftStringTypeInfo } from "./SwiftTypes.ts";
 const WORD_BITS = 64;
 const WORD_MASK = (1n << BigInt(WORD_BITS)) - 1n;
 
-/** A Swift convention alone reserves an error register even for nonthrowing
- * functions. Require the exact callee to define a synchronous error result. */
-export function swiftCallErrorResult(
+type SwiftCallHost = Pick<
+  Radare2Interface,
+  | "getMangledNames"
+  | "getFunctionSignature"
+  | "getFunctionAt"
+  | "getCallConventionRegs"
+>;
+
+/** Match both throwing calls and their nonthrowing cleanup helpers against
+ * the same direct-call and prototype evidence. */
+export function swiftDirectCallee(
   op: IRInstruction,
-  host: Pick<
-    Radare2Interface,
-    | "getMangledNames"
-    | "getFunctionSignature"
-    | "getFunctionAt"
-    | "getCallConventionRegs"
-  >,
-): IRInstruction["swiftErrorResult"] {
+  host: SwiftCallHost,
+  throwing: boolean,
+) {
   const target = op.callTargetAddr;
   if (
     !op.isCall() || op.mnemonic !== "bl" || op.conditionalCall || op.tailCall ||
@@ -40,7 +43,7 @@ export function swiftCallErrorResult(
   const names = host.getMangledNames?.(target);
   const info = names?.length === 1 && swiftSymbolInfo(names[0]);
   if (
-    !info || info.kind !== "function" || !info.throws ||
+    !info || info.kind !== "function" || info.throws !== throwing ||
     info.isAsync || info.wrappers.length
   ) return;
   const fn = host.getFunctionAt?.(target);
@@ -52,9 +55,19 @@ export function swiftCallErrorResult(
       fn.attributes?.interrupt)) ||
     cc?.error !== "x21" || sig?.reflowAsync ||
     sig?.reflowExactSignature || sig?.reflowNativeSourceSignature ||
-    sig?.args?.some((a) => a.cc === cc.error)
+    sig?.args?.some((a) => a.cc === cc.error || a.cc === "w21")
   ) return;
-  return { storage: cc.error, type: info.throwsType };
+  return { target, info, sig, cc, error: cc.error };
+}
+
+/** The convention reserves an error register even for nonthrowing functions. */
+export function swiftCallErrorResult(
+  op: IRInstruction,
+  host: SwiftCallHost,
+): IRInstruction["swiftErrorResult"] {
+  const callee = swiftDirectCallee(op, host, true);
+  if (!callee) return;
+  return { storage: callee.error, type: callee.info.throwsType };
 }
 
 /** Decode the inline, little-endian representation of a Swift small String. */
