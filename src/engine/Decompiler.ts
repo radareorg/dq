@@ -281,6 +281,9 @@ function transformFunction(
   const applyStrings = swift && resultRegister === "x8" && !unlifted.size &&
     !hooks?.ast && !hooks?.ir && r2Client.getByteOrder?.() !== "big" &&
     recoverSwiftStringSwitch(irFn, swift, r2Client, swiftFacts);
+  const applyErrors = swift && resultRegister === "x8" && !unlifted.size &&
+    !hooks?.ast && !hooks?.ir && r2Client.getByteOrder?.() !== "big" &&
+    recoverSwiftErrors(irFn, swift, swiftFacts, r2Client);
   const astFn = structurer.structure(irFn, snapshots, loops);
   const pointerBits = structurer.pointerBitWidth();
   const swiftArm64 = resultRegister === "x8" && pointerBits === 64 &&
@@ -428,9 +431,7 @@ function transformFunction(
       recoverSwiftEnums(astFn, swift, swiftFacts);
     }
     recoverSwiftBools(astFn, swiftFacts);
-    if (swiftArm64 && !hooks?.ast && !hooks?.ir && !unlifted.size) {
-      recoverSwiftErrors(astFn, irFn, swift, swiftFacts, r2Client);
-    }
+    if (swiftArm64 && applyErrors) applyErrors(astFn);
     if (initializer) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 0) as any;
     }

@@ -51,6 +51,19 @@ const wrappers = `
     catch { note(2); return 42 }
 }
 @inline(never) public func optional(_ x: Int) -> Int? { try? checked(x) }
+@inline(never) public func maybe(_ x: Int) -> Int? { try? typed(x) }
+@inline(never) public func fallback(_ x: Int) -> Int {
+    do { return try typed(x) } catch { return -1 }
+}
+@inline(never) public func reason(_ x: Int) -> Int {
+    do { return try typed(x) }
+    catch {
+        switch error {
+        case .negative: return -5
+        case .empty: return -6
+        }
+    }
+}
 `;
 const driver = `
 func observe<T>(_ f: (Int) throws -> T, _ x: Int) {
@@ -68,6 +81,9 @@ for x in [Int.min, -1, 0, 1, 99, Int.max - 7, Int.max - 6, Int.max] {
     observe(caught, x)
     observe(both, x)
     observe(optional, x)
+    observe(maybe, x)
+    observe(fallback, x)
+    observe(reason, x)
 }
 `;
 try {
@@ -120,7 +136,8 @@ try {
     const functions = output.match(/^func \w+\(.*?^\}/gms);
     if (
       functions?.length !== targets.length || !output.includes("defer {") ||
-      !output.includes("try? checked(") || !output.includes("} catch {")
+      !output.includes("try? checked(") || !output.includes("} catch {") ||
+      !output.includes("try? typed(") || !output.includes("switch error {")
     ) throw Error(output);
     for (const opt of ["-Onone", "-O"]) {
       const actual = execute(functions.join("\n"), opt);

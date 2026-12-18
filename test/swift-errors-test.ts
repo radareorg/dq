@@ -123,7 +123,7 @@ function recover(ops: IRInstruction[], {
     parameters: [{ name: "x", storage: "x0", type }],
     returnType: type,
   }, body);
-  const ok = recoverSwiftErrors(ast, ir, info, facts, {
+  const apply = recoverSwiftErrors(ir, info, facts, {
     getMangledNames: (a) =>
       a === ir.addr ? [symbol] : a === 0x3000 ? [helper] : targets,
     getFunctionAt: (addr) =>
@@ -132,6 +132,7 @@ function recover(ops: IRInstruction[], {
         : undefined,
     getFunctionSignature: () => ({ reflowExactSignature: exact }),
   });
+  const ok = apply?.(ast);
   if (!ok && body.statements.length) throw Error("changed rejected body");
   return { ok, ast, code: new SwiftCodeGenerator().generateFunction(ast) };
 }
@@ -321,3 +322,51 @@ for (
     replace(splitDefer(), 13, op("mov", "x21", "x20")),
   ]
 ) if (recover(rejected).ok) throw Error("unsafe split cleanup");
+
+// Typed errors use a tag in x0 and need no object release. Changing the
+// ordinal order must change which case increments the fallback.
+function reason() {
+  const ops = handler();
+  return [
+    ...ops.slice(0, 7),
+    op("and", "x8", "x0", 255),
+    op("cmp", "x8", 1),
+    op("mov", "x8", -6),
+    Object.assign(op("cinc", "x8", "x8"), { condCode: "ne" }),
+    op("cmp", "x21", 0),
+    Object.assign(op("csel", "x0", "x0", "x8"), { condCode: "eq" }),
+    ...ops.slice(-5),
+  ];
+}
+const catching = { symbol: plain, targets: [typed] };
+for (const fields of [failure.fields, [...failure.fields].reverse()]) {
+  const result = recover(reason(), {
+    ...catching,
+    facts: [{ ...failure, fields }],
+  });
+  if (
+    !result.code.includes("switch error {") ||
+    !result.code.includes(
+      "case ." + fields[0].name + ":\n            return -5",
+    ) ||
+    !result.code.includes(
+      "case ." + fields[1].name + ":\n            return -6",
+    )
+  ) throw Error(result.code);
+}
+const swapped = reason();
+swapped[12].condCode = "ne";
+for (
+  const rejected of [
+    recover(swapped, catching),
+    recover(replace(reason(), 11, op("cmp", "x20", 0)), catching),
+    recover(replace(reason(), 7, op("and", "x8", "x0", 1)), catching),
+    recover(reason(), caught),
+    recover(reason(), { ...catching, facts: [] }),
+    recover(reason(), { ...catching, facts: [failure, failure] }),
+    recover(reason(), {
+      ...catching,
+      facts: [{ ...failure, fields: [...failure.fields, { name: "unknown" }] }],
+    }),
+  ]
+) if (rejected.ok) throw Error(rejected.code);

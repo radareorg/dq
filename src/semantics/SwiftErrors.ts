@@ -7,6 +7,8 @@ import {
   ExprStmtNode,
   type FunctionNode,
   ReturnNode,
+  SwitchCase,
+  SwitchNode,
   TryNode,
   VariableDeclNode,
   VarRefExpr,
@@ -119,13 +121,13 @@ function scalarFunction(info: SwiftSymbolInfo) {
 }
 
 function sourceCall(
-  op: IRInstruction,
+  op: IRInstruction | undefined,
   argument: ExprNode,
   module: string,
   r2: Host,
 ) {
-  const target = op.callTargetAddr;
-  if (!op.isCall() || op.mnemonic !== "bl" || !target || target !== op.jump) {
+  const target = op?.callTargetAddr;
+  if (!op?.isCall() || op.mnemonic !== "bl" || !target || target !== op.jump) {
     return;
   }
   const names = r2.getMangledNames?.(target);
@@ -193,14 +195,14 @@ function adjust(op: IRInstruction, value: ExprNode) {
 
 type CallBody = NonNullable<ReturnType<typeof callBody>>;
 
-function literal(op: IRInstruction | undefined) {
+function literal(op: IRInstruction | undefined, reg = "x0") {
   const imm = op?.operands[1];
   if (!op || !(imm instanceof IRConstant)) return;
   const n = Number(imm.value);
   if (
     !Number.isSafeInteger(n) || !(
-      matches(op, "mov", "x0", n) ||
-      matches(op, "mov", "w0", n) && n >= 0 && n <= 0xffffffff
+      matches(op, "mov", reg, n) ||
+      matches(op, "mov", "w" + reg.slice(1), n) && n >= 0 && n <= 0xffffffff
     )
   ) return;
   return new ConstExpr([op.addr, op.endAddr], n, new TypeInfo("Int", 64));
@@ -304,28 +306,116 @@ function releasesError(move: IRInstruction, call: IRInstruction, r2: Host) {
     target.name === "sym.imp.swift_errorRelease";
 }
 
+function returnOptional(ast: FunctionNode, call: CallExpr) {
+  call.swiftError!.mode = "try?";
+  ast.signature.returnType = new TypeInfo("Int?", 72);
+  ast.signature.returnTypeSource = "swift-mangled";
+  call.typeInfo = ast.signature.returnType;
+  ast.body.statements = [new ReturnNode(ast.addrRange, call)];
+  return true;
+}
+
+// The failure payload of a small typed error shares x0 with the success
+// result. Only use its ordinal inside catch, after checking the final
+// x21 select preserves the full success word.
+function typedHandler(
+  ast: FunctionNode,
+  call: CallExpr,
+  ops: IRInstruction[],
+  tags: string[],
+  optional: boolean,
+) {
+  const range = ast.addrRange;
+  const [test, result, flag] = ops;
+  if (optional) {
+    if (
+      ops.length !== 3 || !matches(test, "cmp", "x21", 0) ||
+      !matches(result, "csel", "x0", "xzr", "x0") || result.condCode !== "ne" ||
+      !matches(flag, "cset", "w1") || flag.condCode !== "ne"
+    ) return false;
+    return returnOptional(ast, call);
+  }
+  const done = new BlockNode(range, [new ReturnNode(range, call)]);
+  const caught = new BlockNode(range);
+  if (
+    ops.length === 2 && matches(test, "cmp", "x21", 0) &&
+    matches(result, "csinv", "x0", "x0", "xzr") && result.condCode === "eq"
+  ) {
+    caught.statements.push(new ReturnNode(range, new ConstExpr(range, -1)));
+  } else {
+    // A two-way switch whose constants differ by one can use cinc.
+    if (ops.length !== 6 || tags.length !== 2) return false;
+    const [mask, cmp, move, inc, check, select] = ops;
+    const reg = mask.operands[0];
+    if (!(reg instanceof IRRegister) || !/^x(?:[89]|1[0-5])$/.test(reg.name)) {
+      return false;
+    }
+    const tmp = reg.name;
+    const base = literal(move, tmp);
+    const tag = matches(cmp, "cmp", tmp, 0) ? 0 : 1;
+    if (
+      !base || !Number.isSafeInteger(Number(base.value) + 1) ||
+      !matches(mask, "and", tmp, "x0", 255) || !matches(cmp, "cmp", tmp, tag) ||
+      !matches(inc, "cinc", tmp, tmp) ||
+      (inc.condCode !== "ne" && inc.condCode !== "eq") ||
+      !matches(check, "cmp", "x21", 0) ||
+      !matches(select, "csel", "x0", "x0", tmp) ||
+      select.condCode !== "eq"
+    ) return false;
+    const cases = tags.map((name, i) => {
+      const increment = (i === tag) === (inc.condCode === "eq");
+      const value = new ConstExpr(
+        range,
+        Number(base.value) + Number(increment),
+      );
+      const arm = new SwitchCase(
+        range,
+        "." + name,
+        new BlockNode(range, [new ReturnNode(range, value)]),
+      );
+      arm.tagValue = i;
+      return arm;
+    });
+    const dispatch = new SwitchNode(
+      range,
+      new VarRefExpr(range, "error"),
+      cases,
+    );
+    dispatch.exhaustive = true;
+    caught.statements.push(dispatch);
+  }
+  ast.body.statements = [new TryNode(range, done, undefined, caught)];
+  return true;
+}
+
 function handleError(
   ast: FunctionNode,
   body: CallBody,
   caller: SwiftSymbolInfo,
   arg: ExprNode,
+  facts: readonly CPlusPlusClassFact[],
   r2: Host,
 ) {
   if (!matches(body.ops[0], "mov", "x21", 0) || !body.saved.has("x21")) {
     return false;
   }
-  const arms = errorArms(body.ops, body.exit);
-  if (!arms) return false;
   const module = caller.path[0];
   const site = sourceCall(body.ops[1], arg, module, r2);
   if (
-    !site?.info.throws || site.info.throwsType ||
+    !site?.info.throws ||
     site.info.resultNominal?.name !== "Swift.Int"
   ) return false;
   const { call } = site;
+  const optional = caller.resultNominal?.name === "Swift.Int?";
+  if (site.info.throwsType) {
+    const tags = swiftEnumCases(facts, site.info.throwsType);
+    return !!tags && typedHandler(ast, call, body.ops.slice(2), tags, optional);
+  }
+  const arms = errorArms(body.ops, body.exit);
+  if (!arms) return false;
   const { success, failure } = arms;
   const range = ast.addrRange;
-  if (caller.resultNominal?.name === "Swift.Int?") {
+  if (optional) {
     if (
       failure.length !== 4 || success.length !== 1 ||
       !releasesError(failure[0], failure[1], r2) ||
@@ -333,11 +423,7 @@ function handleError(
       !matches(failure[3], "mov", "w1", 1) ||
       !matches(success[0], "mov", "w1", 0)
     ) return false;
-    call.swiftError!.mode = "try?";
-    ast.signature.returnType = new TypeInfo("Int?", 72);
-    ast.signature.returnTypeSource = "swift-mangled";
-    ast.body.statements = [new ReturnNode(range, call)];
-    return true;
+    return returnOptional(ast, call);
   }
   const done = new BlockNode(range), caught = new BlockNode(range);
   if (failure.length > 3) {
@@ -377,33 +463,49 @@ function handleError(
 }
 
 export function recoverSwiftErrors(
-  ast: FunctionNode,
   ir: IRFunction,
   caller: SwiftSymbolInfo,
   facts: readonly CPlusPlusClassFact[],
   r2: Host,
-): boolean {
+) {
   const cc = ir.callingConvention;
-  const [param] = ast.signature.parameters;
   if (
     !scalarFunction(caller) || caller.throws !== !!ir.swiftThrows ||
     (caller.resultNominal?.name !== "Swift.Int" &&
       (caller.throws || caller.resultNominal?.name !== "Swift.Int?" ||
-        cc?.rets?.[1] !== "x1" || ast.signature.returnTypeSource === "r2")) ||
-    ast.signature.parameters.length !== 1 || param.storage !== "x0" ||
+        cc?.rets?.[1] !== "x1")) ||
     cc?.name !== "swift" || cc.args[0] !== "x0" || cc.ret !== "x0" ||
     cc.error !== "x21" || ir.attributes.variadic || ir.attributes.interrupt ||
     ir.attributes.noreturn || ir.isAsync || ir.summary?.doesNotReturn ||
     ir.exceptionHandlers.length ||
     r2.getMangledNames?.(ir.addr)?.length !== 1 ||
     r2.getFunctionSignature?.(ir.addr)?.reflowNativeSourceSignature
-  ) return false;
+  ) return;
   const body = callBody(ir);
-  if (!body) return false;
+  if (!body || caller.throws === body.saved.has("x21")) return;
+  return (ast: FunctionNode) => {
+    const [param] = ast.signature.parameters;
+    if (
+      ast.signature.parameters.length !== 1 || param.storage !== "x0" ||
+      caller.resultNominal?.name === "Swift.Int?" &&
+        ast.signature.returnTypeSource === "r2"
+    ) return false;
+    const arg = new VarRefExpr(ast.addrRange, param.name, param.type);
+    return caller.throws
+      ? propagateError(ast, body, caller, arg, facts, r2)
+      : handleError(ast, body, caller, arg, facts, r2);
+  };
+}
+
+function propagateError(
+  ast: FunctionNode,
+  body: CallBody,
+  caller: SwiftSymbolInfo,
+  value: ExprNode,
+  facts: readonly CPlusPlusClassFact[],
+  r2: Host,
+) {
   const { ops, exit } = body;
-  let value: ExprNode = new VarRefExpr(ast.addrRange, param.name, param.type);
-  if (!caller.throws) return handleError(ast, body, caller, value, r2);
-  if (body.saved.has("x21")) return false;
   for (let i = 0; i < ops.length;) {
     const site = sourceCall(ops[i++], value, caller.path[0], r2);
     if (
