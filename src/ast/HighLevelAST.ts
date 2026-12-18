@@ -144,6 +144,7 @@ export class ProgramNode extends AstNode {
 }
 
 export class FunctionNode extends AstNode {
+  diagnostics?: string[];
   attributes = NO_FUNCTION_ATTRIBUTES;
   /** This body preserves explicit machine-frame operations. */
   hasCustomFrame = false;
@@ -701,6 +702,8 @@ export class CallExpr extends ExprNode {
   };
   /** Source instruction call flavour, e.g. `invoke-static` or `invoke-super`. */
   callKind?: string;
+  /** Recorded destinations of an indirect branch left in the AST. */
+  branchTargets?: number[];
   /** Explicit register effects for CPU intrinsics; these do not follow an ABI. */
   machineClobbers?: readonly string[] | "all";
   /** JVM descriptor allocated by a Dalvik `new-instance`/`new-array`. */

@@ -1,6 +1,6 @@
 # Swift overflow-checked abs: Point.norm1 packs (x, y) Int32 fields in
 # one register and guards every negs/adds with b.vs -> brk traps. Trap
-# guards elide, top-bit tests render as sign comparisons, and both abs
+# guards survive, top-bit tests render as sign comparisons, and both abs
 # computations plus the sum survive. Remaining polish (S4): name the
 # packed halves as fields x/y from the demangled signature.
 binary: swift-basics-darwin-arm64
@@ -9,5 +9,6 @@ checks:
   - any:
       - count: { matches: '\?', min: 2 }
       - count: { matches: '\bif\s*\(', min: 2 }
+  - count: { matches: '__reflow_control_trap\(1\)', min: 3 }
   - lacks: "goto"
   - lacks-match: "return 0$"

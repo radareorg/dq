@@ -9,6 +9,7 @@ import { isInlineSyscall } from "../arch/Syscalls.ts";
 import {
   captureArmComparisons,
   captureArmOrdering,
+  captureArmOverflow,
 } from "../semantics/ArmPredicates.ts";
 import {
   simplifyRegionLoops,
@@ -462,7 +463,11 @@ export class Structurer {
     // A three-way join can end multiple nested arms at once. Use the CFG
     // when execution continues past it. Keep terminal joins on the normal
     // path so return-tail inlining can expose distinct per-arm results.
-    const needsRegions = nativeRegions || swift &&
+    const hasTrap = layout.some((b) =>
+      b.instructions.at(-1)?.opcode === IROpcode.Trap
+    );
+    const needsRegions = nativeRegions || (native || swift) && hasTrap ||
+      swift &&
         (loops?.length ||
           layout.some((b) =>
             (b.predecessors.size >= 3 && b.successors.size > 0) ||
@@ -489,6 +494,13 @@ export class Structurer {
           continue;
         }
         const stmts = this.instMapper.mapInstructionStmts(inst, bb, i);
+        if (
+          (native || swift) && inst.setsFlags &&
+          !ternaryConsumedAddrs.has(inst.endAddr)
+        ) {
+          const saved = captureArmOverflow(bb, i, stmts);
+          if (saved) fnNode.body.statements.push(saved);
+        }
         if (native && inst.setsFlags && stmts.length === 1) {
           const predicate = captureArmOrdering(bb, i, stmts[0], (use) => {
             if (ternaryConsumedAddrs.has(use.addr)) return false;
@@ -516,10 +528,12 @@ export class Structurer {
       const fallthrough = last?.opcode === IROpcode.CJmp
         ? last.fail
         : last && !last.isJump() && !last.isReturn()
-        ? [...bb.successors].find((succ) => succ.addr === bb.endAddr)?.addr
+        ? swift && bb.successors.size === 1
+          ? [...bb.successors][0].addr
+          : [...bb.successors].find((succ) => succ.addr === bb.endAddr)?.addr
         : undefined;
       if (
-        entryIndex > 0 && fallthrough !== undefined &&
+        (entryIndex > 0 || swift) && fallthrough !== undefined &&
         layout[blockIndex + 1]?.addr !== fallthrough
       ) {
         fnNode.body.statements.push(
@@ -650,17 +664,6 @@ export class Structurer {
       (name) => this.localType(name, functionFacts),
       new Set(sig.parameters.map((param) => param.name)),
     );
-
-    // Drop Swift/ARC runtime-noise calls BEFORE folding call results into
-    // assignments. Result folding now preserves a callee-saved copy of a
-    // bare call as an explicit `reg = call()` definition; if a noise call
-    // (e.g. swift_instantiateConcreteTypeFromMangledName) is folded that way
-    // first, removeRuntimeNoiseCalls — which only strips bare ExprStmt calls
-    // — can no longer see it, and the surviving dead result assignment
-    // corrupts downstream structuring (empty if-arms + duplicated tails).
-    if (GlobalConfig.getBoolean("elide.arc") !== false) {
-      this.prologueFilter.removeRuntimeNoiseCalls(fnNode.body.statements);
-    }
 
     this.prologueFilter.foldCallResultsIntoAssignments(
       fnNode.body.statements,
@@ -1019,6 +1022,11 @@ export class Structurer {
         reduced,
         sig.parameters.map((p) => p.name),
       );
+    }
+    // Runtime noise is a display choice. Keep the calls through all CFG,
+    // branch, loop and return recovery, including calls inside guarded arms.
+    if (GlobalConfig.getBoolean("elide.arc") !== false) {
+      this.prologueFilter.removeRuntimeNoiseCalls(reduced);
     }
     fnNode.body.statements = reduced;
     if (bufferNames?.size) nameInputBuffers(fnNode, bufferNames);

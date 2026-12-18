@@ -8,10 +8,12 @@ import {
   CastExpr,
   ContinueNode,
   ExprNode,
+  ExprStmtNode,
   type FunctionNode,
   IfNode,
   LoopNode,
   LoopType,
+  MemberAccessExpr,
   ReturnNode,
   VariableDeclNode,
   VarRefExpr,
@@ -23,8 +25,10 @@ import {
   type IRFunction,
   type IRInstruction,
   IRMemoryRef,
+  IROpcode,
   type IROperand,
   IRRegister,
+  SystemEffectExpression,
   TypeInfo,
 } from "../ir/IR.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
@@ -253,7 +257,7 @@ function step(
       set(undefined);
       return [x, y];
     case "cset":
-      if (i.condCode === "vs") set(undefined); // overflow branch removed by CFGNormalizer
+      if (i.condCode === "vs") set(undefined); // checked by the consuming overflow guard
       else {
         requireValue(flags && (i.condCode === "eq" || i.condCode === "ne"));
         set(compare(r, flags, i.condCode === "eq"));
@@ -299,7 +303,8 @@ class CollectionFlow {
     }
     const ops = block.instructions, trap = ops.at(-1), call = ops.at(-2);
     requireValue(
-      !block.successors.size && trap?.mnemonic === "brk" &&
+      !block.successors.size && trap?.opcode === IROpcode.Trap &&
+        trap.mnemonic === "brk" &&
         call?.isCall() && call.callTarget === "Swift._assertionFailure",
     );
     for (const op of ops.slice(0, -2)) {
@@ -315,12 +320,14 @@ class CollectionFlow {
     s: Values,
     loop?: Iteration,
     replay = false,
+    checkedSum?: BinaryExpr,
   ): AstNode[] {
     requireValue(--this.budget > 0 && !block.switchOp);
     const out: AstNode[] = [];
     if (block === loop?.header) {
       requireValue(
-        !loop.back && !s.pending && !s.lowerBound && !s.buffers.size &&
+        !checkedSum && !loop.back && !s.pending && !s.lowerBound &&
+          !s.buffers.size &&
           !s.partialGlobal,
       );
       loop.back = s;
@@ -335,12 +342,36 @@ class CollectionFlow {
     const last = block.instructions.at(-1);
     requireValue(last);
     let flags: Comparison | undefined;
+    let sum: BinaryExpr | undefined;
     for (const i of block.instructions) {
       this.at = i;
       if (i === last && (i.isJump() || i.isReturn())) break;
       flags = step(i, s, out, flags);
+      if (i.mnemonic === "adds") {
+        const value = read(s, i.operands[0]);
+        requireValue(value instanceof BinaryExpr);
+        sum = value;
+      }
     }
     const r = range(last), edges = [...block.successors];
+    if (
+      checkedSum && block.instructions.length === 1 && last.mnemonic === "b" &&
+      edges.length === 1 && last.jump === edges[0].addr
+    ) {
+      return this.trace(edges[0], s, loop, false, checkedSum);
+    }
+    if (checkedSum) {
+      // The exact sum must feed the checked conversion, with no intervening
+      // effects. Swift Int addition in UInt8(a + b) already traps on overflow.
+      requireValue(
+        last.mnemonic === "tbz" && edges.length === 2 &&
+          read(s, last.operands[0]) === checkedSum &&
+          read(s, last.operands[1]) === 63n &&
+          !out.length && block.instructions.slice(0, -1).every((i) =>
+            i.mnemonic === "ldr"
+          ),
+      );
+    }
     if (!edges.length) {
       requireValue(
         !s.pending && !s.lowerBound && !s.buffers.size && !s.partialGlobal,
@@ -365,6 +396,58 @@ class CollectionFlow {
     );
     const [arg, bit] = last.operands;
     let test: ExprNode;
+    if (last.mnemonic === "tbnz" || last.mnemonic === "blo") {
+      const trap = yes.instructions[0];
+      requireValue(
+        yes.instructions.length === 1 && !yes.successors.size &&
+          trap.opcode === IROpcode.Trap &&
+          trap.expr instanceof SystemEffectExpression,
+      );
+      this.traps.add(trap.addr);
+      if (last.mnemonic === "tbnz") {
+        const [add, save, set] = block.instructions.slice(-4);
+        requireValue(
+          sum && add?.mnemonic === "adds" &&
+            save?.mnemonic === "str" &&
+            reg(save.operands[0]) === reg(add.operands[0]) &&
+            set?.mnemonic === "cset" && set.condCode === "vs" &&
+            reg(set.operands[0]) === reg(arg) && read(s, bit) === 0n,
+        );
+        return out.concat(this.trace(no, s, loop, false, sum));
+      }
+      // Array counts are nonnegative. Preserve the bounds check even if
+      // the same property was read on an earlier path.
+      requireValue(
+        flags && flags[0] instanceof MemberAccessExpr &&
+          flags[0].member === "count" && typeof flags[1] === "bigint" &&
+          flags[1] >= 0n,
+      );
+      const test = new BinaryExpr(
+        r,
+        Op.Lt,
+        flags[0],
+        expression(flags[1], r),
+        TypeInfo.boolean(),
+      );
+      const site = range(trap);
+      const stop = new CallExpr(
+        site,
+        trap.expr.intrinsic,
+        trap.operands.map((op) => expression(read(s, op), site)),
+        new TypeInfo("void", 0),
+      );
+      stop.callKind = "system-effect";
+      stop.doesNotReturn = true;
+      stop.machineClobbers = [];
+      out.push(
+        new IfNode(
+          r,
+          test,
+          new BlockNode(site, [new ExprStmtNode(site, stop)]),
+        ),
+      );
+      return out.concat(this.trace(no, s, loop));
+    }
     if (last.mnemonic === "tbz") {
       const x = read(s, arg);
       requireValue(x instanceof ExprNode);
@@ -495,8 +578,12 @@ export function recoverSwiftCollections(
   }
   try {
     const stmts = structureCollectionFlow(flow.trace(ir.entryBlock, values));
-    const unlifted = ops.filter((i) => i.unlifted?.length);
-    requireValue(unlifted.every((i) => flow.traps.has(i.addr)));
+    // A whole-function rewrite must account for every trap and cannot
+    // silently cover an instruction whose semantics are still unknown.
+    requireValue(ops.every((i) =>
+      !i.unlifted?.length &&
+      (i.opcode !== IROpcode.Trap || flow.traps.has(i.addr))
+    ));
     const calls = new Set<number>();
     walkAst(stmts, (node) => {
       if (node instanceof CallExpr) {
@@ -531,7 +618,7 @@ export function recoverSwiftCollections(
     fn.attributes = { ...fn.attributes, method: false };
     fn.hasCustomFrame = false;
     fn.body.statements = stmts;
-    return { handledTraps: unlifted.length };
+    return true;
   } catch (e) {
     if (!(e instanceof Unsupported)) throw e;
     log.debug(

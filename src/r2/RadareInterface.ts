@@ -198,7 +198,6 @@ export type CFGProvenance =
   | "arm64-jump-table"
   | "linear-materialized"
   | "near-branch-repair"
-  | "trap-guard-elided"
   | "fallthrough";
 
 export interface CFGEdgeInfo {

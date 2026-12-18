@@ -35,6 +35,7 @@ import {
   containsObservableEffect,
   containsStateBarrier,
   forEachStatementList,
+  isFunctionExit,
   replaceVariableReads,
   rewriteExpressions,
   someAst,
@@ -643,6 +644,15 @@ export class AstFixup {
         }
         const clobbersArguments = containsObservableEffect(stmt);
         const finishStatement = () => {
+          if (
+            someAst(stmt, (n) =>
+              n instanceof CallExpr &&
+              (n.callKind === "opaque-effect" || n.machineClobbers === "all"))
+          ) {
+            values.clear();
+            paramLive.clear();
+            return;
+          }
           if (!clobbersArguments) return;
           // Call arguments still read their setup values. Once the statement
           // has been rewritten, the call clobbers those caller-saved
@@ -686,7 +696,13 @@ export class AstFixup {
           killSubtree(node.thenBlock);
           if (node.elseBlock) killSubtree(node.elseBlock);
           walk(node.thenBlock.statements);
-          if (node.elseBlock) walk(node.elseBlock.statements);
+          // A copy learned on just one arm cannot reach its sibling or
+          // become the definition at the join.
+          killSubtree(node.thenBlock);
+          if (node.elseBlock) {
+            walk(node.elseBlock.statements);
+            killSubtree(node.elseBlock);
+          }
           finishStatement();
           continue;
         }
@@ -713,7 +729,10 @@ export class AstFixup {
           const node = stmt as SwitchNode;
           node.expr = substitute(node.expr);
           for (const c of node.cases) killSubtree(c.body);
-          for (const c of node.cases) walk(c.body.statements);
+          for (const c of node.cases) {
+            walk(c.body.statements);
+            killSubtree(c.body);
+          }
           finishStatement();
           continue;
         }
@@ -1422,6 +1441,12 @@ export class AstFixup {
           if (target.name !== node.func) node.func = target.name;
         }
         for (const arg of node.args || []) visit(arg);
+        // Pure machine predicates and missing inputs have no ABI result
+        // register. In particular, testing overflow must not kill x0.
+        if (
+          node.callKind === "pure-intrinsic" ||
+          node.callKind === "unknown-value"
+        ) return;
         if ((node as CallExpr).callKind === "opaque-effect") {
           for (const register of arch.getRegisterSizes().keys()) {
             markOverwritten(register);
@@ -1684,7 +1709,13 @@ export class AstFixup {
   ): void {
     const hasReturn = stmts.some((s) => s.kind === AstKind.Return);
     const terminalTail = this.statementTerminates(stmts.at(-1));
-    if (hasReturn || terminalTail) return;
+    if (
+      hasReturn || terminalTail ||
+      someAst(
+        stmts,
+        (n) => n instanceof CallExpr && n.callKind === "opaque-effect",
+      )
+    ) return;
 
     stmts.push(
       returnType?.name.trim().toLowerCase() === "void"
@@ -1726,13 +1757,7 @@ export class AstFixup {
 
   private statementTerminates(node: AstNode | undefined): boolean {
     if (!node) return false;
-    if (
-      node instanceof ExprStmtNode && node.expr instanceof CallExpr &&
-      node.expr.doesNotReturn
-    ) return true;
-    if (node.kind === AstKind.Return || node.kind === AstKind.Throw) {
-      return true;
-    }
+    if (isFunctionExit(node) || node.kind === AstKind.Goto) return true;
     if (node.kind === AstKind.Block) {
       return this.statementTerminates((node as BlockNode).statements.at(-1));
     }

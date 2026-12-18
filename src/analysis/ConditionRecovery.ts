@@ -1,6 +1,5 @@
 import {
   BinaryExpr,
-  CallExpr,
   CastExpr,
   ConstExpr,
   ExprNode,
@@ -24,7 +23,12 @@ import {
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
-import { cmnThreshold } from "../semantics/ArmPredicates.ts";
+import {
+  cmnThreshold,
+  overflowExpression,
+  signedArmWord,
+} from "../semantics/ArmPredicates.ts";
+export { overflowExpression };
 import {
   conditionCodeToOperator,
   isCompareBranchMnemonic,
@@ -117,22 +121,6 @@ export function overflowCondition(
     overflowExpression(range, arithmetic),
     new ConstExpr(range, 0),
   );
-}
-
-// This models the CPU's V bit. A binary may also call a real function
-// named __overflow, so identify the synthetic operation at its producer.
-export function overflowExpression(
-  range: [number, number],
-  arithmetic: ExprNode,
-): CallExpr {
-  const expr = new CallExpr(
-    range,
-    "__overflow",
-    [arithmetic],
-    TypeInfo.boolean(),
-  );
-  expr.callKind = "pure-intrinsic";
-  return expr;
 }
 
 /** AArch64 floating-point compares set NZCV from an unordered comparison. */
@@ -411,8 +399,15 @@ export class ConditionRecovery {
       const bits = (operands[0] as any)?.size ?? left.typeInfo?.size;
       if ([8, 16, 32, 64].includes(bits) && left.typeInfo?.signed !== false) {
         const type = TypeInfo.integer(bits, false);
-        left = new CastExpr(range, type as any, left);
-        right = new CastExpr(range, type as any, right);
+        // This is a register view. A checked Swift UInt conversion would
+        // trap before the branch when the high bit of an input is set.
+        const view = (value: ExprNode) => {
+          const cast = new CastExpr(range, type, value);
+          cast.registerTruncation = true;
+          return cast;
+        };
+        left = view(left);
+        right = view(right);
       }
     }
     return new BinaryExpr(range, op, left, right);
@@ -884,10 +879,13 @@ export class ConditionRecovery {
         : 64;
       // Testing the top bit is a sign test: render it as one.
       if (bit === width - 1) {
+        const value = this.mapOperandFn(reg);
         const result = new BinaryExpr(
           range,
           normalized === "tbz" ? BinaryOperator.Ge : BinaryOperator.Lt,
-          this.mapOperandFn(reg),
+          width === 32 && reg instanceof IRRegister && /^w\d+$/.test(reg.name)
+            ? signedArmWord(value)
+            : value,
           new ConstExpr(range, 0),
         );
         result.integer = integerSemantics(width, true);

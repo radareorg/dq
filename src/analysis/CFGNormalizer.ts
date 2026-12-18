@@ -11,7 +11,6 @@ import {
   extractMnemonic,
   isBranchMnemonic,
   isBreakpointMnemonic,
-  isConditionalBranchMnemonic,
   isTerminatorMnemonic,
 } from "../arch/Instructions.ts";
 
@@ -25,8 +24,29 @@ export class CFGNormalizer {
 
   normalize(cfg: FunctionCFG): FunctionCFG {
     const blocks = cfg.blocks.map((block) => this.cloneBlock(block));
+    // Either agfj or the decoded terminator may own the branch metadata.
+    // Include both sources before splitting blocks or fetching missing targets.
+    for (const block of blocks) {
+      if (!this.endsInBranch(block)) continue;
+      const last = block.ops.at(-1);
+      block.jump ??= last?.jump;
+      block.fail ??= last?.fail;
+    }
     this.splitBranchTargets(blocks);
-    this.dropTrapGuards(blocks);
+    for (const block of blocks) {
+      const trap = block.ops.findIndex((op) =>
+        isBreakpointMnemonic(extractMnemonic(op))
+      );
+      if (trap < 0) continue;
+      // Instructions after a trap are reachable only via a separate entry.
+      const op = block.ops[trap];
+      block.ops.length = trap + 1;
+      block.size = op.addr + (op.size ?? 1) - block.addr;
+      block.jump = block.fail = undefined;
+      block.switchOp = block.rawSwitchOp = undefined;
+      block.succs = [];
+      block.edgeProvenance = [];
+    }
     this.materializeExceptionHandlers(blocks, cfg.exceptionHandlers || []);
     this.materializeMissingNearBranchTargets(
       blocks,
@@ -154,58 +174,6 @@ export class CFGNormalizer {
     existing.add(target);
   }
 
-  /**
-   * Compiler-inserted trap guards (Swift/Rust overflow checks: adds/subs
-   * followed by a b.vs/b.vc whose doomed edge lands on a brk-only block)
-   * carry no source-level control flow and shred the structurer's output.
-   * Remove the conditional branch, keep the surviving edge, and drop the
-   * trap blocks nobody else references.
-   */
-  private dropTrapGuards(blocks: BasicBlockInfo[]): void {
-    const trapAddrs = new Set(
-      blocks
-        .filter((b) =>
-          (b.ops?.length || 0) > 0 &&
-          b.ops.every((op) => isBreakpointMnemonic(extractMnemonic(op)))
-        )
-        .map((b) => b.addr),
-    );
-    if (trapAddrs.size === 0) return;
-
-    for (const block of blocks) {
-      const last = block.ops?.[block.ops.length - 1];
-      if (!last) continue;
-      const lastType = String(last.type || "").toLowerCase();
-      const conditional = lastType === "cjmp" ||
-        isConditionalBranchMnemonic(extractMnemonic(last));
-      if (!conditional) continue;
-      const jumpTrap = typeof block.jump === "number" &&
-        trapAddrs.has(block.jump);
-      const failTrap = typeof block.fail === "number" &&
-        trapAddrs.has(block.fail);
-      if (jumpTrap === failTrap) continue;
-      const survivor = jumpTrap ? block.fail : block.jump;
-      block.ops = block.ops.slice(0, -1);
-      block.jump = typeof survivor === "number" ? survivor : undefined;
-      block.fail = undefined;
-      block.succs = typeof survivor === "number" ? [survivor] : [];
-      block.provenance = [...(block.provenance || []), "trap-guard-elided"];
-    }
-
-    // Trap blocks that lost all their guards are dead weight.
-    const referenced = new Set<number>();
-    for (const block of blocks) {
-      if (typeof block.jump === "number") referenced.add(block.jump);
-      if (typeof block.fail === "number") referenced.add(block.fail);
-      for (const s of block.succs || []) referenced.add(s);
-    }
-    for (let i = blocks.length - 1; i >= 0; i--) {
-      if (trapAddrs.has(blocks[i].addr) && !referenced.has(blocks[i].addr)) {
-        blocks.splice(i, 1);
-      }
-    }
-  }
-
   private materializeMissingNearBranchTargets(
     blocks: BasicBlockInfo[],
     lineal = false,
@@ -266,14 +234,6 @@ export class CFGNormalizer {
       // succs list: `jump` is also the continuation of fallthrough blocks
       // (e.g. a loop preheader), so record the edges for every block.
       const endsInBranch = this.endsInBranch(block);
-      // agfj can omit the block-level edge for a jump to the function entry
-      // (tail-call classification). An instruction target inside this CFG
-      // is still a real edge, including a stack-split retry or ordinary loop.
-      const last = block.ops.at(-1);
-      if (
-        endsInBranch && block.jump === undefined &&
-        typeof last?.jump === "number" && blockAddrs.has(last.jump)
-      ) block.jump = last.jump;
       for (const target of [block.jump, block.fail]) {
         if (typeof target !== "number" || !blockAddrs.has(target)) {
           continue;
@@ -349,13 +309,14 @@ export class CFGNormalizer {
 
   private isInvalidOp(op: InstructionInfo | undefined): boolean {
     const type = String(op?.type || "").toLowerCase();
-    return type === "ill" || type === "invalid" ||
-      isBreakpointMnemonic(extractMnemonic(op));
+    return (type === "ill" || type === "invalid") &&
+      !isBreakpointMnemonic(extractMnemonic(op));
   }
 
   private isTerminalOp(op: InstructionInfo | undefined): boolean {
     const type = String(op?.type || "").toLowerCase();
     return type === "ret" || type === "jmp" || type === "cjmp" ||
+      isBreakpointMnemonic(extractMnemonic(op)) ||
       isTerminatorMnemonic(extractMnemonic(op));
   }
 

@@ -10,6 +10,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import {
   childStatementLists,
+  collectBranchTargets,
   forEachStatementList,
 } from "../ast/AstTraversal.ts";
 
@@ -21,7 +22,7 @@ export class GotoLabeler {
     root: BlockNode,
     blocks?: ReadonlyMap<number, IRBasicBlock>,
   ): void {
-    const targets = this.collectGotoTargets(root.statements);
+    const targets = collectBranchTargets(root.statements);
     if (targets.size === 0) return;
     const preexisting = new Set<AstNode>();
     const surviving = new Set<number>();
@@ -49,6 +50,9 @@ export class GotoLabeler {
     );
     const placed = new Set<string>();
     for (const target of Array.from(targets).sort((a, b) => a - b)) {
+      // A target outside the recovered CFG is unresolved. Placing it at
+      // the next statement or function end would invent a fallthrough.
+      if (blocks && !blocks.has(target) && !surviving.has(target)) continue;
       const landing = landings.get(target)!;
       this.insertLabel(
         root.statements,
@@ -60,7 +64,7 @@ export class GotoLabeler {
     }
     this.removeFallthroughGotos(root.statements);
     const remaining = new Set(
-      [...this.collectGotoTargets(root.statements)].map(labelNameForAddr),
+      [...collectBranchTargets(root.statements)].map(labelNameForAddr),
     );
     forEachStatementList(root.statements, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
@@ -72,22 +76,6 @@ export class GotoLabeler {
         ) list.splice(i, 1);
       }
     });
-  }
-
-  private collectGotoTargets(stmts: AstNode[]): Set<number> {
-    const targets = new Set<number>();
-    const visit = (node: AstNode | undefined) => {
-      if (!node) return;
-      if (node.kind === AstKind.Goto) {
-        targets.add((node as GotoNode).target);
-        return;
-      }
-      for (const child of childStatementLists(node)) {
-        for (const stmt of child) visit(stmt);
-      }
-    };
-    for (const stmt of stmts) visit(stmt);
-    return targets;
   }
 
   private indexExactTargets(

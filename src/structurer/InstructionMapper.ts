@@ -28,6 +28,7 @@ import {
   SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
+  UnknownValueExpression,
   walkIRExpression,
 } from "../ir/IR.ts";
 import { TypeInfo } from "../ir/IR.ts";
@@ -199,6 +200,41 @@ export class InstructionMapper {
     if (cilStatement) return [cilStatement];
     if ((inst as any).cilSkip === true) return [];
     if ((inst as any).foldedInto !== undefined) return [];
+    // Retain the actual dispatch until a switch successfully consumes it.
+    // A table alone does not establish a structured region or a selector.
+    if (bb?.switchOp?.addr === inst.addr && inst.opcode === IROpcode.Jmp) {
+      this.ctx.exprMapper.updateContext({ currentInstruction: inst });
+      const range: AddrRange = [inst.addr, inst.endAddr];
+      const reg = inst.operands[0];
+      const target = inst.expr instanceof AssignExpression
+        ? inst.expr.src
+        : reg instanceof IRRegister
+        ? new RegisterExpression(reg)
+        : new UnknownValueExpression("switch target", inst.addr);
+      const branch = this.ctx.exprMapper.mapExpr(
+        new SystemEffectExpression(
+          "control",
+          "indirect-jump",
+          "all",
+          [target],
+        ),
+      );
+      if (branch instanceof CallExpr) {
+        const targets = new Set(bb.switchOp.cases.map((c) => c.jump));
+        if (bb.switchOp.defaultAddr !== undefined) {
+          targets.add(bb.switchOp.defaultAddr);
+        }
+        branch.branchTargets = [...targets];
+      }
+      const effects = instructionExprs(inst).filter((effect) =>
+        effect !== inst.expr || effect instanceof UnknownEffectExpression
+      );
+      return [
+        ...effects.map((effect) => this.mapEffect(inst, range, effect)),
+        new ExprStmtNode(range, branch),
+      ];
+    }
+
     if (instructionHasStateBarrier(inst)) {
       this.ctx.exprMapper.updateContext({ currentInstruction: inst });
       if (instructionExprs(inst).length === 1) {
@@ -347,10 +383,6 @@ export class InstructionMapper {
       const result = this.mapConditionalMove(inst, range);
       if (result) return result;
     }
-
-    // The dispatch jump of a recovered switch (`jmp rax`, `br x16`) is
-    // spelled by the switch statement itself, not as a pseudo-call.
-    if (bb?.switchOp?.addr === inst.addr) return undefined;
 
     if (inst.expr instanceof ConditionalEffectExpression) {
       if (this.isConditionalStatusEffect(inst.expr)) return undefined;
@@ -631,7 +663,7 @@ export class InstructionMapper {
     }
 
     // The block-local scan misses producers when the ret sits alone in
-    // its block (e.g. after trap-guard elision split adds from ret).
+    // its block (e.g. a checked add followed by a guarded return).
     // Fall back to the flattened list, but stop at any control flow —
     // beyond a branch the producer may belong to a different path.
     const ret = bb.instructions[idx];
@@ -2413,6 +2445,17 @@ export class InstructionMapper {
           } else {
             return new GotoNode(range, target);
           }
+        } else if (inst.opcode === IROpcode.Jmp) {
+          return this.mapEffect(
+            inst,
+            range,
+            new SystemEffectExpression(
+              "control",
+              "indirect-jump",
+              "all",
+              [srcExpr],
+            ),
+          );
         }
       }
     }
@@ -2503,16 +2546,16 @@ export class InstructionMapper {
         new BlockNode(range, [gotoNode]),
       );
     }
-    // No compare could be paired with the branch: keep it visible on its
-    // raw flag predicate rather than dropping a path of the program.
-    if (inst.expr instanceof ConditionalEffectExpression) {
-      return new IfNode(
-        range,
-        this.ctx.exprMapper.mapExpr(inst.expr.condition),
-        new BlockNode(range, [gotoNode]),
-      );
-    }
-    return undefined;
+    // Keep a decoded conditional transfer even when the ESIL supplied
+    // only its destination. A missing predicate is never a constant.
+    const predicate = inst.expr instanceof ConditionalEffectExpression
+      ? inst.expr.condition
+      : new UnknownValueExpression("branch condition", inst.addr);
+    return new IfNode(
+      range,
+      this.ctx.exprMapper.mapExpr(predicate),
+      new BlockNode(range, [gotoNode]),
+    );
   }
 
   /** Recover operands at the branch's program point, without rereading

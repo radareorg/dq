@@ -99,7 +99,7 @@ function decompileOne(
   const sourceOutput = custom
     ? custom.format === "source"
     : lang !== "json" && lang !== "sexp";
-  if (!custom || sourceOutput) {
+  if (sourceOutput && !options.useJsonFormat) {
     for (const diagnostic of diagnostics) r2.log(diagnostic);
   }
   if (goFile && codegen instanceof GoCodeGenerator) {
@@ -120,6 +120,7 @@ function decompileOne(
         name: irFn.name,
         address: `0x${irFn.addr.toString(16)}`,
         code: code,
+        ...(diagnostics.length ? { diagnostics } : {}),
       },
       null,
       2,

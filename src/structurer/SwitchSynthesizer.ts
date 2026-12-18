@@ -5,9 +5,11 @@ import {
   AstNode,
   BlockNode,
   BreakNode,
+  CallExpr,
   ConstExpr,
   ContinueNode,
   type ExprNode,
+  ExprStmtNode,
   GotoNode,
   LoopNode,
   LoopType,
@@ -15,7 +17,7 @@ import {
   SwitchNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { childStatementLists } from "../ast/AstTraversal.ts";
+import { childStatementLists, isFunctionExit } from "../ast/AstTraversal.ts";
 import { Logger } from "../utils/Logger.ts";
 import type {
   SwitchExpressionFact,
@@ -69,6 +71,41 @@ export class SwitchSynthesizer {
       }
 
       const joinAddr = fact.joinBlock?.addr;
+      // A forward join is safe to express with break only when every
+      // continuing arm goes there directly. A dispatch loop instead keeps
+      // its back edges and side exits explicit.
+      const backEdge = joinAddr !== undefined && joinAddr <= fact.switchOp.addr;
+      if (
+        fact.joinBlock && !backEdge &&
+        [...fact.caseBlocks.values(), fact.defaultBlock].some(
+          (arm) =>
+            arm && arm !== fact.joinBlock &&
+            [...arm.successors].some((target) => target !== fact.joinBlock),
+        )
+      ) continue;
+      const owned = new Set<AstNode>();
+      const readCase = (target: number, arm?: IRBasicBlock) => {
+        const body = this.statementsForCase(byBlock, target, joinAddr);
+        for (const stmt of body) owned.add(stmt);
+        if (backEdge && arm) {
+          const last = arm.instructions.at(-1);
+          const fallthrough = last?.fail ??
+            (arm.successors.size === 1
+              ? [...arm.successors][0].addr
+              : undefined);
+          if (
+            last && fallthrough !== undefined &&
+            !(body.at(-1) instanceof GotoNode) &&
+            !isFunctionExit(body.at(-1))
+          ) {
+            body.push(new GotoNode([last.addr, last.endAddr], fallthrough));
+          }
+        } else if (joinAddr !== undefined) {
+          this.normalizeCaseTerminator(body, joinAddr);
+          this.addBreakIfNeeded(body, joinAddr);
+        }
+        return body;
+      };
       const cases: SwitchCase[] = [];
       const casesByTarget = new Map<number, number[]>();
       for (const item of fact.switchOp.cases) {
@@ -81,15 +118,7 @@ export class SwitchSynthesizer {
       );
       for (const [target, rawValues] of groups) {
         const values = rawValues.slice().sort((a, b) => a - b);
-        const body = this.statementsForCase(
-          byBlock,
-          target,
-          joinAddr,
-        );
-        if (joinAddr !== undefined) {
-          this.normalizeCaseTerminator(body, joinAddr);
-          this.addBreakIfNeeded(body, joinAddr);
-        }
+        const body = readCase(target, fact.caseBlocks.get(target));
         for (let i = 0; i < values.length; i++) {
           const caseBody = i === values.length - 1 ? body : [];
           const range = this.rangeForStatements(caseBody, target);
@@ -105,16 +134,8 @@ export class SwitchSynthesizer {
 
       const defaultAddr = fact.defaultBlock?.addr;
       if (defaultAddr !== undefined && defaultAddr !== joinAddr) {
-        const body = this.statementsForCase(
-          byBlock,
-          defaultAddr,
-          joinAddr,
-        );
+        const body = readCase(defaultAddr, fact.defaultBlock);
         if (body.length > 0) {
-          if (joinAddr !== undefined) {
-            this.normalizeCaseTerminator(body, joinAddr);
-            this.addBreakIfNeeded(body, joinAddr);
-          }
           cases.push(
             new SwitchCase(
               this.rangeForStatements(body, defaultAddr),
@@ -125,6 +146,13 @@ export class SwitchSynthesizer {
         }
       }
 
+      // A join or a cold continuation may lie between case entries in
+      // address order. Only consume statements actually emitted in an arm.
+      const outside = stmts.slice(stmtRegion.startIdx, stmtRegion.endIdx + 1)
+        .filter((stmt) => !owned.has(stmt));
+      if (!backEdge && outside.length && outside[0].addrRange[0] !== joinAddr) {
+        continue;
+      }
       const switchEnd = joinAddr ?? cases.reduce(
         (end, item) => Math.max(end, item.addrRange[1]),
         bb.endAddr,
@@ -138,12 +166,17 @@ export class SwitchSynthesizer {
         stmtRegion.startIdx,
         stmtRegion.endIdx - stmtRegion.startIdx + 1,
         switchNode,
+        ...outside,
       );
       const dispatch = fact.expression.dispatchAddrs;
-      if (dispatch) {
-        for (let i = stmtRegion.startIdx - 1; i >= 0; i--) {
-          if (dispatch.has(stmts[i].addrRange[0])) stmts.splice(i, 1);
-        }
+      for (let i = stmtRegion.startIdx - 1; i >= 0; i--) {
+        const stmt = stmts[i];
+        const address = stmt.addrRange[0];
+        if (
+          (address === fact.switchOp.addr && stmt instanceof ExprStmtNode &&
+            stmt.expr instanceof CallExpr && stmt.expr.branchTargets) ||
+          dispatch?.has(address)
+        ) stmts.splice(i, 1);
       }
       this.wrapDispatchLoopIfNeeded(
         stmts,
@@ -188,7 +221,7 @@ export class SwitchSynthesizer {
       // When ranges overlap or share an endpoint, prefer the latest start.
       for (let j = blocks.length - 1; j >= 0; j--) {
         const block = blocks[j];
-        if (!(addr >= block.addr && addr <= block.endAddr)) continue;
+        if (!(addr >= block.addr && addr < block.endAddr)) continue;
         const entry = byBlock.get(block.addr);
         if (entry) {
           entry.endIdx = i;
@@ -239,7 +272,7 @@ export class SwitchSynthesizer {
       last && (last.kind === AstKind.Break ||
         last.kind === AstKind.Continue ||
         last.kind === AstKind.Goto ||
-        last.kind === AstKind.Return)
+        isFunctionExit(last))
     ) {
       return;
     }

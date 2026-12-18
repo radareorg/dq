@@ -81,6 +81,8 @@ const OPCODE_MAP: Record<string, IROpcode> = {
   ret: IROpcode.Ret,
   beq: IROpcode.CJmp,
   bne: IROpcode.CJmp,
+  bvs: IROpcode.CJmp,
+  bvc: IROpcode.CJmp,
   bhs: IROpcode.CJmp,
   bhi: IROpcode.CJmp,
   bls: IROpcode.CJmp,

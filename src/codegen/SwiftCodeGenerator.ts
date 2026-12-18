@@ -2,7 +2,7 @@
 // Swift backend: renders the high-level AST as Swift-flavored pseudocode.
 // Control flow maps well (repeat/while, switch without fallthrough, guard-
 // less breaks); pointers and gotos have no Swift spelling and render as
-// `.pointee` accesses and comments respectively.
+// `.pointee` accesses and explicit branch intrinsics respectively.
 
 import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import {
@@ -22,6 +22,7 @@ import {
   FunctionNode,
   GotoNode,
   IfNode,
+  labelNameForAddr,
   LabelNode,
   LoopNode,
   LoopType,
@@ -47,7 +48,7 @@ import {
   swiftMetadataCacheType,
   swiftValueWitnessField,
 } from "../semantics/SwiftRuntime.ts";
-import { walkAst } from "../ast/AstTraversal.ts";
+import { isFunctionExit, walkAst } from "../ast/AstTraversal.ts";
 import {
   functionAttributeNotes,
   variadicParameterName,
@@ -405,11 +406,11 @@ export class SwiftCodeGenerator implements CodeGenerator {
           : `${pad}continue`;
       case AstKind.Label: {
         const n = node as LabelNode;
-        return `${pad}// ${n.name}: (no goto in Swift)`;
+        return `${pad}__reflow_label(${JSON.stringify(n.name)})`;
       }
       case AstKind.Goto: {
         const n = node as GotoNode;
-        return `${pad}// WARNING: unresolved goto ${n.label}`;
+        return `${pad}__reflow_branch(to: ${JSON.stringify(n.label)})`;
       }
       case AstKind.ExprStmt: {
         const expr = (node as any).expr as ExprNode;
@@ -565,9 +566,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
     for (const stmt of stmts) {
       out += this.generateStatement(stmt, indentLevel + 1) + "\n";
     }
-    const terminated = endsInBreak ||
-      (last && (last.kind === AstKind.Return ||
-        last.kind === AstKind.Continue || last.kind === AstKind.Goto));
+    const terminated = endsInBreak || isFunctionExit(last) ||
+      last?.kind === AstKind.Continue || last?.kind === AstKind.Goto;
     const inner = " ".repeat((indentLevel + 1) * this.indentSize);
     if (!terminated) {
       out += `${inner}fallthrough\n`;
@@ -688,22 +688,50 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.Binary: {
         const n = node as BinaryExpr;
+        if (
+          (n.op === "!=" || n.op === "==") && n.right instanceof ConstExpr &&
+          n.right.value === 0 &&
+          /^(?:bool|Bool)$/.test(n.left.typeInfo?.name ?? "")
+        ) {
+          return (n.op === "==" ? "!" : "") + this.generateExpression(n.left);
+        }
         const type = n.floatCompareBits === 64
           ? "double"
           : n.floatCompareBits === 32
           ? "float"
           : undefined;
-        const op =
-          this.recompile && !n.floating && n.integer?.overflow === "wrap" &&
+        const op = !n.floating &&
+            (n.wrapsInteger ||
+              this.recompile && n.integer?.overflow === "wrap") &&
             ["+", "-", "*"].includes(n.op)
-            ? "&" + n.op
-            : n.op;
+          ? "&" + n.op
+          : n.op;
         return `(${this.loadedValue(n.left, type)} ${op} ${
           this.loadedValue(n.right, type)
         })`;
       }
       case AstKind.Call: {
         const n = node as CallExpr;
+        if (
+          n.callKind === "pure-intrinsic" && n.func === "__overflow" &&
+          n.args[0] instanceof BinaryExpr && ["+", "-"].includes(n.args[0].op)
+        ) {
+          const value = n.args[0];
+          const method = value.op === "+" ? "adding" : "subtracting";
+          return `${
+            this.generateExpression(value.left)
+          }.${method}ReportingOverflow(${
+            this.generateExpression(value.right)
+          }).overflow`;
+        }
+        if (
+          n.callKind === "system-effect" && n.func === "__reflow_control_trap"
+        ) {
+          const code = n.args.length
+            ? " " + this.generateExpression(n.args[0])
+            : "";
+          return `fatalError("trap${code}")`;
+        }
         if (n.callee) {
           const args = n.args.map((arg) => this.generateExpression(arg)).join(
             ", ",
@@ -736,19 +764,32 @@ export class SwiftCodeGenerator implements CodeGenerator {
         // Metadata accessors take a request and return `T.self`.
         const metadata = this.metadataCallType(n);
         if (metadata) return `${metadata}.self`;
+        if (n.branchTargets?.length) {
+          const targets = n.branchTargets.map((target) =>
+            JSON.stringify(labelNameForAddr(target))
+          );
+          return `${n.func}(${args}, targets: [${targets.join(", ")}])`;
+        }
+        if (
+          n.callKind === "unknown-value" || n.callKind === "opaque-effect" ||
+          n.callKind === "system-effect"
+        ) return `${n.func}(${args})`;
         return `${this.symbolName(n.func)}(${args})`;
       }
       case AstKind.Cast: {
         const n = node as CastExpr;
         const inner = this.generateExpression(n.expr as ExprNode);
         const type = swiftSourceType(n.toType?.name);
-        if (n.registerTruncation && /^UInt(8|16|32|64)$/.test(type)) {
+        if (n.registerTruncation && /^U?Int(8|16|32|64)$/.test(type)) {
           if (
             n.expr instanceof CastExpr && n.expr.toType.name === n.toType.name
           ) return inner;
           if (
             !(n.expr instanceof ConstExpr && Number(n.expr.value) >= 0 &&
-              Number(n.expr.value) < 2 ** Number(type.slice(4)))
+              Number(n.expr.value) <
+                2 **
+                  (Number(type.match(/\d+/)![0]) -
+                    (type.startsWith("U") ? 0 : 1)))
           ) return `${type}(truncatingIfNeeded: ${inner})`;
         }
         return type === "Void" || !type ? inner : `${type}(${inner})`;

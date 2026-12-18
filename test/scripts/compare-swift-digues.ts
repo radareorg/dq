@@ -249,7 +249,7 @@ async function compare(label: string, path: string, analyze: number[] = []) {
 
   const patterns = {
     flags: /\b(?:nf|vf|zf|cf)\b/g,
-    gotos: /WARNING: unresolved goto/g,
+    gotos: /__reflow_branch\(/g,
     unknown: /reflow_unknown_effect\(/g,
     CLZ: /= CLZ\b/g,
     esil: /\besil_value_/g,

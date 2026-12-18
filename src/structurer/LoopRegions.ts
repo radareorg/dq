@@ -11,11 +11,10 @@ import {
   IfNode,
   LoopNode,
   LoopType,
-  ReturnNode,
   VariableDeclNode,
 } from "../ast/HighLevelAST.ts";
-import type { IRBasicBlock } from "../ir/IR.ts";
-import { someAst, walkAst } from "../ast/AstTraversal.ts";
+import { type IRBasicBlock, IROpcode } from "../ir/IR.ts";
+import { isFunctionExit, someAst, walkAst } from "../ast/AstTraversal.ts";
 
 // Only after propagating the header temporaries do we know whether the
 // guard can become a while condition without skipping work on each visit.
@@ -47,12 +46,12 @@ export function simplifyRegionLoops(statements: AstNode[]): void {
     if (tail instanceof IfNode && tail.elseBlock) {
       const yes = tail.thenBlock, no = tail.elseBlock;
       const invert = yes.statements.at(-1) instanceof ContinueNode &&
-        no.statements.at(-1) instanceof ReturnNode;
+        isFunctionExit(no.statements.at(-1));
       const step = invert ? yes : no;
       const stop = invert ? no : yes;
       if (
         step.statements.at(-1) instanceof ContinueNode &&
-        stop.statements.at(-1) instanceof ReturnNode &&
+        isFunctionExit(stop.statements.at(-1)) &&
         !step.statements.some((s) => s instanceof VariableDeclNode)
       ) {
         if (invert) {
@@ -98,12 +97,12 @@ function readRegion(
       if (last.target !== edges[0]) return;
       body.pop();
     }
-  } else if (edges.length || !(last instanceof ReturnNode)) return;
+  } else if (edges.length || !isFunctionExit(last)) return;
   if (
     body.some((s) =>
       someAst(s, (n) =>
         n instanceof GotoNode ||
-        (n instanceof ReturnNode && (edges.length !== 0 || n !== last)))
+        (isFunctionExit(n) && (edges.length !== 0 || n !== last)))
     )
   ) return;
   return { body, edges, test };
@@ -262,6 +261,34 @@ export function structureLoopRegions(
     const region = readRegion(b, stmts);
     if (!region) return;
     graph.set(b.addr, region);
+  }
+  // A trap-only side exit cannot rejoin. Emit its guard in the predecessor
+  // before computing postdominators so both normal paths can still share a
+  // continuation (in particular, the induction step of a rotated loop).
+  const traps = new Set<number>();
+  for (const [b] of blocks) {
+    if (
+      b.instructions.length === 1 &&
+      b.instructions[0].opcode === IROpcode.Trap &&
+      !b.successors.size
+    ) traps.add(b.addr);
+  }
+  for (const region of graph.values()) {
+    if (!region.test) continue;
+    const [yes, no] = region.edges;
+    if (traps.has(yes) === traps.has(no)) continue;
+    const taken = traps.has(yes);
+    const test = taken ? region.test : negateExpression(region.test);
+    const exit = graph.get(taken ? yes : no)!;
+    region.body.push(
+      new IfNode(
+        test.addrRange,
+        test,
+        new BlockNode(test.addrRange, exit.body),
+      ),
+    );
+    region.test = undefined;
+    region.edges = [taken ? no : yes];
   }
   const groups = new Map<number, Set<number>>();
   for (const { header, blocks } of loops) {

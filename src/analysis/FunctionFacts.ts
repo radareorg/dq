@@ -5,6 +5,7 @@ import type {
 import {
   AssignExpression,
   ConstantExpression,
+  instructionHasUnknownEffect,
   IRBasicBlock,
   IRConstant,
   IRFunction,
@@ -174,6 +175,18 @@ export function buildSwitchFacts(
   for (const block of blocks) {
     const switchOp = block.switchOp;
     if (!switchOp || switchOp.cases.length < 2) continue;
+    if (
+      block.instructions.some((i) =>
+        i.addr === switchOp.addr && instructionHasUnknownEffect(i)
+      )
+    ) {
+      diagnostics.push({
+        phase: "switch-facts",
+        addr: block.addr,
+        message: "unlifted dispatch effects",
+      });
+      continue;
+    }
     if (switchOp.confidence !== "high") {
       diagnostics.push({
         phase: "switch-facts",
@@ -337,14 +350,14 @@ function hasTerminalSwitchExits(
     if (block.successors.size > 0) return false;
     const last = block.instructions[block.instructions.length - 1];
     if (!last) return false;
-    if (last.opcode === IROpcode.Ret) return true;
+    if (last.opcode === IROpcode.Ret || last.opcode === IROpcode.Trap) {
+      return true;
+    }
     // A tail jump to another function (`jmp sym.case5`) leaves like a ret.
     const tail = terminalJumpTarget(block);
     if (tail !== undefined && !local.has(tail)) return true;
-    const opType = String(last.opType || "").toLowerCase();
     const mnemonic = String(last.mnemonic || "").toLowerCase();
-    return opType === "trap" || opType === "ill" ||
-      mnemonic === "throw" || mnemonic === "unreachable";
+    return mnemonic === "throw" || mnemonic === "unreachable";
   });
 }
 

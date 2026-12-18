@@ -1,3 +1,5 @@
+import { walkAst } from "../ast/AstTraversal.ts";
+import { CallExpr, GotoNode } from "../ast/HighLevelAST.ts";
 import { recoverByteSwapLoops } from "../passes/ByteSwapLoop.ts";
 import { recoverReadOnlyTables } from "../passes/ReadOnlyTablePass.ts";
 import { simplifyIntegerLocals } from "../passes/IntegerCleanup.ts";
@@ -184,24 +186,23 @@ function transformFunction(
     log.debug("Skipping LoopRecovery analysis");
   }
 
-  // Lifter coverage: instructions whose ESIL had tokens the lifter does
-  // not understand decompile from partial semantics — say so loudly. A
-  // syscall's ESIL trap operator counts as understood when syscall recovery
+  // Record incomplete lifts even if a later rewrite loses their AST node.
+  // A syscall's ESIL trap operator counts as understood when syscall recovery
   // is on and the platform exposes a syscall-number register: the structurer
   // models it as an explicit call rather than losing the effect.
   const syscallsHandled = GlobalConfig.getBoolean("syscalls") !== false &&
     !!r2Client.getSyscallNumberRegister?.();
-  let unlifted = 0;
+  const unlifted = new Set<number>();
   for (const bb of irFn.basicBlocks.values()) {
     for (const inst of bb.instructions) {
-      if (!(inst as any).unlifted) continue;
+      if (!inst.unlifted?.length) continue;
       if (
         syscallsHandled &&
         isInlineSyscall(inst, arch)
       ) {
         continue;
       }
-      unlifted++;
+      unlifted.add(inst.addr);
     }
   }
   const structurer = new Structurer(r2Client, {
@@ -242,15 +243,7 @@ function transformFunction(
     r2Client.getByteOrder?.() !== "big";
   const collections = swiftArm64 &&
     recoverSwiftCollections(astFn, irFn, r2Client);
-  if (collections) unlifted -= collections.handledTraps;
   const diagnostics = [...irFn.diagnostics];
-  if (unlifted > 0) {
-    diagnostics.push(
-      `/* reflow: ${unlifted} instruction${
-        unlifted === 1 ? "" : "s"
-      } with unlifted ESIL tokens; output may be incomplete */`,
-    );
-  }
   if (GlobalConfig.getBoolean("deadcode") !== false) {
     eliminateUnusedPureCalls(astFn);
   }
@@ -318,7 +311,8 @@ function transformFunction(
   }).propagate(astFn);
   if (lang === "c") recoverCheckedCallResults(astFn, irFn, arch);
   if (
-    lang === "c" && !unlifted && GlobalConfig.getBoolean("deadcode") !== false
+    lang === "c" && !unlifted.size &&
+    GlobalConfig.getBoolean("deadcode") !== false
   ) {
     simplifyIntegerLocals(astFn, (name) => structurer.isRegister(name));
     recoverByteSwapLoops(astFn, irFn, arch);
@@ -449,6 +443,43 @@ function transformFunction(
   if (hooks?.beforeRender) {
     invokeFreshHook(r2Client, hooks.beforeRender, context);
   }
+  // Report only residual operations. A recovered comparison or switch has
+  // already replaced its low-level branch by this point.
+  const unresolved = new Set<number>();
+  const missing = new Set<number>();
+  const opaque = new Set<number>();
+  walkAst(astFn.body, (node) => {
+    if (
+      node instanceof GotoNode &&
+      (lang === "swift" || !irFn.basicBlocks.has(node.target))
+    ) {
+      unresolved.add(node.target);
+    }
+    if (!(node instanceof CallExpr)) return;
+    if (node.callKind === "unknown-value") missing.add(node.addrRange[0]);
+    if (node.callKind === "opaque-effect") opaque.add(node.addrRange[0]);
+    if (
+      node.callKind === "system-effect" &&
+      node.func === "__reflow_control_indirect_jump"
+    ) {
+      unresolved.add(node.addrRange[0]);
+    }
+  });
+  const report = (what: string, sites: Set<number>) => {
+    if (!sites.size) return;
+    const addresses = [...sites].map((addr) => "0x" + addr.toString(16));
+    diagnostics.push(
+      `/* reflow: ${what} (${
+        addresses.join(", ")
+      }); output may be incomplete */`,
+    );
+  };
+  report("unresolved control flow", unresolved);
+  report("unknown values", missing);
+  for (const addr of opaque) unlifted.delete(addr);
+  report("unlifted ESIL tokens", unlifted);
+  report("unknown effects", opaque);
+  if (diagnostics.length) astFn.diagnostics = diagnostics;
   return { ...context, diagnostics, renderer };
 }
 

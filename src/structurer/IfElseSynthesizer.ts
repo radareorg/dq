@@ -15,6 +15,7 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  CallExpr,
   cloneAst,
   ContinueNode,
   ExprNode,
@@ -27,7 +28,11 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { childStatementLists, someAst } from "../ast/AstTraversal.ts";
+import {
+  childStatementLists,
+  collectBranchTargets,
+  someAst,
+} from "../ast/AstTraversal.ts";
 import { invertCondition } from "../ast/Condition.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
@@ -112,9 +117,7 @@ export class IfElseSynthesizer {
       if (resolved.length === 0) break;
       // Reverse order: splicing extra statements shifts later indices in
       // the same list.
-      const incomingTargets = new Set(
-        sites.map((site) => (site.list[site.idx] as GotoNode).target),
-      );
+      const incomingTargets = collectBranchTargets(stmts);
       const ownedAddresses = new Set<number>();
       const collectOwners = (list: AstNode[]): void => {
         for (const stmt of list) {
@@ -163,6 +166,11 @@ export class IfElseSynthesizer {
    * no size limit applies.
    */
   relocateSingleEntryTails(stmts: AstNode[]): boolean {
+    // Counting direct goto sites cannot establish unique ownership when
+    // the same tail may also be entered through a dispatch table.
+    if (
+      someAst(stmts, (n) => n instanceof CallExpr && !!n.branchTargets?.length)
+    ) return false;
     let changed = false;
     for (let pass = 0; pass < 8; pass++) {
       const sites: Array<{ list: AstNode[]; idx: number }> = [];
@@ -714,19 +722,7 @@ export class IfElseSynthesizer {
    * the target of any remaining goto: leftovers of inlined regions.
    */
   private pruneUnreachableTails(stmts: AstNode[]): void {
-    const targets = new Set<number>();
-    const collectTargets = (list: AstNode[]): void => {
-      for (const stmt of list) {
-        if (stmt.kind === AstKind.Goto) {
-          targets.add((stmt as GotoNode).target);
-          continue;
-        }
-        for (const child of childStatementLists(stmt)) {
-          collectTargets(child);
-        }
-      }
-    };
-    collectTargets(stmts);
+    const targets = collectBranchTargets(stmts);
 
     // A goto lands on the FIRST statement at or after its target (exact
     // addresses may belong to folded instructions), so mark entry

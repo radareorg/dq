@@ -30,6 +30,7 @@ import {
   liftStm8Instruction,
   liftStm8Multiply,
 } from "../semantics/Stm8.ts";
+import { isBreakpointMnemonic } from "../arch/Instructions.ts";
 import { isInlineSyscall } from "../arch/Syscalls.ts";
 import { XtensaHardwareLoops } from "../semantics/XtensaLoops.ts";
 // src/analysis/IRBuilder.ts
@@ -84,7 +85,9 @@ import {
   SystemEffectExpression,
   TypeInfo,
   UnaryOpExpression,
+  UnimplementedExpression,
   UnknownEffectExpression,
+  UnknownValueExpression,
   walkIR,
 } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
@@ -574,6 +577,10 @@ export class IRBuilder {
         }
         // Disassemble into IRInstruction
         const inst = this.disasm.parseOp(insInfo);
+        if (inst.isJump() && insInfo === bbInfo.ops.at(-1)) {
+          inst.jump ??= bbInfo.jump;
+          inst.fail ??= bbInfo.fail;
+        }
         const sparcEffects = sparc
           ? liftSparcInstruction(insInfo, this.arch, inst)
           : undefined;
@@ -640,6 +647,19 @@ export class IRBuilder {
         } else if (firmwareEffect) {
           inst.expr = firmwareEffect;
           if (firmwareEffect.terminates) inst.opcode = IROpcode.Ret;
+        } else if (
+          !managedInstructions && isBreakpointMnemonic(inst.mnemonic ?? "")
+        ) {
+          // A breakpoint has no normal successor. Its immediate is a trap
+          // code, not proof of which source-level precondition failed.
+          inst.opcode = IROpcode.Trap;
+          const code = inst.operands[0];
+          inst.expr = new SystemEffectExpression(
+            "control",
+            "trap",
+            [],
+            code instanceof IRConstant ? [new ConstantExpression(code)] : [],
+          );
         } else if (v850 && isRestoringFirmwareReturn(this.arch, insInfo)) {
           // Stack restoration replaces the call-clobbered link within DISPOSE.
           // The ABI epilogue has no source-level value effects.
@@ -863,21 +883,57 @@ export class IRBuilder {
           );
         }
 
-        // Some native decoders recognize an instruction but provide neither
-        // its operation class nor ESIL (for example GNU MIPS SQ/LQ). This is
-        // missing semantics, not an invalid decode or a harmless no-op.
-        // Managed instructions can be modeled later by their semantic mapper.
+        // Preserve the decoded control transfer independently of a missing
+        // ESIL lift. The condition may still be recovered from a proven
+        // comparison. Never substitute a constant for an unknown predicate.
+        if (
+          !managedInstructions && inst.isJump() && !delayLift &&
+          (!inst.expr || inst.expr instanceof UnknownEffectExpression) &&
+          !bbInfo.switchOp &&
+          sparcEffects === undefined
+        ) {
+          const opaque = inst.expr;
+          const pc = this.arch.programCounterName();
+          const bits = this.arch.registerBitWidth(pc) || 64;
+          const reg = inst.operands[0];
+          const target = reg instanceof IRRegister &&
+              /^(?:br|bx|jr|jmp)$/.test(inst.mnemonic ?? "") &&
+              inst.operands.length === 1 && this.arch.isRegister(reg.name)
+            ? new RegisterExpression(reg)
+            : new UnknownValueExpression("branch target", inst.addr);
+          const transfer = inst.jump !== undefined
+            ? new AssignExpression(
+              new RegisterExpression(new IRRegister(pc, bits)),
+              new ConstantExpression(new IRConstant(inst.jump, bits)),
+            )
+            : new SystemEffectExpression("control", "indirect-jump", "all", [
+              target,
+            ]);
+          inst.expr = inst.opcode === IROpcode.CJmp
+            ? new ConditionalEffectExpression(
+              new UnknownValueExpression("branch condition", inst.addr),
+              [transfer],
+            )
+            : transfer;
+          // A failed ESIL lift may still have effects before the transfer.
+          if (opaque) inst.exprs = [opaque, inst.expr];
+        }
+
+        // A decoded native operation with no semantics must not allow old
+        // register or memory values to propagate through it. Managed targets
+        // and architecture-specific adapters can supply their own semantics.
         if (
           !managedInstructions && !inst.expr && !insInfo.esil?.trim() &&
           sparcEffects === undefined && !delayLift &&
           inst.opcode !== IROpcode.Nop &&
-          /^(?:unk|unknown)$/i.test(String(insInfo.type ?? ""))
+          /^(?:unk|unknown|load|store|mov|add|sub|mul|div|mod|and|or|xor|shl|shr|sar|not|neg|xchg|push|pop|trap)$/i
+            .test(String(insInfo.type ?? ""))
         ) {
           inst.unlifted = ["<unmodeled-instruction>"];
           const bytes = typeof insInfo.bytes === "string"
             ? insInfo.bytes
             : "unknown";
-          inst.expr = new UnknownEffectExpression(
+          inst.expr = new UnimplementedExpression(
             `unmodeled instruction at 0x${
               inst.addr.toString(16)
             }: ${inst.disasm} (bytes: ${bytes})`,

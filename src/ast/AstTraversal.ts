@@ -5,11 +5,32 @@ import {
   AstVisitor,
   CallExpr,
   ExprNode,
+  ExprStmtNode,
+  GotoNode,
   MemExpr,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "./HighLevelAST.ts";
+
+/** Include indirect destinations when deciding which statement entries are live. */
+export function collectBranchTargets(stmts: AstNode[]): Set<number> {
+  const targets = new Set<number>();
+  walkAst(stmts, (n) => {
+    if (n instanceof GotoNode) targets.add(n.target);
+    if (n instanceof CallExpr && n.branchTargets) {
+      for (const target of n.branchTargets) targets.add(target);
+    }
+  });
+  return targets;
+}
+
+/** An explicit exit from the function, including non-returning intrinsics. */
+export function isFunctionExit(stmt: AstNode | undefined): boolean {
+  return stmt?.kind === AstKind.Return || stmt?.kind === AstKind.Throw ||
+    stmt instanceof ExprStmtNode && stmt.expr instanceof CallExpr &&
+      stmt.expr.doesNotReturn === true;
+}
 
 /** Explicit structural schema for AST children; metadata is never traversed. */
 const CHILD_KEYS: Partial<Record<AstKind, string[]>> = {

@@ -3,6 +3,6 @@ binary: swift-loops-darwin-arm64
 function: 0x100000c5c
 lang: swift
 checks:
-  - matches: 'if \(x10 >= 1\) \{\s*x0 = \(x0 \+ x10\)\s*\}\s*x9 = \(x9 - 1\)\s*\} while \(x9 != 0\)'
+  - matches: 'if \(x10 >= 1\) \{\s*let (overflow_\w+): Bool = x0\.addingReportingOverflow\(x10\)\.overflow\s*x0 = \(x0 &\+ x10\)\s*if \1 \{\s*fatalError\("trap 1"\)\s*\}\s*\}\s*x9 = \(x9 - 1\)\s*\} while \(x9 != 0\)'
   - lacks: "continue"
   - lacks: "goto"

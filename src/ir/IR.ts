@@ -54,6 +54,7 @@ export enum IROpcode {
   CJmp = "cjmp",
   Call = "call",
   Ret = "ret",
+  Trap = "trap",
   Cmov = "cmov",
   Invalid = "invalid",
 }
@@ -313,6 +314,7 @@ export class SystemEffectExpression extends IRExpression {
   }
 
   get terminates(): boolean {
+    if (this.operation === "trap") return this.architecture === "control";
     return ["reti", "eiret", "feret", "iret", "indirect-jump"].includes(
       this.operation,
     );
@@ -342,6 +344,24 @@ export class UnknownEffectExpression extends IRExpression {
   toString(): string {
     const tokens = this.tokens.length > 0 ? ` [${this.tokens.join(", ")}]` : "";
     return `unknown_effect(${this.reason}${tokens})`;
+  }
+}
+
+/** No lift exists for this decoded instruction. Its effects remain opaque. */
+export class UnimplementedExpression extends UnknownEffectExpression {
+  override toString(): string {
+    return `unimplemented(${this.reason})`;
+  }
+}
+
+/** A missing input to a known operation, without an implied state change. */
+export class UnknownValueExpression extends IRExpression {
+  constructor(public reason: string, public addr: number) {
+    super();
+  }
+
+  toString(): string {
+    return `unknown_value(${this.reason} at 0x${this.addr.toString(16)})`;
   }
 }
 
@@ -756,7 +776,8 @@ export function walkIRExpression(expr: IRExpression, v: IRVisitor): void {
     // nothing further
   } else if (
     expr instanceof ConstantExpression || expr instanceof RegisterExpression ||
-    expr instanceof UnknownEffectExpression
+    expr instanceof UnknownEffectExpression ||
+    expr instanceof UnknownValueExpression
   ) {
     // leaf nodes
   }

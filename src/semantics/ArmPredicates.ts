@@ -3,9 +3,11 @@ import {
   type AstNode,
   BinaryExpr,
   BlockNode,
+  CallExpr,
   CastExpr,
   cloneAst,
   ConstExpr,
+  type ExprNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -37,6 +39,100 @@ export function cmnThreshold(
   const n = Number(rhs.value);
   if (!Number.isSafeInteger(n) || n < 0 || n >= 2 ** (lhs.size - 1)) return;
   return new IRConstant(-n, lhs.size);
+}
+
+// This models the CPU's V bit. A binary may also call a real function
+// named __overflow, so identify the synthetic operation at its producer.
+export function overflowExpression(
+  range: [number, number],
+  arithmetic: ExprNode,
+): CallExpr {
+  const expr = new CallExpr(
+    range,
+    "__overflow",
+    [arithmetic],
+    TypeInfo.boolean(),
+  );
+  expr.callKind = "pure-intrinsic";
+  return expr;
+}
+
+// A W-register can be renamed to a full-width Swift argument later. Keep
+// its signed view explicit where the bit width determines the predicate.
+export function signedArmWord(value: ExprNode): CastExpr {
+  const view = new CastExpr(value.addrRange, TypeInfo.integer(32, true), value);
+  view.registerTruncation = true;
+  return view;
+}
+
+// A V-bit test must observe the operands before an in-place write. Reading
+// vf later can pick up an earlier comparison, especially after lowering ESIL.
+export function captureArmOverflow(
+  block: IRBasicBlock,
+  index: number,
+  stmts: AstNode[],
+): VariableDeclNode | undefined {
+  const producer = block.instructions[index],
+    branch = block.instructions[index + 1];
+  if (
+    !branch || producer.endAddr !== branch.addr ||
+    branch.opcode !== IROpcode.CJmp ||
+    branch.sourceCondition || branch.sourceStatement ||
+    branch.branchPredicate ||
+    branch.unlifted?.length || producer.unlifted?.length ||
+    producer.sourceStatement ||
+    !/^bv[sc]$/.test(branch.mnemonic ?? "") ||
+    !/^(?:adds|subs|negs)$/.test(producer.mnemonic ?? "")
+  ) return;
+  const [dst, ...args] = producer.operands;
+  if (!(dst instanceof IRRegister) || !/^[wx]\d+$/.test(dst.name)) return;
+  const neg = producer.mnemonic === "negs";
+  if (
+    args.length !== (neg ? 1 : 2) ||
+    !args.every((a) =>
+      a instanceof IRConstant ||
+      a instanceof IRRegister && a.size === dst.size
+    )
+  ) return;
+  const result = stmts.find((s) =>
+    s instanceof AssignmentNode &&
+    s.target instanceof VarRefExpr && s.target.name === dst.name &&
+    s.value instanceof BinaryExpr
+  );
+  if (
+    !(result instanceof AssignmentNode) ||
+    !(result.value instanceof BinaryExpr) ||
+    result.value.op !==
+      (producer.mnemonic === "adds"
+        ? BinaryOperator.Add
+        : BinaryOperator.Sub) ||
+    ![result.value.left, result.value.right].every((v) =>
+      v instanceof VarRefExpr || v instanceof ConstExpr
+    )
+  ) return;
+  if (dst.size === 32) {
+    result.value.left = signedArmWord(result.value.left);
+    result.value.right = signedArmWord(result.value.right);
+  }
+  const r = result.addrRange;
+  const bool = TypeInfo.boolean();
+  const name = "overflow_" + producer.addr.toString(16);
+  const saved = new VariableDeclNode(
+    r,
+    name,
+    bool,
+    overflowExpression(r, cloneAst(result.value)),
+  );
+  saved.immutable = true;
+  result.value.wrapsInteger = true;
+  branch.sourceCondition = new BinaryExpr(
+    [branch.addr, branch.endAddr],
+    branch.mnemonic === "bvs" ? BinaryOperator.Ne : BinaryOperator.Eq,
+    new VarRefExpr(r, name, bool),
+    new ConstExpr(r, 0),
+  );
+  producer.sourceStatement = new BlockNode(r, [saved, ...stmts]);
+  return saved;
 }
 
 // SUBS can destroy an input before a branch or select reads NZCV. Capture

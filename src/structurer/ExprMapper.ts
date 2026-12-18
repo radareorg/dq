@@ -24,6 +24,7 @@ import {
   SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
+  UnknownValueExpression,
 } from "../ir/IR.ts";
 import {
   AddrRange,
@@ -173,6 +174,15 @@ export class ExprMapper {
       call.callKind = "system-effect";
       call.machineClobbers = expr.clobbers;
       call.doesNotReturn = expr.terminates;
+      return call;
+    }
+    if (expr instanceof UnknownValueExpression) {
+      const call = new CallExpr(
+        [expr.addr, expr.addr],
+        "__reflow_unknown_value",
+        [new ConstExpr(range, expr.reason), new ConstExpr(range, expr.addr)],
+      );
+      call.callKind = "unknown-value";
       return call;
     }
     if (expr instanceof UnknownEffectExpression) {
