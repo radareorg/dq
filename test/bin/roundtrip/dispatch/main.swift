@@ -54,5 +54,5 @@ for key in keys.sorted() {
 }
 for mode in [Mode.start, .end, .blue, .mirror, .green, .red, .extra, .weekend] {
     calls.removeAll()
-    print(mode.rawValue, decide(mode, Int.max), calls)
+    print(mode.rawValue, decide(mode, Int.max), mode.decide(Int.min), calls)
 }

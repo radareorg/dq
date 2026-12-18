@@ -150,7 +150,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
     const name = free?.path[1] ?? this.symbolName(fn.name);
     // A demangled member keeps its owner as an extension even without an
     // instance receiver (static methods, struct methods with exploded self).
-    const owner = fn.swiftFailableInitializer ?? fn.swiftSuperInitializer ??
+    let owner = fn.swiftFailableInitializer ?? fn.swiftSuperInitializer ??
       fn.receiver?.owner ??
       (sig.memberOf && name.startsWith(sig.memberOf + ".")
         ? sig.memberOf
@@ -160,6 +160,16 @@ export class SwiftCodeGenerator implements CodeGenerator {
       : name.startsWith(owner + ".")
       ? name.slice(owner.length + 1)
       : name.split(".").at(-1)!;
+    if (this.recompile && owner && !free) {
+      const method = swiftSymbolInfo(this.mangledName?.(fn.addrRange[0]));
+      if (
+        method?.owner === owner && method.kind === "function" &&
+        method.path.length === 3 && !method.wrappers.length
+      ) {
+        this.module = method.path[0];
+        owner = method.path[1];
+      }
+    }
     const notes = functionAttributeNotes(fn, [
       "noreturn",
       "static",

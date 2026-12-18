@@ -14,7 +14,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { isFunctionExit, someAst } from "../ast/AstTraversal.ts";
+import { isFunctionExit, someAst, walkAst } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import type { CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
 import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
@@ -127,27 +127,24 @@ function enumTree(
 
 // Name an already structured numeric switch only when every tag is
 // accounted for. A real default keeps its original body and position.
-function namedCases(sw: SwitchNode, tags: string[], names: Set<string>) {
+function validCases(sw: SwitchNode, tags: string[]) {
   const seen = new Set<number | string>();
   for (const item of sw.cases) {
     const key = item.label;
     if (
       seen.has(key) || key !== "default" && (
           typeof key !== "number" || !Number.isInteger(key) || !tags[key]
-        ) ||
-      someAst(item.body, (n) => n instanceof VarRefExpr && names.has(n.name))
+        )
     ) return;
     seen.add(key);
   }
-  if (seen.size < 3 || (!seen.has("default") && seen.size !== tags.length)) {
-    return;
-  }
-  for (const item of sw.cases) {
-    if (typeof item.label !== "number") continue;
-    item.tagValue = item.label;
-    item.label = "." + tags[item.tagValue];
-  }
-  return sw.cases;
+  return seen.size >= 3 && (seen.has("default") || seen.size === tags.length);
+}
+
+interface EnumInput {
+  name: string;
+  tags: string[];
+  type: TypeInfo;
 }
 
 export function recoverSwiftEnumSwitch(
@@ -155,53 +152,53 @@ export function recoverSwiftEnumSwitch(
   info: SwiftSymbolInfo,
   facts: readonly CPlusPlusClassFact[],
 ): boolean {
-  const params = fn.signature.parameters;
+  const params = fn.signature.parameters.filter((p) =>
+    !fn.receiver || p.storage !== fn.receiver.storage
+  );
   const types = info.paramNominals;
+  // A nonmutating plain enum method passes its value after the positional
+  // arguments. An indirect or class receiver cannot supply a tag this way.
+  // Some method records still suggest x20. Supersede that hint only if
+  // the register is unused and the trailing argument proves the selector.
+  const self = info.ownerKind === "Enum" && !info.isStatic &&
+      info.owner && fn.signature.memberOf === info.owner &&
+      (!fn.receiver || fn.receiver.owner === info.owner &&
+          fn.receiver.storage === "x20" && !someAst(fn.body, (n) =>
+            n instanceof VarRefExpr && /^(?:self|[xw]20)$/.test(n.name)))
+    ? info.owner
+    : undefined;
+
   if (
-    info.owner || info.kind !== "function" || info.path.length !== 2 ||
+    info.kind !== "function" || info.path.length !== (info.owner ? 3 : 2) ||
     info.isAsync || info.throws || info.wrappers.length ||
-    !types || types.length !== params.length ||
-    info.params.length !== params.length ||
-    info.abiParams.length !== params.length ||
+    !types || types.length !== info.params.length ||
+    params.length !== types.length + Number(!!self) || params.length > 8 ||
+    info.abiParams.length !== types.length ||
     !info.abiParams.every((p, i) => p === i) ||
-    !params.every((p, i) => p.storage === "x" + i || p.storage === "w" + i)
+    !params.every((p, i) => p.storage === "x" + i || p.storage === "w" + i) ||
+    new Set(params.map((p) => p.name)).size !== params.length
   ) return false;
-  const index = types.findIndex((t) => t?.kind === "Enum");
-  const type = types[index];
-  if (
-    !type || type.name !== info.path[0] + "." + info.params[index] ||
-    !types.every((t, i) =>
-      i === index ||
-      t?.kind === "Structure" && /^Swift\.U?Int(?:64)?$/.test(t.name)
-    )
-  ) return false;
-  const tags = swiftEnumCases(facts, type.name);
-  if (!tags || tags.length < 3 || tags.length > 64) return false;
-  const arg = params[index];
-  const names = new Set([arg.name]);
-  function selector(node: AstNode): boolean {
-    if (
-      node instanceof CastExpr && /^u?int(8|16|32|64)_t$/.test(node.toType.name)
-    ) return selector(node.expr);
-    if (
-      node instanceof BinaryExpr && node.op === "&" &&
-      node.right instanceof ConstExpr && typeof node.right.value !== "string" &&
-      Number(node.right.value) === 255
-    ) return selector(node.left);
-    return node instanceof VarRefExpr && names.has(node.name);
+  const inputs = new Map<string, EnumInput>();
+  for (const [i, arg] of params.entries()) {
+    const type = types[i];
+    if (type?.kind === "Structure" && /^Swift\.U?Int(?:64)?$/.test(type.name)) {
+      continue;
+    }
+    const receiver = i === types.length;
+    const name = receiver ? self : type?.kind === "Enum" &&
+        type.name === info.path[0] + "." + info.params[i]
+      ? type.name
+      : undefined;
+    const tags = name && swiftEnumCases(facts, name);
+    if (!tags || tags.length < 3) return false;
+    inputs.set(arg.name, {
+      name: receiver ? "self" : arg.name,
+      tags,
+      type: new TypeInfo(receiver ? info.path[1] : info.params[i], 8),
+    });
   }
-  const body = fn.body.statements;
-  let start = 0;
-  for (const stmt of body) {
-    if (
-      !(stmt instanceof VariableDeclNode && stmt.initializer &&
-        selector(stmt.initializer))
-    ) break;
-    names.add(stmt.name);
-    start++;
-  }
-  const first = body[start];
   if (
+    !inputs.size ||
     someAst(
       fn.body,
       (n) =>
@@ -209,24 +206,103 @@ export function recoverSwiftEnumSwitch(
         n instanceof CallExpr && !!n.branchTargets,
     )
   ) return false;
-  const cases = first instanceof IfNode
-    ? enumTree(body.slice(start), tags, selector, names)
-    : first instanceof SwitchNode && selector(first.expr) &&
-        body.length === start + 1
-    ? namedCases(first, tags, names)
-    : undefined;
-  if (!cases) return false;
+
+  function source(node: AstNode): VarRefExpr | undefined {
+    if (
+      node instanceof CastExpr && /^u?int(8|16|32|64)_t$/.test(node.toType.name)
+    ) return source(node.expr);
+    if (
+      node instanceof BinaryExpr && node.op === "&" &&
+      node.right instanceof ConstExpr && typeof node.right.value !== "string" &&
+      Number(node.right.value) === 255
+    ) return source(node.left);
+    return node instanceof VarRefExpr && inputs.has(node.name)
+      ? node
+      : undefined;
+  }
+  const body = fn.body.statements;
+  let start = 0;
+  for (const stmt of body) {
+    if (!(stmt instanceof VariableDeclNode) || !stmt.initializer) break;
+    const alias = source(stmt.initializer);
+    if (!alias) break;
+    if (inputs.has(stmt.name) || params.some((p) => p.name === stmt.name)) {
+      return false;
+    }
+    inputs.set(stmt.name, inputs.get(alias.name)!);
+    start++;
+  }
+  const rest = body.slice(start);
+  const receiver = self && inputs.get(params.at(-1)!.name);
+  if (
+    receiver && !someAst(rest, (node) =>
+      node instanceof VarRefExpr &&
+      inputs.get(node.name) === receiver)
+  ) return false;
+  const first = rest[0];
+
+  const selector = (input: EnumInput, node: AstNode) =>
+    new VarRefExpr(node.addrRange, input.name, input.type);
+  if (first instanceof IfNode && first.condition instanceof BinaryExpr) {
+    const read = source(first.condition.left);
+    const input = read && inputs.get(read.name);
+    if (!input || input.tags.length > 64) return false;
+    const cases = enumTree(rest, input.tags, (n) => {
+      const arg = source(n);
+      return !!arg && inputs.get(arg.name) === input;
+    }, new Set(inputs.keys()));
+
+    if (!cases) return false;
+    const sw = new SwitchNode(fn.body.addrRange, selector(input, first), cases);
+    sw.exhaustive = true;
+    fn.body.statements = [sw];
+  } else {
+    // Bind each structured selector independently, even inside another
+    // arm. Validate the entire rewrite before changing any labels. A tag
+    // that is also written or used numerically still needs its storage.
+    const uses = new Set<VarRefExpr>();
+    const switches = new Map<SwitchNode, EnumInput>();
+    walkAst(rest, (node) => {
+      if (!(node instanceof SwitchNode)) return;
+      const read = source(node.expr);
+      if (!read) return;
+      const input = inputs.get(read.name)!;
+      if (!validCases(node, input.tags)) return;
+      uses.add(read);
+      switches.set(node, input);
+    });
+    if (
+      !switches.size ||
+      someAst(
+        rest,
+        (node) =>
+          node instanceof VarRefExpr && inputs.has(node.name) &&
+            !uses.has(node) ||
+          node instanceof VariableDeclNode && inputs.has(node.name),
+      )
+    ) return false;
+    for (const [sw, input] of switches) {
+      sw.expr = selector(input, sw.expr);
+      for (const item of sw.cases) {
+        if (typeof item.label !== "number") continue;
+        item.tagValue = item.label;
+        item.label = "." + input.tags[item.tagValue];
+      }
+      sw.exhaustive = sw.cases.filter((c) =>
+        c.tagValue !== undefined
+      ).length === input.tags.length;
+    }
+    fn.body.statements = rest;
+  }
   for (const [i, p] of params.entries()) {
-    p.type = new TypeInfo(info.params[i], i === index ? 8 : 64) as any;
+    p.type =
+      (inputs.get(p.name)?.type ?? new TypeInfo(info.params[i], 64)) as any;
     p.weakType = false;
   }
-  const sw = new SwitchNode(
-    fn.body.addrRange,
-    new VarRefExpr(first.addrRange, arg.name, arg.type),
-    cases,
-  );
-  sw.exhaustive =
-    cases.filter((c) => c.tagValue !== undefined).length === tags.length;
-  fn.body.statements = [sw];
+  if (self) {
+    const param = params.at(-1)!;
+    fn.receiver = { name: "self", owner: self, storage: String(param.storage) };
+    fn.signature.parameters = params.slice(0, -1);
+  }
   return true;
 }

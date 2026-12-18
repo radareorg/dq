@@ -736,12 +736,15 @@ if (languages.includes("swift")) {
           "$s5Cases5denseyS2i_SitF",
           "$s5Cases6sparseyS2i_SitF",
           "$s5Cases6decideySiAA4ModeO_SitF",
+          "$s5Cases4ModeO6decideyS2iF",
         ]),
       },
     );
     const switches = await Deno.readTextFile(`${out}/swift-dispatch.swift`);
     if (
-      switches.match(/\bswitch /g)?.length !== 3 ||
+      switches.match(/\bswitch /g)?.length !== 4 ||
+      !switches.includes("switch self {") ||
+      !switches.includes("case .start, .red:") ||
       !switches.includes("case 0, 3:") || !switches.includes("case 1, 200:") ||
       !switches.includes("case .start, .mirror:") ||
       !switches.includes("case .weekend:")

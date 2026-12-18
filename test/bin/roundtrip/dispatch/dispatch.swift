@@ -41,3 +41,17 @@
     case .weekend: return f6(value)
     }
 }
+
+extension Mode {
+    @inline(never) public func decide(_ value: Int) -> Int {
+        switch self {
+        case .start, .red: return f0(value)
+        case .end: return f1(value)
+        case .blue: return f2(value)
+        case .green: return f3(value)
+        case .mirror: return f4(value)
+        case .extra: return f5(value)
+        case .weekend: return f6(value)
+        }
+    }
+}

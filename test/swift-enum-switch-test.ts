@@ -139,6 +139,58 @@ function reject(
     recoverSwiftEnumSwitch(fn, symbol, facts) || JSON.stringify(fn) !== before
   ) throw Error(reason);
 }
+// Two same-width enums, nested selectors, and a real default. The tag
+// aliases are independent and an invalid inner case must reject both.
+for (const conflict of [false, true]) {
+  const pair = swiftSymbolInfo("$s5Cases6decideySiAA4ModeO_AA5OtherOtF")!;
+  const inner = numeric([2, conflict ? 9 : 0, "default"]);
+  inner.expr = ref("value");
+  const outer = numeric([0, 1, 2, 3]);
+  for (const sw of [inner, outer]) {
+    for (const [i, arm] of sw.cases.entries()) {
+      arm.body.statements = [new ReturnNode(range, constant(100 + i))];
+    }
+  }
+  outer.cases[0].body.statements = [inner];
+  const fn = decide([outer]);
+  const before = JSON.stringify(fn);
+  const recovered = recoverSwiftEnumSwitch(fn, pair, [other, fact]);
+  if (conflict) {
+    if (recovered || JSON.stringify(fn) !== before) {
+      throw Error("partial rename");
+    }
+  } else if (
+    !recovered || !outer.exhaustive || inner.exhaustive ||
+    outer.cases.map((c) => c.label).join() !== ".start,.end,.mirror,.late" ||
+    inner.cases.map((c) => c.label).join() !== ".c,.a,default" ||
+    fn.signature.parameters.map((p) => p.type.name).join() !== "Mode,Other" ||
+    outer.expr.toString() !== "mode" || inner.expr.toString() !== "value"
+  ) {
+    throw Error(fn.toString());
+  }
+}
+{
+  const method = swiftSymbolInfo("$s5Cases4ModeO6decideyS2iF")!;
+  const fn = decide(tree());
+  fn.signature.memberOf = method.owner;
+  fn.receiver = { name: "self", owner: method.owner!, storage: "x20" };
+  fn.signature.parameters.reverse();
+  fn.signature.parameters.forEach((p, i) => p.storage = "x" + i);
+  const before = JSON.stringify(fn);
+  fn.body.statements.push(new ReturnNode(range, ref("self")));
+  if (recoverSwiftEnumSwitch(fn, method, [fact])) {
+    throw Error("live indirect self");
+  }
+  fn.body.statements.pop();
+  if (
+    before !== JSON.stringify(fn) ||
+    !recoverSwiftEnumSwitch(fn, method, [fact]) ||
+    fn.receiver.storage !== "x1" || fn.signature.parameters.length !== 1 ||
+    (fn.body.statements[0] as SwitchNode).expr.toString() !== "self"
+  ) {
+    throw Error(fn.toString());
+  }
+}
 reject("unknown layout", tree(), [other]);
 reject("ambiguous layout", tree(), [fact, fact]);
 reject(
