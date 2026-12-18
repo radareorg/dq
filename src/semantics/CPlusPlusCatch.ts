@@ -10,6 +10,7 @@ import {
   ExprNode,
   ExprStmtNode,
   ReturnNode,
+  ThrowNode,
   TryNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -28,7 +29,7 @@ import { arm64Frame } from "./Arm64Frame.ts";
 import type { CPlusPlusFunctionResolver } from "./CPlusPlus.ts";
 import { normalizeRuntimeSymbolName } from "./RuntimeSymbol.ts";
 
-type Value = ExprNode | "exception" | "caught" | "selector";
+type Value = ExprNode | "exception" | "unwinding" | "caught" | "selector";
 type State = Map<string, Value>;
 
 function reg(op?: IROperand) {
@@ -105,7 +106,7 @@ function transfer(
   const value = state.get(load ? slot : key);
   if (
     value === undefined ||
-    (size === 4 && (value === "exception" || value === "caught"))
+    (size === 4 && typeof value === "string" && value !== "selector")
   ) return false;
   if (!load) {
     state.delete("slot" + (offset & ~7) + "/8");
@@ -116,12 +117,20 @@ function transfer(
   return true;
 }
 
+function runtimeCall(op?: IRInstruction) {
+  if (
+    op?.mnemonic === "bl" && op.isCall() && !op.conditionalCall &&
+    op.callTargetAddr && integer(op.operands[0]) === op.callTargetAddr
+  ) return normalizeRuntimeSymbolName(op.callTarget ?? "");
+}
+
 function traceReturn(
   ir: IRFunction,
   code: Map<number, IRInstruction>,
   state: State,
   call: CallExpr,
   errorName: string,
+  unwind: Map<number, IRExceptionHandler>,
   handler?: IRExceptionHandler,
 ) {
   const layout = frameLayout(ir);
@@ -131,6 +140,7 @@ function traceReturn(
   let pc = start, high = start;
   let equal: boolean | undefined;
   let phase: "landing" | "active" | "ended" = "landing";
+  let rethrow: [number, number] | undefined;
   if (handler) {
     state.set("x0", "exception");
     state.set("x1", "selector");
@@ -148,7 +158,7 @@ function traceReturn(
     const src = state.get(reg(b) ?? "");
     switch (op.mnemonic) {
       case "ldp": {
-        if (handler && phase !== "ended") return;
+        if (rethrow || (handler && phase !== "ended")) return;
         let end: IRInstruction | undefined = op;
         while (end?.mnemonic === "ldp") {
           if (!frame.restore(end)) return;
@@ -186,12 +196,9 @@ function traceReturn(
         }
         break;
       case "bl": {
-        if (
-          !handler || !op.isCall() || op.conditionalCall ||
-          !op.callTargetAddr ||
-          integer(a) !== op.callTargetAddr
-        ) return;
-        const name = normalizeRuntimeSymbolName(op.callTarget ?? "");
+        if (!handler) return;
+        const name = runtimeCall(op);
+        const pad = unwind.get(op.addr);
         if (
           name === "cxa_begin_catch" && phase === "landing" &&
           state.get("x0") === "exception"
@@ -199,9 +206,32 @@ function traceReturn(
           phase = "active";
           clobber(state);
           state.set("x0", "caught");
+        } else if (name === "cxa_rethrow" && phase === "active" && !rethrow) {
+          // A bare throw leaves through a cleanup landing pad. Verify that
+          // it ends the catch and resumes unwinding the same exception.
+          if (pad?.kind !== "cleanup") return;
+          rethrow = range;
+          pc = pad.handler;
+          clobber(state);
+          state.set("x0", "unwinding");
+          state.set("x1", "selector");
         } else if (name === "cxa_end_catch" && phase === "active") {
+          if (
+            rethrow && (!pad?.catchAll || pad.kind !== "catch" ||
+              runtimeCall(code.get(pad.handler)) !== "clang_call_terminate")
+          ) return;
           phase = "ended";
           clobber(state);
+        } else if (
+          name === "Unwind_Resume" && phase === "ended" && rethrow &&
+          state.get("x0") === "unwinding"
+        ) {
+          return new BlockNode([start, high], [
+            new ThrowNode(
+              rethrow,
+              new VarRefExpr(rethrow, "__current_exception"),
+            ),
+          ]);
         } else return;
         equal = undefined;
         break;
@@ -211,8 +241,10 @@ function traceReturn(
         const compare = op.mnemonic === "cmp";
         const filter = integer(compare ? b : c);
         if (
-          !handler || filter === undefined ||
-          !ir.exceptionHandlers.some((h) => h.typeFilter === filter) ||
+          !handler || rethrow || filter === undefined ||
+          !ir.exceptionHandlers.some((h) =>
+            h.from === handler.from && h.typeFilter === filter
+          ) ||
           state.get(reg(compare ? a : b) ?? "") !== "selector"
         ) return;
         equal = filter === handler.typeFilter;
@@ -281,7 +313,7 @@ function move(op: IRInstruction, state: State) {
     : new ConstExpr([op.addr, op.endAddr], n);
   if (
     !dst || v === undefined || op.operands.length !== 2 ||
-    ((v === "exception" || v === "caught") && !String(a).startsWith("x"))
+    (typeof v === "string" && v !== "selector" && !String(a).startsWith("x"))
   ) return false;
   state.set(dst, v);
   return true;
@@ -292,14 +324,24 @@ export function recoverCPlusPlusCatch(
   ir: IRFunction,
   resolve: CPlusPlusFunctionResolver,
 ) {
-  const handlers = ir.exceptionHandlers;
-  const first = handlers[0];
+  const first = ir.exceptionHandlers[0];
   if (
-    !first || handlers.length > 16 || ir.returnType?.name !== "int" ||
+    !first || ir.exceptionHandlers.length > 18 || ir.returnType?.name !== "int"
+  ) return;
+  const handlers = ir.exceptionHandlers.filter((h) => h.from === first.from);
+  const unwind = new Map<number, IRExceptionHandler>();
+  for (const h of ir.exceptionHandlers) {
+    if (h.from === first.from) continue;
+    if (h.to !== h.from + 4 || unwind.has(h.from)) return;
+    unwind.set(h.from, h);
+  }
+  if (
+    (unwind.size !== 0 && unwind.size !== 2) ||
     handlers.some((h, i) =>
-      h.kind !== "catch" || h.from !== first.from ||
+      h.kind !== "catch" ||
       h.to !== first.to || h.handler !== first.handler ||
-      !Number.isSafeInteger(h.typeFilter) || !(h.typeFilter! > 0) ||
+      !Number.isSafeInteger(h.typeFilter) || !h.typeFilter ||
+      h.typeFilter < 0 ||
       (h.catchAll ? i !== handlers.length - 1 : !h.type)
     ) ||
     new Set(handlers.map((h) => h.typeFilter)).size !== handlers.length
@@ -361,15 +403,27 @@ export function recoverCPlusPlusCatch(
   clobber(state);
   let error = "error";
   while (ir.args.some((arg) => arg.name === error)) error += "_";
-  const normal = traceReturn(ir, code, new Map(state), call, error);
+  const normal = traceReturn(ir, code, new Map(state), call, error, unwind);
   if (!normal) return;
   const clauses: TryNode["catchClauses"] = [];
   for (const handler of handlers) {
-    const block = traceReturn(ir, code, new Map(state), call, error, handler);
+    const block = traceReturn(
+      ir,
+      code,
+      new Map(state),
+      call,
+      error,
+      unwind,
+      handler,
+    );
     if (!block) return;
     const { type, typeFilter, kind, catchAll } = handler;
     clauses.push({ type, typeFilter, kind, catchAll, body: block });
   }
+  if (
+    unwind.size &&
+    !clauses.some((c) => c.body?.statements[0] instanceof ThrowNode)
+  ) return;
   const pad = new BlockNode([first.handler, body.addrRange[1]], []);
   body.statements = [
     new TryNode(

@@ -27,3 +27,13 @@ int fallback(int x) {
         return -1;
     }
 }
+
+int propagate(int x) {
+    try {
+        return risk(x);
+    } catch (const std::logic_error &) {
+        throw;
+    } catch (...) {
+        return 7;
+    }
+}
