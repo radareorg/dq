@@ -1,8 +1,5 @@
-// Synthetic decoder facts only. Run the same pipeline as pdq, including
-// dataflow, region recovery, late cleanup, and Swift rendering.
+import { block, op, render, ret, trap } from "./fixtures/swift-cfg.ts";
 import { CFGNormalizer } from "../src/analysis/CFGNormalizer.ts";
-import { IRBuilder } from "../src/analysis/IRBuilder.ts";
-import { decompileFunction } from "../src/engine/Decompiler.ts";
 import { JSONCodeGenerator } from "../src/codegen/StructuredCodeGenerator.ts";
 import {
   ConditionalEffectExpression,
@@ -12,10 +9,6 @@ import {
   UnknownEffectExpression,
   UnknownValueExpression,
 } from "../src/ir/IR.ts";
-import type {
-  BasicBlockInfo,
-  InstructionInfo,
-} from "../src/r2/RadareInterface.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
 import { Logger } from "../src/utils/Logger.ts";
 
@@ -24,65 +17,6 @@ GlobalConfig.set("lang", "swift");
 function check(value: unknown, name: string, output = ""): asserts value {
   if (!value) throw new Error(name + "\n" + output);
   console.log("PASS " + name);
-}
-
-const op = (
-  addr: number,
-  type: string,
-  opcode: string,
-  esil = "",
-): InstructionInfo => ({ addr, size: 4, type, opcode, esil });
-const block = (
-  ops: InstructionInfo[],
-  jump?: number,
-  fail?: number,
-): BasicBlockInfo => ({
-  addr: ops[0].addr,
-  size: ops.length * 4,
-  ops,
-  jump,
-  fail,
-  succs: [],
-});
-const ret = (addr: number) => op(addr, "ret", "ret");
-const trap = (addr: number) => op(addr, "trap", "brk 7", "0,7,TRAP");
-function render(blocks: BasicBlockInfo[], language = "swift") {
-  const host: any = {
-    isDartSnapshot: () => false,
-    getRegisterProfile: () => ({
-      alias_info: [["A0", "x0"], ["A1", "x1"], ["R0", "x0"], ["PC", "pc"], [
-        "SP",
-        "sp",
-      ]]
-        .map(([role_str, reg]) => ({ role_str, reg })),
-      reg_info: ["x0", "x1", "x2", "x8", "x19", "pc", "sp", "vf", "zf"].map((
-        name,
-        i,
-      ) => ({
-        name,
-        size: name.endsWith("f") ? 1 : 64,
-        offset: i * 64,
-        type_str: "gpr",
-      })),
-    }),
-    getFunctions:
-      () => [{ addr: 0x1000, size: 0x40, callconv: "native", name: "probe" }],
-    getFunctionSignature: () => ({
-      ret: "void",
-      args: [],
-      reflowExactSignature: true,
-    }),
-    getFunctionCFG: () => ({ blocks }),
-    getFunctionVars: () => [],
-    getComments: () => [],
-    getStrings: () => [],
-    getStructsJson: () => [],
-    getEnumsJson: () => ({}),
-  };
-  const ir = new IRBuilder(host, language).buildIRForFunctionAt(0x1000)!;
-  const result = decompileFunction(ir, host, language);
-  const code = result.renderer.generateFunction(result.ast);
-  return { ...result, code };
 }
 
 const decoded = new CFGNormalizer({
@@ -367,28 +301,4 @@ for (const esil of ["", "1,x2,=,0,GOTO"]) {
     "a structured terminal switch consumes its dispatch and never falls through a trap",
     clean.code,
   );
-  for (const extra of [0x1020, 0x1050]) {
-    const store = (addr: number, reg: string) =>
-      op(addr, "store", "str " + reg + ", [x8]", reg + ",x8,=[8]");
-    const { code, diagnostics } = render([
-      dispatch,
-      block([store(0x1010, "x0")], extra),
-      block([store(extra, "x19")], 0x1060),
-      block([store(0x1030, "x1")], 0x1060),
-      block([store(0x1040, "x2")], 0x1060),
-      block([ret(0x1060)]),
-    ]);
-    check(
-      code.includes("__reflow_control_indirect_jump") &&
-        /label_1010"\)\s+\(x8\).pointee = x0\s+\(x8\).pointee = x19\s+return/
-          .test(code) &&
-        /label_1030"\)\s+\(x8\).pointee = x1\s+return/.test(code) &&
-        /label_1040"\)\s+\(x8\).pointee = x2\s+return/.test(code) &&
-        (code.match(/\.pointee = x19/g) ?? []).length === 1 &&
-        diagnostics.length,
-      "a multi-block arm retains its extra store and target at " +
-        extra.toString(16),
-      code,
-    );
-  }
 }

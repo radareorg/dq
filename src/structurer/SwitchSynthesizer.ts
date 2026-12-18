@@ -19,10 +19,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { childStatementLists, isFunctionExit } from "../ast/AstTraversal.ts";
 import { Logger } from "../utils/Logger.ts";
-import type {
-  SwitchExpressionFact,
-  SwitchFact,
-} from "../analysis/FunctionFacts.ts";
+import type { SwitchFact } from "../analysis/FunctionFacts.ts";
 
 export interface SwitchSynthContext {
   mapOperandFn: (op: IROperand) => ExprNode;
@@ -64,7 +61,7 @@ export class SwitchSynthesizer {
         continue;
       }
 
-      const expr = this.recoverSwitchExpr(fact.expression, bb, ctx);
+      const expr = switchSelector(fact, ctx);
       if (!expr) {
         this.log.debug("switch skipped: no usable expression fact");
         continue;
@@ -107,42 +104,16 @@ export class SwitchSynthesizer {
         return body;
       };
       const cases: SwitchCase[] = [];
-      const casesByTarget = new Map<number, number[]>();
-      for (const item of fact.switchOp.cases) {
-        const values = casesByTarget.get(item.jump) || [];
-        values.push(item.value);
-        casesByTarget.set(item.jump, values);
-      }
-      const groups = Array.from(casesByTarget.entries()).sort((a, b) =>
-        Math.min(...a[1]) - Math.min(...b[1])
-      );
-      for (const [target, rawValues] of groups) {
-        const values = rawValues.slice().sort((a, b) => a - b);
+      for (const [target, labels] of switchGroups(fact)) {
         const body = readCase(target, fact.caseBlocks.get(target));
-        for (let i = 0; i < values.length; i++) {
-          const caseBody = i === values.length - 1 ? body : [];
-          const range = this.rangeForStatements(caseBody, target);
-          cases.push(
-            new SwitchCase(
-              range,
-              values[i],
-              new BlockNode(range, caseBody),
-            ),
-          );
-        }
+        cases.push(...switchCases(target, labels, body));
       }
 
       const defaultAddr = fact.defaultBlock?.addr;
       if (defaultAddr !== undefined && defaultAddr !== joinAddr) {
         const body = readCase(defaultAddr, fact.defaultBlock);
         if (body.length > 0) {
-          cases.push(
-            new SwitchCase(
-              this.rangeForStatements(body, defaultAddr),
-              "default",
-              new BlockNode(this.rangeForStatements(body, defaultAddr), body),
-            ),
-          );
+          cases.push(...switchCases(defaultAddr, ["default"], body));
         }
       }
 
@@ -362,40 +333,52 @@ export class SwitchSynthesizer {
       }
     }
   }
+}
 
-  private recoverSwitchExpr(
-    fact: SwitchExpressionFact,
-    bb: IRBasicBlock,
-    ctx: SwitchSynthContext,
-  ): AstNode | undefined {
-    if (fact.operand) {
-      const mapped = ctx.mapOperandFn(fact.operand);
-      if (mapped && !this.isMalformedSwitchExpr(mapped)) {
-        return mapped;
-      }
+export function switchSelector(
+  { expression, block }: SwitchFact,
+  ctx: SwitchSynthContext,
+): ExprNode | undefined {
+  if (expression.operand) {
+    const mapped = ctx.mapOperandFn(expression.operand);
+    if (
+      mapped && !(mapped instanceof VarRefExpr && /[\[\]]/.test(mapped.name))
+    ) {
+      return mapped;
     }
-    if (fact.register) {
-      return new VarRefExpr([bb.addr, bb.endAddr], fact.register);
-    }
-    return undefined;
   }
-
-  private isMalformedSwitchExpr(expr: ExprNode): boolean {
-    if (expr?.kind === AstKind.VarRef) {
-      return (expr as VarRefExpr).name.includes("[") ||
-        (expr as VarRefExpr).name.includes("]");
-    }
-    return false;
+  if (expression.register) {
+    return new VarRefExpr([block.addr, block.endAddr], expression.register);
   }
+}
 
-  private rangeForStatements(stmts: AstNode[], fallback: number): AddrRange {
-    if (!stmts.length) return [fallback, fallback];
-    let start = Number.MAX_SAFE_INTEGER;
-    let end = 0;
+// Keep aliases adjacent so only the last label needs the target body.
+export function switchGroups(fact: SwitchFact): Map<number, number[]> {
+  const groups = new Map<number, number[]>();
+  for (
+    const item of [...fact.switchOp.cases].sort((a, b) => a.value - b.value)
+  ) {
+    const values = groups.get(item.jump) ?? [];
+    values.push(item.value);
+    groups.set(item.jump, values);
+  }
+  return groups;
+}
+
+export function switchCases(
+  target: number,
+  labels: (number | "default")[],
+  body: AstNode[],
+): SwitchCase[] {
+  return labels.map((label, i) => {
+    const stmts = i === labels.length - 1 ? body : [];
+    const range: AddrRange = stmts.length
+      ? [Number.MAX_SAFE_INTEGER, 0]
+      : [target, target];
     for (const stmt of stmts) {
-      start = Math.min(start, stmt.addrRange[0]);
-      end = Math.max(end, stmt.addrRange[1]);
+      range[0] = Math.min(range[0], stmt.addrRange[0]);
+      range[1] = Math.max(range[1], stmt.addrRange[1]);
     }
-    return [start, end];
-  }
+    return new SwitchCase(range, label, new BlockNode(range, stmts));
+  });
 }

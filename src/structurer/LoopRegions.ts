@@ -1,17 +1,28 @@
+import type { SwitchFact } from "../analysis/FunctionFacts.ts";
+import {
+  switchCases,
+  switchGroups,
+  switchSelector,
+  type SwitchSynthContext,
+} from "./SwitchSynthesizer.ts";
 import { dagPostdominators } from "../analysis/Postdominators.ts";
 import { negateExpression } from "../ast/Condition.ts";
 import {
   AstNode,
   BlockNode,
   BreakNode,
+  CallExpr,
   cloneAst,
   ConstExpr,
   ContinueNode,
   ExprNode,
+  ExprStmtNode,
   GotoNode,
   IfNode,
   LoopNode,
   LoopType,
+  SwitchCase,
+  SwitchNode,
   VariableDeclNode,
 } from "../ast/HighLevelAST.ts";
 import { type IRBasicBlock, IROpcode } from "../ir/IR.ts";
@@ -72,18 +83,51 @@ interface Region {
   // A conditional has its taken edge first. A terminal has no edges.
   edges: number[];
   test?: ExprNode;
+  // Labels stay in edge order when loop collapse redirects a back edge.
+  dispatch?: {
+    addr: number;
+    selector: ExprNode;
+    labels: (number | "default")[][];
+  };
 }
 
 function readRegion(
   block: IRBasicBlock,
   statements: AstNode[],
+  fact?: SwitchFact,
+  ctx?: SwitchSynthContext,
 ): Region | undefined {
-  if (block.switchOp) return;
-  const body = statements.slice();
-  const edges = Array.from(block.successors, (b) => b.addr);
+  let body = statements.slice();
+  let edges = Array.from(block.successors, (b) => b.addr);
+  let dispatch: Region["dispatch"];
   const last = body.at(-1);
   let test: ExprNode | undefined;
-  if (edges.length === 2) {
+  if (block.switchOp) {
+    const { addr, defaultAddr } = block.switchOp;
+    if (
+      !fact || !ctx || defaultAddr === undefined ||
+      fact.defaultBlock?.addr !== defaultAddr ||
+      !(last instanceof ExprStmtNode && last.expr instanceof CallExpr &&
+        last.addrRange[0] === addr && last.expr.branchTargets)
+    ) return;
+    const selector = switchSelector(fact, ctx);
+    if (!selector) return;
+    const groups = switchGroups(fact);
+    const labels: (number | "default")[][] = [];
+    // If a case also handles default, place it last and share its body.
+    const aliases = groups.get(defaultAddr) ?? [];
+    groups.delete(defaultAddr);
+    labels.push(...groups.values(), [...aliases, "default"]);
+    const targets = [...groups.keys(), defaultAddr];
+    if (
+      targets.length !== edges.length || edges.some((e) => !targets.includes(e))
+    ) return;
+    edges = targets;
+    dispatch = { addr, selector, labels };
+    body.pop();
+    const setup = fact.expression.dispatchAddrs;
+    if (setup) body = body.filter((s) => !setup.has(s.addrRange[0]));
+  } else if (edges.length === 2) {
     if (
       !(last instanceof IfNode) || last.elseBlock ||
       last.thenBlock.statements.length !== 1
@@ -106,7 +150,7 @@ function readRegion(
         (isFunctionExit(n) && (edges.length !== 0 || n !== last)))
     )
   ) return;
-  return { body, edges, test };
+  return { body, edges, test, dispatch };
 }
 
 type Graph = Map<number, Region>;
@@ -121,19 +165,43 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
   function sequence(
     id: number | undefined,
     stop?: number,
+    inCase = false,
   ): AstNode[] | undefined {
     const out: AstNode[] = [];
     while (id !== undefined && id !== stop) {
       if (--budget < 0) return;
       const r = graph.get(id)!;
+      // An unlabeled break in a case would exit the switch, not its loop.
+      if (inCase && r.body[0] instanceof BreakNode) return;
       out.push(...cloneAst(r.body));
+      const join = post?.get(id)?.[1];
+      if (r.dispatch) {
+        const { addr, selector, labels } = r.dispatch;
+        const cases: SwitchCase[] = [];
+        for (const [i, edge] of r.edges.entries()) {
+          const arm = sequence(edge, join, true);
+          if (!arm) return;
+          const tail = arm.at(-1);
+          if (!isFunctionExit(tail) && !(tail instanceof ContinueNode)) {
+            const at = tail?.addrRange[1] ?? edge;
+            arm.push(new BreakNode([at, at]));
+          }
+          cases.push(...switchCases(edge, labels[i], arm));
+        }
+        const end = cases.reduce(
+          (max, c) => Math.max(max, c.addrRange[1]),
+          addr,
+        );
+        out.push(new SwitchNode([addr, end], cloneAst(selector), cases));
+        id = join;
+        continue;
+      }
       if (!r.test) {
         id = r.edges[0];
         continue;
       }
-      const join = post?.get(id)?.[1];
-      const yes = sequence(r.edges[0], join);
-      const no = sequence(r.edges[1], join);
+      const yes = sequence(r.edges[0], join, inCase);
+      const no = sequence(r.edges[1], join, inCase);
       if (!yes || !no) return;
       const range = r.test.addrRange;
       const test = cloneAst(r.test);
@@ -167,7 +235,9 @@ function returnPath(
   const seen = new Set<number>();
   while (!members.has(id) && !seen.has(id)) {
     const r = graph.get(id);
-    if (!r || r.test || r.body.some((s) => s instanceof LoopNode)) return;
+    if (
+      !r || r.test || r.dispatch || r.body.some((s) => s instanceof LoopNode)
+    ) return;
     seen.add(id);
     path.push(...r.body);
     if (!r.edges.length) return path;
@@ -238,11 +308,14 @@ export function structureLoopRegions(
   entry: number,
   blocks: Map<IRBasicBlock, AstNode[]>,
   loops: readonly { header: number; blocks: Set<number> }[],
+  switches: readonly SwitchFact[] = [],
+  ctx?: SwitchSynthContext,
 ): AstNode[] | undefined {
   if (blocks.size > 64 || loops.length > 8) return;
   const graph: Graph = new Map();
+  const facts = new Map(switches.map((fact) => [fact.block, fact]));
   for (const [b, stmts] of blocks) {
-    const region = readRegion(b, stmts);
+    const region = readRegion(b, stmts, facts.get(b), ctx);
     if (!region) return;
     graph.set(b.addr, region);
   }

@@ -468,14 +468,14 @@ export class Structurer {
     );
     const needsRegions = nativeRegions || (native || swift) && hasTrap ||
       swift &&
-        (loops?.length ||
+        (functionFacts.switches.length || loops?.length ||
           layout.some((b) =>
             (b.predecessors.size >= 3 && b.successors.size > 0) ||
             [...b.successors].some((s) => s.addr < b.addr)
           ));
     const regionBlocks = needsRegions &&
         GlobalConfig.getBoolean("analysis.loops") !== false &&
-        !ternaryConsumedAddrs.size && !functionFacts.switches.length
+        !ternaryConsumedAddrs.size && (swift || !functionFacts.switches.length)
       ? new Map<IRBasicBlock, AstNode[]>()
       : undefined;
     for (let blockIndex = 0; blockIndex < layout.length; blockIndex++) {
@@ -523,6 +523,8 @@ export class Structurer {
         }
         for (const stmt of stmts) fnNode.body.statements.push(stmt);
       }
+      // The region graph already carries the fallthrough edge.
+      regionBlocks?.set(bb, fnNode.body.statements.slice(start));
       // Moving shared code below entry must preserve physical fallthrough.
       const last = bb.instructions.at(-1);
       const fallthrough = last?.opcode === IROpcode.CJmp
@@ -540,13 +542,21 @@ export class Structurer {
           new GotoNode([last!.addr, last!.endAddr], fallthrough),
         );
       }
-      regionBlocks?.set(bb, fnNode.body.statements.slice(start));
     }
     // Collapse per-byte NEON lane reconstruction into single bitwise ops
     // before loop synthesis, so the folded statement is not hoisted into a
     // for-loop iterator clause as eight separate lane writes.
+    const switchContext = {
+      mapOperandFn: (op: IROperand) => this.exprMapper.mapOperand(op),
+    };
     const regions = regionBlocks &&
-      structureLoopRegions(irf.addr, regionBlocks, loops ?? []);
+      structureLoopRegions(
+        irf.addr,
+        regionBlocks,
+        loops ?? [],
+        functionFacts.switches,
+        switchContext,
+      );
     if (regions) {
       fnNode.body.statements = regions;
     } else {
@@ -556,9 +566,7 @@ export class Structurer {
       this.switchSynthesizer.synthesizeSwitches(
         fnNode.body.statements,
         functionFacts.switches,
-        {
-          mapOperandFn: (op) => this.exprMapper.mapOperand(op),
-        },
+        switchContext,
       );
 
       this.ifElseSynthesizer.synthesizeFromCfgDiamonds(
