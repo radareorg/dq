@@ -4,7 +4,10 @@ import { IRFunction } from "../src/ir/IR.ts";
 import { TypeKind } from "../src/ir/IRTypes.ts";
 import type { Radare2Interface } from "../src/r2/RadareInterface.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
-import { recoverSwiftWitnessGetter } from "../src/semantics/SwiftWitnessGetter.ts";
+import {
+  recoverSwiftSlotGetter,
+  recoverSwiftWitnessGetter,
+} from "../src/semantics/SwiftWitnessGetter.ts";
 
 const pair = ["ldp x9, x0, [x20]", "stp x9, x0, [x8]", "b 0x3000"];
 const byte = ["ldrb w9, [x20]", "strb w9, [x8]", "ret"];
@@ -21,10 +24,15 @@ function recover({
   field = "",
   fieldName = "title",
   offset = 0 as number | null,
+  local = false,
+  shared = false,
+  conflict = false,
+  async = false,
   relocation = "$s10Foundation4UUIDVMa",
 } = {}) {
   const ir = new IRFunction("sym.func.1000", 0x1000);
   ir.createBlock(ir.addr);
+  if (local) ir.entryBlock.endAddr = ir.addr + 4 * code.length;
   ir.callingConvention = { name: "swift", args: [], self, ret: "x0" };
   const fn = new FunctionNode([0x1000, 0x1004], ir.name, {
     name: ir.name,
@@ -32,7 +40,7 @@ function recover({
     parameters: [],
     returnType: { name: "int" },
   }, new BlockNode([0x1000, 0x1004]));
-  fn.swiftWitnesses = field ? ["A.S"] : ["A.S", "A.T"];
+  fn.swiftWitnesses = field && !shared ? ["A.S"] : ["A.S", "A.T"];
   const host = {
     getRegisterProfile: () => ({
       alias_info: [{ role_str: "PC", reg: "pc" }],
@@ -51,7 +59,7 @@ function recover({
           { addr: at + 4, size: 4, type: "load", esil: "16,x16,+,[8],x16,=" },
           { addr: at + 8, size: 4, type: "rjmp", esil: "x16,pc,:=" },
         ]
-        : (at === 0x1000 ? ["b 0x2000"] : code).slice(0, n).map((
+        : (!local && at === 0x1000 ? ["b 0x2000"] : code).slice(0, n).map((
           opcode,
           i,
         ) => ({
@@ -71,6 +79,7 @@ function recover({
           ? {
             name,
             swiftKind: "struct",
+            swiftLayoutConflict: conflict,
             fields: [{
               name: fieldName,
               type: field,
@@ -86,6 +95,15 @@ function recover({
             }],
           })
       ),
+    getSwiftProtocolSlots: () =>
+      fn.swiftWitnesses!.map((owner) => ({
+        owner,
+        protocol: "A.P",
+        slot: 1,
+        kind: "getter",
+        instance: true,
+        async,
+      })),
     getSwiftWitnesses: () =>
       fn.swiftWitnesses!.map((owner, i) => ({
         owner,
@@ -94,7 +112,9 @@ function recover({
         associatedResult: i && alias ? alias : type,
       })),
   } as unknown as Radare2Interface;
-  const changed = recoverSwiftWitnessGetter(fn, ir, host);
+  const changed = local
+    ? recoverSwiftSlotGetter(fn, ir, host)
+    : recoverSwiftWitnessGetter(fn, ir, host);
   if (
     !changed &&
     (fn.signature.returnType.name !== "int" || fn.body.statements.length)
@@ -102,6 +122,45 @@ function recover({
     throw Error("changed rejected getter");
   }
   return changed ? new SwiftCodeGenerator().generateFunction(fn) : "";
+}
+const direct = {
+  local: true,
+  field: "Swift.Int",
+  fieldName: "count",
+  offset: 8,
+  code: ["ldr x0, [x20, 8]", "ret"],
+};
+const directBody = recover(direct);
+if (
+  !directBody.includes("func func_1000(_ value: A.S) -> Int") ||
+  !directBody.includes("return value.count")
+) throw Error(directBody);
+if (
+  !recover({
+    ...direct,
+    code: ["ldrb w0, [x20]", "ret"],
+    offset: 0,
+    field: "Swift.UInt8",
+  }).includes("-> UInt8")
+) throw Error("byte getter");
+for (
+  const bad of [
+    { async: true },
+    { shared: true },
+    { conflict: true },
+    { offset: 0 },
+    { offset: null, code: ["ldr x0, [x20]", "ret"] },
+    { code: ["ldr x0, [x20, 8]!", "ret"] },
+    { code: ["ldr x0, [x21, 8]", "ret"] },
+    { code: ["ldr w0, [x20, 8]", "ret"] },
+    { code: ["ldr x0, [x20, 8]", "bl 0x3000", "ret"] },
+    { sig: { ret: "String" } },
+    { names: ["_$s1A1aSiyF"] },
+  ]
+) {
+  if (recover({ ...direct, ...bad })) {
+    throw Error("unverified local field getter");
+  }
 }
 const address = {
   code: ["ldr x9, [x20]", "str x9, [x8]", "ret"],

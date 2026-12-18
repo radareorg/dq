@@ -300,6 +300,75 @@ function forwardedString(
   return valueFunction(fn, ir.addr, input, result, expr);
 }
 
+// A local getter has no requirement name or result signature. Preserve the
+// address-based function and express exactly the scalar field it returns.
+export function recoverSwiftSlotGetter(
+  fn: FunctionNode,
+  ir: IRFunction,
+  r2: Radare2Interface,
+): boolean {
+  const cc = ir.callingConvention;
+  if (
+    fn.swiftWitnesses?.length !== 1 || fn.receiver ||
+    fn.symbolAliases?.length ||
+    cc?.name !== "swift" || cc.self !== "x20" || cc.ret !== "x0" ||
+    ir.basicBlocks.size !== 1 || ir.entryBlock.endAddr !== ir.addr + 8 ||
+    ir.entryBlock.successors.size || ir.attributes.variadic ||
+    ir.attributes.interrupt || ir.summary?.doesNotReturn || ir.isAsync ||
+    ir.exceptionHandlers.length ||
+    ir.args.some((arg) => arg.ref !== "x20" || arg.name !== "self")
+  ) return false;
+  const slots = r2.getSwiftProtocolSlots?.(ir.addr);
+  if (
+    slots?.length !== 1 || slots[0].kind !== "getter" ||
+    !slots[0].instance || slots[0].async ||
+    r2.getMangledNames?.(ir.addr)?.length
+  ) return false;
+  const sig = r2.getFunctionSignature?.(ir.addr);
+  if (
+    sig?.reflowExactSignature || sig?.reflowNativeSourceSignature ||
+    sig?.reflowReturnRegister || sig?.reflowDisplayName || sig?.ret ||
+    sig?.return || sig?.args?.length || sig?.argc
+  ) return false;
+  const ops = r2.getOpsAt?.(ir.addr, 2);
+  if (
+    ops?.length !== 2 || ops[1].opcode !== "ret" ||
+    ops.some((op, i) => op.addr !== ir.addr + i * 4 || op.size !== 4)
+  ) return false;
+  const load = ops[0].opcode?.match(
+    /^ldr([bh]?) ([wx])0, \[x20(?:, (0x[\da-f]+|\d+))?\]$/,
+  );
+  if (!load || (load[1] && load[2] !== "w")) return false;
+  const offset = Number(load[3] ?? 0);
+  const width = load[1] === "b"
+    ? 8
+    : load[1] === "h"
+    ? 16
+    : load[2] === "w"
+    ? 32
+    : 64;
+  const owner = slots[0].owner;
+  const layout = swiftStructLayout(r2.getClassFacts?.() ?? [], owner);
+  const fields = layout?.fields.filter((f) => f.offset === offset);
+  if (fields?.length !== 1 || !/^[a-zA-Z_]\w*$/.test(fields[0].name)) {
+    return false;
+  }
+  const type = fields[0].type?.match(/^Swift\.(U?Int(8|16|32|64)?)$/);
+  if (!type || Number(type[2] ?? 64) !== width) return false;
+  const input = new TypeInfo(owner, 0);
+  const result = new TypeInfo(type[1], width);
+  const value = new VarRefExpr(fn.addrRange, "value", input);
+  const field = new MemberAccessExpr(
+    fn.addrRange,
+    value,
+    fields[0].name,
+    result,
+  );
+  valueFunction(fn, ir.addr, input, result, field);
+  fn.signature.returnTypeSource = "r2";
+  return true;
+}
+
 /** Lift complete ARM64 getter bodies only after proving the indirect result. */
 export function recoverSwiftWitnessGetter(
   fn: FunctionNode,

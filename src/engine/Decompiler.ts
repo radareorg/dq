@@ -73,7 +73,10 @@ import { swiftDirectValue } from "../semantics/SwiftDirect.ts";
 import { recoverSwiftDirectCalls } from "../semantics/SwiftDirectCalls.ts";
 import { recoverSwiftDirectResult } from "../semantics/SwiftDirectResults.ts";
 import { recoverSwiftGetterPairs } from "../semantics/SwiftGetters.ts";
-import { recoverSwiftWitnessGetter } from "../semantics/SwiftWitnessGetter.ts";
+import {
+  recoverSwiftSlotGetter,
+  recoverSwiftWitnessGetter,
+} from "../semantics/SwiftWitnessGetter.ts";
 import { recoverSwiftEnums } from "../semantics/SwiftEnums.ts";
 import { recoverSwiftEnumSwitch } from "../semantics/SwiftEnumSwitch.ts";
 import { recoverSwiftPayloadSwitch } from "../semantics/SwiftPayloadSwitch.ts";
@@ -381,7 +384,9 @@ function transformFunction(
   }
   const forwarder = swiftArm64 && !hooks?.ast && !hooks?.ir && !unlifted.size &&
     recoverSwiftObjCForwarder(astFn, irFn, r2Client);
-  const getter = !forwarder && swiftArm64 &&
+  const slotGetter = !forwarder && swiftArm64 && !hooks?.ast && !hooks?.ir &&
+    !unlifted.size && recoverSwiftSlotGetter(astFn, irFn, r2Client);
+  const getter = !slotGetter && !forwarder && swiftArm64 &&
     recoverSwiftWitnessGetter(astFn, irFn, r2Client);
   if (getter) {
     astFn.signature.indirectResultStorage = resultRegister;
@@ -423,7 +428,7 @@ function transformFunction(
     if (optionalResult) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 72) as any;
     }
-  } else if (lang === "swift" && astFn.swiftWitnesses?.length) {
+  } else if (!slotGetter && lang === "swift" && astFn.swiftWitnesses?.length) {
     // A requirement can establish Bool even when the implementation has
     // no symbol. It cannot supply the receiver layout or lowered parameters.
     recoverSwiftBools(astFn, swiftFacts);
