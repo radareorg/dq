@@ -3,6 +3,8 @@ import {
   BinaryExpr,
   BlockNode,
   BreakNode,
+  CallExpr,
+  CompositeExpr,
   ConstExpr,
   type FunctionNode,
   IfNode,
@@ -11,6 +13,7 @@ import {
   SwitchNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { walkAst } from "../ast/AstTraversal.ts";
 import { type IRFunction, TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
@@ -20,12 +23,12 @@ import { swiftEnumCases } from "./SwiftLayout.ts";
 import { swiftStringEquality } from "./SwiftStringEquality.ts";
 import {
   findCase,
-  stringFrame,
   type StringImage,
   stringImport,
   swiftStringCode,
 } from "./SwiftStringCode.ts";
-import { swiftStringLookup } from "./SwiftStringLookup.ts";
+import { swiftStringIndex, swiftStringLookup } from "./SwiftStringLookup.ts";
+import { swiftStringTable } from "./SwiftStringTable.ts";
 import { swiftStringTypeInfo } from "./SwiftTypes.ts";
 
 export function recoverSwiftStringSwitch(
@@ -68,9 +71,7 @@ export function recoverSwiftStringSwitch(
   }
   const ops = swiftStringCode(fn, image, initializer);
   if (!ops) return;
-  const lookup = stringFrame(ops)
-    ? swiftStringLookup(ops, image, initializer, tags)
-    : undefined;
+  const lookup = swiftStringLookup(ops, image, initializer, tags);
   const mapped = lookup ?? (!tags && swiftStringEquality(ops, image));
   if (!mapped) {
     const call = ops.find((op) =>
@@ -82,6 +83,11 @@ export function recoverSwiftStringSwitch(
           call.addr.toString(16)
         } */`,
       );
+      const index = !initializer && swiftStringIndex(ops, image, false);
+      if (index && index.call === call) {
+        const keys = tags && swiftStringTable(image, index.table, tags.length);
+        return (ast) => preserveLookup(ast, info, index, keys);
+      }
     }
     return;
   }
@@ -154,4 +160,53 @@ export function recoverSwiftStringSwitch(
       new SwitchNode(range, new VarRefExpr(range, input, type), cases),
     ];
   };
+}
+
+// The consumer may be unknown even when the lookup itself is certain.
+// In particular, x0 holds the table at the call but held the first input
+// word on entry. Keep the two incoming words together across that write.
+function preserveLookup(
+  ast: FunctionNode,
+  info: SwiftSymbolInfo,
+  index: NonNullable<ReturnType<typeof swiftStringIndex>>,
+  keys?: string[],
+) {
+  const params = ast.signature.parameters;
+  if (
+    params.length !== 2 || params[0].storage !== "x0" ||
+    params[1].storage !== "x1"
+  ) return;
+  const names = new Set(["input", ...params.map((p) => p.name)]);
+  const calls: CallExpr[] = [];
+  let live = false;
+  walkAst(ast.body, (n) => {
+    if (
+      n instanceof CallExpr && n.addrRange[0] === index.call.addr &&
+      n.targetAddr === index.call.jump
+    ) calls.push(n);
+    if (n instanceof VarRefExpr && names.has(n.name)) live = true;
+  });
+  if (
+    live || calls.length !== 1 ||
+    !calls[0].args.every((a) =>
+      a instanceof ConstExpr || a instanceof VarRefExpr
+    )
+  ) return;
+  const call = calls[0], range = call.addrRange;
+  const type = swiftStringTypeInfo();
+  ast.signature.parameters = [{
+    name: "input",
+    label: info.labels[0],
+    storage: "x0",
+    type: type as any,
+  }];
+  const cases = keys
+    ? new CompositeExpr(
+      range,
+      new TypeInfo("[StaticString]", 64, false, true),
+      keys.map((key) => ({ value: new ConstExpr(range, key, type) })),
+    )
+    : new ConstExpr(range, index.table);
+  call.args = [cases, new VarRefExpr(range, "input", type)];
+  call.argumentLabels = ["cases", "string"];
 }

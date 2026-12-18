@@ -1,6 +1,7 @@
 import {
   type Code,
   findCase,
+  stringFrame,
   type StringImage,
   stringImport,
   type StringResults,
@@ -28,14 +29,13 @@ function constant(line?: string) {
   return m[1] === "w" ? BigInt.asUintN(32, n) : BigInt.asIntN(64, n);
 }
 
-// The runtime compares StaticString values and returns a zero-based index
-// or -1. Only an unsigned range check can exclude that miss from the table.
-export function swiftStringLookup(
+// Keep the proof of the call operands independent of its consumer.
+export function swiftStringIndex(
   ops: Code,
   image: StringImage,
   initializer: boolean,
-  tags?: string[],
-): StringResults | undefined {
+) {
+  if (!stringFrame(ops)) return;
   const at = (i: number) => ops[i]?.opcode;
   const hi = at(3) === "mov x19, x1" ? "x19" : "x20";
   const lo = hi === "x19" ? "x20" : "x19";
@@ -58,6 +58,21 @@ export function swiftStringLookup(
     at(i++) !== "mov " + lo + ", x0" || at(i++) !== "mov x0, " + hi ||
     stringImport(image, ops[i++]) !== "swift_bridgeObjectRelease"
   ) return;
+  return { table, lo, call: ops[i - 4], i };
+}
+
+// The runtime compares StaticString values and returns a zero-based index
+// or -1. Only an unsigned range check can exclude that miss from the table.
+export function swiftStringLookup(
+  ops: Code,
+  image: StringImage,
+  initializer: boolean,
+  tags?: string[],
+): StringResults | undefined {
+  const index = swiftStringIndex(ops, image, initializer);
+  if (!index) return;
+  const { table, lo, i } = index;
+  const at = (i: number) => ops[i]?.opcode;
 
   if (tags) {
     // Only the spare tag immediately after the final case is nil.
