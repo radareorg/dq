@@ -2859,6 +2859,15 @@ export class InstructionMapper {
       isCallMnemonic(mnemonic);
     const isCallInsn = inst.isCall() || isCallByMnemonic;
 
+    // BR writes PC without linking. A verified tail call was handled
+    // above. A register operand alone cannot turn a dispatch into a call.
+    if (
+      inst.opcode === IROpcode.Jmp && mnemonic === "br" &&
+      srcExpr instanceof RegisterExpression &&
+      /^x\d+$/.test(srcExpr.register.name)
+    ) {
+      return;
+    }
     if (!isCallInsn && !isSrcRegOrMem) return undefined;
 
     let targetAddr: number | undefined;

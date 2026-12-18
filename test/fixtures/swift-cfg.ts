@@ -30,8 +30,10 @@ export function render(
   blocks: BasicBlockInfo[],
   language = "swift",
   name = "probe",
+  readHex?: (address: number, size: number) => string,
 ) {
   const host: any = {
+    readHex,
     isDartSnapshot: () => false,
     getRegisterProfile: () => ({
       alias_info: [["A0", "x0"], ["A1", "x1"], ["R0", "x0"], ["PC", "pc"], [
@@ -156,5 +158,44 @@ export function sparseBlocks(reverse = false, change = "") {
     block([call(0x1120, "gamma")], 0x1150),
     block([call(0x1140, "other")], 0x1150),
     block([call(0x1150, "finish"), ret(0x1154)]),
+  ];
+}
+
+export function tableBlocks(reported: boolean) {
+  const guard = block(
+    [
+      op(0x1000, "cmp", "cmp x19, 3", "3,x19,==,$z,zf,:=,64,$b,!,cf,:="),
+      op(0x1004, "cjmp", "b.hi 0x1060", "zf,!,cf,&,?{,0x1060,pc,:=,}"),
+    ],
+    0x1060,
+    0x1008,
+  );
+  const table = block([
+    op(0x1008, "lea", "adr x8, 0x4000", "0x4000,x8,="),
+    op(0x100c, "lea", "adr x21, 0x1040", "0x1040,x21,="),
+    op(0x1010, "load", "ldrb w22, [x8, x19]", "x19,x8,+,[1],w22,="),
+    op(0x1014, "add", "add x21, x21, x22, lsl 2", "2,x22,<<,x21,+,x21,="),
+    op(0x1018, "ujmp", "br x21", "x21,pc,="),
+  ]);
+  if (reported) {
+    table.rawSwitchOp = {
+      addr: 0x1018,
+      defval: 0x1060,
+      daddr: 0x4000,
+      dsize: 1,
+      amount: 4,
+      cases: [0x1050, 0x1040, 0x1070, 0x1050].map((jump, value) => ({
+        jump,
+        value,
+      })),
+    };
+  }
+  return [
+    guard,
+    table,
+    block([call(0x1040, "beta")], 0x1070),
+    block([call(0x1050, "alpha")], 0x1070),
+    block([call(0x1060, "other")], 0x1070),
+    block([call(0x1070, "finish"), ret(0x1074)]),
   ];
 }

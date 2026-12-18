@@ -7,6 +7,7 @@ import {
   ret,
   sparseBlocks,
   store,
+  tableBlocks,
 } from "./fixtures/swift-cfg.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
 import { Logger } from "../src/utils/Logger.ts";
@@ -27,6 +28,39 @@ function expectBody(
     compact(code) !== compact("func probe() { " + body + " }")
   ) {
     throw Error(diagnostics.join("\n") + "\n" + code);
+  }
+}
+
+for (const reported of [false, true]) {
+  const { code, diagnostics } = render(
+    tableBlocks(reported),
+    "swift",
+    "probe",
+    () => "04000c04",
+  );
+  expectBody(
+    code,
+    diagnostics,
+    `
+    switch x19 {
+      case 0, 3: alpha()
+      case 1: beta()
+      case 2: break
+      default: other()
+    }
+    finish()
+    return
+  `,
+  );
+  for (const hex of reported ? ["0400", "00000c04"] : ["0400"]) {
+    const partial = render(tableBlocks(reported), "swift", "probe", () => hex);
+    if (
+      partial.code.includes("switch ") ||
+      !partial.code.includes("__reflow_control_indirect_jump(x21") ||
+      !partial.diagnostics.some((d) =>
+        d.includes("unresolved control flow") && d.includes("0x1018")
+      )
+    ) throw Error(partial.code);
   }
 }
 
