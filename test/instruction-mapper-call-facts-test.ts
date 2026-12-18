@@ -132,7 +132,8 @@ for (const isGo of [false, true]) {
   }).mapInstruction(tail);
   assert(
     "DWARF-named tail calls remain calls rather than external gotos",
-    node instanceof ReturnNode && node.expr instanceof CallExpr,
+    node instanceof ReturnNode && node.expr instanceof CallExpr &&
+      node.expr.targetAddr === 0x9000,
   );
 }
 

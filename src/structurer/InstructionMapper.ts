@@ -2516,6 +2516,18 @@ export class InstructionMapper {
     const fact = this.callSiteFact(inst);
     const args = fact ? [...fact.args] : [];
     const call = this.buildCallNode(range, fnName, fact, args, inst.mnemonic);
+    // A direct tail branch has a jump destination even without a CALL
+    // xref. Keep it for symbol and argument-label lookup in the renderer.
+    if (
+      !call.callee && inst.expr instanceof AssignExpression &&
+      inst.expr.src instanceof ConstantExpression
+    ) {
+      const target = Number(inst.expr.src.constant.value);
+      if (
+        Number.isSafeInteger(target) && target >= 0 &&
+        (inst.jump === undefined || inst.jump === target)
+      ) call.targetAddr ??= target;
+    }
     return call.doesNotReturn ||
         (inst.forwardsEntryArguments && this.ctx.currentFunctionReturnsVoid)
       ? new ExprStmtNode(range, call)
