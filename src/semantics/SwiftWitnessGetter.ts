@@ -24,11 +24,11 @@ import { isAbiWidthFallbackParameter } from "../analysis/TypeProvenance.ts";
 
 // Merged implementations can have another single-instruction wrapper in
 // front of the actual getter. Never skip register shuffles, calls or tests.
-function getterBody(r2: Radare2Interface, address: number) {
+function getterBody(r2: Radare2Interface, address: number, count = 3) {
   const seen = new Set<number>();
   while (seen.size < 5 && !seen.has(address)) {
     seen.add(address);
-    const ops = r2.getOpsAt?.(address, 3);
+    const ops = r2.getOpsAt?.(address, count);
     if (
       !ops?.length ||
       ops.some((op, i) => op.size !== 4 || op.addr !== address + 4 * i)
@@ -331,6 +331,48 @@ function storedFieldGetter(
   return true;
 }
 
+// A tagged optional is copied as raw bits even when the payload is a
+// floating value. Both transfers must reach x8 without clobbering either
+// register. A one-byte payload and its tag can share a halfword transfer.
+function taggedCopy(
+  r2: Radare2Interface,
+  address: number,
+  type: string,
+) {
+  const payload = type.match(/^(U?Int(?:8|16|32|64)?|Float|Double)\?$/)?.[1];
+  const scalar = payload && swiftScalarTypeInfo(payload);
+  if (!scalar) return;
+  const bytes = scalar.size / 8;
+  const count = bytes === 1 ? 3 : 5;
+  const ops = getterBody(r2, address, count);
+  if (ops?.length !== count || ops[count - 1].opcode !== "ret") return;
+  const load = ops[0].opcode?.match(
+    /^ldr(h?) ([wx])(\d+), \[x20(?:, (0x[\da-f]+|\d+))?\]$/,
+  );
+  if (!load || Number(load[3]) >= 18 || load[3] === "8") return;
+  const offset = Number(load[4] ?? 0);
+  const dest = load[1] + " " + load[2] + load[3];
+  if (
+    load[1] !== (bytes <= 2 ? "h" : "") ||
+    load[2] !== (bytes === 8 ? "x" : "w") ||
+    ops[count === 3 ? 1 : 2].opcode !== "str" + dest + ", [x8]"
+  ) return;
+  if (bytes > 1) {
+    const tag = ops[1].opcode?.match(
+      /^ldrb w(\d+), \[x20, (0x[\da-f]+|\d+)\]$/,
+    );
+    const store = ops[3].opcode?.match(
+      /^strb w(\d+), \[x8, (0x[\da-f]+|\d+)\]$/,
+    );
+    if (
+      !tag || !store || tag[1] === "8" || Number(tag[1]) >= 18 ||
+      tag[1] === load[3] || store[1] !== tag[1] ||
+      Number(tag[2]) !== offset + bytes || Number(store[2]) !== bytes
+    ) return;
+  }
+  return { offset, result: new TypeInfo(type, scalar.size + 8) };
+}
+
 // A local getter has no requirement name or result signature. Preserve the
 // address-based function and express exactly the scalar field it returns.
 export function recoverSwiftSlotGetter(
@@ -423,6 +465,11 @@ export function recoverSwiftWitnessGetter(
   ) return false;
   const witnesses = r2.getSwiftWitnesses?.(ir.addr);
   const type = witnesses?.[0]?.associatedResult;
+  const iterator = witnesses?.length === 1 &&
+    witnesses[0].requirement.owner === "Swift.IteratorProtocol" &&
+    witnesses[0].requirement.kind === "function" &&
+    witnesses[0].member === "next" &&
+    witnesses[0].requirement.result === "A.Element?";
   // afsj can already report the concrete return type of a Swift witness.
   // A matching type confirms the metadata, but never overrides a prototype.
   if (
@@ -431,27 +478,41 @@ export function recoverSwiftWitnessGetter(
     (signature?.return && signature.return !== type) ||
     witnesses.some((w) =>
       w.conditional || w.associatedResult !== type ||
-      w.requirement.kind !== "getter" ||
       w.requirement.isStatic || w.requirement.isAsync || w.requirement.throws ||
       w.requirement.params.length ||
-      !/^A\.[a-zA-Z_]\w*$/.test(w.requirement.result ?? "") ||
-      !/^[a-zA-Z_]\w*\.getter$/.test(w.member) ||
-      w.requirement.path.slice(-2).join(".") !== w.member
+      (!iterator && (w.requirement.kind !== "getter" ||
+        !/^A\.[a-zA-Z_]\w*$/.test(w.requirement.result ?? "") ||
+        !/^[a-zA-Z_]\w*\.getter$/.test(w.member) ||
+        w.requirement.path.slice(-2).join(".") !== w.member))
     )
   ) return false;
   for (const alias of aliases) {
-    if (!/vgTW(?:Tm)?$/.test(alias)) return false;
+    if (!/(?:vg|yF)TW(?:Tm)?$/.test(alias)) return false;
     const symbol = swiftSymbolInfo(alias);
     if (
-      symbol?.kind !== "getter" || symbol.isStatic || symbol.isAsync ||
+      symbol?.kind !== (iterator ? "function" : "getter") ||
+      symbol.isStatic || symbol.isAsync ||
       symbol.throws || symbol.params.length ||
       !witnesses.some((w) =>
         w.owner === symbol.owner && w.requirement.result === symbol.result &&
-        w.member === symbol.path.slice(-2).join(".")
+        w.member === symbol.path.slice(iterator ? -1 : -2).join(".")
       )
     ) return false;
   }
 
+  const owner = witnesses[0].owner;
+  if (iterator || type.endsWith("?")) {
+    if (extra.length || witnesses.length !== 1) return false;
+    const copy = taggedCopy(r2, ir.addr, type);
+    if (!copy) return false;
+    const layout = swiftStructLayout(r2.getClassFacts?.() ?? [], owner);
+    const fields = layout?.fields.filter((f) => f.offset === copy.offset);
+    if (
+      fields?.length !== 1 || fields[0].type !== "Swift." + type ||
+      !/^[a-zA-Z_]\w*$/.test(fields[0].name)
+    ) return false;
+    return storedFieldGetter(fn, ir.addr, owner, fields[0].name, copy.result);
+  }
   const ops = getterBody(r2, ir.addr);
   if (!ops) return false;
   const copy =
@@ -468,7 +529,6 @@ export function recoverSwiftWitnessGetter(
     ? new TypeInfo(type, 0)
     : swiftScalarTypeInfo(type);
   if (!result) return false;
-  const owner = witnesses[0].owner;
   // Enum id and rawValue can share a body. Other shared getters
   // cannot establish a unique property declaration.
   const raw = witnesses.some((w) =>

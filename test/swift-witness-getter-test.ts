@@ -108,7 +108,7 @@ function recover({
     getSwiftWitnesses: () =>
       fn.swiftWitnesses!.map((owner, i) => ({
         owner,
-        member: swiftSymbolInfo(requirement)?.path.slice(-2).join("."),
+        member: swiftSymbolInfo(requirement)?.path.slice(2).join("."),
         requirement: swiftSymbolInfo(requirement),
         associatedResult: i && alias ? alias : type,
       })),
@@ -200,6 +200,64 @@ if (
   !stored.includes("func func_1000(_ value: A.S) -> UInt64") ||
   !stored.includes("return value.id") || stored.includes("var id:")
 ) throw Error("stored id would recurse " + stored);
+const stream = {
+  requirement: "$sSt4next7ElementQzSgyFTq",
+  fieldName: "item",
+  type: "Int16?",
+  field: "Swift.Int16?",
+  offset: 2,
+  code: [
+    "ldrh w9, [x20, 2]",
+    "ldrb w10, [x20, 4]",
+    "strh w9, [x8]",
+    "strb w10, [x8, 2]",
+    "ret",
+  ],
+};
+for (const names of [[], ["_$s1A1SVStAASt4next7ElementQzSgyFTW"]]) {
+  const body = recover({ ...stream, names });
+  if (
+    !body.includes("func func_1000(_ value: A.S) -> Int16?") ||
+    !body.includes("return value.item")
+  ) throw Error("iterator copy " + body);
+}
+for (
+  const [i, op] of [
+    [0, "ldrh w8, [x20, 2]"],
+    [0, "ldr w9, [x20, 2]"],
+    [1, "ldrb w10, [x20, 3]"],
+    [1, "ldrb w9, [x20, 4]"],
+    [2, "strh w10, [x8]"],
+    [3, "strb w9, [x8, 2]"],
+    [3, "strb w10, [x8, 4]"],
+    [4, "b 0x3000"],
+  ] as const
+) {
+  if (recover({ ...stream, code: stream.code.with(i, op) })) throw Error(op);
+}
+for (
+  const bad of [
+    { field: "Swift.Int16" },
+    { offset: 0 },
+    { offset: null },
+    { code: stream.code.slice(0, 3) },
+    { shared: true },
+    { conflict: true },
+    { sig: { ret: "Int16" } },
+    { type: "Int16??" },
+  ]
+) {
+  if (recover({ ...stream, ...bad })) throw Error("ambiguous iterator");
+}
+const packed = recover({
+  type: "Int8?",
+  field: "Swift.Int8?",
+  fieldName: "id",
+  code: ["ldrh w9, [x20]", "strh w9, [x8]", "ret"],
+});
+if (!packed.includes("-> Int8?") || !packed.includes("return value.id")) {
+  throw Error("packed optional " + packed);
+}
 const endIndex = {
   requirement: "$sSl8endIndex0B0QzvgTq",
   fieldName: "endIndex",
