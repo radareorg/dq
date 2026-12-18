@@ -3,6 +3,7 @@ import {
   call,
   dispatch,
   op,
+  rangeBlocks,
   render,
   ret,
   sparseBlocks,
@@ -120,6 +121,23 @@ for (const width of [2, 8]) {
 }
 
 for (const reverse of [false, true]) {
+  for (const reg of ["x19", "w19"] as const) {
+    const ranged = render(rangeBlocks(reg, reverse));
+    expectBody(
+      ranged.code,
+      ranged.diagnostics,
+      `
+      switch ${reg} {
+        case 0, 1: alpha()
+        case 2, 3, 4: beta()
+        case 6: gamma()
+        default: other()
+      }
+      finish()
+      return
+    `,
+    );
+  }
   const { code, diagnostics } = render(sparseBlocks(reverse));
   expectBody(
     code,

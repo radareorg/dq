@@ -30,7 +30,7 @@ function comparison(block: IRBasicBlock) {
   let code = branch.mnemonic ?? "";
   const first = block.instructions[0];
   const [reg, limit] = first.operands;
-  if (!(reg instanceof IRRegister) || !/^x\d+$/.test(reg.name)) return;
+  if (!(reg instanceof IRRegister) || !/^[wx]\d+$/.test(reg.name)) return;
   let key = 0;
   if (code === "cbz" || code === "cbnz") {
     if (first !== branch) return;
@@ -39,7 +39,7 @@ function comparison(block: IRBasicBlock) {
     if (
       block.instructions.length !== 2 || first.mnemonic !== "cmp" ||
       first.operands.length !== 2 || !(limit instanceof IRConstant) ||
-      !/^b(eq|ne|lt|le|gt|ge)$/.test(code)
+      !/^b(eq|ne|lt|le|gt|ge|lo|hs|hi|ls|cc|cs)$/.test(code)
     ) return;
     key = Number(limit.value);
     if (!Number.isSafeInteger(key)) return;
@@ -50,21 +50,23 @@ function comparison(block: IRBasicBlock) {
   return { register: reg.name, code, key, yes, no };
 }
 
-// Partition the full signed Int domain along each edge. Every interval
-// other than isolated keys must reach one common miss path.
+// Track disjoint intervals of the actual register width. Only enumerate
+// short runs of adjacent labels. Wide intervals must agree on one default.
 export function swiftDecisionTrees(
   blocks: IRBasicBlock[],
 ): SwiftDecisionTree[] {
-  if (blocks.length > 64) return [];
   const comparisons = new Map(blocks.map((b) => [b, comparison(b)]));
   const result: SwiftDecisionTree[] = [];
   for (const root of blocks) {
     const start = comparisons.get(root);
     if (!start) continue;
+    const bits = start.register.startsWith("w") ? 32 : 64;
+    const span = 1n << BigInt(bits);
+    const half = span >> 1n;
     const tests = new Set<IRBasicBlock>();
     const hits = new Map<number, number>();
     let fallback: number | undefined;
-    let budget = blocks.length * 4;
+    let budget = Math.min(512, blocks.length * 8);
     function trace(block: IRBasicBlock, lo: bigint, hi: bigint): boolean {
       if (lo > hi) return true;
       if (--budget < 0) return false;
@@ -73,15 +75,26 @@ export function swiftDecisionTrees(
         tests.add(block);
         const { code, yes, no } = test;
         const key = BigInt(test.key);
+        if (key < -half || key >= span) return false;
         if (code === "beq" || code === "bne") {
           const hit = code === "beq" ? yes : no;
           const miss = code === "beq" ? no : yes;
-          if (key < lo || key > hi) return trace(miss, lo, hi);
-          return trace(hit, key, key) && trace(miss, lo, key - 1n) &&
-            trace(miss, key + 1n, hi);
+          const value = BigInt.asIntN(bits, key);
+          if (value < lo || value > hi) return trace(miss, lo, hi);
+          return trace(hit, value, value) && trace(miss, lo, value - 1n) &&
+            trace(miss, value + 1n, hi);
         }
-        const cut = code === "ble" || code === "bgt" ? key + 1n : key;
-        const less = code === "ble" || code === "blt";
+        // Unsigned order wraps at zero in our signed coordinates. Split
+        // there before translating the cut, including after signed tests.
+        const unsigned = /^(?:bhi|bls|blo|bhs|bcc|bcs)$/.test(code);
+        if (unsigned && lo < 0n && hi >= 0n) {
+          return trace(block, lo, -1n) && trace(block, 0n, hi);
+        }
+        const limit = unsigned
+          ? BigInt.asUintN(bits, key) - (hi < 0n ? span : 0n)
+          : BigInt.asIntN(bits, key);
+        const cut = /^(?:ble|bgt|bls|bhi)$/.test(code) ? limit + 1n : limit;
+        const less = /^(?:ble|blt|bls|blo|bcc)$/.test(code);
         return trace(less ? yes : no, lo, cut <= hi ? cut - 1n : hi) &&
           trace(less ? no : yes, cut >= lo ? cut : lo, hi);
       }
@@ -99,14 +112,18 @@ export function swiftDecisionTrees(
           return trace(next, lo, hi);
         }
       }
-      if (lo === hi && Number.isSafeInteger(Number(lo))) {
-        hits.set(Number(lo), block.addr);
+      if (hi - lo < 16n) {
+        for (let key = lo; key <= hi; key++) {
+          if (!Number.isSafeInteger(Number(key))) return false;
+          hits.set(Number(key), block.addr);
+        }
       } else if (fallback === undefined) fallback = block.addr;
       else if (block.addr !== fallback) return false;
       return true;
     }
     if (
-      !trace(root, -(1n << 63n), (1n << 63n) - 1n) || fallback === undefined
+      !trace(root, -half, half - 1n) || fallback === undefined ||
+      tests.size < 3
     ) continue;
     const cases = new Map<number, number[]>();
     let count = 0;
@@ -117,7 +134,7 @@ export function swiftDecisionTrees(
       cases.set(target, labels);
       count++;
     }
-    if (count >= 3) {
+    if (count >= 3 && count <= 128) {
       result.push({ root, register: start.register, tests, cases, fallback });
     }
   }

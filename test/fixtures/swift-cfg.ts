@@ -161,6 +161,49 @@ export function sparseBlocks(reverse = false, change = "") {
   ];
 }
 
+// An unsigned guard excludes negative inputs before a signed partition.
+// The three values 2...4 all reach the same body without equality tests.
+export function rangeBlocks(reg: "x19" | "w19", reverse = false) {
+  const [low, high] = reverse ? [0x1040, 0x1020] : [0x1020, 0x1040];
+  const test = (
+    at: number,
+    limit: number,
+    cc: string,
+    cond: string,
+    yes: number,
+    no: number,
+  ) =>
+    block(
+      [
+        op(
+          at,
+          "cmp",
+          `cmp ${reg}, ${limit}`,
+          `${limit},${reg},==,$z,zf,:=,${reg === "w19" ? 32 : 64},$b,!,cf,:=`,
+        ),
+        op(
+          at + 4,
+          "cjmp",
+          `b.${cc} 0x${yes.toString(16)}`,
+          `${cond},?{,${yes},pc,:=,}`,
+        ),
+      ],
+      yes,
+      no,
+    );
+  return [
+    test(0x1000, 7, "hi", "zf,!,cf,&", 0x10a0, low),
+    test(low, 2, "lo", "cf,!", 0x1070, high),
+    test(high, 5, "lt", "vf,nf,^", 0x1080, 0x1060),
+    test(0x1060, 6, "eq", "zf", 0x1090, 0x10a0),
+    block([call(0x1070, "alpha")], 0x10b0),
+    block([call(0x1080, "beta")], 0x10b0),
+    block([call(0x1090, "gamma")], 0x10b0),
+    block([call(0x10a0, "other")], 0x10b0),
+    block([call(0x10b0, "finish"), ret(0x10b4)]),
+  ];
+}
+
 // Move the common continuation before the default and one case. The
 // independently encoded tables exercise offsets on both sides of the base.
 export function tableBytes(signed: boolean, earlyJoin: boolean) {

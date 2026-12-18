@@ -5,6 +5,7 @@ import {
   call,
   dispatch,
   op,
+  rangeBlocks,
   render,
   ret,
   sparseBlocks,
@@ -80,6 +81,19 @@ export function swiftRegionProgram(): string {
     return fn.code;
   });
   const tables = new Map<string, string>();
+  const ranges = (["x19", "w19"] as const).flatMap((reg, i) =>
+    [false, true].map((reverse) => {
+      const fn = render(
+        rangeBlocks(reg, reverse),
+        "swift",
+        "range" + (2 * i + Number(reverse)),
+      );
+      if (fn.diagnostics.length || !fn.code.includes("case 2, 3, 4:")) {
+        throw Error(fn.code);
+      }
+      return fn.code;
+    })
+  );
   for (const signed of [false, true]) {
     for (const reported of [false, true]) {
       for (const earlyJoin of [false, true]) {
@@ -101,6 +115,7 @@ export function swiftRegionProgram(): string {
   }
   return `
 var x19 = 0, x21 = 0, x22 = 0
+var w19: Int32 = 0
 var events = [String]()
 struct Output {
     var pointee = -1 {
@@ -117,6 +132,7 @@ func skip() -> Int64 { events.append("skip"); return Int64(x19 - events.count) }
 ${code}
 ${loop.code}
 ${sparse.join("\n")}
+${ranges.join("\n")}
 ${[...tables.values()].join("\n")}
 
 for key in [Int.min, -1, 0, 1, 2, 3, 4, Int.max] {
@@ -133,6 +149,17 @@ for key in [Int.min, -1, 0, 1, 2, 4, 5, 6, 38, 39, 40, 41, 127, 128, 129, Int.ma
     x19 = key
     let expected = [1: "alpha", 128: "alpha", 5: "beta", 40: "gamma"][key] ?? "other"
     for run in [sparse0, sparse1] {
+        events.removeAll()
+        run()
+        precondition(events == [expected, "finish"])
+    }
+}
+
+for key in [Int(Int32.min), -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, Int(Int32.max)] {
+    x19 = key
+    w19 = Int32(key)
+    let expected = (0...1).contains(key) ? "alpha" : (2...4).contains(key) ? "beta" : key == 6 ? "gamma" : "other"
+    for run in [range0, range1, range2, range3] {
         events.removeAll()
         run()
         precondition(events == [expected, "finish"])
