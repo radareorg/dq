@@ -900,6 +900,7 @@ if (languages.includes("swift")) {
         "$s5Cases4tinyySiSSF",
         "$s5Cases4wordySiSSF",
         "$s5Cases5parseyAA3KeyOSgSSF",
+        "$s5Cases5coloryAA3KeyOSgSSF",
         "$s5Cases6lookupySiSSF",
         "$s5Cases7collideySiSSF",
         "$s5Cases7checkedySiSSF",
@@ -907,10 +908,12 @@ if (languages.includes("swift")) {
     });
     const keys = await Deno.readTextFile(`${out}/swift-strings.swift`);
     if (
-      keys.match(/switch (input|rawValue) \{/g)?.length !== 8 ||
+      keys.match(/switch (input|rawValue) \{/g)?.length !== 9 ||
+      !/case "yellow":\s*return \.left/.test(keys) ||
+      !/case "ink":\s*return \.big/.test(keys) ||
       keys.match(/bucket\(input\)/g)?.length !== 1 ||
       !keys.includes("init?(rawValue: String)") ||
-      keys.match(/default:\s+return nil/g)?.length !== 2
+      keys.match(/default:\s+return nil/g)?.length !== 3
     ) throw Error("missing Swift String switch or failable initializer");
     const pairs = `${out}/swift-optional-original`;
     const pairDriver = `${sources}/optional/main.swift`;

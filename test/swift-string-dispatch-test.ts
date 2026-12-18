@@ -337,3 +337,34 @@ corrupt(chain, [
   [34, "tst w0, 2"],
   [37, "csel x0, x9, x8, ne"],
 ], (ops) => swiftStringEquality(ops, image));
+
+// The comparison result is saved while the fast-path tag is restored.
+// The selector can return any case, including on a failed lookup.
+const tagged = [
+  ...chain.slice(0, 34),
+  "mov x8, x0",
+  "mov w0, 0",
+  "tst w8, 1",
+  "mov w8, 2",
+  "csel w0, w0, w8, ne",
+  "b 18",
+];
+tagged[17] = "mov w0, 1";
+tagged[26] = "mov w0, 0";
+for (const miss of [1, 2]) {
+  tagged[37] = "mov w8, " + miss;
+  const parsed = swiftStringEquality(code(tagged), image, tags);
+  if (
+    parsed?.values.join() !== "red,green" ||
+    parsed.miss !== (miss === 1 ? "red" : null)
+  ) throw Error("wrong enum miss");
+}
+corrupt(tagged, [
+  [17, "mov w0, 3"],
+  [26, "mov w0, 1"],
+  [34, "mov x8, x1"],
+  [35, "mov w8, 0"],
+  [36, "tst w0, 1"],
+  [37, "mov w8, 3"],
+  [38, "csel w0, w8, w0, ne"],
+], (ops) => swiftStringEquality(ops, image, tags));

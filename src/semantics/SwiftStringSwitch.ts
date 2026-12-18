@@ -72,7 +72,8 @@ export function recoverSwiftStringSwitch(
   const ops = swiftStringCode(fn, image, initializer);
   if (!ops) return;
   const lookup = swiftStringLookup(ops, image, initializer, tags);
-  const mapped = lookup ?? (!tags && swiftStringEquality(ops, image));
+  const mapped = lookup ??
+    (!initializer && swiftStringEquality(ops, image, tags));
   if (!mapped) {
     const call = ops.find((op) =>
       op.mnemonic === "bl" && stringImport(image, op) === findCase

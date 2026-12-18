@@ -54,6 +54,7 @@ function setup(line: string, words: Registers, saved: boolean) {
 export function swiftStringEquality(
   ops: Code,
   image: StringImage,
+  tags?: string[],
 ): StringResults | undefined {
   const line = (i: number) => ops[i]?.opcode ?? "";
   const large = line(0) === "stp x22, x21, [sp, -0x30]!" &&
@@ -132,6 +133,7 @@ export function swiftStringEquality(
   // A hash bucket can reject an input, never establish a match. Keep
   // the call and its distinct exit, then prove every comparison below.
   if (ops[at]?.mnemonic === "bl") {
+    if (tags) return;
     const cmp = line(at + 1).match(/^cmp x0, (0x[\da-f]+|\d+)$/);
     const rejected = target(at + 2);
     if (!cmp || ops[at + 2]?.mnemonic !== "b.ne" || rejected <= at + 2) return;
@@ -162,6 +164,7 @@ export function swiftStringEquality(
       (equal ? second.branch + 1 : target(second.branch)) !== slow || hit < 0
     ) return;
 
+    const fast = regs.get("x0");
     const call = moves(slow, beforeHigh);
     if (
       moves(slow, regs) !== call ||
@@ -179,18 +182,22 @@ export function swiftStringEquality(
     if (key === undefined || seen.has(key.normalize("NFC"))) return;
     seen.add(key.normalize("NFC"));
     keys.push(key);
-    // Compare the result of the bitwise fast path to the equality hit.
-    // The result must stand alone, independent of call-clobbered values.
+    // Both paths must agree on the result. A common hit block has to
+    // define it independently of call-clobbered registers. A fast path
+    // straight to the epilogue may have preloaded it before the comparison.
+    const test = call + 1;
+    const branch = line(test).match(/^(tbz|tbnz) w0, 0, /);
     const result: Registers = new Map();
+    if (!branch && typeof fast === "bigint") result.set("x0", fast);
     const exit = moves(hit, result);
     const value = result.get("x0");
     if (typeof value !== "bigint" || !finish(exit)) return;
     values.push(BigInt.asIntN(64, value));
-    const test = call + 1;
-    if (/^tbz w0, 0, /.test(line(test))) {
-      if (test + 1 !== hit) return;
+    if (branch) {
+      const onMatch = branch[1] === "tbnz";
+      if ((onMatch ? target(test) : test + 1) !== hit) return;
       visited.add(test);
-      at = target(test);
+      at = onMatch ? test + 1 : target(test);
       if (at <= test) return;
       for (const reg of regs.keys()) {
         if (
@@ -205,18 +212,44 @@ export function swiftStringEquality(
     if (line(test) === "and x0, x0, 1" && value === 1n && finish(test + 1)) {
       miss = 0n;
     } else {
-      if (line(test) !== "tst w0, 1") return;
+      // A byte-sized tag result may reuse w0. Track the saved equality
+      // bit up to TST and read the select inputs at their actual width.
       const choices: Registers = new Map();
-      const last = moves(test + 1, choices);
-      const select = line(last).match(/^csel x0, (x\d+), (x\d+), (ne|eq)$/);
+      const saved = line(test).match(/^mov x(\d+), x0$/);
+      const bit = saved?.[1] ?? "0";
+      if (+bit >= 18) return;
+      const tst = saved ? moves(test + 1, choices) : test;
+      if (choices.has("x" + bit) || line(tst) !== "tst w" + bit + ", 1") return;
+      visited.add(tst);
+      const last = moves(tst + 1, choices);
+      const select = line(last).match(
+        /^csel ([xw])0, \1(\d+), \1(\d+), (ne|eq)$/,
+      );
       if (!select || !finish(last + 1)) return;
       visited.add(last);
-      const yes = choices.get(select[select[3] === "ne" ? 1 : 2]);
-      const no = choices.get(select[select[3] === "ne" ? 2 : 1]);
+      const read = (n: string) => {
+        const word = choices.get("x" + n);
+        if (typeof word === "bigint") {
+          return select[1] === "w" ? BigInt.asUintN(32, word) : word;
+        }
+      };
+      const yes = read(select[select[4] === "ne" ? 2 : 3]);
+      const no = read(select[select[4] === "ne" ? 3 : 2]);
       if (yes !== value || typeof no !== "bigint") return;
       miss = BigInt.asIntN(64, no);
     }
     if (visited.size === ops.length && keys.length >= 2) {
+      if (tags) {
+        if (
+          miss < 0n || miss > tags.length ||
+          values.some((v) => v < 0n || v >= tags.length)
+        ) return;
+        return {
+          keys,
+          values: values.map((v) => tags[Number(v)]),
+          miss: tags[Number(miss)] ?? null,
+        };
+      }
       return { keys, values, miss, guard };
     }
     return;

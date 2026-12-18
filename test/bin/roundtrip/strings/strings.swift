@@ -15,6 +15,19 @@
     }
 }
 @inline(never) public func parse(_ raw: String) -> Key? { Key(rawValue: raw) }
+@inline(never) public func color(_ input: String) -> Key? {
+    switch input {
+    case "lime": return .left
+    case "red": return .start
+    case "cyan": return .accent
+    case "gold": return .zero
+    case "yellow": return .left
+    case "silver": return .right
+    case "ink": return .big
+    default: return nil
+    }
+}
+
 @inline(never) public func tiny(_ input: String) -> Int {
     switch input {
     case "foo": return 9

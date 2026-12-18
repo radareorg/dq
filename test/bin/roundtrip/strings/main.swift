@@ -28,12 +28,13 @@ for text in [
     "h", "l", "unknown", "foo", "bar", "abcdefgh1", "abcdefgh2", "abcdefgh3",
     "abcdefgh🌀abcde🐭", "abcdefgh🌀abcde🐹", "go\0", "Go", "default",
     "a", "e", "i", "b", // Two hits, a hash collision and a different bucket.
+    "lime", "red", "cyan", "gold", "yellow", "silver", "ink", "Ink",
 ] {
     // Reconstruct from bytes to exercise equivalent strings in other storage.
     for input in [text, String(decoding: Array(text.utf8), as: UTF8.self)] {
         calls = 0
         let result = checked(input)
-        print(describe(Key(rawValue: input)), describe(parse(input)), rank(input),
+        print(describe(Key(rawValue: input)), describe(parse(input)), describe(color(input)), rank(input),
               lookup(input), tiny(input), collide(input), word(input), result, calls)
     }
 }
