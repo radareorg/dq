@@ -1,4 +1,15 @@
+import {
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  FunctionNode,
+  ReturnNode,
+} from "../src/ast/HighLevelAST.ts";
+import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
+import { IRFunction, IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
 import type { InstructionInfo } from "../src/r2/RadareInterface.ts";
+import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
+import { recoverSwiftStringSwitch } from "../src/semantics/SwiftStringSwitch.ts";
 import {
   compareStrings,
   findCase,
@@ -117,6 +128,87 @@ const init = [
   ...ret,
 ];
 const tags = ["green", "red"];
+// Even if the spare tag is invalid, the incoming String and table are
+// still known. A conflicting call target invalidates that proof as well.
+for (const mode of ["valid", "invalid", "target", "alias", "frame"]) {
+  const fn = new IRFunction("parse", addr(0));
+  fn.callingConvention = { name: "swift", args: ["x0", "x1"], ret: "x0" };
+  const block = fn.createBlock(fn.addr);
+  const ops = code([
+    ...lookup,
+    mode === "invalid" ? "mov w8, 3" : "mov w8, 2",
+    "cmp x20, 2",
+    "csel x0, x20, x8, lo",
+    ...ret,
+  ]);
+  if (mode === "frame") ops[1].opcode = "stp x29, x30, [sp, 0x20]";
+  for (const op of ops) {
+    const opcode = op.type === "call"
+      ? IROpcode.Call
+      : op.mnemonic === "ret"
+      ? IROpcode.Ret
+      : IROpcode.Assign;
+    const i = new IRInstruction(
+      op.addr,
+      op.addr + 4,
+      opcode,
+      [],
+      undefined,
+      undefined,
+      op.mnemonic,
+    );
+    if (opcode === IROpcode.Call) {
+      i.callTargetAddr = op.jump === 2 && mode === "target" ? 7 : op.jump;
+    }
+    block.addInstruction(i);
+  }
+  const symbol = swiftSymbolInfo("$s5Cases5parseyAA3KeyOSgSSF")!;
+  const apply = recoverSwiftStringSwitch(fn, symbol, {
+    ...image,
+    getOpsAt: () => ops,
+    getMangledNames: () => mode === "alias" ? ["one", "two"] : [],
+  }, [{
+    name: "Cases.Key",
+    swiftKind: "enum",
+    fields: tags.map((name) => ({ name })),
+    methods: [],
+    bases: [],
+    vtables: [],
+  }]);
+  if (mode !== "valid" && mode !== "invalid") {
+    if (apply) throw Error("accepted " + mode);
+    continue;
+  }
+  const range: [number, number] = [addr(11), addr(12)];
+  const call = new CallExpr(
+    range,
+    "Swift._findStringSwitchCase",
+    [0, 1, 2].map(() => new ConstExpr(range, 0x2000)),
+  );
+  call.targetAddr = 2;
+  const ast = new FunctionNode([fn.addr, block.endAddr], "parse", {
+    parameters: ["x0", "x1"].map((storage) => ({
+      storage,
+      name: storage,
+      type: new TypeInfo("Int", 64),
+    })),
+    returnType: new TypeInfo("Int", 64),
+  } as any, new BlockNode(range, [new ReturnNode(range, call)]));
+  apply?.(ast);
+  const source = new SwiftCodeGenerator().generateFunction(ast);
+  if (mode === "invalid") {
+    if (
+      !fn.diagnostics.some((d) =>
+        d.includes("incomplete Swift string dispatch")
+      ) ||
+      !source.includes('cases: ["second", "first"], string: input') ||
+      source.includes("return nil") || source.includes("switch ")
+    ) throw Error(source);
+  } else if (
+    fn.diagnostics.length || !source.includes("switch input") ||
+    !source.includes("return .green") || !source.includes("return nil")
+  ) throw Error(source);
+}
 const parsed = swiftStringLookup(code(init), image, true, tags);
 if (
   parsed?.keys.join() !== "second,first" ||
