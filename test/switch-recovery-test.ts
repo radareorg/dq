@@ -364,6 +364,61 @@ for (const mode of ["missingAdd", "truncated", "unaligned", "big"]) {
   );
 }
 
+// The data pointer is dead at LDRSW. ADR can reuse its register for a
+// different code base. The redundant CSEL is safe only within the guard.
+for (
+  const mode of [
+    "ok",
+    "base",
+    "index",
+    "limit",
+    "condition",
+    "guard",
+    "clobber",
+  ]
+) {
+  const cfg = structuredClone(signedOffsetCfg);
+  const [guard, table] = cfg.blocks;
+  if (mode === "guard") guard.ops[1].mnemonic = "b.hi";
+  const ops = [
+    mode === "limit" ? "cmp x1, 1" : "cmp x1, 2",
+    mode === "index"
+      ? "csel x1, x2, xzr, ls"
+      : mode === "condition"
+      ? "csel x1, x1, xzr, hi"
+      : "csel x1, x1, xzr, ls",
+    "adr x4, 0x600",
+    "ldrsw x5, [x4, x1, lsl 2]",
+    mode === "base"
+      ? "adr x7, 0x300"
+      : mode === "clobber"
+      ? "adr x5, 0x300"
+      : "adr x4, 0x300",
+    "add x5, x4, x5",
+    "br x5",
+  ];
+  table.size = ops.length * 4;
+  table.ops = ops.map((opcode, i) => ({
+    opcode,
+    addr: table.addr + 4 * i,
+    size: 4,
+  }));
+  const result = new SwitchRecoveryPass({
+    readHex: (at, n) =>
+      at === 0x600 && n === 12 ? "1000000020000000f8ffffff" : "",
+  }).recover(cfg);
+  const sw = result.blocks.find((b) => b.addr === table.addr)?.switchOp;
+  assert(
+    "signed offset with late code base " + mode,
+    mode === "ok"
+      ? sw?.tableBase === 0x300 && sw.cases[2].jump === 0x2f8 &&
+        sw.checkedIndex?.selector === "x1" &&
+        sw.checkedIndex.setup.join() ===
+          table.ops.slice(0, -1).map((o) => o.addr).join()
+      : !sw,
+  );
+}
+
 // A raw switchop must agree with the decoded bound, selector, bytes and
 // every destination. The input labels need not be sorted.
 for (

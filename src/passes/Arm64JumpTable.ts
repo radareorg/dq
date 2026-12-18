@@ -101,11 +101,17 @@ export function arm64JumpTable(
   source?: SwitchRecoverySource,
 ) {
   const ops = block.ops;
-  const [load, add, branch] = ops.slice(-3);
+  const [candidate, add, branch] = ops.slice(-3);
   if (
-    !branch || extractMnemonic(branch) !== "br" ||
+    !candidate || extractMnemonic(branch) !== "br" ||
     extractMnemonic(add) !== "add"
   ) return;
+  // The compiler may reuse the table register for the code base after
+  // loading the offset. Keep its two definitions in execution order.
+  const lateBase = extractMnemonic(candidate) === "adr" ? candidate : undefined;
+  const loadAt = ops.length - (lateBase ? 4 : 3);
+  const load = ops[loadAt];
+  if (!load) return;
   const kind = extractMnemonic(load);
   if (kind !== "ldrb" && kind !== "ldrsw") return;
   const signed = kind === "ldrsw";
@@ -133,14 +139,32 @@ export function arm64JumpTable(
 
   const values = new Map<string, number>();
   const setup: number[] = [];
-  for (const op of ops.slice(0, -3)) {
+  let start = 0;
+  // A second unsigned check may clamp the speculative index to zero.
+  // The real predecessor must already prove the entire range in bounds.
+  if (loadAt >= 2 && extractMnemonic(ops[0]) === "cmp") {
+    const [cmp, select] = ops;
+    const index = mem.index;
+    if (
+      !/^x\d+$/.test(index) || reg(cmp, 0) !== index ||
+      immediate(cmp, 1) !== bound.count - 1 ||
+      cmp.val !== undefined && cmp.val !== bound.count - 1 ||
+      extractMnemonic(select) !== "csel" || reg(select, 0) !== index ||
+      reg(select, 1) !== index ||
+      select.opex?.operands?.length && reg(select, 2) !== "xzr" ||
+      !/,\s*xzr,\s*ls$/.test(text(select))
+    ) return;
+    setup.push(cmp.addr, select.addr);
+    start = 2;
+  }
+  for (const op of ops.slice(start, loadAt)) {
     const dst = reg(op, 0), mnemonic = extractMnemonic(op);
     if (!dst || !/^[wx]\d+$/.test(dst)) return;
     const full = dst.replace(/^w/, "x");
     if (full === mem.index.replace(/^w/, "x")) return;
     // A case can jump straight to the join, using constants preloaded
     // before the table. Preserve those definitions on the in-range edge.
-    const dispatch = full === mem.base || full === base;
+    const dispatch = full === mem.base || !lateBase && full === base;
     if (
       !dispatch && mnemonic === "mov" && Number.isSafeInteger(immediate(op, 1))
     ) {
@@ -158,7 +182,19 @@ export function arm64JumpTable(
     values.set(dst, address);
     if (dispatch) setup.push(op.addr);
   }
-  const tableAddr = values.get(mem.base), tableBase = values.get(base);
+  const tableAddr = values.get(mem.base);
+  let tableBase = values.get(base);
+  setup.push(load.addr);
+  if (lateBase) {
+    if (reg(lateBase, 0) !== base) return;
+    const address = immediate(lateBase, 1);
+    tableBase = lateBase.ptr ?? address;
+    if (
+      !Number.isSafeInteger(tableBase) || tableBase < 0 ||
+      Number.isFinite(address) && address !== tableBase
+    ) return;
+    setup.push(lateBase.addr);
+  }
   // An indexed load's DATA xref may describe one effective address.
   // The register definitions establish the base independently.
   if (tableAddr === undefined || tableBase === undefined) return;
@@ -190,6 +226,6 @@ export function arm64JumpTable(
     tableElemSize: width,
     tableBase,
     tableCount: count,
-    checkedIndex: { selector, guard, setup: [...setup, load.addr, add.addr] },
+    checkedIndex: { selector, guard, setup: [...setup, add.addr] },
   };
 }
