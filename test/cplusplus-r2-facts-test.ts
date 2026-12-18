@@ -86,8 +86,11 @@ const commands: string[] = [];
         base_classes: [{ type_desc_addr: 0x3400, flags: 2 }, {
           type_desc_addr: 0x3500,
           flags: 3,
-        }],
+        }, { type_desc_addr: 0x3600, flags: 0x1802 }],
       }]);
+    }
+    if (key === "isj. @ 0x3600") {
+      return JSON.stringify({ vaddr: 0x3600, demname: "typeinfo for Writer" });
     }
     if (key === "isj. @ 0x3400") {
       return JSON.stringify({
@@ -100,7 +103,10 @@ const commands: string[] = [];
         {
           name: "Concrete",
           bases: [{ name: "Secondary", offset: 16 }],
-          vtables: [{ addr: 0x3200, offset: 0 }, { addr: 0x3300, offset: 16 }],
+          vtables: [{ addr: 0x3200, offset: 0 }, { addr: 0x3300, offset: 16 }, {
+            addr: 0x3380,
+            offset: 24,
+          }],
         },
         {
           name: "Shape",
@@ -282,10 +288,10 @@ assert(
 );
 const classes = client.getClassFacts();
 assert(
-  "Itanium RTTI restores an omitted primary base and skips virtual bases",
+  "Itanium RTTI restores omitted primary and secondary bases and skips virtual bases",
   classes.find((c) => c.name === "Concrete")?.bases.map((b) =>
     b.name + "@" + b.offset
-  ).join() === "Secondary@16,Abstract@0",
+  ).join() === "Secondary@16,Abstract@0,Writer@24",
 );
 const rectangle = classes.find((fact) => fact.name === "Rectangle");
 assert(

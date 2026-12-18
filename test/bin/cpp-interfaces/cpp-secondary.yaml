@@ -1,0 +1,8 @@
+program: interfaces.cpp
+on: darwin-arm64
+cflags: [-O0, -g]
+function: sym.send_Writer__int_
+lang: cpp
+checks:
+  - has: "out.write(n);"
+  - lacks: ".read("

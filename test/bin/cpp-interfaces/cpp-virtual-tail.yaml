@@ -1,0 +1,9 @@
+program: interfaces.cpp
+on: darwin-arm64
+cflags: [-O2, -g]
+function: sym.fetch_Reader_const__int_
+lang: cpp
+checks:
+  - has: "return in->read(n);"
+  - lacks: "indirect_jump"
+  - lacks: "->write("

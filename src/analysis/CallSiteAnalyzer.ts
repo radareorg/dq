@@ -60,6 +60,7 @@ import {
   objectiveCMessageProbeArgumentCount,
   objectiveCMessageSendInfo,
 } from "../semantics/ObjectiveCMessage.ts";
+import type { CPlusPlusClassFact } from "../semantics/CPlusPlusTypes.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import {
   coreFoundationArgumentConstantName,
@@ -117,17 +118,18 @@ export class CallSiteAnalyzer {
 
     for (const inst of this.ctx.currentInsts) {
       if (inst.sourceStatement) continue;
-      if (!this.isCallSiteCandidate(inst)) continue;
+      const virtualTail = this.virtualTailCall(inst);
+      if (!virtualTail && !this.isCallSiteCandidate(inst)) continue;
 
       const target = this.callTargetName(inst) || "<unknown>";
       const arc = arcOperandRegister(target);
-      const recovered: RecoveredArgs = arc
+      const recovered: RecoveredArgs = virtualTail ?? (arc
         ? {
           args: [new VarRefExpr([inst.addr, inst.endAddr], arc)],
           confidence: "high",
           provenance: ["signature"],
         }
-        : this.recoverCallArgs(inst);
+        : this.recoverCallArgs(inst));
       if (
         !inst.objcDispatch?.signature && recovered.args.length === 2 &&
         target.includes("objc_msgSend")
@@ -254,7 +256,8 @@ export class CallSiteAnalyzer {
           fact.rustCall = recovered;
         }
       }
-      const virtualCall = this.recoverCPlusPlusVirtualCall(inst, fact.args);
+      const virtualCall = virtualTail?.dispatch ??
+        this.recoverCPlusPlusVirtualCall(inst, fact.args);
       if (virtualCall) {
         fact.returnValue.args = [...fact.args];
         fact.returnValue.receiver = virtualCall.receiver;
@@ -281,6 +284,45 @@ export class CallSiteAnalyzer {
     return facts;
   }
 
+  /** A frameless ARM64 wrapper can end in two vtable loads and a BR. */
+  private virtualTailCall(inst: IRInstruction) {
+    const instructions = this.ctx.currentInsts;
+    if (
+      inst.opcode !== IROpcode.Jmp || inst.mnemonic !== "br" ||
+      inst.jump !== undefined || inst.tailCall ||
+      !/^(?:cpp|c\+\+|cxx)$/i.test(this.ctx.sourceLanguage ?? "") ||
+      instructions.length !== 3 || inst !== instructions[2] ||
+      this.ctx.basicBlocks?.size !== 1
+    ) return;
+    const block = this.ctx.basicBlocks.values().next().value;
+    if (!block || block.switchOp || block.successors.size) return;
+    const loads = instructions.slice(0, 2);
+    if (
+      loads.some((op) =>
+        op.mnemonic !== "ldr" || instructionExprs(op).length !== 1 ||
+        !(op.operands[0] instanceof IRRegister) ||
+        !/^x\d+$/.test(op.operands[0].name)
+      )
+    ) return;
+    const args: ExprNode[] = [];
+    const dispatch = this.recoverCPlusPlusVirtualCall(inst, args);
+    if (
+      !dispatch?.fact.owner || !(dispatch.receiver instanceof VarRefExpr) ||
+      dispatch.receiver.name !== this.ctx.currentFunctionParams?.[0]?.name ||
+      args.length !== dispatch.arity + 1 ||
+      args.length !== this.ctx.currentFunctionParams?.length
+    ) return;
+    inst.tailCall = true;
+    inst.forwardsEntryArguments = true;
+    return {
+      dispatch,
+      args,
+      confidence: "high" as const,
+      provenance: ["signature" as const],
+      consumedAddrs: loads.map((load) => load.addr),
+    };
+  }
+
   /** Recognize `fn = (*receiver)[slot]; fn(receiver, ...)` dispatch. */
   private recoverCPlusPlusVirtualCall(
     call: IRInstruction,
@@ -288,6 +330,7 @@ export class CallSiteAnalyzer {
   ):
     | {
       receiver: ExprNode;
+      arity: number;
       fact: { owner?: string; method: string; vtableOffset: number };
     }
     | undefined {
@@ -381,13 +424,19 @@ export class CallSiteAnalyzer {
         (method.vtableBaseOffset ?? 0) === vptrMemory.offset
       );
     if (owner && candidates.length === 0) {
-      candidates = classes
-        .filter((cls) => this.derivesFrom(cls.name, owner, classes, new Set()))
-        .flatMap((cls) => cls.methods)
-        .filter((method) =>
-          method.vtableOffset === offset &&
-          (method.vtableBaseOffset ?? 0) === vptrMemory.offset
-        );
+      // The load is relative to the interface pointer. Each implementation's
+      // vtable offset is relative to its complete object instead.
+      const byName = new Map(classes.map((cls) => [cls.name, cls]));
+      candidates = classes.flatMap((cls) =>
+        cls.methods.filter((method) =>
+          method.vtableOffset === offset && this.hasBaseAt(
+            cls.name,
+            owner,
+            (method.vtableBaseOffset ?? 0) - vptrMemory.offset,
+            byName,
+          )
+        )
+      );
     }
     const names = new Set(candidates.map((method) => method.name));
     if (names.size !== 1) return undefined;
@@ -435,6 +484,7 @@ export class CallSiteAnalyzer {
     if (args.length === 0) return undefined;
     return {
       receiver: args[0],
+      arity,
       fact: {
         owner: owner || candidates[0]?.owner,
         method: candidates[0].name,
@@ -464,19 +514,26 @@ export class CallSiteAnalyzer {
     return undefined;
   }
 
-  private derivesFrom(
+  private hasBaseAt(
     className: string,
     baseName: string,
-    classes: ReturnType<NonNullable<Radare2Interface["getClassFacts"]>>,
-    visited: Set<string>,
+    offset: number,
+    classes: ReadonlyMap<string, CPlusPlusClassFact>,
   ): boolean {
-    if (visited.has(className)) return false;
-    visited.add(className);
-    const cls = classes.find((candidate) => candidate.name === className);
-    return !!cls?.bases.some((base) =>
-      base.name === baseName ||
-      this.derivesFrom(base.name, baseName, classes, visited)
-    );
+    const pending = [{ name: className, offset }];
+    const visited = new Set<string>();
+    while (pending.length && visited.size < 256) {
+      const current = pending.pop()!;
+      if (!Number.isSafeInteger(current.offset) || current.offset < 0) continue;
+      if (current.name === baseName && current.offset === 0) return true;
+      const key = current.name + "@" + current.offset;
+      if (visited.has(key)) continue;
+      visited.add(key);
+      for (const base of classes.get(current.name)?.bases ?? []) {
+        pending.push({ name: base.name, offset: current.offset - base.offset });
+      }
+    }
+    return false;
   }
 
   recoverCallArgs(callInst: IRInstruction): RecoveredArgs {

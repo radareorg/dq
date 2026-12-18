@@ -940,7 +940,7 @@ const cPlusPlusR2 = {
     {
       name: "Rectangle",
       fields: [],
-      bases: [{ name: "Shape", offset: 0 }],
+      bases: [{ name: "Shape", offset: 0 }, { name: "Tagged", offset: 16 }],
       vtables: [{ addr: 0x8100, offset: 0 }],
       methods: [
         {
@@ -1001,6 +1001,21 @@ assert(
   "virtual calls retain the recovered source receiver",
   virtualFact.returnValue?.receiver instanceof VarRefExpr &&
     virtualFact.returnValue.receiver.name === "shape",
+);
+
+const secondary = analyzer(
+  [vptrLoad, virtualSlotLoad, call(0x5008, "x8")],
+  undefined,
+  cPlusPlusR2,
+  undefined,
+  [
+    { name: "tagged", type: { name: "Tagged const&" }, storage: "x0" },
+    { name: "id", type: { name: "int" }, storage: "x1" },
+  ],
+).analyze().get(0x5008);
+assert(
+  "a secondary interface uses its own subobject's table at the same slot",
+  secondary?.returnValue?.cPlusPlusVirtualCall?.method === "tag",
 );
 
 // The allocation result is spilled and stored through before the next call
