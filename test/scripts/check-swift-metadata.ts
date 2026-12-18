@@ -36,6 +36,19 @@ struct Narrow {
 struct Ticket: Identifiable { let id: UInt32 }
 struct Code: RawRepresentable { let rawValue: Int32 }
 struct Measurement: Identifiable { let id: Float }
+struct Samples: Identifiable { let id: [Int16] }
+struct Note: Identifiable { let tag: UInt8; let id: String? }
+struct Span: Collection {
+    let startIndex: Int
+    let endIndex: Int
+    func index(after i: Int) -> Int { i &+ 1 }
+    subscript(position: Int) -> UInt8 { UInt8(truncatingIfNeeded: position) }
+}
+struct Stream: IteratorProtocol {
+    let tag: UInt8
+    let item: Int16?
+    mutating func next() -> Int16? { item }
+}
 `;
 const hierarchy = `
 class Base {
@@ -49,6 +62,7 @@ class Child: Base {
 const program = model + hierarchy + `
 extension Narrow: Identifiable { var id: Int16 { value } }
 print(Narrow.self, Ticket.self, Code.self, Measurement.self)
+print(Span.self, Stream.self, Samples.self, Note.self)
 class Forwarding: Base {
     @inline(never) override func value(_ x: Int) -> Int { super.value(x &+ 1) }
 }
@@ -78,6 +92,11 @@ try {
   const ticket = address(/TicketV.*2id2IDQzvgTW$/);
   const code = address(/CodeV.*8rawValue.*QzvgTW$/);
   const measurement = address(/MeasurementV.*2id2IDQzvgTW$/);
+  const samples = address(/SamplesV.*2id2IDQzvgTW$/);
+  const note = address(/NoteV.*2id2IDQzvgTW$/);
+  const start = address(/SpanV.*10startIndex.*QzvgTW$/);
+  const end = address(/SpanV.*8endIndex.*QzvgTW$/);
+  const stream = address(/StreamV.*4next7ElementQzSgyFTW$/);
   run("strip", "-o", "stripped", "layout");
   function decompile(file: string, apply: boolean, ...targets: string[]) {
     return run(
@@ -113,6 +132,11 @@ try {
       ticket,
       code,
       measurement,
+      samples,
+      note,
+      start,
+      end,
+      stream,
     );
     const slot = output.match(/Vtable Cases\.Base\[(\d+)\]/)?.[1];
     if (
@@ -129,14 +153,14 @@ try {
     }
     const bodies = [model, hierarchy, virtual];
     function stored(owner: string, type: string, field: string) {
-      const match = output.match(
-        new RegExp(
-          "^func (func_[a-f0-9]+)\\(_ value: Cases\\." + owner +
-            "\\) -> " + type + " \\{\\n[^}]+\\}",
-          "m",
-        ),
+      const matches = [...output.matchAll(
+        /^func (func_[a-f0-9]+)\(_ value: Cases\.(\w+)\) -> ([^\n{]+) \{\n([^}]+)\}/gm,
+      )].filter((m) =>
+        m[2] === owner && m[3] === type &&
+        m[4].trim() === "return value." + field
       );
-      if (!match?.[0].includes("return value." + field)) throw Error(output);
+      if (matches.length !== 1) throw Error(output);
+      const [match] = matches;
       bodies.push(match[0]);
       return match[1];
     }
@@ -144,6 +168,11 @@ try {
     const unsigned = stored("Ticket", "UInt32", "id");
     const raw = stored("Code", "Int32", "rawValue");
     const float = stored("Measurement", "Float", "id");
+    const array = stored("Samples", "[Int16]", "id");
+    const optional = stored("Note", "String?", "id");
+    const lower = stored("Span", "Int", "startIndex");
+    const upper = stored("Span", "Int", "endIndex");
+    const next = stored("Stream", "Int16?", "item");
     const padded = output.match(/^extension Cases\.Narrow \{[^}]+\}\s*\}/m);
     if (
       !padded?.[0].includes("var id: Int16") ||
@@ -176,6 +205,20 @@ for n in [Int16.min, -7, 0, Int16.max] {
 for bits in [UInt32(0), 0x80000000, 0x7f800000, 0x7fc00042] {
     let sample = Measurement(id: Float(bitPattern: bits))
     precondition(${float}(sample).bitPattern == bits)
+}
+for range in [0..<0, -2..<3, 10..<11] {
+    let span = Span(startIndex: range.lowerBound, endIndex: range.upperBound)
+    precondition(${lower}(span) == span.startIndex && ${upper}(span) == span.endIndex)
+}
+for item in [nil, Int16.min, 0, Int16.max] {
+    var stream = Stream(tag: 9, item: item)
+    precondition(${next}(stream) == stream.next())
+}
+for text in [nil, "", "🦊", String(repeating: "text", count: 40)] {
+    precondition(${optional}(Note(tag: 11, id: text)) == text)
+}
+for values: [Int16] in [[], [0], [.min, 42, .max]] {
+    precondition(${array}(Samples(id: values)) == values)
 }
 `,
     );
