@@ -1,3 +1,4 @@
+import { dagPostdominators } from "./Postdominators.ts";
 import type {
   FunctionVariableInfo,
   VariableReference,
@@ -219,10 +220,9 @@ export function buildSwitchFacts(
       caseTargets,
       switchOp.defaultAddr,
     );
-    const joinBlock = findCommonSwitchJoin(
-      Array.from(caseBlocks.values()),
-      blocks,
-    );
+    const arms = new Set(caseBlocks.values());
+    if (defaultBlock) arms.add(defaultBlock);
+    const joinBlock = findCommonSwitchJoin(block, [...arms], irf.basicBlocks);
     if (
       !joinBlock && !hasTerminalSwitchExits(caseBlocks, blocks, defaultBlock)
     ) {
@@ -314,28 +314,48 @@ function mandatoryLoopFactsMissing(loop: LoopInfo): string[] {
 }
 
 function findCommonSwitchJoin(
-  caseBlocks: IRBasicBlock[],
-  blocks: IRBasicBlock[],
+  dispatch: IRBasicBlock,
+  arms: IRBasicBlock[],
+  blocks: ReadonlyMap<number, IRBasicBlock>,
 ): IRBasicBlock | undefined {
-  const counts = new Map<IRBasicBlock, number>();
-  const byAddr = new Map(blocks.map((b) => [b.addr, b]));
+  const edges = (block: IRBasicBlock): IRBasicBlock[] => {
+    if (block === dispatch) return arms;
+    const targets = [...block.successors];
+    const addr = terminalJumpTarget(block);
+    const jump = addr !== undefined ? blocks.get(addr) : undefined;
+    if (jump && !block.successors.has(jump)) targets.push(jump);
+    return targets;
+  };
+  const post = dagPostdominators(dispatch, edges);
+  if (post) return post.get(dispatch)?.[1];
 
-  for (const block of caseBlocks) {
-    for (const succ of block.successors) {
-      counts.set(succ, (counts.get(succ) || 0) + 1);
-    }
-    const jumpTarget = terminalJumpTarget(block);
-    const jumpBlock = jumpTarget !== undefined
-      ? byAddr.get(jumpTarget)
-      : undefined;
-    if (jumpBlock && !block.successors.has(jumpBlock)) {
-      counts.set(jumpBlock, (counts.get(jumpBlock) || 0) + 1);
+  // Even if a loop follows the switch, a direct join can be proved locally.
+  const paths = arms.map(edges);
+  const direct = paths.find((path) => path.length === 1)?.[0];
+  if (
+    direct &&
+    arms.every((arm, i) =>
+      arm === direct || paths[i].length === 1 && paths[i][0] === direct
+    )
+  ) return direct;
+
+  // Large dispatch loops retain explicit side exits. Only consider a
+  // repeated backward target if it can actually reach the dispatch.
+  const counts = new Map<IRBasicBlock, number>();
+  for (const path of paths) {
+    for (const target of path) {
+      if (target.addr <= dispatch.addr) {
+        counts.set(target, (counts.get(target) ?? 0) + 1);
+      }
     }
   }
-
-  return Array.from(counts.entries())
-    .filter(([, count]) => count >= 2)
-    .sort((a, b) => b[1] - a[1] || a[0].addr - b[0].addr)[0]?.[0];
+  if (!counts.size) return;
+  const incoming = new Set([dispatch]);
+  for (const block of incoming) {
+    for (const pred of block.predecessors) incoming.add(pred);
+  }
+  return [...counts].filter(([b, n]) => n >= 2 && incoming.has(b))
+    .sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
 function hasTerminalSwitchExits(

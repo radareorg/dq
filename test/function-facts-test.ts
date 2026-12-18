@@ -169,6 +169,34 @@ assert(
 );
 
 {
+  // A and B run extra work. The default bypasses it. Moving that work
+  // across the other case entries must not change who executes it.
+  for (const extra of [0x110, 0x150]) {
+    const fn = new IRFunction("shared_tail", 0x100);
+    const dispatch = fn.createBlock(0x100);
+    dispatch.addInstruction(switchBlock.instructions[0]);
+    dispatch.switchOp = switchBlock.switchOp;
+    for (const addr of [0x120, 0x130, 0x140, extra, 0x200]) {
+      fn.createBlock(addr);
+    }
+    fn.addEdge(0x120, extra);
+    fn.addEdge(0x130, extra);
+    fn.addEdge(extra, 0x200);
+    fn.addEdge(0x140, 0x200);
+    const [fact] = buildFunctionFacts(fn).switches;
+    assert(
+      "the default bypasses the shared case tail at " + extra.toString(16),
+      fact?.joinBlock?.addr === 0x200,
+    );
+    fn.addEdge(0x120, 0x140);
+    assert(
+      "a conditional path bypassing the tail also counts",
+      buildFunctionFacts(fn).switches[0]?.joinBlock?.addr === 0x200,
+    );
+  }
+}
+
+{
   // cmp rdi, 2; ja default; lea rax, table; movsxd rcx, [rax+rdi*4];
   // add rcx, rax; jmp rcx. The zero case jumps straight to the shared tail.
   const fn = new IRFunction("dispatch", 0x80, TypeInfo.integer(32));

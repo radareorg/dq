@@ -1,3 +1,4 @@
+import { dagPostdominators } from "../analysis/Postdominators.ts";
 import { negateExpression } from "../ast/Condition.ts";
 import {
   AstNode,
@@ -113,25 +114,8 @@ type Graph = Map<number, Region>;
 // Emit a DAG after cutting the back edges. The first common postdominator
 // belongs after the if, even when it is at a lower address than either arm.
 function emit(graph: Graph, entry: number): AstNode[] | undefined {
-  const post = new Map<number, number[]>();
-  const active = new Set<number>();
-  function visit(id: number): number[] | undefined {
-    if (post.has(id)) return post.get(id);
-    const r = graph.get(id);
-    if (!r || active.has(id)) return;
-    active.add(id);
-    let common: number[] | undefined;
-    for (const edge of r.edges) {
-      const path = visit(edge);
-      if (!path) return;
-      common = common?.filter((x) => path.includes(x)) ?? path;
-    }
-    active.delete(id);
-    const path = [id, ...(common ?? [])];
-    post.set(id, path);
-    return path;
-  }
-  if (!visit(entry)) return;
+  const post = dagPostdominators(entry, (id) => graph.get(id)?.edges);
+  if (!post) return;
   // Bound duplication when early returns split a shared tail.
   let budget = post.size * 2;
   function sequence(
@@ -147,7 +131,7 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
         id = r.edges[0];
         continue;
       }
-      const join = post.get(id)![1];
+      const join = post?.get(id)?.[1];
       const yes = sequence(r.edges[0], join);
       const no = sequence(r.edges[1], join);
       if (!yes || !no) return;
