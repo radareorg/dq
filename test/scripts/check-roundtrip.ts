@@ -570,6 +570,40 @@ if (languages.includes("swift")) {
         },
       );
     }
+    // Keep the side-effecting callees in a separate compilation unit so
+    // both dense tables and sparse trees survive optimization.
+    const dispatch = `${out}/swift-dispatch-original`;
+    const dispatchDriver = `${sources}/dispatch/main.swift`;
+    await run(swiftc, [
+      ...swiftFlags,
+      "-O",
+      "-module-name",
+      "Cases",
+      `${sources}/dispatch/dispatch.swift`,
+      dispatchDriver,
+      "-o",
+      dispatch,
+    ]);
+    await roundtrip(
+      "swift-dispatch",
+      dispatch,
+      await nativeRuns(dispatch, [[]]),
+      {
+        language: "swift",
+        driver: [dispatchDriver],
+        targets: await addresses(dispatch, [
+          "$s5Cases5denseyS2i_SitF",
+          "$s5Cases6sparseyS2i_SitF",
+        ]),
+      },
+    );
+    const switches = await Deno.readTextFile(`${out}/swift-dispatch.swift`);
+    if (
+      switches.match(/\bswitch /g)?.length !== 2 ||
+      !switches.includes("case 0, 3:") || !switches.includes("case 1, 200:")
+    ) {
+      throw Error("missing dense or sparse Swift switch");
+    }
     const pairs = `${out}/swift-optional-original`;
     const pairDriver = `${sources}/optional/main.swift`;
     const joins = `${out}/swift-optional-joins.o`;
