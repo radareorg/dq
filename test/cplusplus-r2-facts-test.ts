@@ -183,6 +183,12 @@ const commands: string[] = [];
           demname: "util::typed(int)",
         },
         {
+          vaddr: 0x1800,
+          name: "imp._ZNSt3__113basic_istreamIcNS_11char_traitsIcEEErsERi",
+          demname:
+            "std::__1::basic_istream<char, std::__1::char_traits<char> >::operator>>(int&)",
+        },
+        {
           vaddr: 0x1600,
           classname: "Point",
           rawname: "__ZN5PointaSERKS_",
@@ -265,6 +271,15 @@ assert(
   client.findCPlusPlusFunction("sym.Point::operator==")?.addr === 0x1610 &&
     client.findCPlusPlusFunction("Point::operator=")?.addr === 0x1600 &&
     client.findCPlusPlusFunction("Point::operator!=") === undefined,
+);
+const input =
+  "std::__1::basic_istream<char, std::__1::char_traits<char> >::operator>>";
+const extraction = client.getCallableSignature(input, 0x1800);
+assert(
+  "stream extraction retains this and the output reference without passing >> to r2",
+  extraction.args.length === 2 && extraction.args[0].name === "this" &&
+    extraction.args[1].type === "int&" &&
+    !commands.some((command) => command.includes(">>")),
 );
 const allocation = client.getCPlusPlusFunctionAt(0x1400);
 assert(

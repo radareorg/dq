@@ -1316,7 +1316,8 @@ export class CallSiteAnalyzer {
    * that never assigns it carries the entry value instead, which no
    * statement spells (`if (!init) { x21 = x0; f(); x0 = x21; } g(x0)`).
    * When reaching definitions prove every path delivers the entry value,
-   * pass the parameter living there.
+   * pass that parameter. Full-width copies to a different argument slot
+   * also carry the entry value, even if a later call reuses that slot.
    */
   private resolveJoinedEntryArguments(
     found: Map<string, any>,
@@ -1332,9 +1333,14 @@ export class CallSiteAnalyzer {
         !recovery.sameRegister(arg.name, register)
       ) continue;
       const value = this.snapshotRegisterValue(snapshot.regs, register);
+      if (!(value instanceof RegisterExpression) || !value.register.entry) {
+        continue;
+      }
+      const width = recovery.archModel().registerBitWidth(register);
       if (
-        !(value instanceof RegisterExpression) || !value.register.entry ||
-        !recovery.sameRegister(value.register.name, register)
+        !recovery.sameRegister(value.register.name, register) &&
+        (!width ||
+          recovery.archModel().registerBitWidth(value.register.name) !== width)
       ) continue;
       const mapped = this.mapArgExpr(value);
       if (

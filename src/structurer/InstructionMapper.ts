@@ -2540,7 +2540,10 @@ export class InstructionMapper {
     }
     return call.doesNotReturn ||
         inst.objcDispatch?.signature?.result.name === "void" ||
-        (inst.forwardsEntryArguments && this.ctx.currentFunctionReturnsVoid)
+        (this.ctx.currentFunctionReturnsVoid && (inst.forwardsEntryArguments ||
+          (call.targetAddr !== undefined &&
+            /^(?:cpp|c\+\+|cxx)$/i.test(this.ctx.r2?.getBinLang?.() ?? "") &&
+            this.ctx.r2?.getCPlusPlusFunctionAt?.(call.targetAddr))))
       ? new ExprStmtNode(range, call)
       : new ReturnNode(range, call);
   }

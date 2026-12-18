@@ -36,6 +36,11 @@ import {
   cPlusPlusIdentifier,
   cPlusPlusQualifiedName,
 } from "../semantics/CPlusPlusTypes.ts";
+import {
+  standardStream,
+  streamOperator,
+  streamTypeName,
+} from "../semantics/CPlusPlusStreams.ts";
 import { CCodeGenerator } from "./CCodeGenerator.ts";
 import { cFunctionAttributes } from "./FunctionAttributes.ts";
 
@@ -60,6 +65,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       "#include <cstdlib>",
       "#include <cstdio>",
       "#include <cstring>",
+      "#include <iostream>",
     ].join("\n");
   }
 
@@ -122,8 +128,10 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
 
     const params = sourceParameters.map((parameter, index) => {
       const name = cPlusPlusIdentifier(parameter.name || `arg${index + 1}`);
-      const type = this.currentFunction?.parameterTypes[index] ||
-        this.sourceType(parameter.type?.name);
+      const type = streamTypeName(
+        this.currentFunction?.parameterTypes[index] ||
+          this.sourceType(parameter.type?.name),
+      );
       this.aliases.set(parameter.name, name);
       // Entry-value reads already carry parameter names in the AST. ABI
       // registers can be reused later and must retain their own names.
@@ -139,9 +147,9 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     const name = method
       ? cPlusPlusQualifiedName(method.qualifiedName)
       : this.cIdentifier(fn.name);
-    const declaredReturn = this.sourceType(
+    const declaredReturn = streamTypeName(this.sourceType(
       method?.returnType ?? sig.returnType?.name,
-    );
+    ));
     const inferredReturn = !method?.isConstructor && !method?.isDestructor &&
         declaredReturn === "void"
       ? this.inferredValueReturnType(fn.body)
@@ -398,6 +406,18 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
 
     const method = this.resolve(call.targetAddr, call.func);
     if (method) {
+      const op = streamOperator(method, call.args);
+      if (op) {
+        const [left, right] = call.args;
+        const stream = standardStream(left) ??
+          this.generateExpression(left, indentLevel);
+        const value = this.streamOperand(
+          right,
+          method.parameterTypes.at(-1),
+          indentLevel,
+        );
+        return `${stream} ${op} ${value}`;
+      }
       const instance = !!method.owner && !method.isStatic &&
         call.args.length > method.parameterTypes.length;
       const receiver = instance ? call.args[0] : undefined;
@@ -465,6 +485,33 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       return `${cPlusPlusQualifiedName(method.qualifiedName)}(${args})`;
     }
     return super.generateCallExpression(call, indentLevel);
+  }
+
+  private streamOperand(
+    node: ExprNode,
+    type: string | undefined,
+    indent: number,
+  ): string {
+    if (node instanceof UnaryExpr && node.op === UnaryOperator.AddressOf) {
+      if (type?.endsWith("&")) {
+        return this.generateExpression(node.operand, indent);
+      }
+      if (type?.includes("(*)") && node.operand instanceof VarRefExpr) {
+        const method = this.resolve(node.address?.absolute, node.operand.name);
+        const manipulator =
+          /^std::(?:__\w+::)?(endl|ends|flush|ws|hex|oct|dec|boolalpha|noboolalpha)(?:<.+>)?$/
+            .exec(method?.qualifiedName ?? "");
+        if (manipulator) return "std::" + manipulator[1];
+      }
+    }
+    if (
+      type === "char" && node instanceof ConstExpr &&
+      typeof node.value !== "string"
+    ) {
+      return `static_cast<char>(${this.generateExpression(node, indent)})`;
+    }
+    const value = this.generateExpression(node, indent);
+    return node instanceof CallExpr ? `(${value})` : value;
   }
 
   private generateTry(node: TryNode, indentLevel: number): string {

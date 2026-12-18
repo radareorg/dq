@@ -102,6 +102,7 @@ import {
   csharpTakesOneGeneralRegister,
   parseCSharpMethodSignature,
 } from "../semantics/CSharpTypes.ts";
+import { streamMemberOwner } from "../semantics/CPlusPlusStreams.ts";
 import {
   CPlusPlusClassFact,
   CPlusPlusFunctionFact,
@@ -1902,7 +1903,8 @@ export class Radare2Client implements Radare2Interface {
     // A non-const method can lack a classname when no RTTI, constructors or
     // qualified siblings identify the class. A scope alone could also be a
     // namespace. Only infer a receiver from a complete extra register slot.
-    let owner = method.owner;
+    const stream = streamMemberOwner(method);
+    let owner = method.owner ?? stream;
     if (
       !owner && !method.isStatic && !signature?.ret &&
       !signature?.reflowExactSignature && /^_+ZN/.test(method.rawName ?? "") &&
@@ -1925,7 +1927,8 @@ export class Radare2Client implements Radare2Interface {
       owner = /^([\w:]+)::\w+$/.exec(method.qualifiedName)?.[1];
     }
     const instance = !!owner && !method.isStatic &&
-      (method.isConstructor || method.isDestructor || method.isConst ||
+      (!!stream || method.isConstructor || method.isDestructor ||
+        method.isConst ||
         method.isVirtual || oldArgs.length > method.parameterTypes.length);
     const args: SignatureArgument[] = [];
     let slot = 0;
@@ -3146,8 +3149,14 @@ export class Radare2Client implements Radare2Interface {
     const key = address === undefined ? name : `${address}:${name}`;
     if (cache.has(key)) return cache.get(key);
 
-    this.log.info(`Fetching callable signature: afcfj ${name}`);
-    const out = this.cmdJson(`afcfj ${name}`);
+    // A demangled template or operator is not a command token. In
+    // particular, >> redirects the entire pending pdql output.
+    const query = /^[\w.:]+$/.test(name)
+      ? `afcfj ${name}`
+      : address !== undefined && isAddress(address)
+      ? `afcfj @ 0x${address.toString(16)}`
+      : undefined;
+    const out = query ? this.cmdJson(query) : undefined;
     let result = Array.isArray(out) && out.length > 0 && out[0] &&
         typeof out[0] === "object"
       ? out[0]
@@ -3161,6 +3170,7 @@ export class Radare2Client implements Radare2Interface {
       if (
         cpp && (!cpp.owner || cpp.isStatic || cpp.isConstructor ||
           cpp.isDestructor || cpp.isConst || cpp.isVirtual ||
+          streamMemberOwner(cpp) ||
           (result?.args?.length ?? 0) > cpp.parameterTypes.length)
       ) {
         const signature = this.overlayCPlusPlusFunctionSignature(cpp.addr, {

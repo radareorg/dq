@@ -27,6 +27,7 @@ import {
   parseCPlusPlusSignature,
   splitCPlusPlusParameters,
 } from "../src/semantics/CPlusPlusTypes.ts";
+import { streamOperator } from "../src/semantics/CPlusPlusStreams.ts";
 import { Config } from "../src/utils/Config.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -134,6 +135,24 @@ function method(
     isStatic: flags.includes("static"),
     isVirtual: flags.includes("virtual"),
   };
+}
+
+{
+  const args = [new VarRefExpr(range, "out"), new ConstExpr(range, "text")];
+  const counted = method(
+    0,
+    "std::__1::__put_character_sequence<char>(std::ostream&, char const*, unsigned long)",
+  );
+  assert(
+    "only full counted literals become stream insertions",
+    streamOperator(counted, [...args, new ConstExpr(range, 4)]) === "<<" &&
+      !streamOperator(counted, [...args, new ConstExpr(range, 2)]),
+  );
+  assert(
+    "unrelated shifts and custom streams are not standard insertions",
+    !streamOperator(method(0, "Bits::operator<<(int)"), args) &&
+      !streamOperator(method(0, "other::operator<<(std::ostream&, int)"), args),
+  );
 }
 
 const facts = [

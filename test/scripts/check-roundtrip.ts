@@ -457,6 +457,37 @@ for (const language of ["c", "swift"] as const) {
   });
 }
 if (languages.includes("cpp")) {
+  if (host === "darwin-arm64") {
+    const original = `${out}/cpp-streams-original`;
+    const driver = `${sources}/streams-main.cpp`;
+    await run(cxx, [
+      "-std=c++17",
+      "-O0",
+      "-g",
+      `${sources}/streams.cpp`,
+      driver,
+      "-o",
+      original,
+    ]);
+    const targets = await addresses(original, [
+      "_Z4emitRNSt3__113basic_ostreamIcNS_11char_traitsIcEEEEi",
+      "_Z6formatRNSt3__113basic_ostreamIcNS_11char_traitsIcEEEEi",
+      "_Z7extractRNSt3__113basic_istreamIcNS_11char_traitsIcEEEERiS5_",
+      "_Z6reporti",
+    ]);
+    const runs = await nativeRuns(original, [
+      [],
+      ["0 0"],
+      ["-2147483648 2147483647"],
+      ["64 bad"],
+      [""],
+    ]);
+    await roundtrip("cpp-streams", original, runs, {
+      language: "cpp",
+      targets,
+      driver: [driver],
+    });
+  }
   for (const name of ["hello", "overloads", "counter"]) {
     const original = `${out}/cpp-${name}-original`;
     const methods = name === "counter";
