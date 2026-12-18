@@ -53,10 +53,11 @@ functions with a driver. A standalone crate still needs the work below.
 
 # 1. Recover reliable source facts and calling conventions
 
-  - Follow DW_AT_abstract_origin and DW_AT_specification in radare2 across
-    declarations and inlined instances. Retain the origin, ranges, concrete
-    overrides and location lists. Resolve split debug files and relocated
-    addresses. Compare afij, afsj, tfj, agfj and actual call sites.
+  - radare2 follows DW_AT_abstract_origin and DW_AT_specification for Rust
+    subprogram attributes, with concrete flags taking precedence. Extend
+    this to inlined call sites, ranges and location lists. Resolve split
+    debug files and relocated addresses. Compare afij, afsj, tfj, agfj
+    and actual call sites.
   - Keep accessibility, linkage, declared inline, actual inlining, noreturn
     and DW_CC_nocall separate. Check the rust object in afij. External linkage
     alone cannot prove pub, pub(crate), pub(super), pub(in path), no_mangle,
