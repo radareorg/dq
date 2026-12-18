@@ -69,6 +69,22 @@ assert(
     r2SwitchBlock.switchOp?.tableCount === 2,
 );
 
+for (
+  const opcode of [
+    "ldr x2, [sp, 16]",
+    "ldr x2, [x3]",
+    "ldr x2, [x3, x1, lsl 3]",
+  ]
+) {
+  const cfg = structuredClone(r2SwitchCfg);
+  cfg.blocks[0].ops[0] = { addr: 0x100, size: 4, opcode };
+  const sw = new SwitchRecoveryPass().recover(cfg).blocks[0].switchOp;
+  assert(
+    "check indexed loads without mistaking spills for tables " + opcode,
+    sw?.confidence === (opcode.includes("lsl") ? "low" : "high"),
+  );
+}
+
 const arm64Cfg: FunctionCFG = {
   blocks: [
     {
@@ -162,6 +178,34 @@ assert(
   "arm64 jump table carries default address",
   arm64SwitchBlock.switchOp?.defaultAddr === 0x200,
 );
+
+// A page address can feed a distinct register holding the table pointer.
+// The original page remains available to other users.
+for (const clobber of [false, true]) {
+  const cfg = structuredClone(arm64Cfg);
+  const table = cfg.blocks[1];
+  const prefix = [
+    { opcode: "adrp x11, 0x4000" },
+    ...(clobber ? [{ opcode: "mov w11, 0" }] : []),
+    { opcode: "add x10, x11, 0x500" },
+  ];
+  const ops = [...prefix, ...table.ops.slice(1)];
+  table.ops = ops.map((op, i) => ({
+    ...op,
+    addr: table.addr + i * 4,
+    size: 4,
+  }));
+  table.size = ops.length * 4;
+  const result = new SwitchRecoveryPass({
+    readHex: (at) => at === 0x4500 ? "000102" : "",
+  }).recover(cfg);
+  const sw = result.blocks.find((b) => b.addr === table.addr)?.switchOp;
+  assert(
+    "split table address with clobber " + clobber,
+    clobber ? !sw : sw?.tableAddr === 0x4500 &&
+      sw.checkedIndex?.setup.join() === [0x114, 0x118, 0x11c, 0x120].join(),
+  );
+}
 
 for (const opcode of ["mov w19, 40", "mov w0, 40", "mov w10, 40", "bl 0x880"]) {
   const cfg = structuredClone(arm64Cfg);

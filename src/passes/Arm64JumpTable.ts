@@ -25,6 +25,17 @@ function immediate(op: InstructionInfo, i: number) {
   return token.length === i + 1 ? Number(token[i]) : NaN;
 }
 
+// A plain LDR is also used for spills and pointer loads. Only an indexed
+// memory operand is evidence for rechecking a reported doubleword table.
+export function arm64TableLoad(load: InstructionInfo): boolean {
+  const kind = extractMnemonic(load);
+  if (kind !== "ldr") return ["ldrb", "ldrh", "ldrsw"].includes(kind);
+  const mem = load.opex?.operands?.[1];
+  return mem
+    ? mem.type === "mem" && !!mem.index
+    : /\[x\d+,\s*[wx]\d+\b/.test(text(load));
+}
+
 function indexedLoad(load: InstructionInfo) {
   const mem = load.opex?.operands?.[1];
   if (mem) {
@@ -186,8 +197,10 @@ export function arm64JumpTable(
     let address: number;
     if (mnemonic === "adr" || mnemonic === "adrp") {
       address = op.ptr ?? immediate(op, 1);
-    } else if (mnemonic === "add" && reg(op, 1) === dst && values.has(dst)) {
-      address = values.get(dst)! + immediate(op, 2);
+    } else if (mnemonic === "add") {
+      const src = reg(op, 1);
+      if (!src || !values.has(src)) return;
+      address = values.get(src)! + immediate(op, 2);
     } else return;
     if (!Number.isSafeInteger(address) || address < 0) return;
     values.set(dst, address);

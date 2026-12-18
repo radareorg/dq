@@ -1,4 +1,4 @@
-import { arm64JumpTable } from "./Arm64JumpTable.ts";
+import { arm64JumpTable, arm64TableLoad } from "./Arm64JumpTable.ts";
 import {
   BasicBlockInfo,
   CFGProvenance,
@@ -75,9 +75,7 @@ export class SwitchRecoveryPass {
               detected.tableCount !== detected.cases.length;
           if (
             extractMnemonic(block.ops.at(-1)) === "br" &&
-            block.ops.some((op) =>
-              ["ldrb", "ldrh", "ldrsw", "ldr"].includes(extractMnemonic(op))
-            )
+            block.ops.some(arm64TableLoad)
           ) {
             const table = arm64JumpTable(block, blocks, this.source);
             // Keep the reported targets available to the fallback. Only
