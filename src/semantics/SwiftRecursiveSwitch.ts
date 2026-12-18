@@ -153,10 +153,19 @@ export function traceSwiftBox(
       const [a, b, c] = i.operands;
       const name = i.mnemonic ?? "";
       if (i === last && (i.isReturn() || i.isJump())) {
+        if (i.isJump()) {
+          const target = i.operands.at(-1);
+          if (
+            !(target instanceof IRConstant) || Number(target.value) !== i.jump
+          ) return;
+        }
         const successor = (addr?: number) =>
           [...block.successors].find((b) => b.addr === addr);
         if (i.opcode === IROpcode.CJmp) {
-          if (restoring || block.successors.size !== 2 || i.jump === i.fail) {
+          if (
+            restoring || block.successors.size !== 2 || i.jump === i.fail ||
+            i.fail !== i.endAddr
+          ) {
             return;
           }
           let take: boolean | undefined;
@@ -214,6 +223,7 @@ export function traceSwiftBox(
         limit = undefined;
         if (
           !frame.saved.has("lr") || i.conditionalCall ||
+          i.fail !== undefined && i.fail !== i.endAddr ||
           i.callTargetAddr === undefined ||
           i.jump !== undefined && i.jump !== i.callTargetAddr ||
           !(a instanceof IRConstant) ||
