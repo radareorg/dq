@@ -731,6 +731,38 @@ if (languages.includes("swift")) {
         "lost unresolved Swift dispatch or its payload return\n" + code,
       );
     }
+    const strings = `${out}/swift-strings-original`;
+    const stringDriver = `${sources}/strings/main.swift`;
+    await run(swiftc, [
+      ...swiftFlags,
+      "-O",
+      "-DORIGINAL",
+      "-module-name",
+      "Cases",
+      `${sources}/strings/strings.swift`,
+      stringDriver,
+      "-o",
+      strings,
+    ]);
+    await roundtrip("swift-strings", strings, await nativeRuns(strings, [[]]), {
+      language: "swift",
+      driver: [stringDriver],
+      targets: await addresses(strings, [
+        "$s5Cases3KeyO8rawValueACSgSS_tcfC",
+        "$s5Cases4rankySiSSF",
+        "$s5Cases4tinyySiSSF",
+        "$s5Cases4wordySiSSF",
+        "$s5Cases5parseyAA3KeyOSgSSF",
+        "$s5Cases6lookupySiSSF",
+        "$s5Cases7collideySiSSF",
+      ]),
+    });
+    const keys = await Deno.readTextFile(`${out}/swift-strings.swift`);
+    if (
+      keys.match(/switch (input|rawValue) \{/g)?.length !== 7 ||
+      !keys.includes("init?(rawValue: String)") ||
+      keys.match(/default:\s+return nil/g)?.length !== 2
+    ) throw Error("missing Swift String switch or failable initializer");
     const pairs = `${out}/swift-optional-original`;
     const pairDriver = `${sources}/optional/main.swift`;
     const joins = `${out}/swift-optional-joins.o`;
