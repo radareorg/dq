@@ -52,7 +52,11 @@ for (const reverse of [false, true]) {
   } as any);
   context.beginInvocation();
   const client = new Radare2Client(context);
-  function render(addr: number, name = "sym.func." + addr.toString(16)) {
+  function render(
+    addr: number,
+    name = "sym.func." + addr.toString(16),
+    aliases: string[] = [],
+  ) {
     const fn = { addr, name, size: 4, callconv: "swift" };
     const ops = [{
       addr,
@@ -64,6 +68,8 @@ for (const reverse of [false, true]) {
     const host = {
       getRegisterProfile: () => profile,
       getClassFacts: () => client.getClassFacts(),
+      getMangledNames: () => aliases,
+      getMangledName: () => aliases[0],
       getFunctions: () => [fn],
       getFunctionCFG: () => ({ blocks: [{ addr, ops, succs: [] }] }),
       getCallConventionRegs: () => ({ args: ["x0"], ret: "x0", self: "x20" }),
@@ -85,6 +91,16 @@ for (const reverse of [false, true]) {
     !unique.includes("func func_1100(")
   ) throw Error(unique);
   const shared = render(0x1200);
+  const aliases = ["_$s1A4BaseC5valueyS2iF", "_$s1A5ChildC5valueyS2iF"];
+  const named = render(
+    0x1200,
+    "method.A.Base.func.1200",
+    reverse ? aliases.reverse() : aliases,
+  );
+  if (
+    named.includes("extension ") || !named.includes("func func_1200(") ||
+    !aliases.every((alias) => named.includes(alias))
+  ) throw Error(named);
   if (
     shared.includes("extension ") || !shared.includes("Vtable A.Base[12]") ||
     !shared.includes("Vtable A.Child[12] overrides A.Base")

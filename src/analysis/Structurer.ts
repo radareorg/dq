@@ -292,8 +292,11 @@ export class Structurer {
     const sig = this.buildFunctionSignature(irf, customFrame, swift);
     const facts = this.r2?.getClassFacts?.() ?? [];
     const methods = classMethodsAt(facts, irf.addr);
-    const selfFields = this.selfClassFieldsFor(irf.addr, facts, methods);
-    const unnamed = swift && !this.r2?.getMangledName?.(irf.addr);
+    const selfFields = irf.sharedSwiftMethod
+      ? undefined
+      : this.selfClassFieldsFor(irf.addr, facts, methods);
+    const unnamed = swift &&
+      (irf.sharedSwiftMethod || !this.r2?.getMangledName?.(irf.addr));
     const generatedName = /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(
       irf.name,
     );
@@ -306,11 +309,12 @@ export class Structurer {
       (generatedName ||
         vtable.some((m) =>
           m.flagName === irf.name &&
-          /^(?:func\.[a-f\d]+|\w+\.\d+)$/i.test(m.name)
+          (irf.sharedSwiftMethod ||
+            /^(?:func\.[a-f\d]+|\w+\.\d+)$/i.test(m.name))
         ));
     if (generatedMethod) {
       sig.name = "func_" + irf.addr.toString(16);
-      if (methods.length === 1 && vtable[0].isStatic && vtable[0].owner) {
+      if (!irf.sharedSwiftMethod && vtable[0].isStatic && vtable[0].owner) {
         sig.memberOf = vtable[0].owner;
         sig.name = sig.memberOf + "." + sig.name;
         sig.isStaticMember = true;
@@ -1211,7 +1215,9 @@ export class Structurer {
     // recovered args (a Swift String spans two registers, so a mismatch is
     // left alone rather than rendered wrong). Only for the Swift backend.
     if (swift) {
-      const mangled = this.r2?.getMangledName?.(irf.addr);
+      const mangled = irf.sharedSwiftMethod
+        ? undefined
+        : this.r2?.getMangledName?.(irf.addr);
       const decoded = decodeFunctionSignature(mangled);
       const typed = this.applySwiftSymbolSignature(sig, mangled, irf);
       if (typed) {

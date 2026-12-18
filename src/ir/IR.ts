@@ -583,6 +583,8 @@ export class IRFunction {
   summary?: FunctionSummary;
   callingConvention?: FunctionConvention & { name: string };
   receiver?: { name: string; storage: string; owner: string };
+  /** Multiple class slots or symbol aliases prevent selecting a Swift method. */
+  sharedSwiftMethod?: boolean;
   sourceRegisters?: ReadonlyMap<number, ReadonlyMap<string, ExprNode>>;
   goSignature?: GoSignature;
   /** Evidence about analysis boundaries or lifting that should reach the reader. */

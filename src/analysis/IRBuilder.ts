@@ -267,7 +267,13 @@ export class IRBuilder {
     // `isNight`), front-truncates long symbols and leaks specialization
     // suffixes; the mangled name carries the real entity path, so prefer it
     // whenever it demangles.
-    const mangled = this.r2.getMangledName?.(addr);
+    const methods = this.sourceLanguage === "swift"
+      ? classMethodsAt(this.r2.getClassFacts?.() ?? [], addr)
+      : [];
+    const sharedMethod = methods.some(({ method }) => method.swiftSlot) &&
+      (methods.length > 1 ||
+        (this.r2.getMangledNames?.(addr)?.length ?? 0) > 1);
+    const mangled = sharedMethod ? undefined : this.r2.getMangledName?.(addr);
     const swiftName = swiftNameFromMangled(mangled);
     const displayName = typeof signature?.reflowDisplayName === "string" &&
         signature.reflowDisplayName
@@ -281,6 +287,7 @@ export class IRBuilder {
       this.returnTypeFromR2(signature) ??
         (this.arch.isBpf() ? TypeInfo.integer(64, false) : undefined),
     );
+    if (sharedMethod) fn.sharedSwiftMethod = true;
     fn.javascriptVm = signature?.reflowJavaScriptVm;
     if (info.attributes) fn.attributes = info.attributes;
     fn.summary = this.r2.getFunctionSummary?.(addr);
@@ -523,10 +530,10 @@ export class IRBuilder {
     if (
       cc?.self && this.sourceLanguage === "swift" && !fn.attributes.interrupt
     ) {
-      const methods = classMethodsAt(this.r2.getClassFacts?.() ?? [], addr);
-      const owner = methods.length === 1 && !methods[0].method.isStatic
-        ? methods[0].cls.name
-        : undefined;
+      const owner =
+        !sharedMethod && methods.length === 1 && !methods[0].method.isStatic
+          ? methods[0].cls.name
+          : undefined;
       // Static members get their metatype, not an object, in that register.
       const swift = swiftSymbolInfo(mangled);
       const selfInRegister = !swift || !swift.isStatic;

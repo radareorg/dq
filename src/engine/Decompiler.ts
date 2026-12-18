@@ -238,7 +238,7 @@ function transformFunction(
   const resultRegister = lang === "swift"
     ? swiftIndirectResultRegister(arch)
     : undefined;
-  const swift = resultRegister &&
+  const swift = resultRegister && !irFn.sharedSwiftMethod &&
       r2Client.getFunctionSignature?.(irFn.addr)?.reflowExactSignature !== true
     ? swiftSymbolInfo(r2Client.getMangledName?.(irFn.addr))
     : undefined;
