@@ -13,7 +13,7 @@ function check(ok: unknown, what: string) {
 // Two adjacent 16-byte conformances. The second uses indirect references
 // to both descriptors. Their method witnesses share an implementation.
 const sections = [
-  { name: "0.__TEXT.__text", vaddr: 0x100, size: 0x80 },
+  { name: "0.__TEXT.__text", vaddr: 0x100, paddr: 0x100, size: 0x80 },
   { name: "1.__TEXT.__const", vaddr: 0x200, size: 0x20 },
   { name: "2.__TEXT.__swift5_proto", vaddr: 0x300, size: 8 },
   { name: "3.__TEXT.__constg_swiftt", vaddr: 0x400, size: 0x80 },
@@ -60,7 +60,11 @@ word(0x510, 0x100);
 word(0x518, 0x110);
 word(0x520, 0x210);
 word(0x530, 0x120);
+word(0x538, 0x110);
 word(0x53c, 0x80000000); // encoded, only the rebase identifies the method
+word(0x600, 0x400);
+word(0x604, 0x100000);
+word(0x608, 0x460);
 
 for (const reverse of [false, true]) {
   if (reverse) {
@@ -101,6 +105,17 @@ for (
   const saved = view.getInt32(at, true);
   word(at, value);
   check(!scan().slots.has(addr), "invalid metadata at " + at.toString(16));
+  word(at, saved);
+}
+for (
+  const [at, value] of [[0x538, 0x118], [0x53c, 0xc0000000], [0x600, 0x420]]
+) {
+  const saved = view.getInt32(at, true);
+  word(at, value);
+  check(
+    scan().slots.get(0x110)?.length === 1,
+    "stale or bound pointer at " + at,
+  );
   word(at, saved);
 }
 check(

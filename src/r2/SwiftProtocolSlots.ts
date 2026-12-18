@@ -13,6 +13,7 @@ export interface SwiftProtocolSlot {
 interface Section {
   name: string;
   vaddr: number;
+  paddr?: number;
   size: number;
 }
 
@@ -43,6 +44,9 @@ export function swiftProtocolSlots(
   ).map((s) => ({ ...s, name: s.name.replace(/^\d+\./, "") }));
   const code = ranges.find((s) => s.name === "__TEXT.__text");
   if (!code) return result;
+  const imageBase = code.paddr !== undefined
+    ? code.vaddr - code.paddr
+    : undefined;
   const descriptors = ranges.filter((s) =>
     /^__TEXT\.__(const|constg_swiftt)$/.test(s.name)
   );
@@ -78,8 +82,21 @@ export function swiftProtocolSlots(
   }
   function pointer(at: number, data: DataView, offset: number) {
     if (relocation(at)) return;
-    const target = rebase?.(at) ?? Number(data.getBigUint64(offset, true));
-    if (Number.isSafeInteger(target) && target > 0) return target;
+    const raw = data.getBigUint64(offset, true);
+    const target = rebase?.(at) ?? Number(raw);
+    if (!Number.isSafeInteger(target) || target <= 0) return;
+    if (raw === BigInt(target)) return target;
+    // The loader's rebase index can outlive a byte edit. Accept an encoded
+    // offset only if its current bits still agree with the loader target.
+    if (imageBase === undefined || !Number.isSafeInteger(imageBase)) return;
+    if (
+      (raw & 0x8007fff000000000n) === 0n &&
+      imageBase + Number(raw & 0xfffffffffn) === target
+    ) return target;
+    if (
+      (raw >> 62n) === 2n &&
+      imageBase + Number(raw & 0xffffffffn) === target
+    ) return target;
   }
   function descriptor(at: number, indirect: boolean) {
     if (!indirect) return at;
