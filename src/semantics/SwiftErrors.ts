@@ -159,7 +159,11 @@ function sourceCall(
   call.argumentStorage = storage;
   call.targetAddr = target;
   if (info.result !== "()") call.returnStorage = "x0";
-  if (info.throws) call.swiftError = { storage: "x21", mode: "try" };
+  if (info.throws) {
+    const error = op.swiftErrorResult;
+    if (error?.storage !== "x21" || error.type !== info.throwsType) return;
+    call.swiftError = { storage: error.storage, mode: "try" };
+  }
   return { info, call };
 }
 

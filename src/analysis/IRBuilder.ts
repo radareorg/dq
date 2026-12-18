@@ -96,7 +96,10 @@ import { foldIntegerBinary, foldIntegerUnary } from "../ir/ConstantFolding.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import { classMethodsAt, hasSwiftSlot } from "../semantics/CPlusPlusTypes.ts";
-import { swiftParameterParts } from "../semantics/SwiftABI.ts";
+import {
+  swiftCallErrorResult,
+  swiftParameterParts,
+} from "../semantics/SwiftABI.ts";
 import { swiftCallableType } from "../semantics/SwiftFunctionTypes.ts";
 import { rustScalarType } from "../semantics/RustTypes.ts";
 import { jniTypeInfo } from "../semantics/JNI.ts";
@@ -605,6 +608,9 @@ export class IRBuilder {
         // registers.  radare2 still provides the authoritative CALL xref, so
         // preserve its resolved callee separately from the display operands.
         this.attachCallTarget(inst, insInfo);
+        if (arm64 && this.sourceLanguage === "swift" && inst.isCall()) {
+          inst.swiftErrorResult = swiftCallErrorResult(inst, this.r2);
+        }
 
         // Dalvik: object, string and class references, 64-bit register
         // pairs and typed field access have no faithful ESIL. Rebuild those

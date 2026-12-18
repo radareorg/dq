@@ -1,6 +1,7 @@
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import { Structurer } from "../src/analysis/Structurer.ts";
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
+import { decompileFunction } from "../src/engine/Decompiler.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
 import type { AnalyzedSignature } from "../src/r2/RadareInterface.ts";
@@ -27,20 +28,56 @@ function render(symbol: string, {
   aliases = [symbol],
   error = "x21",
   name = "error",
+  probe = false,
   sig = {} as AnalyzedSignature,
 } = {}) {
-  const fn = { addr: 0x1000, size: 4, callconv, name: "sym.func.1000" };
+  const fn = {
+    addr: 0x1000,
+    size: probe ? 16 : 4,
+    callconv,
+    name: "sym.func.1000",
+  };
   const ops = [{
-    addr: fn.addr,
+    addr: fn.addr + fn.size - 4,
     size: 4,
     type: "ret",
     opcode: "ret",
     esil: "x30,pc,=",
   }];
+  // Two distinct calls reuse x21. A subsequent unrelated write prevents
+  // recovering either path but must keep both sites in the diagnostic.
+  const calls = probe
+    ? [
+      {
+        addr: fn.addr,
+        size: 4,
+        type: "call",
+        opcode: "bl 0x2000",
+        jump: 0x2000,
+      },
+      {
+        addr: fn.addr + 4,
+        size: 4,
+        type: "call",
+        opcode: "bl 0x3000",
+        jump: 0x3000,
+      },
+      {
+        addr: fn.addr + 8,
+        size: 4,
+        type: "mov",
+        opcode: "mov x21, 7",
+        esil: "7,x21,=",
+      },
+    ]
+    : [];
   const host = {
+    isDartSnapshot: () => false,
     getRegisterProfile: () => profile,
     getFunctions: () => [fn],
-    getFunctionCFG: () => ({ blocks: [{ addr: fn.addr, ops, succs: [] }] }),
+    getFunctionCFG: () => ({
+      blocks: [{ addr: fn.addr, ops: [...calls, ...ops], succs: [] }],
+    }),
     getCallConventionRegs: () => ({
       args: ["x0"],
       self: "x20",
@@ -48,8 +85,10 @@ function render(symbol: string, {
       error,
     }),
     getFunctionSignature: () => sig,
-    getMangledName: () => symbol,
-    getMangledNames: () => aliases,
+    getMangledName: (addr: number) =>
+      addr === 0x2000 ? typed : addr === 0x3000 ? checked : symbol,
+    getMangledNames: (addr: number) =>
+      addr === 0x2000 ? [typed] : addr === 0x3000 ? [checked] : aliases,
     getFunctionVars:
       () => [{ kind: "reg", name, ref: "x21", type: "int64_t", isarg: true }],
     getComments: () => [],
@@ -58,8 +97,23 @@ function render(symbol: string, {
     getEnumsJson: () => ({}),
   };
   const ir = new IRBuilder(host as any, "swift").buildIRForFunctionAt(fn.addr)!;
+  if (probe) {
+    const [first, second, other] = ir.entryBlock.instructions;
+    if (
+      first.swiftErrorResult?.type !== "Cases.Failure" ||
+      second.swiftErrorResult?.storage !== "x21" ||
+      second.swiftErrorResult.type ||
+      other.swiftErrorResult
+    ) throw Error("error result did not follow its call");
+    const result = decompileFunction(ir, host as any, "swift");
+    return result.diagnostics.join("\n");
+  }
   const ast = new Structurer(host as any).structure(ir);
   return new SwiftCodeGenerator().generateFunction(ast);
+}
+const diagnostic = render(plain, { probe: true });
+if (!diagnostic.includes("unresolved Swift error path (0x1000, 0x1004)")) {
+  throw Error(diagnostic);
 }
 if (
   swiftSymbolInfo(typed)?.throwsType !== "Cases.Failure" ||

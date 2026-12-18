@@ -9,7 +9,8 @@ import {
   ConstExpr,
   ExprNode,
 } from "../ast/HighLevelAST.ts";
-import type { TypeInfo } from "../ir/IR.ts";
+import type { IRInstruction, TypeInfo } from "../ir/IR.ts";
+import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import { swiftSymbolInfo } from "./SwiftDemangler.ts";
@@ -18,6 +19,43 @@ import { swiftStringTypeInfo } from "./SwiftTypes.ts";
 
 const WORD_BITS = 64;
 const WORD_MASK = (1n << BigInt(WORD_BITS)) - 1n;
+
+/** A Swift convention alone reserves an error register even for nonthrowing
+ * functions. Require the exact callee to define a synchronous error result. */
+export function swiftCallErrorResult(
+  op: IRInstruction,
+  host: Pick<
+    Radare2Interface,
+    | "getMangledNames"
+    | "getFunctionSignature"
+    | "getFunctionAt"
+    | "getCallConventionRegs"
+  >,
+): IRInstruction["swiftErrorResult"] {
+  const target = op.callTargetAddr;
+  if (
+    !op.isCall() || op.mnemonic !== "bl" || op.conditionalCall || op.tailCall ||
+    !target || target !== op.jump || op.callSummary?.doesNotReturn
+  ) return;
+  const names = host.getMangledNames?.(target);
+  const info = names?.length === 1 && swiftSymbolInfo(names[0]);
+  if (
+    !info || info.kind !== "function" || !info.throws ||
+    info.isAsync || info.wrappers.length
+  ) return;
+  const fn = host.getFunctionAt?.(target);
+  const sig = host.getFunctionSignature?.(target);
+  const cc = host.getCallConventionRegs?.(target);
+  if (
+    (fn && (fn.addr !== target || fn.callconv !== "swift" ||
+      fn.attributes?.noreturn || fn.attributes?.variadic ||
+      fn.attributes?.interrupt)) ||
+    cc?.error !== "x21" || sig?.reflowAsync ||
+    sig?.reflowExactSignature || sig?.reflowNativeSourceSignature ||
+    sig?.args?.some((a) => a.cc === cc.error)
+  ) return;
+  return { storage: cc.error, type: info.throwsType };
+}
 
 /** Decode the inline, little-endian representation of a Swift small String. */
 export function decodeSwiftSmallString(

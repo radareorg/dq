@@ -418,6 +418,8 @@ export class IRInstruction {
   objcDispatch?:
     import("../semantics/Arm64ObjectiveC.ts").Arm64ObjectiveCDispatch;
   callSummary?: FunctionSummary;
+  /** Separate synchronous Swift error result defined by this invocation. */
+  swiftErrorResult?: { storage: string; type?: string };
   conditionalCall?: boolean;
   tailCall?: boolean;
   /** A verified thunk passes through all of its incoming parameter slots. */

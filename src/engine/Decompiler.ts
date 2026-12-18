@@ -210,8 +210,12 @@ function transformFunction(
   const syscallsHandled = GlobalConfig.getBoolean("syscalls") !== false &&
     !!r2Client.getSyscallNumberRegister?.();
   const unlifted = new Set<number>();
+  const pendingErrors = new Set<number>();
   for (const bb of irFn.basicBlocks.values()) {
     for (const inst of bb.instructions) {
+      if (lang === "swift" && inst.swiftErrorResult) {
+        pendingErrors.add(inst.addr);
+      }
       if (!inst.unlifted?.length) continue;
       if (
         syscallsHandled &&
@@ -541,6 +545,7 @@ function transformFunction(
       unresolved.add(node.target);
     }
     if (!(node instanceof CallExpr)) return;
+    if (node.swiftError) pendingErrors.delete(node.addrRange[0]);
     if (node.callKind === "unknown-value") missing.add(node.addrRange[0]);
     if (node.callKind === "opaque-effect") opaque.add(node.addrRange[0]);
     if (
@@ -560,6 +565,7 @@ function transformFunction(
     );
   };
   report("unresolved control flow", unresolved);
+  report("unresolved Swift error path", pendingErrors);
   report("unknown values", missing);
   for (const addr of opaque) unlifted.delete(addr);
   report("unlifted ESIL tokens", unlifted);

@@ -17,6 +17,7 @@ import {
 import { TypeKind } from "../src/ir/IRTypes.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
 import { recoverSwiftErrors } from "../src/semantics/SwiftErrors.ts";
+import { swiftCallErrorResult } from "../src/semantics/SwiftABI.ts";
 
 const relay = "_$s5Cases5relayyS2iKF";
 const checked = "_$s5Cases7checkedyS2iKF";
@@ -81,6 +82,7 @@ function recover(ops: IRInstruction[], {
   helper = "_$s5Cases4noteyySiF",
   release = "sym.imp.swift_errorRelease",
   inputs = ["x0"],
+  error = "x21",
 } = {}) {
   const type = new TypeInfo("Int", 64);
   const ir = new IRFunction("wrapper", 0x1000, type);
@@ -128,15 +130,18 @@ function recover(ops: IRInstruction[], {
     })),
     returnType: type,
   }, body);
-  const apply = recoverSwiftErrors(ir, info, facts, {
-    getMangledNames: (a) =>
+  const host = {
+    getCallConventionRegs: () => ({ args: ["x0", "x1"], ret: "x0", error }),
+    getMangledNames: (a: number) =>
       a === ir.addr ? [symbol] : a === 0x3000 ? [helper] : targets,
-    getFunctionAt: (addr) =>
+    getFunctionAt: (addr: number) =>
       addr === 0x4000
         ? { addr, name: release, size: 12, callconv: "swift" }
         : undefined,
     getFunctionSignature: () => ({ reflowExactSignature: exact }),
-  });
+  };
+  for (const i of ops) i.swiftErrorResult = swiftCallErrorResult(i, host);
+  const apply = recoverSwiftErrors(ir, info, facts, host);
   const ok = apply?.(ast);
   if (!ok && body.statements.length) throw Error("changed rejected body");
   return { ok, ast, code: new SwiftCodeGenerator().generateFunction(ast) };
@@ -185,6 +190,7 @@ for (
     recover(compact(call()), { targets: [checked, plain] }),
     recover(compact(call()), { targets: ["_$s5Cases7checkedyS2iYaKF"] }),
     recover(compact(call()), { exact: true }),
+    recover(compact(call()), { error: "x20" }),
     recover(compact(call(), op("mov", "x21", 0))),
     recover(compact(call(), call())),
     recover(compact(call(), op("cbz", "x21", 0x1014), call())),

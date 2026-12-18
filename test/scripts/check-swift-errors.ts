@@ -158,7 +158,9 @@ try {
     );
     const functions = output.match(/^func \w+\(.*?^\}/gms);
     if (
-      functions?.length !== targets.length || !output.includes("defer {") ||
+      functions?.length !== targets.length ||
+      output.includes("unresolved Swift error path") ||
+      !output.includes("defer {") ||
       !output.includes("try? checked(") || !output.includes("} catch {") ||
       !output.includes("try? typed(") || !output.includes("switch error {")
     ) throw Error(output);
