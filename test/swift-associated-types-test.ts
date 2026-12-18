@@ -72,9 +72,40 @@ function check(expected: string, short = false, target?: number) {
 }
 check("Self/String");
 check("/", true);
+for (
+  const [encoding, type] of [
+    ["Si", "Int"],
+    ["Su", "UInt"],
+    ["Sb", "Bool"],
+    ["Sf", "Float"],
+    ["Sd", "Double"],
+    ["s5Int32V", "Int32"],
+    ["s4Int32V", ""],
+    ["SiSg", ""],
+    ["SaySiG", ""],
+    ["x", ""],
+  ]
+) {
+  text(0x550, encoding);
+  check("Self/" + type);
+}
+text(0x550, "SS");
 rel(0x414, 0x560);
-imports.set(0x730, "$ss6UInt64VMn");
-check("UInt64/String");
+for (
+  const type of [
+    "Int8",
+    "Int16",
+    "Int32",
+    "Int64",
+    "UInt8",
+    "UInt16",
+    "UInt32",
+    "UInt64",
+  ]
+) {
+  imports.set(0x730, "_$ss" + type.length + type + "VMn");
+  check(type + "/String");
+}
 imports.set(0x730, "$ss6UInt64VMa");
 check("/String");
 imports.set(0x730, "reloc._$s12CoreGraphics7CGFloatVMn");

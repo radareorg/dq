@@ -7,12 +7,24 @@ interface Section {
   size: number;
 }
 
-const importedTypes = new Map([
-  ["$s12CoreGraphics7CGFloatVMn", "CGFloat"],
-  ["$s10Foundation4UUIDVMn", "UUID"],
-  ["$ss6UInt16VMn", "UInt16"],
-  ["$ss6UInt64VMn", "UInt64"],
+// Type references use the abbreviated Swift spellings. An indirect
+// reference must name the nominal descriptor, never a metadata accessor.
+const concreteTypes = new Map([
+  ["SS", "String"],
+  ["Si", "Int"],
+  ["Su", "UInt"],
+  ["Sb", "Bool"],
+  ["Sf", "Float"],
+  ["Sd", "Double"],
+  ["12CoreGraphics7CGFloatV", "CGFloat"],
+  ["10Foundation4UUIDV", "UUID"],
 ]);
+for (const prefix of ["Int", "UInt"]) {
+  for (const width of [8, 16, 32, 64]) {
+    const type = prefix + width;
+    concreteTypes.set("s" + type.length + type + "V", type);
+  }
+}
 
 // The same type can have different ID and RawValue substitutions. Key by the
 // descriptor address, not the demangled name (local declarations can collide).
@@ -84,7 +96,10 @@ export function swiftAssociatedTypes(
     if (b[0] === 1) return target;
     if (target % 8) return;
     const symbol = relocation(target);
-    if (symbol) return importedTypes.get(symbol.replace(/^(?:reloc\.)?_?/, ""));
+    if (symbol) {
+      const body = symbol.match(/^(?:reloc\.)?_?\$s(\w+)Mn$/)?.[1];
+      return body && concreteTypes.get(body);
+    }
     // A patched slot already holds the descriptor address.
     const slot = token(got, target);
     if (!slot || slot.length < 8) return;
@@ -126,11 +141,9 @@ export function swiftAssociatedTypes(
           if (text(token(names, ptr(i))) !== name) continue;
           const at = ptr(i + 4), b = token(refs, at);
           const nominal = context(at, b);
-          const raw = text(b);
           const type = typeof nominal === "number"
             ? (nominal === owner ? "Self" : owners.get(nominal))
-            : nominal ??
-              (raw === "SS" ? "String" : raw === "Si" ? "Int" : undefined);
+            : nominal ?? concreteTypes.get(text(b) ?? "");
           results.set(
             key,
             results.has(key) && results.get(key) !== type ? undefined : type,
