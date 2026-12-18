@@ -67,16 +67,20 @@ recovered Swift wrappers from both builds and compares their results with
 the source methods, including integer limits and negative weights.
 
 On macOS ARM64, run `make swift-metadata-runtime` from this directory
-with a radare2 build that exports `swiftSlot` and `swiftOverride` in
-`icj`. The [metadata check](scripts/check-swift-metadata.ts) builds
-a small Swift program and strips a separate copy. It checks the getter
-and class overrides with relocation application enabled and disabled.
-It recompiles the recovered getter, virtual call and superclass call
-and exercises five inputs including both signed integer limits.
+with a radare2 build that exports `swiftSlot`, `swiftRelativeSlot` and
+`swiftOverride` in `icj`. The [metadata check](scripts/check-swift-metadata.ts)
+builds a synthetic Swift program and a separate library with library
+evolution enabled. It strips a copy of the program and checks the recovered
+witnesses and class overrides with relocations enabled and disabled.
+It recompiles the getters, iterator, virtual calls and superclass call.
+Inputs include integer limits, signed zero, a NaN payload, empty collections,
+optional strings and both base and subclass instances.
 The [protocol tests](swift-protocol-slots-test.ts) cover indirect
 descriptors, edited pointers and conditional and retroactive records.
 The [dispatch tests](swift-virtual-call-test.ts) check shared targets,
-register clobbers and extra effects.
+register clobbers, runtime bounds and extra effects. The
+[witness tests](swift-witness-getter-test.ts) check register widths,
+field offsets, tag transfers and retain calls.
 
 [swift-regions.ts](scripts/swift-regions.ts) supplies synthetic ARM64
 instructions and switch tables to the decompiler. Its Swift driver checks

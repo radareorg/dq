@@ -285,12 +285,14 @@ the original.
 ### Stripped Swift metadata
 
 On ARM64 Mach-O, set `pdqe.lang=swift` and inspect `icj` alongside `pdq`.
-Recent radare2 builds expose three useful measurements.
+Recent radare2 builds follow direct and indirect type descriptors in
+`__swift5_types` and expose the following layout information.
 
 | Evidence | Meaning |
 |---|---|
 | `fields[].offset` | Byte offset in a fixed struct. Zero is a known offset. A missing key leaves the position unknown. |
 | `methods[].swiftSlot` | Word index from the class metadata address point. A load at `0x50` selects slot 10 on ARM64. |
+| `methods[].swiftRelativeSlot` | Word index from the start of the declaring class's own members. The runtime supplies this base when a superclass is resilient. Index zero is valid. |
 | `methods[].swiftOverride` | Class that originally declared the overridden slot. The enclosing class supplies this implementation. |
 
 For local protocols, r2dq joins the requirement records to the witness
@@ -310,8 +312,30 @@ load from `x20`. The requirement name may still be unknown. Shared
 implementations keep their aliases. A conditional conformance alone
 cannot establish a concrete signature.
 
+For imported protocols, r2dq matches `__swift5_assocty` records by type
+descriptor, protocol and associated name. This distinguishes, for example,
+`Collection.Index` from `IteratorProtocol.Element`. When the implementation
+copies an optional integer field into the result at `x8`, both the payload
+and its tag must reach the right offsets. A verified copy can become
+
+```swift
+// Witness for Cases.Stream : Swift.IteratorProtocol.next
+func func_100000fa8(_ value: Cases.Stream) -> Int16? {
+    return value.item
+}
+```
+
+This case requires the entire body to be a copy. An iterator that updates
+its state keeps that logic. Array and optional String copies also require
+the matching retain call. Nested generic types and conflicting substitutions
+remain unresolved.
+
 When Swift symbols identify the receiver and method, a single-call
 wrapper can become `obj.value(n)`. This preserves subclass dispatch.
+For a relative slot, the wrapper must add the offset loaded from that
+class's metadata bounds before reading the method pointer. A stripped
+method can retain a label such as `Vtable Cases.Child[relative 1] overrides
+Cases.Base` even when its source name is unavailable.
 An override that branches directly to its immediate superclass can
 become `super.value(n &+ 1)`. These forms currently cover 64-bit integer
 arguments and results. Missing types, conflicting slots and incomplete
