@@ -415,6 +415,8 @@ export class IRInstruction {
   refs?: InstructionReference[];
   callTarget?: string;
   callTargetAddr?: number;
+  objcDispatch?:
+    import("../semantics/Arm64ObjectiveC.ts").Arm64ObjectiveCDispatch;
   callSummary?: FunctionSummary;
   conditionalCall?: boolean;
   tailCall?: boolean;

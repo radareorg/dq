@@ -711,6 +711,8 @@ export class BinaryExpr extends ExprNode {
 }
 
 export class CallExpr extends ExprNode {
+  /** Preserve runtime syntax when message metadata contradicts the ABI. */
+  unresolvedObjectiveC?: boolean;
   functionSummary?: FunctionSummary;
   readonly kind = AstKind.Call;
   /** Caller-side ABI slots; they may differ from the function's inputs. */

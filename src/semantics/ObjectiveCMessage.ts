@@ -120,6 +120,7 @@ export function objectiveCMessageProbeArgumentCount(name: string): number {
 export function decodeObjectiveCMessage(
   call: CallExpr,
 ): ObjectiveCMessage | undefined {
+  if (call.unresolvedObjectiveC) return;
   const info = objectiveCMessageSendInfo(call.func);
   if (!info) return undefined;
   if (info.embeddedSelector) {

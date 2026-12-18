@@ -128,7 +128,10 @@ export class CallSiteAnalyzer {
           provenance: ["signature"],
         }
         : this.recoverCallArgs(inst);
-      if (recovered.args.length === 2 && target.includes("objc_msgSend")) {
+      if (
+        !inst.objcDispatch?.signature && recovered.args.length === 2 &&
+        target.includes("objc_msgSend")
+      ) {
         const selector = objectiveCMessageSendInfo(target)?.embeddedSelector;
         const block = this.ctx.instructionBlocks?.get(inst.addr);
         const instructions = block === undefined
@@ -204,6 +207,12 @@ export class CallSiteAnalyzer {
       fact.returnValue.args = [...fact.args];
       fact.returnValue.targetAddr = fact.targetAddr;
       fact.returnValue.functionSummary = fact.functionSummary;
+      if (inst.objcDispatch) {
+        fact.returnValue.unresolvedObjectiveC = inst.objcDispatch.unresolved;
+        if (inst.objcDispatch.signature) {
+          fact.returnValue.typeInfo = inst.objcDispatch.signature.result;
+        }
+      }
       fact.returnValue.doesNotReturn = !!fact.functionSummary?.doesNotReturn &&
         !inst.conditionalCall;
       fact.returnValue.argumentStorage = arc
@@ -519,11 +528,17 @@ export class CallSiteAnalyzer {
       if (ti >= 0) argRegNames = argRegNames.slice(0, ti);
     }
     const messageInfo = target ? objectiveCMessageSendInfo(target) : undefined;
-    if (messageInfo?.embeddedSelector && argRegNames.length > 0) {
+    if (
+      !callInst.objcDispatch?.signature && messageInfo?.embeddedSelector &&
+      argRegNames.length > 0
+    ) {
       const arity = (messageInfo.embeddedSelector.match(/:/g) || []).length;
       // Selector-specialized stubs receive x0/rdi as the receiver and method
       // arguments from A2 onward; A1 is populated by the stub itself.
       argRegNames = [argRegNames[0], ...argRegNames.slice(2, 2 + arity)];
+    } else if (callInst.objcDispatch && !callInst.objcDispatch.signature) {
+      const arity = callInst.objcDispatch.selector.match(/:/g)?.length ?? 0;
+      argRegNames = argRegNames.slice(0, 2 + arity);
     }
     this.log.debug(
       `recoverCallArgs: call @0x${callInst.addr.toString(16)} argRegNames=${
@@ -539,13 +554,18 @@ export class CallSiteAnalyzer {
       const counted = this.recoverCountedVarargs(callInst, idx);
       if (counted) return counted;
     }
-    if (this.ctx.callArgRecovery.calleeTakesNoArguments(callInst)) {
+    if (
+      !messageInfo && this.ctx.callArgRecovery.calleeTakesNoArguments(callInst)
+    ) {
       return { args: [], confidence: "high", provenance: ["signature"] };
     }
 
     const dartArgs = this.recoverDartStackArgs(idx);
     if (dartArgs) return dartArgs;
 
+    if (callInst.objcDispatch) {
+      return this.recoverScannedArgs(callInst, idx, argRegNames);
+    }
     const snapshotArgs = this.recoverSnapshotArgs(callInst, idx, argRegNames);
     const scannedArgs = this.recoverScannedArgs(callInst, idx, argRegNames);
     // On SysV the format can be a constant in the snapshot while the
@@ -938,7 +958,8 @@ export class CallSiteAnalyzer {
     const isObjCMessage = messageInfo !== undefined;
     const coreFoundation = coreFoundationCallInfo(target);
     const jni = jniDispatchCallInfo(target);
-    const probeArgs = messageInfo?.embeddedSelector
+    const dispatch = callInst.objcDispatch;
+    const probeArgs = dispatch || messageInfo?.embeddedSelector
       ? argRegNames.length
       : isObjCMessage
       ? objectiveCMessageProbeArgumentCount(target)
@@ -970,7 +991,24 @@ export class CallSiteAnalyzer {
     // A callee with a known arity reads argument registers the function
     // never touched as its own parameters (`call add_one` right at entry
     // passes argc through rdi).
-    const arity = jni?.argumentCount ??
+    if (dispatch) {
+      if (!messageInfo?.embeddedSelector) {
+        found.set(
+          "x1",
+          new ConstExpr([callInst.addr, callInst.endAddr], dispatch.selector),
+        );
+      }
+      for (const [register, value] of dispatch.floatConstants) {
+        const type = dispatch.signature?.parameters.find((p) =>
+          p.register === register
+        )?.type;
+        found.set(
+          register,
+          new ConstExpr([callInst.addr, callInst.endAddr], value, type),
+        );
+      }
+    }
+    const arity = dispatch ? probeArgs : jni?.argumentCount ??
       this.ctx.callArgRecovery.calleeFixedArity(callInst);
     // An unknown indirect call can leave A0 untouched while explicitly
     // preparing A1. Fill that leading gap from a proved entry parameter,
@@ -1035,7 +1073,7 @@ export class CallSiteAnalyzer {
       )
       : undefined;
     if (
-      message && !messageInfo?.embeddedSelector &&
+      message && !dispatch && !messageInfo?.embeddedSelector &&
       message.requiredCallArgs > args.length
     ) {
       found = this.ctx.callArgRecovery.recoverRegisterArgs(

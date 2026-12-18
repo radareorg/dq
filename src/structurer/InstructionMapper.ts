@@ -1225,7 +1225,12 @@ export class InstructionMapper {
       callNode.receiver = callable?.receiver;
       callNode.typeInfo = callable?.resultType;
     }
-    if (!callNode.callee) this.annotateCallWithType(callNode, fnName, args);
+    if (
+      !callNode.callee &&
+      !(isObjectiveCMessageSend(fnName) && callNode.typeInfo)
+    ) {
+      this.annotateCallWithType(callNode, fnName, args);
+    }
     if (
       !callNode.callee && callNode.targetAddr !== undefined &&
       this.ctx.r2?.getGoFunctionAt?.(callNode.targetAddr) &&
@@ -2529,6 +2534,7 @@ export class InstructionMapper {
       ) call.targetAddr ??= target;
     }
     return call.doesNotReturn ||
+        inst.objcDispatch?.signature?.result.name === "void" ||
         (inst.forwardsEntryArguments && this.ctx.currentFunctionReturnsVoid)
       ? new ExprStmtNode(range, call)
       : new ReturnNode(range, call);

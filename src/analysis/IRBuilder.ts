@@ -2,6 +2,7 @@ import { armFloatLoad, recoverScalarFloat } from "../semantics/ScalarFloat.ts";
 import { recoverFloatReturn } from "../semantics/FloatReturn.ts";
 import { recoverVoidReturn } from "../semantics/VoidReturn.ts";
 import { arm64ScalarFloatEsil } from "../semantics/Arm64FloatEsil.ts";
+import { recoverArm64ObjectiveC } from "../semantics/Arm64ObjectiveC.ts";
 import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
@@ -990,6 +991,9 @@ export class IRBuilder {
 
     // Post-process the IR to resolve memory references and control flow
     this.resolveFixedRegisterReads(fn);
+    if (arm64 && this.arch.isRegister("d0") && !managedInstructions && !go) {
+      recoverArm64ObjectiveC(fn, this.r2, !!signature?.reflowExactSignature);
+    }
     if (!managedInstructions && !go && !signature?.reflowReturnRegister) {
       recoverScalarFloat(
         fn,
