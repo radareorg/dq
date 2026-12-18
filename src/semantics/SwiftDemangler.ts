@@ -38,6 +38,8 @@ export interface SwiftSymbolInfo {
   isStatic: boolean;
   isAsync: boolean;
   throws: boolean;
+  /** Fully qualified nominal error from a typed throws annotation. */
+  throwsType?: string;
   /** Thunk/specialization wrappers around the entity, outermost first. */
   wrappers: string[];
   /**
@@ -2634,6 +2636,10 @@ export function swiftSymbolInfo(
     throws: !!fnType?.children.some((c) =>
       c.kind === "ThrowsAnnotation" || c.kind === "TypedThrowsAnnotation"
     ),
+    throwsType: nominal(
+      fnType?.children.find((c) => c.kind === "TypedThrowsAnnotation")
+        ?.children[0],
+    )?.name,
     wrappers: a.wrappers,
     abiParams,
     text: a.text,

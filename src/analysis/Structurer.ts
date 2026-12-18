@@ -1228,6 +1228,7 @@ export class Structurer {
     // recovered args (a Swift String spans two registers, so a mismatch is
     // left alone rather than rendered wrong). Only for the Swift backend.
     if (swift) {
+      if (irf.swiftThrows) sig.swiftThrows = irf.swiftThrows;
       const mangled = irf.sharedSwiftMethod
         ? undefined
         : this.r2?.getMangledName?.(irf.addr);

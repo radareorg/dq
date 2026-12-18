@@ -137,6 +137,11 @@ export class SwiftCodeGenerator implements CodeGenerator {
     this.returnIsBool = ret === "Bool";
     this.returnIsOptionalBool = ret === "Bool?";
     const retSuffix = ret === "Void" ? "" : ` -> ${ret}`;
+    const throwing = typeof sig.swiftThrows === "string"
+      ? " throws(" + sig.swiftThrows + ")"
+      : sig.swiftThrows
+      ? " throws"
+      : "";
     const name = free?.path[1] ?? this.symbolName(fn.name);
     // A demangled member keeps its owner as an extension even without an
     // instance receiver (static methods, struct methods with exploded self).
@@ -192,7 +197,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
     } else {
       out += `${fn.attributes.static && !fn.receiver ? "private " : ""}${
         sig.isStaticMember ? "static " : ""
-      }func ${member}${generics}(${params})${retSuffix} {\n`;
+      }func ${member}${generics}(${params})${throwing}${retSuffix} {\n`;
     }
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;

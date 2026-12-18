@@ -522,7 +522,7 @@ export class IRBuilder {
       this.sourceLanguage === "swift" &&
       signature?.reflowExactSignature !== true
     ) {
-      this.completeSwiftArgs(fn, mangled);
+      this.completeSwiftArgs(fn, mangled, signature);
     }
 
     // A convention's self role alone does not prove a source method: Swift
@@ -1516,11 +1516,30 @@ export class IRBuilder {
    * reads, so a value forwarded untouched to a callee (x0/x1 of a String
    * passed straight on) goes missing; add those registers in order.
    */
-  private completeSwiftArgs(fn: IRFunction, mangled: string | undefined): void {
+  private completeSwiftArgs(
+    fn: IRFunction,
+    mangled: string | undefined,
+    signature: AnalyzedSignature | null,
+  ): void {
     const info = swiftSymbolInfo(mangled);
-    // A spill of the callee-saved error register is common even in stripped
-    // nonthrowing functions. Keep explicit names and known throwing signatures.
     const error = fn.callingConvention?.error;
+    // The Swift error result is separate from the source parameter list.
+    // Preserve explicit prototypes and never assign a resume the entry ABI.
+    const explicitError = signature?.reflowNativeSourceSignature ||
+      signature?.args?.some((arg) => error && arg.cc === error);
+    if (
+      !explicitError && info?.throws && !info.isAsync &&
+      info.kind === "function" && !info.wrappers.length &&
+      fn.callingConvention?.name === "swift" && error === "x21" &&
+      (this.r2.getMangledNames?.(fn.addr)?.length ?? 0) <= 1
+    ) {
+      const type = info.throwsType;
+      fn.swiftThrows = type && /^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+$/.test(type)
+        ? type.startsWith(info.path[0] + ".")
+          ? type.slice(info.path[0].length + 1)
+          : type
+        : true;
+    }
     const access = this.r2.getEsilFunctionAccess?.(fn.addr);
     const contains = (regs: unknown, reg: string) =>
       Array.isArray(regs) &&
@@ -1528,7 +1547,8 @@ export class IRBuilder {
     fn.args = fn.args.filter((arg) => {
       if (typeof arg.ref !== "string") return true;
       if (
-        error && !info?.throws && this.arch.sameRegister(arg.ref, error) &&
+        error && !explicitError && (!info?.throws || fn.swiftThrows) &&
+        this.arch.sameRegister(arg.ref, error) &&
         arg.name === "error"
       ) return false;
       // Drop only guessed scratch FP registers. Demangled parameters,
