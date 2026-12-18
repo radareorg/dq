@@ -67,8 +67,7 @@ for (const extra of [0x1020, 0x1050]) {
     diagnostics,
     `
     switch x8 {
-      case 0: fallthrough
-      case 3: alpha() extra()
+      case 0, 3: alpha() extra()
       case 1: beta() extra()
       case 2: gamma()
       default: other()

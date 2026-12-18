@@ -468,6 +468,8 @@ export class LoopNode extends AstNode {
 }
 
 export class SwitchCase extends AstNode {
+  /** Distinct labels may enter the same basic block. */
+  entryAddr?: number;
   readonly kind = AstKind.SwitchCase;
   constructor(
     addrRange: AddrRange,

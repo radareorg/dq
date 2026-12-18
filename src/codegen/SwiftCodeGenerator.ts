@@ -540,9 +540,21 @@ export class SwiftCodeGenerator implements CodeGenerator {
     const pad = " ".repeat(indentLevel * this.indentSize);
     let str = `${pad}switch ${this.generateExpression(n.expr as ExprNode)} {\n`;
     let sawDefault = false;
-    for (const c of n.cases) {
+    for (let i = 0; i < n.cases.length; i++) {
+      let c = n.cases[i];
+      const labels = [c.label];
+      // Only stack proven aliases. An edge from a different entry can
+      // carry work of its own and still needs an explicit fallthrough.
+      while (
+        c.entryAddr !== undefined && !c.body.statements.length &&
+        c.label !== "default" && n.cases[i + 1]?.entryAddr === c.entryAddr &&
+        n.cases[i + 1].label !== "default"
+      ) {
+        c = n.cases[++i];
+        labels.push(c.label);
+      }
       sawDefault = sawDefault || c.label === "default";
-      str += this.generateCase(c, indentLevel);
+      str += this.generateCase(c, labels, indentLevel);
     }
     if (!sawDefault && !n.exhaustive) {
       // Swift switches must be exhaustive.
@@ -554,11 +566,14 @@ export class SwiftCodeGenerator implements CodeGenerator {
     return str;
   }
 
-  private generateCase(c: SwitchCase, indentLevel: number): string {
+  private generateCase(
+    c: SwitchCase,
+    labels: (number | string)[],
+    indentLevel: number,
+  ): string {
     const pad = " ".repeat(indentLevel * this.indentSize);
-    const label = c.label === "default"
-      ? "default"
-      : `case ${c.label}${this.printableCharComment(c.label)}`;
+    const label = c.label === "default" ? "default" : "case " +
+      labels.map((l) => l + this.printableCharComment(l)).join(", ");
     let out = `${pad}${label}:\n`;
 
     // A trailing break is implicit in Swift; a case that does NOT end in

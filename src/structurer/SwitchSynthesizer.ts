@@ -380,6 +380,8 @@ export function switchCases(
       range[0] = Math.min(range[0], stmt.addrRange[0]);
       range[1] = Math.max(range[1], stmt.addrRange[1]);
     }
-    return new SwitchCase(range, label, new BlockNode(range, stmts));
+    const arm = new SwitchCase(range, label, new BlockNode(range, stmts));
+    arm.entryAddr = target;
+    return arm;
   });
 }

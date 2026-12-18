@@ -285,7 +285,8 @@ the original.
 ### Swift switches
 
 With `pdqe.lang=swift`, r2dq follows the control-flow graph from each
-known case and default. Cases that share an entry use `fallthrough`.
+known case and default. Cases that share an entry use a single label
+list such as `case 0, 3:`.
 When only some cases reach a block, its calls and stores can appear in
 each of those cases. A shared continuation runs once after the switch.
 Inside a loop, `break loop_1000` exits the loop starting at address
