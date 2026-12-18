@@ -128,8 +128,32 @@ rel(0x41c, 0x510); // Right spelling, wrong protocol
 check("Self/");
 rel(0x428, 0x600); // Two conflicting substitutions for ID
 check("/");
+// A second protocol can use the same name on the same owner.
+text(0x530, "$s1A1PP");
 rel(0x41c, 0x530);
+imports.set(0x720, "_$s1A1PMp");
+imports.set(0x728, "_$s1A1PP4code2IDQzvgTq");
+check("Self/CGFloat");
+text(0x530, "$s1A1QP");
+check("Self/");
+text(0x530, "$sSl");
+text(0x610, "Index");
 rel(0x428, 0x610);
+rel(0x42c, 0x550);
+imports.set(0x720, "_$sSlMp");
+imports.set(0x728, "_$sSl8endIndex0B0QzvgTq");
+check("Self/String");
+text(0x530, "$sSt");
+text(0x610, "Element");
+text(0x550, "Si");
+imports.set(0x720, "_$sStMp");
+imports.set(0x728, "_$sSt4next7ElementQzSgyFTq");
+check("Self/Int?");
+text(0x530, "$sST"); // Sequence and IteratorProtocol both declare Element
+check("Self/");
+text(0x530, "$sSt");
+text(0x550, "x"); // Unspecialized generic parameter
+check("Self/");
 word(0x420, 0xffffffff);
 check("/");
 word(0x420, 1);

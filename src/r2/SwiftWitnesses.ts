@@ -16,7 +16,7 @@ export interface SwiftWitness {
   owner: string;
   member: string;
   requirement: SwiftSymbolInfo;
-  /** A concrete substitution for this conformance's getter result. */
+  /** Concrete result of a requirement returning Self.Member or Self.Member?. */
   associatedResult?: string;
   conditional?: number;
   retroactive?: boolean;
@@ -225,13 +225,7 @@ export function swiftWitnesses(
       const entry: SwiftWitness = { owner, member, requirement };
       if (retroactive) entry.retroactive = true;
       if (conditional) entry.conditional = conditional;
-      const associated =
-        requirement.owner === "Swift.Identifiable" && member === "id.getter"
-          ? "ID"
-          : requirement.owner === "Swift.RawRepresentable" &&
-              member === "rawValue.getter"
-          ? "RawValue"
-          : undefined;
+      const associated = requirement.result?.match(/^A\.([a-zA-Z_]\w*)(\??)$/);
       if (associated && !conditional) {
         substitutions ??= swiftAssociatedTypes(
           sections,
@@ -240,9 +234,13 @@ export function swiftWitnesses(
           relocation,
           rebase,
         );
-        entry.associatedResult = substitutions.get(
-          typeAddr + "." + associated,
+        // Standard substitutions such as Sl already encode the protocol.
+        // Named protocol descriptors drop the final P before Mp.
+        const protocol = /^\$sS\w$/.test(prefix) ? prefix : prefix + "P";
+        const type = substitutions.get(
+          typeAddr + "." + protocol + "." + associated[1],
         );
+        if (type) entry.associatedResult = type + associated[2];
       }
       entries.push(entry);
       result.set(addr, entries);

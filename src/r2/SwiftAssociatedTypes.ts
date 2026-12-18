@@ -26,8 +26,8 @@ for (const prefix of ["Int", "UInt"]) {
   }
 }
 
-// The same type can have different ID and RawValue substitutions. Key by the
-// descriptor address, not the demangled name (local declarations can collide).
+// Key by the conforming descriptor, exact protocol spelling and associated
+// name. Unrelated protocols can both declare Element on the same type.
 export function swiftAssociatedTypes(
   sections: readonly Section[],
   owners: ReadonlyMap<number, string>,
@@ -128,17 +128,13 @@ export function swiftAssociatedTypes(
     const next = d + 16 + count * stride;
     if (stride !== 8 || next > table.size) return new Map();
     const proto = text(token(refs, ptr(d + 4)));
-    const name = proto === "$ss12IdentifiableP"
-      ? "ID"
-      : proto === "$sSY"
-      ? "RawValue"
-      : undefined;
-    if (name) {
+    if (proto && /^\$s(?:S\w|\w+P)$/.test(proto)) {
       const owner = context(ptr(d), token(refs, ptr(d)));
       if (typeof owner === "number" && owners.has(owner)) {
-        const key = owner + "." + name;
         for (let i = d + 16; i < next; i += stride) {
-          if (text(token(names, ptr(i))) !== name) continue;
+          const name = text(token(names, ptr(i)));
+          if (!name || !/^[a-zA-Z_]\w*$/.test(name)) continue;
+          const key = owner + "." + proto + "." + name;
           const at = ptr(i + 4), b = token(refs, at);
           const nominal = context(at, b);
           const type = typeof nominal === "number"
