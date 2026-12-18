@@ -54,6 +54,9 @@ visible.
 
 ## Current limits
 
+See the [C++ roadmap](roadmap/cplusplus.md) for prioritized fixes, sample
+programs and the behavior each change should preserve.
+
 - The examples recover concrete instantiations and need matching headers
   for recompilation. They do not reconstruct an entire class hierarchy or
   the original generic template body.
