@@ -338,6 +338,24 @@ This recovery covers two to four cases with an `Int`, a child of the same
 enum type, two children, or an `Int` and a child. Incomplete projections,
 conflicting layouts and unsupported effects keep the original control flow.
 
+For [string switches](test/bin/roundtrip/strings), r2dq can follow a
+read-only array of `StaticString` values through `_findStringSwitchCase`.
+It checks the unsigned index bound before reading an integer result table
+or naming a plain enum case. A recovered `init?(rawValue:)` returns `nil`
+only when the miss selects the optional's spare tag. If the result cannot
+be verified, look for `incomplete Swift string dispatch` in `pdqj`.
+
+Swift can also compare both words of a string and call its Unicode equality
+helper when either word differs. r2dq checks both paths against the same
+literal. A leading hash check remains visible, including the result for a
+different bucket. Two keys in the same bucket still need an equality test.
+
+These patterns cover optimized ARM64 functions taking one `String` and
+returning an `Int` or an optional plain enum, plus verified raw-value
+initializers. They require Swift symbols and a complete instruction sequence.
+The current limits are 64 table entries or 32 equality tests and 512
+instructions per function.
+
 An unresolved dispatch can coexist with recovered switches in the same
 function. If the default is missing or the case targets disagree with
 the graph, look for `__reflow_control_indirect_jump` and its target labels.

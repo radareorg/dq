@@ -75,6 +75,15 @@ integer overflow, and empty cases that share a tag. Inspect
 [The graph tests](swift-recursive-test.ts) vary block order and check
 that inconsistent loads, branch targets and call arguments stop recovery.
 
+[The string fixture](bin/roundtrip/strings) rebuilds eight Swift functions.
+Its driver supplies a plain enum so only the recovered `init?(rawValue:)`
+can construct a case from text. It compares precomposed and decomposed
+Unicode, empty and long literals, keys sharing their first eight bytes,
+and two distinct miss paths. In the hash test, `"a"` and `"e"` match,
+`"i"` collides with both, and `"b"` enters another bucket. The driver
+counts calls to the hash helper. The [dispatch tests](swift-string-dispatch-test.ts)
+also check that an invalid result tag leaves a diagnostic and the lookup.
+
 The two Mach-O crackmes in `bin/roundtrip/` are separate roundtrip inputs.
 The C build uses `crackme.c` with `-O2 -fno-builtin-strcmp`. The Swift build
 uses the same source as [the Swift CLI](bin/swift/main.swift) with module
