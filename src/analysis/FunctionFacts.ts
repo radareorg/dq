@@ -237,8 +237,8 @@ export function buildSwitchFacts(
     // A nested dispatch or a loop may only acquire a join once the
     // surrounding graph is structured. Keep the selector and edges for
     // that pass, but don't let flat synthesis consume just the entries.
-    const requiresRegions = !joinBlock &&
-      !hasTerminalSwitchExits(caseBlocks, blocks, defaultBlock);
+    const requiresRegions = !joinBlock && (!defaultBlock ||
+      [...arms].some((arm) => !isTerminalSwitchArm(arm, irf.basicBlocks)));
     if (
       requiresRegions && (!defaultBlock ||
         arms.size !== block.successors.size ||
@@ -346,7 +346,17 @@ function findCommonSwitchJoin(
     return targets;
   };
   const post = dagPostdominators(dispatch, edges);
-  if (post) return post.get(dispatch)?.[1];
+  if (post) {
+    const join = post.get(dispatch)?.[1];
+    if (join) return join;
+    // A throwing default or early return need not reach the continuation.
+    // Exclude only proven exits. A block with missing edges still counts.
+    const continuing = arms.filter((arm) => !isTerminalSwitchArm(arm, blocks));
+    if (continuing.length < 2) return;
+    return post.get(continuing[0])?.find((candidate) =>
+      continuing.every((arm) => post.get(arm)?.includes(candidate))
+    );
+  }
 
   // Even if a loop follows the switch, a direct join can be proved locally.
   const paths = arms.map(edges);
@@ -377,27 +387,21 @@ function findCommonSwitchJoin(
     .sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
-function hasTerminalSwitchExits(
-  caseBlocks: Map<number, IRBasicBlock>,
-  blocks: IRBasicBlock[],
-  defaultBlock?: IRBasicBlock,
+function isTerminalSwitchArm(
+  block: IRBasicBlock,
+  blocks: ReadonlyMap<number, IRBasicBlock>,
 ): boolean {
-  if (!defaultBlock) return false;
-  const exits = new Set([...caseBlocks.values(), defaultBlock]);
-  const local = new Set(blocks.map((b) => b.addr));
-  return Array.from(exits).every((block) => {
-    if (block.successors.size > 0) return false;
-    const last = block.instructions[block.instructions.length - 1];
-    if (!last) return false;
-    if (last.opcode === IROpcode.Ret || last.opcode === IROpcode.Trap) {
-      return true;
-    }
-    // A tail jump to another function (`jmp sym.case5`) leaves like a ret.
-    const tail = terminalJumpTarget(block);
-    if (tail !== undefined && !local.has(tail)) return true;
-    const mnemonic = String(last.mnemonic || "").toLowerCase();
-    return mnemonic === "throw" || mnemonic === "unreachable";
-  });
+  if (block.successors.size) return false;
+  const last = block.instructions.at(-1);
+  if (!last) return false;
+  if (last.opcode === IROpcode.Ret || last.opcode === IROpcode.Trap) {
+    return true;
+  }
+  // A tail jump to another function leaves like a return.
+  const tail = terminalJumpTarget(block);
+  if (tail !== undefined && !blocks.has(tail)) return true;
+  const mnemonic = last.mnemonic?.toLowerCase();
+  return mnemonic === "throw" || mnemonic === "unreachable";
 }
 
 function terminalJumpTarget(block: IRBasicBlock): number | undefined {
