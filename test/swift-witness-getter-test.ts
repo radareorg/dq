@@ -220,6 +220,53 @@ if (
     .includes("-> UInt16")
 ) throw Error("word transfer");
 for (
+  const [type, suffix, register] of [
+    ["Int8", "b", "w9"],
+    ["UInt8", "b", "w9"],
+    ["Bool", "b", "w0"],
+    ["Int16", "h", "w9"],
+    ["UInt16", "h", "w9"],
+    ["Int32", "", "w9"],
+    ["UInt32", "", "w9"],
+    ["Int", "", "x9"],
+    ["UInt", "", "x9"],
+    ["Int64", "", "x9"],
+    ["UInt64", "", "x9"],
+    ["Float", "", "s0"],
+    ["Double", "", "d0"],
+    ["CGFloat", "", "d17"],
+  ]
+) {
+  const code = [
+    "ldr" + suffix + " " + register + ", [x20]",
+    "str" + suffix + " " + register + ", [x8]",
+    "ret",
+  ];
+  const swift = recover({ type, code });
+  if (
+    !swift.includes("UnsafePointer<" + type + ">) -> " + type) ||
+    !swift.includes("return value.pointee")
+  ) throw Error(type + ": " + swift);
+}
+for (const [type, alias] of [["Bool", "Int8"], ["Int8", "Bool"]]) {
+  if (recover({ type, alias, code: byte })) throw Error("ambiguous byte");
+}
+for (
+  const [type, load, store] of [
+    ["UInt32", "ldr w8, [x20]", "str w8, [x8]"],
+    ["UInt32", "ldr w9, [x20]", "str w10, [x8]"],
+    ["UInt32", "ldr w9, [x20]", "str w9, [x8, 4]"],
+    ["Int32", "ldr s0, [x20]", "str s0, [x8]"],
+    ["Float", "ldr w9, [x20]", "str w9, [x8]"],
+    ["Float", "ldr d0, [x20]", "str d0, [x8]"],
+    ["Double", "ldr d8, [x20]", "str d8, [x8]"],
+    ["Bool", "ldrh w0, [x20]", "strh w0, [x8]"],
+    ["Int", "ldr x20, [x20]", "str x20, [x8]"],
+  ]
+) {
+  if (recover({ type, code: [load, store, "ret"] })) throw Error(load);
+}
+for (
   const [reason, bad] of Object.entries({
     different: { alias: "Int" },
     wrongBase: { code: ["ldp x9, x0, [x21]", ...pair.slice(1)] },

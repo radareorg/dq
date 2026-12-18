@@ -14,6 +14,7 @@ import type {
 import { swiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftEnumCases } from "./SwiftLayout.ts";
 import { swiftStructLayout } from "./SwiftDirect.ts";
+import { swiftScalarTypeInfo, swiftStringTypeInfo } from "./SwiftTypes.ts";
 import { swiftEnumGetterBody, swiftEnumReturns } from "./SwiftEnumGetter.ts";
 import { swiftLiteralGetterValues } from "./SwiftLiteralGetter.ts";
 import { swiftValueWitnessField } from "./SwiftRuntime.ts";
@@ -63,19 +64,27 @@ function copySource(
     return;
   }
   if (end.opcode !== "ret") return;
-  const match = load.opcode?.match(/^ldr([bh]?) ([wx])(\d+), \[x20\]$/);
-  if (!match || match[3] === "8") return;
+  const match = load.opcode?.match(/^ldr([bh]?) ([wxsd])(\d+), \[x20\]$/);
+  if (!match) return;
   const [, width, reg, index] = match;
-  const opcode = store.opcode;
-  if (opcode === "str x" + index + ", [x8]") {
-    if (!width && reg === "x" && (type === "Int" || type === "UInt64")) {
-      return type;
-    }
-    if (type === "Int" && width === "b" && reg === "w") return "UInt8";
-  }
-  if (reg !== "w" || opcode !== "str" + width + " w" + index + ", [x8]") return;
-  if (type === "UInt16" && width === "h") return "UInt16";
-  if (type === "Self" && width === "b") return "Self";
+  const fp = reg === "s" || reg === "d";
+  // Only a scratch register can be overwritten by this frameless getter.
+  const n = Number(index);
+  if (fp ? n > 31 || (n >= 8 && n <= 15) : n === 8 || n >= 18) return;
+  if (
+    type === "Int" && width === "b" && reg === "w" &&
+    store.opcode === "str x" + index + ", [x8]"
+  ) return "UInt8";
+  if (store.opcode !== "str" + width + " " + reg + index + ", [x8]") return;
+  if (type === "Self" && width === "b" && reg === "w") return "Self";
+  const scalar = swiftScalarTypeInfo(type);
+  if (!scalar || type === "Bool?") return;
+  if (fp !== /^(Float|Double|CGFloat)$/.test(type)) return;
+  const expected = scalar.size === 8 ? "b" : scalar.size === 16 ? "h" : "";
+  const bank = fp
+    ? (scalar.size === 64 ? "d" : "s")
+    : (scalar.size === 64 ? "x" : "w");
+  if (reg === bank && width === expected) return type;
 }
 
 // An unanalyzed Mach-O stub may have no symbol or function yet. Prove the
@@ -435,18 +444,14 @@ export function recoverSwiftWitnessGetter(
       ? "UUID"
       : copySource(ops, type, r2);
   const identity = source === "Self";
-  const result = new TypeInfo(
-    identity ? "T" : type,
-    identity
-      ? 8
-      : type === "String"
-      ? 128
-      : type === "UUID"
-      ? 0
-      : type === "UInt16"
-      ? 16
-      : 64,
-  );
+  const result = identity
+    ? new TypeInfo("T", 8)
+    : type === "String"
+    ? swiftStringTypeInfo()
+    : type === "UUID"
+    ? new TypeInfo(type, 0)
+    : swiftScalarTypeInfo(type);
+  if (!result) return false;
   const owner = witnesses[0].owner;
   const member = witnesses.some((w) => w.member === "rawValue.getter")
     ? "rawValue"

@@ -28,7 +28,10 @@ import {
   classMethodsAt,
   type CPlusPlusClassFact,
 } from "../semantics/CPlusPlusTypes.ts";
-import { swiftStringTypeInfo } from "../semantics/SwiftTypes.ts";
+import {
+  swiftScalarTypeInfo,
+  swiftStringTypeInfo,
+} from "../semantics/SwiftTypes.ts";
 import {
   AssignExpression,
   ConstantExpression,
@@ -1732,26 +1735,3 @@ const SWIFT_KEYWORDS = new Set([
   "fallthrough",
   "rethrows",
 ]);
-
-/** One-register Swift scalar types as analysis TypeInfo. */
-function swiftScalarTypeInfo(type: string): TypeInfo | undefined {
-  const sizes: Record<string, number> = {
-    Int: 64,
-    UInt: 64,
-    Int64: 64,
-    UInt64: 64,
-    Int32: 32,
-    UInt32: 32,
-    Int16: 16,
-    UInt16: 16,
-    Int8: 8,
-    UInt8: 8,
-    Bool: 8,
-    "Bool?": 8,
-    Double: 64,
-    Float: 32,
-    CGFloat: 64,
-  };
-  const bits = sizes[type];
-  return bits === undefined ? undefined : new TypeInfo(type, bits);
-}

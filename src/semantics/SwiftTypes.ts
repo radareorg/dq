@@ -5,6 +5,29 @@ import { TypeInfo } from "../ir/IR.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
 import { cSourceType } from "./CSourceTypes.ts";
 
+/** One-register Swift scalar types as analysis TypeInfo. */
+export function swiftScalarTypeInfo(type: string): TypeInfo | undefined {
+  const sizes: Record<string, number> = {
+    Int: 64,
+    UInt: 64,
+    Int64: 64,
+    UInt64: 64,
+    Int32: 32,
+    UInt32: 32,
+    Int16: 16,
+    UInt16: 16,
+    Int8: 8,
+    UInt8: 8,
+    Bool: 8,
+    "Bool?": 8,
+    Double: 64,
+    Float: 32,
+    CGFloat: 64,
+  };
+  const bits = sizes[type];
+  return typeof bits !== "number" ? undefined : new TypeInfo(type, bits);
+}
+
 /** Canonical analysis type for Swift's 16-byte String value. */
 export function swiftStringTypeInfo(): TypeInfo {
   return new TypeInfo("String", 128);
