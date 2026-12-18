@@ -273,7 +273,9 @@ export class Structurer {
     // Argument/return registers of THIS function's calling convention
     // (afcrj), not the drpj default-convention aliases.
     this.currentBasicBlocks = irf.basicBlocks;
-    const cc = (this.r2 as any)?.getCallConventionRegs?.(irf.addr);
+    const cc = irf.swiftResume
+      ? irf.callingConvention
+      : (this.r2 as any)?.getCallConventionRegs?.(irf.addr);
     this.currentFunctionReturnStorage = irf.returnRegister ?? cc?.ret;
     if (cc) {
       this.callArgRecovery.archModel().applyCallingConvention(
@@ -304,7 +306,7 @@ export class Structurer {
         methods,
       );
     }
-    const selfFields = irf.sharedSwiftMethod
+    const selfFields = irf.sharedSwiftMethod || irf.swiftResume
       ? undefined
       : this.selfClassFieldsFor(irf.addr, facts, methods);
     const unnamed = swift &&
@@ -1227,7 +1229,7 @@ export class Structurer {
     // maps cleanly — and parameter types when the decoded arity matches the
     // recovered args (a Swift String spans two registers, so a mismatch is
     // left alone rather than rendered wrong). Only for the Swift backend.
-    if (swift) {
+    if (swift && !irf.swiftResume) {
       if (irf.swiftThrows) sig.swiftThrows = irf.swiftThrows;
       const mangled = irf.sharedSwiftMethod
         ? undefined

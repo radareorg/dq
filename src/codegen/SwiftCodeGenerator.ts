@@ -92,6 +92,10 @@ export class SwiftCodeGenerator implements CodeGenerator {
     const info = swiftSymbolInfo(this.mangledName?.(addr));
     if (
       info?.kind === "function" && !info.owner && info.path.length === 2 &&
+      !info.wrappers.some((w) =>
+        w === "AsyncAwaitResumePartialFunction" ||
+        w === "AsyncSuspendResumePartialFunction"
+      ) &&
       /^[a-zA-Z_]\w*$/.test(info.path[1])
     ) return info;
   }
@@ -198,7 +202,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
     } else {
       out += `${fn.attributes.static && !fn.receiver ? "private " : ""}${
         sig.isStaticMember ? "static " : ""
-      }func ${member}${generics}(${params})${throwing}${retSuffix} {\n`;
+      }func ${member}${generics}(${params})${
+        fn.isAsync ? " async" : ""
+      }${throwing}${retSuffix} {\n`;
     }
     out += this.generateBlock(fn.body, 1);
     out += `}\n`;

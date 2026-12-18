@@ -243,10 +243,11 @@ function transformFunction(
   const resultRegister = lang === "swift"
     ? swiftIndirectResultRegister(arch)
     : undefined;
-  const swift = resultRegister && !irFn.sharedSwiftMethod &&
+  const swift =
+    resultRegister && !irFn.sharedSwiftMethod && !irFn.swiftResume &&
       r2Client.getFunctionSignature?.(irFn.addr)?.reflowExactSignature !== true
-    ? swiftSymbolInfo(r2Client.getMangledName?.(irFn.addr))
-    : undefined;
+      ? swiftSymbolInfo(r2Client.getMangledName?.(irFn.addr))
+      : undefined;
   const swiftFacts = swift ? r2Client.getClassFacts?.() ?? [] : [];
   const initializer = swift &&
     !((r2Client.getMangledNames?.(irFn.addr)?.length ?? 0) > 1) &&

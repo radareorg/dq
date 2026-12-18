@@ -168,7 +168,7 @@ export class FunctionNode extends AstNode {
   swiftSuperInitializer?: string;
   /** Selector omitted from the source parameter list of an @objc bridge. */
   objcBridgeSelector?: string;
-  /** JavaScript source modifiers recovered from VM function metadata. */
+  /** Source-level async modifier on a function entry. */
   isAsync = false;
   isGenerator = false;
   constructor(

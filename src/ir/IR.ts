@@ -587,8 +587,10 @@ export class IRFunction {
   receiver?: { name: string; storage: string; owner: string };
   /** Multiple class slots or symbol aliases prevent selecting a Swift method. */
   sharedSwiftMethod?: boolean;
-  /** A verified Swift error result, optionally restricted to a nominal type. */
+  /** Source-level throwing declaration, optionally restricted to a nominal type. */
   swiftThrows?: true | string;
+  /** Partial functions resume a saved context with a new register frame. */
+  swiftResume?: "await" | "suspend";
   sourceRegisters?: ReadonlyMap<number, ReadonlyMap<string, ExprNode>>;
   goSignature?: GoSignature;
   /** Evidence about analysis boundaries or lifting that should reach the reader. */

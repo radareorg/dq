@@ -300,7 +300,36 @@ export class IRBuilder {
 
     // Argument/return registers of THIS function's calling convention
     // (afcrj), not the drpj default-convention aliases.
-    const cc = (this.r2 as any).getCallConventionRegs?.(addr);
+    const convention = this.r2.getCallConventionRegs?.(addr);
+    if (
+      this.sourceLanguage === "swift" && info.callconv === "swift" &&
+      !signature?.reflowExactSignature &&
+      !signature?.reflowNativeSourceSignature &&
+      this.arch.registerBitWidth("x22") === 64 &&
+      this.r2.getMangledNames?.(addr)?.length === 1
+    ) {
+      const swift = swiftSymbolInfo(mangled);
+      if (swift?.isAsync && swift.kind === "function") {
+        const [part] = swift.wrappers;
+        if (!part) fn.isAsync = true;
+        if (
+          part === "AsyncAwaitResumePartialFunction" ||
+          part === "AsyncSuspendResumePartialFunction"
+        ) {
+          fn.swiftResume = part === "AsyncAwaitResumePartialFunction"
+            ? "await"
+            : "suspend";
+          if (swiftName && !signature?.reflowDisplayName) {
+            fn.name = swiftName.replace(/\./g, "_") + "_" + addr.toString(16);
+          }
+        }
+      }
+    }
+    // At a resume x20 can be a child error or a temporary. Never seed it
+    // with an entry receiver or share the modified roles with the caller.
+    const cc = fn.swiftResume && convention
+      ? { ...convention, self: undefined, error: undefined }
+      : convention;
     if (cc) fn.callingConvention = { name: info.callconv ?? "unknown", ...cc };
     fn.returnRegister = signature?.reflowReturnRegister ?? cc?.ret;
     if (cc) {
@@ -522,7 +551,7 @@ export class IRBuilder {
       this.extendArgsFromEsilInputs(fn, addr, rawCfg);
     }
     if (
-      this.sourceLanguage === "swift" &&
+      this.sourceLanguage === "swift" && !fn.swiftResume &&
       signature?.reflowExactSignature !== true
     ) {
       this.completeSwiftArgs(fn, mangled, signature);
@@ -1027,7 +1056,9 @@ export class IRBuilder {
         fn,
         info.callconv,
         signature?.reflowExactSignature === true,
-        swiftARM64 ? { result: swiftSymbolInfo(mangled)?.result } : undefined,
+        swiftARM64 && !fn.swiftResume
+          ? { result: swiftSymbolInfo(mangled)?.result }
+          : undefined,
       );
     }
     this.postProcessIR(fn);
@@ -1537,9 +1568,10 @@ export class IRBuilder {
         this.arch.sameRegister(arg.cc, error)
       );
     if (
-      !explicitError && info?.throws && !info.isAsync &&
+      !explicitError && info?.throws &&
       info.kind === "function" && !info.wrappers.length &&
-      fn.callingConvention?.name === "swift" && error === "x21" &&
+      fn.callingConvention?.name === "swift" &&
+      (info.isAsync ? fn.isAsync : error === "x21") &&
       (this.r2.getMangledNames?.(fn.addr)?.length ?? 0) <= 1
     ) {
       const type = info.throwsType;
