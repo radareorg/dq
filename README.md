@@ -262,6 +262,19 @@ and removal of proved hidden context arguments. Disabling it preserves the
 original indirect target and machine arguments. Existing expression callees and
 JavaScript receiver binding remain active in either mode.
 
+### Swift switches
+
+With `pdqe.lang=swift`, r2dq follows the control-flow graph from each
+known case and default. Cases that share an entry use `fallthrough`.
+When only some cases reach a block, its calls and stores can appear in
+each of those cases. A shared continuation runs once after the switch.
+Inside a loop, `break loop_1000` exits the loop starting at address
+`0x1000`. A plain `break` in a case ends just that switch.
+
+An unresolved dispatch can coexist with recovered switches in the same
+function. If the default is missing or the case targets disagree with
+the graph, look for `__reflow_control_indirect_jump` and its target labels.
+
 ### Reading incomplete output
 
 `pdq` reports unresolved transfers, unknown values and unknown effects with

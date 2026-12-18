@@ -510,7 +510,7 @@ if (languages.includes("swift")) {
       "-o",
       executable,
     ]);
-    await run(executable, []);
+    await run(executable, [], false, 3000);
     executions++;
   }
   programs++;

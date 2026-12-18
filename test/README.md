@@ -58,6 +58,14 @@ loop and the optimized byte comparisons. The tests compare the rebuilt
 programs' output and exit status with the fixture expectations and also run
 the original binaries on macOS ARM64.
 
+[swift-regions.ts](scripts/swift-regions.ts) supplies synthetic ARM64
+instructions and switch tables to the decompiler. Its Swift driver checks
+the order of calls and stores for all 256 flag masks, five first-switch
+inputs and three second-switch inputs. It also checks nine combinations
+of loop counts and selectors, including an exit from inside a case.
+Inspect `.out/roundtrip/swift-regions.swift` to see the emitted functions
+and their driver together.
+
 The two Mach-O crackmes in `bin/roundtrip/` are separate roundtrip inputs.
 The C build uses `crackme.c` with `-O2 -fno-builtin-strcmp`. The Swift build
 uses the same source as [the Swift CLI](bin/swift/main.swift) with module
