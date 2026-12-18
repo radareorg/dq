@@ -32,7 +32,11 @@ type Symbols = Pick<
   "getFunctionSignature" | "getMangledNames" | "getMangledName"
 >;
 
-function target(fn: IRFunction, i: IRInstruction, symbols: Symbols) {
+export function swiftDirectTarget(
+  fn: IRFunction,
+  i: IRInstruction,
+  symbols: Symbols,
+) {
   const addr = i.isCall() && i.mnemonic === "bl"
     ? i.callTargetAddr
     : i.opcode === IROpcode.Jmp && i.mnemonic === "b"
@@ -52,7 +56,7 @@ function target(fn: IRFunction, i: IRInstruction, symbols: Symbols) {
   return { addr, info };
 }
 
-function call(
+export function swiftDirectCall(
   inst: IRInstruction,
   callee: { addr: number; info: SwiftSymbolInfo },
   args: ExprNode[],
@@ -121,7 +125,7 @@ function incoming(
       producer.endAddr,
     ]);
   }
-  const callee = target(fn, producer, symbols);
+  const callee = swiftDirectTarget(fn, producer, symbols);
   if (
     !callee || callee.info.result !== layout.type ||
     callee.info.path[0] !== info.path[0] ||
@@ -138,7 +142,7 @@ function incoming(
     if (!value) return;
     args.push(value);
   }
-  return call(
+  return swiftDirectCall(
     producer,
     callee,
     args,
@@ -236,7 +240,7 @@ export function recoverSwiftDirectCalls(
     const exit = setup.pop();
     if (!exit) return false;
     const consumer = exit.isReturn() ? setup.at(-1) : exit;
-    const callee = consumer && target(fn, consumer, symbols);
+    const callee = consumer && swiftDirectTarget(fn, consumer, symbols);
     const param = callee && callee.info.params.length === 1 &&
         callee.info.result === info.result &&
         callee.info.path[0] === info.path[0]
@@ -282,7 +286,12 @@ export function recoverSwiftDirectCalls(
           param.fields[0].register,
           new TypeInfo(param.type, param.fields.length * 64 + 8),
         );
-        value = call(exit, callee, [arg], new TypeInfo(info.result, 64));
+        value = swiftDirectCall(
+          exit,
+          callee,
+          [arg],
+          new TypeInfo(info.result, 64),
+        );
       } else {
         value = incoming(fn, info, symbols, block, [exit], layout);
       }
@@ -304,7 +313,12 @@ export function recoverSwiftDirectCalls(
       return false;
     }
     const returned = param && callee && consumer
-      ? call(consumer, callee, [value], new TypeInfo(info.result, 64))
+      ? swiftDirectCall(
+        consumer,
+        callee,
+        [value],
+        new TypeInfo(info.result, 64),
+      )
       : value;
     edits.push(() => {
       for (const i of setup) {

@@ -74,6 +74,7 @@ import { recoverSwiftGetterPairs } from "../semantics/SwiftGetters.ts";
 import { recoverSwiftWitnessGetter } from "../semantics/SwiftWitnessGetter.ts";
 import { recoverSwiftEnums } from "../semantics/SwiftEnums.ts";
 import { recoverSwiftEnumSwitch } from "../semantics/SwiftEnumSwitch.ts";
+import { recoverSwiftPayloadSwitch } from "../semantics/SwiftPayloadSwitch.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { recoverArmVfpValues } from "../semantics/ArmVfp.ts";
@@ -370,9 +371,11 @@ function transformFunction(
   }
   const getter = swiftArm64 &&
     recoverSwiftWitnessGetter(astFn, irFn, r2Client);
+  const matchedPayload = !getter && direct && swiftArm64 && !unlifted.size &&
+    recoverSwiftPayloadSwitch(astFn, irFn, swift, r2Client, swiftFacts);
   if (getter) {
     astFn.signature.indirectResultStorage = resultRegister;
-  } else if (swift) {
+  } else if (swift && !matchedPayload) {
     const param = direct && !swift.owner && swift.params.length === 1
       ? swiftDirectValue(swift.params[0], swift.path[0], swiftFacts)
       : undefined;
@@ -399,7 +402,7 @@ function transformFunction(
     if (optionalResult) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 72) as any;
     }
-  } else if (lang === "swift" && astFn.swiftWitnesses?.length) {
+  } else if (!swift && lang === "swift" && astFn.swiftWitnesses?.length) {
     // A requirement can establish Bool even when the implementation has
     // no symbol. It cannot supply the receiver layout or lowered parameters.
     recoverSwiftBools(astFn, swiftFacts);

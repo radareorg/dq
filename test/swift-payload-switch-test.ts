@@ -1,0 +1,150 @@
+import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
+import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
+import {
+  IRConstant,
+  IRFunction,
+  IRInstruction,
+  IROpcode,
+  IRRegister,
+  TypeInfo,
+} from "../src/ir/IR.ts";
+import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
+import { recoverSwiftPayloadSwitch } from "../src/semantics/SwiftPayloadSwitch.ts";
+
+const symbol = "$s5Cases3optyS2iSgF";
+const helper = "$s5Cases1ayS2iF";
+const reg = (name: string) =>
+  new IRRegister(name, name.startsWith("w") ? 32 : 64);
+const imm = (value: number) => new IRConstant(value, 64);
+
+// Build a tag check with a second signed comparison on the bound value.
+// Failure of the guard consumes the same payload in the next case.
+function fixture(change: string, reverse: boolean) {
+  const fn = new IRFunction("opt", 0x1000);
+  fn.callingConvention = {
+    name: "swift",
+    args: ["x0", change === "abi" ? "x2" : "x1"],
+    ret: "x0",
+  };
+  const [yes, no] = reverse ? [0x1080, 0x1020] : [0x1020, 0x1080];
+  const emit = (
+    addr: number,
+    opcode: IROpcode,
+    mnemonic: string,
+    ...args: (IRRegister | IRConstant)[]
+  ) => {
+    const block = fn.createBlock(addr);
+    const inst = new IRInstruction(
+      block.endAddr,
+      block.endAddr + 4,
+      opcode,
+      args,
+      undefined,
+      undefined,
+      mnemonic,
+    );
+    block.addInstruction(inst);
+    return inst;
+  };
+  function branch(at: number, name: string, jump: number, fail: number) {
+    const i = emit(at, IROpcode.CJmp, name, imm(jump));
+    i.jump = jump;
+    i.fail = fail;
+    fn.addEdge(at, jump);
+    fn.addEdge(at, fail);
+  }
+  emit(
+    0x1000,
+    IROpcode.And,
+    "and",
+    reg("w8"),
+    reg(change === "source" ? "w0" : "w1"),
+    imm(change === "mask" ? 7 : 255),
+  );
+  if (change === "clobber") {
+    emit(0x1000, IROpcode.Assign, "mov", reg("x8"), imm(1));
+  }
+  emit(
+    0x1000,
+    IROpcode.Cmp,
+    "cmp",
+    reg("w8"),
+    imm(change === "domain" ? 2 : 1),
+  );
+  branch(0x1000, "beq", no, yes);
+  if (change === "effect") {
+    emit(yes, IROpcode.Call, "bl").callTargetAddr = 0x2000;
+  }
+  if (change === "truncate") {
+    emit(yes, IROpcode.Assign, "mov", reg("w0"), reg("w0"));
+  }
+  emit(yes, IROpcode.Cmp, "cmp", reg("x0"), imm(1));
+  branch(yes, "blt", 0x1060, 0x1040);
+  const tail = emit(0x1040, IROpcode.Jmp, "b", imm(0x2000));
+  tail.jump = 0x2000;
+  if (change === "opaque") tail.unlifted = ["unknown"];
+  emit(0x1060, IROpcode.Ret, "ret");
+  if (change !== "empty-read") {
+    emit(no, IROpcode.Assign, "mov", reg("x0"), imm(-2));
+  }
+  emit(no, IROpcode.Ret, "ret");
+  if (change === "detached") emit(0x1090, IROpcode.Ret, "ret");
+  const host = {
+    getMangledName: (addr: number) =>
+      addr === fn.addr
+        ? symbol
+        : change === "target"
+        ? undefined
+        : change === "arity"
+        ? "$s5Cases1byS2i_SitF"
+        : helper,
+    getMangledNames: () => change === "aliases" ? [helper, symbol] : [],
+    readHex: () => "",
+  };
+  const ast = new FunctionNode([0x1000, 0x1090], "opt", {
+    parameters: [{ name: "arg1", storage: "x0", type: TypeInfo.integer(64) }],
+    returnType: TypeInfo.integer(64),
+  } as any, new BlockNode([0x1000, 0x1090], []));
+  const before = JSON.stringify(ast);
+  const matched = recoverSwiftPayloadSwitch(
+    ast,
+    fn,
+    swiftSymbolInfo(symbol)!,
+    host,
+    [],
+  );
+  if (change) {
+    if (matched || JSON.stringify(ast) !== before) {
+      throw Error("unsafe rewrite " + change);
+    }
+    return;
+  }
+  const code = new SwiftCodeGenerator(true, true, host.getMangledName)
+    .generateFunction(ast);
+  if (
+    !matched ||
+    !/case let \.some\(value\) where \(value >= 1\):\s*return a\(value\)\s*case let \.some\(value\):\s*return value\s*case \.none:\s*return -2/
+      .test(code) ||
+    code.includes("default:")
+  ) throw Error(code);
+}
+for (const reverse of [false, true]) {
+  for (
+    const change of [
+      "",
+      "abi",
+      "source",
+      "mask",
+      "domain",
+      "clobber",
+      "effect",
+      "truncate",
+      "opaque",
+      "empty-read",
+      "target",
+      "arity",
+      "aliases",
+      "detached",
+    ]
+  ) fixture(change, reverse);
+}
