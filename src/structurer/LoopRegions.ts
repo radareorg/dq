@@ -189,16 +189,39 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
         body[0].loopLabel = "loop_" + entry.toString(16);
       }
       out.push(...body);
-      const join = post?.parent.get(id);
+      let join = post?.parent.get(id);
       if (r.dispatch) {
         const { addr, selector, labels } = r.dispatch;
+        // An early return cannot reach the continuation. Avoid copying
+        // the next dispatch into every arm that does reach it.
+        if (join === undefined) {
+          const continuing = r.edges.filter((edge) => {
+            const arm = graph.get(edge)!;
+            return arm.edges.length || !isFunctionExit(arm.body.at(-1));
+          });
+          if (continuing.length >= 2) join = post?.common(continuing);
+        }
         const cases: SwitchCase[] = [];
         for (const [i, edge] of r.edges.entries()) {
-          const arm = sequence(edge, join, true, depth + 1);
+          // A real edge to the following case enters its body. Stop
+          // there and let the renderer spell out the fallthrough. A
+          // direct edge to the common join still needs a break.
+          const next = r.edges[i + 1];
+          const target = graph.get(edge)!;
+          const fallsThrough = next !== undefined && edge !== join &&
+            next !== join && target.edges.length === 1 &&
+            target.edges[0] === next;
+          const arm = sequence(
+            edge,
+            fallsThrough ? next : join,
+            true,
+            depth + 1,
+          );
           if (!arm) return;
           const tail = arm.at(-1);
           if (
-            !statementTerminates(tail) && !(tail instanceof ContinueNode) &&
+            !fallsThrough && !statementTerminates(tail) &&
+            !(tail instanceof ContinueNode) &&
             !(tail instanceof BreakNode)
           ) {
             const at = tail?.addrRange[1] ?? edge;

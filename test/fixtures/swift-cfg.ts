@@ -115,6 +115,24 @@ export const call = (addr: number, name: string) => ({
   jump: 0x9000 + addr,
 });
 
+// Cases 0 and 3 share an entry. They do work before entering case 1.
+// The default exits before the second switch.
+export function fallthroughBlocks(reverse: boolean) {
+  const [alpha, beta] = reverse ? [0x1020, 0x1010] : [0x1010, 0x1020];
+  return [
+    dispatch(0x1000, "x21", [alpha, beta, 0x1030, alpha], 0x1040),
+    block([call(alpha, "alpha")], beta),
+    block([call(beta, "beta")], 0x1050),
+    block([call(0x1030, "gamma")], 0x1050),
+    block([call(0x1040, "other"), ret(0x1044)]),
+    block([call(0x1050, "extra")], 0x1060),
+    dispatch(0x1060, "x22", [0x1070, 0x1080], 0x1090),
+    block([store(0x1070, "x19"), ret(0x1074)]),
+    block([store(0x1080, "x21"), ret(0x1084)]),
+    block([store(0x1090, "x22"), ret(0x1094)]),
+  ];
+}
+
 // A signed partition followed by sparse equality checks. One path reaches
 // the default through a direct branch, two keys share the same call.
 export function sparseBlocks(reverse = false, change = "") {

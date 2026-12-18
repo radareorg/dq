@@ -2,6 +2,7 @@ import {
   block,
   call,
   dispatch,
+  fallthroughBlocks,
   op,
   rangeBlocks,
   render,
@@ -121,6 +122,25 @@ for (const width of [2, 8]) {
 }
 
 for (const reverse of [false, true]) {
+  const mixed = render(fallthroughBlocks(reverse));
+  expectBody(
+    mixed.code,
+    mixed.diagnostics,
+    `
+    switch x21 {
+      case 0, 3: alpha() fallthrough
+      case 1: beta()
+      case 2: gamma()
+      default: other() return
+    }
+    extra()
+    switch x22 {
+      case 0: (x8).pointee = x19 return
+      case 1: (x8).pointee = x21 return
+      default: (x8).pointee = x22 return
+    }
+  `,
+  );
   for (const reg of ["x19", "w19"] as const) {
     const ranged = render(rangeBlocks(reg, reverse));
     expectBody(

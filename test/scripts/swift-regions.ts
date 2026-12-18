@@ -4,6 +4,7 @@ import {
   block,
   call,
   dispatch,
+  fallthroughBlocks,
   op,
   rangeBlocks,
   render,
@@ -73,6 +74,13 @@ export function swiftRegionProgram(): string {
     throw Error(loop.diagnostics.join("\n") + "\n" + loop.code);
   }
   names.push("alpha", "beta", "gamma", "other", "extra", "finish");
+  const mixed = [false, true].map((reverse, i) => {
+    const fn = render(fallthroughBlocks(reverse), "swift", "mixed" + i);
+    if (fn.diagnostics.length || !fn.code.includes("fallthrough")) {
+      throw Error(fn.code);
+    }
+    return fn.code;
+  });
   const sparse = [false, true].map((reverse, i) => {
     const fn = render(sparseBlocks(reverse), "swift", "sparse" + i);
     if (fn.diagnostics.length || !fn.code.includes("case 1, 128:")) {
@@ -131,6 +139,7 @@ func skip() -> Int64 { events.append("skip"); return Int64(x19 - events.count) }
 
 ${code}
 ${loop.code}
+${mixed.join("\n")}
 ${sparse.join("\n")}
 ${ranges.join("\n")}
 ${[...tables.values()].join("\n")}
@@ -178,6 +187,7 @@ for n in [0, 1, 4] {
 }
 
 let first = [["alpha", "extra"], ["beta", "extra"], ["gamma"], ["alpha", "extra"], ["other"]]
+let prefix = [["alpha", "beta"], ["beta"], ["gamma"], ["alpha", "beta"]]
 for mask in 0..<256 {
     let bits = (0..<8).filter { mask & (1 << $0) != 0 }.map { "flag" + String($0) }
     for a in 0..<5 {
@@ -189,6 +199,11 @@ for mask in 0..<256 {
             probe()
             let store = "store " + String([mask, a, b][b])
             precondition(events == bits + first[a] + [store])
+            for run in [mixed0, mixed1] {
+                events.removeAll()
+                run()
+                precondition(events == (a == 4 ? ["other"] : prefix[a] + ["extra", store]))
+            }
         }
     }
 }
