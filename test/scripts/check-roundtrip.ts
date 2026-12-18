@@ -652,6 +652,42 @@ if (languages.includes("swift")) {
         throw Error("missing Swift pattern " + fragment);
       }
     }
+    const recursive = `${out}/swift-recursive-original`;
+    const recursiveDriver = `${sources}/recursive/main.swift`;
+    await run(swiftc, [
+      ...swiftFlags,
+      "-O",
+      "-module-name",
+      "Cases",
+      `${sources}/recursive/recursive.swift`,
+      recursiveDriver,
+      "-o",
+      recursive,
+    ]);
+    await roundtrip(
+      "swift-recursive",
+      recursive,
+      await nativeRuns(recursive, [[]]),
+      {
+        language: "swift",
+        driver: [recursiveDriver],
+        targets: await addresses(recursive, [
+          "$s5Cases8evaluateySiAA4TreeOF",
+          "$s5Cases5solveySiAA4ExprOF",
+          "$s5Cases6loggedySiAA4TreeOF",
+          "$s5Cases5visitySiAA4TreeOF",
+          "$s5Cases7valueOfySiAA5MixedOF",
+          "$s5Cases6singleySiAA6SingleOF",
+          "$s5Cases5mixedySiAA5MixedOF",
+        ]),
+      },
+    );
+    const trees = await Deno.readTextFile(`${out}/swift-recursive.swift`);
+    if (
+      trees.match(/case let \.difference\(/g)?.length !== 4 ||
+      trees.match(/case let \.scaled\(/g)?.length !== 4 ||
+      trees.match(/case \.failed:/g)?.length !== 3
+    ) throw Error("missing recursive or mixed Swift cases");
     const pairs = `${out}/swift-optional-original`;
     const pairDriver = `${sources}/optional/main.swift`;
     const joins = `${out}/swift-optional-joins.o`;
