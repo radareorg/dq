@@ -76,6 +76,7 @@ double blendClassic(Probe *p,id tag){
       p,@selector(blend:scale:with:weight:),7,2.5,tag,1.25f);
 }
 float flipIt(Probe *p){return [p flip:2.5f];}
+float shifted(Probe *p){return [p flip:2.5f]+1.0f;}
 void eraseIt(Probe *p){[p erase];}
 `,
   );
@@ -121,6 +122,16 @@ void eraseIt(Probe *p){[p erase];}
       if (code.match(/return \w+\.flip\(2\.5\)/g)?.length !== 2) {
         throw Error(code);
       }
+      const shifted = decompile(
+        "stripped.dylib",
+        "s " + addr("_shifted") + ";pdq",
+        relocs,
+      );
+      expect(shifted, /-> Float/, /\.flip\(2\.5\)/, /\+ 1\)/);
+      if (
+        shifted.match(/\.flip\(/g)?.length !== 1 ||
+        /v0l|bits_to_float/.test(shifted)
+      ) throw Error(shifted);
     }
     console.log(
       "PASS stripped " + (tail ? "tail branches" : "calls") +

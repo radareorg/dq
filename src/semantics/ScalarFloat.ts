@@ -127,7 +127,7 @@ export function armFloatLoad(
   return new ConstantExpression(new IRConstant(raw, size * 8));
 }
 
-/** Recover a leaf body when every use of its FP storage is demonstrably scalar. */
+/** Recover a leaf body or a typed message's scalar return computation. */
 export function recoverScalarFloat(
   fn: IRFunction,
   convention: string,
@@ -155,7 +155,33 @@ export function recoverScalarFloat(
   const canSkip = (inst: IRInstruction) =>
     (inst.opcode === IROpcode.Nop || !arm && inst.mnemonic === "endbr64") &&
     !inst.unlifted?.length && !instructionExprs(inst).length;
-  const first = block.instructions.find((inst) => !canSkip(inst));
+  // A scalar expression after a typed message starts with just its result
+  // live. Never promote this register to a parameter of the caller.
+  let body = block.instructions;
+  let call: IRInstruction | undefined;
+  if (arm) {
+    for (const i of body) {
+      if (i.isCall()) call = i;
+    }
+  }
+  const message = call?.objcDispatch;
+  const inputRegister = message?.signature && !message.unresolved
+    ? call?.callStorage?.returnRegister
+    : undefined;
+  if (call) {
+    if (inputRegister !== "s0" && inputRegister !== "d0") return;
+    body = body.slice(body.indexOf(call) + 1, -1);
+    const restore = body.at(-1);
+    const [fp, lr, mem] = restore?.operands ?? [];
+    if (
+      restore?.mnemonic === "ldp" && !restore.unlifted?.length &&
+      fp instanceof IRRegister && fp.name === "fp" &&
+      lr instanceof IRRegister &&
+      lr.name === "lr" && mem instanceof IRMemoryRef &&
+      mem.base?.name === "sp" && !mem.index
+    ) body.pop();
+  }
+  const first = body.find((inst) => !canSkip(inst));
   if (!first || !scalarMnemonic(first, arm)) return;
   const registers = new Map<number, FloatWidth>();
   const inputs = new Map<number, RegisterExpression>();
@@ -182,7 +208,7 @@ export function recoverScalarFloat(
       new IRRegister(expr.register.name, expr.register.size, type),
     );
 
-  for (const inst of block.instructions) {
+  for (const inst of body) {
     if (inst === ret) break;
     if (canSkip(inst)) continue;
     if (inst.unlifted?.length || inst.setsFlags) return;
@@ -232,6 +258,13 @@ export function recoverScalarFloat(
         return scalar;
       }
       if (expr instanceof ConstantExpression) {
+        // ARM64 FMOV immediates can be lifted as double bits even for sN.
+        // The instruction operand already carries the decoded value.
+        const literal = inst.operands[1];
+        if (
+          arm && match[1] === "mov" && literal instanceof IRConstant &&
+          Number.isFinite(literal.value)
+        ) return floatLiteral(Number(literal.value), type);
         const raw = exactInteger(expr.constant.value);
         if (raw === undefined) return undefined;
         const view = new DataView(new ArrayBuffer(8));
@@ -281,8 +314,12 @@ export function recoverScalarFloat(
     (fn.returnType && fn.returnType.size !== resultBits) ||
     inputs.size > maxArgs
   ) return;
-  const args: IRFunction["args"] = [];
-  for (let index = 0; index < inputs.size; index++) {
+  if (
+    call &&
+    (inputs.size !== 1 || inputs.get(0)?.register.name !== inputRegister)
+  ) return;
+  const args: IRFunction["args"] = call ? fn.args : [];
+  for (let index = 0; !call && index < inputs.size; index++) {
     const input = inputs.get(index)?.register;
     if (!input) return; // A gap can hide unused or non-scalar arguments.
     const existing = fn.args.find((arg) => arg.ref === input.name);
