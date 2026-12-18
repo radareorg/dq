@@ -414,16 +414,7 @@ export function recoverSwiftWitnessGetter(
       ))
   ) return false;
   const aliases = r2.getMangledNames?.(ir.addr) ?? [];
-  if (aliases.length) {
-    for (const alias of aliases) {
-      if (!/vgTW(?:Tm)?$/.test(alias)) return false;
-      const symbol = swiftSymbolInfo(alias);
-      if (
-        symbol?.kind !== "getter" ||
-        (symbol.result !== "A.ID" && symbol.result !== "A.RawValue")
-      ) return false;
-    }
-  } else if (!fn.swiftWitnesses?.length) return false;
+  if (!aliases.length && !fn.swiftWitnesses?.length) return false;
   const signature = r2.getFunctionSignature?.(ir.addr);
   if (
     signature?.reflowExactSignature || signature?.reflowNativeSourceSignature ||
@@ -441,13 +432,25 @@ export function recoverSwiftWitnessGetter(
     witnesses.some((w) =>
       w.conditional || w.associatedResult !== type ||
       w.requirement.kind !== "getter" ||
-      w.requirement.isStatic || w.requirement.params.length ||
-      !(w.requirement.owner === "Swift.Identifiable" &&
-          w.member === "id.getter" ||
-        w.requirement.owner === "Swift.RawRepresentable" &&
-          w.member === "rawValue.getter")
+      w.requirement.isStatic || w.requirement.isAsync || w.requirement.throws ||
+      w.requirement.params.length ||
+      !/^A\.[a-zA-Z_]\w*$/.test(w.requirement.result ?? "") ||
+      !/^[a-zA-Z_]\w*\.getter$/.test(w.member) ||
+      w.requirement.path.slice(-2).join(".") !== w.member
     )
   ) return false;
+  for (const alias of aliases) {
+    if (!/vgTW(?:Tm)?$/.test(alias)) return false;
+    const symbol = swiftSymbolInfo(alias);
+    if (
+      symbol?.kind !== "getter" || symbol.isStatic || symbol.isAsync ||
+      symbol.throws || symbol.params.length ||
+      !witnesses.some((w) =>
+        w.owner === symbol.owner && w.requirement.result === symbol.result &&
+        w.member === symbol.path.slice(-2).join(".")
+      )
+    ) return false;
+  }
 
   const ops = getterBody(r2, ir.addr);
   if (!ops) return false;
@@ -466,9 +469,13 @@ export function recoverSwiftWitnessGetter(
     : swiftScalarTypeInfo(type);
   if (!result) return false;
   const owner = witnesses[0].owner;
-  const member = witnesses.some((w) => w.member === "rawValue.getter")
-    ? "rawValue"
-    : "id";
+  // Enum id and rawValue can share a body. Other shared getters
+  // cannot establish a unique property declaration.
+  const raw = witnesses.some((w) =>
+    w.requirement.owner === "Swift.RawRepresentable" &&
+    w.member === "rawValue.getter"
+  );
+  const member = raw ? "rawValue" : witnesses[0].member.split(".")[0];
   if (
     type === "String" && witnesses.length === 1 && ops[0].addr === ir.addr &&
     ops[0].mnemonic === "stp" &&
@@ -493,7 +500,12 @@ export function recoverSwiftWitnessGetter(
   if (!source || direct) {
     if (
       (!direct && type !== "String" && type !== "CGFloat") ||
-      witnesses.some((w) => w.owner !== owner)
+      witnesses.some((w) =>
+        w.owner !== owner ||
+        (w.member !== member + ".getter" &&
+          !(raw && w.requirement.owner === "Swift.Identifiable" &&
+            w.member === "id.getter"))
+      )
     ) return false;
     let body;
     if (direct) {

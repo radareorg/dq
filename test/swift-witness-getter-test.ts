@@ -15,6 +15,7 @@ function recover({
   code = pair,
   type = "String",
   alias = "",
+  requirement = "$ss12IdentifiableP2id2IDQzvgTq",
   next = 0x2000,
   retain = "sym.imp.swift_bridgeObjectRetain",
   sig = {},
@@ -107,8 +108,8 @@ function recover({
     getSwiftWitnesses: () =>
       fn.swiftWitnesses!.map((owner, i) => ({
         owner,
-        member: "id.getter",
-        requirement: swiftSymbolInfo("$ss12IdentifiableP2id2IDQzvgTq"),
+        member: swiftSymbolInfo(requirement)?.path.slice(-2).join("."),
+        requirement: swiftSymbolInfo(requirement),
         associatedResult: i && alias ? alias : type,
       })),
   } as unknown as Radare2Interface;
@@ -199,6 +200,30 @@ if (
   !stored.includes("func func_1000(_ value: A.S) -> UInt64") ||
   !stored.includes("return value.id") || stored.includes("var id:")
 ) throw Error("stored id would recurse " + stored);
+const endIndex = {
+  requirement: "$sSl8endIndex0B0QzvgTq",
+  fieldName: "endIndex",
+  type: "Int",
+  field: "Swift.Int",
+  offset: 8,
+  code: ["ldr x9, [x20, 8]", "str x9, [x8]", "ret"],
+};
+const endSymbol = "_$s1A1SVSlAASl8endIndex0B0QzvgTW";
+const startSymbol = "_$s1A1SVSlAASl10startIndex0B0QzvgTW";
+if (
+  !recover(endIndex).includes("return value.endIndex") ||
+  !recover({ ...endIndex, names: [endSymbol] }).includes(
+    "return value.endIndex",
+  ) ||
+  !recover({ ...endIndex, fieldName: "limit" }).includes("var endIndex: Int") ||
+  recover({ ...endIndex, requirement: "$sSl5countSivgTq" }) ||
+  recover({ ...endIndex, requirement: "$sSl5index5after5IndexQzAD_tFTq" })
+) throw Error("collection result");
+for (const names of [[endSymbol, startSymbol], [startSymbol, endSymbol]]) {
+  if (recover({ ...endIndex, names })) {
+    throw Error("conflicting getter symbols");
+  }
+}
 const padded = {
   type: "Int16",
   field: "Swift.Int16",
