@@ -66,6 +66,18 @@ tail branches with relocations enabled and disabled. It recompiles the
 recovered Swift wrappers from both builds and compares their results with
 the source methods, including integer limits and negative weights.
 
+On macOS ARM64, run `make swift-metadata-runtime` from this directory
+with a radare2 build that exports `swiftSlot` and `swiftOverride` in
+`icj`. The [metadata check](scripts/check-swift-metadata.ts) builds
+a small Swift program and strips a separate copy. It checks the getter
+and class overrides with relocation application enabled and disabled.
+It recompiles the recovered getter, virtual call and superclass call
+and exercises five inputs including both signed integer limits.
+The [protocol tests](swift-protocol-slots-test.ts) cover indirect
+descriptors, edited pointers and conditional and retroactive records.
+The [dispatch tests](swift-virtual-call-test.ts) check shared targets,
+register clobbers and extra effects.
+
 [swift-regions.ts](scripts/swift-regions.ts) supplies synthetic ARM64
 instructions and switch tables to the decompiler. Its Swift driver checks
 the order of calls and stores for all 256 flag masks, five first-switch

@@ -282,6 +282,41 @@ On Apple silicon, `make test-roundtrip ROUNDTRIP=swift` compiles the
 with `pdql` and compares the rebuilt programs at `-Onone` and `-O` with
 the original.
 
+### Stripped Swift metadata
+
+On ARM64 Mach-O, set `pdqe.lang=swift` and inspect `icj` alongside `pdq`.
+Recent radare2 builds expose three useful measurements.
+
+| Evidence | Meaning |
+|---|---|
+| `fields[].offset` | Byte offset in a fixed struct. Zero is a known offset. A missing key leaves the position unknown. |
+| `methods[].swiftSlot` | Word index from the class metadata address point. A load at `0x50` selects slot 10 on ARM64. |
+| `methods[].swiftOverride` | Class that originally declared the overridden slot. The enclosing class supplies this implementation. |
+
+For local protocols, r2dq joins the requirement records to the witness
+table and checks the pointer back to the conformance. Slot zero holds
+that pointer. All requirements count toward the slot number, including
+associated types. A stripped getter can produce output like this.
+
+```swift
+// Witness for Cases.Packet : Cases.Score [slot 1, instance getter]
+func func_100000b8c(_ value: Cases.Packet) -> Int {
+    return value.count
+}
+```
+
+The field name comes from a unique struct layout and a matching integer
+load from `x20`. The requirement name may still be unknown. Shared
+implementations keep their aliases. A conditional conformance alone
+cannot establish a concrete signature.
+
+When Swift symbols identify the receiver and method, a single-call
+wrapper can become `obj.value(n)`. This preserves subclass dispatch.
+An override that branches directly to its immediate superclass can
+become `super.value(n &+ 1)`. These forms currently cover 64-bit integer
+arguments and results. Missing types, conflicting slots and incomplete
+register transfers leave the lower-level call or branch visible.
+
 ### Swift switches
 
 With `pdqe.lang=swift`, r2dq follows the control-flow graph from each
