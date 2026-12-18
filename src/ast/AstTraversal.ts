@@ -3,11 +3,15 @@ import {
   AstKind,
   AstNode,
   AstVisitor,
+  BlockNode,
   CallExpr,
   ExprNode,
   ExprStmtNode,
   GotoNode,
+  IfNode,
   MemExpr,
+  SwitchNode,
+  TryNode,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
@@ -30,6 +34,48 @@ export function isFunctionExit(stmt: AstNode | undefined): boolean {
   return stmt?.kind === AstKind.Return || stmt?.kind === AstKind.Throw ||
     stmt instanceof ExprStmtNode && stmt.expr instanceof CallExpr &&
       stmt.expr.doesNotReturn === true;
+}
+
+/** Whether all paths transfer control before the next statement. */
+export function statementTerminates(node: AstNode | undefined): boolean {
+  if (!node) return false;
+  if (isFunctionExit(node) || node.kind === AstKind.Goto) return true;
+  if (node.kind === AstKind.Block) {
+    return statementTerminates((node as BlockNode).statements.at(-1));
+  }
+  if (node.kind === AstKind.If) {
+    const conditional = node as IfNode;
+    return !!conditional.elseBlock &&
+      statementTerminates(conditional.thenBlock) &&
+      statementTerminates(conditional.elseBlock);
+  }
+  if (node.kind === AstKind.Switch) {
+    const cases = (node as SwitchNode).cases;
+    if (!cases.some((item) => item.label === "default")) return false;
+    let nextTerminates = false;
+    for (let i = cases.length - 1; i >= 0; i--) {
+      const body = cases[i].body.statements;
+      const terminates: boolean = body.length > 0
+        ? statementTerminates(body.at(-1))
+        : nextTerminates;
+      if (!terminates) return false;
+      nextTerminates = terminates;
+    }
+    return cases.length > 0;
+  }
+  if (node.kind === AstKind.Try) {
+    const protectedRegion = node as TryNode;
+    if (
+      protectedRegion.finallyBlock &&
+      statementTerminates(protectedRegion.finallyBlock)
+    ) {
+      return true;
+    }
+    return statementTerminates(protectedRegion.tryBlock) &&
+      (!protectedRegion.catchBlock ||
+        statementTerminates(protectedRegion.catchBlock));
+  }
+  return false;
 }
 
 /** Explicit structural schema for AST children; metadata is never traversed. */

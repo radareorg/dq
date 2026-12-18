@@ -563,9 +563,15 @@ export class Structurer {
       this.simdLaneFold.fold(fnNode.body.statements);
 
       // Post-processing passes
+      // Without a known default Swift would invent a fall-through path.
+      const flatSwitches = swift
+        ? functionFacts.switches.filter((f) =>
+          f.defaultBlock && f.defaultBlock.addr === f.switchOp.defaultAddr
+        )
+        : functionFacts.switches;
       this.switchSynthesizer.synthesizeSwitches(
         fnNode.body.statements,
-        functionFacts.switches,
+        flatSwitches,
         switchContext,
       );
 
@@ -1024,7 +1030,7 @@ export class Structurer {
     if (!customFrame) this.astFixup.foldGuardedResult(reduced, arch);
     this.trace("foldConstantSelfUpdates", reduced);
 
-    if (native && regions) simplifyRegionLoops(reduced);
+    if (regions) simplifyRegionLoops(reduced);
     if (/^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
       this.astFixup.materializeIndirectResults(
         reduced,

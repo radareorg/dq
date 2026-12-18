@@ -48,7 +48,7 @@ import {
   swiftMetadataCacheType,
   swiftValueWitnessField,
 } from "../semantics/SwiftRuntime.ts";
-import { isFunctionExit, walkAst } from "../ast/AstTraversal.ts";
+import { statementTerminates, walkAst } from "../ast/AstTraversal.ts";
 import {
   functionAttributeNotes,
   variadicParameterName,
@@ -566,8 +566,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
     for (const stmt of stmts) {
       out += this.generateStatement(stmt, indentLevel + 1) + "\n";
     }
-    const terminated = endsInBreak || isFunctionExit(last) ||
-      last?.kind === AstKind.Continue || last?.kind === AstKind.Goto;
+    const terminated = endsInBreak || statementTerminates(last) ||
+      last?.kind === AstKind.Continue;
     const inner = " ".repeat((indentLevel + 1) * this.indentSize);
     if (!terminated) {
       out += `${inner}fallthrough\n`;

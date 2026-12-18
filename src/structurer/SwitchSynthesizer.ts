@@ -43,6 +43,7 @@ export class SwitchSynthesizer {
     const byBlock = this.indexStatements(stmts, this.blocksFromFacts(facts));
 
     for (const fact of facts) {
+      if (fact.requiresRegions) continue;
       const bb = fact.block;
       this.log.debug(
         `switch candidate @0x${

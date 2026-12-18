@@ -26,7 +26,12 @@ import {
   VariableDeclNode,
 } from "../ast/HighLevelAST.ts";
 import { type IRBasicBlock, IROpcode } from "../ir/IR.ts";
-import { isFunctionExit, someAst, walkAst } from "../ast/AstTraversal.ts";
+import {
+  isFunctionExit,
+  someAst,
+  statementTerminates,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 
 // Only after propagating the header temporaries do we know whether the
 // guard can become a while condition without skipping work on each visit.
@@ -182,7 +187,7 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
           const arm = sequence(edge, join, true);
           if (!arm) return;
           const tail = arm.at(-1);
-          if (!isFunctionExit(tail) && !(tail instanceof ContinueNode)) {
+          if (!statementTerminates(tail) && !(tail instanceof ContinueNode)) {
             const at = tail?.addrRange[1] ?? edge;
             arm.push(new BreakNode([at, at]));
           }

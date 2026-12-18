@@ -47,8 +47,10 @@ export interface SwitchFact {
   switchOp: IRSwitchInfo;
   caseBlocks: Map<number, IRBasicBlock>;
   defaultBlock?: IRBasicBlock;
-  /** Common continuation, absent when every switch arm terminates. */
+  /** Common continuation, if known before loop collapse. */
   joinBlock?: IRBasicBlock;
+  /** A flat case list cannot represent these exits. */
+  requiresRegions: boolean;
   expression: SwitchExpressionFact;
   regionTargets: Set<number>;
   confidence: "high";
@@ -199,10 +201,19 @@ export function buildSwitchFacts(
       continue;
     }
 
+    const values = new Set(switchOp.cases.map((c) => c.value));
+    if (values.size !== switchOp.cases.length) {
+      diagnostics.push({
+        phase: "switch-facts",
+        addr: block.addr,
+        message: "skipped switch with duplicate case values",
+      });
+      continue;
+    }
     const caseTargets = new Set(switchOp.cases.map((c) => c.jump));
     const caseBlocks = new Map<number, IRBasicBlock>();
     for (const target of caseTargets) {
-      const caseBlock = blocks.find((b) => b.addr === target);
+      const caseBlock = irf.basicBlocks.get(target);
       if (caseBlock) caseBlocks.set(target, caseBlock);
     }
     if (caseBlocks.size !== caseTargets.size) {
@@ -223,8 +234,15 @@ export function buildSwitchFacts(
     const arms = new Set(caseBlocks.values());
     if (defaultBlock) arms.add(defaultBlock);
     const joinBlock = findCommonSwitchJoin(block, [...arms], irf.basicBlocks);
+    // A nested dispatch or a loop may only acquire a join once the
+    // surrounding graph is structured. Keep the selector and edges for
+    // that pass, but don't let flat synthesis consume just the entries.
+    const requiresRegions = !joinBlock &&
+      !hasTerminalSwitchExits(caseBlocks, blocks, defaultBlock);
     if (
-      !joinBlock && !hasTerminalSwitchExits(caseBlocks, blocks, defaultBlock)
+      requiresRegions && (!defaultBlock ||
+        arms.size !== block.successors.size ||
+        [...arms].some((arm) => !block.successors.has(arm)))
     ) {
       diagnostics.push({
         phase: "switch-facts",
@@ -258,6 +276,7 @@ export function buildSwitchFacts(
       caseBlocks,
       defaultBlock,
       joinBlock,
+      requiresRegions,
       expression,
       regionTargets,
       confidence: "high",

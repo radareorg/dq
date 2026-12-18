@@ -140,3 +140,122 @@ for (const complete of [true, false]) {
     throw Error(code);
   }
 }
+
+{
+  const { code, diagnostics } = render([
+    dispatch(0x1000, "x8", [0x1010, 0x1020], 0x1030),
+    dispatch(0x1010, "x19", [0x1040, 0x1050], 0x1060),
+    block([call(0x1020, "other"), ret(0x1024)]),
+    block([ret(0x1030)]),
+    block([call(0x1040, "alpha"), ret(0x1044)]),
+    block([call(0x1050, "beta"), ret(0x1054)]),
+    block([call(0x1060, "gamma"), ret(0x1064)]),
+  ]);
+  expectBody(
+    code,
+    diagnostics,
+    `
+    switch x8 {
+      case 0:
+        switch x19 {
+          case 0: alpha() return
+          case 1: beta() return
+          default: gamma() return
+        }
+      case 1: other() return
+      default: return
+    }
+  `,
+  );
+}
+{
+  const { code, diagnostics } = render([
+    dispatch(0x1000, "x8", [0x1010, 0x1020], 0x1030),
+    block(
+      [op(0x1010, "cjmp", "cbz x1, 0x1050", "x1,!,?{,0x1050,pc,:=,}")],
+      0x1050,
+      0x1014,
+    ),
+    block([call(0x1014, "alpha")], 0x1040),
+    block([call(0x1020, "other")], 0x1040),
+    block([call(0x1030, "beta")], 0x1040),
+    block(
+      [
+        call(0x1040, "step"),
+        op(0x1044, "cjmp", "cbnz x19, 0x1000", "x19,?{,0x1000,pc,:=,}"),
+      ],
+      0x1000,
+      0x1048,
+    ),
+    block([ret(0x1048)]),
+    block([call(0x1050, "gamma")], 0x1040),
+  ]);
+  expectBody(
+    code,
+    diagnostics,
+    `
+    repeat {
+      switch x8 {
+        case 0: if (x1 == 0) { gamma() } else { alpha() }
+        case 1: other()
+        default: beta()
+      }
+      step()
+    } while (x19 != 0)
+    return
+  `,
+  );
+}
+{
+  const { code, diagnostics } = render([
+    block(
+      [op(0x1000, "cjmp", "cbz x1, 0x1050", "x1,!,?{,0x1050,pc,:=,}")],
+      0x1050,
+      0x1004,
+    ),
+    dispatch(0x1004, "x8", [0x1010, 0x1020], 0x1030),
+    block([call(0x1010, "alpha")], 0x1000),
+    block([call(0x1020, "other")], 0x1040),
+    block([call(0x1030, "beta")], 0x1040),
+    block([call(0x1040, "step")], 0x1000),
+    block([ret(0x1050)]),
+  ]);
+  expectBody(
+    code,
+    diagnostics,
+    `
+    while (x1 != 0) {
+      switch x8 {
+        case 0: alpha()
+        case 1: other() step()
+        default: beta() step()
+      }
+    }
+    return
+  `,
+  );
+}
+
+// A common continuation does not establish an implicit default. A
+// repeated label naming different blocks is not a valid Swift switch.
+for (const missing of [true, false]) {
+  const jump = dispatch(
+    0x1000,
+    "x8",
+    [0x1010, 0x1020],
+    missing ? undefined : 0x1030,
+  );
+  if (!missing) jump.switchOp!.cases[1].value = 0;
+  const { code, diagnostics } = render([
+    jump,
+    block([call(0x1010, "alpha")], 0x1030),
+    block([call(0x1020, "beta")], 0x1030),
+    block([ret(0x1030)]),
+  ]);
+  if (
+    code.includes("switch ") ||
+    !code.includes("__reflow_control_indirect_jump") ||
+    !code.includes("alpha()") || !code.includes("beta()") ||
+    !diagnostics.some((d) => d.includes("unresolved control flow"))
+  ) throw Error(code);
+}

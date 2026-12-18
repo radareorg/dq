@@ -35,10 +35,10 @@ import {
   containsObservableEffect,
   containsStateBarrier,
   forEachStatementList,
-  isFunctionExit,
   replaceVariableReads,
   rewriteExpressions,
   someAst,
+  statementTerminates,
   storeAddressExpression,
   variableReadNames,
   variableWrite,
@@ -1669,7 +1669,7 @@ export class AstFixup {
         if (
           last.kind !== AstKind.Return ||
           prev.kind === AstKind.Label ||
-          !this.statementTerminates(prev)
+          !statementTerminates(prev)
         ) {
           break;
         }
@@ -1708,7 +1708,7 @@ export class AstFixup {
     returnType?: { name: string },
   ): void {
     const hasReturn = stmts.some((s) => s.kind === AstKind.Return);
-    const terminalTail = this.statementTerminates(stmts.at(-1));
+    const terminalTail = statementTerminates(stmts.at(-1));
     if (
       hasReturn || terminalTail ||
       someAst(
@@ -1732,7 +1732,7 @@ export class AstFixup {
     if (
       !(ret instanceof ReturnNode) || !(ret.expr instanceof VarRefExpr) ||
       !(guard instanceof IfNode) || guard.elseBlock ||
-      !this.statementTerminates(guard.thenBlock) ||
+      !statementTerminates(guard.thenBlock) ||
       !(def instanceof VariableDeclNode) || def.name !== ret.expr.name ||
       !arch.isReturnRegister(def.name) ||
       !(def.initializer instanceof BinaryExpr) ||
@@ -1753,47 +1753,6 @@ export class AstFixup {
     ) return;
     ret.expr = def.initializer;
     stmts.splice(stmts.length - 3, 1);
-  }
-
-  private statementTerminates(node: AstNode | undefined): boolean {
-    if (!node) return false;
-    if (isFunctionExit(node) || node.kind === AstKind.Goto) return true;
-    if (node.kind === AstKind.Block) {
-      return this.statementTerminates((node as BlockNode).statements.at(-1));
-    }
-    if (node.kind === AstKind.If) {
-      const conditional = node as IfNode;
-      return !!conditional.elseBlock &&
-        this.statementTerminates(conditional.thenBlock) &&
-        this.statementTerminates(conditional.elseBlock);
-    }
-    if (node.kind === AstKind.Switch) {
-      const cases = (node as SwitchNode).cases;
-      if (!cases.some((item) => item.label === "default")) return false;
-      let nextTerminates = false;
-      for (let i = cases.length - 1; i >= 0; i--) {
-        const body = cases[i].body.statements;
-        const terminates: boolean = body.length > 0
-          ? this.statementTerminates(body.at(-1))
-          : nextTerminates;
-        if (!terminates) return false;
-        nextTerminates = terminates;
-      }
-      return cases.length > 0;
-    }
-    if (node.kind === AstKind.Try) {
-      const protectedRegion = node as TryNode;
-      if (
-        protectedRegion.finallyBlock &&
-        this.statementTerminates(protectedRegion.finallyBlock)
-      ) {
-        return true;
-      }
-      return this.statementTerminates(protectedRegion.tryBlock) &&
-        (!protectedRegion.catchBlock ||
-          this.statementTerminates(protectedRegion.catchBlock));
-    }
-    return false;
   }
 
   private syntheticVoidReturn(endAddr: number): ReturnNode {
