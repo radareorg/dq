@@ -9,7 +9,12 @@ import {
   ConstExpr,
   ExprNode,
 } from "../ast/HighLevelAST.ts";
-import type { IRInstruction, TypeInfo } from "../ir/IR.ts";
+import {
+  IRConstant,
+  type IRInstruction,
+  IRRegister,
+  type TypeInfo,
+} from "../ir/IR.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
@@ -19,6 +24,30 @@ import { swiftStringTypeInfo } from "./SwiftTypes.ts";
 
 const WORD_BITS = 64;
 const WORD_MASK = (1n << BigInt(WORD_BITS)) - 1n;
+
+/** Unshifted ARM64 add/sub on the first integer argument or return word. */
+export function swiftAdjustedWord(op: IRInstruction, value: ExprNode) {
+  const [dst, src, imm] = op.operands;
+  if (
+    (op.mnemonic !== "add" && op.mnemonic !== "sub") ||
+    op.operands.length !== 3 ||
+    !(dst instanceof IRRegister && dst.name === "x0") ||
+    !(src instanceof IRRegister && src.name === "x0") ||
+    !(imm instanceof IRConstant) ||
+    !op.bytes || !/^[a-f\d]{4}[0-3][a-f\d](91|d1)$/i.test(op.bytes) ||
+    Number(imm.value) < 0 || Number(imm.value) > 4095
+  ) return;
+  const range: [number, number] = [op.addr, op.endAddr];
+  const result = new BinaryExpr(
+    range,
+    op.mnemonic === "add" ? BinaryOperator.Add : BinaryOperator.Sub,
+    value,
+    new ConstExpr(range, imm.value, value.typeInfo),
+    value.typeInfo,
+  );
+  result.wrapsInteger = true;
+  return result;
+}
 
 type SwiftCallHost = Pick<
   Radare2Interface,

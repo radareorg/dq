@@ -84,6 +84,7 @@ import {
 import { recoverSwiftEnums } from "../semantics/SwiftEnums.ts";
 import { recoverSwiftEnumSwitch } from "../semantics/SwiftEnumSwitch.ts";
 import { recoverSwiftErrors } from "../semantics/SwiftErrors.ts";
+import { recoverSwiftAsyncReturn } from "../semantics/SwiftAsync.ts";
 import { recoverSwiftPayloadSwitch } from "../semantics/SwiftPayloadSwitch.ts";
 import { recoverSwiftStringSwitch } from "../semantics/SwiftStringSwitch.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
@@ -211,7 +212,19 @@ function transformFunction(
     !!r2Client.getSyscallNumberRegister?.();
   const unlifted = new Set<number>();
   const pendingErrors = new Set<number>();
+  const continuations = new Set<number>();
   for (const bb of irFn.basicBlocks.values()) {
+    if (
+      lang === "swift" && (irFn.isAsync || irFn.swiftResume) &&
+      !bb.successors.size
+    ) {
+      const last = bb.instructions.at(-1);
+      if (
+        last && /^(?:b|br|braa|brab|braaz|brabz)$/.test(last.mnemonic ?? "")
+      ) {
+        continuations.add(last.addr);
+      }
+    }
     for (const inst of bb.instructions) {
       if (lang === "swift" && inst.swiftErrorResult) {
         pendingErrors.add(inst.addr);
@@ -438,6 +451,10 @@ function transformFunction(
     }
     recoverSwiftBools(astFn, swiftFacts);
     if (swiftArm64 && applyErrors) applyErrors(astFn);
+    if (
+      continuations.size && swiftArm64 && !unlifted.size && !hooks?.ast &&
+      !hooks?.ir && recoverSwiftAsyncReturn(astFn, irFn, swift)
+    ) continuations.clear();
     if (initializer) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 0) as any;
     }
@@ -566,7 +583,9 @@ function transformFunction(
       }); output may be incomplete */`,
     );
   };
+  for (const addr of continuations) unresolved.delete(addr);
   report("unresolved control flow", unresolved);
+  report("unresolved Swift async continuation", continuations);
   report("unresolved Swift error path", pendingErrors);
   report("unknown values", missing);
   for (const addr of opaque) unlifted.delete(addr);

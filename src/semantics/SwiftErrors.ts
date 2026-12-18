@@ -1,5 +1,4 @@
 import {
-  BinaryExpr,
   BlockNode,
   CallExpr,
   ConstExpr,
@@ -20,10 +19,9 @@ import {
   IRRegister,
   TypeInfo,
 } from "../ir/IR.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import type { CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
-import { swiftDirectCallee } from "./SwiftABI.ts";
+import { swiftAdjustedWord, swiftDirectCallee } from "./SwiftABI.ts";
 import { swiftBoxFrame } from "./SwiftBoxFrame.ts";
 import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftEnumCases } from "./SwiftLayout.ts";
@@ -179,26 +177,6 @@ function normalizesTypedError(
     matches(result, "csel", "x0", "x9", "x0") && result.condCode === "ne" &&
     matches(error, "csel", "x21", "x8", "x21") && error.condCode === "ne" &&
     !!swiftEnumCases(facts, type);
-}
-
-function adjust(op: IRInstruction, value: ExprNode) {
-  const imm = op.operands[2];
-  if (
-    (op.mnemonic !== "add" && op.mnemonic !== "sub") ||
-    !(imm instanceof IRConstant) ||
-    !matches(op, op.mnemonic, "x0", "x0", Number(imm.value)) ||
-    !op.bytes || !/^[a-f\d]{4}[0-3][a-f\d](91|d1)$/i.test(op.bytes) ||
-    Number(imm.value) < 0 || Number(imm.value) > 4095
-  ) return;
-  const result = new BinaryExpr(
-    [op.addr, op.endAddr],
-    op.mnemonic === "add" ? BinaryOperator.Add : BinaryOperator.Sub,
-    value,
-    new ConstExpr([op.addr, op.endAddr], imm.value, value.typeInfo),
-    value.typeInfo,
-  );
-  result.wrapsInteger = true;
-  return result;
 }
 
 type CallBody = NonNullable<ReturnType<typeof callBody>>;
@@ -570,7 +548,7 @@ function propagateError(
       }
       break;
     } else {
-      const adjusted = adjust(ops[i], value);
+      const adjusted = swiftAdjustedWord(ops[i], value);
       if (!adjusted || i + 1 !== ops.length) return false;
       value = adjusted;
       break;

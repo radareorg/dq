@@ -1,7 +1,5 @@
 import {
-  BinaryExpr,
   CallExpr,
-  ConstExpr,
   type ExprNode,
   type FunctionNode,
   ReturnNode,
@@ -14,7 +12,7 @@ import {
   IRRegister,
   TypeInfo,
 } from "../ir/IR.ts";
-import { BinaryOperator, type FunctionType } from "../ir/IRTypes.ts";
+import type { FunctionType } from "../ir/IRTypes.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import {
   classMethodsAt,
@@ -22,6 +20,7 @@ import {
   hasSwiftSlot,
 } from "./CPlusPlusTypes.ts";
 import { swiftBoxFrame } from "./SwiftBoxFrame.ts";
+import { swiftAdjustedWord } from "./SwiftABI.ts";
 import { type SwiftSymbolInfo, swiftSymbolInfo } from "./SwiftDemangler.ts";
 
 function word(type?: string) {
@@ -138,25 +137,8 @@ export function recoverSwiftSuperCall(
   const type = new TypeInfo(caller.params[0], 64);
   let value: ExprNode = new VarRefExpr(ast.addrRange, args[0].name, type);
   if (ops.length === 2) {
-    const op = ops[0], [dst, src, imm] = op.operands;
-    if (
-      (op.mnemonic !== "add" && op.mnemonic !== "sub") ||
-      op.operands.length !== 3 ||
-      !(dst instanceof IRRegister && dst.name === "x0") ||
-      !(src instanceof IRRegister && src.name === "x0") ||
-      !(imm instanceof IRConstant) ||
-      !op.bytes || !/^[a-f\d]{4}[0-3][a-f\d](91|d1)$/i.test(op.bytes) ||
-      Number(imm.value) < 0 || Number(imm.value) > 4095
-    ) return false;
-    const range: [number, number] = [op.addr, op.endAddr];
-    const adjusted = new BinaryExpr(
-      range,
-      op.mnemonic === "add" ? BinaryOperator.Add : BinaryOperator.Sub,
-      value,
-      new ConstExpr(range, imm.value, type),
-      type,
-    );
-    adjusted.wrapsInteger = true;
+    const adjusted = swiftAdjustedWord(ops[0], value);
+    if (!adjusted) return false;
     value = adjusted;
   }
   const result = new TypeInfo(caller.result, 64);
