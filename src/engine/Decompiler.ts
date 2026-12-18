@@ -68,6 +68,7 @@ import { recoverSwiftCollections } from "../semantics/SwiftCollections.ts";
 import { recoverSwiftLiteralPrint } from "../semantics/SwiftPrint.ts";
 import { recoverSwiftIndirectResult } from "../semantics/SwiftIndirectResult.ts";
 import { swiftDirectValue } from "../semantics/SwiftDirect.ts";
+import { recoverSwiftDirectCalls } from "../semantics/SwiftDirectCalls.ts";
 import { recoverSwiftDirectResult } from "../semantics/SwiftDirectResults.ts";
 import { recoverSwiftGetterPairs } from "../semantics/SwiftGetters.ts";
 import { recoverSwiftWitnessGetter } from "../semantics/SwiftWitnessGetter.ts";
@@ -245,8 +246,10 @@ function transformFunction(
       irFn.callingConvention,
     )
     : undefined;
-  const directResult = layout && swift &&
-    recoverSwiftDirectResult(irFn, swift, layout);
+  const directResult = direct && (
+    (layout && recoverSwiftDirectResult(irFn, swift, layout)) ||
+    recoverSwiftDirectCalls(irFn, swift, r2Client, swiftFacts, layout)
+  );
   const optionalResult = !directResult && swift &&
     recoverSwiftOptionalResult(irFn, swift);
   if (resultRegister) {

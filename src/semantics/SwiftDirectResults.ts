@@ -28,7 +28,10 @@ import type { SwiftDirectValue } from "./SwiftDirect.ts";
 type Values = Map<string, ExprNode>;
 const slot = (reg: string) => reg.replace(/^w/, "x").replace(/^v(\d+)$/, "d$1");
 
-function entryValues(fn: IRFunction, info: SwiftSymbolInfo): Values {
+export function swiftEntryValues(
+  fn: IRFunction,
+  info: SwiftSymbolInfo,
+): Values {
   const values: Values = new Map();
   const parts = swiftParameterParts(info.params, info.abiParams);
   for (const [prefix, bank] of [["x", parts.gpr], ["d", parts.fpr]] as const) {
@@ -49,7 +52,10 @@ function entryValues(fn: IRFunction, info: SwiftSymbolInfo): Values {
 
 // Track full-width copies, including the bit-preserving fmov between banks.
 // A comparison is sampled before a select overwrites either input.
-function transfer(values: Values, instructions: IRInstruction[]): boolean {
+export function transferSwiftRegisters(
+  values: Values,
+  instructions: IRInstruction[],
+): boolean {
   let compare:
     | { left: ExprNode; right: ExprNode; range: AddrRange }
     | undefined;
@@ -125,7 +131,7 @@ function transfer(values: Values, instructions: IRInstruction[]): boolean {
   return true;
 }
 
-function assemble(
+export function assembleSwiftValue(
   layout: SwiftDirectValue,
   values: Values,
   range: AddrRange,
@@ -180,10 +186,10 @@ export function recoverSwiftDirectResult(
     !instructions || !ret?.isReturn() || ret.sourceReturn ||
     ret.unlifted?.length
   ) return false;
-  const values = entryValues(fn, info);
+  const values = swiftEntryValues(fn, info);
   const setup = instructions.slice(0, -1);
-  if (!transfer(values, setup)) return false;
-  const result = assemble(layout, values, [fn.addr, ret.endAddr]);
+  if (!transferSwiftRegisters(values, setup)) return false;
+  const result = assembleSwiftValue(layout, values, [fn.addr, ret.endAddr]);
   if (!result) return false;
   ret.sourceReturn = result;
   for (const inst of setup) {
