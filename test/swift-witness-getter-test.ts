@@ -183,7 +183,6 @@ for (
   const options of [
     { offset: 8 },
     { field: "Swift.Int" },
-    { fieldName: "id" },
     { field: "" },
   ]
 ) {
@@ -195,6 +194,48 @@ for (
     throw Error("unverified field " + result);
   }
 }
+const stored = recover({ ...address, fieldName: "id" });
+if (
+  !stored.includes("func func_1000(_ value: A.S) -> UInt64") ||
+  !stored.includes("return value.id") || stored.includes("var id:")
+) throw Error("stored id would recurse " + stored);
+const padded = {
+  type: "Int16",
+  field: "Swift.Int16",
+  fieldName: "number",
+  offset: 2,
+  code: ["ldrh w9, [x20, 2]", "strh w9, [x8]", "ret"],
+};
+const paddedBody = recover(padded);
+if (
+  !paddedBody.includes("var id: Int16") ||
+  !paddedBody.includes("return self.number")
+) throw Error("padded getter " + paddedBody);
+for (
+  const options of [
+    { field: "Swift.UInt16" },
+    { offset: null },
+    { offset: 0 },
+    { shared: true },
+    { conflict: true },
+    { field: "" },
+    { code: ["ldrh w9, [x20, 2]!", ...padded.code.slice(1)] },
+  ]
+) {
+  if (recover({ ...padded, ...options })) throw Error("unverified offset");
+}
+const secondWord = {
+  field: "Swift.String",
+  offset: 16,
+  code: [
+    "ldp x9, x0, [x20, 0x10]",
+    ...pair.slice(1),
+  ],
+};
+if (
+  !recover(secondWord).includes("return self.title") ||
+  recover({ ...secondWord, offset: 8 })
+) throw Error("displaced String");
 if (
   recover({ ...address, code: ["ldr w9, [x20]", ...address.code.slice(1)] })
 ) {

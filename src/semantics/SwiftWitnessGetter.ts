@@ -50,7 +50,9 @@ function copySource(
   if (ops.length !== 3) return;
   const [load, store, end] = ops;
   if (type === "String") {
-    const pair = load.opcode?.match(/^ldp (x\d+), x0, \[x20\]$/);
+    const pair = load.opcode?.match(
+      /^ldp (x\d+), x0, \[x20(?:, (0x[\da-f]+|\d+))?\]$/,
+    );
     if (
       pair && pair[1] !== "x0" && pair[1] !== "x8" &&
       store.opcode === "stp " + pair[1] + ", x0, [x8]" &&
@@ -59,24 +61,29 @@ function copySource(
         r2.getNameAt?.(end.jump) ?? "",
       )
     ) {
-      return "String";
+      return { type, offset: Number(pair[2] ?? 0) };
     }
     return;
   }
   if (end.opcode !== "ret") return;
-  const match = load.opcode?.match(/^ldr([bh]?) ([wxsd])(\d+), \[x20\]$/);
+  const match = load.opcode?.match(
+    /^ldr([bh]?) ([wxsd])(\d+), \[x20(?:, (0x[\da-f]+|\d+))?\]$/,
+  );
   if (!match) return;
   const [, width, reg, index] = match;
+  const offset = Number(match[4] ?? 0);
   const fp = reg === "s" || reg === "d";
   // Only a scratch register can be overwritten by this frameless getter.
   const n = Number(index);
   if (fp ? n > 31 || (n >= 8 && n <= 15) : n === 8 || n >= 18) return;
   if (
-    type === "Int" && width === "b" && reg === "w" &&
+    !offset && type === "Int" && width === "b" && reg === "w" &&
     store.opcode === "str x" + index + ", [x8]"
-  ) return "UInt8";
+  ) return { type: "UInt8", offset };
   if (store.opcode !== "str" + width + " " + reg + index + ", [x8]") return;
-  if (type === "Self" && width === "b" && reg === "w") return "Self";
+  if (!offset && type === "Self" && width === "b" && reg === "w") {
+    return { type, offset };
+  }
   const scalar = swiftScalarTypeInfo(type);
   if (!scalar || type === "Bool?") return;
   if (fp !== /^(Float|Double|CGFloat)$/.test(type)) return;
@@ -84,7 +91,7 @@ function copySource(
   const bank = fp
     ? (scalar.size === 64 ? "d" : "s")
     : (scalar.size === 64 ? "x" : "w");
-  if (reg === bank && width === expected) return type;
+  if (reg === bank && width === expected) return { type, offset };
 }
 
 // An unanalyzed Mach-O stub may have no symbol or function yet. Prove the
@@ -309,6 +316,21 @@ function forwardedString(
   return valueFunction(fn, ir.addr, input, result, expr);
 }
 
+function storedFieldGetter(
+  fn: FunctionNode,
+  address: number,
+  owner: string,
+  name: string,
+  result: TypeInfo,
+) {
+  const input = new TypeInfo(owner, 0);
+  const value = new VarRefExpr(fn.addrRange, "value", input);
+  const field = new MemberAccessExpr(fn.addrRange, value, name, result);
+  valueFunction(fn, address, input, result, field);
+  fn.signature.returnTypeSource = "r2";
+  return true;
+}
+
 // A local getter has no requirement name or result signature. Preserve the
 // address-based function and express exactly the scalar field it returns.
 export function recoverSwiftSlotGetter(
@@ -365,18 +387,8 @@ export function recoverSwiftSlotGetter(
   }
   const type = fields[0].type?.match(/^Swift\.(U?Int(8|16|32|64)?)$/);
   if (!type || Number(type[2] ?? 64) !== width) return false;
-  const input = new TypeInfo(owner, 0);
   const result = new TypeInfo(type[1], width);
-  const value = new VarRefExpr(fn.addrRange, "value", input);
-  const field = new MemberAccessExpr(
-    fn.addrRange,
-    value,
-    fields[0].name,
-    result,
-  );
-  valueFunction(fn, ir.addr, input, result, field);
-  fn.signature.returnTypeSource = "r2";
-  return true;
+  return storedFieldGetter(fn, ir.addr, owner, fields[0].name, result);
 }
 
 /** Lift complete ARM64 getter bodies only after proving the indirect result. */
@@ -439,10 +451,11 @@ export function recoverSwiftWitnessGetter(
 
   const ops = getterBody(r2, ir.addr);
   if (!ops) return false;
-  const source =
+  const copy =
     type === "UUID" && ops[0].mnemonic === "stp" && copiesUUID(r2, ops[0].addr)
-      ? "UUID"
+      ? { type, offset: 0 }
       : copySource(ops, type, r2);
+  const source = copy?.type;
   const identity = source === "Self";
   const result = identity
     ? new TypeInfo("T", 8)
@@ -467,9 +480,16 @@ export function recoverSwiftWitnessGetter(
   const layout = witnesses.length === 1 && source === type && type !== "Self"
     ? swiftStructLayout(r2.getClassFacts?.() ?? [], owner)
     : undefined;
-  const field = layout?.fields[0];
-  const direct = field?.offset === 0 && field.type === "Swift." + type &&
-    field.name !== member && /^[a-zA-Z_]\w*$/.test(field.name);
+  const fields = layout?.fields.filter((f) => f.offset === copy?.offset);
+  const field = fields?.length === 1 ? fields[0] : undefined;
+  const direct = field?.type === "Swift." + type &&
+    /^[a-zA-Z_]\w*$/.test(field.name);
+  // The pointer fallback below dereferences the start of the receiver.
+  // It cannot represent a displacement without a verified field.
+  if (copy?.offset && !direct) return false;
+  if (direct && field.name === member) {
+    return storedFieldGetter(fn, ir.addr, owner, member, result);
+  }
   if (!source || direct) {
     if (
       (!direct && type !== "String" && type !== "CGFloat") ||
