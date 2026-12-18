@@ -1,0 +1,193 @@
+import { conditionCodeToOperator } from "../arch/Instructions.ts";
+import {
+  type AddrRange,
+  BinaryExpr,
+  BlockNode,
+  CompositeExpr,
+  ConditionalExpr,
+  ConstExpr,
+  ExprNode,
+  VarRefExpr,
+} from "../ast/HighLevelAST.ts";
+import {
+  AssignExpression,
+  instructionExprs,
+  instructionHasStateBarrier,
+  IRConstant,
+  IRFunction,
+  IRInstruction,
+  type IROperand,
+  IRRegister,
+  RegisterExpression,
+  TypeInfo,
+} from "../ir/IR.ts";
+import { swiftParameterParts } from "./SwiftABI.ts";
+import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
+import type { SwiftDirectValue } from "./SwiftDirect.ts";
+
+type Values = Map<string, ExprNode>;
+const slot = (reg: string) => reg.replace(/^w/, "x").replace(/^v(\d+)$/, "d$1");
+
+function entryValues(fn: IRFunction, info: SwiftSymbolInfo): Values {
+  const values: Values = new Map();
+  const parts = swiftParameterParts(info.params, info.abiParams);
+  for (const [prefix, bank] of [["x", parts.gpr], ["d", parts.fpr]] as const) {
+    for (const [i, part] of bank.entries()) {
+      const reg = prefix + i, type = info.params[part.param];
+      if (
+        part.parts !== 1 || !/^(?:U?Int(?:64)?|Double)$/.test(type) ||
+        !fn.args.some((arg) => arg.ref === reg)
+      ) continue;
+      values.set(
+        reg,
+        new VarRefExpr([fn.addr, fn.addr], reg, new TypeInfo(type, 64)),
+      );
+    }
+  }
+  return values;
+}
+
+// Track full-width copies, including the bit-preserving fmov between banks.
+// A comparison is sampled before a select overwrites either input.
+function transfer(values: Values, instructions: IRInstruction[]): boolean {
+  let compare:
+    | { left: ExprNode; right: ExprNode; range: AddrRange }
+    | undefined;
+  const tests = new Map<string, BinaryExpr>();
+  for (const inst of instructions) {
+    if (
+      inst.unlifted?.length || instructionHasStateBarrier(inst) ||
+      inst.sourceStatement || inst.isCall() || inst.isJump() ||
+      instructionExprs(inst).some((e) =>
+        !(e instanceof AssignExpression && e.dst instanceof RegisterExpression)
+      )
+    ) return false;
+    const range: AddrRange = [inst.addr, inst.endAddr];
+    const read = (op: IROperand | undefined) => {
+      if (op instanceof IRConstant) return new ConstExpr(range, op.value);
+      if (!(op instanceof IRRegister)) return;
+      if (/^[wx]zr$/.test(op.name)) return new ConstExpr(range, 0);
+      if (!/^[xdv]\d+$/.test(op.name)) return;
+      return values.get(slot(op.name));
+    };
+    const [dest, a, b] = inst.operands;
+    if (!(dest instanceof IRRegister)) return false;
+    const mnemonic = inst.mnemonic;
+    if (mnemonic === "cmp") {
+      const left = read(dest), right = read(a);
+      if (!left || !right || inst.operands.length !== 2) return false;
+      compare = { left, right, range };
+      tests.clear();
+      continue;
+    }
+    if (!/^[xwdv]\d+$/.test(dest.name)) return false;
+    let value: ExprNode | undefined;
+    if (mnemonic === "mov" || mnemonic === "fmov") {
+      if (inst.operands.length !== 2) return false;
+      if (
+        dest.name.startsWith("v") &&
+        (!(a instanceof IRRegister) ||
+          !instructionExprs(inst).some((e) =>
+            e instanceof AssignExpression &&
+            e.dst instanceof RegisterExpression &&
+            e.dst.register.name === dest.name + "l" &&
+            e.src instanceof RegisterExpression &&
+            e.src.register.name === a.name + "l"
+          ))
+      ) return false;
+      value = read(a);
+      if (dest.name.startsWith("w") && !(value instanceof ConstExpr)) {
+        return false;
+      }
+      if (mnemonic === "fmov" && value instanceof ConstExpr) {
+        value = new ConstExpr(range, value.value, TypeInfo.float(64));
+      }
+    } else if (mnemonic === "csel" || mnemonic === "cset") {
+      if (mnemonic === "csel" && !dest.name.startsWith("x")) return false;
+      const code = inst.condCode ?? "";
+      const op = conditionCodeToOperator(code);
+      if (!compare || !op || !/^(eq|ne|lt|gt|le|ge)$/.test(code)) return false;
+      if (
+        code !== "eq" && code !== "ne" &&
+        !/^Int(64)?$/.test(compare.left.typeInfo?.name ?? "")
+      ) return false;
+      const test = tests.get(code) ??
+        new BinaryExpr(compare.range, op, compare.left, compare.right);
+      tests.set(code, test);
+      const yes = mnemonic === "cset" ? new ConstExpr(range, 1) : read(a);
+      const no = mnemonic === "cset" ? new ConstExpr(range, 0) : read(b);
+      if (!yes || !no) return false;
+      value = new ConditionalExpr(range, test, yes, no);
+    } else return false;
+    if (!value) return false;
+    values.set(slot(dest.name), value);
+  }
+  return true;
+}
+
+function assemble(
+  layout: SwiftDirectValue,
+  values: Values,
+  range: AddrRange,
+): ExprNode | undefined {
+  const nil = new VarRefExpr(range, "nil");
+  const tag = layout.tag ? values.get(layout.tag) : new ConstExpr(range, 0);
+  if (!tag) return;
+  if (tag instanceof ConstExpr && Number(tag.value) === 1) return nil;
+  const test = tag instanceof ConditionalExpr &&
+      tag.whenTrue instanceof ConstExpr && tag.whenTrue.value === 1 &&
+      tag.whenFalse instanceof ConstExpr && tag.whenFalse.value === 0
+    ? tag.condition
+    : undefined;
+  if (!test && !(tag instanceof ConstExpr && Number(tag.value) === 0)) return;
+  const fields: CompositeExpr["fields"] = [];
+  for (const field of layout.fields) {
+    let value = values.get(field.register);
+    if (value instanceof ConditionalExpr && value.condition === test) {
+      value = value.whenFalse;
+    }
+    if (!value || value instanceof ConditionalExpr) return;
+    if (value instanceof ConstExpr) {
+      if (
+        field.type === "Double" && value.typeInfo?.name !== "double" &&
+        Number(value.value) !== 0
+      ) return;
+    } else if (value.typeInfo?.name !== field.type) return;
+    fields.push({ name: field.name, value });
+  }
+  const payload = fields.length === 1 ? fields[0].value : new CompositeExpr(
+    range,
+    new TypeInfo(layout.payload, fields.length * 64),
+    fields,
+  );
+  return test ? new ConditionalExpr(range, test, nil, payload) : payload;
+}
+
+// Only replace a complete, side-effect-free construction. Do not mix a
+// partially recovered value with the scalar return scan.
+export function recoverSwiftDirectResult(
+  fn: IRFunction,
+  info: SwiftSymbolInfo,
+  layout: SwiftDirectValue,
+): boolean {
+  if (
+    fn.basicBlocks.size !== 1 || info.kind !== "function" || info.throws ||
+    info.isAsync || info.wrappers.length
+  ) return false;
+  const instructions = fn.basicBlocks.get(fn.addr)?.instructions;
+  const ret = instructions?.at(-1);
+  if (
+    !instructions || !ret?.isReturn() || ret.sourceReturn ||
+    ret.unlifted?.length
+  ) return false;
+  const values = entryValues(fn, info);
+  const setup = instructions.slice(0, -1);
+  if (!transfer(values, setup)) return false;
+  const result = assemble(layout, values, [fn.addr, ret.endAddr]);
+  if (!result) return false;
+  ret.sourceReturn = result;
+  for (const inst of setup) {
+    inst.sourceStatement = new BlockNode([inst.addr, inst.endAddr]);
+  }
+  return true;
+}

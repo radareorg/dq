@@ -55,3 +55,64 @@ if (
 ) throw Error("ambiguous layout");
 pair.fields[1].offset = 4;
 if (swiftDirectValue("Pair?", "Shapes", [pair])) throw Error("packed layout");
+
+import { recoverSwiftDirectResult } from "../src/semantics/SwiftDirectResults.ts";
+import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
+import {
+  IRConstant,
+  IRFunction,
+  IRInstruction,
+  IROpcode,
+  IRRegister,
+  TypeInfo,
+} from "../src/ir/IR.ts";
+import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
+
+const tuple = swiftSymbolInfo("$s6Shapes9makeTupleySd_SdtSgSi_S2dtF")!;
+const layout = swiftDirectValue(tuple.result!)!;
+const reg = (name: string) =>
+  new IRRegister(name, name.startsWith("w") ? 32 : 64);
+const imm = (n: number) => new IRConstant(n, 64);
+function make(flag: number, omit = "", clobber = false) {
+  const fn = new IRFunction("makeTuple", 0x1000);
+  fn.args = ["x0", "d0", "d1"].map((ref, i) => ({
+    name: "arg" + i,
+    ref,
+    type: TypeInfo.integer(64),
+  }));
+  const bb = fn.createBlock(fn.addr);
+  function emit(
+    mnemonic: string,
+    opcode: IROpcode,
+    ...args: (IRConstant | IRRegister)[]
+  ) {
+    const addr = bb.endAddr;
+    const i = new IRInstruction(
+      addr,
+      addr + 4,
+      opcode,
+      args,
+      undefined,
+      undefined,
+      mnemonic,
+    );
+    bb.addInstruction(i);
+    return i;
+  }
+  if (omit !== "first") emit("fmov", IROpcode.Assign, reg("x0"), reg("d0"));
+  if (omit !== "second") emit("fmov", IROpcode.Assign, reg("x1"), reg("d1"));
+  if (clobber) emit("bl", IROpcode.Call, imm(0x5000));
+  if (omit !== "tag") emit("mov", IROpcode.Assign, reg("w2"), imm(flag));
+  const ret = emit("ret", IROpcode.Ret);
+  const ok = recoverSwiftDirectResult(fn, tuple, layout);
+  if (!ok && bb.instructions.some((i) => i.sourceStatement || i.sourceReturn)) {
+    throw Error("partial rewrite");
+  }
+  return ret.sourceReturn &&
+    new SwiftCodeGenerator().generateExpression(ret.sourceReturn);
+}
+if (
+  make(0) !== "(d0, d1)" || make(1, "second") !== "nil" ||
+  make(0, "first") || make(0, "second") || make(0, "tag") || make(2) ||
+  make(0, "", true)
+) throw Error("incorrect tag, payload or call clobber");

@@ -630,6 +630,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
         ) {
           return `[${fields.join(", ")}]`;
         }
+        if (n.typeInfo.name.startsWith("(")) return `(${fields.join(", ")})`;
         return `${n.typeInfo?.name ?? ""}(${fields.join(", ")})`;
       }
       case AstKind.AbiProjection: {

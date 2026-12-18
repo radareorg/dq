@@ -66,6 +66,8 @@ import { recoverSwiftBools } from "../semantics/SwiftBool.ts";
 import { recoverSwiftCollections } from "../semantics/SwiftCollections.ts";
 import { recoverSwiftLiteralPrint } from "../semantics/SwiftPrint.ts";
 import { recoverSwiftIndirectResult } from "../semantics/SwiftIndirectResult.ts";
+import { swiftDirectValue } from "../semantics/SwiftDirect.ts";
+import { recoverSwiftDirectResult } from "../semantics/SwiftDirectResults.ts";
 import { recoverSwiftGetterPairs } from "../semantics/SwiftGetters.ts";
 import { recoverSwiftWitnessGetter } from "../semantics/SwiftWitnessGetter.ts";
 import { recoverSwiftEnums } from "../semantics/SwiftEnums.ts";
@@ -230,7 +232,19 @@ function transformFunction(
   const initializer = swift &&
     !((r2Client.getMangledNames?.(irFn.addr)?.length ?? 0) > 1) &&
     recoverSwiftInitializer(irFn, swift, swiftFacts);
-  const optionalResult = swift && recoverSwiftOptionalResult(irFn, swift);
+  const layout = swift?.result && r2Client.getByteOrder?.() !== "big" &&
+      (r2Client.getMangledNames?.(irFn.addr)?.length ?? 0) <= 1
+    ? swiftDirectValue(
+      swift.result,
+      swift.path[0],
+      swiftFacts,
+      irFn.callingConvention,
+    )
+    : undefined;
+  const directResult = layout && swift &&
+    recoverSwiftDirectResult(irFn, swift, layout);
+  const optionalResult = !directResult && swift &&
+    recoverSwiftOptionalResult(irFn, swift);
   if (resultRegister) {
     for (const block of irFn.basicBlocks.values()) {
       recoverSwiftGetterPairs(
@@ -358,6 +372,12 @@ function transformFunction(
     recoverSwiftBools(astFn, swiftFacts);
     if (initializer) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 0) as any;
+    }
+    if (directResult && layout) {
+      astFn.signature.returnType = new TypeInfo(
+        layout.type,
+        layout.fields.length * 64 + (layout.tag ? 8 : 0),
+      ) as any;
     }
     if (optionalResult) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 72) as any;
