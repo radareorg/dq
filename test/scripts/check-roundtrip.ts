@@ -634,12 +634,14 @@ if (languages.includes("swift")) {
         "$s5Cases5outerySiAA6ChoiceOF",
         "$s5Cases3mixySiAA6ChoiceOF",
         "$s5Cases6taggedySiAA4UnitOF",
+        "$s5Cases5namedySiAA6ActionOF",
       ]),
     });
     const patterns = await Deno.readTextFile(`${out}/swift-payload.swift`);
     for (
       const fragment of [
         "case let .point(x:",
+        "case let .change(values: (",
         "if case let .pair(",
         " where ",
         "case .some(.none):",

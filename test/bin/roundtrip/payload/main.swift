@@ -8,6 +8,7 @@
 @frozen public enum Box { case value(Int), missing }
 @frozen public enum Nested { case some(Int?), other(Int) }
 @frozen public enum Wrap { case some(Unit), other(Int) }
+@frozen public enum Action { case change(values: (Int, Int)), other(Int) }
 
 var calls = [Int]()
 @inline(never) public func add(_ x: Int) -> Int {
@@ -32,6 +33,7 @@ for x in [Int.min, -2, -1, 0, 1, 2, Int.max] {
     print(single(.value(x)), single(.missing), opt(x), opt(nil))
     print(nested(.some(x)), nested(.some(nil)), nested(.other(x)))
     print(wrap(.some(.value(x))), wrap(.some(.other(x))), wrap(.other(x)))
+    print(named(.change(values: (x, y))), named(.other(x)))
     print(calls)
     print(score(.amount(x)), score(.point(x: x, y: y)), score(.id(code: x)))
     print(outer(.pair(x, y)), outer(.key(x)))

@@ -302,9 +302,24 @@ layout can turn a numeric dispatch or a tree of comparisons into named
 cases. Tags follow declaration order even when the source assigns different
 raw values. For example, the [synthetic dispatch tests](test/bin/roundtrip/dispatch)
 group `.start` and `.mirror` at tags 0 and 3 with raw values 31 and 24.
-This recovery covers a single enum with 3 to 64 cases in a free function
-whose other parameters are 64-bit integers. It leaves payloads and
-ambiguous layouts alone.
+This recovery covers a single plain enum with 3 to 64 cases in a free
+function whose other parameters are 64-bit integers.
+
+For associated values, r2dq checks the Swift field records and follows
+the tag and payload registers separately on each path. A failed `where`
+guard tries the next pattern for that case. The [payload examples](test/bin/roundtrip/payload)
+exercise `if case`, labeled fields, tuples, nested patterns, `Int?` and
+conditional selects. Run `make test-roundtrip ROUNDTRIP=swift` on Apple
+silicon to compare the results and ordered calls at `-Onone` and `-O`.
+
+This pass handles free functions taking one enum or optional and returning
+`Int`. It supports up to three direct `Int` payload words, one level of
+two-way nesting, and arms that return a value or tail-call a known helper.
+Indirect records, conflicting layouts and unsupported effects keep the
+original control flow. A label around a tuple preserves its grouping.
+Without that label, one tuple and multiple associated values can have
+identical metadata. r2dq prints separate bindings, which can produce a
+Swift compiler warning for a single tuple.
 
 An unresolved dispatch can coexist with recovered switches in the same
 function. If the default is missing or the case targets disagree with

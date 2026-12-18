@@ -74,3 +74,10 @@
     case let .other(x): return x &- 2
     }
 }
+
+@inline(never) public func named(_ input: Action) -> Int {
+    switch input {
+    case let .change(values: (x, y)): return subtract(y, from: x)
+    case let .other(x): return add(x)
+    }
+}
