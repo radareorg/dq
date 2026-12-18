@@ -307,8 +307,21 @@ These rewrites cover direct calls between free functions in the same
 module with up to eight `Int` inputs. Supported wrappers return `Int`,
 `Int?` or `Void`. A known throwing call whose error path remains unresolved
 gets a diagnostic with the call address. Check the branch and register
-writes there before relying on the output. Async resumes use a separate
-calling convention and are outside this recovery.
+writes there before relying on the output.
+
+### Swift async entries and resumes
+
+Swift symbols can distinguish an `async` entry from its await and suspend
+resumes. A resume keeps its own address and register inputs. In particular,
+`x20` can carry a child's error, so the entry's `self` binding does not
+carry over.
+
+For a nonthrowing `Int` leaf, r2dq recognizes a parent return through the
+pointer loaded from `[x22 + 8]`. The result can be the input or a wrapping
+addition or subtraction. A leaf can complete without an `await`.
+An `unresolved Swift async continuation` diagnostic marks a transfer whose
+destination still needs analysis. This includes executor hops and calls
+where the child's success and error paths have yet to be joined.
 
 ### Stripped Swift metadata
 
