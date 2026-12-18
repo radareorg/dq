@@ -23,5 +23,6 @@ for flag in [-1, 0, 1, 2] {
         print(p?.first as Any, p?.second as Any, readPair(p))
         print(whole(flag, a, b), route(flag, a, b), readPair(either(flag, a, b)))
         print(shared(flag, a, b), readPair(merged(flag, a, b)))
+        print(pass(p), readPair(forwarded(flag, a, b)))
     }
 }

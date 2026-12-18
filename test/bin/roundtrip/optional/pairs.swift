@@ -32,3 +32,11 @@
 @inline(never) public func flip(_ flag: Int, _ x: Double, _ y: Double) -> (Double, Double)? {
     flag != 0 ? (y, x) : (x, y)
 }
+
+@inline(never) public func pass(_ pair: Pair?) -> Double {
+    readPair(pair)
+}
+
+@inline(never) public func forwarded(_ flag: Int, _ a: Double, _ b: Double) -> Pair? {
+    makePair(flag, a, b)
+}

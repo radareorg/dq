@@ -601,6 +601,8 @@ if (languages.includes("swift")) {
         "$s6Shapes9fixedPairSd_SdtSgyF",
         "$s6Shapes12negativeZeroSd_SdtSgyF",
         "$s6Shapes4flipySd_SdtSgSi_S2dtF",
+        "$s6Shapes4passySdAA4PairVSgF",
+        "$s6Shapes9forwardedyAA4PairVSgSi_S2dtF",
       ]),
     });
     const rebuilt = await Deno.readTextFile(`${out}/swift-optional.swift`);

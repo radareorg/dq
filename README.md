@@ -262,6 +262,26 @@ and removal of proved hidden context arguments. Disabling it preserves the
 original indirect target and machine arguments. Existing expression callees and
 JavaScript receiver binding remain active in either mode.
 
+### Swift values on ARM64
+
+With `pdqe.lang=swift`, r2dq can follow a tuple or struct through a
+direct return, a call and a shared continuation. For example, an optional
+pair of `Double` values uses `x0` and `x1` for the two bit patterns and
+the low byte of `x2` for the tag. A zero pair is distinct from `nil`.
+When two paths feed one consumer, look for a single typed variable
+assigned in both arms and passed to the consumer after the branch.
+
+Recovery uses Swift symbols, struct field offsets and the register lists
+in `afcrj`. It covers up to four direct pieces, including the optional
+tag, with 64-bit integer and `Double` fields. Ambiguous symbols, missing
+fields and register clobbers can prevent recovery. Check the incoming
+paths at any `incomplete Swift value` diagnostic.
+
+On Apple silicon, `make test-roundtrip ROUNDTRIP=swift` compiles the
+[synthetic pair examples](test/bin/roundtrip/optional), decompiles them
+with `pdql` and compares the rebuilt programs at `-Onone` and `-O` with
+the original.
+
 ### Swift switches
 
 With `pdqe.lang=swift`, r2dq follows the control-flow graph from each
