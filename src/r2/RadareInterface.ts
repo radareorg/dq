@@ -415,6 +415,11 @@ export interface Radare2Interface {
     addr: number,
   ): readonly import("./SwiftWitnesses.ts").SwiftWitness[];
 
+  /** Local witness roles that carry no source signature. */
+  getSwiftProtocolSlots?(
+    addr: number,
+  ): readonly import("./SwiftProtocolSlots.ts").SwiftProtocolSlot[];
+
   /** Raw (mangled) symbol name at an address, e.g. `_$s4main...F`. */
   getMangledNames?(addr: number): readonly string[];
   getMangledName?(addr: number): string | undefined;

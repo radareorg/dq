@@ -288,17 +288,21 @@ export class Structurer {
     const sig = this.buildFunctionSignature(irf, customFrame, swift);
     // An imported requirement can identify a stripped implementation.
     // Keep user names and existing Swift symbols authoritative.
-    const witnesses = swift &&
-        /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(irf.name) &&
-        !this.r2?.getMangledName?.(irf.addr)
+    const stripped = swift &&
+      /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(irf.name) &&
+      !this.r2?.getMangledName?.(irf.addr);
+    const witnesses = stripped
       ? this.r2?.getSwiftWitnesses?.(irf.addr) ?? []
+      : [];
+    const slots = stripped
+      ? this.r2?.getSwiftProtocolSlots?.(irf.addr) ?? []
       : [];
     if (witnesses.length === 1) {
       const { owner, member, requirement } = witnesses[0];
       sig.name = owner + "." + member;
       sig.memberOf = owner;
       sig.isStaticMember = requirement.isStatic;
-    } else if (witnesses.length > 1) {
+    } else if (witnesses.length > 1 || slots.length) {
       // Match the identifier used by forwarding calls to a shared target.
       sig.name = "func_" + irf.addr.toString(16);
     }
@@ -398,6 +402,12 @@ export class Structurer {
       if (witnesses.length) {
         fnNode.swiftWitnesses = witnesses.map(({ owner, requirement }) =>
           owner + " : " + requirement.path.join(".")
+        );
+      } else if (slots.length) {
+        fnNode.swiftWitnesses = slots.map((s) =>
+          s.owner + " : " + s.protocol + " [slot " + s.slot + ", " +
+          (s.instance ? "instance " : "static ") + (s.async ? "async " : "") +
+          s.kind + "]"
         );
       }
     }

@@ -1,0 +1,145 @@
+import { isReadRange } from "./AddressRange.ts";
+
+/** Local requirement records retain a role and position, not a signature. */
+export interface SwiftProtocolSlot {
+  owner: string;
+  protocol: string;
+  slot: number;
+  kind: string;
+  instance: boolean;
+  async: boolean;
+}
+
+interface Section {
+  name: string;
+  vaddr: number;
+  size: number;
+}
+
+export interface SwiftConformance {
+  addr: number;
+  protocol: number;
+  type: number;
+  indirectType: boolean;
+  table: number;
+}
+
+// icj supplies the descriptors from __swift5_protos. Check the descriptor
+// kind and the table's back pointer independently before joining any slots.
+export function swiftProtocolSlots(
+  sections: readonly Section[],
+  records: readonly SwiftConformance[],
+  owners: ReadonlyMap<number, string>,
+  protocols: ReadonlyMap<number, string>,
+  unknown: Set<number>,
+  read: (addr: number, size: number) => Uint8Array | undefined,
+  relocation: (addr: number) => string | undefined,
+  rebase?: (addr: number) => number | undefined,
+): Map<number, SwiftProtocolSlot[]> | undefined {
+  const result = new Map<number, SwiftProtocolSlot[]>();
+  if (!records.length || !protocols.size) return result;
+  const ranges = sections.filter((s) =>
+    typeof s?.name === "string" && isReadRange(s.vaddr, s.size)
+  ).map((s) => ({ ...s, name: s.name.replace(/^\d+\./, "") }));
+  const code = ranges.find((s) => s.name === "__TEXT.__text");
+  if (!code) return result;
+  const descriptors = ranges.filter((s) =>
+    /^__TEXT\.__(const|constg_swiftt)$/.test(s.name)
+  );
+  const tables = ranges.filter((s) =>
+    /^__(DATA|AUTH)_CONST\.__const$/.test(s.name)
+  );
+  const pointers = ranges.filter((s) =>
+    /^__(DATA|AUTH)(_CONST)?\.__(got|auth_got|const)$/.test(s.name)
+  );
+  // Limit transport reads to referenced pages with room for a record
+  // crossing the boundary. Drop a partial index on a short read or budget hit.
+  const pages = new Map<number, DataView>();
+  let failed = false;
+  function bytes(regions: Section[], at: number, size: number) {
+    const region = regions.find((s) =>
+      at >= s.vaddr && at + size <= s.vaddr + s.size
+    );
+    if (!region || failed) return;
+    const start = at - (at - region.vaddr) % 4096;
+    let page = pages.get(start);
+    if (!page) {
+      const length = Math.min(8192, region.vaddr + region.size - start);
+      const data = pages.size < 512 ? read(start, length) : undefined;
+      if (data?.length !== length) {
+        failed = true;
+        return;
+      }
+      page = new DataView(data.buffer, data.byteOffset, length);
+      pages.set(start, page);
+    }
+    if (at - start + size > page.byteLength) return;
+    return new DataView(page.buffer, page.byteOffset + at - start, size);
+  }
+  function pointer(at: number, data: DataView, offset: number) {
+    if (relocation(at)) return;
+    const target = rebase?.(at) ?? Number(data.getBigUint64(offset, true));
+    if (Number.isSafeInteger(target) && target > 0) return target;
+  }
+  function descriptor(at: number, indirect: boolean) {
+    if (!indirect) return at;
+    if (at % 8) return;
+    const data = bytes(pointers, at, 8);
+    if (data) return pointer(at, data, 0);
+  }
+  const kinds = ["", "method", "init", "getter", "setter", "read", "modify"];
+  let budget = 256 * 1024;
+  for (const record of records) {
+    if (failed) return;
+    const { addr, table, type, indirectType } = record;
+    const indirect = !!(record.protocol & 1);
+    const pd = descriptor(record.protocol - Number(indirect), indirect);
+    const protocol = pd && protocols.get(pd);
+    if (!pd || !protocol || pd % 4 || table % 8) continue;
+    const header = bytes(descriptors, pd, 24);
+    if (!header || (header.getUint32(0, true) & 31) !== 3) continue;
+    // Generic requirements in the protocol signature precede its members.
+    const signature = header.getUint32(12, true);
+    const count = header.getUint32(16, true);
+    if (!count || count > 256 || signature > 256) continue;
+    const requirements = bytes(
+      descriptors,
+      pd + 24 + 12 * signature,
+      count * 8,
+    );
+    const entries = bytes(tables, table, (count + 1) * 8);
+    if (!requirements || !entries || pointer(table, entries, 0) !== addr) {
+      continue;
+    }
+    budget -= count;
+    if (budget < 0) return;
+    const owner = owners.get(descriptor(type, indirectType) ?? -1);
+    for (let i = 0; i < count; i++) {
+      const slot = i + 1;
+      const impl = pointer(table + slot * 8, entries, slot * 8);
+      if (!impl || impl < code.vaddr || impl >= code.vaddr + code.size) {
+        continue;
+      }
+      const flags = requirements.getUint32(i * 8, true);
+      const kind = kinds[flags & 15];
+      // Base protocols, associated metadata and unknown roles occupy slots
+      // too. Never reinterpret one of them as a callable requirement.
+      if (!owner || !kind || flags & 0xffc0) {
+        unknown.add(impl);
+        continue;
+      }
+      const aliases = result.get(impl) ?? [];
+      aliases.push({
+        owner,
+        protocol,
+        slot,
+        kind,
+        instance: !!(flags & 16),
+        async: !!(flags & 32),
+      });
+      result.set(impl, aliases);
+    }
+  }
+  if (failed) return;
+  return result;
+}

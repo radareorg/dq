@@ -4,6 +4,11 @@ import {
 } from "../semantics/SwiftDemangler.ts";
 import { isReadRange } from "./AddressRange.ts";
 import { swiftAssociatedTypes } from "./SwiftAssociatedTypes.ts";
+import {
+  type SwiftConformance,
+  type SwiftProtocolSlot,
+  swiftProtocolSlots,
+} from "./SwiftProtocolSlots.ts";
 
 /** One concrete implementation of an imported Swift protocol requirement. */
 export interface SwiftWitness {
@@ -20,20 +25,30 @@ interface Section {
   size: number;
 }
 
+export class SwiftWitnessIndex extends Map<number, SwiftWitness[]> {
+  // Keep unnamed slots separate from requirements with a verified ABI.
+  slots = new Map<number, SwiftProtocolSlot[]>();
+}
+
 /**
  * Mach-O __swift5_proto is an array of relative conformance pointers.
  * For a resilient protocol the descriptor pairs each requirement with its
- * implementation. Only use direct nominal types and plain conformances.
+ * implementation. Local protocols instead use a static witness table.
  * Conditional requirements and retroactive contexts move the array.
  */
 export function swiftWitnesses(
   sections: readonly Section[],
-  classes: () => readonly { lang: string; addr: number; classname: string }[],
+  classes: () => readonly {
+    lang: string;
+    addr: number;
+    classname: string;
+    attr?: string[];
+  }[],
   read: (addr: number, size: number) => Uint8Array | undefined,
   relocation: (addr: number) => string | undefined,
   rebase?: (addr: number) => number | undefined,
-): Map<number, SwiftWitness[]> {
-  const result = new Map<number, SwiftWitness[]>();
+): SwiftWitnessIndex {
+  const result = new SwiftWitnessIndex();
   const section = (name: string) =>
     sections.find((s) =>
       typeof s?.name === "string" &&
@@ -48,13 +63,27 @@ export function swiftWitnesses(
   }
 
   const owners = new Map<number, string>();
+  const protocols = new Map<number, string>();
+  const conflicts = new Set<number>();
   for (const cls of classes()) {
     if (
-      cls?.lang === "swift" && typeof cls.classname === "string" &&
+      cls?.lang === "swift" && Number.isSafeInteger(cls.addr) &&
+      cls.addr > 0 && cls.addr % 4 === 0 && typeof cls.classname === "string" &&
       /^[\w$]+(?:\.[\w$]+)+$/.test(cls.classname)
     ) {
-      owners.set(cls.addr, cls.classname);
+      const names = Array.isArray(cls.attr) && cls.attr.includes("interface")
+        ? protocols
+        : owners;
+      if (
+        (owners.has(cls.addr) || protocols.has(cls.addr)) &&
+        names.get(cls.addr) !== cls.classname
+      ) conflicts.add(cls.addr);
+      names.set(cls.addr, cls.classname);
     }
+  }
+  for (const addr of conflicts) {
+    owners.delete(addr);
+    protocols.delete(addr);
   }
   if (!owners.size) return result;
   const bytes = read(table.vaddr, table.size);
@@ -66,7 +95,7 @@ export function swiftWitnesses(
     const at = table.vaddr + i + rel;
     if (
       rel && at % 4 === 0 && at >= data.vaddr &&
-      at + 20 <= data.vaddr + data.size
+      at + 16 <= data.vaddr + data.size
     ) {
       descriptors.add(at);
     }
@@ -80,26 +109,37 @@ export function swiftWitnesses(
   let budget = 4 * 1024 * 1024;
   let start = 0, end = 0;
   const unresolved = new Set<number>();
+  const local: SwiftConformance[] = [];
   let view: DataView;
   for (const [index, at] of ordered.entries()) {
     const limit = Math.min(
       ordered[index + 1] ?? data.vaddr + data.size,
       at + 20 + 256 * 8,
     );
-    if (at + 20 > limit) continue;
+    if (at + 16 > limit) continue;
     if (limit > end) {
       start = at;
       end = Math.min(data.vaddr + data.size, start + 65536);
       budget -= end - start;
-      if (budget < 0) return new Map();
+      if (budget < 0) return new SwiftWitnessIndex();
       const chunk = read(start, end - start);
-      if (chunk?.length !== end - start) return new Map();
+      if (chunk?.length !== end - start) return new SwiftWitnessIndex();
       view = new DataView(chunk.buffer, chunk.byteOffset, chunk.length);
     }
     const word = (offset: number) => view.getInt32(at - start + offset, true);
     const flags = word(12);
-    if (flags !== 0x10000 && flags !== 0x30000) continue;
     const type = word(4);
+    if ((flags === 0 || flags === 8) && word(0) && word(8)) {
+      local.push({
+        addr: at,
+        protocol: at + word(0),
+        type: type ? at + 4 + type : -1,
+        indirectType: flags === 8,
+        table: at + 8 + word(8),
+      });
+      continue;
+    }
+    if ((flags !== 0x10000 && flags !== 0x30000) || at + 20 > limit) continue;
     const owner = type && type % 4 === 0
       ? owners.get(at + 4 + type)
       : undefined;
@@ -165,7 +205,23 @@ export function swiftWitnesses(
       result.set(addr, entries);
     }
   }
+  const slots = swiftProtocolSlots(
+    sections,
+    local,
+    owners,
+    protocols,
+    unresolved,
+    read,
+    relocation,
+    rebase,
+  );
+  if (!slots) return new SwiftWitnessIndex();
   // A partially decoded set of aliases cannot prove a unique owner or ABI.
-  for (const addr of unresolved) result.delete(addr);
+  for (const addr of slots.keys()) if (result.has(addr)) unresolved.add(addr);
+  for (const addr of unresolved) {
+    result.delete(addr);
+    slots.delete(addr);
+  }
+  result.slots = slots;
   return result;
 }

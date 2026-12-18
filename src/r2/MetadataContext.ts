@@ -34,7 +34,7 @@ class BinaryMetadataCache {
   rebaseTargets?: Map<number, number>;
   swiftWitnessSnapshot?: {
     ranges: Map<number, string>;
-    entries: Map<number, import("./SwiftWitnesses.ts").SwiftWitness[]>;
+    entries: import("./SwiftWitnesses.ts").SwiftWitnessIndex;
   };
   classMethodAddrs?: Set<number>;
   rawSymbols?: { vaddr: number; size: number; name: string }[] | null;
@@ -95,7 +95,7 @@ class MetadataCache {
   goFunctions?: Map<number, import("../semantics/Go.ts").GoFunctionFact>;
   goMetadata?: import("../semantics/GoMetadata.ts").GoMetadata | null;
   machOReadOnly?: import("./MachOReadOnly.ts").ReadOnlyRange[];
-  swiftWitnesses?: Map<number, import("./SwiftWitnesses.ts").SwiftWitness[]>;
+  swiftWitnesses?: import("./SwiftWitnesses.ts").SwiftWitnessIndex;
   bpfBinary?: boolean;
   dexStringCache = new Map<number, string | undefined>();
   javaClassLoaded = false;

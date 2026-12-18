@@ -1,6 +1,10 @@
 import { isAddress, isReadRange } from "./AddressRange.ts";
 import { objectiveCMethodEncodings } from "./ObjectiveCMethods.ts";
-import { type SwiftWitness, swiftWitnesses } from "./SwiftWitnesses.ts";
+import {
+  type SwiftWitness,
+  swiftWitnesses,
+  SwiftWitnessIndex,
+} from "./SwiftWitnesses.ts";
 import {
   decodeUtf8,
   il2cppStringLiteralIndex,
@@ -744,8 +748,17 @@ export class Radare2Client implements Radare2Interface {
   /** Imported protocol requirements survive stripping in Swift metadata. */
   getSwiftWitnesses(addr: number): readonly SwiftWitness[] {
     if (!isAddress(addr)) return [];
+    return this.swiftWitnessIndex().get(addr) ?? [];
+  }
+
+  getSwiftProtocolSlots(addr: number) {
+    if (!isAddress(addr)) return [];
+    return this.swiftWitnessIndex().slots.get(addr) ?? [];
+  }
+
+  private swiftWitnessIndex(): SwiftWitnessIndex {
     if (!this.cache.swiftWitnesses) {
-      this.cache.swiftWitnesses = new Map();
+      this.cache.swiftWitnesses = new SwiftWitnessIndex();
       const sections = this.cmdJson("iSj");
       // Every new invocation must observe byte edits. Compare the bounded
       // ranges before reusing a decoded index from the same loader snapshot.
@@ -780,12 +793,12 @@ export class Radare2Client implements Radare2Interface {
           (slot) => binary.rebaseTargets?.get(slot),
         );
         this.cache.swiftWitnesses = entries;
-        binary.swiftWitnessSnapshot = entries.size
+        binary.swiftWitnessSnapshot = entries.size || entries.slots.size
           ? { ranges, entries }
           : undefined;
       }
     }
-    return this.cache.swiftWitnesses.get(addr) ?? [];
+    return this.cache.swiftWitnesses;
   }
 
   /**
