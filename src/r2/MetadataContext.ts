@@ -126,6 +126,7 @@ class MetadataCache {
   cfStringSections?: Array<{ start: number; end: number }>;
   binaryPointerWidth?: number;
   objcSelectorCache = new Map<number, string | undefined>();
+  objcMethods?: Map<string, string | null>;
   objcSelectorSections?: Array<{
     name: string;
     start: number;

@@ -1,4 +1,5 @@
 import { isAddress, isReadRange } from "./AddressRange.ts";
+import { objectiveCMethodEncodings } from "./ObjectiveCMethods.ts";
 import { type SwiftWitness, swiftWitnesses } from "./SwiftWitnesses.ts";
 import {
   decodeUtf8,
@@ -3635,6 +3636,21 @@ export class Radare2Client implements Radare2Interface {
     );
     const pointer = Number(Array.isArray(values) ? values[0]?.value : NaN);
     return isAddress(pointer) ? pointer : undefined;
+  }
+
+  getObjCMethodEncoding(selector: string): string | null | undefined {
+    if (!this.cache.objcMethods) {
+      const sections = this.cmdJson("iSj");
+      this.cache.objcMethods = objectiveCMethodEncodings(
+        Array.isArray(sections) ? sections : [],
+        (at, size) => this.readHex(at, size),
+        (slot) => {
+          this.getRelocNameAt(slot);
+          return this.cache.binary.rebaseTargets?.get(slot);
+        },
+      );
+    }
+    return this.cache.objcMethods.get(selector);
   }
 
   private objCSelectorSectionAt(

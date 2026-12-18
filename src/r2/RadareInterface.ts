@@ -530,6 +530,8 @@ export interface Radare2Interface {
 
   /** Resolve an address in Mach-O Objective-C selector metadata. */
   getObjCSelectorAt?(addr: number): string | undefined;
+  /** null means conflicting or unreadable local method types. */
+  getObjCMethodEncoding?(selector: string): string | null | undefined;
 
   /**
    * Try to resolve a symbol/flag name at an address (fd. / isq.).
