@@ -4,6 +4,7 @@
 #   make unit                  unit tests only (test/*-test.ts)
 #   make roundtrip             recompile and run recovered C, C++, Swift and Go
 #   make roundtrip ROUNDTRIP=swift  run just the Swift roundtrips
+#   make swift-objc-runtime    check synthetic Objective-C bridges (Darwin arm64)
 #   make vala-runtime          compile/run recovered Vala (Darwin arm64 + valac)
 #   make integration           integration tests only (test/bin/*/*.yaml)
 #   make integration FILTER=x  run specs whose name contains x
@@ -71,6 +72,10 @@ unit: script-build
 
 integration: check-r2 script-build
 	@$(DENO) run --allow-read --allow-write --allow-run --allow-env harness/run.ts $(FILTER)
+
+.PHONY: swift-objc-runtime
+swift-objc-runtime: check-r2
+	@R2="$(R2)" SWIFTC="$(SWIFTC)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-swift-objc.ts
 
 vala-runtime: check-r2
 	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-vala.ts

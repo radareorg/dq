@@ -1041,7 +1041,11 @@ export class IRBuilder {
           : undefined;
       const equality = forward && !signature?.reflowExactSignature &&
         this.recoverSwiftEqualityThunk(fn, signature, last);
-      if (
+      // Even a single branch to a selector stub injects _cmd. It needs
+      // the message ABI instead of the generic transparent-thunk rules.
+      if (last?.tailCall && last.objcDispatch) {
+        last.forwardsEntryArguments = false;
+      } else if (
         last?.opcode === IROpcode.Jmp && forward &&
         (signature?.reflowExactSignature === true || equality)
       ) {
