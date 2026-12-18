@@ -19,8 +19,10 @@ import { swiftDirectCall, swiftDirectTarget } from "./SwiftDirectCalls.ts";
 import { swiftEnumCases } from "./SwiftLayout.ts";
 import { swiftStringEquality } from "./SwiftStringEquality.ts";
 import {
+  findCase,
   stringFrame,
   type StringImage,
+  stringImport,
   swiftStringCode,
 } from "./SwiftStringCode.ts";
 import { swiftStringLookup } from "./SwiftStringLookup.ts";
@@ -70,7 +72,19 @@ export function recoverSwiftStringSwitch(
     ? swiftStringLookup(ops, image, initializer, tags)
     : undefined;
   const mapped = lookup ?? (!tags && swiftStringEquality(ops, image));
-  if (!mapped) return;
+  if (!mapped) {
+    const call = ops.find((op) =>
+      op.mnemonic === "bl" && stringImport(image, op) === findCase
+    );
+    if (call) {
+      fn.diagnostics.push(
+        `/* reflow: incomplete Swift string dispatch at 0x${
+          call.addr.toString(16)
+        } */`,
+      );
+    }
+    return;
+  }
   const returnType = new TypeInfo(info.result, tags ? 8 : 64);
   const input = initializer ? "rawValue" : "input";
   const type = swiftStringTypeInfo();

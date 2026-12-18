@@ -60,17 +60,20 @@ export function swiftStringLookup(
   ) return;
 
   if (tags) {
-    // Optional.none uses the spare tag immediately after the final case.
-    const empty = at(i)?.match(/^mov w8, (0x[\da-f]+|\d+)$/);
+    // Only the spare tag immediately after the final case is nil.
+    // An in-range fallback constructs that case even on a failed lookup.
+    const fallback = at(i)?.match(/^mov w8, (0x[\da-f]+|\d+)$/);
     const cmp = at(i + 1)?.match(/^cmp (x\d+), (0x[\da-f]+|\d+)$/);
     if (
-      !empty || Number(empty[1]) !== tags.length || !cmp || cmp[1] !== lo ||
+      !fallback || Number(fallback[1]) > tags.length || !cmp || cmp[1] !== lo ||
       Number(cmp[2]) !== tags.length ||
       at(i + 2) !== "csel x0, " + lo + ", x8, lo" ||
       i + 6 !== ops.length || !stringReturn(ops, i + 3)
     ) return;
     const keys = swiftStringTable(image, table, tags.length);
-    if (keys) return { keys, values: tags, miss: null };
+    if (keys) {
+      return { keys, values: tags, miss: tags[Number(fallback[1])] ?? null };
+    }
     return;
   }
   const cmp = at(i)?.match(/^cmp (x\d+), (0x[\da-f]+|\d+)$/);

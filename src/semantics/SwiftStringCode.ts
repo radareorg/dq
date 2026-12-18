@@ -19,7 +19,7 @@ export interface StringResults {
   keys: string[];
   // A bigint is an Int result. A string names a verified enum case.
   values: (bigint | string)[];
-  miss: bigint | null;
+  miss: bigint | string | null;
   guard?: { call: number; expected: bigint; miss: bigint };
 }
 
@@ -71,8 +71,11 @@ export function swiftStringCode(
   if (
     !items.length || items.length > 512 || blocks[0] !== fn.entryBlock ||
     fn.exceptionHandlers.length || fn.diagnostics.length ||
+    !initializer && !items.some((i) => i.isCall()) ||
     blocks.some((b) =>
-      !b.instructions.length || b.switchOp || b.addr !== b.instructions[0].addr
+      !b.instructions.length || b.switchOp ||
+      b.addr !== b.instructions[0].addr ||
+      b.instructions.slice(0, -1).some((i) => i.isJump() || i.isReturn())
     )
   ) return;
   const ops = image.getOpsAt?.(fn.addr, items.length);
@@ -84,6 +87,9 @@ export function swiftStringCode(
         i.bytes && i.bytes !== o.bytes || i.unlifted?.length ||
         i.sourceStatement || i.sourceReturn ||
         i.sourceCondition ||
+        i.isCall() !== (o.type === "call") ||
+        i.isReturn() !== (o.mnemonic === "ret") ||
+        i.isJump() !== (o.type === "jmp" || o.type === "cjmp") ||
         i.isCall() && (i.conditionalCall || i.callTargetAddr !== o.jump) ||
         i.isJump() && (i.jump !== o.jump || i.fail !== o.fail);
     })

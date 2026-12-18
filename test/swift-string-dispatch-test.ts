@@ -155,10 +155,15 @@ corrupt(indexed, [
   [20, "b 21"],
   [21, "mov x1, -4"],
 ], (ops) => swiftStringLookup(ops, image, false));
+const fallback = init.slice();
+fallback[12] = "mov w8, 1";
+if (swiftStringLookup(code(fallback), image, true, tags)?.miss !== "red") {
+  throw Error("a valid case on the miss path must not become nil");
+}
 corrupt(init, [
   [4, "mov x1, x2"],
   [7, "mov x2, x20"],
-  [12, "mov w8, 1"],
+  [12, "mov w8, 3"],
   [13, "cmp x20, 3"],
   [14, "csel x0, x20, x8, lt"],
   [14, "csel x0, x8, x20, lo"],
