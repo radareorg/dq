@@ -90,6 +90,14 @@ for (const [symbol, want] of texts) {
 }
 
 // Source signature facts: labels become parameter names, types map 1:1.
+for (const [prefix, module] of [["AA", "Cases"], ["5Other", "Other"]]) {
+  const info = swiftSymbolInfo(`$s5Cases6decideySi${prefix}4ModeO_SitF`)!;
+  assertEq("simplified type names", info.params, ["Mode", "Int"]);
+  assertEq("qualified parameter from " + module, info.paramNominals, [
+    { kind: "Enum", name: module + ".Mode" },
+    { kind: "Structure", name: "Swift.Int" },
+  ]);
+}
 {
   const info = swiftSymbolInfo(
     "$s6Digues9NightRuleV02isB06minute10brightness03wasB0SbSgSi_SdSgSbtF",

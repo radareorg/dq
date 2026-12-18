@@ -30,6 +30,8 @@ export interface SwiftSymbolInfo {
   labels: (string | undefined)[];
   /** Parameter types in simplified Swift spelling. */
   params: string[];
+  /** Qualified identities of direct nominal parameters, before simplification. */
+  paramNominals?: ({ kind: string; name: string } | undefined)[];
   /** Result type in simplified Swift spelling (`()` for Void). */
   result?: string;
   isStatic: boolean;
@@ -2584,7 +2586,13 @@ export function swiftSymbolInfo(
   const fnType = callable
     ? functionNode(callable.children.find((c) => c.kind === "Type"))
     : undefined;
-  const params = fnType ? paramTypes(fnType) ?? [] : [];
+  const nodes = paramNodes(fnType) ?? [];
+  const params = nodes.map(render);
+  const paramNominals = nodes.map((node) => {
+    const type = node?.children[0];
+    if (!type || !NOMINAL_KINDS.has(type.kind)) return;
+    return { kind: type.kind, name: contextPath(type).join(".") };
+  });
   const labels = callable && callable.kind !== "ExplicitClosure" &&
       callable.kind !== "ImplicitClosure"
     ? labelsOf(callable) ?? []
@@ -2604,8 +2612,11 @@ export function swiftSymbolInfo(
     owner,
     ownerKind,
     kind: entity ? entityKind(entity) : auxiliaryName(root),
-    labels: labels.length === params.length ? labels : params.map(() => undefined),
+    labels: labels.length === params.length
+      ? labels
+      : params.map(() => undefined),
     params,
+    paramNominals,
     result,
     isStatic,
     isAsync: !!fnType?.children.some((c) => c.kind === "AsyncAnnotation"),
