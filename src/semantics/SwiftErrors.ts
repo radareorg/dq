@@ -244,13 +244,9 @@ function preservingCleanup(
 
 // The two arms must partition the entire region between the test and the
 // matched epilogue. Never fold a fall-through into the other arm's cleanup.
-function handlerArms(body: CallBody) {
-  const { ops, exit } = body;
+function errorArms(ops: IRInstruction[], exit: number) {
   const branch = errorEdges(ops[2]);
-  if (
-    !branch || !matches(ops[0], "mov", "x21", 0) ||
-    !body.saved.has("x21")
-  ) return;
+  if (!branch) return;
   const split = ops[2].jump!;
   if (split <= ops[2].endAddr || split > exit) return;
   const first = ops.slice(3).filter((op) => op.addr < split);
@@ -265,6 +261,36 @@ function handlerArms(body: CallBody) {
   return branch.error === split
     ? { failure: second, success: first }
     : { failure: first, success: second };
+}
+
+// Optimized defer can also have one call in each arm. The error survives
+// both paths in a saved register, while only success needs to preserve x0.
+function deferredCleanup(body: CallBody, module: string, r2: Host) {
+  const { ops, saved } = body;
+  if (!errorEdges(ops[2])) {
+    return preservingCleanup(ops.slice(1), saved, true, module, r2);
+  }
+  const error = ops[1].operands[0];
+  const restore = ops.at(-1)!;
+  if (
+    !(error instanceof IRRegister) || !saved.has(error.name) ||
+    !/^x(?:19|2[0-8])$/.test(error.name) ||
+    !matches(ops[1], "mov", error.name, "x21") ||
+    !matches(restore, "mov", "x21", error.name)
+  ) return;
+  const arms = errorArms(ops.slice(0, -1), restore.addr);
+  if (!arms) return;
+  const available = new Set(saved);
+  available.delete(error.name);
+  const success = preservingCleanup(arms.success, available, false, module, r2);
+  const failure = cleanup(arms.failure, module, r2);
+  if (
+    !success || !failure || success.targetAddr !== failure.targetAddr ||
+    !(success.args[0] instanceof ConstExpr) ||
+    !(failure.args[0] instanceof ConstExpr) ||
+    success.args[0].value !== failure.args[0].value
+  ) return;
+  return success;
 }
 
 function releasesError(move: IRInstruction, call: IRInstruction, r2: Host) {
@@ -285,7 +311,10 @@ function handleError(
   arg: ExprNode,
   r2: Host,
 ) {
-  const arms = handlerArms(body);
+  if (!matches(body.ops[0], "mov", "x21", 0) || !body.saved.has("x21")) {
+    return false;
+  }
+  const arms = errorArms(body.ops, body.exit);
   if (!arms) return false;
   const module = caller.path[0];
   const site = sourceCall(body.ops[1], arg, module, r2);
@@ -390,13 +419,7 @@ export function recoverSwiftErrors(
       }
       i++;
     } else if (i === 1 && ops[i].mnemonic === "mov" && !caller.throwsType) {
-      const action = preservingCleanup(
-        ops.slice(i),
-        body.saved,
-        true,
-        caller.path[0],
-        r2,
-      );
+      const action = deferredCleanup(body, caller.path[0], r2);
       if (!action) return false;
       const range = ast.addrRange;
       const done = new BlockNode(range, [new ReturnNode(range, value)]);

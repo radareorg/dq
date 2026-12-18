@@ -289,3 +289,35 @@ for (
     recover(replace(handler(true), 11, op("mov", "w1", 0)), optional),
   ]
 ) if (rejected.ok) throw Error(rejected.code);
+
+// The optimizer may duplicate the same defer on both arms.
+function splitDefer() {
+  const ops = tidy();
+  return [
+    ...ops.slice(0, 4),
+    op("mov", "x19", "x21"),
+    op("cbz", "x21", 0x1024),
+    op("mov", "w0", 11),
+    note(),
+    op("b", 0x1034),
+    op("mov", "x20", "x0"),
+    op("mov", "w0", 11),
+    note(),
+    op("mov", "x0", "x20"),
+    op("mov", "x21", "x19"),
+    ...ops.slice(10),
+  ];
+}
+const split = recover(splitDefer());
+if (!split.ok || split.code !== deferred.code) throw Error(split.code);
+const reused = splitDefer();
+reused[9] = op("mov", "x19", "x0");
+reused[12] = op("mov", "x0", "x19");
+for (
+  const rejected of [
+    reused,
+    replace(splitDefer(), 6, op("mov", "w0", 12)),
+    replace(splitDefer(), 7, op("bl", 0x3004)),
+    replace(splitDefer(), 13, op("mov", "x21", "x20")),
+  ]
+) if (recover(rejected).ok) throw Error("unsafe split cleanup");

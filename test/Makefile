@@ -6,6 +6,7 @@
 #   make roundtrip ROUNDTRIP=swift  run just the Swift roundtrips
 #   make swift-objc-runtime    check synthetic Objective-C bridges (Darwin arm64)
 #   make swift-metadata-runtime check stripped Swift metadata (Darwin arm64)
+#   make swift-errors-runtime  check Swift error paths and cleanup (Darwin arm64)
 #   make vala-runtime          compile/run recovered Vala (Darwin arm64 + valac)
 #   make integration           integration tests only (test/bin/*/*.yaml)
 #   make integration FILTER=x  run specs whose name contains x
@@ -74,7 +75,10 @@ unit: script-build
 integration: check-r2 script-build
 	@$(DENO) run --allow-read --allow-write --allow-run --allow-env harness/run.ts $(FILTER)
 
-.PHONY: swift-objc-runtime swift-metadata-runtime
+.PHONY: swift-objc-runtime swift-metadata-runtime swift-errors-runtime
+swift-errors-runtime: check-r2
+	@R2="$(R2)" SWIFTC="$(SWIFTC)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-swift-errors.ts
+
 swift-metadata-runtime: check-r2
 	@R2="$(R2)" SWIFTC="$(SWIFTC)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-swift-metadata.ts
 
