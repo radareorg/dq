@@ -1,15 +1,20 @@
 import {
+  BinaryExpr,
   CallExpr,
+  ConstExpr,
+  type ExprNode,
   type FunctionNode,
   ReturnNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
+  IRConstant,
   type IRFunction,
   IRMemoryRef,
   IRRegister,
   TypeInfo,
 } from "../ir/IR.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import { classMethodsAt, type CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
 import { swiftBoxFrame } from "./SwiftBoxFrame.ts";
@@ -17,6 +22,110 @@ import { type SwiftSymbolInfo, swiftSymbolInfo } from "./SwiftDemangler.ts";
 
 function word(type?: string) {
   return type && /^Swift\.U?Int(?:64)?$/.test(type);
+}
+
+// An override can end with a tail branch to its immediate superclass.
+// Check both slot records and the entire transfer, including any arithmetic
+// on the forwarded argument. A jump to a shared helper is insufficient.
+export function recoverSwiftSuperCall(
+  ast: FunctionNode,
+  ir: IRFunction,
+  caller: SwiftSymbolInfo,
+  facts: readonly CPlusPlusClassFact[],
+  r2: Pick<Radare2Interface, "getMangledNames" | "getFunctionSignature">,
+): boolean {
+  const ops = ir.entryBlock?.instructions;
+  const branch = ops?.at(-1);
+  const target = branch?.jump;
+  const cc = ir.callingConvention;
+  if (
+    !caller.owner || caller.ownerKind !== "Class" ||
+    caller.kind !== "function" ||
+    caller.isStatic || caller.throws || caller.isAsync ||
+    caller.wrappers.length ||
+    !word(caller.resultNominal?.name) || !caller.result ||
+    caller.params.length !== 1 || !word(caller.paramNominals?.[0]?.name) ||
+    caller.abiParams.length !== 1 || ir.receiver?.owner !== caller.owner ||
+    cc?.name !== "swift" || cc.self !== "x20" || cc.args[0] !== "x0" ||
+    cc.ret !== "x0" || ir.attributes.variadic || ir.attributes.interrupt ||
+    ir.exceptionHandlers.length || ir.basicBlocks.size !== 1 ||
+    ir.entryBlock.successors.size || !branch?.isJump() ||
+    branch.mnemonic !== "b" ||
+    branch.fail !== undefined || !target || target === ir.addr ||
+    ops.length > 2 ||
+    ops.some((op, i) =>
+      op.addr !== ir.addr + 4 * i || op.endAddr !== op.addr + 4 ||
+      op.unlifted?.length || op.sourceReturn || op.sourceStatement
+    )
+  ) return false;
+  const source = classMethodsAt(facts, ir.addr);
+  const bases = classMethodsAt(facts, target);
+  if (source.length !== 1 || bases.length !== 1) return false;
+  const { cls, method } = source[0];
+  const base = bases[0];
+  const names = r2.getMangledNames?.(target);
+  if (
+    cls.name !== caller.owner || cls.swiftSuperclass !== base.cls.name ||
+    !method.swiftSlot || method.swiftSlot !== base.method.swiftSlot ||
+    method.swiftOverride !== base.cls.name || method.isStatic ||
+    base.method.isStatic ||
+    names?.length !== 1 || r2.getMangledNames?.(ir.addr)?.length !== 1 ||
+    r2.getFunctionSignature?.(target)?.reflowExactSignature
+  ) return false;
+  const parent = swiftSymbolInfo(names[0]);
+  const member = parent?.path.at(-1);
+  if (
+    !parent || parent.kind !== "function" || parent.ownerKind !== "Class" ||
+    parent.owner !== base.cls.name || parent.throws || parent.isAsync ||
+    parent.isStatic || parent.wrappers.length || !member ||
+    !/^[a-zA-Z_]\w*$/.test(member) ||
+    member !== caller.path.at(-1) || parent.params.length !== 1 ||
+    parent.labels[0] !== caller.labels[0] ||
+    parent.paramNominals?.[0]?.name !== caller.paramNominals?.[0]?.name ||
+    parent.resultNominal?.name !== caller.resultNominal?.name
+  ) return false;
+  const args = ast.signature.parameters.filter((p) => p.storage !== "x20");
+  if (args.length !== 1 || args[0].storage !== "x0") return false;
+  const type = new TypeInfo(caller.params[0], 64);
+  let value: ExprNode = new VarRefExpr(ast.addrRange, args[0].name, type);
+  if (ops.length === 2) {
+    const op = ops[0], [dst, src, imm] = op.operands;
+    if (
+      (op.mnemonic !== "add" && op.mnemonic !== "sub") ||
+      op.operands.length !== 3 ||
+      !(dst instanceof IRRegister && dst.name === "x0") ||
+      !(src instanceof IRRegister && src.name === "x0") ||
+      !(imm instanceof IRConstant) ||
+      !op.bytes || !/^[a-f\d]{4}[0-3][a-f\d](91|d1)$/i.test(op.bytes) ||
+      Number(imm.value) < 0 || Number(imm.value) > 4095
+    ) return false;
+    const range: [number, number] = [op.addr, op.endAddr];
+    const adjusted = new BinaryExpr(
+      range,
+      op.mnemonic === "add" ? BinaryOperator.Add : BinaryOperator.Sub,
+      value,
+      new ConstExpr(range, imm.value, type),
+      type,
+    );
+    adjusted.wrapsInteger = true;
+    value = adjusted;
+  }
+  const result = new TypeInfo(caller.result, 64);
+  const invoke = new CallExpr(
+    [branch.addr, branch.endAddr],
+    member,
+    [value],
+    result,
+  );
+  invoke.callKind = "swift-instance";
+  invoke.receiver = new VarRefExpr(ast.addrRange, "super");
+  invoke.targetAddr = target;
+  invoke.argumentLabels = parent.labels.map((l) => l ?? "_");
+  args[0].type = type;
+  args[0].weakType = false;
+  ast.signature.returnType = result;
+  ast.body.statements = [new ReturnNode(ast.addrRange, invoke)];
+  return true;
 }
 
 // Prove a one-call wrapper from the receiver's class metadata to the

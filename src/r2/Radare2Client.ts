@@ -2416,6 +2416,12 @@ export class Radare2Client implements Radare2Interface {
         };
       if (rawName.includes(".")) fact.name = rawName;
       if (cls?.lang && cls.lang !== "objc") fact.lang = cls.lang;
+      if (
+        cls.lang === "swift" && Array.isArray(cls.super) &&
+        cls.super.length === 1 && typeof cls.super[0] === "string"
+      ) {
+        fact.swiftSuperclass = cls.super[0];
+      }
       if (cls.lang === "swift" && Array.isArray(cls.attr)) {
         if (cls.attr.includes("struct")) fact.swiftKind = "struct";
         else if (cls.attr.includes("enum")) fact.swiftKind = "enum";

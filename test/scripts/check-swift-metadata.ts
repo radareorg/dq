@@ -32,17 +32,22 @@ struct Packet: Score {
 `;
 const hierarchy = `
 class Base {
-    @inline(never) func value(_ x: Int) -> Int { x &+ 2 }
+    var bias = CommandLine.arguments.count
+    @inline(never) func value(_ x: Int) -> Int { x &+ bias }
 }
 class Child: Base {
     override func value(_ x: Int) -> Int { x &* 2 }
 }
 `;
 const program = model + hierarchy + `
+class Forwarding: Base {
+    @inline(never) override func value(_ x: Int) -> Int { super.value(x &+ 1) }
+}
 @inline(never) func run(_ value: any Score) -> Int { value.score(value.count) }
 @inline(never) func call(_ obj: Base, _ x: Int) -> Int { obj.value(x) }
 let x = CommandLine.arguments.count
 print(run(Packet(tag: 9, count: x, kind: 8)), call(x > 1 ? Child() : Base(), x))
+print(call(Forwarding(), x))
 `;
 
 try {
@@ -59,6 +64,7 @@ try {
   const base = address(/BaseC5valueyS2iF$/);
   const child = address(/ChildC5valueyS2iF$/);
   const caller = address(/Cases4callySiAA4BaseC_SitF$/);
+  const forwarding = address(/ForwardingC5valueyS2iF$/);
   run("strip", "-o", "stripped", "layout");
   function decompile(file: string, apply: boolean, ...targets: string[]) {
     return run(
@@ -78,6 +84,9 @@ try {
   const named = decompile("layout", true, caller);
   const virtual = named.match(/^func call\([^}]+\}/m)?.[0];
   if (!virtual?.includes("return arg1.value(arg2)")) throw Error(named);
+  const parent = decompile("layout", true, forwarding);
+  const override = parent.match(/func value\([^}]+\}/)?.[0];
+  if (!override?.includes("return super.value(")) throw Error(parent);
   for (const apply of [false, true]) {
     const output = decompile(
       "stripped",
@@ -108,9 +117,15 @@ try {
     Deno.writeTextFileSync(
       tmp + "/Recovered.swift",
       model + hierarchy + virtual + "\n" + recovered[0] + `
+class Forwarding: Base {
+    override ${override}
+}
 for n in [Int.min, -1234, 0, 100, Int.max] {
-    precondition(call(Base(), n) == (n &+ 2))
+    let base = Base()
+    let forwarding = Forwarding()
+    precondition(call(base, n) == (n &+ base.bias))
     precondition(call(Child(), n) == (n &* 2))
+    precondition(call(forwarding, n) == (n &+ 1 &+ forwarding.bias))
     let packet = Packet(tag: 7, count: n, kind: 123)
     let witness: any Score = packet
     precondition(${recovered[1]}(packet) == witness.count)

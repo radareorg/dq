@@ -45,6 +45,8 @@ export interface CPlusPlusClassFact {
   name: string;
   lang?: string;
   swiftKind?: "struct" | "enum";
+  /** Immediate superclass from Swift's type descriptor. */
+  swiftSuperclass?: string;
   /** Merged records do not describe one ordered Swift value layout. */
   swiftLayoutConflict?: boolean;
   fields: Array<{

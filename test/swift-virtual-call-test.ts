@@ -13,7 +13,10 @@ import { TypeKind } from "../src/ir/IRTypes.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
-import { recoverSwiftVTableCall } from "../src/semantics/SwiftVTable.ts";
+import {
+  recoverSwiftSuperCall,
+  recoverSwiftVTableCall,
+} from "../src/semantics/SwiftVTable.ts";
 
 function test(change: string) {
   const caller = "_$s5Cases4callySiAA4BaseC_SitF";
@@ -146,3 +149,89 @@ for (
     "missing",
   ]
 ) test(variant);
+
+function testSuper(change: string) {
+  const caller = "_$s5Cases5ChildC5valueyS2iF";
+  const parent = "_$s5Cases4BaseC5valueyS2iF";
+  const method = {
+    name: "value",
+    addr: 0x100,
+    swiftSlot: 10,
+    swiftOverride: "Cases.Base",
+  };
+  const base = {
+    name: "value",
+    addr: 0x300,
+    swiftSlot: change === "slot" ? 11 : 10,
+  };
+  const client = new Radare2Client(
+    new MetadataContext({
+      cmd: (cmd: string) =>
+        cmd === "icj"
+          ? JSON.stringify([
+            {
+              classname: "Cases.Child",
+              lang: "swift",
+              methods: [method],
+              super: [change === "ancestor" ? "Cases.Other" : "Cases.Base"],
+            },
+            { classname: "Cases.Base", lang: "swift", methods: [base] },
+          ])
+          : "[]",
+    } as any),
+  );
+  const ir = new IRFunction("value", 0x100);
+  ir.receiver = { name: "self", owner: "Cases.Child", storage: "x20" };
+  ir.callingConvention = {
+    name: "swift",
+    args: ["x0"],
+    self: "x20",
+    ret: "x0",
+  };
+  const add = new IRInstruction(0x100, 0x104, IROpcode.Add, [
+    new IRRegister(change === "self" ? "x20" : "x0", 64),
+    new IRRegister("x0", 64),
+    new IRConstant(1, 64),
+  ]);
+  add.mnemonic = "add";
+  add.bytes = change === "shift" ? "00044091" : "00040091";
+  ir.addInstruction(add, ir.addr);
+  const branch = new IRInstruction(0x104, 0x108, IROpcode.Jmp);
+  branch.mnemonic = "b";
+  branch.jump = change === "target" ? 0x304 : base.addr;
+  ir.addInstruction(branch, ir.addr);
+  const range: [number, number] = [ir.addr, 0x108];
+  const ast = new FunctionNode(range, ir.name, {
+    name: ir.name,
+    kind: TypeKind.Function,
+    returnType: { name: "int" },
+    parameters: [{ name: "n", storage: "x0", type: { name: "Int" } }],
+  }, new BlockNode(range));
+  const ok = recoverSwiftSuperCall(
+    ast,
+    ir,
+    swiftSymbolInfo(caller)!,
+    client.getClassFacts(),
+    {
+      getMangledNames: (a) =>
+        a === ir.addr
+          ? [caller]
+          : change === "alias"
+          ? [parent, caller]
+          : [parent],
+    },
+  );
+  if (change) {
+    if (ok || ast.body.statements.length) {
+      throw Error("unsafe super call for " + change);
+    }
+  } else {
+    const source = new SwiftCodeGenerator().generateFunction(ast);
+    if (!ok || !source.includes("return super.value((n &+ 1))")) {
+      throw Error(source);
+    }
+  }
+}
+for (
+  const variant of ["", "slot", "ancestor", "self", "shift", "target", "alias"]
+) testSuper(variant);
