@@ -14,6 +14,74 @@ function assert(name: string, okay: boolean): void {
   console.log(`PASS ${name}`);
 }
 
+// Neither a custom argument slot nor an explicitly empty dynamic convention
+// should change the register profile used by the next function.
+for (
+  const [input, other, scratch] of [
+    ["x0", "x2", "x1"],
+    ["input", "alternate", "scratch"],
+  ]
+) {
+  const builder = new IRBuilder({
+    analyzeAll: () => {},
+    getRegisterProfile: () => ({
+      alias_info: ["A0", "R0"].map((role_str) => ({ role_str, reg: input })),
+      reg_info: [input, other, scratch].map((name, i) => ({
+        name,
+        size: 64,
+        offset: i * 64,
+        type_str: "gpr",
+      })),
+    }),
+    getFunctions: () =>
+      ["unknown", "custom", "dyncc::"].map((callconv, i) => ({
+        addr: (i + 1) * 0x1000,
+        size: 8,
+        name: callconv,
+        callconv,
+      })),
+    getCallConventionRegs: (addr) =>
+      addr === 0x1000
+        ? null
+        : { args: addr === 0x2000 ? [other] : [], ret: other },
+    getEsilFunctionAccess: () => ({ I: [input], R: [input], W: [scratch] }),
+    getFunctionCFG: (addr) => ({
+      blocks: [{
+        addr,
+        size: 8,
+        succs: [],
+        ops: [{
+          addr,
+          size: 4,
+          type: "mov",
+          disasm: `mov ${scratch}, ${input}`,
+          esil: `${input},${scratch},=`,
+        }, { addr: addr + 4, size: 4, type: "ret", disasm: "ret" }],
+      }],
+    }),
+    getComments: () => [],
+    getStrings: () => [],
+    getFunctionVars: () => [],
+    getFunctionTypesJson: () => [],
+    getFunctionTypesC: () => "",
+    getStructsC: () => "",
+    getEnumsC: () => "",
+    getEnumsJson: () => [],
+    getStructsJson: () => [],
+  });
+  const args = (...addresses: number[]) =>
+    [...builder.buildProgramIR(addresses)].map((fn) =>
+      fn.args.map((arg) => arg.ref).join(",")
+    );
+  assert(
+    `profile argument ${input} is independent of function selection order`,
+    args(0x1000)[0] === input &&
+      args(0x1000, 0x2000, 0x3000).join("|") === `${input}||` &&
+      args(0x2000, 0x1000).join("|") === `|${input}` &&
+      args(0x3000, 0x1000).join("|") === `|${input}`,
+  );
+}
+
 let dynamic = true, method = true;
 const commands: string[] = [];
 const client = new Radare2Client(

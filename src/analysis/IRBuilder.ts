@@ -125,7 +125,6 @@ function isArm32(arch: ArchModel): boolean {
 export class IRBuilder {
   private log = new Logger("IRBuilder");
   private arch = ArchModel.fromRegisterProfile();
-  private disasm = new DisassemblyParser();
   private esil = new EsilParser();
   private namedTypeSizes?: ReadonlyMap<string, number>;
 
@@ -139,8 +138,8 @@ export class IRBuilder {
     private sourceLanguage = "",
   ) {}
 
-  /** Initialize the architecture model from radare2's drpj once. */
-  private init(): void {
+  /** Load the shared register profile once per selection. */
+  private init(): ArchModel {
     this.isDalvik = this.r2.getBinLang?.() === "dalvik";
     const rpj = this.r2.getRegisterProfile();
     if (!rpj) {
@@ -148,24 +147,24 @@ export class IRBuilder {
         "no register profile (drpj); falling back to name-based register facts",
       );
     }
-    this.arch = this.r2.createArchModel?.(rpj) ??
+    const profile = this.r2.createArchModel?.(rpj) ??
       ArchModel.fromRegisterProfile(rpj ?? undefined);
     this.fixedRegisters = this.r2.getFixedRegisterValues?.() ?? new Map();
-    this.isStm8 = isStm8(this.arch);
-    const sizes = this.arch.getRegisterSizes();
+    this.isStm8 = isStm8(profile);
+    const sizes = profile.getRegisterSizes();
     this.esil = new EsilParser(
       sizes,
-      this.arch.programCounterName(),
+      profile.programCounterName(),
       sizes.get("r0") === 32 && sizes.get("pc") === 32 &&
         sizes.get("cpsr") === 32,
     );
-    this.disasm = new DisassemblyParser(this.arch);
     this.seedNamedTypeSizes();
     this.log.info(
       "Loaded register profile with",
       sizes.size,
       "registers",
     );
+    return profile;
   }
 
   /**
@@ -227,7 +226,7 @@ export class IRBuilder {
   *buildProgramIR(addresses?: readonly number[]): IterableIterator<IRFunction> {
     if (addresses?.length === 0) return;
     const selected = this.selectFunctions(addresses);
-    this.init();
+    const profile = this.init();
     const seen = new Set<number>();
     for (const f of selected) {
       if (seen.has(f.addr)) continue;
@@ -235,7 +234,7 @@ export class IRBuilder {
       this.log.info(
         `Building IR for function ${f.name} @ 0x${f.addr.toString(16)}`,
       );
-      yield this.buildFunction(f);
+      yield this.buildFunction(f, profile);
     }
   }
 
@@ -246,23 +245,18 @@ export class IRBuilder {
   buildIRForFunctionAt(address: number): IRFunction | null {
     const f = this.functionLookup()(address);
     if (!f) return null;
-    this.init();
-    return this.buildFunction(f);
+    return this.buildFunction(f, this.init());
   }
 
   /**
    * Build IRFunction for one function: parse its CFG, instructions, ESIL,
    * attach expressions, variables, and comments.
    */
-  /**
-   * True when r2's function name is a truncated/mangled/auto-generated
-   * placeholder rather than a readable symbol, so a parsed Swift name is
-   * preferable.
-   */
-  private buildFunction(info: FunctionInfo): IRFunction {
+  private buildFunction(info: FunctionInfo, profile: ArchModel): IRFunction {
     const { name, addr } = info;
     const interrupt = info.attributes?.interrupt;
-    this.arch.setTemporaryRegisters([]);
+    // Applying a convention can replace argument, return and alias roles.
+    this.arch = profile.copy();
     // Seed return type from the session's existing signature (afsj).
     // An unknown return is null; inference can refine the display default
     // without replacing an explicitly declared void return.
@@ -613,6 +607,7 @@ export class IRBuilder {
     const bpf = this.arch.isBpf();
     const v850 = isV850(this.arch);
     const debug = this.log.debugEnabled();
+    const disasm = new DisassemblyParser(this.arch);
     const delays = new DelayedControlFlow(
       cfg,
       this.arch,
@@ -630,7 +625,7 @@ export class IRBuilder {
           if (esil) insInfo.esil = esil;
         }
         // Disassemble into IRInstruction
-        const inst = this.disasm.parseOp(insInfo);
+        const inst = disasm.parseOp(insInfo);
         if (inst.isJump() && insInfo === bbInfo.ops.at(-1)) {
           inst.jump ??= bbInfo.jump;
           inst.fail ??= bbInfo.fail;
