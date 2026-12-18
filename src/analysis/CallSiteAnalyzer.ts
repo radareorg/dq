@@ -2620,7 +2620,7 @@ export class CallSiteAnalyzer {
     // A windowed call leaving its result in an outgoing register does not
     // prove that the next call consumes it. A typed prototype or an explicit
     // copy/read supplies that evidence; an afcfj arity guess does not.
-    if (consumer.callStorage?.preservedRegisters) {
+    if (consumer.callStorage?.requiresPrototypeForForwarding) {
       const prototype = this.ctx.r2?.getFunctionType?.(
         this.callTargetName(consumer) ?? "",
       );
@@ -2733,7 +2733,10 @@ export class CallSiteAnalyzer {
         instructionExprs(this.ctx.currentInsts[index]).length === 1 &&
         matches(copy.src.register) && !matches(copy.dst.register) &&
         recovery.getArgumentIndex(copy.dst.register.name) >= 0 &&
-        !recovery.archModel().isPreservedAcrossCalls(copy.dst.register.name) &&
+        !recovery.archModel().isPreservedByCall(
+          this.ctx.currentInsts[end],
+          copy.dst.register.name,
+        ) &&
         !this.readsBetween([copy.dst.register.name], index + 1, end)
       ) continue;
       if (this.isArgumentPush(this.ctx.currentInsts[index], matches)) continue;

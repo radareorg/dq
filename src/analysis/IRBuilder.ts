@@ -1335,7 +1335,7 @@ export class IRBuilder {
             ? convention.ret
             : undefined,
           ...(inst.callSummary.attributes.interrupt
-            ? { preservedRegisters: [] }
+            ? { preservedRegisters: [], requiresPrototypeForForwarding: true }
             : {}),
         };
       }

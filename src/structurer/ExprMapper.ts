@@ -1457,7 +1457,7 @@ export class ExprMapper {
       // (typically the call's own argument) must not resolve a post-call use.
       if (
         inst.opcode === IROpcode.Call &&
-        !this.archModel().isPreservedAcrossCalls(regName)
+        !this.archModel().isPreservedByCall(inst, regName)
       ) {
         return undefined;
       }

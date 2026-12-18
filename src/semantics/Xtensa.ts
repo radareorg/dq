@@ -88,6 +88,7 @@ export function xtensaCallStorage(
       (_, index) => `a${increment + 2 + index}`,
     ),
     returnRegister: `a${increment + 2}`,
+    requiresPrototypeForForwarding: true,
     preservedRegisters: increment
       ? Array.from({ length: increment }, (_, index) => `a${index}`)
       : ["a1", "a12", "a13", "a14", "a15"],

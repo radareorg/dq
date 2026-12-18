@@ -132,6 +132,7 @@ export class ArchModel {
   }>();
   private registerOverlaps = new Map<string, string[]>();
   private selfReg: string | undefined;
+  private defaultPreserved?: readonly string[];
   private hasRegisterProfile = false;
   private diagnostics: string[] = [];
 
@@ -264,8 +265,9 @@ export class ArchModel {
   }
 
   /** Reuse physical register facts with independent calling-convention state. */
-  copy(): ArchModel {
+  copy(defaultPreserved = this.defaultPreserved): ArchModel {
     const model = Object.assign(new ArchModel(), this);
+    model.defaultPreserved = defaultPreserved;
     model.argRegs = [...this.argRegs];
     model.returnRegs = new Set(this.returnRegs);
     model.returnRegsByIndex = new Map(this.returnRegsByIndex);
@@ -540,27 +542,13 @@ export class ArchModel {
       !this.isLinkRegister(name) && !this.isFlagRegister(name);
   }
 
-  /**
-   * Whether the platform ABI preserves this register across ordinary calls.
-   *
-   * radare2's register profile describes overlapping register storage and
-   * argument/result roles, but does not currently expose call-preservation
-   * roles. Keep the conservative architecture facts centralized here so
-   * data-flow clients never infer preservation merely because a register is
-   * not an argument or result register.
-   */
-  /**
-   * Registers a call cannot change from the caller's point of view: the
-   * callee-saved bank plus the stack and frame pointers, which every ABI
-   * restores before returning even though they carry no value of their own.
-   */
+  /** Default ABI for calls without a more specific preservation contract. */
   isPreservedAcrossCalls(name: string | undefined): boolean {
-    return this.isCalleeSavedRegister(name) || this.isStackPointer(name) ||
-      this.isFramePointer(name);
+    return this.isStackBase(name) || this.isCalleeSavedRegister(name);
   }
 
   isPreservedByCall(inst: IRInstruction, name: string): boolean {
-    const preserved = inst.callStorage?.preservedRegisters;
+    const preserved = inst.preservedRegisters;
     return preserved
       ? preserved.some((reg) => this.sameRegister(reg, name))
       : this.isPreservedAcrossCalls(name);
@@ -568,6 +556,11 @@ export class ArchModel {
 
   isCalleeSavedRegister(name: string | undefined): boolean {
     if (!name) return false;
+    if (this.defaultPreserved) {
+      return !this.isStackBase(name) &&
+        this.defaultPreserved.some((reg) => this.sameRegister(reg, name));
+    }
+    // Older hosts and synthetic profiles may lack a convention database.
     const canonical = (this.canonicalRegister(name) ?? name).toLowerCase();
     if (this.isBpf()) return /^r[6-9]$/.test(canonical);
     if (this.isM68k()) return /^(?:d[2-7]|a[2-6])$/.test(canonical);
@@ -582,7 +575,7 @@ export class ArchModel {
     // AAPCS32 and the common SysV x86-64 preserved GPRs. Frame pointers are
     // excluded because they are structural stack bases, not value carriers.
     const arm32 = canonical.match(/^r(\d+)$/);
-    if (arm32) {
+    if (arm32 && this.registerSizes.get(canonical) !== 64) {
       const index = Number(arm32[1]);
       return index >= 4 && index <= 11;
     }

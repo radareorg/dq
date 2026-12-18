@@ -483,6 +483,23 @@ assert(
     chainedArg.args[0].value === "TERM",
 );
 
+{
+  const consumer = call(0x3020, "puts");
+  consumer.callStorage = {
+    argumentRegisters: ["x0"],
+    preservedRegisters: ["x19"],
+  };
+  const facts = analyzer([
+    assignReg(0x3018, "x0", stringConst("TERM")),
+    call(0x301c, "getenv"),
+    consumer,
+  ]).analyze();
+  assert(
+    "ordinary register preservation does not block result forwarding",
+    facts.get(consumer.addr)?.args[0] instanceof CallExpr,
+  );
+}
+
 // Message arguments may be assigned before receiver/selector. The ordinary
 // two-leading-argument scan would stop before seeing x2/x3; selector arity
 // requests the rest without crossing an earlier call.

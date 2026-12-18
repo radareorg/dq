@@ -500,7 +500,7 @@ export interface Radare2Interface {
   getRegisterProfile(): any;
 
   /** Independent architecture model for a function's calling convention. */
-  createArchModel?(profile?: unknown): ArchModel;
+  createArchModel?(profile?: unknown, convention?: string): ArchModel;
 
   /** Configured global pointers and anal.roregs values, including width aliases. */
   getFixedRegisterValues?(): ReadonlyMap<string, bigint>;

@@ -1,4 +1,5 @@
 import type { R2Pipe } from "../r2pipe.ts";
+import type { ConventionDatabase } from "./ConventionDatabase.ts";
 import type { NativeAnalysis } from "./NativeAnalysis.ts";
 import type { DartPoolRef } from "./Radare2Client.ts";
 import type {
@@ -110,6 +111,7 @@ class MetadataCache {
   cPlusPlusFunctions?: Map<number, CPlusPlusFunctionFact>;
   cPlusPlusFunctionsByName?: Map<string, CPlusPlusFunctionFact>;
   ccRegsCache = new Map<number, any>();
+  conventions?: ConventionDatabase;
   namedConventionJson = new Map<string, any>();
   syscallNumReg?: string | null;
   syscallConvention?: SyscallConvention;

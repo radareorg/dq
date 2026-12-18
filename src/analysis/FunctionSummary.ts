@@ -11,6 +11,8 @@ export interface FunctionSummary {
   doesNotReturn: boolean;
   variadic: boolean;
   variadicOnStack?: boolean;
+  /** A named callee convention can differ from the default ABI. */
+  preservedRegisters?: readonly string[];
   /** A verified single-size malloc or calloc wrapper. */
   allocationWrapper?: boolean;
   forwardTarget?: ThunkTarget;

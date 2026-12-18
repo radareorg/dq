@@ -90,6 +90,11 @@ assert(
     cc.stack.register === "sp",
 );
 client.getSyscallArgRegisters();
+client.createArchModel();
+assert(
+  "function and syscall conventions share one database query",
+  commands.filter((c) => c === "tcck").length === 1,
+);
 assert(
   "convention is cached",
   commands.filter((c) => c === "tccj").length === 1,

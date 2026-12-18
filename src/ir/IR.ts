@@ -448,14 +448,21 @@ export class IRInstruction {
   /** Adapter-proven displacement from a saved link value to its continuation. */
   public returnAddressBias?: number;
   public returnAddressRegister?: string;
-  /** Per-call ABI candidate storage; argument registers do not imply arity. */
   /** Proven kernel ABI writes; absent means the transition remains fully opaque. */
   public syscallClobbers?: readonly string[];
+  /** Per-call ABI candidate storage; argument registers do not imply arity. */
   public callStorage?: {
     argumentRegisters: readonly string[];
     returnRegister?: string;
     preservedRegisters?: readonly string[];
+    /** An adjacent call result needs prototype evidence before implicit use. */
+    requiresPrototypeForForwarding?: boolean;
   };
+  /** Explicit instruction storage wins over the callee's named convention. */
+  get preservedRegisters(): readonly string[] | undefined {
+    return this.callStorage?.preservedRegisters ??
+      this.callSummary?.preservedRegisters;
+  }
   constructor(
     public addr: Addr,
     public endAddr: Addr,

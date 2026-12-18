@@ -1,4 +1,5 @@
 import { isAddress, isReadRange } from "./AddressRange.ts";
+import { ConventionDatabase } from "./ConventionDatabase.ts";
 import { objectiveCMethodEncodings } from "./ObjectiveCMethods.ts";
 import {
   type SwiftWitness,
@@ -380,6 +381,9 @@ export class Radare2Client implements Radare2Interface {
           address: addr,
           name: info.name,
           attributes: info.attributes,
+          preservedRegisters: this.conventions().preservationOverride(
+            info.callconv,
+          ),
           doesNotReturn: info.attributes.noreturn,
           variadic: info.attributes.variadic,
           variadicOnStack: info.attributes.variadic && bin?.arch === "arm" &&
@@ -396,7 +400,7 @@ export class Radare2Client implements Radare2Interface {
           [12, 36, 40].includes(info.size) &&
           !summary.variadic && !summary.doesNotReturn &&
           !summary.attributes.library
-        : this.functionAnalysisArchitecture().isRegister("x0"))
+        : this.registerModel().isRegister("x0"))
     ) {
       this.cache.allocationProbes++;
       try {
@@ -445,7 +449,7 @@ export class Radare2Client implements Radare2Interface {
         if (cc) {
           summary!.effects = verifyPureLeaf(
             this.getFunctionCFG(addr),
-            this.functionAnalysisArchitecture(),
+            this.createArchModel(undefined, info!.callconv),
             cc,
           );
         }
@@ -491,7 +495,7 @@ export class Radare2Client implements Radare2Interface {
     return summary;
   }
 
-  private functionAnalysisArchitecture(
+  private registerModel(
     profile = this.getRegisterProfile(),
   ): ArchModel {
     const cache = this.cache.binary;
@@ -503,8 +507,24 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Function-local overrides start from the session's current register profile. */
-  createArchModel(profile = this.getRegisterProfile()): ArchModel {
-    return this.functionAnalysisArchitecture(profile).copy();
+  createArchModel(
+    profile = this.getRegisterProfile(),
+    convention?: string,
+  ): ArchModel {
+    return this.registerModel(profile).copy(
+      this.conventions().preservedRegisters(convention),
+    );
+  }
+
+  private conventions(): ConventionDatabase {
+    if (this.cache.conventions) return this.cache.conventions;
+    let text = "";
+    try {
+      text = this.query("tcck");
+    } catch (error) {
+      this.log.debug("Calling convention database unavailable: " + error);
+    }
+    return this.cache.conventions = new ConventionDatabase(text);
   }
 
   private resolveThunkTarget(
@@ -524,7 +544,7 @@ export class Radare2Client implements Radare2Interface {
     try {
       const target = transparentThunkTarget(
         this.getFunctionCFG(addr),
-        this.functionAnalysisArchitecture(),
+        this.createArchModel(undefined, info.callconv),
         this.getCallConventionRegs(addr),
       );
       if (!target) return;
@@ -2923,19 +2943,13 @@ export class Radare2Client implements Radare2Interface {
       result.errorRegister = typeof cc.error === "string"
         ? cc.error
         : undefined;
-      const store = this.query("tcck").split("\n");
-      const get = (key: string) =>
-        store.find((line) => line.startsWith(`cc.${name}.${key}=`))?.split(
-          "=",
-        )[1];
-      const clobbers = get("clobber");
-      if (clobbers && /^[A-Za-z0-9_,]+$/.test(clobbers)) {
-        result.clobberedRegisters = clobbers.split(",");
-      }
-      const offset = Number(get("shadow") ?? 0);
+      const store = this.conventions();
+      result.clobberedRegisters = store.clobbered(name);
+      const offset = Number(store.get(name, "shadow") ?? 0);
       const register = cc.argn ? this.query("arn SP").trim() : "";
       if (
-        get("argn") === "stack" && register && Number.isSafeInteger(offset) &&
+        store.get(name, "argn") === "stack" && register &&
+        Number.isSafeInteger(offset) &&
         offset >= 0 && [32, 64].includes(bits)
       ) {
         result.stack = { register, offset, stride: bits / 8 };

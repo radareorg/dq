@@ -846,7 +846,7 @@ export class InstructionMapper {
       if (zeroedReturn) return zeroedReturn;
       if (prev.opcode === IROpcode.Call || prev.isCall()) {
         if (
-          readRegister && prev.callStorage?.preservedRegisters &&
+          readRegister && prev.preservedRegisters &&
           this.ctx.callArgRecovery.archModel().isPreservedByCall(
             prev,
             readRegister,

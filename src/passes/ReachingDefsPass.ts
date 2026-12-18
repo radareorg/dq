@@ -706,7 +706,7 @@ export class ReachingDefsPass {
         }
       }
     }
-    const names = inst.callStorage?.preservedRegisters
+    const names = inst.preservedRegisters
       ? new Set([...regs.keys(), ...this.arch.getRegisterSizes().keys()])
       : regs.keys();
     for (const name of names) {
@@ -726,7 +726,7 @@ export class ReachingDefsPass {
     }
     // Registers never written so far are absent from the map; after a call
     // the caller-saved ones no longer hold their entry value either.
-    if (!inst.callStorage?.preservedRegisters) regs.set(CALL_CLOBBER_KEY, null);
+    if (!inst.preservedRegisters) regs.set(CALL_CLOBBER_KEY, null);
   }
 
   /** No definition reaches the read and no call could have clobbered it. */

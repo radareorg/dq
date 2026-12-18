@@ -2,6 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
+**Next up** — IR-1. Reproduce both incorrect joins in §6 with reversed
+predecessors before replacing expression comparison in reaching definitions.
+
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
 control flow. Every new heuristic should identify the evidence that makes it
@@ -36,13 +39,11 @@ The change history is equally revealing. Of the last 250 commits touching `src/`
 
 Adding support for a new language or architecture should rarely require modifying those three files.
 
-## 2. Architecture-specific hacks are already causing incorrect results
+## 2. Architecture assumptions behind incorrect results
 
-I found several concrete examples, including bugs I reproduced locally.
+### Inferring ABI semantics from register names
 
-### Register names are being used to infer ABI semantics
-
-In [ArchUtils.ts:569](../src/arch/ArchUtils.ts#L569), `isCalleeSavedRegister()` contains this logic.
+The original `isCalleeSavedRegister()` in [ArchUtils.ts](../src/arch/ArchUtils.ts) used this logic.
 
 ```typescript
 const arm32 = canonical.match(/^r(\d+)$/);
@@ -55,9 +56,9 @@ if (["rbx", "r12", "r13", "r14", "r15"].includes(canonical)) {
 }
 ```
 
-The ARM32 rule also matches x86-64 register names, making part of the subsequent x86 rule unreachable.
+The ARM32 rule also matched x86-64 register names, making part of the subsequent x86 rule unreachable.
 
-I tested reaching definitions using actual register profiles from radare2 and compared the results against its calling convention database.
+Reaching definitions disagreed with radare2’s calling convention database on the following registers.
 
 | Convention | Incorrectly preserved | Incorrectly discarded |
 |---|---|---|
@@ -65,17 +66,15 @@ I tested reaching definitions using actual register profiles from radare2 and co
 | Microsoft x64 | r8–r11 | rdi, rsi, r12–r15 |
 | Swift ARM64 | x21 | — |
 
-**radare2 already provides this information through `tcck`.**
+radare2 exposes these facts through `tcck`.
 
 Passing its preservation lists into the existing `callStorage.preservedRegisters` mechanism corrected every mismatch in these probes.
 
-There is one additional smell in [CallSiteAnalyzer.ts:2623](../src/analysis/CallSiteAnalyzer.ts#L2623). The presence of `preservedRegisters` is itself used to identify windowed calling convention behavior. Those two concepts need separate representations.
+[CallSiteAnalyzer.ts](../src/analysis/CallSiteAnalyzer.ts) also treated the presence of `preservedRegisters` as evidence that implicit argument forwarding required a prototype. [ABI-2](#abi-2--register-preservation) separates those decisions.
 
-### Architecture state leaks between functions
+### Architecture state leaking between functions
 
-[IRBuilder.ts:226](../src/analysis/IRBuilder.ts#L226) initializes the architecture model once per selection and subsequently mutates it for each function's calling convention.
-
-I reproduced this with two synthetic functions.
+[IRBuilder.ts](../src/analysis/IRBuilder.ts) applied each function’s calling convention to the same model. With two synthetic functions, the result depended on selection order.
 
 | Decompilation order | Recovered arguments of function B |
 |---|---|
@@ -85,7 +84,7 @@ I reproduced this with two synthetic functions.
 
 A had a custom calling convention. B had no explicit convention.
 
-The solution is straightforward. Keep the hardware register profile immutable and derive a fresh function-specific ABI context from it. `ArchModel.copy()` already provides much of the required infrastructure.
+[ABI-1](#abi-1--isolate-function-roles-during-lifting) uses `ArchModel.copy()` to isolate these roles. ABI-3 tracks the immutable profile design.
 
 ### Other architecture leaks
 
@@ -99,9 +98,7 @@ The solution is straightforward. Keep the hardware register profile immutable an
 | [PrologueEpilogueFilter.ts](../src/structurer/PrologueEpilogueFilter.ts#L1246) | Default return register is `x0` | Explicit result storage or unknown |
 | [StackArguments.ts](../src/analysis/StackArguments.ts#L40) | Four-byte words, maximum six arguments | ABI-defined argument layout |
 
-I would systematically eliminate these assumptions from generic analysis.
-
-## 3. The architecture I would aim for
+## 3. Target architecture
 
 ```text
                     radare2
@@ -142,13 +139,9 @@ ARM64 running Swift, ARM64 running C, and ARM64 running Go share instruction sem
 
 Similarly, C compiled for ARM64, RISC-V and x86 should benefit from the same semantic recovery algorithms.
 
-### There is already a good example in r2dq
+### Existing example
 
-[DelayedControlFlow.ts](../src/analysis/DelayedControlFlow.ts#L30) is one of my favorite pieces of the current design.
-
-MIPS and SPARC adapters provide a `DelayedTransferFact`. Generic code handles execution order, predicates, slot ownership and preservation of effects.
-
-**I would use that design as the model for the rest of the decompiler.**
+In [DelayedControlFlow.ts](../src/analysis/DelayedControlFlow.ts#L30), MIPS and SPARC adapters provide a `DelayedTransferFact`. Generic code handles execution order, predicates, slot ownership and preservation of effects. Use the same division of responsibilities for other machine effects.
 
 ## 4. Generalize constructions at the IR level
 
@@ -188,7 +181,7 @@ consumer(p);
 
 Today, some recovery paths explicitly require ARM64 registers and mnemonics.
 
-I would normalize them into something like this.
+A normalized form could express all three sequences.
 
 ```text
 v1 = call producer()
@@ -208,7 +201,7 @@ The recovery algorithm then asks the following questions.
 
 One implementation can then support any architecture capable of producing those facts.
 
-**This is how I would remove restrictions safely.** Replace architecture checks with semantic preconditions that establish why the transformation is valid.
+Replace architecture checks with semantic preconditions that establish why the transformation is valid.
 
 ## 5. The biggest opportunity to delete code is value recovery
 
@@ -224,7 +217,7 @@ They use different search limits, different alias rules, different stopping cond
 
 Some scan 20 instructions, others 40, 64 or 100. Others scan the entire function.
 
-I would introduce a shared analysis interface along these lines.
+A shared interface could expose these queries.
 
 ```typescript
 interface ValueAnalysis {
@@ -252,7 +245,7 @@ Every heuristic migrated to these queries should allow deleting its private scan
 return left.toString() === right.toString();
 ```
 
-I reproduced two incorrect merges.
+Two incorrect merges were reproduced.
 
 - An 8-bit load and a 64-bit load from the same address were considered identical.
 - A register containing its original function-entry value and a register read after a clobbering call were considered identical.
@@ -278,7 +271,7 @@ The indexed stack store in this example must remain visible.
 foo();
 ```
 
-The original output was
+The original output incorrectly passed the stored value as an argument.
 
 ```c
 foo(42);
@@ -286,7 +279,7 @@ foo(42);
 
 The indexed store was interpreted as a fixed outgoing argument slot and subsequently removed.
 
-I would establish one storage representation.
+One storage representation could retain all the address components.
 
 ```typescript
 interface Storage {
@@ -309,7 +302,7 @@ Structurer should primarily answer one question.
 
 Currently it also performs Swift method resolution, calling convention initialization, argument recovery, register propagation, dead code elimination, type inference, declaration merging and runtime cleanup.
 
-I would separate its responsibilities into explicit stages.
+Give each transformation an explicit stage.
 
 ```text
 Machine IR
@@ -331,7 +324,7 @@ Type propagation
 Language presentation
 ```
 
-In particular, I would consolidate the overlapping liveness and dead-store algorithms in:
+Three files currently implement overlapping liveness and dead-store algorithms.
 
 - `PrologueEpilogueFilter.ts`
 - `AstFixup.ts`
@@ -343,12 +336,12 @@ Some simplification necessarily belongs at different representation levels, but 
 
 ## 8. Other smells worth addressing
 
-- **Duplicated analysis.** I verified that CIL stack recovery executes twice during ordinary C# decompilation, in [Decompiler.ts:198](../src/engine/Decompiler.ts#L198) and [Structurer.ts:472](../src/analysis/Structurer.ts#L472).
+- **Duplicated analysis.** CIL stack recovery ran twice during ordinary C# decompilation, in [Decompiler.ts:198](../src/engine/Decompiler.ts#L198) and [Structurer.ts:472](../src/analysis/Structurer.ts#L472).
 - **Untyped metadata.** There are 605 occurrences of `as any` in `src/`. CIL recovery alone accounts for 59. Introduce typed instruction facts and function contexts.
 - **Two AST cloning implementations.** [Clone.ts](../src/ast/Clone.ts) and [HighLevelAST.ts](../src/ast/HighLevelAST.ts#L582) have different sharing semantics. Establish one explicit cloning contract.
 - **Language dispatch scattered throughout the pipeline.** Swift recovery in particular has grown into a substantial orchestration layer inside `Decompiler.ts`. Give language-specific passes defined extension points.
 - **Global configuration inside analysis.** Capture immutable options at the beginning of each invocation and pass relevant options explicitly.
-- **Duplicated AST schemas.** Traversal and serialization maintain independent field lists. I verified that the structured AST serializer currently loses switch `whereCondition` and `exhaustive` information.
+- **Duplicated AST schemas.** Traversal and serialization maintain independent field lists. The structured AST serializer dropped switch `whereCondition` and `exhaustive` information.
 
 ## 9. Work tracker
 
@@ -364,7 +357,7 @@ behavior change justifies an update.
 - [x] **ABI-1** Isolate each function's argument, result and receiver roles
   during IR construction. Compare single and batch lifting in both orders
   with renamed registers and an empty dynamic convention (§2).
-- [ ] **ABI-2** Use radare2 preservation facts for default and named calls.
+- [x] **ABI-2** Use radare2 preservation facts for default and named calls.
   Separate preservation from implicit argument forwarding. Verify AMD64,
   Microsoft x64, Swift ARM64, aliases and missing metadata. Retain the
   behavior of windowed calls and interrupts (§2).
@@ -436,8 +429,9 @@ implementations and feature coverage together.
 
 ### ABI-1 · Isolate function roles during lifting
 
-At `0c782d0` all 246 unit files passed, yet a preceding custom convention
-removed the next function's argument. [IRBuilder](../src/analysis/IRBuilder.ts)
+At `0c782d0` all 246 unit files and 232 integration specs passed, yet a
+preceding custom convention removed the next function's argument.
+[IRBuilder](../src/analysis/IRBuilder.ts)
 now loads the register profile once per selection and derives an
 `ArchModel.copy()` for each function. The disassembler uses the same local
 model. This keeps physical overlap indexing shared and avoids a growing list
@@ -447,4 +441,44 @@ of roles to reset.
 the failure before the change. The same selection now retains its argument
 with both real and synthetic names, including after an explicitly empty
 dynamic convention. The build, focused type check and all 246 unit files
-passed. ABI-3 tracks the broader type and ownership split.
+passed. All 232 integration specs passed on `7e1ba2d`. ABI-3 tracks the
+broader type and ownership split.
+
+### ABI-2 · Register preservation
+
+[ConventionDatabase](../src/r2/ConventionDatabase.ts) reads `tcck` once per
+metadata snapshot. Function and syscall lookups share that snapshot.
+Invalidation refreshes the database without changing the model for a function
+already being analyzed.
+
+For a call instruction, use these facts in order.
+
+1. An explicit instruction override wins, including an empty preservation list.
+2. An exact callee summary supplies a named convention’s preservation list
+   when it differs from the default convention.
+3. Other calls use the default convention. If no usable preservation list
+   exists, keep the compatibility rules in [ArchModel](../src/arch/ArchUtils.ts).
+   The 32-bit numbered-register rule now excludes known 64-bit registers.
+
+The default uses the existing compact representation for reaching definitions.
+An override also accounts for unwritten function inputs. Xtensa calls and
+interrupts explicitly request prototype evidence before implicit forwarding.
+A preservation list alone carries no information about arity.
+
+[Preservation tests](../test/abi-preservation-test.ts) cover assigned values,
+entry values, aliases, renamed registers, metadata edits and unavailable or
+malformed data. [Call recovery](../test/callsite-analyzer-test.ts) and
+[Xtensa](../test/xtensa-semantics-test.ts) exercise both forwarding policies.
+The register probes from §2 agree with radare2 on AMD64, Microsoft x64,
+ARM64 and Swift on both targets. Additional samples of general-purpose
+registers agreed on ARM32, PowerPC, MIPS, S390 and RISC-V. These probes
+use real register profiles with synthetic calls.
+
+The baseline and revised bundles produced byte-identical output for
+`/bin/ls` main on Darwin ARM64, the x64 PE hello fixture, the AMD64 loop
+and switch fixtures and four Swift functions.
+
+`make test` passed, including 60 round trips with 336 rebuilt program runs
+and the runtime checks. After cleanup, the final bundle passed all 232
+integration specs and all 247 unit files passed. Existing assertions and
+golden files are unchanged.
