@@ -78,6 +78,8 @@ function recover(ops: IRInstruction[], {
   exact = false,
   facts = [failure],
   wrongEdge = false,
+  helper = "_$s5Cases4noteyySiF",
+  release = "sym.imp.swift_errorRelease",
 } = {}) {
   const type = new TypeInfo("Int", 64);
   const ir = new IRFunction("wrapper", 0x1000, type);
@@ -122,7 +124,12 @@ function recover(ops: IRInstruction[], {
     returnType: type,
   }, body);
   const ok = recoverSwiftErrors(ast, ir, info, facts, {
-    getMangledNames: (a) => a === ir.addr ? [symbol] : targets,
+    getMangledNames: (a) =>
+      a === ir.addr ? [symbol] : a === 0x3000 ? [helper] : targets,
+    getFunctionAt: (addr) =>
+      addr === 0x4000
+        ? { addr, name: release, size: 12, callconv: "swift" }
+        : undefined,
     getFunctionSignature: () => ({ reflowExactSignature: exact }),
   });
   if (!ok && body.statements.length) throw Error("changed rejected body");
@@ -179,5 +186,106 @@ for (
     recover(twice(), { wrongEdge: true }),
     recover(flipped, typedCall),
     recover(typedOps(), { ...typedCall, facts: [] }),
+  ]
+) if (rejected.ok) throw Error(rejected.code);
+
+const note = () => op("bl", 0x3000);
+function tidy() {
+  return [
+    Object.assign(op("stp", "x20", "x19", stack(-32)), { bytes: "f44fbea9" }),
+    Object.assign(op("stp", "fp", "lr", stack(16)), { bytes: "fd7b01a9" }),
+    op("add", "fp", "sp", 16),
+    call(),
+    op("mov", "x19", "x0"),
+    op("mov", "x20", "x21"),
+    op("mov", "w0", 11),
+    note(),
+    op("mov", "x0", "x19"),
+    op("mov", "x21", "x20"),
+    Object.assign(op("ldp", "fp", "lr", stack(16)), { bytes: "fd7b41a9" }),
+    Object.assign(op("ldp", "x20", "x19", stack(0), 32), { bytes: "f44fc2a8" }),
+    op("ret"),
+  ];
+}
+const deferred = recover(tidy());
+if (
+  !deferred.code.includes(
+    "defer {\n        note(11)\n    }\n    return try checked(x)",
+  )
+) throw Error(deferred.code);
+
+function handler(optional = false) {
+  const success = optional ? [op("mov", "w1", 0)] : [
+    op("mov", "x19", "x0"),
+    op("mov", "w0", 1),
+    note(),
+    op("mov", "x0", "x19"),
+  ];
+  const release = Object.assign(op("bl", 0x4000), {
+    callTarget: "swift_errorRelease",
+  });
+  const failure = [
+    ...(optional ? [] : [op("mov", "w0", 2), note()]),
+    op("mov", "x0", "x21"),
+    release,
+    ...(optional
+      ? [op("mov", "x0", 0), op("mov", "w1", 1)]
+      : [op("mov", "w0", 42)]),
+  ];
+  const split = 0x1000 + (9 + failure.length) * 4;
+  return [
+    op("sub", "sp", "sp", 64),
+    Object.assign(op("stp", "x22", "x21", stack(16)), { bytes: "f65701a9" }),
+    Object.assign(op("stp", "x20", "x19", stack(32)), { bytes: "f44f02a9" }),
+    Object.assign(op("stp", "fp", "lr", stack(48)), { bytes: "fd7b03a9" }),
+    op("add", "fp", "sp", 48),
+    op("mov", "x21", 0),
+    call(),
+    op("cbz", "x21", split),
+    ...failure,
+    op("b", split + success.length * 4),
+    ...success,
+    Object.assign(op("ldp", "fp", "lr", stack(48)), { bytes: "fd7b43a9" }),
+    Object.assign(op("ldp", "x20", "x19", stack(32)), { bytes: "f44f42a9" }),
+    Object.assign(op("ldp", "x22", "x21", stack(16)), { bytes: "f65741a9" }),
+    op("add", "sp", "sp", 64),
+    op("ret"),
+  ];
+}
+const caught = { symbol: plain };
+const optional = { symbol: "_$s5Cases8optionalySiSgSiF" };
+const handled = recover(handler(), caught);
+if (
+  !handled.code.includes(
+    "do {\n        let result: Int = try checked(x)\n        note(1)\n        return result\n    } catch {\n        note(2)\n        return 42",
+  ) ||
+  handled.code.split("checked(").length !== 2
+) throw Error(handled.code);
+const maybe = recover(handler(true), optional);
+if (!maybe.code.includes("-> Int? {\n    return try? checked(x)")) {
+  throw Error(maybe.code);
+}
+function replace(
+  ops: IRInstruction[],
+  index: number,
+  replacement: IRInstruction,
+) {
+  ops[index] = replacement;
+  return ops;
+}
+for (
+  const rejected of [
+    recover(tidy(), { helper: checked }),
+    recover(replace(tidy(), 9, op("mov", "x21", "x19"))),
+    recover(replace(tidy(), 5, op("mov", "x19", "x21"))),
+    recover(handler(), { ...caught, release: "sym.swift_errorRelease" }),
+    recover(handler(), { ...caught, targets: [plain] }),
+    recover(replace(handler(), 5, op("mov", "x20", 0)), caught),
+    recover(replace(handler(), 10, op("mov", "x0", "x20")), caught),
+    recover(replace(handler(), 11, note()), caught),
+    recover(replace(handler(), 13, op("b", 0x1038)), caught),
+    recover(replace(handler(), 17, op("mov", "x0", "x20")), caught),
+    recover(replace(handler(), 21, op("add", "sp", "sp", 32)), caught),
+    recover(replace(handler(true), 11, op("mov", "w1", 0)), optional),
   ]
 ) if (rejected.ok) throw Error(rejected.code);

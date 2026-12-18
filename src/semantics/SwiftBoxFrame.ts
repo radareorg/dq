@@ -20,19 +20,26 @@ function pair(i: IRInstruction, mode: number) {
   return { a: a.name, b: b.name, offset: m.offset };
 }
 
-export function swiftBoxFrame(ops: IRInstruction[], allowScalarSaves = false) {
+// A caller with a separate sub/add of SP can reserve a slot below the
+// register pairs. In that case neither end of the save area updates SP.
+export function swiftBoxFrame(
+  ops: IRInstruction[],
+  allowScalarSaves = false,
+  allocation = 0,
+) {
   const pairs: { a: string; b: string }[] = [];
   const saved = new Set<string>();
-  let size = 0;
+  let size = allocation;
+  const firstSlot = allocation ? 16 : 0;
   while (ops[pairs.length]?.mnemonic === "stp") {
     const i = ops[pairs.length];
-    const p = pair(i, pairs.length ? 2 : 3);
+    const p = pair(i, pairs.length || allocation ? 2 : 3);
     if (
       !p || i.operands.length !== 3 || p.a === p.b || saved.has(p.a) ||
       saved.has(p.b)
     ) return;
-    if (!pairs.length) size = -p.offset;
-    else if (p.offset !== pairs.length * 16) return;
+    if (!pairs.length && !allocation) size = -p.offset;
+    else if (p.offset !== firstSlot + pairs.length * 16) return;
     const frame = p.a === "fp" && p.b === "lr";
     if (
       !frame && ![p.a, p.b].every((n) => /^x(?:19|2[0-8])$/.test(n)) &&
@@ -44,7 +51,7 @@ export function swiftBoxFrame(ops: IRInstruction[], allowScalarSaves = false) {
     saved.add(p.b);
     if (frame) break;
   }
-  if (!saved.has("lr") || size !== 16 * pairs.length) return;
+  if (!saved.has("lr") || size !== firstSlot + 16 * pairs.length) return;
   const setup = ops[pairs.length];
   const compact = size === 16 && setup?.mnemonic === "mov" &&
     setup.operands.length === 2;
@@ -64,13 +71,15 @@ export function swiftBoxFrame(ops: IRInstruction[], allowScalarSaves = false) {
     restore(i: IRInstruction) {
       if (i.mnemonic !== "ldp" || !pairs.length) return;
       const n = pairs.length - 1, expected = pairs[n];
-      const p = pair(i, n === 0 ? 1 : 2);
+      const postIndex = n === 0 && !allocation;
+      const p = pair(i, postIndex ? 1 : 2);
       if (
-        !p || p.offset !== n * 16 || expected.a !== p.a || expected.b !== p.b
+        !p || p.offset !== firstSlot + n * 16 || expected.a !== p.a ||
+        expected.b !== p.b
       ) return;
       const post = i.operands[3];
       if (
-        n
+        !postIndex
           ? i.operands.length !== 3
           : !(post instanceof IRConstant && Number(post.value) === size)
       ) return;

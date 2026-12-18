@@ -34,6 +34,7 @@ import {
   type SwiftPatternField,
   SwitchCase,
   SwitchNode,
+  TryNode,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
@@ -337,7 +338,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
     for (const stmt of block.statements) {
       if (
         stmt instanceof IfNode || stmt instanceof LoopNode ||
-        stmt instanceof SwitchNode
+        stmt instanceof SwitchNode || stmt instanceof TryNode
       ) {
         const writes = new Set<string>();
         walkAst(stmt, (n) => {
@@ -439,6 +440,20 @@ export class SwiftCodeGenerator implements CodeGenerator {
         return `${pad}${this.generateExpression(n.target as ExprNode)} = ${
           this.loadedValue(n.value as ExprNode, n.target.typeInfo?.name)
         }`;
+      }
+      case AstKind.Try: {
+        const n = node as TryNode;
+        const block = (b: BlockNode) =>
+          "{\n" + this.generateBlock(b, indentLevel + 1) + pad + "}";
+        const cleanup = n.finallyBlock
+          ? pad + "defer " + block(n.finallyBlock) + "\n"
+          : "";
+        if (!n.catchBlock) {
+          return cleanup +
+            this.generateBlock(n.tryBlock, indentLevel).trimEnd();
+        }
+        return cleanup + pad + "do " + block(n.tryBlock) + " catch " +
+          block(n.catchBlock);
       }
       case AstKind.If: {
         const n = node as IfNode;
