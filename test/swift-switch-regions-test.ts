@@ -439,6 +439,55 @@ for (const missing of [true, false]) {
   ) throw Error(code);
 }
 
+// A two-entry cycle has no natural loop header. Preserve its transfers
+// while recovering a complete table or sparse tree on either side.
+for (const sparse of [false, true]) {
+  for (const reverse of [false, true]) {
+    const [left, right] = reverse ? [0x1170, 0x1160] : [0x1160, 0x1170];
+    const cond = (at: number, reg: string, yes: number, no: number) =>
+      block(
+        [
+          op(
+            at,
+            "cjmp",
+            `cbz ${reg}, 0x${yes.toString(16)}`,
+            `${reg},!,?{,${yes},pc,:=,}`,
+          ),
+        ],
+        yes,
+        no,
+      );
+    const first = sparse ? sparseBlocks(reverse).slice(0, -1) : [
+      dispatch(0x1000, "x21", [0x1010, 0x1020], 0x1030),
+      block([call(0x1010, "alpha")], 0x1014),
+      block([call(0x1014, "extra")], 0x1150),
+      block([call(0x1020, "beta")], 0x1150),
+      block([call(0x1030, "gamma")], 0x1150),
+    ];
+    const { code, diagnostics } = render([
+      ...first,
+      cond(0x1150, "x1", right, left),
+      cond(left, "x2", right, 0x1180),
+      cond(right, "x19", left, 0x1180),
+      dispatch(0x1180, "x22", [0x1190, 0x11a0], 0x11b0),
+      block([store(0x1190, "x19"), ret(0x1194)]),
+      block([store(0x11a0, "x21"), ret(0x11a4)]),
+      block([store(0x11b0, "x22"), ret(0x11b4)]),
+    ]);
+    if (
+      code.match(/switch /g)?.length !== 2 ||
+      code.includes("__reflow_control_indirect_jump") ||
+      !code.includes(sparse ? "case 1, 128:" : "extra()") ||
+      !code.includes("switch x22") ||
+      !["1160", "1170"].every((addr) =>
+        code.includes(`__reflow_label("label_${addr}")`) &&
+        code.includes(`__reflow_branch(to: "label_${addr}")`) &&
+        diagnostics.some((d) => d.includes("0x" + addr))
+      )
+    ) throw Error(code);
+  }
+}
+
 // An unresolved branch also targets a case body. Preserve the addressable
 // target and both transfers instead of moving the shared code into a case.
 {

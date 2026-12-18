@@ -646,6 +646,7 @@ export class Structurer {
           regionBlocks,
           functionFacts.switches,
           switchContext,
+          decisions,
         );
         // Keep the original fallthrough statements for every untouched
         // block. Replace exact block slices, never an address interval.

@@ -349,6 +349,61 @@ function collapse(graph: Graph, header: number, members: Set<number>): boolean {
   return true;
 }
 
+// Stop at the boundary of the single-entry acyclic prefix. A cycle after
+// the join must not invalidate postdominance inside the switch. Treat each
+// external entry as a distinct exit, so paths to different entries stay apart.
+function localJoin(root: IRBasicBlock) {
+  const owned = new Set([root]);
+  const incoming = new Map<IRBasicBlock, number>();
+  for (const block of owned) {
+    if (owned.size > 4096) return;
+    for (const next of block.successors) {
+      if (next === root) return;
+      const count = (incoming.get(next) ?? 0) + 1;
+      incoming.set(next, count);
+      if (count === next.predecessors.size) owned.add(next);
+    }
+  }
+  return dagPostdominators(root, (b) => owned.has(b) ? [...b.successors] : [])
+    ?.parent.get(root);
+}
+
+const flag = /^(?:vf|nf|cf|zf)$/;
+
+function readsFlags(blocks: Map<IRBasicBlock, AstNode[]>) {
+  return [...blocks.values()].some((stmts) =>
+    [...variableReadNames(stmts)].some((name) => flag.test(name))
+  );
+}
+
+function useDecision(
+  graph: Graph,
+  { root, register, tests, cases, fallback }: SwiftDecisionTree,
+) {
+  // Redirect only the root. A shared subtree can still have other entries.
+  for (const block of tests) {
+    const region = graph.get(block.addr);
+    if (
+      !region ||
+      region.body.some((s) =>
+        !(s instanceof AssignmentNode && s.target instanceof VarRefExpr &&
+          flag.test(s.target.name) && !someAst(s.value, (n) =>
+            n instanceof CallExpr))
+      )
+    ) return false;
+  }
+  graph.set(root.addr, {
+    body: [],
+    edges: [...cases.keys(), fallback],
+    dispatch: {
+      addr: root.addr,
+      selector: new VarRefExpr([root.addr, root.endAddr], register),
+      labels: [...cases.values(), ["default"]],
+    },
+  });
+  return true;
+}
+
 // A large function or an unresolved branch elsewhere can rule out a
 // whole-function graph. Recover closed switch regions independently.
 // Leave every external entry, including the continuation, in the layout.
@@ -357,14 +412,21 @@ export function localSwitchRegions(
   blocks: Map<IRBasicBlock, AstNode[]>,
   switches: readonly SwitchFact[],
   ctx: SwitchSynthContext,
+  decisions: readonly SwiftDecisionTree[] = [],
 ): Map<IRBasicBlock, AstNode[]> {
   const facts = new Map(switches.map((fact) => [fact.block, fact]));
+  const trees = new Map(
+    (decisions.length && !readsFlags(blocks) ? decisions : []).map((
+      tree,
+    ) => [tree.root, tree]),
+  );
   const replacements = new Map<IRBasicBlock, AstNode[]>();
   const layout = [...blocks.keys()];
   for (const [index, root] of layout.entries()) {
     const fact = facts.get(root);
-    if (!fact || replacements.has(root)) continue;
-    const stop = fact.joinBlock;
+    const tree = trees.get(root);
+    if ((!fact && !tree) || replacements.has(root)) continue;
+    const stop = fact?.joinBlock ?? localJoin(root);
     if (stop === root) continue;
     const members = new Set([root]);
     const graph: Graph = new Map();
@@ -386,6 +448,7 @@ export function localSwitchRegions(
       )
     ) continue;
 
+    if (tree && !useDecision(graph, tree)) continue;
     // A sentinel ends each path without copying the continuation into it.
     if (stop) graph.set(stop.addr, { body: [], edges: [] });
     const statements = emit(graph, root.addr);
@@ -419,11 +482,6 @@ export function structureLoopRegions(
     if (!region) return;
     graph.set(b.addr, region);
   }
-  const flag = /^(?:vf|nf|cf|zf)$/;
-  const liveFlags = decisions.length &&
-    [...blocks.values()].some((stmts) =>
-      [...variableReadNames(stmts)].some((name) => flag.test(name))
-    );
   // The range check and table have the same default. Only skip the
   // check if every operation on the in-range edge belongs to the table.
   for (const fact of switches) {
@@ -443,28 +501,8 @@ export function structureLoopRegions(
     guard.test = undefined;
     guard.edges = [fact.block.addr];
   }
-  for (const { root, register, tests, cases, fallback } of decisions) {
-    // Redirect only the root. A shared subtree can still have other entries.
-    if (
-      liveFlags || [...tests].some((b) =>
-        graph.get(b.addr)!.body.some((s) =>
-          !(
-            s instanceof AssignmentNode && s.target instanceof VarRefExpr &&
-            flag.test(s.target.name) && !someAst(s.value, (n) =>
-              n instanceof CallExpr)
-          )
-        )
-      )
-    ) continue;
-    graph.set(root.addr, {
-      body: [],
-      edges: [...cases.keys(), fallback],
-      dispatch: {
-        addr: root.addr,
-        selector: new VarRefExpr([root.addr, root.endAddr], register),
-        labels: [...cases.values(), ["default"]],
-      },
-    });
+  if (decisions.length && !readsFlags(blocks)) {
+    for (const tree of decisions) useDecision(graph, tree);
   }
   // A trap-only side exit cannot rejoin. Emit its guard in the predecessor
   // before computing postdominators so both normal paths can still share a
