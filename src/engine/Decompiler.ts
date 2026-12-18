@@ -66,6 +66,7 @@ import {
 import { recoverSwiftBools } from "../semantics/SwiftBool.ts";
 import { recoverSwiftCollections } from "../semantics/SwiftCollections.ts";
 import { recoverSwiftObjCForwarder } from "../semantics/SwiftObjCForwarder.ts";
+import { recoverSwiftVTableCall } from "../semantics/SwiftVTable.ts";
 import { recoverSwiftSuperInitializer } from "../semantics/SwiftInterop.ts";
 import { recoverSwiftLiteralPrint } from "../semantics/SwiftPrint.ts";
 import { recoverSwiftIndirectResult } from "../semantics/SwiftIndirectResult.ts";
@@ -405,6 +406,9 @@ function transformFunction(
     }
     recoverSwiftIndirectResult(astFn, swift.result, resultRegister!);
     recoverSwiftReceiver(astFn, swift, swiftFacts);
+    if (direct && swiftArm64 && !hooks?.ast && !hooks?.ir && !unlifted.size) {
+      recoverSwiftVTableCall(astFn, irFn, swift, swiftFacts, r2Client);
+    }
     if (
       swiftArm64 && swift.kind === "init" && !hooks?.ast && !hooks?.ir &&
       !unlifted.size &&

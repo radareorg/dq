@@ -30,13 +30,15 @@ struct Packet: Score {
     @inline(never) func score(_ x: Int) -> Int { count &+ x }
 }
 `;
-const program = model + `
+const hierarchy = `
 class Base {
     @inline(never) func value(_ x: Int) -> Int { x &+ 2 }
 }
 class Child: Base {
     override func value(_ x: Int) -> Int { x &* 2 }
 }
+`;
+const program = model + hierarchy + `
 @inline(never) func run(_ value: any Score) -> Int { value.score(value.count) }
 @inline(never) func call(_ obj: Base, _ x: Int) -> Int { obj.value(x) }
 let x = CommandLine.arguments.count
@@ -56,9 +58,10 @@ try {
   const method = address(/PacketV.*scoreyS2iFTW$/);
   const base = address(/BaseC5valueyS2iF$/);
   const child = address(/ChildC5valueyS2iF$/);
+  const caller = address(/Cases4callySiAA4BaseC_SitF$/);
   run("strip", "-o", "stripped", "layout");
-  for (const apply of [false, true]) {
-    const output = run(
+  function decompile(file: string, apply: boolean, ...targets: string[]) {
+    return run(
       Deno.env.get("R2") ?? "r2",
       "-NN",
       "-e",
@@ -68,13 +71,26 @@ try {
       "-i",
       plugin,
       "-qc",
-      "aaa;pdqe.lang=swift;pdqe.recompile=true;pdql " +
-        [getter, method, base, child].join(" "),
+      "aaa;pdqe.lang=swift;pdqe.recompile=true;pdql " + targets.join(" "),
+      file,
+    );
+  }
+  const named = decompile("layout", true, caller);
+  const virtual = named.match(/^func call\([^}]+\}/m)?.[0];
+  if (!virtual?.includes("return arg1.value(arg2)")) throw Error(named);
+  for (const apply of [false, true]) {
+    const output = decompile(
       "stripped",
+      apply,
+      getter,
+      method,
+      base,
+      child,
+      caller,
     );
     const slot = output.match(/Vtable Cases\.Base\[(\d+)\]/)?.[1];
     if (
-      !slot ||
+      !slot || output.includes("arg1.value(") ||
       !output.includes(
         "Vtable Cases.Child[" + slot + "] overrides Cases.Base",
       ) ||
@@ -91,8 +107,10 @@ try {
     if (!recovered?.[0].includes("return value.count")) throw Error(output);
     Deno.writeTextFileSync(
       tmp + "/Recovered.swift",
-      model + recovered[0] + `
+      model + hierarchy + virtual + "\n" + recovered[0] + `
 for n in [Int.min, -1234, 0, 100, Int.max] {
+    precondition(call(Base(), n) == (n &+ 2))
+    precondition(call(Child(), n) == (n &* 2))
     let packet = Packet(tag: 7, count: n, kind: 123)
     let witness: any Score = packet
     precondition(${recovered[1]}(packet) == witness.count)
