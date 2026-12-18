@@ -211,7 +211,7 @@ export function recoverSwiftPayloadSwitch(
     facts,
     (addr, size) => host.readHex!(addr, size),
   );
-  if (!layout) return;
+  if (!layout || layout.boxMode) return;
   for (let i = 0; i <= layout.words; i++) {
     if (cc.args[i] !== "x" + i) return;
   }

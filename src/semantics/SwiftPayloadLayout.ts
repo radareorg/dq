@@ -1,5 +1,6 @@
 import type { SwiftCasePattern } from "../ast/HighLevelAST.ts";
 import type { CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
+import { type BoxField, swiftBoxLayout } from "./SwiftBoxLayout.ts";
 
 type ReadHex = (address: number, size: number) => string;
 export interface PayloadArm {
@@ -8,10 +9,12 @@ export interface PayloadArm {
   tag: number;
   mask: number;
   empty?: { index: number; count: number };
+  box?: BoxField[];
 }
 export interface PayloadLayout {
   words: number;
   arms: PayloadArm[];
+  boxMode?: "packed" | "split";
 }
 
 // icj exposes the same type name for an indirect field as for a direct
@@ -47,15 +50,16 @@ function records(
     view.getUint16(10, true) !== 12 ||
     view.getUint32(12, true) !== fields.length
   ) return;
-  let payloads = 0;
+  let payloads = 0, indirect = false;
   for (const [i, f] of fields.entries()) {
     const at = 16 + i * 12;
     if (
       f.swiftRecord !== base + i * 12 || f.offset !== undefined ||
       !/^[A-Za-z_]\w*$/.test(f.name) ||
-      view.getUint32(at, true) !== 0 || !view.getInt32(at + 8, true) ||
+      view.getUint32(at, true) > 1 || !view.getInt32(at + 8, true) ||
       !!view.getInt32(at + 4, true) !== !!f.type
     ) return;
+    if (view.getUint32(at, true) === 1) indirect = true;
     if (f.type) {
       if (i !== payloads) return;
       payloads++;
@@ -65,7 +69,7 @@ function records(
     !payloads ||
     kind !== (payloads === 1 ? 2 : 3)
   ) return;
-  return { fields, payloads };
+  return { fields, payloads, indirect, view, base };
 }
 
 function directArm(
@@ -122,6 +126,16 @@ export function swiftPayloadLayout(
   const descriptor = records(type, facts, read);
   if (!descriptor) return;
   const { fields, payloads } = descriptor;
+  if (descriptor.indirect) {
+    if (nested || payloads !== fields.length) return;
+    return swiftBoxLayout(
+      type,
+      fields,
+      descriptor.base - 16,
+      descriptor.view,
+      read,
+    );
+  }
   const empty = fields.length - payloads;
   const arms: PayloadArm[] = [];
   for (const [i, f] of fields.entries()) {
