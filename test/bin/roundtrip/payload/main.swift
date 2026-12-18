@@ -1,0 +1,36 @@
+@frozen public enum Event {
+    case amount(Int)
+    case point(x: Int, y: Int)
+    case id(code: Int)
+}
+@frozen public enum Choice { case pair(Int, Int), key(Int) }
+@frozen public enum Unit { case value(Int), other(Int) }
+@frozen public enum Box { case value(Int), missing }
+@frozen public enum Nested { case some(Int?), other(Int) }
+@frozen public enum Wrap { case some(Unit), other(Int) }
+
+var calls = [Int]()
+@inline(never) public func add(_ x: Int) -> Int {
+    calls.append(contentsOf: [1, x])
+    return x &+ 17
+}
+@inline(never) public func subtract(_ x: Int, from y: Int) -> Int {
+    calls.append(contentsOf: [2, x, y])
+    return y &- x
+}
+@inline(never) public func scale(_ x: Int) -> Int {
+    calls.append(contentsOf: [3, x])
+    return x &* 7
+}
+
+for x in [Int.min, -2, -1, 0, 1, 2, Int.max] {
+    let y = x &+ 23
+    calls.removeAll()
+    print(event(.amount(x)), event(.point(x: x, y: y)), event(.id(code: x)))
+    print(choose(.pair(x, y)), choose(.key(x)))
+    print(guarded(.value(x)), guarded(.other(x)))
+    print(single(.value(x)), single(.missing), opt(x), opt(nil))
+    print(nested(.some(x)), nested(.some(nil)), nested(.other(x)))
+    print(wrap(.some(.value(x))), wrap(.some(.other(x))), wrap(.other(x)))
+    print(calls)
+}

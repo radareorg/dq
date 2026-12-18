@@ -607,6 +607,45 @@ if (languages.includes("swift")) {
     ) {
       throw Error("missing dense, sparse or enum Swift switch");
     }
+    const payload = `${out}/swift-payload-original`;
+    const payloadDriver = `${sources}/payload/main.swift`;
+    await run(swiftc, [
+      ...swiftFlags,
+      "-O",
+      "-module-name",
+      "Cases",
+      `${sources}/payload/payload.swift`,
+      payloadDriver,
+      "-o",
+      payload,
+    ]);
+    await roundtrip("swift-payload", payload, await nativeRuns(payload, [[]]), {
+      language: "swift",
+      driver: [payloadDriver],
+      targets: await addresses(payload, [
+        "$s5Cases5eventySiAA5EventOF",
+        "$s5Cases6chooseySiAA6ChoiceOF",
+        "$s5Cases7guardedySiAA4UnitOF",
+        "$s5Cases6singleySiAA3BoxOF",
+        "$s5Cases3optyS2iSgF",
+        "$s5Cases6nestedySiAA6NestedOF",
+        "$s5Cases4wrapySiAA4WrapOF",
+      ]),
+    });
+    const patterns = await Deno.readTextFile(`${out}/swift-payload.swift`);
+    for (
+      const fragment of [
+        "case let .point(x:",
+        "if case let .pair(",
+        " where ",
+        "case .some(.none):",
+        "case let .some(.other(",
+      ]
+    ) {
+      if (!patterns.includes(fragment)) {
+        throw Error("missing Swift pattern " + fragment);
+      }
+    }
     const pairs = `${out}/swift-optional-original`;
     const pairDriver = `${sources}/optional/main.swift`;
     const joins = `${out}/swift-optional-joins.o`;

@@ -1,0 +1,48 @@
+@inline(never) public func event(_ input: Event) -> Int {
+    switch input {
+    case .amount(let x): return add(x)
+    case let .point(x, y): return subtract(y, from: x)
+    case let .id(code): return scale(code)
+    }
+}
+
+@inline(never) public func choose(_ input: Choice) -> Int {
+    if case let .pair(x, y) = input { return subtract(x, from: y) }
+    return -1
+}
+
+@inline(never) public func guarded(_ input: Unit) -> Int {
+    switch input {
+    case let .value(x) where x > 0: return add(x)
+    case let .value(x): return scale(x)
+    case let .other(x): return subtract(x, from: x)
+    }
+}
+
+@inline(never) public func single(_ input: Box) -> Int {
+    switch input {
+    case let .value(x): return add(x)
+    case .missing: return -1
+    }
+}
+
+@inline(never) public func opt(_ input: Int?) -> Int {
+    if case let .some(x) = input { return add(x) }
+    return -2
+}
+
+@inline(never) public func nested(_ input: Nested) -> Int {
+    switch input {
+    case .some(.some(let x)): return add(x)
+    case .some(.none): return -11
+    case let .other(x): return scale(x)
+    }
+}
+
+@inline(never) public func wrap(_ input: Wrap) -> Int {
+    switch input {
+    case .some(.value(let x)): return add(x)
+    case .some(.other(let x)): return scale(x)
+    case let .other(x): return subtract(x, from: x)
+    }
+}
