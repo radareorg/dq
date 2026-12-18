@@ -26,6 +26,26 @@
     case let .scaled(k, x): return multiply(k, visit(x))
     }
 }
+@inline(never) public func total(_ t: Calc) -> Int {
+    switch t {
+    case let .leaf(n): return n
+    case let .minus(l, r): return total(l) &- total(r)
+    }
+}
+@inline(never) public func diff(_ t: Term) -> Int {
+    switch t {
+    case let .leaf(n): return n
+    case let .minus(l, r): return diff(l) &- diff(r)
+    }
+}
+@inline(never) public func sumOf(_ t: Multi) -> Int {
+    switch t {
+    case let .leaf(n): return n
+    case let .minus(l, r): return sumOf(l) &- sumOf(r)
+    case let .times(child, k): return sumOf(child) &* k
+    case let .plus(l, r): return sumOf(l) &+ sumOf(r)
+    }
+}
 @inline(never) public func valueOf(_ input: Mixed) -> Int {
     switch input {
     case let .number(n): return n

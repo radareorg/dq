@@ -10,6 +10,17 @@
 }
 @frozen public enum Mixed { case number(Int), pair(Int, Int), empty, done, failed }
 @frozen public enum Single { case number(Int), empty, done, failed }
+@frozen public indirect enum Calc { case leaf(Int), minus(Calc, Calc) }
+@frozen public enum Term {
+    case leaf(Int)
+    indirect case minus(Term, Term)
+}
+@frozen public indirect enum Multi {
+    case leaf(Int)
+    case minus(Multi, Multi)
+    case times(Multi, Int)
+    case plus(Multi, Multi)
+}
 
 var calls = [Int]()
 @inline(never) public func observe(_ x: Int) -> Int {
@@ -37,6 +48,10 @@ for x in [Int.min, -2, -1, 0, 1, 2, Int.max] {
         print(evaluate(t), logged(t), visit(t))
     }
     print(solve(expr), solve(.scaled(x, .scaled(y, expr))), solve(.difference(expr, .leaf(y))))
+    print(total(.minus(.leaf(x), .minus(.leaf(y), .leaf(x)))))
+    print(diff(.minus(.leaf(y), .minus(.leaf(x), .leaf(y)))))
+    let m = Multi.times(.minus(.leaf(y), .leaf(x)), x)
+    print(sumOf(.plus(.leaf(x), m)), sumOf(.minus(m, .leaf(y))))
     for m in [Mixed.number(x), .pair(x, y), .pair(y, x), .empty, .done, .failed] {
         print(valueOf(m), mixed(m))
     }

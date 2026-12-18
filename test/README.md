@@ -67,7 +67,7 @@ Inspect `.out/roundtrip/swift-regions.swift` to see the emitted functions
 and their driver together.
 
 On macOS ARM64, [the recursive fixture](bin/roundtrip/recursive) compares
-seven recovered functions with an optimized Swift build. The driver
+ten recovered functions with an optimized Swift build. The driver
 records calls with their arguments so that repeated or reordered child
 evaluations change the output. It tests zero and negative scale factors,
 integer overflow, and empty cases that share a tag. Inspect
