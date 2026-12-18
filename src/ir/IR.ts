@@ -163,13 +163,18 @@ export class RegisterExpression extends IRExpression {
   }
 }
 
+/** Normalize ESIL byte counts and native IR bit widths at the point of use. */
+export function memoryBitWidth(ref: IRMemoryRef): number | undefined {
+  return ref.size === undefined
+    ? undefined
+    : ref.size * (ref.sizeUnit === "bytes" ? 8 : 1);
+}
+
 /** Memory load expression */
 export class MemoryExpression extends IRExpression {
   constructor(public memref: IRMemoryRef) {
     super();
-    const bits = memref.size === undefined
-      ? undefined
-      : memref.size * (memref.sizeUnit === "bytes" ? 8 : 1);
+    const bits = memoryBitWidth(memref);
     if (bits && bits <= 128) this.integer = integerSemantics(bits);
   }
   toString(): string {
@@ -375,6 +380,8 @@ export class UnknownValueExpression extends IRExpression {
  * propagation must never fold through this node.
  */
 export class OpaqueValueExpression extends IRExpression {
+  /** Distinct producers (e.g. two allocations) can have identical inputs. */
+  readonly producer = Symbol();
   constructor(
     public tag: string,
     public descriptor: string,

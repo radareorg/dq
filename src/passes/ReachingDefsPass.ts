@@ -30,11 +30,9 @@ import {
   walkIRExpression,
 } from "../ir/IR.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
+import { sameIRValue } from "../ir/ValueEquality.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
-import { Logger } from "../utils/Logger.ts";
-
-const log = new Logger("ReachingDefs");
 
 export type Snapshot = {
   regs: Map<string, IRExpression | null>;
@@ -115,17 +113,16 @@ export function visitSnapshotValues(
   }
 }
 
-function sameExpression(
-  left: IRExpression | null | undefined,
-  right: IRExpression | null | undefined,
-): boolean {
-  if (left === right) return true;
-  if (left == null || right == null) return false;
-  try {
-    return left.toString() === right.toString();
-  } catch {
-    return false;
-  }
+/** Freeze only the changed operands, retaining machine facts and producer identity. */
+function copyWith<T extends IRExpression | IRMemoryRef | IRRegister>(
+  node: T,
+  changes: Partial<T>,
+): T {
+  return Object.assign(
+    Object.create(Object.getPrototypeOf(node)),
+    node,
+    changes,
+  );
 }
 
 function sameMap(
@@ -135,7 +132,7 @@ function sameMap(
   if (left === right) return true;
   if (left.size !== right.size) return false;
   for (const [key, value] of right) {
-    if (!sameExpression(left.get(key), value)) return false;
+    if (!sameIRValue(left.get(key), value)) return false;
   }
   return true;
 }
@@ -355,7 +352,7 @@ export class ReachingDefsPass {
             val = v;
             first = false;
           } else {
-            if (!sameExpression(val, v)) {
+            if (!sameIRValue(val, v)) {
               val = null;
               break;
             }
@@ -473,8 +470,8 @@ export class ReachingDefsPass {
   ): IRExpression | undefined {
     if (key.startsWith(" ") || !this.isTrackedRegister(key)) return undefined;
     if (!this.holdsEntryValue(key, regs)) return undefined;
-    return this.entryRead(
-      new IRRegister(key, this.arch.registerBitWidth(key)),
+    return new RegisterExpression(
+      this.entryRead(new IRRegister(key, this.arch.registerBitWidth(key))),
     );
   }
 
@@ -511,7 +508,9 @@ export class ReachingDefsPass {
     const mark = (expr: IRExpression | undefined): IRExpression | undefined => {
       if (!expr) return expr;
       if (expr instanceof RegisterExpression) {
-        return isEntry(expr.register) ? this.entryRead(expr.register) : expr;
+        return isEntry(expr.register)
+          ? copyWith(expr, { register: this.entryRead(expr.register) })
+          : expr;
       }
       if (expr instanceof AssignExpression) {
         expr.src = mark(expr.src)!;
@@ -535,10 +534,10 @@ export class ReachingDefsPass {
       } else if (expr instanceof MemoryExpression) {
         const mr = expr.memref;
         if (mr.base && isEntry(mr.base)) {
-          mr.base = this.entryRead(mr.base).register;
+          mr.base = this.entryRead(mr.base);
         }
         if (mr.index && isEntry(mr.index)) {
-          mr.index = this.entryRead(mr.index).register;
+          mr.index = this.entryRead(mr.index);
         }
       }
       return expr;
@@ -581,56 +580,7 @@ export class ReachingDefsPass {
       this.killConditionalDef(inst, regs) ||
       this.applyNonLinearEffects(inst, regs, mem)
     ) return;
-    if (inst.expr instanceof AssignExpression) {
-      this.applyAssignEffects(inst, regs, mem);
-      return;
-    }
-    if (
-      !inst.opcode || inst.opcode.toString() !== "assign" ||
-      inst.operands.length < 2
-    ) return;
-
-    const [dst, operand] = inst.operands;
-    try {
-      const name = (dst as any).name;
-      if (typeof name === "string" && this.isTrackedRegister(name)) {
-        const value = operand instanceof IRRegister
-          ? new RegisterExpression(operand)
-          : operand instanceof IRMemoryRef
-          ? new MemoryExpression(operand)
-          : operand instanceof IRConstant
-          ? new ConstantExpression(operand)
-          : operand as IRExpression;
-        this.writeRegister(
-          dst instanceof IRRegister
-            ? dst
-            : new IRRegister(name, this.arch.registerBitWidth(name)),
-          this.resolveKnownRegisters(value, regs, inst.addr),
-          regs,
-        );
-      } else if (
-        dst instanceof IRMemoryRef && dst.base && dst.offset != null
-      ) {
-        mem.set(
-          `${dst.base.name}:${String(dst.offset)}`,
-          operand as IRExpression,
-        );
-      }
-    } catch (e) {
-      log.debug("suppressed: " + e);
-    }
-  }
-
-  /**
-   * Apply every effect expression of an instruction (multi-assignment
-   * instructions like arm64 ldp/stp carry several) to the state maps.
-   */
-  private applyAssignEffects(
-    inst: IRInstruction,
-    regs: Map<string, IRExpression | null>,
-    mem: Map<string, IRExpression | null>,
-  ): void {
-    for (const e of instructionExprs(inst)) {
+    for (const e of this.assignmentEffects(inst)) {
       if (!(e instanceof AssignExpression)) continue;
       const dst = e.dst;
       // Freeze register values at the point of the assignment.  Keeping the
@@ -658,11 +608,34 @@ export class ReachingDefsPass {
     }
   }
 
-  /**
-   * Unknown effects invalidate every tracked fact. Conditional effects kill
-   * every destination written by either arm, because choosing one arm during
-   * dataflow would invent a deterministic reaching value.
-   */
+  /** Apply the same value and store rules to lifted and operand-only assignments. */
+  private assignmentEffects(inst: IRInstruction): IRExpression[] {
+    if (inst.expr instanceof AssignExpression) return instructionExprs(inst);
+    if (inst.opcode !== IROpcode.Assign || inst.operands.length < 2) return [];
+    const [dst, operand] = inst.operands;
+    const name = dst && typeof dst === "object" && "name" in dst
+      ? dst.name
+      : undefined;
+    let target: IRExpression;
+    if (dst instanceof IRMemoryRef) {
+      target = new MemoryExpression(dst);
+    } else if (typeof name === "string" && this.isTrackedRegister(name)) {
+      target = new RegisterExpression(
+        dst instanceof IRRegister
+          ? dst
+          : new IRRegister(name, this.arch.registerBitWidth(name)),
+      );
+    } else return [];
+    const value = operand instanceof IRRegister
+      ? new RegisterExpression(operand)
+      : operand instanceof IRMemoryRef
+      ? new MemoryExpression(operand)
+      : operand instanceof IRConstant
+      ? new ConstantExpression(operand)
+      : operand;
+    return [new AssignExpression(target, value)];
+  }
+
   /**
    * A call may write any register the ABI does not preserve. Without proof of
    * the callee's behavior, every caller-saved register value must die at the
@@ -849,75 +822,43 @@ export class ReachingDefsPass {
           : known;
         if (value) return value;
       }
-      if (this.holdsEntryValue(expr.register.name, regs)) {
-        return this.entryRead(expr.register);
-      }
-      return this.killedRead(expr.register, at);
+      const register = this.freezeRead(expr.register, regs, at);
+      return register === expr.register ? expr : copyWith(expr, { register });
     }
-    if (expr instanceof ConstantExpression) return expr;
+    const resolve = (value: IRExpression) =>
+      this.resolveKnownRegisters(value, regs, at);
     if (expr instanceof UnaryOpExpression) {
-      return new UnaryOpExpression(
-        expr.op,
-        this.resolveKnownRegisters(expr.operand, regs, at),
-        expr.integer,
-        expr.floating,
-      );
+      return copyWith(expr, { operand: resolve(expr.operand) });
     }
     if (expr instanceof BinaryOpExpression) {
-      return new BinaryOpExpression(
-        expr.op,
-        this.resolveKnownRegisters(expr.left, regs, at),
-        this.resolveKnownRegisters(expr.right, regs, at),
-        expr.integer,
-        expr.floating,
-      );
+      return copyWith(expr, {
+        left: resolve(expr.left),
+        right: resolve(expr.right),
+      });
     }
     if (expr instanceof ConditionalExpression) {
-      return new ConditionalExpression(
-        this.resolveKnownRegisters(expr.condition, regs, at),
-        this.resolveKnownRegisters(expr.whenTrue, regs, at),
-        this.resolveKnownRegisters(expr.whenFalse, regs, at),
-      );
+      return copyWith(expr, {
+        condition: resolve(expr.condition),
+        whenTrue: resolve(expr.whenTrue),
+        whenFalse: resolve(expr.whenFalse),
+      });
     }
     if (expr instanceof ConversionExpression) {
-      return new ConversionExpression(
-        expr.operation,
-        this.resolveKnownRegisters(expr.value, regs, at),
-        expr.size ? this.resolveKnownRegisters(expr.size, regs, at) : undefined,
-      );
+      return copyWith(expr, {
+        value: resolve(expr.value),
+        size: expr.size && resolve(expr.size),
+      });
     }
     if (expr instanceof OpaqueValueExpression) {
-      return new OpaqueValueExpression(
-        expr.tag,
-        expr.descriptor,
-        expr.operands.map((operand) =>
-          this.resolveKnownRegisters(operand, regs, at)
-        ),
-        expr.payload,
-      );
+      return copyWith(expr, { operands: expr.operands.map(resolve) });
     }
     if (expr instanceof MemoryExpression) {
       const mr = expr.memref;
-      const base = mr.base
-        ? this.resolvedRegisterOperand(mr.base, regs, at)
-        : undefined;
-      const index = mr.index
-        ? this.resolvedRegisterOperand(mr.index, regs, at)
-        : undefined;
-      const resolved = new IRMemoryRef(
-        base,
-        mr.offset,
-        index,
-        mr.scale,
-        mr.size,
-        mr.typeInfo,
-        mr.sizeUnit,
-        mr.addressMask,
-        mr.address,
-        mr.indexSignedBits,
-      );
-      resolved.hardwareRegister = mr.hardwareRegister;
-      return new MemoryExpression(resolved);
+      const memref = copyWith(mr, {
+        base: mr.base && this.resolvedRegisterOperand(mr.base, regs, at),
+        index: mr.index && this.resolvedRegisterOperand(mr.index, regs, at),
+      });
+      return copyWith(expr, { memref });
     }
     return expr;
   }
@@ -935,42 +876,25 @@ export class ReachingDefsPass {
           this.arch.registerBitWidth(known.register.name) ===
             this.arch.registerBitWidth(reg.name)))
     ) return known.register;
-    if (this.holdsEntryValue(reg.name, regs)) {
-      return this.entryRead(reg).register;
-    }
-    return this.killedRead(reg, at).register;
+    return this.freezeRead(reg, regs, at);
   }
 
-  /**
-   * A read of a register whose value was killed (call clobber, merge) is
-   * only meaningful at the instruction performing it; record that address
-   * so later consumers can tell whether the register still holds it.
-   */
-  private killedRead(reg: IRRegister, at?: number): RegisterExpression {
-    if (at === undefined || reg.entry || reg.readAt !== undefined) {
-      return new RegisterExpression(reg);
-    }
-    const marked = new IRRegister(reg.name, reg.size, reg.typeInfo);
-    marked.temporary = reg.temporary;
-    marked.readAt = at;
-    return new RegisterExpression(marked);
+  /** A killed value names the read at this instruction, not the entry register. */
+  private freezeRead(
+    reg: IRRegister,
+    regs: Map<string, IRExpression | null>,
+    at?: number,
+  ): IRRegister {
+    if (reg.entry || reg.readAt !== undefined) return reg;
+    if (this.holdsEntryValue(reg.name, regs)) return this.entryRead(reg);
+    return at === undefined ? reg : copyWith(reg, { readAt: at });
   }
 
-  /**
-   * A tracked register that no definition reaches still holds its value
-   * from function entry (a merge records every register any predecessor
-   * defines, as null when they disagree, so absence means no path defines
-   * it). Mark the read so the frozen value keeps naming that entry value,
-   * typically a parameter, after the register itself is overwritten.
-   */
-  private entryRead(reg: IRRegister): RegisterExpression {
-    if (reg.entry || !this.isTrackedRegister(reg.name)) {
-      return new RegisterExpression(reg);
-    }
-    const marked = new IRRegister(reg.name, reg.size, reg.typeInfo);
-    marked.temporary = reg.temporary;
-    marked.entry = true;
-    return new RegisterExpression(marked);
+  private entryRead(reg: IRRegister): IRRegister {
+    return reg.entry || reg.readAt !== undefined ||
+        !this.isTrackedRegister(reg.name)
+      ? reg
+      : copyWith(reg, { entry: true });
   }
 
   /**

@@ -231,6 +231,22 @@ function runTests(): void {
       whenFalse.src.constant.value === 2;
   });
 
+  test("Conditional temporaries require matching load widths", () => {
+    const lift = (width: number) =>
+      parser.liftAll(
+        `zf,?{,rax,[1],tmp,=,}{,rax,[${width}],tmp,=,},tmp,rbx,=`,
+      );
+    return lift(8).unliftedTokens.includes("conditional-temp:tmp") &&
+      lift(1).flagResult?.integer?.bits === 8;
+  });
+
+  test("Conditional flags cannot use one arm's load width", () => {
+    const lift = parser.liftAll(
+      "zf,?{,rax,[1],rbx,=,}{,rax,[8],rbx,=,},$z,zf,:=",
+    );
+    return lift.unliftedTokens.includes("conditional-flag-state:$z");
+  });
+
   test("Conditional preserves every effect in both branches", () => {
     const expr = parser.parse(
       "zf,?{,1,rax,=,2,rbx,=,}{,3,rax,=,4,rbx,=,}",

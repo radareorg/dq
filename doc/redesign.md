@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — IR-1. Reproduce both incorrect joins in §6 with reversed
-predecessors before replacing expression comparison in reaching definitions.
+**Next up** — IR-2. Reproduce the indexed store in §6 beside a fixed stack
+argument. Require proof of a fixed slot before consuming an outgoing store.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -239,7 +239,8 @@ Every heuristic migrated to these queries should allow deleting its private scan
 
 ### Never use `toString()` for semantic equality
 
-[ReachingDefsPass.ts:118](../src/passes/ReachingDefsPass.ts#L118) compares expressions using their printed representation.
+The original [reaching definitions pass](../src/passes/ReachingDefsPass.ts)
+compared expressions using their printed representation.
 
 ```typescript
 return left.toString() === right.toString();
@@ -252,7 +253,8 @@ Two incorrect merges were reproduced.
 
 Reversing predecessor order changed which value survived.
 
-This deserves immediate attention. Use structural equality incorporating machine semantics, eventually replaced by value identity.
+[IR-1](#ir-1--structural-value-equality) introduced structural comparison
+for these joins. FLOW-1 tracks the move to versioned values and memory.
 
 ### Unify memory identity
 
@@ -361,7 +363,7 @@ behavior change justifies an update.
   Separate preservation from implicit argument forwarding. Verify AMD64,
   Microsoft x64, Swift ARM64, aliases and missing metadata. Retain the
   behavior of windowed calls and interrupts (§2).
-- [ ] **IR-1** Replace printed equality in reaching definitions with structural
+- [x] **IR-1** Replace printed equality in reaching definitions with structural
   equality. Distinguish load widths and entry values from post-call reads.
   Reverse CFG predecessor and block insertion order in both regressions (§6).
 - [ ] **IR-2** Reject indexed addresses as fixed outgoing arguments. Keep the
@@ -482,3 +484,44 @@ and switch fixtures and four Swift functions.
 and the runtime checks. After cleanup, the final bundle passed all 232
 integration specs and all 247 unit files passed. Existing assertions and
 golden files are unchanged.
+
+### IR-1 · Structural value equality
+
+At `7da08b2`, reversing the predecessors of a join changed which load width
+survived and whether a register was treated as a parameter. The ESIL parser
+also selected a branch's load width for a temporary and for the flag result.
+
+[ValueEquality](../src/ir/ValueEquality.ts) now compares IR values for both
+the [ESIL parser](../src/r2/esil.ts) and [reaching definitions](../src/passes/ReachingDefsPass.ts).
+The same rule applies when merging paths and when deciding whether a block
+needs another analysis pass.
+
+- Compare the operation, operands, arithmetic and address semantics. Normalize
+  memory widths to bits. Distinguish an entry read from a read made at a
+  specific instruction, including when a register forms part of an address.
+- Freeze inputs to lifted and operand-only assignments consistently. Preserve
+  the original machine facts when substituting a known value.
+- Keep opaque producers distinct. A fresh allocation can have the same
+  description and inputs as another allocation. Reprocessing the same
+  instruction retains its producer identity so loops can converge.
+- Visit each pair of shared subexpressions once per comparison. Keep this
+  state local because later analysis can change an expression.
+
+[Join tests](../test/reaching-defs-test.ts) vary block insertion and
+predecessor order independently. Conflicting inputs become unknown in all
+four cases. Equivalent 8-byte and 64-bit loads still agree.
+[ESIL tests](../test/esil-parser-test.ts) exercise both branch-local states.
+[Value tests](../test/ir-value-equality-test.ts) cover nested reads, integer
+semantics, distinct producers and 40 levels of shared operands.
+
+All 248 unit files passed. The main integration run passed 227 specs and
+skipped five Hermes cases. All five passed separately with local HBC plugins
+built against the current radare2 ABI in a temporary directory. The 24 DEX
+and five Hermes outputs matched `7da08b2` byte for byte, as did the eight
+native samples from ABI-2. `make test` also passed all 60 round trips
+(336 rebuilt program runs) and the remaining runtime checks.
+
+This comparison establishes structural agreement. It cannot prove that
+two loads see the same memory version across an intervening write. IR-2
+addresses indexed stack slots, STORAGE-1 covers aliasing, and FLOW-1 covers
+memory versions.

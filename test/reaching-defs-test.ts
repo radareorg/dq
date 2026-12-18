@@ -1,7 +1,10 @@
 // Reaching definitions preserve values from the program point where a copy
 // was made, even when the copied register is overwritten later.
 
-import { ReachingDefsPass } from "../src/passes/ReachingDefsPass.ts";
+import {
+  ReachingDefsPass,
+  type Snapshot,
+} from "../src/passes/ReachingDefsPass.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -489,6 +492,102 @@ assertValue(
   operandOnly.regs.get("x1"),
   0xffffffff,
 );
+
+// Both conflicting pairs have identical printed forms. The third pair uses
+// two different units for the same load width and should survive the join.
+for (const reverseBlocks of [false, true]) {
+  for (const reversePreds of [false, true]) {
+    const fn = new IRFunction("value_join", 0x6000);
+    const addresses = [fn.addr, 0x6100, 0x6200, 0x6300];
+    for (const addr of reverseBlocks ? addresses.reverse() : addresses) {
+      fn.createBlock(addr);
+    }
+    const arms = [fn.createBlock(0x6100), fn.createBlock(0x6200)];
+    const join = fn.createBlock(0x6300);
+    for (const [i, arm] of arms.entries()) {
+      fn.entryBlock.addSuccessor(arm);
+      if (i) {
+        arm.addInstruction(
+          new IRInstruction(arm.addr, arm.addr + 4, IROpcode.Call),
+        );
+      }
+      const load = (size: number, unit: "bits" | "bytes" = "bits") =>
+        new MemoryExpression(
+          new IRMemoryRef(undefined, 32, undefined, 1, size, undefined, unit),
+        );
+      arm.addInstruction(write(arm.addr + 4, "x1", load(i ? 64 : 8)));
+      arm.addInstruction(write(arm.addr + 8, "x2", view("x0")));
+      arm.addInstruction(
+        write(arm.addr + 12, "x3", i ? load(8, "bytes") : load(64)),
+      );
+      // Operand-only stores must also give the join frozen IR values.
+      for (
+        const [offset, source] of [[0, new IRConstant(7, 64)], [
+          8,
+          view("x0").register,
+        ]] as const
+      ) {
+        const addr = arm.addr + 16 + offset;
+        arm.addInstruction(
+          new IRInstruction(addr, addr + 4, IROpcode.Assign, [
+            new IRMemoryRef(new IRRegister("sp", 64), offset),
+            source,
+          ]),
+        );
+      }
+    }
+    for (const arm of reversePreds ? arms.reverse() : arms) {
+      arm.addSuccessor(join);
+    }
+    join.addInstruction(
+      new IRInstruction(join.addr, join.addr + 4, IROpcode.Ret),
+    );
+    const { regs, mem } = new ReachingDefsPass(nativeArch).analyze(fn).get(
+      join.addr,
+    )!;
+    const order =
+      `reverse blocks=${reverseBlocks}, predecessors=${reversePreds}`;
+    assert(
+      `different load widths disagree at a join (${order})`,
+      regs.get("x1") === null,
+    );
+    assert(
+      `entry and post-call reads disagree at a join (${order})`,
+      regs.get("x2") === null,
+    );
+    assert(
+      `equivalent load widths agree at a join (${order})`,
+      regs.get("x3")?.integer?.bits === 64,
+    );
+    const stored = mem.get("sp:0");
+    assert(
+      `stores agree only for matching frozen inputs (${order})`,
+      stored instanceof ConstantExpression && stored.constant.value === 7 &&
+        mem.get("sp:8") === null,
+    );
+  }
+}
+
+{
+  const fn = new IRFunction("opaque_producer_loop", 0x5800);
+  const loop = fn.createBlock(fn.addr);
+  const producer = new OpaqueValueExpression("allocate", "Item", [view("x0")]);
+  const address = add("x0", 8);
+  address.address = { bits: 32, unit: "bytes" };
+  loop.addInstruction(write(fn.addr, "x1", producer));
+  loop.addInstruction(write(fn.addr + 4, "x2", address));
+  loop.addSuccessor(loop);
+  const exits = new Map<number, Snapshot>();
+  new ReachingDefsPass(nativeArch).analyze(fn, exits);
+  const out = exits.get(fn.addr)?.regs;
+  const frozen = out?.get("x1");
+  assert(
+    "revisiting the same producer converges and retains machine facts",
+    frozen instanceof OpaqueValueExpression &&
+      frozen.producer === producer.producer &&
+      out?.get("x2")?.address?.bits === 32,
+  );
+}
 
 const joinFn = new IRFunction("view_width_join", 0x6000);
 const joinEntry = joinFn.createBlock(0x6000);

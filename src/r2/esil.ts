@@ -37,6 +37,7 @@ import {
   integerSemantics,
 } from "../ir/IntegerSemantics.ts";
 import { foldIntegerBinary } from "../ir/ConstantFolding.ts";
+import { sameIRValue } from "../ir/ValueEquality.ts";
 
 const BINARY_ASSIGNMENTS: Readonly<Record<string, BinaryOperator>> = {
   "+=": BinaryOperator.Add,
@@ -1677,15 +1678,6 @@ export class EsilParser {
     };
   }
 
-  private sameExpression(
-    left: IRExpression | undefined,
-    right: IRExpression | undefined,
-  ): boolean {
-    if (left === right) return true;
-    if (!left || !right) return false;
-    return left.toString() === right.toString();
-  }
-
   /** Merge only branch-local parser state that agrees on every path. */
   private mergeConditionalState(
     initial: ParserState,
@@ -1694,7 +1686,7 @@ export class EsilParser {
   ): void {
     if (
       !thenBranch.lastResultUnknown && !elseBranch.lastResultUnknown &&
-      this.sameExpression(thenBranch.lastResult, elseBranch.lastResult)
+      sameIRValue(thenBranch.lastResult, elseBranch.lastResult)
     ) {
       this.lastResult = thenBranch.lastResult;
       this.lastResultUnknown = false;
@@ -1717,7 +1709,7 @@ export class EsilParser {
       if (
         !thenBranch.unknownTemps.has(name) &&
         !elseBranch.unknownTemps.has(name) &&
-        this.sameExpression(whenTrue, whenFalse)
+        sameIRValue(whenTrue, whenFalse)
       ) {
         if (whenTrue) this.esilTemps.set(name, whenTrue);
       } else {
