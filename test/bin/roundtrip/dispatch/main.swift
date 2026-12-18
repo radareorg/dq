@@ -1,4 +1,10 @@
 var calls = [Int]()
+
+// The raw values deliberately disagree with the declaration-order tags.
+@frozen public enum Mode: Int {
+    case start = 31, end = 9, blue = 20, mirror = 24
+    case green = 10, red = 8, extra = 104, weekend = 12
+}
 @inline(never) public func f0(_ x: Int) -> Int {
     calls.append(0)
     return x &+ 11
@@ -45,4 +51,8 @@ let keys = Set([-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 40, 128, 200, 1000, 1024, 
 for key in keys.sorted() {
     calls.removeAll()
     print(dense(key, -42), sparse(key, 17), calls)
+}
+for mode in [Mode.start, .end, .blue, .mirror, .green, .red, .extra, .weekend] {
+    calls.removeAll()
+    print(mode.rawValue, decide(mode, Int.max), calls)
 }

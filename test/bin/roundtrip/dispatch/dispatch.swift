@@ -29,3 +29,15 @@
     default: return -1
     }
 }
+
+@inline(never) public func decide(_ mode: Mode, _ value: Int) -> Int {
+    switch mode {
+    case .start, .mirror: return f0(value)
+    case .end: return f1(value)
+    case .blue: return f2(value)
+    case .green: return f3(value)
+    case .red: return f4(value)
+    case .extra: return f5(value)
+    case .weekend: return f6(value)
+    }
+}

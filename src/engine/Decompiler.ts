@@ -73,6 +73,7 @@ import { recoverSwiftDirectResult } from "../semantics/SwiftDirectResults.ts";
 import { recoverSwiftGetterPairs } from "../semantics/SwiftGetters.ts";
 import { recoverSwiftWitnessGetter } from "../semantics/SwiftWitnessGetter.ts";
 import { recoverSwiftEnums } from "../semantics/SwiftEnums.ts";
+import { recoverSwiftEnumSwitch } from "../semantics/SwiftEnumSwitch.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { recoverArmVfpValues } from "../semantics/ArmVfp.ts";
@@ -382,7 +383,9 @@ function transformFunction(
     }
     recoverSwiftIndirectResult(astFn, swift.result, resultRegister!);
     recoverSwiftReceiver(astFn, swift, swiftFacts);
-    recoverSwiftEnums(astFn, swift, swiftFacts);
+    if (!direct || !recoverSwiftEnumSwitch(astFn, swift, swiftFacts)) {
+      recoverSwiftEnums(astFn, swift, swiftFacts);
+    }
     recoverSwiftBools(astFn, swiftFacts);
     if (initializer) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 0) as any;

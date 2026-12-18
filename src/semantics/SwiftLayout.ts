@@ -33,11 +33,14 @@ export function swiftEnumCases(
   facts: Facts,
   type: string,
 ): string[] | undefined {
-  const fact = facts.find((c) => c.name === type && c.swiftKind === "enum");
+  const matches = facts.filter((c) => c.name === type);
+  const [fact] = matches;
   if (
-    !fact || !fact.fields.length || fact.fields.length > 254 ||
+    matches.length !== 1 || fact.swiftKind !== "enum" ||
+    !fact.fields.length || fact.fields.length > 254 ||
+    new Set(fact.fields.map((f) => f.name)).size !== fact.fields.length ||
     fact.fields.some((f) =>
-      f.type || f.offset !== undefined || !/^\w+$/.test(f.name)
+      f.type || f.offset !== undefined || !/^[_A-Za-z]\w*$/.test(f.name)
     )
   ) return;
   return fact.fields.map((f) => f.name);

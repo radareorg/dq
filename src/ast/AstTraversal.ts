@@ -50,8 +50,10 @@ export function statementTerminates(node: AstNode | undefined): boolean {
       statementTerminates(conditional.elseBlock);
   }
   if (node.kind === AstKind.Switch) {
-    const cases = (node as SwitchNode).cases;
-    if (!cases.some((item) => item.label === "default")) return false;
+    const { cases, exhaustive } = node as SwitchNode;
+    if (!exhaustive && !cases.some((item) => item.label === "default")) {
+      return false;
+    }
     let nextTerminates = false;
     for (let i = cases.length - 1; i >= 0; i--) {
       const body = cases[i].body.statements;

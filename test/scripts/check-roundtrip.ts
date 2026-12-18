@@ -594,15 +594,18 @@ if (languages.includes("swift")) {
         targets: await addresses(dispatch, [
           "$s5Cases5denseyS2i_SitF",
           "$s5Cases6sparseyS2i_SitF",
+          "$s5Cases6decideySiAA4ModeO_SitF",
         ]),
       },
     );
     const switches = await Deno.readTextFile(`${out}/swift-dispatch.swift`);
     if (
-      switches.match(/\bswitch /g)?.length !== 2 ||
-      !switches.includes("case 0, 3:") || !switches.includes("case 1, 200:")
+      switches.match(/\bswitch /g)?.length !== 3 ||
+      !switches.includes("case 0, 3:") || !switches.includes("case 1, 200:") ||
+      !switches.includes("case .start, .mirror:") ||
+      !switches.includes("case .weekend:")
     ) {
-      throw Error("missing dense or sparse Swift switch");
+      throw Error("missing dense, sparse or enum Swift switch");
     }
     const pairs = `${out}/swift-optional-original`;
     const pairDriver = `${sources}/optional/main.swift`;
