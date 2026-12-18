@@ -2490,11 +2490,15 @@ export class Radare2Client implements Radare2Interface {
           isStatic: flags.includes("static"),
           isVirtual: false,
         };
+        const relative = m.swiftRelativeSlot !== undefined;
+        const slot = relative ? m.swiftRelativeSlot : m.swiftSlot;
         if (
-          cls.lang === "swift" && Number.isSafeInteger(m.swiftSlot) &&
-          m.swiftSlot > 0 && m.swiftSlot <= 0x7fffffff
+          cls.lang === "swift" && Number.isSafeInteger(slot) &&
+          slot >= (relative ? 0 : 1) && slot <= 0x7fffffff &&
+          !(relative && m.swiftSlot !== undefined)
         ) {
-          entry.swiftSlot = m.swiftSlot;
+          if (relative) entry.swiftRelativeSlot = slot;
+          else entry.swiftSlot = slot;
           entry.isVirtual = true;
           if (typeof m.swiftOverride === "string" && m.swiftOverride) {
             entry.swiftOverride = m.swiftOverride;

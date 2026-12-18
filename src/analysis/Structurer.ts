@@ -27,6 +27,7 @@ import { applySharedSwiftMethodTypes } from "../semantics/SwiftVTable.ts";
 import {
   classMethodsAt,
   type CPlusPlusClassFact,
+  hasSwiftSlot,
 } from "../semantics/CPlusPlusTypes.ts";
 import {
   swiftScalarTypeInfo,
@@ -312,7 +313,7 @@ export class Structurer {
       irf.name,
     );
     const vtable = unnamed
-      ? methods.map((m) => m.method).filter((m) => m.swiftSlot)
+      ? methods.map((m) => m.method).filter(hasSwiftSlot)
       : [];
     // A loader-generated method flag may describe just one of several
     // roles. Use a valid address-based identifier and retain every slot.
@@ -443,7 +444,8 @@ export class Structurer {
     if (swift) {
       if (generatedMethod) {
         fnNode.swiftVTableSlots = vtable.map((m) =>
-          m.owner + "[" + m.swiftSlot + "]" +
+          m.owner + "[" + (m.swiftSlot ?? "relative " + m.swiftRelativeSlot) +
+          "]" +
           (m.swiftOverride ? " overrides " + m.swiftOverride : "")
         ).sort();
       }

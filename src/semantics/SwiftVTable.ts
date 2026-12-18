@@ -16,7 +16,11 @@ import {
 } from "../ir/IR.ts";
 import { BinaryOperator, type FunctionType } from "../ir/IRTypes.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
-import { classMethodsAt, type CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
+import {
+  classMethodsAt,
+  type CPlusPlusClassFact,
+  hasSwiftSlot,
+} from "./CPlusPlusTypes.ts";
 import { swiftBoxFrame } from "./SwiftBoxFrame.ts";
 import { type SwiftSymbolInfo, swiftSymbolInfo } from "./SwiftDemangler.ts";
 
@@ -37,7 +41,7 @@ export function applySharedSwiftMethodTypes(
   if (
     !first?.result || !word(first.resultNominal?.name) ||
     first.params.length > 8 ||
-    entries.some(({ method }) => !method.swiftSlot || method.isStatic) ||
+    entries.some(({ method }) => !hasSwiftSlot(method) || method.isStatic) ||
     methods.some((m) =>
       m?.kind !== "function" || m.ownerKind !== "Class" || m.isStatic ||
       m.throws || m.isAsync || m.wrappers.length ||
@@ -109,7 +113,9 @@ export function recoverSwiftSuperCall(
   const names = r2.getMangledNames?.(target);
   if (
     cls.name !== caller.owner || cls.swiftSuperclass !== base.cls.name ||
-    !method.swiftSlot || method.swiftSlot !== base.method.swiftSlot ||
+    !hasSwiftSlot(method) || method.swiftSlot !== base.method.swiftSlot ||
+    method.swiftRelativeSlot !== base.method.swiftRelativeSlot ||
+    (method.swiftRelativeSlot !== undefined && base.method.swiftOverride) ||
     method.swiftOverride !== base.cls.name || method.isStatic ||
     base.method.isStatic ||
     names?.length !== 1 || r2.getMangledNames?.(ir.addr)?.length !== 1 ||

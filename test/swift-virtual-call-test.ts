@@ -150,19 +150,22 @@ for (
   ]
 ) test(variant);
 
-function testSuper(change: string) {
+function testSuper(change: string, relative = false) {
   const caller = "_$s5Cases5ChildC5valueyS2iF";
   const parent = "_$s5Cases4BaseC5valueyS2iF";
   const method = {
     name: "value",
     addr: 0x100,
-    swiftSlot: 10,
+    ...(relative ? { swiftRelativeSlot: 0 } : { swiftSlot: 10 }),
     swiftOverride: "Cases.Base",
   };
   const base = {
     name: "value",
     addr: 0x300,
-    swiftSlot: change === "slot" ? 11 : 10,
+    ...(relative && change !== "fixed"
+      ? { swiftRelativeSlot: change === "slot" ? 1 : 0 }
+      : { swiftSlot: change === "slot" ? 11 : 10 }),
+    swiftOverride: change === "root" ? "Cases.Root" : undefined,
   };
   const client = new Radare2Client(
     new MetadataContext({
@@ -235,3 +238,4 @@ function testSuper(change: string) {
 for (
   const variant of ["", "slot", "ancestor", "self", "shift", "target", "alias"]
 ) testSuper(variant);
+for (const variant of ["", "slot", "fixed", "root"]) testSuper(variant, true);

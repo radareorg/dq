@@ -23,6 +23,13 @@ function method(owner: string, addr: number, swiftSlot: number) {
   return { addr, swiftSlot, name, flag: "method." + owner + "." + name };
 }
 const child = method("A.Child", 0x1100, 10);
+function relative(addr: number, swiftRelativeSlot: number) {
+  return {
+    ...method("A.Base", addr, 1),
+    swiftSlot: undefined,
+    swiftRelativeSlot,
+  };
+}
 const classes = [{
   classname: "A.Base",
   lang: "swift",
@@ -31,6 +38,10 @@ const classes = [{
     method("A.Base", 0x1000, 11),
     method("A.Base", 0x1200, 12),
     method("A.Base", 0x1400, -1),
+    relative(0x1500, 0),
+    relative(0x1500, 1),
+    relative(0x1600, -1),
+    { ...relative(0x1700, 1), swiftSlot: 10 },
   ],
 }, {
   classname: "A.Child",
@@ -39,6 +50,7 @@ const classes = [{
     { ...child, swiftOverride: "A.Base" },
     { ...method("A.Child", 0x1200, 12), swiftOverride: "A.Base" },
     { ...method("A.Child", 0x1300, 13), flags: ["static constructor"] },
+    { ...relative(0x1800, 1), swiftOverride: "A.Base" },
   ],
 }];
 for (const reverse of [false, true]) {
@@ -120,9 +132,16 @@ for (const reverse of [false, true]) {
     same.includes("extension ")
   ) throw Error(same);
   const metatype = render(0x1300);
+  const runtime = render(0x1500);
+  if (
+    !runtime.includes("Vtable A.Base[relative 0]") ||
+    !runtime.includes("Vtable A.Base[relative 1]") ||
+    runtime.includes("extension ") ||
+    !render(0x1800).includes("Vtable A.Child[relative 1] overrides A.Base")
+  ) throw Error(runtime);
   if (!metatype.includes("static func func_1300(")) throw Error(metatype);
   if (
-    render(0x1400).includes("Vtable") ||
+    [0x1400, 0x1600, 0x1700].some((addr) => render(addr).includes("Vtable")) ||
     !render(0x1100, "renamed").includes("func renamed(")
   ) {
     throw Error("invalid slot or overwritten user name");

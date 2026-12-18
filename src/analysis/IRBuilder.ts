@@ -95,7 +95,7 @@ import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { foldIntegerBinary, foldIntegerUnary } from "../ir/ConstantFolding.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
-import { classMethodsAt } from "../semantics/CPlusPlusTypes.ts";
+import { classMethodsAt, hasSwiftSlot } from "../semantics/CPlusPlusTypes.ts";
 import { swiftParameterParts } from "../semantics/SwiftABI.ts";
 import { swiftCallableType } from "../semantics/SwiftFunctionTypes.ts";
 import { rustScalarType } from "../semantics/RustTypes.ts";
@@ -270,7 +270,7 @@ export class IRBuilder {
     const methods = this.sourceLanguage === "swift"
       ? classMethodsAt(this.r2.getClassFacts?.() ?? [], addr)
       : [];
-    const sharedMethod = methods.some(({ method }) => method.swiftSlot) &&
+    const sharedMethod = methods.some(({ method }) => hasSwiftSlot(method)) &&
       (methods.length > 1 ||
         (this.r2.getMangledNames?.(addr)?.length ?? 0) > 1);
     const mangled = sharedMethod ? undefined : this.r2.getMangledName?.(addr);

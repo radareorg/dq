@@ -32,6 +32,8 @@ export interface CPlusPlusFunctionFact {
   isVirtual: boolean;
   /** Word index from the Swift metadata address point, distinct from C++ byte offsets. */
   swiftSlot?: number;
+  /** Word index from the declaring class's runtime immediate-members offset. */
+  swiftRelativeSlot?: number;
   /** Class that declared the overridden Swift slot. */
   swiftOverride?: string;
   vtableOffset?: number;
@@ -39,6 +41,11 @@ export interface CPlusPlusFunctionFact {
   vtableAddr?: number;
   /** Offset of that vptr within the complete object. */
   vtableBaseOffset?: number;
+}
+
+export function hasSwiftSlot(method: CPlusPlusFunctionFact): boolean {
+  return method.swiftSlot !== undefined ||
+    method.swiftRelativeSlot !== undefined;
 }
 
 export interface CPlusPlusClassFact {
