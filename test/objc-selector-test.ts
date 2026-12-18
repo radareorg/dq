@@ -15,6 +15,8 @@ let pointerReads = 0;
 responses.set(
   "iSj",
   JSON.stringify([
+    { name: "__DATA_CONST.__objc_superrefs", vaddr: 0x5000, size: 8 },
+    { name: "__DATA.__objc_data", vaddr: 0x6000, size: 0x200 },
     { name: "14.__DATA.__objc_selrefs", vaddr: 0x1000, vsize: 24 },
     { name: "5.__TEXT.__objc_methname", vaddr: 0x2000, vsize: 0x20 },
   ]),
@@ -79,4 +81,35 @@ assert("selector lookup is cached", pointerReads === 1);
 assert(
   "address outside Objective-C selector metadata is ignored",
   client.getObjCSelectorAt(0x3000) === undefined,
+);
+
+responses.set(
+  "icj",
+  JSON.stringify([
+    {
+      classname: "Child",
+      lang: "objc",
+      addr: 0x6100,
+      methods: [{ addr: 0x40, name: "init" }, { addr: 0x50, name: "shared" }],
+    },
+    {
+      classname: "Other",
+      lang: "objc",
+      addr: 0x6200,
+      methods: [{ addr: 0x50, name: "shared" }],
+    },
+  ]),
+);
+responses.set("pv8j 1 @ 0x5000", JSON.stringify([{ value: 0x6040 }]));
+responses.set("pv8j 1 @ 0x6040", JSON.stringify([{ value: 0x6100 }]));
+assert(
+  "owner must be unique",
+  client.getObjCMethodAt(0x40)?.owner === "Child" &&
+    !client.getObjCMethodAt(0x50),
+);
+assert(
+  "superref matches the enclosing metaclass",
+  client.isObjCSuperRef(0x5000, 0x6100) &&
+    !client.isObjCSuperRef(0x5000, 0x6200) &&
+    !client.isObjCSuperRef(0x6040, 0x6100),
 );

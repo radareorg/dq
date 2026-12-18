@@ -13,6 +13,7 @@ import {
 } from "../ir/IR.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import { objectiveCMessageSendInfo } from "./ObjectiveCMessage.ts";
+import { swiftSymbolInfo } from "./SwiftDemangler.ts";
 import {
   type ObjectiveCSignature,
   objectiveCSignature,
@@ -23,7 +24,18 @@ export interface Arm64ObjectiveCDispatch {
   signature?: ObjectiveCSignature;
   unresolved: boolean;
   floatConstants: Map<string, number>;
+  superSetup?: number[];
 }
+
+type Runtime = Pick<
+  Radare2Interface,
+  | "getNameAt"
+  | "getObjCMethodEncoding"
+  | "getObjCSelectorAt"
+  | "getObjCMethodAt"
+  | "isObjCSuperRef"
+  | "getMangledNames"
+>;
 
 function overlaps(reg: string, other: string) {
   if (reg === other) return true;
@@ -84,14 +96,108 @@ function loadedSlot(
   return Number(address.value) + (mem.offset ?? 0);
 }
 
+/** objc_msgSendSuper2 takes &{ self, currentClass }. Only a local pair
+ * store to the very slot passed in x0 proves both fields together. */
+function superSetup(
+  fn: IRFunction,
+  before: number,
+  r2: Runtime,
+): number[] | undefined {
+  const block = fn.entryBlock.instructions;
+  const at = definition(block, before, "x0");
+  if (at === undefined || at < 0) return;
+  const reg = (op: unknown, name: string) =>
+    op instanceof IRRegister && op.name === name;
+  const address = block[at];
+  if (
+    address.mnemonic !== "mov" || !reg(address.operands[0], "x0") ||
+    !reg(address.operands[1], "sp")
+  ) return;
+  let pair = before - 1;
+  while (pair >= 0 && block[pair].mnemonic !== "stp") {
+    const op = block[pair--];
+    if (
+      !/^(?:adrp|ldr|mov|fmov)$/.test(op.mnemonic ?? "") ||
+      op.unlifted?.length ||
+      instructionHasStateBarrier(op) || reg(op.operands[0], "sp") ||
+      op.operands.length !== 2 || op.disasm?.includes("!")
+    ) return;
+  }
+  if (pair < 0 || pair >= at) return;
+  const store = block[pair];
+  const [self, cls, mem] = store.operands;
+  if (
+    !(self instanceof IRRegister) || !(cls instanceof IRRegister) ||
+    !/^x\d+$/.test(self.name) || !/^x\d+$/.test(cls.name) ||
+    !(mem instanceof IRMemoryRef) || !reg(mem.base, "sp") || mem.index ||
+    mem.offset ||
+    store.operands.length !== 3 || store.unlifted?.length ||
+    store.disasm?.includes("!")
+  ) return;
+  const owner = r2.getObjCMethodAt?.(fn.addr);
+  if (!owner) return;
+  const setup = [store.addr, address.addr];
+  // Hide only the matched stack restoration after the final send. Other
+  // stack users and unmatched adjustments retain their ordinary effects.
+  const first = block[0], last = block.at(-2);
+  const size = first.operands[2], restored = last?.operands[2];
+  if (
+    first.mnemonic === "sub" && last?.mnemonic === "add" &&
+    block.at(-1)?.isReturn() &&
+    [first, last].every((op) =>
+      reg(op.operands[0], "sp") && reg(op.operands[1], "sp")
+    ) &&
+    size instanceof IRConstant && restored instanceof IRConstant &&
+    size.value === restored.value &&
+    Number(size.value) >= 16 &&
+    block.slice(before + 1, -2).every((op) =>
+      op.mnemonic === "ldp" && !op.disasm?.includes("!") &&
+      op.operands.length === 3
+    )
+  ) {
+    setup.push(last.addr);
+  }
+  let limit = pair;
+  if (cls.name === "x0") {
+    // Swift materializes the class through its metadata accessor. A shared
+    // or indirect accessor does not identify a unique enclosing class.
+    const accessor = block[--limit];
+    if (
+      !accessor?.isCall() || accessor.conditionalCall ||
+      accessor.callTargetAddr === undefined ||
+      !/^x(?:19|2[0-8])$/.test(self.name)
+    ) return;
+    const names = r2.getMangledNames?.(accessor.callTargetAddr);
+    const symbol = names?.length === 1 ? swiftSymbolInfo(names[0]) : undefined;
+    if (
+      symbol?.kind !== "metadataAccessor" || symbol.wrappers.length ||
+      symbol.path.slice(0, -1).join(".") !== owner.owner
+    ) return;
+    setup.push(accessor.addr);
+  } else {
+    const slot = loadedSlot(block, pair, cls.name);
+    if (
+      owner.lang !== "objc" || slot === undefined ||
+      !r2.isObjCSuperRef?.(slot, owner.classAddress)
+    ) return;
+  }
+  const source = owner.lang === "swift" ? "x20" : "x0";
+  const copy = definition(block, limit, self.name);
+  if (self.name === source) return copy === -1 ? setup : undefined;
+  if (
+    copy === undefined || copy < 0 || block[copy].mnemonic !== "mov" ||
+    !reg(block[copy].operands[0], self.name) ||
+    !reg(block[copy].operands[1], source) ||
+    definition(block, copy, source) !== -1
+  ) return;
+  return setup;
+}
+
 /** Attach a message-specific ABI before propagation obscures the selector
  * load and the two independent argument banks. */
 export function recoverArm64ObjectiveC(
   fn: IRFunction,
-  r2: Pick<
-    Radare2Interface,
-    "getNameAt" | "getObjCMethodEncoding" | "getObjCSelectorAt"
-  >,
+  r2: Runtime,
   exact: boolean,
 ) {
   for (const bb of fn.basicBlocks.values()) {
@@ -105,7 +211,7 @@ export function recoverArm64ObjectiveC(
         (tail ? r2.getNameAt?.(inst.jump!) : undefined);
       if (!target?.includes("msgSend")) continue;
       const info = objectiveCMessageSendInfo(target);
-      if (!info || info.isStret || info.isSuper) continue;
+      if (!info || info.isStret) continue;
       if (tail) {
         inst.tailCall = true;
         inst.callTarget = target;
@@ -130,8 +236,17 @@ export function recoverArm64ObjectiveC(
       };
       inst.objcDispatch = dispatch;
       const entry = bb === fn.entryBlock && !bb.predecessors.size;
+      if (info.isSuper) {
+        if (
+          entry && !info.embeddedSelector &&
+          info.runtimeName === "objc_msgSendSuper2"
+        ) {
+          dispatch.superSetup = superSetup(fn, index, r2);
+        }
+        if (!dispatch.superSetup) dispatch.unresolved = true;
+      }
       if (
-        !exact && entry &&
+        !info.isSuper && !exact && entry &&
         !fn.receiver && definition(block, index, "x0") === -1 &&
         fn.args.every((a) =>
           typeof a.ref === "string" && !overlaps("x0", a.ref) &&

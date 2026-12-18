@@ -9,6 +9,14 @@ import type { FunctionAttributes } from "../analysis/FunctionAttributes.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 
+/** Unambiguous implementation owner from the runtime method tables. */
+export interface ObjectiveCMethod {
+  owner: string;
+  classAddress: number;
+  name: string;
+  lang: "objc" | "swift";
+}
+
 /**
  * Information about a function as returned by `aflj`.
  */
@@ -532,6 +540,8 @@ export interface Radare2Interface {
   getObjCSelectorAt?(addr: number): string | undefined;
   /** null means conflicting or unreadable local method types. */
   getObjCMethodEncoding?(selector: string): string | null | undefined;
+  getObjCMethodAt?(addr: number): ObjectiveCMethod | undefined;
+  isObjCSuperRef?(slot: number, classAddress: number): boolean;
 
   /**
    * Try to resolve a symbol/flag name at an address (fd. / isq.).

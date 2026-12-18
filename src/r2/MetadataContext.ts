@@ -127,6 +127,10 @@ class MetadataCache {
   binaryPointerWidth?: number;
   objcSelectorCache = new Map<number, string | undefined>();
   objcMethods?: Map<string, string | null>;
+  objcOwners?: Map<
+    number,
+    import("./RadareInterface.ts").ObjectiveCMethod | undefined
+  >;
   objcSelectorSections?: Array<{
     name: string;
     start: number;

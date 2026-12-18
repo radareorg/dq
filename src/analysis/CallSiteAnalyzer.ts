@@ -212,6 +212,23 @@ export class CallSiteAnalyzer {
         if (inst.objcDispatch.signature) {
           fact.returnValue.typeInfo = inst.objcDispatch.signature.result;
         }
+        if (
+          inst.objcDispatch.superSetup &&
+          /^(?:swift|objc)$/.test(this.ctx.sourceLanguage ?? "") &&
+          decodeObjectiveCMessage(fact.returnValue)?.complete
+        ) {
+          // The source receiver is self. Keeping &objc_super here would
+          // leave a fictitious read of the restored stack pointer.
+          fact.args[0] =
+            fact.returnValue.args[0] =
+              new VarRefExpr([inst.addr, inst.endAddr], "self");
+          fact.consumedAddrs = [
+            ...(fact.consumedAddrs ?? []),
+            ...inst.objcDispatch.superSetup,
+          ];
+        }
+      } else if (objectiveCMessageSendInfo(target)?.isSuper) {
+        fact.returnValue.unresolvedObjectiveC = true;
       }
       fact.returnValue.doesNotReturn = !!fact.functionSummary?.doesNotReturn &&
         !inst.conditionalCall;
@@ -564,7 +581,21 @@ export class CallSiteAnalyzer {
     if (dartArgs) return dartArgs;
 
     if (callInst.objcDispatch) {
-      return this.recoverScannedArgs(callInst, idx, argRegNames);
+      const scanned = this.recoverScannedArgs(callInst, idx, argRegNames);
+      if (
+        callInst.objcDispatch.superSetup &&
+        !callInst.objcDispatch.floatConstants.size
+      ) {
+        const snapshot = this.recoverSnapshotArgs(callInst, idx, argRegNames);
+        if (snapshot.args.length === argRegNames.length) {
+          snapshot.args[1] = new ConstExpr(
+            [callInst.addr, callInst.endAddr],
+            callInst.objcDispatch.selector,
+          );
+          return snapshot;
+        }
+      }
+      return scanned;
     }
     const snapshotArgs = this.recoverSnapshotArgs(callInst, idx, argRegNames);
     const scannedArgs = this.recoverScannedArgs(callInst, idx, argRegNames);

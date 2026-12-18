@@ -116,6 +116,7 @@ import {
   FunctionVariableInfo,
   InstructionInfo,
   JNINativeMethodFact,
+  type ObjectiveCMethod,
   Radare2Interface,
   type SignatureArgument,
   type SyscallConvention,
@@ -3653,6 +3654,56 @@ export class Radare2Client implements Radare2Interface {
     return this.cache.objcMethods.get(selector);
   }
 
+  getObjCMethodAt(addr: number): ObjectiveCMethod | undefined {
+    if (!this.cache.objcOwners) {
+      const owners = new Map<number, ObjectiveCMethod | undefined>();
+      const classes = this.cmdJson("icj");
+      for (const cls of Array.isArray(classes) ? classes : []) {
+        if (
+          (cls?.lang !== "objc" && cls?.lang !== "swift") ||
+          !isAddress(cls.addr) || typeof cls.classname !== "string" ||
+          !Array.isArray(cls.methods)
+        ) continue;
+        for (const method of cls.methods) {
+          if (!isAddress(method?.addr) || typeof method.name !== "string") {
+            continue;
+          }
+          const prior = owners.get(method.addr);
+          if (!owners.has(method.addr)) {
+            owners.set(method.addr, {
+              owner: cls.classname,
+              classAddress: cls.addr,
+              name: method.name,
+              lang: cls.lang,
+            });
+          } else if (
+            prior &&
+            (prior.owner !== cls.classname || prior.lang !== cls.lang ||
+              prior.name !== method.name || prior.classAddress !== cls.addr)
+          ) {
+            owners.set(method.addr, undefined);
+          }
+        }
+      }
+      this.cache.objcOwners = owners;
+    }
+    return this.cache.objcOwners.get(addr);
+  }
+
+  isObjCSuperRef(slot: number, classAddress: number): boolean {
+    const section = this.objCSelectorSectionAt(slot);
+    if (
+      !section?.name.endsWith("__objc_superrefs") || slot % 8 ||
+      slot + 8 > section.end || !classAddress
+    ) return false;
+    const cls = this.objCPointerAt(slot);
+    if (!cls || cls % 8) return false;
+    // icj can report the metaclass. A class object's first field is its isa.
+    const data = this.objCSelectorSectionAt(cls);
+    return !!data?.name.endsWith("__objc_data") && cls + 8 <= data.end &&
+      (cls === classAddress || this.objCPointerAt(cls) === classAddress);
+  }
+
   private objCSelectorSectionAt(
     addr: number,
   ): { name: string; start: number; end: number } | undefined {
@@ -3661,7 +3712,9 @@ export class Radare2Client implements Radare2Interface {
       this.cache.objcSelectorSections =
         (Array.isArray(sections) ? sections : [])
           .filter((section: any) =>
-            /objc_(?:selrefs|methname)/i.test(String(section?.name || ""))
+            /objc_(?:selrefs|methname|superrefs|data)$/i.test(
+              String(section?.name || ""),
+            )
           )
           .map((section: any) => {
             const start = Number(section.vaddr ?? section.paddr);

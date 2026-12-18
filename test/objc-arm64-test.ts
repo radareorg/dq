@@ -112,3 +112,91 @@ check(
     clear.fn.returnType?.name === "void",
   "void result",
 );
+
+function superCall(
+  options: {
+    self?: string;
+    badSlot?: boolean;
+    clobber?: boolean;
+    owner?: string;
+    accessors?: string[];
+    language?: "swift" | "objc";
+  } = {},
+) {
+  const fn = new IRFunction("test", 0);
+  const target = new IRInstruction(80, 84, IROpcode.Call);
+  target.callTarget = "objc_msgSendSuper2";
+  const meta = new IRInstruction(4, 8, IROpcode.Call);
+  meta.callTargetAddr = 0x800;
+  const setup = options.accessors ? [meta] : [
+    assign("adrp", "x8", imm(0x5000)),
+    assign("ldr", "x8", new IRMemoryRef(reg("x8"), 24)),
+  ];
+  const block = fn.createBlock(0);
+  block.instructions.push(
+    ...setup,
+    new IRInstruction(
+      8,
+      12,
+      IROpcode.Assign,
+      [
+        reg(options.self ?? "x0"),
+        reg(options.accessors ? "x0" : "x8"),
+        new IRMemoryRef(reg("sp"), options.badSlot ? 8 : 0),
+      ],
+      undefined,
+      undefined,
+      "stp",
+    ),
+    ...(options.clobber
+      ? [
+        new IRInstruction(
+          12,
+          16,
+          IROpcode.Assign,
+          [],
+          undefined,
+          undefined,
+          "str",
+        ),
+      ]
+      : []),
+    ...classic.slice(0, 2),
+    assign("mov", "x0", reg("sp")),
+    target,
+  );
+  recoverArm64ObjectiveC(fn, {
+    getObjCMethodAt: () => ({
+      owner: options.owner ?? "Cases.Counter",
+      classAddress: 0x8888,
+      name: "init",
+      lang: options.language ?? "objc",
+    }),
+    getMangledNames: () => options.accessors ?? [],
+    isObjCSuperRef: (slot, cls) => slot === 0x5018 && cls === 0x8888,
+    getObjCSelectorAt: () => "init",
+    getObjCMethodEncoding: () => "@16@0:8",
+  }, false);
+  return target.objcDispatch;
+}
+check(superCall()?.superSetup?.includes(8), "matching objc_super record");
+for (const invalid of [{ self: "x2" }, { badSlot: true }, { clobber: true }]) {
+  check(superCall(invalid)?.unresolved, "unproven record");
+}
+const swift = {
+  self: "x20",
+  language: "swift" as const,
+  accessors: ["$s5Cases7CounterCMa"],
+};
+check(
+  superCall(swift)?.superSetup?.includes(4),
+  "Swift self and matching metadata",
+);
+check(
+  superCall({ ...swift, owner: "Other.Counter" })?.unresolved &&
+    superCall({
+      ...swift,
+      accessors: [...swift.accessors, "$s5Other7CounterCMa"],
+    })?.unresolved,
+  "unrelated or aliased accessor",
+);
