@@ -9,7 +9,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import type { IRFunction } from "../ir/IR.ts";
 import type { NativeSourcePrototype } from "../r2/NativePrototype.ts";
-import { rustIdentifier } from "./RustTypes.ts";
+import { rustIdentifier, rustNonZeroOption } from "./RustTypes.ts";
 
 /** Match the complete ARM64 expression, including the flag producer and both result registers. */
 function arithmetic(
@@ -155,6 +155,21 @@ export function recoverRustLeaf(
         new ConstExpr(range, 0),
       ]);
     }
+  } else if (
+    blocks.length === 3 && args.length === 2 && type === `Option<&${ret}>` &&
+    args[1].type === ret && /^[iu](32|64)$/.test(ret)
+  ) {
+    const [head, load, join] = blocks;
+    const r = ret.endsWith("64") ? "x" : "w";
+    if (
+      ops.length === 3 && head.instructions.length === 1 &&
+      load.instructions.length === 1 && head.successors.size === 2 &&
+      head.successors.has(load) && head.successors.has(join) &&
+      load.successors.size === 1 && load.successors.has(join) &&
+      !join.successors.size && insts[0].jump === join.addr &&
+      ops[0].startsWith("cbz x0, ") && ops[1] === `ldr ${r}1, [x0]` &&
+      ops[2] === `mov ${r}0, ${r}1`
+    ) value = method(method(x, "copied"), "unwrap_or", [y]);
   } else if (blocks.length === 1 && !blocks[0].successors.size) {
     const [a, b] = ops;
     if (args.length === 2 && args[1].type === type) {
@@ -172,6 +187,18 @@ export function recoverRustLeaf(
     }
     const option = /^Option<(&?[iu](?:32|64))>$/.exec(type);
     const result = /^Result<([iu](?:32|64)), \1>$/.exec(type);
+    // NonZero reserves zero for None. Constructing this Option leaves the
+    // input bits unchanged, so the exact linked result type is essential.
+    if (args.length === 1 && !ops.length && rustNonZeroOption(ret) === type) {
+      value = new CallExpr(range, "core::num::NonZero::new", [x]);
+      value.callKind = "rust-intrinsic";
+    }
+    const nonzero = rustNonZeroOption(type);
+    if (
+      nonzero && args.length === 1 && ret === "bool" && ops.length === 2 &&
+      a === `cmp ${nonzero.endsWith("32") ? "w" : "x"}0, 0` &&
+      /^cset w0, (eq|ne)$/.test(b)
+    ) value = method(x, b.endsWith("eq") ? "is_none" : "is_some");
     const inner = option?.[1] ?? result?.[1];
     if (inner && ops.length === 2) {
       const r = inner.startsWith("&") || inner.endsWith("64") ? "x" : "w";

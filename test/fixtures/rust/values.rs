@@ -103,8 +103,31 @@ pub fn product(a: i64, b: i64) -> Option<i64> {
 pub fn area(a: u64, b: u64) -> Option<u64> {
     a.checked_mul(b)
 }
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub fn borrowed(x: Option<&i64>, fallback: i64) -> i64 {
+    x.copied().unwrap_or(fallback)
+}
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub fn nonzero(n: u32) -> Option<core::num::NonZeroU32> {
+    core::num::NonZeroU32::new(n)
+}
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub fn valid(n: Option<core::num::NonZeroU32>) -> bool {
+    n.is_some()
+}
 
 fn main() {
+    let make = std::hint::black_box(nonzero as fn(u32) -> Option<core::num::NonZeroU32>);
+    for n in [0, 1, 23, u32::MAX] {
+        let value = make(n);
+        println!("{:?}", (value, valid(value)));
+    }
+    for x in [None, Some(&0), Some(&-5), Some(&i64::MAX)] {
+        println!("{}", borrowed(x, 19));
+    }
     let length = std::hint::black_box(extent as fn(&[u32]) -> usize);
     for (a, b) in [(0, 0), (0, 1), (12, 9), (u32::MAX, 1), (u32::MAX, u32::MAX)] {
         println!(

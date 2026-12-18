@@ -3,13 +3,17 @@ Package roadmap documents the remaining work for Rust recompilation in r2dq.
 
 # Next milestone
 
-Recompile x.copied().unwrap_or(default) for an Option<&i64> parameter x.
-For an optimized ARM64 input the null path retains the second argument. The
-other path loads the pointee into that register. A raw comparison of an Option
-with zero fails to compile. Prove the reference layout, the guarded load and
-the common return before emitting the method chain. Check None, Some(&0),
-negative values and a nonzero fallback. Add a negative case with a second
-store so the rewrite cannot silently discard a side effect.
+Recover the two early exits of a slice lookup followed by a checked product.
+
+	fn scaled(xs: &[u32], i: usize, k: u32) -> Option<u32> {
+	    xs.get(i)?.checked_mul(k)
+	}
+
+Prove the unsigned bounds check before the element load, then the overflow
+test and payload on the successful arm. Test an empty slice, the last element,
+an index of usize::MAX, Some(0) and overflow. Preserve the difference between
+get(i) and indexing that panics. Include a variant that records a side effect
+between the two tests to guard against reordering.
 
 # Reproduce the baseline
 
@@ -35,14 +39,16 @@ To inspect one freshly compiled input, run the following after the suite.
 	agfj @ dbg.maybe
 	pdqe.lang=rust
 	pdqe.export=false
-	pdql dbg.maybe dbg.over dbg.product dbg.first
+	pdql dbg.maybe dbg.over dbg.product dbg.first dbg.borrowed dbg.nonzero
 
 src/semantics/RustLeaf.ts handles selected ARM64 leaf functions with an
 address-linked signature and a complete instruction and control-flow match.
 For checked arithmetic, returning the discriminant alone loses the payload.
 For overflowing arithmetic, the wrapped result and overflow bit are both
 observable. The suite also exercises saturating arithmetic, Option, Result,
-slice length, first element and str emptiness. This measures individual
+slice length, first element and str emptiness. The borrowed helper checks
+the load on the non-null path of Option<&i64>. The nonzero helper checks
+the single-return representation of Option<NonZeroU32>. This measures individual
 functions with a driver. A standalone crate still needs the work below.
 
 # 1. Recover reliable source facts and calling conventions
@@ -74,8 +80,8 @@ functions with a driver. A standalone crate still needs the work below.
     transparent and explicitly aligned types. Use actual field offsets and
     variant layouts. Verify size and alignment before constructing a value.
   - Track variant parts, discriminant ranges, payload registers and niches
-    across calls, spills and joins. Start with Option<NonZeroU32>, where a
-    constructor can be a bare return. Test nested options, null references,
+    across calls, spills and joins. Extend NonZero recovery to stored fields
+    and narrower integers. Test nested options, null references,
     Result with different payload types and enums with sparse explicit tags.
     A zero word alone cannot identify a variant.
   - Generalize arithmetic recovery to data flow within larger functions.

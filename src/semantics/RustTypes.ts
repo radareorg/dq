@@ -70,6 +70,13 @@ const TYPES: Record<string, string> = {
   double: "f64",
 };
 
+/** DWARF can include the private module containing the public NonZero type. */
+export function rustNonZeroOption(name: string): string | undefined {
+  return /^Option<core::num::(?:nonzero::)?NonZero<([iu](?:32|64))>>$/.exec(
+    name,
+  )?.[1];
+}
+
 export function rustSourceType(type?: string): string {
   const name = type?.trim() || "i64";
   if (
@@ -77,6 +84,8 @@ export function rustSourceType(type?: string): string {
       .test(name)
   ) return name;
   // Only accept complete built-in forms. Never paste arbitrary debug text into source.
+  const nonzero = rustNonZeroOption(name);
+  if (nonzero) return `Option<core::num::NonZero<${nonzero}>>`;
   if (/^\([iu](?:32|64), bool\)$/.test(name)) return name;
   if (
     /^(?:Option<&?[iu](?:8|16|32|64|size)>|Result<[iu](?:32|64), [iu](?:32|64)>|\[[iu](?:8|16|32|64|size)\])$/

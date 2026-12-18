@@ -414,7 +414,9 @@ export class RustCodeGenerator implements CodeGenerator {
           ? renderCallCallee(n.callee, (e) => this.generateExpression(e))
           : /^(?:rust-intrinsic|rust-unsafe-intrinsic)$/.test(
               n.callKind ?? "",
-            ) && /^(?:core::ptr::read_unaligned|u64::from_le)$/.test(n.func)
+            ) &&
+              /^(?:core::ptr::read_unaligned|core::num::NonZero::new|u64::from_le)$/
+                .test(n.func)
           ? n.func
           : /^(?:print|println|eprint|eprintln)!$/.test(n.func)
           ? n.func

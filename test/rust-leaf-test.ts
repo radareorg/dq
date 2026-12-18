@@ -9,17 +9,29 @@ function recover(
   type = "u32",
   ret = "Option<u32>",
   rust?: FunctionNode["rust"],
+  second: string | null = type,
 ) {
   const ir = new IRFunction("other", 0x1000);
+  const guarded = ops[0]?.startsWith("cbz ");
+  if (guarded) {
+    ir.addEdge(0x1000, 0x1004);
+    ir.addEdge(0x1000, 0x1008);
+    ir.addEdge(0x1004, 0x1008);
+  }
   for (const [i, op] of [...ops, "ret"].entries()) {
     const addr = ir.addr + i * 4;
     const inst = new IRInstruction(
       addr,
       addr + 4,
-      op === "ret" ? IROpcode.Ret : IROpcode.Assign,
+      op === "ret"
+        ? IROpcode.Ret
+        : (guarded && !i)
+        ? IROpcode.CJmp
+        : IROpcode.Assign,
     );
     inst.disasm = op;
-    ir.addInstruction(inst, ir.addr);
+    if (guarded && !i) inst.jump = 0x1008;
+    ir.addInstruction(inst, guarded ? Math.min(0x1008, addr) : ir.addr);
   }
   const fn = new FunctionNode(
     [ir.addr, ir.entryBlock.endAddr],
@@ -31,11 +43,34 @@ function recover(
   const source = {
     name: "other",
     ret,
-    args: [{ name: "a", type }, { name: "b", type }],
+    args: [{ name: "a", type }, ...second ? [{ name: "b", type: second }] : []],
   };
   return recoverRustLeaf(fn, ir, source)
     ? generator.generateFunction(fn)
     : undefined;
+}
+const nonzero = "Option<core::num::nonzero::NonZero<u32>>";
+const newValue = recover([], "u32", nonzero, undefined, null);
+if (
+  !newValue?.includes("Option<core::num::NonZero<u32>>") ||
+  !newValue.includes("core::num::NonZero::new(a)") ||
+  recover([], "i32", nonzero, undefined, null) ||
+  recover([], "u32", "Option<u32>", undefined, null) ||
+  recover(["mov w0, 0"], "u32", nonzero, undefined, null)
+) throw new Error("identity return alone cannot establish NonZero");
+const borrow = ["cbz x0, 0x1008", "ldr x1, [x0]", "mov x0, x1"];
+const copied = (ops: string[]) =>
+  recover(ops, "Option<&i64>", "i64", undefined, "i64");
+if (
+  !copied(borrow)?.includes("a.copied().unwrap_or(b)") ||
+  copied(borrow.with(0, "cbz x1, 0x1008")) ||
+  copied(borrow.with(1, "ldr w1, [x0]")) ||
+  copied([...borrow, "str x1, [x2]"]) ||
+  recover(borrow, "Option<i64>", "i64", undefined, "i64")
+) {
+  throw new Error(
+    "copying a borrowed value requires a null guard and an exact load",
+  );
 }
 const add = ["add w1, w1, w0", "cmp w1, w0", "cset w0, hs"];
 const product = [

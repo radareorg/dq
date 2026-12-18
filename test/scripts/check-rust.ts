@@ -300,6 +300,8 @@ for (const level of [1, 2]) {
   const functions = printed.split("BEGIN\n")[1] ?? "";
   if (
     names.some((n) => !functions.includes("fn " + n + "(")) ||
+    !functions.includes("core::num::NonZero::new(") ||
+    !functions.includes("x.copied().unwrap_or(") ||
     ![
       "checked_add",
       "checked_sub",
