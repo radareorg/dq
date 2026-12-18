@@ -64,6 +64,61 @@ for (const reported of [false, true]) {
   }
 }
 
+// Compact halfword offsets count instructions. Doubleword offsets can
+// point backwards, including through a zero-extended W index.
+for (const width of [2, 8]) {
+  for (const reported of [false, true]) {
+    const blocks = tableBlocks(reported, width === 8);
+    const table = blocks[1];
+    if (table.rawSwitchOp) table.rawSwitchOp.dsize = width;
+    table.ops[2] = width === 2
+      ? op(
+        0x1010,
+        "load",
+        "ldrh w22, [x8, x19, lsl 1]",
+        "1,x19,<<,x8,+,[2],w22,=",
+      )
+      : op(
+        0x1010,
+        "load",
+        "ldr x22, [x8, w19, uxtw 3]",
+        "3,w19,<<,x8,+,[8],x22,=",
+      );
+    const bytes = width === 2
+      ? "040000000c000400"
+      : "f0ffffffffffffffe0ffffffffffffff1000000000000000f0ffffffffffffff";
+    const run = (hex: string) =>
+      render(
+        blocks,
+        "swift",
+        "probe",
+        (addr, n) => addr === 0x4000 && n === 4 * width ? hex : "",
+      );
+    const { code, diagnostics } = run(bytes);
+    expectBody(
+      code,
+      diagnostics,
+      `
+      switch x19 {
+        case 0, 3: alpha()
+        case 1: beta()
+        case 2: break
+        default: other()
+      }
+      finish()
+      return
+    `,
+    );
+    if (table.rawSwitchOp) table.rawSwitchOp.cases!.pop();
+    const partial = run(bytes.slice(0, -2 * width));
+    if (
+      partial.code.includes("switch ") ||
+      !partial.code.includes("__reflow_control_indirect_jump(x21") ||
+      !partial.diagnostics.some((d) => d.includes("0x1018"))
+    ) throw Error(partial.code);
+  }
+}
+
 for (const reverse of [false, true]) {
   const { code, diagnostics } = render(sparseBlocks(reverse));
   expectBody(

@@ -472,6 +472,43 @@ for (
   );
 }
 
+for (const mode of ["big", "unsafe", "stride", "width", "unaligned", "bound"]) {
+  const cfg = structuredClone(signedOffsetCfg);
+  const [guard, table] = cfg.blocks;
+  const load = table.ops[2];
+  load.mnemonic = "ldr";
+  const [dst, mem] = load.opex!.operands!;
+  mem.shift!.value = mode === "stride" ? 2 : 3;
+  if (mode === "width") dst.value = "w1";
+  if (mode === "bound") guard.ops[0].opex!.operands![0].value = "w1";
+  const last = mode === "unsafe"
+    ? "0020000000000001"
+    : mode === "unaligned"
+    ? "fffffffffffffff9"
+    : "fffffffffffffff8";
+  const sw = new SwitchRecoveryPass({
+    getByteOrder: () => "big",
+    readHex: () => "00000000000000100000000000000020" + last,
+  }).recover(cfg).blocks.find((b) => b.addr === 0x400)?.switchOp;
+  assert(
+    "doubleword table " + mode,
+    mode === "big"
+      ? sw?.cases[2].jump === 0x2f8 && sw.tableElemSize === 8
+      : !sw,
+  );
+}
+
+{
+  const cfg = structuredClone(r2SwitchCfg);
+  cfg.blocks[0].rawSwitchOp!.amount = 3;
+  const sw = new SwitchRecoveryPass().recover(cfg).blocks[0].switchOp;
+  assert(
+    "partial raw table retains bound and targets",
+    sw?.confidence === "low" &&
+      sw.tableCount === 3 && sw.cases.length === 2,
+  );
+}
+
 // Linear decoding can read through a return or into the next arm. Stop
 // at the first transfer, including a real fallthrough into the default.
 {

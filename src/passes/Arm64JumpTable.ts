@@ -113,15 +113,26 @@ export function arm64JumpTable(
   const load = ops[loadAt];
   if (!load) return;
   const kind = extractMnemonic(load);
-  if (kind !== "ldrb" && kind !== "ldrsw") return;
-  const signed = kind === "ldrsw";
+  const width = kind === "ldrb"
+    ? 1
+    : kind === "ldrh"
+    ? 2
+    : kind === "ldrsw"
+    ? 4
+    : kind === "ldr"
+    ? 8
+    : 0;
+  if (!width) return;
+  // Compact entries count instructions. Word and doubleword deltas are
+  // signed byte offsets, including when LDR loads the entire X register.
+  const compact = width < 4;
   const mem = indexedLoad(load);
   const target = reg(branch, 0), offset = reg(load, 0), base = reg(add, 1);
   if (
-    !mem || mem.shift !== (signed ? 2 : 0) || !target ||
+    !mem || mem.shift !== Math.log2(width) || !target ||
     !/^x\d+$/.test(target) ||
     !offset || !base || reg(add, 0) !== target ||
-    offset[0] !== (signed ? "x" : "w") ||
+    offset[0] !== (compact ? "w" : "x") ||
     reg(add, 2) !== offset.replace(/^w/, "x") || base === reg(add, 2)
   ) return;
   const arg = add.opex?.operands?.[2];
@@ -133,7 +144,7 @@ export function arm64JumpTable(
       text(add).match(/,\s*lsl\s+(\d+)$/)?.[1] ??
         (text(add).split(",").length === 3 ? 0 : NaN),
     );
-  if (shift !== (signed ? 0 : 2)) return;
+  if (shift !== (compact ? 2 : 0)) return;
   const bound = bounds(block, blocks, mem.index);
   if (!bound || !source?.readHex) return;
 
@@ -199,7 +210,7 @@ export function arm64JumpTable(
   // The register definitions establish the base independently.
   if (tableAddr === undefined || tableBase === undefined) return;
   const { count, defaultAddr, selector, guard } = bound;
-  const width = signed ? 4 : 1;
+  if (!Number.isSafeInteger(tableAddr + width * count)) return;
   const hex = source.readHex(tableAddr, width * count).trim();
   if (hex.length !== 2 * width * count || !/^[\da-f]+$/i.test(hex)) return;
   const view = new DataView(
@@ -208,9 +219,15 @@ export function arm64JumpTable(
   const little = source.getByteOrder?.() !== "big";
   const cases = [];
   for (let value = 0; value < count; value++) {
-    const delta = signed
-      ? view.getInt32(value * 4, little)
-      : view.getUint8(value) * 4;
+    const at = value * width;
+    const delta = width === 8
+      ? Number(view.getBigInt64(at, little))
+      : width === 4
+      ? view.getInt32(at, little)
+      : width === 2
+      ? view.getUint16(at, little) * 4
+      : view.getUint8(at) * 4;
+    if (!Number.isSafeInteger(delta)) return;
     const jump = tableBase + delta;
     if (!Number.isSafeInteger(jump) || jump < 0 || jump % 4) return;
     cases.push({ addr: tableAddr + value * width, value, jump });

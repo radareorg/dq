@@ -67,17 +67,23 @@ export class SwitchRecoveryPass {
       if (rawSwitch?.cases?.length) {
         const detected = this.fromR2Switch(block, rawSwitch);
         if (detected.cases.length) {
+          // A truncated table can still carry its full bound. Count labels,
+          // including aliases, before trusting a reported dispatch.
+          detected.incomplete =
+            detected.cases.length !== rawSwitch.cases.length ||
+            detected.tableCount !== undefined &&
+              detected.tableCount !== detected.cases.length;
           if (
             extractMnemonic(block.ops.at(-1)) === "br" &&
             block.ops.some((op) =>
-              ["ldrb", "ldrsw"].includes(extractMnemonic(op))
+              ["ldrb", "ldrh", "ldrsw", "ldr"].includes(extractMnemonic(op))
             )
           ) {
             const table = arm64JumpTable(block, blocks, this.source);
             // Keep the reported targets available to the fallback. Only
             // replace the computed branch once the bytes and CFG agree.
             if (
-              table && detected.cases.length === rawSwitch.cases.length &&
+              table && !detected.incomplete &&
               matchesTable(detected, table)
             ) {
               Object.assign(detected, table, { provenance: "r2-switch-op" });
