@@ -28,6 +28,25 @@ interface DetectedSwitch {
   tableBase?: number;
   tableCount?: number;
   checkedIndex?: { selector: string; guard: number };
+  incomplete?: boolean;
+}
+
+function matchesTable(reported: DetectedSwitch, table: DetectedSwitch) {
+  const keys = [
+    "tableCount",
+    "tableAddr",
+    "tableElemSize",
+    "tableBase",
+    "defaultAddr",
+  ] as const;
+  if (
+    keys.some((key) =>
+      reported[key] !== undefined && reported[key] !== table[key]
+    ) ||
+    reported.cases.length !== table.cases.length ||
+    new Set(reported.cases.map((c) => c.value)).size !== table.cases.length
+  ) return false;
+  return reported.cases.every((c) => table.cases[c.value]?.jump === c.jump);
 }
 
 export class SwitchRecoveryPass {
@@ -43,6 +62,22 @@ export class SwitchRecoveryPass {
       if (rawSwitch?.cases?.length) {
         const detected = this.fromR2Switch(block, rawSwitch);
         if (detected.cases.length) {
+          if (
+            extractMnemonic(block.ops.at(-1)) === "br" &&
+            block.ops.some((op) =>
+              ["ldrb", "ldrsw"].includes(extractMnemonic(op))
+            )
+          ) {
+            const table = arm64JumpTable(block, blocks, this.source);
+            // Keep the reported targets available to the fallback. Only
+            // replace the computed branch once the bytes and CFG agree.
+            if (
+              table && detected.cases.length === rawSwitch.cases.length &&
+              matchesTable(detected, table)
+            ) {
+              Object.assign(detected, table, { provenance: "r2-switch-op" });
+            } else detected.incomplete = true;
+          }
           this.applySwitch(block, blocks, existing, detected);
         }
         continue;
@@ -92,7 +127,7 @@ export class SwitchRecoveryPass {
       maxVal: detected.maxVal,
       defaultAddr: detected.defaultAddr,
       cases: detected.cases,
-      confidence: "high",
+      confidence: detected.incomplete ? "low" : "high",
       provenance: [detected.provenance],
       tableAddr: detected.tableAddr,
       tableElemSize: detected.tableElemSize,
@@ -105,7 +140,7 @@ export class SwitchRecoveryPass {
     ]);
     block.edgeProvenance = block.succs.map((target) => ({
       target,
-      confidence: "high",
+      confidence: detected.incomplete ? "low" : "high",
       provenance: [detected.provenance],
     }));
 

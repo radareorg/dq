@@ -64,8 +64,17 @@ function bounds(
     branch.fail !== undefined && branch.fail !== pred.fail
   ) return;
   const selector = reg(cmp, 0), limit = immediate(cmp, 1);
+  // A W-register write clears the upper half before the comparison.
+  // Merely comparing Wn does not constrain the high bits used by [Xm,Xn].
+  const prev = pred.ops.at(-3);
+  const cleared = prev && selector?.startsWith("w") &&
+    index === "x" + selector.slice(1) && reg(prev, 0) === selector &&
+    /^(?:and|add|sub|mov|ldr|ldrb|ldrh|ubfx|uxtb|uxth)$/.test(
+      extractMnemonic(prev),
+    );
   if (
-    !selector || selector !== index && selector !== index.replace(/^w/, "x") ||
+    !selector ||
+    (!cleared && selector !== index && selector !== index.replace(/^w/, "x")) ||
     !Number.isSafeInteger(limit) || (cmp.val !== undefined && cmp.val !== limit)
   ) return;
   const code = extractMnemonic(branch).replace(".", "");
@@ -139,12 +148,9 @@ export function arm64JumpTable(
     values.set(dst, address);
   }
   const tableAddr = values.get(mem.base), tableBase = values.get(base);
-  if (
-    tableAddr === undefined || tableBase === undefined ||
-    load.refs?.some((ref) =>
-      ref.type?.toUpperCase() === "DATA" && ref.addr !== tableAddr
-    )
-  ) return;
+  // An indexed load's DATA xref may describe one effective address.
+  // The register definitions establish the base independently.
+  if (tableAddr === undefined || tableBase === undefined) return;
   const { count, defaultAddr, selector, guard } = bound;
   const width = signed ? 4 : 1;
   const hex = source.readHex(tableAddr, width * count).trim();

@@ -344,3 +344,56 @@ for (const mode of ["missingAdd", "truncated", "unaligned", "big"]) {
     mode === "big" ? sw?.cases[2].jump === 0x2f8 : !sw,
   );
 }
+
+// A raw switchop must agree with the decoded bound, selector, bytes and
+// every destination. The input labels need not be sorted.
+for (
+  const mode of [
+    "ok",
+    "cleared",
+    "highBits",
+    "count",
+    "short",
+    "target",
+    "duplicate",
+    "width",
+    "default",
+  ]
+) {
+  const cfg = structuredClone(arm64Cfg);
+  const [guard, table] = cfg.blocks;
+  if (mode === "cleared" || mode === "highBits") {
+    table.ops[2].refs = [{ type: "DATA", addr: 0x59e }];
+    guard.ops[0].opcode = "cmp w0, 2";
+    if (mode === "cleared") {
+      guard.addr -= 4;
+      guard.ops.unshift({
+        addr: guard.addr,
+        size: 4,
+        opcode: "and w0, w0, 15",
+      });
+    }
+  }
+  table.rawSwitchOp = {
+    addr: 0x120,
+    daddr: 0x500,
+    dsize: mode === "width" ? 4 : 1,
+    amount: mode === "count" ? 2 : 3,
+    defval: mode === "default" ? 0x204 : 0x200,
+    cases: [{ value: 2, jump: 0x300 }, {
+      value: mode === "duplicate" ? 2 : 0,
+      jump: 0x300,
+    }, { value: 1, jump: mode === "target" ? 0x304 : 0x308 }],
+  };
+  const recovered = new SwitchRecoveryPass({
+    readHex: () => mode === "short" ? "0002" : "000200",
+  }).recover(cfg);
+  const info = recovered.blocks.find((b) => b.addr === table.addr)?.switchOp;
+  assert(
+    "check raw switchop " + mode,
+    mode === "ok" || mode === "cleared"
+      ? info?.confidence === "high" &&
+        info.checkedIndex?.selector === (mode === "ok" ? "x0" : "w0")
+      : info?.confidence === "low" && !info.checkedIndex,
+  );
+}
