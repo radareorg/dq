@@ -3612,16 +3612,29 @@ export class Radare2Client implements Radare2Interface {
       selector = this.getStringAt(addr)?.string;
     } else if (/objc_selrefs/i.test(section.name)) {
       const width = this.binaryPointerWidth();
-      const values = this.cmdJson(
-        `pv${width}j 1 @ 0x${addr.toString(16)}`,
-      );
-      const pointer = Number(Array.isArray(values) ? values[0]?.value : NaN);
-      if (Number.isSafeInteger(pointer) && pointer > 0) {
+      if ((addr - section.start) % width || addr + width > section.end) return;
+      const pointer = this.objCPointerAt(addr);
+      if (
+        pointer &&
+        /objc_methname/i.test(this.objCSelectorSectionAt(pointer)?.name ?? "")
+      ) {
         selector = this.getStringAt(pointer)?.string;
       }
     }
     cache.set(addr, selector);
     return selector;
+  }
+
+  /** Chained fixups can still occupy the high bits with bin.relocs.apply off. */
+  private objCPointerAt(addr: number): number | undefined {
+    this.getRelocNameAt(addr);
+    const target = this.cache.binary.rebaseTargets?.get(addr);
+    if (target !== undefined) return target;
+    const values = this.cmdJson(
+      `pv${this.binaryPointerWidth()}j 1 @ 0x${addr.toString(16)}`,
+    );
+    const pointer = Number(Array.isArray(values) ? values[0]?.value : NaN);
+    return isAddress(pointer) ? pointer : undefined;
   }
 
   private objCSelectorSectionAt(
@@ -3775,6 +3788,15 @@ export class Radare2Client implements Radare2Interface {
         // does not sit exactly at the queried offset. A nearby name is not
         // this address's name.
         if (typeof f.addr === "number" && f.addr !== addr) continue;
+        // The flag replaces '$' with '_', making e.g. the selector
+        // "noarg" indistinguishable from the objc_msgSend_noarg runtime.
+        if (
+          /^sym\._?objc_msgSend_/.test(f.name) &&
+          typeof f.realname === "string" && /^_?objc_msgSend\$/.test(f.realname)
+        ) {
+          pick = "sym." + f.realname;
+          break;
+        }
         if (f.name.startsWith("sym.imp.")) {
           pick = f.name;
           break;

@@ -15,11 +15,25 @@ let pointerReads = 0;
 responses.set(
   "iSj",
   JSON.stringify([
-    { name: "14.__DATA.__objc_selrefs", vaddr: 0x1000, vsize: 8 },
+    { name: "14.__DATA.__objc_selrefs", vaddr: 0x1000, vsize: 24 },
     { name: "5.__TEXT.__objc_methname", vaddr: 0x2000, vsize: 0x20 },
   ]),
 );
 responses.set("ij", JSON.stringify({ bin: { bits: 64 } }));
+responses.set(
+  "fdj @ 0x4000",
+  JSON.stringify({
+    name: "sym.objc_msgSend_noarg",
+    realname: "objc_msgSend$noarg",
+  }),
+);
+responses.set(
+  "irj",
+  JSON.stringify([
+    { type: "SET_64", ntype: 0, vaddr: 0x1008, addend: 0x2000 },
+    { type: "SET_64", ntype: 0, vaddr: 0x1010, addend: 0x3000 },
+  ]),
+);
 responses.set("pv8j 1 @ 0x1000", JSON.stringify([{ value: 0x2000 }]));
 responses.set(
   "psj @ 0x2000",
@@ -39,6 +53,19 @@ function assert(name: string, ok: boolean): void {
 }
 
 const client = new Radare2Client();
+assert(
+  "preserve the exact selector stub spelling",
+  client.getNameAt(0x4000) === "sym.objc_msgSend$noarg",
+);
+assert(
+  "chained selector slots use the loader rebase",
+  client.getObjCSelectorAt(0x1008) === "setObject:forKey:",
+);
+assert(
+  "reject unaligned slots and non-method strings",
+  client.getObjCSelectorAt(0x1001) === undefined &&
+    client.getObjCSelectorAt(0x1010) === undefined,
+);
 assert(
   "selector reference dereferences to the method name",
   client.getObjCSelectorAt(0x1000) === "setObject:forKey:",

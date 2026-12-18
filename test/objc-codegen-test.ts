@@ -194,3 +194,16 @@ assert(
   render(new CallExpr(r, "consume", [cfString])) ===
     'consume(@"voltage");',
 );
+
+for (const selector of ["take:with", "take:1:", "take: "]) {
+  const raw = new CallExpr(r, "objc_msgSend", [
+    new VarRefExpr(r, "object"),
+    new ConstExpr(r, selector),
+    new VarRefExpr(r, "first"),
+    new VarRefExpr(r, "second"),
+  ]);
+  assert(
+    "malformed selector stays raw " + selector,
+    render(raw).includes("objc_msgSend"),
+  );
+}

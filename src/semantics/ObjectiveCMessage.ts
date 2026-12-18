@@ -254,9 +254,11 @@ function selectorFromFlag(raw: string): string | undefined {
 }
 
 function validSelector(value: string): string | undefined {
-  const selector = value.trim();
-  return /^[A-Za-z_][A-Za-z0-9_]*(?::[A-Za-z0-9_]*)*$/.test(selector)
-    ? selector
+  // Every keyword (including an anonymous one) ends in a colon.
+  return /^[A-Za-z_][A-Za-z0-9_]*(?::(?:(?:[A-Za-z_][A-Za-z0-9_]*)?:)*)?$/.test(
+      value,
+    )
+    ? value
     : undefined;
 }
 
