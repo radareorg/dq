@@ -2407,20 +2407,21 @@ export class Radare2Client implements Radare2Interface {
         if (cls.attr.includes("struct")) fact.swiftKind = "struct";
         else if (cls.attr.includes("enum")) fact.swiftKind = "enum";
       }
-      // An enum's ordinal tags require one complete, ordered descriptor.
-      // The usual merge by field name can hide a duplicate or missing case.
+      // Combining value descriptors by field name can invent a complete
+      // struct layout or change enum tag order. Only classes bridge to ObjC.
+      const swiftValue = fact.swiftKind !== undefined;
       const swiftEnum = fact.swiftKind === "enum";
-      if (swiftEnum && byName.has(key)) fact.swiftEnumLayoutConflict = true;
+      if (swiftValue && byName.has(key)) fact.swiftLayoutConflict = true;
       const javaClass = cls?.lang === "java" || cls?.lang === "kotlin";
       for (const f of cls?.fields || []) {
-        if (typeof f?.name !== "string" || (f.name === "isa" && !swiftEnum)) {
+        if (typeof f?.name !== "string" || (f.name === "isa" && !swiftValue)) {
           continue;
         }
         let fields = fieldsOf.get(fact);
         if (!fields) fieldsOf.set(fact, fields = new Map());
         const existing = fields.get(f.name);
-        if (swiftEnum && (existing || f.type === "?")) {
-          fact.swiftEnumLayoutConflict = true;
+        if ((swiftValue && existing) || (swiftEnum && f.type === "?")) {
+          fact.swiftLayoutConflict = true;
         }
         const entry: CPlusPlusClassFact["fields"][number] = existing ??
           { name: f.name };
@@ -2438,8 +2439,8 @@ export class Radare2Client implements Radare2Interface {
           entry.offset = entry.offset ?? f.offset;
         }
       }
-      if (swiftEnum && fact.fields.length !== cls.fields?.length) {
-        fact.swiftEnumLayoutConflict = true;
+      if (swiftValue && fact.fields.length !== (cls.fields?.length ?? 0)) {
+        fact.swiftLayoutConflict = true;
       }
       for (const m of cls?.methods || []) {
         if (typeof m?.name !== "string" || typeof m?.addr !== "number") {

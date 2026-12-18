@@ -41,8 +41,8 @@ export interface CPlusPlusClassFact {
   name: string;
   lang?: string;
   swiftKind?: "struct" | "enum";
-  /** Field merging would lose the declaration order of Swift enum tags. */
-  swiftEnumLayoutConflict?: boolean;
+  /** Merged records do not describe one ordered Swift value layout. */
+  swiftLayoutConflict?: boolean;
   fields: Array<{
     name: string;
     type?: string;

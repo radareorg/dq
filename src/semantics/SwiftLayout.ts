@@ -20,6 +20,7 @@ import {
 import type { CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
 import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftParameterParts } from "./SwiftABI.ts";
+import { swiftStructLayout } from "./SwiftDirect.ts";
 
 type Facts = readonly CPlusPlusClassFact[];
 interface Field {
@@ -37,7 +38,7 @@ export function swiftEnumCases(
   const [fact] = matches;
   if (
     matches.length !== 1 || fact.swiftKind !== "enum" ||
-    fact.swiftEnumLayoutConflict ||
+    fact.swiftLayoutConflict ||
     !fact.fields.length || fact.fields.length > 254 ||
     new Set(fact.fields.map((f) => f.name)).size !== fact.fields.length ||
     fact.fields.some((f) =>
@@ -55,9 +56,7 @@ export function swiftDirectFields(
   receiver: boolean,
 ): Field[] | undefined {
   if (!info.owner || info.ownerKind !== "Structure") return;
-  const layout = facts.find((c) =>
-    c.name === info.owner && c.swiftKind === "struct"
-  );
+  const layout = swiftStructLayout(facts, info.owner);
   if (!layout || layout.fields.length < 2 || layout.fields.length > 4) return;
   const parts = swiftParameterParts(info.params, info.abiParams);
   if (

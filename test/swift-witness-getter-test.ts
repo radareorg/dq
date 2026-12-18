@@ -20,7 +20,7 @@ function recover({
   payload = false,
   field = "",
   fieldName = "title",
-  offset = 0,
+  offset = 0 as number | null,
   relocation = "$s10Foundation4UUIDVMa",
 } = {}) {
   const ir = new IRFunction("sym.func.1000", 0x1000);
@@ -71,7 +71,11 @@ function recover({
           ? {
             name,
             swiftKind: "struct",
-            fields: [{ name: fieldName, type: field, offset }],
+            fields: [{
+              name: fieldName,
+              type: field,
+              offset: offset ?? undefined,
+            }],
           }
           : ({
             name,
@@ -230,5 +234,6 @@ if (
 ) throw Error("lost String method " + upper);
 if (
   recover({ ...transform, field: "Swift.Int" }) ||
+  recover({ ...transform, offset: null }) ||
   recover({ ...transform, relocation: "$sSS5countSivg" })
 ) throw Error("missing type agreement");

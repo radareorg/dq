@@ -2,7 +2,31 @@
 
 export {};
 
+const pair = [
+  { name: "isa", type: "Swift.Int", offset: 0 },
+  { name: "y", type: "Swift.Int", offset: 8 },
+];
+function record(name: string, addr: number, fields = pair) {
+  return {
+    classname: "Cases." + name,
+    lang: "swift",
+    attr: ["struct"],
+    fields,
+    methods: [{ name: "read()", addr }],
+  };
+}
+
 const classes = [
+  record("Pair", 0x3000),
+  record("RepeatedField", 0x3100, [...pair, pair[0]]),
+  record("First", 0x3200, [{ ...pair[0], offset: 8 }, pair[1]]),
+  record("First", 0x3200),
+  record("Last", 0x3300),
+  record("Last", 0x3300, [{ ...pair[0], offset: 8 }, pair[1]]),
+  record("Partial", 0x3400, [pair[0]]),
+  record("Partial", 0x3400, [pair[1]]),
+  record("Left", 0x3500),
+  record("Right", 0x3500, [{ ...pair[0], name: "right" }, pair[1]]),
   ...[
     ["Valid", "isa", "last"],
     ["Repeated", "first", "first"],
@@ -68,6 +92,7 @@ const classes = [
 
 const { Radare2Client } = await import("../src/r2/Radare2Client.ts");
 const { swiftEnumCases } = await import("../src/semantics/SwiftLayout.ts");
+const { swiftDirectValue } = await import("../src/semantics/SwiftDirect.ts");
 const { Structurer } = await import("../src/analysis/Structurer.ts");
 const { CCodeGenerator } = await import("../src/codegen/CCodeGenerator.ts");
 const {
@@ -188,6 +213,24 @@ assert(
 assert(
   "unmatched offsets remain memory accesses",
   !recoverField(0x1000, 8).includes("self."),
+);
+assert(
+  "verified struct layout preserves a Swift field named isa",
+  swiftDirectValue("Pair", "Cases", facts)?.fields[0].name === "isa" &&
+    recoverField(0x3000, 0).includes("return self.isa;"),
+);
+for (
+  const [i, name] of ["RepeatedField", "First", "Last", "Partial"].entries()
+) {
+  assert(
+    "decline merged struct layout " + name,
+    !swiftDirectValue(name, "Cases", facts) &&
+      !recoverField(0x3100 + i * 0x100, 8).includes("self."),
+  );
+}
+assert(
+  "a shared implementation does not select the first receiver",
+  !recoverField(0x3500, 0).includes("self."),
 );
 
 console.log("swift-metadata: all assertions passed");

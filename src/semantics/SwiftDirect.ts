@@ -1,6 +1,18 @@
 import type { FunctionConvention } from "../r2/RadareInterface.ts";
 import type { CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
 
+export function swiftStructLayout(
+  facts: readonly CPlusPlusClassFact[],
+  name: string,
+): CPlusPlusClassFact | undefined {
+  const matches = facts.filter((f) => f.name === name);
+  const [fact] = matches;
+  if (
+    matches.length === 1 && fact.swiftKind === "struct" &&
+    !fact.swiftLayoutConflict
+  ) return fact;
+}
+
 export interface SwiftDirectValue {
   type: string;
   payload: string;
@@ -32,9 +44,9 @@ export function swiftDirectValue(
     parts.push({ type: payload });
   } else {
     if (!module || !/^[A-Za-z_]\w*$/.test(payload)) return;
-    const matches = facts.filter((f) => f.name === module + "." + payload);
-    if (matches.length !== 1 || matches[0].swiftKind !== "struct") return;
-    for (const [i, field] of matches[0].fields.entries()) {
+    const layout = swiftStructLayout(facts, module + "." + payload);
+    if (!layout) return;
+    for (const [i, field] of layout.fields.entries()) {
       const name = field.name, t = field.type?.replace(/^Swift\./, "");
       if (
         field.offset !== i * 8 || !t || !scalar.test(t) ||

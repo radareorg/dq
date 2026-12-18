@@ -28,7 +28,7 @@ function records(
   const [fact] = found;
   if (
     found.length !== 1 || fact.swiftKind !== "enum" ||
-    fact.swiftEnumLayoutConflict
+    fact.swiftLayoutConflict
   ) return;
   const fields = fact.fields;
   const base = fields[0]?.swiftRecord;

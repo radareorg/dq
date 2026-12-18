@@ -1326,9 +1326,11 @@ export class Structurer {
     // Prefer an explicit method-address match; Swift closures/methods are not
     // in the class method list, so fall back to the enclosing type parsed from
     // the mangled name (PasswordCheck.ContentView.body... -> ContentView).
-    let cls = facts.find((c: any) =>
+    const owners = facts.filter((c: any) =>
       c.methods?.some((m: any) => m.addr === addr)
     );
+    if (owners.length > 1) return undefined;
+    let [cls] = owners;
     if (!cls) {
       const typeName = swiftTypeNameFromMangled(
         (this.r2 as any)?.getMangledName?.(addr),
@@ -1337,7 +1339,7 @@ export class Structurer {
         cls = facts.find((c: any) => (c.classname || c.name) === typeName);
       }
     }
-    if (!cls?.fields) return undefined;
+    if (!cls?.fields || cls.swiftLayoutConflict) return undefined;
     const fields = cls.fields
       .filter((f: any) =>
         typeof f.name === "string" && Number.isSafeInteger(f.offset) &&

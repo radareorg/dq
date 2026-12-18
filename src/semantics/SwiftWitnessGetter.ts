@@ -13,6 +13,7 @@ import type {
 } from "../r2/RadareInterface.ts";
 import { swiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftEnumCases } from "./SwiftLayout.ts";
+import { swiftStructLayout } from "./SwiftDirect.ts";
 import { swiftEnumGetterBody, swiftEnumReturns } from "./SwiftEnumGetter.ts";
 import { swiftLiteralGetterValues } from "./SwiftLiteralGetter.ts";
 import { swiftValueWitnessField } from "./SwiftRuntime.ts";
@@ -173,11 +174,11 @@ function stringCallGetter(
     method.wrappers.length || method.result !== "String" || !name ||
     !/^[a-zA-Z_]\w*$/.test(name)
   ) return;
-  const fact = r2.getClassFacts?.().find((f) => f.name === owner);
+  const fact = swiftStructLayout(r2.getClassFacts?.() ?? [], owner);
   const field = fact?.fields[0];
   if (
-    fact?.swiftKind !== "struct" || field?.type !== "Swift.String" ||
-    (field.offset ?? 0) !== 0 || !/^[a-zA-Z_]\w*$/.test(field.name) ||
+    field?.type !== "Swift.String" || field.offset !== 0 ||
+    !/^[a-zA-Z_]\w*$/.test(field.name) ||
     field.name === member
   ) return;
   const range = fn.addrRange;
@@ -388,9 +389,7 @@ export function recoverSwiftWitnessGetter(
   // A single reflected struct can name a verified copy directly. Emitting
   // self.id inside id would recurse when the protocol uses a stored property.
   const layout = witnesses.length === 1 && source === type && type !== "Self"
-    ? r2.getClassFacts?.().find((f) =>
-      f.name === owner && f.swiftKind === "struct"
-    )
+    ? swiftStructLayout(r2.getClassFacts?.() ?? [], owner)
     : undefined;
   const field = layout?.fields[0];
   const direct = field?.offset === 0 && field.type === "Swift." + type &&
