@@ -1,6 +1,11 @@
 // src/arch/ArchUtils.ts
 // Centralize architecture-specific heuristics (register names, sizes, arg lists, aliases).
 import type { IRInstruction } from "../ir/IR.ts";
+import type { FunctionConvention } from "../r2/RadareInterface.ts";
+import {
+  readRegisterProfile,
+  type RegisterProfile,
+} from "./RegisterProfile.ts";
 
 export const FRAME_ALIASES: Record<string, string[]> = {
   fp: ["x29", "fp"],
@@ -109,32 +114,32 @@ for (const [wide, narrow] of [...X86_WIDTH_ALIASES]) {
  */
 export const MIN_MAPPED_ADDR = 0x10000;
 
+type RegisterGroup = ReadonlySet<string>;
+// The shared group is the identity. Unknown names have no physical ID.
+type RegisterKey = RegisterGroup | string;
+
+interface FunctionRoles {
+  readonly args: readonly string[];
+  readonly argumentSlots: ReadonlyMap<RegisterKey, number>;
+  readonly results: ReadonlyMap<number, string>;
+  readonly floating: ReadonlyMap<number, string>;
+  readonly self?: string;
+  readonly error?: string;
+  readonly aliases: ReadonlyMap<string, RegisterGroup>;
+  readonly canonical: ReadonlyMap<string, string>;
+}
+
 export class ArchModel {
-  private argRegs: string[] = [];
-  private returnRegs = new Set<string>();
-  private returnRegsByIndex = new Map<number, string>();
-  private floatingReturnRegsByIndex = new Map<number, string>();
-  private primaryReturnRegs = new Set<string>();
-  private stackRegs = new Set<string>();
-  private baseRegs = new Set<string>();
-  private pcRegs = new Set<string>();
-  private linkRegs = new Set<string>();
-  private flagRegs = new Set<string>();
-  private zeroRegs = new Set<string>();
-  private aliasGroups = new Map<string, Set<string>>();
-  private canonicalByAlias = new Map<string, string>();
-  private registerSizes = new Map<string, number>();
-  private temporaryRegisters = new Map<string, number>();
-  private registerRanges = new Map<string, {
-    start: number;
-    end: number;
-    bank: string;
-  }>();
-  private registerOverlaps = new Map<string, string[]>();
-  private selfReg: string | undefined;
-  private defaultPreserved?: readonly string[];
-  private hasRegisterProfile = false;
-  private diagnostics: string[] = [];
+  private roles: FunctionRoles;
+  private temporaryRegisters: ReadonlyMap<string, number> = new Map();
+
+  constructor(
+    private readonly profile: RegisterProfile = readRegisterProfile(),
+    private readonly defaultPreserved?: readonly string[],
+    roles?: FunctionRoles,
+  ) {
+    this.roles = roles ?? this.resolveRoles();
+  }
 
   static fromRadare2(r2?: unknown): ArchModel {
     try {
@@ -145,179 +150,18 @@ export class ArchModel {
       return adapter?.createArchModel?.() ??
         ArchModel.fromRegisterProfile(adapter?.getRegisterProfile?.());
     } catch (_e) {
-      return ArchModel.unknown("missing register profile");
+      return ArchModel.fromRegisterProfile();
     }
   }
 
-  static fromRegisterProfile(profile?: any): ArchModel {
-    const model = new ArchModel();
-    if (!profile || typeof profile !== "object") {
-      return ArchModel.unknown("missing register profile");
-    }
-    model.hasRegisterProfile = true;
-
-    const aliases = Array.isArray(profile.alias_info) ? profile.alias_info : [];
-    const args: Array<{ idx: number; reg: string }> = [];
-    for (const entry of aliases) {
-      const role = String(entry?.role_str || "");
-      const reg = typeof entry?.reg === "string" ? entry.reg : undefined;
-      if (!reg) continue;
-      const arg = role.match(/^A(\d+)$/);
-      if (arg) {
-        args.push({ idx: Number(arg[1]), reg });
-        continue;
-      }
-      const result = role.match(/^R(\d+)$/);
-      if (result) {
-        model.returnRegs.add(reg);
-        const index = Number(result[1]);
-        model.returnRegsByIndex.set(index, reg);
-        if (index === 0) model.primaryReturnRegs.add(reg);
-      } else {
-        const floatingResult = role.match(/^F(\d+)$/);
-        if (floatingResult) {
-          model.floatingReturnRegsByIndex.set(Number(floatingResult[1]), reg);
-        } else if (role === "SP") model.stackRegs.add(reg);
-        else if (role === "BP") model.baseRegs.add(reg);
-        else if (role === "PC") model.pcRegs.add(reg);
-        else if (role === "LR" || role === "RA") model.linkRegs.add(reg);
-      }
-    }
-    model.argRegs = args.sort((a, b) => a.idx - b.idx).map((a) => a.reg);
-
-    const regs = Array.isArray(profile.reg_info) ? profile.reg_info : [];
-    for (const reg of regs) {
-      if (
-        typeof reg?.name === "string" &&
-        String(reg?.type_str || "") === "flg"
-      ) {
-        model.flagRegs.add(reg.name);
-      }
-      const names = new Set<string>();
-      if (typeof reg?.name === "string") {
-        names.add(reg.name);
-        // r2 register profiles use offset -1 for hardwired zero storage.
-        if (reg.offset === -1) model.zeroRegs.add(reg.name);
-        if (typeof reg?.size === "number") {
-          model.registerSizes.set(reg.name, reg.size);
-        }
-        if (
-          Number.isSafeInteger(reg.offset) && reg.offset >= 0 &&
-          Number.isSafeInteger(reg.size) && reg.size > 0 &&
-          Number.isSafeInteger(reg.offset + reg.size)
-        ) {
-          model.registerRanges.set(reg.name, {
-            start: reg.offset,
-            end: reg.offset + reg.size,
-            bank: String(reg.type_str ?? reg.type ?? ""),
-          });
-        }
-      }
-      if (typeof reg?.parent === "string") names.add(reg.parent);
-      if (Array.isArray(reg?.aliases)) {
-        for (const alias of reg.aliases) {
-          if (typeof alias === "string") names.add(alias);
-        }
-      }
-      model.addAliasGroup(names);
-      if (typeof reg?.name === "string") {
-        const canonical = typeof reg?.parent === "string"
-          ? reg.parent
-          : reg.name;
-        for (const name of names) model.canonicalByAlias.set(name, canonical);
-      }
-    }
-
-    // Registers that share a profile offset are views of the same storage
-    // (e.g. arm64 w8/x8, x86 eax/rax); group them as aliases.
-    const byOffset = new Map<string, Array<{ name: string; size: number }>>();
-    for (const reg of regs) {
-      if (typeof reg?.name !== "string" || typeof reg?.offset !== "number") {
-        continue;
-      }
-      const key = `${String(reg?.type_str ?? reg?.type ?? "")}:${reg.offset}`;
-      const group = byOffset.get(key) || [];
-      group.push({ name: reg.name, size: Number(reg?.size) || 0 });
-      byOffset.set(key, group);
-    }
-    for (const group of byOffset.values()) {
-      if (group.length < 2) continue;
-      model.addAliasGroup(new Set(group.map((reg) => reg.name)));
-      const widest = group.reduce((a, b) => (b.size > a.size ? b : a)).name;
-      for (const reg of group) {
-        const current = model.canonicalByAlias.get(reg.name);
-        if (current === undefined || current === reg.name) {
-          model.canonicalByAlias.set(reg.name, widest);
-        }
-      }
-    }
-
-    for (const reg of [...model.argRegs, ...model.returnRegs]) {
-      const alt = ArchModel.fallbackAltWidthReg(reg);
-      if (alt) {
-        model.addAliasGroup(new Set([reg, alt]));
-        model.canonicalByAlias.set(alt, model.canonicalRegister(reg) ?? reg);
-      }
-    }
-
-    model.initRegisterOverlaps();
-    return model;
+  static fromRegisterProfile(profile?: unknown): ArchModel {
+    return new ArchModel(readRegisterProfile(profile));
   }
 
-  /** Reuse physical register facts with independent calling-convention state. */
+  /** Both sets of facts are immutable. Replacing local roles leaves siblings intact. */
   copy(defaultPreserved = this.defaultPreserved): ArchModel {
-    const model = Object.assign(new ArchModel(), this);
-    model.defaultPreserved = defaultPreserved;
-    model.argRegs = [...this.argRegs];
-    model.returnRegs = new Set(this.returnRegs);
-    model.returnRegsByIndex = new Map(this.returnRegsByIndex);
-    model.primaryReturnRegs = new Set(this.primaryReturnRegs);
-    // Applying a convention replaces alias groups rather than editing them.
-    model.aliasGroups = new Map(this.aliasGroups);
-    model.canonicalByAlias = new Map(this.canonicalByAlias);
-    return model;
-  }
-
-  /** Index physical overlaps once; calling-convention aliases remain separate. */
-  private initRegisterOverlaps(): void {
-    const ranges = [...this.registerRanges].map(([name, range], order) => ({
-      name,
-      ...range,
-      order,
-      overlaps: [] as number[],
-    }));
-    const byBank = new Map<string, typeof ranges>();
-    for (const range of ranges) {
-      const bank = byBank.get(range.bank) ?? [];
-      bank.push(range);
-      byBank.set(range.bank, bank);
-    }
-    for (const bank of byBank.values()) {
-      bank.sort((left, right) => left.start - right.start);
-      for (let i = 0; i < bank.length; i++) {
-        const range = bank[i];
-        for (let j = i + 1; j < bank.length; j++) {
-          const other = bank[j];
-          if (other.start >= range.end) break;
-          range.overlaps.push(other.order);
-          other.overlaps.push(range.order);
-        }
-      }
-    }
-    for (const range of ranges) {
-      // Preserve profile order independently of the sorted interval search.
-      this.registerOverlaps.set(
-        range.name,
-        range.overlaps.sort((left, right) => left - right).map((order) =>
-          ranges[order].name
-        ),
-      );
-    }
-  }
-
-  private static unknown(reason: string): ArchModel {
-    const model = new ArchModel();
-    model.diagnostics.push(`${reason}; argument registers disabled`);
+    const model = new ArchModel(this.profile, defaultPreserved, this.roles);
+    model.temporaryRegisters = this.temporaryRegisters;
     return model;
   }
 
@@ -357,87 +201,132 @@ export class ArchModel {
     return /^([wx]\d+|r\d+d?|[er]?[abcd]x|[er]?[sd]i|[er]?[sb]p)$/.test(name);
   }
 
-  /**
-   * Override the argument/return registers with a function's actual
-   * calling convention (afcrj). The drpj A0..A7 aliases describe only the
-   * DEFAULT convention; per-function conventions differ.
-   */
+  /** Derive roles from profile defaults, never from a previous function. */
+  forFunction(cc?: FunctionConvention | null, dynamic = false): ArchModel {
+    return new ArchModel(
+      this.profile,
+      this.defaultPreserved,
+      this.resolveRoles(cc, dynamic),
+    );
+  }
+
+  private resolveRoles(
+    cc?: FunctionConvention | null,
+    dynamic = false,
+  ): FunctionRoles {
+    const profile = this.profile;
+    const args = [
+      ...(cc && (cc.args.length || dynamic || this.stackArguments(profile.args))
+        ? cc.args
+        : profile.args),
+    ];
+    const results = cc?.rets?.length
+      ? new Map(cc.rets.map((reg, i) => [i, reg]))
+      : new Map(profile.results);
+    if (cc?.ret) results.set(0, cc.ret);
+    const aliases = new Map<string, RegisterGroup>();
+    const canonical = new Map<string, string>();
+    // Supply absent width aliases locally. Never merge disjoint profile views.
+    const registers = [...args, ...results.values(), cc?.self, cc?.error];
+    for (const reg of registers) {
+      if (!reg) continue;
+      const alt = ArchModel.fallbackAltWidthReg(reg);
+      if (
+        !alt || profile.aliasGroups.has(alt) && profile.aliasGroups.has(reg)
+      ) continue;
+      const names = new Set([
+        reg,
+        alt,
+        ...profile.aliasGroups.get(reg) ?? [],
+        ...profile.aliasGroups.get(alt) ?? [],
+      ]);
+      for (const name of names) aliases.set(name, names);
+      canonical.set(
+        alt,
+        profile.canonicalByAlias.get(reg) ?? this.preferredAlias(reg),
+      );
+    }
+    // Resolve each spelling to its first ABI slot once, including a receiver
+    // already carried by an ordinary argument register.
+    const argumentSlots = new Map<RegisterKey, number>();
+    for (const [i, name] of args.entries()) {
+      const key = this.group(name, aliases) ?? name;
+      if (!argumentSlots.has(key)) argumentSlots.set(key, i);
+    }
+    if (cc?.self) {
+      const key = this.group(cc.self, aliases) ?? cc.self;
+      if (!argumentSlots.has(key)) {
+        argumentSlots.set(key, args.length);
+        args.push(cc.self);
+      }
+    }
+    return {
+      args,
+      argumentSlots,
+      results,
+      floating: profile.floating,
+      self: cc?.self,
+      error: cc?.error,
+      aliases,
+      canonical,
+    };
+  }
+
+  /** Compatibility for clients configuring an already constructed model. */
   applyCallingConvention(
     args: string[],
     ret?: string,
     self?: string,
     rets?: readonly string[],
   ): void {
-    if (args.length > 0) {
-      this.argRegs = [...args];
-    }
-    if (ret) {
-      this.returnRegs.add(ret);
-      this.returnRegsByIndex.set(0, ret);
-      this.primaryReturnRegs.clear();
-      this.primaryReturnRegs.add(ret);
-    }
-    if (rets?.length) {
-      this.returnRegsByIndex.clear();
-      rets.forEach((register, index) => {
-        this.returnRegsByIndex.set(index, register);
-        this.returnRegs.add(register);
-      });
-    }
-    // Swift methods receive self in a dedicated register (x20) beyond
-    // the plain argument registers; append so argument recovery sees it.
-    this.selfReg = self;
-    if (self && !this.argRegs.includes(self)) {
-      this.argRegs.push(self);
-    }
-    for (
-      const reg of [...args, ...(self ? [self] : []), ...(ret ? [ret] : [])]
-    ) {
-      const alt = ArchModel.fallbackAltWidthReg(reg);
-      if (alt) {
-        this.addAliasGroup(new Set([reg, alt]));
-        this.canonicalByAlias.set(alt, this.canonicalRegister(reg) ?? reg);
-      }
-    }
+    this.roles = this.resolveRoles({
+      args: args.length ? args : this.getArgumentRegisters(),
+      ret,
+      self,
+      rets: rets && [...rets],
+    }, true);
   }
 
-  /**
-   * The resolved calling convention passes NO arguments in registers (x86
-   * cdecl/stdcall). Register-profile A-slot defaults would otherwise make
-   * argument recovery scan general-purpose registers that only carry
-   * temporaries.
-   */
   clearArgumentRegisters(): void {
-    this.argRegs = [];
+    this.roles = { ...this.roles, args: [], argumentSlots: new Map() };
   }
 
-  /** Register carrying `self` in the current calling convention. */
   selfRegisterName(): string | undefined {
-    return this.selfReg;
+    return this.roles.self;
+  }
+  errorRegisterName(): string | undefined {
+    return this.roles.error;
+  }
+
+  private group(
+    name: string,
+    aliases = this.roles.aliases,
+  ): RegisterGroup | undefined {
+    return aliases.get(name) ?? this.profile.aliasGroups.get(name);
   }
 
   canonicalRegister(name: string | undefined): string | undefined {
     if (!name) return undefined;
-    return this.canonicalByAlias.get(name) || this.preferredAlias(name);
+    return this.roles.canonical.get(name) ??
+      this.profile.canonicalByAlias.get(name) ?? this.preferredAlias(name);
   }
 
   getArgumentRegisters(): string[] {
-    return [...this.argRegs];
+    return [...this.roles.args];
   }
 
   getDiagnostics(): string[] {
-    return [...this.diagnostics];
+    return this.profile.known
+      ? []
+      : ["missing register profile; argument registers disabled"];
   }
 
   hasArgumentRegisterFacts(): boolean {
-    return this.argRegs.length > 0;
+    return this.roles.args.length > 0;
   }
 
   argumentIndex(regName: string): number {
-    for (let i = 0; i < this.argRegs.length; i++) {
-      if (this.sameRegister(this.argRegs[i], regName)) return i;
-    }
-    return -1;
+    return this.roles.argumentSlots.get(this.group(regName) ?? regName) ?? -1;
   }
 
   /**
@@ -446,26 +335,32 @@ export class ArchModel {
    * and the model does not know the OS, so arm64 stays conservative.
    */
   passesVarargsInRegisters(): boolean {
-    return this.argRegs[0] === "rdi" || this.argRegs[0] === "rcx";
+    return this.roles.args[0] === "rdi" || this.roles.args[0] === "rcx";
   }
 
   usesStackArguments(): boolean {
-    if (!this.hasRegisterProfile) return false;
+    return this.stackArguments(this.roles.args);
+  }
+
+  private stackArguments(args: readonly string[]): boolean {
+    if (!this.profile.known) return false;
     // An empty A-register bank is not enough to imply a native stack ABI.
     // Register VMs such as Hermes expose parameters through bytecode
     // operations (LoadParam) and may have only a PC role in drpj. Requiring an
     // actual stack pointer retains the intended x86 cdecl classification
     // without enabling native stack-temporary rewriting for VM registers.
-    if (this.argRegs.length === 0) return this.stackRegs.size > 0;
-    const firstArg = this.argRegs[0];
+    if (args.length === 0) return this.profile.stackRegs.size > 0;
+    const firstArg = args[0];
     return /^e[a-z]+$/i.test(firstArg) || this.isM68k() && firstArg === "^-";
   }
 
   sameRegister(a: string | undefined, b: string | undefined): boolean {
     if (!a || !b) return false;
     if (a === b) return true;
-    const aliases = this.aliasGroups.get(a);
-    return aliases ? aliases.has(b) : ArchModel.fallbackAltWidthReg(a) === b;
+    const group = this.group(a);
+    return group
+      ? group === this.group(b)
+      : ArchModel.fallbackAltWidthReg(a) === b;
   }
 
   /**
@@ -491,7 +386,7 @@ export class ArchModel {
   }
 
   aliasesOf(regName: string): Set<string> {
-    const known = this.aliasGroups.get(regName);
+    const known = this.group(regName);
     if (known) return new Set(known);
     const out = new Set([regName]);
     const alt = ArchModel.fallbackAltWidthReg(regName);
@@ -502,7 +397,7 @@ export class ArchModel {
   /** Storage overlap does not imply equivalent views (for example AL/AH). */
   overlappingRegisters(regName: string): Set<string> {
     const overlaps = this.aliasesOf(regName);
-    for (const name of this.registerOverlaps.get(regName) ?? []) {
+    for (const name of this.profile.registerOverlaps.get(regName) ?? []) {
       overlaps.add(name);
     }
     return overlaps;
@@ -510,8 +405,8 @@ export class ArchModel {
 
   /** Bit position of a contained register view, from the native profile. */
   registerBitOffset(view: string, container: string): number | undefined {
-    const inner = this.registerRanges.get(view);
-    const outer = this.registerRanges.get(container);
+    const inner = this.profile.registerRanges.get(view);
+    const outer = this.profile.registerRanges.get(container);
     return inner && outer && inner.bank === outer.bank &&
         inner.start >= outer.start && inner.end <= outer.end
       ? inner.start - outer.start
@@ -529,8 +424,8 @@ export class ArchModel {
     if (this.isStm8Temporary(name)) return true;
     // The lifter's swap temporary (x86 `xchg`) behaves like a scratch GPR.
     if (name === "swap") return true;
-    if (this.hasRegisterProfile) {
-      return this.registerSizes.has(name) || this.aliasGroups.has(name);
+    if (this.profile.known) {
+      return this.profile.registerSizes.has(name) || !!this.group(name);
     }
     return ArchModel.fallbackIsRegisterName(name);
   }
@@ -575,7 +470,7 @@ export class ArchModel {
     // AAPCS32 and the common SysV x86-64 preserved GPRs. Frame pointers are
     // excluded because they are structural stack bases, not value carriers.
     const arm32 = canonical.match(/^r(\d+)$/);
-    if (arm32 && this.registerSizes.get(canonical) !== 64) {
+    if (arm32 && this.profile.registerSizes.get(canonical) !== 64) {
       const index = Number(arm32[1]);
       return index >= 4 && index <= 11;
     }
@@ -594,7 +489,7 @@ export class ArchModel {
     if (this.isStm8Temporary(name)) {
       return Number(/(?:lhs|rhs|result)(8|16|32)_/.exec(name)?.[1] ?? 8);
     }
-    return this.registerSizes.get(name) ??
+    return this.profile.registerSizes.get(name) ??
       ArchModel.fallbackRegisterSize(name);
   }
 
@@ -603,51 +498,53 @@ export class ArchModel {
       /^(?:[zncv]|(?:lhs|rhs|result)(?:8|16|32)_[0-9a-f]+)$/.test(
         name.slice(5),
       ) &&
-      this.registerSizes.get("a") === 8 &&
-      this.registerSizes.get("x") === 16 && this.registerSizes.has("xh") &&
-      this.registerSizes.has("cc");
+      this.profile.registerSizes.get("a") === 8 &&
+      this.profile.registerSizes.get("x") === 16 &&
+      this.profile.registerSizes.has("xh") &&
+      this.profile.registerSizes.has("cc");
   }
 
   /** BPF's register roles distinguish it from ARM's numbered registers. */
   isBpf(): boolean {
-    return this.hasRegisterProfile && this.stackRegs.has("r10") &&
-      this.primaryReturnRegs.has("r0") && this.argRegs[0] === "r1";
+    return this.profile.known && this.profile.stackRegs.has("r10") &&
+      this.profile.results.get(0) === "r0" && this.profile.args[0] === "r1";
   }
 
   isM68k(): boolean {
-    return this.stackRegs.has("a7") && this.programCounterName() === "pc" &&
-      this.registerSizes.get("d0") === 32 &&
-      this.registerSizes.get("d7") === 32 &&
-      this.registerSizes.get("a6") === 32;
+    return this.profile.stackRegs.has("a7") &&
+      this.programCounterName() === "pc" &&
+      this.profile.registerSizes.get("d0") === 32 &&
+      this.profile.registerSizes.get("d7") === 32 &&
+      this.profile.registerSizes.get("a6") === 32;
   }
 
   getRegisterSizes(): Map<string, number> {
-    return new Map(this.registerSizes);
+    return new Map(this.profile.registerSizes);
   }
 
   /** Register bank supplied by the profile; absent means its kind is unknown. */
   registerBank(name: string): string | undefined {
-    return this.registerRanges.get(name)?.bank || undefined;
+    return this.profile.registerRanges.get(name)?.bank || undefined;
   }
 
   stackBaseNames(): string[] {
-    if (this.stackRegs.size === 0 && this.baseRegs.size === 0) {
+    if (this.profile.stackRegs.size === 0 && this.profile.baseRegs.size === 0) {
       return Array.from(STACK_BASES);
     }
     const out = new Set<string>();
-    for (const reg of [...this.stackRegs, ...this.baseRegs]) {
+    for (const reg of [...this.profile.stackRegs, ...this.profile.baseRegs]) {
       for (const alias of this.aliasesOf(reg)) out.add(alias);
     }
     return Array.from(out);
   }
 
   returnRegisterAliases(): string[] {
-    if (this.returnRegs.size === 0) {
-      if (this.hasRegisterProfile) return [];
+    if (this.roles.results.size === 0) {
+      if (this.profile.known) return [];
       return ["x0", "w0", "r0", "eax", "rax"];
     }
     const out = new Set<string>();
-    for (const reg of this.returnRegs) {
+    for (const reg of this.roles.results.values()) {
       for (const alias of this.aliasesOf(reg)) out.add(alias);
     }
     return Array.from(out);
@@ -657,7 +554,7 @@ export class ArchModel {
   returnValueRegisters(): string[] {
     const out: string[] = [];
     for (let index = 0;; index++) {
-      const register = this.returnRegsByIndex.get(index);
+      const register = this.roles.results.get(index);
       if (!register) break;
       out.push(register);
     }
@@ -666,15 +563,9 @@ export class ArchModel {
 
   /** Aliases of the scalar/first return register (`R0`). */
   primaryReturnRegisterAliases(): string[] {
-    if (this.primaryReturnRegs.size === 0) {
-      if (this.hasRegisterProfile) return [];
-      return ["x0", "w0", "r0", "eax", "rax"];
-    }
-    const out = new Set<string>();
-    for (const reg of this.primaryReturnRegs) {
-      for (const alias of this.aliasesOf(reg)) out.add(alias);
-    }
-    return Array.from(out);
+    const primary = this.roles.results.get(0);
+    if (primary) return [...this.aliasesOf(primary)];
+    return this.profile.known ? [] : this.returnRegisterAliases();
   }
 
   /**
@@ -703,7 +594,7 @@ export class ArchModel {
       ? 64
       : undefined;
     if (floatingBits !== undefined) {
-      const floating = this.floatingReturnRegsByIndex.get(0);
+      const floating = this.roles.floating.get(0);
       if (floating) {
         const widthAlias = Array.from(this.aliasesOf(floating)).find((alias) =>
           this.registerBitWidth(alias) === floatingBits
@@ -712,14 +603,12 @@ export class ArchModel {
       }
     }
 
-    return this.returnRegsByIndex.get(0) ??
-      this.primaryReturnRegs.values().next().value ??
-      "x0";
+    return this.roles.results.get(0) ?? "x0";
   }
 
   /** Exact-width spellings that can read a call result stored in `register`. */
   returnStorageAliases(register: string): string[] {
-    const floating = this.floatingReturnRegsByIndex.get(0);
+    const floating = this.roles.floating.get(0);
     if (!floating || !this.sameRegister(floating, register)) {
       return Array.from(this.aliasesOf(register));
     }
@@ -731,21 +620,18 @@ export class ArchModel {
 
   isPrimaryReturnRegister(name: string | undefined): boolean {
     if (!name) return false;
-    if (this.primaryReturnRegs.size === 0) {
-      return !this.hasRegisterProfile && isReturnReg(name);
-    }
-    for (const reg of this.primaryReturnRegs) {
-      if (this.sameRegister(reg, name)) return true;
-    }
-    return false;
+    const primary = this.roles.results.get(0);
+    return primary
+      ? this.sameRegister(primary, name)
+      : !this.profile.known && isReturnReg(name);
   }
 
   isReturnRegister(name: string | undefined): boolean {
     if (!name) return false;
-    if (this.returnRegs.size === 0) {
-      return !this.hasRegisterProfile && isReturnReg(name);
+    if (this.roles.results.size === 0) {
+      return !this.profile.known && isReturnReg(name);
     }
-    for (const reg of this.returnRegs) {
+    for (const reg of this.roles.results.values()) {
       if (this.sameRegister(reg, name)) return true;
     }
     return false;
@@ -757,8 +643,10 @@ export class ArchModel {
 
   isStackPointer(name: string | undefined): boolean {
     if (!name) return false;
-    if (this.stackRegs.size === 0) return ["sp", "rsp", "esp"].includes(name);
-    for (const reg of this.stackRegs) {
+    if (this.profile.stackRegs.size === 0) {
+      return ["sp", "rsp", "esp"].includes(name);
+    }
+    for (const reg of this.profile.stackRegs) {
       if (this.sameRegister(reg, name)) return true;
     }
     return false;
@@ -766,10 +654,10 @@ export class ArchModel {
 
   isFramePointer(name: string | undefined): boolean {
     if (!name) return false;
-    if (this.baseRegs.size === 0) {
+    if (this.profile.baseRegs.size === 0) {
       return ["fp", "x29", "rbp", "ebp", "bp"].includes(name);
     }
-    for (const reg of this.baseRegs) {
+    for (const reg of this.profile.baseRegs) {
       if (this.sameRegister(reg, name)) return true;
     }
     return false;
@@ -777,8 +665,8 @@ export class ArchModel {
 
   isLinkRegister(name: string | undefined): boolean {
     if (!name) return false;
-    if (this.linkRegs.size === 0) return LINK_REGS.has(name);
-    for (const reg of this.linkRegs) {
+    if (this.profile.linkRegs.size === 0) return LINK_REGS.has(name);
+    for (const reg of this.profile.linkRegs) {
       if (this.sameRegister(reg, name)) return true;
     }
     return false;
@@ -786,13 +674,13 @@ export class ArchModel {
 
   isFlagRegister(name: string | undefined): boolean {
     if (!name) return false;
-    return this.flagRegs.has(name) || isFlagReg(name);
+    return this.profile.flagRegs.has(name) || isFlagReg(name);
   }
 
   isProgramCounter(name: string | undefined): boolean {
     if (!name) return false;
-    if (this.pcRegs.size === 0) return isProgramCounterReg(name);
-    for (const reg of this.pcRegs) {
+    if (this.profile.pcRegs.size === 0) return isProgramCounterReg(name);
+    for (const reg of this.profile.pcRegs) {
       if (this.sameRegister(reg, name)) return true;
     }
     return false;
@@ -800,18 +688,20 @@ export class ArchModel {
 
   /** Profile name of the program counter ("pc" when no profile). */
   programCounterName(): string {
-    const pc = this.pcRegs.values().next().value as string | undefined;
+    const pc = this.profile.pcRegs.values().next().value as string | undefined;
     return pc ?? "pc";
   }
 
   isZeroRegister(name: string | undefined): boolean {
     if (!name) return false;
-    return ZERO_REGS.has(name.toLowerCase()) || this.zeroRegs.has(name);
+    return ZERO_REGS.has(name.toLowerCase()) || this.profile.zeroRegs.has(name);
   }
 
   /** Size in bytes of one stack argument slot (pointer width of SP). */
   stackSlotSize(): number {
-    const sp = this.stackRegs.values().next().value as string | undefined;
+    const sp = this.profile.stackRegs.values().next().value as
+      | string
+      | undefined;
     return this.pointerSizeForRegister(sp ?? "sp");
   }
 
@@ -823,7 +713,9 @@ export class ArchModel {
 
   pointerSizeForRegister(name: string | undefined): number {
     const canonical = this.canonicalRegister(name);
-    const known = canonical ? this.registerSizes.get(canonical) : undefined;
+    const known = canonical
+      ? this.profile.registerSizes.get(canonical)
+      : undefined;
     const bits = known ?? ArchModel.fallbackRegisterSize(name || "");
     return Math.max(1, Math.ceil(bits / 8));
   }
@@ -849,18 +741,6 @@ export class ArchModel {
       esp: "rsp",
     };
     return legacyX86[written.toLowerCase()] === read.toLowerCase();
-  }
-
-  private addAliasGroup(names: Set<string>): void {
-    if (names.size === 0) return;
-    const merged = new Set<string>(names);
-    for (const name of names) {
-      const existing = this.aliasGroups.get(name);
-      if (existing) {
-        for (const alias of existing) merged.add(alias);
-      }
-    }
-    for (const name of merged) this.aliasGroups.set(name, merged);
   }
 
   private preferredAlias(name: string): string {

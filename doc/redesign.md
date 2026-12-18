@@ -2,14 +2,20 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-3. Separate the immutable register profile from each
-function's convention and each call's overrides. Check that lifting,
-analysis and structuring agree on the same roles (§3).
+**Next up** — ABI-3b. Carry each function's resolved roles through analysis
+and structuring and keep its callees' overrides local to their calls (§3).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
 control flow. Every new heuristic should identify the evidence that makes it
 valid across targets.
+
+Prefer typed operations, numeric slots and stable identities in analysis.
+Decode names and textual metadata at the boundary that understands them.
+Keep spellings for display, diagnostics and lookups when the input only
+provides a name. Never infer identity from rendered text. Choose the
+relation explicitly. Two register views can share storage yet differ in
+width, and a partial overlap does not make them interchangeable.
 
 Keep the ESIL → IR → analysis → structuring → AST → rendering pipeline.
 Move facts to the earliest stage that can establish them and remove the later
@@ -375,6 +381,10 @@ behavior change justifies an update.
 - [ ] **ABI-3** Separate the immutable register profile from function and call
   conventions. Share the same facts across lifting, passes and structuring.
   Cover multiword results, receivers, error registers and call overrides (§3).
+  - [x] **ABI-3a** Index physical registers once and derive independent role
+    assignments. Resolve argument indexes through alias identity.
+  - [ ] **ABI-3b** Carry the resolved roles through the pipeline. Retain
+    instruction-specific storage and isolate callee overrides.
 - [ ] **ABI-4** Derive stack argument offsets, stride and slot count from the
   ABI. Remove the four-byte and six-argument assumptions in `StackArguments` (§2).
 - [ ] **ABI-5** Use profile aliases in `TypePropagator` and explicit or unknown
@@ -578,3 +588,28 @@ save and restore sequence. This stage added 60 net production lines.
 This invalidation can forget unrelated memory values. STORAGE-1 tracks
 selective invalidation based on overlap and aliasing. ABI-4 still owns
 argument layout and stride.
+
+### ABI-3a · Physical register identity and function roles
+
+At `2fe4d15` an argument and a receiver naming different views of the
+same register occupied two slots. Replacing the complete result list
+left the old result registers active in some queries.
+
+[RegisterProfile](../src/arch/RegisterProfile.ts) reads physical facts once.
+It groups register views by bank and numeric bit offset. Explicit aliases
+and equivalent views share one group object. A shifted view can overlap
+the group without sharing its identity. Negative offsets carry no storage
+location. Group identities are local to the profile.
+
+[ArchModel](../src/arch/ArchUtils.ts) shares this read-only index across
+functions. Only the role assignment, missing width aliases and temporary
+registers vary. Argument lookup uses a group-to-slot map and preserves the
+first slot for a repeated alias. A scalar result override keeps secondary
+slots. An explicit list replaces the ordered results and membership
+together. The existing mutating API replaces the local roles for callers
+that still use it.
+
+[Profile tests](../test/arch-model-test.ts) cover renamed roles, distinct
+physical locations, sentinel offsets and alias-equivalent receivers.
+The build, focused type checks and all 248 unit files passed. ABI-3b
+tracks pipeline integration and the full regression run.

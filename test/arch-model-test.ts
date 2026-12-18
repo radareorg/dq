@@ -110,6 +110,72 @@ const conventionProfile = {
     { name: "x6", size: 64, offset: 128, type_str: "gpr" },
   ],
 };
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "A0", reg: "x4" }],
+    reg_info: [
+      { name: "x4", size: 64, offset: 0 },
+      { name: "w4", size: 32, offset: 64 },
+      { name: "zero", size: 32, offset: -1 },
+      { name: "unmapped", size: 32, offset: -1 },
+    ],
+  });
+  assert(
+    "a width spelling cannot merge two declared storage locations",
+    !arch.sameRegister("x4", "w4") && arch.argumentIndex("w4") === -1,
+  );
+  assert(
+    "a sentinel offset cannot merge independent registers",
+    !arch.sameRegister("zero", "unmapped"),
+  );
+  const method = arch.forFunction({
+    args: ["w4"],
+    self: "x4",
+    error: "status",
+  });
+  const sibling = method.forFunction();
+  assert(
+    "function roles always start from the physical profile",
+    method.errorRegisterName() === "status" &&
+      method.argumentIndex("x4") === 1 &&
+      sibling.argumentIndex("x4") === 0 && !sibling.selfRegisterName() &&
+      !sibling.errorRegisterName(),
+  );
+}
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "A0", reg: "first" }, {
+      role_str: "R0",
+      reg: "out",
+    }, { role_str: "R1", reg: "old" }],
+    reg_info: ["first", "out", "old", "new", "tail", "owner", "status"].map(
+      (name, i) => ({
+        name,
+        size: 64,
+        offset: i * 64,
+        aliases: [name + "_lo"],
+      }),
+    ),
+  });
+  const local = arch.copy();
+  local.applyCallingConvention(["owner_lo"], "new", "owner", ["new", "tail"]);
+  assert(
+    "one receiver slot even when its spelling differs",
+    local.getArgumentRegisters().length === 1 &&
+      local.argumentIndex("owner") === 0,
+  );
+  assert(
+    "an explicit result list replaces the old result identities",
+    local.isPrimaryReturnRegister("new_lo") &&
+      local.isReturnRegister("tail_lo") &&
+      !local.isReturnRegister("out") && !local.isReturnRegister("old"),
+  );
+  assert(
+    "a sibling keeps default argument and result slots",
+    arch.argumentIndex("first_lo") === 0 && arch.isReturnRegister("old_lo") &&
+      !arch.isReturnRegister("tail"),
+  );
+}
 const baseViews = ArchModel.fromRegisterProfile(conventionProfile);
 const conventionViews = baseViews.copy();
 assert(
