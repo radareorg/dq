@@ -67,8 +67,8 @@ export function traceSwiftBox(
 ) {
   const packed = layout.boxMode === "packed";
   const shift = layout.arms.length === 2 ? 63 : 62;
-  const frame = swiftBoxFrame(fn.entryBlock.instructions);
-  if (!frame || /^(?:input|child[12]?|value|part\d+)$/.test(info.path[1])) {
+  let frame: ReturnType<typeof swiftBoxFrame>;
+  if (/^(?:input|child[12]?|value|part\d+)$/.test(info.path[1])) {
     return;
   }
   const regs = new Map<string, Word>();
@@ -144,11 +144,16 @@ export function traceSwiftBox(
     const last = block.instructions.at(-1)!;
     let limit: number | undefined;
     let next: IRBasicBlock | undefined;
-    for (
-      const i of block.instructions.slice(
-        block === fn.entryBlock ? frame.start : 0,
-      )
-    ) {
+    // Swift can shrink-wrap the frame around just the recursive arm.
+    // The leaf may return before any callee-saved register is touched.
+    let start = 0;
+    if (block.instructions[0].mnemonic === "stp") {
+      if (frame) return;
+      frame = swiftBoxFrame(block.instructions);
+      if (!frame) return;
+      start = frame.start;
+    }
+    for (const i of block.instructions.slice(start)) {
       const range: AddrRange = [i.addr, i.endAddr];
       const [a, b, c] = i.operands;
       const name = i.mnemonic ?? "";
@@ -169,7 +174,14 @@ export function traceSwiftBox(
             return;
           }
           let take: boolean | undefined;
-          if (name === "cbz" || name === "cbnz") {
+          if (name === "tbz" || name === "tbnz") {
+            if (
+              !packed || layout.arms.length !== 2 ||
+              !(a instanceof IRRegister) || regs.get(a.name) !== "input" ||
+              !(b instanceof IRConstant) || Number(b.value) !== shift
+            ) return;
+            take = (arm.tag === 0) === (name === "tbz");
+          } else if (name === "cbz" || name === "cbnz") {
             if (
               !(a instanceof IRRegister) || regs.get(wide(a.name)) !== "tag"
             ) return;
@@ -192,7 +204,7 @@ export function traceSwiftBox(
           next = successor(i.jump);
           if (!next) return;
         } else {
-          if (block.successors.size || frame.saved.size) return;
+          if (block.successors.size || frame?.saved.size) return;
           if (i.isReturn() && name === "ret" && !i.operands.length) {
             const v = regs.get("x0");
             if (factor) {
@@ -211,7 +223,7 @@ export function traceSwiftBox(
         break;
       }
       if (name === "ldp" && c instanceof IRMemoryRef && c.base?.name === "sp") {
-        const restored = frame.restore(i);
+        const restored = frame?.restore(i);
         if (!restored) return;
         restoring = true;
         regs.delete(restored.a);
@@ -222,7 +234,7 @@ export function traceSwiftBox(
       if (name === "bl" && i.isCall()) {
         limit = undefined;
         if (
-          !frame.saved.has("lr") || i.conditionalCall ||
+          !frame?.saved.has("lr") || i.conditionalCall ||
           i.fail !== undefined && i.fail !== i.endAddr ||
           i.callTargetAddr === undefined ||
           i.jump !== undefined && i.jump !== i.callTargetAddr ||
@@ -246,7 +258,7 @@ export function traceSwiftBox(
       if (!(a instanceof IRRegister)) return;
       const dst = wide(a.name);
       if (
-        !general(dst) || Number(dst.slice(1)) >= 19 && !frame.saved.has(dst)
+        !general(dst) || Number(dst.slice(1)) >= 19 && !frame?.saved.has(dst)
       ) return;
       if (
         name === "cmp" && b instanceof IRConstant && regs.get(dst) === "tag"
@@ -263,7 +275,7 @@ export function traceSwiftBox(
       if (
         name === "mov" && b instanceof IRConstant && Number(b.value) === 1 &&
         !factor && block === fn.entryBlock && i === last &&
-        frame.saved.has(dst) &&
+        frame?.saved.has(dst) &&
         block.instructions.length === frame.start + 1 &&
         block.successors.size === 1
       ) {
@@ -310,7 +322,7 @@ export function traceSwiftBox(
           if (
             !second || !(b instanceof IRRegister) || !general(b.name) ||
             b.name === dst || b.name === factor ||
-            Number(b.name.slice(1)) >= 19 && !frame.saved.has(b.name)
+            Number(b.name.slice(1)) >= 19 && !frame?.saved.has(b.name)
           ) return;
           regs.set(b.name, second);
         }
