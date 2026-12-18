@@ -519,6 +519,8 @@ export interface IRSwitchCaseInfo {
 }
 
 export interface IRSwitchInfo {
+  /** ARM64 range check and verified table index. */
+  checkedIndex?: { selector: string; guard: number };
   addr: Addr;
   tableAddr?: Addr;
   minVal: number;

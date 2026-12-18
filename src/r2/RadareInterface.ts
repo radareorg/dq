@@ -264,6 +264,8 @@ export interface SwitchCaseInfo {
 }
 
 export interface SwitchInfo {
+  /** ARM64 range check and verified table index. */
+  checkedIndex?: { selector: string; guard: number };
   addr: number;
   minVal: number;
   maxVal: number;

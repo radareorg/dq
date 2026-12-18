@@ -1,7 +1,7 @@
+import { arm64JumpTable } from "./Arm64JumpTable.ts";
 import {
   BasicBlockInfo,
   CFGProvenance,
-  type DecodedOperand,
   FunctionCFG,
   type InstructionInfo,
   type RawSwitchInfo,
@@ -12,6 +12,7 @@ import { extractMnemonic } from "../arch/Instructions.ts";
 
 export interface SwitchRecoverySource {
   getOpsAt?(addr: number, count: number): InstructionInfo[];
+  getByteOrder?(): "little" | "big" | undefined;
   readHex?(addr: number, size: number): string;
 }
 
@@ -26,6 +27,7 @@ interface DetectedSwitch {
   tableElemSize?: number;
   tableBase?: number;
   tableCount?: number;
+  checkedIndex?: { selector: string; guard: number };
 }
 
 export class SwitchRecoveryPass {
@@ -46,8 +48,7 @@ export class SwitchRecoveryPass {
         continue;
       }
 
-      const detected = this.detectArm64SignedOffsetJumpTable(block, blocks) ||
-        this.detectArm64ByteJumpTable(block, blocks);
+      const detected = arm64JumpTable(block, blocks, this.source);
       if (detected) {
         // r2's jump-table analysis (anal.jmptbl) should have filled
         // switchop; reaching this scraper means it did not.
@@ -97,6 +98,7 @@ export class SwitchRecoveryPass {
       tableElemSize: detected.tableElemSize,
       tableBase: detected.tableBase,
       tableCount: detected.tableCount,
+      checkedIndex: detected.checkedIndex,
     };
     block.provenance = this.mergeProvenance(block.provenance, [
       detected.provenance,
@@ -186,208 +188,10 @@ export class SwitchRecoveryPass {
     existing.add(target);
   }
 
-  private detectArm64ByteJumpTable(
-    block: BasicBlockInfo,
-    blocks: BasicBlockInfo[],
-  ): DetectedSwitch | undefined {
-    const ops = block.ops || [];
-    const branch = this.findBranchOp(block);
-    if (!branch) return undefined;
-    const branchReg = this.branchRegister(branch);
-    if (typeof branchReg !== "string") return undefined;
-
-    const bounds = this.switchBounds(block, blocks);
-    if (!bounds) return undefined;
-    const { defaultAddr, maxVal } = bounds;
-
-    const baseOp = ops.find((op) =>
-      extractMnemonic(op) === "adr" &&
-      this.writesRegister(op, branchReg) &&
-      typeof op.ptr === "number"
-    );
-    const tableOp = ops.find((op) =>
-      extractMnemonic(op) === "ldrb" && Array.isArray(op.refs)
-    );
-    const tableRef = tableOp?.refs?.find((ref) =>
-      typeof ref.addr === "number" &&
-      String(ref.type || "").toUpperCase() === "DATA"
-    );
-    const scaledAdd = ops.find((op) =>
-      extractMnemonic(op) === "add" &&
-      this.writesRegister(op, branchReg) &&
-      this.shiftAmount(op) !== undefined
-    );
-    const shift = scaledAdd ? this.shiftAmount(scaledAdd) ?? 0 : 0;
-    if (
-      baseOp?.ptr === undefined || tableRef?.addr === undefined || shift < 1 ||
-      shift > 4
-    ) return undefined;
-
-    const count = maxVal + 1;
-    const tableHex = this.source?.readHex?.(tableRef.addr, count)?.trim() || "";
-    if (!/^[0-9a-fA-F]+$/.test(tableHex) || tableHex.length < count * 2) {
-      return undefined;
-    }
-
-    const scale = 1 << shift;
-    const cases = [];
-    for (let value = 0; value < count; value++) {
-      const index = parseInt(tableHex.slice(value * 2, value * 2 + 2), 16);
-      cases.push({
-        addr: branch.addr,
-        value,
-        jump: baseOp.ptr + index * scale,
-      });
-    }
-    return {
-      branch,
-      minVal: 0,
-      maxVal,
-      defaultAddr: typeof defaultAddr === "number" ? defaultAddr : undefined,
-      cases,
-      provenance: "arm64-jump-table",
-      tableAddr: tableRef.addr,
-      tableElemSize: 1,
-      tableBase: baseOp.ptr,
-      tableCount: count,
-    };
-  }
-
-  private detectArm64SignedOffsetJumpTable(
-    block: BasicBlockInfo,
-    blocks: BasicBlockInfo[],
-  ): DetectedSwitch | undefined {
-    const ops = block.ops || [];
-    const branch = this.findBranchOp(block);
-    if (!branch) return undefined;
-
-    const branchReg = this.branchRegister(branch);
-    if (typeof branchReg !== "string") return undefined;
-
-    const tableLoad = [...ops].reverse().find((op) =>
-      extractMnemonic(op) === "ldrsw" &&
-      this.writesRegister(op, branchReg) &&
-      this.shiftAmount(op) === 2 &&
-      Array.isArray(op.refs)
-    );
-    const tableRef = tableLoad?.refs?.find((ref) =>
-      typeof ref.addr === "number" &&
-      String(ref.type || "").toUpperCase() === "DATA"
-    );
-    if (tableRef?.addr === undefined) return undefined;
-
-    const baseOp = [...ops].reverse().find((op) =>
-      extractMnemonic(op) === "adr" && typeof op.ptr === "number"
-    );
-    if (baseOp?.ptr === undefined) return undefined;
-
-    const bounds = this.switchBounds(block, blocks, ops);
-    if (!bounds) return undefined;
-    const { defaultAddr, maxVal } = bounds;
-
-    const count = maxVal + 1;
-    const tableHex = this.source?.readHex?.(tableRef.addr, count * 4)?.trim() ||
-      "";
-    if (!/^[0-9a-fA-F]+$/.test(tableHex) || tableHex.length < count * 8) {
-      return undefined;
-    }
-
-    const cases = [];
-    for (let value = 0; value < count; value++) {
-      const off = value * 8;
-      const unsigned = parseInt(
-        tableHex.slice(off + 6, off + 8) +
-          tableHex.slice(off + 4, off + 6) +
-          tableHex.slice(off + 2, off + 4) +
-          tableHex.slice(off, off + 2),
-        16,
-      );
-      const signed = unsigned > 0x7fffffff ? unsigned - 0x100000000 : unsigned;
-      cases.push({
-        addr: branch.addr,
-        value,
-        jump: baseOp.ptr + signed,
-      });
-    }
-
-    return {
-      branch,
-      minVal: 0,
-      maxVal,
-      defaultAddr: typeof defaultAddr === "number" ? defaultAddr : undefined,
-      cases,
-      provenance: "arm64-jump-table",
-      tableAddr: tableRef.addr,
-      tableElemSize: 4,
-      tableBase: baseOp.ptr,
-      tableCount: count,
-    };
-  }
-
-  private switchBounds(
-    block: BasicBlockInfo,
-    blocks: BasicBlockInfo[],
-    ops: InstructionInfo[] = [],
-  ) {
-    const pred = blocks.find(({ jump, fail }) =>
-      jump === block.addr || fail === block.addr
-    );
-    const maxVal = [...ops, ...(pred?.ops || [])].reverse().find((op) =>
-      String(op.type || "").toLowerCase() === "cmp" &&
-      typeof op.val === "number"
-    )?.val;
-    return typeof maxVal === "number" && maxVal >= 1 && maxVal <= 4096
-      ? {
-        defaultAddr: pred?.jump === block.addr ? pred.fail : pred?.jump,
-        maxVal,
-      }
-      : undefined;
-  }
-
   private findBranchOp(block: BasicBlockInfo): InstructionInfo | undefined {
     return [...(block.ops || [])].reverse().find((op) =>
       extractMnemonic(op) === "br"
     );
-  }
-
-  private opexOperand(
-    op: InstructionInfo,
-    idx: number,
-  ): DecodedOperand | undefined {
-    const operands = op?.opex?.operands;
-    return Array.isArray(operands) ? operands[idx] : undefined;
-  }
-
-  /** The register an indirect branch jumps through (opex, then text). */
-  private branchRegister(branch: InstructionInfo): string | undefined {
-    const o0 = this.opexOperand(branch, 0);
-    if (o0?.type === "reg" && typeof o0.value === "string") return o0.value;
-    if (typeof branch.reg === "string") return branch.reg;
-    return String(branch.opcode || branch.disasm || "").match(
-      /^br\s+([wx]\d+)/,
-    )?.[1];
-  }
-
-  /** Whether the op's destination operand is the given register. */
-  private writesRegister(op: InstructionInfo, reg: string): boolean {
-    const o0 = this.opexOperand(op, 0);
-    if (o0?.type === "reg" && typeof o0.value === "string") {
-      return o0.value === reg;
-    }
-    return String(op.opcode || op.disasm || "").includes(reg);
-  }
-
-  /** lsl amount of any shifted operand (opex, then text). */
-  private shiftAmount(op: InstructionInfo): number | undefined {
-    for (const operand of op?.opex?.operands || []) {
-      const shift = operand?.shift;
-      if (shift && String(shift.type).toLowerCase() === "lsl") {
-        const value = Number(shift.value);
-        if (Number.isFinite(value)) return value;
-      }
-    }
-    const m = String(op.opcode || op.disasm || "").match(/lsl\s+(\d+)/);
-    return m ? Number(m[1]) : undefined;
   }
 
   private cloneBlock(block: BasicBlockInfo): BasicBlockInfo {

@@ -74,10 +74,17 @@ const arm64Cfg: FunctionCFG = {
     {
       addr: 0x100,
       size: 8,
-      jump: 0x110,
-      fail: 0x200,
+      jump: 0x200,
+      fail: 0x110,
       ops: [
-        { addr: 0x100, size: 4, type: "cmp", mnemonic: "cmp", val: 2 },
+        {
+          addr: 0x100,
+          size: 4,
+          type: "cmp",
+          mnemonic: "cmp",
+          opcode: "cmp x0, 2",
+          val: 2,
+        },
         { addr: 0x104, size: 4, type: "cjmp", mnemonic: "b.hi" },
       ],
       succs: [],
@@ -85,29 +92,36 @@ const arm64Cfg: FunctionCFG = {
     },
     {
       addr: 0x110,
-      size: 16,
+      size: 20,
       ops: [
         {
           addr: 0x110,
+          size: 4,
+          mnemonic: "adr",
+          opcode: "adr x10, 0x500",
+          ptr: 0x500,
+        },
+        {
+          addr: 0x114,
           size: 4,
           mnemonic: "adr",
           opcode: "adr x8, 0x300",
           ptr: 0x300,
         },
         {
-          addr: 0x114,
+          addr: 0x118,
           size: 4,
           mnemonic: "ldrb",
-          opcode: "ldrb w9, [x10]",
+          opcode: "ldrb w9, [x10, x0]",
           refs: [{ addr: 0x500, type: "DATA" }],
         },
         {
-          addr: 0x118,
+          addr: 0x11c,
           size: 4,
           mnemonic: "add",
-          opcode: "add x8, x8, w9, lsl 2",
+          opcode: "add x8, x8, x9, lsl 2",
         },
-        { addr: 0x11c, size: 4, mnemonic: "br", opcode: "br x8" },
+        { addr: 0x120, size: 4, mnemonic: "br", opcode: "br x8" },
       ],
       succs: [],
       provenance: ["r2-agfj"],
@@ -149,22 +163,45 @@ assert(
   arm64SwitchBlock.switchOp?.defaultAddr === 0x200,
 );
 
-// Signed-offset variant (adr base + ldrsw scaled table load + br). All ops
+// Signed-offset variant (adr base + ldrsw scaled load + add + br). All ops
 // carry ONLY structured opex operands — no opcode text — proving the
 // detector no longer needs its disasm-text regexes.
 const signedOffsetCfg: FunctionCFG = {
   blocks: [{
-    addr: 0x400,
-    size: 16,
+    addr: 0x3f8,
+    size: 8,
+    jump: 0x400,
+    fail: 0x420,
+    succs: [],
     ops: [
-      { addr: 0x400, size: 4, type: "cmp", mnemonic: "cmp", val: 2 },
+      {
+        addr: 0x3f8,
+        size: 4,
+        mnemonic: "cmp",
+        opex: {
+          operands: [{ type: "reg", value: "x1" }, { type: "imm", value: 3 }],
+        },
+      },
+      { addr: 0x3fc, size: 4, mnemonic: "b.lo" },
+    ],
+  }, {
+    addr: 0x400,
+    size: 20,
+    ops: [
+      {
+        addr: 0x400,
+        size: 4,
+        mnemonic: "adr",
+        ptr: 0x600,
+        opex: { operands: [{ type: "reg", value: "x9" }] },
+      },
       {
         addr: 0x404,
         size: 4,
         mnemonic: "adr",
         ptr: 0x300,
         opex: {
-          operands: [{ type: "reg", value: "x1" }, {
+          operands: [{ type: "reg", value: "x8" }, {
             type: "imm",
             value: 0x300,
           }],
@@ -179,13 +216,25 @@ const signedOffsetCfg: FunctionCFG = {
           operands: [{ type: "reg", value: "x1" }, {
             type: "mem",
             base: "x9",
-            index: "w1",
+            index: "x1",
             shift: { type: "lsl", value: 2 },
           }],
         },
       },
       {
         addr: 0x40c,
+        size: 4,
+        mnemonic: "add",
+        opex: {
+          operands: [
+            { type: "reg", value: "x1" },
+            { type: "reg", value: "x8" },
+            { type: "reg", value: "x1" },
+          ],
+        },
+      },
+      {
+        addr: 0x410,
         size: 4,
         mnemonic: "br",
         opex: { operands: [{ type: "reg", value: "x1" }] },
@@ -226,3 +275,72 @@ assert(
   signedOffsetBlock.switchOp?.tableAddr === 0x600 &&
     signedOffsetBlock.switchOp?.tableElemSize === 4,
 );
+
+for (
+  const change of [
+    "truncated",
+    "wrongIndex",
+    "clobber",
+    "signedGuard",
+    "polarity",
+    "mask",
+    "scale",
+    "differentBase",
+    "otherPred",
+  ]
+) {
+  const cfg = structuredClone(arm64Cfg);
+  const [guard, table] = cfg.blocks;
+  const [address, base, load, add] = table.ops;
+  switch (change) {
+    case "wrongIndex":
+      load.opcode = "ldrb w9, [x10, x1]";
+      break;
+    case "clobber":
+      address.opcode = "adr x0, 0x500";
+      break;
+    case "signedGuard":
+      guard.ops[1].mnemonic = "b.gt";
+      break;
+    case "polarity":
+      guard.ops[1].mnemonic = "b.ls";
+      break;
+    case "mask":
+      guard.ops[0].mnemonic = "and";
+      break;
+    case "scale":
+      add.opcode = "add x8, x8, x9, lsl 1";
+      break;
+    case "differentBase":
+      base.opcode = "adr x18, 0x300";
+      break;
+    case "otherPred":
+      cfg.blocks.push({ addr: 0x90, ops: [], succs: [table.addr] });
+      break;
+  }
+  const recovered = new SwitchRecoveryPass({
+    readHex: () => change === "truncated" ? "0001" : "000102",
+  }).recover(cfg);
+  assert(
+    "reject byte table " + change,
+    !recovered.blocks.find((b) => b.addr === table.addr)?.switchOp,
+  );
+}
+for (const mode of ["missingAdd", "truncated", "unaligned", "big"]) {
+  const cfg = structuredClone(signedOffsetCfg);
+  if (mode === "missingAdd") cfg.blocks[1].ops.splice(3, 1);
+  const recovered = new SwitchRecoveryPass({
+    getByteOrder: () => mode === "big" ? "big" : "little",
+    readHex: () =>
+      mode === "big"
+        ? "0000001000000020fffffff8"
+        : mode === "truncated"
+        ? "1000000020000000"
+        : "1000000020000000f9ffffff",
+  }).recover(cfg);
+  const sw = recovered.blocks.find((b) => b.addr === 0x400)?.switchOp;
+  assert(
+    "signed offset " + mode,
+    mode === "big" ? sw?.cases[2].jump === 0x2f8 : !sw,
+  );
+}

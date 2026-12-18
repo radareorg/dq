@@ -1,0 +1,178 @@
+import { extractMnemonic } from "../arch/Instructions.ts";
+import type { BasicBlockInfo, InstructionInfo } from "../r2/RadareInterface.ts";
+import type { SwitchRecoverySource } from "./SwitchRecoveryPass.ts";
+
+function text(op: InstructionInfo) {
+  return (op.opcode || op.disasm || "").toLowerCase().replace(/#/g, "").trim();
+}
+
+function reg(op: InstructionInfo, i: number) {
+  const operands = op.opex?.operands;
+  if (operands?.length) {
+    const o = operands[i];
+    return o?.type === "reg" && typeof o.value === "string"
+      ? o.value
+      : undefined;
+  }
+  return text(op).replace(/^\S+\s+/, "").split(/\s*,\s*/)[i]?.match(/^[wx]\d+$/)
+    ?.[0];
+}
+
+function immediate(op: InstructionInfo, i: number) {
+  const o = op.opex?.operands?.[i];
+  if (o) return o.type === "imm" && !o.shift ? Number(o.value) : NaN;
+  const token = text(op).replace(/^\S+\s+/, "").split(/\s*,\s*/);
+  return token.length === i + 1 ? Number(token[i]) : NaN;
+}
+
+function indexedLoad(load: InstructionInfo) {
+  const mem = load.opex?.operands?.[1];
+  if (mem) {
+    if (
+      mem.type !== "mem" || !mem.base || !mem.index || mem.disp ||
+      mem.shift && mem.shift.type?.toLowerCase() !== "lsl"
+    ) return;
+    return {
+      base: mem.base,
+      index: mem.index,
+      shift: Number(mem.shift?.value ?? 0),
+    };
+  }
+  const m = text(load).match(
+    /\[(x\d+),\s*([wx]\d+)(?:,\s*(?:lsl|uxtw)\s*(\d+)?)?\]$/,
+  );
+  if (m) return { base: m[1], index: m[2], shift: Number(m[3] ?? 0) };
+}
+
+function bounds(
+  block: BasicBlockInfo,
+  blocks: BasicBlockInfo[],
+  index: string,
+) {
+  const incoming = blocks.filter((b) =>
+    b.jump === block.addr || b.fail === block.addr ||
+    b.succs?.includes(block.addr)
+  );
+  if (incoming.length !== 1) return;
+  const [pred] = incoming;
+  const cmp = pred.ops.at(-2), branch = pred.ops.at(-1);
+  if (
+    !cmp || !branch || extractMnemonic(cmp) !== "cmp" ||
+    pred.jump === pred.fail || pred.jump === undefined ||
+    pred.fail === undefined ||
+    branch.jump !== undefined && branch.jump !== pred.jump ||
+    branch.fail !== undefined && branch.fail !== pred.fail
+  ) return;
+  const selector = reg(cmp, 0), limit = immediate(cmp, 1);
+  if (
+    !selector || selector !== index && selector !== index.replace(/^w/, "x") ||
+    !Number.isSafeInteger(limit) || (cmp.val !== undefined && cmp.val !== limit)
+  ) return;
+  const code = extractMnemonic(branch).replace(".", "");
+  // hi/ls compare against the final index. hs/lo compare against the count.
+  const inside = ["bls", "blo", "bcc"].includes(code);
+  if (!inside && !["bhi", "bhs", "bcs"].includes(code)) return;
+  if ((inside ? pred.jump : pred.fail) !== block.addr) return;
+  const count = limit + Number(code === "bhi" || code === "bls");
+  if (count < 2 || count > 4096) return;
+  return {
+    count,
+    defaultAddr: inside ? pred.fail : pred.jump,
+    selector,
+    guard: branch.addr,
+  };
+}
+
+// Prove the address chain from the checked index to the indirect branch.
+// The load scale chooses an entry. The separate ADD scale converts its
+// contents to a code offset.
+export function arm64JumpTable(
+  block: BasicBlockInfo,
+  blocks: BasicBlockInfo[],
+  source?: SwitchRecoverySource,
+) {
+  const ops = block.ops;
+  const [load, add, branch] = ops.slice(-3);
+  if (
+    !branch || extractMnemonic(branch) !== "br" ||
+    extractMnemonic(add) !== "add"
+  ) return;
+  const kind = extractMnemonic(load);
+  if (kind !== "ldrb" && kind !== "ldrsw") return;
+  const signed = kind === "ldrsw";
+  const mem = indexedLoad(load);
+  const target = reg(branch, 0), offset = reg(load, 0), base = reg(add, 1);
+  if (
+    !mem || mem.shift !== (signed ? 2 : 0) || !target ||
+    !/^x\d+$/.test(target) ||
+    !offset || !base || reg(add, 0) !== target ||
+    offset[0] !== (signed ? "x" : "w") ||
+    reg(add, 2) !== offset.replace(/^w/, "x") || base === reg(add, 2)
+  ) return;
+  const arg = add.opex?.operands?.[2];
+  const shift = arg
+    ? (arg.shift && arg.shift.type !== "lsl"
+      ? NaN
+      : Number(arg.shift?.value ?? 0))
+    : Number(
+      text(add).match(/,\s*lsl\s+(\d+)$/)?.[1] ??
+        (text(add).split(",").length === 3 ? 0 : NaN),
+    );
+  if (shift !== (signed ? 0 : 2)) return;
+  const bound = bounds(block, blocks, mem.index);
+  if (!bound || !source?.readHex) return;
+
+  const values = new Map<string, number>();
+  for (const op of ops.slice(0, -3)) {
+    const dst = reg(op, 0), mnemonic = extractMnemonic(op);
+    if (
+      !dst || dst !== mem.base && dst !== base ||
+      dst === mem.index.replace(/^w/, "x")
+    ) return;
+    let address: number;
+    if (mnemonic === "adr" || mnemonic === "adrp") {
+      address = op.ptr ?? immediate(op, 1);
+    } else if (mnemonic === "add" && reg(op, 1) === dst && values.has(dst)) {
+      address = values.get(dst)! + immediate(op, 2);
+    } else return;
+    if (!Number.isSafeInteger(address) || address < 0) return;
+    values.set(dst, address);
+  }
+  const tableAddr = values.get(mem.base), tableBase = values.get(base);
+  if (
+    tableAddr === undefined || tableBase === undefined ||
+    load.refs?.some((ref) =>
+      ref.type?.toUpperCase() === "DATA" && ref.addr !== tableAddr
+    )
+  ) return;
+  const { count, defaultAddr, selector, guard } = bound;
+  const width = signed ? 4 : 1;
+  const hex = source.readHex(tableAddr, width * count).trim();
+  if (hex.length !== 2 * width * count || !/^[\da-f]+$/i.test(hex)) return;
+  const view = new DataView(
+    Uint8Array.from(hex.match(/../g)!, (s) => parseInt(s, 16)).buffer,
+  );
+  const little = source.getByteOrder?.() !== "big";
+  const cases = [];
+  for (let value = 0; value < count; value++) {
+    const delta = signed
+      ? view.getInt32(value * 4, little)
+      : view.getUint8(value) * 4;
+    const jump = tableBase + delta;
+    if (!Number.isSafeInteger(jump) || jump < 0 || jump % 4) return;
+    cases.push({ addr: tableAddr + value * width, value, jump });
+  }
+  return {
+    branch,
+    minVal: 0,
+    maxVal: count - 1,
+    defaultAddr,
+    cases,
+    provenance: "arm64-jump-table" as const,
+    tableAddr,
+    tableElemSize: width,
+    tableBase,
+    tableCount: count,
+    checkedIndex: { selector, guard },
+  };
+}

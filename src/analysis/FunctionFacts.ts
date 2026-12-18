@@ -462,6 +462,33 @@ function recoverSwitchExpressionFact(
   // the whole block can grab an unrelated compare in merged blocks.
   const anchor = block.switchOp?.addr;
   const dispatch = block.instructions.find((inst) => inst.addr === anchor);
+  const checked = block.switchOp?.checkedIndex;
+  if (checked) {
+    // CFG normalization may have split the table or found another entry.
+    // Recheck the guard before consuming its branch and the table setup.
+    const [pred] = block.predecessors;
+    const guard = pred?.instructions.at(-1);
+    if (
+      block.predecessors.size !== 1 || guard?.addr !== checked.guard ||
+      guard.opcode !== IROpcode.CJmp || !defaultBlock ||
+      !pred.successors.has(defaultBlock) ||
+      dispatch !== block.instructions.at(-1) ||
+      dispatch?.opcode !== IROpcode.Jmp ||
+      block.instructions.some((i) =>
+        i.unlifted?.length || i.sourceStatement ||
+        instructionHasUnknownEffect(i)
+      )
+    ) return;
+    return {
+      register: checked.selector,
+      dispatchAddrs: new Set([
+        guard.addr,
+        ...block.instructions.slice(0, -1).map((i) => i.addr),
+      ]),
+      confidence: "high",
+      provenance: ["switch-table-index-register"],
+    };
+  }
   if (
     dispatch?.opcode === IROpcode.Jmp && defaultBlock &&
     defaultBlock.addr === block.switchOp?.defaultAddr

@@ -399,6 +399,25 @@ export function structureLoopRegions(
     [...blocks.values()].some((stmts) =>
       [...variableReadNames(stmts)].some((name) => flag.test(name))
     );
+  // The range check and table have the same default. Only skip the
+  // check if every operation on the in-range edge belongs to the table.
+  for (const fact of switches) {
+    const checked = fact.switchOp.checkedIndex;
+    const table = graph.get(fact.block.addr);
+    if (
+      !checked || !table?.dispatch || table.body.length ||
+      !fact.expression.dispatchAddrs?.has(checked.guard)
+    ) continue;
+    const [pred] = fact.block.predecessors;
+    const guard = pred && graph.get(pred.addr);
+    if (
+      !guard?.test || someAst(guard.test, (n) => n instanceof CallExpr) ||
+      !guard.edges.includes(fact.block.addr) ||
+      !guard.edges.includes(fact.switchOp.defaultAddr!)
+    ) continue;
+    guard.test = undefined;
+    guard.edges = [fact.block.addr];
+  }
   for (const { root, register, tests, cases, fallback } of decisions) {
     // Redirect only the root. A shared subtree can still have other entries.
     if (
