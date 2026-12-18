@@ -29,6 +29,13 @@ struct Packet: Score {
     let kind: UInt16
     @inline(never) func score(_ x: Int) -> Int { count &+ x }
 }
+struct Narrow {
+    let tag: UInt8
+    let value: Int16
+}
+struct Ticket: Identifiable { let id: UInt32 }
+struct Code: RawRepresentable { let rawValue: Int32 }
+struct Measurement: Identifiable { let id: Float }
 `;
 const hierarchy = `
 class Base {
@@ -40,6 +47,8 @@ class Child: Base {
 }
 `;
 const program = model + hierarchy + `
+extension Narrow: Identifiable { var id: Int16 { value } }
+print(Narrow.self, Ticket.self, Code.self, Measurement.self)
 class Forwarding: Base {
     @inline(never) override func value(_ x: Int) -> Int { super.value(x &+ 1) }
 }
@@ -65,6 +74,10 @@ try {
   const child = address(/ChildC5valueyS2iF$/);
   const caller = address(/Cases4callySiAA4BaseC_SitF$/);
   const forwarding = address(/ForwardingC5valueyS2iF$/);
+  const narrow = address(/NarrowV.*2id2IDQzvgTW$/);
+  const ticket = address(/TicketV.*2id2IDQzvgTW$/);
+  const code = address(/CodeV.*8rawValue.*QzvgTW$/);
+  const measurement = address(/MeasurementV.*2id2IDQzvgTW$/);
   run("strip", "-o", "stripped", "layout");
   function decompile(file: string, apply: boolean, ...targets: string[]) {
     return run(
@@ -96,6 +109,10 @@ try {
       base,
       child,
       caller,
+      narrow,
+      ticket,
+      code,
+      measurement,
     );
     const slot = output.match(/Vtable Cases\.Base\[(\d+)\]/)?.[1];
     if (
@@ -110,13 +127,32 @@ try {
     ) {
       throw Error("Missing stripped identities\n" + output);
     }
-    const recovered = output.match(
-      /^func (func_[a-f0-9]+)\(_ value: Cases\.Packet\) -> Int \{\n[^}]+\}/m,
-    );
-    if (!recovered?.[0].includes("return value.count")) throw Error(output);
+    const bodies = [model, hierarchy, virtual];
+    function stored(owner: string, type: string, field: string) {
+      const match = output.match(
+        new RegExp(
+          "^func (func_[a-f0-9]+)\\(_ value: Cases\\." + owner +
+            "\\) -> " + type + " \\{\\n[^}]+\\}",
+          "m",
+        ),
+      );
+      if (!match?.[0].includes("return value." + field)) throw Error(output);
+      bodies.push(match[0]);
+      return match[1];
+    }
+    const count = stored("Packet", "Int", "count");
+    const unsigned = stored("Ticket", "UInt32", "id");
+    const raw = stored("Code", "Int32", "rawValue");
+    const float = stored("Measurement", "Float", "id");
+    const padded = output.match(/^extension Cases\.Narrow \{[^}]+\}\s*\}/m);
+    if (
+      !padded?.[0].includes("var id: Int16") ||
+      !padded[0].includes("return self.value")
+    ) throw Error(output);
+    bodies.push(padded[0]);
     Deno.writeTextFileSync(
       tmp + "/Recovered.swift",
-      model + hierarchy + virtual + "\n" + recovered[0] + `
+      bodies.join("\n") + `
 class Forwarding: Base {
     override ${override}
 }
@@ -128,7 +164,18 @@ for n in [Int.min, -1234, 0, 100, Int.max] {
     precondition(call(forwarding, n) == (n &+ 1 &+ forwarding.bias))
     let packet = Packet(tag: 7, count: n, kind: 123)
     let witness: any Score = packet
-    precondition(${recovered[1]}(packet) == witness.count)
+    precondition(${count}(packet) == witness.count)
+    let signed = Int32(truncatingIfNeeded: n)
+    let bits = UInt32(bitPattern: signed)
+    precondition(${unsigned}(Ticket(id: bits)) == bits)
+    precondition(${raw}(Code(rawValue: signed)) == signed)
+}
+for n in [Int16.min, -7, 0, Int16.max] {
+    precondition(Narrow(tag: 42, value: n).id == n)
+}
+for bits in [UInt32(0), 0x80000000, 0x7f800000, 0x7fc00042] {
+    let sample = Measurement(id: Float(bitPattern: bits))
+    precondition(${float}(sample).bitPattern == bits)
 }
 `,
     );
