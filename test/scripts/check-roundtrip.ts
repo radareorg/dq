@@ -755,11 +755,13 @@ if (languages.includes("swift")) {
         "$s5Cases5parseyAA3KeyOSgSSF",
         "$s5Cases6lookupySiSSF",
         "$s5Cases7collideySiSSF",
+        "$s5Cases7checkedySiSSF",
       ]),
     });
     const keys = await Deno.readTextFile(`${out}/swift-strings.swift`);
     if (
-      keys.match(/switch (input|rawValue) \{/g)?.length !== 7 ||
+      keys.match(/switch (input|rawValue) \{/g)?.length !== 8 ||
+      keys.match(/bucket\(input\)/g)?.length !== 1 ||
       !keys.includes("init?(rawValue: String)") ||
       keys.match(/default:\s+return nil/g)?.length !== 2
     ) throw Error("missing Swift String switch or failable initializer");

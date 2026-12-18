@@ -8,9 +8,9 @@ import {
   stringFrame,
   type StringImage,
   stringImport,
+  type StringResults,
   stringReturn,
 } from "./SwiftStringCode.ts";
-import type { StringResults } from "./SwiftStringLookup.ts";
 
 type Word = "low" | "high" | bigint;
 type Registers = Map<string, Word>;
@@ -128,6 +128,27 @@ export function swiftStringEquality(
     return { word, branch: i + 1 };
   }
   let at = start + 2;
+  let guard: StringResults["guard"];
+  // A hash bucket can reject an input, never establish a match. Keep
+  // the call and its distinct exit, then prove every comparison below.
+  if (ops[at]?.mnemonic === "bl") {
+    const cmp = line(at + 1).match(/^cmp x0, (0x[\da-f]+|\d+)$/);
+    const rejected = target(at + 2);
+    if (!cmp || ops[at + 2]?.mnemonic !== "b.ne" || rejected <= at + 2) return;
+    const result: Registers = new Map();
+    const exit = moves(rejected, result);
+    const miss = result.get("x0");
+    if (typeof miss !== "bigint" || !finish(exit)) return;
+    guard = {
+      call: at,
+      expected: BigInt(cmp[1]),
+      miss: BigInt.asIntN(64, miss),
+    };
+    regs.delete("x0");
+    regs.delete("x1");
+    mark(at, at + 3);
+    at += 3;
+  }
   while (keys.length < 32 && !visited.has(at)) {
     const first = compare(at, "low");
     if (!first || ops[first.branch].mnemonic === "b.eq") return;
@@ -196,7 +217,7 @@ export function swiftStringEquality(
       miss = BigInt.asIntN(64, no);
     }
     if (visited.size === ops.length && keys.length >= 2) {
-      return { keys, values, miss };
+      return { keys, values, miss, guard };
     }
     return;
   }

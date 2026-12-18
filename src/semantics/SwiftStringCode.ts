@@ -15,6 +15,14 @@ export type StringImage = Pick<
 >;
 export type Code = readonly InstructionInfo[];
 
+export interface StringResults {
+  keys: string[];
+  // A bigint is an Int result. A string names a verified enum case.
+  values: (bigint | string)[];
+  miss: bigint | null;
+  guard?: { call: number; expected: bigint; miss: bigint };
+}
+
 export const findCase =
   "$ss21_findStringSwitchCase5cases6stringSiSays06StaticB0VG_SStF";
 export const compareStrings =

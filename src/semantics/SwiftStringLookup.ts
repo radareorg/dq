@@ -3,16 +3,10 @@ import {
   findCase,
   type StringImage,
   stringImport,
+  type StringResults,
   stringReturn,
 } from "./SwiftStringCode.ts";
 import { swiftStringTable } from "./SwiftStringTable.ts";
-
-export interface StringResults {
-  keys: string[];
-  // A bigint is an Int result. A string names a verified enum case.
-  values: (bigint | string)[];
-  miss: bigint | null;
-}
 
 function address(ops: Code, i: number, dst: string) {
   const page = ops[i]?.opcode?.match(/^adrp (x\d+), (0x[\da-f]+|\d+)$/);

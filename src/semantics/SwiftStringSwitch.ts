@@ -1,17 +1,21 @@
 import {
   AssignmentNode,
+  BinaryExpr,
   BlockNode,
   BreakNode,
   ConstExpr,
   type FunctionNode,
+  IfNode,
   ReturnNode,
   SwitchCase,
   SwitchNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { type IRFunction, TypeInfo } from "../ir/IR.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
 import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
+import { swiftDirectCall, swiftDirectTarget } from "./SwiftDirectCalls.ts";
 import { swiftEnumCases } from "./SwiftLayout.ts";
 import { swiftStringEquality } from "./SwiftStringEquality.ts";
 import {
@@ -68,10 +72,43 @@ export function recoverSwiftStringSwitch(
   const mapped = lookup ?? (!tags && swiftStringEquality(ops, image));
   if (!mapped) return;
   const returnType = new TypeInfo(info.result, tags ? 8 : 64);
+  const input = initializer ? "rawValue" : "input";
+  const type = swiftStringTypeInfo();
+  const prefix: IfNode[] = [];
+  if (mapped.guard) {
+    const { call, expected, miss } = mapped.guard;
+    const inst = fn.entryBlock.instructions[call];
+    if (!inst?.isCall() || inst.addr !== ops[call].addr) return;
+    const callee = swiftDirectTarget(fn, inst, image);
+    if (
+      !callee || callee.info.path[0] !== info.path[0] ||
+      callee.info.path[1] === input ||
+      callee.info.resultNominal?.name !== "Swift.Int" ||
+      callee.info.params.length !== 1 ||
+      callee.info.paramNominals?.[0]?.name !== "Swift.String"
+    ) return;
+    const range: [number, number] = [inst.addr, ops[call + 2].addr + 4];
+    const value = swiftDirectCall(inst, callee, [
+      new VarRefExpr(range, input, type),
+    ], returnType);
+    const test = new BinaryExpr(
+      range,
+      BinaryOperator.Ne,
+      value,
+      new ConstExpr(range, expected, returnType),
+    );
+    prefix.push(
+      new IfNode(
+        range,
+        test,
+        new BlockNode(range, [
+          new ReturnNode(range, new ConstExpr(range, miss, returnType)),
+        ]),
+      ),
+    );
+  }
   return (ast) => {
     const range = ast.body.addrRange;
-    const input = initializer ? "rawValue" : "input";
-    const type = swiftStringTypeInfo();
     ast.signature.parameters = [{
       name: input,
       label: info.labels[0],
@@ -99,6 +136,7 @@ export function recoverSwiftStringSwitch(
       return arm;
     });
     ast.body.statements = [
+      ...prefix,
       new SwitchNode(range, new VarRefExpr(range, input, type), cases),
     ];
   };

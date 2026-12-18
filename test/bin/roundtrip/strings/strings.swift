@@ -48,3 +48,11 @@
     default: return -9
     }
 }
+@inline(never) public func checked(_ input: String) -> Int {
+    guard bucket(input) == 1 else { return -15 }
+    switch input {
+    case "a": return 101
+    case "e": return 32
+    default: return -4
+    }
+}
