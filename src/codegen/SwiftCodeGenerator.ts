@@ -31,6 +31,7 @@ import {
   MemExpr,
   ReturnNode,
   type SwiftCasePattern,
+  type SwiftPatternField,
   SwitchCase,
   SwitchNode,
   UnaryExpr,
@@ -545,14 +546,18 @@ export class SwiftCodeGenerator implements CodeGenerator {
 
   private pattern(pattern: SwiftCasePattern): string {
     let binds = false;
-    function render(p: SwiftCasePattern): string {
-      const fields = p.fields.map(({ label, value }) => {
-        if (typeof value === "string" && value !== "_") binds = true;
-        return (label ? label + ": " : "") +
-          (typeof value === "string" ? value : render(value));
-      });
-      return "." + p.name +
-        (fields.length ? "(" + fields.join(", ") + ")" : "");
+    function render(p: SwiftPatternField["value"]): string {
+      if (typeof p === "string") {
+        if (p !== "_") binds = true;
+        return p;
+      }
+      const name = "tuple" in p ? "" : "." + p.name;
+      const fields = "tuple" in p ? p.tuple : p.fields;
+      if (!fields.length) return name;
+      return name + "(" +
+        fields.map(({ label, value }) =>
+          (label ? label + ": " : "") + render(value)
+        ).join(", ") + ")";
     }
     const text = render(pattern);
     return binds ? "let " + text : text;

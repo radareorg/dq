@@ -6,6 +6,7 @@ import {
   IfNode,
   ReturnNode,
   type SwiftCasePattern,
+  type SwiftPatternField,
   SwitchCase,
   SwitchNode,
   VarRefExpr,
@@ -130,12 +131,16 @@ function trace(
 }
 
 function bind(pattern: SwiftCasePattern, reads: Set<string>): SwiftCasePattern {
-  const fields = pattern.fields.map(({ label, value }) => ({
-    label,
-    value: typeof value === "string"
-      ? reads.has(value) ? value : "_"
-      : bind(value, reads),
-  }));
+  function field({ label, value }: SwiftPatternField): SwiftPatternField {
+    if (typeof value === "string") {
+      return { label, value: reads.has(value) ? value : "_" };
+    }
+    if ("tuple" in value) {
+      return { label, value: { tuple: value.tuple.map(field) } };
+    }
+    return { label, value: bind(value, reads) };
+  }
+  const fields = pattern.fields.map(field);
   return {
     name: pattern.name,
     fields: fields.every((f) => f.value === "_") ? [] : fields,

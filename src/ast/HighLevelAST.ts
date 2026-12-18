@@ -393,10 +393,15 @@ export class AssignmentNode extends AstNode {
 // -----------------------------------------------------------------------------
 //  CONTROL FLOW: IF, LOOP, SWITCH
 // -----------------------------------------------------------------------------
-/** Each field binds a name, ignores a value (_) or matches another case. */
+/** A field binds a name, ignores a value (_) or matches a case or tuple. */
+export interface SwiftPatternField {
+  label?: string;
+  value: string | SwiftCasePattern | { tuple: SwiftPatternField[] };
+}
+
 export interface SwiftCasePattern {
   name: string;
-  fields: { label?: string; value: string | SwiftCasePattern }[];
+  fields: SwiftPatternField[];
 }
 
 export class IfNode extends AstNode {

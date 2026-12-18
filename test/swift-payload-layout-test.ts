@@ -68,6 +68,13 @@ if (
   throw Error("wrong payload layout");
 }
 const optional = descriptor([int, undefined]);
+const labeled = descriptor(["(values: (Swift.Int, Swift.Int))", int]);
+const field = labeled?.arms[0].pattern.fields[0];
+if (
+  field?.label !== "values" || typeof field.value === "string" ||
+  !("tuple" in field.value) ||
+  field.value.tuple.length !== 2
+) throw Error("tuple field split into two arguments");
 if (optional?.words !== 1 || optional.arms[1].bindings.length !== 0) {
   throw Error("missing empty case");
 }

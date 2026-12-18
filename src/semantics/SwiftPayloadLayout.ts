@@ -76,10 +76,14 @@ function directArm(
   const pattern: SwiftCasePattern = { name, fields: [] };
   const bindings: string[] = [];
   if (type) {
+    // A label around the whole tuple distinguishes one tuple payload
+    // from a case declaring several independent associated values.
+    const tuple = type.match(/^\(([A-Za-z_]\w*):\s*(\([^()]+\))\)$/);
+    if (tuple) type = tuple[2];
     const parts = type.startsWith("(") && type.endsWith(")")
       ? type.slice(1, -1).split(",")
       : [type];
-    if (parts.length > 3) return;
+    if (parts.length > 3 || tuple && parts.length < 2) return;
     const labels = new Set<string>();
     for (const [i, part] of parts.entries()) {
       const m = part.trim().match(/^(?:([A-Za-z_]\w*):\s*)?Swift\.Int$/);
@@ -88,6 +92,9 @@ function directArm(
       const value = parts.length === 1 ? "value" : "value" + (i + 1);
       pattern.fields.push({ label: m[1], value });
       bindings.push(value);
+    }
+    if (tuple) {
+      pattern.fields = [{ label: tuple[1], value: { tuple: pattern.fields } }];
     }
   }
   return { pattern, bindings, tag, mask: 255 };
