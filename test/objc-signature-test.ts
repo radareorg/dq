@@ -73,10 +73,17 @@ const lookup = () =>
     (at) => at === 0x400 ? 0x200 : undefined,
   ).get(selector);
 check(lookup() === encoding, "matching implementations");
-string(0x540, "v44@0:8q16d24@32f40");
-put(0x320, 0x540 - 0x320);
-check(lookup() === null, "conflicting types");
+sections[2].size = 44;
+memory.copyWithin(0x318, 0x314, 0x328);
+put(0x314, 0);
 put(0x320, 0x200 - 0x320);
+put(0x324, 0x500 - 0x324);
+put(0x328, 0x104 - 0x328);
+check(lookup() === encoding, "aligned list after a single method");
+string(0x540, "v44@0:8q16d24@32f40");
+put(0x324, 0x540 - 0x324);
+check(lookup() === null, "conflicting types");
+put(0x324, 0x200 - 0x324);
 check(lookup() === null, "out-of-section type pointer");
-put(0x318, 0xffffffff);
+put(0x31c, 0xffffffff);
 check(lookup() === undefined, "invalid method count");

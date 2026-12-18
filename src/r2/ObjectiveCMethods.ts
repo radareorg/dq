@@ -100,6 +100,12 @@ export function objectiveCMethodEncodings(
         prior !== undefined && prior !== encoding ? null : encoding || null,
       );
     }
+    // A list of odd length ends four bytes before the next aligned
+    // header on linkers that give each list pointer alignment.
+    if (
+      (table.vaddr + p) % 8 === 4 && p + 4 <= table.size &&
+      lists.view.getUint32(p, true) === 0
+    ) p += 4;
   }
   return result;
 }
