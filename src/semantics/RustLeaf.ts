@@ -1,0 +1,184 @@
+import {
+  CallExpr,
+  ConstExpr,
+  ExprNode,
+  FunctionNode,
+  MemberAccessExpr,
+  ReturnNode,
+  VarRefExpr,
+} from "../ast/HighLevelAST.ts";
+import type { IRFunction } from "../ir/IR.ts";
+import type { NativeSourcePrototype } from "../r2/NativePrototype.ts";
+import { rustIdentifier } from "./RustTypes.ts";
+
+/** Match the complete ARM64 expression, including the flag producer and both result registers. */
+function arithmetic(
+  ops: string[],
+  type: string,
+  ret: string,
+): string | undefined {
+  if (!/^[iu](32|64)$/.test(type)) return;
+  const r = type.endsWith("32") ? "w" : "x";
+  const signed = type.startsWith("i");
+  const [a, b, result, flags] = ops;
+  if (ret === `Option<${type}>`) {
+    // The value goes in register 1 even though the usual return register is 0.
+    if (
+      !signed && ops.length === 3 && a === `add ${r}1, ${r}1, ${r}0` &&
+      b === `cmp ${r}1, ${r}0` && result === "cset w0, hs"
+    ) return "checked_add";
+    if (ops.length !== 2) return;
+    if (
+      a === `subs ${r}1, ${r}0, ${r}1` &&
+      b === (signed ? "cset w0, vc" : "cset w0, hs")
+    ) return "checked_sub";
+    if (
+      a === `adds ${r}1, ${r}0, ${r}1` &&
+      b === (signed ? "cset w0, vc" : "cset w0, lo")
+    ) return "checked_add";
+    return;
+  }
+  if (ret !== type) return;
+  const sum = /^(adds|subs) ([wx]\d+), [wx]0, [wx]1$/.exec(a);
+  if (
+    !sum || a !== `${sum[1]} ${sum[2]}, ${r}0, ${r}1` || !sum[2].startsWith(r)
+  ) return;
+  const add = sum[1] === "adds", value = sum[2];
+  if (!signed && ops.length === 2) {
+    if (add && b === `csinv ${r}0, ${value}, ${r}zr, lo`) {
+      return "saturating_add";
+    }
+    if (!add && b === `csel ${r}0, ${r}zr, ${value}, lo`) {
+      return "saturating_sub";
+    }
+  }
+  if (!signed || ops.length !== 4) return;
+  // On overflow, invert the sign bit of the wrapped result's sign extension.
+  const limit = /^asr ([wx]\d+),/.exec(b)?.[1];
+  if (!limit?.startsWith(r) || limit === value) return;
+  const sign = r === "w" ? "0x80000000" : "0x8000000000000000";
+  if (
+    b === `asr ${limit}, ${value}, ${r === "w" ? "0x1f" : "0x3f"}` &&
+    result === `eor ${limit}, ${limit}, ${sign}` &&
+    flags === `csel ${r}0, ${limit}, ${value}, vs`
+  ) return add ? "saturating_add" : "saturating_sub";
+}
+
+/** Only use a linked source signature together with an exhaustive instruction and CFG match. */
+export function recoverRustLeaf(
+  fn: FunctionNode,
+  ir: IRFunction,
+  source: NativeSourcePrototype,
+): boolean {
+  const { args, ret } = source;
+  if (
+    !args.length || args.length > 2 || ir.basicBlocks.size > 3 ||
+    fn.attributes.noreturn || fn.attributes.interrupt || fn.rust?.nocall ||
+    new Set(args.map((a) => rustIdentifier(a.name))).size !== args.length
+  ) return false;
+  const blocks = [...ir.basicBlocks.values()].sort((a, b) => a.addr - b.addr);
+  const insts = blocks.flatMap((b) => b.instructions);
+  if (
+    !insts.length || insts.length > 5 ||
+    insts.some((i, index) =>
+      i.addr !== ir.addr + 4 * index || i.endAddr !== i.addr + 4 ||
+      i.isCall() || i.unlifted?.length
+    )
+  ) return false;
+  const ops = insts.map((i) => i.disasm?.trim().toLowerCase() ?? "");
+  if (ops.pop() !== "ret" || !insts.at(-1)!.isReturn()) return false;
+  const range = fn.addrRange;
+  const values = args.map((a) =>
+    new VarRefExpr(range, a.name, { name: a.type })
+  );
+  const method = (base: ExprNode, name: string, params: ExprNode[] = []) => {
+    const call = new CallExpr(range, name, params);
+    call.callee = new MemberAccessExpr(range, base, name);
+    return call;
+  };
+  const [x, y] = values;
+  const type = args[0].type;
+  const slice = /^&\[([iu](?:8|16|32|64|size))\]$/.exec(type);
+  let value: CallExpr | undefined;
+  if (blocks.length === 3 && args.length === 1 && slice?.[1] === ret) {
+    const [head, body, empty] = blocks;
+    const load: Record<string, string> = {
+      u8: "ldrb w0",
+      i8: "ldrb w0",
+      u16: "ldrh w0",
+      i16: "ldrh w0",
+      u32: "ldr w0",
+      i32: "ldr w0",
+      u64: "ldr x0",
+      i64: "ldr x0",
+    };
+    if (
+      insts.length === 5 && head.instructions.length === 1 &&
+      body.instructions.length === 2 &&
+      head.successors.size === 2 && head.successors.has(body) &&
+      head.successors.has(empty) &&
+      !body.successors.size && !empty.successors.size &&
+      insts[0].jump === empty.addr &&
+      ops[0].startsWith("cbz x1, ") && load[ret] &&
+      ops[1] === `${load[ret]}, [x0]` &&
+      ops[2] === "ret" && /^mov [wx]0, 0$/.test(ops[3])
+    ) {
+      value = method(method(method(x, "first"), "copied"), "unwrap_or", [
+        new ConstExpr(range, 0),
+      ]);
+    }
+  } else if (blocks.length === 1 && !blocks[0].successors.size) {
+    const [a, b] = ops;
+    if (args.length === 2 && args[1].type === type) {
+      const op = arithmetic(ops, type, ret);
+      if (op) value = method(x, op, [y]);
+    }
+    if (args.length === 1 && (slice || type === "&str")) {
+      if (ret === "usize" && ops.length === 1 && a === "mov x0, x1") {
+        value = method(x, "len");
+      }
+      if (
+        ret === "bool" && ops.length === 2 && a === "cmp x1, 0" &&
+        b === "cset w0, eq"
+      ) value = method(x, "is_empty");
+    }
+    const option = /^Option<(&?[iu](?:32|64))>$/.exec(type);
+    const result = /^Result<([iu](?:32|64)), \1>$/.exec(type);
+    const inner = option?.[1] ?? result?.[1];
+    if (inner && ops.length === 2) {
+      const r = inner.startsWith("&") || inner.endsWith("64") ? "x" : "w";
+      if (
+        ret === "bool" && args.length === 1 && a === `cmp ${r}0, 0` &&
+        /^cset w0, (eq|ne)$/.test(b)
+      ) {
+        const zero = b.endsWith("eq");
+        value = method(
+          x,
+          option ? (zero ? "is_none" : "is_some") : (zero ? "is_ok" : "is_err"),
+        );
+      }
+      if (ret === inner && !inner.startsWith("&") && a === "tst w0, 1") {
+        const condition = option ? "ne" : "eq";
+        if (
+          args.length === 2 && args[1].type === inner &&
+          b === `csel ${r}0, ${r}1, ${r}2, ${condition}`
+        ) {
+          value = method(x, "unwrap_or", [y]);
+        } else if (
+          args.length === 1 && inner.startsWith("i") &&
+          b === `csinv ${r}0, ${r}1, ${r}zr, ${condition}`
+        ) {
+          value = method(x, "unwrap_or", [new ConstExpr(range, -1)]);
+        }
+      }
+    }
+  }
+  if (!value) return false;
+  fn.signature.parameters = args.map((a) => ({
+    name: a.name,
+    type: { name: a.type },
+  }));
+  fn.signature.returnType = value.typeInfo = { name: ret };
+  fn.body.statements = [new ReturnNode(range, value)];
+  return true;
+}

@@ -34,6 +34,7 @@ import {
 } from "../semantics/SwiftABI.ts";
 import { isJNIType, jniPrototype, jniTypeInfo } from "../semantics/JNI.ts";
 import { recoverValaSemantics } from "../semantics/Vala.ts";
+import { recoverRustLeaf } from "../semantics/RustLeaf.ts";
 import { recoverRustLoopCopies } from "../semantics/Rust.ts";
 import {
   safeValaGirPath,
@@ -398,6 +399,15 @@ function transformFunction(
   );
   if (irFn.javascriptVm === "hermes") recoverHermesForIn(astFn.body);
   if (lang === "rust") {
+    const source = r2Client.getRustSource?.(irFn.addr);
+    astFn.rust = source?.attributes;
+    if (
+      source?.signature && !hooks?.ast && !hooks?.ir && !unlifted.size &&
+      arch.isRegister("x0") && arch.registerBitWidth("x0") === 64 &&
+      pointerBits === 64 && r2Client.getByteOrder?.() !== "big"
+    ) {
+      recoverRustLeaf(astFn, irFn, source.signature);
+    }
     recoverRustLoopCopies(astFn, arch);
     if (arch.isBpf()) {
       normalizeBpfIntegerWidths(astFn);

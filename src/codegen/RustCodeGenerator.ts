@@ -82,9 +82,18 @@ export class RustCodeGenerator implements CodeGenerator {
         rustSourceType(p.type.name)
       }`
     ).join(", ");
-    const notes = functionAttributeNotes(fn, ["noreturn", "inline", "static"]);
+    const notes = [
+      functionAttributeNotes(fn, ["noreturn", "inline", "static"]),
+      fn.rust?.external === true
+        ? "external linkage"
+        : fn.rust?.external === false
+        ? "internal linkage"
+        : "",
+      fn.rust?.nocall ? "nonstandard calling convention" : "",
+    ].filter(Boolean).join(", ");
+    const visibility = fn.rust?.access === "public" ? "pub " : "";
     return (fn.attributes.inline ? "#[inline]\n" : "") +
-      `fn ${this.symbol(fn.name)}(${parameters})${
+      `${visibility}fn ${this.symbol(fn.name)}(${parameters})${
         ret === "()" ? "" : ` -> ${ret}`
       } {${notes ? ` // ${notes}` : ""}\n${this.generateBlock(fn.body, 1)}}\n`;
   }

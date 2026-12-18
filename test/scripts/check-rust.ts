@@ -265,3 +265,66 @@ for (
   }
 }
 await checkRendererControlFlow();
+
+// Resolve fresh symbols in each build. Only the driver is shared with the recovered program.
+const sample = Deno.readTextFileSync(
+  new URL("../fixtures/rust/values.rs", import.meta.url),
+);
+const names = [...sample.matchAll(/pub fn (\w+)\(/g)].map((m) => m[1]);
+const driver = sample.slice(sample.indexOf("fn main()"));
+for (const level of [1, 2]) {
+  const binary = output + "values_" + level;
+  await run(Deno.env.get("RUSTC") ?? "rustc", [
+    "--edition=2024",
+    "-g",
+    "-C",
+    "opt-level=" + level,
+    new URL("../fixtures/rust/values.rs", import.meta.url).pathname,
+    "-o",
+    binary,
+  ]);
+  const printed = await run(Deno.env.get("R2") ?? "r2", [
+    "-NN",
+    "-q",
+    "-e",
+    "scr.color=0",
+    "-i",
+    Deno.env.get("PLUGIN") ??
+      new URL("../../r2dq.r2.js", import.meta.url).pathname,
+    "-c",
+    `aaa;pdqe.lang=rust;pdqe.export=false;?e BEGIN;pdql ${
+      names.map((n) => "dbg." + n).join(" ")
+    }`,
+    binary,
+  ]);
+  const functions = printed.split("BEGIN\n")[1] ?? "";
+  if (
+    names.some((n) => !functions.includes("fn " + n + "(")) ||
+    ![
+      "checked_add",
+      "checked_sub",
+      "saturating_add",
+      "saturating_sub",
+      "is_empty",
+      "len",
+      "first",
+      "is_ok",
+      "is_some",
+      "unwrap_or",
+    ].every((m) => functions.includes("." + m + "("))
+  ) {
+    throw new Error(
+      `Rust opt-level=${level} failed to recover value operations\n${printed}`,
+    );
+  }
+  const recovered = await compile(
+    "recovered_values_" + level,
+    functions + "\n" + driver,
+  );
+  if (await run(binary) !== await run(recovered)) {
+    throw new Error("Rust value operations changed behavior");
+  }
+  console.log(
+    `PASS Rust opt-level=${level} checked and saturating arithmetic, Option, Result and slice boundaries`,
+  );
+}

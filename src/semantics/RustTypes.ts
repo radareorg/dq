@@ -76,6 +76,11 @@ export function rustSourceType(type?: string): string {
     /^(?:[iu](?:8|16|32|64|128|size)|f(?:32|64)|bool|char|str|String|\(\)|!)$/
       .test(name)
   ) return name;
+  // Only accept complete built-in forms. Never paste arbitrary debug text into source.
+  if (
+    /^(?:Option<&?[iu](?:8|16|32|64|size)>|Result<[iu](?:32|64), [iu](?:32|64)>|\[[iu](?:8|16|32|64|size)\])$/
+      .test(name)
+  ) return name;
   if (name.startsWith("&")) return "&" + rustSourceType(name.slice(1));
   const shape = parseCTypeShape(name);
   if (!shape) return "i64";

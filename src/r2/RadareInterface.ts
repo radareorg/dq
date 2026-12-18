@@ -42,6 +42,11 @@ export interface AnalyzedFunctionInfo {
   callconv_name?: string;
   calltype?: string;
   attrs?: string;
+  rust?: {
+    access?: "public" | "private" | "protected";
+    external?: boolean;
+    nocall?: boolean;
+  };
   file?: string;
   signature?: string;
 }

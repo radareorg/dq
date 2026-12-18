@@ -1728,6 +1728,7 @@ export class Radare2Client implements Radare2Interface {
     }
     const bits = Number(this.cmdJson("ij")?.bin?.bits);
     const rust = language === "rust";
+    if (rust && row?.rust?.nocall) return signature;
     const rustSupported = (name: string, result = false): boolean => {
       const type = rustScalarType(name, bits);
       return !!type &&
@@ -4156,6 +4157,26 @@ export class Radare2Client implements Radare2Interface {
     return key ? this.exactFunctionType(key) : undefined;
   }
 
+  /** Keep source types separate from the machine prototype for split Rust values. */
+  getRustSource(addr: number): {
+    signature?: NativeSourcePrototype;
+    attributes?: AnalyzedFunctionInfo["rust"];
+  } | undefined {
+    if (this.getBinLang() !== "rust") return undefined;
+    const attributes = this.functionInfoAt(addr).find((row) =>
+      row.addr === addr
+    )?.rust;
+    const linked = this.addressLinkedFunctionType(addr);
+    const signature = !attributes?.nocall && typeof linked?.ret === "string" &&
+        Array.isArray(linked.args) &&
+        linked.args.every((arg: any) =>
+          typeof arg?.type === "string" && typeof arg?.name === "string"
+        )
+      ? linked
+      : undefined;
+    return { signature, attributes };
+  }
+
   /** Rust's qualified symbol and DWARF's C-safe type key are different names. */
   private rustFunctionType(name: string): any {
     if (
@@ -4164,12 +4185,8 @@ export class Radare2Client implements Radare2Interface {
     ) return undefined;
     const addr = this.resolveAddress(name);
     if (addr === null || addr <= 0) return undefined;
-    const source = this.addressLinkedFunctionType(addr);
-    if (
-      !source || typeof source.ret !== "string" ||
-      !Array.isArray(source.args) ||
-      !source.args.every((a: any) => typeof a?.type === "string")
-    ) return undefined;
+    const source = this.getRustSource(addr)?.signature;
+    if (!source) return undefined;
     const bits = Number(this.cmdJson("ij")?.bin?.bits);
     if (bits !== 32 && bits !== 64) return undefined;
     const ret = rustScalarType(source.ret, bits);

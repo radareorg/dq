@@ -160,6 +160,12 @@ export class FunctionNode extends AstNode {
   swiftWitnesses?: readonly string[];
   /** Fixed Swift class metadata slots sharing this entry. */
   swiftVTableSlots?: readonly string[];
+  /** Rust source access and machine linkage are independent. */
+  rust?: {
+    access?: "public" | "private" | "protected";
+    external?: boolean;
+    nocall?: boolean;
+  };
   /** A verified Swift property getter with its indirect result lifted. */
   swiftProperty?: string;
   /** Enum type constructed by a recovered init?(rawValue:). */
