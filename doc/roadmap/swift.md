@@ -4,27 +4,30 @@ The goal is to recover Swift on ARM64 and arm64e, including optimized, stripped
 iOS code. A reader should be able to follow every reachable path, tell where
 each value came from and see which operations are still unresolved.
 
-**Start upstream with U1.** A stripped async function can already have an
-identity and one verified outgoing call. Give one parent two branches that await
-different children and share a resume. Keep both edges separate. This is the
-first missing input for recovering a complete async body.
+**Current priority is control flow and switches.** Start from the
+[verified cases](#control-flow-and-switch-coverage). For the next change, give a
+guarded payload two tests that call a function and write to shared storage. Make
+the first test fail and the second succeed. Check the order and number of
+effects before extending P1.1. Use P0.1 and P0.2 for missing values or edges and
+U3 when the original table facts are incomplete. U1 remains the starting point
+for async work.
 
 ## Work order
 
-| Order                                                 | Owner    | Deliverable                                                                                           |
-| ----------------------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------- |
-| [U1–U6](#upstream-work-first)                         | Upstream | Finish missing instruction, control-flow and metadata facts in the sibling analysis repository first. |
-| [I1–I4](#import-the-facts-here)                       | Here     | Read the [available facts](#evidence-already-available) once per image and preserve their origin.     |
-| [P0.1](#p01-preserve-values-and-failure-paths)        | Here     | Preserve effects and values across the control-flow graph (CFG).                                      |
-| [P0.2](#p02-recover-regions-locally)                  | Here     | Recover regions around unsupported edges.                                                             |
-| [P0.3](#p03-give-each-swift-value-one-layout)         | Here     | Track every piece of a value through calls and joins.                                                 |
-| [P1.1](#p11-recover-advanced-switches)                | Here     | Recover a switch from its selector through the last statement of every arm.                           |
-| [P1.2](#p12-recover-objective-c-interoperation)       | Here     | Reconstruct message sends and forwarders.                                                             |
-| [P1.3](#p13-bind-types-and-dispatch-at-the-call)      | Here     | Bind types, protocols and virtual calls.                                                              |
-| [P1.4](#p14-reconstruct-errors-and-suspension)        | Here     | Reconstruct errors and async continuations.                                                           |
-| [P2](#p2-recover-higher-level-swift)                  | Here     | Recover generics, closures, collections and source expressions.                                       |
-| [P3](#p3-complete-less-common-layouts-and-constructs) | Here     | Complete complex layouts, coroutines and result builders.                                             |
-| [Q1–Q5](#verification-and-completion)                 | Both     | [Check behavior](#running-checks), explain partial results and measure cost throughout.               |
+| Order                                                 | Owner    | Deliverable                                                                                       |
+| ----------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------- |
+| [U1–U6](#upstream-work-first)                         | Upstream | Supply missing instruction, control-flow and metadata facts in the sibling analysis repository.   |
+| [I1–I4](#import-the-facts-here)                       | Here     | Read the [available facts](#evidence-already-available) once per image and preserve their origin. |
+| [P0.1](#p01-preserve-values-and-failure-paths)        | Here     | Preserve effects and values across the control-flow graph (CFG).                                  |
+| [P0.2](#p02-recover-regions-locally)                  | Here     | Recover regions around unsupported edges.                                                         |
+| [P0.3](#p03-give-each-swift-value-one-layout)         | Here     | Track every piece of a value through calls and joins.                                             |
+| [P1.1](#p11-recover-advanced-switches)                | Here     | Recover a switch from its selector through the last statement of every arm.                       |
+| [P1.2](#p12-recover-objective-c-interoperation)       | Here     | Reconstruct message sends and forwarders.                                                         |
+| [P1.3](#p13-bind-types-and-dispatch-at-the-call)      | Here     | Bind types, protocols and virtual calls.                                                          |
+| [P1.4](#p14-reconstruct-errors-and-suspension)        | Here     | Reconstruct errors and async continuations.                                                       |
+| [P2](#p2-recover-higher-level-swift)                  | Here     | Recover generics, closures, collections and source expressions.                                   |
+| [P3](#p3-complete-less-common-layouts-and-constructs) | Here     | Complete complex layouts, coroutines and result builders.                                         |
+| [Q1–Q5](#verification-and-completion)                 | Both     | [Check behavior](#running-checks), explain partial results and measure cost throughout.           |
 
 Each checkbox describes work still open. Keep each change and its synthetic
 regression together in a small commit in the owning repository. When closing an
@@ -168,11 +171,36 @@ single-site record. Keep a descriptor address classified as data. After U1, add
 two outgoing sites and verify that neither overwrites the other. Defer
 source-level `await` until the frame and return checks in P1.4 pass.
 
+## Control flow and switch coverage
+
+The following paths have synthetic regression coverage. The checkboxes below
+describe the remaining work. Start with the
+[CFG fixtures](../../test/fixtures/swift-cfg.ts) and
+[execution driver](../../test/scripts/swift-regions.ts) to reproduce them. The
+[roundtrip checks](../../test/scripts/check-roundtrip.ts) also build typed
+examples, recover their bodies and execute the rebuilt Swift.
+
+| Area             | Verified behavior                                                                                                                                                                                                                  | Local commits        |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| Values           | A long backward path can carry a value to a join. An intervening call can invalidate it. Switch selectors, pattern guards and loop headers keep their inputs live.                                                                 | `3449eeb`, `b89bdb4` |
+| Regions          | Sequential diamonds and long switch tails use [immediate postdominators](../../src/analysis/Postdominators.ts). A cycle with two entries between two switches retains its explicit edges.                                          | `d517767`, `4af3db4` |
+| Exits            | Aliased labels, direct fallthrough to the next arm, an early return, shared cleanup and a following switch preserve the order of writes and calls.                                                                                 | `5547597`            |
+| Dense dispatch   | Guarded byte and halfword instruction offsets and signed 32-bit and 64-bit byte deltas are checked against the bytes. A separate register can hold the table page. Truncated or contradictory evidence keeps an indirect transfer. | `639d2c0`, `770b23c` |
+| Index arithmetic | A checked immediate addition or subtraction can restore the original keys. A live index keeps its wrapping arithmetic. A mask stays in the selector and the guard supplies the bound.                                              | `81d7dc7`, `1c4b2b2` |
+| Sparse dispatch  | Signed and unsigned comparisons can partition one 32-bit or 64-bit register. A second branch can reuse a comparison across a single incoming edge.                                                                                 | `f1e2232`, `4b8a0ed` |
+| Enum names       | Proven metadata can name nested switches on distinct enum arguments and `switch self` in a nonmutating method. Shuffled raw values remain separate from tags.                                                                      | `a7a1202`            |
+| Payloads         | Several ordered integer `where` tests can share a return. A counted substitution can describe three to eight recursive children of the same type. Three-child execution checks the order of the calls.                             | `7e3a957`, `46da7b1` |
+| String keys      | Paired equality tests can select an optional enum result. Several keys can share one result and a verified miss can return `nil`.                                                                                                  | `3a0cb33`            |
+
 ## P0.1. Preserve values and failure paths
 
 Start with [reaching definitions](../../src/passes/ReachingDefsPass.ts),
 [IR construction](../../src/analysis/IRBuilder.ts) and
-[trap tests](../../test/swift-traps-test.ts).
+[trap tests](../../test/swift-traps-test.ts). The worklist spends at most 50
+block visits per block on average. If it exhausts that budget, it invalidates
+pending blocks and their descendants. Keep the
+[long-path test](../../test/reaching-defs-test.ts) and
+[header read tests](../../test/prologue-filter-test.ts) passing.
 
 - [ ] Track flags, integer and floating-point registers, spills, memory versions
       and indirect targets per predecessor through joins and call clobbers. Test
@@ -191,15 +219,15 @@ Work through [function facts](../../src/analysis/FunctionFacts.ts),
 [switch synthesis](../../src/structurer/SwitchSynthesizer.ts) and the
 [structurer](../../src/analysis/Structurer.ts).
 
-- [ ] Recover nested diamonds and supported subgraphs inside large or
-      irreducible functions. Require a real back-edge for a loop. Put a cycle
-      with multiple entries between two switches. Both switches must survive
-      alongside explicit targets for the unstructured edges.
-- [ ] Compute the common continuation of every continuing arm, including the
-      default. Track incoming values through partial merges and classify return,
-      throw, trap, tail call, fallthrough, break and continue separately. Put a
-      call on just two of four arms, followed by cleanup and another dispatch.
-      Check exactly which paths execute the call and in what order.
+- [ ] Generalize local recovery to non-switch diamonds and natural loops
+      adjacent to a cycle with multiple entries. Whole-function recovery is
+      bounded at 4096 blocks and 64 loops. Cross those limits with a small
+      supported region on either side. Require a real back-edge and keep every
+      external entry addressable.
+- [ ] Extend the continuing-arm join to paths that exit after several blocks by
+      throwing, trapping or making a tail call. Keep the default in the
+      analysis. Pass different values through a partial merge into cleanup and a
+      second switch. Check both the values and the order of observable calls.
 
 **Done when** permuting block addresses leaves the results and ordered effects
 unchanged in [switch regions](../../test/swift-switch-regions-test.ts) and
@@ -246,31 +274,32 @@ type or pattern remains unknown.
 
 - [ ] **Prove the selector.** In
       [table decoding](../../src/passes/Arm64JumpTable.ts) and
-      [switch recovery](../../src/passes/SwitchRecoveryPass.ts), extend byte and
-      signed 32-bit checks to halfwords, 64-bit deltas and U3 forms. Verify the
-      guard, register width, signedness, scale, base, index remap, table bytes,
-      targets and default. Compare `amount` with recovered labels, counting
-      repeated destinations separately. A mask alone gives no case count. Test a
-      direct jump to the join, bad bound and truncated table.
+      [switch recovery](../../src/passes/SwitchRecoveryPass.ts), follow
+      two-stage index remaps, alternate scales and guards separated from the
+      load by several blocks. Cross-check both tables, the default and every
+      reaching definition. Extend the
+      [decoder tests](../../test/switch-recovery-test.ts) with a clobber between
+      checks, a truncated remap and duplicate targets. Count labels when
+      verifying `amount`, including aliases.
 - [ ] **Prove a sparse tree.** Extend
-      [decision trees](../../src/analysis/SwiftDecisionTree.ts) to unsigned and
-      narrow tests, mixed ranges and conditional selects. Require one stable
-      selector and preserve evaluation order. Compare dense and sparse forms at
-      each boundary. Overwrite the selector between tests and keep independent
-      predicates separate.
+      [decision trees](../../src/analysis/SwiftDecisionTree.ts) to conditional
+      selects, byte and halfword extensions and intervals too wide to enumerate.
+      Short runs currently expand to at most 16 labels each and 128 total.
+      Compare both ends of each interval. Overwrite the selector or flags
+      between tests and keep independent predicates separate.
 - [ ] **Own every arm.** Use P0.2 to structure inside out. Group identical
-      destinations while retaining a real edge from one arm into another. Emit
-      `fallthrough` only for that edge. Test nested dispatch in a loop, partial
-      shared tails, an early return and a following switch. Require proof of
-      exhaustiveness before omitting a default. Keep an unresolved transfer if
-      the default is missing and the domain is unknown.
+      destinations while retaining a real edge from one arm into another. Test
+      nonadjacent targets, conditional fallthrough and an inner switch that
+      continues an outer loop. Emit `fallthrough` only for a proven edge into
+      the following case. Require proof of exhaustiveness before omitting a
+      default. Keep an unresolved transfer if the default is missing and the
+      domain is unknown.
 - [ ] **Name plain cases.** Extend
-      [enum switches](../../src/semantics/SwiftEnumSwitch.ts) beyond the current
-      single 3–64 case enum in selected free functions. Handle `self`, methods,
-      multiple selectors and stripped types. Share proven mappings with
-      constructors, equality and getters. Test shuffled raw values, two
-      equal-width enums, a nonconstant arm and a real default. Keep ordinal tags
-      distinct from raw values and descriptor order.
+      [enum switches](../../src/semantics/SwiftEnumSwitch.ts) to stripped types,
+      mutating receivers and selectors split across registers or spills. Share
+      proven mappings with constructors, equality and getters. Test shuffled raw
+      values, two equal-width enums, a nonconstant arm and a real default. Keep
+      ordinal tags distinct from raw values and descriptor order.
 - [ ] **Bind payloads.** Extend
       [payload layouts](../../src/semantics/SwiftPayloadLayout.ts) and
       [patterns](../../src/semantics/SwiftPayloadSwitch.ts) beyond
@@ -283,16 +312,16 @@ type or pattern remains unknown.
       [empty tags](../../src/semantics/SwiftEmptyCases.ts) beyond small integer
       trees. Trace tag extraction, unmasking, box identity, inline leaves and
       projections back to the same input. Test multiple boxes, deep trees,
-      repeated field types and shared empty tags. Preserve child order and
+      heterogeneous tuples and shared empty tags. Preserve child order and
       evaluate each once. Remove a required secondary tag and demand an explicit
       unknown.
 - [ ] **Recover string dispatch and failable initialization.** Follow paired
       equality, literal tables, `_findStringSwitchCase`, remapped indices and
       misses through
       [string switches](../../src/semantics/SwiftStringSwitch.ts). Extend
-      stripped lookups, larger tables, effectful arms and result types. Require
-      equality after a hash match. Exercise empty, Unicode, inline and long
-      strings, reordered indices, a collision and a miss. Return `nil` from
+      stripped lookups, larger tables, effectful arms and mixed payload results.
+      Require equality after a hash match. Exercise empty, Unicode, inline and
+      long strings, reordered indices, a collision and a miss. Return `nil` from
       `init(rawValue:)` only on a proven failure path.
 
 **Done when** the original and recovered traces agree for every selector
