@@ -9,6 +9,7 @@ import {
   ret,
   sparseBlocks,
   store,
+  tableBlocks,
 } from "../fixtures/swift-cfg.ts";
 import { GlobalConfig } from "../../src/utils/Config.ts";
 import { Logger } from "../../src/utils/Logger.ts";
@@ -77,6 +78,22 @@ export function swiftRegionProgram(): string {
     }
     return fn.code;
   });
+  const tables = [false, true].flatMap((signed, i) =>
+    [false, true].map((reported, j) => {
+      const bytes = signed ? "f0ffffffe0ffffff10000000f0ffffff" : "04000c04";
+      const fn = render(
+        tableBlocks(reported, signed),
+        "swift",
+        "table" + i + j,
+        (addr, size) =>
+          addr === 0x4000 && size === bytes.length / 2 ? bytes : "",
+      );
+      if (fn.diagnostics.length || !fn.code.includes("case 0, 3:")) {
+        throw Error(fn.code);
+      }
+      return fn.code;
+    })
+  );
   return `
 var x19 = 0, x21 = 0, x22 = 0
 var events = [String]()
@@ -95,6 +112,17 @@ func skip() -> Int64 { events.append("skip"); return Int64(x19 - events.count) }
 ${code}
 ${loop.code}
 ${sparse.join("\n")}
+${tables.join("\n")}
+
+for key in [Int.min, -1, 0, 1, 2, 3, 4, Int.max] {
+    x19 = key
+    let expected = [0: ["alpha"], 1: ["beta"], 2: [], 3: ["alpha"]][key] ?? ["other"]
+    for run in [table00, table01, table10, table11] {
+        events.removeAll()
+        run()
+        precondition(events == expected + ["finish"])
+    }
+}
 
 for key in [Int.min, -1, 0, 1, 2, 4, 5, 6, 38, 39, 40, 41, 127, 128, 129, Int.max] {
     x19 = key

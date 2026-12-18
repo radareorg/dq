@@ -161,7 +161,7 @@ export function sparseBlocks(reverse = false, change = "") {
   ];
 }
 
-export function tableBlocks(reported: boolean) {
+export function tableBlocks(reported: boolean, signed = false) {
   const guard = block(
     [
       op(0x1000, "cmp", "cmp x19, 3", "3,x19,==,$z,zf,:=,64,$b,!,cf,:="),
@@ -177,12 +177,22 @@ export function tableBlocks(reported: boolean) {
     op(0x1014, "add", "add x21, x21, x22, lsl 2", "2,x22,<<,x21,+,x21,="),
     op(0x1018, "ujmp", "br x21", "x21,pc,="),
   ]);
+  if (signed) {
+    table.ops[1] = op(0x100c, "lea", "adr x21, 0x1060", "0x1060,x21,=");
+    table.ops[2] = op(
+      0x1010,
+      "load",
+      "ldrsw x22, [x8, x19, lsl 2]",
+      "2,x19,<<,x8,+,[4],x22,=",
+    );
+    table.ops[3] = op(0x1014, "add", "add x21, x21, x22", "x22,x21,+,x21,=");
+  }
   if (reported) {
     table.rawSwitchOp = {
       addr: 0x1018,
       defval: 0x1060,
       daddr: 0x4000,
-      dsize: 1,
+      dsize: signed ? 4 : 1,
       amount: 4,
       cases: [0x1050, 0x1040, 0x1070, 0x1050].map((jump, value) => ({
         jump,
