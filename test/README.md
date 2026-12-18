@@ -66,6 +66,15 @@ of loop counts and selectors, including an exit from inside a case.
 Inspect `.out/roundtrip/swift-regions.swift` to see the emitted functions
 and their driver together.
 
+On macOS ARM64, [the recursive fixture](bin/roundtrip/recursive) compares
+seven recovered functions with an optimized Swift build. The driver
+records calls with their arguments so that repeated or reordered child
+evaluations change the output. It tests zero and negative scale factors,
+integer overflow, and empty cases that share a tag. Inspect
+`.out/roundtrip/swift-recursive.swift` for the recovered switches.
+[The graph tests](swift-recursive-test.ts) vary block order and check
+that inconsistent loads, branch targets and call arguments stop recovery.
+
 The two Mach-O crackmes in `bin/roundtrip/` are separate roundtrip inputs.
 The C build uses `crackme.c` with `-O2 -fno-builtin-strcmp`. The Swift build
 uses the same source as [the Swift CLI](bin/swift/main.swift) with module

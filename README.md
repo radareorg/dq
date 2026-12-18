@@ -315,11 +315,28 @@ silicon to compare the results and ordered calls at `-Onone` and `-O`.
 This pass handles free functions taking one enum or optional and returning
 `Int`. It supports up to three direct `Int` payload words, one level of
 two-way nesting, and arms that return a value or tail-call a known helper.
-Indirect records, conflicting layouts and unsupported effects keep the
-original control flow. A label around a tuple preserves its grouping.
+A label around a tuple preserves its grouping.
 Without that label, one tuple and multiple associated values can have
 identical metadata. r2dq prints separate bindings, which can produce a
 Swift compiler warning for a single tuple.
+
+When several empty cases share a tag, the unused payload can distinguish
+them. r2dq follows comparisons of those words or checks the index and
+bounds of a read-only result table. If the second discriminator is missing,
+look for `unknown Swift empty-case discriminator` in the output.
+
+The [recursive examples](test/bin/roundtrip/recursive) cover both a fully
+indirect enum and an enum with an inline `Int` leaf. r2dq checks the type
+records, tag extraction and box offsets together. A child passed in two
+registers needs its own payload word and tag byte. Each child call runs
+once in machine order, even when a subtraction uses the results in reverse.
+A loop that accumulates a wrapping product can become a recursive `&*`
+expression. Recompiling that expression without optimization can use more
+stack on deep trees.
+
+This recovery covers two to four cases with an `Int`, a child of the same
+enum type, two children, or an `Int` and a child. Incomplete projections,
+conflicting layouts and unsupported effects keep the original control flow.
 
 An unresolved dispatch can coexist with recovered switches in the same
 function. If the default is missing or the case targets disagree with
