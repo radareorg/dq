@@ -717,6 +717,8 @@ export class BinaryExpr extends ExprNode {
 }
 
 export class CallExpr extends ExprNode {
+  /** Synchronous Swift error output bound at this call site. */
+  swiftError?: { storage: string; mode: "try" | "try?" };
   /** Preserve runtime syntax when message metadata contradicts the ABI. */
   unresolvedObjectiveC?: boolean;
   functionSummary?: FunctionSummary;

@@ -83,6 +83,7 @@ import {
 } from "../semantics/SwiftWitnessGetter.ts";
 import { recoverSwiftEnums } from "../semantics/SwiftEnums.ts";
 import { recoverSwiftEnumSwitch } from "../semantics/SwiftEnumSwitch.ts";
+import { recoverSwiftErrors } from "../semantics/SwiftErrors.ts";
 import { recoverSwiftPayloadSwitch } from "../semantics/SwiftPayloadSwitch.ts";
 import { recoverSwiftStringSwitch } from "../semantics/SwiftStringSwitch.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
@@ -427,6 +428,9 @@ function transformFunction(
       recoverSwiftEnums(astFn, swift, swiftFacts);
     }
     recoverSwiftBools(astFn, swiftFacts);
+    if (swiftArm64 && !hooks?.ast && !hooks?.ir && !unlifted.size) {
+      recoverSwiftErrors(astFn, irFn, swift, swiftFacts, r2Client);
+    }
     if (initializer) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 0) as any;
     }

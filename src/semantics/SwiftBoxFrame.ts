@@ -46,12 +46,17 @@ export function swiftBoxFrame(ops: IRInstruction[], allowScalarSaves = false) {
   }
   if (!saved.has("lr") || size !== 16 * pairs.length) return;
   const setup = ops[pairs.length];
-  if (setup?.mnemonic !== "add" || setup.operands.length !== 3) return;
+  const compact = size === 16 && setup?.mnemonic === "mov" &&
+    setup.operands.length === 2;
+  if (!compact && (setup?.mnemonic !== "add" || setup.operands.length !== 3)) {
+    return;
+  }
   const [fp, sp, offset] = setup.operands;
   if (
     !(fp instanceof IRRegister && fp.name === "fp" &&
       sp instanceof IRRegister && sp.name === "sp" &&
-      offset instanceof IRConstant && Number(offset.value) === size - 16)
+      (compact ||
+        offset instanceof IRConstant && Number(offset.value) === size - 16))
   ) return;
   return {
     saved,
