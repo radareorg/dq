@@ -145,6 +145,21 @@ capacity, multiple results, concrete error payloads, nil checks, forwarding, and
 typed-nil errors against the original Go program. These checks include a loop
 that retains the preceding call's result.
 
+## Channels and maps
+
+For small ARM64 and amd64 wrappers with Go DWARF signatures, the decompiler
+can recover channel direction, send, receive, close, length, capacity and a
+single send or receive with a default case. In the
+[TryRead sample](../test/bin/roundtrip/go/channels.go), a drained closed channel
+returns `0, false, true`. An empty open channel returns `0, false, false`.
+The second result reports whether a value was sent. The third reports
+whether the receive case ran.
+
+Supported map wrappers include one- and two-result lookups, delete and clear.
+The map descriptor, key registers and runtime helper must agree. The tests
+exercise 32-bit and 64-bit integer keys and string keys, including embedded
+NUL bytes. These rewrites require a complete match for the wrapper.
+
 ## Current limits
 
 This is native-code recovery, not a reconstruction of all Go source constructs.
@@ -153,10 +168,13 @@ dictionary ABI parameters; source type parameter names and constraints are not
 invented. Aggregate recovery currently needs source type/signature evidence;
 stripped free functions do not acquire invented signatures. Floating-point
 register banks, aggregates spilled to the stack, ABI0 stack signatures,
-interface dispatch, maps, channels, goroutines, defer/recover, and
+interface dispatch, map writes, multi-case select, goroutines, defer/recover, and
 garbage-collector write barriers still need further semantic recovery. Their
 machine operations or runtime calls remain explicit. Runtime metadata and
 assembly alone do not establish arbitrary user-defined types. Unknown machine
 effects can also prevent a fragment from compiling without additional
 declarations or helpers. Passing the fixture corpus does not imply complete
 coverage of the Go runtime or every compiler version.
+
+The [Go roadmap](roadmap/go.md) tracks remaining language features and the
+checks needed for whole-package recompilation.

@@ -141,7 +141,9 @@ driver. The driver exercises recursion, a loop and a sparse switch for every
 integer from -12 through 15. A second driver supplies the struct declaration
 and checks struct arguments and returns, embedded NUL and Unicode bytes,
 multiple results, slice capacity and clearing a subslice without changing
-adjacent bytes. The suite compares Go's builtin `println` output on stderr as
+adjacent bytes. The channel and map driver checks blocking and nonblocking
+operations, closed and nil channels, missing keys, stored zeroes, deletion
+and clearing. The suite compares Go's builtin `println` output on stderr as
 well as stdout and exit status. It also checks the generated files with
 `go vet -unsafeptr`. These fixtures need Go 1.21 or later for `clear`.
 

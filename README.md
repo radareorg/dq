@@ -582,6 +582,8 @@ package with `pdql`. Run `make test-roundtrip ROUNDTRIP=go` for the
   report examples
 - [doc/go.md](doc/go.md) - Go renderer, native ABI recovery, and compiler round
   trips
+- [Go roadmap](doc/roadmap/go.md) and [Rust roadmap](doc/roadmap/rust.go) -
+  current round trips, remaining language features and verification steps
 - [doc/kotlin.md](doc/kotlin.md) - Dalvik lifting and the Kotlin renderer
 - [doc/structured-output.md](doc/structured-output.md) - JSON and S-expression
   AST schema
