@@ -300,3 +300,32 @@ for (const missing of [true, false]) {
     code.includes("switch x8") || (code.match(/shared\(\)/g) ?? []).length !== 1
   ) throw Error(code);
 }
+
+{
+  const { code, diagnostics } = render([
+    block(
+      [op(0x1000, "cjmp", "cbz x19, 0x1050", "x19,!,?{,0x1050,pc,:=,}")],
+      0x1050,
+      0x1004,
+    ),
+    dispatch(0x1004, "x21", [0x1010, 0x1050], 0x1030),
+    block([call(0x1010, "alpha")], 0x1000),
+    block([call(0x1030, "beta")], 0x1000),
+    block([call(0x1050, "finish"), ret(0x1054)]),
+  ]);
+  expectBody(
+    code,
+    diagnostics,
+    `
+    loop_1000: while (x19 != 0) {
+      switch x21 {
+        case 0: alpha() continue
+        case 1: break loop_1000
+        default: beta() continue
+      }
+    }
+    finish()
+    return
+  `,
+  );
+}

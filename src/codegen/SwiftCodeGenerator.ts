@@ -13,6 +13,7 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   CastExpr,
   CompositeExpr,
@@ -396,8 +397,10 @@ export class SwiftCodeGenerator implements CodeGenerator {
           : "";
         return `${pad}return${expr}`;
       }
-      case AstKind.Break:
-        return `${pad}break`;
+      case AstKind.Break: {
+        const label = (node as BreakNode).loopLabel;
+        return label ? `${pad}break ${label}` : `${pad}break`;
+      }
       case AstKind.Continue:
         // Inside a lowered for-loop body, continue must still run the
         // iteration statements: exit the labeled do block instead.
@@ -445,18 +448,19 @@ export class SwiftCodeGenerator implements CodeGenerator {
 
   private generateLoop(n: LoopNode, indentLevel: number): string {
     const pad = " ".repeat(indentLevel * this.indentSize);
+    const prefix = n.loopLabel ? pad + n.loopLabel + ": " : pad;
     const outerLabel = this.continueLabel;
     this.continueLabel = undefined;
     try {
       switch (n.loopType) {
         case LoopType.DoWhile:
-          return `${pad}repeat {\n${
+          return `${prefix}repeat {\n${
             this.generateBlock(n.body, indentLevel + 1)
           }${pad}} while ${this.condition(n.condition as ExprNode)}`;
         case LoopType.While:
-          return `${pad}while ${this.condition(n.condition as ExprNode)} {\n${
-            this.generateBlock(n.body, indentLevel + 1)
-          }${pad}}`;
+          return `${prefix}while ${
+            this.condition(n.condition as ExprNode)
+          } {\n${this.generateBlock(n.body, indentLevel + 1)}${pad}}`;
         case LoopType.For:
           return this.generateForLoop(n, indentLevel);
         case LoopType.ForIn:
@@ -562,7 +566,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
     const stmts = [...c.body.statements];
     const last = stmts[stmts.length - 1];
     const endsInBreak = last?.kind === AstKind.Break;
-    if (endsInBreak) stmts.pop();
+    if (endsInBreak && !(last as BreakNode).loopLabel) stmts.pop();
     for (const stmt of stmts) {
       out += this.generateStatement(stmt, indentLevel + 1) + "\n";
     }

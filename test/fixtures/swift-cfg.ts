@@ -26,7 +26,11 @@ export const block = (
 });
 export const ret = (addr: number) => op(addr, "ret", "ret");
 export const trap = (addr: number) => op(addr, "trap", "brk 7", "0,7,TRAP");
-export function render(blocks: BasicBlockInfo[], language = "swift") {
+export function render(
+  blocks: BasicBlockInfo[],
+  language = "swift",
+  name = "probe",
+) {
   const host: any = {
     isDartSnapshot: () => false,
     getRegisterProfile: () => ({
@@ -61,7 +65,7 @@ export function render(blocks: BasicBlockInfo[], language = "swift") {
       addr: 0x1000,
       size: Math.max(...blocks.map((b) => b.addr + (b.size ?? 0))) - 0x1000,
       callconv: "native",
-      name: "probe",
+      name,
     }],
     getFunctionSignature: () => ({
       ret: "void",

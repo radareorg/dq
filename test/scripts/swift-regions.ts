@@ -47,7 +47,28 @@ export function swiftRegionProgram(): string {
     block([store(0x10d0, "x22"), ret(0x10d4)]),
   ]);
   if (diagnostics.length) throw Error(diagnostics.join("\n") + "\n" + code);
-  names.push("alpha", "beta", "gamma", "other", "extra");
+  // The condition reads the previous call result. Case 1 bypasses both
+  // updates and leaves the loop through the same exit as a zero result.
+  const loop = render(
+    [
+      block([call(0x1000, "begin")], 0x1004),
+      block(
+        [op(0x1004, "cjmp", "cbz x0, 0x1050", "x0,!,?{,0x1050,pc,:=,}")],
+        0x1050,
+        0x1008,
+      ),
+      dispatch(0x1008, "x21", [0x1010, 0x1050], 0x1030),
+      block([call(0x1010, "advance")], 0x1004),
+      block([call(0x1030, "skip")], 0x1004),
+      block([call(0x1050, "finish"), ret(0x1054)]),
+    ],
+    "swift",
+    "loopProbe",
+  );
+  if (loop.diagnostics.length) {
+    throw Error(loop.diagnostics.join("\n") + "\n" + loop.code);
+  }
+  names.push("alpha", "beta", "gamma", "other", "extra", "finish");
   return `
 var x19 = 0, x21 = 0, x22 = 0
 var events = [String]()
@@ -59,7 +80,23 @@ struct Output {
 var x8 = Output()
 ${names.map((name) => `func ${name}() { events.append("${name}") }`).join("\n")}
 
+func begin() -> Int64 { Int64(x19) }
+func advance() -> Int64 { events.append("advance"); return Int64(x19 - events.count) }
+func skip() -> Int64 { events.append("skip"); return Int64(x19 - events.count) }
+
 ${code}
+${loop.code}
+
+for n in [0, 1, 4] {
+    for selector in 0..<3 {
+        x19 = n
+        x21 = selector
+        events.removeAll()
+        loopProbe()
+        let expected = Array(repeating: selector == 0 ? "advance" : "skip", count: selector == 1 ? 0 : n)
+        precondition(events == expected + ["finish"])
+    }
+}
 
 let first = [["alpha", "extra"], ["beta", "extra"], ["gamma"], ["alpha", "extra"], ["other"]]
 for mask in 0..<256 {

@@ -324,8 +324,11 @@ export class ThrowNode extends AstNode {
 
 export class BreakNode extends AstNode {
   readonly kind = AstKind.Break;
+  /** A case can leave its enclosing loop rather than just its switch. */
+  loopLabel?: string;
   toString(i = 0): string {
-    return " ".repeat(i) + "break;";
+    return " ".repeat(i) +
+      (this.loopLabel ? "break " + this.loopLabel + ";" : "break;");
   }
 }
 
@@ -418,6 +421,7 @@ export enum LoopType {
 }
 export class LoopNode extends AstNode {
   readonly kind = AstKind.Loop;
+  loopLabel?: string;
   /** Source-language iteration target for ForIn loops. */
   public iterationVariable?: ExprNode;
   /** Source-language enumerable expression for ForIn loops. */
@@ -433,7 +437,8 @@ export class LoopNode extends AstNode {
     super(addrRange);
   }
   toString(indent = 0): string {
-    const pad = " ".repeat(indent);
+    const pad = " ".repeat(indent) +
+      (this.loopLabel ? this.loopLabel + ": " : "");
     switch (this.loopType) {
       case LoopType.While:
         return `${pad}while (${this.condition?.toString()}) ${

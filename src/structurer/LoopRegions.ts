@@ -176,9 +176,13 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
     while (id !== undefined && id !== stop) {
       if (--budget < 0) return;
       const r = graph.get(id)!;
-      // An unlabeled break in a case would exit the switch, not its loop.
-      if (inCase && r.body[0] instanceof BreakNode) return;
-      out.push(...cloneAst(r.body));
+      const body = cloneAst(r.body);
+      // The loop exit sentinel may also be reached outside a switch.
+      // Label only the copy whose break crosses a case boundary.
+      if (inCase && body[0] instanceof BreakNode) {
+        body[0].loopLabel = "loop_" + entry.toString(16);
+      }
+      out.push(...body);
       const join = post?.get(id)?.[1];
       if (r.dispatch) {
         const { addr, selector, labels } = r.dispatch;
@@ -187,7 +191,10 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
           const arm = sequence(edge, join, true);
           if (!arm) return;
           const tail = arm.at(-1);
-          if (!statementTerminates(tail) && !(tail instanceof ContinueNode)) {
+          if (
+            !statementTerminates(tail) && !(tail instanceof ContinueNode) &&
+            !(tail instanceof BreakNode)
+          ) {
             const at = tail?.addrRange[1] ?? edge;
             arm.push(new BreakNode([at, at]));
           }
@@ -304,6 +311,10 @@ function collapse(graph: Graph, header: number, members: Set<number>): boolean {
     undefined,
     new BlockNode(range, body),
   );
+  const label = "loop_" + header.toString(16);
+  if (someAst(body, (n) => n instanceof BreakNode && n.loopLabel === label)) {
+    loop.loopLabel = label;
+  }
   for (const id of members) graph.delete(id);
   graph.set(header, { body: [loop], edges: [normal] });
   return true;
