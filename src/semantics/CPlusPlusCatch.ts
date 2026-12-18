@@ -1,0 +1,385 @@
+// Itanium landing pads can follow the normal RET and branch back to a
+// common epilogue. Follow the selector for each LSDA action separately.
+// Only replace a scalar wrapper if the protected call, every return value
+// and every effect along each of those paths are accounted for.
+import {
+  BinaryExpr,
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  ExprNode,
+  ExprStmtNode,
+  ReturnNode,
+  TryNode,
+  VarRefExpr,
+} from "../ast/HighLevelAST.ts";
+import { someAst } from "../ast/AstTraversal.ts";
+import {
+  IRConstant,
+  type IRExceptionHandler,
+  type IRFunction,
+  type IRInstruction,
+  IRMemoryRef,
+  type IROperand,
+  IRRegister,
+} from "../ir/IR.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
+import { arm64Frame } from "./Arm64Frame.ts";
+import type { CPlusPlusFunctionResolver } from "./CPlusPlus.ts";
+import { normalizeRuntimeSymbolName } from "./RuntimeSymbol.ts";
+
+type Value = ExprNode | "exception" | "caught" | "selector";
+type State = Map<string, Value>;
+
+function reg(op?: IROperand) {
+  return op instanceof IRRegister && /^[wx]\d+$/.test(op.name)
+    ? op.name.replace(/^w/, "x")
+    : undefined;
+}
+
+function integer(op?: IROperand) {
+  if (op instanceof IRConstant && Number.isSafeInteger(Number(op.value))) {
+    return Number(op.value);
+  }
+}
+
+function adjust(op: IRInstruction, mnemonic: string) {
+  const [a, b, c] = op.operands;
+  if (
+    op.mnemonic === mnemonic && op.operands.length === 3 &&
+    a instanceof IRRegister && a.name === "sp" &&
+    b instanceof IRRegister && b.name === "sp"
+  ) return integer(c);
+}
+
+function frameLayout(ir: IRFunction) {
+  const ops = ir.basicBlocks.get(ir.addr)?.instructions;
+  if (!ops?.length) return;
+  const allocation = adjust(ops[0], "sub") ?? 0;
+  if (allocation < 0 || allocation % 16 || allocation > 4096) return;
+  const saves = allocation ? ops.slice(1) : ops;
+  const slot = saves[0]?.operands[2];
+  const locals = allocation && slot instanceof IRMemoryRef ? slot.offset : 0;
+  if (locals < 0 || locals % 16) return;
+  const frame = arm64Frame(saves, false, allocation, locals);
+  if (!frame) return;
+  return { frame, allocation, locals, start: saves[frame.start]?.addr };
+}
+
+function clobber(state: State) {
+  for (let i = 0; i <= 18; i++) state.delete("x" + i);
+}
+
+// Model only full spills in the local area, never memory through a user
+// pointer. FP and SP can both address the same slot.
+function transfer(
+  op: IRInstruction,
+  state: State,
+  allocation: number,
+  locals: number,
+  caught: VarRefExpr | undefined,
+) {
+  const [a, m] = op.operands;
+  const key = reg(a);
+  if (
+    !key || !(a instanceof IRRegister) || !(m instanceof IRMemoryRef) ||
+    !m.base || m.index || op.operands.length !== 2 || m.hardwareRegister ||
+    (op.exprs?.length ?? 0) > 1
+  ) return false;
+  const load = op.mnemonic === "ldr" || op.mnemonic === "ldur";
+  const size = a.name.startsWith("w") ? 4 : 8;
+  if (
+    load && size === 4 && caught && state.get(m.base.name) === "caught" &&
+    !m.offset
+  ) {
+    state.set(key, caught);
+    return true;
+  }
+  const offset = m.base.name === "fp"
+    ? allocation - 16 + m.offset
+    : m.base.name === "sp"
+    ? m.offset
+    : -1;
+  if (offset < 0 || offset % size || offset + size > locals) return false;
+  const slot = "slot" + offset + "/" + size;
+  const value = state.get(load ? slot : key);
+  if (
+    value === undefined ||
+    (size === 4 && (value === "exception" || value === "caught"))
+  ) return false;
+  if (!load) {
+    state.delete("slot" + (offset & ~7) + "/8");
+    state.delete("slot" + offset + "/4");
+    if (size === 8) state.delete("slot" + (offset + 4) + "/4");
+  }
+  state.set(load ? key : slot, value);
+  return true;
+}
+
+function traceReturn(
+  ir: IRFunction,
+  code: Map<number, IRInstruction>,
+  state: State,
+  call: CallExpr,
+  errorName: string,
+  handler?: IRExceptionHandler,
+) {
+  const layout = frameLayout(ir);
+  if (!layout) return;
+  const { frame, allocation, locals } = layout;
+  const start = handler?.handler ?? call.addrRange[1];
+  let pc = start, high = start;
+  let equal: boolean | undefined;
+  let phase: "landing" | "active" | "ended" = "landing";
+  if (handler) {
+    state.set("x0", "exception");
+    state.set("x1", "selector");
+  } else state.set("x0", call);
+  const seen = new Set<number>();
+  while (!seen.has(pc)) {
+    const op = code.get(pc);
+    if (!op) return;
+    seen.add(pc);
+    const range: [number, number] = [pc, op.endAddr];
+    pc = op.endAddr;
+    high = Math.max(high, pc);
+    const [a, b, c] = op.operands;
+    const dst = reg(a);
+    const src = state.get(reg(b) ?? "");
+    switch (op.mnemonic) {
+      case "ldp": {
+        if (handler && phase !== "ended") return;
+        let end: IRInstruction | undefined = op;
+        while (end?.mnemonic === "ldp") {
+          if (!frame.restore(end)) return;
+          end = code.get(end.endAddr);
+        }
+        if (allocation) {
+          if (!end || adjust(end, "add") !== allocation) return;
+          end = code.get(end.endAddr);
+        }
+        const value = state.get("x0");
+        if (
+          frame.saved.size || !end?.isReturn() || end.mnemonic !== "ret" ||
+          end.operands.length || !(value instanceof ExprNode)
+        ) return;
+        const result = new ReturnNode([end.addr, end.endAddr], value);
+        const statements = !handler && !someAst(value, (node) => node === call)
+          ? [new ExprStmtNode(call.addrRange, call), result]
+          : [result];
+        return new BlockNode([
+          handler?.handler ?? call.addrRange[0],
+          Math.max(end.endAddr, high),
+        ], statements);
+      }
+      case "b":
+      case "beq":
+      case "bne":
+        if (!op.isJump() || op.jump === undefined || integer(a) !== op.jump) {
+          return;
+        }
+        if (op.mnemonic !== "b" && (equal === undefined || op.fail !== pc)) {
+          return;
+        }
+        if (op.mnemonic === "b" || equal === (op.mnemonic === "beq")) {
+          pc = op.jump;
+        }
+        break;
+      case "bl": {
+        if (
+          !handler || !op.isCall() || op.conditionalCall ||
+          !op.callTargetAddr ||
+          integer(a) !== op.callTargetAddr
+        ) return;
+        const name = normalizeRuntimeSymbolName(op.callTarget ?? "");
+        if (
+          name === "cxa_begin_catch" && phase === "landing" &&
+          state.get("x0") === "exception"
+        ) {
+          phase = "active";
+          clobber(state);
+          state.set("x0", "caught");
+        } else if (name === "cxa_end_catch" && phase === "active") {
+          phase = "ended";
+          clobber(state);
+        } else return;
+        equal = undefined;
+        break;
+      }
+      case "cmp":
+      case "subs": {
+        const compare = op.mnemonic === "cmp";
+        const filter = integer(compare ? b : c);
+        if (
+          !handler || filter === undefined ||
+          !ir.exceptionHandlers.some((h) => h.typeFilter === filter) ||
+          state.get(reg(compare ? a : b) ?? "") !== "selector"
+        ) return;
+        equal = filter === handler.typeFilter;
+        if (!compare && dst) state.delete(dst);
+        break;
+      }
+      case "cinc": {
+        if (
+          !dst || !(src instanceof ConstExpr) || equal === undefined ||
+          !["eq", "ne"].includes(op.condCode ?? "")
+        ) return;
+        const add = equal === (op.condCode === "eq") ? 1 : 0;
+        state.set(dst, new ConstExpr(range, (Number(src.value) + add) | 0));
+        break;
+      }
+      case "ldr":
+      case "ldur":
+      case "str":
+      case "stur":
+        if (
+          !transfer(
+            op,
+            state,
+            allocation,
+            locals,
+            phase === "active" && handler?.type === "int"
+              ? new VarRefExpr(range, errorName)
+              : undefined,
+          )
+        ) return;
+        break;
+      case "mov":
+        if (!move(op, state)) return;
+        break;
+      case "add":
+      case "sub": {
+        const delta = integer(c);
+        if (
+          !dst || !(src instanceof ExprNode) || delta === undefined ||
+          op.operands.length !== 3 || !(a instanceof IRRegister) ||
+          !a.name.startsWith("w")
+        ) return;
+        state.set(
+          dst,
+          new BinaryExpr(
+            range,
+            op.mnemonic === "add" ? BinaryOperator.Add : BinaryOperator.Sub,
+            src,
+            new ConstExpr(range, delta),
+          ),
+        );
+        break;
+      }
+      default:
+        return;
+    }
+  }
+}
+
+function move(op: IRInstruction, state: State) {
+  const [a, b] = op.operands;
+  const dst = reg(a);
+  const n = integer(b);
+  const v = n === undefined
+    ? state.get(reg(b) ?? "")
+    : new ConstExpr([op.addr, op.endAddr], n);
+  if (
+    !dst || v === undefined || op.operands.length !== 2 ||
+    ((v === "exception" || v === "caught") && !String(a).startsWith("x"))
+  ) return false;
+  state.set(dst, v);
+  return true;
+}
+
+export function recoverCPlusPlusCatch(
+  body: BlockNode,
+  ir: IRFunction,
+  resolve: CPlusPlusFunctionResolver,
+) {
+  const handlers = ir.exceptionHandlers;
+  const first = handlers[0];
+  if (
+    !first || handlers.length > 16 || ir.returnType?.name !== "int" ||
+    handlers.some((h, i) =>
+      h.kind !== "catch" || h.from !== first.from ||
+      h.to !== first.to || h.handler !== first.handler ||
+      !Number.isSafeInteger(h.typeFilter) || !(h.typeFilter! > 0) ||
+      (h.catchAll ? i !== handlers.length - 1 : !h.type)
+    ) ||
+    new Set(handlers.map((h) => h.typeFilter)).size !== handlers.length
+  ) return;
+  const code = new Map<number, IRInstruction>();
+  for (const block of ir.basicBlocks.values()) {
+    if (block.switchOp || !block.instructions.length) return;
+    let pc = block.addr;
+    for (const op of block.instructions) {
+      if (
+        op.addr !== pc || op.opex?.operands?.some((operand) => operand.shift) ||
+        op.endAddr !== op.addr + 4 || op.sourceStatement ||
+        op.sourceCondition || op.sourceReturn ||
+        op.unlifted?.length || code.has(op.addr) || code.size >= 256
+      ) return;
+      code.set(op.addr, op);
+      pc = op.endAddr;
+    }
+  }
+  const layout = frameLayout(ir);
+  if (!layout?.start) return;
+  const state: State = new Map();
+  for (const arg of ir.args) {
+    if (
+      arg.type.name !== "int" || typeof arg.ref !== "string" ||
+      !/^x[0-7]$/.test(arg.ref)
+    ) return;
+    state.set(arg.ref, new VarRefExpr([ir.addr, ir.addr], arg.name, arg.type));
+  }
+  let op = code.get(layout.start);
+  while (op && !op.isCall()) {
+    if (
+      op.mnemonic === "mov"
+        ? !move(op, state)
+        : !["str", "stur", "ldr", "ldur"].includes(op.mnemonic ?? "") ||
+          !transfer(op, state, layout.allocation, layout.locals, undefined)
+    ) return;
+    op = code.get(op.endAddr);
+  }
+  if (
+    !op || op.mnemonic !== "bl" || op.conditionalCall || !op.callTarget ||
+    !op.callTargetAddr ||
+    op.addr < first.from || op.addr >= first.to ||
+    op.callTargetAddr !== integer(op.operands[0])
+  ) return;
+  const method = resolve(op.callTargetAddr, op.callTarget);
+  if (
+    !method || method.owner || method.parameterTypes.length > 8 ||
+    method.parameterTypes.some((t) => t !== "int")
+  ) return;
+  const args: ExprNode[] = [];
+  for (let i = 0; i < method.parameterTypes.length; i++) {
+    const value = state.get("x" + i);
+    if (!(value instanceof ExprNode)) return;
+    args.push(value);
+  }
+  const call = new CallExpr([op.addr, op.endAddr], op.callTarget, args);
+  call.targetAddr = op.callTargetAddr;
+  clobber(state);
+  let error = "error";
+  while (ir.args.some((arg) => arg.name === error)) error += "_";
+  const normal = traceReturn(ir, code, new Map(state), call, error);
+  if (!normal) return;
+  const clauses: TryNode["catchClauses"] = [];
+  for (const handler of handlers) {
+    const block = traceReturn(ir, code, new Map(state), call, error, handler);
+    if (!block) return;
+    const { type, typeFilter, kind, catchAll } = handler;
+    clauses.push({ type, typeFilter, kind, catchAll, body: block });
+  }
+  const pad = new BlockNode([first.handler, body.addrRange[1]], []);
+  body.statements = [
+    new TryNode(
+      [first.from, body.addrRange[1]],
+      normal,
+      error,
+      pad,
+      undefined,
+      clauses,
+    ),
+  ];
+  return true;
+}

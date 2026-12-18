@@ -37,6 +37,7 @@ import { BinaryOperator } from "../ir/IRTypes.ts";
 import {
   normalizeRuntimeSymbolName as normalizedRuntimeName,
 } from "./RuntimeSymbol.ts";
+import { recoverCPlusPlusCatch } from "./CPlusPlusCatch.ts";
 import type { CPlusPlusFunctionFact } from "./CPlusPlusTypes.ts";
 
 export type CPlusPlusFunctionResolver = (
@@ -53,6 +54,9 @@ export function recoverCPlusPlusRuntimeSemantics(
   resolve: CPlusPlusFunctionResolver,
   ir?: IRFunction,
 ): void {
+  if (
+    ir?.exceptionHandlers?.length && recoverCPlusPlusCatch(body, ir, resolve)
+  ) return;
   const before = new Map<number, IRInstruction>();
   for (const block of ir?.basicBlocks.values() ?? []) {
     for (const inst of block.instructions) before.set(inst.endAddr, inst);

@@ -458,6 +458,30 @@ for (const language of ["c", "swift"] as const) {
 }
 if (languages.includes("cpp")) {
   if (host === "darwin-arm64") {
+    for (const opt of ["-O0", "-O2"]) {
+      const name = "cpp-catches" + opt;
+      const original = `${out}/${name}-original`;
+      const driver = `${sources}/catches-main.cpp`;
+      await run(cxx, [
+        "-std=c++17",
+        opt,
+        "-g",
+        `${sources}/catches.cpp`,
+        driver,
+        "-o",
+        original,
+      ]);
+      const targets = await addresses(original, [
+        "_Z8classifyi",
+        "_Z12integer_onlyi",
+        "_Z8fallbacki",
+      ]);
+      await roundtrip(name, original, await nativeRuns(original, [[]]), {
+        language: "cpp",
+        targets,
+        driver: ["-include", `${sources}/catches.hpp`, driver],
+      });
+    }
     const original = `${out}/cpp-streams-original`;
     const driver = `${sources}/streams-main.cpp`;
     await run(cxx, [
