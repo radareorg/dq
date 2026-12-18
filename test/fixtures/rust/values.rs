@@ -73,6 +73,36 @@ pub fn is_ok(x: Result<u64, u64>) -> bool {
 pub fn present(x: Option<u32>) -> bool {
     x.is_some()
 }
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub fn over(a: u32, b: u32) -> (u32, bool) {
+    a.overflowing_add(b)
+}
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub fn down(a: i32, b: i32) -> (i32, bool) {
+    a.overflowing_sub(b)
+}
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub fn times(a: u32, b: u32) -> Option<u32> {
+    a.checked_mul(b)
+}
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub fn scale(a: i32, b: i32) -> Option<i32> {
+    a.checked_mul(b)
+}
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub fn product(a: i64, b: i64) -> Option<i64> {
+    a.checked_mul(b)
+}
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub fn area(a: u64, b: u64) -> Option<u64> {
+    a.checked_mul(b)
+}
 
 fn main() {
     let length = std::hint::black_box(extent as fn(&[u32]) -> usize);
@@ -82,16 +112,34 @@ fn main() {
             (
                 bounded(a, b),
                 maybe(a, b),
+                times(a, b),
+                over(a, b),
                 below(a.into(), b.into()),
                 minus(a.into(), b.into())
             )
         );
     }
-    for (a, b) in [(i32::MIN, -1), (i32::MAX, 1), (23, -6), (-1, 1)] {
-        println!("{:?}", (clamp(a, b), plus(a, b)));
+    for (a, b) in [
+        (i32::MIN, -1),
+        (i32::MAX, 1),
+        (i32::MIN, 1),
+        (i32::MAX, -1),
+        (23, -6),
+        (-1, 1),
+    ] {
+        println!("{:?}", (clamp(a, b), plus(a, b), down(a, b), scale(a, b)));
     }
-    for (a, b) in [(i64::MIN, 1), (i64::MAX, -1), (0, 0), (-13, -8)] {
-        println!("{:?}", lower(a, b));
+    for (a, b) in [
+        (i64::MIN, 1),
+        (i64::MIN, -1),
+        (i64::MAX, -1),
+        (0, 0),
+        (-13, -8),
+    ] {
+        println!(
+            "{:?}",
+            (lower(a, b), product(a, b), area(a as u64, b as u64))
+        );
     }
     println!(
         "{:?}",

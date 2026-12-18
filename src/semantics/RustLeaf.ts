@@ -21,7 +21,35 @@ function arithmetic(
   const r = type.endsWith("32") ? "w" : "x";
   const signed = type.startsWith("i");
   const [a, b, result, flags] = ops;
+  if (ret === `(${type}, bool)` && ops.length === 2) {
+    // Unlike Option, the tuple returns the wrapped value first and the overflow bit second.
+    const add = a === `adds ${r}0, ${r}0, ${r}1` ||
+      a === `adds ${r}0, ${r}1, ${r}0`;
+    if (!add && a !== `subs ${r}0, ${r}0, ${r}1`) return;
+    if (b === `cset w1, ${signed ? "vs" : add ? "hs" : "lo"}`) {
+      return add ? "overflowing_add" : "overflowing_sub";
+    }
+    return;
+  }
   if (ret === `Option<${type}>`) {
+    // The full product must equal the sign or zero extension of its low half.
+    const prefix = signed ? "s" : "u";
+    if (
+      r === "w" && ops.length === 3 && a === `${prefix}mull x1, w0, w1` &&
+      b === (signed ? "cmp x1, w1, sxtw" : "tst x1, -0x100000000") &&
+      result === "cset w0, eq"
+    ) return "checked_mul";
+    if (r === "x" && ops.length === 5) {
+      const low = /^mul (x\d+), x0, x1$/.exec(a)?.[1];
+      const high = /^[su]mulh (x\d+), x0, x1$/.exec(b)?.[1];
+      if (
+        low && high && low !== high && low !== "x0" && low !== "x1" &&
+        b === `${prefix}mulh ${high}, x0, x1` &&
+        result ===
+          (signed ? `cmp ${high}, ${low}, asr 63` : `cmp xzr, ${high}`) &&
+        flags === "cset w0, eq" && ops[4] === `mov x1, ${low}`
+      ) return "checked_mul";
+    }
     // The value goes in register 1 even though the usual return register is 0.
     if (
       !signed && ops.length === 3 && a === `add ${r}1, ${r}1, ${r}0` &&
@@ -79,7 +107,7 @@ export function recoverRustLeaf(
   const blocks = [...ir.basicBlocks.values()].sort((a, b) => a.addr - b.addr);
   const insts = blocks.flatMap((b) => b.instructions);
   if (
-    !insts.length || insts.length > 5 ||
+    !insts.length || insts.length > 6 ||
     insts.some((i, index) =>
       i.addr !== ir.addr + 4 * index || i.endAddr !== i.addr + 4 ||
       i.isCall() || i.unlifted?.length

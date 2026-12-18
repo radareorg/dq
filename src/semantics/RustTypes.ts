@@ -77,6 +77,7 @@ export function rustSourceType(type?: string): string {
       .test(name)
   ) return name;
   // Only accept complete built-in forms. Never paste arbitrary debug text into source.
+  if (/^\([iu](?:32|64), bool\)$/.test(name)) return name;
   if (
     /^(?:Option<&?[iu](?:8|16|32|64|size)>|Result<[iu](?:32|64), [iu](?:32|64)>|\[[iu](?:8|16|32|64|size)\])$/
       .test(name)

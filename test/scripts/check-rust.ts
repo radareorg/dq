@@ -303,6 +303,9 @@ for (const level of [1, 2]) {
     ![
       "checked_add",
       "checked_sub",
+      "checked_mul",
+      "overflowing_add",
+      "overflowing_sub",
       "saturating_add",
       "saturating_sub",
       "is_empty",
@@ -325,6 +328,6 @@ for (const level of [1, 2]) {
     throw new Error("Rust value operations changed behavior");
   }
   console.log(
-    `PASS Rust opt-level=${level} checked and saturating arithmetic, Option, Result and slice boundaries`,
+    `PASS Rust opt-level=${level} checked, overflowing and saturating arithmetic, Option, Result and slice boundaries`,
   );
 }

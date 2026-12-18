@@ -38,6 +38,28 @@ function recover(
     : undefined;
 }
 const add = ["add w1, w1, w0", "cmp w1, w0", "cset w0, hs"];
+const product = [
+  "mul x8, x0, x1",
+  "smulh x9, x0, x1",
+  "cmp x9, x8, asr 63",
+  "cset w0, eq",
+  "mov x1, x8",
+];
+const overflow = ["subs x0, x0, x1", "cset w1, lo"];
+if (
+  !recover(product, "i64", "Option<i64>")?.includes(".checked_mul(") ||
+  !recover(overflow, "u64", "(u64, bool)")?.includes(".overflowing_sub(") ||
+  recover(overflow, "i64", "(i64, bool)") ||
+  recover(overflow, "u64", "Option<u64>") ||
+  recover(product, "u64", "Option<u64>") ||
+  recover(product.with(4, "mov x1, x9"), "i64", "Option<i64>") ||
+  recover(
+    product.map((op) => op.replaceAll("x8", "x0")),
+    "i64",
+    "Option<i64>",
+  ) ||
+  recover(["umull x1, w0, w1", "tst x1, -0x10000", "cset w0, eq"])
+) throw new Error("both result registers and the overflow test must agree");
 const external = recover(add, "u32", "Option<u32>", { external: true });
 if (!external?.includes("a.checked_add(b)") || external.includes("pub fn")) {
   throw new Error("external linkage must not imply public access");
