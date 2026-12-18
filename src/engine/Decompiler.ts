@@ -375,7 +375,9 @@ function transformFunction(
     const param = direct && !swift.owner && swift.params.length === 1
       ? swiftDirectValue(swift.params[0], swift.path[0], swiftFacts)
       : undefined;
-    if (!param || !recoverSwiftDirectParameter(astFn, param)) {
+    const forwarded = directResult &&
+      irFn.entryBlock?.instructions[0]?.forwardsEntryArguments;
+    if (!param || !recoverSwiftDirectParameter(astFn, param, forwarded)) {
       recoverSwiftParameters(astFn, swift);
     }
     recoverSwiftIndirectResult(astFn, swift.result, resultRegister!);

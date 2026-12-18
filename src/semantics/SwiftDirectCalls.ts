@@ -8,6 +8,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import {
   type IRBasicBlock,
+  IRConstant,
   type IRFunction,
   type IRInstruction,
   IRMemoryRef,
@@ -113,7 +114,7 @@ function incoming(
     : new Map<string, ExprNode>();
   const producer = setup.at(-1);
   if (!producer) return;
-  if (!producer.isCall()) {
+  if (!producer.isCall() && !producer.isJump()) {
     if (!transferSwiftRegisters(values, setup)) return;
     return assembleSwiftValue(layout, values, [
       setup[0].addr,
@@ -248,9 +249,49 @@ export function recoverSwiftDirectCalls(
       : undefined;
     if (param && consumer !== exit) setup.pop();
     const layout = param ?? result;
-    if (!layout || layout.fields.length < 2 || (!param && !exit.isReturn())) {
+    if (!layout || layout.fields.length < 2) {
       return false;
     }
+    if (fn.attributes.thunk) {
+      // Only a single, verified direct branch may forward the incoming
+      // registers. A thunk attribute alone also covers adjusting wrappers.
+      if (
+        !callee || fn.basicBlocks.size !== 1 ||
+        block.instructions.length !== 1 ||
+        exit.opcode !== IROpcode.Jmp ||
+        !(exit.operands[0] instanceof IRConstant) ||
+        Number(exit.operands[0].value) !== callee.addr ||
+        fn.summary?.forwardTarget?.address !== callee.addr ||
+        fn.summary.variadic ||
+        callee.info.result !== info.result ||
+        callee.info.params.length !== info.params.length ||
+        !info.params.every((t, i) => callee.info.params[i] === t)
+      ) return false;
+      const range: [number, number] = [exit.addr, exit.endAddr];
+      let value: ExprNode | undefined;
+      if (param) {
+        if (
+          !param.tag || fn.args.length !== param.fields.length + 1 ||
+          !param.fields.every((field, i) =>
+            fn.args[i].ref === field.register
+          ) ||
+          fn.args.at(-1)?.ref !== param.tag
+        ) return false;
+        const arg = new VarRefExpr(
+          range,
+          param.fields[0].register,
+          new TypeInfo(param.type, param.fields.length * 64 + 8),
+        );
+        value = call(exit, callee, [arg], new TypeInfo(info.result, 64));
+      } else {
+        value = incoming(fn, info, symbols, block, [exit], layout);
+      }
+      if (!value) return false;
+      exit.forwardsEntryArguments = true;
+      exit.sourceStatement = new ReturnNode(range, value);
+      return true;
+    }
+    if (!param && !exit.isReturn()) return false;
     const value = setup.length
       ? incoming(fn, info, symbols, block, setup, layout)
       : mergeIncoming(fn, info, symbols, block, layout, edits);

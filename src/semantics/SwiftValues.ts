@@ -178,6 +178,7 @@ export function recoverSwiftParameters(
 export function recoverSwiftDirectParameter(
   fn: FunctionNode,
   layout: SwiftDirectValue,
+  forwarded = false,
 ): boolean {
   const params = fn.signature.parameters;
   const [ret] = fn.body.statements;
@@ -186,8 +187,22 @@ export function recoverSwiftDirectParameter(
     params.length !== layout.fields.length + 1 ||
     !layout.fields.every((f, i) => params[i].storage === f.register) ||
     params.at(-1)?.storage !== layout.tag || fn.body.statements.length !== 1 ||
-    !(ret instanceof ReturnNode && ret.expr instanceof ConditionalExpr)
+    !(ret instanceof ReturnNode)
   ) return false;
+  if (
+    forwarded && ret.expr instanceof CallExpr && ret.expr.args.length === 1 &&
+    ret.expr.args[0] instanceof VarRefExpr &&
+    ret.expr.args[0].name === params[0].name
+  ) {
+    params[0].type = new TypeInfo(
+      layout.type,
+      layout.fields.length * 64 + 8,
+    ) as any;
+    params[0].weakType = false;
+    fn.signature.parameters = [params[0]];
+    return true;
+  }
+  if (!(ret.expr instanceof ConditionalExpr)) return false;
   const choice = ret.expr, test = choice.condition;
   if (
     !(test instanceof BinaryExpr && test.right instanceof ConstExpr) ||

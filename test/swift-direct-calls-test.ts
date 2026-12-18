@@ -172,3 +172,54 @@ for (
     );
   }
 }
+
+for (
+  const mode of [
+    "ok",
+    "unverified",
+    "target",
+    "variadic",
+    "adjust",
+    "storage",
+    "type",
+  ]
+) {
+  const { fn, emit, symbols } = fixture();
+  const info = swiftSymbolInfo(reader)!;
+  fn.attributes = { ...fn.attributes, thunk: true };
+  fn.args.forEach((v, i) => v.ref = "x" + i);
+  if (mode === "storage") fn.args[1].ref = "d1";
+  if (mode === "type") info.params = ["(Int, Int)?"];
+  if (mode !== "unverified") {
+    fn.summary = {
+      name: fn.name,
+      address: fn.addr,
+      attributes: fn.attributes,
+      doesNotReturn: false,
+      variadic: mode === "variadic",
+      forwardTarget: {
+        name: reader,
+        address: mode === "target" ? 0x4000 : 0x3000,
+        chain: [fn.addr],
+      },
+    };
+  }
+  if (mode === "adjust") {
+    emit(
+      fn.addr,
+      IROpcode.Assign,
+      "mov",
+      new IRRegister("w2", 32),
+      new IRConstant(1, 32),
+    );
+  }
+  const tail = emit(fn.addr, IROpcode.Jmp, "b", new IRConstant(0x3000, 64));
+  tail.jump = 0x3000;
+  const ok = recoverSwiftDirectCalls(fn, info, symbols, []);
+  if (
+    ok !== (mode === "ok") || ok !== !!tail.forwardsEntryArguments ||
+    (ok && tail.sourceStatement?.toString() !== "return Shapes.consume(x0);")
+  ) {
+    throw Error("unsafe thunk " + mode + " " + tail.sourceStatement);
+  }
+}
