@@ -398,7 +398,7 @@ for (const missing of [true, false]) {
   ) throw Error(code);
 }
 
-// A straight-line continuation longer than the whole-graph budget.
+// A long continuation should stay outside the switch.
 {
   const { code, diagnostics } = render([
     dispatch(0x1000, "x8", [0x1010, 0x1020], 0x1030),
@@ -407,13 +407,13 @@ for (const missing of [true, false]) {
     block([call(0x1020, "beta")], 0x1040),
     block([call(0x1030, "gamma")], 0x1040),
     ...Array.from(
-      { length: 70 },
+      { length: 150 },
       (_, i) => block([store(0x1040 + 4 * i, "x19")], 0x1044 + 4 * i),
     ),
-    block([ret(0x1040 + 4 * 70)]),
+    block([ret(0x1040 + 4 * 150)]),
   ]);
   if (
-    diagnostics.length || (code.match(/pointee = x19/g) ?? []).length !== 70 ||
+    diagnostics.length || (code.match(/pointee = x19/g) ?? []).length !== 150 ||
     !/switch x8 .*alpha\(\).*extra\(\).*case 1:.*beta\(\).*default:.*gamma\(\)\s+}\s+\(x8\).pointee/s
       .test(code)
   ) throw Error(code);

@@ -347,15 +347,13 @@ function findCommonSwitchJoin(
   };
   const post = dagPostdominators(dispatch, edges);
   if (post) {
-    const join = post.get(dispatch)?.[1];
+    const join = post.parent.get(dispatch);
     if (join) return join;
     // A throwing default or early return need not reach the continuation.
     // Exclude only proven exits. A block with missing edges still counts.
     const continuing = arms.filter((arm) => !isTerminalSwitchArm(arm, blocks));
     if (continuing.length < 2) return;
-    return post.get(continuing[0])?.find((candidate) =>
-      continuing.every((arm) => post.get(arm)?.includes(candidate))
-    );
+    return post.common(continuing);
   }
 
   // Even if a loop follows the switch, a direct join can be proved locally.

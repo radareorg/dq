@@ -170,12 +170,14 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
   const post = dagPostdominators(entry, (id) => graph.get(id)?.edges);
   if (!post) return;
   // Bound duplication when early returns split a shared tail.
-  let budget = post.size * 2;
+  let budget = graph.size * 2;
   function sequence(
     id: number | undefined,
     stop?: number,
     inCase = false,
+    depth = 0,
   ): AstNode[] | undefined {
+    if (depth > 64) return;
     const out: AstNode[] = [];
     while (id !== undefined && id !== stop) {
       if (--budget < 0) return;
@@ -187,12 +189,12 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
         body[0].loopLabel = "loop_" + entry.toString(16);
       }
       out.push(...body);
-      const join = post?.get(id)?.[1];
+      const join = post?.parent.get(id);
       if (r.dispatch) {
         const { addr, selector, labels } = r.dispatch;
         const cases: SwitchCase[] = [];
         for (const [i, edge] of r.edges.entries()) {
-          const arm = sequence(edge, join, true);
+          const arm = sequence(edge, join, true, depth + 1);
           if (!arm) return;
           const tail = arm.at(-1);
           if (
@@ -216,8 +218,8 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
         id = r.edges[0];
         continue;
       }
-      const yes = sequence(r.edges[0], join, inCase);
-      const no = sequence(r.edges[1], join, inCase);
+      const yes = sequence(r.edges[0], join, inCase, depth + 1);
+      const no = sequence(r.edges[1], join, inCase, depth + 1);
       if (!yes || !no) return;
       const range = r.test.addrRange;
       const test = cloneAst(r.test);
@@ -344,7 +346,7 @@ export function localSwitchRegions(
     const members = new Set([root]);
     const graph: Graph = new Map();
     for (const block of members) {
-      if (members.size > 64 || replacements.has(block)) break;
+      if (members.size > 4096 || replacements.has(block)) break;
       const body = blocks.get(block);
       const region = body && readRegion(block, body, facts.get(block), ctx);
       if (!region) break;
@@ -386,7 +388,7 @@ export function structureLoopRegions(
   ctx?: SwitchSynthContext,
   decisions: readonly SwiftDecisionTree[] = [],
 ): AstNode[] | undefined {
-  if (blocks.size > 64 || loops.length > 8) return;
+  if (blocks.size > 4096 || loops.length > 64) return;
   const graph: Graph = new Map();
   const facts = new Map(switches.map((fact) => [fact.block, fact]));
   for (const [b, stmts] of blocks) {

@@ -72,3 +72,36 @@ if (
     rendered ?? "",
   )
 ) throw Error(rendered ?? "missing forward join");
+
+// The depth of each diamond is one even in a function with hundreds of
+// blocks. Reverse the layout so physical adjacency cannot supply a join.
+blocks.clear();
+nodes.length = 0;
+const count = 128;
+for (let i = 0; i <= count * 3; i++) nodes.push(new IRBasicBlock(i));
+block(count * 3, "exit");
+for (let i = count - 1; i >= 0; i--) {
+  const at = i * 3;
+  block(at, "test" + i, at + 1, at + 2);
+  block(at + 1, "yes" + i, at + 3);
+  block(at + 2, "no" + i, at + 3);
+}
+const chain = structureLoopRegions(0, blocks, []);
+if (
+  !chain || chain.length !== count + 1 || !(chain.at(-1) instanceof ReturnNode)
+) {
+  throw Error("missing common continuation in large graph");
+}
+for (let i = 0; i < count; i++) {
+  const branch = chain[i];
+  if (
+    !(branch instanceof IfNode) || branch.condition.toString() !== "test" + i ||
+    branch.thenBlock.statements[0].toString() !== "yes" + i ||
+    branch.elseBlock?.statements[0].toString() !== "no" + i
+  ) {
+    throw Error("wrong diamond at " + i);
+  }
+}
+nodes[count * 3 - 1].successors.clear();
+nodes[count * 3 - 1].addSuccessor(nodes[1]);
+if (structureLoopRegions(0, blocks, [])) throw Error("accepted a cycle");
