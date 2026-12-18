@@ -48,3 +48,23 @@ func Erase(m map[string]int, s string) { delete(m, s) }
 
 //go:noinline
 func Member(m map[uint32]int, k uint32) int { return m[k] }
+
+//go:noinline
+func TryRead(ch <-chan int) (int, bool, bool) {
+	select {
+	case n, ok := <-ch:
+		return n, ok, true
+	default:
+		return 0, false, false
+	}
+}
+
+//go:noinline
+func DrainOne(ch <-chan int) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}

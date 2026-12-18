@@ -100,6 +100,57 @@ if (
   erase(prepare.with(0, "str x1, [sp, 0x20]")) ||
   erase(prepare.with(1, "mov x3, x1")) || erase(setup)
 ) throw new Error("a string key needs both words and its own home slot");
+function tryReceive(flag: string, offset: string, selected: number) {
+  const block = (addr: number, codes: string[]) => ({
+    addr,
+    succs: [] as number[],
+    ops: codes.map((opcode, i) => ({
+      addr: addr + 4 * i,
+      opcode,
+      jump: opcode.startsWith("bl ") ? 0x2000 : undefined,
+    })),
+  });
+  const restore = ["ldur x29, [sp, -8]", "ldr x30, [sp], 0x30", "ret"];
+  const head = block(0x1000, [
+    "str x30, [sp, -0x30]!",
+    "stur x29, [sp, -8]",
+    "sub x29, sp, 8",
+    "mov x1, x0",
+    "add x0, sp, 0x20",
+    "bl 0x2000",
+    `tbz ${flag}, 0, 0x1030`,
+  ]);
+  return identifyGoBuiltin(
+    {
+      blocks: [
+        { ...head, jump: 0x1030, fail: 0x101c, succs: [0x1030, 0x101c] },
+        block(0x101c, [
+          `ldr x0, [sp, ${offset}]`,
+          `orr x2, xzr, ${selected}`,
+          ...restore,
+        ]),
+        block(0x1030, [
+          "mov x0, xzr",
+          "mov x1, xzr",
+          "mov x2, xzr",
+          ...restore,
+        ]),
+      ],
+    },
+    0x1000,
+    {
+      name: "main.read",
+      parameters: [{ name: "ch", type: input }],
+      results: [int, bool, bool],
+    },
+    (addr) => ({ addr, name: "runtime.selectnbrecv" }),
+  );
+}
+if (
+  tryReceive("w0", "0x20", 1) !== "tryReceive" ||
+  tryReceive("w1", "0x20", 1) || tryReceive("w0", "0x18", 1) ||
+  tryReceive("w0", "0x20", 0)
+) throw new Error("selection, payload and channel status must be distinct");
 console.log(
   "PASS Go channel direction, payload slots, map descriptors and runtime identity",
 );

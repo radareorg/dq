@@ -10,6 +10,14 @@ func main() {
 		println(n, ok)
 	}
 	println(Receive(ch), Offer(nil, 7), Pending(nil), Room(nil))
+	stream := make(chan int, 3)
+	stream <- 0
+	stream <- -3
+	stream <- 11
+	for _, input := range []<-chan int{nil, stream, stream, stream, ch} {
+		n, ok, selected := TryRead(input)
+		println(n, ok, selected, DrainOne(input), len(input))
+	}
 	m := map[uint64]int{2: 0, 1 << 63: -6, 100: 12}
 	for _, k := range []uint64{2, 1 << 63, 3} {
 		n, ok := Lookup(m, k)

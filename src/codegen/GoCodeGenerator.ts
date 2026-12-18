@@ -229,12 +229,18 @@ export class GoCodeGenerator implements CodeGenerator {
         })`;
       case AstKind.If: {
         const n = node as IfNode;
+        const operation = n.condition instanceof TupleAssignmentNode
+          ? n.condition.value
+          : n.condition;
         if (
-          n.condition instanceof CallExpr &&
-          n.condition.callKind === "go-select-send" && n.elseBlock
+          operation instanceof CallExpr && n.elseBlock &&
+          (operation.callKind === "go-select-send" ||
+            operation.callKind === "go-select-receive")
         ) {
           return `${pad}select {\n${pad}case ${
-            this.generateExpression(n.condition)
+            n.condition instanceof TupleAssignmentNode
+              ? this.simple(n.condition)
+              : this.generateExpression(operation)
           }:\n${this.generateBlock(n.thenBlock, level + 1)}${pad}default:\n${
             this.generateBlock(n.elseBlock, level + 1)
           }${pad}}`;
@@ -509,7 +515,10 @@ export class GoCodeGenerator implements CodeGenerator {
       }
       case AstKind.Call: {
         const n = node as CallExpr;
-        if (n.callKind === "go-receive" && n.args.length === 1) {
+        if (
+          (n.callKind === "go-receive" || n.callKind === "go-select-receive") &&
+          n.args.length === 1
+        ) {
           return "<-" + this.generateExpression(n.args[0]);
         }
         if (

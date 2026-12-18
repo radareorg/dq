@@ -3,6 +3,7 @@ import {
   BlockNode,
   CallExpr,
   ConstExpr,
+  ExprNode,
   ExprStmtNode,
   FunctionNode,
   IfNode,
@@ -25,6 +26,7 @@ export type GoBuiltin =
   | "send"
   | "receive"
   | "offer"
+  | "tryReceive"
   | "lookup"
   | "delete"
   | "clear";
@@ -70,6 +72,22 @@ function frame(ops: string[]) {
 function exact(actual: string[], ...expected: string[]) {
   return actual.length === expected.length &&
     actual.every((s, i) => s === expected[i]);
+}
+
+function payloadSlot(op: string, arm: boolean, first = false) {
+  const slot =
+    (arm
+      ? /^add (x[01]), sp, (0x[\da-f]+|\d+)$/
+      : /^lea (rax|rbx), \[rsp \+ (0x[\da-f]+|\d+)\]$/).exec(op);
+  if (!slot || first !== (slot[1] === "x0" || slot[1] === "rax")) return;
+  const offset = Number(slot[2]);
+  if (offset % 8 || offset < (arm ? 8 : 0)) return;
+  const address = arm ? `[sp, ${slot[2]}]` : `qword [rsp + ${slot[2]}]`;
+  return { offset, address };
+}
+
+function boolean(t: GoType | undefined) {
+  return t?.kind === GoKind.Bool && t.name === "bool" && t.size === 1;
 }
 
 function mapVariant(key: GoType) {
@@ -132,7 +150,7 @@ export function identifyGoBuiltin(
   if (
     !container || ![GoKind.Map, GoKind.Chan].includes(container.kind) ||
     container.size !== 8 ||
-    params.length > 2 || results.length > 2 || cfg.blocks.length > 4 ||
+    params.length > 2 || results.length > 3 || cfg.blocks.length > 4 ||
     cfg.exceptionHandlers?.length
   ) return;
   const head = cfg.blocks.find((b) => b.addr === entry);
@@ -153,7 +171,8 @@ export function identifyGoBuiltin(
   }
   const name = target.name, before = ops.slice(3, index);
   const after = text.slice(index + 1);
-  const select = name === "runtime.selectnbsend";
+  const select = name === "runtime.selectnbsend" ||
+    name === "runtime.selectnbrecv";
   if (cfg.blocks.length !== Number(split) + (select ? 3 : 1)) return;
   if (!select && (body.succs.length || !exact(after.slice(-3), ...restore))) {
     return;
@@ -161,8 +180,7 @@ export function identifyGoBuiltin(
   const tail = after.slice(0, -3);
   const element = container.element, arg = params[1]?.type;
   if (!element) return;
-  const pair = results.length === 2 && results[1].kind === GoKind.Bool &&
-    results[1].name === "bool";
+  const pair = results.length === 2 && boolean(results[1]);
   if (container.kind === GoKind.Map) {
     const key = container.key;
     const variant = key && arg ? mapVariant(key) : undefined;
@@ -203,17 +221,59 @@ export function identifyGoBuiltin(
     }
   }
   if (!word(element) || !before.length) return;
+  if (select) {
+    if (
+      body.succs.length !== 2 || body.jump === undefined ||
+      body.fail === undefined || body.jump === body.fail ||
+      !body.succs.includes(body.jump) || !body.succs.includes(body.fail) ||
+      !(arm
+        ? after.length === 1 && after[0].startsWith("tbz w0, 0, ")
+        : after.length === 2 && after[0] === "test al, al" &&
+          after[1].startsWith("je "))
+    ) return;
+    const returns = (addr: number, ...values: string[]) => {
+      const block = cfg.blocks.find((b) => b.addr === addr);
+      return block && !block.succs.length &&
+        exact(block.ops.filter(meaningful).map(code), ...values, ...restore);
+    };
+    const simple = results.length === 1 && boolean(results[0]) &&
+      returns(body.fail, arm ? "orr x0, xzr, 1" : "mov eax, 1") &&
+      returns(body.jump, arm ? "mov x0, xzr" : "xor eax, eax");
+    if (name === "runtime.selectnbrecv") {
+      if (
+        arg || direction[1] === "chan<-" || before.length !== 2 ||
+        code(before[0]) !== (arm ? "mov x1, x0" : "mov rbx, rax")
+      ) return;
+      const dest = code(before[1]);
+      if (simple && dest === (arm ? "mov x0, xzr" : "xor eax, eax")) {
+        return "tryReceive";
+      }
+      // selectnbrecv reports selection first and channel status second. A
+      // closed channel selects the receive arm with a false status.
+      const slot = payloadSlot(dest, arm, true);
+      if (
+        !slot || slot.offset + 8 > stack.size ||
+        !sameType(results[0], element) || !boolean(results[1]) ||
+        !boolean(results[2])
+      ) return;
+      if (
+        arm
+          ? returns(body.fail, `ldr x0, ${slot.address}`, "orr x2, xzr, 1") &&
+            returns(body.jump, "mov x0, xzr", "mov x1, xzr", "mov x2, xzr")
+          : returns(body.fail, `mov rax, ${slot.address}`, "mov ecx, 1") &&
+            returns(body.jump, "xor eax, eax", "xor ebx, ebx", "mov ecx, ebx")
+      ) return "tryReceive";
+      return;
+    }
+    if (!simple || !arg) return;
+  }
   // The slot the helper sees must be the one initialized or read by the wrapper.
-  const slot =
-    (arm
-      ? /^add x1, sp, (0x[\da-f]+|\d+)$/
-      : /^lea rbx, \[rsp \+ (0x[\da-f]+|\d+)\]$/).exec(code(before.at(-1)!));
-  if (!slot || Number(slot[1]) % 8 || Number(slot[1]) < (arm ? 8 : 0)) return;
-  const address = arm ? `[sp, ${slot[1]}]` : `qword [rsp + ${slot[1]}]`;
+  const slot = payloadSlot(code(before.at(-1)!), arm);
+  if (!slot) return;
+  const { address, offset } = slot;
   const store = before.slice(0, -1).map(code);
   if (arg) {
     // A spill in the caller's second home slot follows the saved LR or the pushed PC and BP.
-    const offset = Number(slot[1]);
     if (
       direction[1] === "<-chan" || !sameType(element, arg) ||
       !(offset + 8 <= stack.size || offset === stack.size + (arm ? 16 : 24)) ||
@@ -222,29 +282,10 @@ export function identifyGoBuiltin(
     if (name === "runtime.chansend1" && !results.length && !tail.length) {
       return "send";
     }
-    if (
-      !select || results.length !== 1 || results[0].kind !== GoKind.Bool ||
-      body.succs.length !== 2 || body.jump === undefined ||
-      body.fail === undefined ||
-      !body.succs.includes(body.jump) || !body.succs.includes(body.fail) ||
-      !(arm
-        ? after.length === 1 && after[0].startsWith("tbz w0, 0, ")
-        : after.length === 2 && after[0] === "test al, al" &&
-          after[1].startsWith("je "))
-    ) return;
-    const returns = (addr: number | undefined, value: string) => {
-      const block = cfg.blocks.find((b) => b.addr === addr);
-      return block && !block.succs.length &&
-        exact(block.ops.filter(meaningful).map(code), value, ...restore);
-    };
-    if (
-      returns(body.fail, arm ? "orr x0, xzr, 1" : "mov eax, 1") &&
-      returns(body.jump, arm ? "mov x0, xzr" : "xor eax, eax")
-    ) return "offer";
-    return;
+    return select ? "offer" : undefined;
   }
   if (
-    direction[1] === "chan<-" || Number(slot[1]) + 8 > stack.size ||
+    direction[1] === "chan<-" || offset + 8 > stack.size ||
     !sameType(results[0], element) ||
     store.length &&
       !exact(store, arm ? `str xzr, ${address}` : `mov ${address}, 0`)
@@ -286,8 +327,9 @@ export function applyGoBuiltin(
   const call = new CallExpr(range, op, args, fn.signature.returnType);
   if (op === "send") call.callKind = "go-send";
   if (op === "receive") call.callKind = "go-receive";
-  if (op === "offer") {
-    call.callKind = "go-select-send";
+  if (op === "tryReceive") call.callKind = "go-select-receive";
+  if (op === "offer") call.callKind = "go-select-send";
+  if (op === "offer" || (op === "tryReceive" && sig.results.length === 1)) {
     const branch = (n: number) =>
       new BlockNode(range, [new ReturnNode(range, new ConstExpr(range, n))]);
     fn.body.statements = [new IfNode(range, call, branch(1), branch(0))];
@@ -296,17 +338,35 @@ export function applyGoBuiltin(
   const expr = op === "lookup"
     ? new ArrayAccessExpr(range, args[0], args[1], fn.signature.returnType)
     : call;
-  if (sig.results.length === 2) {
-    const vars = sig.results.map((t, i) => {
+  if (sig.results.length >= 2) {
+    const vars = sig.results.slice(0, 2).map((t, i) => {
       let name = i ? "ok" : "value";
       while (shadows.has(name)) name += "_";
       return new VarRefExpr(range, name, { name: t.name });
     });
-    fn.body.statements = [
-      ...vars.map((v) => new VariableDeclNode(range, v.name, v.typeInfo!)),
-      new TupleAssignmentNode(range, vars, expr),
-      new ReturnNode(range, new TupleExpr(range, [...vars])),
-    ];
+    const assign = new TupleAssignmentNode(range, vars, expr);
+    fn.body.statements = vars.map((v) =>
+      new VariableDeclNode(range, v.name, v.typeInfo!)
+    );
+    if (op === "tryReceive") {
+      const branch = (values: ExprNode[]) =>
+        new BlockNode(range, [
+          new ReturnNode(range, new TupleExpr(range, values)),
+        ]);
+      fn.body.statements.push(
+        new IfNode(
+          range,
+          assign,
+          branch([...vars, new ConstExpr(range, 1)]),
+          branch(sig.results.map(() => new ConstExpr(range, 0))),
+        ),
+      );
+    } else {
+      fn.body.statements.push(
+        assign,
+        new ReturnNode(range, new TupleExpr(range, [...vars])),
+      );
+    }
   } else {
     fn.body.statements = [
       sig.results.length
