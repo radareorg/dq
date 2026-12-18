@@ -90,6 +90,16 @@ if (
   lookup(map) !== "lookup" || lookup({ ...map, runtimeAddress: 0x1235 }) ||
   lookup({ ...map, key: bool }) || lookup(map, setup.slice(1))
 ) throw new Error("map handle, key and descriptor must all agree");
+const key = { name: "string", kind: GoKind.String, size: 16 };
+const named = { ...map, name: "map[string]int", key };
+const prepare = ["str x1, [sp, 0x40]", "mov x3, x2", ...setup];
+const erase = (ops: string[], variant = "faststr") =>
+  detect("runtime.mapdelete_" + variant, [named, key], [], ops, []);
+if (
+  erase(prepare) !== "delete" || erase(prepare, "fast64") ||
+  erase(prepare.with(0, "str x1, [sp, 0x20]")) ||
+  erase(prepare.with(1, "mov x3, x1")) || erase(setup)
+) throw new Error("a string key needs both words and its own home slot");
 console.log(
   "PASS Go channel direction, payload slots, map descriptors and runtime identity",
 );

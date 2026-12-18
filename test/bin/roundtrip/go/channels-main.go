@@ -24,4 +24,13 @@ func main() {
 	Wipe(nil)
 	n, ok := Lookup(nil, 1)
 	println(n, ok)
+	names := map[string]int{"": 0, "a": -1, "a\x00λ": 3}
+	for _, s := range []string{"a\x00λ", "a", "", "missing"} {
+		n, ok := Named(names, s)
+		Erase(names, s)
+		_, exists := Named(names, s)
+		println(n, ok, exists, len(names))
+	}
+	ids := map[uint32]int{1: 8, 1<<31 | 1: -9}
+	println(Member(ids, 1), Member(ids, 1<<31|1), Member(nil, 2))
 }

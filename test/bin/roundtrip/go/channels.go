@@ -39,3 +39,12 @@ func Remove(m map[uint64]int, k uint64) { delete(m, k) }
 
 //go:noinline
 func Wipe(m map[uint64]int) { clear(m) }
+
+//go:noinline
+func Named(m map[string]int, s string) (int, bool) { n, ok := m[s]; return n, ok }
+
+//go:noinline
+func Erase(m map[string]int, s string) { delete(m, s) }
+
+//go:noinline
+func Member(m map[uint32]int, k uint32) int { return m[k] }

@@ -161,6 +161,8 @@ export function recoverGoStackSplit(
     ) continue;
     if (
       slow.ops.some((op) =>
+        // Multi-byte x86 NOPs have a memory-shaped operand but never read it.
+        !/^nop\b/.test(op.opcode ?? "") &&
         (op.opcode ?? "").includes("[") &&
         !/\[(?:sp|rsp)(?:[, +\]-])/.test(op.opcode ?? "")
       )

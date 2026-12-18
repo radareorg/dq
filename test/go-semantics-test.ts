@@ -137,6 +137,35 @@ assert(
   "ARM64 paired argument spills do not become a source retry loop",
   recoverGoStackSplit(paired, 1, functionAt).blocks.length === 2,
 );
+const padded = (opcode: string): FunctionCFG => ({
+  blocks: [
+    {
+      addr: 1,
+      succs: [20, 4],
+      ops: [
+        { addr: 1, opcode: "cmp rsp, qword [r14 + 0x10]" },
+        { addr: 2, opcode: "jbe 20" },
+      ],
+    },
+    { addr: 4, succs: [], ops: [{ addr: 4, opcode: "ret" }] },
+    {
+      addr: 20,
+      succs: [1],
+      ops: [
+        { addr: 20, opcode },
+        { addr: 24, opcode: "call 100", jump: 100 },
+        { addr: 29, opcode: "jmp 1", jump: 1 },
+      ],
+    },
+  ],
+});
+assert(
+  "amd64 alignment NOPs in a stack retry have no memory effects",
+  recoverGoStackSplit(padded("nop dword [rax]"), 1, functionAt).blocks
+        .length === 2 &&
+    recoverGoStackSplit(padded("mov eax, dword [rax]"), 1, functionAt).blocks
+        .length === 3,
+);
 const sharedPanic: FunctionCFG = {
   blocks: [...paired.blocks, {
     addr: 40,

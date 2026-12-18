@@ -72,18 +72,40 @@ function exact(actual: string[], ...expected: string[]) {
     actual.every((s, i) => s === expected[i]);
 }
 
+function mapVariant(key: GoType) {
+  if (word(key)) return "fast64";
+  if (
+    key.size === 4 && (key.kind === GoKind.Int32 || key.kind === GoKind.Uint32)
+  ) return "fast32";
+  if (key.kind === GoKind.String && key.size === 16) return "faststr";
+}
+
 /** A type descriptor must match the specific map, including the key and element. */
 function mapSetup(
   ops: InstructionInfo[],
-  arm: boolean,
+  { arm, size }: { arm: boolean; size: number },
   map: GoType,
-  keyed: boolean,
+  variant: ReturnType<typeof mapVariant>,
 ) {
   if (!map.runtimeAddress) return false;
-  const moves = arm
-    ? ["mov x2, x1", "mov x1, x0"]
-    : ["mov rcx, rbx", "mov rbx, rax"];
-  const setup = moves.slice(keyed ? 0 : 1);
+  const setup = [arm ? "mov x1, x0" : "mov rbx, rax"];
+  if (variant) {
+    setup.unshift(
+      arm
+        ? "mov x2, x1"
+        : variant === "fast32"
+        ? "mov ecx, ebx"
+        : "mov rcx, rbx",
+    );
+  }
+  if (variant === "faststr") {
+    // Keep the length before moving the pointer. The pointer spill must target its home slot.
+    const home = "0x" + (size + (arm ? 16 : 24)).toString(16);
+    setup.unshift(
+      arm ? `str x1, [sp, ${home}]` : `mov qword [rsp + ${home}], rbx`,
+      arm ? "mov x3, x2" : "mov rdi, rcx",
+    );
+  }
   if (!exact(ops.slice(0, setup.length).map(code), ...setup)) return false;
   const addr = ops.slice(setup.length);
   if (!arm) {
@@ -143,22 +165,22 @@ export function identifyGoBuiltin(
     results[1].name === "bool";
   if (container.kind === GoKind.Map) {
     const key = container.key;
+    const variant = key && arg ? mapVariant(key) : undefined;
     if (
       !key || container.name !== `map[${key.name}]${element.name}` ||
-      !mapSetup(before, arm, container, !!arg)
+      !mapSetup(before, stack, container, variant)
     ) return;
     if (!arg) {
       return name === "runtime.mapclear" && !results.length && !tail.length
         ? "clear"
         : undefined;
     }
-    if (!word(key) || !sameType(arg, key)) return;
+    if (!variant || !sameType(arg, key)) return;
     if (
-      name === "runtime.mapdelete_fast64" && !results.length && !tail.length
+      name === `runtime.mapdelete_${variant}` && !results.length && !tail.length
     ) return "delete";
     if (
-      name ===
-        (pair ? "runtime.mapaccess2_fast64" : "runtime.mapaccess1_fast64") &&
+      name === `runtime.mapaccess${pair ? 2 : 1}_${variant}` &&
       results.length === (pair ? 2 : 1) && word(element) &&
       sameType(element, results[0]) &&
       exact(tail, arm ? "ldr x0, [x0]" : "mov rax, qword [rax]")
