@@ -490,7 +490,7 @@ export class Structurer {
 
     // Keep case-local diamonds intact until their enclosing switch is
     // structured. The later AST pass can fold branch assignments safely.
-    const decisions = swift ? swiftDecisionTrees(blocks) : [];
+    const decisions = swift ? swiftDecisionTrees(blocks, irf.addr) : [];
     const swiftSwitches = swift &&
       (functionFacts.switches.length > 0 || decisions.length > 0);
     const ternaryDecls = swiftSwitches
@@ -1571,6 +1571,7 @@ export class Structurer {
       currentInsts: this.currentInsts,
       instructionBlocks: this.currentInstructionBlocks,
       basicBlocks: irf.basicBlocks,
+      functionEntry: irf.addr,
       argSnapshots,
       currentFunctionParams: (this as any).currentFunctionParams ||
         (irf.args as Array<{ name: string }>),

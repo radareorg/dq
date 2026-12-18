@@ -136,6 +136,7 @@ export function fallthroughBlocks(reverse: boolean) {
 // A signed partition followed by sparse equality checks. One path reaches
 // the default through a direct branch, two keys share the same call.
 export function sparseBlocks(reverse = false, change = "") {
+  const reuse = change.startsWith("reuse");
   const [low, high, last, right] = reverse
     ? [0x1080, 0x1060, 0x1040, 0x1020]
     : [0x1020, 0x1040, 0x1060, 0x1080];
@@ -147,16 +148,26 @@ export function sparseBlocks(reverse = false, change = "") {
       ops.push(op(at, "mov", "mov x19, x21", "x21,x19,="));
     }
     const cmp = at + 4 * ops.length;
-    const cond = cc === "gt" ? "vf,nf,^,!,zf,!,&" : cc === "ne" ? "zf,!" : "zf";
+    const cond = cc === "gt"
+      ? "vf,nf,^,!,zf,!,&"
+      : cc === "hs"
+      ? "cf"
+      : cc === "ne"
+      ? "zf,!"
+      : "zf";
+    if (at === high && reuse) {
+      if (change === "reuse-call") ops.push(call(at, "effect"));
+    } else {ops.push(
+        op(
+          cmp,
+          "cmp",
+          "cmp " + reg + ", " + n,
+          n + "," + reg + ",==,$z,zf,:=,64,$b,!,cf,:=",
+        ),
+      );}
     ops.push(
       op(
-        cmp,
-        "cmp",
-        "cmp " + reg + ", " + n,
-        n + "," + reg + ",==,$z,zf,:=,64,$b,!,cf,:=",
-      ),
-      op(
-        cmp + 4,
+        at + 4 * ops.length,
         "cjmp",
         "b." + cc + " 0x" + yes.toString(16),
         cond + ",?{," + yes + ",pc,:=,}",
@@ -165,9 +176,11 @@ export function sparseBlocks(reverse = false, change = "") {
     return block(ops, yes, no);
   };
   return [
-    test(0x1000, 39, high, low, "gt"),
+    reuse
+      ? test(0x1000, 40, high, low, "hs")
+      : test(0x1000, 39, high, low, "gt"),
     test(low, 1, 0x1100, last),
-    test(last, 5, 0x1140, 0x1110, "ne"),
+    test(last, 5, change === "reuse-join" ? high : 0x1140, 0x1110, "ne"),
     test(high, 40, 0x1120, right),
     test(right, 128, 0x1100, 0x10a0),
     block([op(0x10a0, "jmp", "b 0x1140", "0x1140,pc,:=")], 0x1140),

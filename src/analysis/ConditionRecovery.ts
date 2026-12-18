@@ -11,6 +11,7 @@ import {
   ConditionalExpression,
   ConstantExpression,
   instructionHasStateBarrier,
+  type IRBasicBlock,
   IRConstant,
   IRInstruction,
   IROpcode,
@@ -136,6 +137,38 @@ export interface BranchConditionFact {
   condition: BinaryExpr;
   trueTarget?: number;
   falseTarget?: number;
+}
+
+// A three-way comparison can branch twice on one CMP. The second branch
+// consumes those flags only if the first branch is its sole incoming edge.
+export function predecessorCompare(
+  current: IRBasicBlock,
+  branch: IRInstruction,
+  entry?: number,
+): IRInstruction | undefined {
+  if (
+    current.addr === entry || current.instructions[0] !== branch ||
+    current.predecessors.size !== 1
+  ) return;
+  const [pred] = current.predecessors;
+  const first = pred.instructions.at(-1), cmp = pred.instructions.at(-2);
+  const flagBranch = (i: IRInstruction) =>
+    i.opcode === IROpcode.CJmp &&
+    /^(?:(?:b\.?|j)(?:eq|ne|ge|le|gt|lt|g|l|e|z|nz)|b\.?(?:hi|ls|lo|hs|cc|cs))$/
+      .test(i.mnemonic ?? "") &&
+    !i.setsFlags && !i.branchPredicate && !i.sourceCondition &&
+    !i.sourceStatement && !i.unlifted?.length && !instructionHasStateBarrier(i);
+  if (
+    !first || !cmp || !flagBranch(first) || !flagBranch(branch) ||
+    !pred.successors.has(current) ||
+    cmp.mnemonic !== "cmp" || cmp.opcode !== IROpcode.Cmp ||
+    cmp.endAddr !== first.addr || cmp.unlifted?.length ||
+    instructionHasStateBarrier(cmp) ||
+    cmp.operands.length !== 2 || !(cmp.operands[0] instanceof IRRegister) ||
+    !(cmp.operands[1] instanceof IRRegister ||
+      cmp.operands[1] instanceof IRConstant)
+  ) return;
+  return cmp;
 }
 
 export class ConditionRecovery {

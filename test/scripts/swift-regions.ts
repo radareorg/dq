@@ -81,13 +81,19 @@ export function swiftRegionProgram(): string {
     }
     return fn.code;
   });
-  const sparse = [false, true].map((reverse, i) => {
-    const fn = render(sparseBlocks(reverse), "swift", "sparse" + i);
-    if (fn.diagnostics.length || !fn.code.includes("case 1, 128:")) {
-      throw Error(fn.code);
-    }
-    return fn.code;
-  });
+  const sparse = ["", "reuse"].flatMap((change, j) =>
+    [false, true].map((reverse, i) => {
+      const fn = render(
+        sparseBlocks(reverse, change),
+        "swift",
+        "sparse" + (2 * j + i),
+      );
+      if (fn.diagnostics.length || !fn.code.includes("case 1, 128:")) {
+        throw Error(fn.code);
+      }
+      return fn.code;
+    })
+  );
   const tables = new Map<string, string>();
   const ranges = (["x19", "w19"] as const).flatMap((reg, i) =>
     [false, true].map((reverse) => {
@@ -157,7 +163,7 @@ for key in [Int.min, -1, 0, 1, 2, 3, 4, Int.max] {
 for key in [Int.min, -1, 0, 1, 2, 4, 5, 6, 38, 39, 40, 41, 127, 128, 129, Int.max] {
     x19 = key
     let expected = [1: "alpha", 128: "alpha", 5: "beta", 40: "gamma"][key] ?? "other"
-    for run in [sparse0, sparse1] {
+    for run in [sparse0, sparse1, sparse2, sparse3] {
         events.removeAll()
         run()
         precondition(events == [expected, "finish"])

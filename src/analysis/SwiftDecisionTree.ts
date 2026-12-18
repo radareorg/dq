@@ -5,6 +5,7 @@ import {
   IROpcode,
   IRRegister,
 } from "../ir/IR.ts";
+import { predecessorCompare } from "./ConditionRecovery.ts";
 
 export interface SwiftDecisionTree {
   root: IRBasicBlock;
@@ -16,7 +17,7 @@ export interface SwiftDecisionTree {
 
 // Only flag comparisons and direct transfers are transparent. In
 // particular, do not move a test past a call, store or selector update.
-function comparison(block: IRBasicBlock) {
+function comparison(block: IRBasicBlock, entry: number) {
   const branch = block.instructions.at(-1);
   if (
     !branch || branch.opcode !== IROpcode.CJmp ||
@@ -28,16 +29,20 @@ function comparison(block: IRBasicBlock) {
     )
   ) return;
   let code = branch.mnemonic ?? "";
-  const first = block.instructions[0];
+  const direct = code === "cbz" || code === "cbnz";
+  const first = block.instructions.length === 1 && !direct
+    ? predecessorCompare(block, branch, entry)
+    : block.instructions[0];
+  if (!first) return;
   const [reg, limit] = first.operands;
   if (!(reg instanceof IRRegister) || !/^[wx]\d+$/.test(reg.name)) return;
   let key = 0;
-  if (code === "cbz" || code === "cbnz") {
+  if (direct) {
     if (first !== branch) return;
     code = code === "cbz" ? "beq" : "bne";
   } else {
     if (
-      block.instructions.length !== 2 || first.mnemonic !== "cmp" ||
+      block.instructions.length > 2 || first.mnemonic !== "cmp" ||
       first.operands.length !== 2 || !(limit instanceof IRConstant) ||
       !/^b(eq|ne|lt|le|gt|ge|lo|hs|hi|ls|cc|cs)$/.test(code)
     ) return;
@@ -54,8 +59,9 @@ function comparison(block: IRBasicBlock) {
 // short runs of adjacent labels. Wide intervals must agree on one default.
 export function swiftDecisionTrees(
   blocks: IRBasicBlock[],
+  entry: number,
 ): SwiftDecisionTree[] {
-  const comparisons = new Map(blocks.map((b) => [b, comparison(b)]));
+  const comparisons = new Map(blocks.map((b) => [b, comparison(b, entry)]));
   const result: SwiftDecisionTree[] = [];
   for (const root of blocks) {
     const start = comparisons.get(root);

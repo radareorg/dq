@@ -173,11 +173,25 @@ for (const reverse of [false, true]) {
     return
   `,
   );
-  for (const change of ["selector", "call", "overwrite"]) {
+  // The second branch reuses the first comparison on the taken edge,
+  // even when an unrelated comparison immediately precedes it in memory.
+  const shared = render(sparseBlocks(reverse, "reuse"));
+  if (shared.code !== code || shared.diagnostics.length) {
+    throw Error(shared.code);
+  }
+  for (
+    const change of [
+      "selector",
+      "call",
+      "overwrite",
+      "reuse-call",
+      "reuse-join",
+    ]
+  ) {
     const changed = render(sparseBlocks(reverse, change)).code;
     if (
       changed.includes("switch ") ||
-      change === "call" && changed.match(/effect\(\)/g)?.length !== 1 ||
+      change.endsWith("call") && changed.match(/effect\(\)/g)?.length !== 1 ||
       change === "selector" && !changed.includes("x21") ||
       change === "overwrite" && !changed.includes("x21")
     ) throw Error(changed);
