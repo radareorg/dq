@@ -8,6 +8,9 @@ export interface SwiftProtocolSlot {
   kind: string;
   instance: boolean;
   async: boolean;
+  conditional?: number;
+  retroactive?: boolean;
+  generic?: boolean;
 }
 
 interface Section {
@@ -21,30 +24,23 @@ export interface SwiftConformance {
   addr: number;
   protocol: number;
   type: number;
-  indirectType: boolean;
   table: number;
+  conditional: number;
+  retroactive: boolean;
+  tableWords?: number;
 }
 
-// icj supplies the descriptors from __swift5_protos. Check the descriptor
-// kind and the table's back pointer independently before joining any slots.
-export function swiftProtocolSlots(
+export function swiftMetadataReader(
   sections: readonly Section[],
-  records: readonly SwiftConformance[],
-  owners: ReadonlyMap<number, string>,
-  protocols: ReadonlyMap<number, string>,
-  unknown: Set<number>,
   read: (addr: number, size: number) => Uint8Array | undefined,
   relocation: (addr: number) => string | undefined,
   rebase?: (addr: number) => number | undefined,
-): Map<number, SwiftProtocolSlot[]> | undefined {
-  const result = new Map<number, SwiftProtocolSlot[]>();
-  if (!records.length || !protocols.size) return result;
+) {
   const ranges = sections.filter((s) =>
     typeof s?.name === "string" && isReadRange(s.vaddr, s.size)
   ).map((s) => ({ ...s, name: s.name.replace(/^\d+\./, "") }));
   const code = ranges.find((s) => s.name === "__TEXT.__text");
-  if (!code) return result;
-  const imageBase = code.paddr !== undefined
+  const imageBase = code?.paddr !== undefined
     ? code.vaddr - code.paddr
     : undefined;
   const descriptors = ranges.filter((s) =>
@@ -104,33 +100,55 @@ export function swiftProtocolSlots(
     const data = bytes(pointers, at, 8);
     if (data) return pointer(at, data, 0);
   }
+  return {
+    code,
+    descriptor,
+    pointer,
+    descriptorBytes: (at: number, size: number) => bytes(descriptors, at, size),
+    tableBytes: (at: number, size: number) => bytes(tables, at, size),
+    get failed() {
+      return failed;
+    },
+  };
+}
+
+// icj supplies the descriptors from __swift5_protos. Check the descriptor
+// kind and the table's back pointer independently before joining any slots.
+export function swiftProtocolSlots(
+  memory: ReturnType<typeof swiftMetadataReader>,
+  records: readonly SwiftConformance[],
+  owners: ReadonlyMap<number, string>,
+  protocols: ReadonlyMap<number, string>,
+  unknown: Set<number>,
+): Map<number, SwiftProtocolSlot[]> | undefined {
+  const result = new Map<number, SwiftProtocolSlot[]>();
+  const { code, descriptor, pointer, descriptorBytes, tableBytes } = memory;
+  if (memory.failed) return;
+  if (!records.length || !protocols.size || !code) return result;
   const kinds = ["", "method", "init", "getter", "setter", "read", "modify"];
   let budget = 256 * 1024;
   for (const record of records) {
-    if (failed) return;
-    const { addr, table, type, indirectType } = record;
+    if (memory.failed) return;
+    const { addr, table, type, tableWords, conditional, retroactive } = record;
     const indirect = !!(record.protocol & 1);
     const pd = descriptor(record.protocol - Number(indirect), indirect);
     const protocol = pd && protocols.get(pd);
     if (!pd || !protocol || pd % 4 || table % 8) continue;
-    const header = bytes(descriptors, pd, 24);
+    const header = descriptorBytes(pd, 24);
     if (!header || (header.getUint32(0, true) & 31) !== 3) continue;
     // Generic requirements in the protocol signature precede its members.
     const signature = header.getUint32(12, true);
     const count = header.getUint32(16, true);
     if (!count || count > 256 || signature > 256) continue;
-    const requirements = bytes(
-      descriptors,
-      pd + 24 + 12 * signature,
-      count * 8,
-    );
-    const entries = bytes(tables, table, (count + 1) * 8);
+    if (tableWords !== undefined && tableWords !== count + 1) continue;
+    const requirements = descriptorBytes(pd + 24 + 12 * signature, count * 8);
+    const entries = tableBytes(table, (count + 1) * 8);
     if (!requirements || !entries || pointer(table, entries, 0) !== addr) {
       continue;
     }
     budget -= count;
     if (budget < 0) return;
-    const owner = owners.get(descriptor(type, indirectType) ?? -1);
+    const owner = owners.get(type);
     for (let i = 0; i < count; i++) {
       const slot = i + 1;
       const impl = pointer(table + slot * 8, entries, slot * 8);
@@ -153,10 +171,13 @@ export function swiftProtocolSlots(
         kind,
         instance: !!(flags & 16),
         async: !!(flags & 32),
+        conditional,
+        retroactive,
+        generic: tableWords !== undefined,
       });
       result.set(impl, aliases);
     }
   }
-  if (failed) return;
+  if (memory.failed) return;
   return result;
 }

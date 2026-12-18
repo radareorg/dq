@@ -6,6 +6,7 @@ import { isReadRange } from "./AddressRange.ts";
 import { swiftAssociatedTypes } from "./SwiftAssociatedTypes.ts";
 import {
   type SwiftConformance,
+  swiftMetadataReader,
   type SwiftProtocolSlot,
   swiftProtocolSlots,
 } from "./SwiftProtocolSlots.ts";
@@ -17,6 +18,8 @@ export interface SwiftWitness {
   requirement: SwiftSymbolInfo;
   /** A concrete substitution for this conformance's getter result. */
   associatedResult?: string;
+  conditional?: number;
+  retroactive?: boolean;
 }
 
 interface Section {
@@ -110,11 +113,13 @@ export function swiftWitnesses(
   let start = 0, end = 0;
   const unresolved = new Set<number>();
   const local: SwiftConformance[] = [];
+  const memory = swiftMetadataReader(sections, read, relocation, rebase);
+  const refs = section("__swift5_typeref");
   let view: DataView;
   for (const [index, at] of ordered.entries()) {
     const limit = Math.min(
       ordered[index + 1] ?? data.vaddr + data.size,
-      at + 20 + 256 * 8,
+      at + 16 + 4 + 64 * 12 + 4 + 256 * 8 + 12,
     );
     if (at + 16 > limit) continue;
     if (limit > end) {
@@ -128,23 +133,59 @@ export function swiftWitnesses(
     }
     const word = (offset: number) => view.getInt32(at - start + offset, true);
     const flags = word(12);
+    // Direct or indirect nominal type, optional retroactive context,
+    // conditional requirements, resilient witness list and generic pattern.
+    if (flags & ~0x3ff48) continue;
+    const retroactive = !!(flags & 0x40);
+    const conditional = (flags >>> 8) & 255;
+    const generic = !!(flags & 0x20000);
+    if (conditional > 64 || (conditional && !generic)) continue;
+    let tail = 16;
+    if (retroactive) {
+      if (at + tail + 4 > limit) continue;
+      const rel = word(tail);
+      const ctx = rel && memory.descriptor(at + tail + (rel & ~1), !!(rel & 1));
+      const header = ctx && !(ctx % 4) && memory.descriptorBytes(ctx, 12);
+      if (!header || (header.getUint32(0, true) & 31) > 1) continue;
+      tail += 4;
+    }
+    if (at + tail + conditional * 12 > limit) continue;
+    // A requirement names a generic parameter in the type reference
+    // section. Never use a shifted list as a concrete specialization.
+    let valid = true;
+    for (let i = 0; i < conditional; i++, tail += 12) {
+      const param = at + tail + 4 + word(tail + 4);
+      if (
+        !refs || !word(tail + 4) || param < refs.vaddr ||
+        param >= refs.vaddr + refs.size
+      ) {
+        valid = false;
+        break;
+      }
+    }
+    if (!valid) continue;
     const type = word(4);
-    if ((flags === 0 || flags === 8) && word(0) && word(8)) {
+    const typeAddr = type && type % 4 === 0
+      ? memory.descriptor(at + 4 + type, !!(flags & 8))
+      : undefined;
+    if (!(flags & 0x10000)) {
+      if (!word(0) || !word(8) || (generic && at + tail + 12 > limit)) continue;
       local.push({
         addr: at,
         protocol: at + word(0),
-        type: type ? at + 4 + type : -1,
-        indirectType: flags === 8,
+        type: typeAddr ?? -1,
         table: at + 8 + word(8),
+        tableWords: generic ? word(tail) & 0xffff : undefined,
+        retroactive,
+        conditional,
       });
       continue;
     }
-    if ((flags !== 0x10000 && flags !== 0x30000) || at + 20 > limit) continue;
-    const owner = type && type % 4 === 0
-      ? owners.get(at + 4 + type)
-      : undefined;
-    const count = word(16);
-    if (count < 1 || at + 20 + count * 8 > limit) continue;
+    if (at + tail + 4 > limit) continue;
+    const owner = typeAddr && owners.get(typeAddr);
+    const count = word(tail);
+    tail += 4;
+    if (count < 1 || count > 256 || at + tail + count * 8 > limit) continue;
 
     // RelativeIndirectablePointer uses bit zero for an indirect reference.
     const imported = (offset: number) => {
@@ -157,7 +198,7 @@ export function swiftWitnesses(
       ? proto.slice(0, -2)
       : undefined;
     for (let i = 0; i < count; i++) {
-      const offset = 20 + i * 8;
+      const offset = tail + i * 8;
       const rel = word(offset + 4);
       const addr = at + offset + 4 + rel;
       if (!rel || addr < code.vaddr || addr >= code.vaddr + code.size) continue;
@@ -182,6 +223,8 @@ export function swiftWitnesses(
       }
       const entries = result.get(addr) ?? [];
       const entry: SwiftWitness = { owner, member, requirement };
+      if (retroactive) entry.retroactive = true;
+      if (conditional) entry.conditional = conditional;
       const associated =
         requirement.owner === "Swift.Identifiable" && member === "id.getter"
           ? "ID"
@@ -189,7 +232,7 @@ export function swiftWitnesses(
               member === "rawValue.getter"
           ? "RawValue"
           : undefined;
-      if (associated) {
+      if (associated && !conditional) {
         substitutions ??= swiftAssociatedTypes(
           sections,
           owners,
@@ -198,7 +241,7 @@ export function swiftWitnesses(
           rebase,
         );
         entry.associatedResult = substitutions.get(
-          (at + 4 + type) + "." + associated,
+          typeAddr + "." + associated,
         );
       }
       entries.push(entry);
@@ -206,14 +249,11 @@ export function swiftWitnesses(
     }
   }
   const slots = swiftProtocolSlots(
-    sections,
+    memory,
     local,
     owners,
     protocols,
     unresolved,
-    read,
-    relocation,
-    rebase,
   );
   if (!slots) return new SwiftWitnessIndex();
   // A partially decoded set of aliases cannot prove a unique owner or ABI.

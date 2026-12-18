@@ -185,3 +185,74 @@ check(
     client.getSwiftProtocolSlots(0x130)[0]?.owner === "A.S",
   "stale table",
 );
+
+// A generic witness table pattern follows one conditional requirement.
+// Its size includes the conformance pointer, even for associated type slots.
+sections[1].size = 0x80;
+sections[2].size = 4;
+sections.push({ name: "__TEXT.__swift5_typeref", vaddr: 0x480, size: 8 });
+rel(0x300, 0x200);
+word(0x20c, 0x20100);
+word(0x210, 0x80);
+rel(0x214, 0x480);
+rel(0x218, 0x400);
+word(0x21c, 0x30004);
+const generic = scan().slots.get(0x100)?.[0];
+check(generic?.generic && generic.conditional === 1, "generic pattern");
+word(0x21c, 0x30003);
+check(!scan().slots.size, "incomplete generic pattern");
+word(0x21c, 0x30004);
+rel(0x214, 0x490);
+check(!scan().slots.size, "invalid generic type parameter");
+
+// A retroactive conforming type comes through a rebased GOT slot. Its
+// context and one condition precede the imported requirement list.
+rel(0x200, 0x621);
+rel(0x204, 0x608);
+word(0x208, 0);
+word(0x20c, 0x30148);
+rel(0x210, 0x470);
+word(0x214, 0x80);
+rel(0x218, 0x480);
+rel(0x21c, 0x621);
+word(0x220, 1);
+rel(0x224, 0x629);
+rel(0x228, 0x110);
+const imported = () =>
+  swiftWitnesses(
+    sections,
+    () => classes,
+    read,
+    (slot) =>
+      slot === 0x620
+        ? "_$sSQMp"
+        : slot === 0x628
+        ? "_$sSQ2eeoiySbx_xtFZTq"
+        : undefined,
+    (at) => fixups.get(at),
+  ).get(0x110);
+const retro = imported()?.[0];
+check(
+  retro?.owner === "A.T" && retro.retroactive && retro.conditional === 1 &&
+    retro.member === "==",
+  "shifted resilient requirement list",
+);
+const conditional = new IRFunction("sym.func.110", 0x110);
+conditional.addInstruction(
+  new IRInstruction(0x110, 0x114, IROpcode.Ret),
+  0x110,
+);
+const text = new SwiftCodeGenerator().generateFunction(
+  new Structurer({ getSwiftWitnesses: imported } as any).structure(conditional),
+);
+check(
+  text.includes("[conditional] [retroactive]") &&
+    !text.includes("extension ") &&
+    !text.includes("-> Bool"),
+  "assumed a concrete generic signature",
+);
+word(0x470, 0x51);
+check(!imported(), "a type descriptor is not a retroactive context");
+word(0x470, 0);
+word(0x20c, 0x34148);
+check(!imported(), "oversized conditional list");

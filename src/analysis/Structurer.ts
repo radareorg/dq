@@ -325,18 +325,19 @@ export class Structurer {
     const slots = stripped
       ? this.r2?.getSwiftProtocolSlots?.(irf.addr) ?? []
       : [];
-    if (witnesses.length === 1) {
+    const conditional = witnesses.some((w) => w.conditional);
+    if (witnesses.length === 1 && !conditional) {
       const { owner, member, requirement } = witnesses[0];
       sig.name = owner + "." + member;
       sig.memberOf = owner;
       sig.isStaticMember = requirement.isStatic;
-    } else if (witnesses.length > 1 || slots.length) {
+    } else if (witnesses.length || slots.length) {
       // Match the identifier used by forwarding calls to a shared target.
       sig.name = "func_" + irf.addr.toString(16);
     }
     const result = witnesses[0]?.requirement.result;
     if (
-      sig.returnTypeSource === "default" && result &&
+      !conditional && sig.returnTypeSource === "default" && result &&
       witnesses.every((w) => w.requirement.result === result)
     ) {
       const ret = result === "()"
@@ -434,14 +435,17 @@ export class Structurer {
       const names = this.r2?.getMangledNames?.(irf.addr);
       if (names && names.length > 1) fnNode.symbolAliases = names;
       if (witnesses.length) {
-        fnNode.swiftWitnesses = witnesses.map(({ owner, requirement }) =>
-          owner + " : " + requirement.path.join(".")
+        fnNode.swiftWitnesses = witnesses.map((w) =>
+          w.owner + " : " + w.requirement.path.join(".") +
+          (w.conditional ? " [conditional]" : "") +
+          (w.retroactive ? " [retroactive]" : "")
         );
       } else if (slots.length) {
         fnNode.swiftWitnesses = slots.map((s) =>
           s.owner + " : " + s.protocol + " [slot " + s.slot + ", " +
           (s.instance ? "instance " : "static ") + (s.async ? "async " : "") +
-          s.kind + "]"
+          s.kind + "]" + (s.conditional ? " [conditional]" : "") +
+          (s.retroactive ? " [retroactive]" : "")
         );
       }
     }

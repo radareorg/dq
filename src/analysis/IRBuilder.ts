@@ -1332,8 +1332,8 @@ export class IRBuilder {
     const witnesses = this.r2.getSwiftWitnesses?.(fn.addr);
     if (
       !witnesses?.length ||
-      !witnesses.every(({ requirement: r, member }) =>
-        r.owner === "Swift.Equatable" && member === "==" &&
+      !witnesses.every(({ requirement: r, member, conditional }) =>
+        !conditional && r.owner === "Swift.Equatable" && member === "==" &&
         r.isStatic && r.result === "Bool" && r.params.length === 2
       )
     ) return false;

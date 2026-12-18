@@ -321,7 +321,8 @@ export function recoverSwiftSlotGetter(
   const slots = r2.getSwiftProtocolSlots?.(ir.addr);
   if (
     slots?.length !== 1 || slots[0].kind !== "getter" ||
-    !slots[0].instance || slots[0].async ||
+    !slots[0].instance || slots[0].async || slots[0].generic ||
+    slots[0].conditional ||
     r2.getMangledNames?.(ir.addr)?.length
   ) return false;
   const sig = r2.getFunctionSignature?.(ir.addr);
@@ -417,7 +418,8 @@ export function recoverSwiftWitnessGetter(
     (signature?.ret && signature.ret !== type) ||
     (signature?.return && signature.return !== type) ||
     witnesses.some((w) =>
-      w.associatedResult !== type || w.requirement.kind !== "getter" ||
+      w.conditional || w.associatedResult !== type ||
+      w.requirement.kind !== "getter" ||
       w.requirement.isStatic || w.requirement.params.length ||
       !(w.requirement.owner === "Swift.Identifiable" &&
           w.member === "id.getter" ||
