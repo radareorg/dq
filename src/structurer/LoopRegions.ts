@@ -309,6 +309,60 @@ function collapse(graph: Graph, header: number, members: Set<number>): boolean {
   return true;
 }
 
+// A large function or an unresolved branch elsewhere can rule out a
+// whole-function graph. Recover closed switch regions independently.
+// Leave every external entry, including the continuation, in the layout.
+export function localSwitchRegions(
+  entry: number,
+  blocks: Map<IRBasicBlock, AstNode[]>,
+  switches: readonly SwitchFact[],
+  ctx: SwitchSynthContext,
+): Map<IRBasicBlock, AstNode[]> {
+  const facts = new Map(switches.map((fact) => [fact.block, fact]));
+  const replacements = new Map<IRBasicBlock, AstNode[]>();
+  const layout = [...blocks.keys()];
+  for (const [index, root] of layout.entries()) {
+    const fact = facts.get(root);
+    if (!fact || replacements.has(root)) continue;
+    const stop = fact.joinBlock;
+    if (stop === root) continue;
+    const members = new Set([root]);
+    const graph: Graph = new Map();
+    for (const block of members) {
+      if (members.size > 64 || replacements.has(block)) break;
+      const body = blocks.get(block);
+      const region = body && readRegion(block, body, facts.get(block), ctx);
+      if (!region) break;
+      graph.set(block.addr, region);
+      for (const next of block.successors) {
+        if (next !== stop) members.add(next);
+      }
+    }
+    if (graph.size !== members.size) continue;
+    if (
+      [...members].some((b) =>
+        b !== root &&
+        (b.addr === entry || [...b.predecessors].some((p) => !members.has(p)))
+      )
+    ) continue;
+
+    // A sentinel ends each path without copying the continuation into it.
+    if (stop) graph.set(stop.addr, { body: [], edges: [] });
+    const statements = emit(graph, root.addr);
+    if (!statements) continue;
+    if (stop) {
+      let next = index + 1;
+      while (members.has(layout[next])) next++;
+      if (layout[next] !== stop) {
+        statements.push(new GotoNode([root.endAddr, root.endAddr], stop.addr));
+      }
+    }
+    for (const block of members) replacements.set(block, []);
+    replacements.set(root, statements);
+  }
+  return replacements;
+}
+
 export function structureLoopRegions(
   entry: number,
   blocks: Map<IRBasicBlock, AstNode[]>,

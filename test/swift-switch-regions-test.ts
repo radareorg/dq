@@ -239,3 +239,64 @@ for (const missing of [true, false]) {
     !diagnostics.some((d) => d.includes("unresolved control flow"))
   ) throw Error(code);
 }
+
+// An incomplete third dispatch must not prevent recovery of the first
+// two. Their joins are the next dispatch and both have nontrivial arms.
+{
+  const { code, diagnostics } = render([
+    dispatch(0x1000, "x8", [0x1010, 0x1020], 0x1030),
+    block([call(0x1010, "alpha")], 0x1018),
+    block([call(0x1018, "extra")], 0x1040),
+    block([call(0x1020, "beta")], 0x1040),
+    block([call(0x1030, "gamma")], 0x1040),
+    dispatch(0x1040, "x19", [0x1050, 0x1060], 0x1070),
+    block([call(0x1050, "north")], 0x1080),
+    block([call(0x1060, "south")], 0x1080),
+    block([call(0x1070, "east")], 0x1080),
+    dispatch(0x1080, "x21", [0x1090, 0x10a0]),
+    block([ret(0x1090)]),
+    block([ret(0x10a0)]),
+  ]);
+  if (
+    !/switch x8 .*alpha\(\).*extra\(\).*switch x19 .*north\(\).*south\(\).*east\(\).*__reflow_control_indirect_jump\(x21/s
+      .test(code) ||
+    !diagnostics.some((d) => d.includes("0x1080"))
+  ) throw Error(code);
+}
+
+// A straight-line continuation longer than the whole-graph budget.
+{
+  const { code, diagnostics } = render([
+    dispatch(0x1000, "x8", [0x1010, 0x1020], 0x1030),
+    block([call(0x1010, "alpha")], 0x1018),
+    block([call(0x1018, "extra")], 0x1040),
+    block([call(0x1020, "beta")], 0x1040),
+    block([call(0x1030, "gamma")], 0x1040),
+    ...Array.from(
+      { length: 70 },
+      (_, i) => block([store(0x1040 + 4 * i, "x19")], 0x1044 + 4 * i),
+    ),
+    block([ret(0x1040 + 4 * 70)]),
+  ]);
+  if (
+    diagnostics.length || (code.match(/pointee = x19/g) ?? []).length !== 70 ||
+    !/switch x8 .*alpha\(\).*extra\(\).*case 1:.*beta\(\).*default:.*gamma\(\)\s+}\s+\(x8\).pointee/s
+      .test(code)
+  ) throw Error(code);
+}
+
+// An unresolved branch also targets a case body. Preserve the addressable
+// target and both transfers instead of moving the shared code into a case.
+{
+  const { code, diagnostics } = render([
+    dispatch(0x1000, "x19", [0x1010, 0x1020]),
+    dispatch(0x1010, "x8", [0x1020, 0x1030], 0x1040),
+    block([call(0x1020, "shared"), ret(0x1024)]),
+    block([ret(0x1030)]),
+    block([ret(0x1040)]),
+  ]);
+  if (
+    !diagnostics.length || !code.includes('__reflow_label("label_1020")') ||
+    code.includes("switch x8") || (code.match(/shared\(\)/g) ?? []).length !== 1
+  ) throw Error(code);
+}

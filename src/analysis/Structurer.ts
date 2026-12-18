@@ -12,6 +12,7 @@ import {
   captureArmOverflow,
 } from "../semantics/ArmPredicates.ts";
 import {
+  localSwitchRegions,
   simplifyRegionLoops,
   structureLoopRegions,
 } from "../structurer/LoopRegions.ts";
@@ -419,14 +420,19 @@ export class Structurer {
     // Update context for helper modules
     this.updateHelperContexts(irf, argSnapshots, loops);
 
-    // Synthesize ternary initializers for conditional variables
-    const ternaryDecls = this.ternarySynthesizer.synthesizeFromSlots(
-      this.currentInsts,
-      this.localVarMap,
-      this.ternaryContext(functionFacts),
-    );
-    const ternaryConsumedAddrs = this.ternarySynthesizer
-      .consumedInstructionAddrs();
+    // Keep case-local diamonds intact until their enclosing switch is
+    // structured. The later AST pass can fold branch assignments safely.
+    const swiftSwitches = swift && functionFacts.switches.length > 0;
+    const ternaryDecls = swiftSwitches
+      ? []
+      : this.ternarySynthesizer.synthesizeFromSlots(
+        this.currentInsts,
+        this.localVarMap,
+        this.ternaryContext(functionFacts),
+      );
+    const ternaryConsumedAddrs = swiftSwitches
+      ? new Set<number>()
+      : this.ternarySynthesizer.consumedInstructionAddrs();
 
     const recompile = this.callArgRecovery.recompile;
     recompile?.apply(
@@ -468,20 +474,23 @@ export class Structurer {
     );
     const needsRegions = nativeRegions || (native || swift) && hasTrap ||
       swift &&
-        (functionFacts.switches.length || loops?.length ||
+        (loops?.length ||
           layout.some((b) =>
             (b.predecessors.size >= 3 && b.successors.size > 0) ||
             [...b.successors].some((s) => s.addr < b.addr)
           ));
-    const regionBlocks = needsRegions &&
+    const regionBlocks = swiftSwitches || (needsRegions &&
         GlobalConfig.getBoolean("analysis.loops") !== false &&
-        !ternaryConsumedAddrs.size && (swift || !functionFacts.switches.length)
+        !ternaryConsumedAddrs.size && !functionFacts.switches.length)
       ? new Map<IRBasicBlock, AstNode[]>()
       : undefined;
+    const firstStatement = fnNode.body.statements.length;
+    const offsets: number[] = [];
     for (let blockIndex = 0; blockIndex < layout.length; blockIndex++) {
       const bb = layout[blockIndex];
       if (swift || native) captureArmComparisons(bb, ternaryConsumedAddrs);
       const start = fnNode.body.statements.length;
+      if (swiftSwitches) offsets.push(start);
       for (let i = 0; i < bb.instructions.length; i++) {
         const inst = bb.instructions[i];
         if (ternaryConsumedAddrs.has(inst.addr)) {
@@ -543,9 +552,6 @@ export class Structurer {
         );
       }
     }
-    // Collapse per-byte NEON lane reconstruction into single bitwise ops
-    // before loop synthesis, so the folded statement is not hoisted into a
-    // for-loop iterator clause as eight separate lane writes.
     const switchContext = {
       mapOperandFn: (op: IROperand) => this.exprMapper.mapOperand(op),
     };
@@ -558,22 +564,42 @@ export class Structurer {
         switchContext,
       );
     if (regions) {
-      fnNode.body.statements = regions;
+      fnNode.body.statements = [
+        ...fnNode.body.statements.slice(0, firstStatement),
+        ...regions,
+      ];
     } else {
+      if (swiftSwitches && regionBlocks) {
+        const replacements = localSwitchRegions(
+          irf.addr,
+          regionBlocks,
+          functionFacts.switches,
+          switchContext,
+        );
+        // Keep the original fallthrough statements for every untouched
+        // block. Replace exact block slices, never an address interval.
+        const original = fnNode.body.statements;
+        const result = original.slice(0, firstStatement);
+        for (const [i, block] of layout.entries()) {
+          result.push(
+            ...(replacements.get(block) ??
+              original.slice(offsets[i], offsets[i + 1])),
+          );
+        }
+        fnNode.body.statements = result;
+      }
+      // Fold NEON lane writes before they can enter a loop iterator.
       this.simdLaneFold.fold(fnNode.body.statements);
 
-      // Post-processing passes
-      // Without a known default Swift would invent a fall-through path.
-      const flatSwitches = swift
-        ? functionFacts.switches.filter((f) =>
-          f.defaultBlock && f.defaultBlock.addr === f.switchOp.defaultAddr
-        )
-        : functionFacts.switches;
-      this.switchSynthesizer.synthesizeSwitches(
-        fnNode.body.statements,
-        flatSwitches,
-        switchContext,
-      );
+      // Leave unsupported Swift transfers explicit. A flat reconstruction
+      // can invent a default or swallow a target needed by another branch.
+      if (!swift) {
+        this.switchSynthesizer.synthesizeSwitches(
+          fnNode.body.statements,
+          functionFacts.switches,
+          switchContext,
+        );
+      }
 
       this.ifElseSynthesizer.synthesizeFromCfgDiamonds(
         fnNode.body.statements,
