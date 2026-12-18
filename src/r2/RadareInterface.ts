@@ -263,9 +263,15 @@ export interface SwitchCaseInfo {
   jump: number;
 }
 
+/** ARM64 range check, verified index and instructions computing the target. */
+export interface CheckedSwitchIndex {
+  selector: string;
+  guard: number;
+  setup: number[];
+}
+
 export interface SwitchInfo {
-  /** ARM64 range check and verified table index. */
-  checkedIndex?: { selector: string; guard: number };
+  checkedIndex?: CheckedSwitchIndex;
   addr: number;
   minVal: number;
   maxVal: number;

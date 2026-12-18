@@ -163,6 +163,25 @@ assert(
   arm64SwitchBlock.switchOp?.defaultAddr === 0x200,
 );
 
+for (const opcode of ["mov w19, 40", "mov w0, 40", "mov w10, 40", "bl 0x880"]) {
+  const cfg = structuredClone(arm64Cfg);
+  const table = cfg.blocks[1];
+  table.ops.splice(1, 0, { addr: 0x114, size: 4, opcode });
+  table.size! += 4;
+  for (const op of table.ops.slice(2)) op.addr += 4;
+  const result = new SwitchRecoveryPass({ readHex: () => "000102" }).recover(
+    cfg,
+  );
+  const checked = result.blocks.find((b) => b.addr === table.addr)?.switchOp
+    ?.checkedIndex;
+  assert(
+    "dispatch with " + opcode,
+    opcode === "mov w19, 40"
+      ? checked?.setup.join() === [0x110, 0x118, 0x11c, 0x120].join()
+      : !checked,
+  );
+}
+
 // Signed-offset variant (adr base + ldrsw scaled load + add + br). All ops
 // carry ONLY structured opex operands — no opcode text — proving the
 // detector no longer needs its disasm-text regexes.

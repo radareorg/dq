@@ -18,6 +18,7 @@ import type { GoSignature } from "../semantics/GoMetadata.ts";
 import { NO_FUNCTION_ATTRIBUTES } from "../analysis/FunctionAttributes.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 import type {
+  CheckedSwitchIndex,
   DecodedOperandDetails,
   FunctionConvention,
   InstructionReference,
@@ -520,7 +521,7 @@ export interface IRSwitchCaseInfo {
 
 export interface IRSwitchInfo {
   /** ARM64 range check and verified table index. */
-  checkedIndex?: { selector: string; guard: number };
+  checkedIndex?: CheckedSwitchIndex;
   addr: Addr;
   tableAddr?: Addr;
   minVal: number;

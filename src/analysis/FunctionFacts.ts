@@ -481,10 +481,7 @@ function recoverSwitchExpressionFact(
     ) return;
     return {
       register: checked.selector,
-      dispatchAddrs: new Set([
-        guard.addr,
-        ...block.instructions.slice(0, -1).map((i) => i.addr),
-      ]),
+      dispatchAddrs: new Set([guard.addr, ...checked.setup]),
       confidence: "high",
       provenance: ["switch-table-index-register"],
     };

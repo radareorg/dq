@@ -132,12 +132,22 @@ export function arm64JumpTable(
   if (!bound || !source?.readHex) return;
 
   const values = new Map<string, number>();
+  const setup: number[] = [];
   for (const op of ops.slice(0, -3)) {
     const dst = reg(op, 0), mnemonic = extractMnemonic(op);
+    if (!dst || !/^[wx]\d+$/.test(dst)) return;
+    const full = dst.replace(/^w/, "x");
+    if (full === mem.index.replace(/^w/, "x")) return;
+    // A case can jump straight to the join, using constants preloaded
+    // before the table. Preserve those definitions on the in-range edge.
+    const dispatch = full === mem.base || full === base;
     if (
-      !dst || dst !== mem.base && dst !== base ||
-      dst === mem.index.replace(/^w/, "x")
-    ) return;
+      !dispatch && mnemonic === "mov" && Number.isSafeInteger(immediate(op, 1))
+    ) {
+      values.delete(full);
+      continue;
+    }
+    if (dst !== full) return;
     let address: number;
     if (mnemonic === "adr" || mnemonic === "adrp") {
       address = op.ptr ?? immediate(op, 1);
@@ -146,6 +156,7 @@ export function arm64JumpTable(
     } else return;
     if (!Number.isSafeInteger(address) || address < 0) return;
     values.set(dst, address);
+    if (dispatch) setup.push(op.addr);
   }
   const tableAddr = values.get(mem.base), tableBase = values.get(base);
   // An indexed load's DATA xref may describe one effective address.
@@ -179,6 +190,6 @@ export function arm64JumpTable(
     tableElemSize: width,
     tableBase,
     tableCount: count,
-    checkedIndex: { selector, guard },
+    checkedIndex: { selector, guard, setup: [...setup, load.addr, add.addr] },
   };
 }

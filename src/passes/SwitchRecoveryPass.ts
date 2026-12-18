@@ -2,6 +2,7 @@ import { arm64JumpTable } from "./Arm64JumpTable.ts";
 import {
   BasicBlockInfo,
   CFGProvenance,
+  type CheckedSwitchIndex,
   FunctionCFG,
   type InstructionInfo,
   type RawSwitchInfo,
@@ -31,7 +32,7 @@ interface DetectedSwitch {
   tableElemSize?: number;
   tableBase?: number;
   tableCount?: number;
-  checkedIndex?: { selector: string; guard: number };
+  checkedIndex?: CheckedSwitchIndex;
   incomplete?: boolean;
 }
 
