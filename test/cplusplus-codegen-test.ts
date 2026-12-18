@@ -375,6 +375,29 @@ assert(
     "vtable dispatch becomes a virtual member call",
     text.includes("return this->area(scale);") && !text.includes("(*x8)"),
   );
+  const override = method(0x1000, "area(int) const", "geometry::Square", [
+    "private",
+    "virtual",
+    "const",
+  ]);
+  const base = method(0x3000, "area(int) const", "geometry::Shape", [
+    "protected",
+    "virtual",
+    "const",
+  ]);
+  const direct = new CallExpr(range, base.qualifiedName, dispatch.args);
+  direct.targetAddr = base.addr;
+  fn.body.statements = [new ReturnNode(range, direct)];
+  const qualified = new CPlusPlusCodeGenerator(
+    true,
+    (addr) => addr === base.addr ? base : override,
+  ).generateFunction(fn);
+  assert(
+    "a direct call inside a private override selects the base implementation",
+    qualified.includes("/* private, virtual */") &&
+      qualified.includes("return geometry::Shape::area(scale);") &&
+      !qualified.includes("this->area"),
+  );
 }
 
 {

@@ -106,6 +106,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       }
     }
     const instance = !!this.currentFunction?.owner &&
+      !this.currentFunction.isStatic &&
       (sourceParameters[0]?.name === "this" ||
         sourceParameters.length > this.currentFunction.parameterTypes.length);
     if (instance) {
@@ -168,9 +169,19 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       output += "template <>\n";
     }
     const attributes = cFunctionAttributes(fn, true, !!method?.owner);
+    // Access and static/virtual specifiers belong inside the class. Keep
+    // them visible without making an out-of-class definition ill-formed.
+    const access = method?.owner &&
+      method.flags.find((flag) => /^(public|protected|private)$/.test(flag));
+    const notes = [
+      access,
+      access && method?.isStatic && "static",
+      access && method?.isVirtual && "virtual",
+      attributes.notes,
+    ].filter(Boolean).join(", ");
     output += `${attributes.prefix}${returnType}${name}(${
       params.join(", ")
-    })${qualifiers} {${attributes.notes ? ` /* ${attributes.notes} */` : ""}\n`;
+    })${qualifiers} {${notes ? ` /* ${notes} */` : ""}\n`;
     output += this.generateBlock(fn.body, 1);
     output += "}\n";
     return output;
@@ -482,6 +493,14 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
           method.owner,
           indentLevel,
         );
+        // A direct call to a base implementation bypasses virtual dispatch.
+        // An unqualified call here could invoke this override recursively.
+        if (
+          rendered.receiver === "this" && call.targetAddr !== undefined &&
+          method.owner && this.currentFunction?.owner &&
+          method.owner !== this.currentFunction.owner &&
+          (method.isVirtual || method.name === this.currentFunction.name)
+        ) return `${cPlusPlusQualifiedName(method.qualifiedName)}(${args})`;
         if (
           method.name === "operator()" && (method.isConst || method.isVirtual)
         ) {

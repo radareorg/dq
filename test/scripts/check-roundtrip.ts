@@ -483,6 +483,32 @@ if (languages.includes("cpp")) {
           driver: ["-DREBUILT", "-include", base + ".hpp", base + ".cpp"],
         });
       }
+      const visibility = `${out}/cpp-visibility${opt}-original`;
+      const dispatch = `${sources}/visibility-main.cpp`;
+      await run(cxx, [
+        "-std=c++17",
+        opt,
+        "-g",
+        `${sources}/visibility.cpp`,
+        dispatch,
+        "-o",
+        visibility,
+      ]);
+      await roundtrip(
+        "cpp-visibility" + opt,
+        visibility,
+        await nativeRuns(visibility, [[]]),
+        {
+          language: "cpp",
+          targets: await addresses(visibility, [
+            "_ZN3lab4Base5twiceEi",
+            "_ZNK3lab4Base6adjustEi",
+            "_ZNK3lab4Impl6adjustEi",
+          ]),
+          driver: ["-include", `${sources}/visibility.hpp`, dispatch],
+        },
+      );
+
       const name = "cpp-catches" + opt;
       const original = `${out}/${name}-original`;
       const driver = `${sources}/catches-main.cpp`;

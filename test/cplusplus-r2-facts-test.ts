@@ -48,7 +48,12 @@ const commands: string[] = [];
           classname: "Shape",
           lang: "c++",
           methods: [
-            { addr: 0x1100, name: "area(int) const", flags: "virtual const" },
+            {
+              addr: 0x1100,
+              name: "area(int) const",
+              flags: ["protected const virtual"],
+            },
+            { addr: 0x1110, name: "create(int)", flags: ["private static"] },
           ],
         },
         {
@@ -175,7 +180,7 @@ const commands: string[] = [];
           vaddr: 0x1740,
           rawname: "__ZN6Buffer6createEi",
           demname: "Buffer::create(int)",
-          flags: ["static"],
+          flags: ["public static"],
         },
         {
           vaddr: 0x1750,
@@ -261,6 +266,14 @@ function assert(name: string, ok: boolean): void {
 }
 
 const client = new Radare2Client();
+const area = client.getCPlusPlusFunctionAt(0x1100);
+const factory = client.getCPlusPlusFunctionAt(0x1110);
+assert(
+  "packed method attributes retain C++ access and dispatch without a vtable",
+  area?.isVirtual === true && area.flags.includes("protected") &&
+    factory?.isStatic === true &&
+    factory.flags.includes("private") && !factory.isVirtual,
+);
 assert(
   "Swift symbols with a class are not C++ functions",
   client.getCPlusPlusFunctionAt(0x1500) === undefined &&

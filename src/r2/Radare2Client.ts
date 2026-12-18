@@ -2491,9 +2491,7 @@ export class Radare2Client implements Radare2Interface {
         const parsed = javaClass
           ? undefined
           : parseCPlusPlusSignature(m.name, rawName);
-        const flags = cls.lang === "swift"
-          ? this.stringFlags(m.flags).flatMap((f) => f.split(/\s+/))
-          : this.stringFlags(m.flags);
+        const flags = this.stringFlags(m.flags);
         const entry: CPlusPlusFunctionFact = {
           addr: m.addr,
           signature: parsed?.signature || m.name,
@@ -2510,7 +2508,7 @@ export class Radare2Client implements Radare2Interface {
             flags.some((flag) => flag.includes("destructor")),
           isConst: parsed?.isConst || flags.includes("const"),
           isStatic: flags.includes("static"),
-          isVirtual: false,
+          isVirtual: cls.lang === "c++" && flags.includes("virtual"),
         };
         const relative = m.swiftRelativeSlot !== undefined;
         const slot = relative ? m.swiftRelativeSlot : m.swiftSlot;
@@ -2624,7 +2622,7 @@ export class Radare2Client implements Radare2Interface {
       isDestructor: parsed.isDestructor ||
         flags.some((flag) => flag.includes("destructor")),
       isStatic: flags.includes("static"),
-      isVirtual: false,
+      isVirtual: flags.includes("virtual"),
     };
   }
 
@@ -2803,12 +2801,11 @@ export class Radare2Client implements Radare2Interface {
   }
 
   private stringFlags(value: unknown): string[] {
-    const raw = Array.isArray(value)
-      ? value
-      : typeof value === "string"
-      ? value.split(/[,\s]+/)
-      : [];
-    return raw.map((flag) => String(flag).toLowerCase()).filter(Boolean);
+    // Both icj and isj can pack several attributes into one array element.
+    const raw = Array.isArray(value) ? value : [value];
+    return raw.flatMap((flag) =>
+      typeof flag === "string" ? flag.toLowerCase().split(/[,\s]+/) : []
+    ).filter(Boolean);
   }
 
   /**
