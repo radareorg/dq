@@ -5,12 +5,14 @@ import {
   ArrayAccessExpr,
   AssignmentNode,
   AstKind,
+  type AstNode,
   BinaryExpr,
   BlockNode,
   CallExpr,
   ConditionalExpr,
   ConstExpr,
   ExprStmtNode,
+  GotoNode,
   IfNode,
   LabelNode,
   LoopNode,
@@ -420,7 +422,7 @@ assert(
   terminalTry.length === 1 && terminalTry[0].kind === AstKind.Try,
 );
 
-const fallthroughCatch = [
+const fallthroughCatch: AstNode[] = [
   new TryNode(
     [0x260, 0x280],
     new BlockNode([0x260, 0x268], [
@@ -491,6 +493,28 @@ assert(
     fpReturnStatements.length === 2 &&
     fpReturnStatements[0] === integerCallResult,
 );
+
+// A Swift payload can return unchanged in x0 while a different arm
+// writes a constant. These exits are adjacent only in the flat AST.
+for (
+  const exit of [
+    new ReturnNode([0x310, 0x314], integerCallResult.value),
+    new GotoNode([0x310, 0x314], 0x380),
+  ]
+) {
+  const otherReturn = new ReturnNode([0x314, 0x318]);
+  const arms = [integerCallResult, exit, otherReturn];
+  new PrologueEpilogueFilter(fpReturnArch).fixReturnExpression(
+    arms,
+    new TypeInfo("Int", 64),
+    "x0",
+  );
+  assert(
+    "return fixup cannot reuse a definition across another arm's exit",
+    arms.length === 3 && otherReturn.expr instanceof VarRefExpr &&
+      otherReturn.expr.name === "x0",
+  );
+}
 
 const conditionalArg = new ConditionalExpr(
   [0x400, 0x404],
@@ -623,7 +647,7 @@ assert(
     r,
     LoopType.For,
     undefined,
-    new ConstExpr(r, true),
+    new ConstExpr(r, 1),
     new BlockNode(r, [iteratorLoad]),
     new BlockNode(r, []),
   );

@@ -459,7 +459,12 @@ export class PrologueEpilogueFilter {
               prev instanceof ExprStmtNode && prev.expr instanceof CallExpr &&
               prev.expr.doesNotReturn
             ) break;
-            if (containsStateBarrier(prev)) {
+            // Before branch structuring, adjacent exits can belong to
+            // different arms. Keep the live ABI slot across a transfer.
+            if (
+              prev instanceof ReturnNode || prev instanceof GotoNode ||
+              containsStateBarrier(prev)
+            ) {
               const register = storage ??
                 this.arch.primaryReturnRegisterAliases()[0];
               if (register) r.expr = new VarRefExpr(r.addrRange, register);
