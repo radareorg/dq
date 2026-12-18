@@ -8,7 +8,11 @@ import {
   SwitchCaseInfo,
 } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
-import { extractMnemonic } from "../arch/Instructions.ts";
+import {
+  extractMnemonic,
+  isBreakpointMnemonic,
+  isTerminatorMnemonic,
+} from "../arch/Instructions.ts";
 
 export interface SwitchRecoverySource {
   getOpsAt?(addr: number, count: number): InstructionInfo[];
@@ -144,12 +148,13 @@ export class SwitchRecoveryPass {
       provenance: [detected.provenance],
     }));
 
+    const boundaries = new Set([...existing, ...block.succs]);
     for (const target of block.succs) {
       this.materializeBlockAt(
         target,
         blocks,
         existing,
-        detected.cases,
+        boundaries,
         detected.provenance,
       );
     }
@@ -192,30 +197,36 @@ export class SwitchRecoveryPass {
     target: number,
     blocks: BasicBlockInfo[],
     existing: Set<number>,
-    cases: SwitchCaseInfo[],
+    boundaries: ReadonlySet<number>,
     provenance: CFGProvenance,
   ): void {
     if (existing.has(target)) return;
-    const allTargets = Array.from(new Set(cases.map((c) => c.jump))).sort((
-      a,
-      b,
-    ) => a - b);
-    const nextTarget = allTargets.find((addr) => addr > target);
+    // CFG normalization will split a block at an interior case entry.
+    if (
+      blocks.some((b) => b.addr < target && b.addr + (b.size ?? 0) > target)
+    ) return;
     const rawOps = this.source?.getOpsAt?.(target, 16) || [];
     if (!Array.isArray(rawOps) || rawOps.length === 0) return;
-    const ops = rawOps.filter((op) =>
-      typeof op.addr !== "number" || nextTarget === undefined ||
-      op.addr < nextTarget
-    );
-    if (ops.length === 0) return;
-
-    const last = ops[ops.length - 1];
-    const end = (last.addr || target) + (last.size || 4);
+    const ops: InstructionInfo[] = [];
+    let end = target, terminal = false;
+    for (const op of rawOps) {
+      if (op.addr !== end || !op.size || op.size < 1) return;
+      ops.push(op);
+      end += op.size;
+      const mnemonic = extractMnemonic(op);
+      terminal = isTerminatorMnemonic(mnemonic) ||
+        isBreakpointMnemonic(mnemonic) ||
+        /^(?:ret|[ucr]?jmp|trap)$/.test(op.type ?? "");
+      if (terminal || boundaries.has(end)) break;
+    }
+    // A fixed-size read ending in the middle of an arm proves no exit.
+    if (!terminal && !boundaries.has(end)) return;
+    const last = ops.at(-1)!;
     blocks.push({
       addr: target,
       size: end - target,
-      jump: typeof last.jump === "number" ? last.jump : undefined,
-      fail: typeof last.fail === "number" ? last.fail : undefined,
+      jump: terminal ? last.jump : end,
+      fail: terminal ? last.fail : undefined,
       ops,
       succs: [],
       provenance: [provenance],

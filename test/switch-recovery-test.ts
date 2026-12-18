@@ -397,3 +397,50 @@ for (
       : info?.confidence === "low" && !info.checkedIndex,
   );
 }
+
+// Linear decoding can read through a return or into the next arm. Stop
+// at the first transfer, including a real fallthrough into the default.
+{
+  const result = new SwitchRecoveryPass({
+    getOpsAt: (addr) => {
+      if (addr === 0x120) {
+        return [
+          { addr, size: 4, type: "ret", opcode: "ret" },
+          {
+            addr: addr + 4,
+            size: 4,
+            type: "call",
+            opcode: "bl skipped",
+            jump: 0x4000,
+          },
+        ];
+      }
+      if (addr === 0x130) {
+        return Array.from({ length: 6 }, (_, i) => ({
+          addr: addr + 4 * i,
+          size: 4,
+          type: "call",
+          opcode: "bl helper",
+          jump: 0x5000,
+        }));
+      }
+      return [{ addr, size: 4, opcode: "nop" }, {
+        addr: addr + 8,
+        size: 4,
+        type: "ret",
+        opcode: "ret",
+      }];
+    },
+  }).recover(r2SwitchCfg);
+  const at = (addr: number) => result.blocks.find((b) => b.addr === addr);
+  assert(
+    "stop at the first return",
+    at(0x120)?.ops.length === 1 && at(0x120)?.jump === undefined,
+  );
+  assert(
+    "call before default keeps its fallthrough",
+    at(0x130)?.ops.length === 4 &&
+      at(0x130)?.jump === 0x140,
+  );
+  assert("a decode gap leaves an unresolved target", !at(0x140));
+}
