@@ -630,6 +630,10 @@ if (languages.includes("swift")) {
         "$s5Cases3optyS2iSgF",
         "$s5Cases6nestedySiAA6NestedOF",
         "$s5Cases4wrapySiAA4WrapOF",
+        "$s5Cases5scoreySiAA5EventOF",
+        "$s5Cases5outerySiAA6ChoiceOF",
+        "$s5Cases3mixySiAA6ChoiceOF",
+        "$s5Cases6taggedySiAA4UnitOF",
       ]),
     });
     const patterns = await Deno.readTextFile(`${out}/swift-payload.swift`);

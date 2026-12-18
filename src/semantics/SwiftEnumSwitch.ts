@@ -20,7 +20,7 @@ import type { CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
 import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftEnumCases } from "./SwiftLayout.ts";
 
-function compare(op: string, tag: number, limit: number) {
+export function compareSwiftTag(op: string, tag: number, limit: number) {
   switch (op) {
     case "==":
       return tag === limit;
@@ -81,7 +81,7 @@ function enumTree(
       if (typeof test.right.value === "string") return;
       const limit = Number(test.right.value);
       if (!Number.isSafeInteger(limit)) return;
-      const taken = compare(test.op, key, limit);
+      const taken = compareSwiftTag(test.op, key, limit);
       if (taken === undefined) return;
       edges.set(branch, (edges.get(branch) ?? 0) | (taken ? 1 : 2));
       if (edges.size > 64) return;

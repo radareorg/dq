@@ -263,6 +263,10 @@ function transformFunction(
       );
     }
   }
+  // Capture the original tag comparisons before structuring introduces
+  // temporaries for flags whose operands are overwritten before a select.
+  const applyPayload = direct && resultRegister === "x8" && !unlifted.size &&
+    !hooks?.ast && recoverSwiftPayloadSwitch(irFn, swift, r2Client, swiftFacts);
   const astFn = structurer.structure(irFn, snapshots, loops);
   const pointerBits = structurer.pointerBitWidth();
   const swiftArm64 = resultRegister === "x8" && pointerBits === 64 &&
@@ -371,11 +375,11 @@ function transformFunction(
   }
   const getter = swiftArm64 &&
     recoverSwiftWitnessGetter(astFn, irFn, r2Client);
-  const matchedPayload = !getter && direct && swiftArm64 && !unlifted.size &&
-    recoverSwiftPayloadSwitch(astFn, irFn, swift, r2Client, swiftFacts);
   if (getter) {
     astFn.signature.indirectResultStorage = resultRegister;
-  } else if (swift && !matchedPayload) {
+  } else if (applyPayload && swiftArm64) {
+    applyPayload(astFn);
+  } else if (swift) {
     const param = direct && !swift.owner && swift.params.length === 1
       ? swiftDirectValue(swift.params[0], swift.path[0], swiftFacts)
       : undefined;
@@ -402,7 +406,7 @@ function transformFunction(
     if (optionalResult) {
       astFn.signature.returnType = new TypeInfo(swift.result!, 72) as any;
     }
-  } else if (!swift && lang === "swift" && astFn.swiftWitnesses?.length) {
+  } else if (lang === "swift" && astFn.swiftWitnesses?.length) {
     // A requirement can establish Bool even when the implementation has
     // no symbol. It cannot supply the receiver layout or lowered parameters.
     recoverSwiftBools(astFn, swiftFacts);

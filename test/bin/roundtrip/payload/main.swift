@@ -33,4 +33,8 @@ for x in [Int.min, -2, -1, 0, 1, 2, Int.max] {
     print(nested(.some(x)), nested(.some(nil)), nested(.other(x)))
     print(wrap(.some(.value(x))), wrap(.some(.other(x))), wrap(.other(x)))
     print(calls)
+    print(score(.amount(x)), score(.point(x: x, y: y)), score(.id(code: x)))
+    print(outer(.pair(x, y)), outer(.key(x)))
+    print(mix(.pair(x, y)), mix(.pair(y, x)), mix(.pair(x, x)), mix(.key(x)))
+    print(tagged(.value(x)), tagged(.other(x)))
 }

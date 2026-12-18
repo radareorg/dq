@@ -1,9 +1,6 @@
-import { conditionCodeToOperator } from "../arch/Instructions.ts";
+import { PayloadRegisters } from "./SwiftPayloadValues.ts";
 import {
-  type AddrRange,
-  BinaryExpr,
   BlockNode,
-  ConstExpr,
   type ExprNode,
   type FunctionNode,
   IfNode,
@@ -18,21 +15,16 @@ import { invertCondition } from "../ast/Condition.ts";
 import {
   instructionHasStateBarrier,
   type IRBasicBlock,
-  IRConstant,
   type IRFunction,
   type IRInstruction,
   IROpcode,
-  IRRegister,
   TypeInfo,
 } from "../ir/IR.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import type { CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
 import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
 import { swiftDirectCall, swiftDirectTarget } from "./SwiftDirectCalls.ts";
-import {
-  swiftDirectScalar,
-  transferSwiftRegisters,
-} from "./SwiftDirectResults.ts";
+import { swiftDirectScalar } from "./SwiftDirectResults.ts";
 import { type PayloadArm, swiftPayloadLayout } from "./SwiftPayloadLayout.ts";
 
 type Host = Pick<
@@ -46,7 +38,6 @@ interface Exit {
 }
 
 const int = new TypeInfo("Int", 64);
-const full = (name: string) => name.replace(/^w/, "x");
 
 function terminal(
   fn: IRFunction,
@@ -78,63 +69,6 @@ function terminal(
   return swiftDirectCall(i, target, args, int);
 }
 
-// Only the low byte of the incoming tag is defined. A bit test can use
-// it directly, but a full comparison needs an explicit zero extension.
-function predicate(
-  branch: IRInstruction,
-  compare: IRInstruction | undefined,
-  tags: Set<string>,
-  raw: string | undefined,
-  arm: PayloadArm,
-  values: Values,
-) {
-  const code = branch.mnemonic ?? "";
-  const [reg, bit] = branch.operands;
-  if (
-    (code === "tbz" || code === "tbnz") && reg instanceof IRRegister &&
-    bit instanceof IRConstant &&
-    (full(reg.name) === raw || tags.has(full(reg.name)))
-  ) {
-    const n = Number(bit.value);
-    if (!Number.isInteger(n) || n < 0 || n >= 8 || !(arm.mask & (1 << n))) {
-      return;
-    }
-    return !!(arm.tag & (1 << n)) === (code === "tbnz");
-  }
-  if (!compare || !/^b(eq|ne|lt|le|gt|ge)$/.test(code)) return;
-  const [a, b] = compare.operands;
-  if (!(a instanceof IRRegister)) return;
-  const limit = compare.mnemonic === "ands"
-    ? 0
-    : b instanceof IRConstant
-    ? Number(b.value)
-    : NaN;
-  if (!Number.isSafeInteger(limit)) return;
-  const op = conditionCodeToOperator(code);
-  if (!op) return;
-  if (tags.has(full(a.name)) && arm.mask === 255) {
-    switch (op) {
-      case "==":
-        return arm.tag === limit;
-      case "!=":
-        return arm.tag !== limit;
-      case "<":
-        return arm.tag < limit;
-      case "<=":
-        return arm.tag <= limit;
-      case ">":
-        return arm.tag > limit;
-      case ">=":
-        return arm.tag >= limit;
-    }
-  }
-  const value = values.get(a.name);
-  if (value instanceof VarRefExpr && /^x\d+$/.test(a.name)) {
-    const range: AddrRange = [compare.addr, branch.endAddr];
-    return new BinaryExpr(range, op, value, new ConstExpr(range, limit));
-  }
-}
-
 // Follow a single case from the entry. Only its payload words exist on
 // this path. A guard may split it into two terminal paths, in source order.
 function trace(
@@ -146,69 +80,33 @@ function trace(
   reached: Set<IRBasicBlock>,
   tested: Map<IRInstruction, number>,
 ) {
-  const initial: Values = new Map();
-  arm.bindings.forEach((name, i) =>
-    initial.set("x" + i, new VarRefExpr([fn.addr, fn.addr], name, int))
-  );
   const seen = new Set<IRBasicBlock>();
   function visit(
     block: IRBasicBlock,
-    values: Values,
-    tags: Set<string>,
-    raw?: string,
+    state: PayloadRegisters,
     guarded = false,
   ): Exit[] | undefined {
     if (seen.has(block) || block.switchOp || !block.instructions.length) return;
     seen.add(block);
     reached.add(block);
     const last = block.instructions.at(-1)!;
-    let compare: IRInstruction | undefined;
     for (const i of block.instructions.slice(0, -1)) {
-      const [a, b, c] = i.operands;
-      if (!(a instanceof IRRegister)) return;
-      if (
-        i.mnemonic === "cmp" && i.operands.length === 2 &&
-        b instanceof IRConstant
-      ) {
-        compare = i;
-        continue;
-      }
-      compare = undefined;
-      const dst = full(a.name);
-      if (
-        (i.mnemonic === "and" || i.mnemonic === "ands") &&
-        i.operands.length === 3 &&
-        b instanceof IRRegister && full(b.name) === raw &&
-        c instanceof IRConstant &&
-        Number(c.value) === 255 && /^x\d+$/.test(dst)
-      ) {
-        tags.add(dst);
-        values.delete(dst);
-        if (i.mnemonic === "ands") compare = i;
-      } else {
-        if (
-          i.mnemonic !== "mov" || !/^x\d+$/.test(dst) ||
-          !transferSwiftRegisters(values, [i])
-        ) return;
-        tags.delete(dst);
-      }
-      if (raw === dst) raw = undefined;
+      if (!state.step(i)) return;
     }
     const successor = (addr?: number) =>
       [...block.successors].find((b) => b.addr === addr);
     if (last.opcode === IROpcode.CJmp) {
       const yes = successor(last.jump), no = successor(last.fail);
       if (!yes || !no || yes === no || block.successors.size !== 2) return;
-      const test = predicate(last, compare, tags, raw, arm, values);
+      const test = state.test(last);
       if (test === undefined) return;
       if (typeof test === "boolean") {
-        tested.set(last, (tested.get(last) ?? 0) | (test ? 1 : 2));
-        return visit(test ? yes : no, values, tags, raw, guarded);
+        return visit(test ? yes : no, state, guarded);
       }
       if (guarded || !tested.size) return;
       const guard = invertCondition(test);
-      const hit = visit(no, new Map(values), new Set(tags), raw, true);
-      const miss = visit(yes, values, tags, raw, true);
+      const hit = visit(no, state.fork(), true);
+      const miss = visit(yes, state, true);
       if (!guard || hit?.length !== 1 || miss?.length !== 1) return;
       return [{ ...hit[0], guard }, miss[0]];
     }
@@ -218,14 +116,17 @@ function trace(
         block.successors.size !== 1 || !next || last.mnemonic !== "b" ||
         last.opcode !== IROpcode.Jmp
       ) return;
-      return visit(next, values, tags, raw, guarded);
+      return visit(next, state, guarded);
     }
-    const expr = terminal(fn, last, values, module, host);
+    const expr = terminal(fn, last, state.values, module, host);
     if (expr) {
       return [{ result: new ReturnNode([last.addr, last.endAddr], expr) }];
     }
   }
-  return visit(fn.entryBlock, initial, new Set(), "x" + words);
+  return visit(
+    fn.entryBlock,
+    PayloadRegisters.entry(arm, words, fn.addr, tested),
+  );
 }
 
 function bind(pattern: SwiftCasePattern, reads: Set<string>): SwiftCasePattern {
@@ -242,12 +143,11 @@ function bind(pattern: SwiftCasePattern, reads: Set<string>): SwiftCasePattern {
 }
 
 export function recoverSwiftPayloadSwitch(
-  ast: FunctionNode,
   fn: IRFunction,
   info: SwiftSymbolInfo,
   host: Host,
   facts: readonly CPlusPlusClassFact[],
-): boolean {
+): ((ast: FunctionNode) => void) | undefined {
   const type = info.paramNominals?.[0];
   const cc = fn.callingConvention;
   if (
@@ -262,15 +162,15 @@ export function recoverSwiftPayloadSwitch(
     cc?.name !== "swift" || cc.ret !== "x0" ||
     fn.entryBlock?.addr !== fn.addr || fn.basicBlocks.size > 64 ||
     fn.exceptionHandlers.length || fn.diagnostics.length || !host.readHex
-  ) return false;
+  ) return;
   const layout = swiftPayloadLayout(
     type.name,
     facts,
     (addr, size) => host.readHex!(addr, size),
   );
-  if (!layout) return false;
+  if (!layout) return;
   for (let i = 0; i <= layout.words; i++) {
-    if (cc.args[i] !== "x" + i) return false;
+    if (cc.args[i] !== "x" + i) return;
   }
   for (const block of fn.basicBlocks.values()) {
     if (
@@ -280,7 +180,7 @@ export function recoverSwiftPayloadSwitch(
         i.sourceCondition ||
         i.opex?.operands?.some((o) => o.shift) || instructionHasStateBarrier(i)
       )
-    ) return false;
+    ) return;
   }
   const reached = new Set<IRBasicBlock>();
   const tested = new Map<IRInstruction, number>();
@@ -295,7 +195,7 @@ export function recoverSwiftPayloadSwitch(
       reached,
       tested,
     );
-    if (!paths) return false;
+    if (!paths) return;
     for (const { result, guard } of paths) {
       const range = result.addrRange;
       const item = new SwitchCase(
@@ -315,31 +215,32 @@ export function recoverSwiftPayloadSwitch(
   if (
     reached.size !== fn.basicBlocks.size || !tested.size ||
     [...tested.values()].some((mask) => mask !== 3)
-  ) return false;
-  const range = ast.body.addrRange;
-  const argType = new TypeInfo(info.params[0], layout.words * 64 + 8);
-  const selector = new VarRefExpr(range, "input", argType);
-  ast.signature.parameters = [{
-    name: "input",
-    label: info.labels[0],
-    storage: "x0",
-    type: argType as any,
-  }];
-  ast.signature.returnType = int as any;
-  if (
-    cases.length === 2 &&
-    cases.filter((c) => c.swiftPattern!.fields.length).length === 1
-  ) {
-    const [hit, miss] = cases[0].swiftPattern!.fields.length
-      ? cases
-      : [cases[1], cases[0]];
-    const branch = new IfNode(range, selector, hit.body);
-    branch.swiftPattern = hit.swiftPattern;
-    ast.body.statements = [branch, ...miss.body.statements];
-  } else {
-    const sw = new SwitchNode(range, selector, cases);
-    sw.exhaustive = true;
-    ast.body.statements = [sw];
-  }
-  return true;
+  ) return;
+  return (ast) => {
+    const range = ast.body.addrRange;
+    const argType = new TypeInfo(info.params[0], layout.words * 64 + 8);
+    const selector = new VarRefExpr(range, "input", argType);
+    ast.signature.parameters = [{
+      name: "input",
+      label: info.labels[0],
+      storage: "x0",
+      type: argType as any,
+    }];
+    ast.signature.returnType = int as any;
+    if (
+      cases.length === 2 &&
+      cases.filter((c) => c.swiftPattern!.fields.length).length === 1
+    ) {
+      const [hit, miss] = cases[0].swiftPattern!.fields.length
+        ? cases
+        : [cases[1], cases[0]];
+      const branch = new IfNode(range, selector, hit.body);
+      branch.swiftPattern = hit.swiftPattern;
+      ast.body.statements = [branch, ...miss.body.statements];
+    } else {
+      const sw = new SwitchNode(range, selector, cases);
+      sw.exhaustive = true;
+      ast.body.statements = [sw];
+    }
+  };
 }

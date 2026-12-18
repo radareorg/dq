@@ -107,12 +107,12 @@ function fixture(change: string, reverse: boolean) {
   } as any, new BlockNode([0x1000, 0x1090], []));
   const before = JSON.stringify(ast);
   const matched = recoverSwiftPayloadSwitch(
-    ast,
     fn,
     swiftSymbolInfo(symbol)!,
     host,
     [],
   );
+  matched?.(ast);
   if (change) {
     if (matched || JSON.stringify(ast) !== before) {
       throw Error("unsafe rewrite " + change);
@@ -147,4 +147,43 @@ for (const reverse of [false, true]) {
       "detached",
     ]
   ) fixture(change, reverse);
+}
+
+// The optional payload is undefined on .none. ARM64 may speculatively
+// compute with it, but a reversed select must not return that value.
+for (const condition of ["ne", "eq", undefined]) {
+  const fn = new IRFunction("opt", 0x1000);
+  fn.callingConvention = { name: "swift", args: ["x0", "x1"], ret: "x0" };
+  const block = fn.createBlock(fn.addr);
+  const emit = (
+    op: IROpcode,
+    name: string,
+    ...args: (IRRegister | IRConstant)[]
+  ) => {
+    const at = block.endAddr;
+    const i = new IRInstruction(
+      at,
+      at + 4,
+      op,
+      args,
+      undefined,
+      undefined,
+      name,
+    );
+    block.addInstruction(i);
+    return i;
+  };
+  emit(IROpcode.And, "and", reg("w8"), reg("w1"), imm(255));
+  emit(IROpcode.Add, "add", reg("x9"), reg("x0"), imm(3));
+  emit(IROpcode.Cmp, "cmp", reg("w8"), imm(1));
+  emit(IROpcode.Assign, "mov", reg("x8"), imm(-2));
+  emit(IROpcode.Cmov, "csel", reg("x0"), reg("x9"), reg("x8")).condCode =
+    condition;
+  emit(IROpcode.Ret, "ret");
+  const matched = recoverSwiftPayloadSwitch(fn, swiftSymbolInfo(symbol)!, {
+    readHex: () => "",
+  }, []);
+  if (!!matched !== (condition === "ne")) {
+    throw Error("unsafe select " + condition);
+  }
 }

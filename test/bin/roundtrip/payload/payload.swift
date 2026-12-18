@@ -46,3 +46,31 @@
     case let .other(x): return subtract(x, from: x)
     }
 }
+
+@inline(never) public func score(_ input: Event) -> Int {
+    switch input {
+    case let .point(x, y): return x &- y
+    case let .amount(x): return x &+ 3
+    case let .id(x): return x ^ 42
+    }
+}
+
+@inline(never) public func outer(_ input: Choice) -> Int {
+    if case let .pair(x, y) = input { return y &- x }
+    return -1
+}
+
+@inline(never) public func mix(_ input: Choice) -> Int {
+    switch input {
+    case let .pair(x, y) where x > y: return x &- y
+    case let .pair(x, y): return y &- x
+    case let .key(x): return x
+    }
+}
+
+@inline(never) public func tagged(_ input: Unit) -> Int {
+    switch input {
+    case let .value(x): return x &+ 3
+    case let .other(x): return x &- 2
+    }
+}
