@@ -56,7 +56,10 @@ if (
 pair.fields[1].offset = 4;
 if (swiftDirectValue("Pair?", "Shapes", [pair])) throw Error("packed layout");
 
-import { recoverSwiftDirectResult } from "../src/semantics/SwiftDirectResults.ts";
+import {
+  recoverSwiftDirectResult,
+  swiftDirectScalar,
+} from "../src/semantics/SwiftDirectResults.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
 import {
   IRConstant,
@@ -128,6 +131,20 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
+
+function literal(bits: bigint | number, type = "Double") {
+  const value = swiftDirectScalar(new ConstExpr([0, 4], bits), type);
+  return value && new SwiftCodeGenerator().generateExpression(value);
+}
+if (
+  literal(0x400c000000000000n) !== "3.5" ||
+  literal(0xc028800000000000n) !== "-12.25" ||
+  literal(0x8000000000000000n) !== "-0.0" ||
+  literal(-1n, "UInt") !== "18446744073709551615" ||
+  literal(0xffffffffffffffffn, "Int64") !== "-1" ||
+  literal(0x7ff0000000000000n) || literal(0x7ff8000000000001n) ||
+  literal(2 ** 60)
+) throw Error("payload bits");
 
 function consume(test: string, floating = true, invert = false) {
   const r: [number, number] = [0, 4];

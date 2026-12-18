@@ -646,6 +646,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
         const n = node as ConstExpr;
         // A boolean-typed 0/1 reads as false/true.
         const tn = (n.typeInfo as any)?.name;
+        if ((tn === "double" || tn === "Double") && Object.is(n.value, -0)) {
+          return "-0.0";
+        }
         if (
           (tn === "bool" || tn === "Bool") && (n.value === 0 || n.value === 1)
         ) {

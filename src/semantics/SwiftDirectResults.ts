@@ -11,6 +11,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import {
   AssignExpression,
+  ConstantExpression,
   instructionExprs,
   instructionHasStateBarrier,
   IRConstant,
@@ -81,7 +82,10 @@ export function transferSwiftRegisters(
     const mnemonic = inst.mnemonic;
     if (mnemonic === "cmp") {
       const left = read(dest), right = read(a);
-      if (!left || !right || inst.operands.length !== 2) return false;
+      if (
+        !left || !right || inst.operands.length !== 2 ||
+        [left, right].some((v) => v.typeInfo?.name?.toLowerCase() === "double")
+      ) return false;
       compare = { left, right, range };
       tests.clear();
       continue;
@@ -102,14 +106,40 @@ export function transferSwiftRegisters(
           ))
       ) return false;
       value = read(a);
-      if (dest.name.startsWith("w") && !(value instanceof ConstExpr)) {
-        return false;
+      if (dest.name.startsWith("w")) {
+        if (
+          !(value instanceof ConstExpr) || typeof value.value === "string" ||
+          typeof value.value === "number" && !Number.isSafeInteger(value.value)
+        ) return false;
+        value = new ConstExpr(
+          range,
+          Number(BigInt.asUintN(32, BigInt(value.value))),
+        );
       }
-      if (mnemonic === "fmov" && value instanceof ConstExpr) {
+      if (
+        mnemonic === "fmov" && a instanceof IRConstant &&
+        value instanceof ConstExpr
+      ) {
         value = new ConstExpr(range, value.value, TypeInfo.float(64));
       }
-    } else if (mnemonic === "csel" || mnemonic === "cset") {
+    } else if (mnemonic === "movk") {
+      // The immediate is only one halfword. Use the complete folded
+      // register definition, never the isolated immediate.
+      const def = inst.expr;
+      if (
+        !dest.name.startsWith("x") || !values.has(dest.name) ||
+        !(def instanceof AssignExpression &&
+          def.dst instanceof RegisterExpression &&
+          def.dst.register.name === dest.name &&
+          def.src instanceof ConstantExpression &&
+          def.src.constant.size === 64)
+      ) return false;
+      value = new ConstExpr(range, def.src.constant.value);
+    } else if (
+      mnemonic === "csel" || mnemonic === "cset" || mnemonic === "fcsel"
+    ) {
       if (mnemonic === "csel" && !dest.name.startsWith("x")) return false;
+      if (mnemonic === "fcsel" && !dest.name.startsWith("d")) return false;
       const code = inst.condCode ?? "";
       const op = conditionCodeToOperator(code);
       if (!compare || !op || !/^(eq|ne|lt|gt|le|ge)$/.test(code)) return false;
@@ -131,6 +161,40 @@ export function transferSwiftRegisters(
   return true;
 }
 
+// A constant in an optional payload register holds bits, even when the
+// source type is Double. Only an immediate fmov already has a numeric value.
+export function swiftDirectScalar(
+  value: ExprNode | undefined,
+  type: string,
+): ExprNode | undefined {
+  if (!value) return;
+  if (!(value instanceof ConstExpr)) {
+    return value.typeInfo?.name === type ? value : undefined;
+  }
+  if (typeof value.value === "string") return;
+  if (value.typeInfo?.name?.toLowerCase() === "double") {
+    return type === "Double" && Number.isFinite(value.value)
+      ? value
+      : undefined;
+  }
+  if (typeof value.value === "number" && !Number.isSafeInteger(value.value)) {
+    return;
+  }
+  const bits = BigInt(value.value);
+  if (type !== "Double") {
+    const n = type.startsWith("U")
+      ? BigInt.asUintN(64, bits)
+      : BigInt.asIntN(64, bits);
+    return new ConstExpr(value.addrRange, n, new TypeInfo(type, 64));
+  }
+  const view = new DataView(new ArrayBuffer(8));
+  view.setBigUint64(0, bits);
+  const n = view.getFloat64(0);
+  return Number.isFinite(n)
+    ? new ConstExpr(value.addrRange, n, TypeInfo.float(64))
+    : undefined;
+}
+
 export function assembleSwiftValue(
   layout: SwiftDirectValue,
   values: Values,
@@ -138,7 +202,7 @@ export function assembleSwiftValue(
 ): ExprNode | undefined {
   const nil = new VarRefExpr(range, "nil");
   const tag = layout.tag ? values.get(layout.tag) : new ConstExpr(range, 0);
-  if (!tag) return;
+  if (!tag || tag.typeInfo?.name === "double") return;
   if (tag instanceof ConstExpr && Number(tag.value) === 1) return nil;
   const test = tag instanceof ConditionalExpr &&
       tag.whenTrue instanceof ConstExpr && tag.whenTrue.value === 1 &&
@@ -152,13 +216,13 @@ export function assembleSwiftValue(
     if (value instanceof ConditionalExpr && value.condition === test) {
       value = value.whenFalse;
     }
-    if (!value || value instanceof ConditionalExpr) return;
-    if (value instanceof ConstExpr) {
-      if (
-        field.type === "Double" && value.typeInfo?.name !== "double" &&
-        Number(value.value) !== 0
-      ) return;
-    } else if (value.typeInfo?.name !== field.type) return;
+    if (value instanceof ConditionalExpr) {
+      const yes = swiftDirectScalar(value.whenTrue, field.type);
+      const no = swiftDirectScalar(value.whenFalse, field.type);
+      if (!yes || !no) return;
+      value = new ConditionalExpr(value.addrRange, value.condition, yes, no);
+    } else value = swiftDirectScalar(value, field.type);
+    if (!value) return;
     fields.push({ name: field.name, value });
   }
   const payload = fields.length === 1 ? fields[0].value : new CompositeExpr(

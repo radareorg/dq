@@ -2,7 +2,6 @@ import {
   AssignmentNode,
   BlockNode,
   CallExpr,
-  ConstExpr,
   type ExprNode,
   ReturnNode,
   VarRefExpr,
@@ -22,6 +21,7 @@ import { type SwiftSymbolInfo, swiftSymbolInfo } from "./SwiftDemangler.ts";
 import { type SwiftDirectValue, swiftDirectValue } from "./SwiftDirect.ts";
 import {
   assembleSwiftValue,
+  swiftDirectScalar,
   swiftEntryValues,
   transferSwiftRegisters,
 } from "./SwiftDirectResults.ts";
@@ -130,11 +130,11 @@ function incoming(
   let x = 0, d = 0;
   for (const type of callee.info.params) {
     if (!/^(?:U?Int(?:64)?|Double)$/.test(type)) return;
-    const value = values.get(type === "Double" ? "d" + d++ : "x" + x++);
-    if (
-      !value || value.typeInfo?.name !== type &&
-        !(value instanceof ConstExpr && value.value === 0)
-    ) return;
+    const value = swiftDirectScalar(
+      values.get(type === "Double" ? "d" + d++ : "x" + x++),
+      type,
+    );
+    if (!value) return;
     args.push(value);
   }
   return call(

@@ -36,6 +36,7 @@ import {
 import { isSwiftIndirectParameter, swiftParameterParts } from "./SwiftABI.ts";
 import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
 import type { SwiftDirectValue } from "./SwiftDirect.ts";
+import { swiftDirectScalar } from "./SwiftDirectResults.ts";
 
 const paired = /^(?:Int|UInt|Int64|UInt64|Double)\?$/;
 
@@ -249,19 +250,8 @@ export function recoverSwiftDirectParameter(
   }
   const present = project(nilFirst ? choice.whenFalse : choice.whenTrue);
   if (!present) return false;
-  let absent = fallback;
-  if (result === "Double") {
-    // The integer expression carries the actual IEEE bits. A printed
-    // float comment can be rounded, so never parse it as source.
-    if (typeof fallback.value !== "bigint" && fallback.value !== 0) {
-      return false;
-    }
-    const bits = new DataView(new ArrayBuffer(8));
-    bits.setBigUint64(0, BigInt(fallback.value));
-    const value = bits.getFloat64(0);
-    if (!Number.isFinite(value) || Object.is(value, -0)) return false;
-    absent = new ConstExpr(fallback.addrRange, value, TypeInfo.float(64));
-  }
+  const absent = swiftDirectScalar(fallback, result);
+  if (!absent) return false;
   params[0].type = type as any;
   params[0].weakType = false;
   fn.signature.parameters = [params[0]];
