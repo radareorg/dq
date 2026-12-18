@@ -7,6 +7,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  CastExpr,
   ConstExpr,
   ExprNode,
   ExprStmtNode,
@@ -18,11 +19,13 @@ import {
   SwitchNode,
   ThrowNode,
   TryNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
   childStatementLists,
   containsCall,
+  someAst,
   walkAst,
 } from "../ast/AstTraversal.ts";
 import {
@@ -31,7 +34,9 @@ import {
   type IRFunction,
   type IRInstruction,
   RegisterExpression,
+  TypeInfo,
 } from "../ir/IR.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
 import { tlsGuard } from "../structurer/StackProtector.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import {
@@ -177,6 +182,133 @@ export function recoverCPlusPlusRuntimeSemantics(
   visit(body.statements, []);
 }
 
+// The first write to a register can already be a declaration by this pass.
+function definition(node: AstNode) {
+  if (node instanceof AssignmentNode) return node;
+  if (node instanceof VariableDeclNode && node.initializer) {
+    return new AssignmentNode(
+      node.addrRange,
+      new VarRefExpr(node.addrRange, node.name),
+      node.initializer,
+    );
+  }
+}
+
+// The same relocation may appear as its Itanium name or its demangled flag.
+const scalarTypeInfo = new Map([
+  ["b", "bool"],
+  ["c", "char"],
+  ["a", "signed char"],
+  ["h", "unsigned char"],
+  ["s", "short"],
+  ["t", "unsigned short"],
+  ["i", "int"],
+  ["j", "unsigned int"],
+  ["l", "long"],
+  ["m", "unsigned long"],
+  ["x", "long long"],
+  ["y", "unsigned long long"],
+  ["f", "float"],
+  ["d", "double"],
+]);
+
+// The second __cxa_throw argument identifies the dynamic exception type.
+// Follow a split relocation through its register setup, never a nearby
+// typeinfo belonging to another throw.
+function exceptionType(arg: AstNode | undefined, setup: StatementSlot[]) {
+  if (!arg) return;
+  const refs = new Set<string>();
+  const collect = (node: AstNode) =>
+    walkAst(node, (n) => {
+      if (n instanceof VarRefExpr) refs.add(n.name);
+    });
+  collect(arg);
+  for (const slot of setup) {
+    const d = definition(slot.list[slot.index]);
+    if (d?.target instanceof VarRefExpr && refs.delete(d.target.name)) {
+      collect(d.value);
+    }
+  }
+  const types = [...refs].filter((n) =>
+    /^reloc\.(?:typeinfo_for_|_+ZTI)/.test(n)
+  );
+  if (types.length === 1) {
+    const raw = /^reloc\._+ZTI(.+)$/.exec(types[0]);
+    if (raw) return scalarTypeInfo.get(raw[1]) ?? raw[0];
+    return types[0].slice("reloc.typeinfo_for_".length).replace(/_/g, " ");
+  }
+}
+
+// Even when a value fits in int, throwing it as int would change which
+// handler catches it. Require a matching store width for each scalar type.
+function typedScalar(
+  value: ExprNode,
+  type: string,
+  store: AssignmentNode,
+  before: Map<number, IRInstruction>,
+) {
+  const bits = store.target.typeInfo?.size;
+  if (type === "float" || type === "double") {
+    if (bits !== (type === "float" ? 32 : 64)) return;
+    let raw = bits === 32 && value instanceof CastExpr &&
+        value.registerTruncation && value.toType.size === 32
+      ? value.expr
+      : value;
+    let wide = bits === 64;
+    if (
+      bits === 32 && value instanceof BinaryExpr && value.op === "&" &&
+      value.right instanceof ConstExpr &&
+      Number(value.right.value) === 0xffffffff &&
+      value.left instanceof CastExpr && value.left.registerTruncation
+    ) {
+      // ESIL represents an immediate fmov to sN as a double before
+      // the generic register truncation. Check its actual producer.
+      const move = before.get(store.addrRange[0]);
+      const write = before.get(store.addrRange[1]);
+      if (
+        move?.mnemonic !== "fmov" || write?.mnemonic !== "str" ||
+        !/^s\d+$/.test(String(move.operands[0])) ||
+        String(move.operands[0]) !== String(write.operands[0])
+      ) return;
+      raw = value.left.expr;
+      wide = true;
+    }
+    if (!(raw instanceof ConstExpr) || typeof raw.value === "string") return;
+    const integer = exactInteger(raw.value);
+    if (integer === undefined) return;
+    const view = new DataView(new ArrayBuffer(8));
+    view.setBigUint64(0, integer, true);
+    const n = wide ? view.getFloat64(0, true) : view.getFloat32(0, true);
+    if (!Number.isFinite(n) || (bits === 32 && Math.fround(n) !== n)) return;
+    return new ConstExpr(value.addrRange, n, new TypeInfo(type, bits));
+  }
+  const width = /^(?:bool|(?:signed |unsigned )?char)$/.test(type)
+    ? 8
+    : /^(?:unsigned )?short$/.test(type)
+    ? 16
+    : /^(?:unsigned )?int$/.test(type)
+    ? 32
+    : /^(?:unsigned )?long long$/.test(type)
+    ? 64
+    : /^(?:unsigned )?long$/.test(type) && (bits === 32 || bits === 64)
+    ? bits
+    : undefined;
+  if (!width || bits !== width) return;
+  if (
+    type === "int" && value instanceof ConstExpr &&
+    typeof value.value !== "string"
+  ) {
+    const integer = exactInteger(value.value);
+    if (integer !== undefined) {
+      return new ConstExpr(value.addrRange, Number(BigInt.asIntN(32, integer)));
+    }
+  }
+  if (type === "int" && /^(?:int|int32_t)$/.test(value.typeInfo?.name ?? "")) {
+    return value;
+  }
+  return new CastExpr(value.addrRange, new TypeInfo(type, width), value);
+}
+
 /**
  * Recover `throw <value>` from the register-level Itanium sequence
  * `p = __cxa_allocate_exception(n); *p = value; __cxa_throw(p, typeinfo, 0)`.
@@ -209,6 +341,7 @@ function foldScalarThrow(
   let store: StatementSlot | undefined;
   let storeBase: string | undefined;
   let storeValue: ExprNode | undefined;
+  let type: string | undefined;
   let sawAllocation = containsAllocationCall(throwCall.args[0]);
   const consumed: StatementSlot[] = [];
   for (let step = 0; step < 10 && step < scan.length; step++) {
@@ -228,19 +361,24 @@ function foldScalarThrow(
       consumed.push(slot);
       continue;
     }
-    if (candidate.kind === AstKind.Assignment) {
-      const assignment = candidate as AssignmentNode;
+    const assignment = definition(candidate);
+    if (assignment) {
       if (!store) {
         if (assignment.target.kind === AstKind.Deref) {
           const base = (assignment.target as MemExpr).expr;
           if (base.kind !== AstKind.VarRef) return false;
           store = slot;
           storeBase = (base as VarRefExpr).name;
+          if (
+            throwCall.args[0] instanceof VarRefExpr &&
+            throwCall.args[0].name !== storeBase
+          ) return false;
+          type = exceptionType(throwCall.args[1], consumed);
           storeValue = assignment.value;
           consumed.push(slot);
           continue;
         }
-        if (isThrowAbiSetup(candidate)) {
+        if (isThrowAbiSetup(assignment)) {
           // Register-only typeinfo/size setup between store and throw is
           // part of the throw ABI sequence and dies with it.
           consumed.push(slot);
@@ -304,13 +442,20 @@ function foldScalarThrow(
   if (!store || !storeValue || !sawAllocation) return false;
   if (containsCall(storeValue)) return false;
 
-  const thrown = storeValue.kind === AstKind.VarRef
-    ? new VarRefExpr(throwStatement.addrRange, (storeValue as VarRefExpr).name)
+  const thrown = type
+    ? typedScalar(
+      storeValue,
+      type,
+      store.list[store.index] as AssignmentNode,
+      before,
+    )
     : storeValue;
-  statements[throwIndex] = new ThrowNode(
+  if (!thrown) return false;
+  const replacement = new ThrowNode(
     [store.list[store.index].addrRange[0], throwStatement.addrRange[1]],
     thrown,
   );
+  statements[throwIndex] = replacement;
 
   // Remove consumed statements per owning list, highest index first, so the
   // throw's own position (already replaced) stays valid.
@@ -322,11 +467,23 @@ function foldScalarThrow(
   }
   for (const [list, indexes] of byList) {
     for (const index of indexes.sort((left, right) => right - left)) {
+      const node = list[index];
+      if (
+        node instanceof VariableDeclNode &&
+        list.slice(index + 1).some((n) =>
+          someAst(
+            n,
+            (ref) => ref instanceof VarRefExpr && ref.name === node.name,
+          )
+        )
+      ) {
+        node.initializer = undefined;
+        continue;
+      }
       list.splice(index, 1);
     }
   }
-  return (byList.get(statements) ?? []).filter((index) => index < throwIndex)
-    .length;
+  return throwIndex - statements.indexOf(replacement);
 }
 
 /**

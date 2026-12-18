@@ -563,6 +563,53 @@ assert(
   );
 }
 
+// A raw typeinfo relocation can be the only indication that a small
+// integer is not an int. A different store width or pointer is a mismatch.
+{
+  function scalar(type: string, object = "x0") {
+    const pointer = new VarRefExpr(range, "x0");
+    const body = new BlockNode(range, [
+      new VariableDeclNode(
+        range,
+        "x0",
+        new TypeInfo("void *", 64),
+        new CallExpr(range, "__cxa_allocate_exception", [
+          new ConstExpr(range, 1),
+        ]),
+      ),
+      new AssignmentNode(
+        range,
+        new MemExpr(range, pointer, new TypeInfo("uint8_t", 8)),
+        new ConstExpr(range, 1),
+      ),
+      new ExprStmtNode(
+        range,
+        new CallExpr(range, "__cxa_throw", [
+          new VarRefExpr(range, object),
+          new VarRefExpr(range, type),
+          new ConstExpr(range, 0),
+        ]),
+      ),
+    ]);
+    recoverCPlusPlusRuntimeSemantics(body, resolve);
+    return body.statements;
+  }
+  const bool = scalar("reloc._ZTIb");
+  assert(
+    "the exception type determines the scalar conversion",
+    bool.length === 1 && bool[0] instanceof ThrowNode &&
+      bool[0].expr.typeInfo?.name === "bool",
+  );
+  assert(
+    "a byte store cannot initialize a double exception",
+    scalar("reloc.typeinfo_for_double").length === 3,
+  );
+  assert(
+    "a store to a different object does not identify a thrown value",
+    scalar("reloc._ZTIb", "x19").length === 3,
+  );
+}
+
 // A value return whose width is provable from its leaves (integer constants,
 // sized loads) names the integer type instead of hiding it behind auto.
 {

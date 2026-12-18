@@ -482,6 +482,39 @@ if (languages.includes("cpp")) {
         targets,
         driver: ["-include", `${sources}/catches.hpp`, driver],
       });
+
+      // Keep the allocation and typeinfo in the throwing function. Clang
+      // otherwise shares anonymous outlined helpers across these examples.
+      const throws = `${out}/cpp-throws${opt}-original`;
+      const check = `${sources}/throws-main.cpp`;
+      await run(cxx, [
+        "-std=c++17",
+        opt,
+        "-g",
+        "-mno-outline",
+        `${sources}/throws.cpp`,
+        check,
+        "-o",
+        throws,
+      ]);
+      await roundtrip(
+        "cpp-throws" + opt,
+        throws,
+        await nativeRuns(throws, [[]]),
+        {
+          language: "cpp",
+          targets: await addresses(throws, [
+            "_Z9raise_intv",
+            "_Z12raise_doublev",
+            "_Z11raise_floatv",
+            "_Z10raise_charv",
+            "_Z10raise_boolv",
+            "_Z9raise_ullv",
+            "_Z12raise_customi",
+          ]),
+          driver: [check],
+        },
+      );
     }
     const original = `${out}/cpp-streams-original`;
     const driver = `${sources}/streams-main.cpp`;

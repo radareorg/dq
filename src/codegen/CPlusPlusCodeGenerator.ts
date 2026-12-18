@@ -230,6 +230,13 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
         thrown.expr.kind === AstKind.VarRef &&
         (thrown.expr as VarRefExpr).name === "__unresolved_exception"
       ) return `${pad}throw 0; // unresolved exception object`;
+      // The exception type participates in dispatch, even with display
+      // casts disabled. Preserve explicit scalar conversions here.
+      if (thrown.expr instanceof CastExpr && !thrown.expr.registerTruncation) {
+        return `${pad}throw static_cast<${thrown.expr.toType.name}>(${
+          this.generateExpression(thrown.expr.expr, indentLevel)
+        });`;
+      }
       return `${pad}throw ${
         this.generateExpression(thrown.expr as ExprNode, indentLevel)
       };`;
