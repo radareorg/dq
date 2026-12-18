@@ -4,6 +4,7 @@ import {
   call,
   dispatch,
   fallthroughBlocks,
+  maskedTableBlocks,
   op,
   rangeBlocks,
   render,
@@ -35,11 +36,11 @@ function expectBody(
 }
 
 {
-  const masked = biasedTableBlocks(10, true);
-  masked[0].ops[0] = op(0x1000, "and", "and x19, x19, 7", "7,x19,&,x19,=");
+  const masked = maskedTableBlocks();
   const result = render(masked, "swift", "probe", () => "04000c04");
   if (
-    !result.code.includes("x19 & 7") || !result.code.includes("case 0, 3:") ||
+    !result.code.includes("switch (x19 & 7)") ||
+    !result.code.includes("case 0, 3:") ||
     result.code.includes("case 4:") || result.diagnostics.length
   ) throw Error(result.code);
 }

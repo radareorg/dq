@@ -402,12 +402,17 @@ function restoreTableKeys(
     value.left.name[0] !== selector.name[0] ||
     !(value.right instanceof ConstExpr) ||
     typeof value.right.value !== "number" ||
-    !Number.isSafeInteger(value.right.value) || value.right.value <= 0 ||
-    value.right.value > 4095 ||
-    !(normalize.mnemonic === "sub" && value.op === "-" ||
-      normalize.mnemonic === "add" && value.op === "+")
+    !Number.isSafeInteger(value.right.value) || value.right.value <= 0
   ) return;
-  value.wrapsInteger = true;
+  const mask = normalize.mnemonic === "and" && value.op === "&";
+  if (!mask) {
+    if (
+      value.right.value > 4095 ||
+      !(normalize.mnemonic === "sub" && value.op === "-" ||
+        normalize.mnemonic === "add" && value.op === "+")
+    ) return;
+    value.wrapsInteger = true;
+  }
   const flags = guard.body.slice(pos + 1);
   if (
     flags.some((s) =>
@@ -432,12 +437,18 @@ function restoreTableKeys(
       }
     }
   }
+  guard.body.length = pos;
+  if (mask) {
+    // Bits discarded by AND cannot be recovered as unique source keys.
+    // The guard still determines the table size and the default edge.
+    dispatch.selector = value;
+    return;
+  }
   const min = value.op === "-" ? value.right.value : -value.right.value;
   dispatch.labels = dispatch.labels.map((labels) =>
     labels.map((n) => n === "default" ? n : n + min)
   );
   dispatch.selector = value.left;
-  guard.body.length = pos;
 }
 
 function readsFlags(blocks: Map<IRBasicBlock, AstNode[]>) {

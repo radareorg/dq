@@ -332,3 +332,9 @@ export function biasedTableBlocks(min: number, inplace: boolean) {
   table.rawSwitchOp!.addr = 0x101c;
   return blocks;
 }
+
+export function maskedTableBlocks() {
+  const blocks = biasedTableBlocks(10, true);
+  blocks[0].ops[0] = op(0x1000, "and", "and x19, x19, 7", "7,x19,&,x19,=");
+  return blocks;
+}

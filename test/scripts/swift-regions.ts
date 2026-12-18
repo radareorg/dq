@@ -6,6 +6,7 @@ import {
   call,
   dispatch,
   fallthroughBlocks,
+  maskedTableBlocks,
   op,
   rangeBlocks,
   render,
@@ -96,6 +97,13 @@ export function swiftRegionProgram(): string {
     })
   );
   const tables = new Map<string, string>();
+  const masked = render(
+    maskedTableBlocks(),
+    "swift",
+    "masked",
+    () => "04000c04",
+  );
+  if (masked.diagnostics.length) throw Error(masked.code);
   const biased = [10, -2].flatMap((min, i) =>
     [false, true].map((inplace, j) => {
       const fn = render(
@@ -164,7 +172,16 @@ ${mixed.join("\n")}
 ${sparse.join("\n")}
 ${ranges.join("\n")}
 ${biased.join("\n")}
+${masked.code}
 ${[...tables.values()].join("\n")}
+
+for key in [Int.min, Int.max] + Array(-16...16) {
+    x19 = key
+    let expected = [0: ["alpha"], 1: ["beta"], 2: [], 3: ["alpha"]][key & 7] ?? ["other"]
+    events.removeAll()
+    masked()
+    precondition(events == expected + ["finish"])
+}
 
 for key in [Int.min, -3, -2, -1, 0, 1, 2, 9, 10, 11, 12, 13, 14, Int.max] {
     x19 = key
