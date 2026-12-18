@@ -282,6 +282,23 @@ assert(
     parseCPlusPlusSignature("Pair(int, int)", "geo::Pair")?.isConstructor ===
       true,
 );
+const specialization = parseCPlusPlusSignature(
+  "std::pair<int, long> lab::map<lab::Box<int, 3> >(int)",
+);
+assert(
+  "a specialization's return type and inner scopes stay out of its name",
+  specialization?.returnType === "std::pair<int, long>" &&
+    specialization.qualifiedName === "lab::map<lab::Box<int, 3> >" &&
+    specialization.name === "map<lab::Box<int, 3> >",
+);
+assert(
+  "template constructors and conversion operators keep their owner",
+  parseCPlusPlusSignature("Box(int)", "lab::Box<lab::Tag, 3>")
+        ?.isConstructor === true &&
+    parseCPlusPlusSignature("operator std::string() const", "lab::Box<int>")
+        ?.qualifiedName ===
+      "lab::Box<int>::operator std::string",
+);
 const parsed = parseCPlusPlusSignature(
   "area(std::array<int, 2> const&, void (*)(int, int)) const",
   "geometry::Shape",

@@ -1,0 +1,9 @@
+program: templates.cpp
+on: darwin-arm64
+cflags: [-O0, -g]
+function: sym.int_lab::apply_int__lab::Box_int__3__const__int_
+lang: cpp
+checks:
+  - has: "int lab::apply<int>(lab::Box<int, 3> const& box, int x)"
+  - has: "return box(lab::twice<int>(x));"
+  - lacks: "int int"

@@ -1958,7 +1958,7 @@ export class Radare2Client implements Radare2Interface {
       name: method.qualifiedName,
       ret: method.isConstructor || method.isDestructor
         ? "void"
-        : signature?.ret,
+        : method.returnType ?? signature?.ret,
       argc: args.length,
       args,
       reflowExactSignature: true,
@@ -2496,6 +2496,7 @@ export class Radare2Client implements Radare2Interface {
           signature: parsed?.signature || m.name,
           name: parsed?.name || m.name,
           qualifiedName: parsed?.qualifiedName || `${rawName}::${m.name}`,
+          returnType: parsed?.returnType,
           owner: rawName,
           parameterTypes: parsed?.parameterTypes || [],
           flags,
@@ -3828,8 +3829,7 @@ export class Radare2Client implements Radare2Interface {
     try {
       const raw = String(this.query(`iD cxx ${name}`) ?? "").trim();
       if (raw && raw !== name && !raw.includes("Usage")) {
-        const paren = raw.indexOf("(");
-        out = (paren >= 0 ? raw.slice(0, paren) : raw).trim() || null;
+        out = parseCPlusPlusSignature(raw)?.qualifiedName ?? raw;
       }
     } catch (e) {
       this.log.debug("suppressed: " + e);

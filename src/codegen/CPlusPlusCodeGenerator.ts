@@ -139,7 +139,9 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     const name = method
       ? cPlusPlusQualifiedName(method.qualifiedName)
       : this.cIdentifier(fn.name);
-    const declaredReturn = this.sourceType(sig.returnType?.name);
+    const declaredReturn = this.sourceType(
+      method?.returnType ?? sig.returnType?.name,
+    );
     const inferredReturn = !method?.isConstructor && !method?.isDestructor &&
         declaredReturn === "void"
       ? this.inferredValueReturnType(fn.body)
@@ -448,8 +450,16 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
           method.owner,
           indentLevel,
         );
+        if (
+          method.name === "operator()" && (method.isConst || method.isVirtual)
+        ) {
+          const object = rendered.op === "."
+            ? rendered.receiver
+            : `(*${rendered.receiver})`;
+          return `${object}(${args})`;
+        }
         return `${rendered.receiver}${rendered.op}${
-          cPlusPlusIdentifier(method.name)
+          cPlusPlusQualifiedName(method.name)
         }(${args})`;
       }
       return `${cPlusPlusQualifiedName(method.qualifiedName)}(${args})`;

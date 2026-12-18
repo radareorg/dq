@@ -2530,7 +2530,12 @@ export class InstructionMapper {
       const target = Number(inst.expr.src.constant.value);
       if (
         Number.isSafeInteger(target) && target >= 0 &&
-        (inst.jump === undefined || inst.jump === target)
+        (inst.jump === undefined || inst.jump === target ||
+          // Analysis may follow a transparent operator() thunk to its
+          // implementation. The encoded destination still names the functor.
+          (this.ctx.r2?.getCPlusPlusFunctionAt?.(target) &&
+            this.ctx.r2.getFunctionSummary?.(target)?.forwardTarget?.address ===
+              inst.jump))
       ) call.targetAddr ??= target;
     }
     return call.doesNotReturn ||

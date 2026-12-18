@@ -20,6 +20,7 @@ export interface CPlusPlusFunctionFact {
   name: string;
   /** Namespace/class-qualified source name without its parameter list. */
   qualifiedName: string;
+  returnType?: string;
   owner?: string;
   parameterTypes: string[];
   flags: string[];
@@ -89,6 +90,7 @@ export interface ParsedCPlusPlusSignature {
   signature: string;
   name: string;
   qualifiedName: string;
+  returnType?: string;
   owner?: string;
   parameterTypes: string[];
   isConstructor: boolean;
@@ -101,6 +103,30 @@ export function splitCPlusPlusParameters(text: string): string[] {
   const trimmed = text.trim();
   if (!trimmed || trimmed === "void") return [];
   return splitTopLevel(text);
+}
+
+// A demangler may prefix a specialization with its return type. Only
+// outer scopes belong to the function, and an operator's spelling may
+// itself contain spaces, angle brackets and qualified conversion types.
+function splitFunctionName(prefix: string) {
+  let start = 0, member = 0, depth = 0;
+  for (let i = 0; i < prefix.length; i++) {
+    if (!depth && i === member && /^operator\b/.test(prefix.slice(i))) break;
+    const c = prefix[i];
+    if ("<([{".includes(c)) depth++;
+    else if (">)]}".includes(c)) depth = Math.max(0, depth - 1);
+    else if (!depth && c === " ") start = member = i + 1;
+    else if (!depth && c === ":" && prefix[i + 1] === ":") {
+      member = i + 2;
+      i++;
+    }
+  }
+  return {
+    returnType: prefix.slice(0, start).trim() || undefined,
+    qualifiedName: prefix.slice(start),
+    name: prefix.slice(member),
+    scoped: member > start,
+  };
 }
 
 /** Parse the parameter/cv portion retained by Itanium/MSVC demanglers. */
@@ -126,19 +152,19 @@ export function parseCPlusPlusSignature(
   const prefix = signature.slice(0, open).trim();
   if (!prefix) return undefined;
   const suffix = signature.slice(close + 1).trim();
-  const cleanedPrefix = prefix.replace(/\[abi:[^\]]+\]/g, "");
-  const qualifiedName = owner && !cleanedPrefix.includes("::")
-    ? `${owner}::${cleanedPrefix}`
-    : cleanedPrefix;
-  const separator = qualifiedName.lastIndexOf("::");
-  const name = separator < 0
-    ? qualifiedName
-    : qualifiedName.slice(separator + 2);
-  const simpleOwner = owner?.split("::").at(-1);
+  const cleaned = prefix.replace(/\[abi:[^\]]+\]/g, "")
+    .replace(/^(?:non-virtual|virtual|covariant return) thunk to /, "");
+  const parts = splitFunctionName(cleaned);
+  const qualifiedName = owner && !parts.scoped
+    ? `${owner}::${parts.name}`
+    : parts.qualifiedName;
+  const name = parts.name;
+  const simpleOwner = owner && splitFunctionName(owner).name.split("<")[0];
   return {
     signature,
     name,
     qualifiedName,
+    returnType: parts.returnType,
     owner,
     parameterTypes: splitCPlusPlusParameters(
       signature.slice(open + 1, close),
@@ -154,7 +180,7 @@ export function cPlusPlusQualifiedName(name: string): string {
   const stripped = name
     .replace(/^(?:sym\.imp\.|sym\.|dbg\.|imp\.)/, "")
     .replace(/\[abi:[^\]]+\]/g, "");
-  if (/^[A-Za-z_~][A-Za-z0-9_:<>~, *&\[\]]*$/.test(stripped)) {
+  if (/^[A-Za-z_~][A-Za-z0-9_:<>~, *&\[\]]*(?:operator\(\))?$/.test(stripped)) {
     return stripped;
   }
   return stripped
