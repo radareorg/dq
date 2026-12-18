@@ -103,7 +103,8 @@ function verify(change = "") {
       throw Error(change);
     }
   } else if (
-    !applied || !output.includes("return receiver.fold(arg1, with: arg2)") ||
+    !applied || ast.objcBridgeSelector !== "fold:with:" ||
+    !output.includes("return receiver.fold(arg1, with: arg2)") ||
     !output.includes("with arg2: Int) -> Int")
   ) throw Error(output);
 }

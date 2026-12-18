@@ -164,6 +164,8 @@ export class FunctionNode extends AstNode {
   swiftFailableInitializer?: string;
   /** Class whose verified parameterless initializer delegates to super. */
   swiftSuperInitializer?: string;
+  /** Selector omitted from the source parameter list of an @objc bridge. */
+  objcBridgeSelector?: string;
   /** JavaScript source modifiers recovered from VM function metadata. */
   isAsync = false;
   isGenerator = false;

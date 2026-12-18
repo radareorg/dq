@@ -51,6 +51,19 @@ const fn = new FunctionNode(
 
 new R2Exporter(r2).exportFunction(fn);
 const countBeforeTuple = cmds.length;
+const bridge = new FunctionNode(fn.addrRange, "objc_fold", {
+  ...fn.signature,
+  parameters: [
+    { name: "receiver", storage: "x0", type: { name: "Cases.Meter" } },
+    { name: "arg1", storage: "x2", type: { name: "Int" } },
+  ],
+}, new BlockNode(fn.addrRange));
+bridge.objcBridgeSelector = "fold:";
+new R2Exporter(r2).exportFunction(bridge);
+assert(
+  "a Swift bridge keeps the hidden selector slot in r2",
+  cmds.length === countBeforeTuple,
+);
 new R2Exporter(r2).exportFunction(
   new FunctionNode(fn.addrRange, "sharedGetter", {
     ...fn.signature,

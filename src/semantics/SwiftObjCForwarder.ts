@@ -150,6 +150,7 @@ export function recoverSwiftObjCForwarder(
 
   // Present the wrapper separately, avoiding a recursive self-call.
   ast.name = "objc_" + member;
+  ast.objcBridgeSelector = method.name;
   ast.signature.name = ast.name;
   ast.receiver = undefined;
   ast.signature.memberOf = undefined;

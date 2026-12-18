@@ -55,11 +55,11 @@ export class R2Exporter {
    */
   exportFunction(fn: FunctionNode): void {
     // A single-result C prototype cannot describe tuples, aggregate ABI
-    // parameters or a return through a caller-provided result register.
+    // parameters, implicit receivers, an omitted _cmd or an indirect return.
     if (
       fn.signature.returnTypes !== undefined ||
       fn.signature.indirectResultStorage ||
-      fn.receiver ||
+      fn.receiver || fn.objcBridgeSelector || fn.swiftSuperInitializer ||
       fn.attributes.naked || fn.attributes.interrupt ||
       fn.callingConvention?.name.startsWith("dyncc:") ||
       fn.attributes.thunk && fn.summary?.variadic
