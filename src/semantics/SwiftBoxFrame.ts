@@ -20,7 +20,7 @@ function pair(i: IRInstruction, mode: number) {
   return { a: a.name, b: b.name, offset: m.offset };
 }
 
-export function swiftBoxFrame(ops: IRInstruction[]) {
+export function swiftBoxFrame(ops: IRInstruction[], allowScalarSaves = false) {
   const pairs: { a: string; b: string }[] = [];
   const saved = new Set<string>();
   let size = 0;
@@ -34,7 +34,11 @@ export function swiftBoxFrame(ops: IRInstruction[]) {
     if (!pairs.length) size = -p.offset;
     else if (p.offset !== pairs.length * 16) return;
     const frame = p.a === "fp" && p.b === "lr";
-    if (!frame && ![p.a, p.b].every((n) => /^x(?:19|2[0-8])$/.test(n))) return;
+    if (
+      !frame && ![p.a, p.b].every((n) => /^x(?:19|2[0-8])$/.test(n)) &&
+      !(allowScalarSaves &&
+        [p.a, p.b].every((n) => /^d(?:[89]|1[0-5])$/.test(n)))
+    ) return;
     pairs.push(p);
     saved.add(p.a);
     saved.add(p.b);

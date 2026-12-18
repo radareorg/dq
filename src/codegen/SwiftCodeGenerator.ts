@@ -820,6 +820,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
           return (label && label !== "_" ? label + ": " : "") +
             this.generateExpression(a);
         }).join(", ");
+        if (n.callKind === "swift-instance" && n.receiver) {
+          return `${this.generateExpression(n.receiver)}.${n.func}(${args})`;
+        }
         if (local) return `${local.path[1]}(${args})`;
         // A register call target is an indirect dispatch through a loaded
         // function pointer; mark it as a call through the pointer.

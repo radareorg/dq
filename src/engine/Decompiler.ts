@@ -65,6 +65,7 @@ import {
 } from "../semantics/SwiftLayout.ts";
 import { recoverSwiftBools } from "../semantics/SwiftBool.ts";
 import { recoverSwiftCollections } from "../semantics/SwiftCollections.ts";
+import { recoverSwiftObjCForwarder } from "../semantics/SwiftObjCForwarder.ts";
 import { recoverSwiftLiteralPrint } from "../semantics/SwiftPrint.ts";
 import { recoverSwiftIndirectResult } from "../semantics/SwiftIndirectResult.ts";
 import { swiftDirectValue } from "../semantics/SwiftDirect.ts";
@@ -377,7 +378,9 @@ function transformFunction(
   if (swiftArm64 && !collections) {
     recoverSwiftLiteralPrint(astFn, irFn, r2Client);
   }
-  const getter = swiftArm64 &&
+  const forwarder = swiftArm64 && !hooks?.ast && !hooks?.ir && !unlifted.size &&
+    recoverSwiftObjCForwarder(astFn, irFn, r2Client);
+  const getter = !forwarder && swiftArm64 &&
     recoverSwiftWitnessGetter(astFn, irFn, r2Client);
   if (getter) {
     astFn.signature.indirectResultStorage = resultRegister;
@@ -385,7 +388,7 @@ function transformFunction(
     applyStrings(astFn);
   } else if (applyPayload && swiftArm64) {
     applyPayload(astFn);
-  } else if (swift) {
+  } else if (swift && !forwarder) {
     const param = direct && !swift.owner && swift.params.length === 1
       ? swiftDirectValue(swift.params[0], swift.path[0], swiftFacts)
       : undefined;
