@@ -654,6 +654,13 @@ if (languages.includes("swift")) {
     }
     const recursive = `${out}/swift-recursive-original`;
     const recursiveDriver = `${sources}/recursive/main.swift`;
+    const incomplete = `${out}/swift-incomplete.o`;
+    await run(cc, [
+      "-c",
+      `${sources}/recursive/incomplete.s`,
+      "-o",
+      incomplete,
+    ]);
     await run(swiftc, [
       ...swiftFlags,
       "-O",
@@ -661,6 +668,7 @@ if (languages.includes("swift")) {
       "Cases",
       `${sources}/recursive/recursive.swift`,
       recursiveDriver,
+      incomplete,
       "-o",
       recursive,
     ]);
@@ -688,6 +696,36 @@ if (languages.includes("swift")) {
       trees.match(/case let \.scaled\(/g)?.length !== 4 ||
       trees.match(/case \.failed:/g)?.length !== 3
     ) throw Error("missing recursive or mixed Swift cases");
+
+    // Keep an incomplete dispatch out of the compilable functions above.
+    // Check what users see when the second discriminator is absent.
+    const partial = await addresses(recursive, [
+      "$s5Cases7partialySiAA6SingleOF",
+    ]);
+    const report = await run(r2, [
+      "-NN",
+      "-e",
+      "scr.color=0",
+      "-i",
+      plugin,
+      "-qc",
+      `aaa;pdqe.lang=swift > /dev/null;pdqj ${partial}`,
+      recursive,
+    ]);
+    const { code, diagnostics }: { code: string; diagnostics?: string[] } = JSON
+      .parse(decoder.decode(report.stdout));
+    if (
+      !diagnostics?.some((d) =>
+        d.includes("unknown Swift empty-case discriminator")
+      ) ||
+      !code.includes("if (") || code.includes("case .") ||
+      code.match(/\breturn\b/g)?.length !== 2 ||
+      code.match(/\breturn 44\b/g)?.length !== 1
+    ) {
+      throw Error(
+        "lost unresolved Swift dispatch or its payload return\n" + code,
+      );
+    }
     const pairs = `${out}/swift-optional-original`;
     const pairDriver = `${sources}/optional/main.swift`;
     const joins = `${out}/swift-optional-joins.o`;
