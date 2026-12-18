@@ -30,6 +30,7 @@ import {
   MemberAccessExpr,
   MemExpr,
   ReturnNode,
+  type SwiftCasePattern,
   SwitchCase,
   SwitchNode,
   UnaryExpr,
@@ -427,7 +428,13 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.If: {
         const n = node as IfNode;
-        let str = `${pad}if ${this.condition(n.condition as ExprNode)} {\n${
+        const expr = n.condition as ExprNode;
+        const condition = n.swiftPattern
+          ? `case ${this.pattern(n.swiftPattern)} = ${
+            this.generateExpression(expr)
+          }`
+          : this.condition(expr);
+        let str = `${pad}if ${condition} {\n${
           this.generateBlock(n.thenBlock, indentLevel + 1)
         }${pad}}`;
         if (n.elseBlock) {
@@ -536,6 +543,21 @@ export class SwiftCodeGenerator implements CodeGenerator {
     return [iter];
   }
 
+  private pattern(pattern: SwiftCasePattern): string {
+    let binds = false;
+    function render(p: SwiftCasePattern): string {
+      const fields = p.fields.map(({ label, value }) => {
+        if (typeof value === "string" && value !== "_") binds = true;
+        return (label ? label + ": " : "") +
+          (typeof value === "string" ? value : render(value));
+      });
+      return "." + p.name +
+        (fields.length ? "(" + fields.join(", ") + ")" : "");
+    }
+    const text = render(pattern);
+    return binds ? "let " + text : text;
+  }
+
   private generateSwitch(n: SwitchNode, indentLevel: number): string {
     const pad = " ".repeat(indentLevel * this.indentSize);
     let str = `${pad}switch ${this.generateExpression(n.expr as ExprNode)} {\n`;
@@ -546,6 +568,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
       // Only stack proven aliases. An edge from a different entry can
       // carry work of its own and still needs an explicit fallthrough.
       while (
+        !c.swiftPattern && !c.whereCondition &&
+        !n.cases[i + 1]?.swiftPattern && !n.cases[i + 1]?.whereCondition &&
         c.entryAddr !== undefined && !c.body.statements.length &&
         c.label !== "default" && n.cases[i + 1]?.entryAddr === c.entryAddr &&
         n.cases[i + 1].label !== "default"
@@ -572,9 +596,16 @@ export class SwiftCodeGenerator implements CodeGenerator {
     indentLevel: number,
   ): string {
     const pad = " ".repeat(indentLevel * this.indentSize);
-    const label = c.label === "default" ? "default" : "case " +
-      labels.map((l) => l + this.printableCharComment(l)).join(", ");
-    let out = `${pad}${label}:\n`;
+    const label = c.swiftPattern
+      ? "case " + this.pattern(c.swiftPattern)
+      : c.label === "default"
+      ? "default"
+      : "case " +
+        labels.map((l) => l + this.printableCharComment(l)).join(", ");
+    const guard = c.whereCondition
+      ? " where " + this.condition(c.whereCondition)
+      : "";
+    let out = `${pad}${label}${guard}:\n`;
 
     // A trailing break is implicit in Swift; a case that does NOT end in
     // a terminator falls through in C and needs an explicit keyword.

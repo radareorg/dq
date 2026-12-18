@@ -393,7 +393,15 @@ export class AssignmentNode extends AstNode {
 // -----------------------------------------------------------------------------
 //  CONTROL FLOW: IF, LOOP, SWITCH
 // -----------------------------------------------------------------------------
+/** Each field binds a name, ignores a value (_) or matches another case. */
+export interface SwiftCasePattern {
+  name: string;
+  fields: { label?: string; value: string | SwiftCasePattern }[];
+}
+
 export class IfNode extends AstNode {
+  /** For if case, condition holds the value being matched. */
+  swiftPattern?: SwiftCasePattern;
   readonly kind = AstKind.If;
   constructor(
     addrRange: AddrRange,
@@ -468,6 +476,9 @@ export class LoopNode extends AstNode {
 }
 
 export class SwitchCase extends AstNode {
+  swiftPattern?: SwiftCasePattern;
+  /** Evaluated after pattern binding. Failure tries the next case. */
+  whereCondition?: ExprNode;
   /** Distinct labels may enter the same basic block. */
   entryAddr?: number;
   /** Ordinal tag of a named enum case, independent of its raw value. */

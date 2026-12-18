@@ -100,7 +100,7 @@ const CHILD_KEYS: Partial<Record<AstKind, string[]>> = {
     "body",
   ],
   [AstKind.Switch]: ["expr", "cases"],
-  [AstKind.SwitchCase]: ["body"],
+  [AstKind.SwitchCase]: ["whereCondition", "body"],
   [AstKind.Try]: ["tryBlock", "catchBlock", "finallyBlock"],
   [AstKind.MemberAccess]: ["object"],
   [AstKind.ArrayAccess]: ["array", "index"],
