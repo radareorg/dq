@@ -1,6 +1,7 @@
 import { PayloadRegisters } from "./SwiftPayloadValues.ts";
 import {
   BlockNode,
+  ConstExpr,
   type ExprNode,
   type FunctionNode,
   IfNode,
@@ -30,7 +31,11 @@ import { type PayloadArm, swiftPayloadLayout } from "./SwiftPayloadLayout.ts";
 
 type Host = Pick<
   Radare2Interface,
-  "getFunctionSignature" | "getMangledNames" | "getMangledName" | "readHex"
+  | "getFunctionSignature"
+  | "getMangledNames"
+  | "getMangledName"
+  | "readHex"
+  | "readReadOnlyBytes"
 >;
 type Values = Map<string, ExprNode>;
 interface Exit {
@@ -80,6 +85,7 @@ function trace(
   arm: PayloadArm,
   reached: Set<IRBasicBlock>,
   tested: Map<IRInstruction, number>,
+  tables: Map<number, DataView>,
 ) {
   const seen = new Set<IRBasicBlock>();
   function visit(
@@ -91,11 +97,42 @@ function trace(
     seen.add(block);
     reached.add(block);
     const last = block.instructions.at(-1)!;
-    for (const i of block.instructions.slice(0, -1)) {
+    const transfer = last.isJump() || last.isReturn();
+    const setup = transfer
+      ? block.instructions.slice(0, -1)
+      : block.instructions;
+    if (state.empty && setup[0]?.mnemonic === "adrp") {
+      const exit = transfer ? block : [...block.successors][0];
+      if (
+        !transfer &&
+        (block.successors.size !== 1 || exit.addr !== last.endAddr ||
+          exit.instructions.length !== 1 || exit.switchOp)
+      ) return;
+      const ret = exit.instructions.at(-1)!;
+      if (
+        !ret.isReturn() || ret.mnemonic !== "ret" || ret.operands.length ||
+        exit.successors.size
+      ) return;
+      const value = state.empty.lookup(setup, host, tables);
+      if (value === undefined) return;
+      reached.add(exit);
+      const range: [number, number] = [block.addr, ret.endAddr];
+      return [{
+        result: new ReturnNode(range, new ConstExpr(range, value, int)),
+      }];
+    }
+    for (const i of setup) {
       if (!state.step(i)) return;
     }
     const successor = (addr?: number) =>
       [...block.successors].find((b) => b.addr === addr);
+    if (!transfer) {
+      const next = successor(last.endAddr);
+      if (next && block.successors.size === 1) {
+        return visit(next, state, guarded);
+      }
+      return;
+    }
     if (last.opcode === IROpcode.CJmp) {
       const yes = successor(last.jump), no = successor(last.fail);
       if (!yes || !no || yes === no || block.successors.size !== 2) return;
@@ -104,7 +141,7 @@ function trace(
       if (typeof test === "boolean") {
         return visit(test ? yes : no, state, guarded);
       }
-      if (guarded || !tested.size) return;
+      if (guarded || !tested.size || state.empty) return;
       const guard = invertCondition(test);
       const hit = visit(no, state.fork(), true);
       const miss = visit(yes, state, true);
@@ -119,6 +156,7 @@ function trace(
       ) return;
       return visit(next, state, guarded);
     }
+    if (state.empty && !state.empty.used) return;
     const expr = terminal(fn, last, state.values, module, host);
     if (expr) {
       return [{ result: new ReturnNode([last.addr, last.endAddr], expr) }];
@@ -183,12 +221,14 @@ export function recoverSwiftPayloadSwitch(
         i.addr !== block.addr + 4 * index || i.endAddr !== i.addr + 4 ||
         i.unlifted?.length || i.sourceStatement || i.sourceReturn ||
         i.sourceCondition ||
-        i.opex?.operands?.some((o) => o.shift) || instructionHasStateBarrier(i)
+        i.mnemonic !== "ldr" && i.opex?.operands?.some((o) => o.shift) ||
+        instructionHasStateBarrier(i)
       )
     ) return;
   }
   const reached = new Set<IRBasicBlock>();
   const tested = new Map<IRInstruction, number>();
+  const tables = new Map<number, DataView>();
   const cases: SwitchCase[] = [];
   for (const arm of layout.arms) {
     const paths = trace(
@@ -199,8 +239,18 @@ export function recoverSwiftPayloadSwitch(
       arm,
       reached,
       tested,
+      tables,
     );
-    if (!paths) return;
+    if (!paths) {
+      if (arm.empty && tested.size) {
+        fn.diagnostics.push(
+          `/* reflow: unknown Swift empty-case discriminator at 0x${
+            fn.addr.toString(16)
+          } */`,
+        );
+      }
+      return;
+    }
     for (const { result, guard } of paths) {
       const range = result.addrRange;
       const item = new SwitchCase(
@@ -214,6 +264,7 @@ export function recoverSwiftPayloadSwitch(
       );
       item.whereCondition = guard;
       item.tagValue = arm.tag;
+      item.emptyIndex = arm.empty?.index;
       cases.push(item);
     }
   }

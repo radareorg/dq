@@ -7,6 +7,7 @@ export interface PayloadArm {
   bindings: string[];
   tag: number;
   mask: number;
+  empty?: { index: number; count: number };
 }
 export interface PayloadLayout {
   words: number;
@@ -60,12 +61,11 @@ function records(
       payloads++;
     }
   }
-  // More than one empty case can require a second discriminator in x0.
   if (
-    !payloads || fields.length - payloads > 1 ||
+    !payloads ||
     kind !== (payloads === 1 ? 2 : 3)
   ) return;
-  return fields;
+  return { fields, payloads };
 }
 
 function directArm(
@@ -119,12 +119,19 @@ export function swiftPayloadLayout(
       ],
     };
   }
-  const fields = records(type, facts, read);
-  if (!fields) return;
+  const descriptor = records(type, facts, read);
+  if (!descriptor) return;
+  const { fields, payloads } = descriptor;
+  const empty = fields.length - payloads;
   const arms: PayloadArm[] = [];
   for (const [i, f] of fields.entries()) {
-    const arm = directArm(f.name, i, f.type);
+    // Empty cases share one primary tag. Their ordinal within this
+    // group is stored in the otherwise unused payload words.
+    const arm = directArm(f.name, Math.min(i, payloads), f.type);
     if (arm) {
+      if (i >= payloads && empty > 1) {
+        arm.empty = { index: i - payloads, count: empty };
+      }
       arms.push(arm);
       continue;
     }

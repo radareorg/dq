@@ -488,6 +488,8 @@ export class SwitchCase extends AstNode {
   entryAddr?: number;
   /** Ordinal tag of a named enum case, independent of its raw value. */
   tagValue?: number;
+  /** Secondary discriminator for Swift cases sharing an empty tag. */
+  emptyIndex?: number;
   readonly kind = AstKind.SwitchCase;
   constructor(
     addrRange: AddrRange,

@@ -22,6 +22,7 @@ import {
   transferSwiftRegisters,
 } from "./SwiftDirectResults.ts";
 import { compareSwiftTag } from "./SwiftEnumSwitch.ts";
+import { EmptyDiscriminator } from "./SwiftEmptyCases.ts";
 import type { PayloadArm } from "./SwiftPayloadLayout.ts";
 
 const int = new TypeInfo("Int", 64);
@@ -37,6 +38,7 @@ const arithmetic = new Map([
 // results for several cases speculatively, then select just one. Unknown
 // input to a pure operation must never become a valid return or argument.
 export class PayloadRegisters {
+  empty?: EmptyDiscriminator;
   private flags?: (op: BinaryOperator) => boolean | ExprNode | undefined;
 
   private constructor(
@@ -57,7 +59,15 @@ export class PayloadRegisters {
     arm.bindings.forEach((name, i) =>
       values.set("x" + i, new VarRefExpr([addr, addr], name, int))
     );
-    return new PayloadRegisters(arm, tested, "x" + words, values);
+    const state = new PayloadRegisters(arm, tested, "x" + words, values);
+    if (arm.empty) {
+      state.empty = new EmptyDiscriminator(
+        arm.empty.index,
+        arm.empty.count,
+        words,
+      );
+    }
+    return state;
   }
 
   fork() {
@@ -85,6 +95,16 @@ export class PayloadRegisters {
   // containing the tag before CSEL consumes the flags.
   private compare(i: IRInstruction, reg: IRRegister, range: AddrRange) {
     const limit = i.mnemonic === "ands" ? new IRConstant(0, 32) : i.operands[1];
+    const empty = this.empty;
+    const ordinal = empty?.get(reg.name);
+    if (empty && ordinal !== undefined && limit instanceof IRConstant) {
+      const n = Number(limit.value);
+      if (!Number.isSafeInteger(n)) return;
+      return (op: BinaryOperator) => {
+        empty.used = true;
+        return compareSwiftTag(op, ordinal, n);
+      };
+    }
     if (
       this.tags.has(full(reg.name)) && this.arm.mask === 255 &&
       limit instanceof IRConstant
@@ -105,6 +125,17 @@ export class PayloadRegisters {
     const [reg, bit] = i.operands;
     let test: boolean | ExprNode | undefined;
     if (
+      (i.mnemonic === "cbz" || i.mnemonic === "cbnz") &&
+      reg instanceof IRRegister
+    ) {
+      const ordinal = this.empty?.get(reg.name);
+      if (this.empty && ordinal !== undefined) {
+        this.empty.used = true;
+        test = (ordinal === 0) === (i.mnemonic === "cbz");
+      } else if (this.tags.has(full(reg.name)) && this.arm.mask === 255) {
+        test = (this.arm.tag === 0) === (i.mnemonic === "cbz");
+      }
+    } else if (
       (i.mnemonic === "tbz" || i.mnemonic === "tbnz") &&
       reg instanceof IRRegister &&
       bit instanceof IRConstant &&
@@ -135,6 +166,16 @@ export class PayloadRegisters {
       this.flags = this.compare(i, a, range);
       return true;
     }
+    if (
+      this.empty && (i.mnemonic === "orr" || i.mnemonic === "eor") &&
+      this.empty.combine(i, dst)
+    ) {
+      this.values.delete(dst);
+      this.tags.delete(dst);
+      if (this.raw === dst) this.raw = undefined;
+      return true;
+    }
+    this.empty?.overwrite(dst);
     // A bit test can use the incoming tag directly. A full comparison
     // needs an explicit zero extension of its low byte first.
     if (

@@ -68,6 +68,18 @@ if (
   throw Error("wrong payload layout");
 }
 const optional = descriptor([int, undefined]);
+for (const types of [[int], [int, pair]]) {
+  const mixed = descriptor([...types, undefined, undefined, undefined]);
+  const empty = mixed?.arms.slice(types.length);
+  if (
+    !empty || empty.map((a) => a.empty?.index).join() !== "0,1,2" ||
+    !empty.every((a) =>
+      a.tag === types.length && a.empty?.count === 3 && !a.bindings.length
+    )
+  ) {
+    throw Error("empty tags must be distinguished by the payload");
+  }
+}
 const labeled = descriptor(["(values: (Swift.Int, Swift.Int))", int]);
 const field = labeled?.arms[0].pattern.fields[0];
 if (
@@ -102,7 +114,6 @@ for (
 for (
   const types of [
     [int, "Swift.Double"],
-    [int, undefined, undefined],
     [undefined, int],
     ["App.Event", int],
     ["(Swift.Int, Swift.UInt8)", int],
