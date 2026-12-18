@@ -199,6 +199,7 @@ export function recoverArm64ObjectiveC(
   fn: IRFunction,
   r2: Runtime,
   exact: boolean,
+  explicitResult?: string,
 ) {
   for (const bb of fn.basicBlocks.values()) {
     const block = bb.instructions;
@@ -320,8 +321,16 @@ export function recoverArm64ObjectiveC(
         ],
         returnRegister,
       };
+      // Re-reading a saved float prototype supplies the type but afcrj
+      // still reports the convention's integer default. Keep the matching
+      // scalar bank unless an explicit register was supplied as well.
+      const matchingFloat =
+        (returnRegister === "s0" || returnRegister === "d0") &&
+        fn.returnType?.name === result.name &&
+        fn.callingConvention?.name === "arm64";
       if (
-        !exact && !fn.returnType && fn.basicBlocks.size === 1 &&
+        !explicitResult && ((!exact && !fn.returnType) || matchingFloat) &&
+        fn.basicBlocks.size === 1 &&
         (tail ||
           block.at(-1)?.isReturn() &&
             block.slice(index + 1, -1).every((op) =>
@@ -330,7 +339,7 @@ export function recoverArm64ObjectiveC(
               )
             ))
       ) {
-        fn.returnType = result;
+        fn.returnType ??= result;
         fn.returnRegister = returnRegister;
       }
     }

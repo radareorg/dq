@@ -992,7 +992,12 @@ export class IRBuilder {
     // Post-process the IR to resolve memory references and control flow
     this.resolveFixedRegisterReads(fn);
     if (arm64 && this.arch.isRegister("d0") && !managedInstructions && !go) {
-      recoverArm64ObjectiveC(fn, this.r2, !!signature?.reflowExactSignature);
+      recoverArm64ObjectiveC(
+        fn,
+        this.r2,
+        !!signature?.reflowExactSignature,
+        signature?.reflowReturnRegister,
+      );
     }
     if (!managedInstructions && !go && !signature?.reflowReturnRegister) {
       recoverScalarFloat(

@@ -200,3 +200,20 @@ check(
     })?.unresolved,
   "unrelated or aliased accessor",
 );
+
+// A second decompilation may read back an exact float return type from
+// afsj, while afcrj still describes the generic integer convention.
+fn.callingConvention = { name: "arm64", args: [], ret: "x0" };
+for (const override of [undefined, "x0"]) {
+  fn.returnRegister = "x0";
+  recoverArm64ObjectiveC(
+    fn,
+    { getObjCMethodEncoding: () => mixed },
+    true,
+    override,
+  );
+  check(
+    fn.returnRegister === (override ?? "d0"),
+    "saved prototype and register override",
+  );
+}
