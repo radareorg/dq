@@ -292,6 +292,20 @@ each of those cases. A shared continuation runs once after the switch.
 Inside a loop, `break loop_1000` exits the loop starting at address
 `0x1000`. A plain `break` in a case ends just that switch.
 
+On ARM64, r2dq checks byte and signed 32-bit offset tables against the
+index bounds, address calculation and branch destinations. It can also
+recover sparse switches from signed comparisons of one unchanged 64-bit
+register when all unmatched values reach the same default.
+
+For a plain enum parameter, a qualified Swift symbol and a unique case
+layout can turn a numeric dispatch or a tree of comparisons into named
+cases. Tags follow declaration order even when the source assigns different
+raw values. For example, the [synthetic dispatch tests](test/bin/roundtrip/dispatch)
+group `.start` and `.mirror` at tags 0 and 3 with raw values 31 and 24.
+This recovery covers a single enum with 3 to 64 cases in a free function
+whose other parameters are 64-bit integers. It leaves payloads and
+ambiguous layouts alone.
+
 An unresolved dispatch can coexist with recovered switches in the same
 function. If the default is missing or the case targets disagree with
 the graph, look for `__reflow_control_indirect_jump` and its target labels.

@@ -2405,12 +2405,21 @@ export class Radare2Client implements Radare2Interface {
         if (cls.attr.includes("struct")) fact.swiftKind = "struct";
         else if (cls.attr.includes("enum")) fact.swiftKind = "enum";
       }
+      // An enum's ordinal tags require one complete, ordered descriptor.
+      // The usual merge by field name can hide a duplicate or missing case.
+      const swiftEnum = fact.swiftKind === "enum";
+      if (swiftEnum && byName.has(key)) fact.swiftEnumLayoutConflict = true;
       const javaClass = cls?.lang === "java" || cls?.lang === "kotlin";
       for (const f of cls?.fields || []) {
-        if (typeof f?.name !== "string" || f.name === "isa") continue;
+        if (typeof f?.name !== "string" || (f.name === "isa" && !swiftEnum)) {
+          continue;
+        }
         let fields = fieldsOf.get(fact);
         if (!fields) fieldsOf.set(fact, fields = new Map());
         const existing = fields.get(f.name);
+        if (swiftEnum && (existing || f.type === "?")) {
+          fact.swiftEnumLayoutConflict = true;
+        }
         const entry: { name: string; type?: string; offset?: number } =
           existing ?? { name: f.name };
         if (!existing) {
@@ -2423,6 +2432,9 @@ export class Radare2Client implements Radare2Interface {
         if (Number.isSafeInteger(f.offset) && f.offset >= 0) {
           entry.offset = entry.offset ?? f.offset;
         }
+      }
+      if (swiftEnum && fact.fields.length !== cls.fields?.length) {
+        fact.swiftEnumLayoutConflict = true;
       }
       for (const m of cls?.methods || []) {
         if (typeof m?.name !== "string" || typeof m?.addr !== "number") {

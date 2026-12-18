@@ -37,6 +37,7 @@ export function swiftEnumCases(
   const [fact] = matches;
   if (
     matches.length !== 1 || fact.swiftKind !== "enum" ||
+    fact.swiftEnumLayoutConflict ||
     !fact.fields.length || fact.fields.length > 254 ||
     new Set(fact.fields.map((f) => f.name)).size !== fact.fields.length ||
     fact.fields.some((f) =>

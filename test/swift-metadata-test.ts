@@ -3,6 +3,24 @@
 export {};
 
 const classes = [
+  ...[
+    ["Valid", "isa", "last"],
+    ["Repeated", "first", "first"],
+    ["Missing", "first", undefined],
+    ["Collision", "first", "second"],
+    ["Collision", "second", "first"],
+  ].map(([name, ...keys]) => ({
+    classname: "Cases." + name,
+    lang: "swift",
+    attr: ["enum"],
+    fields: keys.map((name) => ({ name })),
+  })),
+  {
+    classname: "Cases.Unknown",
+    lang: "swift",
+    attr: ["enum"],
+    fields: [{ name: "first" }, { name: "second", type: "?" }],
+  },
   {
     classname: "A.Mode",
     lang: "swift",
@@ -49,6 +67,7 @@ const classes = [
 };
 
 const { Radare2Client } = await import("../src/r2/Radare2Client.ts");
+const { swiftEnumCases } = await import("../src/semantics/SwiftLayout.ts");
 const { Structurer } = await import("../src/analysis/Structurer.ts");
 const { CCodeGenerator } = await import("../src/codegen/CCodeGenerator.ts");
 const {
@@ -70,6 +89,16 @@ function assert(name: string, ok: boolean): void {
 
 const client = new Radare2Client();
 const facts = client.getClassFacts();
+assert(
+  "a Swift case named isa keeps its tag",
+  swiftEnumCases(facts, "Cases.Valid")?.join() === "isa,last",
+);
+for (const name of ["Repeated", "Missing", "Collision", "Unknown"]) {
+  assert(
+    "decline ambiguous enum " + name,
+    !swiftEnumCases(facts, "Cases." + name),
+  );
+}
 assert(
   "qualified names and kinds survive duplicate basenames",
   facts.find((c) => c.name === "A.Mode")?.swiftKind === "enum" &&
