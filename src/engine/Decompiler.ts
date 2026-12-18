@@ -75,6 +75,7 @@ import { recoverSwiftWitnessGetter } from "../semantics/SwiftWitnessGetter.ts";
 import { recoverSwiftEnums } from "../semantics/SwiftEnums.ts";
 import { recoverSwiftEnumSwitch } from "../semantics/SwiftEnumSwitch.ts";
 import { recoverSwiftPayloadSwitch } from "../semantics/SwiftPayloadSwitch.ts";
+import { recoverSwiftStringSwitch } from "../semantics/SwiftStringSwitch.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { recoverArmVfpValues } from "../semantics/ArmVfp.ts";
@@ -267,6 +268,9 @@ function transformFunction(
   // temporaries for flags whose operands are overwritten before a select.
   const applyPayload = direct && resultRegister === "x8" && !unlifted.size &&
     !hooks?.ast && recoverSwiftPayloadSwitch(irFn, swift, r2Client, swiftFacts);
+  const applyStrings = swift && resultRegister === "x8" && !unlifted.size &&
+    !hooks?.ast && !hooks?.ir && r2Client.getByteOrder?.() !== "big" &&
+    recoverSwiftStringSwitch(irFn, swift, r2Client, swiftFacts);
   const astFn = structurer.structure(irFn, snapshots, loops);
   const pointerBits = structurer.pointerBitWidth();
   const swiftArm64 = resultRegister === "x8" && pointerBits === 64 &&
@@ -377,6 +381,8 @@ function transformFunction(
     recoverSwiftWitnessGetter(astFn, irFn, r2Client);
   if (getter) {
     astFn.signature.indirectResultStorage = resultRegister;
+  } else if (applyStrings && swiftArm64) {
+    applyStrings(astFn);
   } else if (applyPayload && swiftArm64) {
     applyPayload(astFn);
   } else if (swift) {

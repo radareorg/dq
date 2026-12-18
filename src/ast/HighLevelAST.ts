@@ -160,6 +160,8 @@ export class FunctionNode extends AstNode {
   swiftWitnesses?: readonly string[];
   /** A verified Swift property getter with its indirect result lifted. */
   swiftProperty?: string;
+  /** Enum type constructed by a recovered init?(rawValue:). */
+  swiftFailableInitializer?: string;
   /** JavaScript source modifiers recovered from VM function metadata. */
   isAsync = false;
   isGenerator = false;
@@ -481,6 +483,8 @@ export class LoopNode extends AstNode {
 }
 
 export class SwitchCase extends AstNode {
+  /** Original text, distinct from a case name or the default arm. */
+  swiftString?: string;
   swiftPattern?: SwiftCasePattern;
   /** Evaluated after pattern binding. Failure tries the next case. */
   whereCondition?: ExprNode;

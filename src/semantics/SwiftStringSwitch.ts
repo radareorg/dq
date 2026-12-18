@@ -1,0 +1,101 @@
+import {
+  AssignmentNode,
+  BlockNode,
+  BreakNode,
+  ConstExpr,
+  type FunctionNode,
+  ReturnNode,
+  SwitchCase,
+  SwitchNode,
+  VarRefExpr,
+} from "../ast/HighLevelAST.ts";
+import { type IRFunction, TypeInfo } from "../ir/IR.ts";
+import type { CPlusPlusClassFact } from "./CPlusPlusTypes.ts";
+import type { SwiftSymbolInfo } from "./SwiftDemangler.ts";
+import { swiftEnumCases } from "./SwiftLayout.ts";
+import {
+  stringFrame,
+  type StringImage,
+  swiftStringCode,
+} from "./SwiftStringCode.ts";
+import { swiftStringLookup } from "./SwiftStringLookup.ts";
+import { swiftStringTypeInfo } from "./SwiftTypes.ts";
+
+export function recoverSwiftStringSwitch(
+  fn: IRFunction,
+  info: SwiftSymbolInfo,
+  image: StringImage,
+  facts: readonly CPlusPlusClassFact[],
+): ((ast: FunctionNode) => void) | undefined {
+  const cc = fn.callingConvention;
+  const initializer = info.kind === "init";
+  if (
+    info.throws || info.isAsync || info.wrappers.length ||
+    info.params.length !== 1 ||
+    info.paramNominals?.[0]?.name !== "Swift.String" ||
+    info.abiParams.length !== 1 || info.abiParams[0] !== 0 ||
+    !info.result || !info.resultNominal ||
+    cc?.name !== "swift" || cc.args[0] !== "x0" || cc.args[1] !== "x1" ||
+    cc.ret !== "x0" ||
+    (image.getMangledNames?.(fn.addr)?.length ?? 0) > 1
+  ) return;
+  if (initializer) {
+    if (
+      info.ownerKind !== "Enum" || info.path.length !== 3 ||
+      info.labels[0] !== "rawValue" ||
+      info.resultNominal.name !== info.owner + "?"
+    ) return;
+  } else if (info.kind !== "function" || info.owner || info.path.length !== 2) {
+    return;
+  }
+
+  let tags: string[] | undefined;
+  const result = info.resultNominal;
+  if (result.name !== "Swift.Int") {
+    if (
+      result.kind !== "BoundGenericEnum" || !info.result.endsWith("?") ||
+      result.name !== info.path[0] + "." + info.result
+    ) return;
+    tags = swiftEnumCases(facts, result.name.slice(0, -1));
+    if (!tags || tags.length < 2 || tags.length > 64) return;
+  }
+  const ops = swiftStringCode(fn, image, initializer);
+  if (!ops || !stringFrame(ops)) return;
+  const mapped = swiftStringLookup(ops, image, initializer, tags);
+  if (!mapped) return;
+  const returnType = new TypeInfo(info.result, tags ? 8 : 64);
+  return (ast) => {
+    const range = ast.body.addrRange;
+    const input = initializer ? "rawValue" : "input";
+    const type = swiftStringTypeInfo();
+    ast.signature.parameters = [{
+      name: input,
+      label: info.labels[0],
+      storage: "x0",
+      type: type as any,
+    }];
+    ast.signature.returnType = returnType as any;
+    if (initializer) ast.swiftFailableInitializer = info.path[1];
+    const cases = [...mapped.values, mapped.miss].map((value, index) => {
+      const expr = typeof value === "bigint"
+        ? new ConstExpr(range, value, returnType)
+        : new VarRefExpr(range, value === null ? "nil" : "." + value);
+      const body = initializer && value !== null
+        ? [
+          new AssignmentNode(range, new VarRefExpr(range, "self"), expr),
+          new BreakNode(range),
+        ]
+        : [new ReturnNode(range, expr)];
+      const arm = new SwitchCase(
+        range,
+        index === mapped.keys.length ? "default" : index,
+        new BlockNode(range, body),
+      );
+      arm.swiftString = mapped.keys[index];
+      return arm;
+    });
+    ast.body.statements = [
+      new SwitchNode(range, new VarRefExpr(range, input, type), cases),
+    ];
+  };
+}

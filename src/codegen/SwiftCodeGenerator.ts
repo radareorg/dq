@@ -140,7 +140,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
     const name = free?.path[1] ?? this.symbolName(fn.name);
     // A demangled member keeps its owner as an extension even without an
     // instance receiver (static methods, struct methods with exploded self).
-    const owner = fn.receiver?.owner ??
+    const owner = fn.swiftFailableInitializer ?? fn.receiver?.owner ??
       (sig.memberOf && name.startsWith(sig.memberOf + ".")
         ? sig.memberOf
         : undefined);
@@ -179,7 +179,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
     const generics = sig.swiftTypeParameters?.length
       ? "<" + sig.swiftTypeParameters.join(", ") + ">"
       : "";
-    if (fn.swiftProperty) {
+    if (fn.swiftFailableInitializer) {
+      out += `init?(${params}) {\n`;
+    } else if (fn.swiftProperty) {
       out += `var ${fn.swiftProperty}: ${ret} {\n`;
     } else {
       out += `${fn.attributes.static && !fn.receiver ? "private " : ""}${
@@ -573,6 +575,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
       // Only stack proven aliases. An edge from a different entry can
       // carry work of its own and still needs an explicit fallthrough.
       while (
+        c.swiftString === undefined &&
+        n.cases[i + 1]?.swiftString === undefined &&
         !c.swiftPattern && !c.whereCondition &&
         !n.cases[i + 1]?.swiftPattern && !n.cases[i + 1]?.whereCondition &&
         c.entryAddr !== undefined && !c.body.statements.length &&
@@ -601,7 +605,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
     indentLevel: number,
   ): string {
     const pad = " ".repeat(indentLevel * this.indentSize);
-    const label = c.swiftPattern
+    const label = c.swiftString !== undefined
+      ? "case " + swiftStringLiteral(c.swiftString)
+      : c.swiftPattern
       ? "case " + this.pattern(c.swiftPattern)
       : c.label === "default"
       ? "default"
