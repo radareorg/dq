@@ -572,6 +572,8 @@ package with `pdql`. Run `make test-roundtrip ROUNDTRIP=go` for the
 
 ## Documentation
 
+- [doc/cplusplus.md](doc/cplusplus.md) - C++ method recovery, exceptions,
+  templates, streams and round-trip tests
 - [doc/firmware.md](doc/firmware.md) - STM8 firmware lifting and SVD device
   register names, volatile accesses and field masks
 - [doc/scripting.md](doc/scripting.md) - public TypeScript API, hooks and custom
