@@ -360,6 +360,44 @@ An unresolved dispatch can coexist with recovered switches in the same
 function. If the default is missing or the case targets disagree with
 the graph, look for `__reflow_control_indirect_jump` and its target labels.
 
+### Objective-C calls in Swift
+
+On ARM64, `pdqe.lang=swift` and `pdqe.lang=objc` share message recovery.
+For a stripped Mach-O file, use a radare2 build that names
+`__objc_stubs` entries as `objc_msgSend$<selector>`. The stub supplies
+the selector in `x1`. A classic send loads it from a selector reference.
+
+When local compact method lists agree on a type encoding, r2dq tracks
+the receiver in `x0`, integer and pointer arguments from `x2`, and
+floating-point arguments from `s0` or `d0`. For example, the same send
+can appear in either language.
+
+```swift
+receiver.blend(7, scale: 2.5, with: arg1, weight: 1.25)
+```
+
+```objc
+[receiver blend:7 scale:2.5 with:arg1 weight:1.25f]
+```
+
+For `objc_msgSendSuper2`, r2dq checks the stack record against the
+enclosing method's receiver and class. A Swift metadata accessor must
+identify that class uniquely. An unverified record, a conflicting encoding
+or an incomplete argument list leaves the runtime call visible. Without
+a local encoding, ordinary sends still use selector arity and the available
+register values. That alone cannot establish a floating-point signature.
+
+The Swift renderer also recognizes a narrow form of `@objc` wrapper that
+retains the receiver, calls a named Swift instance method and releases
+the same receiver. It checks the argument moves, `x20` and the return
+register before emitting a separate `objc_` function. These wrappers
+currently support 64-bit integers and `Double`. Aggregate and stack
+arguments, indirect metadata accessors and general bridging conversions
+remain outside this recovery.
+
+On Apple silicon, run `make && make -C test swift-objc-runtime` to check
+[synthetic calls and wrappers](test/scripts/check-swift-objc.ts).
+
 ### Reading incomplete output
 
 `pdq` reports unresolved transfers, unknown values and unknown effects with

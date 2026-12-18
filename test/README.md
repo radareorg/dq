@@ -58,6 +58,14 @@ loop and the optimized byte comparisons. The tests compare the rebuilt
 programs' output and exit status with the fixture expectations and also run
 the original binaries on macOS ARM64.
 
+Run `make swift-objc-runtime` from this directory on macOS ARM64 after
+building the plugin. The [Objective-C bridge check](scripts/check-swift-objc.ts)
+builds synthetic libraries in a temporary directory, resolves function
+addresses before stripping local symbols and tests both ordinary calls and
+tail branches with relocations enabled and disabled. It recompiles the
+recovered Swift wrappers from both builds and compares their results with
+the source methods, including integer limits and negative weights.
+
 [swift-regions.ts](scripts/swift-regions.ts) supplies synthetic ARM64
 instructions and switch tables to the decompiler. Its Swift driver checks
 the order of calls and stores for all 256 flag masks, five first-switch
