@@ -282,6 +282,34 @@ On Apple silicon, `make test-roundtrip ROUNDTRIP=swift` compiles the
 with `pdql` and compares the rebuilt programs at `-Onone` and `-O` with
 the original.
 
+### Swift errors on ARM64
+
+With `pdqe.lang=swift`, an unambiguous synchronous Swift symbol can supply
+`throws` or a nominal error type such as `throws(Failure)`. The Swift calling
+convention identifies `x21` as a separate error result. Each throwing call
+defines a new value there. For example, when the first failure skips the
+second call and both failures reach the return, r2dq can emit
+
+```swift
+func twice(_ arg1: Int) throws -> Int {
+    return try checked(try checked(arg1))
+}
+```
+
+Recovery checks the complete wrapper, including register saves, the
+success and failure edges and the return. A handled error can become
+`do`/`catch` or `try?`. A cleanup that runs on both paths and preserves
+the result and error can become `defer`. For a small typed error enum,
+the low byte of `x0` on failure can select a case of `switch error`.
+On success the same register holds the full integer result.
+
+These rewrites cover direct calls between free functions in the same
+module with up to eight `Int` inputs. Supported wrappers return `Int`,
+`Int?` or `Void`. A known throwing call whose error path remains unresolved
+gets a diagnostic with the call address. Check the branch and register
+writes there before relying on the output. Async resumes use a separate
+calling convention and are outside this recovery.
+
 ### Stripped Swift metadata
 
 On ARM64 Mach-O, set `pdqe.lang=swift` and inspect `icj` alongside `pdq`.

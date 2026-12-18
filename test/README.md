@@ -66,6 +66,18 @@ tail branches with relocations enabled and disabled. It recompiles the
 recovered Swift wrappers from both builds and compares their results with
 the source methods, including integer limits and negative weights.
 
+On macOS ARM64 with Swift 6, run `make swift-errors-runtime` from this
+directory after building the plugin. The [error check](scripts/check-swift-errors.ts)
+builds an optimized synthetic library, locates each wrapper with `nm` and
+decompiles it with relocations enabled and disabled. It recompiles the
+recovered wrappers at `-Onone` and `-O` with the original helper functions.
+The driver compares values, thrown cases and the order of calls on eight
+inputs. These include a first-call failure and a wrapping sum that makes
+only the second call throw. The [instruction tests](swift-errors-test.ts)
+also change the error branch, register saves, release target and enum
+case order. The [signature tests](swift-throws-test.ts) check explicit
+prototypes, unrelated uses of `x21` and diagnostics for unhandled paths.
+
 On macOS ARM64, run `make swift-metadata-runtime` from this directory
 with a radare2 build that exports `swiftSlot`, `swiftRelativeSlot` and
 `swiftOverride` in `icj`. The [metadata check](scripts/check-swift-metadata.ts)
