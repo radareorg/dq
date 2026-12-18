@@ -1,3 +1,10 @@
+#if ORIGINAL
+@_silgen_name("$s6Shapes6sharedySdSi_S2dtF")
+func shared(_ flag: Int, _ a: Double, _ b: Double) -> Double
+@_silgen_name("$s6Shapes6mergedyAA4PairVSgSi_S2dtF")
+func merged(_ flag: Int, _ a: Double, _ b: Double) -> Pair?
+#endif
+
 @frozen public struct Pair {
     public let first: Double
     public let second: Double
@@ -13,5 +20,6 @@ for flag in [-1, 0, 1, 2] {
         let p = makePair(flag, a, b)
         print(p?.first as Any, p?.second as Any, readPair(p))
         print(whole(flag, a, b), route(flag, a, b), readPair(either(flag, a, b)))
+        print(shared(flag, a, b), readPair(merged(flag, a, b)))
     }
 }

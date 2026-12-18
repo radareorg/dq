@@ -572,14 +572,18 @@ if (languages.includes("swift")) {
     }
     const pairs = `${out}/swift-optional-original`;
     const pairDriver = `${sources}/optional/main.swift`;
+    const joins = `${out}/swift-optional-joins.o`;
+    await run(cc, ["-c", `${sources}/optional/joins.s`, "-o", joins]);
     await run(swiftc, [
       ...swiftFlags,
       "-O",
+      "-DORIGINAL",
       "-whole-module-optimization",
       "-module-name",
       "Shapes",
       `${sources}/optional/pairs.swift`,
       pairDriver,
+      joins,
       "-o",
       pairs,
     ]);
@@ -592,8 +596,16 @@ if (languages.includes("swift")) {
         "$s6Shapes5wholeySdSi_S2dtF",
         "$s6Shapes5routeySdSi_S2dtF",
         "$s6Shapes6eitheryAA4PairVSgSi_S2dtF",
+        "$s6Shapes6sharedySdSi_S2dtF",
+        "$s6Shapes6mergedyAA4PairVSgSi_S2dtF",
       ]),
     });
+    const rebuilt = await Deno.readTextFile(`${out}/swift-optional.swift`);
+    const shared = rebuilt.split("func shared(")[1]?.split("\n}")[0];
+    if (
+      shared?.match(/\bmakePair\(/g)?.length !== 1 ||
+      shared.match(/\breadPair\(/g)?.length !== 1
+    ) throw Error("expected one producer and one shared consumer");
     const values = `${out}/swift-values-original`;
     const main = `${sources}/main.swift`;
     await run(swiftc, [
