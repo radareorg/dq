@@ -161,7 +161,21 @@ export function sparseBlocks(reverse = false, change = "") {
   ];
 }
 
-export function tableBlocks(reported: boolean, signed = false) {
+// Move the common continuation before the default and one case. The
+// independently encoded tables exercise offsets on both sides of the base.
+export function tableBytes(signed: boolean, earlyJoin: boolean) {
+  if (!signed) return earlyJoin ? "0c00040c" : "04000c04";
+  return earlyJoin
+    ? "10000000e0fffffff0ffffff10000000"
+    : "f0ffffffe0ffffff10000000f0ffffff";
+}
+
+export function tableBlocks(
+  reported: boolean,
+  signed = false,
+  earlyJoin = false,
+) {
+  const [alpha, join] = earlyJoin ? [0x1070, 0x1050] : [0x1050, 0x1070];
   const guard = block(
     [
       op(0x1000, "cmp", "cmp x19, 3", "3,x19,==,$z,zf,:=,64,$b,!,cf,:="),
@@ -194,7 +208,7 @@ export function tableBlocks(reported: boolean, signed = false) {
       daddr: 0x4000,
       dsize: signed ? 4 : 1,
       amount: 4,
-      cases: [0x1050, 0x1040, 0x1070, 0x1050].map((jump, value) => ({
+      cases: [alpha, 0x1040, join, alpha].map((jump, value) => ({
         jump,
         value,
       })),
@@ -203,9 +217,9 @@ export function tableBlocks(reported: boolean, signed = false) {
   return [
     guard,
     table,
-    block([call(0x1040, "beta")], 0x1070),
-    block([call(0x1050, "alpha")], 0x1070),
-    block([call(0x1060, "other")], 0x1070),
-    block([call(0x1070, "finish"), ret(0x1074)]),
+    block([call(0x1040, "beta")], join),
+    block([call(alpha, "alpha")], join),
+    block([call(0x1060, "other")], join),
+    block([call(join, "finish"), ret(join + 4)]),
   ];
 }
