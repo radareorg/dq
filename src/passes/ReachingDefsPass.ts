@@ -374,13 +374,15 @@ export class ReachingDefsPass {
     // preheader.
     const processed = new Set<number>();
     const dirty = new Set(outMap.keys());
-    let changed = true;
-    let iterations = 0;
-    while (changed && iterations < 50) {
-      iterations++;
-      changed = false;
-      for (const bb of blocks) {
-        if (!dirty.delete(bb.addr)) continue;
+    // Bound actual transfers, not the number of sweeps through the layout.
+    // A long acyclic arm can have every successor at a lower address.
+    let budget = 50 * blocks.length;
+    while (dirty.size && budget >= dirty.size) {
+      const batch = [...dirty];
+      budget -= batch.length;
+      for (const address of batch) {
+        dirty.delete(address);
+        const bb = fn.basicBlocks.get(address)!;
         // predecessors' OUTs merged form IN
         const preds = Array.from(bb.predecessors)
           .map((p) => p.addr)
@@ -405,7 +407,6 @@ export class ReachingDefsPass {
           !sameMap(prevIn.mem, inMem);
         if (inChanged) {
           inMap.set(bb.addr, { regs: inRegs, mem: inMem });
-          changed = true;
         }
 
         // simulate block sequentially to compute OUT
@@ -420,16 +421,23 @@ export class ReachingDefsPass {
           !sameMap(prevOut.mem, mem);
         if (outChanged) {
           outMap.set(bb.addr, { regs: regs, mem: mem });
-          changed = true;
         }
         // Even an empty first result changes the predecessor set of a merge.
-        // Retain address-ordered sweeps so the iteration limit has the same
-        // behavior as before, while reusing results with unchanged inputs.
         if (outChanged || !processed.has(bb.addr)) {
           for (const user of dependents.get(bb.addr) ?? []) dirty.add(user);
         }
         processed.add(bb.addr);
       }
+    }
+
+    // Never replay a provisional value as a proven input if a cycle used
+    // the whole budget. Only descendants of pending blocks can be stale.
+    for (const address of dirty) {
+      for (const user of dependents.get(address) ?? []) dirty.add(user);
+      const state = inMap.get(address)!;
+      const regs = new Map(state.regs), mem = new Map(state.mem);
+      this.invalidateState(regs, mem);
+      inMap.set(address, { regs, mem });
     }
 
     // Now produce instruction-level snapshots: for each block, simulate again and record snapshot before each inst.addr
@@ -448,7 +456,7 @@ export class ReachingDefsPass {
       }
     }
 
-    if (blockExits && !changed) {
+    if (blockExits && !dirty.size) {
       for (const [address, state] of outMap) blockExits.set(address, state);
     }
     return snapshots;

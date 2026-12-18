@@ -543,6 +543,41 @@ assert(
     (firstLoop?.toString().match(/&/g) ?? []).length === 1,
 );
 
+// A backward address is not a back-edge. An early layout sweep used to
+// leave the join seeing an entry argument after the 50th reversed edge.
+for (const reverse of [false, true]) {
+  for (const clobber of [false, true]) {
+    const fn = new IRFunction("long_arm", 0x8000);
+    const entry = fn.createBlock(fn.addr);
+    entry.addInstruction(write(fn.addr, "x2", constant(0x1234)));
+    const join = fn.createBlock(0x8900);
+    entry.addSuccessor(join);
+    let tail = entry;
+    for (let i = 0; i < 96; i++) {
+      const addr = 0x8100 + (reverse ? 95 - i : i) * 4;
+      const step = fn.createBlock(addr);
+      tail.addSuccessor(step);
+      if (clobber && i === 1) {
+        step.addInstruction(new IRInstruction(addr, addr + 4, IROpcode.Call));
+      }
+      tail = step;
+    }
+    tail.addSuccessor(join);
+    join.addInstruction(write(join.addr, "x1", reg("x2")));
+    const exits = new Map();
+    const state = new ReachingDefsPass(nativeArch).analyze(fn, exits).get(
+      join.addr,
+    )!;
+    assert(
+      "long switch arm " + [reverse, clobber],
+      exits.size === fn.basicBlocks.size &&
+        (clobber
+          ? state.regs.get("x2") === null
+          : state.regs.get("x2")?.toString() === "4660"),
+    );
+  }
+}
+
 const nativeX86 = ArchModel.fromRegisterProfile({
   reg_info: [
     { name: "rax", size: 64, offset: 640, type_str: "gpr" },
