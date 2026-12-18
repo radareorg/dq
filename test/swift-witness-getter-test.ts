@@ -258,6 +258,35 @@ const packed = recover({
 if (!packed.includes("-> Int8?") || !packed.includes("return value.id")) {
   throw Error("packed optional " + packed);
 }
+const maybeText = {
+  type: "String?",
+  field: "Swift.String?",
+  fieldName: "id",
+  offset: 8,
+  code: ["ldr x0, [x20, 0x10]", "ldur q0, [x20, 8]", "str q0, [x8]", pair[2]],
+};
+const numbers = {
+  type: "[Int16]",
+  field: "[Swift.Int16]",
+  fieldName: "id",
+  code: ["ldr x0, [x20]", "str x0, [x8]", pair[2]],
+};
+for (const example of [numbers, maybeText]) {
+  const out = recover(example);
+  if (
+    !out.includes("-> " + example.type) || !out.includes("return value.id") ||
+    recover({ ...example, retain: "sym.imp.swift_release" }) ||
+    recover({ ...example, offset: null }) ||
+    recover({ ...example, shared: true }) ||
+    recover({ ...example, field: "Swift.String" })
+  ) throw Error(out);
+}
+if (
+  recover({ ...maybeText, code: maybeText.code.with(0, "ldr x0, [x20, 8]") }) ||
+  recover({ ...maybeText, code: maybeText.code.with(2, "str d0, [x8]") }) ||
+  recover({ ...numbers, code: numbers.code.with(1, "str x1, [x8]") }) ||
+  recover({ ...numbers, field: "[Swift.UInt16]" })
+) throw Error("unverified retain");
 const endIndex = {
   requirement: "$sSl8endIndex0B0QzvgTq",
   fieldName: "endIndex",

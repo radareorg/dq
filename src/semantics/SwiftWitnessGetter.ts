@@ -40,6 +40,13 @@ function getterBody(r2: Radare2Interface, address: number, count = 3) {
   }
 }
 
+function retainsBridge(r2: Radare2Interface, end: InstructionInfo) {
+  return end.mnemonic === "b" && end.type === "jmp" && end.jump &&
+    /^(?:sym\.imp\.|imp\.)_?swift_bridgeObjectRetain$/.test(
+      r2.getNameAt?.(end.jump) ?? "",
+    );
+}
+
 // Verify the whole register transfer through the store. A String copy
 // retains its second word after both words are already in the result.
 function copySource(
@@ -56,10 +63,7 @@ function copySource(
     if (
       pair && pair[1] !== "x0" && pair[1] !== "x8" &&
       store.opcode === "stp " + pair[1] + ", x0, [x8]" &&
-      end.mnemonic === "b" && end.type === "jmp" && end.jump &&
-      /^(?:sym\.imp\.|imp\.)_?swift_bridgeObjectRetain$/.test(
-        r2.getNameAt?.(end.jump) ?? "",
-      )
+      retainsBridge(r2, end)
     ) {
       return { type, offset: Number(pair[2] ?? 0) };
     }
@@ -373,6 +377,39 @@ function taggedCopy(
   return { offset, result: new TypeInfo(type, scalar.size + 8) };
 }
 
+// The retained word must come from the same field as the result. For an
+// optional String this is the second word of a full 16-byte vector copy.
+function retainedCopy(
+  r2: Radare2Interface,
+  address: number,
+  type: string,
+) {
+  const string = type === "String?";
+  const element = type.match(/^\[(\w+)\]$/)?.[1];
+  if (
+    !string && (!element ||
+      (element !== "String" && !swiftScalarTypeInfo(element)))
+  ) return;
+  const count = string ? 4 : 3;
+  const ops = getterBody(r2, address, count);
+  if (ops?.length !== count || !retainsBridge(r2, ops[count - 1])) return;
+  const word = ops[0].opcode?.match(/^ldr x0, \[x20(?:, (0x[\da-f]+|\d+))?\]$/);
+  if (!word) return;
+  const offset = Number(word[1] ?? 0);
+  if (string) {
+    const pair = ops[1].opcode?.match(
+      /^ldu?r q0, \[x20(?:, (0x[\da-f]+|\d+))?\]$/,
+    );
+    if (
+      !pair || Number(pair[1] ?? 0) + 8 !== offset ||
+      ops[2].opcode !== "str q0, [x8]"
+    ) return;
+    return { offset: offset - 8, result: new TypeInfo(type, 128) };
+  }
+  if (ops[1].opcode !== "str x0, [x8]") return;
+  return { offset, result: new TypeInfo(type, 64) };
+}
+
 // A local getter has no requirement name or result signature. Preserve the
 // address-based function and express exactly the scalar field it returns.
 export function recoverSwiftSlotGetter(
@@ -501,14 +538,18 @@ export function recoverSwiftWitnessGetter(
   }
 
   const owner = witnesses[0].owner;
-  if (iterator || type.endsWith("?")) {
+  if (iterator || type.endsWith("?") || type.startsWith("[")) {
     if (extra.length || witnesses.length !== 1) return false;
-    const copy = taggedCopy(r2, ir.addr, type);
+    const copy = taggedCopy(r2, ir.addr, type) ??
+      retainedCopy(r2, ir.addr, type);
     if (!copy) return false;
     const layout = swiftStructLayout(r2.getClassFacts?.() ?? [], owner);
     const fields = layout?.fields.filter((f) => f.offset === copy.offset);
+    const reflected = type.startsWith("[")
+      ? "[Swift." + type.slice(1)
+      : "Swift." + type;
     if (
-      fields?.length !== 1 || fields[0].type !== "Swift." + type ||
+      fields?.length !== 1 || fields[0].type !== reflected ||
       !/^[a-zA-Z_]\w*$/.test(fields[0].name)
     ) return false;
     return storedFieldGetter(fn, ir.addr, owner, fields[0].name, copy.result);
