@@ -42,7 +42,10 @@ import { BinaryOperator } from "../ir/IRTypes.ts";
 import {
   normalizeRuntimeSymbolName as normalizedRuntimeName,
 } from "./RuntimeSymbol.ts";
-import { recoverCPlusPlusCatch } from "./CPlusPlusCatch.ts";
+import {
+  constructorThrowPath,
+  recoverCPlusPlusCatch,
+} from "./CPlusPlusCatch.ts";
 import type { CPlusPlusFunctionFact } from "./CPlusPlusTypes.ts";
 
 export type CPlusPlusFunctionResolver = (
@@ -69,6 +72,21 @@ export function recoverCPlusPlusRuntimeSemantics(
   const visit = (statements: AstNode[], outer: StatementSlot[]): void => {
     for (let index = 0; index < statements.length; index++) {
       const statement = statements[index];
+      if (ir && statement instanceof TryNode) {
+        const start = foldConstructorCleanup(
+          statements,
+          index,
+          statement,
+          resolve,
+          ir,
+          before,
+          statements === body.statements,
+        );
+        if (start !== undefined) {
+          index = start;
+          continue;
+        }
+      }
       // A protected region's throw sequence may begin before the TryNode:
       // ExceptionSynthesizer wraps only the LSDA range, so the exception
       // object allocation and its initializing store can sit immediately
@@ -194,6 +212,91 @@ function definition(node: AstNode) {
   }
 }
 
+function foldConstructorCleanup(
+  statements: AstNode[],
+  index: number,
+  region: TryNode,
+  resolve: CPlusPlusFunctionResolver,
+  ir: IRFunction,
+  before: Map<number, IRInstruction>,
+  topLevel: boolean,
+) {
+  const inner = region.tryBlock.statements;
+  if (
+    !index || inner.length < 2 || region.catchClauses[0]?.kind !== "cleanup"
+  ) return;
+  const ctor = expressionCall(inner[0]);
+  if (
+    !ctor || ctor.callee || ctor.args.length !== 2 ||
+    !(ctor.args[0] instanceof VarRefExpr) || ctor.args[0].name !== "x0" ||
+    !(ctor.args[1] instanceof ConstExpr) ||
+    typeof ctor.args[1].value !== "string"
+  ) return;
+  const method = resolve(ctor.targetAddr, ctor.func);
+  if (
+    !method?.isConstructor || !method.owner ||
+    method.parameterTypes.length !== 1 ||
+    !/^(?:char const|const char)\s*\*$/.test(method.parameterTypes[0])
+  ) return;
+  const setup: StatementSlot[] = [];
+  let end = 1;
+  for (; end < inner.length; end++) {
+    const d = definition(inner[end]);
+    if (!d) break;
+    if (
+      !(d.target instanceof VarRefExpr) || !/^x[12]$/.test(d.target.name) ||
+      containsCall(d.value)
+    ) return;
+    setup.unshift({ list: inner, index: end });
+  }
+  if (end === inner.length) return;
+  const call = expressionCall(inner[end]);
+  if (
+    !call || call.callee || normalizedRuntimeName(call.func) !== "cxa_throw" ||
+    exceptionType(call.args[1], setup) !== method.owner
+  ) return;
+  const path = constructorThrowPath(ir, before, region, ctor, call);
+  if (!path) return;
+  let start = index - 1;
+  const last = definition(statements[start]);
+  if (
+    last?.value instanceof VarRefExpr && last.value.name === "x0" &&
+    last.target instanceof VarRefExpr &&
+    /^x(19|2[0-8])$/.test(last.target.name) &&
+    last.addrRange[0] === path.save
+  ) start--;
+  if (start < 0) return;
+  const alloc = definition(statements[start]);
+  if (
+    !alloc || !(alloc.target instanceof VarRefExpr) ||
+    !isAllocationCall(alloc.value) ||
+    ![path.save, path.allocation].includes(alloc.addrRange[0])
+  ) return;
+  const constructed = new CallExpr(
+    ctor.addrRange,
+    method.owner,
+    ctor.args.slice(1),
+  );
+  constructed.targetAddr = ctor.targetAddr;
+  // A standalone throw needs no frame variables. In a larger function
+  // preserve the surrounding branches and any other labeled throw sites.
+  if (
+    topLevel && path.frameOnly && index === statements.length - 1 &&
+    end === inner.length - 1 &&
+    statements.slice(0, start).every((n) =>
+      (n instanceof VariableDeclNode || n instanceof AssignmentNode) &&
+      n.addrRange[0] < path.allocation && !containsCall(n)
+    )
+  ) start = 0;
+  statements.splice(
+    start,
+    index - start + 1,
+    new ThrowNode([path.allocation, call.addrRange[1]], constructed),
+    ...inner.slice(end + 1),
+  );
+  return start;
+}
+
 // The same relocation may appear as its Itanium name or its demangled flag.
 const scalarTypeInfo = new Map([
   ["b", "bool"],
@@ -235,7 +338,10 @@ function exceptionType(arg: AstNode | undefined, setup: StatementSlot[]) {
   if (types.length === 1) {
     const raw = /^reloc\._+ZTI(.+)$/.exec(types[0]);
     if (raw) return scalarTypeInfo.get(raw[1]) ?? raw[0];
-    return types[0].slice("reloc.typeinfo_for_".length).replace(/_/g, " ");
+    const type = types[0].slice("reloc.typeinfo_for_".length);
+    return /^(?:unsigned|signed|long)_/.test(type)
+      ? type.replace(/_/g, " ")
+      : type;
   }
 }
 

@@ -29,7 +29,13 @@ import { arm64Frame } from "./Arm64Frame.ts";
 import type { CPlusPlusFunctionResolver } from "./CPlusPlus.ts";
 import { normalizeRuntimeSymbolName } from "./RuntimeSymbol.ts";
 
-type Value = ExprNode | "exception" | "unwinding" | "caught" | "selector";
+type Value =
+  | ExprNode
+  | "exception"
+  | "unwinding"
+  | "caught"
+  | "selector"
+  | "allocated";
 type State = Map<string, Value>;
 
 function reg(op?: IROperand) {
@@ -122,6 +128,113 @@ function runtimeCall(op?: IRInstruction) {
     op?.mnemonic === "bl" && op.isCall() && !op.conditionalCall &&
     op.callTargetAddr && integer(op.operands[0]) === op.callTargetAddr
   ) return normalizeRuntimeSymbolName(op.callTarget ?? "");
+}
+
+// For "throw T(message)" the constructor can itself throw. Only elide
+// the cleanup if the same allocation is thrown on success and freed on
+// failure, and the failed construction's exception is passed to the unwinder.
+export function constructorThrowPath(
+  ir: IRFunction,
+  before: Map<number, IRInstruction>,
+  region: TryNode,
+  ctor: CallExpr,
+  thrown: CallExpr,
+) {
+  const pad = ir.exceptionHandlers.find((h) =>
+    h.kind === "cleanup" &&
+    h.from === region.tryBlock.addrRange[0] &&
+    h.handler === region.catchBlock?.addrRange[0]
+  );
+  const layout = frameLayout(ir);
+  if (
+    !pad || !layout?.start || pad.to !== ctor.addrRange[1] ||
+    region.catchClauses.length !== 1 ||
+    region.catchClauses[0].kind !== "cleanup" ||
+    region.finallyBlock
+  ) return;
+  const save = before.get(pad.from);
+  const alloc = save && before.get(save.addr);
+  if (
+    !save || !alloc || runtimeCall(alloc) !== "cxa_allocate_exception" ||
+    !["str", "stur", "mov"].includes(save.mnemonic ?? "")
+  ) return;
+  const copy = (op: IRInstruction, state: State) =>
+    op.mnemonic === "mov"
+      ? move(op, state)
+      : ["ldr", "ldur", "str", "stur"].includes(op.mnemonic ?? "") &&
+        transfer(op, state, layout.allocation, layout.locals, undefined);
+  const initial: State = new Map([["x0", "allocated"]]);
+  if (!copy(save, initial)) return;
+  const at = (addr: number) => before.get(addr + 4);
+  // The protected range sets up the message in x1, leaving x0 intact.
+  if (
+    pad.to <= pad.from || pad.to - pad.from > 32 ||
+    (pad.to - pad.from) % 4 || ctor.addrRange[0] !== pad.to - 4
+  ) return;
+  for (let pc = pad.from; pc < pad.to; pc += 4) {
+    const op = at(pc);
+    if (!op || op.addr !== pc || op.unlifted?.length || op.sourceStatement) {
+      return;
+    }
+    if (op.endAddr === pad.to) {
+      if (!runtimeCall(op) || op.callTargetAddr !== ctor.targetAddr) return;
+    } else if (
+      !["adrp", "add", "adr"].includes(op.mnemonic ?? "") ||
+      reg(op.operands[0]) !== "x1"
+    ) return;
+  }
+  clobber(initial);
+  function trace(pc: number, cleanup: boolean) {
+    const state = new Map(initial);
+    let freed = false;
+    if (cleanup) {
+      state.set("x0", "unwinding");
+      state.set("x1", "selector");
+    }
+    for (let i = 0; i < 20; i++) {
+      const op = at(pc);
+      if (!op || op.addr !== pc || op.unlifted?.length || op.sourceStatement) {
+        return false;
+      }
+      pc = op.endAddr;
+      if (
+        op.mnemonic === "b" && op.isJump() && op.jump &&
+        op.jump === integer(op.operands[0])
+      ) {
+        pc = op.jump;
+      } else if (op.mnemonic === "bl") {
+        const name = runtimeCall(op);
+        if (!cleanup) {
+          return name === "cxa_throw" && op.addr === thrown.addrRange[0] &&
+            state.get("x0") === "allocated";
+        }
+        if (freed) {
+          return name === "Unwind_Resume" && state.get("x0") === "unwinding";
+        }
+        if (name !== "cxa_free_exception" || state.get("x0") !== "allocated") {
+          return false;
+        }
+        clobber(state);
+        freed = true;
+      } else if (
+        !cleanup && ["x1", "x2"].includes(reg(op.operands[0]) ?? "") &&
+        ["adrp", "ldr"].includes(op.mnemonic ?? "") &&
+        (op.exprs?.length ?? 0) <= 1
+      ) {
+        // Typeinfo and destructor address materialization.
+        state.delete(reg(op.operands[0])!);
+      } else if (!copy(op, state)) return false;
+    }
+    return false;
+  }
+  if (!trace(pad.to, false) || !trace(pad.handler, true)) return;
+  const size = before.get(alloc.addr);
+  return {
+    allocation: alloc.addr,
+    save: save.addr,
+    frameOnly: size?.addr === layout.start && size?.mnemonic === "mov" &&
+      reg(size.operands[0]) === "x0" && integer(size.operands[1]) !== undefined,
+  };
 }
 
 function traceReturn(

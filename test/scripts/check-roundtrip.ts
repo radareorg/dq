@@ -511,8 +511,10 @@ if (languages.includes("cpp")) {
             "_Z10raise_boolv",
             "_Z9raise_ullv",
             "_Z12raise_customi",
+            "_Z11raise_logicv",
+            "_Z11raise_rangev",
           ]),
-          driver: [check],
+          driver: ["-include", "stdexcept", check],
         },
       );
     }
