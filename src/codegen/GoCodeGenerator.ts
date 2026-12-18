@@ -468,7 +468,11 @@ export class GoCodeGenerator implements CodeGenerator {
           !!t && /^(?:u?int(?:8|16|32|64)?|uintptr|float(?:32|64))$/.test(t)
         );
         const bits = (t: string) => Number(t.match(/\d+/)?.[0] ?? 64);
-        const common = numeric.reduce<string | undefined>(
+        const order = n.integer && ["<", "<=", ">", ">="].includes(n.op) &&
+            [8, 16, 32, 64].includes(n.integer.bits)
+          ? (n.integer.signed ? "int" : "uint") + n.integer.bits
+          : undefined;
+        const common = order ?? numeric.reduce<string | undefined>(
           (a, b) => !a || bits(b) > bits(a) ? b : a,
           undefined,
         );

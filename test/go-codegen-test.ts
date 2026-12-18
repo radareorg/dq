@@ -27,6 +27,7 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
+import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
 import { finishGoValues } from "../src/semantics/GoRecovery.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { createRenderer } from "../src/codegen/Renderers.ts";
@@ -100,6 +101,22 @@ const fn = new FunctionNode(
   ]),
 );
 const code = gen.generateFunction(fn);
+const bounds = new BinaryExpr(
+  r,
+  BinaryOperator.Le,
+  new VarRefExpr(r, "n", TypeInfo.integer(64)),
+  new ConstExpr(r, 7),
+);
+bounds.integer = integerSemantics(64, false);
+assert(
+  "unsigned range checks send negative signed inputs to the default",
+  gen.generateExpression(bounds) === "(uint64(n) <= 7)",
+);
+bounds.integer = integerSemantics(32, true);
+assert(
+  "a signed low word comparison truncates a wide input",
+  gen.generateExpression(bounds) === "(int32(n) <= 7)",
+);
 assert(
   "Go negation preserves a 64-bit input",
   code.includes("func sample(n int64) int64") && !code.includes("int32(n)"),

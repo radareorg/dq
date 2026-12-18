@@ -46,7 +46,14 @@ export function recoverReadOnlyTables(
         !Number.isInteger(upper.value) || upper.value < 1 || upper.value > 255
       ) continue;
       // Unsigned bounds prove both ends: negative signed indices take the default.
-      if (
+      const comparison = guard.condition.integer;
+      if (comparison) {
+        // An x86 JA/JBE specifies the ordering independently of the source type.
+        // A comparison of the low word alone cannot bound the full table index.
+        if (comparison.signed || comparison.bits !== index.typeInfo?.size) {
+          continue;
+        }
+      } else if (
         !unsignedType(index.typeInfo) &&
         !(index instanceof CastExpr && /^uint\d+_t$/.test(index.toType.name))
       ) continue;
