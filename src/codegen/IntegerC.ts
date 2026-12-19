@@ -215,7 +215,7 @@ export class IntegerC {
     if (operation === "sext") {
       const width = this.constantNumber(expression.right);
       if (
-        width !== undefined && width > 0 && width < bits &&
+        width !== undefined && width >= 8 && width < bits &&
         (width & (width - 1)) === 0
       ) {
         // A signed narrowing cast carries the actual operation even in
@@ -279,7 +279,7 @@ export class IntegerC {
       } ((${period} - b) % ${period}));`;
     } else if (operation === "sext") {
       body =
-        `if (!b || b >= ${bits}) {\n    return a;\n}\n${u} sign = (${u})1 << (b - 1);\nreturn ((a & (${max} >> (${bits} - b))) ^ sign) - sign;`;
+        `if (!b) return 0;\nif (b >= ${bits}) return a;\n${u} sign = (${u})1 << (b - 1);\nreturn ((a & (${max} >> (${bits} - b))) ^ sign) - sign;`;
     } else if (operation === "sdiv" || operation === "smod") {
       body =
         `${s} x = (${s})a, y = (${s})b;\nif (!y) {\n    return 0;\n}\nif (a == ((${u})1 << ${

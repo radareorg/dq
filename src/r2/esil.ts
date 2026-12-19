@@ -1222,7 +1222,9 @@ export class EsilParser {
             integerSemantics(128),
           ),
         );
-        stack.push(product);
+        // The next operand sees only the low word, even if it is tested
+        // for zero or reused before any narrowing register write.
+        stack.push(this.integerBinary(BinaryOperator.Mul, left, right));
         i++;
         continue;
       }

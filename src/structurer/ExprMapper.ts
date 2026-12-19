@@ -604,11 +604,12 @@ export class ExprMapper {
         expr.right instanceof ConstantExpression &&
         typeof expr.left.constant.value !== "string"
       ) {
-        const width = Number(expr.right.constant.value);
+        const bits = BigInt.asUintN(64, BigInt(expr.right.constant.value));
+        const width = bits >= 64n ? 64 : Number(bits);
         const value = BigInt.asIntN(width, BigInt(expr.left.constant.value));
         return new ConstExpr(
           range,
-          Number(value),
+          Number.isSafeInteger(Number(value)) ? Number(value) : value,
           expr.left.constant.typeInfo,
         );
       }

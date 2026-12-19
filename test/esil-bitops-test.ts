@@ -24,12 +24,36 @@ for (
     ["65,0,CLZ", 64],
     ["0,0,CLZ", 0],
     ["-1,-1,L*,POP", 0xfffffffffffffffen],
+    ["-1,-1,L*", 1],
+    ["0x100000000,0x100000000,L*,!", 1],
+    ["0,1,~", 0],
+    ["1,1,~", -1],
+    ["8,0x181,~", -127],
+    ["32,0xffffffff,~", -1],
+    ["64,0x8000000000000001,~", -0x7fffffffffffffffn],
+    ["65,0x8000000000000001,~", -0x7fffffffffffffffn],
   ] as const
 ) {
   const expr = parser.parse(esil);
   const actual = expr && foldIntegerExpression(expr, arch)?.constant.value;
   if (actual === undefined || BigInt(actual) !== BigInt(expected)) {
     throw Error(esil + " = " + actual);
+  }
+}
+for (const count of [0n, 1n, 31n, 32n, 63n, 64n]) {
+  const sign = 1n << 63n;
+  for (
+    const [op, value, expected] of [
+      ["ASR", sign, -sign >> count],
+      ["LSL", 1n, BigInt.asUintN(64, 1n << count)],
+      ["LSR", sign, sign >> count],
+    ] as const
+  ) {
+    const esil = [count, value, op].join(",");
+    const result = foldIntegerExpression(parser.parse(esil)!, arch);
+    if (!result || BigInt(result.constant.value) !== expected) {
+      throw Error(esil);
+    }
   }
 }
 for (const invalid of ["POPCNT", "1,CLZ", "3,a,=,POPCNT"]) {

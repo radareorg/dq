@@ -132,6 +132,11 @@ function foldMachineInteger(
   const width = BigInt(type.bits);
   let result: bigint;
   switch (op) {
+    case BinaryOperator.SignExt:
+      result = count >= width
+        ? unsigned
+        : BigInt.asIntN(Number(count), unsigned);
+      break;
     case BinaryOperator.Clz: {
       const bits = count > 64n ? 64n : count;
       let value = BigInt.asUintN(Number(bits), unsigned);
