@@ -115,6 +115,7 @@ import { SimdLaneFold } from "../structurer/SimdLaneFold.ts";
 import { isAbiWidthFallbackParameter } from "./TypeProvenance.ts";
 import { CilStackRecovery } from "./CilStackRecovery.ts";
 import {
+  bindForwardedDoubles,
   functionParameterIndexForRegister,
 } from "./FunctionParameterStorage.ts";
 
@@ -1087,6 +1088,7 @@ export class Structurer {
 
     // Only untouched ABI input reads are source-level parameters. This must
     // run after call-result folding because x0/eax are also return registers.
+    if (native && !customFrame) bindForwardedDoubles(irf, sig, reduced, arch);
     this.astFixup.renameInputRegisters(
       reduced,
       sig.parameters,

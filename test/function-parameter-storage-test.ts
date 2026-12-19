@@ -5,6 +5,7 @@ import { AstFixup } from "../src/structurer/AstFixup.ts";
 import { ReturnNode, VarRefExpr } from "../src/ast/HighLevelAST.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
+  bindForwardedDoubles,
   functionParameterForRegister,
   functionParameterIndexForRegister,
 } from "../src/analysis/FunctionParameterStorage.ts";
@@ -81,4 +82,80 @@ assert(
   input.name === "x6",
 );
 
-console.log(`PASS ${name}`);
+import {
+  AssignmentNode,
+  CallExpr,
+  ConstExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { IRFunction, IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
+import { type FunctionType, TypeKind } from "../src/ir/IRTypes.ts";
+
+for (const sharedPositions of [false, true]) {
+  const fn = new IRFunction("wrapper", 8);
+  const floating = ["f0", "f1"];
+  const storage = floating[sharedPositions ? 1 : 0];
+  const model = ArchModel.fromRegisterProfile({
+    reg_info: floating.map((name, i) => ({
+      name,
+      size: 128,
+      offset: i * 128,
+      type_str: "vec128",
+    })),
+  });
+  fn.callingConvention = {
+    name: "test",
+    args: ["x0", "x1"],
+    registerVarargs: { floating, sharedPositions, stackOffset: 0 },
+  };
+  const inst = new IRInstruction(8, 12, IROpcode.Call);
+  inst.callTarget = "printf";
+  fn.addInstruction(inst, 8);
+  const input = new VarRefExpr([8, 12], storage);
+  const call = new CallExpr([8, 12], "printf", [
+    new ConstExpr([8, 12], "%d %f"),
+    new VarRefExpr([8, 12], "x0"),
+    input,
+  ]);
+  const sig: FunctionType = {
+    name: "wrapper",
+    kind: TypeKind.Function,
+    returnType: TypeInfo.integer(32),
+    returnTypeSource: "default",
+    parameters: [{
+      name: "arg1",
+      type: TypeInfo.integer(64),
+      weakType: true,
+      storage: "x0",
+    }],
+  };
+  const params = sig.parameters;
+  bindForwardedDoubles(fn, sig, [
+    new AssignmentNode([4, 8], input, new ConstExpr([4, 8], 0)),
+    call,
+  ], model);
+  assert("a local write kills the incoming value", params.length === 1);
+  bindForwardedDoubles(fn, sig, [call], model);
+  assert(
+    "recover the next untouched floating input",
+    params.length === 2 && params[1].storage === storage &&
+      params[1].type.name === "double",
+  );
+  sig.returnTypeSource = "r2";
+  params[1].storage = "custom";
+  bindForwardedDoubles(fn, sig, [call], model);
+  assert("explicit custom storage wins", params[1].storage === "custom");
+  params[1].storage = "x1";
+  bindForwardedDoubles(fn, sig, [call], model);
+  assert(
+    "correct the positional default for a declared double",
+    params[1].storage === storage,
+  );
+  params.pop();
+  bindForwardedDoubles(fn, sig, [call], model);
+  assert("do not extend a declared signature", params.length === 1);
+  sig.returnTypeSource = "default";
+  fn.addInstruction(new IRInstruction(12, 16, IROpcode.Call), 8);
+  bindForwardedDoubles(fn, sig, [call], model);
+  assert("additional calls need a clobber proof", params.length === 1);
+}
+console.log("PASS direct and copied floating input storage");

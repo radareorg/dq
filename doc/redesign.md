@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-9b. Trace forwarded values to their incoming slots.
+**Next up** — STORAGE-2. Reuse lifted frame facts and retire printed memory keys.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -609,7 +609,7 @@ Report production line changes separately from tests and documentation.
     ellipsis. Compare a rebuilt call against the original.
   - [x] **ABI-8e** Check zero and full-precision floating literals. Share
     the immutable scalar reader across targets and check both byte orders.
-- [ ] **ABI-9** Trace an incoming floating argument through a wrapper to
+- [x] **ABI-9** Trace an incoming floating argument through a wrapper to
   the first typed use. Clang's `dynamic(int, int, double)` still shows an
   undeclared register on both targets. Check a complete prototype, a
   forwarded argument and a clobber before adding a parameter.
@@ -617,7 +617,7 @@ Report production line changes separately from tests and documentation.
     vector aliases. Replace the name pattern in `IRBuilder.isFloatRegister`
     with evidence from the profile and the operand. Include a renamed
     floating bank and an integer register that matches the old pattern.
-  - [ ] **ABI-9b** Compare the recovered signature to the incoming reads
+  - [x] **ABI-9b** Compare the recovered signature to the incoming reads
     on both ABIs. Only a shared-position convention can give a parameter
     index directly from a floating register index.
 
@@ -2696,3 +2696,20 @@ A vector can hold a scalar without being interchangeable with its low
 view. The [profile tests](../test/arch-model-test.ts) include renamed
 banks at the same offset and a misleading integer name. The build,
 profile, convention, ARM scalar and multiple-effect tests passed.
+
+### ABI-9b · Bind a forwarded double at its first typed use
+
+Copy propagation exposes the incoming register in straight-line format
+wrappers. Use the existing parameter renaming step. A declared double can
+replace its default positional location. Preserve other explicit locations
+and declared arity. Skip extra calls, barriers, overwrites and gaps.
+When independent banks leave source order ambiguous, keep the known
+integer prefix and append the first proven floating input. This gives
+an ABI-compatible order for this case. It cannot prove the source order.
+
+The [parameter tests](../test/function-parameter-storage-test.ts) cover
+both layouts, a custom location, a clobber and a fixed prototype. The
+SysV and Win64 probes now use the parameter with and without a prototype.
+Rebuilt mixed and forwarding wrappers matched 400 calls per target at
+each of three optimization levels under UBSan. The build, convention,
+callsite and parameter tests passed.
