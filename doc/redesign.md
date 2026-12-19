@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LANG-2. Move equality thunk recovery behind Swift semantics.
+**Next up** — LANG-2b. Apply the same transfer proof to the general thunk resolver.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -732,7 +732,7 @@ Report production line changes separately from tests and documentation.
 - [ ] **LANG-2** Give language recovery explicit extension points. Extract
   Swift orchestration and runtime cleanup from generic stages and move
   Kotlin semantic recovery ahead of rendering (§§1, 7–8).
-  - [ ] Move the register and branch checks in `recoverSwiftEqualityThunk`
+  - [x] **LANG-2a** Move the register and branch checks in `recoverSwiftEqualityThunk`
     out of IRBuilder. Preserve the [witness and alias checks](../test/swift-equality-thunk-test.ts)
     and require evidence of a transparent transfer before forwarding.
 - [x] **LANG-3** Eliminate resolved local jumps before rendering. Keep the
@@ -2818,3 +2818,12 @@ counter write as a possible data write. Permit only PC writes on an
 explicitly verified fallthrough. A data write or gap still stops the
 query. Both focused JNI tests, register-definition and the real jni-onload
 fixture pass. This was the sole failing integration case out of 233.
+
+### LANG-2a · Swift equality witnesses
+
+SwiftABI owns the witness, register and alias rules, including naming
+folded targets. A single PC assignment to the first hop proves the
+transfer without testing for the spelling of an ARM branch. Extra data
+writes and disagreeing targets fail the proof. The build, thunk and Swift
+equality tests pass. Inspection found the general resolver still trusts
+a direct target in the presence of contradictory lifted effects.

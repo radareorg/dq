@@ -116,6 +116,7 @@ import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import { classMethodsAt, hasSwiftSlot } from "../semantics/CPlusPlusTypes.ts";
 import {
+  recoverSwiftEqualityThunk,
   swiftCallErrorResult,
   swiftParameterParts,
 } from "../semantics/SwiftABI.ts";
@@ -131,7 +132,6 @@ import {
 import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isVariadicParameter } from "./FunctionAttributes.ts";
-import { isAbiWidthFallbackParameter } from "./TypeProvenance.ts";
 import { pruneNonReturningCalls } from "./FunctionSummary.ts";
 
 function isArm32(arch: ArchModel): boolean {
@@ -1164,7 +1164,8 @@ export class IRBuilder {
           ? fn.summary?.forwardTarget
           : undefined;
       const equality = forward && !signature?.reflowExactSignature &&
-        this.recoverSwiftEqualityThunk(fn, signature, last);
+        this.sourceLanguage === "swift" &&
+        recoverSwiftEqualityThunk(fn, signature, this.arch, this.r2);
       // Even a single branch to a selector stub injects _cmd. It needs
       // the message ABI instead of the generic transparent-thunk rules.
       if (last?.tailCall && last.objcDispatch) {
@@ -1175,26 +1176,7 @@ export class IRBuilder {
       ) {
         last.tailCall = true;
         last.forwardsEntryArguments = true;
-        last.callTarget = forward.name;
-        if (equality && fn.summary && forward.address !== undefined) {
-          // An already analyzed target may carry a sanitized flag instead
-          // of its Swift name. A folded target has no unique source owner.
-          const names = this.r2.getMangledNames?.(forward.address) ?? [];
-          if (
-            names.length > 1 ||
-            /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(forward.name)
-          ) {
-            last.callTarget = "func_" + forward.address.toString(16);
-          } else if (forward.name.startsWith("sym.")) {
-            last.callTarget = swiftNameFromMangled(names[0]) ?? forward.name;
-          }
-          if (last.callTarget !== forward.name) {
-            fn.summary = {
-              ...fn.summary,
-              forwardTarget: { ...forward, name: last.callTarget },
-            };
-          }
-        }
+        last.callTarget = fn.summary?.forwardTarget?.name ?? forward.name;
         last.callTargetAddr = forward.address;
         last.callSummary = forward.address === undefined
           ? fn.summary
@@ -1407,82 +1389,6 @@ export class IRBuilder {
     if (target) inst.callTarget = target;
     inst.callTargetAddr = targetAddr;
     inst.conditionalCall = op.type === "ccall";
-  }
-
-  /**
-   * Swift's unspecialized Equatable witness takes two indirect operands.
-   * Only a transparent branch preserves those slots without any lowering.
-   * Require agreement across the whole entry point, including symbol aliases.
-   */
-  private recoverSwiftEqualityThunk(
-    fn: IRFunction,
-    signature: AnalyzedSignature | null,
-    last: IRInstruction | undefined,
-  ): boolean {
-    const target = fn.summary?.forwardTarget;
-    const cc = fn.callingConvention;
-    if (
-      this.sourceLanguage !== "swift" || cc?.name !== "swift" ||
-      this.arch.registerBitWidth("x0") !== 64 ||
-      cc.args[0] !== "x0" || cc.args[1] !== "x1" ||
-      fn.returnRegister !== "x0" ||
-      fn.attributes.interrupt || fn.attributes.variadic ||
-      fn.summary?.doesNotReturn ||
-      fn.receiver || fn.returnType || signature?.return ||
-      signature?.reflowNativeSourceSignature ||
-      (signature?.argc ?? 0) > fn.args.length ||
-      (signature?.args?.length ?? 0) > fn.args.length ||
-      fn.basicBlocks.size !== 1 || fn.entryBlock.instructions.length !== 1 ||
-      last?.opcode !== IROpcode.Jmp || last.mnemonic !== "b" ||
-      target?.address === undefined || target.address === fn.addr ||
-      last.jump !== (target.chain[1] ?? target.address)
-    ) return false;
-    const witnesses = this.r2.getSwiftWitnesses?.(fn.addr);
-    if (
-      !witnesses?.length ||
-      !witnesses.every(({ requirement: r, member, conditional }) =>
-        !conditional && r.owner === "Swift.Equatable" && member === "==" &&
-        r.isStatic && r.result === "Bool" && r.params.length === 2
-      )
-    ) return false;
-    const aliases = this.r2.getMangledNames?.(fn.addr);
-    if (aliases?.some((name) => !name.endsWith("SQ2eeoiySbx_xtFZTW"))) {
-      return false;
-    }
-    // Analyzing the destination first can copy its inferred parameters
-    // onto the wrapper. Keep explicit names, types and non-argument slots.
-    for (const [i, arg] of fn.args.entries()) {
-      if (
-        typeof arg.ref !== "string" || arg.ref !== cc.args[i] ||
-        arg.name !== "arg" + (i + 1) || !isAbiWidthFallbackParameter(
-          { ...arg, ref: arg.ref },
-          (reg) => this.arch.registerBitWidth(reg),
-        )
-      ) return false;
-    }
-    if (fn.args.length > 2) {
-      // Drop excess placeholders only when the resolved body actually
-      // overwrites those registers before use.
-      const access = this.r2.getEsilFunctionAccess?.(target.address);
-      const uses = (regs: string[], reg: string) =>
-        regs.some((r) =>
-          typeof r === "string" && this.arch.sameRegister(r, reg)
-        );
-      if (
-        !Array.isArray(access?.I) || !Array.isArray(access?.W) ||
-        !uses(access.I, "x0") || !uses(access.I, "x1") ||
-        cc.args.slice(2, fn.args.length).some((reg) =>
-          uses(access.I, reg) || !uses(access.W, reg)
-        )
-      ) return false;
-    }
-    fn.args = ["lhs", "rhs"].map((name, i) => ({
-      name,
-      ref: cc.args[i],
-      type: new TypeInfo("UnsafeRawPointer", 64),
-    }));
-    fn.returnType = TypeInfo.boolean();
-    return true;
   }
 
   /** Parse afsj's return type; null leaves it available for inference. */

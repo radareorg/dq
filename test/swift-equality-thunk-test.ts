@@ -157,6 +157,8 @@ for (
     live: { ...analyzed, access: { I: ["x0", "x1", "x2"], W: ["x2"] } },
     unwritten: { ...analyzed, access: { I: ["x0", "x1"], W: [] } },
     wrongTarget: { forward: { ...target, address: 0x3000 } },
+    clobber: { ops: [{ ...branch, esil: "0,x0,=,0x2000,pc,=" }] },
+    conflicting: { ops: [{ ...branch, esil: "0x3000,pc,=" }] },
     conditional: { ops: [{ ...branch, opcode: "b.ne 0x2000", type: "cjmp" }] },
     setup: {
       ops: [{ ...branch, type: "mov", opcode: "mov x0, x1", esil: "x1,x0,=" }, {

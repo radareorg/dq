@@ -10,12 +10,23 @@ import {
   ExprNode,
 } from "../ast/HighLevelAST.ts";
 import {
+  AssignExpression,
+  ConstantExpression,
+  instructionExprs,
   IRConstant,
+  type IRFunction,
   type IRInstruction,
+  IROpcode,
   IRRegister,
-  type TypeInfo,
+  RegisterExpression,
+  TypeInfo,
 } from "../ir/IR.ts";
-import type { Radare2Interface } from "../r2/RadareInterface.ts";
+import { isAbiWidthFallbackParameter } from "../analysis/TypeProvenance.ts";
+import { swiftNameFromMangled } from "./SwiftMangling.ts";
+import type {
+  AnalyzedSignature,
+  Radare2Interface,
+} from "../r2/RadareInterface.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import { swiftSymbolInfo } from "./SwiftDemangler.ts";
@@ -553,4 +564,102 @@ export function swiftCallableSignature(
   const ret = info.result === "()" ? "void" : C_SCALARS[info.result ?? ""] ??
     (info.result === "Bool?" ? "uint8_t" : "int64_t");
   return { name, args, return: ret };
+}
+
+/**
+ * Swift's unspecialized Equatable witness takes two indirect operands.
+ * Only a transparent branch preserves those slots without any lowering.
+ * Require agreement across the whole entry point, including symbol aliases.
+ */
+export function recoverSwiftEqualityThunk(
+  fn: IRFunction,
+  signature: AnalyzedSignature | null,
+  arch: ArchModel,
+  r2: Radare2Interface,
+): boolean {
+  const target = fn.summary?.forwardTarget;
+  const last = fn.entryBlock.instructions[0];
+  const cc = fn.callingConvention;
+  if (
+    cc?.name !== "swift" ||
+    arch.registerBitWidth("x0") !== 64 ||
+    cc.args[0] !== "x0" || cc.args[1] !== "x1" ||
+    fn.returnRegister !== "x0" ||
+    fn.attributes.interrupt || fn.attributes.variadic ||
+    fn.summary?.doesNotReturn ||
+    fn.receiver || fn.returnType || signature?.return ||
+    signature?.reflowNativeSourceSignature ||
+    (signature?.argc ?? 0) > fn.args.length ||
+    (signature?.args?.length ?? 0) > fn.args.length ||
+    fn.basicBlocks.size !== 1 || fn.entryBlock.instructions.length !== 1 ||
+    last?.opcode !== IROpcode.Jmp || last.unlifted?.length ||
+    target?.address === undefined || target.address === fn.addr ||
+    last.jump !== (target.chain[1] ?? target.address)
+  ) return false;
+  const effects = instructionExprs(last);
+  const transfer = effects[0];
+  if (
+    effects.length !== 1 || !(transfer instanceof AssignExpression) ||
+    !(transfer.dst instanceof RegisterExpression) ||
+    !arch.isProgramCounter(transfer.dst.register.name) ||
+    !(transfer.src instanceof ConstantExpression) ||
+    Number(transfer.src.constant.value) !== last.jump
+  ) return false;
+  const witnesses = r2.getSwiftWitnesses?.(fn.addr);
+  if (
+    !witnesses?.length ||
+    !witnesses.every(({ requirement: r, member, conditional }) =>
+      !conditional && r.owner === "Swift.Equatable" && member === "==" &&
+      r.isStatic && r.result === "Bool" && r.params.length === 2
+    )
+  ) return false;
+  const aliases = r2.getMangledNames?.(fn.addr);
+  if (aliases?.some((name) => !name.endsWith("SQ2eeoiySbx_xtFZTW"))) {
+    return false;
+  }
+  // Analyzing the destination first can copy its inferred parameters
+  // onto the wrapper. Keep explicit names, types and non-argument slots.
+  for (const [i, arg] of fn.args.entries()) {
+    if (
+      typeof arg.ref !== "string" || arg.ref !== cc.args[i] ||
+      arg.name !== "arg" + (i + 1) || !isAbiWidthFallbackParameter(
+        { ...arg, ref: arg.ref },
+        (reg) => arch.registerBitWidth(reg),
+      )
+    ) return false;
+  }
+  if (fn.args.length > 2) {
+    // Drop excess placeholders only when the resolved body actually
+    // overwrites those registers before use.
+    const access = r2.getEsilFunctionAccess?.(target.address);
+    const uses = (regs: string[], reg: string) =>
+      regs.some((r) => typeof r === "string" && arch.sameRegister(r, reg));
+    if (
+      !Array.isArray(access?.I) || !Array.isArray(access?.W) ||
+      !uses(access.I, "x0") || !uses(access.I, "x1") ||
+      cc.args.slice(2, fn.args.length).some((reg) =>
+        uses(access.I, reg) || !uses(access.W, reg)
+      )
+    ) return false;
+  }
+  fn.args = ["lhs", "rhs"].map((name, i) => ({
+    name,
+    ref: cc.args[i],
+    type: new TypeInfo("UnsafeRawPointer", 64),
+  }));
+  fn.returnType = TypeInfo.boolean();
+  // A folded destination has no unique source owner.
+  const names = r2.getMangledNames?.(target.address) ?? [];
+  let name = target.name;
+  if (
+    names.length > 1 || /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(name)
+  ) {
+    name = "func_" + target.address.toString(16);
+  } else if (name.startsWith("sym.")) {
+    name = swiftNameFromMangled(names[0]) ?? name;
+  }
+  if (fn.summary && name !== target.name) {
+    fn.summary = { ...fn.summary, forwardTarget: { ...target, name } };
+  }
+  return true;
 }
