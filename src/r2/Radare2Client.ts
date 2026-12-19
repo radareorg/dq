@@ -124,6 +124,7 @@ import {
   type AnalyzedFunctionInfo,
   type AnalyzedSignature,
   type DisassemblyLine,
+  type EsilFunctionAccess,
   ExceptionHandlerInfo,
   type ExportedFunctionSignature,
   FunctionCFG,
@@ -3072,14 +3073,27 @@ export class Radare2Client implements Radare2Interface {
    * Fetch r2's static ESIL access facts for a function via `aeafj @ addr`.
    * The `I` list holds registers read before being written (function inputs).
    */
-  getEsilFunctionAccess(addr: number): any {
+  getEsilFunctionAccess(addr: number): EsilFunctionAccess | null {
     if (!isAddress(addr)) return null;
     const cache = this.cache.esilAccessCache;
-    if (cache.has(addr)) return cache.get(addr);
+    const cached = cache.get(addr);
+    if (cached !== undefined) return cached;
 
     this.log.info(`Fetching ESIL access facts @0x${addr.toString(16)}: aeafj`);
-    const out = this.cmdJson(`aeafj @ 0x${addr.toString(16)}`);
-    const result = out && typeof out === "object" ? out : null;
+    const out: unknown = this.cmdJson(`aeafj @ 0x${addr.toString(16)}`);
+    const registers = (
+      value: unknown,
+    ): value is readonly string[] | undefined =>
+      value === undefined ||
+      Array.isArray(value) &&
+        value.every((r: unknown) => typeof r === "string");
+    const result = out && typeof out === "object" && !Array.isArray(out) &&
+        (!("I" in out) || registers(out.I)) &&
+        (!("W" in out) || registers(out.W)) &&
+        (!("R" in out) || registers(out.R)) &&
+        (!("N" in out) || registers(out.N))
+      ? out as EsilFunctionAccess
+      : null;
     cache.set(addr, result);
     return result;
   }
@@ -3277,7 +3291,7 @@ export class Radare2Client implements Radare2Interface {
     if (row?.addr !== addr || !(row.size > 0)) return undefined;
     const inputs = this.getEsilFunctionAccess(addr)?.I;
     const registers = this.getCallConventionRegs(addr)?.args;
-    if (!Array.isArray(inputs) || !registers?.length) return undefined;
+    if (!inputs || !registers?.length) return undefined;
     const last = registers.reduce(
       (last, register, index) => inputs.includes(register) ? index : last,
       -1,

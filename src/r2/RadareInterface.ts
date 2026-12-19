@@ -63,6 +63,14 @@ export interface AnalyzedBlockInfo {
   switchop?: RawSwitchInfo;
 }
 
+/** Optional aeafj lists. A missing list is not proof of an empty one. */
+export interface EsilFunctionAccess {
+  I?: readonly string[];
+  R?: readonly string[];
+  W?: readonly string[];
+  N?: readonly string[];
+}
+
 /** Function signatures from afsj or afcfj with language-specific facts. */
 export interface AnalyzedSignature {
   ret_reg?: string;
@@ -555,7 +563,7 @@ export interface Radare2Interface {
   /**
    * Fetch r2's static ESIL access facts for a function (`aeafj @ addr`).
    */
-  getEsilFunctionAccess?(addr: number): any;
+  getEsilFunctionAccess?(addr: number): EsilFunctionAccess | null;
 
   /** Fetch a callee's prototype via `afcfj <name>`. */
   getCallableSignature?(

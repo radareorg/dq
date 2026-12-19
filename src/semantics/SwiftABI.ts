@@ -627,13 +627,13 @@ export function recoverSwiftEqualityThunk(
     // Drop excess placeholders only when the resolved body actually
     // overwrites those registers before use.
     const access = r2.getEsilFunctionAccess?.(target.address);
-    const uses = (regs: string[], reg: string) =>
-      regs.some((r) => typeof r === "string" && arch.sameRegister(r, reg));
     if (
-      !Array.isArray(access?.I) || !Array.isArray(access?.W) ||
-      !uses(access.I, "x0") || !uses(access.I, "x1") ||
+      !access?.I || !access.W ||
+      !arch.includesRegister(access.I, "x0") ||
+      !arch.includesRegister(access.I, "x1") ||
       cc.args.slice(2, fn.args.length).some((reg) =>
-        uses(access.I, reg) || !uses(access.W, reg)
+        arch.includesRegister(access.I, reg) ||
+        !arch.includesRegister(access.W, reg)
       )
     ) return false;
   }

@@ -2979,3 +2979,7 @@ SwiftSignature owns argument completion, types, labels and dispatch metadata. Li
 ### REGION-1f · Exercise the public signature helper
 
 The full unit run found a test invoking the former private method through an untyped builder. Call the exported helper directly and use typed argument storage in the same fixture. Check the fixture with Deno as well as running it. When extracting a method, search tests for calls through untyped receivers too.
+
+### LIFT-1 · Validate ESIL access lists once
+
+An untyped aeafj result could turn a malformed write list into evidence that a parameter was scratch storage. Check the four consumed lists in Radare2Client and cache missing facts separately from empty lists. Swift and native input checks share the profile's alias comparison. Added malformed, absent, empty and cached-result cases. Type checking, five focused suites and the build pass.

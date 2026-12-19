@@ -1528,28 +1528,21 @@ export class IRBuilder {
     if (this.arch.usesStackArguments()) return;
 
     const access = this.r2.getEsilFunctionAccess?.(addr);
-    const inputs: unknown[] = Array.isArray(access?.I) ? access.I : [];
-    if (inputs.length === 0) return;
+    if (!access?.I?.length) return;
+    const inputs = access.I;
     // `.N` includes registers with unknown ESIL values, including real input
     // parameters. Confirm such inputs against actual reads in `.R` rather
     // than discarding an argument merely because its value is unknown.
-    const noise: unknown[] = Array.isArray(access?.N) ? access.N : [];
-    const reads: unknown[] = Array.isArray(access?.R) ? access.R : [];
     const argRegs = this.arch.getArgumentRegisters();
     if (argRegs.length === 0) return;
 
     let used = 0;
     for (const reg of argRegs) {
-      const isInput = inputs.some((input) =>
-        typeof input === "string" && this.arch.sameRegister(input, reg)
-      );
-      const isNoise = noise.some((n) =>
-        typeof n === "string" && this.arch.sameRegister(n, reg)
-      );
-      const isRead = reads.some((read) =>
-        typeof read === "string" && this.arch.sameRegister(read, reg)
-      );
-      if (!isInput || (isNoise && !isRead)) break;
+      if (
+        !this.arch.includesRegister(inputs, reg) ||
+        (this.arch.includesRegister(access.N, reg) &&
+          !this.arch.includesRegister(access.R, reg))
+      ) break;
       used++;
     }
     // aeafj can report ecx as an input even when the first mov writes

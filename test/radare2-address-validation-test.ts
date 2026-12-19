@@ -155,3 +155,31 @@ if (invalidStrings.length) {
 console.log(
   "PASS negative folded constants remain scalars at the lifting boundary",
 );
+
+{
+  let calls = 0;
+  const facts = new Radare2Client(
+    new MetadataContext({
+      cmd() {
+        return JSON.stringify(
+          [
+            { I: ["a"], W: [] },
+            { I: "a" },
+            { I: ["a"], W: [false] },
+            [],
+          ][calls++],
+        );
+      },
+    } as R2Pipe),
+  );
+  const access = facts.getEsilFunctionAccess(1);
+  if (
+    access?.I?.[0] !== "a" || access.W?.length !== 0 || access.R !== undefined
+  ) throw Error("missing and empty access lists differ");
+  for (const address of [2, 3, 4, 2]) {
+    if (facts.getEsilFunctionAccess(address) !== null) {
+      throw Error("malformed register list accepted");
+    }
+  }
+  if (calls !== 4) throw Error("invalid access facts were fetched twice");
+}

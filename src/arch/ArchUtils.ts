@@ -416,6 +416,13 @@ export class ArchModel {
     return /^e[a-z]+$/i.test(firstArg) || this.isM68k() && firstArg === "^-";
   }
 
+  includesRegister(
+    registers: readonly string[] | undefined,
+    name: string,
+  ): boolean {
+    return registers?.some((reg) => this.sameRegister(reg, name)) ?? false;
+  }
+
   sameRegister(a: string | undefined, b: string | undefined): boolean {
     if (!a || !b) return false;
     if (a === b) return true;

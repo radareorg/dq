@@ -74,9 +74,6 @@ export function completeSwiftArgs(
       : true;
   }
   const access = r2.getEsilFunctionAccess?.(fn.addr);
-  const contains = (regs: unknown, reg: string) =>
-    Array.isArray(regs) &&
-    regs.some((r) => typeof r === "string" && arch.sameRegister(r, reg));
   fn.args = fn.args.filter((arg) => {
     if (typeof arg.ref !== "string") return true;
     if (
@@ -87,8 +84,8 @@ export function completeSwiftArgs(
     // Drop only guessed scratch FP registers. Demangled parameters,
     // including forwarded arguments, are restored below.
     return !/^arg\d+$/.test(arg.name) || !/^[ds]\d+$/.test(arg.ref) ||
-      !access?.I?.length || !contains(access.W, arg.ref) ||
-      contains(access.I, arg.ref);
+      !access?.I?.length || !arch.includesRegister(access.W, arg.ref) ||
+      arch.includesRegister(access.I, arg.ref);
   });
   if (!info || info.kind === "closure") return;
   const parts = swiftParameterParts(info.params, info.abiParams);

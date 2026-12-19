@@ -9,6 +9,7 @@ import type {
 import type {
   AnalyzedFunctionInfo,
   AnalyzedSignature,
+  EsilFunctionAccess,
   ExceptionHandlerInfo,
   FunctionVariableInfo,
   JNINativeMethodFact,
@@ -116,7 +117,7 @@ class MetadataCache {
   syscallNumReg?: string | null;
   syscallConvention?: SyscallConvention;
   syscallInfoCache?: Map<number, SyscallInfo>;
-  esilAccessCache = new Map<number, any>();
+  esilAccessCache = new Map<number, EsilFunctionAccess | null>();
   callableSigCache = new Map<string, AnalyzedSignature | null>();
   baseTypeSizes?: Map<string, number>;
   strings?: { vaddr: number; string: string }[];
