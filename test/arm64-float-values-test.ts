@@ -173,7 +173,7 @@ for (const endian of ["little", "big"] as const) {
   );
 }
 const margin = new ConstExpr(r, 0x3f9eb851eb851eb8n as any);
-(margin as any).floatComment = "0.03";
+margin.doubleValue = 0.03;
 const inline = new BinaryExpr(
   r,
   "+" as any,

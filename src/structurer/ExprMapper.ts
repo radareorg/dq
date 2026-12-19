@@ -261,26 +261,17 @@ export class ExprMapper {
           expr.constant.typeInfo,
         );
       }
-      // Packed-immediate ASCII (Swift/Rust short strings): keep the
-      // numeric value but carry the decoded text as a comment.
-      if (expr.constant.asciiString) {
+      // Preserve the bits until the consumer selects an interpretation.
+      if (
+        expr.constant.asciiString || expr.constant.doubleValue !== undefined
+      ) {
         const out = new ConstExpr(
           range,
           expr.constant.value,
           expr.constant.typeInfo,
         );
         out.asciiComment = expr.constant.asciiString;
-        return out;
-      }
-      // A decoded double constant: keep the numeric value, carry the
-      // readable float as a comment.
-      if (expr.constant.floatComment) {
-        const out = new ConstExpr(
-          range,
-          expr.constant.value,
-          expr.constant.typeInfo,
-        );
-        out.floatComment = expr.constant.floatComment;
+        out.doubleValue = expr.constant.doubleValue;
         return out;
       }
       // Try resolving address-like constants to string symbols first (symbol-first approach)

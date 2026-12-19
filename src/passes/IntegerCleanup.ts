@@ -270,7 +270,8 @@ export function simplifyIntegerLocals(
       if (node instanceof VarRefExpr) return !types.has(node.name);
       if (node instanceof ConstExpr) {
         return literal(node) === undefined ||
-          !!node.integerFormat || !!node.asciiComment || !!node.floatComment ||
+          !!node.integerFormat || !!node.asciiComment ||
+          node.doubleValue !== undefined ||
           !!node.literalKind;
       }
       if (node instanceof BinaryExpr) {

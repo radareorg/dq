@@ -1,5 +1,11 @@
 import { formatArguments, FormatSlot } from "../src/semantics/Printf.ts";
-import { CallExpr, ConstExpr, VarRefExpr } from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import {
+  BinaryExpr,
+  CallExpr,
+  ConstExpr,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
 
@@ -65,3 +71,39 @@ if (
 if (formatArguments("%d %2$f") || formatArguments("%f %", true)) {
   throw Error("unsupported numbering cannot leave a partial slot list");
 }
+
+const bits = new ConstExpr(range, 0x3ff8000000000000n);
+bits.doubleValue = 1.5;
+const raw = "4609434218613702656 /* 1.5 */";
+for (const casts of [false, true]) {
+  GlobalConfig.set("casts", casts);
+  check(
+    new CallExpr(range, "reloc.printf", [literal("%f %lld"), bits, bits]),
+    `reloc_printf("%f %lld", 1.5, ${casts ? "(long long)" : ""}${raw})`,
+  );
+  check(
+    new CallExpr(range, "scanf", [literal("%lf"), bits]),
+    `scanf("%lf", ${raw})`,
+  );
+  check(
+    new CallExpr(range, "printf", [literal("%Lf"), bits]),
+    `printf("%Lf", ${raw})`,
+  );
+  const indirect = new CallExpr(range, "printf", [literal("%f"), bits]);
+  indirect.callee = variable("callback");
+  check(indirect, `callback("%f", ${raw})`);
+}
+const one = new ConstExpr(range, 0x3ff0000000000000n);
+one.doubleValue = 1;
+const sum = new BinaryExpr(range, BinaryOperator.Add, one, variable("x"));
+sum.floating = true;
+check(
+  new CallExpr(range, "printf", [literal("%g"), sum]),
+  'printf("%g", (1.0 + x))',
+);
+sum.floating = false;
+check(
+  new CallExpr(range, "f", [sum]),
+  "f((4607182418800017408 /* 1.0 */ + x))",
+);
+console.log("PASS only floating consumers select the decoded double");

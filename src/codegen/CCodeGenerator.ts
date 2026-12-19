@@ -62,7 +62,11 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator, FunctionType, TypeMetadata } from "../ir/IRTypes.ts";
 import { jniDispatchCallInfo } from "../semantics/JNI.ts";
-import { formatArguments, printfFormatIndex } from "../semantics/Printf.ts";
+import {
+  formatArguments,
+  formatCall,
+  FormatSlot,
+} from "../semantics/Printf.ts";
 import { isComparisonOperator } from "../ast/Condition.ts";
 import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
 
@@ -536,12 +540,12 @@ ${pad}}`;
         }
         // Packed-immediate ASCII (Swift/Rust short strings): the value
         // IS the bytes, so show the decoded text alongside.
-        const ascii = (n as any).asciiComment;
+        const ascii = n.asciiComment;
         if (typeof ascii === "string") {
           return `${n.value} /* "${ascii}" */`;
         }
         // A double constant loaded into an FP register: show its value.
-        const flt = (n as any).floatComment;
+        const flt = n.doubleLiteral;
         if (typeof flt === "string") {
           return `${n.value} /* ${flt} */`;
         }
@@ -622,13 +626,18 @@ ${pad}}`;
           BinaryOperator.Or,
           BinaryOperator.Xor,
         ].includes(n.op);
-        const operand = (value: ExprNode, original: ExprNode) =>
-          bitwise && value instanceof ConstExpr &&
-            !(original instanceof ConstExpr && original.integerFormat) &&
-            typeof value.value !== "string" &&
-            exactInteger(value.value) === 0xffffffffn
+        const operand = (value: ExprNode, original: ExprNode) => {
+          if (n.floating && value instanceof ConstExpr) {
+            const literal = value.doubleLiteral;
+            if (literal !== undefined) return literal;
+          }
+          return bitwise && value instanceof ConstExpr &&
+              !(original instanceof ConstExpr && original.integerFormat) &&
+              typeof value.value !== "string" &&
+              exactInteger(value.value) === 0xffffffffn
             ? this.unsignedMax(32)
             : this.generateExpression(value, indentLevel);
+        };
         const original = node as BinaryExpr;
         return `(${operand(n.left, original.left)} ${n.op} ${
           operand(n.right, original.right)
@@ -905,10 +914,10 @@ ${pad}}`;
       const body = esilMathHelpers.get(n.func);
       if (body) this.integerC.helpers.set(n.func, body);
     }
-    const formatIndex =
-      this.showCasts() && !n.callee && !this.storageTypes.has(n.func)
-        ? printfFormatIndex.get(this.cIdentifier(n.func))
-        : undefined;
+    const family = !n.callee && !this.storageTypes.has(n.func)
+      ? formatCall(n.func)
+      : undefined;
+    const formatIndex = family?.input ? undefined : family?.index;
     const format = formatIndex === undefined ? undefined : n.args[formatIndex];
     const types =
       format instanceof ConstExpr && typeof format.value === "string"
@@ -925,6 +934,13 @@ ${pad}}`;
       : undefined;
     const args = n.args.map((a, index) => {
       if (hint && index === 0) return String(hint.value);
+      const argument = formatIndex === undefined
+        ? undefined
+        : types?.[index - formatIndex - 1];
+      if (argument?.slot === FormatSlot.Double && a instanceof ConstExpr) {
+        const literal = a.doubleLiteral;
+        if (literal !== undefined) return literal;
+      }
       const value = this.generateValue(
         a,
         parameters?.[index]?.type ?? n.parameterTypes?.[index],
@@ -932,11 +948,9 @@ ${pad}}`;
       );
       // Unlike fixed parameters, varargs have no implicit conversion from a
       // recovered machine word to the type that printf reads.
-      const type = formatIndex === undefined
-        ? undefined
-        : types?.[index - formatIndex - 1]?.integerType;
+      const type = argument?.integerType;
       if (
-        !type ||
+        !type || !this.showCasts() ||
         (a instanceof VarRefExpr &&
           this.storageTypes.get(a.name)?.name === type)
       ) return value;

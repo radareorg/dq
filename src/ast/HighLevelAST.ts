@@ -606,7 +606,15 @@ export function cloneAst<T>(node: T): T {
 export class ConstExpr extends ExprNode {
   readonly kind = AstKind.Const;
   asciiComment?: string;
-  floatComment?: string;
+  /** Candidate interpretation of the original bits, pending a typed use. */
+  doubleValue?: number;
+  get doubleLiteral(): string | undefined {
+    const value = this.doubleValue;
+    if (value === undefined) return;
+    if (Object.is(value, -0)) return "-0.0";
+    const text = String(value);
+    return /[.e]/i.test(text) ? text : text + ".0";
+  }
   public integerFormat?: import("../ir/IntegerFormat.ts").IntegerFormat;
   /** The source-level spelling differs from an ordinary C string literal. */
   public literalKind?: "cfstring" | "class" | "char" | "template" | "null";

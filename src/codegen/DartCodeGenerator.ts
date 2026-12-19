@@ -424,11 +424,11 @@ export class DartCodeGenerator implements CodeGenerator {
       return `${n.value === 1}`;
     }
     if (typeof n.value === "string") return this.dartString(n.value);
-    const ascii = (n as any).asciiComment;
+    const ascii = n.asciiComment;
     if (typeof ascii === "string") return this.dartString(ascii);
 
     if (typeof n.value === "number") {
-      const flt = (n as any).floatComment;
+      const flt = n.doubleLiteral;
       if (typeof flt === "string") return `${n.value} /* ${flt} */`;
       // Small-integer decoding: a tagged Smi is `value << 1`; show the logical
       // value with the raw machine constant kept in a comment so the mapping

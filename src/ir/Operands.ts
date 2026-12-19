@@ -85,7 +85,7 @@ export class IRRegister implements IROperand {
 /** Constant operand */
 export class IRConstant implements IROperand {
   asciiString?: string;
-  floatComment?: string;
+  doubleValue?: number;
   public integerFormat?: import("./IntegerFormat.ts").IntegerFormat;
   constructor(
     public value: number | bigint,

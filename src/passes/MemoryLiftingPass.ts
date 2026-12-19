@@ -165,7 +165,7 @@ export class MemoryLiftingPass implements OptimizationPass {
     if (value instanceof ConstantExpression) {
       if (
         !this.integerType(value.constant.typeInfo, width) ||
-        value.constant.floatComment !== undefined
+        value.constant.doubleValue !== undefined
       ) return undefined;
       const integer = exactInteger(value.constant.value);
       if (integer === undefined) return undefined;

@@ -121,7 +121,7 @@ for (const typed of [false, true]) {
   const instructions = [...fn.basicBlocks.values()].flatMap((block) =>
     block.instructions
   );
-  for (const [index, value] of ["2.0", "1.5", "3.0"].entries()) {
+  for (const [index, value] of [2, 1.5, 3].entries()) {
     const instruction = instructions[index];
     const effects = instructionExprs(instruction);
     const assignment = effects[0];
@@ -130,7 +130,7 @@ for (const typed of [false, true]) {
       `scalar FP literal ${value} survives upper zeroing (typed=${typed})`,
       effects.length === 2 && assignment instanceof AssignExpression &&
         assignment.src instanceof ConstantExpression &&
-        (assignment.src.constant as any).floatComment === value,
+        assignment.src.constant.doubleValue === value,
     );
     assert(
       `upper zero remains an independent effect (typed=${typed})`,
@@ -162,7 +162,7 @@ for (const typed of [false, true]) {
     copied instanceof AssignExpression &&
       copied.src instanceof ConstantExpression &&
       copied.src.constant.value === 0x4000000000000000n &&
-      (copied.src.constant as any).floatComment === "2.0",
+      copied.src.constant.doubleValue === 2,
   );
   for (
     const [index, kind] of [[12, "call"], [15, "unknown effect"], [

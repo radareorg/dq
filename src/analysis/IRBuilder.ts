@@ -2176,7 +2176,7 @@ export class IRBuilder {
   }
 
   /** A double constant's readable value from its 64-bit pattern. */
-  private decodeDoubleBits(bits: number | bigint): string | undefined {
+  private decodeDoubleBits(bits: number | bigint): number | undefined {
     const u = (typeof bits === "bigint" ? bits : BigInt(bits)) &
       ((1n << 64n) - 1n);
     // Skip small integers that are not really floats (0, tiny counts).
@@ -2189,7 +2189,7 @@ export class IRBuilder {
     // Only annotate "clean" values (short decimal) to avoid noise on
     // integers that merely look like doubles.
     const str = Number.isInteger(d) ? `${d}.0` : `${d}`;
-    return str.length <= 12 ? str : undefined;
+    return str.length <= 12 ? d : undefined;
   }
 
   private postProcessIR(fn: IRFunction): void {
@@ -2333,13 +2333,13 @@ export class IRBuilder {
                   const value = this.foldedConstantValue(folded, bits);
                   const c = new IRConstant(value, bits);
                   const s = typeof value === "number" && value >= 0
-                    ? (this.r2 as any).getStringAt?.(value)
+                    ? this.r2.getStringAt?.(value)
                     : undefined;
                   if (typeof s?.string === "string") {
                     c.resolvedString = s.string;
                   } else if (this.isFloatRegister(rname)) {
                     const dbl = this.decodeDoubleBits(folded);
-                    if (dbl !== undefined) c.floatComment = dbl;
+                    if (dbl !== undefined) c.doubleValue = dbl;
                   } else {
                     const ascii = this.packedAsciiString(folded);
                     if (ascii) c.asciiString = ascii;
@@ -2383,7 +2383,7 @@ export class IRBuilder {
                     const bytes = !mr.base && !mr.index &&
                         typeof mr.offset === "number" && mr.offset > 0 &&
                         mr.size === 8 && mr.sizeUnit === "bytes"
-                      ? (this.r2 as any).readBytes?.(mr.offset, 8)
+                      ? this.r2.readBytes?.(mr.offset, 8)
                       : undefined;
                     if (!Array.isArray(bytes) || bytes.length !== 8) {
                       return undefined;
@@ -2396,7 +2396,7 @@ export class IRBuilder {
                     const dbl = this.decodeDoubleBits(bits);
                     if (dbl === undefined) return undefined;
                     const literal = new IRConstant(bits, 64);
-                    literal.floatComment = dbl;
+                    literal.doubleValue = dbl;
                     return new ConstantExpression(literal);
                   }, () => {});
                 }
@@ -2406,13 +2406,13 @@ export class IRBuilder {
                   this.isFloatRegister(rname) &&
                   effect.src instanceof ConstantExpression &&
                   !effect.src.constant.typeInfo &&
-                  effect.src.constant.floatComment === undefined
+                  effect.src.constant.doubleValue === undefined
                 ) {
                   const dbl = this.decodeDoubleBits(
-                    effect.src.constant.value as any,
+                    effect.src.constant.value,
                   );
                   if (dbl !== undefined) {
-                    effect.src.constant.floatComment = dbl;
+                    effect.src.constant.doubleValue = dbl;
                   }
                 }
               }

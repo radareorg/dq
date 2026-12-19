@@ -763,11 +763,11 @@ export class SwiftCodeGenerator implements CodeGenerator {
         if (typeof n.value === "string") return swiftStringLiteral(n.value);
         // A decoded small-string half: the numeric value is noise, show the
         // reconstructed literal directly.
-        const ascii = (n as any).asciiComment;
+        const ascii = n.asciiComment;
         if (typeof ascii === "string") {
           return swiftStringLiteral(ascii);
         }
-        const flt = (n as any).floatComment;
+        const flt = n.doubleLiteral;
         if (typeof flt === "string") {
           return `${n.value} /* ${flt} */`;
         }

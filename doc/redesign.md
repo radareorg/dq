@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-8d. Rebuild a format call with a floating literal.
+**Next up** — ABI-8e. Check zero and full-precision floating literals.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -605,8 +605,14 @@ Report production line changes separately from tests and documentation.
     values in source order. Check shared positions and independent banks.
   - [x] **ABI-8c** Check stack overflow, missing slots and live compiler
     output. Keep previous call results single-use.
-  - [ ] **ABI-8d** Check the C type of a floating constant passed at the
+  - [x] **ABI-8d** Check the C type of a floating constant passed at the
     ellipsis. Compare a rebuilt call against the original.
+  - [ ] **ABI-8e** Check zero and full-precision floating literals. Share
+    the immutable scalar reader across targets and check both byte orders.
+- [ ] **ABI-9** Trace an incoming floating argument through a wrapper to
+  the first typed use. Clang's `dynamic(int, int, double)` still shows an
+  undeclared register on both targets. Check a complete prototype, a
+  forwarded argument and a clobber before adding a parameter.
 
 ### P2 · Dataflow and representation
 
@@ -2599,3 +2605,20 @@ The stride stays eight bytes. The [callsite tests](../test/callsite-analyzer-tes
 cover missing stores, home space, extra writes and independent banks.
 Both Clang targets now recover the 7 and evaluate a previous call once.
 The build and focused tests passed.
+
+### ABI-8d · Use a number for the decoded double
+
+A bit pattern with a trailing comment still passes an integer to the C
+ellipsis. Carry the candidate double as a number alongside the original
+bits. A floating operation or a direct output conversion can select that
+value. Other consumers retain the bits. The [format tests](../test/printf-codegen-test.ts)
+check the same value at two different types, indirect calls and both cast
+settings. The IR tests now assert numbers and verify the raw bits.
+
+With casts enabled, the recovered SysV and Win64 calls to
+`printf("%f %d", 1.5, getcount())` rebuilt on the host with UBSan at
+`-O0`, `-O2` and `-O3`. Output, return value and the single evaluation
+of `getcount` matched the source. All 259 unit files and CFabric plugin
+and parity checks passed. The 777 lines of `/bin/ls` output matched the
+pre-series build. A second probe exposed a zero passed as an integer and
+a read-only double rejected by the short-decimal display heuristic.

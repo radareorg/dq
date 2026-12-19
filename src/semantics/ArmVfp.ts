@@ -177,7 +177,7 @@ export function recoverArmVfpValues(
         const other = node[side === "left" ? "right" : "left"];
         const v = node[side];
         if (
-          v instanceof ConstExpr && (v as any).floatComment !== undefined &&
+          v instanceof ConstExpr && v.doubleValue !== undefined &&
           other instanceof VarRefExpr && registers.get(other.name) === 64
         ) {
           node[side] = fromBits(v, 64);
@@ -191,7 +191,7 @@ export function recoverArmVfpValues(
         if (
           operand instanceof ConditionalExpr &&
           [operand.whenTrue, operand.whenFalse].some((arm) =>
-            arm instanceof ConstExpr && (arm as any).floatComment !== undefined
+            arm instanceof ConstExpr && arm.doubleValue !== undefined
           )
         ) {
           node[side] = fromBits(operand, 64);

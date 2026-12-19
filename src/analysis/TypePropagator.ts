@@ -309,7 +309,7 @@ export class TypePropagator {
         width > 32 || !(value instanceof ConstExpr) ||
         (typeof value.value !== "number" && typeof value.value !== "bigint") ||
         (value.typeInfo?.name && !this.isPlainInteger(value.typeInfo)) ||
-        value.floatComment || value.asciiComment
+        value.doubleValue !== undefined || value.asciiComment
       ) return node;
       const exact = exactInteger(value.value);
       return exact === undefined ? node : new ConstExpr(
@@ -1366,7 +1366,7 @@ export class TypePropagator {
       (typeof expr.value !== "number" && typeof expr.value !== "bigint") ||
       type.isPointer || type.isArray ||
       (type.kind && type.kind !== TypeKind.Primitive) ||
-      expr.asciiComment || expr.floatComment
+      expr.asciiComment || expr.doubleValue !== undefined
     ) return expr;
     const shape = parseCTypeShape(type.name);
     const scalar = shape?.scalar;
