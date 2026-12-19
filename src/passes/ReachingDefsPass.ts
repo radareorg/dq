@@ -22,7 +22,6 @@ import {
   IROpcode,
   IRRegister,
   MemoryExpression,
-  memoryReference,
   OpaqueValueExpression,
   RegisterExpression,
   SourceValueExpression,
@@ -532,25 +531,58 @@ export class ReachingDefsPass {
       return;
     }
     this.applyCallClobbers(inst, regs, mem);
-    if (
-      this.killConditionalDef(inst, regs, mem) ||
-      this.applyNonLinearEffects(inst, regs, mem)
-    ) return;
-    for (const e of this.assignmentEffects(inst)) {
-      if (!(e instanceof AssignExpression)) continue;
-      const dst = e.dst;
-      // Freeze register values at the point of the assignment.  Keeping the
-      // raw source expression makes a later overwrite retroactively change
-      // the meaning of an earlier copy (x8=x0; x0=x1+N; x1=x8+N).
-      const src = this.resolveKnownRegisters(e.src, regs, inst.addr);
-      if (dst instanceof RegisterExpression) {
-        this.forgetBase(dst.register.name, mem);
-        if (expressionHasHardwareRead(src)) {
-          this.invalidateRegister(dst.register.name, regs);
-        } else this.writeRegister(dst.register, src, regs);
-        continue;
+    const select = inst.opcode === IROpcode.Cmov;
+    const lifted = instructionExprs(inst);
+    this.applyEffects(
+      inst,
+      lifted.length ? lifted : this.operandAssignments(inst),
+      regs,
+      mem,
+      select,
+    );
+    // Operand-only selects may omit the source or have only flag effects.
+    if (select) {
+      const dst = inst.operands[0];
+      if (dst instanceof IRRegister) {
+        this.forgetBase(dst.name, mem);
+        this.invalidateRegister(dst.name, regs);
+      } else if (dst instanceof IRMemoryRef && !lifted.length) {
+        this.recordStore(dst, null, mem);
       }
-      this.recordStore(storeReference(inst, e), src, mem);
+    }
+  }
+
+  /** Consume each lifted effect in order. A conditional slot makes only
+   * its own writes uncertain. Packet input capture precedes these effects. */
+  private applyEffects(
+    inst: IRInstruction,
+    effects: readonly IRExpression[],
+    regs: Definitions,
+    mem: Memory,
+    conditional: boolean,
+  ): void {
+    for (const e of effects) {
+      if (e instanceof UnknownEffectExpression) {
+        this.invalidateState(regs, mem);
+      } else if (e instanceof SystemEffectExpression) {
+        this.applySystemEffect(e, regs, mem);
+      } else if (e instanceof ConditionalEffectExpression) {
+        this.applyEffects(inst, e.whenTrue, regs, mem, true);
+        this.applyEffects(inst, e.whenFalse, regs, mem, true);
+      } else if (e instanceof AssignExpression) {
+        const dst = e.dst;
+        const src = conditional
+          ? null
+          : this.resolveKnownRegisters(e.src, regs, inst.addr);
+        if (dst instanceof RegisterExpression) {
+          this.forgetBase(dst.register.name, mem);
+          if (!src || expressionHasHardwareRead(src)) {
+            this.invalidateRegister(dst.register.name, regs);
+          } else this.writeRegister(dst.register, src, regs);
+        } else {
+          this.recordStore(storeReference(inst, e), src, mem);
+        }
+      }
     }
   }
 
@@ -602,9 +634,7 @@ export class ReachingDefsPass {
     if (target) mem.set(target, value);
   }
 
-  /** Apply the same value and store rules to lifted and operand-only assignments. */
-  private assignmentEffects(inst: IRInstruction): IRExpression[] {
-    if (inst.expr instanceof AssignExpression) return instructionExprs(inst);
+  private operandAssignments(inst: IRInstruction): IRExpression[] {
     const store = storeFromOperands(inst);
     if (store) return [store];
     if (inst.opcode !== IROpcode.Assign || inst.operands.length < 2) return [];
@@ -729,27 +759,6 @@ export class ReachingDefsPass {
     return holdsEntryRegister(regs, name, this.arch);
   }
 
-  private applyNonLinearEffects(
-    inst: IRInstruction,
-    regs: Definitions,
-    mem: Memory,
-  ): boolean {
-    let handled = false;
-    for (const effect of instructionExprs(inst)) {
-      if (effect instanceof UnknownEffectExpression) {
-        this.invalidateState(regs, mem);
-        handled = true;
-      } else if (effect instanceof SystemEffectExpression) {
-        this.applySystemEffect(effect, regs, mem);
-        handled = true;
-      } else if (effect instanceof ConditionalEffectExpression) {
-        this.killConditionalEffects(effect, regs, mem);
-        handled = true;
-      }
-    }
-    return handled;
-  }
-
   private applySystemEffect(
     effect: SystemEffectExpression,
     regs: Definitions,
@@ -770,40 +779,6 @@ export class ReachingDefsPass {
     for (const name of regs.keys()) regs.set(name, null);
     regs.set(OPAQUE_CLOBBER_KEY, null);
     for (const slot of mem.keys()) mem.set(slot, null);
-  }
-
-  private killConditionalEffects(
-    conditional: ConditionalEffectExpression,
-    regs: Definitions,
-    mem: Memory,
-  ): void {
-    for (
-      const effect of [
-        ...conditional.whenTrue,
-        ...conditional.whenFalse,
-      ]
-    ) {
-      if (effect instanceof UnknownEffectExpression) {
-        this.invalidateState(regs, mem);
-        continue;
-      }
-      if (effect instanceof SystemEffectExpression) {
-        this.applySystemEffect(effect, regs, mem);
-        continue;
-      }
-      if (effect instanceof ConditionalEffectExpression) {
-        this.killConditionalEffects(effect, regs, mem);
-        continue;
-      }
-      if (!(effect instanceof AssignExpression)) continue;
-      const dst = effect.dst;
-      if (dst instanceof RegisterExpression) {
-        this.forgetBase(dst.register.name, mem);
-        this.invalidateRegister(dst.register.name, regs);
-        continue;
-      }
-      this.recordStore(memoryReference(dst), null, mem);
-    }
   }
 
   /**
@@ -906,33 +881,5 @@ export class ReachingDefsPass {
         !this.isTrackedRegister(reg.name)
       ? reg
       : copyWith(reg, { entry: true });
-  }
-
-  /**
-   * Conditional moves (csel/cmov) define their target with a path-dependent
-   * value, so the previous value must be killed rather than replaced by the
-   * taken-side source expression.
-   */
-  private killConditionalDef(
-    inst: IRInstruction,
-    regs: Definitions,
-    mem: Memory,
-  ): boolean {
-    if (inst.opcode !== IROpcode.Cmov) return false;
-    const kill = (reg: IRRegister) => {
-      this.forgetBase(reg.name, mem);
-      this.invalidateRegister(reg.name, regs);
-    };
-    for (const effect of instructionExprs(inst)) {
-      if (!(effect instanceof AssignExpression)) continue;
-      if (effect.dst instanceof RegisterExpression) kill(effect.dst.register);
-      else this.recordStore(memoryReference(effect.dst), null, mem);
-    }
-    const dstOp = inst.operands?.[0];
-    if (dstOp instanceof IRRegister) kill(dstOp);
-    if (dstOp instanceof IRMemoryRef && !inst.expr) {
-      this.recordStore(dstOp, null, mem);
-    }
-    return true;
   }
 }

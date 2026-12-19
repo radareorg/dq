@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — FLOW-1. Compare concrete losses at joins with the cost of adding versions.
+**Next up** — FLOW-1b. Exercise saved loads across a partial overwrite on one edge.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -629,6 +629,8 @@ evidence required to retire it.
 - [ ] **FLOW-1** Identify joins, loops or calls where reaching definitions
   lose a needed distinction. Evaluate SSA or memory versions against those
   examples before committing to another representation (§§5–6).
+  - [x] **FLOW-1a** Test guarded and unconditional packet writes reaching a join in either order.
+  - [ ] **FLOW-1b** Test whether an old memory read can be replayed after an overlapping store.
 - [ ] **FLOW-2** Share liveness and observable-effect rules across
   `DeadCodeElimPass`, `PrologueEpilogueFilter` and `AstFixup` (§7).
   - [x] **FLOW-2a** Keep the wider definition live across a partial constant write.
@@ -2913,3 +2915,13 @@ definition and checks partial writes and block boundaries. Section 5 now
 records where the shared query applies and why argument collection and
 return-call folding have separate responsibilities. Six focused tests
 including syscall, select, JNI and call recovery pass with the build.
+
+### FLOW-1a · Preserve the other slots of a guarded packet
+
+A packet setting one register unconditionally and another conditionally
+sent an old constant down both arms of a diamond. The transfer function
+classified an entire instruction by its first nonlinear effect. Applying
+each effect in order fixes both slot orders and removes the separate
+nonlinear and conditional kill walks. SSA would inherit the same faulty
+transfer. Reaching definitions, entry restoration, packet, SIMT, call
+join and syscall tests and the build pass.

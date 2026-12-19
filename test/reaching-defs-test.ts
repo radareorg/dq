@@ -1064,3 +1064,43 @@ for (
       result.regs.get("x20")?.toString() === "42",
   );
 }
+
+// An unconditional packet write must reach both successors even if another
+// slot is guarded. The taken slot alone cannot define a value at the join.
+for (const guardFirst of [true, false]) {
+  const fn = new IRFunction("packet_join", 0x9000);
+  const entry = fn.createBlock(fn.addr);
+  const left = fn.createBlock(0x9010),
+    right = fn.createBlock(0x9020),
+    join = fn.createBlock(0x9030);
+  entry.addSuccessor(left);
+  entry.addSuccessor(right);
+  left.addSuccessor(join);
+  right.addSuccessor(join);
+  const guard = new ConditionalEffectExpression(view("x0"), [
+    new AssignExpression(view("x2"), constant(3)),
+  ]);
+  const always = new AssignExpression(view("x1"), constant(9));
+  const packet = new IRInstruction(0x9008, 0x9010, IROpcode.CJmp);
+  packet.exprs = guardFirst ? [guard, always] : [always, guard];
+  packet.expr = packet.exprs.at(-1);
+  entry.instructions.push(
+    write(0x9000, "x1", constant(1)),
+    write(0x9004, "x2", constant(2)),
+    packet,
+  );
+  join.instructions.push(
+    new IRInstruction(join.addr, join.addr + 4, IROpcode.Ret),
+  );
+  const facts =
+    new ReachingDefsPass(nativeArch).analyze(fn).get(join.addr)!.regs;
+  const result = facts.get("x1");
+  assert(
+    "unconditional packet write reaches a join",
+    result instanceof ConstantExpression && Number(result.constant.value) === 9,
+  );
+  assert(
+    "guarded packet write cannot forward either value",
+    facts.get("x2") === null,
+  );
+}
