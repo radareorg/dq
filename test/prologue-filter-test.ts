@@ -158,6 +158,56 @@ const filter = new PrologueEpilogueFilter();
   );
   const byteAt = () => new MemExpr([1, 2], reg("ptr"), TypeInfo.integer(8));
   for (const view of ["part", "middle"]) {
+    for (const conditional of [false, true]) {
+      const source = byteAt();
+      const seed = new AssignmentNode([0, 1], reg("whole"), reg("input"));
+      const update = new AssignmentNode([1, 2], reg(view), source);
+      const branch = new IfNode(
+        [1, 2],
+        reg("take"),
+        new BlockNode([1, 2], [update]),
+      );
+      const store = new AssignmentNode(
+        [2, 3],
+        new MemExpr([2, 3], reg("out")),
+        reg(view),
+      );
+      const result = new ReturnNode([3, 4], reg("whole"));
+      const list = [seed, conditional ? branch : update, store, result];
+      fixup.propagateRegisterTemporaries(
+        list,
+        arch,
+        true,
+        conditional ? new Set([2]) : undefined,
+      );
+      const reduced = cleanup.reduceToMeaningful(list);
+      fixup.canonicalizeRegisterWidths(reduced, arch);
+      let loads = 0;
+      walkAst(reduced, (node) => {
+        if (node === source) loads++;
+      });
+      const masked = store.value;
+      const word = masked instanceof BinaryExpr ? masked.left : undefined;
+      const shifted = word instanceof BinaryExpr &&
+        word.op === BinaryOperator.Shr &&
+        word.right instanceof ConstExpr && word.right.value === 8;
+      const saved = shifted ? word.left : word;
+      assert(
+        "read the saved " + view +
+          (conditional ? " after a join" : " after a load"),
+        loads === 1 && reduced.includes(seed) &&
+          (conditional
+            ? branch.thenBlock.statements.includes(update)
+            : reduced.includes(update)) &&
+          update.target instanceof VarRefExpr &&
+          update.target.name === "whole" &&
+          masked instanceof BinaryExpr && masked.op === BinaryOperator.And &&
+          masked.right instanceof ConstExpr && masked.right.value === 255n &&
+          shifted === (view === "middle") && saved instanceof VarRefExpr &&
+          saved.name === "whole" && result.expr instanceof VarRefExpr &&
+          result.expr.name === "whole",
+      );
+    }
     const port = byteAt();
     port.hardwareRegister = { name: "PORT", address: 16, bits: 8, fields: [] };
     for (

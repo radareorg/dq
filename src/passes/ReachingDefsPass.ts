@@ -37,7 +37,7 @@ import { ArchModel } from "../arch/ArchUtils.ts";
 import { sameIRValue } from "../ir/ValueEquality.ts";
 import {
   mayAlias,
-  partialRegisterWrite,
+  registerSlice,
   sameMemoryAddress,
   sameStorage,
   storageBitWidth,
@@ -197,7 +197,7 @@ export class ReachingDefsPass {
       const part = value instanceof ConstantExpression
         ? exactInteger(value.constant.value)
         : undefined;
-      const update = partialRegisterWrite(this.arch, dst.name, key);
+      const update = registerSlice(this.arch, dst.name, key);
       if (old !== undefined && part !== undefined && update) {
         const { keep, mask, shift } = update;
         const merged = (old & keep) | ((part & mask) << shift);

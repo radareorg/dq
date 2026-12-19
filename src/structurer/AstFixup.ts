@@ -50,7 +50,7 @@ import { functionParameterForRegister } from "../analysis/FunctionParameterStora
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
-import { partialRegisterWrite } from "../ir/Storage.ts";
+import { type RegisterSlice, registerSlice } from "../ir/Storage.ts";
 import {
   decodeSwiftSmallString,
   foldSwiftStringEquality,
@@ -237,6 +237,9 @@ export class AstFixup {
       }
     };
     let readNames: Set<string> | undefined;
+    // A join discards known values, but every path still reads the same
+    // bits of the register that holds a materialized partial write.
+    const storedViews = new Map<string, RegisterSlice>();
     const recordWrite = (
       assignment: AssignmentNode,
       name: string,
@@ -278,17 +281,11 @@ export class AstFixup {
           continue;
         }
         if (!replay && !inPlace) continue;
-        const update = partialRegisterWrite(arch, name, alias);
+        const update = registerSlice(arch, name, alias);
         if (!update) continue;
         const scopeReads = readNames ??= variableReadNames(stmts);
         const live = scopeReads.has(alias);
         if (!old && !live) continue;
-        // Keep a load or call at the write. A second view would need
-        // to extract its bits from the saved result, never replay the read.
-        if (
-          inPlace &&
-          aliases.some((other) => other !== alias && scopeReads.has(other))
-        ) continue;
         const { keep, mask, shift } = update;
         const range = assignment.addrRange;
         const bits = arch.registerBitWidth(alias);
@@ -332,13 +329,25 @@ export class AstFixup {
           assignment.value = merged;
         }
       }
+      if (widest > width && assignment.target instanceof VarRefExpr) {
+        const container = assignment.target.name;
+        for (const view of arch.overlappingRegisters(container)) {
+          if (!readNames?.has(view)) continue;
+          const slice = registerSlice(arch, view, container);
+          if (slice) storedViews.set(view, slice);
+        }
+      } else {
+        storedViews.delete(name);
+      }
     };
 
     const processList = (
       list: AstNode[],
       incoming = new Map<string, ExprNode>(),
     ) => {
-      let values = new Map(incoming);
+      const values = new Map(incoming);
+      const substitute = (node: AstNode) =>
+        this.substituteRegisters(node, values, arch, storedViews);
 
       for (const stmt of list) {
         // A statement starting a multi-predecessor basic block is a join
@@ -347,22 +356,14 @@ export class AstFixup {
         if (joinAddrs.has(stmt.addrRange?.[0])) values.clear();
         if (stmt.kind === AstKind.Assignment) {
           const assignment = stmt as AssignmentNode;
-          assignment.value = this.substituteRegisters(
-            assignment.value,
-            values,
-            arch,
-          );
+          assignment.value = substitute(assignment.value);
           if (assignment.target instanceof VarRefExpr) {
             const name = assignment.target.name;
             if (arch.isRegister(name)) {
               recordWrite(assignment, name, values);
             }
           } else {
-            assignment.target = this.substituteRegisters(
-              assignment.target,
-              values,
-              arch,
-            );
+            assignment.target = substitute(assignment.target);
           }
           // Both the value and the destination address observe memory before
           // this write. Later uses must keep the value of any saved load.
@@ -373,11 +374,7 @@ export class AstFixup {
 
         if (stmt.kind === AstKind.If) {
           const node = stmt as IfNode;
-          node.condition = this.substituteRegisters(
-            node.condition,
-            values,
-            arch,
-          );
+          node.condition = substitute(node.condition);
           processList(node.thenBlock.statements, values);
           if (node.elseBlock) processList(node.elseBlock.statements, values);
           values.clear();
@@ -406,11 +403,7 @@ export class AstFixup {
               (node.iter && writesMemory(node.iter)) ||
               containsObservableEffect(node)
             ) invalidateMemory(values);
-            node.condition = this.substituteRegisters(
-              node.condition,
-              values,
-              arch,
-            );
+            node.condition = substitute(node.condition);
           }
           processList(node.body.statements);
           values.clear();
@@ -425,7 +418,7 @@ export class AstFixup {
 
         if (stmt.kind === AstKind.Switch) {
           const node = stmt as SwitchNode;
-          node.expr = this.substituteRegisters(node.expr, values, arch);
+          node.expr = substitute(node.expr);
           // A case can fall through after storing into memory another case
           // reads. Its saved register values must not become fresh loads.
           if (writesMemory(node) || containsObservableEffect(node)) {
@@ -460,7 +453,7 @@ export class AstFixup {
           values.clear();
           continue;
         }
-        this.substituteRegisters(stmt, values, arch);
+        substitute(stmt);
         if (writesMemory(stmt)) invalidateMemory(values);
         if (containsObservableEffect(stmt) || stmt.kind === AstKind.Goto) {
           values.clear();
@@ -815,10 +808,31 @@ export class AstFixup {
     node: AstNode,
     values: Map<string, ExprNode>,
     arch: ArchModel,
+    storedViews: ReadonlyMap<string, RegisterSlice>,
   ): AstNode {
     return rewriteExpressions(node, (expression) => {
       if (expression instanceof VarRefExpr) {
-        return values.get(expression.name) ?? expression;
+        const slice = storedViews.get(expression.name);
+        if (!slice) return values.get(expression.name) ?? expression;
+        const { container, shift, mask } = slice;
+        const range = expression.addrRange;
+        let word: ExprNode = new VarRefExpr(range, container);
+        if (shift) {
+          word = new BinaryExpr(
+            range,
+            BinaryOperator.Shr,
+            word,
+            new ConstExpr(range, Number(shift)),
+          );
+          const bits = arch.registerBitWidth(container);
+          if (bits <= 128) word.integer = integerSemantics(bits);
+        }
+        return new BinaryExpr(
+          range,
+          BinaryOperator.And,
+          word,
+          new ConstExpr(range, mask),
+        );
       }
       // Arguments were rewritten first. An unresolved selector can still have
       // known low bits. Keep the actual argument and the lookup number intact.

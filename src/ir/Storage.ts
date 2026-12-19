@@ -5,19 +5,26 @@ import { IRMemoryRef, IRRegister, memoryBitWidth } from "./IR.ts";
 // but a register used to form an address names a particular read of that cell.
 type Storage = IRRegister | IRMemoryRef;
 
-/** The complete update is (old & keep) | ((value & mask) << shift). */
-export function partialRegisterWrite(
+export interface RegisterSlice {
+  container: string;
+  mask: bigint;
+  shift: bigint;
+  keep: bigint;
+}
+
+/** Storage geometry only. Writers check for a defining write first, since
+ * a narrow read can share its location with a zero-extending write. */
+export function registerSlice(
   arch: ArchModel,
   name: string,
   container: string,
-): { keep: bigint; mask: bigint; shift: bigint } | undefined {
+): RegisterSlice | undefined {
   const offset = arch.registerBitOffset(name, container);
-  if (offset === undefined || arch.registerWriteDefines(name, container)) {
-    return;
-  }
-  const mask = (1n << BigInt(arch.registerBitWidth(name))) - 1n;
+  const width = arch.registerBitWidth(name);
+  if (offset === undefined || width >= arch.registerBitWidth(container)) return;
+  const mask = (1n << BigInt(width)) - 1n;
   const shift = BigInt(offset);
-  return { keep: ~(mask << shift), mask, shift };
+  return { container, keep: ~(mask << shift), mask, shift };
 }
 
 function sameCell(a: IRRegister, b: IRRegister, arch?: ArchModel): boolean {

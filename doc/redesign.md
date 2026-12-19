@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — FLOW-2f. Load a byte into a register, store that byte
-elsewhere and return the wider result. Both reads must use the same
-saved value. Start with a straight-line block before testing joins (§7).
+**Next up** — FLOW-2g. Apply the same liveness rule before and after
+register propagation. Check whether `Structurer` still needs its early
+width rewrite gated on the presence of `rax` (§7).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -478,10 +478,15 @@ Report production line changes separately from tests and documentation.
   - [x] **FLOW-2e** Keep loads and calls at the original partial write
     when only the wider result is observed. Start with
     `mov rax, rdi; mov ah, [rsi]; ret`. Test repeated reads and a store.
-  - [ ] **FLOW-2f** Derive narrow and wide reads from one saved result.
+  - [x] **FLOW-2f** Derive narrow and wide reads from one saved result.
     Test `mov rax, rdi; mov ah, [rsi]; mov [rdx], ah; ret` and its
     low-byte counterpart. Add a second incoming edge and a write on
     just one path before relaxing the single-view check.
+  - [ ] **FLOW-2g** Share the overwrite rule between continuation reads,
+    statement reduction and terminal store removal. Test shifted reads,
+    partial writes and zero extension without first renaming registers.
+    Remove the early architecture-specific width rewrite if the same
+    sign-extension examples still recompile correctly.
 - [ ] **REGION-1** Restrict `Structurer` to control-flow regions and AST
   construction. Remove repeated work in call and condition recovery,
   declaration merging, simplification and type propagation. Keep operations
@@ -1139,3 +1144,32 @@ Line counts show net changes relative to the preceding commit.
 | FLOW-2d | `488bb1d` | +2 | +6 | 83/83 |
 | FLOW-2e | `5d35dda` | +9 | +46 | 83/83 |
 | **Total** | `89f5e2f` | **+33** | **+290** | **82/83** |
+
+### FLOW-2f · Read the saved register at each width
+
+A byte load followed by a byte store and a wide return exposed two
+failures. The low-byte sequence read memory twice and returned only
+the byte. The shifted sequence returned the original word. Skipping
+the load on one path could also leave the stored byte uninitialized.
+
+The [register slice](../src/ir/Storage.ts) gives both readers and
+writers the mask and bit position. Only writers need the profile's
+zero-extension rule. When [AST propagation](../src/structurer/AstFixup.ts)
+keeps a wider assignment, narrow uses extract their bits from that
+register at the read site. The storage relationship survives a join.
+The branch's computed value still expires there.
+
+The [tests](../test/prologue-filter-test.ts) exercise both offsets
+with renamed registers and a one-sided branch. Rebuilt C from four
+x86-64 examples passed 1,310,720 checks at `-O0` and `-O2` with
+undefined-behavior checks enabled. They compare the returned word and
+stored byte, including overlapping pointers and a skipped null load.
+
+Running the two cleanup routines directly on `whole = input`, a byte
+write and `return whole` still drops the first assignment for a low byte
+or the second for a shifted byte. FLOW-2g tracks these earlier decisions.
+
+The build, focused type checks, 249 unit files, runtime checks, 60 round
+trips (336 executions), 232 integration specs and 11 native parity checks
+passed. All 83 sampled outputs matched `eef4bd5`. This stage added 21 net
+production lines and 50 test lines.
