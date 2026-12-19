@@ -1892,7 +1892,7 @@ export class CallSiteAnalyzer {
     const recovery = this.ctx.callArgRecovery;
     const slots = new OutgoingStackSlots(
       recovery.archModel(),
-      recovery.partialStackStores,
+      recovery.retainedStackEffects,
     );
     const block = this.ctx.instructionBlocks?.get(
       this.ctx.currentInsts[callIdx]?.addr,
@@ -2796,7 +2796,7 @@ export class CallSiteAnalyzer {
       const prev = this.ctx.currentInsts[j];
       if (
         instructionHasStateBarrier(prev) ||
-        this.ctx.callArgRecovery.partialStackStores.has(prev.addr)
+        this.ctx.callArgRecovery.retainedStackEffects.has(prev.addr)
       ) break;
       if (
         hasDynamicStackStore(

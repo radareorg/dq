@@ -65,8 +65,8 @@ export class CallArgRecovery {
   private r2?: Radare2Interface;
   private arch: ArchModel;
   private loggedArchDiagnostics = false;
-  /** Outgoing writes that cannot be represented by one complete argument. */
-  readonly partialStackStores = new Set<number>();
+  /** Stack writes and adjustments still observed after argument or constant recovery. */
+  readonly retainedStackEffects = new Set<number>();
 
   constructor(r2?: Radare2Interface, arch = ArchModel.fromRadare2(r2)) {
     this.r2 = r2;
@@ -167,7 +167,7 @@ export class CallArgRecovery {
   ): { args: ExprNode[]; consumedAddrs: number[] } {
     const { insts, callIdx } = scan;
     const stores = new Map<number, { mapped: ExprNode; addr: number }>();
-    const slots = new OutgoingStackSlots(this.arch, this.partialStackStores);
+    const slots = new OutgoingStackSlots(this.arch, this.retainedStackEffects);
 
     for (let k = callIdx - 1; k >= Math.max(0, callIdx - 100); k--) {
       try {

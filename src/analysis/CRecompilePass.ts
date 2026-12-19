@@ -2,7 +2,6 @@ import {
   type AddrRange,
   AssignmentNode,
   BinaryExpr,
-  BlockNode,
   ConstExpr,
   type ExprNode,
   VariableDeclNode,
@@ -11,16 +10,29 @@ import {
 import {
   AssignExpression,
   ConstantExpression,
+  hasFixedBaseOffset,
   instructionExprs,
-  instructionHasStateBarrier,
   type IRBasicBlock,
+  IRConstant,
   type IRExpression,
   type IRInstruction,
-  IRRegister,
+  IRMemoryRef,
+  IROpcode,
+  type IRRegister,
   MemoryExpression,
   RegisterExpression,
   TypeInfo,
+  walkIRExpression,
 } from "../ir/IR.ts";
+import type { ArchModel } from "../arch/ArchUtils.ts";
+import { constantAdjustment, exactInteger } from "../ir/ConstantFolding.ts";
+import {
+  mayAlias,
+  sameRegisterRead,
+  sameStorage,
+  storageBitWidth,
+  storageOverlaps,
+} from "../ir/Storage.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { BranchConditionFact } from "./ConditionRecovery.ts";
 import type { ExprMapper } from "../structurer/ExprMapper.ts";
@@ -33,41 +45,159 @@ export class CRecompilePass {
   readonly stackObjects = new Map<IRExpression, ExprNode>();
   readonly declarations: VariableDeclNode[] = [];
   private readonly comparisons: BranchConditionFact[] = [];
-  private readonly replaced: IRInstruction[] = [];
+  private readonly replaced: Array<{
+    inst: IRInstruction;
+    expr?: IRExpression;
+    exprs?: IRExpression[];
+  }> = [];
 
-  /** GCC -Oz uses a push/pop pair for small 64-bit constants. The scratch
-   * slot has no intervening users or alternate entry within a basic block. */
-  private immediatePop(push: IRInstruction, pop: IRInstruction): void {
-    const dst = pop.operands[0];
+  constructor(
+    private readonly arch: ArchModel,
+    private readonly retainedStackEffects: Set<number>,
+  ) {}
+
+  // Statement overrides alone leave return and argument scans reading the
+  // lifter temporary whose definition was just suppressed.
+  private replace(inst: IRInstruction, effect?: AssignExpression): void {
+    this.replaced.push({ inst, expr: inst.expr, exprs: inst.exprs });
+    inst.expr = effect;
+    delete inst.exprs;
+    if (!effect) inst.sourceStatement = null;
+  }
+
+  /** One adjacent pair reserves a slot, transfers a constant and releases it.
+   * Offsets are relative to the stack pointer at each access. */
+  private stackConstant(block: IRBasicBlock, index: number): void {
+    const first = block.instructions[index - 1],
+      second = block.instructions[index];
+    if (first.endAddr !== second.addr || first.exprs?.length !== 2) return;
+    const before = first.exprs, after = second.exprs;
+    if (!after || after.length !== 2 && after.length !== 3) return;
+    for (const inst of [first, second]) {
+      if (
+        inst.sourceStatement !== undefined || inst.foldedInto !== undefined ||
+        inst.unlifted?.length || inst.setsFlags || inst.condCode ||
+        inst.isCall() || inst.isJump() || inst.isReturn() || inst.tailCall ||
+        inst.opcode === IROpcode.Cmov || inst.opcode === IROpcode.Trap
+      ) return;
+    }
+    const storeFirst = before[0] instanceof AssignExpression &&
+      before[0].dst instanceof MemoryExpression;
+    const [store, reserve] = storeFirst ? before : [before[1], before[0]];
+    const [load, release, copy] = after;
     if (
-      push.mnemonic !== "push" || push.endAddr !== pop.addr ||
-      !(dst instanceof IRRegister) || dst.size !== 64 || dst.name === "rsp" ||
-      push.sourceStatement || pop.sourceStatement ||
-      instructionHasStateBarrier(push) || instructionHasStateBarrier(pop) ||
-      push.unlifted?.length || pop.unlifted?.length
-    ) return;
-    const stores = instructionExprs(push), loads = instructionExprs(pop);
-    const store = stores[0], load = loads[0];
-    if (
-      stores.length !== 2 || loads.length !== 3 ||
       !(store instanceof AssignExpression) ||
       !(store.dst instanceof MemoryExpression) ||
-      !(store.src instanceof ConstantExpression) ||
+      !(store.src instanceof ConstantExpression) || !store.src.integer ||
       !(load instanceof AssignExpression) ||
       !(load.src instanceof MemoryExpression) ||
-      store.dst.memref.base?.name !== "rsp" || store.dst.memref.offset !== -8 ||
-      load.src.memref.base?.name !== "rsp" || load.src.memref.offset !== 0 ||
-      store.dst.memref.index || load.src.memref.index ||
-      store.dst.integer?.bits !== 64 || load.src.integer?.bits !== 64
+      !(load.dst instanceof RegisterExpression)
     ) return;
-    const range: AddrRange = [pop.addr, pop.endAddr];
-    push.sourceStatement = new BlockNode([push.addr, push.endAddr]);
-    pop.sourceStatement = new AssignmentNode(
-      range,
-      new VarRefExpr(range, dst.name, TypeInfo.integer(64)),
-      new ConstExpr(range, store.src.constant.value, TypeInfo.integer(64)),
+    const slot = store.dst.memref, read = load.src.memref;
+    const bits = storageBitWidth(slot);
+    if (
+      !bits || bits > 64 || bits !== storageBitWidth(read) ||
+      !hasFixedBaseOffset(slot) || !hasFixedBaseOffset(read) ||
+      slot.address.bits !== read.address.bits ||
+      slot.address.absolute !== undefined ||
+      read.address.absolute !== undefined ||
+      slot.hardwareRegister || read.hardwareRegister || slot.symbol ||
+      read.symbol ||
+      slot.offset !== (storeFirst ? -bits / 8 : 0) || read.offset !== 0
+    ) return;
+    const sp = slot.base, arch = this.arch;
+    const currentSP = (reg: IRRegister) => sameRegisterRead(sp, reg, arch);
+    const adjusts = (effect: IRExpression, bytes: number) => {
+      if (
+        !(effect instanceof AssignExpression) ||
+        !(effect.dst instanceof RegisterExpression) ||
+        !currentSP(effect.dst.register)
+      ) return false;
+      const step = constantAdjustment(effect.src);
+      return step?.offset === bytes &&
+        step.base instanceof RegisterExpression &&
+        currentSP(step.base.register);
+    };
+    if (
+      sp.temporary || sp.entry || sp.readAt !== undefined ||
+      !arch.isStackPointer(sp.name) ||
+      sp.size !== arch.stackSlotSize() * 8 || !currentSP(read.base) ||
+      !adjusts(reserve, -bits / 8) || !adjusts(release, bits / 8)
+    ) return;
+
+    // ESIL can sample the load before changing SP and commit it afterwards.
+    let result = load.dst;
+    if (copy) {
+      if (
+        !result.register.temporary || result.register.size < bits ||
+        !(copy instanceof AssignExpression) ||
+        !(copy.src instanceof RegisterExpression) ||
+        !sameRegisterRead(result.register, copy.src.register) ||
+        !(copy.dst instanceof RegisterExpression)
+      ) return;
+      result = copy.dst;
+    }
+    const dst = result.register;
+    if (
+      dst.temporary || dst.size !== bits ||
+      arch.registerBitWidth(dst.name) !== bits ||
+      !arch.isGeneralPurposeRegister(dst.name) ||
+      arch.isZeroRegister(dst.name) ||
+      storageOverlaps(dst, sp, arch)
+    ) return;
+    const value = exactInteger(store.src.constant.value);
+    if (value === undefined) return;
+    const released = Object.assign(new IRMemoryRef(), slot, {
+      offset: -bits / 8,
+    });
+    if (this.readAfterRelease(block, index, released)) {
+      this.retainedStackEffects.add(first.addr);
+      this.retainedStackEffects.add(second.addr);
+      return;
+    }
+    const raw = BigInt.asIntN(bits, value);
+    const literal = Number.isSafeInteger(Number(raw)) ? Number(raw) : raw;
+    const constant = new IRConstant(literal, bits, TypeInfo.integer(bits));
+    this.replace(first);
+    this.replace(
+      second,
+      new AssignExpression(result, new ConstantExpression(constant)),
     );
-    this.replaced.push(push, pop);
+  }
+
+  // A later load below the restored SP can still observe the store. Stop
+  // at a full overwrite or the next change of stack coordinates.
+  private readAfterRelease(
+    block: IRBasicBlock,
+    index: number,
+    slot: IRMemoryRef,
+  ): boolean {
+    const arch = this.arch;
+    for (let i = index + 1; i < block.instructions.length; i++) {
+      const inst = block.instructions[i];
+      if (inst.isCall()) break;
+      for (const effect of instructionExprs(inst)) {
+        const assign = effect instanceof AssignExpression ? effect : undefined;
+        let read = false;
+        walkIRExpression(assign?.src ?? effect, {
+          visitExpression(expr) {
+            if (
+              expr instanceof MemoryExpression &&
+              arch.isStackPointer(expr.memref.base?.name) &&
+              mayAlias(slot, expr.memref, arch)
+            ) read = true;
+          },
+        });
+        if (read) return true;
+        const dst = assign?.dst;
+        if (
+          dst instanceof RegisterExpression &&
+            arch.isStackPointer(dst.register.name) ||
+          dst instanceof MemoryExpression && sameStorage(slot, dst.memref, arch)
+        ) return false;
+      }
+    }
+    return false;
   }
 
   private capture(fact: BranchConditionFact): void {
@@ -91,7 +221,12 @@ export class CRecompilePass {
 
   /** Only previously unannotated instructions are eligible for capture. */
   restore(): void {
-    for (const inst of this.replaced) delete inst.sourceStatement;
+    for (const { inst, expr, exprs } of this.replaced) {
+      inst.expr = expr;
+      inst.exprs = exprs;
+      delete inst.sourceStatement;
+    }
+    this.replaced.length = 0;
     for (const { cmp, branch } of this.comparisons) {
       delete cmp.sourceStatement;
       delete branch.sourceCondition;
@@ -112,9 +247,8 @@ export class CRecompilePass {
       }
       for (const [index, inst] of block.instructions.entries()) {
         if (consumed.has(inst.addr)) continue;
-        if (inst.mnemonic === "pop" && index > 0) {
-          const prev = block.instructions[index - 1];
-          if (!consumed.has(prev.addr)) this.immediatePop(prev, inst);
+        if (index > 0 && !consumed.has(block.instructions[index - 1].addr)) {
+          this.stackConstant(block, index);
         }
         if (inst.isCall() || inst.tailCall) {
           // A byte copy can take a literal source despite its void* prototype.

@@ -75,7 +75,7 @@ export class PrologueEpilogueFilter {
   filter(
     stmts: AstNode[],
     returnsVoid = false,
-    partialStackStores?: ReadonlySet<number>,
+    retainedStackEffects?: ReadonlySet<number>,
   ): AstNode[] {
     const filtered: AstNode[] = [];
     this.returnsVoid = returnsVoid;
@@ -99,11 +99,15 @@ export class PrologueEpilogueFilter {
       if (s.kind === AstKind.Assignment) {
         const a = s as AssignmentNode;
 
+        // A live stack store and its pointer updates must stay together.
+        const retained = retainedStackEffects?.has(a.addrRange[0]);
+
         // Remove stack/frame pointer manipulations
         if (a.target instanceof VarRefExpr) {
           const name = (a.target as VarRefExpr).name;
           if (
             this.arch.isPrologueOrSpecialRegister(name) &&
+            !(retained && this.arch.isStackPointer(name)) &&
             !(hasSyscall && this.arch.isStackBase(name)) &&
             !(this.arch.usesStackArguments() &&
               this.arch.isReturnRegister(name)) &&
@@ -118,10 +122,7 @@ export class PrologueEpilogueFilter {
         // Remove stores to stack locals or lr/wzr saves
         const storeAddress = storeAddressExpression(a.target as ExprNode);
         if (storeAddress) {
-          if (
-            partialStackStores?.has(a.addrRange[0]) ||
-            containsObservableEffect(a.value)
-          ) {
+          if (retained || containsObservableEffect(a.value)) {
             filtered.push(s);
             continue;
           }

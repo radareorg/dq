@@ -2,9 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — RECOVER-3. Verify that the temporary store and load in
-`CRecompilePass` use the same bytes after accounting for stack pointer
-changes. Exercise narrower slots and reject unmatched adjustments.
+**Next up** — ABI-6. Give clients without a register profile explicit
+result storage. Check nested calls before removing the default result name.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -121,7 +120,7 @@ A had a custom calling convention. B had no explicit convention.
 | [CallSiteAnalyzer.ts](../src/analysis/CallSiteAnalyzer.ts) | Counted and CoreFoundation varargs still check `x0` | Use the callee's variadic ABI and verified argument locations |
 | [VoidReturn.ts](../src/semantics/VoidReturn.ts) | A guarded cleanup required `cbz x0` and a 64-bit load | RECOVER-1c shares the zero test and checks result slots, pointer width, the cleanup argument and the rejoin |
 | [AllocationWrapper.ts](../src/analysis/AllocationWrapper.ts) | Exact ARM64 instruction strings and byte lengths | RECOVER-2 verifies the target, argument transfer, restored frame and result storage |
-| [CRecompilePass.ts](../src/analysis/CRecompilePass.ts#L38) | `push`, `pop`, `rsp`, 8 bytes | Balanced temporary stack storage |
+| [CRecompilePass.ts](../src/analysis/CRecompilePass.ts) | `push`, `pop`, `rsp`, 8 bytes | RECOVER-3 verifies the stack adjustments, slot and transfer from lifted effects |
 | [TypePropagator.ts](../src/analysis/TypePropagator.ts) | Local ARM/x86 alias tables | [ABI-5](#abi-5--type-facts-and-result-storage) uses the resolved profile |
 | [PrologueEpilogueFilter.ts](../src/structurer/PrologueEpilogueFilter.ts) | Default return register is `x0` | [ABI-5](#abi-5--type-facts-and-result-storage) respects missing result roles. ABI-6 tracks clients without a profile |
 | [StackArguments.ts](../src/analysis/StackArguments.ts) | Four-byte words, maximum six arguments | [ABI-4](#abi-4--stack-argument-vectors) now uses the ABI layout |
@@ -487,6 +486,11 @@ Report production line changes separately from tests and documentation.
 - [ ] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
+  - [ ] **VALUE-2a** Replace the separate `push`/`pop` literal lookup in
+    `InstructionMapper`. The [syscall fixtures](../test/syscall-lifting-test.ts)
+    also supply abbreviated effects without pointer updates. Distinguish
+    sampling a value from proving that all stack effects can be removed.
+    Test conflicting operands, offsets and reload destinations.
 - [x] **RECOVER-1** Generalize `CheckedCallResult` and the pointer forwarding
   path in `CallSiteAnalyzer`. Compare normalized facts for ARM64, x86-64 and
   RISC-V. Test incompatible widths, wrong edges and intervening writes (§4).
@@ -511,7 +515,7 @@ Report production line changes separately from tests and documentation.
     copy, unit count, result storage, import and end of the wrapper.
   - [x] **RECOVER-2b** Verify the size spill and reload, frame bounds,
     saved registers and return path for `malloc` and `calloc`.
-- [ ] **RECOVER-3** Recover balanced temporary stack storage in
+- [x] **RECOVER-3** Recover balanced temporary stack storage in
   `CRecompilePass` from effects. Reject unmatched or aliased accesses (§2).
 - [ ] **ABI-6** Migrate clients that omit the register profile to explicit
   result roles or call storage. Preserve nested call folding and retire the
@@ -591,6 +595,10 @@ Report production line changes separately from tests and documentation.
   - [ ] **TYPES-1e** Type the stored `tfj` prototype and `getFunctionType`.
     Keep the distinction between declared and inferred types, argument
     locations and source types when converting to a callable signature.
+  - [ ] **TYPES-1f** Retire the remaining 12 explicit `any` uses in
+    `Structurer` and 15 in `PrologueEpilogueFilter`. Start with the return
+    type of `getFunctionVars` and the stack variable lookup. Keep source
+    field recovery and branch liveness covered separately.
 - [ ] **AST-1** Define a single clone contract and test which fields can share
   references between original and clone (§8).
 - [ ] **AST-2** Share traversal and serialization field definitions. Verify
@@ -2114,3 +2122,45 @@ All 83 sampled outputs matched `a2aacc0`, including `/bin/ls`.
 After `9831ee7` landed, the nine focused tests for wrapper recovery,
 register roles, operand decoding, ESIL, ARM32 and AMD microcode passed
 together.
+
+### RECOVER-3 · Prove a temporary stack transfer from its effects
+
+In C recompile mode, x86-64 bytes `6a2a58c3` produced `return esil_value_2_0;`.
+The old statement override emitted the assignment to the destination,
+but the return scan still read the suppressed load temporary.
+[CRecompilePass](../src/analysis/CRecompilePass.ts) now substitutes a
+single typed assignment while structuring. The existing `finally` restores
+both instructions and their original effect lists for the next render.
+
+Require adjacent instructions in one block. For a slot of N bytes, a store
+at SP−N before the decrement and a store at SP afterwards address the same
+bytes. Verify the decrement, the load at the new SP and the matching
+increment. Accept a direct load or a copy from the exact lifter temporary.
+Use the function's stack role and register overlap facts. Keep the low N
+bytes of the integer without rounding wide literals. Extra effects,
+conditional or incomplete lifts and alternate address calculations fail
+the match. This assumes ordered, unconditional effects. Revisit it when
+packet execution and thread participation are available from the lifter.
+
+A second example, `6a2a58488b4424f8c3`, reads the released slot again.
+Rejecting the fold alone still let frame cleanup discard the store. Share
+the set of retained stack effects with argument recovery and the prologue
+filter so both pointer updates survive too. The check covers explicit
+SP-relative reads in the same block until a call, another SP write or a
+complete overwrite. It assumes ordinary stack lifetimes beyond that point.
+It does not prove liveness through escaped pointers or successor blocks.
+
+The [tests](../test/c-recompile-test.ts) exercise renamed registers, two-,
+four- and eight-byte slots, signed truncation, repeated rendering and
+rejected matches. Eight generated C functions from 32- and 64-bit x86
+inputs compiled and returned the expected values. The default `/bin/ls`
+output matched `673ba58` byte for byte. The change adds 138 net production
+lines and 220 test lines. It introduces no explicit `any`. The 27 existing
+source occurrences in the touched files are tracked under TYPES-1f.
+
+`make test` passed the runtime checks and 60 round trips (336 executions).
+The main integration run passed 228 specs and skipped five Hermes cases.
+After the frame cleanup change, all 257 unit files, 65 focused integration
+specs including those five with local HBC plugins, 28 C round trips
+(168 executions), 11 native parity checks and CFabric plugin dispatch
+and reload passed. Both changed test files passed type checking.

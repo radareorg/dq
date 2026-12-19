@@ -191,7 +191,10 @@ function analyzer(
     callArgRecovery: recovery,
     exprMapper,
   });
-  recovery.recompile = new CRecompilePass();
+  recovery.recompile = new CRecompilePass(
+    recovery.archModel(),
+    recovery.retainedStackEffects,
+  );
   recovery.recompile.apply([block], new Set(), exprMapper, instructions);
   assert(
     "byte copies accept literal sources and retain writable destination symbols",

@@ -240,7 +240,10 @@ export class Structurer {
     }
     const recompile =
       outputLanguage === "c" && GlobalConfig.getBoolean("recompile")
-        ? new CRecompilePass()
+        ? new CRecompilePass(
+          this.arch,
+          this.callArgRecovery.retainedStackEffects,
+        )
         : undefined;
     this.callArgRecovery.recompile = recompile;
     try {
@@ -794,7 +797,7 @@ export class Structurer {
     let filtered = this.prologueFilter.filter(
       fnNode.body.statements,
       returnsVoid,
-      this.callArgRecovery.partialStackStores,
+      this.callArgRecovery.retainedStackEffects,
     );
     // Forward a parameter stashed in a callee-saved register (mov x19, x0)
     // into its uses before dead-code removal drops the now-unread copy.
