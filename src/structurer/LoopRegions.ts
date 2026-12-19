@@ -167,7 +167,11 @@ type Graph = Map<number, Region>;
 
 // Emit a DAG after cutting the back edges. The first common postdominator
 // belongs after the if, even when it is at a lower address than either arm.
-function emit(graph: Graph, entry: number): AstNode[] | undefined {
+function emit(
+  graph: Graph,
+  entry: number,
+  portable = false,
+): AstNode[] | undefined {
   const post = dagPostdominators(entry, (id) => graph.get(id)?.edges);
   if (!post) return;
   // Bound duplication when early returns split a shared tail.
@@ -181,8 +185,10 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
     if (depth > 64) return;
     const out: AstNode[] = [];
     while (id !== undefined && id !== stop) {
-      if (--budget < 0) return;
       const r = graph.get(id)!;
+      // Cutting back edges adds one shared continue sentinel. Each latch
+      // needs its own transfer, but none of them duplicates a basic block.
+      if (id !== -1 && --budget < 0) return;
       const body = cloneAst(r.body);
       // The loop exit sentinel may also be reached outside a switch.
       // Label only the copy whose break crosses a case boundary.
@@ -209,7 +215,8 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
           // direct edge to the common join still needs a break.
           const next = r.edges[i + 1];
           const target = graph.get(edge)!;
-          const fallsThrough = next !== undefined && edge !== join &&
+          const fallsThrough = !portable && next !== undefined &&
+            edge !== join &&
             next !== join && target.edges.length === 1 &&
             target.edges[0] === next;
           const arm = sequence(
@@ -234,7 +241,25 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
           (max, c) => Math.max(max, c.addrRange[1]),
           addr,
         );
-        out.push(new SwitchNode([addr, end], cloneAst(selector), cases));
+        const dispatch = new SwitchNode([addr, end], cloneAst(selector), cases);
+        out.push(dispatch);
+        // With no continuation, every path returns, retries or exits the
+        // loop. A renderer without labeled breaks can leave the switch
+        // first, then break the loop. Never skip a real continuation.
+        if (portable && join === undefined && !inCase) {
+          let exit = false;
+          for (const arm of cases) {
+            const last = arm.body.statements.at(-1);
+            if (
+              last instanceof BreakNode &&
+              last.loopLabel === "loop_" + entry.toString(16)
+            ) {
+              last.loopLabel = undefined;
+              exit = true;
+            }
+          }
+          if (exit) out.push(new BreakNode(dispatch.addrRange));
+        }
         id = join;
         continue;
       }
@@ -243,22 +268,33 @@ function emit(graph: Graph, entry: number): AstNode[] | undefined {
         continue;
       }
       const yes = sequence(r.edges[0], join, inCase, depth + 1);
+      if (!yes) return;
       const no = sequence(r.edges[1], join, inCase, depth + 1);
-      if (!yes || !no) return;
+      if (!no) return;
       const range = r.test.addrRange;
       const test = cloneAst(r.test);
       if (!yes.length) {
         out.push(
           new IfNode(range, negateExpression(test), new BlockNode(range, no)),
         );
-      } else {out.push(
+      } else if (
+        yes.at(-1) instanceof ContinueNode &&
+        no.some((n) => n instanceof IfNode) &&
+        !no.some((n) => n instanceof VariableDeclNode)
+      ) {
+        // A successful match retries the loop. Keep long chains of tests
+        // at one indentation level instead of nesting every failed match.
+        out.push(new IfNode(range, test, new BlockNode(range, yes)), ...no);
+      } else {
+        out.push(
           new IfNode(
             range,
             test,
             new BlockNode(range, yes),
             no.length ? new BlockNode(range, no) : undefined,
           ),
-        );}
+        );
+      }
       id = join;
     }
     return out;
@@ -287,7 +323,12 @@ function returnPath(
   }
 }
 
-function collapse(graph: Graph, header: number, members: Set<number>): boolean {
+function collapse(
+  graph: Graph,
+  header: number,
+  members: Set<number>,
+  portable: boolean,
+): boolean {
   const inner: Graph = new Map();
   const exits = new Set<number>();
   const latches: Region[] = [];
@@ -330,8 +371,9 @@ function collapse(graph: Graph, header: number, members: Set<number>): boolean {
       r.edges = r.edges.map((t) => t === header ? -1 : t);
     }
   }
-  const body = emit(inner, header);
+  const body = emit(inner, header, portable);
   if (!body) return false;
+  const label = "loop_" + header.toString(16);
   if (body.at(-1) instanceof ContinueNode) body.pop();
   const loop = new LoopNode(
     range,
@@ -341,8 +383,8 @@ function collapse(graph: Graph, header: number, members: Set<number>): boolean {
     undefined,
     new BlockNode(range, body),
   );
-  const label = "loop_" + header.toString(16);
   if (someAst(body, (n) => n instanceof BreakNode && n.loopLabel === label)) {
+    if (portable) return false;
     loop.loopLabel = label;
   }
   for (const id of members) graph.delete(id);
@@ -554,6 +596,7 @@ export function structureLoopRegions(
   switches: readonly SwitchFact[] = [],
   ctx?: SwitchSynthContext,
   decisions: readonly SwiftDecisionTree[] = [],
+  transfers?: "swift" | "portable",
 ): AstNode[] | undefined {
   if (blocks.size > 4096 || loops.length > 64) return;
   const graph: Graph = new Map();
@@ -621,7 +664,45 @@ export function structureLoopRegions(
   for (
     const [header, members] of [...groups].sort((a, b) => a[1].size - b[1].size)
   ) {
-    if (!collapse(graph, header, members)) return;
+    if (!collapse(graph, header, members, transfers === "portable")) return;
   }
-  return emit(graph, entry);
+  const structured = emit(graph, entry);
+  if (structured || !transfers || !groups.size) return structured;
+
+  // A tangled join outside a loop can exceed the tail duplication budget.
+  // Retain the proven loops and let the ordinary branch passes handle the
+  // remaining edges. Side exits copied into a loop may now be unreachable.
+  const live = new Set([entry]);
+  for (const id of live) {
+    const region = graph.get(id);
+    if (!region || region.dispatch) return;
+    for (const next of region.edges) live.add(next);
+  }
+  const layout = Array.from(blocks.keys(), (b) => b.addr).filter((addr) =>
+    live.has(addr)
+  );
+  if (layout[0] !== entry) return;
+  const result: AstNode[] = [];
+  for (const [index, id] of layout.entries()) {
+    const { body, edges, test } = graph.get(id)!;
+    result.push(...body);
+    if (test) {
+      const range = test.addrRange;
+      result.push(
+        new IfNode(
+          test.addrRange,
+          test,
+          new BlockNode(range, [
+            new GotoNode(range, edges[0]),
+          ]),
+        ),
+      );
+    }
+    const next = edges.at(-1);
+    if (next !== undefined && next !== layout[index + 1]) {
+      const at = test?.addrRange[0] ?? body.at(-1)?.addrRange[0] ?? id;
+      result.push(new GotoNode([at, at], next));
+    }
+  }
+  return result;
 }

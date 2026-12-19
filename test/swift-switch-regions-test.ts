@@ -497,8 +497,8 @@ for (const missing of [true, false]) {
   ) throw Error(code);
 }
 
-// A two-entry cycle has no natural loop header. Preserve its transfers
-// while recovering a complete table or sparse tree on either side.
+// A two-entry cycle has no natural loop header. Only dispatch the cycle,
+// keeping the recovered table or sparse tree on either side.
 for (const sparse of [false, true]) {
   for (const reverse of [false, true]) {
     const [left, right] = reverse ? [0x1170, 0x1160] : [0x1160, 0x1170];
@@ -522,7 +522,7 @@ for (const sparse of [false, true]) {
       block([call(0x1020, "beta")], 0x1150),
       block([call(0x1030, "gamma")], 0x1150),
     ];
-    const { code, diagnostics } = render([
+    const graph = [
       ...first,
       cond(0x1150, "x1", right, left),
       cond(left, "x2", right, 0x1180),
@@ -531,7 +531,22 @@ for (const sparse of [false, true]) {
       block([store(0x1190, "x19"), ret(0x1194)]),
       block([store(0x11a0, "x21"), ret(0x11a4)]),
       block([store(0x11b0, "x22"), ret(0x11b4)]),
-    ]);
+    ];
+    const structured = render(graph);
+    if (
+      structured.diagnostics.length || structured.code.includes("__reflow_") ||
+      !/switch x(19|21)[\s\S]*while \(flowState != 0\)[\s\S]*switch x22/.test(
+        structured.code,
+      ) ||
+      structured.code.match(/switch /g)?.length !== 2 ||
+      !["x1", "x2", "x19"].every((reg) =>
+        structured.code.includes(reg + " == 0") ||
+        structured.code.includes(reg + " != 0")
+      )
+    ) throw Error(structured.code);
+    GlobalConfig.set("gotos", true);
+    const { code, diagnostics } = render(graph);
+    GlobalConfig.set("gotos", "auto");
     if (
       code.match(/switch /g)?.length !== 2 ||
       code.includes("__reflow_control_indirect_jump") ||
@@ -563,7 +578,7 @@ for (const sparse of [false, true]) {
 }
 
 {
-  const { code, diagnostics } = render([
+  const graph = [
     block(
       [op(0x1000, "cjmp", "cbz x19, 0x1050", "x19,!,?{,0x1050,pc,:=,}")],
       0x1050,
@@ -573,7 +588,8 @@ for (const sparse of [false, true]) {
     block([call(0x1010, "alpha")], 0x1000),
     block([call(0x1030, "beta")], 0x1000),
     block([call(0x1050, "finish"), ret(0x1054)]),
-  ]);
+  ];
+  const { code, diagnostics } = render(graph);
   expectBody(
     code,
     diagnostics,
@@ -589,4 +605,32 @@ for (const sparse of [false, true]) {
     return
   `,
   );
+  // A plain switch break must also leave the enclosing option loop.
+  const js = render(graph, "js");
+  if (
+    js.diagnostics.length || !/switch \(x21\)/.test(js.code) ||
+    /flowState|goto |__reflow/.test(js.code)
+  ) throw Error(js.code);
+  const run = new Function(
+    "x19",
+    "x21",
+    `
+    const calls = [];
+    let remaining = 2;
+    function check() {
+      if (--remaining < 0) throw Error("switch failed to exit the loop");
+      return true;
+    }
+    function alpha() { calls.push("alpha"); x19 = 0; }
+    function beta() { calls.push("beta"); x19 = 0; }
+    function finish() { calls.push("finish"); }
+    ${js.code.replace("while (", "while (check() && ")}
+    probe();
+    return calls.join(" ");
+  `,
+  );
+  if (
+    run(0, 0) !== "finish" || run(1, 0) !== "alpha finish" ||
+    run(1, 1) !== "finish" || run(1, 2) !== "beta finish"
+  ) throw Error(js.code);
 }

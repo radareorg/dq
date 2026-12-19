@@ -208,6 +208,7 @@ pdqe.recompile=true  # prepare C, C++, Swift or Go for recompilation (default of
 pdqe.casts=true      # show scalar casts in C output (default off)
 pdqe.deadcode=false  # preserve dead stores and counters
 pdqe.elide.arc=false # preserve ARC and exclusivity calls
+pdqe.gotos=auto      # structure remaining jumps according to the renderer
 pdqe.inline.gotos=1  # inline goto tails containing at most one statement
 pdqe.inline=true     # expand calls to functions marked with afia+ inline
 pdqe.lift.callables=false # keep native code/context call ABI arguments
@@ -231,8 +232,17 @@ C, C++ and Objective-C; other source renderers only expand callees with a single
 final return. Exception regions are not expanded.
 
 Available keys include `debug`, `lang`, `color`, `includes`, `recompile`, `casts`, `passes`,
-`humanize`, `deadcode`, `elide.arc`, `inline`, `inline.gotos`, `lift.callables`,
+`humanize`, `deadcode`, `elide.arc`, `inline`, `gotos`, `inline.gotos`, `lift.callables`,
 `analysis.reachingdefs`, `analysis.loops`, `export`, and `output.format`.
+
+`pdqe.gotos=auto` eliminates local jumps for Swift, Python, JavaScript, Java,
+Kotlin, Dart, Rust and Vala. Other renderers keep their usual output. Set
+`pdqe.gotos=false` to request the same pass for any renderer, including C.
+Set `pdqe.gotos=true` to inspect the jumps left by normal structuring.
+The pass prefers conditions, loops and scoped exits. More complex regions can
+use a local `flowState` variable. Unknown destinations and transfers that
+cannot safely be rewritten stay visible.
+
 `inline.gotos` is the maximum number of simple statements duplicated from a goto
 destination ending in `return` (default 5; use 0 to disable). Hermes uses a
 default of 16 because one JavaScript expression typically expands to several

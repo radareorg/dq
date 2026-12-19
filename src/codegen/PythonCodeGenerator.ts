@@ -6,7 +6,7 @@ import {
   withBitwiseHexLiterals,
 } from "./codegen.ts";
 import { formatHintedInteger } from "../ir/IntegerFormat.ts";
-import { walkAst } from "../ast/AstTraversal.ts";
+import { someAst, statementTerminates, walkAst } from "../ast/AstTraversal.ts";
 import {
   functionAttributeNotes,
   variadicParameterName,
@@ -164,6 +164,8 @@ export class PythonCodeGenerator implements CodeGenerator {
 
   private generateSwitch(node: SwitchNode, indentLevel: number): string {
     this.reserveNames(node);
+    const simple = this.independentCases(node, indentLevel);
+    if (simple !== undefined) return simple;
     const pad = " ".repeat(indentLevel * this.indent);
     const value = this.temporary("value");
     const index = this.temporary("index");
@@ -197,6 +199,63 @@ export class PythonCodeGenerator implements CodeGenerator {
       });
       return out.replace(/\n$/, "");
     });
+  }
+
+  // An if/elif chain needs no switch index or break flag when only empty
+  // labels fall through. A continue still belongs to the enclosing loop.
+  private independentCases(
+    node: SwitchNode,
+    level: number,
+  ): string | undefined {
+    const arms: { labels: (string | number)[]; body: BlockNode }[] = [];
+    let labels: (string | number)[] = [];
+    for (const item of node.cases) {
+      labels.push(item.label);
+      const body = item.body.statements.slice();
+      const tail = body.at(-1);
+      if (!tail) continue;
+      if (tail.kind === AstKind.Break) body.pop();
+      else if (tail.kind !== AstKind.Continue && !statementTerminates(tail)) {
+        return;
+      }
+      if (
+        someAst(
+          body,
+          (n) => n.kind === AstKind.Break || n.kind === AstKind.Goto,
+        )
+      ) return;
+      arms.push({ labels, body: new BlockNode(item.addrRange, body) });
+      labels = [];
+    }
+    if (
+      labels.length || !arms.length ||
+      arms.some((arm, i) =>
+        arm.labels.includes("default") && (i === 0 || i !== arms.length - 1)
+      )
+    ) return;
+    let value = "switch_value";
+    while (this.names.has(value)) value = "switch_value_" + this.nextTemp++;
+    this.names.add(value);
+    const pad = " ".repeat(level * this.indent);
+    let out = `${pad}${value} = ${
+      this.generateExpression(node.expr as ExprNode, level)
+    }\n`;
+    for (const [i, arm] of arms.entries()) {
+      if (arm.labels.includes("default")) {
+        if (!arm.body.statements.length) continue;
+        out += pad + "else:\n";
+      } else {
+        const keys = arm.labels.map((key) =>
+          this.generateExpression(new ConstExpr(arm.body.addrRange, key), level)
+        );
+        const test = keys.length === 1
+          ? "== " + keys[0]
+          : "in (" + keys.join(", ") + ")";
+        out += `${pad}${i ? "elif" : "if"} ${value} ${test}:\n`;
+      }
+      out += this.generateBlock(arm.body, level + 1);
+    }
+    return out.trimEnd();
   }
 
   public generateStatement(node: AstNode, indentLevel: number): string {

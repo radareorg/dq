@@ -306,6 +306,9 @@ export function pdq(arg: string): boolean {
           "pdqe.inline=true : expand calls marked with afia+ inline (default off)",
         );
         r2.log(
+          "pdqe.gotos=auto : keep residual jumps for languages with goto (true to keep, false to structure)",
+        );
+        r2.log(
           "Keys: debug=[debug|info|warn|error], lang=[C|cpp|objc|python|swift|rust|go|dart|java|kotlin|js|csharp|vala|json|sexp], humanize=[true|false] (symbol cleanup; default on for cpp/swift/rust/go/dart/java/kotlin/js/csharp/vala), vala.gir=path, vala.vapi=path (matching native/source method bindings), dart.smi=[true|false] (decode tagged small integers; default on), deadcode=[true|false] (dead-store/counter elimination; default on), elide.arc=[true|false] (drop ARC/exclusivity calls; default on), trycatch=[true|false] (use exception-region facts to synthesize try/catch; default on), syscalls=[true|false] (recover inline syscalls into named calls; default on), inline.gotos=N (maximum return-tail statements duplicated at gotos; 0 disables), passes=ConstProp,MemLift,DCE,...",
         );
         break;

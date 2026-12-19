@@ -546,12 +546,66 @@ Report production line changes separately from tests and documentation.
 - [ ] **LANG-2** Give language recovery explicit extension points. Extract
   Swift orchestration and runtime cleanup from generic stages and move
   Kotlin semantic recovery ahead of rendering (§§1, 7–8).
+- [x] **LANG-3** Eliminate resolved local jumps before rendering. Keep the
+  option loop in `/bin/ls` and test both structured output and explicit
+  transfers (§7).
 
 The original 15–25% estimate for reducing core analysis and structuring code
 depends on how many duplicate implementations can be removed. Track deleted
 implementations and feature coverage together.
 
 ## 10. Decision log
+
+### LANG-3 · Eliminate local jumps before rendering
+
+On Darwin arm64, Swift output for `/bin/ls` main had 81 `__reflow_label`
+and 95 `__reflow_branch` calls. Many option cases jump back to the same
+header. [Loop recovery](../src/structurer/LoopRegions.ts) charged each
+synthetic `continue` against its limit on copied basic blocks. Even when
+the loop fit, expanding shared paths after the loop exceeded that limit
+and discarded the recovered switch. Count real blocks, keep the proven
+loop, and leave the remaining edges for the usual branch passes.
+
+[Renderer selection](../src/codegen/Renderers.ts) chooses the policy once
+per function. With `pdqe.gotos=auto`, Swift, JavaScript, Java, Dart and Rust
+can use named scopes. Python, Kotlin and Vala use ordinary conditions and
+loops. Other renderers, including the structural exports, keep their existing
+behavior. `false` requests elimination everywhere and `true` disables the
+final pass. Both settings leave earlier return-tail inlining under the
+independent `pdqe.inline.gotos` limit.
+
+[Goto elimination](../src/structurer/GotoElimination.ts) runs after language
+recovery and before the render hook and diagnostics. This keeps transfer
+targets and source addresses available to every renderer.
+
+1. Fold jumps to the next statement or a common continuation into ordinary
+   branches. For overlapping forward skips, Swift can leave a labeled
+   `do` block with `break`. Move escaping declarations outside the block
+   and evaluate each initializer on its original path.
+2. Recover simple back edges as loops. For a cycle with multiple entries
+   or a jump into another arm, assign a local state to each continuation
+   in the affected region. Forward-only transitions need one sequence of
+   tests. Backward transitions repeat it until the state reaches zero.
+3. Keep ambiguous labels, indirect targets and missing destinations
+   visible. Decline a dispatch that would cross an exception handler or
+   require recreating a pattern binding.
+
+Copying a short path ending in `return` already works within the inlining
+limit. Increasing it for the option parser duplicates large shared tails.
+Swift `defer` would also run on other exits from its scope and could move
+effects past a return expression. Reserve it for proven cleanup paths.
+
+The [system test](../test/bin/system/bin-ls-swift.yaml) checks one option
+loop, one `getopt_long` call and a switch without helper calls or a state
+variable. [Execution tests](../test/goto-elimination-test.ts) check call
+order across both entries of a cycle, overlapping skips, switch fallthrough
+and loop steps. [Switch tests](../test/swift-switch-regions-test.ts) keep
+the switches on either side of a cycle outside its dispatch.
+
+On the same binary all eight automatic backends emitted one option loop
+and no `__reflow_` helpers. C retained 64 gotos by default and none with
+`pdqe.gotos=false`. This stage added 701 net production lines and 404
+test lines.
 
 ### ABI-1 · Isolate function roles during lifting
 

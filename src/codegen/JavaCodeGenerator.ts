@@ -16,6 +16,7 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   ConstExpr,
   ExprNode,
@@ -225,8 +226,16 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
           : "";
         return `${pad}return${expr};`;
       }
-      case AstKind.Break:
-        return `${pad}break;`;
+      case AstKind.Block: {
+        const block = node as BlockNode;
+        const label = block.breakLabel ? block.breakLabel + ": " : "";
+        const body = this.generateBlock(block, indentLevel + 1);
+        return `${pad}${label}{\n${body}${pad}}`;
+      }
+      case AstKind.Break: {
+        const label = (node as BreakNode).loopLabel;
+        return `${pad}break${label ? " " + label : ""};`;
+      }
       case AstKind.Continue:
         return `${pad}continue;`;
       case AstKind.Label: {

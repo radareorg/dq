@@ -89,6 +89,18 @@ assert(
 );
 const fixtures = [simple];
 fixtures.push(fn(
+  "aliases",
+  block(
+    switchOn(
+      ref("x"),
+      caseOf(1),
+      caseOf(2, ret(ref("switch_value"))),
+      caseOf("default", ret(constant(0))),
+    ),
+  ),
+  ["x", "switch_value"],
+));
+fixtures.push(fn(
   "fallthrough",
   block(
     switchOn(
@@ -281,8 +293,9 @@ assert(
   code.split("choose(x)").length - 1 === 2,
 );
 assert(
-  "switch break uses local control flag",
-  !generator.generateFunction(simple).includes("break"),
+  "independent cases use ordinary if/else without switch bookkeeping",
+  simpleCode.includes("if switch_value == 1:") &&
+    !/break|__reflow_/.test(simpleCode),
 );
 assert(
   "empty suites contain pass",
@@ -320,6 +333,7 @@ def bounded(value):
 def __reflow_switch_0_value(): return 1
 ${code}
 assert simple(1) == 10 and simple(9) == 20
+assert aliases(1,7) == aliases(2,7) == 7 and aliases(3,7) == 0
 for value, expected in [(0,[1,2,3]),(1,[1,2,3]),(3,[3]),(4,[4]),(9,[2,3])]:
     events.clear()
     assert fallthrough(value) == 99

@@ -8,6 +8,7 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   CastExpr,
   ConditionalExpr,
@@ -107,10 +108,13 @@ export class RustCodeGenerator implements CodeGenerator {
   generateStatement(node: AstNode, level: number): string {
     const pad = "    ".repeat(level);
     switch (node.kind) {
-      case AstKind.Block:
-        return `${pad}{\n${
-          this.generateBlock(node as BlockNode, level + 1)
+      case AstKind.Block: {
+        const block = node as BlockNode;
+        const label = block.breakLabel ? "'" + block.breakLabel + ": " : "";
+        return `${pad}${label}{\n${
+          this.generateBlock(block, level + 1)
         }${pad}}`;
+      }
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
         const initial = n.initializer
@@ -167,8 +171,10 @@ export class RustCodeGenerator implements CodeGenerator {
         return this.loop(node as LoopNode, level);
       case AstKind.Switch:
         return this.match(node as SwitchNode, level);
-      case AstKind.Break:
-        return `${pad}break${this.breakLabel ? ` '${this.breakLabel}` : ""};`;
+      case AstKind.Break: {
+        const label = (node as BreakNode).loopLabel ?? this.breakLabel;
+        return `${pad}break${label ? ` '${label}` : ""};`;
+      }
       case AstKind.Continue:
         return `${pad}${
           this.continueLabel ? `break '${this.continueLabel}` : "continue"
@@ -261,7 +267,8 @@ export class RustCodeGenerator implements CodeGenerator {
         while (j + 1 < n.cases.length && !this.terminates(statements.at(-1))) {
           statements.push(...n.cases[++j].body.statements);
         }
-        if (statements.at(-1)?.kind === AstKind.Break) statements.pop();
+        const last = statements.at(-1);
+        if (last instanceof BreakNode && !last.loopLabel) statements.pop();
         text += `${pad}    ${label} => {\n${
           this.generateBlock(
             new BlockNode(arm.addrRange, statements),

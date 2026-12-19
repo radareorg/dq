@@ -21,6 +21,7 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   CastExpr,
   ConditionalExpr,
@@ -177,9 +178,19 @@ export class DartCodeGenerator implements CodeGenerator {
           : "";
         return `${pad}return${expr};`;
       }
-      case AstKind.Break:
+      case AstKind.Block: {
         this.poolBaseRegs.clear();
-        return `${pad}break;`;
+        const block = node as BlockNode;
+        const label = block.breakLabel ? block.breakLabel + ": " : "";
+        const body = this.generateBlock(block, indentLevel + 1);
+        this.poolBaseRegs.clear();
+        return `${pad}${label}{\n${body}${pad}}`;
+      }
+      case AstKind.Break: {
+        this.poolBaseRegs.clear();
+        const label = (node as BreakNode).loopLabel;
+        return `${pad}break${label ? " " + label : ""};`;
+      }
       case AstKind.Continue:
         this.poolBaseRegs.clear();
         return `${pad}continue;`;
@@ -424,7 +435,7 @@ export class DartCodeGenerator implements CodeGenerator {
       // back to disassembly stays visible.
       if (
         this.decodeSmiConstants && this.rawIntDepth === 0 && n.value !== 0 &&
-        !this.rawConsts.has(n)
+        !n.integerFormat?.literal && !this.rawConsts.has(n)
       ) {
         const smi = decodeSmi(n.value);
         if (smi !== undefined && Math.abs(n.value) <= 0x40000000) {

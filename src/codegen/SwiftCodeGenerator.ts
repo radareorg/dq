@@ -1,8 +1,7 @@
 // src/codegen/SwiftCodeGenerator.ts
 // Swift backend: renders the high-level AST as Swift-flavored pseudocode.
-// Control flow maps well (repeat/while, switch without fallthrough, guard-
-// less breaks); pointers and gotos have no Swift spelling and render as
-// `.pointee` accesses and explicit branch intrinsics respectively.
+// Local transfers use loops, switches and labeled do blocks. Residual
+// unstructured jumps stay visible as explicit branch intrinsics.
 
 import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import {
@@ -354,7 +353,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
     for (const stmt of block.statements) {
       if (
         stmt instanceof IfNode || stmt instanceof LoopNode ||
-        stmt instanceof SwitchNode || stmt instanceof TryNode
+        stmt instanceof SwitchNode || stmt instanceof TryNode ||
+        stmt instanceof BlockNode
       ) {
         const writes = new Set<string>();
         walkAst(stmt, (n) => {
@@ -385,6 +385,13 @@ export class SwiftCodeGenerator implements CodeGenerator {
   public generateStatement(node: AstNode, indentLevel: number): string {
     const pad = " ".repeat(indentLevel * this.indentSize);
     switch (node.kind) {
+      case AstKind.Block: {
+        const block = node as BlockNode;
+        const label = block.breakLabel ? block.breakLabel + ": " : "";
+        return `${pad}${label}do {\n${
+          this.generateBlock(block, indentLevel + 1)
+        }${pad}}`;
+      }
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
         const type = swiftSourceType(n.typeDesc?.name);

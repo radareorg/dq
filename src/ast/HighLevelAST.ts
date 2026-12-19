@@ -201,6 +201,8 @@ export class FunctionNode extends AstNode {
 // -----------------------------------------------------------------------------
 export class BlockNode extends AstNode {
   readonly kind = AstKind.Block;
+  /** A named lexical scope that can be exited with a matching break. */
+  declare breakLabel?: string;
   constructor(
     addrRange: AddrRange,
     public statements: AstNode[] = [],
@@ -339,7 +341,7 @@ export class ThrowNode extends AstNode {
 
 export class BreakNode extends AstNode {
   readonly kind = AstKind.Break;
-  /** A case can leave its enclosing loop rather than just its switch. */
+  /** A break can leave an enclosing loop or named scope. */
   loopLabel?: string;
   toString(i = 0): string {
     return " ".repeat(i) +

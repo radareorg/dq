@@ -1,0 +1,17 @@
+# The option parser has many latches and a large join after its dispatch.
+binary: /bin/ls
+function: main
+lang: swift
+on: darwin-arm64
+skip-if-missing: true
+checks:
+  - count: { matches: '\bgetopt_long\s*\(', min: 1, max: 1 }
+  - count: { matches: '\bwhile\s+', min: 1, max: 1 }
+  - count: { matches: '\bcase\s+', min: 10 }
+  - has: "switch "
+  - has: "continue"
+  - has: "default:"
+  - has: "break loop_"
+  - lacks: "__reflow_"
+  - lacks: "unresolved control flow"
+  - lacks: "flowState"

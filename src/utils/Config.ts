@@ -42,6 +42,7 @@ export class Config {
     "lift.callables": true,
     "inline": false,
     "inline.gotos": 5,
+    "gotos": "auto",
     "export": true,
     "output.format": "plain", // plain|json|offset|chelpers
   };
@@ -82,6 +83,7 @@ export class Config {
     "syscalls": ["true", "false"],
     "lift.callables": ["true", "false"],
     "inline": ["true", "false"],
+    "gotos": ["auto", "true", "false"],
     "export": ["true", "false"],
     "output.format": ["plain", "json", "offset", "chelpers"],
   };

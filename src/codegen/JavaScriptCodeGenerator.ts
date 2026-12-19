@@ -10,6 +10,7 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   CastExpr,
   ConditionalExpr,
@@ -194,8 +195,16 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
         }
         return output;
       }
-      case AstKind.Break:
-        return `${pad}break;`;
+      case AstKind.Block: {
+        const block = node as BlockNode;
+        const label = block.breakLabel ? block.breakLabel + ": " : "";
+        const body = this.generateBlock(block, indentLevel + 1);
+        return `${pad}${label}{\n${body}${pad}}`;
+      }
+      case AstKind.Break: {
+        const label = (node as BreakNode).loopLabel;
+        return `${pad}break${label ? " " + label : ""};`;
+      }
       case AstKind.Continue:
         return `${pad}continue;`;
       case AstKind.Label: {

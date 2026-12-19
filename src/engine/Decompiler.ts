@@ -107,7 +107,12 @@ import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { OptimizationPass } from "../passes/OptimizationPass.ts";
 import type { CodeGenerator } from "../codegen/codegen.ts";
-import { createRenderer, normalizeLanguage } from "../codegen/Renderers.ts";
+import {
+  createRenderer,
+  gotoStrategy,
+  normalizeLanguage,
+} from "../codegen/Renderers.ts";
+import { eliminateGotos } from "../structurer/GotoElimination.ts";
 import { IRBuilder } from "../analysis/IRBuilder.ts";
 import type { ASTContext, PipelineHooks } from "./Hooks.ts";
 import { invokeHook } from "./Hooks.ts";
@@ -240,8 +245,10 @@ function transformFunction(
       unlifted.add(inst.addr);
     }
   }
+  const jumps = gotoStrategy(lang);
   const structurer = new Structurer(r2Client, {
     sourceLanguage: lang,
+    structureJumps: !!jumps,
     ...(lang === "swift"
       ? {
         multiRegisterReturn: {
@@ -558,6 +565,7 @@ function transformFunction(
   }
   const renderer = createRenderer(lang, r2Client, valaBindings);
   renderer.prepareFunction?.(astFn);
+  if (jumps) eliminateGotos(astFn, jumps === "scoped");
   if (hooks?.beforeRender) {
     invokeFreshHook(r2Client, hooks.beforeRender, context);
   }
@@ -569,7 +577,7 @@ function transformFunction(
   walkAst(astFn.body, (node) => {
     if (
       node instanceof GotoNode &&
-      (lang === "swift" || !irFn.basicBlocks.has(node.target))
+      (jumps || lang === "swift" || !irFn.basicBlocks.has(node.target))
     ) {
       unresolved.add(node.target);
     }

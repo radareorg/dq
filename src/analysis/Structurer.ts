@@ -134,6 +134,7 @@ export interface MultiRegisterReturnSemantics {
 export interface StructurerOptions {
   multiRegisterReturn?: MultiRegisterReturnSemantics;
   sourceLanguage?: string;
+  structureJumps?: boolean;
 }
 
 export class Structurer {
@@ -474,16 +475,22 @@ export class Structurer {
     // Keep case-local diamonds intact until their enclosing switch is
     // structured. The later AST pass can fold branch assignments safely.
     const decisions = swift ? swiftDecisionTrees(blocks, irf.addr) : [];
-    const swiftSwitches = swift &&
-      (functionFacts.switches.length > 0 || decisions.length > 0);
-    const ternaryDecls = swiftSwitches
+    // A dispatch loop can have a separate latch for each case. Recover
+    // them as one loop before a flat switch splits off the shared tails.
+    const structureJumps = this.options.structureJumps;
+    const hasSwitch = functionFacts.switches.length > 0;
+    const sharedHeader = structureJumps && hasSwitch && loops &&
+      new Set(loops.map((l) => l.header)).size < loops.length;
+    const regionSwitches = decisions.length > 0 ||
+      (swift && hasSwitch) || sharedHeader;
+    const ternaryDecls = regionSwitches
       ? []
       : this.ternarySynthesizer.synthesizeFromSlots(
         this.currentInsts,
         this.localVarMap,
         this.ternaryContext(functionFacts),
       );
-    const ternaryConsumedAddrs = swiftSwitches
+    const ternaryConsumedAddrs = regionSwitches
       ? new Set<number>()
       : this.ternarySynthesizer.consumedInstructionAddrs();
 
@@ -532,7 +539,7 @@ export class Structurer {
             (b.predecessors.size >= 3 && b.successors.size > 0) ||
             [...b.successors].some((s) => s.addr < b.addr)
           ));
-    const regionBlocks = swiftSwitches || (needsRegions &&
+    const regionBlocks = regionSwitches || (needsRegions &&
         GlobalConfig.getBoolean("analysis.loops") !== false &&
         !ternaryConsumedAddrs.size && !functionFacts.switches.length)
       ? new Map<IRBasicBlock, AstNode[]>()
@@ -543,7 +550,7 @@ export class Structurer {
       const bb = layout[blockIndex];
       if (swift || native) captureArmComparisons(bb, ternaryConsumedAddrs);
       const start = fnNode.body.statements.length;
-      if (swiftSwitches) offsets.push(start);
+      if (swift && regionSwitches) offsets.push(start);
       for (let i = 0; i < bb.instructions.length; i++) {
         const inst = bb.instructions[i];
         if (ternaryConsumedAddrs.has(inst.addr)) {
@@ -616,6 +623,7 @@ export class Structurer {
         functionFacts.switches,
         switchContext,
         decisions,
+        swift ? "swift" : structureJumps ? "portable" : undefined,
       );
     if (regions) {
       fnNode.body.statements = [
@@ -623,7 +631,7 @@ export class Structurer {
         ...regions,
       ];
     } else {
-      if (swiftSwitches && regionBlocks) {
+      if (swift && regionSwitches && regionBlocks) {
         const replacements = localSwitchRegions(
           irf.addr,
           regionBlocks,
