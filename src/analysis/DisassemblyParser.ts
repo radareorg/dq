@@ -99,6 +99,26 @@ export class DisassemblyParser {
       }
     }
 
+    // The comma-split display list separates a trailing [base, offset].
+    // Recover only a complete fixed address. Keep the display list intact.
+    if (
+      !useStructured && !opJson.esil && fallbackParts.operands.includes("[")
+    ) {
+      const slot = fallbackParts.operands.match(
+        /(?:^|,\s*)\[\s*([a-z]\w*)\s*,\s*#?(-?(?:0x[\da-f]+|\d+))\s*\]$/i,
+      );
+      if (slot) {
+        const offset = this.numericValue(slot[2]);
+        if (offset !== undefined && Number.isSafeInteger(offset)) {
+          const base = this.registerOperand(slot[1]);
+          inst.operands = [
+            ...displayOperands.slice(0, -2),
+            new IRMemoryRef(base, offset),
+          ];
+        }
+      }
+    }
+
     // Attach ESIL expression if present
     if (opJson.esil) {
       // Will be wired later by IRBuilder using EsilParser

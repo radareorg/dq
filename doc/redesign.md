@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — RECOVER-2b. Share the allocator and ABI checks with
-wrappers that spill the size. Check the stack slot and the restored
-frame before removing the remaining assembly string comparisons.
+**Next up** — RECOVER-3. Verify that the temporary store and load in
+`CRecompilePass` use the same bytes after accounting for stack pointer
+changes. Exercise narrower slots and reject unmatched adjustments.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -120,7 +120,7 @@ A had a custom calling convention. B had no explicit convention.
 | [CheckedCallResult.ts](../src/semantics/CheckedCallResult.ts) | Direct test of a result passed in the same slot | RECOVER-1a and RECOVER-1b verify the tested register view, flag producer and transfer to the first argument |
 | [CallSiteAnalyzer.ts](../src/analysis/CallSiteAnalyzer.ts) | Counted and CoreFoundation varargs still check `x0` | Use the callee's variadic ABI and verified argument locations |
 | [VoidReturn.ts](../src/semantics/VoidReturn.ts) | A guarded cleanup required `cbz x0` and a 64-bit load | RECOVER-1c shares the zero test and checks result slots, pointer width, the cleanup argument and the rejoin |
-| [AllocationWrapper.ts](../src/analysis/AllocationWrapper.ts) | The stack path still matches ARM64 text | RECOVER-2a verifies tail calls using actual instruction boundaries and ABI locations. RECOVER-2b covers spills |
+| [AllocationWrapper.ts](../src/analysis/AllocationWrapper.ts) | Exact ARM64 instruction strings and byte lengths | RECOVER-2 verifies the target, argument transfer, restored frame and result storage |
 | [CRecompilePass.ts](../src/analysis/CRecompilePass.ts#L38) | `push`, `pop`, `rsp`, 8 bytes | Balanced temporary stack storage |
 | [TypePropagator.ts](../src/analysis/TypePropagator.ts) | Local ARM/x86 alias tables | [ABI-5](#abi-5--type-facts-and-result-storage) uses the resolved profile |
 | [PrologueEpilogueFilter.ts](../src/structurer/PrologueEpilogueFilter.ts) | Default return register is `x0` | [ABI-5](#abi-5--type-facts-and-result-storage) respects missing result roles. ABI-6 tracks clients without a profile |
@@ -502,14 +502,14 @@ Report production line changes separately from tests and documentation.
   - [x] **RECOVER-1c** Check guarded loads in `VoidReturn` against the
     result and argument slots. Cover alternative exits, a live second
     result and a call that may return a value.
-- [ ] **RECOVER-2** Recognize allocation wrappers by verified allocator calls
+- [x] **RECOVER-2** Recognize allocation wrappers by verified allocator calls
   and argument forwarding. Move body recognition out of `Radare2Client` (§§1–2).
   Cover both ways the client obtains a body. An analyzed function has a
   known extent. A bounded probe of an unanalyzed symbol needs evidence
   of the wrapper's end. Keep explicit prototypes authoritative.
   - [x] **RECOVER-2a** Decode the tail jump to `calloc`. Check the size
     copy, unit count, result storage, import and end of the wrapper.
-  - [ ] **RECOVER-2b** Verify the size spill and reload, frame bounds,
+  - [x] **RECOVER-2b** Verify the size spill and reload, frame bounds,
     saved registers and return path for `malloc` and `calloc`.
 - [ ] **RECOVER-3** Recover balanced temporary stack storage in
   `CRecompilePass` from effects. Reject unmatched or aliased accesses (§2).
@@ -2078,3 +2078,39 @@ The test uses the typed client interface and narrows the borrow expression,
 removing two explicit uses of `any`. This adds 34 net test lines and
 changes no production code. The revised test passed on `28ff3eb` and
 `5cd6447`, independently of the wrapper changes.
+
+### RECOVER-2b · Prove size forwarding through a stack slot
+
+The [recognizer](../src/analysis/AllocationWrapper.ts) now checks the
+import, ABI slots and result once for both paths. A pair store can write
+two words in one instruction. A pair load may restore them in reverse
+order. Match each saved register to the bytes from which it is restored.
+The size must travel through its own pointer-width slot inside the frame.
+Check the frame pointer setup, balanced stack adjustments and all writes
+on the return path. Extra writes invalidate the match.
+
+Use the lifted effects when available. For input without ESIL, the
+[instruction adapter](../src/arch/Instructions.ts) handles plain moves,
+constant adjustments and fixed loads and stores. The parser preserves
+the display operands. Indexed addresses and writeback cannot pass for
+fixed slots. The profileless link-register fallback recognizes `x30`.
+An explicit register profile retains its own roles.
+
+The [tests](../test/allocation-wrapper-test.ts) include a renamed 32-bit
+frame with two-byte instructions and the original ARM64 text fixtures.
+Fresh ARM64 decoder output passed with ESIL and with only the decoded
+operands. The proof still covers a straight-line body of at most ten
+instructions, one imported allocator and a single size argument. The
+stack path requires a frame pointer and a saved link register.
+
+This added 131 net production lines and 97 test lines. Most of the
+extra code verifies the effects of the call and return or decodes the
+older input without ESIL. Reuse these checks before adding other wrapper
+patterns. All seven files passed type checks and lint with no explicit
+`any`. A full run on `798d8db` with these changes passed 253 unit files,
+233 integration specs, runtime checks, 60 round trips (336 executions),
+11 native parity checks and CFabric plugin dispatch and reload.
+All 83 sampled outputs matched `a2aacc0`, including `/bin/ls`.
+After `9831ee7` landed, the nine focused tests for wrapper recovery,
+register roles, operand decoding, ESIL, ARM32 and AMD microcode passed
+together.

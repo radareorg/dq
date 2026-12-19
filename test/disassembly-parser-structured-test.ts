@@ -15,6 +15,24 @@ function assert(name: string, ok: boolean): void {
 const parser = new DisassemblyParser();
 
 {
+  const load = (address: string) =>
+    parser.parseOp({ addr: 4, size: 4, opcode: "ldr x1, " + address });
+  const ref = load("[sp, #-0x10]").operands[1];
+  assert(
+    "preserve a signed displacement in a fixed slot",
+    ref instanceof IRMemoryRef && ref.base?.name === "sp" && ref.offset === -16,
+  );
+  for (
+    const address of ["[sp, x0]", "[sp, 8]!", "[sp], 8", "[sp, x0, lsl 3]"]
+  ) {
+    assert(
+      "reject non-fixed address " + address,
+      !(load(address).operands[1] instanceof IRMemoryRef),
+    );
+  }
+}
+
+{
   const raw = { addr: 0x800, size: 4, disasm: "lea rax, [rbp - 0x08]" };
   const text = parser.parseOp(raw);
   const [, ref] = text.operands;

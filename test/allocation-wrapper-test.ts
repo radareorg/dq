@@ -84,23 +84,98 @@ for (
   altered[at] = value;
   check(altered, "sym.imp.calloc", false);
 }
+check(
+  [
+    ...frame.slice(0, 3),
+    "str x0, [sp, 12]",
+    "ldr x1, [sp, 12]",
+    ...body.slice(5),
+  ],
+  "sym.imp.calloc",
+  false,
+);
 
 const renamed = ArchModel.fromRegisterProfile({
   alias_info: [
     { role_str: "SP", reg: "stack" },
+    { role_str: "BP", reg: "frame" },
+    { role_str: "LR", reg: "link" },
+    { role_str: "PC", reg: "next" },
     { role_str: "A0", reg: "count" },
     { role_str: "A1", reg: "bytes" },
     { role_str: "R0", reg: "result" },
   ],
-  reg_info: ["stack", "count", "bytes", "result", "input", "low"].map(
+  reg_info: [
+    "stack",
+    "count",
+    "bytes",
+    "result",
+    "input",
+    "low",
+    "frame",
+    "link",
+    "next",
+  ].map(
     (name, i) => ({
       name,
       size: name === "low" ? 16 : 32,
-      offset: [0, 32, 64, 96, 128, 64][i],
+      offset: [0, 32, 64, 96, 128, 64, 160, 192, 224][i],
       type_str: "gpr",
     }),
   ),
 });
+
+// Keep the frame proof independent of display text and instruction size.
+function spilled(): InstructionInfo[] {
+  const steps = [
+    "16,stack,-,stack,=",
+    "frame,8,stack,+,=[4],link,12,stack,+,=[4]",
+    "8,stack,+,frame,=",
+    "count,4,stack,+,=[4]",
+    "4,stack,+,[4],bytes,=",
+    "1,count,=",
+    "next,link,:=,0x4000,next,:=",
+    "12,stack,+,[4],link,=,8,stack,+,[4],frame,=",
+    "16,stack,+,stack,=",
+    "link,next,:=",
+  ];
+  return steps.map((esil, i) => ({
+    addr: 0x1000 + 2 * i,
+    size: 2,
+    esil,
+    ...(i === 6
+      ? {
+        type: "call",
+        jump: 0x4000,
+        fail: 0x100e,
+        opex: { operands: [{ type: "imm", value: 0x4000 }] },
+      }
+      : i === 9
+      ? { type: "ret" }
+      : {}),
+  }));
+}
+if (!wrapper(spilled(), renamed)) throw Error("renamed frame");
+for (
+  const [i, esil] of [
+    [0, "8,stack,-,stack,="],
+    [1, "frame,8,stack,+,=[4],link,8,stack,+,=[4]"],
+    [2, "4,stack,+,frame,="],
+    [3, "count,4,stack,+,=[2]"],
+    [4, "4,stack,+,[2],bytes,="],
+    [4, "4,stack,+,[4],bytes,=,0,stack,="],
+    [4, "stack,bytes,+,[4],bytes,="],
+    [6, "next,link,:=,0,count,=,0x4000,next,:="],
+    [6, "next,link,:=,0x4040,next,:="],
+    [7, "12,stack,+,[4],frame,=,8,stack,+,[4],link,="],
+    [8, "16,stack,+,stack,=,0,result,="],
+    [9, "result,next,:="],
+  ] as const
+) {
+  const ops = spilled();
+  ops[i].esil = esil;
+  if (wrapper(ops, renamed)) throw Error("unsafe frame " + esil);
+}
 function tail(): InstructionInfo[] {
   return [
     { addr: 0x1000, size: 3, type: "mov", esil: "count,bytes,=" },

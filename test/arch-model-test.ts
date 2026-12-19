@@ -368,6 +368,10 @@ assert(
   !vmProfile.usesStackArguments(),
 );
 assert(
+  "only the absent profile assumes x30 can be the link register",
+  fallback.isLinkRegister("x30") && !vmProfile.isLinkRegister("x30"),
+);
+assert(
   "a register VM with no R-register alias does not invent an r0 result",
   !vmProfile.isReturnRegister("r0") &&
     vmProfile.primaryReturnRegisterAliases().length === 0,

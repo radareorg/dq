@@ -767,7 +767,9 @@ export class ArchModel {
 
   isLinkRegister(name: string | undefined): boolean {
     if (!name) return false;
-    if (this.profile.linkRegs.size === 0) return LINK_REGS.has(name);
+    if (this.profile.linkRegs.size === 0) {
+      return LINK_REGS.has(name) || !this.profile.known && name === "x30";
+    }
     for (const reg of this.profile.linkRegs) {
       if (this.sameRegister(reg, name)) return true;
     }

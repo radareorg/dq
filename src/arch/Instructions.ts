@@ -11,6 +11,7 @@ import {
   ConditionalEffectExpression,
   ConditionalExpression,
   ConstantExpression,
+  hasFixedBaseOffset,
   instructionExprs,
   IRConstant,
   type IRExpression,
@@ -20,6 +21,8 @@ import {
   type IROperand,
   IRRegister,
   isPlainValue,
+  memoryBitWidth,
+  MemoryExpression,
   memoryReference,
   operandName,
   RegisterExpression,
@@ -383,17 +386,66 @@ export function isLeaMnemonic(mnemonic: string): boolean {
   return normalizeMnemonic(mnemonic) === "lea";
 }
 
-/** A plain move for decoders without ESIL. Assign also covers extensions,
- * loads and address formation, none of which prove a register copy. */
-export function moveOperands(inst: IRInstruction) {
-  const [dst, src] = inst.operands;
+/** Straight-line assignments for decoders without ESIL. Accept only
+ * unmodified moves, fixed displacements and non-updating slot accesses. */
+export function fixedAssignments(inst: IRInstruction): AssignExpression[] {
+  const [dst, src, amount] = inst.operands;
   if (
-    (inst.opType ?? inst.mnemonic) !== "mov" || inst.condCode ||
-    inst.operands.length !== 2 || !(dst instanceof IRRegister) ||
-    !(src instanceof IRRegister || src instanceof IRConstant) ||
+    inst.condCode || !(dst instanceof IRRegister) ||
     inst.opex?.operands?.some((operand) => operand.shift)
-  ) return;
-  return { dst, src };
+  ) return [];
+  const out = new RegisterExpression(dst);
+  if ((inst.opType ?? inst.mnemonic) === "mov" && inst.operands.length === 2) {
+    if (src instanceof IRRegister) {
+      return [new AssignExpression(out, new RegisterExpression(src))];
+    }
+    if (src instanceof IRConstant) {
+      return [new AssignExpression(out, new ConstantExpression(src))];
+    }
+  }
+  if (
+    (inst.opcode === IROpcode.Add || inst.opcode === IROpcode.Sub) &&
+    inst.operands.length === 3 && src instanceof IRRegister &&
+    amount instanceof IRConstant
+  ) {
+    return [
+      new AssignExpression(
+        out,
+        new BinaryOpExpression(
+          inst.opcode === IROpcode.Add
+            ? BinaryOperator.Add
+            : BinaryOperator.Sub,
+          new RegisterExpression(src),
+          new ConstantExpression(amount),
+        ),
+      ),
+    ];
+  }
+  const pair = inst.mnemonic === "stp" || inst.mnemonic === "ldp";
+  const store = inst.mnemonic === "stp" || inst.mnemonic === "str";
+  if (!store && inst.mnemonic !== "ldr" && inst.mnemonic !== "ldp") return [];
+  const ref = pair ? amount : src;
+  if (
+    !(ref instanceof IRMemoryRef) || !hasFixedBaseOffset(ref) ||
+    ref.size !== undefined && memoryBitWidth(ref) !== dst.size ||
+    inst.operands.length !== (pair ? 3 : 2) ||
+    pair && (!(src instanceof IRRegister) || src.size !== dst.size) ||
+    inst.disasm?.includes("!")
+  ) return [];
+  const access = (reg: IRRegister, offset: number) => {
+    const slot = new MemoryExpression(
+      new IRMemoryRef(ref.base, offset, undefined, 1, reg.size),
+    );
+    const value = new RegisterExpression(reg);
+    return store
+      ? new AssignExpression(slot, value)
+      : new AssignExpression(value, slot);
+  };
+  const effects = [access(dst, ref.offset)];
+  if (pair && src instanceof IRRegister) {
+    effects.push(access(src, ref.offset + dst.size / 8));
+  }
+  return effects;
 }
 
 /** A missing lift can still describe a unary update with a known amount. */
