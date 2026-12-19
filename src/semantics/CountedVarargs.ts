@@ -3,8 +3,11 @@ import type { FunctionCFG } from "../r2/RadareInterface.ts";
 // Clang can specialize a local variadic reduction and remove the named
 // argument entirely. Verify va_start at the incoming SP, the va_arg stride,
 // and the entire countdown before using its bound as the missing count.
-export function countedStackVarargs(cfg: FunctionCFG): number | undefined {
-  if (cfg.blocks.length !== 3) return;
+export function countedStackVarargs(
+  cfg: FunctionCFG,
+  slotBytes: number,
+): number | undefined {
+  if (slotBytes !== 8 || cfg.blocks.length !== 3) return;
   const [entry, loop, exit] = cfg.blocks;
   if (
     entry.ops.length !== 5 || loop.ops.length !== 7 || exit.ops.length !== 2 ||

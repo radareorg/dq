@@ -21,6 +21,7 @@ import {
   MemoryExpression,
   memoryReference,
   RegisterExpression,
+  storeFromOperands,
   storeReference,
   UnaryOpExpression,
   walkIRExpression,
@@ -633,10 +634,8 @@ export class CallSiteAnalyzer {
       (i) => i.addr === callInst.addr && i.endAddr === callInst.endAddr,
     );
     if (idx < 0) return this.emptyRecovery();
-    if (argRegNames[0] === "x0") {
-      const counted = this.recoverCountedVarargs(callInst, idx);
-      if (counted) return counted;
-    }
+    const counted = this.recoverCountedVarargs(callInst, idx);
+    if (counted) return counted;
     const params = this.ctx.callArgRecovery.callParameters(callInst);
     if (!messageInfo && params?.takesNoArguments) {
       return { args: [], confidence: "high", provenance: ["signature"] };
@@ -1452,25 +1451,14 @@ export class CallSiteAnalyzer {
     const info = target ? coreFoundationCallInfo(target) : undefined;
     if (!info?.variadic && !call.callSummary?.variadic) return;
     if (this.ctx.callArgRecovery.usesStackArguments(call)) return;
-    const onStack = call.callSummary?.variadicOnStack ??
-      this.ctx.r2?.variadicOnStack?.();
-    if (onStack) return info?.variadic ? info.argumentCount : arity;
+    if (this.variadicOnStack(call)) {
+      return info?.variadic ? info.argumentCount : arity;
+    }
   }
 
-  private appendVarargSpills(
-    callIdx: number,
-    recovered: RecoveredArgs,
-  ): boolean {
-    const spills = this.collectVarargSpills(callIdx);
-    if (!spills.length) return false;
-    const consumed = new Set(recovered.consumedAddrs);
-    for (const spill of spills) {
-      recovered.args.push(spill.arg);
-      if (spill.consumedAddr !== undefined) consumed.add(spill.consumedAddr);
-    }
-    recovered.provenance.push("stack-stores");
-    recovered.consumedAddrs = [...consumed];
-    return true;
+  private variadicOnStack(call: IRInstruction): boolean | undefined {
+    return call.callSummary?.variadicOnStack ??
+      this.ctx.r2?.variadicOnStack?.();
   }
 
   private chooseRecoveredArgs(
@@ -1852,9 +1840,10 @@ export class CallSiteAnalyzer {
    * control flow or another call so unrelated saves (e.g. prologue stp
    * pairs) are not misread as arguments.
    */
-  private collectVarargSpills(
+  private appendVarargSpills(
     callIdx: number,
-  ): Array<{ arg: ExprNode; consumedAddr?: number }> {
+    recovered: RecoveredArgs,
+  ): boolean {
     const found = new Map<number, { arg: ExprNode; consumedAddr?: number }>();
     const recovery = this.ctx.callArgRecovery;
     const slots = new OutgoingStackSlots(
@@ -1918,11 +1907,17 @@ export class CallSiteAnalyzer {
       }
     }
 
-    const run: Array<{ arg: ExprNode; consumedAddr?: number }> = [];
-    for (let off = 0; found.has(off); off += slots.stride) {
-      run.push(found.get(off)!);
+    if (!found.has(0)) return false;
+    const consumed = new Set(recovered.consumedAddrs);
+    for (let off = 0;; off += slots.stride) {
+      const spill = found.get(off);
+      if (!spill) break;
+      recovered.args.push(spill.arg);
+      if (spill.consumedAddr !== undefined) consumed.add(spill.consumedAddr);
     }
-    return run;
+    recovered.provenance.push("stack-stores");
+    recovered.consumedAddrs = [...consumed];
+    return true;
   }
 
   /** Follow copies at the spill, before the register is reused for another argument. */
@@ -1967,38 +1962,41 @@ export class CallSiteAnalyzer {
     const { r2, currentInsts } = this.ctx;
     const target = call.callTargetAddr;
     const summary = call.callSummary;
+    const previous = currentInsts[idx - 1];
     if (
-      !target || !summary || summary.address !== target || summary.variadic ||
-      summary.attributes.library || summary.doesNotReturn ||
-      call.conditionalCall ||
-      !/^(?:str|stp)$/.test(currentInsts[idx - 1]?.mnemonic ?? "") ||
+      !r2 || target === undefined || !summary || summary.address !== target ||
+      summary.variadic || summary.attributes.library || summary.doesNotReturn ||
+      call.conditionalCall || !previous ||
+      !(storeFromOperands(previous) || instructionExprs(previous).some(
+        (e) => e instanceof AssignExpression && memoryReference(e.dst),
+      )) ||
       !/^(?:c|cpp|c\+\+|cxx)$/i.test(GlobalConfig.getString("lang") || "C") ||
-      !/^(darwin|macos|ios)$/.test(r2?.getSyscallConvention?.().os ?? "")
+      !this.variadicOnStack(call)
     ) return;
-    const info = r2?.getFunctionAt?.(target);
-    if (!r2 || !info || info.size <= 0 || info.size > 128) return;
-    const spills = this.collectVarargSpills(idx);
-    if (spills.length < 2) return;
+    const info = r2.getFunctionAt?.(target);
+    if (!info || info.addr !== target || info.size <= 0 || info.size > 128) {
+      return;
+    }
+    const recovered: RecoveredArgs = {
+      args: [],
+      confidence: "medium",
+      provenance: [],
+    };
+    this.appendVarargSpills(idx, recovered);
+    if (
+      recovered.args.length < 2 ||
+      !recovered.consumedAddrs?.includes(previous.addr)
+    ) return;
     const prototype = r2.getFunctionType?.(summary.name);
     if (prototype && !prototype.reflowInferredSignature) return;
     try {
-      const count = countedStackVarargs(r2.getFunctionCFG(target));
-      if (count !== spills.length) return;
-      return {
-        args: [
-          new ConstExpr([call.addr, call.endAddr], count),
-          ...spills.map((s) => s.arg),
-        ],
-        confidence: "medium",
-        provenance: ["stack-stores"],
-        consumedAddrs: [
-          ...new Set(
-            spills.flatMap((s) =>
-              s.consumedAddr === undefined ? [] : [s.consumedAddr]
-            ),
-          ),
-        ],
-      };
+      const count = countedStackVarargs(
+        r2.getFunctionCFG(target),
+        this.ctx.callArgRecovery.archModel().stackSlotSize(),
+      );
+      if (count !== recovered.args.length) return;
+      recovered.args.unshift(new ConstExpr([call.addr, call.endAddr], count));
+      return recovered;
     } catch (error) {
       this.log.debug("Cannot check variadic loop: " + error);
     }

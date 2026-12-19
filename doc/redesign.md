@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-7b. Keep the counted reduction's instruction tests in
-its adapter and require evidence for its stack arguments.
+**Next up** — ABI-7c. Check the format-call fallback when the binary
+supplies the only placement evidence.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -588,9 +588,18 @@ Report production line changes separately from tests and documentation.
   - [x] **ABI-7a** Use the callee's evidence before
     dropping register arguments. Check stale register values and verify
     each consumed spill in [callsite tests](../test/callsite-analyzer-test.ts).
-  - [ ] **ABI-7b** Keep the store mnemonic check with the ARM64 reduction pattern
-    in [CountedVarargs](../src/semantics/CountedVarargs.ts). Require
-    evidence of both the calling convention and the reduction.
+  - [x] **ABI-7b** Use the actual outgoing stores at the call. Check
+    the ARM64 reduction in [CountedVarargs](../src/semantics/CountedVarargs.ts)
+    against the caller's slot width and count.
+  - [ ] **ABI-7c** Check format calls lacking a summary. Resolve the
+    format position once and keep a missing fixed argument distinct
+    from an unnamed stack argument.
+- [ ] **ABI-8** Derive integer and floating argument slots from the
+  callee ABI. Remove the `rdi` and `rcx` test in `passesVarargsInRegisters`
+  and the `xmm` names in generic format recovery. Compare mixed arguments
+  under SysV and Win64, including a previous call result. Reuse the
+  [printf parser](../src/semantics/Printf.ts) for width and precision
+  arguments. Keep scanf pointer arguments separate.
 
 ### P2 · Dataflow and representation
 
@@ -2502,3 +2511,19 @@ separate. A format string cannot override a known register convention.
 The [callsite tests](../test/callsite-analyzer-test.ts) exercise both
 override directions, unknown placement and a missing spill. The iOS
 BatteryLife fixture retained its fourth `CFStringAppendFormat` argument.
+
+### ABI-7b · Verify the stores feeding a counted call
+
+The caller already has typed stores. A check for `str` or `stp` missed
+operand-only stores and admitted unrelated writes. Require the previous
+store to contribute to the contiguous outgoing slots. Reuse ordinary
+spill recovery, including alias and block checks, and require a stack
+ABI before inspecting the callee. The ARM64 recognizer still proves the
+reduction and now checks its stride against the caller's slot width.
+
+The [test](../test/counted-varargs-test.ts) uses a renamed argument
+register, stores without mnemonics, an unrelated trailing store, a
+mismatched count and conflicting or missing ABI facts. Both plugins
+recovered the three arguments of `sum` in the Darwin fixture. With a
+reference variadic sum, the recovered caller matched the original for
+64 argument counts at each of `-O0`, `-O2` and `-O3` under UBSan.
