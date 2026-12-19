@@ -21,7 +21,11 @@ import type { FunctionNode } from "../ast/HighLevelAST.ts";
 import { generateLocatedFunction } from "./LineAddresses.ts";
 import type { Radare2Client } from "../r2/Radare2Client.ts";
 import type { ValaBindings } from "../semantics/ValaBindings.ts";
-import { GlobalConfig } from "../utils/Config.ts";
+import {
+  type AnalysisOptions,
+  analysisOptions,
+  GlobalConfig,
+} from "../utils/Config.ts";
 import { Logger } from "../utils/Logger.ts";
 import { functionAttributeNotes } from "./FunctionAttributes.ts";
 
@@ -47,7 +51,8 @@ export class SourceRenderer {
     locations = false,
   ): RenderedSource {
     const includes = this.includes ??
-      (generator.recompile || GlobalConfig.getBoolean("includes") === true);
+      (generator.recompile ||
+        (generator.includes ?? GlobalConfig.getBoolean("includes") === true));
     const source: RenderedSource = generator instanceof CCodeGenerator
       ? generator.renderFunction(fn, locations, includes, this.cSource)
       : locations
@@ -108,31 +113,33 @@ const RENDERERS: Record<
   (
     humanize: boolean,
     client: Radare2Client,
+    options: AnalysisOptions,
     bindings?: ValaBindings,
   ) => CodeGenerator
 > = {
-  c: (humanize, client) =>
+  c: (humanize, client, options) =>
     new CCodeGenerator(
       humanize,
-      GlobalConfig.getBoolean("recompile"),
+      options.recompile,
       client.getStructLayouts?.bind(client),
     ),
   objc: (humanize) => new ObjectiveCCodeGenerator(humanize),
   python: () => new PythonCodeGenerator(),
-  swift: (humanize, client) =>
+  swift: (humanize, client, options) =>
     new SwiftCodeGenerator(
       humanize,
-      GlobalConfig.getBoolean("recompile"),
+      options.recompile,
       client.getMangledName?.bind(client),
     ),
-  go: (humanize) =>
-    new GoCodeGenerator(humanize, GlobalConfig.getBoolean("recompile")),
+  go: (humanize, _client, options) =>
+    new GoCodeGenerator(humanize, options.recompile),
   rust: (humanize) => new RustCodeGenerator(humanize),
-  dart: (humanize, client) =>
+  dart: (humanize, client, options) =>
     new DartCodeGenerator(
       humanize,
       (off) => client.resolveDartPoolRef(off),
       (addr) => client.getDartFunctionSignature(addr),
+      options.dartSmi,
     ),
   java: (humanize, client) =>
     new JavaCodeGenerator(humanize, (addr) => client.getJavaMethodAt(addr)),
@@ -145,16 +152,16 @@ const RENDERERS: Record<
       (addr) => client.getCSharpMethodAt(addr),
       client.isDartSnapshot(),
     ),
-  cpp: (humanize, client) =>
+  cpp: (humanize, client, options) =>
     new CPlusPlusCodeGenerator(
       humanize,
       (addr, name) =>
         (addr !== undefined
           ? client.getCPlusPlusFunctionAt(addr)
           : undefined) ?? client.findCPlusPlusFunction(name),
-      GlobalConfig.getBoolean("recompile"),
+      options.recompile,
     ),
-  vala: (humanize, _client, bindings) =>
+  vala: (humanize, _client, _options, bindings) =>
     new ValaCodeGenerator(bindings, humanize),
   json: () => new JSONCodeGenerator(),
   sexp: () => new SExpressionCodeGenerator(),
@@ -164,9 +171,10 @@ export function createRenderer(
   language: string,
   client: Radare2Client,
   bindings?: ValaBindings,
+  options = analysisOptions(language),
 ): CodeGenerator {
   const lang = normalizeLanguage(language);
-  const humanize = GlobalConfig.getBoolean("humanize") ??
+  const humanize = options.humanize ??
     [
       "swift",
       "rust",
@@ -188,7 +196,9 @@ export function createRenderer(
       `Unknown language '${language}', falling back to C`,
     );
   }
-  const renderer = (create ?? RENDERERS.c)(humanize, client, bindings);
+  const renderer = (create ?? RENDERERS.c)(humanize, client, options, bindings);
+  renderer.includes = options.includes;
+  if (renderer instanceof CCodeGenerator) renderer.casts = options.casts;
   if (
     !["c", "cpp", "objc", "swift", "rust", "python", "json", "sexp"].includes(
       lang,

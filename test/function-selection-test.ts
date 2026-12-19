@@ -173,10 +173,12 @@ assert(
   ),
 );
 
+GlobalConfig.set("recompile", false);
 GlobalConfig.set("analysis.reachingdefs", true);
 GlobalConfig.set("trycatch", true);
 const before = [...engine.decompileMany([0x2000, 0x1000], {
   ir: () => {
+    GlobalConfig.set("recompile", true);
     GlobalConfig.set("analysis.reachingdefs", false);
     GlobalConfig.set("trycatch", false);
   },
@@ -190,4 +192,9 @@ const after = engine.decompileAt(0x2000);
 assert(
   "a fresh invocation observes new analysis and host options",
   after.snapshots.size === 0 && !commands.includes("iwj"),
+);
+assert(
+  "renderers use the same invocation as analysis",
+  before.every((result) => !result.renderer.recompile) &&
+    !!after.renderer.recompile,
 );

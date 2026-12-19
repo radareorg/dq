@@ -56,6 +56,8 @@ export interface RenderedSource {
 export interface CodeGenerator {
   /** This renderer is preparing source for a compiler. */
   readonly recompile?: boolean;
+  /** Default preamble policy, overridable for a single render. */
+  includes?: boolean;
   /** Recover language-specific AST semantics before final inspection/rendering. */
   prepareFunction?(fn: FunctionNode): void;
   /** Optional file directives for the function just rendered, without trailing newlines. */

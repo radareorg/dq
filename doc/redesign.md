@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — CONFIG-1b. Carry the same settings through renderer creation.
+**Next up** — LANG-2. Run Kotlin recovery as a language step before rendering.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -711,10 +711,10 @@ Report production line changes separately from tests and documentation.
   references between original and clone (§8).
 - [x] **AST-2** Share traversal and serialization field definitions. Verify
   switch `whereCondition` and `exhaustive` survive structured export (§8).
-- [ ] **CONFIG-1** Capture immutable options per invocation and pass relevant
+- [x] **CONFIG-1** Capture immutable options per invocation and pass relevant
   settings to each analysis. Test consecutive runs with different options (§8).
   - [x] **CONFIG-1a** Freeze analysis and host options across hooks and selected functions.
-  - [ ] **CONFIG-1b** Keep renderer construction consistent with the invocation.
+  - [x] **CONFIG-1b** Keep renderer construction consistent with the invocation.
 
 ### P3 · Language recovery and rendering
 
@@ -2847,3 +2847,12 @@ instruction recovery. Host exceptions, hardware and Dart selection follow
 the invocation. A hook changes analysis options in the first function
 of a pair. The pair retains its snapshots and a later invocation picks
 up the changes. Seven focused tests and the build pass.
+
+### CONFIG-1b · Keep rendering consistent with analysis
+
+Renderer factories receive the invocation's recompilation, humanization,
+cast, preamble and Dart constant choices. Direct generator APIs retain
+their existing defaults and an explicit stream option still wins.
+A hook changes recompilation mid-selection. Only the next invocation
+switches modes. The build, selection, renderer, casts, Dart and C
+recompilation tests pass. The analysis changes passed all 263 unit files.

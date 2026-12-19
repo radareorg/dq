@@ -114,8 +114,10 @@ export class CCodeGenerator implements CodeGenerator {
     () => this.showCasts(),
   );
 
+  declare casts?: boolean;
   protected showCasts(): boolean {
-    return this.recompile || GlobalConfig.getBoolean("casts") === true;
+    return this.recompile ||
+      (this.casts ?? GlobalConfig.getBoolean("casts") === true);
   }
   private storageTypes = new Map<string, TypeMetadata>();
   protected currentReturnType?: TypeMetadata;

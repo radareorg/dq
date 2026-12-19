@@ -572,7 +572,7 @@ function transformFunction(
       lang,
     ).apply(astFn);
   }
-  const renderer = createRenderer(lang, r2Client, valaBindings);
+  const renderer = createRenderer(lang, r2Client, valaBindings, options);
   renderer.prepareFunction?.(astFn);
   if (jumps) eliminateGotos(astFn, jumps === "scoped");
   if (hooks?.beforeRender) {

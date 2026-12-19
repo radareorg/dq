@@ -69,7 +69,6 @@ export class DartCodeGenerator implements CodeGenerator {
   /** True while rendering a function whose return type is bool. */
   private returnIsBool = false;
   /** Whether to decode Smi constants (pdqe.dart.smi, default on). */
-  private readonly decodeSmiConstants: boolean;
   /**
    * Depth counter: while > 0 we are inside an address computation or a shift
    * amount, where an integer constant is a byte offset / shift count rather
@@ -93,9 +92,9 @@ export class DartCodeGenerator implements CodeGenerator {
     private humanizeSymbols = true,
     private poolResolver?: PoolResolver,
     private sigResolver?: SignatureResolver,
-  ) {
-    this.decodeSmiConstants = GlobalConfig.getBoolean("dart.smi") !== false;
-  }
+    private readonly decodeSmiConstants =
+      GlobalConfig.getBoolean("dart.smi") !== false,
+  ) {}
 
   private symbolName(name: string): string {
     const humanized = this.humanizeSymbols ? humanizeSymbolName(name) : name;
