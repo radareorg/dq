@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LANG-2d. Group Swift recovery around structuring and type propagation.
+**Next up** — LANG-2e. Share runtime cleanup between Swift and Objective-C semantics.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -735,7 +735,7 @@ Report production line changes separately from tests and documentation.
   Swift orchestration and runtime cleanup from generic stages and move
   Kotlin semantic recovery ahead of rendering (§§1, 7–8).
   - [x] **LANG-2c** Prepare Kotlin slots and idioms before rendering.
-  - [ ] **LANG-2d** Group Swift passes by their pipeline dependencies.
+  - [x] **LANG-2d** Group Swift passes by their pipeline dependencies.
   - [x] **LANG-2b** Reject a final transfer that changes data or contradicts the summary.
   - [x] **LANG-2a** Move the register and branch checks in `recoverSwiftEqualityThunk`
     out of IRBuilder. Preserve the [witness and alias checks](../test/swift-equality-thunk-test.ts)
@@ -2867,3 +2867,12 @@ descriptor lookup interpretation, receiver and wide parameter slots and
 idiom recovery. Direct generators keep their lazy entry point. A new
 standalone preparation test, repeated rendering, Kotlin semantics, JVM
 rendering and the build pass.
+
+### LANG-2d · Separate Swift recovery from engine scheduling
+
+SwiftRecovery captures original IR evidence before structuring, recovers
+collections before the AST hook, then applies source layouts and control
+flow after typing. Swift owns the result-register and continuation rules.
+The engine keeps the same hook and diagnostic order. Removed three return
+type casts. Eleven focused tests, the build and all 14 Swift integrations
+pass.

@@ -28,10 +28,9 @@ import {
 } from "../semantics/CoreFoundation.ts";
 import { inferSwiftLiteralType } from "../semantics/SwiftTypes.ts";
 import {
-  combineSwiftSmallStringReturn,
-  swiftABIReturnWordCount,
-  swiftIndirectResultRegister,
-} from "../semantics/SwiftABI.ts";
+  prepareSwiftRecovery,
+  swiftStringReturn,
+} from "../semantics/SwiftRecovery.ts";
 import { isJNIType, jniPrototype, jniTypeInfo } from "../semantics/JNI.ts";
 import { recoverValaSemantics } from "../semantics/Vala.ts";
 import { applyGoBuiltin } from "../semantics/GoBuiltins.ts";
@@ -59,42 +58,6 @@ import { ConstPropPass } from "../passes/ConstPropPass.ts";
 import { MemoryLiftingPass } from "../passes/MemoryLiftingPass.ts";
 import { MemoryInitializationPass } from "../passes/MemoryInitializationPass.ts";
 import { StridedMemoryLoopPass } from "../passes/StridedMemoryLoopPass.ts";
-import {
-  recoverSwiftDirectParameter,
-  recoverSwiftOptionalResult,
-  recoverSwiftParameters,
-  reuseSwiftBranchCalls,
-} from "../semantics/SwiftValues.ts";
-import {
-  recoverSwiftInitializer,
-  recoverSwiftReceiver,
-} from "../semantics/SwiftLayout.ts";
-import { recoverSwiftBools } from "../semantics/SwiftBool.ts";
-import { recoverSwiftCollections } from "../semantics/SwiftCollections.ts";
-import { recoverSwiftObjCForwarder } from "../semantics/SwiftObjCForwarder.ts";
-import {
-  recoverSwiftSuperCall,
-  recoverSwiftVTableCall,
-} from "../semantics/SwiftVTable.ts";
-import { recoverSwiftSuperInitializer } from "../semantics/SwiftInterop.ts";
-import { recoverSwiftLiteralPrint } from "../semantics/SwiftPrint.ts";
-import { recoverSwiftIndirectResult } from "../semantics/SwiftIndirectResult.ts";
-import { swiftDirectValue } from "../semantics/SwiftDirect.ts";
-import { recoverSwiftDirectCalls } from "../semantics/SwiftDirectCalls.ts";
-import { recoverSwiftDirectResult } from "../semantics/SwiftDirectResults.ts";
-import { recoverSwiftGetterPairs } from "../semantics/SwiftGetters.ts";
-import {
-  recoverSwiftSlotGetter,
-  recoverSwiftWitnessGetter,
-} from "../semantics/SwiftWitnessGetter.ts";
-import { recoverSwiftEnums } from "../semantics/SwiftEnums.ts";
-import { recoverSwiftEnumSwitch } from "../semantics/SwiftEnumSwitch.ts";
-import { recoverSwiftErrors } from "../semantics/SwiftErrors.ts";
-import { recoverSwiftAsyncReturn } from "../semantics/SwiftAsync.ts";
-import { recoverSwiftPayloadSwitch } from "../semantics/SwiftPayloadSwitch.ts";
-import { recoverSwiftStringSwitch } from "../semantics/SwiftStringSwitch.ts";
-import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
-import { TypeInfo } from "../ir/IR.ts";
 import { recoverArmVfpValues } from "../semantics/ArmVfp.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { recoverAddressSemantics } from "../analysis/AddressRecovery.ts";
@@ -223,24 +186,8 @@ function transformFunction(
   const syscallsHandled = options.syscalls &&
     !!r2Client.getSyscallNumberRegister?.();
   const unlifted = new Set<number>();
-  const pendingErrors = new Set<number>();
-  const continuations = new Set<number>();
   for (const bb of irFn.basicBlocks.values()) {
-    if (
-      lang === "swift" && (irFn.isAsync || irFn.swiftResume) &&
-      !bb.successors.size
-    ) {
-      const last = bb.instructions.at(-1);
-      if (
-        last && /^(?:b|br|braa|brab|braaz|brabz)$/.test(last.mnemonic ?? "")
-      ) {
-        continuations.add(last.addr);
-      }
-    }
     for (const inst of bb.instructions) {
-      if (lang === "swift" && inst.swiftErrorResult) {
-        pendingErrors.add(inst.addr);
-      }
       if (!inst.unlifted?.length) continue;
       if (
         syscallsHandled &&
@@ -256,76 +203,16 @@ function transformFunction(
     analysis: options,
     sourceLanguage: lang,
     structureJumps: !!jumps,
-    ...(lang === "swift"
-      ? {
-        multiRegisterReturn: {
-          wordCount: (type, bits) =>
-            type.name === "String"
-              ? swiftABIReturnWordCount(type, bits)
-              : undefined,
-          combine: combineSwiftSmallStringReturn,
-        },
-      }
-      : {}),
+    multiRegisterReturn: lang === "swift" ? swiftStringReturn : undefined,
   });
-  const resultRegister = lang === "swift"
-    ? swiftIndirectResultRegister(arch)
+  const swift = lang === "swift"
+    ? prepareSwiftRecovery(irFn, r2Client, arch, unlifted.size === 0, hooks)
     : undefined;
-  const swift =
-    resultRegister && !irFn.sharedSwiftMethod && !irFn.swiftResume &&
-      r2Client.getFunctionSignature?.(irFn.addr)?.reflowExactSignature !== true
-      ? swiftSymbolInfo(r2Client.getMangledName?.(irFn.addr))
-      : undefined;
-  const swiftFacts = swift ? r2Client.getClassFacts?.() ?? [] : [];
-  const initializer = swift &&
-    !((r2Client.getMangledNames?.(irFn.addr)?.length ?? 0) > 1) &&
-    recoverSwiftInitializer(irFn, swift, swiftFacts);
-  const direct = swift && r2Client.getByteOrder?.() !== "big" &&
-    (r2Client.getMangledNames?.(irFn.addr)?.length ?? 0) <= 1 &&
-    swift.kind === "function" && !swift.wrappers.length &&
-    !swift.isAsync && !swift.throws;
-  const layout = direct && swift.result
-    ? swiftDirectValue(
-      swift.result,
-      swift.path[0],
-      swiftFacts,
-      irFn.callingConvention,
-    )
-    : undefined;
-  const directResult = direct && (
-    (layout && recoverSwiftDirectResult(irFn, swift, layout)) ||
-    recoverSwiftDirectCalls(irFn, swift, r2Client, swiftFacts, layout)
-  );
-  const optionalResult = !directResult && swift &&
-    recoverSwiftOptionalResult(irFn, swift);
-  if (resultRegister) {
-    for (const block of irFn.basicBlocks.values()) {
-      recoverSwiftGetterPairs(
-        block,
-        (addr) => r2Client.getMangledName?.(addr),
-        (slot) => r2Client.getRelocNameAt?.(slot),
-      );
-    }
-  }
-  // Capture the original tag comparisons before structuring introduces
-  // temporaries for flags whose operands are overwritten before a select.
-  const applyPayload = direct && resultRegister === "x8" && !unlifted.size &&
-    !hooks?.ast && recoverSwiftPayloadSwitch(irFn, swift, r2Client, swiftFacts);
-  const applyStrings = swift && resultRegister === "x8" && !unlifted.size &&
-    !hooks?.ast && !hooks?.ir && r2Client.getByteOrder?.() !== "big" &&
-    recoverSwiftStringSwitch(irFn, swift, r2Client, swiftFacts);
-  const applyErrors = pendingErrors.size && swift && resultRegister === "x8" &&
-    !unlifted.size &&
-    !hooks?.ast && !hooks?.ir && r2Client.getByteOrder?.() !== "big" &&
-    recoverSwiftErrors(irFn, swift, swiftFacts, r2Client);
   const astFn = structurer.structure(irFn, snapshots, loops, arch, {
     stackRecovered: true,
   });
   const pointerBits = structurer.pointerBitWidth();
-  const swiftArm64 = resultRegister === "x8" && pointerBits === 64 &&
-    r2Client.getByteOrder?.() !== "big";
-  const collections = swiftArm64 &&
-    recoverSwiftCollections(astFn, irFn, r2Client);
+  swift?.afterStructure(astFn);
   const diagnostics = [...irFn.diagnostics];
   if (options.deadCode) {
     eliminateUnusedPureCalls(astFn);
@@ -428,73 +315,7 @@ function transformFunction(
     }
   }
   recoverReadOnlyTables(astFn, r2Client);
-  if (lang === "swift") reuseSwiftBranchCalls(astFn.body);
-  if (swiftArm64 && !collections) {
-    recoverSwiftLiteralPrint(astFn, irFn, r2Client);
-  }
-  const forwarder = swiftArm64 && !hooks?.ast && !hooks?.ir && !unlifted.size &&
-    recoverSwiftObjCForwarder(astFn, irFn, r2Client);
-  const slotGetter = !forwarder && swiftArm64 && !hooks?.ast && !hooks?.ir &&
-    !unlifted.size && recoverSwiftSlotGetter(astFn, irFn, r2Client);
-  const getter = !slotGetter && !forwarder && swiftArm64 &&
-    recoverSwiftWitnessGetter(astFn, irFn, r2Client);
-  if (getter) {
-    astFn.signature.indirectResultStorage = resultRegister;
-  } else if (applyStrings && swiftArm64) {
-    applyStrings(astFn);
-  } else if (applyPayload && swiftArm64) {
-    applyPayload(astFn);
-  } else if (swift && !forwarder) {
-    const param = direct && !swift.owner && swift.params.length === 1
-      ? swiftDirectValue(swift.params[0], swift.path[0], swiftFacts)
-      : undefined;
-    const forwarded = directResult &&
-      irFn.entryBlock?.instructions[0]?.forwardsEntryArguments;
-    if (!param || !recoverSwiftDirectParameter(astFn, param, forwarded)) {
-      recoverSwiftParameters(astFn, swift);
-    }
-    recoverSwiftIndirectResult(astFn, swift.result, resultRegister!);
-    recoverSwiftReceiver(astFn, swift, swiftFacts);
-    if (direct && swiftArm64 && !hooks?.ast && !hooks?.ir && !unlifted.size) {
-      if (swift.owner) {
-        recoverSwiftSuperCall(astFn, irFn, swift, swiftFacts, r2Client);
-      } else {
-        recoverSwiftVTableCall(astFn, irFn, swift, swiftFacts, r2Client);
-      }
-    }
-    if (
-      swiftArm64 && swift.kind === "init" && !hooks?.ast && !hooks?.ir &&
-      !unlifted.size &&
-      r2Client.getMangledNames?.(irFn.addr)?.length === 1
-    ) {
-      recoverSwiftSuperInitializer(astFn, swift);
-    }
-    if (!direct || !recoverSwiftEnumSwitch(astFn, swift, swiftFacts)) {
-      recoverSwiftEnums(astFn, swift, swiftFacts);
-    }
-    recoverSwiftBools(astFn, swiftFacts);
-    if (swiftArm64 && applyErrors) applyErrors(astFn);
-    if (
-      continuations.size && swiftArm64 && !unlifted.size && !hooks?.ast &&
-      !hooks?.ir && recoverSwiftAsyncReturn(astFn, irFn, swift)
-    ) continuations.clear();
-    if (initializer) {
-      astFn.signature.returnType = new TypeInfo(swift.result!, 0) as any;
-    }
-    if (directResult && layout) {
-      astFn.signature.returnType = new TypeInfo(
-        layout.type,
-        layout.fields.length * 64 + (layout.tag ? 8 : 0),
-      ) as any;
-    }
-    if (optionalResult) {
-      astFn.signature.returnType = new TypeInfo(swift.result!, 72) as any;
-    }
-  } else if (!slotGetter && lang === "swift" && astFn.swiftWitnesses?.length) {
-    // A requirement can establish Bool even when the implementation has
-    // no symbol. It cannot supply the receiver layout or lowered parameters.
-    recoverSwiftBools(astFn, swiftFacts);
-  }
+  swift?.afterTypes(astFn);
   if (lang === "go" && r2Client.getGoFunctionAt?.(irFn.addr)) {
     recoverGoRuntime(astFn, r2Client);
     finishGoValues(astFn, irFn, arch);
@@ -591,7 +412,7 @@ function transformFunction(
       unresolved.add(node.target);
     }
     if (!(node instanceof CallExpr)) return;
-    if (node.swiftError) pendingErrors.delete(node.addrRange[0]);
+    if (node.swiftError) swift?.pendingErrors.delete(node.addrRange[0]);
     if (node.callKind === "unknown-value") missing.add(node.addrRange[0]);
     if (node.callKind === "opaque-effect") opaque.add(node.addrRange[0]);
     if (
@@ -610,10 +431,16 @@ function transformFunction(
       }); output may be incomplete */`,
     );
   };
-  for (const addr of continuations) unresolved.delete(addr);
+  if (swift) {
+    for (const addr of swift.continuations) {
+      unresolved.delete(addr);
+    }
+  }
   report("unresolved control flow", unresolved);
-  report("unresolved Swift async continuation", continuations);
-  report("unresolved Swift error path", pendingErrors);
+  if (swift) {
+    report("unresolved Swift async continuation", swift.continuations);
+    report("unresolved Swift error path", swift.pendingErrors);
+  }
   report("unknown values", missing);
   for (const addr of opaque) unlifted.delete(addr);
   report("unlifted ESIL tokens", unlifted);
