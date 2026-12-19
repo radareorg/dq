@@ -154,6 +154,9 @@ export interface DecodedOperand {
   subtract?: boolean;
   writeback?: "pre" | "post";
   forwarded?: { slot: number; result: number };
+  /** First and last execution cycles, with a second range for a register pair. */
+  cycles?: [number, number];
+  high_cycles?: [number, number];
 }
 
 export interface PacketSlot {
