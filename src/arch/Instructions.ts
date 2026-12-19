@@ -383,6 +383,19 @@ export function isLeaMnemonic(mnemonic: string): boolean {
   return normalizeMnemonic(mnemonic) === "lea";
 }
 
+/** A plain move for decoders without ESIL. Assign also covers extensions,
+ * loads and address formation, none of which prove a register copy. */
+export function moveOperands(inst: IRInstruction) {
+  const [dst, src] = inst.operands;
+  if (
+    (inst.opType ?? inst.mnemonic) !== "mov" || inst.condCode ||
+    inst.operands.length !== 2 || !(dst instanceof IRRegister) ||
+    !(src instanceof IRRegister || src instanceof IRConstant) ||
+    inst.opex?.operands?.some((operand) => operand.shift)
+  ) return;
+  return { dst, src };
+}
+
 /** A missing lift can still describe a unary update with a known amount. */
 export function implicitUnitStep(
   inst: IRInstruction,

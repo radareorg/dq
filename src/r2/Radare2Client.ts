@@ -418,42 +418,29 @@ export class Radare2Client implements Radare2Interface {
     // Bound optional body probes per invocation; failed proofs are cached too.
     if (
       this.cache.allocationProbes < 32 &&
-      (info
-        ? summary && info.callconv === "arm64" &&
-          [12, 36, 40].includes(info.size) &&
+      (!info || summary && info.size > 0 && info.size <= 128 &&
           !summary.variadic && !summary.doesNotReturn &&
-          !summary.attributes.library
-        : this.registerModel().isRegister("x0"))
+          !summary.attributes.library && !summary.attributes.interrupt &&
+          info.name.startsWith("sym."))
     ) {
       this.cache.allocationProbes++;
       try {
-        // af on a caller does not always analyze the callee. Accept only
-        // an exact symbol and a complete wrapper ending at its own return.
         const name = info?.name ?? this.getNameAt(addr);
-        if (name && /^sym\.(?!imp\.)/.test(name)) {
-          const ops = this.getOpsAt(addr, info ? info.size / 4 : 10);
-          const length = info
-            ? info.size / 4
-            : ops.findIndex((op) => op.opcode === "ret") + 1;
-          if (
-            length && ops[0]?.addr === addr && ops.length >= length &&
-            isAllocationWrapper(
-              ops.slice(0, length),
-              (target) => this.getNameAt(target),
-            ) &&
-            !this.addressLinkedFunctionType(addr) &&
-            !this.lookupFunctionTypeByName(name)
-          ) {
-            summary ??= {
-              address: addr,
-              name,
-              attributes: functionAttributes(),
-              variadic: false,
-              doesNotReturn: false,
-            };
-            summary.allocationWrapper = true;
-            cache.set(addr, summary);
-          }
+        if (
+          name && /^sym\.(?!imp\.)/.test(name) &&
+          isAllocationWrapper(this, this.registerModel(), addr, info?.size) &&
+          !this.addressLinkedFunctionType(addr) &&
+          !this.lookupFunctionTypeByName(name)
+        ) {
+          summary ??= {
+            address: addr,
+            name,
+            attributes: functionAttributes(),
+            variadic: false,
+            doesNotReturn: false,
+          };
+          summary.allocationWrapper = true;
+          cache.set(addr, summary);
         }
       } catch (error) {
         this.log.debug("Cannot check allocation wrapper: " + error);

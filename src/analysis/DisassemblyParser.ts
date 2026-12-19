@@ -356,7 +356,9 @@ export class DisassemblyParser {
       .map((tok) => tok.trim())
       .filter((tok) => tok.length > 0)
       .map((tok) => {
-        const value = this.numericValue(tok);
+        const value = this.numericValue(
+          tok.startsWith("#") ? tok.slice(1) : tok,
+        );
         if (value !== undefined) {
           return new IRConstant(value, 64);
         }

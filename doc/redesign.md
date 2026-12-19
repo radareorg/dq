@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — RECOVER-2. Start with the tail call to `calloc(1, size)`.
-Prove the two arguments and the imported target with renamed registers.
-Keep the existing stack wrapper cases covered while removing text matches.
+**Next up** — RECOVER-2b. Share the allocator and ABI checks with
+wrappers that spill the size. Check the stack slot and the restored
+frame before removing the remaining assembly string comparisons.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -120,7 +120,7 @@ A had a custom calling convention. B had no explicit convention.
 | [CheckedCallResult.ts](../src/semantics/CheckedCallResult.ts) | Direct test of a result passed in the same slot | RECOVER-1a and RECOVER-1b verify the tested register view, flag producer and transfer to the first argument |
 | [CallSiteAnalyzer.ts](../src/analysis/CallSiteAnalyzer.ts) | Counted and CoreFoundation varargs still check `x0` | Use the callee's variadic ABI and verified argument locations |
 | [VoidReturn.ts](../src/semantics/VoidReturn.ts) | A guarded cleanup required `cbz x0` and a 64-bit load | RECOVER-1c shares the zero test and checks result slots, pointer width, the cleanup argument and the rejoin |
-| [AllocationWrapper.ts](../src/analysis/AllocationWrapper.ts#L10) | Exact ARM64 instruction sequences | Argument forwarding and verified allocator call |
+| [AllocationWrapper.ts](../src/analysis/AllocationWrapper.ts) | The stack path still matches ARM64 text | RECOVER-2a verifies tail calls using actual instruction boundaries and ABI locations. RECOVER-2b covers spills |
 | [CRecompilePass.ts](../src/analysis/CRecompilePass.ts#L38) | `push`, `pop`, `rsp`, 8 bytes | Balanced temporary stack storage |
 | [TypePropagator.ts](../src/analysis/TypePropagator.ts) | Local ARM/x86 alias tables | [ABI-5](#abi-5--type-facts-and-result-storage) uses the resolved profile |
 | [PrologueEpilogueFilter.ts](../src/structurer/PrologueEpilogueFilter.ts) | Default return register is `x0` | [ABI-5](#abi-5--type-facts-and-result-storage) respects missing result roles. ABI-6 tracks clients without a profile |
@@ -507,6 +507,10 @@ Report production line changes separately from tests and documentation.
   Cover both ways the client obtains a body. An analyzed function has a
   known extent. A bounded probe of an unanalyzed symbol needs evidence
   of the wrapper's end. Keep explicit prototypes authoritative.
+  - [x] **RECOVER-2a** Decode the tail jump to `calloc`. Check the size
+    copy, unit count, result storage, import and end of the wrapper.
+  - [ ] **RECOVER-2b** Verify the size spill and reload, frame bounds,
+    saved registers and return path for `malloc` and `calloc`.
 - [ ] **RECOVER-3** Recover balanced temporary stack storage in
   `CRecompilePass` from effects. Reject unmatched or aliased accesses (§2).
 - [ ] **ABI-6** Migrate clients that omit the register profile to explicit
@@ -2030,3 +2034,32 @@ with no explicit `any`. The 54 focused files, 250 unit files, runtime
 checks, 60 round trips (336 executions), 233 integration specs and 11
 native parity checks passed. The workspace and isolated builds matched.
 All 83 sampled outputs matched `b345767`, including `/bin/ls`.
+
+### RECOVER-2a · Verify a tail call to calloc
+
+The [client](../src/r2/Radare2Client.ts) used byte counts divided by
+four to choose a body. For a symbol without analysis it looked for
+`ret`, so a tail jump could never prove the end of the wrapper.
+[AllocationWrapper](../src/analysis/AllocationWrapper.ts) now reads at
+most ten operations. They must be contiguous. The terminal instruction
+must end at the declared boundary when the function size is known.
+
+The [tests](../test/allocation-wrapper-test.ts) exercise both query paths
+and check that explicit prototypes win. A size copy must preserve the
+whole pointer-width value. A write of one to a narrower register can
+define the count if the ABI slot is fully defined by that write.
+On x86-64, `mov edi, 1` qualifies and `mov esi, edi` loses size bits.
+The wrapper and allocator may have different input locations but must
+agree on result storage. An explicit empty argument list stays empty.
+Both successful and failed probes use the existing function summary cache.
+
+The move check prefers a complete single ESIL assignment. Without ESIL,
+the instruction adapter accepts a plain, unshifted move. Fresh ARM64 and
+x86-64 `aoj` and `drpj` samples both passed with an imported target supplied
+by the test. The three x86-64 instructions occupied 3, 5 and 2 bytes.
+
+This added 99 net production lines and 166 test lines. All 55 focused
+files, 250 unit files, runtime checks, 60 round trips (336 executions),
+233 integration specs and 11 native parity checks passed. The two builds
+matched. All 83 sampled outputs matched `a2aacc0`, including `/bin/ls`.
+No new lint diagnostics or explicit `any` appeared.
