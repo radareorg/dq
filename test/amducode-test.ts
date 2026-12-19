@@ -4,11 +4,23 @@ import { Structurer } from "../src/analysis/Structurer.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import {
+  foldIntegerBinary,
+  foldIntegerUnary,
+} from "../src/ir/ConstantFolding.ts";
+import {
+  AssignExpression,
+  BinaryOpExpression,
   ConditionalEffectExpression,
+  ConstantExpression,
   instructionExprs,
+  IRConstant,
+  IRExpression,
   IRInstruction,
   IROpcode,
+  MemoryExpression,
+  RegisterExpression,
   SystemEffectExpression,
+  UnaryOpExpression,
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
 import { ConstPropPass } from "../src/passes/ConstPropPass.ts";
@@ -34,6 +46,7 @@ const profile = {
     "reg1",
     "reg8",
     "reg9",
+    "reg10",
     "reg11",
     "msr1",
     "rom",
@@ -50,7 +63,7 @@ const profile = {
     "ezf",
   ].map((name, i) => ({
     name,
-    size: i < 12 ? 64 : 1,
+    size: i < 13 ? 64 : 1,
     offset: i * 64,
     type_str: "gpr",
   })),
@@ -342,4 +355,148 @@ if (
 ) throw Error(triad.code);
 console.log(
   "PASS AMD patch flags, explicit predicates, ROM exits, completion and unmodeled barriers",
+);
+
+// Compare ordered, optimized IR effects with single steps in r2ucode. An
+// unexpected input (especially a stale flag or a new temporary) is an error.
+function checkSteps(
+  ir: Map<number, IRInstruction>,
+  sites: number[],
+  initial: Record<string, number>,
+  expected: Record<string, number>,
+) {
+  const state = new Map(
+    Object.entries(initial).map(([k, v]) => [k, BigInt(v)]),
+  );
+  const read = (name: string) => {
+    const value = state.get(name);
+    if (value === undefined) throw Error("missing input " + name);
+    return value;
+  };
+  function evaluate(expr: IRExpression): IRConstant {
+    if (expr instanceof ConstantExpression) return expr.constant;
+    if (expr instanceof RegisterExpression) {
+      return new IRConstant(read(expr.register.name), expr.register.size);
+    }
+    if (expr instanceof BinaryOpExpression) {
+      const result = foldIntegerBinary(
+        expr.op,
+        evaluate(expr.left),
+        evaluate(expr.right),
+        expr.integer,
+      );
+      if (result) return result;
+    }
+    if (expr instanceof UnaryOpExpression) {
+      const result = foldIntegerUnary(expr.op, evaluate(expr.operand));
+      if (result) return result;
+    }
+    throw Error("unhandled value " + expr);
+  }
+  function apply(expr: IRExpression) {
+    if (expr instanceof ConditionalEffectExpression) {
+      const branch = BigInt(evaluate(expr.condition).value) !== 0n
+        ? expr.whenTrue
+        : expr.whenFalse;
+      branch.forEach(apply);
+    } else if (
+      expr instanceof AssignExpression && expr.dst instanceof RegisterExpression
+    ) {
+      const { name, size } = expr.dst.register;
+      state.set(name, BigInt.asUintN(size, BigInt(evaluate(expr.src).value)));
+    } else if (
+      expr instanceof SystemEffectExpression && expr.operation === "rom-jump"
+    ) {
+      state.set("rom", BigInt(evaluate(expr.operands[0]).value));
+    } else throw Error("unhandled effect " + expr);
+  }
+  for (const site of sites) instructionExprs(ir.get(site)!).forEach(apply);
+  for (const [key, value] of Object.entries(expected)) {
+    if (read(key) !== BigInt(value)) {
+      throw Error(
+        sites[0].toString(16) + " " + key + " = " + read(key) + ", expected " +
+          value,
+      );
+    }
+  }
+}
+
+checkSteps(instructions, [0x7c0, 0x7c8], { reg11: 6, rom: 0 }, {
+  reg0: 0xffffffff,
+  ucf: 1,
+  uzf: 0,
+  rom: 0,
+});
+checkSteps(instructions, [0x7c0, 0x7c8], { reg11: 7, rom: 0 }, {
+  reg0: 0,
+  ucf: 0,
+  uzf: 1,
+  rom: 0xb8f,
+});
+checkSteps(instructions, [0x7dc, 0x7e4], { reg9: 0x100002011 }, {
+  reg0: 0,
+  uzf: 1,
+  pc: 0xbf0,
+});
+checkSteps(triad.instructions, [0x48], { t56d: 0x2000 }, {
+  t10d: 0x1304,
+  pf: 0,
+  sf: 0,
+  zf: 0,
+});
+const rotate = build([
+  block([
+    op(
+      0x928,
+      "ror",
+      "rcr.Cd reg0, reg8, reg1",
+      "33,31,reg1,&,%,?{,33,31,reg1,&,%,0xffffffff,reg8,&,>>,33,31,reg1,&,%,32,-,0xffffffff,reg8,&,1,SWAP,<<,<<,|,33,31,reg1,&,%,32,-,ucf,<<,|,1,33,31,reg1,&,%,-,0xffffffff,reg8,&,>>,1,&,ucf,:=,}{,0xffffffff,reg8,&,},0xffffffff,&,reg0,=",
+    ),
+  ]),
+]);
+checkSteps(rotate.instructions, [0x928], { reg8: 2, ucf: 1, reg1: 0 }, {
+  reg0: 2,
+  ucf: 1,
+});
+checkSteps(rotate.instructions, [0x928], { reg8: 2, ucf: 1, reg1: 1 }, {
+  reg0: 0x80000001,
+  ucf: 0,
+});
+const population = build([
+  block([
+    op(
+      0x590,
+      "mov",
+      "popcnt.d reg10, reg0, reg8",
+      "0xffffffff,reg8,&,POPCNT,0xffffffff,&,reg10,=",
+    ),
+  ]),
+]);
+checkSteps(population.instructions, [0x590], { reg8: 0x10000000f }, {
+  reg10: 4,
+});
+const store = build([
+  block([
+    op(
+      0xc24,
+      "store",
+      "st.q msr1:[reg1+reg1+0x281], reg1",
+      "reg1,0x281,reg1,+,reg1,+,msr1,+,=[8]",
+    ),
+  ]),
+]);
+const loadExpr = instructions.get(0xc00)!.expr;
+const storeExpr = store.instructions.get(0xc24)!.expr;
+if (
+  !(loadExpr instanceof AssignExpression &&
+    loadExpr.src instanceof MemoryExpression &&
+    storeExpr instanceof AssignExpression &&
+    storeExpr.dst instanceof MemoryExpression &&
+    storeExpr.dst.toString() === loadExpr.src.toString() &&
+    storeExpr.dst.memref.size === 8 &&
+    storeExpr.src.toString() === "reg1" &&
+    store.code.match(/msr1/g)?.length === 1)
+) throw Error(store.code);
+console.log(
+  "PASS AMD arithmetic, ROM destinations, carry rotation, parity and segmented store",
 );
