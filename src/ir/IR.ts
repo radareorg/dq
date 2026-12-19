@@ -13,7 +13,7 @@ import {
   type IntegerSemantics,
   integerSemantics,
 } from "./IntegerSemantics.ts";
-import type { AstNode, ExprNode } from "../ast/HighLevelAST.ts";
+import type { AstNode, CallExpr, ExprNode } from "../ast/HighLevelAST.ts";
 import type { GoSignature } from "../semantics/GoMetadata.ts";
 import { NO_FUNCTION_ATTRIBUTES } from "../analysis/FunctionAttributes.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
@@ -452,8 +452,13 @@ export class IRInstruction {
   forwardsEntryArguments?: boolean;
   jump?: number;
   fail?: number;
-  sourceStatement?: AstNode;
-  sourceReturn?: ExprNode;
+  /** Null means consumed by another statement. Undefined uses ordinary lifting. */
+  sourceStatement?: AstNode | null;
+  /** Null means an explicit void return, with no machine result to recover. */
+  sourceReturn?: ExprNode | null;
+  sourceCall?: CallExpr;
+  sourceSwitch?: ExprNode;
+  sourceThrow?: ExprNode;
   sourceCondition?: ExprNode;
   /** Use this predicate only when the corresponding store is also consumed. */
   expandedCondition?: { predicate: ExprNode; producer: Addr };

@@ -32,7 +32,11 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { storeAddressExpression, walkAst } from "../ast/AstTraversal.ts";
-import { BinaryOperator, FunctionType } from "../ir/IRTypes.ts";
+import {
+  BinaryOperator,
+  type FunctionParameter,
+  FunctionType,
+} from "../ir/IRTypes.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 import {
   csharpIdentifier,
@@ -160,9 +164,11 @@ export class CSharpCodeGenerator implements CodeGenerator {
         reassigned.add(node.name);
       }
     });
-    const storageOf = (parameter: unknown): string | undefined => {
-      const storage = (parameter as any)?.storage as string | undefined;
-      return storage && !reassigned.has(storage) ? storage : undefined;
+    const storageOf = (parameter?: FunctionParameter): string | undefined => {
+      const storage = parameter?.storage;
+      return typeof storage === "string" && !reassigned.has(storage)
+        ? storage
+        : undefined;
     };
     const machineParams = [...(sig.parameters || [])];
     let managedSlot = 0;
@@ -373,7 +379,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
       case AstKind.VarRef: {
         const variable = node as VarRefExpr;
         const name = variable.name;
-        if ((variable as any).csharpTypeReference === true) {
+        if (variable.typeReference) {
           return csharpSourceType(name);
         }
         return this.aliases.get(name) ?? this.symbolReference(name);
@@ -641,12 +647,12 @@ export class CSharpCodeGenerator implements CodeGenerator {
   }
 
   private generateConst(constant: ConstExpr): string {
-    if ((constant as any).cilNull === true) return "null";
+    if (constant.literalKind === "null") return "null";
     if (typeof constant.value === "string") {
       return JSON.stringify(constant.value).replace(/\u2028/g, "\\u2028")
         .replace(/\u2029/g, "\\u2029");
     }
-    const type = csharpSourceType((constant.typeInfo as any)?.name);
+    const type = csharpSourceType(constant.typeInfo?.name);
     if (type === "bool" && (constant.value === 0 || constant.value === 1)) {
       return constant.value === 1 ? "true" : "false";
     }
@@ -684,7 +690,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
     return isBooleanShaped(expression) ||
       (expression.kind === AstKind.VarRef &&
         this.expressionType(expression) === "bool") ||
-      csharpSourceType((expression.typeInfo as any)?.name) === "bool";
+      csharpSourceType(expression.typeInfo?.name) === "bool";
   }
 
   private generateVariableAssignment(
@@ -749,10 +755,6 @@ export class CSharpCodeGenerator implements CodeGenerator {
       return this.variableTypes.get(name) ??
         this.variableTypes.get(this.aliases.get(name) || "");
     }
-    const managed = (expression as any).csharpType;
-    if (typeof managed === "string" && managed) {
-      return csharpSourceType(managed);
-    }
     if (
       expression.kind === AstKind.Call &&
       (expression as CallExpr).allocationType
@@ -764,9 +766,9 @@ export class CSharpCodeGenerator implements CodeGenerator {
     }
     if (expression.kind === AstKind.Const) {
       const value = expression as ConstExpr;
-      if ((value as any).cilNull === true) return "object";
+      if (value.literalKind === "null") return "object";
       if (typeof value.value === "string") return "string";
-      const annotated = (value.typeInfo as any)?.name;
+      const annotated = value.typeInfo?.name;
       if (annotated) return csharpSourceType(annotated);
       if (!Number.isInteger(value.value)) return "double";
       // A native register constant is as wide as its register: a page
@@ -774,7 +776,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
       if (value.address) return "nint";
       return value.integer?.bits === 64 ? "long" : "int";
     }
-    const annotated = (expression.typeInfo as any)?.name;
+    const annotated = expression.typeInfo?.name;
     return annotated ? csharpSourceType(annotated) : undefined;
   }
 

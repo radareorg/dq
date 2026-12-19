@@ -33,7 +33,7 @@ function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
     addr = inst.endAddr;
   }
   new CilStackRecovery().apply(fn);
-  return block.instructions as any[];
+  return block.instructions;
 }
 
 {
@@ -43,7 +43,7 @@ function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
     { disasm: "stfld Example.Widget.name:string", type: "store", size: 5 },
     { disasm: "ret", type: "ret" },
   ]);
-  const store = insts[2].cilStatement as AssignmentNode;
+  const store = insts[2].sourceStatement as AssignmentNode;
   assert(
     "field stores pop value and receiver in CIL order",
     store?.target instanceof MemberAccessExpr &&
@@ -53,7 +53,7 @@ function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
   );
   assert(
     "void CIL returns suppress machine-register fallback",
-    insts[3].cilReturn === true && insts[3].cilReturnValue === undefined,
+    insts[3].sourceReturn === null,
   );
 }
 
@@ -67,7 +67,7 @@ function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
     },
     { disasm: "ret", type: "ret" },
   ]);
-  const args = insts[1].cilCallArgs;
+  const args = insts[1].sourceCall?.args;
   assert(
     "ldstr supplies the complete decoded call argument",
     args?.[0] instanceof ConstExpr &&
@@ -94,8 +94,8 @@ function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
     { disasm: "pop", type: "store" },
     { disasm: "ret", type: "ret" },
   ]);
-  const materialized = insts[2].cilStatement as AssignmentNode;
-  const callArgs = insts[4].cilCallArgs;
+  const materialized = insts[2].sourceStatement as AssignmentNode;
+  const callArgs = insts[4].sourceCall?.args;
   assert(
     "dup materializes one nontrivial managed value",
     materialized?.value instanceof CallExpr &&
@@ -105,7 +105,37 @@ function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
   assert(
     "ldtoken preserves InitializeArray stack arity",
     callArgs?.length === 2 && callArgs[1] instanceof CallExpr &&
-      callArgs[1].func === "__token:RuntimeFieldHandle",
+      callArgs[1].func === "__token:RuntimeFieldHandle" &&
+      callArgs[1].metadataToken === "<PrivateImplementationDetails>.data:long",
+  );
+}
+
+{
+  const [load, ret] = recover([
+    { disasm: "ldnull", type: "load" },
+    { disasm: "ret", type: "ret" },
+  ]);
+  assert(
+    "a consumed null literal is distinct from a void return",
+    load.sourceStatement === null && ret.sourceReturn instanceof ConstExpr &&
+      ret.sourceReturn.literalKind === "null",
+  );
+  const [, dispatch] = recover([
+    { disasm: "ldc.i4.2", type: "load" },
+    { disasm: "switch", type: "jmp" },
+  ]);
+  assert(
+    "switch retains its stack selector",
+    dispatch.sourceSwitch instanceof ConstExpr &&
+      dispatch.sourceSwitch.value === 2,
+  );
+  const [, raise] = recover([
+    { disasm: "ldarg.0", type: "load" },
+    { disasm: "throw", type: "trap" },
+  ]);
+  assert(
+    "throw retains the exception value",
+    raise.sourceThrow instanceof VarRefExpr && raise.sourceThrow.name === "a0",
   );
 }
 
@@ -154,8 +184,8 @@ function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
   ]);
   assert(
     "indirect CIL stores retain their observable-effect marker",
-    insts[2].cilStatement instanceof AssignmentNode &&
-      insts[2].cilStatement.cilIndirectStore === true,
+    insts[2].sourceStatement instanceof AssignmentNode &&
+      insts[2].sourceStatement.indirectStore === true,
   );
 }
 

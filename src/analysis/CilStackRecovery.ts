@@ -140,7 +140,7 @@ export class CilStackRecovery {
         : new LocalRef(range, index, op === "ldloca");
       if (op.startsWith("ld")) {
         stack.push(ref);
-        (inst as any).cilSkip = true;
+        inst.sourceStatement = null;
         return;
       }
       const value = popOrUnknown(stack, range);
@@ -151,7 +151,7 @@ export class CilStackRecovery {
           selfUpdate: updatesLocal(value, index),
         };
       }
-      (inst as any).cilStatement = new AssignmentNode(range, ref, value);
+      inst.sourceStatement = new AssignmentNode(range, ref, value);
       return;
     }
 
@@ -159,20 +159,20 @@ export class CilStackRecovery {
     const constant = cilConstant(disasm, range);
     if (constant) {
       stack.push(constant);
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
     if (mnemonic === "ldnull") {
       const value = new ConstExpr(range, 0, managedTypeInfo("object"));
-      (value as any).cilNull = true;
+      value.literalKind = "null";
       stack.push(value);
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
     if (mnemonic === "ldstr") {
       const value = this.stringFor(inst, disasm);
       stack.push(new ConstExpr(range, value, managedTypeInfo("string")));
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
     if (mnemonic === "dup") {
@@ -181,23 +181,23 @@ export class CilStackRecovery {
         const temporary = new VarRefExpr(range, `stack${inst.addr}`);
         stack[stack.length - 1] = temporary;
         stack.push(temporary);
-        (inst as any).cilStatement = new AssignmentNode(
+        inst.sourceStatement = new AssignmentNode(
           range,
           temporary,
           value,
         );
       } else {
         stack.push(value);
-        (inst as any).cilSkip = true;
+        inst.sourceStatement = null;
       }
       return;
     }
     if (mnemonic === "pop") {
       const discarded = stack.pop();
       if (discarded instanceof CallExpr) {
-        (inst as any).cilStatement = new ExprStmtNode(range, discarded);
+        inst.sourceStatement = new ExprStmtNode(range, discarded);
       } else {
-        (inst as any).cilSkip = true;
+        inst.sourceStatement = null;
       }
       return;
     }
@@ -211,7 +211,7 @@ export class CilStackRecovery {
         result.typeInfo = managedTypeInfo("bool");
       }
       stack.push(result);
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
     if (mnemonic === "neg" || mnemonic === "not") {
@@ -222,16 +222,16 @@ export class CilStackRecovery {
           popOrUnknown(stack, range),
         ),
       );
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
 
     if (/^conv(?:\.ovf)?\./.test(mnemonic)) {
       const type = conversionType(mnemonic);
       stack.push(
-        new CastExpr(range, { name: type } as any, popOrUnknown(stack, range)),
+        new CastExpr(range, managedTypeInfo(type), popOrUnknown(stack, range)),
       );
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
     if (
@@ -243,9 +243,9 @@ export class CilStackRecovery {
       stack.push(
         mnemonic === "box"
           ? value
-          : new CastExpr(range, { name: type } as any, value),
+          : new CastExpr(range, managedTypeInfo(type), value),
       );
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
     if (mnemonic === "isinst") {
@@ -254,7 +254,7 @@ export class CilStackRecovery {
       const check = new CallExpr(range, `__isinst:${type}`, [value]);
       check.typeInfo = managedTypeInfo("bool");
       stack.push(check);
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
 
@@ -273,15 +273,15 @@ export class CilStackRecovery {
       allocation.allocationType = `${element}[]`;
       allocation.typeInfo = managedTypeInfo(`${element}[]`);
       stack.push(allocation);
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
     if (mnemonic === "ldtoken") {
       const token = new CallExpr(range, "__token:RuntimeFieldHandle", []);
-      (token as any).cilToken = disasm.slice(disasm.indexOf(" ") + 1).trim();
+      token.metadataToken = disasm.slice(disasm.indexOf(" ") + 1).trim();
       token.typeInfo = managedTypeInfo("System.RuntimeFieldHandle");
       stack.push(token);
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
 
@@ -300,21 +300,21 @@ export class CilStackRecovery {
           managedTypeInfo("int"),
         ),
       );
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
     if (mnemonic.startsWith("ldelem")) {
       const index = popOrUnknown(stack, range);
       const array = popOrUnknown(stack, range);
       stack.push(new ArrayAccessExpr(range, array, index));
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
     if (mnemonic.startsWith("stelem")) {
       const value = popOrUnknown(stack, range);
       const index = popOrUnknown(stack, range);
       const array = popOrUnknown(stack, range);
-      (inst as any).cilStatement = new AssignmentNode(
+      inst.sourceStatement = new AssignmentNode(
         range,
         new ArrayAccessExpr(range, array, index),
         value,
@@ -326,7 +326,7 @@ export class CilStackRecovery {
       // pointers keep the explicit helper call visible in C#.
       const address = popOrUnknown(stack, range);
       stack.push(new CallExpr(range, "Load", [address]));
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
       return;
     }
     if (mnemonic === "stind.i" || mnemonic.startsWith("stind.")) {
@@ -336,8 +336,8 @@ export class CilStackRecovery {
       // Even when the managed lvalue is represented by a VarRef (an `aN`
       // ref/out argument or an address-taken local), this is an indirect
       // store and must not be treated as a removable write-only register.
-      (store as any).cilIndirectStore = true;
-      (inst as any).cilStatement = store;
+      store.indirectStore = true;
+      inst.sourceStatement = store;
       return;
     }
 
@@ -371,16 +371,15 @@ export class CilStackRecovery {
       return;
     }
     if (mnemonic === "switch") {
-      (inst as any).cilSwitchExpression = popOrUnknown(stack, range);
+      inst.sourceSwitch = popOrUnknown(stack, range);
       return;
     }
     if (mnemonic === "ret") {
-      (inst as any).cilReturn = true;
-      if (stack.length > 0) (inst as any).cilReturnValue = stack.pop();
+      inst.sourceReturn = stack.pop() ?? null;
       return;
     }
     if (mnemonic === "throw") {
-      (inst as any).cilThrownValue = popOrUnknown(stack, range);
+      inst.sourceThrow = popOrUnknown(stack, range);
       return;
     }
 
@@ -390,7 +389,7 @@ export class CilStackRecovery {
       mnemonic === "constrained." || mnemonic === "volatile." ||
       mnemonic === "readonly." || mnemonic === "tail."
     ) {
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
     }
   }
 
@@ -422,8 +421,7 @@ export class CilStackRecovery {
       mnemonic === "newobj" ? method.owner : method.returnType,
     );
     if (mnemonic === "newobj") call.allocationType = method.owner;
-    (inst as any).cilCallArgs = args;
-    (inst as any).cilCallExpression = call;
+    inst.sourceCall = call;
     inst.callTarget = method.raw;
 
     // Value-type constructors are emitted as ordinary `call .ctor` with a
@@ -437,10 +435,8 @@ export class CilStackRecovery {
       allocation.callKind = "newobj";
       allocation.allocationType = method.owner;
       allocation.typeInfo = managedTypeInfo(method.owner);
-      (allocation as any).csharpType = method.owner;
-      (inst as any).cilCallArgs = args.slice(1);
-      (inst as any).cilCallExpression = allocation;
-      (inst as any).cilStatement = new AssignmentNode(
+      inst.sourceCall = allocation;
+      inst.sourceStatement = new AssignmentNode(
         range,
         args[0],
         allocation,
@@ -453,7 +449,7 @@ export class CilStackRecovery {
       // The value is materialized by its consumer (stloc/stfld/ret/pop).
       // Keeping the producer as a standalone statement duplicates object
       // creation and other value-returning calls.
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
     }
   }
 
@@ -471,13 +467,13 @@ export class CilStackRecovery {
     const object = isStatic
       ? new VarRefExpr(range, field.owner)
       : popOrUnknown(stack, range);
-    if (isStatic) (object as any).csharpTypeReference = true;
+    if (isStatic && object instanceof VarRefExpr) object.typeReference = true;
     const member = new MemberAccessExpr(range, object, field.name, type);
     if (isStore) {
-      (inst as any).cilStatement = new AssignmentNode(range, member, value!);
+      inst.sourceStatement = new AssignmentNode(range, member, value!);
     } else {
       stack.push(member);
-      (inst as any).cilSkip = true;
+      inst.sourceStatement = null;
     }
   }
 
@@ -518,18 +514,11 @@ export class CilStackRecovery {
   private clearFacts(inst: IRInstruction): void {
     delete inst.sourceCondition;
     delete inst.expandedCondition;
-    for (
-      const key of [
-        "cilSkip",
-        "cilStatement",
-        "cilSwitchExpression",
-        "cilReturn",
-        "cilReturnValue",
-        "cilThrownValue",
-        "cilCallArgs",
-        "cilCallExpression",
-      ]
-    ) delete (inst as any)[key];
+    delete inst.sourceStatement;
+    delete inst.sourceSwitch;
+    delete inst.sourceReturn;
+    delete inst.sourceThrow;
+    delete inst.sourceCall;
   }
 }
 

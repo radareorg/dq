@@ -201,9 +201,7 @@ export class InstructionMapper {
         ? inst.sourceStatement.statements
         : [inst.sourceStatement];
     }
-    const cilStatement = (inst as any).cilStatement;
-    if (cilStatement) return [cilStatement];
-    if ((inst as any).cilSkip === true) return [];
+    if (inst.sourceStatement === null) return [];
     if ((inst as any).foldedInto !== undefined) return [];
     // Retain the actual dispatch until a switch successfully consumes it.
     // A table alone does not establish a structured region or a selector.
@@ -344,12 +342,12 @@ export class InstructionMapper {
 
     // Return instruction
     if (inst.isReturn()) {
-      if (inst.sourceReturn) return new ReturnNode(range, inst.sourceReturn);
+      if (inst.sourceReturn !== undefined) {
+        return new ReturnNode(range, inst.sourceReturn ?? undefined);
+      }
       const dalvikReturn = this.mapDalvikReturn(inst, range);
       if (dalvikReturn) return dalvikReturn;
-      const retExpr = (inst as any).cilReturn === true
-        ? (inst as any).cilReturnValue
-        : this.ctx.currentFunctionReturnsVoid
+      const retExpr = this.ctx.currentFunctionReturnsVoid
         ? undefined
         : this.findReturnExpr(bb, idx);
       return new ReturnNode(range, retExpr);

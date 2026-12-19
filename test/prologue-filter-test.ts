@@ -656,7 +656,7 @@ const filter = new PrologueEpilogueFilter();
       nodes[2].value = new CallExpr(r, "effect", [ref("x8")]);
     }],
     ["has an indirect-store effect", (nodes) => {
-      (nodes[0] as any).cilIndirectStore = true;
+      nodes[0].indirectStore = true;
     }],
     ["loads and stores a computed address", (nodes) => {
       nodes[0].value = new MemExpr(

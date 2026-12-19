@@ -516,12 +516,8 @@ export class LoopRecoveryPass {
       if (inst.opcode === IROpcode.Cmp || inst.opcode === IROpcode.Nop) {
         continue;
       }
-      // Managed pre-test loops evaluate their condition through explicit CIL
-      // stack producers (`ldloca; call MoveNext; brtrue`). CilStackRecovery
-      // marks those producers as consumed and attaches the complete source
-      // expression to the branch, so they are condition-only work rather than
-      // body side effects.
-      if (condInst.sourceCondition && (inst as any).cilSkip === true) continue;
+      // The branch already contains the expression built by these producers.
+      if (condInst.sourceCondition && inst.sourceStatement === null) continue;
       return false;
     }
     return true;

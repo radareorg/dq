@@ -1861,7 +1861,7 @@ export class PrologueEpilogueFilter {
         const stmt = list[i];
         if (stmt.kind !== AstKind.Assignment) continue;
         const assignment = stmt as AssignmentNode;
-        if ((assignment as any).cilIndirectStore === true) continue;
+        if (assignment.indirectStore === true) continue;
         if (assignment.target.kind === AstKind.Deref) continue;
         const name = this.assignmentTargetName(assignment);
         if (!name) continue;
@@ -1935,7 +1935,7 @@ export class PrologueEpilogueFilter {
         }
         if (stmt.kind !== AstKind.Assignment) continue;
         const assignment = stmt as AssignmentNode;
-        if ((assignment as any).cilIndirectStore === true) continue;
+        if (assignment.indirectStore === true) continue;
         if (containsObservableEffect(assignment.value)) continue;
         const name = this.assignmentTargetName(assignment);
         if (name && this.isReadBeforeOverwrite(list, i + 1, name)) {
@@ -2257,7 +2257,7 @@ export class PrologueEpilogueFilter {
     assignment: AssignmentNode,
     live: Set<string>,
   ): boolean {
-    if ((assignment as any).cilIndirectStore === true) return true;
+    if (assignment.indirectStore === true) return true;
     if (containsObservableEffect(assignment.value)) return true;
     // Assigning through any source-level lvalue has an observable effect.
     // Besides raw dereferences this includes object fields, properties and
@@ -2366,7 +2366,7 @@ export class PrologueEpilogueFilter {
             this.sameCounterMemory(load.value, store.target)
           ) ||
           !(update.value instanceof BinaryExpr) || update.value.op !== "+" ||
-          [load, update, store].some((node) => (node as any).cilIndirectStore)
+          [load, update, store].some((node) => node.indirectStore)
         ) continue;
         const name = load.target.name;
         const aliases = this.arch.overlappingRegisters(name);
@@ -2468,13 +2468,11 @@ export class PrologueEpilogueFilter {
         // return with a different value. Only scan the linear suffix.
         if (someAst(stmt, (n) => n instanceof GotoNode)) break;
         if (
-          stmt.kind === AstKind.Assignment &&
-          (stmt as AssignmentNode).target.kind === AstKind.VarRef &&
-          (stmt as any).cilIndirectStore !== true
+          stmt instanceof AssignmentNode && stmt.target instanceof VarRefExpr &&
+          !stmt.indirectStore
         ) {
-          const assignment = stmt as AssignmentNode;
-          const name = (assignment.target as VarRefExpr).name;
-          const value = assignment.value;
+          const name = stmt.target.name;
+          const value = stmt.value;
           const isLive = this.arch.isRead(name, live);
           const hasEffect = containsObservableEffect(value) ||
             !this.isRemovableDeadValue(value, name);
@@ -2483,7 +2481,7 @@ export class PrologueEpilogueFilter {
             continue;
           }
 
-          this.recordAssignmentLiveness(assignment, live);
+          this.recordAssignmentLiveness(stmt, live);
           continue;
         }
         this.collectReadNames(stmt, live);
@@ -2772,7 +2770,7 @@ export class PrologueEpilogueFilter {
     forEachStatementList(stmts, (list) => {
       for (const stmt of list) {
         if (
-          !(stmt instanceof AssignmentNode) || (stmt as any).cilIndirectStore
+          !(stmt instanceof AssignmentNode) || stmt.indirectStore
         ) continue;
         const value = stmt.value;
         if (!(value instanceof BinaryExpr) || value.op !== "+") continue;
@@ -2844,7 +2842,9 @@ export class PrologueEpilogueFilter {
           !((readsTemporary(update.left) && isOne(update.right)) ||
             (isOne(update.left) && readsTemporary(update.right))) ||
           !readsTemporary(store.value) ||
-          [load, inc, store].some((node) => (node as any).cilIndirectStore)
+          [load, inc, store].some((node) =>
+            node instanceof AssignmentNode && node.indirectStore
+          )
         ) continue;
         const ignored = new Set<AstNode>([load, inc, store]);
         const aliases = this.arch.aliasesOf(t);
@@ -2918,7 +2918,7 @@ export class PrologueEpilogueFilter {
           ? (stmt as VariableDeclNode).name
           : this.assignmentTargetName(stmt as AssignmentNode);
         if (!name || this.arch.isRead(name, reads)) continue;
-        if (isAssign && (stmt as any).cilIndirectStore === true) continue;
+        if (stmt instanceof AssignmentNode && stmt.indirectStore) continue;
         // A store THROUGH a pointer (deref/index target) has an effect.
         if (
           isAssign && (stmt as AssignmentNode).target.kind !== AstKind.VarRef

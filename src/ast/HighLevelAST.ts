@@ -391,6 +391,8 @@ export class ExprStmtNode extends AstNode {
 
 export class AssignmentNode extends AstNode {
   readonly kind = AstKind.Assignment;
+  /** The target is a by-reference lvalue even if printed as a variable. */
+  declare indirectStore?: boolean;
   constructor(
     addrRange: AddrRange,
     public target: AstNode,
@@ -605,7 +607,7 @@ export class ConstExpr extends ExprNode {
   floatComment?: string;
   public integerFormat?: import("../ir/IntegerFormat.ts").IntegerFormat;
   /** The source-level spelling differs from an ordinary C string literal. */
-  public literalKind?: "cfstring" | "class" | "char" | "template";
+  public literalKind?: "cfstring" | "class" | "char" | "template" | "null";
   constructor(
     addrRange: AddrRange,
     public value: number | bigint | string,
@@ -642,6 +644,7 @@ export class EnumConstExpr extends ExprNode {
 
 export class VarRefExpr extends ExprNode {
   readonly kind = AstKind.VarRef;
+  declare typeReference?: boolean;
   constructor(
     addrRange: AddrRange,
     public name: string,
@@ -758,6 +761,8 @@ export class CallExpr extends ExprNode {
   machineClobbers?: readonly string[] | "all";
   /** JVM descriptor allocated by a Dalvik `new-instance`/`new-array`. */
   allocationType?: string;
+  /** Original metadata operand of a runtime handle. */
+  declare metadataToken?: string;
   /** Expression invoked when the callee is not a static symbol name. */
   callee?: ExprNode;
   /** A raw machine address still needs a function pointer conversion. */

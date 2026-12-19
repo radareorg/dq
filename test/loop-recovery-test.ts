@@ -1586,9 +1586,9 @@ assert(
     IROpcode.Invalid,
     [],
   );
-  (loadEnumerator as any).cilSkip = true;
+  loadEnumerator.sourceStatement = null;
   const moveNext = new IRInstruction(0x612, 0x617, IROpcode.Call, []);
-  (moveNext as any).cilSkip = true;
+  moveNext.sourceStatement = null;
   const cilBranch = cjmp(0x617, "ne", 0x620, 0x640);
   const moveNextCall = new CallExpr(
     [0x612, 0x617],

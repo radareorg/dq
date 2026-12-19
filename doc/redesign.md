@@ -2,9 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LANG-1b. Use the existing source statement and return
-fields for managed instructions. Give consumed stack operations an
-explicit representation and remove the separate skip checks.
+**Next up** — LANG-1c. Run CIL recovery once per invocation before
+loop analysis. Keep direct structuring fresh after edits.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -521,7 +520,7 @@ Report production line changes separately from tests and documentation.
   - [ ] **TYPES-1a** Remove explicit `any` from loop and condition recovery.
     Test register, literal and wrapped operands. Keep one typed marker
     for comparisons already consumed by a branch.
-  - [ ] **TYPES-1b** Retire the remaining CIL casts in recovery and
+  - [x] **TYPES-1b** Retire the remaining CIL casts in recovery and
     its fixtures. Share call arguments with their call expression.
     Preserve null, type, token, throw, switch and indirect store facts.
 - [ ] **AST-1** Define a single clone contract and test which fields can share
@@ -540,7 +539,7 @@ Report production line changes separately from tests and documentation.
   possible after edits to the same IR function.
   - [x] **LANG-1a** Share the branch predicate and keep the expanded
     loop predicate paired with the producer it replaces.
-  - [ ] **LANG-1b** Share statement mapping, including stack operations
+  - [x] **LANG-1b** Share statement mapping, including stack operations
     whose result is already part of a source expression.
   - [ ] **LANG-1c** Give the engine and direct structuring entry point
     one recovery run each. Test a second invocation after an IR edit.
@@ -1534,4 +1533,28 @@ The isolated build, 32 focused type checks, 249 unit files, runtime
 checks, 60 round trips (336 executions), 232 integration specs and
 11 native parity checks passed. All 83 sampled outputs matched
 `e7de38e`. This stage removed 7 net production lines and added 39
+test lines.
+
+### LANG-1b and TYPES-1b · Use typed statements and calls
+
+[Stack recovery](../src/analysis/CilStackRecovery.ts) now uses the
+existing statement and return fields. An absent field leaves ordinary
+mapping in charge. A null statement marks a consumed instruction and
+a null return records a void result. A returned null literal remains a
+constant with its own literal kind. Keep the arguments on the recovered
+call expression so constructor receiver removal happens once.
+
+The AST carries indirect stores even when the target looks like a
+variable. The write filter checks that a statement is an assignment
+before reading that flag. Tests also cover metadata tokens, switch
+selectors and thrown values. The last two remain IR facts.
+
+This stage removed 67 explicit uses of `any` in source and 4 in tests.
+CIL stack recovery, its focused test, the C# generator and loop recovery
+all passed the rule with zero findings.
+
+The isolated build, 32 focused type checks, 249 unit files, runtime
+checks, 60 round trips (336 executions), 232 integration specs and
+11 native parity checks passed. All 83 sampled outputs matched
+`e7de38e`. This stage removed 5 net production lines and added 30
 test lines.

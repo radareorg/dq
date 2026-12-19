@@ -677,7 +677,9 @@ export class Structurer {
           mapConditionOperandFn: (branch, op) =>
             this.instMapper.mapConditionOperand(branch, op),
           mapInstructionFn: (inst) =>
-            (inst as any).cilStatement ?? this.instMapper.mapInstruction(inst),
+            inst.sourceStatement === undefined
+              ? this.instMapper.mapInstruction(inst)
+              : inst.sourceStatement,
         },
       );
       // Structure loop-local forward skips while their latch marker is still

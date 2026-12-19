@@ -202,8 +202,7 @@ export class CallSiteAnalyzer {
         fact.callable = recoverSwiftCallable(callableContext, inst) ??
           recoverNativeCallable(callableContext, inst);
       }
-      const cilCall = (inst as any).cilCallExpression;
-      fact.returnValue = cilCall instanceof CallExpr ? cilCall : new CallExpr(
+      fact.returnValue = inst.sourceCall ?? new CallExpr(
         [inst.addr, inst.endAddr],
         fact.target,
         [...fact.args],
@@ -553,10 +552,9 @@ export class CallSiteAnalyzer {
         provenance: ["signature"],
       };
     }
-    const cilArgs = (callInst as any).cilCallArgs;
-    if (Array.isArray(cilArgs)) {
+    if (callInst.sourceCall) {
       return {
-        args: [...cilArgs],
+        args: [...callInst.sourceCall.args],
         confidence: "high",
         provenance: ["instruction-operands"],
       };
