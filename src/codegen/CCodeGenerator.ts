@@ -70,6 +70,32 @@ import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
 const ADDR_TAG = /\x01([0-9a-f]+)\x02/;
 const ADDR_TAGS = /\x01[0-9a-f]+\x02/g;
 
+// Match the ESIL handlers near zero and at non-finite scale factors.
+// Helpers also keep the evaluation of each operand single-shot.
+const esilMathHelpers = new Map([
+  [
+    "__reflow_esil_log2p1",
+    `static inline double __reflow_esil_log2p1(double x) {
+    return fabs(x) < 0.5 ? log1p(x) / 0.6931471805599453 : log2(1 + x);
+}`,
+  ],
+  [
+    "__reflow_esil_exp2m1",
+    `static inline double __reflow_esil_exp2m1(double x) {
+    return fabs(x) < 0.5 ? expm1(x * 0.6931471805599453) : exp2(x) - 1;
+}`,
+  ],
+  [
+    "__reflow_esil_fscale",
+    `#include <limits.h>
+static inline double __reflow_esil_fscale(double x, double scale) {
+    if (!isfinite(scale)) return x * exp2(scale);
+    int shift = scale >= INT_MAX ? INT_MAX : scale <= INT_MIN ? INT_MIN : (int)scale;
+    return scalbn(x, shift);
+}`,
+  ],
+]);
+
 /** Definitions already visible in one C translation unit. */
 export class CSourceContext {
   readonly helpers = new Set<string>();
@@ -874,6 +900,11 @@ ${pad}}`;
    * replace a language runtime call while inheriting every other C construct.
    */
   protected generateCallExpression(n: CallExpr, indentLevel: number): string {
+    if (n.callKind === "esil-math") {
+      this.integerC.helpers.set("math.h", "#include <math.h>");
+      const body = esilMathHelpers.get(n.func);
+      if (body) this.integerC.helpers.set(n.func, body);
+    }
     const formatIndex =
       this.showCasts() && !n.callee && !this.storageTypes.has(n.func)
         ? printfFormatIndex.get(this.cIdentifier(n.func))

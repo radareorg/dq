@@ -705,6 +705,23 @@ export class ExprMapper {
       case "OVERFLOW":
         // Signed overflow of an add/sub, the V flag (`b.vs`, `cset vs`).
         return overflowExpression(range, this.mapExpr(expr.value));
+      case "LOG2":
+      case "EXP2":
+      case "LOG2P1":
+      case "EXP2M1":
+      case "FSCALE": {
+        const name = expr.operation.toLowerCase();
+        const args = [this.mapExpr(expr.value)];
+        if (expr.size) args.push(this.mapExpr(expr.size));
+        const call = new CallExpr(
+          range,
+          name === "log2" || name === "exp2" ? name : `__reflow_esil_${name}`,
+          args,
+          double,
+        );
+        call.callKind = "esil-math";
+        return call;
+      }
       case "CEIL":
       case "FLOOR":
       case "ROUND":

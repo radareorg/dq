@@ -26,6 +26,8 @@ for (
     ["1,a,=;2,b,=", "a = 1"],
     ["1,done,=,BREAK", "done = 1"],
     ["4,a,=", "a = 4"],
+    ["0,?{,TRAP,}{,3,a,=,}", "a = 3"],
+    ["1,?{,2,a,=,BREAK,}{,STACK,},TODO", "a = 2"],
   ]
 ) {
   const lift = p.liftAll(esil);

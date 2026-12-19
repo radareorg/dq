@@ -94,7 +94,12 @@ export class PythonCodeGenerator implements CodeGenerator {
     ).join(", ");
     const never = fn.attributes.noreturn || fn.summary?.doesNotReturn;
     const notes = functionAttributeNotes(fn, ["noreturn", "variadic"]);
-    let out = (never ? "from typing import NoReturn\n" : "") +
+    const usesMath = someAst(
+      fn,
+      (node) => node instanceof CallExpr && node.callKind === "esil-math",
+    );
+    let out = (usesMath ? "import math\n" : "") +
+      (never ? "from typing import NoReturn\n" : "") +
       (notes ? `# ${notes}\n` : "") +
       `def ${fn.name}(${params})${never ? " -> NoReturn" : ""}:\n`;
     const body = this.generateBlock(fn.body, 1);
@@ -456,6 +461,18 @@ export class PythonCodeGenerator implements CodeGenerator {
         }
         const args = n.args.map((a) => this.generateExpression(a, indentLevel))
           .join(", ");
+        if (n.callKind === "esil-math") {
+          switch (n.func) {
+            case "__reflow_esil_log2p1":
+              return `(lambda x: math.log1p(x) / math.log(2) if abs(x) < 0.5 else math.log2(1 + x))(${args})`;
+            case "__reflow_esil_exp2m1":
+              return `(lambda x: math.expm1(x * math.log(2)) if abs(x) < 0.5 else math.exp2(x) - 1)(${args})`;
+            case "__reflow_esil_fscale":
+              return `(lambda x, s: math.ldexp(x, int(s)) if math.isfinite(s) else x * math.exp2(s))(${args})`;
+            default:
+              return `math.${n.func}(${args})`;
+          }
+        }
         return `${n.func}(${args})`;
       }
       case AstKind.Cast: {

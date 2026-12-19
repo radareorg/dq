@@ -78,6 +78,11 @@ const FP_CONV_TOKENS = new Set([
   "FLOOR",
   "ROUND",
   "SQRT",
+  "LOG2",
+  "LOG2P1",
+  "EXP2",
+  "EXP2M1",
+  "FSCALE",
 ]);
 
 // ESIL VM control state is not architectural register storage. These ops
@@ -90,6 +95,13 @@ const VM_CONTROL_TOKENS = new Set([
   "SETJTS",
   "SETD",
   "TRAP",
+  "BITS",
+  "STACK",
+  "TODO",
+  "r=",
+  "$",
+  "()",
+  "#!",
 ]);
 
 function isReg(token: string): boolean {
@@ -605,6 +617,17 @@ export class EsilParser {
         }
 
         const blocks = this.readConditionalBlocks(tokens, i + 1);
+        if (cond instanceof ConstantExpression) {
+          // A dead arm cannot change the operand stack or issue a VM command.
+          const taken = BigInt(cond.constant.value) !== 0n;
+          this.parseTokens(
+            taken ? blocks.thenTokens : blocks.elseTokens,
+            stack,
+            true,
+          );
+          i = blocks.next;
+          continue;
+        }
         // BREAK exits this instruction even in nested arms. Parse the
         // remaining words under the original guard, so rewriting the
         // condition register inside the block cannot change the path.
@@ -1443,7 +1466,8 @@ export class EsilParser {
     }
     // Float format changes take a width below the value. Saturating
     // float-to-integer conversions take the destination width on top.
-    if (["D2F", "F2D", "D2IS", "D2US"].includes(tk)) {
+    // FSCALE pops the value first and the floating exponent second.
+    if (["D2F", "F2D", "D2IS", "D2US", "FSCALE"].includes(tk)) {
       const top = this.popValue(stack);
       const second = this.popValue(stack);
       const [value, size] = tk === "D2IS" || tk === "D2US"
