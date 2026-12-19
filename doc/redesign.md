@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — STORAGE-2b. Check whether a later write can invalidate
-an earlier loop initializer. Test partial, uncertain and disjoint stores
-against the existing storage relations (§6).
+**Next up** — STORAGE-2c. Use the value consumed by a local store to
+identify a loop update. Test a discarded sum, a delayed store and
+reversed subtraction. Decode local indexes once in the CIL adapter.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -419,7 +419,7 @@ Report production line changes separately from tests and documentation.
   - [x] **STORAGE-2a** Match initializers to loop updates by storage.
     Preserve signed offsets, indexes and access sizes. Remove the text
     keys and the duplicate initializer and iterator locations.
-  - [ ] **STORAGE-2b** Stop initializer lookup at intervening writes that
+  - [x] **STORAGE-2b** Stop initializer lookup at intervening writes that
     may change the counter. Keep earlier assignments across disjoint writes.
   - [ ] **STORAGE-2c** Replace the five-instruction CIL mnemonic search
     with the actual value consumed by the local store. Keep decoding in
@@ -1217,3 +1217,28 @@ The build, 14 focused type checks, 249 unit files, runtime checks, 60 round
 trips (336 executions), 232 integration specs and 11 native parity checks
 passed. All 83 sampled outputs matched `eef4bd5`. This stage removed 84
 net production lines and added 73 test lines.
+
+### STORAGE-2b · Follow the loop entry path to the last write
+
+The old lookup skipped a byte store at `frame - 7` and selected an older
+word at `frame - 8`. It also picked writes from unrelated blocks that
+happened to have a closer address. Walk the unique predecessor chain
+outside the loop. Stop at a join, a possible overwrite, a change to an
+address register or an opaque effect. A call needs evidence that it
+preserves the register. Leave memory initializers in place across calls.
+
+Rejecting every conditional effect introduced a `goto` in
+`switch-in-loop-Oz`. Its entry guard reads the counter and only writes
+the program counter. Inspect destinations in both arms. A guarded write
+to the counter invalidates the old value and cannot supply a new
+unconditional initializer. The switch output again matches `5302d59`.
+
+A CIL probe found both directions of error in the five-instruction
+search. It accepted `l0 = 7` after a discarded sum and missed a real
+`l0 = l0 + 1` separated from the store by four no-ops. The stack
+recovery pass already knew the stored value in both cases.
+
+The build, 14 focused type checks, 249 unit files, runtime checks, 60 round
+trips (336 executions), 232 integration specs and 11 native parity checks
+passed. All 83 sampled outputs matched `eef4bd5`. This stage added 27 net
+production lines and 77 test lines.

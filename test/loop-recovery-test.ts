@@ -27,6 +27,7 @@ import {
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
   ConstantExpression,
   IRBasicBlock,
   IRConstant,
@@ -178,6 +179,52 @@ assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
     "the same signed slot initializes the counter",
     new LoopRecoveryPass().analyze(fn)[0].initInst === exact,
   );
+  const clobber = assign(0x104, slot(-7, 8), numExpr(1));
+  const pair = assign(0x104, regExpr("tmp"), numExpr(3));
+  pair.exprs = [clobber.expr!, pair.expr!];
+  for (
+    const [description, write] of [
+      ["overlapping byte", clobber],
+      ["possible alias", assign(0x104, slot(-8, 32, reg("index")), numExpr(1))],
+      ["overlap in first effect", pair],
+      ["base change", assign(0x104, regExpr("frame"), regExpr("other"))],
+      ["unknown call", new IRInstruction(0x104, 0x108, IROpcode.Call)],
+      [
+        "operand-only store",
+        new IRInstruction(0x104, 0x108, IROpcode.Assign, [
+          slot(-7, 8).memref,
+          new IRConstant(1, 8),
+        ]),
+      ],
+    ] as const
+  ) {
+    pre.instructions.push(write);
+    const [loop] = new LoopRecoveryPass().analyze(fn);
+    pre.instructions.pop();
+    assert(description + " invalidates an older initializer", !loop.initInst);
+  }
+  pre.instructions.push(assign(0x104, slot(-4), numExpr(1)));
+  assert(
+    "an adjacent store preserves the initializer",
+    new LoopRecoveryPass().analyze(fn)[0].initInst === exact,
+  );
+  pre.instructions.pop();
+  const unrelated = new IRBasicBlock(0x108);
+  unrelated.addInstruction(assign(0x108, slot(-8), numExpr(2)));
+  addBlock(fn, unrelated);
+  assert(
+    "a closer address outside the entry path cannot supply the initializer",
+    new LoopRecoveryPass().analyze(fn)[0].initInst === exact,
+  );
+  pre.addSuccessor(unrelated);
+  unrelated.addSuccessor(header);
+  assert(
+    "conflicting initializers on two entry paths stay in place",
+    !new LoopRecoveryPass().analyze(fn)[0].initInst,
+  );
+  header.predecessors.delete(unrelated);
+  pre.successors.delete(unrelated);
+  fn.basicBlocks.delete(unrelated.addr);
   const fourBytes = slot(-8, 4);
   fourBytes.memref.sizeUnit = "bytes";
   const lea = new IRInstruction(0x12c, 0x130, IROpcode.Assign, [
@@ -220,6 +267,36 @@ assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
   tail.instructions.splice(0, 2);
   pre.instructions[0] = initInst;
   tail.instructions[0] = iterInst;
+}
+{
+  const call = new IRInstruction(0x104, 0x108, IROpcode.Call);
+  pre.instructions.push(call);
+  assert(
+    "a call can overwrite the register initializer",
+    !new LoopRecoveryPass().analyze(fn)[0].initInst,
+  );
+  call.callStorage = { argumentRegisters: [], preservedRegisters: ["i"] };
+  assert(
+    "a preserved counter survives the call",
+    new LoopRecoveryPass().analyze(fn)[0].initInst === initInst,
+  );
+  pre.instructions.pop();
+  const guard = cjmp(0x104, "ne", header.addr, exit.addr);
+  const effects = new ConditionalEffectExpression(regExpr("i"), [
+    new AssignExpression(regExpr("pc"), numExpr(header.addr)),
+  ]);
+  guard.expr = effects;
+  pre.instructions.push(guard);
+  assert(
+    "a guard that reads the counter preserves its initializer",
+    new LoopRecoveryPass().analyze(fn)[0].initInst === initInst,
+  );
+  effects.whenFalse.push(new AssignExpression(regExpr("i"), numExpr(1)));
+  assert(
+    "a guarded counter write cannot supply or preserve the initializer",
+    !new LoopRecoveryPass().analyze(fn)[0].initInst,
+  );
+  pre.instructions.pop();
 }
 {
   const reload = (base: string) =>

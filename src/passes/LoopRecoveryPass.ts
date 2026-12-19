@@ -11,6 +11,7 @@ import {
   ConversionExpression,
   hasFixedBaseOffset,
   instructionExprs,
+  instructionHasStateBarrier,
   IRBasicBlock,
   IRExpression,
   IRFunction,
@@ -21,10 +22,16 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  storeFromOperands,
   storeReference,
   UnaryOpExpression,
 } from "../ir/IR.ts";
-import { sameStorage, type Storage, storageOf } from "../ir/Storage.ts";
+import {
+  mayAlias,
+  sameStorage,
+  type Storage,
+  storageOf,
+} from "../ir/Storage.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { isLeaMnemonic } from "../arch/Instructions.ts";
@@ -177,7 +184,6 @@ export class LoopRecoveryPass {
     );
 
     const loops: LoopInfo[] = [];
-    let allInsts: IRInstruction[] | undefined;
     for (const candidate of maximalCandidates) {
       const { header, tail, blocks: loopBlocks } = candidate;
       const absorbedShortcutBackedge = loopCandidates.some((other) =>
@@ -195,7 +201,8 @@ export class LoopRecoveryPass {
       // An unoptimized loop can reload a stack counter into the same
       // scratch register that an unrelated preheader assignment used.
       // No value in that register survives across the backedge.
-      const first = bbByAddr.get(header)?.instructions[0];
+      const entry = bbByAddr.get(header)!;
+      const first = entry.instructions[0];
       const reload = first?.expr;
       const headerReloadsIterator = !!candidateIter && !!first &&
         reload instanceof AssignExpression &&
@@ -213,45 +220,9 @@ export class LoopRecoveryPass {
       // the loop header changes both the condition and statement order.
       const condition = latchCondition ?? conditionExit;
 
-      // find initInst before header in flattened instruction list
-      let initInst: IRInstruction | undefined;
-      if (counter !== undefined) {
-        allInsts ??= blocks.flatMap((block) => block.instructions);
-        // find the first instruction inside the loop region; in a rotated
-        // loop the latch sits at a LOWER address than the header, so use
-        // the block-range extent rather than [header, tail]
-        const loopStart = Math.min(...blockRanges.map((r) => r.addr));
-        const loopEnd = Math.max(...blockRanges.map((r) => r.endAddr));
-        const idxHeader = allInsts.findIndex((i) =>
-          i.addr >= loopStart && i.addr < loopEnd
-        );
-        if (idxHeader >= 0) {
-          for (let j = idxHeader - 1; j >= 0; j--) {
-            const inst = allInsts[j];
-            // A branch is never an initializer, but its lifted expression
-            // is a pc-assign whose operand[0] matches the tested register
-            // (cbz/cbnz), which the operand fallback could misread.
-            if (
-              inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
-              inst.opcode === IROpcode.Call || inst.opcode === IROpcode.Ret
-            ) {
-              continue;
-            }
-            if (inst.expr instanceof AssignExpression) {
-              const dst = this.cilStoredLocal(inst) ?? this.destination(inst);
-              if (
-                typeof counter === "number"
-                  ? dst === counter
-                  : dst !== undefined && typeof dst !== "number" &&
-                    sameStorage(dst, counter, this.arch)
-              ) {
-                initInst = inst;
-                break;
-              }
-            }
-          }
-        }
-      }
+      let initInst = counter !== undefined
+        ? this.findInitializer(entry, loopBlocks, counter)
+        : undefined;
 
       // A counted loop replaces the entire init and step instructions by
       // one assignment each. A post-indexed load, for example, also writes
@@ -772,6 +743,62 @@ export class LoopRecoveryPass {
       }
     }
     return reads;
+  }
+
+  private findInitializer(
+    header: IRBasicBlock,
+    loopBlocks: Set<number>,
+    counter: Counter,
+  ): IRInstruction | undefined {
+    // Follow the unique entry path. Address order can include unrelated
+    // blocks or put a rotated loop's preheader after its body.
+    let preds = [...header.predecessors].filter((p) => !loopBlocks.has(p.addr));
+    const seen = new Set(loopBlocks);
+    while (preds.length === 1) {
+      const [block] = preds;
+      if (seen.has(block.addr)) return;
+      seen.add(block.addr);
+      for (let i = block.instructions.length - 1; i >= 0; i--) {
+        const inst = block.instructions[i];
+        if (typeof counter === "number") {
+          if (this.cilStoredLocal(inst) === counter) return inst;
+          continue;
+        }
+        if (
+          inst.isReturn() || inst.unlifted?.length ||
+          instructionHasStateBarrier(inst)
+        ) return;
+        if (inst.isCall()) {
+          if (
+            counter instanceof IRMemoryRef ||
+            !this.arch.isPreservedByCall(inst, counter.name)
+          ) return;
+          continue;
+        }
+        const store = storeFromOperands(inst);
+        const effects = store ? [store] : instructionExprs(inst);
+        if (!effects.length && inst.opcode === IROpcode.Assign) return;
+        const clobbers = (effect: IRExpression): boolean => {
+          if (effect instanceof ConditionalEffectExpression) {
+            return effect.whenTrue.some(clobbers) ||
+              effect.whenFalse.some(clobbers);
+          }
+          if (!(effect instanceof AssignExpression)) return false;
+          const dst = storeReference(inst, effect) ?? storageOf(effect.dst);
+          if (!dst || mayAlias(dst, counter, this.arch)) return true;
+          return counter instanceof IRMemoryRef && dst instanceof IRRegister &&
+            [counter.base, counter.index].some((reg) =>
+              reg && mayAlias(dst, reg, this.arch)
+            );
+        };
+        if (!effects.some(clobbers)) continue;
+        // A guarded write can invalidate an initializer, never supply it.
+        if (inst.isJump() || !(inst.expr instanceof AssignExpression)) return;
+        const dst = this.destination(inst);
+        return dst && sameStorage(dst, counter, this.arch) ? inst : undefined;
+      }
+      preds = [...block.predecessors];
+    }
   }
 
   private findIterator(
