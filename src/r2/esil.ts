@@ -693,7 +693,7 @@ export class EsilParser {
               new ConstantExpression(new IRConstant(offset, 64)),
             )
             : address;
-          const memory = this.createMemoryReference(pointer, bytes);
+          const memory = this.createMemoryReference(pointer, bytes, stack);
           // All addresses are sampled before LDM writes any destination.
           // Reject a base clobber rather than use its new value for later loads.
           if (
@@ -731,7 +731,7 @@ export class EsilParser {
         }
 
         // Create a proper memory reference using the address expression
-        const memref = this.createMemoryReference(addr, size);
+        const memref = this.createMemoryReference(addr, size, stack);
         this.capturePendingValues(stack);
         stack.push(new AssignExpression(new MemoryExpression(memref), val));
         i++;
@@ -755,7 +755,7 @@ export class EsilParser {
           );
         }
         const dst = new MemoryExpression(
-          this.createMemoryReference(addr, size),
+          this.createMemoryReference(addr, size, stack),
         );
         const result = this.integerBinary(op, dst, val);
         this.lastResult = result;
@@ -776,7 +776,7 @@ export class EsilParser {
           throw new Error(`ESIL parse error: ${tk} requires an address`);
         }
         const dst = new MemoryExpression(
-          this.createMemoryReference(addr, size),
+          this.createMemoryReference(addr, size, stack),
         );
         const result = this.integerBinary(
           memoryIncAssign[1] === "++" ? BinaryOperator.Add : BinaryOperator.Sub,
@@ -800,7 +800,7 @@ export class EsilParser {
         }
 
         // Create a proper memory reference using the address expression
-        const memref = this.createMemoryReference(addr, size);
+        const memref = this.createMemoryReference(addr, size, stack);
         stack.push(new MemoryExpression(memref));
         i++;
         continue;
@@ -1717,6 +1717,7 @@ export class EsilParser {
   private createMemoryReference(
     addrExpr: IRExpression,
     size: number,
+    stack: IRExpression[],
   ): IRMemoryRef {
     const fold = (expr: IRExpression): IRExpression => {
       if (!(expr instanceof BinaryOpExpression)) return expr;
@@ -1760,6 +1761,16 @@ export class EsilParser {
         },
       );
 
+    // A computed address is sampled at the access, before later writes
+    // can change any of its inputs. Keep its exact arithmetic in the IR.
+    const materialize = () => {
+      const address = this.createTemporary(
+        this.registerSizes?.get(this.pcName) ?? 64,
+      );
+      stack.push(new AssignExpression(address, addrExpr));
+      return ref(address.register);
+    };
+
     // ARM decoders wrap effective addresses to the pointer width. Keep the
     // affine address when every register fits that width; narrower masks
     // are actual address computations and must not be silently discarded.
@@ -1787,7 +1798,7 @@ export class EsilParser {
       };
       if (bits && fits(value)) addrExpr = value;
       else if (mask !== undefined) {
-        const memory = this.createMemoryReference(value, size);
+        const memory = this.createMemoryReference(value, size, stack);
         memory.addressMask = memory.addressMask === undefined
           ? mask
           : mask & BigInt(memory.addressMask);
@@ -1802,7 +1813,10 @@ export class EsilParser {
 
     // Simple case: constant (e.g., [0x1000])
     if (addrExpr instanceof ConstantExpression) {
-      return ref(undefined, Number(addrExpr.constant.value));
+      const offset = Number(addrExpr.constant.value);
+      return Number.isSafeInteger(offset)
+        ? ref(undefined, offset)
+        : materialize();
     }
 
     // Complex case: binary operation (e.g., [rsp+8])
@@ -1811,12 +1825,24 @@ export class EsilParser {
       (addrExpr.op === BinaryOperator.Add || addrExpr.op === BinaryOperator.Sub)
     ) {
       const t = this.memoryTerm(addrExpr, 1);
-      if (!t || t.regs.length > (t.scaled ? 1 : 2)) {
-        throw Error(`Unsupported memory address: ${addrExpr}`);
+      if (
+        !t || !Number.isSafeInteger(t.offset) ||
+        (t.scaled && !Number.isSafeInteger(t.scaled.scale))
+      ) return materialize();
+      // Segment + base + index can still fit a single IRMemoryRef when
+      // any two terms are the same register.
+      if (!t.scaled && t.regs.length === 3) {
+        for (let i = 0; i < 3; i++) {
+          const index = t.regs[(i + 1) % 3];
+          if (index.name === t.regs[(i + 2) % 3].name) {
+            return ref(t.regs[i], t.offset, index, 2);
+          }
+        }
       }
+      if (t.regs.length > (t.scaled ? 1 : 2)) return materialize();
       const base = t.regs[0];
       const index = t.scaled?.index || t.regs[1];
-      const scale = t.scaled?.scale || 1;
+      const scale = t.scaled?.scale ?? 1;
 
       const memory = ref(base, t.offset, index, scale);
       if (t.scaled?.signedBits) memory.indexSignedBits = t.scaled.signedBits;
