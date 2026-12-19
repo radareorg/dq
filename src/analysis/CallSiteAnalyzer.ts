@@ -115,12 +115,15 @@ interface RecoveredArgs {
 
 export class CallSiteAnalyzer {
   private log = new Logger("CallSiteAnalyzer");
-  private indirectTargetProbes = new WeakSet<IRInstruction>();
+  private indirectTargetProbes = new Set<IRInstruction>();
+  private facts?: Map<number, CallSiteFact>;
 
   constructor(private ctx: CallSiteAnalyzerContext) {}
 
   analyze(): Map<number, CallSiteFact> {
-    const facts = new Map<number, CallSiteFact>();
+    // Each run owns its result. An instruction may be skipped on a later pass.
+    this.indirectTargetProbes.clear();
+    this.facts = new Map<number, CallSiteFact>();
 
     for (const inst of this.ctx.currentInsts) {
       if (inst.sourceStatement) continue;
@@ -170,8 +173,8 @@ export class CallSiteAnalyzer {
         functionSummary: inst.callSummary,
         addr: inst.addr,
         target,
-        targetAddr: Number.isFinite(Number((inst as any).callTargetAddr))
-          ? Number((inst as any).callTargetAddr)
+        targetAddr: Number.isFinite(inst.callTargetAddr)
+          ? inst.callTargetAddr
           : undefined,
         args: recovered.args,
         confidence: recovered.confidence,
@@ -282,11 +285,10 @@ export class CallSiteAnalyzer {
         );
         fact.returnValue.untypedCallee = true;
       }
-      facts.set(inst.addr, fact);
-      (inst as any).callSiteFact = fact;
+      this.facts.set(inst.addr, fact);
     }
 
-    return facts;
+    return this.facts;
   }
 
   /** A frameless ARM64 wrapper can end in two vtable loads and a BR. */
@@ -790,7 +792,7 @@ export class CallSiteAnalyzer {
   private recoverDartStackArgs(callIdx: number): RecoveredArgs | undefined {
     const arch = this.ctx.callArgRecovery.archModel();
     if (!arch.isStackPointer("x15") || arch.isStackPointer("sp")) return;
-    if (!(this.ctx.r2 as any)?.isDartSnapshot?.()) return;
+    if (!this.ctx.r2?.isDartSnapshot?.()) return;
     const insts = this.ctx.currentInsts;
     const block = this.ctx.instructionBlocks?.get(insts[callIdx].addr);
     let start = callIdx;
@@ -2152,41 +2154,22 @@ export class CallSiteAnalyzer {
   }
 
   private callTargetName(inst: IRInstruction): string | undefined {
-    const cached = (inst as any).callTarget;
-    // A call through an unnamed `__stubs` veneer (`fcn.<addr>`) resolves to the
-    // method it forwards to, so C++ calls read as the method, not `fcn_...`.
-    // Applied even to a cached name, since IR building caches the raw stub.
-    const stub = String(cached ?? "").match(/^(?:fcn|func)\.([0-9a-fA-F]+)$/) ??
-      undefined;
-    if (typeof cached === "string" && cached && !stub) return cached;
+    const operand = inst.displayOperands?.[0] ?? inst.operands[0];
+    const name = inst.callTarget || operand?.toString();
+    if (!name) return;
+    // A cached target can still be the unnamed stub recorded by IR building.
+    const stub = /^(?:fcn|func)\.([0-9a-fA-F]+)$/.exec(name);
     if (stub) {
-      const stubAddr = Number.isFinite(Number((inst as any).callTargetAddr))
-        ? Number((inst as any).callTargetAddr)
-        : parseInt(stub[1], 16);
-      const target = (this.ctx.r2 as any)?.resolveStubTarget?.(stubAddr);
-      if (typeof target === "string" && target) {
-        (inst as any).callTarget = target;
-        return target;
-      }
-      return cached;
+      const addr = inst.callTargetAddr;
+      const target = this.ctx.r2?.resolveStubTarget?.(
+        addr !== undefined && Number.isFinite(addr)
+          ? addr
+          : parseInt(stub[1], 16),
+      );
+      if (target) inst.callTarget = target;
+      return target || name;
     }
-    const displayOperands = (inst as any).displayOperands;
-    const operand = Array.isArray(displayOperands) && displayOperands.length > 0
-      ? displayOperands[0]
-      : inst.operands?.[0];
-    if (!operand) return undefined;
-    const name = operand.toString?.() ?? String(operand);
-    const opStub = name.match(/^(?:fcn|func)\.([0-9a-fA-F]+)$/);
-    if (opStub) {
-      const stubAddr = Number.isFinite(Number((inst as any).callTargetAddr))
-        ? Number((inst as any).callTargetAddr)
-        : parseInt(opStub[1], 16);
-      const target = (this.ctx.r2 as any)?.resolveStubTarget?.(stubAddr);
-      if (typeof target === "string" && target) {
-        (inst as any).callTarget = target;
-        return target;
-      }
-    }
+    if (inst.callTarget) return name;
     if (
       this.ctx.callArgRecovery.archModel().isRegister(name) &&
       !this.indirectTargetProbes.has(inst)
@@ -2199,11 +2182,11 @@ export class CallSiteAnalyzer {
         currentFunctionParams: this.ctx.currentFunctionParams,
       }).resolve(inst) ?? this.resolveIndirectObjectiveCTarget(inst, name);
       if (target) {
-        (inst as any).callTarget = target;
+        inst.callTarget = target;
         return target;
       }
     }
-    return name || undefined;
+    return name;
   }
 
   /**
@@ -2519,6 +2502,28 @@ export class CallSiteAnalyzer {
     }
   }
 
+  private returnsIn(inst: IRInstruction, register: string): boolean {
+    // A source statement already accounts for this call. Folding it into
+    // an argument would evaluate it a second time.
+    if (
+      inst.sourceStatement ||
+      arcOperandRegister(this.callTargetName(inst) ?? "")
+    ) return false;
+    const storage = inst.callStorage?.returnRegister;
+    return storage
+      ? this.ctx.callArgRecovery.sameRegister(storage, register)
+      : this.ctx.callArgRecovery.isPrimaryReturnRegister(register);
+  }
+
+  private callResult(producer: IRInstruction): CallExpr {
+    // Standalone argument recovery can run without a preceding analysis.
+    return this.facts?.get(producer.addr)?.returnValue ?? new CallExpr(
+      [producer.addr, producer.endAddr],
+      this.callTargetName(producer) ?? "<unknown>",
+      [],
+    );
+  }
+
   private resolveReturnRegisterArgReads(
     args: ExprNode[],
     callIdx: number,
@@ -2535,19 +2540,7 @@ export class CallSiteAnalyzer {
       if (!this.ctx.callArgRecovery.archModel().isRegister(arg.name)) continue;
       const prevCall = this.findPreviousCallResult(callIdx, arg.name);
       if (!prevCall) continue;
-      const prevFact = (prevCall as any).callSiteFact as
-        | CallSiteFact
-        | undefined;
-      const fnName = prevFact?.target || this.callTargetName(prevCall) ||
-        "<unknown>";
-      const call = prevFact?.returnValue ??
-        new CallExpr(
-          [prevCall.addr, prevCall.endAddr],
-          fnName,
-          prevFact ? [...prevFact.args] : [],
-        );
-      if (prevFact) prevFact.returnValue = call;
-      args[index] = call;
+      args[index] = this.callResult(prevCall);
       consumedAddrs?.add(prevCall.addr);
     }
   }
@@ -2571,17 +2564,7 @@ export class CallSiteAnalyzer {
         }`,
       );
       if (!copied) continue;
-      const fact = (copied as any).callSiteFact as CallSiteFact | undefined;
-      const name = fact?.target || this.callTargetName(copied) || "<unknown>";
-      found.set(
-        reg,
-        fact?.returnValue ||
-          new CallExpr(
-            [copied.addr, copied.endAddr],
-            name,
-            fact ? [...fact.args] : [],
-          ),
-      );
+      found.set(reg, this.callResult(copied));
       provenance.push("call-result");
       consumedAddrs?.add(copied.addr);
     }
@@ -2615,18 +2598,7 @@ export class CallSiteAnalyzer {
       return;
     }
 
-    const prevFact = (prevCall as any).callSiteFact as
-      | CallSiteFact
-      | undefined;
-    const fnName = prevFact?.target || this.callTargetName(prevCall) ||
-      "<unknown>";
-    const call = prevFact?.returnValue ||
-      new CallExpr(
-        [prevCall.addr, prevCall.endAddr],
-        fnName,
-        prevFact ? [...prevFact.args] : [],
-      );
-    found.set(retReg, call);
+    found.set(retReg, this.callResult(prevCall));
     provenance.push("call-result");
     consumedAddrs?.add(prevCall.addr);
   }
@@ -2657,13 +2629,7 @@ export class CallSiteAnalyzer {
         const previous = this.ctx.currentInsts[j - 1];
         if (
           !(src instanceof RegisterExpression) || !previous?.isCall() ||
-          arcOperandRegister(this.callTargetName(previous) ?? "") ||
-          !(previous.callStorage?.returnRegister
-            ? recovery.sameRegister(
-              previous.callStorage.returnRegister,
-              src.register.name,
-            )
-            : recovery.isPrimaryReturnRegister(src.register.name))
+          !this.returnsIn(previous, src.register.name)
         ) return undefined;
         // Another reader of the result between the copy and this call needs
         // the producer to stay a statement of its own.
@@ -2806,13 +2772,7 @@ export class CallSiteAnalyzer {
         return undefined;
       }
       if (inst.opcode === IROpcode.Call || inst.isCall()) {
-        if (arcOperandRegister(this.callTargetName(inst) ?? "")) {
-          return undefined;
-        }
-        const storage = inst.callStorage?.returnRegister;
-        return (storage
-            ? this.ctx.callArgRecovery.sameRegister(storage, retReg)
-            : this.ctx.callArgRecovery.isPrimaryReturnRegister(retReg)) &&
+        return this.returnsIn(inst, retReg) &&
             (shared || !this.readsBetween([retReg], j + 1, callIdx))
           ? inst
           : undefined;

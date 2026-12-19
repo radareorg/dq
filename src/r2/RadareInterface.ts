@@ -529,6 +529,7 @@ export interface Radare2Interface {
    */
   getStrings(): { vaddr: number; string: string }[];
   getStringByName?(sym: string): string | undefined;
+  isDartSnapshot?(): boolean;
 
   /**
    * Get the string at a specific address (if any), returning JSON similar to `psj`.

@@ -2,8 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LIFT-1c. Keep recovered calls in the analysis result
-and check that reusing the IR cannot reuse an old call expression.
+**Next up** — LIFT-1d. Follow one typed callable signature from the
+radare2 client through argument recovery. Check variadic calls and
+forwarded targets before deleting the remaining operand fallbacks.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -442,10 +443,16 @@ Report production line changes separately from tests and documentation.
     - [x] **LIFT-1b.3** Remove the independent default register profile
       in initializer recovery. Share parameter mapping with argument
       recovery and test a register alias supplied only by the profile.
-  - [ ] **LIFT-1c** Retire the second copy of each call fact on the
+  - [x] **LIFT-1c** Retire the second copy of each call fact on the
     instruction. Check direct, copied and shared results, including a
     producer already handled by a source statement on a later pass.
     Remove duplicate stub resolution and type the remaining call inputs.
+  - [ ] **LIFT-1d** Type `getCallableSignature` at its producer.
+    `CallArgRecovery.calleeSignature` still casts the target, address
+    and display operands and looks up the prototype again for arity.
+    Check address-only and forwarded targets, `ret` and `return` spellings,
+    absent signatures and variadic tails. Keep the resolved address when
+    falling back to a displayed name.
 - [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
   - [ ] Compare the late `getFunctionVars` query in `Structurer` with
     `IRFunction.localVarFacts` for frame-object addresses. Check functions
@@ -1749,7 +1756,7 @@ The two recursive checks in memory lifting and ternary recovery differed
 on opaque producers. Share the conservative rule. A normal load can be
 part of an expression, but proving that it can move still needs a
 separate check. Keep opaque operations and device reads visible. The
-flag-preservation scan has a third copy to remove in LIFT-1b.2.
+flag-preservation scan shared the same check in LIFT-1b.2.
 
 The Swift round trip caught a case the output samples missed.
 `readPair` uses a floating-point select followed by an upper register
@@ -1787,7 +1794,7 @@ Six tests now share [one typed fixture](../test/fixtures/instruction-mapper.ts).
 It takes the actual register model and block information they exercise.
 Production also had two paths for selecting a register profile. The
 initializer path built an empty profile even with one in its context.
-Use that case to test the simpler call path in LIFT-1b.3.
+LIFT-1b.3 covers that case with two aliases from a custom profile.
 
 This stage removed 43 net production lines and added 108 test lines.
 Source `any` counts stayed flat. All 31 explicit uses in the affected
@@ -1816,4 +1823,39 @@ even when the source signature has a different display name.
 This stage removed 76 net production lines and added 52 test lines.
 Explicit `any` fell by 56 in source and four in tests. The build and
 43 focused type checks and test files passed after the final change to
-branch lookup. Repeat the full suite with LIFT-1c.
+branch lookup. Full-suite verification is shared with LIFT-1c below.
+
+### LIFT-1c · Keep one call result per analysis
+
+The [call-site tests](../test/callsite-analyzer-test.ts) reproduce a
+stale result on `3efde4e`. Analyze `puts(getenv("TERM"))`, mark the
+producer as already represented by a source statement and run again.
+The second pass skipped the producer but still read the previous
+expression from a hidden instruction property. That could emit the
+call twice.
+
+[CallSiteAnalyzer](../src/analysis/CallSiteAnalyzer.ts) now creates a
+fresh result map for each run. Its three consumers read the same call
+expression from that map. The original map stays intact. A source
+statement blocks forwarding both a direct result and a copied one.
+Only standalone argument recovery needs to construct a call without
+an earlier fact. Cached and displayed stub names now use the same
+resolution path, preferring the known target address.
+
+This stage removed 39 net production lines and added 71 test lines.
+All 18 remaining explicit uses of `any` in call-site analysis were
+removed. The test file's explicit `any` count stayed flat.
+
+### Verification for LIFT-1b through LIFT-1c
+
+Against `14a3ea8`, production shrank by 183 lines and tests grew by 348.
+Deno's explicit `any` count fell from 604 to 529 in `src/` and from 692
+to 635 in `test/*-test.ts`. The new shared fixture also passed that rule.
+All 27 changed TypeScript files passed formatting and type checks.
+The default Deno lint rules found no new diagnostics on those files.
+
+The workspace build matched the isolated test build byte for byte.
+All 43 focused files passed. The full run passed 250 unit files,
+runtime checks, 60 round trips (336 rebuilt executions), 233 integration
+specs across all groups and 11 native parity checks. All 83 sampled
+outputs matched the starting commit, including `/bin/ls`.

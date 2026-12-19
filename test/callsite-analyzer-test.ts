@@ -15,6 +15,7 @@ import {
   CallExpr,
   ConditionalExpr,
   ConstExpr,
+  ExprStmtNode,
   UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
@@ -572,11 +573,12 @@ assert(
 
 const chainedFirstCall = call(0x3004, "getenv");
 const chainedSecondCall = call(0x3008, "puts");
-const chainedFacts = analyzer([
+const chain = analyzer([
   assignReg(0x3000, "x0", stringConst("TERM")),
   chainedFirstCall,
   chainedSecondCall,
-]).analyze();
+]);
+const chainedFacts = chain.analyze();
 const chainedSecondFact = chainedFacts.get(chainedSecondCall.addr)!;
 const chainedArg = chainedSecondFact.args[0] as CallExpr;
 assert(
@@ -587,6 +589,23 @@ assert(
   "call-result argument keeps previous recovered args",
   chainedArg.args[0] instanceof ConstExpr &&
     chainedArg.args[0].value === "TERM",
+);
+assert(
+  "a consumer uses its producer's recovered call",
+  chainedArg === chainedFacts.get(chainedFirstCall.addr)?.returnValue,
+);
+chainedFirstCall.sourceStatement = new ExprStmtNode(
+  chainedArg.addrRange,
+  chainedArg,
+);
+const rerun = chain.analyze();
+const second = rerun.get(chainedSecondCall.addr)!;
+assert(
+  "a source statement cannot be consumed again through a stale call fact",
+  !rerun.has(chainedFirstCall.addr) &&
+    !(second.args[0] instanceof CallExpr) &&
+    !second.consumedAddrs?.includes(chainedFirstCall.addr) &&
+    chainedFacts.get(chainedFirstCall.addr)?.returnValue === chainedArg,
 );
 
 {
@@ -655,6 +674,58 @@ const assignExpr = (
     [],
     new AssignExpression(dst, src),
   );
+{
+  const producer = call(0x3104, "getenv");
+  const consumer = call(0x3110, "printf");
+  const copied = analyzer([
+    assignReg(0x3100, "x0", stringConst("HOME")),
+    producer,
+    assignExpr(
+      0x3108,
+      new RegisterExpression(reg("x1")),
+      new RegisterExpression(reg("x0")),
+    ),
+    assignReg(0x310c, "x0", stringConst("%s")),
+    consumer,
+  ]);
+  const facts = copied.analyze();
+  const value = facts.get(producer.addr)?.returnValue;
+  assert(
+    "a copied result shares the recovered expression",
+    value instanceof CallExpr &&
+      facts.get(consumer.addr)?.args[1] === value,
+  );
+  if (!value) throw Error("missing producer");
+  producer.sourceStatement = new ExprStmtNode(value.addrRange, value);
+  const rerun = copied.analyze().get(consumer.addr)!;
+  assert(
+    "a copied result cannot replay a source statement",
+    !(rerun.args[1] instanceof CallExpr) &&
+      !rerun.consumedAddrs?.includes(producer.addr),
+  );
+}
+
+for (const cached of [false, true]) {
+  const stub = call(0x4000, "fcn.1234");
+  if (cached) {
+    stub.callTarget = "func.1234";
+    stub.callTargetAddr = 0x5678;
+  }
+  const addresses: number[] = [];
+  const facts = analyzer([stub], undefined, {
+    ...arm64R2,
+    resolveStubTarget: (addr: number) => {
+      addresses.push(addr);
+      return "resolved";
+    },
+  }).analyze();
+  assert(
+    "cached and operand stub targets resolve once at the known address",
+    addresses.length === 1 && addresses[0] === (cached ? 0x5678 : 0x1234) &&
+      facts.get(stub.addr)?.target === "resolved",
+  );
+}
+
 const indirectObjCR2 = {
   ...arm64R2,
   getNameAt: (addr: number) =>
