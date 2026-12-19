@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — AST-2. Use traversal keys in the structured exporter.
+**Next up** — TYPES-1c. Type the source spellings on mapped expressions.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -382,7 +382,7 @@ Some simplification necessarily belongs at different representation levels, but 
 - **AST copies.** [cloneAst](../src/ast/HighLevelAST.ts) preserves references within a copy. See AST-1 for shared facts.
 - **Language dispatch scattered throughout the pipeline.** Swift recovery in particular has grown into a substantial orchestration layer inside `Decompiler.ts`. Give language-specific passes defined extension points.
 - **Global configuration inside analysis.** Capture immutable options at the beginning of each invocation and pass relevant options explicitly.
-- **Duplicated AST schemas.** Traversal and serialization maintain independent field lists. The structured AST serializer dropped switch `whereCondition` and `exhaustive` information.
+- **Structured output.** Traversal and serialization share child fields. Serialization explicitly selects extra public metadata.
 
 ## 9. Work tracker
 
@@ -708,7 +708,7 @@ Report production line changes separately from tests and documentation.
     Keep partial host behavior visible in IR-only tests.
 - [x] **AST-1** Define a single clone contract and test which fields can share
   references between original and clone (§8).
-- [ ] **AST-2** Share traversal and serialization field definitions. Verify
+- [x] **AST-2** Share traversal and serialization field definitions. Verify
   switch `whereCondition` and `exhaustive` survive structured export (§8).
 - [ ] **CONFIG-1** Capture immutable options per invocation and pass relevant
   settings to each analysis. Test consecutive runs with different options (§8).
@@ -2775,3 +2775,11 @@ mutable child arrays, records and nodes once per clone. Preserve aliases
 inside that copy and share ranges, type descriptors, integer and address
 facts, maps and sets as read-only metadata. Clone mutation, VFP, strided
 memory, call inlining and Kotlin tests pass with the build.
+
+### AST-2 · Preserve switch guards in structured output
+
+The JSON and S-expression encoder consumes traversal child fields and
+selects public attributes separately. Both expose `whereCondition` and
+`exhaustive` when present. Optional catch bodies and composite values
+remain nested in their records. Both formats decode to the same document
+in structured-codegen. Traversal tests and the build pass.

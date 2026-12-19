@@ -1,3 +1,4 @@
+import { CHILD_KEYS } from "../ast/AstTraversal.ts";
 import { AstKind, AstNode, LoopType } from "../ast/HighLevelAST.ts";
 
 export type ASTValue =
@@ -11,9 +12,8 @@ export interface ASTRecord {
   [key: string]: ASTValue;
 }
 
-/** Public fields only: compiler bookkeeping must not become part of the format. */
-const FIELDS: Record<AstKind, readonly string[]> = {
-  [AstKind.Program]: ["globals", "functions"],
+/** Traversal owns children. Only these additional properties are public. */
+const ATTRIBUTES: Partial<Record<AstKind, readonly string[]>> = {
   [AstKind.Function]: [
     "name",
     "signature",
@@ -24,52 +24,23 @@ const FIELDS: Record<AstKind, readonly string[]> = {
     "receiver",
     "isAsync",
     "isGenerator",
-    "body",
   ],
-  [AstKind.Block]: ["statements"],
-  [AstKind.VariableDecl]: ["name", "typeDesc", "initializer", "weakType"],
-  [AstKind.Return]: ["expr"],
-  [AstKind.Throw]: ["expr"],
-  [AstKind.Break]: [],
-  [AstKind.Continue]: [],
+  [AstKind.VariableDecl]: ["name", "typeDesc", "weakType"],
   [AstKind.Label]: ["name"],
   [AstKind.Goto]: ["target", "label"],
-  [AstKind.ExprStmt]: ["expr"],
-  [AstKind.Assignment]: ["target", "value"],
-  [AstKind.If]: ["condition", "thenBlock", "elseBlock"],
-  [AstKind.Loop]: [
-    "loopType",
-    "init",
-    "condition",
-    "iter",
-    "iterationVariable",
-    "iterable",
-    "body",
-  ],
-  [AstKind.Switch]: ["expr", "cases"],
-  [AstKind.SwitchCase]: ["label", "body"],
-  [AstKind.Try]: [
-    "tryBlock",
-    "catchVariable",
-    "catchBlock",
-    "finallyBlock",
-    "catchClauses",
-    "handlerAddr",
-    "sharedPad",
-  ],
+  [AstKind.Loop]: ["loopType"],
+  [AstKind.Switch]: ["exhaustive"],
+  [AstKind.SwitchCase]: ["label"],
+  [AstKind.Try]: ["catchVariable", "handlerAddr", "sharedPad"],
   [AstKind.Const]: ["value", "literalKind"],
   [AstKind.VarRef]: ["name"],
-  [AstKind.MemberAccess]: ["object", "member", "arrow"],
-  [AstKind.ArrayAccess]: ["array", "index"],
-  [AstKind.Unary]: ["op", "operand"],
-  [AstKind.Binary]: ["op", "left", "right"],
+  [AstKind.MemberAccess]: ["member", "arrow"],
+  [AstKind.Unary]: ["op"],
+  [AstKind.Binary]: ["op"],
   [AstKind.Call]: [
     "func",
     "functionSummary",
     "doesNotReturn",
-    "args",
-    "callee",
-    "receiver",
     "targetAddr",
     "returnStorage",
     "callKind",
@@ -78,14 +49,10 @@ const FIELDS: Record<AstKind, readonly string[]> = {
     "constructorCall",
     "cPlusPlusVirtualCall",
   ],
-  [AstKind.Cast]: ["toType", "expr"],
-  [AstKind.Deref]: ["expr"],
-  [AstKind.Conditional]: ["condition", "whenTrue", "whenFalse"],
+  [AstKind.Cast]: ["toType"],
   [AstKind.EnumConst]: ["name", "enumName"],
-  [AstKind.Tuple]: ["values"],
-  [AstKind.Composite]: ["fields", "rawWords"],
-  [AstKind.AbiProjection]: ["value", "word", "sourceType", "representation"],
-  [AstKind.TupleAssignment]: ["targets", "value"],
+  [AstKind.Composite]: ["rawWords"],
+  [AstKind.AbiProjection]: ["word", "sourceType", "representation"],
 };
 
 const TYPE_FIELDS = [
@@ -142,10 +109,11 @@ class ASTEncoder {
     };
   }
 
-  private typeRef(type: any): ASTValue {
-    if (type === undefined || type === null) return null;
-    if (typeof type === "string") return { name: type };
-    if (typeof type !== "object") throw new Error("Invalid AST type metadata");
+  private typeRef(input: unknown): ASTValue {
+    if (input === undefined || input === null) return null;
+    if (typeof input === "string") return { name: input };
+    if (typeof input !== "object") throw new Error("Invalid AST type metadata");
+    const type = input as Record<string, unknown>;
     const existing = this.typeIds.get(type);
     if (existing) return { ref: existing };
     const id = `t${this.types.length}`;
@@ -157,20 +125,22 @@ class ASTEncoder {
     // Register before walking members: struct/pointer graphs can be recursive.
     this.types.push(out);
     for (const field of TYPE_FIELDS) {
-      if (type[field] === undefined) continue;
-      out[field] = field === "returnTypes"
-        ? type[field].map((t: any) => this.typeRef(t))
+      const value = type[field];
+      if (value === undefined) continue;
+      out[field] = field === "returnTypes" && Array.isArray(value)
+        ? value.map((t) => this.typeRef(t))
         : TYPE_REFS.has(field)
-        ? this.typeRef(type[field])
-        : this.value(type[field], true);
+        ? this.typeRef(value)
+        : this.value(value, true);
     }
     return { ref: id };
   }
 
   private node(node: AstNode): ASTRecord {
-    const fields = FIELDS[node.kind];
-    if (!fields) throw new Error(`Unsupported AST kind: ${node.kind}`);
-    const source = node as any;
+    if (!AstKind[node.kind]) {
+      throw new Error(`Unsupported AST kind: ${node.kind}`);
+    }
+    const source = node as AstNode & Record<string, unknown>;
     const out: ASTRecord = {
       kind: tag(AstKind[node.kind]),
       addrRange: node.addrRange.map((addr) => this.address(addr)),
@@ -182,7 +152,8 @@ class ASTEncoder {
         "synthetic",
         "confidence",
         "provenance",
-        ...fields,
+        ...ATTRIBUTES[node.kind] ?? [],
+        ...CHILD_KEYS[node.kind] ?? [],
       ]
     ) {
       const value = source[field];
@@ -195,7 +166,7 @@ class ASTEncoder {
       ) {
         out[field] = this.address(value);
       } else if (field === "loopType") {
-        const name = LoopType[value];
+        const name = typeof value === "number" && LoopType[value];
         if (!name) throw new Error(`Unsupported loop type: ${value}`);
         out[field] = tag(name);
       } else if (field === "value" && node.kind === AstKind.Const) {
@@ -213,14 +184,14 @@ class ASTEncoder {
     return out;
   }
 
-  private address(value: number): string {
-    if (!Number.isInteger(value) || value < 0) {
+  private address(value: unknown): string {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
       throw new Error(`Invalid AST address: ${value}`);
     }
     return `0x${value.toString(16)}`;
   }
 
-  private value(value: any, typeMetadata = false): ASTValue {
+  private value(value: unknown, typeMetadata = false): ASTValue {
     if (value === null) return null;
     if (value instanceof AstNode) return this.node(value);
     if (Array.isArray(value)) {

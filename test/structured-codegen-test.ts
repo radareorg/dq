@@ -200,9 +200,17 @@ const fn = new A.FunctionNode(
     new A.ReturnNode(range),
   ),
 );
-(fn.body.statements.at(-1) as any).synthetic = true;
-(fn.body.statements.at(-1) as any).confidence = "low";
-(fn.body.statements.at(-1) as any).provenance = ["synthetic-void-return"];
+const ret = fn.body.statements.at(-1);
+if (!(ret instanceof A.ReturnNode)) throw Error("missing return");
+ret.synthetic = true;
+ret.confidence = "low";
+ret.provenance = ["synthetic-void-return"];
+const dispatch = fn.body.statements.find((node) =>
+  node instanceof A.SwitchNode
+);
+if (!dispatch) throw Error("missing switch");
+dispatch.exhaustive = true;
+dispatch.cases[0].whereCondition = new A.VarRefExpr(range, "guard");
 const program = new A.ProgramNode(range, [fn], []);
 const json = new JSONCodeGenerator();
 const sexp = new SExpressionCodeGenerator();
@@ -241,6 +249,15 @@ assert(
     JSON.stringify(document).includes('"synthetic-void-return"'),
 );
 const statements = document.root.functions[0].body.statements;
+const exported = statements.find((node: { kind: string }) =>
+  node.kind === "switch"
+);
+assert(
+  "guard and coverage survive both exports",
+  exported.exhaustive === true &&
+    exported.cases[0].whereCondition.name === "guard" &&
+    !("whereCondition" in exported.cases[1]),
+);
 const encodedCall =
   statements.find((node: any) => node.expr?.kind === "call").expr;
 assert(
