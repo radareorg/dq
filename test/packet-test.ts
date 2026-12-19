@@ -158,6 +158,38 @@ const cfg = new CFGNormalizer({
   },
 }).normalize(graph({ ...op, type: "jmp", jump: 4100 }));
 check(cfg.blocks.length === 1, "no synthetic block inside a packet");
+{
+  // agfj can repeat a packet's last word in its block when another edge
+  // points to a separate decode of that word.
+  const tail = { addr: 4100, size: 4, type: "mov" };
+  const next = { addr: 4104, size: 4, type: "ret" };
+  const transfer = { ...op, type: "cjmp", jump: 4100, fail: 4104 };
+  const input = {
+    blocks: [
+      { addr: 4096, size: 8, succs: [], ops: [transfer, tail] },
+      { addr: 4100, size: 4, succs: [], ops: [tail], jump: 4104 },
+      { addr: 4104, size: 4, succs: [], ops: [next] },
+    ],
+  };
+  const [parent, entry] = new CFGNormalizer().normalize(input).blocks;
+  check(
+    parent.ops.length === 1 && parent.ops[0] === transfer &&
+      parent.jump === 4100 && parent.fail === 4104,
+    "a repeated slot cannot hide the packet terminator",
+  );
+  check(
+    entry.ops[0] === tail && input.blocks[0].ops.length === 2,
+    "the separate entry and source graph stay intact",
+  );
+  const opaque = { ...op, opex: { packet: { ...packet, modeled: false } } };
+  const [linear] = new CFGNormalizer().normalize({
+    blocks: [{ addr: 4096, size: 12, succs: [], ops: [opaque, tail, next] }],
+  }).blocks;
+  check(
+    linear.ops.length === 2 && linear.ops[1] === next,
+    "an opaque packet covers its tail and stops at the next instruction",
+  );
+}
 const branch = lift({
   ...op,
   type: "cjmp",

@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — PACKET-2d. Check graphs that list a packet and a second
-decode of its final word on the same path.
+**Next up** — ABI-6. Supply result storage for callers without a register
+profile and retire the guessed primary result.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -454,7 +454,7 @@ Report production line changes separately from tests and documentation.
   - [x] **PACKET-2c** Check counted loops and combined exits when an
     iterator or a second exit test shares its address with a store.
     Require evidence that every consumed effect is represented.
-  - [ ] **PACKET-2d** Keep a packet's trailing word from executing twice
+  - [x] **PACKET-2d** Keep a packet's trailing word from executing twice
     in a block. Distinguish an explicit alternative entry from a sequential
     decode of the same bytes.
 - [ ] **PACKET-3** Verify cycle-dependent results and delayed transfers
@@ -2426,3 +2426,22 @@ collection for sibling and join handling. Use the existing typed
 and a break in a post-test loop. The rebuilt KVX case passed 192 checks
 with UBSan. Both plugin paths returned the updated register. The 777
 lines recovered from `/bin/ls` matched `8d3e59e`.
+
+### PACKET-2d · Separate packet fallthrough from an alternative entry
+
+In the KVX input `0200006ac00080880100012680ff7f88c0ff00610000d00f`,
+`agfj` listed a packet covering [12, 20) followed by its last word at 16.
+It also supplied a distinct block at 16 targeted by an earlier branch.
+The extra operation in the first block hid its conditional terminator.
+
+[Normalize](../src/analysis/CFGNormalizer.ts) sequential operations before
+reading branch metadata. Use the same packet range check that prevents
+fetching synthetic interior targets. Keep explicit entries independent.
+That choice preserves the graph without assuming every machine permits
+entry at a slot boundary.
+
+[Tests](../test/packet-test.ts) cover both edges, the original input,
+opaque packets and the first instruction after the group. The two
+plugins agreed on the live graph. Its recovered C passed 192 UBSan checks
+against the graph's two paths. Hardware legality of the alternative
+entry remains a decoder question.

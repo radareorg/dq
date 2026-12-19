@@ -19,6 +19,14 @@ export interface CFGInstructionSource {
   getFunctionAt?(addr: number): Pick<FunctionInfo, "addr"> | undefined;
 }
 
+function hasPacketRange(op: InstructionInfo): boolean {
+  return op.opex?.packet !== undefined && isReadRange(op.addr, op.size ?? 0);
+}
+
+function insidePacket(packet: InstructionInfo, addr: number): boolean {
+  return addr > packet.addr && addr - packet.addr < (packet.size ?? 0);
+}
+
 export class CFGNormalizer {
   constructor(private source?: CFGInstructionSource) {}
 
@@ -192,11 +200,7 @@ export class CFGNormalizer {
     const maxMaterializedAddr = lineal ? maxEnd - 1 : maxEnd + 0x80;
     // An unmodeled packet still owns its full encoding. Only query
     // intervals for missing targets, without indexing every encoded byte.
-    const packets = blocks.flatMap((block) =>
-      block.ops.filter((op) =>
-        op.opex?.packet !== undefined && isReadRange(op.addr, op.size ?? 0)
-      )
-    );
+    const packets = blocks.flatMap((block) => block.ops.filter(hasPacketRange));
 
     for (const block of [...blocks]) {
       for (const target of [block.jump, block.fail]) {
@@ -205,9 +209,7 @@ export class CFGNormalizer {
           existing.has(target) ||
           target < minAddr ||
           target > maxMaterializedAddr ||
-          packets.some((op) =>
-            target > op.addr && target - op.addr < (op.size ?? 0)
-          )
+          packets.some((op) => insidePacket(op, target))
         ) {
           continue;
         }
@@ -331,9 +333,18 @@ export class CFGNormalizer {
   }
 
   private cloneBlock(block: BasicBlockInfo): BasicBlockInfo {
+    // agfj can repeat a trailing word from a different entry in this
+    // block. On this path the preceding packet already consumed it.
+    const ops: InstructionInfo[] = [];
+    let packet: InstructionInfo | undefined;
+    for (const op of block.ops || []) {
+      if (packet && insidePacket(packet, op.addr)) continue;
+      ops.push(op);
+      packet = hasPacketRange(op) ? op : undefined;
+    }
     return {
       ...block,
-      ops: [...(block.ops || [])],
+      ops,
       succs: [...(block.succs || [])],
       provenance: block.provenance?.length
         ? [...block.provenance]
