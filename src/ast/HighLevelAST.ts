@@ -243,6 +243,8 @@ export class ReturnNode extends AstNode {
   declare flowUnreachable?: boolean;
   declare flowNull?: boolean;
   declare synthetic?: boolean;
+  declare confidence?: "low";
+  declare provenance?: string[];
   constructor(addrRange: AddrRange, public expr?: AstNode) {
     super(addrRange);
   }

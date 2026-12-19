@@ -27,6 +27,7 @@ import {
 import {
   astChildren,
   childStatementLists,
+  collectBranchTargets,
   containsObservableEffect,
   containsStateBarrier,
   forEachStatementList,
@@ -536,7 +537,7 @@ export class PrologueEpilogueFilter {
                       i--;
                     }
                   }
-                  r.expr = value as any;
+                  r.expr = value;
                   // The return now owns the value (the AST node is
                   // SHARED, and later passes mutate it in place); drop
                   // the feeding assignment unless someone else reads it.
@@ -603,16 +604,16 @@ export class PrologueEpilogueFilter {
   }
 
   private markSyntheticReturnZero(node: ReturnNode): void {
-    node.expr = new ConstExpr([0, 0], 0 as any);
+    node.expr = new ConstExpr([0, 0], 0);
     node.annotation = "synthetic low-confidence default return";
-    (node as any).synthetic = true;
-    (node as any).confidence = "low";
-    (node as any).provenance = ["synthetic-default-return"];
+    node.synthetic = true;
+    node.confidence = "low";
+    node.provenance = ["synthetic-default-return"];
   }
 
   foldReturnRegisterUses(
     stmts: AstNode[],
-    gotoTargets: number[] = this.collectGotoTargets(stmts),
+    gotoTargets: number[] = [...collectBranchTargets(stmts)],
   ): void {
     for (const stmt of stmts) {
       if (stmt instanceof IfNode) {
@@ -672,12 +673,12 @@ export class PrologueEpilogueFilter {
       const uses = this.countAliasReads(r.expr, aliases);
       if (uses > 1) {
         this.anchorCallResult(stmts, producer.index, producer.call);
-      } else if (uses === 1) {
+      } else if (uses === 1 && r.expr) {
         r.expr = this.replaceReturnAliasesWithCall(
           r.expr,
           aliases,
           producer.call,
-        ) as any;
+        );
       }
     }
   }
@@ -967,7 +968,7 @@ export class PrologueEpilogueFilter {
             assignment.value,
             aliases,
             call,
-          ) as any;
+          );
           folded = true;
           break;
         }
@@ -984,7 +985,7 @@ export class PrologueEpilogueFilter {
             declaration.initializer,
             aliases,
             call,
-          ) as any;
+          );
           folded = true;
           break;
         }
@@ -1399,38 +1400,16 @@ export class PrologueEpilogueFilter {
   }
 
   private replaceReturnAliasesWithCall(
-    expr: AstNode | undefined,
+    expr: AstNode,
     aliases: Set<string>,
     call: CallExpr,
-  ): AstNode | undefined {
-    if (!expr || typeof expr !== "object" || expr === call) return expr;
-    if (
-      expr.kind === AstKind.VarRef && aliases.has((expr as VarRefExpr).name)
-    ) {
-      return call;
-    }
-
-    for (const [key, value] of Object.entries(expr as any)) {
-      if (key === "integer" || key === "address") continue;
-      if (key === "addrRange" || key === "typeInfo" || key === "annotation") {
-        continue;
-      }
-      if (Array.isArray(value)) {
-        (expr as any)[key] = value.map((item) =>
-          item && typeof item === "object"
-            ? this.replaceReturnAliasesWithCall(item as AstNode, aliases, call)
-            : item
-        );
-      } else if (value && typeof value === "object") {
-        (expr as any)[key] = this.replaceReturnAliasesWithCall(
-          value as AstNode,
-          aliases,
-          call,
-        );
-      }
-    }
-
-    return expr;
+  ): AstNode {
+    if (someAst(expr, (node) => node === call)) return expr;
+    return rewriteExpressions(
+      expr,
+      (node) =>
+        node instanceof VarRefExpr && aliases.has(node.name) ? call : node,
+    );
   }
 
   private findPriorCall(
@@ -1466,20 +1445,6 @@ export class PrologueEpilogueFilter {
       }
     }
     return undefined;
-  }
-
-  /** Every goto target address in the statement tree. */
-  private collectGotoTargets(stmts: AstNode[]): number[] {
-    const targets: number[] = [];
-    forEachStatementList(stmts, (list) => {
-      for (const stmt of list) {
-        const target = (stmt as any).target;
-        if (stmt.kind === AstKind.Goto && typeof target === "number") {
-          targets.push(target);
-        }
-      }
-    });
-    return targets;
   }
 
   removeCallsConsumedByReturn(stmts: AstNode[]): void {
@@ -2102,8 +2067,8 @@ export class PrologueEpilogueFilter {
         if (stmt instanceof IfNode) {
           registerTargets(stmt.thenBlock.statements);
           if (stmt.elseBlock) registerTargets(stmt.elseBlock.statements);
-        } else if (stmt.kind === AstKind.Block) {
-          registerTargets((stmt as any).statements);
+        } else if (stmt instanceof BlockNode) {
+          registerTargets(stmt.statements);
         }
       }
     };
@@ -2150,8 +2115,8 @@ export class PrologueEpilogueFilter {
             connect(stmt.thenBlock.statements, next),
             stmt.elseBlock ? connect(stmt.elseBlock.statements, next) : next,
           ]);
-        } else if (stmt.kind === AstKind.Block) {
-          edges.set(stmt, [connect((stmt as any).statements, next)]);
+        } else if (stmt instanceof BlockNode) {
+          edges.set(stmt, [connect(stmt.statements, next)]);
         } else {
           edges.set(stmt, [next]);
         }
@@ -2199,7 +2164,7 @@ export class PrologueEpilogueFilter {
         this.collectReadNames(
           stmt instanceof IfNode
             ? stmt.condition
-            : stmt.kind === AstKind.Block
+            : stmt instanceof BlockNode
             ? undefined
             : stmt,
           reads,
@@ -2346,10 +2311,7 @@ export class PrologueEpilogueFilter {
 
   /** Fold a load/update/store when its temporary is dead before leaving the list. */
   foldTerminalMemoryUpdates(stmts: AstNode[]): void {
-    const targets: number[] = [];
-    walkAst(stmts, (node) => {
-      if (node.kind === AstKind.Goto) targets.push((node as any).target);
-    });
+    const targets = [...collectBranchTargets(stmts)];
     forEachStatementList(stmts, (list) => {
       for (let i = 0; i + 2 < list.length; i++) {
         const [load, update, store] = list.slice(i, i + 3);

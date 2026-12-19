@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — TYPES-1f. Use typed AST children for return cleanup.
+**Next up** — AST-1. Compare both clone implementations before typing source spellings.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -699,7 +699,7 @@ Report production line changes separately from tests and documentation.
   - [ ] **TYPES-1e** Type the stored `tfj` prototype and `getFunctionType`.
     Keep the distinction between declared and inferred types, argument
     locations and source types when converting to a callable signature.
-  - [ ] **TYPES-1f** Retire the remaining 12 explicit `any` uses in
+  - [x] **TYPES-1f** Retire the remaining 12 explicit `any` uses in
     `Structurer` and 15 in `PrologueEpilogueFilter`. Start with the return
     type of `getFunctionVars` and the stack variable lookup. Keep source
     field recovery and branch liveness covered separately.
@@ -2759,3 +2759,11 @@ and stop at unrelated calls. The password check binary has a concrete type
 lookup between the store and setter, and reuses a preserved input at a
 second setter. The focused state test, build and password check pass.
 This also removes the last explicit `any` in Structurer.
+
+### TYPES-1f · Typed return recovery
+
+Return folding now rewrites expression children and shares the branch target
+collector with the rest of the AST. Indirect branch targets also protect
+shared returns and memory updates. Synthetic return evidence stays on the
+return. Both Structurer and PrologueEpilogueFilter have zero explicit
+`any` uses. The build and six return, join and prologue tests pass.
