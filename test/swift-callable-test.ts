@@ -1,4 +1,4 @@
-import { CallRecoveryPass } from "../src/analysis/CallRecoveryPass.ts";
+import { CallSiteAnalyzer } from "../src/analysis/CallSiteAnalyzer.ts";
 import type { CallableRecoveryContext } from "../src/analysis/CallableRecovery.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { ConstExpr, VarRefExpr } from "../src/ast/HighLevelAST.ts";
@@ -374,14 +374,14 @@ const config = GlobalConfig;
 const before = config.get("lift.callables");
 try {
   config.set("lift.callables", true);
-  const enabled = new CallRecoveryPass().analyze(passContext).get(100);
+  const enabled = new CallSiteAnalyzer(passContext).analyze().get(100);
   assert(
-    "public pass attaches Swift ABI fact without replacing raw call target",
+    "call analysis attaches Swift ABI fact without replacing raw call target",
     enabled?.callable?.callee.toString() === "transform" &&
       enabled.target === "p1",
   );
   config.set("lift.callables", false);
-  const disabled = new CallRecoveryPass().analyze(passContext).get(100);
+  const disabled = new CallSiteAnalyzer(passContext).analyze().get(100);
   assert(
     "disabled ABI reconstruction preserves raw fact",
     !!disabled && !disabled.callable && disabled.target === "p1",

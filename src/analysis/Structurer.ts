@@ -89,7 +89,7 @@ import {
   SwitchSynthesizer,
   TernarySynthesizer,
 } from "../structurer/index.ts";
-import { CallRecoveryPass } from "./CallRecoveryPass.ts";
+import { CallSiteAnalyzer } from "./CallSiteAnalyzer.ts";
 import { CRecompilePass } from "./CRecompilePass.ts";
 import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.ts";
 import { SimdLaneFold } from "../structurer/SimdLaneFold.ts";
@@ -394,7 +394,7 @@ export class Structurer {
       this.exprMapper,
       this.instMapper,
     );
-    const callSiteFacts = new CallRecoveryPass().analyze({
+    const callSiteFacts = new CallSiteAnalyzer({
       sourceLanguage: this.settings.language,
       callables: this.settings.callables,
       r2: this.r2,
@@ -408,7 +408,7 @@ export class Structurer {
       instructionBlocks: this.currentInstructionBlocks,
       basicBlocks: irf.basicBlocks,
       consumedInstAddrs: ternaryConsumedAddrs,
-    });
+    }).analyze();
     this.instMapper.updateContext({ callSiteFacts });
 
     // Map instructions to statements

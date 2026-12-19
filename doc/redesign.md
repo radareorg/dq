@@ -2983,3 +2983,7 @@ The full unit run found a test invoking the former private method through an unt
 ### LIFT-1 · Validate ESIL access lists once
 
 An untyped aeafj result could turn a malformed write list into evidence that a parameter was scratch storage. Check the four consumed lists in Radare2Client and cache missing facts separately from empty lists. Swift and native input checks share the profile's alias comparison. Added malformed, absent, empty and cached-result cases. Type checking, five focused suites and the build pass.
+
+### REGION-1 · Drop the forwarding call pass
+
+Only Structurer and a Swift fixture constructed CallRecoveryPass. Both now invoke CallSiteAnalyzer directly. The old class added no ordering, storage or validation. Three focused call suites and the build pass. Keep a separate pass only if it owns a scheduling decision or a transformation.
