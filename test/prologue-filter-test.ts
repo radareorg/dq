@@ -31,6 +31,7 @@ import {
 import { BinaryOperator, TypeKind, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { ArchModel, isFlagReg } from "../src/arch/ArchUtils.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { AstFixup } from "../src/structurer/AstFixup.ts";
 import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
 
@@ -49,18 +50,23 @@ const filter = new PrologueEpilogueFilter();
       { name: "whole", size: 32, offset: 0 },
       { name: "part", size: 8, offset: 0, parent: "whole" },
       { name: "middle", size: 8, offset: 8 },
+      { name: "source", size: 32, offset: 32 },
       { name: "rax", size: 64, offset: 64 },
       { name: "eax", size: 32, offset: 64, parent: "rax" },
     ],
   });
   const cleanup = new PrologueEpilogueFilter(arch);
   const reg = (name: string) => new VarRefExpr([0, 1], name);
-  const resultAfter = (written: string, read: string, part = 0) => {
+  const resultAfter = (
+    written: string,
+    read: string,
+    part: number | VarRefExpr = 0,
+  ) => {
     const seed = new AssignmentNode([0, 1], reg(read), reg("input"));
     const update = new AssignmentNode(
       [1, 2],
       reg(written),
-      new ConstExpr([1, 2], part),
+      typeof part === "number" ? new ConstExpr([1, 2], part) : part,
     );
     const ret = new ReturnNode([2, 3], reg(read));
     const stmts = cleanup.filter([seed, update, ret]);
@@ -73,6 +79,7 @@ const filter = new PrologueEpilogueFilter();
     const fixup = new AstFixup();
     fixup.propagateParameterCopies(stmts, arch, [{ name: "input" }]);
     fixup.propagateRegisterTemporaries(stmts, arch);
+    fixup.canonicalizeRegisterWidths(cleanup.reduceToMeaningful(stmts), arch);
     return ret.expr;
   };
   for (const [view, mask] of [["part", -256n], ["middle", -65281n]] as const) {
@@ -84,6 +91,29 @@ const filter = new PrologueEpilogueFilter();
         result.right instanceof ConstExpr &&
         typeof result.right.value !== "string" &&
         BigInt.asIntN(32, BigInt(result.right.value)) === mask,
+    );
+    const source = new VarRefExpr([1, 2], "source", TypeInfo.integer(8));
+    const copy = resultAfter(view, "whole", source);
+    const inserted = copy instanceof BinaryExpr ? copy.right : undefined;
+    const shifted = inserted instanceof BinaryExpr &&
+      inserted.op === BinaryOperator.Shl &&
+      inserted.right instanceof ConstExpr &&
+      inserted.right.value === 8;
+    const low = shifted ? inserted.left : inserted;
+    assert(
+      "mask a register copy before inserting it into " + view,
+      copy instanceof BinaryExpr && copy.op === BinaryOperator.Or &&
+        copy.left instanceof BinaryExpr &&
+        copy.left.op === BinaryOperator.And &&
+        copy.left.left instanceof VarRefExpr &&
+        copy.left.left.name === "input" &&
+        copy.left.right instanceof ConstExpr &&
+        copy.left.right.value === mask &&
+        shifted === (view === "middle") && low instanceof BinaryExpr &&
+        low.op === BinaryOperator.And && low.left === source &&
+        low.integer?.bits === 32 && low.right instanceof ConstExpr &&
+        low.right.value === 255n &&
+        new CCodeGenerator().generateExpression(copy, 0).includes("& 0xff)"),
     );
   }
   const full = resultAfter("eax", "rax");
@@ -108,6 +138,23 @@ const filter = new PrologueEpilogueFilter();
   );
   const stmts = [clear, result];
   const fixup = new AstFixup();
+  const copy = new AssignmentNode([1, 2], reg("middle"), reg("source"));
+  const ret = new ReturnNode([3, 4], reg("whole"));
+  const overwritten = [
+    new AssignmentNode([0, 1], reg("whole"), reg("input")),
+    copy,
+    new AssignmentNode([2, 3], reg("source"), reg("other")),
+    ret,
+  ];
+  fixup.propagateRegisterTemporaries(overwritten, arch);
+  const kept = cleanup.reduceToMeaningful(overwritten);
+  assert(
+    "keep the old source at the copy when it changes before the read",
+    kept.includes(copy) && copy.target instanceof VarRefExpr &&
+      copy.target.name === "whole" && copy.value instanceof BinaryExpr &&
+      copy.value.op === BinaryOperator.Or && ret.expr instanceof VarRefExpr &&
+      ret.expr.name === "whole",
+  );
   fixup.propagateRegisterTemporaries(stmts, arch);
   fixup.canonicalizeRegisterWidths(stmts, arch);
   assert(

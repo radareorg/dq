@@ -5,23 +5,19 @@ import { IRMemoryRef, IRRegister, memoryBitWidth } from "./IR.ts";
 // but a register used to form an address names a particular read of that cell.
 type Storage = IRRegister | IRMemoryRef;
 
-/** The complete update is (old & keep) | insert, at the container width. */
+/** The complete update is (old & keep) | ((value & mask) << shift). */
 export function partialRegisterWrite(
   arch: ArchModel,
   name: string,
   container: string,
-  value: bigint,
-): { keep: bigint; insert: bigint } | undefined {
+): { keep: bigint; mask: bigint; shift: bigint } | undefined {
   const offset = arch.registerBitOffset(name, container);
   if (offset === undefined || arch.registerWriteDefines(name, container)) {
     return;
   }
-  const width = arch.registerBitWidth(name);
+  const mask = (1n << BigInt(arch.registerBitWidth(name))) - 1n;
   const shift = BigInt(offset);
-  return {
-    keep: ~(((1n << BigInt(width)) - 1n) << shift),
-    insert: BigInt.asUintN(width, value) << shift,
-  };
+  return { keep: ~(mask << shift), mask, shift };
 }
 
 function sameCell(a: IRRegister, b: IRRegister, arch?: ArchModel): boolean {

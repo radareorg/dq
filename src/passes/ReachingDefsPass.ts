@@ -197,11 +197,10 @@ export class ReachingDefsPass {
       const part = value instanceof ConstantExpression
         ? exactInteger(value.constant.value)
         : undefined;
-      const update = part === undefined
-        ? undefined
-        : partialRegisterWrite(this.arch, dst.name, key, part);
-      if (old !== undefined && update) {
-        const merged = (old & update.keep) | update.insert;
+      const update = partialRegisterWrite(this.arch, dst.name, key);
+      if (old !== undefined && part !== undefined && update) {
+        const { keep, mask, shift } = update;
+        const merged = (old & keep) | ((part & mask) << shift);
         regs.set(
           key,
           this.valueAtWidth(

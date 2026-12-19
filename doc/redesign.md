@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — FLOW-2c. Preserve the untouched bits when copying a
-register into a narrow view. Test low and shifted bytes against the
-same register profile used for constant writes (§§6–7).
+**Next up** — FLOW-2d. Check how a byte read from a pointer argument
+acquired a complete address in IR. Keep the low-byte mask in the
+recompiled result (§§5–6).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -470,10 +470,14 @@ Report production line changes separately from tests and documentation.
     the unresolved number in `InstructionMapper.mapSyscall`. Test known and
     unknown upper bits before retiring the alias fallback. Retain recovery
     in `syscall-ragg-bind-decoded-x86`.
-  - [ ] **FLOW-2c** Apply the partial write mask to copies. Test low and
+  - [x] **FLOW-2c** Apply the partial write mask to copies. Test low and
     shifted bytes, an intervening write and a zero-extending control.
-  - [ ] **FLOW-2d** Check multiple live views at joins and writes from
-    loads and calls. Preserve the original read point and evaluate effects once.
+  - [ ] **FLOW-2d** Require evidence for the full input address before
+    marking an entry register read as a pointer. Check narrow aliases
+    against a complete pointer and a pointer to a byte.
+  - [ ] **FLOW-2e** Check multiple live views at joins and writes from
+    loads and calls. Start with `mov rax, rdi; mov ah, [rsi]; ret`.
+    Preserve the original read point and evaluate effects once.
 - [ ] **REGION-1** Restrict `Structurer` to control-flow regions and AST
   construction. Remove repeated work in call and condition recovery,
   declaration merging, simplification and type propagation. Keep operations
@@ -1062,3 +1066,31 @@ passed. Eight native samples and 75 integration outputs matched `f4b878b`.
 A separate copy probe exposed two failures after `mov rax, rdi`. Writing
 `al` from `sil` replaced the entire return value. Writing `ah` from `dl`
 lost the write. FLOW-2c needs the same bit range for both sources.
+
+### FLOW-2c · Preserve the other bits when copying a register
+
+[Storage](../src/ir/Storage.ts) computes the mask and shift from the
+register profile once per view. Reaching definitions still need two
+known constants to compute a value. AST propagation can also express a
+copy. It leaves one assignment to the widest observed view at the write
+site if a later definition or join prevents substitution.
+
+The insert mask operates at the destination width. Giving it the source
+width let the C renderer drop `b & 0xff` for a 64-bit argument read
+through its low byte. The [regression test](../test/prologue-filter-test.ts)
+checks the generated expression as well as the AST with renamed registers.
+
+The byte-array check passed 1,044 constant and 1,044 copy cases. Five
+recompiled x86-64 examples covered low and high bytes, a word, successive
+copies and a zero-extending write. All 100,000 results matched at
+`-O0` and `-O2` with undefined-behavior checks enabled.
+
+Changing only the input type to a pointer still lost the mask. The
+address recovery path needs to distinguish an address from a read of
+part of its storage. A separate load probe lost the high-byte write.
+FLOW-2d and FLOW-2e track these at their respective producers.
+
+The build, focused type checks, 249 unit files, runtime checks, 60 round
+trips (336 executions), 232 integration specs and all 11 native parity
+checks passed. Eight native samples and 75 integration outputs matched
+`9e21812`. This stage added 20 net production lines and 47 test lines.

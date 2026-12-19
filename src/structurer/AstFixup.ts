@@ -49,6 +49,7 @@ import { ArchModel } from "../arch/ArchUtils.ts";
 import { functionParameterForRegister } from "../analysis/FunctionParameterStorage.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
+import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { partialRegisterWrite } from "../ir/Storage.ts";
 import {
   decodeSwiftSmallString,
@@ -259,10 +260,13 @@ export class AstFixup {
           (node) => node instanceof MemExpr && !!node.hardwareRegister,
         );
       const width = arch.registerBitWidth(name);
-      const value = truncateInteger(assignment.value as ExprNode, width);
-      const part = value instanceof ConstExpr && typeof value.value !== "string"
-        ? exactInteger(value.value)
-        : undefined;
+      const source = assignment.value as ExprNode;
+      const value = truncateInteger(source, width);
+      const part =
+        source instanceof ConstExpr && typeof source.value !== "string"
+          ? exactInteger(source.value)
+          : undefined;
+      let widest = width;
       for (const alias of aliases) {
         const old = values.get(alias);
         values.delete(alias);
@@ -271,29 +275,50 @@ export class AstFixup {
           values.set(alias, value);
           continue;
         }
-        if (part === undefined) continue;
-        const update = partialRegisterWrite(arch, name, alias, part);
+        if (part === undefined && !(source instanceof VarRefExpr)) continue;
+        const update = partialRegisterWrite(arch, name, alias);
         if (!update) continue;
-        // Without a saved definition, keep the read-modify-write at
-        // its original location for the wider consumer.
-        if (!old && !(readNames ??= variableReadNames(stmts)).has(alias)) {
-          continue;
-        }
+        const live = (readNames ??= variableReadNames(stmts)).has(alias);
+        if (!old && !live) continue;
+        const { keep, mask, shift } = update;
         const range = assignment.addrRange;
+        const bits = arch.registerBitWidth(alias);
         const kept = new BinaryExpr(
           range,
           BinaryOperator.And,
           old ?? new VarRefExpr(range, alias),
-          new ConstExpr(range, update.keep),
+          new ConstExpr(range, keep),
         );
-        const merged = update.insert === 0n ? kept : new BinaryExpr(
-          range,
-          BinaryOperator.Or,
-          kept,
-          new ConstExpr(range, update.insert),
-        );
+        let insert: ExprNode | undefined;
+        if (part !== undefined) {
+          const n = (part & mask) << shift;
+          if (n) insert = new ConstExpr(range, n);
+        } else {
+          insert = new BinaryExpr(
+            range,
+            BinaryOperator.And,
+            source,
+            new ConstExpr(range, mask),
+          );
+          // A mask equal to the source view still matters in the wider result.
+          if (bits <= 128) insert.integer = integerSemantics(bits);
+          if (shift) {
+            insert = new BinaryExpr(
+              range,
+              BinaryOperator.Shl,
+              insert,
+              new ConstExpr(range, Number(shift)),
+            );
+          }
+        }
+        const merged = insert
+          ? new BinaryExpr(range, BinaryOperator.Or, kept, insert)
+          : kept;
         if (old) values.set(alias, merged);
-        else {
+        // The source may change or a join may clear the cache before
+        // the wider read. Keep one update at the original write.
+        if (live && bits > widest) {
+          widest = bits;
           assignment.target = new VarRefExpr(range, alias);
           assignment.value = merged;
         }
