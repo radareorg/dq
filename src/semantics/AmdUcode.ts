@@ -1,17 +1,33 @@
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   AssignExpression,
+  BinaryOpExpression,
   ConditionalEffectExpression,
   ConstantExpression,
   IRExpression,
   IRInstruction,
   RegisterExpression,
   SystemEffectExpression,
+  UnaryOpExpression,
   UnimplementedExpression,
   UnknownEffectExpression,
 } from "../ir/IR.ts";
 import type { InstructionInfo } from "../r2/RadareInterface.ts";
 import type { EsilParser } from "../r2/esil.ts";
+
+/** Match predicate_expr's flag combinations, including composite signed tests. */
+function isPredicate(expr: IRExpression, reads?: string[]): boolean {
+  if (expr instanceof RegisterExpression) {
+    const { name, size } = expr.register;
+    return size === 1 && name !== "done" && (!reads || reads.includes(name));
+  }
+  if (expr instanceof UnaryOpExpression && expr.op === "!") {
+    return isPredicate(expr.operand, reads);
+  }
+  return expr instanceof BinaryOpExpression &&
+    (expr.op === "^" || expr.op === "|") &&
+    isPredicate(expr.left, reads) && isPredicate(expr.right, reads);
+}
 
 /** amducode uses separate one-bit GPRs for each flag and for completion. */
 export function amdStatus(profile: ArchModel, sizes: Map<string, number>) {
@@ -48,11 +64,16 @@ export function amdControl(
       }`,
     );
   }
-  if (details?.modeled && op.type === "trap" && esil === "0,10,TRAP") {
-    return new SystemEffectExpression("control", "trap", []);
+  const writesOnly = (name: string) =>
+    !op.regs_write ||
+    (op.regs_write.length === 1 && op.regs_write[0] === name);
+  if (op.type === "trap") {
+    return details?.modeled && inst.mnemonic === "crash" && esil === "0,10,TRAP"
+      ? new SystemEffectExpression("control", "trap", [])
+      : new UnknownEffectExpression("unverified AMD trap", [], op.esil);
   }
   if (op.type === "ret" && inst.mnemonic === "sw_complete") {
-    return details?.modeled && esil === "1,done,=,BREAK"
+    return details?.modeled && writesOnly("done") && esil === "1,done,=,BREAK"
       ? new SystemEffectExpression("amducode", "complete", "all")
       : new UnknownEffectExpression("unverified AMD completion", [], op.esil);
   }
@@ -65,7 +86,10 @@ export function amdControl(
     !details?.modeled || !details.external || target === undefined ||
     !Number.isSafeInteger(target) || target < 0 || target > 0x1fff ||
     inst.jump !== undefined || (op.val !== undefined && op.val !== target) ||
-    (op.regs_write && !op.regs_write.includes("rom")) ||
+    !writesOnly("rom") ||
+    details.operands?.some((operand) =>
+      operand.type === "imm" && Number(operand.value) !== target
+    ) ||
     (conditional && inst.fail !== inst.endAddr) ||
     (!conditional && inst.fail !== undefined)
   ) return invalid();
@@ -74,7 +98,10 @@ export function amdControl(
   const guard = tokens.indexOf("?{");
   if (conditional && (guard < 1 || tokens.pop() !== "}")) return invalid();
   const body = tokens.slice(conditional ? guard + 1 : 0);
-  if (body.length !== 4 || body[3] !== "BREAK") return invalid();
+  if (
+    body.length !== 4 || !/^(?:0x[\da-f]+|\d+)$/i.test(body[0]) ||
+    body[1] !== "rom" || body[2] !== "=" || body[3] !== "BREAK"
+  ) return invalid();
   const lift = parser.liftAll(esil, inst.addr);
   if (!lift.complete || lift.effects.length !== 1) return invalid();
   const effect = lift.effects[0];
@@ -83,7 +110,8 @@ export function amdControl(
     : undefined;
   if (
     conditional !== !!branch ||
-    (branch && (branch.whenTrue.length !== 1 || branch.whenFalse.length))
+    (branch && (branch.whenTrue.length !== 1 || branch.whenFalse.length ||
+      !isPredicate(branch.condition, op.regs_read)))
   ) return invalid();
   const write = branch ? branch.whenTrue[0] : effect;
   if (

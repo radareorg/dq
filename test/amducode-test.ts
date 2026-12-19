@@ -46,6 +46,7 @@ const profile = {
     "zf",
     "pf",
     "sf",
+    "of",
     "ezf",
   ].map((name, i) => ({
     name,
@@ -237,7 +238,7 @@ for (
 if (
   code.match(/__reflow_amducode_rom_jump/g)?.length !== 5 ||
   code.match(/__reflow_unknown_effect/g)?.length !== 2 ||
-  /unknown_value|indirect_jump|esil_value|int1_t|bool uzf/.test(code) ||
+  /unknown_value|indirect_jump|esil_value|int1_t|bool uzf|pure/.test(code) ||
   ![
     "void patch",
     "ucf =",
@@ -266,15 +267,53 @@ for (
   ) throw Error(String(inst));
 }
 for (
-  const bad of [{ val: 0 }, { opex: undefined }, { esil: "0x123,rom,=" }, {
-    regs_write: ["pc"],
-  }]
+  const bad of [
+    { val: 0 },
+    { opex: undefined },
+    { esil: "0x123,rom,=" },
+    {
+      regs_write: ["pc"],
+    },
+    { regs_write: ["rom", "pc"] },
+    { esil: "rom,0x123,=,BREAK" },
+    { esil: "0x123,rom,:=,BREAK" },
+    {
+      opex: {
+        modeled: true,
+        external: true,
+        microaddr: 0x123,
+        operands: [{ type: "imm", value: 0x234 }],
+      },
+    },
+  ]
 ) {
   const branch = { ...rom(0x10, 0x123), ...bad };
   const inst = build([block([branch])]).instructions.get(0x10)!;
   if (
     !instructionExprs(inst).some((e) => e instanceof UnknownEffectExpression)
   ) throw Error(String(inst));
+}
+for (
+  const bad of [
+    { ...complete, regs_write: ["pc"] },
+    op(0x60, "trap", "other", "0,10,TRAP"),
+    rom(0x10, 0x123, "reg8"),
+    { ...rom(0x10, 0x123, "uzf,!"), regs_read: ["ucf"] },
+  ]
+) {
+  const inst = build([block([bad], undefined, bad.fail)]).instructions.get(
+    bad.addr,
+  )!;
+  if (
+    !instructionExprs(inst).some((e) => e instanceof UnknownEffectExpression)
+  ) throw Error(String(inst));
+}
+const signed = rom(0x10, 0x123, "sf,of,^,zf,|,!");
+const signedBranch = build([block([signed], undefined, 0x18)]).instructions.get(
+  0x10,
+)!;
+if (!(signedBranch.expr instanceof ConditionalEffectExpression)) {
+  throw Error(String(signedBranch));
 }
 if (
   build([block([rom(0x10, 0x123)])], "other").code.includes("__reflow_amducode")

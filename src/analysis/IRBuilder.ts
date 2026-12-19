@@ -303,7 +303,13 @@ export class IRBuilder {
       fn.returnType = new TypeInfo("void", 0);
     }
     fn.javascriptVm = signature?.reflowJavaScriptVm;
-    if (info.attributes) fn.attributes = info.attributes;
+    // State shared with the ROM is observable even when r2 inferred purity
+    // by inspecting only the calls and memory writes inside this patch.
+    if (info.attributes) {
+      fn.attributes = fn.observableRegisters
+        ? { ...info.attributes, pure: false }
+        : info.attributes;
+    }
     fn.summary = this.r2.getFunctionSummary?.(addr);
     fn.callsPreserveRegisters = this.isDalvik;
     fn.isAsync = signature?.reflowAsync === true;
