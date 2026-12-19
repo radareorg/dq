@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LIFT-1a. Lift register-zeroing instructions once so return
-recovery can use a typed write instead of decoding the mnemonic (§§1, 3).
+**Next up** — FLOW-2a. Preserve untouched register bits through AST cleanup.
+A byte write currently turns a wider return value into a constant (§7).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -21,6 +21,12 @@ Keep the ESIL → IR → analysis → structuring → AST → rendering pipeline
 Move facts to the earliest stage that can establish them and remove the later
 code that rediscovers them. Preserve the existing Swift, Kotlin, delayed
 transfer and instruction lifting behavior as each replacement lands.
+
+Start with the representation the callers already share. Add a pass, cache
+or interface when a concrete case shows which fact is missing, which
+implementations it replaces or which measured cost it removes. The diagrams
+and example APIs below describe responsibilities. Several can live in one
+function.
 
 Sections 1–8 record the original review. Counts, line references and failing
 examples describe the starting point. Use the tracker to see what still
@@ -362,6 +368,11 @@ decision, evidence and any remaining limits in section 10. Run `make` and
 Keep existing assertions and golden files intact unless a separately reviewed
 behavior change justifies an update.
 
+Revise the open items as evidence changes. When an existing fact solves the
+problem, drop the proposed machinery. When a failing example survives a
+change, locate the first stage that loses information and track it there.
+Report production line changes separately from tests and documentation.
+
 ### P0 · Correctness
 
 - [x] **ABI-1** Isolate each function's argument, result and receiver roles
@@ -406,9 +417,12 @@ behavior change justifies an update.
 - [ ] **LIFT-1** Normalize predicates, calls, register writes and memory effects
   in adapters. Follow the delayed-transfer model. Move instruction decoding
   out of `InstructionMapper` and reduce target dispatch in `IRBuilder` (§§1, 3).
-  - [ ] **LIFT-1a** Replace `InstructionMapper.zeroedRegister` with a typed
+  - [x] **LIFT-1a** Replace `InstructionMapper.zeroedRegister` with a typed
     register write. Cover two- and three-operand forms, partial writes and
     distinct source reads. Preserve other effects of the same instruction.
+  - [ ] **LIFT-1b** Check which conditional moves already carry a predicate
+    and both values in IR. Move only missing decoding into adapters before
+    deleting the corresponding mnemonic checks in `InstructionMapper`.
 - [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
   - [ ] Use signed displacements in `LoopRecoveryPass.sameMemoryLocation`.
     Test opposite offsets from the same base before removing the absolute
@@ -417,9 +431,10 @@ behavior change justifies an update.
     facts. Obtain frame roles from the register profile.
   - [ ] Separate local names from access widths in `StackSlotNameMap`.
     A narrow access can name part of a larger local.
-- [ ] **VALUE-1** Implement the shared value queries over existing reaching
-  definitions and CFGs. Expose definitions, uses, constants, dominance, alias
-  and effect queries (§5).
+- [ ] **VALUE-1** Start with a duplicated scan from VALUE-2. Reuse reaching
+  definitions, storage relations and the CFG directly. Extract only the
+  queries needed to retire competing scans. The query list in §5 is a set
+  of candidates.
 - [ ] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
@@ -436,10 +451,14 @@ behavior change justifies an update.
 
 ### P2 · Dataflow and representation
 
-- [ ] **FLOW-1** Introduce SSA and memory versions behind the value queries.
-  Compare results at joins, loops and calls before retiring old paths (§§5–6).
+- [ ] **FLOW-1** Identify joins, loops or calls where reaching definitions
+  lose a needed distinction. Evaluate SSA or memory versions against those
+  examples before committing to another representation (§§5–6).
 - [ ] **FLOW-2** Share liveness and observable-effect rules across
   `DeadCodeElimPass`, `PrologueEpilogueFilter` and `AstFixup` (§7).
+  - [ ] **FLOW-2a** Keep the wider definition live across a partial write.
+    Test `mov rax, rdi; xor al, al; ret` with a 64-bit result, a known old
+    value, a renamed register profile and a zero-extending control.
 - [ ] **REGION-1** Restrict `Structurer` to control-flow regions and AST
   construction. Extract call and condition recovery, declaration merging,
   simplification and type propagation into explicit stages (§7).
@@ -898,3 +917,29 @@ Eight native samples and 75 integration outputs matched `b88e320` byte for
 byte. This stage added five net production lines. STORAGE-1 and both
 native stages together added 352. VALUE-2 still owns removal of the
 overlapping call and return scans.
+
+### LIFT-1a · Recognize zero writes from register reads
+
+The decoded operands of ARM64 `eor x0, x1, x1, lsl 1` list the same
+source twice. ESIL retains the shift. The old return mapper guessed zero
+from the names. The same bytes now produce `arg1 ^ (arg1 << 1)`.
+
+[One expression check](../src/ir/ValueEquality.ts) serves input discovery
+before lifting, the builder's existing assignment loop and constant
+propagation. It compares the read point, register view and observed bits.
+Mixed widths require an exact low mask. Only the source of the proven
+assignment changes, so other writes retain their order and widths. This
+removed the return shortcut and the mnemonic classifier, saving 33 net
+production lines. No instruction descriptor or additional pass was needed.
+
+The two- and three-operand controls still return zero. Clearing the low byte
+of `0x1234` returns `0x1200`. With a parameter supplying the upper bits,
+both builds still return zero. The IR retains the byte width and the return
+mapper still reads the wide register. AST cleanup drops the earlier write,
+then forwards the byte across all aliases. This is the reproducer for FLOW-2a.
+
+The build, 249 unit files, runtime checks, 60 round trips (336 executions),
+232 integration specs and all 11 native parity checks passed. Eight native
+samples matched `bbaa282`. Of 75 integration outputs, 73 matched exactly.
+Earlier constant folding reduced two x86 arithmetic expressions to `1`
+and `21` with the same machine-width results. No golden files changed.

@@ -18,31 +18,22 @@ import {
   IRExpression,
   IRFunction,
   IRInstruction,
+  IROpcode,
   IRRegister,
   OpaqueValueExpression,
   RegisterExpression,
   SystemEffectExpression,
   UnaryOpExpression,
 } from "../ir/IR.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
-import {
-  exactInteger,
-  foldIntegerBinary,
-  foldIntegerUnary,
-} from "../ir/ConstantFolding.ts";
-import { IROpcode } from "../ir/IR.ts";
+import { cancelledRegisterBits } from "../ir/ValueEquality.ts";
+import { foldIntegerBinary, foldIntegerUnary } from "../ir/ConstantFolding.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
 
 export class ConstPropPass implements OptimizationPass {
   name = "ConstProp";
   private log = new Logger("ConstPropPass");
-  private arch: ArchModel;
-
-  /** Register aliasing (rbx/ebx, x8/w8) drives the zero-idiom fold. */
-  constructor(arch: ArchModel = ArchModel.fromRegisterProfile()) {
-    this.arch = arch;
-  }
+  constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
 
   apply(fn: IRFunction): void {
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
@@ -136,16 +127,13 @@ export class ConstPropPass implements OptimizationPass {
   }
 
   /** Every register name this instruction may write. */
-  private writtenRegisters(inst: {
-    opcode: IROpcode;
-    operands: unknown[];
-  }): string[] {
+  private writtenRegisters(inst: IRInstruction): string[] {
     const written: string[] = [];
     const first = inst.operands?.[0];
     if (first instanceof IRRegister) written.push(first.name);
-    for (const effect of instructionExprs(inst as any)) {
+    for (const effect of instructionExprs(inst)) {
       if (effect instanceof AssignExpression) {
-        const dst = effect.dst as unknown;
+        const dst = effect.dst;
         if (dst instanceof RegisterExpression) {
           written.push(dst.register.name);
         } else if (dst instanceof IRRegister) {
@@ -154,53 +142,6 @@ export class ConstPropPass implements OptimizationPass {
       }
     }
     return written;
-  }
-
-  /** Recursively fold constant subexpressions into single ConstantExpressions */
-  /**
-   * Width of the narrower view when `expr` xors or subtracts two views of
-   * the same physical register (`rax ^ eax`, `r14d ^ r14`): every bit the
-   * narrower view covers is zero in the result.
-   */
-  private selfCancelWidth(expr: IRExpression): number | undefined {
-    if (
-      !(expr instanceof BinaryOpExpression) || expr.floating ||
-      (expr.op !== BinaryOperator.Xor && expr.op !== BinaryOperator.Sub) ||
-      !(expr.left instanceof RegisterExpression) ||
-      !(expr.right instanceof RegisterExpression)
-    ) {
-      return undefined;
-    }
-    const left = expr.left.register;
-    const right = expr.right.register;
-    if (!this.arch.sameRegister(left.name, right.name)) return undefined;
-    return Math.min(left.size, right.size);
-  }
-
-  /**
-   * `xor reg, reg` zero idioms. radare2 lifts the 32-bit form with mixed
-   * views, `(rax ^ eax) & 0xffffffff`, so the cancellation is only visible
-   * once the mask is known to keep no bit the views disagree on.
-   */
-  private zeroIdiom(expr: BinaryOpExpression): ConstantExpression | undefined {
-    const zero = (size: number) =>
-      new ConstantExpression(new IRConstant(0, size as any));
-    if (expr.op === BinaryOperator.And) {
-      const [inner, mask] = expr.right instanceof ConstantExpression
-        ? [expr.left, expr.right]
-        : [expr.right, expr.left];
-      if (!(mask instanceof ConstantExpression)) return undefined;
-      const width = this.selfCancelWidth(inner);
-      if (width === undefined) return undefined;
-      const bits = exactInteger(mask.constant.value);
-      if (bits === undefined) return undefined;
-      return bits === (1n << BigInt(width)) - 1n ? zero(width) : undefined;
-    }
-    const width = this.selfCancelWidth(expr);
-    if (width === undefined) return undefined;
-    const same = (expr.left as RegisterExpression).register.name ===
-      (expr.right as RegisterExpression).register.name;
-    return same ? zero(width) : undefined;
   }
 
   /**
@@ -244,8 +185,8 @@ export class ConstPropPass implements OptimizationPass {
       expr.left = this.foldExpression(expr.left)!;
       expr.right = this.foldExpression(expr.right)!;
       if (expr.floating) return expr;
-      const zeroed = this.zeroIdiom(expr);
-      if (zeroed) return zeroed;
+      const bits = cancelledRegisterBits(expr, this.arch);
+      if (bits) return new ConstantExpression(new IRConstant(0, bits));
       if (
         expr.left instanceof ConstantExpression &&
         expr.right instanceof ConstantExpression

@@ -7,17 +7,26 @@ type Storage = IRRegister | IRMemoryRef;
 
 function sameCell(a: IRRegister, b: IRRegister, arch?: ArchModel): boolean {
   if (!!a.temporary !== !!b.temporary) return false;
-  return a.name === b.name ||
-    (!a.temporary && !!arch?.sameRegister(a.name, b.name));
+  if (a.name === b.name) return true;
+  if (a.temporary || !arch?.sameRegister(a.name, b.name)) return false;
+  // Two views can share a parent yet start at different bits.
+  const parent = arch.canonicalRegister(a.name) ?? a.name;
+  return (arch.registerBitOffset(a.name, parent) ?? 0) ===
+    (arch.registerBitOffset(b.name, parent) ?? 0);
 }
 
+/** With a width, compare just the low bits observed by a consumer. */
 export function sameRegisterRead(
   a?: IRRegister,
   b?: IRRegister,
   arch?: ArchModel,
+  bits?: number,
 ): boolean {
   if (!a || !b) return a === b;
-  return a.size === b.size && !!a.entry === !!b.entry &&
+  const sameWidth = bits === undefined
+    ? a.size === b.size
+    : bits > 0 && bits <= a.size && bits <= b.size;
+  return sameWidth && !!a.entry === !!b.entry &&
     a.readAt === b.readAt && a.typeInfo?.name === b.typeInfo?.name &&
     sameCell(a, b, arch);
 }

@@ -240,11 +240,6 @@ export function isBreakpointMnemonic(mnemonic: string): boolean {
   return BREAKPOINTS.has(normalizeMnemonic(mnemonic));
 }
 
-/** xor/eor/sub with identical operands is the register-zeroing idiom. */
-export function zeroesWithSelfOperands(mnemonic: string): boolean {
-  return ["xor", "eor", "sub"].includes(normalizeMnemonic(mnemonic));
-}
-
 /**
  * Map a condition code (bare cc, x86 j<cc>, or ARM b<cc> spelling) to the
  * comparison operator it tests. Unsigned and signed variants intentionally

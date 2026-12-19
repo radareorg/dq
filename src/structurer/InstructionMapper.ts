@@ -75,7 +75,6 @@ import {
   conditionCodeToOperator,
   isCallMnemonic,
   isLeaMnemonic,
-  zeroesWithSelfOperands,
 } from "../arch/Instructions.ts";
 import {
   containsCall,
@@ -850,8 +849,6 @@ export class InstructionMapper {
       ) {
         return undefined;
       }
-      const zeroedReturn = this.zeroedRegister(prev, matches);
-      if (zeroedReturn) return zeroedReturn;
       if (prev.opcode === IROpcode.Call || prev.isCall()) {
         if (
           readRegister && prev.preservedRegisters &&
@@ -1148,24 +1145,6 @@ export class InstructionMapper {
       );
     }
     return result as ExprNode;
-  }
-
-  private zeroedRegister(
-    inst: IRInstruction,
-    matches: (register: string | undefined) => boolean,
-  ): ConstExpr | undefined {
-    const mnemonic = ((inst as any).mnemonic || "").toLowerCase();
-    if (!zeroesWithSelfOperands(mnemonic)) return undefined;
-    const destination = this.operandName(inst.operands?.[0]);
-    const source = inst.operands.length >= 3 ? 1 : 0;
-    const lhs = this.operandName(inst.operands?.[source]);
-    const rhs = this.operandName(inst.operands?.[source + 1]);
-    if (
-      !lhs || lhs !== rhs || !matches(destination)
-    ) {
-      return undefined;
-    }
-    return new ConstExpr([inst.addr, inst.endAddr], 0 as any);
   }
 
   private operandName(op: IROperand | undefined): string | undefined {

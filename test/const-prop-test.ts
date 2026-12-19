@@ -14,6 +14,7 @@ import {
 } from "../src/ir/IR.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { ConstPropPass } from "../src/passes/ConstPropPass.ts";
 import { EsilParser } from "../src/r2/esil.ts";
 import { Logger } from "../src/utils/Logger.ts";
@@ -24,11 +25,11 @@ function constant(value: number | bigint, size = 64): ConstantExpression {
   return new ConstantExpression(new IRConstant(value, size));
 }
 
-function fold(expr: IRExpression): IRExpression {
+function fold(expr: IRExpression, arch?: ArchModel): IRExpression {
   const fn = new IRFunction("constant_folding", 0x1000);
   const inst = new IRInstruction(0x1000, 0x1004, IROpcode.Assign, [], expr);
   fn.addInstruction(inst, 0x1000);
-  new ConstPropPass().apply(fn);
+  new ConstPropPass(arch).apply(fn);
   return inst.expr!;
 }
 
@@ -344,7 +345,74 @@ for (
   });
 }
 
-if (failures) throw new Error(`${failures} constant propagation regressions`);
+test("cancellation requires the same read, including under a mask", () => {
+  for (const change of ["readAt", "entry", "temporary"] as const) {
+    const a = new IRRegister("source", 32);
+    const b = new IRRegister("source", 32);
+    if (change === "readAt") b.readAt = 0;
+    else b[change] = true;
+    for (const op of [BinaryOperator.Xor, BinaryOperator.Sub]) {
+      const expr = new BinaryOpExpression(
+        op,
+        new RegisterExpression(a),
+        new RegisterExpression(b),
+      );
+      const masked = new BinaryOpExpression(
+        BinaryOperator.And,
+        expr,
+        constant(0xffffffff),
+      );
+      if (fold(expr) !== expr || fold(masked) !== masked) {
+        throw Error(`lost ${change} in ${op}`);
+      }
+    }
+  }
+});
+
+test("mixed register views cancel only within the shared bits", () => {
+  const mixed = new BinaryOpExpression(
+    BinaryOperator.Xor,
+    new RegisterExpression(new IRRegister("rax", 64)),
+    new RegisterExpression(new IRRegister("eax", 32)),
+  );
+  if (fold(mixed) !== mixed) throw Error("discarded upper bits");
+  assertConstant(
+    fold(
+      new BinaryOpExpression(BinaryOperator.And, mixed, constant(0xffffffff)),
+    ),
+    0,
+    32,
+  );
+  const wide = new BinaryOpExpression(
+    BinaryOperator.And,
+    constant(0x1ffffffff),
+    mixed,
+  );
+  if (fold(wide) !== wide) throw Error("mask observes an unproven bit");
+});
+
+test("a shared parent does not equate shifted byte views", () => {
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: [
+      { name: "word", size: 32, offset: 0 },
+      { name: "low", size: 8, offset: 0, parent: "word" },
+      { name: "high", size: 8, offset: 8, parent: "word" },
+    ],
+  });
+  const read = (name: string, bits = 8) =>
+    new RegisterExpression(new IRRegister(name, bits));
+  const diff = (source: string) =>
+    new BinaryOpExpression(
+      BinaryOperator.Sub,
+      read("word", 32),
+      read(source),
+    );
+  const masked = (source: string) =>
+    new BinaryOpExpression(BinaryOperator.And, constant(255), diff(source));
+  assertConstant(fold(masked("low"), arch), 0, 8);
+  const high = masked("high");
+  if (fold(high, arch) !== high) throw Error("cancelled the wrong byte");
+});
 
 for (
   const esil of [
@@ -370,3 +438,5 @@ test("floating negation keeps the sign of a zero operand", () => {
     throw new Error("integer folding lost the sign of floating-point zero");
   }
 });
+
+if (failures) throw new Error(`${failures} constant propagation regressions`);

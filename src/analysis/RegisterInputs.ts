@@ -5,12 +5,12 @@ import { isXtensa, xtensaCallStorage } from "../semantics/Xtensa.ts";
 import { xtensaLoop } from "../semantics/XtensaLoops.ts";
 import {
   AssignExpression,
-  BinaryOpExpression,
   IRExpression,
   IRMemoryRef,
   MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.ts";
+import { cancelledRegisterBits } from "../ir/ValueEquality.ts";
 
 /** Entry register values read on at least one CFG path before a definition.
  * This deliberately reports storage, not source arity or aggregate types.
@@ -45,13 +45,7 @@ export function registerInputs(
               if (e.dst instanceof MemoryExpression) visit(e.dst);
               return;
             }
-            if (
-              e instanceof BinaryOpExpression && !e.floating &&
-              ["^", "-"].includes(e.op) &&
-              e.left instanceof RegisterExpression &&
-              e.right instanceof RegisterExpression &&
-              arch.sameRegister(e.left.register.name, e.right.register.name)
-            ) return;
+            if (cancelledRegisterBits(e, arch)) return;
             if (e instanceof RegisterExpression) {
               const reg = canonical(e.register.name);
               if (reg && !writes.has(reg)) reads.add(reg);

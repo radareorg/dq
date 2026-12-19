@@ -59,7 +59,6 @@ import { DisassemblyParser } from "./DisassemblyParser.ts";
 import { EsilParser } from "../r2/esil.ts";
 import { DelayedControlFlow } from "./DelayedControlFlow.ts";
 import { mipsDelayAdapter } from "../semantics/MipsDelaySlots.ts";
-import { exactInteger } from "../ir/ConstantFolding.ts";
 import {
   isSparc32,
   liftSparcInstruction,
@@ -95,7 +94,12 @@ import {
   walkIR,
 } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
-import { foldIntegerBinary, foldIntegerUnary } from "../ir/ConstantFolding.ts";
+import {
+  exactInteger,
+  foldIntegerBinary,
+  foldIntegerUnary,
+} from "../ir/ConstantFolding.ts";
+import { cancelledRegisterBits } from "../ir/ValueEquality.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import { classMethodsAt, hasSwiftSlot } from "../semantics/CPlusPlusTypes.ts";
@@ -2229,16 +2233,23 @@ export class IRBuilder {
             // register constants collapse (adrp/add address
             // materialization, mov/movk packed immediates).
             if (effect instanceof AssignExpression) {
-              const aexpr = effect as any;
-              if (aexpr.dst instanceof RegisterExpression) {
-                const rname = aexpr.dst.register.name;
+              if (effect.dst instanceof RegisterExpression) {
+                const rname = effect.dst.register.name;
                 const scalarFloat = /^(?:float|double)$/.test(
-                  aexpr.dst.register.typeInfo?.name ?? "",
+                  effect.dst.register.typeInfo?.name ?? "",
                 );
+                if (
+                  !trackingBarrier && !scalarFloat &&
+                  cancelledRegisterBits(effect.src, this.arch)
+                ) {
+                  effect.src = new ConstantExpression(
+                    new IRConstant(0, effect.dst.register.size),
+                  );
+                }
                 const folded = trackingBarrier || scalarFloat
                   ? undefined
                   : this.foldWithKnownRegisters(
-                    aexpr.src,
+                    effect.src,
                     constRegs,
                     !this.isFloatRegister(rname),
                   );
@@ -2249,7 +2260,7 @@ export class IRBuilder {
                 }
                 if (folded !== undefined) {
                   constRegs.set(rname, folded);
-                  const bits = aexpr.src.integer?.bits ?? 64;
+                  const bits = effect.src.integer?.bits ?? 64;
                   const value = this.foldedConstantValue(folded, bits);
                   const c = new IRConstant(value, bits);
                   const s = typeof value === "number" && value >= 0
@@ -2264,10 +2275,10 @@ export class IRBuilder {
                     const ascii = this.packedAsciiString(folded);
                     if (ascii) c.asciiString = ascii;
                   }
-                  aexpr.src = new ConstantExpression(c);
+                  effect.src = new ConstantExpression(c);
                 } else if (!trackingBarrier && !scalarFloat) {
                   // A non-constant assignment invalidates the tracked value.
-                  const raw = (aexpr.src as any)?.constant?.value;
+                  const raw = (effect.src as any)?.constant?.value;
                   if (typeof raw === "bigint") {
                     constRegs.set(rname, raw & ((1n << 64n) - 1n));
                   } else if (typeof raw === "number" && Number.isFinite(raw)) {
@@ -2287,17 +2298,17 @@ export class IRBuilder {
                 ) {
                   if (
                     inst.mnemonic === "ldr" &&
-                    aexpr.src instanceof MemoryExpression
+                    effect.src instanceof MemoryExpression
                   ) {
-                    aexpr.src = armFloatLoad(
-                      aexpr.src.memref,
+                    effect.src = armFloatLoad(
+                      effect.src.memref,
                       rname,
                       constRegs,
                       this.r2,
-                    ) ?? aexpr.src;
+                    ) ?? effect.src;
                   }
                 } else if (this.isFloatRegister(rname) && !scalarFloat) {
-                  this.rewriteReads(aexpr, (child) => {
+                  this.rewriteReads(effect, (child) => {
                     if (!(child instanceof MemoryExpression)) return undefined;
                     const mr = child.memref;
                     const bytes = !mr.base && !mr.index &&
@@ -2324,15 +2335,15 @@ export class IRBuilder {
                 // movi) is a float literal — decode its bits for display.
                 if (
                   this.isFloatRegister(rname) &&
-                  aexpr.src instanceof ConstantExpression &&
-                  !aexpr.src.constant.typeInfo &&
-                  aexpr.src.constant.floatComment === undefined
+                  effect.src instanceof ConstantExpression &&
+                  !effect.src.constant.typeInfo &&
+                  effect.src.constant.floatComment === undefined
                 ) {
                   const dbl = this.decodeDoubleBits(
-                    aexpr.src.constant.value as any,
+                    effect.src.constant.value as any,
                   );
                   if (dbl !== undefined) {
-                    aexpr.src.constant.floatComment = dbl;
+                    effect.src.constant.floatComment = dbl;
                   }
                 }
               }
@@ -2345,8 +2356,8 @@ export class IRBuilder {
               // write operation.
               if (
                 effects.length === 1 &&
-                (aexpr.dst instanceof IRMemoryRef ||
-                  aexpr.dst instanceof MemoryExpression) &&
+                (effect.dst instanceof IRMemoryRef ||
+                  effect.dst instanceof MemoryExpression) &&
                 inst.operands && inst.operands.length > 0
               ) {
                 // Debug: log operands and current dst
@@ -2362,14 +2373,14 @@ export class IRBuilder {
                   this.log.debug(
                     `postProcessIR: inst @${
                       inst.addr.toString(16)
-                    } operands: ${opsStr} (types: ${opsTypes}), dst=${aexpr.dst.toString()}`,
+                    } operands: ${opsStr} (types: ${opsTypes}), dst=${effect.dst.toString()}`,
                   );
                 } catch (e) {
                   this.log.debug("suppressed: " + e);
                 }
 
-                if (aexpr.dst instanceof IRMemoryRef) {
-                  aexpr.dst = new MemoryExpression(aexpr.dst);
+                if (effect.dst instanceof IRMemoryRef) {
+                  effect.dst = new MemoryExpression(effect.dst);
                 }
               }
 

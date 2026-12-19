@@ -2,6 +2,7 @@
 // result words, while still allowing an injected language ABI to combine a
 // genuine multi-register value.
 
+import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import {
   AssignmentNode,
   BinaryExpr,
@@ -298,6 +299,102 @@ function mapperFor(
   assert(
     "ARM64 subtraction compares both source operands before recognizing zero",
     result.expr instanceof BinaryExpr && result.expr.toString() === "(9 - 4)",
+  );
+}
+
+// The display operands can omit a shift or describe only one of several writes.
+{
+  const operands = ["x0", "x1", "x1"].map((name) => new IRRegister(name, 64));
+  const ret = new IRInstruction(0x1054, 0x1058, IROpcode.Ret);
+  const read = () => new RegisterExpression(operands[1]);
+  const shifted = new BinaryOpExpression(
+    "^",
+    read(),
+    new BinaryOpExpression("<<", read(), constant(1)),
+  );
+  const write = new AssignExpression(
+    new RegisterExpression(operands[0]),
+    shifted,
+  );
+  const op = new IRInstruction(
+    0x1050,
+    ret.addr,
+    IROpcode.Xor,
+    operands,
+    write,
+    undefined,
+    "eor",
+  );
+  const block = blockWith(op, ret);
+  const returned = () =>
+    (mapperFor(block.instructions).mapInstruction(ret, block, 1) as ReturnNode)
+      .expr;
+  assert(
+    "a shifted source is a different value",
+    returned() instanceof BinaryExpr,
+  );
+  op.expr = assign(op.addr, "x0", 37).expr!;
+  op.exprs = [write, op.expr];
+  const last = returned();
+  assert(
+    "the last write wins over matching display operands",
+    last instanceof ConstExpr && last.value === 37,
+  );
+}
+
+{
+  const ops = [
+    { opcode: "eor x0, x1, x1", esil: "x1,x1,^,x0,=,37,x2,=" },
+    { opcode: "sub w0, w1, w1", esil: "w1,w1,-,w0,=,w0,x0,=" },
+    { opcode: "xor x0, x0", esil: "x0,x0,^=" },
+    { opcode: "xor byte0, byte0", esil: "byte0,byte0,^=" },
+    { opcode: "eor x0, x1, x1, lsl 1", esil: "1,x1,<<,x1,^,x0,=" },
+  ].map((op, i) => ({ ...op, addr: 0x1000 + 4 * i, size: 4 }));
+  const size = 4 * ops.length;
+  const fn = new IRBuilder({
+    ...r2,
+    getRegisterProfile: () => ({
+      ...arm64Profile,
+      reg_info: [...arm64Profile.reg_info, {
+        name: "byte0",
+        size: 8,
+        offset: 0,
+        parent: "x0",
+      }],
+    }),
+    getFunctions: () => [{ addr: 0x1000, name: "writes", size }],
+    getFunctionSignature: () => null,
+    getFunctionCFG: () => ({
+      blocks: [{ addr: 0x1000, size, succs: [], ops }],
+    }),
+    getFunctionVars: () => [],
+    getComments: () => [],
+    getStrings: () => [],
+    getStructsJson: () => [],
+    getEnumsJson: () => ({}),
+  }).buildIRForFunctionAt(0x1000)!;
+  const instructions = fn.basicBlocks.get(fn.addr)!.instructions;
+  for (const [index, bits] of [64, 32, 64, 8].entries()) {
+    const inst = instructions[index];
+    const effect = inst.exprs?.[0] ?? inst.expr;
+    assert(
+      ops[index].opcode + " produces a sized zero before optimization",
+      effect instanceof AssignExpression &&
+        effect.src instanceof ConstantExpression &&
+        effect.src.constant.value === 0 && effect.src.constant.size === bits,
+    );
+  }
+  const last = instructions[0].expr;
+  assert(
+    "other effects survive cancellation",
+    last instanceof AssignExpression &&
+      last.src instanceof ConstantExpression && last.src.constant.value === 37,
+  );
+  const shifted = instructions[4].expr;
+  assert(
+    "a shift survives lifting",
+    shifted instanceof AssignExpression &&
+      shifted.src instanceof BinaryOpExpression,
   );
 }
 

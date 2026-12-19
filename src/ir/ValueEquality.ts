@@ -1,3 +1,4 @@
+import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   BinaryOpExpression,
   ConditionalExpression,
@@ -11,7 +12,44 @@ import {
   UnaryOpExpression,
 } from "./IR.ts";
 import type { AddressSemantics, IntegerSemantics } from "./IntegerSemantics.ts";
+import { BinaryOperator } from "./IRTypes.ts";
+import { exactInteger } from "./ConstantFolding.ts";
 import { sameMemoryAddress, sameRegisterRead } from "./Storage.ts";
+
+/** An integer difference or XOR of equal reads is zero. Mixed register
+ * views only cancel if the mask discards every unshared bit. */
+export function cancelledRegisterBits(
+  expr: IRExpression,
+  arch: ArchModel,
+): number | undefined {
+  if (!(expr instanceof BinaryOpExpression) || expr.floating) return;
+  let op = expr;
+  let mask: ConstantExpression | undefined;
+  if (expr.op === BinaryOperator.And) {
+    const [inner, outer] = expr.right instanceof ConstantExpression
+      ? [expr.left, expr.right]
+      : [expr.right, expr.left];
+    if (
+      !(inner instanceof BinaryOpExpression) ||
+      !(outer instanceof ConstantExpression)
+    ) return;
+    op = inner;
+    mask = outer;
+  }
+  if (
+    op.floating ||
+    (op.op !== BinaryOperator.Xor && op.op !== BinaryOperator.Sub) ||
+    !(op.left instanceof RegisterExpression) ||
+    !(op.right instanceof RegisterExpression)
+  ) return;
+  const a = op.left.register, b = op.right.register;
+  const bits = Math.min(a.size, b.size);
+  if (!sameRegisterRead(a, b, arch, mask ? bits : undefined)) return;
+  if (mask && exactInteger(mask.constant.value) !== (1n << BigInt(bits)) - 1n) {
+    return;
+  }
+  return bits;
+}
 
 /** SameValue for IR constants, including NaN and the sign of floating zero. */
 function sameConstant(a: number | bigint, b: number | bigint): boolean {

@@ -29,6 +29,10 @@ function assert(name: string, ok: boolean) {
 const arch = ArchModel.fromRegisterProfile({
   alias_info: [{ role_str: "A0", reg: "rax" }, { role_str: "A1", reg: "rbx" }],
   reg_info: [{ name: "rax", size: 64, offset: 0 }, {
+    name: "eax",
+    size: 32,
+    offset: 0,
+  }, {
     name: "rbx",
     size: 64,
     offset: 64,
@@ -68,6 +72,22 @@ assert(
     arch,
   ).has("rax"),
 );
+for (const masked of [true, false]) {
+  const esil = "eax,rax,^," + (masked ? "0xffffffff,&," : "") + "rbx,=";
+  const inputs = registerInputs(
+    {
+      blocks: [{ addr: 1, succs: [], ops: [{ addr: 1, esil }] }],
+    },
+    1,
+    arch,
+  );
+  assert(
+    masked
+      ? "cancelling the masked low half needs no incoming register"
+      : "the unmasked high half still reads the incoming register",
+    inputs.has("rax") === !masked,
+  );
+}
 assert(
   "Go register ABI covers extended ARM64 arguments and AMD64 ordering",
   goRegisterConvention("arm", 64)?.args[15] === "x15" &&
@@ -263,7 +283,7 @@ assert(
   "print transactions recover println with exact builtin spacing",
   mixed.body.statements.length === 1 && transaction.func === "println" &&
     transaction.args.length === 2 &&
-    transaction.parameterTypes?.[1].name === "bool",
+    transaction.parameterTypes?.[1]?.name === "bool",
 );
 
 const runtimeFunction = (expr: CallExpr) =>
