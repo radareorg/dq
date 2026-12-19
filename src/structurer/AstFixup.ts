@@ -954,11 +954,7 @@ export class AstFixup {
         continue;
       }
       const reads = variableReadNames(root.filter((node) => node !== stmt));
-      if (
-        !Array.from(arch.aliasesOf(name)).some((alias) => reads.has(alias))
-      ) {
-        stmts.splice(i, 1);
-      }
+      if (!arch.isRead(name, reads)) stmts.splice(i, 1);
     }
   }
 

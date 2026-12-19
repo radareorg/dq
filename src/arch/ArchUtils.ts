@@ -460,6 +460,16 @@ export class ArchModel {
     return overlaps;
   }
 
+  /** A use of any overlapping bits keeps a definition live. */
+  isRead(name: string, reads: ReadonlySet<string>): boolean {
+    if (reads.has(name)) return true;
+    if (!reads.size || !this.isRegister(name)) return false;
+    for (const view of this.overlappingRegisters(name)) {
+      if (reads.has(view)) return true;
+    }
+    return false;
+  }
+
   /** Bit position of a contained register view, from the native profile. */
   registerBitOffset(view: string, container: string): number | undefined {
     const inner = this.profile.registerRanges.get(view);

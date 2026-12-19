@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — FLOW-2g. Apply the same liveness rule before and after
-register propagation. Check whether `Structurer` still needs its early
-width rewrite gated on the presence of `rax` (§7).
+**Next up** — STORAGE-2a. Carry the loop counter's IR location from
+recovery to synthesis. Test opposite offsets, index terms and width
+before deleting the printed keys (§6).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -425,9 +425,9 @@ Report production line changes separately from tests and documentation.
     and both values in IR. Move only missing decoding into adapters before
     deleting the corresponding mnemonic checks in `InstructionMapper`.
 - [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
-  - [ ] Use signed displacements in `LoopRecoveryPass.sameMemoryLocation`.
-    Test opposite offsets from the same base before removing the absolute
-    value comparison.
+  - [ ] **STORAGE-2a** Match initializers to loop updates by storage.
+    Preserve signed offsets, indexes and access sizes. Remove the text
+    keys and the duplicate initializer and iterator locations.
   - [ ] Replace `TypePropagator.memoryKey`'s printed AST with stable address
     facts. Obtain frame roles from the register profile.
   - [ ] Separate local names from access widths in `StackSlotNameMap`.
@@ -482,7 +482,7 @@ Report production line changes separately from tests and documentation.
     Test `mov rax, rdi; mov ah, [rsi]; mov [rdx], ah; ret` and its
     low-byte counterpart. Add a second incoming edge and a write on
     just one path before relaxing the single-view check.
-  - [ ] **FLOW-2g** Share the overwrite rule between continuation reads,
+  - [x] **FLOW-2g** Share the overwrite rule between continuation reads,
     statement reduction and terminal store removal. Test shifted reads,
     partial writes and zero extension without first renaming registers.
     Remove the early architecture-specific width rewrite if the same
@@ -1173,3 +1173,28 @@ The build, focused type checks, 249 unit files, runtime checks, 60 round
 trips (336 executions), 232 integration specs and 11 native parity checks
 passed. All 83 sampled outputs matched `eef4bd5`. This stage added 21 net
 production lines and 50 test lines.
+
+### FLOW-2g · Use register coverage during dead-code elimination
+
+A read of any overlapping bits can keep a write live. Only a write
+covering every observed bit can discard the earlier definition.
+[AST cleanup](../src/structurer/AstFixup.ts) and the [prologue filter](../src/structurer/PrologueEpilogueFilter.ts)
+now use the same read query. Continuation analysis, statement reduction
+and terminal store removal share one overwrite rule. They account for
+both physical containment and the profile's zero-extension behavior.
+
+This removes the early `rax` check and duplicate width renaming from
+`Structurer`. The final naming step remains. Tests run both sweeps
+before propagation on renamed registers. Three x86-64 sign-extension
+examples still generated identical C and passed 393,216 execution
+checks at `-O0` and `-O2`. The mixed-width checks from FLOW-2f also passed.
+
+A separate loop probe paired a 32-bit counter at `frame - 8` with
+initializers at `frame + 8`, at `frame + index - 8` and with a byte
+write at `frame - 8`. The existing storage relation already distinguishes
+all three. STORAGE-2a will keep that evidence through loop recovery.
+
+The build, focused type checks, 249 unit files, runtime checks, 60 round
+trips (336 executions), 232 integration specs and 11 native parity checks
+passed. All 83 sampled outputs matched `8176a4c`. This stage removed 31
+net production lines and added 46 test lines.

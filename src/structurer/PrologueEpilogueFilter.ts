@@ -36,6 +36,7 @@ import {
   storeAddressExpression,
   variableReadNames,
   variableReads,
+  variableWrite,
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
@@ -1069,18 +1070,6 @@ export class PrologueEpilogueFilter {
       for (const name of this.continuationRoots) live.add(name);
       return live;
     }
-    const kill = (target: string) => {
-      live.delete(target);
-      if (!live.size || !this.arch.isRegister(target)) return;
-      const width = this.arch.registerBitWidth(target);
-      for (const name of this.arch.aliasesOf(target)) {
-        if (
-          live.has(name) && this.arch.isRegister(name) &&
-          (width >= this.arch.registerBitWidth(name) ||
-            this.arch.registerWriteDefines(target, name))
-        ) live.delete(name);
-      }
-    };
     for (let index = stmts.length - 1; index >= start; index--) {
       const stmt = stmts[index];
       if (stmt instanceof IfNode) {
@@ -1131,13 +1120,8 @@ export class PrologueEpilogueFilter {
       if (stmt instanceof ReturnNode || stmt.kind === AstKind.Throw) {
         live.clear();
       }
-      const target =
-        stmt instanceof AssignmentNode && stmt.target instanceof VarRefExpr
-          ? stmt.target.name
-          : stmt instanceof VariableDeclNode
-          ? stmt.name
-          : undefined;
-      if (target) kill(target);
+      const target = variableWrite(stmt)?.name;
+      if (target) this.killWrite(target, live);
       const value = stmt instanceof AssignmentNode
         ? stmt.value
         : stmt instanceof VariableDeclNode
@@ -1157,7 +1141,7 @@ export class PrologueEpilogueFilter {
         // Even a void native call can overwrite the ABI result register.
         const storage = this.callResultStorage(value) ??
           this.arch.primaryReturnRegisterName();
-        if (storage) kill(storage);
+        if (storage) this.killWrite(storage, live);
       }
       this.collectReadNames(stmt, live);
     }
@@ -1833,7 +1817,7 @@ export class PrologueEpilogueFilter {
         }
         const assignment = stmt as AssignmentNode;
         const target = this.assignmentTargetName(assignment);
-        if (!target || !this.isRegisterName(target)) continue;
+        if (!target || !this.arch.isRegister(target)) continue;
         // `pop rbx` lifts to a load from the stack top; before a return it
         // restores a callee-saved register the caller owns.
         if (
@@ -2089,7 +2073,7 @@ export class PrologueEpilogueFilter {
       if (stmt.kind !== AstKind.Assignment) continue;
       const assignment = stmt as AssignmentNode;
       const targetName = this.assignmentTargetName(assignment);
-      if (!targetName || !this.isRegisterName(targetName)) continue;
+      if (!targetName || !this.arch.isRegister(targetName)) continue;
       if (!(assignment.value instanceof ConstExpr)) continue;
       const value = assignment.value.value;
       if (typeof value !== "number" || Math.abs(value) <= MIN_MAPPED_ADDR) {
@@ -2280,13 +2264,22 @@ export class PrologueEpilogueFilter {
     // array elements recovered from managed bytecode.
     if (assignment.target.kind !== AstKind.VarRef) return true;
     const targetName = this.assignmentTargetName(assignment);
-    if (!targetName) return false;
-    if (live.has(targetName)) return true;
-    // Width aliases of the same storage (e.g. w8/x8, eax/rax) keep the
-    // defining assignment live.
-    return Array.from(this.arch.aliasesOf(targetName)).some((alias) =>
-      alias !== targetName && live.has(alias)
-    );
+    return !!targetName && this.arch.isRead(targetName, live);
+  }
+
+  /** Only a write covering every bit of a later read kills its old value. */
+  private killWrite(target: string, live: Set<string>): void {
+    live.delete(target);
+    if (!live.size || !this.arch.isRegister(target)) return;
+    for (const view of this.arch.overlappingRegisters(target)) {
+      if (
+        live.has(view) &&
+        (this.arch.registerWriteDefines(target, view) ||
+          this.arch.registerBitOffset(view, target) !== undefined)
+      ) {
+        live.delete(view);
+      }
+    }
   }
 
   private recordAssignmentLiveness(
@@ -2294,9 +2287,7 @@ export class PrologueEpilogueFilter {
     live: Set<string>,
   ): void {
     const targetName = this.assignmentTargetName(assignment);
-    if (targetName) {
-      for (const alias of this.arch.aliasesOf(targetName)) live.delete(alias);
-    }
+    if (targetName) this.killWrite(targetName, live);
 
     if (assignment.target.kind !== AstKind.VarRef) {
       this.collectReadNames(assignment.target, live);
@@ -2308,10 +2299,6 @@ export class PrologueEpilogueFilter {
     return assignment.target instanceof VarRefExpr
       ? assignment.target.name
       : undefined;
-  }
-
-  private isRegisterName(name: string): boolean {
-    return this.arch.isRegister(name);
   }
 
   private isMeaningfulStatement(stmt: AstNode): boolean {
@@ -2488,7 +2475,7 @@ export class PrologueEpilogueFilter {
           const assignment = stmt as AssignmentNode;
           const name = (assignment.target as VarRefExpr).name;
           const value = assignment.value;
-          const isLive = this.isReadUnderAnyAlias(name, live);
+          const isLive = this.arch.isRead(name, live);
           const hasEffect = containsObservableEffect(value) ||
             !this.isRemovableDeadValue(value, name);
           if (!isLive && !hasEffect) {
@@ -2496,11 +2483,7 @@ export class PrologueEpilogueFilter {
             continue;
           }
 
-          const aliases = this.isRegisterName(name)
-            ? this.arch.aliasesOf(name)
-            : new Set([name]);
-          for (const alias of aliases) live.delete(alias);
-          this.collectReadNames(value, live);
+          this.recordAssignmentLiveness(assignment, live);
           continue;
         }
         this.collectReadNames(stmt, live);
@@ -2538,7 +2521,7 @@ export class PrologueEpilogueFilter {
       const markDefined = () => {
         if (!target) return;
         for (
-          const alias of this.isRegisterName(target)
+          const alias of this.arch.isRegister(target)
             ? this.arch.aliasesOf(target)
             : [target]
         ) {
@@ -2550,7 +2533,7 @@ export class PrologueEpilogueFilter {
         (stmt as AssignmentNode).target.kind !== AstKind.VarRef;
       if (
         !target || !value || storeThroughPointer ||
-        this.isReadUnderAnyAlias(target, reads) ||
+        this.arch.isRead(target, reads) ||
         containsObservableEffect(value)
       ) {
         if (value !== undefined) markDefined();
@@ -2561,7 +2544,7 @@ export class PrologueEpilogueFilter {
       this.collectReadNames(value, rnames);
       rnames.delete(target);
       const usesUndefinedRegister = Array.from(rnames).some((n) =>
-        this.isRegisterName(n) && !defined.has(n) &&
+        this.arch.isRegister(n) && !defined.has(n) &&
         !this.arch.isPrologueOrSpecialRegister(n)
       );
       if (usesUndefinedRegister) {
@@ -2934,9 +2917,7 @@ export class PrologueEpilogueFilter {
         const name = isDecl
           ? (stmt as VariableDeclNode).name
           : this.assignmentTargetName(stmt as AssignmentNode);
-        // Read-liveness is width-agnostic: a narrow def (ldr w8, ...) is live
-        // when a wider alias is read (printf(x8)) — same physical register.
-        if (!name || this.isReadUnderAnyAlias(name, reads)) continue;
+        if (!name || this.arch.isRead(name, reads)) continue;
         if (isAssign && (stmt as any).cilIndirectStore === true) continue;
         // A store THROUGH a pointer (deref/index target) has an effect.
         if (
@@ -2968,19 +2949,6 @@ export class PrologueEpilogueFilter {
       }
     });
     return changed;
-  }
-
-  /**
-   * True when `name` or any width alias of it (w8/x8) appears in `reads`.
-   * Non-register names have no aliases and fall back to a direct lookup.
-   */
-  private isReadUnderAnyAlias(name: string, reads: Set<string>): boolean {
-    if (reads.has(name)) return true;
-    if (!this.isRegisterName(name)) return false;
-    for (const alias of this.arch.aliasesOf(name)) {
-      if (reads.has(alias)) return true;
-    }
-    return false;
   }
 
   private collectReadNames(

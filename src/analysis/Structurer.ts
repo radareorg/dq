@@ -1007,11 +1007,6 @@ export class Structurer {
           joinAddrs,
         );
       }
-      // Liveness must see the low-word read in e.g. rax = signext(eax)
-      // before it considers dropping the preceding write to rax.
-      if (recompile && arch.isRegister("rax")) {
-        this.astFixup.canonicalizeRegisterWidths(reduced, arch);
-      }
       this.prologueFilter.eliminateDeadCode(reduced);
       if (
         this.ifElseSynthesizer.inlineReturnRegions(

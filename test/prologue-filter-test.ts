@@ -58,6 +58,52 @@ const filter = new PrologueEpilogueFilter();
   });
   const cleanup = new PrologueEpilogueFilter(arch);
   const reg = (name: string) => new VarRefExpr([0, 1], name);
+  // Both sweeps can run before register temporaries have been folded.
+  for (const sweep of ["reduceToMeaningful", "eliminateDeadCode"] as const) {
+    const live = (name: string, written: string, read: string) => {
+      const seed = new AssignmentNode(
+        [0, 1],
+        reg(name),
+        new ConstExpr([0, 1], 0x1234),
+      );
+      const update = new AssignmentNode(
+        [1, 2],
+        reg(written),
+        new ConstExpr([1, 2], 5),
+      );
+      const list = [seed, update, new ReturnNode([2, 3], reg(read))];
+      const kept = cleanup[sweep](list) ?? list;
+      return [kept.includes(seed), kept.includes(update)];
+    };
+    for (const view of ["part", "middle"]) {
+      const [old, byte] = live("whole", view, "whole");
+      assert(
+        sweep + " preserves both pieces after a write to " + view,
+        old && byte,
+      );
+      const [dead, word] = live(view, "whole", view);
+      assert(sweep + " kills only the overwritten " + view, !dead && word);
+    }
+    const [upper, extended] = live("rax", "eax", "rax");
+    assert(sweep + " honors zero-extending writes", !upper && extended);
+    const seed = new AssignmentNode([0, 1], reg("whole"), reg("input"));
+    const extend = new AssignmentNode(
+      [1, 2],
+      reg("whole"),
+      new BinaryExpr(
+        [1, 2],
+        BinaryOperator.SignExt,
+        reg("part"),
+        new ConstExpr([1, 2], 8),
+      ),
+    );
+    const list = [seed, extend, new ReturnNode([2, 3], reg("whole"))];
+    const kept = cleanup[sweep](list) ?? list;
+    assert(
+      sweep + " reads the low bits before sign extension overwrites them",
+      kept.includes(seed) && kept.includes(extend),
+    );
+  }
   const resultAfter = (
     written: string,
     read: string,
