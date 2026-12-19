@@ -18,23 +18,17 @@ import {
   simplifyRegionLoops,
   structureLoopRegions,
 } from "../structurer/LoopRegions.ts";
-import { swiftCallableType } from "../semantics/SwiftFunctionTypes.ts";
-import { swiftDecisionTrees } from "./SwiftDecisionTree.ts";
 import {
-  swiftIndirectResultRegister,
-  swiftParameterParts,
-} from "../semantics/SwiftABI.ts";
+  applySwiftDispatch,
+  applySwiftSignature,
+} from "../semantics/SwiftSignature.ts";
+import { swiftDecisionTrees } from "./SwiftDecisionTree.ts";
+import { swiftIndirectResultRegister } from "../semantics/SwiftABI.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
-import { applySharedSwiftMethodTypes } from "../semantics/SwiftVTable.ts";
 import {
   classMethodsAt,
   type CPlusPlusClassFact,
-  hasSwiftSlot,
 } from "../semantics/CPlusPlusTypes.ts";
-import {
-  swiftScalarTypeInfo,
-  swiftStringTypeInfo,
-} from "../semantics/SwiftTypes.ts";
 import {
   AssignExpression,
   instructionExprs,
@@ -64,11 +58,7 @@ import { containsCall, someAst } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { FunctionType, TypeKind } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
-import {
-  decodeFunctionSignature,
-  isSwiftVoidClosureMangledName,
-  swiftTypeNameFromMangled,
-} from "../semantics/SwiftMangling.ts";
+import { swiftTypeNameFromMangled } from "../semantics/SwiftMangling.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 
@@ -279,73 +269,20 @@ export class Structurer {
     const sig = this.buildFunctionSignature(irf, customFrame, swift);
     const facts = this.r2?.getClassFacts?.() ?? [];
     const methods = classMethodsAt(facts, irf.addr);
-    if (swift && irf.sharedSwiftMethod) {
-      applySharedSwiftMethodTypes(
-        sig,
-        this.r2?.getMangledNames?.(irf.addr) ?? [],
-        methods,
-      );
-    }
     const selfFields = irf.sharedSwiftMethod || irf.swiftResume
       ? undefined
       : this.selfClassFieldsFor(irf.addr, facts, methods);
-    const unnamed = swift &&
-      (irf.sharedSwiftMethod || !this.r2?.getMangledName?.(irf.addr));
-    const generatedName = /^(?:sym\.)?(?:func|fcn)\.(?:0x)?[0-9a-f]+$/i.test(
-      irf.name,
+    // Setup function node
+    const blocks = Array.from(irf.basicBlocks.values());
+    const start = irf.addr;
+    const end = blocks.reduce((e, b) => Math.max(e, b.endAddr), start);
+    const fnNode = new FunctionNode(
+      [start, end],
+      sig.name,
+      sig,
+      new BlockNode([start, end]),
     );
-    const vtable = unnamed
-      ? methods.map((m) => m.method).filter(hasSwiftSlot)
-      : [];
-    // A loader-generated method flag may describe just one of several
-    // roles. Use a valid address-based identifier and retain every slot.
-    const generatedMethod = vtable.length > 0 &&
-      (generatedName ||
-        vtable.some((m) =>
-          m.flagName === irf.name &&
-          (irf.sharedSwiftMethod ||
-            /^(?:func\.[a-f\d]+|\w+\.\d+)$/i.test(m.name))
-        ));
-    if (generatedMethod) {
-      sig.name = "func_" + irf.addr.toString(16);
-      if (!irf.sharedSwiftMethod && vtable[0].isStatic && vtable[0].owner) {
-        sig.memberOf = vtable[0].owner;
-        sig.name = sig.memberOf + "." + sig.name;
-        sig.isStaticMember = true;
-      }
-    }
-    // An imported requirement can identify a stripped implementation.
-    // Keep user names and existing Swift symbols authoritative.
-    const stripped = unnamed && !vtable.length && generatedName;
-    const witnesses = stripped
-      ? this.r2?.getSwiftWitnesses?.(irf.addr) ?? []
-      : [];
-    const slots = stripped
-      ? this.r2?.getSwiftProtocolSlots?.(irf.addr) ?? []
-      : [];
-    const conditional = witnesses.some((w) => w.conditional);
-    if (witnesses.length === 1 && !conditional) {
-      const { owner, member, requirement } = witnesses[0];
-      sig.name = owner + "." + member;
-      sig.memberOf = owner;
-      sig.isStaticMember = requirement.isStatic;
-    } else if (witnesses.length || slots.length) {
-      // Match the identifier used by forwarding calls to a shared target.
-      sig.name = "func_" + irf.addr.toString(16);
-    }
-    const result = witnesses[0]?.requirement.result;
-    if (
-      !conditional && sig.returnTypeSource === "default" && result &&
-      witnesses.every((w) => w.requirement.result === result)
-    ) {
-      const ret = result === "()"
-        ? new TypeInfo("Void", 0)
-        : swiftScalarTypeInfo(result);
-      if (ret) {
-        sig.returnType = ret;
-        sig.returnTypeSource = "swift-mangled";
-      }
-    }
+    if (swift) applySwiftDispatch(fnNode, irf, methods, this.r2);
     const resultSemantics = this.options.multiRegisterReturn;
     const { name, size } = sig.returnType;
     const resultWordCount = size === undefined
@@ -372,16 +309,6 @@ export class Structurer {
           : undefined,
     });
 
-    // Setup function node
-    const blocks = Array.from(irf.basicBlocks.values());
-    const start = irf.addr;
-    const end = blocks.reduce((e, b) => Math.max(e, b.endAddr), start);
-    const fnNode = new FunctionNode(
-      [start, end],
-      sig.name,
-      sig,
-      new BlockNode([start, end]),
-    );
     for (const local of irf.locals) {
       if (local.synthetic) {
         fnNode.body.statements.push(
@@ -421,31 +348,6 @@ export class Structurer {
     sig.returnRegisterWriteWidth = this.returnRegisterWriteWidth(
       this.currentFunctionReturnStorage,
     );
-    if (swift) {
-      if (generatedMethod) {
-        fnNode.swiftVTableSlots = vtable.map((m) =>
-          m.owner + "[" + (m.swiftSlot ?? "relative " + m.swiftRelativeSlot) +
-          "]" +
-          (m.swiftOverride ? " overrides " + m.swiftOverride : "")
-        ).sort();
-      }
-      const names = this.r2?.getMangledNames?.(irf.addr);
-      if (names && names.length > 1) fnNode.symbolAliases = names;
-      if (witnesses.length) {
-        fnNode.swiftWitnesses = witnesses.map((w) =>
-          w.owner + " : " + w.requirement.path.join(".") +
-          (w.conditional ? " [conditional]" : "") +
-          (w.retroactive ? " [retroactive]" : "")
-        );
-      } else if (slots.length) {
-        fnNode.swiftWitnesses = slots.map((s) =>
-          s.owner + " : " + s.protocol + " [slot " + s.slot + ", " +
-          (s.instance ? "instance " : "static ") + (s.async ? "async " : "") +
-          s.kind + "]" + (s.conditional ? " [conditional]" : "") +
-          (s.retroactive ? " [retroactive]" : "")
-        );
-      }
-    }
     this.logInstructions();
 
     // Build local var map
@@ -1224,58 +1126,7 @@ export class Structurer {
     };
     sig.returnTypeSource = irf.returnType ? "r2" : "default";
 
-    // Swift symbols encode real types in the mangled name that r2's demangler
-    // drops (`...SbSSF`). Recover the return type — a single register, so it
-    // maps cleanly — and parameter types when the decoded arity matches the
-    // recovered args (a Swift String spans two registers, so a mismatch is
-    // left alone rather than rendered wrong). Only for the Swift backend.
-    if (swift && !irf.swiftResume) {
-      if (irf.swiftThrows) sig.swiftThrows = irf.swiftThrows;
-      const mangled = irf.sharedSwiftMethod
-        ? undefined
-        : this.r2?.getMangledName?.(irf.addr);
-      const decoded = decodeFunctionSignature(mangled);
-      const typed = this.applySwiftSymbolSignature(sig, mangled, irf);
-      if (typed) {
-        // The full demangler typed the signature from the source labels.
-      } else if (decoded) {
-        sig.returnType = decoded.ret;
-        sig.returnTypeSource = "swift-mangled";
-        const params = sig.parameters.filter((p) =>
-          p.storage !== irf.receiver?.storage
-        );
-        if (decoded.params.length === params.length) {
-          const typed = params.map((p, i) => ({
-            ...p,
-            type: decoded.params[i],
-            weakType: false,
-          }));
-          sig.parameters = [
-            ...typed,
-            ...sig.parameters.filter((p) =>
-              p.storage === irf.receiver?.storage
-            ),
-          ];
-        }
-      } else if (isSwiftVoidClosureMangledName(mangled)) {
-        // A thin `() -> ()` closure returns Void, not the w0-width default.
-        sig.returnType = new TypeInfo("Void", 0);
-        sig.returnTypeSource = "swift-mangled";
-      }
-    }
-
-    // DWARF implementation-function types carry authoritative thick callable
-    // signatures even when the enclosing mangled function is not modelled.
-    sig.parameters = sig.parameters.map((parameter) => {
-      const callable = swiftCallableType(
-        parameter.type?.name,
-        this.pointerBitWidth(),
-      );
-      return callable
-        ? { ...parameter, type: callable, weakType: false }
-        : parameter;
-    });
-
+    applySwiftSignature(sig, irf, swift, this.arch, this.r2);
     // Canonical signature for main
     if (this.isMainName(irf.name) && !customFrame) {
       const argc = typeInfoFromCType("int");
@@ -1289,76 +1140,6 @@ export class Structurer {
     }
 
     return sig;
-  }
-
-  /**
-   * Type and name parameters from the demangled Swift signature: each source
-   * parameter is lowered to its register scalars (the Swift convention
-   * passes `Int`/`Bool` in one GPR, `Double` in one FPR, `String` in two
-   * GPRs) and recovered register arguments take the source label and type.
-   * Returns false when the symbol does not demangle to a callable.
-   */
-  private applySwiftSymbolSignature(
-    sig: FunctionType,
-    mangled: string | undefined,
-    irf: IRFunction,
-  ): boolean {
-    const info = swiftSymbolInfo(mangled);
-    if (!info || info.kind === "closure") return false;
-    const parts = swiftParameterParts(info.params, info.abiParams);
-    const slot = (reg: string | undefined) => {
-      const m = String(reg ?? "").toLowerCase().match(
-        /^(?:([xw])|([dsvqhb]))(\d+)$/,
-      );
-      if (!m) return undefined;
-      const list = m[1] ? parts.gpr : parts.fpr;
-      return list[Number(m[3])];
-    };
-    const used = new Set(sig.parameters.map((p) => p.name));
-    let changed = false;
-    sig.parameters = sig.parameters.map((p) => {
-      if (p.storage === irf.receiver?.storage) return p;
-      const part = slot(typeof p.storage === "string" ? p.storage : undefined);
-      if (!part) return p;
-      const label = info.labels[part.param];
-      const base = label && /^[A-Za-z_][A-Za-z0-9_]*$/.test(label) &&
-          !["self", "error"].includes(label)
-        ? label
-        : undefined;
-      const name = base && !SWIFT_KEYWORDS.has(base)
-        ? part.part > 0 ? `${base}_${part.part}` : base
-        : undefined;
-      const out = { ...p };
-      if (label && part.part === 0) out.label = label;
-      if (name && !used.has(name)) {
-        used.add(name);
-        out.name = name;
-      }
-      if (part.parts === 1) {
-        const type = swiftScalarTypeInfo(info.params[part.param]);
-        if (type) {
-          out.type = type;
-          out.weakType = false;
-        }
-      }
-      changed = true;
-      return out;
-    });
-    const ret = info.result === undefined
-      ? undefined
-      : info.result === "()"
-      ? new TypeInfo("Void", 0)
-      : info.result === "String"
-      ? swiftStringTypeInfo()
-      : swiftScalarTypeInfo(info.result);
-    if (ret) {
-      sig.returnType = ret;
-      sig.returnTypeSource = "swift-mangled";
-      changed = true;
-    }
-    if (info.isStatic) sig.isStaticMember = true;
-    if (info.owner) sig.memberOf = info.owner;
-    return changed;
   }
 
   /** r2's `argN: int{register-width}_t` is an ABI display guess, not a fact. */
@@ -1505,58 +1286,3 @@ export class Structurer {
     };
   }
 }
-
-// Labels that cannot double as parameter names in Swift source.
-const SWIFT_KEYWORDS = new Set([
-  "for",
-  "in",
-  "is",
-  "as",
-  "if",
-  "else",
-  "while",
-  "repeat",
-  "return",
-  "var",
-  "let",
-  "func",
-  "class",
-  "struct",
-  "enum",
-  "protocol",
-  "extension",
-  "import",
-  "default",
-  "case",
-  "switch",
-  "where",
-  "break",
-  "continue",
-  "throw",
-  "throws",
-  "try",
-  "catch",
-  "do",
-  "defer",
-  "guard",
-  "init",
-  "deinit",
-  "subscript",
-  "operator",
-  "static",
-  "private",
-  "public",
-  "internal",
-  "true",
-  "false",
-  "nil",
-  "super",
-  "self",
-  "Self",
-  "inout",
-  "Any",
-  "associatedtype",
-  "typealias",
-  "fallthrough",
-  "rethrows",
-]);

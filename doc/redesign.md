@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — REGION-1. Keep Swift layout and dispatch policy with Swift recovery.
+**Next up** — REGION-1. Compare repeated cleanup passes and their ordering constraints.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -676,6 +676,7 @@ evidence required to retire it.
   - [x] **REGION-1d** Test preheaders on both sides of the loop, reversed
     guard polarity and an unrelated branch that spans the loop in memory.
     Preserve the distinction between a guarded and a bare post-test.
+  - [x] **REGION-1f** Share Swift parameter layout, source labels and dispatch evidence between lifting and structuring.
   - [x] **REGION-1e** Check short-circuit order for multiple exits with an
     unconditional back edge. The first test by address can differ from the
     first test reached from the header. Check a null guard before a load
@@ -2970,3 +2971,7 @@ Rebuilding 2832f4c and f8995bc isolated a lost constant when a guarded sign exte
 ### VALUE-2i · A captured read survives a store
 
 After the guard fix, the same integration case passed on 8e85371 and failed on 634c564. Replacing a lifter temporary with a load erased the capture point. Preserve the temporary when substituting a direct load. The same store still invalidates an ordinary reload and an unknown snapshot still blocks fallback. Tested both forms, syscall lifting and the original x86 integration case unchanged. For future regressions, compare each lost output independently. A single fixture can exercise several broken invariants.
+
+### REGION-1f · One placement rule for Swift source parameters
+
+SwiftSignature owns argument completion, types, labels and dispatch metadata. Lifting and structuring now consult the same bank and slot instead of sorting by artificial register numbers. Prefer the convention's argument roles. The Swift throws test caught a fallback treating explicit error storage as an ordinary argument. Bound inferred slots to the actual argument banks, leaving context and result storage alone. Ten focused Swift suites and the build pass.
