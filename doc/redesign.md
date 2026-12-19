@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-8e. Check zero and full-precision floating literals.
+**Next up** — ABI-9. Trace forwarded floating arguments back to function entry.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -593,7 +593,7 @@ Report production line changes separately from tests and documentation.
   - [x] **ABI-7c** Check format calls lacking a summary. Resolve the
     format position once and keep a missing fixed argument distinct
     from an unnamed stack argument.
-- [ ] **ABI-8** Derive integer and floating argument slots from the
+- [x] **ABI-8** Derive integer and floating argument slots from the
   callee ABI. Remove the `rdi` and `rcx` test in `passesVarargsInRegisters`
   and the `xmm` names in generic format recovery. Compare mixed arguments
   under SysV and Win64, including a previous call result. Reuse the
@@ -607,12 +607,19 @@ Report production line changes separately from tests and documentation.
     output. Keep previous call results single-use.
   - [x] **ABI-8d** Check the C type of a floating constant passed at the
     ellipsis. Compare a rebuilt call against the original.
-  - [ ] **ABI-8e** Check zero and full-precision floating literals. Share
+  - [x] **ABI-8e** Check zero and full-precision floating literals. Share
     the immutable scalar reader across targets and check both byte orders.
 - [ ] **ABI-9** Trace an incoming floating argument through a wrapper to
   the first typed use. Clang's `dynamic(int, int, double)` still shows an
   undeclared register on both targets. Check a complete prototype, a
   forwarded argument and a clobber before adding a parameter.
+  - [ ] **ABI-9a** Check how the register profile represents scalar and
+    vector aliases. Replace the name pattern in `IRBuilder.isFloatRegister`
+    with evidence from the profile and the operand. Include a renamed
+    floating bank and an integer register that matches the old pattern.
+  - [ ] **ABI-9b** Compare the recovered signature to the incoming reads
+    on both ABIs. Only a shared-position convention can give a parameter
+    index directly from a floating register index.
 
 ### P2 · Dataflow and representation
 
@@ -2622,3 +2629,20 @@ of `getcount` matched the source. All 259 unit files and CFabric plugin
 and parity checks passed. The 777 lines of `/bin/ls` output matched the
 pre-series build. A second probe exposed a zero passed as an integer and
 a read-only double rejected by the short-decimal display heuristic.
+
+### ABI-8e · Share immutable floating loads
+
+The [scalar loader](../src/semantics/ScalarFloat.ts) now accepts a width
+and an optional map of known bases. Reuse it for absolute addresses and
+base-relative loads. Require immutable bytes and known byte order before
+substituting a constant. Keep the short-decimal filter for speculative
+register annotations only. Emit zero as a floating literal when the
+conversion requires a double, including when a register was cleared.
+
+The [load tests](../test/arm64-float-values-test.ts) check both byte
+orders, exact bits, missing facts and mismatched widths. The precision
+probe used `%a %.17g %a` with zero, π and −0.5. Both targets reproduced
+the original output and return value in host UBSan builds at all three
+optimization levels. JS and CFabric matched for all eight probe functions
+across the two targets. The build, unit suite, CFabric checks and
+`/bin/ls` comparison passed.

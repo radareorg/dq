@@ -107,3 +107,12 @@ check(
   "f((4607182418800017408 /* 1.0 */ + x))",
 );
 console.log("PASS only floating consumers select the decoded double");
+check(
+  new CallExpr(range, "printf", [
+    literal("%f %g %a"),
+    new ConstExpr(range, 0n),
+    new ConstExpr(range, 0),
+    new ConstExpr(range, -0),
+  ]),
+  'printf("%f %g %a", 0.0, 0.0, -0.0)',
+);

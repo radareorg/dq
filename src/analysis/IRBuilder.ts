@@ -1,7 +1,13 @@
-import { armFloatLoad, recoverScalarFloat } from "../semantics/ScalarFloat.ts";
+import {
+  recoverScalarFloat,
+  scalarFloatLoad,
+} from "../semantics/ScalarFloat.ts";
 import { recoverFloatReturn } from "../semantics/FloatReturn.ts";
 import { recoverVoidReturn } from "../semantics/VoidReturn.ts";
-import { arm64ScalarFloatEsil } from "../semantics/Arm64FloatEsil.ts";
+import {
+  arm64ScalarFloatEsil,
+  arm64ScalarWidth,
+} from "../semantics/Arm64FloatEsil.ts";
 import { recoverArm64ObjectiveC } from "../semantics/Arm64ObjectiveC.ts";
 import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
@@ -2347,7 +2353,9 @@ export class IRBuilder {
                   effect.src = new ConstantExpression(c);
                 } else if (!trackingBarrier && !scalarFloat) {
                   // A non-constant assignment invalidates the tracked value.
-                  const raw = (effect.src as any)?.constant?.value;
+                  const raw = effect.src instanceof ConstantExpression
+                    ? effect.src.constant.value
+                    : undefined;
                   if (typeof raw === "bigint") {
                     constRegs.set(rname, raw & ((1n << 64n) - 1n));
                   } else if (typeof raw === "number" && Number.isFinite(raw)) {
@@ -2359,46 +2367,30 @@ export class IRBuilder {
                     constRegs.delete(rname);
                   }
                 }
-                // x86 keeps double literals in .rodata: an 8-byte load from
-                // an absolute address into an FP register (`mulsd xmm0,
-                // [rip + X]`) reads one; decode it in place.
-                if (
-                  this.sourceLanguage === "swift" && /^[ds]\d+$/.test(rname)
-                ) {
+                // Only fold immutable loads with a known width and byte order.
+                const scalarWidth = this.sourceLanguage === "swift" &&
+                  arm64ScalarWidth(rname);
+                if (scalarWidth) {
                   if (
                     inst.mnemonic === "ldr" &&
                     effect.src instanceof MemoryExpression
                   ) {
-                    effect.src = armFloatLoad(
+                    effect.src = scalarFloatLoad(
                       effect.src.memref,
-                      rname,
-                      constRegs,
+                      scalarWidth,
                       this.r2,
+                      constRegs,
                     ) ?? effect.src;
                   }
                 } else if (this.isFloatRegister(rname) && !scalarFloat) {
-                  this.rewriteReads(effect, (child) => {
-                    if (!(child instanceof MemoryExpression)) return undefined;
-                    const mr = child.memref;
-                    const bytes = !mr.base && !mr.index &&
-                        typeof mr.offset === "number" && mr.offset > 0 &&
-                        mr.size === 8 && mr.sizeUnit === "bytes"
-                      ? this.r2.readBytes?.(mr.offset, 8)
-                      : undefined;
-                    if (!Array.isArray(bytes) || bytes.length !== 8) {
-                      return undefined;
-                    }
-                    const bits = bytes.reduceRight(
-                      (acc: bigint, b: number) =>
-                        (acc << 8n) | BigInt(b & 0xff),
-                      0n,
-                    );
-                    const dbl = this.decodeDoubleBits(bits);
-                    if (dbl === undefined) return undefined;
-                    const literal = new IRConstant(bits, 64);
-                    literal.doubleValue = dbl;
-                    return new ConstantExpression(literal);
-                  }, () => {});
+                  this.rewriteReads(
+                    effect,
+                    (child) =>
+                      child instanceof MemoryExpression
+                        ? scalarFloatLoad(child.memref, 64, this.r2)
+                        : undefined,
+                    () => {},
+                  );
                 }
                 // A constant loaded directly into an FP register (fmov /
                 // movi) is a float literal — decode its bits for display.

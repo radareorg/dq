@@ -14,6 +14,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { recoverArmVfpValues } from "../src/semantics/ArmVfp.ts";
 import { swiftSourceType } from "../src/semantics/SwiftTypes.ts";
@@ -24,10 +25,10 @@ function assert(name: string, ok: boolean): void {
 }
 
 const r: [number, number] = [0x1000, 0x1100];
-const int64 = TypeInfo.integer(64) as any;
+const int64 = TypeInfo.integer(64);
 const cond = new BinaryExpr(
   r,
-  "==" as any,
+  BinaryOperator.Eq,
   new VarRefExpr(r, "arg1"),
   new ConstExpr(r, 0),
 );
@@ -39,12 +40,12 @@ const select = new VariableDeclNode(
     r,
     cond,
     new ConstExpr(r, 4609434218613702656), // 1.5
-    new ConstExpr(r, 0x3f9eb851eb851eb8n as any), // 0.03
+    new ConstExpr(r, 0x3f9eb851eb851eb8n), // 0.03
   ),
 );
 const quotient = new BinaryExpr(
   r,
-  "/" as any,
+  BinaryOperator.Div,
   new VarRefExpr(r, "d3"),
   new ConstExpr(r, 4613937818241073152), // 3.0
 );
@@ -57,7 +58,7 @@ const max = new AssignmentNode(
     r,
     new BinaryExpr(
       r,
-      ">" as any,
+      BinaryOperator.Gt,
       new VarRefExpr(r, "arg2"),
       new VarRefExpr(r, "arg3"),
     ),
@@ -69,13 +70,13 @@ const convert = new AssignmentNode(
   r,
   new VarRefExpr(r, "d3"),
   new CallExpr(r, "__reflow_esil_d2f", [
-    new CastExpr(r, TypeInfo.float(64) as any, new VarRefExpr(r, "arg1")),
+    new CastExpr(r, TypeInfo.float(64), new VarRefExpr(r, "arg1")),
     new ConstExpr(r, 64),
   ]),
 );
 const sum = new BinaryExpr(
   r,
-  "+" as any,
+  BinaryOperator.Add,
   new VarRefExpr(r, "d0"),
   new VarRefExpr(r, "d2"),
 );
@@ -85,6 +86,7 @@ const fn = new FunctionNode(
   r,
   "f",
   {
+    kind: TypeKind.Function,
     name: "f",
     returnType: { name: "void" },
     parameters: [
@@ -92,7 +94,7 @@ const fn = new FunctionNode(
       { name: "arg2", type: { name: "double" } },
       { name: "arg3", type: { name: "double" } },
     ],
-  } as any,
+  },
   new BlockNode(r, [select, convert, divide, max, add]),
 );
 recoverArmVfpValues(fn, true);
@@ -129,11 +131,16 @@ assert(
 );
 console.log("arm64-float-values: all assertions passed");
 
-const quarter = new ReturnNode(r, new ConstExpr(r, 0x3fd0000000000000n as any));
+const quarter = new ReturnNode(r, new ConstExpr(r, 0x3fd0000000000000n));
 const constant = new FunctionNode(
   r,
   "threshold",
-  { name: "threshold", returnType: { name: "Double" }, parameters: [] } as any,
+  {
+    kind: TypeKind.Function,
+    name: "threshold",
+    returnType: { name: "Double" },
+    parameters: [],
+  },
   new BlockNode(r, [quarter]),
 );
 recoverArmVfpValues(constant, true);
@@ -142,7 +149,7 @@ assert(
   (quarter.expr as ConstExpr).value === 0.25,
 );
 
-import { armFloatLoad } from "../src/semantics/ScalarFloat.ts";
+import { scalarFloatLoad } from "../src/semantics/ScalarFloat.ts";
 import { IRMemoryRef, IRRegister } from "../src/ir/IR.ts";
 const mem = new IRMemoryRef(
   new IRRegister("x8", 64),
@@ -155,28 +162,42 @@ const mem = new IRMemoryRef(
 );
 for (const endian of ["little", "big"] as const) {
   const bytes = new Uint8Array(8);
-  new DataView(bytes.buffer).setFloat64(0, 0.03, endian === "little");
   const reader = {
     getByteOrder: () => endian,
     readReadOnlyBytes: (addr: number) =>
       addr === 0x4930 ? [...bytes] : undefined,
   };
-  const load = armFloatLoad(mem, "d2", new Map([["x8", 0x4000n]]), reader);
+  const absolute = new IRMemoryRef(undefined, 0x4930, undefined, 1, 64);
+  new DataView(bytes.buffer).setFloat64(0, Math.PI, endian === "little");
+  const pi = scalarFloatLoad(absolute, 64, reader)?.constant;
+  assert(
+    "preserve full precision without a register base",
+    pi?.value === 0x400921fb54442d18n && pi.doubleValue === Math.PI,
+  );
+  assert(
+    "reject an unknown byte order or mismatched width",
+    !scalarFloatLoad(absolute, 64, {
+      readReadOnlyBytes: reader.readReadOnlyBytes,
+    }) &&
+      !scalarFloatLoad(absolute, 32, reader),
+  );
+  new DataView(bytes.buffer).setFloat64(0, 0.03, endian === "little");
+  const load = scalarFloatLoad(mem, 64, reader, new Map([["x8", 0x4000n]]));
   assert(
     "decode a proven read-only " + endian + "-endian literal",
     load?.constant.value === 0x3f9eb851eb851eb8n,
   );
   assert(
     "reject unknown bases and mutable storage",
-    !armFloatLoad(mem, "d2", new Map(), reader) &&
-      !armFloatLoad(mem, "d2", new Map([["x8", 0x4000n]]), {}),
+    !scalarFloatLoad(mem, 64, reader) &&
+      !scalarFloatLoad(mem, 64, {}, new Map([["x8", 0x4000n]])),
   );
 }
-const margin = new ConstExpr(r, 0x3f9eb851eb851eb8n as any);
+const margin = new ConstExpr(r, 0x3f9eb851eb851eb8n);
 margin.doubleValue = 0.03;
 const inline = new BinaryExpr(
   r,
-  "+" as any,
+  BinaryOperator.Add,
   new VarRefExpr(r, "d0"),
   new ConditionalExpr(r, cond, margin, new ConstExpr(r, 0)),
 );

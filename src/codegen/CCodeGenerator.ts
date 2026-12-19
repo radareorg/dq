@@ -940,6 +940,10 @@ ${pad}}`;
       if (argument?.slot === FormatSlot.Double && a instanceof ConstExpr) {
         const literal = a.doubleLiteral;
         if (literal !== undefined) return literal;
+        // A zeroing operation leaves no literal pool entry to decode.
+        if (a.value === 0n || a.value === 0) {
+          return Object.is(a.value, -0) ? "-0.0" : "0.0";
+        }
       }
       const value = this.generateValue(
         a,

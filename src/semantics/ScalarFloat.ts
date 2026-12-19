@@ -97,20 +97,20 @@ function floatLiteral(value: number, type: TypeInfo): ConstantExpression {
   return new ConstantExpression(new IRConstant(value, type.size, type));
 }
 
-/** Resolve an AArch64 scalar load only with a proven base, width and byte order.
- * Keep raw bits in the IR until its FP consumer supplies a type. */
-export function armFloatLoad(
+/** Preserve the original bits until a consumer supplies a scalar type.
+ * Absolute loads need no register facts. Other loads require a proven base. */
+export function scalarFloatLoad(
   mr: IRMemoryRef,
-  reg: string,
-  known: ReadonlyMap<string, bigint>,
+  bits: FloatWidth,
   r2: Pick<Radare2Interface, "getByteOrder" | "readReadOnlyBytes">,
+  known?: ReadonlyMap<string, bigint>,
 ): ConstantExpression | undefined {
-  const size = /^d\d+$/.test(reg) ? 8 : /^s\d+$/.test(reg) ? 4 : 0;
+  const size = bits / 8;
   if (
-    !size || mr.hardwareRegister || mr.index || mr.addressMask !== undefined ||
-    (mr.size ?? 0) !== size * (mr.sizeUnit === "bytes" ? 1 : 8)
+    mr.hardwareRegister || mr.index || mr.addressMask !== undefined ||
+    mr.size !== (mr.sizeUnit === "bytes" ? size : bits)
   ) return;
-  const base = mr.base ? known.get(mr.base.name) : 0n;
+  const base = mr.base ? known?.get(mr.base.name) : 0n;
   if (base === undefined) return;
   const addr = Number(base) + mr.offset;
   if (!Number.isSafeInteger(addr) || addr <= 0) return;
@@ -120,11 +120,14 @@ export function armFloatLoad(
   if (!order) return;
   const view = new DataView(Uint8Array.from(bytes).buffer);
   const little = order === "little";
-  if (!Number.isFinite(decodeFloat(view, size * 8, little))) return;
-  const raw = size === 8
+  const value = decodeFloat(view, bits, little);
+  if (!Number.isFinite(value)) return;
+  const raw = bits === 64
     ? view.getBigUint64(0, little)
     : view.getUint32(0, little);
-  return new ConstantExpression(new IRConstant(raw, size * 8));
+  const literal = new IRConstant(raw, bits);
+  if (bits === 64) literal.doubleValue = value;
+  return new ConstantExpression(literal);
 }
 
 /** Recover a leaf body or a typed message's scalar return computation. */

@@ -9,6 +9,7 @@ function assert(name: string, ok: boolean): void {
 }
 
 const op = (mnemonic: string, ...regs: string[]) => ({
+  addr: 0x1000,
   mnemonic,
   esil: "",
   opex: { operands: regs.map((value) => ({ type: "reg", value })) },

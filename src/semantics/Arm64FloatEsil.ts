@@ -5,7 +5,7 @@ import type { InstructionInfo } from "../r2/RadareInterface.ts";
 // uses for their siblings (SQRT as in frint*, F< selects as in fmin/fmax).
 
 /** Scalar FP register width (`dN` 64, `sN` 32), undefined for other names. */
-function scalarWidth(name: unknown): 32 | 64 | undefined {
+export function arm64ScalarWidth(name: unknown): 32 | 64 | undefined {
   if (typeof name !== "string") return undefined;
   return /^d\d+$/.test(name) ? 64 : /^s\d+$/.test(name) ? 32 : undefined;
 }
@@ -17,8 +17,8 @@ export function arm64ScalarFloatEsil(op: InstructionInfo): string | undefined {
   const operands = Array.isArray(op?.opex?.operands) ? op.opex.operands : [];
   if (operands.some((operand) => operand?.type !== "reg")) return;
   const names = operands.map((operand) => String(operand.value));
-  const bits = scalarWidth(names[0]);
-  if (!bits || names.some((name: string) => scalarWidth(name) !== bits)) {
+  const bits = arm64ScalarWidth(names[0]);
+  if (!bits || names.some((name: string) => arm64ScalarWidth(name) !== bits)) {
     return undefined;
   }
   const value = (name: string) => `${bits},${name},F2D`;
