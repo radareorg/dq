@@ -2063,3 +2063,18 @@ files, 250 unit files, runtime checks, 60 round trips (336 executions),
 233 integration specs and 11 native parity checks passed. The two builds
 matched. All 83 sampled outputs matched `a2aacc0`, including `/bin/ls`.
 No new lint diagnostics or explicit `any` appeared.
+
+### ARM32 · Check materialized effective addresses
+
+The RECOVER-2b run exposed an outdated assertion on a clean copy of
+`28ff3eb`. The ESIL parser now computes a temporary for an address
+that cannot fit a base and one scaled index. The [ARM32 test](../test/arm32-semantics-test.ts)
+expected an unknown effect for all three examples.
+
+Check the arithmetic, 32-bit wraparound and the load that consumes the
+temporary. This catches a lost third term, a reversed subtraction or
+an incorrect scale. Invalid register lists still require unknown effects.
+The test uses the typed client interface and narrows the borrow expression,
+removing two explicit uses of `any`. This adds 34 net test lines and
+changes no production code. The revised test passed on `28ff3eb` and
+`5cd6447`, independently of the wrapper changes.

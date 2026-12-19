@@ -13,6 +13,7 @@ import {
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
 import { EsilParser } from "../src/r2/esil.ts";
+import type { Radare2Interface } from "../src/r2/RadareInterface.ts";
 import { Logger } from "../src/utils/Logger.ts";
 
 Logger.setLevel("ERROR");
@@ -57,17 +58,38 @@ assert(
   truncated.base?.name === "r0" && truncated.addressMask === 0xffffn &&
     truncated.size === 4 && truncated.sizeUnit === "bytes",
 );
+// A single base and index cannot express these addresses. Check the
+// arithmetic feeding the load, including wraparound at the target width.
+const inputs = { r0: 0xfffffff1n, r1: 9n, r2: 17n };
 for (
-  const address of [
-    "r0,r1,+,r2,+", // cannot be represented by one base and one index
-    "r1,r0,-", // a subtractive register term must not be lost
-    "r0,2,*,r1,4,*,+", // two scaled indices
-  ]
+  const [address, expected] of [
+    ["r0,r1,+,r2,+", inputs.r0 + inputs.r1 + inputs.r2],
+    ["r1,r0,-", inputs.r0 - inputs.r1],
+    ["r0,2,*,r1,4,*,+", inputs.r0 * 2n + inputs.r1 * 4n],
+  ] as const
 ) {
   const lifted = parser.liftAll(`${address},[4],r3,=`);
+  const [compute, read] = lifted.effects;
+  const ref =
+    read instanceof AssignExpression && read.src instanceof MemoryExpression
+      ? read.src.memref
+      : undefined;
   assert(
-    `unsupported address is quarantined instead of becoming *(0): ${address}`,
-    !lifted.complete && lifted.effects[0] instanceof UnknownEffectExpression,
+    `load from the complete computed address: ${address}`,
+    lifted.complete && lifted.effects.length === 2 &&
+      compute instanceof AssignExpression &&
+      compute.dst instanceof RegisterExpression &&
+      compute.dst.register.temporary === true &&
+      compute.dst.register.size === 32 &&
+      BigInt.asUintN(32, evaluate(compute.src, inputs)) ===
+        BigInt.asUintN(32, expected) &&
+      read instanceof AssignExpression &&
+      read.dst instanceof RegisterExpression &&
+      read.dst.register.name === "r3" && ref?.base?.temporary === true &&
+      ref.base.name === compute.dst.register.name && !ref.index &&
+      !ref.offset &&
+      ref.address.bits === 32 && ref.addressMask === undefined &&
+      ref.size === 4 && ref.sizeUnit === "bytes",
   );
 }
 const popped = parser.liftAll("pc,r4,2,sp,[*],8,sp,+=");
@@ -108,10 +130,14 @@ assert(
     flags.effects.every((effect) => effect instanceof AssignExpression),
 );
 const borrow = parser.liftAll("5,r0,==,32,$b,cf,:=");
-const borrowValue = (borrow.effects[0] as AssignExpression).src as any;
+const borrowWrite = borrow.effects[0];
+const borrowValue = borrowWrite instanceof AssignExpression
+  ? borrowWrite.src
+  : undefined;
 assert(
   "borrow compares unsigned ARM32 operands",
-  borrowValue.left instanceof ConversionExpression &&
+  borrowValue instanceof BinaryOpExpression &&
+    borrowValue.left instanceof ConversionExpression &&
     borrowValue.left.operation === "uint32_t" &&
     borrowValue.right instanceof ConversionExpression &&
     borrowValue.right.operation === "uint32_t",
@@ -149,6 +175,8 @@ function evaluate(
         return left + right;
       case "-":
         return left - right;
+      case "*":
+        return left * right;
       case "&":
         return left & right;
       case "^":
@@ -241,23 +269,29 @@ function literalLoad(order: "little" | "big" | undefined, bytes: number[]) {
     esil: "8,0x1008,+,0xffffffff,&,[4],r0,=",
     opex: { operands: [{ type: "mem", base: "pc", disp: 8 }] },
   }];
-  const r2: any = {
+  const r2: Radare2Interface = {
     analyzeAll() {},
     getRegisterProfile: () => profile,
-    getFunctions: () => [{ name: "literal", addr: 0x1000, size: 4 }],
+    getFunctions:
+      () => [{ name: "literal", addr: 0x1000, size: 4, callconv: "unknown" }],
     getFunctionCFG: () => ({ blocks: [{ addr: 0x1000, ops, succs: [] }] }),
     getFunctionVars: () => [],
     getComments: () => [],
     getStrings: () => [],
+    getFunctionTypesJson: () => [],
+    getFunctionTypesC: () => "",
+    getStructsC: () => "",
+    getEnumsC: () => "",
     getStructsJson: () => [],
     getEnumsJson: () => ({}),
     getByteOrder: () => order,
     readBytes: (address: number, size: number) =>
       address === 0x1010 && size === 4 ? bytes : [],
   };
-  const ir = new IRBuilder(r2).buildIRForFunctionAt(0x1000)!;
-  return ([...ir.basicBlocks.values()][0].instructions[0]
-    .expr as AssignExpression).src;
+  const ir = new IRBuilder(r2).buildIRForFunctionAt(0x1000);
+  const load = ir?.entryBlock.instructions[0]?.expr;
+  if (!(load instanceof AssignExpression)) throw Error("missing literal load");
+  return load.src;
 }
 for (
   const [order, bytes] of [
