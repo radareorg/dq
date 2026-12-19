@@ -87,7 +87,11 @@ import {
   jniDispatchCallInfo,
 } from "../semantics/JNI.ts";
 import { JNICallResolver } from "./JNICallResolver.ts";
-import { formatArgumentIndex } from "../semantics/Printf.ts";
+import {
+  formatArguments,
+  formatCall,
+  FormatSlot,
+} from "../semantics/Printf.ts";
 import {
   functionParameterForRegister,
   type LocatedFunctionParameter,
@@ -646,7 +650,7 @@ export class CallSiteAnalyzer {
 
     // objc_msgSend's ellipsis describes method signatures. Selector
     // arguments still occupy ordinary slots on a stack-varargs ABI.
-    const format = formatArgumentIndex(target);
+    const format = formatCall(target);
     const cf = target ? coreFoundationCallInfo(target) : undefined;
     const variadic = format !== undefined || cf?.variadic ||
       callInst.callSummary?.variadic;
@@ -657,7 +661,7 @@ export class CallSiteAnalyzer {
     const fixed = !onStack
       ? undefined
       : format !== undefined
-      ? format + 1
+      ? format.index + 1
       : cf?.variadic
       ? cf.argumentCount
       : params?.types.length;
@@ -683,7 +687,7 @@ export class CallSiteAnalyzer {
     }
     const snapshotArgs = this.recoverSnapshotArgs(...inputs);
     const scannedArgs = this.recoverScannedArgs(...inputs);
-    if (format === 0 && onStack === undefined) {
+    if (format?.index === 0 && onStack === undefined) {
       this.completePrintfArgs(idx, snapshotArgs);
       this.completePrintfArgs(idx, scannedArgs);
     }
@@ -692,7 +696,7 @@ export class CallSiteAnalyzer {
     if (
       this.ctx.callArgRecovery.recompile &&
       this.ctx.callArgRecovery.archModel().passesVarargsInRegisters() &&
-      format === 0 &&
+      format?.index === 0 &&
       snapshotArgs.args.length === 1 &&
       snapshotArgs.args[0] instanceof ConstExpr &&
       scannedArgs.args[1] instanceof CallExpr
@@ -728,7 +732,12 @@ export class CallSiteAnalyzer {
     if (fixed !== undefined && recovered.args.length === fixed) {
       this.appendVarargSpills(idx, recovered);
     } else if (format !== undefined && !onStack) {
-      this.completeVariadicRegisterArgs(format, argRegNames, recovered);
+      this.completeVariadicRegisterArgs(
+        format.index,
+        format.input,
+        argRegNames,
+        recovered,
+      );
     }
     this.resolveSpilledResult(idx, recovered);
     return this.decorateJNIArgs(
@@ -746,6 +755,7 @@ export class CallSiteAnalyzer {
    */
   private completeVariadicRegisterArgs(
     fmtIdx: number,
+    input: boolean,
     argRegNames: string[],
     recovered: RecoveredArgs,
   ): void {
@@ -754,16 +764,15 @@ export class CallSiteAnalyzer {
     }
     const fmt = recovered.args[fmtIdx];
     if (!(fmt instanceof ConstExpr) || typeof fmt.value !== "string") return;
-    const conversions =
-      fmt.value.replace(/%%/g, "").match(/%[^%]*?[a-zA-Z]/g) ?? [];
-    // Integer conversions consume the general-purpose argument registers
-    // in order; floating ones travel in xmm0-xmm7 (SysV).
+    const conversions = formatArguments(fmt.value, input);
+    if (!conversions) return;
     let nextInt = recovered.args.length;
     let nextFloat = 0;
     for (
       const conversion of conversions.slice(recovered.args.length - fmtIdx - 1)
     ) {
-      const isFloat = /[fFeEgGaA]$/.test(conversion);
+      if (conversion.slot === FormatSlot.LongDouble) break;
+      const isFloat = conversion.slot === FormatSlot.Double;
       const reg = isFloat ? `xmm${nextFloat++}` : argRegNames[nextInt++];
       if (!reg || nextFloat > 8) break;
       const mapped = this.mapArgExpr(

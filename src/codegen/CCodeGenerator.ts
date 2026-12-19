@@ -62,7 +62,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator, FunctionType, TypeMetadata } from "../ir/IRTypes.ts";
 import { jniDispatchCallInfo } from "../semantics/JNI.ts";
-import { printfFormatIndex, printfIntegerTypes } from "../semantics/Printf.ts";
+import { formatArguments, printfFormatIndex } from "../semantics/Printf.ts";
 import { isComparisonOperator } from "../ast/Condition.ts";
 import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
 
@@ -912,7 +912,7 @@ ${pad}}`;
     const format = formatIndex === undefined ? undefined : n.args[formatIndex];
     const types =
       format instanceof ConstExpr && typeof format.value === "string"
-        ? printfIntegerTypes(format.value)
+        ? formatArguments(format.value)
         : undefined;
     // pdql may know more about a selected definition than the prototype
     // available during call recovery. Match direct calls by address only.
@@ -934,7 +934,7 @@ ${pad}}`;
       // recovered machine word to the type that printf reads.
       const type = formatIndex === undefined
         ? undefined
-        : types?.[index - formatIndex - 1];
+        : types?.[index - formatIndex - 1]?.integerType;
       if (
         !type ||
         (a instanceof VarRefExpr &&

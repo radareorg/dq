@@ -11,15 +11,16 @@ export const printfFormatIndex: ReadonlyMap<string, number> = new Map([
 ]);
 
 /** The format is the last fixed argument. Keep fortified double underscores. */
-export function formatArgumentIndex(target?: string): number | undefined {
+export function formatCall(target?: string) {
   if (!target) return;
   const name = target.slice(target.lastIndexOf(".") + 1).replace(
     /^_(?=[a-z])/,
     "",
   );
-  if (name === "scanf") return 0;
-  if (name === "fscanf" || name === "sscanf") return 1;
-  return printfFormatIndex.get(name);
+  if (name === "scanf") return { index: 0, input: true };
+  if (name === "fscanf" || name === "sscanf") return { index: 1, input: true };
+  const index = printfFormatIndex.get(name);
+  if (index !== undefined) return { index, input: false };
 }
 
 // Each pair gives the signed and unsigned spellings for a length modifier.
@@ -33,12 +34,29 @@ const integerTypes: Record<string, [string | undefined, string]> = {
   z: [undefined, "size_t"],
 };
 
-/** Integer types required at the ellipsis. Keep a slot for other conversions
- * so a later integer cast cannot land on a string or floating-point argument. */
-export function printfIntegerTypes(format: string): (string | undefined)[] {
-  const types: (string | undefined)[] = [];
-  const spec =
+export enum FormatSlot {
+  General,
+  Double,
+  LongDouble,
+}
+
+export interface FormatArgument {
+  slot: FormatSlot;
+  integerType?: string;
+}
+
+/** One entry per argument, including dynamic width and precision. An
+ * unsupported directive invalidates sequential slot numbering. */
+export function formatArguments(
+  format: string,
+  input = false,
+): FormatArgument[] | undefined {
+  const args: FormatArgument[] = [];
+  const output =
     /%[-+ #0']*(\*|\d*)(?:\.(\*|\d*))?(hh|ll|[hljztL])?([diouxXfFeEgGaAcspn])/y;
+  const scan =
+    /%(\*)?\d*(?:hh|ll|[hljztL])?(?:[diouxXfFeEgGaAcspn]|\[\^?\]?[^\]]+\])/y;
+  const spec = input ? scan : output;
   for (let i = format.indexOf("%"); i >= 0; i = format.indexOf("%", i)) {
     if (format[i + 1] === "%") {
       i += 2;
@@ -46,17 +64,36 @@ export function printfIntegerTypes(format: string): (string | undefined)[] {
     }
     spec.lastIndex = i;
     const match = spec.exec(format);
-    // Unknown or positional directives invalidate sequential argument numbering.
-    if (!match) return [];
+    if (!match) return;
     i = spec.lastIndex;
+    // scanf takes pointers even for floating conversions. '*' suppresses
+    // assignment entirely, so it consumes no argument.
+    if (input) {
+      if (!match[1]) args.push({ slot: FormatSlot.General });
+      continue;
+    }
     const [, width, precision, length, conversion] = match;
-    if (width === "*") types.push("int");
-    if (precision === "*") types.push("int");
+    if (width === "*") {
+      args.push({ slot: FormatSlot.General, integerType: "int" });
+    }
+    if (precision === "*") {
+      args.push({ slot: FormatSlot.General, integerType: "int" });
+    }
+    if (/[fFeEgGaA]/.test(conversion)) {
+      args.push({
+        slot: length === "L" ? FormatSlot.LongDouble : FormatSlot.Double,
+      });
+      continue;
+    }
     const pair = integerTypes[length ?? ""];
-    if (/[di]/.test(conversion)) types.push(pair?.[0]);
-    else if (/[ouxX]/.test(conversion)) types.push(pair?.[1]);
-    else if (conversion === "c" && !length) types.push("int");
-    else types.push(undefined);
+    const integerType = /[di]/.test(conversion)
+      ? pair?.[0]
+      : /[ouxX]/.test(conversion)
+      ? pair?.[1]
+      : conversion === "c" && !length
+      ? "int"
+      : undefined;
+    args.push({ slot: FormatSlot.General, integerType });
   }
-  return types;
+  return args;
 }

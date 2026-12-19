@@ -2,8 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-8. Trace mixed integer and floating-point arguments
-through SysV and Win64 calls before replacing the register guesses.
+**Next up** — ABI-8b. Carry the callee's register banks to format recovery.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -600,6 +599,12 @@ Report production line changes separately from tests and documentation.
   under SysV and Win64, including a previous call result. Reuse the
   [printf parser](../src/semantics/Printf.ts) for width and precision
   arguments. Keep scanf pointer arguments separate.
+  - [x] **ABI-8a** Share format argument classification with C integer
+    casts. Check input suppression, dynamic widths and unsupported formats.
+  - [ ] **ABI-8b** Resolve the callee's register banks and interleave
+    values in source order. Check shared positions and independent banks.
+  - [ ] **ABI-8c** Check stack overflow, missing slots and live compiler
+    output. Keep previous call results single-use.
 
 ### P2 · Dataflow and representation
 
@@ -2546,3 +2551,18 @@ The final build passed 259 unit files, 233 integration cases with no
 skips, 60 round trips (336 rebuilt program runs) and the runtime suites.
 CFabric plugin and parity checks passed. All 777 lines of `/bin/ls`
 output matched `600fea4`.
+
+### ABI-8a · Parse format arguments once per consumer
+
+The call scanner counted the first letter in a conversion. It missed
+width and precision arguments and treated a scanf destination for
+`%lf` as a floating value. [Printf](../src/semantics/Printf.ts) now
+classifies slots for both recovery and C casts. Suppressed scanf
+conversions consume nothing. Unsupported positional or incomplete
+directives discard the entire sequence. A long double requires separate
+ABI evidence.
+
+The build and focused format and callsite tests passed. A Clang SysV
+probe of `printf("%f %d", 1.5, getcount())` exposed a second issue. A
+general-purpose argument already recovered in the scan can belong after
+a floating argument. Appending registers to the end cannot repair this.
