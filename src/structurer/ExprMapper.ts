@@ -73,6 +73,14 @@ import {
   structSize,
 } from "./TypedMemoryAccess.ts";
 
+// Extension lifters can supply operators outside the source AST vocabulary.
+const unaryOps = new Map<string, UnaryOperator>(
+  Object.values(UnaryOperator).map((op) => [op, op]),
+);
+const binaryOps = new Map<string, BinaryOperator>(
+  Object.values(BinaryOperator).map((op) => [op, op]),
+);
+
 /**
  * Context needed for expression mapping
  */
@@ -177,13 +185,7 @@ export class ExprMapper {
       return call;
     }
     if (expr instanceof UnknownValueExpression) {
-      const call = new CallExpr(
-        [expr.addr, expr.addr],
-        "__reflow_unknown_value",
-        [new ConstExpr(range, expr.reason), new ConstExpr(range, expr.addr)],
-      );
-      call.callKind = "unknown-value";
-      return call;
+      return this.unknownValue(expr.reason, expr.addr);
     }
     if (expr instanceof UnknownEffectExpression) {
       const tokens = expr.tokens.length > 0
@@ -572,17 +574,20 @@ export class ExprMapper {
     }
     if (expr instanceof UnaryOpExpression) {
       const operand = this.mapExpr(expr.operand);
-      if (expr.op === "*" && expr.integer) {
+      if (expr.op === "*") {
         return new MemExpr(
           range,
           operand,
-          TypeInfo.integer(expr.integer.bits, expr.integer.signed),
+          expr.integer
+            ? TypeInfo.integer(expr.integer.bits, expr.integer.signed)
+            : undefined,
         );
       }
-      // expr.op is string; cast to UnaryOperator
+      const op = unaryOps.get(expr.op);
+      if (!op) return this.unknownValue(expr.op, undefined, operand);
       return new UnaryExpr(
         range,
-        expr.op as any,
+        op,
         operand,
         expr.floating ? TypeInfo.float(expr.floating) : undefined,
       );
@@ -621,11 +626,12 @@ export class ExprMapper {
           left,
         );
       }
-      // expr.op is string; cast to BinaryOperator
+      const op = binaryOps.get(expr.op);
+      if (!op) return this.unknownValue(expr.op, undefined, left, right);
       const floating = expr.floating;
       const binary = new BinaryExpr(
         range,
-        expr.op as any,
+        op,
         left,
         right,
         floating === 32 || floating === 64
@@ -727,6 +733,20 @@ export class ExprMapper {
         );
     }
     return undefined;
+  }
+
+  private unknownValue(
+    reason: string,
+    addr = this.ctx.currentInstruction?.addr ?? 0,
+    ...operands: ExprNode[]
+  ): CallExpr {
+    const call = new CallExpr([addr, addr], "__reflow_unknown_value", [
+      new ConstExpr([0, 0], reason),
+      new ConstExpr([0, 0], addr),
+      ...operands,
+    ]);
+    call.callKind = "unknown-value";
+    return call;
   }
 
   private unknownEffect(reason: string): CallExpr {
@@ -865,7 +885,7 @@ export class ExprMapper {
    */
   /** Lowering context for opaque Dalvik values (strings, payload tables). */
   dalvikAstContext(range: AddrRange): DalvikAstContext {
-    const r2 = this.ctx.r2 as any;
+    const r2 = this.ctx.r2;
     return {
       range,
       mapOperand: (operand) => this.mapExpr(operand),
@@ -1032,24 +1052,11 @@ export class ExprMapper {
       return undefined;
     }
 
-    const cmd = (this.ctx.r2 as any)?.cmd;
-    const readTable = this.ctx.r2?.readPointerTable?.bind(this.ctx.r2);
-    const getStringAt = this.ctx.r2?.getStringAt?.bind(this.ctx.r2);
-    if (
-      (!readTable && typeof cmd !== "function") ||
-      typeof getStringAt !== "function"
-    ) {
-      return undefined;
-    }
-
-    const maxEntries = 8;
+    const r2 = this.ctx.r2;
+    if (!r2?.readPointerTable || !r2.getStringAt) return undefined;
     let entries: Array<{ value: number }>;
     try {
-      entries = readTable?.(tableAddr, scale, maxEntries) ??
-        JSON.parse(String(cmd.call(
-          this.ctx.r2,
-          `pv${scale}j ${maxEntries} @ 0x${tableAddr.toString(16)}`,
-        )));
+      entries = r2.readPointerTable(tableAddr, scale, 8);
     } catch (e) {
       return undefined;
     }
@@ -1063,10 +1070,10 @@ export class ExprMapper {
       const ptr = Number(entries[i]?.value);
       let str: string | undefined;
       if (Number.isSafeInteger(ptr) && ptr > MIN_MAPPED_ADDR) {
-        str = getStringAt(ptr)?.string || undefined;
+        str = r2.getStringAt(ptr)?.string || undefined;
       }
       if (!str) {
-        const inline = getStringAt(tableAddr + i * scale);
+        const inline = r2.getStringAt(tableAddr + i * scale);
         if (inline?.string && inline.offset === tableAddr + i * scale) {
           str = inline.string;
         }
@@ -1499,16 +1506,9 @@ export class ExprMapper {
   private formattedFlagAt(
     addr: number,
   ): { name: string; offset: number } | undefined {
-    const cmd = (this.ctx.r2 as any)?.cmd;
-    const getFlag = this.ctx.r2?.getFlagAt?.bind(this.ctx.r2);
-    if (!getFlag && typeof cmd !== "function") return undefined;
-    // Never build a query for a non-positive or unsafe address: `0x-ff0001`
-    // is not a valid r2 seek.
     if (!Number.isSafeInteger(addr) || addr <= 0) return undefined;
     try {
-      const flag = getFlag ? getFlag(addr) : JSON.parse(String(
-        cmd.call(this.ctx.r2, `fdj @ 0x${addr.toString(16)}`),
-      ));
+      const flag = this.ctx.r2?.getFlagAt?.(addr);
       if (typeof flag?.name !== "string" || flag.name.length === 0) {
         return undefined;
       }

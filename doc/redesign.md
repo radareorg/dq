@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — TYPES-1d. Make operator mapping explicit and remove raw host commands from ExprMapper.
+**Next up** — Check JNI integration against the baseline. Then extract the Swift thunk proof.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -692,7 +692,7 @@ Report production line changes separately from tests and documentation.
     Trace `javaType` and `csharpType` through hooks, clones and renderers.
     Check where a source spelling differs from `typeInfo.name` before
     merging fields. Test JVM booleans, Kotlin nullability and C# calls.
-  - [ ] **TYPES-1d** Check which string operators in lifted expressions
+  - [x] **TYPES-1d** Check which string operators in lifted expressions
     have no AST equivalent. Handle those at the lifting boundary before
     removing the two operator casts in `ExprMapper`. Keep unrecognized
     operations visible.
@@ -2799,3 +2799,12 @@ unparsed host JSON unknown. Reject malformed argument lists and preserve
 `loc`, `cc`, return storage, source type and inferred origin. M68k checks
 register locations before consuming them. The build, stored declarations,
 metadata invalidation, M68k, native, Rust and call mapping tests pass.
+
+### TYPES-1d · Validate operators at the AST boundary
+
+IR stays open to extension operators. Dereference maps to memory even
+without a width. Unrecognized operations become explicit unknown values
+with address, spelling and inputs. Known operators use the AST enums.
+ExprMapper now uses the typed client for flags, pointers and DEX strings
+and has no explicit `any`. Operator, global address, M68k and Dalvik
+tests pass with the build.

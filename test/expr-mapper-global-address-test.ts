@@ -137,15 +137,10 @@ assert(
 // A generic section flag (r2 could not name the global) becomes a stable
 // per-offset global name instead of the noisy `flag + delta` form.
 const sectionStore = mappedStore({
-  cmd(command: string) {
-    if (command.startsWith("fdj")) {
-      return JSON.stringify({
-        name: "section.9.__DATA.__common",
-        addr: 0x10000c000,
-      });
-    }
-    return "";
-  },
+  getFlagAt: () => ({
+    name: "section.9.__DATA.__common",
+    addr: 0x10000c000,
+  }),
 });
 assert(
   "section-flag global renders as global.<name><offset>",
@@ -154,12 +149,7 @@ assert(
 
 // A real symbol flag is left untouched (only section/segment flags rewrite).
 const symbolStore = mappedStore({
-  cmd(command: string) {
-    if (command.startsWith("fdj")) {
-      return JSON.stringify({ name: "obj.optind", addr: 0x10000c0d4 });
-    }
-    return "";
-  },
+  getFlagAt: () => ({ name: "obj.optind", addr: 0x10000c0d4 }),
 });
 assert(
   "named symbol flag is not rewritten",
@@ -167,8 +157,7 @@ assert(
 );
 
 const covering = mappedStoreNode({
-  cmd: () =>
-    JSON.stringify({ name: "obj.___profc_main", addr: 0x10000c0cc, size: 16 }),
+  getFlagAt: () => ({ name: "obj.___profc_main", addr: 0x10000c0cc, size: 16 }),
 }) as AssignmentNode;
 const address = (covering.target as MemExpr).expr;
 assert(
@@ -182,7 +171,7 @@ assert(
 assert(
   "a distant nearest flag does not name unrelated memory",
   mappedStore({
-    cmd: () => JSON.stringify({ name: "ram.buffer", addr: 0x80, size: 8 }),
+    getFlagAt: () => ({ name: "ram.buffer", addr: 0x80, size: 8 }),
   }) ===
     "*((uint32_t *)(0x10000c0d4)) = w8;",
 );
@@ -220,15 +209,10 @@ function mappedConst(value: number, r2?: any): string {
 }
 
 const sectionConst = mappedConst(0x10000c000, {
-  cmd(command: string) {
-    if (command.startsWith("fdj")) {
-      return JSON.stringify({
-        name: "section.9.__DATA.__common",
-        addr: 0x10000c000,
-      });
-    }
-    return "";
-  },
+  getFlagAt: () => ({
+    name: "section.9.__DATA.__common",
+    addr: 0x10000c000,
+  }),
 });
 assert(
   "address constant of a section global renders as &global.<name><offset>",
@@ -236,12 +220,7 @@ assert(
 );
 
 const symbolConst = mappedConst(0x10000c0d4, {
-  cmd(command: string) {
-    if (command.startsWith("fdj")) {
-      return JSON.stringify({ name: "reloc.fixup.bs", addr: 0x10000c0d4 });
-    }
-    return "";
-  },
+  getFlagAt: () => ({ name: "reloc.fixup.bs", addr: 0x10000c0d4 }),
 });
 assert(
   "address constant of a named symbol renders as &symbol",
@@ -302,8 +281,8 @@ assert(
 
 // A value with no flag at its address (e.g. a bitmask like ~1) stays numeric.
 const rawConst = mappedConst(0xfffffffe, {
-  cmd() {
-    return "";
+  getFlagAt() {
+    return null;
   },
   getNameAt() {
     return undefined;
@@ -318,9 +297,9 @@ assert(
 // address: it must NOT build an `fdj @ 0x-ff0001` query and must stay raw.
 let sawInvalidQuery = false;
 const negConst = mappedConst(-0xff0001, {
-  cmd(command: string) {
-    if (/0x-/.test(command)) sawInvalidQuery = true;
-    return "";
+  getFlagAt(addr: number) {
+    if (addr < 0) sawInvalidQuery = true;
+    return null;
   },
   getNameAt() {
     return undefined;
@@ -338,11 +317,7 @@ assert(
 assert(
   "an exact global symbol wins over its covering section flag",
   mappedStore({
-    cmd(command: string) {
-      return command.startsWith("fdj")
-        ? JSON.stringify({ name: "section.9.__DATA.__data", addr: 0x10000c0d4 })
-        : "";
-    },
+    getFlagAt: () => ({ name: "section.9.__DATA.__data", addr: 0x10000c0d4 }),
     getNameAt: () => "obj.counter",
   }) === "*((uint32_t *)(obj_counter)) = w8;",
 );

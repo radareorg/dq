@@ -612,6 +612,7 @@ export interface Radare2Interface {
   /**
    * Get the string at a specific address (if any), returning JSON similar to `psj`.
    */
+  getDexStringAt?(addr: number): string | undefined;
   getStringAt?(
     addr: number,
     byteLength?: number,
