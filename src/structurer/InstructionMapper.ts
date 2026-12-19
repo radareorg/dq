@@ -2644,23 +2644,14 @@ export class InstructionMapper {
     srcExpr: IRExpression,
     range: AddrRange,
   ): ExprStmtNode | undefined {
-    const isSrcRegOrMem = srcExpr instanceof RegisterExpression ||
-      srcExpr instanceof MemoryExpression;
-    const mnemonic = inst.mnemonic;
-    const isCallByMnemonic = typeof mnemonic === "string" &&
-      isCallMnemonic(mnemonic);
-    const isCallInsn = inst.isCall() || isCallByMnemonic;
-
-    // BR writes PC without linking. A verified tail call was handled
-    // above. A register operand alone cannot turn a dispatch into a call.
+    // Tail calls have already been handled. An indirect branch is still
+    // a branch, regardless of the register name or displayed mnemonic.
+    if (inst.isJump()) return;
     if (
-      inst.opcode === IROpcode.Jmp && mnemonic === "br" &&
-      srcExpr instanceof RegisterExpression &&
-      /^x\d+$/.test(srcExpr.register.name)
-    ) {
-      return;
-    }
-    if (!isCallInsn && !isSrcRegOrMem) return undefined;
+      !inst.isCall() && !isCallMnemonic(inst.mnemonic ?? "") &&
+      !(srcExpr instanceof RegisterExpression ||
+        srcExpr instanceof MemoryExpression)
+    ) return;
 
     let targetAddr: number | undefined;
     if (srcExpr instanceof ConstantExpression) {

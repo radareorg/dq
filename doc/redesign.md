@@ -2991,3 +2991,7 @@ Only Structurer and a Swift fixture constructed CallRecoveryPass. Both now invok
 ### VALUE-2 · Compare the operands at their read point
 
 A separate eight-instruction scan replayed a load through an intervening store. The reproducer failed before the change. Use registerDefinitionBefore for the same block, check intervening stores and address writes, and let an unchanged definition survive a longer distance. The new tests cover a call, a store, an overwritten base and ten harmless instructions. Six focused suites pass.
+
+### LIFT-1 · A register jump is control flow
+
+A typed indirect jump with no mnemonic became a call to its register. The mapper had one exception for a particular spelling of an ARM branch and register. Check the IR transfer kind after handling tail calls. Tests now exercise a normal register, a custom name and verified forwarding. Five focused suites pass.

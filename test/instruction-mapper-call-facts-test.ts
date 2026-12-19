@@ -117,7 +117,7 @@ for (const isGo of [false, true]) {
       new ConstantExpression(new IRConstant(0x9000, 64)),
     ),
   );
-  (tail as any).callTarget = "dbg.std::io::stdio::_print";
+  tail.callTarget = "dbg.std::io::stdio::_print";
   const node = new InstructionMapper({
     currentInsts: [tail],
     exprMapper,
@@ -449,6 +449,26 @@ assert(
     mappedJump.target === 0x1200 &&
     mappedJump.label === "label_1200",
 );
+
+for (const name of ["x8", "destination"]) {
+  const target = new IRRegister(name, 64);
+  const jump = new IRInstruction(
+    0x1008,
+    0x100c,
+    IROpcode.Jmp,
+    [target],
+    new AssignExpression(
+      new RegisterExpression(new IRRegister("pc", 64)),
+      new RegisterExpression(target),
+    ),
+  );
+  const mapped = mapperWithoutFacts.mapInstruction(jump);
+  assert(
+    `a typed register jump preserves its destination (${name})`,
+    mapped instanceof ExprStmtNode &&
+      mapped.expr.toString() === `__reflow_control_indirect_jump(${name})`,
+  );
+}
 
 const cbnzPc = new IRInstruction(
   0x100c,
