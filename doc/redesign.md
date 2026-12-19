@@ -2975,3 +2975,7 @@ After the guard fix, the same integration case passed on 8e85371 and failed on 6
 ### REGION-1f · One placement rule for Swift source parameters
 
 SwiftSignature owns argument completion, types, labels and dispatch metadata. Lifting and structuring now consult the same bank and slot instead of sorting by artificial register numbers. Prefer the convention's argument roles. The Swift throws test caught a fallback treating explicit error storage as an ordinary argument. Bound inferred slots to the actual argument banks, leaving context and result storage alone. Ten focused Swift suites and the build pass.
+
+### REGION-1f · Exercise the public signature helper
+
+The full unit run found a test invoking the former private method through an untyped builder. Call the exported helper directly and use typed argument storage in the same fixture. Check the fixture with Deno as well as running it. When extracting a method, search tests for calls through untyped receivers too.

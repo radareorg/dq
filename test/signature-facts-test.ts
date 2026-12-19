@@ -2,6 +2,7 @@
 // Function signatures and named types come from r2 facts (afsj/aeafj/tj),
 // never from invented int32 defaults.
 
+import { completeSwiftArgs } from "../src/semantics/SwiftSignature.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
@@ -111,12 +112,12 @@ assert(
 
 const jniFn = new IRFunction("jni.overloaded", 0x1764, undefined);
 jniFn.args.push(
-  { name: "arg1", type: TypeInfo.integer(64), ref: "w3" } as any,
-  { name: "env", type: TypeInfo.integer(64), ref: "x0" } as any,
-  { name: "recovered_receiver", type: TypeInfo.integer(64), ref: "x1" } as any,
-  { name: "arg0", type: TypeInfo.integer(64), ref: "w2" } as any,
-  { name: "stale_alias", type: TypeInfo.integer(64), ref: "x3" } as any,
-  { name: "observed_extra", type: TypeInfo.integer(64), ref: "x4" } as any,
+  { name: "arg1", type: TypeInfo.integer(64), ref: "w3" },
+  { name: "env", type: TypeInfo.integer(64), ref: "x0" },
+  { name: "recovered_receiver", type: TypeInfo.integer(64), ref: "x1" },
+  { name: "arg0", type: TypeInfo.integer(64), ref: "w2" },
+  { name: "stale_alias", type: TypeInfo.integer(64), ref: "x3" },
+  { name: "observed_extra", type: TypeInfo.integer(64), ref: "x4" },
 );
 builder.mergeSignatureArgTypes(jniFn, {
   reflowExactSignature: true,
@@ -134,8 +135,8 @@ assert(
 );
 assert(
   "signature merge matches width aliases by register storage",
-  (jniFn.args[2] as any).ref === "x2" &&
-    (jniFn.args[3] as any).ref === "x3",
+  jniFn.args[2].ref === "x2" &&
+    jniFn.args[3].ref === "x3",
 );
 assert(
   "exact signature drops afvj guesses beyond authoritative arguments",
@@ -272,7 +273,13 @@ mixed.callingConvention = {
   error: "x21",
 };
 swiftBuilder.extendArgsFromEsilInputs(mixed, mixed.addr);
-swiftBuilder.completeSwiftArgs(mixed, undefined);
+completeSwiftArgs(
+  mixed,
+  undefined,
+  null,
+  ArchModel.fromRegisterProfile(arm64Profile),
+  stubR2,
+);
 assert(
   "Swift inputs exclude scratch registers and include missing integer slots",
   mixed.args.map((a) => a.ref).join() === "x0,d0,x1",
