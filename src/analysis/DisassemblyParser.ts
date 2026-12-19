@@ -247,6 +247,7 @@ export class DisassemblyParser {
       case "ujmp":
         return IROpcode.Jmp;
       case "cjmp":
+      case "ucjmp":
         return IROpcode.CJmp;
       case "cmov":
         return IROpcode.Cmov;

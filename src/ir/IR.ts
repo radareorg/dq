@@ -341,8 +341,10 @@ export class ConversionExpression extends IRExpression {
 /** An observable CPU operation, rendered as an intrinsic rather than an ABI call. */
 export class SystemEffectExpression extends IRExpression {
   constructor(
-    public architecture: "v850" | "stm8" | "control",
+    public architecture: "v850" | "stm8" | "control" | "amducode",
     public operation:
+      | "rom-jump"
+      | "complete"
       | "irq-disable"
       | "irq-enable"
       | "trap"
@@ -363,6 +365,9 @@ export class SystemEffectExpression extends IRExpression {
   }
 
   get terminates(): boolean {
+    if (this.operation === "rom-jump" || this.operation === "complete") {
+      return true;
+    }
     if (this.operation === "trap") return this.architecture === "control";
     return ["reti", "eiret", "feret", "iret", "indirect-jump"].includes(
       this.operation,
@@ -505,6 +510,9 @@ export class IRInstruction {
   public flagResult?: IRExpression;
   /** Materialized truth value sampled before a deferred branch's effects. */
   public branchPredicate?: IRRegister;
+  /** The decoded predicate reads an explicit status bank. A preceding
+   * flag-setting operation may have written a different bank. */
+  public explicitPredicate?: boolean;
   /** A callee value sampled before intervening architectural slot effects. */
   public sampledCallee?: IRExpression;
   /** Adapter-proven displacement from a saved link value to its continuation. */
@@ -704,6 +712,8 @@ export class IRFunction {
    * registers, which is the default assumption.
    */
   callsPreserveRegisters?: boolean;
+  /** An external machine observes register writes, including on exit. */
+  observableRegisters?: boolean;
   /** Source-level JavaScript function modifiers supplied by bin metadata. */
   isAsync?: boolean;
   isGenerator?: boolean;

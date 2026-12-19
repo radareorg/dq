@@ -57,6 +57,7 @@ import { SwitchRecoveryPass } from "../passes/SwitchRecoveryPass.ts";
 import { CFGNormalizer } from "./CFGNormalizer.ts";
 import { DisassemblyParser } from "./DisassemblyParser.ts";
 import { EsilParser } from "../r2/esil.ts";
+import { amdControl, amdStatus } from "../semantics/AmdUcode.ts";
 import { DelayedControlFlow } from "./DelayedControlFlow.ts";
 import { mipsDelayAdapter } from "../semantics/MipsDelaySlots.ts";
 import {
@@ -137,6 +138,7 @@ export class IRBuilder {
   /** True for DEX input: Dalvik facts override ESIL where ESIL misleads. */
   private isDalvik = false;
   private isStm8 = false;
+  private isAmdUcode = false;
   private fixedRegisters: ReadonlyMap<string, bigint> = new Map();
 
   constructor(
@@ -158,11 +160,14 @@ export class IRBuilder {
     this.fixedRegisters = this.r2.getFixedRegisterValues?.() ?? new Map();
     this.isStm8 = isStm8(profile);
     const sizes = profile.getRegisterSizes();
+    this.isAmdUcode = sizes.has("rom") && sizes.has("done") &&
+      this.r2.getArchitecture?.() === "amducode";
     this.esil = new EsilParser(
       sizes,
       profile.programCounterName(),
       sizes.get("r0") === 32 && sizes.get("pc") === 32 &&
         sizes.get("cpsr") === 32,
+      this.isAmdUcode ? amdStatus(profile, sizes) : undefined,
     );
     this.seedNamedTypeSizes();
     this.log.info(
@@ -292,6 +297,10 @@ export class IRBuilder {
         (profile.isBpf() ? TypeInfo.integer(64, false) : undefined),
     );
     if (sharedMethod) fn.sharedSwiftMethod = true;
+    if (this.isAmdUcode) fn.observableRegisters = true;
+    if (this.isAmdUcode && !signature?.reflowExactSignature) {
+      fn.returnType = new TypeInfo("void", 0);
+    }
     fn.javascriptVm = signature?.reflowJavaScriptVm;
     if (info.attributes) fn.attributes = info.attributes;
     fn.summary = this.r2.getFunctionSummary?.(addr);
@@ -622,6 +631,9 @@ export class IRBuilder {
         }
         // Disassemble into IRInstruction
         const inst = disasm.parseOp(insInfo);
+        if (this.isAmdUcode && inst.opcode === IROpcode.CJmp) {
+          inst.explicitPredicate = true;
+        }
         if (inst.isJump() && insInfo === bbInfo.ops.at(-1)) {
           inst.jump ??= bbInfo.jump;
           inst.fail ??= bbInfo.fail;
@@ -689,7 +701,21 @@ export class IRBuilder {
         const stm8Multiply = this.isStm8
           ? liftStm8Multiply(insInfo)
           : undefined;
-        if (xtensaEffects !== undefined) {
+        const amdEffect = this.isAmdUcode
+          ? amdControl(insInfo, inst, this.esil)
+          : undefined;
+        if (amdEffect) {
+          inst.expr = amdEffect;
+          if (
+            amdEffect instanceof SystemEffectExpression &&
+            amdEffect.operation === "trap"
+          ) {
+            inst.opcode = IROpcode.Trap;
+          }
+          if (amdEffect instanceof UnknownEffectExpression) {
+            inst.unlifted = ["<amducode>"];
+          }
+        } else if (xtensaEffects !== undefined) {
           inst.expr = xtensaEffects.at(-1);
           if (xtensaEffects.length > 1) inst.exprs = xtensaEffects;
         } else if (firmwareEffect) {

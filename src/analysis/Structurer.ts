@@ -260,7 +260,8 @@ export class Structurer {
     // Radare2 also marks ordinary frameless functions as naked. Preserve a
     // naked function's custom frame when the body explicitly writes one.
     const arch = this.arch;
-    const customFrame = irf.attributes.interrupt || irf.attributes.naked &&
+    const customFrame = irf.observableRegisters || irf.attributes.interrupt ||
+      irf.attributes.naked &&
         [...irf.basicBlocks.values()].some((block) =>
           block.instructions.some((inst) =>
             inst.opcode === IROpcode.Assign &&
@@ -956,7 +957,9 @@ export class Structurer {
         !GlobalConfig.isExplicit("inline.gotos")
       ? 16
       : gotoInlineLimit;
-    if (GlobalConfig.getBoolean("deadcode") !== false) {
+    if (
+      !irf.observableRegisters && GlobalConfig.getBoolean("deadcode") !== false
+    ) {
       this.prologueFilter.dropInstrumentationCounters(reduced);
     }
     const managedCode = irf.callsPreserveRegisters === true ||
@@ -1011,7 +1014,9 @@ export class Structurer {
     // Drop instrumentation-counter RMW and write-only locals (callee-saved
     // spills, dead constant loads) that survived structuring. On by
     // default; disable with pdqe.deadcode=false to see raw statements.
-    if (GlobalConfig.getBoolean("deadcode") !== false) {
+    if (
+      !irf.observableRegisters && GlobalConfig.getBoolean("deadcode") !== false
+    ) {
       this.prologueFilter.removeLinkRegisterSaves(reduced);
       if (
         (closedBranches ||
@@ -1101,9 +1106,15 @@ export class Structurer {
     if (!customFrame && /^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
       recoverStackArrays(reduced);
     }
+    // Machine state is supplied by the caller. A local declaration could
+    // shadow a flag read on entry and disconnect its write from a ROM exit.
+    const declared = new Set(sig.parameters.map((param) => param.name));
+    if (irf.observableRegisters) {
+      for (const name of arch.getRegisterSizes().keys()) declared.add(name);
+    }
     this.astFixup.ensureRegisterDeclarations(
       reduced,
-      new Set(sig.parameters.map((param) => param.name)),
+      declared,
       this.arch,
     );
     this.trace("ensureRegisterDeclarations", reduced);

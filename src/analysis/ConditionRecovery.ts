@@ -10,6 +10,7 @@ import {
   AssignExpression,
   BinaryOpExpression,
   branchTarget,
+  ConditionalEffectExpression,
   ConditionalExpression,
   ConstantExpression,
   instructionHasStateBarrier,
@@ -197,7 +198,11 @@ export class ConditionRecovery {
     const branch = this.insts[branchIdx];
     if (branch?.opcode !== IROpcode.CJmp) return undefined;
 
-    if (branch.branchPredicate) {
+    const predicate = branch.explicitPredicate &&
+        branch.expr instanceof ConditionalEffectExpression
+      ? branch.expr.condition
+      : branch.branchPredicate;
+    if (predicate) {
       return {
         branch,
         branchIdx,
@@ -206,7 +211,7 @@ export class ConditionRecovery {
         condition: new BinaryExpr(
           [branch.addr, branch.endAddr],
           BinaryOperator.Ne,
-          this.mapOperandFn(branch.branchPredicate),
+          this.mapOperandFn(predicate),
           new ConstExpr([branch.addr, branch.endAddr], 0),
         ),
         trueTarget: this.branchTarget(branch),
@@ -827,6 +832,7 @@ export class ConditionRecovery {
   }
 
   conditionCode(inst: IRInstruction): string | undefined {
+    if (inst.explicitPredicate) return undefined;
     if (inst.opcode === IROpcode.Cmov) return selectConditionCode(inst);
     const mnemonic = this.mnemonicCondition(inst.mnemonic);
     if (mnemonic) {

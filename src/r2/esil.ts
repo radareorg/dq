@@ -27,6 +27,7 @@ import {
   IRRegister,
   MemoryExpression,
   RegisterExpression,
+  TypeInfo,
   UnaryOpExpression,
   UnknownEffectExpression,
   walkIRExpression,
@@ -220,7 +221,13 @@ export class EsilParser {
   constructor(
     private registerSizes?: Map<string, number>,
     private pcName = "pc",
-    private retainFlagWrites = false,
+    private arm32Flags = false,
+    // Profiles with independently addressable status banks must preserve
+    // their writes without enabling ARM's 32-bit cur/old arithmetic.
+    private status?: {
+      flags: ReadonlySet<string>;
+      mayOverlap: (a: string, b: string) => boolean;
+    },
   ) {}
 
   /**
@@ -466,7 +473,10 @@ export class EsilParser {
 
   private makeReg(name: string): RegisterExpression {
     if (name === "PC") name = this.pcName;
-    return new RegisterExpression(new IRRegister(name, this.regWidth(name)));
+    const type = this.status?.flags.has(name) ? TypeInfo.boolean() : undefined;
+    return new RegisterExpression(
+      new IRRegister(name, this.regWidth(name), type),
+    );
   }
 
   /**
@@ -510,6 +520,7 @@ export class EsilParser {
   private isFlagDst(dst: IRExpression | undefined): boolean {
     if (!(dst instanceof RegisterExpression)) return false;
     const name = dst.register.name;
+    if (this.status) return this.status.flags.has(name);
     if (this.registerSizes) return this.registerSizes.get(name) === 1;
     return FLAG_REG_NAMES.has(name);
   }
@@ -539,7 +550,7 @@ export class EsilParser {
     return expr instanceof ConditionalEffectExpression ||
       expr instanceof UnknownEffectExpression ||
       (expr instanceof AssignExpression &&
-        (this.retainFlagWrites || !this.isFlagDst(expr.dst)));
+        (this.arm32Flags || !!this.status || !this.isFlagDst(expr.dst)));
   }
 
   private collectEffects(stack: IRExpression[]): IRExpression[] {
@@ -893,7 +904,7 @@ export class EsilParser {
           val = a;
         }
         if (tk === "=") {
-          this.lastResult = this.retainFlagWrites &&
+          this.lastResult = this.arm32Flags &&
               tokens.slice(i + 1).some((token) => /^\$[zscbo]/.test(token))
             ? this.snapshotFlagInputs(val, stack)
             : val;
@@ -1290,7 +1301,9 @@ export class EsilParser {
           // (`ldp x22, x21, [sp, 0x30]` loads both before either write).
           const reads = (name?: string) =>
             name !== undefined &&
-            (written === undefined || registersMayOverlap(name, written));
+            (written === undefined ||
+              (this.status?.mayOverlap(name, written) ??
+                registersMayOverlap(name, written)));
           if (
             expression instanceof RegisterExpression &&
               reads(expression.register.name) ||
@@ -1482,7 +1495,7 @@ export class EsilParser {
     // before that truncation, while zero and sign use the truncated result.
     let arithmetic = last;
     if (
-      this.retainFlagWrites && arithmetic instanceof BinaryOpExpression &&
+      this.arm32Flags && arithmetic instanceof BinaryOpExpression &&
       arithmetic.op === BinaryOperator.And
     ) {
       if (
@@ -1495,9 +1508,7 @@ export class EsilParser {
       ) arithmetic = arithmetic.left;
     }
     const unsigned = (value: IRExpression) =>
-      this.retainFlagWrites
-        ? new ConversionExpression("uint32_t", value)
-        : value;
+      this.arm32Flags ? new ConversionExpression("uint32_t", value) : value;
     const signBit = (value: IRExpression): IRExpression =>
       new BinaryOpExpression(
         BinaryOperator.Ne,
@@ -1529,7 +1540,7 @@ export class EsilParser {
         return this.makeReg("zf");
       case "s": // sign flag: sign bit of last result
         if (last) {
-          if (this.retainFlagWrites) return signBit(last);
+          if (this.arm32Flags) return signBit(last);
           return new BinaryOpExpression(BinaryOperator.Lt, last, zero());
         }
         return this.makeReg("sf");
@@ -1547,7 +1558,7 @@ export class EsilParser {
         return this.makeReg("borrow");
       case "c": // carry out of the last operation; keep symbolic
         if (
-          this.retainFlagWrites && arithmetic instanceof BinaryOpExpression &&
+          this.arm32Flags && arithmetic instanceof BinaryOpExpression &&
           arithmetic.op === BinaryOperator.Add
         ) {
           return new BinaryOpExpression(
@@ -1563,7 +1574,7 @@ export class EsilParser {
         return this.makeReg("carry");
       case "o": // signed overflow of the last operation; keep symbolic
         if (
-          this.retainFlagWrites && arithmetic instanceof BinaryOpExpression &&
+          this.arm32Flags && arithmetic instanceof BinaryOpExpression &&
           (arithmetic.op === BinaryOperator.Sub ||
             arithmetic.op === BinaryOperator.Add)
         ) {

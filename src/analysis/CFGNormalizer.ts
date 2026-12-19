@@ -303,7 +303,7 @@ export class CFGNormalizer {
   private endsInBranch(block: BasicBlockInfo): boolean {
     const lastOp = block.ops?.[block.ops.length - 1];
     const lastType = String(lastOp?.type || "").toLowerCase();
-    return lastType === "jmp" || lastType === "cjmp" ||
+    return lastType === "jmp" || lastType === "cjmp" || lastType === "ucjmp" ||
       isBranchMnemonic(extractMnemonic(lastOp));
   }
 
