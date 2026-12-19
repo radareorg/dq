@@ -1,4 +1,7 @@
-import { registerWriteBefore } from "../analysis/RegisterInputs.ts";
+import {
+  registerDefinitionBefore,
+  registerWriteBefore,
+} from "../analysis/RegisterInputs.ts";
 import { isInlineSyscall, syscallArgumentVector } from "../arch/Syscalls.ts";
 // src/structurer/InstructionMapper.ts
 // Extracted from Structurer.ts - handles mapping IR instructions to AST statements
@@ -25,6 +28,7 @@ import {
   IRRegister,
   isPlainValue,
   MemoryExpression,
+  memoryReference,
   OpaqueValueExpression,
   operandLiteral,
   operandName,
@@ -1447,14 +1451,17 @@ export class InstructionMapper {
             !this.ctx.callArgRecovery.archModel().isRegister(node.name),
       )
     );
-    if (!reads) return false;
+    return reads && this.hasStoreBetween(from, to);
+  }
+
+  private hasStoreBetween(from: number, to: number): boolean {
     const stores = (effect: IRExpression): boolean =>
       effect instanceof AssignExpression &&
-        effect.dst instanceof MemoryExpression ||
+        !!memoryReference(effect.dst) ||
       effect instanceof ConditionalEffectExpression &&
         [...effect.whenTrue, ...effect.whenFalse].some(stores);
     return this.ctx.currentInsts.slice(from, to).some((inst) =>
-      instructionExprs(inst).some(stores)
+      !!storeFromOperands(inst) || instructionExprs(inst).some(stores)
     );
   }
 
@@ -1899,28 +1906,26 @@ export class InstructionMapper {
     const name = operandName(op);
     const idx = this.ctx.currentInsts.indexOf(subtraction);
     if (name && idx >= 0) {
-      for (let i = idx - 1; i >= Math.max(0, idx - 8); i--) {
-        const prev = this.ctx.currentInsts[i];
-        if (instructionHasStateBarrier(prev)) break;
-        if (!(prev.expr instanceof AssignExpression)) continue;
-        const dst = prev.expr.dst;
+      const insts = this.ctx.currentInsts;
+      const def = registerDefinitionBefore(
+        insts,
+        idx,
+        name,
+        this.ctx.callArgRecovery.archModel(),
+        { blocks: this.ctx.instructionBlocks },
+      );
+      if (def?.src instanceof ConstantExpression) {
+        return this.ctx.exprMapper.mapExpr(def.src);
+      }
+      if (def?.src instanceof MemoryExpression && isPlainValue(def.src)) {
+        const { base, index } = def.src.memref;
         if (
-          !(dst instanceof RegisterExpression) ||
-          !this.ctx.callArgRecovery.registerWriteDefines(
-            dst.register.name,
-            name,
+          !this.hasStoreBetween(def.idx, idx) &&
+          !insts.slice(def.idx, idx).some((inst) =>
+            (base && this.writesRegisterView(inst, base.name)) ||
+            (index && this.writesRegisterView(inst, index.name))
           )
-        ) {
-          continue;
-        }
-        const value = prev.expr.src;
-        if (
-          value instanceof MemoryExpression ||
-          value instanceof ConstantExpression
-        ) {
-          return this.ctx.exprMapper.mapExpr(value);
-        }
-        break;
+        ) return this.ctx.exprMapper.mapExpr(def.src);
       }
     }
     return this.cmpOperandExpr(op, subtraction);

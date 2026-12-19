@@ -216,4 +216,55 @@ for (const [name, signed] of [["setl", true], ["setb", false]] as const) {
       mapped.whenFalse instanceof ConstExpr && mapped.whenFalse.value === 0,
   );
 }
+
+// A comparison cannot replay a load from before an intervening clobber.
+{
+  const left = load(0xff0, "w8", 12), right = load(0x1004, "w9", 20);
+  const write = new IRInstruction(
+    0xff4,
+    0xff8,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new MemoryExpression(new IRMemoryRef(reg("sp"), 12, undefined, 1, 32)),
+      new ConstantExpression(new IRConstant(7, 32)),
+    ),
+  );
+  const changed = (middle: IRInstruction) =>
+    selectValue(cset, [left, middle, right, subs])?.condition.toString() ?? "";
+  assert(
+    "a store prevents replaying the old comparison input",
+    !changed(write).includes(" >= "),
+  );
+  assert(
+    "a call prevents replaying the old comparison input",
+    !changed(new IRInstruction(0xff4, 0xff8, IROpcode.Call)).includes(" >= "),
+  );
+  const moveBase = new IRInstruction(
+    0xff4,
+    0xff8,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new RegisterExpression(reg("sp")),
+      new RegisterExpression(reg("x1")),
+    ),
+  );
+  assert(
+    "a changed address prevents replaying the old comparison input",
+    !changed(moveBase).includes(" >= "),
+  );
+  const gap = Array.from(
+    { length: 10 },
+    (_, i) => new IRInstruction(0xf00 + i, 0xf01 + i, IROpcode.Nop),
+  );
+  left.addr = 0xefc;
+  left.endAddr = 0xf00;
+  assert(
+    "an unchanged load has no arbitrary instruction limit",
+    selectValue(cset, [left, ...gap, right, subs])?.condition.toString()
+      .includes(" >= ") === true,
+  );
+}
+
 console.log("instruction-mapper-cset: all assertions passed");

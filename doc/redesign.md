@@ -2987,3 +2987,7 @@ An untyped aeafj result could turn a malformed write list into evidence that a p
 ### REGION-1 · Drop the forwarding call pass
 
 Only Structurer and a Swift fixture constructed CallRecoveryPass. Both now invoke CallSiteAnalyzer directly. The old class added no ordering, storage or validation. Three focused call suites and the build pass. Keep a separate pass only if it owns a scheduling decision or a transformation.
+
+### VALUE-2 · Compare the operands at their read point
+
+A separate eight-instruction scan replayed a load through an intervening store. The reproducer failed before the change. Use registerDefinitionBefore for the same block, check intervening stores and address writes, and let an unchanged definition survive a longer distance. The new tests cover a call, a store, an overwritten base and ten harmless instructions. Six focused suites pass.
