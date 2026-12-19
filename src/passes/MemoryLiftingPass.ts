@@ -9,10 +9,7 @@
 import { OptimizationPass } from "./OptimizationPass.ts";
 import {
   AssignExpression,
-  BinaryOpExpression,
-  ConditionalExpression,
   ConstantExpression,
-  ConversionExpression,
   hasFixedBaseOffset,
   instructionExprs,
   IRBasicBlock,
@@ -22,11 +19,11 @@ import {
   IRMemoryRef,
   IROpcode,
   IRRegister,
+  isPlainValue,
   MemoryExpression,
   memoryReference,
   RegisterExpression,
   TypeInfo,
-  UnaryOpExpression,
 } from "../ir/IR.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
@@ -104,8 +101,8 @@ export class MemoryLiftingPass implements OptimizationPass {
           stored.clear();
           continue;
         }
-        if (!this.pureValue(effect.src)) stored.clear();
-        const target = effect.dst as unknown;
+        if (!isPlainValue(effect.src)) stored.clear();
+        const target = effect.dst;
         const memory = memoryReference(effect.dst);
         if (memory) {
           for (const [key, fact] of stored) {
@@ -168,7 +165,7 @@ export class MemoryLiftingPass implements OptimizationPass {
     if (value instanceof ConstantExpression) {
       if (
         !this.integerType(value.constant.typeInfo, width) ||
-        (value.constant as any).floatComment !== undefined
+        value.constant.floatComment !== undefined
       ) return undefined;
       const integer = exactInteger(value.constant.value);
       if (integer === undefined) return undefined;
@@ -208,28 +205,5 @@ export class MemoryLiftingPass implements OptimizationPass {
     return !type || (type.size === width &&
       (type.isPointer || type.name === `int${width}_t` ||
         type.name === `uint${width}_t`));
-  }
-
-  private pureValue(value: IRExpression): boolean {
-    if (
-      value instanceof ConstantExpression ||
-      value instanceof RegisterExpression ||
-      value instanceof MemoryExpression
-    ) return true;
-    if (value instanceof UnaryOpExpression) {
-      return this.pureValue(value.operand);
-    }
-    if (value instanceof BinaryOpExpression) {
-      return this.pureValue(value.left) && this.pureValue(value.right);
-    }
-    if (value instanceof ConditionalExpression) {
-      return this.pureValue(value.condition) &&
-        this.pureValue(value.whenTrue) && this.pureValue(value.whenFalse);
-    }
-    if (value instanceof ConversionExpression) {
-      return this.pureValue(value.value) &&
-        (!value.size || this.pureValue(value.size));
-    }
-    return false;
   }
 }

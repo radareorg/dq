@@ -758,6 +758,49 @@ export function instructionExprs(inst: IRInstruction): IRExpression[] {
   return inst.expr ? [inst.expr] : [];
 }
 
+/** Ordinary loads are values here. This does not prove a load can move. */
+export function isPlainValue(expr: IRExpression): boolean {
+  if (
+    expr instanceof ConstantExpression || expr instanceof RegisterExpression
+  ) return true;
+  if (expr instanceof MemoryExpression) return !expr.memref.hardwareRegister;
+  if (expr instanceof UnaryOpExpression) return isPlainValue(expr.operand);
+  if (expr instanceof BinaryOpExpression) {
+    return isPlainValue(expr.left) && isPlainValue(expr.right);
+  }
+  if (expr instanceof ConditionalExpression) {
+    return isPlainValue(expr.condition) && isPlainValue(expr.whenTrue) &&
+      isPlainValue(expr.whenFalse);
+  }
+  return expr instanceof ConversionExpression && isPlainValue(expr.value) &&
+    (!expr.size || isPlainValue(expr.size));
+}
+
+/** Check all writes unless mapping just the leading select at its original site. */
+export function conditionalMoveDestination(
+  inst: IRInstruction,
+  leading?: AssignExpression,
+): string | undefined {
+  if (inst.opcode !== IROpcode.Cmov || inst.unlifted?.length) return;
+  const dst = operandName(inst.operands[0]);
+  if (!dst) return;
+  const effects = instructionExprs(inst);
+  if (!effects.length) return dst;
+  if (leading ? leading !== effects[0] : effects.length !== 1) return;
+  const writesDestination = (effect: IRExpression) =>
+    effect instanceof AssignExpression &&
+    effect.dst instanceof RegisterExpression &&
+    effect.dst.register.name === dst && isPlainValue(effect.src);
+  const [effect] = effects;
+  if (effect instanceof ConditionalEffectExpression) {
+    if (
+      isPlainValue(effect.condition) &&
+      effect.whenTrue.length === 1 && writesDestination(effect.whenTrue[0]) &&
+      effect.whenFalse.length <= 1 && effect.whenFalse.every(writesDestination)
+    ) return dst;
+  } else if (writesDestination(effect)) return dst;
+}
+
 /** Operand-only IR assignments put the destination first. A decoded store
  * can put it on either side, but must have a single unambiguous source. */
 export function storeFromOperands(

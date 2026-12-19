@@ -3,11 +3,8 @@
 
 import {
   AssignExpression,
-  BinaryOpExpression,
   ConditionalEffectExpression,
-  ConditionalExpression,
   ConstantExpression,
-  ConversionExpression,
   instructionExprs,
   instructionHasStateBarrier,
   IRExpression,
@@ -17,10 +14,8 @@ import {
   type IROperand,
   IRRegister,
   MemoryExpression,
-  OpaqueValueExpression,
   RegisterExpression,
   TypeInfo,
-  UnaryOpExpression,
 } from "../ir/IR.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import {
@@ -265,7 +260,6 @@ export class TernarySynthesizer {
         continue;
       }
       if (!this.writesRegister(inst, regName, ctx)) continue;
-      if (!this.hasOnlyDestinationEffects(inst, regName)) return undefined;
 
       const parsed = this.cfSynthesizer.extractConditionalFromCsel(
         inst,
@@ -279,13 +273,7 @@ export class TernarySynthesizer {
       if (!parsed || parsed.dst !== regName) return undefined;
 
       return {
-        expr: new ConditionalExpr(
-          parsed.expr.addrRange,
-          parsed.expr.condition,
-          parsed.expr.whenTrue,
-          parsed.expr.whenFalse,
-          parsed.expr.typeInfo,
-        ),
+        expr: parsed.expr,
         consumedAddrs: new Set([inst.addr]),
       };
     }
@@ -296,47 +284,6 @@ export class TernarySynthesizer {
       insts,
       ctx,
     );
-  }
-
-  /** Consuming a select must not also discard any unrelated side effects. */
-  private hasOnlyDestinationEffects(
-    inst: IRInstruction,
-    name: string,
-  ): boolean {
-    const pureValue = (expr: IRExpression): boolean => {
-      if (
-        expr instanceof ConstantExpression ||
-        expr instanceof RegisterExpression || expr instanceof MemoryExpression
-      ) return true;
-      if (expr instanceof UnaryOpExpression) return pureValue(expr.operand);
-      if (expr instanceof BinaryOpExpression) {
-        return pureValue(expr.left) && pureValue(expr.right);
-      }
-      if (expr instanceof ConditionalExpression) {
-        return pureValue(expr.condition) && pureValue(expr.whenTrue) &&
-          pureValue(expr.whenFalse);
-      }
-      if (expr instanceof ConversionExpression) {
-        return pureValue(expr.value) && (!expr.size || pureValue(expr.size));
-      }
-      if (expr instanceof OpaqueValueExpression) {
-        return expr.operands.every(pureValue);
-      }
-      return false;
-    };
-    const destinationEffect = (expr: IRExpression): boolean => {
-      if (expr instanceof ConditionalEffectExpression) {
-        return pureValue(expr.condition) && expr.whenTrue.length === 1 &&
-          expr.whenFalse.length <= 1 &&
-          [...expr.whenTrue, ...expr.whenFalse].every(destinationEffect);
-      }
-      return expr instanceof AssignExpression &&
-        expr.dst instanceof RegisterExpression &&
-        expr.dst.register.name === name &&
-        pureValue(expr.src);
-    };
-    const effects = instructionExprs(inst);
-    return effects.length <= 1 && effects.every(destinationEffect);
   }
 
   private hasStateBarrier(inst: IRInstruction): boolean {
@@ -370,7 +317,7 @@ export class TernarySynthesizer {
         return [...effect.whenTrue, ...effect.whenFalse].some(writesEffect);
       }
       if (!(effect instanceof AssignExpression)) return false;
-      const dst = effect.dst as unknown;
+      const dst = effect.dst;
       const register = dst instanceof RegisterExpression
         ? dst.register
         : dst instanceof IRRegister

@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LIFT-1b. Check the predicates and values already lifted
-for conditional moves before moving the remaining decoding into adapters.
+**Next up** — LIFT-1b. Share select predicates and values across the
+statement, argument and initializer paths. LIFT-1b.1 covers their effects.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -23,6 +23,11 @@ input boundary and type the corresponding test fixtures. Avoid moving
 the cast into a helper, double assertions and broad index signatures.
 Measure with `deno lint --no-config --rules-tags= --rules-include=no-explicit-any`
 on the affected files. Record source and test counts separately.
+
+When a change exposes a repeated check, a test double that needs a cast
+or a fallback that parses printed output, trace why the code needs it.
+Remove the cause in the same stage when the behavior is covered. Otherwise
+record the failing case and the next check under the owning work item.
 
 Keep the ESIL → IR → analysis → structuring → AST → rendering pipeline.
 Move facts to the earliest stage that can establish them and remove the later
@@ -428,6 +433,12 @@ Report production line changes separately from tests and documentation.
     arms against [the ternary tests](../test/ternary-synthesizer-test.ts).
     Preserve extra stores, other register writes and repeated writes to
     the destination. Remove the fixture casts as each case moves.
+    - [x] **LIFT-1b.1** Use the same rule for consuming a whole select
+      in all three paths. Check the statements that survive a rejected fold.
+    - [ ] **LIFT-1b.2** Read lifted values and source predicates first.
+      Keep suffixes, trailing condition codes and implicit false operands
+      in the instruction adapter. Reuse the IR value check when inspecting
+      intervening writes to flags.
 - [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
   - [x] **STORAGE-2a** Match initializers to loop updates by storage.
     Preserve signed offsets, indexes and access sizes. Remove the text
@@ -1705,3 +1716,37 @@ type checks, 250 unit files, runtime checks, 60 round trips (336
 executions), 233 integration specs and 11 native parity checks passed.
 All 83 sampled outputs matched `1d4c025`. This stage added 7 net
 production lines and 30 test lines. Explicit `any` counts were unchanged.
+
+### LIFT-1b.1 · Preserve all writes when a select cannot be folded
+
+The [ternary tests](../test/ternary-synthesizer-test.ts) already checked
+that a conditional store prevented a declaration. Running the same
+instruction through [statement mapping](../src/structurer/InstructionMapper.ts)
+then lost the store. A separate exclusion for conditional moves also
+dropped unconditional effects before the select.
+
+[The IR](../src/ir/IR.ts) now checks whether one destination accounts
+for every write. Both statement and value recovery use that check.
+Otherwise the mapper keeps the original effects in order, including
+the branch containing each write. The tests cover extra stores, writes
+to another register and repeated writes to the destination.
+
+The two recursive checks in memory lifting and ternary recovery differed
+on opaque producers. Share the conservative rule. A normal load can be
+part of an expression, but proving that it can move still needs a
+separate check. Keep opaque operations and device reads visible. The
+flag-preservation scan has a third copy to remove in LIFT-1b.2.
+
+The Swift round trip caught a case the output samples missed.
+`readPair` uses a floating-point select followed by an upper register
+clear in the same instruction. Emitting both as raw assignments exposed
+`zf` and lost the optional parameter. Recover the comparison on the
+leading select in place, retain the clear and reject a fold of the whole
+instruction. Neither the register name nor the ABI enters this rule.
+
+This stage removed 25 net production lines and added 117 test lines.
+One explicit `any` in source and 22 in tests were removed. Both affected
+test files and memory lifting now pass the rule. The build, 40 focused
+type checks and test files, 250 unit files, runtime checks, 60 round
+trips (336 executions), 233 integration specs and 11 native parity
+checks passed. All 83 sampled outputs matched `14a3ea8`.

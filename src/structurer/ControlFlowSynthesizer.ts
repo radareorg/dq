@@ -3,6 +3,7 @@
 
 import {
   AssignExpression,
+  conditionalMoveDestination,
   type IRExpression,
   IRInstruction,
   IROpcode,
@@ -40,11 +41,8 @@ export class ControlFlowSynthesizer {
     mapExprFn: (expr: IRExpression) => ExprNode,
     mapOperandFn: (op: IROperand) => ExprNode,
   ): { dst: string; expr: ConditionalExpr } | undefined {
-    if (inst?.opcode !== IROpcode.Cmov || inst.operands.length < 2) {
-      return undefined;
-    }
-
-    const dstReg = this.registerName(inst.operands[0]);
+    const dstReg = conditionalMoveDestination(inst);
+    if (!dstReg) return undefined;
     const trueReg = this.registerName(inst.operands[1]);
     // arm64 csel names both arms; x86 `cmovcc dst, src` keeps dst on the
     // false path.
@@ -52,7 +50,7 @@ export class ControlFlowSynthesizer {
       ? this.registerName(inst.operands[2])
       : dstReg;
 
-    if (!dstReg || !trueReg || !falseReg) return undefined;
+    if (!trueReg || !falseReg) return undefined;
 
     // Find value assigned to a register by looking backward. A defining
     // csel is expanded recursively so chained selects (clang's branchless

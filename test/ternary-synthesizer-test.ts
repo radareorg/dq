@@ -1,24 +1,35 @@
 // test/ternary-synthesizer-test.ts
 // Focused tests for fact-backed ternary synthesis.
 
+import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
+import { ExprMapper } from "../src/structurer/ExprMapper.ts";
+import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
 import { TernarySynthesizer } from "../src/structurer/TernarySynthesizer.ts";
 import {
   ArrayAccessExpr,
+  AssignmentNode,
   BinaryExpr,
+  ConditionalExpr,
   ConstExpr,
+  type ExprNode,
+  IfNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
   ConditionalEffectExpression,
+  ConditionalExpression,
   ConstantExpression,
   IRConstant,
+  type IRExpression,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
+  type IROperand,
   IRRegister,
   MemoryExpression,
+  OpaqueValueExpression,
   RegisterExpression,
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
@@ -51,8 +62,8 @@ function numConst(value: number): ConstantExpression {
 
 function assign(
   addr: number,
-  dst: any,
-  src: any,
+  dst: IRExpression,
+  src: IRExpression,
 ): IRInstruction {
   return new IRInstruction(
     addr,
@@ -67,7 +78,7 @@ function jump(addr: number, target: number): IRInstruction {
   const inst = new IRInstruction(addr, addr + 4, IROpcode.Jmp, [
     new IRConstant(target, 64),
   ]);
-  (inst as any).jump = target;
+  inst.jump = target;
   return inst;
 }
 
@@ -81,7 +92,7 @@ const csel = new IRInstruction(0x100c, 0x1010, IROpcode.Cmov, [
   reg("x9"),
   reg("x8"),
 ]);
-(csel as any).condCode = "gt";
+csel.condCode = "gt";
 
 const synthesizer = new TernarySynthesizer();
 const context = {
@@ -97,7 +108,7 @@ const context = {
       { name: "part10", size: 16, offset: 256 },
     ],
   }),
-  mapExprFn: (expr: any): any => {
+  mapExprFn: (expr: IRExpression): ExprNode => {
     if (expr instanceof ConstantExpression) {
       return new ConstExpr(
         [0, 0],
@@ -114,14 +125,14 @@ const context = {
     if (expr instanceof RegisterExpression) {
       return new VarRefExpr([0, 0], expr.register.name);
     }
-    return expr;
+    throw Error(`unexpected expression ${expr}`);
   },
-  mapOperandFn: (op: any): any => {
+  mapOperandFn: (op: IROperand): ExprNode => {
     if (op instanceof IRRegister && op.name === "x0") {
       return new VarRefExpr([0, 0], "argc");
     }
     if (op instanceof IRConstant) return new ConstExpr([0, 0], op.value);
-    return new VarRefExpr([0, 0], String(op.name || op));
+    return new VarRefExpr([0, 0], String(op));
   },
   getArgumentIndex: (name: string): number =>
     name === "x0" ? 0 : name === "x1" ? 1 : -1,
@@ -155,7 +166,10 @@ assert(
   "string alternatives use char pointers",
   decls[0].typeDesc.name === "char *",
 );
-const init = decls[0].initializer as any;
+const init = decls[0].initializer;
+if (!(init instanceof ConditionalExpr)) {
+  throw Error("missing select initializer");
+}
 assert(
   "ternary condition uses recovered compare",
   init.condition instanceof BinaryExpr,
@@ -180,9 +194,9 @@ const branchCmp = new IRInstruction(0x3000, 0x3004, IROpcode.Cmp, [
 const branch = new IRInstruction(0x3004, 0x3008, IROpcode.CJmp, [
   new IRConstant(0x3010, 64),
 ]);
-(branch as any).condCode = "lt";
-(branch as any).jump = 0x3010;
-(branch as any).fail = 0x3008;
+branch.condCode = "lt";
+branch.jump = 0x3010;
+branch.fail = 0x3008;
 
 const diamondStore = [
   branchCmp,
@@ -206,7 +220,10 @@ assert(
   "branch diamond creates one ternary declaration",
   diamondDecls.length === 1,
 );
-const diamondInit = diamondDecls[0].initializer as any;
+const diamondInit = diamondDecls[0].initializer;
+if (!(diamondInit instanceof ConditionalExpr)) {
+  throw Error("missing diamond initializer");
+}
 assert(
   "branch diamond inverts taken condition for fallthrough value",
   diamondInit.condition.toString() === "(argc > 1)",
@@ -416,7 +433,7 @@ const unrelatedSelect = new IRInstruction(0x1010, 0x1014, IROpcode.Cmov, [
   reg("x9"),
   reg("x8"),
 ]);
-(unrelatedSelect as any).condCode = "gt";
+unrelatedSelect.condCode = "gt";
 assert(
   "unrelated conditional destination preserves select recovery",
   new TernarySynthesizer().synthesizeFromSlots(
@@ -431,7 +448,7 @@ const newerSelect = new IRInstruction(0x1010, 0x1014, IROpcode.Cmov, [
   reg("x8"),
   reg("x9"),
 ]);
-(newerSelect as any).condCode = "gt";
+newerSelect.condCode = "gt";
 const newest = new TernarySynthesizer();
 const newestDecls = newest.synthesizeFromSlots(
   storeAfterSelect([newerSelect]),
@@ -441,7 +458,8 @@ const newestDecls = newest.synthesizeFromSlots(
 assert(
   "nearest valid select supplies the initializer",
   newestDecls.length === 1 &&
-    (newestDecls[0].initializer as any).whenTrue.toString() === '"World"' &&
+    newestDecls[0].initializer instanceof ConditionalExpr &&
+    newestDecls[0].initializer.whenTrue.toString() === '"World"' &&
     newest.consumedInstructionAddrs().has(0x1010) &&
     !newest.consumedInstructionAddrs().has(csel.addr),
 );
@@ -473,12 +491,87 @@ const cmovWithEffects = new IRInstruction(
     new AssignExpression(regExpr("x10"), regExpr("x9")),
   ], [new AssignExpression(regExpr("x10"), regExpr("x8"))]),
 );
-(cmovWithEffects as any).condCode = "gt";
+cmovWithEffects.condCode = "gt";
 const effectSelect = [
   ...conditionalStore.slice(0, 3),
   cmovWithEffects,
   conditionalStore.at(-1)!,
 ];
+
+function mapSelect(inst: IRInstruction) {
+  const currentInsts = [cmp, inst];
+  return new InstructionMapper({
+    currentInsts,
+    callArgRecovery: new CallArgRecovery(undefined, context.arch),
+    exprMapper: new ExprMapper({
+      arch: context.arch,
+      localVarMap: new StackSlotNameMap(),
+      currentInsts,
+      getArgRegisters: () => [],
+    }),
+  }).mapInstructionStmts(inst);
+}
+const [single] = mapSelect(cmovWithEffects);
+assert(
+  "a single conditional write maps to a select",
+  single instanceof AssignmentNode && single.value instanceof ConditionalExpr,
+);
+
+const clear = new AssignExpression(regExpr("x11"), numConst(0));
+const withClear = new IRInstruction(
+  csel.addr,
+  csel.endAddr,
+  csel.opcode,
+  csel.operands,
+  clear,
+);
+withClear.condCode = csel.condCode;
+withClear.exprs = [
+  new AssignExpression(
+    regExpr("x10"),
+    new ConditionalExpression(regExpr("zf"), regExpr("x9"), regExpr("x8")),
+  ),
+  clear,
+];
+const [selected, cleared] = mapSelect(withClear);
+assert(
+  "a trailing write preserves the select comparison and both assignments",
+  selected instanceof AssignmentNode &&
+    selected.value instanceof ConditionalExpr &&
+    selected.value.condition instanceof BinaryExpr &&
+    !selected.value.condition.toString().includes("zf") &&
+    cleared instanceof AssignmentNode && cleared.target instanceof VarRefExpr &&
+    cleared.target.name === "x11",
+);
+
+const device = new IRMemoryRef(reg("x0"), 0, undefined, 1, 32);
+device.hardwareRegister = { name: "STATUS", address: 0, bits: 32, fields: [] };
+for (
+  const input of [
+    new MemoryExpression(device),
+    new OpaqueValueExpression("operation", "unknown effects"),
+  ]
+) {
+  const producer = new IRInstruction(
+    csel.addr,
+    csel.endAddr,
+    IROpcode.Cmov,
+    csel.operands,
+    new ConditionalEffectExpression(numConst(1), [
+      new AssignExpression(regExpr("x10"), input),
+    ]),
+  );
+  producer.condCode = "gt";
+  assertRejected("select contains an observable or opaque value", [
+    ...conditionalStore.slice(0, 3),
+    producer,
+    conditionalStore.at(-1)!,
+  ]);
+  assert(
+    "preserve the conditional read",
+    mapSelect(producer)[0] instanceof IfNode,
+  );
+}
 assert(
   "select's own conditional effects do not block valid recovery",
   new TernarySynthesizer().synthesizeFromSlots(
@@ -517,12 +610,28 @@ for (
       extra,
     ], [new AssignExpression(regExpr("x10"), regExpr("x8"))]),
   );
-  (producer as any).condCode = "gt";
+  producer.condCode = "gt";
   assertRejected(`select arm contains extra ${name}`, [
     ...conditionalStore.slice(0, 3),
     producer,
     conditionalStore.at(-1)!,
   ]);
+  const [branch] = mapSelect(producer);
+  const write = branch instanceof IfNode && branch.thenBlock.statements[1];
+  assert(
+    `the mapper keeps the extra ${name} inside the taken arm`,
+    write instanceof AssignmentNode && write.value instanceof ConstExpr &&
+      write.value.value === 99 && branch instanceof IfNode &&
+      branch.elseBlock?.statements.length === 1,
+  );
+  producer.expr = cmovWithEffects.expr;
+  producer.exprs = [extra, producer.expr!];
+  const [first, second] = mapSelect(producer);
+  assert(
+    `the mapper keeps the unconditional ${name} before the select`,
+    first instanceof AssignmentNode && first.value instanceof ConstExpr &&
+      first.value.value === 99 && second instanceof IfNode,
+  );
 }
 
 const nestedEffectSelect = new IRInstruction(
@@ -536,7 +645,7 @@ const nestedEffectSelect = new IRInstruction(
     ], [new AssignExpression(regExpr("x10"), regExpr("x9"))]),
   ], [new AssignExpression(regExpr("x10"), regExpr("x8"))]),
 );
-(nestedEffectSelect as any).condCode = "gt";
+nestedEffectSelect.condCode = "gt";
 assertRejected("nested select effect writes another register", [
   ...conditionalStore.slice(0, 3),
   nestedEffectSelect,
@@ -552,7 +661,7 @@ const cmovFalseKeepsDestination = new IRInstruction(
     new AssignExpression(regExpr("x10"), regExpr("x9")),
   ]),
 );
-(cmovFalseKeepsDestination as any).condCode = "gt";
+cmovFalseKeepsDestination.condCode = "gt";
 assert(
   "two-operand select permits an empty false-effect arm",
   new TernarySynthesizer().synthesizeFromSlots(
@@ -603,7 +712,7 @@ assert(
     context,
   ).length === 1,
 );
-(liftedDiamond[4] as any).unlifted = ["unsupported_esil"];
+liftedDiamond[4].unlifted = ["unsupported_esil"];
 assert(
   "partially lifted unfamiliar mnemonics remain barriers",
   synthesizer.synthesizeFromSlots(

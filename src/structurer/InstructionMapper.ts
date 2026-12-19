@@ -10,6 +10,7 @@ import {
   BinaryOpExpression,
   ConditionalEffectExpression,
   ConditionalExpression,
+  conditionalMoveDestination,
   ConstantExpression,
   ConversionExpression,
   instructionExprs,
@@ -272,7 +273,7 @@ export class InstructionMapper {
     }
     const isPlainMulti = exprs && exprs.length > 1 &&
       !inst.isReturn() && !inst.isCall() && !inst.isJump() &&
-      inst.opcode !== IROpcode.Call && inst.opcode !== IROpcode.Cmov;
+      inst.opcode !== IROpcode.Call;
     if (isPlainMulti) {
       this.ctx.exprMapper.updateContext({ currentInstruction: inst });
       const range: AddrRange = [inst.addr, inst.endAddr];
@@ -1248,8 +1249,9 @@ export class InstructionMapper {
   private mapConditionalMove(
     inst: IRInstruction,
     range: AddrRange,
+    leading?: AssignExpression,
   ): AssignmentNode | undefined {
-    const parsed = this.parseConditionalMove(inst, range);
+    const parsed = this.parseConditionalMove(inst, range, leading);
     return parsed
       ? new AssignmentNode(range, parsed.target, parsed.value)
       : undefined;
@@ -1258,13 +1260,13 @@ export class InstructionMapper {
   private parseConditionalMove(
     inst: IRInstruction,
     range: AddrRange,
+    leading?: AssignExpression,
   ): { target: VarRefExpr; value: ConditionalExpr } | undefined {
-    if (inst.opcode !== IROpcode.Cmov) return undefined;
+    const dstReg = conditionalMoveDestination(inst, leading);
+    if (!dstReg) return undefined;
     const code = this.conditionalMoveCode(inst);
     if (!code) return undefined;
 
-    const dstReg = this.operandText(inst.operands?.[0]);
-    if (!dstReg) return undefined;
     // The arms of the arithmetic forms (`cset Rd, cc` = `csinc Rd, wzr, wzr,
     // !cc`) come from the lifted ESIL: r2 lists only the destination (and
     // for cinc/cinv/cneg one source) as structured operands.
@@ -1278,9 +1280,10 @@ export class InstructionMapper {
       "cneg",
       "cset",
     ].includes(mnemonic);
-    const lifted = needsLiftedArms && inst.expr instanceof AssignExpression &&
-        inst.expr.src instanceof ConditionalExpression
-      ? inst.expr.src
+    const select = leading ?? (needsLiftedArms ? inst.expr : undefined);
+    const lifted = select instanceof AssignExpression &&
+        select.src instanceof ConditionalExpression
+      ? select.src
       : undefined;
     const trueReg = this.operandText(inst.operands?.[1]);
     const falseReg = this.operandText(inst.operands?.[2]) || dstReg;
@@ -2403,6 +2406,16 @@ export class InstructionMapper {
           );
         }
       }
+    }
+
+    // A select followed by a second write can still use the recovered
+    // comparison here. Keep the remaining effects at this instruction.
+    if (
+      assign && inst.opcode === IROpcode.Cmov &&
+      srcExpr instanceof ConditionalExpression && inst.exprs?.[0] === assign
+    ) {
+      const select = this.mapConditionalMove(inst, range, assign);
+      if (select) return select;
     }
 
     // Regular assignment

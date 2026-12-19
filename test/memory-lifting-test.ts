@@ -257,8 +257,16 @@ assert(
     (src(independentLoad) as ConstantExpression).constant.value === 7,
 );
 
+const status = memory(0, 32, "r10");
+status.memref.hardwareRegister = {
+  name: "STATUS",
+  address: 0,
+  bits: 32,
+  fields: [],
+};
 for (
   const [name, barrier] of [
+    ["device read", assign(0x1004, reg("rcx"), status)],
     ["call", new IRInstruction(0x1004, 0x1008, IROpcode.Call)],
     [
       "unknown effect",
@@ -350,7 +358,7 @@ const bareStore = new IRMemoryRef(reg("r10").register, 0, undefined, 1, 64);
 const afterBareStore = assign(0x1008, reg("rax"), memory());
 lift([
   assign(0x1000, memory(), constant(7)),
-  assign(0x1004, bareStore as any, constant(9)),
+  assign(0x1004, bareStore, constant(9)),
   afterBareStore,
 ]);
 assert(
