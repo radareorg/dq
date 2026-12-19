@@ -15,7 +15,7 @@ import {
   TypeInfo,
 } from "../ir/IR.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
-import type { Snapshot } from "../passes/ReachingDefsPass.ts";
+import { type Snapshot, snapshotWords } from "../passes/DefinitionState.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 
 /** Split vector copies into word lanes so boxed structs retain all their fields. */
@@ -249,9 +249,13 @@ export class GoStackMemory {
     const frame = this.baseAddress(new IRRegister(location.base, 64), at);
     const offset = location.offset -
       (frame?.base === location.base ? frame.offset : 0);
-    const value = this.snapshots.get(at.addr)?.mem.get(
-      `${location.base}:${offset}`,
-    );
+    const snapshot = this.snapshots.get(at.addr);
+    const value = snapshot &&
+      snapshotWords(
+        snapshot,
+        (base) => this.arch.sameRegister(base, location.base),
+        size * 8,
+      ).get(offset);
     return value ? { value, at } : undefined;
   }
   /** Only stores whose complete values were captured, and which fit inside this object. */

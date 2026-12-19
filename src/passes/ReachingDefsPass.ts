@@ -34,87 +34,26 @@ import {
 } from "../ir/IR.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { sameIRValue } from "../ir/ValueEquality.ts";
+import {
+  mayAlias,
+  sameMemoryAddress,
+  sameStorage,
+  storageBitWidth,
+  storageOffset,
+} from "../ir/Storage.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 
-export type Snapshot = {
-  regs: Map<string, IRExpression | null>;
-  mem: Map<string, IRExpression | null>;
-};
-
-type Definitions = Snapshot["regs"];
-const snapshotStores = new WeakMap<Snapshot, Snapshot>();
-
-/** Reuse the saved map until replay changes this register or memory state. */
-class ReplayDefinitions extends Map<string, IRExpression | null> {
-  private saved?: Definitions;
-
-  capture(): Definitions {
-    return this.saved ??= new Map(this);
-  }
-
-  override set(key: string, value: IRExpression | null): this {
-    if (this.saved && this.get(key) !== value) this.saved = undefined;
-    return super.set(key, value);
-  }
-
-  override delete(key: string): boolean {
-    const changed = super.delete(key);
-    if (changed) this.saved = undefined;
-    return changed;
-  }
-
-  override clear(): void {
-    this.saved = undefined;
-    super.clear();
-  }
-}
-
-function instructionSnapshot(regs: Definitions, mem: Definitions): Snapshot {
-  const store = { regs, mem };
-  let ownsRegs = false;
-  let ownsMem = false;
-  // Keep the public maps independently mutable, allocating them only when
-  // a caller inspects that snapshot's registers or memory.
-  const snapshot = {
-    get regs() {
-      if (!ownsRegs) this.regs = new Map(store.regs);
-      return store.regs;
-    },
-    set regs(value: Definitions) {
-      store.regs = value;
-      ownsRegs = true;
-    },
-    get mem() {
-      if (!ownsMem) this.mem = new Map(store.mem);
-      return store.mem;
-    },
-    set mem(value: Definitions) {
-      store.mem = value;
-      ownsMem = true;
-    },
-  };
-  snapshotStores.set(snapshot, store);
-  return snapshot;
-}
-
-/** Visit facts for bulk analysis without copying each public snapshot map. */
-export function visitSnapshotValues(
-  snapshots: ReadonlyMap<number, Snapshot>,
-  visit: (value: IRExpression) => void,
-): void {
-  const seen = new Set<Definitions>();
-  const visitMap = (map: Definitions) => {
-    if (seen.has(map)) return;
-    seen.add(map);
-    for (const value of map.values()) if (value) visit(value);
-  };
-  for (const snapshot of snapshots.values()) {
-    const store = snapshotStores.get(snapshot) ?? snapshot;
-    visitMap(store.regs);
-    visitMap(store.mem);
-  }
-}
+import {
+  type Definitions,
+  instructionSnapshot,
+  type Memory,
+  ReplayDefinitions,
+  type Slot,
+  type Snapshot,
+  type State,
+} from "./DefinitionState.ts";
+export { type Snapshot, visitSnapshotValues } from "./DefinitionState.ts";
 
 /** Freeze only the changed operands, retaining machine facts and producer identity. */
 function copyWith<T extends IRExpression | IRMemoryRef | IRRegister>(
@@ -128,9 +67,9 @@ function copyWith<T extends IRExpression | IRMemoryRef | IRRegister>(
   );
 }
 
-function sameMap(
-  left: Map<string, IRExpression | null>,
-  right: Map<string, IRExpression | null>,
+function sameMap<K>(
+  left: Definitions<K>,
+  right: Definitions<K>,
 ): boolean {
   if (left === right) return true;
   if (left.size !== right.size) return false;
@@ -160,6 +99,7 @@ export class ReachingDefsPass {
   private callsPreserveRegisters = false;
   private nativeRegisterViews = true;
   private registerKeys = new Map<string, ReadonlySet<string>>();
+  private slots = new Map<bigint, Slot[]>();
 
   constructor(
     private arch: ArchModel = ArchModel.fromRegisterProfile(),
@@ -318,16 +258,17 @@ export class ReachingDefsPass {
     this.callsPreserveRegisters = fn.callsPreserveRegisters === true;
     this.nativeRegisterViews = !this.callsPreserveRegisters && !fn.javascriptVm;
     this.registerKeys.clear();
+    this.slots.clear();
     // Build block list in address order
     const blocks = Array.from(fn.basicBlocks.values()).sort((a, b) =>
       a.addr - b.addr
     );
 
     // IN and OUT maps per block: reg->IRExpression|null, mem->IRExpression|null
-    const inMap = new Map<number, Snapshot>();
-    const outMap = new Map<number, Snapshot>();
+    const inMap = new Map<number, State>();
+    const outMap = new Map<number, State>();
     const dependents = new Map<number, number[]>();
-    const empty: Snapshot = { regs: new Map(), mem: new Map() };
+    const empty: State = { regs: new Map(), mem: new Map() };
 
     for (const bb of blocks) {
       inMap.set(bb.addr, empty);
@@ -339,18 +280,19 @@ export class ReachingDefsPass {
       }
     }
 
-    const mergeMaps = (
-      maps: Array<Map<string, IRExpression | null>>,
-    ): Map<string, IRExpression | null> => {
+    const mergeMaps = <K>(
+      maps: Definitions<K>[],
+      missing?: (key: K, map: Definitions<K>) => IRExpression | undefined,
+    ): Definitions<K> => {
       if (maps.length === 1) return maps[0];
-      const res = new Map<string, IRExpression | null>();
-      const keys = new Set<string>();
+      const res: Definitions<K> = new Map();
+      const keys = new Set<K>();
       for (const m of maps) for (const k of m.keys()) keys.add(k);
       for (const k of keys) {
         let val: IRExpression | null | undefined = undefined;
         let first = true;
         for (const m of maps) {
-          const v = m.has(k) ? m.get(k) : this.implicitEntryValue(k, m);
+          const v = m.has(k) ? m.get(k) : missing?.(k, m);
           if (first) {
             val = v;
             first = false;
@@ -387,8 +329,8 @@ export class ReachingDefsPass {
         const preds = Array.from(bb.predecessors)
           .map((p) => p.addr)
           .filter((paddr) => processed.has(paddr));
-        const predMapsRegs: Array<Map<string, IRExpression | null>> = [];
-        const predMapsMem: Array<Map<string, IRExpression | null>> = [];
+        const predMapsRegs: Definitions[] = [];
+        const predMapsMem: Memory[] = [];
         // The initial invocation also reaches entry, independently of backedges.
         if (preds.length === 0 || bb.addr === fn.addr) {
           predMapsRegs.push(empty.regs);
@@ -399,7 +341,10 @@ export class ReachingDefsPass {
           predMapsRegs.push(om.regs);
           predMapsMem.push(om.mem);
         }
-        const inRegs = mergeMaps(predMapsRegs);
+        const inRegs = mergeMaps(
+          predMapsRegs,
+          (key, map) => this.implicitEntryValue(key, map),
+        );
         const inMem = mergeMaps(predMapsMem);
 
         const prevIn = inMap.get(bb.addr)!;
@@ -411,7 +356,7 @@ export class ReachingDefsPass {
 
         // simulate block sequentially to compute OUT
         const regs = new Map<string, IRExpression | null>(inRegs);
-        const mem = new Map<string, IRExpression | null>(inMem);
+        const mem = new Map(inMem);
         for (const inst of bb.instructions) {
           this.applyInstruction(inst, regs, mem);
         }
@@ -457,7 +402,9 @@ export class ReachingDefsPass {
     }
 
     if (blockExits && !dirty.size) {
-      for (const [address, state] of outMap) blockExits.set(address, state);
+      for (const [address, state] of outMap) {
+        blockExits.set(address, instructionSnapshot(state.regs, state.mem));
+      }
     }
     return snapshots;
   }
@@ -568,7 +515,7 @@ export class ReachingDefsPass {
   private applyInstruction(
     inst: IRInstruction,
     regs: Map<string, IRExpression | null>,
-    mem: Map<string, IRExpression | null>,
+    mem: Memory,
   ): void {
     if (inst.syscallClobbers) {
       for (const reg of inst.syscallClobbers) {
@@ -580,7 +527,7 @@ export class ReachingDefsPass {
     }
     this.applyCallClobbers(inst, regs, mem);
     if (
-      this.killConditionalDef(inst, regs) ||
+      this.killConditionalDef(inst, regs, mem) ||
       this.applyNonLinearEffects(inst, regs, mem)
     ) return;
     for (const e of this.assignmentEffects(inst)) {
@@ -591,6 +538,7 @@ export class ReachingDefsPass {
       // the meaning of an earlier copy (x8=x0; x0=x1+N; x1=x8+N).
       const src = this.resolveKnownRegisters(e.src, regs, inst.addr);
       if (dst instanceof RegisterExpression) {
+        this.forgetBase(dst.register.name, mem);
         if (expressionHasHardwareRead(src)) {
           this.invalidateRegister(dst.register.name, regs);
         } else this.writeRegister(dst.register, src, regs);
@@ -600,28 +548,77 @@ export class ReachingDefsPass {
     }
   }
 
+  private forgetBase(name: string, mem: Memory): void {
+    if (!mem.size) return;
+    const written = this.overlappingKeys(name);
+    for (const slot of mem.keys()) {
+      if (written.has(this.rk(slot.base.name))) mem.delete(slot);
+    }
+  }
+
+  /** Intern fixed addresses per function so predecessor maps share keys. */
+  private memorySlot(ref: IRMemoryRef): Slot | undefined {
+    if (
+      !hasFixedBaseOffset(ref) || ref.base.temporary || ref.hardwareRegister
+    ) return;
+    const offset = storageOffset(ref);
+    if (offset === undefined) return;
+    if (ref.size !== undefined && !storageBitWidth(ref)) return;
+    const bucket = this.slots.get(offset) ?? [];
+    for (const slot of bucket) {
+      if (
+        sameStorage(slot, ref, this.arch) ||
+        (slot.size === undefined && ref.size === undefined &&
+          sameMemoryAddress(slot, ref))
+      ) return slot;
+    }
+    // Replay tags entry reads and later passes may rewrite the operand.
+    // Keep the address measured at the store independent of those changes.
+    const slot = copyWith(ref, {
+      base: copyWith(ref.base, {}),
+      address: { ...ref.address },
+    });
+    bucket.push(slot);
+    this.slots.set(offset, bucket);
+    return slot;
+  }
+
   private recordStore(
     dst: IRExpression,
     value: IRExpression | null,
-    mem: Definitions,
+    mem: Memory,
   ): void {
     const ref = memoryReference(dst);
     if (!ref) return;
-    if (hasFixedBaseOffset(ref)) {
-      mem.set(`${ref.base.name}:${ref.offset}`, value);
-    } else if (ref.base || ref.index || ref.addressMask !== undefined) {
-      // An unknown displacement may overwrite an earlier fixed slot.
-      mem.clear();
-    } else if (value === null) {
-      for (const slot of mem.keys()) mem.set(slot, null);
+    const target = this.memorySlot(ref);
+    for (const slot of mem.keys()) {
+      if (slot !== target && mayAlias(slot, ref, this.arch)) mem.delete(slot);
     }
+    if (target) mem.set(target, value);
   }
 
   /** Apply the same value and store rules to lifted and operand-only assignments. */
   private assignmentEffects(inst: IRInstruction): IRExpression[] {
     if (inst.expr instanceof AssignExpression) return instructionExprs(inst);
     const store = storeFromOperands(inst);
-    if (store) return [store];
+    if (store) {
+      // Bare IR assignments copy the full operand when there is no explicit
+      // memory width. A decoded store can truncate and needs its own size.
+      if (
+        !inst.opType && store.dst instanceof MemoryExpression &&
+        store.dst.memref.size === undefined &&
+        (store.src instanceof RegisterExpression ||
+          store.src instanceof ConstantExpression)
+      ) {
+        const size = store.src instanceof RegisterExpression
+          ? store.src.register.size
+          : store.src.constant.size;
+        store.dst = new MemoryExpression(
+          copyWith(store.dst.memref, { size, sizeUnit: "bits" }),
+        );
+      }
+      return [store];
+    }
     if (inst.opcode !== IROpcode.Assign || inst.operands.length < 2) return [];
     const [dst, operand] = inst.operands;
     const name = dst && typeof dst === "object" && "name" in dst
@@ -664,10 +661,18 @@ export class ReachingDefsPass {
   private applyCallClobbers(
     inst: IRInstruction,
     regs: Map<string, IRExpression | null>,
-    mem: Map<string, IRExpression | null>,
+    mem: Memory,
   ): void {
     if (inst.opcode !== IROpcode.Call) return;
     if (this.callsPreserveRegisters) return;
+    for (const slot of mem.keys()) {
+      const base = slot.base.name;
+      if (
+        !this.arch.isStackBase(base) && !this.arch.isPreservedByCall(inst, base)
+      ) {
+        mem.delete(slot);
+      }
+    }
     if (inst.sourceResultNames?.length) {
       const writes = new Set(inst.sourceResultNames);
       const stale = (expr: IRExpression | null): boolean => {
@@ -684,11 +689,13 @@ export class ReachingDefsPass {
       };
       // Reentering a call in a loop replaces its result locals. Copies in
       // preserved registers/frame slots must keep their previous machine value.
-      for (const values of [regs, mem]) {
+      const invalidate = <K>(values: Definitions<K>) => {
         for (const [name, value] of values) {
           if (stale(value)) values.set(name, null);
         }
-      }
+      };
+      invalidate(regs);
+      invalidate(mem);
     }
     const names = inst.preservedRegisters
       ? new Set([...regs.keys(), ...this.arch.getRegisterSizes().keys()])
@@ -742,7 +749,7 @@ export class ReachingDefsPass {
   private applyNonLinearEffects(
     inst: IRInstruction,
     regs: Map<string, IRExpression | null>,
-    mem: Map<string, IRExpression | null>,
+    mem: Memory,
   ): boolean {
     let handled = false;
     for (const effect of instructionExprs(inst)) {
@@ -763,7 +770,7 @@ export class ReachingDefsPass {
   private applySystemEffect(
     effect: SystemEffectExpression,
     regs: Map<string, IRExpression | null>,
-    mem: Map<string, IRExpression | null>,
+    mem: Memory,
   ): void {
     if (effect.clobbers === "all") {
       this.invalidateState(regs, mem);
@@ -775,7 +782,7 @@ export class ReachingDefsPass {
 
   private invalidateState(
     regs: Map<string, IRExpression | null>,
-    mem: Map<string, IRExpression | null>,
+    mem: Memory,
   ): void {
     for (const name of regs.keys()) regs.set(name, null);
     regs.set(OPAQUE_CLOBBER_KEY, null);
@@ -785,7 +792,7 @@ export class ReachingDefsPass {
   private killConditionalEffects(
     conditional: ConditionalEffectExpression,
     regs: Map<string, IRExpression | null>,
-    mem: Map<string, IRExpression | null>,
+    mem: Memory,
   ): void {
     for (
       const effect of [
@@ -808,6 +815,7 @@ export class ReachingDefsPass {
       if (!(effect instanceof AssignExpression)) continue;
       const dst = effect.dst;
       if (dst instanceof RegisterExpression) {
+        this.forgetBase(dst.register.name, mem);
         this.invalidateRegister(dst.register.name, regs);
         continue;
       }
@@ -925,16 +933,23 @@ export class ReachingDefsPass {
   private killConditionalDef(
     inst: IRInstruction,
     regs: Map<string, IRExpression | null>,
+    mem: Memory,
   ): boolean {
     if (inst.opcode !== IROpcode.Cmov) return false;
-    if (inst.expr instanceof AssignExpression) {
-      const dst = inst.expr.dst;
-      if (dst instanceof RegisterExpression) {
-        this.invalidateRegister(dst.register.name, regs);
-      }
+    const kill = (reg: IRRegister) => {
+      this.forgetBase(reg.name, mem);
+      this.invalidateRegister(reg.name, regs);
+    };
+    for (const effect of instructionExprs(inst)) {
+      if (!(effect instanceof AssignExpression)) continue;
+      if (effect.dst instanceof RegisterExpression) kill(effect.dst.register);
+      else this.recordStore(effect.dst, null, mem);
     }
     const dstOp = inst.operands?.[0];
-    if (dstOp instanceof IRRegister) this.invalidateRegister(dstOp.name, regs);
+    if (dstOp instanceof IRRegister) kill(dstOp);
+    if (dstOp instanceof IRMemoryRef && !inst.expr) {
+      this.recordStore(new MemoryExpression(dstOp), null, mem);
+    }
     return true;
   }
 }

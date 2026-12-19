@@ -12,6 +12,7 @@ import {
 } from "../ir/IR.ts";
 import type { CallSiteAnalyzerContext } from "../analysis/CallSiteAnalyzer.ts";
 import { rustSymbolName } from "./RustTypes.ts";
+import { snapshotWords } from "../passes/DefinitionState.ts";
 
 function integer(expr?: IRExpression | null): number | undefined {
   if (!(expr instanceof ConstantExpression)) return undefined;
@@ -147,7 +148,12 @@ export function recoverRustPrint(
     const sp = stackAddress(register(stack.base));
     if (!sp || sp.base !== stack.base) return undefined;
     const offset = stack.offset - sp.offset;
-    const slot = (at: number) => snapshot.mem.get(`${stack.base}:${at}`);
+    const words = snapshotWords(
+      snapshot,
+      (base) => arch.sameRegister(base, stack.base),
+      64,
+    );
+    const slot = (at: number) => words.get(at);
     const formatter = (
       pointer?: IRExpression | null,
     ): { type: string; spec: string } | undefined => {

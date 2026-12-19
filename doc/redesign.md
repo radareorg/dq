@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — STORAGE-1b. Carry typed memory locations through reaching
-definitions and use the same overlap rules at writes and joins (§6).
+**Next up** — STORAGE-1c. Reject incomplete stack arguments and preserve
+the writes in the rendered program (§6).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -394,7 +394,7 @@ behavior change justifies an update.
   offset and width. Provide distinct exact, overlap and may-alias queries (§6).
   - [x] **STORAGE-1a** Define storage relations over IR operands and apply
     them to stack load forwarding.
-  - [ ] **STORAGE-1b** Key reaching definitions by location. Preserve editable
+  - [x] **STORAGE-1b** Key reaching definitions by location. Preserve editable
     snapshots and require matching store widths across paths.
   - [ ] **STORAGE-1c** Use typed slots for outgoing arguments. Keep partial
     and uncertain stores visible with and without snapshots.
@@ -755,3 +755,32 @@ The build, focused type checks, 249 unit files, 232 integration specs
 (zero skips), runtime checks and 60 round trips across 336 rebuilt program
 runs passed. Eight native samples and 75 integration outputs matched
 `b88e320` byte for byte. This stage added 99 net production lines.
+
+### STORAGE-1b · Typed reaching definitions
+
+A 16-bit store at offset 6 used to leave the full 64-bit value at offset 0
+available. [Reaching definitions](../src/passes/ReachingDefsPass.ts) now
+invalidate the overlapping word, including for conditional writes, and
+retain the word at offset 8. Overwriting a base register invalidates slots
+that depended on it.
+
+Each analysis interns fixed locations by numeric displacement and storage
+identity. The register and memory maps share the merge algorithm. Only
+registers have implicit entry values. Two paths storing 7 at the same
+address agree when their units normalize to the same width. A four-byte
+store and an eight-byte store disagree. An operand-only IR copy with no
+explicit store operation takes its width from the source operand.
+
+[DefinitionState](../src/passes/DefinitionState.ts) exposes complete words
+to call recovery, Go and Rust through numeric offset maps. Existing clients
+can inspect and edit `snapshot.mem`. Only this compatibility view needs
+`base:offset` text. Hand-built maps lack width metadata. Reading a generated
+map retains width checks. The [tests](../test/reaching-defs-test.ts) vary
+predecessor order and edit an instruction after analysis to check that its
+snapshot retains the original location.
+
+The first build passed 249 unit files, 232 integration specs, runtime
+checks and all 60 round trips. Eight native samples and 75 integration
+outputs matched `b88e320` byte for byte. The later snapshot isolation
+fix passed the focused type checks and six relevant unit files. Repeat
+the full run with STORAGE-1c. This stage added 142 net production lines.

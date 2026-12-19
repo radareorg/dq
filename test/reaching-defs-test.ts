@@ -24,6 +24,7 @@ import {
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { snapshotWords } from "../src/passes/DefinitionState.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -216,6 +217,78 @@ function snapshotAfter(insts: IRInstruction[], arch = nativeArch) {
     new IRInstruction(0x5000, 0x5004, IROpcode.Call),
   );
   return new ReachingDefsPass(arch).analyze(fn).get(0x5000)!;
+}
+
+{
+  const store = (
+    addr: number,
+    offset: number,
+    width: number,
+    conditional = false,
+  ) => {
+    const ref = new IRMemoryRef(
+      new IRRegister("sp", 64),
+      offset,
+      undefined,
+      1,
+      width,
+    );
+    const effect = new AssignExpression(new MemoryExpression(ref), constant(7));
+    return new IRInstruction(
+      addr,
+      addr + 4,
+      IROpcode.Assign,
+      [],
+      conditional
+        ? new ConditionalEffectExpression(view("x0"), [effect], [])
+        : effect,
+    );
+  };
+  for (const conditional of [true, false]) {
+    const { mem } = snapshotAfter([
+      store(0x4000, 0, 64),
+      store(0x4004, 8, 64),
+      store(0x4008, 6, 16, conditional),
+    ]);
+    assert(
+      `partial writes invalidate only overlapping words (conditional=${conditional})`,
+      !mem.get("sp:0") && mem.get("sp:8") instanceof ConstantExpression,
+    );
+  }
+  const word = store(0x4000, 0, 64);
+  const edited = store(0x4000, 16, 64);
+  const beforeEdit = snapshotAfter([edited]);
+  const destination = (edited.expr as AssignExpression).dst as MemoryExpression;
+  destination.memref.offset = 24;
+  destination.memref.size = 32;
+  assert(
+    "snapshot locations survive later edits to the instruction",
+    snapshotWords(beforeEdit, (base) => base === "sp", 64).has(16),
+  );
+  const snapshot = snapshotAfter([word]);
+  const words = (bits: number) =>
+    snapshotWords(snapshot, (base) => base === "sp", bits);
+  assert(
+    "the typed view preserves store width",
+    words(64).has(0) && !words(32).has(0),
+  );
+  const names = snapshot.mem;
+  assert(
+    "reading the legacy map retains widths",
+    words(64).has(0) && !words(32).has(0),
+  );
+  names.delete("sp:0");
+  assert("edits to a snapshot stay visible", !words(64).has(0));
+  assert(
+    "rewriting a base invalidates old offsets",
+    !snapshotAfter([word, assign(0x4004, "sp", add("sp", 8))]).mem.get("sp:0"),
+  );
+  const conditional = store(0x4004, 4, 32);
+  conditional.opcode = IROpcode.Cmov;
+  assert(
+    "a conditional move can overwrite part of a word",
+    !snapshotAfter([word, conditional]).mem.get("sp:0"),
+  );
 }
 
 const narrowedRead = snapshotAfter([
@@ -535,6 +608,25 @@ for (const reverseBlocks of [false, true]) {
           ]),
         );
       }
+      for (const offset of [16, 24]) {
+        const addr = arm.addr + 16 + offset;
+        const size = i ? 4 : offset === 16 ? 64 : 32;
+        const ref = new IRMemoryRef(
+          new IRRegister("sp", 64),
+          offset,
+          undefined,
+          1,
+          size,
+          undefined,
+          i ? "bytes" : "bits",
+        );
+        arm.addInstruction(
+          new IRInstruction(addr, addr + 4, IROpcode.Assign, [
+            ref,
+            new IRConstant(7, 64),
+          ]),
+        );
+      }
     }
     for (const arm of reversePreds ? arms.reverse() : arms) {
       arm.addSuccessor(join);
@@ -560,6 +652,11 @@ for (const reverseBlocks of [false, true]) {
       regs.get("x3")?.integer?.bits === 64,
     );
     const stored = mem.get("sp:0");
+    assert(
+      `equal values need matching storage widths at a join (${order})`,
+      mem.get("sp:16") === null &&
+        mem.get("sp:24") instanceof ConstantExpression,
+    );
     assert(
       `stores agree only for matching frozen inputs (${order})`,
       stored instanceof ConstantExpression && stored.constant.value === 7 &&

@@ -31,6 +31,7 @@ import { recoverNativeCallable } from "../semantics/CallableNative.ts";
 import { countedStackVarargs } from "../semantics/CountedVarargs.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import { type Snapshot, snapshotWords } from "../passes/DefinitionState.ts";
 import type { CallableRecoveryContext } from "./CallableRecovery.ts";
 import {
   BinaryExpr,
@@ -98,10 +99,7 @@ export interface CallSiteAnalyzerContext {
   consumedInstAddrs?: ReadonlySet<number>;
 }
 
-export interface CallSiteSnapshot {
-  regs: Map<string, IRExpression | null>;
-  mem: Map<string, IRExpression | null>;
-}
+export type CallSiteSnapshot = Snapshot;
 
 interface RecoveredArgs {
   args: ExprNode[];
@@ -1824,19 +1822,18 @@ export class CallSiteAnalyzer {
   private recoverSnapshotStackArgs(
     snapshot: CallSiteSnapshot,
   ): RecoveredArgs {
-    const stores = Array.from(snapshot.mem.entries())
-      .map(([key, expr]) => ({ slot: this.stackArgSlot(key), expr }))
-      .filter((store): store is { slot: number; expr: IRExpression } =>
-        store.slot !== undefined && store.slot >= 0 && !!store.expr
-      )
-      .sort((a, b) => a.slot - b.slot);
-
     const args: ExprNode[] = [];
-    const slotSize = this.ctx.callArgRecovery.archModel().stackSlotSize();
+    const arch = this.ctx.callArgRecovery.archModel();
+    const slotSize = arch.stackSlotSize();
+    const stores = snapshotWords(
+      snapshot,
+      (base) => arch.isStackPointer(base),
+      slotSize * 8,
+    );
     for (let slot = 0;; slot += slotSize) {
-      const store = stores.find((candidate) => candidate.slot === slot);
+      const store = stores.get(slot);
       if (!store) break;
-      const mapped = this.ctx.exprMapper.mapExpr(store.expr);
+      const mapped = this.ctx.exprMapper.mapExpr(store);
       if (mapped === undefined) break;
       args.push(mapped);
     }
@@ -1844,16 +1841,6 @@ export class CallSiteAnalyzer {
     return args.length > 0
       ? { args, confidence: "high", provenance: ["reaching-def-stack"] }
       : this.emptyRecovery();
-  }
-
-  private stackArgSlot(key: string): number | undefined {
-    const [base, offsetText] = key.split(":");
-    if (!this.ctx.callArgRecovery.isStackPointer(base?.toLowerCase())) {
-      return undefined;
-    }
-
-    const offset = Number(offsetText);
-    return Number.isFinite(offset) ? offset : undefined;
   }
 
   private completePrintfArgs(
