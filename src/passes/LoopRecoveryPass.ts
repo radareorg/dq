@@ -5,6 +5,7 @@
 import {
   AssignExpression,
   BinaryOpExpression,
+  branchTarget,
   ConditionalEffectExpression,
   ConditionalExpression,
   ConversionExpression,
@@ -34,17 +35,16 @@ import {
 import { constantAdjustment } from "../ir/ConstantFolding.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { addressOperand, implicitUnitStep } from "../arch/Instructions.ts";
-import { Logger } from "../utils/Logger.ts";
-
-const log = new Logger("LoopRecovery");
-
 // Native storage or a CIL local index, including local zero.
 type Counter = Storage | number;
 
-export type LoopInfo = {
+type NaturalLoop = {
   header: number;
   tail: number;
   blocks: Set<number>;
+};
+
+export type LoopInfo = NaturalLoop & {
   blockRanges: Array<{ addr: number; endAddr: number }>;
   initInst?: IRInstruction;
   condInst?: IRInstruction;
@@ -109,12 +109,8 @@ export class LoopRecoveryPass {
   constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
 
   analyze(fn: IRFunction): LoopInfo[] {
-    const blocks: IRBasicBlock[] = Array.from(fn.basicBlocks.values()).sort((
-      a: IRBasicBlock,
-      b: IRBasicBlock,
-    ) => a.addr - b.addr);
-    const bbByAddr = new Map<number, IRBasicBlock>();
-    for (const b of blocks) bbByAddr.set(b.addr, b);
+    const bbByAddr = fn.basicBlocks;
+    const blocks = [...bbByAddr.values()].sort((a, b) => a.addr - b.addr);
 
     // A back edge is an edge whose target dominates its source. Address
     // order is NOT a valid test: rotated loops (clang -O1 jumps into the
@@ -123,45 +119,29 @@ export class LoopRecoveryPass {
     // header that doesn't dominate the latch, which drags the function
     // prologue into the loop body.
     const dominates = this.computeDominators(blocks, fn.addr);
-    const backEdges: Array<{ header: number; tail: number }> = [];
-    const seenBackEdges = new Set<string>();
-    const addBackEdge = (header: number, tail: number): void => {
-      const key = `${header}:${tail}`;
-      if (seenBackEdges.has(key)) return;
-      seenBackEdges.add(key);
-      backEdges.push({ header, tail });
-    };
-    const candidates: Array<{ from: number; to: number }> = [];
-    for (const b of blocks) {
-      for (const s of b.successors) {
-        candidates.push({ from: b.addr, to: s.addr });
-      }
-      // also scan instructions for jumps the CFG may have missed
-      for (const inst of b.instructions) {
-        if (
-          (inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp) &&
-          inst.operands && inst.operands.length > 0
-        ) {
-          const op0 = inst.operands[0] as any;
-          try {
-            if (op0 && op0.value !== undefined) {
-              const target = Number(op0.value);
-              if (bbByAddr.has(target)) {
-                candidates.push({ from: b.addr, to: target });
-              }
-            }
-          } catch (e) {
-            log.debug("suppressed: " + e);
-          }
+    const loopCandidates: NaturalLoop[] = [];
+    for (const block of blocks) {
+      // Deduplicate within each tail. A decoded branch can supply an edge
+      // absent from the CFG, including a fallthrough to a lower address.
+      const tail = block.addr;
+      const targets = new Set<number>();
+      for (const successor of block.successors) targets.add(successor.addr);
+      for (const inst of block.instructions) {
+        if (!inst.isJump()) continue;
+        const taken = branchTarget(inst);
+        if (taken !== undefined) targets.add(taken);
+        if (inst.opcode === IROpcode.CJmp && inst.fail !== undefined) {
+          targets.add(inst.fail);
         }
       }
-    }
-    for (const edge of candidates) {
-      if (dominates?.(edge.to, edge.from)) {
-        addBackEdge(edge.to, edge.from);
-      } else if (!dominates && edge.to <= edge.from) {
-        // No dominator info (no entry block found): old address heuristic.
-        addBackEdge(edge.to, edge.from);
+      for (const header of targets) {
+        if (!bbByAddr.has(header)) continue;
+        if (!(dominates ? dominates(header, tail) : header <= tail)) continue;
+        loopCandidates.push({
+          header,
+          tail,
+          blocks: this.naturalLoopBlocks(bbByAddr, header, tail),
+        });
       }
     }
 
@@ -170,11 +150,6 @@ export class LoopRecoveryPass {
     // loop whose later unconditional latch reaches that header as well. Keep
     // the maximal candidate: structuring both would turn the shortcut into a
     // false do/while condition and strand the rest of the body outside it.
-    const loopCandidates = backEdges.map(({ header, tail }) => ({
-      header,
-      tail,
-      blocks: this.naturalLoopBlocks(bbByAddr, header, tail),
-    }));
     const maximalCandidates = loopCandidates.filter((candidate, index) =>
       !loopCandidates.some((other, otherIndex) =>
         index !== otherIndex &&
@@ -188,15 +163,25 @@ export class LoopRecoveryPass {
       const absorbedShortcutBackedge = loopCandidates.some((other) =>
         this.isShortcutBackedgeSubset(other, candidate, bbByAddr)
       );
-      const blockRanges = blocks
-        .filter((b: IRBasicBlock) => loopBlocks.has(b.addr))
-        .map((b: IRBasicBlock) => ({ addr: b.addr, endAddr: b.endAddr }));
-
-      const conditionExit = this.findLoopCondition(blocks, loopBlocks);
-      const latchCondition = this.findLatchCondition(blocks, header, tail);
-      const candidateIter = latchCondition?.inst.hardwareLoopLatch
+      const members = blocks.filter((b) => loopBlocks.has(b.addr));
+      const blockRanges = members.map(({ addr, endAddr }) => ({
+        addr,
+        endAddr,
+      }));
+      const entryGuarded = this.hasEntryGuard(
+        blocks,
+        loopBlocks,
+        header,
+        blockRanges,
+      );
+      const { condition, extraCondInsts } = this.loopConditions(
+        members,
+        candidate,
+        entryGuarded,
+      );
+      const candidateIter = condition?.latch && condition.inst.hardwareLoopLatch
         ? undefined
-        : this.findIterator(blocks, loopBlocks, tail);
+        : this.findIterator(members, tail);
       // An unoptimized loop can reload a stack counter into the same
       // scratch register that an unrelated preheader assignment used.
       // No value in that register survives across the backedge.
@@ -213,11 +198,6 @@ export class LoopRecoveryPass {
       const iter = headerReloadsIterator ? undefined : candidateIter;
       let iterInst = iter?.inst;
       let counter = iter?.counter;
-      // A conditional backedge is the loop's continue test regardless of
-      // whether an induction variable was recovered. The first other edge
-      // leaving the natural-loop region may be an early `break`; using it as
-      // the loop header changes both the condition and statement order.
-      const condition = latchCondition ?? conditionExit;
 
       let initInst = counter !== undefined
         ? this.findInitializer(entry, loopBlocks, counter)
@@ -245,42 +225,24 @@ export class LoopRecoveryPass {
         ? "medium"
         : "low";
 
-      const latchTested = !!condition?.inst &&
-        blocks.some(
-          (b) => b.addr === tail && b.instructions.includes(condition.inst),
-        );
-      // Header-tested only counts when the header block is JUST the exit test:
-      // any value-defining instruction there (`x = *p; if (!x) ...`) belongs to
-      // the condition and would be wrongly placed after it in a while body, so
-      // such loops are left unrecovered rather than mis-rendered.
-      const conditionOnlyHeader = !!condition?.inst &&
-        this.isConditionOnlyBlock(blocks, header, condition.inst);
-      const headerFeedsCondition = !conditionOnlyHeader &&
-        !!condition?.inst &&
-        this.isConditionFeedHeader(blocks, loopBlocks, header, condition.inst);
-      const headerHasEffects = !latchTested && !conditionOnlyHeader &&
-        !headerFeedsCondition &&
-        !!condition?.inst && blocks.some((block) =>
-          block.addr === header && block.instructions.includes(condition.inst)
+      const latchTested = condition?.block.addr === tail;
+      // Header work must stay ahead of the test unless it can be folded
+      // into the condition without changing values used elsewhere.
+      const inHeader = condition?.block === entry;
+      const conditionOnlyHeader = inHeader &&
+        this.isConditionOnlyBlock(entry, condition.inst);
+      const headerFeedsCondition = inHeader && !conditionOnlyHeader &&
+        this.isConditionFeedHeader(
+          entry,
+          condition.inst,
+          members,
+          condition.exit === undefined
+            ? undefined
+            : bbByAddr.get(condition.exit),
         );
       const headerTested = conditionOnlyHeader || headerFeedsCondition;
-      const entryGuarded = this.hasEntryGuard(
-        blocks,
-        loopBlocks,
-        header,
-        blockRanges,
-      );
+      const headerHasEffects = inHeader && !latchTested && !headerTested;
       const postTested = latchTested && !entryGuarded;
-
-      const extraCondInsts = condition?.inst.hardwareLoopLatch
-        ? []
-        : this.findConjoinedExitConditions(
-          blocks,
-          loopBlocks,
-          tail,
-          condition,
-          entryGuarded,
-        );
 
       loops.push({
         header,
@@ -316,8 +278,8 @@ export class LoopRecoveryPass {
   }
 
   private isShortcutBackedgeSubset(
-    shortcut: { header: number; tail: number; blocks: Set<number> },
-    complete: { header: number; tail: number; blocks: Set<number> },
+    shortcut: NaturalLoop,
+    complete: NaturalLoop,
     bbByAddr: Map<number, IRBasicBlock>,
   ): boolean {
     if (
@@ -349,87 +311,60 @@ export class LoopRecoveryPass {
     return returnsToHeader && continuesInCompleteLoop;
   }
 
-  /**
-   * Further single-exit branches that belong to the loop condition. A
-   * branch qualifies when it leaves to the SAME target as the primary
-   * condition and is provably evaluated before any side effect: either it
-   * sits in the latch block with only pure updates before it (the rotated
-   * main test), or no call/store exists at a lower address in the loop
-   * (a header-region test like `cmd[i] == 0`). Their stay-in-loop
-   * conditions conjoin with the primary as `&&`.
-   */
-  private findConjoinedExitConditions(
-    blocks: IRBasicBlock[],
-    loopBlocks: Set<number>,
-    tail: number,
-    primary: { inst: IRInstruction; inverted: boolean } | undefined,
-    entryGuarded = false,
-  ): Array<{ inst: IRInstruction; inverted: boolean }> {
-    if (!primary) return [];
-    const primaryExit = this.exitTargetOf(primary.inst, blocks, loopBlocks);
-    if (primaryExit === undefined) return [];
-
-    const impureAddrs: number[] = [];
-    for (const block of blocks) {
-      if (!loopBlocks.has(block.addr)) continue;
+  /** Classify each test once, keeping the containing block local to analysis. */
+  private loopConditions(
+    members: IRBasicBlock[],
+    { header, tail, blocks }: NaturalLoop,
+    entryGuarded: boolean,
+  ) {
+    const tests = [];
+    let firstEffect = Infinity;
+    let firstLatchEffect = Infinity;
+    for (const block of members) {
       for (const inst of block.instructions) {
         if (
           inst.opcode === IROpcode.Call ||
-          (inst as any).opType === "store" ||
+          inst.opType === "store" ||
           (inst.expr instanceof AssignExpression &&
             inst.expr.dst instanceof MemoryExpression)
         ) {
-          impureAddrs.push(inst.addr);
+          firstEffect = Math.min(firstEffect, inst.addr);
+          if (inst.addr >= tail) {
+            firstLatchEffect = Math.min(firstLatchEffect, inst.addr);
+          }
         }
+        if (inst.opcode !== IROpcode.CJmp) continue;
+        const taken = branchTarget(inst);
+        const fall = this.fallthroughTarget(block, inst, taken);
+        const latch = block.addr === tail &&
+          (taken === header || fall === header);
+        const takenIn = taken !== undefined && blocks.has(taken);
+        const fallIn = fall !== undefined && blocks.has(fall);
+        if (!latch && takenIn === fallIn) continue;
+        const inverted = latch ? taken !== header : !takenIn;
+        const exit = takenIn === fallIn ? undefined : takenIn ? fall : taken;
+        tests.push({ inst, block, latch, inverted, exit });
       }
     }
 
-    const out: Array<{ inst: IRInstruction; inverted: boolean }> = [];
-    for (const block of blocks) {
-      if (!loopBlocks.has(block.addr)) continue;
-      // A preserved preheader guard already performs the latch test before
-      // the first iteration. Other exits in the body have not run yet and
-      // therefore remain structured `break` statements; conjoining them into
-      // a pre-test would read body-produced values before their definitions.
-      if (entryGuarded && block.addr !== tail) continue;
-      for (const inst of block.instructions) {
-        if (inst.opcode !== IROpcode.CJmp || inst === primary.inst) continue;
-        const trueTarget = this.branchTarget(inst);
-        const falseTarget = this.fallthroughTarget(block, inst);
-        const trueInLoop = trueTarget !== undefined &&
-          this.targetInLoop(trueTarget, loopBlocks);
-        const falseInLoop = falseTarget !== undefined &&
-          this.targetInLoop(falseTarget, loopBlocks);
-        if (trueInLoop === falseInLoop) continue;
-        const exitTarget = trueInLoop ? falseTarget : trueTarget;
-        if (exitTarget !== primaryExit) continue;
-
-        const pure = block.addr === tail
-          ? !impureAddrs.some((a) => a >= block.addr && a < inst.addr)
-          : !impureAddrs.some((a) => a < inst.addr);
-        if (!pure) continue;
-
-        out.push({ inst, inverted: !trueInLoop && falseInLoop });
+    // A branch back to the header is the continue test even if an earlier
+    // branch can break out of the loop.
+    const condition = tests.find((test) => test.latch) ?? tests[0];
+    const extraCondInsts: NonNullable<LoopInfo["extraCondInsts"]> = [];
+    if (condition?.exit !== undefined && !condition.inst.hardwareLoopLatch) {
+      for (const test of tests) {
+        if (test === condition || test.exit !== condition.exit) continue;
+        const { inst, block, inverted } = test;
+        // A preheader guard already covers the first latch test. Keep body
+        // exits as breaks. Otherwise only combine tests before a call/store
+        // in the loop (or within the latch for a rotated test).
+        const inTail = block.addr === tail;
+        if (entryGuarded && !inTail) continue;
+        if (inst.addr > (inTail ? firstLatchEffect : firstEffect)) continue;
+        extraCondInsts.push({ inst, inverted });
       }
     }
-    return out;
-  }
-
-  private exitTargetOf(
-    inst: IRInstruction,
-    blocks: IRBasicBlock[],
-    loopBlocks: Set<number>,
-  ): number | undefined {
-    const block = blocks.find((b) => b.instructions.includes(inst));
-    if (!block) return undefined;
-    const trueTarget = this.branchTarget(inst);
-    const falseTarget = this.fallthroughTarget(block, inst);
-    for (const target of [trueTarget, falseTarget]) {
-      if (target !== undefined && !this.targetInLoop(target, loopBlocks)) {
-        return target;
-      }
-    }
-    return undefined;
+    return { condition, extraCondInsts };
   }
 
   /**
@@ -451,8 +386,8 @@ export class LoopRecoveryPass {
       if (loopBlocks.has(b.addr) || b.addr >= header) continue;
       for (const inst of b.instructions) {
         if (inst.opcode !== IROpcode.CJmp) continue;
-        const taken = this.branchTarget(inst);
-        const fall = this.fallthroughTarget(b, inst);
+        const taken = branchTarget(inst);
+        const fall = this.fallthroughTarget(b, inst, taken);
         if (taken === undefined || fall === undefined) continue;
         const skips = (addr: number) => addr >= loopEnd;
         const leadsIn = (addr: number) => addr <= header;
@@ -553,54 +488,6 @@ export class LoopRecoveryPass {
     return out;
   }
 
-  private findLoopCondition(
-    blocks: IRBasicBlock[],
-    loopBlocks: Set<number>,
-  ): { inst: IRInstruction; inverted: boolean } | undefined {
-    for (const block of blocks) {
-      if (!loopBlocks.has(block.addr)) continue;
-      for (const inst of block.instructions) {
-        if (inst.opcode !== IROpcode.CJmp) continue;
-
-        const trueTarget = this.branchTarget(inst);
-        const falseTarget = this.fallthroughTarget(block, inst);
-        const trueInLoop = trueTarget !== undefined &&
-          this.targetInLoop(trueTarget, loopBlocks);
-        const falseInLoop = falseTarget !== undefined &&
-          this.targetInLoop(falseTarget, loopBlocks);
-
-        if (trueInLoop === falseInLoop) continue;
-        return { inst, inverted: !trueInLoop && falseInLoop };
-      }
-    }
-    return undefined;
-  }
-
-  /**
-   * The backedge (continue) test in the latch block: the conditional jump whose
-   * taken/fall edge re-enters the loop header. A do/while loops WHILE this
-   * condition holds, so its inst is the faithful exit test for a bare loop —
-   * distinct from findLoopCondition, which returns the first side-exit break.
-   */
-  private findLatchCondition(
-    blocks: IRBasicBlock[],
-    header: number,
-    tail: number,
-  ): { inst: IRInstruction; inverted: boolean } | undefined {
-    const tailBlock = blocks.find((b) => b.addr === tail);
-    if (!tailBlock) return undefined;
-    for (const inst of tailBlock.instructions) {
-      if (inst.opcode !== IROpcode.CJmp) continue;
-      const trueTarget = this.branchTarget(inst);
-      const falseTarget = this.fallthroughTarget(tailBlock, inst);
-      // `inverted: false` means the condition as written is the continue
-      // condition (branch back to the header when true).
-      if (trueTarget === header) return { inst, inverted: false };
-      if (falseTarget === header) return { inst, inverted: true };
-    }
-    return undefined;
-  }
-
   /**
    * True when `block` holds nothing but the exit test: the conditional branch,
    * its compare, and no-ops. A value-defining instruction (load, arithmetic,
@@ -608,12 +495,9 @@ export class LoopRecoveryPass {
    * before the condition — not a clean pre-test header.
    */
   private isConditionOnlyBlock(
-    blocks: IRBasicBlock[],
-    addr: number,
+    block: IRBasicBlock,
     condInst: IRInstruction,
   ): boolean {
-    const block = blocks.find((b) => b.addr === addr);
-    if (!block || !block.instructions.includes(condInst)) return false;
     const cilCondition = (condInst as any).cilCondition;
     for (const inst of block.instructions) {
       if (inst === condInst) continue;
@@ -638,13 +522,11 @@ export class LoopRecoveryPass {
    * part of the source condition (`while (it.hasNext())`), not body work.
    */
   private isConditionFeedHeader(
-    blocks: IRBasicBlock[],
-    loopBlocks: Set<number>,
-    header: number,
+    block: IRBasicBlock,
     condInst: IRInstruction,
+    members: IRBasicBlock[],
+    exit: IRBasicBlock | undefined,
   ): boolean {
-    const block = blocks.find((b) => b.addr === header);
-    if (!block) return false;
     const condIdx = block.instructions.indexOf(condInst);
     if (condIdx < 0 || condIdx !== block.instructions.length - 1) return false;
     const defined: string[] = [];
@@ -666,12 +548,6 @@ export class LoopRecoveryPass {
     }
     if (defined.length === 0 && !sawCall) return false;
 
-    const exitTargets = [
-      this.branchTarget(condInst),
-      this.fallthroughTarget(block, condInst),
-    ].filter((target): target is number =>
-      target !== undefined && !loopBlocks.has(target)
-    );
     for (const name of defined) {
       let consumed = this.registerReads(condInst).has(name);
       for (let i = 0; i < condIdx && !consumed; i++) {
@@ -679,11 +555,9 @@ export class LoopRecoveryPass {
         if (this.registerReads(inst).has(name)) consumed = true;
       }
       if (!consumed) return false;
-      for (const other of blocks) {
-        if (other === block) continue;
-        const relevant = loopBlocks.has(other.addr) ||
-          exitTargets.includes(other.addr);
-        if (relevant && this.readsBeforeWrite(other, name)) return false;
+      if (exit && this.readsBeforeWrite(exit, name)) return false;
+      for (const other of members) {
+        if (other !== block && this.readsBeforeWrite(other, name)) return false;
       }
     }
     return true;
@@ -807,17 +681,14 @@ export class LoopRecoveryPass {
   }
 
   private findIterator(
-    blocks: IRBasicBlock[],
-    loopBlocks: Set<number>,
+    members: IRBasicBlock[],
     tail: number,
   ): { inst: IRInstruction; counter: Counter } | undefined {
-    const loopOrdered = blocks
-      .filter((b) => loopBlocks.has(b.addr))
-      .sort((a, b) => {
-        if (a.addr === tail) return -1;
-        if (b.addr === tail) return 1;
-        return b.addr - a.addr;
-      });
+    const loopOrdered = members.slice().sort((a, b) => {
+      if (a.addr === tail) return -1;
+      if (b.addr === tail) return 1;
+      return b.addr - a.addr;
+    });
 
     for (const block of loopOrdered) {
       for (let i = block.instructions.length - 1; i >= 0; i--) {
@@ -935,34 +806,14 @@ export class LoopRecoveryPass {
     }
   }
 
-  private branchTarget(inst: IRInstruction): number | undefined {
-    const explicit = (inst as any).jump;
-    if (typeof explicit === "number" && Number.isFinite(explicit)) {
-      return explicit;
-    }
-    const op = inst.operands?.[0] as any;
-    if (op?.value !== undefined && Number.isFinite(Number(op.value))) {
-      return Number(op.value);
-    }
-    return undefined;
-  }
-
   private fallthroughTarget(
     block: IRBasicBlock,
     inst: IRInstruction,
+    taken: number | undefined,
   ): number | undefined {
-    const explicit = (inst as any).fail;
-    if (typeof explicit === "number" && Number.isFinite(explicit)) {
-      return explicit;
+    if (Number.isFinite(inst.fail)) return inst.fail;
+    for (const successor of block.successors) {
+      if (successor.addr !== taken) return successor.addr;
     }
-    const trueTarget = this.branchTarget(inst);
-    const successor: IRBasicBlock | undefined = Array.from(
-      block.successors as Set<IRBasicBlock>,
-    ).find((s: IRBasicBlock) => s.addr !== trueTarget);
-    return successor?.addr;
-  }
-
-  private targetInLoop(target: number, loopBlocks: Set<number>): boolean {
-    return loopBlocks.has(target);
   }
 }

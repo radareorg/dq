@@ -33,9 +33,9 @@ const cmp = new IRInstruction(0x1000, 0x1004, IROpcode.Cmp, [
 const branch = new IRInstruction(0x1004, 0x1008, IROpcode.CJmp, [
   new IRConstant(0x1010, 64),
 ]);
-(branch as any).condCode = "lt";
-(branch as any).jump = 0x1010;
-(branch as any).fail = 0x1008;
+branch.condCode = "lt";
+branch.jump = 0x1010;
+branch.fail = 0x1008;
 
 const recovery = new ConditionRecovery([cmp, branch], (op: any) => {
   if (op instanceof IRRegister && op.name === "x0") {
@@ -44,6 +44,30 @@ const recovery = new ConditionRecovery([cmp, branch], (op: any) => {
   if (op instanceof IRConstant) return new ConstExpr([0, 0], op.value);
   return new VarRefExpr([0, 0], String(op.name || op));
 });
+
+{
+  const test = new IRInstruction(4, 8, IROpcode.CJmp, [
+    new IRConstant(12, 32),
+    reg("predicate"),
+  ]);
+  assert(
+    "a compare operand cannot supply a missing target",
+    recovery.branchTarget(test) === undefined,
+  );
+  test.jump = 0;
+  test.fail = 0;
+  assert(
+    "explicit zero targets survive condition recovery",
+    recovery.branchTarget(test) === 0 &&
+      recovery.fallthroughTarget(test, cmp) === 0,
+  );
+  test.jump = undefined;
+  test.operands = [new IRConstant(9007199254740993n, 64)];
+  assert(
+    "a rounded literal cannot redirect a branch",
+    recovery.branchTarget(test) === undefined,
+  );
+}
 
 const fact = recovery.branchFactAt(1);
 assert("branch fact is recovered", fact !== undefined);

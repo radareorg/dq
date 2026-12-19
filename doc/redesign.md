@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — REGION-1a. Use the same decoded branch target for
-loop and condition recovery. Check an immediate test at address zero,
-an omitted edge and a duplicate edge before deleting text keys.
+**Next up** — REGION-1b. Keep a side exit after a store in the loop
+body even when the last effect only updates a register. Reuse the
+write checks that protect counter initialization.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -492,9 +492,12 @@ Report production line changes separately from tests and documentation.
   construction. Remove repeated work in call and condition recovery,
   declaration merging, simplification and type propagation. Keep operations
   that share a traversal together unless they need different ordering (§7).
-  - [ ] **REGION-1a** Share typed branch targets and use numeric successor
+  - [x] **REGION-1a** Share typed branch targets and use numeric successor
     addresses for back edges. An immediate used by a test can equal a
     block address without being a branch destination.
+  - [ ] **REGION-1b** Inspect all effects before combining exit tests.
+    Cover writeback, conditional stores, operand-only stores and unknown
+    effects. Keep ordinary register copies eligible.
 - [ ] **TYPES-1** Replace untyped instruction metadata and function contexts
   with typed facts. Consolidate type representations in `TypePropagator` (§§1, 8).
 - [ ] **AST-1** Define a single clone contract and test which fields can share
@@ -1350,3 +1353,31 @@ parity checks passed. All 83 sampled outputs matched `7d2a241`.
 All 19 decoded address probes passed, including narrow destinations
 and composed offsets. This stage removed 21 net production lines and
 added 108 test lines.
+
+### REGION-1a · Resolve the branch before classifying loop exits
+
+[Condition recovery](../src/analysis/ConditionRecovery.ts) and
+[loop recovery](../src/passes/LoopRecoveryPass.ts) now use the same
+[branch target](../src/ir/IR.ts). Honor the decoded jump, including
+zero. Only a sole literal representable as a safe integer can stand
+in for a missing jump. Collect numeric destinations once per tail,
+including decoded fallthrough edges. This supplements the candidates
+without changing the CFG used to compute dominance.
+
+One scan per loop identifies the branch back to the header, other
+exits and preceding effects. Prefer the back edge over an earlier
+break. Keep the containing block local to the scan so the public loop
+facts do not acquire a reference back to the graph.
+
+The loop facts matched `2725c6e` on 7,000 synthetic layouts with
+consistent edges. They varied branch direction, guard, exit, block
+order, calls, stores and target source. Tests also cover contradictory
+operands, missing edges, duplicate edges and unsafe literal addresses.
+A separate probe showed that a store followed by a register update in
+one instruction still let a later break join the condition. REGION-1b
+tracks the effect check.
+
+The build, 32 focused type checks, 249 unit files, runtime checks,
+60 round trips (336 executions), 232 integration specs and 11 native
+parity checks passed. All 83 sampled outputs matched `7d2a241`.
+This stage removed 147 net production lines and added 78 test lines.

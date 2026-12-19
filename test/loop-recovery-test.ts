@@ -91,9 +91,9 @@ function cjmp(
   const inst = new IRInstruction(addr, addr + 4, IROpcode.CJmp, [
     new IRConstant(jump, 64),
   ]);
-  (inst as any).condCode = condCode;
-  (inst as any).jump = jump;
-  (inst as any).fail = fail;
+  inst.condCode = condCode;
+  inst.jump = jump;
+  inst.fail = fail;
   return inst;
 }
 
@@ -106,6 +106,44 @@ function jmp(addr: number, target: number): IRInstruction {
 function addBlock(fn: IRFunction, bb: IRBasicBlock): void {
   fn.basicBlocks.set(bb.addr, bb);
   if (!fn.entryBlock) fn.entryBlock = bb;
+}
+
+{
+  const fn = new IRFunction("atZero", 0);
+  const entry = fn.createBlock(0);
+  const exit = fn.createBlock(4);
+  const other = fn.createBlock(8);
+  entry.addSuccessor(exit);
+  const branch = cjmp(entry.addr, "ne", exit.addr, other.addr);
+  branch.operands = [new IRConstant(0, 32)];
+  entry.addInstruction(branch);
+  const recover = () => new LoopRecoveryPass().analyze(fn);
+  assert("the compared zero cannot override a decoded jump", !recover().length);
+  branch.operands = [reg("predicate")];
+  branch.jump = entry.addr;
+  branch.fail = exit.addr;
+  assert(
+    "an explicit jump to zero supplies a missing back edge",
+    recover()[0]?.conditionInverted === false,
+  );
+  branch.jump = exit.addr;
+  branch.fail = entry.addr;
+  assert(
+    "a missing fallthrough back edge inverts the latch test",
+    recover()[0]?.conditionInverted === true,
+  );
+  branch.jump = undefined;
+  branch.fail = exit.addr;
+  branch.operands = [new IRConstant(0n, 64)];
+  assert(
+    "a single immediate still supplies the target",
+    recover().length === 1,
+  );
+  entry.addSuccessor(entry);
+  assert(
+    "a decoded target and a CFG successor describe one edge",
+    recover().length === 1,
+  );
 }
 
 const fn = new IRFunction("loop", 0x100);
@@ -565,7 +603,7 @@ assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
   const exitBlock = new IRBasicBlock(0x1b0);
   const initial = assign(0x180, regExpr("i"), numExpr(0));
   const entryGuard = cjmp(0x184, "ge", exitBlock.addr, bodyBlock.addr);
-  const earlyBreak = cjmp(0x190, "ge", exitBlock.addr, latchBlock.addr);
+  const earlyBreak = cjmp(0x194, "ge", exitBlock.addr, latchBlock.addr);
   const increment = assign(
     0x1a0,
     regExpr("i"),
@@ -594,6 +632,22 @@ assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
       loops[0].entryGuarded === true &&
       loops[0].extraCondInsts === undefined,
   );
+
+  preheader.instructions.pop();
+  preheader.endAddr = initial.endAddr;
+  preheader.successors.delete(exitBlock);
+  exitBlock.predecessors.delete(preheader);
+  const extraTests = () =>
+    new LoopRecoveryPass().analyze(counted)[0].extraCondInsts;
+  const extra = extraTests();
+  assert(
+    "without a guard, a pure test of the same exit joins the latch condition",
+    extra?.length === 1 && extra[0].inst === earlyBreak && extra[0].inverted,
+  );
+  bodyBlock.instructions.unshift(
+    new IRInstruction(0x190, 0x194, IROpcode.Call),
+  );
+  assert("an exit after a call stays a break", extraTests() === undefined);
 }
 
 const incompleteLoop = {

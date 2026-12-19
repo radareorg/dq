@@ -527,6 +527,17 @@ export class IRInstruction {
   }
 }
 
+/** A decoded target takes precedence over operands used by the condition.
+ * Bare branches can carry a single literal target without jump metadata. */
+export function branchTarget(inst: IRInstruction): Addr | undefined {
+  if (Number.isFinite(inst.jump)) return inst.jump;
+  if (inst.operands?.length !== 1) return;
+  const operand = inst.operands[0];
+  if (!(operand instanceof IRConstant)) return;
+  const addr = Number(operand.value);
+  if (Number.isSafeInteger(addr)) return addr;
+}
+
 // -----------------------------------------------------------------------------
 //  BASIC BLOCKS & FUNCTION
 // -----------------------------------------------------------------------------

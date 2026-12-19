@@ -8,6 +8,7 @@ import { invertCondition as invertComparison } from "../ast/Condition.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
+  branchTarget,
   ConditionalExpression,
   ConstantExpression,
   instructionHasStateBarrier,
@@ -801,24 +802,14 @@ export class ConditionRecovery {
   }
 
   branchTarget(inst: IRInstruction): number | undefined {
-    const explicit = (inst as any).jump;
-    if (typeof explicit === "number" && Number.isFinite(explicit)) {
-      return explicit;
-    }
-    const op = inst.operands?.[0];
-    if (op instanceof IRConstant) return Number(op.value);
-    return undefined;
+    return branchTarget(inst);
   }
 
   fallthroughTarget(
     inst: IRInstruction,
     next: IRInstruction | undefined,
   ): number | undefined {
-    const explicit = (inst as any).fail;
-    if (typeof explicit === "number" && Number.isFinite(explicit)) {
-      return explicit;
-    }
-    return next?.addr;
+    return Number.isFinite(inst.fail) ? inst.fail : next?.addr;
   }
 
   /** Inverts a recovered comparison; `x < C` is spelled `x > C-1`. */
