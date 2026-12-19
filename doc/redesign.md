@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LANG-2. Run Kotlin recovery as a language step before rendering.
+**Next up** — LANG-2d. Group Swift recovery around structuring and type propagation.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -734,6 +734,8 @@ Report production line changes separately from tests and documentation.
 - [ ] **LANG-2** Give language recovery explicit extension points. Extract
   Swift orchestration and runtime cleanup from generic stages and move
   Kotlin semantic recovery ahead of rendering (§§1, 7–8).
+  - [x] **LANG-2c** Prepare Kotlin slots and idioms before rendering.
+  - [ ] **LANG-2d** Group Swift passes by their pipeline dependencies.
   - [x] **LANG-2b** Reject a final transfer that changes data or contradicts the summary.
   - [x] **LANG-2a** Move the register and branch checks in `recoverSwiftEqualityThunk`
     out of IRBuilder. Preserve the [witness and alias checks](../test/swift-equality-thunk-test.ts)
@@ -2856,3 +2858,12 @@ their existing defaults and an explicit stream option still wins.
 A hook changes recompilation mid-selection. Only the next invocation
 switches modes. The build, selection, renderer, casts, Dart and C
 recompilation tests pass. The analysis changes passed all 263 unit files.
+
+### LANG-2c · Prepare Kotlin slots and idioms before rendering
+
+Reuse the existing prepareFunction hook. The engine already invokes it
+before final jump cleanup and beforeRender. Kotlin semantics now owns
+descriptor lookup interpretation, receiver and wide parameter slots and
+idiom recovery. Direct generators keep their lazy entry point. A new
+standalone preparation test, repeated rendering, Kotlin semantics, JVM
+rendering and the build pass.

@@ -1,3 +1,4 @@
+import { prepareKotlinFunction } from "../src/semantics/Kotlin.ts";
 // Focused tests for the Kotlin renderer (`pdqe.lang=kotlin`) and the idiom
 // recovery it runs: parameter names from kotlinc intrinsics, extension
 // receivers, string templates, elvis/safe calls, property accessors, and
@@ -64,6 +65,14 @@ assert(
   const ast = fn("LExample;->value()I", [], [
     new ReturnNode(range, new ConstExpr(range, 42)),
   ]);
+  const slots = prepareKotlinFunction(
+    fn("LExample;.method.wide(JI)V", ["self", "low", "high", "count"], []),
+  );
+  assert(
+    "Kotlin preparation resolves receiver and wide parameter slots before rendering",
+    slots.receiverRegister === "self" &&
+      slots.parameterRegisters.join() === "low,count",
+  );
   const renderer = new KotlinCodeGenerator();
   renderer.prepareFunction(ast);
   const prepared = JSON.stringify(ast);

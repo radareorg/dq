@@ -44,7 +44,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { BinaryOperator, FunctionType } from "../ir/IRTypes.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import { invertCondition, isBooleanOperator } from "../ast/Condition.ts";
 import { cloneAst } from "../ast/HighLevelAST.ts";
 import {
@@ -81,7 +81,7 @@ import {
 } from "../semantics/KotlinTypes.ts";
 import {
   type KotlinFunctionFacts,
-  recoverKotlinIdioms,
+  prepareKotlinFunction,
 } from "../semantics/Kotlin.ts";
 
 export type KotlinMethodResolver = JvmMethodResolver;
@@ -138,55 +138,13 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   //  Functions
   // ---------------------------------------------------------------------------
 
-  private prepared?: ReturnType<KotlinCodeGenerator["prepare"]>;
-
-  private prepare(fn: FunctionNode) {
-    const sig = fn.signature as FunctionType;
-    const rawMethod = this.methodResolver?.(fn.addrRange?.[0]) ?? fn.name;
-    const method = parseJavaMethodDescriptor(rawMethod);
-    const isStatic = hasMethodFlag(fn.name, "static");
-    const isClassInit = method?.name === "<clinit>" ||
-      /\.method\._clinit_/.test(fn.name);
-    const isConstructor = !isClassInit &&
-      (method?.name === "<init>" || hasMethodFlag(fn.name, "constructor"));
-    const machineParams = [...(sig.parameters || [])];
-    let receiverRegister: string | undefined;
-    if (method && !isStatic && !isClassInit && machineParams.length > 0) {
-      receiverRegister = machineParams.shift()!.name;
-    }
-    const parameterRegisters: string[] = [];
-    if (method) {
-      let slot = 0;
-      for (const descriptor of method.parameterDescriptors) {
-        parameterRegisters.push(machineParams[slot]?.name ?? `arg${slot}`);
-        slot += descriptor === "J" || descriptor === "D" ? 2 : 1;
-      }
-    } else {
-      for (const param of machineParams) parameterRegisters.push(param.name);
-    }
-
-    const facts = recoverKotlinIdioms(
-      fn,
-      method,
-      parameterRegisters,
-      receiverRegister,
-    );
-    return {
-      fn,
-      body: fn.body,
-      method,
-      isStatic,
-      isClassInit,
-      isConstructor,
-      machineParams,
-      receiverRegister,
-      parameterRegisters,
-      facts,
-    };
-  }
+  private prepared?: ReturnType<typeof prepareKotlinFunction>;
 
   prepareFunction(fn: FunctionNode): void {
-    this.prepared = this.prepare(fn);
+    this.prepared = prepareKotlinFunction(
+      fn,
+      this.methodResolver?.(fn.addrRange[0]),
+    );
   }
 
   generatePreamble(fn: FunctionNode): string {
