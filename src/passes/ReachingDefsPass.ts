@@ -547,7 +547,7 @@ export class ReachingDefsPass {
         this.forgetBase(dst.name, mem);
         this.invalidateRegister(dst.name, regs);
       } else if (dst instanceof IRMemoryRef && !lifted.length) {
-        this.recordStore(dst, null, mem);
+        this.recordStore(dst, null, regs, mem);
       }
     }
   }
@@ -580,7 +580,7 @@ export class ReachingDefsPass {
             this.invalidateRegister(dst.register.name, regs);
           } else this.writeRegister(dst.register, src, regs);
         } else {
-          this.recordStore(storeReference(inst, e), src, mem);
+          this.recordStore(storeReference(inst, e), src, regs, mem);
         }
       }
     }
@@ -624,14 +624,41 @@ export class ReachingDefsPass {
   private recordStore(
     ref: IRMemoryRef | undefined,
     value: IRExpression | null,
+    regs: Definitions,
     mem: Memory,
   ): void {
     if (!ref) return;
+    // The value remains in its register, but the old load is no longer
+    // a valid expression for it after a possible overwrite.
+    const stale = (expr: Definition) => {
+      if (
+        !expr || expr instanceof ConstantExpression ||
+        expr instanceof RegisterExpression
+      ) return false;
+      let changed = false;
+      const arch = this.arch;
+      walkIRExpression(expr, {
+        visitExpression(node) {
+          if (!(node instanceof MemoryExpression)) return;
+          const read = node.memref;
+          // A shared base with a dynamic index is also a possible overwrite.
+          // Reads through other pointers still need an alias check at use.
+          if (
+            (read.base === ref.base ||
+              arch.sameRegister(read.base?.name, ref.base?.name)) &&
+            mayAlias(read, ref, arch)
+          ) changed = true;
+        },
+      });
+      return changed;
+    };
+    invalidateIf(regs, stale);
+    invalidateIf(mem, stale);
     const target = this.memorySlot(ref);
     for (const slot of mem.keys()) {
       if (slot !== target && mayAlias(slot, ref, this.arch)) mem.delete(slot);
     }
-    if (target) mem.set(target, value);
+    if (target) mem.set(target, stale(value) ? null : value);
   }
 
   private operandAssignments(inst: IRInstruction): IRExpression[] {

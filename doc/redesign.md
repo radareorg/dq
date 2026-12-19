@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — FLOW-1b. Exercise saved loads across a partial overwrite on one edge.
+**Next up** — TYPES-1. Use the existing pointer builder for address-of and handle untyped wide literals.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -285,7 +285,7 @@ Two incorrect merges were reproduced.
 Reversing predecessor order changed which value survived.
 
 [IR-1](#ir-1--structural-value-equality) introduced structural comparison
-for these joins. FLOW-1 tracks the move to versioned values and memory.
+for these joins. FLOW-1 records when versions would add precision.
 
 ### Unify memory identity
 
@@ -626,11 +626,11 @@ evidence required to retire it.
   escaping unconditionally. Preserve copies of registers the loop leaves
   untouched. Check the different paths to the return in PACKET-2c.
 
-- [ ] **FLOW-1** Identify joins, loops or calls where reaching definitions
+- [x] **FLOW-1** Identify joins, loops or calls where reaching definitions
   lose a needed distinction. Evaluate SSA or memory versions against those
   examples before committing to another representation (§§5–6).
   - [x] **FLOW-1a** Test guarded and unconditional packet writes reaching a join in either order.
-  - [ ] **FLOW-1b** Test whether an old memory read can be replayed after an overlapping store.
+  - [x] **FLOW-1b** Test whether an old memory read can be replayed after an overlapping store.
 - [ ] **FLOW-2** Share liveness and observable-effect rules across
   `DeadCodeElimPass`, `PrologueEpilogueFilter` and `AstFixup` (§7).
   - [x] **FLOW-2a** Keep the wider definition live across a partial constant write.
@@ -1092,7 +1092,7 @@ Two different pointers can reach the same memory, including the frame.
 [Memory lifting](../src/passes/MemoryLiftingPass.ts) uses numeric offsets
 to find candidates, invalidates possible aliases and keeps disjoint stores.
 It still forwards only fixed stack locations. Structural IR comparisons
-share the address and register-read tests. FLOW-1 tracks memory versions.
+share the address and register-read tests. FLOW-1 evaluates memory versions.
 
 [Storage tests](../test/storage-test.ts) check symmetry, shifted registers,
 indexed addresses, masks and wraparound. [Lifting tests](../test/memory-lifting-test.ts)
@@ -2925,3 +2925,18 @@ each effect in order fixes both slot orders and removes the separate
 nonlinear and conditional kill walks. SSA would inherit the same faulty
 transfer. Reaching definitions, entry restoration, packet, SIMT, call
 join and syscall tests and the build pass.
+
+### FLOW-1b · Evaluate memory versions on a diamond
+
+A load saved in a register, and arithmetic derived from it, survived a
+partial store to its bytes on one predecessor. Invalidate those expressions
+for a possible overwrite through the same base. Adjacent reads survive.
+Dropping all possibly aliased producers lost equivalent absolute loads at
+a join after unrelated stack spills. Different pointers still require a
+separate alias check before replay. All 263 unit files and the build pass.
+
+Keep the fixed-point pass. Packet joins, loop backedges and post-call
+entry restoration need correct transfers and input identity. A phi node
+would still need those proofs. Revisit memory versions when a consumer
+can reuse a saved value across a possible alias and prove what memory it
+read. Preserve the distinction between a producer and a replayable load.

@@ -1104,3 +1104,42 @@ for (const guardFirst of [true, false]) {
     facts.get("x2") === null,
   );
 }
+
+// A snapshot can replay the expression for a saved load only while its
+// bytes are unchanged on every path from the producer.
+for (const offset of [4, 8]) {
+  const fn = new IRFunction("saved_load", 0xa000);
+  const entry = fn.createBlock(fn.addr);
+  const update = fn.createBlock(0xa010);
+  const join = fn.createBlock(0xa020);
+  entry.addSuccessor(update);
+  entry.addSuccessor(join);
+  update.addSuccessor(join);
+  const word = (at: number, bits: number) =>
+    new MemoryExpression(
+      new IRMemoryRef(new IRRegister("sp", 64), at, undefined, 1, bits),
+    );
+  entry.instructions.push(
+    write(entry.addr, "x1", word(0, 64)),
+    write(entry.addr + 4, "x2", add("x1", 1)),
+  );
+  update.instructions.push(
+    new IRInstruction(
+      update.addr,
+      update.addr + 4,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(word(offset, 32), constant(3, 32)),
+    ),
+  );
+  join.instructions.push(
+    new IRInstruction(join.addr, join.addr + 4, IROpcode.Ret),
+  );
+  const result = new ReachingDefsPass(nativeArch).analyze(fn).get(join.addr)!;
+  for (const name of ["x1", "x2"]) {
+    assert(
+      "saved load agrees only across disjoint writes " + name + " " + offset,
+      Boolean(result.regs.get(name)) === (offset === 8),
+    );
+  }
+}
