@@ -85,3 +85,44 @@ if (
   throw Error("missing or malformed prototypes do not prove an arity");
 }
 console.log("PASS address-only and malformed callable signatures");
+
+const typed = new Radare2Client(
+  new MetadataContext({
+    fload: () => "",
+    cmd(command) {
+      if (command === "tfj") {
+        return JSON.stringify({
+          types: [
+            {
+              name: "stored",
+              ret: "char *",
+              ret_reg: "result",
+              args: [{ name: "in", type: "char *", loc: "input" }],
+            },
+            { name: "invalid", args: [null] },
+          ],
+        });
+      }
+      if (command === "afcfj guessed") {
+        return JSON.stringify([{
+          return: "int",
+          args: [{ cc: "input", type: "int" }],
+        }]);
+      }
+      return "[]";
+    },
+  }),
+);
+const stored = typed.getFunctionType("sym.imp.stored");
+if (
+  stored?.ret !== "char *" || stored.ret_reg !== "result" ||
+  stored.args?.[0]?.loc !== "input" || stored.reflowInferredSignature
+) throw Error("stored locations lost");
+if (typed.getFunctionType("invalid")) {
+  throw Error("malformed type entered cache");
+}
+const guessed = typed.getFunctionType("guessed");
+if (!guessed?.reflowInferredSignature || guessed.args?.[0].cc !== "input") {
+  throw Error("inferred prototype lost its origin or location");
+}
+console.log("PASS typed prototype cache and inferred fallback");

@@ -143,9 +143,9 @@ class MetadataCache {
   flagCache = new Map<number, any>();
   swiftSelfRegister?: string;
   comments?: { addr: number; comment: string }[];
-  functionTypes: any;
-  functionTypeMap?: Map<string, any>;
-  namedFunctionTypes = new Map<string, any>();
+  functionTypes: unknown;
+  functionTypeMap?: Map<string, AnalyzedSignature>;
+  namedFunctionTypes = new Map<string, AnalyzedSignature | null>();
   staleFunctionTypes = new Set<string>();
   typeAliases?: Map<string, string>;
   typeStore?: string;

@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — TYPES-1e. Validate stored prototypes at the radare2 boundary.
+**Next up** — TYPES-1d. Make operator mapping explicit and remove raw host commands from ExprMapper.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -696,7 +696,7 @@ Report production line changes separately from tests and documentation.
     have no AST equivalent. Handle those at the lifting boundary before
     removing the two operator casts in `ExprMapper`. Keep unrecognized
     operations visible.
-  - [ ] **TYPES-1e** Type the stored `tfj` prototype and `getFunctionType`.
+  - [x] **TYPES-1e** Type the stored `tfj` prototype and `getFunctionType`.
     Keep the distinction between declared and inferred types, argument
     locations and source types when converting to a callable signature.
   - [x] **TYPES-1f** Retire the remaining 12 explicit `any` uses in
@@ -2791,3 +2791,11 @@ survives cloning, Dalvik lowering and Kotlin recovery. Keep the exposed
 CIL allocation or result spelling on CallExpr for hooks. InstructionMapper
 and JvmCodeGenerator now have zero explicit `any` uses. JVM, Dalvik,
 Kotlin rendering and nullability, C# and the build pass.
+
+### TYPES-1e · Validate stored signatures once
+
+Use AnalyzedSignature in both named and full prototype caches. Leave
+unparsed host JSON unknown. Reject malformed argument lists and preserve
+`loc`, `cc`, return storage, source type and inferred origin. M68k checks
+register locations before consuming them. The build, stored declarations,
+metadata invalidation, M68k, native, Rust and call mapping tests pass.

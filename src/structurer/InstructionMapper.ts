@@ -36,7 +36,10 @@ import {
   walkIRExpression,
 } from "../ir/IR.ts";
 import { TypeInfo } from "../ir/IR.ts";
-import { Radare2Interface } from "../r2/RadareInterface.ts";
+import {
+  type AnalyzedSignature,
+  Radare2Interface,
+} from "../r2/RadareInterface.ts";
 import {
   AddrRange,
   ArrayAccessExpr,
@@ -2863,9 +2866,10 @@ export class InstructionMapper {
         return;
       }
 
-      const ftype = callNode.functionSummary?.allocationWrapper
-        ? allocationSignature
-        : this.ctx.r2?.getFunctionType?.(fnName);
+      const ftype: AnalyzedSignature | null | undefined =
+        callNode.functionSummary?.allocationWrapper
+          ? allocationSignature
+          : this.ctx.r2?.getFunctionType?.(fnName);
       if (!ftype || typeof ftype !== "object") return;
       const isObjCMessage = isObjectiveCMessageSend(fnName);
 
@@ -2876,7 +2880,9 @@ export class InstructionMapper {
 
       if (Array.isArray(ftype.args) && args?.length > 0) {
         for (let k = 0; k < Math.min(args.length, ftype.args.length); k++) {
-          const at = this.parseCType(ftype.args[k].type);
+          const type = ftype.args[k].type;
+          if (typeof type !== "string") continue;
+          const at = this.parseCType(type);
           const aexpr = args[k];
           if (aexpr?.kind === AstKind.VarRef || aexpr?.kind === AstKind.Const) {
             aexpr.typeInfo = at;
@@ -2890,7 +2896,7 @@ export class InstructionMapper {
         const variadic = callNode.functionSummary?.variadic ||
           ftype.args.some(isVariadicParameter);
         if (
-          !isObjCMessage && !variadic && !ftype.reflowInferredSignature &&
+          !isObjCMessage && !variadic &&
           ftype.args.length > 0 &&
           callNode.args.length > ftype.args.length
         ) {

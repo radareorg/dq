@@ -309,8 +309,12 @@ function libraryCall(
   inst.callTarget = match[1];
   const type = r2.getFunctionType?.(match[1]);
   if (!Array.isArray(type?.args)) return;
-  const registers = type.args.map((arg: { loc?: string }) => arg.loc);
-  if (registers.every((name: string) => /^[ad][0-7]$/.test(name))) {
+  const registers = type.args.map((arg) => arg.loc);
+  if (
+    registers.every((name): name is string =>
+      typeof name === "string" && /^[ad][0-7]$/.test(name)
+    )
+  ) {
     inst.explicitCallArgRegisters = registers;
     inst.callStorage = {
       argumentRegisters: registers,

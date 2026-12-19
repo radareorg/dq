@@ -65,6 +65,10 @@ export interface AnalyzedBlockInfo {
 
 /** Function signatures from afsj or afcfj with language-specific facts. */
 export interface AnalyzedSignature {
+  ret_reg?: string;
+  noreturn?: boolean;
+  reflowInferredSignature?: boolean;
+  returnType?: string;
   name?: string;
   ret?: string | null;
   return?: string | null;
@@ -84,6 +88,7 @@ export interface AnalyzedSignature {
 }
 
 export interface SignatureArgument {
+  loc?: unknown;
   name?: string;
   cc?: string;
   type?: unknown;
@@ -646,11 +651,11 @@ export interface Radare2Interface {
   /**
    * Fetch function type metadata via 'tfj' (JSON) or raw C via 'tfc'.
    */
-  getFunctionTypesJson(): any;
+  getFunctionTypesJson(): unknown;
   getFunctionTypesC(): string;
 
   /** Lookup a function type by name (using loaded tfj). */
-  getFunctionType?(name: string | number): any;
+  getFunctionType?(name: string | number): AnalyzedSignature | null | undefined;
 
   /** Exact imported typedef declaration; unavailable metadata stays unknown. */
   getTypeAlias?(name: string): string | undefined;

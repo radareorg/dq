@@ -236,8 +236,8 @@ function isCPlusPlusSymbol(symbol: any): boolean {
 
 /** Reject malformed argument lists as a whole. Dropping a bad slot would
  * shift the following parameters or turn missing evidence into zero arity. */
-function callableSignature(value: unknown): AnalyzedSignature | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+function isSignature(value: unknown): value is AnalyzedSignature {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const args = "args" in value ? value.args : undefined;
   if (
     args !== undefined && (!Array.isArray(args) ||
@@ -246,12 +246,20 @@ function callableSignature(value: unknown): AnalyzedSignature | null {
         (!("name" in arg) || typeof arg.name === "string") &&
         (!("cc" in arg) || typeof arg.cc === "string")
       ))
-  ) return null;
-  const ret = ("return" in value ? value.return : undefined) ??
-    ("ret" in value ? value.ret : undefined);
-  if (ret != null && typeof ret !== "string") return null;
-  if ("name" in value && typeof value.name !== "string") return null;
-  return { ...value, args, return: ret };
+  ) return false;
+  return (!("return" in value) || value.return == null ||
+    typeof value.return === "string") &&
+    (!("ret" in value) || value.ret == null || typeof value.ret === "string") &&
+    (!("returnType" in value) || typeof value.returnType === "string") &&
+    (!("name" in value) || typeof value.name === "string") &&
+    (!("ret_reg" in value) || typeof value.ret_reg === "string") &&
+    (!("noreturn" in value) || typeof value.noreturn === "boolean") &&
+    (!("argc" in value) || typeof value.argc === "number");
+}
+
+function callableSignature(value: unknown): AnalyzedSignature | null {
+  if (!isSignature(value)) return null;
+  return { ...value, return: value.return ?? value.ret };
 }
 
 /** A Swift mangled symbol name (`$s`, `$S` or the older `_T0` prefix). */
@@ -1715,13 +1723,13 @@ export class Radare2Client implements Radare2Interface {
         ? this.getFunctionType(target?.name ?? summary.name)
         : this.getFunctionSignature(target.address);
       const ret = prototype?.ret ?? prototype?.return;
-      if (typeof ret === "string" && Array.isArray(prototype.args)) {
+      if (typeof ret === "string" && Array.isArray(prototype?.args)) {
         const cc = this.getCallConventionRegs(addr);
         result = {
           ...result,
           ret,
           argc: prototype.args.length,
-          args: prototype.args.map((arg: any, i: number) => ({
+          args: prototype.args.map((arg, i) => ({
             ...arg,
             cc: arg.cc ?? cc?.args[i],
           })),
@@ -4153,35 +4161,23 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Fetch function type metadata via 'tfj' (JSON). */
-  getFunctionTypesJson(): any {
+  getFunctionTypesJson(): unknown {
     if (this.cache.functionTypes) return this.cache.functionTypes;
     this.log.info("Fetching function types: tfj");
-    const out = this.cmdJson("tfj");
-    let res: any = null;
-    if (!out) res = null;
-    else if (Array.isArray(out)) res = out;
-    else if (out.types) res = out.types;
-    else res = out;
-    this.cache.functionTypes = res;
-    // build lookup map by name for convenience
-    try {
-      const m = new Map<string, any>();
-      if (res) {
-        if (Array.isArray(res)) {
-          for (const t of res) if (t && t.name) m.set(String(t.name), t);
-        } else if (typeof res === "object") {
-          for (const k of Object.keys(res)) {
-            const t = res[k];
-            if (t && t.name) m.set(String(t.name), t);
-          }
-        }
+    const out: unknown = this.cmdJson("tfj");
+    const rows = out && typeof out === "object" && "types" in out
+      ? out.types
+      : out;
+    const types = new Map<string, AnalyzedSignature>();
+    if (rows && typeof rows === "object") {
+      for (const row of Object.values(rows)) {
+        if (isSignature(row) && row.name) types.set(row.name, row);
       }
-      this.cache.functionTypeMap = m;
-      this.cache.staleFunctionTypes.clear();
-    } catch (e) {
-      this.log.debug("suppressed: " + e);
     }
-    return res;
+    this.cache.functionTypes = rows;
+    this.cache.functionTypeMap = types;
+    this.cache.staleFunctionTypes.clear();
+    return rows;
   }
 
   /** Fetch C declarations for function types via 'tfc'. */
@@ -4204,7 +4200,9 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Resolve r2's existing DWARF address link without guessing its sanitized key. */
-  private addressLinkedFunctionType(addr: number): any {
+  private addressLinkedFunctionType(
+    addr: number,
+  ): AnalyzedSignature | null | undefined {
     if (!Number.isSafeInteger(addr) || addr < 0) return undefined;
     this.cache.functionTypeLinks ??= functionTypeLinksFromStore(
       this.typeStore(),
@@ -4268,7 +4266,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Lookup a function type by name (using loaded tfj). */
-  getFunctionType(name: string | number): any {
+  getFunctionType(name: string | number): AnalyzedSignature | null | undefined {
     if (typeof name === "string") {
       const go = this.cache.goFunctions?.size
         ? goRuntimePrototype(name)
@@ -4315,7 +4313,9 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** tfj prototype when present, else the afcfj calling-convention view. */
-  private resolveFunctionType(name: string): any {
+  private resolveFunctionType(
+    name: string,
+  ): AnalyzedSignature | null | undefined {
     const fromTypes = this.lookupFunctionTypeByName(name);
     if (fromTypes) return fromTypes;
     const callable = this.getCallableSignature(name);
@@ -4336,7 +4336,9 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Exact-name prototype lookup after normalizing symbol prefixes. */
-  private lookupFunctionTypeByName(name: string): any {
+  private lookupFunctionTypeByName(
+    name: string,
+  ): AnalyzedSignature | null | undefined {
     const exact = this.exactFunctionType(name);
     if (exact) return exact;
     const stripped = name.replace(/^sym\.imp\./, "").replace(/^sym\./, "");
@@ -4350,13 +4352,17 @@ export class Radare2Client implements Radare2Interface {
       : this.exactFunctionType(unprefixed) ?? null;
   }
 
-  private exactFunctionType(name: string): any {
+  private exactFunctionType(
+    name: string,
+  ): AnalyzedSignature | null | undefined {
     const native = this.context.pipe.analysis;
     if (native && !this.cache.functionTypeMap) {
       const types = this.cache.namedFunctionTypes;
       if (types.has(name)) return types.get(name);
-      const prototype = native.functionType(name);
-      if (prototype !== undefined) {
+      const prototype: unknown = native.functionType(name);
+      if (
+        prototype === null || isSignature(prototype) && prototype.name === name
+      ) {
         types.set(name, prototype);
         return prototype;
       }
