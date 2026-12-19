@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LANG-2e. Share runtime cleanup between Swift and Objective-C semantics.
+**Next up** — FLOW-1. Compare concrete join and loop failures against the existing reaching definitions.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -731,11 +731,12 @@ Report production line changes separately from tests and documentation.
     one recovery run each. Test a second invocation after an IR edit.
   - [x] **LANG-1d** Switch output languages on the same IR. Keep the
     previous invocation's stack facts out of hooks and later passes.
-- [ ] **LANG-2** Give language recovery explicit extension points. Extract
+- [x] **LANG-2** Give language recovery explicit extension points. Extract
   Swift orchestration and runtime cleanup from generic stages and move
   Kotlin semantic recovery ahead of rendering (§§1, 7–8).
   - [x] **LANG-2c** Prepare Kotlin slots and idioms before rendering.
   - [x] **LANG-2d** Group Swift passes by their pipeline dependencies.
+  - [x] **LANG-2e** Move shared Swift and Objective-C cleanup to semantics and retain observable inputs.
   - [x] **LANG-2b** Reject a final transfer that changes data or contradicts the summary.
   - [x] **LANG-2a** Move the register and branch checks in `recoverSwiftEqualityThunk`
     out of IRBuilder. Preserve the [witness and alias checks](../test/swift-equality-thunk-test.ts)
@@ -2876,3 +2877,12 @@ flow after typing. Swift owns the result-register and continuation rules.
 The engine keeps the same hook and diagnostic order. Removed three return
 type casts. Eleven focused tests, the build and all 14 Swift integrations
 pass.
+
+### LANG-2e · Keep observable runtime arguments
+
+Swift and Objective-C cleanup runs after call and return recovery.
+The frame filter no longer classifies language runtimes. Receiver calls,
+multiple effects and hardware reads stay visible. A sole call argument
+remains evaluated once. Custom frames still bypass cleanup. Prologue,
+hardware, frame, Swift state tests and the build pass. LANG-2 uses the
+existing engine stages without adding a language registry.

@@ -45,14 +45,7 @@ import { BinaryOperator } from "../ir/IRTypes.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
-import { isObjectiveCARCNoiseCall } from "../semantics/ObjectiveCRuntime.ts";
-import { isSwiftRuntimeNoiseCall } from "../semantics/SwiftRuntime.ts";
 import { stripR2SymbolPrefix } from "../utils/SymbolName.ts";
-
-const RUNTIME_NOISE_CLASSIFIERS = [
-  isSwiftRuntimeNoiseCall,
-  isObjectiveCARCNoiseCall,
-] as const;
 
 interface StatementPaths {
   edges: Map<AstNode, (AstNode | undefined)[]>;
@@ -338,36 +331,6 @@ export class PrologueEpilogueFilter {
               : (n as AssignmentNode).value,
           )
         ) list.splice(i, 1);
-      }
-    });
-  }
-
-  /**
-   * Remove standalone reference-counting and exclusivity runtime calls
-   * (Swift ARC, ObjC retain/release): memory management the source never
-   * spelled. Skipped when pdqe.elide.arc=false.
-   */
-  removeRuntimeNoiseCalls(stmts: AstNode[]): void {
-    if (this.preserveMachineState) return;
-    forEachStatementList(stmts, (list) => {
-      for (let i = list.length - 1; i >= 0; i--) {
-        const stmt = list[i];
-        if (stmt.kind !== AstKind.ExprStmt) continue;
-        const expr = (stmt as ExprStmtNode).expr as CallExpr;
-        if (!expr || expr.kind !== AstKind.Call) continue;
-        if (expr.callee) continue;
-        const name = String(expr.func || "");
-        if (RUNTIME_NOISE_CLASSIFIERS.some((classify) => classify(name))) {
-          // The runtime call is noise, but a call producing its operand is
-          // not: keep it as the statement that defines the result register.
-          const producers = expr.args.filter((arg) =>
-            someAst(arg, (node) => node instanceof CallExpr)
-          );
-          if (producers.length === 0) list.splice(i, 1);
-          else if (producers.length === 1 && producers[0] instanceof CallExpr) {
-            list[i] = new ExprStmtNode(stmt.addrRange, producers[0]);
-          }
-        }
       }
     });
   }

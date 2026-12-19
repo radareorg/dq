@@ -1,3 +1,4 @@
+import { removeRuntimeNoiseCalls } from "../src/semantics/RuntimeCalls.ts";
 // test/prologue-filter-test.ts
 // Focused tests for semantic statement reduction.
 
@@ -784,7 +785,7 @@ const filter = new PrologueEpilogueFilter();
     effectfulAssignment,
     new ReturnNode(r, ref("x8")),
   ];
-  cleanup.removeRuntimeNoiseCalls(runtimeStatements);
+  removeRuntimeNoiseCalls(runtimeStatements);
   assert(
     "runtime cleanup preserves profiling mentions with values or effects",
     runtimeStatements.length === 4,
@@ -851,7 +852,7 @@ const filter = new PrologueEpilogueFilter();
     objcConsumed,
     unrelated,
   ];
-  filter.removeRuntimeNoiseCalls(statements);
+  removeRuntimeNoiseCalls(statements);
   assert(
     "elides standalone Swift and Objective-C runtime noise",
     !statements.includes(swiftStandalone) &&
@@ -878,7 +879,7 @@ const filter = new PrologueEpilogueFilter();
       ]),
     ),
   ];
-  filter.removeRuntimeNoiseCalls(statements);
+  removeRuntimeNoiseCalls(statements);
   assert(
     "runtime noise elision keeps the call producing its operand",
     statements.length === 1 && statements[0] instanceof ExprStmtNode &&
@@ -2129,7 +2130,7 @@ const flag = (name: string, v: number) =>
 
   // Correct order (as the Structurer runs it): elide noise, then fold.
   const fixed = scenario();
-  orderFilter.removeRuntimeNoiseCalls(fixed);
+  removeRuntimeNoiseCalls(fixed);
   orderFilter.foldCallResultsIntoAssignments(fixed);
   assert(
     "noise call is elided when noise removal runs before result folding",
@@ -2140,7 +2141,7 @@ const flag = (name: string, v: number) =>
   // so removal can no longer reach it. This documents why the order matters.
   const wrong = scenario();
   orderFilter.foldCallResultsIntoAssignments(wrong);
-  orderFilter.removeRuntimeNoiseCalls(wrong);
+  removeRuntimeNoiseCalls(wrong);
   assert(
     "folding before noise removal strands the noise call (hazard)",
     wrong.some((s) => containsCallTo(s, NOISE)),
@@ -2197,7 +2198,7 @@ const flag = (name: string, v: number) =>
   const callback = new CallExpr([0, 1], "sym.imp.swift_release", []);
   callback.callee = new VarRefExpr([0, 1], "callback");
   const stmts = [new ExprStmtNode([0, 1], callback)];
-  filter.removeRuntimeNoiseCalls(stmts);
+  removeRuntimeNoiseCalls(stmts);
   assert(
     "expression callees are not runtime calls merely because of their raw name",
     stmts.length === 1,
@@ -2848,4 +2849,16 @@ const flag = (name: string, v: number) =>
       guardedLoad[1] instanceof IfNode &&
       guardedLoad[1].condition.toString() === "(x0 != 0)",
   );
+}
+
+{
+  const read = new MemExpr([0, 1], new ConstExpr([0, 1], 16));
+  read.hardwareRegister = { name: "STATUS", address: 16, bits: 32, fields: [] };
+  const stmt = new ExprStmtNode(
+    [0, 1],
+    new CallExpr([0, 1], "swift_release", [read]),
+  );
+  const body: AstNode[] = [stmt];
+  removeRuntimeNoiseCalls(body);
+  assert("runtime cleanup preserves a hardware read", body[0] === stmt);
 }

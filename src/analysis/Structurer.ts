@@ -1,3 +1,4 @@
+import { removeRuntimeNoiseCalls } from "../semantics/RuntimeCalls.ts";
 import { resolveSwiftStateSetters } from "../semantics/SwiftState.ts";
 import { isInlineSyscall } from "../arch/Syscalls.ts";
 // src/analysis/Structurer.ts
@@ -1135,8 +1136,8 @@ export class Structurer {
     }
     // Runtime noise is a display choice. Keep the calls through all CFG,
     // branch, loop and return recovery, including calls inside guarded arms.
-    if (this.settings.elideArc) {
-      this.prologueFilter.removeRuntimeNoiseCalls(reduced);
+    if (!customFrame && this.settings.elideArc) {
+      removeRuntimeNoiseCalls(reduced);
     }
     fnNode.body.statements = reduced;
     if (bufferNames?.size) nameInputBuffers(fnNode, bufferNames);
