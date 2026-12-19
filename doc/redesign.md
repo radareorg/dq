@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — STORAGE-2. Reuse lifted frame facts and retire printed memory keys.
+**Next up** — VALUE-2a. Verify sampled literals against actual stack effects.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -511,8 +511,8 @@ Report production line changes separately from tests and documentation.
     - [x] **LIFT-1d.2** Share parameter types and arity across register,
       stack and snapshot recovery, including a failed lookup. Preserve
       the address on a display-name fallback. Check variadic tails.
-- [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
-  - [ ] Compare the late `getFunctionVars` query in `Structurer` with
+- [x] **STORAGE-2** Retire remaining text keys for memory (§6).
+  - [x] **STORAGE-2f** Compare the late `getFunctionVars` query in `Structurer` with
     `IRFunction.localVarFacts` for frame-object addresses. Check functions
     with no stack facts before dropping the second lookup.
   - [x] **STORAGE-2a** Match initializers to loop updates by storage.
@@ -528,9 +528,9 @@ Report production line changes separately from tests and documentation.
   - [x] **STORAGE-2e** Use the same typed operation and amount for loop
     steps and fixed offsets. Preserve the full source of cross-register
     updates and test zero, wide constants and reversed operands.
-  - [ ] Replace `TypePropagator.memoryKey`'s printed AST with stable address
+  - [x] **STORAGE-2h** Replace `TypePropagator.memoryKey`'s printed AST with stable address
     facts. Obtain frame roles from the register profile.
-  - [ ] Separate local names from access widths in `StackSlotNameMap`.
+  - [x] **STORAGE-2g** Separate local names from access widths in `StackSlotNameMap`.
     A narrow access can name part of a larger local.
 - [ ] **VALUE-1** Start with a duplicated scan from VALUE-2. Reuse reaching
   definitions, storage relations and the CFG directly. Extract only the
@@ -2722,3 +2722,11 @@ recovery already indexed each candidate store. Remove the second slot
 scan, unused string search, printed keys and redundant fact wrapper.
 The typed variable API also exposed a missing register check in Swift.
 The build, stack, function facts, ternary and callsite tests passed.
+
+### STORAGE-2h · Keep address identity independent of rendering
+
+Share fixed base and offset identities with stack naming. Type flow uses
+the profile frame role and byte offsets. Reject mismatched load widths
+and invalidate facts on overlapping stores. The build, flow and
+[type tests](../test/type-propagator-test.ts) passed, including a frame
+with a renamed base, commuted addition and a throwing printer.

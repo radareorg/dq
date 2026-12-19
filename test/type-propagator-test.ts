@@ -1299,3 +1299,83 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     fn.signature.returnType.name === "char *",
   );
 }
+
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "BP", reg: "anchor" }],
+    reg_info: [{ name: "anchor", offset: 0, size: 64 }, {
+      name: "rbp",
+      offset: 64,
+      size: 64,
+    }],
+  });
+  const ptr = typeInfoFromCType("char *")!;
+  function read(base: string, write?: number, bits?: number) {
+    const r: [number, number] = [0, 4];
+    const addr = (offset: number) =>
+      new BinaryExpr(
+        r,
+        BinaryOperator.Add,
+        new VarRefExpr(r, base),
+        new ConstExpr(r, offset),
+      );
+    const dst = new MemExpr(r, addr(8), ptr);
+    dst.toString = () => {
+      throw Error("printed memory identity");
+    };
+    const load = new MemExpr(
+      r,
+      new BinaryExpr(
+        r,
+        BinaryOperator.Add,
+        new ConstExpr(r, 8),
+        new VarRefExpr(r, base),
+      ),
+      bits ? TypeInfo.integer(bits) : undefined,
+    );
+    const fn = new FunctionNode(
+      r,
+      "load",
+      {
+        kind: TypeKind.Function,
+        name: "load",
+        returnType: int32,
+        parameters: [],
+      },
+      new BlockNode(r, [
+        new AssignmentNode(r, dst, new VarRefExpr(r, "p", ptr)),
+        ...(write === undefined ? [] : [
+          new AssignmentNode(
+            r,
+            new MemExpr(r, addr(write), int32),
+            new ConstExpr(r, 4),
+          ),
+        ]),
+        new ReturnNode(r, load),
+      ]),
+    );
+    new TypePropagator({ arch }).propagate(fn);
+    return load.typeInfo?.name;
+  }
+  assert(
+    "frame role and numeric offset identify a load across commuted addition",
+    read("anchor") === "char *",
+  );
+  assert(
+    "disjoint stores preserve the pointer",
+    read("anchor", 16) === "char *",
+  );
+  assert(
+    "partial overwrites invalidate the pointer",
+    read("anchor", 12) !== "char *",
+  );
+  assert(
+    "a smaller access cannot recover the pointer",
+    read("anchor", undefined, 8) !== "char *",
+  );
+  assert(
+    "the old frame spelling alone is not a role",
+    read("rbp") !== "char *",
+  );
+}

@@ -1,3 +1,5 @@
+import { type FixedAddress, FixedAddresses } from "../ir/Storage.ts";
+import { constantByteAddress } from "../semantics/MemoryAddress.ts";
 // src/analysis/TypePropagator.ts
 // -----------------------------------------------------------------------------
 // Performs type inference/propagation on the high-level AST.
@@ -103,7 +105,7 @@ interface ResolvedCallType {
 
 interface TypeFacts {
   valueFacts: Map<string, FlowValue>;
-  memoryFacts: Map<string, MemoryValue>;
+  memoryFacts: Map<FixedAddress, MemoryValue>;
   constantFacts: Map<string, number>;
 }
 
@@ -147,7 +149,8 @@ export class TypePropagator {
   private varConstants = new Map<string, number>();
   private variableConstraints = new Map<string, Map<string, TypeMetadata>>();
   private currentValueFacts = new Map<string, FlowValue>();
-  private currentMemoryFacts = new Map<string, MemoryValue>();
+  private addresses = new FixedAddresses();
+  private currentMemoryFacts = new Map<FixedAddress, MemoryValue>();
   private labelSeedFacts = new Map<string, TypeFacts>();
   private nextLabelFacts = new Map<string, TypeFacts[]>();
   private originalMemoryTypes = new WeakMap<
@@ -175,6 +178,7 @@ export class TypePropagator {
     this.currentMemoryFacts.clear();
     this.labelSeedFacts.clear();
     this.nextLabelFacts.clear();
+    this.addresses = new FixedAddresses();
     this.originalMemoryTypes = new WeakMap();
 
     // Initialize variable types from signature
@@ -810,7 +814,7 @@ export class TypePropagator {
     block: BlockNode,
     incoming: TypeFacts = {
       valueFacts: new Map<string, FlowValue>(),
-      memoryFacts: new Map<string, MemoryValue>(),
+      memoryFacts: new Map<FixedAddress, MemoryValue>(),
       constantFacts: new Map<string, number>(),
     },
     initiallyReachable = true,
@@ -1075,7 +1079,22 @@ export class TypePropagator {
       if (node.target instanceof MemExpr && src) {
         const key = this.memoryKey(node.target);
         if (key) {
-          if (this.constantValue(node.value) === 0) {
+          const bits = this.memoryValueType(node.target)?.size ?? src.size;
+          for (const [other, value] of this.currentMemoryFacts) {
+            if (other === key || other.base !== key.base) continue;
+            const distance = other.offset - key.offset;
+            const width = distance > 0
+              ? bits
+              : value === NULL_POINTER_FACT
+              ? this.pointerBits()
+              : value?.size;
+            if (!width || Math.abs(distance) * 8 < width) {
+              this.currentMemoryFacts.delete(other);
+            }
+          }
+          if (bits && src.size && bits !== src.size) {
+            this.currentMemoryFacts.delete(key);
+          } else if (this.constantValue(node.value) === 0) {
             const previous = this.currentMemoryFacts.get(key);
             this.currentMemoryFacts.set(
               key,
@@ -1228,8 +1247,12 @@ export class TypePropagator {
       const pointerType = this.inferExpr(expr.expr);
       const key = this.memoryKey(expr);
       const fact = key ? this.currentMemoryFacts.get(key) : undefined;
-      const pointee = (fact === NULL_POINTER_FACT ? undefined : fact) ||
-        this.memoryValueType(expr) ||
+      const original = this.memoryValueType(expr);
+      const pointee = (fact === NULL_POINTER_FACT ||
+          original?.size && fact?.size && original.size !== fact.size
+        ? undefined
+        : fact) ||
+        original ||
         (this.isTypeInfoPointer(pointerType)
           ? pointerType.underlyingType
           : pointerType?.kind === TypeKind.Pointer
@@ -1671,10 +1694,10 @@ export class TypePropagator {
   }
 
   private mergeMemoryFacts(
-    states: readonly Map<string, MemoryValue>[],
-  ): Map<string, MemoryValue> {
+    states: readonly Map<FixedAddress, MemoryValue>[],
+  ): Map<FixedAddress, MemoryValue> {
     if (states.length === 0) return new Map();
-    const merged = new Map<string, MemoryValue>();
+    const merged = new Map<FixedAddress, MemoryValue>();
     for (const [key, first] of states[0]) {
       if (!states.every((state) => state.has(key))) continue;
       const candidates = states.map((state) => state.get(key));
@@ -1739,9 +1762,9 @@ export class TypePropagator {
       this.valueMapsEqual(left.constantFacts, right.constantFacts);
   }
 
-  private valueMapsEqual(
-    left: ReadonlyMap<string, MemoryValue | number>,
-    right: ReadonlyMap<string, MemoryValue | number>,
+  private valueMapsEqual<K>(
+    left: ReadonlyMap<K, MemoryValue | number>,
+    right: ReadonlyMap<K, MemoryValue | number>,
   ): boolean {
     if (left.size !== right.size) return false;
     for (const [key, value] of left) {
@@ -1766,26 +1789,28 @@ export class TypePropagator {
     return true;
   }
 
-  /**
-   * Cache memory value flow only for addresses whose spelling denotes stable
-   * storage. A reused raw register such as x0 is not a memory identity.
-   */
-  private memoryKey(expr: MemExpr): string | undefined {
-    return this.isStableMemoryAddress(expr.expr) ? expr.toString() : undefined;
-  }
-
-  private isStableMemoryAddress(expr: AstNode | undefined): boolean {
-    if (expr instanceof ConstExpr) return typeof expr.value === "number";
-    if (expr instanceof VarRefExpr) {
-      return /^(?:fp|bp|ebp|rbp|0x[0-9a-f]+)$/i.test(expr.name) ||
-        /^(?:global|obj|reloc|section|str|sym)\b/i.test(expr.name);
+  /** Track only a stable base plus a known byte displacement. */
+  private memoryKey(expr: MemExpr): FixedAddress | undefined {
+    if (expr.hardwareRegister) return;
+    if (expr.expr instanceof ConstExpr && typeof expr.expr.value !== "string") {
+      const offset = Number(expr.expr.value);
+      return Number.isSafeInteger(offset)
+        ? this.addresses.at(undefined, offset)
+        : undefined;
     }
-    if (expr instanceof BinaryExpr) {
-      return this.isStableMemoryAddress(expr.left) &&
-        this.isStableMemoryAddress(expr.right);
+    const address = constantByteAddress(expr.expr);
+    if (!address || !Number.isSafeInteger(address.offset)) return;
+    const { base: { name }, offset } = address;
+    if (this.arch.isFramePointer(name)) {
+      return this.addresses.at(this.arch.canonicalRegister(name), offset);
     }
-    if (expr instanceof CastExpr) return this.isStableMemoryAddress(expr.expr);
-    return false;
+    if (/^(?:global|obj|reloc|section|str|sym)\b/i.test(name)) {
+      return this.addresses.at(name, offset);
+    }
+    if (
+      /^0x[0-9a-f]+$/i.test(name) && Number.isSafeInteger(Number(name) + offset)
+    ) return this.addresses.at(undefined, Number(name) + offset);
+    return;
   }
 
   private inferConstType(val: number | bigint | string): TypeMetadata {
