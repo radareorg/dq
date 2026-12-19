@@ -34,7 +34,7 @@ const op = (addr: number, type: string, esil: string, jump?: number) => ({
   esil,
   jump,
 });
-const graph = (ops: any[]) => ({
+const graph = (ops: ReturnType<typeof op>[]) => ({
   blocks: [{ addr: 0x1000, size: ops.length * 4, ops, succs: [] }],
 });
 const direct = graph([op(0x1000, "jmp", "0x2000,pc,=", 0x2000)]);
@@ -151,6 +151,13 @@ const client = new Radare2Client(
           })),
         );
       }
+      if (command === "afcfj fn12288") {
+        return JSON.stringify([{
+          name: "target",
+          ret: "int",
+          args: [{ type: "long" }],
+        }]);
+      }
       if (command === "drpj") return JSON.stringify(profile);
       if (command.startsWith("afcrj")) {
         return '{"ret":"x0","args":["x0"]}';
@@ -165,6 +172,11 @@ assert(
   summary.forwardTarget?.address === 0x3000 &&
     summary.forwardTarget.chain.length === 2 && summary.doesNotReturn &&
     !summary.attributes.static,
+);
+const prototype = client.getCallableSignature("", 0x1000);
+assert(
+  "an address-only wrapper uses the final target's return and argument types",
+  prototype?.return === "int" && prototype.args?.[0]?.type === "long",
 );
 const reads = commands.filter((c) => c.startsWith("agfj")).length;
 for (let i = 0; i < 100; i++) client.getFunctionSummary(0x1000);

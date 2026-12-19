@@ -1,11 +1,14 @@
-export {};
+import { MetadataContext } from "../src/r2/MetadataContext.ts";
+import { Radare2Client } from "../src/r2/Radare2Client.ts";
+import type { NativeSourcePrototype } from "../src/r2/NativePrototype.ts";
 const commands: string[] = [];
 let source = "long dbg.apply_block (LongTransform transform, long value);";
 let sourceFile: string | undefined = "callable-objc.m";
 let params = ["x0", "x1", "x2", "x3"];
 let typeStore = "typedef.LongTransform=BlockHeader *\n";
-let functionTypes: any[] = [];
-(globalThis as any).r2 = {
+let functionTypes: NativeSourcePrototype[] = [];
+const pipe = {
+  fload: () => "",
   cmd: (command: string) => {
     commands.push(command);
     if (command === "ij") {
@@ -36,12 +39,19 @@ let functionTypes: any[] = [];
     return "";
   },
 };
-const { Radare2Client } = await import("../src/r2/Radare2Client.ts");
+function signature() {
+  const sig = new Radare2Client(new MetadataContext(pipe)).getFunctionSignature(
+    4096,
+  );
+  if (!sig) throw Error("missing signature");
+  return sig;
+}
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
   console.log(`PASS ${name}`);
 }
-const restored = new Radare2Client().getFunctionSignature(4096);
+const restored = signature();
+if (!restored.args) throw Error("missing native parameters");
 assert(
   "native source prototype restores an optimized-away typed block parameter",
   restored.args.length === 2 && restored.args[0].name === "transform" &&
@@ -60,21 +70,21 @@ assert(
 sourceFile = undefined;
 assert(
   "missing source provenance retains machine signature",
-  new Radare2Client().getFunctionSignature(4096).reflowNativeSourceSignature ===
+  signature().reflowNativeSourceSignature ===
     undefined,
 );
 sourceFile = "callable-objc.m";
 source = "double dbg.apply_block (LongTransform transform, double value);";
 assert(
   "floating argument banks remain outside GPR-only source overlay",
-  new Radare2Client().getFunctionSignature(4096).reflowNativeSourceSignature ===
+  signature().reflowNativeSourceSignature ===
     undefined,
 );
 source = "long dbg.apply_block (LongTransform transform, long value);";
 params = ["x0"];
 assert(
   "missing ABI storage does not invent additional argument registers",
-  new Radare2Client().getFunctionSignature(4096).reflowNativeSourceSignature ===
+  signature().reflowNativeSourceSignature ===
     undefined,
 );
 params = ["x0", "x1", "x2", "x3"];
@@ -90,7 +100,7 @@ functionTypes = [{
     type: "long",
   }],
 }];
-const linked = new Radare2Client();
+const linked = new Radare2Client(new MetadataContext(pipe));
 const startCommands = commands.length;
 assert(
   "exact address link resolves sanitized C++ type key without name guessing",
@@ -99,8 +109,8 @@ assert(
 const linkedSignature = linked.getFunctionSignature(4096);
 assert(
   "exact DWARF type link restores source signature when afij omits result type",
-  linkedSignature.ret === "long" &&
-    linkedSignature.args[0].type === "AddCapture const *" &&
+  linkedSignature?.ret === "long" &&
+    linkedSignature.args?.[0]?.type === "AddCapture const *" &&
     linkedSignature.reflowNativeSourceSignature === true,
 );
 linked.getTypeAlias("LongTransform");

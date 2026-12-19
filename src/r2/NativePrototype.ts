@@ -9,14 +9,15 @@ export interface NativeSourcePrototype {
 
 /** Parse only the prototype attached to this exact address/name by afij. */
 export function nativeSourcePrototype(
-  row: unknown,
+  info: unknown,
   addr: number,
 ): NativeSourcePrototype | undefined {
-  const info = row as any;
   if (
-    info?.addr !== addr || typeof info.name !== "string" ||
-    typeof info.file !== "string" || !info.file ||
-    typeof info.signature !== "string"
+    !info || typeof info !== "object" || !("addr" in info) ||
+    info.addr !== addr ||
+    !("name" in info) || typeof info.name !== "string" ||
+    !("file" in info) || typeof info.file !== "string" || !info.file ||
+    !("signature" in info) || typeof info.signature !== "string"
   ) return undefined;
   const name = info.name;
   const at = info.signature.indexOf(name);

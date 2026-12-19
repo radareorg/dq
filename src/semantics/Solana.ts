@@ -1,16 +1,21 @@
-import { CallExpr, ConstExpr, MemberAccessExpr } from "../ast/HighLevelAST.ts";
+import {
+  CallExpr,
+  ConstExpr,
+  type ExprNode,
+  MemberAccessExpr,
+} from "../ast/HighLevelAST.ts";
 import { ConstantExpression, TypeInfo } from "../ir/IR.ts";
 import type { IRInstruction } from "../ir/IR.ts";
 import type { CallSiteAnalyzerContext } from "../analysis/CallSiteAnalyzer.ts";
 import { rustSymbolName } from "./RustTypes.ts";
 
 /** Named Solana imports carry a stable C ABI, independent of Rust's fmt ABI. */
-export function solanaLogSignature(target: string): any {
+export function solanaLogSignature(target: string) {
   const name = rustSymbolName(target);
   const types = name === "sol_log_"
     ? ["const uint8_t *", "uint64_t"]
     : name === "sol_log_64_"
-    ? Array(5).fill("uint64_t")
+    ? Array<string>(5).fill("uint64_t")
     : undefined;
   return types && {
     name,
@@ -24,7 +29,7 @@ export function recoverSolanaRustCall(
   ctx: CallSiteAnalyzerContext,
   inst: IRInstruction,
   target: string,
-  machineArgs: any[],
+  machineArgs: ExprNode[],
 ): CallExpr | undefined {
   const arch = ctx.callArgRecovery.archModel();
   const sig = arch.isBpf() && solanaLogSignature(target);
@@ -75,7 +80,7 @@ export function recoverSolanaRustCall(
   }
   const call = new CallExpr(range, sig.name, args, new TypeInfo("void", 0));
   call.callKind = "extern";
-  call.parameterTypes = sig.args.map((a: any) =>
+  call.parameterTypes = sig.args.map((a) =>
     a.type.includes("*")
       ? new TypeInfo(a.type, 64, true)
       : TypeInfo.integer(64, false)

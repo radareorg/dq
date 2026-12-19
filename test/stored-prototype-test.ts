@@ -21,7 +21,9 @@ function signatureFromHost(prototype: Prototype, language = "c") {
       throw Error("this test must not load files");
     },
   });
-  return new Radare2Client(context).getFunctionSignature(0x1000);
+  const result = new Radare2Client(context).getFunctionSignature(0x1000);
+  if (!result) throw Error("missing host prototype");
+  return result;
 }
 const declared: Prototype = {
   ret: "uint32_t",
@@ -46,3 +48,40 @@ if (signatureFromHost({ ...declared, argc: 2 }).reflowExactSignature) {
 console.log(
   "PASS stored native prototypes preserve arity without freezing analysis guesses",
 );
+
+let queries = 0;
+const client = new Radare2Client(
+  new MetadataContext({
+    fload: () => "",
+    cmd(command) {
+      if (command === "afcfj @ 0x2000") {
+        queries++;
+        return JSON.stringify([{ ret: "void", args: [] }]);
+      }
+      if (command === "afcfj incomplete") {
+        return JSON.stringify([{
+          return: "int",
+          args: [{ type: "int" }, null, { type: "char *" }],
+        }]);
+      }
+      return "[]";
+    },
+  }),
+);
+const byAddress = client.getCallableSignature("", 0x2000);
+if (
+  byAddress?.return !== "void" || byAddress.args?.length !== 0 ||
+  client.getCallableSignature("", 0x2000) !== byAddress || queries !== 1
+) {
+  throw Error(
+    "address-only prototypes should retain a known zero arity and use the cache",
+  );
+}
+if (
+  client.getCallableSignature("incomplete") ||
+  client.getCallableSignature("missing") ||
+  client.getCallableSignature("", -1)
+) {
+  throw Error("missing or malformed prototypes do not prove an arity");
+}
+console.log("PASS address-only and malformed callable signatures");

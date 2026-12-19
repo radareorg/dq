@@ -1,9 +1,11 @@
+import { MetadataContext } from "../src/r2/MetadataContext.ts";
 // C++ facts imported from radare2's semantic classes plus RTTI/vtables.
 
-export {};
+import { Radare2Client } from "../src/r2/Radare2Client.ts";
 
 const commands: string[] = [];
-(globalThis as any).r2 = {
+const pipe = {
+  fload: () => "",
   cmd(command: string) {
     const key = command.trim();
     commands.push(key);
@@ -258,14 +260,12 @@ const commands: string[] = [];
   },
 };
 
-const { Radare2Client } = await import("../src/r2/Radare2Client.ts");
-
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
   console.log(`PASS ${name}`);
 }
 
-const client = new Radare2Client();
+const client = new Radare2Client(new MetadataContext(pipe));
 const area = client.getCPlusPlusFunctionAt(0x1100);
 const factory = client.getCPlusPlusFunctionAt(0x1110);
 assert(
@@ -290,7 +290,7 @@ const input =
 const extraction = client.getCallableSignature(input, 0x1800);
 assert(
   "stream extraction retains this and the output reference without passing >> to r2",
-  extraction.args.length === 2 && extraction.args[0].name === "this" &&
+  extraction?.args?.length === 2 && extraction.args[0].name === "this" &&
     extraction.args[1].type === "int&" &&
     !commands.some((command) => command.includes(">>")),
 );
@@ -305,13 +305,13 @@ const allocationSignature = client.getCallableSignature(
 );
 assert(
   "overloaded C++ callees use their exact target address and separate cache entries",
-  client.getCallableSignature("operator new[]", 0x1400).args.length === 1 &&
-    client.getCallableSignature("operator new[]", 0x1410).args.length === 2 &&
-    client.getCallableSignature("operator new[]", 0x1400).args.length === 1,
+  client.getCallableSignature("operator new[]", 0x1400)?.args?.length === 1 &&
+    client.getCallableSignature("operator new[]", 0x1410)?.args?.length === 2 &&
+    client.getCallableSignature("operator new[]", 0x1400)?.args?.length === 1,
 );
 assert(
   "C++ call arity uses demangled parameters instead of stale argument registers",
-  allocationSignature.args.length === 1 &&
+  allocationSignature?.args?.length === 1 &&
     allocationSignature.args[0].type === "unsigned int",
 );
 const classes = client.getClassFacts();

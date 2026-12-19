@@ -117,7 +117,7 @@ class MetadataCache {
   syscallConvention?: SyscallConvention;
   syscallInfoCache?: Map<number, SyscallInfo>;
   esilAccessCache = new Map<number, any>();
-  callableSigCache = new Map<string, any>();
+  callableSigCache = new Map<string, AnalyzedSignature | null>();
   baseTypeSizes?: Map<string, number>;
   strings?: { vaddr: number; string: string }[];
   stringCache = new Map<

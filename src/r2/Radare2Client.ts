@@ -231,6 +231,26 @@ function isCPlusPlusSymbol(symbol: any): boolean {
   return /^_+Z/.test(name) || name.startsWith("?");
 }
 
+/** Reject malformed argument lists as a whole. Dropping a bad slot would
+ * shift the following parameters or turn missing evidence into zero arity. */
+function callableSignature(value: unknown): AnalyzedSignature | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const args = "args" in value ? value.args : undefined;
+  if (
+    args !== undefined && (!Array.isArray(args) ||
+      !args.every((arg: unknown) =>
+        arg && typeof arg === "object" && !Array.isArray(arg) &&
+        (!("name" in arg) || typeof arg.name === "string") &&
+        (!("cc" in arg) || typeof arg.cc === "string")
+      ))
+  ) return null;
+  const ret = ("return" in value ? value.return : undefined) ??
+    ("ret" in value ? value.ret : undefined);
+  if (ret != null && typeof ret !== "string") return null;
+  if ("name" in value && typeof value.name !== "string") return null;
+  return { ...value, args, return: ret };
+}
+
 /** A Swift mangled symbol name (`$s`, `$S` or the older `_T0` prefix). */
 function isSwiftMangled(raw: string): boolean {
   const name = raw.replace(/^(?:sym\.imp\.|sym\.|imp\.)/, "");
@@ -1717,7 +1737,10 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Preserve address-bound source parameters omitted by machine liveness. */
-  private overlayNativeSourceSignature(addr: number, signature: any): any {
+  private overlayNativeSourceSignature(
+    addr: number,
+    signature: AnalyzedSignature | null,
+  ): AnalyzedSignature | null {
     if (this.getGoFunctionAt(addr)) return signature;
     const language = this.getBinLang();
     if (
@@ -1727,19 +1750,12 @@ export class Radare2Client implements Radare2Interface {
     }
     const rows = this.functionInfoAt(addr);
     const row = Array.isArray(rows) ? rows[0] : undefined;
-    const linked = this.addressLinkedFunctionType(addr);
-    const source: NativeSourcePrototype | undefined =
-      linked && typeof linked.ret === "string" && Array.isArray(linked.args) &&
-        linked.args.every((arg: any) =>
-          typeof arg?.name === "string" && typeof arg?.type === "string"
-        )
-        ? linked
-        : nativeSourcePrototype(
-          row?.addr === addr && this.context.pipe.analysis && !row.signature
-            ? { ...row, ...this.context.pipe.analysis.sourceInfo(addr) }
-            : row,
-          addr,
-        );
+    const source = this.linkedSourcePrototype(addr) ?? nativeSourcePrototype(
+      row?.addr === addr && this.context.pipe.analysis && !row.signature
+        ? { ...row, ...this.context.pipe.analysis.sourceInfo(addr) }
+        : row,
+      addr,
+    );
     if (!source) {
       // afsj leaves ret null for analysis guesses. A stored typed prototype
       // supplies its full arity; flat ESIL input scans must not extend it.
@@ -3023,26 +3039,26 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Fetch a callee's prototype via `afcfj <name>` (calling-convention view). */
-  getCallableSignature(name: string, address?: number): any {
-    if (!name) return null;
+  getCallableSignature(
+    name: string,
+    address?: number,
+  ): AnalyzedSignature | null {
+    if (!name && (address === undefined || !isAddress(address))) return null;
     const summary = address === undefined
       ? undefined
       : this.getFunctionSummary(address);
     if (summary?.allocationWrapper) {
       return {
-        name,
+        name: name || summary.name,
         return: allocationSignature.ret,
         args: allocationSignature.args,
       };
     }
     const forward = summary?.forwardTarget;
     if (forward) {
-      const signature = forward.address === undefined
-        ? this.getFunctionType(forward.name)
+      return forward.address === undefined
+        ? callableSignature(this.getFunctionType(forward.name))
         : this.getCallableSignature(forward.name, forward.address);
-      return signature
-        ? { ...signature, return: signature.return ?? signature.ret }
-        : null;
     }
     if (address !== undefined) {
       const swift = swiftCallableSignature(
@@ -3089,14 +3105,16 @@ export class Radare2Client implements Radare2Interface {
         };
       }
     }
+    const goFunction = address === undefined
+      ? undefined
+      : this.getGoFunctionAt(address);
     if (
-      address !== undefined && this.getGoFunctionAt(address) &&
-      this.getGoFunctionAt(address)!.abi !== "abi0" &&
-      !/\.abi0$/.test(this.getGoFunctionAt(address)!.name)
+      address !== undefined && goFunction && goFunction.abi !== "abi0" &&
+      !/\.abi0$/.test(goFunction.name)
     ) {
       const key = `go:${address}`;
       if (this.cache.callableSigCache.has(key)) {
-        return this.cache.callableSigCache.get(key);
+        return this.cache.callableSigCache.get(key) ?? null;
       }
       // Install a recursion guard before querying the callee's CFG.
       this.cache.callableSigCache.set(key, null);
@@ -3124,7 +3142,7 @@ export class Radare2Client implements Radare2Interface {
           );
           const signature = this.getFunctionSignature(address);
           const result = {
-            name: this.getGoFunctionAt(address)!.name,
+            name: goFunction.name,
             return: signature?.ret ??
               (goReturnsVoid(cfg, address, arch, (a) => this.getGoFunctionAt(a))
                 ? "void"
@@ -3161,7 +3179,8 @@ export class Radare2Client implements Radare2Interface {
     }
     const cache = this.cache.callableSigCache;
     const key = address === undefined ? name : `${address}:${name}`;
-    if (cache.has(key)) return cache.get(key);
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
 
     // A demangled template or operator is not a command token. In
     // particular, >> redirects the entire pending pdql output.
@@ -3170,11 +3189,8 @@ export class Radare2Client implements Radare2Interface {
       : address !== undefined && isAddress(address)
       ? `afcfj @ 0x${address.toString(16)}`
       : undefined;
-    const out = query ? this.cmdJson(query) : undefined;
-    let result = Array.isArray(out) && out.length > 0 && out[0] &&
-        typeof out[0] === "object"
-      ? out[0]
-      : null;
+    const out: unknown = query ? this.cmdJson(query) : undefined;
+    let result = Array.isArray(out) ? callableSignature(out[0]) : null;
     if (/^(?:c\+\+|cpp|cxx)$/i.test(this.getBinLang())) {
       const cpp = address === undefined
         ? this.findCPlusPlusFunction(name)
@@ -3207,7 +3223,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Local BPF calls pass only the incoming GPR values the callee reads. */
-  private bpfCallableSignature(name: string): any {
+  private bpfCallableSignature(name: string): AnalyzedSignature | undefined {
     if (
       !/^(?:sym\.)?[A-Za-z_][A-Za-z0-9_.$]*$/.test(name) || /\bimp\./.test(name)
     ) return undefined;
@@ -4173,6 +4189,22 @@ export class Radare2Client implements Radare2Interface {
     return key ? this.exactFunctionType(key) : undefined;
   }
 
+  private linkedSourcePrototype(
+    addr: number,
+  ): NativeSourcePrototype | undefined {
+    const linked: unknown = this.addressLinkedFunctionType(addr);
+    if (
+      !linked || typeof linked !== "object" ||
+      !("name" in linked) || typeof linked.name !== "string" ||
+      !("ret" in linked) || typeof linked.ret !== "string" ||
+      !("args" in linked) || !Array.isArray(linked.args) ||
+      !linked.args.every((arg) =>
+        typeof arg?.name === "string" && typeof arg?.type === "string"
+      )
+    ) return;
+    return { name: linked.name, ret: linked.ret, args: linked.args };
+  }
+
   /** Keep source types separate from the machine prototype for split Rust values. */
   getRustSource(addr: number): {
     signature?: NativeSourcePrototype;
@@ -4182,19 +4214,14 @@ export class Radare2Client implements Radare2Interface {
     const attributes = this.functionInfoAt(addr).find((row) =>
       row.addr === addr
     )?.rust;
-    const linked = this.addressLinkedFunctionType(addr);
-    const signature = !attributes?.nocall && typeof linked?.ret === "string" &&
-        Array.isArray(linked.args) &&
-        linked.args.every((arg: any) =>
-          typeof arg?.type === "string" && typeof arg?.name === "string"
-        )
-      ? linked
-      : undefined;
+    const signature = attributes?.nocall
+      ? undefined
+      : this.linkedSourcePrototype(addr);
     return { signature, attributes };
   }
 
   /** Rust's qualified symbol and DWARF's C-safe type key are different names. */
-  private rustFunctionType(name: string): any {
+  private rustFunctionType(name: string): NativeSourcePrototype | undefined {
     if (
       this.getBinLang() !== "rust" ||
       !/^(?:(?:sym|dbg)\.)?[A-Za-z_][A-Za-z0-9_:]*$/.test(name)
@@ -4206,16 +4233,14 @@ export class Radare2Client implements Radare2Interface {
     const bits = Number(this.cmdJson("ij")?.bin?.bits);
     if (bits !== 32 && bits !== 64) return undefined;
     const ret = rustScalarType(source.ret, bits);
-    const types = source.args.map((a: any) => rustScalarType(a.type, bits));
-    if (
-      !ret || ret.size > bits ||
-      types.some((t: any) => !t || t.size === 0 || t.size > bits)
-    ) return undefined;
-    const args = source.args.map((a: any, index: number) => ({
-      ...a,
-      type: types[index]!.name,
-    }));
-    return { ...source, name: rustSymbolName(name), ret: ret.name, args };
+    if (!ret || ret.size > bits) return;
+    const args = [];
+    for (const arg of source.args) {
+      const type = rustScalarType(arg.type, bits);
+      if (!type || !type.size || type.size > bits) return;
+      args.push({ ...arg, type: type.name });
+    }
+    return { name: rustSymbolName(name), ret: ret.name, args };
   }
 
   /** Lookup a function type by name (using loaded tfj). */
@@ -4274,7 +4299,7 @@ export class Radare2Client implements Radare2Interface {
     // Normalize afcfj's shape ({return, args:[{name:"...",type:""}]}) to the
     // tfj shape consumers expect ({ret, args with type "..." for varargs}).
     const args = Array.isArray(callable.args)
-      ? callable.args.map((a: any) =>
+      ? callable.args.map((a) =>
         a && a.name === "..." ? { ...a, type: "..." } : a
       )
       : [];

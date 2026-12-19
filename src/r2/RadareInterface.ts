@@ -63,13 +63,14 @@ export interface AnalyzedBlockInfo {
   switchop?: RawSwitchInfo;
 }
 
-/** Function signature from afsj with facts supplied by language adapters. */
+/** Function signatures from afsj or afcfj with language-specific facts. */
 export interface AnalyzedSignature {
   name?: string;
   ret?: string | null;
   return?: string | null;
   argc?: number;
   args?: SignatureArgument[];
+  goSignature?: import("../semantics/GoMetadata.ts").GoSignature;
   reflowExactSignature?: boolean;
   reflowNativeSourceSignature?: boolean;
   reflowReturnRegister?: string;
@@ -483,7 +484,10 @@ export interface Radare2Interface {
   getEsilFunctionAccess?(addr: number): any;
 
   /** Fetch a callee's prototype via `afcfj <name>`. */
-  getCallableSignature?(name: string, address?: number): any;
+  getCallableSignature?(
+    name: string,
+    address?: number,
+  ): AnalyzedSignature | null | undefined;
 
   /** Base-type table from the r2 type DB (`tj`): name -> size in bits. */
   getBaseTypeSizes?(): Map<string, number>;

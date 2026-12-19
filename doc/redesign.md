@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LIFT-1d. Follow one typed callable signature from the
-radare2 client through argument recovery. Check variadic calls and
-forwarded targets before deleting the remaining operand fallbacks.
+**Next up** — LIFT-1d.2. Share one prototype lookup across argument
+recovery. Keep the target address when trying another name and check
+that a missing signature still allows register and stack recovery.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -447,12 +447,12 @@ Report production line changes separately from tests and documentation.
     instruction. Check direct, copied and shared results, including a
     producer already handled by a source statement on a later pass.
     Remove duplicate stub resolution and type the remaining call inputs.
-  - [ ] **LIFT-1d** Type `getCallableSignature` at its producer.
-    `CallArgRecovery.calleeSignature` still casts the target, address
-    and display operands and looks up the prototype again for arity.
-    Check address-only and forwarded targets, `ret` and `return` spellings,
-    absent signatures and variadic tails. Keep the resolved address when
-    falling back to a displayed name.
+  - [ ] **LIFT-1d** Follow one typed signature through argument recovery.
+    - [x] **LIFT-1d.1** Type the producer and its cache. Check address-only
+      and forwarded targets, malformed arguments and both return spellings.
+    - [ ] **LIFT-1d.2** Share parameter types and arity across register,
+      stack and snapshot recovery, including a failed lookup. Preserve
+      the address on a display-name fallback. Check variadic tails.
 - [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
   - [ ] Compare the late `getFunctionVars` query in `Structurer` with
     `IRFunction.localVarFacts` for frame-object addresses. Check functions
@@ -1859,3 +1859,22 @@ All 43 focused files passed. The full run passed 250 unit files,
 runtime checks, 60 round trips (336 rebuilt executions), 233 integration
 specs across all groups and 11 native parity checks. All 83 sampled
 outputs matched the starting commit, including `/bin/ls`.
+
+### LIFT-1d.1 · Accept a target address without a name
+
+The [thunk test](../test/thunk-test.ts) exposed an early return on an
+empty name. It skipped a verified two-hop wrapper even though its address
+was known. [Radare2Client](../src/r2/Radare2Client.ts) now follows that
+target and can query an unnamed function directly by address.
+
+Reuse `AnalyzedSignature` for the callable and its cache. Decode `return`
+or `ret` at the boundary. Reject a malformed argument list as a whole,
+since filtering a slot changes every later argument's position. Native
+and Rust source types now share the same linked prototype check. Tests
+use separate metadata contexts so that cached signatures stay local.
+
+This added 35 net production lines and 66 test lines, removing 17 explicit
+uses of `any` in production and nine in tests. All 51 focused files,
+250 unit files, runtime checks, 60 round trips (336 executions), 233
+integration specs and 11 native parity checks passed. All 83 sampled
+outputs matched `32ebdb5`, including `/bin/ls`.
