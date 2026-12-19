@@ -31,6 +31,8 @@ import {
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
+import { AstFixup } from "../src/structurer/AstFixup.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
@@ -187,7 +189,99 @@ function mapSyscallWith(
   );
 }
 
-console.log("syscall-lifting: all assertions passed");
+// A raw selector can have known low bits while its full value remains live.
+{
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: [
+      { name: "word", size: 32, offset: 0 },
+      { name: "low", size: 8, offset: 0 },
+      { name: "high", size: 8, offset: 8 },
+      { name: "param", size: 32, offset: 32 },
+      { name: "field", size: 8, offset: 32 },
+    ],
+  });
+  const recovery = new CallArgRecovery();
+  recovery.archModel = () => arch;
+  const range: [number, number] = [0x1000, 0x1004];
+  const unknown = () =>
+    mapSyscallWith([syscallInst(0x1004)], {
+      callArgRecovery: recovery,
+      r2: {
+        ...fakeR2,
+        getSyscallNumberRegister: () => "word",
+        getSyscallArgRegisters: () => ["param"],
+      },
+    });
+  const write = (target: string, value: number) =>
+    new AssignmentNode(
+      range,
+      new VarRefExpr(range, target),
+      new ConstExpr(range, value),
+    );
+  const propagate = (
+    call: CallExpr,
+    ...writes: (AssignmentNode | ExprStmtNode)[]
+  ) => {
+    const stmts = [...writes, new ExprStmtNode(call.addrRange, call)];
+    new AstFixup().propagateRegisterTemporaries(stmts, arch);
+  };
+  const plain = new CallExpr(range, "consume", [
+    new VarRefExpr(range, "param"),
+  ]);
+  propagate(plain, write("field", 7));
+  assert(
+    "ordinary untyped arguments cannot take a narrower constant",
+    plain.args[0] instanceof VarRefExpr && plain.args[0].name === "param",
+  );
+  const raw = unknown();
+  assert(
+    "unresolved register slots carry their profile widths",
+    raw.args.length === 2 && raw.args.every((arg) => arg.integer?.bits === 32),
+  );
+  propagate(raw, write("low", 60), write("field", 7));
+  assert(
+    "low bits alone cannot prove a number, arity or terminal call",
+    raw.syscall?.number === undefined && !raw.doesNotReturn &&
+      raw.func === "syscall" && raw.args[0] instanceof VarRefExpr &&
+      raw.args[0].name === "word" && raw.args[1] instanceof VarRefExpr &&
+      raw.args[1].name === "param",
+  );
+  const text = (call: CallExpr, recompile = false) =>
+    new CCodeGenerator(false, recompile).generateExpression(call, 0);
+  assert(
+    "pseudocode labels a low-bit hint",
+    text(raw).includes("low 8 bits") &&
+      text(raw).includes("syscall(60, param)"),
+  );
+  assert(
+    "recompilation uses the entire live selector",
+    text(raw, true) === "syscall(word, param)",
+  );
+  const shifted = unknown();
+  propagate(shifted, write("high", 60));
+  assert(
+    "a shifted byte is not a selector",
+    text(shifted) === "syscall(word, param)",
+  );
+  const complete = unknown();
+  propagate(complete, write("word", 0x1200), write("low", 60));
+  assert(
+    "a complete value takes precedence over a display hint",
+    complete.syscall?.numberHint === undefined &&
+      text(complete) === text(complete, true) &&
+      !text(complete).includes("syscall(60,"),
+  );
+  const clobbered = unknown();
+  propagate(
+    clobbered,
+    write("low", 60),
+    new ExprStmtNode(range, new CallExpr(range, "other", [])),
+  );
+  assert(
+    "a hint cannot cross a call",
+    text(clobbered) === "syscall(word, param)",
+  );
+}
 
 {
   const arch = ArchModel.fromRegisterProfile({

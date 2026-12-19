@@ -2,8 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — FLOW-2b. Identify which untyped call operands depend on alias
-fallback. Track the width each consumer actually needs before retiring it (§7).
+**Next up** — VALUE-1a. Replace the second integer evaluator in
+`InstructionMapper`. Test whether snapshot and local recovery agree on
+the same expression before and after overflow (§5).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -435,6 +436,9 @@ Report production line changes separately from tests and documentation.
   definitions, storage relations and the CFG directly. Extract only the
   queries needed to retire competing scans. The query list in §5 is a set
   of candidates.
+  - [ ] **VALUE-1a** Fold integer operands in IR for both snapshots and
+    local definitions. Remove the AST evaluator that rebuilds every
+    operation with 64-bit operands. Keep floating-point operations separate.
 - [ ] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
@@ -459,7 +463,7 @@ Report production line changes separately from tests and documentation.
   - [x] **FLOW-2a** Keep the wider definition live across a partial constant write.
     Test `mov rax, rdi; xor al, al; ret` with a 64-bit result, a known old
     value, a renamed register profile and a zero-extending control.
-  - [ ] **FLOW-2b** Trace untyped reads back to their producers. Start with
+  - [x] **FLOW-2b** Trace untyped reads back to their producers. Start with
     the unresolved number in `InstructionMapper.mapSyscall`. Test known and
     unknown upper bits before retiring the alias fallback. Retain recovery
     in `syscall-ragg-bind-decoded-x86`.
@@ -988,3 +992,27 @@ The build, focused type checks, 249 unit files, runtime checks, 60 round
 trips (336 executions) and all 11 native parity checks passed. All 232
 integration specs passed with zero skips. Three groups of 76 and the four
 BatteryLife specs used the same build and matched the full baseline list.
+
+### FLOW-2b · Separate an observed byte from the full argument
+
+With renamed registers, writing `7` to a byte changed `consume(param)` into
+`consume(7)`. The temporary cache already records complete views when the
+write happens. Reading an arbitrary alias a second time bypassed that check.
+Reads now consult their own view, including when a source type is missing.
+Unresolved syscall registers retain their machine width independently of
+parameter types.
+
+One existing fixture relied on displaying a number with only the low byte
+known. Keep that evidence on the existing syscall metadata as a display
+hint. The C renderer labels the known width. The AST and recompilation
+retain the live argument. Only a complete number can select a name, arity
+or terminating call. [Tests](../test/syscall-lifting-test.ts) also cover a
+shifted byte, a call barrier and a prior complete definition.
+
+The build, focused type checks, 249 unit files, runtime checks, 60 round
+trips (336 executions), 232 integration specs and 11 native parity checks
+passed. Eight native samples and 74 of 75 integration outputs matched
+`89f5e2f`. Only `syscall-ragg-bind-decoded-x86` changed. It now shows the
+preserved upper bits and labels partial numbers. The distinction between
+a display hint and a proven value accounts for most of the 30 additional
+production lines. No additional pass or register table was needed.

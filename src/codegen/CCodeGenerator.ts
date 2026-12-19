@@ -888,7 +888,12 @@ ${pad}}`;
     const parameters = this.recompile && !n.callee && n.targetAddr !== undefined
       ? this.stream?.signatures.get(n.targetAddr)?.parameters
       : undefined;
+    const hint = !this.recompile && n.syscall?.number === undefined &&
+        n.args[0] instanceof VarRefExpr
+      ? n.syscall?.numberHint
+      : undefined;
     const args = n.args.map((a, index) => {
+      if (hint && index === 0) return String(hint.value);
       const value = this.generateValue(
         a,
         parameters?.[index]?.type ?? n.parameterTypes?.[index],
@@ -934,7 +939,8 @@ ${pad}}`;
         n.typeInfo?.name ?? "int32_t"
       } (*)())(uintptr_t)${n.func})(${args})`;
     }
-    return `${this.cIdentifier(n.func)}(${args})`;
+    const note = hint ? `/* low ${hint.bits} bits only */ ` : "";
+    return `${note}${this.cIdentifier(n.func)}(${args})`;
   }
 
   // The control statement already supplies the parentheses. Clang diagnoses

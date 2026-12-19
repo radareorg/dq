@@ -742,6 +742,8 @@ export class CallExpr extends ExprNode {
   /** Raw kernel metadata retained for visitors and custom renderers. */
   syscall?: {
     number?: number;
+    /** A partial selector for display only. Never used for syscall lookup. */
+    numberHint?: { value: number; bits: number };
     formats?: string;
     argumentNames?: readonly string[];
     errorRegister?: string;

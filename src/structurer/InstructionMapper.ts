@@ -2139,7 +2139,10 @@ export class InstructionMapper {
         ? new ConstExpr(range, folded)
         : resolved;
       args.push(
-        value ?? new VarRefExpr(range, register ?? `syscall_arg${index + 1}`),
+        value ??
+          (register
+            ? this.liveRegister(range, register)
+            : new VarRefExpr(range, `syscall_arg${index + 1}`)),
       );
     }
 
@@ -2151,7 +2154,7 @@ export class InstructionMapper {
       args.unshift(
         number !== undefined
           ? new ConstExpr(range, number)
-          : new VarRefExpr(range, numberRegister),
+          : this.liveRegister(range, numberRegister),
       );
     }
     const operation = syscallArgumentVector(
@@ -2219,7 +2222,7 @@ export class InstructionMapper {
     return values?.map((value) => {
       if (value instanceof RegisterExpression) {
         return this.syscallRegisterValue(value.register.name, inst) ??
-          new VarRefExpr([inst.addr, inst.endAddr], value.register.name);
+          this.liveRegister([inst.addr, inst.endAddr], value.register.name);
       }
       return this.ctx.exprMapper.mapExpr(value);
     });
@@ -2337,6 +2340,16 @@ export class InstructionMapper {
       }
     }
     return undefined;
+  }
+
+  /** Preserve the machine width without inferring a source-level prototype. */
+  private liveRegister(range: AddrRange, name: string): VarRefExpr {
+    const read = new VarRefExpr(range, name);
+    const width = this.ctx.callArgRecovery.archModel().registerBitWidth(name);
+    if (Number.isInteger(width) && width > 0 && width <= 128) {
+      read.integer = integerSemantics(width);
+    }
+    return read;
   }
 
   private syscallRegisterValue(

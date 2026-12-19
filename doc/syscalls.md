@@ -63,6 +63,12 @@ Adjacent, matching-width `push immediate; pop register` pairs also provide a
 number when they belong to the same basic block. Their stack effects remain
 visible; the recovery does not execute the code.
 
+When only the low bits of an unresolved number are known, C pseudocode
+labels that partial number with its width. The AST keeps the full register
+in the argument list and leaves `syscall.number` unknown. The optional
+`syscall.numberHint` carries the observed value and bit count for display.
+Recompilation uses the actual argument.
+
 A returning syscall defines its result register. This keeps a socket descriptor
 alive when it is passed to `connect`, rather than replacing it with the later
 syscall number. Stack-built structures remain memory when passed to kernel

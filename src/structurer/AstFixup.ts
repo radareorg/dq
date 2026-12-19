@@ -41,7 +41,6 @@ import {
   statementTerminates,
   storeAddressExpression,
   variableReadNames,
-  variableReads,
   variableWrite,
   walkAst,
 } from "../ast/AstTraversal.ts";
@@ -236,7 +235,7 @@ export class AstFixup {
         if (readsMemory(value)) values.delete(name);
       }
     };
-    let typedReads: Set<string> | undefined;
+    let readNames: Set<string> | undefined;
     const recordWrite = (
       assignment: AssignmentNode,
       name: string,
@@ -277,13 +276,8 @@ export class AstFixup {
         if (!update) continue;
         // Without a saved definition, keep the read-modify-write at
         // its original location for the wider consumer.
-        if (!old) {
-          typedReads ??= new Set(
-            variableReads(stmts)
-              .filter((read) => read.integer || read.typeInfo?.size)
-              .map((read) => read.name),
-          );
-          if (!typedReads.has(alias)) continue;
+        if (!old && !(readNames ??= variableReadNames(stmts)).has(alias)) {
+          continue;
         }
         const range = assignment.addrRange;
         const kept = new BinaryExpr(
@@ -789,20 +783,35 @@ export class AstFixup {
     arch: ArchModel,
   ): AstNode {
     return rewriteExpressions(node, (expression) => {
+      if (expression instanceof VarRefExpr) {
+        return values.get(expression.name) ?? expression;
+      }
+      // Arguments were rewritten first. An unresolved selector can still have
+      // known low bits. Keep the actual argument and the lookup number intact.
       if (
-        expression instanceof VarRefExpr && arch.isRegister(expression.name)
+        expression instanceof CallExpr && expression.syscall &&
+        expression.syscall.number === undefined &&
+        expression.args[0] instanceof VarRefExpr
       ) {
-        const exact = values.get(expression.name);
-        if (exact) return exact;
-        // A placeholder for an unresolved argument can lack a machine width.
-        // Retain the existing fallback only for those untyped reads.
-        if (!expression.integer && !expression.typeInfo?.size) {
-          for (const alias of arch.aliasesOf(expression.name)) {
-            const value = values.get(alias);
-            if (value) return value;
+        const selector = expression.args[0];
+        const syscall = expression.syscall;
+        for (const alias of arch.aliasesOf(selector.name)) {
+          const value = values.get(alias);
+          if (
+            !(value instanceof ConstExpr) || typeof value.value === "string" ||
+            arch.registerBitOffset(alias, selector.name) !== 0
+          ) continue;
+          const bits = arch.registerBitWidth(alias);
+          const n = exactInteger(value.value);
+          if (
+            n === undefined || bits <= (syscall.numberHint?.bits ?? 0) ||
+            bits >= (selector.integer?.bits ?? 0)
+          ) continue;
+          const low = Number(BigInt.asUintN(bits, n));
+          if (Number.isSafeInteger(low)) {
+            syscall.numberHint = { bits, value: low };
           }
         }
-        return expression;
       }
       if (expression instanceof MemExpr) {
         if (
