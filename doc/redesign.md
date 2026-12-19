@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-5. Use the register profile for type propagation and
-stop assuming a result bank when the profile supplies none (§2).
+**Next up** — STORAGE-1. Give fixed and indexed locations a shared
+representation and distinguish identity, overlap and possible aliasing (§6).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -102,8 +102,8 @@ A had a custom calling convention. B had no explicit convention.
 | [CallSiteAnalyzer.ts](../src/analysis/CallSiteAnalyzer.ts#L1360) | Pointer returned in `x0` | Result storage and reaching definitions |
 | [AllocationWrapper.ts](../src/analysis/AllocationWrapper.ts#L10) | Exact ARM64 instruction sequences | Argument forwarding and verified allocator call |
 | [CRecompilePass.ts](../src/analysis/CRecompilePass.ts#L38) | `push`, `pop`, `rsp`, 8 bytes | Balanced temporary stack storage |
-| [TypePropagator.ts](../src/analysis/TypePropagator.ts#L1515) | Local ARM/x86 alias tables | Register profile queries |
-| [PrologueEpilogueFilter.ts](../src/structurer/PrologueEpilogueFilter.ts#L1246) | Default return register is `x0` | Explicit result storage or unknown |
+| [TypePropagator.ts](../src/analysis/TypePropagator.ts) | Local ARM/x86 alias tables | [ABI-5](#abi-5--type-facts-and-result-storage) uses the resolved profile |
+| [PrologueEpilogueFilter.ts](../src/structurer/PrologueEpilogueFilter.ts) | Default return register is `x0` | [ABI-5](#abi-5--type-facts-and-result-storage) respects missing result roles. ABI-6 tracks clients without a profile |
 | [StackArguments.ts](../src/analysis/StackArguments.ts) | Four-byte words, maximum six arguments | [ABI-4](#abi-4--stack-argument-vectors) now uses the ABI layout |
 
 ## 3. Target architecture
@@ -388,7 +388,7 @@ behavior change justifies an update.
     instruction-specific storage and isolate callee overrides.
 - [x] **ABI-4** Derive stack argument offsets, stride and slot count from the
   ABI. Remove the four-byte and six-argument assumptions in `StackArguments` (§2).
-- [ ] **ABI-5** Use profile aliases in `TypePropagator` and explicit or unknown
+- [x] **ABI-5** Use profile aliases in `TypePropagator` and explicit or unknown
   result storage in `PrologueEpilogueFilter` (§2).
 - [ ] **STORAGE-1** Unify storage identity including space, base, index, scale,
   offset and width. Provide distinct exact, overlap and may-alias queries (§6).
@@ -408,6 +408,9 @@ behavior change justifies an update.
   and argument forwarding. Move body recognition out of `Radare2Client` (§§1–2).
 - [ ] **RECOVER-3** Recover balanced temporary stack storage in
   `CRecompilePass` from effects. Reject unmatched or aliased accesses (§2).
+- [ ] **ABI-6** Migrate clients that omit the register profile to explicit
+  result roles or call storage. Preserve nested call folding and retire the
+  remaining default result spelling for those clients (§2).
 
 ### P2 · Dataflow and representation
 
@@ -677,3 +680,37 @@ The build, focused type checks, 248 unit files, 232 integration specs
 (zero skips), runtime checks and 60 round trips across 336 rebuilt program
 runs passed. Eight native samples and 74 integration outputs matched
 `2fe4d15` byte for byte. This stage added 43 net production lines.
+
+### ABI-5 · Type facts and result storage
+
+[TypePropagator](../src/analysis/TypePropagator.ts) now uses the function's
+model for register identity, width and zero extension. The architecture
+adapter owns the fallback spelling rules. A zero written to a whole register
+is visible through its narrower views. A partial write needs evidence of
+zero extension to establish a full-width zero.
+
+Constant lookup examines only the requested register's aliases. A caller
+supplying custom equality without an alias index still gets a full search.
+In a probe with 1,000 unrelated zero-valued locals and a shared wide and
+narrow view, `5403a9d` called `sameRegister` 2,002 times. Indexed lookup
+called it once. Both inferred `char *`. The [flow test](../test/type-flow-state-test.ts)
+checks that unrelated names never reach the comparison.
+
+[Call folding](../src/structurer/PrologueEpilogueFilter.ts) honors explicit
+storage first. A supplied profile containing a register named `x0` without
+a result role now leaves an unrelated read of that register intact. A
+native void call can still overwrite the ABI result register. The
+[live-out test](../test/call-result-liveout-test.ts) distinguishes this
+from managed calls that preserve register values.
+
+Removing the fallback for clients with no profile at all broke the
+[nested call test](../test/prologue-filter-test.ts). Keep that compatibility
+default in `ArchModel` until ABI-6 supplies the missing evidence. Generic
+type propagation and call folding no longer choose an architecture by name.
+
+The build, focused type checks, 248 unit files, 232 integration specs
+(zero skips), runtime checks and 60 round trips across 336 rebuilt program
+runs passed. The native void-call fix also restored the x86
+`crackme-parell` fixture. Including that case, 75 integration outputs and
+eight native samples matched `2fe4d15` byte for byte. ABI-5 removed one
+net production line. ABI-3 through ABI-5 together added 160.

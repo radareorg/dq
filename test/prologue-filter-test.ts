@@ -756,6 +756,36 @@ const floatingReturnArch = ArchModel.fromRegisterProfile({
   ],
 });
 const floatingFilter = new PrologueEpilogueFilter(floatingReturnArch);
+{
+  const noResult = ArchModel.fromRegisterProfile({
+    reg_info: ["x0", "value"].map((name, i) => ({
+      name,
+      size: 64,
+      offset: i * 64,
+    })),
+  });
+  const filter = new PrologueEpilogueFilter(noResult);
+  for (const storage of [undefined, "value"]) {
+    const call = new CallExpr([0, 4], "produce", []);
+    call.returnStorage = storage;
+    const read = new VarRefExpr([4, 8], storage ?? "x0");
+    const copy = new AssignmentNode(
+      [4, 8],
+      new VarRefExpr([4, 8], "saved"),
+      read,
+    );
+    const stmts = [new ExprStmtNode([0, 4], call), copy];
+    filter.foldCallResultsIntoAssignments(stmts);
+    assert(
+      storage
+        ? "explicit call storage overrides an absent result bank"
+        : "a register named x0 is no evidence of a result slot",
+      storage
+        ? stmts.length === 1 && copy.value === call
+        : stmts.length === 2 && copy.value === read,
+    );
+  }
+}
 const primaryCall = new CallExpr([0, 4], "scalar_result", []);
 const primaryConsumer = new AssignmentNode(
   [8, 12],

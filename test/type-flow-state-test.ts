@@ -2,6 +2,7 @@
 // monotonically at branches, loops, and labels.
 
 import { TypePropagator } from "../src/analysis/TypePropagator.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignmentNode,
   BlockNode,
@@ -73,6 +74,54 @@ function propagate(functionNode: FunctionNode): void {
     sameRegister: (left, right) =>
       left.replace(/^w/, "x") === right.replace(/^w/, "x"),
   }).propagate(functionNode);
+}
+
+// The profile links these views without any architectural register names.
+{
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: [
+      { name: "whole", offset: 0, size: 64 },
+      { name: "part", offset: 0, size: 32 },
+      { name: "other", offset: 64, size: 32 },
+    ],
+  });
+  let unrelatedComparisons = 0;
+  const sameRegister = arch.sameRegister.bind(arch);
+  arch.sameRegister = (left, right) => {
+    if (left?.startsWith("local_") && right === "part") unrelatedComparisons++;
+    return sameRegister(left, right);
+  };
+  for (
+    const [written, read, zero] of [
+      ["whole", "part", true],
+      ["part", "whole", false],
+      ["whole", "other", false],
+    ] as const
+  ) {
+    const conditional = new ConditionalExpr(
+      range,
+      variable("condition"),
+      variable("chars", charPointer),
+      variable(read, int32),
+    );
+    const functionNode = fn("profile_zero", [
+      ...Array.from(
+        { length: 16 },
+        (_, i) => assign(`local_${i}`, new ConstExpr(range, 0)),
+      ),
+      assign(written, new ConstExpr(range, 0)),
+      new ReturnNode(range, conditional),
+    ]);
+    new TypePropagator({ arch }).propagate(functionNode);
+    assert(
+      `zero propagation from ${written} to ${read} follows the profile`,
+      (functionNode.signature.returnType.name === "char *") === zero,
+    );
+  }
+  assert(
+    "indexed zero lookup skips unrelated constant names",
+    unrelatedComparisons === 0,
+  );
 }
 
 // Flow-proven zero is null-bottom in expressions and returns, not only on an

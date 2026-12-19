@@ -84,6 +84,14 @@ export function canonicalFrameBase(base: string): string {
 // static knowledge like the other no-profile fallbacks.
 const ZERO_REGS = new Set(["wzr", "xzr", "zero", "$zero"]);
 
+const LEGACY_PRIMARY_RESULT = "x0";
+const LEGACY_RESULTS = new Set([
+  LEGACY_PRIMARY_RESULT,
+  "w0",
+  "r0",
+  "eax",
+  "rax",
+]);
 const X86_WIDTH_ALIASES = new Map<string, string>([
   ["rdi", "edi"],
   ["rsi", "esi"],
@@ -175,6 +183,9 @@ export class ArchModel {
   private static fallbackRegisterSize(tok: string): number {
     if (!tok || typeof tok !== "string") return 64;
     // x86 family
+    if (/^(?:[sd]il|bpl|spl|r\d+b)$/i.test(tok)) return 8;
+    if (/^(?:[sd]i|bp|r\d+w)$/i.test(tok)) return 16;
+    if (/^r\d+d$/i.test(tok)) return 32;
     if (/^r[0-9]+$/i.test(tok)) return 64;
     if (/^r[A-Za-z]+$/i.test(tok)) return 64; // rax, rdi, rsp, rbp
     if (/^e[A-Za-z]+$/i.test(tok)) return 32; // eax, edi
@@ -199,7 +210,8 @@ export class ArchModel {
   }
 
   private static fallbackIsRegisterName(name: string): boolean {
-    return /^([wx]\d+|r\d+d?|[er]?[abcd]x|[er]?[sd]i|[er]?[sb]p)$/.test(name);
+    return /^(?:[wxvqdsbh]\d+|r\d+[dwb]?|[re]?(?:ax|bx|cx|dx|si|di|bp|sp)|lr|pc)$/i
+      .test(name);
   }
 
   /** Derive roles from profile defaults, never from a previous function. */
@@ -419,8 +431,7 @@ export class ArchModel {
     const writtenBits = this.registerBitWidth(written);
     const readBits = this.registerBitWidth(read);
     if (writtenBits === readBits) return true;
-    return writtenBits === 32 && readBits === 64 &&
-      ArchModel.isZeroExtending32BitView(written, read);
+    return ArchModel.isZeroExtendingWrite(written, read, writtenBits, readBits);
   }
 
   aliasesOf(regName: string): Set<string> {
@@ -582,7 +593,7 @@ export class ArchModel {
   returnRegisterAliases(): string[] {
     if (this.roles.results.size === 0) {
       if (this.profile.known) return [];
-      return ["x0", "w0", "r0", "eax", "rax"];
+      return [...LEGACY_RESULTS];
     }
     const out = new Set<string>();
     for (const reg of this.roles.results.values()) {
@@ -607,6 +618,12 @@ export class ArchModel {
     const primary = this.roles.results.get(0);
     if (primary) return [...this.aliasesOf(primary)];
     return this.profile.known ? [] : this.returnRegisterAliases();
+  }
+
+  primaryReturnRegisterName(): string | undefined {
+    // Keep the legacy default only for clients without a register profile.
+    return this.roles.results.get(0) ??
+      (this.profile.known ? undefined : LEGACY_PRIMARY_RESULT);
   }
 
   /**
@@ -644,7 +661,7 @@ export class ArchModel {
       }
     }
 
-    return this.roles.results.get(0) ?? "x0";
+    return this.primaryReturnRegisterName();
   }
 
   /** Exact-width spellings that can read a call result stored in `register`. */
@@ -761,27 +778,23 @@ export class ArchModel {
     return Math.max(1, Math.ceil(bits / 8));
   }
 
-  private static isZeroExtending32BitView(
+  /** The caller has already established that the two views share storage. */
+  static isZeroExtendingWrite(
     written: string,
     read: string,
+    writtenBits: number,
+    readBits: number,
   ): boolean {
+    if (writtenBits !== 32 || readBits !== 64) return false;
     const arm = written.match(/^w(\d+)$/i);
     if (arm && read.toLowerCase() === `x${arm[1]}`) return true;
     const numberedX86 = written.match(/^r(\d+)d$/i);
     if (numberedX86 && read.toLowerCase() === `r${numberedX86[1]}`) {
       return true;
     }
-    const legacyX86: Record<string, string> = {
-      eax: "rax",
-      ebx: "rbx",
-      ecx: "rcx",
-      edx: "rdx",
-      edi: "rdi",
-      esi: "rsi",
-      ebp: "rbp",
-      esp: "rsp",
-    };
-    return legacyX86[written.toLowerCase()] === read.toLowerCase();
+    const narrow = written.toLowerCase();
+    return narrow.startsWith("e") &&
+      X86_WIDTH_ALIASES.get(narrow) === read.toLowerCase();
   }
 
   private preferredAlias(name: string): string {
@@ -802,5 +815,5 @@ export function isProgramCounterReg(name: string | undefined): boolean {
 
 export function isReturnReg(name: string | undefined): boolean {
   if (!name) return false;
-  return ["x0", "w0", "r0", "eax", "rax"].includes(name);
+  return LEGACY_RESULTS.has(name);
 }

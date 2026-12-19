@@ -54,7 +54,7 @@ import { TypeInfo } from "../ir/IR.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
-import { isReturnReg } from "../arch/ArchUtils.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 
 interface CallTypeEvidence {
   ret?: unknown;
@@ -65,6 +65,8 @@ interface CallTypeEvidence {
 }
 
 export interface TypePropagatorOptions {
+  /** Resolved register facts for this function. Individual hooks can override them. */
+  arch?: ArchModel;
   getFunctionType?: (name: string) => CallTypeEvidence | null | undefined;
   /** Parse semantic typedefs while preserving their public spelling. */
   parseType?: (type: unknown) => TypeMetadata | undefined;
@@ -153,7 +155,10 @@ export class TypePropagator {
     TypeMetadata | typeof NO_ORIGINAL_TYPE
   >();
 
-  constructor(private options: TypePropagatorOptions = {}) {}
+  private readonly arch: ArchModel;
+  constructor(private options: TypePropagatorOptions = {}) {
+    this.arch = options.arch ?? new ArchModel();
+  }
 
   propagate(fn: FunctionNode): void {
     this.log.info(`Propagating types for function ${fn.name}`);
@@ -1503,35 +1508,23 @@ export class TypePropagator {
   }
 
   private isReturnRegister(name: string): boolean {
-    return this.options.isReturnRegister?.(name) ?? isReturnReg(name);
+    return this.options.isReturnRegister?.(name) ??
+      this.arch.isPrimaryReturnRegister(name);
   }
 
   private isRegister(name: string): boolean {
-    if (this.options.isRegister) return this.options.isRegister(name);
-    return /^(?:[wxvqdsbh]\d+|r\d+[dwb]?|[re]?(?:ax|bx|cx|dx|si|di|bp|sp)|lr|pc)$/i
-      .test(name);
+    return this.options.isRegister?.(name) ?? this.arch.isRegister(name);
   }
 
   private sameRegister(left: string, right: string): boolean {
-    if (this.options.sameRegister) {
-      return this.options.sameRegister(left, right);
-    }
-    if (left === right) return true;
-    const canonical = (name: string): string => {
-      if (/^w\d+$/.test(name)) return `x${name.slice(1)}`;
-      const aliases: Record<string, string> = {
-        eax: "rax",
-        ebx: "rbx",
-        ecx: "rcx",
-        edx: "rdx",
-        esi: "rsi",
-        edi: "rdi",
-        esp: "rsp",
-        ebp: "rbp",
-      };
-      return aliases[name.toLowerCase()] ?? name.toLowerCase();
-    };
-    return canonical(left) === canonical(right);
+    return this.options.sameRegister?.(left, right) ??
+      this.arch.sameRegister(left, right);
+  }
+
+  private aliases(name: string): ReadonlySet<string> | undefined {
+    // A caller supplying only equality may know aliases absent from the model.
+    return this.options.registerAliases?.(name) ??
+      (this.options.sameRegister ? undefined : this.arch.aliasesOf(name));
   }
 
   private recordValueFact(
@@ -1554,8 +1547,9 @@ export class TypePropagator {
   private invalidateValueFacts(name: string): void {
     // The profile already indexes the aliases of a write. Avoid comparing
     // against every live register and local at every step of the fixed point.
-    if (this.options.registerAliases) {
-      for (const alias of this.options.registerAliases(name)) {
+    const aliases = this.aliases(name);
+    if (aliases) {
+      for (const alias of aliases) {
         this.currentValueFacts.delete(alias);
         this.varConstants.delete(alias);
       }
@@ -1810,8 +1804,11 @@ export class TypePropagator {
     if (expr instanceof VarRefExpr) {
       const exact = this.varConstants.get(expr.name);
       if (exact !== undefined) return exact;
-      for (const [name, value] of this.varConstants) {
-        if (value === 0 && this.zeroWriteDefinesRead(name, expr.name)) return 0;
+      for (const name of this.aliases(expr.name) ?? this.varConstants.keys()) {
+        if (
+          this.varConstants.get(name) === 0 &&
+          this.zeroWriteDefinesRead(name, expr.name)
+        ) return 0;
       }
       return undefined;
     }
@@ -1819,32 +1816,20 @@ export class TypePropagator {
     return undefined;
   }
 
-  /**
-   * A zero written through a wider register is visible through narrower
-   * aliases. The reverse is only valid for architectural zero-extending
-   * 32-bit views (AArch64 wN and x86-64 e*), never for partial views such as
-   * al/ax.
-   */
+  /** A zero is visible through narrower aliases and zero-extending writes. */
   private zeroWriteDefinesRead(written: string, read: string): boolean {
     if (written === read) return true;
     if (!this.sameRegister(written, read)) return false;
     const writtenBits = this.registerBitWidth(written);
     const readBits = this.registerBitWidth(read);
-    if (writtenBits >= readBits) return true;
-    if (writtenBits !== 32 || readBits !== 64) return false;
-    return (/^w\d+$/i.test(written) && /^x\d+$/i.test(read)) ||
-      (/^e(?:ax|bx|cx|dx|si|di|bp|sp)$/i.test(written) &&
-        /^r(?:ax|bx|cx|dx|si|di|bp|sp)$/i.test(read));
+    return writtenBits >= readBits ||
+      ArchModel.isZeroExtendingWrite(written, read, writtenBits, readBits);
   }
 
   private registerBitWidth(name: string): number {
     const configured = this.options.registerBitWidth?.(name);
     if (configured && configured > 0) return configured;
-    if (/^(?:[abcd][lh]|[sd]il|bpl|spl)$/i.test(name)) return 8;
-    if (/^(?:[abcd]x|si|di|bp|sp)$/i.test(name)) return 16;
-    if (/^(?:w\d+|e(?:ax|bx|cx|dx|si|di|bp|sp))$/i.test(name)) return 32;
-    if (/^(?:x\d+|r(?:ax|bx|cx|dx|si|di|bp|sp))$/i.test(name)) return 64;
-    return this.pointerBits();
+    return this.arch.registerBitWidth(name);
   }
 
   /**

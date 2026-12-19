@@ -497,8 +497,7 @@ export class PrologueEpilogueFilter {
               prev instanceof ReturnNode || prev instanceof GotoNode ||
               containsStateBarrier(prev)
             ) {
-              const register = storage ??
-                this.arch.primaryReturnRegisterAliases()[0];
+              const register = storage ?? this.arch.primaryReturnRegisterName();
               if (register) r.expr = new VarRefExpr(r.addrRange, register);
               break;
             }
@@ -785,6 +784,7 @@ export class PrologueEpilogueFilter {
         String(call.typeInfo?.name || "").toLowerCase() === "void"
       ) continue;
       const aliases = this.callResultAliases(call);
+      if (!aliases.size) continue;
       const liveAliases = [...aliases].filter((alias) => liveOut.has(alias));
       if (
         liveAliases.length > 0 && calls.get(call.addrRange[0]) === 1 &&
@@ -1146,7 +1146,12 @@ export class PrologueEpilogueFilter {
         value instanceof CallExpr && !this.managedCalls &&
         !value.callKind?.startsWith("invoke-") &&
         value.callKind !== "opaque-effect" && value.callKind !== "system-effect"
-      ) kill(this.callResultStorage(value));
+      ) {
+        // Even a void native call can overwrite the ABI result register.
+        const storage = this.callResultStorage(value) ??
+          this.arch.primaryReturnRegisterName();
+        if (storage) kill(storage);
+      }
       this.collectReadNames(stmt, live);
     }
     return live;
@@ -1158,6 +1163,7 @@ export class PrologueEpilogueFilter {
     call: CallExpr,
   ): void {
     const register = this.callResultStorage(call);
+    if (!register) return;
     stmts[index] = new AssignmentNode(
       call.addrRange,
       new VarRefExpr(call.addrRange, register, call.typeInfo),
@@ -1275,17 +1281,13 @@ export class PrologueEpilogueFilter {
     for (const alias of this.arch.aliasesOf(name)) aliases.add(alias);
   }
 
-  private callResultStorage(call: CallExpr): string {
-    return call.returnStorage ??
-      this.arch.returnStorageForType(call.typeInfo) ??
-      this.arch.primaryReturnRegisterAliases()[0] ??
-      "x0";
+  private callResultStorage(call: CallExpr): string | undefined {
+    return call.returnStorage ?? this.arch.returnStorageForType(call.typeInfo);
   }
 
   private callResultAliases(call: CallExpr): Set<string> {
-    return new Set(
-      this.arch.returnStorageAliases(this.callResultStorage(call)),
-    );
+    const storage = this.callResultStorage(call);
+    return new Set(storage ? this.arch.returnStorageAliases(storage) : []);
   }
 
   private readCountBeforeOverwrite(
@@ -1542,7 +1544,9 @@ export class PrologueEpilogueFilter {
           call.callKind === "system-effect" ||
           this.isJoinTarget(branch)
         ) continue;
-        const aliases = this.callResultAliases(call);
+        const storage = this.callResultStorage(call);
+        if (!storage) continue;
+        const aliases = new Set(this.arch.returnStorageAliases(storage));
         for (let j = i - 1; j >= 0; j--) {
           const stmt = list[j];
           const producer = stmt instanceof ExprStmtNode
@@ -1585,7 +1589,7 @@ export class PrologueEpilogueFilter {
                 this.anchorCallResult(list, j, producer);
                 test.left = new VarRefExpr(
                   call.addrRange,
-                  this.callResultStorage(call),
+                  storage,
                   call.typeInfo,
                 );
               } else {
