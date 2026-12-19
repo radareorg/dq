@@ -5,6 +5,7 @@ import {
   BlockNode,
   CallExpr,
   CastExpr,
+  cloneAst,
   ConditionalExpr,
   ConstExpr,
   ExprNode,
@@ -26,7 +27,6 @@ import {
 } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
-import { cloneAst } from "../ast/Clone.ts";
 
 function conversion(
   node: ExprNode | undefined,

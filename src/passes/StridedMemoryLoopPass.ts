@@ -6,6 +6,7 @@ import {
   BlockNode,
   CallExpr,
   CastExpr,
+  cloneAst,
   ConstExpr,
   ExprNode,
   ExprStmtNode,
@@ -24,7 +25,6 @@ import {
   variableReadNames,
   walkAst,
 } from "../ast/AstTraversal.ts";
-import { cloneAst } from "../ast/Clone.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";

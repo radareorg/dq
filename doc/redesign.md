@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — AST-1. Compare both clone implementations before typing source spellings.
+**Next up** — AST-2. Use traversal keys in the structured exporter.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -379,7 +379,7 @@ Some simplification necessarily belongs at different representation levels, but 
 
 - **Duplicated analysis.** LANG-1 removed the second CIL stack recovery run. Keep both engine and direct structuring paths covered when changing recovery order.
 - **Untyped metadata.** The initial audit counted 605 uses of `as any` in `src/`. Track all explicit uses of `any` with Deno from `e7de38e` onward. Reuse typed instruction fields before adding another metadata container.
-- **Two AST cloning implementations.** [Clone.ts](../src/ast/Clone.ts) and [HighLevelAST.ts](../src/ast/HighLevelAST.ts#L582) have different sharing semantics. Establish one explicit cloning contract.
+- **AST copies.** [cloneAst](../src/ast/HighLevelAST.ts) preserves references within a copy. See AST-1 for shared facts.
 - **Language dispatch scattered throughout the pipeline.** Swift recovery in particular has grown into a substantial orchestration layer inside `Decompiler.ts`. Give language-specific passes defined extension points.
 - **Global configuration inside analysis.** Capture immutable options at the beginning of each invocation and pass relevant options explicitly.
 - **Duplicated AST schemas.** Traversal and serialization maintain independent field lists. The structured AST serializer dropped switch `whereCondition` and `exhaustive` information.
@@ -706,7 +706,7 @@ Report production line changes separately from tests and documentation.
   - [x] **TYPES-1g** Type the ABI-8 test fixtures. Share the empty
     metadata client where a test needs the concrete decompiler client.
     Keep partial host behavior visible in IR-only tests.
-- [ ] **AST-1** Define a single clone contract and test which fields can share
+- [x] **AST-1** Define a single clone contract and test which fields can share
   references between original and clone (§8).
 - [ ] **AST-2** Share traversal and serialization field definitions. Verify
   switch `whereCondition` and `exhaustive` survive structured export (§8).
@@ -2767,3 +2767,11 @@ collector with the rest of the AST. Indirect branch targets also protect
 shared returns and memory updates. Synthetic return evidence stays on the
 return. Both Structurer and PrologueEpilogueFilter have zero explicit
 `any` uses. The build and six return, join and prologue tests pass.
+
+### AST-1 · One clone contract
+
+The two remaining users of Clone.ts now use HighLevelAST.cloneAst. Copy
+mutable child arrays, records and nodes once per clone. Preserve aliases
+inside that copy and share ranges, type descriptors, integer and address
+facts, maps and sets as read-only metadata. Clone mutation, VFP, strided
+memory, call inlining and Kotlin tests pass with the build.

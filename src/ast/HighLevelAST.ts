@@ -587,22 +587,35 @@ export function labelNameForAddr(addr: number): string {
 // -----------------------------------------------------------------------------
 //  EXPRESSIONS
 // -----------------------------------------------------------------------------
-/**
- * Deep copy of an AST subtree preserving node classes. Type descriptors and
- * address ranges are shared: they are immutable facts, not tree structure.
- */
+/** Copy mutable nodes and records once per subtree, preserving internal
+ * aliases. Ranges, type and machine facts and external handles are shared. */
 export function cloneAst<T>(node: T): T {
-  if (Array.isArray(node)) return node.map((item) => cloneAst(item)) as any;
-  if (!node || typeof node !== "object") return node;
-  if (node instanceof Map || node instanceof Set) return node;
-  const copy = Object.create(Object.getPrototypeOf(node));
-  for (const [key, value] of Object.entries(node as object)) {
-    copy[key] = key === "typeInfo" || key === "addrRange" || key === "toType" ||
-        key === "typeDesc" || key === "integer" || key === "address"
-      ? value
-      : cloneAst(value);
+  const copies = new Map<object, object>();
+  function copy(value: unknown): unknown {
+    if (!value || typeof value !== "object") return value;
+    const known = copies.get(value);
+    if (known) return known;
+    if (value instanceof Map || value instanceof Set) return value;
+    if (Array.isArray(value)) {
+      const items: unknown[] = [];
+      copies.set(value, items);
+      for (const item of value) items.push(copy(item));
+      return items;
+    }
+    const result: Record<string, unknown> = Object.create(
+      Object.getPrototypeOf(value),
+    );
+    copies.set(value, result);
+    for (const [key, item] of Object.entries(value)) {
+      result[key] =
+        key === "typeInfo" || key === "addrRange" || key === "toType" ||
+          key === "typeDesc" || key === "integer" || key === "address"
+          ? item
+          : copy(item);
+    }
+    return result;
   }
-  return copy;
+  return copy(node) as T;
 }
 
 export class ConstExpr extends ExprNode {
