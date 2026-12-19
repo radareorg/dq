@@ -1,3 +1,10 @@
+import { walkAst } from "../src/ast/AstTraversal.ts";
+import { CallSiteAnalyzer } from "../src/analysis/CallSiteAnalyzer.ts";
+import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
+import { ExprMapper } from "../src/structurer/ExprMapper.ts";
+import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
+import { MetadataContext } from "../src/r2/MetadataContext.ts";
+import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignmentNode,
@@ -28,40 +35,41 @@ import {
 import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
 import { recoverCheckedCallResults } from "../src/semantics/CheckedCallResult.ts";
 
-const arch = ArchModel.fromRegisterProfile({
-  reg_info: ["x0", "w0", "x1"].map((name, i) => ({
-    name,
-    size: name === "w0" ? 32 : 64,
-    offset: i === 2 ? 64 : 0,
-    type_str: "gpr",
-  })),
-  alias_info: [{ role_str: "R0", reg: "x0" }, { role_str: "A0", reg: "x0" }],
-});
-function sample(
-  mode: "normal" | "jump" | "overwrite" | "narrow" | "zero" | "unknown",
-) {
+function sample(slot = "x0", mnemonic = "cbz", bits = 64, result = slot) {
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: [slot, "w0", "x1", "stack"].map((name, i) => ({
+      name,
+      size: name === "w0" ? 32 : bits,
+      offset: Math.max(0, i - 1) * bits,
+      type_str: "gpr",
+    })),
+    alias_info: [
+      { role_str: "A0", reg: slot },
+      { role_str: "A1", reg: "x1" },
+      { role_str: "SP", reg: "stack" },
+      ...(result ? [{ role_str: "R0", reg: result }] : []),
+    ],
+  });
   const ir = new IRFunction("test", 4);
   const a = new IRBasicBlock(4), b = new IRBasicBlock(12);
   ir.basicBlocks.set(4, a);
   ir.basicBlocks.set(12, b);
   a.addSuccessor(b);
-  if (mode === "jump") new IRBasicBlock(32).addSuccessor(b);
-  const zero = mode === "zero", narrow = mode === "narrow" || zero;
-  const reg = new IRRegister(narrow ? "w0" : "x0", narrow ? 32 : 64);
-  a.addInstruction(new IRInstruction(4, 8, IROpcode.Call));
+  const producer = new IRInstruction(4, 8, IROpcode.Call);
+  a.addInstruction(producer);
   const branch = new IRInstruction(
     8,
     12,
     IROpcode.CJmp,
-    [reg],
+    [new IRRegister(slot, bits)],
     undefined,
     undefined,
-    zero ? "cbnz" : "cbz",
+    mnemonic,
   );
   branch.jump = 24;
   branch.fail = 12;
   a.addInstruction(branch);
-  const dst = mode === "overwrite" ? "w0" : "x1";
+  const dst = new RegisterExpression(new IRRegister("x1", bits));
   b.addInstruction(
     new IRInstruction(
       12,
@@ -69,23 +77,20 @@ function sample(
       IROpcode.Assign,
       [],
       new AssignExpression(
-        new RegisterExpression(new IRRegister(dst, dst === "w0" ? 32 : 64)),
-        new ConstantExpression(new IRConstant(12, 64)),
+        dst,
+        new ConstantExpression(new IRConstant(12, bits)),
       ),
     ),
   );
-  b.addInstruction(new IRInstruction(16, 20, IROpcode.Call));
+  const invoke = new IRInstruction(16, 20, IROpcode.Call);
+  b.addInstruction(invoke);
   const call = new CallExpr([4, 8], "source", []);
   const consumer = new CallExpr([16, 20], "sink", []);
-  consumer.argumentStorage = ["x0"];
-  if (mode !== "unknown") {
-    consumer.parameterTypes = [
-      zero ? TypeInfo.integer(32) : new TypeInfo("char *", 64, true),
-    ];
-  }
+  consumer.argumentStorage = [slot];
+  consumer.parameterTypes = [new TypeInfo("char *", bits, true)];
   const test = new BinaryExpr(
     [8, 12],
-    zero ? BinaryOperator.Ne : BinaryOperator.Eq,
+    BinaryOperator.Eq,
     call,
     new ConstExpr([8, 12], 0),
   );
@@ -98,7 +103,7 @@ function sample(
     ),
     new AssignmentNode(
       [12, 16],
-      new VarRefExpr([12, 16], dst),
+      new VarRefExpr([12, 16], dst.register.name),
       new ConstExpr([12, 16], 12),
     ),
     new ExprStmtNode([16, 20], consumer),
@@ -109,22 +114,134 @@ function sample(
     parameters: [],
     returnType: TypeInfo.integer(32),
   }, new BlockNode([4, 24], list));
-  recoverCheckedCallResults(fn, ir, arch);
-  return { list, consumer, test };
+
+  return {
+    slot,
+    arch,
+    ir,
+    a,
+    b,
+    producer,
+    branch,
+    dst,
+    invoke,
+    fn,
+    list,
+    consumer,
+    test,
+  };
 }
-const { list, consumer, test } = sample("normal");
-if (
-  !(list[0] instanceof VariableDeclNode) ||
-  !(test.left instanceof VarRefExpr) ||
-  list[0].name !== test.left.name ||
-  consumer.args[0]?.toString() !== test.left.name ||
-  list.filter((s) => s.toString().includes("source(")).length !== 1
-) throw Error("checked result must be evaluated once");
-if (sample("zero").consumer.args[0]?.toString() !== "0") {
+
+type Sample = ReturnType<typeof sample>;
+
+// The same result can be the first of several arguments before AST construction.
+function pointerArgs({ a, b, ir, arch, invoke, slot }: Sample) {
+  invoke.callTarget = "consume";
+  invoke.callStorage ??= { argumentRegisters: [slot, "x1"] };
+  const r2 = new Radare2Client(
+    new MetadataContext({
+      fload: () => "",
+      cmd: (command) =>
+        command === "afcfj consume"
+          ? '[{"return":"void","args":[{"type":"char * const"},{"type":"int"}]}]'
+          : "[]",
+    }),
+  );
+  const currentInsts = [...a.instructions, ...b.instructions];
+  const localVarMap = new StackSlotNameMap();
+  const analyzer = new CallSiteAnalyzer({
+    currentInsts,
+    localVarMap,
+    sourceLanguage: "c",
+    instructionBlocks: new Map([[invoke.addr, b.addr]]),
+    basicBlocks: ir.basicBlocks,
+    callArgRecovery: new CallArgRecovery(r2, arch),
+    exprMapper: new ExprMapper({
+      arch,
+      currentInsts,
+      localVarMap,
+      getArgRegisters: () => arch.getArgumentRegisters(),
+    }),
+  });
+  return analyzer.recoverCallArgs(invoke).args;
+}
+
+function check(f: Sample, expected: boolean, label: string) {
+  const { fn, ir, arch, list, test, consumer } = f;
+  recoverCheckedCallResults(fn, ir, arch);
+  const args = pointerArgs(f);
+  if (!expected) {
+    if (consumer.args.length || args.length) {
+      throw Error("unproven result: " + label);
+    }
+    return;
+  }
+  let evaluations = 0;
+  walkAst(list, (node) => {
+    if (node instanceof CallExpr && node.addrRange[0] === f.producer.addr) {
+      evaluations++;
+    }
+  });
+  if (
+    !(list[0] instanceof VariableDeclNode) ||
+    !(test.left instanceof VarRefExpr) ||
+    list[0].name !== test.left.name ||
+    !(consumer.args[0] instanceof VarRefExpr) ||
+    consumer.args[0].name !== test.left.name ||
+    evaluations !== 1
+  ) throw Error("checked result must be evaluated once: " + label);
+  if (
+    !(args[0] instanceof VarRefExpr) || args[0].name !== f.slot ||
+    !(args[1] instanceof ConstExpr) || args[1].value !== 12
+  ) throw Error("lost checked pointer before the second argument: " + label);
+}
+check(sample(), true, "ARM64");
+check(sample("a0", "beqz"), true, "RISC-V");
+check(sample("a0", "beqz", 32), true, "32-bit pointer");
+check(sample("out"), true, "renamed profile");
+check(sample("x0", "cbz", 64, ""), false, "missing result role");
+
+const override = sample("out", "cbz", 64, "x1");
+override.producer.callStorage = {
+  argumentRegisters: [],
+  returnRegister: "out",
+};
+check(override, true, "explicit result storage");
+
+const wrong = sample();
+wrong.producer.callStorage = { argumentRegisters: [], returnRegister: "x1" };
+check(wrong, false, "different result storage");
+const edge = sample();
+edge.branch.fail = 24;
+check(edge, false, "wrong edge");
+const join = sample();
+new IRBasicBlock(32).addSuccessor(join.b);
+check(join, false, "second predecessor");
+const narrow = sample();
+narrow.branch.operands = [new IRRegister("w0", 32)];
+check(narrow, false, "partial pointer test");
+
+const zero = sample("x0", "cbnz");
+zero.branch.operands = [new IRRegister("w0", 32)];
+zero.consumer.parameterTypes = [TypeInfo.integer(32)];
+zero.test.op = BinaryOperator.Ne;
+recoverCheckedCallResults(zero.fn, zero.ir, zero.arch);
+const arg = zero.consumer.args[0];
+if (!(arg instanceof ConstExpr) || arg.value !== 0) {
   throw Error("missing zero on cbnz fallthrough");
 }
-for (const mode of ["jump", "overwrite", "narrow", "unknown"] as const) {
-  if (sample(mode).consumer.args.length) {
-    throw Error("unproven call argument: " + mode);
-  }
+
+function reject(label: string, edit: (f: Sample) => void) {
+  const f = sample();
+  edit(f);
+  recoverCheckedCallResults(f.fn, f.ir, f.arch);
+  if (f.consumer.args.length) throw Error("unproven call argument: " + label);
 }
+reject("overlapping write", (f) => f.dst.register = new IRRegister("w0", 32));
+reject("unknown prototype", (f) => f.consumer.parameterTypes = undefined);
+reject("different argument", (f) => f.consumer.argumentStorage = ["x1"]);
+reject(
+  "conflicting storage",
+  (f) => f.invoke.callStorage = { argumentRegisters: ["x1"] },
+);
+reject("inverted test", (f) => f.test.op = BinaryOperator.Ne);

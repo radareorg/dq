@@ -29,6 +29,8 @@ import { arcOperandRegister } from "../semantics/RuntimeSymbol.ts";
 import { recoverSwiftCallable } from "../semantics/SwiftCallable.ts";
 import { recoverRustPrint } from "../semantics/RustFormatting.ts";
 import { recoverNativeCallable } from "../semantics/CallableNative.ts";
+import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { checkedCallResult } from "../semantics/CheckedCallResult.ts";
 import { countedStackVarargs } from "../semantics/CountedVarargs.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import {
@@ -685,7 +687,7 @@ export class CallSiteAnalyzer {
       recovered.args.forEach((arg, i) => {
         if (
           arg instanceof BinaryExpr && argRegNames[i] &&
-          params?.types[i]?.endsWith("*")
+          parseCTypeShape(params?.types[i])?.pointerDepth
         ) {
           recovered.args[i] = this.stackArgument(idx, argRegNames[i], true) ??
             arg;
@@ -1124,14 +1126,18 @@ export class CallSiteAnalyzer {
     );
     this.recoverConditionalArg(found, callIdx, argRegNames, provenance);
 
+    const first = argRegNames[0];
     if (
       this.ctx.sourceLanguage === "c" && arity && arity > 1 &&
-      arity <= argRegNames.length && argRegNames[0] === "x0" &&
-      !callInst.callSummary?.variadic && !found.has("x0") && !found.has("w0") &&
-      paramTypes?.[0]?.endsWith("*") &&
+      arity <= argRegNames.length && !callInst.callSummary?.variadic &&
+      parseCTypeShape(paramTypes?.[0])?.pointerDepth &&
+      ![...found.keys()].some((name) => recovery.sameRegister(name, first)) &&
       this.firstPointerReachesCall(callInst, argRegNames.slice(0, arity))
     ) {
-      found.set("x0", new VarRefExpr([callInst.addr, callInst.endAddr], "x0"));
+      found.set(
+        first,
+        new VarRefExpr([callInst.addr, callInst.endAddr], first),
+      );
     }
     let args = recovery.buildArgList(
       found,
@@ -1344,6 +1350,10 @@ export class CallSiteAnalyzer {
       : this.ctx.basicBlocks?.get(start);
     if (!block || block.predecessors.size !== 1) return false;
     const arch = this.ctx.callArgRecovery.archModel();
+    const first = args[0];
+    const bits = arch.stackSlotSize() * 8;
+    if (arch.registerBitWidth(first) !== bits) return false;
+    const overlaps = arch.overlappingRegisters(first);
     const pending = new Set(args.slice(1));
     for (const inst of block.instructions) {
       if (inst.addr === call.addr) break;
@@ -1356,6 +1366,7 @@ export class CallSiteAnalyzer {
         !(effect.dst instanceof RegisterExpression)
       ) return false;
       const dst = effect.dst.register.name;
+      if (overlaps.has(dst)) return false;
       const arg = args.find((name) => arch.registerWriteDefines(dst, name));
       if (!arg || !pending.delete(arg)) return false;
     }
@@ -1371,11 +1382,9 @@ export class CallSiteAnalyzer {
         return false;
       }
       if (inst.isCall()) {
-        return !inst.conditionalCall && inst.endAddr === branch.addr &&
-          (inst.callStorage?.returnRegister ?? "x0") === "x0" &&
-          branch.mnemonic === "cbz" && branch.fail === start &&
-          branch.operands[0] instanceof IRRegister &&
-          branch.operands[0].name === "x0";
+        const test = checkedCallResult(inst, branch, arch);
+        return test?.op === BinaryOperator.Eq && branch.fail === start &&
+          test.reg.size === bits && arch.sameRegister(test.reg.name, first);
       }
       const effects = instructionExprs(inst);
       if (!effects.length) return false;
@@ -1383,9 +1392,12 @@ export class CallSiteAnalyzer {
         if (!(effect instanceof AssignExpression)) return false;
         if (!(effect.dst instanceof RegisterExpression)) continue;
         const dst = effect.dst.register.name;
-        if (arch.sameRegister(dst, "x0")) {
-          return dst === "x0" && effect.src instanceof MemoryExpression &&
-            effect.src.integer?.bits === arch.registerBitWidth(dst);
+        if (overlaps.has(dst)) {
+          return arch.sameRegister(dst, first) &&
+            arch.registerBitWidth(dst) === bits &&
+            effect.dst.register.size === bits &&
+            effect.src instanceof MemoryExpression &&
+            effect.src.integer?.bits === bits;
         }
       }
     }

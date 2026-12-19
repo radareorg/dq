@@ -108,8 +108,6 @@ const OPCODE_MAP: Record<string, IROpcode> = {
   bge: IROpcode.CJmp,
   blt: IROpcode.CJmp,
   ble: IROpcode.CJmp,
-  cbz: IROpcode.CJmp,
-  cbnz: IROpcode.CJmp,
   tbz: IROpcode.CJmp,
   tbnz: IROpcode.CJmp,
   // x86 conditional jumps
@@ -148,9 +146,19 @@ const ARM_CONDITION_CODES = new Set([
   "al",
 ]);
 
+const ZERO_BRANCHES = new Map<string, BinaryOperator>([
+  ["cbz", BinaryOperator.Eq],
+  ["cbnz", BinaryOperator.Ne],
+  ["beqz", BinaryOperator.Eq],
+  ["bnez", BinaryOperator.Ne],
+]);
+
+/** The taken edge compares the first operand directly with zero. */
+export function zeroBranchOperator(mnemonic?: string) {
+  return mnemonic ? ZERO_BRANCHES.get(normalizeMnemonic(mnemonic)) : undefined;
+}
+
 const COMPARE_BRANCHES = new Set([
-  "cbz",
-  "cbnz",
   "tbz",
   "tbnz",
   // Dalvik if-test and if-testz families carry their operands inline.
@@ -167,6 +175,11 @@ const COMPARE_BRANCHES = new Set([
   "if-gtz",
   "if-lez",
 ]);
+for (const name of ZERO_BRANCHES.keys()) {
+  OPCODE_MAP[name] = IROpcode.CJmp;
+  COMPARE_BRANCHES.add(name);
+}
+
 const BREAKPOINTS = new Set(["int3", "brk", "udf", "ud2"]);
 
 /** Lowercase and strip ARM predication dots ("b.eq" -> "beq"). */
@@ -300,7 +313,7 @@ export function isBranchMnemonic(mnemonic: string): boolean {
     isConditionalBranchMnemonic(mnemonic);
 }
 
-/** cbz/cbnz/tbz/tbnz: branches carrying their own compare. */
+/** Branches carrying their own comparison. */
 export function isCompareBranchMnemonic(mnemonic: string): boolean {
   return COMPARE_BRANCHES.has(normalizeMnemonic(mnemonic));
 }

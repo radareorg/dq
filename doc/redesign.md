@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — RECOVER-1a. Share the evidence for a tested result passed
-in the same register. Cover direct zero tests before following copies or
-conditions that use flags.
+**Next up** — RECOVER-1b. Trace the x86-64 example in §4 through the
+flag producer and the copy into argument storage. Verify both values
+reach their uses before forwarding the result.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -117,8 +117,9 @@ A had a custom calling convention. B had no explicit convention.
 
 | Location | Current assumption | Generalized construction |
 |---|---|---|
-| [CheckedCallResult.ts](../src/semantics/CheckedCallResult.ts#L30) | `x0`, `w0`, `cbz`, `cbnz` | Tested call result reaching another call |
-| [CallSiteAnalyzer.ts](../src/analysis/CallSiteAnalyzer.ts#L1360) | Pointer returned in `x0` | Result storage and reaching definitions |
+| [CheckedCallResult.ts](../src/semantics/CheckedCallResult.ts) | Direct test of a result passed in the same slot | RECOVER-1a checks the tested register view. RECOVER-1b covers copies and flags |
+| [CallSiteAnalyzer.ts](../src/analysis/CallSiteAnalyzer.ts) | Counted and CoreFoundation varargs still check `x0` | Use the callee's variadic ABI and verified argument locations |
+| [VoidReturn.ts](../src/semantics/VoidReturn.ts) | A guarded cleanup requires `cbz x0` and a 64-bit load | Reuse the zero comparison and verify pointer width, the cleanup argument and the rejoin |
 | [AllocationWrapper.ts](../src/analysis/AllocationWrapper.ts#L10) | Exact ARM64 instruction sequences | Argument forwarding and verified allocator call |
 | [CRecompilePass.ts](../src/analysis/CRecompilePass.ts#L38) | `push`, `pop`, `rsp`, 8 bytes | Balanced temporary stack storage |
 | [TypePropagator.ts](../src/analysis/TypePropagator.ts) | Local ARM/x86 alias tables | [ABI-5](#abi-5--type-facts-and-result-storage) uses the resolved profile |
@@ -490,11 +491,14 @@ Report production line changes separately from tests and documentation.
 - [ ] **RECOVER-1** Generalize `CheckedCallResult` and the pointer forwarding
   path in `CallSiteAnalyzer`. Compare normalized facts for ARM64, x86-64 and
   RISC-V. Test incompatible widths, wrong edges and intervening writes (§4).
-  - [ ] **RECOVER-1a** Decode direct register zero tests in the instruction
+  - [x] **RECOVER-1a** Decode direct register zero tests in the instruction
     adapter. Verify result and argument storage in both recovery paths.
   - [ ] **RECOVER-1b** Cover a separate flag producer and the copy from
     result to argument storage in the x86-64 example. Reject unrelated
     flag writes and partial copies.
+  - [ ] **RECOVER-1c** Check guarded loads in `VoidReturn` against the
+    result and argument slots. Cover alternative exits, a live second
+    result and a call that may return a value.
 - [ ] **RECOVER-2** Recognize allocation wrappers by verified allocator calls
   and argument forwarding. Move body recognition out of `Radare2Client` (§§1–2).
 - [ ] **RECOVER-3** Recover balanced temporary stack storage in
@@ -502,6 +506,9 @@ Report production line changes separately from tests and documentation.
 - [ ] **ABI-6** Migrate clients that omit the register profile to explicit
   result roles or call storage. Preserve nested call folding and retire the
   remaining default result spelling for those clients (§2).
+- [ ] **ABI-7** Replace the remaining `x0` gates for counted and
+  CoreFoundation varargs. Test register and stack tails on the same
+  architecture and keep the reduction pattern in its adapter.
 
 ### P2 · Dataflow and representation
 
@@ -571,6 +578,9 @@ Report production line changes separately from tests and documentation.
     have no AST equivalent. Handle those at the lifting boundary before
     removing the two operator casts in `ExprMapper`. Keep unrecognized
     operations visible.
+  - [ ] **TYPES-1e** Type the stored `tfj` prototype and `getFunctionType`.
+    Keep the distinction between declared and inferred types, argument
+    locations and source types when converting to a callable signature.
 - [ ] **AST-1** Define a single clone contract and test which fields can share
   references between original and clone (§8).
 - [ ] **AST-2** Share traversal and serialization field definitions. Verify
@@ -1909,3 +1919,34 @@ The workspace and isolated builds matched. All 51 focused files, 250
 unit files, runtime checks, 60 round trips (336 executions), 233 integration
 specs and 11 native parity checks passed. All 83 sampled outputs matched
 `32ebdb5`, including `/bin/ls`.
+
+### RECOVER-1a · Share direct zero tests of call results
+
+The [checked-result tests](../test/checked-call-result-test.ts) used to
+lose the same value after renaming the result register or using a RISC-V
+`beqz`. [Instructions](../src/arch/Instructions.ts) now decodes the
+comparison for both condition recovery and call recovery. A shared
+check verifies the producer, fallthrough and tested register view.
+Explicit call storage takes precedence over the profile. A narrow
+integer test can prove a zero integer, but cannot prove a wider pointer.
+
+The single-argument AST rewrite and the earlier pointer scan still have
+different jobs. The former evaluates the producer once and introduces a
+local. The latter preserves a register read while recovering other
+arguments. Both now work with renamed registers and 32-bit and 64-bit
+pointer fixtures. The tests reject conflicting storage, a second
+predecessor, overlapping writes and inverted tests. A flag-setting
+instruction between the call and the branch still needs RECOVER-1b.
+
+CFabric rejected a union of enum members in a map type argument. Using
+the existing `BinaryOperator` enum kept the emitted plugin identical.
+The [native operations check](../test/scripts/cfabric-operations.ts) now
+compares both RISC-V branch opcodes and their operators with Deno.
+
+This added 61 net production lines and 148 test lines. Across LIFT-1d
+and RECOVER-1a, production shrank by 16 lines and tests grew by 350.
+All 22 changed TypeScript files passed formatting and type checks with
+no new lint diagnostics. The 53 focused files, 250 unit files, runtime
+checks, 60 round trips (336 executions), 233 integration specs and 11
+native parity checks passed. The workspace and isolated builds matched.
+All 83 sampled outputs matched `32ebdb5`, including `/bin/ls`.

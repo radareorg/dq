@@ -1,6 +1,7 @@
 // test/condition-recovery-test.ts
 // Focused tests for normalized condition facts.
 
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { ConditionRecovery } from "../src/analysis/ConditionRecovery.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
@@ -136,6 +137,32 @@ assert(
   "cbnz preserves taken and fallthrough targets",
   cbnzFact?.trueTarget === 0x2010 && cbnzFact?.falseTarget === 0x2004,
 );
+for (
+  const [mnemonic, op] of [["beqz", BinaryOperator.Eq], [
+    "bnez",
+    BinaryOperator.Ne,
+  ]] as const
+) {
+  const inst = new IRInstruction(
+    4,
+    8,
+    IROpcode.CJmp,
+    [reg("a0")],
+    undefined,
+    undefined,
+    mnemonic,
+  );
+  inst.jump = 24;
+  inst.fail = 8;
+  const condition = new ConditionRecovery([inst], mapOperand).branchFactAt(0)
+    ?.condition;
+  assert(
+    mnemonic + " compares its own register with zero",
+    condition instanceof BinaryExpr && condition.op === op &&
+      condition.left instanceof VarRefExpr && condition.left.name === "a0" &&
+      condition.right instanceof ConstExpr && condition.right.value === 0,
+  );
+}
 
 {
   const wide = new IRConstant(9007199254740993n, 64);

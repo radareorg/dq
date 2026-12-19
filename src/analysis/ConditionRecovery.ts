@@ -41,6 +41,7 @@ import {
   isCompareBranchMnemonic,
   normalizeMnemonic,
   selectConditionCode,
+  zeroBranchOperator,
 } from "../arch/Instructions.ts";
 
 /**
@@ -879,18 +880,19 @@ export class ConditionRecovery {
     const normalized = normalizeMnemonic(code);
     const dalvik = this.dalvikBranchCondition(branch, normalized);
     if (dalvik) return dalvik;
-    if (normalized === "cbz" || normalized === "cbnz") {
+    const zeroTest = zeroBranchOperator(normalized);
+    if (zeroTest) {
       const reg = branch.operands?.[0];
       if (!reg) return undefined;
       const materialized = this.materializedCondition(branch, reg);
       if (materialized) {
-        return normalized === "cbnz"
+        return zeroTest === BinaryOperator.Ne
           ? materialized
           : invertComparison(materialized) as BinaryExpr | undefined;
       }
       return new BinaryExpr(
         [branch.addr, branch.endAddr],
-        normalized === "cbz" ? BinaryOperator.Eq : BinaryOperator.Ne,
+        zeroTest,
         this.mapOperandFn(reg),
         new ConstExpr([branch.addr, branch.endAddr], 0),
       );

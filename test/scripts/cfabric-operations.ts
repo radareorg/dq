@@ -1,4 +1,5 @@
 import { DisassemblyParser } from "../../src/analysis/DisassemblyParser.ts";
+import { zeroBranchOperator } from "../../src/arch/Instructions.ts";
 import { EsilParser } from "../../src/r2/esil.ts";
 const parser = new DisassemblyParser();
 const esil = new EsilParser();
@@ -27,6 +28,8 @@ for (
       fail: 20,
     },
     { addr: 20, size: 4, disasm: "ret", type: "ret" },
+    { addr: 24, size: 4, disasm: "beqz a0, 0x28", jump: 40, fail: 28 },
+    { addr: 28, size: 4, disasm: "bnez a1, 0x30", jump: 48, fail: 32 },
   ]
 ) {
   const inst = parser.parseOp(op);
@@ -38,5 +41,6 @@ for (
     inst.toString(),
     inst.jump,
     inst.fail,
+    zeroBranchOperator(inst.condCode),
   );
 }
