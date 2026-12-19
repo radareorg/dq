@@ -9,7 +9,7 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
-const r2SwitchCfg: FunctionCFG = {
+const r2SwitchCfg = (): FunctionCFG => ({
   blocks: [{
     addr: 0x100,
     size: 8,
@@ -33,7 +33,7 @@ const r2SwitchCfg: FunctionCFG = {
     },
     provenance: ["r2-agfj"],
   }],
-};
+});
 
 const r2Switch = new SwitchRecoveryPass({
   getOpsAt: (addr: number) => [{
@@ -42,7 +42,7 @@ const r2Switch = new SwitchRecoveryPass({
     type: "ret",
     mnemonic: "ret",
   }],
-}).recover(r2SwitchCfg);
+}).recover(r2SwitchCfg());
 const r2SwitchBlock = r2Switch.blocks.find((block) => block.addr === 0x100)!;
 const r2CaseBlock = r2Switch.blocks.find((block) => block.addr === 0x120)!;
 
@@ -76,7 +76,7 @@ for (
     "ldr x2, [x3, x1, lsl 3]",
   ]
 ) {
-  const cfg = structuredClone(r2SwitchCfg);
+  const cfg = r2SwitchCfg();
   cfg.blocks[0].ops[0] = { addr: 0x100, size: 4, opcode };
   const sw = new SwitchRecoveryPass().recover(cfg).blocks[0].switchOp;
   assert(
@@ -85,7 +85,7 @@ for (
   );
 }
 
-const arm64Cfg: FunctionCFG = {
+const arm64Cfg = (): FunctionCFG => ({
   blocks: [
     {
       addr: 0x100,
@@ -150,7 +150,7 @@ const arm64Cfg: FunctionCFG = {
       provenance: ["r2-agfj"],
     },
   ],
-};
+});
 
 const arm64Switch = new SwitchRecoveryPass({
   readHex: (addr: number, size: number) =>
@@ -161,7 +161,7 @@ const arm64Switch = new SwitchRecoveryPass({
     type: "ret",
     mnemonic: "ret",
   }],
-}).recover(arm64Cfg);
+}).recover(arm64Cfg());
 const arm64SwitchBlock = arm64Switch.blocks.find((block) =>
   block.addr === 0x110
 )!;
@@ -182,7 +182,7 @@ assert(
 // A page address can feed a distinct register holding the table pointer.
 // The original page remains available to other users.
 for (const clobber of [false, true]) {
-  const cfg = structuredClone(arm64Cfg);
+  const cfg = arm64Cfg();
   const table = cfg.blocks[1];
   const prefix = [
     { opcode: "adrp x11, 0x4000" },
@@ -208,10 +208,10 @@ for (const clobber of [false, true]) {
 }
 
 for (const opcode of ["mov w19, 40", "mov w0, 40", "mov w10, 40", "bl 0x880"]) {
-  const cfg = structuredClone(arm64Cfg);
+  const cfg = arm64Cfg();
   const table = cfg.blocks[1];
   table.ops.splice(1, 0, { addr: 0x114, size: 4, opcode });
-  table.size! += 4;
+  table.size = table.size! + 4;
   for (const op of table.ops.slice(2)) op.addr += 4;
   const result = new SwitchRecoveryPass({ readHex: () => "000102" }).recover(
     cfg,
@@ -229,7 +229,7 @@ for (const opcode of ["mov w19, 40", "mov w0, 40", "mov w10, 40", "bl 0x880"]) {
 // Signed-offset variant (adr base + ldrsw scaled load + add + br). All ops
 // carry ONLY structured opex operands — no opcode text — proving the
 // detector no longer needs its disasm-text regexes.
-const signedOffsetCfg: FunctionCFG = {
+const signedOffsetCfg = (): FunctionCFG => ({
   blocks: [{
     addr: 0x3f8,
     size: 8,
@@ -306,7 +306,7 @@ const signedOffsetCfg: FunctionCFG = {
     succs: [],
     provenance: ["r2-agfj"],
   }],
-};
+});
 
 const signedOffsetSwitch = new SwitchRecoveryPass({
   // 3 little-endian signed 32-bit table entries: +0x10, +0x20, -0x8
@@ -318,7 +318,7 @@ const signedOffsetSwitch = new SwitchRecoveryPass({
     type: "ret",
     mnemonic: "ret",
   }],
-}).recover(signedOffsetCfg);
+}).recover(signedOffsetCfg());
 const signedOffsetBlock = signedOffsetSwitch.blocks.find((block) =>
   block.addr === 0x400
 )!;
@@ -352,7 +352,7 @@ for (
     "otherPred",
   ]
 ) {
-  const cfg = structuredClone(arm64Cfg);
+  const cfg = arm64Cfg();
   const [guard, table] = cfg.blocks;
   const [address, base, load, add] = table.ops;
   switch (change) {
@@ -390,7 +390,7 @@ for (
   );
 }
 for (const mode of ["missingAdd", "truncated", "unaligned", "big"]) {
-  const cfg = structuredClone(signedOffsetCfg);
+  const cfg = signedOffsetCfg();
   if (mode === "missingAdd") cfg.blocks[1].ops.splice(3, 1);
   const recovered = new SwitchRecoveryPass({
     getByteOrder: () => mode === "big" ? "big" : "little",
@@ -421,7 +421,7 @@ for (
     "clobber",
   ]
 ) {
-  const cfg = structuredClone(signedOffsetCfg);
+  const cfg = signedOffsetCfg();
   const [guard, table] = cfg.blocks;
   if (mode === "guard") guard.ops[1].mnemonic = "b.hi";
   const ops = [
@@ -478,7 +478,7 @@ for (
     "default",
   ]
 ) {
-  const cfg = structuredClone(arm64Cfg);
+  const cfg = arm64Cfg();
   const [guard, table] = cfg.blocks;
   if (mode === "cleared" || mode === "highBits") {
     table.ops[2].refs = [{ type: "DATA", addr: 0x59e }];
@@ -517,7 +517,7 @@ for (
 }
 
 for (const mode of ["big", "unsafe", "stride", "width", "unaligned", "bound"]) {
-  const cfg = structuredClone(signedOffsetCfg);
+  const cfg = signedOffsetCfg();
   const [guard, table] = cfg.blocks;
   const load = table.ops[2];
   load.mnemonic = "ldr";
@@ -543,7 +543,7 @@ for (const mode of ["big", "unsafe", "stride", "width", "unaligned", "bound"]) {
 }
 
 {
-  const cfg = structuredClone(r2SwitchCfg);
+  const cfg = r2SwitchCfg();
   cfg.blocks[0].rawSwitchOp!.amount = 3;
   const sw = new SwitchRecoveryPass().recover(cfg).blocks[0].switchOp;
   assert(
@@ -586,7 +586,7 @@ for (const mode of ["big", "unsafe", "stride", "width", "unaligned", "bound"]) {
         opcode: "ret",
       }];
     },
-  }).recover(r2SwitchCfg);
+  }).recover(r2SwitchCfg());
   const at = (addr: number) => result.blocks.find((b) => b.addr === addr);
   assert(
     "stop at the first return",

@@ -1,4 +1,5 @@
 import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { integerFromBytes, integerSemantics } from "../ir/IntegerSemantics.ts";
 import {
   AssignmentNode,
   BinaryExpr,
@@ -94,15 +95,10 @@ export function recoverReadOnlyTables(
         bytes = r2.readReadOnlyBytes?.(baseAddress, count * stride);
       if (bytes?.length !== count * stride) continue;
       const cases: SwitchCase[] = [];
+      const type = integerSemantics(bits, !unsignedType(result.expr.typeInfo));
+      const little = order === "little";
       for (let j = 0; j < count; j++) {
-        let value = 0n;
-        const word = bytes.slice(j * stride, (j + 1) * stride);
-        for (const b of order === "little" ? word.reverse() : word) {
-          value = value * 256n + BigInt(b);
-        }
-        if (!unsignedType(result.expr.typeInfo)) {
-          value = BigInt.asIntN(bits, value);
-        }
+        const value = integerFromBytes(bytes, j * stride, type, little);
         const literal = value >= BigInt(Number.MIN_SAFE_INTEGER) &&
             value <= BigInt(Number.MAX_SAFE_INTEGER)
           ? Number(value)

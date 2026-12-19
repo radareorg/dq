@@ -1,4 +1,5 @@
 import { extractMnemonic } from "../arch/Instructions.ts";
+import { integerFromBytes, integerSemantics } from "../ir/IntegerSemantics.ts";
 import type { BasicBlockInfo, InstructionInfo } from "../r2/RadareInterface.ts";
 import type { SwitchRecoverySource } from "./SwitchRecoveryPass.ts";
 
@@ -20,9 +21,9 @@ function reg(op: InstructionInfo, i: number) {
 
 function immediate(op: InstructionInfo, i: number) {
   const o = op.opex?.operands?.[i];
-  if (o) return o.type === "imm" && !o.shift ? Number(o.value) : NaN;
+  if (o) return o.type === "imm" && !o.shift ? Number(o.value) : Number.NaN;
   const token = text(op).replace(/^\S+\s+/, "").split(/\s*,\s*/);
-  return token.length === i + 1 ? Number(token[i]) : NaN;
+  return token.length === i + 1 ? Number(token[i]) : Number.NaN;
 }
 
 // A plain LDR is also used for spills and pointer loads. Only an indexed
@@ -123,24 +124,17 @@ export function arm64JumpTable(
   const loadAt = ops.length - (lateBase ? 4 : 3);
   const load = ops[loadAt];
   if (!load) return;
-  const kind = extractMnemonic(load);
-  const width = kind === "ldrb"
-    ? 1
-    : kind === "ldrh"
-    ? 2
-    : kind === "ldrsw"
-    ? 4
-    : kind === "ldr"
-    ? 8
-    : 0;
-  if (!width) return;
+  // The index is the required address shift for each entry width.
+  const scale = ["ldrb", "ldrh", "ldrsw", "ldr"].indexOf(extractMnemonic(load));
+  if (scale < 0) return;
+  const width = 1 << scale;
   // Compact entries count instructions. Word and doubleword deltas are
   // signed byte offsets, including when LDR loads the entire X register.
   const compact = width < 4;
   const mem = indexedLoad(load);
   const target = reg(branch, 0), offset = reg(load, 0), base = reg(add, 1);
   if (
-    !mem || mem.shift !== Math.log2(width) || !target ||
+    !mem || mem.shift !== scale || !target ||
     !/^x\d+$/.test(target) ||
     !offset || !base || reg(add, 0) !== target ||
     offset[0] !== (compact ? "w" : "x") ||
@@ -149,11 +143,11 @@ export function arm64JumpTable(
   const arg = add.opex?.operands?.[2];
   const shift = arg
     ? (arg.shift && arg.shift.type !== "lsl"
-      ? NaN
+      ? Number.NaN
       : Number(arg.shift?.value ?? 0))
     : Number(
       text(add).match(/,\s*lsl\s+(\d+)$/)?.[1] ??
-        (text(add).split(",").length === 3 ? 0 : NaN),
+        (text(add).split(",").length === 3 ? 0 : Number.NaN),
     );
   if (shift !== (compact ? 2 : 0)) return;
   const bound = bounds(block, blocks, mem.index);
@@ -226,20 +220,13 @@ export function arm64JumpTable(
   if (!Number.isSafeInteger(tableAddr + width * count)) return;
   const hex = source.readHex(tableAddr, width * count).trim();
   if (hex.length !== 2 * width * count || !/^[\da-f]+$/i.test(hex)) return;
-  const view = new DataView(
-    Uint8Array.from(hex.match(/../g)!, (s) => parseInt(s, 16)).buffer,
-  );
+  const bytes = hex.match(/../g)!.map((pair) => parseInt(pair, 16));
+  const type = integerSemantics(width * 8, !compact);
   const little = source.getByteOrder?.() !== "big";
   const cases = [];
   for (let value = 0; value < count; value++) {
-    const at = value * width;
-    const delta = width === 8
-      ? Number(view.getBigInt64(at, little))
-      : width === 4
-      ? view.getInt32(at, little)
-      : width === 2
-      ? view.getUint16(at, little) * 4
-      : view.getUint8(at) * 4;
+    const raw = integerFromBytes(bytes, value * width, type, little);
+    const delta = Number(compact ? raw * 4n : raw);
     if (!Number.isSafeInteger(delta)) return;
     const jump = tableBase + delta;
     if (!Number.isSafeInteger(jump) || jump < 0 || jump % 4) return;

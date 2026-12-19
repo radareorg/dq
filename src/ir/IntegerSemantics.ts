@@ -37,3 +37,25 @@ export function integerValue(value: bigint, type: IntegerSemantics): bigint {
     ? BigInt.asIntN(type.bits, value)
     : BigInt.asUintN(type.bits, value);
 }
+
+/** Read one complete machine integer without rounding wide values. */
+export function integerFromBytes(
+  bytes: readonly number[],
+  offset: number,
+  type: IntegerSemantics,
+  littleEndian: boolean,
+): bigint {
+  const width = type.bits / 8;
+  if (
+    !Number.isInteger(width) || !Number.isSafeInteger(offset) ||
+    offset < 0 || offset + width > bytes.length
+  ) {
+    throw Error("expected a complete byte range");
+  }
+  let raw = 0n;
+  for (let i = 0; i < width; i++) {
+    const at = offset + (littleEndian ? width - 1 - i : i);
+    raw = raw * 256n + BigInt(bytes[at]);
+  }
+  return integerValue(raw, type);
+}

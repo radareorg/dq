@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — NATIVE-2. Share integer reads between jump tables and
-read-only tables. Verify switch recovery in both CFabric modes.
+**Next up** — LIFT-1a. Lift register-zeroing instructions once so return
+recovery can use a typed write instead of decoding the mnemonic (§§1, 3).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -400,7 +400,7 @@ behavior change justifies an update.
     and uncertain stores visible with and without snapshots.
 - [x] **NATIVE-1** Restore CFabric parity for the storage passes and add
   the storage relation tests to the native parity suite (§6).
-- [ ] **NATIVE-2** Use the same byte-order and signedness rules in both
+- [x] **NATIVE-2** Use the same byte-order and signedness rules in both
   table readers. Keep instruction scaling in the architecture adapter.
   Run the entire native parity suite with the CI compiler (§§3, 6).
 - [ ] **LIFT-1** Normalize predicates, calls, register writes and memory effects
@@ -861,3 +861,40 @@ implements its numeric behavior for the two IR constant types. The
 equal NaNs and number versus bigint. The build, 249 unit files, 232
 integration specs (zero skips), runtime checks and 60 round trips across
 336 rebuilt program runs passed. This stage added 24 net production lines.
+
+### NATIVE-2 · A shared integer reader for tables
+
+The original [ARM64 jump table reader](../src/passes/Arm64JumpTable.ts)
+selected four different `DataView` methods. The CI compiler lacks the
+64-bit signed read. [Read-only tables](../src/passes/ReadOnlyTablePass.ts)
+already handled wide entries, but allocated and sometimes reversed a
+slice for each one.
+
+[Integer semantics](../src/ir/IntegerSemantics.ts) now reads a complete
+byte range in either order and interprets the bits at the requested width.
+Both passes derive width, signedness and byte order once per table. Only
+the ARM64 reader decides which loads encode compact instruction counts
+and which encode signed byte offsets. It checks the load scale and rejects
+unsafe or misaligned destinations.
+
+[Integer tests](../test/integer-semantics-test.ts) cover sign bits in
+both byte orders from 8 to 128 bits and reject incomplete ranges. A
+separate comparison with `DataView` agreed on 16,384 signed and unsigned
+reads at 1,024 offsets for 8-, 16-, 32- and 64-bit integers.
+[Switch fixtures](../test/switch-recovery-test.ts) build fresh CFGs for
+each case. This removes the native runtime dependency on `structuredClone`
+and keeps all 59 assertions.
+
+All eleven `make test-cfabric-parity` comparisons matched Deno with
+optimizations enabled and disabled using CI's `f36e5760` revision.
+The separate `test-cfabric-tables` target also passed in both modes with
+the newer local compiler. The CI pin is unchanged.
+
+The build, focused type checks, 249 unit files, runtime checks and 60
+round trips across 336 rebuilt program runs passed. All 232 integration
+specs passed with zero skips. The four BatteryLife specs ran separately
+against the same bundle, and the combined spec list matched the full run.
+Eight native samples and 75 integration outputs matched `b88e320` byte for
+byte. This stage added five net production lines. STORAGE-1 and both
+native stages together added 352. VALUE-2 still owns removal of the
+overlapping call and return scans.

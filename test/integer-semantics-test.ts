@@ -1,6 +1,9 @@
 import { IRConstant, IRMemoryRef, IRRegister } from "../src/ir/IR.ts";
 import { foldIntegerBinary } from "../src/ir/ConstantFolding.ts";
-import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
+import {
+  integerFromBytes,
+  integerSemantics,
+} from "../src/ir/IntegerSemantics.ts";
 import { truncateInteger } from "../src/ast/Integer.ts";
 import { BinaryExpr, CastExpr, ConstExpr } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
@@ -27,10 +30,37 @@ function check(
     );
   }
 }
+for (const [bits, offset] of [[12, 0], [16, -1], [16, 1], [8, 0.5]]) {
+  const type = integerSemantics(bits);
+  try {
+    integerFromBytes([1, 2], offset, type, true);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message === "expected a complete byte range"
+    ) continue;
+    throw error;
+  }
+  throw Error(`accepted an invalid ${bits}-bit read at ${offset}`);
+}
+
 for (const bits of [8, 16, 32, 64, 128]) {
   const width = BigInt(bits),
     sign = 1n << (width - 1n),
     max = (1n << width) - 1n;
+  for (const little of [true, false]) {
+    const bytes = new Array(bits / 8).fill(0);
+    bytes[little ? bytes.length - 1 : 0] = 0x80;
+    const data = [1, ...bytes, 2];
+    for (const signed of [true, false]) {
+      const type = integerSemantics(bits, signed);
+      if (integerFromBytes(data, 1, type, little) !== (signed ? -sign : sign)) {
+        throw Error(
+          `wrong sign bit for ${bits} bits, little endian = ${little}`,
+        );
+      }
+    }
+  }
   check("+", bits, false, max, 1n, 0n);
   check("+", bits, true, sign - 1n, 1n, -sign);
   check("-", bits, false, 0n, 1n, max);
