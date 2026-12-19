@@ -100,6 +100,7 @@ export interface RegisterVarargs {
   /** Independent floating bank, or alternatives for the same argument positions. */
   readonly floating: readonly string[];
   readonly sharedPositions: boolean;
+  readonly intBits?: number;
   /** Bytes before the first overflow argument at the call site. */
   readonly stackOffset: number;
 }

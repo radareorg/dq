@@ -351,6 +351,74 @@ function analyzer(
   );
 }
 
+{
+  const spill = (addr: number, offset: number, value: number) =>
+    new IRInstruction(addr, addr + 4, IROpcode.Assign, [
+      new IRMemoryRef(new IRRegister("sp", 64), offset, undefined, 1, 64),
+      new IRConstant(value, 64),
+    ]);
+  for (const sharedPositions of [true, false]) {
+    const invoke = call(0x4300, "printf");
+    const stackOffset = sharedPositions ? 32 : 0;
+    invoke.callStorage = {
+      argumentRegisters: ["x0", "x1"],
+      registerVarargs: {
+        sharedPositions,
+        stackOffset,
+        intBits: 32,
+        floating: ["fp_a", "fp_b"],
+      },
+    };
+    const regs = new Map([
+      ["x0", stringConst(sharedPositions ? "%d %d" : "%d %d %f")],
+      ["x1", numberConst(42)],
+    ]);
+    const snapshots = new Map([[invoke.addr, { regs, mem: new Map() }]]);
+    const stores = [
+      ...(sharedPositions ? [spill(0x42f0, 0, 99)] : []),
+      spill(0x42f4, stackOffset, 77),
+      spill(0x42f8, stackOffset + 8, 88),
+    ];
+    const result = analyzer([...stores, invoke], snapshots).recoverCallArgs(
+      invoke,
+    );
+    const value = result.args[2], last = result.args[3];
+    assert(
+      "consume only required overflow slots and continue in an independent bank",
+      value instanceof ConstExpr && value.value === 77 &&
+        result.consumedAddrs?.length === 1 &&
+        result.consumedAddrs[0] === 0x42f4 &&
+        (sharedPositions
+          ? result.args.length === 3
+          : last instanceof VarRefExpr && last.name === "fp_a"),
+    );
+    const narrow = new IRInstruction(0x42f4, 0x42f8, IROpcode.Assign, [
+      new IRMemoryRef(new IRRegister("sp", 64), stackOffset, undefined, 1, 32),
+      new IRConstant(77, 32),
+    ]);
+    for (const fmt of ["%d %d", "%d %p", "%d %lf"]) {
+      regs.set("x0", stringConst(fmt));
+      const word = analyzer([narrow, invoke], snapshots).recoverCallArgs(
+        invoke,
+      );
+      assert(
+        "only an int permits a four-byte store in the eight-byte slot",
+        !!word.consumedAddrs?.includes(narrow.addr) === (fmt === "%d %d"),
+      );
+    }
+    regs.set("x0", stringConst("%d %d"));
+    const gap = analyzer(
+      [...stores.filter((s) => s.addr !== 0x42f4), invoke],
+      snapshots,
+    )
+      .recoverCallArgs(invoke);
+    assert(
+      "a missing overflow slot cannot borrow a later value or a home slot",
+      gap.args.length === 2 && !gap.consumedAddrs?.length,
+    );
+  }
+}
+
 // User-defined varargs use the target ABI rather than a printf name heuristic.
 {
   const invoke = call(0x4010, "user_log");

@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-8c. Check overflow slots and missing stores.
+**Next up** — ABI-8d. Rebuild a format call with a floating literal.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -603,7 +603,7 @@ Report production line changes separately from tests and documentation.
     casts. Check input suppression, dynamic widths and unsupported formats.
   - [x] **ABI-8b** Resolve the callee's register banks and interleave
     values in source order. Check shared positions and independent banks.
-  - [ ] **ABI-8c** Check stack overflow, missing slots and live compiler
+  - [x] **ABI-8c** Check stack overflow, missing slots and live compiler
     output. Keep previous call results single-use.
   - [ ] **ABI-8d** Check the C type of a floating constant passed at the
     ellipsis. Compare a rebuilt call against the original.
@@ -2584,3 +2584,18 @@ The [convention tests](../test/function-convention-test.ts) check a Win64
 callee under a SysV caller and an unknown convention. Both passed along
 with the build and format tests. Clang object files exposed two remaining
 cases, a fifth Win64 argument and a double printed as its integer bits.
+
+### ABI-8c · Recover only the required outgoing stores
+
+Walk the format in argument order. A full register bank can spill while
+another still has room. Start at the callee's stack offset and stop at
+the first missing store. Keep the existing overlap and control flow
+checks. Leave the initial recovery intact for unsupported long doubles.
+
+Clang stored the last `%d` of `printf("%*.*f %% %d", w, p, v, 7)` in
+four bytes at offset 32 on Win64. Accept a shorter write only when the
+format requires a promoted int and the convention supplies its width.
+The stride stays eight bytes. The [callsite tests](../test/callsite-analyzer-test.ts)
+cover missing stores, home space, extra writes and independent banks.
+Both Clang targets now recover the 7 and evaluate a previous call once.
+The build and focused tests passed.

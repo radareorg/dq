@@ -37,6 +37,7 @@ export class ConventionDatabase {
       this.varargs.set("amd64", {
         floating,
         sharedPositions: false,
+        intBits: 32,
         stackOffset: 0,
       });
     }
@@ -46,6 +47,7 @@ export class ConventionDatabase {
       this.varargs.set("ms", {
         floating: ["xmm0", "xmm1", "xmm2", "xmm3"],
         sharedPositions: true,
+        intBits: 32,
         stackOffset: 32,
       });
     }

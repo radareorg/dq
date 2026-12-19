@@ -36,6 +36,7 @@ const integerTypes: Record<string, [string | undefined, string]> = {
 
 export enum FormatSlot {
   General,
+  Int,
   Double,
   LongDouble,
 }
@@ -74,10 +75,10 @@ export function formatArguments(
     }
     const [, width, precision, length, conversion] = match;
     if (width === "*") {
-      args.push({ slot: FormatSlot.General, integerType: "int" });
+      args.push({ slot: FormatSlot.Int, integerType: "int" });
     }
     if (precision === "*") {
-      args.push({ slot: FormatSlot.General, integerType: "int" });
+      args.push({ slot: FormatSlot.Int, integerType: "int" });
     }
     if (/[fFeEgGaA]/.test(conversion)) {
       args.push({
@@ -93,7 +94,10 @@ export function formatArguments(
       : conversion === "c" && !length
       ? "int"
       : undefined;
-    args.push({ slot: FormatSlot.General, integerType });
+    const slot = integerType === "int" || integerType === "unsigned int"
+      ? FormatSlot.Int
+      : FormatSlot.General;
+    args.push({ slot, integerType });
   }
   return args;
 }

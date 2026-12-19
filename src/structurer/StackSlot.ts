@@ -45,7 +45,7 @@ export interface StackSlotFact {
 }
 
 /** Walk outgoing writes from the call backwards. Each candidate must
- * provide a complete word that no later write could have changed. */
+ * cover the argument width with no later overlapping write. */
 export class OutgoingStackSlots {
   private later: IRMemoryRef[] = [];
   readonly stride: number;
@@ -75,7 +75,12 @@ export class OutgoingStackSlots {
     return effects;
   }
 
-  accept(inst: IRInstruction, ref: IRMemoryRef, base = ref.base): boolean {
+  accept(
+    inst: IRInstruction,
+    ref: IRMemoryRef,
+    base = ref.base,
+    argumentBits = this.stride * 8,
+  ): boolean {
     // Compare copies of the stack pointer in the same coordinate system.
     if (base !== ref.base) {
       ref = Object.assign(new IRMemoryRef(), ref, { base });
@@ -87,10 +92,12 @@ export class OutgoingStackSlots {
     if (ref.offset < 0 || overwrite && sameStorage(overwrite, ref, this.arch)) {
       return false;
     }
+    const width = storageBitWidth(ref);
     if (
       overwrite || !hasFixedBaseOffset(ref) || ref.base.temporary ||
       ref.hardwareRegister || inst.opcode === IROpcode.Cmov ||
-      ref.offset % this.stride || storageBitWidth(ref) !== this.stride * 8
+      ref.offset % this.stride ||
+      (width !== this.stride * 8 && width !== argumentBits)
     ) {
       this.retain.add(inst.addr);
       return false;

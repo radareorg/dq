@@ -120,6 +120,11 @@ export interface CallSiteAnalyzerContext {
 
 export type CallSiteSnapshot = Snapshot;
 
+interface VarargSpill {
+  arg: ExprNode;
+  consumedAddr?: number;
+}
+
 interface RecoveredArgs {
   args: ExprNode[];
   confidence: CallSiteConfidence;
@@ -743,6 +748,7 @@ export class CallSiteAnalyzer {
         const slots = formatArguments(literal.value, format.input);
         if (slots) {
           this.completeVariadicRegisterArgs(
+            idx,
             format.index + 1,
             slots,
             registers,
@@ -762,35 +768,64 @@ export class CallSiteAnalyzer {
   /** The initial scan is in general-register order. A floating
    * argument may precede an already recovered integer or call result. */
   private completeVariadicRegisterArgs(
+    callIdx: number,
     fixed: number,
     slots: FormatArgument[],
     layout: RegisterVarargs,
     general: string[],
     recovered: RecoveredArgs,
   ): void {
+    if (slots.some(({ slot }) => slot === FormatSlot.LongDouble)) return;
     const arch = this.ctx.callArgRecovery.archModel();
-    const ordered = recovered.args.slice(0, fixed);
+    const generalValues = recovered.args;
+    recovered.args = generalValues.slice(0, fixed);
+    const widths = new Map<number, number>();
+    const stride = arch.stackSlotSize();
+    let offset = layout.stackOffset;
     let integer = fixed, floating = 0;
+    const locations: ({ register: string; value?: ExprNode } | number)[] = [];
     for (const { slot } of slots) {
-      if (slot === FormatSlot.LongDouble) break;
       const fp = slot === FormatSlot.Double;
       const index = layout.sharedPositions
-        ? ordered.length
+        ? fixed + locations.length
         : fp
         ? floating++
         : integer++;
       const register = (fp ? layout.floating : general)[index];
-      if (!register) break;
-      const value = (!fp ? recovered.args[index] : undefined) ??
-        this.mapArgExpr(
-          new RegisterExpression(
-            new IRRegister(register, arch.registerBitWidth(register)),
-          ),
-        );
-      if (!value) break;
-      ordered.push(value);
+      if (register) {
+        locations.push({
+          register,
+          value: fp ? undefined : generalValues[index],
+        });
+      } else {
+        // Either bank can overflow first. A promoted int may occupy only
+        // part of its slot, even though the next slot uses the full stride.
+        if (slot === FormatSlot.Int && layout.intBits) {
+          widths.set(offset, layout.intBits);
+        }
+        locations.push(offset);
+        offset += stride;
+      }
     }
-    recovered.args = ordered;
+    const spills = offset === layout.stackOffset
+      ? undefined
+      : this.varargSpills(callIdx, widths);
+    for (const location of locations) {
+      if (typeof location === "number") {
+        const spill = spills?.get(location);
+        if (!spill) break;
+        this.appendSpill(recovered, spill);
+        continue;
+      }
+      const { register } = location;
+      const value = location.value ?? this.mapArgExpr(
+        new RegisterExpression(
+          new IRRegister(register, arch.registerBitWidth(register)),
+        ),
+      );
+      if (!value) break;
+      recovered.args.push(value);
+    }
   }
 
   /**
@@ -1820,18 +1855,37 @@ export class CallSiteAnalyzer {
     }
   }
 
-  /**
-   * Stack-slot spill stores that feed a variadic call: scan back within the
-   * call's own block for stores to non-negative stack-pointer offsets and
-   * keep the contiguous run of argument slots starting at sp+0. Stops at
-   * control flow or another call so unrelated saves (e.g. prologue stp
-   * pairs) are not misread as arguments.
-   */
+  private appendSpill(recovered: RecoveredArgs, spill: VarargSpill): void {
+    recovered.args.push(spill.arg);
+    if (!recovered.provenance.includes("stack-stores")) {
+      recovered.provenance.push("stack-stores");
+    }
+    const addr = spill.consumedAddr;
+    if (addr !== undefined && !recovered.consumedAddrs?.includes(addr)) {
+      (recovered.consumedAddrs ??= []).push(addr);
+    }
+  }
+
   private appendVarargSpills(
     callIdx: number,
     recovered: RecoveredArgs,
   ): boolean {
-    const found = new Map<number, { arg: ExprNode; consumedAddr?: number }>();
+    const found = this.varargSpills(callIdx);
+    const stride = this.ctx.callArgRecovery.archModel().stackSlotSize();
+    for (let offset = 0;; offset += stride) {
+      const spill = found.get(offset);
+      if (!spill) return offset !== 0;
+      this.appendSpill(recovered, spill);
+    }
+  }
+
+  /** Keep candidate outgoing stores in the call's block. Only the ABI
+   * and the format can tell us where to start consuming them. */
+  private varargSpills(
+    callIdx: number,
+    widths?: ReadonlyMap<number, number>,
+  ): Map<number, VarargSpill> {
+    const found = new Map<number, VarargSpill>();
     const recovery = this.ctx.callArgRecovery;
     const slots = new OutgoingStackSlots(
       recovery.archModel(),
@@ -1855,7 +1909,9 @@ export class CallSiteAnalyzer {
         const mr = storeReference(inst, e);
         if (!mr?.base) continue;
         const base = this.stackPointerSource(mr.base, j);
-        if (!base || !slots.accept(inst, mr, base)) continue;
+        if (!base || !slots.accept(inst, mr, base, widths?.get(mr.offset))) {
+          continue;
+        }
         const offset = mr.offset;
         if (found.has(offset)) continue;
         // Frame registers are never arguments: a store of fp/lr/sp is a
@@ -1894,17 +1950,7 @@ export class CallSiteAnalyzer {
       }
     }
 
-    if (!found.has(0)) return false;
-    const consumed = new Set(recovered.consumedAddrs);
-    for (let off = 0;; off += slots.stride) {
-      const spill = found.get(off);
-      if (!spill) break;
-      recovered.args.push(spill.arg);
-      if (spill.consumedAddr !== undefined) consumed.add(spill.consumedAddr);
-    }
-    recovered.provenance.push("stack-stores");
-    recovered.consumedAddrs = [...consumed];
-    return true;
+    return found;
   }
 
   /** Follow copies at the spill, before the register is reused for another argument. */
