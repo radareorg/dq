@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — VALUE-2. Finish the conditional source lookup in InstructionMapper.
+**Next up** — FLOW-1. Compare concrete losses at joins with the cost of adding versions.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -253,35 +253,18 @@ Replace architecture checks with semantic preconditions that establish why the t
 
 ## 5. The biggest opportunity to delete code is value recovery
 
-There are several independent implementations of backward instruction scanning.
+Use [RegisterInputs](../src/analysis/RegisterInputs.ts) for the nearest
+write to a single register. A write, a blocked path and an unchanged
+entry value are distinct results. Select-aware clients can inspect the
+instruction. Other clients stop on a conditional definition. Request
+fallthrough or preserved-call traversal only with evidence for it.
 
-- [CallSiteAnalyzer.ts:2338](../src/analysis/CallSiteAnalyzer.ts#L2338)
-- [InstructionMapper.ts:2244](../src/structurer/InstructionMapper.ts#L2244)
-- [CallArgRecovery.ts:161](../src/structurer/CallArgRecovery.ts#L161)
-- [ExprMapper.ts:1445](../src/structurer/ExprMapper.ts#L1445)
-- [Structurer.ts:1515](../src/analysis/Structurer.ts#L1515)
-
-They use different search limits, different alias rules, different stopping conditions and different interpretations of calls.
-
-Some scan 20 instructions, others 40, 64 or 100. Others scan the entire function.
-
-A shared interface could expose these queries.
-
-```typescript
-interface ValueAnalysis {
-  reachingValue(at: InstId, storage: Storage): ValueId | undefined;
-  definition(value: ValueId): Definition;
-  uses(value: ValueId): readonly Use[];
-  constant(value: ValueId): bigint | undefined;
-  dominates(a: BlockId, b: BlockId): boolean;
-  mayAlias(a: Storage, b: Storage): boolean;
-  effects(inst: InstId): Effects;
-}
-```
-
-Initially, this could be implemented using the existing reaching definitions and CFG machinery. SSA could replace the underlying implementation incrementally.
-
-Every heuristic migrated to these queries should allow deleting its private scanning implementation.
+Use reaching definitions for values crossing block boundaries. Keep
+queries that collect a whole argument list, recover a call result or
+prove safe statement removal separate. They consume multiple definitions
+and need evidence about intervening uses. Share storage and effect checks
+instead of adding a general value service. A migration should delete the
+old scan and exercise its previous acceptance and rejection cases.
 
 ## 6. The IR needs stronger guarantees
 
@@ -551,9 +534,10 @@ evidence required to retire it.
   - [x] **VALUE-1b** Pass the same binary operation facts through
     `StackArguments`. Check wrapping arithmetic, copies, floating-point
     inputs and a wider destination slot.
-- [ ] **VALUE-2** Migrate and delete private backward scans in
+- [x] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
+  - [x] **VALUE-2g** Distinguish an unavailable conditional value from an absent definition.
   - [x] **VALUE-2f** Separate entry from blocked dispatch and invalidate overwritten pointer spills.
   - [x] **VALUE-2e** Check equivalent branch forms, conflicting edges and incomplete lifts.
   - [x] **VALUE-2d** Distinguish a guarded program counter write from a conditional data write.
@@ -2919,3 +2903,13 @@ Legacy unsized copies require identical addresses and a full pointer
 source register. C++ shares the register query and distinguishes entry
 from a barrier instead of guessing after 16 instructions. Call recovery,
 JNI, checked-result and cplusplus-virtual tests and the build pass.
+
+### VALUE-2g · Share conditional source lookup
+
+InstructionMapper no longer walks instructions and effects to find a
+single register source. It still checks that replaying a selected value
+or address is safe. RegisterInputs distinguishes a select from a missing
+definition and checks partial writes and block boundaries. Section 5 now
+records where the shared query applies and why argument collection and
+return-call folding have separate responsibilities. Six focused tests
+including syscall, select, JNI and call recovery pass with the build.

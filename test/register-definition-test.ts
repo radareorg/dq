@@ -1,4 +1,7 @@
-import { registerDefinitionBefore } from "../src/analysis/RegisterInputs.ts";
+import {
+  registerDefinitionBefore,
+  registerWriteBefore,
+} from "../src/analysis/RegisterInputs.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignExpression,
@@ -91,3 +94,23 @@ if (registerDefinitionBefore([use], 0, "wide", arch) !== undefined) {
 console.log(
   "PASS register definitions obey aliases, effect order and boundaries",
 );
+
+const select = new IRInstruction(8, 12, IROpcode.Cmov, [
+  new IRRegister("wide", 64),
+  new IRConstant(7, 64),
+]);
+const input = [first, select, use];
+const conditional = registerWriteBefore(input, 2, "wide", arch);
+if (
+  conditional?.idx !== 1 || conditional.src ||
+  registerDefinitionBefore(input, 2, "wide", arch) !== null
+) throw Error("select requires conditional recovery");
+select.operands[0] = new IRRegister("byte", 8);
+if (registerWriteBefore(input, 2, "wide", arch) !== null) {
+  throw Error("partial select hides older definition");
+}
+if (
+  registerDefinitionBefore([first, use], 1, "wide", arch, {
+    blocks: new Map([[4, 1], [12, 2]]),
+  }) !== null
+) throw Error("definition crossed a block boundary");

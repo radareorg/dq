@@ -1,3 +1,4 @@
+import { registerWriteBefore } from "../analysis/RegisterInputs.ts";
 import { isInlineSyscall, syscallArgumentVector } from "../arch/Syscalls.ts";
 // src/structurer/InstructionMapper.ts
 // Extracted from Structurer.ts - handles mapping IR instructions to AST statements
@@ -2102,95 +2103,44 @@ export class InstructionMapper {
     const idx = this.ctx.currentInsts.indexOf(before);
     if (idx < 0) return undefined;
 
-    for (let i = idx - 1; i >= 0; i--) {
-      const prev = this.ctx.currentInsts[i];
+    const arch = this.ctx.callArgRecovery.archModel();
+    const insts = this.ctx.currentInsts;
+    const write = registerWriteBefore(insts, idx, regName, arch, {
+      blocks: this.ctx.instructionBlocks,
+    });
+    if (!write) return;
+    const i = write.idx;
+    const prev = insts[i];
+    let value: ExprNode | undefined;
+    if (!write.src) {
+      const select = this.mapConditionalMove(prev, [prev.addr, prev.endAddr]);
+      if (!(select?.value instanceof ConditionalExpr)) return;
+      value = select.value;
+    } else {
+      const first = insts[i - 1];
+      const block = this.ctx.instructionBlocks?.get(prev.addr);
       if (
-        this.ctx.instructionBlocks &&
-        this.ctx.instructionBlocks.get(prev.addr) !==
-          this.ctx.instructionBlocks.get(before.addr)
-      ) return undefined;
-      if (prev.isCall()) return undefined;
-      if (instructionHasStateBarrier(prev)) return undefined;
-      if (prev.opcode === IROpcode.Cmov) {
-        const target = operandName(prev.operands?.[0]);
-        if (!this.ctx.callArgRecovery.registerWriteDefines(target, regName)) {
-          continue;
-        }
-        const parsed = this.mapConditionalMove(
-          prev,
-          [prev.addr, prev.endAddr],
-        );
-        if (
-          parsed?.value instanceof ConditionalExpr &&
-          this.conditionValueStillAvailable(parsed.value, i, idx)
-        ) {
-          return parsed.value;
-        }
-        return undefined;
-      }
-      const effects = instructionExprs(prev);
-      for (
-        let effectIndex = effects.length - 1;
-        effectIndex >= 0;
-        effectIndex--
+        first && block !== undefined &&
+        this.ctx.instructionBlocks?.get(first.addr) === block
       ) {
-        const effect = effects[effectIndex];
-        if (!(effect instanceof AssignExpression)) continue;
-        const dst = effect.dst;
-        if (!(dst instanceof RegisterExpression)) continue;
-        if (
-          !this.ctx.callArgRecovery.registerWriteDefines(
-            dst.register.name,
-            regName,
-          )
-        ) {
-          if (
-            this.ctx.callArgRecovery.archModel().overlappingRegisters(regName)
-              .has(dst.register.name)
-          ) return undefined;
-          continue;
-        }
-
-        const arch = this.ctx.callArgRecovery.archModel();
-        const first = this.ctx.currentInsts[i - 1];
-        const block = this.ctx.instructionBlocks?.get(prev.addr);
-        if (
-          first && block !== undefined &&
-          this.ctx.instructionBlocks?.get(first.addr) === block
-        ) {
-          const transfer = stackLiteral(
-            first,
-            prev,
-            arch,
+        const transfer = stackLiteral(first, prev, arch);
+        if (transfer && transfer.result === write.dst) {
+          const bits = BigInt.asUintN(transfer.bits, transfer.value);
+          return new ConstExpr(
+            [first.addr, prev.endAddr],
+            bits <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(bits) : bits,
           );
-          if (transfer?.result === dst) {
-            const bits = BigInt.asUintN(transfer.bits, transfer.value);
-            return new ConstExpr(
-              [first.addr, prev.endAddr],
-              bits <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(bits) : bits,
-            );
-          }
         }
-
-        if (
-          isLeaMnemonic(prev.mnemonic || "") &&
-          prev.operands?.length >= 2
-        ) {
-          const value = this.mapLeaSource(prev);
-          return value && this.conditionValueStillAvailable(value, i, idx)
-            ? value
-            : undefined;
-        }
-        // Replaying a definition is valid only while its inputs retain their
-        // values. In particular, never replay a self-update at a later cmov.
-        const source = foldIntegerExpression(effect.src, arch) ?? effect.src;
-        const value = this.ctx.exprMapper.mapExpr(source);
-        return value && this.conditionValueStillAvailable(value, i, idx)
-          ? value
-          : undefined;
       }
+      value = isLeaMnemonic(prev.mnemonic || "") && prev.operands.length >= 2
+        ? this.mapLeaSource(prev)
+        : this.ctx.exprMapper.mapExpr(
+          foldIntegerExpression(write.src, arch) ?? write.src,
+        );
     }
-    return undefined;
+    return value && this.conditionValueStillAvailable(value, i, idx)
+      ? value
+      : undefined;
   }
 
   /** Preserve the machine width without inferring a source-level prototype. */

@@ -1,4 +1,4 @@
-import { controlOnlyGuard } from "../arch/Instructions.ts";
+import { controlOnlyGuard, selectOperands } from "../arch/Instructions.ts";
 import type { FunctionCFG, InstructionInfo } from "../r2/RadareInterface.ts";
 import {
   extractMnemonic,
@@ -183,24 +183,42 @@ export function inputRegisterPrefix(
   return registers.slice(0, count);
 }
 
+interface RegisterQuery {
+  stopAtStackWrite?: boolean;
+  fallthrough?: boolean;
+  preserved?: boolean;
+  blocks?: ReadonlyMap<number, number>;
+}
+
 /** A missing definition reaches entry (undefined) or stops at a barrier
- * (null). Only the former permits inferring a parameter. */
+ * (null). Only the former permits inferring a parameter. A conditional
+ * write is a definition, but only a select-aware consumer can replay it. */
 export function registerDefinitionBefore(
   insts: readonly IRInstruction[],
   before: number,
   name: string,
   arch: ArchModel,
-  options: {
-    stopAtStackWrite?: boolean;
-    fallthrough?: boolean;
-    preserved?: boolean;
-  } = {},
+  options?: RegisterQuery,
 ) {
+  const write = registerWriteBefore(insts, before, name, arch, options);
+  if (!write) return write;
+  return write.src ? { src: write.src, idx: write.idx } : null;
+}
+
+export function registerWriteBefore(
+  insts: readonly IRInstruction[],
+  before: number,
+  name: string,
+  arch: ArchModel,
+  options: RegisterQuery = {},
+) {
+  const block = options.blocks?.get(insts[before]?.addr);
   const overlap = arch.overlappingRegisters(name);
   for (let idx = before - 1; idx >= 0; idx--) {
     const inst = insts[idx];
     if (
-      inst.unlifted?.length || instructionHasStateBarrier(inst) ||
+      options.blocks?.get(inst.addr) !== block || inst.unlifted?.length ||
+      instructionHasStateBarrier(inst) ||
       inst.isReturn()
     ) return null;
     if (
@@ -215,6 +233,17 @@ export function registerDefinitionBefore(
         (inst.fail ?? inst.endAddr) !== inst.endAddr ||
         arch.isProgramCounter(name)
       ) return null;
+    }
+    if (inst.opcode === IROpcode.Cmov) {
+      const select = selectOperands(inst);
+      if (!select) return null;
+      const target = select.dst.name;
+      if (options.stopAtStackWrite && arch.isStackPointer(target)) return null;
+      if (arch.registerWriteDefines(target, name)) {
+        return { idx, src: undefined, dst: undefined };
+      }
+      if (overlap.has(target)) return null;
+      continue;
     }
     const effects = instructionExprs(inst);
     for (let i = effects.length - 1; i >= 0; i--) {
@@ -231,7 +260,9 @@ export function registerDefinitionBefore(
       ) continue;
       const dst = e.dst.register.name;
       if (options.stopAtStackWrite && arch.isStackPointer(dst)) return null;
-      if (arch.registerWriteDefines(dst, name)) return { src: e.src, idx };
+      if (arch.registerWriteDefines(dst, name)) {
+        return { src: e.src, dst: e.dst, idx };
+      }
       if (overlap.has(dst)) return null;
     }
   }
