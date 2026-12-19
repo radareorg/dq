@@ -387,13 +387,10 @@ export class AstFixup {
             // The condition is re-evaluated after every iteration (and for a
             // do/while only after the body), so a pre-loop value is valid in
             // it only when the loop body never redefines that register.
-            const redefined = new Set<string>();
-            this.collectAssignedRegisters(node.body, arch, redefined);
-            if (node.iter) {
-              this.collectAssignedRegisters(node.iter, arch, redefined);
-            }
-            for (const name of [...values.keys()]) {
-              if (redefined.has(name)) values.delete(name);
+            for (
+              const name of this.assignedRegisters(arch, node.body, node.iter)
+            ) {
+              values.delete(name);
             }
             // Inlining a saved load into a repeated condition would read it
             // again after stores in the body or iteration expression.
@@ -636,8 +633,8 @@ export class AstFixup {
         : undefined;
     };
 
-    const kill = (regName: string) => {
-      for (const alias of arch.overlappingRegisters(regName)) {
+    const kill = (aliases: ReadonlySet<string>) => {
+      for (const alias of aliases) {
         values.delete(alias);
         paramLive.delete(alias);
       }
@@ -652,13 +649,18 @@ export class AstFixup {
           : ref;
       });
 
-    const killSubtree = (node: AstNode) => {
-      const assigned = new Set<string>();
-      this.collectAssignedRegisters(node, arch, assigned);
-      for (const alias of assigned) {
-        values.delete(alias);
-        paramLive.delete(alias);
+    const walkBranches = (blocks: BlockNode[]) => {
+      // A copy learned on one arm cannot reach its sibling or the join.
+      const writes = blocks.map((block) => this.assignedRegisters(arch, block));
+      for (const names of writes) kill(names);
+      for (const [i, block] of blocks.entries()) {
+        walk(block.statements);
+        kill(writes[i]);
       }
+    };
+
+    const walkPart = (part?: AstNode) => {
+      if (part) walk(part instanceof BlockNode ? part.statements : [part]);
     };
 
     const walk = (list: AstNode[]) => {
@@ -683,10 +685,7 @@ export class AstFixup {
           // Call arguments still read their setup values. Once the statement
           // has been rewritten, the call clobbers those caller-saved
           // registers, so none of their parameter aliases may escape it.
-          for (const alias of argAliases) {
-            paramLive.delete(alias);
-            values.delete(alias);
-          }
+          kill(argAliases);
         };
         if (stmt.kind === AstKind.Assignment) {
           const assignment = stmt as AssignmentNode;
@@ -702,7 +701,7 @@ export class AstFixup {
                 ? v
                 : paramNameFor(v);
             }
-            kill(target.name);
+            kill(arch.overlappingRegisters(target.name));
             if (paramName) {
               for (const alias of arch.aliasesOf(target.name)) {
                 if (canForwardWrite(arch, target.name, alias)) {
@@ -717,60 +716,40 @@ export class AstFixup {
           continue;
         }
 
-        if (stmt.kind === AstKind.If) {
-          const node = stmt as IfNode;
-          node.condition = substitute(node.condition);
-          killSubtree(node.thenBlock);
-          if (node.elseBlock) killSubtree(node.elseBlock);
-          walk(node.thenBlock.statements);
-          // A copy learned on just one arm cannot reach its sibling or
-          // become the definition at the join.
-          killSubtree(node.thenBlock);
-          if (node.elseBlock) {
-            walk(node.elseBlock.statements);
-            killSubtree(node.elseBlock);
-          }
+        if (stmt instanceof IfNode) {
+          stmt.condition = substitute(stmt.condition);
+          walkBranches(
+            stmt.elseBlock
+              ? [stmt.thenBlock, stmt.elseBlock]
+              : [stmt.thenBlock],
+          );
           finishStatement();
           continue;
         }
-        if (stmt.kind === AstKind.Loop) {
-          const node = stmt as LoopNode;
-          if (node.init) {
-            if (node.init instanceof BlockNode) walk(node.init.statements);
-            else walk([node.init]);
-          }
-          // The condition is re-evaluated after each iteration, so a copy
-          // the body (or iterator) overwrites is not a parameter there.
-          killSubtree(node.body);
-          if (node.iter) killSubtree(node.iter);
-          if (node.condition) node.condition = substitute(node.condition);
-          walk(node.body.statements);
-          if (node.iter) {
-            if (node.iter instanceof BlockNode) walk(node.iter.statements);
-            else walk([node.iter]);
-          }
+        if (stmt instanceof LoopNode) {
+          walkPart(stmt.init);
+          // Repeated tests can see writes from a previous iteration.
+          const written = this.assignedRegisters(arch, stmt.body, stmt.iter);
+          kill(written);
+          if (stmt.condition) stmt.condition = substitute(stmt.condition);
+          walk(stmt.body.statements);
+          walkPart(stmt.iter);
+          // Zero trips or an early exit can bypass those same writes.
+          kill(written);
           finishStatement();
           continue;
         }
-        if (stmt.kind === AstKind.Switch) {
-          const node = stmt as SwitchNode;
-          node.expr = substitute(node.expr);
-          for (const c of node.cases) killSubtree(c.body);
-          for (const c of node.cases) {
-            walk(c.body.statements);
-            killSubtree(c.body);
-          }
+        if (stmt instanceof SwitchNode) {
+          stmt.expr = substitute(stmt.expr);
+          walkBranches(stmt.cases.map((c) => c.body));
           finishStatement();
           continue;
         }
-        if (stmt.kind === AstKind.Try) {
-          const node = stmt as TryNode;
-          killSubtree(node.tryBlock);
-          if (node.catchBlock) killSubtree(node.catchBlock);
-          if (node.finallyBlock) killSubtree(node.finallyBlock);
-          walk(node.tryBlock.statements);
-          if (node.catchBlock) walk(node.catchBlock.statements);
-          if (node.finallyBlock) walk(node.finallyBlock.statements);
+        if (stmt instanceof TryNode) {
+          kill(this.assignedRegisters(arch, stmt));
+          walkPart(stmt.tryBlock);
+          walkPart(stmt.catchBlock);
+          walkPart(stmt.finallyBlock);
           values.clear();
           finishStatement();
           continue;
@@ -783,25 +762,21 @@ export class AstFixup {
     walk(stmts);
   }
 
-  /** Every register name assigned anywhere inside a statement tree. */
-  private collectAssignedRegisters(
-    node: AstNode,
+  private assignedRegisters(
     arch: ArchModel,
-    out: Set<string>,
-  ): void {
-    walkAst(node, (child) => {
-      const target = child.kind === AstKind.Assignment
-        ? (child as AssignmentNode).target
-        : undefined;
-      const name = target instanceof VarRefExpr
-        ? target.name
-        : child.kind === AstKind.VariableDecl
-        ? (child as VariableDeclNode).name
-        : undefined;
+    node: AstNode,
+    iter?: AstNode,
+  ): Set<string> {
+    const assigned = new Set<string>();
+    walkAst(iter ? [node, iter] : node, (child) => {
+      const name = variableWrite(child)?.name;
       if (name && arch.isRegister(name)) {
-        for (const alias of arch.overlappingRegisters(name)) out.add(alias);
+        for (const alias of arch.overlappingRegisters(name)) {
+          assigned.add(alias);
+        }
       }
     });
+    return assigned;
   }
 
   private substituteRegisters(
@@ -1384,9 +1359,7 @@ export class AstFixup {
     scanConditionalWrites(stmts, new Set());
     walkAst(stmts, (node) => {
       if (!(node instanceof LoopNode)) return;
-      const written = new Set<string>();
-      this.collectAssignedRegisters(node.body, arch, written);
-      if (node.iter) this.collectAssignedRegisters(node.iter, arch, written);
+      const written = this.assignedRegisters(arch, node.body, node.iter);
       const defined = new Set<string>();
       const parts = node.loopType === LoopType.DoWhile
         ? [...node.body.statements, node.iter, node.condition]

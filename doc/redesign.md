@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — FLOW-3. Check values leaving a loop when it runs zero times
-or an early exit skips a parameter copy.
+**Next up** — PACKET-2d. Check graphs that list a packet and a second
+decode of its final word on the same path.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -454,6 +454,9 @@ Report production line changes separately from tests and documentation.
   - [x] **PACKET-2c** Check counted loops and combined exits when an
     iterator or a second exit test shares its address with a store.
     Require evidence that every consumed effect is represented.
+  - [ ] **PACKET-2d** Keep a packet's trailing word from executing twice
+    in a block. Distinguish an explicit alternative entry from a sequential
+    decode of the same bytes.
 - [ ] **PACKET-3** Verify cycle-dependent results and delayed transfers
   against TI traces before enabling their execution. Preserve opaque packets.
 - [x] **SIMT-1** Recover direct per-thread branches. Test positive, inverted
@@ -583,7 +586,7 @@ Report production line changes separately from tests and documentation.
 
 ### P2 · Dataflow and representation
 
-- [ ] **FLOW-3** Keep a copy learned in the loop body or iterator from
+- [x] **FLOW-3** Keep a copy learned in the loop body or iterator from
   escaping unconditionally. Preserve copies of registers the loop leaves
   untouched. Check the different paths to the return in PACKET-2c.
 
@@ -2404,3 +2407,22 @@ the entire output buffer, the untouched sentinel and the returned count.
 The two countdowns and the conditional copy passed 576 cases across
 `-O0`, `-O2` and `-O3` with UBSan. A variant returning the copied register
 exposed a separate propagation issue tracked in FLOW-3.
+
+### FLOW-3 · Keep conditional parameter copies local to the loop
+
+The loop in `packet_copy_result` can return its input without ever
+executing the copy. [AstFixup](../src/structurer/AstFixup.ts) replaced
+the result with the copied parameter on every path. The rebuilt function
+failed on input zero.
+
+Collect the overlapping register views written by the body and iterator
+once. Invalidate those copies before the repeated test and again at the
+exit, where a break may have skipped the write. An initializer runs once
+and its unaffected copies survive. Branches now reuse the same write
+collection for sibling and join handling. Use the existing typed
+`variableWrite` query for both assignments and declarations.
+
+[Unit cases](../test/ast-fixup-test.ts) cover both kinds of skipped writes
+and a break in a post-test loop. The rebuilt KVX case passed 192 checks
+with UBSan. Both plugin paths returned the updated register. The 777
+lines recovered from `/bin/ls` matched `8d3e59e`.

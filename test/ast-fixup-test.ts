@@ -8,6 +8,7 @@ import {
   type AstNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   ConditionalExpr,
   ConstExpr,
@@ -678,6 +679,52 @@ assert(
     "parameter copies propagate into loop iteration sequences",
     object instanceof VarRefExpr && object.name === "param1",
   );
+
+  for (const inIterator of [false, true]) {
+    const ref = (name: string) => new VarRefExpr(r, name);
+    const copy = new AssignmentNode(r, ref("r2"), ref("param0"));
+    const conditional = new LoopNode(
+      r,
+      LoopType.For,
+      parameterCopy,
+      ref("run"),
+      inIterator ? copy : undefined,
+      new BlockNode(r, inIterator ? [] : [copy]),
+    );
+    const result = new BinaryExpr(r, BinaryOperator.Add, ref("r2"), ref("r4"));
+    fixup.propagateParameterCopies(
+      [conditional, new ReturnNode(r, result)],
+      arch,
+      [{ name: "param0" }, { name: "param1" }],
+    );
+    assert(
+      `only the initializer copy survives a skipped ${
+        inIterator ? "iterator" : "body"
+      }`,
+      result.left instanceof VarRefExpr && result.left.name === "r2" &&
+        result.right instanceof VarRefExpr && result.right.name === "param1",
+    );
+  }
+
+  const stop = new IfNode(
+    r,
+    new VarRefExpr(r, "stop"),
+    new BlockNode(r, [new BreakNode(r)]),
+  );
+  const postTest = new LoopNode(
+    r,
+    LoopType.DoWhile,
+    undefined,
+    new VarRefExpr(r, "again"),
+    undefined,
+    new BlockNode(r, [stop, parameterCopy]),
+  );
+  const after = new ReturnNode(r, new VarRefExpr(r, "r4"));
+  fixup.propagateParameterCopies([postTest, after], arch, [{ name: "param1" }]);
+  assert(
+    "an early break can skip a copy even in a do-while loop",
+    after.expr instanceof VarRefExpr && after.expr.name === "r4",
+  );
 }
 
 // A self-referential register definition describes the old register value.
@@ -1033,7 +1080,7 @@ assert(
   // x21 = x0 (post-call: x0 is foo's result)  -> a use of x21 stays `x21`.
   const useX19 = new ReturnNode(r, new VarRefExpr(r, "x19"));
   const useX21 = new ReturnNode(r, new VarRefExpr(r, "x21"));
-  const stmts: any[] = [
+  const stmts: AstNode[] = [
     new AssignmentNode(r, new VarRefExpr(r, "x19"), new VarRefExpr(r, "x0")),
     useX19,
     new ExprStmtNode(r, new CallExpr(r, "foo", [])),
@@ -1054,7 +1101,7 @@ assert(
   // clobbers that temporary mapping, so its result must not become `p0`.
   const useReloadedResult = new ReturnNode(r, new VarRefExpr(r, "x21"));
   const secondCall = new CallExpr(r, "second", [new VarRefExpr(r, "x0")]);
-  const reloaded: any[] = [
+  const reloaded: AstNode[] = [
     new AssignmentNode(r, new VarRefExpr(r, "x19"), new VarRefExpr(r, "x0")),
     new ExprStmtNode(r, new CallExpr(r, "first", [])),
     new AssignmentNode(r, new VarRefExpr(r, "x0"), new VarRefExpr(r, "x19")),

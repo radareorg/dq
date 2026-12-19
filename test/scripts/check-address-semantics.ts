@@ -138,6 +138,18 @@ const samples = [
       "packet_side_copy(i & 1, buffer, i >> 1, 7) == ((i & 1) ? 0 : (i >> 1))",
   },
   {
+    // Same guards, returning the copied register. A zero count bypasses the copy.
+    name: "packet_copy_result",
+    arch: "kvx",
+    bits: "64",
+    cc: "reg",
+    bytes: "42018008000180880300006ac2ff0861fcffff170000d00f",
+    signature:
+      "int64_t packet_copy_result(int64_t n, uint32_t *base, int64_t count, int64_t other)",
+    check:
+      "packet_copy_result(i & 1, buffer, i >> 1, 7) == ((i >> 1) ? 7 : (i & 1))",
+  },
+  {
     name: "v850_byte_load",
     arch: "v850",
     bits: "32",
