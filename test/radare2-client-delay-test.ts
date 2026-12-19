@@ -113,3 +113,52 @@ assert(
     queries.slice(start).filter((q) => q.startsWith("aoj ")).join(",") ===
       "aoj 33 @ 0x1000",
 );
+
+const distant = { addr: 0xbf0, size: 8, bytes: "0087278480a02fb8" };
+const next = { addr: 0xbf8, size: 8, bytes: "bf070800209c02a0" };
+const entry = { addr: 0x7b8, size: 8 };
+const reads: string[] = [];
+(globalThis as any).r2.cmd = (command: string) => {
+  if (command === "e asm.arch") return "amducode\n";
+  if (command.startsWith("agfj")) {
+    return JSON.stringify([{
+      blocks: [
+        { addr: entry.addr, ops: [entry] },
+        { addr: distant.addr, ops: [{ ...distant, opex: { modeled: false } }] },
+        { addr: next.addr, ops: [next] },
+      ],
+    }]);
+  }
+  if (command.startsWith("aoj")) {
+    reads.push(command);
+    if (command.endsWith("0x7b8")) return JSON.stringify([entry]);
+    return JSON.stringify([
+      {
+        ...distant,
+        id: 863,
+        regs_write: [],
+        opex: { raw: "0xb82fa08084278700", modeled: true },
+      },
+      { ...next, bytes: "bad", id: 123, opex: { external: true } },
+    ]);
+  }
+  return "[]";
+};
+const sparse = new Radare2Client();
+const blocks = sparse.getFunctionCFG(entry.addr).blocks;
+const op = blocks[1].ops[0];
+assert(
+  "sparse graph batches adjacent missing blocks",
+  reads.join(",") === "aoj 35 @ 0x7b8,aoj 2 @ 0xbf0",
+);
+assert(
+  "preserve explicit fields, raw word and matching decoded ID",
+  sparse.getArchitecture() === "amducode" && op.id === 863 &&
+    op.opex?.modeled === false && op.opex.raw === "0xb82fa08084278700" &&
+    op.regs_write?.length === 0,
+);
+assert(
+  "sparse reads still require matching bytes",
+  blocks[2].ops[0].id === undefined &&
+    blocks[2].ops[0].opex === undefined,
+);

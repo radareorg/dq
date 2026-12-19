@@ -871,6 +871,10 @@ export class Radare2Client implements Radare2Interface {
     return typeof names === "string" ? [names] : names ?? [];
   }
 
+  getArchitecture(): string {
+    return this.query("e asm.arch").trim();
+  }
+
   /** Loader-reported source language (`ij` bin.lang), cached. */
   getBinLang(): string {
     if (this.cache.binLang === undefined) {
@@ -1484,6 +1488,27 @@ export class Radare2Client implements Radare2Interface {
     if (opCount === 0) return blocks;
 
     const structured = this.structuredOpsByAddress(addr, opCount + 32);
+    // A linear decode can miss whole runs in a sparse graph. Read each
+    // uncovered run once and still validate instruction identity below.
+    if (blocks.length > 1) {
+      const missing = blocks.flatMap((block) => block.ops ?? []).filter((op) =>
+        isAddress(op.addr) && !structured.has(op.addr)
+      ).sort((a, b) => a.addr - b.addr);
+      for (let i = 0; i < missing.length;) {
+        const start = i++;
+        while (
+          i < missing.length && i - start < 256 &&
+          missing[i - 1].addr + (missing[i - 1].size ?? 0) === missing[i].addr
+        ) i++;
+        const rows = this.structuredOpsByAddress(
+          missing[start].addr,
+          i - start,
+        );
+        for (const [address, row] of rows) {
+          if (!structured.has(address)) structured.set(address, row);
+        }
+      }
+    }
     if (structured.size === 0) return blocks;
 
     return blocks.map((block) => ({
@@ -1543,10 +1568,15 @@ export class Radare2Client implements Radare2Interface {
     const delay = op.delay ?? match.delay;
     return {
       ...op,
+      id: op.id ?? match.id,
+      regs_read: op.regs_read ?? match.regs_read,
+      regs_write: op.regs_write ?? match.regs_write,
       mnemonic: op.mnemonic ?? match.mnemonic,
       type: op.type ?? match.type,
       cond: op.cond ?? match.cond,
-      opex: op.opex ?? match.opex,
+      opex: op.opex && match.opex
+        ? { ...match.opex, ...op.opex }
+        : op.opex ?? match.opex,
       immbase: op.immbase ?? match.immbase,
       nword: op.nword ?? match.nword,
       ptrsize: op.ptrsize ?? match.ptrsize,

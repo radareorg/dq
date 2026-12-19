@@ -135,6 +135,8 @@ export interface DisassemblyLine {
 /** Structured operand facts reported in an instruction's opex payload. */
 export interface DecodedOperand {
   type?: string;
+  segment?: string;
+  access?: string;
   value?: string | number | bigint;
   base?: string;
   index?: string;
@@ -151,6 +153,11 @@ export interface DecodedOperand {
 export interface DecodedOperandDetails {
   operands?: DecodedOperand[];
   cc?: string;
+  modeled?: boolean;
+  external?: boolean;
+  microaddr?: number;
+  raw?: string;
+  immediate?: boolean;
 }
 
 export type VariableReference = string | { base?: string; offset?: number };
@@ -171,6 +178,9 @@ export interface InstructionReference {
  * Information about a single instruction in a basic block.
  */
 export interface InstructionInfo {
+  id?: number;
+  regs_read?: string[];
+  regs_write?: string[];
   /** Encoded instruction bytes and their decoded length. */
   bytes?: string;
   size?: number;
@@ -435,6 +445,8 @@ export interface Radare2Interface {
 
   /** Loader-reported source language of the binary (`ij` bin.lang). */
   getBinLang?(): string;
+  /** Active decoder, including manual architecture overrides. */
+  getArchitecture?(): string;
 
   /** Global flags including amiga.* library slots, undefined outside Amiga Hunk input. */
   getAmigaGlobals?(): ReadonlyMap<number, string> | undefined;
