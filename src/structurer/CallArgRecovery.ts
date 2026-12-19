@@ -59,9 +59,9 @@ export class CallArgRecovery {
   private arch: ArchModel;
   private loggedArchDiagnostics = false;
 
-  constructor(r2?: Radare2Interface) {
+  constructor(r2?: Radare2Interface, arch = ArchModel.fromRadare2(r2)) {
     this.r2 = r2;
-    this.arch = ArchModel.fromRadare2(r2);
+    this.arch = arch;
   }
 
   /** The register-profile backed architecture model shared with helpers. */
@@ -126,8 +126,11 @@ export class CallArgRecovery {
     return this.arch.registerWriteDefines(written, read);
   }
 
-  usesStackArguments(): boolean {
-    return this.arch.usesStackArguments();
+  usesStackArguments(call?: IRInstruction): boolean {
+    // Explicit register inputs take precedence over a stack-based caller.
+    // Additional variadic spills are recovered independently.
+    return !call?.callStorage?.argumentRegisters.length &&
+      this.arch.usesStackArguments();
   }
 
   /**

@@ -1,11 +1,27 @@
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
-import { Decompiler } from "../src/engine/Decompiler.ts";
+import { decompileFunction, Decompiler } from "../src/engine/Decompiler.ts";
+import { Structurer } from "../src/analysis/Structurer.ts";
+import { GlobalConfig } from "../src/utils/Config.ts";
+import {
+  AssignExpression,
+  ConstantExpression,
+  IRConstant,
+  IRFunction,
+  IRInstruction,
+  IROpcode,
+  IRRegister,
+  RegisterExpression,
+  TypeInfo,
+} from "../src/ir/IR.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import { Logger } from "../src/utils/Logger.ts";
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
+import { functionArchitecture } from "../src/analysis/FunctionArchitecture.ts";
+import { GoKind } from "../src/semantics/GoMetadata.ts";
+import { recoverGoValues } from "../src/semantics/GoRecovery.ts";
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
 
 Logger.setLevel("error");
@@ -80,6 +96,198 @@ for (
       args(0x2000, 0x1000).join("|") === `|${input}` &&
       args(0x3000, 0x1000).join("|") === `|${input}`,
   );
+}
+
+// A changing host must not redefine a lifted function halfway through the pipeline.
+{
+  let reads = 0, conventions = 0;
+  const client = {
+    isDartSnapshot: () => false,
+    getRegisterProfile: () => {
+      reads++;
+      return {
+        alias_info: [
+          { role_str: "R0", reg: "default_result" },
+          { role_str: "R1", reg: "old" },
+          { role_str: "A0", reg: "source" },
+          { role_str: "PC", reg: "pc" },
+        ],
+        reg_info: [
+          "source",
+          "default_result",
+          "old",
+          "low",
+          "high",
+          "status",
+          "pc",
+        ].map((name, i) => ({
+          name,
+          size: 64,
+          offset: 64 * i,
+          type_str: "gpr",
+        })),
+      };
+    },
+    getFunctionAt: (addr: number) => ({
+      addr,
+      name: "example",
+      size: 20,
+      callconv: "dyncc:example",
+    }),
+    getFunctionSignature: () => ({ ret: "int", args: [] }),
+    getCallConventionRegs: () =>
+      ++conventions === 1
+        ? { args: [], ret: "low", rets: ["low", "high"], error: "status" }
+        : { args: ["source"], ret: "default_result" },
+    getFunctionCFG: () => ({
+      blocks: [{
+        addr: 0x1000,
+        size: 20,
+        succs: [],
+        ops: [
+          ...["default_result", "high", "status", "low"].map((name, i) => ({
+            addr: 0x1000 + i * 4,
+            size: 4,
+            type: "mov",
+            opcode: "mov " + name + ", " + (i + 3),
+            esil: (i + 3) + "," + name + ",=",
+          })),
+          { addr: 0x1010, size: 4, type: "ret", opcode: "ret", esil: "" },
+        ],
+      }],
+    }),
+    getComments: () => [],
+    getFunctionVars: () => [],
+    getStrings: () => [],
+    getStructsJson: () => [],
+    getEnumsJson: () => ({}),
+  };
+  const fn = new IRBuilder(client as unknown as Radare2Client)
+    .buildIRForFunctionAt(0x1000)!;
+
+  const passes = GlobalConfig.getString("passes");
+  try {
+    GlobalConfig.set("passes", "DCE");
+    const result = decompileFunction(
+      fn,
+      client as unknown as Radare2Client,
+      "c",
+    );
+    const live = result.snapshots.get(0x1010)!.regs;
+    assert(
+      "secondary words and the error register survive dead code elimination",
+      live.has("high") && live.has("status") && !live.has("default_result"),
+    );
+    assert(
+      "lifting, optimization and structuring share one convention and register profile",
+      reads === 1 && conventions === 1 &&
+        result.renderer.generateFunction(result.ast).includes("return 6;"),
+    );
+  } finally {
+    GlobalConfig.set("passes", passes ?? "");
+  }
+}
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "R0", reg: "normal" }, {
+      role_str: "A0",
+      reg: "source",
+    }],
+    reg_info: ["source", "normal", "alternate", "context", "problem"].map((
+      name,
+      i,
+    ) => ({ name, size: 64, offset: i * 64 })),
+  });
+  const structurer = new Structurer(
+    { createArchModel: () => arch } as unknown as Radare2Client,
+  );
+  const caller = arch.forFunction({ args: ["source"], ret: "normal" });
+  const outgoing = caller.callStorage(
+    {
+      args: ["context"],
+      self: "context",
+      error: "problem",
+      ret: "alternate",
+      rets: ["alternate", "source"],
+    },
+    true,
+    false,
+  );
+  assert(
+    "callee roles and result words are local to the call",
+    outgoing?.argumentRegisters.length === 1 &&
+      outgoing.receiverRegister === "context" &&
+      outgoing.errorRegister === "problem" &&
+      outgoing.returnRegister === "alternate" &&
+      outgoing.returnRegisters?.[1] === "source" &&
+      caller.argumentIndex("context") === -1 && !caller.errorRegisterName() &&
+      caller.isPrimaryReturnRegister("normal"),
+  );
+  const body = (reg: string) => {
+    const fn = new IRFunction("example", 0x1000, TypeInfo.integer(64));
+    fn.addInstruction(
+      new IRInstruction(
+        0x1000,
+        0x1004,
+        IROpcode.Assign,
+        [],
+        new AssignExpression(
+          new RegisterExpression(new IRRegister(reg, 64)),
+          new ConstantExpression(new IRConstant(12, 64)),
+        ),
+      ),
+      fn.addr,
+    );
+    fn.addInstruction(new IRInstruction(0x1004, 0x1008, IROpcode.Ret), fn.addr);
+    return fn;
+  };
+  const method = body("alternate");
+  method.callingConvention = {
+    name: "custom",
+    args: [],
+    self: "context",
+    error: "problem",
+    ret: "alternate",
+  };
+  structurer.structure(method);
+  assert(
+    "direct structuring uses supplied IR roles",
+    structurer.isReturnRegister("alternate") &&
+      !structurer.isReturnRegister("normal"),
+  );
+  structurer.structure(body("normal"));
+  assert(
+    "a reused structurer starts each function with fresh roles",
+    structurer.isReturnRegister("normal") &&
+      !structurer.isReturnRegister("alternate"),
+  );
+
+  // Direct IR clients may supply the convention only through the host.
+  for (const available of [true, false]) {
+    let queries = 0;
+    const host = {
+      createArchModel: () => arch,
+      getGoFunctionAt: () => ({ name: "example" }),
+      getCallConventionRegs: () => {
+        queries++;
+        return available ? { args: ["alternate"] } : null;
+      },
+    } as unknown as Radare2Client;
+    const fn = body("normal");
+    const type = { name: "int", kind: GoKind.Int, size: 8 };
+    fn.goSignature = {
+      name: fn.name,
+      parameters: [{ name: "source", type }],
+      results: [],
+    };
+    recoverGoValues(fn, host, functionArchitecture(fn, host));
+    assert(
+      "Go register recovery requires declared arguments and uses one lookup",
+      queries === 1 && fn.goSignature.parameters[0].name ===
+          (available ? "source_" : "source"),
+    );
+  }
 }
 
 let dynamic = true, method = true;
@@ -295,6 +503,12 @@ for (const dynamic of [false, true]) {
       "zero-argument dynamic conventions retain multiple result slots",
       caller.callingConvention?.args.length === 0 &&
         caller.callingConvention.rets?.join(",") === "x2,x3",
+    );
+    assert(
+      "a lifted dynamic call has its own empty input list and ordered results",
+      call.callStorage?.argumentRegisters.length === 0 &&
+        call.callStorage.returnRegisters?.[0] === "x2" &&
+        call.callStorage.returnRegisters?.[1] === "x3",
     );
   }
 }

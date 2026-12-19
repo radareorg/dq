@@ -1,5 +1,8 @@
 import { isAddress, isReadRange } from "./AddressRange.ts";
-import { ConventionDatabase } from "./ConventionDatabase.ts";
+import {
+  ConventionDatabase,
+  isDynamicConvention,
+} from "./ConventionDatabase.ts";
 import { objectiveCMethodEncodings } from "./ObjectiveCMethods.ts";
 import {
   type SwiftWitness,
@@ -441,7 +444,7 @@ export class Radare2Client implements Radare2Interface {
       a?.pure && !a.noreturn && !a.recursive && !a.interrupt &&
       !a.thunk && !a.library && !a.variadic &&
       info!.size > 0 && info!.size <= 128 &&
-      !info!.callconv.startsWith("dyncc:") && this.cache.pureEffectProbes < 32
+      !isDynamicConvention(info!.callconv) && this.cache.pureEffectProbes < 32
     ) {
       this.cache.pureEffectProbes++;
       try {
@@ -2851,7 +2854,7 @@ export class Radare2Client implements Radare2Interface {
       }
     }
     const info = this.getFunctionAt(addr);
-    const dynamic = info?.addr === addr && info.callconv.startsWith("dyncc:");
+    const dynamic = info?.addr === addr && isDynamicConvention(info.callconv);
     const name = !dynamic && info?.addr === addr && info.callconv !== "unknown"
       ? info.callconv
       : undefined;
@@ -3100,8 +3103,7 @@ export class Radare2Client implements Radare2Interface {
       const convention = this.getCallConventionRegs(address);
       if (convention?.args.length) {
         try {
-          const arch = ArchModel.fromRadare2(this);
-          arch.applyCallingConvention(convention.args, convention.ret);
+          const arch = ArchModel.fromRadare2(this).forFunction(convention);
           const cfg = recoverGoControlFlow(
             new CFGNormalizer(this).normalize(this.getFunctionCFG(address)),
             address,

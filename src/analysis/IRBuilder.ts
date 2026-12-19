@@ -51,6 +51,8 @@ import type {
   VariableReference,
 } from "../r2/RadareInterface.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
+import { bindFunctionArchitecture } from "./FunctionArchitecture.ts";
+import { isDynamicConvention } from "../r2/ConventionDatabase.ts";
 import { SwitchRecoveryPass } from "../passes/SwitchRecoveryPass.ts";
 import { CFGNormalizer } from "./CFGNormalizer.ts";
 import { DisassemblyParser } from "./DisassemblyParser.ts";
@@ -255,8 +257,8 @@ export class IRBuilder {
   private buildFunction(info: FunctionInfo, profile: ArchModel): IRFunction {
     const { name, addr } = info;
     const interrupt = info.attributes?.interrupt;
-    // Applying a convention can replace argument, return and alias roles.
-    this.arch = profile.copy();
+    // Signature decoding needs the target pointer width before ABI resolution.
+    this.arch = profile;
     // Seed return type from the session's existing signature (afsj).
     // An unknown return is null; inference can refine the display default
     // without replacing an explicitly declared void return.
@@ -283,7 +285,7 @@ export class IRBuilder {
       displayName,
       addr,
       this.returnTypeFromR2(signature) ??
-        (this.arch.isBpf() ? TypeInfo.integer(64, false) : undefined),
+        (profile.isBpf() ? TypeInfo.integer(64, false) : undefined),
     );
     if (sharedMethod) fn.sharedSwiftMethod = true;
     fn.javascriptVm = signature?.reflowJavaScriptVm;
@@ -300,7 +302,7 @@ export class IRBuilder {
       this.sourceLanguage === "swift" && info.callconv === "swift" &&
       !signature?.reflowExactSignature &&
       !signature?.reflowNativeSourceSignature &&
-      this.arch.registerBitWidth("x22") === 64 &&
+      profile.registerBitWidth("x22") === 64 &&
       this.r2.getMangledNames?.(addr)?.length === 1
     ) {
       const swift = swiftSymbolInfo(mangled);
@@ -327,17 +329,7 @@ export class IRBuilder {
       : convention;
     if (cc) fn.callingConvention = { name: info.callconv ?? "unknown", ...cc };
     fn.returnRegister = signature?.reflowReturnRegister ?? cc?.ret;
-    if (cc) {
-      if (info.callconv?.startsWith("dyncc:") && !cc.args.length) {
-        this.arch.clearArgumentRegisters();
-      }
-      this.arch.applyCallingConvention(
-        cc.args || [],
-        cc.ret,
-        cc.self,
-        cc.rets,
-      );
-    }
+    this.arch = bindFunctionArchitecture(fn, profile);
 
     // 1) Fetch CFG
     const go = this.r2.getGoFunctionAt?.(addr);
@@ -1319,25 +1311,11 @@ export class IRBuilder {
     if (inst.callSummary && !inst.callStorage) {
       const convention = this.r2.getCallConventionRegs?.(targetAddr);
       if (convention) {
-        inst.callStorage = {
-          argumentRegisters: [
-            ...convention.args,
-            ...(convention.self && !convention.args.includes(convention.self)
-              ? [convention.self]
-              : []),
-          ],
-          // Named conventions describe the ordinary integer slot. Typed FP
-          // results still select their register bank from the prototype.
-          returnRegister: this.r2.getFunctionAt?.(targetAddr)?.callconv
-              ?.startsWith("dyncc:") ||
-              convention.ret &&
-                !this.arch.isPrimaryReturnRegister(convention.ret)
-            ? convention.ret
-            : undefined,
-          ...(inst.callSummary.attributes.interrupt
-            ? { preservedRegisters: [], requiresPrototypeForForwarding: true }
-            : {}),
-        };
+        inst.callStorage = this.arch.callStorage(
+          convention,
+          isDynamicConvention(this.r2.getFunctionAt?.(targetAddr)?.callconv),
+          inst.callSummary.attributes.interrupt,
+        );
       }
     }
     const target = inst.callSummary?.forwardTarget?.name ??

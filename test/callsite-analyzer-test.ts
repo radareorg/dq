@@ -1012,6 +1012,27 @@ for (const [base, index] of [["esp", "ecx"], ["top", "cursor"]]) {
   example([store(0x1008, fixed, 7), guarded], false);
 }
 
+{
+  const setup = stackStore(0x6000, 0, numberConst(42));
+  const input = assignReg(0x6004, "ebx", numberConst(7));
+  const invoke = call(0x6008, "custom");
+  invoke.callStorage = { argumentRegisters: ["ebx"] };
+  const snapshot = new Map([[invoke.addr, {
+    regs: new Map([["ebx", numberConst(7)]]),
+    mem: new Map([["esp:0", numberConst(42)]]),
+  }]]);
+  for (const facts of [undefined, snapshot]) {
+    const recovered = analyzer([setup, input, invoke], facts, i386R2)
+      .recoverCallArgs(invoke);
+    assert(
+      "a callee register override wins over the caller's stack argument policy",
+      recovered.args.length === 1 && recovered.args[0] instanceof ConstExpr &&
+        recovered.args[0].value === 7 &&
+        !recovered.consumedAddrs?.includes(setup.addr),
+    );
+  }
+}
+
 const cdeclInsts = [
   lea(0x4000, -4),
   stackStore(0x4003, 8, new RegisterExpression(eax)),

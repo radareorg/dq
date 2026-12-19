@@ -120,6 +120,7 @@ type RegisterKey = RegisterGroup | string;
 
 interface FunctionRoles {
   readonly args: readonly string[];
+  readonly declaredArgumentCount: number;
   readonly argumentSlots: ReadonlyMap<RegisterKey, number>;
   readonly results: ReadonlyMap<number, string>;
   readonly floating: ReadonlyMap<number, string>;
@@ -210,13 +211,39 @@ export class ArchModel {
     );
   }
 
+  /** Outgoing registers belong to the callee. Even an empty list is
+   * authoritative here. Leave the normal scalar slot open to typed FP results. */
+  callStorage(
+    cc: FunctionConvention,
+    dynamic: boolean,
+    interrupt: boolean,
+  ): IRInstruction["callStorage"] {
+    const roles = this.resolveRoles(cc, true);
+    const primary = cc.ret ?? cc.rets?.[0];
+    return {
+      argumentRegisters: roles.args,
+      receiverRegister: roles.self,
+      errorRegister: roles.error,
+      returnRegisters: cc.rets?.length ? [...cc.rets] : undefined,
+      returnRegister:
+        dynamic || primary && !this.isPrimaryReturnRegister(primary)
+          ? primary
+          : undefined,
+      ...(interrupt
+        ? { preservedRegisters: [], requiresPrototypeForForwarding: true }
+        : {}),
+    };
+  }
+
   private resolveRoles(
     cc?: FunctionConvention | null,
-    dynamic = false,
+    exactArguments = false,
   ): FunctionRoles {
     const profile = this.profile;
     const args = [
-      ...(cc && (cc.args.length || dynamic || this.stackArguments(profile.args))
+      ...(cc &&
+          (cc.args.length || exactArguments ||
+            this.stackArguments(profile.args))
         ? cc.args
         : profile.args),
     ];
@@ -262,6 +289,7 @@ export class ArchModel {
     }
     return {
       args,
+      declaredArgumentCount: cc?.args.length ?? 0,
       argumentSlots,
       results,
       floating: profile.floating,
@@ -288,7 +316,12 @@ export class ArchModel {
   }
 
   clearArgumentRegisters(): void {
-    this.roles = { ...this.roles, args: [], argumentSlots: new Map() };
+    this.roles = {
+      ...this.roles,
+      args: [],
+      declaredArgumentCount: 0,
+      argumentSlots: new Map(),
+    };
   }
 
   selfRegisterName(): string | undefined {
@@ -313,6 +346,11 @@ export class ArchModel {
 
   getArgumentRegisters(): string[] {
     return [...this.roles.args];
+  }
+
+  /** Exclude profile defaults and any receiver added as a separate role. */
+  declaredArgumentRegisters(): string[] {
+    return this.roles.args.slice(0, this.roles.declaredArgumentCount);
   }
 
   getDiagnostics(): string[] {
@@ -444,9 +482,12 @@ export class ArchModel {
 
   isPreservedByCall(inst: IRInstruction, name: string): boolean {
     const preserved = inst.preservedRegisters;
-    return preserved
-      ? preserved.some((reg) => this.sameRegister(reg, name))
-      : this.isPreservedAcrossCalls(name);
+    if (preserved) return preserved.some((reg) => this.sameRegister(reg, name));
+    if (!this.isPreservedAcrossCalls(name)) return false;
+    const storage = inst.callStorage;
+    return !storage || !this.sameRegister(storage.returnRegister, name) &&
+        !this.sameRegister(storage.errorRegister, name) &&
+        !storage.returnRegisters?.some((reg) => this.sameRegister(reg, name));
   }
 
   isCalleeSavedRegister(name: string | undefined): boolean {

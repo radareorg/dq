@@ -102,7 +102,7 @@ import {
   splitCatchSelectorDispatch,
 } from "../semantics/CPlusPlus.ts";
 import type { IRFunction } from "../ir/IR.ts";
-import { temporaryRegisters } from "../ir/IR.ts";
+import { functionArchitecture } from "../analysis/FunctionArchitecture.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { OptimizationPass } from "../passes/OptimizationPass.ts";
@@ -155,8 +155,7 @@ function transformFunction(
     });
   }
 
-  const arch = ArchModel.fromRadare2(r2Client);
-  arch.setTemporaryRegisters(temporaryRegisters(irFn));
+  const arch = functionArchitecture(irFn, r2Client);
   for (const name of GlobalConfig.getList("passes")) {
     const key = name.toLowerCase();
     const create = Object.prototype.hasOwnProperty.call(PASSES, key)
@@ -305,7 +304,7 @@ function transformFunction(
     !unlifted.size &&
     !hooks?.ast && !hooks?.ir && r2Client.getByteOrder?.() !== "big" &&
     recoverSwiftErrors(irFn, swift, swiftFacts, r2Client);
-  const astFn = structurer.structure(irFn, snapshots, loops);
+  const astFn = structurer.structure(irFn, snapshots, loops, arch);
   const pointerBits = structurer.pointerBitWidth();
   const swiftArm64 = resultRegister === "x8" && pointerBits === 64 &&
     r2Client.getByteOrder?.() !== "big";

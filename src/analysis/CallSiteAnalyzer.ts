@@ -1010,7 +1010,7 @@ export class CallSiteAnalyzer {
   ): RecoveredArgs {
     const provenance: CallSiteProvenance[] = [];
 
-    if (this.ctx.callArgRecovery.usesStackArguments()) {
+    if (this.ctx.callArgRecovery.usesStackArguments(callInst)) {
       const stackArgs = this.ctx.callArgRecovery.recoverStackStoreArgs(
         this.ctx.currentInsts,
         callIdx,
@@ -1474,7 +1474,9 @@ export class CallSiteAnalyzer {
     target: string | undefined,
     recovered: RecoveredArgs,
   ): void {
-    if (!target || this.ctx.callArgRecovery.usesStackArguments()) return;
+    if (!target || this.ctx.callArgRecovery.usesStackArguments(callInst)) {
+      return;
+    }
     const info = coreFoundationCallInfo(target);
     if (!info?.variadic || recovered.args.length < info.argumentCount) return;
 
@@ -1516,7 +1518,7 @@ export class CallSiteAnalyzer {
     // is the authoritative argument list and also identifies setup stores to
     // remove from the emitted body.
     if (
-      this.ctx.callArgRecovery.usesStackArguments() &&
+      this.ctx.callArgRecovery.usesStackArguments(callInst) &&
       scannedArgs.provenance.includes("stack-stores")
     ) {
       return scannedArgs;
@@ -1663,7 +1665,7 @@ export class CallSiteAnalyzer {
     const snapshot = this.ctx.argSnapshots?.get(callInst.addr);
     if (!snapshot) return this.emptyRecovery();
 
-    const recovered = this.ctx.callArgRecovery.usesStackArguments()
+    const recovered = this.ctx.callArgRecovery.usesStackArguments(callInst)
       ? this.recoverSnapshotStackArgs(snapshot)
       : this.recoverSnapshotRegisterArgs(
         snapshot,

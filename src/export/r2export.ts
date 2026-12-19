@@ -8,6 +8,7 @@ import {
   type ExportedFunctionSignature,
   Radare2Interface,
 } from "../r2/RadareInterface.ts";
+import { isDynamicConvention } from "../r2/ConventionDatabase.ts";
 import { FunctionNode, VariableDeclNode } from "../ast/HighLevelAST.ts";
 import { walkAst } from "../ast/AstTraversal.ts";
 import { FunctionType } from "../ir/IRTypes.ts";
@@ -61,7 +62,7 @@ export class R2Exporter {
       fn.signature.indirectResultStorage ||
       fn.receiver || fn.objcBridgeSelector || fn.swiftSuperInitializer ||
       fn.attributes.naked || fn.attributes.interrupt ||
-      fn.callingConvention?.name.startsWith("dyncc:") ||
+      isDynamicConvention(fn.callingConvention?.name) ||
       fn.attributes.thunk && fn.summary?.variadic
     ) return;
     const entry = fn.addrRange[0];

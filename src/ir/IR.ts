@@ -479,6 +479,10 @@ export class IRInstruction {
   /** Per-call ABI candidate storage; argument registers do not imply arity. */
   public callStorage?: {
     argumentRegisters: readonly string[];
+    receiverRegister?: string;
+    errorRegister?: string;
+    /** Ordered integer result words, separate from a forced scalar result. */
+    returnRegisters?: readonly string[];
     returnRegister?: string;
     preservedRegisters?: readonly string[];
     /** An adjacent call result needs prototype evidence before implicit use. */

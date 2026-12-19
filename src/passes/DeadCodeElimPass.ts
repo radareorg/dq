@@ -77,6 +77,11 @@ export class DeadCodeElimPass implements OptimizationPass {
         for (const effect of effects) {
           this.collectUses(effect, useCount);
         }
+        // A throwing function can return an error even with a void result.
+        if (inst.isReturn()) {
+          const error = this.arch.errorRegisterName();
+          if (error) this.addUse(error, useCount);
+        }
         if (
           inst.opcode === IROpcode.Ret &&
           (effects.length === 0 ||

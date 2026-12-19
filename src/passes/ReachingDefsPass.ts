@@ -710,7 +710,25 @@ export class ReachingDefsPass {
     }
     // Registers never written so far are absent from the map; after a call
     // the caller-saved ones no longer hold their entry value either.
-    if (!inst.preservedRegisters) regs.set(CALL_CLOBBER_KEY, null);
+    if (!inst.preservedRegisters) {
+      regs.set(CALL_CLOBBER_KEY, null);
+      // The marker covers the default ABI. Explicit outputs can also replace
+      // previously unseen entry values in normally preserved registers.
+      const storage = inst.callStorage;
+      if (storage) {
+        for (
+          const name of [
+            storage.returnRegister,
+            storage.errorRegister,
+            ...storage.returnRegisters ?? [],
+          ]
+        ) {
+          if (name && this.arch.isPreservedAcrossCalls(name)) {
+            this.invalidateRegister(name, regs);
+          }
+        }
+      }
+    }
   }
 
   /** No definition reaches the read and no call could have clobbered it. */

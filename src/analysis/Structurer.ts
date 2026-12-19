@@ -46,8 +46,9 @@ import {
   type IROperand,
   MemoryExpression,
   RegisterExpression,
-  temporaryRegisters,
 } from "../ir/IR.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
+import { functionArchitecture } from "./FunctionArchitecture.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import {
   AssignmentNode,
@@ -137,10 +138,10 @@ export interface StructurerOptions {
 
 export class Structurer {
   // Helper modules for cleaner separation of concerns
-  private cfSynthesizer: ControlFlowSynthesizer;
-  private prologueFilter: PrologueEpilogueFilter;
+  private cfSynthesizer!: ControlFlowSynthesizer;
+  private prologueFilter!: PrologueEpilogueFilter;
   private localVarMapper = new LocalVarMapper();
-  private loopSynthesizer: LoopSynthesizer;
+  private loopSynthesizer!: LoopSynthesizer;
   private switchSynthesizer = new SwitchSynthesizer();
   private ternarySynthesizer = new TernarySynthesizer();
   private ifElseSynthesizer = new IfElseSynthesizer();
@@ -148,11 +149,11 @@ export class Structurer {
   private exceptionSynthesizer = new ExceptionSynthesizer();
   private simdLaneFold = new SimdLaneFold();
   private astFixup = new AstFixup();
-  private callArgRecovery: CallArgRecovery;
-  private exprMapper: ExprMapper;
-  private instMapper: InstructionMapper;
+  private callArgRecovery!: CallArgRecovery;
+  private exprMapper!: ExprMapper;
+  private instMapper!: InstructionMapper;
 
-  private r2?: Radare2Interface;
+  private activeArch?: ArchModel;
   private log = new Logger("Structurer");
   // flattened instruction list for the function being processed
   private currentInsts: IRInstruction[] = [];
@@ -164,14 +165,20 @@ export class Structurer {
   private currentFunctionReturnStorage?: string;
 
   constructor(
-    r2?: Radare2Interface,
+    private r2?: Radare2Interface,
     private options: StructurerOptions = {},
-  ) {
-    this.r2 = r2;
-    this.callArgRecovery = new CallArgRecovery(r2);
-    const arch = this.callArgRecovery.archModel();
+  ) {}
+
+  private get arch(): ArchModel {
+    return this.activeArch ??= ArchModel.fromRadare2(this.r2);
+  }
+
+  /** Helpers cache recovered arguments and expressions for one function. */
+  private beginFunction(arch: ArchModel): void {
+    this.activeArch = arch;
+    const r2 = this.r2;
+    this.callArgRecovery = new CallArgRecovery(r2, arch);
     this.cfSynthesizer = new ControlFlowSynthesizer(arch);
-    this.prologueFilter = new PrologueEpilogueFilter(arch);
     this.loopSynthesizer = new LoopSynthesizer(arch);
     this.exprMapper = new ExprMapper({
       r2,
@@ -190,34 +197,34 @@ export class Structurer {
 
   /** Target ABI pointer width used by later semantic type propagation. */
   pointerBitWidth(): number {
-    return this.callArgRecovery.archModel().stackSlotSize() * 8;
+    return this.arch.stackSlotSize() * 8;
   }
 
   /** Register-profile-aware return register check for later AST passes. */
   isReturnRegister(name: string): boolean {
     return this.currentFunctionReturnStorage
-      ? this.callArgRecovery.sameRegister(
+      ? this.arch.sameRegister(
         this.currentFunctionReturnStorage,
         name,
       )
-      : this.callArgRecovery.isPrimaryReturnRegister(name);
+      : this.arch.isPrimaryReturnRegister(name);
   }
 
   /** Register-profile-aware raw register check for later AST passes. */
   isRegister(name: string): boolean {
-    return this.callArgRecovery.archModel().isRegister(name);
+    return this.arch.isRegister(name);
   }
 
   sameRegister(left: string, right: string): boolean {
-    return this.callArgRecovery.sameRegister(left, right);
+    return this.arch.sameRegister(left, right);
   }
 
   registerAliases(name: string): ReadonlySet<string> {
-    return this.callArgRecovery.archModel().aliasesOf(name);
+    return this.arch.aliasesOf(name);
   }
 
   registerBitWidth(name: string): number {
-    return this.callArgRecovery.archModel().registerBitWidth(name);
+    return this.arch.registerBitWidth(name);
   }
 
   /**
@@ -227,7 +234,9 @@ export class Structurer {
     irf: IRFunction,
     argSnapshots?: Map<number, Snapshot>,
     loops?: LoopInfo[],
+    arch = functionArchitecture(irf, this.r2),
   ): FunctionNode {
+    this.beginFunction(arch);
     const outputLanguage = (this.options.sourceLanguage ||
       GlobalConfig.getString("lang") || "C").toLowerCase();
     const recompile =
@@ -251,7 +260,7 @@ export class Structurer {
   ): FunctionNode {
     // Radare2 also marks ordinary frameless functions as naked. Preserve a
     // naked function's custom frame when the body explicitly writes one.
-    const arch = this.callArgRecovery.archModel();
+    const arch = this.arch;
     const customFrame = irf.attributes.interrupt || irf.attributes.naked &&
         [...irf.basicBlocks.values()].some((block) =>
           block.instructions.some((inst) =>
@@ -263,36 +272,10 @@ export class Structurer {
             )
           )
         );
-    this.prologueFilter = new PrologueEpilogueFilter(
-      this.callArgRecovery.archModel(),
-      customFrame,
-    );
-    this.callArgRecovery.archModel().setTemporaryRegisters(
-      temporaryRegisters(irf),
-    );
-    // Argument/return registers of THIS function's calling convention
-    // (afcrj), not the drpj default-convention aliases.
+    this.prologueFilter = new PrologueEpilogueFilter(arch, customFrame);
     this.currentBasicBlocks = irf.basicBlocks;
-    const cc = irf.swiftResume
-      ? irf.callingConvention
-      : (this.r2 as any)?.getCallConventionRegs?.(irf.addr);
-    this.currentFunctionReturnStorage = irf.returnRegister ?? cc?.ret;
-    if (cc) {
-      this.callArgRecovery.archModel().applyCallingConvention(
-        cc.args || [],
-        cc.ret,
-        cc.self,
-        cc.rets,
-      );
-    }
-    if (
-      cc && Array.isArray(cc.args) && cc.args.length === 0 &&
-      (irf.callingConvention?.name.startsWith("dyncc:") ||
-        this.callArgRecovery.usesStackArguments())
-    ) {
-      // Explicit dynamic slots and stack conventions override profile defaults.
-      this.callArgRecovery.archModel().clearArgumentRegisters();
-    }
+    this.currentFunctionReturnStorage = irf.returnRegister ??
+      arch.returnValueRegisters()[0];
 
     // Build function signature
     const swift = outputLanguage === "swift";
@@ -381,7 +364,7 @@ export class Structurer {
         ? sig.returnType.name.trim().toLowerCase() === "void"
         : customFrame);
     this.instMapper.updateContext({
-      currentFunctionReturnStorage: irf.returnRegister ?? cc?.ret,
+      currentFunctionReturnStorage: this.currentFunctionReturnStorage,
       currentFunctionReturnsVoid: returnsVoid,
       javascriptVm: irf.javascriptVm,
       isAsyncFunction: irf.isAsync,
@@ -476,12 +459,12 @@ export class Structurer {
     // Build local var map
     this.localVarMap = this.localVarMapper.buildLocalVarMap(
       irf,
-      this.callArgRecovery.archModel(),
+      this.arch,
     );
     const functionFacts = buildFunctionFacts(
       irf,
       loops || [],
-      this.callArgRecovery.archModel(),
+      this.arch,
     );
     this.logFunctionFactDiagnostics(functionFacts);
 
@@ -797,7 +780,7 @@ export class Structurer {
     // into its uses before dead-code removal drops the now-unread copy.
     this.astFixup.propagateParameterCopies(
       filtered,
-      this.callArgRecovery.archModel(),
+      this.arch,
       sig.parameters,
     );
     this.prologueFilter.removeRedundantArgAssignments(filtered);
@@ -853,7 +836,7 @@ export class Structurer {
     if (!customFrame && !deferTemporaries) {
       this.astFixup.propagateRegisterTemporaries(
         filtered,
-        this.callArgRecovery.archModel(),
+        this.arch,
         true,
         joinAddrs,
       );
@@ -870,7 +853,7 @@ export class Structurer {
         const ref = (variable as any)?.ref;
         if (
           ref && typeof ref === "object" &&
-          this.callArgRecovery.archModel().isStackPointer(ref.base) &&
+          this.arch.isStackPointer(ref.base) &&
           typeof ref.offset === "number" &&
           typeof (variable as any).name === "string"
         ) {
@@ -882,13 +865,11 @@ export class Structurer {
     }
     if (
       !customFrame && spVariables.size > 0 &&
-      !this.currentInsts.some((inst) =>
-        isInlineSyscall(inst, this.callArgRecovery.archModel())
-      )
+      !this.currentInsts.some((inst) => isInlineSyscall(inst, this.arch))
     ) {
       this.astFixup.resolveStackAddresses(
         filtered,
-        (name) => this.callArgRecovery.archModel().isStackPointer(name),
+        (name) => this.arch.isStackPointer(name),
         (offset) => spVariables.get(offset),
       );
       this.astFixup.ensureLocalDeclarations(
@@ -903,7 +884,7 @@ export class Structurer {
     // getter returns through the indirect-result register into a named
     // slot pair; the sp-relative table locates the second word.
     const indirectRegister = swiftIndirectResultRegister(
-      this.callArgRecovery.archModel(),
+      this.arch,
     );
     const slotOffsets = new Map(
       Array.from(spVariables, ([offset, name]) => [name, offset]),
@@ -915,7 +896,7 @@ export class Structurer {
         nextWord: (slot) => {
           const offset = slotOffsets.get(slot);
           return offset === undefined ? undefined : spVariables.get(
-            offset + this.callArgRecovery.archModel().stackSlotSize(),
+            offset + this.arch.stackSlotSize(),
           );
         },
       },
@@ -1053,7 +1034,7 @@ export class Structurer {
       );
       this.prologueFilter.removeOverwrittenRegisterStores(
         reduced,
-        (name) => this.callArgRecovery.archModel().isRegister(name),
+        (name) => this.arch.isRegister(name),
       );
       if (!customFrame && /^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
         foldStackProtector(reduced, arch, this.currentInsts);
@@ -1087,14 +1068,14 @@ export class Structurer {
     this.astFixup.renameInputRegisters(
       reduced,
       sig.parameters,
-      this.callArgRecovery.archModel(),
+      this.arch,
     );
     this.trace("renameInputRegisters", reduced);
 
     // Cosmetic: one display name per register storage (w19/x19 -> w19).
     this.astFixup.canonicalizeRegisterWidths(
       reduced,
-      this.callArgRecovery.archModel(),
+      this.arch,
     );
     this.trace("canonicalizeRegisterWidths", reduced);
     // Branch folding and width normalization can leave dead copies of a
@@ -1109,7 +1090,7 @@ export class Structurer {
     this.astFixup.ensureRegisterDeclarations(
       reduced,
       new Set(sig.parameters.map((param) => param.name)),
-      this.callArgRecovery.archModel(),
+      this.arch,
     );
     this.trace("ensureRegisterDeclarations", reduced);
 
@@ -1162,7 +1143,7 @@ export class Structurer {
         const mr = dst.memref;
         if (
           mr.index || mr.offset !== storage.offset ||
-          !this.callArgRecovery.sameRegister(mr.base?.name, storage.base)
+          !this.arch.sameRegister(mr.base?.name, storage.base)
         ) continue;
         if (dst.integer?.bits === 8) return new TypeInfo("char", 8);
         widths.add(dst.integer?.bits ?? 0);
@@ -1185,7 +1166,7 @@ export class Structurer {
    */
   private returnRegisterWriteWidth(retReg?: string): number | undefined {
     if (!retReg) return undefined;
-    const arch = this.callArgRecovery.archModel();
+    const arch = this.arch;
     let width: number | undefined;
     for (const inst of this.currentInsts) {
       for (const effect of instructionExprs(inst)) {
@@ -1362,7 +1343,7 @@ export class Structurer {
   private isAbiWidthParameter(arg: { name: string; type: TypeInfo }): boolean {
     return isAbiWidthFallbackParameter(
       arg as any,
-      (name) => this.callArgRecovery.archModel().registerBitWidth(name),
+      (name) => this.arch.registerBitWidth(name),
     );
   }
 
@@ -1556,7 +1537,7 @@ export class Structurer {
       sourceRegisters: irf.sourceRegisters,
       currentInsts: this.currentInsts,
       preserveStackMemory: this.currentInsts.some((inst) =>
-        isInlineSyscall(inst, this.callArgRecovery.archModel())
+        isInlineSyscall(inst, this.arch)
       ),
       localVarMap: this.localVarMap,
       currentFunctionParams: (this as any).currentFunctionParams ||
@@ -1634,7 +1615,7 @@ export class Structurer {
     const params = (this as any).currentFunctionParams as
       | Array<LocatedFunctionParameter<TypeInfo>>
       | undefined;
-    const arch = this.callArgRecovery.archModel();
+    const arch = this.arch;
     return {
       arch,
       localType: this.callArgRecovery.recompile
@@ -1674,7 +1655,7 @@ export class Structurer {
       const parameter = functionParameterForRegister(
         params,
         mapped.name,
-        this.callArgRecovery.archModel(),
+        this.arch,
       );
       if (parameter) {
         return new VarRefExpr(

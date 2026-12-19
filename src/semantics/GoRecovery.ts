@@ -86,10 +86,8 @@ export function recoverGoValues(
   arch: ArchModel,
 ): void {
   if (!r2.getGoFunctionAt?.(fn.addr)) return;
-  const convention = r2.getCallConventionRegs?.(fn.addr);
-  if (!convention?.args.length || arch.stackSlotSize() !== 8) return;
-  arch.applyCallingConvention(convention.args, convention.ret);
-  const registers = convention.args;
+  const registers = arch.declaredArgumentRegisters();
+  if (!registers.length || arch.stackSlotSize() !== 8) return;
   if (fn.goSignature) {
     const reserved = new Set([
       ...fn.locals.map((v) => v.name),

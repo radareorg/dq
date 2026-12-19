@@ -94,6 +94,30 @@ for (
   );
   const arch = client.createArchModel();
   const named = client.createArchModel(undefined, other);
+  {
+    const fn = new IRFunction("custom_results", 0);
+    const call = new IRInstruction(0, 4, IROpcode.Call);
+    call.callStorage = arch.callStorage(
+      {
+        args: [],
+        ret: saved[0],
+        rets: saved.slice(0, 2),
+        error: saved[2],
+      },
+      true,
+      false,
+    );
+    fn.addInstruction(call, 0);
+    fn.addInstruction(new IRInstruction(4, 8, IROpcode.Ret), 0);
+    const after = new ReachingDefsPass(arch).analyze(fn).get(4)!.regs;
+    assert(
+      "call outputs override the default preservation policy, including unseen entry values",
+      saved.every((reg, i) =>
+        arch.isPreservedByCall(call, reg + "_lo") === (i > 2) &&
+        holdsEntryRegister(after, reg, arch) === (i > 2)
+      ),
+    );
+  }
   assert(
     `analysis of the ${other} callee uses its own saved registers`,
     registers.every((name) =>

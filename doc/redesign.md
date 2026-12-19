@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-3b. Carry each function's resolved roles through analysis
-and structuring and keep its callees' overrides local to their calls (§3).
+**Next up** — ABI-4. Let the ABI describe the stack argument vector,
+including its first offset, slot stride and count (§2).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -378,12 +378,12 @@ behavior change justifies an update.
 
 ### P1 · Architecture boundaries and shared analysis
 
-- [ ] **ABI-3** Separate the immutable register profile from function and call
+- [x] **ABI-3** Separate the immutable register profile from function and call
   conventions. Share the same facts across lifting, passes and structuring.
   Cover multiword results, receivers, error registers and call overrides (§3).
   - [x] **ABI-3a** Index physical registers once and derive independent role
     assignments. Resolve argument indexes through alias identity.
-  - [ ] **ABI-3b** Carry the resolved roles through the pipeline. Retain
+  - [x] **ABI-3b** Carry the resolved roles through the pipeline. Retain
     instruction-specific storage and isolate callee overrides.
 - [ ] **ABI-4** Derive stack argument offsets, stride and slot count from the
   ABI. Remove the four-byte and six-argument assumptions in `StackArguments` (§2).
@@ -613,3 +613,37 @@ that still use it.
 physical locations, sentinel offsets and alias-equivalent receivers.
 The build, focused type checks and all 248 unit files passed. ABI-3b
 tracks pipeline integration and the full regression run.
+
+### ABI-3b · Share resolved function and call roles
+
+The [pipeline test](../test/function-convention-test.ts) gives a function
+two return words, an error register and no inputs. At `2fe4d15` the pipeline
+read the register profile three times and the calling convention twice.
+Dead code elimination lost the second word and the error and kept a write
+to the profile's old result register. The same test now reads each source
+once, keeps both outputs and the error, and returns 6.
+
+[FunctionArchitecture](../src/analysis/FunctionArchitecture.ts) associates
+the resolved model with the lifted IR object in a weak map. Two lifts at
+the same address can use different metadata. This keeps host state out of
+serialized IR. Each transformation shares one model across passes and
+structuring, with fresh temporary registers and helper caches. Hand-built
+IR can supply its own convention or obtain one from the host. Go recovery
+uses the declared argument count to exclude profile defaults and any
+separate receiver. The radare2 adapter owns the `dyncc:` spelling.
+
+An instruction's own storage takes priority over a callee convention.
+Explicit register inputs override a stack-based caller. An ordinary scalar
+result still allows a prototype to select the floating-point register bank.
+[Call preservation](../test/abi-preservation-test.ts) honors explicit lists.
+Otherwise, result and error writes invalidate even normally preserved entry
+values. [Call recovery](../test/callsite-analyzer-test.ts) checks both
+snapshot and scan paths.
+
+The build, focused type checks, 248 unit files, 232 integration specs
+(zero skips), runtime checks and 60 round trips across 336 rebuilt program
+runs passed. Eight native samples and 34 integration outputs matched
+`2fe4d15` byte for byte. Both parts of ABI-3 together added 118 net
+production lines. Register names remain at metadata boundaries and for
+unknown registers without a physical identity. ABI-5 tracks the remaining
+alias and result assumptions in type propagation and frame filtering.

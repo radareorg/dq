@@ -1,3 +1,8 @@
+/** Dynamic conventions specify exact slots, including an empty argument list. */
+export function isDynamicConvention(name?: string): boolean {
+  return name?.startsWith("dyncc:") === true;
+}
+
 /** Calling-convention properties in tcck that afcrj and tccj omit. */
 export class ConventionDatabase {
   private fields = new Map<string, string>();
