@@ -39,7 +39,12 @@ export function registerInputs(
       b.addr,
       b.ops.map((op) => {
         const reads = new Set<string>(), writes = new Set<string>();
-        if (opaquePacket(op)) {
+        const lift = opaquePacket(op)
+          ? undefined
+          : parser.liftAll(op.esil ?? "", op.addr);
+        // A failed parse quarantines every write. Slot reads are still
+        // evidence for entry values, except for explicit packet forwarding.
+        if (!lift || (op.opex?.packet && !lift.complete)) {
           const slots = op.opex?.packet?.slots;
           const source = (name: unknown) => {
             const reg = typeof name === "string" && canonical(name);
@@ -90,7 +95,7 @@ export function registerInputs(
           };
           visit(expr);
         };
-        for (const expr of parser.parseAll(op.esil ?? "", op.addr)) {
+        for (const expr of lift.effects) {
           if (
             expr instanceof AssignExpression &&
             expr.dst instanceof RegisterExpression

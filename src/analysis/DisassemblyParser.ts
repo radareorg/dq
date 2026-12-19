@@ -52,7 +52,7 @@ export class DisassemblyParser {
     const endAddr = addr + size;
 
     const disasm: string = opJson.disasm || opJson.opcode || "";
-    const packet = opJson.opex?.packet;
+    const packet = opJson.opex?.packet !== undefined;
     const fallbackParts = packet
       ? { mnemonic: "packet", operands: "" }
       : this.splitMnemonic(disasm);

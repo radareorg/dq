@@ -1,11 +1,15 @@
+import { Logger } from "../src/utils/Logger.ts";
 import { CFGNormalizer } from "../src/analysis/CFGNormalizer.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import { registerInputs } from "../src/analysis/RegisterInputs.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { instructionExprs, UnknownEffectExpression } from "../src/ir/IR.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
+import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { NativeAnalysis } from "../src/r2/NativeAnalysis.ts";
 import type { InstructionInfo, PacketSlot } from "../src/r2/RadareInterface.ts";
+
+Logger.setLevel("error");
 
 function check(ok: boolean, what: string) {
   if (!ok) throw Error(what);
@@ -30,19 +34,21 @@ const swap: InstructionInfo = {
   esil: "r1,NUM,r0,NUM,r1,=,r0,=",
 };
 const graph = (op: InstructionInfo) => ({
-  blocks: [{ addr: 4096, size: 8, ops: [op], succs: [] }],
+  blocks: [{ addr: 4096, size: op.size ?? 8, ops: [op], succs: [] }],
 });
-let row = { ...swap, opex: { packet } };
-const pipe: any = {
+let row: InstructionInfo = { ...swap, opex: { packet } };
+const pipe = {
+  fload: () => "",
   cmd: (command: string) => {
     if (command.startsWith("agfj")) return JSON.stringify([graph(swap)]);
     if (command.startsWith("aoj")) return JSON.stringify([row]);
     return "[]";
   },
 };
-(globalThis as any).r2 = pipe;
-const fromClient = () =>
-  new Radare2Client().getFunctionCFG(4096).blocks[0].ops[0];
+const fromClient = (analysis?: NativeAnalysis) =>
+  new Radare2Client(new MetadataContext({ ...pipe, analysis })).getFunctionCFG(
+    4096,
+  ).blocks[0].ops[0];
 check(fromClient().opex?.packet?.slots.length === 2, "aoj supplies both slots");
 row.bytes = "0000000000000000";
 check(!fromClient().opex?.packet, "stale bytes rejected");
@@ -50,12 +56,20 @@ row = { ...swap, opex: { packet }, size: 4 };
 check(!fromClient().opex?.packet, "wrong size rejected");
 row = { ...swap, opex: { packet }, addr: 4100 };
 check(!fromClient().opex?.packet, "interior address rejected");
-(globalThis as any).__r2dqFunctions = () => [];
-(globalThis as any).__r2dqOperands =
-  () => [[4096, 8, swap.bytes, "copyd", "unk", 0, 0, "", 0, 0, { packet }]];
-pipe.analysis = new NativeAnalysis(pipe.cmd);
+row = { ...swap, opex: { packet }, bytes: undefined };
 check(
-  fromClient().opex?.packet?.slots.length === 2,
+  !fromClient().opex?.packet,
+  "no packet enrichment without matching bytes",
+);
+row = { ...swap, opex: { packet }, size: undefined };
+check(!fromClient().opex?.packet, "no packet enrichment without matching size");
+Object.assign(globalThis, {
+  __r2dqFunctions: () => [],
+  __r2dqOperands:
+    () => [[4096, 8, swap.bytes, "copyd", "unk", 0, 0, "", 0, 0, { packet }]],
+});
+check(
+  fromClient(new NativeAnalysis(pipe.cmd)).opex?.packet?.slots.length === 2,
   "native operand row carries packet",
 );
 const profile = {
@@ -72,10 +86,14 @@ const profile = {
 };
 const arch = ArchModel.fromRegisterProfile(profile);
 function lift(op: InstructionInfo) {
-  const client: any = {
+  const client = Object.assign(new Radare2Client(new MetadataContext(pipe)), {
     getRegisterProfile: () => profile,
-    getFunctions:
-      () => [{ addr: 4096, name: "swap", size: 8, callconv: "native" }],
+    getFunctionAt: () => ({
+      addr: 4096,
+      name: "swap",
+      size: op.size,
+      callconv: "native",
+    }),
     getFunctionSignature: () => ({ ret: "int", args: [] }),
     getFunctionCFG: () => graph(op),
     getFunctionVars: () => [],
@@ -84,7 +102,7 @@ function lift(op: InstructionInfo) {
     getStructsJson: () => [],
     getEnumsJson: () => ({}),
     getCallConventionRegs: () => ({ args: ["r0", "r1"], ret: "r0" }),
-  };
+  });
   return new IRBuilder(client).buildIRForFunctionAt(4096)!.basicBlocks.get(
     4096,
   )!.instructions;
@@ -149,4 +167,63 @@ check(
   branch.length === 2 && branch[0].addr === branch[0].endAddr &&
     branch[1].isJump(),
   "parallel writes precede the transfer at one address",
+);
+
+for (
+  const broken of [
+    { ...op, bytes: undefined },
+    { ...op, esil: "" },
+    { ...op, esil: "1,r0,=,0,GOTO" },
+  ]
+) {
+  const [inst] = lift(broken);
+  check(
+    inst.expr instanceof UnknownEffectExpression && !inst.exprs,
+    "missing evidence or unsupported ESIL keeps the entire packet opaque",
+  );
+  const reads = registerInputs(graph(broken), 4096, arch);
+  check(
+    reads.has("r0") && reads.has("r1"),
+    "failed lift still reads incoming slot operands",
+  );
+}
+
+const wide = {
+  ...op,
+  size: 40,
+  bytes: op.bytes!.padEnd(80, "0"),
+  opex: {
+    packet: {
+      ...packet,
+      slots: [
+        { ...slots[0], bits: [[0, 32], [288, 32]] as [number, number][] },
+        slots[1],
+      ],
+    },
+  },
+};
+check(
+  instructionExprs(lift(wide)[0]).length >= 3,
+  "packet size is independent of one decoder's maximum",
+);
+const wideGraph = graph({ ...wide, type: "jmp", jump: 4132 });
+
+new CFGNormalizer({
+  getOpsAt: () => {
+    throw Error("decoded interior of wide packet");
+  },
+}).normalize(wideGraph);
+
+const opaque = {
+  ...op,
+  mnemonic: "brk",
+  opex: { packet: { ...packet, modeled: false } },
+};
+const next = { ...op, addr: 4104 };
+const intact = new CFGNormalizer().normalize({
+  blocks: [{ addr: 4096, size: 16, ops: [opaque, next], succs: [] }],
+});
+check(
+  intact.blocks[0].ops.length === 2,
+  "a slot mnemonic cannot truncate a block",
 );

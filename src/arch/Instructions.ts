@@ -5,6 +5,7 @@
 // facts (type, opex, cond) when present; these tables are the fallback for
 // plain mnemonic text.
 
+import type { InstructionInfo } from "../r2/RadareInterface.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -249,8 +250,10 @@ export function normalizeMnemonic(mnemonic: string): string {
  * The shared accessor for CFG-level op JSON that may lack a mnemonic field.
  */
 export function extractMnemonic(
-  op?: { mnemonic?: string; opcode?: string; disasm?: string } | null,
+  op?: Partial<InstructionInfo> | null,
 ): string {
+  // A slot's display mnemonic cannot classify the whole packet.
+  if (op?.opex?.packet !== undefined) return "";
   return String(op?.mnemonic || op?.opcode || op?.disasm || "")
     .split(/\s+/)[0]
     .toLowerCase();

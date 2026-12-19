@@ -1,8 +1,8 @@
+import { isReadRange } from "../r2/AddressRange.ts";
 import {
   BasicBlockInfo,
   CFGConfidence,
   CFGEdgeInfo,
-  CFGProvenance,
   FunctionCFG,
   FunctionInfo,
   InstructionInfo,
@@ -190,22 +190,24 @@ export class CFGNormalizer {
     // E proves the allocated extent is already covered, not that execution
     // is straight-line. External branches cannot extend that extent.
     const maxMaterializedAddr = lineal ? maxEnd - 1 : maxEnd + 0x80;
-    const interiors = new Set<number>();
-    for (const block of blocks) {
-      for (const op of block.ops) {
-        if (!op.opex?.packet || !op.size || op.size > 32) continue;
-        for (let i = 1; i < op.size; i++) interiors.add(op.addr + i);
-      }
-    }
+    // An unmodeled packet still owns its full encoding. Only query
+    // intervals for missing targets, without indexing every encoded byte.
+    const packets = blocks.flatMap((block) =>
+      block.ops.filter((op) =>
+        op.opex?.packet !== undefined && isReadRange(op.addr, op.size ?? 0)
+      )
+    );
 
     for (const block of [...blocks]) {
       for (const target of [block.jump, block.fail]) {
         if (
           typeof target !== "number" ||
           existing.has(target) ||
-          interiors.has(target) ||
           target < minAddr ||
-          target > maxMaterializedAddr
+          target > maxMaterializedAddr ||
+          packets.some((op) =>
+            target > op.addr && target - op.addr < (op.size ?? 0)
+          )
         ) {
           continue;
         }

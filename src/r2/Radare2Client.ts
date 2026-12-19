@@ -1,4 +1,4 @@
-import { isAddress, isReadRange } from "./AddressRange.ts";
+import { hasInstructionBytes, isAddress, isReadRange } from "./AddressRange.ts";
 import {
   ConventionDatabase,
   isDynamicConvention,
@@ -1560,6 +1560,12 @@ export class Radare2Client implements Radare2Interface {
       ? structured.get(opAddr)
       : undefined;
     if (!match) return op;
+    // A group or predicate belongs to the exact encoding. Sparse scalar
+    // metadata can still be enriched when an older graph omits the bytes.
+    if (
+      (match.opex?.packet || match.opex?.simt) &&
+      (!hasInstructionBytes(op) || !hasInstructionBytes(match))
+    ) return op;
     if (
       typeof op.size === "number" && typeof match.size === "number" &&
         op.size !== match.size ||

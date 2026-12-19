@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-6. Give clients without a register profile explicit
-result storage. Check nested calls before removing the default result name.
+**Next up** — SIMT-1. Recover per-thread branch predicates from structured
+decoder facts. ABI-6 remains next for result storage.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -169,6 +169,26 @@ Similarly, C compiled for ARM64, RISC-V and x86 should benefit from the same sem
 ### Existing example
 
 In [DelayedControlFlow.ts](../src/analysis/DelayedControlFlow.ts#L30), MIPS and SPARC adapters provide a `DelayedTransferFact`. Generic code handles execution order, predicates, slot ownership and preservation of effects. Use the same division of responsibilities for other machine effects.
+
+### VLIW packets and SIMT execution
+
+Packet membership determines which operations execute together. A thread
+predicate determines who participates. Keep these questions separate from
+each other, SIMD element widths, delayed transfers and result latency.
+
+- **VLIW** — One decoder row owns the address, bytes and CFG edges. Identify
+  a slot by parent address and array index. Its bit ranges can be shared or
+  discontiguous. Execute only the parent's complete ESIL. It samples inputs,
+  addresses and predicates before conflicting writes and encodes any proven
+  forwarding. Slot order is for display. Keep cycle ranges as metadata.
+- **SIMT** — Render a thread's control flow using the execution and target
+  predicates supplied by the adapter. An inactive thread retains its old
+  values and performs no access. Keep uniform operands, memory spaces and
+  scheduling fields on the instruction. A CFG join alone proves neither
+  reconvergence nor synchronization.
+- Keep the existing IR for ordered effects, predicates and unknown effects.
+  Introduce additional representations when a specific unsupported operation
+  and a consumer require them. Never infer parallelism from display syntax.
 
 ## 4. Generalize constructions at the IR level
 
@@ -417,6 +437,21 @@ Report production line changes separately from tests and documentation.
 - [x] **NATIVE-2** Use the same byte-order and signedness rules in both
   table readers. Keep instruction scaling in the architecture adapter.
   Run the entire native parity suite with the CI compiler (§§3, 6).
+- [x] **PACKET-1** Keep the execution packet intact through CFG recovery
+  and lifting. Require complete encoding and ESIL. Preserve incoming reads
+  and a barrier on failed lifts (§3).
+- [ ] **PACKET-2** Check packet transfers through optimization and rendering.
+  Exercise distinct successors, a copy on both edges, a call and a return.
+  Audit address-keyed consumers of the zero-length preparation instruction.
+- [ ] **PACKET-3** Verify cycle-dependent results and delayed transfers
+  against TI traces before enabling their execution. Preserve opaque packets.
+- [ ] **SIMT-1** Recover direct per-thread branches. Test positive, inverted
+  and combined predicates and missing facts. Preserve unknown effects.
+- [ ] **SIMT-2** Prove guarded writes and memory accesses with partial
+  participation. With active mask 0111 and predicate 0101, writes affect
+  lanes 0 and 2, or only lane 1 under inversion. Lane 3 stays inactive.
+  Cover exited threads, address spaces and cross-thread operations before
+  modeling barriers, votes or shuffles.
 - [ ] **LIFT-1** Normalize predicates, calls, register writes and memory effects
   in adapters. Follow the delayed-transfer model. Move instruction decoding
   out of `InstructionMapper` and reduce target dispatch in `IRBuilder` (§§1, 3).
@@ -2164,3 +2199,26 @@ After the frame cleanup change, all 257 unit files, 65 focused integration
 specs including those five with local HBC plugins, 28 C round trips
 (168 executions), 11 native parity checks and CFabric plugin dispatch
 and reload passed. Both changed test files passed type checking.
+
+### PACKET-1 · Validate execution packets at the decoder boundary
+
+The radare2 packet contract in `doc/vliw.md` at `29ab71228e` and r2dq
+commits `997f963`, `304d1c5` and `a766320` established version 1 records,
+transfer preparation and cycle ranges. The [packet checks](../src/analysis/InstructionPacket.ts)
+now require the full encoding. Enrichment from either transport requires
+the same address, length and bytes. Use parent ranges to exclude interior
+targets. A decoder's maximum packet size does not constrain generic CFG
+recovery. Ignore the first slot's mnemonic when classifying control flow.
+
+An unsupported ESIL operation after a valid write exposed a mismatch.
+The lifter discarded the partial write but entry analysis lost the input
+registers. Both paths now respect parse completeness. On failure, use
+declared slot reads, excluding explicit forwarding, and claim no writes.
+
+The [tests](../test/packet-test.ts) include both transports, malformed
+input and a synthetic 40-byte group. The fixture no longer needs explicit
+`any`. Eight focused unit files and the build passed. Live KVX
+`010000ea0000046a0000d00f` returned the incoming second argument.
+`c00000880100006a0000d00f0000d00f` tested the first and returned the
+second on both edges. Conflicting writes stayed opaque. The KV3 ELF
+decoder reported sizes 8, 28 and 32 at 0x4dc, 0x510 and 0xf60.
