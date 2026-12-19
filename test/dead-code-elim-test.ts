@@ -67,11 +67,21 @@ const explicitReturn = new IRInstruction(
   [],
   reg("r2"),
 );
-const implicitResult = instruction(0x1000, [definition("x0", constant(7))]);
+const implicitResult = instruction(0x1000, [definition("result", constant(7))]);
+const unused = instruction(0x1002, [definition("x0", constant(8))]);
+const implicitRet = new IRInstruction(0x1004, 0x1008, IROpcode.Ret);
 assert(
-  "keeps an implicit ABI return-register definition",
-  eliminate([implicitResult, new IRInstruction(0x1004, 0x1008, IROpcode.Ret)])
-    .includes(implicitResult),
+  "an unknown implicit return can observe either definition",
+  eliminate([implicitResult, unused, implicitRet]).length === 3,
+);
+const known = eliminate(
+  [implicitResult, unused, implicitRet],
+  undefined,
+  "result",
+);
+assert(
+  "explicit storage keeps the result and permits deleting an unrelated x0",
+  known.includes(implicitResult) && !known.includes(unused),
 );
 assert(
   "keeps a multi-effect instruction when its earlier result is live",

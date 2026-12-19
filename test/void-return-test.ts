@@ -43,7 +43,11 @@ function cleanup() {
   fn.addEdge(0, 8);
   fn.addEdge(0, 20);
   fn.addEdge(8, 20);
-  return { fn, call, arch: ArchModel.fromRadare2(), loc: "x0" };
+  const arch = new ArchModel().forFunction({
+    args: ["x0"],
+    ret: fn.returnRegister,
+  });
+  return { fn, call, arch, loc: "x0" };
 }
 
 function check(

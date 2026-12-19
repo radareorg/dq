@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-6. Supply result storage for callers without a register
-profile and retire the guessed primary result.
+**Next up** — ABI-7. Verify where the callee expects unnamed arguments
+before trimming register values or appending stack spills.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -122,7 +122,7 @@ A had a custom calling convention. B had no explicit convention.
 | [AllocationWrapper.ts](../src/analysis/AllocationWrapper.ts) | Exact ARM64 instruction strings and byte lengths | RECOVER-2 verifies the target, argument transfer, restored frame and result storage |
 | [CRecompilePass.ts](../src/analysis/CRecompilePass.ts) | `push`, `pop`, `rsp`, 8 bytes | RECOVER-3 verifies the stack adjustments, slot and transfer from lifted effects |
 | [TypePropagator.ts](../src/analysis/TypePropagator.ts) | Local ARM/x86 alias tables | [ABI-5](#abi-5--type-facts-and-result-storage) uses the resolved profile |
-| [PrologueEpilogueFilter.ts](../src/structurer/PrologueEpilogueFilter.ts) | Default return register is `x0` | [ABI-5](#abi-5--type-facts-and-result-storage) respects missing result roles. ABI-6 tracks clients without a profile |
+| [PrologueEpilogueFilter.ts](../src/structurer/PrologueEpilogueFilter.ts) | Default return register was `x0` | [ABI-6](#abi-6--require-evidence-for-scalar-result-storage) uses explicit result storage or ABI roles even without a profile |
 | [StackArguments.ts](../src/analysis/StackArguments.ts) | Four-byte words, maximum six arguments | [ABI-4](#abi-4--stack-argument-vectors) now uses the ABI layout |
 
 ## 3. Target architecture
@@ -577,12 +577,20 @@ Report production line changes separately from tests and documentation.
     saved registers and return path for `malloc` and `calloc`.
 - [x] **RECOVER-3** Recover balanced temporary stack storage in
   `CRecompilePass` from effects. Reject unmatched or aliased accesses (§2).
-- [ ] **ABI-6** Migrate clients that omit the register profile to explicit
+- [x] **ABI-6** Migrate clients that omit the register profile to explicit
   result roles or call storage. Preserve nested call folding and retire the
   remaining default result spelling for those clients (§2).
 - [ ] **ABI-7** Replace the remaining `x0` gates for counted and
   CoreFoundation varargs. Test register and stack tails on the same
-  architecture and keep the reduction pattern in its adapter.
+  architecture. Include missing metadata and differing caller and callee
+  conventions. `passesVarargsInRegisters` currently recognizes only two
+  argument names. A negative answer cannot prove a stack tail.
+  - [ ] Use the callee's evidence in `completeCoreFoundationVarargs` before
+    dropping register arguments. Check stale register values and verify
+    each consumed spill in [callsite tests](../test/callsite-analyzer-test.ts).
+  - [ ] Keep the store mnemonic check with the ARM64 reduction pattern
+    in [CountedVarargs](../src/semantics/CountedVarargs.ts). Require
+    evidence of both the calling convention and the reduction.
 
 ### P2 · Dataflow and representation
 
@@ -688,6 +696,9 @@ Report production line changes separately from tests and documentation.
 - [ ] **LANG-2** Give language recovery explicit extension points. Extract
   Swift orchestration and runtime cleanup from generic stages and move
   Kotlin semantic recovery ahead of rendering (§§1, 7–8).
+  - [ ] Move the register and branch checks in `recoverSwiftEqualityThunk`
+    out of IRBuilder. Preserve the [witness and alias checks](../test/swift-equality-thunk-test.ts)
+    and require evidence of a transparent transfer before forwarding.
 - [x] **LANG-3** Eliminate resolved local jumps before rendering. Keep the
   option loop in `/bin/ls` and test both structured output and explicit
   transfers (§7).
@@ -2445,3 +2456,30 @@ opaque packets and the first instruction after the group. The two
 plugins agreed on the live graph. Its recovered C passed 192 UBSan checks
 against the graph's two paths. Hardware legality of the alternative
 entry remains a decoder question.
+
+### ABI-6 · Require evidence for scalar result storage
+
+The [architecture model](../src/arch/ArchUtils.ts) used to pick `x0`
+when a profile was missing and accept five names as possible scalar
+results. This let an unrelated read consume a call and could hide an
+explicit callee convention naming `eax`. Use the resolved result roles
+for names, aliases and membership. A call can still supply its own
+storage. The conservative floating-point veto on void inference remains
+separate.
+
+The [nested calls](../test/prologue-filter-test.ts) now use the same
+profile as the other scalar call tests. The branch test supplies call
+storage and the cleanup test supplies its function convention. Check both
+missing profiles and profiles without result roles.
+
+Removing the guessed set exposed the opposite risk in
+[dead-code elimination](../src/passes/DeadCodeElimPass.ts). When a native
+return has no explicit operand or known result location, any definition
+could provide the result. Leave the function intact in that case. The
+[test](../test/dead-code-elim-test.ts) checks that specifying the result
+keeps its producer and allows an unrelated `x0` write to disappear.
+
+The final build passed 259 unit files, 233 integration cases with no
+skips, 60 round trips (336 rebuilt program runs) and the runtime suites.
+CFabric plugin and parity checks passed. Both KVX probes agreed across
+plugins and `/bin/ls` output was unchanged from `8d3e59e`.

@@ -1010,6 +1010,11 @@ const multiReturnArch = ArchModel.fromRegisterProfile({
     { name: "w0", size: 32, offset: 0, parent: "x0" },
     { name: "x1", size: 64, offset: 64, aliases: ["w1"] },
     { name: "w1", size: 32, offset: 64, parent: "x1" },
+    ...["x8", "x9", "x20", "x21"].map((name, i) => ({
+      name,
+      size: 64,
+      offset: 128 + i * 64,
+    })),
   ],
 });
 const floatingReturnArch = ArchModel.fromRegisterProfile({
@@ -1033,26 +1038,28 @@ const floatingFilter = new PrologueEpilogueFilter(floatingReturnArch);
       offset: i * 64,
     })),
   });
-  const filter = new PrologueEpilogueFilter(noResult);
-  for (const storage of [undefined, "value"]) {
-    const call = new CallExpr([0, 4], "produce", []);
-    call.returnStorage = storage;
-    const read = new VarRefExpr([4, 8], storage ?? "x0");
-    const copy = new AssignmentNode(
-      [4, 8],
-      new VarRefExpr([4, 8], "saved"),
-      read,
-    );
-    const stmts = [new ExprStmtNode([0, 4], call), copy];
-    filter.foldCallResultsIntoAssignments(stmts);
-    assert(
-      storage
-        ? "explicit call storage overrides an absent result bank"
-        : "a register named x0 is no evidence of a result slot",
-      storage
-        ? stmts.length === 1 && copy.value === call
-        : stmts.length === 2 && copy.value === read,
-    );
+  for (const arch of [noResult, new ArchModel()]) {
+    const filter = new PrologueEpilogueFilter(arch);
+    for (const storage of [undefined, "value"]) {
+      const call = new CallExpr([0, 4], "produce", []);
+      call.returnStorage = storage;
+      const read = new VarRefExpr([4, 8], storage ?? "x0");
+      const copy = new AssignmentNode(
+        [4, 8],
+        new VarRefExpr([4, 8], "saved"),
+        read,
+      );
+      const stmts = [new ExprStmtNode([0, 4], call), copy];
+      filter.foldCallResultsIntoAssignments(stmts);
+      assert(
+        storage
+          ? "explicit call storage overrides an absent result bank"
+          : "a register named x0 is no evidence of a result slot",
+        storage
+          ? stmts.length === 1 && copy.value === call
+          : stmts.length === 2 && copy.value === read,
+      );
+    }
   }
 }
 const primaryCall = new CallExpr([0, 4], "scalar_result", []);
@@ -1070,9 +1077,8 @@ const primaryStatements = [
   ),
   primaryConsumer,
 ];
-new PrologueEpilogueFilter(multiReturnArch).foldCallResultsIntoAssignments(
-  primaryStatements,
-);
+const resultFilter = new PrologueEpilogueFilter(multiReturnArch);
+resultFilter.foldCallResultsIntoAssignments(primaryStatements);
 assert(
   "secondary return-slot writes do not clobber a scalar R0 result",
   primaryStatements.length === 2 && primaryConsumer.value === primaryCall,
@@ -1602,7 +1608,7 @@ assert(
     new VarRefExpr([0, 0], "source"),
     thenBlock,
   );
-  filter.foldCallResultsIntoAssignments([nested]);
+  resultFilter.foldCallResultsIntoAssignments([nested]);
   assert(
     "folds a call result into an assignment inside an if block",
     thenBlock.statements.length === 9 && resultAssignment.value === typedCall,
@@ -1630,7 +1636,7 @@ assert(
     ),
     finalAssignment,
   ];
-  filter.foldCallResultsIntoAssignments(statements);
+  resultFilter.foldCallResultsIntoAssignments(statements);
   assert(
     "does not fold through an overwritten call-result alias",
     statements.length === 3 && statements[0] instanceof AssignmentNode &&
@@ -1666,7 +1672,7 @@ assert(
     first,
     second,
   ];
-  filter.foldCallResultsIntoAssignments(statements);
+  resultFilter.foldCallResultsIntoAssignments(statements);
   assert(
     "anchors a multiply-consumed call result at its alias definition",
     statements.length === 3 && alias.value === call &&
@@ -1679,11 +1685,11 @@ assert(
   const declaration = new VariableDeclNode(
     [0xd4, 0xd8],
     "result",
-    TypeInfo.integer(64) as any,
+    TypeInfo.integer(64),
     new VarRefExpr([0, 0], "x0"),
   );
   const statements = [new ExprStmtNode([0xd0, 0xd4], call), declaration];
-  filter.foldCallResultsIntoAssignments(statements);
+  resultFilter.foldCallResultsIntoAssignments(statements);
   assert(
     "folds a call result consumed by a variable declaration",
     statements.length === 1 && declaration.initializer === call,
@@ -1703,7 +1709,7 @@ assert(
     new VarRefExpr([0, 0], "x0"),
   );
   const statements = [new ExprStmtNode([0xf0, 0xf4], voidCall), consumer];
-  filter.foldCallResultsIntoAssignments(statements);
+  resultFilter.foldCallResultsIntoAssignments(statements);
   assert(
     "does not invent a value for a void-returning call",
     statements.length === 2 && consumer.value instanceof VarRefExpr,
@@ -1715,13 +1721,13 @@ assert(
   const first = new VariableDeclNode(
     [0x104, 0x108],
     "first",
-    TypeInfo.integer(64) as any,
+    TypeInfo.integer(64),
     new VarRefExpr([0, 0], "x0"),
   );
   const second = new VariableDeclNode(
     [0x108, 0x10c],
     "second",
-    TypeInfo.integer(64) as any,
+    TypeInfo.integer(64),
     new VarRefExpr([0, 0], "x0"),
   );
   const statements: AstNode[] = [
@@ -1729,7 +1735,7 @@ assert(
     first,
     second,
   ];
-  filter.foldCallResultsIntoAssignments(statements);
+  resultFilter.foldCallResultsIntoAssignments(statements);
   assert(
     "anchors a multiply-consumed declaration result in the return register",
     statements.length === 3 && statements[0] instanceof AssignmentNode &&
@@ -1753,7 +1759,7 @@ assert(
     new VarRefExpr([0, 0], "x0"),
   );
   const statements = [new ExprStmtNode([0x110, 0x114], voidCall), consumer];
-  filter.foldCallResultsIntoAssignments(statements);
+  resultFilter.foldCallResultsIntoAssignments(statements);
   assert(
     "does not invent a value for a Swift Void call",
     statements.length === 2 && statements[0] instanceof ExprStmtNode &&
@@ -1774,7 +1780,7 @@ assert(
     ),
   );
   const statements = [new ExprStmtNode([0x120, 0x124], call), sum];
-  filter.foldCallResultsIntoAssignments(statements);
+  resultFilter.foldCallResultsIntoAssignments(statements);
   assert(
     "does not duplicate a call used twice by one expression",
     statements.length === 2 && statements[0] instanceof AssignmentNode &&
@@ -1799,8 +1805,8 @@ assert(
     new ExprStmtNode([0x130, 0x134], call),
     returned,
   ];
-  filter.foldReturnRegisterUses(statements);
-  filter.removeCallsConsumedByReturn(statements);
+  resultFilter.foldReturnRegisterUses(statements);
+  resultFilter.removeCallsConsumedByReturn(statements);
   assert(
     "does not duplicate a call used twice by a return expression",
     statements.length === 2 && statements[0] instanceof AssignmentNode &&
@@ -1839,7 +1845,7 @@ assert(
     nextCall,
     use,
   ];
-  filter.foldCallResultsIntoAssignments(statements);
+  resultFilter.foldCallResultsIntoAssignments(statements);
   const anchored = statements[0] as AssignmentNode;
   assert(
     "anchors a deferred call result before the next call boundary",
@@ -1877,7 +1883,7 @@ assert(
     tableReload,
     conditional,
   ];
-  filter.foldCallResultsIntoAssignments(statements);
+  resultFilter.foldCallResultsIntoAssignments(statements);
   const anchored = statements[0] as AssignmentNode;
   assert(
     "anchors a call whose result is read inside following control flow",
@@ -1923,7 +1929,7 @@ assert(
     copyX9,
     conditional,
   ];
-  filter.foldCallResultsIntoAssignments(statements);
+  resultFilter.foldCallResultsIntoAssignments(statements);
   const anchored = statements[0] as AssignmentNode;
   assert(
     "keeps multiple aliases feeding a following control region",
@@ -1948,9 +1954,7 @@ assert(
     overwrite,
     returned,
   ];
-  new PrologueEpilogueFilter(multiReturnArch).foldReturnRegisterUses(
-    statements,
-  );
+  resultFilter.foldReturnRegisterUses(statements);
   assert(
     "does not fold a call across a primary return-register definition",
     statements.length === 3 && statements[1] === overwrite &&
@@ -1975,9 +1979,8 @@ assert(
       thenBlock,
     ),
   ];
-  const nestedFilter = new PrologueEpilogueFilter(multiReturnArch);
-  nestedFilter.foldReturnRegisterUses(statements);
-  nestedFilter.removeCallsConsumedByReturn(statements);
+  resultFilter.foldReturnRegisterUses(statements);
+  resultFilter.removeCallsConsumedByReturn(statements);
   assert(
     "folds and removes a call consumed by a return in a nested block",
     thenBlock.statements.length === 1 && thenBlock.statements[0] === returned &&
@@ -2791,8 +2794,8 @@ const flag = (name: string, v: number) =>
   const other = new BlockNode(r, [check(lookup(0x900))]);
   const branch = new IfNode(r, new VarRefExpr(r, "flag"), body, other);
   const statements: AstNode[] = [branch];
-  filter.removeCallsConsumedByLaterExpressions(statements);
-  filter.materializeStandaloneCallResults(statements);
+  resultFilter.removeCallsConsumedByLaterExpressions(statements);
+  resultFilter.materializeStandaloneCallResults(statements);
   assert(
     "each lookup stays inside its branch and runs once",
     statements.length === 1 &&
@@ -2822,16 +2825,12 @@ const flag = (name: string, v: number) =>
     new BlockNode(r, []),
   );
   const conditional: AstNode[] = [guarded, loop];
-  filter.materializeStandaloneCallResults(conditional);
+  resultFilter.materializeStandaloneCallResults(conditional);
   assert(
     "a lazy or repeated lookup never becomes an unconditional declaration",
     conditional.length === 2 && guarded.toString().includes("getenv(") &&
       loop.toString().includes("getenv("),
   );
-  const arch = ArchModel.fromRegisterProfile({
-    alias_info: [{ role_str: "R0", reg: "x0" }],
-    reg_info: [{ name: "x0", size: 64, offset: 0, type_str: "gpr" }],
-  });
   const guardedLoad: AstNode[] = [
     new ExprStmtNode(r, lookup()),
     check(lookup()),
@@ -2841,9 +2840,7 @@ const flag = (name: string, v: number) =>
       new MemExpr(r, new VarRefExpr(r, "x0")),
     ),
   ];
-  new PrologueEpilogueFilter(arch).removeCallsConsumedByLaterExpressions(
-    guardedLoad,
-  );
+  resultFilter.removeCallsConsumedByLaterExpressions(guardedLoad);
   assert(
     "the load following a null check still has a pointer definition",
     guardedLoad[0] instanceof AssignmentNode &&

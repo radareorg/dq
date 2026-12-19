@@ -460,9 +460,9 @@ const cbnzPc = new IRInstruction(
     new ConstantExpression(new IRConstant(0x1300, 64)),
   ),
 );
-(cbnzPc as any).condCode = "cbnz";
-(cbnzPc as any).jump = 0x1300;
-(cbnzPc as any).fail = 0x1010;
+cbnzPc.condCode = "cbnz";
+cbnzPc.jump = 0x1300;
+cbnzPc.fail = 0x1010;
 
 const cbnzExprMapper = new ExprMapper({
   currentInsts: [cbnzPc],
@@ -481,9 +481,8 @@ assert(
     mappedCbnz.condition.toString() === "(w0 != 0)",
 );
 
-const isattyCall = new IRInstruction(0x2000, 0x2004, IROpcode.Call, [
-  { toString: () => "isatty" } as any,
-]);
+const isattyCall = new IRInstruction(0x2000, 0x2004, IROpcode.Call);
+isattyCall.callTarget = "isatty";
 const isattyBranch = new IRInstruction(
   0x2004,
   0x2008,
@@ -494,9 +493,9 @@ const isattyBranch = new IRInstruction(
     new ConstantExpression(new IRConstant(0x2100, 64)),
   ),
 );
-(isattyBranch as any).condCode = "cbnz";
-(isattyBranch as any).jump = 0x2100;
-(isattyBranch as any).fail = 0x2008;
+isattyBranch.condCode = "cbnz";
+isattyBranch.jump = 0x2100;
+isattyBranch.fail = 0x2008;
 
 const isattyExprMapper = new ExprMapper({
   currentInsts: [isattyCall, isattyBranch],
@@ -512,6 +511,7 @@ const isattyMapper = new InstructionMapper({
     {
       addr: isattyCall.addr,
       target: "isatty",
+      returnStorage: "w0",
       args: [new ConstExpr([0, 0], 1)],
       confidence: "high",
       provenance: ["reaching-def-register"],
@@ -557,6 +557,7 @@ function conditionWithPrefix(
     callSiteFacts: new Map([[isattyCall.addr, {
       addr: isattyCall.addr,
       target: "isatty",
+      returnStorage: "w0",
       args: [new ConstExpr([0, 0], 1)],
       confidence: "high",
       provenance: ["signature"],

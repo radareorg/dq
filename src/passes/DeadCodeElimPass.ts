@@ -95,6 +95,12 @@ export class DeadCodeElimPass implements OptimizationPass {
           fn.returnType?.name !== "void" &&
           !fn.callsPreserveRegisters && !fn.javascriptVm
         ) {
+          // Without a result location any register definition could
+          // supply this implicit return. No instructions have been removed yet.
+          if (
+            !inst.operands.length && !fn.returnRegister &&
+            !this.arch.returnStorageForType(fn.returnType)
+          ) return;
           for (const name of this.arch.returnRegisterAliases()) {
             this.addUse(name, useCount);
           }

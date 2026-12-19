@@ -84,7 +84,6 @@ export function canonicalFrameBase(base: string): string {
 // static knowledge like the other no-profile fallbacks.
 const ZERO_REGS = new Set(["wzr", "xzr", "zero", "$zero"]);
 
-const LEGACY_PRIMARY_RESULT = "x0";
 // Some profiles omit F0. These possible results can veto void inference.
 const LEGACY_FP_RESULTS = [
   "b0",
@@ -98,13 +97,6 @@ const LEGACY_FP_RESULTS = [
   "zmm0",
   "st0",
 ];
-const LEGACY_RESULTS = new Set([
-  LEGACY_PRIMARY_RESULT,
-  "w0",
-  "r0",
-  "eax",
-  "rax",
-]);
 const X86_WIDTH_ALIASES = new Map<string, string>([
   ["rdi", "edi"],
   ["rsi", "esi"],
@@ -622,10 +614,6 @@ export class ArchModel {
   }
 
   returnRegisterAliases(): string[] {
-    if (this.roles.results.size === 0) {
-      if (this.profile.known) return [];
-      return [...LEGACY_RESULTS];
-    }
     const out = new Set<string>();
     for (const reg of this.roles.results.values()) {
       for (const alias of this.aliasesOf(reg)) out.add(alias);
@@ -659,15 +647,12 @@ export class ArchModel {
 
   /** Aliases of the scalar/first return register (`R0`). */
   primaryReturnRegisterAliases(): string[] {
-    const primary = this.roles.results.get(0);
-    if (primary) return [...this.aliasesOf(primary)];
-    return this.profile.known ? [] : this.returnRegisterAliases();
+    const primary = this.primaryReturnRegisterName();
+    return primary ? [...this.aliasesOf(primary)] : [];
   }
 
   primaryReturnRegisterName(): string | undefined {
-    // Keep the legacy default only for clients without a register profile.
-    return this.roles.results.get(0) ??
-      (this.profile.known ? undefined : LEGACY_PRIMARY_RESULT);
+    return this.roles.results.get(0);
   }
 
   /**
@@ -721,18 +706,11 @@ export class ArchModel {
   }
 
   isPrimaryReturnRegister(name: string | undefined): boolean {
-    if (!name) return false;
-    const primary = this.roles.results.get(0);
-    return primary
-      ? this.sameRegister(primary, name)
-      : !this.profile.known && isReturnReg(name);
+    return this.sameRegister(this.primaryReturnRegisterName(), name);
   }
 
   isReturnRegister(name: string | undefined): boolean {
     if (!name) return false;
-    if (this.roles.results.size === 0) {
-      return !this.profile.known && isReturnReg(name);
-    }
     for (const reg of this.roles.results.values()) {
       if (this.sameRegister(reg, name)) return true;
     }
@@ -857,9 +835,4 @@ export function isProgramCounterReg(name: string | undefined): boolean {
   if (!name) return false;
   const pc = ["pc", "rip", "eip"];
   return pc.includes(name);
-}
-
-export function isReturnReg(name: string | undefined): boolean {
-  if (!name) return false;
-  return LEGACY_RESULTS.has(name);
 }

@@ -8,6 +8,25 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
+{
+  const arch = new ArchModel();
+  assert(
+    "without a result role the model cannot name or alias scalar storage",
+    arch.returnStorageForType("int") === undefined &&
+      arch.primaryReturnRegisterAliases().length === 0 &&
+      arch.returnRegisterAliases().length === 0 &&
+      !arch.isPrimaryReturnRegister("x0") && !arch.isReturnRegister("rax"),
+  );
+  const cc = { args: [], ret: "eax" };
+  const local = arch.forFunction(cc);
+  assert(
+    "a convention supplies the missing result for a function or its callee",
+    local.primaryReturnRegisterName() === cc.ret &&
+      local.isPrimaryReturnRegister("eax") && !local.isReturnRegister("x0") &&
+      arch.callStorage(cc, false, false)?.returnRegister === cc.ret,
+  );
+}
+
 const overlappingViews = ArchModel.fromRegisterProfile({
   reg_info: [
     { name: "rax", size: 64, offset: 640, type_str: "gpr" },
