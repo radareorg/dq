@@ -2,6 +2,7 @@ import { registerDefinitionBefore } from "../src/analysis/RegisterInputs.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignExpression,
+  ConditionalEffectExpression,
   ConstantExpression,
   IRConstant,
   IRInstruction,
@@ -16,7 +17,10 @@ const arch = ArchModel.fromRegisterProfile({
     size: 8,
     offset: 8,
   }, { name: "top", size: 64, offset: 64 }],
-  alias_info: [{ role_str: "SP", reg: "top" }],
+  alias_info: [{ role_str: "PC", reg: "cursor" }, {
+    role_str: "SP",
+    reg: "top",
+  }],
 });
 const write = (reg: string, value: number) =>
   new AssignExpression(
@@ -45,6 +49,18 @@ second.opcode = IROpcode.CJmp;
 if (scan() !== null || scan({ fallthrough: true })?.idx !== 0) {
   throw Error("conditional fallthrough must be explicit");
 }
+const guard = new ConditionalEffectExpression(write("wide", 0).src, [
+  write("cursor", 100),
+]);
+second.expr = guard;
+if (scan() !== null || scan({ fallthrough: true })?.idx !== 0) {
+  throw Error("lifted PC guard blocked fallthrough");
+}
+guard.whenFalse.push(write("byte", 9));
+if (scan({ fallthrough: true }) !== null) {
+  throw Error("guarded data write leaked an earlier value");
+}
+second.expr = undefined;
 second.endAddr = 10;
 if (scan({ fallthrough: true }) !== null) {
   throw Error("fallthrough cannot skip a gap");

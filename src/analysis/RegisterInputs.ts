@@ -208,7 +208,19 @@ export function registerDefinitionBefore(
     const effects = instructionExprs(inst);
     for (let i = effects.length - 1; i >= 0; i--) {
       const e = effects[i];
-      if (e instanceof ConditionalEffectExpression) return null;
+      if (e instanceof ConditionalEffectExpression) {
+        // A lifted guard writes the PC on its taken edge. It cannot
+        // change a data register on the verified fallthrough edge.
+        if (
+          inst.opcode === IROpcode.CJmp && !arch.isProgramCounter(name) &&
+          [...e.whenTrue, ...e.whenFalse].every((effect) =>
+            effect instanceof AssignExpression &&
+            effect.dst instanceof RegisterExpression &&
+            arch.isProgramCounter(effect.dst.register.name)
+          )
+        ) continue;
+        return null;
+      }
       if (
         !(e instanceof AssignExpression) ||
         !(e.dst instanceof RegisterExpression)

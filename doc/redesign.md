@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — Check JNI integration against the baseline. Then extract the Swift thunk proof.
+**Next up** — LANG-2. Move equality thunk recovery behind Swift semantics.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -545,6 +545,7 @@ Report production line changes separately from tests and documentation.
 - [ ] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
+  - [x] **VALUE-2d** Distinguish a guarded program counter write from a conditional data write.
   - [x] **VALUE-2c** Resolve SwiftUI state bytes at the store, before later register writes.
   - [x] **VALUE-2b** Share the nearest register definition for calls,
     JNI, stored arguments and expression constants.
@@ -2808,3 +2809,12 @@ with address, spelling and inputs. Known operators use the AST enums.
 ExprMapper now uses the typed client for flags, pointers and DEX strings
 and has no explicit `any`. Operator, global address, M68k and Dalvik
 tests pass with the build.
+
+### VALUE-2d · Keep data definitions through a lifted guard
+
+Compared the JNI_OnLoad fixture at c6e94b2 and 02720b8. The shared
+definition query lost FindClass by treating the taken edge's program
+counter write as a possible data write. Permit only PC writes on an
+explicitly verified fallthrough. A data write or gap still stops the
+query. Both focused JNI tests, register-definition and the real jni-onload
+fixture pass. This was the sole failing integration case out of 233.
