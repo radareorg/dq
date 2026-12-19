@@ -1,3 +1,4 @@
+import { GlobalConfig } from "../src/utils/Config.ts";
 import { Decompiler } from "../src/engine/Decompiler.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
@@ -170,4 +171,23 @@ assert(
   !missingSignatures.some((command) =>
     /^(?:aa\w*|aft|afva|avrr)(?:\s|$)/.test(command)
   ),
+);
+
+GlobalConfig.set("analysis.reachingdefs", true);
+GlobalConfig.set("trycatch", true);
+const before = [...engine.decompileMany([0x2000, 0x1000], {
+  ir: () => {
+    GlobalConfig.set("analysis.reachingdefs", false);
+    GlobalConfig.set("trycatch", false);
+  },
+})];
+assert(
+  "hooks cannot change analysis halfway through a selection",
+  before.length === 2 && before.every((result) => result.snapshots.size > 0),
+);
+commands.length = 0;
+const after = engine.decompileAt(0x2000);
+assert(
+  "a fresh invocation observes new analysis and host options",
+  after.snapshots.size === 0 && !commands.includes("iwj"),
 );

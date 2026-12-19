@@ -91,8 +91,8 @@ export function normalizeLanguage(language: string): string {
 /** Select once per function, including when a script changes pdqe.gotos. */
 export function gotoStrategy(
   language: string,
+  gotos = GlobalConfig.getString("gotos"),
 ): "scoped" | "portable" | undefined {
-  const gotos = GlobalConfig.getString("gotos");
   if (gotos === "true") return;
   const lang = normalizeLanguage(language);
   if (["swift", "javascript", "java", "dart", "rust"].includes(lang)) {

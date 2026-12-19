@@ -72,7 +72,7 @@ import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 
 import { Logger } from "../utils/Logger.ts";
-import { GlobalConfig } from "../utils/Config.ts";
+import { type AnalysisOptions, analysisOptions } from "../utils/Config.ts";
 import { foldStackProtector } from "../structurer/StackProtector.ts";
 import {
   nameInputBuffers,
@@ -118,6 +118,7 @@ export interface MultiRegisterReturnSemantics {
 }
 
 export interface StructurerOptions {
+  analysis?: AnalysisOptions;
   multiRegisterReturn?: MultiRegisterReturnSemantics;
   sourceLanguage?: string;
   structureJumps?: boolean;
@@ -139,6 +140,7 @@ export class Structurer {
   private exprMapper!: ExprMapper;
   private instMapper!: InstructionMapper;
 
+  private settings!: AnalysisOptions;
   private activeArch?: ArchModel;
   private log = new Logger("Structurer");
   // flattened instruction list for the function being processed
@@ -170,6 +172,7 @@ export class Structurer {
       arch,
     });
     this.instMapper = new InstructionMapper({
+      options: this.settings,
       r2,
       currentInsts: this.currentInsts,
       exprMapper: this.exprMapper,
@@ -219,9 +222,10 @@ export class Structurer {
     arch = functionArchitecture(irf, this.r2),
     { stackRecovered = false } = {},
   ): FunctionNode {
+    this.settings = this.options.analysis ??
+      analysisOptions(this.options.sourceLanguage);
     this.beginFunction(arch);
-    const outputLanguage = (this.options.sourceLanguage ||
-      GlobalConfig.getString("lang") || "C").toLowerCase();
+    const outputLanguage = this.settings.language;
     if (!stackRecovered) {
       if (outputLanguage === "csharp" || outputLanguage === "cs") {
         new CilStackRecovery(this.r2).apply(irf);
@@ -229,13 +233,12 @@ export class Structurer {
         CilStackRecovery.clear(irf);
       }
     }
-    const recompile =
-      outputLanguage === "c" && GlobalConfig.getBoolean("recompile")
-        ? new CRecompilePass(
-          this.arch,
-          this.callArgRecovery.retainedStackEffects,
-        )
-        : undefined;
+    const recompile = outputLanguage === "c" && this.settings.recompile
+      ? new CRecompilePass(
+        this.arch,
+        this.callArgRecovery.retainedStackEffects,
+      )
+      : undefined;
     this.callArgRecovery.recompile = recompile;
     try {
       return this.buildFunction(irf, outputLanguage, argSnapshots, loops);
@@ -489,7 +492,8 @@ export class Structurer {
       this.instMapper,
     );
     const callSiteFacts = new CallRecoveryPass().analyze({
-      sourceLanguage: this.options.sourceLanguage,
+      sourceLanguage: this.settings.language,
+      callables: this.settings.callables,
       r2: this.r2,
       currentInsts: this.currentInsts,
       localVarMap: this.localVarMap,
@@ -539,7 +543,7 @@ export class Structurer {
             [...b.successors].some((s) => s.addr < b.addr)
           ));
     const regionBlocks = regionSwitches || (needsRegions &&
-        GlobalConfig.getBoolean("analysis.loops") !== false &&
+        this.settings.loops &&
         !ternaryConsumedAddrs.size && !functionFacts.switches.length)
       ? new Map<IRBasicBlock, AstNode[]>()
       : undefined;
@@ -698,7 +702,7 @@ export class Structurer {
     }
     if (recompile) fnNode.body.statements.unshift(...recompile.declarations);
     const cPlusPlusExceptions = /^(?:cpp|c\+\+|cxx)$/i.test(
-      this.options.sourceLanguage || "",
+      this.settings.language,
     );
     const dalvikExceptions = irf.callsPreserveRegisters === true &&
       irf.exceptionHandlers.length > 0;
@@ -823,7 +827,7 @@ export class Structurer {
     );
     this.trace("removeUnpairedSlotRestores", filtered);
     const simplifyNative = native && !customFrame &&
-      GlobalConfig.getBoolean("deadcode") !== false;
+      this.settings.deadCode;
     if (simplifyNative) {
       recoverStandardStreams(filtered, arch, this.currentInstructionBlocks);
     }
@@ -929,18 +933,18 @@ export class Structurer {
     }
     const gotoInlineLimit = Math.max(
       0,
-      Math.floor(GlobalConfig.getNumber("inline.gotos") ?? 5),
+      Math.floor(this.settings.inlineGotos),
     );
     // One source-level Hermes expression commonly spans many bytecode
     // register assignments. Its terminal tails therefore need a larger
     // default budget, while an explicit user limit (especially 0) remains
     // authoritative.
     const effectiveGotoInlineLimit = irf.javascriptVm === "hermes" &&
-        !GlobalConfig.isExplicit("inline.gotos")
+        !this.settings.explicitInlineGotos
       ? 16
       : gotoInlineLimit;
     if (
-      !irf.observableRegisters && GlobalConfig.getBoolean("deadcode") !== false
+      !irf.observableRegisters && this.settings.deadCode
     ) {
       this.prologueFilter.dropInstrumentationCounters(reduced);
     }
@@ -1002,7 +1006,7 @@ export class Structurer {
     // spills, dead constant loads) that survived structuring. On by
     // default; disable with pdqe.deadcode=false to see raw statements.
     if (
-      !irf.observableRegisters && GlobalConfig.getBoolean("deadcode") !== false
+      !irf.observableRegisters && this.settings.deadCode
     ) {
       this.prologueFilter.removeLinkRegisterSaves(reduced);
       if (
@@ -1131,7 +1135,7 @@ export class Structurer {
     }
     // Runtime noise is a display choice. Keep the calls through all CFG,
     // branch, loop and return recovery, including calls inside guarded arms.
-    if (GlobalConfig.getBoolean("elide.arc") !== false) {
+    if (this.settings.elideArc) {
       this.prologueFilter.removeRuntimeNoiseCalls(reduced);
     }
     fnNode.body.statements = reduced;
@@ -1443,9 +1447,7 @@ export class Structurer {
       currentFunctionParams,
       selfClassFields,
       localVarFacts: irf.localVarFacts,
-      stackSnapshots: this.options.sourceLanguage === "c"
-        ? argSnapshots
-        : undefined,
+      stackSnapshots: this.settings.language === "c" ? argSnapshots : undefined,
     });
     this.instMapper.updateContext({
       currentInsts: this.currentInsts,

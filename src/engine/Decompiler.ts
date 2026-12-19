@@ -48,7 +48,11 @@ import { recoverDartRuntime } from "../semantics/DartRuntime.ts";
 import { recoverIl2CppRuntime } from "../semantics/Il2CppRuntime.ts";
 import { recoverHermesForIn } from "../semantics/Hermes.ts";
 import { Logger } from "../utils/Logger.ts";
-import { GlobalConfig } from "../utils/Config.ts";
+import {
+  type AnalysisOptions,
+  analysisOptions,
+  GlobalConfig,
+} from "../utils/Config.ts";
 import { ReachingDefsPass } from "../passes/ReachingDefsPass.ts";
 import { LoopRecoveryPass } from "../passes/LoopRecoveryPass.ts";
 import { ConstPropPass } from "../passes/ConstPropPass.ts";
@@ -138,19 +142,20 @@ export function decompileFunction(
   lang = (GlobalConfig.getString("lang") || "C").toLowerCase(),
   hooks?: PipelineHooks,
 ): Decompilation {
-  r2Client.beginInvocation?.();
-  return transformFunction(irFn, r2Client, lang, hooks);
+  const options = analysisOptions(normalizeLanguage(lang));
+  r2Client.beginInvocation?.(options);
+  return transformFunction(irFn, r2Client, options, hooks);
 }
 
 /** The selection engine has already established this invocation's freshness. */
 function transformFunction(
   irFn: IRFunction,
   r2Client: Radare2Client,
-  lang: string,
+  options: AnalysisOptions,
   hooks?: PipelineHooks,
   expandCalls = true,
 ): Decompilation {
-  lang = normalizeLanguage(lang);
+  const lang = options.language;
   log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
   CilStackRecovery.clear(irFn);
   if (hooks?.ir) {
@@ -162,7 +167,7 @@ function transformFunction(
   }
 
   const arch = functionArchitecture(irFn, r2Client);
-  for (const name of GlobalConfig.getList("passes")) {
+  for (const name of options.passes) {
     const key = name.toLowerCase();
     const create = Object.prototype.hasOwnProperty.call(PASSES, key)
       ? PASSES[key]
@@ -181,7 +186,7 @@ function transformFunction(
   // Conditionally run analysis passes based on config
   if (lang === "go") recoverGoValues(irFn, r2Client, arch);
   let snapshots = new Map<number, Snapshot>();
-  if (GlobalConfig.getBoolean("analysis.reachingdefs") !== false) {
+  if (options.reachingDefs) {
     snapshots = new ReachingDefsPass(arch).analyze(
       irFn,
     );
@@ -205,7 +210,7 @@ function transformFunction(
     new CilStackRecovery(r2Client).apply(irFn);
   }
   let loops: LoopInfo[] = [];
-  if (GlobalConfig.getBoolean("analysis.loops") !== false) {
+  if (options.loops) {
     loops = new LoopRecoveryPass(arch).analyze(irFn);
   } else {
     log.debug("Skipping LoopRecovery analysis");
@@ -215,7 +220,7 @@ function transformFunction(
   // A syscall's ESIL trap operator counts as understood when syscall recovery
   // is on and the platform exposes a syscall-number register: the structurer
   // models it as an explicit call rather than losing the effect.
-  const syscallsHandled = GlobalConfig.getBoolean("syscalls") !== false &&
+  const syscallsHandled = options.syscalls &&
     !!r2Client.getSyscallNumberRegister?.();
   const unlifted = new Set<number>();
   const pendingErrors = new Set<number>();
@@ -246,8 +251,9 @@ function transformFunction(
       unlifted.add(inst.addr);
     }
   }
-  const jumps = gotoStrategy(lang);
+  const jumps = gotoStrategy(lang, options.gotos);
   const structurer = new Structurer(r2Client, {
+    analysis: options,
     sourceLanguage: lang,
     structureJumps: !!jumps,
     ...(lang === "swift"
@@ -321,7 +327,7 @@ function transformFunction(
   const collections = swiftArm64 &&
     recoverSwiftCollections(astFn, irFn, r2Client);
   const diagnostics = [...irFn.diagnostics];
-  if (GlobalConfig.getBoolean("deadcode") !== false) {
+  if (options.deadCode) {
     eliminateUnusedPureCalls(astFn);
   }
   const context = {
@@ -386,7 +392,7 @@ function transformFunction(
   if (lang === "c") recoverCheckedCallResults(astFn, irFn, arch);
   if (
     lang === "c" && !unlifted.size &&
-    GlobalConfig.getBoolean("deadcode") !== false
+    options.deadCode
   ) {
     simplifyIntegerLocals(astFn, (name) => structurer.isRegister(name));
     recoverByteSwapLoops(astFn, irFn, arch);
@@ -498,8 +504,8 @@ function transformFunction(
   }
   let valaBindings: ValaBindings | undefined;
   if (lang === "vala") {
-    const path = GlobalConfig.getString("vala.gir");
-    const vapi = GlobalConfig.getString("vala.vapi");
+    const path = options.gir;
+    const vapi = options.vapi;
     if (path && vapi) {
       if (safeValaGirPath(path) && safeValaVapiPath(vapi)) {
         valaBindings = valaBindingsFromGir(
@@ -512,7 +518,7 @@ function transformFunction(
     }
     recoverValaSemantics(astFn, valaBindings, pointerBits);
   }
-  if (expandCalls && GlobalConfig.getBoolean("inline") === true) {
+  if (expandCalls && options.inline) {
     const bodies = new Map<number, InlineBody | undefined>();
     new CallInlining(
       (address) => {
@@ -532,7 +538,7 @@ function transformFunction(
               const result = transformFunction(
                 ir,
                 r2Client,
-                lang,
+                options,
                 undefined,
                 false,
               );
@@ -657,13 +663,14 @@ export class Decompiler {
     addresses?: readonly number[],
     hooks?: PipelineHooks,
   ): IterableIterator<Decompilation> {
-    this.client.beginInvocation?.();
+    const options = analysisOptions(normalizeLanguage(this.language));
+    this.client.beginInvocation?.(options);
     for (
-      const ir of new IRBuilder(this.client, this.language).buildProgramIR(
+      const ir of new IRBuilder(this.client, options.language).buildProgramIR(
         addresses,
       )
     ) {
-      yield transformFunction(ir, this.client, this.language, hooks);
+      yield transformFunction(ir, this.client, options, hooks);
     }
   }
 }

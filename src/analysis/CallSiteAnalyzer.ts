@@ -104,6 +104,7 @@ import {
 
 export interface CallSiteAnalyzerContext {
   sourceLanguage?: string;
+  callables?: boolean;
   r2?: Radare2Interface;
   currentInsts: IRInstruction[];
   localVarMap: StackSlotNameMap;
@@ -202,7 +203,10 @@ export class CallSiteAnalyzer {
         consumedAddrs: recovered.consumedAddrs,
         returnStorage: arc ? undefined : inst.callStorage?.returnRegister,
       };
-      if (GlobalConfig.getBoolean("lift.callables") !== false) {
+      if (
+        this.ctx.callables ??
+          GlobalConfig.getBoolean("lift.callables") !== false
+      ) {
         const callableContext: CallableRecoveryContext = {
           ...this.ctx,
           arch: this.ctx.callArgRecovery.archModel(),
@@ -2004,7 +2008,9 @@ export class CallSiteAnalyzer {
       !(storeFromOperands(previous) || instructionExprs(previous).some(
         (e) => e instanceof AssignExpression && memoryReference(e.dst),
       )) ||
-      !/^(?:c|cpp|c\+\+|cxx)$/i.test(GlobalConfig.getString("lang") || "C") ||
+      !/^(?:c|cpp|c\+\+|cxx)$/i.test(
+        this.ctx.sourceLanguage || GlobalConfig.getString("lang") || "C",
+      ) ||
       !this.variadicOnStack(call)
     ) return;
     const info = r2.getFunctionAt?.(target);

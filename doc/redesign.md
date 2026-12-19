@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — CONFIG-1. Keep options stable from recovery through rendering.
+**Next up** — CONFIG-1b. Carry the same settings through renderer creation.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -713,6 +713,8 @@ Report production line changes separately from tests and documentation.
   switch `whereCondition` and `exhaustive` survive structured export (§8).
 - [ ] **CONFIG-1** Capture immutable options per invocation and pass relevant
   settings to each analysis. Test consecutive runs with different options (§8).
+  - [x] **CONFIG-1a** Freeze analysis and host options across hooks and selected functions.
+  - [ ] **CONFIG-1b** Keep renderer construction consistent with the invocation.
 
 ### P3 · Language recovery and rendering
 
@@ -2836,3 +2838,12 @@ cannot override a conflicting destination, store, clobber or unlifted
 effect. Keep the existing direct-edge fallback for hosts with no ESIL.
 Swift witnesses require positive proof and use the same PC-write check.
 Both thunk suites and the build pass.
+
+### CONFIG-1a · Capture analysis options before the first host read
+
+Selected and inlined functions use one frozen options record, including
+an immutable pass list. The structurer shares those values with call and
+instruction recovery. Host exceptions, hardware and Dart selection follow
+the invocation. A hook changes analysis options in the first function
+of a pair. The pair retains its snapshots and a later invocation picks
+up the changes. Seven focused tests and the build pass.

@@ -75,7 +75,7 @@ import { cmnThreshold } from "../semantics/ArmPredicates.ts";
 import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isVariadicParameter } from "../analysis/FunctionAttributes.ts";
-import { GlobalConfig } from "../utils/Config.ts";
+import { type AnalysisOptions, GlobalConfig } from "../utils/Config.ts";
 import { allocationSignature } from "../analysis/AllocationWrapper.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import {
@@ -141,6 +141,7 @@ import {
  * Context for instruction mapping
  */
 export interface InstructionMapperContext {
+  options?: Pick<AnalysisOptions, "callables" | "syscalls">;
   r2?: Radare2Interface;
   currentInsts: IRInstruction[];
   instructionBlocks?: ReadonlyMap<number, number>;
@@ -1176,7 +1177,8 @@ export class InstructionMapper {
       fact.returnValue = fact.rustCall;
       return fact.rustCall;
     }
-    const callable = GlobalConfig.getBoolean("lift.callables") !== false
+    const callable = (this.ctx.options?.callables ??
+        GlobalConfig.getBoolean("lift.callables") !== false)
       ? fact?.callable
       : undefined;
     const plain = !callable && !fact?.returnValue?.callee
@@ -1951,7 +1953,8 @@ export class InstructionMapper {
 
   /** Whether the instruction is an inline syscall/software interrupt. */
   private isSyscallInstruction(inst: IRInstruction): boolean {
-    return GlobalConfig.getBoolean("syscalls") !== false &&
+    return (this.ctx.options?.syscalls ??
+      GlobalConfig.getBoolean("syscalls") !== false) &&
       isInlineSyscall(inst, this.ctx.callArgRecovery.archModel());
   }
 

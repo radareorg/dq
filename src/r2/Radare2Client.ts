@@ -96,7 +96,11 @@ declare var r2: R2Pipe;
 // import * as r2pipe from "../r2pipe.ts";
 import { Logger } from "../utils/Logger.ts";
 import { rustScalarType, rustSymbolName } from "../semantics/RustTypes.ts";
-import { GlobalConfig } from "../utils/Config.ts";
+import {
+  type AnalysisOptions,
+  analysisOptions,
+  GlobalConfig,
+} from "../utils/Config.ts";
 import {
   isJNIExportName,
   jniNativeMethodPrototype,
@@ -302,11 +306,13 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Each public engine invocation refreshes metadata until revisions are available. */
-  beginInvocation(): void {
+  beginInvocation(options = analysisOptions()): void {
+    this.settings = options;
     this.context.beginInvocation();
     this.hardwareModel = undefined;
   }
 
+  private settings?: Pick<AnalysisOptions, "svd" | "tryCatch" | "language">;
   private hardwareModel?: {
     path: string;
     registers: Map<number, import("../semantics/Hardware.ts").HardwareRegister>;
@@ -316,7 +322,9 @@ export class Radare2Client implements Radare2Interface {
     addr: number,
     bits: number,
   ): import("../semantics/Hardware.ts").HardwareRegister | undefined {
-    const path = GlobalConfig.getString("hardware.svd");
+    const path = this.settings
+      ? this.settings.svd
+      : GlobalConfig.getString("hardware.svd");
     if (!path) return undefined;
     if (this.hardwareModel?.path !== path) {
       this.hardwareModel = {
@@ -1382,7 +1390,10 @@ export class Radare2Client implements Radare2Interface {
     // `trycatch=false` hides exception metadata from the whole pipeline: no
     // handler facts reach the IR, so no try/catch region is ever formed and
     // landing-pad code reads as plain control flow.
-    if (GlobalConfig.getBoolean("trycatch") === false) return [];
+    if (
+      !(this.settings?.tryCatch ??
+        GlobalConfig.getBoolean("trycatch") !== false)
+    ) return [];
     if (!this.cache.exceptionHandlers) {
       const raw = this.cmdJson("iwj");
       const handlers: ExceptionHandlerInfo[] = [];
@@ -3330,7 +3341,10 @@ export class Radare2Client implements Radare2Interface {
    * functions. Dart runtime semantics then apply whatever the output language.
    */
   isDartSnapshot(): boolean {
-    if ((GlobalConfig.getString("lang") || "").toLowerCase() === "dart") {
+    if (
+      (this.settings?.language ??
+        GlobalConfig.getString("lang")?.toLowerCase()) === "dart"
+    ) {
       return true;
     }
     this.getDartFunctionSignature(0);

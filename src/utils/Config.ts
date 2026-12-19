@@ -184,3 +184,29 @@ export class Config {
 }
 
 export const GlobalConfig = Config.instance;
+
+/** Capture once before host reads or hooks. Shared by selected and inlined functions. */
+export function analysisOptions(
+  language = GlobalConfig.getString("lang") || "C",
+) {
+  return Object.freeze({
+    language: language.toLowerCase(),
+    passes: Object.freeze(GlobalConfig.getList("passes")),
+    reachingDefs: GlobalConfig.getBoolean("analysis.reachingdefs") !== false,
+    loops: GlobalConfig.getBoolean("analysis.loops") !== false,
+    syscalls: GlobalConfig.getBoolean("syscalls") !== false,
+    deadCode: GlobalConfig.getBoolean("deadcode") !== false,
+    inline: GlobalConfig.getBoolean("inline") === true,
+    callables: GlobalConfig.getBoolean("lift.callables") !== false,
+    recompile: GlobalConfig.getBoolean("recompile") === true,
+    elideArc: GlobalConfig.getBoolean("elide.arc") !== false,
+    gotos: GlobalConfig.getString("gotos") ?? "auto",
+    inlineGotos: GlobalConfig.getNumber("inline.gotos") ?? 5,
+    explicitInlineGotos: GlobalConfig.isExplicit("inline.gotos"),
+    gir: GlobalConfig.getString("vala.gir"),
+    vapi: GlobalConfig.getString("vala.vapi"),
+    svd: GlobalConfig.getString("hardware.svd"),
+    tryCatch: GlobalConfig.getBoolean("trycatch") !== false,
+  });
+}
+export type AnalysisOptions = ReturnType<typeof analysisOptions>;
