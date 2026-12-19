@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — VALUE-2. Migrate the remaining single-register lookups.
+**Next up** — TYPES-1f. Use typed AST children for return cleanup.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -545,6 +545,7 @@ Report production line changes separately from tests and documentation.
 - [ ] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
+  - [x] **VALUE-2c** Resolve SwiftUI state bytes at the store, before later register writes.
   - [x] **VALUE-2b** Share the nearest register definition for calls,
     JNI, stored arguments and expression constants.
   - [x] **VALUE-2a** Replace the separate `push`/`pop` literal lookup in
@@ -2749,3 +2750,12 @@ reaching entry from a blocked read. Inspect all effects in reverse order
 and stop at partial overlaps. Only JNI requests contiguous fallthrough.
 A caller can allow verified preserved values or stop at a stack change.
 The build, direct query tests and the four consumer checks passed.
+
+### VALUE-2c · Sample the byte at the SwiftUI store
+
+Swift state recovery now uses the shared register definition at the store.
+A later overwrite no longer changes the recovered Bool. Require eight bits
+and stop at unrelated calls. The password check binary has a concrete type
+lookup between the store and setter, and reuses a preserved input at a
+second setter. The focused state test, build and password check pass.
+This also removes the last explicit `any` in Structurer.
