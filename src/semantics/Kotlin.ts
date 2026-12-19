@@ -225,7 +225,7 @@ function buildTypeTable(
       const write = variableWrite(stmt);
       if (!write?.value) continue;
       const { name: target, value } = write;
-      const javaType = (value as any).javaType;
+      const javaType = value.javaType;
       const info = (value as ExprNode).typeInfo as TypeInfo | undefined;
       const known = typeof javaType === "string"
         ? javaType
@@ -302,7 +302,7 @@ function foldConditionalAssignments(fn: FunctionNode): void {
       );
       conditional.typeInfo = (thenAssign.value as ExprNode).typeInfo ??
         (elseAssign.value as ExprNode).typeInfo;
-      (conditional as any).javaType = (thenAssign.value as any).javaType ??
+      conditional.javaType = (thenAssign.value as any).javaType ??
         (elseAssign.value as any).javaType;
       if (anyReturn) {
         list.splice(index, 2, new ReturnNode(node.addrRange, conditional));
@@ -358,7 +358,7 @@ function foldBooleanMaterialization(
     // `if (c) false else b` is `!c && b`; `if (c) true else b` is `c || b`;
     // `if (c) b else false` is `c && b`; `if (c) b else true` is `!c || b`.
     const isTruth = (node: ExprNode): boolean =>
-      (node as any).javaType === "boolean" ||
+      node.javaType === "boolean" ||
       (node.kind === AstKind.Binary &&
         isBooleanOperator((node as BinaryExpr).op));
     const range = conditional.addrRange;
@@ -565,14 +565,14 @@ function foldNullIdioms(fn: FunctionNode, typeOf: RegisterTypeTable): void {
     const present = test.negated ? conditional.whenFalse : conditional.whenTrue;
     const absent = test.negated ? conditional.whenTrue : conditional.whenFalse;
     const range = conditional.addrRange;
-    const presentType = (present as any).javaType ??
-      (present.typeInfo as any)?.name;
+    const presentType = present.javaType ??
+      present.typeInfo?.name;
     const absentIsNull = isNullConstant(absent) &&
       (isReferenceTypeName(presentType) || varName(present) === test.name);
     if (varName(present) === test.name) {
       const elvis = new CallExpr(range, "__elvis", [present, absent]);
       elvis.typeInfo = conditional.typeInfo;
-      (elvis as any).javaType = (conditional as any).javaType;
+      elvis.javaType = conditional.javaType;
       return elvis;
     }
     if (receiverName(present) === test.name) {
@@ -580,7 +580,7 @@ function foldNullIdioms(fn: FunctionNode, typeOf: RegisterTypeTable): void {
       if (absentIsNull) return present;
       const elvis = new CallExpr(range, "__elvis", [present, absent]);
       elvis.typeInfo = conditional.typeInfo;
-      (elvis as any).javaType = (conditional as any).javaType;
+      elvis.javaType = conditional.javaType;
       return elvis;
     }
     return expr;
@@ -606,7 +606,7 @@ function simplifyCompanions(fn: FunctionNode): void {
         access.typeInfo,
       );
       (singleton as any).staticOwner = (owner as any).staticOwner;
-      (singleton as any).javaType = (access as any).javaType;
+      singleton.javaType = access.javaType;
       (singleton as any).singleton = true;
       return singleton;
     }
@@ -760,8 +760,8 @@ function foldGuardReturn(fn: FunctionNode): void {
       whenFalse as ExprNode,
     );
     conditional.typeInfo = whenTrue.typeInfo ?? whenFalse.typeInfo;
-    (conditional as any).javaType = (whenTrue as any).javaType ??
-      (whenFalse as any).javaType;
+    conditional.javaType = whenTrue.javaType ??
+      whenFalse.javaType;
     list.splice(
       list.length - 2,
       2,
@@ -838,7 +838,7 @@ function simplifyTruthTests(fn: FunctionNode): void {
     if (isZeroOrOne(binary.right) !== 0) return expr;
     const left = binary.left as ExprNode;
     const truthy = isBooleanShaped(left) ||
-      (left as any).javaType === "boolean";
+      left.javaType === "boolean";
     if (!truthy) return expr;
     return binary.op === BinaryOperator.Ne ? left : negate(left);
   });
@@ -1020,7 +1020,7 @@ function foldAllocations(fn: FunctionNode): void {
         const construct = new CallExpr(stmt.addrRange, "__construct", args);
         construct.allocationType = allocation.allocationType;
         construct.typeInfo = allocation.typeInfo;
-        (construct as any).javaType = (allocation as any).javaType;
+        construct.javaType = allocation.javaType;
         (construct as any).constructed = method;
         (construct as any).constructorDescriptors = method.parameterDescriptors;
         const replacement = new AssignmentNode(

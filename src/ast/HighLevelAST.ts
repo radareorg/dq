@@ -110,6 +110,8 @@ export interface AstVisitor<Result = unknown> {
 
 /** Base AST node */
 export abstract class AstNode {
+  /** JVM spelling before conversion to the inferred machine type. */
+  declare javaType?: string;
   abstract readonly kind: AstKind;
   constructor(
     public addrRange: AddrRange,
@@ -751,6 +753,8 @@ export class BinaryExpr extends ExprNode {
 }
 
 export class CallExpr extends ExprNode {
+  /** Original CIL return or allocation type exposed to hooks. */
+  declare csharpType?: string;
   /** Synchronous Swift error output bound at this call site. */
   swiftError?: { storage: string; mode: "try" | "try?" };
   /** Preserve runtime syntax when message metadata contradicts the ABI. */

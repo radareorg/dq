@@ -507,7 +507,7 @@ export class InstructionMapper {
     const call = this.mapCallExpr(inst, range);
     next.foldedInto = inst.addr;
     const target = new VarRefExpr(range, moveResult.dst, call.typeInfo);
-    (target as any).javaType = (call as any).javaType;
+    target.javaType = call.javaType;
     return new AssignmentNode(range, target, call);
   }
 
@@ -571,8 +571,8 @@ export class InstructionMapper {
     if (op.kind === "check-cast") {
       const type = dalvikTypeInfo(op.type);
       const value = new VarRefExpr(range, op.reg, type);
-      const cast = new CastExpr(range, { name: type.name } as any, value);
-      (cast as any).javaType = type.name;
+      const cast = new CastExpr(range, { name: type.name }, value);
+      cast.javaType = type.name;
       cast.typeInfo = type;
       return new AssignmentNode(range, value, cast);
     }
@@ -594,7 +594,7 @@ export class InstructionMapper {
         next.foldedInto = inst.addr;
         const literal = this.ctx.exprMapper.mapExpr(expr.src);
         const target = new VarRefExpr(range, moveResult.dst, literal.typeInfo);
-        (target as any).javaType = (literal as any).javaType;
+        target.javaType = literal.javaType;
         return new AssignmentNode(range, target, literal);
       }
     }
@@ -2819,7 +2819,7 @@ export class InstructionMapper {
       if (java) {
         const retType = this.parseCType(java.returnType);
         if (retType) this.setCallReturnType(callNode, retType);
-        (callNode as any).javaType = java.returnType;
+        callNode.javaType = java.returnType;
         // A non-static Dalvik invoke has an explicit receiver before the JVM
         // descriptor parameters. Preserve the complete register list; only
         // add types where the descriptor establishes an exact correspondence.
@@ -2844,7 +2844,7 @@ export class InstructionMapper {
         const sourceType = isAllocation ? csharp.owner : csharp.returnType;
         const retType = this.parseCType(sourceType);
         if (retType) this.setCallReturnType(callNode, retType);
-        (callNode as any).csharpType = sourceType;
+        callNode.csharpType = sourceType;
         const offset = csharp.isInstance &&
             String(callNode.callKind || "").toLowerCase() !== "newobj"
           ? 1

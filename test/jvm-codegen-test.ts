@@ -6,6 +6,7 @@ import {
   AssignmentNode,
   BlockNode,
   CallExpr,
+  cloneAst,
   ConditionalExpr,
   ConstExpr,
   ExprNode,
@@ -34,7 +35,10 @@ clazz.literalKind = "class";
 const indirect = new CallExpr(range, "callback", [literal(1)]);
 indirect.callee = ref("callback");
 
+const bool = literal(1, "int32_t");
+bool.javaType = "boolean";
 const cases: Array<[string, ExprNode, string, string]> = [
+  ["cloned JVM boolean with integer storage", cloneAst(bool), "true", "true"],
   ["boolean", literal(1, "Z"), "true", "true"],
   ["character", literal(39, "C"), "'\\''", "'\\''"],
   ["long", literal(2, "J"), "2L", "2L"],

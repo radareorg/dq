@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — TYPES-1c. Type the source spellings on mapped expressions.
+**Next up** — TYPES-1e. Validate stored prototypes at the radare2 boundary.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -688,7 +688,7 @@ Report production line changes separately from tests and documentation.
   - [x] **TYPES-1b** Retire the remaining CIL casts in recovery and
     its fixtures. Share call arguments with their call expression.
     Preserve null, type, token, throw, switch and indirect store facts.
-  - [ ] **TYPES-1c** Retire the eight remaining casts in `InstructionMapper`.
+  - [x] **TYPES-1c** Retire the eight remaining casts in `InstructionMapper`.
     Trace `javaType` and `csharpType` through hooks, clones and renderers.
     Check where a source spelling differs from `typeInfo.name` before
     merging fields. Test JVM booleans, Kotlin nullability and C# calls.
@@ -2783,3 +2783,11 @@ selects public attributes separately. Both expose `whereCondition` and
 `exhaustive` when present. Optional catch bodies and composite values
 remain nested in their records. Both formats decode to the same document
 in structured-codegen. Traversal tests and the build pass.
+
+### TYPES-1c · Retain source spellings on typed nodes
+
+A JVM boolean can have integer storage. The typed `javaType` field
+survives cloning, Dalvik lowering and Kotlin recovery. Keep the exposed
+CIL allocation or result spelling on CallExpr for hooks. InstructionMapper
+and JvmCodeGenerator now have zero explicit `any` uses. JVM, Dalvik,
+Kotlin rendering and nullability, C# and the build pass.

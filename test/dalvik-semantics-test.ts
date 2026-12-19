@@ -228,7 +228,7 @@ function assert(name: string, ok: boolean): void {
   assert(
     "const-string resolves through the DEX string reader",
     text instanceof ConstExpr && text.value === "zero" &&
-      (text as any).javaType === "java.lang.String",
+      text.javaType === "java.lang.String",
   );
   const test = dalvikOpaqueToAst(
     new OpaqueValueExpression("instance-of", "Lcom/example/sample/Point;", [
@@ -239,7 +239,7 @@ function assert(name: string, ok: boolean): void {
   assert(
     "instance-of is a boolean instanceof test",
     test instanceof BinaryExpr && test.op === BinaryOperator.InstanceOf &&
-      (test as any).javaType === "boolean",
+      test.javaType === "boolean",
   );
   const literal = dalvikOpaqueToAst(
     new OpaqueValueExpression("filled-new-array", "[I", [

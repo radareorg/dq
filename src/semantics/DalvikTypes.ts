@@ -40,7 +40,7 @@ export function annotateDalvikType<T extends ExprNode>(
   descriptor: string,
 ): T {
   node.typeInfo = dalvikTypeInfo(descriptor);
-  (node as any).javaType = node.typeInfo.name;
+  node.javaType = node.typeInfo.name;
   return node;
 }
 

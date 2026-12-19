@@ -124,7 +124,7 @@ export function foldIntrinsicStatements(
             target,
           ]);
           assertion.typeInfo = target.typeInfo;
-          (assertion as any).javaType = (target as any).javaType;
+          assertion.javaType = target.javaType;
           list[index] = new ExprStmtNode(stmt.addrRange, assertion);
           break;
         }
@@ -360,7 +360,7 @@ function typedAppendArgs(
   return logicalArgs(call, method).args.map((arg, index) => {
     const descriptor = method.parameterDescriptors[index];
     return descriptor && arg instanceof ConstExpr &&
-        typeof arg.value === "number" && !(arg as any).javaType
+        typeof arg.value === "number" && !arg.javaType
       ? annotateType(arg, descriptor)
       : arg;
   });
@@ -408,7 +408,7 @@ export function foldArrayLiterals(fn: FunctionNode): void {
       const literal = new CallExpr(stmt.addrRange, "__array_literal", elements);
       literal.allocationType = allocation.allocationType;
       literal.typeInfo = allocation.typeInfo;
-      (literal as any).javaType = (allocation as any).javaType;
+      literal.javaType = allocation.javaType;
       (literal as any).arrayLiteral = true;
       if (stmt instanceof AssignmentNode) stmt.value = literal;
       else (stmt as VariableDeclNode).initializer = literal;

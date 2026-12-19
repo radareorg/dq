@@ -443,8 +443,8 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
     if (
       typeof constant.value === "string" || constant.literalKind === "class"
     ) return false;
-    const annotated = (constant as any).javaType ??
-      (constant.typeInfo as any)?.name;
+    const annotated = constant.javaType ??
+      constant.typeInfo?.name;
     return !annotated || annotated === "int32_t" || annotated === "int" ||
       annotated === "uint32_t";
   }
@@ -538,7 +538,7 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
     }
     if (typeof n.value === "string") return this.stringLiteral(n.value);
     const type = this.sourceType(
-      (n as any).javaType ?? (n.typeInfo as any)?.name,
+      n.javaType ?? n.typeInfo?.name,
     );
     if (type === this.sourceType("Z") && (n.value === 0 || n.value === 1)) {
       return n.value === 1 ? "true" : "false";
@@ -664,7 +664,7 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
 
   protected valueType(node: AstNode | undefined): string | undefined {
     if (!node) return undefined;
-    const javaType = (node as any).javaType;
+    const javaType = node.javaType;
     if (typeof javaType === "string" && javaType) {
       return this.sourceType(javaType);
     }
@@ -682,7 +682,7 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
 
   protected constantType(constant: ConstExpr): string | undefined {
     if (typeof constant.value === "string") return "String";
-    const annotated = (constant.typeInfo as any)?.name;
+    const annotated = constant.typeInfo?.name;
     if (annotated) return this.sourceType(annotated);
     return Number.isInteger(constant.value)
       ? this.sourceType("I")
@@ -690,7 +690,7 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
   }
 
   protected inferredType(node: AstNode): string | undefined {
-    const annotated = (node.typeInfo as any)?.name;
+    const annotated = node.typeInfo?.name;
     return annotated ? this.annotatedType(annotated) : undefined;
   }
 

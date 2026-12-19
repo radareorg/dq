@@ -398,7 +398,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   protected override constantType(constant: ConstExpr): string | undefined {
     if (constant.literalKind === "class") return "Class<*>";
     if (typeof constant.value === "string") return "String";
-    const annotated = (constant.typeInfo as any)?.name;
+    const annotated = constant.typeInfo?.name;
     if (annotated) {
       const scalar = kotlinScalarType(annotated);
       if (scalar) return scalar;
@@ -758,7 +758,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
         binary.right as ExprNode,
         binary.typeInfo,
       );
-      (positive as any).javaType = (binary as any).javaType;
+      positive.javaType = binary.javaType;
       return positive;
     }
     if (binary.op === BinaryOperator.LogAnd) {
@@ -773,7 +773,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
           right,
           binary.typeInfo,
         );
-        (positive as any).javaType = "boolean";
+        positive.javaType = "boolean";
         return positive;
       }
     }
@@ -2039,7 +2039,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
 
   private negatedComparison(binary: BinaryExpr): BinaryExpr | undefined {
     const negated = invertCondition(binary) as BinaryExpr | undefined;
-    if (negated) (negated as any).javaType = (binary as any).javaType;
+    if (negated) negated.javaType = binary.javaType;
     return negated;
   }
 
@@ -2442,7 +2442,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   private isBooleanExpression(expr: ExprNode): boolean {
     if (expr.kind === AstKind.Binary) {
       return isBooleanOperator((expr as BinaryExpr).op) ||
-        (expr as any).javaType === "boolean";
+        expr.javaType === "boolean";
     }
     if (expr.kind === AstKind.Unary) {
       return String((expr as UnaryExpr).op) === "!";
