@@ -208,6 +208,7 @@ export class EsilParser {
   private lastResultUnknown = false;
   /** Set by BREAK to stop evaluating the rest of the ESIL string. */
   private stopped = false;
+  private remainingSteps = 0;
   /** ESIL-internal temporaries (tmp) captured during the current parse. */
   private esilTemps = new Map<string, IRExpression>();
   /** Temporaries whose values disagree between conditional paths. */
@@ -267,22 +268,9 @@ export class EsilParser {
       };
     }
     const tokens = this.tokenize(esil);
-    const vmControl = tokens.filter((token) => VM_CONTROL_TOKENS.has(token));
-    if (vmControl.length) {
-      this.unliftedTokens = [...new Set(vmControl)];
-      return {
-        complete: false,
-        effects: [
-          new UnknownEffectExpression(
-            "ESIL VM control requires instruction/CFG context",
-            this.unliftedTokens,
-            esil,
-          ),
-        ],
-        partialEffects: [],
-        unliftedTokens: this.unliftedTokens,
-      };
-    }
+    // Splitting the suffix of a guarded BREAK can grow the number of
+    // paths. Bound work independently of the nesting depth.
+    this.remainingSteps = Math.max(4096, tokens.length * 8);
     const stack: IRExpression[] = [];
     let diagnostic: string | undefined;
     try {
@@ -305,7 +293,10 @@ export class EsilParser {
     const unliftedTokens = [...new Set(this.unliftedTokens)];
     this.unliftedTokens = unliftedTokens;
     if (unliftedTokens.length > 0) {
-      const reason = diagnostic ?? "unimplemented ESIL semantics";
+      const reason = diagnostic ??
+        (unliftedTokens.some((token) => VM_CONTROL_TOKENS.has(token))
+          ? "ESIL VM control requires instruction/CFG context"
+          : "unimplemented ESIL semantics");
       return {
         complete: false,
         effects: [new UnknownEffectExpression(reason, unliftedTokens, esil)],
@@ -465,7 +456,8 @@ export class EsilParser {
 
   /** Split ESIL string into meaningful tokens. */
   private tokenize(esil: string): string[] {
-    return esil.split(",").map((token) => token.trim()).filter(Boolean);
+    // GOTO addresses original word positions, including empty words.
+    return esil.split(";", 1)[0].split(",").map((token) => token.trim());
   }
 
   private regWidth(name: string): number {
@@ -576,10 +568,23 @@ export class EsilParser {
   }
 
   /** Process tokens in postfix manner, mutating stack. */
-  private parseTokens(tokens: string[], stack: IRExpression[]): void {
+  private parseTokens(
+    tokens: string[],
+    stack: IRExpression[],
+    nested = false,
+  ): void {
     let i = 0;
     while (i < tokens.length && !this.stopped) {
+      if (--this.remainingSteps < 0) throw Error("ESIL path limit exceeded");
       const tk = tokens[i];
+      if (!tk) {
+        i++;
+        continue;
+      }
+      if (VM_CONTROL_TOKENS.has(tk)) {
+        this.unliftedTokens.push(tk);
+        return;
+      }
 
       // Conditional block start: ?{ ... }
       if (tk === "?{") {
@@ -589,6 +594,16 @@ export class EsilParser {
         }
 
         const blocks = this.readConditionalBlocks(tokens, i + 1);
+        // BREAK exits this instruction even in nested arms. Parse the
+        // remaining words under the original guard, so rewriting the
+        // condition register inside the block cannot change the path.
+        const exits = blocks.thenTokens.includes("BREAK") ||
+          blocks.elseTokens.includes("BREAK");
+        if (exits && blocks.next < tokens.length) {
+          const suffix = tokens.slice(blocks.next);
+          blocks.thenTokens = blocks.thenTokens.concat(suffix);
+          blocks.elseTokens = blocks.elseTokens.concat(suffix);
+        }
         const state = this.captureState();
         const outerValues = stack.filter((expr) => !this.isStatement(expr));
         const thenBranch = this.parseConditionalBranch(
@@ -602,6 +617,27 @@ export class EsilParser {
           state,
         );
         this.restoreState(state);
+
+        if (exits) {
+          // No join follows. Discard stack residues on exit, never effects.
+          if (thenBranch.effects.length || elseBranch.effects.length) {
+            stack.push(
+              new ConditionalEffectExpression(
+                cond,
+                thenBranch.effects,
+                elseBranch.effects,
+              ),
+            );
+          }
+          this.wroteFlags ||= thenBranch.wroteFlags || elseBranch.wroteFlags;
+          if (thenBranch.stopped !== elseBranch.stopped) {
+            this.restoreState(thenBranch.stopped ? elseBranch : thenBranch);
+          } else {
+            this.mergeConditionalState(state, thenBranch, elseBranch);
+            this.stopped = thenBranch.stopped;
+          }
+          return;
+        }
 
         if (thenBranch.retainedValues !== elseBranch.retainedValues) {
           this.unliftedTokens.push("?{stack-merge}");
@@ -621,11 +657,26 @@ export class EsilParser {
         const hasValues = thenBranch.value !== undefined ||
           elseBranch.value !== undefined;
 
-        if (hasEffects && hasValues) {
-          // A branch that both mutates state and changes the ESIL value stack
-          // needs a richer control-flow IR than this lifter currently has.
-          this.unliftedTokens.push("?{mixed-value-effect}");
-        } else if (hasEffects) {
+        if (hasEffects && hasValues && thenBranch.value && elseBranch.value) {
+          // Computed values were frozen by capturePendingValues before
+          // conflicting writes. Bind the selected result inside each arm,
+          // without testing the (possibly overwritten) guard a second time.
+          const result = this.createTemporary(64);
+          thenBranch.effects.push(
+            new AssignExpression(result, thenBranch.value),
+          );
+          elseBranch.effects.push(
+            new AssignExpression(result, elseBranch.value),
+          );
+          stack.push(
+            new ConditionalEffectExpression(
+              cond,
+              thenBranch.effects,
+              elseBranch.effects,
+            ),
+            result,
+          );
+        } else if (hasEffects && !hasValues) {
           stack.push(
             new ConditionalEffectExpression(
               cond,
@@ -977,25 +1028,29 @@ export class EsilParser {
         continue;
       }
 
-      // GOTO: jumps to the Nth word of the ESIL string; we cannot model
-      // intra-ESIL control flow, so consume the target and mark unlifted.
+      // Only a forward jump between top-level words can be followed
+      // without reconstructing the evaluator's conditional skip state.
       if (tk === "GOTO") {
         const target = this.popValue(stack);
-        if (!target) {
-          throw new Error("ESIL parse error: missing target for GOTO");
+        const word = target instanceof ConstantExpression
+          ? Number(target.constant.value)
+          : -1;
+        if (
+          nested || !Number.isSafeInteger(word) || word <= i ||
+          word >= tokens.length ||
+          tokens.slice(i + 1, word).some((token) =>
+            token === "?{" || token === "}{" || token === "}"
+          )
+        ) {
+          this.unliftedTokens.push(tk);
+          return;
         }
-        this.log.warn(`Unlifted ESIL GOTO to word ${target}`);
-        this.unliftedTokens.push(tk);
-        i++;
+        i = word;
         continue;
       }
-
-      // BREAK: stop evaluating the rest of the ESIL string (esil_break)
       if (tk === "BREAK") {
-        this.unliftedTokens.push(tk);
         this.stopped = true;
-        i++;
-        continue;
+        return;
       }
 
       // Flag ops referencing cur/old of the last flag-setting operation.
@@ -1647,7 +1702,7 @@ export class EsilParser {
   ): ParsedConditionalBranch {
     this.restoreState(initialState);
     const stack = [...outerValues];
-    this.parseTokens(tokens, stack);
+    this.parseTokens(tokens, stack, true);
 
     const effects = this.collectEffects(stack);
     const values = stack.filter((expr) => !this.isStatement(expr));
@@ -1656,7 +1711,7 @@ export class EsilParser {
       retainedValues < outerValues.length &&
       values[retainedValues] === outerValues[retainedValues]
     ) retainedValues++;
-    if (values.length > retainedValues + 1) {
+    if (!this.stopped && values.length > retainedValues + 1) {
       this.unliftedTokens.push("?{stack-merge}");
     }
     const state = this.captureState();
