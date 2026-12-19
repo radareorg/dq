@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — VALUE-2i. Preserve proven values across memory reuse.
+**Next up** — REGION-1. Keep Swift layout and dispatch policy with Swift recovery.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -538,7 +538,7 @@ evidence required to retire it.
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
   - [x] **VALUE-2h** Check independent guarded updates, overlapping arms and hidden transfers.
-  - [ ] **VALUE-2i** Keep proven literal transfers through a later store without reviving killed snapshots.
+  - [x] **VALUE-2i** Keep proven literal transfers through a later store without reviving killed snapshots.
   - [x] **VALUE-2g** Distinguish an unavailable conditional value from an absent definition.
   - [x] **VALUE-2f** Separate entry from blocked dispatch and invalidate overwritten pointer spills.
   - [x] **VALUE-2e** Check equivalent branch forms, conflicting edges and incomplete lifts.
@@ -2966,3 +2966,7 @@ usable value. The shifted view test, five related suites and build pass.
 ### VALUE-2h · Test what a guard can change
 
 Rebuilding 2832f4c and f8995bc isolated a lost constant when a guarded sign extension writes a different register. The shared lookup now checks both arms for independent plain writes. Overlapping aliases, stack changes for address queries, hidden transfers and opaque effects still stop it. Register and syscall units pass. The original integration case exposed a second independent loss after 634c564, tracked in VALUE-2i.
+
+### VALUE-2i · A captured read survives a store
+
+After the guard fix, the same integration case passed on 8e85371 and failed on 634c564. Replacing a lifter temporary with a load erased the capture point. Preserve the temporary when substituting a direct load. The same store still invalidates an ordinary reload and an unknown snapshot still blocks fallback. Tested both forms, syscall lifting and the original x86 integration case unchanged. For future regressions, compare each lost output independently. A single fixture can exercise several broken invariants.

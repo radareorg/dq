@@ -820,6 +820,11 @@ export class ReachingDefsPass {
   ): IRExpression {
     if (expr instanceof RegisterExpression) {
       const known = regs.get(this.rk(expr.register.name));
+      // An explicit capture is the value at the load, even after its
+      // address or contents change. Inlining the load loses this distinction.
+      if (expr.register.temporary && known instanceof MemoryExpression) {
+        return expr;
+      }
       if (known) {
         if (!this.nativeRegisterViews) return known;
         const width = this.arch.registerBitWidth(expr.register.name);

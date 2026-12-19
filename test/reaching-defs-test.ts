@@ -1143,3 +1143,33 @@ for (const offset of [4, 8]) {
     );
   }
 }
+
+{
+  const captured = reg("x2");
+  captured.register.temporary = true;
+  const slot = new MemoryExpression(
+    new IRMemoryRef(reg("x1").register, 0, undefined, 1, 64),
+  );
+  const read = new IRInstruction(0x4000, 0x4004, IROpcode.Assign);
+  read.exprs = [
+    new AssignExpression(captured, slot),
+    new AssignExpression(reg("x0"), captured),
+  ];
+  const reuse = new IRInstruction(
+    0x4004,
+    0x4008,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(slot, constant(90)),
+  );
+  const saved = () => snapshotAfter([read, reuse]).regs.get("x0");
+  assert(
+    "a captured value survives overwriting its original address",
+    saved() === captured,
+  );
+  captured.register.temporary = false;
+  assert(
+    "a plain register copy cannot justify replaying a stale load",
+    saved() === null,
+  );
+}
