@@ -2136,7 +2136,7 @@ export class PrologueEpilogueFilter {
       }
       if (
         stmt.kind === AstKind.Assignment &&
-        this.arch.registerWriteDefines(
+        this.arch.registerWriteCovers(
           this.assignmentTargetName(stmt as AssignmentNode),
           name,
         )
@@ -2203,8 +2203,7 @@ export class PrologueEpilogueFilter {
     for (const view of this.arch.overlappingRegisters(target)) {
       if (
         live.has(view) &&
-        (this.arch.registerWriteDefines(target, view) ||
-          this.arch.registerBitOffset(view, target) !== undefined)
+        this.arch.registerWriteCovers(target, view)
       ) {
         live.delete(view);
       }
@@ -2349,7 +2348,7 @@ export class PrologueEpilogueFilter {
           if (
             next instanceof AssignmentNode &&
             next.target instanceof VarRefExpr &&
-            this.arch.registerWriteDefines(next.target.name, name)
+            this.arch.registerWriteCovers(next.target.name, name)
           ) {
             dead = true;
             break;

@@ -477,6 +477,13 @@ export class ArchModel {
     return false;
   }
 
+  /** A full overwrite kills a live view even when replaying the source
+   * would require extracting a shifted slice. */
+  registerWriteCovers(written: string | undefined, read: string): boolean {
+    return !!written && (this.registerWriteDefines(written, read) ||
+      this.registerBitOffset(read, written) !== undefined);
+  }
+
   /** Bit position of a contained register view, from the native profile. */
   registerBitOffset(view: string, container: string): number | undefined {
     const inner = this.profile.registerRanges.get(view);

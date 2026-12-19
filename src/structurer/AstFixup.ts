@@ -479,10 +479,9 @@ export class AstFixup {
           containsObservableEffect(assignment.value)
         ) continue;
         const name = assignment.target.name;
-        const aliases = arch.overlappingRegisters(name);
         for (let j = i + 1; j < list.length; j++) {
           const next = list[j];
-          if ([...variableReadNames(next)].some((read) => aliases.has(read))) {
+          if (arch.isRead(name, variableReadNames(next))) {
             break;
           }
           if (
@@ -490,7 +489,7 @@ export class AstFixup {
             !(next.target instanceof VarRefExpr) ||
             containsObservableEffect(next.value)
           ) break;
-          if (arch.registerWriteDefines(next.target.name, name)) {
+          if (arch.registerWriteCovers(next.target.name, name)) {
             list.splice(i, 1);
             break;
           }

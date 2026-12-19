@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — FLOW-2. Use shared effect and register coverage checks in liveness.
+**Next up** — REGION-1. Retire repeated work and move signature decisions out of region construction.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -631,7 +631,7 @@ evidence required to retire it.
   examples before committing to another representation (§§5–6).
   - [x] **FLOW-1a** Test guarded and unconditional packet writes reaching a join in either order.
   - [x] **FLOW-1b** Test whether an old memory read can be replayed after an overlapping store.
-- [ ] **FLOW-2** Share liveness and observable-effect rules across
+- [x] **FLOW-2** Share liveness and observable-effect rules across
   `DeadCodeElimPass`, `PrologueEpilogueFilter` and `AstFixup` (§7).
   - [x] **FLOW-2a** Keep the wider definition live across a partial constant write.
     Test `mov rax, rdi; xor al, al; ret` with a 64-bit result, a known old
@@ -2951,3 +2951,12 @@ fallback for a high-bit mask override signed operands. Preserve explicit
 mask types and use the operand context for untyped bit masks. The signed
 bias suite covers both operand orders and the explicit unsigned control.
 Six focused tests, the cleaned bias fixture and the build pass.
+
+### FLOW-2 · Share overlap and distinguish overwrite from replay
+
+IR elimination uses the same ArchModel.isRead as AST cleanup and the
+existing isPlainValue effect test. The old counter map was only queried
+for membership. Replaced it with a set and removed a duplicate expression
+walk. registerWriteCovers answers whether a write kills a live view,
+including a shifted slice. registerWriteDefines still requires a directly
+usable value. The shifted view test, five related suites and build pass.

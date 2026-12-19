@@ -320,3 +320,30 @@ assert(
     ).includes(value),
   );
 }
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: [
+      { name: "word", size: 32, offset: 0, type_str: "gpr" },
+      { name: "upper", size: 8, offset: 16, type_str: "gpr", parent: "word" },
+    ],
+  });
+  assert(
+    "overwriting a slice does not make the entire word available",
+    arch.registerWriteCovers("word", "upper") &&
+      !arch.registerWriteCovers("upper", "word") &&
+      !arch.registerWriteDefines("word", "upper"),
+  );
+  const value = instruction(0x4000, [definition("word", constant(1))]);
+  const read = new IRInstruction(
+    0x4004,
+    0x4008,
+    IROpcode.Ret,
+    [],
+    reg("upper", 8),
+  );
+  assert(
+    "DCE uses the same overlap rule for shifted reads",
+    eliminate([value, read], arch).includes(value),
+  );
+}
