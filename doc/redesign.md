@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — STORAGE-2d. Check which address definition reaches an
-indirect update. Test a copied pointer, an intervening register write
-and a call. Separate target operand decoding from loop recovery.
+**Next up** — STORAGE-2e. Share constant addition and subtraction
+between address recovery and loop synthesis. Keep zero and wide integer
+steps exact. Decode implicit increments at the instruction boundary.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -424,8 +424,11 @@ Report production line changes separately from tests and documentation.
   - [x] **STORAGE-2c** Replace the five-instruction CIL mnemonic search
     with the actual value consumed by the local store. Keep decoding in
     `CilStackRecovery`.
-  - [ ] **STORAGE-2d** Validate the reaching address definition before
+  - [x] **STORAGE-2d** Validate the reaching address definition before
     following an indirect update. Keep target syntax out of loop recovery.
+  - [ ] **STORAGE-2e** Use the same typed operation and amount for loop
+    steps and fixed offsets. Preserve the full source of cross-register
+    updates and test zero, wide constants and reversed operands.
   - [ ] Replace `TypePropagator.memoryKey`'s printed AST with stable address
     facts. Obtain frame roles from the register profile.
   - [ ] Separate local names from access widths in `StackSlotNameMap`.
@@ -1281,3 +1284,36 @@ trips (336 executions), 232 integration specs and 11 native parity checks
 passed. All 83 sampled outputs matched `eef4bd5`. The mixed-width and
 sign-extension probes passed again at `-O0` and `-O2`. This stage removed
 27 net production lines and added 109 test lines.
+
+### STORAGE-2d · Follow the address that reaches the update
+
+The old lookup skipped every instruction except `lea`. It paired a stack
+initializer with an increment through a newly loaded pointer and missed
+the same increment through an unchanged copy. [Loop recovery](../src/passes/LoopRecoveryPass.ts)
+now shares write checks with initializer lookup. Follow same-width
+copies and fixed offsets in the update block. A partial write, an
+ambiguous write or an unpreserved call stops the search. Check that the
+final base still denotes the value used to compute the address.
+
+[DisassemblyParser](../src/analysis/DisassemblyParser.ts) owns the
+fixed-address text fallback. Structured operands win. The architecture
+helper for address operands is shared with call argument recovery.
+The store supplies the access width. Keep indexed and masked addresses
+out of fixed-slot substitution. Extending this to earlier blocks needs
+evidence that the same address reaches the update along every path.
+
+With the x86-64 register profile and decoded operations from radare2,
+all 13 synthetic sequences passed. Nine failed on `7d2a241`. They
+covered copies, partial overwrites, a changed frame, a call, another
+load, and increments and decrements. Type checking also exposed three
+existing errors in two test fixtures on that commit. Keep the Hermes
+metadata on the fixture and require explicit pointer facts.
+
+A separate rendering probe turned a step of zero into one and rounded
+`9007199254740993` down to `9007199254740992`. STORAGE-2e will remove
+the independent step calculation in the synthesizer.
+
+The build, 23 focused type checks, 249 unit files, runtime checks,
+60 round trips (336 executions), 232 integration specs and 11 native
+parity checks passed. All 83 sampled outputs matched `7d2a241`.
+This stage added 30 net production lines and 124 test lines.

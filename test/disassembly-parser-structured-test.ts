@@ -13,30 +13,62 @@ function assert(name: string, ok: boolean): void {
 
 const parser = new DisassemblyParser();
 
+{
+  const raw = { addr: 0x800, size: 4, disasm: "lea rax, [rbp - 0x08]" };
+  const text = parser.parseOp(raw);
+  const [, ref] = text.operands;
+  assert(
+    "fixed address fallback preserves displacement and display spelling",
+    ref instanceof IRMemoryRef && ref.base?.name === "rbp" &&
+      ref.offset === -8 &&
+      text.operandSource === "text" &&
+      text.displayOperands?.[1].toString() === "[rbp - 0x08]",
+  );
+  const indexed = parser.parseOp({
+    ...raw,
+    disasm: "lea rax, [rbp + rcx*4 - 8]",
+  });
+  assert(
+    "text fallback cannot discard an index term",
+    !(indexed.operands[1] instanceof IRMemoryRef),
+  );
+  const decoded = parser.parseOp({
+    ...raw,
+    opex: {
+      operands: [
+        { type: "reg", value: "rax" },
+        { type: "mem", base: "rbp", index: "rcx", scale: 4, disp: 8 },
+      ],
+    },
+  });
+  const [, mem] = decoded.operands;
+  assert(
+    "decoded address overrides incompatible display text",
+    mem instanceof IRMemoryRef && mem.offset === 8 &&
+      mem.index?.name === "rcx" && mem.scale === 4,
+  );
+}
+
+const stringId = {
+  type: "imm",
+  value: 1,
+  kind: "string_id",
+  address: 0x100000a2,
+  byte_length: 11,
+};
 const hbcString = parser.parseOp({
   addr: 0x900,
   size: 4,
   disasm: "load_const_string r0, 1",
   mnemonic: "load_const_string",
   type: "load",
-  ptr: 0x100000a2,
-  ptrsize: 11,
-  opex: {
-    operands: [
-      { type: "reg", value: "r0" },
-      {
-        type: "imm",
-        value: 1,
-        kind: "string_id",
-        address: 0x100000a2,
-        byte_length: 11,
-      },
-    ],
-  },
+  ptr: stringId.address,
+  ptrsize: stringId.byte_length,
+  opex: { operands: [{ type: "reg", value: "r0" }, stringId] },
 });
 assert(
   "HBC string pointer length survives instruction parsing",
-  (hbcString as any).ptrsize === 11,
+  hbcString.ptrsize === 11,
 );
 
 const nds32RegisterCall = parser.parseOp({

@@ -220,12 +220,13 @@ assert(
 );
 assert(
   "instruction mapper annotates call return type from function facts",
-  withFactCall.typeInfo?.name === "char *" && withFactCall.typeInfo?.isPointer,
+  withFactCall.typeInfo?.name === "char *" &&
+    withFactCall.typeInfo.isPointer === true,
 );
 assert(
   "instruction mapper annotates call argument type from function facts",
   withFactCall.args[0].typeInfo?.name === "char *" &&
-    withFactCall.args[0].typeInfo?.isPointer,
+    withFactCall.args[0].typeInfo.isPointer === true,
 );
 
 // Over-recovered trailing args are dropped using the tfj prototype arity,

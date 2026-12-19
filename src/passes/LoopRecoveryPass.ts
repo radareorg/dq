@@ -34,7 +34,7 @@ import {
 } from "../ir/Storage.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
-import { isLeaMnemonic } from "../arch/Instructions.ts";
+import { addressOperand } from "../arch/Instructions.ts";
 import { Logger } from "../utils/Logger.ts";
 
 const log = new Logger("LoopRecovery");
@@ -764,41 +764,47 @@ export class LoopRecoveryPass {
           if (inst.stackLocalWrite?.index === counter) return inst;
           continue;
         }
-        if (
-          inst.isReturn() || inst.unlifted?.length ||
-          instructionHasStateBarrier(inst)
-        ) return;
-        if (inst.isCall()) {
-          if (
-            counter instanceof IRMemoryRef ||
-            !this.arch.isPreservedByCall(inst, counter.name)
-          ) return;
-          continue;
-        }
-        const store = storeFromOperands(inst);
-        const effects = store ? [store] : instructionExprs(inst);
-        if (!effects.length && inst.opcode === IROpcode.Assign) return;
-        const clobbers = (effect: IRExpression): boolean => {
-          if (effect instanceof ConditionalEffectExpression) {
-            return effect.whenTrue.some(clobbers) ||
-              effect.whenFalse.some(clobbers);
-          }
-          if (!(effect instanceof AssignExpression)) return false;
-          const dst = storeReference(inst, effect) ?? storageOf(effect.dst);
-          if (!dst || mayAlias(dst, counter, this.arch)) return true;
-          return counter instanceof IRMemoryRef && dst instanceof IRRegister &&
-            [counter.base, counter.index].some((reg) =>
-              reg && mayAlias(dst, reg, this.arch)
-            );
-        };
-        if (!effects.some(clobbers)) continue;
+        if (!this.clobbers(inst, counter)) continue;
         // A guarded write can invalidate an initializer, never supply it.
-        if (inst.isJump() || !(inst.expr instanceof AssignExpression)) return;
+        if (!(inst.expr instanceof AssignExpression)) return;
         const dst = this.destination(inst);
         return dst && sameStorage(dst, counter, this.arch) ? inst : undefined;
       }
       preds = [...block.predecessors];
     }
+  }
+
+  /** A possible write stops a search. Only an exact, unconditional write
+   * can provide the value at the use. */
+  private clobbers(inst: IRInstruction, target: Storage): boolean {
+    if (
+      inst.isReturn() || inst.unlifted?.length ||
+      instructionHasStateBarrier(inst)
+    ) return true;
+    if (inst.isCall()) {
+      return target instanceof IRMemoryRef ||
+        !this.arch.isPreservedByCall(inst, target.name);
+    }
+    const changed = (dst?: Storage) => {
+      if (!dst || mayAlias(dst, target, this.arch)) return true;
+      return target instanceof IRMemoryRef && dst instanceof IRRegister &&
+        [target.base, target.index].some((reg) =>
+          reg && mayAlias(dst, reg, this.arch)
+        );
+    };
+    const writes = (effect: IRExpression): boolean => {
+      if (effect instanceof ConditionalEffectExpression) {
+        return effect.whenTrue.some(writes) || effect.whenFalse.some(writes);
+      }
+      return effect instanceof AssignExpression &&
+        changed(storeReference(inst, effect) ?? storageOf(effect.dst));
+    };
+    const effects = instructionExprs(inst);
+    if (effects.length) return effects.some(writes);
+    const store = storeFromOperands(inst);
+    if (store) return writes(store);
+    return inst.opcode === IROpcode.Assign &&
+      changed(storageOf(inst.operands[0]));
   }
 
   private findIterator(
@@ -858,12 +864,7 @@ export class LoopRecoveryPass {
     // Compare the actual load and store before resolving their address.
     // A register increment after an address calculation updates the register.
     if (!(dst instanceof IRMemoryRef) || !hasFixedBaseOffset(dst)) return dst;
-    const address = this.resolveAddressRegister(dst.base.name, blockInsts, idx);
-    if (!address || !hasFixedBaseOffset(address)) return dst;
-    return Object.assign(new IRMemoryRef(), dst, {
-      base: address.base,
-      offset: address.offset + dst.offset,
-    });
+    return this.resolveAddress(dst, blockInsts, idx);
   }
 
   private expressionReadsLocation(expr: IRExpression, dst: Storage): boolean {
@@ -876,6 +877,12 @@ export class LoopRecoveryPass {
   }
 
   private destination(inst: IRInstruction): Storage | undefined {
+    if (
+      inst.isJump() || inst.isReturn() || inst.isCall() ||
+      inst.unlifted?.length ||
+      inst.expr && !(inst.expr instanceof AssignExpression) ||
+      instructionHasStateBarrier(inst)
+    ) return;
     let dst = inst.expr instanceof AssignExpression
       ? storeReference(inst, inst.expr) ?? storageOf(inst.expr.dst)
       : undefined;
@@ -883,67 +890,59 @@ export class LoopRecoveryPass {
     if (
       dst instanceof IRMemoryRef && !dst.base && !dst.index && dst.offset === 0
     ) dst = undefined;
-    return dst ?? storageOf(inst.operands[0]) ?? this.memoryTextLocation(inst);
+    return dst ?? storageOf(inst.operands[0]);
   }
 
-  private resolveAddressRegister(
-    regName: string,
-    blockInsts: IRInstruction[],
-    beforeIdx: number,
+  /** Trace same-width copies and fixed address additions in the update block.
+   * Substituting a load would confuse the contents of a slot with its address. */
+  private resolveAddress(
+    ref: IRMemoryRef & { base: IRRegister },
+    insts: IRInstruction[],
+    before: number,
   ): IRMemoryRef | undefined {
-    for (let i = beforeIdx - 1; i >= 0; i--) {
-      const inst = blockInsts[i];
-      if (!isLeaMnemonic(inst.mnemonic ?? "")) continue;
-      const [dst, src] = inst.operands;
+    let { base, offset } = ref;
+    let first = before;
+    for (let i = before - 1; i >= 0; i--) {
+      const inst = insts[i];
+      if (!this.clobbers(inst, base)) continue;
+      if (instructionExprs(inst).length > 1) return;
+      const dst = this.destination(inst);
+      if (!dst || !sameStorage(dst, base, this.arch)) return;
+      const address = addressOperand(inst) ?? this.addressSource(inst);
       if (
-        dst instanceof IRRegister && dst.name === regName &&
-        src instanceof IRMemoryRef
-      ) {
-        return src;
-      }
-      if (
-        inst.expr instanceof AssignExpression &&
-        inst.expr.dst instanceof RegisterExpression &&
-        inst.expr.dst.register.name === regName
-      ) {
-        const address = this.addressExprToBaseOffset(inst.expr.src);
-        if (address) return address;
-      }
-      const address = this.memoryTextLocation(inst, regName);
-      if (address) return address;
+        !address || !hasFixedBaseOffset(address) ||
+        address.base.size !== base.size ||
+        address.address.bits !== ref.address.bits ||
+        address.address.unit !== ref.address.unit || address.address.absolute ||
+        this.arch.isProgramCounter(address.base.name)
+      ) return;
+      offset += address.offset;
+      if (!Number.isSafeInteger(offset)) return;
+      base = address.base;
+      first = i;
     }
+    if (first === before) return ref;
+    // The computed pointer can survive a later change to its base. In that
+    // case the current base no longer denotes the original address.
+    for (let i = first; i < before; i++) {
+      if (this.clobbers(insts[i], base)) return;
+    }
+    return Object.assign(new IRMemoryRef(), ref, { base, offset });
   }
 
-  private memoryTextLocation(
-    inst: IRInstruction,
-    destination?: string,
-  ): IRMemoryRef | undefined {
-    const display = inst.displayOperands;
-    let text = inst.disasm?.trim().toLowerCase() ?? "";
-    if (destination !== undefined) {
-      const parts = display && display.length >= 2
-        ? display
-        : text.replace(/^lea\s+/, "").split(",");
-      if (String(parts[0]).toLowerCase() !== destination.toLowerCase()) return;
-      text = String(parts[1]).toLowerCase();
-    } else if (display?.length) {
-      text = String(display[0]).toLowerCase();
+  private addressSource(inst: IRInstruction): IRMemoryRef | undefined {
+    if (!(inst.expr instanceof AssignExpression)) {
+      const [, src] = inst.operands;
+      return src instanceof IRRegister && inst.opcode === IROpcode.Assign &&
+          !inst.opType && inst.operands.length === 2
+        ? new IRMemoryRef(src)
+        : undefined;
     }
-    const match = text.match(
-      /\[([a-z][a-z0-9]*)\s*(?:([+-])\s*(0x[0-9a-f]+|\d+))?\]/,
-    );
-    if (!match) return;
-    const offset = Number(match[3] ?? 0);
-    if (!Number.isSafeInteger(offset)) return;
-    const base = new IRRegister(match[1], this.arch.registerBitWidth(match[1]));
-    return new IRMemoryRef(base, match[2] === "-" ? -offset : offset);
-  }
-
-  private addressExprToBaseOffset(expr: IRExpression): IRMemoryRef | undefined {
-    if (expr instanceof MemoryExpression) return expr.memref;
-    if (!(expr instanceof BinaryOpExpression)) return;
-    let { left, right } = expr;
-    if (expr.op === BinaryOperator.Add && left instanceof ConstantExpression) {
+    const src = inst.expr.src;
+    if (src instanceof RegisterExpression) return new IRMemoryRef(src.register);
+    if (!(src instanceof BinaryOpExpression)) return;
+    let { left, right } = src;
+    if (src.op === BinaryOperator.Add && left instanceof ConstantExpression) {
       [left, right] = [right, left];
     }
     if (
@@ -951,11 +950,10 @@ export class LoopRecoveryPass {
         right instanceof ConstantExpression)
     ) return;
     const offset = Number(right.constant.value);
-    if (!Number.isSafeInteger(offset)) return;
-    if (expr.op === BinaryOperator.Add) {
+    if (src.op === BinaryOperator.Add) {
       return new IRMemoryRef(left.register, offset);
     }
-    if (expr.op === BinaryOperator.Sub) {
+    if (src.op === BinaryOperator.Sub) {
       return new IRMemoryRef(left.register, -offset);
     }
   }

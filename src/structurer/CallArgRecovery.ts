@@ -11,7 +11,6 @@ import {
   IRConstant,
   type IRExpression,
   IRInstruction,
-  IRMemoryRef,
   IROpcode,
   type IROperand,
   MemoryExpression,
@@ -33,7 +32,7 @@ import { ArchModel } from "../arch/ArchUtils.ts";
 import { hasDynamicStackStore, OutgoingStackSlots } from "./StackSlot.ts";
 import { isVariadicParameter } from "../analysis/FunctionAttributes.ts";
 import type { CRecompilePass } from "../analysis/CRecompilePass.ts";
-import { isLeaMnemonic } from "../arch/Instructions.ts";
+import { addressOperand, isLeaMnemonic } from "../arch/Instructions.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
 
@@ -358,20 +357,15 @@ export class CallArgRecovery {
         continue;
       }
 
-      if (
-        isLeaMnemonic((inst as any).mnemonic || "") &&
-        !(inst.expr.src instanceof ConstantExpression)
-      ) {
-        const memory = inst.operands?.find((op) => op instanceof IRMemoryRef);
-        if (memory instanceof IRMemoryRef) {
-          const mapped = mapOperandFn(memory);
-          if (mapped instanceof MemExpr) return mapped.expr;
-          return new UnaryExpr(
-            [inst.addr, inst.endAddr],
-            UnaryOperator.AddressOf,
-            mapped,
-          );
-        }
+      const address = addressOperand(inst);
+      if (address && !(inst.expr.src instanceof ConstantExpression)) {
+        const mapped = mapOperandFn(address);
+        if (mapped instanceof MemExpr) return mapped.expr;
+        return new UnaryExpr(
+          [inst.addr, inst.endAddr],
+          UnaryOperator.AddressOf,
+          mapped,
+        );
       }
 
       if (inst.expr.src instanceof RegisterExpression) {
@@ -629,7 +623,7 @@ export class CallArgRecovery {
               // Special-case x86-64 'lea rdi, str.X'. A rip-relative lea
               // already lifted to the absolute address; the raw operand
               // would only re-read the program counter.
-              isLeaMnemonic((prev as any).mnemonic || "") &&
+              isLeaMnemonic(prev.mnemonic ?? "") &&
               !(src instanceof ConstantExpression) &&
               prev.operands &&
               prev.operands.length >= 2

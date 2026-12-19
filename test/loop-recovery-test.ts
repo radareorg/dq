@@ -228,7 +228,7 @@ assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
   fn.basicBlocks.delete(unrelated.addr);
   const fourBytes = slot(-8, 4);
   fourBytes.memref.sizeUnit = "bytes";
-  const lea = new IRInstruction(0x12c, 0x130, IROpcode.Assign, [
+  const lea = new IRInstruction(0x128, 0x12c, IROpcode.Assign, [
     reg("address"),
     fourBytes.memref,
   ]);
@@ -250,6 +250,97 @@ assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
       addressed.counter.offset === -8 && addressed.counter.size === 32,
   );
   tail.instructions.shift();
+  function through(...prefix: IRInstruction[]) {
+    tail.instructions.unshift(...prefix);
+    const [fact] = new LoopRecoveryPass().analyze(fn);
+    tail.instructions.splice(0, prefix.length);
+    return fact.initInst;
+  }
+  const overwrite = assign(0x12c, regExpr("address"), numExpr(0));
+  const compute = assign(
+    0x124,
+    regExpr("pointer"),
+    new BinaryOpExpression("-", regExpr("frame"), numExpr(8)),
+  );
+  const copy = assign(0x128, regExpr("address"), regExpr("pointer"));
+  const guarded = new IRInstruction(
+    0x12c,
+    0x130,
+    IROpcode.Assign,
+    [],
+    new ConditionalEffectExpression(regExpr("flag"), [overwrite.expr!]),
+  );
+  const twoWrites = assign(0x12c, regExpr("scratch"), numExpr(0));
+  twoWrites.exprs = [overwrite.expr!, twoWrites.expr!];
+  const call = new IRInstruction(0x12c, 0x130, IROpcode.Call);
+  for (
+    const [reason, write] of [
+      ["overwrite", overwrite],
+      ["guarded overwrite", guarded],
+      ["first of two writes", twoWrites],
+      ["call without preservation", call],
+      ["changed frame", assign(0x12c, regExpr("frame"), regExpr("other"))],
+      ["pointer load", assign(0x12c, regExpr("address"), slot(-8))],
+      [
+        "partial overwrite",
+        assign(
+          0x12c,
+          new RegisterExpression(new IRRegister("address", 8)),
+          numExpr(0),
+        ),
+      ],
+    ] as const
+  ) {
+    assert(reason + " invalidates an old address", !through(lea, write));
+  }
+  call.callStorage = {
+    argumentRegisters: [],
+    preservedRegisters: ["address", "frame"],
+  };
+  assert(
+    "a call preserving both registers keeps the address",
+    through(lea, call) === pre.instructions[0],
+  );
+  assert(
+    "a copied pointer keeps the original address",
+    through(compute, copy) === pre.instructions[0],
+  );
+  const bareCopy = new IRInstruction(0x128, 0x12c, IROpcode.Assign, [
+    reg("address"),
+    reg("pointer"),
+  ]);
+  assert(
+    "a bare IR copy keeps the original address",
+    through(compute, bareCopy) === pre.instructions[0],
+  );
+  const wrongWidth = assign(
+    0x128,
+    regExpr("address"),
+    new RegisterExpression(new IRRegister("pointer", 16)),
+  );
+  assert(
+    "a narrowed copy cannot supply the address",
+    !through(compute, wrongWidth),
+  );
+  assert(
+    "changing the original pointer after the copy is harmless",
+    through(compute, copy, assign(0x12c, regExpr("pointer"), numExpr(0))) ===
+      pre.instructions[0],
+  );
+  const shifted = assign(
+    0x128,
+    regExpr("address"),
+    new BinaryOpExpression("+", numExpr(4), regExpr("pointer")),
+  );
+  const start = assign(
+    0x124,
+    regExpr("pointer"),
+    new BinaryOpExpression("-", regExpr("frame"), numExpr(12)),
+  );
+  assert(
+    "nested fixed additions compose signed offsets",
+    through(start, shifted) === pre.instructions[0],
+  );
   pre.instructions[0] = initInst;
   tail.instructions[0] = iterInst;
 }

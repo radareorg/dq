@@ -21,6 +21,7 @@ import type {
 import { ArchModel } from "../arch/ArchUtils.ts";
 import {
   isCompareBranchMnemonic,
+  isLeaMnemonic,
   mnemonicToIROpcode,
   normalizeMnemonic,
 } from "../arch/Instructions.ts";
@@ -69,7 +70,14 @@ export class DisassemblyParser {
       : 0;
     const useStructured = structuredOperands.length > 0 &&
       structuredOperands.length === opexOperandCount;
-    const operands = useStructured ? structuredOperands : displayOperands;
+    let operands = useStructured ? structuredOperands : displayOperands;
+    if (
+      !useStructured && operands.length === 2 && isLeaMnemonic(mnemonic) &&
+      operands[1] instanceof IRRegister
+    ) {
+      const memory = this.fixedMemoryOperand(operands[1].name);
+      if (memory) operands = [operands[0], memory];
+    }
 
     const inst = new IRInstruction(
       addr,
@@ -313,6 +321,20 @@ export class DisassemblyParser {
       ? parseInt(body.slice(2), 16)
       : Number(body);
     return Number.isFinite(parsed) ? sign * parsed : undefined;
+  }
+
+  /** Text fallback for a complete fixed address. Never discard index terms. */
+  private fixedMemoryOperand(text: string): IRMemoryRef | undefined {
+    const match = text.match(
+      /^\[\s*([a-z][a-z0-9]*)\s*(?:([+-])\s*(0x[0-9a-f]+|\d+))?\s*\]$/i,
+    );
+    if (!match) return;
+    const offset = Number(match[3] ?? 0);
+    if (!Number.isSafeInteger(offset)) return;
+    return new IRMemoryRef(
+      this.registerOperand(match[1]),
+      match[2] === "-" ? -offset : offset,
+    );
   }
 
   /** Split operand string by commas and map to IRRegister/IRConstant. */

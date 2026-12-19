@@ -5,7 +5,13 @@
 // facts (type, opex, cond) when present; these tables are the fallback for
 // plain mnemonic text.
 
-import { IROpcode } from "../ir/IR.ts";
+import {
+  AssignExpression,
+  type IRInstruction,
+  IRMemoryRef,
+  IROpcode,
+  memoryReference,
+} from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 
 /** Mapping from instruction mnemonic to our coarse IR opcodes. */
@@ -215,6 +221,16 @@ export function isTerminatorMnemonic(mnemonic: string): boolean {
 /** Address computation without memory access (x86 lea). */
 export function isLeaMnemonic(mnemonic: string): boolean {
   return normalizeMnemonic(mnemonic) === "lea";
+}
+
+/** A decoded memory operand used as an address, without reading its contents. */
+export function addressOperand(inst: IRInstruction): IRMemoryRef | undefined {
+  if (inst.opType !== "lea" && !isLeaMnemonic(inst.mnemonic ?? "")) return;
+  const memory = inst.operands.find((op) => op instanceof IRMemoryRef);
+  if (memory instanceof IRMemoryRef) return memory;
+  if (inst.expr instanceof AssignExpression) {
+    return memoryReference(inst.expr.src);
+  }
 }
 
 /** Explicit load mnemonics (ARM ldr family; x86 loads are plain mov). */
