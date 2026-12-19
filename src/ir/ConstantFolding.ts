@@ -132,6 +132,16 @@ function foldMachineInteger(
   const width = BigInt(type.bits);
   let result: bigint;
   switch (op) {
+    case BinaryOperator.Clz: {
+      const bits = count > 64n ? 64n : count;
+      let value = BigInt.asUintN(Number(bits), unsigned);
+      result = bits;
+      while (value) {
+        value >>= 1n;
+        result--;
+      }
+      break;
+    }
     case BinaryOperator.Add:
       result = l + r;
       break;
@@ -217,6 +227,15 @@ export function foldIntegerUnary(
   if (v === undefined || !validWidth(width)) return undefined;
   let result: bigint;
   switch (op) {
+    case "popcnt": {
+      let value = BigInt.asUintN(Math.min(width, 64), v);
+      result = 0n;
+      while (value) {
+        value &= value - 1n;
+        result++;
+      }
+      return new IRConstant(Number(result), 64);
+    }
     case "-":
       result = -v;
       break;

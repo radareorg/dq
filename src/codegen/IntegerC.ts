@@ -114,6 +114,9 @@ export class IntegerC {
   unary(expression: UnaryExpr): string | undefined {
     const type = expression.integer;
     if (!type) return undefined;
+    if (expression.op === "popcnt") {
+      return `__builtin_popcountll(${this.unsigned(expression.operand, 64)})`;
+    }
     if (expression.op === "-") {
       return `(${this.cast(this.type(type.bits), "0")} - ${
         this.unsigned(expression.operand, type.bits)
@@ -203,6 +206,7 @@ export class IntegerC {
       "/": "div",
       "%": "mod",
       signext: "sext",
+      clz: "clz",
     } as Record<string, string>)[op];
     if (!operation) return undefined;
     const period = type.operandBits ?? bits;
@@ -256,7 +260,10 @@ export class IntegerC {
     }`;
     let body: string;
     const max = `((${u})-1)`;
-    if (operation === "shl" || operation === "shr") {
+    if (operation === "clz") {
+      body =
+        "if (b > 64) b = 64;\nif (!b) return 0;\na <<= 64 - b;\nreturn a ? __builtin_clzll(a) : b;";
+    } else if (operation === "shl" || operation === "shr") {
       body = `return b >= ${bits} ? 0 : a ${
         operation === "shl" ? "<<" : ">>"
       } b;`;

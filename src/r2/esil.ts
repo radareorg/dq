@@ -747,8 +747,8 @@ export class EsilParser {
       if (memoryBinAssign) {
         const op = ESIL_TO_BINARY[memoryBinAssign[1]];
         const size = parseInt(memoryBinAssign[2], 10);
-        const addr = stack.pop();
-        const val = stack.pop();
+        const addr = this.popValue(stack);
+        const val = this.popValue(stack);
         if (!op || !addr || !val) {
           throw new Error(
             `ESIL parse error: ${tk} requires value and address`,
@@ -771,7 +771,7 @@ export class EsilParser {
         tk.match(/^(\+\+|--)=\[(\d+)\]$/);
       if (memoryIncAssign) {
         const size = parseInt(memoryIncAssign[2], 10);
-        const addr = stack.pop();
+        const addr = this.popValue(stack);
         if (!addr) {
           throw new Error(`ESIL parse error: ${tk} requires an address`);
         }
@@ -826,17 +826,8 @@ export class EsilParser {
         if (stack.length < 2) {
           throw new Error("ESIL parse error: = requires 2 operands");
         }
-        const a = stack.pop() as IRExpression | undefined;
-        // Completed assignments stay on the stack as effects, not values:
-        // radare2 may push several operands before storing them
-        // ("v0,v1,x1,=,x2,=" for arm64 ldp), so the value belongs to the
-        // nearest VALUE beneath any effect already recorded.
-        const recorded: IRExpression[] = [];
-        while (stack.length > 0 && this.isStatement(stack[stack.length - 1])) {
-          recorded.unshift(stack.pop() as IRExpression);
-        }
-        const b = stack.pop() as IRExpression | undefined;
-        stack.push(...recorded);
+        const a = this.popValue(stack);
+        const b = this.popValue(stack);
         if (!a || !b) {
           throw new Error("ESIL parse error: = requires 2 operands");
         }
@@ -920,7 +911,7 @@ export class EsilParser {
 
       // "!=" (esil_negeq): logical-negate a register in place; pops one.
       if (tk === "!=") {
-        const dst = stack.pop();
+        const dst = this.popValue(stack);
         if (!dst) {
           throw new Error("ESIL parse error: != requires 1 operand");
         }
@@ -938,8 +929,8 @@ export class EsilParser {
       // Binary assignment (e.g. "+=", "-="): first pop is dst, second is src
       if (tk in BINARY_ASSIGNMENTS) {
         const op = BINARY_ASSIGNMENTS[tk];
-        const dst = stack.pop();
-        const val = stack.pop();
+        const dst = this.popValue(stack);
+        const val = this.popValue(stack);
         if (!dst || !val) {
           throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
         }
@@ -955,8 +946,8 @@ export class EsilParser {
       // "~" SIGNEXT (esil_signext): "width,value,~" pops value first, then
       // the bit width, and pushes value sign-extended from that width.
       if (tk === "~") {
-        const val = stack.pop();
-        const width = stack.pop();
+        const val = this.popValue(stack);
+        const width = this.popValue(stack);
         if (!val || !width) {
           throw new Error("ESIL parse error: ~ requires 2 operands");
         }
@@ -970,8 +961,8 @@ export class EsilParser {
       // "~=" SIGNEXT-assign (esil_signexteq): "width,reg,~=" sign-extends
       // reg in place from the given bit width.
       if (tk === "~=") {
-        const dst = stack.pop();
-        const width = stack.pop();
+        const dst = this.popValue(stack);
+        const width = this.popValue(stack);
         if (!dst || !width) {
           throw new Error("ESIL parse error: ~= requires 2 operands");
         }
@@ -989,7 +980,7 @@ export class EsilParser {
       // GOTO: jumps to the Nth word of the ESIL string; we cannot model
       // intra-ESIL control flow, so consume the target and mark unlifted.
       if (tk === "GOTO") {
-        const target = stack.pop();
+        const target = this.popValue(stack);
         if (!target) {
           throw new Error("ESIL parse error: missing target for GOTO");
         }
@@ -1132,10 +1123,8 @@ export class EsilParser {
           right,
           integerSemantics(128),
         );
-        const width = Math.max(
-          left instanceof RegisterExpression ? left.register.size : 64,
-          right instanceof RegisterExpression ? right.register.size : 64,
-        );
+        // esil_long_mul always widens two unsigned 64-bit inputs.
+        const width = 64;
         stack.push(
           this.integerBinary(
             BinaryOperator.Shr,
@@ -1348,7 +1337,9 @@ export class EsilParser {
     };
     // fma(m, n, a): r2 pops the factors first, then the addend.
     if (tk === "F*+") {
-      const m = stack.pop(), n = stack.pop(), a = stack.pop();
+      const m = this.popValue(stack),
+        n = this.popValue(stack),
+        a = this.popValue(stack);
       if (!m || !n || !a) {
         throw new Error(`ESIL parse error: ${tk} requires 3 operands`);
       }
@@ -1364,7 +1355,7 @@ export class EsilParser {
       return true;
     }
     if (tk === "-F") {
-      const value = stack.pop();
+      const value = this.popValue(stack);
       if (!value) throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
       stack.push(new UnaryOpExpression(UnaryOperator.Neg, value));
       return true;
@@ -1372,8 +1363,8 @@ export class EsilParser {
     if (tk in fpBinary) {
       // Same order as integer binary ops: first pop is the left operand
       // (dst), second is the right (src). r2 float ops compute dst OP src.
-      const left = stack.pop();
-      const right = stack.pop();
+      const left = this.popValue(stack);
+      const right = this.popValue(stack);
       if (!left || !right) {
         throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
       }
@@ -1398,7 +1389,7 @@ export class EsilParser {
     }
     // Single-operand conversions retain their operation explicitly.
     if (FP_CONV_TOKENS.has(tk)) {
-      const value = stack.pop();
+      const value = this.popValue(stack);
       if (!value) {
         throw new Error(`ESIL parse error: ${tk} requires 1 operand`);
       }
@@ -1420,7 +1411,7 @@ export class EsilParser {
     // pop the bit-index operand for the bare $s/$c/$b/$o forms
     if (tk.length === 2 && kind !== "z" && kind !== "p") {
       if (stack.length > 0) {
-        const bit = stack.pop();
+        const bit = this.popValue(stack);
         if (bit instanceof ConstantExpression) {
           bitIndex = Number(bit.constant.value);
         }

@@ -33,6 +33,7 @@ export enum OperandKind {
 //  UNARY / BINARY OPERATORS
 // -----------------------------------------------------------------------------
 export enum UnaryOperator {
+  PopCount = "popcnt",
   Neg = "-", // arithmetic negation
   BitwiseNot = "~", // bitwise not
   LogicalNot = "!", // logical not
@@ -77,6 +78,7 @@ export enum BinaryOperator {
   RotL = "rol", // rotate left
   RotR = "ror", // rotate right
   SignExt = "signext", // sign-extend left operand from right-operand bit width
+  Clz = "clz", // count leading zeroes in the specified low bits
 }
 
 /** true if op is commutative */
@@ -119,6 +121,7 @@ export function flipRelation(op: BinaryOperator): BinaryOperator {
 // ESIL; they are handled specially by EsilParser and must not be listed here.
 export const ESIL_TO_UNARY: Record<string, UnaryOperator> = {
   "!": UnaryOperator.LogicalNot,
+  "POPCNT": UnaryOperator.PopCount,
 };
 export const ESIL_TO_BINARY: Record<string, BinaryOperator> = {
   "+": BinaryOperator.Add,
@@ -136,6 +139,7 @@ export const ESIL_TO_BINARY: Record<string, BinaryOperator> = {
   ">>": BinaryOperator.Shr,
   "LSR": BinaryOperator.Shr,
   "ASR": BinaryOperator.Sar,
+  "CLZ": BinaryOperator.Clz,
   "ROR": BinaryOperator.RotR,
   "ROL": BinaryOperator.RotL,
   "<": BinaryOperator.Lt,

@@ -414,12 +414,22 @@ export class PythonCodeGenerator implements CodeGenerator {
       }
       case AstKind.Unary: {
         const n = node as UnaryExpr;
+        if (n.op === "popcnt") {
+          return `(${
+            this.generateExpression(n.operand, indentLevel)
+          } & 0xffffffffffffffff).bit_count()`;
+        }
         return `(${n.op}${
           this.generateExpression(n.operand as ExprNode, indentLevel)
         })`;
       }
       case AstKind.Binary: {
         const n = withBitwiseHexLiterals(node as BinaryExpr);
+        if (n.op === "clz") {
+          const value = this.generateExpression(n.left, indentLevel);
+          const width = this.generateExpression(n.right, indentLevel);
+          return `(lambda x, w: w - (x & ((1 << w) - 1)).bit_length())(${value}, min(64, (${width}) & 0xffffffffffffffff))`;
+        }
         return `(${
           this.generateExpression(n.left as ExprNode, indentLevel)
         } ${n.op} ${
