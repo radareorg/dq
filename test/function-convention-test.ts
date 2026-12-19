@@ -30,6 +30,66 @@ function assert(name: string, okay: boolean): void {
   console.log(`PASS ${name}`);
 }
 
+{
+  const client = new Radare2Client(
+    new MetadataContext({
+      fload: () => "",
+      cmd(command) {
+        if (command === "tcck") {
+          return [
+            "default.cc=amd64",
+            "cc.ms.shadow=32",
+            ...Array.from(
+              { length: 8 },
+              (_, i) => `cc.amd64.fparg${i}=vector${i}`,
+            ),
+          ].join("\n");
+        }
+        if (command.startsWith("afij @")) {
+          const addr = Number(command.split("@")[1]);
+          const calltype = addr === 16
+            ? "amd64"
+            : addr === 32
+            ? "ms"
+            : "custom";
+          return JSON.stringify([{ name: "target", addr, size: 4, calltype }]);
+        }
+        if (
+          command.startsWith("afcrj @")
+        ) return '{"args":["first","second","third","fourth"]}';
+        return "[]";
+      },
+    }),
+  );
+  const caller = new ArchModel().forFunction(client.getCallConventionRegs(16));
+  const call = new IRInstruction(0, 4, IROpcode.Call);
+  const local = caller.registerVarargs(call);
+  assert(
+    "the default bank uses the reported floating roles",
+    local?.floating[1] === "vector1" && !local.sharedPositions,
+  );
+  call.callStorage = caller.callStorage(
+    client.getCallConventionRegs(32)!,
+    false,
+    false,
+  );
+  const callee = caller.registerVarargs(call);
+  assert(
+    "Win64 shares argument positions and reserves the home area",
+    callee?.sharedPositions === true && callee.stackOffset === 32 &&
+      callee.floating[1] === "xmm1",
+  );
+  call.callStorage = caller.callStorage(
+    client.getCallConventionRegs(48)!,
+    false,
+    false,
+  );
+  assert(
+    "unknown callee slots cannot inherit the caller's bank",
+    !caller.registerVarargs(call),
+  );
+}
+
 // Neither a custom argument slot nor an explicitly empty dynamic convention
 // should change the register profile used by the next function.
 for (

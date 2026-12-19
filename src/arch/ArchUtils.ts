@@ -132,6 +132,7 @@ type RegisterGroup = ReadonlySet<string>;
 type RegisterKey = RegisterGroup | string;
 
 interface FunctionRoles {
+  readonly registerVarargs?: FunctionConvention["registerVarargs"];
   readonly args: readonly string[];
   readonly declaredArgumentCount: number;
   readonly argumentSlots: ReadonlyMap<RegisterKey, number>;
@@ -243,6 +244,7 @@ export class ArchModel {
     const primary = cc.ret ?? cc.rets?.[0];
     return {
       argumentRegisters: roles.args,
+      registerVarargs: roles.registerVarargs,
       receiverRegister: roles.self,
       errorRegister: roles.error,
       returnRegisters: cc.rets?.length ? [...cc.rets] : undefined,
@@ -311,6 +313,7 @@ export class ArchModel {
     return {
       args,
       declaredArgumentCount: cc?.args.length ?? 0,
+      registerVarargs: cc?.registerVarargs,
       argumentSlots,
       results,
       floating: profile.floating,
@@ -341,6 +344,7 @@ export class ArchModel {
       ...this.roles,
       args: [],
       declaredArgumentCount: 0,
+      registerVarargs: undefined,
       argumentSlots: new Map(),
     };
   }
@@ -389,13 +393,11 @@ export class ArchModel {
     return this.roles.argumentSlots.get(this.group(regName) ?? regName) ?? -1;
   }
 
-  /**
-   * Whether variadic arguments travel in the ordinary argument registers.
-   * True for SysV and Windows x86-64; Apple arm64 spills them to the stack
-   * and the model does not know the OS, so arm64 stays conservative.
-   */
-  passesVarargsInRegisters(): boolean {
-    return this.roles.args[0] === "rdi" || this.roles.args[0] === "rcx";
+  /** An explicit callee with unknown placement cannot borrow the caller's bank. */
+  registerVarargs(call: IRInstruction) {
+    return call.callStorage
+      ? call.callStorage.registerVarargs
+      : this.roles.registerVarargs;
   }
 
   usesStackArguments(): boolean {

@@ -522,6 +522,7 @@ export class IRInstruction {
   public syscallClobbers?: readonly string[];
   /** Per-call ABI candidate storage; argument registers do not imply arity. */
   public callStorage?: {
+    registerVarargs?: FunctionConvention["registerVarargs"];
     argumentRegisters: readonly string[];
     receiverRegister?: string;
     errorRegister?: string;

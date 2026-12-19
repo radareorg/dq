@@ -295,6 +295,62 @@ function analyzer(
   }
 }
 
+// Use renamed register banks so the same profile exercises both conventions.
+{
+  const general = ["x0", "x1", "x2", "x3"];
+  const floating = ["fp_a", "fp_b", "fp_c", "fp_d"];
+  const recover = (name: string, format: string, sharedPositions: boolean) => {
+    const invoke = call(0x4100, name);
+    invoke.callStorage = {
+      argumentRegisters: general,
+      registerVarargs: {
+        floating,
+        sharedPositions,
+        stackOffset: sharedPositions ? 32 : 0,
+      },
+    };
+    const regs = new Map([
+      ["x0", stringConst(format)],
+      ["x1", numberConst(11)],
+      ["x2", numberConst(22)],
+      ["x3", numberConst(33)],
+    ]);
+    return analyzer(
+      [invoke],
+      new Map([[invoke.addr, { regs, mem: new Map() }]]),
+    )
+      .recoverCallArgs(invoke).args.slice(1).map((arg) =>
+        arg instanceof ConstExpr
+          ? arg.value
+          : arg instanceof VarRefExpr
+          ? arg.name
+          : undefined
+      );
+  };
+  const sysv = recover("printf", "%f %d %f", false);
+  assert(
+    "independent floating slots interleave with previously recovered integers",
+    sysv.length === 3 && sysv[0] === "fp_a" && sysv[1] === 11 &&
+      sysv[2] === "fp_b",
+  );
+  const win = recover("printf", "%f %d %f", true);
+  assert(
+    "shared floating slots skip the format and each duplicated integer home",
+    win.length === 3 && win[0] === "fp_b" && win[1] === 22 && win[2] === "fp_d",
+  );
+  const width = recover("printf", "%% %*.*f %d", false);
+  assert(
+    "width and precision advance only the integer bank",
+    width.length === 4 && width[0] === 11 && width[1] === 22 &&
+      width[2] === "fp_a" && width[3] === 33,
+  );
+  const scan = recover("scanf", "%*d %lf %d", false);
+  assert(
+    "scanf destinations occupy general slots",
+    scan.length === 2 && scan[0] === 11 && scan[1] === 22,
+  );
+}
+
 // User-defined varargs use the target ABI rather than a printf name heuristic.
 {
   const invoke = call(0x4010, "user_log");

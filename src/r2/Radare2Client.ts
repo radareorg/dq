@@ -2920,6 +2920,9 @@ export class Radare2Client implements Radare2Interface {
         fprets: cc.fprets,
         roles: cc.roles,
         argHomes: cc.arg_homes,
+        registerVarargs: dynamic
+          ? undefined
+          : this.conventions().registerVarargs(name),
       }
       : null;
     // r2 does not auto-assign the swift convention: for methods of a

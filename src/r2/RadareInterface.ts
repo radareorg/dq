@@ -96,6 +96,14 @@ export interface ExportedFunctionSignature {
   args: { name: string; type: string }[];
 }
 
+export interface RegisterVarargs {
+  /** Independent floating bank, or alternatives for the same argument positions. */
+  readonly floating: readonly string[];
+  readonly sharedPositions: boolean;
+  /** Bytes before the first overflow argument at the call site. */
+  readonly stackOffset: number;
+}
+
 /** Entry storage roles from afcrj or the current function's afchj dyncc. */
 export interface FunctionConvention {
   args: string[];
@@ -107,6 +115,7 @@ export interface FunctionConvention {
   error?: string;
   roles?: Record<string, string>;
   argHomes?: string[][];
+  registerVarargs?: RegisterVarargs;
 }
 
 /** Raw syscall database evidence, distinct from a libc prototype. */

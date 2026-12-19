@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-8b. Carry the callee's register banks to format recovery.
+**Next up** — ABI-8c. Check overflow slots and missing stores.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -601,10 +601,12 @@ Report production line changes separately from tests and documentation.
   arguments. Keep scanf pointer arguments separate.
   - [x] **ABI-8a** Share format argument classification with C integer
     casts. Check input suppression, dynamic widths and unsupported formats.
-  - [ ] **ABI-8b** Resolve the callee's register banks and interleave
+  - [x] **ABI-8b** Resolve the callee's register banks and interleave
     values in source order. Check shared positions and independent banks.
   - [ ] **ABI-8c** Check stack overflow, missing slots and live compiler
     output. Keep previous call results single-use.
+  - [ ] **ABI-8d** Check the C type of a floating constant passed at the
+    ellipsis. Compare a rebuilt call against the original.
 
 ### P2 · Dataflow and representation
 
@@ -2566,3 +2568,19 @@ The build and focused format and callsite tests passed. A Clang SysV
 probe of `printf("%f %d", 1.5, getcount())` exposed a second issue. A
 general-purpose argument already recovered in the scan can belong after
 a floating argument. Appending registers to the end cannot repair this.
+
+### ABI-8b · Interleave register banks by argument position
+
+The local `afcrj` output only describes integer arguments. Read the
+independent SysV floating sequence from the cached `tcck` database.
+Win64 shares four positions and reserves 32 bytes before stack arguments.
+Keep that mapping in the [convention reader](../src/r2/ConventionDatabase.ts).
+An explicit call with missing placement cannot inherit a different ABI.
+
+Reorder previously recovered integer expressions alongside floating
+registers. This preserves a prior call result in a later position.
+The [callsite tests](../test/callsite-analyzer-test.ts) use renamed banks.
+The [convention tests](../test/function-convention-test.ts) check a Win64
+callee under a SysV caller and an unknown convention. Both passed along
+with the build and format tests. Clang object files exposed two remaining
+cases, a fifth Win64 argument and a double printed as its integer bits.

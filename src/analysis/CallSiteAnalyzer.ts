@@ -77,7 +77,10 @@ import {
   objectiveCMessageSendInfo,
 } from "../semantics/ObjectiveCMessage.ts";
 import type { CPlusPlusClassFact } from "../semantics/CPlusPlusTypes.ts";
-import type { Radare2Interface } from "../r2/RadareInterface.ts";
+import type {
+  Radare2Interface,
+  RegisterVarargs,
+} from "../r2/RadareInterface.ts";
 import {
   coreFoundationArgumentConstantName,
   coreFoundationCallInfo,
@@ -88,6 +91,7 @@ import {
 } from "../semantics/JNI.ts";
 import { JNICallResolver } from "./JNICallResolver.ts";
 import {
+  type FormatArgument,
   formatArguments,
   formatCall,
   FormatSlot,
@@ -651,6 +655,8 @@ export class CallSiteAnalyzer {
     // objc_msgSend's ellipsis describes method signatures. Selector
     // arguments still occupy ordinary slots on a stack-varargs ABI.
     const format = formatCall(target);
+    const registers = format &&
+      this.ctx.callArgRecovery.archModel().registerVarargs(callInst);
     const cf = target ? coreFoundationCallInfo(target) : undefined;
     const variadic = format !== undefined || cf?.variadic ||
       callInst.callSummary?.variadic;
@@ -687,7 +693,7 @@ export class CallSiteAnalyzer {
     }
     const snapshotArgs = this.recoverSnapshotArgs(...inputs);
     const scannedArgs = this.recoverScannedArgs(...inputs);
-    if (format?.index === 0 && onStack === undefined) {
+    if (format?.index === 0 && onStack === undefined && !registers) {
       this.completePrintfArgs(idx, snapshotArgs);
       this.completePrintfArgs(idx, scannedArgs);
     }
@@ -695,7 +701,7 @@ export class CallSiteAnalyzer {
     // following argument is a previous call result only the scan resolved.
     if (
       this.ctx.callArgRecovery.recompile &&
-      this.ctx.callArgRecovery.archModel().passesVarargsInRegisters() &&
+      registers &&
       format?.index === 0 &&
       snapshotArgs.args.length === 1 &&
       snapshotArgs.args[0] instanceof ConstExpr &&
@@ -731,13 +737,20 @@ export class CallSiteAnalyzer {
     }
     if (fixed !== undefined && recovered.args.length === fixed) {
       this.appendVarargSpills(idx, recovered);
-    } else if (format !== undefined && !onStack) {
-      this.completeVariadicRegisterArgs(
-        format.index,
-        format.input,
-        argRegNames,
-        recovered,
-      );
+    } else if (format && registers && !onStack) {
+      const literal = recovered.args[format.index];
+      if (literal instanceof ConstExpr && typeof literal.value === "string") {
+        const slots = formatArguments(literal.value, format.input);
+        if (slots) {
+          this.completeVariadicRegisterArgs(
+            format.index + 1,
+            slots,
+            registers,
+            argRegNames,
+            recovered,
+          );
+        }
+      }
     }
     this.resolveSpilledResult(idx, recovered);
     return this.decorateJNIArgs(
@@ -746,41 +759,38 @@ export class CallSiteAnalyzer {
     );
   }
 
-  /**
-   * SysV x86-64 passes variadic arguments in registers. When the format
-   * string needs more conversions than the recovery spelled (a slot whose
-   * snapshot value was stale, or beyond the scan's probe count), name the
-   * remaining argument registers: their defining statements stay in the
-   * body and carry the values.
-   */
+  /** The initial scan is in general-register order. A floating
+   * argument may precede an already recovered integer or call result. */
   private completeVariadicRegisterArgs(
-    fmtIdx: number,
-    input: boolean,
-    argRegNames: string[],
+    fixed: number,
+    slots: FormatArgument[],
+    layout: RegisterVarargs,
+    general: string[],
     recovered: RecoveredArgs,
   ): void {
-    if (!this.ctx.callArgRecovery.archModel().passesVarargsInRegisters()) {
-      return;
+    const arch = this.ctx.callArgRecovery.archModel();
+    const ordered = recovered.args.slice(0, fixed);
+    let integer = fixed, floating = 0;
+    for (const { slot } of slots) {
+      if (slot === FormatSlot.LongDouble) break;
+      const fp = slot === FormatSlot.Double;
+      const index = layout.sharedPositions
+        ? ordered.length
+        : fp
+        ? floating++
+        : integer++;
+      const register = (fp ? layout.floating : general)[index];
+      if (!register) break;
+      const value = (!fp ? recovered.args[index] : undefined) ??
+        this.mapArgExpr(
+          new RegisterExpression(
+            new IRRegister(register, arch.registerBitWidth(register)),
+          ),
+        );
+      if (!value) break;
+      ordered.push(value);
     }
-    const fmt = recovered.args[fmtIdx];
-    if (!(fmt instanceof ConstExpr) || typeof fmt.value !== "string") return;
-    const conversions = formatArguments(fmt.value, input);
-    if (!conversions) return;
-    let nextInt = recovered.args.length;
-    let nextFloat = 0;
-    for (
-      const conversion of conversions.slice(recovered.args.length - fmtIdx - 1)
-    ) {
-      if (conversion.slot === FormatSlot.LongDouble) break;
-      const isFloat = conversion.slot === FormatSlot.Double;
-      const reg = isFloat ? `xmm${nextFloat++}` : argRegNames[nextInt++];
-      if (!reg || nextFloat > 8) break;
-      const mapped = this.mapArgExpr(
-        new RegisterExpression(new IRRegister(reg, isFloat ? 128 : 64)),
-      );
-      if (mapped === undefined) break;
-      recovered.args.push(mapped);
-    }
+    recovered.args = ordered;
   }
 
   /**
@@ -1447,7 +1457,9 @@ export class CallSiteAnalyzer {
 
   private variadicOnStack(call: IRInstruction): boolean | undefined {
     return call.callSummary?.variadicOnStack ??
-      this.ctx.r2?.variadicOnStack?.();
+      (this.ctx.callArgRecovery.archModel().registerVarargs(call)
+        ? false
+        : this.ctx.r2?.variadicOnStack?.());
   }
 
   private chooseRecoveredArgs(
@@ -1795,10 +1807,6 @@ export class CallSiteAnalyzer {
     if (args.length !== 1 || args[0] instanceof CallExpr) return;
     if (this.appendVarargSpills(callIdx, recovered)) return;
 
-    if (
-      this.ctx.callArgRecovery.recompile &&
-      this.ctx.callArgRecovery.archModel().passesVarargsInRegisters()
-    ) return;
     const secondArg = this.recoverSecondArgFromLocals(callIdx);
     if (secondArg) {
       args.push(secondArg.arg);
