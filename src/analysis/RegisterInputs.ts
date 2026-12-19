@@ -19,6 +19,7 @@ import {
   type IRInstruction,
   IRMemoryRef,
   IROpcode,
+  isPlainValue,
   MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.ts";
@@ -249,10 +250,24 @@ export function registerWriteBefore(
     for (let i = effects.length - 1; i >= 0; i--) {
       const e = effects[i];
       if (e instanceof ConditionalEffectExpression) {
-        if (inst.opcode === IROpcode.CJmp && controlOnlyGuard(e, arch)) {
-          continue;
+        if (inst.opcode === IROpcode.CJmp) {
+          if (controlOnlyGuard(e, arch)) continue;
+          return null;
         }
-        return null;
+        // A guarded update can leave another register available on both paths.
+        const independent = (effect: IRExpression) =>
+          effect instanceof AssignExpression &&
+          effect.dst instanceof RegisterExpression &&
+          !overlap.has(effect.dst.register.name) &&
+          !arch.isProgramCounter(effect.dst.register.name) &&
+          !(options.stopAtStackWrite &&
+            arch.isStackPointer(effect.dst.register.name)) &&
+          isPlainValue(effect.src, false);
+        if (
+          !isPlainValue(e.condition, false) ||
+          !e.whenTrue.every(independent) || !e.whenFalse.every(independent)
+        ) return null;
+        continue;
       }
       if (
         !(e instanceof AssignExpression) ||

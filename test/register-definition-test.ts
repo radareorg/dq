@@ -42,6 +42,18 @@ second.expr = write("top", 7);
 if (scan()?.idx !== 0 || scan({ stopAtStackWrite: true }) !== null) {
   throw Error("a changed stack pointer invalidates address copies");
 }
+const update = new ConditionalEffectExpression(write("wide", 1).src, [
+  second.expr,
+]);
+second.expr = update;
+if (scan()?.idx !== 0 || scan({ stopAtStackWrite: true }) !== null) {
+  throw Error("a guarded write should block only dependent reads");
+}
+update.whenFalse.push(write("byte", 9));
+if (scan() !== null) throw Error("overlap in the other arm must block replay");
+update.whenFalse[0] = write("cursor", 0);
+if (scan() !== null) throw Error("implicit control transfer crossed");
+second.expr = update.whenTrue[0];
 second.exprs = [write("wide", 2), write("wide", 3), second.expr];
 if (scan()?.src !== (second.exprs[1] as AssignExpression).src) {
   throw Error("use the final matching effect");

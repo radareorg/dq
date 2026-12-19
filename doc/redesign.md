@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — REGION-1. Retire repeated work and move signature decisions out of region construction.
+**Next up** — VALUE-2i. Preserve proven values across memory reuse.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -537,6 +537,8 @@ evidence required to retire it.
 - [x] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
+  - [x] **VALUE-2h** Check independent guarded updates, overlapping arms and hidden transfers.
+  - [ ] **VALUE-2i** Keep proven literal transfers through a later store without reviving killed snapshots.
   - [x] **VALUE-2g** Distinguish an unavailable conditional value from an absent definition.
   - [x] **VALUE-2f** Separate entry from blocked dispatch and invalidate overwritten pointer spills.
   - [x] **VALUE-2e** Check equivalent branch forms, conflicting edges and incomplete lifts.
@@ -2960,3 +2962,7 @@ for membership. Replaced it with a set and removed a duplicate expression
 walk. registerWriteCovers answers whether a write kills a live view,
 including a shifted slice. registerWriteDefines still requires a directly
 usable value. The shifted view test, five related suites and build pass.
+
+### VALUE-2h · Test what a guard can change
+
+Rebuilding 2832f4c and f8995bc isolated a lost constant when a guarded sign extension writes a different register. The shared lookup now checks both arms for independent plain writes. Overlapping aliases, stack changes for address queries, hidden transfers and opaque effects still stop it. Register and syscall units pass. The original integration case exposed a second independent loss after 634c564, tracked in VALUE-2i.
