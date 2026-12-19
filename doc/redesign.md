@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — RECOVER-1b.2. Verify the copy into argument storage in
-the x86-64 example in §4. Check the actual argument left by structuring
-before replacing a register read with a local.
+**Next up** — RECOVER-1c. Check the guarded pointer load in `VoidReturn`
+against the result and argument slots, pointer width and actual rejoin.
+Keep a live second result visible.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -117,7 +117,7 @@ A had a custom calling convention. B had no explicit convention.
 
 | Location | Current assumption | Generalized construction |
 |---|---|---|
-| [CheckedCallResult.ts](../src/semantics/CheckedCallResult.ts) | Direct test of a result passed in the same slot | RECOVER-1a checks the tested register view. RECOVER-1b covers copies and flags |
+| [CheckedCallResult.ts](../src/semantics/CheckedCallResult.ts) | Direct test of a result passed in the same slot | RECOVER-1a and RECOVER-1b verify the tested register view, flag producer and transfer to the first argument |
 | [CallSiteAnalyzer.ts](../src/analysis/CallSiteAnalyzer.ts) | Counted and CoreFoundation varargs still check `x0` | Use the callee's variadic ABI and verified argument locations |
 | [VoidReturn.ts](../src/semantics/VoidReturn.ts) | A guarded cleanup requires `cbz x0` and a 64-bit load | Reuse the zero comparison and verify pointer width, the cleanup argument and the rejoin |
 | [AllocationWrapper.ts](../src/analysis/AllocationWrapper.ts#L10) | Exact ARM64 instruction sequences | Argument forwarding and verified allocator call |
@@ -493,12 +493,12 @@ Report production line changes separately from tests and documentation.
   RISC-V. Test incompatible widths, wrong edges and intervening writes (§4).
   - [x] **RECOVER-1a** Decode direct register zero tests in the instruction
     adapter. Verify result and argument storage in both recovery paths.
-  - [ ] **RECOVER-1b** Cover a separate flag producer and the copy from
+  - [x] **RECOVER-1b** Cover a separate flag producer and the copy from
     result to argument storage in the x86-64 example. Reject unrelated
     flag writes and partial copies.
     - [x] **RECOVER-1b.1** Share the comparison behind a branch. Check
       masks, width, flag clobbers and the structured fallthrough.
-    - [ ] **RECOVER-1b.2** Trace a full register copy to the receiving
+    - [x] **RECOVER-1b.2** Trace a full register copy to the receiving
       argument. Exercise the whole pipeline with a lifted PC write.
   - [ ] **RECOVER-1c** Check guarded loads in `VoidReturn` against the
     result and argument slots. Cover alternative exits, a live second
@@ -1979,3 +1979,24 @@ files passed lint with no explicit `any`. The workspace and isolated builds
 matched. All 53 focused files, 250 unit files, runtime checks, 60 round
 trips (336 executions), 233 integration specs and 11 native parity checks
 passed. All 83 sampled outputs matched `b345767`, including `/bin/ls`.
+
+### RECOVER-1b.2 · Follow a full register copy to the first argument
+
+The [pipeline test](../test/checked-call-result-test.ts) includes the
+lifted PC write for the x86-64 branch in §4. The guarded call now passes
+the local holding `source()` to `sink`. The producer runs once whether
+argument recovery keeps the move in the AST or folds it into the call.
+
+Follow the tested register in place or through one full copy on the
+unique fallthrough to the next call. Reject overlapping writes, partial
+copies, mixed effects on the move and conflicting storage. Consult the
+profile only when the AST has no slot list and the first argument is
+already a register read. An explicit empty list stays authoritative.
+Keep constants, unrelated arguments and later parameters intact.
+
+This added 53 net production lines and 162 test lines. All six TypeScript
+files in RECOVER-1b passed type checks and lint with no explicit `any`.
+The 54 focused files, 250 unit files, runtime checks, 60 round trips
+(336 executions), 233 integration specs and 11 native parity checks passed.
+The workspace and isolated builds matched. All 83 sampled outputs
+matched `b345767`, including `/bin/ls`.

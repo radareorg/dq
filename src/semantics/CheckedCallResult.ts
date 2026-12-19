@@ -31,6 +31,7 @@ import {
   isPlainValue,
   RegisterExpression,
 } from "../ir/IR.ts";
+import { sameRegisterRead } from "../ir/Storage.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
 
 /** A narrower write may zero-extend, but it cannot supply a wider pointer. */
@@ -51,7 +52,8 @@ export function checkedCallResult(block: IRBasicBlock, arch: ArchModel) {
   if (
     !branch || !previous || branch.opcode !== IROpcode.CJmp ||
     previous.endAddr !== branch.addr ||
-    branch.fail !== branch.endAddr || branch.jump === branch.fail ||
+    branch.fail !== branch.endAddr || branch.jump === undefined ||
+    branch.jump === branch.fail ||
     branch.unlifted?.length || branch.branchPredicate ||
     branch.sourceCondition ||
     instructionHasStateBarrier(branch)
@@ -100,9 +102,67 @@ export function checkedCallResult(block: IRBasicBlock, arch: ArchModel) {
   return { producer, branch, op, reg };
 }
 
-// A branch on a call result can separate it from a second call that
-// receives it in the same ABI slot. Recover only a unique fallthrough
-// path with a known one-argument prototype and no intervening clobber.
+/** Follow the tested value to the first argument of the next call.
+ * The copy may have disappeared from the AST during argument recovery.
+ * Verify the full register read and write in IR before replacing it. */
+function checkedArgument(
+  block: IRBasicBlock,
+  reg: IRRegister,
+  user: CallExpr,
+  arch: ArchModel,
+): { copy?: number } | undefined {
+  const arg = user.args[0];
+  // Only an existing register read can corroborate an implicit ABI slot.
+  const slots = user.argumentStorage ??
+    (arg ? arch.getArgumentRegisters() : []);
+  const slot = slots[0];
+  if (!slot || arch.registerBitWidth(slot) < reg.size) return;
+  if (
+    arg && (!(arg instanceof VarRefExpr) ||
+      arch.registerBitWidth(arg.name) < reg.size ||
+      !arch.sameRegister(arg.name, reg.name) &&
+        !arch.sameRegister(arg.name, slot))
+  ) return;
+
+  const inPlace = arch.sameRegister(slot, reg.name);
+  let copy: number | undefined;
+  const result = arch.overlappingRegisters(reg.name);
+  const argument = inPlace ? result : arch.overlappingRegisters(slot);
+  for (const inst of block.instructions) {
+    if (inst.unlifted?.length || instructionHasStateBarrier(inst)) return;
+    if (inst.isCall()) {
+      const storage = inst.callStorage?.argumentRegisters[0];
+      if (
+        inst.addr !== user.addrRange[0] || inst.conditionalCall ||
+        (!inPlace && copy === undefined) ||
+        inst.callStorage && (!arch.sameRegister(storage, slot) ||
+            arch.registerBitWidth(storage) < reg.size)
+      ) return;
+      return { copy };
+    }
+    const effects = instructionExprs(inst);
+    if (!effects.length || inst.isJump() || inst.isReturn()) return;
+    for (const effect of effects) {
+      if (
+        !(effect instanceof AssignExpression &&
+          effect.dst instanceof RegisterExpression)
+      ) return;
+      const dst = effect.dst.register;
+      if (result.has(dst.name)) return;
+      if (!argument.has(dst.name)) continue;
+      if (
+        inPlace || copy !== undefined || effects.length !== 1 ||
+        dst.temporary || dst.size !== reg.size ||
+        dst.size !== arch.registerBitWidth(dst.name) ||
+        !arch.sameRegister(dst.name, slot) ||
+        !(effect.src instanceof RegisterExpression) ||
+        !sameRegisterRead(effect.src.register, reg, arch)
+      ) return;
+      copy = inst.addr;
+    }
+  }
+}
+
 export function recoverCheckedCallResults(
   fn: FunctionNode,
   ir: IRFunction,
@@ -110,7 +170,7 @@ export function recoverCheckedCallResults(
 ): void {
   if (fn.hasCustomFrame) return;
   const uses = new Map<number, {
-    target: number;
+    next: IRBasicBlock;
     branch: IRInstruction;
     op: BinaryOperator;
     reg: IRRegister;
@@ -118,32 +178,9 @@ export function recoverCheckedCallResults(
   for (const block of ir.basicBlocks.values()) {
     const test = checkedCallResult(block, arch);
     if (!test) continue;
-    const overlaps = arch.overlappingRegisters(test.reg.name);
     const next = ir.basicBlocks.get(test.branch.endAddr);
-    if (
-      !next || next.predecessors.size !== 1 || !next.predecessors.has(block)
-    ) continue;
-    for (const inst of next.instructions) {
-      if (inst.unlifted?.length || instructionHasStateBarrier(inst)) break;
-      if (inst.isCall()) {
-        const arg = inst.callStorage?.argumentRegisters[0];
-        if (
-          !inst.conditionalCall && (!inst.callStorage ||
-            coversView(arch, arg, test.reg))
-        ) {
-          uses.set(test.producer.addr, { target: inst.addr, ...test });
-        }
-        break;
-      }
-      const effects = instructionExprs(inst);
-      if (
-        !effects.length || inst.isJump() || inst.isReturn() ||
-        !effects.every((e) =>
-          e instanceof AssignExpression &&
-          e.dst instanceof RegisterExpression &&
-          !overlaps.has(e.dst.register.name)
-        )
-      ) break;
+    if (next?.predecessors.size === 1 && next.predecessors.has(block)) {
+      uses.set(test.producer.addr, { next, ...test });
     }
   }
   if (!uses.size) return;
@@ -173,30 +210,24 @@ export function recoverCheckedCallResults(
       const address = call.addrRange[0];
       const use = uses.get(address);
       if (!use || call.callee || call.typeInfo?.name === "void") continue;
-      const { target, branch, op, reg } = use;
-      const previous = callOf(list[i - 1]);
-      // The standalone call and the condition represent one instruction.
-      if (
-        previous && previous.addrRange[0] === address &&
-        previous.func === call.func
-      ) {
-        list.splice(--i, 1);
-      }
+      const { next, branch, op, reg } = use;
       // The branch can be inverted by the structurer. Verify the actual
       // register view and the transfer before substituting the value.
       if (stmt.elseBlock || test.addrRange[0] !== branch.addr) continue;
       const fallthrough = test.op === op ? list : stmt.thenBlock.statements;
-      let j = fallthrough === list ? i + 1 : 0;
+      const start = fallthrough === list ? i + 1 : 0;
+      let j = start;
       while (
         fallthrough[j] instanceof AssignmentNode &&
-        fallthrough[j].addrRange[0] < target
+        fallthrough[j].addrRange[0] < next.endAddr
       ) j++;
       const user = callOf(fallthrough[j]);
       if (
-        !user || user.addrRange[0] !== target || user.callee ||
-        user.args.length || user.parameterTypes?.length !== 1 ||
-        !coversView(arch, user.argumentStorage?.[0], reg)
+        !user || user.callee ||
+        user.parameterTypes?.length !== (user.args.length || 1)
       ) continue;
+      const argument = checkedArgument(next, reg, user, arch);
+      if (!argument) continue;
       const type = user.parameterTypes[0];
       const shape = parseCTypeShape(type?.name);
       if (
@@ -205,20 +236,42 @@ export function recoverCheckedCallResults(
           reg.size ||
         (!shape.pointerDepth && shape.scalar?.category !== "integer")
       ) continue;
-      if (op === BinaryOperator.Ne) {
-        user.args.push(new ConstExpr([branch.addr, branch.endAddr], 0));
-        continue;
-      }
       const name = "result_" + address.toString(16);
-      if (names.has(name)) continue;
+      if (op === BinaryOperator.Eq && names.has(name)) continue;
+      const value = () =>
+        op === BinaryOperator.Ne
+          ? new ConstExpr([branch.addr, branch.endAddr], 0)
+          : new VarRefExpr(call.addrRange, name, type);
+      if (argument.copy !== undefined) {
+        for (let k = start; k < j; k++) {
+          const move = fallthrough[k];
+          if (
+            move instanceof AssignmentNode &&
+            move.addrRange[0] === argument.copy &&
+            move.value instanceof VarRefExpr &&
+            coversView(arch, move.value.name, reg)
+          ) {
+            move.value = value();
+          }
+        }
+      }
+      user.args[0] = value();
+      const previous = callOf(list[i - 1]);
+      // The standalone call and the condition represent one instruction.
+      if (
+        previous && previous.addrRange[0] === address &&
+        previous.func === call.func
+      ) {
+        list.splice(--i, 1);
+      }
+      if (op === BinaryOperator.Ne) continue;
       names.add(name);
       list.splice(
         i++,
         0,
         new VariableDeclNode(call.addrRange, name, type, call),
       );
-      test.left = new VarRefExpr(call.addrRange, name, type);
-      user.args.push(new VarRefExpr(call.addrRange, name, type));
+      test.left = value();
     }
   });
 }

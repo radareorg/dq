@@ -1,4 +1,6 @@
 import { EsilParser } from "../src/r2/esil.ts";
+import { decompileFunction } from "../src/engine/Decompiler.ts";
+import { Logger } from "../src/utils/Logger.ts";
 import { walkAst } from "../src/ast/AstTraversal.ts";
 import { CallSiteAnalyzer } from "../src/analysis/CallSiteAnalyzer.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
@@ -52,9 +54,7 @@ function sample(slot = "x0", mnemonic = "cbz", bits = 64, result = slot) {
     ],
   });
   const ir = new IRFunction("test", 4);
-  const a = new IRBasicBlock(4), b = new IRBasicBlock(12);
-  ir.basicBlocks.set(4, a);
-  ir.basicBlocks.set(12, b);
+  const a = ir.createBlock(4), b = ir.createBlock(12);
   a.addSuccessor(b);
   const producer = new IRInstruction(4, 8, IROpcode.Call);
   a.addInstruction(producer);
@@ -310,3 +310,165 @@ const write = new IRInstruction(
 );
 clobber.a.instructions.splice(2, 0, write);
 check(clobber, false, "unrelated flag write");
+
+const profile = {
+  alias_info: [
+    { role_str: "R0", reg: "rax" },
+    { role_str: "A0", reg: "rdi" },
+    { role_str: "SP", reg: "rsp" },
+    { role_str: "PC", reg: "rip" },
+  ],
+  reg_info: ["rax", "eax", "rdi", "edi", "rsp", "rip"].map((name, i) => ({
+    name,
+    size: name.startsWith("e") ? 32 : 64,
+    offset: [0, 0, 64, 64, 128, 192][i],
+    type_str: "gpr",
+  })),
+};
+
+function copied() {
+  const f = flagSample();
+  f.arch = ArchModel.fromRegisterProfile(profile);
+  f.invoke.callStorage = { argumentRegisters: ["rdi"] };
+  f.consumer.argumentStorage = ["rdi"];
+  f.consumer.args = [new VarRefExpr([12, 16], "rax")];
+  const src = new RegisterExpression(new IRRegister("rax", 64));
+  const dst = new RegisterExpression(new IRRegister("rdi", 64));
+  const move = f.b.instructions[0];
+  move.expr = new AssignExpression(dst, src);
+  f.list.splice(2, 1); // The move has already been folded into the argument.
+  return { ...f, src, dst, move };
+}
+
+function rejectCopy(
+  label: string,
+  edit: (f: ReturnType<typeof copied>) => void,
+) {
+  const f = copied();
+  edit(f);
+  const arg = f.consumer.args[0];
+  recoverCheckedCallResults(f.fn, f.ir, f.arch);
+  if (f.consumer.args[0] !== arg || !(f.test.left instanceof CallExpr)) {
+    throw Error("unproven copy: " + label);
+  }
+}
+rejectCopy("partial read", (f) => f.src.register = new IRRegister("eax", 32));
+rejectCopy(
+  "partial argument read",
+  (f) => f.consumer.args[0] = new VarRefExpr([12, 16], "edi"),
+);
+rejectCopy("empty argument list", (f) => f.consumer.argumentStorage = []);
+rejectCopy(
+  "no incoming slots",
+  (f) => f.invoke.callStorage = { argumentRegisters: [] },
+);
+rejectCopy("partial write", (f) => f.dst.register = new IRRegister("edi", 32));
+rejectCopy(
+  "different input",
+  (f) => f.src.register = new IRRegister("rsp", 64),
+);
+rejectCopy(
+  "different argument",
+  (f) => f.consumer.args[0] = new VarRefExpr([12, 16], "rsp"),
+);
+rejectCopy(
+  "known argument",
+  (f) => f.consumer.args[0] = new ConstExpr([12, 16], 42),
+);
+rejectCopy("clobbered argument", (f) => {
+  f.move.endAddr = 14;
+  f.b.instructions.splice(
+    1,
+    0,
+    new IRInstruction(
+      14,
+      16,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new RegisterExpression(new IRRegister("edi", 32)),
+        new ConstantExpression(new IRConstant(12, 32)),
+      ),
+    ),
+  );
+});
+
+const visible = copied();
+const saved = new AssignmentNode(
+  [12, 16],
+  new VarRefExpr([12, 16], "rdi"),
+  new VarRefExpr([12, 16], "rax"),
+);
+visible.list.splice(2, 0, saved);
+visible.consumer.args[0] = new VarRefExpr([12, 16], "rdi");
+recoverCheckedCallResults(visible.fn, visible.ir, visible.arch);
+if (
+  !(visible.test.left instanceof VarRefExpr) ||
+  !(saved.value instanceof VarRefExpr) ||
+  saved.value.name !== visible.test.left.name
+) {
+  throw Error("a retained copy must read the local result");
+}
+
+const copy = copied();
+const second = new ConstExpr([12, 16], 42);
+copy.consumer.args.push(second);
+copy.consumer.parameterTypes?.push(TypeInfo.integer(32));
+recoverCheckedCallResults(copy.fn, copy.ir, copy.arch);
+if (
+  !(copy.test.left instanceof VarRefExpr) ||
+  !(copy.consumer.args[0] instanceof VarRefExpr) ||
+  copy.test.left.name !== copy.consumer.args[0].name ||
+  copy.consumer.args[1] !== second
+) throw Error("lost full-width copy or changed a later argument");
+
+// Exercise structuring, argument recovery, type propagation and rendering
+// together. The conditional PC write is what creates the guarded region.
+Logger.setLevel("error");
+const { ir, producer, branch, invoke } = copied();
+invoke.callStorage = undefined;
+ir.returnType = new TypeInfo("void", 0);
+producer.callTarget = "source";
+producer.callStorage = { argumentRegisters: [] };
+invoke.callTarget = "sink";
+branch.jump = 20;
+branch.operands = [new IRConstant(20, 64)];
+branch.expr = new EsilParser().liftAll("zf,?{,20,rip,=,}").effects.at(-1);
+ir.addInstruction(new IRInstruction(20, 21, IROpcode.Ret), 20);
+ir.addEdge(4, 20);
+ir.addEdge(12, 20);
+const prototypes = [
+  { name: "source", ret: "char *", args: [] },
+  {
+    name: "sink",
+    ret: "void",
+    args: [{ name: "s", type: "char *", loc: "rdi" }],
+  },
+];
+const r2 = new Radare2Client(
+  new MetadataContext({
+    fload: () => "",
+    cmd(command) {
+      if (command === "drpj") return JSON.stringify(profile);
+      if (command === "tfj") return JSON.stringify(prototypes);
+      return JSON.stringify(
+        prototypes.filter((p) => command === "afcfj " + p.name),
+      );
+    },
+  }),
+);
+const { ast, renderer } = decompileFunction(ir, r2, "c");
+const code = renderer.generateFunction(ast);
+const [declaration, guarded] = ast.body.statements;
+if (
+  !(declaration instanceof VariableDeclNode) || !(guarded instanceof IfNode) ||
+  !(guarded.condition instanceof BinaryExpr) ||
+  guarded.condition.op !== BinaryOperator.Ne ||
+  !(guarded.condition.left instanceof VarRefExpr) ||
+  guarded.condition.left.name !== declaration.name ||
+  !code.includes("sink(" + declaration.name + ")") ||
+  code.split("source()").length !== 2 || code.includes("rax") ||
+  code.includes("rdi")
+) {
+  throw Error("checked result did not survive the pipeline: " + code);
+}
