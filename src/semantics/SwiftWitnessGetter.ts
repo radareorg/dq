@@ -271,7 +271,10 @@ function forwardedString(
     !/^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+$/.test(owner)
   ) return false;
   const vars = r2.getFunctionVars?.(ir.addr);
-  if (!Array.isArray(vars) || vars.some((v) => /^[xw][01]$/.test(v?.ref))) {
+  if (
+    !Array.isArray(vars) ||
+    vars.some((v) => typeof v?.ref === "string" && /^[xw][01]$/.test(v.ref))
+  ) {
     return false;
   }
   const sig = r2.getFunctionSignature?.(target);

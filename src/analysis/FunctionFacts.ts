@@ -21,7 +21,7 @@ import {
   TypeInfo,
 } from "../ir/IR.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
-import { stackSlotFactFromRef } from "../structurer/StackSlot.ts";
+import { stackSlotFromRef } from "../structurer/StackSlot.ts";
 import { ArchModel, isProgramCounterReg } from "../arch/ArchUtils.ts";
 import { isLoadMnemonic } from "../arch/Instructions.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
@@ -304,7 +304,7 @@ export function localVarFactFromR2(
 
   const kind = variableKind(v);
   const type = typeInfoFromR2(v.type, namedTypeSizes);
-  const storage = storageFromR2Ref(v.ref, kind, v.name, type, arch);
+  const storage = storageFromR2Ref(v.ref, type, arch);
 
   return {
     name: v.name,
@@ -758,8 +758,6 @@ function variableKind(v: FunctionVariableInfo): "arg" | "local" {
 
 function storageFromR2Ref(
   ref: VariableReference | undefined,
-  kind: "arg" | "local",
-  name: string,
   type: TypeInfo | undefined,
   arch?: ArchModel,
 ): IRVariableFact["storage"] {
@@ -767,22 +765,6 @@ function storageFromR2Ref(
     return { kind: "register", register: ref };
   }
 
-  const stackRef = typeof ref === "object" && ref
-    ? { ...ref, type }
-    : undefined;
-  const fact = stackSlotFactFromRef(
-    stackRef,
-    kind === "arg" ? "r2-arg" : "r2-local",
-    name,
-    arch,
-  );
-  if (!fact) return { kind: "unknown" };
-
-  return {
-    kind: "stack",
-    base: fact.id.base,
-    baseRole: fact.id.baseRole,
-    offset: fact.id.offset,
-    width: fact.id.width,
-  };
+  const slot = stackSlotFromRef(ref, type?.size, arch);
+  return slot ? { kind: "stack", ...slot } : { kind: "unknown" };
 }

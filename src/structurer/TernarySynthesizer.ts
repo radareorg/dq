@@ -30,11 +30,11 @@ import {
 import { Logger } from "../utils/Logger.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
-import { SlotAnalyzer, SlotInfo } from "./SlotAnalyzer.ts";
+import { type FixedAddress, FixedAddresses } from "../ir/Storage.ts";
 import { LocalVarMapper } from "./LocalVarMapper.ts";
 import { recoverSelect } from "./ControlFlowSynthesizer.ts";
 import {
-  stackSlotKey,
+  type StackSlotId,
   StackSlotNameMap,
   stackStoreSlotFromInstruction,
 } from "./StackSlot.ts";
@@ -55,6 +55,7 @@ interface RecoveredInitializer {
 }
 
 interface RegisterStore {
+  slot: StackSlotId;
   index: number;
   register: string;
 }
@@ -65,7 +66,6 @@ interface RegisterStore {
  */
 export class TernarySynthesizer {
   private log = new Logger("TernarySynthesizer");
-  private slotAnalyzer = new SlotAnalyzer();
   private localVarMapper = new LocalVarMapper();
   private consumedAddrs = new Set<number>();
   private hasConditionalFlow(insts: IRInstruction[]): boolean {
@@ -97,7 +97,7 @@ export class TernarySynthesizer {
 
   /**
    * Find and synthesize ternary initializers for stack slots
-   * that have both a constant string and a load (conditional assignment pattern).
+   * with one verified conditional register store.
    * Returns array of VariableDeclNode to insert.
    */
   synthesizeFromSlots(
@@ -112,15 +112,9 @@ export class TernarySynthesizer {
       return decls;
     }
 
-    const slots = this.slotAnalyzer.collectSlots(insts, ctx.arch);
-    if (!slots.size) return decls;
-    const stores = this.indexRegisterStores(insts, ctx.arch);
-    for (const candidate of slots.values()) {
-      const recovered = this.recoverInitializerForSlot(
-        stores.get(candidate.key),
-        insts,
-        ctx,
-      );
+    for (const store of this.indexRegisterStores(insts, ctx.arch).values()) {
+      if (!store) continue;
+      const recovered = this.recoverInitializerForSlot(store, insts, ctx);
       if (!recovered) continue;
 
       const baseName = this.localVarMapper.generateUniqueName(
@@ -128,7 +122,7 @@ export class TernarySynthesizer {
         "arg",
       );
 
-      localVarMap.setFact(candidate.fact, baseName);
+      localVarMap.setSlot(store.slot, baseName);
 
       this.log.debug(
         `Synthesizing ternary initializer for local ${baseName} from conditional value flow`,
@@ -157,28 +151,15 @@ export class TernarySynthesizer {
       return;
     }
 
-    const slots = this.slotAnalyzer.collectSlots(insts, ctx.arch);
-    if (!slots.size) return;
-    const stores = this.indexRegisterStores(insts, ctx.arch);
-    for (const cand of slots.values()) {
-      const recovered = this.recoverInitializerForSlot(
-        stores.get(cand.key),
-        insts,
-        ctx,
-      );
+    for (const store of this.indexRegisterStores(insts, ctx.arch).values()) {
+      if (!store) continue;
+      const recovered = this.recoverInitializerForSlot(store, insts, ctx);
       if (!recovered) continue;
-      const vname = this.resolveVarName(cand, localVarMap);
+      const vname = localVarMap.getSlot(store.slot) ?? "arg";
       for (const addr of recovered.consumedAddrs) this.consumedAddrs.add(addr);
       this.ensureTernaryDecl(stmts, vname, recovered.expr);
       return;
     }
-  }
-
-  private resolveVarName(
-    cand: SlotInfo,
-    localVarMap: StackSlotNameMap,
-  ): string {
-    return localVarMap.getSlot(cand.fact.id) || "arg";
   }
 
   private ensureTernaryDecl(
@@ -195,13 +176,13 @@ export class TernarySynthesizer {
   }
 
   private recoverInitializerForSlot(
-    store: RegisterStore | undefined,
+    store: RegisterStore,
     insts: IRInstruction[],
     ctx: TernarySynthesisContext,
   ): (RecoveredInitializer & { storeRange: [number, number] }) | undefined {
     // One arm of a nested branch can select a value while another arm
     // writes the same slot. A declaration there would hide the other writes.
-    if (!store) return;
+
     const { index, register } = store;
     const initializer = this.recoverInitializerForRegister(
       register,
@@ -234,13 +215,14 @@ export class TernarySynthesizer {
   private indexRegisterStores(
     insts: IRInstruction[],
     arch: ArchModel,
-  ): Map<string, RegisterStore | undefined> {
-    const stores = new Map<string, RegisterStore | undefined>();
+  ): Map<FixedAddress, RegisterStore | undefined> {
+    const addresses = new FixedAddresses();
+    const stores = new Map<FixedAddress, RegisterStore | undefined>();
     for (let index = 0; index < insts.length; index++) {
       const inst = insts[index];
       const slot = stackStoreSlotFromInstruction(inst, arch);
       if (!slot) continue;
-      const key = stackSlotKey(slot);
+      const key = addresses.at(slot.base, slot.offset);
       if (
         stores.has(key) || this.hasStateBarrier(inst, arch) ||
         !(inst.expr instanceof AssignExpression) ||
@@ -250,7 +232,7 @@ export class TernarySynthesizer {
       ) {
         stores.set(key, undefined);
       } else {
-        stores.set(key, { index, register: inst.expr.src.register.name });
+        stores.set(key, { slot, index, register: inst.expr.src.register.name });
       }
     }
     return stores;

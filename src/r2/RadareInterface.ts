@@ -582,7 +582,7 @@ export interface Radare2Interface {
    * Fetch function-local variables and types (`afvj @ addr`).
    * @param addr Function start address.
    */
-  getFunctionVars(addr: number): any;
+  getFunctionVars(addr: number): FunctionVariableInfo[];
 
   /** Register carrying the syscall number (profile role `SN`), if any. */
   getSyscallNumberRegister?(): string | undefined;

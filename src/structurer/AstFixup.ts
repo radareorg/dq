@@ -1529,7 +1529,7 @@ export class AstFixup {
    */
   ensureLocalDeclarations(
     stmts: AstNode[],
-    localVarMap: Map<string, string>,
+    localVarMap: { values(): Iterable<string> },
     typeOf?: (name: string) => TypeInfo | undefined,
     excludedNames: ReadonlySet<string> = new Set(),
   ): void {

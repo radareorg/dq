@@ -62,7 +62,7 @@ const strInst = new IRInstruction(
   undefined,
   "str",
 );
-(strInst as any).opType = "store";
+strInst.opType = "store";
 const recovered = stackStoreSlotFromInstruction(strInst);
 assert("arm str recovers memory operand slot", recovered?.base === "sp");
 assert("arm str recovers memory operand offset", recovered?.offset === 0);
@@ -138,3 +138,11 @@ assert(
     stackSlotFromBaseOffset("a1", 12, 32, mips) === undefined,
   );
 }
+
+import { stackSlotFromMemoryRef } from "../src/structurer/StackSlot.ts";
+const byte = new IRMemoryRef(sp, 16, undefined, 1, 1, undefined, "bytes");
+assert(
+  "a byte names the same local but keeps its own bit width",
+  distinct.getMemoryRef(byte) === "outgoing" &&
+    stackSlotFromMemoryRef(byte)?.width === 8,
+);

@@ -2713,3 +2713,12 @@ SysV and Win64 probes now use the parameter with and without a prototype.
 Rebuilt mixed and forwarding wrappers matched 400 calls per target at
 each of three optimization levels under UBSan. The build, convention,
 callsite and parameter tests passed.
+
+### STORAGE-2f and STORAGE-2g · One stack name per address
+
+Use the lifted variable list even when empty. Normalize memory widths
+to bits independently of the address used for a local name. Ternary
+recovery already indexed each candidate store. Remove the second slot
+scan, unused string search, printed keys and redundant fact wrapper.
+The typed variable API also exposed a missing register check in Swift.
+The build, stack, function facts, ternary and callsite tests passed.

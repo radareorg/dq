@@ -11,6 +11,24 @@ import {
 
 // Keep the IR operands as the storage description. A register names a cell,
 // but a register used to form an address names a particular read of that cell.
+/** Local to one analysis. The same address can be accessed at different widths. */
+export interface FixedAddress {
+  readonly base: string | undefined;
+  readonly offset: number;
+}
+
+export class FixedAddresses {
+  private bases = new Map<string | undefined, Map<number, FixedAddress>>();
+
+  at(base: string | undefined, offset: number): FixedAddress {
+    let offsets = this.bases.get(base);
+    if (!offsets) this.bases.set(base, offsets = new Map());
+    let address = offsets.get(offset);
+    if (!address) offsets.set(offset, address = { base, offset });
+    return address;
+  }
+}
+
 export type Storage = IRRegister | IRMemoryRef;
 
 export function storageOf(

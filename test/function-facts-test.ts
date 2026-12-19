@@ -89,11 +89,12 @@ fn.localVarFacts = facts;
 const localMap = new LocalVarMapper().buildLocalVarMap(fn);
 assert(
   "local var mapper uses imported stack local",
-  localMap.get("stack:sp:0") === "var_0h",
+  localMap.getSlot({ baseRole: "stack", base: "sp", offset: 0 }) === "var_0h",
 );
 assert(
   "local var mapper uses imported stack argument",
-  localMap.get("frame:rbp:8") === "saved_arg",
+  localMap.getSlot({ baseRole: "frame", base: "rbp", offset: 8 }) ===
+    "saved_arg",
 );
 
 const switchFn = new IRFunction("switchy", 0x80, TypeInfo.integer(32));
@@ -318,7 +319,7 @@ const switchInst = new IRInstruction(
   undefined,
   "switch_imm",
 );
-(switchInst as any).opType = "switch";
+switchInst.opType = "switch";
 terminalDispatch.addInstruction(switchInst);
 terminalDispatch.switchOp = {
   addr: 0x304,
@@ -399,3 +400,22 @@ assert(
     diag.message.includes("confidence low")
   ),
 );
+
+import { Structurer } from "../src/analysis/Structurer.ts";
+import { testClient } from "./harness/client.ts";
+for (const vars of [[], facts]) {
+  const lifted = new IRFunction("example", 0x9000, TypeInfo.integer(32));
+  lifted.localVarFacts = vars;
+  lifted.addInstruction(
+    new IRInstruction(0x9000, 0x9004, IROpcode.Ret),
+    lifted.addr,
+  );
+  let queries = 0;
+  new Structurer(testClient({
+    getFunctionVars: () => {
+      queries++;
+      return [];
+    },
+  })).structure(lifted);
+  assert("structuring never reloads lifted variable metadata", queries === 0);
+}

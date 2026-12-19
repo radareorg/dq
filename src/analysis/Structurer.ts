@@ -870,22 +870,10 @@ export class Structurer {
     // Name frame-object addresses via the function's sp-relative variable
     // table: `(sp + 32)` reads as `&var_20h` once a slot sits there.
     const spVariables = new Map<number, string>();
-    try {
-      for (
-        const variable of (this.r2 as any)?.getFunctionVars?.(irf.addr) ?? []
-      ) {
-        const ref = (variable as any)?.ref;
-        if (
-          ref && typeof ref === "object" &&
-          this.arch.isStackPointer(ref.base) &&
-          typeof ref.offset === "number" &&
-          typeof (variable as any).name === "string"
-        ) {
-          spVariables.set(ref.offset, (variable as any).name);
-        }
+    for (const { storage, name } of irf.localVarFacts) {
+      if (storage.kind === "stack" && storage.baseRole === "stack") {
+        spVariables.set(storage.offset, name);
       }
-    } catch (_) {
-      // Variable facts are an enhancement; their absence changes nothing.
     }
     if (
       !customFrame && spVariables.size > 0 &&
@@ -1591,13 +1579,6 @@ export class Structurer {
       javascriptVm: irf.javascriptVm,
       isAsyncFunction: irf.isAsync,
     });
-
-    if (this.localVarMap.size > 0) {
-      this.log.debug(`Local var map built for ${irf.name}`);
-      this.log.debug(
-        `localVarMap keys: ${Array.from(this.localVarMap.keys()).join(",")}`,
-      );
-    }
   }
 
   private logFunctionFactDiagnostics(facts: FunctionFacts): void {

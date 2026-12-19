@@ -16,7 +16,13 @@ import {
   RegisterExpression,
   storeFromOperands,
 } from "../ir/IR.ts";
-import { mayAlias, sameStorage, storageBitWidth } from "../ir/Storage.ts";
+import {
+  type FixedAddress,
+  FixedAddresses,
+  mayAlias,
+  sameStorage,
+  storageBitWidth,
+} from "../ir/Storage.ts";
 import {
   ArchModel,
   canonicalFrameBase,
@@ -26,22 +32,11 @@ import {
 
 export type StackSlotBaseRole = "stack" | "frame";
 
-export type StackSlotProvenance =
-  | "r2-local"
-  | "r2-arg"
-  | "memory-store";
-
 export interface StackSlotId {
   base: string;
   baseRole: StackSlotBaseRole;
   offset: number;
   width?: number;
-}
-
-export interface StackSlotFact {
-  id: StackSlotId;
-  sourceName?: string;
-  provenance: StackSlotProvenance;
 }
 
 /** Walk outgoing writes from the call backwards. Each candidate must
@@ -106,26 +101,17 @@ export class OutgoingStackSlots {
   }
 }
 
-export class StackSlotNameMap extends Map<string, string> {
+export class StackSlotNameMap extends Map<FixedAddress, string> {
+  private addresses = new FixedAddresses();
   constructor(readonly arch?: ArchModel) {
     super();
   }
   setSlot(slot: StackSlotId, name: string): this {
-    this.set(stackSlotKey(slot), name);
-    return this;
-  }
-
-  setFact(fact: StackSlotFact, name = fact.sourceName): this {
-    if (name) this.setSlot(fact.id, name);
-    return this;
+    return this.set(this.addresses.at(slot.base, slot.offset), name);
   }
 
   getSlot(slot: StackSlotId): string | undefined {
-    return this.get(stackSlotKey(slot));
-  }
-
-  hasSlot(slot: StackSlotId): boolean {
-    return this.has(stackSlotKey(slot));
+    return this.get(this.addresses.at(slot.base, slot.offset));
   }
 
   setMemoryRef(ref: IRMemoryRef, name: string): boolean {
@@ -139,28 +125,17 @@ export class StackSlotNameMap extends Map<string, string> {
     const slot = stackSlotFromMemoryRef(ref, this.arch);
     return slot ? this.getSlot(slot) : undefined;
   }
-
-  renameValue(oldName: string, newName: string): void {
-    for (const [key, value] of Array.from(this.entries())) {
-      if (value === oldName) this.set(key, newName);
-    }
-  }
 }
 
-export function stackSlotFactFromRef(
-  ref: { base?: string; offset?: number; type?: { size?: number } } | undefined,
-  provenance: StackSlotProvenance,
-  sourceName?: string,
+export function stackSlotFromRef(
+  ref: import("../r2/RadareInterface.ts").VariableReference | undefined,
+  width?: number,
   arch?: ArchModel,
-): StackSlotFact | undefined {
-  if (!ref?.base || typeof ref.offset !== "number") return undefined;
-  const id = stackSlotFromBaseOffset(
-    ref.base,
-    ref.offset,
-    ref.type?.size,
-    arch,
-  );
-  return id ? { id, sourceName, provenance } : undefined;
+): StackSlotId | undefined {
+  if (typeof ref !== "object" || !ref?.base || typeof ref.offset !== "number") {
+    return;
+  }
+  return stackSlotFromBaseOffset(ref.base, ref.offset, width, arch);
 }
 
 export function stackSlotFromMemoryRef(
@@ -168,7 +143,12 @@ export function stackSlotFromMemoryRef(
   arch?: ArchModel,
 ): StackSlotId | undefined {
   if (!hasFixedBaseOffset(ref)) return undefined;
-  return stackSlotFromBaseOffset(ref.base.name, ref.offset, ref.size, arch);
+  return stackSlotFromBaseOffset(
+    ref.base.name,
+    ref.offset,
+    storageBitWidth(ref),
+    arch,
+  );
 }
 
 /** A backward scan cannot use older slots across a possible overwrite.
@@ -231,20 +211,6 @@ export function stackSlotFromBaseOffset(
     offset,
     width,
   };
-}
-
-export function stackSlotKey(slot: StackSlotId): string {
-  return `${slot.baseRole}:${slot.base}:${slot.offset}`;
-}
-
-export function parseStackSlotKey(key: string): StackSlotId | undefined {
-  const parts = key.split(":");
-  if (parts.length !== 3) return undefined;
-  const [baseRole, base, offsetText] = parts;
-  if (baseRole !== "stack" && baseRole !== "frame") return undefined;
-  const offset = Number(offsetText);
-  if (!Number.isFinite(offset)) return undefined;
-  return { base, baseRole, offset };
 }
 
 function canonicalStackBase(base: string): string {

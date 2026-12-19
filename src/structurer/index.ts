@@ -2,12 +2,7 @@
 // Re-exports for the structurer module
 
 export { recoverSelect } from "./ControlFlowSynthesizer.ts";
-export { SlotAnalyzer, type SlotInfo } from "./SlotAnalyzer.ts";
-export {
-  type StackSlotFact,
-  type StackSlotId,
-  StackSlotNameMap,
-} from "./StackSlot.ts";
+export { type StackSlotId, StackSlotNameMap } from "./StackSlot.ts";
 export { PrologueEpilogueFilter } from "./PrologueEpilogueFilter.ts";
 export { LocalVarMapper } from "./LocalVarMapper.ts";
 export { CallArgRecovery } from "./CallArgRecovery.ts";
