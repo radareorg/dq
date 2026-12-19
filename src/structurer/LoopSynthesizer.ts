@@ -3,7 +3,6 @@
 
 import {
   AssignExpression,
-  BinaryOpExpression,
   ConstantExpression,
   type IRExpression,
   IRInstruction,
@@ -43,6 +42,8 @@ import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
 import { StackSlotNameMap } from "./StackSlot.ts";
 import { sameStorage, storageOf } from "../ir/Storage.ts";
+import { constantAdjustment } from "../ir/ConstantFolding.ts";
+import { implicitUnitStep } from "../arch/Instructions.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 import type { LoopFact } from "../analysis/FunctionFacts.ts";
 
@@ -716,66 +717,29 @@ export class LoopSynthesizer {
     const target = this.counterVariable(loop, ctx);
     if (!target) return undefined;
 
-    // Direction and step come from the lifted expression; the mnemonic
-    // check is only the fallback when no expression was recovered.
-    const mnemonic = String((loop.iterInst as any).mnemonic || "")
-      .toLowerCase();
-    let op = ["dec", "sub", "subs"].includes(mnemonic)
-      ? BinaryOperator.Sub
-      : BinaryOperator.Add;
-    let step = 1;
-    const iterExpr = loop.iterInst.expr instanceof AssignExpression
-      ? loop.iterInst.expr
+    const inst = loop.iterInst;
+    const range: [number, number] = [inst.addr, inst.endAddr];
+    const assign = inst.expr instanceof AssignExpression
+      ? inst.expr
       : undefined;
-    const src = iterExpr?.src;
-    // A self-update (`*(eax) = *(eax) + 1` behind `lea eax, [var]`) is
-    // exactly `target op step`; mapping its source without a program point
-    // would leave the address register unresolved (`var = *(eax) + 1`).
-    // Only an update over ANOTHER location (`r8 = r4 - 1`) needs its lifted
-    // shape preserved.
-    const dst = iterExpr && storageOf(iterExpr.dst);
-    const readsSelf = dst !== undefined &&
-      src instanceof BinaryOpExpression &&
-      [src.left, src.right].some((operand) => {
-        const read = storageOf(operand);
-        return read && sameStorage(read, dst, this.arch);
-      });
-    if (src !== undefined && !readsSelf) {
-      try {
-        const mapped = ctx.mapExprFn(src);
-        if (mapped instanceof AstNode) {
-          return new AssignmentNode(
-            [loop.iterInst.addr, loop.iterInst.endAddr],
-            target,
-            mapped as ExprNode,
-          );
-        }
-      } catch (e) {
-        this.log.debug(`Unable to map loop iterator expression: ${e}`);
-      }
+    const step = constantAdjustment(assign?.src);
+    const dst = assign && storageOf(assign.dst);
+    const read = step && storageOf(step.base);
+    // Name an indirect self-update through its recovered slot. A different
+    // input register or a compound source needs the full lifted expression.
+    if (assign && !(read && dst && sameStorage(read, dst, this.arch))) {
+      return new AssignmentNode(range, target, ctx.mapExprFn(assign.src));
     }
-    if (
-      src instanceof BinaryOpExpression &&
-      (src.op === BinaryOperator.Add || src.op === BinaryOperator.Sub)
-    ) {
-      op = src.op;
-      const konst = src.right instanceof ConstantExpression
-        ? Number(src.right.constant.value)
-        : src.left instanceof ConstantExpression
-        ? Number(src.left.constant.value)
-        : undefined;
-      if (konst !== undefined && Number.isFinite(konst) && konst !== 0) {
-        step = konst;
-      }
-    }
+    const op = step?.op ?? implicitUnitStep(inst);
+    if (!op) return;
     return new AssignmentNode(
-      [loop.iterInst.addr, loop.iterInst.endAddr],
+      range,
       target,
       new BinaryExpr(
-        [loop.iterInst.addr, loop.iterInst.endAddr],
+        range,
         op,
         target,
-        new ConstExpr([loop.iterInst.addr, loop.iterInst.endAddr], step),
+        new ConstExpr(range, step?.amount ?? 1),
       ),
     );
   }

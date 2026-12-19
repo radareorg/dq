@@ -7,7 +7,6 @@ import {
   BinaryOpExpression,
   ConditionalEffectExpression,
   ConditionalExpression,
-  ConstantExpression,
   ConversionExpression,
   hasFixedBaseOffset,
   instructionExprs,
@@ -32,9 +31,9 @@ import {
   type Storage,
   storageOf,
 } from "../ir/Storage.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
+import { constantAdjustment } from "../ir/ConstantFolding.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
-import { addressOperand } from "../arch/Instructions.ts";
+import { addressOperand, implicitUnitStep } from "../arch/Instructions.ts";
 import { Logger } from "../utils/Logger.ts";
 
 const log = new Logger("LoopRecovery");
@@ -838,28 +837,18 @@ export class LoopRecoveryPass {
     const local = inst.stackLocalWrite;
     if (local !== undefined) return local?.selfUpdate ? local.index : undefined;
 
-    const mnemonic = inst.mnemonic?.toLowerCase();
-    const implicitStep = mnemonic === "inc" || mnemonic === "dec";
-    const src = inst.expr instanceof AssignExpression
-      ? inst.expr.src
+    const step = inst.expr instanceof AssignExpression
+      ? constantAdjustment(inst.expr.src)
       : undefined;
-    if (!implicitStep && !(src instanceof BinaryOpExpression)) return;
+    if (!step && !implicitUnitStep(inst)) return;
     const dst = this.destination(inst);
     if (
       !dst || dst instanceof IRRegister && this.arch.isProgramCounter(dst.name)
     ) return;
-    if (!implicitStep && src instanceof BinaryOpExpression) {
-      if (src.op !== BinaryOperator.Add && src.op !== BinaryOperator.Sub) {
-        return;
-      }
-      const read = src.right instanceof ConstantExpression
-        ? src.left
-        : src.op === BinaryOperator.Add &&
-            src.left instanceof ConstantExpression
-        ? src.right
-        : undefined;
-      if (!read || !this.expressionReadsLocation(read, dst)) return;
-    }
+    if (
+      step &&
+      (step.offset === 0 || !this.expressionReadsLocation(step.base, dst))
+    ) return;
 
     // Compare the actual load and store before resolving their address.
     // A register increment after an address calculation updates the register.
@@ -940,21 +929,9 @@ export class LoopRecoveryPass {
     }
     const src = inst.expr.src;
     if (src instanceof RegisterExpression) return new IRMemoryRef(src.register);
-    if (!(src instanceof BinaryOpExpression)) return;
-    let { left, right } = src;
-    if (src.op === BinaryOperator.Add && left instanceof ConstantExpression) {
-      [left, right] = [right, left];
-    }
-    if (
-      !(left instanceof RegisterExpression &&
-        right instanceof ConstantExpression)
-    ) return;
-    const offset = Number(right.constant.value);
-    if (src.op === BinaryOperator.Add) {
-      return new IRMemoryRef(left.register, offset);
-    }
-    if (src.op === BinaryOperator.Sub) {
-      return new IRMemoryRef(left.register, -offset);
+    const step = constantAdjustment(src);
+    if (step?.offset !== undefined && step.base instanceof RegisterExpression) {
+      return new IRMemoryRef(step.base.register, step.offset);
     }
   }
 

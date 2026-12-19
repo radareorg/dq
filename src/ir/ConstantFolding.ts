@@ -19,6 +19,26 @@ export function exactInteger(value: number | bigint): bigint | undefined {
     : undefined;
 }
 
+/** Split integer base +/- constant. Preserve the literal for arithmetic.
+ * Only expose a numeric displacement when an IR memory operand can hold it. */
+export function constantAdjustment(expr: IRExpression | null | undefined) {
+  if (!(expr instanceof BinaryOpExpression) || expr.floating) return;
+  const { op } = expr;
+  if (op !== BinaryOperator.Add && op !== BinaryOperator.Sub) return;
+  let { left, right } = expr;
+  if (op === BinaryOperator.Add && left instanceof ConstantExpression) {
+    [left, right] = [right, left];
+  }
+  if (!(right instanceof ConstantExpression) || !right.integer) return;
+  const amount = right.constant.value;
+  const n = Number(amount);
+  const offset = Number.isSafeInteger(n)
+    ? op === BinaryOperator.Sub ? -n : n
+    : undefined;
+  if (offset === undefined && typeof amount !== "bigint") return;
+  return { base: left, op, amount, offset } as const;
+}
+
 function validWidth(width: number): boolean {
   return Number.isSafeInteger(width) && width > 0;
 }

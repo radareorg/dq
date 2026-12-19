@@ -6,6 +6,7 @@ import { LoopSynthesizer } from "../src/structurer/LoopSynthesizer.ts";
 import { simplifyRegionLoops } from "../src/structurer/LoopRegions.ts";
 import { buildFunctionFacts } from "../src/analysis/FunctionFacts.ts";
 import { CilStackRecovery } from "../src/analysis/CilStackRecovery.ts";
+import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
 import {
   AssignmentNode,
   AstKind,
@@ -151,6 +152,63 @@ assert(
   recovered[0].condInst === branchInst,
 );
 assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
+{
+  const parser = new DisassemblyParser();
+  const step = (expr: BinaryOpExpression) => assign(0x130, regExpr("i"), expr);
+  const mapped = (iterInst: IRInstruction) =>
+    (new LoopSynthesizer() as any).buildIterNodeFromFact(
+      { iterInst, source: { counter: reg("i") } },
+      { mapExprFn: mapper.mapExpr.bind(mapper) },
+    )?.value as BinaryExpr;
+  for (const n of [0, 7, 9007199254740993n]) {
+    const update = step(
+      new BinaryOpExpression(
+        "+",
+        new ConstantExpression(new IRConstant(n, 64)),
+        regExpr("i"),
+      ),
+    );
+    tail.instructions[0] = update;
+    const [loop] = new LoopRecoveryPass().analyze(fn);
+    const value = mapped(update);
+    assert(
+      "commuted step stays exact for " + n,
+      value.op === BinaryOperator.Add && value.right instanceof ConstExpr &&
+        value.right.value === n &&
+        loop.iterInst === (n === 0 ? undefined : update),
+    );
+  }
+  const reversed = step(new BinaryOpExpression("-", numExpr(1), regExpr("i")));
+  reversed.mnemonic = "dec";
+  tail.instructions[0] = reversed;
+  assert(
+    "a mnemonic cannot turn reversed subtraction into a self-decrement",
+    !new LoopRecoveryPass().analyze(fn)[0].iterInst &&
+      mapped(reversed).left instanceof ConstExpr,
+  );
+  const dec = parser.parseOp({ addr: 0x130, size: 4, disasm: "dec i" });
+  tail.instructions[0] = dec;
+  assert(
+    "a unary decrement with no lift keeps the decoded direction",
+    new LoopRecoveryPass().analyze(fn)[0].iterInst === dec &&
+      mapped(dec).op === BinaryOperator.Sub,
+  );
+  const parseStep = (disasm: string) => {
+    tail.instructions[0] = parser.parseOp({ addr: 0x130, size: 4, disasm });
+    return new LoopRecoveryPass().analyze(fn)[0].counter;
+  };
+  const counter = parseStep("inc dword ptr [rbp - 8]");
+  assert(
+    "the fallback keeps a unary memory update's width and displacement",
+    counter instanceof IRMemoryRef && counter.offset === -8 &&
+      counter.size === 4 && counter.sizeUnit === "bytes",
+  );
+  assert(
+    "unparsed memory cannot become a register counter",
+    !parseStep("inc dword [rbp + rcx*4 - 8]"),
+  );
+  tail.instructions[0] = iterInst;
+}
 {
   const slot = (offset: number, size = 32, index?: IRRegister) =>
     new MemoryExpression(new IRMemoryRef(reg("frame"), offset, index, 1, size));

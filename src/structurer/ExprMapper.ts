@@ -44,6 +44,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import { constantAdjustment } from "../ir/ConstantFolding.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
 import {
@@ -1117,27 +1118,21 @@ export class ExprMapper {
       arch.isStackBase(mr.base.name)
     ) return;
     const regs = stackSnapshots.get(inst.addr)?.regs;
-    const address = regs?.get(
-      arch.canonicalRegister(mr.base.name) ?? mr.base.name,
-    );
-    if (
-      !regs || !(address instanceof BinaryOpExpression) ||
-      !(address.right instanceof ConstantExpression) ||
-      (address.op !== BinaryOperator.Add && address.op !== BinaryOperator.Sub)
-    ) return;
-    const offset = Number(address.right.constant.value) *
-      (address.op === BinaryOperator.Sub ? -1 : 1);
+    if (!regs) return;
+    const key = arch.canonicalRegister(mr.base.name) ?? mr.base.name;
+    const address = constantAdjustment(regs.get(key));
+    if (address?.offset === undefined) return;
     for (const { storage, type, kind, confidence, name } of localVarFacts) {
       if (
         kind !== "local" || confidence !== "high" || !storage?.base ||
-        storage.offset !== offset || type?.size !== expr.integer.bits ||
+        storage.offset !== address.offset || type?.size !== expr.integer.bits ||
         !type.name || /\[|\bvolatile\b/.test(type.name) ||
         !arch.isStackBase(storage.base)
       ) continue;
       const frame = regs.get(
         arch.canonicalRegister(storage.base) ?? storage.base,
       );
-      if (frame === address.left) {
+      if (frame === address.base) {
         return new VarRefExpr([0, 0], name, type as TypeInfo);
       }
     }
@@ -1151,16 +1146,9 @@ export class ExprMapper {
   ): ExprNode | undefined {
     const facts = this.ctx.localVarFacts;
     if (!facts?.length || this.ctx.preserveStackMemory) return;
-    let offset = 0;
-    if (
-      expr instanceof BinaryOpExpression &&
-      (expr.op === BinaryOperator.Add || expr.op === BinaryOperator.Sub) &&
-      expr.right instanceof ConstantExpression
-    ) {
-      offset = Number(expr.right.constant.value) *
-        (expr.op === BinaryOperator.Sub ? -1 : 1);
-      expr = expr.left;
-    }
+    const adjustment = constantAdjustment(expr);
+    const offset = adjustment?.offset ?? 0;
+    if (adjustment?.offset !== undefined) expr = adjustment.base;
     if (!(expr instanceof RegisterExpression)) return;
     const base = expr.register.name;
     const arch = this.archModel();

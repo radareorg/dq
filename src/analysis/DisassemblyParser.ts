@@ -20,12 +20,20 @@ import type {
 } from "../r2/RadareInterface.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import {
+  implicitUnitStep,
   isCompareBranchMnemonic,
   isLeaMnemonic,
   mnemonicToIROpcode,
   normalizeMnemonic,
 } from "../arch/Instructions.ts";
 import { parseCSharpMethodSignature } from "../semantics/CSharpTypes.ts";
+
+const operandBytes: Record<string, number> = {
+  byte: 1,
+  word: 2,
+  dword: 4,
+  qword: 8,
+};
 
 /**
  * DisassemblyParser
@@ -70,24 +78,25 @@ export class DisassemblyParser {
       : 0;
     const useStructured = structuredOperands.length > 0 &&
       structuredOperands.length === opexOperandCount;
-    let operands = useStructured ? structuredOperands : displayOperands;
-    if (
-      !useStructured && operands.length === 2 && isLeaMnemonic(mnemonic) &&
-      operands[1] instanceof IRRegister
-    ) {
-      const memory = this.fixedMemoryOperand(operands[1].name);
-      if (memory) operands = [operands[0], memory];
-    }
-
     const inst = new IRInstruction(
       addr,
       endAddr,
       irOp,
-      operands,
+      useStructured ? structuredOperands : displayOperands,
       undefined,
       undefined,
       mnemonic,
     );
+    if (
+      !useStructured && (implicitUnitStep(inst) ||
+        displayOperands.length === 2 && isLeaMnemonic(mnemonic))
+    ) {
+      const last = displayOperands.at(-1);
+      if (last instanceof IRRegister) {
+        const memory = this.fixedMemoryOperand(last.name);
+        if (memory) inst.operands = [...displayOperands.slice(0, -1), memory];
+      }
+    }
 
     // Attach ESIL expression if present
     if (opJson.esil) {
@@ -326,15 +335,17 @@ export class DisassemblyParser {
   /** Text fallback for a complete fixed address. Never discard index terms. */
   private fixedMemoryOperand(text: string): IRMemoryRef | undefined {
     const match = text.match(
-      /^\[\s*([a-z][a-z0-9]*)\s*(?:([+-])\s*(0x[0-9a-f]+|\d+))?\s*\]$/i,
+      /^(?:(byte|word|dword|qword)\s+(?:ptr\s+)?)?\[\s*([a-z][a-z0-9]*)\s*(?:([+-])\s*(0x[0-9a-f]+|\d+))?\s*\]$/i,
     );
     if (!match) return;
-    const offset = Number(match[3] ?? 0);
+    const [, width, base, sign, displacement] = match;
+    const offset = Number(displacement ?? 0);
     if (!Number.isSafeInteger(offset)) return;
-    return new IRMemoryRef(
-      this.registerOperand(match[1]),
-      match[2] === "-" ? -offset : offset,
-    );
+    return this.memoryOperand({
+      base,
+      disp: sign === "-" ? -offset : offset,
+      size: width && operandBytes[width.toLowerCase()],
+    });
   }
 
   /** Split operand string by commas and map to IRRegister/IRConstant. */

@@ -2,7 +2,12 @@
 // spill of an untouched ABI argument register.
 
 import { ArchModel } from "../src/arch/ArchUtils.ts";
-import { ConstExpr, MemExpr, VarRefExpr } from "../src/ast/HighLevelAST.ts";
+import {
+  ConstExpr,
+  MemExpr,
+  UnaryExpr,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -16,7 +21,7 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../src/ir/IR.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 
@@ -261,6 +266,12 @@ assert(
       kind: "local",
       confidence: "high",
       storage: { base: "sp", offset: 16 },
+    }, {
+      name: "first",
+      type: new TypeInfo("char *", 64, true),
+      kind: "local",
+      confidence: "high",
+      storage: { base: "sp", offset: 0 },
     }],
   });
   const access = (store: boolean, bits = 64, offset = 0) => {
@@ -280,6 +291,45 @@ assert(
     "saved stack pointer aliases keep reads and writes on the same local",
     access(true).toString() === "message" &&
       access(false).toString() === "message",
+  );
+  const commuted = new BinaryOpExpression(
+    BinaryOperator.Add,
+    address.right,
+    frame,
+  );
+  regs.set("x1", commuted);
+  assert(
+    "a constant on the left preserves the same stack address",
+    access(false).toString() === "message",
+  );
+  regs.set(
+    "x1",
+    new BinaryOpExpression(BinaryOperator.Sub, address.right, frame),
+  );
+  assert(
+    "a constant minus the frame is not a stack offset",
+    access(false) instanceof MemExpr,
+  );
+  regs.set("x1", address);
+  const localAddress = (n: number | bigint) =>
+    mapper.stackObjectAddress(
+      new BinaryOpExpression(
+        BinaryOperator.Add,
+        new ConstantExpression(new IRConstant(n, 64)),
+        new RegisterExpression(sp),
+      ),
+      true,
+    );
+  const object = localAddress(16);
+  assert(
+    "commuted addition names the same local object",
+    object instanceof UnaryExpr && object.op === UnaryOperator.AddressOf &&
+      object.operand instanceof VarRefExpr && object.operand.name === "message",
+  );
+  assert(
+    "a displacement that cannot be represented never becomes offset zero",
+    localAddress(0) instanceof UnaryExpr &&
+      localAddress(9007199254740993n) === undefined,
   );
   assert(
     "partial and displaced accesses remain memory operations",

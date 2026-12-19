@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — STORAGE-2e. Share constant addition and subtraction
-between address recovery and loop synthesis. Keep zero and wide integer
-steps exact. Decode implicit increments at the instruction boundary.
+**Next up** — REGION-1a. Use the same decoded branch target for
+loop and condition recovery. Check an immediate test at address zero,
+an omitted edge and a duplicate edge before deleting text keys.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -426,7 +426,7 @@ Report production line changes separately from tests and documentation.
     `CilStackRecovery`.
   - [x] **STORAGE-2d** Validate the reaching address definition before
     following an indirect update. Keep target syntax out of loop recovery.
-  - [ ] **STORAGE-2e** Use the same typed operation and amount for loop
+  - [x] **STORAGE-2e** Use the same typed operation and amount for loop
     steps and fixed offsets. Preserve the full source of cross-register
     updates and test zero, wide constants and reversed operands.
   - [ ] Replace `TypePropagator.memoryKey`'s printed AST with stable address
@@ -492,6 +492,9 @@ Report production line changes separately from tests and documentation.
   construction. Remove repeated work in call and condition recovery,
   declaration merging, simplification and type propagation. Keep operations
   that share a traversal together unless they need different ordering (§7).
+  - [ ] **REGION-1a** Share typed branch targets and use numeric successor
+    addresses for back edges. An immediate used by a test can equal a
+    block address without being a branch destination.
 - [ ] **TYPES-1** Replace untyped instruction metadata and function contexts
   with typed facts. Consolidate type representations in `TypePropagator` (§§1, 8).
 - [ ] **AST-1** Define a single clone contract and test which fields can share
@@ -1317,3 +1320,33 @@ The build, 23 focused type checks, 249 unit files, runtime checks,
 60 round trips (336 executions), 232 integration specs and 11 native
 parity checks passed. All 83 sampled outputs matched `7d2a241`.
 This stage added 30 net production lines and 124 test lines.
+
+### STORAGE-2e · Keep the integer step separate from its displacement
+
+The [constant adjustment](../src/ir/ConstantFolding.ts) query recognizes
+`base + k`, `k + base` and `base - k`. It keeps the operator and literal
+for arithmetic and supplies a signed offset only when the memory
+operand can represent it exactly. Loop recovery, loop synthesis and
+both stack address lookups in `ExprMapper` now agree. Frame identity
+and access width still have to match.
+
+An explicit zero cannot establish progress. If supplied to synthesis
+it remains zero. The wide step `9007199254740993` retains its low bit.
+Only a missing lift permits the architecture adapter to supply the
+implicit unit step of a unary instruction. A lifted `1 - i` retains
+its operands even when the display says `dec`. The decoder preserves
+access width on fixed text operands and keeps undecoded indexed memory
+out of the register path.
+
+A branch probe then found that the back-edge scan used the first
+operand even when the instruction had an explicit jump elsewhere.
+At address zero this created a self-loop for a literal zero. It also
+missed an explicit jump to zero when the operand was a register and
+the graph lacked that edge. REGION-1a tracks both cases.
+
+The build, 25 focused type checks, 249 unit files, runtime checks,
+60 round trips (336 executions), 232 integration specs and 11 native
+parity checks passed. All 83 sampled outputs matched `7d2a241`.
+All 19 decoded address probes passed, including narrow destinations
+and composed offsets. This stage removed 21 net production lines and
+added 108 test lines.

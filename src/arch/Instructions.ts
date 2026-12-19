@@ -10,6 +10,7 @@ import {
   type IRInstruction,
   IRMemoryRef,
   IROpcode,
+  IRRegister,
   memoryReference,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
@@ -221,6 +222,24 @@ export function isTerminatorMnemonic(mnemonic: string): boolean {
 /** Address computation without memory access (x86 lea). */
 export function isLeaMnemonic(mnemonic: string): boolean {
   return normalizeMnemonic(mnemonic) === "lea";
+}
+
+/** A missing lift can still describe a unary update with a known amount. */
+export function implicitUnitStep(
+  inst: IRInstruction,
+): BinaryOperator | undefined {
+  if (inst.expr || inst.exprs?.length || inst.operands.length !== 1) return;
+  const dst = inst.operands[0];
+  if (
+    inst.operandSource === "text" && dst instanceof IRRegister &&
+    dst.name.includes("[")
+  ) return;
+  switch (inst.mnemonic) {
+    case "inc":
+      return BinaryOperator.Add;
+    case "dec":
+      return BinaryOperator.Sub;
+  }
 }
 
 /** A decoded memory operand used as an address, without reading its contents. */
