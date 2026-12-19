@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — REGION-1e. Preserve short-circuit order when the loop
-tests are laid out backwards. Keep the original branches if a clause
-cannot be recovered.
+**Next up** — LANG-1a. Route managed branch predicates through the
+existing typed condition. Keep a substituted value together with the
+local store that produced it so a loop consumes both exactly once.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -505,7 +505,7 @@ Report production line changes separately from tests and documentation.
   - [x] **REGION-1d** Test preheaders on both sides of the loop, reversed
     guard polarity and an unrelated branch that spans the loop in memory.
     Preserve the distinction between a guarded and a bare post-test.
-  - [ ] **REGION-1e** Check short-circuit order for multiple exits with an
+  - [x] **REGION-1e** Check short-circuit order for multiple exits with an
     unconditional back edge. The first test by address can differ from the
     first test reached from the header. Check a null guard before a load
     and an unmapped middle test.
@@ -525,6 +525,12 @@ Report production line changes separately from tests and documentation.
   `sourceCondition` for equivalent facts. Check that the expanded loop
   condition still consumes its producer exactly once. Keep fresh analysis
   possible after edits to the same IR function.
+  - [ ] **LANG-1a** Share the branch predicate and keep the expanded
+    loop predicate paired with the producer it replaces.
+  - [ ] **LANG-1b** Share statement mapping, including stack operations
+    whose result is already part of a source expression.
+  - [ ] **LANG-1c** Give the engine and direct structuring entry point
+    one recovery run each. Test a second invocation after an IR edit.
 - [ ] **LANG-2** Give language recovery explicit extension points. Extract
   Swift orchestration and runtime cleanup from generic stages and move
   Kotlin semantic recovery ahead of rendering (§§1, 7–8).
@@ -1465,4 +1471,29 @@ The isolated build, 32 focused type checks, 249 unit files, runtime
 checks, 60 round trips (336 executions), 232 integration specs and
 11 native parity checks passed. All 83 sampled outputs matched
 `e7de38e`. This stage removed 6 net production lines and added 61
+test lines.
+
+### REGION-1e · Keep the short-circuit order of loop tests
+
+The blocks that dominate a reachable latch form a chain. Use that
+order for the tests, preserving instruction order in each block and
+the priority of a conditional back edge. A bypassable exit stays in
+the body. Stop combining at a different exit or an intervening effect
+so a later load cannot move before its guard.
+
+[Loop synthesis](../src/structurer/LoopSynthesizer.ts) now maps all
+clauses with the same predicate recovery. If any clause is missing,
+leave the branches intact. Previously the body removed every branch
+even when the condition builder skipped a clause.
+
+All six layouts produced `n != 0 && p != 0 && *p != 0` with one body
+call. In the 7,000-layout check, 448 cases changed the primary test,
+96 reordered additional tests and 192 stopped at an earlier exit.
+All matched the expected order, polarity and exit. All 5,760 guard
+layouts still passed.
+
+The isolated build, 32 focused type checks, 249 unit files, runtime
+checks, 60 round trips (336 executions), 232 integration specs and
+11 native parity checks passed. All 83 sampled outputs matched
+`e7de38e`. This stage removed 4 net production lines and added 78
 test lines.

@@ -317,19 +317,19 @@ export class LoopRecoveryPass {
     dominates: Dominates | undefined,
   ) {
     const tests = [];
-    const effectBlocks: number[] = [];
+    const barriers: number[] = [];
     for (const block of members) {
-      let afterEffect = false;
+      let blocked = false;
       for (const inst of block.instructions) {
         if (
-          !afterEffect &&
+          !blocked &&
           (inst.isCall() || inst.opType === "store" || inst.unlifted?.length ||
             instructionHasStateBarrier(inst) ||
             this.writesTo(inst, (dst) => !(dst instanceof IRRegister)) ||
             instructionExprs(inst).some(expressionHasHardwareRead))
         ) {
-          effectBlocks.push(block.addr);
-          afterEffect = true;
+          barriers.push(block.addr);
+          blocked = true;
         }
         if (inst.opcode !== IROpcode.CJmp) continue;
         const taken = branchTarget(inst);
@@ -339,35 +339,48 @@ export class LoopRecoveryPass {
         const takenIn = taken !== undefined && blocks.has(taken);
         const fallIn = fall !== undefined && blocks.has(fall);
         if (!latch && takenIn === fallIn) continue;
+        // A path can bypass an optional exit. Keep it in the body and
+        // do not move a later test ahead of it.
+        if (
+          block.addr !== header && block.addr !== tail &&
+          !dominates?.(block.addr, tail)
+        ) {
+          if (!blocked) barriers.push(block.addr);
+          blocked = true;
+          continue;
+        }
         const inverted = latch ? taken !== header : !takenIn;
         const exit = takenIn === fallIn ? undefined : takenIn ? fall : taken;
-        tests.push({ inst, block, latch, inverted, exit, afterEffect });
+        tests.push({ inst, block, latch, inverted, exit, blocked });
       }
     }
 
-    // A branch back to the header is the continue test even if an earlier
-    // branch can break out of the loop.
+    // Dominators of the latch form a chain. Keep instruction order within
+    // a block, and still give a conditional back edge priority over breaks.
+    tests.sort((a, b) => {
+      if (a.block === b.block) return 0;
+      return (dominates?.(a.block.addr, b.block.addr) ??
+          a.block.addr === header)
+        ? -1
+        : 1;
+    });
     const condition = tests.find((test) => test.latch) ?? tests[0];
     const extraCondInsts: NonNullable<LoopInfo["extraCondInsts"]> = [];
     if (condition?.exit === undefined || condition.inst.hardwareLoopLatch) {
       return { condition, extraCondInsts };
     }
     for (const test of tests) {
-      if (
-        test === condition || test.exit !== condition.exit || test.afterEffect
-      ) continue;
+      if (test === condition) continue;
+      // Only a prefix can be conjoined. Skipping a guard can expose a load.
+      if (test.exit !== condition.exit || test.blocked) break;
       const { inst, block, inverted } = test;
       // A rotated test in the latch stays after the body. Elsewhere a
       // preheader guard or any effect on a path to the test keeps the break.
-      if (block.addr !== tail && entryGuarded) continue;
-      if (block.addr !== tail && block.addr !== header) {
-        // A path that skips this test must still be able to reach the latch.
-        if (!dominates?.(block.addr, tail)) continue;
-        if (effectBlocks.length) {
-          const preceding = this.blocksFromHeader(header, block);
-          preceding.delete(block.addr); // Already checked in instruction order.
-          if (effectBlocks.some((addr) => preceding.has(addr))) continue;
-        }
+      if (block.addr !== tail && entryGuarded) break;
+      if (block.addr !== tail && block.addr !== header && barriers.length) {
+        const preceding = this.blocksFromHeader(header, block);
+        preceding.delete(block.addr); // Already checked in instruction order.
+        if (barriers.some((addr) => preceding.has(addr))) break;
       }
       extraCondInsts.push({ inst, inverted });
     }

@@ -559,34 +559,6 @@ export class LoopSynthesizer {
     );
   }
 
-  private buildCondNode(
-    loop: LoopFact,
-    ctx: LoopSynthContext,
-  ): AstNode | undefined {
-    const branchCond = this.buildBranchCondNode(loop, ctx);
-    if (branchCond) return branchCond;
-
-    let mapped: AstNode | undefined;
-    try {
-      if ((loop.condInst as any).expr && (loop.condInst as any).expr.src) {
-        return ctx.mapExprFn((loop.condInst as any).expr.src);
-      }
-      mapped = ctx.mapInstructionFn(loop.condInst) ?? undefined;
-    } catch (e) {
-      mapped = ctx.mapInstructionFn(loop.condInst) ?? undefined;
-    }
-
-    // Bytecode lifters can recover a conditional jump directly even when the
-    // generic comparison matcher has no flag-producing instruction to pair
-    // with it. A loop needs that IfNode's predicate, never the statement
-    // itself (`while (if (c) goto header)` is not a valid source construct).
-    if (mapped?.kind !== AstKind.If) return mapped;
-    const condition = (mapped as IfNode).condition as ExprNode;
-    if (loop.conditionInverted !== true) return condition;
-
-    return negateLoopCondition(condition);
-  }
-
   /** Body statements that came from the header block ahead of its test. */
   private headerStatements(bodyStmts: AstNode[], loop: LoopFact): AstNode[] {
     const headerRange = (loop.blockRanges || []).find((range) =>
@@ -639,55 +611,66 @@ export class LoopSynthesizer {
     return condition;
   }
 
-  private buildBranchCondNode(
+  private buildCondNode(
     loop: LoopFact,
     ctx: LoopSynthContext,
-  ): AstNode | undefined {
-    const primary = this.branchStayCondition(
+  ): ExprNode | undefined {
+    let condition = this.branchStayCondition(
       loop.condInst,
       loop.conditionInverted === true,
       ctx,
     );
-    if (!primary) return undefined;
+    if (!condition) return;
 
-    // Multi-exit conditions (`i < argc && cmd[i]`): conjoin the extra
-    // exit tests recovered by the loop pass.
-    let condition: AstNode = primary;
+    // The body drops all contributing branches. Keep the original control
+    // flow if even one predicate cannot be mapped.
     for (const extra of loop.source?.extraCondInsts ?? []) {
       const clause = this.branchStayCondition(extra.inst, extra.inverted, ctx);
-      if (!clause) continue;
+      if (!clause) return;
       condition = new BinaryExpr(
         condition.addrRange,
         BinaryOperator.LogAnd,
-        condition as BinaryExpr,
-        clause as BinaryExpr,
+        condition,
+        clause,
       );
     }
     return condition;
   }
 
-  /** Stay-in-loop condition of one exit branch. */
   private branchStayCondition(
     branch: IRInstruction,
     inverted: boolean,
     ctx: LoopSynthContext,
-  ): AstNode | undefined {
-    const idx = ctx.currentInsts.findIndex((inst) => inst === branch);
-    if (idx < 0) return undefined;
-
-    const recovery = new ConditionRecovery(
-      ctx.currentInsts,
-      (op) => ctx.mapConditionOperandFn?.(branch, op) ?? ctx.mapOperandFn(op),
-    );
+  ): ExprNode | undefined {
     const expanded = (branch as any).cilExpandedCondition;
-    if (expanded instanceof BinaryExpr) {
-      return inverted ? ConditionRecovery.invertCondition(expanded) : expanded;
+    let condition: ExprNode | undefined = expanded instanceof BinaryExpr
+      ? expanded
+      : undefined;
+    if (!condition) {
+      const idx = ctx.currentInsts.indexOf(branch);
+      if (idx >= 0) {
+        const recovery = new ConditionRecovery(
+          ctx.currentInsts,
+          (op) =>
+            ctx.mapConditionOperandFn?.(branch, op) ?? ctx.mapOperandFn(op),
+        );
+        condition = recovery.branchFactAt(idx)?.condition;
+      }
     }
-    const fact = recovery.branchFactAt(idx);
-    if (!fact) return undefined;
-    return inverted
-      ? ConditionRecovery.invertCondition(fact.condition)
-      : fact.condition;
+    if (!condition && branch.expr instanceof AssignExpression) {
+      try {
+        condition = ctx.mapExprFn(branch.expr.src);
+      } catch {
+        // A bytecode lifter may still supply a predicate through its IfNode.
+      }
+    }
+    if (!condition) {
+      const mapped = ctx.mapInstructionFn(branch);
+      const predicate = mapped instanceof IfNode ? mapped.condition : mapped;
+      if (!(predicate instanceof ExprNode)) return;
+      condition = predicate;
+    }
+    return inverted ? negateLoopCondition(condition) : condition;
   }
 
   private buildIterNode(

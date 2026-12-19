@@ -22,6 +22,7 @@ import {
   IfNode,
   LoopNode,
   LoopType,
+  MemExpr,
   ReturnNode,
   UnaryExpr,
   VarRefExpr,
@@ -738,6 +739,83 @@ for (const reversed of [false, true]) {
   assert(
     `a path bypassing the test at ${check.addr} keeps the break`,
     !combined(),
+  );
+}
+
+// A pre-test loop checks the bound, the pointer and only then the pointee.
+// Neither the primary condition nor its short-circuit operands follow layout.
+for (const layout of [[16, 32, 48], [16, 48, 32], [48, 32, 16]]) {
+  const fn = new IRFunction("scan", layout[0]);
+  const [head, guard, load, latch, exit] = [...layout, 64, 80].map((addr) =>
+    fn.createBlock(addr)
+  );
+  const p = new VarRefExpr([0, 0], "p");
+  for (
+    const [block, value, next] of [
+      [head, new VarRefExpr([0, 0], "n"), guard],
+      [guard, p, load],
+      [load, new MemExpr([0, 0], p), latch],
+    ] as const
+  ) {
+    const branch = cjmp(block.addr, "eq", exit.addr, next.addr);
+    branch.sourceCondition = new BinaryExpr(
+      [block.addr, branch.endAddr],
+      BinaryOperator.Eq,
+      value,
+      new ConstExpr([0, 0], 0),
+    );
+    block.addInstruction(branch);
+    block.addSuccessor(exit);
+    block.addSuccessor(next);
+  }
+  latch.addInstruction(new IRInstruction(64, 68, IROpcode.Call));
+  latch.addInstruction(jmp(68, head.addr));
+  latch.addSuccessor(head);
+  const currentInsts = [head, guard, load, latch].flatMap((b) => b.instructions)
+    .sort((a, b) => a.addr - b.addr);
+  const recover = () => new LoopRecoveryPass().analyze(fn);
+  const render = () => {
+    const stmts: AstNode[] = currentInsts.map((inst) =>
+      inst.isCall()
+        ? new ExprStmtNode([64, 68], new CallExpr([64, 68], "step", []))
+        : new GotoNode([inst.addr, inst.endAddr], inst.jump ?? head.addr)
+    );
+    new LoopSynthesizer().synthesizeLoops(
+      stmts,
+      buildFunctionFacts(fn, recover()).loops,
+      {
+        currentInsts,
+        localVarMap: new StackSlotNameMap(),
+        mapExprFn: mapper.mapExpr.bind(mapper),
+        mapOperandFn: mapper.mapOperand.bind(mapper),
+        mapInstructionFn: () => undefined,
+      },
+    );
+    return stmts;
+  };
+  const node = render()[0];
+  assert(
+    `guard precedes dereference in layout ${layout}`,
+    node instanceof LoopNode && node.loopType === LoopType.While &&
+      node.condition?.toString() === "(((n != 0) && (p != 0)) && (*p != 0))" &&
+      node.body.statements.length === 1,
+  );
+  const middle = guard.instructions[0];
+  middle.sourceCondition = undefined;
+  const original = render();
+  assert(
+    `an unknown guard keeps all branches in layout ${layout}`,
+    original.length === currentInsts.length &&
+      original.filter((s) => s instanceof GotoNode).length === 4,
+  );
+  const other = fn.createBlock(96);
+  middle.jump = other.addr;
+  guard.successors.delete(exit);
+  exit.predecessors.delete(guard);
+  guard.addSuccessor(other);
+  assert(
+    `a different exit prevents moving the dereference in layout ${layout}`,
+    recover()[0].extraCondInsts === undefined,
   );
 }
 
