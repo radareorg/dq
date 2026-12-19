@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — RECOVER-1c. Check the guarded pointer load in `VoidReturn`
-against the result and argument slots, pointer width and actual rejoin.
-Keep a live second result visible.
+**Next up** — RECOVER-2. Start with the tail call to `calloc(1, size)`.
+Prove the two arguments and the imported target with renamed registers.
+Keep the existing stack wrapper cases covered while removing text matches.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -119,7 +119,7 @@ A had a custom calling convention. B had no explicit convention.
 |---|---|---|
 | [CheckedCallResult.ts](../src/semantics/CheckedCallResult.ts) | Direct test of a result passed in the same slot | RECOVER-1a and RECOVER-1b verify the tested register view, flag producer and transfer to the first argument |
 | [CallSiteAnalyzer.ts](../src/analysis/CallSiteAnalyzer.ts) | Counted and CoreFoundation varargs still check `x0` | Use the callee's variadic ABI and verified argument locations |
-| [VoidReturn.ts](../src/semantics/VoidReturn.ts) | A guarded cleanup requires `cbz x0` and a 64-bit load | Reuse the zero comparison and verify pointer width, the cleanup argument and the rejoin |
+| [VoidReturn.ts](../src/semantics/VoidReturn.ts) | A guarded cleanup required `cbz x0` and a 64-bit load | RECOVER-1c shares the zero test and checks result slots, pointer width, the cleanup argument and the rejoin |
 | [AllocationWrapper.ts](../src/analysis/AllocationWrapper.ts#L10) | Exact ARM64 instruction sequences | Argument forwarding and verified allocator call |
 | [CRecompilePass.ts](../src/analysis/CRecompilePass.ts#L38) | `push`, `pop`, `rsp`, 8 bytes | Balanced temporary stack storage |
 | [TypePropagator.ts](../src/analysis/TypePropagator.ts) | Local ARM/x86 alias tables | [ABI-5](#abi-5--type-facts-and-result-storage) uses the resolved profile |
@@ -207,9 +207,8 @@ if (!p)
 consumer(p);
 ```
 
-Today, some recovery paths explicitly require ARM64 registers and mnemonics.
-
-A normalized form could express all three sequences.
+RECOVER-1 uses the existing IR to establish the following facts for all
+three sequences. The first argument can stay in place or move once.
 
 ```text
 v1 = call producer()
@@ -488,7 +487,7 @@ Report production line changes separately from tests and documentation.
 - [ ] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
-- [ ] **RECOVER-1** Generalize `CheckedCallResult` and the pointer forwarding
+- [x] **RECOVER-1** Generalize `CheckedCallResult` and the pointer forwarding
   path in `CallSiteAnalyzer`. Compare normalized facts for ARM64, x86-64 and
   RISC-V. Test incompatible widths, wrong edges and intervening writes (§4).
   - [x] **RECOVER-1a** Decode direct register zero tests in the instruction
@@ -500,11 +499,14 @@ Report production line changes separately from tests and documentation.
       masks, width, flag clobbers and the structured fallthrough.
     - [x] **RECOVER-1b.2** Trace a full register copy to the receiving
       argument. Exercise the whole pipeline with a lifted PC write.
-  - [ ] **RECOVER-1c** Check guarded loads in `VoidReturn` against the
+  - [x] **RECOVER-1c** Check guarded loads in `VoidReturn` against the
     result and argument slots. Cover alternative exits, a live second
     result and a call that may return a value.
 - [ ] **RECOVER-2** Recognize allocation wrappers by verified allocator calls
   and argument forwarding. Move body recognition out of `Radare2Client` (§§1–2).
+  Cover both ways the client obtains a body. An analyzed function has a
+  known extent. A bounded probe of an unanalyzed symbol needs evidence
+  of the wrapper's end. Keep explicit prototypes authoritative.
 - [ ] **RECOVER-3** Recover balanced temporary stack storage in
   `CRecompilePass` from effects. Reject unmatched or aliased accesses (§2).
 - [ ] **ABI-6** Migrate clients that omit the register profile to explicit
@@ -2000,3 +2002,31 @@ The 54 focused files, 250 unit files, runtime checks, 60 round trips
 (336 executions), 233 integration specs and 11 native parity checks passed.
 The workspace and isolated builds matched. All 83 sampled outputs
 matched `b345767`, including `/bin/ls`.
+
+### RECOVER-1c · Keep live results across a guarded cleanup
+
+The [void-return tests](../test/void-return-test.ts) exposed two ways to
+lose a second result. The epilogue may write it, or a call may preserve
+an earlier write. [ArchModel](../src/arch/ArchUtils.ts) supplies the
+overlapping views of the ABI result slots and the floating result.
+Profiles without F0 keep the conservative floating-register fallback.
+The reverse walk now checks effects on the return instruction too.
+
+[VoidReturn](../src/semantics/VoidReturn.ts) shares the adjacent zero
+test with call recovery. A load can supply a cleanup argument only when
+the result, tested register, load, argument slot and prototype location
+agree at pointer width. The nonzero edge must lead directly to one
+cleanup call and rejoin the zero edge. The reverse walk still requires a
+known void prototype. A second exit, a gap before cleanup or a competing
+predecessor defeats that proof. A renamed 32-bit profile exercises the
+same rule as the original 64-bit fixture.
+
+The local prototype fields describe only what this pass reads. Fold
+them into the shared type when TYPES-1e covers `getFunctionType`.
+
+This added 47 net production lines and 96 test lines. All nine TypeScript
+files in RECOVER-1b and RECOVER-1c passed formatting, type checks and lint
+with no explicit `any`. The 54 focused files, 250 unit files, runtime
+checks, 60 round trips (336 executions), 233 integration specs and 11
+native parity checks passed. The workspace and isolated builds matched.
+All 83 sampled outputs matched `b345767`, including `/bin/ls`.

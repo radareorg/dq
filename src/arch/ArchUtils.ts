@@ -85,6 +85,19 @@ export function canonicalFrameBase(base: string): string {
 const ZERO_REGS = new Set(["wzr", "xzr", "zero", "$zero"]);
 
 const LEGACY_PRIMARY_RESULT = "x0";
+// Some profiles omit F0. These possible results can veto void inference.
+const LEGACY_FP_RESULTS = [
+  "b0",
+  "h0",
+  "s0",
+  "d0",
+  "q0",
+  "v0",
+  "xmm0",
+  "ymm0",
+  "zmm0",
+  "st0",
+];
 const LEGACY_RESULTS = new Set([
   LEGACY_PRIMARY_RESULT,
   "w0",
@@ -627,6 +640,19 @@ export class ArchModel {
       const register = this.roles.results.get(index);
       if (!register) break;
       out.push(register);
+    }
+    return out;
+  }
+
+  /** Writes to any part of a potential result preclude inferring void. */
+  resultRegisterOverlaps(primary: string): Set<string> {
+    const out = this.overlappingRegisters(primary);
+    for (const reg of this.roles.results.values()) {
+      for (const name of this.overlappingRegisters(reg)) out.add(name);
+    }
+    const fp = this.roles.floating.get(0);
+    for (const name of fp ? this.overlappingRegisters(fp) : LEGACY_FP_RESULTS) {
+      out.add(name);
     }
     return out;
   }

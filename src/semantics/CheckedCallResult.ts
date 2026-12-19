@@ -44,9 +44,9 @@ function coversView(
     arch.registerBitWidth(storage) >= view.size;
 }
 
-/** Match a call followed by a direct register test or by a flag-only
- * comparison and its branch. Do not search past another flag writer. */
-export function checkedCallResult(block: IRBasicBlock, arch: ArchModel) {
+/** Identify a register zero test and the instruction just before it.
+ * The comparison may be part of the branch or set only flags. */
+export function checkedRegister(block: IRBasicBlock, arch: ArchModel) {
   const branch = block.instructions.at(-1),
     previous = block.instructions.at(-2);
   if (
@@ -62,9 +62,9 @@ export function checkedCallResult(block: IRBasicBlock, arch: ArchModel) {
   let op = zeroBranchOperator(branch.mnemonic);
   let reg = branch.operands[0];
   if (!op) {
-    const call = block.instructions.at(-3);
+    const before = block.instructions.at(-3);
     if (
-      !call || call.endAddr !== previous.addr ||
+      !before || before.endAddr !== previous.addr ||
       previous.unlifted?.length || previous.sourceStatement !== undefined ||
       branch.operands.length > 1 || reg instanceof IRRegister
     ) return;
@@ -81,25 +81,28 @@ export function checkedCallResult(block: IRBasicBlock, arch: ArchModel) {
         isPlainValue(e.src, false)
       )
     ) return;
-    producer = call;
+    producer = before;
     reg = pair[0];
   }
   if (
-    !producer.isCall() || producer.conditionalCall ||
     producer.unlifted?.length ||
     producer.sourceStatement !== undefined ||
-    instructionHasStateBarrier(producer)
+    instructionHasStateBarrier(producer) ||
+    !(reg instanceof IRRegister) || reg.entry || reg.temporary ||
+    reg.readAt !== undefined || reg.size !== arch.registerBitWidth(reg.name)
   ) return;
+  return { producer, branch, op, reg };
+}
+
+export function checkedCallResult(block: IRBasicBlock, arch: ArchModel) {
+  const test = checkedRegister(block, arch);
+  if (!test) return;
+  const { producer, reg } = test;
+  if (!producer.isCall() || producer.conditionalCall) return;
   const result = producer.callStorage?.returnRegister ??
     producer.callStorage?.returnRegisters?.[0] ??
     arch.primaryReturnRegisterName();
-  if (
-    !(reg instanceof IRRegister) || reg.entry || reg.temporary ||
-    reg.readAt !== undefined ||
-    reg.size !== arch.registerBitWidth(reg.name) ||
-    !coversView(arch, result, reg)
-  ) return;
-  return { producer, branch, op, reg };
+  if (coversView(arch, result, reg)) return test;
 }
 
 /** Follow the tested value to the first argument of the next call.

@@ -14,7 +14,6 @@ import {
 } from "../src/ir/IR.ts";
 import { recoverVoidReturn } from "../src/semantics/VoidReturn.ts";
 
-const arch = ArchModel.fromRadare2();
 function write(reg: string, address: number) {
   return new IRInstruction(
     address,
@@ -44,7 +43,7 @@ function cleanup() {
   fn.addEdge(0, 8);
   fn.addEdge(0, 20);
   fn.addEdge(8, 20);
-  return { fn, call };
+  return { fn, call, arch: ArchModel.fromRadare2(), loc: "x0" };
 }
 
 function check(
@@ -54,11 +53,11 @@ function check(
 ) {
   const fixture = cleanup();
   setup(fixture);
-  const { fn } = fixture;
+  const { fn, arch, loc } = fixture;
   recoverVoidReturn(fn, arch, {
     getFunctionType(name) {
       if (name === "dispose") {
-        return { ret: "void", args: [{ type: "void *", loc: "x0" }] };
+        return { ret: "void", args: [{ type: "void *", loc }] };
       }
       if (name === "notify") return { ret: "void" };
       if (name === "guess") {
@@ -109,23 +108,23 @@ check("a return without any calls retains identity semantics", ({ fn }) => {
   fn.basicBlocks.get(8)!.instructions.length = 0;
 });
 
-function guarded({ fn, call }: ReturnType<typeof cleanup>) {
-  const x0 = new IRRegister("x0", 64);
+function guarded({ fn, call }: ReturnType<typeof cleanup>, bits = 64) {
+  const reg = new IRRegister(fn.returnRegister!, bits);
   const load = new IRInstruction(
     0,
     4,
     IROpcode.Assign,
     [],
     new AssignExpression(
-      new RegisterExpression(x0),
-      new MemoryExpression(new IRMemoryRef(x0, 0, undefined, 1, 64)),
+      new RegisterExpression(reg),
+      new MemoryExpression(new IRMemoryRef(reg, 0, undefined, 1, bits)),
     ),
   );
   const branch = new IRInstruction(
     4,
     8,
     IROpcode.CJmp,
-    [x0],
+    [reg],
     undefined,
     undefined,
     "cbz",
@@ -136,7 +135,7 @@ function guarded({ fn, call }: ReturnType<typeof cleanup>) {
   call.addr = 8;
   call.endAddr = 12;
   fn.basicBlocks.get(8)!.instructions = [call];
-  call.callStorage = { argumentRegisters: ["x0"] };
+  call.callStorage = { argumentRegisters: [reg.name] };
   return branch;
 }
 check("a guarded pointer load supplies the cleanup argument", guarded, true);
@@ -155,3 +154,100 @@ check("a guarded value call can return a result", (fixture) => {
   guarded(fixture);
   fixture.call.callTarget = "value";
 });
+check("the nonzero edge must reach cleanup", (fixture) => {
+  guarded(fixture).mnemonic = "cbnz";
+});
+check("the branch must lead directly to cleanup", (fixture) => {
+  guarded(fixture).endAddr = 6;
+});
+check("the cleanup cannot return on a separate path", (fixture) => {
+  guarded(fixture);
+  const { fn } = fixture;
+  const body = fn.basicBlocks.get(8)!;
+  const join = fn.basicBlocks.get(20)!;
+  body.successors.delete(join);
+  join.predecessors.delete(body);
+  fn.addInstruction(new IRInstruction(12, 16, IROpcode.Ret), 12);
+  fn.addEdge(8, 12);
+});
+check("a narrow load cannot supply a pointer", (fixture) => {
+  guarded(fixture, 32);
+});
+check("the ABI slot must cover the whole pointer", (fixture) => {
+  guarded(fixture);
+  fixture.call.callStorage = { argumentRegisters: ["w0"] };
+});
+check("the prototype location must agree with the slot", (fixture) => {
+  guarded(fixture);
+  fixture.loc = "x1";
+});
+check("another predecessor can change the cleanup argument", (fixture) => {
+  guarded(fixture);
+  fixture.fn.addEdge(24, 8);
+});
+check("an opaque return is not a plain epilogue", (fixture) => {
+  guarded(fixture);
+  fixture.fn.basicBlocks.get(20)!.instructions[0].unlifted = ["unknown"];
+});
+check("a return that writes the result is significant", (fixture) => {
+  guarded(fixture);
+  fixture.fn.basicBlocks.get(20)!.instructions[0].expr = write("w0", 20).expr;
+});
+
+function renamed(fixture: ReturnType<typeof cleanup>) {
+  fixture.arch = ArchModel.fromRegisterProfile({
+    alias_info: [
+      { role_str: "SP", reg: "stack" },
+      { role_str: "R0", reg: "first" },
+      { role_str: "R1", reg: "second" },
+      { role_str: "F0", reg: "scalar" },
+    ],
+    reg_info: ["stack", "first", "arg", "second", "high", "scalar"].map(
+      (name, i) => ({
+        name,
+        size: name === "high" ? 16 : 32,
+        offset: [0, 32, 32, 64, 80, 96][i],
+        type_str: "gpr",
+      }),
+    ),
+  });
+  fixture.fn.returnRegister = "first";
+  fixture.loc = "arg";
+  guarded(fixture, 32).mnemonic = "beqz";
+  fixture.fn.basicBlocks.get(20)!.instructions[0].mnemonic = undefined;
+}
+check("a 32-bit pointer in renamed result and argument slots", renamed, true);
+check("an ABI without a primary result leaves the return alone", (fixture) => {
+  renamed(fixture);
+  fixture.arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "stack" }],
+    reg_info: ["stack", "first", "arg"].map((name, i) => ({
+      name,
+      size: 32,
+      offset: i ? 32 : 0,
+      type_str: "gpr",
+    })),
+  });
+});
+check("a second result may survive the call", (fixture) => {
+  fixture.arch.applyCallingConvention(["x0"], "x0", undefined, ["x0", "x1"]);
+  fixture.fn.basicBlocks.get(8)!.instructions[0] = write("w1", 8);
+  fixture.call.callStorage = {
+    argumentRegisters: [],
+    preservedRegisters: ["x1"],
+  };
+});
+for (const reg of ["second", "high", "scalar"]) {
+  check("keep a live result in " + reg, (fixture) => {
+    renamed(fixture);
+    fixture.fn.basicBlocks.get(20)!.instructions.unshift(write(reg, 16));
+  });
+}
+check(
+  "a second result stays live even with the usual primary name",
+  (fixture) => {
+    fixture.arch.applyCallingConvention(["x0"], "x0", undefined, ["x0", "x1"]);
+    guarded(fixture);
+    fixture.fn.basicBlocks.get(20)!.instructions.unshift(write("w1", 16));
+  },
+);
