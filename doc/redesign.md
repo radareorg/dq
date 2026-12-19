@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-7. Verify where the callee expects unnamed arguments
-before trimming register values or appending stack spills.
+**Next up** — ABI-7b. Keep the counted reduction's instruction tests in
+its adapter and require evidence for its stack arguments.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -117,7 +117,7 @@ A had a custom calling convention. B had no explicit convention.
 | Location | Current assumption | Generalized construction |
 |---|---|---|
 | [CheckedCallResult.ts](../src/semantics/CheckedCallResult.ts) | Direct test of a result passed in the same slot | RECOVER-1a and RECOVER-1b verify the tested register view, flag producer and transfer to the first argument |
-| [CallSiteAnalyzer.ts](../src/analysis/CallSiteAnalyzer.ts) | Counted and CoreFoundation varargs still check `x0` | Use the callee's variadic ABI and verified argument locations |
+| [CallSiteAnalyzer.ts](../src/analysis/CallSiteAnalyzer.ts) | Counted and CoreFoundation varargs checked `x0` | ABI-7a shares stack argument recovery. ABI-7b covers counted reductions |
 | [VoidReturn.ts](../src/semantics/VoidReturn.ts) | A guarded cleanup required `cbz x0` and a 64-bit load | RECOVER-1c shares the zero test and checks result slots, pointer width, the cleanup argument and the rejoin |
 | [AllocationWrapper.ts](../src/analysis/AllocationWrapper.ts) | Exact ARM64 instruction strings and byte lengths | RECOVER-2 verifies the target, argument transfer, restored frame and result storage |
 | [CRecompilePass.ts](../src/analysis/CRecompilePass.ts) | `push`, `pop`, `rsp`, 8 bytes | RECOVER-3 verifies the stack adjustments, slot and transfer from lifted effects |
@@ -585,10 +585,10 @@ Report production line changes separately from tests and documentation.
   architecture. Include missing metadata and differing caller and callee
   conventions. `passesVarargsInRegisters` currently recognizes only two
   argument names. A negative answer cannot prove a stack tail.
-  - [ ] Use the callee's evidence in `completeCoreFoundationVarargs` before
+  - [x] **ABI-7a** Use the callee's evidence before
     dropping register arguments. Check stale register values and verify
     each consumed spill in [callsite tests](../test/callsite-analyzer-test.ts).
-  - [ ] Keep the store mnemonic check with the ARM64 reduction pattern
+  - [ ] **ABI-7b** Keep the store mnemonic check with the ARM64 reduction pattern
     in [CountedVarargs](../src/semantics/CountedVarargs.ts). Require
     evidence of both the calling convention and the reduction.
 
@@ -2483,3 +2483,22 @@ The final build passed 259 unit files, 233 integration cases with no
 skips, 60 round trips (336 rebuilt program runs) and the runtime suites.
 CFabric plugin and parity checks passed. Both KVX probes agreed across
 plugins and `/bin/ls` output was unchanged from `8d3e59e`.
+
+### ABI-7a · Choose the variadic tail once
+
+The same ARM64 setup can contain a valid fourth register argument and
+an unrelated stack store. The CoreFoundation path used the first
+register's spelling to replace one with the other. It also kept stale
+registers when a stack ABI had no recoverable spill.
+
+Use the callee summary first, including an explicit false. For known
+variadic calls without placement metadata, consult the binary ABI in
+[Radare2Client](../src/r2/Radare2Client.ts). Missing platform evidence
+stays unknown. Limit both scans to fixed arguments only when justified.
+One path now appends contiguous spills and records their producers for
+CoreFoundation and ordinary stack varargs. Keep Objective-C dispatch
+separate. A format string cannot override a known register convention.
+
+The [callsite tests](../test/callsite-analyzer-test.ts) exercise both
+override directions, unknown placement and a missing spill. The iOS
+BatteryLife fixture retained its fourth `CFStringAppendFormat` argument.

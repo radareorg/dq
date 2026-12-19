@@ -428,6 +428,22 @@ function analyzer(
     "other ARM64 ABIs retain register varargs",
     registers.args.some((arg) => arg instanceof ConstExpr && arg.value === 99),
   );
+  const print = call(invoke.addr, "printf");
+  print.callSummary = { ...invoke.callSummary, name: "printf" };
+  const printArgs = analyzer(
+    [
+      assignReg(0x4000, "x0", stringConst("%d")),
+      instructions[2],
+      print,
+    ],
+    undefined,
+    metadata,
+  ).recoverCallArgs(print);
+  assert(
+    "printf fallback cannot consume a spill against the callee convention",
+    printArgs.args.length === 1 &&
+      !printArgs.consumedAddrs?.includes(instructions[2].addr),
+  );
   invoke.callSummary.variadicOnStack = true;
   const bounded = analyzer(
     instructions,
@@ -1006,30 +1022,54 @@ const cfAppendFormatInsts = [
   assignReg(0x3110, "x1", numberConst(0)),
   cfAppendFormatCall,
 ];
-const cfAppendFormatFact = analyzer(
-  cfAppendFormatInsts,
-  new Map([
-    [cfAppendFormatCall.addr, {
-      regs: new Map([
-        ["x0", stringConst("mutable")],
-        ["x1", numberConst(0)],
-        ["x2", stringConst(" %@")],
-        ["x3", stringConst("stale")],
-      ]),
-      mem: new Map(),
-    }],
-  ]),
-).analyze().get(cfAppendFormatCall.addr)!;
-assert(
-  "CoreFoundation format calls append stack variadic arguments",
-  cfAppendFormatFact.args.length === 4 &&
-    cfAppendFormatFact.args[3] instanceof ConstExpr &&
-    cfAppendFormatFact.args[3].value === "value",
-);
-assert(
-  "CoreFoundation stack varargs record their consumed spill",
-  cfAppendFormatFact.consumedAddrs?.includes(formatVarargSpill.addr) === true,
-);
+const formatSnapshot = new Map([
+  [cfAppendFormatCall.addr, {
+    regs: new Map([
+      ["x0", stringConst("mutable")],
+      ["x1", numberConst(0)],
+      ["x2", stringConst(" %@")],
+      ["x3", stringConst("register")],
+    ]),
+    mem: new Map(),
+  }],
+]);
+// A known callee overrides the default convention in either direction.
+for (
+  const [binary, callee] of [
+    [true, undefined],
+    [false, undefined],
+    [undefined, undefined],
+    [true, false],
+    [false, true],
+  ] as const
+) {
+  cfAppendFormatCall.callSummary = callee === undefined ? undefined : {
+    address: 0x5000,
+    name: "CFStringAppendFormat",
+    attributes: functionAttributes("V"),
+    variadic: true,
+    variadicOnStack: callee,
+    doesNotReturn: false,
+  };
+  const metadata = { ...arm64R2, variadicOnStack: () => binary };
+  const stack = (callee ?? binary) === true;
+  const fact = analyzer(cfAppendFormatInsts, formatSnapshot, metadata)
+    .analyze().get(cfAppendFormatCall.addr)!;
+  assert(
+    `CoreFoundation stack varargs with binary=${binary}, callee=${callee}`,
+    fact.args.length === 4 && fact.args[3] instanceof ConstExpr &&
+      fact.args[3].value === (stack ? "value" : "register") &&
+      (fact.consumedAddrs ?? []).filter((a) => a === formatVarargSpill.addr)
+          .length === Number(stack),
+  );
+  const noSpill = analyzer([cfAppendFormatCall], formatSnapshot, metadata)
+    .analyze().get(cfAppendFormatCall.addr)!;
+  assert(
+    "a missing spill cannot justify a stale register on a stack ABI",
+    noSpill.args.length === (stack ? 3 : 4),
+  );
+}
+cfAppendFormatCall.callSummary = undefined;
 
 const unrelatedProducer = call(0x3120, "getenv");
 const pairOverwriteX0 = new AssignExpression(

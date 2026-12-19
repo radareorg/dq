@@ -645,6 +645,13 @@ export class CallSiteAnalyzer {
     const dartArgs = this.recoverDartStackArgs(idx);
     if (dartArgs) return dartArgs;
 
+    // objc_msgSend's ellipsis describes method signatures. Selector
+    // arguments still occupy ordinary slots on a stack-varargs ABI.
+    const fixed = messageInfo || callInst.objcDispatch
+      ? undefined
+      : this.stackVarargStart(callInst, target, params?.types.length);
+    if (fixed !== undefined) argRegNames = argRegNames.slice(0, fixed);
+
     const inputs = [callInst, idx, argRegNames, params?.types] as const;
     if (callInst.objcDispatch) {
       const scanned = this.recoverScannedArgs(...inputs);
@@ -665,6 +672,12 @@ export class CallSiteAnalyzer {
     }
     const snapshotArgs = this.recoverSnapshotArgs(...inputs);
     const scannedArgs = this.recoverScannedArgs(...inputs);
+    if (
+      fixed === undefined && callInst.callSummary?.variadicOnStack !== false
+    ) {
+      this.completePrintfArgs(callInst, idx, snapshotArgs);
+      this.completePrintfArgs(callInst, idx, scannedArgs);
+    }
     // On SysV the format can be a constant in the snapshot while the
     // following argument is a previous call result only the scan resolved.
     if (
@@ -703,29 +716,12 @@ export class CallSiteAnalyzer {
       this.resolveReturnRegisterArgReads(recovered.args, idx, consumed);
       if (consumed.size > 0) recovered.consumedAddrs = [...consumed];
     }
-    this.completeCoreFoundationVarargs(callInst, idx, target, recovered);
-    // objc_msgSend's C ellipsis describes arbitrary method signatures, not
-    // Darwin C varargs: selector arguments still occupy ordinary ABI slots.
-    if (callInst.callSummary?.variadicOnStack && !messageInfo) {
-      const fixed = params?.types.length;
-      if (fixed !== undefined && recovered.args.length >= fixed) {
-        const spills = this.collectVarargSpills(idx);
-        recovered.args = [
-          ...recovered.args.slice(0, fixed),
-          ...spills.map((spill) => spill.arg),
-        ];
-        recovered.consumedAddrs = [
-          ...new Set([
-            ...(recovered.consumedAddrs ?? []),
-            ...spills.flatMap((spill) =>
-              spill.consumedAddr === undefined ? [] : [spill.consumedAddr]
-            ),
-          ]),
-        ];
-        if (spills.length) recovered.provenance.push("stack-stores");
-      }
+    if (fixed === undefined) {
+      this.completeVariadicRegisterArgs(callInst, argRegNames, recovered);
+    } else if (recovered.args.length >= fixed) {
+      recovered.args.length = fixed;
+      this.appendVarargSpills(idx, recovered);
     }
-    this.completeVariadicRegisterArgs(callInst, argRegNames, recovered);
     this.resolveSpilledResult(idx, recovered);
     return this.decorateJNIArgs(
       target,
@@ -1175,14 +1171,6 @@ export class CallSiteAnalyzer {
     // return-register read after `mov rdx, rax`. Substitute the producing
     // call so the value chain stays visible.
     this.resolveReturnRegisterArgReads(args, callIdx, consumedAddrs);
-    const recovered: RecoveredArgs = {
-      args,
-      confidence: "low",
-      provenance,
-      consumedAddrs: consumedAddrs.size > 0 ? [...consumedAddrs] : undefined,
-    };
-    this.completePrintfArgs(callInst, callIdx, recovered);
-
     this.log.debug(
       `recoverCallArgs: returning args=${
         args.map((a) => a.toString()).join(",")
@@ -1192,7 +1180,7 @@ export class CallSiteAnalyzer {
       args,
       confidence: this.confidenceForProvenance(args, provenance),
       provenance,
-      consumedAddrs: recovered.consumedAddrs,
+      consumedAddrs: consumedAddrs.size > 0 ? [...consumedAddrs] : undefined,
     };
   }
 
@@ -1456,41 +1444,33 @@ export class CallSiteAnalyzer {
     );
   }
 
-  private completeCoreFoundationVarargs(
-    callInst: IRInstruction,
-    callIdx: number,
+  private stackVarargStart(
+    call: IRInstruction,
     target: string | undefined,
-    recovered: RecoveredArgs,
-  ): void {
-    if (!target || this.ctx.callArgRecovery.usesStackArguments(callInst)) {
-      return;
-    }
-    const info = coreFoundationCallInfo(target);
-    if (!info?.variadic || recovered.args.length < info.argumentCount) return;
+    arity: number | undefined,
+  ): number | undefined {
+    const info = target ? coreFoundationCallInfo(target) : undefined;
+    if (!info?.variadic && !call.callSummary?.variadic) return;
+    if (this.ctx.callArgRecovery.usesStackArguments(call)) return;
+    const onStack = call.callSummary?.variadicOnStack ??
+      this.ctx.r2?.variadicOnStack?.();
+    if (onStack) return info?.variadic ? info.argumentCount : arity;
+  }
 
+  private appendVarargSpills(
+    callIdx: number,
+    recovered: RecoveredArgs,
+  ): boolean {
     const spills = this.collectVarargSpills(callIdx);
-    if (spills.length === 0) return;
-    const argRegisters = this.ctx.callArgRecovery.getArgRegisters();
-    if (
-      argRegisters[0] &&
-      this.ctx.callArgRecovery.sameRegister(argRegisters[0], "x0")
-    ) {
-      // Darwin arm64 places every unnamed variadic argument on the stack;
-      // reaching-def snapshots may still contain unrelated stale x3-x7 values.
-      recovered.args = recovered.args.slice(0, info.argumentCount);
-    }
-    const consumed = new Set(recovered.consumedAddrs || []);
+    if (!spills.length) return false;
+    const consumed = new Set(recovered.consumedAddrs);
     for (const spill of spills) {
       recovered.args.push(spill.arg);
       if (spill.consumedAddr !== undefined) consumed.add(spill.consumedAddr);
     }
-    recovered.provenance.push("local-store");
+    recovered.provenance.push("stack-stores");
     recovered.consumedAddrs = [...consumed];
-    this.log.debug(
-      `Recovered ${spills.length} stack vararg(s) for ${target} @0x${
-        callInst.addr.toString(16)
-      }`,
-    );
+    return true;
   }
 
   private chooseRecoveredArgs(
@@ -1662,7 +1642,6 @@ export class CallSiteAnalyzer {
         callIdx,
         paramTypes,
       );
-    this.completePrintfArgs(callInst, callIdx, recovered);
 
     if (recovered.args.length > 0) {
       this.log.debug(
@@ -1847,19 +1826,7 @@ export class CallSiteAnalyzer {
       return;
     }
 
-    // Variadic arguments travel through outgoing stack slots (sp+0, sp+8,
-    // ...); collect every spill store feeding this call, in slot order.
-    const spills = this.collectVarargSpills(callIdx);
-    if (spills.length > 0) {
-      const consumed = new Set(recovered.consumedAddrs || []);
-      for (const spill of spills) {
-        args.push(spill.arg);
-        if (spill.consumedAddr !== undefined) consumed.add(spill.consumedAddr);
-      }
-      recovered.provenance.push("local-store");
-      recovered.consumedAddrs = [...consumed];
-      return;
-    }
+    if (this.appendVarargSpills(callIdx, recovered)) return;
 
     if (
       this.ctx.callArgRecovery.recompile &&

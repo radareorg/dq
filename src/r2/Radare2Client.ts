@@ -393,14 +393,18 @@ export class Radare2Client implements Radare2Interface {
     return row ? this.functionInfo(row) : undefined;
   }
 
+  variadicOnStack(): boolean | undefined {
+    const bin = this.cmdJson("ij")?.bin;
+    if (bin?.arch !== "arm" || Number(bin.bits) !== 64 || !bin.os) return;
+    if (/^(darwin|macos|ios)$/.test(bin.os)) return true;
+    if (bin.os === "linux" || bin.os === "android") return false;
+  }
+
   getFunctionSummary(addr: number): FunctionSummary | undefined {
     if (!isAddress(addr)) return;
     const cache = this.cache.functionSummaries;
     if (cache.has(addr)) return cache.get(addr);
     const info = this.getFunctionAt(addr);
-    const bin = info?.attributes?.variadic
-      ? this.cmdJson("ij")?.bin
-      : undefined;
     let summary: FunctionSummary | undefined =
       info?.addr === addr && info.attributes
         ? {
@@ -412,9 +416,6 @@ export class Radare2Client implements Radare2Interface {
           ),
           doesNotReturn: info.attributes.noreturn,
           variadic: info.attributes.variadic,
-          variadicOnStack: info.attributes.variadic && bin?.arch === "arm" &&
-            Number(bin?.bits) === 64 &&
-            /^(darwin|macos|ios)$/.test(bin?.os ?? ""),
         }
         : undefined;
     cache.set(addr, summary);
@@ -490,7 +491,7 @@ export class Radare2Client implements Radare2Interface {
       if (callee) {
         summary.doesNotReturn ||= callee.doesNotReturn;
         summary.variadic ||= callee.variadic;
-        summary.variadicOnStack ||= callee.variadicOnStack;
+        summary.variadicOnStack = callee.variadicOnStack;
       }
       if (summary.forwardTarget && target === undefined) {
         const prototype = this.getFunctionType(summary.forwardTarget.name);
@@ -498,13 +499,8 @@ export class Radare2Client implements Radare2Interface {
         summary.variadic ||= Array.isArray(prototype?.args) &&
           prototype.args.some(isVariadicParameter);
       }
-      if (summary.variadic && !summary.variadicOnStack) {
-        const abi = this.cmdJson("ij")?.bin;
-        summary.variadicOnStack = abi?.arch === "arm" &&
-          Number(abi?.bits) === 64 &&
-          /^(darwin|macos|ios)$/.test(abi?.os ?? "");
-      }
     }
+    if (summary?.variadic) summary.variadicOnStack ??= this.variadicOnStack();
     return summary;
   }
 

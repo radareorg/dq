@@ -416,6 +416,8 @@ export interface Radare2Interface {
   /** Exact entry preferred among functions containing the address (`afij`). */
   getFunctionAt?(addr: number): FunctionInfo | undefined;
   getFunctionSummary?(addr: number): FunctionSummary | undefined;
+  /** Does the default C ABI put every unnamed argument on the stack? */
+  variadicOnStack?(): boolean | undefined;
   /** Incoming references verified against a decoded direct call's target. */
   getIncomingDirectCallsAt?(addr: number): number[];
 

@@ -18,6 +18,8 @@ const client = new Radare2Client(
     fload: () => "",
     cmd(command) {
       commands.push(command);
+      // Changing platform represents a different binary and invalidates ij.
+      if (command.startsWith("obj;")) return os;
       if (command.startsWith("afij @")) {
         return JSON.stringify([{ name: "stop", addr: 0x2000, size: 8, attrs }]);
       }
@@ -62,6 +64,12 @@ client.invalidateMetadata();
 assert(
   "Linux ARM64 unnamed arguments do not use Darwin stack rules",
   client.getFunctionSummary(0x2000)?.variadicOnStack === false,
+);
+os = "";
+client.invalidateMetadata();
+assert(
+  "missing platform data leaves the variadic ABI unknown",
+  client.getFunctionSummary(0x2000)?.variadicOnStack === undefined,
 );
 
 function graph(conditional = false) {
