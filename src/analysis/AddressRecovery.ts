@@ -33,6 +33,8 @@ export function recoverAddressSemantics(
         expression.register.entry &&
           pointerInputs.some((argument) =>
             typeof argument.ref === "string" &&
+            // The input location holds the address. Its pointee may be a byte.
+            expression.register.size === arch.registerBitWidth(argument.ref) &&
             arch.sameRegister(argument.ref, expression.register.name)
           ))
     ) {

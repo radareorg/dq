@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — FLOW-2d. Check how a byte read from a pointer argument
-acquired a complete address in IR. Keep the low-byte mask in the
-recompiled result (§§5–6).
+**Next up** — FLOW-2e. Keep the write from a byte load in the wider
+result. Check its order relative to a store and count evaluations
+when the result has two uses (§7).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -472,12 +472,14 @@ Report production line changes separately from tests and documentation.
     in `syscall-ragg-bind-decoded-x86`.
   - [x] **FLOW-2c** Apply the partial write mask to copies. Test low and
     shifted bytes, an intervening write and a zero-extending control.
-  - [ ] **FLOW-2d** Require evidence for the full input address before
+  - [x] **FLOW-2d** Require evidence for the full input address before
     marking an entry register read as a pointer. Check narrow aliases
     against a complete pointer and a pointer to a byte.
-  - [ ] **FLOW-2e** Check multiple live views at joins and writes from
-    loads and calls. Start with `mov rax, rdi; mov ah, [rsi]; ret`.
-    Preserve the original read point and evaluate effects once.
+  - [ ] **FLOW-2e** Keep loads and calls at the original partial write
+    when only the wider result is observed. Start with
+    `mov rax, rdi; mov ah, [rsi]; ret`. Test repeated reads and a store.
+  - [ ] **FLOW-2f** Check simultaneous reads of different views at a join.
+    Derive both reads from the stored result without replaying the source.
 - [ ] **REGION-1** Restrict `Structurer` to control-flow regions and AST
   construction. Remove repeated work in call and condition recovery,
   declaration merging, simplification and type propagation. Keep operations
@@ -1094,3 +1096,24 @@ The build, focused type checks, 249 unit files, runtime checks, 60 round
 trips (336 executions), 232 integration specs and all 11 native parity
 checks passed. Eight native samples and 75 integration outputs matched
 `9e21812`. This stage added 20 net production lines and 47 test lines.
+
+### FLOW-2d · Require a complete address at function entry
+
+[Address recovery](../src/analysis/AddressRecovery.ts) used the shared
+starting bit of a register and its alias as proof of a pointer. An
+eight-bit read acquired an eight-bit address. Later passes could then
+treat a mask of 255 as preserving the whole pointer.
+
+Check the read width against the parameter's register in the profile.
+The [address test](../test/address-semantics-test.ts) uses a pointer to
+a byte. Its pointee and its low register view both have eight bits.
+Only a complete 32-bit read carries the address in this profile.
+
+Rebuilt C for byte, word and conditional copies matched 524,288 checks
+at `-O0` and `-O2` with undefined-behavior checks enabled. The inputs
+covered all low 16-bit patterns using addresses within a real array.
+
+The build, focused type checks, 249 unit files, runtime checks, 60 round
+trips (336 executions), 232 integration specs and all 11 native parity
+checks passed. Eight native samples and 75 integration outputs matched
+`488bb1d`. This stage added two production lines and six net test lines.
