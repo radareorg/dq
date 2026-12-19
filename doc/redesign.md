@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — FLOW-2e. Keep the write from a byte load in the wider
-result. Check its order relative to a store and count evaluations
-when the result has two uses (§7).
+**Next up** — FLOW-2f. Load a byte into a register, store that byte
+elsewhere and return the wider result. Both reads must use the same
+saved value. Start with a straight-line block before testing joins (§7).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -475,11 +475,13 @@ Report production line changes separately from tests and documentation.
   - [x] **FLOW-2d** Require evidence for the full input address before
     marking an entry register read as a pointer. Check narrow aliases
     against a complete pointer and a pointer to a byte.
-  - [ ] **FLOW-2e** Keep loads and calls at the original partial write
+  - [x] **FLOW-2e** Keep loads and calls at the original partial write
     when only the wider result is observed. Start with
     `mov rax, rdi; mov ah, [rsi]; ret`. Test repeated reads and a store.
-  - [ ] **FLOW-2f** Check simultaneous reads of different views at a join.
-    Derive both reads from the stored result without replaying the source.
+  - [ ] **FLOW-2f** Derive narrow and wide reads from one saved result.
+    Test `mov rax, rdi; mov ah, [rsi]; mov [rdx], ah; ret` and its
+    low-byte counterpart. Add a second incoming edge and a write on
+    just one path before relaxing the single-view check.
 - [ ] **REGION-1** Restrict `Structurer` to control-flow regions and AST
   construction. Remove repeated work in call and condition recovery,
   declaration merging, simplification and type propagation. Keep operations
@@ -1020,13 +1022,10 @@ retain the live argument. Only a complete number can select a name, arity
 or terminating call. [Tests](../test/syscall-lifting-test.ts) also cover a
 shifted byte, a call barrier and a prior complete definition.
 
-The build, focused type checks, 249 unit files, runtime checks, 60 round
-trips (336 executions), 232 integration specs and 11 native parity checks
-passed. Eight native samples and 74 of 75 integration outputs matched
-`89f5e2f`. Only `syscall-ragg-bind-decoded-x86` changed. It now shows the
-preserved upper bits and labels partial numbers. The distinction between
-a display hint and a proven value accounts for most of the 30 additional
-production lines. No additional pass or register table was needed.
+Only `syscall-ragg-bind-decoded-x86` changed in the output comparison.
+It now shows the preserved upper bits and labels partial numbers. Keeping
+display evidence separate from a proven value accounts for most of the
+additional code. No additional pass or register table was needed.
 
 ### VALUE-1a · Fold integer expressions before AST mapping
 
@@ -1046,11 +1045,6 @@ signed and unsigned widths from 8 through 128 bits. The same probe in a
 32-bit stack slot returned `297` for both the eight-bit sum and floating
 addition. VALUE-1b tracks that separate loss of information.
 
-The build, focused type checks, all 249 unit files, runtime checks, 60
-round trips (336 executions), 232 integration specs and all 11 native
-parity checks passed. Eight native samples and 75 integration outputs
-matched `6c5984c` byte for byte. This stage removed 31 net production lines.
-
 ### VALUE-1b · Apply operation width before slot width
 
 [Stack argument recovery](../src/analysis/StackArguments.ts) tracks stack
@@ -1061,9 +1055,6 @@ inputs stay unknown, including subtraction of a register from itself.
 
 The [stack tests](../test/stack-arguments-test.ts) now recover `41` for
 the eight-bit sum in a wider slot, both directly and through a register.
-The build, focused type checks, 249 unit files, runtime checks, 60 round
-trips (336 executions), 232 integration specs and 11 native parity checks
-passed. Eight native samples and 75 integration outputs matched `f4b878b`.
 
 A separate copy probe exposed two failures after `mov rax, rdi`. Writing
 `al` from `sil` replaced the entire return value. Writing `ah` from `dl`
@@ -1092,11 +1083,6 @@ address recovery path needs to distinguish an address from a read of
 part of its storage. A separate load probe lost the high-byte write.
 FLOW-2d and FLOW-2e track these at their respective producers.
 
-The build, focused type checks, 249 unit files, runtime checks, 60 round
-trips (336 executions), 232 integration specs and all 11 native parity
-checks passed. Eight native samples and 75 integration outputs matched
-`9e21812`. This stage added 20 net production lines and 47 test lines.
-
 ### FLOW-2d · Require a complete address at function entry
 
 [Address recovery](../src/analysis/AddressRecovery.ts) used the shared
@@ -1113,7 +1099,43 @@ Rebuilt C for byte, word and conditional copies matched 524,288 checks
 at `-O0` and `-O2` with undefined-behavior checks enabled. The inputs
 covered all low 16-bit patterns using addresses within a real array.
 
-The build, focused type checks, 249 unit files, runtime checks, 60 round
-trips (336 executions), 232 integration specs and all 11 native parity
-checks passed. Eight native samples and 75 integration outputs matched
-`488bb1d`. This stage added two production lines and six net test lines.
+### FLOW-2e · Keep the read at the write site
+
+The same mask works for a load or call. When a single wider view is
+observed, [temporary propagation](../src/structurer/AstFixup.ts) updates
+that register in place. The assignment reads its old value and evaluates
+the source once. Only constants and safe variable copies can supply a
+merged expression for substitution at later uses.
+
+[Tests](../test/prologue-filter-test.ts) count ordinary loads, hardware
+reads and calls across two uses and check their order relative to a
+store. Rebuilt C passed 655,360 checks at `-O0` and `-O2` with
+undefined-behavior checks enabled. The conditional case also passed a
+null pointer on the path that skips the load.
+
+The read set covers the whole function. It can conservatively block
+this rewrite when another view appears elsewhere. With a byte store
+followed by a wide return, the low-byte example still loads twice and
+the shifted example returns the original input. Both also failed on
+`5d35dda`. FLOW-2f starts with these two cases.
+
+### Verification for FLOW-2b through FLOW-2e
+
+Each stage passed the build, focused type checks, 249 unit files, runtime
+checks, 60 round trips (336 executions), 232 integration specs with zero
+skips and 11 native parity checks. The integration groups used the same
+build and their combined test names matched the full baseline list.
+
+The sample comparison covers eight native functions and 75 integration
+outputs per stage. The only output change is described in FLOW-2b.
+Line counts show net changes relative to the preceding commit.
+
+| Stage | Compared with | Production lines | Test lines | Identical samples |
+| --- | --- | ---: | ---: | ---: |
+| FLOW-2b | `89f5e2f` | +30 | +94 | 82/83 |
+| VALUE-1a | `6c5984c` | −31 | +55 | 83/83 |
+| VALUE-1b | `f4b878b` | +3 | +42 | 83/83 |
+| FLOW-2c | `9e21812` | +20 | +47 | 83/83 |
+| FLOW-2d | `488bb1d` | +2 | +6 | 83/83 |
+| FLOW-2e | `5d35dda` | +9 | +46 | 83/83 |
+| **Total** | `89f5e2f` | **+33** | **+290** | **82/83** |

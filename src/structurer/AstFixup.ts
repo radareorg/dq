@@ -266,20 +266,29 @@ export class AstFixup {
         source instanceof ConstExpr && typeof source.value !== "string"
           ? exactInteger(source.value)
           : undefined;
+      const replay = !unsafe &&
+        (part !== undefined || source instanceof VarRefExpr);
+      const inPlace = source instanceof MemExpr || source instanceof CallExpr;
       let widest = width;
       for (const alias of aliases) {
-        const old = values.get(alias);
+        const old = replay ? values.get(alias) : undefined;
         values.delete(alias);
-        if (unsafe) continue;
         if (canForwardWrite(arch, name, alias)) {
-          values.set(alias, value);
+          if (!unsafe) values.set(alias, value);
           continue;
         }
-        if (part === undefined && !(source instanceof VarRefExpr)) continue;
+        if (!replay && !inPlace) continue;
         const update = partialRegisterWrite(arch, name, alias);
         if (!update) continue;
-        const live = (readNames ??= variableReadNames(stmts)).has(alias);
+        const scopeReads = readNames ??= variableReadNames(stmts);
+        const live = scopeReads.has(alias);
         if (!old && !live) continue;
+        // Keep a load or call at the write. A second view would need
+        // to extract its bits from the saved result, never replay the read.
+        if (
+          inPlace &&
+          aliases.some((other) => other !== alias && scopeReads.has(other))
+        ) continue;
         const { keep, mask, shift } = update;
         const range = assignment.addrRange;
         const bits = arch.registerBitWidth(alias);

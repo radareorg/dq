@@ -28,6 +28,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { walkAst } from "../src/ast/AstTraversal.ts";
 import { BinaryOperator, TypeKind, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { ArchModel, isFlagReg } from "../src/arch/ArchUtils.ts";
@@ -155,6 +156,51 @@ const filter = new PrologueEpilogueFilter();
       copy.value.op === BinaryOperator.Or && ret.expr instanceof VarRefExpr &&
       ret.expr.name === "whole",
   );
+  const byteAt = () => new MemExpr([1, 2], reg("ptr"), TypeInfo.integer(8));
+  for (const view of ["part", "middle"]) {
+    const port = byteAt();
+    port.hardwareRegister = { name: "PORT", address: 16, bits: 8, fields: [] };
+    for (
+      const source of [byteAt(), port, new CallExpr([1, 2], "nextByte", [])]
+    ) {
+      const update = new AssignmentNode([1, 2], reg(view), source);
+      const store = new AssignmentNode(
+        [2, 3],
+        byteAt(),
+        new ConstExpr([2, 3], 0),
+      );
+      const twice = new BinaryExpr(
+        [3, 4],
+        BinaryOperator.Add,
+        reg("whole"),
+        reg("whole"),
+      );
+      const list = [
+        new AssignmentNode([0, 1], reg("whole"), reg("input")),
+        update,
+        ...(view === "middle" ? [store] : []),
+        new ReturnNode([3, 4], twice),
+      ];
+      fixup.propagateRegisterTemporaries(list, arch);
+      const reduced = cleanup.reduceToMeaningful(list);
+      let evaluations = 0;
+      walkAst(reduced, (node) => {
+        if (node === source) evaluations++;
+      });
+      assert(
+        "read " + source + " once into " + view + " for both uses",
+        evaluations === 1 && reduced.includes(update) &&
+          (view === "part" ||
+            reduced.indexOf(update) < reduced.indexOf(store)) &&
+          update.target instanceof VarRefExpr &&
+          update.target.name === "whole" &&
+          update.value instanceof BinaryExpr &&
+          update.value.op === BinaryOperator.Or &&
+          twice.left instanceof VarRefExpr && twice.left.name === "whole" &&
+          twice.right instanceof VarRefExpr && twice.right.name === "whole",
+      );
+    }
+  }
   fixup.propagateRegisterTemporaries(stmts, arch);
   fixup.canonicalizeRegisterWidths(stmts, arch);
   assert(
