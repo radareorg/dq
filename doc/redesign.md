@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — REGION-1c. Reuse the predecessor walk to tell whether
-an effect can run before a side exit. Check the same graph with the
-header above and below the test in memory.
+**Next up** — REGION-1d. Identify the entry guard from the paths that
+enter and skip the loop. Moving the same guard past the loop in memory
+currently changes whether the body appears to run at least once.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -498,9 +498,16 @@ Report production line changes separately from tests and documentation.
   - [x] **REGION-1b** Inspect all effects before combining exit tests.
     Cover writeback, conditional stores, operand-only stores and unknown
     effects. Keep ordinary register copies eligible.
-  - [ ] **REGION-1c** Keep an exit after an observable effect in the
-    loop body even when the effect has a higher address. Stop at the
-    header to exclude the previous iteration.
+  - [x] **REGION-1c** Keep an exit after an observable effect in the
+    loop body even when the effect has a higher address. Check that the
+    test dominates the latch. Stop at the header to exclude the previous
+    iteration.
+  - [ ] **REGION-1d** Test preheaders on both sides of the loop, reversed
+    guard polarity and an unrelated branch that spans the loop in memory.
+    Preserve the distinction between a guarded and a bare post-test.
+  - [ ] **REGION-1e** Check short-circuit order for multiple exits with an
+    unconditional back edge. The first test by address can differ from the
+    first test reached from the header. Check a null guard before a load.
 - [ ] **TYPES-1** Replace untyped instruction metadata and function contexts
   with typed facts. Consolidate type representations in `TypePropagator` (§§1, 8).
 - [ ] **AST-1** Define a single clone contract and test which fields can share
@@ -1405,3 +1412,34 @@ parity checks passed. All 83 sampled outputs matched `7d2a241`.
 The 7,000 layouts with ordinary calls, stores or pure blocks still
 matched `2725c6e`. This stage added 8 net production lines and 52
 test lines.
+
+### REGION-1c · Check paths to the exit test
+
+The [natural loop walk](../src/passes/LoopRecoveryPass.ts) already
+visits all predecessors back to the header. Starting it at a side
+test gives the blocks that can execute before that test in the same
+iteration. Check instruction order inside the test block. A store on
+even one incoming path keeps the break. A store that only runs later
+in the latch cannot block the test. A path that reaches the latch
+without passing the test rules out a conjunction, which the existing
+dominator query can establish.
+
+Of 7,000 synthetic layouts, 640 changed which tests combined. All
+had reversed block order. The pass kept 160 exits after effects
+separate and allowed 480 combinations previously blocked by later
+effects. An independent check of the expected clauses and polarity
+passed for all 7,000. Other loop facts were unchanged. The committed
+tests cover a join with a store on one path and a bypass of the test
+in both address orders.
+
+Two address-order assumptions remain. With header 16, latch 32 and
+exit 48, moving a preheader from 0 to 64 flips `entryGuarded` to false
+and `postTested` to true. This also happens on `7d2a241`. Without a
+conditional latch, the pass still takes the first exit by address as
+primary. REGION-1d and REGION-1e track these separately.
+
+An isolated build of this change on `941fb68` passed 32 focused type
+checks, 249 unit files, runtime checks, 60 round trips (336 executions),
+232 integration specs and 11 native parity checks. All 83 sampled
+outputs matched `7d2a241`. This stage added 5 net production lines and
+39 test lines.

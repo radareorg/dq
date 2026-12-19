@@ -38,6 +38,7 @@ import { ArchModel } from "../arch/ArchUtils.ts";
 import { addressOperand, implicitUnitStep } from "../arch/Instructions.ts";
 // Native storage or a CIL local index, including local zero.
 type Counter = Storage | number;
+type Dominates = (dominator: number, block: number) => boolean;
 
 type NaturalLoop = {
   header: number;
@@ -90,8 +91,8 @@ export type LoopInfo = NaturalLoop & {
   headerReloadsIterator?: boolean;
   /**
    * Additional exit branches that are part of the loop condition: they
-   * leave to the SAME exit target as condInst and no call or store runs
-   * before them, so `cond1 && cond2` is a faithful conjunction (e.g.
+   * leave to the SAME exit target as condInst and no observable effect
+   * precedes them, so `cond1 && cond2` is a faithful conjunction (e.g.
    * `i < argc && cmd[i]` compiled as a latch counter test plus a header
    * byte test).
    */
@@ -141,7 +142,7 @@ export class LoopRecoveryPass {
         loopCandidates.push({
           header,
           tail,
-          blocks: this.naturalLoopBlocks(bbByAddr, header, tail),
+          blocks: this.blocksFromHeader(header, block),
         });
       }
     }
@@ -179,6 +180,7 @@ export class LoopRecoveryPass {
         members,
         candidate,
         entryGuarded,
+        dominates,
       );
       const candidateIter = condition?.latch && condition.inst.hardwareLoopLatch
         ? undefined
@@ -317,22 +319,22 @@ export class LoopRecoveryPass {
     members: IRBasicBlock[],
     { header, tail, blocks }: NaturalLoop,
     entryGuarded: boolean,
+    dominates: Dominates | undefined,
   ) {
     const tests = [];
-    let firstEffect = Infinity;
-    let firstLatchEffect = Infinity;
+    const effectBlocks: number[] = [];
     for (const block of members) {
+      let afterEffect = false;
       for (const inst of block.instructions) {
         if (
-          inst.isCall() || inst.opType === "store" || inst.unlifted?.length ||
-          instructionHasStateBarrier(inst) ||
-          this.writesTo(inst, (dst) => !(dst instanceof IRRegister)) ||
-          instructionExprs(inst).some(expressionHasHardwareRead)
+          !afterEffect &&
+          (inst.isCall() || inst.opType === "store" || inst.unlifted?.length ||
+            instructionHasStateBarrier(inst) ||
+            this.writesTo(inst, (dst) => !(dst instanceof IRRegister)) ||
+            instructionExprs(inst).some(expressionHasHardwareRead))
         ) {
-          firstEffect = Math.min(firstEffect, inst.addr);
-          if (inst.addr >= tail) {
-            firstLatchEffect = Math.min(firstLatchEffect, inst.addr);
-          }
+          effectBlocks.push(block.addr);
+          afterEffect = true;
         }
         if (inst.opcode !== IROpcode.CJmp) continue;
         const taken = branchTarget(inst);
@@ -344,7 +346,7 @@ export class LoopRecoveryPass {
         if (!latch && takenIn === fallIn) continue;
         const inverted = latch ? taken !== header : !takenIn;
         const exit = takenIn === fallIn ? undefined : takenIn ? fall : taken;
-        tests.push({ inst, block, latch, inverted, exit });
+        tests.push({ inst, block, latch, inverted, exit, afterEffect });
       }
     }
 
@@ -352,18 +354,27 @@ export class LoopRecoveryPass {
     // branch can break out of the loop.
     const condition = tests.find((test) => test.latch) ?? tests[0];
     const extraCondInsts: NonNullable<LoopInfo["extraCondInsts"]> = [];
-    if (condition?.exit !== undefined && !condition.inst.hardwareLoopLatch) {
-      for (const test of tests) {
-        if (test === condition || test.exit !== condition.exit) continue;
-        const { inst, block, inverted } = test;
-        // A preheader guard already covers the first latch test. Keep body
-        // exits as breaks. Only combine tests before an observable effect
-        // in the loop (or within the latch for a rotated test).
-        const inTail = block.addr === tail;
-        if (entryGuarded && !inTail) continue;
-        if (inst.addr > (inTail ? firstLatchEffect : firstEffect)) continue;
-        extraCondInsts.push({ inst, inverted });
+    if (condition?.exit === undefined || condition.inst.hardwareLoopLatch) {
+      return { condition, extraCondInsts };
+    }
+    for (const test of tests) {
+      if (
+        test === condition || test.exit !== condition.exit || test.afterEffect
+      ) continue;
+      const { inst, block, inverted } = test;
+      // A rotated test in the latch stays after the body. Elsewhere a
+      // preheader guard or any effect on a path to the test keeps the break.
+      if (block.addr !== tail && entryGuarded) continue;
+      if (block.addr !== tail && block.addr !== header) {
+        // A path that skips this test must still be able to reach the latch.
+        if (!dominates?.(block.addr, tail)) continue;
+        if (effectBlocks.length) {
+          const preceding = this.blocksFromHeader(header, block);
+          preceding.delete(block.addr); // Already checked in instruction order.
+          if (effectBlocks.some((addr) => preceding.has(addr))) continue;
+        }
       }
+      extraCondInsts.push({ inst, inverted });
     }
     return { condition, extraCondInsts };
   }
@@ -409,7 +420,7 @@ export class LoopRecoveryPass {
   private computeDominators(
     blocks: IRBasicBlock[],
     entry: number,
-  ): ((dominator: number, block: number) => boolean) | undefined {
+  ): Dominates | undefined {
     const indices = new Map(blocks.map((block, index) => [block.addr, index]));
     const entryIndex = indices.get(entry);
     if (entryIndex === undefined) return;
@@ -464,25 +475,19 @@ export class LoopRecoveryPass {
     };
   }
 
-  private naturalLoopBlocks(
-    bbByAddr: Map<number, IRBasicBlock>,
-    header: number,
-    tail: number,
-  ): Set<number> {
-    const out = new Set<number>([header, tail]);
-    // Never expand backwards from the header: for a self-loop (tail ===
-    // header) the loop is just the header block, and its other predecessors
-    // (e.g. the preheader) are outside the loop.
-    const work = tail !== header
-      ? [bbByAddr.get(tail)].filter((b): b is IRBasicBlock => !!b)
-      : [];
+  /** All paths from the header to a block in this iteration. Stopping at
+   * the header excludes the preheader and previous iterations. For the
+   * latch this is the natural loop, including a one-block self-loop. */
+  private blocksFromHeader(header: number, end: IRBasicBlock): Set<number> {
+    const out = new Set([header, end.addr]);
+    const work = end.addr === header ? [] : [end];
 
     while (work.length > 0) {
       const block = work.pop()!;
-      for (const pred of block.predecessors as Set<IRBasicBlock>) {
+      for (const pred of block.predecessors) {
         if (out.has(pred.addr)) continue;
         out.add(pred.addr);
-        if (pred.addr !== header) work.push(pred);
+        work.push(pred);
       }
     }
 

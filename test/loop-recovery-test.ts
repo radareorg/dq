@@ -702,6 +702,45 @@ assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
   assert("operand-only store keeps the break", extraTests() === undefined);
 }
 
+// A store on either incoming path keeps the side exit in the body.
+// The latch's effects happen after this test, even when laid out first.
+for (const reversed of [false, true]) {
+  const layout = reversed ? [64, 48, 32, 16] : [16, 32, 48, 64];
+  const fn = new IRFunction("side_exit", layout[0]);
+  const [head, arm, check, latch] = layout.map((addr) => fn.createBlock(addr));
+  const done = fn.createBlock(80);
+  head.addSuccessor(arm);
+  head.addSuccessor(check);
+  arm.addSuccessor(check);
+  check.addSuccessor(done);
+  check.addSuccessor(latch);
+  latch.addSuccessor(head);
+  latch.addSuccessor(done);
+  head.addInstruction(cjmp(head.addr, "ne", arm.addr, check.addr));
+  const side = cjmp(check.addr, "eq", done.addr, latch.addr);
+  check.addInstruction(side);
+  const store = (addr: number) =>
+    assign(addr, new MemoryExpression(new IRMemoryRef(reg("p"))), regExpr("v"));
+  latch.addInstruction(cjmp(latch.addr + 4, "lt", head.addr, done.addr));
+  const combined = () =>
+    new LoopRecoveryPass().analyze(fn)[0].extraCondInsts?.[0]?.inst === side;
+  arm.addInstruction(store(arm.addr));
+  assert(`a store on one path keeps the break at ${check.addr}`, !combined());
+  arm.instructions.pop();
+  arm.endAddr = arm.addr;
+  latch.instructions.unshift(store(latch.addr));
+  assert(
+    `later latch store allows a pure side test at ${check.addr}`,
+    combined(),
+  );
+  arm.addSuccessor(latch);
+  arm.addInstruction(cjmp(arm.addr, "ne", latch.addr, check.addr));
+  assert(
+    `a path bypassing the test at ${check.addr} keeps the break`,
+    !combined(),
+  );
+}
+
 const incompleteLoop = {
   ...recovered[0],
   initInst: undefined,
