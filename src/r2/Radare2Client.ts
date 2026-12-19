@@ -1491,9 +1491,10 @@ export class Radare2Client implements Radare2Interface {
     // A linear decode can miss whole runs in a sparse graph. Read each
     // uncovered run once and still validate instruction identity below.
     if (blocks.length > 1) {
-      const missing = blocks.flatMap((block) => block.ops ?? []).filter((op) =>
-        isAddress(op.addr) && !structured.has(op.addr)
-      ).sort((a, b) => a.addr - b.addr);
+      const missing = blocks.flatMap((block) => block.ops ?? [])
+        .map((op) => ({ addr: op.addr ?? op.offset, size: op.size }))
+        .filter((op) => isAddress(op.addr) && !structured.has(op.addr))
+        .sort((a, b) => a.addr - b.addr);
       for (let i = 0; i < missing.length;) {
         const start = i++;
         while (
@@ -1569,6 +1570,7 @@ export class Radare2Client implements Radare2Interface {
     return {
       ...op,
       id: op.id ?? match.id,
+      val: op.val ?? match.val,
       regs_read: op.regs_read ?? match.regs_read,
       regs_write: op.regs_write ?? match.regs_write,
       mnemonic: op.mnemonic ?? match.mnemonic,

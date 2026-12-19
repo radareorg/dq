@@ -123,19 +123,30 @@ const reads: string[] = [];
   if (command.startsWith("agfj")) {
     return JSON.stringify([{
       blocks: [
-        { addr: entry.addr, ops: [entry] },
-        { addr: distant.addr, ops: [{ ...distant, opex: { modeled: false } }] },
+        { addr: entry.addr, ops: [{ ...entry, val: 0 }] },
+        {
+          addr: distant.addr,
+          ops: [{
+            ...distant,
+            addr: undefined,
+            offset: distant.addr,
+            opex: { modeled: false },
+          }],
+        },
         { addr: next.addr, ops: [next] },
       ],
     }]);
   }
   if (command.startsWith("aoj")) {
     reads.push(command);
-    if (command.endsWith("0x7b8")) return JSON.stringify([entry]);
+    if (command.endsWith("0x7b8")) {
+      return JSON.stringify([{ ...entry, val: 12 }]);
+    }
     return JSON.stringify([
       {
         ...distant,
         id: 863,
+        val: 0x7bf,
         regs_write: [],
         opex: { raw: "0xb82fa08084278700", modeled: true },
       },
@@ -154,6 +165,7 @@ assert(
 assert(
   "preserve explicit fields, raw word and matching decoded ID",
   sparse.getArchitecture() === "amducode" && op.id === 863 &&
+    blocks[0].ops[0].val === 0 && op.val === 0x7bf &&
     op.opex?.modeled === false && op.opex.raw === "0xb82fa08084278700" &&
     op.regs_write?.length === 0,
 );
