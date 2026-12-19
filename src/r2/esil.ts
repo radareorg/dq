@@ -240,6 +240,7 @@ export class EsilParser {
       flags: ReadonlySet<string>;
       mayOverlap: (a: string, b: string) => boolean;
     },
+    private byteOrder?: () => "little" | "big" | undefined,
   ) {}
 
   /**
@@ -748,57 +749,37 @@ export class EsilParser {
         continue;
       }
 
-      // [*] reads consecutive, register-sized values into a destination
-      // list. ARM POP/LDM puts the lowest register on top of that list.
-      if (tk === "[*]") {
+      if (tk === "[*]" || tk === "=[*]") {
+        if (!this.transferList(stack, tk === "=[*]")) {
+          this.unliftedTokens.push(tk);
+          return;
+        }
+        i++;
+        continue;
+      }
+
+      if (tk === "[16]" || tk === "=[16]") {
+        const order = this.byteOrder?.();
         const address = this.popValue(stack);
-        const count = this.popValue(stack);
-        if (!address || !(count instanceof ConstantExpression)) {
-          throw Error("Dynamic register load count");
+        if (!order || !address) {
+          throw Error("Packed access requires an address and byte order");
         }
-        const length = Number(count.constant.value);
-        if (!Number.isSafeInteger(length) || length < 0 || length > 128) {
-          throw Error("Invalid register load count");
-        }
-        const loads: IRExpression[] = [];
-        let offset = 0;
-        for (let index = 0; index < length; index++) {
-          const destination = this.popValue(stack);
-          if (!(destination instanceof RegisterExpression)) {
-            throw Error("Invalid register load destination");
-          }
-          const bytes = destination.register.size / 8;
-          if (!Number.isInteger(bytes) || bytes < 1 || bytes > 8) {
-            throw Error("Invalid register load width");
-          }
-          const pointer = offset
-            ? this.integerBinary(
-              BinaryOperator.Add,
-              address,
-              new ConstantExpression(new IRConstant(offset, 64)),
-            )
-            : address;
-          const memory = this.createMemoryReference(pointer, bytes, stack);
-          // All addresses are sampled before LDM writes any destination.
-          // Reject a base clobber rather than use its new value for later loads.
-          if (
-            loads.some((load) =>
-              load instanceof AssignExpression &&
-              load.dst instanceof RegisterExpression &&
-              [memory.base?.name, memory.index?.name].includes(
-                load.dst.register.name,
-              )
-            )
-          ) throw Error("Register load overwrites its address");
-          loads.push(
-            new AssignExpression(
-              destination,
-              new MemoryExpression(memory),
-            ),
+        const access = this.consecutiveMemory(address, stack);
+        const first = access(8), second = access(8);
+        const [low, high] = order === "little"
+          ? [first, second]
+          : [second, first];
+        if (tk === "[16]") {
+          // esil_peek_n pushes the low word first, regardless of byte order.
+          stack.push(low, high);
+        } else {
+          const [lo, hi] = this.packedRegisters(this.popValue(stack));
+          this.capturePendingValues(stack);
+          stack.push(
+            new AssignExpression(first, first === low ? lo : hi),
+            new AssignExpression(second, second === low ? lo : hi),
           );
-          offset += bytes;
         }
-        stack.push(...loads);
         i++;
         continue;
       }
@@ -925,6 +906,25 @@ export class EsilParser {
         ) {
           dst = b;
           val = a;
+        }
+        // esil_eq consumes a second word for a packed destination. Snapshot
+        // both sources before writing either half of the same register.
+        if (
+          tk === "=" && dst instanceof RegisterExpression &&
+          dst.register.size === 128 && stack.some((x) => !this.isStatement(x))
+        ) {
+          const [lo, hi] = this.packedRegisters(dst);
+          const low = this.popValue(stack)!;
+          stack.push(val);
+          this.capturePendingValues(stack, lo.register.name);
+          const high = this.popValue(stack)!;
+          this.capturePendingValues(stack, hi.register.name);
+          stack.push(
+            new AssignExpression(lo, low),
+            new AssignExpression(hi, high),
+          );
+          i++;
+          continue;
         }
         if (tk === "=") {
           this.lastResult = this.arm32Flags &&
@@ -1269,6 +1269,96 @@ export class EsilParser {
       this.unliftedTokens.push(tk);
       i++;
     }
+  }
+
+  private packedRegisters(
+    value?: IRExpression,
+  ): [RegisterExpression, RegisterExpression] {
+    if (value instanceof RegisterExpression) {
+      const name = value.register.name;
+      if (
+        value.register.size === 128 &&
+        this.registerSizes?.get(name + "l") === 64 &&
+        this.registerSizes.get(name + "h") === 64
+      ) {
+        return [this.makeReg(name + "l"), this.makeReg(name + "h")];
+      }
+    }
+    throw Error("Missing packed register halves");
+  }
+
+  /** Sample a list's base once. Displacements advance by each access width. */
+  private consecutiveMemory(address: IRExpression, stack: IRExpression[]) {
+    if (
+      !(address instanceof RegisterExpression ||
+        address instanceof ConstantExpression)
+    ) {
+      const saved = this.createTemporary(this.regWidth(this.pcName));
+      stack.push(new AssignExpression(saved, address));
+      address = saved;
+    }
+    let offset = 0;
+    return (bytes: number) => {
+      const pointer = offset
+        ? this.integerBinary(
+          BinaryOperator.Add,
+          address,
+          new ConstantExpression(new IRConstant(offset, 64)),
+        )
+        : address;
+      offset += bytes;
+      return new MemoryExpression(
+        this.createMemoryReference(pointer, bytes, stack),
+      );
+    };
+  }
+
+  /** Both ESIL list operations consume the lowest-addressed operand first. */
+  private transferList(stack: IRExpression[], store: boolean): boolean {
+    const address = this.popValue(stack);
+    const count = this.popValue(stack);
+    if (!address || !(count instanceof ConstantExpression)) return false;
+    const length = Number(count.constant.value);
+    if (!Number.isSafeInteger(length) || length < 0 || length > 128) {
+      return false;
+    }
+    if (length === 0) return true;
+    // Computed values, including loads which alias the first store, have
+    // already been evaluated by the time the VM consumes the list.
+    if (store) this.capturePendingValues(stack);
+    const access = this.consecutiveMemory(address, stack);
+    const transfers: AssignExpression[] = [];
+    for (let index = 0; index < length; index++) {
+      const value = this.popValue(stack);
+      if (!value || (!store && !(value instanceof RegisterExpression))) {
+        return false;
+      }
+      const bits =
+        value instanceof RegisterExpression && !value.register.temporary
+          ? value.register.size
+          : this.regWidth(this.pcName);
+      const bytes = bits / 8;
+      if (!Number.isInteger(bytes) || bytes < 1 || bytes > 8) return false;
+      const memory = access(bytes);
+      // Do not re-read a base register overwritten by an earlier LDM.
+      if (
+        !store &&
+        transfers.some(({ dst }) =>
+          dst instanceof RegisterExpression &&
+          dst.register.name === memory.memref.base?.name
+        )
+      ) return false;
+      if (!store && value instanceof RegisterExpression) {
+        this.capturePendingValues(stack, value.register.name);
+      }
+      transfers.push(
+        store
+          ? new AssignExpression(memory, value)
+          : new AssignExpression(value, memory),
+      );
+    }
+    stack.push(...transfers);
+    return true;
   }
 
   private integerBinary(

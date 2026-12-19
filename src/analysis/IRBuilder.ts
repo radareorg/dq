@@ -168,6 +168,7 @@ export class IRBuilder {
       sizes.get("r0") === 32 && sizes.get("pc") === 32 &&
         sizes.get("cpsr") === 32,
       this.isAmdUcode ? amdStatus(profile, sizes) : undefined,
+      () => this.r2.getByteOrder?.(),
     );
     this.seedNamedTypeSizes();
     this.log.info(
