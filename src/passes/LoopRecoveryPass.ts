@@ -170,12 +170,8 @@ export class LoopRecoveryPass {
         addr,
         endAddr,
       }));
-      const entryGuarded = this.hasEntryGuard(
-        blocks,
-        loopBlocks,
-        header,
-        blockRanges,
-      );
+      const entry = bbByAddr.get(header)!;
+      const entryGuarded = this.hasEntryGuard(entry, members, dominates);
       const { condition, extraCondInsts } = this.loopConditions(
         members,
         candidate,
@@ -188,7 +184,6 @@ export class LoopRecoveryPass {
       // An unoptimized loop can reload a stack counter into the same
       // scratch register that an unrelated preheader assignment used.
       // No value in that register survives across the backedge.
-      const entry = bbByAddr.get(header)!;
       const first = entry.instructions[0];
       const reload = first?.expr;
       const headerReloadsIterator = !!candidateIter && !!first &&
@@ -379,35 +374,34 @@ export class LoopRecoveryPass {
     return { condition, extraCondInsts };
   }
 
-  /**
-   * True when a conditional branch before the loop entry can skip past the
-   * loop entirely (a rotated-loop guard): one edge lands beyond the loop's
-   * last block while the other leads into it.
-   */
+  /** A guard controls entry only if exactly one arm can reach the header
+   * before the loop exits. A diamond that rejoins before entry is not a guard. */
   private hasEntryGuard(
-    blocks: IRBasicBlock[],
-    loopBlocks: Set<number>,
-    header: number,
-    blockRanges: Array<{ addr: number; endAddr: number }>,
+    header: IRBasicBlock,
+    members: IRBasicBlock[],
+    dominates: Dominates | undefined,
   ): boolean {
-    const loopEnd = blockRanges.reduce(
-      (end, r) => Math.max(end, r.endAddr),
-      header,
-    );
-    for (const b of blocks) {
-      if (loopBlocks.has(b.addr) || b.addr >= header) continue;
-      for (const inst of b.instructions) {
+    if (!dominates) return false;
+    // Stop at exits as well as members. In a nested loop a skipped arm
+    // can reach the header again on the next outer iteration.
+    const stop = new Set(members);
+    for (const block of members) {
+      for (const next of block.successors) stop.add(next);
+    }
+    const incoming = new Map([[header.addr, header]]);
+    for (const block of incoming.values()) {
+      for (const pred of block.predecessors) {
+        if (!stop.has(pred)) incoming.set(pred.addr, pred);
+      }
+    }
+    for (const block of incoming.values()) {
+      if (block === header || !dominates(block.addr, header.addr)) continue;
+      for (const inst of block.instructions) {
         if (inst.opcode !== IROpcode.CJmp) continue;
         const taken = branchTarget(inst);
-        const fall = this.fallthroughTarget(b, inst, taken);
+        const fall = this.fallthroughTarget(block, inst, taken);
         if (taken === undefined || fall === undefined) continue;
-        const skips = (addr: number) => addr >= loopEnd;
-        const leadsIn = (addr: number) => addr <= header;
-        if (
-          (skips(taken) && leadsIn(fall)) || (skips(fall) && leadsIn(taken))
-        ) {
-          return true;
-        }
+        if (incoming.has(taken) !== incoming.has(fall)) return true;
       }
     }
     return false;

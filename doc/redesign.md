@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — REGION-1d. Identify the entry guard from the paths that
-enter and skip the loop. Moving the same guard past the loop in memory
-currently changes whether the body appears to run at least once.
+**Next up** — REGION-1e. Preserve short-circuit order when the loop
+tests are laid out backwards. Keep the original branches if a clause
+cannot be recovered.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -502,12 +502,13 @@ Report production line changes separately from tests and documentation.
     loop body even when the effect has a higher address. Check that the
     test dominates the latch. Stop at the header to exclude the previous
     iteration.
-  - [ ] **REGION-1d** Test preheaders on both sides of the loop, reversed
+  - [x] **REGION-1d** Test preheaders on both sides of the loop, reversed
     guard polarity and an unrelated branch that spans the loop in memory.
     Preserve the distinction between a guarded and a bare post-test.
   - [ ] **REGION-1e** Check short-circuit order for multiple exits with an
     unconditional back edge. The first test by address can differ from the
-    first test reached from the header. Check a null guard before a load.
+    first test reached from the header. Check a null guard before a load
+    and an unmapped middle test.
 - [ ] **TYPES-1** Replace untyped instruction metadata and function contexts
   with typed facts. Consolidate type representations in `TypePropagator` (§§1, 8).
 - [ ] **AST-1** Define a single clone contract and test which fields can share
@@ -1443,3 +1444,25 @@ checks, 249 unit files, runtime checks, 60 round trips (336 executions),
 232 integration specs and 11 native parity checks. All 83 sampled
 outputs matched `7d2a241`. This stage added 5 net production lines and
 39 test lines.
+
+### REGION-1d · Detect entry guards from the paths into the loop
+
+[Loop recovery](../src/passes/LoopRecoveryPass.ts) now follows incoming
+edges back from the header, stopping at loop members and exits. A guard
+must dominate the header and only one of its targets can reach the
+header on this iteration. When both arms rejoin before entry the loop
+still runs at least once. Stopping at exits also handles an inner loop
+that might run on the next outer iteration.
+
+All 5,760 permutations of six block addresses, branch direction,
+target source and skip versus rejoin passed. Half failed on `e7de38e`.
+The 7,000 earlier layouts retained identical loop facts. A separate
+three-test probe rendered `n && *p && p` for `n && p && *p` when two
+blocks traded places. Omitting the middle predicate also dropped the
+null check. REGION-1e covers both cases.
+
+The isolated build, 32 focused type checks, 249 unit files, runtime
+checks, 60 round trips (336 executions), 232 integration specs and
+11 native parity checks passed. All 83 sampled outputs matched
+`e7de38e`. This stage removed 6 net production lines and added 61
+test lines.

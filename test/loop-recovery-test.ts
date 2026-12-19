@@ -1080,6 +1080,67 @@ assert(
     (constBound.stmts[0] as LoopNode).loopType === LoopType.For,
 );
 
+// The same entry decision can lie on either side of the loop in memory.
+// The high arm can also rejoin the low arm instead of skipping the loop.
+for (const addr of [0, 64]) {
+  for (const inverted of [false, true]) {
+    const fn = new IRFunction("guard", addr);
+    const guard = fn.createBlock(addr);
+    const setup = fn.createBlock(8);
+    const header = fn.createBlock(16);
+    const latch = fn.createBlock(32);
+    const exit = fn.createBlock(48);
+    const arm = fn.createBlock(56);
+    const [taken, fall] = inverted ? [setup, arm] : [arm, setup];
+    guard.addInstruction(cjmp(addr, "ne", taken.addr, fall.addr));
+    guard.addSuccessor(taken);
+    guard.addSuccessor(fall);
+    setup.addSuccessor(header);
+    header.addSuccessor(latch);
+    latch.addInstruction(cjmp(latch.addr, "ne", header.addr, exit.addr));
+    latch.addSuccessor(header);
+    latch.addSuccessor(exit);
+    arm.addSuccessor(exit);
+    const loop = () => new LoopRecoveryPass().analyze(fn)[0];
+    const gated = loop();
+    assert(
+      `guard at ${addr} via ${taken.addr} can skip the loop`,
+      gated.entryGuarded === true && gated.postTested === false,
+    );
+    arm.successors.delete(exit);
+    exit.predecessors.delete(arm);
+    arm.addSuccessor(setup);
+    const bare = loop();
+    assert(
+      `both arms at ${addr} via ${taken.addr} enter the loop`,
+      bare.entryGuarded === false && bare.postTested === true,
+    );
+  }
+}
+
+{
+  const fn = new IRFunction("nested", 64);
+  const guard = fn.createBlock(64);
+  const inner = fn.createBlock(16);
+  const outerLatch = fn.createBlock(32);
+  const exit = fn.createBlock(48);
+  guard.addInstruction(cjmp(64, "ne", 16, 32));
+  guard.addSuccessor(inner);
+  guard.addSuccessor(outerLatch);
+  inner.addInstruction(cjmp(16, "ne", 16, 32));
+  inner.addSuccessor(inner);
+  inner.addSuccessor(outerLatch);
+  outerLatch.addInstruction(cjmp(32, "ne", 64, 48));
+  outerLatch.addSuccessor(guard);
+  outerLatch.addSuccessor(exit);
+  const loops = new LoopRecoveryPass().analyze(fn);
+  assert(
+    "reaching the inner header on a later outer iteration still skips this one",
+    loops.find((loop) => loop.header === inner.addr)?.entryGuarded === true &&
+      loops.find((loop) => loop.header === guard.addr)?.entryGuarded === false,
+  );
+}
+
 const guarded = buildLatchTestedLoop(reg("n"), true);
 const guardedLoops = new LoopRecoveryPass().analyze(guarded.fn);
 assert(
