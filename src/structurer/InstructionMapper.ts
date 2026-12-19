@@ -10,7 +10,6 @@ import {
   BinaryOpExpression,
   ConditionalEffectExpression,
   ConditionalExpression,
-  conditionalMoveDestination,
   ConstantExpression,
   ConversionExpression,
   instructionExprs,
@@ -23,6 +22,7 @@ import {
   IROpcode,
   type IROperand,
   IRRegister,
+  isPlainValue,
   MemoryExpression,
   OpaqueValueExpression,
   operandLiteral,
@@ -78,6 +78,8 @@ import {
   conditionCodeToOperator,
   isCallMnemonic,
   isLeaMnemonic,
+  selectConditionCode,
+  selectOperands,
 } from "../arch/Instructions.ts";
 import {
   containsCall,
@@ -384,9 +386,8 @@ export class InstructionMapper {
       return this.mapDirectCall(inst, range);
     }
 
-    // Conditional move (csel)
-    if (inst.opcode === IROpcode.Cmov) {
-      const result = this.mapConditionalMove(inst, range);
+    if (inst.opcode === IROpcode.Cmov && instructionExprs(inst).length <= 1) {
+      const result = this.mapConditionalMove(inst, range, true);
       if (result) return result;
     }
 
@@ -885,12 +886,12 @@ export class InstructionMapper {
           ) return undefined;
           continue;
         }
-        const parsed = this.parseConditionalMove(
+        const parsed = this.mapConditionalMove(
           prev,
           [prev.addr, prev.endAddr],
         );
-        if (parsed) {
-          // cset/csel can overwrite the register whose earlier value supplied
+        if (parsed?.value instanceof ConditionalExpr) {
+          // Selects can overwrite the register whose earlier value supplied
           // their condition. Resolve that read at the producer, just as for
           // an arithmetic in-place update, before moving it into a return.
           const destination = new IRRegister(
@@ -1147,10 +1148,6 @@ export class InstructionMapper {
     return result as ExprNode;
   }
 
-  private operandText(op: IROperand | undefined): string | undefined {
-    return operandName(op) ?? (op?.toString() || undefined);
-  }
-
   private mapDirectCall(
     inst: IRInstruction,
     range: AddrRange,
@@ -1249,113 +1246,41 @@ export class InstructionMapper {
   private mapConditionalMove(
     inst: IRInstruction,
     range: AddrRange,
-    leading?: AssignExpression,
+    atSite = false,
   ): AssignmentNode | undefined {
-    const parsed = this.parseConditionalMove(inst, range, leading);
-    return parsed
-      ? new AssignmentNode(range, parsed.target, parsed.value)
-      : undefined;
-  }
-
-  private parseConditionalMove(
-    inst: IRInstruction,
-    range: AddrRange,
-    leading?: AssignExpression,
-  ): { target: VarRefExpr; value: ConditionalExpr } | undefined {
-    const dstReg = conditionalMoveDestination(inst, leading);
-    if (!dstReg) return undefined;
-    const code = this.conditionalMoveCode(inst);
-    if (!code) return undefined;
-
-    // The arms of the arithmetic forms (`cset Rd, cc` = `csinc Rd, wzr, wzr,
-    // !cc`) come from the lifted ESIL: r2 lists only the destination (and
-    // for cinc/cinv/cneg one source) as structured operands.
-    const mnemonic = (inst.mnemonic || "").toLowerCase();
-    const needsLiftedArms = [
-      "csinc",
-      "csinv",
-      "csneg",
-      "cinc",
-      "cinv",
-      "cneg",
-      "cset",
-    ].includes(mnemonic);
-    const select = leading ?? (needsLiftedArms ? inst.expr : undefined);
-    const lifted = select instanceof AssignExpression &&
-        select.src instanceof ConditionalExpression
-      ? select.src
-      : undefined;
-    const trueReg = this.operandText(inst.operands?.[1]);
-    const falseReg = this.operandText(inst.operands?.[2]) || dstReg;
-    if (!lifted && !/^set[a-z]+$/.test(mnemonic) && (!trueReg || !falseReg)) {
-      return undefined;
-    }
+    const select = selectOperands(inst, atSite);
+    if (!select) return;
+    const code = selectConditionCode(inst);
     const condition = inst.sourceCondition ??
-      this.buildConditionFromRecentCmp(inst, code);
-    if (!condition) return undefined;
-
-    if (condition instanceof BinaryExpr && /^set[a-z]+$/.test(mnemonic)) {
-      const signed = [
-        "l",
-        "lt",
-        "nge",
-        "le",
-        "ng",
-        "g",
-        "gt",
-        "nle",
-        "ge",
-        "nl",
-      ].includes(code);
+      (code ? this.buildConditionFromRecentCmp(inst, code) : undefined);
+    if (!condition) return;
+    if (
+      select.signed !== undefined && condition instanceof BinaryExpr &&
+      !inst.sourceCondition
+    ) {
       condition.integer = integerSemantics(
         condition.left.integer?.bits ?? condition.left.typeInfo?.size ?? 64,
-        signed,
+        select.signed,
       );
-      return {
-        target: new VarRefExpr(range, dstReg),
-        value: new ConditionalExpr(
-          range,
-          condition,
-          new ConstExpr(range, 1),
-          new ConstExpr(range, 0),
-        ),
-      };
     }
-
-    // `csel x8, xzr, x20, eq` selects the literal zero, not a variable.
-    const arm = (name: string) =>
-      this.resolveRegisterValueBefore(name, inst) ||
-      (this.ctx.callArgRecovery.archModel().isZeroRegister(name)
-        ? new ConstExpr(range, 0)
-        : new VarRefExpr(range, name));
-    const trueExpr = lifted
-      ? this.ctx.exprMapper.mapExpr(lifted.whenTrue)
-      : arm(trueReg!);
-    const falseExpr = lifted
-      ? this.ctx.exprMapper.mapExpr(lifted.whenFalse)
-      : arm(falseReg);
-    return {
-      target: new VarRefExpr(range, dstReg),
-      value: new ConditionalExpr(range, condition, trueExpr, falseExpr),
+    const arm = (value: IROperand): ExprNode => {
+      const reg = value instanceof RegisterExpression ? value.register : value;
+      if (reg instanceof IRRegister && !reg.entry && reg.readAt === undefined) {
+        const previous = this.resolveRegisterValueBefore(reg.name, inst);
+        if (previous) return previous;
+      }
+      return this.ctx.exprMapper.mapOperand(value);
     };
-  }
-
-  private conditionalMoveCode(inst: IRInstruction): string | undefined {
-    const set = /^set([a-z]+)$/.exec(inst.mnemonic?.toLowerCase() ?? "");
-    if (set) return set[1];
-    const structured = inst.condCode;
-    if (typeof structured === "string" && structured.length > 0) {
-      return structured.toLowerCase();
-    }
-    const mnemonic = (inst.mnemonic || "").toLowerCase();
-    if (mnemonic.startsWith("cmov") && mnemonic.length > 4) {
-      return mnemonic.slice(4);
-    }
-    if (["csel", "csinc", "csinv", "csneg"].includes(mnemonic)) {
-      return this.operandText(inst.operands?.[inst.operands.length - 1])
-        ?.toLowerCase();
-    }
-    return undefined;
+    return new AssignmentNode(
+      range,
+      new VarRefExpr(range, select.dst.name),
+      new ConditionalExpr(
+        range,
+        condition,
+        arm(select.whenTrue),
+        arm(select.whenFalse),
+      ),
+    );
   }
 
   private writtenRegisters(inst: IRInstruction): string[] {
@@ -1364,7 +1289,7 @@ export class InstructionMapper {
       if (effect instanceof ConditionalEffectExpression) {
         [...effect.whenTrue, ...effect.whenFalse].forEach(visit);
       } else if (effect instanceof AssignExpression) {
-        const dst = effect.dst as unknown;
+        const dst = effect.dst;
         if (dst instanceof RegisterExpression) writes.push(dst.register.name);
         else if (dst instanceof IRRegister) writes.push(dst.name);
       }
@@ -1436,37 +1361,18 @@ export class InstructionMapper {
         this.ctx.callArgRecovery.isFlagRegister(name)
       )
     ) return false;
-    const pure = (value: IRExpression): boolean => {
-      if (
-        value instanceof ConstantExpression ||
-        value instanceof RegisterExpression
-      ) return true;
-      if (value instanceof UnaryOpExpression) return pure(value.operand);
-      if (value instanceof BinaryOpExpression) {
-        return pure(value.left) && pure(value.right);
-      }
-      if (value instanceof ConditionalExpression) {
-        return pure(value.condition) && pure(value.whenTrue) &&
-          pure(value.whenFalse);
-      }
-      if (value instanceof ConversionExpression) {
-        return pure(value.value) && (!value.size || pure(value.size));
-      }
-      // Loads and stores leave NZCV alone (`cmp; ldr; csel`, `tst; stp;
-      // csel`); the caller rejects memory operands once a store intervenes.
-      return value instanceof MemoryExpression &&
-        !value.memref.hardwareRegister;
-    };
+    // A normal load or store can preserve flags. The caller checks whether
+    // an intervening store invalidated a comparison input.
     const registerEffect = (effect: IRExpression): boolean => {
       if (effect instanceof ConditionalEffectExpression) {
-        return pure(effect.condition) &&
+        return isPlainValue(effect.condition) &&
           [...effect.whenTrue, ...effect.whenFalse].every(registerEffect);
       }
       return effect instanceof AssignExpression &&
         (effect.dst instanceof RegisterExpression ||
           effect.dst instanceof MemoryExpression &&
-            pure(effect.dst)) &&
-        pure(effect.src);
+            isPlainValue(effect.dst)) &&
+        isPlainValue(effect.src);
     };
     const effects = instructionExprs(inst);
     if (effects.length) return effects.every(registerEffect);
@@ -2202,11 +2108,14 @@ export class InstructionMapper {
         if (!this.ctx.callArgRecovery.registerWriteDefines(target, regName)) {
           continue;
         }
-        const parsed = this.parseConditionalMove(
+        const parsed = this.mapConditionalMove(
           prev,
           [prev.addr, prev.endAddr],
         );
-        if (parsed && this.conditionValueStillAvailable(parsed.value, i, idx)) {
+        if (
+          parsed?.value instanceof ConditionalExpr &&
+          this.conditionValueStillAvailable(parsed.value, i, idx)
+        ) {
           return parsed.value;
         }
         return undefined;
@@ -2414,7 +2323,7 @@ export class InstructionMapper {
       assign && inst.opcode === IROpcode.Cmov &&
       srcExpr instanceof ConditionalExpression && inst.exprs?.[0] === assign
     ) {
-      const select = this.mapConditionalMove(inst, range, assign);
+      const select = this.mapConditionalMove(inst, range, true);
       if (select) return select;
     }
 

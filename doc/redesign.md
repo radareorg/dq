@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LIFT-1b. Share select predicates and values across the
-statement, argument and initializer paths. LIFT-1b.1 covers their effects.
+**Next up** — LIFT-1b.3. Give argument and initializer recovery the
+same register profile and typed function parameters.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -435,10 +435,13 @@ Report production line changes separately from tests and documentation.
     the destination. Remove the fixture casts as each case moves.
     - [x] **LIFT-1b.1** Use the same rule for consuming a whole select
       in all three paths. Check the statements that survive a rejected fold.
-    - [ ] **LIFT-1b.2** Read lifted values and source predicates first.
+    - [x] **LIFT-1b.2** Read lifted values and source predicates first.
       Keep suffixes, trailing condition codes and implicit false operands
       in the instruction adapter. Reuse the IR value check when inspecting
       intervening writes to flags.
+    - [ ] **LIFT-1b.3** Remove the independent default register profile
+      in initializer recovery. Share parameter mapping with argument
+      recovery and test a register alias supplied only by the profile.
 - [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
   - [x] **STORAGE-2a** Match initializers to loop updates by storage.
     Preserve signed offsets, indexes and access sizes. Remove the text
@@ -1750,3 +1753,34 @@ test files and memory lifting now pass the rule. The build, 40 focused
 type checks and test files, 250 unit files, runtime checks, 60 round
 trips (336 executions), 233 integration specs and 11 native parity
 checks passed. All 83 sampled outputs matched `14a3ea8`.
+
+### LIFT-1b.2 · Recover select values from typed operands
+
+[The instruction adapter](../src/arch/Instructions.ts) now reads both
+select forms produced by ESIL. An assignment can hold a conditional
+value, or a conditional effect can hold the writes. A missing false
+write keeps the old destination. The mapper and the argument and
+initializer scans now use those values and prefer an existing source
+predicate. Only the adapter needs to know where a spelling carries
+the condition or which arithmetic forms need a lift.
+
+The [structured decoder tests](../test/disassembly-parser-structured-test.ts)
+cover a missing operation type, an always placeholder masking a real
+condition and a fixed memory address. The [mapping tests](../test/instruction-mapper-cset-test.ts)
+cover a wide integer, a load, comparison signedness and arithmetic
+without a mnemonic. Map a load at its instruction. Defer moving it to
+another site until VALUE-1 can prove its inputs survived. The flag scan
+now uses the same value check as memory lifting.
+
+Six tests now share [one typed fixture](../test/fixtures/instruction-mapper.ts).
+It takes the actual register model and block information they exercise.
+Production also had two paths for selecting a register profile. The
+initializer path built an empty profile even with one in its context.
+Use that case to test the simpler call path in LIFT-1b.3.
+
+This stage removed 43 net production lines and added 108 test lines.
+Source `any` counts stayed flat. All 31 explicit uses in the affected
+test files were removed. The build, 40 focused type checks and test
+files, 250 unit files, runtime checks, 60 round trips (336 executions),
+233 integration specs and 11 native parity checks passed. All 83
+sampled outputs matched `14a3ea8`.

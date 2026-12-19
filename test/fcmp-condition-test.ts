@@ -19,9 +19,9 @@ import {
 } from "../src/ir/IR.ts";
 import { mnemonicToIROpcode } from "../src/arch/Instructions.ts";
 import { EsilParser } from "../src/r2/esil.ts";
-import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { mapperFor } from "./fixtures/instruction-mapper.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
-import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -39,28 +39,9 @@ const profile = {
     { name: "sp", size: 64, offset: 256 },
   ],
 };
-const r2 = { getRegisterProfile: () => profile } as any;
+const arch = ArchModel.fromRegisterProfile(profile);
 const reg = (name: string) =>
   new IRRegister(name, name.startsWith("w") ? 32 : 64);
-
-function mapperFor(instructions: IRInstruction[]): InstructionMapper {
-  const callArgRecovery = new CallArgRecovery(r2);
-  const exprMapper = new ExprMapper({
-    r2,
-    currentInsts: instructions,
-    localVarMap: new StackSlotNameMap(),
-    getArgRegisters: () => callArgRecovery.getArgRegisters(),
-    arch: callArgRecovery.archModel(),
-    currentFunctionParams: [],
-  });
-  return new InstructionMapper({
-    r2,
-    currentInsts: instructions,
-    exprMapper,
-    callArgRecovery,
-    currentFunctionParams: [],
-  });
-}
 
 assert(
   "fcmp is a compare",
@@ -109,7 +90,7 @@ function cset(code: string): IRInstruction {
     undefined,
     "cset",
   );
-  (inst as any).condCode = code;
+  inst.condCode = code;
   return inst;
 }
 
@@ -117,7 +98,9 @@ for (
   const [code, op] of [["gt", ">"], ["ge", ">="], ["mi", "<"], ["ls", "<="]]
 ) {
   const insts = [fcmp(reg("d1")), cset(code)];
-  const result = mapperFor(insts).mapInstruction(insts[1]) as AssignmentNode;
+  const result = mapperFor(arch, insts).mapInstruction(
+    insts[1],
+  ) as AssignmentNode;
   const value = result?.value;
   assert(
     `fcmp + cset ${code} is d0 ${op} d1`,
@@ -128,8 +111,9 @@ for (
 }
 
 const zero = [fcmp(new IRConstant(0, 64)), cset("ge")];
-const zeroValue = (mapperFor(zero).mapInstruction(zero[1]) as AssignmentNode)
-  ?.value as ConditionalExpr;
+const zeroValue =
+  (mapperFor(arch, zero).mapInstruction(zero[1]) as AssignmentNode)
+    ?.value as ConditionalExpr;
 const zeroCondition = zeroValue?.condition as BinaryExpr;
 assert(
   "fcmp against #0.0 keeps >= and a floating zero",
@@ -145,12 +129,12 @@ const branch = new IRInstruction(
   undefined,
   "b.hi",
 );
-(branch as any).condCode = "hi";
+branch.condCode = "hi";
 const fact = new ConditionRecovery(
   [fcmp(reg("d1")), branch],
   (operand) =>
     new ExprMapper({
-      r2,
+      arch,
       currentInsts: [],
       localVarMap: new StackSlotNameMap(),
       getArgRegisters: () => [],

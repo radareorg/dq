@@ -13,10 +13,8 @@ import {
   IRRegister,
   RegisterExpression,
 } from "../src/ir/IR.ts";
-import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
-import { ExprMapper } from "../src/structurer/ExprMapper.ts";
-import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
-import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { mapperFor } from "./fixtures/instruction-mapper.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -25,37 +23,17 @@ function assert(name: string, ok: boolean): void {
 
 const profile = {
   alias_info: [{ role_str: "R0", reg: "x0" }, { role_str: "SP", reg: "sp" }],
-  reg_info: ["x0", "x1", "x2", "x8"].flatMap((name, i) => [
-    { name, size: 64, offset: i * 64 },
-    { name: `w${name.slice(1)}`, size: 32, offset: i * 64, parent: name },
-  ]).concat([{ name: "sp", size: 64, offset: 512 }] as any),
+  reg_info: [
+    ...["x0", "x1", "x2", "x8"].flatMap((name, i) => [
+      { name, size: 64, offset: i * 64 },
+      { name: `w${name.slice(1)}`, size: 32, offset: i * 64, parent: name },
+    ]),
+    { name: "sp", size: 64, offset: 512 },
+  ],
 };
-const r2 = { getRegisterProfile: () => profile } as any;
+const arch = ArchModel.fromRegisterProfile(profile);
 const reg = (name: string) =>
   new IRRegister(name, name.startsWith("w") ? 32 : 64);
-
-function mapperFor(
-  instructions: IRInstruction[],
-  instructionBlocks?: Map<number, number>,
-): InstructionMapper {
-  const callArgRecovery = new CallArgRecovery(r2);
-  const exprMapper = new ExprMapper({
-    r2,
-    currentInsts: instructions,
-    localVarMap: new StackSlotNameMap(),
-    getArgRegisters: () => callArgRecovery.getArgRegisters(),
-    arch: callArgRecovery.archModel(),
-    currentFunctionParams: [],
-  });
-  return new InstructionMapper({
-    r2,
-    currentInsts: instructions,
-    instructionBlocks,
-    exprMapper,
-    callArgRecovery,
-    currentFunctionParams: [],
-  });
-}
 
 function op(
   addr: number,
@@ -73,7 +51,7 @@ function op(
     undefined,
     mnemonic,
   );
-  (inst as any).disasm = disasm;
+  inst.disasm = disasm;
   return inst;
 }
 
@@ -108,9 +86,9 @@ function materialize(nzcv: number, cc1: string, cc2: string): string {
       new ConstantExpression(new IRConstant(0, 32)),
     ),
   );
-  (cset as any).condCode = cc2;
+  cset.condCode = cc2;
   const insts = [cmp, ccmp, cset];
-  const node = mapperFor(insts).mapInstruction(cset) as AssignmentNode;
+  const node = mapperFor(arch, insts).mapInstruction(cset) as AssignmentNode;
   const value = node?.value;
   return value instanceof ConditionalExpr ? value.condition.toString() : "";
 }
@@ -143,7 +121,7 @@ function equality(
       reg(prefix + (i + count)),
       ...(i ? [new IRConstant(0, 4)] : []),
     ], mnemonic);
-    if (i) (inst as any).condCode = "eq";
+    if (i) inst.condCode = "eq";
     inst.setsFlags = true;
     return inst;
   });
@@ -151,7 +129,7 @@ function equality(
     ? op(count * 4, IROpcode.CJmp, "b." + code, [], "b." + code)
     : op(count * 4, IROpcode.Cmov, "cset", [reg("w8")], "cset w8, " + code);
   if (!fp) {
-    (consumer as any).condCode = code;
+    consumer.condCode = code;
     consumer.expr = new AssignExpression(
       new RegisterExpression(reg("w8")),
       new ConditionalExpression(
@@ -163,7 +141,7 @@ function equality(
   }
   insts.push(consumer);
   edit?.(insts);
-  const mapper = mapperFor(insts, blocks);
+  const mapper = mapperFor(arch, insts, { instructionBlocks: blocks });
   if (fp) return mapper.recoverBranchCondition(consumer)?.toString() ?? "";
   const value = (mapper.mapInstruction(consumer) as AssignmentNode)?.value;
   return value instanceof ConditionalExpr ? value.condition.toString() : "";
@@ -190,7 +168,7 @@ assert(
 );
 assert(
   "a different guard breaks the chain",
-  !equality(true, 3, "eq", (ops) => (ops[1] as any).condCode = "ne"),
+  !equality(true, 3, "eq", (ops) => ops[1].condCode = "ne"),
 );
 assert(
   "a missing instruction breaks the chain",
@@ -217,8 +195,10 @@ const csel = op(0x1004, IROpcode.Cmov, "csel", [
   new IRRegister("xzr", 64),
   reg("x1"),
 ], "csel x8, xzr, x1, eq");
-(csel as any).condCode = "eq";
-const select = mapperFor([cmp, csel]).mapInstruction(csel) as AssignmentNode;
+csel.condCode = "eq";
+const select = mapperFor(arch, [cmp, csel]).mapInstruction(
+  csel,
+) as AssignmentNode;
 assert(
   "csel from xzr selects the literal zero",
   select?.value instanceof ConditionalExpr &&

@@ -261,7 +261,7 @@ export class TernarySynthesizer {
       }
       if (!this.writesRegister(inst, regName, ctx)) continue;
 
-      const parsed = this.cfSynthesizer.extractConditionalFromCsel(
+      const parsed = this.cfSynthesizer.recoverSelect(
         inst,
         i,
         insts,

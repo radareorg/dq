@@ -40,6 +40,7 @@ import {
   conditionCodeToOperator,
   isCompareBranchMnemonic,
   normalizeMnemonic,
+  selectConditionCode,
 } from "../arch/Instructions.ts";
 
 /**
@@ -847,13 +848,14 @@ export class ConditionRecovery {
   }
 
   conditionCode(inst: IRInstruction): string | undefined {
+    if (inst.opcode === IROpcode.Cmov) return selectConditionCode(inst);
     const mnemonic = this.mnemonicCondition(inst.mnemonic);
     if (mnemonic) {
       return /^b(eq|ne|hi|ls|lo|hs|cc|cs|lt|le|gt|ge|mi|pl|vs|vc)$/.exec(
         mnemonic,
       )?.[1] ?? mnemonic;
     }
-    const raw = inst.condCode ?? mnemonic;
+    const raw = inst.condCode;
     return typeof raw === "string" && raw.length > 0
       ? raw.toLowerCase()
       : undefined;
@@ -868,11 +870,7 @@ export class ConditionRecovery {
     const normalized = normalizeMnemonic(mnemonic);
     if (this.isDirectBranchCondition(normalized)) return normalized;
     if (this.conditionOperator(normalized)) return normalized;
-    // x86 spells the predicate as a mnemonic suffix: cmovge, setne.
-    const suffixed = normalized.match(/^(?:cmov|set)([a-z]{1,3})$/);
-    return suffixed && this.conditionOperator(suffixed[1])
-      ? suffixed[1]
-      : undefined;
+    return undefined;
   }
 
   private directBranchCondition(branch: IRInstruction): BinaryExpr | undefined {

@@ -7,13 +7,34 @@
 
 import {
   AssignExpression,
+  ConditionalEffectExpression,
+  ConditionalExpression,
+  instructionExprs,
+  IRConstant,
+  type IRExpression,
   type IRInstruction,
   IRMemoryRef,
   IROpcode,
   IRRegister,
+  isPlainValue,
   memoryReference,
+  operandName,
+  RegisterExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+
+// The text form puts the condition after this many data operands.
+const SELECT_OPERANDS: Record<string, number> = {
+  csel: 3,
+  fcsel: 3,
+  csinc: 3,
+  csinv: 3,
+  csneg: 3,
+  cinc: 2,
+  cinv: 2,
+  cneg: 2,
+  cset: 1,
+};
 
 /** Mapping from instruction mnemonic to our coarse IR opcodes. */
 const OPCODE_MAP: Record<string, IROpcode> = {
@@ -63,17 +84,6 @@ const OPCODE_MAP: Record<string, IROpcode> = {
   test: IROpcode.Cmp,
   fcmp: IROpcode.Cmp,
   fcmpe: IROpcode.Cmp,
-
-  // Conditional move
-  csel: IROpcode.Cmov,
-  csinc: IROpcode.Cmov,
-  csinv: IROpcode.Cmov,
-  csneg: IROpcode.Cmov,
-  cset: IROpcode.Cmov,
-  cinc: IROpcode.Cmov,
-  cinv: IROpcode.Cmov,
-  cneg: IROpcode.Cmov,
-  fcsel: IROpcode.Cmov,
 
   // Control flow
   b: IROpcode.Jmp,
@@ -181,9 +191,91 @@ export function mnemonicToIROpcode(mnemonic: string): IROpcode {
   const norm = normalizeMnemonic(mnemonic);
   const mapped = OPCODE_MAP[norm];
   if (mapped !== undefined) return mapped;
-  if (norm.startsWith("cmov")) return IROpcode.Cmov;
+  if (norm.startsWith("cmov") || typeof SELECT_OPERANDS[norm] === "number") {
+    return IROpcode.Cmov;
+  }
   if (norm.startsWith("mov")) return IROpcode.Assign;
   return IROpcode.Invalid;
+}
+
+/** Structured predicates take precedence over spellings missing from older decoders. */
+export function selectConditionCode(inst: IRInstruction): string | undefined {
+  const code = inst.condCode?.toLowerCase();
+  if (code && code !== "al") return code;
+  const name = inst.mnemonic?.toLowerCase() ?? "";
+  const suffix = /^(?:cmov|set)([a-z]{1,3})$/.exec(name);
+  if (suffix) return suffix[1];
+  // ARM writes its condition after the data operands. Don't mistake the
+  // last data register for a predicate when the decoder omits that field.
+  const index = SELECT_OPERANDS[name];
+  if (index === undefined) return;
+  const trailing = operandName(
+    inst.displayOperands?.[index] ?? inst.operands[index],
+  )?.toLowerCase();
+  if (
+    trailing &&
+    (conditionCodeToOperator(trailing) || trailing === "vs" ||
+      trailing === "vc")
+  ) return trailing;
+}
+
+/** Use lifted arms first. Only the original statement may include a load
+ * or be followed by other effects of the same instruction. */
+export function selectOperands(inst: IRInstruction, atSite = false) {
+  if (inst.opcode !== IROpcode.Cmov || inst.unlifted?.length) return;
+  const [target, source, other] = inst.operands;
+  const dst = target instanceof RegisterExpression ? target.register : target;
+  if (!(dst instanceof IRRegister)) return;
+  const effects = instructionExprs(inst);
+  const [effect] = effects;
+  // Only an in-place statement can leave trailing writes for the mapper.
+  if (
+    effects.length > 1 && !(atSite && effect instanceof AssignExpression &&
+      effect.src instanceof ConditionalExpression)
+  ) return;
+  const writes = (expr: IRExpression): expr is AssignExpression =>
+    expr instanceof AssignExpression &&
+    expr.dst instanceof RegisterExpression &&
+    expr.dst.register.name === dst.name && isPlainValue(expr.src, atSite);
+
+  if (effect instanceof ConditionalEffectExpression) {
+    const { whenTrue, whenFalse } = effect;
+    if (
+      !isPlainValue(effect.condition, atSite) ||
+      whenTrue.length !== 1 || !writes(whenTrue[0]) ||
+      whenFalse.length > 1 || !whenFalse.every(writes)
+    ) return;
+    return {
+      dst,
+      whenTrue: whenTrue[0].src,
+      whenFalse: whenFalse.length ? whenFalse[0].src : dst,
+    };
+  }
+  if (effect && !writes(effect)) return;
+  if (effect?.src instanceof ConditionalExpression) {
+    const { whenTrue, whenFalse } = effect.src;
+    return { dst, whenTrue, whenFalse };
+  }
+
+  const name = inst.mnemonic?.toLowerCase() ?? "";
+  if (/^set[a-z]+$/.test(name)) {
+    const signed = /^(?:l|lt|nge|le|ng|g|gt|nle|ge|nl)$/.test(name.slice(3));
+    return {
+      dst,
+      whenTrue: new IRConstant(1, dst.size),
+      whenFalse: new IRConstant(0, dst.size),
+      signed,
+    };
+  }
+  // An arithmetic select changes an arm. Its bare operands cannot express that.
+  if (
+    SELECT_OPERANDS[name] && (!other || name !== "csel" && name !== "fcsel")
+  ) return;
+  if (
+    !source ||
+    !isPlainValue(source, atSite) || other && !isPlainValue(other, atSite)
+  ) return;
+  return { dst, whenTrue: source, whenFalse: other ?? dst };
 }
 
 export function isCallMnemonic(mnemonic: string): boolean {

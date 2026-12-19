@@ -2433,16 +2433,16 @@ export class CallSiteAnalyzer {
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
       const inst = this.ctx.currentInsts[j];
       if (instructionHasStateBarrier(inst)) break;
-      const csel = this.ctx.cfSynthesizer.extractConditionalFromCsel(
+      const select = this.ctx.cfSynthesizer.recoverSelect(
         inst,
         j,
         this.ctx.currentInsts,
         (expr: IRExpression) => this.ctx.exprMapper.mapExpr(expr),
         (op: IROperand) => this.mapConditionOperand(op),
       );
-      if (csel && argRegNames.includes(csel.dst)) {
-        if (!hasRecoveredArg(csel.dst)) {
-          found.set(csel.dst, csel.expr);
+      if (select && argRegNames.includes(select.dst)) {
+        if (!hasRecoveredArg(select.dst)) {
+          found.set(select.dst, select.expr);
           provenance.push("conditional-move");
         }
         break;

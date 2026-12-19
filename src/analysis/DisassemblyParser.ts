@@ -89,7 +89,8 @@ export class DisassemblyParser {
     );
     if (
       !useStructured && (implicitUnitStep(inst) ||
-        displayOperands.length === 2 && isLeaMnemonic(mnemonic))
+        displayOperands.length === 2 &&
+          (isLeaMnemonic(mnemonic) || irOp === IROpcode.Cmov))
     ) {
       const last = displayOperands.at(-1);
       if (last instanceof IRRegister) {
@@ -162,12 +163,12 @@ export class DisassemblyParser {
   }
 
   private conditionCode(opJson: Partial<InstructionInfo>): string | undefined {
-    const raw = opJson.cond ?? opJson.opex?.cc;
-    if (typeof raw !== "string" || raw.length === 0) return undefined;
-    const code = raw.toLowerCase();
-    // "always" is the absence of a predicate (r2 reports it for x86
-    // cmovcc/setcc, whose real code lives in the mnemonic suffix).
-    return code === "al" ? undefined : code;
+    // Some decoders report "always" even when opex carries the predicate.
+    for (const raw of [opJson.cond, opJson.opex?.cc]) {
+      if (typeof raw !== "string") continue;
+      const code = raw.toLowerCase();
+      if (code && code !== "al") return code;
+    }
   }
 
   private directBranchConditionCode(mnemonic: string): string | undefined {

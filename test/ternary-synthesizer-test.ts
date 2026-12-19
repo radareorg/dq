@@ -1,9 +1,7 @@
 // test/ternary-synthesizer-test.ts
 // Focused tests for fact-backed ternary synthesis.
 
-import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
-import { ExprMapper } from "../src/structurer/ExprMapper.ts";
-import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
+import { mapperFor } from "./fixtures/instruction-mapper.ts";
 import { TernarySynthesizer } from "../src/structurer/TernarySynthesizer.ts";
 import {
   ArrayAccessExpr,
@@ -499,18 +497,48 @@ const effectSelect = [
 ];
 
 function mapSelect(inst: IRInstruction) {
-  const currentInsts = [cmp, inst];
-  return new InstructionMapper({
-    currentInsts,
-    callArgRecovery: new CallArgRecovery(undefined, context.arch),
-    exprMapper: new ExprMapper({
-      arch: context.arch,
-      localVarMap: new StackSlotNameMap(),
-      currentInsts,
-      getArgRegisters: () => [],
-    }),
-  }).mapInstructionStmts(inst);
+  return mapperFor(context.arch, [cmp, inst]).mapInstructionStmts(inst);
 }
+const liftedSelect = new IRInstruction(
+  csel.addr,
+  csel.endAddr,
+  IROpcode.Cmov,
+  [reg("x10")],
+  new AssignExpression(
+    regExpr("x10"),
+    new ConditionalExpression(
+      regExpr("zf"),
+      regExpr("x9"),
+      stringConst("lifted"),
+    ),
+  ),
+);
+liftedSelect.sourceCondition = new VarRefExpr([0, 0], "ready");
+const [liftedDecl] = new TernarySynthesizer().synthesizeFromSlots(
+  [conditionalStore[0], liftedSelect, conditionalStore.at(-1)!],
+  new StackSlotNameMap(),
+  context,
+);
+const liftedInit = liftedDecl?.initializer;
+assert(
+  "an initializer uses a source predicate and the lifted values alone",
+  liftedInit instanceof ConditionalExpr &&
+    liftedInit.condition === liftedSelect.sourceCondition &&
+    liftedInit.whenTrue instanceof ArrayAccessExpr &&
+    liftedInit.whenFalse instanceof ConstExpr &&
+    liftedInit.whenFalse.value === "lifted",
+);
+const fromMemory = new IRInstruction(csel.addr, csel.endAddr, IROpcode.Cmov, [
+  reg("x10"),
+  new IRMemoryRef(reg("x1"), 8),
+  reg("x8"),
+]);
+fromMemory.condCode = csel.condCode;
+assertRejected("do not replay a memory operand in a later initializer", [
+  ...conditionalStore.slice(0, 3),
+  fromMemory,
+  conditionalStore.at(-1)!,
+]);
 const [single] = mapSelect(cmovWithEffects);
 assert(
   "a single conditional write maps to a select",

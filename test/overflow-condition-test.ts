@@ -4,6 +4,7 @@
 // stale or undefined `vf`.
 import {
   AssignmentNode,
+  BinaryExpr,
   CallExpr,
   ConditionalExpr,
 } from "../src/ast/HighLevelAST.ts";
@@ -22,10 +23,8 @@ import {
 import { EsilParser } from "../src/r2/esil.ts";
 import { containsObservableEffect } from "../src/ast/AstTraversal.ts";
 import { overflowExpression } from "../src/analysis/ConditionRecovery.ts";
-import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
-import { ExprMapper } from "../src/structurer/ExprMapper.ts";
-import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
-import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { mapperFor } from "./fixtures/instruction-mapper.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -53,35 +52,20 @@ assert(
 
 const profile = {
   alias_info: [{ role_str: "R0", reg: "x0" }, { role_str: "SP", reg: "sp" }],
-  reg_info: ["x0", "x1", "x8", "x9", "x22", "x23", "x28"].flatMap((
-    name,
-    i,
-  ) => [
-    { name, size: 64, offset: i * 64 },
-    { name: `w${name.slice(1)}`, size: 32, offset: i * 64, parent: name },
-  ]).concat([{ name: "sp", size: 64, offset: 1024 }] as any),
+  reg_info: [
+    ...["x0", "x1", "x8", "x9", "x22", "x23", "x28"].flatMap((
+      name,
+      i,
+    ) => [
+      { name, size: 64, offset: i * 64 },
+      { name: `w${name.slice(1)}`, size: 32, offset: i * 64, parent: name },
+    ]),
+    { name: "sp", size: 64, offset: 1024 },
+  ],
 };
-const r2 = { getRegisterProfile: () => profile } as any;
+const arch = ArchModel.fromRegisterProfile(profile);
 const reg = (name: string) =>
   new IRRegister(name, name.startsWith("w") ? 32 : 64);
-function mapperFor(instructions: IRInstruction[]): InstructionMapper {
-  const callArgRecovery = new CallArgRecovery(r2);
-  const exprMapper = new ExprMapper({
-    r2,
-    currentInsts: instructions,
-    localVarMap: new StackSlotNameMap(),
-    getArgRegisters: () => callArgRecovery.getArgRegisters(),
-    arch: callArgRecovery.archModel(),
-    currentFunctionParams: [],
-  });
-  return new InstructionMapper({
-    r2,
-    currentInsts: instructions,
-    exprMapper,
-    callArgRecovery,
-    currentFunctionParams: [],
-  });
-}
 function addsThenCset(dst: string, src: string) {
   const producer = new IRInstruction(
     0x1000,
@@ -116,8 +100,8 @@ function addsThenCset(dst: string, src: string) {
     undefined,
     "cset",
   );
-  (cset as any).condCode = "vs";
-  const node = mapperFor([producer, cset]).mapInstruction(cset) as
+  cset.condCode = "vs";
+  const node = mapperFor(arch, [producer, cset]).mapInstruction(cset) as
     | AssignmentNode
     | undefined;
   return node?.value instanceof ConditionalExpr
@@ -128,8 +112,9 @@ function addsThenCset(dst: string, src: string) {
 const set = addsThenCset("x22", "x23");
 assert(
   "adds x22, x23, 4; cset vs is __overflow(x23 + 4)",
-  set !== undefined && /__overflow\(\(x23 \+ 4\)\)/.test(set.toString()) &&
-    (set as any).left instanceof CallExpr,
+  set instanceof BinaryExpr &&
+    /__overflow\(\(x23 \+ 4\)\)/.test(set.toString()) &&
+    set.left instanceof CallExpr,
 );
 assert(
   "adds x23, x23, 4 overwrote its operand: no overflow condition invented",

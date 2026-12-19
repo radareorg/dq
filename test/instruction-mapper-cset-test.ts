@@ -4,8 +4,11 @@
 // come from the lifted ESIL (`cond ? 1 : 0`).
 import {
   AssignmentNode,
+  BinaryExpr,
   ConditionalExpr,
   ConstExpr,
+  MemExpr,
+  VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
@@ -16,14 +19,13 @@ import {
   IRInstruction,
   IRMemoryRef,
   IROpcode,
+  type IROperand,
   IRRegister,
   MemoryExpression,
   RegisterExpression,
 } from "../src/ir/IR.ts";
-import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
-import { ExprMapper } from "../src/structurer/ExprMapper.ts";
-import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
-import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { mapperFor } from "./fixtures/instruction-mapper.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -49,29 +51,9 @@ const arm64Profile = {
     { name: "sp", size: 64, offset: 256 },
   ],
 };
-const r2 = { getRegisterProfile: () => arm64Profile } as any;
+const arch = ArchModel.fromRegisterProfile(arm64Profile);
 const reg = (name: string) =>
   new IRRegister(name, name.startsWith("w") ? 32 : 64);
-
-function mapperFor(instructions: IRInstruction[]): InstructionMapper {
-  const callArgRecovery = new CallArgRecovery(r2);
-  const parameters = [{ name: "arg1" }];
-  const exprMapper = new ExprMapper({
-    r2,
-    currentInsts: instructions,
-    localVarMap: new StackSlotNameMap(),
-    getArgRegisters: () => callArgRecovery.getArgRegisters(),
-    arch: callArgRecovery.archModel(),
-    currentFunctionParams: parameters,
-  });
-  return new InstructionMapper({
-    r2,
-    currentInsts: instructions,
-    exprMapper,
-    callArgRecovery,
-    currentFunctionParams: parameters,
-  });
-}
 
 const load = (addr: number, dst: string, offset: number) =>
   new IRInstruction(
@@ -125,10 +107,12 @@ const cset = new IRInstruction(
   undefined,
   "cset",
 );
-(cset as any).condCode = "ge";
+cset.condCode = "ge";
 
 const insts = [load(0x1000, "w8", 0xc), load(0x1004, "w9", 0x14), subs, cset];
-const result = mapperFor(insts).mapInstruction(cset) as AssignmentNode;
+const result = mapperFor(arch, insts, {
+  currentFunctionParams: [{ name: "arg1" }],
+}).mapInstruction(cset) as AssignmentNode;
 const value = result?.value as ConditionalExpr;
 assert(
   "cset with a single structured operand still maps to a conditional",
@@ -145,4 +129,91 @@ assert(
   value.whenTrue instanceof ConstExpr && value.whenTrue.value === 1 &&
     value.whenFalse instanceof ConstExpr && value.whenFalse.value === 0,
 );
+function selectValue(inst: IRInstruction, prior: IRInstruction[] = []) {
+  const stmt = mapperFor(arch, [...prior, inst]).mapInstruction(inst);
+  return stmt instanceof AssignmentNode && stmt.value instanceof ConditionalExpr
+    ? stmt.value
+    : undefined;
+}
+
+const predicate = new VarRefExpr([4, 8], "ready");
+const wide = 9007199254740993n;
+function move(...arms: IROperand[]) {
+  const inst = new IRInstruction(4, 8, IROpcode.Cmov, [reg("x8"), ...arms]);
+  inst.sourceCondition = predicate;
+  return inst;
+}
+const immediate = selectValue(move(new IRConstant(wide, 64)));
+assert(
+  "a source predicate needs no mnemonic or comparison and keeps an exact immediate",
+  immediate?.condition === predicate &&
+    immediate.whenTrue instanceof ConstExpr &&
+    immediate.whenTrue.value === wide &&
+    immediate.whenFalse instanceof VarRefExpr &&
+    immediate.whenFalse.name === "x8",
+);
+const ref = new IRMemoryRef(reg("x1"), 8, undefined, 1, 64);
+const memory = selectValue(move(ref, reg("x0")));
+assert("a memory operand stays a load", memory?.whenTrue instanceof MemExpr);
+assert(
+  "a display string cannot prove a register read",
+  !selectValue(move({ toString: () => "x9" })),
+);
+
+const increment = move(reg("x0"), reg("x1"));
+increment.expr = new AssignExpression(
+  new RegisterExpression(reg("x8")),
+  new ConditionalExpression(
+    new RegisterExpression(reg("zf")),
+    new ConstantExpression(new IRConstant(12, 64)),
+    new BinaryOpExpression(
+      "+",
+      new RegisterExpression(reg("x1")),
+      new ConstantExpression(new IRConstant(1, 64)),
+    ),
+  ),
+);
+const computed = selectValue(increment);
+assert(
+  "lifted arithmetic wins over bare operands with no spelling rule",
+  computed?.condition === predicate && computed.whenTrue instanceof ConstExpr &&
+    computed.whenTrue.value === 12 &&
+    computed.whenFalse instanceof BinaryExpr &&
+    computed.whenFalse.op === "+",
+);
+increment.mnemonic = "csinc";
+increment.expr = undefined;
+assert(
+  "missing arithmetic cannot be replaced with the two source registers",
+  !selectValue(increment),
+);
+
+const compare = new IRInstruction(
+  0,
+  4,
+  IROpcode.Cmp,
+  [reg("x0"), reg("x1")],
+  undefined,
+  undefined,
+  "cmp",
+);
+for (const [name, signed] of [["setl", true], ["setb", false]] as const) {
+  const set = new IRInstruction(
+    4,
+    8,
+    IROpcode.Cmov,
+    [reg("w8")],
+    undefined,
+    undefined,
+    name,
+  );
+  const mapped = selectValue(set, [compare]);
+  assert(
+    `${name} preserves the comparison signedness and boolean arms`,
+    mapped?.condition instanceof BinaryExpr &&
+      mapped.condition.integer?.signed === signed &&
+      mapped.whenTrue instanceof ConstExpr && mapped.whenTrue.value === 1 &&
+      mapped.whenFalse instanceof ConstExpr && mapped.whenFalse.value === 0,
+  );
+}
 console.log("instruction-mapper-cset: all assertions passed");

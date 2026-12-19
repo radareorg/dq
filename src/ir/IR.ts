@@ -758,47 +758,33 @@ export function instructionExprs(inst: IRInstruction): IRExpression[] {
   return inst.expr ? [inst.expr] : [];
 }
 
-/** Ordinary loads are values here. This does not prove a load can move. */
-export function isPlainValue(expr: IRExpression): boolean {
+/** Device and opaque operations must stay visible. A normal load can be
+ * mapped in place but cannot be replayed without checking intervening stores. */
+export function isPlainValue(
+  expr: IRExpression | IROperand,
+  allowLoad = true,
+): boolean {
   if (
-    expr instanceof ConstantExpression || expr instanceof RegisterExpression
+    expr instanceof ConstantExpression || expr instanceof RegisterExpression ||
+    expr instanceof IRConstant || expr instanceof IRRegister
   ) return true;
-  if (expr instanceof MemoryExpression) return !expr.memref.hardwareRegister;
-  if (expr instanceof UnaryOpExpression) return isPlainValue(expr.operand);
+  const memory = memoryReference(expr);
+  if (memory) return allowLoad && !memory.hardwareRegister;
+  if (expr instanceof UnaryOpExpression) {
+    return isPlainValue(expr.operand, allowLoad);
+  }
   if (expr instanceof BinaryOpExpression) {
-    return isPlainValue(expr.left) && isPlainValue(expr.right);
+    return isPlainValue(expr.left, allowLoad) &&
+      isPlainValue(expr.right, allowLoad);
   }
   if (expr instanceof ConditionalExpression) {
-    return isPlainValue(expr.condition) && isPlainValue(expr.whenTrue) &&
-      isPlainValue(expr.whenFalse);
+    return isPlainValue(expr.condition, allowLoad) &&
+      isPlainValue(expr.whenTrue, allowLoad) &&
+      isPlainValue(expr.whenFalse, allowLoad);
   }
-  return expr instanceof ConversionExpression && isPlainValue(expr.value) &&
-    (!expr.size || isPlainValue(expr.size));
-}
-
-/** Check all writes unless mapping just the leading select at its original site. */
-export function conditionalMoveDestination(
-  inst: IRInstruction,
-  leading?: AssignExpression,
-): string | undefined {
-  if (inst.opcode !== IROpcode.Cmov || inst.unlifted?.length) return;
-  const dst = operandName(inst.operands[0]);
-  if (!dst) return;
-  const effects = instructionExprs(inst);
-  if (!effects.length) return dst;
-  if (leading ? leading !== effects[0] : effects.length !== 1) return;
-  const writesDestination = (effect: IRExpression) =>
-    effect instanceof AssignExpression &&
-    effect.dst instanceof RegisterExpression &&
-    effect.dst.register.name === dst && isPlainValue(effect.src);
-  const [effect] = effects;
-  if (effect instanceof ConditionalEffectExpression) {
-    if (
-      isPlainValue(effect.condition) &&
-      effect.whenTrue.length === 1 && writesDestination(effect.whenTrue[0]) &&
-      effect.whenFalse.length <= 1 && effect.whenFalse.every(writesDestination)
-    ) return dst;
-  } else if (writesDestination(effect)) return dst;
+  return expr instanceof ConversionExpression &&
+    isPlainValue(expr.value, allowLoad) &&
+    (!expr.size || isPlainValue(expr.size, allowLoad));
 }
 
 /** Operand-only IR assignments put the destination first. A decoded store

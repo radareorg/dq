@@ -1,6 +1,7 @@
 // test/disassembly-parser-structured-test.ts
 // Focused tests for radare2 opex-backed operand parsing.
 
+import { selectConditionCode } from "../src/arch/Instructions.ts";
 import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
 import { IRConstant, IRMemoryRef, IROpcode, IRRegister } from "../src/ir/IR.ts";
 
@@ -104,7 +105,7 @@ const csel = parser.parseOp({
 assert("csel maps to conditional move", csel.opcode === IROpcode.Cmov);
 assert(
   "csel condition comes from structured metadata",
-  (csel as any).condCode === "gt",
+  csel.condCode === "gt",
 );
 assert(
   "csel destination is a structured register",
@@ -112,7 +113,7 @@ assert(
 );
 assert(
   "csel keeps display operands for call/name fallback",
-  Array.isArray((csel as any).displayOperands),
+  Array.isArray(csel.displayOperands),
 );
 
 // Current r2 classifies ARM64 csinc as `null`; mnemonic semantics must still
@@ -127,6 +128,44 @@ const csinc = parser.parseOp({
 assert(
   "csinc mnemonic maps to conditional move despite null r2 type",
   csinc.opcode === IROpcode.Cmov,
+);
+assert(
+  "text-only csinc retains its predicate",
+  selectConditionCode(csinc) === "gt",
+);
+const structuredSelect = parser.parseOp({
+  addr: 0x1002,
+  size: 4,
+  disasm: "csinc w21, w0, wzr, gt",
+  type: "null",
+  cond: "al",
+  opex: {
+    cc: "le",
+    operands: [
+      { type: "reg", value: "w21" },
+      { type: "reg", value: "w0" },
+      { type: "reg", value: "wzr" },
+    ],
+  },
+});
+assert(
+  "opex wins over the always placeholder and display text",
+  structuredSelect.opcode === IROpcode.Cmov &&
+    structuredSelect.condCode === "le" &&
+    selectConditionCode(structuredSelect) === "le",
+);
+const fixedSelect = parser.parseOp({
+  addr: 0x1004,
+  size: 4,
+  disasm: "cmovl rax, qword [rdx + 8]",
+  type: "cmov",
+  cond: "al",
+});
+assert(
+  "a suffix and fixed address survive text-only decoding",
+  selectConditionCode(fixedSelect) === "l" &&
+    fixedSelect.operands[1] instanceof IRMemoryRef &&
+    fixedSelect.operands[1].offset === 8,
 );
 
 const cmp = parser.parseOp({
@@ -161,7 +200,7 @@ const cbnz = parser.parseOp({
 });
 
 assert("cbnz maps to conditional jump", cbnz.opcode === IROpcode.CJmp);
-assert("cbnz condition is preserved", (cbnz as any).condCode === "cbnz");
+assert("cbnz condition is preserved", cbnz.condCode === "cbnz");
 assert(
   "cbnz register operand is parsed",
   cbnz.operands[0] instanceof IRRegister &&
@@ -169,7 +208,7 @@ assert(
 );
 assert(
   "cbnz explicit target is preserved",
-  (cbnz as any).jump === 0x1010 && (cbnz as any).fail === 0x100c,
+  cbnz.jump === 0x1010 && cbnz.fail === 0x100c,
 );
 
 const store = parser.parseOp({
@@ -186,7 +225,7 @@ const store = parser.parseOp({
   },
 });
 
-assert("store op type is preserved", (store as any).opType === "store");
+assert("store op type is preserved", store.opType === "store");
 assert(
   "store memory operand is structured",
   store.operands[1] instanceof IRMemoryRef,
@@ -224,7 +263,7 @@ const movSib = parser.parseOp({
 assert("mov maps to assign", movSib.opcode === IROpcode.Assign);
 assert(
   "mov operands come from opex",
-  (movSib as any).operandSource === "opex",
+  movSib.operandSource === "opex",
 );
 assert(
   "mov SIB memory operand is structured",
@@ -280,7 +319,7 @@ const addNoOpex = parser.parseOp({
 
 assert(
   "text fallback is tagged low-confidence",
-  (addNoOpex as any).operandSource === "text",
+  addNoOpex.operandSource === "text",
 );
 assert(
   "text fallback still splits plain register operands",

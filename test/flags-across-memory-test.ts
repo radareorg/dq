@@ -8,17 +8,17 @@ import {
   ConstantExpression,
   IRBasicBlock,
   IRConstant,
+  type IRExpression,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
+  type IROperand,
   IRRegister,
   MemoryExpression,
   RegisterExpression,
 } from "../src/ir/IR.ts";
-import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
-import { ExprMapper } from "../src/structurer/ExprMapper.ts";
-import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
-import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { mapperFor } from "./fixtures/instruction-mapper.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -27,53 +27,28 @@ function assert(name: string, ok: boolean): void {
 
 const profile = {
   alias_info: [{ role_str: "R0", reg: "x0" }, { role_str: "SP", reg: "sp" }],
-  reg_info: ["x0", "x1", "x2", "x3", "x8", "x9"].flatMap((name, i) => [
-    { name, size: 64, offset: i * 64 },
-    { name: `w${name.slice(1)}`, size: 32, offset: i * 64, parent: name },
-  ]).concat([{ name: "sp", size: 64, offset: 1024 }] as any).map((r) => ({
+  reg_info: [
+    ...["x0", "x1", "x2", "x3", "x8", "x9"].flatMap((name, i) => [
+      { name, size: 64, offset: i * 64 },
+      { name: `w${name.slice(1)}`, size: 32, offset: i * 64, parent: name },
+    ]),
+    { name: "sp", size: 64, offset: 1024 },
+  ].map((r) => ({
     ...r,
     type_str: "gpr",
   })),
 };
-const r2 = { getRegisterProfile: () => profile } as any;
+const arch = ArchModel.fromRegisterProfile(profile);
 const reg = (name: string) =>
   new IRRegister(name, name.startsWith("w") ? 32 : 64);
-function mapperFor(
-  instructions: IRInstruction[],
-  basicBlocks?: Map<number, IRBasicBlock>,
-): InstructionMapper {
-  const callArgRecovery = new CallArgRecovery(r2);
-  const exprMapper = new ExprMapper({
-    r2,
-    currentInsts: instructions,
-    localVarMap: new StackSlotNameMap(),
-    getArgRegisters: () => callArgRecovery.getArgRegisters(),
-    arch: callArgRecovery.archModel(),
-    currentFunctionParams: [],
-  });
-  return new InstructionMapper({
-    r2,
-    currentInsts: instructions,
-    basicBlocks,
-    instructionBlocks: basicBlocks &&
-      new Map(
-        [...basicBlocks.values()].flatMap((b) =>
-          b.instructions.map((i) => [i.addr, b.addr] as const)
-        ),
-      ),
-    exprMapper,
-    callArgRecovery,
-    currentFunctionParams: [],
-  });
-}
 const slot = (offset: number) =>
   new MemoryExpression(new IRMemoryRef(reg("sp"), offset, undefined, 1, 64));
 const inst = (
   addr: number,
   opcode: IROpcode,
   mnemonic: string,
-  operands: any[],
-  expr?: any,
+  operands: IROperand[],
+  expr?: IRExpression,
 ) =>
   new IRInstruction(
     addr,
@@ -106,11 +81,11 @@ const csel = (addr: number) => {
     reg("x2"),
     reg("x3"),
   ]);
-  (node as any).condCode = "lt";
+  node.condCode = "lt";
   return node;
 };
 const condition = (insts: IRInstruction[]) => {
-  const node = mapperFor(insts).mapInstruction(insts.at(-1)!) as
+  const node = mapperFor(arch, insts).mapInstruction(insts.at(-1)!) as
     | AssignmentNode
     | undefined;
   return node?.value instanceof ConditionalExpr
@@ -157,7 +132,7 @@ assert(
 );
 const selectZero = (addr: number, code: string) => {
   const node = csel(addr);
-  (node as any).condCode = code;
+  node.condCode = code;
   return node;
 };
 assert(
@@ -195,7 +170,7 @@ for (const [mnemonic, op] of [["adds", "+"], ["ands", "&"]]) {
   const branch = inst(0x2008, IROpcode.CJmp, "b.eq", [
     new IRConstant(0x2030, 64),
   ]);
-  const result = mapperFor([alu, store(0x2004, "x2", 24), branch])
+  const result = mapperFor(arch, [alu, store(0x2004, "x2", 24), branch])
     .recoverBranchCondition(branch);
   assert(
     mnemonic + " tests the stored low word across a store",
@@ -222,7 +197,14 @@ for (const [mnemonic, op] of [["adds", "+"], ["ands", "&"]]) {
   tail.addInstruction(second);
   const blocks = new Map([[start.addr, start], [tail.addr, tail]]);
   const recover = () =>
-    mapperFor([cmp, first, load(0x3008, "x9", 16), second], blocks)
+    mapperFor(arch, [cmp, first, load(0x3008, "x9", 16), second], {
+      basicBlocks: blocks,
+      instructionBlocks: new Map(
+        [...blocks.values()].flatMap((b) =>
+          b.instructions.map((i) => [i.addr, b.addr] as const)
+        ),
+      ),
+    })
       .recoverBranchCondition(second)?.toString();
   assert(
     "the second signed branch inherits CMP on the unique direct edge",
@@ -262,7 +244,12 @@ for (const [mnemonic, op] of [["adds", "+"], ["ands", "&"]]) {
   const branch = inst(0x4008, IROpcode.CJmp, "b.gt", [
     new IRConstant(0x4020, 64),
   ]);
-  const condition = mapperFor([load(0x3ffc, "w8", 4), read, compare, branch])
+  const condition = mapperFor(arch, [
+    load(0x3ffc, "w8", 4),
+    read,
+    compare,
+    branch,
+  ])
     .recoverBranchCondition(branch);
   assert(
     "the loaded W view replaces the X base only once",
