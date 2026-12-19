@@ -1,6 +1,3 @@
-// src/analysis/structurer/CallArgRecovery.ts
-// Extracted from Structurer.ts - handles recovery of function call arguments
-
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -14,6 +11,8 @@ import {
   IROpcode,
   type IROperand,
   MemoryExpression,
+  operandLiteral,
+  operandName,
   RegisterExpression,
   storeReference,
   UnaryOpExpression,
@@ -35,6 +34,15 @@ import type { CRecompilePass } from "../analysis/CRecompilePass.ts";
 import { addressOperand, isLeaMnemonic } from "../arch/Instructions.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
+
+/** Shared inputs for a call's register and outgoing stack scans. */
+export interface ArgumentScan {
+  insts: IRInstruction[];
+  callIdx: number;
+  paramTypes?: (string | undefined)[];
+  mapExpr(expr: IRExpression, suppressString?: boolean): ExprNode;
+  mapOperand(op: IROperand, suppressString?: boolean): ExprNode;
+}
 
 export interface RegisterArgRecoveryOptions {
   /** Per-call ABI storage candidates, independent of the current function's inputs. */
@@ -155,14 +163,11 @@ export class CallArgRecovery {
    * Recover the contiguous outgoing argument slots nearest the call.
    */
   recoverStackStoreArgs(
-    insts: IRInstruction[],
-    callIdx: number,
-    mapExprFn: (expr: IRExpression, suppressString?: boolean) => ExprNode,
-    mapOperandFn: (op: IROperand, suppressString?: boolean) => ExprNode,
+    scan: ArgumentScan,
   ): { args: ExprNode[]; consumedAddrs: number[] } {
+    const { insts, callIdx } = scan;
     const stores = new Map<number, { mapped: ExprNode; addr: number }>();
     const slots = new OutgoingStackSlots(this.arch, this.partialStackStores);
-    const paramTypes = this.calleeParamTypes(insts[callIdx]);
 
     for (let k = callIdx - 1; k >= Math.max(0, callIdx - 100); k--) {
       try {
@@ -180,15 +185,7 @@ export class CallArgRecovery {
         if (!slots.accept(pi, mr)) continue;
         const off = mr.offset;
         const argIdx = off / slots.stride;
-        const mapped = this.mapStackStoreSource(
-          store.src,
-          insts,
-          k,
-          mapExprFn,
-          mapOperandFn,
-          this.paramMayBePointer(paramTypes, argIdx),
-          this.wantsStringLiteral(paramTypes, argIdx, insts[callIdx]),
-        );
+        const mapped = this.mapStackStoreSource(scan, store.src, k, argIdx);
         if (mapped !== undefined) {
           stores.set(off, { mapped, addr: pi.addr });
         }
@@ -215,11 +212,9 @@ export class CallArgRecovery {
    * the first non-push barrier such as another call.
    */
   recoverPushedArgs(
-    insts: IRInstruction[],
-    callIdx: number,
-    mapExprFn: (expr: IRExpression, suppressString?: boolean) => ExprNode,
-    mapOperandFn: (op: IROperand, suppressString?: boolean) => ExprNode,
+    scan: ArgumentScan,
   ): { args: ExprNode[]; consumedAddrs: number[] } {
+    const { insts, callIdx } = scan;
     const slotSize = this.arch.stackSlotSize();
     let maxArgs = Number.POSITIVE_INFINITY;
     const cleanup = insts[callIdx + 1];
@@ -239,7 +234,6 @@ export class CallArgRecovery {
     }
     if (maxArgs <= 0) return { args: [], consumedAddrs: [] };
 
-    const paramTypes = this.calleeParamTypes(insts[callIdx]);
     const args: ExprNode[] = [];
     const consumedAddrs: number[] = [];
     for (let k = callIdx - 1; k >= Math.max(0, callIdx - 40); k--) {
@@ -282,15 +276,7 @@ export class CallArgRecovery {
       ) {
         break;
       }
-      const mapped = this.mapStackStoreSource(
-        store.src,
-        insts,
-        k,
-        mapExprFn,
-        mapOperandFn,
-        this.paramMayBePointer(paramTypes, args.length),
-        this.wantsStringLiteral(paramTypes, args.length, insts[callIdx]),
-      );
+      const mapped = this.mapStackStoreSource(scan, store.src, k, args.length);
       if (mapped === undefined) break;
       args.push(mapped);
       consumedAddrs.push(pi.addr);
@@ -300,33 +286,32 @@ export class CallArgRecovery {
   }
 
   private mapStackStoreSource(
+    scan: ArgumentScan,
     src: IRExpression,
-    insts: IRInstruction[],
     storeIdx: number,
-    mapExprFn: (expr: IRExpression, suppressString?: boolean) => ExprNode,
-    mapOperandFn: (op: IROperand, suppressString?: boolean) => ExprNode,
-    mayBePointer = true,
-    wantString = true,
+    argIdx: number,
   ): ExprNode | undefined {
     try {
       if (src instanceof ConstantExpression) {
+        const { insts, callIdx, paramTypes } = scan;
+        const mayBePointer = this.paramMayBePointer(paramTypes?.[argIdx]);
+        const wantString = this.wantsStringLiteral(
+          paramTypes,
+          argIdx,
+          insts[callIdx],
+        );
         const resolved = mayBePointer
           ? this.mapConstantAddress(src.constant, wantString)
           : undefined;
-        return resolved ?? mapExprFn(src, !wantString);
+        return resolved ?? scan.mapExpr(src, !wantString);
       }
       if (!(src instanceof RegisterExpression)) return;
       const name = src.register.name;
       if (name.startsWith("str.")) {
         return new VarRefExpr([0, 0], name);
       }
-      return this.resolveRegisterStoreSource(
-        name,
-        insts,
-        storeIdx,
-        mapExprFn,
-        mapOperandFn,
-      ) ?? mapExprFn(src);
+      return this.resolveRegisterStoreSource(scan, name, storeIdx) ??
+        scan.mapExpr(src);
     } catch (e) {
       this.log.debug("suppressed: " + e);
     }
@@ -334,14 +319,12 @@ export class CallArgRecovery {
   }
 
   private resolveRegisterStoreSource(
+    scan: ArgumentScan,
     regName: string,
-    insts: IRInstruction[],
     beforeIdx: number,
-    mapExprFn: (expr: IRExpression) => ExprNode,
-    mapOperandFn: (op: IROperand) => ExprNode,
   ): ExprNode | undefined {
     for (let k = beforeIdx - 1; k >= Math.max(0, beforeIdx - 100); k--) {
-      const inst = insts[k];
+      const inst = scan.insts[k];
       if (
         inst.opcode === IROpcode.Call || inst.isCall() ||
         inst.opcode === IROpcode.CJmp || inst.opcode === IROpcode.Jmp
@@ -359,7 +342,7 @@ export class CallArgRecovery {
 
       const address = addressOperand(inst);
       if (address && !(inst.expr.src instanceof ConstantExpression)) {
-        const mapped = mapOperandFn(address);
+        const mapped = scan.mapOperand(address);
         if (mapped instanceof MemExpr) return mapped.expr;
         return new UnaryExpr(
           [inst.addr, inst.endAddr],
@@ -371,16 +354,10 @@ export class CallArgRecovery {
       if (inst.expr.src instanceof RegisterExpression) {
         const next = inst.expr.src.register.name;
         if (!this.sameRegister(next, regName)) {
-          return this.resolveRegisterStoreSource(
-            next,
-            insts,
-            k,
-            mapExprFn,
-            mapOperandFn,
-          );
+          return this.resolveRegisterStoreSource(scan, next, k);
         }
       }
-      return mapExprFn(inst.expr.src);
+      return scan.mapExpr(inst.expr.src);
     }
     return undefined;
   }
@@ -393,7 +370,7 @@ export class CallArgRecovery {
     if (!Number.isFinite(value)) return undefined;
 
     // A non-char pointer parameter wants the pointer symbol, not the decoded
-    // string content (see paramWantsStringLiteral).
+    // string content.
     if (wantString) {
       const cfString = this.r2?.getCFStringAt?.(value);
       if (cfString !== undefined) {
@@ -403,7 +380,7 @@ export class CallArgRecovery {
       }
 
       // getStringAt validates printability and section itself.
-      const stringAt = (this.r2 as any)?.getStringAt?.(value);
+      const stringAt = this.r2?.getStringAt?.(value);
       if (typeof stringAt?.string === "string") {
         return new ConstExpr([0, 0], stringAt.string);
       }
@@ -411,115 +388,58 @@ export class CallArgRecovery {
 
     // Preserve the flag when clients expose a named string address but do
     // not provide readable contents (or the parameter wants the pointer).
-    const name = (this.r2 as any)?.getNameAt?.(value);
+    const name = this.r2?.getNameAt?.(value);
     return typeof name === "string" && name.startsWith("str.")
       ? new VarRefExpr([0, 0], name)
       : undefined;
   }
 
-  /** Public view of the callee parameter types for a call instruction. */
-  callableParamTypes(
-    callInst: IRInstruction | undefined,
-  ): (string | undefined)[] | undefined {
-    return this.calleeParamTypes(callInst);
+  /** One slot per fixed parameter. An empty list without a return type
+   * is also how afcfj reports an unknown callee. */
+  callParameters(call: IRInstruction) {
+    if (!this.r2?.getCallableSignature) return;
+    const { callTarget: target, callTargetAddr: address } = call;
+    let sig = target
+      ? this.r2.getCallableSignature(target, address)
+      : undefined;
+    if (!sig) {
+      const operand = call.displayOperands?.[0] ?? call.operands[0];
+      const name =
+        address !== undefined && operandLiteral(operand) !== undefined
+          ? ""
+          : operand?.toString() ?? "";
+      if (target && name === target) return;
+      if (!name && (target || address === undefined)) return;
+      sig = this.r2.getCallableSignature(name, address);
+    }
+    if (!sig?.args) return;
+    if (!sig.args.length && typeof (sig.return ?? sig.ret) !== "string") return;
+
+    const types: (string | undefined)[] = [];
+    for (const arg of sig.args) {
+      if (isVariadicParameter(arg)) break;
+      types.push(typeof arg.type === "string" ? arg.type : undefined);
+    }
+    return {
+      types,
+      takesNoArguments: !sig.args.length && !call.callSummary?.variadic,
+    };
   }
 
-  /** Public predicate: does this parameter render a string address as a literal? */
+  private paramMayBePointer(type?: string): boolean {
+    return !type || type.includes("*") || type.includes("[");
+  }
+
+  /** Preserve the address for non-character pointers such as free(str.foo).
+   * Unknown parameters and variadic tails allow literal strings. */
   wantsStringLiteral(
     types: (string | undefined)[] | undefined,
     idx: number,
     call?: IRInstruction,
   ): boolean {
     if (idx === 1 && call && this.recompile?.byteCopies.has(call)) return true;
-    return this.paramWantsStringLiteral(types, idx);
-  }
-
-  /** Parameter types of the called function (`afcfj`), when known. */
-  /**
-   * True when radare2 knows the callee's signature and it takes no
-   * arguments (`void __stack_chk_fail(void)`); an unknown callee also
-   * reports an empty argument list, but without a return type.
-   */
-  calleeTakesNoArguments(callInst: IRInstruction | undefined): boolean {
-    if (callInst?.callSummary?.variadic) return false;
-    const sig = this.calleeSignature(callInst);
-    return !!sig && typeof sig.return === "string" &&
-      Array.isArray(sig.args) && sig.args.length === 0;
-  }
-
-  private calleeSignature(callInst: IRInstruction | undefined): any {
-    if (!callInst) return undefined;
-    const target = (callInst as any).callTarget;
-    if (typeof target === "string" && target) {
-      const signature = this.r2?.getCallableSignature?.(
-        target,
-        (callInst as any).callTargetAddr,
-      );
-      if (signature) return signature;
-    }
-    const displayOperands = (callInst as any).displayOperands;
-    const operand = Array.isArray(displayOperands) && displayOperands.length > 0
-      ? displayOperands[0]
-      : callInst.operands?.[0];
-    if (!operand) return undefined;
-    const name = operand.toString?.() ?? String(operand);
-    return name ? (this.r2 as any)?.getCallableSignature?.(name) : undefined;
-  }
-
-  private calleeParamTypes(
-    callInst: IRInstruction | undefined,
-  ): (string | undefined)[] | undefined {
-    const sig = this.calleeSignature(callInst);
-    if (!sig || !Array.isArray(sig.args) || sig.args.length === 0) {
-      return undefined;
-    }
-    return sig.args.map((a: any) =>
-      typeof a?.type === "string" ? a.type : undefined
-    );
-  }
-
-  /**
-   * How many fixed parameters the callee declares, excluding a variadic
-   * `...` slot; undefined when the signature is unknown.
-   */
-  calleeFixedArity(callInst: IRInstruction | undefined): number | undefined {
-    const sig = this.calleeSignature(callInst);
-    if (!sig || !Array.isArray(sig.args)) return undefined;
-    const variadic = sig.args.findIndex(isVariadicParameter);
-    return variadic >= 0 ? variadic : sig.args.length;
-  }
-
-  /**
-   * Whether the parameter at the given index may hold a pointer. Unknown
-   * signatures, unknown types and varargs slots stay permissive; a scalar
-   * type like `int` forbids rendering the argument as a string address.
-   */
-  private paramMayBePointer(
-    types: (string | undefined)[] | undefined,
-    idx: number,
-  ): boolean {
-    if (!types) return true;
-    const t = idx < types.length ? types[idx] : types[types.length - 1];
-    if (t === undefined || t === "" || t === "...") return true;
-    if (t.includes("*") || t.includes("[")) return true;
-    return false;
-  }
-
-  /**
-   * Whether a string address consumed at this parameter should render as a
-   * string literal. Char pointers (`const char *`, `char *`, `wchar_t *`) and
-   * unknown/varargs slots do; a non-char pointer (`void *`, `int *`, …) wants
-   * the pointer itself, so `free("foo")` becomes `free(str.foo)`.
-   */
-  private paramWantsStringLiteral(
-    types: (string | undefined)[] | undefined,
-    idx: number,
-  ): boolean {
-    if (!types) return true;
-    const t = idx < types.length ? types[idx] : types[types.length - 1];
-    if (t === undefined || t === "" || t === "...") return true;
-    if (!t.includes("*") && !t.includes("[")) return true;
-    return /\bchar\b/.test(t);
+    const type = types?.[idx];
+    return !type || !this.paramMayBePointer(type) || /\bchar\b/.test(type);
   }
 
   /**
@@ -537,7 +457,7 @@ export class CallArgRecovery {
     const defAddr = insts[defIdx].addr;
     const callAddr = insts[callIdx].addr;
     for (let k = 0; k < defIdx; k++) {
-      const target = (insts[k] as any).jump;
+      const target = insts[k].jump;
       if (
         typeof target === "number" && target > defAddr && target <= callAddr
       ) {
@@ -551,12 +471,10 @@ export class CallArgRecovery {
    * Recover call arguments by scanning backward for register assignments
    */
   recoverRegisterArgs(
-    insts: IRInstruction[],
-    callIdx: number,
-    mapExprFn: (expr: IRExpression, suppressString?: boolean) => ExprNode,
-    mapOperandFn: (op: IROperand, suppressString?: boolean) => ExprNode,
+    scan: ArgumentScan,
     options: RegisterArgRecoveryOptions = {},
   ): Map<string, ExprNode> {
+    const { insts, callIdx, paramTypes } = scan;
     const argRegNames = [
       ...(options.candidateRegisters ?? this.getArgRegisters()),
     ];
@@ -567,7 +485,6 @@ export class CallArgRecovery {
     const limit = 500;
     const found = new Map<string, ExprNode>();
     const selectedByMove: string[] = [];
-    const paramTypes = this.calleeParamTypes(insts[callIdx]);
     // A non-char pointer parameter (`void *`, `int *`, …) wants the pointer,
     // not the decoded string, so a folded string address renders as `str.foo`.
     const suppressStringFor = (rname: string): boolean =>
@@ -591,9 +508,9 @@ export class CallArgRecovery {
         // The conditional move is this register's last definition; an
         // older plain definition behind it is only one arm. Leave the slot
         // to the conditional-move recovery.
-        const target = (prev.operands?.[0] as any)?.name;
+        const target = operandName(prev.operands[0]);
         if (
-          typeof target === "string" && argumentIndex(target) >= 0 &&
+          target && argumentIndex(target) >= 0 &&
           this.getFoundRegister(found, target) === undefined
         ) {
           selectedByMove.push(target);
@@ -618,7 +535,7 @@ export class CallArgRecovery {
               // (compiler merged the call of several branch arms), so the
               // value is path-dependent: keep the register reference and
               // let the per-path assignments carry the values.
-              found.set(rname, mapOperandFn(dst.register));
+              found.set(rname, scan.mapOperand(dst.register));
             } else if (
               // Special-case x86-64 'lea rdi, str.X'. A rip-relative lea
               // already lifted to the absolute address; the raw operand
@@ -634,8 +551,8 @@ export class CallArgRecovery {
               found.set(
                 rname,
                 stack
-                  ? mapExprFn(src, suppressString)
-                  : mapOperandFn(address, suppressString),
+                  ? scan.mapExpr(src, suppressString)
+                  : scan.mapOperand(address, suppressString),
               );
             } else if (this.readsRedefinedBefore(src, insts, j, callIdx)) {
               // The definition reads a register rewritten before the call
@@ -643,9 +560,9 @@ export class CallArgRecovery {
               // here it would read the NEW value. Keep the register; the
               // assignment statement carries the value at its own program
               // point and temporary folding substitutes it.
-              found.set(rname, mapOperandFn(dst.register));
+              found.set(rname, scan.mapOperand(dst.register));
             } else {
-              found.set(rname, mapExprFn(src, suppressString));
+              found.set(rname, scan.mapExpr(src, suppressString));
             }
             if (this.haveAtLeastNArgs(found, recoveryOrder, minimumArgs)) {
               break scan;
@@ -656,22 +573,18 @@ export class CallArgRecovery {
 
       // Handle operands-based assignments
       if (
-        (!prev.expr || !(prev.expr instanceof AssignExpression)) &&
-        prev.operands &&
-        prev.operands.length >= 2 &&
-        prev.opcode === IROpcode.Assign
+        prev.opcode === IROpcode.Assign &&
+        !(prev.expr instanceof AssignExpression) &&
+        prev.operands.length >= 2
       ) {
-        const dstOp = prev.operands[0];
-        const srcOp = prev.operands[1];
+        const name = operandName(prev.operands[0]);
         if (
-          dstOp &&
-          (dstOp as any).name &&
-          argumentIndex((dstOp as any).name) >= 0 &&
-          this.getFoundRegister(found, (dstOp as any).name) === undefined
+          name && argumentIndex(name) >= 0 &&
+          this.getFoundRegister(found, name) === undefined
         ) {
           found.set(
-            (dstOp as any).name,
-            mapOperandFn(srcOp, suppressStringFor((dstOp as any).name)),
+            name,
+            scan.mapOperand(prev.operands[1], suppressStringFor(name)),
           );
           if (this.haveAtLeastNArgs(found, recoveryOrder, minimumArgs)) break;
         }

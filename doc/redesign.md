@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LIFT-1d.2. Share one prototype lookup across argument
-recovery. Keep the target address when trying another name and check
-that a missing signature still allows register and stack recovery.
+**Next up** — RECOVER-1a. Share the evidence for a tested result passed
+in the same register. Cover direct zero tests before following copies or
+conditions that use flags.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -447,10 +447,10 @@ Report production line changes separately from tests and documentation.
     instruction. Check direct, copied and shared results, including a
     producer already handled by a source statement on a later pass.
     Remove duplicate stub resolution and type the remaining call inputs.
-  - [ ] **LIFT-1d** Follow one typed signature through argument recovery.
+  - [x] **LIFT-1d** Follow one typed signature through argument recovery.
     - [x] **LIFT-1d.1** Type the producer and its cache. Check address-only
       and forwarded targets, malformed arguments and both return spellings.
-    - [ ] **LIFT-1d.2** Share parameter types and arity across register,
+    - [x] **LIFT-1d.2** Share parameter types and arity across register,
       stack and snapshot recovery, including a failed lookup. Preserve
       the address on a display-name fallback. Check variadic tails.
 - [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
@@ -490,6 +490,11 @@ Report production line changes separately from tests and documentation.
 - [ ] **RECOVER-1** Generalize `CheckedCallResult` and the pointer forwarding
   path in `CallSiteAnalyzer`. Compare normalized facts for ARM64, x86-64 and
   RISC-V. Test incompatible widths, wrong edges and intervening writes (§4).
+  - [ ] **RECOVER-1a** Decode direct register zero tests in the instruction
+    adapter. Verify result and argument storage in both recovery paths.
+  - [ ] **RECOVER-1b** Cover a separate flag producer and the copy from
+    result to argument storage in the x86-64 example. Reject unrelated
+    flag writes and partial copies.
 - [ ] **RECOVER-2** Recognize allocation wrappers by verified allocator calls
   and argument forwarding. Move body recognition out of `Radare2Client` (§§1–2).
 - [ ] **RECOVER-3** Recover balanced temporary stack storage in
@@ -1878,3 +1883,29 @@ uses of `any` in production and nine in tests. All 51 focused files,
 250 unit files, runtime checks, 60 round trips (336 executions), 233
 integration specs and 11 native parity checks passed. All 83 sampled
 outputs matched `32ebdb5`, including `/bin/ls`.
+
+### LIFT-1d.2 · Look up parameters once per recovery
+
+[CallArgRecovery](../src/structurer/CallArgRecovery.ts) used to ask
+separately for zero arguments, fixed arity and parameter types. It also
+dropped the address on a second lookup by display name. The new
+[call-site tests](../test/callsite-analyzer-test.ts) caught that loss
+and count lookups on hits, misses and a later analysis with new metadata.
+
+Keep the fixed parameters in order, including slots of unknown type.
+Stop at the first variadic marker. The length gives the fixed arity, and
+an extra argument can no longer inherit the previous pointer type. An
+empty list without a return type leaves recovery open. Pass the same
+inputs to the register, push and store scans and reuse the types in the
+snapshot. A local value is enough, with no new cache to invalidate.
+
+This removed 112 net production lines and added 136 test lines. All 15
+explicit uses of `any` in argument recovery and 15 in the affected tests
+are gone. Across both LIFT-1d stages the counts fell from 529 to 497 in
+`src/` and from 635 to 611 in `test/*-test.ts`. All 16 changed TypeScript
+files passed formatting and type checks with no new lint diagnostics.
+
+The workspace and isolated builds matched. All 51 focused files, 250
+unit files, runtime checks, 60 round trips (336 executions), 233 integration
+specs and 11 native parity checks passed. All 83 sampled outputs matched
+`32ebdb5`, including `/bin/ls`.

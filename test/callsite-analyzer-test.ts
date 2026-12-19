@@ -26,6 +26,7 @@ import {
   ConstantExpression,
   IRBasicBlock,
   IRConstant,
+  type IRExpression,
   IRFunction,
   IRInstruction,
   IRMemoryRef,
@@ -36,11 +37,21 @@ import {
 } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
+import { MetadataContext } from "../src/r2/MetadataContext.ts";
+import { Radare2Client } from "../src/r2/Radare2Client.ts";
+import type {
+  AnalyzedSignature,
+  Radare2Interface,
+} from "../src/r2/RadareInterface.ts";
 import { CRecompilePass } from "../src/analysis/CRecompilePass.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
+
+import { Logger } from "../src/utils/Logger.ts";
+
+Logger.setLevel("error");
 
 function assert(name: string, ok: boolean): void {
   if (!ok) {
@@ -121,14 +132,20 @@ const arm64R2 = {
   }),
 };
 
+function client(facts: Partial<Radare2Interface>): Radare2Interface {
+  const context = new MetadataContext({ cmd: () => "[]", fload: () => "" });
+  return Object.assign(new Radare2Client(context), facts);
+}
+
 function analyzer(
   insts: IRInstruction[],
   snapshots?: Map<number, CallSiteSnapshot>,
-  r2: any = arm64R2,
+  facts: Partial<Radare2Interface> = arm64R2,
   instructionBlocks?: ReadonlyMap<number, number>,
   currentFunctionParams?: CallSiteAnalyzerContext["currentFunctionParams"],
   localVarMap = new StackSlotNameMap(),
 ) {
+  const r2 = client(facts);
   const callArgRecovery = new CallArgRecovery(r2);
   const exprMapper = new ExprMapper({
     r2,
@@ -149,12 +166,16 @@ function analyzer(
 }
 
 {
-  const recovery = new CallArgRecovery(arm64R2 as any);
+  const recovery = new CallArgRecovery(client(arm64R2));
   const types = ["void *", "const void *", "size_t"];
   const copy = call(0x1004, "sym.imp._memcpy");
   assert(
     "void pointers retain their symbols by default",
     !recovery.wantsStringLiteral(types, 1, copy),
+  );
+  assert(
+    "an extra argument does not inherit the previous pointer type",
+    recovery.wantsStringLiteral(["void *"], 1, copy),
   );
   const other = call(0x1008, "my_memcpy");
   const block = new IRBasicBlock(copy.addr);
@@ -181,7 +202,7 @@ function analyzer(
 }
 
 {
-  const recovery = new CallArgRecovery(arm64R2 as any);
+  const recovery = new CallArgRecovery(client(arm64R2));
   const reg = new RegisterExpression(new IRRegister("w0", 32));
   const decrement = new IRInstruction(
     0x1000,
@@ -193,12 +214,12 @@ function analyzer(
       new BinaryOpExpression(BinaryOperator.Sub, reg, numberConst(1)),
     ),
   );
-  const args = recovery.recoverRegisterArgs(
-    [decrement, call(0x1004, "fib")],
-    1,
-    () => new VarRefExpr([0, 0], "inlined"),
-    (op) => new VarRefExpr([0, 0], op.toString()),
-  );
+  const args = recovery.recoverRegisterArgs({
+    insts: [decrement, call(0x1004, "fib")],
+    callIdx: 1,
+    mapExpr: () => new VarRefExpr([0, 0], "inlined"),
+    mapOperand: (op) => new VarRefExpr([0, 0], op.toString()),
+  });
   const arg = recovery.buildArgList(args)[0];
   assert(
     "the argument of a recursive call does not repeat an in-place decrement",
@@ -312,7 +333,9 @@ function analyzer(
   );
   assert(
     "Darwin user varargs use stack slots and reject stale argument registers",
-    recovered.args.map((arg: any) => arg.value).join(",") === "1,7",
+    recovered.args.map((arg) => arg instanceof ConstExpr && arg.value).join(
+      ",",
+    ) === "1,7",
   );
   const copy = new IRRegister("x8", 64);
   const copySp = new IRInstruction(
@@ -364,7 +387,9 @@ function analyzer(
   ).recoverCallArgs(invoke);
   assert(
     "adjacent variadic words through the stack pointer and a copy survive",
-    adjacent.args.map((arg: any) => arg.value).join(",") === "1,7,42",
+    adjacent.args.map((arg) => arg instanceof ConstExpr && arg.value).join(
+      ",",
+    ) === "1,7,42",
   );
   const partial = throughCopy(4, 32);
   const overwritten = analyzer(
@@ -398,7 +423,7 @@ function analyzer(
   );
   assert(
     "other ARM64 ABIs retain register varargs",
-    registers.args.some((arg: any) => arg.value === 99),
+    registers.args.some((arg) => arg instanceof ConstExpr && arg.value === 99),
   );
   invoke.callSummary.variadicOnStack = true;
   const bounded = analyzer(
@@ -409,7 +434,7 @@ function analyzer(
   ).recoverCallArgs(invoke);
   assert(
     "vararg spills cannot cross a basic-block boundary",
-    !bounded.args.some((arg: any) => arg.value === 7),
+    !bounded.args.some((arg) => arg instanceof ConstExpr && arg.value === 7),
   );
 }
 
@@ -442,8 +467,9 @@ function analyzer(
   }).recoverCallArgs(invoke);
   assert(
     "Objective-C dispatch ellipsis keeps selector arguments in registers",
-    recovered.args.length === 4 && (recovered.args[2] as any).value === 7 &&
-      (recovered.args[3] as any).value === 8,
+    recovered.args.length === 4 && recovered.args[2] instanceof ConstExpr &&
+      recovered.args[2].value === 7 &&
+      recovered.args[3] instanceof ConstExpr && recovered.args[3].value === 8,
   );
 }
 
@@ -726,10 +752,88 @@ for (const cached of [false, true]) {
   );
 }
 
+{
+  const invoke = call(0x2004, "fallback");
+  invoke.callTarget = "primary";
+  invoke.callTargetAddr = 0x3000;
+  invoke.displayOperands = [{ toString: () => "shown" }];
+  const probes: [string, number | undefined][] = [];
+  const site = analyzer(
+    [assignReg(0x2000, "x0", numberConst(77)), invoke],
+    undefined,
+    {
+      ...arm64R2,
+      getCallableSignature(name: string, address?: number) {
+        probes.push([name, address]);
+        return name === "shown" && address === 0x3000
+          ? { ret: "void", args: [] }
+          : null;
+      },
+    },
+  );
+  const fact = site.analyze().get(invoke.addr)!;
+  assert(
+    "display-name fallback keeps the resolved address and accepts ret",
+    fact.provenance.includes("signature") && !fact.args.length &&
+      probes.length === 2 && probes[0][0] === "primary" &&
+      probes[1][0] === "shown" && probes.every(([, addr]) => addr === 0x3000),
+  );
+}
+
+{
+  const invoke = call(0x2004, "callee");
+  invoke.callTarget = "callee";
+  const value = numberConst(77);
+  const snapshots = new Map([[invoke.addr, {
+    regs: new Map([["x0", value]]),
+    mem: new Map(),
+  }]]);
+  let probes = 0;
+  let signature: AnalyzedSignature | null = null;
+  const site = analyzer([assignReg(0x2000, "x0", value), invoke], snapshots, {
+    ...arm64R2,
+    getCallableSignature() {
+      probes++;
+      return signature;
+    },
+  });
+  for (signature of [null, { args: [] }, { args: [{ type: "int" }] }]) {
+    probes = 0;
+    const [arg] = site.analyze().get(invoke.addr)!.args;
+    assert(
+      "scan and snapshot share one lookup, including missing and incomplete prototypes",
+      probes === 1 && arg instanceof ConstExpr && arg.value === 77,
+    );
+  }
+  signature = { return: "void", args: [] };
+  probes = 0;
+  assert(
+    "a later analysis reads the updated prototype",
+    !site.analyze().get(invoke.addr)!.args.length && probes === 1,
+  );
+}
+
+for (const operands of [[], [new IRConstant(12, 64)]]) {
+  const invoke = new IRInstruction(0x2004, 0x2008, IROpcode.Call, operands);
+  invoke.callTargetAddr = 0x3000;
+  const fact = analyzer(
+    [assignReg(0x2000, "x0", numberConst(77)), invoke],
+    undefined,
+    {
+      ...arm64R2,
+      getCallableSignature: (name, addr) =>
+        !name && addr === 0x3000 ? { return: "void", args: [] } : null,
+    },
+  ).analyze().get(invoke.addr)!;
+  assert(
+    "address-only calls use the resolved address even with a displayed offset",
+    !fact.args.length && fact.provenance.includes("signature"),
+  );
+}
+
 const indirectObjCR2 = {
   ...arm64R2,
-  getNameAt: (addr: number) =>
-    addr === 0x4008 ? "reloc.objc_msgSend" : undefined,
+  getNameAt: (addr: number) => addr === 0x4008 ? "reloc.objc_msgSend" : null,
   getObjCSelectorAt: (addr: number) =>
     addr === 0x8098 ? "combine:with:" : undefined,
 };
@@ -1023,7 +1127,7 @@ const i386R2 = {
       { name: "eip", size: 32 },
     ],
   }),
-  getNameAt: (addr: number) => addr === 0x8048668 ? "str.percent_d" : undefined,
+  getNameAt: (addr: number) => addr === 0x8048668 ? "str.percent_d" : null,
   getStringAt: (addr: number) => addr === 0x8048668 ? { string: "%d" } : null,
 };
 
@@ -1043,7 +1147,11 @@ const lea = (addr: number, offset: number): IRInstruction =>
     undefined,
     "lea",
   );
-const stackStore = (addr: number, offset: number, value: any): IRInstruction =>
+const stackStore = (
+  addr: number,
+  offset: number,
+  value: IRExpression,
+): IRInstruction =>
   new IRInstruction(
     addr,
     addr + 4,
@@ -1073,7 +1181,14 @@ for (const [base, index] of [["esp", "ecx"], ["top", "cursor"]]) {
     })),
   };
   const arch = ArchModel.fromRegisterProfile(profile);
-  const r2 = { getRegisterProfile: () => profile };
+  let probes = 0;
+  const r2 = {
+    getRegisterProfile: () => profile,
+    getCallableSignature() {
+      probes++;
+      return null;
+    },
+  };
   const sp = new IRRegister(base, 32);
   const fixed = new IRMemoryRef(sp, 0, undefined, 1, 32);
   const indexed = new IRMemoryRef(sp, 0, new IRRegister(index, 32), 4, 32);
@@ -1110,7 +1225,9 @@ for (const [base, index] of [["esp", "ecx"], ["top", "cursor"]]) {
         : !slot,
     );
     for (const facts of [undefined, snapshots]) {
+      probes = 0;
       const fact = analyzer(insts, facts, r2).analyze().get(invoke.addr)!;
+      assert("stack recovery shares the failed signature lookup", probes === 1);
       assert(
         "only the fixed argument setup is consumed",
         fact.args.length === Number(hasArg) &&
@@ -1118,7 +1235,7 @@ for (const [base, index] of [["esp", "ecx"], ["top", "cursor"]]) {
       );
     }
     const code = new CCodeGenerator().generateFunction(
-      new Structurer(r2 as any).structure(fn, snapshots),
+      new Structurer(client(r2)).structure(fn, snapshots),
     );
     assert(
       "recover the call through " + base,
@@ -1176,14 +1293,16 @@ for (const [base, index] of [["esp", "ecx"], ["top", "cursor"]]) {
     for (const inst of insts) fn.addInstruction(inst, fn.addr);
     const snapshots = new ReachingDefsPass(arch).analyze(fn);
     for (const facts of [undefined, snapshots]) {
+      probes = 0;
       const fact = analyzer(insts, facts, r2).analyze().get(invoke.addr)!;
+      assert("stack recovery shares the failed signature lookup", probes === 1);
       assert(
         "a partial overwrite cannot supply or consume a full argument",
         !fact.args.length && !fact.consumedAddrs?.length,
       );
     }
     const code = new CCodeGenerator().generateFunction(
-      new Structurer(r2 as any).structure(fn, snapshots),
+      new Structurer(client(r2)).structure(fn, snapshots),
     );
     assert(
       "keep both writes to the partial argument through " + base,
@@ -1229,20 +1348,21 @@ const cdeclInsts = [
 const cdeclLocals = new StackSlotNameMap();
 cdeclLocals.setMemoryRef(new IRMemoryRef(ebp, -4, undefined, 1, 4), "value");
 cdeclLocals.setMemoryRef(new IRMemoryRef(ebp, -13, undefined, 1, 1), "digit");
-const cdeclRecovery = new CallArgRecovery(i386R2 as any);
+const cdeclClient = client(i386R2);
+const cdeclRecovery = new CallArgRecovery(cdeclClient);
 const cdeclMapper = new ExprMapper({
-  r2: i386R2 as any,
+  r2: cdeclClient,
   currentInsts: cdeclInsts,
   localVarMap: cdeclLocals,
   getArgRegisters: () => cdeclRecovery.getArgRegisters(),
   arch: cdeclRecovery.archModel(),
 });
-const cdecl = cdeclRecovery.recoverStackStoreArgs(
-  cdeclInsts,
-  cdeclInsts.length - 1,
-  (expr) => cdeclMapper.mapExpr(expr),
-  (operand) => cdeclMapper.mapOperand(operand),
-);
+const cdecl = cdeclRecovery.recoverStackStoreArgs({
+  insts: cdeclInsts,
+  callIdx: cdeclInsts.length - 1,
+  mapExpr: (expr) => cdeclMapper.mapExpr(expr),
+  mapOperand: (operand) => cdeclMapper.mapOperand(operand),
+});
 assert(
   "cdecl stack recovery keeps three contiguous args",
   cdecl.args.length === 3,

@@ -1,6 +1,7 @@
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import { pruneNonReturningCalls } from "../src/analysis/FunctionSummary.ts";
 import { IRFunction, IRInstruction, IROpcode } from "../src/ir/IR.ts";
+import type { SignatureArgument } from "../src/r2/RadareInterface.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
@@ -20,6 +21,13 @@ const client = new Radare2Client(
       if (command.startsWith("afij @")) {
         return JSON.stringify([{ name: "stop", addr: 0x2000, size: 8, attrs }]);
       }
+      if (command === "afcfj log") {
+        return JSON.stringify([{
+          return: "int",
+          args: [{ type: "int" }, tail],
+        }]);
+      }
+      if (command === "afcfj empty") return '[{"return":"int","args":[]}]';
       if (command === "ij") {
         return JSON.stringify({ bin: { arch: "arm", bits: 64, os } });
       }
@@ -115,16 +123,23 @@ assert(
 const call = new IRInstruction(0, 1, IROpcode.Call);
 call.callTarget = "log";
 call.callSummary = summary;
-const recovery = new CallArgRecovery(
-  {
-    getCallableSignature: () => ({
-      return: "int",
-      args: [{ name: "first", type: "int" }, { name: "...", type: "" }],
-    }),
-  } as any,
-);
+const recovery = new CallArgRecovery(client);
+let tail: SignatureArgument;
+for (
+  tail of [{ name: "...", type: "" }, { type: "..." }, {
+    type: { name: "..." },
+  }]
+) {
+  client.invalidateMetadata();
+  const params = recovery.callParameters(call);
+  assert(
+    "variadic markers leave one fixed argument and an untyped tail",
+    params?.types.length === 1 && params.types[0] === "int" &&
+      !params.takesNoArguments,
+  );
+}
+call.callTarget = "empty";
 assert(
-  "variadic name sentinel defines fixed arity and cannot mean zero args",
-  recovery.calleeFixedArity(call) === 1 &&
-    !recovery.calleeTakesNoArguments(call),
+  "a variadic summary overrides an empty parameter list",
+  recovery.callParameters(call)?.takesNoArguments === false,
 );

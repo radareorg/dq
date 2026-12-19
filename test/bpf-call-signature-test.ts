@@ -87,5 +87,6 @@ const call = new IRInstruction(0x2000, 0x2008, IROpcode.Call, [
 call.callTarget = "sym.run";
 assert(
   "argument recovery prefers the resolved call target over a displayed offset",
-  recovery.calleeFixedArity(call) === 1 && probed[0] === "afcfj sym.run",
+  recovery.callParameters(call)?.types.length === 1 &&
+    probed[0] === "afcfj sym.run",
 );

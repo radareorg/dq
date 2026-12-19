@@ -52,7 +52,10 @@ import {
   type CallSiteFact,
   type CallSiteProvenance,
 } from "../structurer/CallSiteFact.ts";
-import { CallArgRecovery } from "../structurer/CallArgRecovery.ts";
+import {
+  type ArgumentScan,
+  CallArgRecovery,
+} from "../structurer/CallArgRecovery.ts";
 import { recoverSelect } from "../structurer/ControlFlowSynthesizer.ts";
 import { ExprMapper } from "../structurer/ExprMapper.ts";
 import {
@@ -632,22 +635,22 @@ export class CallSiteAnalyzer {
       const counted = this.recoverCountedVarargs(callInst, idx);
       if (counted) return counted;
     }
-    if (
-      !messageInfo && this.ctx.callArgRecovery.calleeTakesNoArguments(callInst)
-    ) {
+    const params = this.ctx.callArgRecovery.callParameters(callInst);
+    if (!messageInfo && params?.takesNoArguments) {
       return { args: [], confidence: "high", provenance: ["signature"] };
     }
 
     const dartArgs = this.recoverDartStackArgs(idx);
     if (dartArgs) return dartArgs;
 
+    const inputs = [callInst, idx, argRegNames, params?.types] as const;
     if (callInst.objcDispatch) {
-      const scanned = this.recoverScannedArgs(callInst, idx, argRegNames);
+      const scanned = this.recoverScannedArgs(...inputs);
       if (
         callInst.objcDispatch.superSetup &&
         !callInst.objcDispatch.floatConstants.size
       ) {
-        const snapshot = this.recoverSnapshotArgs(callInst, idx, argRegNames);
+        const snapshot = this.recoverSnapshotArgs(...inputs);
         if (snapshot.args.length === argRegNames.length) {
           snapshot.args[1] = new ConstExpr(
             [callInst.addr, callInst.endAddr],
@@ -658,8 +661,8 @@ export class CallSiteAnalyzer {
       }
       return scanned;
     }
-    const snapshotArgs = this.recoverSnapshotArgs(callInst, idx, argRegNames);
-    const scannedArgs = this.recoverScannedArgs(callInst, idx, argRegNames);
+    const snapshotArgs = this.recoverSnapshotArgs(...inputs);
+    const scannedArgs = this.recoverScannedArgs(...inputs);
     // On SysV the format can be a constant in the snapshot while the
     // following argument is a previous call result only the scan resolved.
     if (
@@ -679,11 +682,10 @@ export class CallSiteAnalyzer {
       this.ctx.sourceLanguage === "c" &&
       recovered.args.some((a) => a instanceof BinaryExpr)
     ) {
-      const types = this.ctx.callArgRecovery.callableParamTypes(callInst);
       recovered.args.forEach((arg, i) => {
         if (
           arg instanceof BinaryExpr && argRegNames[i] &&
-          types?.[i]?.endsWith("*")
+          params?.types[i]?.endsWith("*")
         ) {
           recovered.args[i] = this.stackArgument(idx, argRegNames[i], true) ??
             arg;
@@ -703,7 +705,7 @@ export class CallSiteAnalyzer {
     // objc_msgSend's C ellipsis describes arbitrary method signatures, not
     // Darwin C varargs: selector arguments still occupy ordinary ABI slots.
     if (callInst.callSummary?.variadicOnStack && !messageInfo) {
-      const fixed = this.ctx.callArgRecovery.calleeFixedArity(callInst);
+      const fixed = params?.types.length;
       if (fixed !== undefined && recovered.args.length >= fixed) {
         const spills = this.collectVarargSpills(idx);
         recovered.args = [
@@ -1008,39 +1010,25 @@ export class CallSiteAnalyzer {
     callInst: IRInstruction,
     callIdx: number,
     argRegNames: string[],
+    paramTypes?: (string | undefined)[],
   ): RecoveredArgs {
     const provenance: CallSiteProvenance[] = [];
-
-    if (this.ctx.callArgRecovery.usesStackArguments(callInst)) {
-      const stackArgs = this.ctx.callArgRecovery.recoverStackStoreArgs(
-        this.ctx.currentInsts,
-        callIdx,
-        (expr: IRExpression, suppress?: boolean) =>
-          this.mapArgExpr(expr, suppress),
-        (op: IROperand, suppress?: boolean) => this.mapArgOperand(op, suppress),
-      );
-      if (stackArgs.args.length > 0) {
+    const recovery = this.ctx.callArgRecovery;
+    const scan: ArgumentScan = {
+      insts: this.ctx.currentInsts,
+      callIdx,
+      paramTypes,
+      mapExpr: (expr, suppress) => this.mapArgExpr(expr, suppress),
+      mapOperand: (op, suppress) => this.mapArgOperand(op, suppress),
+    };
+    if (recovery.usesStackArguments(callInst)) {
+      let stack = recovery.recoverStackStoreArgs(scan);
+      if (!stack.args.length) stack = recovery.recoverPushedArgs(scan);
+      if (stack.args.length) {
         return {
-          args: stackArgs.args,
+          ...stack,
           confidence: "medium",
           provenance: ["scan-fallback", "stack-stores"],
-          consumedAddrs: stackArgs.consumedAddrs,
-        };
-      }
-      // MSVC i386 passes arguments with `push` instead of `mov [esp+off]`.
-      const pushedArgs = this.ctx.callArgRecovery.recoverPushedArgs(
-        this.ctx.currentInsts,
-        callIdx,
-        (expr: IRExpression, suppress?: boolean) =>
-          this.mapArgExpr(expr, suppress),
-        (op: IROperand, suppress?: boolean) => this.mapArgOperand(op, suppress),
-      );
-      if (pushedArgs.args.length > 0) {
-        return {
-          args: pushedArgs.args,
-          confidence: "medium",
-          provenance: ["scan-fallback", "stack-stores"],
-          consumedAddrs: pushedArgs.consumedAddrs,
         };
       }
     }
@@ -1061,26 +1049,19 @@ export class CallSiteAnalyzer {
       : jni
       ? jni.argumentCount
       : 2;
-    let found = this.ctx.callArgRecovery.recoverRegisterArgs(
-      this.ctx.currentInsts,
-      callIdx,
-      (expr: IRExpression, suppress?: boolean) =>
-        this.mapArgExpr(expr, suppress),
-      (op: IROperand, suppress?: boolean) => this.mapArgOperand(op, suppress),
-      {
-        candidateRegisters: argRegNames,
-        minimumArgs: probeArgs,
-        stopAtCall: !!callInst.callStorage || isObjCMessage ||
-          coreFoundation !== undefined || !!jni,
-        requiredRegisters: isObjCMessage
-          ? argRegNames
-          : coreFoundation
-          ? argRegNames.slice(0, coreFoundation.argumentCount)
-          : jni
-          ? argRegNames.slice(0, jni.argumentCount)
-          : undefined,
-      },
-    );
+    let found = recovery.recoverRegisterArgs(scan, {
+      candidateRegisters: argRegNames,
+      minimumArgs: probeArgs,
+      stopAtCall: !!callInst.callStorage || isObjCMessage ||
+        coreFoundation !== undefined || !!jni,
+      requiredRegisters: isObjCMessage
+        ? argRegNames
+        : coreFoundation
+        ? argRegNames.slice(0, coreFoundation.argumentCount)
+        : jni
+        ? argRegNames.slice(0, jni.argumentCount)
+        : undefined,
+    });
     // A callee with a known arity reads argument registers the function
     // never touched as its own parameters (`call add_one` right at entry
     // passes argc through rdi).
@@ -1102,18 +1083,18 @@ export class CallSiteAnalyzer {
       }
     }
     const arity = dispatch ? probeArgs : jni?.argumentCount ??
-      this.ctx.callArgRecovery.calleeFixedArity(callInst);
+      paramTypes?.length;
     // An unknown indirect call can leave A0 untouched while explicitly
     // preparing A1. Fill that leading gap from a proved entry parameter,
     // keeping the existing two-slot scan bound rather than interpreting
     // unrelated arithmetic in later argument registers as extra arguments.
     const indirectEntryArity = !arity && probeArgs === 2 &&
-        this.ctx.callArgRecovery.archModel().isRegister(target) &&
+        recovery.archModel().isRegister(target) &&
         [...found.keys()].some((name) =>
-          this.ctx.callArgRecovery.sameRegister(name, argRegNames[1])
+          recovery.sameRegister(name, argRegNames[1])
         ) &&
         ![...found.keys()].some((name) =>
-          this.ctx.callArgRecovery.sameRegister(name, argRegNames[0])
+          recovery.sameRegister(name, argRegNames[0])
         ) && this.isStraightLineEntryPrefix(callIdx)
       ? probeArgs
       : undefined;
@@ -1147,14 +1128,12 @@ export class CallSiteAnalyzer {
       this.ctx.sourceLanguage === "c" && arity && arity > 1 &&
       arity <= argRegNames.length && argRegNames[0] === "x0" &&
       !callInst.callSummary?.variadic && !found.has("x0") && !found.has("w0") &&
-      this.ctx.callArgRecovery.callableParamTypes(callInst)?.[0]?.endsWith(
-        "*",
-      ) &&
+      paramTypes?.[0]?.endsWith("*") &&
       this.firstPointerReachesCall(callInst, argRegNames.slice(0, arity))
     ) {
       found.set("x0", new VarRefExpr([callInst.addr, callInst.endAddr], "x0"));
     }
-    let args = this.ctx.callArgRecovery.buildArgList(
+    let args = recovery.buildArgList(
       found,
       indirectEntryArity
         ? argRegNames.slice(0, indirectEntryArity)
@@ -1169,19 +1148,12 @@ export class CallSiteAnalyzer {
       message && !dispatch && !messageInfo?.embeddedSelector &&
       message.requiredCallArgs > args.length
     ) {
-      found = this.ctx.callArgRecovery.recoverRegisterArgs(
-        this.ctx.currentInsts,
-        callIdx,
-        (expr: IRExpression, suppress?: boolean) =>
-          this.mapArgExpr(expr, suppress),
-        (op: IROperand, suppress?: boolean) => this.mapArgOperand(op, suppress),
-        {
-          candidateRegisters: argRegNames,
-          minimumArgs: message.requiredCallArgs,
-          stopAtCall: true,
-          requiredRegisters: argRegNames.slice(0, message.requiredCallArgs),
-        },
-      );
+      found = recovery.recoverRegisterArgs(scan, {
+        candidateRegisters: argRegNames,
+        minimumArgs: message.requiredCallArgs,
+        stopAtCall: true,
+        requiredRegisters: argRegNames.slice(0, message.requiredCallArgs),
+      });
       this.recoverCallResultArgument(
         found,
         callIdx,
@@ -1190,7 +1162,7 @@ export class CallSiteAnalyzer {
         consumedAddrs,
       );
       this.recoverConditionalArg(found, callIdx, argRegNames, provenance);
-      args = this.ctx.callArgRecovery.buildArgList(found, argRegNames);
+      args = recovery.buildArgList(found, argRegNames);
     }
     // ABIs whose argument registers never alias the return register (win64:
     // rcx/rdx/r8/r9 vs rax) surface a preceding call's result as a bare
@@ -1662,6 +1634,7 @@ export class CallSiteAnalyzer {
     callInst: IRInstruction,
     callIdx: number,
     argRegNames: string[],
+    paramTypes?: (string | undefined)[],
   ): RecoveredArgs {
     const snapshot = this.ctx.argSnapshots?.get(callInst.addr);
     if (!snapshot) return this.emptyRecovery();
@@ -1672,7 +1645,7 @@ export class CallSiteAnalyzer {
         snapshot,
         argRegNames,
         callIdx,
-        this.ctx.callArgRecovery.callableParamTypes(callInst),
+        paramTypes,
       );
     this.completePrintfArgs(callInst, callIdx, recovered);
 

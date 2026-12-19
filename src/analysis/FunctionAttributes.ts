@@ -44,6 +44,8 @@ export const NO_FUNCTION_ATTRIBUTES = functionAttributes();
 export function isVariadicParameter(
   arg: { name?: string; type?: unknown },
 ): boolean {
-  return arg.name === "..." || arg.type === "..." ||
-    (arg.type as { name?: string } | undefined)?.name === "...";
+  const { name, type } = arg;
+  return name === "..." || type === "..." ||
+    (typeof type === "object" && type !== null && "name" in type &&
+      type.name === "...");
 }
