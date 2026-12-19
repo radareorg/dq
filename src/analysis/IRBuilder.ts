@@ -7,7 +7,7 @@ import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
 import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
-import { simtBranchCondition } from "../semantics/Simt.ts";
+import { liftSimtMove, simtBranchCondition } from "../semantics/Simt.ts";
 import { opaquePacket } from "./InstructionPacket.ts";
 import { inputRegisterPrefix, registerInputs } from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
@@ -1018,6 +1018,10 @@ export class IRBuilder {
             : transfer;
           // A failed ESIL lift may still have effects before the transfer.
           if (opaque) inst.exprs = [opaque, inst.expr];
+        }
+
+        if (inst.opex?.simt && !inst.expr && !insInfo.esil?.trim()) {
+          liftSimtMove(insInfo, this.arch, inst);
         }
 
         // A decoded native operation with no semantics must not allow old

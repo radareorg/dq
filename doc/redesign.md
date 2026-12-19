@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — SIMT-2. Start with one predicated register write. Show that
-the inactive path retains the old value before extending this to memory.
+**Next up** — SIMT-2b. Preserve the execution predicate around an
+unsupported memory effect. Never access memory on the inactive path.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -463,6 +463,12 @@ Report production line changes separately from tests and documentation.
   lanes 0 and 2, or only lane 1 under inversion. Lane 3 stays inactive.
   Cover exited threads, address spaces and cross-thread operations before
   modeling barriers, votes or shuffles.
+  - [x] **SIMT-2a** Lift a full-width SM110 immediate move. Test both
+    polarities, disabled writes, discarded results and conflicting roles.
+  - [ ] **SIMT-2b** Keep the guard on opaque loads and stores. Preserve
+    the address space and uniform input without inventing a pointer.
+  - [ ] **SIMT-2c** Verify width, address calculation and fault behavior
+    against a trace before emitting concrete memory accesses.
 - [ ] **SIMT-3** Verify guarded direct and register calls, exits and
   synchronization separately. Preserve the active path when a call is skipped.
 - [ ] **LIFT-1** Normalize predicates, calls, register writes and memory effects
@@ -2322,3 +2328,26 @@ enabled and 60 round trips (336 rebuilt program runs) passed. The CFabric
 plugin and parity checks passed. Native and JS output matched for both
 loops, the swap and the return. The 777 lines of `/bin/ls` output matched
 the baseline at `a766320`.
+
+### SIMT-2a · Preserve the old register on a disabled write
+
+The SM110 decoder prints the same immediate move for all predicates and
+supplies no ESIL for it. The [adapter](../src/semantics/Simt.ts) checks
+the full-width form from the ptxas sample in radare2's `test/db/anal/sass`.
+Require the encoded guard to agree with `opex.simt.predicate`. Reuse the
+branch predicate reader and the existing conditional effect with an empty
+false arm. Hide the operand pair from consumers that would assume an
+unconditional assignment. Reject partial writes and other move forms.
+
+At radare2 `29ab71228e`, the PTX profile places both `pc` and `r0` at
+offset zero. A write of 7 to `r0` became a jump to 7. Keep a destination
+that aliases the PC opaque until the profile supplies separate storage.
+The [tests](../test/simt-test.ts) include this conflict.
+
+The JS bundle and CFabric plugin produced identical C for writes of 7
+and then 11 to `r5` under `p0` or `!p0`. A host harness supplied the
+predicate, invoked only participating threads and sampled `r5` at the
+opaque EXIT. All 6,144 lane checks passed across all four-bit active and
+predicate masks at `-O0`, `-O2` and `-O3` with UBSan. This verifies the
+per-thread write. Predicate production, EXIT and warp scheduling remain
+unmodeled.

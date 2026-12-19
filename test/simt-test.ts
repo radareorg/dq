@@ -1,7 +1,9 @@
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import {
+  AssignExpression,
   BinaryOpExpression,
   ConditionalEffectExpression,
+  ConstantExpression,
   instructionHasStateBarrier,
   IROpcode,
   RegisterExpression,
@@ -69,10 +71,10 @@ function lift(
     getFunctionAt: () => ({ addr: op.addr, size: 16, name: "kernel" }),
     getRegisterProfile: () => ({
       alias_info: [{ role_str: "PC", reg: "pc" }],
-      reg_info: ["pc", "r5", "p0", "p1"].map((name, i) => ({
+      reg_info: ["pc", "r5", "p0", "p1", "r0"].map((name, i) => ({
         name,
-        size: i < 2 ? 32 : 1,
-        offset: i * 32,
+        size: name.startsWith("p") && name !== "pc" ? 1 : 32,
+        offset: name === "r0" ? 0 : i * 32,
         type_str: "gpr",
       })),
     }),
@@ -139,3 +141,61 @@ check(
   instructionHasStateBarrier(compare),
   "missing predicate producer semantics block propagation",
 );
+
+// SM110 MOV immediate from the ptxas call sample, with varying guard,
+// destination and value. The printed opcode does not carry the guard.
+function move(predicate: string, bytes: string, stale = false) {
+  return lift(predicate, undefined, {
+    type: "mov",
+    bytes,
+    opcode: "mov r5, 0xdead",
+    jump: undefined,
+    fail: undefined,
+  }, stale);
+}
+const enabled = move("pt", "02780500785634f2000f000000e20f00");
+check(
+  enabled.expr instanceof AssignExpression &&
+    enabled.expr.dst instanceof RegisterExpression &&
+    enabled.expr.dst.register.name === "r5" &&
+    enabled.expr.src instanceof ConstantExpression &&
+    enabled.expr.src.constant.value === 0xf2345678,
+  "full-width immediate is read from the encoding",
+);
+for (const inverted of [false, true]) {
+  const inst = inverted
+    ? move("!p0", "028805000b000000000f000000e20f00")
+    : move("p0", "020805000b000000000f000000e20f00");
+  const effect = inst.expr;
+  if (!(effect instanceof ConditionalEffectExpression)) {
+    throw Error("missing guard");
+  }
+  const test = effect.condition;
+  const input = test instanceof UnaryOpExpression ? test.operand : test;
+  check(
+    input instanceof RegisterExpression && input.register.name === "p0" &&
+      (test instanceof UnaryOpExpression &&
+          test.op === UnaryOperator.LogicalNot) === inverted &&
+      effect.whenTrue.length === 1 &&
+      effect.whenTrue[0] instanceof AssignExpression &&
+      effect.whenFalse.length === 0 && !inst.operands.length,
+    "guarded definition leaves the inactive path untouched, inverted=" +
+      inverted,
+  );
+}
+check(
+  move("!pt", "02f805000b000000000f000000e20f00").opcode === IROpcode.Nop &&
+    move("pt", "0278ff000b000000000f000000e20f00").opcode === IROpcode.Nop,
+  "disabled and discarded writes have no effect",
+);
+for (
+  const bad of [
+    move("p1", "020805000b000000000f000000e20f00"),
+    move("pt", "027805000b0000000001000000e20f00"),
+    move("pt", "027805000b000000000f000000e20f00", true),
+    move("pt", "197905000b000000000f000000e20f00"),
+    move("pt", "027800000b000000000f000000e20f00"),
+  ]
+) {
+  check(instructionHasStateBarrier(bad), "ambiguous move remains opaque");
+}
