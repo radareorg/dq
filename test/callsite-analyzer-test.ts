@@ -37,8 +37,7 @@ import {
 } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
-import { MetadataContext } from "../src/r2/MetadataContext.ts";
-import { Radare2Client } from "../src/r2/Radare2Client.ts";
+import { testClient } from "./harness/client.ts";
 import type {
   AnalyzedSignature,
   Radare2Interface,
@@ -132,11 +131,6 @@ const arm64R2 = {
   }),
 };
 
-function client(facts: Partial<Radare2Interface>): Radare2Interface {
-  const context = new MetadataContext({ cmd: () => "[]", fload: () => "" });
-  return Object.assign(new Radare2Client(context), facts);
-}
-
 function analyzer(
   insts: IRInstruction[],
   snapshots?: Map<number, CallSiteSnapshot>,
@@ -145,7 +139,7 @@ function analyzer(
   currentFunctionParams?: CallSiteAnalyzerContext["currentFunctionParams"],
   localVarMap = new StackSlotNameMap(),
 ) {
-  const r2 = client(facts);
+  const r2 = testClient(facts);
   const callArgRecovery = new CallArgRecovery(r2);
   const exprMapper = new ExprMapper({
     r2,
@@ -166,7 +160,7 @@ function analyzer(
 }
 
 {
-  const recovery = new CallArgRecovery(client(arm64R2));
+  const recovery = new CallArgRecovery(testClient(arm64R2));
   const types = ["void *", "const void *", "size_t"];
   const copy = call(0x1004, "sym.imp._memcpy");
   assert(
@@ -205,7 +199,7 @@ function analyzer(
 }
 
 {
-  const recovery = new CallArgRecovery(client(arm64R2));
+  const recovery = new CallArgRecovery(testClient(arm64R2));
   const reg = new RegisterExpression(new IRRegister("w0", 32));
   const decrement = new IRInstruction(
     0x1000,
@@ -1427,7 +1421,7 @@ for (const [base, index] of [["esp", "ecx"], ["top", "cursor"]]) {
       );
     }
     const code = new CCodeGenerator().generateFunction(
-      new Structurer(client(r2)).structure(fn, snapshots),
+      new Structurer(testClient(r2)).structure(fn, snapshots),
     );
     assert(
       "recover the call through " + base,
@@ -1494,7 +1488,7 @@ for (const [base, index] of [["esp", "ecx"], ["top", "cursor"]]) {
       );
     }
     const code = new CCodeGenerator().generateFunction(
-      new Structurer(client(r2)).structure(fn, snapshots),
+      new Structurer(testClient(r2)).structure(fn, snapshots),
     );
     assert(
       "keep both writes to the partial argument through " + base,
@@ -1540,7 +1534,7 @@ const cdeclInsts = [
 const cdeclLocals = new StackSlotNameMap();
 cdeclLocals.setMemoryRef(new IRMemoryRef(ebp, -4, undefined, 1, 4), "value");
 cdeclLocals.setMemoryRef(new IRMemoryRef(ebp, -13, undefined, 1, 1), "digit");
-const cdeclClient = client(i386R2);
+const cdeclClient = testClient(i386R2);
 const cdeclRecovery = new CallArgRecovery(cdeclClient);
 const cdeclMapper = new ExprMapper({
   r2: cdeclClient,

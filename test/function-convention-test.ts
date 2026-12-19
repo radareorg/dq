@@ -1,3 +1,5 @@
+import { testClient } from "./harness/client.ts";
+import { TypeKind } from "../src/ir/IRTypes.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { decompileFunction, Decompiler } from "../src/engine/Decompiler.ts";
@@ -161,8 +163,10 @@ for (
 // A changing host must not redefine a lifted function halfway through the pipeline.
 {
   let reads = 0, conventions = 0;
-  const client = {
+  const client = testClient({
     isDartSnapshot: () => false,
+    getFixedRegisterValues: () => new Map(),
+    getSyscallNumberRegister: () => undefined,
     getRegisterProfile: () => {
       reads++;
       return {
@@ -216,13 +220,8 @@ for (
         ],
       }],
     }),
-    getComments: () => [],
-    getFunctionVars: () => [],
-    getStrings: () => [],
-    getStructsJson: () => [],
-    getEnumsJson: () => ({}),
-  };
-  const fn = new IRBuilder(client as unknown as Radare2Client)
+  });
+  const fn = new IRBuilder(client)
     .buildIRForFunctionAt(0x1000)!;
 
   const passes = GlobalConfig.getString("passes");
@@ -230,7 +229,7 @@ for (
     GlobalConfig.set("passes", "DCE");
     const result = decompileFunction(
       fn,
-      client as unknown as Radare2Client,
+      client,
       "c",
     );
     const live = result.snapshots.get(0x1010)!.regs;
@@ -260,7 +259,7 @@ for (
     ) => ({ name, size: 64, offset: i * 64 })),
   });
   const structurer = new Structurer(
-    { createArchModel: () => arch } as unknown as Radare2Client,
+    testClient({ createArchModel: () => arch }),
   );
   const caller = arch.forFunction({ args: ["source"], ret: "normal" });
   const outgoing = caller.callStorage(
@@ -326,14 +325,14 @@ for (
   // Direct IR clients may supply the convention only through the host.
   for (const available of [true, false]) {
     let queries = 0;
-    const host = {
+    const host = testClient({
       createArchModel: () => arch,
-      getGoFunctionAt: () => ({ name: "example" }),
+      getGoFunctionAt: (addr) => ({ addr, name: "example" }),
       getCallConventionRegs: () => {
         queries++;
         return available ? { args: ["alternate"] } : null;
       },
-    } as unknown as Radare2Client;
+    });
     const fn = body("normal");
     const type = { name: "int", kind: GoKind.Int, size: 8 };
     fn.goSignature = {
@@ -479,7 +478,12 @@ assert(
 const never = new FunctionNode(
   [0, 1],
   "stop",
-  { returnType: { name: "int" }, parameters: [] } as any,
+  {
+    name: "stop",
+    kind: TypeKind.Function,
+    returnType: { name: "int" },
+    parameters: [],
+  },
   new BlockNode([0, 1]),
 );
 never.attributes = functionAttributes("NS");
@@ -496,7 +500,7 @@ assert(
 );
 
 for (const dynamic of [false, true]) {
-  const caller = new IRBuilder({
+  const caller = new IRBuilder(testClient({
     getRegisterProfile: () => ({
       alias_info: [{ role_str: "A0", reg: "x0" }, {
         role_str: "R0",
@@ -543,12 +547,7 @@ for (const dynamic of [false, true]) {
         }, { addr: 0x1004, size: 4, type: "ret", opcode: "ret", esil: "" }],
       }],
     }),
-    getFunctionVars: () => [],
-    getComments: () => [],
-    getStrings: () => [],
-    getStructsJson: () => [],
-    getEnumsJson: () => ({}),
-  } as any).buildIRForFunctionAt(0x1000)!;
+  })).buildIRForFunctionAt(0x1000)!;
   const call = caller.entryBlock.instructions.find((i) => i.isCall())!;
   assert(
     `callee result storage respects ${

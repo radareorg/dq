@@ -1,3 +1,4 @@
+import type { Radare2Interface } from "../src/r2/RadareInterface.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import {
   AssignExpression,
@@ -68,7 +69,7 @@ for (const typed of [false, true]) {
     ],
     ["fadd d4, d1, d2", "0x3ff8000000000000,0x4000000000000000,F+"],
   ];
-  const r2: any = {
+  const r2: Radare2Interface = {
     getRegisterProfile: () => ({
       alias_info: [{ role_str: "A0", reg: "x0" }, {
         role_str: "SP",
@@ -114,6 +115,10 @@ for (const typed of [false, true]) {
     getFunctionVars: () => [],
     getComments: () => [],
     getStrings: () => [],
+    getFunctionTypesJson: () => [],
+    getFunctionTypesC: () => "",
+    getStructsC: () => "",
+    getEnumsC: () => "",
     getStructsJson: () => [],
     getEnumsJson: () => ({}),
   };

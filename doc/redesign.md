@@ -700,6 +700,9 @@ Report production line changes separately from tests and documentation.
     `Structurer` and 15 in `PrologueEpilogueFilter`. Start with the return
     type of `getFunctionVars` and the stack variable lookup. Keep source
     field recovery and branch liveness covered separately.
+  - [x] **TYPES-1g** Type the ABI-8 test fixtures. Share the empty
+    metadata client where a test needs the concrete decompiler client.
+    Keep partial host behavior visible in IR-only tests.
 - [ ] **AST-1** Define a single clone contract and test which fields can share
   references between original and clone (§8).
 - [ ] **AST-2** Share traversal and serialization field definitions. Verify
@@ -2646,3 +2649,42 @@ the original output and return value in host UBSan builds at all three
 optimization levels. JS and CFabric matched for all eight probe functions
 across the two targets. The build, unit suite, CFabric checks and
 `/bin/ls` comparison passed.
+
+### TYPES-1g · Type the ABI test inputs
+
+Share the existing [test client](../test/harness/client.ts) across
+callsite and convention tests. A real client queries the register
+profile for fixed registers and the syscall number too. Supply those
+two unrelated facts in the one-read fixture. Keep a plain typed host
+when an optional method must be absent. For example, providing
+`getFunctionAt` bypasses the function-list selection path.
+
+The changed tests pass type checking and contain no explicit `any`
+(previously 18). Four double assertions in the convention fixture are
+also gone. Across the production files touched by ABI-8 the explicit
+`any` count fell from 105 to 93. The series adds 176 net production
+lines and 285 net test lines. Most new behavior is format parsing and
+placement across mixed register and stack arguments.
+
+### Verification for ABI-8 and TYPES-1g
+
+`make test` passed 259 unit files, 233 integration cases with no skips,
+60 round trips with 336 program runs and all runtime checks. Reran all
+259 unit files after typing the fixtures. The rebuilt SysV wrapper
+`mixed(int i, double f)` printed `i, f, i + 1, f + 1.0` in order for
+600 inputs at each of three optimization levels. The output and total
+return count matched the source.
+
+### ABI-9 · Entry evidence from the compiler probes
+
+With the original analysis, `afsj` reported two integer parameters for
+`dynamic(int w, int p, double v)`. After setting the complete prototype
+with `afs`, it assigned `v` to `rdx` on SysV and `r8` on Win64. The
+instructions use `xmm0` and `xmm2` respectively. The x86 profile has
+no numbered floating roles here. Its vector and low scalar views have
+the same offset but different banks and widths.
+
+Check the source of each location before passing it to
+[parameter lookup](../src/analysis/FunctionParameterStorage.ts).
+Keep an explicitly assigned custom location authoritative. A default
+positional location from a parsed prototype needs separate evidence.
