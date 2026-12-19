@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — NATIVE-1. Compare storage, memory lifting and reaching
-definitions in Deno and both CFabric compilation modes.
+**Next up** — NATIVE-2. Share integer reads between jump tables and
+read-only tables. Verify switch recovery in both CFabric modes.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -398,8 +398,11 @@ behavior change justifies an update.
     snapshots and require matching store widths across paths.
   - [x] **STORAGE-1c** Use typed slots for outgoing arguments. Keep partial
     and uncertain stores visible with and without snapshots.
-- [ ] **NATIVE-1** Restore CFabric parity for the storage passes and add
+- [x] **NATIVE-1** Restore CFabric parity for the storage passes and add
   the storage relation tests to the native parity suite (§6).
+- [ ] **NATIVE-2** Use the same byte-order and signedness rules in both
+  table readers. Keep instruction scaling in the architecture adapter.
+  Run the entire native parity suite with the CI compiler (§§3, 6).
 - [ ] **LIFT-1** Normalize predicates, calls, register writes and memory effects
   in adapters. Follow the delayed-transfer model. Move instruction decoding
   out of `InstructionMapper` and reduce target dispatch in `IRBuilder` (§§1, 3).
@@ -838,3 +841,23 @@ The build, focused type checks, 249 unit files, 232 integration specs
 (zero skips), runtime checks and 60 round trips across 336 rebuilt program
 runs passed. Eight native samples and 75 integration outputs matched
 `b88e320` byte for byte. This stage added 82 net production lines.
+
+### NATIVE-1 · Storage parity with CFabric
+
+The compiler pinned by CI (`f36e5760`) failed to compile the original
+ESIL, operation, reaching-definition and switch suites at `b88e320`.
+The first three now pass with and without optimization. The new
+`make test-cfabric-storage` target also runs under `test-cfabric-parity`.
+Ten of eleven comparisons passed. NATIVE-2 tracks the switch failure.
+
+Resolve the profile defaults inside `ArchModel` methods. Use top-level
+generic functions for joins and invalidation. The replay factory keeps
+each input map's key type while sharing a single implementation. The
+long-arm test spells out its comma separator for the native runtime.
+
+The pinned compiler lacks `Object.is`. [Structural equality](../src/ir/ValueEquality.ts)
+implements its numeric behavior for the two IR constant types. The
+[tests](../test/ir-value-equality-test.ts) distinguish signed zeros,
+equal NaNs and number versus bigint. The build, 249 unit files, 232
+integration specs (zero skips), runtime checks and 60 round trips across
+336 rebuilt program runs passed. This stage added 24 net production lines.

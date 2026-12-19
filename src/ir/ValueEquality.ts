@@ -13,6 +13,13 @@ import {
 import type { AddressSemantics, IntegerSemantics } from "./IntegerSemantics.ts";
 import { sameMemoryAddress, sameRegisterRead } from "./Storage.ts";
 
+/** SameValue for IR constants, including NaN and the sign of floating zero. */
+function sameConstant(a: number | bigint, b: number | bigint): boolean {
+  if (typeof a !== "number" || typeof b !== "number") return a === b;
+  if (a !== b) return Number.isNaN(a) && Number.isNaN(b);
+  return a !== 0 || 1 / a === 1 / b;
+}
+
 function sameInteger(a?: IntegerSemantics, b?: IntegerSemantics): boolean {
   if (!a || !b) return a === b;
   return a.bits === b.bits && a.signed === b.signed &&
@@ -76,7 +83,7 @@ function sameNode(
     left instanceof ConstantExpression && right instanceof ConstantExpression
   ) {
     const x = left.constant, y = right.constant;
-    return x.size === y.size && Object.is(x.value, y.value) &&
+    return x.size === y.size && sameConstant(x.value, y.value) &&
       x.typeInfo?.name === y.typeInfo?.name &&
       x.resolvedString === y.resolvedString;
   }

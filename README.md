@@ -116,8 +116,10 @@ also checks memory lifting and dead code elimination against the existing
 TypeScript tests.
 
 With CFabric `f36e5760` or later, `make test-cfabric-switch` runs the full
-switch recovery test, including jump tables and signed offsets. CI runs
-`make test-cfabric-parity` for these ten comparisons with optimizations on and off.
+switch recovery test, including jump tables and signed offsets.
+`make test-cfabric-storage` compares register and memory identity, partial
+overlaps and address wraparound. CI runs `make test-cfabric-parity` for all
+eleven comparisons with optimizations on and off.
 
 With CFabric `a58a2bd8` or later, `make test-cfabric-tables` also exercises
 the AST traversal and read-only table recovery pass. This test needs a

@@ -765,7 +765,7 @@ for (const reverse of [false, true]) {
       join.addr,
     )!;
     assert(
-      "long switch arm " + [reverse, clobber],
+      "long switch arm " + [reverse, clobber].join(","),
       exits.size === fn.basicBlocks.size &&
         (clobber
           ? state.regs.get("x2") === null

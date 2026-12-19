@@ -168,8 +168,12 @@ export class ArchModel {
   }
 
   /** Both sets of facts are immutable. Replacing local roles leaves siblings intact. */
-  copy(defaultPreserved = this.defaultPreserved): ArchModel {
-    const model = new ArchModel(this.profile, defaultPreserved, this.roles);
+  copy(defaultPreserved?: readonly string[]): ArchModel {
+    const model = new ArchModel(
+      this.profile,
+      defaultPreserved ?? this.defaultPreserved,
+      this.roles,
+    );
     model.temporaryRegisters = this.temporaryRegisters;
     return model;
   }
@@ -345,9 +349,10 @@ export class ArchModel {
 
   private group(
     name: string,
-    aliases = this.roles.aliases,
+    aliases?: ReadonlyMap<string, RegisterGroup>,
   ): RegisterGroup | undefined {
-    return aliases.get(name) ?? this.profile.aliasGroups.get(name);
+    return (aliases ?? this.roles.aliases).get(name) ??
+      this.profile.aliasGroups.get(name);
   }
 
   canonicalRegister(name: string | undefined): string | undefined {

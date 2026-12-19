@@ -46,10 +46,11 @@ import { exactInteger } from "../ir/ConstantFolding.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 
 import {
+  type Definition,
   type Definitions,
   instructionSnapshot,
   type Memory,
-  ReplayDefinitions,
+  replayDefinitions,
   type Slot,
   type Snapshot,
   type State,
@@ -68,9 +69,42 @@ function copyWith<T extends IRExpression | IRMemoryRef | IRRegister>(
   );
 }
 
+function mergeMaps<K>(
+  maps: Map<K, Definition>[],
+  missing?: (key: K, map: Map<K, Definition>) => IRExpression | undefined,
+): Map<K, Definition> {
+  if (maps.length === 1) return maps[0];
+  const result = new Map<K, Definition>();
+  const keys = new Set<K>();
+  for (const map of maps) for (const key of map.keys()) keys.add(key);
+  for (const key of keys) {
+    const read = (map: Map<K, Definition>) =>
+      map.has(key) ? map.get(key) : missing?.(key, map);
+    const first = read(maps[0]);
+    let value = first ?? null;
+    for (let i = 1; i < maps.length; i++) {
+      if (!sameIRValue(first, read(maps[i]))) {
+        value = null;
+        break;
+      }
+    }
+    result.set(key, value);
+  }
+  return result;
+}
+
+function invalidateIf<K>(
+  values: Map<K, Definition>,
+  stale: (expr: Definition) => boolean,
+) {
+  for (const [key, value] of values) {
+    if (stale(value)) values.set(key, null);
+  }
+}
+
 function sameMap<K>(
-  left: Definitions<K>,
-  right: Definitions<K>,
+  left: Map<K, Definition>,
+  right: Map<K, Definition>,
 ): boolean {
   if (left === right) return true;
   if (left.size !== right.size) return false;
@@ -133,7 +167,7 @@ export class ReachingDefsPass {
 
   private invalidateRegister(
     name: string,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
   ): void {
     for (const key of this.overlappingKeys(name)) regs.set(key, null);
   }
@@ -141,7 +175,7 @@ export class ReachingDefsPass {
   private writeRegister(
     dst: IRRegister,
     value: IRExpression,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
   ): void {
     const key = this.rk(dst.name);
     if (!this.nativeRegisterViews) {
@@ -281,34 +315,6 @@ export class ReachingDefsPass {
       }
     }
 
-    const mergeMaps = <K>(
-      maps: Definitions<K>[],
-      missing?: (key: K, map: Definitions<K>) => IRExpression | undefined,
-    ): Definitions<K> => {
-      if (maps.length === 1) return maps[0];
-      const res: Definitions<K> = new Map();
-      const keys = new Set<K>();
-      for (const m of maps) for (const k of m.keys()) keys.add(k);
-      for (const k of keys) {
-        let val: IRExpression | null | undefined = undefined;
-        let first = true;
-        for (const m of maps) {
-          const v = m.has(k) ? m.get(k) : missing?.(k, m);
-          if (first) {
-            val = v;
-            first = false;
-          } else {
-            if (!sameIRValue(val, v)) {
-              val = null;
-              break;
-            }
-          }
-        }
-        res.set(k, val === undefined ? null : val);
-      }
-      return res;
-    };
-
     // iterate until fixed point
     // Optimistic initialization: OUT maps of blocks that have not been
     // simulated yet carry no information, so they must not participate in
@@ -356,7 +362,7 @@ export class ReachingDefsPass {
         }
 
         // simulate block sequentially to compute OUT
-        const regs = new Map<string, IRExpression | null>(inRegs);
+        const regs = new Map(inRegs);
         const mem = new Map(inMem);
         for (const inst of bb.instructions) {
           this.applyInstruction(inst, regs, mem);
@@ -390,8 +396,8 @@ export class ReachingDefsPass {
     const snapshots = new Map<number, Snapshot>();
     for (const bb of blocks) {
       const inState = inMap.get(bb.addr)!;
-      const regs = new ReplayDefinitions(inState.regs);
-      const mem = new ReplayDefinitions(inState.mem);
+      const regs = replayDefinitions(inState.regs);
+      const mem = replayDefinitions(inState.mem);
       for (const inst of bb.instructions) {
         snapshots.set(
           inst.addr,
@@ -417,7 +423,7 @@ export class ReachingDefsPass {
    */
   private implicitEntryValue(
     key: string,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
   ): IRExpression | undefined {
     if (key.startsWith(" ") || !this.isTrackedRegister(key)) return undefined;
     if (!this.holdsEntryValue(key, regs)) return undefined;
@@ -429,7 +435,7 @@ export class ReachingDefsPass {
   /** The register still holds its entry value, implicitly or restored. */
   private carriesEntryValue(
     name: string,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
   ): boolean {
     if (this.holdsEntryValue(name, regs)) return true;
     const known = regs.get(this.rk(name));
@@ -446,7 +452,7 @@ export class ReachingDefsPass {
    */
   private markEntryReads(
     inst: IRInstruction,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
   ): void {
     // Effects of one instruction apply in order: a register an earlier
     // effect wrote ("rcx,rdx,=" ahead of the imul reading rdx) is no
@@ -515,7 +521,7 @@ export class ReachingDefsPass {
 
   private applyInstruction(
     inst: IRInstruction,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
     mem: Memory,
   ): void {
     if (inst.syscallClobbers) {
@@ -643,7 +649,7 @@ export class ReachingDefsPass {
    */
   private applyCallClobbers(
     inst: IRInstruction,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
     mem: Memory,
   ): void {
     if (inst.opcode !== IROpcode.Call) return;
@@ -672,13 +678,8 @@ export class ReachingDefsPass {
       };
       // Reentering a call in a loop replaces its result locals. Copies in
       // preserved registers/frame slots must keep their previous machine value.
-      const invalidate = <K>(values: Definitions<K>) => {
-        for (const [name, value] of values) {
-          if (stale(value)) values.set(name, null);
-        }
-      };
-      invalidate(regs);
-      invalidate(mem);
+      invalidateIf(regs, stale);
+      invalidateIf(mem, stale);
     }
     const names = inst.preservedRegisters
       ? new Set([...regs.keys(), ...this.arch.getRegisterSizes().keys()])
@@ -724,14 +725,14 @@ export class ReachingDefsPass {
   /** No definition reaches the read and no call could have clobbered it. */
   private holdsEntryValue(
     name: string,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
   ): boolean {
     return holdsEntryRegister(regs, name, this.arch);
   }
 
   private applyNonLinearEffects(
     inst: IRInstruction,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
     mem: Memory,
   ): boolean {
     let handled = false;
@@ -752,7 +753,7 @@ export class ReachingDefsPass {
 
   private applySystemEffect(
     effect: SystemEffectExpression,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
     mem: Memory,
   ): void {
     if (effect.clobbers === "all") {
@@ -764,7 +765,7 @@ export class ReachingDefsPass {
   }
 
   private invalidateState(
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
     mem: Memory,
   ): void {
     for (const name of regs.keys()) regs.set(name, null);
@@ -774,7 +775,7 @@ export class ReachingDefsPass {
 
   private killConditionalEffects(
     conditional: ConditionalEffectExpression,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
     mem: Memory,
   ): void {
     for (
@@ -813,7 +814,7 @@ export class ReachingDefsPass {
    */
   private resolveKnownRegisters(
     expr: IRExpression,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
     at?: number,
   ): IRExpression {
     if (expr instanceof RegisterExpression) {
@@ -876,7 +877,7 @@ export class ReachingDefsPass {
 
   private resolvedRegisterOperand(
     reg: IRRegister,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
     at?: number,
   ): IRRegister {
     const known = regs.get(this.rk(reg.name));
@@ -893,7 +894,7 @@ export class ReachingDefsPass {
   /** A killed value names the read at this instruction, not the entry register. */
   private freezeRead(
     reg: IRRegister,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
     at?: number,
   ): IRRegister {
     if (reg.entry || reg.readAt !== undefined) return reg;
@@ -915,7 +916,7 @@ export class ReachingDefsPass {
    */
   private killConditionalDef(
     inst: IRInstruction,
-    regs: Map<string, IRExpression | null>,
+    regs: Definitions,
     mem: Memory,
   ): boolean {
     if (inst.opcode !== IROpcode.Cmov) return false;

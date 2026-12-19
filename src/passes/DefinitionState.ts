@@ -2,13 +2,14 @@ import type { IRExpression, IRMemoryRef, IRRegister } from "../ir/IR.ts";
 import { storageBitWidth } from "../ir/Storage.ts";
 
 export type Snapshot = {
-  regs: Map<string, IRExpression | null>;
-  mem: Map<string, IRExpression | null>;
+  regs: Definitions;
+  mem: Definitions;
 };
 
-export type Definitions<K = string> = Map<K, IRExpression | null>;
+export type Definition = IRExpression | null;
+export type Definitions = Map<string, Definition>;
 export type Slot = IRMemoryRef & { base: IRRegister };
-export type Memory = Definitions<Slot>;
+export type Memory = Map<Slot, Definition>;
 export type State = { regs: Definitions; mem: Memory };
 type SnapshotStore = State & {
   exposed?: Definitions;
@@ -61,19 +62,19 @@ export function snapshotWords(
 }
 
 /** Reuse the saved map until replay changes this register or memory state. */
-export class ReplayDefinitions<K> extends Map<K, IRExpression | null> {
-  private saved?: Definitions<K>;
+class ReplayDefinitions extends Map<string | Slot, Definition> {
+  private saved?: Map<string | Slot, Definition>;
 
-  capture(): Definitions<K> {
+  capture(): Map<string | Slot, Definition> {
     return this.saved ??= new Map(this);
   }
 
-  override set(key: K, value: IRExpression | null): this {
+  override set(key: string | Slot, value: Definition): this {
     if (this.saved && this.get(key) !== value) this.saved = undefined;
     return super.set(key, value);
   }
 
-  override delete(key: K): boolean {
+  override delete(key: string | Slot): boolean {
     const changed = super.delete(key);
     if (changed) this.saved = undefined;
     return changed;
@@ -83,6 +84,16 @@ export class ReplayDefinitions<K> extends Map<K, IRExpression | null> {
     this.saved = undefined;
     super.clear();
   }
+}
+
+/** Replay starts with the input keys and exposes only that key type for writes.
+ * Keep the generic on the factory so native compilation can share one class. */
+export function replayDefinitions<K extends string | Slot>(
+  source: Map<K, Definition>,
+) {
+  return new ReplayDefinitions(source) as Map<K, Definition> & {
+    capture(): Map<K, Definition>;
+  };
 }
 
 export function instructionSnapshot(regs: Definitions, mem: Memory): Snapshot {

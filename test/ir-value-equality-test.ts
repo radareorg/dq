@@ -24,6 +24,13 @@ function check(name: string, a: IRExpression, b: IRExpression, equal = false) {
 }
 
 const constant = (n: number) => new ConstantExpression(new IRConstant(n, 64));
+check("floating zero retains its sign", constant(0), constant(-0));
+check("two negative zeros agree", constant(-0), constant(-0), true);
+check("NaN values agree", constant(NaN), constant(NaN), true);
+check("NaN differs from zero", constant(NaN), constant(0));
+const bigZero = () => new ConstantExpression(new IRConstant(0n, 64));
+check("bigint zero agrees with itself", bigZero(), bigZero(), true);
+check("number and bigint remain distinct", constant(0), bigZero());
 const read = (at?: number) => {
   const reg = new IRRegister("input", 64);
   reg.readAt = at;
