@@ -66,25 +66,41 @@ function updatesLocal(value: ExprNode, index: number): boolean {
 }
 
 export class CilStackRecovery {
+  // Only previously decoded functions need a cleanup walk on the next run.
+  private static readonly annotated = new WeakSet<IRFunction>();
+
   constructor(private r2?: Radare2Interface) {}
 
+  static clear(fn: IRFunction): void {
+    if (!this.annotated.delete(fn)) return;
+    for (const block of fn.basicBlocks.values()) {
+      for (const inst of block.instructions) {
+        if (inst.stackLocalWrite === undefined) continue;
+        delete inst.stackLocalWrite;
+        delete inst.sourceCondition;
+        delete inst.expandedCondition;
+        delete inst.sourceStatement;
+        delete inst.sourceSwitch;
+        delete inst.sourceReturn;
+        delete inst.sourceThrow;
+        delete inst.sourceCall;
+      }
+    }
+  }
+
   apply(fn: IRFunction): void {
+    CilStackRecovery.clear(fn);
     const blocks = [...fn.basicBlocks.values()].sort((a, b) => a.addr - b.addr);
     // `ret`, `dup`, `pop`, `call` and the `b<cc>` branches are also native
     // mnemonics (arm64, x86, mips); only CIL-specific opcodes prove the
     // function is CIL before its stack is emulated.
-    const managed = blocks.some((block) =>
-      block.instructions.some(isCilSpecificInstruction)
-    );
+    if (
+      !blocks.some((block) => block.instructions.some(isCilSpecificInstruction))
+    ) return;
+    CilStackRecovery.annotated.add(fn);
     for (const block of blocks) {
-      for (const inst of block.instructions) {
-        // A caller can edit and resubmit the same IR, even removing the
-        // last CIL operation. Clear only previously decoded instructions.
-        if (inst.stackLocalWrite !== undefined) this.clearFacts(inst);
-        if (managed) inst.stackLocalWrite = null;
-      }
+      for (const inst of block.instructions) inst.stackLocalWrite = null;
     }
-    if (!managed) return;
 
     const incoming = new Map<IRBasicBlock, ExprNode[]>();
     const queue: IRBasicBlock[] = [fn.entryBlock || blocks[0]];
@@ -509,17 +525,6 @@ export class CilStackRecovery {
         ? value
         : new VarRefExpr([addr, addr], `stack${index}`)
     );
-  }
-
-  private clearFacts(inst: IRInstruction): void {
-    delete inst.stackLocalWrite;
-    delete inst.sourceCondition;
-    delete inst.expandedCondition;
-    delete inst.sourceStatement;
-    delete inst.sourceSwitch;
-    delete inst.sourceReturn;
-    delete inst.sourceThrow;
-    delete inst.sourceCall;
   }
 }
 

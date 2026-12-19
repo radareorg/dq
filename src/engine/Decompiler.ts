@@ -152,6 +152,7 @@ function transformFunction(
 ): Decompilation {
   lang = normalizeLanguage(lang);
   log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
+  CilStackRecovery.clear(irFn);
   if (hooks?.ir) {
     invokeFreshHook(r2Client, hooks.ir, {
       ir: irFn,

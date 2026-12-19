@@ -241,11 +241,12 @@ export class Structurer {
     this.beginFunction(arch);
     const outputLanguage = (this.options.sourceLanguage ||
       GlobalConfig.getString("lang") || "C").toLowerCase();
-    if (
-      !stackRecovered &&
-      (outputLanguage === "csharp" || outputLanguage === "cs")
-    ) {
-      new CilStackRecovery(this.r2).apply(irf);
+    if (!stackRecovered) {
+      if (outputLanguage === "csharp" || outputLanguage === "cs") {
+        new CilStackRecovery(this.r2).apply(irf);
+      } else {
+        CilStackRecovery.clear(irf);
+      }
     }
     const recompile =
       outputLanguage === "c" && GlobalConfig.getBoolean("recompile")

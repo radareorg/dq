@@ -162,6 +162,8 @@ console.log(
     return { string: "value" + addr };
   };
   const direct = new Structurer(reader, { sourceLanguage: "cs" });
+  const native = new Structurer(reader, { sourceLanguage: "c" });
+  const baseline = native.structure(fn).body.toString();
   for (
     const run of [
       () => decompileFunction(fn, reader, "cs").ast,
@@ -180,6 +182,34 @@ console.log(
       throw Error(`stale or repeated CIL recovery: ${reads} ${ast.body}`);
     }
   }
+  for (
+    const run of [
+      () => native.structure(fn),
+      () => decompileFunction(fn, reader, "python").ast,
+      () =>
+        decompileFunction(fn, reader, "c", {
+          ir() {
+            if (
+              ret.sourceReturn !== undefined ||
+              load.stackLocalWrite !== undefined
+            ) {
+              throw Error("the IR hook saw old CIL facts");
+            }
+          },
+        }).ast,
+    ]
+  ) {
+    load.ptr = 600 + reads.length;
+    direct.structure(fn);
+    const before = reads.length;
+    load.ptr++;
+    const ast = run();
+    if (
+      ast.body.toString() !== baseline || reads.length !== before ||
+      ret.sourceReturn !== undefined || load.stackLocalWrite !== undefined
+    ) throw Error(`stale CIL value after changing language: ${ast.body}`);
+  }
+  direct.structure(fn);
   load.disasm = "nop";
   direct.structure(fn);
   if (ret.sourceReturn !== undefined || load.stackLocalWrite !== undefined) {

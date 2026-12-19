@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LANG-1d. Clear old evaluation stack facts before a new
-invocation in another language, including before the IR hook runs.
+**Next up** — LIFT-1b. Check the predicates and values already lifted
+for conditional moves before moving the remaining decoding into adapters.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -423,6 +423,11 @@ Report production line changes separately from tests and documentation.
     deleting the corresponding mnemonic checks in `InstructionMapper`.
     Cover immediate and memory inputs before removing its `operandText`
     fallback. A displayed operand alone cannot establish register identity.
+    Start with [structured operands](../test/disassembly-parser-structured-test.ts)
+    for `csel` and the missing operation type for `csinc`. Check lifted
+    arms against [the ternary tests](../test/ternary-synthesizer-test.ts).
+    Preserve extra stores, other register writes and repeated writes to
+    the destination. Remove the fixture casts as each case moves.
 - [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
   - [x] **STORAGE-2a** Match initializers to loop updates by storage.
     Preserve signed offsets, indexes and access sizes. Remove the text
@@ -538,7 +543,7 @@ Report production line changes separately from tests and documentation.
 
 ### P3 · Language recovery and rendering
 
-- [ ] **LANG-1** Run CIL stack recovery once. Test both direct structuring
+- [x] **LANG-1** Run CIL stack recovery once. Test both direct structuring
   and the full C# pipeline (§8). Reuse `sourceStatement` and
   `sourceCondition` for equivalent facts. Check that the expanded loop
   condition still consumes its producer exactly once. Keep fresh analysis
@@ -549,7 +554,7 @@ Report production line changes separately from tests and documentation.
     whose result is already part of a source expression.
   - [x] **LANG-1c** Give the engine and direct structuring entry point
     one recovery run each. Test a second invocation after an IR edit.
-  - [ ] **LANG-1d** Switch output languages on the same IR. Keep the
+  - [x] **LANG-1d** Switch output languages on the same IR. Keep the
     previous invocation's stack facts out of hooks and later passes.
 - [ ] **LANG-2** Give language recovery explicit extension points. Extract
   Swift orchestration and runtime cleanup from generic stages and move
@@ -1645,8 +1650,8 @@ matched `1d4c025`. This stage added 7 net production lines and 54 test lines.
 [Condition recovery](../src/analysis/ConditionRecovery.ts) and
 [instruction mapping](../src/structurer/InstructionMapper.ts) now use
 the same [IR](../src/ir/IR.ts) readers for bare and wrapped names and
-literals. These readers never use `toString()` to identify a register. The existing
-architecture model decides whether a write aliases a predicate input.
+literals. These readers never use `toString()` to identify a register.
+The architecture model decides whether a write aliases a predicate input.
 Tests cover unrelated names for the same storage and similar names for
 distinct storage. Memory widths use the IR's byte-to-bit conversion.
 
@@ -1675,3 +1680,28 @@ production line and 137 test lines.
 An additional check reused the string fixture across output languages.
 The next C and Python invocations returned the old C# string. LANG-1d
 tracks this case separately from the fresh C# runs in LANG-1c.
+
+### LANG-1d · Clear stack facts before switching output languages
+
+The [engine test](../test/decompiler-engine-test.ts) reproduced a C#
+string in the next C output after a pointer edit. The stack decoder
+only runs for C#, but every output language reads shared return and
+statement fields. Clear the previous run's contributions before the
+IR hook, which may install new facts of its own. Direct structuring
+uses the same cleanup.
+
+[CIL recovery](../src/analysis/CilStackRecovery.ts) keeps a weak set
+of functions with outstanding annotations. This avoids scanning native
+functions for stack facts. Membership only triggers cleanup. It never
+suppresses a new analysis or holds an IR function alive.
+
+All 144 pairs of invocations matched fresh functions across `cs`,
+`csharp`, C and Python through the engine and direct structuring with
+and without supplied loops. Only the C# runs read the string, once
+per invocation.
+
+The workspace and isolated builds matched byte for byte. All 32 focused
+type checks, 250 unit files, runtime checks, 60 round trips (336
+executions), 233 integration specs and 11 native parity checks passed.
+All 83 sampled outputs matched `1d4c025`. This stage added 7 net
+production lines and 30 test lines. Explicit `any` counts were unchanged.
