@@ -125,6 +125,19 @@ const samples = [
       `${name}(i & 1, &buffer[i], 0, &other) == 0 && buffer[i] == (i & 1) && other == ((i & 1) ? 0 : 99)`,
   })),
   {
+    // The second test samples r0 before overwriting it. The loop returns
+    // the remaining count, so taking the second exit must skip the decrement.
+    name: "packet_side_copy",
+    arch: "kvx",
+    bits: "64",
+    cc: "reg",
+    bytes: "42018008000180880300006ac2ff0861fcffff170000d08f0200006a",
+    signature:
+      "int64_t packet_side_copy(int64_t n, uint32_t *base, int64_t count, int64_t other)",
+    check:
+      "packet_side_copy(i & 1, buffer, i >> 1, 7) == ((i & 1) ? 0 : (i >> 1))",
+  },
+  {
     name: "v850_byte_load",
     arch: "v850",
     bits: "32",
@@ -172,6 +185,60 @@ int main(void) {
   return 0;
 }`,
       "64 address checks",
+    );
+  }
+
+  // Both loops store the countdown through zero. Only the latch version
+  // decrements on the final iteration. An initial exit skips every store.
+  for (
+    const [name, bytes, last] of [
+      [
+        "packet_countdown",
+        "0300006a42018008c0ff7f88c0ff00e1010104e1010001260000d00f",
+        -1,
+      ],
+      [
+        "packet_side_store",
+        "0300006a8201800840018088010104e101000126c0ff0061fbffff170000d00f",
+        0,
+      ],
+    ] as const
+  ) {
+    const code = await run(Deno.env.get("R2") || "r2", [
+      "-NN",
+      "-a",
+      "kvx",
+      "-b",
+      "64",
+      "-e",
+      "scr.color=0",
+      "-i",
+      plugin,
+      "-c",
+      "pdqe.casts=true > /dev/null",
+      "-qc",
+      `af;afc reg;afs int64_t ${name}(int64_t n, uint32_t *base, int64_t enabled, int64_t start);pdq`,
+      "hex://" + bytes,
+    ]);
+    await checkC(
+      name,
+      `
+${code}
+int main(void) {
+  for (int enabled = 0; enabled <= 1; enabled++) {
+    for (int start = 0; start < 32; start++) {
+      uint32_t buffer[33];
+      for (int i = 0; i < 33; i++) buffer[i] = UINT32_MAX;
+      if (${name}(42, buffer, enabled, start) != (enabled ? ${last} : start)) return 1;
+      for (int i = 0; i < 33; i++) {
+        uint32_t expected = enabled && i <= start ? start - i : UINT32_MAX;
+        if (buffer[i] != expected) return 2;
+      }
+    }
+  }
+  return 0;
+}`,
+      "64 countdowns",
     );
   }
 

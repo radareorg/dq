@@ -2,9 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — PACKET-2c. Test an iterator and a second loop exit that
-share a branch address with a store. For SIMT-2c, collect a memory trace
-and check which address and width facts are available from the decoder.
+**Next up** — FLOW-3. Check values leaving a loop when it runs zero times
+or an early exit skips a parameter copy.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -452,7 +451,7 @@ Report production line changes separately from tests and documentation.
   - [x] **PACKET-2b** Audit loop and ternary recovery for a store and
     branch at the same address. Preserve the old address, old predicate
     and exactly one store.
-  - [ ] **PACKET-2c** Check counted loops and combined exits when an
+  - [x] **PACKET-2c** Check counted loops and combined exits when an
     iterator or a second exit test shares its address with a store.
     Require evidence that every consumed effect is represented.
 - [ ] **PACKET-3** Verify cycle-dependent results and delayed transfers
@@ -583,6 +582,10 @@ Report production line changes separately from tests and documentation.
   architecture and keep the reduction pattern in its adapter.
 
 ### P2 · Dataflow and representation
+
+- [ ] **FLOW-3** Keep a copy learned in the loop body or iterator from
+  escaping unconditionally. Preserve copies of registers the loop leaves
+  untouched. Check the different paths to the return in PACKET-2c.
 
 - [ ] **FLOW-1** Identify joins, loops or calls where reaching definitions
   lose a needed distinction. Evaluate SSA or memory versions against those
@@ -2380,3 +2383,24 @@ Verification for SIMT-2a and SIMT-2b passed across 259 unit files, 233
 integration cases with Hermes enabled, 60 round trips (336 rebuilt program
 runs) and the runtime suites. CFabric plugin and parity checks passed.
 Decompiling `/bin/ls` produced identical output to `ae289a0`.
+
+### PACKET-2c · Preserve the first exit before a countdown
+
+The KVX countdown stores the old counter and advances its pointer in the
+same packet as the decrement and back edge. An earlier exit can bypass
+all four operations. Folding that exit into the bottom test ran the body
+once on the disabled path. Decide whether the latch permits a pre-test
+before combining any other guards. Consume only branches represented in
+the final condition and match their full ranges.
+
+A second example combined a branch with the previous test before its
+saved predicate existed. Leave a test with same-address preparation in
+place. The existing multi-effect check already prevents extracting a
+counter update from a packet with other effects. No slot handling is
+needed in the [loop structurer](../src/structurer/LoopSynthesizer.ts).
+
+The [address suite](../test/scripts/check-address-semantics.ts) checks
+the entire output buffer, the untouched sentinel and the returned count.
+The two countdowns and the conditional copy passed 576 cases across
+`-O0`, `-O2` and `-O3` with UBSan. A variant returning the copied register
+exposed a separate propagation issue tracked in FLOW-3.

@@ -247,8 +247,12 @@ export class LoopSynthesizer {
       }
 
       // Build loop components
-      let initNode = this.buildInitNode(stmts, loop, ctx);
-      let condNode = this.buildCondNode(loop, ctx);
+      const initNode = this.buildInitNode(stmts, loop, ctx);
+      let condNode = this.branchStayCondition(
+        loop.condInst,
+        loop.conditionInverted === true,
+        ctx,
+      );
       let iterNode = this.buildIterNode(stmts, loop, ctx);
       // A latch- or header-tested loop with no recovered counter is a faithful
       // do/while or while: the test position (bottom vs top) picks which.
@@ -274,13 +278,32 @@ export class LoopSynthesizer {
         return undefined;
       }
 
-      // Build loop body
+      // Combining an earlier exit with a post-test would skip that exit on
+      // the first iteration. Decide the test position from the latch alone.
+      const doWhile = loop.source.latchTested === true &&
+        !this.preTestHoldsOnEntry(initNode, condNode);
+      const tests = new Map<number, IRInstruction>();
+      if (!shortcutBackedgeCycle) tests.set(loop.condInst.addr, loop.condInst);
+      if (!doWhile && !shortcutBackedgeCycle) {
+        for (const { inst, inverted } of loop.source.extraCondInsts ?? []) {
+          const clause = this.branchStayCondition(inst, inverted, ctx);
+          if (!clause) return;
+          condNode = new BinaryExpr(
+            condNode.addrRange,
+            BinaryOperator.LogAnd,
+            condNode,
+            clause,
+          );
+          tests.set(inst.addr, inst);
+        }
+      }
+
       const bodyStmts = this.buildLoopBody(
         stmts,
         indices,
         loop,
         ctx,
-        shortcutBackedgeCycle,
+        tests,
       );
       if (bareTested && !loop.source.latchTested) {
         if (!this.rotatePreTestBody(bodyStmts, loop, ctx)) return undefined;
@@ -317,16 +340,6 @@ export class LoopSynthesizer {
         Math.max(...loop.blockRanges.map((r) => r.endAddr)),
       ];
 
-      // The test position picks the shape. A bare latch-tested loop is a
-      // do/while (body before test); a bare header-tested loop is a while
-      // (test before body). A counted latch loop with no provable pre-test
-      // is also an honest do/while; everything else stays a for-loop.
-      const bareLatch = bareTested && loop.source?.latchTested === true;
-      const countedLatch = loop.source?.latchTested === true &&
-        !!initNode && !!iterNode;
-      const doWhile = bareLatch ||
-        (countedLatch &&
-          !this.preTestHoldsOnEntry(initNode, condNode));
       const bareWhile = bareTested && !doWhile &&
         (loop.source?.headerTested === true ||
           loop.source?.headerHasEffects === true);
@@ -610,32 +623,6 @@ export class LoopSynthesizer {
     return condition;
   }
 
-  private buildCondNode(
-    loop: LoopFact,
-    ctx: LoopSynthContext,
-  ): ExprNode | undefined {
-    let condition = this.branchStayCondition(
-      loop.condInst,
-      loop.conditionInverted === true,
-      ctx,
-    );
-    if (!condition) return;
-
-    // The body drops all contributing branches. Keep the original control
-    // flow if even one predicate cannot be mapped.
-    for (const extra of loop.source?.extraCondInsts ?? []) {
-      const clause = this.branchStayCondition(extra.inst, extra.inverted, ctx);
-      if (!clause) return;
-      condition = new BinaryExpr(
-        condition.addrRange,
-        BinaryOperator.LogAnd,
-        condition,
-        clause,
-      );
-    }
-    return condition;
-  }
-
   private branchStayCondition(
     branch: IRInstruction,
     inverted: boolean,
@@ -804,7 +791,7 @@ export class LoopSynthesizer {
     indices: number[],
     loop: LoopFact,
     ctx: LoopSynthContext,
-    preserveCondition = false,
+    tests: ReadonlyMap<number, IRInstruction>,
   ): AstNode[] {
     const bodyStmts: AstNode[] = [];
     // A block laid out between two loop members can be an early exit.
@@ -819,15 +806,10 @@ export class LoopSynthesizer {
       ) sideExits.set(inst.addr, inst);
     }
 
-    const consumed = new Set<number>();
-    if (!preserveCondition) {
-      const primary = loop.condInst.expandedCondition;
-      if (primary) consumed.add(primary.producer);
-      for (const { inst } of loop.source.extraCondInsts ?? []) {
-        consumed.add(inst.addr);
-        if (inst.expandedCondition) {
-          consumed.add(inst.expandedCondition.producer);
-        }
+    const producers = new Set<number>();
+    for (const inst of tests.values()) {
+      if (inst.expandedCondition) {
+        producers.add(inst.expandedCondition.producer);
       }
     }
     for (const [position, si] of indices.entries()) {
@@ -837,18 +819,16 @@ export class LoopSynthesizer {
       // Skip loop control instructions
       if (loop.initInst && sa === loop.initInst.addr) continue;
       // Preparation may end at the transfer's start, even at the same address.
-      if (
-        !preserveCondition && sa === loop.condInst.addr &&
-        s.addrRange[1] === loop.condInst.endAddr
-      ) {
+      const test = tests.get(sa);
+      if (test && s.addrRange[1] === test.endAddr) {
         // Multi-effect latches perform body work before their conditional transfer.
         if (
-          !loop.condInst.hardwareLoopLatch || s.kind === AstKind.If ||
+          !test.hardwareLoopLatch || s.kind === AstKind.If ||
           s.kind === AstKind.Goto
         ) continue;
       }
       if (loop.iterInst && sa === loop.iterInst.addr) continue;
-      if (consumed.has(sa)) continue;
+      if (producers.has(sa)) continue;
 
       const branch = sideExits.get(sa);
       const next = indices[position + 1];

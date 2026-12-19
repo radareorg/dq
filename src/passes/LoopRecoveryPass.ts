@@ -90,11 +90,9 @@ export type LoopInfo = NaturalLoop & {
   /** A header reload overwrites the apparent induction register on every visit. */
   headerReloadsIterator?: boolean;
   /**
-   * Additional exit branches that are part of the loop condition: they
-   * leave to the SAME exit target as condInst and no observable effect
-   * precedes them, so `cond1 && cond2` is a faithful conjunction (e.g.
-   * `i < argc && cmd[i]` compiled as a latch counter test plus a header
-   * byte test).
+   * Candidates for a short-circuit pre-test. They share the primary exit
+   * and have no preceding observable effect. A post-test loop must still
+   * execute these branches in the body on the first iteration.
    */
   extraCondInsts?: Array<{ inst: IRInstruction; inverted: boolean }>;
   /**
@@ -320,7 +318,8 @@ export class LoopRecoveryPass {
     const barriers: number[] = [];
     for (const block of members) {
       let blocked = false;
-      for (const inst of block.instructions) {
+      for (let index = 0; index < block.instructions.length; index++) {
+        const inst = block.instructions[index];
         if (
           !blocked &&
           (inst.isCall() || inst.opType === "store" || inst.unlifted?.length ||
@@ -351,6 +350,9 @@ export class LoopRecoveryPass {
         }
         const inverted = latch ? taken !== header : !takenIn;
         const exit = takenIn === fallIn ? undefined : takenIn ? fall : taken;
+        // A transfer can read a temporary prepared at the same address.
+        // Moving the test alone would read it before the definition.
+        if (block.instructions[index - 1]?.addr === inst.addr) blocked = true;
         tests.push({ inst, block, latch, inverted, exit, blocked });
       }
     }
