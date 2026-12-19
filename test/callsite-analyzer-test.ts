@@ -1724,3 +1724,50 @@ assert(
     consumer.consumedAddrs?.includes(sharedAlloc.addr) !== true,
   );
 }
+
+{
+  const pointer = () =>
+    new MemoryExpression(new IRMemoryRef(reg("sp"), 0, undefined, 1, 64));
+  const read = (name: string) => new RegisterExpression(reg(name));
+  const write = (offset: number, bits: number, index?: IRRegister) =>
+    assignExpr(
+      0x610c,
+      new MemoryExpression(new IRMemoryRef(reg("sp"), offset, index, 1, bits)),
+      numberConst(0),
+    );
+  const targetAfter = (middle: IRInstruction) => {
+    const invoke = call(0x6114, "x8");
+    const insts = [
+      assignReg(0x6100, "x8", numberConst(0x4000)),
+      assignExpr(
+        0x6104,
+        read("x8"),
+        new MemoryExpression(new IRMemoryRef(reg("x8"), 8)),
+      ),
+      assignExpr(0x6108, pointer(), read("x8")),
+      middle,
+      assignExpr(0x6110, read("x8"), pointer()),
+      invoke,
+    ];
+    return analyzer(insts, undefined, indirectObjCR2).analyze().get(invoke.addr)
+      ?.target;
+  };
+  assert(
+    "adjacent store preserves spilled dispatch",
+    targetAfter(write(8, 32)) === "reloc.objc_msgSend",
+  );
+  for (
+    const change of [
+      write(4, 32),
+      write(0, 8),
+      write(8, 32, reg("x2")),
+      call(0x610c, "other"),
+      assignReg(0x610c, "sp", numberConst(16)),
+    ]
+  ) {
+    assert(
+      "ambiguous spill cannot prove a call target",
+      targetAfter(change) !== "reloc.objc_msgSend",
+    );
+  }
+}

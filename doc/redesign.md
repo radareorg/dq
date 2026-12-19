@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — VALUE-2. Reuse register proofs for dispatch and stop on ambiguous stack writes.
+**Next up** — VALUE-2. Finish the conditional source lookup in InstructionMapper.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -554,6 +554,7 @@ evidence required to retire it.
 - [ ] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
+  - [x] **VALUE-2f** Separate entry from blocked dispatch and invalidate overwritten pointer spills.
   - [x] **VALUE-2e** Check equivalent branch forms, conflicting edges and incomplete lifts.
   - [x] **VALUE-2d** Distinguish a guarded program counter write from a conditional data write.
   - [x] **VALUE-2c** Resolve SwiftUI state bytes at the store, before later register writes.
@@ -2907,3 +2908,14 @@ now preserve the data input on a sequential edge. A contradictory fail
 edge, incomplete lift or extra write on either arm stops the query.
 The JNI binary still calls FindClass. Six focused tests and the build pass.
 Section 9 now requires this review when a regression turns up.
+
+### VALUE-2f · Use the nearest proven dispatch pointer
+
+Reproduced a stale objc_msgSend after overwriting the upper half of the
+saved pointer. The old spill walk compared only base and starting offset.
+Both Objective-C and C++ now stop at overlapping or indexed writes, base
+changes, calls and block boundaries. Adjacent words remain independent.
+Legacy unsized copies require identical addresses and a full pointer
+source register. C++ shares the register query and distinguishes entry
+from a barrier instead of guessing after 16 instructions. Call recovery,
+JNI, checked-result and cplusplus-virtual tests and the build pass.

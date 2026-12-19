@@ -1,3 +1,4 @@
+import { mayAlias, sameMemoryAddress, sameStorage } from "../ir/Storage.ts";
 import { registerDefinitionBefore } from "./RegisterInputs.ts";
 import { recoverSolanaRustCall } from "../semantics/Solana.ts";
 // src/analysis/CallSiteAnalyzer.ts
@@ -371,10 +372,10 @@ export class CallSiteAnalyzer {
     const callIndex = this.ctx.currentInsts.indexOf(call);
     if (callIndex < 0) return undefined;
 
-    const slotLoad = this.previousRegisterAssignment(target, callIndex);
+    const slotLoad = this.previousRegisterDefinition(target, callIndex);
     if (!slotLoad) return undefined;
-    const slotMemory = slotLoad?.expression.src instanceof MemoryExpression
-      ? slotLoad.expression.src.memref
+    const slotMemory = slotLoad?.src instanceof MemoryExpression
+      ? slotLoad.src.memref
       : undefined;
     const vtableRegister = slotMemory?.base?.name;
     if (
@@ -384,12 +385,12 @@ export class CallSiteAnalyzer {
       return undefined;
     }
     let offset = slotMemory.offset;
-    let vptrLoad = this.previousRegisterAssignment(
+    let vptrLoad = this.previousRegisterDefinition(
       vtableRegister,
-      slotLoad.index,
+      slotLoad.idx,
     );
     // GCC can advance the vptr to the selected slot with a separate add.
-    const add = vptrLoad?.expression.src;
+    const add = vptrLoad?.src;
     if (
       vptrLoad && add instanceof BinaryOpExpression && add.op === "+" &&
       add.left instanceof RegisterExpression &&
@@ -399,13 +400,13 @@ export class CallSiteAnalyzer {
       const delta = this.safeAddress(add.right.constant.value);
       if (delta === undefined) return;
       offset += delta;
-      vptrLoad = this.previousRegisterAssignment(
+      vptrLoad = this.previousRegisterDefinition(
         vtableRegister,
-        vptrLoad.index,
+        vptrLoad.idx,
       );
     }
-    const vptrMemory = vptrLoad?.expression.src instanceof MemoryExpression
-      ? vptrLoad.expression.src.memref
+    const vptrMemory = vptrLoad?.src instanceof MemoryExpression
+      ? vptrLoad.src.memref
       : undefined;
     let receiverRegister = vptrMemory?.base?.name;
     if (
@@ -416,17 +417,19 @@ export class CallSiteAnalyzer {
     }
 
     // Trace an unoptimized receiver reload back to the spilled parameter.
-    const reload = this.previousRegisterAssignment(
+    const reload = this.previousRegisterDefinition(
       receiverRegister,
-      vptrLoad.index,
+      vptrLoad.idx,
     );
-    if (reload && reload.expression.src instanceof MemoryExpression) {
-      const mem = reload.expression.src.memref;
+    if (reload === null) return;
+    if (reload && reload.src instanceof MemoryExpression) {
+      const mem = reload.src.memref;
       const slot = stackSlotFromMemoryRef(mem, arch);
-      const store = slot && this.previousStackStore(slot, reload.index);
+      const store = slot && this.previousStackStore(mem, reload.idx);
       if (
         !store || !(store.src instanceof RegisterExpression) ||
-        this.previousRegisterAssignment(store.src.register.name, store.idx)
+        this.previousRegisterDefinition(store.src.register.name, store.idx) !==
+          undefined
       ) return;
       receiverRegister = store.src.register.name;
     }
@@ -494,7 +497,9 @@ export class CallSiteAnalyzer {
         index++
       ) {
         const register = abiRegisters[index];
-        if (this.previousRegisterAssignment(register, callIndex)) break;
+        if (
+          this.previousRegisterDefinition(register, callIndex) !== undefined
+        ) break;
         const entry = functionParameterForRegister(
           this.ctx.currentFunctionParams,
           register,
@@ -520,27 +525,6 @@ export class CallSiteAnalyzer {
         vtableOffset: offset,
       },
     };
-  }
-
-  private previousRegisterAssignment(
-    register: string,
-    before: number,
-  ): { index: number; expression: AssignExpression } | undefined {
-    const arch = this.ctx.callArgRecovery.archModel();
-    for (let index = before - 1; index >= 0 && before - index <= 16; index--) {
-      const instruction = this.ctx.currentInsts[index];
-      if (index !== before - 1 && instruction.isCall()) break;
-      for (const expression of instructionExprs(instruction)) {
-        if (
-          expression instanceof AssignExpression &&
-          expression.dst instanceof RegisterExpression &&
-          arch.sameRegister(expression.dst.register.name, register)
-        ) {
-          return { index, expression };
-        }
-      }
-    }
-    return undefined;
   }
 
   private hasBaseAt(
@@ -2242,7 +2226,7 @@ export class CallSiteAnalyzer {
       this.ctx.callArgRecovery.archModel(),
     );
     if (slot) {
-      const stored = this.previousStackStore(slot, beforeIdx);
+      const stored = this.previousStackStore(expr.memref, beforeIdx);
       return stored
         ? this.resolveObjectiveCTargetExpression(
           stored.src,
@@ -2302,41 +2286,41 @@ export class CallSiteAnalyzer {
     );
   }
 
-  private previousStackStore(
-    wanted: NonNullable<ReturnType<typeof stackSlotFromMemoryRef>>,
-    beforeIdx: number,
-  ): { src: IRExpression; idx: number } | undefined {
+  private previousStackStore(wanted: IRMemoryRef, beforeIdx: number) {
+    const arch = this.ctx.callArgRecovery.archModel();
+    const insts = this.ctx.currentInsts;
+    const blocks = this.ctx.instructionBlocks;
+    const block = blocks?.get(insts[beforeIdx]?.addr);
     for (let idx = beforeIdx - 1; idx >= 0; idx--) {
-      const inst = this.ctx.currentInsts[idx];
-      if (instructionHasStateBarrier(inst)) return undefined;
+      const inst = insts[idx];
       if (
-        inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
-        inst.opcode === IROpcode.Ret
-      ) {
-        return undefined;
-      }
+        inst.isCall() || inst.isJump() || inst.isReturn() ||
+        inst.unlifted?.length || instructionHasStateBarrier(inst) ||
+        blocks?.get(inst.addr) !== block
+      ) return;
       const effects = instructionExprs(inst);
-      for (let effectIdx = effects.length - 1; effectIdx >= 0; effectIdx--) {
-        const effect = effects[effectIdx];
+      for (let i = effects.length - 1; i >= 0; i--) {
+        const effect = effects[i];
+        if (effect instanceof ConditionalEffectExpression) return;
+        if (!(effect instanceof AssignExpression)) continue;
         if (
-          !(effect instanceof AssignExpression) ||
-          !(effect.dst instanceof MemoryExpression)
-        ) {
-          continue;
-        }
-        const slot = stackSlotFromMemoryRef(
-          effect.dst.memref,
-          this.ctx.callArgRecovery.archModel(),
-        );
-        if (
-          slot?.base === wanted.base && slot.baseRole === wanted.baseRole &&
-          slot.offset === wanted.offset
-        ) {
+          effect.dst instanceof RegisterExpression &&
+          arch.sameRegister(effect.dst.register.name, wanted.base?.name)
+        ) return;
+        const written = memoryReference(effect.dst);
+        if (!written || !mayAlias(wanted, written, arch)) continue;
+        // Abbreviated pointer copies can omit both memory widths.
+        const pointerCopy = wanted.size === undefined &&
+          written.size === undefined &&
+          sameMemoryAddress(wanted, written) &&
+          effect.src instanceof RegisterExpression &&
+          effect.src.register.size === arch.stackSlotSize() * 8;
+        if (pointerCopy || sameStorage(wanted, written, arch)) {
           return { src: effect.src, idx };
         }
+        return;
       }
     }
-    return undefined;
   }
 
   private objectiveCTargetAt(addr: number | undefined): string | undefined {
