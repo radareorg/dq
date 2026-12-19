@@ -148,9 +148,51 @@ export interface DecodedOperand {
   size?: string | number;
   shift?: { type?: string; value?: string | number };
   rw?: number;
+  implicit?: boolean;
+  count?: number;
+  scaled?: boolean;
+  subtract?: boolean;
+  writeback?: "pre" | "post";
+  forwarded?: { slot: number; result: number };
+}
+
+export interface PacketSlot {
+  mnemonic: string;
+  type: string;
+  bits: [number, number][];
+  operands?: DecodedOperand[];
+  unit?: string;
+  crosspath?: number;
+  duplex?: boolean;
+  predicate?: {
+    reg: string;
+    condition?: string;
+    negated?: boolean;
+    new?: boolean;
+  };
+  jump?: number;
+  fail?: number;
+  delay_cycles?: number;
+  nop_cycles?: number;
 }
 
 export interface DecodedOperandDetails {
+  packet?: { version: number; modeled: boolean; slots: PacketSlot[] };
+  simt?: {
+    predicate: string;
+    target_predicate?: string;
+    space?: string;
+    uniform?: { reg: string; rw: number };
+    schedule: {
+      raw: number;
+      stall: number;
+      yield_bit: number;
+      write_barrier: number;
+      read_barrier: number;
+      wait_mask: number;
+      reuse_mask: number;
+    };
+  };
   operands?: DecodedOperand[];
   cc?: string;
   modeled?: boolean;

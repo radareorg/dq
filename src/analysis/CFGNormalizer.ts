@@ -190,12 +190,20 @@ export class CFGNormalizer {
     // E proves the allocated extent is already covered, not that execution
     // is straight-line. External branches cannot extend that extent.
     const maxMaterializedAddr = lineal ? maxEnd - 1 : maxEnd + 0x80;
+    const interiors = new Set<number>();
+    for (const block of blocks) {
+      for (const op of block.ops) {
+        if (!op.opex?.packet || !op.size || op.size > 32) continue;
+        for (let i = 1; i < op.size; i++) interiors.add(op.addr + i);
+      }
+    }
 
     for (const block of [...blocks]) {
       for (const target of [block.jump, block.fail]) {
         if (
           typeof target !== "number" ||
           existing.has(target) ||
+          interiors.has(target) ||
           target < minAddr ||
           target > maxMaterializedAddr
         ) {
