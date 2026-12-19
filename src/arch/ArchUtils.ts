@@ -604,6 +604,19 @@ export class ArchModel {
     return this.profile.registerRanges.get(name)?.bank || undefined;
   }
 
+  /** A vector bank can carry floating bits. Only a typed use selects a lane. */
+  isFloatRegister(name: string): boolean {
+    const bank = this.registerBank(name);
+    if (bank) {
+      return bank === "fpu" || bank === "vec128" || bank === "vec256" ||
+        bank === "vec512";
+    }
+    for (const reg of this.roles.floating.values()) {
+      if (name === reg) return true;
+    }
+    return this.roles.registerVarargs?.floating.includes(name) ?? false;
+  }
+
   stackBaseNames(): string[] {
     if (this.profile.stackRegs.size === 0 && this.profile.baseRegs.size === 0) {
       return Array.from(STACK_BASES);

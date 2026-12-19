@@ -1774,9 +1774,7 @@ export class IRBuilder {
     // `.N` includes registers with unknown ESIL values, including real input
     // parameters. Confirm such inputs against actual reads in `.R` rather
     // than discarding an argument merely because its value is unknown.
-    const noise: unknown[] = Array.isArray((access as any)?.N)
-      ? (access as any).N
-      : [];
+    const noise: unknown[] = Array.isArray(access?.N) ? access.N : [];
     const reads: unknown[] = Array.isArray(access?.R) ? access.R : [];
     const argRegs = this.arch.getArgumentRegisters();
     if (argRegs.length === 0) return;
@@ -1844,7 +1842,7 @@ export class IRBuilder {
         name: `arg${index}`,
         type: TypeInfo.integer(this.arch.registerBitWidth(reg)),
         ref: reg,
-      } as any);
+      });
     }
   }
 
@@ -2176,11 +2174,6 @@ export class IRBuilder {
     return out.length >= 2 ? out : undefined;
   }
 
-  /** arm64/x86 floating-point register names (d0/s0/v0/q0/xmm0). */
-  private isFloatRegister(name: string): boolean {
-    return /^(?:[dsvq]\d+|xmm\d+|ymm\d+)$/i.test(name);
-  }
-
   /** A double constant's readable value from its 64-bit pattern. */
   private decodeDoubleBits(bits: number | bigint): number | undefined {
     const u = (typeof bits === "bigint" ? bits : BigInt(bits)) &
@@ -2300,7 +2293,7 @@ export class IRBuilder {
               : undefined;
             const effect = transformExpr(
               original,
-              !destination || !this.isFloatRegister(destination),
+              !destination || !this.arch.isFloatRegister(destination),
             );
             effects[index] = effect;
 
@@ -2326,7 +2319,7 @@ export class IRBuilder {
                   : this.foldWithKnownRegisters(
                     effect.src,
                     constRegs,
-                    !this.isFloatRegister(rname),
+                    !this.arch.isFloatRegister(rname),
                   );
                 // A narrower/overlapping write invalidates the old wider
                 // value too. Read the old value first for self-updates.
@@ -2343,7 +2336,7 @@ export class IRBuilder {
                     : undefined;
                   if (typeof s?.string === "string") {
                     c.resolvedString = s.string;
-                  } else if (this.isFloatRegister(rname)) {
+                  } else if (this.arch.isFloatRegister(rname)) {
                     const dbl = this.decodeDoubleBits(folded);
                     if (dbl !== undefined) c.doubleValue = dbl;
                   } else {
@@ -2382,7 +2375,7 @@ export class IRBuilder {
                       constRegs,
                     ) ?? effect.src;
                   }
-                } else if (this.isFloatRegister(rname) && !scalarFloat) {
+                } else if (this.arch.isFloatRegister(rname) && !scalarFloat) {
                   this.rewriteReads(
                     effect,
                     (child) =>
@@ -2395,7 +2388,7 @@ export class IRBuilder {
                 // A constant loaded directly into an FP register (fmov /
                 // movi) is a float literal — decode its bits for display.
                 if (
-                  this.isFloatRegister(rname) &&
+                  this.arch.isFloatRegister(rname) &&
                   effect.src instanceof ConstantExpression &&
                   !effect.src.constant.typeInfo &&
                   effect.src.constant.doubleValue === undefined

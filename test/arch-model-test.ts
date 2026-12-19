@@ -477,3 +477,20 @@ assert(
     !constantRegisters.isZeroRegister("constant_ones") &&
     !constantRegisters.isZeroRegister("r0"),
 );
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "F0", reg: "result" }],
+    reg_info: [
+      { name: "xmm0", type_str: "gpr", size: 64, offset: 0 },
+      { name: "low", type_str: "fpu", size: 64, offset: 0 },
+      { name: "wide", type_str: "vec128", size: 128, offset: 0 },
+    ],
+  });
+  assert(
+    "floating storage comes from bank or role, even under renamed profiles",
+    arch.isFloatRegister("low") && arch.isFloatRegister("wide") &&
+      arch.isFloatRegister("result") && !arch.isFloatRegister("xmm0") &&
+      !arch.isFloatRegister("d0") && !arch.sameRegister("low", "wide"),
+  );
+}

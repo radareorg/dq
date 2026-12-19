@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-9. Trace forwarded floating arguments back to function entry.
+**Next up** — ABI-9b. Trace forwarded values to their incoming slots.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -613,7 +613,7 @@ Report production line changes separately from tests and documentation.
   the first typed use. Clang's `dynamic(int, int, double)` still shows an
   undeclared register on both targets. Check a complete prototype, a
   forwarded argument and a clobber before adding a parameter.
-  - [ ] **ABI-9a** Check how the register profile represents scalar and
+  - [x] **ABI-9a** Check how the register profile represents scalar and
     vector aliases. Replace the name pattern in `IRBuilder.isFloatRegister`
     with evidence from the profile and the operand. Include a renamed
     floating bank and an integer register that matches the old pattern.
@@ -2688,3 +2688,11 @@ Check the source of each location before passing it to
 [parameter lookup](../src/analysis/FunctionParameterStorage.ts).
 Keep an explicitly assigned custom location authoritative. A default
 positional location from a parsed prototype needs separate evidence.
+
+### ABI-9a · Classify register storage at the profile boundary
+
+Use the reported bank, then floating roles when the bank is absent.
+A vector can hold a scalar without being interchangeable with its low
+view. The [profile tests](../test/arch-model-test.ts) include renamed
+banks at the same offset and a misleading integer name. The build,
+profile, convention, ARM scalar and multiple-effect tests passed.
