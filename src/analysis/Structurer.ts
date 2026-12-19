@@ -236,10 +236,17 @@ export class Structurer {
     argSnapshots?: Map<number, Snapshot>,
     loops?: LoopInfo[],
     arch = functionArchitecture(irf, this.r2),
+    { stackRecovered = false } = {},
   ): FunctionNode {
     this.beginFunction(arch);
     const outputLanguage = (this.options.sourceLanguage ||
       GlobalConfig.getString("lang") || "C").toLowerCase();
+    if (
+      !stackRecovered &&
+      (outputLanguage === "csharp" || outputLanguage === "cs")
+    ) {
+      new CilStackRecovery(this.r2).apply(irf);
+    }
     const recompile =
       outputLanguage === "c" && GlobalConfig.getBoolean("recompile")
         ? new CRecompilePass()
@@ -451,9 +458,6 @@ export class Structurer {
           (s.retroactive ? " [retroactive]" : "")
         );
       }
-    }
-    if (outputLanguage === "csharp" || outputLanguage === "cs") {
-      new CilStackRecovery(this.r2).apply(irf);
     }
     this.logInstructions();
 

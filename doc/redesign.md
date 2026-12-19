@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LANG-1c. Run CIL recovery once per invocation before
-loop analysis. Keep direct structuring fresh after edits.
+**Next up** — TYPES-1a. Type the operand reads and instruction folding
+shared by condition recovery and statement mapping.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -532,7 +532,7 @@ Report production line changes separately from tests and documentation.
 
 ### P3 · Language recovery and rendering
 
-- [ ] **LANG-1** Run CIL stack recovery once. Test both direct structuring
+- [x] **LANG-1** Run CIL stack recovery once. Test both direct structuring
   and the full C# pipeline (§8). Reuse `sourceStatement` and
   `sourceCondition` for equivalent facts. Check that the expanded loop
   condition still consumes its producer exactly once. Keep fresh analysis
@@ -541,7 +541,7 @@ Report production line changes separately from tests and documentation.
     loop predicate paired with the producer it replaces.
   - [x] **LANG-1b** Share statement mapping, including stack operations
     whose result is already part of a source expression.
-  - [ ] **LANG-1c** Give the engine and direct structuring entry point
+  - [x] **LANG-1c** Give the engine and direct structuring entry point
     one recovery run each. Test a second invocation after an IR edit.
 - [ ] **LANG-2** Give language recovery explicit extension points. Extract
   Swift orchestration and runtime cleanup from generic stages and move
@@ -1612,3 +1612,22 @@ checks, 60 round trips (336 executions), 232 integration specs and
 11 native parity checks passed. All 83 sampled outputs matched
 `e7de38e`. This stage removed 5 net production lines and added 30
 test lines.
+
+### LANG-1c · Recover the evaluation stack once per invocation
+
+The [engine](../src/engine/Decompiler.ts) needs the stack facts before
+loop analysis. It now tells [the structurer](../src/analysis/Structurer.ts)
+that recovery ran for this invocation. Direct callers still get fresh
+facts, even if they pass loop information. A flag cached on the function
+would go stale when a caller edits the same IR.
+
+The [engine test](../test/decompiler-engine-test.ts) found two reads of
+one string per decompilation. It now checks one read each through `cs`,
+`csharp` and both direct paths, changing the pointer between calls.
+Removing the last stack operation clears the old facts. The test uses a
+typed pipe and removes four explicit uses of `any`.
+
+After LANG-3 landed, the combined build passed 32 focused type checks,
+250 unit files, runtime checks, 60 round trips (336 executions), 233
+integration specs and 11 native parity checks. All 83 sampled outputs
+matched `1d4c025`. This stage added 7 net production lines and 54 test lines.

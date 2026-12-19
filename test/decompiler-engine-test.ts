@@ -1,4 +1,6 @@
 import { decompileFunction } from "../src/engine/Decompiler.ts";
+import { Structurer } from "../src/analysis/Structurer.ts";
+import type { R2Pipe } from "../src/r2pipe.ts";
 import { createRenderer } from "../src/codegen/Renderers.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import {
@@ -14,7 +16,18 @@ import { ConstExpr } from "../src/ast/HighLevelAST.ts";
 
 Logger.setLevel("ERROR");
 const commands: string[] = [];
-(globalThis as any).r2 = {
+function unexpected(): never {
+  throw Error("unexpected radare2 operation");
+}
+const pipe: R2Pipe = {
+  fload: unexpected,
+  cmdAt: unexpected,
+  cmdj: unexpected,
+  call: unexpected,
+  callAt: unexpected,
+  callj: unexpected,
+  plugin: unexpected,
+  unload: unexpected,
   cmd(command: string) {
     commands.push(command);
     if (command === "drpj") {
@@ -29,6 +42,7 @@ const commands: string[] = [];
     throw Error("engine printed output");
   },
 };
+Object.assign(globalThis, { r2: pipe });
 const client = new Radare2Client();
 const ir = new IRFunction("example", 0x1000, new TypeInfo("void", 0));
 ir.addInstruction(new IRInstruction(0x1000, 0x1004, IROpcode.Ret, []), 0x1000);
@@ -136,6 +150,46 @@ console.log(
   "PASS C# loop consumes the condition producer once and respects earlier reads",
 );
 
+{
+  const fn = new IRFunction("lookup", 0x100);
+  const body = fn.createBlock(0x100);
+  const load = emit(body, "ldstr str.value");
+  const ret = emit(body, "ret", IROpcode.Ret);
+  const reader = new Radare2Client();
+  const reads: number[] = [];
+  reader.getStringAt = (addr) => {
+    reads.push(addr);
+    return { string: "value" + addr };
+  };
+  const direct = new Structurer(reader, { sourceLanguage: "cs" });
+  for (
+    const run of [
+      () => decompileFunction(fn, reader, "cs").ast,
+      () => decompileFunction(fn, reader, "csharp").ast,
+      () => direct.structure(fn),
+      () => direct.structure(fn, undefined, []),
+    ]
+  ) {
+    load.ptr = 512 + reads.length;
+    const before = reads.length;
+    const ast = run();
+    if (
+      reads.length !== before + 1 || reads[before] !== load.ptr ||
+      !ast.body.toString().includes(`"value${load.ptr}"`)
+    ) {
+      throw Error(`stale or repeated CIL recovery: ${reads} ${ast.body}`);
+    }
+  }
+  load.disasm = "nop";
+  direct.structure(fn);
+  if (ret.sourceReturn !== undefined || load.stackLocalWrite !== undefined) {
+    throw Error("CIL facts survived removal of the last stack instruction");
+  }
+  console.log(
+    "PASS engine and direct structuring recover fresh CIL values once",
+  );
+}
+
 const script = new ScriptSession(
   "hooks.js",
   `
@@ -155,7 +209,7 @@ const script = new ScriptSession(
   pdq.on("beforeRender", () => order.push("last"));
   pdq.setRenderer(({renderDefault}) => ({code: order.join(",") + "\\n" + renderDefault(), format: "text"}));
 `,
-  (globalThis as any).r2,
+  pipe,
 );
 if (script.api.ast.ConstExpr !== ConstExpr) {
   throw Error("duplicate AST constructors");
@@ -176,7 +230,7 @@ for (
 ) {
   let failed = false;
   try {
-    new ScriptSession("invalid.js", source, (globalThis as any).r2);
+    new ScriptSession("invalid.js", source, pipe);
   } catch (error) {
     failed = String(error).includes("invalid.js: setup");
   }
@@ -185,7 +239,7 @@ for (
 const failing = new ScriptSession(
   "failure.js",
   `pdq.on("beforeRender", () => { throw Error("broken"); });`,
-  (globalThis as any).r2,
+  pipe,
 );
 let failed = false;
 try {

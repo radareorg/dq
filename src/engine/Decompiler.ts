@@ -311,7 +311,9 @@ function transformFunction(
     !unlifted.size &&
     !hooks?.ast && !hooks?.ir && r2Client.getByteOrder?.() !== "big" &&
     recoverSwiftErrors(irFn, swift, swiftFacts, r2Client);
-  const astFn = structurer.structure(irFn, snapshots, loops, arch);
+  const astFn = structurer.structure(irFn, snapshots, loops, arch, {
+    stackRecovered: true,
+  });
   const pointerBits = structurer.pointerBitWidth();
   const swiftArm64 = resultRegister === "x8" && pointerBits === 64 &&
     r2Client.getByteOrder?.() !== "big";

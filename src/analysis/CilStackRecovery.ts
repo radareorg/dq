@@ -73,18 +73,18 @@ export class CilStackRecovery {
     // `ret`, `dup`, `pop`, `call` and the `b<cc>` branches are also native
     // mnemonics (arm64, x86, mips); only CIL-specific opcodes prove the
     // function is CIL before its stack is emulated.
-    if (
-      !blocks.some((block) => block.instructions.some(isCilSpecificInstruction))
-    ) {
-      return;
-    }
-
+    const managed = blocks.some((block) =>
+      block.instructions.some(isCilSpecificInstruction)
+    );
     for (const block of blocks) {
       for (const inst of block.instructions) {
-        inst.stackLocalWrite = null;
-        this.clearFacts(inst);
+        // A caller can edit and resubmit the same IR, even removing the
+        // last CIL operation. Clear only previously decoded instructions.
+        if (inst.stackLocalWrite !== undefined) this.clearFacts(inst);
+        if (managed) inst.stackLocalWrite = null;
       }
     }
+    if (!managed) return;
 
     const incoming = new Map<IRBasicBlock, ExprNode[]>();
     const queue: IRBasicBlock[] = [fn.entryBlock || blocks[0]];
@@ -512,6 +512,7 @@ export class CilStackRecovery {
   }
 
   private clearFacts(inst: IRInstruction): void {
+    delete inst.stackLocalWrite;
     delete inst.sourceCondition;
     delete inst.expandedCondition;
     delete inst.sourceStatement;
