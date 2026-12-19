@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — SIMT-1. Recover per-thread branch predicates from structured
-decoder facts. ABI-6 remains next for result storage.
+**Next up** — PACKET-2. Check argument recovery and control transfers
+when data effects share an instruction with a call or return.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -445,13 +445,15 @@ Report production line changes separately from tests and documentation.
   Audit address-keyed consumers of the zero-length preparation instruction.
 - [ ] **PACKET-3** Verify cycle-dependent results and delayed transfers
   against TI traces before enabling their execution. Preserve opaque packets.
-- [ ] **SIMT-1** Recover direct per-thread branches. Test positive, inverted
+- [x] **SIMT-1** Recover direct per-thread branches. Test positive, inverted
   and combined predicates and missing facts. Preserve unknown effects.
 - [ ] **SIMT-2** Prove guarded writes and memory accesses with partial
   participation. With active mask 0111 and predicate 0101, writes affect
   lanes 0 and 2, or only lane 1 under inversion. Lane 3 stays inactive.
   Cover exited threads, address spaces and cross-thread operations before
   modeling barriers, votes or shuffles.
+- [ ] **SIMT-3** Verify guarded direct and register calls, exits and
+  synchronization separately. Preserve the active path when a call is skipped.
 - [ ] **LIFT-1** Normalize predicates, calls, register writes and memory effects
   in adapters. Follow the delayed-transfer model. Move instruction decoding
   out of `InstructionMapper` and reduce target dispatch in `IRBuilder` (§§1, 3).
@@ -2222,3 +2224,23 @@ input and a synthetic 40-byte group. The fixture no longer needs explicit
 `c00000880100006a0000d00f0000d00f` tested the first and returned the
 second on both edges. Conflicting writes stayed opaque. The KV3 ELF
 decoder reported sizes 8, 28 and 32 at 0x4dc, 0x510 and 0xf60.
+
+### SIMT-1 · Read a per-thread branch condition
+
+The [SIMT adapter](../src/semantics/Simt.ts) reads execution and target
+predicates from matching `opex.simt` rows. The SM110 graph supplied the
+edges and bytes while `aoj` supplied the predicates. Require an exact
+direct target, fallthrough at instruction end and one-bit profile
+registers. Combine the two tests with logical AND and handle polarity
+before combining. Respect a decoder-classified no-op. Unknown predicates
+stay unknown even after a comparison. The scheduling payload is retained
+without assigning execution semantics to its bits.
+
+On the backward branch at 0x50 in radare2's `test/db/anal/sass`, the loop
+now tests `p0`. Changing the predicate fields exercised `!p0` and
+`!p0 && p1` in live output. The preceding unlifted predicate write now
+remains visible as a barrier. This is a per-thread condition only. The
+predicate producer and warp behavior remain unmodeled. The [tests](../test/simt-test.ts)
+cover graph enrichment, missing or stale facts and malformed predicates.
+Both packet and SIMT fixtures type-checked and seven focused unit files
+passed. No new explicit `any` was needed.

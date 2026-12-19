@@ -510,8 +510,8 @@ export class IRInstruction {
   public flagResult?: IRExpression;
   /** Materialized truth value sampled before a deferred branch's effects. */
   public branchPredicate?: IRRegister;
-  /** The decoded predicate reads an explicit status bank. A preceding
-   * flag-setting operation may have written a different bank. */
+  /** The transfer owns its predicate. Do not recover it from an
+   * unrelated preceding comparison or status register. */
   public explicitPredicate?: boolean;
   /** A callee value sampled before intervening architectural slot effects. */
   public sampledCallee?: IRExpression;

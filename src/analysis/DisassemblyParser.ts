@@ -260,6 +260,9 @@ export class DisassemblyParser {
       ? opJson.type.toLowerCase()
       : "";
     switch (type) {
+      case "nop":
+        // A disabled transfer can still display a branch mnemonic.
+        return IROpcode.Nop;
       case "call":
       case "rcall":
       case "ucall":

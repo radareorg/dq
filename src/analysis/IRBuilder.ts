@@ -7,6 +7,7 @@ import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
 import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
+import { simtBranchCondition } from "../semantics/Simt.ts";
 import { opaquePacket } from "./InstructionPacket.ts";
 import { registerInputs } from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
@@ -643,7 +644,10 @@ export class IRBuilder {
         }
         // Disassemble into IRInstruction
         const inst = disasm.parseOp(insInfo);
-        if (this.isAmdUcode && inst.opcode === IROpcode.CJmp) {
+        if (
+          inst.opcode === IROpcode.CJmp &&
+          (this.isAmdUcode || inst.opex?.simt || inst.opex?.packet)
+        ) {
           inst.explicitPredicate = true;
         }
         if (inst.isJump() && insInfo === bbInfo.ops.at(-1)) {
@@ -1008,7 +1012,8 @@ export class IRBuilder {
             ]);
           inst.expr = inst.opcode === IROpcode.CJmp
             ? new ConditionalEffectExpression(
-              new UnknownValueExpression("branch condition", inst.addr),
+              simtBranchCondition(insInfo, this.arch) ??
+                new UnknownValueExpression("branch condition", inst.addr),
               [transfer],
             )
             : transfer;
@@ -1023,8 +1028,10 @@ export class IRBuilder {
           !managedInstructions && !inst.expr && !insInfo.esil?.trim() &&
           sparcEffects === undefined && !delayLift &&
           inst.opcode !== IROpcode.Nop &&
-          /^(?:unk|unknown|load|store|mov|add|sub|mul|div|mod|and|or|xor|shl|shr|sar|not|neg|xchg|push|pop|trap)$/i
-            .test(String(insInfo.type ?? ""))
+          (inst.opex?.simt && !inst.isCall() && !inst.isReturn() &&
+              !inst.isJump() ||
+            /^(?:unk|unknown|load|store|mov|add|sub|mul|div|mod|and|or|xor|shl|shr|sar|not|neg|xchg|push|pop|trap)$/i
+              .test(String(insInfo.type ?? "")))
         ) {
           inst.unlifted = ["<unmodeled-instruction>"];
           const bytes = typeof insInfo.bytes === "string"
@@ -1041,8 +1048,8 @@ export class IRBuilder {
         // Resolve operands that reference local variables like 'var_8h' into IRMemoryRef
         if (inst.operands && inst.operands.length > 0) {
           for (let i = 0; i < inst.operands.length; i++) {
-            const o = inst.operands[i] as any;
-            if (o && typeof o.name === "string") {
+            const o = inst.operands[i];
+            if (o instanceof IRRegister) {
               const key = o.name.replace(/\[|\]/g, "");
               const ref = varRefMap.get(key);
               if (
