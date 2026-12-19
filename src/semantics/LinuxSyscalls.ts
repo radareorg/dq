@@ -1,14 +1,5 @@
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
-import {
-  BinaryOpExpression,
-  ConstantExpression,
-  IRConstant,
-  IRExpression,
-  RegisterExpression,
-  TypeInfo,
-  UnaryOpExpression,
-} from "../ir/IR.ts";
-import { foldIntegerBinary, foldIntegerUnary } from "../ir/ConstantFolding.ts";
+import { TypeInfo } from "../ir/IR.ts";
 
 // Only prototypes with stable register-slot layouts are listed here. Database
 // display formats (i/p/z/x) do not prove C widths, signedness or pointee types.
@@ -72,29 +63,4 @@ export function linuxSyscallParameterTypes(
     if (type.isPointer) type.size = bits;
     return type;
   });
-}
-
-/** Resolve pure arithmetic without moving frozen machine-register reads in time. */
-export function syscallConstant(
-  expr: IRExpression,
-  isZeroRegister: (name: string) => boolean,
-): ConstantExpression | undefined {
-  if (expr instanceof ConstantExpression) return expr;
-  if (
-    expr instanceof RegisterExpression && isZeroRegister(expr.register.name)
-  ) return new ConstantExpression(new IRConstant(0, expr.register.size));
-  if (expr instanceof BinaryOpExpression) {
-    const left = syscallConstant(expr.left, isZeroRegister);
-    if (!left) return undefined;
-    const right = syscallConstant(expr.right, isZeroRegister);
-    const value = right &&
-      foldIntegerBinary(expr.op, left.constant, right.constant);
-    return value ? new ConstantExpression(value) : undefined;
-  }
-  if (expr instanceof UnaryOpExpression) {
-    const operand = syscallConstant(expr.operand, isZeroRegister);
-    const value = operand && foldIntegerUnary(expr.op, operand.constant);
-    return value ? new ConstantExpression(value) : undefined;
-  }
-  return undefined;
 }

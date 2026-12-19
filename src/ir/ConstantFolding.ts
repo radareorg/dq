@@ -1,4 +1,12 @@
-import { IRConstant } from "./Operands.ts";
+import type { ArchModel } from "../arch/ArchUtils.ts";
+import {
+  BinaryOpExpression,
+  ConstantExpression,
+  IRConstant,
+  IRExpression,
+  RegisterExpression,
+  UnaryOpExpression,
+} from "./IR.ts";
 import { BinaryOperator } from "./IRTypes.ts";
 import { type IntegerSemantics, integerValue } from "./IntegerSemantics.ts";
 
@@ -202,4 +210,33 @@ export function foldIntegerUnary(
       return undefined;
   }
   return foldedInteger(result, width);
+}
+
+/** Evaluate a complete integer expression without rewriting or replaying reads. */
+export function foldIntegerExpression(
+  expr: IRExpression,
+  arch: ArchModel,
+): ConstantExpression | undefined {
+  if (expr instanceof ConstantExpression) {
+    return expr.integer ? expr : undefined;
+  }
+  if (
+    expr instanceof RegisterExpression && expr.integer &&
+    !expr.register.temporary &&
+    arch.isZeroRegister(expr.register.name)
+  ) {
+    return new ConstantExpression(new IRConstant(0, expr.register.size));
+  }
+  let value: IRConstant | undefined;
+  if (expr instanceof BinaryOpExpression && !expr.floating) {
+    const left = foldIntegerExpression(expr.left, arch);
+    if (!left) return;
+    const right = foldIntegerExpression(expr.right, arch);
+    value = right &&
+      foldIntegerBinary(expr.op, left.constant, right.constant, expr.integer);
+  } else if (expr instanceof UnaryOpExpression && !expr.floating) {
+    const operand = foldIntegerExpression(expr.operand, arch);
+    value = operand && foldIntegerUnary(expr.op, operand.constant);
+  }
+  return value && new ConstantExpression(value);
 }

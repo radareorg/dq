@@ -1,5 +1,7 @@
 import { isInlineSyscall } from "../src/arch/Syscalls.ts";
 import { TypePropagator } from "../src/analysis/TypePropagator.ts";
+import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 // test/syscall-lifting-test.ts
 // Inline syscall instructions are recovered into idiomatic named calls using
@@ -19,8 +21,10 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
+  BinaryOpExpression,
   ConstantExpression,
   IRConstant,
+  IRExpression,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
@@ -555,4 +559,55 @@ for (const text of ["int 0x81", "int3", "trap", "scvtf d0, x0"]) {
     mapSyscallWith(insts, { argSnapshots: snapshots, instructionBlocks: block })
       .func === "syscall",
   );
+}
+
+// The same IR expression must give the same answer with or without a snapshot.
+{
+  const c = (n: number | bigint) =>
+    new ConstantExpression(new IRConstant(n, 32));
+  const add = (a: number, b: number, floating = false) =>
+    new BinaryOpExpression(
+      BinaryOperator.Add,
+      c(a),
+      c(b),
+      integerSemantics(8),
+      floating ? 32 : undefined,
+    );
+  for (const snapshot of [true, false]) {
+    const recover = (expr: IRExpression) => {
+      const assign = movConst(0x1000, "rax", 0);
+      (assign.expr as AssignExpression).src = expr;
+      const gate = syscallInst(0x1004);
+      const argSnapshots = snapshot
+        ? new Map([[gate.addr, {
+          regs: new Map([["rax", expr]]),
+          mem: new Map(),
+        }]])
+        : undefined;
+      return mapSyscallWith([assign, gate], { argSnapshots });
+    };
+    assert(
+      `8-bit sum wraps before lookup (snapshot=${snapshot})`,
+      recover(add(250, 47)).syscall?.number === 41,
+    );
+    assert(
+      `floating arithmetic cannot select a call (snapshot=${snapshot})`,
+      recover(add(40, 1, true)).syscall?.number === undefined,
+    );
+    const fp = new ConstantExpression(
+      new IRConstant(41, 32, TypeInfo.float(32)),
+    );
+    assert(
+      `a whole-valued float is still not an integer selector (snapshot=${snapshot})`,
+      recover(fp).syscall?.number === undefined,
+    );
+    assert(
+      `an inexact integer cannot identify a selector (snapshot=${snapshot})`,
+      recover(c(2 ** 54)).syscall?.number === undefined,
+    );
+    assert(
+      `exact bigint literals resolve by value (snapshot=${snapshot})`,
+      recover(c(41n)).syscall?.number === 41,
+    );
+  }
 }

@@ -112,12 +112,9 @@ import {
   functionParameterForRegister,
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
-import {
-  linuxSyscallParameterTypes,
-  syscallConstant,
-} from "../semantics/LinuxSyscalls.ts";
+import { linuxSyscallParameterTypes } from "../semantics/LinuxSyscalls.ts";
 import { mapHermesInstruction } from "../semantics/Hermes.ts";
-import { exactInteger, foldIntegerBinary } from "../ir/ConstantFolding.ts";
+import { exactInteger, foldIntegerExpression } from "../ir/ConstantFolding.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 import {
   recoverStackArguments,
@@ -2050,30 +2047,13 @@ export class InstructionMapper {
     return this.ctx.exprMapper.mapOperand(op);
   }
 
-  /**
-   * Evaluate an integer-valued expression built from constants and simple
-   * arithmetic (`+`, `-`, `|`, `<<`), used to fold a syscall number that an
-   * architecture materializes across a couple of instructions. Undefined for
-   * anything not provably constant.
-   */
-  private evaluateConstantExpr(node: AstNode | undefined): number | undefined {
-    if (!node) return undefined;
-    if (node instanceof ConstExpr) {
-      return typeof node.value === "number" ? node.value : undefined;
-    }
-    if (node instanceof BinaryExpr) {
-      const left = this.evaluateConstantExpr(node.left);
-      const right = this.evaluateConstantExpr(node.right);
-      if (left === undefined || right === undefined) return undefined;
-      const folded = foldIntegerBinary(
-        String(node.op),
-        new IRConstant(left, 64),
-        new IRConstant(right, 64),
-      );
-      const value = folded && Number(folded.value);
-      return Number.isSafeInteger(value) ? value : undefined;
-    }
-    return undefined;
+  /** Only exact integers can index the syscall table or a selector vector. */
+  private literalNumber(expr?: ExprNode): number | undefined {
+    if (!(expr instanceof ConstExpr) || typeof expr.value === "string") return;
+    // A mapped typed literal such as 41.0 still needs integer semantics.
+    if (expr.typeInfo && !expr.integer) return;
+    const n = Number(expr.value);
+    return Number.isSafeInteger(n) ? n : undefined;
   }
 
   /** Whether the instruction is an inline syscall/software interrupt. */
@@ -2098,10 +2078,7 @@ export class InstructionMapper {
     if (!numberRegister) return undefined;
 
     const numberExpr = this.syscallRegisterValue(numberRegister, inst, true);
-    // Some architectures synthesize the number from small arithmetic
-    // (`addiu v0, zero, 0xfa4` reaches as `0 + 4004`), so fold constant
-    // expressions before looking the number up.
-    const number = this.evaluateConstantExpr(numberExpr);
+    const number = this.literalNumber(numberExpr);
     const info = number !== undefined
       ? r2?.getSyscallInfo?.(number)
       : undefined;
@@ -2131,15 +2108,9 @@ export class InstructionMapper {
           ),
         )
         : undefined;
-      // An architecture that builds a small argument constant across
-      // instructions (`addiu a0, zero, 1` → `0 + 1`) folds to the literal.
-      const folded = this.evaluateConstantExpr(resolved);
-      if (index === 0) firstArgument = folded;
-      const value = folded !== undefined && !(resolved instanceof ConstExpr)
-        ? new ConstExpr(range, folded)
-        : resolved;
+      if (index === 0) firstArgument = this.literalNumber(resolved);
       args.push(
-        value ??
+        resolved ??
           (register
             ? this.liveRegister(range, register)
             : new VarRefExpr(range, `syscall_arg${index + 1}`)),
@@ -2333,7 +2304,8 @@ export class InstructionMapper {
         }
         // Replaying a definition is valid only while its inputs retain their
         // values. In particular, never replay a self-update at a later cmov.
-        const value = this.ctx.exprMapper.mapExpr(effect.src);
+        const source = foldIntegerExpression(effect.src, arch) ?? effect.src;
+        const value = this.ctx.exprMapper.mapExpr(source);
         return value && this.conditionValueStillAvailable(value, i, idx)
           ? value
           : undefined;
@@ -2359,20 +2331,14 @@ export class InstructionMapper {
   ): ExprNode | undefined {
     const snapshot = this.ctx.argSnapshots?.get(inst.addr);
     if (!snapshot) return this.resolveRegisterValueBefore(reg, inst);
-    const key = this.ctx.callArgRecovery.archModel().canonicalRegister(reg) ??
-      reg;
+    const arch = this.ctx.callArgRecovery.archModel();
+    const key = arch.canonicalRegister(reg) ?? reg;
     const value = snapshot.regs.get(key);
     if (!value) return undefined;
-    const constant = syscallConstant(
-      value,
-      (name) => this.ctx.callArgRecovery.archModel().isZeroRegister(name),
-    );
+    const constant = foldIntegerExpression(value, arch);
     if (constant) {
       return numericOnly
-        ? new ConstExpr(
-          [inst.addr, inst.endAddr],
-          constant.constant.value as any,
-        )
+        ? new ConstExpr([inst.addr, inst.endAddr], constant.constant.value)
         : this.ctx.exprMapper.mapExpr(constant);
     }
     // A frozen machine-register expression may refer to storage rewritten
@@ -2386,7 +2352,7 @@ export class InstructionMapper {
     }
     const mapped = this.ctx.exprMapper.mapExpr(value);
     return mapped instanceof VarRefExpr &&
-        !this.ctx.callArgRecovery.archModel().isRegister(mapped.name)
+        !arch.isRegister(mapped.name)
       ? mapped
       : undefined;
   }

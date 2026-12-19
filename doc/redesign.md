@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — VALUE-1a. Replace the second integer evaluator in
-`InstructionMapper`. Test whether snapshot and local recovery agree on
-the same expression before and after overflow (§5).
+**Next up** — VALUE-1b. Apply the operation's width before placing an
+integer into a stack argument slot. Check the same expression against
+the register path (§§5–6).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -436,9 +436,12 @@ Report production line changes separately from tests and documentation.
   definitions, storage relations and the CFG directly. Extract only the
   queries needed to retire competing scans. The query list in §5 is a set
   of candidates.
-  - [ ] **VALUE-1a** Fold integer operands in IR for both snapshots and
+  - [x] **VALUE-1a** Fold integer operands in IR for both snapshots and
     local definitions. Remove the AST evaluator that rebuilds every
     operation with 64-bit operands. Keep floating-point operations separate.
+  - [ ] **VALUE-1b** Pass the same binary operation facts through
+    `StackArguments`. Check wrapping arithmetic, copies, floating-point
+    inputs and a wider destination slot.
 - [ ] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
@@ -1016,3 +1019,26 @@ passed. Eight native samples and 74 of 75 integration outputs matched
 preserved upper bits and labels partial numbers. The distinction between
 a display hint and a proven value accounts for most of the 30 additional
 production lines. No additional pass or register table was needed.
+
+### VALUE-1a · Fold integer expressions before AST mapping
+
+The register path used an evaluator in `LinuxSyscalls` for snapshots and
+another in `InstructionMapper` for mapped AST nodes. Both could lose the
+operation's width. An unsigned eight-bit `250 + 47` must select `41`, and
+floating-point `40 + 1` provides no integer selector.
+
+[IR constant folding](../src/ir/ConstantFolding.ts) now answers both
+queries without mutating the input. The mapper accepts only exact numbers
+for table indices. This deletes the AST evaluator and moves arithmetic
+out of the Linux prototype table. No change to snapshot availability,
+call barriers or local scan limits was needed.
+
+An independent check of 8,640 nested integer expressions agreed for
+signed and unsigned widths from 8 through 128 bits. The same probe in a
+32-bit stack slot returned `297` for both the eight-bit sum and floating
+addition. VALUE-1b tracks that separate loss of information.
+
+The build, focused type checks, all 249 unit files, runtime checks, 60
+round trips (336 executions), 232 integration specs and all 11 native
+parity checks passed. Eight native samples and 75 integration outputs
+matched `6c5984c` byte for byte. This stage removed 31 net production lines.
