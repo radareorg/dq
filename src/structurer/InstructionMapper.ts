@@ -1,4 +1,4 @@
-import { isInlineSyscall } from "../arch/Syscalls.ts";
+import { isInlineSyscall, syscallArgumentVector } from "../arch/Syscalls.ts";
 // src/structurer/InstructionMapper.ts
 // Extracted from Structurer.ts - handles mapping IR instructions to AST statements
 
@@ -57,7 +57,11 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import {
+  BinaryOperator,
+  type StackArgumentLayout,
+  UnaryOperator,
+} from "../ir/IRTypes.ts";
 import { truncateInteger } from "../ast/Integer.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { cmnThreshold } from "../semantics/ArmPredicates.ts";
@@ -110,14 +114,16 @@ import {
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
 import {
-  linuxSocketcall,
   linuxSyscallParameterTypes,
   syscallConstant,
 } from "../semantics/LinuxSyscalls.ts";
 import { mapHermesInstruction } from "../semantics/Hermes.ts";
 import { exactInteger, foldIntegerBinary } from "../ir/ConstantFolding.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
-import { recoverStackArguments } from "../analysis/StackArguments.ts";
+import {
+  recoverStackArguments,
+  STACK_ARGUMENT_SCAN_LIMIT,
+} from "../analysis/StackArguments.ts";
 import {
   dalvikStoreTarget,
   dalvikTypeInfo,
@@ -2127,6 +2133,7 @@ export class InstructionMapper {
     const convention = r2?.getSyscallConvention?.();
     const argCount = info ? info.argCount : argRegisters.length;
     let args: ExprNode[] = [];
+    let firstArgument: number | undefined;
     for (let index = 0; index < argCount; index++) {
       const register = argRegisters[index];
       const stack = convention?.stack;
@@ -2148,6 +2155,7 @@ export class InstructionMapper {
       // An architecture that builds a small argument constant across
       // instructions (`addiu a0, zero, 1` → `0 + 1`) folds to the literal.
       const folded = this.evaluateConstantExpr(resolved);
+      if (index === 0) firstArgument = folded;
       const value = folded !== undefined && !(resolved instanceof ConstExpr)
         ? new ConstExpr(range, folded)
         : resolved;
@@ -2167,19 +2175,16 @@ export class InstructionMapper {
           : new VarRefExpr(range, numberRegister),
       );
     }
-    const selector =
-      info?.name === "socketcall" && convention?.os === "linux" &&
-        convention.bits === 32 && info.argCount === 2
-        ? this.evaluateConstantExpr(args[0])
-        : undefined;
-    const operation = selector === undefined
-      ? undefined
-      : linuxSocketcall(selector);
-    const expanded = operation && argRegisters[1]
-      ? this.socketcallArguments(inst, argRegisters[1], operation[1])
-      : undefined;
-    if (expanded) {
-      name = operation![0];
+    const operation = syscallArgumentVector(
+      info,
+      convention,
+      argRegisters,
+      firstArgument,
+      this.ctx.callArgRecovery.archModel().stackSlotSize(),
+    );
+    const expanded = operation && this.vectorArguments(inst, operation.layout);
+    if (expanded && operation) {
+      name = operation.name;
       args = expanded;
     }
     const call = new CallExpr(range, name, args);
@@ -2190,9 +2195,7 @@ export class InstructionMapper {
       formats: expanded ? undefined : info?.formats,
       argumentNames: expanded ? undefined : info?.argumentNames,
       errorRegister: convention?.errorRegister,
-      multiplexer: expanded
-        ? { name: "socketcall", selector: selector! }
-        : undefined,
+      multiplexer: expanded ? operation?.multiplexer : undefined,
     };
     const terminates = ["exit", "exit_group"].includes(name);
     call.doesNotReturn = terminates;
@@ -2216,24 +2219,22 @@ export class InstructionMapper {
     return new ExprStmtNode(range, call);
   }
 
-  private socketcallArguments(
+  private vectorArguments(
     inst: IRInstruction,
-    pointer: string,
-    count: number,
+    layout: StackArgumentLayout,
   ): ExprNode[] | undefined {
     const block = this.ctx.instructionBlocks?.get(inst.addr);
     const end = this.ctx.currentInsts.indexOf(inst);
     if (block === undefined || end < 0) return;
     let start = end;
     while (
-      start > 0 && end - start < 256 &&
+      start > 0 && end - start < STACK_ARGUMENT_SCAN_LIMIT &&
       this.ctx.instructionBlocks?.get(this.ctx.currentInsts[start - 1].addr) ===
         block
     ) start--;
     const values = recoverStackArguments(
       this.ctx.currentInsts.slice(start, end),
-      pointer,
-      count,
+      layout,
       this.ctx.callArgRecovery.archModel(),
     );
     return values?.map((value) => {

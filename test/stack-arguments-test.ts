@@ -63,7 +63,12 @@ const push = (value: IRExpression) =>
 const vector =
   () => [push(c(0)), push(c(1)), push(c(2)), assign("ecx", r("esp"))];
 const recover = (insts: IRInstruction[], count = 3) =>
-  recoverStackArguments(insts, "ecx", count, arch);
+  recoverStackArguments(insts, {
+    register: "ecx",
+    count,
+    offset: 0,
+    stride: 4,
+  }, arch);
 const literals = (values: IRExpression[] | undefined) =>
   values?.map((v) =>
     v instanceof ConstantExpression ? Number(v.constant.value) : undefined
@@ -286,3 +291,86 @@ assert(
     assign("ecx", r("esp")),
   ], 6)) === "1,2,3,4,5,6",
 );
+assert(
+  "a seventh complete argument is recoverable",
+  literals(recover([
+    ...Array.from({ length: 7 }, (_, i) => store(i * 4, c(i))),
+    assign("ecx", r("esp")),
+  ], 7)) === "0,1,2,3,4,5,6",
+);
+assert(
+  "address wrapping cannot reuse one word for two slots",
+  !recoverStackArguments(vector(), {
+    register: "ecx",
+    offset: 0,
+    stride: 0x100000000,
+    count: 2,
+  }, arch),
+);
+
+{
+  const wide = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "frame" }],
+    reg_info: [{ name: "frame", size: 64, offset: 0, type_str: "gpr" }],
+  });
+  const layout = { register: "frame", offset: 8, stride: 16, count: 2 };
+  const write = (offset: number, value: bigint, bits = 64) =>
+    effects(
+      new AssignExpression(
+        new MemoryExpression(
+          new IRMemoryRef(
+            new IRRegister("frame", 64),
+            offset,
+            undefined,
+            1,
+            bits,
+          ),
+        ),
+        new ConstantExpression(new IRConstant(value, bits)),
+      ),
+    );
+  const words = [write(8, 1n), write(16, 99n), write(24, 2n)];
+  assert(
+    "offset and stride skip the leading area and padding",
+    literals(recoverStackArguments(words, layout, wide)) === "1,2",
+  );
+  assert(
+    "descending vectors follow argument order",
+    literals(recoverStackArguments(words, {
+      ...layout,
+      offset: 24,
+      stride: -16,
+    }, wide)) === "2,1",
+  );
+  const exact = recoverStackArguments(
+    [...words, write(8, -1n), write(24, 0x20000000000001n)],
+    layout,
+    wide,
+  );
+  assert(
+    "64-bit words retain all bits after truncation",
+    exact?.[0] instanceof ConstantExpression &&
+      exact[0].constant.value === 0xffffffffffffffffn &&
+      exact[1] instanceof ConstantExpression &&
+      exact[1].constant.value === 0x20000000000001n,
+  );
+  assert(
+    "a partial overwrite invalidates a wide argument",
+    !recoverStackArguments([...words, write(12, 0n, 32)], layout, wide),
+  );
+  for (
+    const invalid of [
+      { count: 0 },
+      { count: Number.MAX_SAFE_INTEGER },
+      { stride: 4 },
+      { offset: 0.5 },
+      { stride: 0 },
+      { stride: Infinity },
+    ]
+  ) {
+    assert(
+      "invalid or incomplete vectors leave the call intact",
+      !recoverStackArguments(words, { ...layout, ...invalid }, wide),
+    );
+  }
+}

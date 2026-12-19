@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-4. Let the ABI describe the stack argument vector,
-including its first offset, slot stride and count (§2).
+**Next up** — ABI-5. Use the register profile for type propagation and
+stop assuming a result bank when the profile supplies none (§2).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -91,7 +91,8 @@ Passing its preservation lists into the existing `callStorage.preservedRegisters
 
 A had a custom calling convention. B had no explicit convention.
 
-[ABI-1](#abi-1--isolate-function-roles-during-lifting) uses `ArchModel.copy()` to isolate these roles. ABI-3 tracks the immutable profile design.
+[ABI-1](#abi-1--isolate-function-roles-during-lifting) isolated these roles.
+[ABI-3](#abi-3a--physical-register-identity-and-function-roles) shares the physical profile and resolves roles separately for each function and call.
 
 ### Other architecture leaks
 
@@ -103,7 +104,7 @@ A had a custom calling convention. B had no explicit convention.
 | [CRecompilePass.ts](../src/analysis/CRecompilePass.ts#L38) | `push`, `pop`, `rsp`, 8 bytes | Balanced temporary stack storage |
 | [TypePropagator.ts](../src/analysis/TypePropagator.ts#L1515) | Local ARM/x86 alias tables | Register profile queries |
 | [PrologueEpilogueFilter.ts](../src/structurer/PrologueEpilogueFilter.ts#L1246) | Default return register is `x0` | Explicit result storage or unknown |
-| [StackArguments.ts](../src/analysis/StackArguments.ts#L40) | Four-byte words, maximum six arguments | ABI-defined argument layout |
+| [StackArguments.ts](../src/analysis/StackArguments.ts) | Four-byte words, maximum six arguments | [ABI-4](#abi-4--stack-argument-vectors) now uses the ABI layout |
 
 ## 3. Target architecture
 
@@ -385,7 +386,7 @@ behavior change justifies an update.
     assignments. Resolve argument indexes through alias identity.
   - [x] **ABI-3b** Carry the resolved roles through the pipeline. Retain
     instruction-specific storage and isolate callee overrides.
-- [ ] **ABI-4** Derive stack argument offsets, stride and slot count from the
+- [x] **ABI-4** Derive stack argument offsets, stride and slot count from the
   ABI. Remove the four-byte and six-argument assumptions in `StackArguments` (§2).
 - [ ] **ABI-5** Use profile aliases in `TypePropagator` and explicit or unknown
   result storage in `PrologueEpilogueFilter` (§2).
@@ -647,3 +648,32 @@ runs passed. Eight native samples and 34 integration outputs matched
 production lines. Register names remain at metadata boundaries and for
 unknown registers without a physical identity. ABI-5 tracks the remaining
 alias and result assumptions in type propagation and frame filtering.
+
+### ABI-4 · Stack argument vectors
+
+The only production caller of [StackArguments](../src/analysis/StackArguments.ts)
+was the Linux `socketcall` expansion. Its selector table supplied the count,
+yet the shared analysis also rejected every vector over six words and every
+word wider or narrower than four bytes. A seven-word example reproduced
+the missed recovery.
+
+The [syscall adapter](../src/arch/Syscalls.ts) now checks the OS, selector,
+calling convention and word width. It supplies a typed `StackArgumentLayout`
+with the base register, first byte offset, signed byte stride and slot count.
+The mapper retains the original call when evidence is incomplete. Linux
+expansion still requires a matching 32-bit convention. New vector formats
+can reuse the analysis without changing its target rules.
+
+The scan indexes complete stores by exact word-width offsets. It invalidates
+overlaps on partial writes, preserves integers above the safe JavaScript
+number range, and rejects layouts that reuse addresses after wraparound.
+Work is bounded by the available stores in the last 256 instructions of
+one block. Each slot still represents a full ABI word.
+
+[Vector tests](../test/stack-arguments-test.ts) cover padding, descending
+order, address wrap and exact 64-bit values. A separate generated probe
+passed 1,440 checks on 16-, 32- and 64-bit layouts and partial overwrites.
+The build, focused type checks, 248 unit files, 232 integration specs
+(zero skips), runtime checks and 60 round trips across 336 rebuilt program
+runs passed. Eight native samples and 74 integration outputs matched
+`2fe4d15` byte for byte. This stage added 43 net production lines.

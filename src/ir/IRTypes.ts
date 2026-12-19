@@ -191,6 +191,14 @@ export interface RegisterInfo {
 // -----------------------------------------------------------------------------
 //  CALLING CONVENTIONS
 // -----------------------------------------------------------------------------
+/** A vector of ABI words. Both offset and signed stride are in bytes. */
+export interface StackArgumentLayout {
+  register: string;
+  offset: number;
+  stride: number;
+  count: number;
+}
+
 export interface CallingConvention {
   name: string;
   retRegs: string[]; // registers used for return values

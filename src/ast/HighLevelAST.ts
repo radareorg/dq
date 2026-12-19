@@ -746,7 +746,7 @@ export class CallExpr extends ExprNode {
     argumentNames?: readonly string[];
     errorRegister?: string;
     /** Original kernel entry and selector when a pointed-to vector is expanded. */
-    multiplexer?: { name: "socketcall"; selector: number };
+    multiplexer?: { name: string; selector: number };
   };
   /** Source instruction call flavour, e.g. `invoke-static` or `invoke-super`. */
   callKind?: string;

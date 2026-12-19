@@ -17,7 +17,7 @@ import {
   UnaryOpExpression,
   UnknownEffectExpression,
 } from "../ir/IR.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator, type StackArgumentLayout } from "../ir/IRTypes.ts";
 import {
   exactInteger,
   foldIntegerBinary,
@@ -26,46 +26,52 @@ import {
 
 // A scalar's identity can move through copies, but can only be rendered using
 // a register that still contains it. Stack offsets share one local anchor.
-type Value = ConstantExpression | { offset: number } | { scalar: true };
-type Store = { offset: number; bytes: number; value: Value };
+type Value = ConstantExpression | { offset: bigint } | { scalar: true };
+
+export const STACK_ARGUMENT_SCAN_LIMIT = 256;
+
+function literal(value: bigint, bits: number): IRConstant {
+  const n = Number(value);
+  return new IRConstant(Number.isSafeInteger(n) ? n : value, bits);
+}
 
 /** Recover complete word vectors from a straight-line instruction suffix. */
 export function recoverStackArguments(
   instructions: readonly IRInstruction[],
-  pointer: string,
-  count: number,
+  layout: StackArgumentLayout,
   arch: ArchModel,
 ): IRExpression[] | undefined {
-  const regs = new Map<string, Value>();
-  let stores: Store[] = [];
+  const { register, count, stride, offset: first } = layout;
   const word = arch.stackSlotSize();
-  if (!Number.isInteger(count) || count < 1 || count > 6 || word !== 4) return;
+  const bits = word * 8;
+  if (
+    ![first, stride, count, bits].every(Number.isSafeInteger) ||
+    count < 1 || bits <= 0 || Math.abs(stride) < word
+  ) return;
+  const regs = new Map<string, Value>();
+  const stores = new Map<bigint, Value>();
   const key = (name: string) => arch.canonicalRegister(name) ?? name;
   const unknown = (): Value => ({ scalar: true });
-  const offsetAtWidth = (value: bigint) =>
-    Number(BigInt.asIntN(word * 8, value));
+  const offsetAtWidth = (value: bigint) => BigInt.asIntN(bits, value);
   const truncate = (
     value: ConstantExpression,
     bits: number,
   ): ConstantExpression | undefined => {
     const integer = exactInteger(value.constant.value);
     if (integer === undefined) return;
-    const constant = new IRConstant(
-      Number(BigInt.asUintN(bits, integer)),
-      bits,
-    );
+    const constant = literal(BigInt.asUintN(bits, integer), bits);
     constant.integerFormat = value.constant.integerFormat;
     return new ConstantExpression(constant);
   };
   const read = (name: string): Value => {
     if (arch.isZeroRegister(name)) {
-      return new ConstantExpression(new IRConstant(0, word * 8));
+      return new ConstantExpression(new IRConstant(0, bits));
     }
-    if (arch.registerBitWidth(name) > word * 8) return unknown();
+    if (arch.registerBitWidth(name) > bits) return unknown();
     const canonical = key(name);
     let value = regs.get(canonical);
     if (!value) {
-      value = arch.isStackPointer(name) ? { offset: 0 } : unknown();
+      value = arch.isStackPointer(name) ? { offset: 0n } : unknown();
       regs.set(canonical, value);
     }
     if (arch.registerBitWidth(name) !== arch.registerBitWidth(canonical)) {
@@ -80,14 +86,14 @@ export function recoverStackArguments(
     }
     regs.set(key(name), unknown());
   };
-  const stackOffset = (value: Value): number | undefined =>
+  const stackOffset = (value: Value): bigint | undefined =>
     "offset" in value ? value.offset : undefined;
-  const address = (ref: IRMemoryRef): number | undefined => {
+  const address = (ref: IRMemoryRef): bigint | undefined => {
     if (!hasFixedBaseOffset(ref)) return;
     const base = stackOffset(read(ref.base.name));
     return base === undefined
       ? undefined
-      : offsetAtWidth(BigInt(base) + BigInt(ref.offset));
+      : offsetAtWidth(base + BigInt(ref.offset));
   };
   const evaluate = (expr: IRExpression, depth = 0): Value => {
     if (depth > 32) return unknown();
@@ -111,7 +117,7 @@ export function recoverStackArguments(
         left === right &&
         (expr.op === BinaryOperator.Xor || expr.op === BinaryOperator.Sub)
       ) {
-        return new ConstantExpression(new IRConstant(0, word * 8));
+        return new ConstantExpression(new IRConstant(0, bits));
       }
       const base = stackOffset(left);
       const constant = right instanceof ConstantExpression
@@ -123,7 +129,7 @@ export function recoverStackArguments(
       ) {
         return {
           offset: offsetAtWidth(
-            BigInt(base) +
+            base +
               constant * (expr.op === BinaryOperator.Sub ? -1n : 1n),
           ),
         };
@@ -141,7 +147,7 @@ export function recoverStackArguments(
   };
   const apply = (effect: IRExpression, conditional = false): void => {
     if (effect instanceof UnknownEffectExpression) {
-      stores = [];
+      stores.clear();
       regs.clear();
     } else if (effect instanceof ConditionalEffectExpression) {
       for (const child of [...effect.whenTrue, ...effect.whenFalse]) {
@@ -152,20 +158,14 @@ export function recoverStackArguments(
         const dst = effect.dst.register.name;
         const value = evaluate(effect.src);
         kill(dst);
-        if (!conditional && arch.registerWriteDefines(dst, key(dst))) {
-          // Only complete ABI words can carry pointers or live scalar aliases.
-          if (
-            (value instanceof ConstantExpression &&
-              arch.registerBitWidth(dst) <= word * 8) ||
-            arch.registerBitWidth(dst) === word * 8
-          ) {
-            regs.set(
-              key(dst),
-              value instanceof ConstantExpression
-                ? truncate(value, arch.registerBitWidth(dst)) ?? unknown()
-                : value,
-            );
-          }
+        const target = key(dst);
+        if (conditional || !arch.registerWriteDefines(dst, target)) return;
+        const width = arch.registerBitWidth(dst);
+        if (value instanceof ConstantExpression && width <= bits) {
+          regs.set(target, truncate(value, width) ?? unknown());
+        } else if (width === bits) {
+          // Only a complete ABI word can carry a pointer or scalar alias.
+          regs.set(target, value);
         }
       } else {
         const ref = effect.dst instanceof MemoryExpression
@@ -178,29 +178,32 @@ export function recoverStackArguments(
         if (
           offset === undefined || bytes === undefined ||
           !Number.isSafeInteger(bytes) || bytes <= 0 || bytes > word ||
-          offset + bytes > 0x80000000
+          offsetAtWidth(offset + BigInt(bytes - 1)) < offset
         ) {
-          stores = [];
+          stores.clear();
           return;
         }
-        stores = stores.filter((store) =>
-          store.offset + store.bytes <= offset || offset + bytes <= store.offset
-        );
+        const end = offset + BigInt(bytes);
+        for (const start of stores.keys()) {
+          if (start < end && offset < start + BigInt(word)) {
+            stores.delete(start);
+          }
+        }
         if (!conditional && bytes === word) {
-          stores.push({ offset, bytes, value: evaluate(effect.src) });
+          stores.set(offset, evaluate(effect.src));
         }
       }
     }
   };
 
-  // The caller supplies one basic block. Bound the optional analysis; starting
-  // later loses facts, never establishes a definition from outside the suffix.
-  for (const inst of instructions.slice(-256)) {
+  // The caller supplies one basic block. Starting late loses facts and
+  // cannot establish a definition from outside this suffix.
+  for (const inst of instructions.slice(-STACK_ARGUMENT_SCAN_LIMIT)) {
     if (inst.syscallClobbers) {
-      stores = [];
+      stores.clear();
       for (const reg of inst.syscallClobbers) kill(reg);
     } else if (inst.isCall() || inst.isJump() || inst.isReturn()) {
-      stores = [];
+      stores.clear();
       regs.clear();
     } else {
       for (const effect of instructionExprs(inst)) {
@@ -208,17 +211,20 @@ export function recoverStackArguments(
       }
     }
   }
-  const base = stackOffset(read(pointer));
+  // Every slot needs its own complete store, even across address wrap.
+  if (count > stores.size) return;
+  const span = BigInt(count - 1) * BigInt(Math.abs(stride)) + BigInt(word);
+  if (BigInt.asUintN(bits, span - 1n) !== span - 1n) return;
+  const base = stackOffset(read(register));
   if (base === undefined) return;
   const result: IRExpression[] = [];
+  let slot = base + BigInt(first);
   for (let i = 0; i < count; i++) {
-    const value = stores.find((store) =>
-      store.offset === offsetAtWidth(BigInt(base) + BigInt(i * word))
-    )
-      ?.value;
+    const value = stores.get(offsetAtWidth(slot));
+    slot += BigInt(stride);
     if (!value) return;
     if (value instanceof ConstantExpression) {
-      const constant = truncate(value, word * 8);
+      const constant = truncate(value, bits);
       if (!constant) return;
       result.push(constant);
       continue;
@@ -230,7 +236,7 @@ export function recoverStackArguments(
           value.offset === current.offset))
     );
     if (live) {
-      result.push(new RegisterExpression(new IRRegister(live[0], word * 8)));
+      result.push(new RegisterExpression(new IRRegister(live[0], bits)));
       continue;
     }
     const stack = [...regs].find(([name, current]) =>
@@ -240,12 +246,9 @@ export function recoverStackArguments(
     result.push(
       new BinaryOpExpression(
         BinaryOperator.Add,
-        new RegisterExpression(new IRRegister(stack[0], word * 8)),
+        new RegisterExpression(new IRRegister(stack[0], bits)),
         new ConstantExpression(
-          new IRConstant(
-            offsetAtWidth(BigInt(value.offset) - BigInt(stack[1].offset)),
-            word * 8,
-          ),
+          literal(offsetAtWidth(value.offset - stack[1].offset), bits),
         ),
       ),
     );

@@ -262,7 +262,8 @@ console.log("syscall-lifting: all assertions passed");
   assert(
     "expanded call retains kernel entry and selector",
     expanded.syscall?.number === 102 &&
-      expanded.syscall.multiplexer?.selector === 1,
+      expanded.syscall.multiplexer?.name === "socketcall" &&
+      expanded.syscall.multiplexer.selector === 1,
   );
   assert(
     "multiplexer slot metadata does not describe expanded arguments",
@@ -287,6 +288,12 @@ console.log("syscall-lifting: all assertions passed");
     "non-Linux multiplexer is not expanded",
     map({
       r2: { ...r2, getSyscallConvention: () => ({ bits: 32, os: "darwin" }) },
+    }).func === "socketcall",
+  );
+  assert(
+    "a different syscall word width leaves the vector untouched",
+    map({
+      r2: { ...r2, getSyscallConvention: () => ({ bits: 64, os: "linux" }) },
     }).func === "socketcall",
   );
   const selector = (insts[4].expr as AssignExpression)
@@ -339,7 +346,7 @@ console.log("syscall-lifting: all assertions passed");
   );
   assert(
     "socket parameters have kernel integer types",
-    call.parameterTypes?.every((type) => type.name === "int") === true,
+    call.parameterTypes?.every((type) => type?.name === "int") === true,
   );
 }
 
