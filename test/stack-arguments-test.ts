@@ -13,9 +13,12 @@ import {
   IRRegister,
   MemoryExpression,
   RegisterExpression,
+  TypeInfo,
+  UnaryOpExpression,
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { linuxSocketcall } from "../src/semantics/LinuxSyscalls.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -75,6 +78,45 @@ const literals = (values: IRExpression[] | undefined) =>
   ).join(",");
 
 assert("push vector has stable slots", literals(recover(vector())) === "2,1,0");
+{
+  const sum = (left: IRExpression) =>
+    new BinaryOpExpression(
+      BinaryOperator.Add,
+      left,
+      c(47),
+      integerSemantics(8),
+    );
+  for (const left of [c(250), r("esi")]) {
+    const args = recover([
+      ...vector(),
+      assign("esi", c(250)),
+      store(4, sum(left)),
+    ]);
+    assert(
+      "the addition wraps at eight bits before the 32-bit store: " + left,
+      literals(args) === "2,41,0",
+    );
+  }
+  for (
+    const fp of [
+      new ConstantExpression(new IRConstant(41, 32, TypeInfo.float(32))),
+      new UnaryOpExpression(UnaryOperator.Neg, c(41), undefined, 32),
+      new BinaryOpExpression(BinaryOperator.Add, c(40), c(1), undefined, 32),
+      new BinaryOpExpression(
+        BinaryOperator.Sub,
+        r("esi"),
+        r("esi"),
+        undefined,
+        32,
+      ),
+    ]
+  ) {
+    assert(
+      "floating values cannot supply integer slots: " + fp,
+      !recover([...vector(), store(4, fp)]),
+    );
+  }
+}
 assert(
   "explicit stack stores recover",
   literals(recover([

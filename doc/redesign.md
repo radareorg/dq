@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — VALUE-1b. Apply the operation's width before placing an
-integer into a stack argument slot. Check the same expression against
-the register path (§§5–6).
+**Next up** — FLOW-2c. Preserve the untouched bits when copying a
+register into a narrow view. Test low and shifted bytes against the
+same register profile used for constant writes (§§6–7).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -439,7 +439,7 @@ Report production line changes separately from tests and documentation.
   - [x] **VALUE-1a** Fold integer operands in IR for both snapshots and
     local definitions. Remove the AST evaluator that rebuilds every
     operation with 64-bit operands. Keep floating-point operations separate.
-  - [ ] **VALUE-1b** Pass the same binary operation facts through
+  - [x] **VALUE-1b** Pass the same binary operation facts through
     `StackArguments`. Check wrapping arithmetic, copies, floating-point
     inputs and a wider destination slot.
 - [ ] **VALUE-2** Migrate and delete private backward scans in
@@ -470,8 +470,10 @@ Report production line changes separately from tests and documentation.
     the unresolved number in `InstructionMapper.mapSyscall`. Test known and
     unknown upper bits before retiring the alias fallback. Retain recovery
     in `syscall-ragg-bind-decoded-x86`.
-  - [ ] **FLOW-2c** Check nonconstant partial writes and multiple live views
-    at joins. Preserve the original read point and evaluate effects once.
+  - [ ] **FLOW-2c** Apply the partial write mask to copies. Test low and
+    shifted bytes, an intervening write and a zero-extending control.
+  - [ ] **FLOW-2d** Check multiple live views at joins and writes from
+    loads and calls. Preserve the original read point and evaluate effects once.
 - [ ] **REGION-1** Restrict `Structurer` to control-flow regions and AST
   construction. Remove repeated work in call and condition recovery,
   declaration merging, simplification and type propagation. Keep operations
@@ -1042,3 +1044,21 @@ The build, focused type checks, all 249 unit files, runtime checks, 60
 round trips (336 executions), 232 integration specs and all 11 native
 parity checks passed. Eight native samples and 75 integration outputs
 matched `6c5984c` byte for byte. This stage removed 31 net production lines.
+
+### VALUE-1b · Apply operation width before slot width
+
+[Stack argument recovery](../src/analysis/StackArguments.ts) tracks stack
+offsets and copies as well as integers. It can keep those local rules and
+pass the existing operation type to the same integer folder as VALUE-1a.
+Only the final store converts the result to the slot width. Floating-point
+inputs stay unknown, including subtraction of a register from itself.
+
+The [stack tests](../test/stack-arguments-test.ts) now recover `41` for
+the eight-bit sum in a wider slot, both directly and through a register.
+The build, focused type checks, 249 unit files, runtime checks, 60 round
+trips (336 executions), 232 integration specs and 11 native parity checks
+passed. Eight native samples and 75 integration outputs matched `f4b878b`.
+
+A separate copy probe exposed two failures after `mov rax, rdi`. Writing
+`al` from `sil` replaced the entire return value. Writing `ah` from `dl`
+lost the write. FLOW-2c needs the same bit range for both sources.

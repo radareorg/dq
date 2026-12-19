@@ -97,9 +97,11 @@ export function recoverStackArguments(
   };
   const evaluate = (expr: IRExpression, depth = 0): Value => {
     if (depth > 32) return unknown();
-    if (expr instanceof ConstantExpression) return expr;
+    if (expr instanceof ConstantExpression) {
+      return expr.integer ? expr : unknown();
+    }
     if (expr instanceof RegisterExpression) return read(expr.register.name);
-    if (expr instanceof BinaryOpExpression) {
+    if (expr instanceof BinaryOpExpression && !expr.floating) {
       const left = evaluate(expr.left, depth + 1);
       const right = evaluate(expr.right, depth + 1);
       if (
@@ -110,6 +112,7 @@ export function recoverStackArguments(
           expr.op,
           left.constant,
           right.constant,
+          expr.integer,
         );
         return folded ? new ConstantExpression(folded) : unknown();
       }
@@ -135,7 +138,7 @@ export function recoverStackArguments(
         };
       }
     }
-    if (expr instanceof UnaryOpExpression) {
+    if (expr instanceof UnaryOpExpression && !expr.floating) {
       const operand = evaluate(expr.operand, depth + 1);
       if (operand instanceof ConstantExpression) {
         const folded = foldIntegerUnary(expr.op, operand.constant);
