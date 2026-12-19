@@ -163,6 +163,30 @@ export class RegisterExpression extends IRExpression {
   }
 }
 
+/** Keep wide immediates exact, including values wrapped by a lifted expression. */
+export function operandLiteral(op?: IROperand): number | bigint | undefined {
+  if (!op || typeof op !== "object") return;
+  const value = "value" in op
+    ? op.value
+    : "constant" in op && op.constant && typeof op.constant === "object" &&
+        "value" in op.constant
+    ? op.constant.value
+    : undefined;
+  if (typeof value === "number" || typeof value === "bigint") return value;
+}
+
+/** Operand identity must never depend on the expression's printed text. */
+export function operandName(op?: IROperand): string | undefined {
+  if (!op || typeof op !== "object") return;
+  if ("name" in op && typeof op.name === "string") return op.name;
+  if (
+    "register" in op && op.register && typeof op.register === "object" &&
+    "name" in op.register && typeof op.register.name === "string"
+  ) {
+    return op.register.name;
+  }
+}
+
 /** Only these references can be identified by a base register and a displacement. */
 export function hasFixedBaseOffset(
   ref: IRMemoryRef,
@@ -452,6 +476,8 @@ export class IRInstruction {
   forwardsEntryArguments?: boolean;
   jump?: number;
   fail?: number;
+  /** Address of the instruction whose statement includes this operation. */
+  foldedInto?: Addr;
   /** Null means consumed by another statement. Undefined uses ordinary lifting. */
   sourceStatement?: AstNode | null;
   /** Null means an explicit void return, with no machine result to recover. */
@@ -911,13 +937,7 @@ export namespace IRSerializer {
   }
   /** Deserialize JSON back into an IRFunction instance. */
   export function deserialize(json: string): IRFunction {
-    interface PlainFn {
-      name: string;
-      addr: number;
-      returnType?: any;
-      basicBlocks: any;
-      entryBlock: { addr: number };
-    }
+    type PlainFn = Pick<IRFunction, "name" | "addr" | "returnType">;
     const plain: PlainFn = JSON.parse(json, (_k, v) => {
       if (v && v.__map) return new Map(v.__map);
       if (v && v.__set) return new Set(v.__set);

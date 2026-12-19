@@ -650,6 +650,7 @@ export class LoopSynthesizer {
           ctx.currentInsts,
           (op) =>
             ctx.mapConditionOperandFn?.(branch, op) ?? ctx.mapOperandFn(op),
+          (a, b) => this.arch.sameRegister(a, b),
         );
         condition = recovery.branchFactAt(idx)?.condition;
       }

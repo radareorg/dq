@@ -4,6 +4,7 @@ import {
   ConstExpr,
   ExprNode,
 } from "../ast/HighLevelAST.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 import { invertCondition as invertComparison } from "../ast/Condition.ts";
 import {
   AssignExpression,
@@ -18,8 +19,12 @@ import {
   IROpcode,
   type IROperand,
   IRRegister,
+  memoryBitWidth,
   MemoryExpression,
+  memoryReference,
   OpaqueValueExpression,
+  operandLiteral,
+  operandName,
   RegisterExpression,
   TypeInfo,
 } from "../ir/IR.ts";
@@ -84,6 +89,10 @@ export function floatComparison(
   return comparison;
 }
 
+const fallbackArch = ArchModel.fromRegisterProfile();
+const sameRegisterWithoutProfile = (a: string, b: string) =>
+  fallbackArch.sameRegister(a, b);
+
 /**
  * `vs`/`vc` after a flag-setting add or subtract: the signed overflow of
  * that operation, spelled `__overflow(a + b) != 0` (Swift's checked
@@ -95,6 +104,7 @@ export function overflowCondition(
   code: string,
   producer: IRInstruction,
   operand: (op: IROperand) => ExprNode,
+  sameRegister = sameRegisterWithoutProfile,
 ): BinaryExpr | undefined {
   if (code !== "vs" && code !== "vc") return undefined;
   const mnemonic = normalizeMnemonic(producer.mnemonic ?? "");
@@ -104,11 +114,12 @@ export function overflowCondition(
   const [a, b] = compare ? ops : ops.slice(1);
   if (!a || !b || ops.length !== (compare ? 2 : 3)) return undefined;
   if (!compare) {
-    const name = (op: IROperand) =>
-      "name" in op && typeof op.name === "string" ? op.name : "";
-    const storage = (n: string) => n.replace(/^[wx](\d+)$/, "r$1");
-    const dst = storage(name(ops[0]));
-    if ([a, b].some((op) => name(op) && storage(name(op)) === dst)) return;
+    const dst = operandName(ops[0]);
+    if (!dst) return;
+    for (const input of [a, b]) {
+      const name = operandName(input);
+      if (name && sameRegister(name, dst)) return;
+    }
   }
   const add = mnemonic === "adds" || mnemonic === "cmn";
   const arithmetic = new BinaryExpr(
@@ -176,7 +187,7 @@ export class ConditionRecovery {
   constructor(
     private insts: IRInstruction[],
     private mapOperandFn: (op: IROperand) => ExprNode,
-    private sameRegister: (a: string, b: string) => boolean = (a, b) => a === b,
+    private sameRegister = sameRegisterWithoutProfile,
   ) {}
 
   branchFactAt(branchIdx: number): BranchConditionFact | undefined {
@@ -279,7 +290,13 @@ export class ConditionRecovery {
     const code = this.conditionCode(consumer);
     const range: [number, number] = [consumer.addr, consumer.endAddr];
     if (code === "vs" || code === "vc") {
-      return overflowCondition(range, code, cmp, this.mapOperandFn);
+      return overflowCondition(
+        range,
+        code,
+        cmp,
+        this.mapOperandFn,
+        this.sameRegister,
+      );
     }
     const op = code ? this.conditionOperator(code) : undefined;
     if (!op) return undefined;
@@ -405,12 +422,7 @@ export class ConditionRecovery {
     // unsigned ordering, even if an earlier mov zero-extended that load.
     // The ESIL subtraction itself may have the host word width.
     if (/^j(?:g|ge|l|le|a|ae|b|be)$/.test(code ?? "")) {
-      const lhs = operands[0];
-      const bits = lhs instanceof IRRegister
-        ? lhs.size
-        : lhs instanceof MemoryExpression
-        ? lhs.integer?.bits
-        : undefined;
+      const bits = this.operandBits(operands[0]);
       if (bits && [8, 16, 32, 64].includes(bits)) {
         const test = new BinaryExpr(range, op, left, right);
         test.integer = integerSemantics(bits, /^j[gl]/.test(code!));
@@ -429,8 +441,11 @@ export class ConditionRecovery {
       /^(?:hi|ls|lo|hs|cc|cs|a|ae|b|be|ja|jae|jb|jbe|bhi|bls|blo|bhs|bcc|bcs)$/
         .test(code ?? "")
     ) {
-      const bits = (operands[0] as any)?.size ?? left.typeInfo?.size;
-      if ([8, 16, 32, 64].includes(bits) && left.typeInfo?.signed !== false) {
+      const bits = this.operandBits(operands[0]) ?? left.typeInfo?.size;
+      if (
+        bits && [8, 16, 32, 64].includes(bits) &&
+        left.typeInfo?.signed !== false
+      ) {
         const type = TypeInfo.integer(bits, false);
         // This is a register view. A checked Swift UInt conversion would
         // trap before the branch when the high bit of an input is set.
@@ -645,8 +660,8 @@ export class ConditionRecovery {
       : this.compareOperands(prev.inst);
     if (!prevOps) return undefined;
 
-    const nzcv = this.operandNumber(ops[2]);
-    if (nzcv === undefined) return undefined;
+    const nzcv = Number(operandLiteral(ops[2]));
+    if (!Number.isInteger(nzcv)) return undefined;
     const immHolds = this.nzcvSatisfies(nzcv, code2);
     if (immHolds === undefined) return undefined;
 
@@ -673,7 +688,7 @@ export class ConditionRecovery {
 
   /** Fallback for older r2 output without the opex.cc predicate. */
   private trailingConditionCode(inst: IRInstruction): string | undefined {
-    const text = String((inst as any).disasm || (inst as any).opcode || "");
+    const text = inst.disasm || inst.opcode;
     const last = text.split(",").pop()?.trim().toLowerCase();
     return last && this.conditionOperator(last) ? last : undefined;
   }
@@ -734,9 +749,10 @@ export class ConditionRecovery {
       // it compares r against zero; other operand pairs have AND semantics
       // this recovery cannot spell as a comparison.
       if (/^(?:test|tst)$/.test(normalizeMnemonic(cmp.mnemonic || ""))) {
-        const same = this.operandName(left) !== undefined &&
-          this.operandName(left) === this.operandName(right);
-        if (same) return [left, new IRConstant(0, 64)];
+        const name = operandName(left);
+        if (name !== undefined && name === operandName(right)) {
+          return [left, new IRConstant(0, 64)];
+        }
         if (!(cmp.flagResult instanceof BinaryOpExpression)) return undefined;
       }
       if (
@@ -837,7 +853,7 @@ export class ConditionRecovery {
         mnemonic,
       )?.[1] ?? mnemonic;
     }
-    const raw = (inst as any).condCode ?? mnemonic;
+    const raw = inst.condCode ?? mnemonic;
     return typeof raw === "string" && raw.length > 0
       ? raw.toLowerCase()
       : undefined;
@@ -883,8 +899,8 @@ export class ConditionRecovery {
     }
     if (normalized === "tbz" || normalized === "tbnz") {
       const reg = branch.operands?.[0];
-      const bit = this.operandNumber(branch.operands?.[1]);
-      if (!reg || bit === undefined || bit < 0 || bit > 63) {
+      const bit = Number(operandLiteral(branch.operands?.[1]));
+      if (!reg || !Number.isInteger(bit) || bit < 0 || bit > 63) {
         return undefined;
       }
       const range: [number, number] = [branch.addr, branch.endAddr];
@@ -896,10 +912,8 @@ export class ConditionRecovery {
             : invertComparison(materialized) as BinaryExpr | undefined;
         }
       }
-      const width = typeof (reg as any).size === "number" &&
-          (reg as any).size > 0
-        ? (reg as any).size
-        : 64;
+      const size = this.operandBits(reg);
+      const width = size && size > 0 ? size : 64;
       // Testing the top bit is a sign test: render it as one.
       if (bit === width - 1) {
         const value = this.mapOperandFn(reg);
@@ -955,7 +969,7 @@ export class ConditionRecovery {
     branch: IRInstruction,
     reg: IROperand | undefined,
   ): BinaryExpr | undefined {
-    const name = this.operandName(reg);
+    const name = operandName(reg);
     const branchIdx = this.insts.indexOf(branch);
     if (!name || branchIdx < 0) return undefined;
     for (let i = branchIdx - 1; i >= Math.max(0, branchIdx - 4); i--) {
@@ -963,7 +977,7 @@ export class ConditionRecovery {
       if (
         !(inst?.expr instanceof AssignExpression) ||
         !(inst.expr.dst instanceof RegisterExpression) ||
-        !this.sameWordRegister(inst.expr.dst.register.name, name)
+        !this.sameRegister(inst.expr.dst.register.name, name)
       ) {
         continue;
       }
@@ -979,14 +993,6 @@ export class ConditionRecovery {
       return this.conditionForConsumer(i);
     }
     return undefined;
-  }
-
-  /** arm64 w8/x8 name one register; other names must match exactly. */
-  private sameWordRegister(left: string, right: string): boolean {
-    if (left === right) return true;
-    const a = left.match(/^[wx](\d+)$/);
-    const b = right.match(/^[wx](\d+)$/);
-    return !!a && !!b && a[1] === b[1];
   }
 
   private isConstantOf(expr: unknown, value: number): boolean {
@@ -1040,7 +1046,7 @@ export class ConditionRecovery {
     branch: IRInstruction,
     tested: IROperand | undefined,
   ): [ExprNode, ExprNode] | undefined {
-    const name = this.operandName(tested);
+    const name = operandName(tested);
     if (!name) return undefined;
     const idx = this.insts.indexOf(branch);
     for (let i = idx - 1; i >= 0 && i >= idx - 6; i--) {
@@ -1060,10 +1066,10 @@ export class ConditionRecovery {
       ) {
         // The compare exists only to feed this branch when nothing between
         // them reads or rewrites its result; its statement is then dead.
-        if (i === idx - 1) (inst as any).foldedInto = branch.addr;
+        if (i === idx - 1) inst.foldedInto = branch.addr;
         return [
-          this.mapOperandFn((src.operands[0] as RegisterExpression).register),
-          this.mapOperandFn((src.operands[1] as RegisterExpression).register),
+          this.mapOperandFn(src.operands[0].register),
+          this.mapOperandFn(src.operands[1].register),
         ];
       }
       return undefined;
@@ -1075,17 +1081,14 @@ export class ConditionRecovery {
     return isCompareBranchMnemonic(code);
   }
 
-  private operandName(op: unknown): string | undefined {
-    const name = (op as any)?.name;
-    return typeof name === "string" ? name : undefined;
-  }
-
-  private operandNumber(op: unknown): number | undefined {
-    if (op instanceof IRConstant) return Number(op.value);
-    if (typeof (op as any)?.value === "number") return (op as any).value;
-    if (typeof (op as any)?.constant?.value === "number") {
-      return (op as any).constant.value;
-    }
-    return undefined;
+  private operandBits(op: IROperand): number | undefined {
+    const mem = memoryReference(op);
+    if (mem) return memoryBitWidth(mem);
+    if (op instanceof RegisterExpression) return op.register.size;
+    if (op instanceof ConstantExpression) return op.constant.size;
+    if (
+      op && typeof op === "object" && "size" in op &&
+      typeof op.size === "number"
+    ) return op.size;
   }
 }

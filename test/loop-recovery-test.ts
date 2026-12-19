@@ -4,7 +4,10 @@
 import { LoopRecoveryPass } from "../src/passes/LoopRecoveryPass.ts";
 import { LoopSynthesizer } from "../src/structurer/LoopSynthesizer.ts";
 import { simplifyRegionLoops } from "../src/structurer/LoopRegions.ts";
-import { buildFunctionFacts } from "../src/analysis/FunctionFacts.ts";
+import {
+  buildFunctionFacts,
+  type LoopFact,
+} from "../src/analysis/FunctionFacts.ts";
 import { CilStackRecovery } from "../src/analysis/CilStackRecovery.ts";
 import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
 import {
@@ -34,6 +37,7 @@ import {
   ConstantExpression,
   IRBasicBlock,
   IRConstant,
+  type IRExpression,
   IRFunction,
   IRInstruction,
   IRMemoryRef,
@@ -73,7 +77,7 @@ function numExpr(value: number): ConstantExpression {
 function assign(
   addr: number,
   dst: RegisterExpression | MemoryExpression,
-  src: any,
+  src: IRExpression,
 ): IRInstruction {
   return new IRInstruction(
     addr,
@@ -192,14 +196,55 @@ assert(
   recovered[0].condInst === branchInst,
 );
 assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
+const functionFacts = buildFunctionFacts(fn, recovered);
+const counted = functionFacts.loops[0];
+const initNode = new AssignmentNode(
+  [0x100, 0x104],
+  new VarRefExpr([0, 0], "i"),
+  new ConstExpr([0, 0], 0),
+);
+
+function loopContext(currentInsts: IRInstruction[]) {
+  return {
+    currentInsts,
+    localVarMap: new StackSlotNameMap(),
+    mapExprFn: mapper.mapExpr.bind(mapper),
+    mapOperandFn: mapper.mapOperand.bind(mapper),
+    mapInstructionFn: () => undefined,
+  };
+}
+
+// Exercise variations through the same public synthesis path as the structurer.
+function synthesizeVariant(
+  fact: LoopFact,
+  body: AstNode[] = [],
+  branch?: IfNode,
+) {
+  const { addr, endAddr } = fact.condInst;
+  const statements: AstNode[] = [
+    initNode,
+    branch ?? new GotoNode([addr, endAddr], fact.condInst.jump ?? fact.header),
+    ...body,
+  ];
+  new LoopSynthesizer().synthesizeLoops(statements, [fact], {
+    ...loopContext(branch ? [fact.condInst] : [cmpInst, fact.condInst]),
+    mapInstructionFn: (inst) => inst === fact.condInst ? branch : undefined,
+  });
+  const result = statements.find((s) => s instanceof LoopNode);
+  if (!result) throw Error("failed to synthesize counted loop");
+  return result;
+}
+
 {
   const parser = new DisassemblyParser();
   const step = (expr: BinaryOpExpression) => assign(0x130, regExpr("i"), expr);
-  const mapped = (iterInst: IRInstruction) =>
-    (new LoopSynthesizer() as any).buildIterNodeFromFact(
-      { iterInst, source: { counter: reg("i") } },
-      { mapExprFn: mapper.mapExpr.bind(mapper) },
-    )?.value as BinaryExpr;
+  const mapped = (iterInst: IRInstruction) => {
+    const { iter } = synthesizeVariant({ ...counted, iterInst });
+    if (!(iter instanceof AssignmentNode && iter.value instanceof BinaryExpr)) {
+      throw Error("missing iterator expression");
+    }
+    return iter.value;
+  };
   for (const n of [0, 7, 9007199254740993n]) {
     const update = step(
       new BinaryOpExpression(
@@ -783,13 +828,7 @@ for (const layout of [[16, 32, 48], [16, 48, 32], [48, 32, 16]]) {
     new LoopSynthesizer().synthesizeLoops(
       stmts,
       buildFunctionFacts(fn, recover()).loops,
-      {
-        currentInsts,
-        localVarMap: new StackSlotNameMap(),
-        mapExprFn: mapper.mapExpr.bind(mapper),
-        mapOperandFn: mapper.mapOperand.bind(mapper),
-        mapInstructionFn: () => undefined,
-      },
+      loopContext(currentInsts),
     );
     return stmts;
   };
@@ -833,32 +872,22 @@ assert(
     diag.message.includes("confidence low")
   ),
 );
-const incompleteStmts: any[] = [
+const incompleteStmts: AstNode[] = [
   new ExprStmtNode(
     [0x120, 0x124],
     new CallExpr([0x120, 0x124], "printf", [new ConstExpr([0, 0], "Count %d")]),
   ),
 ];
-new LoopSynthesizer().synthesizeLoops(incompleteStmts, incompleteFacts.loops, {
-  currentInsts: [cmpInst, branchInst],
-  localVarMap: new StackSlotNameMap(),
-  mapExprFn: mapper.mapExpr.bind(mapper),
-  mapOperandFn: (op: any) =>
-    op instanceof IRRegister
-      ? new VarRefExpr([0, 0], op.name)
-      : new ConstExpr([0, 0], op.value),
-  mapInstructionFn: () => undefined,
-});
+new LoopSynthesizer().synthesizeLoops(
+  incompleteStmts,
+  incompleteFacts.loops,
+  loopContext([cmpInst, branchInst]),
+);
 assert(
   "synthesizer does not invent loop with missing facts",
   incompleteStmts.every((stmt) => stmt.kind !== AstKind.Loop),
 );
 
-const initNode = new AssignmentNode(
-  [0x100, 0x104],
-  new VarRefExpr([0, 0], "i"),
-  new ConstExpr([0, 0], 0),
-);
 const printfNode = new ExprStmtNode(
   [0x120, 0x124],
   new CallExpr([0x120, 0x124], "printf", [
@@ -881,8 +910,7 @@ const latchCopyNode = new AssignmentNode(
   new VarRefExpr([0, 0], "x9"),
   new VarRefExpr([0, 0], "x10"),
 );
-const stmts: any[] = [initNode, printfNode, iterNode, latchCopyNode];
-const functionFacts = buildFunctionFacts(fn, recovered);
+const stmts: AstNode[] = [initNode, printfNode, iterNode, latchCopyNode];
 assert(
   "function facts keep one complete loop fact",
   functionFacts.loops.length === 1,
@@ -892,13 +920,7 @@ assert(
   functionFacts.loops[0].provenance.includes("loop-recovery"),
 );
 new LoopSynthesizer().synthesizeLoops(stmts, functionFacts.loops, {
-  currentInsts: [cmpInst, branchInst],
-  localVarMap: new StackSlotNameMap(),
-  mapExprFn: mapper.mapExpr.bind(mapper),
-  mapOperandFn: (op: any) =>
-    op instanceof IRRegister
-      ? new VarRefExpr([0, 0], op.name)
-      : new ConstExpr([0, 0], op.value),
+  ...loopContext([cmpInst, branchInst]),
   mapInstructionFn: (inst) => {
     if (inst === initInst) return initNode;
     if (inst === iterInst) return iterNode;
@@ -909,7 +931,7 @@ new LoopSynthesizer().synthesizeLoops(stmts, functionFacts.loops, {
 
 assert("complete facts synthesize one loop", stmts.length === 1);
 assert("synthesized statement is a loop", stmts[0].kind === AstKind.Loop);
-const loop = stmts[0] as unknown as LoopNode;
+const loop = stmts[0] as LoopNode;
 const call = (loop.body.statements[0] as ExprStmtNode).expr as CallExpr;
 assert(
   "loop synthesis does not rewrite printf arguments",
@@ -954,10 +976,7 @@ assert(
     b.addr === 0x120 ? { ...b, endAddr: 0x128 } : b
   );
   new LoopSynthesizer().synthesizeLoops(list, [{ ...fact, blockRanges }], {
-    currentInsts: [cmpInst, branchInst, side, iterInst],
-    localVarMap: new StackSlotNameMap(),
-    mapExprFn: mapper.mapExpr.bind(mapper),
-    mapOperandFn: (op) => mapper.mapOperand(op),
+    ...loopContext([cmpInst, branchInst, side, iterInst]),
     mapInstructionFn: (inst) =>
       inst === initInst ? initNode : inst === iterInst ? iterNode : undefined,
   });
@@ -984,49 +1003,42 @@ assert(
     new VarRefExpr([0, 0], "x2"),
     new VarRefExpr([0, 0], "x3"),
   );
-  const latchBody: AstNode[] = [usefulCall, reload];
-  const extras = (new LoopSynthesizer() as any).extractLatchIterStatements(
-    latchBody,
-    {
-      tail: 0x500,
-      iterInst: { addr: 0x504 },
-      blockRanges: [{ addr: 0x500, endAddr: 0x510 }],
-    },
-  ) as AstNode[];
+  const loop = synthesizeVariant({
+    ...counted,
+    tail: 0x500,
+    iterInst: assign(
+      0x504,
+      regExpr("i"),
+      new BinaryOpExpression("+", regExpr("i"), numExpr(1)),
+    ),
+    blockRanges: [...counted.blockRanges, { addr: 0x500, endAddr: 0x510 }],
+  }, [usefulCall, reload]);
   assert(
     "latch work before the induction update remains in the loop body",
-    latchBody.length === 1 && latchBody[0] === usefulCall &&
-      extras.length === 1 && extras[0] === reload,
+    loop.body.statements.length === 1 &&
+      loop.body.statements[0] === usefulCall &&
+      loop.iter instanceof BlockNode && loop.iter.statements.length === 2 &&
+      loop.iter.statements[1] === reload,
   );
 }
 
 {
   const crossRegisterIter = assign(
-    0x520,
+    0x130,
     regExpr("r8"),
     new BinaryOpExpression("-", regExpr("r4"), numExpr(1)),
   );
-  (crossRegisterIter as any).mnemonic = "dec";
-  const mapped = (new LoopSynthesizer() as any).buildIterNodeFromFact(
-    {
-      iterInst: crossRegisterIter,
-      source: { counter: reg("r8") },
-    },
-    {
-      mapExprFn: () =>
-        new BinaryExpr(
-          [0x520, 0x524],
-          BinaryOperator.Sub,
-          new VarRefExpr([0, 0], "r4"),
-          new ConstExpr([0, 0], 1),
-        ),
-    },
-  ) as AssignmentNode;
+  crossRegisterIter.mnemonic = "dec";
+  const { iter } = synthesizeVariant({
+    ...counted,
+    iterInst: crossRegisterIter,
+    source: { ...counted.source, counter: reg("r8") },
+  });
   assert(
     "cross-register decrement keeps its lifted source expression",
-    mapped.value instanceof BinaryExpr &&
-      mapped.value.left instanceof VarRefExpr &&
-      mapped.value.left.name === "r4",
+    iter instanceof AssignmentNode && iter.value instanceof BinaryExpr &&
+      iter.value.left instanceof VarRefExpr &&
+      iter.value.left.name === "r4",
   );
 }
 
@@ -1086,7 +1098,7 @@ function buildLatchTestedLoop(
 function synthesizeLatchTestedLoop(
   bound: IRRegister | IRConstant,
   guarded = false,
-): { stmts: any[]; postTested: boolean } {
+): { stmts: AstNode[]; postTested: boolean } {
   const built = buildLatchTestedLoop(bound, guarded);
   const loops = new LoopRecoveryPass().analyze(built.fn);
   const facts = buildFunctionFacts(built.fn, loops);
@@ -1111,15 +1123,9 @@ function synthesizeLatchTestedLoop(
       new ConstExpr([0, 0], 1),
     ),
   );
-  const list: any[] = [init, body, iter];
+  const list: AstNode[] = [init, body, iter];
   new LoopSynthesizer().synthesizeLoops(list, facts.loops, {
-    currentInsts: built.insts,
-    localVarMap: new StackSlotNameMap(),
-    mapExprFn: mapper.mapExpr.bind(mapper),
-    mapOperandFn: (op: any) =>
-      op instanceof IRRegister
-        ? new VarRefExpr([0, 0], op.name)
-        : new ConstExpr([0, 0], op.value),
+    ...loopContext(built.insts),
     mapInstructionFn: (inst) => {
       if (inst === built.initInst) return init;
       if (inst === built.iterInst) return iter;
@@ -1320,10 +1326,7 @@ assert(
     new GotoNode([0x630, 0x634], headerM.addr),
   ];
   new LoopSynthesizer().synthesizeLoops(body, facts.loops, {
-    currentInsts: [headerWork, headerExit, shortcut],
-    localVarMap: new StackSlotNameMap(),
-    mapExprFn: mapper.mapExpr.bind(mapper),
-    mapOperandFn: (operand: any) => operand,
+    ...loopContext([headerWork, headerExit, shortcut]),
     mapInstructionFn: (inst) => inst === headerExit ? exitNode : undefined,
   });
   const cycle = body[0] as LoopNode;
@@ -1344,8 +1347,8 @@ assert(
 // the predicate rather than placing the whole statement in `while (...)`.
 {
   const branch = new IRInstruction(0x280, 0x284, IROpcode.CJmp, []);
-  (branch as any).mnemonic = "jmp_false";
-  (branch as any).jump = 0x270;
+  branch.mnemonic = "jmp_false";
+  branch.jump = 0x270;
   const predicate = new UnaryExpr(
     [0x280, 0x284],
     UnaryOperator.LogicalNot,
@@ -1358,28 +1361,20 @@ assert(
       new GotoNode([0x280, 0x284], 0x270),
     ]),
   );
-  const context = {
-    currentInsts: [branch],
-    localVarMap: new StackSlotNameMap(),
-    mapExprFn: mapper.mapExpr.bind(mapper),
-    mapOperandFn: (operand: any) => operand,
-    mapInstructionFn: () => mapped,
-  };
-  const direct = (new LoopSynthesizer() as any).buildCondNode(
-    { condInst: branch, conditionInverted: false },
-    context,
-  );
+  const condition = (conditionInverted: boolean) =>
+    synthesizeVariant(
+      { ...counted, condInst: branch, conditionInverted },
+      [],
+      mapped,
+    ).condition;
   assert(
     "directly lifted branch contributes an expression loop condition",
-    direct === predicate && direct.kind !== AstKind.If,
+    condition(false) === predicate,
   );
-  const inverted = (new LoopSynthesizer() as any).buildCondNode(
-    { condInst: branch, conditionInverted: true },
-    context,
-  );
+  const inverted = condition(true);
   assert(
     "directly lifted negated branch condition is inverted cleanly",
-    inverted.kind === AstKind.VarRef && inverted.name === "value",
+    inverted instanceof VarRefExpr && inverted.name === "value",
   );
 }
 
@@ -1454,17 +1449,12 @@ assert(
   // Before loop synthesis the backedge is a goto at the latch address; it
   // anchors the loop region and is consumed by the do/while condition.
   const backedgeGoto = new GotoNode([0x334, 0x338], 0x310);
-  const list: any[] = [bodyCall, reload, backedgeGoto];
-  new LoopSynthesizer().synthesizeLoops(list, bareFacts.loops, {
-    currentInsts: [cmpP, backedge],
-    localVarMap: new StackSlotNameMap(),
-    mapExprFn: mapper.mapExpr.bind(mapper),
-    mapOperandFn: (op: any) =>
-      op instanceof IRRegister
-        ? new VarRefExpr([0, 0], op.name)
-        : new ConstExpr([0, 0], op.value),
-    mapInstructionFn: () => undefined,
-  });
+  const list: AstNode[] = [bodyCall, reload, backedgeGoto];
+  new LoopSynthesizer().synthesizeLoops(
+    list,
+    bareFacts.loops,
+    loopContext([cmpP, backedge]),
+  );
   const bareLoopNode = list.find((s) => s.kind === AstKind.Loop) as
     | LoopNode
     | undefined;
@@ -1522,21 +1512,16 @@ assert(
     [0x420, 0x424],
     new CallExpr([0x420, 0x424], "step", []),
   );
-  const wlist: any[] = [
+  const wlist: AstNode[] = [
     headerBranchStmt,
     whileBody,
     new GotoNode([0x430, 0x434], 0x410),
   ];
-  new LoopSynthesizer().synthesizeLoops(wlist, whileFacts.loops, {
-    currentInsts: [cmpW, headBranch],
-    localVarMap: new StackSlotNameMap(),
-    mapExprFn: mapper.mapExpr.bind(mapper),
-    mapOperandFn: (op: any) =>
-      op instanceof IRRegister
-        ? new VarRefExpr([0, 0], op.name)
-        : new ConstExpr([0, 0], op.value),
-    mapInstructionFn: () => undefined,
-  });
+  new LoopSynthesizer().synthesizeLoops(
+    wlist,
+    whileFacts.loops,
+    loopContext([cmpW, headBranch]),
+  );
   const whileNode = wlist.find((s) => s.kind === AstKind.Loop) as
     | LoopNode
     | undefined;
@@ -1684,15 +1669,10 @@ assert(
     fail,
     new ReturnNode([0x950, 0x954], new ConstExpr([0x950, 0x954], 0)),
   ];
-  new LoopSynthesizer().synthesizeLoops(list, facts.loops, {
-    currentInsts: [...fn.basicBlocks.values()].flatMap((block) =>
-      block.instructions
-    ),
-    localVarMap: new StackSlotNameMap(),
-    mapExprFn: mapper.mapExpr.bind(mapper),
-    mapOperandFn: (op) => mapper.mapOperand(op),
-    mapInstructionFn: () => undefined,
-  });
+  const insts = [...fn.basicBlocks.values()].flatMap((block) =>
+    block.instructions
+  );
+  new LoopSynthesizer().synthesizeLoops(list, facts.loops, loopContext(insts));
   const loop = list.find((stmt) => stmt instanceof LoopNode) as LoopNode;
   assert(
     "rotated loop runs the call before the continuation",

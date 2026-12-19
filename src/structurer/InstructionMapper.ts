@@ -24,6 +24,8 @@ import {
   IRRegister,
   MemoryExpression,
   OpaqueValueExpression,
+  operandLiteral,
+  operandName,
   RegisterExpression,
   storeFromOperands,
   SystemEffectExpression,
@@ -202,7 +204,7 @@ export class InstructionMapper {
         : [inst.sourceStatement];
     }
     if (inst.sourceStatement === null) return [];
-    if ((inst as any).foldedInto !== undefined) return [];
+    if (inst.foldedInto !== undefined) return [];
     // Retain the actual dispatch until a switch successfully consumes it.
     // A table alone does not establish a structured region or a selector.
     if (bb?.switchOp?.addr === inst.addr && inst.opcode === IROpcode.Jmp) {
@@ -333,7 +335,7 @@ export class InstructionMapper {
         parameterNames: this.ctx.currentFunctionParams?.map((param) =>
           param.name
         ),
-        stringByteLength: (inst as any).ptrsize,
+        stringByteLength: inst.ptrsize,
         isAsyncFunction: this.ctx.isAsyncFunction,
       });
       if (hermes === null) return undefined;
@@ -446,7 +448,7 @@ export class InstructionMapper {
   /** True for DEX input; cached from the loader-reported language. */
   private isDalvik(): boolean {
     if (this.dalvik === undefined) {
-      this.dalvik = (this.ctx.r2 as any)?.getBinLang?.() === "dalvik";
+      this.dalvik = this.ctx.r2?.getBinLang?.() === "dalvik";
     }
     return this.dalvik;
   }
@@ -476,7 +478,7 @@ export class InstructionMapper {
     range: AddrRange,
   ): ReturnNode | undefined {
     if (!this.isDalvik()) return undefined;
-    const op = parseDalvikOp((inst as any).disasm);
+    const op = parseDalvikOp(inst.disasm);
     if (op?.kind !== "return") return undefined;
     if (!op.value) return new ReturnNode(range);
     return new ReturnNode(range, new VarRefExpr(range, op.value));
@@ -495,10 +497,11 @@ export class InstructionMapper {
   ): AssignmentNode | undefined {
     if (!this.isDalvik()) return undefined;
     const next = this.nextInstruction(inst, bb, idx);
-    const moveResult = next ? parseDalvikOp((next as any).disasm) : undefined;
+    if (!next) return;
+    const moveResult = parseDalvikOp(next.disasm);
     if (moveResult?.kind !== "move-result") return undefined;
     const call = this.mapCallExpr(inst, range);
-    (next as any).foldedInto = inst.addr;
+    next.foldedInto = inst.addr;
     const target = new VarRefExpr(range, moveResult.dst, call.typeInfo);
     (target as any).javaType = (call as any).javaType;
     return new AssignmentNode(range, target, call);
@@ -523,7 +526,7 @@ export class InstructionMapper {
     | null
     | undefined {
     if (!this.isDalvik()) return undefined;
-    const op = parseDalvikOp((inst as any).disasm);
+    const op = parseDalvikOp(inst.disasm);
     if (!op) return undefined;
 
     if (op.kind === "cmp") {
@@ -531,11 +534,11 @@ export class InstructionMapper {
       // condition is recovered from the compare's inputs, so the compare
       // statement itself must not survive as a dead temporary.
       const next = this.nextInstruction(inst, bb, idx);
-      const tested = String((next as any)?.disasm || "").match(
+      const tested = String(next?.disasm || "").match(
         /^if-(?:eq|ne|lt|ge|gt|le)z\s+([vp]\d+)/i,
       )?.[1];
       if (next && tested === op.dst) {
-        (inst as any).foldedInto = next.addr;
+        inst.foldedInto = next.addr;
         return null;
       }
     }
@@ -581,9 +584,10 @@ export class InstructionMapper {
 
     if (op.kind === "filled-new-array" && expr instanceof AssignExpression) {
       const next = this.nextInstruction(inst, bb, idx);
-      const moveResult = next ? parseDalvikOp((next as any).disasm) : undefined;
+      if (!next) return;
+      const moveResult = parseDalvikOp(next.disasm);
       if (moveResult?.kind === "move-result") {
-        (next as any).foldedInto = inst.addr;
+        next.foldedInto = inst.addr;
         const literal = this.ctx.exprMapper.mapExpr(expr.src);
         const target = new VarRefExpr(range, moveResult.dst, literal.typeInfo);
         (target as any).javaType = (literal as any).javaType;
@@ -872,7 +876,7 @@ export class InstructionMapper {
         return storage && (matches(storage) || typedView) ? call : undefined;
       }
       if (prev.opcode === IROpcode.Cmov) {
-        const target = this.operandName(prev.operands?.[0]);
+        const target = operandName(prev.operands?.[0]);
         if (!matches(target)) {
           if (
             readRegister && target && this.ctx.callArgRecovery.archModel()
@@ -1142,30 +1146,8 @@ export class InstructionMapper {
     return result as ExprNode;
   }
 
-  private operandName(op: IROperand | undefined): string | undefined {
-    if (!op) return undefined;
-    if ("name" in op && typeof op.name === "string") return op.name;
-    if (
-      "register" in op && op.register && typeof op.register === "object" &&
-      "name" in op.register && typeof op.register.name === "string"
-    ) {
-      return op.register.name;
-    }
-    const text = typeof op.toString === "function" ? op.toString() : String(op);
-    return text || undefined;
-  }
-
-  private operandNumber(op: IROperand | undefined): number | undefined {
-    if (!op) return undefined;
-    if (op instanceof IRConstant) return Number(op.value);
-    if ("value" in op && typeof op.value === "number") return op.value;
-    if (
-      "constant" in op && op.constant && typeof op.constant === "object" &&
-      "value" in op.constant && typeof op.constant.value === "number"
-    ) {
-      return op.constant.value;
-    }
-    return undefined;
+  private operandText(op: IROperand | undefined): string | undefined {
+    return operandName(op) ?? (op?.toString() || undefined);
   }
 
   private mapDirectCall(
@@ -1281,12 +1263,12 @@ export class InstructionMapper {
     const code = this.conditionalMoveCode(inst);
     if (!code) return undefined;
 
-    const dstReg = this.operandName(inst.operands?.[0]);
+    const dstReg = this.operandText(inst.operands?.[0]);
     if (!dstReg) return undefined;
     // The arms of the arithmetic forms (`cset Rd, cc` = `csinc Rd, wzr, wzr,
     // !cc`) come from the lifted ESIL: r2 lists only the destination (and
     // for cinc/cinv/cneg one source) as structured operands.
-    const mnemonic = String((inst as any).mnemonic || "").toLowerCase();
+    const mnemonic = (inst.mnemonic || "").toLowerCase();
     const needsLiftedArms = [
       "csinc",
       "csinv",
@@ -1300,8 +1282,8 @@ export class InstructionMapper {
         inst.expr.src instanceof ConditionalExpression
       ? inst.expr.src
       : undefined;
-    const trueReg = this.operandName(inst.operands?.[1]);
-    const falseReg = this.operandName(inst.operands?.[2]) || dstReg;
+    const trueReg = this.operandText(inst.operands?.[1]);
+    const falseReg = this.operandText(inst.operands?.[2]) || dstReg;
     if (!lifted && !/^set[a-z]+$/.test(mnemonic) && (!trueReg || !falseReg)) {
       return undefined;
     }
@@ -1358,16 +1340,16 @@ export class InstructionMapper {
   private conditionalMoveCode(inst: IRInstruction): string | undefined {
     const set = /^set([a-z]+)$/.exec(inst.mnemonic?.toLowerCase() ?? "");
     if (set) return set[1];
-    const structured = (inst as any).condCode;
+    const structured = inst.condCode;
     if (typeof structured === "string" && structured.length > 0) {
       return structured.toLowerCase();
     }
-    const mnemonic = String((inst as any).mnemonic || "").toLowerCase();
+    const mnemonic = (inst.mnemonic || "").toLowerCase();
     if (mnemonic.startsWith("cmov") && mnemonic.length > 4) {
       return mnemonic.slice(4);
     }
     if (["csel", "csinc", "csinv", "csneg"].includes(mnemonic)) {
-      return this.operandName(inst.operands?.[inst.operands.length - 1])
+      return this.operandText(inst.operands?.[inst.operands.length - 1])
         ?.toLowerCase();
     }
     return undefined;
@@ -1593,7 +1575,7 @@ export class InstructionMapper {
     // The W and X views can share one 64-bit local.
     const narrow = new CastExpr(
       range,
-      TypeInfo.integer(32, false) as any,
+      TypeInfo.integer(32, false),
       value,
     );
     narrow.registerTruncation = true;
@@ -1638,11 +1620,12 @@ export class InstructionMapper {
           code,
           prev,
           (op) => {
-            const value = this.operandNumber(op);
+            const value = operandLiteral(op);
             return value !== undefined
-              ? new ConstExpr([prev.addr, prev.endAddr], value as any)
+              ? new ConstExpr([prev.addr, prev.endAddr], value)
               : this.preSubtractionOperand(op, prev);
           },
+          (a, b) => this.ctx.callArgRecovery.sameRegister(a, b),
         );
         if (
           !condition ||
@@ -1685,22 +1668,14 @@ export class InstructionMapper {
       }
       let left: ExprNode;
       let right: ExprNode;
-      const rightValue = cmp.floating
-        ? undefined
-        : this.operandNumber(cmp.right);
+      const rightValue = cmp.floating ? undefined : operandLiteral(cmp.right);
       this.ctx.exprMapper.updateContext({ currentInstruction: prev });
       try {
         left = cmp.writesResult
           ? this.preSubtractionOperand(cmp.left, prev)
           : this.cmpOperandExpr(cmp.left, prev);
         right = rightValue !== undefined
-          ? new ConstExpr(
-            [prev.addr, prev.endAddr],
-            // Past 2^53 only the operand's bigint is exact.
-            (cmp.right instanceof IRConstant
-              ? cmp.right.value
-              : rightValue) as any,
-          )
+          ? new ConstExpr([prev.addr, prev.endAddr], rightValue)
           : cmp.writesResult
           ? this.preSubtractionOperand(cmp.right, prev)
           : this.cmpOperandExpr(cmp.right, prev);
@@ -1746,14 +1721,15 @@ export class InstructionMapper {
         const range: AddrRange = [prev.addr, prev.endAddr];
         // An entry Bool's bit zero is its value. Preserve it independently of
         // later writes to the physical argument register (paired String csel).
-        const input = this.operandName(cmp.left);
+        const input = operandName(cmp.left);
         const parameter = functionParameterForRegister(
           this.ctx.currentFunctionParams,
           input,
           this.ctx.callArgRecovery.archModel(),
         );
         if (
-          rightValue === 1 && left instanceof VarRefExpr && input &&
+          (rightValue === 1 || rightValue === 1n) &&
+          left instanceof VarRefExpr && input &&
           parameter?.name === left.name &&
           this.isOriginalParameter(input, prev) &&
           ["Bool", "bool"].includes(parameter.type?.name ?? "")
@@ -1794,7 +1770,7 @@ export class InstructionMapper {
           return test;
         }
       }
-      const zero = new ConstExpr([prev.addr, prev.endAddr], 0 as any);
+      const zero = new ConstExpr([prev.addr, prev.endAddr], 0);
       const unsigned = (
         signedSide: BinaryOperator,
         ordinarySide: BinaryOperator,
@@ -1828,7 +1804,12 @@ export class InstructionMapper {
               [prev.addr, prev.endAddr],
               BinaryOperator.Gt,
               left,
-              new ConstExpr([prev.addr, prev.endAddr], (rightValue - 1) as any),
+              new ConstExpr(
+                [prev.addr, prev.endAddr],
+                typeof rightValue === "bigint"
+                  ? rightValue - 1n
+                  : rightValue - 1,
+              ),
             );
           }
           return new BinaryExpr(
@@ -1998,7 +1979,7 @@ export class InstructionMapper {
     op: IROperand,
     subtraction: IRInstruction,
   ): ExprNode {
-    const name = this.operandName(op);
+    const name = operandName(op);
     const idx = this.ctx.currentInsts.indexOf(subtraction);
     if (name && idx >= 0) {
       for (let i = idx - 1; i >= Math.max(0, idx - 8); i--) {
@@ -2029,7 +2010,7 @@ export class InstructionMapper {
   }
 
   private cmpOperandExpr(op: IROperand, producer?: IRInstruction): ExprNode {
-    const name = this.operandName(op);
+    const name = operandName(op);
     // Only surface parameter names backed by function facts (afvj/afij).
     const parameter = functionParameterForRegister(
       this.ctx.currentFunctionParams,
@@ -2214,7 +2195,7 @@ export class InstructionMapper {
       if (prev.isCall()) return undefined;
       if (instructionHasStateBarrier(prev)) return undefined;
       if (prev.opcode === IROpcode.Cmov) {
-        const target = this.operandName(prev.operands?.[0]);
+        const target = operandName(prev.operands?.[0]);
         if (!this.ctx.callArgRecovery.registerWriteDefines(target, regName)) {
           continue;
         }
@@ -2284,15 +2265,13 @@ export class InstructionMapper {
             );
             return new ConstExpr(
               [push.addr, prev.endAddr],
-              bits <= BigInt(Number.MAX_SAFE_INTEGER)
-                ? Number(bits)
-                : bits as any,
+              bits <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(bits) : bits,
             );
           }
         }
 
         if (
-          isLeaMnemonic((prev as any).mnemonic || "") &&
+          isLeaMnemonic(prev.mnemonic || "") &&
           prev.operands?.length >= 2
         ) {
           const value = this.mapLeaSource(prev);
@@ -2356,10 +2335,10 @@ export class InstructionMapper {
   }
 
   private stringReferencedBy(inst: IRInstruction): string | undefined {
-    const direct = this.stringAt((inst as any).ptr);
+    const direct = this.stringAt(inst.ptr);
     if (direct !== undefined) return direct;
 
-    const refs = (inst as any).refs;
+    const refs = inst.refs;
     if (Array.isArray(refs)) {
       for (const ref of refs) {
         const value = this.stringAt(ref?.addr);
@@ -2371,7 +2350,7 @@ export class InstructionMapper {
 
   private stringAt(addr: unknown): string | undefined {
     if (typeof addr !== "number") return undefined;
-    const resolved = (this.ctx.r2 as any)?.getStringAt?.(addr);
+    const resolved = this.ctx.r2?.getStringAt?.(addr);
     return typeof resolved?.string === "string" ? resolved.string : undefined;
   }
 
@@ -2434,7 +2413,7 @@ export class InstructionMapper {
 
   /** Map LEA as an address computation instead of a memory load. */
   mapLeaSource(inst: IRInstruction): ExprNode | undefined {
-    if (!isLeaMnemonic((inst as any).mnemonic || "")) {
+    if (!isLeaMnemonic(inst.mnemonic || "")) {
       return undefined;
     }
 
@@ -2707,7 +2686,7 @@ export class InstructionMapper {
   }
 
   mapConditionOperand(branch: IRInstruction, op: IROperand): ExprNode {
-    const regName = this.operandName(op);
+    const regName = operandName(op);
     if (!regName || !this.ctx.callArgRecovery.archModel().isRegister(regName)) {
       return this.ctx.exprMapper.mapOperand(op);
     }
@@ -2752,9 +2731,9 @@ export class InstructionMapper {
   }
 
   private functionNameFromOperand(inst: IRInstruction): string | undefined {
-    const resolved = (inst as any).callTarget;
+    const resolved = inst.callTarget;
     if (typeof resolved === "string" && resolved) return resolved;
-    const displayOperands = (inst as any).displayOperands;
+    const displayOperands = inst.displayOperands;
     const operand = Array.isArray(displayOperands) && displayOperands.length > 0
       ? displayOperands[0]
       : inst.operands?.[0];
@@ -2781,10 +2760,8 @@ export class InstructionMapper {
     inst: IRInstruction,
     fnName: string,
   ): number | undefined {
-    const op = inst.operands?.[0] as any;
-    const value = op?.value ?? op?.constant?.value;
-    if (typeof value === "number") return value;
-    if (typeof value === "bigint") return Number(value);
+    const value = operandLiteral(inst.operands?.[0]);
+    if (value !== undefined) return Number(value);
 
     const match = fnName.match(/^(?:fcn|sub)\.0*([0-9a-f]+)$/i);
     if (match) return parseInt(match[1], 16);
@@ -2802,7 +2779,7 @@ export class InstructionMapper {
   ): ExprStmtNode | undefined {
     const isSrcRegOrMem = srcExpr instanceof RegisterExpression ||
       srcExpr instanceof MemoryExpression;
-    const mnemonic = (inst as any).mnemonic as string | undefined;
+    const mnemonic = inst.mnemonic;
     const isCallByMnemonic = typeof mnemonic === "string" &&
       isCallMnemonic(mnemonic);
     const isCallInsn = inst.isCall() || isCallByMnemonic;
@@ -2820,7 +2797,7 @@ export class InstructionMapper {
 
     let targetAddr: number | undefined;
     if (srcExpr instanceof ConstantExpression) {
-      targetAddr = Number(srcExpr.constant.value as any);
+      targetAddr = Number(srcExpr.constant.value);
     }
 
     let fnName = targetAddr ? this.ctx.r2?.getNameAt?.(targetAddr) : null;
@@ -2836,7 +2813,7 @@ export class InstructionMapper {
 
     // Fallback: use operand if available
     if (!fnName) {
-      const displayOperands = (inst as any).displayOperands;
+      const displayOperands = inst.displayOperands;
       const o0 = Array.isArray(displayOperands) && displayOperands.length > 0
         ? displayOperands[0]
         : inst.operands?.[0];
@@ -2996,7 +2973,7 @@ export class InstructionMapper {
           const at = this.parseCType(ftype.args[k].type);
           const aexpr = args[k];
           if (aexpr?.kind === AstKind.VarRef || aexpr?.kind === AstKind.Const) {
-            (aexpr as any).typeInfo = at;
+            aexpr.typeInfo = at;
           }
         }
         // The recovered prototype fixes the arity for non-variadic

@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — TYPES-1a. Type the operand reads and instruction folding
-shared by condition recovery and statement mapping.
+**Next up** — LANG-1d. Clear old evaluation stack facts before a new
+invocation in another language, including before the IR hook runs.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -350,8 +350,8 @@ Some simplification necessarily belongs at different representation levels, but 
 
 ## 8. Other smells worth addressing
 
-- **Duplicated analysis.** The [engine](../src/engine/Decompiler.ts) and the [structurer](../src/analysis/Structurer.ts) both run CIL stack recovery. LANG-1 covers the direct structuring entry point too.
-- **Untyped metadata.** The initial audit counted 605 uses of `as any` in `src/`. STORAGE-2c cut CIL recovery from 59 to 49. Reuse typed instruction fields before adding another metadata container.
+- **Duplicated analysis.** LANG-1 removed the second CIL stack recovery run. Keep both engine and direct structuring paths covered when changing recovery order.
+- **Untyped metadata.** The initial audit counted 605 uses of `as any` in `src/`. Track all explicit uses of `any` with Deno from `e7de38e` onward. Reuse typed instruction fields before adding another metadata container.
 - **Two AST cloning implementations.** [Clone.ts](../src/ast/Clone.ts) and [HighLevelAST.ts](../src/ast/HighLevelAST.ts#L582) have different sharing semantics. Establish one explicit cloning contract.
 - **Language dispatch scattered throughout the pipeline.** Swift recovery in particular has grown into a substantial orchestration layer inside `Decompiler.ts`. Give language-specific passes defined extension points.
 - **Global configuration inside analysis.** Capture immutable options at the beginning of each invocation and pass relevant options explicitly.
@@ -421,6 +421,8 @@ Report production line changes separately from tests and documentation.
   - [ ] **LIFT-1b** Check which conditional moves already carry a predicate
     and both values in IR. Move only missing decoding into adapters before
     deleting the corresponding mnemonic checks in `InstructionMapper`.
+    Cover immediate and memory inputs before removing its `operandText`
+    fallback. A displayed operand alone cannot establish register identity.
 - [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
   - [x] **STORAGE-2a** Match initializers to loop updates by storage.
     Preserve signed offsets, indexes and access sizes. Remove the text
@@ -517,12 +519,16 @@ Report production line changes separately from tests and documentation.
     and an unmapped middle test.
 - [ ] **TYPES-1** Replace untyped instruction metadata and function contexts
   with typed facts. Consolidate type representations in `TypePropagator` (§§1, 8).
-  - [ ] **TYPES-1a** Remove explicit `any` from loop and condition recovery.
+  - [x] **TYPES-1a** Remove explicit `any` from loop and condition recovery.
     Test register, literal and wrapped operands. Keep one typed marker
     for comparisons already consumed by a branch.
   - [x] **TYPES-1b** Retire the remaining CIL casts in recovery and
     its fixtures. Share call arguments with their call expression.
     Preserve null, type, token, throw, switch and indirect store facts.
+  - [ ] **TYPES-1c** Retire the eight remaining casts in `InstructionMapper`.
+    Trace `javaType` and `csharpType` through hooks, clones and renderers.
+    Check where a source spelling differs from `typeInfo.name` before
+    merging fields. Test JVM booleans, Kotlin nullability and C# calls.
 - [ ] **AST-1** Define a single clone contract and test which fields can share
   references between original and clone (§8).
 - [ ] **AST-2** Share traversal and serialization field definitions. Verify
@@ -532,7 +538,7 @@ Report production line changes separately from tests and documentation.
 
 ### P3 · Language recovery and rendering
 
-- [x] **LANG-1** Run CIL stack recovery once. Test both direct structuring
+- [ ] **LANG-1** Run CIL stack recovery once. Test both direct structuring
   and the full C# pipeline (§8). Reuse `sourceStatement` and
   `sourceCondition` for equivalent facts. Check that the expanded loop
   condition still consumes its producer exactly once. Keep fresh analysis
@@ -543,6 +549,8 @@ Report production line changes separately from tests and documentation.
     whose result is already part of a source expression.
   - [x] **LANG-1c** Give the engine and direct structuring entry point
     one recovery run each. Test a second invocation after an IR edit.
+  - [ ] **LANG-1d** Switch output languages on the same IR. Keep the
+    previous invocation's stack facts out of hooks and later passes.
 - [ ] **LANG-2** Give language recovery explicit extension points. Extract
   Swift orchestration and runtime cleanup from generic stages and move
   Kotlin semantic recovery ahead of rendering (§§1, 7–8).
@@ -1631,3 +1639,39 @@ After LANG-3 landed, the combined build passed 32 focused type checks,
 250 unit files, runtime checks, 60 round trips (336 executions), 233
 integration specs and 11 native parity checks. All 83 sampled outputs
 matched `1d4c025`. This stage added 7 net production lines and 54 test lines.
+
+### TYPES-1a · Read typed operands and record consumed instructions
+
+[Condition recovery](../src/analysis/ConditionRecovery.ts) and
+[instruction mapping](../src/structurer/InstructionMapper.ts) now use
+the same [IR](../src/ir/IR.ts) readers for bare and wrapped names and
+literals. These readers never use `toString()` to identify a register. The existing
+architecture model decides whether a write aliases a predicate input.
+Tests cover unrelated names for the same storage and similar names for
+distinct storage. Memory widths use the IR's byte-to-bit conversion.
+
+The [condition tests](../test/condition-recovery-test.ts) caught a
+precision loss when lowering `x >= 9007199254740993` to a strict
+comparison. Keep the bound as a bigint through subtraction. Both
+operand forms now produce `x > 9007199254740992`.
+
+The typed `foldedInto` address identifies the consuming instruction.
+An adjacent comparison can be consumed at address zero. A separated
+comparison stays visible. [Loop tests](../test/loop-recovery-test.ts)
+now exercise the public synthesis path with real loop facts and the
+operand mapper, including assertions on the resulting body and iterator.
+
+This stage removed 47 explicit uses of `any` in source and 36 in tests.
+The IR, condition recovery, loop recovery, loop synthesis and their
+focused tests now pass the rule. Across `src/` and `test/*-test.ts`,
+the respective counts fell from 736 and 744 at `e7de38e` to 604 and 692.
+
+The combined build passed 32 focused type checks, 250 unit files,
+runtime checks, 60 round trips (336 executions), 233 integration specs
+and 11 native parity checks. All 83 sampled outputs matched `1d4c025`.
+All 5,760 guard and 7,000 exit layouts passed. This stage added one net
+production line and 137 test lines.
+
+An additional check reused the string fixture across output languages.
+The next C and Python invocations returned the old C# string. LANG-1d
+tracks this case separately from the fresh C# runs in LANG-1c.

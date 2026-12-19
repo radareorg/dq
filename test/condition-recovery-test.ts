@@ -2,7 +2,18 @@
 // Focused tests for normalized condition facts.
 
 import { ConditionRecovery } from "../src/analysis/ConditionRecovery.ts";
-import { ConstExpr, VarRefExpr } from "../src/ast/HighLevelAST.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import {
+  AssignmentNode,
+  BinaryExpr,
+  ConditionalExpr,
+  ConstExpr,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
+import { ExprMapper } from "../src/structurer/ExprMapper.ts";
+import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
+import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -12,8 +23,10 @@ import {
   IRInstruction,
   IRMemoryRef,
   IROpcode,
+  type IROperand,
   IRRegister,
   MemoryExpression,
+  OpaqueValueExpression,
   RegisterExpression,
 } from "../src/ir/IR.ts";
 
@@ -37,13 +50,17 @@ branch.condCode = "lt";
 branch.jump = 0x1010;
 branch.fail = 0x1008;
 
-const recovery = new ConditionRecovery([cmp, branch], (op: any) => {
-  if (op instanceof IRRegister && op.name === "x0") {
-    return new VarRefExpr([0, 0], "argc");
+function mapOperand(op: IROperand) {
+  if (op instanceof IRMemoryRef) {
+    return new VarRefExpr([0, 0], op.offset === 0xc ? "i" : "count");
   }
   if (op instanceof IRConstant) return new ConstExpr([0, 0], op.value);
-  return new VarRefExpr([0, 0], String(op.name || op));
-});
+  const name = op instanceof IRRegister && op.name === "x0"
+    ? "argc"
+    : String(op);
+  return new VarRefExpr([0, 0], name);
+}
+const recovery = new ConditionRecovery([cmp, branch], mapOperand);
 
 {
   const test = new IRInstruction(4, 8, IROpcode.CJmp, [
@@ -104,17 +121,11 @@ const cbnz = new IRInstruction(
   undefined,
   "cbnz",
 );
-(cbnz as any).condCode = "al";
-(cbnz as any).jump = 0x2010;
-(cbnz as any).fail = 0x2004;
+cbnz.condCode = "al";
+cbnz.jump = 0x2010;
+cbnz.fail = 0x2004;
 
-const cbnzRecovery = new ConditionRecovery([cbnz], (op: any) => {
-  if (op instanceof IRRegister && op.name === "w0") {
-    return new VarRefExpr([0, 0], "w0");
-  }
-  if (op instanceof IRConstant) return new ConstExpr([0, 0], op.value);
-  return new VarRefExpr([0, 0], String(op.name || op));
-});
+const cbnzRecovery = new ConditionRecovery([cbnz], mapOperand);
 const cbnzFact = cbnzRecovery.branchFactAt(0);
 assert("cbnz branch fact is recovered", cbnzFact !== undefined);
 assert(
@@ -125,6 +136,158 @@ assert(
   "cbnz preserves taken and fallthrough targets",
   cbnzFact?.trueTarget === 0x2010 && cbnzFact?.falseTarget === 0x2004,
 );
+
+{
+  const wide = new IRConstant(9007199254740993n, 64);
+  for (const bound of [wide, new ConstantExpression(wide)]) {
+    const compare = new IRInstruction(0, 4, IROpcode.Cmp, [reg("x3"), bound]);
+    const select = new IRInstruction(4, 8, IROpcode.Cmov, [
+      reg("x4"),
+      reg("x5"),
+      reg("x6"),
+    ]);
+    select.mnemonic = "csel";
+    select.condCode = "ge";
+    const currentInsts = [compare, select];
+    const mapper = new InstructionMapper({
+      currentInsts,
+      exprMapper: new ExprMapper({
+        currentInsts,
+        localVarMap: new StackSlotNameMap(),
+        getArgRegisters: () => [],
+      }),
+      callArgRecovery: new CallArgRecovery(),
+    });
+    const stmt = mapper.mapInstruction(select);
+    assert(
+      `lowering >= to > keeps the ${
+        bound === wide ? "bare" : "wrapped"
+      } bound exact`,
+      stmt instanceof AssignmentNode && stmt.value instanceof ConditionalExpr &&
+        stmt.value.condition instanceof BinaryExpr &&
+        stmt.value.condition.right instanceof ConstExpr &&
+        stmt.value.condition.right.value === 9007199254740992n,
+    );
+  }
+}
+
+{
+  const word = new IRRegister("word", 32);
+  const sign = new IRConstant(31n, 32);
+  const test = new IRInstruction(4, 8, IROpcode.CJmp, [word, sign]);
+  test.condCode = "tbnz";
+  const recover = () =>
+    new ConditionRecovery([test], mapOperand).branchFactAt(0);
+  assert(
+    "bare register sign bit uses its width",
+    recover()?.condition.integer?.bits === 32,
+  );
+  test.operands = [new RegisterExpression(word), new ConstantExpression(sign)];
+  assert(
+    "wrapped operands recover the same sign test",
+    recover()?.condition.toString() === "(word < 0)" &&
+      recover()?.condition.integer?.bits === 32,
+  );
+  test.operands = [word, reg("31")];
+  assert("a register spelling cannot supply a bit number", !recover());
+}
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: [
+      { name: "full", size: 64, offset: 0 },
+      { name: "low", size: 32, offset: 0 },
+      { name: "x1", size: 64, offset: 64 },
+      { name: "w1", size: 32, offset: 128 },
+    ],
+  });
+  const jump = new IRInstruction(4, 8, IROpcode.CJmp, []);
+  jump.condCode = "vs";
+  const overflow = (dst: string, input: string) => {
+    const add = new IRInstruction(0, 4, IROpcode.Add, [
+      reg(dst),
+      new RegisterExpression(reg(input)),
+      new IRConstant(1, 64),
+    ]);
+    add.mnemonic = "adds";
+    return new ConditionRecovery(
+      [add, jump],
+      mapOperand,
+      (a, b) => arch.sameRegister(a, b),
+    )
+      .conditionFromConsumer(jump, add);
+  };
+  assert(
+    "overflow cannot replay an input overwritten through an alias",
+    !overflow("low", "full"),
+  );
+  assert(
+    "a profile can keep similar register names independent",
+    !!overflow("w1", "x1"),
+  );
+}
+
+{
+  const load = new IRMemoryRef(
+    reg("sp"),
+    12,
+    undefined,
+    1,
+    4,
+    undefined,
+    "bytes",
+  );
+  const compare = new IRInstruction(0, 4, IROpcode.Cmp, [
+    load,
+    new IRConstant(1, 32),
+  ]);
+  const jump = new IRInstruction(4, 8, IROpcode.CJmp, []);
+  jump.condCode = "ja";
+  const recover = () =>
+    new ConditionRecovery([compare, jump], mapOperand)
+      .conditionFromConsumer(jump, compare)?.integer;
+  assert(
+    "comparison widths normalize byte-sized storage",
+    recover()?.bits === 32,
+  );
+  compare.operands[0] = new MemoryExpression(load);
+  assert(
+    "a wrapped load has the same unsigned width",
+    recover()?.bits === 32 && !recover()?.signed,
+  );
+}
+
+{
+  const result = reg("v0");
+  const compare = new IRInstruction(
+    8,
+    12,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new RegisterExpression(result),
+      new OpaqueValueExpression("cmp", "", [
+        new RegisterExpression(reg("v1")),
+        new RegisterExpression(reg("v2")),
+      ]),
+    ),
+  );
+  const test = new IRInstruction(0, 4, IROpcode.CJmp, [result]);
+  test.condCode = "if-lez";
+  const gap = new IRInstruction(12, 16, IROpcode.Nop, []);
+  const condition = (insts: IRInstruction[]) =>
+    new ConditionRecovery(insts, mapOperand).branchFactAt(insts.length - 1)
+      ?.condition.toString();
+  assert(
+    "a separated compare remains a statement",
+    condition([compare, gap, test]) === "(v1 <= v2)" &&
+      compare.foldedInto === undefined,
+  );
+  assert(
+    "an adjacent comparison folds even at address zero",
+    condition([compare, test]) === "(v1 <= v2)" && compare.foldedInto === 0,
+  );
+}
 
 // -- a zero test of a cset result is that cset's comparison -------------------
 // clang -O0 spells `i < count` as
@@ -187,8 +350,8 @@ assert(
     undefined,
     "cset",
   );
-  (cset as any).condCode = "ge";
-  const branchOn = (mnemonic: string, operands: any[]) => {
+  cset.condCode = "ge";
+  const branchOn = (mnemonic: string, operands: IROperand[]) => {
     const branch = new IRInstruction(
       0x2010,
       0x2014,
@@ -198,17 +361,10 @@ assert(
       undefined,
       mnemonic,
     );
-    (branch as any).condCode = mnemonic;
-    (branch as any).jump = 0x2040;
-    (branch as any).fail = 0x2014;
+    branch.condCode = mnemonic;
+    branch.jump = 0x2040;
+    branch.fail = 0x2014;
     return branch;
-  };
-  const mapOperand = (op: any) => {
-    if (op instanceof IRMemoryRef) {
-      return new VarRefExpr([0, 0], op.offset === 0xc ? "i" : "count");
-    }
-    if (op instanceof IRConstant) return new ConstExpr([0, 0], op.value);
-    return new VarRefExpr([0, 0], String(op.name || op));
   };
   const conditionOf = (branch: IRInstruction) =>
     new ConditionRecovery(
@@ -285,7 +441,7 @@ assert(
     undefined,
     "bne",
   );
-  (back as any).condCode = "ne";
+  back.condCode = "ne";
   const c = new ConditionRecovery(
     [load, subs, back],
     (op) => new VarRefExpr([0, 0], String(op)),

@@ -5,6 +5,7 @@ import { IfElseSynthesizer } from "../src/structurer/IfElseSynthesizer.ts";
 import {
   AssignmentNode,
   AstKind,
+  type AstNode,
   BinaryExpr,
   BlockNode,
   CallExpr,
@@ -176,7 +177,7 @@ assert(
       new GotoNode([0x2030, 0x2032], 0x2040),
     ]),
   );
-  const body: any[] = [
+  const body: AstNode[] = [
     rawBranch,
     new ExprStmtNode(
       [0x2040, 0x2044],
@@ -230,7 +231,7 @@ assert(
 );
 
 {
-  const unaryForward: any[] = [
+  const unaryForward: AstNode[] = [
     new IfNode(
       [0x2400, 0x2404],
       new UnaryExpr(
