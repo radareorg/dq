@@ -73,14 +73,16 @@ function syscallInst(addr: number): IRInstruction {
     undefined,
     "syscall",
   );
-  (inst as any).opType = "swi";
-  (inst as any).unlifted = ["()"];
+  inst.opType = "swi";
+  inst.unlifted = ["()"];
   return inst;
 }
 
 // A fake x86-64/linux r2: SN=rax, syscall args rdi/rsi/rdx/r10/r8/r9, and a
 // tiny syscall table (41 = socket/3 args, 60 = exit/1 arg).
-const fakeR2 = {
+import { testClient } from "./harness/client.ts";
+import { TypeKind } from "../src/ir/IRTypes.ts";
+const fakeR2 = testClient({
   getSyscallNumberRegister: () => "rax",
   getSyscallConvention: () => ({
     returnRegister: "rax",
@@ -95,7 +97,7 @@ const fakeR2 = {
       : num === 60
       ? { name: "exit", argCount: 1 }
       : undefined,
-} as any;
+});
 
 function mapSyscallWith(
   insts: IRInstruction[],
@@ -470,10 +472,10 @@ for (const text of ["int 0x81", "int3", "trap", "scvtf d0, x0"]) {
     "raw",
     {
       name: "raw",
-      kind: "function",
+      kind: TypeKind.Function,
       returnType: TypeInfo.integer(64),
       parameters: [],
-    } as any,
+    },
     new BlockNode([0, 4], [new ReturnNode([0, 4], call)]),
   );
   new TypePropagator({
@@ -553,6 +555,19 @@ for (const text of ["int 0x81", "int3", "trap", "scvtf d0, x0"]) {
     mapSyscallWith(insts, { argSnapshots: snapshots, instructionBlocks: block })
       .func === "socket",
   );
+  const rejected = () =>
+    mapSyscallWith(insts, { argSnapshots: snapshots, instructionBlocks: block })
+      .func === "syscall";
+  push.operands[0] = new IRConstant(60, 64);
+  assert("an operand cannot override the stored literal", rejected());
+  push.operands[0] = new IRConstant(41, 64);
+  pop.operands[0] = new IRRegister("rbx", 64);
+  assert("a conflicting reload destination rejects the transfer", rejected());
+  pop.operands.length = 0;
+  const read = (load as AssignExpression).src as MemoryExpression;
+  read.memref.offset = 8;
+  assert("a different reload offset rejects the transfer", rejected());
+  read.memref.offset = 0;
   ((push.expr as AssignExpression).dst as MemoryExpression).memref.size = 16;
   assert(
     "mismatched stack width is not forwarded",

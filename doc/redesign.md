@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — VALUE-2a. Verify sampled literals against actual stack effects.
+**Next up** — VALUE-1. Share the nearest register definition across consumers.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -545,7 +545,7 @@ Report production line changes separately from tests and documentation.
 - [ ] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
-  - [ ] **VALUE-2a** Replace the separate `push`/`pop` literal lookup in
+  - [x] **VALUE-2a** Replace the separate `push`/`pop` literal lookup in
     `InstructionMapper`. The [syscall fixtures](../test/syscall-lifting-test.ts)
     also supply abbreviated effects without pointer updates. Distinguish
     sampling a value from proving that all stack effects can be removed.
@@ -2730,3 +2730,11 @@ the profile frame role and byte offsets. Reject mismatched load widths
 and invalidate facts on overlapping stores. The build, flow and
 [type tests](../test/type-propagator-test.ts) passed, including a frame
 with a renamed base, commuted addition and a throwing printer.
+
+### VALUE-2a · Sample only a proven stack literal
+
+One instruction adapter now checks both the store and the reload.
+Abbreviated lifts can supply the sampled value while retaining their
+stack effects. Only a balanced pair can be removed. The build, C
+recompile and syscall tests passed, including conflicting immediates,
+reload destinations, displacements, widths and different blocks.

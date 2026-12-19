@@ -81,6 +81,7 @@ import {
   isLeaMnemonic,
   selectConditionCode,
   selectOperands,
+  stackLiteral,
 } from "../arch/Instructions.ts";
 import {
   containsCall,
@@ -120,7 +121,7 @@ import {
 } from "../analysis/FunctionParameterStorage.ts";
 import { linuxSyscallParameterTypes } from "../semantics/LinuxSyscalls.ts";
 import { mapHermesInstruction } from "../semantics/Hermes.ts";
-import { exactInteger, foldIntegerExpression } from "../ir/ConstantFolding.ts";
+import { foldIntegerExpression } from "../ir/ConstantFolding.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 import {
   recoverStackArguments,
@@ -2144,40 +2145,22 @@ export class InstructionMapper {
           continue;
         }
 
-        // Adjacent word-sized push-immediate/pop is a complete register write.
-        // Keep its stack effects in the AST; only recover the sampled literal.
-        const push = this.ctx.currentInsts[i - 1];
         const arch = this.ctx.callArgRecovery.archModel();
+        const first = this.ctx.currentInsts[i - 1];
         const block = this.ctx.instructionBlocks?.get(prev.addr);
         if (
-          prev.mnemonic === "pop" && push?.mnemonic === "push" &&
-          push.endAddr === prev.addr && block !== undefined &&
-          this.ctx.instructionBlocks?.get(push.addr) === block &&
-          !arch.isStackPointer(dst.register.name) &&
-          arch.registerBitWidth(dst.register.name) ===
-            arch.stackSlotSize() * 8 &&
-          push.operands[0] instanceof IRConstant &&
-          !instructionHasStateBarrier(push) &&
-          instructionExprs(push).some((effect) => {
-            if (
-              !(effect instanceof AssignExpression) ||
-              !(effect.dst instanceof MemoryExpression)
-            ) return false;
-            const memory = effect.dst.memref;
-            return arch.isStackPointer(memory.base?.name) && !memory.index &&
-              memory.size !== undefined &&
-              memory.size * (memory.sizeUnit === "bytes" ? 8 : 1) ===
-                arch.stackSlotSize() * 8;
-          })
+          first && block !== undefined &&
+          this.ctx.instructionBlocks?.get(first.addr) === block
         ) {
-          const value = exactInteger(push.operands[0].value);
-          if (value !== undefined) {
-            const bits = BigInt.asUintN(
-              arch.registerBitWidth(dst.register.name),
-              value,
-            );
+          const transfer = stackLiteral(
+            first,
+            prev,
+            arch,
+          );
+          if (transfer?.result === dst) {
+            const bits = BigInt.asUintN(transfer.bits, transfer.value);
             return new ConstExpr(
-              [push.addr, prev.endAddr],
+              [first.addr, prev.endAddr],
               bits <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(bits) : bits,
             );
           }

@@ -10,29 +10,20 @@ import {
 import {
   AssignExpression,
   ConstantExpression,
-  hasFixedBaseOffset,
   instructionExprs,
   type IRBasicBlock,
   IRConstant,
   type IRExpression,
   type IRInstruction,
   IRMemoryRef,
-  IROpcode,
-  type IRRegister,
   MemoryExpression,
   RegisterExpression,
   TypeInfo,
   walkIRExpression,
 } from "../ir/IR.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
-import { constantAdjustment, exactInteger } from "../ir/ConstantFolding.ts";
-import {
-  mayAlias,
-  sameRegisterRead,
-  sameStorage,
-  storageBitWidth,
-  storageOverlaps,
-} from "../ir/Storage.ts";
+import { stackLiteral } from "../arch/Instructions.ts";
+import { mayAlias, sameStorage } from "../ir/Storage.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { BranchConditionFact } from "./ConditionRecovery.ts";
 import type { ExprMapper } from "../structurer/ExprMapper.ts";
@@ -70,83 +61,9 @@ export class CRecompilePass {
   private stackConstant(block: IRBasicBlock, index: number): void {
     const first = block.instructions[index - 1],
       second = block.instructions[index];
-    if (first.endAddr !== second.addr || first.exprs?.length !== 2) return;
-    const before = first.exprs, after = second.exprs;
-    if (!after || after.length !== 2 && after.length !== 3) return;
-    for (const inst of [first, second]) {
-      if (
-        inst.sourceStatement !== undefined || inst.foldedInto !== undefined ||
-        inst.unlifted?.length || inst.setsFlags || inst.condCode ||
-        inst.isCall() || inst.isJump() || inst.isReturn() || inst.tailCall ||
-        inst.opcode === IROpcode.Cmov || inst.opcode === IROpcode.Trap
-      ) return;
-    }
-    const storeFirst = before[0] instanceof AssignExpression &&
-      before[0].dst instanceof MemoryExpression;
-    const [store, reserve] = storeFirst ? before : [before[1], before[0]];
-    const [load, release, copy] = after;
-    if (
-      !(store instanceof AssignExpression) ||
-      !(store.dst instanceof MemoryExpression) ||
-      !(store.src instanceof ConstantExpression) || !store.src.integer ||
-      !(load instanceof AssignExpression) ||
-      !(load.src instanceof MemoryExpression) ||
-      !(load.dst instanceof RegisterExpression)
-    ) return;
-    const slot = store.dst.memref, read = load.src.memref;
-    const bits = storageBitWidth(slot);
-    if (
-      !bits || bits > 64 || bits !== storageBitWidth(read) ||
-      !hasFixedBaseOffset(slot) || !hasFixedBaseOffset(read) ||
-      slot.address.bits !== read.address.bits ||
-      slot.address.absolute !== undefined ||
-      read.address.absolute !== undefined ||
-      slot.hardwareRegister || read.hardwareRegister || slot.symbol ||
-      read.symbol ||
-      slot.offset !== (storeFirst ? -bits / 8 : 0) || read.offset !== 0
-    ) return;
-    const sp = slot.base, arch = this.arch;
-    const currentSP = (reg: IRRegister) => sameRegisterRead(sp, reg, arch);
-    const adjusts = (effect: IRExpression, bytes: number) => {
-      if (
-        !(effect instanceof AssignExpression) ||
-        !(effect.dst instanceof RegisterExpression) ||
-        !currentSP(effect.dst.register)
-      ) return false;
-      const step = constantAdjustment(effect.src);
-      return step?.offset === bytes &&
-        step.base instanceof RegisterExpression &&
-        currentSP(step.base.register);
-    };
-    if (
-      sp.temporary || sp.entry || sp.readAt !== undefined ||
-      !arch.isStackPointer(sp.name) ||
-      sp.size !== arch.stackSlotSize() * 8 || !currentSP(read.base) ||
-      !adjusts(reserve, -bits / 8) || !adjusts(release, bits / 8)
-    ) return;
-
-    // ESIL can sample the load before changing SP and commit it afterwards.
-    let result = load.dst;
-    if (copy) {
-      if (
-        !result.register.temporary || result.register.size < bits ||
-        !(copy instanceof AssignExpression) ||
-        !(copy.src instanceof RegisterExpression) ||
-        !sameRegisterRead(result.register, copy.src.register) ||
-        !(copy.dst instanceof RegisterExpression)
-      ) return;
-      result = copy.dst;
-    }
-    const dst = result.register;
-    if (
-      dst.temporary || dst.size !== bits ||
-      arch.registerBitWidth(dst.name) !== bits ||
-      !arch.isGeneralPurposeRegister(dst.name) ||
-      arch.isZeroRegister(dst.name) ||
-      storageOverlaps(dst, sp, arch)
-    ) return;
-    const value = exactInteger(store.src.constant.value);
-    if (value === undefined) return;
+    const transfer = stackLiteral(first, second, this.arch);
+    if (!transfer?.balanced) return;
+    const { slot, bits, result, value } = transfer;
     const released = Object.assign(new IRMemoryRef(), slot, {
       offset: -bits / 8,
     });
