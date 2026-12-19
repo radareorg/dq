@@ -5,14 +5,29 @@ import { IRMemoryRef, IRRegister, memoryBitWidth } from "./IR.ts";
 // but a register used to form an address names a particular read of that cell.
 type Storage = IRRegister | IRMemoryRef;
 
+/** The complete update is (old & keep) | insert, at the container width. */
+export function partialRegisterWrite(
+  arch: ArchModel,
+  name: string,
+  container: string,
+  value: bigint,
+): { keep: bigint; insert: bigint } | undefined {
+  const offset = arch.registerBitOffset(name, container);
+  if (offset === undefined || arch.registerWriteDefines(name, container)) {
+    return;
+  }
+  const width = arch.registerBitWidth(name);
+  const shift = BigInt(offset);
+  return {
+    keep: ~(((1n << BigInt(width)) - 1n) << shift),
+    insert: BigInt.asUintN(width, value) << shift,
+  };
+}
+
 function sameCell(a: IRRegister, b: IRRegister, arch?: ArchModel): boolean {
   if (!!a.temporary !== !!b.temporary) return false;
-  if (a.name === b.name) return true;
-  if (a.temporary || !arch?.sameRegister(a.name, b.name)) return false;
-  // Two views can share a parent yet start at different bits.
-  const parent = arch.canonicalRegister(a.name) ?? a.name;
-  return (arch.registerBitOffset(a.name, parent) ?? 0) ===
-    (arch.registerBitOffset(b.name, parent) ?? 0);
+  return a.name === b.name ||
+    (!a.temporary && !!arch?.sameRegister(a.name, b.name));
 }
 
 /** With a width, compare just the low bits observed by a consumer. */

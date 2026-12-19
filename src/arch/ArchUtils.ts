@@ -413,9 +413,12 @@ export class ArchModel {
     if (!a || !b) return false;
     if (a === b) return true;
     const group = this.group(a);
-    return group
-      ? group === this.group(b)
-      : ArchModel.fallbackAltWidthReg(a) === b;
+    if (!group) return ArchModel.fallbackAltWidthReg(a) === b;
+    if (group !== this.group(b)) return false;
+    // A profile may give two shifted views the same explicit parent.
+    const left = this.profile.registerRanges.get(a);
+    const right = this.profile.registerRanges.get(b);
+    return !left || !right || left.start === right.start;
   }
 
   /**

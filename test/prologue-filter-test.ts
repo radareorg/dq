@@ -31,6 +31,7 @@ import {
 import { BinaryOperator, TypeKind, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { ArchModel, isFlagReg } from "../src/arch/ArchUtils.ts";
+import { AstFixup } from "../src/structurer/AstFixup.ts";
 import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -39,6 +40,85 @@ function assert(name: string, ok: boolean): void {
 }
 
 const filter = new PrologueEpilogueFilter();
+
+// A byte update does not kill the incoming bits of a wider result.
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "R0", reg: "whole" }],
+    reg_info: [
+      { name: "whole", size: 32, offset: 0 },
+      { name: "part", size: 8, offset: 0, parent: "whole" },
+      { name: "middle", size: 8, offset: 8 },
+      { name: "rax", size: 64, offset: 64 },
+      { name: "eax", size: 32, offset: 64, parent: "rax" },
+    ],
+  });
+  const cleanup = new PrologueEpilogueFilter(arch);
+  const reg = (name: string) => new VarRefExpr([0, 1], name);
+  const resultAfter = (written: string, read: string, part = 0) => {
+    const seed = new AssignmentNode([0, 1], reg(read), reg("input"));
+    const update = new AssignmentNode(
+      [1, 2],
+      reg(written),
+      new ConstExpr([1, 2], part),
+    );
+    const ret = new ReturnNode([2, 3], reg(read));
+    const stmts = cleanup.filter([seed, update, ret]);
+    if (read === "whole") {
+      assert(
+        "the wider value survives a write to " + written,
+        stmts.includes(seed),
+      );
+    }
+    const fixup = new AstFixup();
+    fixup.propagateParameterCopies(stmts, arch, [{ name: "input" }]);
+    fixup.propagateRegisterTemporaries(stmts, arch);
+    return ret.expr;
+  };
+  for (const [view, mask] of [["part", -256n], ["middle", -65281n]] as const) {
+    const result = resultAfter(view, "whole");
+    assert(
+      "preserve all bits outside " + view,
+      result instanceof BinaryExpr && result.op === BinaryOperator.And &&
+        result.left instanceof VarRefExpr && result.left.name === "input" &&
+        result.right instanceof ConstExpr &&
+        typeof result.right.value !== "string" &&
+        BigInt.asIntN(32, BigInt(result.right.value)) === mask,
+    );
+  }
+  const full = resultAfter("eax", "rax");
+  assert(
+    "a zero-extending write replaces the old value",
+    full instanceof ConstExpr && full.value === 0,
+  );
+  const inserted = resultAfter("middle", "whole", 0x101);
+  assert(
+    "truncate the inserted byte before shifting it",
+    inserted instanceof BinaryExpr && inserted.op === BinaryOperator.Or &&
+      inserted.right instanceof ConstExpr && inserted.right.value === 0x100n,
+  );
+  const clear = new AssignmentNode(
+    [0, 1],
+    reg("part"),
+    new ConstExpr([0, 1], 0),
+  );
+  const result = new ReturnNode(
+    [1, 2],
+    new VarRefExpr([1, 2], "whole", TypeInfo.integer(32)),
+  );
+  const stmts = [clear, result];
+  const fixup = new AstFixup();
+  fixup.propagateRegisterTemporaries(stmts, arch);
+  fixup.canonicalizeRegisterWidths(stmts, arch);
+  assert(
+    "a typed result with unknown upper bits retains its read at the update",
+    stmts.includes(clear) && clear.target instanceof VarRefExpr &&
+      clear.target.name === "whole" && clear.value instanceof BinaryExpr &&
+      clear.value.left instanceof VarRefExpr &&
+      clear.value.left.name === "whole" &&
+      result.expr instanceof VarRefExpr && result.expr.name === "whole",
+  );
+}
 
 {
   const arch = ArchModel.fromRegisterProfile({

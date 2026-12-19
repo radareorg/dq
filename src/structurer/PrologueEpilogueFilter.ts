@@ -108,7 +108,7 @@ export class PrologueEpilogueFilter {
               this.arch.isReturnRegister(name)) &&
             !containsObservableEffect(a.value) &&
             (this.unobservedFrameSetup(stmts, i, name, a.value) ||
-              !this.registerReadBeforeRewrite(stmts, i + 1, name))
+              !this.isReadBeforeOverwrite(stmts, i + 1, name))
           ) {
             continue;
           }
@@ -1891,110 +1891,6 @@ export class PrologueEpilogueFilter {
     });
   }
 
-  /**
-   * True when a later statement still reads the register before any
-   * rewrite: a call that kept a path-dependent argument as a raw register
-   * (e.g. `puts(x0)` after branch arms assigned x0) must keep its
-   * reaching assignments alive.
-   */
-  private registerReadBeforeRewrite(
-    stmts: AstNode[],
-    start: number,
-    name: string,
-  ): boolean {
-    if (someAst(stmts.slice(start), (node) => node.kind === AstKind.Goto)) {
-      return this.isReadBeforeOverwrite(stmts, start, name);
-    }
-    const aliases = this.arch.aliasesOf(name);
-    const visited = new Set<number>();
-    for (let j = start; j < stmts.length; j++) {
-      if (visited.has(j)) return false;
-      visited.add(j);
-      const stmt = stmts[j];
-      // An unconditional goto transfers control: statements after it in
-      // layout belong to OTHER paths, so follow the jump instead of
-      // misreading a sibling arm's assignment as a rewrite.
-      if (stmt.kind === AstKind.Goto) {
-        const target = (stmt as any).target;
-        if (typeof target !== "number") return false;
-        const idx = stmts.findIndex(
-          (s) =>
-            typeof s.addrRange?.[0] === "number" && s.addrRange[0] >= target,
-        );
-        if (idx < 0) return false;
-        j = idx - 1;
-        continue;
-      }
-      // A call spelling the register counts whether it is standalone or its
-      // result has already been folded into an assignment/declaration.
-      if (containsObservableEffect(stmt)) {
-        const reads = new Set<string>();
-        this.collectReadNames(stmt, reads);
-        if (Array.from(aliases).some((alias) => reads.has(alias))) {
-          return true;
-        }
-      }
-      if (stmt.kind === AstKind.Assignment) {
-        // A self-update (reg = reg + v, e.g. an accumulator seeded by
-        // this assignment) READS the value before rewriting it. Prologue
-        // registers (sp/bp adjustments) are exempt — those genuinely are
-        // dead setup being removed here. The return register is not: x86
-        // uses rax as an ordinary scratch register (`rax = slot; rdx =
-        // *(rax + 8)`).
-        if (
-          !this.arch.isStackBase(name) && !this.arch.isLinkRegister(name) &&
-          !this.arch.isProgramCounter(name)
-        ) {
-          const valueReads = new Set<string>();
-          this.collectReadNames((stmt as AssignmentNode).value, valueReads);
-          // A store's address reads the register too (`*(rax + 4) = edx`).
-          const storeTarget = (stmt as AssignmentNode).target;
-          if (storeTarget instanceof MemExpr) {
-            this.collectReadNames(storeTarget.expr, valueReads);
-          }
-          if (Array.from(aliases).some((alias) => valueReads.has(alias))) {
-            return true;
-          }
-        }
-        const target = this.assignmentTargetName(stmt as AssignmentNode);
-        if (target && aliases.has(target)) return false;
-      }
-      // A bare `return` whose value is resolved later (fixReturnExpression)
-      // consumes the return register; dropping its definition here would
-      // leave an older, wrong one to be picked up.
-      if (
-        stmt.kind === AstKind.Return && !(stmt as ReturnNode).expr &&
-        !this.returnsVoid && this.arch.isReturnRegister(name)
-      ) {
-        return true;
-      }
-      // Returns, throws, and non-call expression statements are ordinary
-      // register consumers too. In particular, keep a final source-level
-      // transform such as `r0 = r0.value; return r0`; looking only at calls
-      // and control-flow nodes would discard the transform as epilogue noise.
-      if (stmt.kind !== AstKind.Assignment) {
-        const reads = new Set<string>();
-        this.collectReadNames(stmt, reads);
-        if (Array.from(aliases).some((alias) => reads.has(alias))) {
-          return true;
-        }
-      }
-      // A control-flow statement (if/loop/switch) may read on any of its
-      // paths; conservatively keep the definition alive.
-      if (
-        stmt.kind === AstKind.If || stmt.kind === AstKind.Loop ||
-        stmt.kind === AstKind.Switch || stmt.kind === AstKind.Try
-      ) {
-        const reads = new Set<string>();
-        this.collectReadNames(stmt, reads);
-        if (Array.from(aliases).some((alias) => reads.has(alias))) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
   private consumedByFollowingCall(
     list: AstNode[],
     start: number,
@@ -2058,7 +1954,7 @@ export class PrologueEpilogueFilter {
         if ((assignment as any).cilIndirectStore === true) continue;
         if (containsObservableEffect(assignment.value)) continue;
         const name = this.assignmentTargetName(assignment);
-        if (name && this.registerReadBeforeRewrite(list, i + 1, name)) {
+        if (name && this.isReadBeforeOverwrite(list, i + 1, name)) {
           continue;
         }
         list.splice(i, 1);
@@ -2289,6 +2185,11 @@ export class PrologueEpilogueFilter {
     scopeReads?: Set<string>,
   ): boolean {
     const aliases = this.arch.overlappingRegisters(name);
+    const frame = (this.arch.isStackBase(name) ||
+      this.arch.isLinkRegister(name) ||
+      this.arch.isProgramCounter(name)) &&
+      !scopeReads &&
+      !someAst(stmts.slice(start), (node) => node.kind === AstKind.Goto);
     const scopeReadsView = scopeReads !== undefined &&
       [...aliases].some((alias) => scopeReads.has(alias));
     const pending: (AstNode | undefined)[] = [stmts[start]];
@@ -2304,20 +2205,26 @@ export class PrologueEpilogueFilter {
       }
       if (visited.has(stmt)) continue;
       visited.add(stmt);
-      const reads = new Set<string>();
-      this.collectReadNames(
-        stmt instanceof IfNode
-          ? stmt.condition
-          : stmt.kind === AstKind.Block
-          ? undefined
-          : stmt,
-        reads,
-      );
-      if ([...reads].some((read) => aliases.has(read))) return true;
+      // Frame adjustments are setup, but arguments to a call still observe them.
+      if (
+        !(frame && stmt instanceof AssignmentNode &&
+          !containsObservableEffect(stmt))
+      ) {
+        const reads = new Set<string>();
+        this.collectReadNames(
+          stmt instanceof IfNode
+            ? stmt.condition
+            : stmt.kind === AstKind.Block
+            ? undefined
+            : stmt,
+          reads,
+        );
+        if ([...reads].some((read) => aliases.has(read))) return true;
+      }
       if (
         stmt.kind === AstKind.Assignment &&
         this.arch.registerWriteDefines(
-          this.assignmentTargetName(stmt as AssignmentNode) || "",
+          this.assignmentTargetName(stmt as AssignmentNode),
           name,
         )
       ) continue;

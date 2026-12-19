@@ -41,18 +41,31 @@ import {
   statementTerminates,
   storeAddressExpression,
   variableReadNames,
+  variableReads,
   variableWrite,
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { functionParameterForRegister } from "../analysis/FunctionParameterStorage.ts";
-import { UnaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
+import { partialRegisterWrite } from "../ir/Storage.ts";
 import {
   decodeSwiftSmallString,
   foldSwiftStringEquality,
   SwiftStringWord,
 } from "../semantics/SwiftABI.ts";
+
+/** Apply integer width rules to integer views. A scalar FP value can also
+ * be named through its wider lane, even when its encoding is a constant. */
+function canForwardWrite(arch: ArchModel, name: string, read: string): boolean {
+  if (arch.registerWriteDefines(name, read)) return true;
+  if (!arch.sameRegister(name, read)) return false;
+  const bank = arch.registerBank(name);
+  return (bank !== undefined && bank !== "gpr") ||
+    arch.registerBitWidth(name) > arch.registerBitWidth(read);
+}
 
 /**
  * How a Swift callee hands back an indirect (memory) result: the caller
@@ -218,14 +231,84 @@ export class AstFixup {
           ? !arch.isRegister(write.name)
           : child instanceof AssignmentNode;
       });
-    const invalidateMemory = (values: Map<string, any>): void => {
+    const invalidateMemory = (values: Map<string, ExprNode>): void => {
       for (const [name, value] of values) {
         if (readsMemory(value)) values.delete(name);
       }
     };
+    let typedReads: Set<string> | undefined;
+    const recordWrite = (
+      assignment: AssignmentNode,
+      name: string,
+      values: Map<string, ExprNode>,
+    ) => {
+      const aliases = [...arch.overlappingRegisters(name)];
+      // A cached expression is only valid while every register it
+      // reads keeps the same value. Invalidate dependents before
+      // recording this new definition (r10 = r0.prop; r0 = x must
+      // not later replace r10 with x.prop).
+      for (const [cachedName, cachedValue] of values) {
+        const cachedReads = variableReadNames(cachedValue);
+        if (aliases.some((alias) => cachedReads.has(alias))) {
+          values.delete(cachedName);
+        }
+      }
+      const reads = variableReadNames(assignment.value);
+      const unsafe = aliases.some((alias) => reads.has(alias)) ||
+        someAst(
+          assignment.value,
+          (node) => node instanceof MemExpr && !!node.hardwareRegister,
+        );
+      const width = arch.registerBitWidth(name);
+      const value = truncateInteger(assignment.value as ExprNode, width);
+      const part = value instanceof ConstExpr && typeof value.value !== "string"
+        ? exactInteger(value.value)
+        : undefined;
+      for (const alias of aliases) {
+        const old = values.get(alias);
+        values.delete(alias);
+        if (unsafe) continue;
+        if (canForwardWrite(arch, name, alias)) {
+          values.set(alias, value);
+          continue;
+        }
+        if (part === undefined) continue;
+        const update = partialRegisterWrite(arch, name, alias, part);
+        if (!update) continue;
+        // Without a saved definition, keep the read-modify-write at
+        // its original location for the wider consumer.
+        if (!old) {
+          typedReads ??= new Set(
+            variableReads(stmts)
+              .filter((read) => read.integer || read.typeInfo?.size)
+              .map((read) => read.name),
+          );
+          if (!typedReads.has(alias)) continue;
+        }
+        const range = assignment.addrRange;
+        const kept = new BinaryExpr(
+          range,
+          BinaryOperator.And,
+          old ?? new VarRefExpr(range, alias),
+          new ConstExpr(range, update.keep),
+        );
+        const merged = update.insert === 0n ? kept : new BinaryExpr(
+          range,
+          BinaryOperator.Or,
+          kept,
+          new ConstExpr(range, update.insert),
+        );
+        if (old) values.set(alias, merged);
+        else {
+          assignment.target = new VarRefExpr(range, alias);
+          assignment.value = merged;
+        }
+      }
+    };
+
     const processList = (
       list: AstNode[],
-      incoming = new Map<string, any>(),
+      incoming = new Map<string, ExprNode>(),
     ) => {
       let values = new Map(incoming);
 
@@ -244,36 +327,7 @@ export class AstFixup {
           if (assignment.target instanceof VarRefExpr) {
             const name = assignment.target.name;
             if (arch.isRegister(name)) {
-              const aliases = [...arch.aliasesOf(name)];
-              // A cached expression is only valid while every register it
-              // reads keeps the same value. Invalidate dependents before
-              // recording this new definition (r10 = r0.prop; r0 = x must
-              // not later replace r10 with x.prop).
-              for (const [cachedName, cachedValue] of values) {
-                const cachedReads = variableReadNames(cachedValue);
-                if (aliases.some((alias) => cachedReads.has(alias))) {
-                  values.delete(cachedName);
-                }
-              }
-              const reads = variableReadNames(assignment.value);
-              const selfReferential = aliases.some((alias) => reads.has(alias));
-              for (const alias of aliases) {
-                if (
-                  selfReferential ||
-                  someAst(
-                    assignment.value,
-                    (node) =>
-                      node instanceof MemExpr && !!node.hardwareRegister,
-                  )
-                ) values.delete(alias);
-                else {values.set(
-                    alias,
-                    truncateInteger(
-                      assignment.value as ExprNode,
-                      arch.registerBitWidth(name),
-                    ),
-                  );}
-              }
+              recordWrite(assignment, name, values);
             }
           } else {
             assignment.target = this.substituteRegisters(
@@ -537,10 +591,8 @@ export class AstFixup {
     arch: ArchModel,
     parameters: ReadonlyArray<{ name: string; storage?: VariableReference }>,
   ): void {
-    // Replacement value for each register alias: a VarRef spelling the source
-    // parameter. Only pure parameter references are tracked, so entries stay
-    // valid across calls and control flow (parameters are immutable).
-    const values = new Map<string, VarRefExpr>();
+    // Only track copies of immutable parameters, keyed by register view.
+    const values = new Map<string, string>();
 
     // Argument registers hold their incoming parameter only until a call
     // clobbers them (they are caller-saved). `paramLive` tracks which still do,
@@ -564,71 +616,24 @@ export class AstFixup {
     };
 
     const kill = (regName: string) => {
-      for (const alias of arch.aliasesOf(regName)) {
+      for (const alias of arch.overlappingRegisters(regName)) {
         values.delete(alias);
         paramLive.delete(alias);
       }
     };
 
-    const substitute = (node: any): any => {
-      if (!node || typeof node !== "object") return node;
-      if (Array.isArray(node)) {
-        for (let i = 0; i < node.length; i++) node[i] = substitute(node[i]);
-        return node;
-      }
-      if (node.kind === AstKind.VarRef) {
-        const ref = node as VarRefExpr;
-        if (arch.isRegister(ref.name)) {
-          for (const alias of arch.aliasesOf(ref.name)) {
-            const replacement = values.get(alias);
-            if (replacement) {
-              return new VarRefExpr(
-                ref.addrRange,
-                replacement.name,
-                ref.typeInfo,
-              );
-            }
-          }
-        }
-        return node;
-      }
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "integer" || key === "address") continue;
-        if (
-          key === "kind" || key === "addrRange" || key === "typeInfo" ||
-          key === "annotation"
-        ) {
-          continue;
-        }
-        if (value && typeof value === "object") node[key] = substitute(value);
-      }
-      return node;
-    };
+    const substitute = (node: AstNode) =>
+      rewriteExpressions(node, (ref) => {
+        if (!(ref instanceof VarRefExpr)) return ref;
+        const replacement = values.get(ref.name);
+        return replacement
+          ? new VarRefExpr(ref.addrRange, replacement, ref.typeInfo)
+          : ref;
+      });
 
-    // Registers assigned anywhere within a subtree; used to invalidate copies
-    // a branch may overwrite before merging control back.
-    const assignedRegisters = (node: any, out: Set<string>): void => {
-      if (!node || typeof node !== "object") return;
-      if (Array.isArray(node)) {
-        for (const item of node) assignedRegisters(item, out);
-        return;
-      }
-      if (node.kind === AstKind.Assignment) {
-        const target = (node as AssignmentNode).target;
-        if (target instanceof VarRefExpr && arch.isRegister(target.name)) {
-          for (const alias of arch.aliasesOf(target.name)) out.add(alias);
-        }
-      }
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "integer" || key === "address") continue;
-        if (key === "addrRange" || key === "typeInfo") continue;
-        if (value && typeof value === "object") assignedRegisters(value, out);
-      }
-    };
-
-    const killSubtree = (node: any) => {
+    const killSubtree = (node: AstNode) => {
       const assigned = new Set<string>();
-      assignedRegisters(node, assigned);
+      this.collectAssignedRegisters(node, arch, assigned);
       for (const alias of assigned) {
         values.delete(alias);
         paramLive.delete(alias);
@@ -678,9 +683,10 @@ export class AstFixup {
             }
             kill(target.name);
             if (paramName) {
-              const rep = new VarRefExpr(assignment.value.addrRange, paramName);
               for (const alias of arch.aliasesOf(target.name)) {
-                values.set(alias, rep);
+                if (canForwardWrite(arch, target.name, alias)) {
+                  values.set(alias, paramName);
+                }
               }
             }
           } else {
@@ -772,23 +778,29 @@ export class AstFixup {
         ? (child as VariableDeclNode).name
         : undefined;
       if (name && arch.isRegister(name)) {
-        for (const alias of arch.aliasesOf(name)) out.add(alias);
+        for (const alias of arch.overlappingRegisters(name)) out.add(alias);
       }
     });
   }
 
   private substituteRegisters(
     node: AstNode,
-    values: Map<string, any>,
+    values: Map<string, ExprNode>,
     arch: ArchModel,
   ): AstNode {
     return rewriteExpressions(node, (expression) => {
       if (
         expression instanceof VarRefExpr && arch.isRegister(expression.name)
       ) {
-        for (const alias of arch.aliasesOf(expression.name)) {
-          const replacement = values.get(alias);
-          if (replacement !== undefined) return replacement;
+        const exact = values.get(expression.name);
+        if (exact) return exact;
+        // A placeholder for an unresolved argument can lack a machine width.
+        // Retain the existing fallback only for those untyped reads.
+        if (!expression.integer && !expression.typeInfo?.size) {
+          for (const alias of arch.aliasesOf(expression.name)) {
+            const value = values.get(alias);
+            if (value) return value;
+          }
         }
         return expression;
       }

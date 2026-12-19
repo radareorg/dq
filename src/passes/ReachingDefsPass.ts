@@ -37,6 +37,7 @@ import { ArchModel } from "../arch/ArchUtils.ts";
 import { sameIRValue } from "../ir/ValueEquality.ts";
 import {
   mayAlias,
+  partialRegisterWrite,
   sameMemoryAddress,
   sameStorage,
   storageBitWidth,
@@ -190,18 +191,17 @@ export class ReachingDefsPass {
     this.invalidateRegister(dst.name, regs);
     if (!this.arch.registerWriteDefines(dst.name, key)) {
       // Merge only when both the untouched bits and the new view are known.
-      const offset = this.arch.registerBitOffset(dst.name, key);
       const old = previous instanceof ConstantExpression
         ? exactInteger(previous.constant.value)
         : undefined;
       const part = value instanceof ConstantExpression
         ? exactInteger(value.constant.value)
         : undefined;
-      if (offset !== undefined && old !== undefined && part !== undefined) {
-        const shift = BigInt(offset);
-        const mask = ((1n << BigInt(width)) - 1n) << shift;
-        const merged = (old & ~mask) |
-          (BigInt.asUintN(width, part) << shift);
+      const update = part === undefined
+        ? undefined
+        : partialRegisterWrite(this.arch, dst.name, key, part);
+      if (old !== undefined && update) {
+        const merged = (old & update.keep) | update.insert;
         regs.set(
           key,
           this.valueAtWidth(

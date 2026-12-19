@@ -475,6 +475,23 @@ const fpResult = new AssignmentNode(
   new VarRefExpr([0, 0], "s0"),
   new ConstExpr([0, 0], 7),
 );
+{
+  const returned = new ReturnNode(
+    [0x30c, 0x310],
+    new VarRefExpr([0, 0], "d0", TypeInfo.float(64)),
+  );
+  const scalar = new ConstExpr([0, 0], 0xbfa00000);
+  const write = new AssignmentNode(
+    [0x308, 0x30c],
+    new VarRefExpr([0, 0], "s0"),
+    scalar,
+  );
+  fixup.propagateRegisterTemporaries([write, returned], fpReturnArch);
+  assert(
+    "a scalar FP lane keeps its literal through a wider view",
+    returned.expr === scalar,
+  );
+}
 const integerCallResult = new AssignmentNode(
   [0x30c, 0x310],
   new VarRefExpr([0, 0], "x0"),

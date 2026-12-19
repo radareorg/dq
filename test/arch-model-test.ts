@@ -66,6 +66,23 @@ assert(
     !overlappingViews.overlappingRegisters("rax").has("invalid_width") &&
     !overlappingViews.overlappingRegisters("rax").has("invalid_end"),
 );
+{
+  const views = ArchModel.fromRegisterProfile({
+    reg_info: [
+      { name: "pair", size: 16, offset: 0 },
+      { name: "first", size: 8, offset: 0, parent: "pair" },
+      { name: "second", size: 8, offset: 8, parent: "pair" },
+    ],
+  });
+  assert(
+    "explicit parents preserve different starting positions",
+    views.sameRegister("first", "pair") &&
+      !views.sameRegister("pair", "second") &&
+      !views.sameRegister("second", "pair") &&
+      !views.registerWriteDefines("first", "second") &&
+      views.overlappingRegisters("second").has("pair"),
+  );
+}
 const returnedOverlaps = overlappingViews.overlappingRegisters("ah");
 returnedOverlaps.clear();
 returnedOverlaps.add("invented");

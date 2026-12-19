@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — FLOW-2a. Preserve untouched register bits through AST cleanup.
-A byte write currently turns a wider return value into a constant (§7).
+**Next up** — FLOW-2b. Identify which untyped call operands depend on alias
+fallback. Track the width each consumer actually needs before retiring it (§7).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -456,12 +456,19 @@ Report production line changes separately from tests and documentation.
   examples before committing to another representation (§§5–6).
 - [ ] **FLOW-2** Share liveness and observable-effect rules across
   `DeadCodeElimPass`, `PrologueEpilogueFilter` and `AstFixup` (§7).
-  - [ ] **FLOW-2a** Keep the wider definition live across a partial write.
+  - [x] **FLOW-2a** Keep the wider definition live across a partial constant write.
     Test `mov rax, rdi; xor al, al; ret` with a 64-bit result, a known old
     value, a renamed register profile and a zero-extending control.
+  - [ ] **FLOW-2b** Trace untyped reads back to their producers. Start with
+    the unresolved number in `InstructionMapper.mapSyscall`. Test known and
+    unknown upper bits before retiring the alias fallback. Retain recovery
+    in `syscall-ragg-bind-decoded-x86`.
+  - [ ] **FLOW-2c** Check nonconstant partial writes and multiple live views
+    at joins. Preserve the original read point and evaluate effects once.
 - [ ] **REGION-1** Restrict `Structurer` to control-flow regions and AST
-  construction. Extract call and condition recovery, declaration merging,
-  simplification and type propagation into explicit stages (§7).
+  construction. Remove repeated work in call and condition recovery,
+  declaration merging, simplification and type propagation. Keep operations
+  that share a traversal together unless they need different ordering (§7).
 - [ ] **TYPES-1** Replace untyped instruction metadata and function contexts
   with typed facts. Consolidate type representations in `TypePropagator` (§§1, 8).
 - [ ] **AST-1** Define a single clone contract and test which fields can share
@@ -943,3 +950,41 @@ The build, 249 unit files, runtime checks, 60 round trips (336 executions),
 samples matched `bbaa282`. Of 75 integration outputs, 73 matched exactly.
 Earlier constant folding reduced two x86 arithmetic expressions to `1`
 and `21` with the same machine-width results. No golden files changed.
+
+### FLOW-2a · Preserve the rest of a register after a partial constant write
+
+The prologue filter had two scans for reads before an overwrite. The
+control-flow-aware one already distinguished overlap from a complete
+definition. Both callers now use it. Parameter copies reuse the AST walker
+and the same collection of assigned registers as temporary propagation.
+
+The profile establishes which bits a view covers. Two children of the
+same parent may start at different bits. [Reaching definitions](../src/passes/ReachingDefsPass.ts)
+and [AST propagation](../src/structurer/AstFixup.ts) now use the same
+[mask and inserted bits](../src/ir/Storage.ts). On x86-64, clearing the low
+or high byte of a copied argument gives `a & -0x100` or `a & -0xff01`.
+A typed wide read with no known prior value keeps the register update
+explicit. The incoming upper bits remain unknown. In a standalone
+`xor al, al; ret` with a 64-bit result the pseudocode can therefore
+still reference an uninitialized register.
+
+Two regressions narrowed the rule. A floating-point literal can travel
+through a wider lane. Treating its encoding as an integer update broke the
+C++ round trip for `throw -1.25f`. Also, some unresolved call arguments
+arrive at the AST without a width. Dropping all alias lookup lost a
+recovered call number. FLOW-2b tracks this remaining fallback. Neither
+case required a target-specific check in generic cleanup.
+
+An independent byte-array calculation matched both IR and AST results in
+1,044 cases covering 16-, 32- and 64-bit registers, shifted fields and
+negative or oversized inputs. Eight native samples matched the starting
+build. Of 75 integration outputs, only `syscall-ragg-bind-decoded-x86`
+changed from LIFT-1a. Three register updates remain visible and one
+redundant assignment disappeared. The recovered call numbers are intact.
+This stage removed 63 net production lines, bringing the two-stage
+reduction to 96.
+
+The build, focused type checks, 249 unit files, runtime checks, 60 round
+trips (336 executions) and all 11 native parity checks passed. All 232
+integration specs passed with zero skips. Three groups of 76 and the four
+BatteryLife specs used the same build and matched the full baseline list.
