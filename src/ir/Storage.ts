@@ -1,9 +1,24 @@
 import type { ArchModel } from "../arch/ArchUtils.ts";
-import { IRMemoryRef, IRRegister, memoryBitWidth } from "./IR.ts";
+import {
+  type IRExpression,
+  IRMemoryRef,
+  type IROperand,
+  IRRegister,
+  memoryBitWidth,
+  memoryReference,
+  RegisterExpression,
+} from "./IR.ts";
 
 // Keep the IR operands as the storage description. A register names a cell,
 // but a register used to form an address names a particular read of that cell.
-type Storage = IRRegister | IRMemoryRef;
+export type Storage = IRRegister | IRMemoryRef;
+
+export function storageOf(
+  value: IRExpression | IROperand,
+): Storage | undefined {
+  if (value instanceof RegisterExpression) return value.register;
+  return value instanceof IRRegister ? value : memoryReference(value);
+}
 
 export interface RegisterSlice {
   container: string;

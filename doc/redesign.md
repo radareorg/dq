@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — STORAGE-2a. Carry the loop counter's IR location from
-recovery to synthesis. Test opposite offsets, index terms and width
-before deleting the printed keys (§6).
+**Next up** — STORAGE-2b. Check whether a later write can invalidate
+an earlier loop initializer. Test partial, uncertain and disjoint stores
+against the existing storage relations (§6).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -296,20 +296,11 @@ foo(42);
 
 The indexed store was interpreted as a fixed outgoing argument slot and subsequently removed.
 
-One storage representation could retain all the address components.
-
-```typescript
-interface Storage {
-  space: "register" | "stack" | "memory" | "temporary";
-  base?: ValueId;
-  index?: ValueId;
-  scale?: number;
-  offset: bigint;
-  bitWidth: number;
-}
-```
-
-Exact identity, overlap and possible aliasing should be separate queries. This would benefit arrays, structures, stack variables, varargs and pointer recovery simultaneously.
+[Storage](../src/ir/Storage.ts) reuses the IR register or memory reference.
+Keep the address terms and access width on that operand. Use `sameStorage`
+for exact identity, `storageOverlaps` for known overlap and `mayAlias` when
+an uncertain write could invalidate a value. A printed variable name
+cannot answer any of these questions.
 
 ## 7. Make Structurer considerably smaller
 
@@ -425,9 +416,16 @@ Report production line changes separately from tests and documentation.
     and both values in IR. Move only missing decoding into adapters before
     deleting the corresponding mnemonic checks in `InstructionMapper`.
 - [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
-  - [ ] **STORAGE-2a** Match initializers to loop updates by storage.
+  - [x] **STORAGE-2a** Match initializers to loop updates by storage.
     Preserve signed offsets, indexes and access sizes. Remove the text
     keys and the duplicate initializer and iterator locations.
+  - [ ] **STORAGE-2b** Stop initializer lookup at intervening writes that
+    may change the counter. Keep earlier assignments across disjoint writes.
+  - [ ] **STORAGE-2c** Replace the five-instruction CIL mnemonic search
+    with the actual value consumed by the local store. Keep decoding in
+    `CilStackRecovery`.
+  - [ ] **STORAGE-2d** Validate the reaching address definition before
+    following an indirect update. Keep target syntax out of loop recovery.
   - [ ] Replace `TypePropagator.memoryKey`'s printed AST with stable address
     facts. Obtain frame roles from the register profile.
   - [ ] Separate local names from access widths in `StackSlotNameMap`.
@@ -1198,3 +1196,24 @@ The build, focused type checks, 249 unit files, runtime checks, 60 round
 trips (336 executions), 232 integration specs and 11 native parity checks
 passed. All 83 sampled outputs matched `8176a4c`. This stage removed 31
 net production lines and added 46 test lines.
+
+### STORAGE-2a · Keep one typed loop counter
+
+[Loop recovery](../src/passes/LoopRecoveryPass.ts) now carries the register,
+memory reference or numeric CIL local in `LoopInfo.counter`. Consumers of
+`LoopFact` read `source.counter`. This replaces `initLocationKey` and
+`iterLocationKey` and their parsers. The register profile supplies the
+program counter role. Synthesis names the memory operand through the
+existing stack slot map.
+
+A 32-bit update at `frame - 8` accepts a matching initializer and rejects
+the opposite displacement, an indexed address and a byte write. An
+indirect update takes its access width from the store and its signed
+displacement from the address calculation. Local zero survives the same
+lookup. The strided loop test now fails explicitly on a missing element
+width, fixing a type-check failure reproduced on `24334b8`.
+
+The build, 14 focused type checks, 249 unit files, runtime checks, 60 round
+trips (336 executions), 232 integration specs and 11 native parity checks
+passed. All 83 sampled outputs matched `eef4bd5`. This stage removed 84
+net production lines and added 73 test lines.

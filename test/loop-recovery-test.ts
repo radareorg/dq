@@ -67,7 +67,7 @@ function numExpr(value: number): ConstantExpression {
 
 function assign(
   addr: number,
-  dst: RegisterExpression,
+  dst: RegisterExpression | MemoryExpression,
   src: any,
 ): IRInstruction {
   return new IRInstruction(
@@ -149,6 +149,78 @@ assert(
   recovered[0].condInst === branchInst,
 );
 assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
+{
+  const slot = (offset: number, size = 32, index?: IRRegister) =>
+    new MemoryExpression(new IRMemoryRef(reg("frame"), offset, index, 1, size));
+  const step = assign(
+    0x130,
+    slot(-8),
+    new BinaryOpExpression("+", slot(-8), numExpr(1)),
+  );
+  tail.instructions[0] = step;
+  for (
+    const [description, dst] of [
+      ["opposite displacement", slot(8)],
+      ["indexed address", slot(-8, 32, reg("index"))],
+      ["byte store", slot(-8, 8)],
+    ] as const
+  ) {
+    pre.instructions[0] = assign(0x100, dst, numExpr(0));
+    const [loop] = new LoopRecoveryPass().analyze(fn);
+    assert(
+      description + " cannot initialize the counter",
+      !loop.initInst && loop.iterInst === step,
+    );
+  }
+  const exact = assign(0x100, slot(-8), numExpr(0));
+  pre.instructions[0] = exact;
+  assert(
+    "the same signed slot initializes the counter",
+    new LoopRecoveryPass().analyze(fn)[0].initInst === exact,
+  );
+  const fourBytes = slot(-8, 4);
+  fourBytes.memref.sizeUnit = "bytes";
+  const lea = new IRInstruction(0x12c, 0x130, IROpcode.Assign, [
+    reg("address"),
+    fourBytes.memref,
+  ]);
+  lea.mnemonic = "lea";
+  const indirect = () =>
+    new MemoryExpression(new IRMemoryRef(reg("address"), 0, undefined, 1, 32));
+  tail.instructions[0] = assign(
+    0x130,
+    indirect(),
+    new BinaryOpExpression("+", indirect(), numExpr(1)),
+  );
+  tail.instructions.unshift(lea);
+  pre.instructions[0] = assign(0x100, fourBytes, numExpr(0));
+  const [addressed] = new LoopRecoveryPass().analyze(fn);
+  assert(
+    "the resolved address retains the update width and signed displacement",
+    addressed.initInst === pre.instructions[0] &&
+      addressed.counter instanceof IRMemoryRef &&
+      addressed.counter.offset === -8 && addressed.counter.size === 32,
+  );
+  tail.instructions.shift();
+  const load = new IRInstruction(0x128, 0x12c, IROpcode.Nop);
+  load.disasm = "ldloc.0";
+  const add = new IRInstruction(0x12c, 0x130, IROpcode.Add);
+  add.disasm = "add";
+  const store = assign(0x130, regExpr("sp"), numExpr(0));
+  store.disasm = "stloc.0";
+  pre.instructions[0] = assign(0x100, regExpr("sp"), numExpr(0));
+  pre.instructions[0].disasm = "stloc.0";
+  tail.instructions.splice(0, 1, load, add, store);
+  const [local] = new LoopRecoveryPass().analyze(fn);
+  assert(
+    "CIL local zero is a valid counter",
+    local.counter === 0 &&
+      local.initInst === pre.instructions[0] && local.iterInst === store,
+  );
+  tail.instructions.splice(0, 2);
+  pre.instructions[0] = initInst;
+  tail.instructions[0] = iterInst;
+}
 {
   const reload = (base: string) =>
     assign(
@@ -444,7 +516,7 @@ assert(
   const mapped = (new LoopSynthesizer() as any).buildIterNodeFromFact(
     {
       iterInst: crossRegisterIter,
-      iterLocationKey: "reg:r8",
+      source: { counter: reg("r8") },
     },
     {
       mapExprFn: () =>

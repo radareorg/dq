@@ -9,6 +9,7 @@ import {
   ConditionalExpression,
   ConstantExpression,
   ConversionExpression,
+  hasFixedBaseOffset,
   instructionExprs,
   IRBasicBlock,
   IRExpression,
@@ -20,12 +21,19 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  storeReference,
   UnaryOpExpression,
 } from "../ir/IR.ts";
+import { sameStorage, type Storage, storageOf } from "../ir/Storage.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 import { isLeaMnemonic } from "../arch/Instructions.ts";
 import { Logger } from "../utils/Logger.ts";
 
 const log = new Logger("LoopRecovery");
+
+// Native storage or a CIL local index, including local zero.
+type Counter = Storage | number;
 
 export type LoopInfo = {
   header: number;
@@ -36,8 +44,7 @@ export type LoopInfo = {
   condInst?: IRInstruction;
   conditionInverted?: boolean;
   iterInst?: IRInstruction;
-  initLocationKey?: string;
-  iterLocationKey?: string;
+  counter?: Counter;
   /**
    * True when the only conditional exit is at the latch and no guard branch
    * before the loop skips it: the body always runs at least once, so a
@@ -93,6 +100,8 @@ export type LoopInfo = {
 };
 
 export class LoopRecoveryPass {
+  constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
+
   analyze(fn: IRFunction): LoopInfo[] {
     const blocks: IRBasicBlock[] = Array.from(fn.basicBlocks.values()).sort((
       a: IRBasicBlock,
@@ -168,6 +177,7 @@ export class LoopRecoveryPass {
     );
 
     const loops: LoopInfo[] = [];
+    let allInsts: IRInstruction[] | undefined;
     for (const candidate of maximalCandidates) {
       const { header, tail, blocks: loopBlocks } = candidate;
       const absorbedShortcutBackedge = loopCandidates.some((other) =>
@@ -191,11 +201,12 @@ export class LoopRecoveryPass {
         reload instanceof AssignExpression &&
         reload.dst instanceof RegisterExpression &&
         reload.src instanceof MemoryExpression &&
-        candidateIter.key === "reg:" + reload.dst.register.name &&
+        candidateIter.counter instanceof IRRegister &&
+        sameStorage(candidateIter.counter, reload.dst.register, this.arch) &&
         !this.registerReads(first).has(reload.dst.register.name);
       const iter = headerReloadsIterator ? undefined : candidateIter;
       let iterInst = iter?.inst;
-      let iterKey = iter?.key;
+      let counter = iter?.counter;
       // A conditional backedge is the loop's continue test regardless of
       // whether an induction variable was recovered. The first other edge
       // leaving the natural-loop region may be an early `break`; using it as
@@ -204,13 +215,8 @@ export class LoopRecoveryPass {
 
       // find initInst before header in flattened instruction list
       let initInst: IRInstruction | undefined;
-      let initKey: string | undefined;
-      if (iterKey) {
-        // flatten instrs
-        const allInsts: IRInstruction[] = [];
-        for (const b of blocks) {
-          for (const i of b.instructions) allInsts.push(i);
-        }
+      if (counter !== undefined) {
+        allInsts ??= blocks.flatMap((block) => block.instructions);
         // find the first instruction inside the loop region; in a rotated
         // loop the latch sits at a LOWER address than the header, so use
         // the block-range extent rather than [header, tail]
@@ -224,7 +230,7 @@ export class LoopRecoveryPass {
             const inst = allInsts[j];
             // A branch is never an initializer, but its lifted expression
             // is a pc-assign whose operand[0] matches the tested register
-            // (cbz/cbnz), which instructionDstKey would misread.
+            // (cbz/cbnz), which the operand fallback could misread.
             if (
               inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
               inst.opcode === IROpcode.Call || inst.opcode === IROpcode.Ret
@@ -232,10 +238,14 @@ export class LoopRecoveryPass {
               continue;
             }
             if (inst.expr instanceof AssignExpression) {
-              const key = this.instructionDstKey(inst);
-              if (key === iterKey || this.sameMemoryLocation(key, iterKey)) {
+              const dst = this.cilStoredLocal(inst) ?? this.destination(inst);
+              if (
+                typeof counter === "number"
+                  ? dst === counter
+                  : dst !== undefined && typeof dst !== "number" &&
+                    sameStorage(dst, counter, this.arch)
+              ) {
                 initInst = inst;
-                initKey = key;
                 break;
               }
             }
@@ -252,7 +262,7 @@ export class LoopRecoveryPass {
         (initInst && instructionExprs(initInst).length > 1)
       ) {
         initInst = iterInst = undefined;
-        initKey = iterKey = undefined;
+        counter = undefined;
       }
 
       const missingFacts = [];
@@ -311,8 +321,7 @@ export class LoopRecoveryPass {
         condInst: condition?.inst,
         conditionInverted: condition?.inverted,
         iterInst,
-        initLocationKey: initKey,
-        iterLocationKey: iterKey,
+        counter,
         postTested,
         entryGuarded,
         latchTested,
@@ -769,7 +778,7 @@ export class LoopRecoveryPass {
     blocks: IRBasicBlock[],
     loopBlocks: Set<number>,
     tail: number,
-  ): { inst: IRInstruction; key: string } | undefined {
+  ): { inst: IRInstruction; counter: Counter } | undefined {
     const loopOrdered = blocks
       .filter((b) => loopBlocks.has(b.addr))
       .sort((a, b) => {
@@ -781,18 +790,18 @@ export class LoopRecoveryPass {
     for (const block of loopOrdered) {
       for (let i = block.instructions.length - 1; i >= 0; i--) {
         const inst = block.instructions[i];
-        const key = this.selfUpdateKey(inst, block.instructions, i);
-        if (key) return { inst, key };
+        const counter = this.selfUpdate(inst, block.instructions, i);
+        if (counter !== undefined) return { inst, counter };
       }
     }
     return undefined;
   }
 
-  private selfUpdateKey(
+  private selfUpdate(
     inst: IRInstruction,
     blockInsts: IRInstruction[],
     idx: number,
-  ): string | undefined {
+  ): Counter | undefined {
     const cilLocal = this.cilStoredLocal(inst);
     if (cilLocal !== undefined) {
       const prior = blockInsts.slice(Math.max(0, idx - 5), idx)
@@ -803,75 +812,69 @@ export class LoopRecoveryPass {
       const readsSelf = prior.some((candidate) =>
         this.cilLoadedLocal(candidate) === cilLocal
       );
-      return arithmetic && readsSelf ? `cil-local:${cilLocal}` : undefined;
+      return arithmetic && readsSelf ? cilLocal : undefined;
     }
 
     // ESIL for CIL models evaluation-stack traffic through sp. Those updates
     // are interpreter mechanics, never source induction variables.
     if ((inst as any).cilInstruction === true) return undefined;
 
-    const mnemonic = String((inst as any).mnemonic || "").toLowerCase();
-    if (mnemonic === "inc" || mnemonic === "dec") {
-      return this.instructionDstKey(inst, blockInsts, idx);
-    }
-
-    if (!(inst.expr instanceof AssignExpression)) return undefined;
-    const dstKey = this.instructionDstKey(inst, blockInsts, idx);
-    if (!dstKey || dstKey === "reg:pc") return undefined;
-    const src = inst.expr.src;
-    if (!(src instanceof BinaryOpExpression)) return undefined;
-
-    const leftSelf = this.expressionReadsLocation(src.left, dstKey);
-    const rightSelf = this.expressionReadsLocation(src.right, dstKey);
-    const leftConst = src.left instanceof ConstantExpression;
-    const rightConst = src.right instanceof ConstantExpression;
-
+    const mnemonic = inst.mnemonic?.toLowerCase();
+    const implicitStep = mnemonic === "inc" || mnemonic === "dec";
+    const src = inst.expr instanceof AssignExpression
+      ? inst.expr.src
+      : undefined;
+    if (!implicitStep && !(src instanceof BinaryOpExpression)) return;
+    const dst = this.destination(inst);
     if (
-      src.op === "+" && ((leftSelf && rightConst) || (rightSelf && leftConst))
-    ) {
-      return dstKey;
+      !dst || dst instanceof IRRegister && this.arch.isProgramCounter(dst.name)
+    ) return;
+    if (!implicitStep && src instanceof BinaryOpExpression) {
+      if (src.op !== BinaryOperator.Add && src.op !== BinaryOperator.Sub) {
+        return;
+      }
+      const read = src.right instanceof ConstantExpression
+        ? src.left
+        : src.op === BinaryOperator.Add &&
+            src.left instanceof ConstantExpression
+        ? src.right
+        : undefined;
+      if (!read || !this.expressionReadsLocation(read, dst)) return;
     }
-    if (src.op === "-" && leftSelf && rightConst) return dstKey;
-    return undefined;
+
+    // Compare the actual load and store before resolving their address.
+    // A register increment after an address calculation updates the register.
+    if (!(dst instanceof IRMemoryRef) || !hasFixedBaseOffset(dst)) return dst;
+    const address = this.resolveAddressRegister(dst.base.name, blockInsts, idx);
+    if (!address || !hasFixedBaseOffset(address)) return dst;
+    return Object.assign(new IRMemoryRef(), dst, {
+      base: address.base,
+      offset: address.offset + dst.offset,
+    });
   }
 
-  private expressionReadsLocation(expr: unknown, key: string): boolean {
-    if (this.locationKey(expr) === key) return true;
+  private expressionReadsLocation(expr: IRExpression, dst: Storage): boolean {
     if (expr instanceof BinaryOpExpression) {
-      return this.expressionReadsLocation(expr.left, key) ||
-        this.expressionReadsLocation(expr.right, key);
+      return this.expressionReadsLocation(expr.left, dst) ||
+        this.expressionReadsLocation(expr.right, dst);
     }
-    return false;
+    const read = storageOf(expr);
+    return !!read && sameStorage(read, dst, this.arch);
   }
 
-  private instructionDstKey(
-    inst: IRInstruction,
-    blockInsts?: IRInstruction[],
-    idx?: number,
-  ): string | undefined {
-    const cilLocal = this.cilStoredLocal(inst);
-    if (cilLocal !== undefined) return `cil-local:${cilLocal}`;
-    if (inst.expr instanceof AssignExpression) {
-      const exprKey = this.locationKey(inst.expr.dst, blockInsts, idx);
-      if (exprKey && exprKey !== "mem::0") return exprKey;
-    }
-    const operandKey = this.locationKey(
-      inst.operands?.[0],
-      blockInsts,
-      idx,
-    );
-    if (operandKey) return operandKey;
-
-    if (inst.expr instanceof AssignExpression) {
-      const exprKey = this.locationKey(inst.expr.dst, blockInsts, idx);
-      if (exprKey && exprKey !== "mem::0") return exprKey;
-      return this.memoryTextLocation(inst);
-    }
-    return this.memoryTextLocation(inst);
+  private destination(inst: IRInstruction): Storage | undefined {
+    let dst = inst.expr instanceof AssignExpression
+      ? storeReference(inst, inst.expr) ?? storageOf(inst.expr.dst)
+      : undefined;
+    // An empty lifted address can still have a decoded destination.
+    if (
+      dst instanceof IRMemoryRef && !dst.base && !dst.index && dst.offset === 0
+    ) dst = undefined;
+    return dst ?? storageOf(inst.operands[0]) ?? this.memoryTextLocation(inst);
   }
 
   private disasm(inst: IRInstruction): string {
-    return String((inst as any).disasm || "").trim();
+    return inst.disasm?.trim() ?? "";
   }
 
   private cilStoredLocal(inst: IRInstruction): number | undefined {
@@ -882,162 +885,78 @@ export class LoopRecoveryPass {
     return cilLocalOperand(this.disasm(inst), "ldloc");
   }
 
-  private locationKey(
-    expr: unknown,
-    blockInsts?: IRInstruction[],
-    idx?: number,
-  ): string | undefined {
-    if (expr instanceof IRRegister) {
-      const resolved = blockInsts && idx !== undefined
-        ? this.resolveAddressRegister(expr.name.toLowerCase(), blockInsts, idx)
-        : undefined;
-      if (resolved) return `mem:${resolved.base}:${resolved.offset}`;
-      return `reg:${expr.name.toLowerCase()}`;
-    }
-    if (expr instanceof RegisterExpression) {
-      const resolved = blockInsts && idx !== undefined
-        ? this.resolveAddressRegister(
-          expr.register.name.toLowerCase(),
-          blockInsts,
-          idx,
-        )
-        : undefined;
-      if (resolved) return `mem:${resolved.base}:${resolved.offset}`;
-      return `reg:${expr.register.name.toLowerCase()}`;
-    }
-    if (expr instanceof IRMemoryRef) {
-      return this.memoryRefKey(expr, blockInsts, idx);
-    }
-    if (expr instanceof MemoryExpression) {
-      return this.memoryRefKey(expr.memref, blockInsts, idx);
-    }
-    return undefined;
-  }
-
-  private memoryRefKey(
-    ref: IRMemoryRef,
-    blockInsts?: IRInstruction[],
-    idx?: number,
-  ): string | undefined {
-    const base = ref.base?.name?.toLowerCase() || "";
-    const resolved = base && blockInsts && idx !== undefined
-      ? this.resolveAddressRegister(base, blockInsts, idx)
-      : undefined;
-    if (resolved) {
-      return `mem:${resolved.base}:${resolved.offset + ref.offset}`;
-    }
-    return `mem:${base}:${ref.offset}`;
-  }
-
   private resolveAddressRegister(
     regName: string,
     blockInsts: IRInstruction[],
     beforeIdx: number,
-  ): { base: string; offset: number } | undefined {
+  ): IRMemoryRef | undefined {
     for (let i = beforeIdx - 1; i >= 0; i--) {
       const inst = blockInsts[i];
-      if (!isLeaMnemonic(String((inst as any).mnemonic || ""))) continue;
-      const dst = inst.operands?.[0];
-      const src = inst.operands?.[1];
+      if (!isLeaMnemonic(inst.mnemonic ?? "")) continue;
+      const [dst, src] = inst.operands;
       if (
-        dst instanceof IRRegister &&
-        dst.name.toLowerCase() === regName &&
-        src instanceof IRMemoryRef &&
-        src.base
+        dst instanceof IRRegister && dst.name === regName &&
+        src instanceof IRMemoryRef
       ) {
-        return {
-          base: src.base.name.toLowerCase(),
-          offset: src.offset,
-        };
+        return src;
       }
       if (
         inst.expr instanceof AssignExpression &&
         inst.expr.dst instanceof RegisterExpression &&
-        inst.expr.dst.register.name.toLowerCase() === regName
+        inst.expr.dst.register.name === regName
       ) {
-        const fromExpr = this.addressExprToBaseOffset(inst.expr.src);
-        if (fromExpr) return fromExpr;
+        const address = this.addressExprToBaseOffset(inst.expr.src);
+        if (address) return address;
       }
-      const fromText = this.leaTextAddress(inst, regName);
-      if (fromText) return fromText;
+      const address = this.memoryTextLocation(inst, regName);
+      if (address) return address;
     }
-    return undefined;
   }
 
-  private leaTextAddress(
+  private memoryTextLocation(
     inst: IRInstruction,
-    regName: string,
-  ): { base: string; offset: number } | undefined {
-    const display = (inst as any).displayOperands;
-    const text = Array.isArray(display) && display.length >= 2
-      ? `lea ${String(display[0])}, ${String(display[1])}`.toLowerCase()
-      : String((inst as any).disasm || "").toLowerCase();
-    const match = text.match(
-      new RegExp(
-        `^lea\\s+${regName}\\s*,\\s*\\[([a-z][a-z0-9]*)\\s*(?:([+-])\\s*(0x[0-9a-f]+|\\d+))?\\]`,
-      ),
-    );
-    if (!match) return undefined;
-    const rawOffset = match[3] ? Number(match[3]) : 0;
-    if (!Number.isFinite(rawOffset)) return undefined;
-    return {
-      base: match[1],
-      offset: match[2] === "-" ? -rawOffset : rawOffset,
-    };
-  }
-
-  private memoryTextLocation(inst: IRInstruction): string | undefined {
-    const display = (inst as any).displayOperands;
-    const text = Array.isArray(display) && display.length > 0
-      ? String(display[0]).toLowerCase()
-      : String((inst as any).disasm || "").toLowerCase();
+    destination?: string,
+  ): IRMemoryRef | undefined {
+    const display = inst.displayOperands;
+    let text = this.disasm(inst).toLowerCase();
+    if (destination !== undefined) {
+      const parts = display && display.length >= 2
+        ? display
+        : text.replace(/^lea\s+/, "").split(",");
+      if (String(parts[0]).toLowerCase() !== destination.toLowerCase()) return;
+      text = String(parts[1]).toLowerCase();
+    } else if (display?.length) {
+      text = String(display[0]).toLowerCase();
+    }
     const match = text.match(
       /\[([a-z][a-z0-9]*)\s*(?:([+-])\s*(0x[0-9a-f]+|\d+))?\]/,
     );
-    if (!match) return undefined;
-    const rawOffset = match[3] ? Number(match[3]) : 0;
-    if (!Number.isFinite(rawOffset)) return undefined;
-    const offset = match[2] === "-" ? -rawOffset : rawOffset;
-    return `mem:${match[1]}:${offset}`;
+    if (!match) return;
+    const offset = Number(match[3] ?? 0);
+    if (!Number.isSafeInteger(offset)) return;
+    const base = new IRRegister(match[1], this.arch.registerBitWidth(match[1]));
+    return new IRMemoryRef(base, match[2] === "-" ? -offset : offset);
   }
 
-  private addressExprToBaseOffset(
-    expr: unknown,
-  ): { base: string; offset: number } | undefined {
-    if (expr instanceof MemoryExpression && expr.memref.base) {
-      return {
-        base: expr.memref.base.name.toLowerCase(),
-        offset: expr.memref.offset,
-      };
+  private addressExprToBaseOffset(expr: IRExpression): IRMemoryRef | undefined {
+    if (expr instanceof MemoryExpression) return expr.memref;
+    if (!(expr instanceof BinaryOpExpression)) return;
+    let { left, right } = expr;
+    if (expr.op === BinaryOperator.Add && left instanceof ConstantExpression) {
+      [left, right] = [right, left];
     }
-    if (!(expr instanceof BinaryOpExpression)) return undefined;
-
-    const leftReg = expr.left instanceof RegisterExpression
-      ? expr.left.register.name.toLowerCase()
-      : undefined;
-    const rightReg = expr.right instanceof RegisterExpression
-      ? expr.right.register.name.toLowerCase()
-      : undefined;
-    const leftConst = expr.left instanceof ConstantExpression
-      ? Number(expr.left.constant.value)
-      : undefined;
-    const rightConst = expr.right instanceof ConstantExpression
-      ? Number(expr.right.constant.value)
-      : undefined;
-
-    if (expr.op === "+" && leftReg && Number.isFinite(rightConst)) {
-      return { base: leftReg, offset: rightConst! };
+    if (
+      !(left instanceof RegisterExpression &&
+        right instanceof ConstantExpression)
+    ) return;
+    const offset = Number(right.constant.value);
+    if (!Number.isSafeInteger(offset)) return;
+    if (expr.op === BinaryOperator.Add) {
+      return new IRMemoryRef(left.register, offset);
     }
-    if (expr.op === "+" && rightReg && Number.isFinite(leftConst)) {
-      return { base: rightReg, offset: leftConst! };
+    if (expr.op === BinaryOperator.Sub) {
+      return new IRMemoryRef(left.register, -offset);
     }
-    if (expr.op === "-" && leftReg && Number.isFinite(rightConst)) {
-      return { base: leftReg, offset: -rightConst! };
-    }
-    if (expr.op === "-" && rightReg && Number.isFinite(leftConst)) {
-      return { base: rightReg, offset: -leftConst! };
-    }
-    return undefined;
   }
 
   private branchTarget(inst: IRInstruction): number | undefined {
@@ -1069,17 +988,6 @@ export class LoopRecoveryPass {
 
   private targetInLoop(target: number, loopBlocks: Set<number>): boolean {
     return loopBlocks.has(target);
-  }
-
-  private sameMemoryLocation(
-    a: string | undefined,
-    b: string | undefined,
-  ): boolean {
-    if (!a || !b || a === b) return a === b;
-    const am = a.match(/^mem:([^:]+):(-?\d+)$/);
-    const bm = b.match(/^mem:([^:]+):(-?\d+)$/);
-    if (!am || !bm || am[1] !== bm[1]) return false;
-    return Math.abs(Number(am[2])) === Math.abs(Number(bm[2]));
   }
 }
 

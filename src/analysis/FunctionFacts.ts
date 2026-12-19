@@ -77,8 +77,6 @@ export interface LoopFact {
   condInst: IRInstruction;
   conditionInverted?: boolean;
   iterInst?: IRInstruction;
-  initLocationKey?: string;
-  iterLocationKey?: string;
   confidence: "high" | "low";
   missingFacts: string[];
   provenance: string[];
@@ -155,8 +153,6 @@ export function buildLoopFacts(
       condInst: loop.condInst!,
       conditionInverted: loop.conditionInverted,
       iterInst: bareTestedLoop ? undefined : loop.iterInst,
-      initLocationKey: loop.initLocationKey,
-      iterLocationKey: loop.iterLocationKey,
       confidence: loop.confidence === "high" ? "high" : "low",
       missingFacts: missing,
       provenance: ["loop-recovery"],

@@ -86,12 +86,13 @@ function run(
   const slots = new Map([[0, 7], [12, 8], [24, 9]]),
     variables = new Map([["buffer", 0], ["index", 123]]);
   const calls: number[] = [];
-  const address = (expr: ExprNode): number =>
-    expr instanceof MemExpr
-      ? value(expr.expr)
-      : expr instanceof ArrayAccessExpr
-      ? value(expr.array) + value(expr.index) * (expr.typeInfo.size / 8)
-      : -1;
+  const address = (expr: ExprNode): number => {
+    if (expr instanceof MemExpr) return value(expr.expr);
+    if (!(expr instanceof ArrayAccessExpr)) return -1;
+    const bits = expr.typeInfo?.size;
+    if (!bits) throw Error("missing array element width");
+    return value(expr.array) + value(expr.index) * (bits / 8);
+  };
   const value = (node: any): number => {
     if (node instanceof ConstExpr) return Number(node.value);
     if (node instanceof VarRefExpr) return variables.get(node.name)!;

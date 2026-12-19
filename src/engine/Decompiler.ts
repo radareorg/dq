@@ -200,7 +200,7 @@ function transformFunction(
   }
   let loops: LoopInfo[] = [];
   if (GlobalConfig.getBoolean("analysis.loops") !== false) {
-    loops = new LoopRecoveryPass().analyze(irFn) || [];
+    loops = new LoopRecoveryPass(arch).analyze(irFn);
   } else {
     log.debug("Skipping LoopRecovery analysis");
   }

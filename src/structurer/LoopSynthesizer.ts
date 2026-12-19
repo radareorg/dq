@@ -7,6 +7,7 @@ import {
   ConstantExpression,
   type IRExpression,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
   type IROperand,
   IRRegister,
@@ -40,7 +41,8 @@ import { negateExpression } from "../ast/Condition.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
-import { stackSlotFromBaseOffset, StackSlotNameMap } from "./StackSlot.ts";
+import { StackSlotNameMap } from "./StackSlot.ts";
+import { sameStorage, storageOf } from "../ir/Storage.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 import type { LoopFact } from "../analysis/FunctionFacts.ts";
 
@@ -529,7 +531,7 @@ export class LoopSynthesizer {
     ctx: LoopSynthContext,
   ): AstNode | undefined {
     if (!loop.initInst) return undefined;
-    const target = this.varForLocationKey(loop.initLocationKey, ctx);
+    const target = this.counterVariable(loop, ctx);
     if (!target) return undefined;
     // A computing init like `bic w21, w8, w8, asr 31` (max(w8, 0)) must
     // map its full expression; operand[1] alone would flatten it to w8.
@@ -711,7 +713,7 @@ export class LoopSynthesizer {
     ctx: LoopSynthContext,
   ): AstNode | undefined {
     if (!loop.iterInst) return undefined;
-    const target = this.varForLocationKey(loop.iterLocationKey, ctx);
+    const target = this.counterVariable(loop, ctx);
     if (!target) return undefined;
 
     // Direction and step come from the lifted expression; the mnemonic
@@ -731,11 +733,13 @@ export class LoopSynthesizer {
     // would leave the address register unresolved (`var = *(eax) + 1`).
     // Only an update over ANOTHER location (`r8 = r4 - 1`) needs its lifted
     // shape preserved.
-    const readsSelf = iterExpr !== undefined &&
+    const dst = iterExpr && storageOf(iterExpr.dst);
+    const readsSelf = dst !== undefined &&
       src instanceof BinaryOpExpression &&
-      [src.left, src.right].some((operand) =>
-        String(operand) === String(iterExpr.dst)
-      );
+      [src.left, src.right].some((operand) => {
+        const read = storageOf(operand);
+        return read && sameStorage(read, dst, this.arch);
+      });
     if (src !== undefined && !readsSelf) {
       try {
         const mapped = ctx.mapExprFn(src);
@@ -838,23 +842,16 @@ export class LoopSynthesizer {
     return this.arch.sameRegister(a, b);
   }
 
-  private varForLocationKey(
-    key: string | undefined,
+  private counterVariable(
+    loop: LoopFact,
     ctx: LoopSynthContext,
   ): VarRefExpr | undefined {
-    if (!key) return undefined;
-    if (key.startsWith("reg:")) {
-      return new VarRefExpr([0, 0], key.slice(4));
-    }
-    const match = key.match(/^mem:([^:]+):(-?\d+)$/);
-    if (!match) return undefined;
-    const slot = stackSlotFromBaseOffset(
-      match[1],
-      Number(match[2]),
-      undefined,
-      this.arch,
-    );
-    const name = slot ? ctx.localVarMap.getSlot(slot) : undefined;
+    const counter = loop.source?.counter;
+    const name = counter instanceof IRRegister
+      ? counter.name
+      : counter instanceof IRMemoryRef
+      ? ctx.localVarMap.getMemoryRef(counter)
+      : undefined;
     return name ? new VarRefExpr([0, 0], name) : undefined;
   }
 
