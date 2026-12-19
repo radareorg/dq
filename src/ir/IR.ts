@@ -558,6 +558,20 @@ export class IRInstruction {
   isJump(): boolean {
     return this.opcode === IROpcode.Jmp || this.opcode === IROpcode.CJmp;
   }
+  /** A known predicate can still guard an otherwise unknown effect. */
+  markUnimplemented(guard?: IRExpression): void {
+    this.unlifted = ["<unmodeled-instruction>"];
+    const effect = new UnimplementedExpression(
+      `unmodeled instruction at 0x${
+        this.addr.toString(16)
+      }: ${this.disasm} (bytes: ${this.bytes ?? "unknown"})`,
+      this.unlifted,
+    );
+    this.exprs = undefined;
+    this.expr = guard
+      ? new ConditionalEffectExpression(guard, [effect])
+      : effect;
+  }
   toString(): string {
     const ops = this.operands.map((o) => o.toString()).join(", ");
     const ex = this.expr ? ` ; ${this.expr.toString()}` : "";

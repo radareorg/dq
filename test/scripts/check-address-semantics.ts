@@ -16,6 +16,35 @@ async function run(command: string, args: string[]): Promise<string> {
   }
   return output;
 }
+async function checkC(name: string, source: string, checks: string) {
+  const stem = `${directory}/${name}`;
+  await Deno.writeTextFile(
+    `${stem}.c`,
+    `
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#define UT32_MAX UINT32_MAX
+#define UT64_MAX UINT64_MAX
+${source}`,
+  );
+  for (const optimization of ["-O0", "-O2", "-O3"]) {
+    await run(Deno.env.get("CC") || "cc", [
+      "-std=c99",
+      optimization,
+      "-fsanitize=undefined",
+      "-fno-sanitize-recover=all",
+      "-Werror=int-conversion",
+      "-Werror=pointer-to-int-cast",
+      "-Werror=int-to-pointer-cast",
+      `${stem}.c`,
+      "-o",
+      stem,
+    ]);
+    await run(stem, []);
+    console.log(`PASS ${name} ${optimization}: ${checks} with UBSan`);
+  }
+}
 const samples = [
   {
     name: "unsigned_char_load",
@@ -126,15 +155,9 @@ try {
       `wx ${sample.bytes};af;afc ${sample.cc};afs ${sample.signature};pdq`,
       "malloc://128",
     ]);
-    const stem = `${directory}/${sample.name}`;
-    await Deno.writeTextFile(
-      `${stem}.c`,
+    await checkC(
+      sample.name,
       `
-#include <stdint.h>
-#include <stdbool.h>
-#include <stdio.h>
-#define UT32_MAX UINT32_MAX
-#define UT64_MAX UINT64_MAX
 ${code}
 int main(void) {
   uint32_t buffer[64];
@@ -148,25 +171,53 @@ int main(void) {
   }
   return 0;
 }`,
+      "64 address checks",
     );
-    for (const optimization of ["-O0", "-O2", "-O3"]) {
-      await run(Deno.env.get("CC") || "cc", [
-        "-std=c99",
-        optimization,
-        "-fsanitize=undefined",
-        "-fno-sanitize-recover=all",
-        "-Werror=int-conversion",
-        "-Werror=pointer-to-int-cast",
-        "-Werror=int-to-pointer-cast",
-        `${stem}.c`,
-        "-o",
-        stem,
-      ]);
-      await run(stem, []);
-      console.log(
-        `PASS ${sample.name} ${optimization}: 64 address checks with UBSan`,
-      );
-    }
+  }
+
+  // r5 = 7, @p0 r5 = 11, @p1 STG r5. Observe the opaque store without
+  // assuming a host address for its descriptor. The harness selects lanes.
+  for (const inverted of [false, true]) {
+    const bytes = "0278050007000000000f000000e20f00" +
+      (inverted ? "0288" : "0208") + "05000b000000000f000000e20f00" +
+      (inverted ? "8699" : "8619") + "0002050000002419100c00e21f00";
+    const code = await run(Deno.env.get("R2") || "r2", [
+      "-NN",
+      "-a",
+      "ptx",
+      "-e",
+      "scr.color=0",
+      "-i",
+      plugin,
+      "-qc",
+      "e asm.cpu=sm_110;af+ 0 simt;afb+ 0 0 48;afs void simt(void);pdq",
+      "hex://" + bytes,
+    ]);
+    await checkC(
+      inverted ? "simt_inverse" : "simt",
+      `
+static bool p0, p1;
+static int stores, stored;
+#define __reflow_unknown_effect(msg) do { stores++; stored = r5; } while (0)
+${code}
+int main(void) {
+  const unsigned invert = ${inverted ? 15 : 0};
+  for (unsigned active = 0; active < 16; active++)
+  for (unsigned writes = 0; writes < 16; writes++)
+  for (unsigned accesses = 0; accesses < 16; accesses++)
+  for (unsigned bit = 1; bit < 16; bit <<= 1) {
+    p0 = writes & bit;
+    p1 = accesses & bit;
+    stores = stored = 0;
+    if (active & bit) simt();
+    int expected = (active & (accesses ^ invert) & bit) != 0;
+    int value = ((writes ^ invert) & bit) ? 11 : 7;
+    if (stores != expected || stored != expected * value) return 1;
+  }
+  return 0;
+}`,
+      "16384 lane checks",
+    );
   }
 } finally {
   await Deno.remove(directory, { recursive: true });

@@ -7,7 +7,7 @@ import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
 import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
-import { liftSimtMove, simtBranchCondition } from "../semantics/Simt.ts";
+import { liftSimtData, simtBranchCondition } from "../semantics/Simt.ts";
 import { opaquePacket } from "./InstructionPacket.ts";
 import { inputRegisterPrefix, registerInputs } from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
@@ -95,7 +95,6 @@ import {
   SystemEffectExpression,
   TypeInfo,
   UnaryOpExpression,
-  UnimplementedExpression,
   UnknownEffectExpression,
   UnknownValueExpression,
   walkIR,
@@ -1021,7 +1020,7 @@ export class IRBuilder {
         }
 
         if (inst.opex?.simt && !inst.expr && !insInfo.esil?.trim()) {
-          liftSimtMove(insInfo, this.arch, inst);
+          liftSimtData(insInfo, this.arch, inst);
         }
 
         // A decoded native operation with no semantics must not allow old
@@ -1036,16 +1035,7 @@ export class IRBuilder {
             /^(?:unk|unknown|load|store|mov|add|sub|mul|div|mod|and|or|xor|shl|shr|sar|not|neg|xchg|push|pop|trap)$/i
               .test(String(insInfo.type ?? "")))
         ) {
-          inst.unlifted = ["<unmodeled-instruction>"];
-          const bytes = typeof insInfo.bytes === "string"
-            ? insInfo.bytes
-            : "unknown";
-          inst.expr = new UnimplementedExpression(
-            `unmodeled instruction at 0x${
-              inst.addr.toString(16)
-            }: ${inst.disasm} (bytes: ${bytes})`,
-            inst.unlifted,
-          );
+          inst.markUnimplemented();
         }
 
         // Resolve operands that reference local variables like 'var_8h' into IRMemoryRef

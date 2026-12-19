@@ -60,34 +60,45 @@ export function simtBranchCondition(
 
 const word = integerSemantics(32);
 
-/** SM110 MOV immediate, full register only. The decoder also classifies
- * special-register reads as moves and omits the guard from display text. */
-export function liftSimtMove(
+/** The SM110 decoder omits the execution guard from data instructions'
+ * display text. Use only forms whose participation is per thread. */
+export function liftSimtData(
   op: InstructionInfo,
   arch: ArchModel,
   inst: IRInstruction,
 ): void {
   const simt = op.opex?.simt;
   if (
-    !simt || op.opex?.packet || op.type !== "mov" || op.size !== 16 ||
-    !hasInstructionBytes(op) || simt.target_predicate !== undefined ||
-    simt.space !== undefined || simt.uniform !== undefined
+    !simt || op.opex?.packet || op.size !== 16 || !hasInstructionBytes(op) ||
+    simt.target_predicate !== undefined
   ) return;
   const bytes = op.bytes!.match(/../g)!.map((hex) => parseInt(hex, 16));
-  // Form 0x802 with all four byte enables. Scheduling starts at bit 105.
-  if (
-    (bytes[0] | (bytes[1] & 15) << 8) !== 0x802 || bytes[3] !== 0 ||
-    integerFromBytes(bytes, 8, word, true) !== 0xf00n ||
-    bytes[12] !== 0 || (bytes[13] & 1)
-  ) return;
+  // MOV immediate with all four byte enables. Scheduling starts at bit 105.
+  const move = op.type === "mov" && simt.uniform === undefined &&
+    simt.space === undefined &&
+    (bytes[0] | (bytes[1] & 15) << 8) === 0x802 && bytes[3] === 0 &&
+    integerFromBytes(bytes, 8, word, true) === 0xf00n &&
+    bytes[12] === 0 && !(bytes[13] & 1);
+  // LDG, LDC, STG and STL. Uniform destinations have different participation.
+  const memory =
+    bytes[0] === 0x81 && op.type === "load" && simt.space === "global" ||
+    bytes[0] === 0x82 && op.type === "load" && simt.space === "constant" ||
+    bytes[0] === 0x86 && op.type === "store" && simt.space === "global" ||
+    bytes[0] === 0x87 && op.type === "store" && simt.space === "local";
+  if ((!move && !memory) || (simt.uniform && simt.uniform.rw !== 1)) return;
   const code = bytes[1] >> 4;
   const reg = (code & 7) === 7 ? "pt" : "p" + (code & 7);
   if (simt.predicate !== (code & 8 ? "!" + reg : reg)) return;
   const guard = predicate(simt.predicate, arch);
   if (guard === undefined) return;
-  if (guard === false || bytes[2] === 255) {
+  if (guard === false || (move && bytes[2] === 255)) {
     inst.opcode = IROpcode.Nop;
     inst.operands = [];
+    return;
+  }
+  if (memory) {
+    // The address space alone does not establish a pointer or access width.
+    inst.markUnimplemented(guard === true ? undefined : guard);
     return;
   }
   const dst = "r" + bytes[2];

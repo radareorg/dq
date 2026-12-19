@@ -8,12 +8,16 @@ import {
   IROpcode,
   RegisterExpression,
   UnaryOpExpression,
+  UnimplementedExpression,
   UnknownValueExpression,
 } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
-import type { InstructionInfo } from "../src/r2/RadareInterface.ts";
+import type {
+  DecodedOperandDetails,
+  InstructionInfo,
+} from "../src/r2/RadareInterface.ts";
 import { Logger } from "../src/utils/Logger.ts";
 
 Logger.setLevel("error");
@@ -41,14 +45,14 @@ const schedule = {
   wait_mask: 0,
   reuse_mask: 0,
 };
+type Simt = NonNullable<DecodedOperandDetails["simt"]>;
 function lift(
-  predicate: string,
-  target_predicate?: string,
+  facts: Omit<Simt, "schedule">,
   changes: Partial<InstructionInfo> = {},
   stale = false,
 ) {
   const op = { ...branch, ...changes };
-  const simt = { predicate, target_predicate, schedule };
+  const simt = { ...facts, schedule };
   const pipe = new MetadataContext({
     fload: () => "",
     cmd(cmd) {
@@ -85,11 +89,12 @@ function lift(
 }
 function condition(inst: ReturnType<typeof lift>) {
   if (!(inst.expr instanceof ConditionalEffectExpression)) {
-    throw Error("missing branch");
+    throw Error("missing conditional effect");
   }
   return inst.expr.condition;
 }
-const sample = lift("p0", "pt");
+const direct = { predicate: "p0", target_predicate: "pt" };
+const sample = lift(direct);
 const guard = condition(sample);
 check(
   guard instanceof RegisterExpression && guard.register.name === "p0" &&
@@ -97,7 +102,11 @@ check(
     sample.opex?.simt?.schedule.raw === schedule.raw,
   "thread predicate and raw schedule survive graph enrichment",
 );
-const inverse = condition(lift("pt", "!p1", { opcode: "unrelated text" }));
+const inverse = condition(
+  lift({ predicate: "pt", target_predicate: "!p1" }, {
+    opcode: "unrelated text",
+  }),
+);
 check(
   inverse instanceof UnaryOpExpression &&
     inverse.op === UnaryOperator.LogicalNot &&
@@ -105,7 +114,7 @@ check(
     inverse.operand.register.name === "p1",
   "target polarity comes from structured fields",
 );
-const both = condition(lift("!p0", "p1"));
+const both = condition(lift({ predicate: "!p0", target_predicate: "p1" }));
 check(
   both instanceof BinaryOpExpression && both.op === BinaryOperator.LogAnd &&
     both.left instanceof UnaryOpExpression &&
@@ -114,10 +123,10 @@ check(
 );
 for (
   const inst of [
-    lift("r5", "pt"),
-    lift("p0"),
-    lift("p0", "pt", { fail: 0x58 }),
-    lift("p0", "pt", {}, true),
+    lift({ ...direct, predicate: "r5" }),
+    lift({ predicate: "p0" }),
+    lift(direct, { fail: 0x58 }),
+    lift(direct, {}, true),
   ]
 ) {
   check(
@@ -126,11 +135,15 @@ for (
   );
 }
 check(
-  lift("!pt", "pt", { type: "nop", jump: undefined, fail: undefined })
+  lift({ ...direct, predicate: "!pt" }, {
+    type: "nop",
+    jump: undefined,
+    fail: undefined,
+  })
     .opcode === IROpcode.Nop,
   "disabled branch remains a nop",
 );
-const compare = lift("pt", undefined, {
+const compare = lift({ predicate: "pt" }, {
   type: "cmp",
   opcode: "isetp.ne.u32.and p0, pt, r5, 0xff, pt",
   bytes: "0c720005ff0000007050f00300da0f00",
@@ -145,7 +158,7 @@ check(
 // SM110 MOV immediate from the ptxas call sample, with varying guard,
 // destination and value. The printed opcode does not carry the guard.
 function move(predicate: string, bytes: string, stale = false) {
-  return lift(predicate, undefined, {
+  return lift({ predicate }, {
     type: "mov",
     bytes,
     opcode: "mov r5, 0xdead",
@@ -198,4 +211,65 @@ for (
   ]
 ) {
   check(instructionHasStateBarrier(bad), "ambiguous move remains opaque");
+}
+
+const stg = "86090002040000002419100c00e21f00";
+function access(
+  predicate: string,
+  type: "load" | "store",
+  bytes: string,
+  space: string,
+  uniform?: Simt["uniform"],
+) {
+  return lift(
+    { predicate, space, uniform },
+    { type, bytes, opcode: "unrelated text", jump: undefined, fail: undefined },
+  );
+}
+const store = access("p0", "store", stg, "global", { reg: "ur36", rw: 1 });
+check(
+  store.opex?.simt?.uniform?.reg === "ur36",
+  "guarded store retains uniform input",
+);
+for (
+  const inst of [
+    store,
+    access("p0", "load", "81090002040000002419100c00e21f00", "global"),
+    access("p0", "load", "820b02ff00e00000000a000000640e00", "constant"),
+    access("p0", "store", "87090002040000002419100c00e21f00", "local"),
+  ]
+) {
+  const effect = inst.expr;
+  check(
+    instructionHasStateBarrier(inst) &&
+      effect instanceof ConditionalEffectExpression &&
+      effect.condition instanceof RegisterExpression &&
+      effect.condition.register.name === "p0" &&
+      effect.whenTrue.length === 1 &&
+      effect.whenTrue[0] instanceof UnimplementedExpression &&
+      !effect.whenFalse.length,
+    "only the active path executes the opaque access",
+  );
+}
+check(
+  condition(access("!p0", "store", "8689" + stg.slice(4), "global")) instanceof
+      UnaryOpExpression &&
+    access("!pt", "store", "86f9" + stg.slice(4), "global").opcode ===
+      IROpcode.Nop,
+  "inverted and disabled accesses respect polarity",
+);
+for (
+  const bad of [
+    access("!pt", "store", stg, "global"),
+    access("p0", "store", stg, "local"),
+    access("p0", "load", "ac0724ff006b0000000a0008006c0e00", "constant", {
+      reg: "ur36",
+      rw: 2,
+    }),
+  ]
+) {
+  check(
+    bad.expr instanceof UnimplementedExpression,
+    "keep conflicting or uniform writes opaque",
+  );
 }

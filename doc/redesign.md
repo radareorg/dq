@@ -2,8 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — SIMT-2b. Preserve the execution predicate around an
-unsupported memory effect. Never access memory on the inactive path.
+**Next up** — PACKET-2c. Test an iterator and a second loop exit that
+share a branch address with a store. For SIMT-2c, collect a memory trace
+and check which address and width facts are available from the decoder.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -465,10 +466,13 @@ Report production line changes separately from tests and documentation.
   modeling barriers, votes or shuffles.
   - [x] **SIMT-2a** Lift a full-width SM110 immediate move. Test both
     polarities, disabled writes, discarded results and conflicting roles.
-  - [ ] **SIMT-2b** Keep the guard on opaque loads and stores. Preserve
+  - [x] **SIMT-2b** Keep the guard on opaque loads and stores. Preserve
     the address space and uniform input without inventing a pointer.
   - [ ] **SIMT-2c** Verify width, address calculation and fault behavior
     against a trace before emitting concrete memory accesses.
+  - [ ] **SIMT-2d** Recover a predicate producer. Check its source widths,
+    comparison and any combined predicate before substituting it into
+    a branch or data operation. Check a predicate overwritten after use.
 - [ ] **SIMT-3** Verify guarded direct and register calls, exits and
   synchronization separately. Preserve the active path when a call is skipped.
 - [ ] **LIFT-1** Normalize predicates, calls, register writes and memory effects
@@ -2351,3 +2355,28 @@ opaque EXIT. All 6,144 lane checks passed across all four-bit active and
 predicate masks at `-O0`, `-O2` and `-O3` with UBSan. This verifies the
 per-thread write. Predicate production, EXIT and warp scheduling remain
 unmodeled.
+
+### SIMT-2b · Guard an unknown memory effect
+
+The decoder identifies per-thread LDG, LDC, STG and STL operations.
+The [adapter](../src/semantics/Simt.ts) checks their operation class,
+space and predicate. A disabled operation has no effect. Otherwise
+`IRInstruction.markUnimplemented` keeps the same diagnostic and state
+barrier as an ordinary unsupported instruction, inside the guard when
+one exists. Contradictory metadata and writes to uniform registers keep
+the unconditional barrier. This avoids inferring lane behavior for LDCU.
+
+For `stg.e desc[ur36][r2.64], r5`, the descriptor and address register
+alone cannot prove the access width or effective address. The
+[runtime test](../test/scripts/check-address-semantics.ts) records how
+many times the opaque store executes and samples `r5` there. It supplies
+the active mask and independently varies the write and access predicates
+over four lanes. Both polarities passed 98,304 lane checks in total at
+`-O0`, `-O2` and `-O3` with UBSan. Native and JS output matched.
+The test exercises participation only. Actual GPU addressing, faults and
+synchronization need independent evidence.
+
+Verification for SIMT-2a and SIMT-2b passed across 259 unit files, 233
+integration cases with Hermes enabled, 60 round trips (336 rebuilt program
+runs) and the runtime suites. CFabric plugin and parity checks passed.
+Decompiling `/bin/ls` produced identical output to `ae289a0`.
