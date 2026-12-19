@@ -1,4 +1,7 @@
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
+import { type FunctionParameter, TypeKind } from "../src/ir/IRTypes.ts";
+import { MetadataContext } from "../src/r2/MetadataContext.ts";
+import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
@@ -11,11 +14,16 @@ function assert(name: string, okay: boolean): void {
   if (!okay) throw Error(name);
   console.log(`PASS ${name}`);
 }
-function fn(attrs: string, ret = "int", parameters: any[] = []) {
+function fn(attrs: string, ret = "int", parameters: FunctionParameter[] = []) {
   const node = new FunctionNode(
     [0, 1],
     "sample",
-    { returnType: { name: ret }, parameters } as any,
+    {
+      kind: TypeKind.Function,
+      name: "sample",
+      returnType: { name: ret },
+      parameters,
+    },
     new BlockNode([0, 1]),
   );
   node.attributes = functionAttributes(attrs);
@@ -65,9 +73,10 @@ assert(
   "custom machine frames never receive unsafe compiler ABI modifiers",
   custom.includes("naked, interrupt") && !custom.includes("__attribute__"),
 );
+const reported = c.generateFunction(fn("P"));
 assert(
-  "reported purity is not a compiler optimization promise",
-  !c.generateFunction(fn("P")).includes("__attribute__"),
+  "unverified purity remains an attributed hint",
+  reported.includes("pure (r2 hint)") && !reported.includes("__attribute__"),
 );
 const verified = fn("P");
 verified.summary = {
@@ -121,9 +130,12 @@ assert(
     "from typing import NoReturn\ndef sample() -> NoReturn",
   ),
 );
+const client = new Radare2Client(
+  new MetadataContext({ cmd: () => "", fload: () => "" }),
+);
 assert(
   "unsupported source attributes remain visible in other backends",
-  createRenderer("go", {} as any).generateFunction(fn("QL")).includes(
+  createRenderer("go", client).generateFunction(fn("QL")).includes(
     "// library, interrupt",
   ),
 );

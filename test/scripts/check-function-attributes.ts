@@ -37,7 +37,7 @@ function assert(name: string, okay: boolean): void {
 }
 async function decompile(setup: string, commands: string, arch = "x86") {
   return await run(Deno.env.get("R2") || "r2", [
-    "-N",
+    "-NN",
     "-q",
     "-a",
     arch,

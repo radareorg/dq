@@ -446,6 +446,8 @@ Report production line changes separately from tests and documentation.
 - [x] **PACKET-2** Check packet transfers through optimization and rendering.
   Exercise distinct successors, a copy on both edges, a call and a return.
   Verify the reaching definitions at the transfer include its preparation.
+  - [x] **PACKET-2a** Distinguish reported purity from verified call
+    effects. A packet can write memory even if its parent is a branch.
   - [ ] **PACKET-2b** Audit address-keyed consumers of the zero-length
     preparation instruction. Test a store and branch at the same address.
     Preserve the old address, old predicate and exactly one store.
@@ -2276,3 +2278,16 @@ encoding cannot express reliably. Check the result against single-step
 traces before lowering it here. Latency can affect later packets and
 requires separate evidence of when a result becomes visible. Leave cycle
 ranges descriptive until then.
+
+### PACKET-2a · Identify the source of a purity hint
+
+The KVX branch with a parallel store has `attrs: "PKE"` in `afij`. The
+same conflict occurs in scalar code. Label unverified purity as an r2
+hint in the shared [attribute notes](../src/codegen/FunctionAttributes.ts).
+Retain the raw flag in structured output. Only the existing effect proof
+can authorize a compiler attribute or removal of an unused call.
+
+The [renderer test](../test/function-attribute-codegen-test.ts) uses typed
+parameters and a real client with an isolated context. The runtime test
+now uses `-NN` so an installed plugin cannot claim `pdq` before the test
+bundle. All 13 attribute checks passed.

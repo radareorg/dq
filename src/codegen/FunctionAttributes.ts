@@ -25,6 +25,8 @@ export function functionAttributeNotes(
     (name) =>
       name === "thunk" && fn.summary?.forwardTarget
         ? `thunk -> ${fn.summary.forwardTarget.name}`
+        : name === "pure" && !fn.summary?.effects
+        ? "pure (r2 hint)"
         : name === "method"
         ? "receiver convention"
         : name,
