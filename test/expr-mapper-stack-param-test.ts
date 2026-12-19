@@ -261,17 +261,26 @@ assert(
     getArgRegisters: () => [],
     stackSnapshots: new Map([[4, { regs }]]),
     localVarFacts: [{
+      name: "inRegister",
+      kind: "local",
+      confidence: "high",
+      source: "afvj",
+      storage: { kind: "register", register: "x1" },
+      type: new TypeInfo("char *", 64, true),
+    }, {
       name: "message",
       type: new TypeInfo("char *", 64, true),
       kind: "local",
       confidence: "high",
-      storage: { base: "sp", offset: 16 },
+      source: "afvj",
+      storage: { kind: "stack", baseRole: "stack", base: "sp", offset: 16 },
     }, {
       name: "first",
       type: new TypeInfo("char *", 64, true),
       kind: "local",
       confidence: "high",
-      storage: { base: "sp", offset: 0 },
+      source: "afvj",
+      storage: { kind: "stack", baseRole: "stack", base: "sp", offset: 0 },
     }],
   });
   const access = (store: boolean, bits = 64, offset = 0) => {

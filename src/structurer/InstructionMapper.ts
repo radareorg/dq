@@ -63,6 +63,7 @@ import {
 import {
   BinaryOperator,
   type StackArgumentLayout,
+  type TypeMetadata,
   UnaryOperator,
 } from "../ir/IRTypes.ts";
 import { truncateInteger } from "../ast/Integer.ts";
@@ -145,7 +146,7 @@ export interface InstructionMapperContext {
   exprMapper: ExprMapper;
   callArgRecovery: CallArgRecovery;
   callSiteFacts?: Map<number, CallSiteFact>;
-  currentFunctionParams?: Array<LocatedFunctionParameter<TypeInfo>>;
+  currentFunctionParams?: Array<LocatedFunctionParameter<TypeMetadata>>;
   /** ABI storage carrying this function's scalar return value. */
   currentFunctionReturnStorage?: string;
   /**

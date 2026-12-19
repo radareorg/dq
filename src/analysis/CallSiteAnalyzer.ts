@@ -31,7 +31,11 @@ import { recoverRustPrint } from "../semantics/RustFormatting.ts";
 import { recoverNativeCallable } from "../semantics/CallableNative.ts";
 import { countedStackVarargs } from "../semantics/CountedVarargs.ts";
 import { GlobalConfig } from "../utils/Config.ts";
-import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import {
+  BinaryOperator,
+  type TypeMetadata,
+  UnaryOperator,
+} from "../ir/IRTypes.ts";
 import { type Snapshot, snapshotWords } from "../passes/DefinitionState.ts";
 import type { CallableRecoveryContext } from "./CallableRecovery.ts";
 import {
@@ -49,7 +53,7 @@ import {
   type CallSiteProvenance,
 } from "../structurer/CallSiteFact.ts";
 import { CallArgRecovery } from "../structurer/CallArgRecovery.ts";
-import { ControlFlowSynthesizer } from "../structurer/ControlFlowSynthesizer.ts";
+import { recoverSelect } from "../structurer/ControlFlowSynthesizer.ts";
 import { ExprMapper } from "../structurer/ExprMapper.ts";
 import {
   hasDynamicStackStore,
@@ -90,10 +94,9 @@ export interface CallSiteAnalyzerContext {
   localVarMap: StackSlotNameMap;
   exprMapper: ExprMapper;
   callArgRecovery: CallArgRecovery;
-  cfSynthesizer: ControlFlowSynthesizer;
   argSnapshots?: Map<number, CallSiteSnapshot>;
   currentFunctionName?: string;
-  currentFunctionParams?: Array<LocatedFunctionParameter<any>>;
+  currentFunctionParams?: Array<LocatedFunctionParameter<TypeMetadata>>;
   /** Basic-block identity for each flattened instruction address. */
   instructionBlocks?: ReadonlyMap<number, number>;
   basicBlocks?: ReadonlyMap<number, IRBasicBlock>;
@@ -410,9 +413,7 @@ export class CallSiteAnalyzer {
       reload && (!parameter || !(args[0] instanceof VarRefExpr) ||
         args[0].name !== parameter.name)
     ) return;
-    const parameterType = String(
-      (parameter?.type as any)?.name ?? parameter?.type ?? "",
-    );
+    const parameterType = parameter?.type?.name ?? "";
     const owner = parameterType
       .replace(/\b(?:const|volatile|class|struct)\b/g, "")
       .replace(/[&*]/g, "")
@@ -1282,7 +1283,7 @@ export class CallSiteAnalyzer {
    * parameter only while the register has not been written or call-clobbered.
    */
   private seedUntouchedEntryArguments(
-    found: Map<string, any>,
+    found: Map<string, ExprNode>,
     callIdx: number,
     requiredRegisters: string[],
     provenance: CallSiteProvenance[],
@@ -1322,7 +1323,7 @@ export class CallSiteAnalyzer {
    * also carry the entry value, even if a later call reuses that slot.
    */
   private resolveJoinedEntryArguments(
-    found: Map<string, any>,
+    found: Map<string, ExprNode>,
     callInst: IRInstruction,
     provenance: CallSiteProvenance[],
   ): void {
@@ -2418,7 +2419,7 @@ export class CallSiteAnalyzer {
   }
 
   private recoverConditionalArg(
-    found: Map<string, any>,
+    found: Map<string, ExprNode>,
     callIdx: number,
     argRegNames: string[],
     provenance: CallSiteProvenance[],
@@ -2433,12 +2434,16 @@ export class CallSiteAnalyzer {
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
       const inst = this.ctx.currentInsts[j];
       if (instructionHasStateBarrier(inst)) break;
-      const select = this.ctx.cfSynthesizer.recoverSelect(
-        inst,
-        j,
+      const select = recoverSelect(
         this.ctx.currentInsts,
+        j,
+        this.ctx.callArgRecovery.archModel(),
         (expr: IRExpression) => this.ctx.exprMapper.mapExpr(expr),
-        (op: IROperand) => this.mapConditionOperand(op),
+        (op) =>
+          this.ctx.exprMapper.mapConditionOperand(
+            op,
+            this.ctx.currentFunctionParams,
+          ),
       );
       if (select && argRegNames.includes(select.dst)) {
         if (!hasRecoveredArg(select.dst)) {
@@ -2448,25 +2453,6 @@ export class CallSiteAnalyzer {
         break;
       }
     }
-  }
-
-  private mapConditionOperand(op: IROperand): ExprNode {
-    const mapped = this.ctx.exprMapper.mapOperand(op);
-    if (mapped instanceof VarRefExpr) {
-      const parameter = functionParameterForRegister(
-        this.ctx.currentFunctionParams,
-        mapped.name,
-        this.ctx.callArgRecovery.archModel(),
-      );
-      if (parameter) {
-        return new VarRefExpr(
-          mapped.addrRange,
-          parameter.name,
-          parameter.type ?? mapped.typeInfo,
-        );
-      }
-    }
-    return mapped;
   }
 
   // A format literal replaces x0 after a result or reloaded local has been
@@ -2567,7 +2553,7 @@ export class CallSiteAnalyzer {
   }
 
   private recoverCallResultArgument(
-    found: Map<string, any>,
+    found: Map<string, ExprNode>,
     callIdx: number,
     argRegNames: string[],
     provenance: CallSiteProvenance[],

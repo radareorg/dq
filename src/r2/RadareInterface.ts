@@ -528,6 +528,7 @@ export interface Radare2Interface {
    * List all strings found in the binary (`izj`).
    */
   getStrings(): { vaddr: number; string: string }[];
+  getStringByName?(sym: string): string | undefined;
 
   /**
    * Get the string at a specific address (if any), returning JSON similar to `psj`.

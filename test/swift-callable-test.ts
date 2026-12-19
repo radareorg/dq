@@ -20,7 +20,6 @@ import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { recoverSwiftCallable } from "../src/semantics/SwiftCallable.ts";
 import { swiftCallableType } from "../src/semantics/SwiftFunctionTypes.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
-import { ControlFlowSynthesizer } from "../src/structurer/ControlFlowSynthesizer.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
@@ -367,7 +366,6 @@ const passContext = {
   localVarMap: new StackSlotNameMap(),
   exprMapper: mapper,
   callArgRecovery: argRecovery,
-  cfSynthesizer: new ControlFlowSynthesizer(),
   currentFunctionParams: f.params,
   instructionBlocks: ctx.instructionBlocks,
   basicBlocks: ctx.basicBlocks,

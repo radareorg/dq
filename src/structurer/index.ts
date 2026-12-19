@@ -1,7 +1,7 @@
 // src/structurer/index.ts
 // Re-exports for the structurer module
 
-export { ControlFlowSynthesizer } from "./ControlFlowSynthesizer.ts";
+export { recoverSelect } from "./ControlFlowSynthesizer.ts";
 export { SlotAnalyzer, type SlotInfo } from "./SlotAnalyzer.ts";
 export {
   type StackSlotFact,

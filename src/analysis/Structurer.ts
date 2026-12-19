@@ -41,7 +41,6 @@ import {
   type IRExpression,
   IRFunction,
   IRInstruction,
-  IRMemoryRef,
   IROpcode,
   type IROperand,
   MemoryExpression,
@@ -97,8 +96,6 @@ import { structureDalvikExceptions } from "../semantics/DalvikExceptions.ts";
 import {
   AstFixup,
   CallArgRecovery,
-  CallSiteFact,
-  ControlFlowSynthesizer,
   ExceptionSynthesizer,
   ExprMapper,
   GotoLabeler,
@@ -118,9 +115,7 @@ import { SimdLaneFold } from "../structurer/SimdLaneFold.ts";
 import { isAbiWidthFallbackParameter } from "./TypeProvenance.ts";
 import { CilStackRecovery } from "./CilStackRecovery.ts";
 import {
-  functionParameterForRegister,
   functionParameterIndexForRegister,
-  type LocatedFunctionParameter,
 } from "./FunctionParameterStorage.ts";
 
 export interface MultiRegisterReturnSemantics {
@@ -139,7 +134,6 @@ export interface StructurerOptions {
 
 export class Structurer {
   // Helper modules for cleaner separation of concerns
-  private cfSynthesizer!: ControlFlowSynthesizer;
   private prologueFilter!: PrologueEpilogueFilter;
   private localVarMapper = new LocalVarMapper();
   private loopSynthesizer!: LoopSynthesizer;
@@ -159,10 +153,7 @@ export class Structurer {
   // flattened instruction list for the function being processed
   private currentInsts: IRInstruction[] = [];
   private currentInstructionBlocks = new Map<number, number>();
-  private currentBasicBlocks = new Map<number, IRBasicBlock>();
   private localVarMap = new StackSlotNameMap();
-  private callSiteFacts = new Map<number, CallSiteFact>();
-  private argSnapshots?: Map<number, Snapshot>;
   private currentFunctionReturnStorage?: string;
 
   constructor(
@@ -179,7 +170,6 @@ export class Structurer {
     this.activeArch = arch;
     const r2 = this.r2;
     this.callArgRecovery = new CallArgRecovery(r2, arch);
-    this.cfSynthesizer = new ControlFlowSynthesizer(arch);
     this.loopSynthesizer = new LoopSynthesizer(arch);
     this.exprMapper = new ExprMapper({
       r2,
@@ -282,7 +272,6 @@ export class Structurer {
           )
         );
     this.prologueFilter = new PrologueEpilogueFilter(arch, customFrame);
-    this.currentBasicBlocks = irf.basicBlocks;
     this.currentFunctionReturnStorage = irf.returnRegister ??
       arch.returnValueRegisters()[0];
 
@@ -358,13 +347,11 @@ export class Structurer {
         sig.returnTypeSource = "swift-mangled";
       }
     }
-    (this as any).currentFunctionName = irf.name;
-    (this as any).currentFunctionParams = sig.parameters;
     const resultSemantics = this.options.multiRegisterReturn;
-    const resultWordCount = resultSemantics?.wordCount(
-      sig.returnType as any,
-      this.pointerBitWidth(),
-    );
+    const { name, size } = sig.returnType;
+    const resultWordCount = size === undefined
+      ? undefined
+      : resultSemantics?.wordCount({ name, size }, this.pointerBitWidth());
     // A frameless function can still have a known ABI result, including a
     // return type decoded from a Swift symbol.
     const hasKnownReturnType = sig.returnTypeSource !== "default";
@@ -404,7 +391,7 @@ export class Structurer {
             // Labels must attach to the capture, not to this declaration.
             [0, 0],
             local.name,
-            local.type as any,
+            local.type,
           ),
         );
       }
@@ -475,7 +462,7 @@ export class Structurer {
     this.logFunctionFactDiagnostics(functionFacts);
 
     // Update context for helper modules
-    this.updateHelperContexts(irf, selfFields, argSnapshots, loops);
+    this.updateHelperContexts(irf, sig.parameters, selfFields, argSnapshots);
 
     // Keep case-local diamonds intact until their enclosing switch is
     // structured. The later AST pass can fold branch assignments safely.
@@ -493,7 +480,7 @@ export class Structurer {
       : this.ternarySynthesizer.synthesizeFromSlots(
         this.currentInsts,
         this.localVarMap,
-        this.ternaryContext(functionFacts),
+        this.ternaryContext(functionFacts, sig.parameters),
       );
     const ternaryConsumedAddrs = regionSwitches
       ? new Set<number>()
@@ -506,9 +493,21 @@ export class Structurer {
       this.exprMapper,
       this.instMapper,
     );
-    this.instMapper.updateContext({
-      callSiteFacts: this.buildCallSiteFacts(ternaryConsumedAddrs),
+    const callSiteFacts = new CallRecoveryPass().analyze({
+      sourceLanguage: this.options.sourceLanguage,
+      r2: this.r2,
+      currentInsts: this.currentInsts,
+      localVarMap: this.localVarMap,
+      exprMapper: this.exprMapper,
+      callArgRecovery: this.callArgRecovery,
+      argSnapshots,
+      currentFunctionName: irf.name,
+      currentFunctionParams: sig.parameters,
+      instructionBlocks: this.currentInstructionBlocks,
+      basicBlocks: irf.basicBlocks,
+      consumedInstAddrs: ternaryConsumedAddrs,
     });
+    this.instMapper.updateContext({ callSiteFacts });
 
     // Map instructions to statements
     const entryIndex = sorted.findIndex((bb) => bb.addr === irf.addr);
@@ -686,7 +685,7 @@ export class Structurer {
           currentInsts: this.currentInsts,
           localVarMap: this.localVarMap,
           mapExprFn: (expr) => this.exprMapper.mapExpr(expr),
-          mapOperandFn: (op) => this.mapConditionOperand(op),
+          mapOperandFn: (op) => this.exprMapper.mapConditionOperand(op),
           mapConditionOperandFn: (branch, op) =>
             this.instMapper.mapConditionOperand(branch, op),
           mapInstructionFn: (inst) =>
@@ -756,9 +755,13 @@ export class Structurer {
       (name) => this.callArgRecovery.getArgumentIndex(name),
     );
     this.trace("removeCallConsumedArgAssignments", fnNode.body.statements);
+    const consumed = new Set<number>();
+    for (const fact of callSiteFacts.values()) {
+      for (const addr of fact.consumedAddrs ?? []) consumed.add(addr);
+    }
     this.prologueFilter.removeConsumedCallsiteStatements(
       fnNode.body.statements,
-      this.factConsumedAddrs(),
+      consumed,
     );
     this.trace("removeConsumedCallsiteStatements", fnNode.body.statements);
     this.prologueFilter.removeDeadFlagAssignments(
@@ -1204,13 +1207,13 @@ export class Structurer {
       name: irf.name,
       // int32 here is only the display default for functions r2 has no
       // return type for; a real r2 type is never overwritten downstream.
-      returnType: (irf.returnType ??
+      returnType: irf.returnType ??
         (irf.attributes.interrupt
           ? new TypeInfo("void", 0)
-          : TypeInfo.integer(32))) as any,
+          : TypeInfo.integer(32)),
       parameters: irf.args.map((arg) => ({
         name: arg.name,
-        type: arg.type as any,
+        type: arg.type,
         storage: arg.ref,
         weakType: this.isAbiWidthParameter(arg),
       })),
@@ -1232,7 +1235,7 @@ export class Structurer {
       if (typed) {
         // The full demangler typed the signature from the source labels.
       } else if (decoded) {
-        sig.returnType = decoded.ret as any;
+        sig.returnType = decoded.ret;
         sig.returnTypeSource = "swift-mangled";
         const params = sig.parameters.filter((p) =>
           p.storage !== irf.receiver?.storage
@@ -1240,7 +1243,7 @@ export class Structurer {
         if (decoded.params.length === params.length) {
           const typed = params.map((p, i) => ({
             ...p,
-            type: decoded.params[i] as any,
+            type: decoded.params[i],
             weakType: false,
           }));
           sig.parameters = [
@@ -1252,7 +1255,7 @@ export class Structurer {
         }
       } else if (isSwiftVoidClosureMangledName(mangled)) {
         // A thin `() -> ()` closure returns Void, not the w0-width default.
-        sig.returnType = new TypeInfo("Void", 0) as any;
+        sig.returnType = new TypeInfo("Void", 0);
         sig.returnTypeSource = "swift-mangled";
       }
     }
@@ -1265,16 +1268,20 @@ export class Structurer {
         this.pointerBitWidth(),
       );
       return callable
-        ? { ...parameter, type: callable as any, weakType: false }
+        ? { ...parameter, type: callable, weakType: false }
         : parameter;
     });
 
     // Canonical signature for main
     if (this.isMainName(irf.name) && !customFrame) {
-      sig.parameters = [
-        { name: "argc", type: typeInfoFromCType("int") as any },
-        { name: "argv", type: typeInfoFromCType("char **") as any },
-      ];
+      const argc = typeInfoFromCType("int");
+      const argv = typeInfoFromCType("char **");
+      if (argc && argv) {
+        sig.parameters = [
+          { name: "argc", type: argc },
+          { name: "argv", type: argv },
+        ];
+      }
     }
 
     return sig;
@@ -1326,7 +1333,7 @@ export class Structurer {
       if (part.parts === 1) {
         const type = swiftScalarTypeInfo(info.params[part.param]);
         if (type) {
-          out.type = type as any;
+          out.type = type;
           out.weakType = false;
         }
       }
@@ -1341,7 +1348,7 @@ export class Structurer {
       ? swiftStringTypeInfo()
       : swiftScalarTypeInfo(info.result);
     if (ret) {
-      sig.returnType = ret as any;
+      sig.returnType = ret;
       sig.returnTypeSource = "swift-mangled";
       changed = true;
     }
@@ -1353,7 +1360,7 @@ export class Structurer {
   /** r2's `argN: int{register-width}_t` is an ABI display guess, not a fact. */
   private isAbiWidthParameter(arg: { name: string; type: TypeInfo }): boolean {
     return isAbiWidthFallbackParameter(
-      arg as any,
+      arg,
       (name) => this.arch.registerBitWidth(name),
     );
   }
@@ -1387,7 +1394,7 @@ export class Structurer {
     }
     // Static members have no object in the self register: it carries the
     // metatype there (or a callee's argument once the metatype is dead).
-    const swift = swiftSymbolInfo((this.r2 as any)?.getMangledName?.(addr));
+    const swift = swiftSymbolInfo(this.r2?.getMangledName?.(addr));
     if (swift?.isStatic) return undefined;
     // Prefer an explicit method-address match; Swift closures/methods are not
     // in the class method list, so fall back to the enclosing type parsed from
@@ -1395,7 +1402,7 @@ export class Structurer {
     let cls: CPlusPlusClassFact | undefined = methods[0]?.cls;
     if (!cls) {
       const typeName = swiftTypeNameFromMangled(
-        (this.r2 as any)?.getMangledName?.(addr),
+        this.r2?.getMangledName?.(addr),
       );
       if (typeName) {
         cls = facts.find((c: any) => (c.classname || c.name) === typeName);
@@ -1540,9 +1547,9 @@ export class Structurer {
 
   private updateHelperContexts(
     irf: IRFunction,
+    currentFunctionParams: FunctionType["parameters"],
     selfClassFields: Array<{ name: string; offset: number }> | undefined,
     argSnapshots?: Map<number, Snapshot>,
-    loops?: LoopInfo[],
   ): void {
     this.exprMapper.updateContext({
       sourceRegisters: irf.sourceRegisters,
@@ -1551,10 +1558,9 @@ export class Structurer {
         isInlineSyscall(inst, this.arch)
       ),
       localVarMap: this.localVarMap,
-      currentFunctionParams: (this as any).currentFunctionParams ||
-        (irf.args as Array<{ name: string }>),
+      currentFunctionParams,
       selfClassFields,
-      localVarFacts: irf.localVarFacts as any,
+      localVarFacts: irf.localVarFacts,
       stackSnapshots: this.options.sourceLanguage === "c"
         ? argSnapshots
         : undefined,
@@ -1565,14 +1571,10 @@ export class Structurer {
       basicBlocks: irf.basicBlocks,
       functionEntry: irf.addr,
       argSnapshots,
-      currentFunctionParams: (this as any).currentFunctionParams ||
-        (irf.args as Array<{ name: string }>),
+      currentFunctionParams,
       javascriptVm: irf.javascriptVm,
       isAsyncFunction: irf.isAsync,
     });
-
-    this.argSnapshots = argSnapshots;
-    (this as any).loops = loops || [];
 
     if (this.localVarMap.size > 0) {
       this.log.debug(`Local var map built for ${irf.name}`);
@@ -1580,35 +1582,6 @@ export class Structurer {
         `localVarMap keys: ${Array.from(this.localVarMap.keys()).join(",")}`,
       );
     }
-  }
-
-  private buildCallSiteFacts(
-    consumedInstAddrs?: ReadonlySet<number>,
-  ): Map<number, CallSiteFact> {
-    this.callSiteFacts = new CallRecoveryPass().analyze({
-      sourceLanguage: this.options.sourceLanguage,
-      r2: this.r2,
-      currentInsts: this.currentInsts,
-      localVarMap: this.localVarMap,
-      exprMapper: this.exprMapper,
-      callArgRecovery: this.callArgRecovery,
-      cfSynthesizer: this.cfSynthesizer,
-      argSnapshots: this.argSnapshots,
-      currentFunctionName: (this as any).currentFunctionName,
-      currentFunctionParams: (this as any).currentFunctionParams,
-      instructionBlocks: this.currentInstructionBlocks,
-      basicBlocks: this.currentBasicBlocks,
-      consumedInstAddrs,
-    });
-    return this.callSiteFacts;
-  }
-
-  private factConsumedAddrs(): Set<number> {
-    const consumed = new Set<number>();
-    for (const fact of this.callSiteFacts.values()) {
-      for (const addr of fact.consumedAddrs || []) consumed.add(addr);
-    }
-    return consumed;
   }
 
   private logFunctionFactDiagnostics(facts: FunctionFacts): void {
@@ -1622,10 +1595,10 @@ export class Structurer {
     }
   }
 
-  private ternaryContext(facts: FunctionFacts) {
-    const params = (this as any).currentFunctionParams as
-      | Array<LocatedFunctionParameter<TypeInfo>>
-      | undefined;
+  private ternaryContext(
+    facts: FunctionFacts,
+    params: FunctionType["parameters"],
+  ) {
     const arch = this.arch;
     return {
       arch,
@@ -1633,50 +1606,25 @@ export class Structurer {
         ? (name: string) => this.localType(name, facts)
         : undefined,
       mapExprFn: (expr: IRExpression) => this.exprMapper.mapExpr(expr),
-      mapOperandFn: (op: IROperand) => this.mapConditionOperand(op),
+      mapOperandFn: (op: IROperand) => this.exprMapper.mapConditionOperand(op),
       getArgumentIndex: (regName: string) => {
         const index = functionParameterIndexForRegister(
-          params || [],
+          params,
           regName,
           arch,
         );
         if (index >= 0) return index;
-        const hasExplicitStorage = params?.some((parameter) =>
-          parameter.storage || parameter.ref
+        const hasExplicitStorage = params.some((parameter) =>
+          parameter.storage
         );
         return hasExplicitStorage
           ? -1
           : this.callArgRecovery.getArgumentIndex(regName);
       },
-      getArgumentName: (index: number) => params?.[index]?.name,
+      getArgumentName: (index: number) => params[index]?.name,
       pointerSizeForRegister: (regName: string) =>
         this.callArgRecovery.pointerSizeForRegister(regName),
     };
-  }
-
-  private mapConditionOperand(op: IROperand): ExprNode {
-    if (op instanceof IRMemoryRef) {
-      return this.exprMapper.mapExpr(new MemoryExpression(op));
-    }
-    const mapped = this.exprMapper.mapOperand(op);
-    if (mapped instanceof VarRefExpr) {
-      const params = (this as any).currentFunctionParams as
-        | Array<LocatedFunctionParameter<TypeInfo>>
-        | undefined;
-      const parameter = functionParameterForRegister(
-        params,
-        mapped.name,
-        this.arch,
-      );
-      if (parameter) {
-        return new VarRefExpr(
-          mapped.addrRange,
-          parameter.name,
-          parameter.type ?? mapped.typeInfo,
-        );
-      }
-    }
-    return mapped;
   }
 }
 

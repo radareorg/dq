@@ -95,7 +95,7 @@ csel.condCode = "gt";
 const synthesizer = new TernarySynthesizer();
 const context = {
   arch: ArchModel.fromRegisterProfile({
-    alias_info: [],
+    alias_info: [{ role_str: "SP", reg: "sp" }],
     reg_info: [
       ...["x0", "x1", "x8", "x9", "x10", "x11"].map((name, index) => ({
         name,
@@ -104,6 +104,9 @@ const context = {
       })),
       { name: "w10", size: 32, offset: 256 },
       { name: "part10", size: 16, offset: 256 },
+      { name: "saved", size: 64, offset: 192, parent: "x9" },
+      { name: "part", size: 16, offset: 192, parent: "x9" },
+      { name: "sp", size: 64, offset: 384 },
     ],
   }),
   mapExprFn: (expr: IRExpression): ExprNode => {
@@ -165,6 +168,30 @@ assert(
   decls[0].typeDesc.name === "char *",
 );
 const init = decls[0].initializer;
+const [aliasDecl] = new TernarySynthesizer().synthesizeFromSlots(
+  [assign(0x1000, regExpr("saved"), argvLoad), ...conditionalStore.slice(1)],
+  new StackSlotNameMap(),
+  context,
+);
+assert(
+  "a profile-only alias supplies the selected value",
+  aliasDecl?.initializer instanceof ConditionalExpr &&
+    aliasDecl.initializer.whenTrue instanceof ArrayAccessExpr,
+);
+const [overlapDecl] = new TernarySynthesizer().synthesizeFromSlots(
+  [
+    conditionalStore[0],
+    assign(0x1002, new RegisterExpression(reg("part", 16)), numConst(0)),
+    ...conditionalStore.slice(1),
+  ],
+  new StackSlotNameMap(),
+  context,
+);
+assert(
+  "a write to a narrower alias blocks the earlier value",
+  !(overlapDecl?.initializer instanceof ConditionalExpr) ||
+    overlapDecl.initializer.whenTrue instanceof VarRefExpr,
+);
 if (!(init instanceof ConditionalExpr)) {
   throw Error("missing select initializer");
 }

@@ -14,7 +14,6 @@ import {
 } from "../src/ir/IR.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
-import { ControlFlowSynthesizer } from "../src/structurer/ControlFlowSynthesizer.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 import { Logger } from "../src/utils/Logger.ts";
 Logger.setLevel("ERROR");
@@ -97,7 +96,6 @@ for (
         localVarMap,
         getArgRegisters: () => recovery.getArgRegisters(),
       }),
-      cfSynthesizer: new ControlFlowSynthesizer(arch),
     });
     return analyzer.analyze().get(0x1008)!;
   };

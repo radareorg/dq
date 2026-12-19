@@ -18,6 +18,7 @@ import {
   IROpcode,
   type IROperand,
   IRRegister,
+  type IRVariableFact,
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
@@ -43,7 +44,11 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
-import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import {
+  BinaryOperator,
+  type TypeMetadata,
+  UnaryOperator,
+} from "../ir/IRTypes.ts";
 import { constantAdjustment } from "../ir/ConstantFolding.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -82,21 +87,13 @@ export interface ExprMapperContext {
   /** Keep escaped stack storage as memory instead of independent scalar locals. */
   preserveStackMemory?: boolean;
   localVarMap: StackSlotNameMap;
-  currentFunctionParams?: Array<LocatedFunctionParameter<TypeInfo>>;
+  currentFunctionParams?: Array<LocatedFunctionParameter<TypeMetadata>>;
   getArgRegisters: () => string[];
   arch?: ArchModel;
   /** Fields of the class whose method is being decompiled (for self.field). */
   selfClassFields?: Array<{ name: string; offset: number }>;
   /** afvj local/arg facts (name, type, stack storage) for field-aware locals. */
-  localVarFacts?: Array<
-    {
-      name: string;
-      kind?: string;
-      confidence?: string;
-      type?: { name?: string; size?: number };
-      storage?: { base?: string; offset?: number };
-    }
-  >;
+  localVarFacts?: readonly IRVariableFact[];
 }
 
 /**
@@ -201,7 +198,7 @@ export class ExprMapper {
           TypeInfo.integer(
             Number(expr.operation.match(/\d+/)![0]),
             !expr.operation.startsWith("u"),
-          ) as any,
+          ),
           this.mapExpr(expr.value),
         );
       }
@@ -266,24 +263,24 @@ export class ExprMapper {
       }
       // Packed-immediate ASCII (Swift/Rust short strings): keep the
       // numeric value but carry the decoded text as a comment.
-      if ((expr.constant as any).asciiString) {
+      if (expr.constant.asciiString) {
         const out = new ConstExpr(
           range,
           expr.constant.value,
           expr.constant.typeInfo,
         );
-        (out as any).asciiComment = (expr.constant as any).asciiString;
+        out.asciiComment = expr.constant.asciiString;
         return out;
       }
       // A decoded double constant: keep the numeric value, carry the
       // readable float as a comment.
-      if ((expr.constant as any).floatComment) {
+      if (expr.constant.floatComment) {
         const out = new ConstExpr(
           range,
           expr.constant.value,
           expr.constant.typeInfo,
         );
-        (out as any).floatComment = (expr.constant as any).floatComment;
+        out.floatComment = expr.constant.floatComment;
         return out;
       }
       // Try resolving address-like constants to string symbols first (symbol-first approach)
@@ -314,9 +311,7 @@ export class ExprMapper {
           ) {
             const selector = this.ctx.r2?.getObjCSelectorAt?.(addr);
             if (selector) return new ConstExpr(range, selector);
-            const nameAt = (this.ctx.r2 as any)?.getNameAt
-              ? (this.ctx.r2 as any).getNameAt(addr)
-              : undefined;
+            const nameAt = this.ctx.r2?.getNameAt?.(addr);
             try {
               this.log.debug(
                 `mapExpr: constant val=${val} addr=${addr} nameAt=${nameAt}`,
@@ -392,7 +387,7 @@ export class ExprMapper {
             const enumName = parts[0];
             const tname = String(
               (expr.constant.typeInfo &&
-                (expr.constant.typeInfo as any).name) || "",
+                expr.constant.typeInfo.name) || "",
             ).toLowerCase();
             if (
               tname.includes(enumName.toLowerCase()) || tname.includes("enum")
@@ -682,7 +677,7 @@ export class ExprMapper {
       const bits = width(value);
       const mapped = this.mapExpr(inner);
       return bits && [8, 16, 32, 64].includes(bits)
-        ? new CastExpr(range, TypeInfo.integer(bits, signed) as any, mapped)
+        ? new CastExpr(range, TypeInfo.integer(bits, signed), mapped)
         : mapped;
     };
     const size = expr.size instanceof ConstantExpression
@@ -693,7 +688,7 @@ export class ExprMapper {
       case "U2D":
         return new CastExpr(
           range,
-          double as any,
+          double,
           integer(expr.value, expr.operation === "I2D"),
         );
       case "D2I":
@@ -703,7 +698,7 @@ export class ExprMapper {
         const bits = size && [8, 16, 32, 64].includes(size) ? size : 64;
         return new CastExpr(
           range,
-          TypeInfo.integer(bits, !/U/.test(expr.operation.slice(1))) as any,
+          TypeInfo.integer(bits, !/U/.test(expr.operation.slice(1))),
           this.mapExpr(expr.value),
         );
       }
@@ -756,6 +751,26 @@ export class ExprMapper {
     return this.mapExpr(op);
   }
 
+  mapConditionOperand(
+    op: IROperand,
+    params = this.ctx.currentFunctionParams,
+  ): ExprNode {
+    const mapped = this.mapOperand(op);
+    if (!(mapped instanceof VarRefExpr)) return mapped;
+    const parameter = functionParameterForRegister(
+      params,
+      mapped.name,
+      this.archModel(),
+    );
+    return parameter
+      ? new VarRefExpr(
+        mapped.addrRange,
+        parameter.name,
+        parameter.type ?? mapped.typeInfo,
+      )
+      : mapped;
+  }
+
   private cfStringLiteral(
     value: number | bigint,
     typeInfo?: TypeInfo,
@@ -784,7 +799,7 @@ export class ExprMapper {
    */
   private entryParameterSpilledTo(
     mr: IRMemoryRef,
-  ): { name: string; type?: TypeInfo } | undefined {
+  ): { name: string; type?: TypeMetadata } | undefined {
     const params = this.ctx.currentFunctionParams;
     const argRegs = this.ctx.getArgRegisters();
     const arch = this.archModel();
@@ -900,15 +915,14 @@ export class ExprMapper {
   // Resolve a string literal by its symbol name using r2 string table and names
   private resolveStringByName(sym: string): string | undefined {
     if (!this.ctx.r2) return undefined;
-    const byName = (this.ctx.r2 as any).getStringByName;
-    if (typeof byName === "function") return byName.call(this.ctx.r2, sym);
+    if (this.ctx.r2.getStringByName) return this.ctx.r2.getStringByName(sym);
     if (!this.strNameCache) {
       this.strNameCache = new Map<string, string>();
       try {
-        const arr = (this.ctx.r2 as any).getStrings?.() || [];
+        const arr = this.ctx.r2.getStrings?.() || [];
         for (const it of arr) {
           try {
-            const nm = (this.ctx.r2 as any).getNameAt?.(it.vaddr);
+            const nm = this.ctx.r2.getNameAt?.(it.vaddr);
             if (nm) this.strNameCache.set(nm, it.string);
             this.strNameCache.set(this.stringSymbolFor(it.string), it.string);
           } catch (e) {
@@ -962,10 +976,7 @@ export class ExprMapper {
     // string addresses. They can reach us either as a raw operand or wrapped
     // in RegisterExpression, so resolve both forms consistently.
     try {
-      if (
-        /^str\./.test(reg.name) && this.ctx.r2 &&
-        (this.ctx.r2 as any).getStrings && (this.ctx.r2 as any).getNameAt
-      ) {
+      if (/^str\./.test(reg.name)) {
         const string = this.resolveStringByName(reg.name);
         if (string !== undefined) return new ConstExpr(range, string);
       }
@@ -997,9 +1008,7 @@ export class ExprMapper {
     // snapshots, final output) and the base register only resolves to a
     // constant when a program point is set. Cache the resolved strings by
     // the access's structural identity so every mapping devirtualizes.
-    const key = `${mr.base.name}:${(mr.index as any)?.name}:${scale}:${
-      mr.offset || 0
-    }`;
+    const key = `${mr.base.name}:${mr.index?.name}:${scale}:${mr.offset || 0}`;
     const cached = this.tableStringCache.get(key);
     const base = this.constantRegisterValueBefore(mr.base.name) ??
       this.lastConstantRegisterValue(mr.base.name);
@@ -1015,7 +1024,7 @@ export class ExprMapper {
 
     const cmd = (this.ctx.r2 as any)?.cmd;
     const readTable = this.ctx.r2?.readPointerTable?.bind(this.ctx.r2);
-    const getStringAt = (this.ctx.r2 as any)?.getStringAt?.bind(this.ctx.r2);
+    const getStringAt = this.ctx.r2?.getStringAt?.bind(this.ctx.r2);
     if (
       (!readTable && typeof cmd !== "function") ||
       typeof getStringAt !== "function"
@@ -1124,7 +1133,7 @@ export class ExprMapper {
     if (address?.offset === undefined) return;
     for (const { storage, type, kind, confidence, name } of localVarFacts) {
       if (
-        kind !== "local" || confidence !== "high" || !storage?.base ||
+        kind !== "local" || confidence !== "high" || storage.kind !== "stack" ||
         storage.offset !== address.offset || type?.size !== expr.integer.bits ||
         !type.name || /\[|\bvolatile\b/.test(type.name) ||
         !arch.isStackBase(storage.base)
@@ -1133,7 +1142,7 @@ export class ExprMapper {
         arch.canonicalRegister(storage.base) ?? storage.base,
       );
       if (frame === address.base) {
-        return new VarRefExpr([0, 0], name, type as TypeInfo);
+        return new VarRefExpr([0, 0], name, type);
       }
     }
   }
@@ -1155,10 +1164,10 @@ export class ExprMapper {
     if (!arch.isStackBase(base)) return;
     for (const { storage, name, type, kind, confidence } of facts) {
       if (
-        !storage?.base || !arch.sameRegister(storage.base, base) ||
+        storage.kind !== "stack" || !arch.sameRegister(storage.base, base) ||
         storage.offset !== offset || !type?.name
       ) continue;
-      const local = new VarRefExpr([0, 0], name, type as TypeInfo);
+      const local = new VarRefExpr([0, 0], name, type);
       if (/\[\d+\]$/.test(type.name)) return local;
       if (
         (pointerArgument && kind === "local" && confidence === "high") ||
@@ -1173,7 +1182,7 @@ export class ExprMapper {
     if (!this.structLayoutCache) {
       this.structLayoutCache = this.ctx.r2?.getStructLayouts?.() ??
         structLayoutsFrom(
-          (this.ctx.r2 as any)?.getStructsJson?.(),
+          this.ctx.r2?.getStructsJson?.(),
         );
     }
     return this.structLayoutCache;
@@ -1198,26 +1207,26 @@ export class ExprMapper {
       return undefined;
     }
     const offset = typeof mr.offset === "number" ? mr.offset : 0;
-    const baseName = String(mr.base.name);
+    const baseName = mr.base.name;
     for (const fact of facts) {
-      const array = String(fact.type?.name ?? "").match(
+      const array = fact.type?.name.match(
         /^([A-Za-z_][\w ]*?)\s*\[(\d+)\]$/,
       );
       const storage = fact.storage;
-      if (!array || !storage || storage.base === undefined) continue;
-      if (!this.archModel().sameRegister(String(storage.base), baseName)) {
+      if (!array || storage.kind !== "stack") continue;
+      if (!this.archModel().sameRegister(storage.base, baseName)) {
         continue;
       }
       const elementBytes = scalarBytes(array[1]);
       const count = Number(array[2]);
-      const start = typeof storage.offset === "number" ? storage.offset : 0;
+      const start = storage.offset;
       if (
         !elementBytes || offset < start ||
         offset >= start + elementBytes * count
       ) {
         continue;
       }
-      const local = new VarRefExpr(range, fact.name, fact.type as any);
+      const local = new VarRefExpr(range, fact.name, fact.type);
       const readBytes = mr.sizeUnit === "bytes" ? mr.size : (mr.size ?? 0) / 8;
       if (readBytes !== elementBytes) {
         if (mr.index) continue;
@@ -1232,7 +1241,7 @@ export class ExprMapper {
                 "uint8_t *",
                 this.archModel().registerBitWidth(baseName),
                 true,
-              ) as any,
+              ),
               local,
             ),
             new ConstExpr(range, offset - start),
@@ -1248,7 +1257,7 @@ export class ExprMapper {
       return new ArrayAccessExpr(
         range,
         local,
-        new ConstExpr(range, ((offset - start) / elementBytes) as any),
+        new ConstExpr(range, (offset - start) / elementBytes),
       );
     }
     return undefined;
@@ -1267,24 +1276,24 @@ export class ExprMapper {
       ? (mr.sizeUnit === "bytes" ? mr.size : Math.ceil(mr.size / 8))
       : 0;
     const layouts = this.structLayouts();
-    const baseName = String(mr.base.name);
+    const baseName = mr.base.name;
     for (const fact of facts) {
       const structName = fact.type?.name;
       if (!structName || !layouts.has(structName)) continue;
       const storage = fact.storage;
-      if (!storage || storage.base === undefined) continue;
-      if (!this.archModel().sameRegister(String(storage.base), baseName)) {
+      if (storage.kind !== "stack") continue;
+      if (!this.archModel().sameRegister(storage.base, baseName)) {
         continue;
       }
       const total = structSize(structName, layouts);
-      const start = typeof storage.offset === "number" ? storage.offset : 0;
+      const start = storage.offset;
       if (total === undefined || offset < start || offset >= start + total) {
         continue;
       }
       // A read of the entire struct keeps the plain local (e.g. copying it).
       if (offset === start && readBytes >= total) return undefined;
       return structAccess(
-        new VarRefExpr(range, fact.name, fact.type as any),
+        new VarRefExpr(range, fact.name, fact.type),
         structName,
         offset - start,
         layouts,

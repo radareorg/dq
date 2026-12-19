@@ -8,7 +8,6 @@ import { ReachingDefsPass } from "../src/passes/ReachingDefsPass.ts";
 import { ConstPropPass } from "../src/passes/ConstPropPass.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
-import { ControlFlowSynthesizer } from "../src/structurer/ControlFlowSynthesizer.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 import {
   AssignmentNode,
@@ -140,7 +139,6 @@ for (const snapshots of [false, true]) {
       localVarMap,
       getArgRegisters: () => recovery.getArgRegisters(),
     }),
-    cfSynthesizer: new ControlFlowSynthesizer(arch),
   });
   const fact = analyzer.analyze().get(0x1008)!;
   assert(

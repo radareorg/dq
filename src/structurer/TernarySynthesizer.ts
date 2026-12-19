@@ -17,7 +17,7 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../ir/IR.ts";
-import { ArchModel } from "../arch/ArchUtils.ts";
+import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   ArrayAccessExpr,
   AstNode,
@@ -32,7 +32,7 @@ import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
 import { SlotAnalyzer, SlotInfo } from "./SlotAnalyzer.ts";
 import { LocalVarMapper } from "./LocalVarMapper.ts";
-import { ControlFlowSynthesizer } from "./ControlFlowSynthesizer.ts";
+import { recoverSelect } from "./ControlFlowSynthesizer.ts";
 import {
   stackSlotKey,
   StackSlotNameMap,
@@ -40,7 +40,7 @@ import {
 } from "./StackSlot.ts";
 
 export interface TernarySynthesisContext {
-  arch?: ArchModel;
+  arch: ArchModel;
   mapExprFn: (expr: IRExpression) => ExprNode;
   mapOperandFn: (op: IROperand) => ExprNode;
   getArgumentIndex?: (regName: string) => number;
@@ -67,9 +67,12 @@ export class TernarySynthesizer {
   private log = new Logger("TernarySynthesizer");
   private slotAnalyzer = new SlotAnalyzer();
   private localVarMapper = new LocalVarMapper();
-  private cfSynthesizer = new ControlFlowSynthesizer();
   private consumedAddrs = new Set<number>();
-  private arch = ArchModel.fromRegisterProfile();
+  private hasConditionalFlow(insts: IRInstruction[]): boolean {
+    return insts.some((inst) =>
+      inst.opcode === IROpcode.Cmov || inst.opcode === IROpcode.CJmp
+    );
+  }
 
   consumedInstructionAddrs(): ReadonlySet<number> {
     return this.consumedAddrs;
@@ -105,13 +108,13 @@ export class TernarySynthesizer {
     const decls: VariableDeclNode[] = [];
     this.consumedAddrs.clear();
 
-    if (!this.cfSynthesizer.hasConditionalFlow(insts)) {
+    if (!this.hasConditionalFlow(insts)) {
       return decls;
     }
 
-    const slots = this.slotAnalyzer.collectSlots(insts, this.arch);
+    const slots = this.slotAnalyzer.collectSlots(insts, ctx.arch);
     if (!slots.size) return decls;
-    const stores = this.indexRegisterStores(insts);
+    const stores = this.indexRegisterStores(insts, ctx.arch);
     for (const candidate of slots.values()) {
       const recovered = this.recoverInitializerForSlot(
         stores.get(candidate.key),
@@ -150,13 +153,13 @@ export class TernarySynthesizer {
     localVarMap: StackSlotNameMap,
     ctx: TernarySynthesisContext,
   ): void {
-    if (!this.cfSynthesizer.hasConditionalFlow(insts)) {
+    if (!this.hasConditionalFlow(insts)) {
       return;
     }
 
-    const slots = this.slotAnalyzer.collectSlots(insts, this.arch);
+    const slots = this.slotAnalyzer.collectSlots(insts, ctx.arch);
     if (!slots.size) return;
-    const stores = this.indexRegisterStores(insts);
+    const stores = this.indexRegisterStores(insts, ctx.arch);
     for (const cand of slots.values()) {
       const recovered = this.recoverInitializerForSlot(
         stores.get(cand.key),
@@ -222,15 +225,16 @@ export class TernarySynthesizer {
 
   private indexRegisterStores(
     insts: IRInstruction[],
+    arch: ArchModel,
   ): Map<string, RegisterStore | undefined> {
     const stores = new Map<string, RegisterStore | undefined>();
     for (let index = 0; index < insts.length; index++) {
       const inst = insts[index];
-      const slot = stackStoreSlotFromInstruction(inst, this.arch);
+      const slot = stackStoreSlotFromInstruction(inst, arch);
       if (!slot) continue;
       const key = stackSlotKey(slot);
       if (
-        stores.has(key) || this.hasStateBarrier(inst) ||
+        stores.has(key) || this.hasStateBarrier(inst, arch) ||
         !(inst.expr instanceof AssignExpression) ||
         !(inst.expr.src instanceof RegisterExpression) ||
         !inst.expr.src.register.name ||
@@ -252,7 +256,7 @@ export class TernarySynthesizer {
   ): RecoveredInitializer | undefined {
     for (let i = storeIdx - 1; i >= Math.max(0, storeIdx - 24); i--) {
       const inst = insts[i];
-      if (this.hasStateBarrier(inst)) return undefined;
+      if (this.hasStateBarrier(inst, ctx.arch)) return undefined;
       if (inst.opcode !== IROpcode.Cmov) {
         // An ordinary definition may belong to one arm of a diamond. Only
         // that recovery path can prove it is part of a conditional value.
@@ -261,10 +265,10 @@ export class TernarySynthesizer {
       }
       if (!this.writesRegister(inst, regName, ctx)) continue;
 
-      const parsed = this.cfSynthesizer.recoverSelect(
-        inst,
-        i,
+      const parsed = recoverSelect(
         insts,
+        i,
+        ctx.arch,
         (expr) => this.mapValueExpr(expr, ctx),
         (op) => ctx.mapOperandFn(op),
       );
@@ -286,14 +290,14 @@ export class TernarySynthesizer {
     );
   }
 
-  private hasStateBarrier(inst: IRInstruction): boolean {
+  private hasStateBarrier(inst: IRInstruction, arch: ArchModel): boolean {
     const controlEffect = (effect: IRExpression): boolean => {
       if (effect instanceof ConditionalEffectExpression) {
         return [...effect.whenTrue, ...effect.whenFalse].every(controlEffect);
       }
       return effect instanceof AssignExpression &&
         effect.dst instanceof RegisterExpression &&
-        this.arch.isProgramCounter(effect.dst.register.name);
+        arch.isProgramCounter(effect.dst.register.name);
     };
     return !!inst.unlifted?.length || instructionHasStateBarrier(inst) ||
       inst.opcode === IROpcode.Call || inst.opcode === IROpcode.Ret ||
@@ -311,7 +315,7 @@ export class TernarySynthesizer {
     name: string,
     ctx: TernarySynthesisContext,
   ): boolean {
-    const arch = ctx.arch ?? this.arch;
+    const { arch } = ctx;
     const writesEffect = (effect: IRExpression): boolean => {
       if (effect instanceof ConditionalEffectExpression) {
         return [...effect.whenTrue, ...effect.whenFalse].some(writesEffect);
@@ -337,13 +341,13 @@ export class TernarySynthesizer {
     insts: IRInstruction[],
     ctx: TernarySynthesisContext,
   ): RecoveredInitializer | undefined {
-    const branch = this.findNearestConditionalBranch(storeIdx, insts, ctx);
-    if (!branch) return undefined;
-
     const conditions = new ConditionRecovery(
       insts,
       (op) => ctx.mapOperandFn(op),
+      (a, b) => ctx.arch.sameRegister(a, b),
     );
+    const branch = conditions.nearestBranchFactBefore(storeIdx);
+    if (!branch) return undefined;
     const jumpIdx = branch.trueTarget === undefined
       ? undefined
       : conditions.indexAtAddress(branch.trueTarget);
@@ -368,7 +372,7 @@ export class TernarySynthesizer {
     }
     for (let i = joinIdx; i < storeIdx; i++) {
       if (
-        this.hasStateBarrier(insts[i]) || insts[i].isJump() ||
+        this.hasStateBarrier(insts[i], ctx.arch) || insts[i].isJump() ||
         this.writesRegister(insts[i], regName, ctx)
       ) return undefined;
     }
@@ -378,7 +382,7 @@ export class TernarySynthesizer {
     // ternary would strip the CJmp and flatten the if/else the calls belong
     // to, so leave the branch for the CFG structurer.
     for (let i = branch.branchIdx; i <= storeIdx && i < insts.length; i++) {
-      if (this.hasStateBarrier(insts[i])) return undefined;
+      if (this.hasStateBarrier(insts[i], ctx.arch)) return undefined;
     }
 
     const taken = this.lastRegisterDefinitionInPath(
@@ -425,15 +429,6 @@ export class TernarySynthesizer {
         ...controlAddrs,
       ]),
     };
-  }
-
-  private findNearestConditionalBranch(
-    beforeIdx: number,
-    insts: IRInstruction[],
-    ctx: TernarySynthesisContext,
-  ) {
-    return new ConditionRecovery(insts, (op) => ctx.mapOperandFn(op))
-      .nearestBranchFactBefore(beforeIdx);
   }
 
   private lastRegisterDefinitionInPath(

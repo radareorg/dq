@@ -3,6 +3,7 @@
 
 import {
   CallSiteAnalyzer,
+  type CallSiteAnalyzerContext,
   CallSiteSnapshot,
 } from "../src/analysis/CallSiteAnalyzer.ts";
 import { Structurer } from "../src/analysis/Structurer.ts";
@@ -10,7 +11,9 @@ import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { ReachingDefsPass } from "../src/passes/ReachingDefsPass.ts";
 import {
+  BinaryExpr,
   CallExpr,
+  ConditionalExpr,
   ConstExpr,
   UnaryExpr,
   VarRefExpr,
@@ -34,7 +37,6 @@ import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import { CRecompilePass } from "../src/analysis/CRecompilePass.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
-import { ControlFlowSynthesizer } from "../src/structurer/ControlFlowSynthesizer.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
@@ -123,12 +125,7 @@ function analyzer(
   snapshots?: Map<number, CallSiteSnapshot>,
   r2: any = arm64R2,
   instructionBlocks?: ReadonlyMap<number, number>,
-  currentFunctionParams?: Array<{
-    name: string;
-    type?: any;
-    storage?: string;
-    ref?: string;
-  }>,
+  currentFunctionParams?: CallSiteAnalyzerContext["currentFunctionParams"],
   localVarMap = new StackSlotNameMap(),
 ) {
   const callArgRecovery = new CallArgRecovery(r2);
@@ -144,7 +141,6 @@ function analyzer(
     localVarMap,
     exprMapper,
     callArgRecovery,
-    cfSynthesizer: new ControlFlowSynthesizer(),
     argSnapshots: snapshots,
     instructionBlocks,
     currentFunctionParams,
@@ -459,33 +455,59 @@ const mixedParams = [
   { name: "ratio", storage: "s0" },
   { name: "enabled", storage: "x5" },
 ];
-const mixedAnalyzer = analyzer(
-  [],
+const mixedCall = call(0x1000, "sixArguments");
+const mixedFact = analyzer(
+  [mixedCall],
+  undefined,
+  {
+    ...arm64R2,
+    getCallableSignature: () => ({
+      args: Array.from(
+        { length: 6 },
+        (_, i) => ({ name: "arg" + i, type: "int" }),
+      ),
+    }),
+  },
+  undefined,
+  mixedParams,
+).analyze().get(mixedCall.addr)!;
+assert(
+  "entry argument seeding resolves x5 after an interleaved s0 parameter",
+  mixedFact.args[5] instanceof VarRefExpr &&
+    mixedFact.args[5].name === "enabled" &&
+    mixedFact.provenance.includes("entry-parameter"),
+);
+
+const mixedCompare = new IRInstruction(0x1000, 0x1004, IROpcode.Cmp, [
+  new IRRegister("w5", 32),
+  new IRConstant(0, 32),
+]);
+const mixedSelect = new IRInstruction(0x1004, 0x1008, IROpcode.Cmov, [
+  new IRRegister("x0", 64),
+  new IRConstant(7, 64),
+  new IRConstant(3, 64),
+]);
+mixedSelect.condCode = "ne";
+const selectedCall = call(0x1008, "selected");
+const selectedFact = analyzer(
+  [mixedCompare, mixedSelect, selectedCall],
   undefined,
   arm64R2,
   undefined,
   mixedParams,
-);
-const mixedFound = new Map<string, any>();
-const mixedProvenance: string[] = [];
-(mixedAnalyzer as any).seedUntouchedEntryArguments(
-  mixedFound,
-  0,
-  ["w5"],
-  mixedProvenance,
-);
-assert(
-  "entry argument seeding resolves x5 after an interleaved s0 parameter",
-  mixedFound.get("w5") instanceof VarRefExpr &&
-    mixedFound.get("w5").name === "enabled" &&
-    mixedProvenance.includes("entry-parameter"),
-);
-const mixedCondition = (mixedAnalyzer as any).mapConditionOperand(
-  new IRRegister("w5", 32),
-);
+).analyze().get(selectedCall.addr)!;
+const [selectedArg] = selectedFact.args;
 assert(
   "callsite conditions resolve mixed-ABI parameters by explicit storage",
-  mixedCondition instanceof VarRefExpr && mixedCondition.name === "enabled",
+  selectedFact.provenance.includes("conditional-move") &&
+    selectedArg instanceof ConditionalExpr &&
+    selectedArg.condition instanceof BinaryExpr &&
+    selectedArg.condition.left instanceof VarRefExpr &&
+    selectedArg.condition.left.name === "enabled" &&
+    selectedArg.whenTrue instanceof ConstExpr &&
+    selectedArg.whenTrue.value === 7 &&
+    selectedArg.whenFalse instanceof ConstExpr &&
+    selectedArg.whenFalse.value === 3,
 );
 
 const staleSnapshotCall = call(0x1004, "getenv");

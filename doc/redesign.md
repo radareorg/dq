@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LIFT-1b.3. Give argument and initializer recovery the
-same register profile and typed function parameters.
+**Next up** — LIFT-1c. Keep recovered calls in the analysis result
+and check that reusing the IR cannot reuse an old call expression.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -423,7 +423,7 @@ Report production line changes separately from tests and documentation.
   - [x] **LIFT-1a** Replace `InstructionMapper.zeroedRegister` with a typed
     register write. Cover two- and three-operand forms, partial writes and
     distinct source reads. Preserve other effects of the same instruction.
-  - [ ] **LIFT-1b** Check which conditional moves already carry a predicate
+  - [x] **LIFT-1b** Check which conditional moves already carry a predicate
     and both values in IR. Move only missing decoding into adapters before
     deleting the corresponding mnemonic checks in `InstructionMapper`.
     Cover immediate and memory inputs before removing its `operandText`
@@ -439,10 +439,17 @@ Report production line changes separately from tests and documentation.
       Keep suffixes, trailing condition codes and implicit false operands
       in the instruction adapter. Reuse the IR value check when inspecting
       intervening writes to flags.
-    - [ ] **LIFT-1b.3** Remove the independent default register profile
+    - [x] **LIFT-1b.3** Remove the independent default register profile
       in initializer recovery. Share parameter mapping with argument
       recovery and test a register alias supplied only by the profile.
+  - [ ] **LIFT-1c** Retire the second copy of each call fact on the
+    instruction. Check direct, copied and shared results, including a
+    producer already handled by a source statement on a later pass.
+    Remove duplicate stub resolution and type the remaining call inputs.
 - [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
+  - [ ] Compare the late `getFunctionVars` query in `Structurer` with
+    `IRFunction.localVarFacts` for frame-object addresses. Check functions
+    with no stack facts before dropping the second lookup.
   - [x] **STORAGE-2a** Match initializers to loop updates by storage.
     Preserve signed offsets, indexes and access sizes. Remove the text
     keys and the duplicate initializer and iterator locations.
@@ -548,6 +555,10 @@ Report production line changes separately from tests and documentation.
     Trace `javaType` and `csharpType` through hooks, clones and renderers.
     Check where a source spelling differs from `typeInfo.name` before
     merging fields. Test JVM booleans, Kotlin nullability and C# calls.
+  - [ ] **TYPES-1d** Check which string operators in lifted expressions
+    have no AST equivalent. Handle those at the lifting boundary before
+    removing the two operator casts in `ExprMapper`. Keep unrecognized
+    operations visible.
 - [ ] **AST-1** Define a single clone contract and test which fields can share
   references between original and clone (§8).
 - [ ] **AST-2** Share traversal and serialization field definitions. Verify
@@ -1784,3 +1795,25 @@ test files were removed. The build, 40 focused type checks and test
 files, 250 unit files, runtime checks, 60 round trips (336 executions),
 233 integration specs and 11 native parity checks passed. All 83
 sampled outputs matched `14a3ea8`.
+
+### LIFT-1b.3 · Use the function's register profile and signature
+
+The [initializer regression](../test/ternary-synthesizer-test.ts)
+failed on `bd9a3c1` because select recovery created its own default
+profile. Both callers now pass the active profile to [one function](../src/structurer/ControlFlowSynthesizer.ts).
+A same-width alias supplies the value. A partial write stops the scan.
+Branch lookup and target lookup now use one condition recovery instance.
+
+The [call-site tests](../test/callsite-analyzer-test.ts) used casts to
+call two private methods. They now check the recovered arguments and
+predicate through the public result, including a floating-point parameter
+between integer arguments. The mapper uses `IRVariableFact` and narrows
+storage by kind before reading stack offsets. Function parameters,
+snapshots, basic blocks and call facts no longer need mirror fields on
+the structurer. The machine function name still reaches call analysis
+even when the source signature has a different display name.
+
+This stage removed 76 net production lines and added 52 test lines.
+Explicit `any` fell by 56 in source and four in tests. The build and
+43 focused type checks and test files passed after the final change to
+branch lookup. Repeat the full suite with LIFT-1c.
