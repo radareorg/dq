@@ -1,3 +1,4 @@
+import { isBooleanOperator } from "../ast/Condition.ts";
 import { type FixedAddress, FixedAddresses } from "../ir/Storage.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
 // src/analysis/TypePropagator.ts
@@ -48,9 +49,9 @@ import {
   FunctionType,
   PointerType,
   StructType,
-  TypeDescriptor,
   TypeKind,
   TypeMetadata,
+  UnaryOperator,
 } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
@@ -95,7 +96,7 @@ export interface TypePropagatorOptions {
   /** Optional language-specific source-literal type inference. */
   inferLiteralType?: (
     literal: ConstExpr,
-  ) => TypeInfo | TypeDescriptor | undefined;
+  ) => TypeMetadata | undefined;
 }
 
 interface ResolvedCallType {
@@ -114,19 +115,6 @@ interface TypeFlowState extends TypeFacts {
   breakFacts: TypeFacts[];
   continueFacts: TypeFacts[];
 }
-
-// Operators whose result is a boolean: equality/relational comparisons and
-// the logical connectives. `&`/`|` are bitwise and stay integer-typed.
-const BOOLEAN_OPERATORS = new Set([
-  "==",
-  "!=",
-  "<",
-  "<=",
-  ">",
-  ">=",
-  "&&",
-  "||",
-]);
 
 /** Null is the bottom element for pointer-valued memory flow. */
 const NULL_POINTER_FACT = Symbol("null-pointer-fact");
@@ -664,7 +652,7 @@ export class TypePropagator {
     if (expr instanceof CastExpr) return expr.toType;
     if (expr instanceof MemExpr) return this.memoryValueType(expr);
     if (expr instanceof ConstExpr) {
-      return expr.typeInfo ?? this.inferConstType(expr.value);
+      return expr.typeInfo ?? this.inferConstType(expr);
     }
     return expr.typeInfo;
   }
@@ -1168,15 +1156,14 @@ export class TypePropagator {
     }
   }
 
-  // Infer expression type; may return TypeDescriptor or TypeInfo
   private inferExpr(expr: AstNode): TypeMetadata {
     if (expr instanceof ConstExpr) {
       const literalType = this.options.inferLiteralType?.(expr);
       if (literalType) return expr.typeInfo = literalType;
       const t =
         typeof expr.value === "string" && this.isPlainInteger(expr.typeInfo)
-          ? this.inferConstType(expr.value)
-          : expr.typeInfo ?? this.inferConstType(expr.value);
+          ? this.inferConstType(expr)
+          : expr.typeInfo ?? this.inferConstType(expr);
       expr.typeInfo = t;
       return t;
     }
@@ -1262,22 +1249,41 @@ export class TypePropagator {
     }
     if (expr instanceof UnaryExpr) {
       const ot = this.inferExpr(expr.operand);
-      if (String(expr.op) === "&") {
+      if (expr.op === UnaryOperator.AddressOf) {
         expr.address = {
           ...expr.address,
           bits: this.pointerBits(),
           unit: "bytes",
         };
-        return expr.typeInfo = TypeInfo.pointer(ot as TypeInfo);
+        return expr.typeInfo = this.pointerTo(ot);
       }
       // Logical negation yields a boolean regardless of its operand's type.
-      if (String(expr.op) === "!") {
+      if (expr.op === UnaryOperator.LogicalNot) {
         return expr.typeInfo = TypeInfo.boolean();
       }
       expr.typeInfo = ot;
       return ot;
     }
     if (expr instanceof BinaryExpr) {
+      // An untyped bit mask takes its interpretation from the other
+      // operand. An explicit unsigned mask must keep its own spelling.
+      if (
+        expr.op === BinaryOperator.Xor || expr.op === BinaryOperator.And ||
+        expr.op === BinaryOperator.Or
+      ) {
+        const mask = expr.left instanceof ConstExpr ? expr.left : expr.right;
+        if (
+          mask instanceof ConstExpr && typeof mask.value === "bigint" &&
+          !mask.typeInfo && !mask.integer
+        ) {
+          const type = this.knownExpressionType(
+            mask === expr.left ? expr.right : expr.left,
+          );
+          if (type?.size === 64 && this.isPlainInteger(type)) {
+            mask.typeInfo = type;
+          }
+        }
+      }
       const lt = this.inferExpr(expr.left);
       const rt = this.inferExpr(expr.right);
       if (expr.op === BinaryOperator.And) {
@@ -1302,7 +1308,7 @@ export class TypePropagator {
         expr.address = { bits: this.pointerBits(), unit: "bytes" };
       }
       // Comparisons and logical connectives are boolean-valued.
-      if (BOOLEAN_OPERATORS.has(String(expr.op))) {
+      if (isBooleanOperator(expr.op)) {
         this.recoverUnsignedSignBiasComparison(expr);
         return expr.typeInfo = TypeInfo.boolean();
       }
@@ -1319,7 +1325,6 @@ export class TypePropagator {
         // promote to primitive of max size
         const lsz = this.typeSize(lt);
         const rsz = this.typeSize(rt);
-        // Cast to satisfy TypeDescriptor type
         res = TypeInfo.integer(Math.max(lsz, rsz));
       }
       expr.typeInfo = res;
@@ -1417,13 +1422,13 @@ export class TypePropagator {
 
   /** ESIL encodes unsigned 64-bit ordering by biasing a signed comparison. */
   private recoverUnsignedSignBiasComparison(expr: BinaryExpr): void {
-    if (!["<", "<=", ">", ">="].includes(String(expr.op))) return;
+    if (!["<", "<=", ">", ">="].includes(expr.op)) return;
     const signed64 = (type: TypeMetadata | undefined): boolean =>
       type?.name === "int64_t" && type.size === 64 &&
       !type.isPointer && !type.isArray;
     const unbias = (biased: ExprNode): ExprNode | undefined => {
       if (
-        !(biased instanceof BinaryExpr) || String(biased.op) !== "^" ||
+        !(biased instanceof BinaryExpr) || biased.op !== BinaryOperator.Xor ||
         !signed64(biased.typeInfo)
       ) return undefined;
       for (
@@ -1491,7 +1496,12 @@ export class TypePropagator {
   }
 
   private parseType(type: unknown): TypeMetadata | undefined {
-    if (type && typeof type === "object") return type as TypeMetadata;
+    if (type && typeof type === "object") {
+      if ("name" in type && typeof type.name === "string") {
+        return type as TypeMetadata;
+      }
+      return;
+    }
     return this.options.parseType?.(type) ?? typeInfoFromCType(type);
   }
 
@@ -1813,13 +1823,16 @@ export class TypePropagator {
     return;
   }
 
-  private inferConstType(val: number | bigint | string): TypeMetadata {
-    if (typeof val === "number") {
-      return TypeInfo.integer(32);
+  private inferConstType(expr: ConstExpr): TypeMetadata {
+    const value = expr.value;
+    if (typeof value === "string") {
+      return this.pointerTo(new TypeInfo("char", 8));
     }
-    return typeof val === "string"
-      ? this.pointerTo(new TypeInfo("char", 8))
-      : {} as TypeMetadata;
+    if (typeof value === "number") return TypeInfo.integer(32);
+    if (expr.integer) {
+      return TypeInfo.integer(expr.integer.bits, expr.integer.signed);
+    }
+    return TypeInfo.integer(64, value <= 0x7fffffffffffffffn);
   }
 
   private constantValue(expr: AstNode | undefined): number | undefined {

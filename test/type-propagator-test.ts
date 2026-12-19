@@ -1379,3 +1379,47 @@ import { ArchModel } from "../src/arch/ArchUtils.ts";
     read("rbp") !== "char *",
   );
 }
+
+{
+  const byte = TypeInfo.integer(8, false);
+  const addr = new UnaryExpr(
+    [0, 1],
+    UnaryOperator.AddressOf,
+    new VarRefExpr([0, 1], "octet", byte),
+  );
+  const wide = new ConstExpr([1, 2], 0xffffffffffffffffn);
+  const strict = new BinaryExpr(
+    [2, 3],
+    BinaryOperator.StrictEq,
+    new ConstExpr([2, 3], 1),
+    new ConstExpr([2, 3], 2),
+  );
+  const fn = new FunctionNode(
+    [0, 3],
+    "typed",
+    {
+      name: "typed",
+      kind: TypeKind.Function,
+      returnType: TypeInfo.boolean(),
+      parameters: [],
+    },
+    new BlockNode([0, 3], [
+      new ExprStmtNode([0, 1], addr),
+      new ExprStmtNode([1, 2], wide),
+      new ReturnNode([2, 3], strict),
+    ]),
+  );
+  new TypePropagator({ pointerBits: 32 }).propagate(fn);
+  assert(
+    "address-of uses pointer width independently of the pointee",
+    addr.typeInfo?.size === 32 && addr.typeInfo.underlyingType?.size === 8,
+  );
+  assert(
+    "wide integer literals have a usable unsigned type",
+    wide.typeInfo?.name === "uint64_t",
+  );
+  assert(
+    "strict equality produces a boolean",
+    strict.typeInfo?.name === "bool",
+  );
+}

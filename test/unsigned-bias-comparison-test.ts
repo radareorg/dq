@@ -35,7 +35,7 @@ function build(
   const left = new VarRefExpr(range, "left", leftType);
   const right = new VarRefExpr(range, "right", rightType);
   const bias = (value: VarRefExpr) => {
-    const constant = new ConstExpr(range, mask as any, maskType);
+    const constant = new ConstExpr(range, mask, maskType);
     return new BinaryExpr(
       range,
       BinaryOperator.Xor,
@@ -47,10 +47,10 @@ function build(
   const fn = new FunctionNode(range, "compare", {
     kind: TypeKind.Function,
     name: "compare",
-    returnType: TypeInfo.boolean() as any,
-    parameters: [{ name: "left", type: leftType as any }, {
+    returnType: TypeInfo.boolean(),
+    parameters: [{ name: "left", type: leftType }, {
       name: "right",
-      type: rightType as any,
+      type: rightType,
     }],
   }, new BlockNode(range, [new ReturnNode(range, comparison)]));
   new TypePropagator({ pointerBits: 32 }).propagate(fn);
@@ -144,7 +144,7 @@ narrowed.comparison.left = new BinaryExpr(
   BinaryOperator.Xor,
   new CastExpr(
     range,
-    signed as any,
+    signed,
     new BinaryExpr(
       range,
       BinaryOperator.SignExt,
@@ -157,13 +157,13 @@ narrowed.comparison.left = new BinaryExpr(
       new ConstExpr(range, 32),
     ),
   ),
-  new ConstExpr(range, sign as any),
+  new ConstExpr(range, sign),
 );
 narrowed.comparison.right = new BinaryExpr(
   range,
   BinaryOperator.Xor,
   new VarRefExpr(range, "right", signed),
-  new ConstExpr(range, sign as any),
+  new ConstExpr(range, sign),
 );
 new TypePropagator({ pointerBits: 32 }).propagate(narrowed.fn);
 assert(

@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — TYPES-1. Use the existing pointer builder for address-of and handle untyped wide literals.
+**Next up** — FLOW-2. Use shared effect and register coverage checks in liveness.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -678,7 +678,7 @@ evidence required to retire it.
     unconditional back edge. The first test by address can differ from the
     first test reached from the header. Check a null guard before a load
     and an unmapped middle test.
-- [ ] **TYPES-1** Replace untyped instruction metadata and function contexts
+- [x] **TYPES-1** Replace untyped instruction metadata and function contexts
   with typed facts. Consolidate type representations in `TypePropagator` (§§1, 8).
   - [x] **TYPES-1a** Remove explicit `any` from loop and condition recovery.
     Test register, literal and wrapped operands. Keep one typed marker
@@ -2940,3 +2940,14 @@ entry restoration need correct transfers and input identity. A phi node
 would still need those proofs. Revisit memory versions when a consumer
 can reuse a saved value across a possible alias and prove what memory it
 read. Preserve the distinction between a producer and a replayable load.
+
+### TYPES-1 · Keep type evidence distinct from inferred defaults
+
+Address-of used the pointee width for the pointer. A byte on a 32-bit
+target now gets a 32-bit pointer. Use TypeMetadata at the literal hook,
+the existing pointer builder and the shared boolean operator predicate.
+Wide literals now carry a real type. A first attempt let the unsigned
+fallback for a high-bit mask override signed operands. Preserve explicit
+mask types and use the operand context for untyped bit masks. The signed
+bias suite covers both operand orders and the explicit unsigned control.
+Six focused tests, the cleaned bias fixture and the build pass.
