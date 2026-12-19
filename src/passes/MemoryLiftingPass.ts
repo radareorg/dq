@@ -22,8 +22,8 @@ import {
   IRMemoryRef,
   IROpcode,
   IRRegister,
-  memoryBitWidth,
   MemoryExpression,
+  memoryReference,
   RegisterExpression,
   TypeInfo,
   UnaryOpExpression,
@@ -31,8 +31,15 @@ import {
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
+import {
+  mayAlias,
+  sameStorage,
+  storageBitWidth,
+  storageOffset,
+} from "../ir/Storage.ts";
 
 interface StoredValue {
+  ref: IRMemoryRef;
   value: IRExpression;
   width: number;
   base: string;
@@ -55,7 +62,8 @@ export class MemoryLiftingPass implements OptimizationPass {
   }
 
   private liftInBlock(block: IRBasicBlock): void {
-    const stored = new Map<string, StoredValue>();
+    // Displacement selects a candidate. Only exact storage permits forwarding.
+    const stored = new Map<bigint, StoredValue>();
     const invalidateRegister = (name: string): void => {
       const overlaps = this.arch.overlappingRegisters(name);
       for (const [key, fact] of stored) {
@@ -98,18 +106,15 @@ export class MemoryLiftingPass implements OptimizationPass {
         }
         if (!this.pureValue(effect.src)) stored.clear();
         const target = effect.dst as unknown;
-        const memory = target instanceof MemoryExpression
-          ? target.memref
-          : target instanceof IRMemoryRef
-          ? target
-          : undefined;
+        const memory = memoryReference(effect.dst);
         if (memory) {
-          // Without alias analysis, any store can overwrite any cached slot.
-          stored.clear();
+          for (const [key, fact] of stored) {
+            if (mayAlias(fact.ref, memory, this.arch)) stored.delete(key);
+          }
           const slot = this.exactSlot(memory);
           if (!slot) continue;
           const value = this.storedValue(effect.src, slot.width);
-          if (value) stored.set(slot.key, { ...slot, ...value });
+          if (value) stored.set(slot.key, { ...slot, ...value, ref: memory });
           continue;
         }
         const register = target instanceof RegisterExpression
@@ -125,7 +130,8 @@ export class MemoryLiftingPass implements OptimizationPass {
           const slot = this.exactSlot(effect.src.memref);
           const fact = slot && stored.get(slot.key);
           if (
-            fact && this.arch.registerBitWidth(register.name) === fact.width &&
+            fact && sameStorage(fact.ref, effect.src.memref, this.arch) &&
+            this.arch.registerBitWidth(register.name) === fact.width &&
             this.arch.registerBank(register.name) === "gpr" &&
             this.integerType(register.typeInfo, fact.width)
           ) {
@@ -141,27 +147,18 @@ export class MemoryLiftingPass implements OptimizationPass {
   }
 
   private exactSlot(ref: IRMemoryRef): {
-    key: string;
+    key: bigint;
     base: string;
     width: number;
   } | undefined {
     if (
-      !hasFixedBaseOffset(ref) || !this.arch.isStackBase(ref.base.name) ||
-      (ref.sizeUnit !== "bits" && ref.sizeUnit !== "bytes")
+      !hasFixedBaseOffset(ref) || ref.base.temporary || ref.hardwareRegister ||
+      !this.arch.isStackBase(ref.base.name)
     ) return undefined;
-    const width = memoryBitWidth(ref);
-    if (
-      !width || !Number.isSafeInteger(width) || width <= 0 || width % 8 !== 0
-    ) {
-      return undefined;
-    }
-    if (!this.integerType(ref.typeInfo, width)) return undefined;
-    const base = ref.base.name;
-    return {
-      key: `${base}:${this.arch.registerBitWidth(base)}:${ref.offset}:${width}`,
-      base,
-      width,
-    };
+    const width = storageBitWidth(ref);
+    if (!width || !this.integerType(ref.typeInfo, width)) return undefined;
+    const key = storageOffset(ref);
+    if (key !== undefined) return { key, base: ref.base.name, width };
   }
 
   private storedValue(value: IRExpression, width: number): {

@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — STORAGE-1. Give fixed and indexed locations a shared
-representation and distinguish identity, overlap and possible aliasing (§6).
+**Next up** — STORAGE-1b. Carry typed memory locations through reaching
+definitions and use the same overlap rules at writes and joins (§6).
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -392,6 +392,12 @@ behavior change justifies an update.
   result storage in `PrologueEpilogueFilter` (§2).
 - [ ] **STORAGE-1** Unify storage identity including space, base, index, scale,
   offset and width. Provide distinct exact, overlap and may-alias queries (§6).
+  - [x] **STORAGE-1a** Define storage relations over IR operands and apply
+    them to stack load forwarding.
+  - [ ] **STORAGE-1b** Key reaching definitions by location. Preserve editable
+    snapshots and require matching store widths across paths.
+  - [ ] **STORAGE-1c** Use typed slots for outgoing arguments. Keep partial
+    and uncertain stores visible with and without snapshots.
 - [ ] **LIFT-1** Normalize predicates, calls, register writes and memory effects
   in adapters. Follow the delayed-transfer model. Move instruction decoding
   out of `InstructionMapper` and reduce target dispatch in `IRBuilder` (§§1, 3).
@@ -714,3 +720,38 @@ runs passed. The native void-call fix also restored the x86
 `crackme-parell` fixture. Including that case, 75 integration outputs and
 eight native samples matched `2fe4d15` byte for byte. ABI-5 removed one
 net production line. ABI-3 through ABI-5 together added 160.
+
+### STORAGE-1a · Storage relations and load forwarding
+
+At `b88e320` a store at offset 0 erased an adjacent eight-byte value at
+offset −8. Conversely, a load with a different address width or frozen
+base read could reuse a value under the same text key.
+
+[Storage](../src/ir/Storage.ts) uses the existing register and memory
+operands. Temporary registers have their own identity. The profile supplies
+physical aliases and stack roles. An address also retains the base and index
+read sites, index extension, scale, mask, displacement and address width.
+Two different pointers can reach the same memory, including the frame.
+
+- Exact storage requires matching extents. Only exact storage permits
+  forwarding a complete value.
+- Overlap requires evidence of shared bytes. For equal address terms,
+  compare both modular distances at the target address width.
+- Possible aliasing includes uncertainty. Unresolved widths, unrelated
+  pointers and masks that can collapse offsets prevent a disjointness proof.
+
+[Memory lifting](../src/passes/MemoryLiftingPass.ts) uses numeric offsets
+to find candidates, invalidates possible aliases and keeps disjoint stores.
+It still forwards only fixed stack locations. Structural IR comparisons
+share the address and register-read tests. FLOW-1 tracks memory versions.
+
+[Storage tests](../test/storage-test.ts) check symmetry, shifted registers,
+indexed addresses, masks and wraparound. [Lifting tests](../test/memory-lifting-test.ts)
+cover the adjacent words and incompatible reads. The call-effects fixture
+now declares its initially empty CFG successor list as numeric so it type
+checks before the loop test adds its edge.
+
+The build, focused type checks, 249 unit files, 232 integration specs
+(zero skips), runtime checks and 60 round trips across 336 rebuilt program
+runs passed. Eight native samples and 75 integration outputs matched
+`b88e320` byte for byte. This stage added 99 net production lines.

@@ -49,7 +49,7 @@ const cfg = (type = "lea", esil = "3,rdi,+,rax,=") => ({
   blocks: [{
     addr: 0x1000,
     size: 8,
-    succs: [],
+    succs: [] as number[],
     ops: [{ addr: 0x1000, size: 4, type, esil, opcode: "lea rax, [rdi + 3]" }, {
       addr: 0x1004,
       size: 1,

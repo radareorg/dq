@@ -66,6 +66,38 @@ function lift(insts: IRInstruction[]): void {
 }
 const src = (inst: IRInstruction) => (inst.expr as AssignExpression).src;
 
+{
+  const first = assign(0x1008, reg("rax"), memory(-8));
+  const second = assign(0x100c, reg("rdx"), memory(0));
+  lift([
+    assign(0x1000, memory(-8), constant(7)),
+    assign(0x1004, memory(0), constant(9)),
+    first,
+    second,
+  ]);
+  const a = src(first), b = src(second);
+  assert(
+    "adjacent words both survive until their loads",
+    a instanceof ConstantExpression && a.constant.value === 7 &&
+      b instanceof ConstantExpression && b.constant.value === 9,
+  );
+}
+
+for (const change of ["address width", "frozen base", "temporary base"]) {
+  const target = memory();
+  if (change === "address width") {
+    target.memref.address = { bits: 32, unit: "bytes" };
+  }
+  if (change === "frozen base") target.memref.base!.readAt = 123;
+  if (change === "temporary base") target.memref.base!.temporary = true;
+  const load = assign(0x1004, reg("rax"), target);
+  lift([assign(0x1000, memory(), constant(7)), load]);
+  assert(
+    `a different ${change} cannot reuse a stack value`,
+    src(load) === target,
+  );
+}
+
 const staleLoad = assign(0x1008, reg("rax"), memory());
 lift([
   assign(0x1000, memory(), reg("rcx")),

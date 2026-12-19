@@ -4,7 +4,6 @@ import {
   ConstantExpression,
   ConversionExpression,
   type IRExpression,
-  type IRRegister,
   memoryBitWidth,
   MemoryExpression,
   OpaqueValueExpression,
@@ -12,6 +11,7 @@ import {
   UnaryOpExpression,
 } from "./IR.ts";
 import type { AddressSemantics, IntegerSemantics } from "./IntegerSemantics.ts";
+import { sameMemoryAddress, sameRegisterRead } from "./Storage.ts";
 
 function sameInteger(a?: IntegerSemantics, b?: IntegerSemantics): boolean {
   if (!a || !b) return a === b;
@@ -22,13 +22,6 @@ function sameInteger(a?: IntegerSemantics, b?: IntegerSemantics): boolean {
 function sameAddress(a?: AddressSemantics, b?: AddressSemantics): boolean {
   if (!a || !b) return a === b;
   return a.bits === b.bits && a.unit === b.unit && a.absolute === b.absolute;
-}
-
-function sameRead(a?: IRRegister, b?: IRRegister): boolean {
-  if (!a || !b) return a === b;
-  return a.name === b.name && a.size === b.size &&
-    !!a.temporary === !!b.temporary && !!a.entry === !!b.entry &&
-    a.readAt === b.readAt && a.typeInfo?.name === b.typeInfo?.name;
 }
 
 /** Agreement at a dataflow join. Only compare values whose semantics we know. */
@@ -77,7 +70,7 @@ function sameNode(
   if (
     left instanceof RegisterExpression && right instanceof RegisterExpression
   ) {
-    return sameRead(left.register, right.register);
+    return sameRegisterRead(left.register, right.register);
   }
   if (
     left instanceof ConstantExpression && right instanceof ConstantExpression
@@ -91,11 +84,7 @@ function sameNode(
     const x = left.memref, y = right.memref;
     return !x.hardwareRegister && !y.hardwareRegister &&
       memoryBitWidth(x) === memoryBitWidth(y) &&
-      sameRead(x.base, y.base) && sameRead(x.index, y.index) &&
-      x.offset === y.offset && x.scale === y.scale &&
-      x.indexSignedBits === y.indexSignedBits &&
-      x.addressMask === y.addressMask &&
-      sameAddress(x.address, y.address) && x.symbol === y.symbol &&
+      sameMemoryAddress(x, y) && x.symbol === y.symbol &&
       x.typeInfo?.name === y.typeInfo?.name;
   }
   if (left instanceof UnaryOpExpression && right instanceof UnaryOpExpression) {
