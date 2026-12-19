@@ -57,7 +57,11 @@ import { SwitchRecoveryPass } from "../passes/SwitchRecoveryPass.ts";
 import { CFGNormalizer } from "./CFGNormalizer.ts";
 import { DisassemblyParser } from "./DisassemblyParser.ts";
 import { EsilParser } from "../r2/esil.ts";
-import { amdControl, amdStatus } from "../semantics/AmdUcode.ts";
+import {
+  amdControl,
+  amdStatus,
+  simplifyAmdBorrow,
+} from "../semantics/AmdUcode.ts";
 import { DelayedControlFlow } from "./DelayedControlFlow.ts";
 import { mipsDelayAdapter } from "../semantics/MipsDelaySlots.ts";
 import {
@@ -801,6 +805,9 @@ export class IRBuilder {
               insInfo.esil ?? "",
               Number(inst.addr),
             );
+            if (this.isAmdUcode && lift.complete) {
+              lift.effects.forEach(simplifyAmdBorrow);
+            }
             if (lift.complete && inst.opcode === IROpcode.Cmp) {
               inst.flagResult = lift.flagResult;
             }

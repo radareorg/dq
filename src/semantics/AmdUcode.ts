@@ -12,6 +12,9 @@ import {
   UnimplementedExpression,
   UnknownEffectExpression,
 } from "../ir/IR.ts";
+import { integerSemantics } from "../ir/IntegerSemantics.ts";
+import { BinaryOperator as Op } from "../ir/IRTypes.ts";
+import { sameIRValue } from "../ir/ValueEquality.ts";
 import type { InstructionInfo } from "../r2/RadareInterface.ts";
 import type { EsilParser } from "../r2/esil.ts";
 
@@ -42,6 +45,63 @@ export function amdStatus(profile: ArchModel, sizes: Map<string, number>) {
         profile.overlappingRegisters(a).has(b);
     },
   };
+}
+
+/** alu_expr takes the top bit of (b & ~a) | ((b | ~a) & (a - b)).
+ * This is unsigned borrow only when the very same inputs were subtracted.
+ * A third input (SBB), a different mask or a different bit must stay explicit. */
+export function simplifyAmdBorrow(effect: IRExpression): void {
+  if (
+    !(effect instanceof AssignExpression &&
+      effect.dst instanceof RegisterExpression &&
+      effect.dst.register.size === 1)
+  ) return;
+  const binary = (expr: IRExpression | undefined, op: Op) =>
+    expr instanceof BinaryOpExpression && expr.op === op && !expr.floating
+      ? expr
+      : undefined;
+  const bit = binary(effect.src, Op.And);
+  if (
+    !(bit?.left instanceof ConstantExpression && bit.left.constant.value === 1)
+  ) return;
+  const shift = binary(bit.right, Op.Shr);
+  if (!(shift?.right instanceof ConstantExpression)) return;
+  const width = Number(shift.right.constant.value) + 1;
+  if (![8, 16, 32, 64].includes(width)) return;
+  const sum = binary(shift.left, Op.Or);
+  const generate = binary(sum?.left, Op.And);
+  const propagate = binary(sum?.right, Op.And);
+  const complement = binary(generate?.right, Op.Xor);
+  const either = binary(propagate?.left, Op.Or);
+  const diff = binary(propagate?.right, Op.Sub);
+  if (
+    !generate || !either || !diff ||
+    !(complement?.left instanceof ConstantExpression)
+  ) return;
+  const mask = complement.left;
+  const limit = (1n << BigInt(width)) - 1n;
+  if (
+    BigInt.asUintN(64, BigInt(mask.constant.value)) !== limit ||
+    !(diff.left instanceof RegisterExpression) ||
+    !(diff.right instanceof RegisterExpression ||
+      diff.right instanceof ConstantExpression) ||
+    !sameIRValue(diff.left, complement.right) ||
+    !sameIRValue(diff.right, generate.left) ||
+    !sameIRValue(either.left, generate.left) ||
+    !sameIRValue(either.right, complement)
+  ) return;
+  const unsigned = integerSemantics(64);
+  const narrow = (value: IRExpression) =>
+    width === 64 || (value instanceof ConstantExpression &&
+        BigInt.asUintN(64, BigInt(value.constant.value)) <= limit)
+      ? value
+      : new BinaryOpExpression(Op.And, value, mask, unsigned);
+  effect.src = new BinaryOpExpression(
+    Op.Lt,
+    narrow(diff.left),
+    narrow(diff.right),
+    unsigned,
+  );
 }
 
 /** The decoder models a sequential patch. ROM microaddresses have no

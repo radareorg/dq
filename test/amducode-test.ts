@@ -254,7 +254,7 @@ if (
   /unknown_value|indirect_jump|esil_value|int1_t|bool uzf|pure/.test(code) ||
   ![
     "void patch",
-    "ucf =",
+    "ucf = ((reg11 & 0xffffffff) < 7)",
     "uzf =",
     "!ucf",
     "!uzf",
@@ -427,6 +427,24 @@ checkSteps(instructions, [0x7c0, 0x7c8], { reg11: 6, rom: 0 }, {
   uzf: 0,
   rom: 0,
 });
+checkSteps(instructions, [0x7c0], { reg11: 0x100000006 }, {
+  reg0: 0xffffffff,
+  ucf: 1,
+  uzf: 0,
+});
+const sub = fixture[1].ops[0];
+for (
+  const esil of [
+    sub.esil!.replace("31,SWAP", "30,SWAP"),
+    sub.esil!.replace("0x7,|", "0x6,|"),
+    sub.esil!.replace("-,DUP", "-,ucf,SWAP,-,DUP"),
+  ]
+) {
+  const altered = build([block([{ ...sub, esil }])]);
+  if (altered.code.includes(" < 7)") || !altered.code.includes(" >> ")) {
+    throw Error(altered.code);
+  }
+}
 checkSteps(instructions, [0x7c0, 0x7c8], { reg11: 7, rom: 0 }, {
   reg0: 0,
   ucf: 0,
